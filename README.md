@@ -36,6 +36,7 @@ das an den Server weiter.
 - `server/install.sh`: installiert alles im Instanz-Ordner (ohne root)
 - `server/start.sh`: startet Ollama, OpenJarvis, Piper und HUD (HTTPS auf dem AMP-Port)
 - `server/make_cert.py`: erzeugt das eigene HTTPS-Zertifikat
+- `server/settings.example.env`: alle erweiterten Einstellungen, wird nach `jarvis/data/settings.env` übernommen
 - `server/apply_settings.py`: übernimmt Persönlichkeit, Sprache und Stimme aus den AMP-Einstellungen
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
 - `client/start-jarvis-remote.ps1`: Starter für den PC
@@ -113,8 +114,19 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | Leistung | Modell im Speicher halten, gleichzeitige Anfragen | 30 Minuten, 1 |
 | System | Verlauf je Gerät speichern, Log-Level, Repo-Zweig | An, Normal, `main` |
 
-Neue Einstellungsfelder erscheinen erst nach einem einmaligen **Fetch** (Configuration → Instance Deployment),
-danach **Update** in der Instanz. Der Port wird in AMP unter **Configuration → Network** eingestellt.
+Der Port wird in AMP unter **Configuration → Network** eingestellt.
+
+### Erweiterte Einstellungen (ohne Fetch)
+
+Die AMP-Vorlage ist eingefroren: Neue Optionen kommen **nie mehr** als neues AMP-Feld, sondern in die Datei
+`jarvis/data/settings.env`. Bearbeiten über **Instanz → File Manager → jarvis/data/settings.env**, danach **Restart**.
+
+- Eine Einstellung pro Zeile, `NAME=Wert`. `#` am Anfang = aus.
+- Was dort aktiv steht, gilt vor den Feldern unter **Configuration → Jarvis**.
+- Neue Optionen werden bei jedem Start unten in die Datei ergänzt (auskommentiert). Eigene Werte bleiben unberührt.
+- Nur der Port bleibt in AMP (**Configuration → Network**).
+
+Für Entwickler: Neue Optionen nur in `server/settings.example.env` eintragen, nie in `jarvisconfig.json` oder `jarvis.kvp`.
 
 ## Sicherheit
 

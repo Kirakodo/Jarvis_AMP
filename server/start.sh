@@ -7,6 +7,23 @@ set -uo pipefail
 R="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$R"
 
+# Erweiterte Einstellungen: jarvis/data/settings.env (File Manager), gilt vor den AMP-Feldern.
+# Neue Optionen werden bei jedem Start unten auskommentiert ergaenzt, eigene Werte bleiben unberuehrt.
+mkdir -p data
+SETTINGS=data/settings.env
+[[ -f "$SETTINGS" ]] || cp app/server/settings.example.env "$SETTINGS"
+while IFS= read -r line; do
+  key="${line#\#}"; key="${key%%=*}"
+  [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || continue
+  grep -qE "^#?$key=" "$SETTINGS" || { [[ -n "${added:-}" ]] || { printf '\n# Neu seit %s\n' "$(date +%F)" >> "$SETTINGS"; added=1; }; echo "$line" >> "$SETTINGS"; }
+done < app/server/settings.example.env
+while IFS= read -r line || [[ -n "$line" ]]; do
+  line="${line%$'\r'}"
+  [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || continue
+  [[ "${BASH_REMATCH[1]}" == "JARVIS_HUD_PORT" ]] && continue   # Port nur in AMP
+  export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+done < "$SETTINGS"
+
 # AMP-Einstellungen (leer oder nicht ersetzt -> Standardwert)
 opt() { local v="${!1:-}"; [[ -z "$v" || "$v" == "{{"* ]] && v="$2"; printf '%s' "$v"; }
 MODEL="$(opt JARVIS_MODEL qwen3.5:2b)"
