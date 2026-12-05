@@ -1,9 +1,26 @@
 [
     {
+        "DisplayName": "Zugang",
+        "Category": "Jarvis",
+        "Subcategory": "Zugang:lock:1",
+        "Description": "Wie Jarvis von aussen erreichbar ist. Alle Varianten nutzen HTTPS und das HUD-Passwort.",
+        "Keywords": "zugang,oeffentlich,funnel,vpn",
+        "FieldName": "Access",
+        "InputType": "enum",
+        "ParamFieldName": "Access",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "public",
+        "EnumValues": {
+            "public": "Oeffentlich per Tailscale-Adresse (empfohlen, echtes Zertifikat)",
+            "direct": "Oeffentlich ueber AMP-Port (eigenes Zertifikat, Browser-Warnung)",
+            "tailnet": "Nur eigene Geraete (Tailscale-App noetig)"
+        }
+    },
+    {
         "DisplayName": "HUD-Passwort",
         "Category": "Jarvis",
         "Subcategory": "Zugang:lock:1",
-        "Description": "Passwort fuer die Jarvis-Oberflaeche. Benutzername ist egal.",
+        "Description": "Passwort fuer die Jarvis-Oberflaeche, mindestens 12 Zeichen. Benutzername ist egal.",
         "Keywords": "passwort,password,login",
         "FieldName": "HudPassword",
         "InputType": "password",
@@ -16,7 +33,7 @@
         "DisplayName": "Tailscale Auth-Key",
         "Category": "Jarvis",
         "Subcategory": "Zugang:lock:1",
-        "Description": "Einmal-Schluessel aus login.tailscale.com > Settings > Keys. Nach der ersten Anmeldung nicht mehr noetig.",
+        "Description": "Einmal-Schluessel aus login.tailscale.com > Settings > Keys. Wird nur auf dem Server gebraucht, nicht auf Handy oder PC. Im Modus 'AMP-Port' nicht noetig.",
         "Keywords": "tailscale,authkey,vpn",
         "FieldName": "TailscaleAuthKey",
         "InputType": "password",

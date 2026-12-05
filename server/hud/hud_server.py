@@ -9,7 +9,8 @@ Lauscht standardmaessig nur auf 127.0.0.1.
 
 Server-Betrieb (AMP): alles ueber Umgebungsvariablen.
 * JARVIS_HUD_HOST      Bind-Adresse (Standard 127.0.0.1)
-* JARVIS_HUD_PASSWORD  wenn gesetzt: Login per HTTP-Basic (Benutzer egal)
+* JARVIS_HUD_PASSWORD  wenn gesetzt: Login per HTTP-Basic (Benutzer egal), Sperre nach 10 Fehlversuchen
+* JARVIS_HUD_CERT/KEY  wenn gesetzt: HTTPS direkt im HUD (Modus "direct")
 * OPENJARVIS_API_KEY   wird serverseitig an den Jarvis-Server gehaengt
 * JARVIS_OLLAMA        Ollama-Adresse fuer /models
 
@@ -58,11 +59,32 @@ def _password_ok(header: str) -> bool:
     return hmac.compare_digest(pw.encode(), PASSWORD.encode())
 
 
+_fails: dict[str, list[float]] = {}
+MAX_FAILS, FAIL_WINDOW = 10, 900  # 10 Fehlversuche je 15 Minuten und Adresse
+
+
+def _client_ip(request: Request) -> str:
+    peer = request.client.host if request.client else "?"
+    fwd = request.headers.get("x-forwarded-for", "")
+    # Nur dem lokalen Tailscale-Proxy glauben; direkt von aussen zaehlt die echte Adresse
+    return fwd.split(",")[0].strip() if fwd and peer == "127.0.0.1" else peer
+
+
 @app.middleware("http")
 async def require_password(request: Request, call_next):
-    """Einfacher Passwortschutz, nur aktiv wenn JARVIS_HUD_PASSWORD gesetzt ist."""
-    if PASSWORD and not _password_ok(request.headers.get("authorization", "")):
+    """Passwortschutz mit Sperre gegen Raten, nur aktiv wenn JARVIS_HUD_PASSWORD gesetzt ist."""
+    if not PASSWORD:
+        return await call_next(request)
+    ip, now = _client_ip(request), time.time()
+    recent = [t for t in _fails.get(ip, []) if now - t < FAIL_WINDOW]
+    if len(recent) >= MAX_FAILS:
+        return Response("Zu viele Fehlversuche, bitte spaeter erneut", status_code=429)
+    if not _password_ok(request.headers.get("authorization", "")):
+        if request.headers.get("authorization"):
+            recent.append(now)
+        _fails[ip] = recent
         return Response("Login noetig", status_code=401, headers={"WWW-Authenticate": 'Basic realm="Jarvis"'})
+    _fails.pop(ip, None)
     return await call_next(request)
 
 
@@ -219,4 +241,7 @@ threading.Thread(target=_stt_get, daemon=True).start()
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+    ssl = {}
+    if os.environ.get("JARVIS_HUD_CERT"):
+        ssl = {"ssl_certfile": os.environ["JARVIS_HUD_CERT"], "ssl_keyfile": os.environ["JARVIS_HUD_KEY"]}
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning", forwarded_allow_ips="127.0.0.1", **ssl)
