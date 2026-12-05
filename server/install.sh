@@ -21,12 +21,26 @@ case "$(uname -m)" in
 esac
 
 dl() { # dl <url> <datei>
-  if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$2" "$1"; else wget -qO "$2" "$1"; fi
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$2" "$1"; else wget -q --tries=5 --timeout=60 -O "$2" "$1"; fi
 }
 
 export UV_PYTHON_INSTALL_DIR="$R/tools/python"
 export UV_CACHE_DIR="$R/tools/uv-cache"
+# Langsame oder wackelige Verbindung zu PyPI: laengere Wartezeit, mehr Versuche, weniger gleichzeitige Downloads.
+# Fertige Downloads bleiben im Cache, ein erneuter Versuch macht dort weiter.
+export UV_HTTP_TIMEOUT=300 UV_HTTP_RETRIES=8 UV_CONCURRENT_DOWNLOADS=4
 UV="$R/tools/bin/uv"
+retry() {  # retry <befehl...>: bis zu 4 Versuche mit Pause
+  local n
+  for n in 1 2 3 4; do
+    "$@" && return 0
+    [[ $n == 4 ]] && break
+    echo "Download fehlgeschlagen, neuer Versuch $((n + 1))/4 in $((n * 15)) s ..."
+    sleep $((n * 15))
+  done
+  echo "FEHLER: Download nach 4 Versuchen fehlgeschlagen. Bitte spaeter erneut 'Update' klicken."
+  return 1
+}
 
 echo "[1/6] uv"
 if [[ ! -x "$UV" ]]; then
@@ -44,11 +58,11 @@ rm -rf openjarvis.new && mkdir openjarvis.new
 tar -xzf oj.tgz -C openjarvis.new --strip-components=1 && rm -f oj.tgz
 if [[ -d openjarvis/.venv ]]; then mv openjarvis/.venv openjarvis.new/.venv; fi
 rm -rf openjarvis && mv openjarvis.new openjarvis
-(cd openjarvis && "$UV" sync --frozen --no-dev --python 3.12 --extra server --extra speech)
+(cd openjarvis && retry "$UV" sync --frozen --no-dev --python 3.12 --extra server --extra speech)
 
 echo "[3/6] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv
-"$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
+retry "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
 V=de_DE-thorsten-high
 if [[ ! -s "tts/voices/$V.onnx" ]]; then
   base="https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high"
