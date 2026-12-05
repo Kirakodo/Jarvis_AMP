@@ -1,9 +1,10 @@
 # Jarvis am PC mit dem Gehirn auf dem AMP-Server.
 # Laeuft lokal: HUD (mit Spracherkennung) und Piper-Stimme.
-# Zum Server geht nur Text: /api/... -> https://<server>.<tailnet>.ts.net/api/...
+# Zum Server geht nur Text: /api/... -> https://<server>:8765/api/...
 #
 # Einmalig anlegen: %USERPROFILE%\.openjarvis\remote.json
-#   { "url": "https://jarvis.DEIN-TAILNET.ts.net", "password": "HUD-Passwort" }
+#   { "url": "https://SERVER-ADRESSE:8765", "password": "HUD-Passwort" }
+# Server-Zertifikat (eigenes, wird festgepinnt): %USERPROFILE%\.openjarvis\jarvis-server.pem
 $ErrorActionPreference = 'SilentlyContinue'
 
 $cfgDir  = Join-Path $env:USERPROFILE '.openjarvis'
@@ -35,6 +36,8 @@ $startedHud = $null
 if (-not (Test-Url "$($hudUrl)stats")) {
     $env:JARVIS_BACKEND = ($remote.url.TrimEnd('/') + '/api')
     $env:JARVIS_BACKEND_PASSWORD = $remote.password
+    $pem = Join-Path $cfgDir 'jarvis-server.pem'
+    if (Test-Path $pem) { $env:JARVIS_BACKEND_CERT = $pem } else { Write-Log 'jarvis-server.pem fehlt - Verbindung zum Server wird scheitern' }
     $env:PYTHONIOENCODING = 'utf-8'
     $startedHud = Start-Process $venvPy -ArgumentList '-I', "`"$(Join-Path $hudDir 'hud_server.py')`"" -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $hudDir 'hud-out.log') -RedirectStandardError (Join-Path $hudDir 'hud-err.log')

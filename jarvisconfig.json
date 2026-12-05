@@ -1,22 +1,5 @@
 [
     {
-        "DisplayName": "Zugang",
-        "Category": "Jarvis",
-        "Subcategory": "Zugang:lock:1",
-        "Description": "Wie Jarvis von aussen erreichbar ist. Alle Varianten nutzen HTTPS und das HUD-Passwort.",
-        "Keywords": "zugang,oeffentlich,funnel,vpn",
-        "FieldName": "Access",
-        "InputType": "enum",
-        "ParamFieldName": "Access",
-        "IncludeInCommandLine": false,
-        "DefaultValue": "public",
-        "EnumValues": {
-            "public": "Oeffentlich per Tailscale-Adresse (empfohlen, echtes Zertifikat)",
-            "direct": "Oeffentlich ueber AMP-Port (eigenes Zertifikat, Browser-Warnung)",
-            "tailnet": "Nur eigene Geraete (Tailscale-App noetig)"
-        }
-    },
-    {
         "DisplayName": "HUD-Passwort",
         "Category": "Jarvis",
         "Subcategory": "Zugang:lock:1",
@@ -27,32 +10,6 @@
         "ParamFieldName": "HudPassword",
         "IncludeInCommandLine": false,
         "DefaultValue": "",
-        "EnumValues": {}
-    },
-    {
-        "DisplayName": "Tailscale Auth-Key",
-        "Category": "Jarvis",
-        "Subcategory": "Zugang:lock:1",
-        "Description": "Einmal-Schluessel aus login.tailscale.com > Settings > Keys. Wird nur auf dem Server gebraucht, nicht auf Handy oder PC. Im Modus 'AMP-Port' nicht noetig.",
-        "Keywords": "tailscale,authkey,vpn",
-        "FieldName": "TailscaleAuthKey",
-        "InputType": "password",
-        "ParamFieldName": "TailscaleAuthKey",
-        "IncludeInCommandLine": false,
-        "DefaultValue": "",
-        "EnumValues": {}
-    },
-    {
-        "DisplayName": "Tailscale-Name",
-        "Category": "Jarvis",
-        "Subcategory": "Zugang:lock:1",
-        "Description": "Name des Servers im Tailnet. Ergibt die Adresse https://<name>.<tailnet>.ts.net",
-        "Keywords": "tailscale,hostname",
-        "FieldName": "TailscaleHostname",
-        "InputType": "text",
-        "ParamFieldName": "TailscaleHostname",
-        "IncludeInCommandLine": false,
-        "DefaultValue": "jarvis",
         "EnumValues": {}
     },
     {

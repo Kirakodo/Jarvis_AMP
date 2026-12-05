@@ -4,10 +4,10 @@
 #
 # Ordner (relativ zu jarvis/):
 #   app/         dieses Repo (wird bei jedem Update ersetzt)
-#   tools/       uv, Python, Ollama, Tailscale
+#   tools/       uv, Python, Ollama
 #   openjarvis/  OpenJarvis-Quellcode und seine .venv
 #   tts/         Piper-Umgebung und Stimme
-#   data/        Gedaechtnis, Modelle, Tailscale-Zustand (bleibt bei Updates erhalten)
+#   data/        Gedaechtnis, Modelle, Zertifikat (bleibt bei Updates erhalten)
 set -euo pipefail
 
 R="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -28,7 +28,7 @@ export UV_PYTHON_INSTALL_DIR="$R/tools/python"
 export UV_CACHE_DIR="$R/tools/uv-cache"
 UV="$R/tools/bin/uv"
 
-echo "[1/6] uv"
+echo "[1/5] uv"
 if [[ ! -x "$UV" ]]; then
   dl "https://github.com/astral-sh/uv/releases/latest/download/uv-${UVARCH}-unknown-linux-gnu.tar.gz" uv.tgz
   tar -xzf uv.tgz -C tools/bin --strip-components=1
@@ -38,7 +38,7 @@ fi
 
 PY() { "$UV" run --no-project --python 3.12 python "$@"; }
 
-echo "[2/6] OpenJarvis"
+echo "[2/5] OpenJarvis"
 dl "https://codeload.github.com/open-jarvis/OpenJarvis/tar.gz/refs/heads/main" oj.tgz
 rm -rf openjarvis.new && mkdir openjarvis.new
 tar -xzf oj.tgz -C openjarvis.new --strip-components=1 && rm -f oj.tgz
@@ -46,7 +46,7 @@ if [[ -d openjarvis/.venv ]]; then mv openjarvis/.venv openjarvis.new/.venv; fi
 rm -rf openjarvis && mv openjarvis.new openjarvis
 (cd openjarvis && "$UV" sync --frozen --no-dev --python 3.12 --extra server --extra speech)
 
-echo "[3/6] Piper-Sprachdienst"
+echo "[3/5] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv
 "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
 V=de_DE-thorsten-high
@@ -56,7 +56,7 @@ if [[ ! -s "tts/voices/$V.onnx" ]]; then
   dl "$base/$V.onnx.json" "tts/voices/$V.onnx.json"
 fi
 
-echo "[4/6] Ollama"
+echo "[4/5] Ollama"
 mkdir -p tools/ollama
 dl "https://github.com/ollama/ollama/releases/latest/download/ollama-linux-${ARCH}.tar.zst" ollama.tar.zst
 rm -rf tools/ollama/*
@@ -68,16 +68,7 @@ PYEOF
 rm -f ollama.tar.zst
 tools/ollama/bin/ollama --version || true
 
-echo "[5/6] Tailscale"
-dl "https://pkgs.tailscale.com/stable/?mode=json" ts.json
-TSFILE=$(PY -c "import json; print(json.load(open('ts.json'))['Tarballs']['$ARCH'])")
-rm -f ts.json
-dl "https://pkgs.tailscale.com/stable/$TSFILE" ts.tgz
-rm -rf tools/tailscale && mkdir tools/tailscale
-tar -xzf ts.tgz -C tools/tailscale --strip-components=1 && rm -f ts.tgz
-tools/tailscale/tailscale version | head -1
-
-echo "[6/6] Grundeinstellungen"
+echo "[5/5] Grundeinstellungen"
 mkdir -p data/.openjarvis
 [[ -f data/.openjarvis/config.toml ]] || cp app/server/config.toml data/.openjarvis/config.toml
 if [[ ! -s data/api.key ]]; then
@@ -86,4 +77,5 @@ if [[ ! -s data/api.key ]]; then
 fi
 chmod +x app/server/*.sh
 
+rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
 echo "Installation fertig."

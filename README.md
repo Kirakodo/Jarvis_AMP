@@ -9,41 +9,47 @@ ohne VPN-App auf Handy oder PC, und mit Passwort geschützt.
 | Server (AMP-Instanz) | OpenJarvis-Server, Ollama (`qwen3.5:2b`), Gedächtnis, Piper-Stimme, HUD für das Handy |
 | PC | HUD mit Spracherkennung (faster-whisper), Piper-Stimme, Mikrofon, Lautsprecher |
 
-Zugang (in AMP unter **Configuration → Jarvis → Zugang** wählbar):
-
-| Zugang | Adresse | Hinweis |
-| --- | --- | --- |
-| Öffentlich per Tailscale-Adresse (Standard) | `https://jarvis.<tailnet>.ts.net` | Echtes Zertifikat, kein Port nötig. Tailscale nur auf dem Server. |
-| Öffentlich über AMP-Port | `https://<Server-IP>:8765` | Eigenes Zertifikat: Browser-Warnung einmal bestätigen. |
-| Nur eigene Geräte | `https://jarvis.<tailnet>.ts.net` | Tailscale-App auf jedem Gerät nötig. |
+Zugang: `https://<Server-Adresse>:8765` (AMP-Port). Eigenes HTTPS-Zertifikat, der Browser zeigt
+beim ersten Besuch einmal eine Warnung. Kein VPN nötig.
 
 Updates: In der Instanz auf **Update** klicken. Das lädt immer den neuesten Stand von `main`.
 Ein erneutes **Fetch** in AMP ist nur nötig, wenn sich die AMP-Einstellungen selbst ändern.
+Daten in `jarvis/data/` (Gedächtnis, Modelle, Zertifikat) bleiben bei Updates erhalten.
 
 ## Inhalt
 
 - `jarvis.kvp`, `jarvisconfig.json`, `jarvisupdates.json`, `jarvisports.json`, `manifest.json`: AMP-Vorlage
 - `server/install.sh`: installiert alles im Instanz-Ordner (ohne root)
-- `server/start.sh`: startet Tailscale, Ollama, OpenJarvis, Piper und HUD
+- `server/start.sh`: startet Ollama, OpenJarvis, Piper und HUD (HTTPS auf dem AMP-Port)
+- `server/make_cert.py`: erzeugt das eigene HTTPS-Zertifikat
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
 - `client/start-jarvis-remote.ps1`: Starter für den PC
 
 ## Einrichtung
 
-Siehe die Schritt-für-Schritt-Anleitung im Projekt. Kurzform:
+1. AMP: **Configuration → Instance Deployment → Configuration Repositories** `Kirakodo/Jarvis_AMP:main` eintragen, **Fetch**.
+2. Instanz **Jarvis (OpenJarvis)** anlegen, unter **Configuration → Jarvis** ein HUD-Passwort (mind. 12 Zeichen) setzen.
+3. **Update**, dann **Start**. Fertig bei `Jarvis ist bereit`.
+4. Port 8765 TCP muss von außen erreichbar sein (AMP-Port, ggf. Firewall des Hosters).
+5. Handy/Browser: `https://<Server-Adresse>:8765`, Warnung einmal bestätigen, mit HUD-Passwort anmelden.
 
-1. Tailscale-Konto, Funnel erlauben, Auth-Key erzeugen (nur für Zugang per Tailscale-Adresse).
-2. AMP: **Configuration → Instance Deployment → Configuration Repositories** `Kirakodo/Jarvis_AMP:main`, **Fetch**.
-3. Instanz **Jarvis (OpenJarvis)** anlegen, HUD-Passwort (mind. 12 Zeichen) und Auth-Key setzen, **Update**, **Start**.
-4. Gedächtnis (`*.db`) per AMP-Dateimanager nach `jarvis/data/.openjarvis/` hochladen.
-5. PC: `hud_server.py` und `client/start-jarvis-remote.ps1` holen, `remote.json` anlegen.
+### PC (Spracherkennung lokal, nur Text zum Server)
+
+In `%USERPROFILE%\.openjarvis\`:
+
+- `hud\hud_server.py` durch `server/hud/hud_server.py` aus diesem Repo ersetzen.
+- `launcher\start-jarvis-remote.ps1` aus `client/` ablegen.
+- `remote.json`: `{ "url": "https://<Server-Adresse>:8765", "password": "<HUD-Passwort>" }`
+- `jarvis-server.pem`: das Server-Zertifikat, wird festgepinnt. Holen mit
+  `python -c "import ssl; print(ssl.get_server_certificate(('<Server-Adresse>', 8765)))" > jarvis-server.pem`
+  und den Fingerabdruck mit der AMP-Konsole vergleichen (`Zertifikat-Fingerabdruck`).
 
 ## Sicherheit
 
 - Nach außen ist nur das HUD erreichbar, immer per HTTPS. Ollama, Piper und OpenJarvis lauschen nur auf `127.0.0.1`.
-- HUD-Passwort mit mindestens 12 Zeichen, nach 10 Fehlversuchen wird die Adresse 15 Minuten gesperrt.
+- HUD-Passwort mit mindestens 12 Zeichen. Nach 10 Fehlversuchen wird die Adresse 15 Minuten gesperrt.
 - Der OpenJarvis-API-Schlüssel wird beim Installieren erzeugt (`jarvis/data/api.key`) und verlässt den Server nie.
-- Das HUD ist zusätzlich mit Passwort geschützt.
+- Der PC prüft das Server-Zertifikat gegen die gepinnte Datei `jarvis-server.pem`.
 - Dieses Repo ist öffentlich: keine Schlüssel, Passwörter oder Datenbanken einchecken.
 
 ## Fehlersuche
