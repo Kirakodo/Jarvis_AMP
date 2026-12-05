@@ -1,0 +1,6 @@
+*.db
+*.db-*
+*.key
+remote.json
+.env
+__pycache__/

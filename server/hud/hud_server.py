@@ -5,11 +5,23 @@
 * /api/...    -> leitet an den OpenJarvis-Server (127.0.0.1:8000) weiter,
                  inkl. Streaming; dadurch braucht die Seite kein CORS.
 
-Lauscht nur auf 127.0.0.1.
+Lauscht standardmaessig nur auf 127.0.0.1.
+
+Server-Betrieb (AMP): alles ueber Umgebungsvariablen.
+* JARVIS_HUD_HOST      Bind-Adresse (Standard 127.0.0.1)
+* JARVIS_HUD_PASSWORD  wenn gesetzt: Login per HTTP-Basic (Benutzer egal)
+* OPENJARVIS_API_KEY   wird serverseitig an den Jarvis-Server gehaengt
+* JARVIS_OLLAMA        Ollama-Adresse fuer /models
+
+PC-Betrieb (Sprache wird am PC erkannt, nur Text geht zum Server):
+* JARVIS_BACKEND           https://<server>.<tailnet>.ts.net/api
+* JARVIS_BACKEND_PASSWORD  HUD-Passwort des Servers
 """
 
 from __future__ import annotations
 
+import base64
+import hmac
 import io
 import os
 import time
@@ -24,10 +36,34 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 HERE = Path(__file__).resolve().parent
 BACKEND = os.environ.get("JARVIS_BACKEND", "http://127.0.0.1:8000")
 PORT = int(os.environ.get("JARVIS_HUD_PORT", "8765"))
+HOST = os.environ.get("JARVIS_HUD_HOST", "127.0.0.1")
+PASSWORD = os.environ.get("JARVIS_HUD_PASSWORD", "")
+API_KEY = os.environ.get("OPENJARVIS_API_KEY", "")
+OLLAMA = os.environ.get("JARVIS_OLLAMA", "http://127.0.0.1:11434")
+# PC-Betrieb: Passwort des Server-HUDs, wenn JARVIS_BACKEND auf den Server zeigt
+BACKEND_PASSWORD = os.environ.get("JARVIS_BACKEND_PASSWORD", "")
 
 app = FastAPI(title="Jarvis HUD", docs_url=None, redoc_url=None)
 client = httpx.AsyncClient(base_url=BACKEND, timeout=httpx.Timeout(300.0, connect=5.0))
 psutil.cpu_percent(None)  # erster Aufruf liefert sonst 0
+
+
+def _password_ok(header: str) -> bool:
+    if not header.lower().startswith("basic "):
+        return False
+    try:
+        _, _, pw = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+    except Exception:
+        return False
+    return hmac.compare_digest(pw.encode(), PASSWORD.encode())
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    """Einfacher Passwortschutz, nur aktiv wenn JARVIS_HUD_PASSWORD gesetzt ist."""
+    if PASSWORD and not _password_ok(request.headers.get("authorization", "")):
+        return Response("Login noetig", status_code=401, headers={"WWW-Authenticate": 'Basic realm="Jarvis"'})
+    return await call_next(request)
 
 
 @app.get("/")
@@ -38,7 +74,7 @@ async def index() -> FileResponse:
 @app.get("/stats")
 async def stats() -> JSONResponse:
     vm = psutil.virtual_memory()
-    disk = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+    disk = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else "/")
     data = {
         "cpu": psutil.cpu_percent(None),
         "cpu_count": psutil.cpu_count(),
@@ -65,7 +101,7 @@ async def models() -> JSONResponse:
     """Lokal installierte Ollama-Modelle."""
     try:
         async with httpx.AsyncClient(timeout=5.0) as c:
-            r = await c.get("http://127.0.0.1:11434/api/tags")
+            r = await c.get(OLLAMA + "/api/tags")
             names = [m["name"] for m in r.json().get("models", [])]
     except Exception:
         names = []
@@ -87,12 +123,16 @@ async def tts_proxy(path: str, request: Request):
         return JSONResponse({"detail": "Sprachdienst nicht erreichbar"}, status_code=502)
 
 
-HOP_HEADERS = {"host", "content-length", "connection", "accept-encoding", "origin", "referer"}
+HOP_HEADERS = {"host", "content-length", "connection", "accept-encoding", "origin", "referer", "authorization"}
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 async def proxy(path: str, request: Request):
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
+    if API_KEY:  # Schluessel bleibt auf dem Server, nie im Browser
+        headers["Authorization"] = f"Bearer {API_KEY}"
+    elif BACKEND_PASSWORD:
+        headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
     body = await request.body()
     try:
         req = client.build_request(
@@ -179,4 +219,4 @@ threading.Thread(target=_stt_get, daemon=True).start()
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

@@ -6,13 +6,14 @@ POST /synthesize  JSON {"text": "...", "length_scale": 1.0, "noise_scale": 0.667
 GET  /voices      -> Liste der vorhandenen Stimmen
 GET  /health
 
-Lauscht nur auf 127.0.0.1:8766. Die Stimme bleibt im Speicher, dadurch sind Antworten schnell.
+Lauscht nur auf 127.0.0.1 (Port 8766, per JARVIS_TTS_PORT aenderbar). Die Stimme bleibt im Speicher, dadurch sind Antworten schnell.
 """
 
 from __future__ import annotations
 
 import io
 import json
+import os
 import threading
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,9 +22,9 @@ from pathlib import Path
 from piper_tts import PiperVoice, SynthesisConfig
 
 HERE = Path(__file__).resolve().parent
-VOICE_DIR = HERE / "voices"
+VOICE_DIR = Path(os.environ.get("JARVIS_VOICE_DIR", HERE / "voices"))
 DEFAULT_VOICE = "de_DE-thorsten-high"
-PORT = 8766
+PORT = int(os.environ.get("JARVIS_TTS_PORT", "8766"))
 
 _voices: dict[str, PiperVoice] = {}
 _lock = threading.Lock()

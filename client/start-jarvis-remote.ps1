@@ -1,0 +1,60 @@
+# Jarvis am PC mit dem Gehirn auf dem AMP-Server.
+# Laeuft lokal: HUD (mit Spracherkennung) und Piper-Stimme.
+# Zum Server geht nur Text: /api/... -> https://<server>.<tailnet>.ts.net/api/...
+#
+# Einmalig anlegen: %USERPROFILE%\.openjarvis\remote.json
+#   { "url": "https://jarvis.DEIN-TAILNET.ts.net", "password": "HUD-Passwort" }
+$ErrorActionPreference = 'SilentlyContinue'
+
+$cfgDir  = Join-Path $env:USERPROFILE '.openjarvis'
+$hudDir  = Join-Path $cfgDir 'hud'
+$ttsDir  = Join-Path $cfgDir 'tts'
+$repo    = Join-Path $env:USERPROFILE 'OpenJarvis'
+$venvPy  = Join-Path $repo '.venv\Scripts\python.exe'
+$logFile = Join-Path $cfgDir 'launcher\launcher.log'
+$hudUrl  = 'http://127.0.0.1:8765/'
+$hudProfile = Join-Path $hudDir 'edge-profile'
+
+function Write-Log($msg) { "$(Get-Date -Format s)  [remote] $msg" | Out-File -FilePath $logFile -Append -Encoding utf8 }
+function Test-Url($url) { try { $null = Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 2; return $true } catch { return $false } }
+
+$remote = Get-Content (Join-Path $cfgDir 'remote.json') -Raw | ConvertFrom-Json
+if (-not $remote.url) { Write-Log 'remote.json fehlt oder ohne url'; exit 1 }
+
+$edgeExe = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+if (-not (Test-Path $edgeExe)) { $edgeExe = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
+function Test-HudOpen { [bool](Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*$hudProfile*" }) }
+function Open-Hud {
+    Start-Process $edgeExe -ArgumentList "--app=$hudUrl", "--user-data-dir=`"$hudProfile`"", '--window-size=1500,920', '--no-first-run', '--no-default-browser-check', `
+        '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'
+}
+if (Test-HudOpen) { Open-Hud; exit }
+
+# 1) Lokales HUD: Spracherkennung hier, Befehle als Text an den Server
+$startedHud = $null
+if (-not (Test-Url "$($hudUrl)stats")) {
+    $env:JARVIS_BACKEND = ($remote.url.TrimEnd('/') + '/api')
+    $env:JARVIS_BACKEND_PASSWORD = $remote.password
+    $env:PYTHONIOENCODING = 'utf-8'
+    $startedHud = Start-Process $venvPy -ArgumentList '-I', "`"$(Join-Path $hudDir 'hud_server.py')`"" -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput (Join-Path $hudDir 'hud-out.log') -RedirectStandardError (Join-Path $hudDir 'hud-err.log')
+    Remove-Item Env:JARVIS_BACKEND_PASSWORD
+    Write-Log "HUD gestartet (PID $($startedHud.Id)), Server $($remote.url)"
+    for ($i = 0; $i -lt 30 -and -not (Test-Url "$($hudUrl)stats"); $i++) { Start-Sleep 1 }
+}
+
+# 2) Lokale Stimme (Piper)
+$startedTts = $null
+if ((Test-Path (Join-Path $ttsDir '.venv\Scripts\python.exe')) -and -not (Test-Url 'http://127.0.0.1:8766/health')) {
+    $startedTts = Start-Process (Join-Path $ttsDir '.venv\Scripts\python.exe') -ArgumentList '-I', "`"$(Join-Path $ttsDir 'tts_server.py')`"" `
+        -WorkingDirectory $ttsDir -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput (Join-Path $ttsDir 'tts-out.log') -RedirectStandardError (Join-Path $ttsDir 'tts-err.log')
+    Write-Log "Sprachdienst gestartet (PID $($startedTts.Id))"
+}
+
+Open-Hud
+Start-Sleep 4
+while (Test-HudOpen) { Start-Sleep 3 }
+Write-Log 'HUD geschlossen - raeume auf'
+if ($startedHud) { & taskkill.exe /PID $startedHud.Id /T /F | Out-Null }
+if ($startedTts) { & taskkill.exe /PID $startedTts.Id /T /F | Out-Null }
