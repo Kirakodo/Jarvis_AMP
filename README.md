@@ -59,6 +59,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - `client/start-jarvis-remote.ps1`: Starter für den PC
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
 - `client/jarvis.ico`: Icon für die Desktop-Verknüpfung
+- `docs/PHASENPLAN.md`: geplante HUD-Funktionen in drei Phasen (noch nicht freigegeben)
 
 ## Einrichtung
 
