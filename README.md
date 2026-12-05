@@ -144,6 +144,25 @@ In `%USERPROFILE%\.openjarvis\`:
   Schließen mit **Alt+F4**. Wirkt ab dem nächsten Start über die Verknüpfung.
 - Am Handy startet das Vollbild beim ersten Tippen (Browser erlauben es erst dann). iPhone-Safari kann kein Vollbild für Webseiten.
 
+### Handy-Modus
+
+**Einstellungen → Anzeige → Handy-Modus**: Automatisch (Standard, an bei Handys und schmalen Fenstern), An oder Aus.
+Zeigt nur den Kern und die Unterhaltung, große Knöpfe und unten einen runden Mikrofon-Knopf:
+einmal tippen zum Sprechen, nochmal tippen zum Senden.
+
+### Autostart (PC)
+
+**Einstellungen → Anzeige → Mit Windows starten**: legt `Jarvis HUD.cmd` in den Windows-Autostart-Ordner
+(startet `launcher\start-jarvis-remote.ps1`). Haken raus entfernt die Datei wieder. Nur am PC sichtbar.
+
+### Updates
+
+- Das HUD prüft beim Öffnen und alle 6 Stunden auf GitHub, ob es eine neue Version gibt. Dann erscheint oben ein gelbes **Update**.
+- **PC:** Unter **Einstellungen → Updates → Jetzt aktualisieren** lädt das HUD die neuen PC-Dateien selbst
+  (`hud_server.py`, `index.html`, `assets`, Starter) und startet neu. Kein Kopieren mehr nötig.
+- **Server:** Das HUD zeigt nur den Hinweis. Aktualisieren wie immer in AMP mit **Update**, dann **Restart**.
+- Geprüft wird `main`. Anderer Zweig: `JARVIS_REPO_BRANCH` in `jarvis/data/settings.env`.
+
 ## Design
 
 <img src="assets/logo.svg" alt="Jarvis Logo" width="120" align="right">

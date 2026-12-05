@@ -203,6 +203,37 @@
   .send-btn.stop { background: var(--bad); }
 
   body.hide-cursor, body.hide-cursor * { cursor: none !important; }
+  /* ---------- Update-Hinweis ---------- */
+  .chip.update { border-color: var(--warn); color: var(--warn); cursor: pointer; }
+  .upd-box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.5; }
+  .upd-box b { color: var(--accent); font-family: var(--mono); font-weight: 500; }
+  .upd-box .warn { color: var(--warn); }
+  /* ---------- Handy-Modus ---------- */
+  .m-mic { display: none; }
+  body.mobile header { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 6px; }
+  body.mobile header .head-center, body.mobile #head-weather, body.mobile #btn-layout, body.mobile header .brand h1 { display: none; }
+  body.mobile header .icon-btn { font-size: 0; gap: 0; padding: 8px; }
+  body.mobile header .icon-btn svg.i { width: 20px; height: 20px; }
+  body.mobile #grid { display: flex !important; flex-direction: column; gap: 8px; padding: 6px 8px 8px; }
+  body.mobile .col { display: contents; }
+  body.mobile .panel:not([data-panel="core"]):not([data-panel="chat"]) { display: none !important; }
+  body.mobile .panel-head .drag-handle { display: none; }
+  body.mobile [data-panel="core"] { order: 1; flex: none !important; display: flex !important; }
+  body.mobile [data-panel="core"] .panel-head { display: none; }
+  body.mobile .core-wrap { min-height: 0; padding: 4px 0; gap: 8px; }
+  body.mobile .core { width: min(34vh, 60vw) !important; height: min(34vh, 60vw) !important; }
+  body.mobile .core-controls .round-btn { width: 54px; height: 54px; }
+  body.mobile .core-controls #btn-mic { display: none; }
+  body.mobile [data-panel="chat"] { order: 2; flex: 1 1 auto; min-height: 0; display: flex !important; padding-bottom: 92px; }
+  body.mobile .composer textarea { font-size: 17px; }
+  body.mobile .m-mic { display: flex; position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    width: 76px; height: 76px; border-radius: 50%; align-items: center; justify-content: center; z-index: 30;
+    background: radial-gradient(circle at 50% 40%, rgba(34,211,238,.35), rgba(13,24,38,.95)); border: 2px solid var(--accent);
+    box-shadow: 0 0 24px rgba(34,211,238,.35); touch-action: manipulation; }
+  body.mobile .m-mic svg.i { width: 32px; height: 32px; }
+  body.mobile .m-mic.rec { border-color: var(--bad); box-shadow: 0 0 30px rgba(255,107,107,.55); animation: mpulse 1.2s infinite; }
+  @keyframes mpulse { 50% { transform: translateX(-50%) scale(1.08); } }
+  body.mobile .toast { left: 12px; right: 12px; bottom: 104px; text-align: center; }
   /* ---------- Einstellungen ---------- */
   .drawer-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 40; }
   .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 360px; max-width: 100%; background: #0b1520; border-left: 1px solid var(--line-strong); z-index: 41; transform: translateX(100%); transition: transform .2s ease; display: flex; flex-direction: column; }
@@ -325,6 +356,7 @@
   </div>
   <div class="head-center" id="head-clock">--:--:--<span>|</span>--</div>
   <div class="head-right">
+    <span class="chip update" id="head-update" title="Update verfügbar" hidden>Update</span>
     <span class="chip" id="head-weather" title="Wetter">–</span>
     <button class="icon-btn" data-act="kg-open" title="Wissens-Netz: Jarvis' Gedächtnis als Grafik"><svg class="i"><use href="#i-net"/></svg>Wissen</button>
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
@@ -339,6 +371,8 @@
   <div class="col" data-col="center"></div>
   <div class="col" data-col="right"></div>
 </main>
+
+<button class="m-mic" id="m-mic" data-act="mic" title="Tippen zum Sprechen, nochmal tippen zum Senden"><svg class="i"><use href="#i-mic"/></svg></button>
 
 <div class="edit-banner">
   <span>Kacheln an den Griffen ziehen, um sie zu verschieben.</span>
@@ -507,6 +541,14 @@
     <h3>Anzeige</h3>
     <div class="row"><label for="opt-kiosk">Immer im Vollbild starten (ohne Taskleiste und Fensterknöpfe, Mauszeiger verschwindet nach 3 Sekunden)</label><input type="checkbox" class="switch" id="opt-kiosk"></div>
     <p class="hint">Am PC wirkt das ab dem nächsten Start über die Verknüpfung. Schließen im Vollbild: Alt+F4.</p>
+    <div class="row"><label for="opt-mobile">Handy-Modus (große Knöpfe, nur Kern und Unterhaltung, Sprechen per Tippen)</label>
+      <select id="opt-mobile"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
+    <div class="row" id="row-autostart" hidden><label for="opt-autostart">Mit Windows starten (Autostart)</label><input type="checkbox" class="switch" id="opt-autostart"></div>
+
+    <h3>Updates</h3>
+    <div class="upd-box" id="upd-box">Prüfe …</div>
+    <button class="wide-btn" id="btn-update" hidden>Jetzt aktualisieren</button>
+    <button class="wide-btn" id="btn-update-check">Nach Updates suchen</button>
 
     <h3>Wetter</h3>
     <div class="row"><label for="opt-geo">Standort automatisch</label><input type="checkbox" class="switch" id="opt-geo"></div>
@@ -589,7 +631,7 @@ const DEFAULT_LAYOUT = {
   hidden: [],
   widthLeft: 300, widthRight: 400,
 };
-const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false };
+const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false, mobile: "auto" };
 
 const load = (k, d) => { try { return Object.assign(structuredClone(d), JSON.parse(localStorage.getItem(k) || "{}")); } catch { return structuredClone(d); } };
 let layout = load("jarvis.layout", DEFAULT_LAYOUT);
@@ -733,7 +775,7 @@ function syncSettingsUI() {
   $("#w-left").value = layout.widthLeft; $("#w-right").value = layout.widthRight;
   $("#opt-voice").checked = settings.voice;
   $("#opt-autosend").checked = settings.autosend; $("#opt-geo").checked = settings.geo; $("#opt-city").value = settings.city;
-  $("#opt-kiosk").checked = !!settings.kiosk;
+  $("#opt-kiosk").checked = !!settings.kiosk; $("#opt-mobile").value = settings.mobile || "auto";
   updateVoiceButton();
 }
 $("#w-left").oninput = e => { layout.widthLeft = +e.target.value; saveLayout(); renderLayout(); };
@@ -741,6 +783,7 @@ $("#w-right").oninput = e => { layout.widthRight = +e.target.value; saveLayout()
 $("#opt-voice").onchange = e => { settings.voice = e.target.checked; saveSettings(); updateVoiceButton(); };
 $("#opt-wake").onchange = e => setWake(e.target.checked);
 $("#opt-autosend").onchange =e => { settings.autosend = e.target.checked; saveSettings(); };
+$("#opt-mobile").onchange = e => { settings.mobile = e.target.value; saveSettings(); applyMobile(); };
 $("#opt-kiosk").onchange = e => { settings.kiosk = e.target.checked; saveSettings(); if (settings.kiosk) enterFullscreen(); };
 $("#opt-geo").onchange = e => { settings.geo = e.target.checked; saveSettings(); loadWeather(); };
 $("#opt-city").onchange = e => { settings.city = e.target.value.trim(); saveSettings(); loadWeather(); };
@@ -1651,6 +1694,63 @@ if (settings.kiosk && !isFull()) {
   addEventListener("pointerdown", once, { once: true, capture: true });
   addEventListener("keydown", once, { once: true, capture: true });
 }
+/* ================= Handy-Modus ================= */
+function applyMobile() {
+  const m = settings.mobile || "auto";
+  const on = m === "on" || (m === "auto" && (DEVICE_ID.startsWith("handy-") || matchMedia("(max-width: 760px)").matches));
+  document.body.classList.toggle("mobile", on);
+  if (on && document.body.classList.contains("editing")) setEditing(false);
+}
+applyMobile(); addEventListener("resize", applyMobile);
+new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))
+  .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
+
+/* ================= Autostart (nur am PC) ================= */
+(async () => {
+  try {
+    const r = await (await fetch("/local/autostart", { cache: "no-store" })).json();
+    if (!r.supported) return;
+    $("#row-autostart").hidden = false; $("#opt-autostart").checked = r.on;
+    $("#opt-autostart").onchange = async e => {
+      try {
+        const x = await (await fetch("/local/autostart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: e.target.checked }) })).json();
+        e.target.checked = !!x.on; toast(x.on ? "Jarvis startet jetzt mit Windows" : "Autostart aus");
+      } catch { toast("Autostart konnte nicht geändert werden"); }
+    };
+  } catch {}
+})();
+
+/* ================= Updates ================= */
+let updInfo = null;
+async function checkUpdates(manual) {
+  try {
+    const r = await fetch("/update/status", { cache: "no-store" }); if (!r.ok) throw 0;
+    updInfo = await r.json();
+  } catch { $("#upd-box").textContent = "Update-Prüfung nicht möglich (GitHub nicht erreichbar)."; return; }
+  const u = updInfo, srv = u.mode === "server" ? u : u.server;
+  const lines = [];
+  if (u.mode === "pc") lines.push(u.available ? `<span class="warn">PC: neue Version <b>${u.latest}</b> verfügbar</span> (installiert: <b>${u.current || "unbekannt"}</b>)` : `PC: aktuell (<b>${u.current}</b>)`);
+  if (srv) lines.push(srv.available ? `<span class="warn">Server: neue Version <b>${srv.latest}</b> verfügbar.</span> In AMP in der Instanz auf <b>Update</b> und dann <b>Restart</b> klicken.` : `Server: aktuell (<b>${srv.current || "?"}</b>)`);
+  else if (u.mode === "pc") lines.push("Server: Stand nicht abrufbar.");
+  $("#upd-box").innerHTML = lines.join("<br>");
+  $("#btn-update").hidden = !(u.mode === "pc" && u.available);
+  const any = (u.mode === "pc" && u.available) || (srv && srv.available);
+  $("#head-update").hidden = !any;
+  if (manual) toast(any ? "Update verfügbar" : "Alles aktuell");
+}
+$("#head-update").onclick = () => openDrawer(true);
+$("#btn-update-check").onclick = () => checkUpdates(true);
+$("#btn-update").onclick = async () => {
+  const b = $("#btn-update"); b.disabled = true; b.textContent = "Aktualisiere …";
+  try {
+    const r = await fetch("/update/install", { method: "POST" }); const x = await r.json();
+    if (!r.ok) throw new Error(x.detail || r.status);
+    toast(`Update ${x.version} installiert, HUD startet neu …`);
+    setTimeout(async function retry() { try { const t = await fetch("/stats", { cache: "no-store" }); if (t.ok) return location.reload(); } catch {} setTimeout(retry, 1000); }, 4000);
+  } catch (e) { toast("Update fehlgeschlagen: " + e.message); b.disabled = false; b.textContent = "Jetzt aktualisieren"; }
+};
+checkUpdates(false); setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
+
 /* Mauszeiger im Vollbild nach 3 Sekunden ohne Bewegung ausblenden */
 let _cursorTimer = null;
 function wakeCursor() {

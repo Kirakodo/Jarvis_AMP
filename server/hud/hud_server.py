@@ -613,7 +613,159 @@ async def graph():
     return JSONResponse(_graph_cache["data"], headers={"Cache-Control": "no-store"})
 
 
+# ---------------- Updates und Autostart ----------------
+import sys as _sys
+import tarfile as _tarfile
+import subprocess as _subprocess
+
+REPO = os.environ.get("JARVIS_REPO", "Kirakodo/Jarvis_AMP")
+REPO_BRANCH = os.environ.get("JARVIS_REPO_BRANCH", "") or "main"
+VERSION_FILE = Path(os.environ.get("JARVIS_VERSION_FILE", HERE / "VERSION"))
+IS_PC = bool(PREFS_UPSTREAM)
+_latest = {"sha": "", "t": 0.0}
+
+
+def _current_version() -> str:
+    try:
+        return VERSION_FILE.read_text(encoding="ascii").strip()
+    except OSError:
+        return ""
+
+
+async def _latest_version() -> str:
+    if time.time() - _latest["t"] > 1800 or not _latest["sha"]:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as c:
+                r = await c.get(f"https://api.github.com/repos/{REPO}/commits/{REPO_BRANCH}",
+                                headers={"Accept": "application/vnd.github.sha", "User-Agent": "jarvis-hud"})
+            if r.status_code == 200 and _re.fullmatch(r"[0-9a-f]{40}", r.text.strip()):
+                _latest.update(sha=r.text.strip(), t=time.time())
+        except httpx.HTTPError:
+            pass
+    return _latest["sha"]
+
+
+def _local_only(request: Request) -> JSONResponse | None:
+    """Nur am PC (lokales HUD) und nur aus dem HUD selbst (eigener Header, blockt fremde Webseiten)."""
+    if not IS_PC:
+        return JSONResponse({"detail": "Nur am PC verfuegbar"}, status_code=403)
+    if not request.headers.get("x-jarvis-device") or (request.client and request.client.host != "127.0.0.1"):
+        return JSONResponse({"detail": "Nicht erlaubt"}, status_code=403)
+    return None
+
+
+@app.get("/update/status")
+async def update_status():
+    cur, latest = _current_version(), await _latest_version()
+    out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7],
+           "available": bool(latest) and cur != latest}
+    if IS_PC:  # Stand des Servers mit abfragen
+        headers = {}
+        if BACKEND_PASSWORD:
+            headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
+        try:
+            async with httpx.AsyncClient(timeout=10.0, verify=_backend_verify()) as c:
+                r = await c.get(f"{PREFS_UPSTREAM}/update/status", headers=headers)
+            if r.status_code == 200:
+                out["server"] = r.json()
+        except (httpx.HTTPError, ValueError):
+            pass
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+# Welche Repo-Dateien am PC wohin gehoeren (relativ zu ~/.openjarvis/hud)
+_PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": "hud_server.py",
+             "client/start-jarvis-remote.ps1": "../launcher/start-jarvis-remote.ps1", "client/jarvis.ico": "../launcher/jarvis.ico"}
+
+
+def _install_update(sha: str) -> int:
+    import tempfile
+    url = f"https://codeload.github.com/{REPO}/tar.gz/{sha}"
+    with tempfile.TemporaryDirectory() as tmp:
+        tgz = Path(tmp) / "app.tgz"
+        with httpx.stream("GET", url, timeout=120.0, follow_redirects=True) as r:
+            r.raise_for_status()
+            with open(tgz, "wb") as f:
+                for chunk in r.iter_bytes():
+                    f.write(chunk)
+        n = 0
+        with _tarfile.open(tgz, "r:gz") as tar:
+            for m in tar.getmembers():
+                if not m.isfile():
+                    continue
+                rel = m.name.split("/", 1)[1] if "/" in m.name else ""
+                if rel in _PC_FILES:
+                    dest = (HERE / _PC_FILES[rel]).resolve()
+                elif rel.startswith("server/hud/assets/") and ".." not in rel:
+                    dest = (HERE / rel[len("server/hud/"):]).resolve()
+                else:
+                    continue
+                if not (str(dest).startswith(str(HERE.resolve())) or str(dest).startswith(str((HERE.parent / "launcher").resolve()))):
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                part = dest.with_name(dest.name + ".neu")
+                part.write_bytes(tar.extractfile(m).read())
+                part.replace(dest)
+                n += 1
+    VERSION_FILE.write_text(sha, encoding="ascii")
+    return n
+
+
+def _restart_self() -> None:
+    """Neue Version des HUD-Servers starten, dieser Prozess beendet sich danach."""
+    env = dict(os.environ, JARVIS_HUD_START_DELAY="3")
+    flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+    out = open(HERE / "hud-out.log", "ab")
+    _subprocess.Popen([_sys.executable, "-I", str(HERE / "hud_server.py")], env=env, cwd=str(HERE),
+                      stdout=out, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL, creationflags=flags)
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+
+
+@app.post("/update/install")
+async def update_install(request: Request):
+    if (err := _local_only(request)):
+        return err
+    sha = await _latest_version()
+    if not sha:
+        return JSONResponse({"detail": "GitHub nicht erreichbar"}, status_code=502)
+    try:
+        n = await asyncio.to_thread(_install_update, sha)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"detail": f"Update fehlgeschlagen: {e}"}, status_code=500)
+    _restart_self()
+    return JSONResponse({"ok": True, "files": n, "version": sha[:7]})
+
+
+def _startup_file() -> Path | None:
+    appdata = os.environ.get("APPDATA")
+    if os.name != "nt" or not appdata:
+        return None
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Jarvis HUD.cmd"
+
+
+@app.api_route("/local/autostart", methods=["GET", "POST"])
+async def autostart(request: Request):
+    f = _startup_file()
+    if not IS_PC or f is None:
+        return JSONResponse({"supported": False, "on": False})
+    if request.method == "POST":
+        if (err := _local_only(request)):
+            return err
+        try:
+            on = bool((await request.json()).get("on"))
+        except Exception:
+            return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+        launcher = (HERE.parent / "launcher" / "start-jarvis-remote.ps1").resolve()
+        if on:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f'@start "" powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{launcher}"\r\n', encoding="utf-8")
+        else:
+            f.unlink(missing_ok=True)
+    return JSONResponse({"supported": True, "on": f.exists()})
+
+
 if __name__ == "__main__":
+    time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     ssl = {}
     if os.environ.get("JARVIS_HUD_CERT"):
         ssl = {"ssl_certfile": os.environ["JARVIS_HUD_CERT"], "ssl_keyfile": os.environ["JARVIS_HUD_KEY"]}

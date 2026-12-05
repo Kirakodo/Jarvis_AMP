@@ -51,6 +51,7 @@ export JARVIS_BACKEND="http://127.0.0.1:8000"
 export JARVIS_TTS="http://127.0.0.1:8766"
 export JARVIS_VOICE_DIR="$R/tts/voices"
 export JARVIS_EVENT_LOG="$R/data/logs/events.log"
+export JARVIS_VERSION_FILE="$R/app/VERSION"   # fuer die Update-Anzeige im HUD
 export JARVIS_DATA_DIR="$R/data"        # u. a. Einstellungen je Geraet in data/devices/
 export PYTHONIOENCODING=utf-8
 mkdir -p data/logs data/tls

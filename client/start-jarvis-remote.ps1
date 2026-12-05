@@ -69,5 +69,10 @@ Open-Hud
 Start-Sleep 4
 while (Test-HudOpen) { Start-Sleep 3 }
 Write-Log 'HUD geschlossen - raeume auf'
-if ($startedHud) { & taskkill.exe /PID $startedHud.Id /T /F | Out-Null }
+if ($startedHud) {
+    # Auch einen nach Selbst-Update neu gestarteten HUD-Server beenden
+    & taskkill.exe /PID $startedHud.Id /T /F 2>$null | Out-Null
+    Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like "*$hudDir*hud_server.py*" } |
+        ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null }
+}
 if ($startedTts) { & taskkill.exe /PID $startedTts.Id /T /F | Out-Null }
