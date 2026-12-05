@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-110 -110 220 220" width="512" height="512" role="img" aria-label="Jarvis Logo">
+  <style>
+    @keyframes spin{to{transform:rotate(360deg)}}
+    @keyframes spinr{to{transform:rotate(-360deg)}}
+    .spin{animation:spin 24s linear infinite;transform-origin:0 0}
+    .spinr{animation:spinr 40s linear infinite;transform-origin:0 0}
+    @media (prefers-reduced-motion: reduce){.spin,.spinr{animation:none}}
+  </style>
+  <defs>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g filter="url(#glow)">
+    <g class="spinr">
+      <circle r="94" fill="none" stroke="#22D3EE" stroke-opacity="0.35" stroke-width="1"/>
+      <circle r="90" fill="none" stroke="#22D3EE" stroke-width="5" stroke-dasharray="1.2 4.45" stroke-opacity="0.7"/>
+    </g>
+    <g class="spin">
+      <circle r="76" fill="none" stroke="#22D3EE" stroke-width="7" stroke-dasharray="70 9.6" stroke-opacity="0.9"/>
+    </g>
+    <circle r="64" fill="none" stroke="#22D3EE" stroke-opacity="0.5" stroke-width="1.5" stroke-dasharray="2 3"/>
+    <polygon points="0,-50 43.3,-25 43.3,25 0,50 -43.3,25 -43.3,-25" fill="#06192A" stroke="#22D3EE" stroke-width="2.5"/>
+    <polygon points="0,-38 32.9,-19 32.9,19 0,38 -32.9,19 -32.9,-19" fill="none" stroke="#22D3EE" stroke-opacity="0.4" stroke-width="1"/>
+    <path d="M -8 -22 H 16 M 10 -22 V 6 A 13 13 0 0 1 -16 6" fill="none" stroke="#E6FDFF" stroke-width="7" stroke-linecap="square"/>
+    <line x1="-104" y1="0" x2="-82" y2="0" stroke="#22D3EE" stroke-width="2"/>
+    <line x1="82" y1="0" x2="104" y2="0" stroke="#22D3EE" stroke-width="2"/>
+  </g>
+</svg>

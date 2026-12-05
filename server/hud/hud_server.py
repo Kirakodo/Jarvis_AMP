@@ -105,6 +105,19 @@ async def index() -> FileResponse:
     return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-store"})
 
 
+ASSETS = (HERE / "assets").resolve()
+ASSET_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
+
+
+@app.get("/assets/{name:path}")
+async def assets(name: str) -> Response:
+    """Logo, Favicon und Schriften des HUD (nur Dateien aus server/hud/assets)."""
+    path = (ASSETS / name).resolve()
+    if not path.is_relative_to(ASSETS) or not path.is_file() or path.suffix not in ASSET_TYPES:
+        return Response("Nicht gefunden", status_code=404)
+    return FileResponse(path, media_type=ASSET_TYPES[path.suffix], headers={"Cache-Control": "max-age=86400"})
+
+
 @app.get("/stats")
 async def stats() -> JSONResponse:
     vm = psutil.virtual_memory()

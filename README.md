@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.png" alt="Jarvis, persönlicher KI-Assistent auf dem AMP-Server" width="100%"></p>
+
 # Jarvis auf dem AMP-Server
 
 Jarvis (OpenJarvis) läuft als Instanz in CubeCoders AMP. Das Gehirn sitzt auf dem Server,
@@ -24,6 +26,8 @@ Daten in `jarvis/data/` (Gedächtnis, Modelle, Zertifikat) bleiben bei Updates e
 - `server/make_cert.py`: erzeugt das eigene HTTPS-Zertifikat
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
 - `client/start-jarvis-remote.ps1`: Starter für den PC
+- `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
+- `client/jarvis.ico`: Icon für die Desktop-Verknüpfung
 
 ## Einrichtung
 
@@ -38,11 +42,31 @@ Daten in `jarvis/data/` (Gedächtnis, Modelle, Zertifikat) bleiben bei Updates e
 In `%USERPROFILE%\.openjarvis\`:
 
 - `hud\hud_server.py` durch `server/hud/hud_server.py` aus diesem Repo ersetzen.
+- Ordner `server/hud/assets/` nach `hud\assets\` kopieren und `server/hud/index.html` nach `hud\` (Logo, Schriften, neuer Look).
 - `launcher\start-jarvis-remote.ps1` aus `client/` ablegen.
+- Icon für die Verknüpfung: Rechtsklick auf **Jarvis HUD** → **Eigenschaften** → **Anderes Symbol…** → `client/jarvis.ico` wählen.
 - `remote.json`: `{ "url": "https://<Server-Adresse>:8765", "password": "<HUD-Passwort>" }`
 - `jarvis-server.pem`: das Server-Zertifikat, wird festgepinnt. Holen mit
   `python -c "import ssl; print(ssl.get_server_certificate(('<Server-Adresse>', 8765)))" > jarvis-server.pem`
   und den Fingerabdruck mit der AMP-Konsole vergleichen (`Zertifikat-Fingerabdruck`).
+
+## Design
+
+<img src="assets/logo.svg" alt="Jarvis Logo" width="120" align="right">
+
+Eigener HUD-Look, frei verwendbar, keine fremden Marken.
+
+| Farbe | Wert | Einsatz |
+| --- | --- | --- |
+| Void | `#050B14` | Hintergrund |
+| Deep Panel | `#0B2238` | Flächen |
+| Reactor Cyan | `#22D3EE` | Akzent, Linien |
+| Glow | `#7DF9FF` | Leuchten |
+| Text Light | `#E6FDFF` | Schrift |
+| Alert Amber | `#FFB547` | Warnungen |
+
+Schriften (SIL Open Font License, liegen in `server/hud/assets/fonts/`): **Orbitron** für Titel,
+**Rajdhani** für Text, **JetBrains Mono** für Daten. AMP zeigt `assets/amp.png` als Bild der Instanz.
 
 ## Sicherheit
 

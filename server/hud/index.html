@@ -4,23 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>J.A.R.V.I.S</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <style>
+  /* Schriften lokal mitgeliefert, Lizenz: SIL OFL 1.1 (assets/fonts/OFL-*.txt) */
+  @font-face { font-family: "Orbitron"; src: url("/assets/fonts/orbitron.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+  @font-face { font-family: "Rajdhani"; src: url("/assets/fonts/rajdhani-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Rajdhani"; src: url("/assets/fonts/rajdhani-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+  @font-face { font-family: "Rajdhani"; src: url("/assets/fonts/rajdhani-600.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+  @font-face { font-family: "JetBrains Mono"; src: url("/assets/fonts/jetbrains-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
   :root {
-    --bg: #070b12;
-    --bg2: #0b121d;
+    --bg: #050b14;
+    --bg2: #08182a;
     --panel: rgba(13, 24, 38, 0.82);
-    --line: rgba(96, 200, 230, 0.16);
-    --line-strong: rgba(96, 200, 230, 0.38);
-    --accent: #5fd4f0;
-    --accent-dim: rgba(95, 212, 240, 0.14);
-    --text: #d8e6f0;
-    --muted: #7b93a6;
+    --line: rgba(34, 211, 238, 0.16);
+    --line-strong: rgba(34, 211, 238, 0.40);
+    --accent: #22d3ee;
+    --accent-dim: rgba(34, 211, 238, 0.14);
+    --text: #cfeff7;
+    --muted: #7fa9b8;
     --ok: #4be39a;
-    --warn: #f2c14e;
+    --warn: #ffb547;
     --bad: #ff6b6b;
     --radius: 12px;
-    --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-    --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    --display: "Orbitron", var(--mono);
+    --sans: "Rajdhani", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -30,7 +38,7 @@
       radial-gradient(1200px 700px at 50% 45%, rgba(40, 110, 150, 0.16), transparent 60%),
       linear-gradient(180deg, var(--bg2), var(--bg));
     color: var(--text);
-    font: 14px/1.45 var(--sans);
+    font: 500 15px/1.45 var(--sans);
     overflow: hidden;
     display: flex; flex-direction: column;
   }
@@ -44,7 +52,8 @@
     background: rgba(7, 11, 18, 0.6);
   }
   .brand { display: flex; align-items: center; gap: 12px; }
-  .brand h1 { margin: 0; font: 600 18px/1 var(--mono); letter-spacing: .32em; color: #eaf6fb; }
+  .brand h1 { margin: 0; font: 700 18px/1 var(--display); letter-spacing: .32em; color: #e6fdff; text-shadow: 0 0 14px rgba(34, 211, 238, .55); }
+  .brand-logo { width: 34px; height: 34px; flex: none; filter: drop-shadow(0 0 6px rgba(34, 211, 238, .6)); }
   .chip {
     display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
     border-radius: 999px; font-size: 12px; border: 1px solid var(--line);
@@ -270,6 +279,7 @@
 
 <header>
   <div class="brand">
+    <img class="brand-logo" src="/assets/logo.svg" alt="">
     <h1>J.A.R.V.I.S</h1>
     <span class="chip" id="conn"><span class="dot"></span><span id="conn-text">Verbinde…</span></span>
   </div>

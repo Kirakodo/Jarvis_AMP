@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200" width="256" height="256" role="img" aria-label="Jarvis Icon">
+  <rect x="-100" y="-100" width="200" height="200" rx="44" fill="#06192A"/>
+  <circle r="80" fill="none" stroke="#22D3EE" stroke-width="12" stroke-dasharray="74 9.8"/>
+  <polygon points="0,-52 45,-26 45,26 0,52 -45,26 -45,-26" fill="#050B14" stroke="#22D3EE" stroke-width="4"/>
+  <path d="M -10 -24 H 17 M 11 -24 V 7 A 14 14 0 0 1 -17 7" fill="none" stroke="#E6FDFF" stroke-width="10" stroke-linecap="square"/>
+</svg>
