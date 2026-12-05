@@ -88,9 +88,72 @@ def _password_ok(header: str) -> bool:
     return hmac.compare_digest(pw.encode(), PASSWORD.encode())
 
 
+# ---------------- Ereignisse fuer die AMP-Konsole ----------------
+# Zeilen landen in JARVIS_EVENT_LOG; start.sh zeigt sie live in der Konsole.
+# Format "[Jarvis] Geraet verbunden: <id> (<ip>)" ist fuer AMPs Spielerliste gedacht.
+EVENT_LOG = os.environ.get("JARVIS_EVENT_LOG", "")
+PRESENCE_TIMEOUT = 120  # Sekunden ohne Anfrage -> getrennt
+_online: dict[str, dict] = {}   # geraet -> {"ip", "seen", "since", "requests"}
+_stats = {"requests": 0, "logins_failed": 0, "day": time.strftime("%Y-%m-%d")}
+
+
+def event(msg: str) -> None:
+    line = f"[Jarvis] {msg}"
+    if EVENT_LOG:
+        try:
+            with open(EVENT_LOG, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass
+    else:
+        print(line, flush=True)
+
+
+def _seen(device: str, ip: str) -> None:
+    now = time.time()
+    d = _online.get(device)
+    if d is None:
+        _online[device] = {"ip": ip, "seen": now, "since": now, "requests": 0}
+        event(f"Gerät verbunden: {device} ({ip})")
+    else:
+        if d["ip"] != ip:
+            event(f"Gerät {device} hat neue Adresse: {ip}")
+            d["ip"] = ip
+        d["seen"] = now
+
+
+async def _presence_loop() -> None:
+    last_status = 0.0
+    while True:
+        await asyncio.sleep(15)
+        now = time.time()
+        for dev, d in list(_online.items()):
+            if now - d["seen"] > PRESENCE_TIMEOUT:
+                mins = int((d["seen"] - d["since"]) / 60)
+                event(f"Gerät getrennt: {dev} ({d['ip']}) nach {mins} Min, {d['requests']} Anfragen")
+                del _online[dev]
+        if time.strftime("%Y-%m-%d") != _stats["day"]:
+            _stats.update(requests=0, logins_failed=0, day=time.strftime("%Y-%m-%d"))
+        if now - last_status >= 600:
+            last_status = now
+            vm = psutil.virtual_memory()
+            event(f"Status: {len(_online)} Gerät(e) online, {_stats['requests']} Anfragen heute, "
+                  f"{_stats['logins_failed']} Fehl-Logins heute, CPU {psutil.cpu_percent(None):.0f} %, RAM {vm.percent:.0f} %")
+
+
+@app.on_event("startup")
+async def _start_presence() -> None:
+    if PASSWORD:  # nur auf dem Server (dort ist das Passwort gesetzt)
+        asyncio.create_task(_presence_loop())
+
+
 _fails: dict[str, list[float]] = {}
 MAX_FAILS = int(os.environ.get("JARVIS_MAX_FAILS", "10") or 10)
 FAIL_WINDOW = 60 * int(os.environ.get("JARVIS_LOCK_MINUTES", "15") or 15)
+
+
+def _DEVICE_OK(dev: str) -> bool:
+    return 0 < len(dev) <= 64 and all(c.isalnum() or c in "-_" for c in dev)
 
 
 def _client_ip(request: Request) -> str:
@@ -112,9 +175,19 @@ async def require_password(request: Request, call_next):
     if not _password_ok(request.headers.get("authorization", "")):
         if request.headers.get("authorization"):
             recent.append(now)
+            _stats["logins_failed"] += 1
+            if len(recent) >= MAX_FAILS:
+                event(f"Adresse gesperrt für {FAIL_WINDOW // 60} Min: {ip} ({len(recent)} Fehlversuche)")
+            else:
+                event(f"Login fehlgeschlagen von {ip} ({len(recent)}/{MAX_FAILS})")
         _fails[ip] = recent
         return Response("Login noetig", status_code=401, headers={"WWW-Authenticate": 'Basic realm="Jarvis"'})
     _fails.pop(ip, None)
+    dev = request.headers.get("x-jarvis-device", "")
+    m = request.url.path.startswith("/prefs/") and request.url.path[7:]
+    dev = dev or (m if m else "")
+    if dev and _DEVICE_OK(dev):
+        _seen(dev, ip)
     return await call_next(request)
 
 
@@ -246,6 +319,18 @@ async def proxy(path: str, request: Request):
     elif BACKEND_PASSWORD:
         headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
     body = await request.body()
+    if PASSWORD and path.endswith("chat/completions") and request.method == "POST":
+        _stats["requests"] += 1
+        dev = request.headers.get("x-jarvis-device", "?")
+        if dev in _online:
+            _online[dev]["requests"] += 1
+        try:
+            msgs = _json.loads(body or b"{}").get("messages") or []
+            text = next((m.get("content", "") for m in reversed(msgs) if m.get("role") == "user"), "")
+            text = str(text).replace("\n", " ")
+        except Exception:
+            text = ""
+        event(f"Anfrage von {dev}: {text[:80]}{'...' if len(text) > 80 else ''}")
     try:
         req = client.build_request(
             request.method, "/" + path, params=request.query_params, headers=headers, content=body

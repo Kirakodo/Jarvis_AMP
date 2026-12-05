@@ -50,6 +50,7 @@ export JARVIS_HUD_PORT="$HUD_PORT"
 export JARVIS_BACKEND="http://127.0.0.1:8000"
 export JARVIS_TTS="http://127.0.0.1:8766"
 export JARVIS_VOICE_DIR="$R/tts/voices"
+export JARVIS_EVENT_LOG="$R/data/logs/events.log"
 export JARVIS_DATA_DIR="$R/data"        # u. a. Einstellungen je Geraet in data/devices/
 export PYTHONIOENCODING=utf-8
 mkdir -p data/logs data/tls
@@ -77,6 +78,7 @@ PIDS=()
 stop_all() {
   echo "Jarvis wird beendet ..."
   for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null; done
+  kill "${TAIL_PID:-0}" 2>/dev/null
   wait
   exit 0
 }
@@ -92,6 +94,10 @@ except urllib.error.HTTPError: pass" "$1" >/dev/null 2>&1; then return 0; fi
   done
   return 1
 }
+
+# 0) Ereignisse (Verbindungen, Logins, Anfragen) live in der AMP-Konsole zeigen
+tail -n 0 -F "$JARVIS_EVENT_LOG" 2>/dev/null &
+TAIL_PID=$!
 
 # 1) Ollama
 tools/ollama/bin/ollama serve >> data/logs/ollama.log 2>&1 &

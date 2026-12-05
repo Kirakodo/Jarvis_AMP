@@ -118,7 +118,7 @@ Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
 ### Erweiterte Einstellungen (ohne Fetch)
 
-Die AMP-Vorlage ist eingefroren: Neue Optionen kommen **nie mehr** als neues AMP-Feld, sondern in die Datei
+Die AMP-Vorlage ist eingefroren (ConfigVersion 4): Neue Optionen kommen **nie mehr** als neues AMP-Feld, sondern in die Datei
 `jarvis/data/settings.env`. Bearbeiten über **Instanz → File Manager → jarvis/data/settings.env**, danach **Restart**.
 
 - Eine Einstellung pro Zeile, `NAME=Wert`. `#` am Anfang = aus.
@@ -127,6 +127,23 @@ Die AMP-Vorlage ist eingefroren: Neue Optionen kommen **nie mehr** als neues AMP
 - Nur der Port bleibt in AMP (**Configuration → Network**).
 
 Für Entwickler: Neue Optionen nur in `server/settings.example.env` eintragen, nie in `jarvisconfig.json` oder `jarvis.kvp`.
+
+## Konsole und Spielerliste
+
+Die AMP-Konsole zeigt laufend, was passiert:
+
+```
+[Jarvis] Gerät verbunden: handy-ab12cd34 (203.0.113.7)
+[Jarvis] Anfrage von handy-ab12cd34: Wie wird das Wetter morgen?
+[Jarvis] Login fehlgeschlagen von 198.51.100.4 (1/10)
+[Jarvis] Adresse gesperrt für 15 Min: 198.51.100.4 (10 Fehlversuche)
+[Jarvis] Gerät getrennt: handy-ab12cd34 (203.0.113.7) nach 12 Min, 4 Anfragen
+[Jarvis] Status: 1 Gerät(e) online, 23 Anfragen heute, 1 Fehl-Logins heute, CPU 12 %, RAM 41 %
+```
+
+- Verbundene Geräte erscheinen in AMP in der Spielerliste (Name = Geräte-ID, mit IP). Anfragen erscheinen als Chat.
+- Ein Gerät gilt als getrennt, wenn es 2 Minuten nichts mehr gesendet hat.
+- Alle Zeilen stehen auch in `jarvis/data/logs/events.log`.
 
 ## Sicherheit
 

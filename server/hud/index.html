@@ -536,6 +536,12 @@ const DEVICE_ID = localStorage.getItem("jarvis.device") || (() => {
   const id = (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? "handy-" : "pc-") + Math.random().toString(36).slice(2, 10);
   localStorage.setItem("jarvis.device", id); return id;
 })();
+// Jede Anfrage traegt die Geraete-ID, damit der Server verbundene Geraete anzeigen kann
+const _fetch = window.fetch.bind(window);
+window.fetch = (u, o = {}) => {
+  if (typeof u === "string" && u.startsWith("/")) { o = { ...o, headers: new Headers(o.headers || {}) }; o.headers.set("X-Jarvis-Device", DEVICE_ID); }
+  return _fetch(u, o);
+};
 let _prefsTimer = null;
 const pushPrefs = () => {
   clearTimeout(_prefsTimer);
