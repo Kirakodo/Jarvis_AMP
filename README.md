@@ -222,6 +222,25 @@ Die AMP-Vorlage ist eingefroren (ConfigVersion 4): Neue Optionen kommen **nie me
 
 Für Entwickler: Neue Optionen nur in `server/settings.example.env` eintragen, nie in `jarvisconfig.json` oder `jarvis.kvp`.
 
+### Tempo auf der CPU
+
+Jarvis läuft ohne GPU auf der CPU. Ollama nutzt dabei schon alle Kerne. Niedrige CPU-Werte in der Statuszeile heißen nur, dass Jarvis gerade nichts zu tun hat.
+Beim Start zeigt die Konsole die Hardware, zum Beispiel `Hardware: 8 CPU-Threads (4 Kerne), 16 GB RAM, GPU: keine`.
+
+Standardmäßig aktiv (änderbar in `settings.env`):
+
+| Einstellung | Standard | Wirkung |
+| --- | --- | --- |
+| `JARVIS_THINK` | `0` | Kein „Nachdenken“ vor der Antwort. Größter Gewinn, Antworten kommen oft mehrfach schneller |
+| `OLLAMA_FLASH_ATTENTION` | `1` | Etwas schneller bei langen Unterhaltungen |
+| `OLLAMA_KV_CACHE_TYPE` | `q8_0` | Weniger RAM für den Gesprächsspeicher |
+| Vorladen | immer | Das Modell wird beim Start geladen, die erste Antwort wartet nicht |
+
+Weitere Hebel:
+- **Modell im Speicher halten** (Configuration → Jarvis → Leistung) auf `-1` = nie entladen.
+- **Agent** `simple` statt `orchestrator`: schneller, aber ohne Werkzeuge.
+- Mehr Tempo bringen nur mehr Kerne, schnellerer RAM oder eine GPU. In AMP prüfen, ob die Instanz ein CPU-Limit hat.
+
 ## Konsole und Spielerliste
 
 Die AMP-Konsole zeigt laufend, was passiert:

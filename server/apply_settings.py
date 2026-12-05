@@ -43,6 +43,9 @@ else:
                   f"Sprich den Nutzer mit {title} an. Antworte knapp und präzise, meist in ein bis drei "
                   f"Sätzen, weil deine Antworten oft vorgelesen werden. Bei Anweisungen bestätigst du kurz und erledigst sie.")
 
+# Ohne "Nachdenken" antworten kleine Modelle auf der CPU deutlich schneller (Qwen-Schalter /no_think)
+if env("JARVIS_THINK", "0") != "1" and "/no_think" not in prompt:
+    prompt += " /no_think"
 doc.setdefault("agent", tomlkit.table())["default_system_prompt"] = prompt
 doc.setdefault("speech", tomlkit.table())["language"] = lang
 doc.setdefault("analytics", tomlkit.table())

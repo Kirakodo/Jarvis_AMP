@@ -32,6 +32,10 @@ HUD_PORT="$(opt JARVIS_HUD_PORT 8765)"
 export OLLAMA_CONTEXT_LENGTH="$(opt OLLAMA_CONTEXT_LENGTH 4096)"
 export OLLAMA_KEEP_ALIVE="$(opt OLLAMA_KEEP_ALIVE 30m)"
 export OLLAMA_NUM_PARALLEL="$(opt OLLAMA_NUM_PARALLEL 1)"
+# Tempo auf der CPU: Flash-Attention und kleinerer Zwischenspeicher (KV-Cache) sparen Rechenzeit und RAM
+export OLLAMA_FLASH_ATTENTION="$(opt OLLAMA_FLASH_ATTENTION 1)"
+export OLLAMA_KV_CACHE_TYPE="$(opt OLLAMA_KV_CACHE_TYPE q8_0)"
+export JARVIS_THINK="$(opt JARVIS_THINK 0)"
 export JARVIS_VOICE="$(opt JARVIS_VOICE de_DE-thorsten-high)"
 export JARVIS_SPEECH_SPEED="$(opt JARVIS_SPEECH_SPEED 1.0)"
 export JARVIS_STT_MODEL="$(opt JARVIS_STT_MODEL base)"
@@ -111,10 +115,21 @@ TAIL_PID=$!
 tools/ollama/bin/ollama serve >> data/logs/ollama.log 2>&1 &
 PIDS+=($!)
 wait_url "$OLLAMA_HOST/api/tags" 60 || echo "WARNUNG: Ollama antwortet nicht."
+CORES=$(nproc 2>/dev/null || echo ?)
+PHYS=$(lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)
+RAM_GB=$(awk '/MemTotal/ {printf "%.0f", $2/1048576}' /proc/meminfo 2>/dev/null)
+GPU=$(grep -qs . /proc/driver/nvidia/version && echo NVIDIA || echo keine)
+echo "Hardware: ${CORES} CPU-Threads (${PHYS:-?} Kerne), ${RAM_GB:-?} GB RAM, GPU: $GPU. Ollama nutzt alle Kerne automatisch."
 if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -qx "$MODEL"; then
   echo "Lade Modell $MODEL (einmalig, kann dauern) ..."
   tools/ollama/bin/ollama pull "$MODEL"
 fi
+# Modell schon beim Start in den Speicher laden, damit die erste Antwort nicht warten muss
+openjarvis/.venv/bin/python -I -c "
+import json, sys, urllib.request
+d = json.dumps({'model': sys.argv[2], 'prompt': '', 'keep_alive': sys.argv[3]}).encode()
+urllib.request.urlopen(urllib.request.Request(sys.argv[1] + '/api/generate', d, {'Content-Type': 'application/json'}), timeout=300).read()
+" "$OLLAMA_HOST" "$MODEL" "$OLLAMA_KEEP_ALIVE" >/dev/null 2>&1 && echo "Modell $MODEL geladen." || echo "WARNUNG: Modell konnte nicht vorgeladen werden."
 
 # 2) OpenJarvis-Server (nur lokal)
 (cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 \
