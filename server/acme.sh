@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Echtes HTTPS-Zertifikat (Let's Encrypt) per DNS-Pruefung - braucht keinen offenen Port 80/443.
 # Wird von start.sh eingebunden. Einstellungen in data/settings.env:
-#   JARVIS_DOMAIN        z. B. jarvis-beispiel.duckdns.org
+#   JARVIS_DOMAIN        z. B. jarvis-beispiel.duckdns.org oder eigene Domain wie jarvis.example.com
+#                        (eigene Domain: CNAME _acme-challenge.<domain> -> <name>.duckdns.org, lego folgt dem CNAME)
 #   JARVIS_DNS_PROVIDER  lego-DNS-Anbieter, Standard duckdns (auch: cloudflare, acme-dns, ...)
 #   DUCKDNS_TOKEN        Token von duckdns.org (bzw. die Variablen des gewaehlten Anbieters)
 #   JARVIS_ACME_EMAIL    optional, fuer Hinweise von Let's Encrypt
@@ -10,7 +11,8 @@ acme_dir="$R/data/acme"
 LEGO="$R/tools/lego/lego"
 
 duckdns_update() {  # haelt die DuckDNS-Adresse auf der aktuellen IP des Servers
-  [[ "${JARVIS_DNS_PROVIDER:-duckdns}" == "duckdns" && -n "${DUCKDNS_TOKEN:-}" ]] || return 0
+  # nur fuer eine DuckDNS-Adresse; bei eigener Domain (z. B. Domain-Anbieter) zeigt der A-Eintrag fest auf den Server
+  [[ "${JARVIS_DNS_PROVIDER:-duckdns}" == "duckdns" && -n "${DUCKDNS_TOKEN:-}" && "$JARVIS_DOMAIN" == *.duckdns.org ]] || return 0
   local sub="${JARVIS_DOMAIN%.duckdns.org}"
   local r
   r=$("$R/openjarvis/.venv/bin/python" -c "import urllib.request,sys; print(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode())" \
