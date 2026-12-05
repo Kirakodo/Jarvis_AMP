@@ -202,6 +202,7 @@
   .send-btn:disabled { opacity: .5; cursor: default; }
   .send-btn.stop { background: var(--bad); }
 
+  body.hide-cursor, body.hide-cursor * { cursor: none !important; }
   /* ---------- Einstellungen ---------- */
   .drawer-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 40; }
   .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 360px; max-width: 100%; background: #0b1520; border-left: 1px solid var(--line-strong); z-index: 41; transform: translateX(100%); transition: transform .2s ease; display: flex; flex-direction: column; }
@@ -311,6 +312,8 @@
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
   <symbol id="i-net" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2.2"/><circle cx="4.5" cy="18" r="2.2"/><circle cx="19.5" cy="17" r="2.2"/><circle cx="12" cy="12" r="1.6"/><path d="M12 6.7v3.7M10.6 13 6.3 16.6M13.4 12.9l4.2 2.9M6.7 18l10.6-.8"/></symbol>
 </svg>
 
@@ -327,6 +330,7 @@
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
     <button class="icon-btn" id="btn-layout" title="Layout bearbeiten"><svg class="i"><use href="#i-layout"/></svg>Layout</button>
     <button class="icon-btn" id="btn-settings" title="Einstellungen"><svg class="i"><use href="#i-gear"/></svg></button>
+    <button class="icon-btn" id="btn-fullscreen" title="Vollbild (F11)"><svg class="i"><use href="#i-expand"/></svg></button>
   </div>
 </header>
 
@@ -500,6 +504,10 @@
     <div class="row"><label for="opt-wake">Wachwort „Jarvis“ (Mikrofon hört dauerhaft, Erkennung lokal)</label><input type="checkbox" class="switch" id="opt-wake"></div>
     <div class="row"><label for="opt-autosend">Gesprochenes sofort senden</label><input type="checkbox" class="switch" id="opt-autosend"></div>
 
+    <h3>Anzeige</h3>
+    <div class="row"><label for="opt-kiosk">Immer im Vollbild starten (ohne Taskleiste und Fensterknöpfe, Mauszeiger verschwindet nach 3 Sekunden)</label><input type="checkbox" class="switch" id="opt-kiosk"></div>
+    <p class="hint">Am PC wirkt das ab dem nächsten Start über die Verknüpfung. Schließen im Vollbild: Alt+F4.</p>
+
     <h3>Wetter</h3>
     <div class="row"><label for="opt-geo">Standort automatisch</label><input type="checkbox" class="switch" id="opt-geo"></div>
     <div class="row"><label>Stadt (Ersatz)</label><input type="text" id="opt-city" placeholder="z. B. Berlin"></div>
@@ -581,7 +589,7 @@ const DEFAULT_LAYOUT = {
   hidden: [],
   widthLeft: 300, widthRight: 400,
 };
-const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "" };
+const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false };
 
 const load = (k, d) => { try { return Object.assign(structuredClone(d), JSON.parse(localStorage.getItem(k) || "{}")); } catch { return structuredClone(d); } };
 let layout = load("jarvis.layout", DEFAULT_LAYOUT);
@@ -725,6 +733,7 @@ function syncSettingsUI() {
   $("#w-left").value = layout.widthLeft; $("#w-right").value = layout.widthRight;
   $("#opt-voice").checked = settings.voice;
   $("#opt-autosend").checked = settings.autosend; $("#opt-geo").checked = settings.geo; $("#opt-city").value = settings.city;
+  $("#opt-kiosk").checked = !!settings.kiosk;
   updateVoiceButton();
 }
 $("#w-left").oninput = e => { layout.widthLeft = +e.target.value; saveLayout(); renderLayout(); };
@@ -732,6 +741,7 @@ $("#w-right").oninput = e => { layout.widthRight = +e.target.value; saveLayout()
 $("#opt-voice").onchange = e => { settings.voice = e.target.checked; saveSettings(); updateVoiceButton(); };
 $("#opt-wake").onchange = e => setWake(e.target.checked);
 $("#opt-autosend").onchange =e => { settings.autosend = e.target.checked; saveSettings(); };
+$("#opt-kiosk").onchange = e => { settings.kiosk = e.target.checked; saveSettings(); if (settings.kiosk) enterFullscreen(); };
 $("#opt-geo").onchange = e => { settings.geo = e.target.checked; saveSettings(); loadWeather(); };
 $("#opt-city").onchange = e => { settings.city = e.target.value.trim(); saveSettings(); loadWeather(); };
 $("#opt-voice-name").onchange = e => { settings.voiceName = e.target.value; saveSettings(); speak("So klinge ich jetzt, Sir."); };
@@ -1614,6 +1624,40 @@ KG.init();
 renderLayout(); syncSettingsUI(); syncWakeUI(); renderMessages(); tick(); loadStats(); loadWeather(); loadVoices();
 setCore(""); animateLevel();
 if (settings.wake) wake.start();
+
+/* ================= Vollbild ================= */
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement) || matchMedia("(display-mode: fullscreen)").matches
+  || (screen.height - innerHeight < 2 && screen.width - innerWidth < 2);
+function enterFullscreen() {
+  const el = document.documentElement, f = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (f) Promise.resolve(f.call(el, { navigationUI: "hide" })).catch(() => {});
+}
+function exitFullscreen() {
+  const f = document.exitFullscreen || document.webkitExitFullscreen;
+  if (f && (document.fullscreenElement || document.webkitFullscreenElement)) Promise.resolve(f.call(document)).catch(() => {});
+  else toast("Vollbild über den Starter: schließen mit Alt+F4");
+}
+function syncFullscreenUI() {
+  const on = isFull(); document.body.classList.toggle("is-full", on);
+  $("#btn-fullscreen").innerHTML = `<svg class="i"><use href="#i-${on ? "shrink" : "expand"}"/></svg>`;
+  $("#btn-fullscreen").title = on ? "Vollbild beenden" : "Vollbild (F11)";
+}
+$("#btn-fullscreen").onclick = () => (isFull() ? exitFullscreen() : enterFullscreen());
+["fullscreenchange", "webkitfullscreenchange", "resize"].forEach(ev => addEventListener(ev, syncFullscreenUI));
+syncFullscreenUI();
+/* Browser erlauben Vollbild erst nach einer Beruehrung: beim ersten Tippen/Klicken nachholen */
+if (settings.kiosk && !isFull()) {
+  const once = () => { if (settings.kiosk && !isFull()) enterFullscreen(); };
+  addEventListener("pointerdown", once, { once: true, capture: true });
+  addEventListener("keydown", once, { once: true, capture: true });
+}
+/* Mauszeiger im Vollbild nach 3 Sekunden ohne Bewegung ausblenden */
+let _cursorTimer = null;
+function wakeCursor() {
+  document.body.classList.remove("hide-cursor"); clearTimeout(_cursorTimer);
+  _cursorTimer = setTimeout(() => { if (isFull()) document.body.classList.add("hide-cursor"); }, 3000);
+}
+addEventListener("mousemove", wakeCursor, { passive: true }); addEventListener("mousedown", wakeCursor, { passive: true }); wakeCursor();
 checkHealth().then(loadModels);
 </script>
 </body>

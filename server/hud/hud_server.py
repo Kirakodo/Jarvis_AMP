@@ -258,6 +258,18 @@ _DEVICE_RE = _re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 PREFS_UPSTREAM = BACKEND[:-4] if BACKEND.endswith("/api") and BACKEND.startswith("https://") else ""
 
 
+def _remember_kiosk(raw: bytes) -> None:
+    """PC-Betrieb: Einstellung "Immer im Vollbild" lokal merken, damit der Starter Edge im Kiosk-Modus oeffnet."""
+    try:
+        on = bool(_json.loads(raw or b"{}").get("settings", {}).get("kiosk"))
+    except Exception:
+        return
+    try:
+        (HERE / "kiosk.flag").write_text("1" if on else "0", encoding="ascii")
+    except OSError:
+        pass
+
+
 @app.api_route("/prefs/{device}", methods=["GET", "PUT"])
 async def prefs(device: str, request: Request):
     if not _DEVICE_RE.match(device):
@@ -272,6 +284,7 @@ async def prefs(device: str, request: Request):
         try:
             async with httpx.AsyncClient(timeout=15.0, verify=_backend_verify()) as c:
                 r = await c.request(request.method, f"{PREFS_UPSTREAM}/prefs/{device}", content=body, headers=headers)
+            _remember_kiosk(body if request.method == "PUT" else (r.content if r.status_code == 200 else b""))
             return Response(r.content, status_code=r.status_code, media_type="application/json")
         except httpx.HTTPError:
             return JSONResponse({"detail": "Server nicht erreichbar"}, status_code=502)

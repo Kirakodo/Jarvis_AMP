@@ -136,6 +136,14 @@ In `%USERPROFILE%\.openjarvis\`:
   Der Fingerabdruck bleibt gleich, solange `jarvis/data/tls/` nicht gelöscht wird.
 - Nur mit optionalem echtem Zertifikat: `fingerprint` weglassen und `jarvis-server.pem` löschen.
 
+### Vollbild
+
+- Oben rechts im HUD schaltet der Knopf neben dem Zahnrad Vollbild an und aus.
+- **Einstellungen → Anzeige → Immer im Vollbild starten**: gilt je Gerät. Am PC öffnet die Verknüpfung das HUD dann
+  im Kiosk-Modus von Edge, ohne Taskleiste und Fensterknöpfe. Der Mauszeiger verschwindet nach 3 Sekunden ohne Bewegung.
+  Schließen mit **Alt+F4**. Wirkt ab dem nächsten Start über die Verknüpfung.
+- Am Handy startet das Vollbild beim ersten Tippen (Browser erlauben es erst dann). iPhone-Safari kann kein Vollbild für Webseiten.
+
 ## Design
 
 <img src="assets/logo.svg" alt="Jarvis Logo" width="120" align="right">

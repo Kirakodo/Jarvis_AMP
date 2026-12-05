@@ -27,8 +27,11 @@ $edgeExe = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $edgeExe)) { $edgeExe = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
 function Test-HudOpen { [bool](Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*$hudProfile*" }) }
 function Open-Hud {
-    Start-Process $edgeExe -ArgumentList "--app=$hudUrl", "--user-data-dir=`"$hudProfile`"", '--window-size=1500,920', '--no-first-run', '--no-default-browser-check', `
-        '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'
+    # Einstellung "Immer im Vollbild starten" (im HUD unter Einstellungen -> Anzeige) merkt sich das HUD in kiosk.flag
+    $kiosk = (Get-Content (Join-Path $hudDir 'kiosk.flag') -Raw -ErrorAction SilentlyContinue) -match '1'
+    $mode = if ($kiosk) { @("--kiosk", $hudUrl, '--edge-kiosk-type=fullscreen') } else { @("--app=$hudUrl", '--window-size=1500,920') }
+    Start-Process $edgeExe -ArgumentList ($mode + @("--user-data-dir=`"$hudProfile`"", '--no-first-run', '--no-default-browser-check', `
+        '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'))
 }
 if (Test-HudOpen) { Open-Hud; exit }
 
