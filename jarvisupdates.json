@@ -1,0 +1,18 @@
+[
+    {
+        "UpdateStageName": "Jarvis-Dateien laden",
+        "UpdateSourcePlatform": "Linux",
+        "UpdateSource": "Executable",
+        "UpdateSourceData": "/bin/bash",
+        "UpdateSourceArgs": "-c \"set -e; mkdir -p jarvis && cd jarvis && wget -qO app.tgz https://codeload.github.com/Kirakodo/Jarvis_AMP/tar.gz/refs/heads/{{RepoBranch}} && rm -rf app && mkdir app && tar -xzf app.tgz -C app --strip-components=1 && rm -f app.tgz && echo Jarvis-Dateien geladen\"",
+        "SkipOnFailure": false
+    },
+    {
+        "UpdateStageName": "Jarvis installieren",
+        "UpdateSourcePlatform": "Linux",
+        "UpdateSource": "Executable",
+        "UpdateSourceData": "/bin/bash",
+        "UpdateSourceArgs": "jarvis/app/server/install.sh",
+        "SkipOnFailure": false
+    }
+]

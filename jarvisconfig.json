@@ -1,0 +1,84 @@
+[
+    {
+        "DisplayName": "HUD-Passwort",
+        "Category": "Jarvis",
+        "Subcategory": "Zugang:lock:1",
+        "Description": "Passwort fuer die Jarvis-Oberflaeche. Benutzername ist egal.",
+        "Keywords": "passwort,password,login",
+        "FieldName": "HudPassword",
+        "InputType": "password",
+        "ParamFieldName": "HudPassword",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "Tailscale Auth-Key",
+        "Category": "Jarvis",
+        "Subcategory": "Zugang:lock:1",
+        "Description": "Einmal-Schluessel aus login.tailscale.com > Settings > Keys. Nach der ersten Anmeldung nicht mehr noetig.",
+        "Keywords": "tailscale,authkey,vpn",
+        "FieldName": "TailscaleAuthKey",
+        "InputType": "password",
+        "ParamFieldName": "TailscaleAuthKey",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "Tailscale-Name",
+        "Category": "Jarvis",
+        "Subcategory": "Zugang:lock:1",
+        "Description": "Name des Servers im Tailnet. Ergibt die Adresse https://<name>.<tailnet>.ts.net",
+        "Keywords": "tailscale,hostname",
+        "FieldName": "TailscaleHostname",
+        "InputType": "text",
+        "ParamFieldName": "TailscaleHostname",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "jarvis",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "Sprachmodell",
+        "Category": "Jarvis",
+        "Subcategory": "Gehirn:psychology:2",
+        "Description": "Ollama-Modell fuer Jarvis. Wird beim ersten Start geladen.",
+        "Keywords": "modell,model,ollama,llm",
+        "FieldName": "Model",
+        "InputType": "text",
+        "ParamFieldName": "Model",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "qwen3.5:2b",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "Spracherkennung (Modell)",
+        "Category": "Jarvis",
+        "Subcategory": "Gehirn:psychology:2",
+        "Description": "faster-whisper-Modell fuer Spracheingabe am Handy (am PC laeuft die Erkennung lokal).",
+        "Keywords": "whisper,stt,sprache",
+        "FieldName": "SttModel",
+        "InputType": "enum",
+        "ParamFieldName": "SttModel",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "base",
+        "EnumValues": {
+            "tiny": "tiny (schnell)",
+            "base": "base (Standard)",
+            "small": "small (genauer, langsamer)"
+        }
+    },
+    {
+        "DisplayName": "Repo-Zweig",
+        "Category": "Jarvis",
+        "Subcategory": "Gehirn:psychology:2",
+        "Description": "Zweig von Kirakodo/Jarvis_AMP, der beim Update geladen wird. Nach Aenderung 'Update' ausfuehren.",
+        "Keywords": "branch,zweig,update",
+        "FieldName": "RepoBranch",
+        "InputType": "text",
+        "ParamFieldName": "RepoBranch",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "main",
+        "EnumValues": {}
+    }
+]

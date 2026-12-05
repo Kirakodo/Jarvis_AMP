@@ -1,0 +1,9 @@
+[
+    {
+        "Protocol": "TCP",
+        "Port": 8765,
+        "Ref": "HudPort",
+        "Name": "HUD (intern)",
+        "Description": "Nur intern. Erreichbar ist Jarvis ausschliesslich ueber Tailscale (HTTPS)."
+    }
+]
