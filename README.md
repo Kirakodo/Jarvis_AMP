@@ -43,7 +43,7 @@ Oben im HUD auf **Wissen** tippen. Jarvis zeigt sein Gedächtnis als Netz:
 Die Daten kommen nur lesend vom Server (`/graph`) aus `jarvis/data/.openjarvis/`:
 `knowledge_graph.db` (Personen, Themen, Beziehungen), `knowledge.db` (importierte Dokumente mit Quelle und Beteiligten)
 und `memory.db` (Erinnerungen; häufige Begriffe darin werden zu Themen). Gleiche Namen aus mehreren Quellen werden zu
-einem Knoten. Gezeigt werden höchstens die 350 wichtigsten Knoten (`JARVIS_GRAPH_MAX`). Am PC holt das lokale HUD das Netz vom Server.
+einem Knoten. Gezeigt werden höchstens die 350 wichtigsten Knoten (änderbar mit `JARVIS_GRAPH_MAX` in `jarvis/data/settings.env`). Am PC holt das lokale HUD das Netz vom Server.
 Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr Jarvis sich merkt.
 
 ## Inhalt
