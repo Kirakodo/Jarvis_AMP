@@ -15,8 +15,9 @@ Server-Betrieb (AMP): alles ueber Umgebungsvariablen.
 * JARVIS_OLLAMA        Ollama-Adresse fuer /models
 
 PC-Betrieb (Sprache wird am PC erkannt, nur Text geht zum Server):
-* JARVIS_BACKEND           https://<server>.<tailnet>.ts.net/api
+* JARVIS_BACKEND           https://<server>:8765/api
 * JARVIS_BACKEND_PASSWORD  HUD-Passwort des Servers
+* JARVIS_BACKEND_CERT      Pfad zum Server-Zertifikat (eigenes Zertifikat, wird festgepinnt)
 """
 
 from __future__ import annotations
@@ -45,7 +46,18 @@ OLLAMA = os.environ.get("JARVIS_OLLAMA", "http://127.0.0.1:11434")
 BACKEND_PASSWORD = os.environ.get("JARVIS_BACKEND_PASSWORD", "")
 
 app = FastAPI(title="Jarvis HUD", docs_url=None, redoc_url=None)
-client = httpx.AsyncClient(base_url=BACKEND, timeout=httpx.Timeout(300.0, connect=5.0))
+def _backend_verify():
+    """PC-Betrieb: eigenes Server-Zertifikat festpinnen (JARVIS_BACKEND_CERT = Pfad zur PEM-Datei)."""
+    pem = os.environ.get("JARVIS_BACKEND_CERT", "")
+    if not pem:
+        return True
+    import ssl
+    ctx = ssl.create_default_context(cafile=pem)
+    ctx.check_hostname = False  # Zertifikat ist festgepinnt, Name egal
+    return ctx
+
+
+client = httpx.AsyncClient(base_url=BACKEND, timeout=httpx.Timeout(300.0, connect=5.0), verify=_backend_verify())
 psutil.cpu_percent(None)  # erster Aufruf liefert sonst 0
 
 

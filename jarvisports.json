@@ -4,6 +4,6 @@
         "Port": 8765,
         "Ref": "HudPort",
         "Name": "HUD",
-        "Description": "Nur im Zugang 'AMP-Port' von aussen genutzt (HTTPS)."
+        "Description": "Jarvis-Oberflaeche per HTTPS (eigenes Zertifikat)."
     }
 ]

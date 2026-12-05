@@ -1,5 +1,5 @@
 Meta.DisplayName=Jarvis (OpenJarvis)
-Meta.Description=Persoenlicher KI-Assistent Jarvis: OpenJarvis, Ollama, Piper und HUD, per HTTPS von ueberall erreichbar
+Meta.Description=Persoenlicher KI-Assistent Jarvis: OpenJarvis, Ollama, Piper und HUD, per HTTPS ueber den AMP-Port erreichbar
 Meta.OS=Linux
 Meta.AarchSupport=Native
 Meta.Arch=All
@@ -31,7 +31,7 @@ App.WindowsCommandLineArgs=
 App.CommandLineArgs={{$FullRootDir}}app/server/start.sh
 App.UseLinuxIOREDIR=False
 App.AppSettings={}
-App.EnvironmentVariables={"JARVIS_HUD_PASSWORD":"{{HudPassword}}","TS_AUTHKEY":"{{TailscaleAuthKey}}","TS_HOSTNAME":"{{TailscaleHostname}}","JARVIS_MODEL":"{{Model}}","JARVIS_STT_MODEL":"{{SttModel}}","JARVIS_HUD_PORT":"{{$HudPort}}","JARVIS_ACCESS":"{{Access}}"}
+App.EnvironmentVariables={"JARVIS_HUD_PASSWORD":"{{HudPassword}}","JARVIS_MODEL":"{{Model}}","JARVIS_STT_MODEL":"{{SttModel}}","JARVIS_HUD_PORT":"{{$HudPort}}"}
 App.CommandLineParameterFormat=--{0}="{1}"
 App.CommandLineParameterDelimiter= 
 App.ExitMethod=SIGTERM
