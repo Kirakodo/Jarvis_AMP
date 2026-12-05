@@ -236,8 +236,18 @@ async def stats() -> JSONResponse:
 
 
 @app.get("/models")
-async def models() -> JSONResponse:
-    """Lokal installierte Ollama-Modelle."""
+async def models() -> Response:
+    """Ollama-Modelle. PC-Betrieb: Ollama laeuft auf dem Server, also dort fragen."""
+    if PREFS_UPSTREAM:
+        headers = {}
+        if BACKEND_PASSWORD:
+            headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
+        try:
+            async with httpx.AsyncClient(timeout=10.0, verify=_backend_verify()) as c:
+                r = await c.get(f"{PREFS_UPSTREAM}/models", headers=headers)
+            return Response(r.content, status_code=r.status_code, media_type="application/json")
+        except httpx.HTTPError:
+            return JSONResponse({"models": []})
     try:
         async with httpx.AsyncClient(timeout=5.0) as c:
             r = await c.get(OLLAMA + "/api/tags")

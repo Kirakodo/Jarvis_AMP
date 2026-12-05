@@ -830,7 +830,8 @@ async function loadModels() {
   const sel = $("#opt-model");
   try {
     const list = (await (await fetch("/models")).json()).models || [];
-    if (!settings.model || !list.includes(settings.model)) { settings.model = list[0] || ""; saveSettings(); }
+    if (!list.length) { sel.innerHTML = `<option>${settings.model || "Standard des Servers"}</option>`; return; } // Liste leer: Auswahl nicht loeschen
+    if (!settings.model || !list.includes(settings.model)) { settings.model = list[0]; saveSettings(); }
     sel.innerHTML = list.map(m => `<option>${m}</option>`).join(""); sel.value = settings.model;
   } catch { sel.innerHTML = `<option>${settings.model || "–"}</option>`; }
 }
@@ -957,8 +958,7 @@ async function send(text) {
   abortCtl = new AbortController();
   const msgs = history.filter(m => !m.error).slice(-20).map(m => ({ role: m.role, content: m.content }));
   try {
-    if (!settings.model) await loadModels();
-    if (!settings.model) throw new Error("Kein Modell gefunden – läuft Ollama?");
+    if (!settings.model) await loadModels();  // ohne Modell nimmt der Jarvis-Server sein Standard-Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal,
       body: JSON.stringify({ model: settings.model || undefined, stream: true, messages: msgs }) });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300) || ("HTTP " + res.status));

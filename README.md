@@ -150,6 +150,14 @@ In `%USERPROFILE%\.openjarvis\`:
 Zeigt nur den Kern und die Unterhaltung, große Knöpfe und unten einen runden Mikrofon-Knopf:
 einmal tippen zum Sprechen, nochmal tippen zum Senden.
 
+### Spracheingabe (PC)
+
+- Wachwort: „Jarvis, …“ sagen (Ohr-Knopf an). Oder Mikrofon-Knopf bzw. **Strg+Leertaste**: sprechen, nochmal drücken zum Senden.
+- Die Sprache wird am PC erkannt (faster-whisper). Zum Server geht nur der erkannte Text.
+- Die Modell-Liste in den Einstellungen kommt am PC vom Server (dort läuft Ollama).
+  Ist sie leer, nimmt der Server sein Standard-Modell.
+- Keine Reaktion? Im HUD **F12 → Konsole**: Zeilen mit `[wake]` zeigen Lautstärke, erkannten Text und ob das Wachwort erkannt wurde.
+
 ### Autostart (PC)
 
 **Einstellungen → Anzeige → Mit Windows starten**: legt `Jarvis HUD.cmd` in den Windows-Autostart-Ordner
