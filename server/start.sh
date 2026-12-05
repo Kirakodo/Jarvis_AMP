@@ -127,6 +127,14 @@ if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -qx "$MODEL"; then
   echo "Lade Modell $MODEL (einmalig, kann dauern) ..."
   tools/ollama/bin/ollama pull "$MODEL"
 fi
+# Zusaetzliche lokale Modelle (Suche nach Bedeutung, Fotos) im Hintergrund laden
+EXTRA="$(opt JARVIS_EXTRA_MODELS nomic-embed-text)"
+for m in ${EXTRA//,/ }; do
+  if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -q "^${m}\(:latest\)\?$"; then
+    echo "Lade Zusatzmodell $m im Hintergrund ..."
+    (tools/ollama/bin/ollama pull "$m" >> data/logs/ollama.log 2>&1 && echo "Zusatzmodell $m geladen." || echo "WARNUNG: Zusatzmodell $m nicht geladen.") &
+  fi
+done
 # Modell schon beim Start in den Speicher laden, damit die erste Antwort nicht warten muss
 openjarvis/.venv/bin/python -I -c "
 import json, sys, urllib.request

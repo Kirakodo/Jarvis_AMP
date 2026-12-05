@@ -522,6 +522,56 @@
   .conn-sec { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
   .conn-sec .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
   .conn-sec label { font-size: 12px; color: var(--muted); }
+
+  /* ---------- Phase 3 ---------- */
+  .icon-btn .badge { background: var(--accent); color: #031018; border-radius: 9px; font: 700 10px var(--mono); padding: 0 5px; margin-left: 4px; }
+  .mem-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 8px; }
+  .mem-tools input[type=search] { flex: 1 1 220px; }
+  .mem-tools input, .mem-tools select, .mem-new input, .mem-new select, #mem-ask-q, .sync-grid input[type=text] { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; color: var(--text); font: inherit; font-size: 13px; }
+  .mem-tools > select, .mem-tools label input { width: auto; }
+  .mem-tools input[type=search] { width: auto; min-width: 0; }
+  .mem-tools input[type=date] { width: 140px; }
+  .mem-list { display: grid; gap: 5px; max-height: 50vh; overflow-y: auto; align-content: start; }
+  .mem-row { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: start; border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13.5px; }
+  .mem-row.neu { border-color: var(--line-strong); }
+  .mem-row.abgelehnt { opacity: .55; }
+  .mem-row input[type=checkbox] { margin-top: 4px; accent-color: var(--accent); }
+  .mem-row small, .mem-src small, .fl-row small { display: block; color: var(--muted); font: 500 11px var(--mono); margin-top: 2px; }
+  .mem-text { cursor: text; }
+  .mem-text textarea { width: 100%; background: rgba(0,0,0,.3); border: 1px solid var(--accent); border-radius: 8px; color: var(--text); font: inherit; padding: 5px 8px; margin-top: 4px; }
+  .mem-edit-row { display: flex; gap: 6px; margin-top: 4px; }
+  .mem-btns { display: flex; gap: 4px; align-items: center; }
+  .small-btn.ok { color: var(--ok); border-color: rgba(75,227,154,.4); }
+  .mem-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .mem-foot .hint { margin-right: auto; }
+  .mem-new { display: grid; grid-template-columns: 1fr 130px auto; gap: 6px; margin-top: 10px; }
+  @media (max-width: 700px) { .mem-new { grid-template-columns: 1fr 1fr; } .mem-new input { grid-column: 1 / -1; } .mem-tools input[type=date] { width: 128px; } }
+  .mem-src { border-left: 2px solid var(--line-strong); padding: 3px 9px; margin: 6px 0; font-size: 13px; }
+  .fl-row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13px; margin-bottom: 5px; }
+  .fl-row a { color: var(--text); }
+  .fl-sum { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .chip.warn { color: var(--warn); }
+  .fl-list { max-height: 42vh; overflow-y: auto; }
+  .sync-grid { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
+  .sg-item { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13px; margin-bottom: 5px; }
+  .sg-item b { display: block; font-weight: 600; }
+  .sg-item small { display: block; color: var(--muted); font-size: 12px; margin: 2px 0 4px; }
+  .sg-btns { display: flex; gap: 6px; align-items: center; } .sg-btns span { margin-left: auto; color: var(--muted); font: 500 10.5px var(--mono); }
+  .sh-wrap svg { display: block; width: 100%; height: 64px; margin: 2px 0 8px; }
+  .sh-wrap polyline { fill: none; stroke-width: 1.3; vector-effect: non-scaling-stroke; }
+  .sh-cpu { stroke: var(--accent); } .sh-ram { stroke: #a78bfa; } .sh-disk { stroke: #4BE39A; opacity: .7; }
+  .sh-grid { stroke: rgba(255,255,255,.06); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .sh-lim { stroke: var(--warn); stroke-dasharray: 3 3; stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .7; }
+  .sh-empty { fill: var(--muted); font: 500 9px var(--mono); }
+  #sh-legend i { font-style: normal; font: 500 10.5px var(--mono); } #sh-legend .c { color: var(--accent); } #sh-legend .r { color: #a78bfa; } #sh-legend .d { color: #4BE39A; }
+  .gh-pr .gh-btn { padding: 0 5px; font-size: 10.5px; flex: none; }
+  .hist-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
+  .hist-tools select { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 3px 6px; font-size: 12.5px; }
+  .composer .clip-btn { background: none; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); width: 38px; display: inline-flex; align-items: center; justify-content: center; }
+  .composer .clip-btn:hover { color: var(--accent); border-color: var(--accent); }
+  .core .core-3d { position: absolute; left: 50%; top: 50%; width: 47%; height: 47%; transform: translate(-50%, -50%); pointer-events: none; }
+  body.core3d .core .glow-core { opacity: .28; }
+  #wt-false { position: relative; z-index: 3; }
 </style>
 </head>
 <body>
@@ -569,6 +619,10 @@
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
   <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-10.5 6.5"/></symbol>
   <symbol id="i-news" viewBox="0 0 24 24"><rect x="3" y="5" width="15" height="14" rx="2"/><path d="M18 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></symbol>
+  <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 3 3h0a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-3 3h0a3 3 0 0 1-3-3"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5 12.4 19a5 5 0 0 1-7.1-7.1l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
 </svg>
 
 <header>
@@ -583,6 +637,7 @@
     <span class="chip" id="head-weather" title="Wetter">–</span>
     <span class="chip alarm" id="head-alarm" title="Aktive Warnungen" hidden></span>
     <button class="icon-btn" data-act="hist-open" title="Gesprächsverlauf aller Geräte durchsuchen"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
+    <button class="icon-btn" data-act="mem-open" title="Gedächtnis: prüfen, suchen, bearbeiten, Dateien"><svg class="i"><use href="#i-brain"/></svg>Gedächtnis<span class="badge" id="mem-badge" hidden></span></button>
     <button class="icon-btn" data-act="kg-open" title="Wissens-Netz: Jarvis' Gedächtnis als Grafik"><svg class="i"><use href="#i-net"/></svg>Wissen</button>
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
     <button class="icon-btn" id="btn-layout" title="Layout bearbeiten"><svg class="i"><use href="#i-layout"/></svg>Layout</button>
@@ -612,6 +667,7 @@
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-cpu"/></svg>Systeme</span></div>
     <div class="panel-body">
       <div class="ring-group" id="rg-server"><div class="rg-title"><span>SERVER</span><span id="rg-server-up"></span></div><div class="rings" id="rings-server"></div></div>
+      <div class="sh-wrap"><div class="rg-title"><span>SERVER 24 H</span><span id="sh-legend"></span></div><svg id="sh-chart" viewBox="0 0 300 64" preserveAspectRatio="none"></svg></div>
       <div class="ring-group" id="rg-local" hidden><div class="rg-title"><span>DIESES GERÄT</span><span id="rg-local-up"></span></div><div class="rings" id="rings-local"></div><div class="rg-foot" id="rg-local-foot"></div></div>
       <div class="rg-title"><span>GERÄTE ONLINE</span><span id="dev-count">–</span></div>
       <div class="dev-list" id="dev-list"><span class="hint">–</span></div>
@@ -723,6 +779,7 @@
         </svg>
       </div>
       <span class="chip core-status" id="core-status"><span class="dot"></span><span id="core-status-text">Bereit</span></span>
+      <button class="small-btn" id="wt-false" data-act="wt-false" hidden title="Jarvis hat sich verhört: daraus lernen">Das war kein Jarvis</button>
       <div class="core-controls">
         <button class="round-btn" data-act="wake" id="btn-wake" title="Wachwort „Jarvis“ an/aus"><svg class="i"><use href="#i-ear"/></svg></button>
         <button class="round-btn" data-act="mic" id="btn-mic" title="Einmal sprechen (Strg+Leertaste)"><svg class="i"><use href="#i-mic"/></svg></button>
@@ -742,6 +799,7 @@
     <div class="messages" id="messages"></div>
     <div class="composer">
       <textarea id="input" placeholder="Nachricht an Jarvis…" title="Enter senden, Shift+Enter neue Zeile"></textarea>
+      <button class="clip-btn" data-act="file-pick" title="Datei oder Foto ins Gedächtnis (auch per Ziehen)"><svg class="i"><use href="#i-clip"/></svg></button>
       <button class="send-btn" id="btn-send" title="Senden"><svg class="i"><use href="#i-send"/></svg></button>
     </div>
   </section>
@@ -797,6 +855,13 @@
   </section>
 </template>
 
+<template id="tpl-suggest">
+  <section class="panel" data-panel="suggest">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-bulb"/></svg>Vorschläge</span><button class="small-btn" data-act="sg-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="sg-list"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
 <template id="tpl-github">
   <section class="panel" data-panel="github">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-git"/></svg>GitHub</span><button class="small-btn" data-act="gh-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -822,6 +887,9 @@
     <p class="hint">KI-Anbieter, Push, Home Assistant, Gmail, Kalender, GitHub, Websites und Nachrichten. Alles wird nur auf dem Server gespeichert.</p>
     <div class="row"><label>Name dieses Geräts</label><input type="text" id="opt-devname" placeholder="z. B. Büro-PC"></div>
 
+    <h3>Gedächtnis</h3>
+    <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>
+
     <h3>Begrüßung und Start</h3>
     <div class="row"><label for="opt-greet">Begrüßung beim Öffnen</label>
       <select id="opt-greet"><option value="tageszeit">Einmal je Tageszeit</option><option value="immer">Bei jedem Öffnen</option><option value="aus">Aus</option></select></div>
@@ -839,6 +907,12 @@
     <div class="row"><label>Nachfragen ohne Wachwort (Sekunden, 0 = aus)</label><input type="range" id="opt-followup" min="0" max="20" step="1"></div>
     <div class="row"><label>Ruhezeit von / bis</label><span><input type="text" id="opt-quietfrom" placeholder="23:00" style="width:64px"> <input type="text" id="opt-quietto" placeholder="07:00" style="width:64px"></span></div>
     <p class="hint">Hören mehrere Geräte das Wachwort, antwortet nur das, das dich am lautesten und deutlichsten hört.</p>
+    <div class="row"><label>Wachwort-Training</label><span><button class="small-btn" id="wt-start" data-act="wt-start">Training starten</button> <button class="small-btn" data-act="wt-reset">Zurücksetzen</button></span></div>
+    <p class="hint" id="wt-state"></p>
+    <p class="hint">Training: Jarvis hört, wie er auf diesem Gerät dein „Jarvis“ versteht, und lernt die Varianten. Reagiert er fälschlich, sag „Fehlalarm“ oder tippe auf „Das war kein Jarvis“ unter dem Kern.</p>
+
+    <h3>Kern</h3>
+    <div class="row"><label for="opt-core3d">3D-Kern</label><select id="opt-core3d"><option value="auto">Automatisch (aus auf Handy und langsamen Geräten)</option><option value="an">An</option><option value="aus">Aus</option></select></div>
 
     <h3>Wetter-Anzeige</h3>
     <div class="row"><label for="opt-wx-forecast">Vorhersage (12 Stunden, 7 Tage)</label><input type="checkbox" class="switch" id="opt-wx-forecast"></div>
@@ -930,6 +1004,7 @@
     <input class="kg-search" id="kg-search" type="search" placeholder="Suchen… (Enter springt hin)">
     <button class="icon-btn" data-act="kg-fit" title="Alles zeigen"><svg class="i"><use href="#i-core"/></svg></button>
     <button class="icon-btn" data-act="kg-reload" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+    <button class="icon-btn" data-act="mem-open" data-tab="alle" title="Einträge bearbeiten und prüfen"><svg class="i"><use href="#i-brain"/></svg></button>
     <button class="icon-btn" data-act="kg-close" title="Schließen (Esc)"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
   <div class="kg-stage" id="kg-stage">
@@ -1059,14 +1134,15 @@
     <h3>GitHub</h3>
     <div class="conn-sec">
       <div class="conn-grid">
-        <div><label>Zugriffstoken (nur lesen)</label><input type="password" data-f="github_token" autocomplete="new-password"></div>
+        <div><label>Zugriffstoken</label><input type="password" data-f="github_token" autocomplete="new-password"></div>
         <div><label>Repositories (besitzer/name, mit Komma; leer = 5 zuletzt geänderte)</label><input type="text" data-f="github_repos" placeholder="besitzer/projekt"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="github">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="github_token">löschen</button><span class="st"></span></div>
       <details><summary>So bekommst du das Token</summary><ol>
         <li>Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Fine-grained token erstellen</a>.</li>
         <li>Name „Jarvis“, Ablaufdatum nach Wunsch, bei „Repository access“ die gewünschten Repositories wählen.</li>
-        <li>Unter „Permissions“ jeweils „Read-only“: Contents, Pull requests, Checks (falls angeboten), Commit statuses. Metadata ist automatisch dabei.</li>
+        <li>Unter „Permissions“: Contents und Pull requests auf „Read and write“ (nötig für Merge und Aktualisieren per Sprache, Jarvis fragt immer vorher), Checks und Commit statuses auf „Read-only“. Metadata ist automatisch dabei.</li>
+        <li>Nur lesen reicht auch: Dann gehen Kachel und Ansagen, aber kein Merge.</li>
         <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
     </div>
 
@@ -1088,6 +1164,58 @@
       <div class="row"><label>Morgen-Briefing</label><select data-f="briefing_auto" style="width:auto"><option value="morgens">Beim ersten Öffnen am Morgen und nach dem Wecker</option><option value="aus">Nur auf Zuruf („Jarvis, Briefing“)</option></select></div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="news">Quellen testen</button><span class="st"></span></div>
     </div>
+
+    <h3>Gedächtnis und Lernen</h3>
+    <div class="conn-sec">
+      <div class="row"><label>Aus Gesprächen lernen</label><select data-f="mem_learn" style="width:auto"><option value="extern">Ja, mit externer KI (genauer)</option><option value="lokal">Ja, nur mit dem lokalen Modell</option><option value="aus">Nein</option></select></div>
+      <div class="row"><label>Gelerntes sofort übernehmen (sonst erst nach deiner Prüfung)</label><input type="checkbox" class="switch" data-f="mem_auto_accept"></div>
+      <div class="row"><label>Passendes Wissen in Gespräche einbringen</label><input type="checkbox" class="switch" data-f="mem_context" data-default="1"></div>
+      <div class="row"><label>Tagebuch jeden Abend um 23:50</label><input type="checkbox" class="switch" data-f="diary" data-default="1"></div>
+      <div class="row"><label>Suche nach Bedeutung über</label><select data-f="mem_embed" style="width:auto"><option value="auto">Automatisch (Gemini, OpenAI, lokal)</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="lokal">Nur lokal</option><option value="aus">Aus (nur Stichworte)</option></select></div>
+      <div class="conn-grid">
+        <div><label>Lokales Modell für die Suche (Ollama)</label><input type="text" data-f="mem_embed_model" placeholder="nomic-embed-text"></div>
+        <div><label>Lokales Bild-Modell für Fotos (leer = extern)</label><input type="text" data-f="vision_model" placeholder="z. B. qwen2.5vl:3b"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn">Jetzt lernen</button><button class="small-btn" data-act="p3-do" data-do="diary">Tagebuch jetzt schreiben</button><span class="st"></span></div>
+      <details><summary>Wie lernt Jarvis?</summary><ol>
+        <li>Alle paar Minuten liest Jarvis die neuen Gespräche und merkt sich dauerhafte Fakten: Vorlieben, Personen, Projekte, Pläne. Notizen, Websuchen, wichtige Mails, Dateien und Fotos kommen automatisch dazu.</li>
+        <li>Neues aus Gesprächen und Mails steht unter „Gedächtnis → Prüfen“. Was du ablehnst, lernt Jarvis nicht noch einmal.</li>
+        <li>Fragen: „Jarvis, was weißt du über …?“ Die Antwort nennt die Quellen. „Vergiss, dass …“ löscht nach Rückfrage.</li>
+        <li>Die Suche nach Bedeutung findet auch Einträge mit anderen Worten. Mit Gemini- oder OpenAI-Schlüssel geht das sofort, sonst lokal mit dem Modell nomic-embed-text (lädt der Server beim Start selbst).</li>
+        <li>Fotos: Ohne lokales Bild-Modell beschreibt die externe KI das Bild. Ein lokales Bild-Modell trägst du in <code>jarvis/data/settings.env</code> bei <code>JARVIS_EXTRA_MODELS</code> ein (z. B. <code>nomic-embed-text,qwen2.5vl:3b</code>), Restart, dann hier den Namen. Auf CPU braucht es 10 bis 60 Sekunden pro Bild.</li></ol></details>
+    </div>
+
+    <h3>Mail-Wächter</h3>
+    <div class="conn-sec">
+      <div class="row"><label>Neue Mails alle 5 Minuten prüfen: Wichtiges melden, Termine und Ablage vorschlagen</label><input type="checkbox" class="switch" data-f="mail_watch" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="mail-watch">Jetzt prüfen</button><span class="st"></span></div>
+      <p class="hint">Braucht die Gmail-Verbindung oben. Verschoben oder eingetragen wird nur nach deinem „Ja“ in der Kachel „Vorschläge“. Sortierst du drei Mails eines Absenders gleich ein, schlägt Jarvis eine Regel vor, die er dann selbst ausführt.</p>
+    </div>
+
+    <h3>Home Assistant: Aufgabenliste und Automationen</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Aufgabenliste abgleichen (Entität todo.…, leer = aus)</label><input type="text" data-f="ha_todo" placeholder="todo.einkaufsliste"></div>
+        <div class="row" style="margin:0"><label>Automationen aus wiederkehrenden Mustern vorschlagen</label><input type="checkbox" class="switch" data-f="ha_suggest" data-default="1"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="todo-sync">Jetzt abgleichen</button><button class="small-btn" data-act="p3-do" data-do="ha-analyze">Jetzt nach Mustern suchen</button><span class="st"></span></div>
+      <details><summary>So funktioniert es</summary><ol>
+        <li>Aufgabenliste: In Home Assistant unter Einstellungen → Geräte &amp; Dienste → Entitäten nach „todo.“ suchen und die Entität hier eintragen. Aufgaben gleichen sich jede Minute in beide Richtungen ab.</li>
+        <li>Automationen: Jarvis schaut einmal am Tag ins Logbuch der letzten 14 Tage. Schaltest du etwas oft zur gleichen Zeit von Hand, erscheint ein Vorschlag. Erst mit „Ja“ legt Jarvis die Automation an (Name beginnt mit „Jarvis:“).</li>
+        <li>Per Sprache: „Jarvis, erstelle eine Automation, die …“. Jarvis zeigt die Automation und fragt vorher.</li>
+        <li>Zum Anlegen braucht das Token Administrator-Rechte in Home Assistant.</li></ol></details>
+    </div>
+
+    <h3>Server-Grenzwerte</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>CPU-Warnung ab Prozent (5 Minuten lang)</label><input type="text" data-f="mon_cpu" placeholder="90"></div>
+        <div><label>RAM-Warnung ab Prozent</label><input type="text" data-f="mon_ram" placeholder="90"></div>
+        <div><label>Festplatten-Warnung ab Prozent</label><input type="text" data-f="mon_disk" placeholder="90"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><span class="st"></span></div>
+      <p class="hint">Orange ab dem Wert, Rot ab 97 Prozent (bei RAM und Festplatte). Den Verlauf der letzten 24 Stunden zeigt die Kachel „Systeme“.</p>
+    </div>
   </div>
 </section>
 
@@ -1096,10 +1224,55 @@
   <div class="drawer-head"><h2>Gesprächsverlauf aller Geräte</h2><button class="icon-btn" data-act="hist-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
     <input type="search" id="hist-q" placeholder="Suchen… (mehrere Wörter möglich)" style="margin:6px 0 10px">
+    <div class="hist-tools"><button class="small-btn" data-act="hist-exp" data-fmt="md">Exportieren (Text)</button><button class="small-btn" data-act="hist-exp" data-fmt="json">Exportieren (JSON)</button>
+      <span style="margin-left:auto"></span><select id="hist-range"><option value="30">Älter als 30 Tage</option><option value="7">Älter als 7 Tage</option><option value="today">Nur heute</option><option value="all">Alles</option></select><button class="small-btn" data-act="hist-del">Löschen…</button></div>
     <div class="hint" id="hist-info"></div>
     <div class="hist-wrap"><div class="hist-res" id="hist-res"></div><div class="hist-ctx" id="hist-ctx"><span class="hint">Treffer anklicken, um das Gespräch drumherum zu sehen.</span></div></div>
   </div>
 </section>
+
+<div class="dlg-bg" id="mem-bg" hidden data-act="mem-close"></div>
+<section class="dlg" id="mem-dlg" hidden role="dialog" aria-label="Gedächtnis">
+  <div class="drawer-head"><h2>Gedächtnis</h2><button class="icon-btn" data-act="mem-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body">
+    <div class="tabs"><button data-act="mem-tab" data-tab="neu" id="mem-tab-neu" class="on">Prüfen</button><button data-act="mem-tab" data-tab="alle">Alle Einträge</button><button data-act="mem-tab" data-tab="dateien">Dateien und Fotos</button><button data-act="mem-tab" data-tab="fragen">Fragen</button></div>
+    <div id="mem-list-wrap">
+      <div class="mem-tools">
+        <input type="search" id="mem-q" placeholder="Suchen (nach Bedeutung)…">
+        <select id="mem-kind"><option value="">Alle Arten</option></select>
+        <select id="mem-status-sel" hidden><option value="ok,neu">Aktiv</option><option value="ok">Übernommen</option><option value="neu">Ungeprüft</option><option value="abgelehnt">Abgelehnt</option><option value="alle">Alles</option></select>
+        <label class="hint">von <input type="date" id="mem-since"></label><label class="hint">bis <input type="date" id="mem-until"></label>
+      </div>
+      <div class="mem-list" id="mem-list"><span class="hint">Lade…</span></div>
+      <div class="mem-foot"><span class="hint" id="mem-info"></span><span class="hint" id="mem-selinfo"></span>
+        <button class="small-btn ok" id="mem-allnew" data-act="mem-allnew">Alle neuen übernehmen</button>
+        <button class="small-btn" id="mem-bulk-ok" data-act="mem-bulk" data-do="ok" disabled>Übernehmen</button>
+        <button class="small-btn" id="mem-merge" data-act="mem-merge" disabled title="Ausgewählte zu einem Eintrag zusammenführen">Zusammenführen</button>
+        <button class="small-btn" id="mem-bulk-del" data-act="mem-bulk" data-do="delete" disabled>Löschen</button></div>
+      <div class="mem-new"><input id="mem-new" placeholder="Neuer Eintrag, z. B. „Meine Schwester heißt Anna.“"><select id="mem-new-kind"><option value="fakt">Fakt</option><option value="vorliebe">Vorliebe</option><option value="person">Person</option><option value="projekt">Projekt</option><option value="plan">Plan</option></select><button class="small-btn" data-act="mem-add">Speichern</button></div>
+    </div>
+    <div id="mem-files" hidden>
+      <div class="conn-actions"><button class="small-btn" data-act="file-pick"><svg class="i"><use href="#i-clip"/></svg> Dateien hochladen</button><button class="small-btn" data-act="cam-pick"><svg class="i"><use href="#i-cam"/></svg> Foto aufnehmen</button><span class="hint" id="fl-info"></span></div>
+      <p class="hint">PDF, Word (docx), OpenDocument (odt), Text, Markdown, CSV und Fotos bis 25 MB. Jarvis liest sie, fasst sie zusammen und kann danach Fragen dazu beantworten.</p>
+      <div class="fl-list" id="fl-list"><span class="hint">Lade…</span></div>
+      <div class="conn-sec" id="sync-sec" hidden>
+        <b>Ordner-Abgleich (nur an diesem PC)</b>
+        <p class="hint">Neue und geänderte Dateien aus einem Ordner gehen alle 5 Minuten an Jarvis, z. B. ein OneDrive- oder Google-Drive-Ordner. Unterordner werden mitgenommen.</p>
+        <div class="sync-grid"><input type="text" id="sync-folder" placeholder="Ordnerpfad"><span id="sync-hints"></span></div>
+        <div class="row"><label for="sync-on">Abgleich an</label><input type="checkbox" class="switch" id="sync-on"></div>
+        <div class="row"><label for="sync-existing">Auch Dateien einlesen, die schon im Ordner liegen</label><input type="checkbox" class="switch" id="sync-existing"></div>
+        <div class="conn-actions"><button class="small-btn" data-act="sync-save">Speichern</button><span class="st" id="sync-st"></span></div>
+      </div>
+    </div>
+    <div id="mem-ask" hidden>
+      <div class="mem-new" style="grid-template-columns:1fr auto"><input id="mem-ask-q" placeholder="Was weißt du über …?"><button class="small-btn" data-act="mem-ask">Fragen</button></div>
+      <div id="mem-ask-res" style="margin-top:10px"></div>
+      <div class="conn-actions" style="margin-top:14px"><button class="small-btn" data-act="mem-do" data-do="learn">Jetzt aus Gesprächen lernen</button><button class="small-btn" data-act="mem-do" data-do="diary">Tagebuch für heute schreiben</button><span class="hint" id="mem-act-st"></span></div>
+    </div>
+  </div>
+</section>
+<input type="file" id="file-pick" multiple accept=".pdf,.txt,.md,.csv,.tsv,.json,.log,.xml,.html,.htm,.yaml,.yml,.ini,.docx,.odt,image/*" hidden>
+<input type="file" id="cam-pick" accept="image/*" capture="environment" hidden>
 
 <div class="confirm-bar" id="confirm-bar" hidden><span id="cf-text"></span><button class="yes" data-act="cf-yes">Ja</button><button data-act="cf-no">Nein</button></div>
 
@@ -1143,6 +1316,7 @@ const PANELS = {
   sites:   { name: "Websites", hide: true },
   github:  { name: "GitHub", hide: true },
   news:    { name: "Nachrichten", hide: true },
+  suggest: { name: "Vorschläge", hide: true },
 };
 const DEFAULT_LAYOUT = {
   left: ["system", "weather", "camera"],
@@ -1500,6 +1674,7 @@ async function send(text, opts = {}) {
   setCore("thinking", "Denkt nach…"); setSendState(true);
   abortCtl = new AbortController();
   const msgs = history.filter(m => !m.error && !m.greet).slice(-20).map(m => ({ role: m.role, content: m.content }));
+  if (typeof memContext !== "undefined") { const ctx = await memContext(text); if (ctx) msgs.unshift({ role: "system", content: ctx }); }
   try {
     if (!settings.model) await loadModels();  // ohne Modell nimmt der Jarvis-Server sein Standard-Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal,
@@ -3151,7 +3326,7 @@ async function loadGithub(refresh) {
   if (!j.repos.length) { box.innerHTML = `<span class="hint">${j.error ? escapeHtml(j.error) : "Lade…"}</span>`; return; }
   box.innerHTML = j.repos.map(r => r.error ? `<div class="gh-repo"><b>${escapeHtml(r.name)}</b><div class="hint">${escapeHtml(r.error)}</div></div>` : `<div class="gh-repo">
     <a href="${escapeHtml(r.url)}" target="_blank" rel="noopener"><span class="dot ${r.checks}" title="Prüfungen auf ${escapeHtml(r.branch)}"></span>${escapeHtml(r.name)}</a>
-    ${r.prs.map(p => `<div class="gh-pr"><span class="dot ${p.checks}"></span><a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">#${p.number} ${escapeHtml(p.title)}</a>${p.reviews.slice(-1).map(v => `<span class="gh-rev ${v.state}">${REV[v.state] || v.state}</span>`).join("")}</div>`).join("") || '<div class="hint">Keine offenen Pull Requests.</div>'}
+    ${r.prs.map(p => `<div class="gh-pr"><span class="dot ${p.checks}"></span><a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">#${p.number} ${escapeHtml(p.title)}</a>${p.reviews.slice(-1).map(v => `<span class="gh-rev ${v.state}">${REV[v.state] || v.state}</span>`).join("")}<button class="small-btn gh-btn" data-act="gh-act" data-do="merge" data-repo="${escapeHtml(r.name)}" data-n="${p.number}" title="Zusammenführen (Squash), Jarvis fragt vorher">Merge</button><button class="small-btn gh-btn" data-act="gh-act" data-do="update" data-repo="${escapeHtml(r.name)}" data-n="${p.number}" title="Branch auf den neuesten Stand bringen">↻</button></div>`).join("") || '<div class="hint">Keine offenen Pull Requests.</div>'}
     ${r.commits.slice(0, 2).map(c => `<div class="gh-commit"><a href="${escapeHtml(c.url)}" target="_blank" rel="noopener">${c.sha} ${escapeHtml(c.msg)}</a><span>${ago(Date.parse(c.date) / 1000)}</span></div>`).join("")}</div>`).join("");
 }
 
@@ -3326,6 +3501,476 @@ document.addEventListener("submit", async e => {
   setInterval(() => { if (vis("github")) loadGithub(); }, 120000);
   setInterval(loadNews, 15 * 60000);
   setInterval(loadNotes, 60000);
+})();
+</script>
+<script>
+"use strict";
+/* =====================================================================
+   Phase 3: Gedächtnis (prüfen, suchen, bearbeiten, fragen), Dateien und
+   Fotos, Ordner-Abgleich, Vorschläge, Verlauf löschen und exportieren,
+   Server-Verlauf 24 h, GitHub-Aktionen, 3D-Kern, Wachwort-Training
+   ===================================================================== */
+const P3 = { mem: { tab: "neu", sel: new Set(), rows: [], names: {} }, pc: false };
+
+/* ---------- Gedächtnis-Fenster ---------- */
+const MEM = {
+  open(on, tab) {
+    $("#mem-dlg").hidden = $("#mem-bg").hidden = !on;
+    if (on) { openDrawer(false); this.tab(tab || P3.mem.tab); }
+  },
+  tab(t) {
+    P3.mem.tab = t;
+    document.querySelectorAll('#mem-dlg [data-act="mem-tab"]').forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+    $("#mem-list-wrap").hidden = !(t === "neu" || t === "alle");
+    $("#mem-files").hidden = t !== "dateien"; $("#mem-ask").hidden = t !== "fragen";
+    $("#mem-status-sel").hidden = t !== "alle"; $("#mem-allnew").hidden = t !== "neu";
+    if (t === "dateien") FILES.load(); else if (t === "fragen") $("#mem-ask-q").focus(); else this.load();
+  },
+  async load() {
+    const p = new URLSearchParams({ limit: "200", status: P3.mem.tab === "neu" ? "neu" : $("#mem-status-sel").value });
+    const q = $("#mem-q").value.trim(), k = $("#mem-kind").value, s = $("#mem-since").value, u = $("#mem-until").value;
+    if (q) p.set("q", q); if (k) p.set("kind", k); if (s) p.set("since", s); if (u) p.set("until", u);
+    let j; try { j = await (await fetch("/j/mem?" + p, { cache: "no-store" })).json(); } catch { $("#mem-list").innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    P3.mem.rows = j.facts || []; P3.mem.names = j.names || {};
+    const ks = $("#mem-kind"); if (ks.options.length <= 1) ks.innerHTML = '<option value="">Alle Arten</option>' + Object.entries(P3.mem.names).map(([k2, v]) => `<option value="${k2}">${v}</option>`).join("");
+    const n = (j.counts || {}).neu || 0; this.badge(n);
+    const e = j.embed || {};
+    $("#mem-info").textContent = `${((j.counts || {}).ok || 0) + n} Einträge · Suche nach Bedeutung: ${e.model || (e.chain && e.chain.length ? "wird eingerichtet" : "aus, nur Stichworte")}` +
+      (e.pending ? ` · ${e.pending} in Arbeit` : "") + (e.error ? ` · ${e.error}` : "");
+    this.render();
+  },
+  render() {
+    const box = $("#mem-list"), rows = P3.mem.rows, names = P3.mem.names;
+    P3.mem.sel = new Set([...P3.mem.sel].filter(id => rows.some(r => r.id === id)));
+    if (!rows.length) { box.innerHTML = `<span class="hint">${P3.mem.tab === "neu" ? "Nichts zu prüfen. Neues aus Gesprächen und Mails erscheint hier." : "Keine Einträge gefunden."}</span>`; this.selInfo(); return; }
+    box.innerHTML = rows.map(r => `<div class="mem-row ${r.status}" data-id="${r.id}">
+      <input type="checkbox" data-act="mem-sel" data-id="${r.id}" ${P3.mem.sel.has(r.id) ? "checked" : ""}>
+      <div><span class="chip">${escapeHtml(names[r.kind] || r.kind)}</span><span class="mem-text" data-act="mem-edit" data-id="${r.id}" title="Zum Bearbeiten anklicken">${escapeHtml(r.text)}</span>
+        <small>${new Date(r.ts * 1000).toLocaleDateString("de-DE")} · ${escapeHtml(r.source || "–")}${r.score !== undefined ? " · Treffer " + Math.round(r.score * 100) + " %" : ""}${r.status === "abgelehnt" ? " · abgelehnt" : r.status === "neu" ? " · neu" : ""}</small></div>
+      <span class="mem-btns">${r.status !== "ok" ? `<button class="small-btn ok" data-act="mem-set" data-st="ok" data-id="${r.id}" title="Übernehmen">✓</button>` : ""}${r.status !== "abgelehnt" ? `<button class="small-btn" data-act="mem-set" data-st="abgelehnt" data-id="${r.id}" title="Ablehnen: Jarvis lernt das nicht noch einmal">✗</button>` : ""}<button class="x-btn" data-act="mem-del" data-id="${r.id}" title="Löschen"><svg class="i"><use href="#i-x"/></svg></button></span></div>`).join("");
+    this.selInfo();
+  },
+  selInfo() {
+    const n = P3.mem.sel.size; $("#mem-selinfo").textContent = n ? n + " ausgewählt" : "";
+    $("#mem-merge").disabled = n < 2; $("#mem-bulk-del").disabled = !n; $("#mem-bulk-ok").disabled = !n;
+  },
+  badge(n) { const b = $("#mem-badge"); if (b) { b.hidden = !n; b.textContent = n; } const t = $("#mem-tab-neu"); if (t) t.textContent = "Prüfen" + (n ? ` (${n})` : ""); },
+  async count() { try { const j = await (await fetch("/j/mem?status=neu&limit=1", { cache: "no-store" })).json(); this.badge((j.counts || {}).neu || 0); } catch {} },
+  edit(id) {
+    const r = P3.mem.rows.find(x => x.id === id), el = document.querySelector(`.mem-row[data-id="${id}"] .mem-text`);
+    if (!r || !el || el.querySelector("textarea")) return;
+    el.innerHTML = `<textarea rows="3">${escapeHtml(r.text)}</textarea><span class="mem-edit-row"><select>${Object.entries(P3.mem.names).map(([k, v]) => `<option value="${k}" ${k === r.kind ? "selected" : ""}>${v}</option>`).join("")}</select>` +
+      `<button class="small-btn" data-act="mem-save" data-id="${id}">Speichern</button><button class="small-btn" data-act="mem-cancel">Abbrechen</button></span>`;
+    el.querySelector("textarea").focus();
+  },
+  async save(id) {
+    const el = document.querySelector(`.mem-row[data-id="${id}"]`); if (!el) return;
+    await jpost(`/j/mem/${id}`, { text: el.querySelector("textarea").value.trim(), kind: el.querySelector("select").value, status: "ok" }, "PUT");
+    SFX.play("confirm"); this.load();
+  },
+  async set(id, st) { await jpost(`/j/mem/${id}`, { status: st }, "PUT"); SFX.play(st === "ok" ? "confirm" : "click"); this.load(); },
+  async del(id) { if (!confirm("Eintrag endgültig löschen?")) return; await fetch(`/j/mem/${id}`, { method: "DELETE" }); this.load(); },
+  async bulk(action, extra = {}) {
+    if (action === "delete" && !confirm(`${P3.mem.sel.size} Einträge endgültig löschen?`)) return;
+    await jpost("/j/mem/bulk", { ids: [...P3.mem.sel], action, ...extra }); P3.mem.sel.clear(); SFX.play("confirm"); this.load();
+  },
+  async merge() {
+    toast("Führe zusammen…");
+    const j = await (await jpost("/j/mem/merge", { ids: [...P3.mem.sel] })).json();
+    toast(j.ok ? "Zusammengeführt." : j.msg); P3.mem.sel.clear(); this.load();
+  },
+  async add() {
+    const t = $("#mem-new").value.trim(); if (!t) return;
+    const j = await (await jpost("/j/mem", { text: t, kind: $("#mem-new-kind").value })).json();
+    if (j.ok) { $("#mem-new").value = ""; SFX.play("confirm"); toast("Gespeichert."); if (P3.mem.tab === "alle") this.load(); }
+  },
+  async ask() {
+    const q = $("#mem-ask-q").value.trim(); if (!q) return;
+    const box = $("#mem-ask-res"); box.innerHTML = '<span class="hint">Jarvis sucht in seinem Gedächtnis…</span>';
+    try {
+      const j = await (await jpost("/j/mem/ask", { q })).json();
+      box.innerHTML = `<div class="ml-sum">${escapeHtml(j.text)}</div>` + (j.sources.length ? "<b>Quellen</b>" + j.sources.map(s =>
+        `<div class="mem-src"><span class="chip">${escapeHtml(P3.mem.names[s.kind] || s.kind)}</span>${escapeHtml(s.text)}<small>${new Date(s.ts * 1000).toLocaleDateString("de-DE")} · ${escapeHtml(s.source || "–")}</small></div>`).join("") : "");
+    } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; }
+  },
+  async action(what) {
+    const st = $("#mem-act-st");
+    st.textContent = what === "learn" ? "Lerne…" : "Schreibe Tagebuch…";
+    try {
+      const j = await (await jpost(what === "learn" ? "/j/mem/learn" : "/j/diary", {})).json();
+      st.textContent = what === "learn" ? `Neu: ${j.facts} aus Gesprächen, ${j.notes} Notizen, ${j.search} Websuchen.` : j.text;
+    } catch { st.textContent = "Server nicht erreichbar."; }
+    if (P3.mem.tab !== "fragen" && P3.mem.tab !== "dateien") this.load();
+  },
+};
+async function memContext(text) {
+  try {
+    const r = await fetch("/j/mem/context", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(3500) });
+    return r.ok ? ((await r.json()).context || "") : "";
+  } catch { return ""; }
+}
+
+/* ---------- Dateien und Fotos ---------- */
+async function shrinkImage(f) {
+  if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 700000) return { blob: f, name: f.name };
+  try {
+    const bmp = await createImageBitmap(f), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const b = await new Promise(r => c.toBlob(r, "image/jpeg", 0.86));
+    return b ? { blob: b, name: f.name.replace(/\.\w+$/, "") + ".jpg" } : { blob: f, name: f.name };
+  } catch { return { blob: f, name: f.name }; }
+}
+const FILES = {
+  async upload(list) {
+    for (const f of list) {
+      const { blob, name } = await shrinkImage(f);
+      const fd = new FormData(); fd.append("file", blob, name);
+      toast(`„${name}“ wird eingelesen…`);
+      try {
+        const r = await fetch("/j/files", { method: "POST", body: fd }); const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) { SFX.play("error"); toast(j.msg || "Hochladen fehlgeschlagen"); }
+        else if (j.known) toast(`„${name}“ kennt Jarvis schon.`);
+      } catch { SFX.play("error"); toast("Server nicht erreichbar"); }
+    }
+    if (!$("#mem-dlg").hidden) this.load();
+  },
+  async load() {
+    const box = $("#fl-list"); if (!box) return;
+    let j; try { j = await (await fetch("/j/files", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    $("#fl-info").textContent = `Texterkennung: ${j.ocr ? "an" : "aus (Tesseract fehlt)"} · Bild-Modell: ${j.vision ? "lokal " + j.vision + (j.external ? ", sonst extern" : "") : j.external ? "extern" : "keins eingerichtet"}`;
+    box.innerHTML = j.files.length ? j.files.map(f => `<div class="fl-row">
+      <span class="chip ${f.status === "fertig" ? "" : "warn"}">${escapeHtml(f.status)}</span>
+      <div><a href="/j/files/${f.id}/raw" target="_blank" rel="noopener">${escapeHtml(f.name)}</a><small>${new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${Math.max(1, Math.round(f.size / 1024))} KB · ${escapeHtml(f.how || "")}${f.origin === "ordner" ? " · Ordner-Abgleich" : ""}</small>
+      ${f.summary ? `<div class="fl-sum">${escapeHtml(f.summary)}</div>` : ""}</div>
+      <button class="x-btn" data-act="fl-del" data-id="${f.id}" title="Datei und ihr Wissen löschen"><svg class="i"><use href="#i-x"/></svg></button></div>`).join("")
+      : '<span class="hint">Noch keine Dateien. Dokumente und Fotos hier hochladen oder in der Unterhaltung über die Büroklammer.</span>';
+    SYNC.load();
+  },
+  async del(id) { if (!confirm("Datei und alles, was Jarvis daraus gelernt hat, löschen?")) return; await fetch(`/j/files/${id}`, { method: "DELETE" }); this.load(); },
+};
+const SYNC = {
+  async load() {
+    const sec = $("#sync-sec"); if (!sec) return;
+    sec.hidden = !P3.pc; if (!P3.pc) return;
+    try {
+      const j = await (await fetch("/local/sync", { cache: "no-store" })).json();
+      if (!$("#sync-folder").matches(":focus")) $("#sync-folder").value = j.folder || "";
+      $("#sync-on").checked = !!j.on; $("#sync-existing").checked = !!j.existing;
+      $("#sync-hints").innerHTML = (j.hints || []).map(h => `<button class="small-btn" data-act="sync-hint" data-p="${escapeHtml(h)}">${escapeHtml(h)}</button>`).join(" ");
+      const s = j.state || {};
+      $("#sync-st").textContent = s.running ? "Gleicht ab…" : s.error ? "Fehler: " + s.error : s.last ? `Zuletzt ${ago(s.last)}, ${s.sent} Dateien übertragen.` : "";
+    } catch { $("#sync-st").textContent = "Nicht verfügbar."; }
+  },
+  async save() {
+    const j = await (await jpost("/local/sync", { folder: $("#sync-folder").value.trim(), on: $("#sync-on").checked, existing: $("#sync-existing").checked })).json();
+    if (j.ok === false) { SFX.play("error"); $("#sync-st").textContent = j.msg; return; }
+    SFX.play("confirm"); setTimeout(() => this.load(), 1500);
+  },
+};
+
+/* ---------- Vorschläge ---------- */
+async function loadSuggest() {
+  let j; try { j = await (await fetch("/j/suggestions", { cache: "no-store" })).json(); } catch { return; }
+  if (j.open && !localStorage.getItem("jarvis.p3shown.suggest") && layout.hidden.includes("suggest") && !isMobileDev()) {
+    localStorage.setItem("jarvis.p3shown.suggest", "1"); layout.hidden = layout.hidden.filter(x => x !== "suggest"); saveLayout(); renderLayout(); return;
+  }
+  const box = $("#sg-list"); if (!box) return;
+  box.innerHTML = j.suggestions.length ? j.suggestions.map(s => `<div class="sg-item"><b>${escapeHtml(s.title)}</b><small>${escapeHtml(s.text || "")}</small>
+    <span class="sg-btns"><button class="small-btn ok" data-act="sg-ans" data-id="${s.id}" data-yes="1">Ja</button><button class="small-btn" data-act="sg-ans" data-id="${s.id}">Nein</button><span>${ago(s.ts)}</span></span></div>`).join("")
+    : '<span class="hint">Keine offenen Vorschläge. Jarvis schlägt hier Termine aus Mails, Mail-Ablage, Regeln und Home-Assistant-Automationen vor.</span>';
+}
+async function answerSuggest(id, yes) {
+  try { const j = await (await jpost(`/j/suggestions/${id}`, { accept: yes })).json(); SFX.play(j.ok ? "confirm" : "error"); toast(j.say); } catch { toast("Server nicht erreichbar"); }
+  loadSuggest();
+}
+
+/* ---------- Server-Verlauf (24 h) in der Systeme-Kachel ---------- */
+async function loadStatsHist() {
+  const el = $("#sh-chart"); if (!el || !vis("system")) return;
+  let j; try { j = await (await fetch("/j/stats/history?hours=24", { cache: "no-store" })).json(); } catch { return; }
+  const pts = j.points || [], W = 300, H = 64, t1 = Date.now() / 1000, t0 = t1 - 86400;
+  if (pts.length < 2) { el.innerHTML = `<text x="150" y="36" text-anchor="middle" class="sh-empty">Verlauf sammelt sich (jede Minute ein Wert)</text>`; return; }
+  const X = ts => ((ts - t0) / 86400 * W).toFixed(1), Y = v => (H - Math.max(0, Math.min(100, v)) / 100 * H).toFixed(1);
+  const line = k => pts.map(p => `${X(p.ts)},${Y(p[k])}`).join(" ");
+  const lim = j.limits || {}, last = pts[pts.length - 1];
+  el.innerHTML = [6, 12, 18].map(h => `<line class="sh-grid" x1="${W * h / 24}" x2="${W * h / 24}" y1="0" y2="${H}"/>`).join("") +
+    `<line class="sh-lim" x1="0" x2="${W}" y1="${Y(lim.cpu || 90)}" y2="${Y(lim.cpu || 90)}"><title>Grenzwert ${lim.cpu || 90} %</title></line>` +
+    `<polyline class="sh-disk" points="${line("disk")}"/><polyline class="sh-ram" points="${line("ram")}"/><polyline class="sh-cpu" points="${line("cpu")}"/>`;
+  $("#sh-legend").innerHTML = `<i class="c">CPU ${Math.round(last.cpu)}</i> <i class="r">RAM ${Math.round(last.ram)}</i> <i class="d">Disk ${Math.round(last.disk)}</i>`;
+}
+
+/* ---------- GitHub: Merge und Aktualisieren mit Rückfrage ---------- */
+async function ghAction(b) {
+  try { const j = await (await jpost("/j/github/action", { repo: b.dataset.repo, n: +b.dataset.n, action: b.dataset.do })).json(); showAnswer(j); }
+  catch { toast("Server nicht erreichbar"); }
+}
+
+/* ---------- Gesprächsverlauf: Löschen und Export ---------- */
+const dayStr = d => d.toLocaleDateString("sv-SE");
+async function histExport(fmt) {
+  try {
+    const r = await fetch(`/j/history/export?fmt=${fmt}`); if (!r.ok) throw 0;
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob());
+    a.download = `jarvis-verlauf-${dayStr(new Date())}.${fmt === "json" ? "json" : "md"}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch { toast("Export fehlgeschlagen"); }
+}
+async function histDelete() {
+  const v = $("#hist-range").value, p = new URLSearchParams();
+  if (v === "all") p.set("all", "1"); else if (v === "today") p.set("since", dayStr(new Date())); else p.set("until", dayStr(new Date(Date.now() - +v * 86400000)));
+  const what = { all: "den gesamten Verlauf aller Geräte", today: "den Verlauf von heute", 30: "alles älter als 30 Tage", 7: "alles älter als 7 Tage" }[v];
+  if (!confirm(`Wirklich ${what} auf dem Server löschen? Das lässt sich nicht rückgängig machen.`)) return;
+  const j = await (await fetch("/j/history?" + p, { method: "DELETE" })).json();
+  toast(`${j.deleted || 0} Nachrichten gelöscht.`); HIST.search();
+}
+
+/* ---------- Wachwort-Training ---------- */
+const WT = {
+  training: false, samples: [], lastTrigger: null, target: 8, _ft: 0,
+  norm: s => (s || "").toLowerCase().replace(/[^\p{L}]/gu, ""),
+  word() { return this.norm(settings.wakeWord || "Jarvis") || "jarvis"; },
+  sim(a, b) {
+    if (!a || !b) return 0; const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= n; j++) d[0][j] = j;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return 1 - d[m][n] / Math.max(m, n);
+  },
+  toggle() { this.training ? this.stop(this.samples.length >= 3) : this.start(); },
+  async start() {
+    if (!wake.on) { await setWake(true); if (!wake.on) return; }
+    this.training = true; this.samples = []; this.ui(); SFX.play("open");
+    toast(`Training: Sag ${this.target} Mal einzeln „${settings.wakeWord || "Jarvis"}“, jeweils mit kurzer Pause.`);
+  },
+  stop(save) { this.training = false; if (save) this.apply(); this.ui(); },
+  sample(text, meta) {
+    const toks = text.split(/[\s,.!?;:]+/).map(this.norm).filter(Boolean); if (!toks.length) return;
+    const w = this.word(); let best = toks[0], bs = -1;
+    for (const t of toks) { const s = this.sim(t, w); if (s > bs) { bs = s; best = t; } }
+    this.samples.push({ tok: best, sim: bs, conf: +meta.conf }); sfx("wake"); this.ui();
+    if (this.samples.length >= this.target) this.stop(true);
+  },
+  apply() {
+    const w = this.word(), vars = new Set(settings.wakeVariants || []);
+    for (const s of this.samples) if (s.tok !== w && s.sim >= 0.45 && s.tok.length >= 3) vars.add(s.tok);
+    settings.wakeVariants = [...vars].slice(-20);
+    settings.wakeNeg = (settings.wakeNeg || []).filter(t => !vars.has(t));
+    const confs = this.samples.map(s => s.conf).filter(Number.isFinite);
+    if (confs.length >= 3) settings.wakeMinConf = Math.round((Math.min(...confs) - 0.35) * 100) / 100;
+    saveSettings(); buildWakeMatcher(); SFX.play("confirm");
+    toast(`Training gespeichert: ${this.samples.length} Proben, ${settings.wakeVariants.length} Varianten erkannt.`);
+  },
+  neg() {
+    const l = this.lastTrigger;
+    if (!l || Date.now() - l.t > 120000) return "In den letzten zwei Minuten habe ich auf kein Wachwort reagiert.";
+    const tok = this.norm(l.token), w = this.word();
+    if (tok && tok !== w) {
+      settings.wakeNeg = [...new Set([...(settings.wakeNeg || []), tok])].slice(-30);
+      settings.wakeVariants = (settings.wakeVariants || []).filter(x => x !== tok);
+    } else if (Number.isFinite(l.conf)) settings.wakeMinConf = Math.max(settings.wakeMinConf ?? -9, Math.round((l.conf + 0.05) * 100) / 100);
+    else settings.wakeSens = Math.max(0.5, Math.round(((+settings.wakeSens || 1) - 0.1) * 10) / 10);
+    saveSettings(); buildWakeMatcher(); this.lastTrigger = null; this.ui();
+    return "Verstanden. Darauf reagiere ich künftig nicht mehr.";
+  },
+  reset() { delete settings.wakeVariants; delete settings.wakeNeg; delete settings.wakeMinConf; saveSettings(); buildWakeMatcher(); this.ui(); toast("Training zurückgesetzt."); },
+  showFalse() { const b = $("#wt-false"); if (!b) return; b.hidden = false; clearTimeout(this._ft); this._ft = setTimeout(() => { b.hidden = true; }, 20000); },
+  ui() {
+    const el = $("#wt-state"); if (!el) return;
+    el.textContent = this.training ? `Training läuft: ${this.samples.length} von ${this.target}. Sag jetzt einzeln „${settings.wakeWord || "Jarvis"}“.`
+      : `${(settings.wakeVariants || []).length} gelernte Varianten, ${(settings.wakeNeg || []).length} gesperrte Wörter` + (settings.wakeMinConf != null ? `, Mindest-Sicherheit ${settings.wakeMinConf}.` : ".");
+    $("#wt-start").textContent = this.training ? "Training beenden" : "Training starten";
+  },
+};
+const _p1BuildWake = buildWakeMatcher;
+buildWakeMatcher = function () {
+  _p1BuildWake();
+  const base = WAKE_MATCH;
+  WAKE_MATCH = t => {
+    let m = base(t);
+    if (!m) for (const v of settings.wakeVariants || []) {
+      const x = new RegExp(`(^|[^\\p{L}])(${v})(?=$|[^\\p{L}])`, "iu").exec(t);
+      if (x) { m = { index: x.index + x[1].length, length: x[2].length }; break; }
+    }
+    if (m && (settings.wakeNeg || []).includes(WT.norm(t.substr(m.index, m.length)))) return null;
+    return m;
+  };
+};
+buildWakeMatcher();
+const _p1WakeHandle = wake.handleText;
+wake.handleText = async function (text, meta = {}) {
+  if (WT.training) { if (text) WT.sample(text, meta); return; }
+  const m = text ? WAKE_MATCH(text) : null;
+  if (m && Date.now() >= this.awaitUntil) {
+    if (settings.wakeMinConf != null && Number.isFinite(+meta.conf) && +meta.conf < settings.wakeMinConf) { dlog("verworfen (Training)", { conf: meta.conf, min: settings.wakeMinConf }); return; }
+    WT.lastTrigger = { token: text.substr(m.index, m.length), conf: +meta.conf, t: Date.now() }; WT.showFalse();
+  }
+  return _p1WakeHandle.call(this, text, meta);
+};
+const FALSE_WAKE_RE = /^\s*((das\s+)?war\s+)?(kein|nicht)\s+(jarvis|gemeint)\b|^\s*(fehlalarm|falscher alarm)\b/i;
+const _p2TryIntent = tryIntent;
+tryIntent = async function (text, full) {
+  if (FALSE_WAKE_RE.test(text)) { const say = WT.neg(); return full ? { say } : say; }
+  return _p2TryIntent(text, full);
+};
+
+/* ---------- 3D-Kern (WebGL), auf schwachen Geräten die einfache Version ---------- */
+const CORE3D = (() => {
+  let cv = null, gl = null, prog = null, N = 0, u = {}, failed = false, col = [0.37, 0.83, 0.94], colT = 0, lvl = 0, think = 0;
+  let slowSince = 0, lastT = 0;
+  const VS = `attribute vec3 p; attribute float s; uniform float t, lvl, think, size; varying float a;
+void main(){ float ang=t*(0.22+think*0.9); float c=cos(ang), n=sin(ang);
+ vec3 q=vec3(c*p.x+n*p.z, p.y, -n*p.x+c*p.z); float b=0.38; q=vec3(q.x, cos(b)*q.y-sin(b)*q.z, sin(b)*q.y+cos(b)*q.z);
+ float w=sin(q.y*6.0+t*2.1+s*6.2832)*0.045+sin(q.x*5.0-t*1.6)*0.035;
+ q*=1.0+w*(0.6+lvl*5.0)+lvl*0.22*s+think*0.06*sin(t*3.0+s*9.0);
+ float z=q.z+2.7; gl_Position=vec4(q.x/z*2.25, q.y/z*2.25, 0.0, 1.0);
+ gl_PointSize=size*(1.7-q.z*0.55)*(0.55+s*0.9); a=0.28+0.72*(0.5-q.z*0.5); }`;
+  const FS = `precision mediump float; uniform vec3 col; varying float a;
+void main(){ vec2 d=gl_PointCoord-0.5; float r=dot(d,d); if(r>0.25) discard; gl_FragColor=vec4(col, a*(1.0-r*4.0)); }`;
+  function mode() { return settings.core3d || "auto"; }
+  function want() {
+    if (failed) return false; const m = mode(); if (m === "aus") return false; if (m === "an") return true;
+    return !isMobileDev() && (navigator.hardwareConcurrency || 4) >= 4 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+  function init() {
+    const core = $("#core"); if (!core) return false;
+    if (cv && core.contains(cv)) return true;
+    cv = document.createElement("canvas"); cv.className = "core-3d"; core.insertBefore(cv, core.firstChild);
+    gl = cv.getContext("webgl", { alpha: true, antialias: false, premultipliedAlpha: false });
+    if (!gl) { failed = true; cv.remove(); cv = null; return false; }
+    try {
+      prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    } catch (e) { console.warn("3D-Kern:", e); failed = true; cv.remove(); cv = null; return false; }
+    gl.useProgram(prog);
+    N = isMobileDev() ? 900 : 1700;
+    const data = new Float32Array(N * 4), ga = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < N; i++) {
+      const y = 1 - (i + 0.5) / N * 2, r = Math.sqrt(1 - y * y), th = ga * i;
+      data.set([Math.cos(th) * r, y, Math.sin(th) * r, Math.random()], i * 4);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    const ap = gl.getAttribLocation(prog, "p"), as = gl.getAttribLocation(prog, "s");
+    gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(as); gl.vertexAttribPointer(as, 1, gl.FLOAT, false, 16, 12);
+    for (const k of ["t", "lvl", "think", "size", "col"]) u[k] = gl.getUniformLocation(prog, k);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    return true;
+  }
+  function level() {
+    let v = 0;
+    if (coreState === "speaking" && out.analyser && out.playing) {
+      const b = new Uint8Array(out.analyser.fftSize); out.analyser.getByteTimeDomainData(b);
+      let s = 0; for (let i = 0; i < b.length; i += 4) { const x = (b[i] - 128) / 128; s += x * x; } v = Math.sqrt(s / (b.length / 4)) * 2.2;
+    } else if (coreState === "listening" || wake.on) v = (typeof micLevel === "number" ? micLevel : 0) * 7;
+    return Math.min(1, v);
+  }
+  function frame(now) {
+    const on = want(); document.body.classList.toggle("core3d", on && !!cv);
+    if (!on) { if (cv) cv.hidden = true; return; }
+    if (!init() || cv.offsetParent === null || document.hidden) return;
+    cv.hidden = false;
+    // Auto-Modus: zu langsames Gerät -> einfache Version
+    if (mode() === "auto" && lastT) {
+      const dt = now - lastT;
+      if (dt > 45 && dt < 1000) { slowSince = slowSince || now; if (now - slowSince > 5000) { failed = true; cv.hidden = true; document.body.classList.remove("core3d"); toast("3D-Kern aus: Gerät zu langsam. Die einfache Version läuft weiter."); return; } }
+      else if (dt <= 30) slowSince = 0;
+    }
+    lastT = now;
+    const dpr = Math.min(2, devicePixelRatio || 1), S = Math.round(cv.clientWidth * dpr); if (!S) return;
+    if (cv.width !== S) { cv.width = cv.height = S; gl.viewport(0, 0, S, S); }
+    if (now - colT > 400) { colT = now; const c = (getComputedStyle($("#core")).getPropertyValue("--c") || "95,212,240").split(",").map(x => +x / 255); if (c.length === 3 && c.every(Number.isFinite)) col = c; }
+    lvl += (level() - lvl) * 0.25; think += ((coreState === "thinking" ? 1 : 0) - think) * 0.05;
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform1f(u.t, now / 1000); gl.uniform1f(u.lvl, lvl); gl.uniform1f(u.think, think); gl.uniform1f(u.size, 2.2 * dpr * (S / dpr / 180)); gl.uniform3fv(u.col, col);
+    gl.drawArrays(gl.POINTS, 0, N);
+  }
+  (function loop(t) { try { frame(t); } catch (e) { failed = true; console.warn("3D-Kern:", e); } requestAnimationFrame(loop); })(0);
+  return { reset() { failed = false; slowSince = 0; lastT = 0; } };
+})();
+
+/* ---------- Server-Ereignisse ---------- */
+const _p2OnEvent2 = onServerEvent;
+onServerEvent = function (e) {
+  _p2OnEvent2(e);
+  if (e.type === "mem") { if (!$("#mem-dlg").hidden && P3.mem.tab === "neu") MEM.load(); else MEM.count(); if (e.data.review) toast(`${e.data.review} neue Einträge im Gedächtnis zum Prüfen`); }
+  else if (e.type === "files") {
+    if (e.data.status === "fertig") toast(`Gelernt: „${e.data.name}“`); else if (e.data.status !== "verarbeite") toast(`„${e.data.name}“: ${e.data.status}`);
+    if (!$("#mem-dlg").hidden && P3.mem.tab === "dateien") FILES.load();
+  } else if (e.type === "suggestions") { toast("Neuer Vorschlag: " + e.data.title); loadSuggest(); }
+};
+const _p2Refresh = refreshPanels;
+refreshPanels = function () { _p2Refresh(); loadSuggest(); loadStatsHist(); };
+
+/* ---------- Einstellungen je Gerät ---------- */
+$("#opt-core3d").value = settings.core3d || "auto";
+$("#opt-core3d").onchange = e => { settings.core3d = e.target.value; saveSettings(); CORE3D.reset(); };
+
+/* ---------- Klicks ---------- */
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const act = b.dataset.act;
+  if (act === "mem-open") MEM.open(true, b.dataset.tab);
+  else if (act === "mem-close") MEM.open(false);
+  else if (act === "mem-tab") MEM.tab(b.dataset.tab);
+  else if (act === "mem-sel") { b.checked ? P3.mem.sel.add(+b.dataset.id) : P3.mem.sel.delete(+b.dataset.id); MEM.selInfo(); }
+  else if (act === "mem-edit") MEM.edit(+b.dataset.id);
+  else if (act === "mem-save") MEM.save(+b.dataset.id);
+  else if (act === "mem-cancel") MEM.render();
+  else if (act === "mem-set") MEM.set(+b.dataset.id, b.dataset.st);
+  else if (act === "mem-del") MEM.del(+b.dataset.id);
+  else if (act === "mem-merge") MEM.merge();
+  else if (act === "mem-bulk") MEM.bulk(b.dataset.do);
+  else if (act === "mem-allnew") { jpost("/j/mem/bulk", { all_new: true, action: "ok" }).then(() => { SFX.play("confirm"); MEM.load(); }); }
+  else if (act === "mem-add") MEM.add();
+  else if (act === "mem-ask") MEM.ask();
+  else if (act === "mem-do") MEM.action(b.dataset.do);
+  else if (act === "file-pick") $("#file-pick").click();
+  else if (act === "cam-pick") $("#cam-pick").click();
+  else if (act === "fl-del") FILES.del(+b.dataset.id);
+  else if (act === "sync-save") SYNC.save();
+  else if (act === "sync-hint") { $("#sync-folder").value = b.dataset.p; }
+  else if (act === "sg-ans") answerSuggest(+b.dataset.id, !!b.dataset.yes);
+  else if (act === "sg-refresh") loadSuggest();
+  else if (act === "gh-act") ghAction(b);
+  else if (act === "hist-exp") histExport(b.dataset.fmt);
+  else if (act === "hist-del") histDelete();
+  else if (act === "wt-start") WT.toggle();
+  else if (act === "wt-reset") WT.reset();
+  else if (act === "wt-false") { const say = WT.neg(); toast(say); b.hidden = true; }
+  else if (act === "p3-do") p3Do(b);
+});
+async function p3Do(b) {
+  const st = b.closest(".conn-sec").querySelector(".st"), what = b.dataset.do;
+  await CONN.save(CONN2.body(b.closest(".conn-sec")));
+  st.className = "st"; st.textContent = "Arbeite…";
+  const url = { learn: "/j/mem/learn", diary: "/j/diary", "ha-analyze": "/j/ha/analyze", "todo-sync": "/j/ha/todo-sync", "mail-watch": "/j/mail/watch" }[what];
+  try {
+    const j = await (await jpost(url, {})).json();
+    st.className = "st " + (j.ok === false ? "bad" : "ok");
+    st.textContent = what === "learn" ? `Neu: ${j.facts} aus Gesprächen, ${j.notes} Notizen, ${j.search} Websuchen.` : j.msg || j.text || "Erledigt.";
+  } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+  if (what === "ha-analyze") loadSuggest();
+}
+document.addEventListener("change", e => {
+  if (e.target.id === "file-pick" || e.target.id === "cam-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) FILES.upload(fl); }
+  else if (["mem-kind", "mem-since", "mem-until", "mem-status-sel"].includes(e.target.id)) MEM.load();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") MEM.open(false);
+  if (e.key === "Enter" && e.target.id === "mem-ask-q") MEM.ask();
+  if (e.key === "Enter" && e.target.id === "mem-new") MEM.add();
+});
+$("#mem-q").addEventListener("input", () => { clearTimeout(MEM._t); MEM._t = setTimeout(() => MEM.load(), 300); });
+// Dateien in die Unterhaltung ziehen
+document.addEventListener("dragover", e => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+document.addEventListener("drop", e => { if (!e.dataTransfer || !e.dataTransfer.files.length || !e.target.closest('[data-panel="chat"], #mem-dlg')) return; e.preventDefault(); FILES.upload([...e.dataTransfer.files]); });
+
+/* ---------- Start (Phase 3) ---------- */
+(async () => {
+  try { P3.pc = (await (await fetch("/local/info")).json()).mode === "pc"; } catch {}
+  WT.ui(); MEM.count(); loadSuggest(); loadStatsHist();
+  setInterval(loadStatsHist, 5 * 60000);
+  setInterval(loadSuggest, 5 * 60000);
 })();
 </script>
 </body>

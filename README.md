@@ -196,9 +196,16 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 - **Gmail:** Adresse und App-Passwort (braucht die Bestätigung in zwei Schritten). Jarvis liest, ohne etwas als gelesen zu markieren.
 - **Google Kalender:** eigener Zugang über die Google Cloud Console (Client-ID und Clientschlüssel, Typ „Desktop-App“), dann
   „Mit Google verbinden…“. Die App in der Console auf „In Produktion“ stellen, sonst endet die Anmeldung nach 7 Tagen.
-- **GitHub:** Zugriffstoken mit Leserechten und die Repositories.
+- **GitHub:** Zugriffstoken und die Repositories. Für Merge und Aktualisieren per Sprache braucht das Token Schreibrechte
+  (Contents und Pull requests: Read and write), sonst reichen Leserechte.
 - **Websites:** eine Adresse pro Zeile.
 - **Nachrichten:** RSS-Quellen (leer = Tagesschau und heise), Themen mit Stichwörtern, Websuche an oder aus, Morgen-Briefing.
+- **Gedächtnis und Lernen:** aus Gesprächen lernen (extern, lokal oder aus), Gelerntes sofort übernehmen oder erst prüfen,
+  Wissen in Gespräche einbringen, Tagebuch, Suche nach Bedeutung (Gemini, OpenAI oder lokal), lokales Bild-Modell.
+- **Mail-Wächter:** neue Mails alle 5 Minuten prüfen (an oder aus).
+- **Home Assistant: Aufgabenliste und Automationen:** To-do-Liste (`todo.…`) zum Abgleich, Automations-Vorschläge an oder aus.
+  Zum Anlegen von Automationen braucht das Token Administrator-Rechte.
+- **Server-Grenzwerte:** Warnung ab wie viel Prozent CPU, RAM und Festplatte (Standard 90).
 
 ## Funktionen im HUD
 
@@ -224,6 +231,17 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Websuche | „Such im Internet nach …“. Bei Fragen nach Aktuellem sucht Jarvis selbst (über die externe KI mit eingebauter Suche) und zeigt die Quellen. Ergebnisse merkt er sich auf dem Server |
 | Morgen-Briefing | Beim ersten Öffnen am Morgen und nach dem Wecker: Wetter, Termine, Aufgaben, Mails, Nachrichten, Websites, GitHub. Jederzeit: „Jarvis, Briefing“ |
 | Wachwort | Wort je Gerät wählbar, Empfindlichkeit, Nachfragen ohne Wachwort, Ruhezeit. Hören mehrere Geräte mit, antwortet nur das lauteste und deutlichste |
+| Gedächtnis | Knopf **Gedächtnis**: neue Einträge prüfen (übernehmen oder ablehnen), alle Einträge suchen (nach Bedeutung, Art, Zeitraum), bearbeiten, zusammenführen, löschen. Jarvis lernt selbst aus Gesprächen, Notizen, Websuchen, wichtigen Mails und Dateien. „Was weißt du über …?“ antwortet mit Quellen, „Vergiss, dass …“ löscht nach Rückfrage. Passendes Wissen fließt in normale Gespräche ein. Die Einträge erscheinen auch im Wissens-Netz |
+| Verlauf fragen | „Worüber haben wir gestern gesprochen?“, „Was habe ich letzte Woche gemacht?“, „Was war am Montag?“. Jeden Abend um 23:50 schreibt Jarvis einen Tagebucheintrag. Unter **Verlauf**: exportieren (Text oder JSON) und löschen (alles, älter als 7 oder 30 Tage, heute) |
+| Dateien und Fotos | Büroklammer in der Unterhaltung, Dateien hineinziehen oder Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). PDF, Word, Text und Fotos bis 25 MB. Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
+| Vorschläge | Kachel **Vorschläge**: Termine aus Mails eintragen, Mails archivieren oder einsortieren, Mail-Regeln, Home-Assistant-Automationen. Ausgeführt wird erst nach „Ja“. Per Sprache: „Welche Vorschläge hast du?“, „Vorschlag 1 annehmen“ |
+| Mail-Wächter | Wichtige Mails meldet Jarvis per Ansage und Push. Sortierst du drei Mails eines Absenders gleich ein, schlägt er eine Regel vor, die er dann selbst ausführt |
+| HA-Aufgabenliste | Aufgaben gleichen sich jede Minute mit der Home-Assistant-To-do-Liste ab, in beide Richtungen |
+| HA-Automationen | Einmal am Tag sucht Jarvis im Logbuch nach Dingen, die du oft zur gleichen Zeit schaltest, und schlägt eine Automation vor. „Erstelle eine Automation, die morgens um 6:45 die Kaffeemaschine anschaltet“ (mit Rückfrage) |
+| GitHub-Aktionen | „Merge Pull Request 12“, „Aktualisiere Pull Request 12“ oder die Knöpfe in der Kachel. Immer mit Rückfrage, Warnung bei roten Prüfungen |
+| Server-Verlauf | Kachel Systeme: CPU, RAM und Festplatte der letzten 24 Stunden, Grenzwert gestrichelt |
+| 3D-Kern | Partikel-Kugel im Kern, reagiert auf Stimme und Zustand. Einstellungen → Kern (automatisch aus auf Handy und langsamen Geräten) |
+| Wachwort-Training | Einstellungen → Wachwort → Training starten, dann 8 Mal „Jarvis“ sagen. Bei Fehlauslösung „Fehlalarm“ sagen oder „Das war kein Jarvis“ unter dem Kern antippen. Gilt je Gerät |
 
 ## Design
 

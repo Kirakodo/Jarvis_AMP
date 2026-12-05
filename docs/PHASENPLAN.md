@@ -1,6 +1,6 @@
 # Jarvis HUD – Phasenplan
 
-Stand: 06.12.2026. Status: **Phase 1 und 2 umgesetzt** (auf echtem Server noch zu testen). Phase 3 wird erst nach Freigabe gebaut.
+Stand: 06.12.2026. Status: **Phase 1, 2 und 3 umgesetzt** (auf echtem Server noch zu testen).
 
 ## Grundsätze
 
@@ -68,6 +68,17 @@ Ziel: Jarvis lernt selbst und handelt vorausschauend.
 
 - Punkte: 14, 15 (Fragen + Tagebuch), 16, 9 (Gedächtnis + Abgleich), 10 (Wächter + Regeln),
   7 (Automationen), 12 (Aktionen), 3 (Verlauf), 4 (3D-Kern), 21 (Training).
+
+Umsetzung (Notizen):
+- Gedächtnis: eigene Tabelle `facts` in `data/jarvis.db` mit Status neu / ok / abgelehnt. Suche nach Bedeutung über
+  Einbettungen (Gemini, OpenAI oder lokal `nomic-embed-text`, lädt der Server beim Start), sonst Stichworte.
+- Lernen alle 5 Minuten aus ruhenden Gesprächen, dazu Notizen, Websuchen, wichtige Mails, Dateien. Abgelehnte Einträge
+  werden nicht neu gelernt.
+- Mail-Regeln laufen in Jarvis (Mail-Wächter), nicht als Gmail-Filter. Ein echter Gmail-Filter bräuchte einen
+  zusätzlichen Google-Zugang (Gmail-API).
+- Wachwort-Training kalibriert die Erkennung je Gerät (Varianten, gesperrte Wörter, Mindest-Sicherheit). Ein ganz
+  eigenes Wachwort-Modell wird nicht trainiert (auf CPU zu aufwendig).
+- Texterkennung mit Tesseract nur, wenn es auf dem Server installiert ist. PDF-Text lokal (pypdf), sonst über Gemini.
 
 ## Was auf einem Server nur mit CPU realistisch ist
 

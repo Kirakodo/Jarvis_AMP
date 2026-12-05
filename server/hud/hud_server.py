@@ -1661,20 +1661,21 @@ async def _monitor_loop() -> None:
             ram = psutil.virtual_memory().percent
             disk = psutil.disk_usage("/").percent
             now = time.time()
-            if cpu > 90:
+            lim = _mon_limits()  # Grenzwerte aus den Einstellungen (Standard 90 Prozent)
+            if cpu > lim["cpu"]:
                 _mon["cpu_high"] = _mon["cpu_high"] or now
                 if now - _mon["cpu_high"] >= 300:
-                    alarm_raise("cpu", "orange", "Server", f"Prozessor seit {int((now - _mon['cpu_high']) / 60)} Minuten über 90 Prozent")
+                    alarm_raise("cpu", "orange", "Server", f"Prozessor seit {int((now - _mon['cpu_high']) / 60)} Minuten über {lim['cpu']} Prozent")
             else:
                 _mon["cpu_high"] = 0.0
-                if cpu < 70:
+                if cpu < lim["cpu"] - 20:
                     alarm_clear("cpu")
             for key, val, name in (("ram", ram, "Arbeitsspeicher"), ("disk", disk, "Festplatte")):
-                if val >= 97:
+                if val >= max(97, lim[key] + 5):
                     alarm_raise(key, "rot", "Server", f"{name} fast voll: {val:.0f} Prozent")
-                elif val >= 90:
+                elif val >= lim[key]:
                     alarm_raise(key, "orange", "Server", f"{name} zu {val:.0f} Prozent belegt")
-                elif val < 85:
+                elif val < lim[key] - 5:
                     alarm_clear(key)
         except Exception as exc:  # noqa: BLE001
             print(f"Ueberwachung: {exc}", flush=True)
@@ -3573,6 +3574,1884 @@ async def _start_phase2() -> None:
     _notes_init()
     asyncio.create_task(_sites_loop())
     asyncio.create_task(_github_loop())
+
+
+# =====================================================================
+# Phase 3: Gedaechtnis (Suche nach Bedeutung, Pruefen, Fragen mit Quellen),
+# Lernen aus Gespraechen, Verlaufsfragen, Tagebuch, Dateien und Fotos,
+# Ordner-Abgleich (PC), HA-Aufgabenliste, Mail-Waechter, Vorschlaege,
+# HA-Automationen, GitHub-Aktionen, Server-Verlauf
+# =====================================================================
+import html as _html
+import mimetypes as _mimetypes
+import shutil as _shutil
+import zipfile as _zipfile
+from urllib.parse import quote as _urlquote
+
+PLAIN_FIELDS |= {"mem_learn", "mem_auto_accept", "mem_embed", "mem_embed_model", "vision_model", "diary",
+                 "ha_todo", "ha_suggest", "mail_watch", "mon_cpu", "mon_ram", "mon_disk", "mem_context"}
+FILES_DIR = DATA_DIR / "files"
+MAX_FILE = 25 * 1024 * 1024
+EMB_DIM = 768
+
+
+def _flag(s: dict, k: str, default: bool = True) -> bool:
+    v = s.get(k)
+    if v is None or v == "":
+        return default
+    if isinstance(v, str):
+        return v.strip().lower() not in ("0", "aus", "off", "false", "nein")
+    return bool(v)
+
+
+def _p3_init() -> None:
+    _notes_init()
+    with _db_lock, _db() as con:
+        con.executescript("""
+        CREATE TABLE IF NOT EXISTS facts (id INTEGER PRIMARY KEY, ts REAL, kind TEXT, text TEXT, source TEXT, ref TEXT,
+            status TEXT DEFAULT 'ok', emb BLOB, emb_model TEXT, updated REAL);
+        CREATE INDEX IF NOT EXISTS facts_ts ON facts(ts);
+        CREATE INDEX IF NOT EXISTS facts_ref ON facts(ref);
+        CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY, ts REAL, kind TEXT, title TEXT, text TEXT, data TEXT,
+            status TEXT DEFAULT 'neu', key TEXT UNIQUE, result TEXT);
+        CREATE TABLE IF NOT EXISTS stats_hist (ts INTEGER PRIMARY KEY, cpu REAL, ram REAL, disk REAL, load REAL);
+        CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, ts REAL, name TEXT, mime TEXT, size INTEGER, sha TEXT UNIQUE,
+            path TEXT, status TEXT, how TEXT, summary TEXT, chars INTEGER DEFAULT 0, origin TEXT);
+        CREATE TABLE IF NOT EXISTS mail_rules (id INTEGER PRIMARY KEY, addr TEXT, action TEXT, label TEXT, n INTEGER DEFAULT 0,
+            active INTEGER DEFAULT 0, UNIQUE(addr, action, label));
+        """)
+        top = con.execute("SELECT emb_model, COUNT(*) AS n FROM facts WHERE emb_model IS NOT NULL GROUP BY emb_model ORDER BY n DESC LIMIT 1").fetchone()
+        if top and not _emb["model"]:
+            _emb["model"] = top[0]
+        cols = {r[1] for r in con.execute("PRAGMA table_info(notes)").fetchall()}
+        if "ha_uid" not in cols:
+            con.execute("ALTER TABLE notes ADD COLUMN ha_uid TEXT")
+
+
+def _local_ts(day: str, end: bool = False) -> float | None:
+    """'2026-12-05' -> Zeitstempel (Tagesbeginn bzw. Tagesende) in der eingestellten Zeitzone."""
+    try:
+        d = _dt.date.fromisoformat(str(day)[:10])
+    except ValueError:
+        return None
+    if end:
+        d += _dt.timedelta(days=1)
+    return _dt.datetime(d.year, d.month, d.day, tzinfo=_tz()).timestamp()
+
+
+def _ai_json(text: str) -> dict | None:
+    m = _re.search(r"\{[\s\S]*\}", text or "")
+    if not m:
+        return None
+    try:
+        d = _json.loads(m.group(0))
+        return d if isinstance(d, dict) else None
+    except ValueError:
+        return None
+
+
+# ---------------- Einbettungen (Suche nach Bedeutung) ----------------
+_emb: dict = {"model": "", "error": "", "cool": {}}
+_emb_wake = asyncio.Event()
+
+
+def _emb_chain(s: dict) -> list[str]:
+    pref = (s.get("mem_embed") or "auto").lower()
+    if pref == "aus":
+        return []
+    out = []
+    if pref in ("auto", "gemini") and s.get("ai_gemini_key"):
+        out.append("gemini")
+    if pref in ("auto", "openai") and s.get("ai_openai_key"):
+        out.append("openai")
+    if pref in ("auto", "lokal"):
+        out.append("lokal")
+    return out
+
+
+async def _embed_with(prov: str, texts: list[str], s: dict, query: bool) -> tuple[list, str]:
+    async with httpx.AsyncClient(timeout=60.0) as c:
+        if prov == "gemini":
+            task = "RETRIEVAL_QUERY" if query else "RETRIEVAL_DOCUMENT"
+            body = {"requests": [{"model": "models/gemini-embedding-001", "content": {"parts": [{"text": t[:6000]}]},
+                                  "outputDimensionality": EMB_DIM, "taskType": task} for t in texts]}
+            r = await c.post("https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:batchEmbedContents",
+                             json=body, headers={"x-goog-api-key": s["ai_gemini_key"]})
+            r.raise_for_status()
+            return [e["values"] for e in r.json()["embeddings"]], "gemini-embedding-001"
+        if prov == "openai":
+            r = await c.post("https://api.openai.com/v1/embeddings", headers={"Authorization": f"Bearer {s['ai_openai_key']}"},
+                             json={"model": "text-embedding-3-small", "input": [t[:6000] for t in texts], "dimensions": EMB_DIM})
+            r.raise_for_status()
+            return [d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d["index"])], "text-embedding-3-small"
+        model = s.get("mem_embed_model") or "nomic-embed-text"
+        r = await c.post(OLLAMA + "/api/embed", json={"model": model, "input": [t[:4000] for t in texts]}, timeout=180.0)
+        r.raise_for_status()
+        return r.json()["embeddings"], "ollama:" + model
+
+
+async def embed(texts: list[str], query: bool = False):
+    """Vektoren (normiert, float32) und Modellname. Anbieter der Reihe nach, bei Fehler 10 Minuten Pause je Anbieter."""
+    s = _secrets_load()
+    chain = _emb_chain(s)
+    for prov in chain:
+        if time.time() < _emb["cool"].get(prov, 0):
+            continue
+        try:
+            vecs, model = await _embed_with(prov, texts, s, query)
+            m = np.asarray(vecs, dtype=np.float32)
+            if m.ndim != 2 or m.shape[0] != len(texts):
+                raise ValueError("unerwartete Antwort")
+            m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
+            _emb["error"] = ""
+            return m, model, prov == chain[0]
+        except Exception as exc:  # noqa: BLE001
+            _emb["cool"][prov] = time.time() + 600
+            _emb["error"] = f"{prov}: {str(exc)[:160]}"
+    return None, "", False
+
+
+async def _emb_loop() -> None:
+    """Neue oder geaenderte Eintraege einbetten; beim Wechsel zum bevorzugten Anbieter alles neu einbetten."""
+    while True:
+        try:
+            rows = _q("SELECT id, text FROM facts WHERE emb IS NULL LIMIT 50")
+            if not rows and _emb["model"]:
+                rows = _q("SELECT id, text FROM facts WHERE emb_model IS NOT ? LIMIT 50", (_emb["model"],))
+            if rows:
+                m, model, primary = await embed([r["text"] for r in rows])
+                if m is not None:
+                    if primary:
+                        _emb["model"] = model
+                    for r, v in zip(rows, m):
+                        _q("UPDATE facts SET emb=?, emb_model=? WHERE id=?", (v.tobytes(), model, r["id"]))
+                    continue
+        except Exception as exc:  # noqa: BLE001
+            print(f"Einbettung: {exc}", flush=True)
+        _emb_wake.clear()
+        try:
+            await asyncio.wait_for(_emb_wake.wait(), 120)
+        except asyncio.TimeoutError:
+            pass
+
+
+# ---------------- Gedaechtnis: Eintraege ----------------
+FACT_KINDS = {"fakt": "Fakt", "vorliebe": "Vorliebe", "person": "Person", "projekt": "Projekt", "plan": "Plan",
+              "notiz": "Notiz", "websuche": "Websuche", "mail": "Mail", "tagebuch": "Tagebuch", "datei": "Datei", "foto": "Foto"}
+_DE_STOP = {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "und", "oder", "aber", "ist", "sind", "war",
+            "was", "wer", "wie", "wo", "wann", "warum", "weißt", "weisst", "du", "über", "ueber", "von", "zu", "mit", "mir", "mich",
+            "ich", "mein", "meine", "meinen", "hast", "habe", "hat", "für", "fuer", "auf", "aus", "bei", "noch", "schon", "alles",
+            "jarvis", "bitte", "kannst", "sag", "sage", "nicht", "auch", "dass", "sich", "sie", "ihr", "wir", "uns", "dir", "dich"}
+
+
+def _terms(q: str) -> list[str]:
+    return [w for w in _re.findall(r"[\wäöüß]{3,}", q.lower()) if w not in _DE_STOP][:12]
+
+
+def _kw(text: str, terms: list[str]) -> float:
+    if not terms:
+        return 0.0
+    low = text.lower()
+    return sum(1 for t in terms if t in low) / len(terms)
+
+
+def fact_add(text: str, kind: str = "fakt", source: str = "", ref: str = "", status: str = "ok", ts: float | None = None,
+             unique_ref: bool = False) -> int | None:
+    text = _re.sub(r"\s+", " ", str(text or "")).strip()[:4000]
+    if not text:
+        return None
+    kind = kind if kind in FACT_KINDS else "fakt"
+    if unique_ref and ref:
+        old = _q("SELECT id, text FROM facts WHERE ref=?", (ref,), one=True)
+        if old:
+            if old["text"] != text:
+                _q("UPDATE facts SET text=?, emb=NULL, updated=? WHERE id=?", (text, time.time(), old["id"]))
+                _emb_wake.set()
+            return old["id"]
+    dup = _q("SELECT id FROM facts WHERE lower(text)=lower(?)", (text,), one=True)
+    if dup:
+        return dup["id"]
+    fid = _q("INSERT INTO facts(ts, kind, text, source, ref, status, updated) VALUES(?, ?, ?, ?, ?, ?, ?)",
+             (ts or time.time(), kind, text, source[:200], ref[:200], status, time.time()))
+    _emb_wake.set()
+    _graph_cache["t"] = 0.0
+    if status == "neu":
+        emit("mem", {"id": fid, "status": status})
+    return fid
+
+
+def _fact_view(r: dict, score: float | None = None) -> dict:
+    out = {k: r.get(k) for k in ("id", "ts", "kind", "text", "source", "ref", "status")}
+    out["embedded"] = bool(r.get("emb"))
+    if score is not None:
+        out["score"] = round(float(score), 3)
+    return out
+
+
+async def mem_search(q: str, k: int = 8, kinds: list[str] | None = None, since: float | None = None, until: float | None = None,
+                     statuses: tuple = ("ok", "neu")) -> list[dict]:
+    where, args = [f"status IN ({','.join('?' * len(statuses))})"], list(statuses)
+    if kinds:
+        where.append(f"kind IN ({','.join('?' * len(kinds))})")
+        args += kinds
+    if since:
+        where.append("ts>=?")
+        args.append(since)
+    if until:
+        where.append("ts<?")
+        args.append(until)
+    rows = _q(f"SELECT * FROM facts WHERE {' AND '.join(where)} ORDER BY ts DESC LIMIT 20000", tuple(args))
+    if not rows:
+        return []
+    terms = _terms(q)
+    score = np.array([0.6 * _kw(r["text"], terms) for r in rows], dtype=np.float32)
+    if q.strip():
+        vec, model, _ = await embed([q], query=True)
+        if vec is not None:
+            idx = [i for i, r in enumerate(rows) if r["emb_model"] == model and r["emb"] and len(r["emb"]) == vec.shape[1] * 4]
+            if idx:
+                mat = np.frombuffer(b"".join(rows[i]["emb"] for i in idx), dtype=np.float32).reshape(len(idx), -1)
+                cos = mat @ vec[0]
+                for j, i in enumerate(idx):
+                    score[i] = 0.75 * float(cos[j]) + 0.25 * _kw(rows[i]["text"], terms)
+    order = np.argsort(-score)[:k]
+    return [_fact_view(rows[i], score[i]) for i in order if score[i] > 0]
+
+
+async def _is_dup(text: str) -> bool:
+    hits = await mem_search(text, k=3, statuses=("ok", "neu", "abgelehnt"))
+    for h in hits:
+        if h["score"] >= 0.82 or _difflib.SequenceMatcher(None, text.lower(), h["text"].lower()).ratio() > 0.85:
+            return True
+    return False
+
+
+_SRC_LIMIT = 8
+
+
+async def mem_answer(q: str, probe: str = "", hits: list | None = None) -> dict:
+    if hits is None:
+        hits = await mem_search(probe or q, k=_SRC_LIMIT)
+    if not hits:
+        return {"text": f"Darüber habe ich noch nichts gespeichert, {USER_TITLE}.", "sources": []}
+    lines = "\n".join(f"[{i + 1}] ({FACT_KINDS.get(h['kind'], h['kind'])}, {_dt.datetime.fromtimestamp(h['ts'], _tz()).strftime('%d.%m.%Y')}) {h['text'][:700]}"
+                      for i, h in enumerate(hits))
+    sysmsg = (f"Du bist Jarvis, ein höflicher Butler. Beantworte die Frage nur mit den nummerierten Einträgen aus deinem Gedächtnis. "
+              f"Sprich den Nutzer mit „{USER_TITLE}“ an, antworte kurz auf Deutsch, ohne Aufzählungszeichen. Hänge die Nummern der genutzten "
+              "Einträge in eckigen Klammern an, z. B. [1][3]. Passt kein Eintrag, sag ehrlich, dass du dazu nichts gespeichert hast.")
+    r = await ai_chat([{"role": "system", "content": sysmsg}, {"role": "user", "content": f"Einträge:\n{lines}\n\nFrage: {q}"}],
+                      max_tokens=350, temperature=0.3)
+    txt = r.get("text") or ""
+    used = sorted({int(n) for n in _re.findall(r"\[(\d{1,2})\]", txt) if 0 < int(n) <= len(hits)})
+    if not txt:
+        txt = "Das habe ich gespeichert: " + "; ".join(h["text"][:160] for h in hits[:3])
+        used = [1, 2, 3][:len(hits)]
+    clean = _re.sub(r"\s*\[\d{1,2}\]", "", txt).strip()
+    return {"text": clean, "sources": [hits[n - 1] for n in used]}
+
+
+@app.get("/j/mem")
+async def mem_list(q: str = "", kind: str = "", status: str = "ok", since: str = "", until: str = "", limit: int = 100, offset: int = 0):
+    statuses = ("ok", "neu", "abgelehnt") if status == "alle" else tuple(x for x in status.split(",") if x in ("ok", "neu", "abgelehnt")) or ("ok",)
+    kinds = [x for x in kind.split(",") if x in FACT_KINDS] or None
+    t0, t1 = (_local_ts(since) if since else None), (_local_ts(until, end=True) if until else None)
+    limit = max(1, min(500, limit))
+    if q.strip():
+        facts = await mem_search(q, k=limit, kinds=kinds, since=t0, until=t1, statuses=statuses)
+    else:
+        where, args = [f"status IN ({','.join('?' * len(statuses))})"], list(statuses)
+        if kinds:
+            where.append(f"kind IN ({','.join('?' * len(kinds))})")
+            args += kinds
+        if t0:
+            where.append("ts>=?")
+            args.append(t0)
+        if t1:
+            where.append("ts<?")
+            args.append(t1)
+        facts = [_fact_view(r) for r in _q(f"SELECT * FROM facts WHERE {' AND '.join(where)} ORDER BY ts DESC LIMIT ? OFFSET ?",
+                                            (*args, limit, max(0, offset)))]
+    counts = {r["status"]: r["n"] for r in _q("SELECT status, COUNT(*) AS n FROM facts GROUP BY status")}
+    kinds_n = {r["kind"]: r["n"] for r in _q("SELECT kind, COUNT(*) AS n FROM facts WHERE status!='abgelehnt' GROUP BY kind")}
+    pending = (_q("SELECT COUNT(*) AS n FROM facts WHERE emb IS NULL", one=True) or {}).get("n", 0)
+    return JSONResponse({"facts": facts, "counts": counts, "kinds": kinds_n, "names": FACT_KINDS,
+                         "embed": {"model": _emb["model"], "pending": pending, "error": _emb["error"],
+                                   "chain": _emb_chain(_secrets_load())}}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/mem")
+async def mem_add(request: Request):
+    try:
+        d = await request.json()
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    fid = fact_add(str(d.get("text", "")), str(d.get("kind") or "fakt"), source="Von Hand")
+    return JSONResponse({"ok": bool(fid), "id": fid})
+
+
+@app.put("/j/mem/{fid}")
+async def mem_edit(fid: int, request: Request):
+    try:
+        d = await request.json()
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    r = _q("SELECT * FROM facts WHERE id=?", (fid,), one=True)
+    if not r:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    text = _re.sub(r"\s+", " ", str(d.get("text", r["text"]))).strip()[:4000] or r["text"]
+    kind = d.get("kind") if d.get("kind") in FACT_KINDS else r["kind"]
+    status = d.get("status") if d.get("status") in ("ok", "neu", "abgelehnt") else r["status"]
+    _q("UPDATE facts SET text=?, kind=?, status=?, updated=?" + (", emb=NULL" if text != r["text"] else "") + " WHERE id=?",
+       (text, kind, status, time.time(), fid))
+    _emb_wake.set()
+    _graph_cache["t"] = 0.0
+    return JSONResponse({"ok": True})
+
+
+@app.delete("/j/mem/{fid}")
+async def mem_del(fid: int):
+    _q("DELETE FROM facts WHERE id=?", (fid,))
+    _graph_cache["t"] = 0.0
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/mem/bulk")
+async def mem_bulk(request: Request):
+    try:
+        d = await request.json()
+        ids = [int(x) for x in d.get("ids", [])][:500]
+        action = str(d.get("action", ""))
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    if d.get("all_new"):
+        ids = [r["id"] for r in _q("SELECT id FROM facts WHERE status='neu'")]
+    if not ids:
+        return JSONResponse({"ok": True, "n": 0})
+    ph = ",".join("?" * len(ids))
+    if action in ("ok", "abgelehnt", "neu"):
+        _q(f"UPDATE facts SET status=?, updated=? WHERE id IN ({ph})", (action, time.time(), *ids))
+    elif action == "delete":
+        _q(f"DELETE FROM facts WHERE id IN ({ph})", tuple(ids))
+    else:
+        return JSONResponse({"detail": "Unbekannte Aktion"}, status_code=400)
+    _graph_cache["t"] = 0.0
+    return JSONResponse({"ok": True, "n": len(ids)})
+
+
+@app.post("/j/mem/merge")
+async def mem_merge(request: Request):
+    try:
+        ids = [int(x) for x in (await request.json()).get("ids", [])][:20]
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    rows = [_q("SELECT * FROM facts WHERE id=?", (i,), one=True) for i in ids]
+    rows = [r for r in rows if r]
+    if len(rows) < 2:
+        return JSONResponse({"ok": False, "msg": "Mindestens zwei Einträge wählen."})
+    joined = "\n".join(f"- {r['text']}" for r in rows)
+    r = await ai_chat([{"role": "system", "content": "Fasse die Einträge zu einem einzigen, vollständigen Eintrag zusammen. "
+                                                     "Keine Information weglassen, nichts erfinden. Antworte nur mit dem neuen Text."},
+                       {"role": "user", "content": joined}], max_tokens=500, temperature=0.2)
+    text = (r.get("text") or "").strip() or "; ".join(x["text"] for x in rows)
+    keep = rows[0]
+    _q("UPDATE facts SET text=?, status='ok', emb=NULL, updated=? WHERE id=?", (text[:4000], time.time(), keep["id"]))
+    _q(f"DELETE FROM facts WHERE id IN ({','.join('?' * (len(rows) - 1))})", tuple(x["id"] for x in rows[1:]))
+    _emb_wake.set()
+    _graph_cache["t"] = 0.0
+    return JSONResponse({"ok": True, "id": keep["id"], "text": text})
+
+
+@app.post("/j/mem/ask")
+async def mem_ask(request: Request):
+    try:
+        q = str((await request.json()).get("q", ""))[:500]
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    return JSONResponse(await mem_answer(q))
+
+
+@app.post("/j/mem/context")
+async def mem_context(request: Request):
+    """Passende Eintraege fuer ein normales Gespraech mit dem Sprachmodell (kurzer Zusatz im System-Prompt)."""
+    try:
+        q = str((await request.json()).get("text", ""))[:1000]
+    except Exception:
+        return JSONResponse({"context": ""})
+    if not _flag(_secrets_load(), "mem_context", True) or len(q) < 4:
+        return JSONResponse({"context": ""})
+    hits = [h for h in await mem_search(q, k=6) if h["score"] >= 0.45][:5]
+    if not hits:
+        return JSONResponse({"context": "", "facts": []})
+    ctx = ("Aus deinem Gedächtnis (nur nutzen, wenn es zur Frage passt):\n" +
+           "\n".join(f"- {h['text'][:400]}" for h in hits))
+    return JSONResponse({"context": ctx, "facts": hits})
+
+
+# Wissens-Netz: Eintraege aus dem eigenen Gedaechtnis dazunehmen
+_build_graph_p1 = _build_graph
+
+
+def _build_graph() -> dict:
+    g = _build_graph_p1()
+    try:
+        rows = _q("SELECT id, ts, kind, text, source FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 400")
+    except Exception:  # noqa: BLE001
+        return g
+    if not rows:
+        return g
+    nodes, edges = g["nodes"], g["edges"]
+    index = {n["id"]: i for i, n in enumerate(nodes)}
+    names = {n["label"].lower(): i for i, n in enumerate(nodes) if n["type"] in ("person", "thema", "ding") and len(n["label"]) >= 3}
+
+    def add(nid, label, kind, info=""):
+        if nid in index:
+            return index[nid]
+        nodes.append({"id": nid, "label": _short(label, 60), "type": kind, "info": _short(info, 400), "imp": 1.0})
+        index[nid] = len(nodes) - 1
+        return index[nid]
+
+    words: dict[str, set] = {}
+    for r in rows:
+        typ = {"person": "person", "datei": "ding", "foto": "ding", "projekt": "thema"}.get(r["kind"], "erinnerung")
+        fi = add("f:" + str(r["id"]), r["text"], typ, f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}")
+        if r["source"]:
+            edges.append([fi, add("q:" + r["source"].lower(), r["source"], "quelle"), 1.0])
+        low = r["text"].lower()
+        for name, ni in list(names.items())[:3000]:
+            if name in low:
+                edges.append([fi, ni, 1.0])
+        for w in _re.findall(r"\b[A-ZÄÖÜ][\wäöüß-]{3,}\b", r["text"]):
+            if w.lower() not in _STOP and w.lower() not in _DE_STOP:
+                words.setdefault(w, set()).add(fi)
+    for w, fs in sorted(words.items(), key=lambda kv: -len(kv[1]))[:50]:
+        if len(fs) < 2:
+            break
+        ti = add("t:" + w.lower(), w, "thema")
+        for fi in fs:
+            edges.append([fi, ti, 1.0])
+    for a, b, w in edges:
+        if a < len(nodes) and b < len(nodes):
+            nodes[a]["imp"] = round(nodes[a]["imp"] + w * 0.1, 1)
+    g["sources"] = {**g.get("sources", {}), "jarvis": len(rows)}
+    g["total"] = g.get("total", 0) + len(rows)
+    return g
+
+
+# ---------------- Lernen: Gespraeche, Notizen, Websuche ----------------
+_LEARN_SYS = ("Du pflegst das Langzeitgedächtnis eines persönlichen Assistenten. Lies das Gespräch und gib nur dauerhafte, "
+              "nützliche Fakten über den Nutzer zurück: Vorlieben, Gewohnheiten, Personen in seinem Umfeld, Projekte, Pläne, "
+              "Termine in der Zukunft, wichtige Entscheidungen. Nichts Flüchtiges (Uhrzeit, Wetter, Timer, Smalltalk), "
+              "nichts, was nur Jarvis gesagt hat, ohne dass der Nutzer es bestätigt. Jeder Fakt ist ein kurzer, eigenständiger "
+              "Satz auf Deutsch in der dritten Person („Der Nutzer …“). Antworte nur als JSON: "
+              '{"facts":[{"text":"…","kind":"fakt|vorliebe|person|projekt|plan"}]}. Ohne Dauerhaftes: {"facts":[]}')
+
+
+async def learn_once() -> dict:
+    s = _secrets_load()
+    mode = (s.get("mem_learn") or "extern").lower()
+    status = "ok" if _flag(s, "mem_auto_accept", False) else "neu"
+    out = {"notes": 0, "search": 0, "facts": 0}
+    # Notizen (ohne Aufgaben) und Websuche-Ergebnisse direkt uebernehmen
+    for n in _q("SELECT id, ts, text FROM notes WHERE kind='note'"):
+        if fact_add("Notiz: " + n["text"], "notiz", "Notizen", f"note:{n['id']}", "ok", n["ts"], unique_ref=True):
+            out["notes"] += 1
+    live = {f"note:{n['id']}" for n in _q("SELECT id FROM notes WHERE kind='note'")}
+    for f in _q("SELECT id, ref FROM facts WHERE ref LIKE 'note:%'"):
+        if f["ref"] not in live:
+            _q("DELETE FROM facts WHERE id=?", (f["id"],))
+    last_k = int(_kv_get("learn_knowledge", 0) or 0)
+    for k in _q("SELECT id, ts, query, text FROM knowledge WHERE id>? ORDER BY id LIMIT 100", (last_k,)):
+        fact_add(f"Websuche „{k['query']}“: {k['text'][:1500]}", "websuche", "Websuche", f"knowledge:{k['id']}", "ok", k["ts"], unique_ref=True)
+        last_k = k["id"]
+        out["search"] += 1
+    _kv_set("learn_knowledge", last_k)
+    # Gespraeche: in Paketen, sobald eine Unterhaltung 5 Minuten ruht
+    last_m = int(_kv_get("learn_msg", 0) or 0)
+    msgs = _q("SELECT id, ts, role, content FROM messages WHERE id>? ORDER BY id LIMIT 60", (last_m,))
+    if not msgs:
+        return out
+    if mode == "aus":
+        _kv_set("learn_msg", msgs[-1]["id"])
+        return out
+    if len(msgs) < 60 and time.time() - msgs[-1]["ts"] < 300:
+        return out
+    if sum(1 for m in msgs if m["role"] == "user") == 0:
+        _kv_set("learn_msg", msgs[-1]["id"])
+        return out
+    convo = "\n".join(f"{'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:600]}" for m in msgs)
+    r = await ai_chat([{"role": "system", "content": _LEARN_SYS}, {"role": "user", "content": convo[-12000:]}],
+                      max_tokens=600, temperature=0.1, external=(mode != "lokal"), json_mode=True, timeout=90)
+    if r.get("error") and not r.get("text"):
+        _kv_set("learn_fail", int(_kv_get("learn_fail", 0) or 0) + 1)
+        if int(_kv_get("learn_fail", 0)) < 3:
+            return out
+    _kv_set("learn_fail", 0)
+    d = _ai_json(r.get("text", "")) or {}
+    for f in (d.get("facts") or [])[:12]:
+        if not isinstance(f, dict):
+            continue
+        txt = str(f.get("text", "")).strip()
+        if len(txt) < 8 or await _is_dup(txt):
+            continue
+        if fact_add(txt, str(f.get("kind", "fakt")), "Gespräch", f"msg:{msgs[0]['id']}-{msgs[-1]['id']}", status, msgs[-1]["ts"]):
+            out["facts"] += 1
+    _kv_set("learn_msg", msgs[-1]["id"])
+    if out["facts"] and status == "neu":
+        emit("mem", {"review": out["facts"]})
+    return out
+
+
+async def _learn_loop() -> None:
+    await asyncio.sleep(45)
+    while True:
+        try:
+            await learn_once()
+        except Exception as exc:  # noqa: BLE001
+            print(f"Lernen: {exc}", flush=True)
+        await asyncio.sleep(300)
+
+
+@app.post("/j/mem/learn")
+async def mem_learn_now():
+    _kv_set("learn_fail", 0)
+    return JSONResponse(await learn_once())
+
+
+# ---------------- Verlauf: Zeitraeume, Fragen, Tagebuch, Loeschen, Export ----------------
+_MONTHS = {"januar": 1, "februar": 2, "märz": 3, "maerz": 3, "april": 4, "mai": 5, "juni": 6, "juli": 7, "august": 8,
+           "september": 9, "oktober": 10, "november": 11, "dezember": 12}
+
+
+def _parse_range(low: str, now: _dt.datetime):
+    """Zeitraum aus einer Frage: (Beginn, Ende, Bezeichnung) oder None."""
+    day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    D = _dt.timedelta
+
+    def day(d):
+        return d, d + D(days=1)
+    if _re.search(r"\bvorgestern\b", low):
+        a, b = day(day0 - D(days=2))
+        return a, b, "vorgestern"
+    if _re.search(r"\bgestern\b", low):
+        a, b = day(day0 - D(days=1))
+        return a, b, "gestern"
+    if _re.search(r"\bheute\b", low):
+        return day0, now, "heute"
+    m = _re.search(r"\bin den (letzten|vergangenen) " + _NUMW + r" (tag|tagen|wochen?)\b", low)
+    if m:
+        n = int(_num(m.group(2)))
+        days = n * (7 if m.group(3).startswith("woche") else 1)
+        return now - D(days=days), now, f"in den letzten {n} {'Wochen' if days > n else 'Tagen'}"
+    m = _re.search(r"\bvor " + _NUMW + r" (tag|tagen|woche|wochen|monat|monaten)\b", low)
+    if m:
+        n = int(_num(m.group(1)))
+        if m.group(2).startswith("tag"):
+            a, b = day(day0 - D(days=n))
+        elif m.group(2).startswith("woche"):
+            a = day0 - D(days=day0.weekday() + 7 * n)
+            b = a + D(days=7)
+        else:
+            y, mo = now.year, now.month - n
+            while mo < 1:
+                mo, y = mo + 12, y - 1
+            a = day0.replace(year=y, month=mo, day=1)
+            b = _add_months(a, 1)
+        return a, b, f"vor {n} {m.group(2)}"
+    if _re.search(r"\b(letzte|letzten|vergangene|vergangenen|vorige|vorigen)\s+woche\b", low):
+        a = day0 - D(days=day0.weekday() + 7)
+        return a, a + D(days=7), "letzte Woche"
+    if _re.search(r"\b(diese|dieser)\s+woche\b", low):
+        return day0 - D(days=day0.weekday()), now, "diese Woche"
+    if _re.search(r"\b(letzten|vergangenen|vorigen)\s+monat\b", low):
+        a = _add_months(day0.replace(day=1), -1)
+        return a, day0.replace(day=1), "letzten Monat"
+    if _re.search(r"\b(diesen|diesem)\s+monat\b", low):
+        return day0.replace(day=1), now, "diesen Monat"
+    m = _re.search(r"\b(?:am|letzten|vergangenen)\s+(" + "|".join(_WD) + r")\b", low)
+    if m:
+        back = (day0.weekday() - _WD[m.group(1)]) % 7 or 7
+        a, b = day(day0 - D(days=back))
+        return a, b, m.group(1).capitalize()
+    m = _re.search(r"\b(?:am\s+)?(\d{1,2})\.\s*(\d{1,2})\.(\d{2,4})?", low) or None
+    if m:
+        y = int(m.group(3)) if m.group(3) else now.year
+        y = y + 2000 if y < 100 else y
+        try:
+            a = day0.replace(year=y, month=int(m.group(2)), day=int(m.group(1)))
+        except ValueError:
+            return None
+        if a > now and not m.group(3):
+            a = a.replace(year=a.year - 1)
+        return a, a + D(days=1), a.strftime("%d.%m.%Y")
+    m = _re.search(r"\b(?:im\s+)(" + "|".join(_MONTHS) + r")\b", low)
+    if m:
+        mo = _MONTHS[m.group(1)]
+        y = now.year if mo <= now.month else now.year - 1
+        a = day0.replace(year=y, month=mo, day=1)
+        return a, _add_months(a, 1), m.group(1).capitalize()
+    return None
+
+
+_HIST_Q = _re.compile(r"\b(worüber|wovon|was)\b.*\b(gesprochen|geredet|unterhalten|besprochen|gefragt|gesagt|erzählt|erzaehlt|"
+                      r"gemacht|getan|erledigt|gelernt|notiert|gesucht)\b|\b(tagebuch|rückblick|rueckblick|tagesrückblick)\b", _re.I)
+
+
+async def history_answer(question: str, a: _dt.datetime, b: _dt.datetime, label: str) -> str:
+    t0, t1 = a.timestamp(), b.timestamp()
+    msgs = _q("SELECT ts, role, content FROM messages WHERE ts>=? AND ts<? ORDER BY ts", (t0, t1))
+    diary = _q("SELECT ts, text FROM facts WHERE kind='tagebuch' AND ts>=? AND ts<? ORDER BY ts", (t0, t1))
+    notes = _q("SELECT ts, kind, text, done FROM notes WHERE ts>=? AND ts<? ORDER BY ts", (t0, t1))
+    if not msgs and not diary and not notes:
+        return f"Für {label} finde ich nichts im Verlauf, {USER_TITLE}."
+    parts = []
+    if diary:
+        parts.append("Tagebuch:\n" + "\n".join(f"{_dt.datetime.fromtimestamp(d['ts'], _tz()).strftime('%d.%m.')}: {d['text']}" for d in diary))
+    if notes:
+        parts.append("Notizen und Aufgaben:\n" + "\n".join(f"- {n['text']}{' (erledigt)' if n['done'] else ''}" for n in notes[:60]))
+    if msgs:
+        step = max(1, len(msgs) // 160)
+        lines = [f"{_dt.datetime.fromtimestamp(m['ts'], _tz()).strftime('%d.%m. %H:%M')} {'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:300]}"
+                 for m in msgs[::step]]
+        parts.append("Gespräche:\n" + "\n".join(lines))
+    ctx = "\n\n".join(parts)[-14000:]
+    r = await ai_chat([{"role": "system", "content": f"Du bist Jarvis, ein höflicher Butler. Beantworte die Frage zum Zeitraum „{label}“ "
+                                                     f"nur anhand des Verlaufs. Kurz, gesprochenes Deutsch, Anrede „{USER_TITLE}“, keine Listen."},
+                       {"role": "user", "content": f"{ctx}\n\nFrage: {question}"}], max_tokens=350, temperature=0.4)
+    return r.get("text") or f"Für {label} habe ich {len(msgs)} Nachrichten, kann sie aber gerade nicht zusammenfassen."
+
+
+async def diary_make(day: _dt.date) -> str | None:
+    a = _dt.datetime(day.year, day.month, day.day, tzinfo=_tz())
+    t0, t1 = a.timestamp(), (a + _dt.timedelta(days=1)).timestamp()
+    msgs = _q("SELECT ts, role, content FROM messages WHERE ts>=? AND ts<? ORDER BY ts", (t0, t1))
+    notes = _q("SELECT text, kind, done FROM notes WHERE (ts>=? AND ts<?) OR (updated>=? AND updated<? AND done=1)", (t0, t1, t0, t1))
+    alarms = _q("SELECT level, text FROM alarms WHERE ts>=? AND ts<?", (t0, t1))
+    facts = _q("SELECT kind, text FROM facts WHERE ts>=? AND ts<? AND kind IN ('mail','datei','foto','websuche') AND status!='abgelehnt'", (t0, t1))
+    if not msgs and not notes and not alarms and not facts:
+        return None
+    ctx = []
+    if msgs:
+        step = max(1, len(msgs) // 120)
+        ctx.append("Gespräche:\n" + "\n".join(f"{'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:250]}" for m in msgs[::step]))
+    if notes:
+        ctx.append("Notizen/Aufgaben:\n" + "\n".join(f"- {n['text']}{' (erledigt)' if n['done'] else ''}" for n in notes[:40]))
+    if alarms:
+        ctx.append("Alarme:\n" + "\n".join(f"- {x['level']}: {x['text']}" for x in alarms[:20]))
+    if facts:
+        ctx.append("Neu im Gedächtnis:\n" + "\n".join(f"- {f['text'][:200]}" for f in facts[:30]))
+    r = await ai_chat([{"role": "system", "content": "Schreibe einen kurzen Tagebucheintrag (3 bis 6 Sätze, sachlich, dritte Person, Deutsch) "
+                                                     "über den Tag des Nutzers: Was war Thema, was wurde erledigt, was ist offen. Nur der Text."},
+                       {"role": "user", "content": f"Tag: {day.strftime('%d.%m.%Y')}\n\n" + "\n\n".join(ctx)[-12000:]}],
+                      max_tokens=400, temperature=0.4, timeout=90)
+    text = (r.get("text") or "").strip()
+    if not text:
+        return None
+    fact_add(f"Tagebuch {day.strftime('%d.%m.%Y')}: {text}", "tagebuch", "Tagebuch", f"diary:{day.isoformat()}", "ok",
+             t1 - 60, unique_ref=True)
+    return text
+
+
+async def _diary_loop() -> None:
+    await asyncio.sleep(30)
+    while True:
+        try:
+            s = _secrets_load()
+            now = _dt.datetime.now(_tz())
+            target = now.date() if (now.hour, now.minute) >= (23, 50) else now.date() - _dt.timedelta(days=1)
+            last = _kv_get("diary_last")
+            if last is None:
+                _kv_set("diary_last", (now.date() - _dt.timedelta(days=1)).isoformat())
+            elif last < target.isoformat() and _flag(s, "diary", True):
+                await diary_make(target)
+                _kv_set("diary_last", target.isoformat())
+        except Exception as exc:  # noqa: BLE001
+            print(f"Tagebuch: {exc}", flush=True)
+        await asyncio.sleep(120)
+
+
+@app.post("/j/diary")
+async def diary_now(request: Request):
+    try:
+        d = await request.json()
+        day = _dt.date.fromisoformat(str(d.get("day"))[:10]) if d.get("day") else _dt.datetime.now(_tz()).date()
+    except Exception:
+        day = _dt.datetime.now(_tz()).date()
+    text = await diary_make(day)
+    return JSONResponse({"ok": bool(text), "text": text or "Für diesen Tag gibt es nichts zu berichten."})
+
+
+def _hist_where(since: str, until: str, device: str) -> tuple[str, list]:
+    where, args = ["1=1"], []
+    if since:
+        where.append("ts>=?")
+        args.append(_local_ts(since) or 0)
+    if until:
+        where.append("ts<?")
+        args.append(_local_ts(until, end=True) or 9e12)
+    if device:
+        where.append("device=?")
+        args.append(device)
+    return " AND ".join(where), args
+
+
+@app.delete("/j/history")
+async def history_delete(since: str = "", until: str = "", device: str = "", all: int = 0):
+    if not (since or until or device or all):
+        return JSONResponse({"detail": "Zeitraum oder all=1 angeben"}, status_code=400)
+    where, args = _hist_where(since, until, device)
+    n = (_q(f"SELECT COUNT(*) AS n FROM messages WHERE {where}", tuple(args), one=True) or {}).get("n", 0)
+    _q(f"DELETE FROM messages WHERE {where}", tuple(args))
+    event(f"Verlauf gelöscht: {n} Nachrichten")
+    return JSONResponse({"ok": True, "deleted": n})
+
+
+@app.get("/j/history/export")
+async def history_export(fmt: str = "md", since: str = "", until: str = "", device: str = ""):
+    where, args = _hist_where(since, until, device)
+    rows = _q(f"SELECT id, ts, device, role, content FROM messages WHERE {where} ORDER BY ts", tuple(args))
+    stamp = _dt.datetime.now(_tz()).strftime("%Y-%m-%d")
+    if fmt == "json":
+        body = _json.dumps([{**r, "device_name": _dev_name(r["device"]),
+                             "time": _dt.datetime.fromtimestamp(r["ts"], _tz()).isoformat(timespec="seconds")} for r in rows],
+                           ensure_ascii=False, indent=1)
+        return Response(body, media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="jarvis-verlauf-{stamp}.json"'})
+    out, day = [f"# Jarvis – Gesprächsverlauf (Stand {stamp})", ""], ""
+    for r in rows:
+        t = _dt.datetime.fromtimestamp(r["ts"], _tz())
+        if t.strftime("%Y-%m-%d") != day:
+            day = t.strftime("%Y-%m-%d")
+            out += ["", f"## {t.strftime('%d.%m.%Y')}", ""]
+        who = "Du" if r["role"] == "user" else "Jarvis"
+        out.append(f"**{t.strftime('%H:%M')} {who}** ({_dev_name(r['device'])}): {r['content']}")
+        out.append("")
+    return Response("\n".join(out), media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="jarvis-verlauf-{stamp}.md"'})
+
+
+# ---------------- Dateien und Fotos ----------------
+TEXT_EXT = {".txt", ".md", ".csv", ".json", ".log", ".xml", ".html", ".htm", ".ini", ".yaml", ".yml", ".tsv"}
+IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+DOC_EXT = TEXT_EXT | IMG_EXT | {".pdf", ".docx", ".odt"}
+_VISION_PROMPT = ("Beschreibe dieses Bild auf Deutsch für ein persönliches Gedächtnis: Was ist zu sehen (Personen, Orte, "
+                  "Gegenstände, Situation)? Gib jeden sichtbaren Text wörtlich wieder. Höchstens 150 Wörter.")
+
+
+def _xml_text(xml: str, para: str) -> str:
+    xml = _re.sub(para, "\n", xml)
+    xml = _re.sub(r"<w:tab/>|<text:tab/>", "\t", xml)
+    return _html.unescape(_re.sub(r"<[^>]+>", "", xml))
+
+
+def _pdf_text_local(path: Path) -> str:
+    try:
+        import pypdf  # optional
+        return "\n".join((p.extract_text() or "") for p in pypdf.PdfReader(str(path)).pages[:300])
+    except Exception:  # noqa: BLE001
+        pass
+    if _shutil.which("pdftotext"):
+        try:
+            return _subprocess.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, timeout=120).stdout.decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            pass
+    return ""
+
+
+def _ocr(path: Path) -> str:
+    if not _shutil.which("tesseract"):
+        return ""
+    try:
+        r = _subprocess.run(["tesseract", str(path), "stdout", "-l", "deu+eng"], capture_output=True, timeout=120)
+        if r.returncode != 0:
+            r = _subprocess.run(["tesseract", str(path), "stdout"], capture_output=True, timeout=120)
+        return r.stdout.decode("utf-8", "replace").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def _gemini_file_text(raw: bytes, mime: str, prompt: str) -> str:
+    key = _secrets_load().get("ai_gemini_key")
+    if not key or len(raw) > 18 * 1024 * 1024:
+        return ""
+    model = "gemini-2.5-flash"
+    body = {"contents": [{"parts": [{"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}}, {"text": prompt}]}]}
+    try:
+        async with httpx.AsyncClient(timeout=180.0) as c:
+            r = await c.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", json=body,
+                             headers={"x-goog-api-key": key})
+        r.raise_for_status()
+        return "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"]).strip()
+    except Exception as exc:  # noqa: BLE001
+        print(f"Gemini-Datei: {exc}", flush=True)
+        return ""
+
+
+async def vision_describe(raw: bytes, mime: str) -> tuple[str, str]:
+    """Bild beschreiben: zuerst lokales Bild-Modell (falls eingetragen), sonst externes Modell."""
+    s = _secrets_load()
+    b64 = base64.b64encode(raw).decode()
+    if s.get("vision_model"):
+        try:
+            async with httpx.AsyncClient(timeout=240.0) as c:
+                r = await c.post(OLLAMA + "/api/chat", json={"model": s["vision_model"], "stream": False, "think": False,
+                                                             "messages": [{"role": "user", "content": _VISION_PROMPT, "images": [b64]}]})
+            r.raise_for_status()
+            txt = _strip_think(r.json().get("message", {}).get("content", ""))
+            if len(txt) > 20:
+                return txt, "lokal:" + s["vision_model"]
+        except Exception as exc:  # noqa: BLE001
+            print(f"Lokales Bild-Modell: {exc}", flush=True)
+    for conf in _ai_confs():
+        if not conf["model"]:
+            continue
+        body = {"model": conf["model"], "max_tokens": 500, "messages": [{"role": "user", "content": [
+            {"type": "text", "text": _VISION_PROMPT}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]}
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as c:
+                r = await c.post(conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf))
+            if r.status_code == 200:
+                txt = r.json()["choices"][0]["message"]["content"] or ""
+                if isinstance(txt, list):
+                    txt = "".join(p.get("text", "") for p in txt if isinstance(p, dict))
+                if txt.strip():
+                    return _strip_think(txt), conf["provider"]
+            print(f"Bild extern {conf['provider']}: HTTP {r.status_code} {r.text[:160]}", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Bild extern {conf['provider']}: {exc}", flush=True)
+    return "", ""
+
+
+def _chunks(text: str, size: int = 1200, overlap: int = 150) -> list[str]:
+    text = _re.sub(r"[ \t]+", " ", text)
+    text = _re.sub(r"\n{3,}", "\n\n", text).strip()
+    out, i = [], 0
+    while i < len(text) and len(out) < 400:
+        j = min(len(text), i + size)
+        if j < len(text):
+            k = max(text.rfind("\n", i + size // 2, j), text.rfind(". ", i + size // 2, j))
+            j = k + 1 if k > 0 else j
+        out.append(text[i:j].strip())
+        i = max(j - overlap, i + 1) if j < len(text) else j
+    return [c for c in out if c]
+
+
+async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
+    ext = path.suffix.lower()
+    raw = path.read_bytes()
+    if ext in TEXT_EXT:
+        for enc in ("utf-8", "cp1252", "latin-1"):
+            try:
+                txt = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if ext in (".html", ".htm"):
+            txt = _strip_html(_re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", txt))
+        return txt, "text"
+    if ext in (".docx", ".odt"):
+        try:
+            with _zipfile.ZipFile(io.BytesIO(raw)) as z:
+                if ext == ".docx":
+                    return _xml_text(z.read("word/document.xml").decode("utf-8", "replace"), r"</w:p>"), "docx"
+                return _xml_text(z.read("content.xml").decode("utf-8", "replace"), r"</text:p>|</text:h>"), "odt"
+        except Exception as exc:  # noqa: BLE001
+            return "", f"Fehler: {exc}"
+    if ext == ".pdf":
+        txt = await asyncio.to_thread(_pdf_text_local, path)
+        if len(txt.strip()) >= 80:
+            return txt, "pdf lokal"
+        txt = await _gemini_file_text(raw, "application/pdf", "Gib den vollständigen Text dieses Dokuments wieder. "
+                                                              "Bilder kurz in eckigen Klammern beschreiben. Nur der Text.")
+        return txt, "pdf extern (Gemini)" if txt else "pdf ohne Text"
+    if ext in IMG_EXT:
+        ocr = await asyncio.to_thread(_ocr, path)
+        desc, how = await vision_describe(raw, mime or "image/jpeg")
+        txt = (desc + (f"\n\nErkannter Text: {ocr}" if ocr and ocr not in desc else "")).strip()
+        return txt, " + ".join(x for x in (f"Bild ({how})" if how else "", "Texterkennung" if ocr else "") if x) or "Bild ohne Beschreibung"
+    return "", "Format nicht unterstützt"
+
+
+async def _file_process(fid: int) -> None:
+    f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+    if not f:
+        return
+    try:
+        path = Path(f["path"])
+        text, how = await _file_extract(path, f["name"], f["mime"])
+        text = (text or "").strip()
+        kind = "foto" if path.suffix.lower() in IMG_EXT else "datei"
+        summary = ""
+        if text and kind == "datei" and len(text) > 600:
+            r = await ai_chat([{"role": "system", "content": "Fasse in ein bis zwei Sätzen auf Deutsch zusammen, worum es in diesem Dokument geht. Nur die Zusammenfassung."},
+                               {"role": "user", "content": f"Datei: {f['name']}\n\n{text[:8000]}"}], max_tokens=160, temperature=0.2, timeout=90)
+            summary = (r.get("text") or "").strip()
+        elif text:
+            summary = text[:300]
+        if summary:
+            fact_add(f"{'Foto' if kind == 'foto' else 'Datei'} „{f['name']}“: {summary}", kind, f["name"], f"file:{fid}#s", "ok", f["ts"], unique_ref=True)
+        if kind == "datei" and len(text) > 300:
+            for i, ch in enumerate(_chunks(text)):
+                fact_add(f"„{f['name']}“, Teil {i + 1}: {ch}", kind, f["name"], f"file:{fid}#{i}", "ok", f["ts"], unique_ref=True)
+        elif text and len(text) > 300:
+            fact_add(f"Foto „{f['name']}“: {text}", kind, f["name"], f"file:{fid}#0", "ok", f["ts"], unique_ref=True)
+        st = "fertig" if text else "kein Text"
+        _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
+        emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
+    except Exception as exc:  # noqa: BLE001
+        _q("UPDATE files SET status=?, how=? WHERE id=?", ("Fehler", str(exc)[:200], fid))
+        emit("files", {"id": fid, "name": f["name"], "status": "Fehler"})
+
+
+@app.post("/j/files")
+async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("")):
+    raw = await file.read(MAX_FILE + 1)
+    if len(raw) > MAX_FILE:
+        return JSONResponse({"ok": False, "msg": "Datei zu groß (höchstens 25 MB)."}, status_code=413)
+    name = Path(file.filename or "datei").name[:200] or "datei"
+    ext = Path(name).suffix.lower()
+    if ext not in DOC_EXT:
+        return JSONResponse({"ok": False, "msg": f"Dateityp {ext or '?'} wird nicht unterstützt."}, status_code=415)
+    sha = _hashlib.sha256(raw).hexdigest()
+    old = _q("SELECT id, name, status FROM files WHERE sha=?", (sha,), one=True)
+    if old:
+        return JSONResponse({"ok": True, "id": old["id"], "name": old["name"], "status": old["status"], "known": True})
+    path = FILES_DIR / sha[:2] / (sha + ext)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    mime = file.content_type or _mimetypes.guess_type(name)[0] or "application/octet-stream"
+    fid = _q("INSERT INTO files(ts, name, mime, size, sha, path, status, origin) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+             (time.time(), name, mime, len(raw), sha, str(path), "verarbeite", (origin or "upload")[:40]))
+    if note.strip():
+        fact_add(f"Zu „{name}“: {note.strip()}", "notiz", name, f"file:{fid}#n", "ok", unique_ref=True)
+    asyncio.create_task(_file_process(fid))
+    return JSONResponse({"ok": True, "id": fid, "name": name, "status": "verarbeite"})
+
+
+@app.get("/j/files")
+async def files_list(limit: int = 200):
+    rows = _q("SELECT id, ts, name, mime, size, status, how, summary, chars, origin FROM files ORDER BY ts DESC LIMIT ?", (max(1, min(1000, limit)),))
+    return JSONResponse({"files": rows, "ocr": bool(_shutil.which("tesseract")),
+                         "vision": _secrets_load().get("vision_model") or "", "external": bool(_ai_confs())},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/files/{fid}/raw")
+async def files_raw(fid: int):
+    f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+    if not f:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    path = Path(f["path"]).resolve()
+    if FILES_DIR.resolve() not in path.parents or not path.exists():
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    return FileResponse(path, media_type=f["mime"], filename=f["name"])
+
+
+@app.delete("/j/files/{fid}")
+async def files_del(fid: int):
+    f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+    if not f:
+        return JSONResponse({"ok": True})
+    _q("DELETE FROM facts WHERE ref LIKE ?", (f"file:{fid}#%",))
+    _q("DELETE FROM files WHERE id=?", (fid,))
+    try:
+        p = Path(f["path"]).resolve()
+        if FILES_DIR.resolve() in p.parents:
+            p.unlink(missing_ok=True)
+    except OSError:
+        pass
+    _graph_cache["t"] = 0.0
+    return JSONResponse({"ok": True})
+
+
+# ---------------- Ordner-Abgleich (nur am PC: neue Dateien eines Ordners an den Server) ----------------
+SYNC_FILE = DATA_DIR / "sync.json"
+_sync_state: dict = {"last": 0.0, "sent": 0, "error": "", "running": False}
+_sync_wake = asyncio.Event()
+
+
+def _sync_cfg() -> dict:
+    try:
+        d = _json.loads(SYNC_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _sync_scan(folder: Path) -> list[tuple[str, Path, int, float]]:
+    out = []
+    base = len(folder.parts)
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and len(Path(root).parts) - base < 5]
+        for fn in files:
+            p = Path(root) / fn
+            if fn.startswith(".") or fn.startswith("~$") or p.suffix.lower() not in DOC_EXT:
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if 0 < st.st_size <= MAX_FILE:
+                out.append((str(p.relative_to(folder)), p, st.st_size, st.st_mtime))
+        if len(out) > 20000:
+            break
+    return out
+
+
+async def sync_once() -> dict:
+    cfg = _sync_cfg()
+    folder = Path(cfg.get("folder") or "")
+    if not cfg.get("on") or not cfg.get("folder") or not folder.is_dir():
+        _sync_state["error"] = "" if not cfg.get("on") else "Ordner nicht gefunden"
+        return _sync_state
+    seen_file = DATA_DIR / "sync_seen.json"
+    try:
+        seen = _json.loads(seen_file.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        seen = {}
+    files = await asyncio.to_thread(_sync_scan, folder)
+    key = str(folder)
+    if seen.get("_folder") != key:  # neuer Ordner: vorhandene Dateien nur einlesen, wenn gewuenscht
+        seen = {"_folder": key}
+        if not cfg.get("existing"):
+            for rel, _p, size, mt in files:
+                seen[rel] = [size, mt]
+            seen_file.write_text(_json.dumps(seen), encoding="utf-8")
+            _sync_state.update(last=time.time(), error="")
+            return _sync_state
+    todo = [(rel, p, size, mt) for rel, p, size, mt in files if seen.get(rel) != [size, mt]][:20]
+    _sync_state.update(running=True, error="")
+    try:
+        async with httpx.AsyncClient(timeout=120.0, verify=_backend_verify()) as c:
+            for rel, p, size, mt in todo:
+                raw = await asyncio.to_thread(p.read_bytes)
+                r = await c.post(PREFS_UPSTREAM + "/j/files", headers=_auth_headers(),
+                                 files={"file": (p.name, raw, _mimetypes.guess_type(p.name)[0] or "application/octet-stream")},
+                                 data={"note": "", "origin": "ordner"})
+                if r.status_code in (200, 413, 415):
+                    seen[rel] = [size, mt]
+                    _sync_state["sent"] += 1 if r.status_code == 200 else 0
+                else:
+                    _sync_state["error"] = f"Server antwortet {r.status_code}"
+                    break
+    except httpx.HTTPError as exc:
+        _sync_state["error"] = f"Server nicht erreichbar: {exc}"
+    finally:
+        _sync_state["running"] = False
+        seen_file.write_text(_json.dumps(seen), encoding="utf-8")
+        _sync_state["last"] = time.time()
+    return _sync_state
+
+
+async def _sync_loop() -> None:
+    await asyncio.sleep(20)
+    while True:
+        try:
+            await sync_once()
+        except Exception as exc:  # noqa: BLE001
+            _sync_state["error"] = str(exc)[:200]
+        _sync_wake.clear()
+        try:
+            await asyncio.wait_for(_sync_wake.wait(), 300)
+        except asyncio.TimeoutError:
+            pass
+
+
+@app.api_route("/local/sync", methods=["GET", "POST"])
+async def local_sync(request: Request):
+    bad = _local_only(request)
+    if bad:
+        return bad
+    if request.method == "POST":
+        try:
+            d = await request.json()
+        except Exception:
+            return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+        cfg = {"folder": str(d.get("folder", "")).strip()[:500], "on": bool(d.get("on")), "existing": bool(d.get("existing"))}
+        if cfg["on"] and not Path(cfg["folder"]).is_dir():
+            return JSONResponse({"ok": False, "msg": "Ordner nicht gefunden."})
+        SYNC_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SYNC_FILE.write_text(_json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        _sync_wake.set()
+    home = Path.home()
+    hints = [str(p) for p in (home / "OneDrive", home / "Google Drive", home / "My Drive", Path("G:/Meine Ablage"), home / "Documents", home / "Pictures")
+             if p.is_dir()]
+    return JSONResponse({"ok": True, **_sync_cfg(), "state": _sync_state, "hints": hints})
+
+
+# ---------------- Vorschlaege (alles, was Jarvis von sich aus anbietet; ausgefuehrt erst nach OK) ----------------
+def _suggest(kind: str, key: str, title: str, text: str, data: dict) -> int | None:
+    if _q("SELECT id FROM suggestions WHERE key=?", (key,), one=True):
+        return None
+    sid = _q("INSERT INTO suggestions(ts, kind, title, text, data, key) VALUES(?, ?, ?, ?, ?, ?)",
+             (time.time(), kind, title[:300], text[:2000], _json.dumps(data, ensure_ascii=False), key[:300]))
+    emit("suggestions", {"id": sid, "title": title})
+    return sid
+
+
+async def _suggest_run(sg: dict) -> str:
+    d = _json.loads(sg["data"] or "{}")
+    k = sg["kind"]
+    if k == "termin":
+        if _secrets_load().get("gcal_refresh_token"):
+            ev = await gcal_insert(d)
+            _ical_cache["t"] = _gcal_cache["t"] = 0.0
+            return f"Termin eingetragen: {d['title']}." if ev else "Der Termin ließ sich nicht eintragen."
+        try:
+            due = _dt.datetime.fromisoformat(d["start"]).replace(tzinfo=_tz()).timestamp()
+        except (KeyError, ValueError):
+            due = None
+        note_add("task", d.get("title", "Termin"), due)
+        return f"Google Kalender ist nicht verbunden, daher als Aufgabe notiert: {d.get('title')}."
+    if k == "mail_move":
+        await asyncio.to_thread(_mail_move_sync, d["uid"], d.get("msgid", ""), d["action"], d.get("label", ""))
+        _mail_cache["t"] = 0.0
+        _mail_rule_count(d["addr"], d["action"], d.get("label", ""))
+        return "Mail " + ("archiviert." if d["action"] == "archive" else f"nach „{d.get('label')}“ verschoben.")
+    if k == "mail_rule":
+        _q("UPDATE mail_rules SET active=1 WHERE addr=? AND action=? AND label=?", (d["addr"], d["action"], d.get("label", "")))
+        return f"Regel aktiv: Mails von {d['addr']} erledige ich künftig selbst."
+    if k == "ha_auto":
+        await ha_auto_create(d["config"])
+        return f"Automation „{d['config'].get('alias')}“ ist in Home Assistant angelegt."
+    return "Erledigt."
+
+
+@app.get("/j/suggestions")
+async def suggestions(status: str = "neu", limit: int = 50):
+    rows = _q("SELECT id, ts, kind, title, text, status, result FROM suggestions WHERE status=? ORDER BY ts DESC LIMIT ?",
+              (status, max(1, min(200, limit))))
+    n = (_q("SELECT COUNT(*) AS n FROM suggestions WHERE status='neu'", one=True) or {}).get("n", 0)
+    return JSONResponse({"suggestions": rows, "open": n}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/suggestions/{sid}")
+async def suggestion_answer(sid: int, request: Request):
+    try:
+        accept = bool((await request.json()).get("accept"))
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    sg = _q("SELECT * FROM suggestions WHERE id=?", (sid,), one=True)
+    if not sg or sg["status"] != "neu":
+        return JSONResponse({"ok": False, "say": "Dieser Vorschlag ist schon erledigt."})
+    if not accept:
+        _q("UPDATE suggestions SET status='abgelehnt' WHERE id=?", (sid,))
+        if sg["kind"] == "mail_move":
+            d = _json.loads(sg["data"] or "{}")
+            _q("UPDATE mail_rules SET n=0 WHERE addr=? AND action=?", (d.get("addr", ""), d.get("action", "")))
+        return JSONResponse({"ok": True, "say": f"Verstanden, {USER_TITLE}."})
+    try:
+        say = await _suggest_run(sg)
+        _q("UPDATE suggestions SET status='angenommen', result=? WHERE id=?", (say, sid))
+        return JSONResponse({"ok": True, "say": say})
+    except Exception as exc:  # noqa: BLE001
+        _q("UPDATE suggestions SET result=? WHERE id=?", (str(exc)[:300], sid))
+        return JSONResponse({"ok": False, "say": f"Das hat nicht geklappt: {exc}"})
+
+
+# ---------------- Mail-Waechter ----------------
+_mw: dict = {"t": 0.0, "error": "", "checked": 0}
+
+
+def _mail_parse(raw: bytes, uid: str) -> dict:
+    msg = _email.message_from_bytes(raw)
+    fname, faddr = _parseaddr(_hdr(msg.get("From")))
+    try:
+        ts = _parsedate(msg.get("Date")).timestamp()
+    except Exception:  # noqa: BLE001
+        ts = time.time()
+    return {"uid": uid, "from": fname or faddr, "addr": (faddr or "").lower(), "subject": _hdr(msg.get("Subject")) or "(ohne Betreff)",
+            "ts": ts, "message_id": msg.get("Message-ID", ""), "list": bool(msg.get("List-Unsubscribe") or msg.get("List-Id")),
+            "text": _mail_text(msg)}
+
+
+def _mail_new_sync(after: int | None, limit: int = 10) -> tuple[list[dict], int]:
+    m = _imap()
+    try:
+        m.select("INBOX", readonly=True)
+        _, d = m.uid("search", None, "ALL" if after is None else f"UID {after + 1}:*")
+        uids = sorted(int(x) for x in (d[0].split() if d and d[0] else []))
+        if after is None:  # erster Lauf: nur merken, wo wir stehen
+            return [], (uids[-1] if uids else 0)
+        uids = [u for u in uids if u > after]
+        out = []
+        for u in uids[:limit]:
+            _, data = m.uid("fetch", str(u).encode(), "(BODY.PEEK[])")
+            raw = next((p[1] for p in data if isinstance(p, tuple)), None)
+            if raw:
+                out.append(_mail_parse(raw, str(u)))
+        return out, (uids[min(limit, len(uids)) - 1] if uids else after)
+    finally:
+        try:
+            m.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _imap_q(s: str) -> str:
+    return '"' + s.replace("\\", "").replace('"', "") + '"'
+
+
+def _mail_move_sync(uid: str, msgid: str, action: str, label: str = "") -> None:
+    m = _imap()
+    try:
+        m.select("INBOX")
+        if msgid:
+            _, d = m.uid("search", None, "HEADER", "Message-ID", _imap_q(msgid))
+            found = d[0].split() if d and d[0] else []
+            if found:
+                uid = found[0].decode()
+            else:
+                raise RuntimeError("Die Mail liegt nicht mehr im Posteingang.")
+        if action == "label" and label:
+            try:
+                m.create(_imap_q(label))
+            except Exception:  # noqa: BLE001
+                pass
+            typ, _ = m.uid("COPY", uid, _imap_q(label))
+            if typ != "OK":
+                raise RuntimeError(f"Label „{label}“ ließ sich nicht setzen.")
+        typ, _ = m.uid("STORE", uid, "-X-GM-LABELS", "(\\Inbox)")
+        if typ != "OK":
+            raise RuntimeError("Mail ließ sich nicht aus dem Posteingang nehmen.")
+    finally:
+        try:
+            m.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _mail_rule_count(addr: str, action: str, label: str) -> None:
+    _q("INSERT INTO mail_rules(addr, action, label, n) VALUES(?, ?, ?, 1) ON CONFLICT(addr, action, label) DO UPDATE SET n=n+1",
+       (addr, action, label))
+    r = _q("SELECT * FROM mail_rules WHERE addr=? AND action=? AND label=?", (addr, action, label), one=True)
+    if r and r["n"] >= 3 and not r["active"]:
+        verb = "archivieren" if action == "archive" else f"nach „{label}“ verschieben"
+        _suggest("mail_rule", f"rule:{addr}:{action}:{label}", f"Regel: Mails von {addr} künftig automatisch {verb}?",
+                 f"Du hast {r['n']} Mails dieses Absenders so einsortiert. Die Regel führt Jarvis selbst aus (Mail-Wächter).",
+                 {"addr": addr, "action": action, "label": label})
+
+
+_MW_SYS = ("Du sortierst die Mails eines Nutzers. Heute ist {today}. Antworte nur als JSON: "
+           '{{"wichtig":true|false,"kurz":"ein Satz, worum es geht","termin":null|{{"titel":"…","start":"JJJJ-MM-TTTHH:MM",'
+           '"ende":"JJJJ-MM-TTTHH:MM","ganztag":false,"ort":""}},"aktion":"behalten|archivieren|label","label":""}}. '
+           "Wichtig sind: persönliche Mails echter Menschen, die eine Antwort oder Handlung brauchen, Rechnungen und Fristen, "
+           "Sicherheitswarnungen, Ausfälle. Nicht wichtig: Werbung, Newsletter, automatische Benachrichtigungen. "
+           "Termin nur, wenn die Mail einen konkreten Termin nennt oder bestätigt. aktion=archivieren für erledigte Info-Mails, "
+           "Werbung und Newsletter; aktion=label (mit kurzem Label wie Rechnungen, Bestellungen, Reisen) für Mails, die aufbewahrt "
+           "werden sollten; sonst behalten.")
+
+
+async def _mail_classify(m: dict) -> dict:
+    today = _dt.datetime.now(_tz()).strftime("%A, %d.%m.%Y %H:%M")
+    body = f"Von: {m['from']} <{m['addr']}>\nBetreff: {m['subject']}\nVerteiler: {'ja' if m['list'] else 'nein'}\n\n{m['text'][:3500]}"
+    r = await ai_chat([{"role": "system", "content": _MW_SYS.format(today=today)}, {"role": "user", "content": body}],
+                      max_tokens=300, temperature=0.1, json_mode=True, timeout=60)
+    return _ai_json(r.get("text", "")) or {}
+
+
+async def mail_watch_once() -> int:
+    s = _secrets_load()
+    if not _gmail_ready() or not _flag(s, "mail_watch", True):
+        return 0
+    last = _kv_get("mw_uid")
+    mails, mx = await asyncio.to_thread(_mail_new_sync, last, 10)
+    auto_ok = _flag(s, "mem_auto_accept", False)
+    for m in mails:
+        rule = _q("SELECT * FROM mail_rules WHERE addr=? AND active=1", (m["addr"],), one=True)
+        if rule:
+            try:
+                await asyncio.to_thread(_mail_move_sync, m["uid"], m["message_id"], rule["action"], rule["label"])
+                event(f"Mail-Regel: {m['addr']} -> {rule['action']} {rule['label']}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"Mail-Regel: {exc}", flush=True)
+            continue
+        c = await _mail_classify(m)
+        who = m["from"] or m["addr"]
+        if c.get("wichtig"):
+            announce(f"Wichtige Mail von {who}: {c.get('kurz') or m['subject']}", "info", push_too=True, source="Mail")
+            fact_add(f"Mail von {who} ({_dt.datetime.fromtimestamp(m['ts'], _tz()).strftime('%d.%m.%Y')}), Betreff „{m['subject']}“: {c.get('kurz', '')}",
+                     "mail", "Gmail", f"mail:{m['message_id'] or m['uid']}", "ok" if auto_ok else "neu", m["ts"], unique_ref=True)
+        t = c.get("termin")
+        if isinstance(t, dict) and t.get("start") and _re.match(r"\d{4}-\d{2}-\d{2}", str(t["start"])):
+            start = str(t["start"])[:16]
+            end = str(t.get("ende") or "")[:16]
+            if not _re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", end):
+                try:
+                    end = (_dt.datetime.fromisoformat(start) + _dt.timedelta(hours=1)).isoformat(timespec="minutes")
+                except ValueError:
+                    end = start
+            title = str(t.get("titel") or m["subject"])[:150]
+            try:
+                when = _dt.datetime.fromisoformat(start).strftime("%d.%m.%Y" + ("" if t.get("ganztag") else " %H:%M"))
+            except ValueError:
+                when = start
+            _suggest("termin", f"termin:{m['message_id'] or m['uid']}", f"Termin eintragen: {title}, {when}",
+                     f"Aus der Mail von {who}, Betreff „{m['subject']}“.",
+                     {"title": title, "start": start + ":00" if len(start) == 16 else start, "end": end + ":00" if len(end) == 16 else end,
+                      "allday": bool(t.get("ganztag")), "location": str(t.get("ort") or "")[:200]})
+        act = c.get("aktion")
+        if act in ("archivieren", "label") and not c.get("wichtig"):
+            label = _re.sub(r"[^\wäöüÄÖÜß /&-]", "", str(c.get("label") or ""))[:40].strip()
+            action = "label" if act == "label" and label else "archive"
+            verb = "archivieren" if action == "archive" else f"nach „{label}“ verschieben"
+            _suggest("mail_move", f"move:{m['message_id'] or m['uid']}", f"Mail von {who} {verb}?",
+                     f"Betreff „{m['subject']}“. {c.get('kurz', '')}",
+                     {"uid": m["uid"], "msgid": m["message_id"], "addr": m["addr"], "action": action, "label": label})
+    _kv_set("mw_uid", mx)
+    _mw.update(t=time.time(), error="", checked=_mw["checked"] + len(mails))
+    if mails:
+        _mail_cache["t"] = 0.0
+    return len(mails)
+
+
+async def _mail_watch_loop() -> None:
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await mail_watch_once()
+        except Exception as exc:  # noqa: BLE001
+            _mw.update(t=time.time(), error=str(exc)[:200])
+        await asyncio.sleep(300)
+
+
+# ---------------- Home Assistant: Aufgabenliste abgleichen ----------------
+_todo: dict = {"t": 0.0, "error": "", "n": 0}
+
+
+async def _todo_items(ent: str) -> list[dict]:
+    r = await ha_req("POST", "services/todo/get_items?return_response", {"entity_id": ent})
+    resp = (r or {}).get("service_response") or {}
+    return [i for i in (resp.get(ent) or {}).get("items", []) if i.get("uid")]
+
+
+def _todo_due(it: dict) -> float | None:
+    v = it.get("due")
+    if not v:
+        return None
+    try:
+        if len(v) == 10:
+            return _dt.datetime.fromisoformat(v + "T09:00").replace(tzinfo=_tz()).timestamp()
+        d = _dt.datetime.fromisoformat(v)
+        return (d if d.tzinfo else d.replace(tzinfo=_tz())).timestamp()
+    except ValueError:
+        return None
+
+
+async def ha_todo_sync() -> dict:
+    s = _secrets_load()
+    ent = (s.get("ha_todo") or "").strip()
+    if not ent or not _ha_ready(s):
+        return _todo
+    t0 = time.time()
+    last = float(_kv_get("ha_todo_t", 0) or 0)
+    snap = _kv_get("ha_todo_snap", {}) or {}
+    if _kv_get("ha_todo_ent") != ent:
+        snap, last = {}, 0.0
+        _q("UPDATE notes SET ha_uid=NULL")
+    items = await _todo_items(ent)
+    ha = {i["uid"]: i for i in items}
+    notes = _q("SELECT * FROM notes WHERE kind='task'")
+    by_uid = {n["ha_uid"]: n for n in notes if n.get("ha_uid") and n["ha_uid"] != "-"}
+    changed = False
+    svc = "services/todo/"
+    for uid, it in ha.items():
+        n = by_uid.get(uid)
+        done = it.get("status") == "completed"
+        if not n:
+            if uid in snap:  # in Jarvis geloescht -> auch in HA loeschen
+                await ha_req("POST", svc + "remove_item", {"entity_id": ent, "item": [uid]})
+                continue
+            if done:
+                continue
+            nid = _q("INSERT INTO notes(ts, kind, text, due, done, updated, ha_uid) VALUES(?, 'task', ?, ?, 0, ?, ?)",
+                     (t0, it.get("summary", "")[:2000], _todo_due(it), t0, uid))
+            _note_sync_item(nid)
+            changed = True
+            continue
+        prev = snap.get(uid)
+        ha_changed = prev is None or prev.get("s") != it.get("summary") or prev.get("st") != it.get("status")
+        j_changed = (n.get("updated") or 0) > last
+        if j_changed:
+            body = {"entity_id": ent, "item": uid, "status": "completed" if n["done"] else "needs_action"}
+            if n["text"] != it.get("summary"):
+                body["rename"] = n["text"][:250]
+            await ha_req("POST", svc + "update_item", body)
+        elif ha_changed:
+            _q("UPDATE notes SET text=?, done=?, due=COALESCE(?, due), updated=? WHERE id=?",
+               (it.get("summary", n["text"])[:2000], int(done), _todo_due(it), t0, n["id"]))
+            _note_sync_item(n["id"])
+            changed = True
+    for uid, n in by_uid.items():
+        if uid not in ha and uid in snap:  # in HA geloescht
+            _q("UPDATE notes SET done=1 WHERE id=?", (n["id"],))
+            _note_sync_item(n["id"])
+            _q("DELETE FROM notes WHERE id=?", (n["id"],))
+            changed = True
+    new = [n for n in notes if not n.get("ha_uid") and not n["done"]]
+    for n in new[:30]:
+        body = {"entity_id": ent, "item": n["text"][:250]}
+        if n["due"]:
+            body["due_datetime"] = _dt.datetime.fromtimestamp(n["due"], _tz()).strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            await ha_req("POST", svc + "add_item", body)
+        except Exception:  # noqa: BLE001
+            body.pop("due_datetime", None)
+            await ha_req("POST", svc + "add_item", body)
+    if new:
+        items = await _todo_items(ent)
+        known = {n["ha_uid"] for n in _q("SELECT ha_uid FROM notes WHERE ha_uid IS NOT NULL")}
+        for n in new[:30]:
+            it = next((i for i in items if i["uid"] not in known and i.get("summary") == n["text"][:250]), None)
+            _q("UPDATE notes SET ha_uid=? WHERE id=?", (it["uid"] if it else "-", n["id"]))
+            if it:
+                known.add(it["uid"])
+    mapped = {n["ha_uid"] for n in _q("SELECT ha_uid FROM notes WHERE ha_uid IS NOT NULL AND ha_uid!='-'")}
+    snap = {i["uid"]: {"s": i.get("summary"), "st": i.get("status")} for i in items if i["uid"] in mapped}  # nur verknuepfte
+    _kv_set("ha_todo_snap", snap)
+    _kv_set("ha_todo_t", t0)
+    _kv_set("ha_todo_ent", ent)
+    if changed:
+        emit("notes", {"sync": True})
+    _todo.update(t=time.time(), error="", n=len(items))
+    return _todo
+
+
+async def _todo_loop() -> None:
+    await asyncio.sleep(25)
+    while True:
+        try:
+            await ha_todo_sync()
+        except Exception as exc:  # noqa: BLE001
+            _todo.update(t=time.time(), error=str(exc)[:200])
+        await asyncio.sleep(60)
+
+
+# ---------------- Home Assistant: Automationen vorschlagen und anlegen ----------------
+_HA_AUTO_DOMAINS = {"light", "switch", "cover", "fan", "climate", "media_player", "input_boolean"}
+_SVC = {("cover", "open"): "open_cover", ("cover", "closed"): "close_cover", ("climate", "off"): "turn_off",
+        ("media_player", "off"): "turn_off", ("media_player", "on"): "turn_on"}
+
+
+async def ha_auto_create(cfg: dict) -> None:
+    aid = str(cfg.get("id") or "jarvis_" + _secrets.token_hex(5))
+    aid = _re.sub(r"[^a-zA-Z0-9_]", "_", aid)[:60]
+    cfg = {**cfg, "id": aid}
+    await ha_req("POST", f"config/automation/config/{aid}", cfg)
+
+
+def _auto_config(ent: str, name: str, state: str, minute: int, daytype: str) -> dict:
+    dom = ent.split(".")[0]
+    service = _SVC.get((dom, state)) or ("turn_on" if state == "on" else "turn_off")
+    hhmm = f"{minute // 60:02d}:{minute % 60:02d}"
+    word = {"on": "an", "off": "aus", "open": "öffnen", "closed": "schließen"}[state]
+    cond = []
+    if daytype == "werktags":
+        cond = [{"condition": "time", "weekday": ["mon", "tue", "wed", "thu", "fri"]}]
+    elif daytype == "wochenende":
+        cond = [{"condition": "time", "weekday": ["sat", "sun"]}]
+    return {"id": "jarvis_" + _secrets.token_hex(5), "alias": f"Jarvis: {name} {word} um {hhmm}" + ("" if daytype == "täglich" else f" ({daytype})"),
+            "description": "Von Jarvis vorgeschlagen (wiederkehrendes Muster im Logbuch).", "mode": "single",
+            "trigger": [{"platform": "time", "at": hhmm + ":00"}], "condition": cond,
+            "action": [{"service": f"{dom}.{service}", "target": {"entity_id": ent}}]}
+
+
+def _auto_patterns(entries: list[dict], days: int, now: _dt.datetime) -> list[dict]:
+    groups: dict[tuple, list] = {}
+    for e in entries:
+        ent, st = e.get("entity_id") or "", e.get("state")
+        if ent.split(".")[0] not in _HA_AUTO_DOMAINS or st not in ("on", "off", "open", "closed"):
+            continue
+        if (e.get("context_domain") == "automation" or str(e.get("context_entity_id", "")).startswith(("automation.", "script."))
+                or e.get("context_event_type") == "automation_triggered"):
+            continue
+        try:
+            t = _dt.datetime.fromisoformat(str(e["when"]).replace("Z", "+00:00")).astimezone(_tz())
+        except (KeyError, ValueError):
+            continue
+        groups.setdefault((ent, st, e.get("name") or ent), []).append(t)
+    out = []
+    for (ent, st, name), ts in groups.items():
+        for daytype, pick, need in (("täglich", lambda d: True, max(5, int(days * 0.6))),
+                                    ("werktags", lambda d: d.weekday() < 5, max(4, int(days * 5 / 7 * 0.6))),
+                                    ("wochenende", lambda d: d.weekday() >= 5, max(3, int(days * 2 / 7 * 0.7)))):
+            sel = [t for t in ts if pick(t)]
+            best = None
+            for t in sel:
+                c = t.hour * 60 + t.minute
+                near = [x for x in sel if abs((x.hour * 60 + x.minute) - c) <= 25]
+                n_days = len({x.date() for x in near})
+                if n_days >= need and (best is None or n_days > best[0]):
+                    mins = sorted(x.hour * 60 + x.minute for x in near)
+                    best = (n_days, mins[len(mins) // 2])
+            if best:
+                m5 = int(round(best[1] / 5) * 5) % 1440
+                out.append({"entity": ent, "name": name, "state": st, "daytype": daytype, "minute": m5, "days": best[0]})
+                break
+    return sorted(out, key=lambda x: -x["days"])
+
+
+async def ha_auto_analyze(days: int = 14) -> int:
+    s = _secrets_load()
+    if not _ha_ready(s) or not _flag(s, "ha_suggest", True):
+        return 0
+    end = _dt.datetime.now(_dt.timezone.utc)
+    start = end - _dt.timedelta(days=days)
+    entries = await ha_req("GET", f"logbook/{_urlquote(start.isoformat(timespec='seconds'))}?end_time={_urlquote(end.isoformat(timespec='seconds'))}", timeout=90)
+    n = 0
+    for p in _auto_patterns(entries or [], days, _dt.datetime.now(_tz())):
+        hhmm = f"{p['minute'] // 60:02d}:{p['minute'] % 60:02d}"
+        key = f"auto:{p['entity']}:{p['state']}:{p['daytype']}:{p['minute'] // 30}"
+        cfg = _auto_config(p["entity"], p["name"], p["state"], p["minute"], p["daytype"])
+        word = {"on": "eingeschaltet", "off": "ausgeschaltet", "open": "geöffnet", "closed": "geschlossen"}[p["state"]]
+        if _suggest("ha_auto", key, f"Automation anlegen: {p['name']} {p['daytype']} um {hhmm} {word}?",
+                    f"„{p['name']}“ wurde an {p['days']} Tagen der letzten {days} Tage gegen {hhmm} von Hand {word}. "
+                    f"Jarvis kann das als Automation in Home Assistant anlegen.", {"config": cfg}):
+            n += 1
+        if n >= 3:
+            break
+    _kv_set("ha_auto_last", _dt.datetime.now(_tz()).date().isoformat())
+    return n
+
+
+async def _ha_auto_loop() -> None:
+    await asyncio.sleep(120)
+    while True:
+        try:
+            now = _dt.datetime.now(_tz())
+            if now.hour >= 4 and _kv_get("ha_auto_last") != now.date().isoformat():
+                await ha_auto_analyze()
+        except Exception as exc:  # noqa: BLE001
+            print(f"HA-Automationen: {exc}", flush=True)
+            _kv_set("ha_auto_last", _dt.datetime.now(_tz()).date().isoformat())
+        await asyncio.sleep(1800)
+
+
+@app.post("/j/ha/todo-sync")
+async def ha_todo_now():
+    if not (_secrets_load().get("ha_todo") or "").strip():
+        return JSONResponse({"ok": False, "msg": "Keine Aufgabenliste eingetragen (todo.…)."})
+    try:
+        r = await ha_todo_sync()
+        return JSONResponse({"ok": True, "msg": f"Abgeglichen, {r['n']} Einträge in der Liste."})
+    except Exception as exc:  # noqa: BLE001
+        _todo.update(t=time.time(), error=str(exc)[:200])
+        return JSONResponse({"ok": False, "msg": f"Abgleich fehlgeschlagen: {exc}"})
+
+
+@app.post("/j/mail/watch")
+async def mail_watch_now():
+    if not _gmail_ready():
+        return JSONResponse({"ok": False, "msg": "Gmail ist nicht eingerichtet."})
+    try:
+        n = await mail_watch_once()
+        return JSONResponse({"ok": True, "msg": f"{n} neue Mails geprüft." if n else "Keine neuen Mails seit der letzten Prüfung."})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:200]})
+
+
+@app.post("/j/ha/analyze")
+async def ha_analyze_now():
+    try:
+        n = await ha_auto_analyze()
+        return JSONResponse({"ok": True, "msg": f"{n} neue Vorschläge." if n else "Keine neuen Muster gefunden."})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:200]})
+
+
+_AUTO_SYS = ("Du erstellst Home-Assistant-Automationen als JSON. Nutze nur diese Geräte (entity_id: Name):\n{ents}\n\n"
+             "Antworte nur als JSON: {{\"ok\":true,\"alias\":\"kurzer Name\",\"beschreibung\":\"ein Satz, was passiert\","
+             "\"config\":{{\"trigger\":[…],\"condition\":[…],\"action\":[…],\"mode\":\"single\"}}}} im klassischen Format "
+             "(trigger mit platform, action mit service und target). Ist die Bitte unklar oder fehlt ein Gerät: "
+             "{{\"ok\":false,\"frage\":\"Rückfrage auf Deutsch\"}}.")
+
+
+async def _auto_intent(text: str, low: str, dev: str) -> dict | None:
+    if not _re.search(r"\bautomation\b|\bautomatisierung\b", low) or not _re.search(r"\b(erstell\w*|leg\w*|anlegen|mach\w*|bau\w*|richte?\w*|neue)\b", low):
+        return None
+    if _re.search(r"\b(vorschl\w*|analysier\w*|muster)\b", low):
+        n = await ha_auto_analyze()
+        return {"handled": True, "say": f"{n} neue Vorschläge liegen in der Kachel „Vorschläge“, {USER_TITLE}." if n else
+                f"Ich habe keine neuen wiederkehrenden Muster gefunden, {USER_TITLE}."}
+    states = await ha_states()
+    if not states:
+        return {"handled": True, "say": "Home Assistant ist nicht verbunden."}
+    ents = "\n".join(f"{st['entity_id']}: {_ha_name(st)}" for st in states
+                     if st["entity_id"].split(".")[0] in HA_TOGGLE | HA_CRITICAL | {"sensor", "binary_sensor", "person", "sun", "scene", "script", "cover", "climate"})[:9000]
+    r = await ai_chat([{"role": "system", "content": _AUTO_SYS.format(ents=ents)}, {"role": "user", "content": text}],
+                      max_tokens=700, temperature=0.1, json_mode=True, timeout=90)
+    d = _ai_json(r.get("text", "")) or {}
+    if not d.get("ok"):
+        return {"handled": True, "say": d.get("frage") or f"Das konnte ich nicht als Automation umsetzen, {USER_TITLE}."}
+    cfg = d.get("config") or {}
+    if not isinstance(cfg, dict) or not (cfg.get("trigger") or cfg.get("triggers")) or not (cfg.get("action") or cfg.get("actions")):
+        return {"handled": True, "say": "Die Automation war unvollständig. Bitte genauer beschreiben."}
+    cfg = {"alias": "Jarvis: " + str(d.get("alias") or "Automation")[:80], "description": str(d.get("beschreibung") or "")[:300], **cfg}
+    q = f"Soll ich die Automation „{cfg['alias']}“ anlegen? {cfg['description']}"
+    return _ask(dev, "ha_auto", {"config": cfg}, q, q + "\n\n```json\n" + _json.dumps(cfg, ensure_ascii=False, indent=1)[:2500] + "\n```")
+
+
+# ---------------- GitHub: Merge und Branch aktualisieren (nach OK) ----------------
+async def gh_write(method: str, path: str, body: dict | None = None) -> dict:
+    tok = _secrets_load().get("github_token")
+    if not tok:
+        raise RuntimeError("Kein GitHub-Token eingetragen")
+    hdr = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "JarvisHUD"}
+    async with httpx.AsyncClient(timeout=30.0, headers=hdr) as c:
+        r = await c.request(method, "https://api.github.com/" + path.lstrip("/"), json=body)
+    if r.status_code in (401, 403):
+        raise RuntimeError("GitHub verweigert die Aktion. Das Token braucht Schreibrechte (Contents und Pull requests: Read and write).")
+    if r.status_code >= 400:
+        try:
+            msg = r.json().get("message", "")
+        except ValueError:
+            msg = r.text[:120]
+        raise RuntimeError(f"GitHub: {msg or r.status_code}")
+    return r.json() if r.content else {}
+
+
+def _gh_find(n: int, low: str) -> list[tuple[dict, dict]]:
+    c = [(r, p) for r in _gh.get("repos", []) for p in r.get("prs", []) if p["number"] == n]
+    if len(c) > 1:
+        named = [(r, p) for r, p in c if r["name"].split("/")[-1].lower() in low]
+        c = named or c
+    return c
+
+
+def gh_ask(dev: str, repo: str, n: int, action: str) -> dict:
+    c = [(r, p) for r, p in _gh_find(n, repo.lower()) if r["name"] == repo] or _gh_find(n, "")
+    if not c:
+        return {"handled": True, "say": f"Ich finde keinen offenen Pull Request {n}, {USER_TITLE}."}
+    r, p = c[0]
+    short = r["name"].split("/")[-1]
+    if action == "merge":
+        warn = {"failure": " Achtung: Die Prüfungen sind rot.", "pending": " Die Prüfungen laufen noch."}.get(p.get("checks"), "")
+        if p.get("draft"):
+            warn += " Er ist noch ein Entwurf."
+        return _ask(dev, "gh_merge", {"repo": r["name"], "n": n, "title": p["title"]},
+                    f"Pull Request {n} „{p['title']}“ in {short} zusammenführen (Squash)?{warn}")
+    return _ask(dev, "gh_update", {"repo": r["name"], "n": n, "title": p["title"]},
+                f"Branch von Pull Request {n} „{p['title']}“ in {short} auf den neuesten Stand bringen?")
+
+
+async def _gh_intent(text: str, low: str, dev: str) -> dict | None:
+    m = _re.search(r"\b(?:pull[\s-]?request|pr)\s*(?:nummer\s*|nr\.?\s*|#)?" + _NUMW + r"\b", low)
+    if not m:
+        return None
+    merge = _re.search(r"\b(merge\w*|merg\w*|zusammenführ\w*|zusammenfuehr\w*|führ\w*.*zusammen|fuehr\w*.*zusammen|einspielen)\b", low)
+    update = _re.search(r"\b(aktualisier\w*|update\w*|neuesten stand)\b", low)
+    if not (merge or update):
+        return None
+    if not _secrets_load().get("github_token"):
+        return {"handled": True, "say": "GitHub ist nicht verbunden."}
+    n = int(_num(m.group(1)))
+    if not _gh.get("repos"):
+        await github_refresh()
+    c = _gh_find(n, low)
+    if len(c) > 1:
+        return {"handled": True, "say": f"Pull Request {n} gibt es in {' und '.join(r['name'].split('/')[-1] for r, _ in c)}. Welches Repository meinen Sie?"}
+    return gh_ask(dev, c[0][0]["name"] if c else "", n, "merge" if merge else "update")
+
+
+@app.post("/j/github/action")
+async def github_action(request: Request):
+    try:
+        d = await request.json()
+        repo, n, action = str(d.get("repo", "")), int(d.get("n")), str(d.get("action", ""))
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    if action not in ("merge", "update"):
+        return JSONResponse({"detail": "Unbekannte Aktion"}, status_code=400)
+    return JSONResponse(gh_ask(_device_id(request), repo, n, action))
+
+
+# Rueckfragen der Phase 3 ausfuehren
+_run_pending_p2 = _run_pending
+
+
+async def _run_pending(p: dict) -> str:
+    k, d = p["kind"], p["data"]
+    if k == "gh_merge":
+        r = await gh_write("PUT", f"repos/{d['repo']}/pulls/{d['n']}/merge", {"merge_method": "squash"})
+        _gh["t"] = 0.0
+        return f"Zusammengeführt, {USER_TITLE}." if r.get("merged") else f"Nicht zusammengeführt: {r.get('message', '')}"
+    if k == "gh_update":
+        await gh_write("PUT", f"repos/{d['repo']}/pulls/{d['n']}/update-branch")
+        _gh["t"] = 0.0
+        return f"Der Branch wird aktualisiert, {USER_TITLE}."
+    if k == "ha_auto":
+        await ha_auto_create(d["config"])
+        return f"Die Automation ist angelegt, {USER_TITLE}."
+    if k == "mem_del":
+        _q(f"DELETE FROM facts WHERE id IN ({','.join('?' * len(d['ids']))})", tuple(d["ids"]))
+        _graph_cache["t"] = 0.0
+        return f"Vergessen, {USER_TITLE}."
+    return await _run_pending_p2(p)
+
+
+# ---------------- Server-Verlauf (24 h, 7 Tage gespeichert) und Grenzwerte ----------------
+def _mon_limits() -> dict:
+    s = _secrets_load()
+    out = {}
+    for k, d in (("cpu", 90), ("ram", 90), ("disk", 90)):
+        try:
+            out[k] = max(50, min(99, int(float(s.get(f"mon_{k}") or d))))
+        except ValueError:
+            out[k] = d
+    return out
+
+
+async def _stats_hist_loop() -> None:
+    prev = psutil.cpu_times()
+    n = 0
+    while True:
+        await asyncio.sleep(60)
+        try:
+            cur = psutil.cpu_times()
+            tot = sum(cur) - sum(prev)
+            idle = (cur.idle + getattr(cur, "iowait", 0)) - (prev.idle + getattr(prev, "iowait", 0))
+            prev = cur
+            cpu = max(0.0, min(100.0, 100.0 * (1 - idle / tot))) if tot > 0 else 0.0
+            try:
+                load = os.getloadavg()[0]
+            except (OSError, AttributeError):
+                load = 0.0
+            _q("INSERT OR REPLACE INTO stats_hist(ts, cpu, ram, disk, load) VALUES(?, ?, ?, ?, ?)",
+               (int(time.time()), round(cpu, 1), psutil.virtual_memory().percent, psutil.disk_usage("/").percent, round(load, 2)))
+            n += 1
+            if n % 60 == 1:
+                _q("DELETE FROM stats_hist WHERE ts<?", (int(time.time()) - 7 * 86400,))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Server-Verlauf: {exc}", flush=True)
+
+
+@app.get("/j/stats/history")
+async def stats_history(hours: float = 24, points: int = 288):
+    hours = max(1.0, min(168.0, hours))
+    rows = _q("SELECT ts, cpu, ram, disk, load FROM stats_hist WHERE ts>=? ORDER BY ts", (int(time.time() - hours * 3600),))
+    points = max(24, min(1000, points))
+    if len(rows) > points:
+        step = len(rows) / points
+        out = []
+        for i in range(points):
+            chunk = rows[int(i * step):int((i + 1) * step)] or rows[int(i * step):int(i * step) + 1]
+            out.append({"ts": chunk[-1]["ts"], "cpu": round(max(r["cpu"] for r in chunk), 1), "ram": round(max(r["ram"] for r in chunk), 1),
+                        "disk": chunk[-1]["disk"], "load": chunk[-1]["load"]})
+        rows = out
+    return JSONResponse({"points": rows, "limits": _mon_limits()}, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Sprachbefehle der Phase 3 ----------------
+_MEM_ASK = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:was\s+weißt\s+du|was\s+weisst\s+du|was\s+hast\s+du\s+(?:dir\s+)?|was\s+ist\s+dir|"
+                       r"erinnerst\s+du\s+dich|was\s+steht\s+in\s+(?:der|dem|meiner|meinem)\s+(?=\S*(?:datei|dokument|pdf|foto|bild|vertrag|brief|rechnung)))\s*(?:alles\s+)?(?:über|ueber|von|zu|an|bekannt\s+über|gespeichert\s+über|"
+                       r"(?:der|dem|meiner|meinem)\s+)?\s*(.{2,}?)[\s?.!]*$", _re.I)
+_MEM_FORGET = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:vergiss|lösche?\s+aus\s+(?:dem|deinem)\s+gedächtnis|loesche?\s+aus\s+(?:dem|deinem)\s+gedaechtnis)"
+                          r"[\s,]+(?:bitte\s+)?(?:dass|das\s+mit|alles\s+über|was\s+du\s+über)?\s*(.{4,}?)[\s.!]*$", _re.I)
+_SUG_Q = _re.compile(r"\b(welche|zeig\w*|lies|hast du)\b.*\bvorschläge?\b|\bvorschläge?\b.*\b(offen|neu)\b", _re.I)
+_SUG_ACT = _re.compile(r"\bvorschlag\s+(?:nummer\s+)?" + _NUMW + r"\s+(annehmen|ablehnen|an|ab)\b|\b(nimm|lehne?)\s+vorschlag\s+(?:nummer\s+)?" + _NUMW, _re.I)
+
+
+async def _mem_intent(text: str, low: str, dev: str) -> dict | None:
+    m = _MEM_FORGET.match(text)
+    if m and not _re.search(r"\b(timer|wecker|erinnerung)\b", low):
+        hits = [h for h in await mem_search(m.group(1), k=5) if h["score"] >= 0.5]
+        if not hits:
+            return {"handled": True, "say": f"Dazu habe ich nichts gespeichert, {USER_TITLE}."}
+        top = [h for h in hits if h["score"] >= hits[0]["score"] - 0.05][:3]
+        q = f"Soll ich {'diesen Eintrag' if len(top) == 1 else f'diese {len(top)} Einträge'} vergessen? " + " | ".join(h["text"][:140] for h in top)
+        return _ask(dev, "mem_del", {"ids": [h["id"] for h in top]}, q)
+    m = _MEM_ASK.match(text)
+    if m:
+        topic = m.group(1).strip()
+        if _re.match(r"^(mich|mir|uns)$", topic, _re.I):
+            hits = [_fact_view(x) for x in _q("SELECT * FROM facts WHERE status IN ('ok','neu') AND kind IN ('fakt','vorliebe','person','projekt','plan') "
+                                                "ORDER BY ts DESC LIMIT ?", (_SRC_LIMIT,))]
+            if not hits:
+                return {"handled": True, "say": f"Über Sie habe ich noch nichts gespeichert, {USER_TITLE}. Das ändert sich mit jedem Gespräch."}
+            r = await mem_answer(text, hits=hits)
+        else:
+            hits = await mem_search(topic, k=_SRC_LIMIT)
+            if not [h for h in hits if h["score"] >= 0.35]:
+                if _re.search(r"\b(datei|dokument|pdf|foto|bild)\b", low):
+                    return {"handled": True, "say": f"Dazu habe ich noch nichts gespeichert, {USER_TITLE}."}
+                return None  # nichts im Gedaechtnis: normal beantworten (Modell oder Websuche)
+            r = await mem_answer(text, hits=hits)
+        src = "".join(f"\n- {s['text'][:160]} ({s.get('source') or FACT_KINDS.get(s['kind'], '')}, {_dt.datetime.fromtimestamp(s['ts'], _tz()).strftime('%d.%m.%Y')})"
+                      for s in r["sources"])
+        return {"handled": True, "say": r["text"], "display": r["text"] + (f"\n\n**Quellen:**{src}" if src else ""), "sources": r["sources"]}
+    if _HIST_Q.search(low):
+        rng = _parse_range(low, _dt.datetime.now(_tz()))
+        if rng:
+            return {"handled": True, "say": await history_answer(text, *rng)}
+    return None
+
+
+async def _sug_intent(text: str, low: str, dev: str) -> dict | None:
+    m = _SUG_ACT.search(low)
+    if m:
+        num = m.group(1) or m.group(4)
+        accept = (m.group(2) in ("annehmen", "an")) if m.group(1) else m.group(3) == "nimm"
+        rows = _q("SELECT * FROM suggestions WHERE status='neu' ORDER BY ts DESC LIMIT 20")
+        i = int(_num(num)) - 1
+        if not 0 <= i < len(rows):
+            return {"handled": True, "say": f"Einen Vorschlag {i + 1} gibt es nicht, {USER_TITLE}."}
+        sg = rows[i]
+        if not accept:
+            _q("UPDATE suggestions SET status='abgelehnt' WHERE id=?", (sg["id"],))
+            return {"handled": True, "say": f"Abgelehnt, {USER_TITLE}."}
+        try:
+            say = await _suggest_run(sg)
+            _q("UPDATE suggestions SET status='angenommen', result=? WHERE id=?", (say, sg["id"]))
+        except Exception as exc:  # noqa: BLE001
+            say = f"Das hat nicht geklappt: {exc}"
+        return {"handled": True, "say": say}
+    if _SUG_Q.search(low):
+        rows = _q("SELECT title FROM suggestions WHERE status='neu' ORDER BY ts DESC LIMIT 5")
+        if not rows:
+            return {"handled": True, "say": f"Keine offenen Vorschläge, {USER_TITLE}."}
+        return {"handled": True, "say": f"{len(rows)} Vorschläge: " + "; ".join(f"{i + 1}: {r['title']}" for i, r in enumerate(rows)) +
+                ". Sagen Sie zum Beispiel: Vorschlag 1 annehmen."}
+    return None
+
+
+_phase2_intent = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str) -> dict | None:
+    low = text.lower().strip()
+    p = _pending.get(dev)
+    if p and time.time() - p["ts"] < 180 and (_YES.search(low) or _NO.search(low)):
+        return await _phase2_intent(text, dev)
+    for fn in (_sug_intent, _gh_intent, _auto_intent, _mem_intent):
+        try:
+            r = await fn(text, low, dev)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Sprachbefehl (Phase 3): {exc}", flush=True)
+            r = None
+        if r:
+            return r
+    return await _phase2_intent(text, dev)
+
+
+@app.get("/j/brain/status")
+async def brain_status():
+    s = _secrets_load()
+    return JSONResponse({
+        "mail_watch": {"on": _gmail_ready() and _flag(s, "mail_watch", True), **_mw},
+        "todo": {"entity": s.get("ha_todo", ""), **_todo},
+        "embed": {"model": _emb["model"], "error": _emb["error"], "chain": _emb_chain(s)},
+        "diary_last": _kv_get("diary_last"), "ha_auto_last": _kv_get("ha_auto_last"),
+        "ocr": bool(_shutil.which("tesseract")), "pdftotext": bool(_shutil.which("pdftotext")),
+    }, headers={"Cache-Control": "no-store"})
+
+
+@app.on_event("startup")
+async def _start_phase3() -> None:
+    if PREFS_UPSTREAM:
+        asyncio.create_task(_sync_loop())
+        return
+    _p3_init()
+    for loop in (_emb_loop, _learn_loop, _diary_loop, _mail_watch_loop, _todo_loop, _ha_auto_loop, _stats_hist_loop):
+        asyncio.create_task(loop())
 
 
 if __name__ == "__main__":
