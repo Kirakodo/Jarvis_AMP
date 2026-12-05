@@ -1,10 +1,10 @@
 # Jarvis am PC mit dem Gehirn auf dem AMP-Server.
 # Laeuft lokal: HUD (mit Spracherkennung) und Piper-Stimme.
-# Zum Server geht nur Text: /api/... -> https://<server>:8765/api/...
+# Zum Server geht nur Text: /api/... -> Server-Adresse/api/...
 #
-# Einmalig anlegen: %USERPROFILE%\.openjarvis\remote.json
-#   { "url": "https://SERVER-ADRESSE:8765", "password": "HUD-Passwort" }
-# Server-Zertifikat (eigenes, wird festgepinnt): %USERPROFILE%\.openjarvis\jarvis-server.pem
+# Einmalig anlegen: %USERPROFILE%\.openjarvis\remote.json, Werte aus der AMP-Konsole kopieren:
+#   { "url": "<Zeile 'Jarvis ist bereit'>", "password": "<HUD-Passwort>", "fingerprint": "<Zeile 'Zertifikat-Fingerabdruck'>" }
+# Das Server-Zertifikat wird beim ersten Start geholt, geprueft und als jarvis-server.pem festgepinnt.
 $ErrorActionPreference = 'SilentlyContinue'
 
 $cfgDir  = Join-Path $env:USERPROFILE '.openjarvis'
@@ -37,7 +37,9 @@ if (-not (Test-Url "$($hudUrl)stats")) {
     $env:JARVIS_BACKEND = ($remote.url.TrimEnd('/') + '/api')
     $env:JARVIS_BACKEND_PASSWORD = $remote.password
     $pem = Join-Path $cfgDir 'jarvis-server.pem'
-    if (Test-Path $pem) { $env:JARVIS_BACKEND_CERT = $pem } else { Write-Log 'jarvis-server.pem fehlt - Verbindung zum Server wird scheitern' }
+    $env:JARVIS_BACKEND_CERT = $pem
+    if ($remote.fingerprint) { $env:JARVIS_BACKEND_FINGERPRINT = $remote.fingerprint }
+    elseif (-not (Test-Path $pem)) { Write-Log 'Weder jarvis-server.pem noch fingerprint in remote.json - Verbindung wird scheitern' }
     $env:PYTHONIOENCODING = 'utf-8'
     $startedHud = Start-Process $venvPy -ArgumentList '-I', "`"$(Join-Path $hudDir 'hud_server.py')`"" -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $hudDir 'hud-out.log') -RedirectStandardError (Join-Path $hudDir 'hud-err.log')

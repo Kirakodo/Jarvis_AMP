@@ -11,7 +11,7 @@ ohne VPN-App auf Handy oder PC, und mit Passwort geschützt.
 | Server (AMP-Instanz) | OpenJarvis-Server, Ollama (`qwen3.5:2b`), Gedächtnis, Piper-Stimme, HUD für das Handy |
 | PC | HUD mit Spracherkennung (faster-whisper), Piper-Stimme, Mikrofon, Lautsprecher |
 
-Zugang: `https://<Server-Adresse>:8765` (AMP-Port). Eigenes HTTPS-Zertifikat, der Browser zeigt
+Zugang per HTTPS über den AMP-Port. Die fertigen Adressen stehen nach dem Start in der AMP-Konsole. Eigenes Zertifikat, der Browser zeigt
 beim ersten Besuch einmal eine Warnung. Kein VPN nötig.
 
 Updates: In der Instanz auf **Update** klicken. Das lädt immer den neuesten Stand von `main`.
@@ -48,7 +48,18 @@ das an den Server weiter.
 2. Instanz **Jarvis (OpenJarvis)** anlegen, unter **Configuration → Jarvis** ein HUD-Passwort (mind. 12 Zeichen) setzen.
 3. **Update**, dann **Start**. Fertig bei `Jarvis ist bereit`.
 4. Port 8765 TCP muss von außen erreichbar sein (AMP-Port, ggf. Firewall des Hosters).
-5. Handy/Browser: `https://<Server-Adresse>:8765`, Warnung einmal bestätigen, mit HUD-Passwort anmelden.
+5. In der AMP-Konsole stehen danach alle fertigen Adressen, zum Beispiel:
+   ```
+   Jarvis ist bereit: https://jarvis.example.com:8765
+   Erreichbar unter:
+     https://jarvis.example.com:8765
+     https://203.0.113.10:8765
+   Port (AMP): 8765
+   Zertifikat-Fingerabdruck SHA-256: AB:12:…
+   ```
+   Der Port ist immer der in AMP eingestellte. Mehrere Adressen (Domain, IPv4, IPv6, Hostname) werden alle gezeigt.
+   Eigene Domains trägst du unter **Configuration → Jarvis → Eigene Adressen** ein (mehrere mit Komma).
+6. Handy/Browser: eine Adresse aus der Konsole öffnen, Warnung einmal bestätigen, mit HUD-Passwort anmelden.
 
 ### PC (Spracherkennung lokal, nur Text zum Server)
 
@@ -58,10 +69,12 @@ In `%USERPROFILE%\.openjarvis\`:
 - Ordner `server/hud/assets/` nach `hud\assets\` kopieren und `server/hud/index.html` nach `hud\` (Logo, Schriften, neuer Look).
 - `launcher\start-jarvis-remote.ps1` aus `client/` ablegen.
 - Icon für die Verknüpfung: Rechtsklick auf **Jarvis HUD** → **Eigenschaften** → **Anderes Symbol…** → `client/jarvis.ico` wählen.
-- `remote.json`: `{ "url": "https://<Server-Adresse>:8765", "password": "<HUD-Passwort>" }`
-- `jarvis-server.pem`: das Server-Zertifikat, wird festgepinnt. Holen mit
-  `python -c "import ssl; print(ssl.get_server_certificate(('<Server-Adresse>', 8765)))" > jarvis-server.pem`
-  und den Fingerabdruck mit der AMP-Konsole vergleichen (`Zertifikat-Fingerabdruck`).
+- `remote.json` mit den Werten aus der AMP-Konsole (Adresse und Fingerabdruck kopieren):
+  ```
+  { "url": "https://jarvis.example.com:8765", "password": "dein HUD-Passwort", "fingerprint": "AB:12:…" }
+  ```
+  Beim ersten Start holt der PC das Server-Zertifikat, prüft es gegen den Fingerabdruck und pinnt es
+  als `jarvis-server.pem`. Passt es nicht, startet das HUD nicht.
 
 ## Design
 
@@ -88,6 +101,7 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | Bereich | Einstellung | Standard |
 | --- | --- | --- |
 | Zugang | HUD-Passwort (mind. 12 Zeichen) | – |
+| Zugang | Eigene Adressen (Domains/IPs, mehrere mit Komma, nur für die Anzeige in der Konsole) | leer |
 | Zugang | Fehlversuche bis Sperre, Sperrdauer | 10, 15 Minuten |
 | Gehirn | Sprachmodell (Ollama, lädt beim Start automatisch) | `qwen3.5:2b` |
 | Gehirn | Agent | `orchestrator` |

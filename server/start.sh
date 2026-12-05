@@ -101,10 +101,9 @@ PIDS+=($!)
 wait_url "http://127.0.0.1:8000/health" 180 || echo "WARNUNG: Jarvis-Server antwortet nicht, siehe data/logs/openjarvis.log"
 wait_url "https://127.0.0.1:$HUD_PORT/" 30 || true
 
-FP=$(openjarvis/.venv/bin/python -c "import hashlib,ssl; print(hashlib.sha256(ssl.PEM_cert_to_DER_cert(open('data/tls/cert.pem').read())).hexdigest()[:16])" 2>/dev/null)
-echo "Zertifikat-Fingerabdruck (SHA-256, Anfang): $FP"
 echo "Modell: $MODEL | Agent: $AGENT | Stimme: $JARVIS_VOICE | Kontext: $OLLAMA_CONTEXT_LENGTH"
-echo "Jarvis ist bereit: https://<Server-Adresse>:$HUD_PORT"
+openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" data/tls/cert.pem \
+  || echo "Jarvis ist bereit: Port $HUD_PORT (Adressen nicht ermittelbar)"
 
 # Laufen, bis AMP stoppt oder ein Dienst abstuerzt
 wait -n "${PIDS[@]}"

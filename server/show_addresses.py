@@ -1,0 +1,51 @@
+"""Gibt beim Start alle vollstaendigen Adressen von Jarvis aus (fuer die AMP-Konsole).
+
+Quellen: eigene Adressen aus den AMP-Einstellungen (JARVIS_PUBLIC_HOST, mehrere mit Komma),
+oeffentliche IPv4/IPv6 des Servers und deren DNS-Namen. Port = tatsaechlicher AMP-Port.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import socket
+import ssl
+import sys
+import urllib.request
+
+port = sys.argv[1]
+cert = sys.argv[2]
+
+
+def fetch(url: str) -> str:
+    try:
+        with urllib.request.urlopen(url, timeout=4) as r:
+            return r.read().decode().strip()
+    except Exception:
+        return ""
+
+
+hosts: list[str] = []
+for h in os.environ.get("JARVIS_PUBLIC_HOST", "").split(","):
+    h = h.strip()
+    if h and not h.startswith("{{"):
+        hosts.append(h)
+ips = [ip for ip in (fetch("https://api.ipify.org"), fetch("https://api6.ipify.org")) if ip]
+for ip in ips:
+    try:
+        name = socket.gethostbyaddr(ip)[0]
+        if name and name not in hosts:
+            hosts.append(name)
+    except Exception:
+        pass
+hosts += [f"[{ip}]" if ":" in ip else ip for ip in ips]
+
+urls = list(dict.fromkeys(f"https://{h}:{port}" for h in hosts)) or [f"https://SERVER:{port} (oeffentliche Adresse nicht ermittelbar)"]
+der = ssl.PEM_cert_to_DER_cert(open(cert, encoding="ascii").read())
+fp = hashlib.sha256(der).hexdigest().upper()
+
+print(f"Jarvis ist bereit: {urls[0]}")
+print("Erreichbar unter:")
+for u in urls:
+    print(f"  {u}")
+print(f"Port (AMP): {port}")
+print("Zertifikat-Fingerabdruck SHA-256: " + ":".join(fp[i:i + 2] for i in range(0, len(fp), 2)))

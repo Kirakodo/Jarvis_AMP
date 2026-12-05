@@ -13,6 +13,19 @@
         "EnumValues": {}
     },
     {
+        "DisplayName": "Eigene Adressen",
+        "Category": "Jarvis",
+        "Subcategory": "Zugang:lock:1",
+        "Description": "Optional: Domain(s) oder IP(s), unter denen Jarvis erreichbar ist, mehrere mit Komma (z. B. jarvis.example.com). Werden in der Konsole mit Port angezeigt. IP und Hostname des Servers werden automatisch ermittelt.",
+        "Keywords": "adresse,domain,host,ip",
+        "FieldName": "PublicHost",
+        "InputType": "text",
+        "ParamFieldName": "PublicHost",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "",
+        "EnumValues": {}
+    },
+    {
         "DisplayName": "Fehlversuche bis Sperre",
         "Category": "Jarvis",
         "Subcategory": "Zugang:lock:1",

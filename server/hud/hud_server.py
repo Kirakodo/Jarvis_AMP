@@ -15,9 +15,10 @@ Server-Betrieb (AMP): alles ueber Umgebungsvariablen.
 * JARVIS_OLLAMA        Ollama-Adresse fuer /models
 
 PC-Betrieb (Sprache wird am PC erkannt, nur Text geht zum Server):
-* JARVIS_BACKEND           https://<server>:8765/api
+* JARVIS_BACKEND           Server-Adresse aus der AMP-Konsole + /api
 * JARVIS_BACKEND_PASSWORD  HUD-Passwort des Servers
 * JARVIS_BACKEND_CERT      Pfad zum Server-Zertifikat (eigenes Zertifikat, wird festgepinnt)
+* JARVIS_BACKEND_FINGERPRINT  SHA-256 aus der AMP-Konsole; holt und pinnt das Zertifikat beim ersten Start
 """
 
 from __future__ import annotations
@@ -51,7 +52,23 @@ def _backend_verify():
     pem = os.environ.get("JARVIS_BACKEND_CERT", "")
     if not pem:
         return True
+    import hashlib
     import ssl
+    from urllib.parse import urlsplit
+    fp = os.environ.get("JARVIS_BACKEND_FINGERPRINT", "").replace(":", "").strip().lower()
+    if fp and not Path(pem).exists():
+        # Erster Start: Zertifikat holen und nur speichern, wenn der Fingerabdruck aus der AMP-Konsole passt
+        u = urlsplit(BACKEND)
+        try:
+            got = ssl.get_server_certificate((u.hostname, u.port or 443), timeout=10)
+        except OSError as exc:
+            print(f"Server nicht erreichbar, Zertifikat noch nicht geholt: {exc}", flush=True)
+            return True  # Standardpruefung: eigenes Zertifikat wird abgelehnt, nichts unsicher
+        if hashlib.sha256(ssl.PEM_cert_to_DER_cert(got)).hexdigest() != fp:
+            raise SystemExit("Server-Zertifikat passt nicht zum Fingerabdruck aus remote.json - Abbruch.")
+        Path(pem).write_text(got, encoding="ascii")
+    if not Path(pem).exists():
+        return True
     ctx = ssl.create_default_context(cafile=pem)
     ctx.check_hostname = False  # Zertifikat ist festgepinnt, Name egal
     return ctx
