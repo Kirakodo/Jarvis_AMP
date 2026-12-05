@@ -59,7 +59,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - `client/start-jarvis-remote.ps1`: Starter für den PC
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
 - `client/jarvis.ico`: Icon für die Desktop-Verknüpfung
-- `docs/PHASENPLAN.md`: geplante HUD-Funktionen in drei Phasen (noch nicht freigegeben)
+- `docs/PHASENPLAN.md`: HUD-Funktionen in drei Phasen (Phase 1 umgesetzt)
 
 ## Einrichtung
 
@@ -171,6 +171,38 @@ einmal tippen zum Sprechen, nochmal tippen zum Senden.
   (`hud_server.py`, `index.html`, `assets`, Starter) und startet neu. Kein Kopieren mehr nötig.
 - **Server:** Das HUD zeigt nur den Hinweis. Aktualisieren wie immer in AMP mit **Update**, dann **Restart**.
 - Geprüft wird `main`. Anderer Zweig: `JARVIS_REPO_BRANCH` in `jarvis/data/settings.env`.
+
+## Verbindungen und Zugangsdaten
+
+Schlüssel für KI-Anbieter, WhatsApp und Kalender gibst du **im HUD** ein, nicht in AMP und nicht in Dateien:
+
+1. HUD öffnen, oben rechts auf das Zahnrad klicken.
+2. Ganz oben auf **Verbindungen und Zugangsdaten…** klicken.
+3. Beim gewünschten Anbieter auf **So bekommst du den Schlüssel** klicken und den Schritten folgen.
+4. Schlüssel einfügen, **Speichern**, dann **Testen**. Das Modell wählt Jarvis beim Test selbst.
+
+Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wird im HUD gekürzt angezeigt.
+
+- **Externe KI:** Google Gemini, OpenRouter, Anthropic Claude, OpenAI oder eine eigene OpenAI-kompatible Adresse.
+  Jarvis fragt sie in der eingestellten Reihenfolge (Pfeile), fällt einer aus, nimmt er den nächsten, zuletzt das lokale
+  Modell. Genutzt für Begrüßung und schwierige Zeitangaben. Die Unterhaltung selbst läuft weiter über das lokale Modell.
+- **WhatsApp:** über den kostenlosen Dienst CallMeBot, nur an die eigene Nummer.
+- **Kalender:** private iCal-Links (nur lesen), einer pro Zeile.
+
+## Funktionen im HUD
+
+| Funktion | So geht's |
+| --- | --- |
+| Start-Sequenz | System-Check beim Öffnen, danach Begrüßung. Einstellungen → Begrüßung und Start (lang, kurz, aus) |
+| Begrüßung | Jedes Mal neu formuliert (externe KI), mit Datum, Wetter und Terminen |
+| Systeme | Ringe für CPU, RAM, Festplatte von Server und PC, dazu alle Geräte online |
+| Wetter | Vorhersage 12 Stunden und 7 Tage, Regen-Radar (RainViewer), Unwetterwarnungen des DWD (über Bright Sky). Teile je Gerät abschaltbar |
+| Termine | Nächste 7 Tage aus den iCal-Links |
+| Timer, Wecker, Erinnerungen | „Jarvis, Timer zehn Minuten“, „Weck mich morgen um halb sieben“, „Erinnere mich morgen um 9 an den Arzt“, „Welche Timer laufen?“, „Timer stoppen“. Liegen auf dem Server und klingeln auf allen offenen Geräten. „Stopp“ beendet das Klingeln. Erinnerungen kommen zusätzlich per WhatsApp |
+| Verlauf | Knopf **Verlauf**: alle Gespräche aller Geräte durchsuchen |
+| Alarm-Modus | Gelb = Hinweis, Orange = Warnung, Rot = kritisch (HUD färbt sich, Jarvis sagt den Grund, bei Rot WhatsApp). Auslöser: Server-Werte und Unwetter. Probealarm unter Einstellungen → Alarm-Modus |
+| Töne | Eigene Soundeffekte, Lautstärke und An/Aus je Gerät |
+| Wachwort | Wort je Gerät wählbar, Empfindlichkeit, Nachfragen ohne Wachwort, Ruhezeit. Hören mehrere Geräte mit, antwortet nur das lauteste und deutlichste |
 
 ## Design
 

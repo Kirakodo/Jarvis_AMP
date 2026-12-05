@@ -1,6 +1,6 @@
 # Jarvis HUD – Phasenplan
 
-Stand: 05.12.2026. Status: **geplant, noch nichts freigegeben.** Gebaut wird eine Phase erst nach Freigabe.
+Stand: 05.12.2026. Status: **Phase 1 umgesetzt** (auf echtem Server noch zu testen). Phase 2 und 3 werden erst nach Freigabe gebaut.
 
 ## Grundsätze
 
@@ -46,9 +46,9 @@ Stand: 05.12.2026. Status: **geplant, noch nichts freigegeben.** Gebaut wird ein
 ### Phase 1 – Fundament und Show
 Ziel: Jarvis wirkt wie im Film und hat die Grundlagen, auf denen alles Weitere aufbaut.
 
-- **Fundament:** Anbindung externer KI-Modelle (Anbieter und Schlüssel in `settings.env`, lokales Modell als Ersatz,
-  wenn kein Schlüssel oder offline); gemeinsamer Speicher auf dem Server für Verlauf, Timer und Erinnerungen;
-  Push-Kanal WhatsApp.
+- **Fundament:** Anbindung externer KI-Modelle (Gemini, OpenRouter, Anthropic, OpenAI, eigene Adresse; Schlüssel im HUD
+  unter Verbindungen, gespeichert nur auf dem Server; Reihenfolge einstellbar, lokales Modell als letzter Ersatz);
+  gemeinsamer Speicher auf dem Server für Verlauf, Timer und Erinnerungen; Push-Kanal WhatsApp.
 - Punkte: 1, 2 (iCal), 3 (Ringe), 4 (Aufwertung), 5, 8, 15 (Verlauf + Suche), 18, 19, 20 (Stufen + Ansage),
   21 (Wort, Nachfragen, Geräte-Wahl).
 
