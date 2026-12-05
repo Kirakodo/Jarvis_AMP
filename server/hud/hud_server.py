@@ -155,6 +155,51 @@ async def models() -> JSONResponse:
     return JSONResponse({"models": names})
 
 
+# ---------------- Einstellungen je Geraet ----------------
+# Layout, Einstellungen und Verlauf jedes Geraets liegen auf dem Server
+# (data/devices/<geraet>.json). Am PC leitet das lokale HUD an den Server weiter.
+import json as _json
+import re as _re
+
+DATA_DIR = Path(os.environ.get("JARVIS_DATA_DIR", HERE / "data"))
+_DEVICE_RE = _re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+PREFS_UPSTREAM = BACKEND[:-4] if BACKEND.endswith("/api") and BACKEND.startswith("https://") else ""
+
+
+@app.api_route("/prefs/{device}", methods=["GET", "PUT"])
+async def prefs(device: str, request: Request):
+    if not _DEVICE_RE.match(device):
+        return JSONResponse({"detail": "Ungueltige Geraete-ID"}, status_code=400)
+    body = await request.body()
+    if len(body) > 1_000_000:
+        return JSONResponse({"detail": "Zu gross"}, status_code=413)
+    if PREFS_UPSTREAM:  # PC-Betrieb: auf dem Server speichern
+        headers = {"Content-Type": "application/json"}
+        if BACKEND_PASSWORD:
+            headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
+        try:
+            async with httpx.AsyncClient(timeout=15.0, verify=_backend_verify()) as c:
+                r = await c.request(request.method, f"{PREFS_UPSTREAM}/prefs/{device}", content=body, headers=headers)
+            return Response(r.content, status_code=r.status_code, media_type="application/json")
+        except httpx.HTTPError:
+            return JSONResponse({"detail": "Server nicht erreichbar"}, status_code=502)
+    f = DATA_DIR / "devices" / f"{device}.json"
+    if request.method == "GET":
+        if not f.exists():
+            return JSONResponse({}, status_code=404)
+        return Response(f.read_bytes(), media_type="application/json")
+    try:
+        data = _json.loads(body or b"{}")
+        assert isinstance(data, dict)
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(_json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(f)
+    return JSONResponse({"ok": True})
+
+
 TTS = os.environ.get("JARVIS_TTS", "http://127.0.0.1:8766")
 
 

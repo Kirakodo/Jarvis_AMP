@@ -16,7 +16,19 @@ beim ersten Besuch einmal eine Warnung. Kein VPN nötig.
 
 Updates: In der Instanz auf **Update** klicken. Das lädt immer den neuesten Stand von `main`.
 Ein erneutes **Fetch** in AMP ist nur nötig, wenn sich die AMP-Einstellungen selbst ändern.
-Daten in `jarvis/data/` (Gedächtnis, Modelle, Zertifikat) bleiben bei Updates erhalten.
+Daten in `jarvis/data/` (Gedächtnis, Modelle, Zertifikat, Geräte-Einstellungen) bleiben bei Updates erhalten.
+
+### Was liegt wo
+
+| Was | Wo |
+| --- | --- |
+| Gehirn (Sprachmodell, OpenJarvis, Gedächtnis) | Server |
+| Einstellungen, Layout und Verlauf **je Gerät** | Server, `jarvis/data/devices/<gerät>.json` |
+| Spracherkennung, Sprachausgabe, Mikrofon, Lautsprecher | lokal auf dem Gerät (am Handy im Browser) |
+
+Jedes Gerät bekommt beim ersten Öffnen eine eigene ID (`pc-…` oder `handy-…`). Seine Einstellungen werden
+bei jeder Änderung auf dem Server gespeichert und beim Öffnen von dort geladen. Am PC leitet das lokale HUD
+das an den Server weiter.
 
 ## Inhalt
 

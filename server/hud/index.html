@@ -531,9 +531,34 @@ const load = (k, d) => { try { return Object.assign(structuredClone(d), JSON.par
 let layout = load("jarvis.layout", DEFAULT_LAYOUT);
 let settings = load("jarvis.settings", DEFAULT_SETTINGS);
 let history = []; try { history = JSON.parse(localStorage.getItem("jarvis.history") || "[]"); } catch {}
-const saveLayout = () => localStorage.setItem("jarvis.layout", JSON.stringify(layout));
-const saveSettings = () => localStorage.setItem("jarvis.settings", JSON.stringify(settings));
-const saveHistory = () => localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200)));
+/* Einstellungen je Geraet auch auf dem Server speichern (data/devices/<id>.json) */
+const DEVICE_ID = localStorage.getItem("jarvis.device") || (() => {
+  const id = (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? "handy-" : "pc-") + Math.random().toString(36).slice(2, 10);
+  localStorage.setItem("jarvis.device", id); return id;
+})();
+let _prefsTimer = null;
+const pushPrefs = () => {
+  clearTimeout(_prefsTimer);
+  _prefsTimer = setTimeout(() => fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }).catch(() => {}), 1000);
+};
+const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(layout)); pushPrefs(); };
+const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
+const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200))); pushPrefs(); };
+(async () => {  // Stand vom Server holen; weicht er ab, einmal neu laden
+  try {
+    const r = await fetch("/prefs/" + DEVICE_ID, { cache: "no-store" });
+    if (r.status === 404) return pushPrefs();
+    if (!r.ok) return;
+    const p = await r.json(); let changed = false;
+    for (const k of ["layout", "settings", "history"]) {
+      if (p[k] === undefined) continue;
+      const v = JSON.stringify(p[k]);
+      if (localStorage.getItem("jarvis." + k) !== v) { localStorage.setItem("jarvis." + k, v); changed = true; }
+    }
+    if (changed && !sessionStorage.getItem("jarvis.synced")) { sessionStorage.setItem("jarvis.synced", "1"); location.reload(); }
+  } catch {}
+})();
 const sessionStart = Date.now();
 const $ = (s, r = document) => r.querySelector(s);
 
