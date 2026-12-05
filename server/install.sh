@@ -63,7 +63,7 @@ rm -rf tools/ollama/*
 "$UV" run --no-project --python 3.12 --with zstandard python - <<'PYEOF'
 import tarfile, zstandard
 with open("ollama.tar.zst", "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as r:
-    tarfile.open(fileobj=r, mode="r|").extractall("tools/ollama")
+    tarfile.open(fileobj=r, mode="r|").extractall("tools/ollama", filter="tar")
 PYEOF
 rm -f ollama.tar.zst
 tools/ollama/bin/ollama --version || true
