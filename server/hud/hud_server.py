@@ -898,6 +898,9 @@ async def secrets_get():
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
+_SECRETS_HOOKS: list = []
+
+
 @app.put("/j/secrets")
 async def secrets_put(request: Request):
     try:
@@ -918,6 +921,8 @@ async def secrets_put(request: Request):
         s[k] = v
     _secrets_save(s)
     _ical_cache["t"] = 0.0
+    for hook in _SECRETS_HOOKS:
+        hook()
     return await secrets_get()
 
 
@@ -1049,6 +1054,41 @@ async def secrets_test(request: Request):
         evs, errs = await calendar_events(14)
         n = len([u for u in (s.get("ical_urls") or "").split() if u.startswith("http")])
         return JSONResponse({"ok": not errs and n > 0, "msg": f"{n} Kalender, {len(evs)} Termine in 14 Tagen" + (f". Fehler: {'; '.join(errs)}" if errs else "")})
+    if what == "push":
+        ok, msg = await push("Test erfolgreich. Benachrichtigungen kommen an.", "Jarvis", force=True)
+        return JSONResponse({"ok": ok, "msg": msg})
+    if what == "ha":
+        try:
+            cfg = await ha_req("GET", "config")
+            n = len(await ha_states(force=True))
+            return JSONResponse({"ok": True, "msg": f"Verbunden mit „{cfg.get('location_name', 'Home Assistant')}“ (Version {cfg.get('version', '?')}), {n} Geräte und Sensoren."})
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "msg": f"Keine Verbindung: {exc}"})
+    if what == "gmail":
+        try:
+            c = await mail_list(force=True)
+            if c["error"]:
+                raise RuntimeError(c["error"])
+            return JSONResponse({"ok": True, "msg": f"Postfach verbunden, {c['unread']} ungelesen."})
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc)
+            if "AUTHENTICATIONFAILED" in msg or "Invalid credentials" in msg:
+                msg = "Anmeldung abgelehnt. App-Passwort und Adresse prüfen."
+            return JSONResponse({"ok": False, "msg": msg})
+    if what == "github":
+        try:
+            await github_refresh()
+            return JSONResponse({"ok": True, "msg": f"Verbunden, {len(_gh['repos'])} Repositories."})
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "msg": str(exc)})
+    if what == "news":
+        items = await news_items(force=True)
+        return JSONResponse({"ok": bool(items), "msg": f"{len(items)} Meldungen" + (f". Fehler: {'; '.join(_news['errors'])}" if _news["errors"] else "")})
+    if what == "sites":
+        _sites_wake.set()
+        await asyncio.sleep(4)
+        bad = [u for u, st in _sites_state.items() if not st.get("ok", True)]
+        return JSONResponse({"ok": not bad, "msg": f"{len(_sites_state)} geprüft" + (f", nicht erreichbar: {', '.join(bad)}" if bad else ", alle erreichbar.")})
     return JSONResponse({"ok": False, "msg": "Unbekannter Test"}, status_code=400)
 
 
@@ -1163,6 +1203,7 @@ async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", 
         "items": _q("SELECT * FROM items WHERE state IN ('active','fired') ORDER BY due"),
         "alarms": _q("SELECT * FROM alarms WHERE active=1 ORDER BY ts DESC"),
         "devices": _devices_list(),
+        "quiet": _in_quiet(),
     }, headers={"Cache-Control": "no-store"})
 
 
@@ -1178,6 +1219,9 @@ async def status():
         "location": bool(_kv_get("location")),
         "version": _current_version()[:7],
         "title": USER_TITLE,
+        "ha": _ha_ready(s), "gmail": bool(s.get("gmail_user") and s.get("gmail_password")),
+        "gcal": bool(s.get("gcal_refresh_token")), "github": bool(s.get("github_token")),
+        "sites": len(_lines(s.get("sites"))), "push": s.get("push_channel") or "auto",
     })
 
 
@@ -1414,12 +1458,19 @@ async def intent(request: Request):
         return JSONResponse({"handled": False})
     text, dev = str(d.get("text", ""))[:500], _device_id(request)
     low = text.lower()
+    if dev != "?":
+        _kv_set("last_active_device", dev)
     now = _dt.datetime.now(_tz(str(d.get("tz", ""))))
     is_timer = _re.search(r"\btimer\b|\bstoppuhr\b|\bcountdown\b", low)
     is_alarm = _re.search(r"\bweck\w*\b", low)
     is_rem = _re.search(r"\berinner\w*\s+mich\b|\berinnerung\b", low)
-    if not (is_timer or is_alarm or is_rem):
-        return JSONResponse({"handled": False})
+    if not (is_timer or is_alarm or is_rem) or (dev in _pending and _re.match(r"^\s*(jarvis[\s,]*)?(ja|nein)\b", low)):
+        try:
+            r = await phase2_intent(text, dev)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Sprachbefehl: {exc}", flush=True)
+            r = None
+        return JSONResponse(r or {"handled": False})
     active = _q("SELECT * FROM items WHERE state IN ('active','fired') ORDER BY due")
     # Abbrechen / Liste
     if _re.search(r"\b(stopp\w*|stop|abbrechen|lösch\w*|loesch\w*|beend\w*|aus(schalten)?|cancel)\b", low) and not _re.search(r"\bum\b|\bin\s+\d", low):
@@ -1532,7 +1583,7 @@ async def _items_loop() -> None:
                 online = [d for d in _devices_list() if d["ago"] < 15]
                 push_timers = bool(_secrets_load().get("push_timers"))
                 if it["kind"] == "reminder" or not online or push_timers:
-                    asyncio.create_task(push_whatsapp(f"Jarvis {label}: {it['text'] or label + ' abgelaufen'}"))
+                    asyncio.create_task(push(it['text'] or label + ' abgelaufen', f"Jarvis {label}"))
             # klingelnde Eintraege nach 10 Minuten automatisch beenden
             for it in _q("SELECT id FROM items WHERE state='fired' AND fired<?", (now - 600,)):
                 _q("UPDATE items SET state='done' WHERE id=?", (it["id"],))
@@ -1558,8 +1609,7 @@ def alarm_raise(key: str, level: str, source: str, text: str) -> None:
     a = _q("SELECT * FROM alarms WHERE key=?", (key,), one=True)
     emit("alarm", a)
     event(f"Alarm {level}: {text}")
-    if level == "rot":
-        asyncio.create_task(push_whatsapp(f"Jarvis ALARM: {text}"))
+    asyncio.create_task(_alarm_side_effects(level, text))
 
 
 def alarm_clear(key: str) -> None:
@@ -1891,15 +1941,18 @@ async def calendar_events(days: int = 7) -> tuple[list[dict], list[str]]:
                     continue
                 out.append({"title": ev.get("title") or "(ohne Titel)", "location": ev.get("location", ""), "allday": bool(allday),
                             "start": sd.isoformat(), "end": ed.isoformat(), "cal": cal})
+    g_evs, g_errs = await gcal_events(w_start, w_end)
+    have = {(e["title"].lower(), e["start"][:16]) for e in out}
+    out += [e for e in g_evs if (e["title"].lower(), e["start"][:16]) not in have]
     out.sort(key=lambda e: e["start"])
-    return out[:200], list(_ical_cache["errs"])
+    return out[:200], list(_ical_cache["errs"]) + g_errs
 
 
 @app.get("/j/calendar")
 async def calendar(days: int = 7):
     evs, errs = await calendar_events(max(1, min(days, 60)))
     s = _secrets_load()
-    return JSONResponse({"events": evs, "errors": errs, "configured": bool(s.get("ical_urls"))}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"events": evs, "errors": errs, "configured": bool(s.get("ical_urls") or s.get("gcal_refresh_token"))}, headers={"Cache-Control": "no-store"})
 
 
 # ---------------- Begruessung (Punkt 1) ----------------
@@ -1987,6 +2040,1539 @@ async def _start_services() -> None:
     asyncio.create_task(_monitor_loop())
     asyncio.create_task(_weather_loop())
 
+
+# =====================================================================
+# Phase 2: Home Assistant, Push, Ruhezeiten, Notizen und Aufgaben,
+# Nachrichten, Websites, GitHub, Websuche, Gmail, Google Kalender,
+# Morgen-Briefing, Rueckfragen vor Aktionen
+# =====================================================================
+import difflib as _difflib
+import email as _email
+import hashlib as _hashlib
+import imaplib as _imaplib
+import smtplib as _smtplib
+import socket as _socket
+import ssl as _ssl
+import xml.etree.ElementTree as _ET
+from email.header import decode_header as _decode_header, make_header as _make_header
+from email.message import EmailMessage as _EmailMessage
+from email.utils import parseaddr as _parseaddr, parsedate_to_datetime as _parsedate, make_msgid as _make_msgid
+from urllib.parse import urlencode as _urlencode, urlparse as _urlparse, parse_qs as _parse_qs
+
+SECRET_FIELDS |= {"ha_token", "gmail_password", "gcal_client_secret", "gcal_refresh_token", "github_token"}
+PLAIN_FIELDS |= {"ha_url", "ha_entities", "ha_notify", "ha_alarm_light", "push_channel", "quiet_from", "quiet_to",
+                 "gmail_user", "gcal_client_id", "gcal_calendars", "gcal_target", "github_repos", "sites",
+                 "news_feeds", "news_topics", "news_only_topics", "briefing_auto", "search_auto"}
+
+
+def _on_secrets_changed() -> None:
+    for c in (_news, _gh, _ha_cache, _mail_cache, _gcal_cache):
+        c["t"] = 0.0
+    _gtok.clear()
+    _sites_wake.set()
+
+
+_SECRETS_HOOKS.append(_on_secrets_changed)
+
+
+def _lines(v) -> list[str]:
+    return [x.strip() for x in _re.split(r"[\n,;]+", str(v or "")) if x.strip()]
+
+
+def _hm(v: str):
+    m = _re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*", v or "")
+    return (int(m.group(1)) % 24) * 60 + int(m.group(2) or 0) if m else None
+
+
+def _in_quiet(now: _dt.datetime | None = None) -> bool:
+    """Ruhezeit (Server-Einstellung, z. B. 23:00 bis 07:00): Alarme nur als Push, kein Ton, kein Licht."""
+    s = _secrets_load()
+    a, b = _hm(s.get("quiet_from", "")), _hm(s.get("quiet_to", ""))
+    if a is None or b is None or a == b:
+        return False
+    now = now or _dt.datetime.now(_tz())
+    m = now.hour * 60 + now.minute
+    return a <= m < b if a < b else (m >= a or m < b)
+
+
+# ---------------- Ansagen (nur ein Geraet spricht) ----------------
+def _speaker_device() -> str:
+    online = {d["id"] for d in _devices_list() if d["ago"] < 15}
+    last = _kv_get("last_active_device", "")
+    if last in online:
+        return last
+    return sorted(online)[0] if online else ""
+
+
+def announce(text: str, level: str = "info", push_too: bool = False, source: str = "") -> None:
+    emit("announce", {"text": text, "level": level, "source": source, "speaker": _speaker_device(), "quiet": _in_quiet()})
+    event(f"Ansage: {text}")
+    if push_too:
+        asyncio.create_task(push(text, "Jarvis" + (f" {source}" if source else "")))
+
+
+# ---------------- Push: WhatsApp und/oder Home-Assistant-App ----------------
+def _ha_ready(s: dict | None = None) -> bool:
+    s = s or _secrets_load()
+    return bool(s.get("ha_url") and s.get("ha_token"))
+
+
+async def push_ha(text: str, title: str = "Jarvis", level: str = "info") -> tuple[bool, str]:
+    s = _secrets_load()
+    targets = [t.removeprefix("notify.") for t in _lines(s.get("ha_notify"))]
+    if not _ha_ready(s) or not targets:
+        return False, "Home-Assistant-App ist nicht eingerichtet."
+    data = {"message": text[:900], "title": title}
+    if level == "rot":
+        data["data"] = {"priority": "high", "ttl": 0, "push": {"interruption-level": "time-sensitive"}}
+    ok_all, msgs = True, []
+    for t in targets:
+        try:
+            await ha_req("POST", f"services/notify/{t}", data)
+            msgs.append(f"{t}: gesendet")
+        except Exception as exc:  # noqa: BLE001
+            ok_all = False
+            msgs.append(f"{t}: {exc}")
+    return ok_all, "; ".join(msgs)
+
+
+async def push(text: str, title: str = "Jarvis", level: str = "info", force: bool = False) -> tuple[bool, str]:
+    s = _secrets_load()
+    ch = s.get("push_channel") or "auto"
+    ha_ok = _ha_ready(s) and bool(_lines(s.get("ha_notify")))
+    use_ha = ch in ("ha", "beide") or (ch == "auto" and ha_ok)
+    use_wa = ch in ("whatsapp", "beide") or (ch == "auto" and not ha_ok)
+    res = []
+    if use_ha:
+        res.append(await push_ha(text, title, level))
+    if use_wa:
+        res.append(await push_whatsapp(f"{title}: {text}", force))
+    if not res:
+        return False, "Kein Push-Kanal eingerichtet."
+    return any(r[0] for r in res), " | ".join(r[1] for r in res)
+
+
+async def _alarm_side_effects(level: str, text: str) -> None:
+    quiet = _in_quiet()
+    if level == "rot" or (quiet and level == "orange"):
+        await push(text, "Jarvis ALARM" if level == "rot" else "Jarvis Warnung", level)
+    s = _secrets_load()
+    lights = _lines(s.get("ha_alarm_light"))
+    if level in ("orange", "rot") and not quiet and lights and _ha_ready(s):
+        for ent in lights:
+            body = {"entity_id": ent, "flash": "long", "color_name": "red" if level == "rot" else "orange"}
+            try:
+                await ha_req("POST", "services/light/turn_on", body)
+            except Exception:  # noqa: BLE001
+                try:
+                    body.pop("color_name")
+                    await ha_req("POST", "services/light/turn_on", body)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"Alarm-Licht {ent}: {exc}", flush=True)
+
+
+# ---------------- Rueckfragen: Aktionen erst nach OK ----------------
+_pending: dict[str, dict] = {}
+_YW = r"(ja|jawohl|jep|ok|okay|genau|mach das|mach es|bitte|einverstanden|richtig|senden|sende|abschicken|eintragen|bestätigt|bestaetigt|tu es|los|gerne|danke|sir|jarvis)"
+_NW = r"(nein|nö|noe|nee|abbrechen|stopp|stop|lieber nicht|doch nicht|vergiss es|cancel|danke|sir|jarvis)"
+_YES = _re.compile(r"^\s*(jarvis[\s,]*)?(ja|jawohl|jep|ok|okay|genau|mach das|mach es|einverstanden|richtig|senden|sende|abschicken|eintragen|bestätigt|bestaetigt|tu es|los)([\s,.!]+" + _YW + r")*[\s,.!]*$", _re.I)
+_NO = _re.compile(r"^\s*(jarvis[\s,]*)?(nein|nö|noe|nee|abbrechen|stopp|stop|lieber nicht|doch nicht|vergiss es|cancel)([\s,.!]+" + _NW + r")*[\s,.!]*$", _re.I)
+
+
+def _ask(dev: str, kind: str, data: dict, question: str, display: str = "") -> dict:
+    pid = _secrets.token_hex(6)
+    _pending[dev] = {"id": pid, "kind": kind, "data": data, "ts": time.time(), "question": question}
+    return {"handled": True, "say": question, "display": display or question,
+            "confirm": {"id": pid, "text": question}}
+
+
+async def _run_pending(p: dict) -> str:
+    k, d = p["kind"], p["data"]
+    if k == "ha":
+        await ha_req("POST", f"services/{d['domain']}/{d['service']}", {"entity_id": d["entity_id"], **d.get("extra", {})})
+        _ha_cache["t"] = 0.0
+        return f"Erledigt, {USER_TITLE}."
+    if k == "gcal_add":
+        ev = await gcal_insert(d)
+        _ical_cache["t"] = 0.0
+        _gcal_cache["t"] = 0.0
+        return f"Eingetragen, {USER_TITLE}." if ev else "Der Termin ließ sich nicht eintragen."
+    if k == "mail_send":
+        await asyncio.to_thread(_mail_send_sync, d["to"], d["subject"], d["body"], d.get("in_reply_to", ""), d.get("references", ""))
+        _mail_cache["t"] = 0.0
+        return f"Die Nachricht ist unterwegs, {USER_TITLE}."
+    return "Erledigt."
+
+
+@app.post("/j/confirm")
+async def confirm(request: Request):
+    try:
+        d = await request.json()
+        pid, yes = str(d.get("id", "")), bool(d.get("yes"))
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    dev = next((k for k, v in _pending.items() if v["id"] == pid), None)
+    if not dev:
+        return JSONResponse({"ok": False, "say": "Diese Rückfrage ist abgelaufen."})
+    p = _pending.pop(dev)
+    if not yes:
+        return JSONResponse({"ok": True, "say": f"Verstanden, {USER_TITLE}. Ich lasse es."})
+    try:
+        return JSONResponse({"ok": True, "say": await _run_pending(p)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "say": f"Das hat nicht geklappt: {exc}"})
+
+
+# ---------------- Home Assistant ----------------
+_ha_cache: dict = {"t": 0.0, "states": [], "error": ""}
+HA_TOGGLE = {"light", "switch", "fan", "input_boolean", "automation", "siren", "humidifier", "media_player"}
+HA_CRITICAL = {"lock", "alarm_control_panel", "cover", "climate", "valve", "garage_door"}
+
+
+async def ha_req(method: str, path: str, body=None, timeout: float = 15.0):
+    s = _secrets_load()
+    if not _ha_ready(s):
+        raise RuntimeError("Home Assistant ist nicht eingerichtet")
+    url = s["ha_url"].rstrip("/")
+    if url.endswith("/api"):
+        url = url[:-4]
+    async with httpx.AsyncClient(timeout=timeout) as c:
+        r = await c.request(method, f"{url}/api/{path}", json=body, headers={"Authorization": f"Bearer {s['ha_token']}"})
+    if r.status_code == 401:
+        raise RuntimeError("Token ungültig (401)")
+    r.raise_for_status()
+    return r.json() if r.content else None
+
+
+async def ha_states(force: bool = False) -> list[dict]:
+    if force or time.time() - _ha_cache["t"] > 8:
+        try:
+            _ha_cache.update(states=await ha_req("GET", "states") or [], error="", t=time.time())
+        except Exception as exc:  # noqa: BLE001
+            _ha_cache.update(error=str(exc), t=time.time())
+    return _ha_cache["states"]
+
+
+def _ha_name(st: dict) -> str:
+    return (st.get("attributes") or {}).get("friendly_name") or st.get("entity_id", "")
+
+
+def _ha_view(st: dict) -> dict:
+    a = st.get("attributes") or {}
+    dom = st["entity_id"].split(".")[0]
+    return {"id": st["entity_id"], "name": _ha_name(st), "state": st.get("state"), "domain": dom,
+            "unit": a.get("unit_of_measurement", ""), "toggle": dom in HA_TOGGLE or dom in ("scene", "script", "button", "cover", "lock"),
+            "critical": dom in HA_CRITICAL, "icon": a.get("icon", "")}
+
+
+@app.get("/j/ha")
+async def ha_panel(all: int = 0):
+    s = _secrets_load()
+    if not _ha_ready(s):
+        return JSONResponse({"configured": False})
+    states = await ha_states()
+    if all:
+        return JSONResponse({"configured": True, "error": _ha_cache["error"],
+                             "entities": sorted((_ha_view(x) for x in states), key=lambda e: e["id"])})
+    want = _lines(s.get("ha_entities"))
+    by_id = {x["entity_id"]: x for x in states}
+    return JSONResponse({"configured": True, "error": _ha_cache["error"],
+                         "entities": [_ha_view(by_id[e]) for e in want if e in by_id], "missing": [e for e in want if e not in by_id]})
+
+
+def _ha_service(dom: str, action: str) -> tuple[str, str]:
+    if dom in ("scene", "script", "button"):
+        return dom, "press" if dom == "button" else "turn_on"
+    if dom == "cover":
+        return dom, {"on": "open_cover", "off": "close_cover"}.get(action, "toggle")
+    if dom == "lock":
+        return dom, "unlock" if action == "on" else "lock"
+    return ("homeassistant" if dom not in HA_TOGGLE else dom), {"on": "turn_on", "off": "turn_off"}.get(action, "toggle")
+
+
+@app.post("/j/ha/act")
+async def ha_act(request: Request):
+    """Schalten per Klick. Kritische Geraete (Schloss, Tor, Heizung) nur mit confirmed=true (Rueckfrage im HUD)."""
+    try:
+        d = await request.json()
+        ent, action = str(d["entity_id"]), str(d.get("action", "toggle"))
+    except Exception:
+        return JSONResponse({"detail": "entity_id noetig"}, status_code=400)
+    dom = ent.split(".")[0]
+    if dom in HA_CRITICAL and not d.get("confirmed"):
+        return JSONResponse({"ok": False, "need_confirm": True})
+    if dom == "lock" and action == "toggle":
+        st = next((x for x in await ha_states() if x["entity_id"] == ent), {})
+        action = "on" if st.get("state") == "locked" else "off"
+    dsvc, svc = _ha_service(dom, action)
+    try:
+        await ha_req("POST", f"services/{dsvc}/{svc}", {"entity_id": ent})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)})
+    _ha_cache["t"] = 0.0
+    return JSONResponse({"ok": True})
+
+
+_HA_STOP = {"die", "der", "das", "den", "dem", "im", "in", "am", "an", "aus", "ein", "bitte", "mal", "jarvis", "schalte",
+            "schalt", "mach", "mache", "stell", "stelle", "von", "vom", "zum", "zur", "mir", "auf", "ab", "zu", "und", "alle"}
+
+
+def _norm_de(s: str) -> str:
+    return s.lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss").replace("_", " ").replace(".", " ")
+
+
+def _ha_match(phrase: str, states: list[dict], domains: set[str] | None = None) -> tuple[dict | None, float]:
+    words = [w for w in _re.findall(r"[a-z0-9]+", _norm_de(phrase)) if w not in _HA_STOP]
+    if not words:
+        return None, 0.0
+    best, score = None, 0.0
+    for st in states:
+        dom = st["entity_id"].split(".")[0]
+        if domains and dom not in domains:
+            continue
+        hay = _norm_de(_ha_name(st) + " " + st["entity_id"].split(".", 1)[1])
+        toks = set(_re.findall(r"[a-z0-9]+", hay))
+        sc = 0.0
+        for w in words:
+            if w in toks:
+                sc += 1
+            elif any(t.startswith(w[:5]) or w.startswith(t[:5]) for t in toks if len(t) >= 4 and len(w) >= 4):
+                sc += 0.7
+            else:
+                sc += max((_difflib.SequenceMatcher(None, w, t).ratio() for t in toks), default=0) * 0.5 if len(w) > 3 else 0
+        sc = sc / len(words) + (0.05 if dom in ("light", "switch") else 0)
+        if sc > score:
+            best, score = st, sc
+    return best, score
+
+
+_HA_DEVWORDS = r"licht|lampe|leuchte|steckdose|schalter|ventilator|heizung|rollladen|rolladen|jalousie|rollo|garage|\btor\b|schloss|tür\b|tuer\b|fernseher|\btv\b|radio|musik|szene|thermostat|klima"
+
+
+async def _ha_intent(text: str, low: str, dev: str) -> dict | None:
+    s = _secrets_load()
+    if not _ha_ready(s):
+        return None
+    m = _re.search(r"\b(schalt\w*|mach\w*|dreh\w*)\b\s+(.+?)\s+\b(an|ein|aus|ab)\b\s*[.!?]*$", low)
+    act = None
+    if m:
+        phrase, act = m.group(2), "on" if m.group(3) in ("an", "ein") else "off"
+    else:
+        m = _re.search(r"\b(öffne|oeffne|schließe|schliesse|schließ|mach)\b\s+(.+?)\s*(auf|zu|ab)?\s*[.!?]*$", low)
+        if m and _re.search(_HA_DEVWORDS, low) and (m.group(1) != "mach" or m.group(3)):
+            phrase = m.group(2)
+            act = "on" if m.group(1).startswith(("öff", "oeff")) or m.group(3) == "auf" else "off"
+        m2 = _re.search(r"\b(aktiviere|starte)\b\s+(?:die\s+)?(szene|skript|script)\s+(.+?)\s*[.!?]*$", low)
+        if m2:
+            phrase, act = m2.group(3), "on"
+    if act is None:
+        q = _re.search(r"\b(wie (warm|kalt|feucht|hell)|welche temperatur|wieviel grad|wie viel grad|ist (die|das|der)\s+.+\s+(an|aus|offen|zu|geschlossen|abgeschlossen))\b", low)
+        if not q:
+            return None
+        states = await ha_states()
+        doms = {"sensor", "climate", "weather"} if _re.search(r"warm|kalt|grad|temperatur", low) else \
+            {"sensor"} if _re.search(r"feucht|hell", low) else None
+        st, sc = _ha_match(_re.sub(r"\b(wie|warm|kalt|feucht|hell|ist|es|welche|temperatur|grad|viel|wieviel|offen|geschlossen|abgeschlossen)\b", " ", low), states, doms)
+        if not st or sc < 0.55:
+            return None
+        a = st.get("attributes") or {}
+        val = a.get("current_temperature", st["state"]) if st["entity_id"].startswith("climate.") else st["state"]
+        unit = a.get("unit_of_measurement", "°C" if st["entity_id"].startswith("climate.") else "")
+        word = {"on": "an", "off": "aus", "open": "offen", "closed": "geschlossen", "locked": "abgeschlossen", "unlocked": "offen"}.get(str(val), str(val))
+        return {"handled": True, "say": f"{_ha_name(st)}: {word}{(' ' + unit) if unit and unit not in word else ''}, {USER_TITLE}."}
+    states = await ha_states()
+    if not states:
+        return {"handled": True, "say": f"Home Assistant antwortet gerade nicht, {USER_TITLE}."}
+    doms = HA_TOGGLE | {"cover", "lock", "scene", "script", "climate"}
+    st, sc = _ha_match(phrase, states, doms)
+    if not st or sc < 0.6:
+        if _re.search(_HA_DEVWORDS, low):
+            return {"handled": True, "say": f"Verzeihung, {USER_TITLE}, ein Gerät namens „{phrase.strip()}“ finde ich in Home Assistant nicht."}
+        return None
+    dom = st["entity_id"].split(".")[0]
+    dsvc, svc = _ha_service(dom, act)
+    name = _ha_name(st)
+    if dom in HA_CRITICAL:
+        verb = {"open_cover": "öffnen", "close_cover": "schließen", "unlock": "aufschließen", "lock": "abschließen",
+                "turn_on": "einschalten", "turn_off": "ausschalten"}.get(svc, "schalten")
+        return _ask(dev, "ha", {"domain": dsvc, "service": svc, "entity_id": st["entity_id"]}, f"Soll ich {name} wirklich {verb}, {USER_TITLE}?")
+    try:
+        await ha_req("POST", f"services/{dsvc}/{svc}", {"entity_id": st["entity_id"]})
+    except Exception as exc:  # noqa: BLE001
+        return {"handled": True, "say": f"Home Assistant meldet einen Fehler: {exc}"}
+    _ha_cache["t"] = 0.0
+    return {"handled": True, "say": f"{name} ist {'an' if act == 'on' else 'aus'}, {USER_TITLE}." if dom in HA_TOGGLE else f"Erledigt: {name}."}
+
+
+# ---------------- Notizen und Aufgaben ----------------
+def _notes_init() -> None:
+    with _db_lock, _db() as con:
+        con.executescript("""
+        CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, ts REAL, kind TEXT, text TEXT, due REAL,
+            done INTEGER DEFAULT 0, item_id INTEGER, updated REAL);
+        CREATE TABLE IF NOT EXISTS knowledge (id INTEGER PRIMARY KEY, ts REAL, source TEXT, query TEXT, text TEXT, sources TEXT);
+        CREATE TABLE IF NOT EXISTS site_checks (id INTEGER PRIMARY KEY, ts REAL, url TEXT, ok INTEGER, ms INTEGER, code INTEGER, err TEXT);
+        CREATE INDEX IF NOT EXISTS site_checks_url_ts ON site_checks(url, ts);
+        """)
+
+
+def _note_sync_item(nid: int) -> None:
+    n = _q("SELECT * FROM notes WHERE id=?", (nid,), one=True)
+    if not n:
+        return
+    if n["item_id"]:
+        _q("UPDATE items SET state='cancelled' WHERE id=? AND state='active'", (n["item_id"],))
+        emit("item-done", {"id": n["item_id"]})
+        _q("UPDATE notes SET item_id=NULL WHERE id=?", (nid,))
+    if n["kind"] == "task" and n["due"] and not n["done"] and n["due"] > time.time():
+        it = _item_new("reminder", n["due"], f"Aufgabe: {n['text']}", "server")
+        _q("UPDATE notes SET item_id=? WHERE id=?", (it["id"], nid))
+
+
+def note_add(kind: str, text: str, due: float | None = None) -> dict:
+    nid = _q("INSERT INTO notes(ts, kind, text, due, updated) VALUES(?, ?, ?, ?, ?)", (time.time(), kind, text[:2000], due, time.time()))
+    _note_sync_item(nid)
+    emit("notes", {"id": nid})
+    return _q("SELECT * FROM notes WHERE id=?", (nid,), one=True)
+
+
+@app.get("/j/notes")
+async def notes_list(kind: str = "", done: int = 0, q: str = ""):
+    sql, args = "SELECT * FROM notes WHERE 1=1", []
+    if kind in ("note", "task"):
+        sql += " AND kind=?"
+        args.append(kind)
+    if not done:
+        sql += " AND done=0"
+    for w in q.lower().split()[:6]:
+        sql += " AND LOWER(text) LIKE ?"
+        args.append(f"%{w}%")
+    rows = _q(sql + " ORDER BY done, CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT 300", args)
+    return JSONResponse({"notes": rows}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/notes")
+async def notes_add(request: Request):
+    try:
+        d = await request.json()
+        kind, text = str(d.get("kind", "note")), str(d["text"]).strip()
+        assert kind in ("note", "task") and text
+    except Exception:
+        return JSONResponse({"detail": "kind (note|task) und text noetig"}, status_code=400)
+    due = d.get("due")
+    if isinstance(due, str) and due:
+        w = _parse_when(due, _dt.datetime.now(_tz()))
+        due = w.timestamp() if w else None
+    return JSONResponse(note_add(kind, text, float(due) if due else None))
+
+
+@app.put("/j/notes/{nid}")
+async def notes_edit(nid: int, request: Request):
+    try:
+        d = await request.json()
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    n = _q("SELECT * FROM notes WHERE id=?", (nid,), one=True)
+    if not n:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    text = str(d.get("text", n["text"]))[:2000]
+    due = d["due"] if "due" in d else n["due"]
+    if isinstance(due, str):
+        w = _parse_when(due, _dt.datetime.now(_tz())) if due else None
+        due = w.timestamp() if w else None
+    done = int(bool(d.get("done", n["done"])))
+    kind = d.get("kind", n["kind"]) if d.get("kind") in ("note", "task") else n["kind"]
+    _q("UPDATE notes SET text=?, due=?, done=?, kind=?, updated=? WHERE id=?", (text, due, done, kind, time.time(), nid))
+    _note_sync_item(nid)
+    emit("notes", {"id": nid})
+    return JSONResponse(_q("SELECT * FROM notes WHERE id=?", (nid,), one=True))
+
+
+@app.delete("/j/notes/{nid}")
+async def notes_del(nid: int):
+    _q("UPDATE notes SET done=1 WHERE id=?", (nid,))
+    _note_sync_item(nid)
+    _q("DELETE FROM notes WHERE id=?", (nid,))
+    emit("notes", {"id": nid})
+    return JSONResponse({"ok": True})
+
+
+def _strip_when(t: str) -> str:
+    t = _re.sub(r"\b(bis|für|fuer|am|zum)?\s*(heute|morgen|übermorgen|uebermorgen|nächste woche|naechste woche|(nächsten?\s+)?(" + "|".join(_WD) +
+                r"))\b(\s+(früh|abend|mittag|nachmittag|vormittag))?|\b(am\s+)?\d{1,2}\.\s*\d{1,2}\.?\d*|\bum\s+\d{1,2}([:.]\d{2})?(\s*uhr)?|\bin\s+\S+\s+(minuten?|stunden?|tage?n?)\b", " ", t, flags=_re.I)
+    return _re.sub(r"\s+", " ", t).strip(" ,.:;!?-")
+
+
+async def _notes_intent(text: str, low: str) -> dict | None:
+    now = _dt.datetime.now(_tz())
+    m = _re.match(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(notiere|notier|notiz|schreib\w*\s+(?:dir\s+)?auf|merk\s+dir|halte\s+fest)\b[\s:,]*(?:dass\s+)?(.+)$", text, _re.I)
+    if m and not _re.search(r"\b(aufgabe|to-?do)\b", low):
+        note = m.group(2).strip(" .")
+        note_add("note", note[:1].upper() + note[1:])
+        return {"handled": True, "say": f"Notiert, {USER_TITLE}."}
+    m = _re.search(r"(?:neue aufgabe|aufgabe hinzufügen|aufgabe anlegen|auf (?:die|meine) (?:to-?do-?liste|aufgabenliste)|zu meinen aufgaben|zur aufgabenliste|ich muss noch)[\s:,]*(.*)$", text, _re.I)
+    if m:
+        rest = m.group(1) or ""
+        rest = _re.sub(r"^(setzen|setze|hinzufügen|:)\s*", "", rest, flags=_re.I)
+        when = _parse_when(rest, now) if _re.search(r"\b(heute|morgen|übermorgen|bis|am|um|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|in\s+\d)", rest, _re.I) else None
+        task = _strip_when(rest) or rest.strip()
+        if not task:
+            return {"handled": True, "say": f"Welche Aufgabe soll ich notieren, {USER_TITLE}?"}
+        note_add("task", task[:1].upper() + task[1:], when.timestamp() if when else None)
+        return {"handled": True, "say": f"Aufgabe notiert{', fällig ' + _fmt_when(when, now) if when else ''}, {USER_TITLE}."}
+    if _re.search(r"\b(welche|meine|offene\w*|was steht auf meiner)\s+(aufgaben|to-?dos?|aufgabenliste|to-?do-?liste)\b|\baufgaben\b.*\b(heute|offen)\b", low):
+        rows = _q("SELECT * FROM notes WHERE kind='task' AND done=0 ORDER BY CASE WHEN due IS NULL THEN 1 ELSE 0 END, due LIMIT 8")
+        if not rows:
+            return {"handled": True, "say": f"Ihre Aufgabenliste ist leer, {USER_TITLE}."}
+        parts = [r["text"] + (f" ({_fmt_when(_dt.datetime.fromtimestamp(r['due'], now.tzinfo), now)})" if r["due"] else "") for r in rows]
+        return {"handled": True, "say": f"{len(rows)} offene Aufgabe{'' if len(rows) == 1 else 'n'}: " + "; ".join(parts) + "."}
+    if _re.search(r"\b(welche|meine|lies\w*\s+(mir\s+)?(meine\s+)?)\s*notizen\b", low):
+        rows = _q("SELECT * FROM notes WHERE kind='note' AND done=0 ORDER BY ts DESC LIMIT 5")
+        return {"handled": True, "say": ("Ihre letzten Notizen: " + "; ".join(r["text"] for r in rows) + ".") if rows else f"Keine Notizen vorhanden, {USER_TITLE}."}
+    m = _re.search(r"(?:aufgabe\s+)?(.+?)\s+(?:ist\s+)?(?:erledigt|abhaken|abgehakt|fertig)\b|(?:hake|hak)\s+(.+?)\s+ab\b", low)
+    if m and _re.search(r"\b(erledigt|abhaken|abgehakt|hake|hak)\b", low):
+        phrase = (m.group(1) or m.group(2) or "").replace("aufgabe", "").strip()
+        rows = _q("SELECT * FROM notes WHERE kind='task' AND done=0")
+        best = max(rows, key=lambda r: _difflib.SequenceMatcher(None, phrase, r["text"].lower()).ratio() + (0.5 if phrase and phrase in r["text"].lower() else 0), default=None)
+        if not best:
+            return {"handled": True, "say": f"Es gibt keine offenen Aufgaben, {USER_TITLE}."}
+        _q("UPDATE notes SET done=1, updated=? WHERE id=?", (time.time(), best["id"]))
+        _note_sync_item(best["id"])
+        emit("notes", {"id": best["id"]})
+        return {"handled": True, "say": f"Abgehakt: {best['text']}."}
+    return None
+
+
+# ---------------- Nachrichten (RSS) ----------------
+DEFAULT_FEEDS = ["https://www.tagesschau.de/index~rss2.xml", "https://www.heise.de/rss/heise-top-atom.xml"]
+_news: dict = {"t": 0.0, "items": [], "errors": [], "summary": "", "sum_t": 0.0}
+
+
+def _xml_safe(text: str) -> str:
+    return _re.sub(r"<!DOCTYPE[^>\[]*(\[[\s\S]*?\])?\s*>", "", text, flags=_re.I)
+
+
+def _strip_html(s: str) -> str:
+    import html as _html
+    return " ".join(_html.unescape(_re.sub(r"<[^>]+>", " ", s or "")).split())
+
+
+def _feed_parse(text: str, src: str) -> list[dict]:
+    root = _ET.fromstring(_xml_safe(text).encode("utf-8", "ignore"))
+    out = []
+    title = src
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag == "title" and title == src and el.text:
+            title = el.text.strip()
+        if tag not in ("item", "entry"):
+            continue
+        d = {"source": title}
+        for ch in el:
+            t = ch.tag.split("}")[-1]
+            if t == "title":
+                d["title"] = _strip_html(ch.text or "")
+            elif t == "link":
+                d["link"] = ch.get("href") or (ch.text or "").strip() if not d.get("link") or ch.get("rel") in (None, "alternate") else d["link"]
+            elif t in ("description", "summary", "content") and not d.get("summary"):
+                d["summary"] = _strip_html(ch.text or "")[:400]
+            elif t in ("pubDate", "published", "updated", "date") and not d.get("ts"):
+                v = (ch.text or "").strip()
+                try:
+                    d["ts"] = _parsedate(v).timestamp()
+                except Exception:  # noqa: BLE001
+                    try:
+                        d["ts"] = _dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+                    except ValueError:
+                        pass
+        if d.get("title"):
+            d.setdefault("ts", time.time())
+            out.append(d)
+    return out
+
+
+def _news_topics(s: dict) -> list[tuple[str, list[str]]]:
+    """Zeilen 'Thema: wort, wort' oder nur 'wort'."""
+    out = []
+    for line in str(s.get("news_topics") or "").splitlines():
+        if not line.strip():
+            continue
+        name, _, words = line.partition(":")
+        ws = [w.strip().lower() for w in (words or name).split(",") if w.strip()]
+        out.append((name.strip(), ws))
+    return out
+
+
+async def news_items(force: bool = False) -> list[dict]:
+    s = _secrets_load()
+    if force or time.time() - _news["t"] > 900:
+        feeds = [u for u in _lines(s.get("news_feeds")) if u.startswith("http")] or DEFAULT_FEEDS
+        items, errs = [], []
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers={"User-Agent": "JarvisHUD/1.0"}) as c:
+            for u in feeds[:15]:
+                try:
+                    r = await c.get(u)
+                    r.raise_for_status()
+                    items += _feed_parse(r.text, _urlparse(u).netloc)[:40]
+                except Exception as exc:  # noqa: BLE001
+                    errs.append(f"{_urlparse(u).netloc}: {type(exc).__name__}")
+        seen, uniq = set(), []
+        for it in sorted(items, key=lambda x: -x["ts"]):
+            k = it["title"].lower()[:80]
+            if k not in seen:
+                seen.add(k)
+                uniq.append(it)
+        _news.update(t=time.time(), items=uniq[:150], errors=errs)
+    topics = _news_topics(s)
+    for it in _news["items"]:
+        hay = (it["title"] + " " + it.get("summary", "")).lower()
+        it["topics"] = [n for n, ws in topics if any(_re.search(r"\b" + _re.escape(w), hay) for w in ws)]
+    return _news["items"]
+
+
+@app.get("/j/news")
+async def news(topic: str = "", limit: int = 40):
+    s = _secrets_load()
+    items = await news_items()
+    if topic:
+        items = [i for i in items if topic in i.get("topics", [])]
+    elif s.get("news_only_topics") and _news_topics(s):
+        items = [i for i in items if i.get("topics")]
+    return JSONResponse({"items": items[:max(1, min(limit, 150))], "errors": _news["errors"],
+                         "topics": [n for n, _ in _news_topics(s)]}, headers={"Cache-Control": "no-store"})
+
+
+async def news_summary(force: bool = False) -> str:
+    if not force and _news["summary"] and time.time() - _news["sum_t"] < 1800:
+        return _news["summary"]
+    s = _secrets_load()
+    items = await news_items()
+    if s.get("news_only_topics") and _news_topics(s):
+        items = [i for i in items if i.get("topics")] or items
+    if not items:
+        return ""
+    lines = "\n".join(f"- [{', '.join(i.get('topics') or ['Allgemein'])}] {i['title']}: {i.get('summary', '')[:160]}" for i in items[:30])
+    res = await ai_chat([
+        {"role": "system", "content": f"Du bist J.A.R.V.I.S., ein höflicher britischer KI-Butler, Deutsch, Anrede '{USER_TITLE}'. "
+                                      "Fasse die Nachrichten zum Vorlesen zusammen: nach Themen gruppiert, höchstens 8 Sätze, "
+                                      "keine Listen, kein Markdown, nur das Wichtigste, sachlich mit einem Hauch trockenem Humor."},
+        {"role": "user", "content": lines}], max_tokens=450, temperature=0.5, timeout=40)
+    txt = " ".join((res.get("text") or "").split())
+    if txt:
+        _news.update(summary=txt, sum_t=time.time())
+    return txt or "Die Schlagzeilen: " + "; ".join(i["title"] for i in items[:5]) + "."
+
+
+@app.get("/j/news/summary")
+async def news_summary_ep(force: int = 0):
+    return JSONResponse({"text": await news_summary(bool(force))})
+
+
+# ---------------- Eigene Websites ----------------
+_sites_state: dict[str, dict] = {}
+_sites_wake = asyncio.Event()
+
+
+def _ssl_days(host: str, port: int) -> float | None:
+    ctx = _ssl.create_default_context()
+    with _socket.create_connection((host, port), timeout=10) as sock, ctx.wrap_socket(sock, server_hostname=host) as ss:
+        cert = ss.getpeercert()
+    return (_ssl.cert_time_to_seconds(cert["notAfter"]) - time.time()) / 86400 if cert and cert.get("notAfter") else None
+
+
+async def _site_check(c: httpx.AsyncClient, url: str) -> dict:
+    st = _sites_state.setdefault(url, {"fails": 0})
+    t0 = time.perf_counter()
+    try:
+        r = await c.get(url)
+        ms = int((time.perf_counter() - t0) * 1000)
+        ok, code, err = r.status_code < 400, r.status_code, "" if r.status_code < 400 else f"HTTP {r.status_code}"
+    except httpx.HTTPError as exc:
+        ms, ok, code, err = int((time.perf_counter() - t0) * 1000), False, 0, type(exc).__name__.replace("Error", "-Fehler")
+    st.update(ok=ok, ms=ms, code=code, err=err, ts=time.time())
+    st["fails"] = 0 if ok else st["fails"] + 1
+    u = _urlparse(url)
+    if u.scheme == "https" and (time.time() - st.get("ssl_t", 0) > 6 * 3600):
+        try:
+            st["ssl_days"] = await asyncio.to_thread(_ssl_days, u.hostname, u.port or 443)
+            st["ssl_err"] = ""
+        except Exception as exc:  # noqa: BLE001
+            st["ssl_err"] = str(exc)[:120]
+        st["ssl_t"] = time.time()
+    _q("INSERT INTO site_checks(ts, url, ok, ms, code, err) VALUES(?, ?, ?, ?, ?, ?)", (time.time(), url, int(ok), ms, code, err))
+    host = u.hostname or url
+    key = f"site:{url}"
+    if st["fails"] >= 2:
+        alarm_raise(key, "rot", "Website", f"{host} ist nicht erreichbar ({err})")
+        st["down_since"] = st.get("down_since") or time.time()
+    elif ok and st.get("down_since"):
+        mins = int((time.time() - st.pop("down_since")) / 60)
+        alarm_clear(key)
+        announce(f"{host} ist wieder erreichbar, nach etwa {mins} Minuten.", "info", push_too=True, source="Website")
+    elif ok:
+        alarm_clear(key)
+    days = st.get("ssl_days")
+    if days is not None:
+        if days <= 3:
+            alarm_raise(f"ssl:{url}", "orange", "Website", f"Zertifikat von {host} läuft in {max(0, int(days))} Tagen ab")
+        elif days <= 14:
+            alarm_raise(f"ssl:{url}", "gelb", "Website", f"Zertifikat von {host} läuft in {int(days)} Tagen ab")
+        else:
+            alarm_clear(f"ssl:{url}")
+    return st
+
+
+async def _sites_loop() -> None:
+    while True:
+        try:
+            urls = [u if u.startswith("http") else "https://" + u for u in _lines(_secrets_load().get("sites"))][:30]
+            for u in list(_sites_state):
+                if u not in urls:
+                    _sites_state.pop(u, None)
+                    alarm_clear(f"site:{u}")
+                    alarm_clear(f"ssl:{u}")
+            if urls:
+                async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers={"User-Agent": "JarvisHUD-Monitor/1.0"}) as c:
+                    await asyncio.gather(*(_site_check(c, u) for u in urls))
+            _q("DELETE FROM site_checks WHERE ts<?", (time.time() - 30 * 86400,))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Website-Pruefung: {exc}", flush=True)
+        _sites_wake.clear()
+        try:
+            await asyncio.wait_for(_sites_wake.wait(), timeout=300)
+        except asyncio.TimeoutError:
+            pass
+
+
+@app.get("/j/sites")
+async def sites():
+    urls = [u if u.startswith("http") else "https://" + u for u in _lines(_secrets_load().get("sites"))][:30]
+    out, since = [], time.time() - 86400
+    for u in urls:
+        st = dict(_sites_state.get(u) or {})
+        rows = _q("SELECT ts, ok, ms FROM site_checks WHERE url=? AND ts>? ORDER BY ts", (u, since))
+        st.update(url=u, host=_urlparse(u).hostname or u, uptime=round(100 * sum(r["ok"] for r in rows) / len(rows), 1) if rows else None,
+                  history=[[int(r["ts"]), r["ms"] if r["ok"] else -1] for r in rows][-288:])
+        out.append(st)
+    return JSONResponse({"sites": out}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/sites/check")
+async def sites_check_now():
+    _sites_wake.set()
+    await asyncio.sleep(3)
+    return await sites()
+
+
+# ---------------- GitHub ----------------
+_gh: dict = {"t": 0.0, "repos": [], "error": "", "seeded": False}
+
+
+async def gh_req(c: httpx.AsyncClient, path: str, **params):
+    r = await c.get("https://api.github.com/" + path.lstrip("/"), params=params or None)
+    if r.status_code in (401, 403):
+        raise RuntimeError(f"GitHub verweigert den Zugriff ({r.status_code}). Token prüfen.")
+    r.raise_for_status()
+    return r.json()
+
+
+def _checks_state(runs: list[dict]) -> str:
+    if not runs:
+        return "none"
+    if any(x.get("conclusion") in ("failure", "timed_out", "action_required", "startup_failure") for x in runs):
+        return "failure"
+    if any(x.get("status") != "completed" for x in runs):
+        return "pending"
+    return "success"
+
+
+async def github_refresh() -> None:
+    s = _secrets_load()
+    tok = s.get("github_token")
+    if not tok:
+        _gh.update(repos=[], error="", t=time.time())
+        return
+    seen = _kv_get("gh_seen", {}) or {}
+    first = not seen
+    news_: list[str] = []
+    out = []
+    hdr = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+           "User-Agent": "JarvisHUD"}
+    async with httpx.AsyncClient(timeout=20.0, headers=hdr) as c:
+        names = _lines(s.get("github_repos"))
+        if not names:
+            names = [r["full_name"] for r in await gh_req(c, "user/repos", sort="pushed", per_page=5)]
+        for full in names[:10]:
+            try:
+                repo = await gh_req(c, f"repos/{full}")
+                br = repo.get("default_branch", "main")
+                commits = await gh_req(c, f"repos/{full}/commits", sha=br, per_page=5)
+                head = commits[0]["sha"] if commits else ""
+                runs = (await gh_req(c, f"repos/{full}/commits/{head}/check-runs", per_page=50)).get("check_runs", []) if head else []
+                main_state = _checks_state(runs)
+                prs = []
+                for pr in (await gh_req(c, f"repos/{full}/pulls", state="open", per_page=20))[:8]:
+                    sha = pr["head"]["sha"]
+                    pr_runs = (await gh_req(c, f"repos/{full}/commits/{sha}/check-runs", per_page=50)).get("check_runs", [])
+                    revs = await gh_req(c, f"repos/{full}/pulls/{pr['number']}/reviews", per_page=50)
+                    p = {"number": pr["number"], "title": pr["title"], "user": pr["user"]["login"], "url": pr["html_url"],
+                         "draft": pr.get("draft", False), "checks": _checks_state(pr_runs), "sha": sha[:7],
+                         "reviews": [{"user": r["user"]["login"], "state": r["state"]} for r in revs if r.get("user")][-5:]}
+                    prs.append(p)
+                    k = f"{full}#{p['number']}"
+                    if k not in seen.get("prs", []):
+                        news_.append(f"Neuer Pull Request in {repo['name']}: {p['title']}, von {p['user']}.")
+                    for r in revs:
+                        rk = f"{full}#r{r['id']}"
+                        if rk not in seen.get("reviews", []) and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED"):
+                            word = {"APPROVED": "freigegeben", "CHANGES_REQUESTED": "Änderungen verlangt", "COMMENTED": "kommentiert"}[r["state"]]
+                            news_.append(f"Review in {repo['name']}, Pull Request {p['number']}: {r['user']['login']} hat {word}.")
+                        seen.setdefault("reviews", []).append(rk)
+                    ck = f"{full}@{sha}"
+                    if p["checks"] == "failure" and ck not in seen.get("failed", []):
+                        news_.append(f"Prüfung fehlgeschlagen in {repo['name']}, Pull Request {p['number']}.")
+                        seen.setdefault("failed", []).append(ck)
+                if main_state == "failure" and f"{full}@{head}" not in seen.get("failed", []):
+                    news_.append(f"Prüfung auf {br} in {repo['name']} ist rot.")
+                    seen.setdefault("failed", []).append(f"{full}@{head}")
+                seen["prs"] = [x for x in seen.get("prs", []) if not x.startswith(full + "#")] + [f"{full}#{p['number']}" for p in prs]
+                out.append({"name": full, "url": repo["html_url"], "branch": br, "checks": main_state, "prs": prs,
+                            "commits": [{"sha": x["sha"][:7], "msg": (x["commit"]["message"] or "").splitlines()[0][:100],
+                                         "author": (x.get("author") or {}).get("login") or x["commit"]["author"]["name"],
+                                         "date": x["commit"]["author"]["date"], "url": x["html_url"]} for x in commits]})
+            except Exception as exc:  # noqa: BLE001
+                out.append({"name": full, "error": str(exc)[:160], "prs": [], "commits": []})
+    for k in ("reviews", "failed"):
+        seen[k] = seen.get(k, [])[-500:]
+    _kv_set("gh_seen", seen)
+    _gh.update(repos=out, error="", t=time.time())
+    if not first:
+        for n in news_[:6]:
+            announce(n, "info", push_too=True, source="GitHub")
+
+
+async def _github_loop() -> None:
+    while True:
+        try:
+            await github_refresh()
+        except Exception as exc:  # noqa: BLE001
+            _gh.update(error=str(exc)[:200], t=time.time())
+        for _ in range(60):
+            await asyncio.sleep(5)
+            if _gh["t"] == 0.0:
+                break
+
+
+@app.get("/j/github")
+async def github(refresh: int = 0):
+    if refresh:
+        try:
+            await github_refresh()
+        except Exception as exc:  # noqa: BLE001
+            _gh["error"] = str(exc)[:200]
+    return JSONResponse({"configured": bool(_secrets_load().get("github_token")), "repos": _gh["repos"], "error": _gh["error"],
+                         "updated": _gh["t"]}, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Websuche (externes Modell mit eingebauter Suche) ----------------
+async def web_search(query: str) -> dict | None:
+    s = _secrets_load()
+    now = _dt.datetime.now(_tz())
+    prompt = (f"Heute ist {now.strftime('%d.%m.%Y %H:%M')}. Suche im Internet und beantworte auf Deutsch, sachlich und knapp "
+              f"(höchstens 4 Sätze, kein Markdown, keine Links im Text): {query}")
+    for prov in _ai_order(s):
+        conf = _ai_one(s, prov)
+        if not conf:
+            continue
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as c:
+                if prov == "gemini":
+                    model = conf["model"] or "gemini-2.5-flash"
+                    r = await c.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                     headers={"x-goog-api-key": conf["key"]},
+                                     json={"contents": [{"role": "user", "parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]})
+                    r.raise_for_status()
+                    cand = (r.json().get("candidates") or [{}])[0]
+                    text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []))
+                    src = [{"title": (g.get("web") or {}).get("title", ""), "url": (g.get("web") or {}).get("uri", "")}
+                           for g in (cand.get("groundingMetadata") or {}).get("groundingChunks", []) if g.get("web")]
+                elif prov == "openrouter":
+                    r = await c.post(conf["url"] + "/chat/completions", headers=_ai_headers(conf),
+                                     json={"model": conf["model"] or "openrouter/auto", "plugins": [{"id": "web", "max_results": 5}],
+                                           "messages": [{"role": "user", "content": prompt}], "max_tokens": 600})
+                    r.raise_for_status()
+                    msg = r.json()["choices"][0]["message"]
+                    text = msg.get("content") or ""
+                    src = [{"title": a["url_citation"].get("title", ""), "url": a["url_citation"].get("url", "")}
+                           for a in msg.get("annotations") or [] if a.get("type") == "url_citation"]
+                elif prov == "anthropic" and conf["model"]:
+                    body = {"model": conf["model"], "max_tokens": 1500, "messages": [{"role": "user", "content": prompt}],
+                            "tools": [{"type": "web_search_20260318", "name": "web_search", "max_uses": 3}]}
+                    hdr = {"x-api-key": conf["key"], "anthropic-version": "2023-06-01", "content-type": "application/json"}
+                    r = await c.post("https://api.anthropic.com/v1/messages", headers=hdr, json=body)
+                    if r.status_code == 400:  # aeltere Modelle kennen nur die einfache Suche
+                        body["tools"][0]["type"] = "web_search_20250305"
+                        r = await c.post("https://api.anthropic.com/v1/messages", headers=hdr, json=body)
+                    r.raise_for_status()
+                    blocks = r.json().get("content", [])
+                    text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                    src = []
+                    for b in blocks:
+                        for ci in b.get("citations") or []:
+                            if ci.get("url"):
+                                src.append({"title": ci.get("title", ""), "url": ci["url"]})
+                        if b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list):
+                            src += [{"title": x.get("title", ""), "url": x.get("url", "")} for x in b["content"] if x.get("url")]
+                elif prov == "openai" and conf["model"]:
+                    r = await c.post(conf["url"] + "/responses", headers=_ai_headers(conf),
+                                     json={"model": conf["model"], "tools": [{"type": "web_search"}], "input": prompt})
+                    r.raise_for_status()
+                    text, src = "", []
+                    for o in r.json().get("output", []):
+                        for part in o.get("content") or []:
+                            text += part.get("text", "")
+                            src += [{"title": a.get("title", ""), "url": a.get("url", "")} for a in part.get("annotations") or [] if a.get("url")]
+                else:
+                    continue
+            text = _strip_think(text)
+            if text.strip():
+                uniq, seen = [], set()
+                for x in src:
+                    if x["url"] and x["url"] not in seen:
+                        seen.add(x["url"])
+                        uniq.append(x)
+                res = {"text": " ".join(text.split()), "sources": uniq[:6], "provider": prov}
+                _q("INSERT INTO knowledge(ts, source, query, text, sources) VALUES(?, ?, ?, ?, ?)",
+                   (time.time(), "websuche:" + prov, query[:500], res["text"][:4000], _json.dumps(res["sources"], ensure_ascii=False)))
+                return res
+        except Exception as exc:  # noqa: BLE001
+            print(f"Websuche {prov}: {exc}", flush=True)
+    return None
+
+
+_SEARCH_EXPLICIT = _re.compile(r"\b(such\w*|google\w*|recherchier\w*|schau)\b.*\b(im internet|online|im netz|im web|nach)\b|^\s*(jarvis[\s,]*)?(google|recherchiere|suche im internet)\b", _re.I)
+_SEARCH_AUTO = _re.compile(r"\b(aktuell\w*|heute|gestern|neueste\w*|neuigkeiten|news|derzeit|momentan|gerade|dieses jahr|diese woche|kurs|preis|kostet|"
+                           r"gewonnen|ergebnis|spielstand|tabelle|wann (spielt|kommt|startet|erscheint|beginnt)|öffnungszeit\w*|oeffnungszeit\w*|"
+                           r"wie steht|wer ist der (neue|aktuelle)|wahl|umfrage|stau|streik)\b", _re.I)
+
+
+def _is_question(low: str) -> bool:
+    return low.rstrip().endswith("?") or bool(_re.match(r"^\s*(jarvis[\s,]*)?(wer|was|wann|wo|wie|welche\w*|wieviel|gibt es|ist|sind|hat|kann)\b", low))
+
+
+async def _search_intent(text: str, low: str) -> dict | None:
+    s = _secrets_load()
+    explicit = bool(_SEARCH_EXPLICIT.search(low))
+    auto = s.get("search_auto", True) is not False and _is_question(low) and bool(_SEARCH_AUTO.search(low))
+    if not (explicit or auto) or not _ai_confs():
+        return None
+    q = _re.sub(r"^\s*(jarvis[\s,]*)?(bitte\s+)?(such\w*|google\w*|recherchier\w*|schau)\s+(mal\s+)?(im internet|online|im netz|im web)?\s*(nach)?\s*", "", text, flags=_re.I).strip() or text
+    res = await web_search(q)
+    if not res:
+        return {"handled": True, "say": f"Die Suche hat leider nichts ergeben, {USER_TITLE}."} if explicit else None
+    disp = res["text"]
+    if res["sources"]:
+        disp += "\n\nQuellen: " + " · ".join(f"[{(x['title'] or _urlparse(x['url']).netloc)[:60]}]({x['url']})" for x in res["sources"][:5])
+    return {"handled": True, "say": res["text"], "display": disp}
+
+
+@app.post("/j/search")
+async def search_ep(request: Request):
+    try:
+        q = str((await request.json()).get("q", "")).strip()
+    except Exception:
+        q = ""
+    if not q:
+        return JSONResponse({"detail": "q noetig"}, status_code=400)
+    res = await web_search(q)
+    return JSONResponse(res or {"text": "", "sources": [], "error": "Kein Anbieter mit Websuche erreichbar."})
+
+
+@app.get("/j/knowledge")
+async def knowledge(limit: int = 50):
+    rows = _q("SELECT * FROM knowledge ORDER BY ts DESC LIMIT ?", (max(1, min(limit, 500)),))
+    for r in rows:
+        r["sources"] = _json.loads(r["sources"] or "[]")
+    return JSONResponse({"items": rows})
+
+
+# ---------------- Gmail (IMAP/SMTP mit App-Passwort) ----------------
+_mail_cache: dict = {"t": 0.0, "list": [], "error": "", "unread": 0}
+
+
+def _hdr(v) -> str:
+    try:
+        return str(_make_header(_decode_header(v or "")))
+    except Exception:  # noqa: BLE001
+        return str(v or "")
+
+
+def _imap():
+    s = _secrets_load()
+    user, pw = s.get("gmail_user", ""), (s.get("gmail_password") or "").replace(" ", "")
+    if not user or not pw:
+        raise RuntimeError("Gmail ist nicht eingerichtet")
+    m = _imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=25)
+    m.login(user, pw)
+    return m
+
+
+def _mail_list_sync(limit: int = 20) -> dict:
+    m = _imap()
+    try:
+        m.select("INBOX", readonly=True)
+        _, d = m.uid("search", None, "UNSEEN")
+        unread = set(d[0].split()) if d and d[0] else set()
+        _, d = m.uid("search", None, "ALL")
+        uids = (d[0].split() if d and d[0] else [])[-limit:]
+        out = []
+        if uids:
+            _, data = m.uid("fetch", b",".join(uids), "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            for part in data:
+                if not isinstance(part, tuple):
+                    continue
+                uid = _re.search(rb"UID (\d+)", part[0]).group(1)
+                msg = _email.message_from_bytes(part[1])
+                name, addr = _parseaddr(_hdr(msg.get("From")))
+                try:
+                    ts = _parsedate(msg.get("Date")).timestamp()
+                except Exception:  # noqa: BLE001
+                    ts = 0
+                out.append({"uid": uid.decode(), "from": name or addr, "addr": addr, "subject": _hdr(msg.get("Subject")) or "(ohne Betreff)",
+                            "ts": ts, "unread": uid in unread})
+        out.sort(key=lambda x: -x["ts"])
+        return {"list": out, "unread": len(unread)}
+    finally:
+        try:
+            m.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _mail_text(msg) -> str:
+    plain, html = "", ""
+    for part in msg.walk() if msg.is_multipart() else [msg]:
+        ct = part.get_content_type()
+        if part.get_content_disposition() == "attachment":
+            continue
+        try:
+            payload = part.get_payload(decode=True) or b""
+            txt = payload.decode(part.get_content_charset() or "utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            continue
+        if ct == "text/plain" and not plain:
+            plain = txt
+        elif ct == "text/html" and not html:
+            html = _strip_html(_re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", txt))
+    return (plain or html).strip()[:12000]
+
+
+def _mail_get_sync(uid: str) -> dict:
+    m = _imap()
+    try:
+        m.select("INBOX", readonly=True)
+        _, data = m.uid("fetch", uid.encode(), "(BODY.PEEK[])")
+        raw = next((p[1] for p in data if isinstance(p, tuple)), None)
+        if not raw:
+            raise RuntimeError("Mail nicht gefunden")
+        msg = _email.message_from_bytes(raw)
+        name, addr = _parseaddr(_hdr(msg.get("Reply-To") or msg.get("From")))
+        fname, faddr = _parseaddr(_hdr(msg.get("From")))
+        return {"uid": uid, "from": fname or faddr, "addr": faddr, "reply_to": addr, "subject": _hdr(msg.get("Subject")),
+                "date": msg.get("Date", ""), "message_id": msg.get("Message-ID", ""), "references": msg.get("References", ""),
+                "text": _mail_text(msg)}
+    finally:
+        try:
+            m.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _mail_send_sync(to: str, subject: str, body: str, in_reply_to: str = "", references: str = "") -> None:
+    s = _secrets_load()
+    user, pw = s.get("gmail_user", ""), (s.get("gmail_password") or "").replace(" ", "")
+    if not user or not pw:
+        raise RuntimeError("Gmail ist nicht eingerichtet")
+    msg = _EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = user, to, subject
+    msg["Message-ID"] = _make_msgid(domain=user.split("@")[-1])
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = (references + " " + in_reply_to).strip()
+    msg.set_content(body)
+    with _smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30, context=_ssl.create_default_context()) as smtp:
+        smtp.login(user, pw)
+        smtp.send_message(msg)
+
+
+async def mail_list(force: bool = False) -> dict:
+    if force or time.time() - _mail_cache["t"] > 90:
+        try:
+            r = await asyncio.to_thread(_mail_list_sync, 25)
+            _mail_cache.update(list=r["list"], unread=r["unread"], error="", t=time.time())
+        except Exception as exc:  # noqa: BLE001
+            _mail_cache.update(error=str(exc)[:200], t=time.time())
+    return _mail_cache
+
+
+def _gmail_ready() -> bool:
+    s = _secrets_load()
+    return bool(s.get("gmail_user") and s.get("gmail_password"))
+
+
+@app.get("/j/mail")
+async def mail(refresh: int = 0):
+    if not _gmail_ready():
+        return JSONResponse({"configured": False})
+    c = await mail_list(bool(refresh))
+    return JSONResponse({"configured": True, "list": c["list"], "unread": c["unread"], "error": c["error"]}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/mail/{uid}")
+async def mail_get(uid: str, summary: int = 0):
+    if not _re.fullmatch(r"\d{1,12}", uid):
+        return JSONResponse({"detail": "uid"}, status_code=400)
+    try:
+        m = await asyncio.to_thread(_mail_get_sync, uid)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)}, status_code=502)
+    if summary:
+        res = await ai_chat([{"role": "system", "content": "Fasse diese E-Mail auf Deutsch in 2 bis 3 Sätzen zusammen. Nenne, ob eine Antwort oder Handlung nötig ist. Kein Markdown."},
+                             {"role": "user", "content": f"Von: {m['from']}\nBetreff: {m['subject']}\n\n{m['text'][:6000]}"}], max_tokens=200, temperature=0.3)
+        m["summary"] = res.get("text", "")
+    return JSONResponse(m)
+
+
+async def _mail_draft(m: dict, instruction: str) -> str:
+    res = await ai_chat([
+        {"role": "system", "content": "Du schreibst E-Mail-Antworten im Namen des Nutzers (Ich-Form), auf Deutsch, passend zum Ton der Mail "
+                                      "(Du oder Sie wie in der Mail). Nur den Text der Antwort mit Anrede und Gruß, ohne Betreffzeile, ohne Markdown. "
+                                      "Erfinde keine Fakten, die nicht in der Anweisung stehen."},
+        {"role": "user", "content": f"Ursprüngliche Mail von {m['from']}, Betreff „{m['subject']}“:\n{m['text'][:5000]}\n\n"
+                                    f"Inhalt meiner Antwort: {instruction}"}], max_tokens=600, temperature=0.4, timeout=60)
+    return (res.get("text") or "").strip()
+
+
+@app.post("/j/mail/draft")
+async def mail_draft(request: Request):
+    try:
+        d = await request.json()
+        uid, instr = str(d["uid"]), str(d.get("instruction", ""))
+    except Exception:
+        return JSONResponse({"detail": "uid noetig"}, status_code=400)
+    m = await asyncio.to_thread(_mail_get_sync, uid)
+    subj = m["subject"] if m["subject"].lower().startswith(("re:", "aw:")) else "Re: " + m["subject"]
+    return JSONResponse({"to": m["reply_to"] or m["addr"], "subject": subj, "body": await _mail_draft(m, instr),
+                         "in_reply_to": m["message_id"], "references": m["references"]})
+
+
+@app.post("/j/mail/send")
+async def mail_send(request: Request):
+    """Senden nur durch ausdruecklichen Klick auf „Senden“ im HUD (das ist das OK)."""
+    try:
+        d = await request.json()
+        to, subject, body = str(d["to"]).strip(), str(d.get("subject", "")), str(d["body"])
+        assert "@" in to and body.strip()
+    except Exception:
+        return JSONResponse({"detail": "to und body noetig"}, status_code=400)
+    try:
+        await asyncio.to_thread(_mail_send_sync, to, subject, body, str(d.get("in_reply_to", "")), str(d.get("references", "")))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)})
+    return JSONResponse({"ok": True})
+
+
+async def mail_overview(limit: int = 10) -> str:
+    c = await mail_list()
+    if c["error"]:
+        return f"Ich erreiche das Postfach gerade nicht: {c['error']}"
+    unread = [x for x in c["list"] if x["unread"]][:limit]
+    if not unread:
+        return f"Keine ungelesenen Nachrichten, {USER_TITLE}."
+    lines = "\n".join(f"- {x['from']}: {x['subject']}" for x in unread)
+    res = await ai_chat([
+        {"role": "system", "content": f"Du bist J.A.R.V.I.S., höflicher Butler, Deutsch, Anrede '{USER_TITLE}'. Fasse die ungelesenen Mails "
+                                      "zum Vorlesen zusammen: zuerst die wichtigen (persönliche Absender, Rechnungen, Termine, Fristen), Werbung nur als Zahl. "
+                                      "Höchstens 5 Sätze, kein Markdown."},
+        {"role": "user", "content": f"{c['unread']} ungelesen. Die neuesten:\n{lines}"}], max_tokens=300, temperature=0.4)
+    return " ".join((res.get("text") or "").split()) or f"{c['unread']} ungelesene Nachrichten, zuletzt von {unread[0]['from']}: {unread[0]['subject']}."
+
+
+async def _mail_intent(text: str, low: str, dev: str) -> dict | None:
+    if not _re.search(r"\b(e-?mails?|mails?|posteingang|nachrichten im postfach|postfach)\b", low):
+        return None
+    if not _gmail_ready():
+        return {"handled": True, "say": f"Das Postfach ist noch nicht verbunden, {USER_TITLE}. Einstellungen, Verbindungen, Gmail."}
+    m = _re.search(r"\bantworte\w*\s+(?:auf\s+)?(?:die\s+)?(?:e-?mail|mail|nachricht)?\s*(?:von\s+)?(.+?)\s*[:,]\s*(.+)$", text, _re.I) or \
+        _re.search(r"\bantworte\w*\s+(.+?)\s*[:,]\s*(.+)$", text, _re.I)
+    if m:
+        who, instr = m.group(1).strip().lower(), m.group(2).strip()
+        lst = (await mail_list())["list"]
+        cand = max(lst, key=lambda x: max(_difflib.SequenceMatcher(None, who, x["from"].lower()).ratio(),
+                                          1.0 if who and (who in x["from"].lower() or who in x["addr"].lower()) else 0), default=None)
+        if not cand:
+            return {"handled": True, "say": f"Ich finde keine Mail von {who}, {USER_TITLE}."}
+        full = await asyncio.to_thread(_mail_get_sync, cand["uid"])
+        body = await _mail_draft(full, instr)
+        if not body:
+            return {"handled": True, "say": "Den Entwurf konnte ich nicht formulieren."}
+        subj = full["subject"] if full["subject"].lower().startswith(("re:", "aw:")) else "Re: " + full["subject"]
+        to = full["reply_to"] or full["addr"]
+        return _ask(dev, "mail_send", {"to": to, "subject": subj, "body": body, "in_reply_to": full["message_id"], "references": full["references"]},
+                    f"Hier ist mein Entwurf an {full['from']}. Soll ich ihn senden, {USER_TITLE}?",
+                    f"**Entwurf an {full['from']}** ({to})\n**Betreff:** {subj}\n\n{body}\n\n_Senden? Sagen Sie „ja“ oder „nein“._")
+    if _re.search(r"\b(lies|vorlesen|neue|ungelesen\w*|habe ich|hab ich|zusammen|was gibt|check|prüf\w*|pruef\w*|zeig)\b", low):
+        return {"handled": True, "say": await mail_overview()}
+    return None
+
+
+# ---------------- Google Kalender (OAuth, lesen und eintragen) ----------------
+GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+GOOGLE_SCOPE = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly"
+GOOGLE_REDIRECT = "http://127.0.0.1:53682/"
+_gtok: dict = {}
+_gcal_cache: dict = {"t": 0.0, "events": [], "errors": [], "cals": []}
+_oauth_state: dict = {}
+
+
+@app.post("/j/google/auth-url")
+async def google_auth_url():
+    s = _secrets_load()
+    if not s.get("gcal_client_id") or not s.get("gcal_client_secret"):
+        return JSONResponse({"ok": False, "msg": "Zuerst Client-ID und Client-Schlüssel eintragen und speichern."})
+    verifier = _secrets.token_urlsafe(48)
+    state = _secrets.token_urlsafe(12)
+    challenge = base64.urlsafe_b64encode(_hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    _oauth_state.clear()
+    _oauth_state.update(state=state, verifier=verifier, t=time.time())
+    q = {"client_id": s["gcal_client_id"], "redirect_uri": GOOGLE_REDIRECT, "response_type": "code", "scope": GOOGLE_SCOPE,
+         "access_type": "offline", "prompt": "consent", "state": state, "code_challenge": challenge, "code_challenge_method": "S256"}
+    return JSONResponse({"ok": True, "url": GOOGLE_AUTH + "?" + _urlencode(q)})
+
+
+@app.post("/j/google/code")
+async def google_code(request: Request):
+    try:
+        raw = str((await request.json()).get("url", "")).strip()
+    except Exception:
+        raw = ""
+    qs = _parse_qs(_urlparse(raw).query) if "code=" in raw else {"code": [raw]}
+    code = (qs.get("code") or [""])[0]
+    if qs.get("error"):
+        return JSONResponse({"ok": False, "msg": f"Google meldet: {qs['error'][0]}"})
+    if not code or not _oauth_state or time.time() - _oauth_state.get("t", 0) > 1800:
+        return JSONResponse({"ok": False, "msg": "Kein Code gefunden oder Anmeldung abgelaufen. Bitte neu starten."})
+    if qs.get("state") and qs["state"][0] != _oauth_state.get("state"):
+        return JSONResponse({"ok": False, "msg": "Die Adresse gehört nicht zu dieser Anmeldung. Bitte neu starten."})
+    s = _secrets_load()
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(GOOGLE_TOKEN, data={"code": code, "client_id": s.get("gcal_client_id"), "client_secret": s.get("gcal_client_secret"),
+                                             "redirect_uri": GOOGLE_REDIRECT, "grant_type": "authorization_code",
+                                             "code_verifier": _oauth_state.get("verifier", "")})
+    j = r.json() if r.content else {}
+    if r.status_code != 200 or not j.get("refresh_token"):
+        return JSONResponse({"ok": False, "msg": f"Anmeldung fehlgeschlagen: {j.get('error_description') or j.get('error') or r.status_code}"})
+    s["gcal_refresh_token"] = j["refresh_token"]
+    _secrets_save(s)
+    _gtok.update(token=j.get("access_token", ""), exp=time.time() + int(j.get("expires_in", 3000)) - 60)
+    _oauth_state.clear()
+    _gcal_cache["t"] = 0.0
+    return JSONResponse({"ok": True, "msg": "Google Kalender ist verbunden."})
+
+
+async def _google_token() -> str:
+    if _gtok.get("token") and _gtok.get("exp", 0) > time.time():
+        return _gtok["token"]
+    s = _secrets_load()
+    if not s.get("gcal_refresh_token"):
+        raise RuntimeError("Google Kalender ist nicht verbunden")
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(GOOGLE_TOKEN, data={"client_id": s.get("gcal_client_id"), "client_secret": s.get("gcal_client_secret"),
+                                             "refresh_token": s["gcal_refresh_token"], "grant_type": "refresh_token"})
+    j = r.json() if r.content else {}
+    if r.status_code != 200:
+        raise RuntimeError("Google-Anmeldung abgelaufen, bitte neu verbinden" if j.get("error") == "invalid_grant" else f"Google: {j.get('error', r.status_code)}")
+    _gtok.update(token=j["access_token"], exp=time.time() + int(j.get("expires_in", 3000)) - 60)
+    return _gtok["token"]
+
+
+async def _gcal(method: str, path: str, **kw):
+    tok = await _google_token()
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.request(method, "https://www.googleapis.com/calendar/v3/" + path, headers={"Authorization": f"Bearer {tok}"}, **kw)
+    r.raise_for_status()
+    return r.json() if r.content else {}
+
+
+async def gcal_events(w_start: _dt.datetime, w_end: _dt.datetime) -> tuple[list[dict], list[str]]:
+    s = _secrets_load()
+    if not s.get("gcal_refresh_token"):
+        return [], []
+    key = (w_start.date().isoformat(), w_end.date().isoformat())
+    if time.time() - _gcal_cache["t"] < 300 and _gcal_cache.get("key") == key:
+        return _gcal_cache["events"], _gcal_cache["errors"]
+    tz = _tz()
+    out, errs = [], []
+    try:
+        cals = (await _gcal("GET", "users/me/calendarList", params={"minAccessRole": "reader"})).get("items", [])
+        want = set(_lines(s.get("gcal_calendars")))
+        cals = [c for c in cals if (c["id"] in want or c.get("summary") in want) or (not want and c.get("selected"))]
+        _gcal_cache["cals"] = [{"id": c["id"], "name": c.get("summaryOverride") or c.get("summary", c["id"])} for c in cals]
+        for cal in cals[:12]:
+            try:
+                items = (await _gcal("GET", f"calendars/{_quote(cal['id'], safe='')}/events", params={
+                    "timeMin": w_start.isoformat(), "timeMax": w_end.isoformat(), "singleEvents": "true", "orderBy": "startTime",
+                    "maxResults": "250"})).get("items", [])
+            except Exception as exc:  # noqa: BLE001
+                errs.append(f"Google {cal.get('summary', '')}: {exc}")
+                continue
+            for ev in items:
+                if ev.get("status") == "cancelled":
+                    continue
+                st, en = ev.get("start", {}), ev.get("end", {})
+                allday = "date" in st
+                if allday:
+                    sd = _dt.datetime.combine(_dt.date.fromisoformat(st["date"]), _dt.time(), tzinfo=tz)
+                    ed = _dt.datetime.combine(_dt.date.fromisoformat(en.get("date", st["date"])), _dt.time(), tzinfo=tz)
+                else:
+                    sd = _dt.datetime.fromisoformat(st["dateTime"].replace("Z", "+00:00")).astimezone(tz)
+                    ed = _dt.datetime.fromisoformat(en.get("dateTime", st["dateTime"]).replace("Z", "+00:00")).astimezone(tz)
+                out.append({"title": ev.get("summary") or "(ohne Titel)", "location": ev.get("location", ""), "allday": allday,
+                            "start": sd.isoformat(), "end": ed.isoformat(), "cal": cal.get("summaryOverride") or cal.get("summary", "Google")})
+    except Exception as exc:  # noqa: BLE001
+        errs.append(f"Google Kalender: {exc}")
+    _gcal_cache.update(t=time.time(), events=out, errors=errs, key=key)
+    return out, errs
+
+
+async def gcal_insert(d: dict) -> dict | None:
+    s = _secrets_load()
+    cal = s.get("gcal_target") or "primary"
+    body = {"summary": d["title"]}
+    if d.get("location"):
+        body["location"] = d["location"]
+    if d.get("allday"):
+        body["start"] = {"date": d["start"][:10]}
+        body["end"] = {"date": (_dt.date.fromisoformat(d["start"][:10]) + _dt.timedelta(days=1)).isoformat()}
+    else:
+        body["start"] = {"dateTime": d["start"], "timeZone": TIMEZONE}
+        body["end"] = {"dateTime": d["end"], "timeZone": TIMEZONE}
+    return await _gcal("POST", f"calendars/{_quote(cal, safe='')}/events", json=body)
+
+
+@app.get("/j/google/status")
+async def google_status():
+    s = _secrets_load()
+    if not s.get("gcal_refresh_token"):
+        return JSONResponse({"connected": False})
+    try:
+        await _google_token()
+        cals = (await _gcal("GET", "users/me/calendarList", params={"minAccessRole": "reader"})).get("items", [])
+        return JSONResponse({"connected": True, "calendars": [{"id": c["id"], "name": c.get("summaryOverride") or c.get("summary"),
+                                                               "selected": bool(c.get("selected")), "write": c.get("accessRole") in ("owner", "writer")} for c in cals]})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"connected": False, "error": str(exc)})
+
+
+_WDN = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+
+def _say_dt(sd: _dt.datetime, now: _dt.datetime, allday: bool) -> str:
+    d = (sd.date() - now.date()).days
+    day = "heute" if d == 0 else "morgen" if d == 1 else "übermorgen" if d == 2 else f"{_WDN[sd.weekday()]}, {sd.day}.{sd.month}."
+    return day + ("" if allday else f" um {sd.strftime('%H:%M')} Uhr")
+
+
+async def _calendar_intent(text: str, low: str, dev: str) -> dict | None:
+    now = _dt.datetime.now(_tz())
+    add = _re.search(r"\btrag\w*\b.+\bein\s*[.!]*$|\b(trag\w*|eintragen|notier\w*|leg\w*|erstell\w*|plane?)\b.*\b(termin|kalender)\b|\bneuer termin\b|\bin (den|meinen) kalender\b|\btermin\b.*\b(eintragen|anlegen|erstellen)\b", low)
+    if add:
+        if not _secrets_load().get("gcal_refresh_token"):
+            return {"handled": True, "say": f"Zum Eintragen muss der Google Kalender verbunden sein, {USER_TITLE}. Einstellungen, Verbindungen, Google Kalender."}
+        prompt = (f"Jetzt ist {now.strftime('%A, %Y-%m-%d %H:%M')} (Zeitzone {TIMEZONE}). Wandle den Satz in einen Kalendertermin um. "
+                  'Antworte NUR mit JSON: {"title": "kurzer Titel", "start": "YYYY-MM-DDTHH:MM" oder "YYYY-MM-DD" bei ganztags, '
+                  '"minutes": Dauer in Minuten (Standard 60), "allday": true|false, "location": "" }')
+        res = await ai_chat([{"role": "system", "content": prompt}, {"role": "user", "content": text}], max_tokens=150, temperature=0, json_mode=True, timeout=25)
+        p = None
+        mm = _re.search(r"\{[\s\S]*\}", res.get("text", ""))
+        try:
+            p = _json.loads(mm.group(0)) if mm else None
+        except ValueError:
+            p = None
+        title, sd, allday, mins, loc = "", None, False, 60, ""
+        if p and p.get("start"):
+            try:
+                allday = bool(p.get("allday")) or len(str(p["start"])) == 10
+                sd = _dt.datetime.fromisoformat(str(p["start"])[:16] if not allday else str(p["start"])[:10] + "T00:00").replace(tzinfo=now.tzinfo)
+                title, mins, loc = str(p.get("title") or "")[:120], int(p.get("minutes") or 60), str(p.get("location") or "")[:120]
+            except (ValueError, TypeError):
+                sd = None
+        if not sd:
+            w = _parse_when(low, now)
+            if w:
+                sd = w
+                title = _strip_when(_re.sub(r"\b(trag\w*|bitte|einen?|termin|in (den|meinen) kalender|ein|eintragen|neuer|anlegen|erstellen|jarvis)\b", " ", text, flags=_re.I))[:120]
+        if not sd:
+            return {"handled": True, "say": f"Wann soll der Termin stattfinden, {USER_TITLE}? Zum Beispiel: Trag Zahnarzt am Dienstag um zehn ein."}
+        title = title or "Termin"
+        ed = sd + _dt.timedelta(minutes=max(5, min(mins, 24 * 60)))
+        data = {"title": title, "start": sd.isoformat(), "end": ed.isoformat(), "allday": allday, "location": loc}
+        return _ask(dev, "gcal_add", data, f"Soll ich „{title}“ {_say_dt(sd, now, allday)} eintragen, {USER_TITLE}?")
+    q = _re.search(r"\b(welche termine|was steht\b.*\ban|was habe ich\b.*\b(heute|morgen|vor|termine)|meine termine|termine (heute|morgen|diese woche)|wann ist mein nächster termin|nächster termin)\b", low)
+    if not q:
+        return None
+    days = 7 if "woche" in low else 2
+    evs, _ = await calendar_events(days)
+    target = now.date() + _dt.timedelta(days=1) if "morgen" in low and "übermorgen" not in low else now.date() if "heute" in low or "steht an" in low else None
+    if "nächste" in low or "naechste" in low:
+        up = [e for e in evs if _dt.datetime.fromisoformat(e["start"]) >= now]
+        if not up:
+            return {"handled": True, "say": f"In den nächsten Tagen steht nichts im Kalender, {USER_TITLE}."}
+        e = up[0]
+        return {"handled": True, "say": f"Ihr nächster Termin: {e['title']}, {_say_dt(_dt.datetime.fromisoformat(e['start']), now, e['allday'])}."}
+    sel = [e for e in evs if target is None or _dt.datetime.fromisoformat(e["start"]).date() == target]
+    if not sel:
+        return {"handled": True, "say": f"{'Heute' if target == now.date() else 'Morgen' if target else 'Diese Woche'} stehen keine Termine an, {USER_TITLE}."}
+    parts = [f"{'ganztags' if e['allday'] else _dt.datetime.fromisoformat(e['start']).strftime('%H:%M')} {e['title']}" + ("" if target else f" ({_WDN[_dt.datetime.fromisoformat(e['start']).weekday()]})") for e in sel[:8]]
+    return {"handled": True, "say": f"{len(sel)} Termine: " + "; ".join(parts) + "."}
+
+
+# ---------------- Morgen-Briefing ----------------
+async def _wx_brief() -> str:
+    loc = _kv_get("location")
+    if not loc:
+        return ""
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as c:
+            r = await c.get("https://api.open-meteo.com/v1/forecast", params={
+                "latitude": loc["lat"], "longitude": loc["lon"], "current": "temperature_2m,weather_code",
+                "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code", "timezone": "auto", "forecast_days": 1})
+        j = r.json()
+        d = j["daily"]
+        return (f"jetzt {round(j['current']['temperature_2m'])} Grad, heute {round(d['temperature_2m_min'][0])} bis "
+                f"{round(d['temperature_2m_max'][0])} Grad, Regenrisiko {d['precipitation_probability_max'][0]} Prozent, Wettercode {d['weather_code'][0]}")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def briefing_data(weather: str = "") -> dict:
+    now = _dt.datetime.now(_tz())
+    out: dict = {"datum": f"{_WDN[now.weekday()]}, {now.strftime('%d.%m.%Y %H:%M')}"}
+    out["wetter"] = weather or await _wx_brief()
+    for w in _wx["alerts"][:3]:
+        out.setdefault("unwetter", []).append(w.get("headline") or w.get("event", ""))
+    evs, _ = await calendar_events(1)
+    out["termine_heute"] = [("ganztags " if e["allday"] else _dt.datetime.fromisoformat(e["start"]).strftime("%H:%M ")) + e["title"]
+                            for e in evs if _dt.datetime.fromisoformat(e["start"]).date() == now.date()]
+    end_today = now.replace(hour=23, minute=59).timestamp()
+    out["aufgaben"] = [r["text"] + (" (überfällig)" if r["due"] and r["due"] < time.time() else "")
+                       for r in _q("SELECT * FROM notes WHERE kind='task' AND done=0 AND (due IS NULL OR due<=?) ORDER BY due LIMIT 8", (end_today,))]
+    out["erinnerungen"] = [r["text"] or r["kind"] for r in _q("SELECT * FROM items WHERE state='active' AND due<=?", (end_today,))]
+    if _gmail_ready():
+        c = await mail_list()
+        if not c["error"]:
+            out["mails"] = {"ungelesen": c["unread"], "neueste": [f"{x['from']}: {x['subject']}" for x in c["list"] if x["unread"]][:8]}
+    try:
+        items = await news_items()
+        s = _secrets_load()
+        if s.get("news_only_topics") and _news_topics(s):
+            items = [i for i in items if i.get("topics")] or items
+        out["nachrichten"] = [f"[{', '.join(i.get('topics') or ['Allgemein'])}] {i['title']}" for i in items[:12]]
+    except Exception:  # noqa: BLE001
+        pass
+    if _sites_state:
+        out["websites"] = {"gestört": [_urlparse(u).hostname for u, st in _sites_state.items() if not st.get("ok", True)],
+                           "geprüft": len(_sites_state)}
+    if _gh["repos"]:
+        out["github"] = {"offene_prs": sum(len(r["prs"]) for r in _gh["repos"]),
+                         "rote_prüfungen": [r["name"] for r in _gh["repos"] if r.get("checks") == "failure"] +
+                                           [f"{r['name']}#{p['number']}" for r in _gh["repos"] for p in r["prs"] if p["checks"] == "failure"]}
+    act = _q("SELECT level, text FROM alarms WHERE active=1")
+    if act:
+        out["alarme"] = [f"{a['level']}: {a['text']}" for a in act]
+    return out
+
+
+@app.post("/j/briefing")
+async def briefing(request: Request):
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    w = d.get("weather") or {}
+    wtxt = f"{w.get('temp')}, {w.get('desc')} in {w.get('place')}" if isinstance(w, dict) and w.get("temp") else ""
+    data = await briefing_data(wtxt)
+    sysmsg = (f"Du bist J.A.R.V.I.S., ein höflicher, trocken-humorvoller britischer KI-Butler. Deutsch, siezen, Anrede '{USER_TITLE}'. "
+              "Sprich das Morgen-Briefing, das vorgelesen wird: 120 bis 200 Wörter, fließender Text ohne Listen und ohne Markdown. "
+              "Reihenfolge: kurze Begrüßung, Wetter (und Unwetter), Termine, Aufgaben und Erinnerungen, wichtige Mails (Werbung nur als Zahl), "
+              "Nachrichten nach Themen in je einem Satz, zuletzt Websites und GitHub nur wenn etwas auffällig ist, Alarme zuerst falls vorhanden. "
+              "Lass Bereiche ohne Daten weg. Eigene Formulierungen, keine Filmzitate.")
+    res = await ai_chat([{"role": "system", "content": sysmsg}, {"role": "user", "content": _json.dumps(data, ensure_ascii=False)}],
+                        max_tokens=700, temperature=0.7, timeout=60)
+    text = " ".join((res.get("text") or "").split())
+    if not text:
+        h = _dt.datetime.now(_tz()).hour
+        parts = [f"{'Guten Morgen' if 4 <= h < 11 else 'Guten Tag' if h < 17 else 'Guten Abend'}, {USER_TITLE}. Heute ist {data['datum'][:-6]}."]
+        if data.get("wetter"):
+            parts.append(f"Wetter: {data['wetter']}.")
+        parts.append(f"Termine: {'; '.join(data['termine_heute'])}." if data["termine_heute"] else "Keine Termine heute.")
+        if data["aufgaben"]:
+            parts.append(f"Aufgaben: {'; '.join(data['aufgaben'][:5])}.")
+        if data.get("mails"):
+            parts.append(f"{data['mails']['ungelesen']} ungelesene Mails.")
+        if data.get("nachrichten"):
+            parts.append("Schlagzeilen: " + "; ".join(n.split("] ", 1)[-1] for n in data["nachrichten"][:3]) + ".")
+        text = " ".join(parts)
+    _kv_set("briefing_day", _dt.datetime.now(_tz()).date().isoformat())
+    return JSONResponse({"text": text, "source": res.get("source", "vorlage") if res.get("text") else "vorlage"})
+
+
+@app.get("/j/briefing/due")
+async def briefing_due():
+    s = _secrets_load()
+    now = _dt.datetime.now(_tz())
+    mode = s.get("briefing_auto") or "morgens"
+    due = mode == "morgens" and 4 <= now.hour < 12 and _kv_get("briefing_day", "") != now.date().isoformat()
+    return JSONResponse({"due": due, "mode": mode})
+
+
+# ---------------- Sprachbefehle der Phase 2 (vor dem Sprachmodell) ----------------
+async def phase2_intent(text: str, dev: str) -> dict | None:
+    low = text.lower().strip()
+    p = _pending.get(dev)
+    if p and time.time() - p["ts"] < 180:
+        if _YES.search(low):
+            _pending.pop(dev, None)
+            try:
+                return {"handled": True, "say": await _run_pending(p)}
+            except Exception as exc:  # noqa: BLE001
+                return {"handled": True, "say": f"Das hat nicht geklappt: {exc}"}
+        if _NO.search(low):
+            _pending.pop(dev, None)
+            return {"handled": True, "say": f"Verstanden, {USER_TITLE}. Ich lasse es."}
+    if _re.search(r"\b(briefing|lagebericht|morgenbericht|was steht heute an|was liegt heute an|wie sieht mein tag aus)\b", low):
+        return {"handled": True, "briefing": True, "say": ""}
+    if _re.search(r"\b(nachrichten|schlagzeilen|news|was gibt es neues|was gibt's neues|was ist los in der welt)\b", low) and not _re.search(r"\b(mail|e-mail|whatsapp|postfach)\b", low):
+        if not _SEARCH_EXPLICIT.search(low) and not _re.search(r"\büber\b|\bzu\b", low):
+            return {"handled": True, "say": await news_summary()}
+    for fn in (_mail_intent, _calendar_intent, _ha_intent):
+        r = await fn(text, low, dev)
+        if r:
+            return r
+    r = await _notes_intent(text, low)
+    if r:
+        return r
+    return await _search_intent(text, low)
+
+
+@app.on_event("startup")
+async def _start_phase2() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _notes_init()
+    asyncio.create_task(_sites_loop())
+    asyncio.create_task(_github_loop())
 
 
 if __name__ == "__main__":

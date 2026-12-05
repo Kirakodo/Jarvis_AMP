@@ -458,6 +458,70 @@
   html, body { max-width: 100vw; }
   .toast { position: fixed; bottom: 20px; right: 20px; background: #10283a; border: 1px solid var(--line-strong); padding: 8px 14px; border-radius: 10px; z-index: 50; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
+  /* ---------- Phase 2 ---------- */
+  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  .tabs button { background: none; border: 1px solid var(--line); border-radius: 7px; padding: 2px 10px; font-size: 12.5px; color: var(--muted); }
+  .tabs button.on { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
+  .nt-list { display: grid; gap: 5px; max-height: 320px; overflow-y: auto; }
+  .nt-item { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: start; border: 1px solid var(--line); border-radius: 9px; padding: 5px 8px; font-size: 13.5px; }
+  .nt-item.done span { text-decoration: line-through; color: var(--muted); }
+  .nt-item small { display: block; color: var(--muted); font: 500 11px var(--mono); }
+  .nt-item small.late { color: var(--warn); }
+  .nt-item input[type=checkbox] { margin-top: 3px; accent-color: var(--accent); }
+  .nt-add { display: grid; grid-template-columns: 1fr 110px auto; gap: 6px; margin-top: 8px; }
+  .nt-add input, .ml-reply textarea, .ml-reply input { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; color: var(--text); font: inherit; font-size: 13px; width: 100%; }
+  .ha-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+  .ha-tile { text-align: left; border: 1px solid var(--line); background: rgba(255,255,255,.02); border-radius: 10px; padding: 7px 9px; font-size: 12.5px; min-height: 52px; }
+  .ha-tile b { display: block; font: 500 13px var(--mono); color: var(--muted); margin-top: 2px; }
+  .ha-tile.on { border-color: var(--accent); box-shadow: 0 0 10px var(--accent-dim); }
+  .ha-tile.on b { color: var(--accent); }
+  .ha-tile.crit { border-style: dashed; }
+  .ha-tile[disabled] { cursor: default; }
+  .row-list { display: grid; gap: 5px; }
+  .site-row { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
+  .site-row small { display: block; color: var(--muted); font: 500 11px var(--mono); }
+  .site-row svg { display: block; width: 100%; height: 18px; margin-top: 2px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.ok, .dot.success { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .dot.bad, .dot.failure { background: var(--bad); box-shadow: 0 0 6px var(--bad); }
+  .dot.pending { background: var(--warn); }
+  .gh-repo { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13px; }
+  .gh-repo > a { color: var(--text); text-decoration: none; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .gh-pr, .gh-commit { display: flex; gap: 6px; align-items: center; font-size: 12.5px; padding: 2px 0; }
+  .gh-pr a, .gh-commit a { color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .gh-commit { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+  .gh-rev { font: 500 10.5px var(--mono); color: var(--muted); }
+  .gh-rev.APPROVED { color: var(--ok); } .gh-rev.CHANGES_REQUESTED { color: var(--warn); }
+  .ml-item { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: rgba(255,255,255,.02); border-radius: 9px; padding: 5px 8px; font-size: 13px; margin-bottom: 5px; }
+  .ml-item.unread { border-color: var(--line-strong); }
+  .ml-item.unread b { color: var(--accent); }
+  .ml-item small { display: block; color: var(--muted); font: 500 11px var(--mono); }
+  .ml-body { white-space: pre-wrap; font-size: 13.5px; max-height: 38vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: rgba(0,0,0,.2); }
+  .ml-sum { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 8px 0; font-size: 13.5px; }
+  .ml-reply { display: grid; gap: 6px; margin-top: 10px; }
+  .nw-item { display: block; color: var(--text); text-decoration: none; font-size: 13px; padding: 3px 0; border-bottom: 1px dashed rgba(34,211,238,.1); }
+  .nw-item small { color: var(--muted); font: 500 10.5px var(--mono); }
+  .chip { display: inline-block; font: 500 10px var(--mono); color: var(--accent); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; margin-right: 4px; }
+  .ticker { flex: 0 0 auto; height: 30px; overflow: hidden; border-top: 1px solid var(--line); background: rgba(7,11,18,.7); position: relative; white-space: nowrap; font-size: 13px; }
+  .ticker .tk-label { position: absolute; left: 0; top: 0; bottom: 0; z-index: 2; display: flex; align-items: center; padding: 0 10px; background: #08182a; color: var(--accent); font: 600 11px var(--display); letter-spacing: .12em; border-right: 1px solid var(--line); }
+  .ticker .tk-run { display: inline-block; padding-left: 100%; line-height: 30px; animation: tkRun var(--tk-dur, 120s) linear infinite; }
+  .ticker:hover .tk-run { animation-play-state: paused; }
+  .ticker a { color: var(--text); text-decoration: none; margin-right: 46px; }
+  .ticker a:hover { color: var(--accent); }
+  .ticker a::before { content: "◆ "; color: var(--accent); font-size: 9px; }
+  @keyframes tkRun { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+  body.mobile .ticker { display: none; }
+  .confirm-bar { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 64; display: flex; gap: 10px; align-items: center;
+    background: #0b1d2c; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; box-shadow: 0 10px 40px rgba(0,0,0,.6); max-width: 92vw; }
+  .confirm-bar span { font-size: 14px; }
+  .confirm-bar button { border-radius: 8px; padding: 5px 14px; border: 1px solid var(--line-strong); background: rgba(255,255,255,.04); }
+  .confirm-bar button.yes { border-color: var(--ok); color: var(--ok); }
+  .pick-list { max-height: 46vh; overflow-y: auto; display: grid; gap: 2px; font-size: 12.5px; margin-top: 6px; }
+  .pick-list label { display: flex; gap: 8px; align-items: center; }
+  .pick-list small { color: var(--muted); font-family: var(--mono); }
+  .conn-sec { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .conn-sec .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+  .conn-sec label { font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -499,6 +563,12 @@
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10M10 20v-6h4v6"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-10.5 6.5"/></symbol>
+  <symbol id="i-news" viewBox="0 0 24 24"><rect x="3" y="5" width="15" height="14" rx="2"/><path d="M18 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></symbol>
 </svg>
 
 <header>
@@ -526,6 +596,8 @@
   <div class="col" data-col="center"></div>
   <div class="col" data-col="right"></div>
 </main>
+
+<div class="ticker" id="ticker" hidden><span class="tk-label">NEWS</span><div class="tk-run" id="tk-run"></div></div>
 
 <button class="m-mic" id="m-mic" data-act="mic" title="Tippen zum Sprechen, nochmal tippen zum Senden"><svg class="i"><use href="#i-mic"/></svg></button>
 
@@ -693,6 +765,53 @@
   </section>
 </template>
 
+<template id="tpl-notes">
+  <section class="panel" data-panel="notes">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-note"/></svg>Notizen &amp; Aufgaben</span></div>
+    <div class="panel-body">
+      <div class="tabs"><button class="on" data-act="nt-tab" data-kind="task">Aufgaben</button><button data-act="nt-tab" data-kind="note">Notizen</button><button data-act="nt-tab" data-kind="done">Erledigt</button></div>
+      <div class="nt-list" id="nt-list"><span class="hint">Lade…</span></div>
+      <form class="nt-add" id="nt-add"><input id="nt-text" placeholder="Neue Aufgabe…"><input id="nt-due" placeholder="fällig, z. B. morgen 9"><button class="small-btn" title="Anlegen">+</button></form>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-home">
+  <section class="panel" data-panel="home">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-home"/></svg>Home Assistant</span><button class="small-btn" data-act="ha-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div class="ha-grid" id="ha-grid"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
+<template id="tpl-mail">
+  <section class="panel" data-panel="mail">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-mail"/></svg>Mails</span><button class="small-btn" data-act="ml-read" title="Zusammenfassung vorlesen">Vorlesen</button><button class="small-btn" data-act="ml-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body" id="ml-list" style="max-height:340px;overflow-y:auto"><span class="hint">Lade…</span></div>
+  </section>
+</template>
+
+<template id="tpl-sites">
+  <section class="panel" data-panel="sites">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-globe"/></svg>Websites</span><button class="small-btn" data-act="st-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div class="row-list" id="st-list"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
+<template id="tpl-github">
+  <section class="panel" data-panel="github">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-git"/></svg>GitHub</span><button class="small-btn" data-act="gh-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div class="row-list" id="gh-list"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
+<template id="tpl-news">
+  <section class="panel" data-panel="news">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-news"/></svg>Nachrichten</span><select id="nw-topic" class="small-btn"><option value="">Alle</option></select><button class="small-btn" data-act="nw-read" title="Kurzfassung vorlesen">Vorlesen</button></div>
+    <div class="panel-body" id="nw-list" style="max-height:340px;overflow-y:auto"><span class="hint">Lade…</span></div>
+  </section>
+</template>
+
+
 <!-- ======= Einstellungen ======= -->
 <div class="drawer-bg" id="drawer-bg"></div>
 <aside class="drawer" aria-label="Einstellungen">
@@ -700,7 +819,7 @@
   <div class="drawer-body">
     <h3>Verbindungen</h3>
     <button class="wide-btn" data-act="conn-open"><svg class="i"><use href="#i-plug"/></svg> Verbindungen und Zugangsdaten…</button>
-    <p class="hint">KI-Anbieter, WhatsApp und Kalender. Alles wird nur auf dem Server gespeichert.</p>
+    <p class="hint">KI-Anbieter, Push, Home Assistant, Gmail, Kalender, GitHub, Websites und Nachrichten. Alles wird nur auf dem Server gespeichert.</p>
     <div class="row"><label>Name dieses Geräts</label><input type="text" id="opt-devname" placeholder="z. B. Büro-PC"></div>
 
     <h3>Begrüßung und Start</h3>
@@ -728,6 +847,11 @@
 
     <h3>Alarm-Modus</h3>
     <div class="row"><label>Probealarm</label><span><button class="small-btn" data-act="alarm-test" data-level="gelb">Gelb</button> <button class="small-btn" data-act="alarm-test" data-level="orange">Orange</button> <button class="small-btn" data-act="alarm-test" data-level="rot">Rot</button> <button class="small-btn" data-act="alarm-test-clear">Aus</button></span></div>
+
+    <h3>Laufband und Briefing</h3>
+    <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
+    <div class="row"><label for="opt-briefing">Morgen-Briefing auf diesem Gerät abspielen</label><input type="checkbox" class="switch" id="opt-briefing"></div>
+    <button class="wide-btn" data-act="briefing-now">Briefing jetzt abspielen</button>
 
     <h3>Kacheln</h3>
     <div id="panel-toggles"></div>
@@ -861,6 +985,109 @@
       <li>Ganz nach unten zu „Kalender integrieren“ scrollen.</li>
       <li>„Privatadresse im iCal-Format“ kopieren und hier einfügen. Für mehrere Kalender je eine Zeile.</li>
       <li>Der Link ist geheim: Wer ihn kennt, kann deine Termine lesen. Hier liegt er nur auf dem Server.</li></ol></details>
+    <h3>Benachrichtigungen aufs Handy</h3>
+    <div class="conn-sec">
+      <div class="row"><label>Kanal</label><select data-f="push_channel" style="width:auto"><option value="auto">Automatisch (Home-Assistant-App, sonst WhatsApp)</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="beide">Beide</option></select></div>
+      <div class="conn-grid" style="margin-top:6px">
+        <div><label>Ruhezeit des Servers von (nachts nur Push, kein Ton, kein Licht)</label><input type="text" data-f="quiet_from" placeholder="23:00"></div>
+        <div><label>bis</label><input type="text" data-f="quiet_to" placeholder="07:00"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="push">Test-Push senden</button><span class="st"></span></div>
+    </div>
+
+    <h3>Home Assistant</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Adresse von außen (z. B. https://….ui.nabu.casa)</label><input type="text" data-f="ha_url" placeholder="https://homeassistant.example.org"></div>
+        <div><label>Langlebiges Zugriffstoken</label><input type="password" data-f="ha_token" autocomplete="new-password"></div>
+        <div><label>Push an Handy (notify-Dienst, z. B. mobile_app_pixel_7)</label><input type="text" data-f="ha_notify" placeholder="mobile_app_mein_handy"></div>
+        <div><label>Licht, das bei Alarm blinkt (light.…, mehrere mit Komma)</label><input type="text" data-f="ha_alarm_light" placeholder="light.wohnzimmer"></div>
+      </div>
+      <label>Geräte in der Kachel (eine Entität pro Zeile)</label>
+      <textarea data-f="ha_entities" rows="3" placeholder="light.wohnzimmer&#10;switch.kaffeemaschine&#10;sensor.temperatur_buero"></textarea>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ha">Testen</button><button class="small-btn" data-act="ha-pick">Geräte auswählen…</button><button class="small-btn" data-act="c2-clear" data-fields="ha_url,ha_token">löschen</button><span class="st"></span></div>
+      <div class="pick-list" id="ha-pick" hidden></div>
+      <details><summary>So bekommst du Adresse und Token</summary><ol>
+        <li>Jarvis läuft im Internet, Home Assistant meist zu Hause. Jarvis braucht deshalb die Adresse, unter der dein Home Assistant von außen erreichbar ist: mit Home Assistant Cloud unter Einstellungen → Home Assistant Cloud → „Fernsteuerung“ (Adresse endet auf <code>ui.nabu.casa</code>), sonst deine eigene Adresse.</li>
+        <li>In Home Assistant unten links auf deinen Namen (Profil) klicken, oben den Reiter „Sicherheit“ wählen.</li>
+        <li>Ganz unten bei „Langlebige Zugriffstoken“ auf „Token erstellen“, Namen „Jarvis“ eingeben, Token kopieren. Er wird nur einmal angezeigt.</li>
+        <li>Adresse und Token hier eintragen, „Speichern“, dann „Testen“.</li>
+        <li>Push aufs Handy: Home-Assistant-App auf dem Handy installieren und anmelden. In Home Assistant unter Entwicklerwerkzeuge → Aktionen nach „notify.mobile_app“ suchen. Den Teil hinter „notify.“ hier eintragen.</li>
+        <li>„Geräte auswählen…“ zeigt alle Geräte. Haken setzen, dann „Speichern“.</li></ol></details>
+    </div>
+
+    <h3>Gmail (lesen, zusammenfassen, Antworten nach deinem OK)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Gmail-Adresse</label><input type="text" data-f="gmail_user" placeholder="name@gmail.com" autocomplete="off"></div>
+        <div><label>App-Passwort (16 Zeichen)</label><input type="password" data-f="gmail_password" autocomplete="new-password"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="gmail">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="gmail_user,gmail_password">löschen</button><span class="st"></span></div>
+      <details><summary>So bekommst du das App-Passwort</summary><ol>
+        <li>Für App-Passwörter muss die Bestätigung in zwei Schritten an deinem Google-Konto aktiv sein: <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">myaccount.google.com → Bestätigung in zwei Schritten</a>.</li>
+        <li>Öffne <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>.</li>
+        <li>Als Namen „Jarvis“ eingeben, auf „Erstellen“ klicken. Google zeigt ein Passwort aus 16 Buchstaben.</li>
+        <li>Deine Gmail-Adresse und dieses Passwort hier eintragen, „Speichern“, dann „Testen“.</li>
+        <li>Jarvis liest nur und markiert nichts als gelesen. Gesendet wird erst, wenn du im HUD auf „Senden“ klickst oder auf die Rückfrage mit „Ja“ antwortest.</li></ol></details>
+    </div>
+
+    <h3>Google Kalender (lesen und Termine eintragen)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Client-ID</label><input type="text" data-f="gcal_client_id" placeholder="….apps.googleusercontent.com" autocomplete="off"></div>
+        <div><label>Clientschlüssel</label><input type="password" data-f="gcal_client_secret" autocomplete="new-password"></div>
+        <div><label>Termine eintragen in (Kalender-ID, leer = Hauptkalender)</label><input type="text" data-f="gcal_target" placeholder="primary"></div>
+        <div><label>Nur diese Kalender anzeigen (Namen, mit Komma; leer = alle sichtbaren)</label><input type="text" data-f="gcal_calendars"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
+      <div id="g-code-box" hidden style="margin-top:8px">
+        <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/?…) und füge sie hier ein:</label>
+        <input type="text" id="g-code" placeholder="http://127.0.0.1:53682/?state=…&amp;code=…">
+        <div class="conn-actions"><button class="small-btn" data-act="g-code">Übernehmen</button></div>
+      </div>
+      <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
+        <li>Öffne <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com → Neues Projekt</a>, Name „Jarvis“, „Erstellen“.</li>
+        <li>Öffne <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> und klicke „Aktivieren“.</li>
+        <li>Öffne <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Google Auth Platform</a> → „Jetzt starten“. App-Name „Jarvis“, deine E-Mail, Zielgruppe „Extern“, speichern.</li>
+        <li>Unter „Zielgruppe“ auf „App veröffentlichen“ klicken (Status „In Produktion“). Sonst meldet Google dich nach 7 Tagen ab.</li>
+        <li>Unter „Clients“ → „Client erstellen“, Anwendungstyp „Desktop-App“, Name „Jarvis“. Client-ID und Clientschlüssel hier eintragen, „Speichern“.</li>
+        <li>„Mit Google verbinden…“ klicken. Google warnt „App nicht überprüft“: auf „Erweitert“ → „Zu Jarvis wechseln“ klicken (es ist deine eigene App) und den Kalender-Zugriff erlauben.</li>
+        <li>Die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“.</li>
+        <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li></ol></details>
+    </div>
+
+    <h3>GitHub</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Zugriffstoken (nur lesen)</label><input type="password" data-f="github_token" autocomplete="new-password"></div>
+        <div><label>Repositories (besitzer/name, mit Komma; leer = 5 zuletzt geänderte)</label><input type="text" data-f="github_repos" placeholder="besitzer/projekt"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="github">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="github_token">löschen</button><span class="st"></span></div>
+      <details><summary>So bekommst du das Token</summary><ol>
+        <li>Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Fine-grained token erstellen</a>.</li>
+        <li>Name „Jarvis“, Ablaufdatum nach Wunsch, bei „Repository access“ die gewünschten Repositories wählen.</li>
+        <li>Unter „Permissions“ jeweils „Read-only“: Contents, Pull requests, Checks (falls angeboten), Commit statuses. Metadata ist automatisch dabei.</li>
+        <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
+    </div>
+
+    <h3>Eigene Websites überwachen</h3>
+    <div class="conn-sec">
+      <label>Eine Adresse pro Zeile. Prüfung alle 5 Minuten, Alarm bei Ausfall, Warnung 14 Tage vor Ablauf des Zertifikats.</label>
+      <textarea data-f="sites" rows="3" placeholder="https://www.example.org&#10;https://shop.example.org"></textarea>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="sites">Jetzt prüfen</button><span class="st"></span></div>
+    </div>
+
+    <h3>Nachrichten, Websuche und Briefing</h3>
+    <div class="conn-sec">
+      <label>RSS-Quellen (eine pro Zeile, leer = Tagesschau und heise)</label>
+      <textarea data-f="news_feeds" rows="3" placeholder="https://www.tagesschau.de/index~rss2.xml&#10;https://www.heise.de/rss/heise-top-atom.xml"></textarea>
+      <label>Themen (eine Zeile je Thema: Name: Stichwort, Stichwort)</label>
+      <textarea data-f="news_topics" rows="3" placeholder="Technik: KI, Apple, Software&#10;Region: Berlin, Brandenburg"></textarea>
+      <div class="row"><label>Nur Meldungen zu meinen Themen zeigen</label><input type="checkbox" class="switch" data-f="news_only_topics"></div>
+      <div class="row"><label>Jarvis sucht selbst im Internet, wenn eine Frage aktuelle Infos braucht</label><input type="checkbox" class="switch" data-f="search_auto" data-default="1"></div>
+      <div class="row"><label>Morgen-Briefing</label><select data-f="briefing_auto" style="width:auto"><option value="morgens">Beim ersten Öffnen am Morgen und nach dem Wecker</option><option value="aus">Nur auf Zuruf („Jarvis, Briefing“)</option></select></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="news">Quellen testen</button><span class="st"></span></div>
+    </div>
   </div>
 </section>
 
@@ -871,6 +1098,28 @@
     <input type="search" id="hist-q" placeholder="Suchen… (mehrere Wörter möglich)" style="margin:6px 0 10px">
     <div class="hint" id="hist-info"></div>
     <div class="hist-wrap"><div class="hist-res" id="hist-res"></div><div class="hist-ctx" id="hist-ctx"><span class="hint">Treffer anklicken, um das Gespräch drumherum zu sehen.</span></div></div>
+  </div>
+</section>
+
+<div class="confirm-bar" id="confirm-bar" hidden><span id="cf-text"></span><button class="yes" data-act="cf-yes">Ja</button><button data-act="cf-no">Nein</button></div>
+
+<div class="dlg-bg" id="ml-bg" hidden data-act="ml-close"></div>
+<section class="dlg" id="ml-dlg" hidden role="dialog" aria-label="Mail">
+  <div class="drawer-head"><h2 id="ml-subj">Mail</h2><button class="icon-btn" data-act="ml-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body">
+    <div class="hint" id="ml-from"></div>
+    <div class="ml-sum" id="ml-sum" hidden></div>
+    <div class="ml-body" id="ml-body"></div>
+    <div class="conn-actions"><button class="small-btn" data-act="ml-sum">Zusammenfassen</button><button class="small-btn" data-act="ml-reply-open">Antworten</button></div>
+    <div class="ml-reply" id="ml-reply" hidden>
+      <label class="hint">Was soll in der Antwort stehen? (Stichworte genügen, Jarvis formuliert)</label>
+      <textarea id="ml-instr" rows="2" placeholder="z. B. Danke, Donnerstag passt mir, ich bringe die Unterlagen mit"></textarea>
+      <div class="conn-actions"><button class="small-btn" data-act="ml-draft">Entwurf erstellen</button><span class="st" id="ml-st"></span></div>
+      <label class="hint">An</label><input id="ml-to">
+      <label class="hint">Betreff</label><input id="ml-rsubj">
+      <label class="hint">Text (frei bearbeitbar)</label><textarea id="ml-rbody" rows="9"></textarea>
+      <div class="conn-actions"><button class="small-btn" data-act="ml-send">Senden…</button></div>
+    </div>
   </div>
 </section>
 
@@ -888,6 +1137,12 @@ const PANELS = {
   camera:  { name: "Kamera & Bildschirm" },
   core:    { name: "Jarvis-Kern" },
   chat:    { name: "Unterhaltung" },
+  notes:   { name: "Notizen & Aufgaben" },
+  home:    { name: "Home Assistant", hide: true },
+  mail:    { name: "Mails", hide: true },
+  sites:   { name: "Websites", hide: true },
+  github:  { name: "GitHub", hide: true },
+  news:    { name: "Nachrichten", hide: true },
 };
 const DEFAULT_LAYOUT = {
   left: ["system", "weather", "camera"],
@@ -897,7 +1152,7 @@ const DEFAULT_LAYOUT = {
   widthLeft: 300, widthRight: 400,
 };
 const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false, mobile: "auto",
-  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, wakeWord: "Jarvis", wakeSens: 1, followup: 8, quietFrom: "", quietTo: "", deviceName: "",
+  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, wakeWord: "Jarvis", wakeSens: 1, followup: 8, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
   wx: { forecast: true, radar: true, warn: true } };
 let TITLE = "Sir";
 
@@ -951,7 +1206,7 @@ function normalizeLayout() {
     layout[c] = (layout[c] || []).filter(id => PANELS[id] && !seen.has(id) && seen.add(id));
   }
   layout.hidden = (layout.hidden || []).filter(id => PANELS[id]);
-  for (const id of Object.keys(PANELS)) if (!seen.has(id)) (id === "core" ? layout.center : layout.right).push(id);
+  for (const id of Object.keys(PANELS)) if (!seen.has(id)) { (id === "core" ? layout.center : layout.right).push(id); if (PANELS[id].hide) layout.hidden.push(id); }
 }
 
 function renderLayout() {
@@ -1235,14 +1490,10 @@ async function send(text, opts = {}) {
   const userMsg = { role: "user", content: text, time: nowTime() };
   history.push(userMsg); saveHistory(); renderMessages(); sfx("send");
   if (typeof mirrorMsg !== "undefined") mirrorMsg(userMsg);
-  // Timer, Wecker, Erinnerungen erledigt der Server direkt (ohne Sprachmodell)
-  const said = typeof tryIntent !== "undefined" ? await tryIntent(text) : null;
-  if (said) {
-    const bm = { role: "assistant", content: said, time: nowTime() };
-    history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm); sfx("confirm");
-    if (settings.voice) speak(said); else { setCore(""); wake.resumeAfterSpeech(); if (lastVoice) startFollowup(); }
-    return;
-  }
+  // Timer, Notizen, Geräte, Mails, Termine, Websuche usw. erledigt der Server direkt (ohne Sprachmodell)
+  setCore("thinking", "Prüft…");
+  const said = typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null;
+  if (said) { sfx("confirm"); showAnswer(typeof said === "string" ? { say: said } : said); return; }
   const bot = { role: "assistant", content: "", time: nowTime() };
   const box = $("#messages"); const el = msgEl(bot); box.appendChild(el); box.scrollTop = box.scrollHeight;
   el.querySelector(".content").innerHTML = '<span class="hint">Jarvis denkt nach…</span>';
@@ -2196,7 +2447,7 @@ async function poll() {
     const r = await fetch("/j/poll?" + q, { cache: "no-store" });
     if (!r.ok) throw 0;
     const d = await r.json(); const first = !J.polled;
-    J.ok = true; J.polled = true; J.last = d.last; J.items = d.items || []; J.alarms = d.alarms || []; J.devices = d.devices || [];
+    J.ok = true; J.polled = true; J.last = d.last; J.items = d.items || []; J.alarms = d.alarms || []; J.devices = d.devices || []; J.quiet = !!d.quiet;
     J.skew = d.now * 1000 - Date.now();
     if (!first) for (const e of d.events || []) onServerEvent(e);
     else { const f = J.items.find(i => i.state === "fired"); if (f) RING.start(f, true); }
@@ -2346,8 +2597,8 @@ function applyAlarms(first, fresh) {
   for (const a of open) {
     const key = a.id + ":" + a.level; if (spoken[key]) continue;
     spoken[key] = Date.now();
-    SFX.play(a.level);
-    if (settings.voice) { const t = TITLE; setTimeout(() => speak(`${a.level === "rot" ? "Achtung" : "Verzeihung"}, ${t}. ${a.level === "gelb" ? "Ein Hinweis" : a.level === "orange" ? "Eine Warnung" : "Kritische Warnung"}: ${a.text}.`), first ? 2500 : 300); }
+    if (!J.quiet) SFX.play(a.level);
+    if (settings.voice && !J.quiet) { const t = TITLE; setTimeout(() => speak(`${a.level === "rot" ? "Achtung" : "Verzeihung"}, ${t}. ${a.level === "gelb" ? "Ein Hinweis" : a.level === "orange" ? "Eine Warnung" : "Kritische Warnung"}: ${a.text}.`), first ? 2500 : 300); }
     break;
   }
   for (const k of Object.keys(spoken)) if (Date.now() - spoken[k] > 7 * 864e5) delete spoken[k];
@@ -2639,6 +2890,11 @@ async function runBoot(force) {
       await check("Externe KI", async () => st.ai.configured ? ["ok", st.ai.providers.join(" › ").toUpperCase()] : ["off", "nicht eingerichtet"]);
       await check("Kalender", async () => st.calendars ? ["ok", st.calendars + " verbunden"] : ["off", "nicht eingerichtet"]);
       await check("WhatsApp", async () => st.whatsapp ? ["ok", "BEREIT"] : ["off", "nicht eingerichtet"]);
+      await check("Home Assistant", async () => { if (!st.ha) return ["off", "nicht eingerichtet"]; const h = await (await fetch("/j/ha", { cache: "no-store" })).json(); return h.error ? ["miss", "keine Antwort"] : ["ok", "VERBUNDEN"]; });
+      await check("Postfach", async () => st.gmail ? ["ok", "EINGERICHTET"] : ["off", "nicht eingerichtet"]);
+      await check("Google Kalender", async () => st.gcal ? ["ok", "VERBUNDEN"] : ["off", "nicht eingerichtet"]);
+      await check("GitHub", async () => st.github ? ["ok", "EINGERICHTET"] : ["off", "nicht eingerichtet"]);
+      await check("Websites", async () => { if (!st.sites) return ["off", "keine eingetragen"]; const w = (await (await fetch("/j/sites", { cache: "no-store" })).json()).sites; const bad = w.filter(x => x.ok === false); return bad.length ? ["miss", bad.length + " gestört"] : ["ok", w.length + " ONLINE"]; });
     }
     await check("Wetter", async () => lastWx ? ["ok", lastWx.temp + " " + lastWx.place] : ["miss", "nicht verfügbar"]);
     await check("Mikrofon", async () => { const p = await navigator.permissions?.query({ name: "microphone" }).catch(() => null); return p && p.state === "denied" ? ["miss", "gesperrt"] : ["ok", p ? (p.state === "granted" ? "FREIGEGEBEN" : "FRAGT NACH") : "?"]; });
@@ -2668,7 +2924,8 @@ async function startSequence() {
   const missing = await runBoot(false);
   const t = TITLE;
   const prefix = bootMode() === "lang" ? (missing.length ? `Systeme bereit, ${t}. Nicht verfügbar: ${missing.join(", ")}.` : "") : "";
-  greet(prefix);
+  await greet(prefix);
+  if (typeof BRIEF !== "undefined") BRIEF.play(false);
 }
 
 /* ================= Einstellungen (Phase 1) ================= */
@@ -2726,6 +2983,350 @@ document.addEventListener("submit", async e => {
   importHistoryOnce();
 })();
 startSequence();
+</script>
+<script>
+"use strict";
+/* =====================================================================
+   Phase 2: Rückfragen, Ansagen, Notizen und Aufgaben, Home Assistant,
+   Mails, Websites, GitHub, Nachrichten und Laufband, Briefing,
+   weitere Verbindungen
+   ===================================================================== */
+const P2 = { status: null };
+const ago = ts => { const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? "gerade" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " T"; };
+const vis = id => { const el = document.querySelector(`[data-panel="${id}"]`); return el && !el.hidden && el.isConnected; };
+
+/* ---------- Antwort aus dem Server-Befehl anzeigen und sprechen ---------- */
+function showAnswer(j) {
+  const content = j.display || j.say; if (!content) return;
+  const bm = { role: "assistant", content, time: nowTime() };
+  history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
+  if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
+  if (settings.voice) speak(j.say || content); else { setCore(""); wake.resumeAfterSpeech(); if (lastVoice) startFollowup(); }
+}
+async function fetchBriefing() {
+  try { const j = await (await jpost("/j/briefing", { tz: TZ, weather: lastWx })).json(); return j.text || ""; } catch { return ""; }
+}
+/* tryIntent der Phase 1 erweitern: jeder Text geht zuerst an den Server (Timer, Notizen, Geräte, Mails, Termine, Suche …) */
+tryIntent = async function (text, full) {
+  try {
+    const r = await jpost("/j/intent", { text, tz: TZ }); if (!r.ok) return null;
+    const j = await r.json(); if (!j.handled) return null;
+    if (j.briefing) { const b = await fetchBriefing(); j.say = b || "Das Briefing ist gerade nicht verfügbar."; j.display = j.say; }
+    poll(); if (j.confirm === undefined) CONFIRM.hide();
+    return full ? j : (j.say || "Erledigt.");
+  } catch { return null; }
+};
+
+/* ---------- Rückfrage-Leiste (Ja / Nein) ---------- */
+const CONFIRM = {
+  cur: null,
+  show(c) { this.cur = c; $("#cf-text").textContent = c.text; $("#confirm-bar").hidden = false; SFX.play("open"); },
+  hide() { this.cur = null; $("#confirm-bar").hidden = true; },
+  async answer(yes) {
+    const c = this.cur; if (!c) return; this.hide();
+    try {
+      const j = await (await jpost("/j/confirm", { id: c.id, yes })).json();
+      SFX.play(j.ok ? "confirm" : "error"); showAnswer({ say: j.say });
+    } catch { SFX.play("error"); toast("Server nicht erreichbar"); }
+  },
+};
+
+/* ---------- Server-Ereignisse: Ansagen, Notizen ---------- */
+const _p1OnEvent = onServerEvent;
+onServerEvent = function (e) {
+  _p1OnEvent(e);
+  if (e.type === "announce") {
+    toast(e.data.text);
+    const me = !e.data.speaker || e.data.speaker === DEVICE_ID;
+    if (me && !e.data.quiet && !J.quiet) { SFX.play("reminder"); if (settings.voice && !isSpeaking() && !abortCtl) setTimeout(() => speak(e.data.text), 600); }
+    if (e.data.source === "GitHub") loadGithub(); if (e.data.source === "Website") loadSites();
+  } else if (e.type === "notes") loadNotes();
+};
+
+/* ---------- Notizen und Aufgaben ---------- */
+const NT = { kind: "task", rows: [] };
+async function loadNotes() {
+  const box = $("#nt-list"); if (!box) return;
+  try {
+    const q = NT.kind === "done" ? "?kind=task&done=1" : "?kind=" + NT.kind;
+    NT.rows = (await (await fetch("/j/notes" + q, { cache: "no-store" })).json()).notes || [];
+  } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+  const rows = NT.kind === "done" ? NT.rows.filter(r => r.done).slice(0, 50) : NT.rows;
+  if (!rows.length) { box.innerHTML = `<span class="hint">${NT.kind === "note" ? "Keine Notizen. Sag z. B. „Jarvis, notiere …“." : NT.kind === "done" ? "Noch nichts erledigt." : "Keine offenen Aufgaben. Sag z. B. „Neue Aufgabe: Steuer machen bis Freitag“."}</span>`; return; }
+  const now = Date.now() / 1000;
+  box.innerHTML = rows.map(r => `<div class="nt-item ${r.done ? "done" : ""}">
+    ${r.kind === "task" ? `<input type="checkbox" data-act="nt-done" data-id="${r.id}" ${r.done ? "checked" : ""}>` : `<svg class="i" style="color:var(--accent)"><use href="#i-note"/></svg>`}
+    <span data-act="nt-edit" data-id="${r.id}" title="Zum Bearbeiten anklicken">${escapeHtml(r.text)}${r.due ? `<small class="${r.due < now && !r.done ? "late" : ""}">fällig ${fmtWhen(r.due)}</small>` : r.kind === "note" ? `<small>${new Date(r.ts * 1000).toLocaleDateString("de-DE")}</small>` : ""}</span>
+    <button class="x-btn" data-act="nt-del" data-id="${r.id}" title="Löschen"><svg class="i"><use href="#i-x"/></svg></button></div>`).join("");
+}
+
+/* ---------- Home Assistant ---------- */
+const HA_WORD = { on: "an", off: "aus", open: "offen", closed: "zu", locked: "verriegelt", unlocked: "offen", unavailable: "—", playing: "spielt", paused: "Pause", idle: "bereit", home: "zu Hause", not_home: "weg" };
+async function loadHA() {
+  const box = $("#ha-grid"); if (!box) return;
+  let j; try { j = await (await fetch("/j/ha", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+  if (!j.configured) { box.innerHTML = '<span class="hint">Nicht verbunden. Einstellungen → Verbindungen → Home Assistant.</span>'; return; }
+  if (j.error && !j.entities.length) { box.innerHTML = `<span class="hint">Home Assistant: ${escapeHtml(j.error)}</span>`; return; }
+  if (!j.entities.length) { box.innerHTML = '<span class="hint">Noch keine Geräte gewählt. Einstellungen → Verbindungen → Home Assistant → „Geräte auswählen…“.</span>'; return; }
+  box.innerHTML = j.entities.map(e => {
+    const on = ["on", "open", "unlocked", "playing", "home"].includes(e.state);
+    const val = HA_WORD[e.state] || (e.state + (e.unit ? " " + e.unit : ""));
+    return `<button class="ha-tile ${on ? "on" : ""} ${e.critical ? "crit" : ""}" ${e.toggle ? `data-act="ha-tap" data-id="${escapeHtml(e.id)}" data-crit="${e.critical ? 1 : ""}" data-name="${escapeHtml(e.name)}"` : "disabled"}>${escapeHtml(e.name)}<b>${escapeHtml(val)}</b></button>`;
+  }).join("") + (j.missing && j.missing.length ? `<span class="hint" style="grid-column:1/-1">Nicht gefunden: ${escapeHtml(j.missing.join(", "))}</span>` : "");
+}
+async function haTap(b) {
+  if (b.dataset.crit && !confirm(`${b.dataset.name} wirklich schalten?`)) return;
+  b.style.opacity = .5;
+  try { const j = await (await jpost("/j/ha/act", { entity_id: b.dataset.id, action: "toggle", confirmed: !!b.dataset.crit })).json(); SFX.play(j.ok ? "confirm" : "error"); if (!j.ok) toast(j.msg || "Fehler"); } catch { SFX.play("error"); }
+  setTimeout(loadHA, 700);
+}
+
+/* ---------- Mails ---------- */
+const ML = { cur: null, draft: null };
+async function loadMail(refresh) {
+  const box = $("#ml-list"); if (!box) return;
+  let j; try { j = await (await fetch("/j/mail" + (refresh ? "?refresh=1" : ""), { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+  if (!j.configured) { box.innerHTML = '<span class="hint">Nicht verbunden. Einstellungen → Verbindungen → Gmail.</span>'; return; }
+  if (j.error) { box.innerHTML = `<span class="hint">Postfach: ${escapeHtml(j.error)}</span>`; return; }
+  const list = [...j.list.filter(m => m.unread), ...j.list.filter(m => !m.unread)].slice(0, 25);
+  box.innerHTML = `<div class="hint" style="margin-bottom:6px">${j.unread} ungelesen</div>` + (list.map(m => `<button class="ml-item ${m.unread ? "unread" : ""}" data-act="ml-open" data-uid="${m.uid}"><b>${escapeHtml(m.from)}</b> ${escapeHtml(m.subject)}<small>${m.ts ? fmtWhen(m.ts) : ""}</small></button>`).join("") || '<span class="hint">Posteingang leer.</span>');
+}
+const ML_DLG = on => { $("#ml-dlg").hidden = $("#ml-bg").hidden = !on; if (!on) ML.cur = null; };
+async function openMail(uid) {
+  ML_DLG(true); $("#ml-subj").textContent = "Lade…"; $("#ml-from").textContent = ""; $("#ml-body").textContent = ""; $("#ml-sum").hidden = true; $("#ml-reply").hidden = true;
+  try {
+    const r = await fetch("/j/mail/" + uid, { cache: "no-store" }); const m = await r.json(); if (!r.ok) throw new Error(m.detail);
+    ML.cur = m; $("#ml-subj").textContent = m.subject || "(ohne Betreff)"; $("#ml-from").textContent = `${m.from} <${m.addr}> · ${m.date}`; $("#ml-body").textContent = m.text;
+  } catch (e) { $("#ml-subj").textContent = "Fehler"; $("#ml-body").textContent = String(e.message || e); }
+}
+async function mailAct(act) {
+  const m = ML.cur, st = $("#ml-st");
+  if (act === "ml-sum" && m) {
+    $("#ml-sum").hidden = false; $("#ml-sum").textContent = "Fasse zusammen…";
+    try { const j = await (await fetch(`/j/mail/${m.uid}?summary=1`)).json(); $("#ml-sum").textContent = j.summary || "Keine Zusammenfassung."; if (settings.voice && j.summary) speak(j.summary); } catch { $("#ml-sum").textContent = "Fehler."; }
+  } else if (act === "ml-reply-open") { $("#ml-reply").hidden = false; $("#ml-instr").focus(); }
+  else if (act === "ml-draft" && m) {
+    st.className = "st"; st.textContent = "Jarvis formuliert…";
+    try {
+      const d = await (await jpost("/j/mail/draft", { uid: m.uid, instruction: $("#ml-instr").value })).json();
+      ML.draft = d; $("#ml-to").value = d.to; $("#ml-rsubj").value = d.subject; $("#ml-rbody").value = d.body; st.textContent = "Entwurf fertig. Bitte prüfen.";
+    } catch { st.className = "st bad"; st.textContent = "Entwurf fehlgeschlagen."; }
+  } else if (act === "ml-send") {
+    const to = $("#ml-to").value.trim(), body = $("#ml-rbody").value;
+    if (!to || !body.trim()) return toast("Empfänger und Text fehlen");
+    if (!confirm(`Diese Mail jetzt an ${to} senden?`)) return;
+    try {
+      const j = await (await jpost("/j/mail/send", { to, subject: $("#ml-rsubj").value, body, in_reply_to: ML.draft?.in_reply_to || "", references: ML.draft?.references || "" })).json();
+      if (j.ok) { SFX.play("confirm"); toast("Gesendet"); ML_DLG(false); loadMail(true); } else { SFX.play("error"); st.className = "st bad"; st.textContent = j.msg || "Senden fehlgeschlagen."; }
+    } catch { SFX.play("error"); }
+  } else if (act === "ml-read") {
+    toast("Lese das Postfach…"); const j = await tryIntent("Lies meine Mails", true); if (j) showAnswer(j);
+  }
+}
+
+/* ---------- Websites ---------- */
+function spark(hist) {
+  if (!hist || hist.length < 2) return "";
+  const t0 = hist[0][0], t1 = hist[hist.length - 1][0] || t0 + 1, max = Math.max(200, ...hist.map(h => h[1]));
+  const pts = hist.filter(h => h[1] >= 0).map(h => `${((h[0] - t0) / (t1 - t0) * 100).toFixed(1)},${(18 - h[1] / max * 16).toFixed(1)}`).join(" ");
+  const fails = hist.filter(h => h[1] < 0).map(h => `<rect x="${((h[0] - t0) / (t1 - t0) * 100).toFixed(1)}" y="0" width="1" height="18" fill="var(--bad)"/>`).join("");
+  return `<svg viewBox="0 0 100 18" preserveAspectRatio="none">${fails}<polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>`;
+}
+async function loadSites() {
+  const box = $("#st-list"); if (!box) return;
+  let j; try { j = await (await fetch("/j/sites", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+  if (!j.sites.length) { box.innerHTML = '<span class="hint">Keine Websites eingetragen. Einstellungen → Verbindungen → Websites.</span>'; return; }
+  box.innerHTML = j.sites.map(s => `<div class="site-row"><span class="dot ${s.ok === undefined ? "" : s.ok ? "ok" : "bad"}"></span>
+    <span><a href="${escapeHtml(s.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${escapeHtml(s.host)}</a>
+    <small>${s.ok === undefined ? "noch nicht geprüft" : s.ok ? s.ms + " ms" : escapeHtml(s.err || "Fehler")}${s.uptime != null ? " · " + s.uptime + " % in 24 h" : ""}${s.ssl_days != null ? " · Zertifikat " + Math.floor(s.ssl_days) + " T" : ""}</small>${spark(s.history)}</span>
+    <small>${s.ts ? ago(s.ts) : ""}</small></div>`).join("");
+}
+
+/* ---------- GitHub ---------- */
+const REV = { APPROVED: "✓ freigegeben", CHANGES_REQUESTED: "± Änderungen", COMMENTED: "💬", DISMISSED: "verworfen" };
+async function loadGithub(refresh) {
+  const box = $("#gh-list"); if (!box) return;
+  let j; try { j = await (await fetch("/j/github" + (refresh ? "?refresh=1" : ""), { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+  if (!j.configured) { box.innerHTML = '<span class="hint">Nicht verbunden. Einstellungen → Verbindungen → GitHub.</span>'; return; }
+  if (!j.repos.length) { box.innerHTML = `<span class="hint">${j.error ? escapeHtml(j.error) : "Lade…"}</span>`; return; }
+  box.innerHTML = j.repos.map(r => r.error ? `<div class="gh-repo"><b>${escapeHtml(r.name)}</b><div class="hint">${escapeHtml(r.error)}</div></div>` : `<div class="gh-repo">
+    <a href="${escapeHtml(r.url)}" target="_blank" rel="noopener"><span class="dot ${r.checks}" title="Prüfungen auf ${escapeHtml(r.branch)}"></span>${escapeHtml(r.name)}</a>
+    ${r.prs.map(p => `<div class="gh-pr"><span class="dot ${p.checks}"></span><a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">#${p.number} ${escapeHtml(p.title)}</a>${p.reviews.slice(-1).map(v => `<span class="gh-rev ${v.state}">${REV[v.state] || v.state}</span>`).join("")}</div>`).join("") || '<div class="hint">Keine offenen Pull Requests.</div>'}
+    ${r.commits.slice(0, 2).map(c => `<div class="gh-commit"><a href="${escapeHtml(c.url)}" target="_blank" rel="noopener">${c.sha} ${escapeHtml(c.msg)}</a><span>${ago(Date.parse(c.date) / 1000)}</span></div>`).join("")}</div>`).join("");
+}
+
+/* ---------- Nachrichten und Laufband ---------- */
+const NW = { items: [], topics: [] };
+async function loadNews() {
+  const topic = $("#nw-topic") ? $("#nw-topic").value : "";
+  try {
+    const j = await (await fetch("/j/news" + (topic ? "?topic=" + encodeURIComponent(topic) : ""), { cache: "no-store" })).json();
+    NW.items = j.items || []; NW.topics = j.topics || [];
+    const sel = $("#nw-topic"); if (sel && sel.options.length - 1 !== NW.topics.length) sel.innerHTML = '<option value="">Alle</option>' + NW.topics.map(t => `<option>${escapeHtml(t)}</option>`).join("");
+    if (sel) sel.value = topic;
+  } catch { return; }
+  const box = $("#nw-list");
+  if (box) box.innerHTML = NW.items.slice(0, 40).map(i => `<a class="nw-item" href="${escapeHtml(i.link || "#")}" target="_blank" rel="noopener">${(i.topics || []).map(t => `<span class="chip">${escapeHtml(t)}</span>`).join("")}${escapeHtml(i.title)}<br><small>${escapeHtml(i.source)} · ${ago(i.ts)}</small></a>`).join("") || '<span class="hint">Keine Meldungen.</span>';
+  renderTicker();
+}
+function renderTicker() {
+  const on = settings.ticker !== false && NW.items.length;
+  $("#ticker").hidden = !on; if (!on) return;
+  const items = NW.items.slice(0, 20);
+  $("#tk-run").innerHTML = items.map(i => `<a href="${escapeHtml(i.link || "#")}" target="_blank" rel="noopener">${escapeHtml(i.title)}</a>`).join("");
+  $("#tk-run").style.setProperty("--tk-dur", Math.max(60, items.reduce((n, i) => n + i.title.length, 0) / 7) + "s");
+}
+
+/* ---------- Briefing ---------- */
+const BRIEF = {
+  running: false,
+  async play(force) {
+    if (this.running) return; this.running = true;
+    try {
+      if (!force) {
+        if (settings.briefing === false) return;
+        const d = await (await fetch("/j/briefing/due", { cache: "no-store" })).json(); if (!d.due) return;
+      }
+      setCore("thinking", "Briefing…");
+      const text = await fetchBriefing(); if (!text) { setCore(""); return; }
+      const m = { role: "assistant", content: text, time: nowTime() };
+      history.push(m); saveHistory(); renderMessages(); mirrorMsg(m);
+      if (settings.voice && await audioReady()) { while (isSpeaking()) await new Promise(r => setTimeout(r, 400)); speak(text); } else setCore("");
+    } catch { setCore(""); } finally { this.running = false; }
+  },
+};
+/* Nach dem Wecker: Briefing, falls heute noch nicht gehört */
+const _ringAction = RING.action.bind(RING);
+RING.action = async function (what) { const it = this.item; await _ringAction(what); if (what === "stop" && it && it.kind === "alarm") setTimeout(() => BRIEF.play(false), 1500); };
+
+/* ---------- Kacheln einblenden, sobald ein Dienst verbunden ist ---------- */
+function autoShowPanels(st) {
+  const map = { home: st.ha, mail: st.gmail, github: st.github, sites: st.sites > 0 };
+  let changed = false;
+  for (const [id, on] of Object.entries(map)) {
+    const k = "jarvis.p2shown." + id;
+    if (on && !localStorage.getItem(k)) { localStorage.setItem(k, "1"); if (layout.hidden.includes(id)) { layout.hidden = layout.hidden.filter(x => x !== id); changed = true; } }
+  }
+  if (changed && !isMobileDev()) { saveLayout(); renderLayout(); refreshPanels(); }
+}
+function refreshPanels() { loadNotes(); loadNews(); if (vis("home")) loadHA(); if (vis("mail")) loadMail(); if (vis("sites")) loadSites(); if (vis("github")) loadGithub(); }
+const _p1RenderLayout = renderLayout;
+renderLayout = function () { _p1RenderLayout(); clearTimeout(renderLayout._t); renderLayout._t = setTimeout(refreshPanels, 80); };
+
+/* ---------- Verbindungen: weitere Dienste ---------- */
+const CONN2 = {
+  async load() {
+    const d = CONN.data || {};
+    document.querySelectorAll("#conn-dlg .conn-sec [data-f]").forEach(i => {
+      const f = i.dataset.f;
+      if (i.type === "password") { i.value = ""; i.placeholder = d[f] || "noch nicht eingetragen"; }
+      else if (i.type === "checkbox") i.checked = d[f] === undefined || d[f] === "" ? !!i.dataset.default : !!d[f];
+      else if (i.tagName === "SELECT") i.value = d[f] || i.options[0].value;
+      else i.value = d[f] || "";
+    });
+    const gst = $("#g-st");
+    if (d.set && d.set.gcal_refresh_token) { gst.className = "st ok"; gst.textContent = "Verbunden."; } else { gst.className = "st"; gst.textContent = ""; }
+  },
+  body(sec) {
+    const b = {};
+    sec.querySelectorAll("[data-f]").forEach(i => {
+      if (i.type === "password") { if (i.value.trim()) b[i.dataset.f] = i.value.trim(); }
+      else if (i.type === "checkbox") b[i.dataset.f] = i.checked;
+      else b[i.dataset.f] = i.value.trim();
+    });
+    return b;
+  },
+  async click(btn) {
+    const act = btn.dataset.act, sec = btn.closest(".conn-sec"), st = sec && sec.querySelector(".st");
+    if (act === "c2-save") { await CONN.save(this.body(sec), st); refreshPanels(); loadStatus(); }
+    else if (act === "c2-test") { await CONN.save(this.body(sec)); await CONN.test(btn.dataset.what, "", st); refreshPanels(); loadStatus(); }
+    else if (act === "c2-clear") {
+      if (!confirm("Gespeicherte Werte wirklich löschen?")) return;
+      const b = {}; btn.dataset.fields.split(",").forEach(f => b[f] = ""); await CONN.save(b, st); refreshPanels();
+    } else if (act === "ha-pick") {
+      const box = $("#ha-pick"); if (!box.hidden) { box.hidden = true; return; }
+      box.hidden = false; box.innerHTML = '<span class="hint">Lade Geräte…</span>';
+      try {
+        const j = await (await fetch("/j/ha?all=1", { cache: "no-store" })).json();
+        if (!j.configured || !j.entities.length) { box.innerHTML = `<span class="hint">${escapeHtml(j.error || "Erst Adresse und Token speichern.")}</span>`; return; }
+        const ta = sec.querySelector('[data-f="ha_entities"]'), cur = new Set(ta.value.split(/[\n,]+/).map(x => x.trim()).filter(Boolean));
+        const useful = j.entities.filter(e => /^(light|switch|fan|cover|lock|climate|sensor|binary_sensor|scene|script|input_boolean|media_player|alarm_control_panel)\./.test(e.id));
+        box.innerHTML = '<input type="search" id="ha-pick-q" placeholder="Filtern…" style="margin-bottom:4px">' + useful.map(e => `<label data-s="${escapeHtml((e.name + " " + e.id).toLowerCase())}"><input type="checkbox" value="${escapeHtml(e.id)}" ${cur.has(e.id) ? "checked" : ""}>${escapeHtml(e.name)} <small>${escapeHtml(e.id)} · ${escapeHtml(String(e.state))}</small></label>`).join("");
+        box.onchange = ev => { if (ev.target.type !== "checkbox") return; ev.target.checked ? cur.add(ev.target.value) : cur.delete(ev.target.value); ta.value = [...cur].join("\n"); };
+        $("#ha-pick-q").oninput = ev => { const q = ev.target.value.toLowerCase(); box.querySelectorAll("label").forEach(l => l.hidden = q && !l.dataset.s.includes(q)); };
+      } catch { box.innerHTML = '<span class="hint">Fehler beim Laden.</span>'; }
+    } else if (act === "g-auth") {
+      await CONN.save(this.body(sec));
+      const j = await (await jpost("/j/google/auth-url")).json();
+      if (!j.ok) { st.className = "st bad"; st.textContent = j.msg; return; }
+      window.open(j.url, "_blank", "noopener"); $("#g-code-box").hidden = false; st.className = "st"; st.textContent = "Bei Google anmelden, dann die Adresse einfügen.";
+    } else if (act === "g-code") {
+      const j = await (await jpost("/j/google/code", { url: $("#g-code").value })).json();
+      st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; SFX.play(j.ok ? "confirm" : "error");
+      if (j.ok) { $("#g-code-box").hidden = true; $("#g-code").value = ""; loadCalendar(); CONN.load(); }
+    }
+  },
+};
+const _connLoad = CONN.load.bind(CONN);
+CONN.load = async function () { await _connLoad(); await CONN2.load(); };
+
+async function loadStatus() {
+  try { P2.status = await (await fetch("/j/status", { cache: "no-store" })).json(); autoShowPanels(P2.status); } catch {}
+}
+
+/* ---------- Einstellungen je Gerät ---------- */
+$("#opt-ticker").checked = settings.ticker !== false; $("#opt-briefing").checked = settings.briefing !== false;
+$("#opt-ticker").onchange = e => { settings.ticker = e.target.checked; saveSettings(); renderTicker(); };
+$("#opt-briefing").onchange = e => { settings.briefing = e.target.checked; saveSettings(); };
+
+/* ---------- Klicks ---------- */
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const act = b.dataset.act;
+  if (act === "cf-yes") CONFIRM.answer(true);
+  else if (act === "cf-no") CONFIRM.answer(false);
+  else if (act === "nt-tab") { NT.kind = b.dataset.kind; document.querySelectorAll('[data-act="nt-tab"]').forEach(x => x.classList.toggle("on", x === b)); $("#nt-text").placeholder = NT.kind === "note" ? "Neue Notiz…" : "Neue Aufgabe…"; $("#nt-due").hidden = NT.kind === "note"; loadNotes(); }
+  else if (act === "nt-done") jpost(`/j/notes/${b.dataset.id}`, { done: b.checked }, "PUT").then(() => { SFX.play("confirm"); loadNotes(); });
+  else if (act === "nt-del") { if (confirm("Eintrag löschen?")) fetch(`/j/notes/${b.dataset.id}`, { method: "DELETE" }).then(loadNotes); }
+  else if (act === "nt-edit") {
+    const r = NT.rows.find(x => x.id === +b.dataset.id); if (!r) return;
+    const t = prompt("Text ändern:", r.text); if (t === null) return;
+    const body = { text: t.trim() || r.text };
+    if (r.kind === "task") { const d = prompt("Fällig (z. B. „morgen 9“, leer = ohne Termin):", r.due ? fmtWhen(r.due) : ""); if (d !== null) body.due = d.trim(); }
+    jpost(`/j/notes/${r.id}`, body, "PUT").then(loadNotes);
+  }
+  else if (act === "ha-tap") haTap(b);
+  else if (act === "ha-refresh") loadHA();
+  else if (act === "ml-refresh") loadMail(true);
+  else if (act === "ml-open") openMail(b.dataset.uid);
+  else if (act === "ml-close") ML_DLG(false);
+  else if (["ml-sum", "ml-reply-open", "ml-draft", "ml-send", "ml-read"].includes(act)) mailAct(act);
+  else if (act === "st-refresh") { toast("Prüfe Websites…"); fetch("/j/sites/check", { method: "POST" }).then(loadSites); }
+  else if (act === "gh-refresh") loadGithub(true);
+  else if (act === "nw-read") { toast("Fasse zusammen…"); fetch("/j/news/summary").then(r => r.json()).then(j => j.text && showAnswer({ say: j.text })); }
+  else if (act === "briefing-now") { openDrawer(false); BRIEF.play(true); }
+  else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code"].includes(act)) CONN2.click(b);
+});
+document.addEventListener("change", e => { if (e.target.id === "nw-topic") loadNews(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { ML_DLG(false); } });
+document.addEventListener("submit", async e => {
+  if (e.target.id !== "nt-add") return; e.preventDefault();
+  const text = $("#nt-text").value.trim(); if (!text) return;
+  const kind = NT.kind === "note" ? "note" : "task";
+  const r = await jpost("/j/notes", { kind, text, due: kind === "task" ? $("#nt-due").value.trim() : "" });
+  if (r.ok) { $("#nt-text").value = ""; $("#nt-due").value = ""; SFX.play("confirm"); if (NT.kind === "done") NT.kind = "task"; loadNotes(); } else SFX.play("error");
+});
+
+/* ---------- Start (Phase 2) ---------- */
+(async () => {
+  await loadStatus(); refreshPanels();
+  setInterval(() => { if (vis("home")) loadHA(); }, 15000);
+  setInterval(() => { if (vis("mail")) loadMail(); }, 120000);
+  setInterval(() => { if (vis("sites")) loadSites(); }, 60000);
+  setInterval(() => { if (vis("github")) loadGithub(); }, 120000);
+  setInterval(loadNews, 15 * 60000);
+  setInterval(loadNotes, 60000);
+})();
 </script>
 </body>
 </html>

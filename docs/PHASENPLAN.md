@@ -1,6 +1,6 @@
 # Jarvis HUD – Phasenplan
 
-Stand: 05.12.2026. Status: **Phase 1 umgesetzt** (auf echtem Server noch zu testen). Phase 2 und 3 werden erst nach Freigabe gebaut.
+Stand: 06.12.2026. Status: **Phase 1 und 2 umgesetzt** (auf echtem Server noch zu testen). Phase 3 wird erst nach Freigabe gebaut.
 
 ## Grundsätze
 
@@ -54,6 +54,10 @@ Ziel: Jarvis wirkt wie im Film und hat die Grundlagen, auf denen alles Weitere a
 
 ### Phase 2 – Verbindungen
 Ziel: Jarvis kennt deinen Alltag und kann ihn steuern.
+
+- **Zugänge:** Gmail über App-Passwort (IMAP/SMTP), Google Kalender über einen eigenen Google-Zugang (Desktop-App),
+  Home Assistant über Adresse von außen und Token, GitHub über ein Token mit Leserechten. Alles im HUD unter Verbindungen.
+- **Rückfragen:** Was etwas verändert, fragt Jarvis vorher (Sprache „Ja/Nein“ oder Knöpfe).
 
 - Punkte: 2 (Google Kalender), 6, 7 (Status + Schalten), 8 (Push über HA-App), 9 (Notizen + Aufgaben),
   10 (Lesen + Antworten), 11, 12 (Panel + Push), 17, 20 (HA + Ruhezeiten), zum Schluss 13 (Briefing, braucht die
