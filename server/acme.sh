@@ -14,7 +14,7 @@ acme_dir="$R/data/acme"
 LEGO="$R/tools/lego/lego"
 
 duckdns_update() {  # haelt die DuckDNS-Adresse auf der aktuellen IP des Servers
-  # nur fuer eine DuckDNS-Adresse; bei eigener Domain (z. B. Domain-Anbieter) zeigt der A-Eintrag fest auf den Server
+  # nur fuer eine DuckDNS-Adresse; bei eigener Domain zeigt der A-Eintrag fest auf den Server
   [[ "${JARVIS_DNS_PROVIDER:-duckdns}" == "duckdns" && -n "${DUCKDNS_TOKEN:-}" && "$JARVIS_DOMAIN" == *.duckdns.org ]] || return 0
   local sub="${JARVIS_DOMAIN%.duckdns.org}"
   local r

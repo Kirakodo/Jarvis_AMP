@@ -101,12 +101,12 @@ Kostenlos über Let's Encrypt, erneuert sich alle 60 Tage selbst. Zwei Wege: Duc
 
 Die DuckDNS-Adresse wird bei jedem Start auf die aktuelle Server-IP gesetzt. Klappt das Zertifikat nicht,
 startet Jarvis mit dem eigenen Zertifikat weiter, Details in `jarvis/data/logs/acme.log`.
-#### Eigene Domain bei Domain-Anbieter, ohne DuckDNS
+#### Eigene Domain, ohne DuckDNS
 
-Geht nur über Port **443**. Let's Encrypt prüft dann direkt auf diesem Port, bei Domain-Anbieter reicht ein A-Record.
+Geht nur über Port **443**. Let's Encrypt prüft dann direkt auf diesem Port, beim Domain-Anbieter reicht ein A-Record.
 Die Adresse wird damit `https://jarvis.example.com`, ohne Port dahinter.
 
-1. Beim Domain-Anbieter → **Domains** → **Domainverwaltung** → `example.com` → **Subdomain anlegen**: `jarvis`.
+1. Beim Domain-Anbieter für `example.com` die Subdomain `jarvis` anlegen.
 2. Bei `jarvis` → **DNS** → **A-Record** → IPv4-Adresse des Servers (steht in der AMP-Konsole unter `Erreichbar unter`).
 3. AMP → Instanz → **Configuration → Network** → Port von `8765` auf `443` ändern.
    Port 443 darf auf dem Server nicht belegt sein (z. B. vom AMP-Panel) und muss in der Firewall des Hosters offen sein.
@@ -115,7 +115,7 @@ Die Adresse wird damit `https://jarvis.example.com`, ohne Port dahinter.
 
 Das Zertifikat erneuert sich alle 60 Tage selbst. Dabei ist Jarvis für etwa 30 Sekunden nicht erreichbar.
 Bleibt Jarvis auf einem anderen Port als 443, geht ein echtes Zertifikat nur mit einem DNS-Dienst
-(DuckDNS wie oben, dazu bei Domain-Anbieter ein CNAME `_acme-challenge.jarvis` → `jarvis-beispiel.duckdns.org`).
+(DuckDNS wie oben, dazu beim Domain-Anbieter ein CNAME `_acme-challenge.jarvis` → `jarvis-beispiel.duckdns.org`).
 
 Andere DNS-Anbieter (z. B. Cloudflare) gehen über `JARVIS_DNS_PROVIDER` und deren Variablen in `settings.env`.
 
