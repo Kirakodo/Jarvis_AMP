@@ -174,12 +174,13 @@ einmal tippen zum Sprechen, nochmal tippen zum Senden.
 
 ## Verbindungen und Zugangsdaten
 
-Schlüssel für KI-Anbieter, WhatsApp und Kalender gibst du **im HUD** ein, nicht in AMP und nicht in Dateien:
+Schlüssel und Zugänge für alle Dienste gibst du **im HUD** ein, nicht in AMP und nicht in Dateien:
 
 1. HUD öffnen, oben rechts auf das Zahnrad klicken.
 2. Ganz oben auf **Verbindungen und Zugangsdaten…** klicken.
-3. Beim gewünschten Anbieter auf **So bekommst du den Schlüssel** klicken und den Schritten folgen.
-4. Schlüssel einfügen, **Speichern**, dann **Testen**. Das Modell wählt Jarvis beim Test selbst.
+3. Beim gewünschten Dienst auf **So bekommst du …** klicken und den Schritten folgen.
+4. Werte einfügen, **Speichern**, dann **Testen**. Das KI-Modell wählt Jarvis beim Test selbst.
+5. Sobald ein Dienst verbunden ist, erscheint seine Kachel im HUD von selbst (ein- und ausblenden unter Einstellungen → Kacheln).
 
 Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wird im HUD gekürzt angezeigt.
 
@@ -188,6 +189,16 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Modell. Genutzt für Begrüßung und schwierige Zeitangaben. Die Unterhaltung selbst läuft weiter über das lokale Modell.
 - **WhatsApp:** über den kostenlosen Dienst CallMeBot, nur an die eigene Nummer.
 - **Kalender:** private iCal-Links (nur lesen), einer pro Zeile.
+- **Benachrichtigungen:** Kanal wählbar (Home-Assistant-App, WhatsApp oder beide) und eine Ruhezeit des Servers: nachts nur Push,
+  kein Ton und kein Alarm-Licht.
+- **Home Assistant:** Adresse, unter der Home Assistant von außen erreichbar ist (z. B. Home Assistant Cloud), und ein
+  langlebiges Zugriffstoken. Dazu wählbar: Geräte für die Kachel, Push-Dienst der Handy-App, Licht, das bei Alarm blinkt.
+- **Gmail:** Adresse und App-Passwort (braucht die Bestätigung in zwei Schritten). Jarvis liest, ohne etwas als gelesen zu markieren.
+- **Google Kalender:** eigener Zugang über die Google Cloud Console (Client-ID und Clientschlüssel, Typ „Desktop-App“), dann
+  „Mit Google verbinden…“. Die App in der Console auf „In Produktion“ stellen, sonst endet die Anmeldung nach 7 Tagen.
+- **GitHub:** Zugriffstoken mit Leserechten und die Repositories.
+- **Websites:** eine Adresse pro Zeile.
+- **Nachrichten:** RSS-Quellen (leer = Tagesschau und heise), Themen mit Stichwörtern, Websuche an oder aus, Morgen-Briefing.
 
 ## Funktionen im HUD
 
@@ -198,10 +209,20 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Systeme | Ringe für CPU, RAM, Festplatte von Server und PC, dazu alle Geräte online |
 | Wetter | Vorhersage 12 Stunden und 7 Tage, Regen-Radar (RainViewer), Unwetterwarnungen des DWD (über Bright Sky). Teile je Gerät abschaltbar |
 | Termine | Nächste 7 Tage aus den iCal-Links |
-| Timer, Wecker, Erinnerungen | „Jarvis, Timer zehn Minuten“, „Weck mich morgen um halb sieben“, „Erinnere mich morgen um 9 an den Arzt“, „Welche Timer laufen?“, „Timer stoppen“. Liegen auf dem Server und klingeln auf allen offenen Geräten. „Stopp“ beendet das Klingeln. Erinnerungen kommen zusätzlich per WhatsApp |
+| Timer, Wecker, Erinnerungen | „Jarvis, Timer zehn Minuten“, „Weck mich morgen um halb sieben“, „Erinnere mich morgen um 9 an den Arzt“, „Welche Timer laufen?“, „Timer stoppen“. Liegen auf dem Server und klingeln auf allen offenen Geräten. „Stopp“ beendet das Klingeln. Erinnerungen kommen zusätzlich als Push aufs Handy |
 | Verlauf | Knopf **Verlauf**: alle Gespräche aller Geräte durchsuchen |
-| Alarm-Modus | Gelb = Hinweis, Orange = Warnung, Rot = kritisch (HUD färbt sich, Jarvis sagt den Grund, bei Rot WhatsApp). Auslöser: Server-Werte und Unwetter. Probealarm unter Einstellungen → Alarm-Modus |
+| Alarm-Modus | Gelb = Hinweis, Orange = Warnung, Rot = kritisch (HUD färbt sich, Jarvis sagt den Grund, bei Rot Push aufs Handy). Auslöser: Server-Werte, Unwetter, Websites. Probealarm unter Einstellungen → Alarm-Modus |
 | Töne | Eigene Soundeffekte, Lautstärke und An/Aus je Gerät |
+| Rückfragen | Alles, was etwas verändert (Mail senden, Termin eintragen, Schloss, Tor, Heizung), fragt Jarvis vorher. Antwort per Sprache („Ja“, „Nein“) oder mit den Knöpfen unten |
+| Home Assistant | „Schalte das Wohnzimmerlicht an“, „Mach die Kaffeemaschine aus“, „Wie warm ist es im Büro?“, „Schließ die Haustür ab“ (mit Rückfrage). Kachel mit den gewählten Geräten zum Antippen. Bei Alarm Orange oder Rot blinkt das gewählte Licht |
+| Notizen und Aufgaben | „Notiere: …“, „Neue Aufgabe: Steuer machen bis Freitag“, „Welche Aufgaben habe ich?“, „Steuer machen ist erledigt“. Aufgaben mit Fälligkeit erinnern zur fälligen Zeit |
+| Mails | Kachel mit dem Posteingang, Mail öffnen, zusammenfassen, Antwort in Stichworten diktieren, Jarvis formuliert, Senden erst nach Klick. Per Sprache: „Lies meine Mails“, „Antworte Anna: Donnerstag passt mir“ (mit Rückfrage) |
+| Google Kalender | Termine erscheinen in der Termin-Kachel. „Trag Zahnarzt am Dienstag um 10 ein“ (mit Rückfrage), „Was steht morgen an?“, „Wann ist mein nächster Termin?“ |
+| Websites | Prüfung alle 5 Minuten: grün/rot, Antwortzeit, Verfügbarkeit 24 Stunden, Ablauf des Zertifikats. Ausfall = roter Alarm mit Push, Zertifikat unter 14 Tagen = Hinweis |
+| GitHub | Pull Requests, Prüfungen, letzte Commits. Ansage und Push bei neuem Pull Request, neuem Review und roter Prüfung |
+| Nachrichten | Laufband unten (je Gerät abschaltbar), Kachel mit Themenfilter, „Was gibt es Neues?“ liest eine Kurzfassung vor |
+| Websuche | „Such im Internet nach …“. Bei Fragen nach Aktuellem sucht Jarvis selbst (über die externe KI mit eingebauter Suche) und zeigt die Quellen. Ergebnisse merkt er sich auf dem Server |
+| Morgen-Briefing | Beim ersten Öffnen am Morgen und nach dem Wecker: Wetter, Termine, Aufgaben, Mails, Nachrichten, Websites, GitHub. Jederzeit: „Jarvis, Briefing“ |
 | Wachwort | Wort je Gerät wählbar, Empfindlichkeit, Nachfragen ohne Wachwort, Ruhezeit. Hören mehrere Geräte mit, antwortet nur das lauteste und deutlichste |
 
 ## Design
