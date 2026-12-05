@@ -41,7 +41,8 @@ for ip in ips:
         pass
 hosts += [f"[{ip}]" if ":" in ip else ip for ip in ips]
 
-urls = list(dict.fromkeys(f"https://{h}:{port}" for h in hosts)) or [f"https://SERVER:{port} (oeffentliche Adresse nicht ermittelbar)"]
+sfx = "" if port == "443" else f":{port}"
+urls = list(dict.fromkeys(f"https://{h}{sfx}" for h in hosts)) or [f"https://SERVER:{port} (oeffentliche Adresse nicht ermittelbar)"]
 der = ssl.PEM_cert_to_DER_cert(open(cert, encoding="ascii").read())
 fp = hashlib.sha256(der).hexdigest().upper()
 

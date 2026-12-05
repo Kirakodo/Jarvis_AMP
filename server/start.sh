@@ -126,7 +126,9 @@ PIDS+=($!)
 
 # 4) HUD (von aussen: HTTPS + Passwort), startet bei Absturz oder neuem Zertifikat neu
 rm -f data/hud.stop
+rm -f data/hud.pause
 ( while :; do
+    while [[ -f data/hud.pause ]]; do sleep 1; done   # Zertifikat-Erneuerung braucht kurz den Port
     openjarvis/.venv/bin/python -I app/server/hud/hud_server.py >> data/logs/hud.log 2>&1 &
     echo $! > data/hud.pid
     wait $!
