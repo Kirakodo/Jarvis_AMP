@@ -7,8 +7,21 @@ set -uo pipefail
 R="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$R"
 
-MODEL="${JARVIS_MODEL:-qwen3.5:2b}"
-HUD_PORT="${JARVIS_HUD_PORT:-8765}"
+# AMP-Einstellungen (leer oder nicht ersetzt -> Standardwert)
+opt() { local v="${!1:-}"; [[ -z "$v" || "$v" == "{{"* ]] && v="$2"; printf '%s' "$v"; }
+MODEL="$(opt JARVIS_MODEL qwen3.5:2b)"
+AGENT="$(opt JARVIS_AGENT orchestrator)"
+HUD_PORT="$(opt JARVIS_HUD_PORT 8765)"
+export OLLAMA_CONTEXT_LENGTH="$(opt OLLAMA_CONTEXT_LENGTH 4096)"
+export OLLAMA_KEEP_ALIVE="$(opt OLLAMA_KEEP_ALIVE 30m)"
+export OLLAMA_NUM_PARALLEL="$(opt OLLAMA_NUM_PARALLEL 1)"
+export JARVIS_VOICE="$(opt JARVIS_VOICE de_DE-thorsten-high)"
+export JARVIS_SPEECH_SPEED="$(opt JARVIS_SPEECH_SPEED 1.0)"
+export JARVIS_STT_MODEL="$(opt JARVIS_STT_MODEL base)"
+export JARVIS_MAX_FAILS="$(opt JARVIS_MAX_FAILS 10)"
+export JARVIS_LOCK_MINUTES="$(opt JARVIS_LOCK_MINUTES 15)"
+export JARVIS_SYNC_HISTORY="$(opt JARVIS_SYNC_HISTORY 1)"
+export JARVIS_LOG_LEVEL="$(opt JARVIS_LOG_LEVEL warning)"
 case "$HUD_PORT" in ''|*[!0-9]*) HUD_PORT=8765 ;; esac
 
 export HOME="$R/data"                     # ~/.openjarvis liegt damit in data/
@@ -31,6 +44,10 @@ if [[ ! -x openjarvis/.venv/bin/jarvis ]]; then
   echo "FEHLER: Jarvis ist noch nicht installiert. Bitte zuerst 'Update' klicken."; exit 1
 fi
 export OPENJARVIS_API_KEY="$(cat data/api.key)"
+
+# Persoenlichkeit, Sprache und Stimme aus den AMP-Einstellungen uebernehmen
+openjarvis/.venv/bin/python -I app/server/apply_settings.py "$R" || echo "WARNUNG: Einstellungen nicht vollstaendig uebernommen."
+[[ -s "tts/voices/$JARVIS_VOICE.onnx" ]] || export JARVIS_VOICE=de_DE-thorsten-high
 
 # Eigenes HTTPS-Zertifikat (einmalig erzeugt, bleibt bei Updates erhalten)
 if [[ ! -s data/tls/cert.pem ]]; then
@@ -70,7 +87,7 @@ fi
 
 # 2) OpenJarvis-Server (nur lokal)
 (cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 \
-   --engine ollama --model "$MODEL" --agent orchestrator) >> data/logs/openjarvis.log 2>&1 &
+   --engine ollama --model "$MODEL" --agent "$AGENT") >> data/logs/openjarvis.log 2>&1 &
 PIDS+=($!)
 
 # 3) Piper-Sprachdienst (nur lokal)
@@ -86,6 +103,7 @@ wait_url "https://127.0.0.1:$HUD_PORT/" 30 || true
 
 FP=$(openjarvis/.venv/bin/python -c "import hashlib,ssl; print(hashlib.sha256(ssl.PEM_cert_to_DER_cert(open('data/tls/cert.pem').read())).hexdigest()[:16])" 2>/dev/null)
 echo "Zertifikat-Fingerabdruck (SHA-256, Anfang): $FP"
+echo "Modell: $MODEL | Agent: $AGENT | Stimme: $JARVIS_VOICE | Kontext: $OLLAMA_CONTEXT_LENGTH"
 echo "Jarvis ist bereit: https://<Server-Adresse>:$HUD_PORT"
 
 # Laufen, bis AMP stoppt oder ein Dienst abstuerzt

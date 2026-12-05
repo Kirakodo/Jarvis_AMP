@@ -18,7 +18,7 @@ Meta.ContainerPolicyReason=
 Meta.Prerequisites=[]
 Meta.ConfigReleaseState=NotSpecified
 Meta.NoCommercialUsage=False
-Meta.ConfigVersion=1
+Meta.ConfigVersion=2
 Meta.AppConfigId=e7ec93a5-2ca8-4b82-a264-12e6c7bf900c
 App.DisplayName=Jarvis
 App.RootDir=./jarvis/
@@ -31,7 +31,7 @@ App.WindowsCommandLineArgs=
 App.CommandLineArgs={{$FullRootDir}}app/server/start.sh
 App.UseLinuxIOREDIR=False
 App.AppSettings={}
-App.EnvironmentVariables={"JARVIS_HUD_PASSWORD":"{{HudPassword}}","JARVIS_MODEL":"{{Model}}","JARVIS_STT_MODEL":"{{SttModel}}","JARVIS_HUD_PORT":"{{$HudPort}}"}
+App.EnvironmentVariables={"JARVIS_HUD_PASSWORD":"{{HudPassword}}","JARVIS_MAX_FAILS":"{{MaxFails}}","JARVIS_LOCK_MINUTES":"{{LockMinutes}}","JARVIS_MODEL":"{{Model}}","JARVIS_AGENT":"{{Agent}}","OLLAMA_CONTEXT_LENGTH":"{{ContextLength}}","JARVIS_STT_MODEL":"{{SttModel}}","JARVIS_NAME":"{{AssistantName}}","JARVIS_USER_TITLE":"{{UserTitle}}","JARVIS_LANGUAGE":"{{Language}}","JARVIS_PERSONALITY":"{{Personality}}","JARVIS_SYSTEM_PROMPT":"{{SystemPrompt}}","JARVIS_VOICE":"{{Voice}}","JARVIS_SPEECH_SPEED":"{{SpeechSpeed}}","OLLAMA_KEEP_ALIVE":"{{KeepAlive}}","OLLAMA_NUM_PARALLEL":"{{NumParallel}}","JARVIS_SYNC_HISTORY":"{{SyncHistory}}","JARVIS_LOG_LEVEL":"{{LogLevel}}","JARVIS_HUD_PORT":"{{$HudPort}}"}
 App.CommandLineParameterFormat=--{0}="{1}"
 App.CommandLineParameterDelimiter= 
 App.ExitMethod=SIGTERM

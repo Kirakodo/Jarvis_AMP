@@ -72,7 +72,8 @@ def _password_ok(header: str) -> bool:
 
 
 _fails: dict[str, list[float]] = {}
-MAX_FAILS, FAIL_WINDOW = 10, 900  # 10 Fehlversuche je 15 Minuten und Adresse
+MAX_FAILS = int(os.environ.get("JARVIS_MAX_FAILS", "10") or 10)
+FAIL_WINDOW = 60 * int(os.environ.get("JARVIS_LOCK_MINUTES", "15") or 15)
 
 
 def _client_ip(request: Request) -> str:
@@ -193,6 +194,8 @@ async def prefs(device: str, request: Request):
         assert isinstance(data, dict)
     except Exception:
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    if os.environ.get("JARVIS_SYNC_HISTORY", "1") == "0":
+        data.pop("history", None)
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_suffix(".tmp")
     tmp.write_text(_json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -314,4 +317,4 @@ if __name__ == "__main__":
     ssl = {}
     if os.environ.get("JARVIS_HUD_CERT"):
         ssl = {"ssl_certfile": os.environ["JARVIS_HUD_CERT"], "ssl_keyfile": os.environ["JARVIS_HUD_KEY"]}
-    uvicorn.run(app, host=HOST, port=PORT, log_level="warning", forwarded_allow_ips="127.0.0.1", **ssl)
+    uvicorn.run(app, host=HOST, port=PORT, log_level=os.environ.get("JARVIS_LOG_LEVEL", "warning"), forwarded_allow_ips="127.0.0.1", **ssl)

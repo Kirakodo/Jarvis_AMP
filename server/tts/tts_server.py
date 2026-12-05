@@ -23,7 +23,8 @@ from piper_tts import PiperVoice, SynthesisConfig
 
 HERE = Path(__file__).resolve().parent
 VOICE_DIR = Path(os.environ.get("JARVIS_VOICE_DIR", HERE / "voices"))
-DEFAULT_VOICE = "de_DE-thorsten-high"
+DEFAULT_VOICE = os.environ.get("JARVIS_VOICE", "de_DE-thorsten-high")
+DEFAULT_SPEED = float(os.environ.get("JARVIS_SPEECH_SPEED", "1.0") or 1.0)
 PORT = int(os.environ.get("JARVIS_TTS_PORT", "8766"))
 
 _voices: dict[str, PiperVoice] = {}
@@ -80,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, b'{"detail":"Kein Text"}', "application/json")
             voice = get_voice(str(data.get("voice") or DEFAULT_VOICE))
             cfg = SynthesisConfig(
-                length_scale=clamp(data.get("length_scale"), 0.5, 2.0, 1.0),
+                length_scale=clamp(data.get("length_scale"), 0.5, 2.0, DEFAULT_SPEED),
                 noise_scale=clamp(data.get("noise_scale"), 0.0, 1.5, 0.667),
                 noise_w_scale=clamp(data.get("noise_w_scale"), 0.0, 1.5, 0.8),
                 sentence_silence=clamp(data.get("sentence_silence"), 0.0, 1.5, 0.15),

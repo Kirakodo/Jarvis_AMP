@@ -36,6 +36,7 @@ das an den Server weiter.
 - `server/install.sh`: installiert alles im Instanz-Ordner (ohne root)
 - `server/start.sh`: startet Ollama, OpenJarvis, Piper und HUD (HTTPS auf dem AMP-Port)
 - `server/make_cert.py`: erzeugt das eigene HTTPS-Zertifikat
+- `server/apply_settings.py`: übernimmt Persönlichkeit, Sprache und Stimme aus den AMP-Einstellungen
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
 - `client/start-jarvis-remote.ps1`: Starter für den PC
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
@@ -79,6 +80,27 @@ Eigener HUD-Look, frei verwendbar, keine fremden Marken.
 
 Schriften (SIL Open Font License, liegen in `server/hud/assets/fonts/`): **Orbitron** für Titel,
 **Rajdhani** für Text, **JetBrains Mono** für Daten. AMP zeigt `assets/amp.png` als Bild der Instanz.
+
+## Einstellungen in AMP
+
+In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Restart**.
+
+| Bereich | Einstellung | Standard |
+| --- | --- | --- |
+| Zugang | HUD-Passwort (mind. 12 Zeichen) | – |
+| Zugang | Fehlversuche bis Sperre, Sperrdauer | 10, 15 Minuten |
+| Gehirn | Sprachmodell (Ollama, lädt beim Start automatisch) | `qwen3.5:2b` |
+| Gehirn | Agent | `orchestrator` |
+| Gehirn | Kontextlänge | 4096 |
+| Gehirn | Spracherkennung am Handy | `base` |
+| Persönlichkeit | Name, Anrede, Sprache, Ton | J.A.R.V.I.S., Sir, Deutsch, britischer Butler |
+| Persönlichkeit | Eigener Systemprompt (ersetzt die vier oben) | leer |
+| Stimme | Piper-Stimme (lädt beim Start automatisch), Sprechtempo | Thorsten (hoch), 1.0 |
+| Leistung | Modell im Speicher halten, gleichzeitige Anfragen | 30 Minuten, 1 |
+| System | Verlauf je Gerät speichern, Log-Level, Repo-Zweig | An, Normal, `main` |
+
+Neue Einstellungsfelder erscheinen erst nach einem einmaligen **Fetch** (Configuration → Instance Deployment),
+danach **Update** in der Instanz. Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
 ## Sicherheit
 
