@@ -32,6 +32,20 @@ Jedes Gerät bekommt beim ersten Öffnen eine eigene ID (`pc-…` oder `handy-�
 bei jeder Änderung auf dem Server gespeichert und beim Öffnen von dort geladen. Am PC leitet das lokale HUD
 das an den Server weiter.
 
+## Wissens-Netz
+
+Oben im HUD auf **Wissen** tippen. Jarvis zeigt sein Gedächtnis als Netz:
+
+- **Knoten** sind Personen, Themen, Dinge, Quellen und Erinnerungen (jede Art eine Farbe, oben ein- und ausschaltbar).
+- **Linien** zeigen, was zusammenhängt. **Größe** zeigt die Wichtigkeit (wie viele Verbindungen ein Knoten hat).
+- Ziehen verschiebt, Mausrad oder zwei Finger zoomen, Klick zeigt Details und Nachbarn, Doppelklick zoomt hin, Suche springt zum Treffer.
+
+Die Daten kommen nur lesend vom Server (`/graph`) aus `jarvis/data/.openjarvis/`:
+`knowledge_graph.db` (Personen, Themen, Beziehungen), `knowledge.db` (importierte Dokumente mit Quelle und Beteiligten)
+und `memory.db` (Erinnerungen; häufige Begriffe darin werden zu Themen). Gleiche Namen aus mehreren Quellen werden zu
+einem Knoten. Gezeigt werden höchstens die 350 wichtigsten Knoten (`JARVIS_GRAPH_MAX`). Am PC holt das lokale HUD das Netz vom Server.
+Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr Jarvis sich merkt.
+
 ## Inhalt
 
 - `jarvis.kvp`, `jarvisconfig.json`, `jarvisupdates.json`, `jarvisports.json`, `manifest.json`: AMP-Vorlage
@@ -110,7 +124,7 @@ Andere DNS-Anbieter (z. B. Cloudflare) gehen über `JARVIS_DNS_PROVIDER` und der
 In `%USERPROFILE%\.openjarvis\`:
 
 - `hud\hud_server.py` durch `server/hud/hud_server.py` aus diesem Repo ersetzen.
-- Ordner `server/hud/assets/` nach `hud\assets\` kopieren und `server/hud/index.html` nach `hud\` (Logo, Schriften, neuer Look).
+- Ordner `server/hud/assets/` nach `hud\assets\` kopieren und `server/hud/index.html` nach `hud\` (Logo, Schriften, neuer Look, Wissens-Netz).
 - `launcher\start-jarvis-remote.ps1` aus `client/` ablegen.
 - Icon für die Verknüpfung: Rechtsklick auf **Jarvis HUD** → **Eigenschaften** → **Anderes Symbol…** → `client/jarvis.ico` wählen.
 - `remote.json` mit den Werten aus der AMP-Konsole (Adresse und Fingerabdruck kopieren):

@@ -2,6 +2,7 @@
 
 * liefert index.html aus
 * /stats      -> CPU, RAM, Festplatte, Laufzeit, Akku (psutil)
+* /graph      -> Wissens-Netz aus Jarvis' Gedaechtnis (nur lesend)
 * /api/...    -> leitet an den OpenJarvis-Server (127.0.0.1:8000) weiter,
                  inkl. Streaming; dadurch braucht die Seite kein CORS.
 
@@ -413,6 +414,190 @@ async def stt(file: UploadFile, language: str = Form("de")):
 threading.Thread(target=_stt_get, daemon=True).start()
 
 
+
+
+# ---------------- Wissens-Netz ----------------
+# Liest Jarvis' Gedaechtnis (nur lesend) und baut daraus ein Netz fuer das HUD:
+# * knowledge_graph.db  Entitaeten + Beziehungen (Personen, Themen, Dinge)
+# * knowledge.db        importierte Dokumente: Quellen, Autoren, Beteiligte
+# * memory.db           gespeicherte Erinnerungen; Themen = haeufige Begriffe darin
+# Groesse eines Knotens = Wichtigkeit (Summe seiner Verbindungen).
+import sqlite3
+from collections import Counter
+
+GRAPH_MAX_NODES = int(os.environ.get("JARVIS_GRAPH_MAX", "350"))
+_graph_cache: dict = {"t": 0.0, "data": None}
+_STOP = set("""
+aber alle allem allen aller alles also auch auf aus bei beim bin bis bist dann das dass dein deine dem den denn der
+des dessen die dies diese diesem diesen dieser dieses doch dort durch ein eine einem einen einer eines etwas euch euer
+fuer für hab habe haben hat hatte hier hin ihm ihn ihr ihre im immer in ist jetzt kann kein keine man mein meine mich
+mir mit muss nach nicht noch nun nur ob oder ohne schon sehr sein seine sich sie sind so soll ueber über um und uns
+unser unter viel vom von vor war waren was weil wenn wer wie wieder wir wird wo zu zum zur heute morgen gestern
+bitte danke gerne sir jarvis user assistant nutzer the and for that this with from have you your are was were will
+""".split())
+
+
+def _oj_dir() -> Path:
+    home = os.environ.get("OPENJARVIS_HOME")
+    return Path(home) if home else Path.home() / ".openjarvis"
+
+
+def _ro(path: Path):
+    if not path.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+        con.row_factory = sqlite3.Row
+        return con
+    except sqlite3.Error:
+        return None
+
+
+def _rows(con, sql: str, args=()):
+    try:
+        return con.execute(sql, args).fetchall()
+    except sqlite3.Error:
+        return []
+
+
+def _short(text: str, n: int = 48) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _kind(entity_type: str) -> str:
+    t = (entity_type or "").lower()
+    if t in ("person", "people", "contact", "user", "human", "personen"):
+        return "person"
+    if t in ("topic", "concept", "subject", "theme", "thema", "category", "interest", "skill", "idea"):
+        return "thema"
+    if t in ("document", "doc", "memory", "note", "fact", "erinnerung"):
+        return "erinnerung"
+    return "ding"
+
+
+def _build_graph() -> dict:
+    nodes: dict[str, dict] = {}
+    edges: Counter = Counter()
+    found = {}
+
+    by_name: dict[str, str] = {}  # gleicher Name aus mehreren Quellen = ein Knoten
+
+    def node(nid, label, kind, info=""):
+        key = _short(label, 60).lower()
+        if nid not in nodes and kind != "erinnerung" and key in by_name:
+            nid = by_name[key]
+        n = nodes.get(nid)
+        if n is None:
+            n = nodes[nid] = {"id": nid, "label": _short(label, 60) or nid, "type": kind, "info": _short(info, 400), "imp": 0.0}
+            if kind != "erinnerung":
+                by_name.setdefault(key, nid)
+        elif info and not n["info"]:
+            n["info"] = _short(info, 400)
+        return nid
+
+    def link(a, b, w=1.0):
+        if a != b and a in nodes and b in nodes:
+            edges[(a, b)] += w
+
+    base = _oj_dir()
+
+    # 1) Wissensgraph: Entitaeten und Beziehungen
+    con = _ro(base / "knowledge_graph.db")
+    if con:
+        ents = _rows(con, "SELECT entity_id, entity_type, name, properties FROM entities ORDER BY created_at DESC LIMIT 2000")
+        found["knowledge_graph"] = len(ents)
+        ids: dict[str, str] = {}
+        for r in ents:
+            info = ""
+            try:
+                info = (_json.loads(r["properties"] or "{}") or {}).get("content", "")
+            except Exception:
+                pass
+            ids[r["entity_id"]] = node("e:" + r["entity_id"], r["name"], _kind(r["entity_type"]), info)
+        for r in _rows(con, "SELECT source_id, target_id, weight FROM relations LIMIT 8000"):
+            if r["source_id"] in ids and r["target_id"] in ids:
+                link(ids[r["source_id"]], ids[r["target_id"]], float(r["weight"] or 1))
+        con.close()
+
+    # 2) Importierte Dokumente: Quelle -> Dokument -> Personen
+    con = _ro(base / "knowledge.db")
+    if con:
+        docs = _rows(con, """SELECT doc_id, MAX(title) AS title, MAX(source) AS source, MAX(author) AS author,
+                                    MAX(participants) AS participants, MAX(timestamp) AS ts, MIN(content) AS content
+                             FROM knowledge_chunks WHERE deleted_at IS NULL
+                             GROUP BY doc_id ORDER BY ts DESC LIMIT 400""")
+        found["knowledge"] = len(docs)
+        for r in docs:
+            did = node("d:" + r["doc_id"], r["title"] or r["content"], "ding", r["content"])
+            if r["source"]:
+                link(node("q:" + r["source"].lower(), r["source"], "quelle"), did)
+            people = [r["author"]] if r["author"] else []
+            try:
+                people += [p if isinstance(p, str) else (p.get("name") or p.get("email") or "") for p in _json.loads(r["participants"] or "[]")]
+            except Exception:
+                pass
+            for p in {p.strip() for p in people if p and p.strip()}:
+                link(did, node("p:" + p.lower(), p, "person"))
+        con.close()
+
+    # 3) Erinnerungen: verknuepft mit bekannten Namen und haeufigen Begriffen
+    con = _ro(base / "memory.db")
+    if con:
+        mems = _rows(con, "SELECT id, content, source FROM documents ORDER BY created_at DESC LIMIT 400")
+        found["memory"] = len(mems)
+        names = {n["label"].lower(): nid for nid, n in nodes.items() if n["type"] in ("person", "thema", "ding") and len(n["label"]) >= 3}
+        name_parts = {part for name in names for part in _re.split(r"[\s-]+", name)}
+        words: dict[str, set] = {}
+        for r in mems:
+            text = str(r["content"] or "")
+            mid = node("m:" + str(r["id"]), text, "erinnerung", text)
+            if r["source"]:
+                link(node("q:" + r["source"].lower(), r["source"], "quelle"), mid)
+            low = text.lower()
+            for name, nid in names.items():
+                if name in low:
+                    link(mid, nid)
+            for w in _re.findall(r"\b[A-ZÄÖÜ][\wäöüß-]{3,}\b", text):
+                if w.lower() not in _STOP and w.lower() not in name_parts:
+                    words.setdefault(w, set()).add(mid)
+        for w, ms in sorted(words.items(), key=lambda kv: -len(kv[1]))[:60]:
+            if len(ms) < 2:
+                break
+            tid = node("t:" + w.lower(), w, "thema")
+            for mid in ms:
+                link(mid, tid)
+        con.close()
+
+    # Wichtigkeit = Summe der Verbindungen; die wichtigsten Knoten behalten
+    for (a, b), w in edges.items():
+        nodes[a]["imp"] += w
+        nodes[b]["imp"] += w
+    ranked = sorted(nodes.values(), key=lambda n: -n["imp"])[:GRAPH_MAX_NODES]
+    index = {n["id"]: i for i, n in enumerate(ranked)}
+    out_nodes = [{**n, "imp": round(n["imp"] + 1, 1)} for n in ranked]
+    out_edges = [[index[a], index[b], round(w, 2)] for (a, b), w in edges.items() if a in index and b in index]
+    return {"nodes": out_nodes, "edges": out_edges, "sources": found, "total": len(nodes)}
+
+
+@app.get("/graph")
+async def graph():
+    """Wissens-Netz fuer das HUD (30 s zwischengespeichert)."""
+    if PREFS_UPSTREAM:  # PC-Betrieb: Gedaechtnis liegt auf dem Server
+        headers = {}
+        if BACKEND_PASSWORD:
+            headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
+        try:
+            async with httpx.AsyncClient(timeout=30.0, verify=_backend_verify()) as c:
+                r = await c.get(f"{PREFS_UPSTREAM}/graph", headers=headers)
+            return Response(r.content, status_code=r.status_code, media_type="application/json")
+        except httpx.HTTPError:
+            return JSONResponse({"detail": "Server nicht erreichbar"}, status_code=502)
+    now = time.time()
+    if _graph_cache["data"] is None or now - _graph_cache["t"] > 30:
+        _graph_cache["data"] = await asyncio.to_thread(_build_graph)
+        _graph_cache["t"] = now
+    return JSONResponse(_graph_cache["data"], headers={"Cache-Control": "no-store"})
 
 
 if __name__ == "__main__":
