@@ -14,6 +14,8 @@ import urllib.request
 
 port = sys.argv[1]
 cert = sys.argv[2]
+domain = sys.argv[3] if len(sys.argv) > 3 else ""
+real = len(sys.argv) > 4 and sys.argv[4] == "1"
 
 
 def fetch(url: str) -> str:
@@ -24,7 +26,7 @@ def fetch(url: str) -> str:
         return ""
 
 
-hosts: list[str] = []
+hosts: list[str] = [domain] if domain else []
 for h in os.environ.get("JARVIS_PUBLIC_HOST", "").split(","):
     h = h.strip()
     if h and not h.startswith("{{"):
@@ -48,4 +50,13 @@ print("Erreichbar unter:")
 for u in urls:
     print(f"  {u}")
 print(f"Port (AMP): {port}")
-print("Zertifikat-Fingerabdruck SHA-256: " + ":".join(fp[i:i + 2] for i in range(0, len(fp), 2)))
+if real:
+    try:
+        import datetime
+        info = ssl._ssl._test_decode_cert(cert)  # noqa: SLF001
+        until = datetime.datetime.strptime(info["notAfter"], "%b %d %H:%M:%S %Y %Z").strftime("%d.%m.%Y")
+    except Exception:
+        until = "?"
+    print(f"Zertifikat: Let's Encrypt fuer {domain}, gueltig bis {until}, erneuert sich automatisch. Kein Fingerabdruck noetig.")
+else:
+    print("Zertifikat-Fingerabdruck SHA-256: " + ":".join(fp[i:i + 2] for i in range(0, len(fp), 2)))

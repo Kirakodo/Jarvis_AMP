@@ -11,8 +11,9 @@ ohne VPN-App auf Handy oder PC, und mit Passwort geschützt.
 | Server (AMP-Instanz) | OpenJarvis-Server, Ollama (`qwen3.5:2b`), Gedächtnis, Piper-Stimme, HUD für das Handy |
 | PC | HUD mit Spracherkennung (faster-whisper), Piper-Stimme, Mikrofon, Lautsprecher |
 
-Zugang per HTTPS über den AMP-Port. Die fertigen Adressen stehen nach dem Start in der AMP-Konsole. Eigenes Zertifikat, der Browser zeigt
-beim ersten Besuch einmal eine Warnung. Kein VPN nötig.
+Zugang per HTTPS über den AMP-Port. Die fertigen Adressen stehen nach dem Start in der AMP-Konsole. Kein VPN nötig.
+Mit einer kostenlosen DuckDNS-Adresse holt Jarvis ein echtes Let's-Encrypt-Zertifikat (keine Browser-Warnung, kein Fingerabdruck),
+siehe [Echtes Zertifikat](#echtes-zertifikat-empfohlen). Ohne Domain nutzt Jarvis ein eigenes Zertifikat, dann warnt der Browser einmal.
 
 Updates: In der Instanz auf **Update** klicken. Das lädt immer den neuesten Stand von `main`.
 Ein erneutes **Fetch** in AMP ist nur nötig, wenn sich die AMP-Einstellungen selbst ändern.
@@ -35,7 +36,8 @@ das an den Server weiter.
 - `jarvis.kvp`, `jarvisconfig.json`, `jarvisupdates.json`, `jarvisports.json`, `manifest.json`: AMP-Vorlage
 - `server/install.sh`: installiert alles im Instanz-Ordner (ohne root)
 - `server/start.sh`: startet Ollama, OpenJarvis, Piper und HUD (HTTPS auf dem AMP-Port)
-- `server/make_cert.py`: erzeugt das eigene HTTPS-Zertifikat
+- `server/make_cert.py`: erzeugt das eigene HTTPS-Zertifikat (nur ohne Domain)
+- `server/acme.sh`: holt und erneuert das echte Zertifikat von Let's Encrypt (lego, DNS-Prüfung)
 - `server/settings.example.env`: alle erweiterten Einstellungen, wird nach `jarvis/data/settings.env` übernommen
 - `server/apply_settings.py`: übernimmt Persönlichkeit, Sprache und Stimme aus den AMP-Einstellungen
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
@@ -60,7 +62,31 @@ das an den Server weiter.
    ```
    Der Port ist immer der in AMP eingestellte. Mehrere Adressen (Domain, IPv4, IPv6, Hostname) werden alle gezeigt.
    Eigene Domains trägst du unter **Configuration → Jarvis → Eigene Adressen** ein (mehrere mit Komma).
-6. Handy/Browser: eine Adresse aus der Konsole öffnen, Warnung einmal bestätigen, mit HUD-Passwort anmelden.
+6. Handy/Browser: eine Adresse aus der Konsole öffnen und mit HUD-Passwort anmelden
+   (nur mit eigenem Zertifikat einmal die Warnung bestätigen).
+
+### Echtes Zertifikat (empfohlen)
+
+Kostenlos über DuckDNS und Let's Encrypt. Kein offener Port 80/443 nötig, kein Fetch, erneuert sich alle 60 Tage selbst.
+
+1. [duckdns.org](https://www.duckdns.org) öffnen, oben mit Google oder GitHub anmelden.
+2. Bei **sub domain** einen Namen eintragen, zum Beispiel `jarvis-beispiel`, und **add domain** klicken.
+3. Oben den **token** kopieren.
+4. AMP → Instanz → **File Manager** → `jarvis/data/settings.env` öffnen und unten eintragen (ohne `#`):
+   ```
+   JARVIS_DOMAIN=jarvis-beispiel.duckdns.org
+   DUCKDNS_TOKEN=der-kopierte-token
+   ```
+5. **Update**, dann **Restart**. In der Konsole steht danach:
+   ```
+   Jarvis ist bereit: https://jarvis-beispiel.duckdns.org:8765
+   Zertifikat: Let's Encrypt fuer jarvis-beispiel.duckdns.org, gueltig bis …, erneuert sich automatisch. Kein Fingerabdruck noetig.
+   ```
+6. PC: in `remote.json` die neue Adresse eintragen und `fingerprint` löschen, danach `jarvis-server.pem` löschen (siehe unten).
+
+Die DuckDNS-Adresse wird bei jedem Start auf die aktuelle Server-IP gesetzt. Klappt das Zertifikat nicht,
+startet Jarvis mit dem eigenen Zertifikat weiter, Details in `jarvis/data/logs/acme.log`.
+Andere DNS-Anbieter (z. B. Cloudflare) gehen über `JARVIS_DNS_PROVIDER` und deren Variablen in `settings.env`.
 
 ### PC (Spracherkennung lokal, nur Text zum Server)
 
@@ -70,12 +96,15 @@ In `%USERPROFILE%\.openjarvis\`:
 - Ordner `server/hud/assets/` nach `hud\assets\` kopieren und `server/hud/index.html` nach `hud\` (Logo, Schriften, neuer Look).
 - `launcher\start-jarvis-remote.ps1` aus `client/` ablegen.
 - Icon für die Verknüpfung: Rechtsklick auf **Jarvis HUD** → **Eigenschaften** → **Anderes Symbol…** → `client/jarvis.ico` wählen.
-- `remote.json` mit den Werten aus der AMP-Konsole (Adresse und Fingerabdruck kopieren):
+- `remote.json` mit der Adresse aus der AMP-Konsole (Zeile `Jarvis ist bereit`):
   ```
-  { "url": "https://jarvis.example.com:8765", "password": "dein HUD-Passwort", "fingerprint": "AB:12:…" }
+  { "url": "https://jarvis-beispiel.duckdns.org:8765", "password": "dein HUD-Passwort" }
   ```
-  Beim ersten Start holt der PC das Server-Zertifikat, prüft es gegen den Fingerabdruck und pinnt es
-  als `jarvis-server.pem`. Passt es nicht, startet das HUD nicht.
+  Mit echtem Zertifikat reicht das. Der PC prüft das Zertifikat wie ein Browser.
+- Nur mit eigenem Zertifikat (ohne Domain) zusätzlich `"fingerprint": "AB:12:…"` aus der Konsole eintragen.
+  Dann holt der PC das Zertifikat beim ersten Start, prüft es und pinnt es als `jarvis-server.pem`.
+  Der Fingerabdruck bleibt gleich, solange `jarvis/data/tls/` nicht gelöscht wird.
+- Wechsel auf echtes Zertifikat: `fingerprint` aus `remote.json` löschen und `jarvis-server.pem` löschen.
 
 ## Design
 
@@ -150,7 +179,8 @@ Die AMP-Konsole zeigt laufend, was passiert:
 - Nach außen ist nur das HUD erreichbar, immer per HTTPS. Ollama, Piper und OpenJarvis lauschen nur auf `127.0.0.1`.
 - HUD-Passwort mit mindestens 12 Zeichen. Nach 10 Fehlversuchen wird die Adresse 15 Minuten gesperrt.
 - Der OpenJarvis-API-Schlüssel wird beim Installieren erzeugt (`jarvis/data/api.key`) und verlässt den Server nie.
-- Der PC prüft das Server-Zertifikat gegen die gepinnte Datei `jarvis-server.pem`.
+- Mit Domain: echtes Let's-Encrypt-Zertifikat, Handy und PC prüfen es normal. Ohne Domain: der PC prüft gegen die gepinnte Datei `jarvis-server.pem`.
+- `DUCKDNS_TOKEN` steht nur in `jarvis/data/settings.env` auf dem Server, nie im Repo.
 - Dieses Repo ist öffentlich: keine Schlüssel, Passwörter oder Datenbanken einchecken.
 
 ## Fehlersuche

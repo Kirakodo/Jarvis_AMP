@@ -3,8 +3,9 @@
 # Zum Server geht nur Text: /api/... -> Server-Adresse/api/...
 #
 # Einmalig anlegen: %USERPROFILE%\.openjarvis\remote.json, Werte aus der AMP-Konsole kopieren:
-#   { "url": "<Zeile 'Jarvis ist bereit'>", "password": "<HUD-Passwort>", "fingerprint": "<Zeile 'Zertifikat-Fingerabdruck'>" }
-# Das Server-Zertifikat wird beim ersten Start geholt, geprueft und als jarvis-server.pem festgepinnt.
+#   { "url": "<Zeile 'Jarvis ist bereit'>", "password": "<HUD-Passwort>" }
+# Nur bei eigenem Zertifikat (ohne Domain) zusaetzlich "fingerprint": "<Zeile 'Zertifikat-Fingerabdruck'>",
+# dann wird das Server-Zertifikat beim ersten Start geprueft und als jarvis-server.pem festgepinnt.
 $ErrorActionPreference = 'SilentlyContinue'
 
 $cfgDir  = Join-Path $env:USERPROFILE '.openjarvis'
@@ -36,10 +37,14 @@ $startedHud = $null
 if (-not (Test-Url "$($hudUrl)stats")) {
     $env:JARVIS_BACKEND = ($remote.url.TrimEnd('/') + '/api')
     $env:JARVIS_BACKEND_PASSWORD = $remote.password
-    $pem = Join-Path $cfgDir 'jarvis-server.pem'
-    $env:JARVIS_BACKEND_CERT = $pem
-    if ($remote.fingerprint) { $env:JARVIS_BACKEND_FINGERPRINT = $remote.fingerprint }
-    elseif (-not (Test-Path $pem)) { Write-Log 'Weder jarvis-server.pem noch fingerprint in remote.json - Verbindung wird scheitern' }
+    # Mit Fingerabdruck: eigenes Server-Zertifikat festpinnen (jarvis-server.pem).
+    # Ohne Fingerabdruck: echtes Zertifikat (Let's Encrypt), normale Pruefung wie im Browser.
+    if ($remote.fingerprint) {
+        $env:JARVIS_BACKEND_CERT = Join-Path $cfgDir 'jarvis-server.pem'
+        $env:JARVIS_BACKEND_FINGERPRINT = $remote.fingerprint
+    } else {
+        Remove-Item Env:JARVIS_BACKEND_CERT, Env:JARVIS_BACKEND_FINGERPRINT -ErrorAction SilentlyContinue
+    }
     $env:PYTHONIOENCODING = 'utf-8'
     $startedHud = Start-Process $venvPy -ArgumentList '-I', "`"$(Join-Path $hudDir 'hud_server.py')`"" -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $hudDir 'hud-out.log') -RedirectStandardError (Join-Path $hudDir 'hud-err.log')

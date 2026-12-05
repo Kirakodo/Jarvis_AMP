@@ -67,17 +67,24 @@ export OPENJARVIS_API_KEY="$(cat data/api.key)"
 openjarvis/.venv/bin/python -I app/server/apply_settings.py "$R" || echo "WARNUNG: Einstellungen nicht vollstaendig uebernommen."
 [[ -s "tts/voices/$JARVIS_VOICE.onnx" ]] || export JARVIS_VOICE=de_DE-thorsten-high
 
-# Eigenes HTTPS-Zertifikat (einmalig erzeugt, bleibt bei Updates erhalten)
-if [[ ! -s data/tls/cert.pem ]]; then
+# HTTPS-Zertifikat: echtes von Let's Encrypt, wenn JARVIS_DOMAIN gesetzt ist (siehe acme.sh),
+# sonst eigenes (einmalig erzeugt, bleibt bei Updates erhalten)
+source app/server/acme.sh
+REAL_CERT=0
+if acme_cert; then
+  REAL_CERT=1
+elif [[ ! -s data/tls/cert.pem ]]; then
   tools/bin/uv run --no-project --python 3.12 --with cryptography python app/server/make_cert.py data/tls \
     || { echo "FEHLER: Zertifikat konnte nicht erzeugt werden."; exit 1; }
 fi
-export JARVIS_HUD_CERT="$R/data/tls/cert.pem" JARVIS_HUD_KEY="$R/data/tls/key.pem"
+[[ $REAL_CERT == 1 ]] || export JARVIS_HUD_CERT="$R/data/tls/cert.pem" JARVIS_HUD_KEY="$R/data/tls/key.pem"
 
 PIDS=()
 stop_all() {
   echo "Jarvis wird beendet ..."
+  touch data/hud.stop
   for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null; done
+  kill -TERM "$(cat data/hud.pid 2>/dev/null)" 2>/dev/null
   kill "${TAIL_PID:-0}" 2>/dev/null
   wait
   exit 0
@@ -117,15 +124,23 @@ PIDS+=($!)
 tts/.venv/bin/python -I app/server/tts/tts_server.py >> data/logs/tts.log 2>&1 &
 PIDS+=($!)
 
-# 4) HUD (von aussen: HTTPS + Passwort)
-openjarvis/.venv/bin/python -I app/server/hud/hud_server.py >> data/logs/hud.log 2>&1 &
+# 4) HUD (von aussen: HTTPS + Passwort), startet bei Absturz oder neuem Zertifikat neu
+rm -f data/hud.stop
+( while :; do
+    openjarvis/.venv/bin/python -I app/server/hud/hud_server.py >> data/logs/hud.log 2>&1 &
+    echo $! > data/hud.pid
+    wait $!
+    [[ -f data/hud.stop ]] && break
+    sleep 2
+  done ) &
 PIDS+=($!)
+if [[ $REAL_CERT == 1 ]]; then acme_renew_loop & PIDS+=($!); fi
 
 wait_url "http://127.0.0.1:8000/health" 180 || echo "WARNUNG: Jarvis-Server antwortet nicht, siehe data/logs/openjarvis.log"
 wait_url "https://127.0.0.1:$HUD_PORT/" 30 || true
 
 echo "Modell: $MODEL | Agent: $AGENT | Stimme: $JARVIS_VOICE | Kontext: $OLLAMA_CONTEXT_LENGTH"
-openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" data/tls/cert.pem \
+openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" "$JARVIS_HUD_CERT" "${JARVIS_DOMAIN:-}" "$REAL_CERT" \
   || echo "Jarvis ist bereit: Port $HUD_PORT (Adressen nicht ermittelbar)"
 
 # Laufen, bis AMP stoppt oder ein Dienst abstuerzt
