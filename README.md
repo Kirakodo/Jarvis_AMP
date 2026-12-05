@@ -1,13 +1,24 @@
 # Jarvis auf dem AMP-Server
 
 Jarvis (OpenJarvis) läuft als Instanz in CubeCoders AMP. Das Gehirn sitzt auf dem Server,
-der PC erkennt Sprache lokal und schickt nur Text. Erreichbar ist alles nur über
-[Tailscale](https://tailscale.com), also nicht offen im Internet.
+der PC erkennt Sprache lokal und schickt nur Text. Jarvis ist per HTTPS von überall erreichbar,
+ohne VPN-App auf Handy oder PC, und mit Passwort geschützt.
 
 | Wo | Was |
 | --- | --- |
 | Server (AMP-Instanz) | OpenJarvis-Server, Ollama (`qwen3.5:2b`), Gedächtnis, Piper-Stimme, HUD für das Handy |
 | PC | HUD mit Spracherkennung (faster-whisper), Piper-Stimme, Mikrofon, Lautsprecher |
+
+Zugang (in AMP unter **Configuration → Jarvis → Zugang** wählbar):
+
+| Zugang | Adresse | Hinweis |
+| --- | --- | --- |
+| Öffentlich per Tailscale-Adresse (Standard) | `https://jarvis.<tailnet>.ts.net` | Echtes Zertifikat, kein Port nötig. Tailscale nur auf dem Server. |
+| Öffentlich über AMP-Port | `https://<Server-IP>:8765` | Eigenes Zertifikat: Browser-Warnung einmal bestätigen. |
+| Nur eigene Geräte | `https://jarvis.<tailnet>.ts.net` | Tailscale-App auf jedem Gerät nötig. |
+
+Updates: In der Instanz auf **Update** klicken. Das lädt immer den neuesten Stand von `main`.
+Ein erneutes **Fetch** in AMP ist nur nötig, wenn sich die AMP-Einstellungen selbst ändern.
 
 ## Inhalt
 
@@ -19,54 +30,18 @@ der PC erkennt Sprache lokal und schickt nur Text. Erreichbar ist alles nur übe
 
 ## Einrichtung
 
-### 1. Tailscale vorbereiten
+Siehe die Schritt-für-Schritt-Anleitung im Projekt. Kurzform:
 
-1. Auf [login.tailscale.com](https://login.tailscale.com) ein Konto anlegen.
-2. Unter **DNS** die Punkte **MagicDNS** und **HTTPS Certificates** einschalten.
-3. Unter **Settings → Keys** auf **Generate auth key** klicken. Den Schlüssel kopieren.
-4. Tailscale auf PC und Handy installieren und mit demselben Konto anmelden.
-
-### 2. Vorlage in AMP einbinden
-
-1. In AMP: **Configuration → Instance Deployment**.
-2. Bei **Configuration Repositories** eintragen: `Kirakodo/Jarvis_AMP:main`
-3. **Fetch** klicken, dann die Seite neu laden.
-
-### 3. Instanz anlegen
-
-1. **Create Instance**, als Anwendung **Jarvis (OpenJarvis)** wählen.
-2. Instanz öffnen, **Configuration → Jarvis**:
-   - **HUD-Passwort** setzen.
-   - **Tailscale Auth-Key** einfügen.
-3. **Update** klicken. Das dauert beim ersten Mal einige Minuten.
-4. **Start** klicken. Beim ersten Start wird das Sprachmodell geladen.
-5. Fertig, wenn in der Konsole steht: `Jarvis ist bereit: https://jarvis.<tailnet>.ts.net`
-
-### 4. Gedächtnis vom PC übernehmen (einmalig)
-
-1. Jarvis am PC beenden.
-2. In AMP die Instanz stoppen.
-3. Im AMP-Dateimanager nach `jarvis/data/.openjarvis/` gehen.
-4. Vom PC aus `C:\Users\<du>\.openjarvis\` diese Dateien hochladen:
-   `memory.db`, `knowledge.db`, `agents.db`, `digest.db`, `approvals.db`
-5. Instanz wieder starten.
-
-### 5. Handy
-
-Im Handy-Browser `https://jarvis.<tailnet>.ts.net` öffnen und mit dem HUD-Passwort anmelden.
-
-### 6. PC
-
-1. `server/hud/hud_server.py` aus diesem Repo nach `C:\Users\<du>\.openjarvis\hud\` kopieren.
-2. Datei `C:\Users\<du>\.openjarvis\remote.json` anlegen:
-   ```json
-   { "url": "https://jarvis.DEIN-TAILNET.ts.net", "password": "DEIN-HUD-PASSWORT" }
-   ```
-3. `client/start-jarvis-remote.ps1` nach `C:\Users\<du>\.openjarvis\launcher\` kopieren und starten.
+1. Tailscale-Konto, Funnel erlauben, Auth-Key erzeugen (nur für Zugang per Tailscale-Adresse).
+2. AMP: **Configuration → Instance Deployment → Configuration Repositories** `Kirakodo/Jarvis_AMP:main`, **Fetch**.
+3. Instanz **Jarvis (OpenJarvis)** anlegen, HUD-Passwort (mind. 12 Zeichen) und Auth-Key setzen, **Update**, **Start**.
+4. Gedächtnis (`*.db`) per AMP-Dateimanager nach `jarvis/data/.openjarvis/` hochladen.
+5. PC: `hud_server.py` und `client/start-jarvis-remote.ps1` holen, `remote.json` anlegen.
 
 ## Sicherheit
 
-- Kein Port ist öffentlich. Alle Dienste lauschen nur auf `127.0.0.1`, Zugriff nur per Tailscale.
+- Nach außen ist nur das HUD erreichbar, immer per HTTPS. Ollama, Piper und OpenJarvis lauschen nur auf `127.0.0.1`.
+- HUD-Passwort mit mindestens 12 Zeichen, nach 10 Fehlversuchen wird die Adresse 15 Minuten gesperrt.
 - Der OpenJarvis-API-Schlüssel wird beim Installieren erzeugt (`jarvis/data/api.key`) und verlässt den Server nie.
 - Das HUD ist zusätzlich mit Passwort geschützt.
 - Dieses Repo ist öffentlich: keine Schlüssel, Passwörter oder Datenbanken einchecken.
