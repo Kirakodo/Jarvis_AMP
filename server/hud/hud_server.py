@@ -1161,7 +1161,7 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
 
 
 async def _ai_models(conf: dict) -> list[str]:
-    async with httpx.AsyncClient(timeout=20.0) as c:
+    async with httpx.AsyncClient(timeout=12.0) as c:
         r = await c.get(conf["url"] + "/models", headers=_ai_headers(conf))
     r.raise_for_status()
     data = r.json().get("data") or r.json().get("models") or []
@@ -1212,33 +1212,39 @@ async def secrets_test(request: Request):
             if not conf["model"]:
                 return JSONResponse({"ok": False, "msg": f"Anbieter antwortet nicht: {exc}"})
         ask = [{"role": "user", "content": "Antworte nur mit: Verbindung steht."}]
-        tried: list[str] = []
-        txt = None
+        order = _model_candidates(models) if models else []
         if conf["model"]:
-            tried.append(conf["model"])
-            txt = await _ai_call(conf, ask, 30, 0, 30)
-        first_err = _ai_last_error.get(prov, "")
-        if txt is None and models:
-            # Eigenes Modell klappt nicht (oder keins gewaehlt): passende Modelle der Reihe nach probieren
-            for cand in _model_candidates(models):
-                if cand in tried:
-                    continue
-                tried.append(cand)
-                txt = await _ai_call(dict(conf, model=cand), ask, 30, 0, 30)
-                if txt is not None:
+            # Eigene Wahl zuerst, ausser es ist ein Vorschau-/Spezialmodell (dann zuletzt)
+            order = [m for m in order if m != conf["model"]]
+            order = order + [conf["model"]] if _re.search(_MODEL_AVOID, conf["model"]) else [conf["model"]] + order
+        tried: list[str] = []
+        errs: dict[str, str] = {}
+        txt, deadline = None, time.monotonic() + 50
+        for cand in order[:5]:
+            if time.monotonic() > deadline:
+                break
+            tried.append(cand)
+            txt = await _ai_call(dict(conf, model=cand), ask, 30, 0, 20)
+            if txt is not None:
+                if cand != s.get(f"ai_{prov}_model"):
                     s[f"ai_{prov}_model"] = cand
                     _secrets_save(s)
-                    conf["model"] = cand
-                    break
+                conf["model"] = cand
+                break
+            errs[cand] = _ai_last_error.get(prov, "") or "keine Antwort"
+            if errs[cand].startswith("HTTP 429") and sum(e.startswith("HTTP 429") for e in errs.values()) >= 2:
+                break  # Kontingent/Limit: weiteres Probieren macht es nur schlimmer
         if txt is not None:
-            note = f" (statt {tried[0]})" if len(tried) > 1 and tried[0] != conf["model"] else ""
             return JSONResponse({"ok": True, "model": conf["model"], "models": models[:400],
-                                 "msg": f"Verbunden mit {conf['model']}{note}: {txt[:60]}"})
-        err = first_err or _ai_last_error.get(prov, "") or "keine Antwort"
-        if not models and not conf["model"]:
-            msg = "Keine Modell-Liste vom Anbieter. Schlüssel prüfen."
+                                 "msg": f"Verbunden mit {conf['model']}: {txt[:60]}"})
+        if not order:
+            return JSONResponse({"ok": False, "models": models[:400], "msg": "Keine Modell-Liste vom Anbieter. Schlüssel prüfen."})
+        if any(e.startswith("HTTP 429") for e in errs.values()):
+            msg = ("Google meldet: Kontingent erschöpft (HTTP 429). Kurz warten und erneut testen. "
+                   "Bleibt es, im Google AI Studio unter „Usage“ bzw. „Billing“ prüfen. Probiert: " + ", ".join(tried))
         else:
-            msg = f"Keine Antwort ({', '.join(tried) or 'kein Modell'}). Fehler: {err[:220]}"
+            first = next(iter(errs.items()))
+            msg = f"Keine Antwort ({', '.join(tried)}). Fehler bei {first[0]}: {first[1][:200]}"
         return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
     if what == "whatsapp":
         ok, msg = await push_whatsapp("Jarvis: Test erfolgreich. WhatsApp-Benachrichtigungen sind eingerichtet.", force=True)
