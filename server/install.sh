@@ -81,7 +81,7 @@ with open("ollama.tar.zst", "rb") as f, zstandard.ZstdDecompressor().stream_read
     tarfile.open(fileobj=r, mode="r|").extractall("tools/ollama", filter="tar")
 PYEOF
 rm -f ollama.tar.zst
-tools/ollama/bin/ollama --version || true
+echo "Ollama $(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1) installiert."
 
 echo "[5/6] lego (echte Zertifikate von Let's Encrypt)"
 LEGO_TAG=$(PY -c "import urllib.request; print(urllib.request.urlopen('https://github.com/go-acme/lego/releases/latest').geturl().rsplit('/', 1)[-1])")
