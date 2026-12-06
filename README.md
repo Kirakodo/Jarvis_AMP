@@ -170,7 +170,12 @@ einmal tippen zum Sprechen, nochmal tippen zum Senden.
 - Das HUD prüft beim Öffnen und alle 6 Stunden auf GitHub, ob es eine neue Version gibt. Dann erscheint oben ein gelbes **Update**.
 - **PC:** Unter **Einstellungen → Updates → Jetzt aktualisieren** lädt das HUD die neuen PC-Dateien selbst
   (`hud_server.py`, `index.html`, `assets`, Starter) und startet neu. Kein Kopieren mehr nötig.
+- **PC automatisch:** Der Schalter **Einstellungen → Updates → Updates am PC automatisch installieren** ist an.
+  Das HUD prüft dann alle 30 Minuten und installiert ein Update selbst, aber nur, wenn 5 Minuten lang keine Eingabe kam.
+  Ausschalten mit dem Schalter. Abstand ändern: `JARVIS_AUTOUPDATE_MINUTES`.
 - **Server:** Das HUD zeigt nur den Hinweis. Aktualisieren wie immer in AMP mit **Update**, dann **Restart**.
+- **Alle Geräte:** Offene HUDs (Handy, Tablet, PC) prüfen jede Minute, ob es eine neue Oberfläche gibt,
+  und laden dann von selbst neu. Sie warten damit, solange Jarvis zuhört, spricht, du tippst oder ein Fenster offen ist.
 - Geprüft wird `main`. Anderer Zweig: `JARVIS_REPO_BRANCH` in `jarvis/data/settings.env`.
 
 ## Verbindungen und Zugangsdaten

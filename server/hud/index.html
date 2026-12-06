@@ -969,6 +969,8 @@
 
     <h3>Updates</h3>
     <div class="upd-box" id="upd-box">Prüfe …</div>
+    <div class="row" id="row-autoupdate" hidden><label for="opt-autoupdate">Updates am PC automatisch installieren (alle 30 Min geprüft, nur wenn du gerade nichts eingibst)</label><input type="checkbox" class="switch" id="opt-autoupdate"></div>
+    <div class="hint">Offene HUDs auf Handy, Tablet und PC laden eine neue Oberfläche von selbst, sobald du gerade nichts tust.</div>
     <button class="wide-btn" id="btn-update" hidden>Jetzt aktualisieren</button>
     <button class="wide-btn" id="btn-update-check">Nach Updates suchen</button>
 
@@ -2556,6 +2558,48 @@ $("#btn-update").onclick = async () => {
   } catch (e) { toast("Update fehlgeschlagen: " + e.message); b.disabled = false; b.textContent = "Jetzt aktualisieren"; }
 };
 checkUpdates(false); setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
+(async () => {  // Automatische Updates am PC (Schalter)
+  try {
+    const r = await (await fetch("/local/autoupdate", { cache: "no-store" })).json();
+    if (!r.supported) return;
+    $("#row-autoupdate").hidden = false; $("#opt-autoupdate").checked = r.on;
+    $("#opt-autoupdate").onchange = async e => {
+      try {
+        const x = await (await fetch("/local/autoupdate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: e.target.checked }) })).json();
+        e.target.checked = !!x.on; toast(x.on ? "Updates werden automatisch installiert" : "Automatische Updates aus");
+      } catch { toast("Einstellung konnte nicht geändert werden"); }
+    };
+  } catch {}
+})();
+
+/* Neue Oberfläche erkennen und von selbst neu laden (alle Geräte) */
+const UI = { base: "", pending: 0 };
+function uiBusy() {
+  if (coreState) return true;                                   // hört zu, denkt oder spricht
+  if (Date.now() - UI.pending < 10 * 60 * 1000 && /(^|\s)(editing|drawer-open|[\w-]+-open)(\s|$)/.test(document.body.className)) return true;
+  if (($("#input")?.value || "").trim()) return true;           // angefangene Nachricht
+  const a = document.activeElement;
+  return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== "input";
+}
+function uiReloadWhenIdle() {
+  if (document.hidden || !uiBusy()) { location.reload(); return; }
+  setTimeout(uiReloadWhenIdle, 5000);
+}
+async function uiCheck() {
+  try {
+    const r = await fetch("/ui/version", { cache: "no-store" }); if (!r.ok) return;
+    const v = (await r.json()).ui; if (!v) return;
+    if (!UI.base) { UI.base = v; return; }
+    if (v !== UI.base && !UI.pending) {
+      UI.pending = Date.now(); console.log("[ui] neue Oberfläche", UI.base, "->", v);
+      if (!document.hidden) toast("Neue Jarvis-Oberfläche, lade neu …");
+      setTimeout(uiReloadWhenIdle, document.hidden ? 0 : 2500);
+    }
+  } catch {}
+}
+uiCheck(); setInterval(uiCheck, 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) uiCheck(); });
+addEventListener("online", uiCheck);
 
 /* Mauszeiger im Vollbild nach 3 Sekunden ohne Bewegung ausblenden */
 let _cursorTimer = null;

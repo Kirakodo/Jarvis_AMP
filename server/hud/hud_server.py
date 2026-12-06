@@ -197,6 +197,24 @@ async def index() -> FileResponse:
     return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-store"})
 
 
+_ui_ver: dict = {"key": None, "v": ""}
+
+
+@app.get("/ui/version")
+async def ui_version() -> JSONResponse:
+    """Kennung der ausgelieferten Oberflaeche. Aendert sie sich, laden offene HUDs (Handy, Tablet, PC) neu."""
+    import hashlib
+    p = HERE / "index.html"
+    try:
+        st = p.stat()
+        key = (st.st_mtime_ns, st.st_size)
+        if _ui_ver["key"] != key:
+            _ui_ver.update(key=key, v=hashlib.sha256(p.read_bytes()).hexdigest()[:16])
+    except OSError:
+        pass
+    return JSONResponse({"ui": _ui_ver["v"]}, headers={"Cache-Control": "no-store"})
+
+
 ASSETS = (HERE / "assets").resolve()
 ASSET_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
 
@@ -747,6 +765,65 @@ async def update_install(request: Request):
         return JSONResponse({"detail": f"Update fehlgeschlagen: {e}"}, status_code=500)
     _restart_self()
     return JSONResponse({"ok": True, "files": n, "version": sha[:7]})
+
+
+# ---------------- Automatische Updates am PC ----------------
+# Standard: an. Aus = Datei hud/autoupdate.flag mit Inhalt "0" (Schalter im HUD).
+AUTOUPDATE_FLAG = HERE / "autoupdate.flag"
+AUTOUPDATE_EVERY = 60 * int(os.environ.get("JARVIS_AUTOUPDATE_MINUTES", "30") or 30)
+AUTOUPDATE_IDLE = 300  # erst installieren, wenn 5 Min keine Eingabe (POST/PUT) kam
+_last_activity = {"t": time.time()}
+
+
+def _autoupdate_on() -> bool:
+    try:
+        return AUTOUPDATE_FLAG.read_text(encoding="ascii").strip() != "0"
+    except OSError:
+        return True
+
+
+@app.middleware("http")
+async def _track_activity(request: Request, call_next):
+    if request.method in ("POST", "PUT", "DELETE") and not request.url.path.startswith("/local/"):
+        _last_activity["t"] = time.time()
+    return await call_next(request)
+
+
+async def _autoupdate_loop() -> None:
+    await asyncio.sleep(120)
+    while True:
+        try:
+            if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE:
+                sha = await _latest_version()
+                if sha and sha != _current_version():
+                    n = await asyncio.to_thread(_install_update, sha)
+                    print(f"[update] automatisch installiert: {sha[:7]} ({n} Dateien), starte neu", flush=True)
+                    _restart_self()
+                    return
+        except Exception as exc:  # noqa: BLE001
+            print(f"[update] automatisches Update fehlgeschlagen: {exc}", flush=True)
+        await asyncio.sleep(AUTOUPDATE_EVERY)
+
+
+@app.on_event("startup")
+async def _start_autoupdate() -> None:
+    if IS_PC:
+        asyncio.create_task(_autoupdate_loop())
+
+
+@app.api_route("/local/autoupdate", methods=["GET", "POST"])
+async def autoupdate(request: Request):
+    if not IS_PC:
+        return JSONResponse({"supported": False, "on": False})
+    if request.method == "POST":
+        if (err := _local_only(request)):
+            return err
+        try:
+            on = bool((await request.json()).get("on"))
+        except Exception:
+            return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+        AUTOUPDATE_FLAG.write_text("1" if on else "0", encoding="ascii")
+    return JSONResponse({"supported": True, "on": _autoupdate_on()}, headers={"Cache-Control": "no-store"})
 
 
 def _startup_file() -> Path | None:
