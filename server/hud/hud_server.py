@@ -28,6 +28,7 @@ import base64
 import hmac
 import io
 import os
+import re as _re_mod
 import time
 from pathlib import Path
 
@@ -269,10 +270,21 @@ async def models() -> Response:
     try:
         async with httpx.AsyncClient(timeout=5.0) as c:
             r = await c.get(OLLAMA + "/api/tags")
-            names = [m["name"] for m in r.json().get("models", [])]
+            names = [m["name"] for m in r.json().get("models", []) if _is_chat_model(m)]
     except Exception:
         names = []
+    main = os.environ.get("JARVIS_MODEL", "")
+    names.sort(key=lambda n: (n.split(":")[0] != main.split(":")[0], n))  # Hauptmodell zuerst
     return JSONResponse({"models": names})
+
+
+_NO_CHAT_RE = _re_mod.compile(r"(embed|bge-|minilm|e5-|gte-|arctic-embed|rerank|whisper)", _re_mod.I)
+
+
+def _is_chat_model(m: dict) -> bool:
+    """Embedding-Modelle (z. B. nomic-embed-text) koennen nicht chatten und duerfen nie gewaehlt werden."""
+    fams = [str(f).lower() for f in ((m.get("details") or {}).get("families") or [(m.get("details") or {}).get("family", "")])]
+    return not _NO_CHAT_RE.search(m.get("name", "")) and not any("bert" in f for f in fams)
 
 
 # ---------------- Einstellungen je Geraet ----------------
@@ -1119,8 +1131,12 @@ async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.
         return {"text": "", "source": "", "error": str(exc)}
 
 
+_ai_last_error: dict[str, str] = {}
+
+
 async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float) -> str | None:
     body = {"model": conf["model"], "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
+    _ai_last_error[conf["provider"]] = ""
     try:
         async with httpx.AsyncClient(timeout=timeout) as c:
             r = await c.post(conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf))
@@ -1129,8 +1145,17 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
             if isinstance(txt, list):
                 txt = "".join(p.get("text", "") for p in txt if isinstance(p, dict))
             return _strip_think(txt)
-        print(f"Externe KI {conf['provider']}: HTTP {r.status_code} {r.text[:200]}", flush=True)
+        detail = r.text[:300]
+        try:
+            e = r.json()
+            e = e[0] if isinstance(e, list) and e else e
+            detail = str((e.get("error") or {}).get("message") or detail)[:300]
+        except Exception:  # noqa: BLE001
+            pass
+        _ai_last_error[conf["provider"]] = f"HTTP {r.status_code}: {detail}"
+        print(f"Externe KI {conf['provider']} ({conf['model']}): HTTP {r.status_code} {r.text[:200]}", flush=True)
     except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as exc:
+        _ai_last_error[conf["provider"]] = str(exc)[:300] or type(exc).__name__
         print(f"Externe KI {conf['provider']} nicht erreichbar: {exc}", flush=True)
     return None
 
@@ -1145,7 +1170,25 @@ async def _ai_models(conf: dict) -> list[str]:
 
 
 _MODEL_PREF = [r"claude-sonnet", r"anthropic/claude-sonnet", r"gpt-5(?!.*(nano|audio|realtime))", r"gpt-4\.1",
-               r"gemini-.*flash(?!.*(lite|image|tts|audio))", r"openrouter/auto"]
+               r"gemini-[\d.]+-flash$", r"gemini-.*flash", r"openrouter/auto"]
+# Spezial-, Test- und Vorschau-Modelle koennen oft kein normales Chatten (oder verschwinden wieder)
+_MODEL_AVOID = r"(preview|exp|omni|live|image|tts|audio|lite|embed|native|robotics|computer|thinking|vision|aqa|learnlm|gemma|realtime|search|transcribe|nano)"
+
+
+def _model_version(m: str) -> tuple:
+    return tuple(int(x) for x in _re.findall(r"\d+", m)[:3])
+
+
+def _model_candidates(models: list[str], limit: int = 6) -> list[str]:
+    """Modelle in sinnvoller Reihenfolge: stabile Standardmodelle zuerst, neueste Version zuerst."""
+    out: list[str] = []
+    for avoid in (True, False):
+        for p in _MODEL_PREF:
+            hits = [m for m in models if _re.search(p, m) and (not avoid or not _re.search(_MODEL_AVOID, m))]
+            for m in sorted(hits, key=lambda m: (_model_version(m), -len(m)), reverse=True):
+                if m not in out:
+                    out.append(m)
+    return out[:limit] or models[:1]
 
 
 @app.post("/j/secrets/test")
@@ -1168,16 +1211,35 @@ async def secrets_test(request: Request):
         except Exception as exc:  # noqa: BLE001
             if not conf["model"]:
                 return JSONResponse({"ok": False, "msg": f"Anbieter antwortet nicht: {exc}"})
-        if not conf["model"] and models:
-            pick = next((m for p in _MODEL_PREF for m in sorted(models, reverse=True) if _re.search(p, m)), models[0])
-            s[f"ai_{prov}_model"] = pick
-            _secrets_save(s)
-            conf["model"] = pick
-        txt = await _ai_call(conf, [{"role": "user", "content": "Antworte nur mit: Verbindung steht."}], 30, 0, 30)
-        ok = txt is not None
-        return JSONResponse({"ok": ok, "model": conf["model"], "models": models[:400],
-                             "msg": f"Verbunden mit {conf['model']}: {txt[:60]}" if ok else
-                             "Schlüssel gespeichert, aber keine Antwort. Modellname prüfen (Details im HUD-Log)."})
+        ask = [{"role": "user", "content": "Antworte nur mit: Verbindung steht."}]
+        tried: list[str] = []
+        txt = None
+        if conf["model"]:
+            tried.append(conf["model"])
+            txt = await _ai_call(conf, ask, 30, 0, 30)
+        first_err = _ai_last_error.get(prov, "")
+        if txt is None and models:
+            # Eigenes Modell klappt nicht (oder keins gewaehlt): passende Modelle der Reihe nach probieren
+            for cand in _model_candidates(models):
+                if cand in tried:
+                    continue
+                tried.append(cand)
+                txt = await _ai_call(dict(conf, model=cand), ask, 30, 0, 30)
+                if txt is not None:
+                    s[f"ai_{prov}_model"] = cand
+                    _secrets_save(s)
+                    conf["model"] = cand
+                    break
+        if txt is not None:
+            note = f" (statt {tried[0]})" if len(tried) > 1 and tried[0] != conf["model"] else ""
+            return JSONResponse({"ok": True, "model": conf["model"], "models": models[:400],
+                                 "msg": f"Verbunden mit {conf['model']}{note}: {txt[:60]}"})
+        err = first_err or _ai_last_error.get(prov, "") or "keine Antwort"
+        if not models and not conf["model"]:
+            msg = "Keine Modell-Liste vom Anbieter. Schlüssel prüfen."
+        else:
+            msg = f"Keine Antwort ({', '.join(tried) or 'kein Modell'}). Fehler: {err[:220]}"
+        return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
     if what == "whatsapp":
         ok, msg = await push_whatsapp("Jarvis: Test erfolgreich. WhatsApp-Benachrichtigungen sind eingerichtet.", force=True)
         return JSONResponse({"ok": ok, "msg": msg})
@@ -3020,7 +3082,7 @@ async def web_search(query: str) -> dict | None:
         try:
             async with httpx.AsyncClient(timeout=60.0) as c:
                 if prov == "gemini":
-                    model = conf["model"] or "gemini-2.5-flash"
+                    model = conf["model"] or "gemini-flash-latest"
                     r = await c.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                                      headers={"x-goog-api-key": conf["key"]},
                                      json={"contents": [{"role": "user", "parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]})
@@ -4502,10 +4564,11 @@ def _ocr(path: Path) -> str:
 
 
 async def _gemini_file_text(raw: bytes, mime: str, prompt: str) -> str:
-    key = _secrets_load().get("ai_gemini_key")
+    sec = _secrets_load()
+    key = sec.get("ai_gemini_key")
     if not key or len(raw) > 18 * 1024 * 1024:
         return ""
-    model = "gemini-2.5-flash"
+    model = sec.get("ai_gemini_model") or "gemini-flash-latest"
     body = {"contents": [{"parts": [{"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}}, {"text": prompt}]}]}
     try:
         async with httpx.AsyncClient(timeout=180.0) as c:
