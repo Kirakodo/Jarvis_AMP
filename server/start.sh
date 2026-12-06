@@ -175,7 +175,15 @@ openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" "$JARVIS
   || echo "Jarvis ist bereit: Port $HUD_PORT (Adressen nicht ermittelbar)"
 
 # Laufen, bis AMP stoppt oder ein Dienst abstuerzt
-wait -n "${PIDS[@]}"
+wait -n "${PIDS[@]}"; RC=$?
+# AMP-Stopp: Das Signal trifft oft zuerst die Dienste und erst danach dieses Skript.
+# Kurz warten, damit der Stopp (trap stop_all) noch greift, bevor ein Fehler gemeldet wird.
+sleep 3 & wait $!
+DEAD=0; for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null || DEAD=$((DEAD+1)); done
+if (( RC == 130 || RC == 143 || DEAD > 1 )); then
+  echo "Jarvis wurde von aussen gestoppt."
+  stop_all
+fi
 for p in "${PIDS[@]}"; do
   if ! kill -0 "$p" 2>/dev/null; then
     echo "FEHLER: Dienst \"${SVC_NAME[$p]:-?}\" wurde beendet.${SVC_LOG[$p]:+ Letzte Zeilen aus ${SVC_LOG[$p]}:}"
