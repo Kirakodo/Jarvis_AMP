@@ -28,6 +28,7 @@ import base64
 import hmac
 import io
 import os
+import re as _re_mod
 import time
 from pathlib import Path
 
@@ -269,10 +270,21 @@ async def models() -> Response:
     try:
         async with httpx.AsyncClient(timeout=5.0) as c:
             r = await c.get(OLLAMA + "/api/tags")
-            names = [m["name"] for m in r.json().get("models", [])]
+            names = [m["name"] for m in r.json().get("models", []) if _is_chat_model(m)]
     except Exception:
         names = []
+    main = os.environ.get("JARVIS_MODEL", "")
+    names.sort(key=lambda n: (n.split(":")[0] != main.split(":")[0], n))  # Hauptmodell zuerst
     return JSONResponse({"models": names})
+
+
+_NO_CHAT_RE = _re_mod.compile(r"(embed|bge-|minilm|e5-|gte-|arctic-embed|rerank|whisper)", _re_mod.I)
+
+
+def _is_chat_model(m: dict) -> bool:
+    """Embedding-Modelle (z. B. nomic-embed-text) koennen nicht chatten und duerfen nie gewaehlt werden."""
+    fams = [str(f).lower() for f in ((m.get("details") or {}).get("families") or [(m.get("details") or {}).get("family", "")])]
+    return not _NO_CHAT_RE.search(m.get("name", "")) and not any("bert" in f for f in fams)
 
 
 # ---------------- Einstellungen je Geraet ----------------

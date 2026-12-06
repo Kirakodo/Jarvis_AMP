@@ -1570,7 +1570,7 @@ setInterval(checkHealth, 8000);
 async function loadModels() {
   const sel = $("#opt-model");
   try {
-    const list = (await (await fetch("/models")).json()).models || [];
+    const list = ((await (await fetch("/models")).json()).models || []).filter(m => !/(embed|bge-|minilm|rerank|whisper)/i.test(m)); // Embedding-Modelle koennen nicht chatten
     if (!list.length) { sel.innerHTML = `<option>${settings.model || "Standard des Servers"}</option>`; return; } // Liste leer: Auswahl nicht loeschen
     if (!settings.model || !list.includes(settings.model)) { settings.model = list[0]; saveSettings(); }
     sel.innerHTML = list.map(m => `<option>${m}</option>`).join(""); sel.value = settings.model;
@@ -1723,7 +1723,7 @@ async function send(text, opts = {}) {
   try {
     if (!settings.model) await loadModels();  // ohne Modell nimmt der Jarvis-Server sein Standard-Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal,
-      body: JSON.stringify({ model: settings.model || undefined, stream: true, messages: msgs }) });
+      body: JSON.stringify({ model: (settings.model && !/(embed|bge-|minilm|rerank|whisper)/i.test(settings.model)) ? settings.model : undefined, stream: true, messages: msgs }) });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300) || ("HTTP " + res.status));
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "", raw = "";
     for (;;) {
