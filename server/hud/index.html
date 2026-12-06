@@ -481,6 +481,18 @@
   .site-row { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
   .site-row small { display: block; color: var(--muted); font: 500 11px var(--mono); }
   .site-row svg { display: block; width: 100%; height: 18px; margin-top: 2px; }
+  .sys-group { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; display: grid; gap: 5px; }
+  .sys-group > header { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13.5px; }
+  .sys-group > header small { margin-left: auto; color: var(--muted); font: 500 11px var(--mono); }
+  .sys-group.bad { border-color: rgba(255,107,107,.45); }
+  .sys-sub { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; }
+  .sys-sub span { font: 500 11px var(--mono); color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .sys-sub .dot { width: 6px; height: 6px; }
+  .sys-ed { display: grid; gap: 8px; }
+  .sys-card { border: 1px solid var(--line); border-radius: 9px; padding: 8px; display: grid; gap: 6px; }
+  .sys-card .conn-grid { margin: 0; }
+  .sys-card .hint { margin: 0; }
+  .sys-card .conn-actions { margin: 0; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
   .dot.ok, .dot.success { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   .dot.bad, .dot.failure { background: var(--bad); box-shadow: 0 0 6px var(--bad); }
@@ -855,6 +867,13 @@
   </section>
 </template>
 
+<template id="tpl-apps">
+  <section class="panel" data-panel="apps">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-net"/></svg>App-Systeme</span><button class="small-btn" data-act="sy-refresh" title="Jetzt prüfen"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div class="row-list" id="sy-list"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
 <template id="tpl-suggest">
   <section class="panel" data-panel="suggest">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-bulb"/></svg>Vorschläge</span><button class="small-btn" data-act="sg-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -1153,6 +1172,20 @@
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="sites">Jetzt prüfen</button><span class="st"></span></div>
     </div>
 
+    <h3>Apps und Systeme überwachen</h3>
+    <div class="conn-sec" id="sys-sec">
+      <label>Prüft alle 5 Minuten, ob deine App und alles, was sie braucht, läuft (Website, Prüfseite der App, AMP-Server, HiDrive, Ports). Alarm nach zwei Fehlschlägen hintereinander, Ansage wenn es wieder geht. Gruppe = Name der App, z. B. „ChallengeMe“.</label>
+      <div class="sys-ed" id="sys-ed"><span class="hint">Lade…</span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="sy-add">+ System</button><button class="small-btn" data-act="sy-preset">ChallengeMe-Vorlage</button><button class="small-btn" data-act="sy-save">Speichern</button><span class="st"></span></div>
+      <details><summary>Was bedeuten die Arten?</summary><ol>
+        <li><b>Website</b>: Adresse wird aufgerufen. „Erwartet“ = Text, der auf der Seite stehen muss (optional).</li>
+        <li><b>Prüfseite (JSON)</b>: Die App prüft sich selbst (Datenbank, HiDrive, AMP …) und meldet jedes Teil einzeln. Vorlage: <code>extras/jarvis-status.php</code> im Repository. „Passwort“ = Prüfschlüssel aus der PHP-Datei.</li>
+        <li><b>AMP-Panel</b>: Adresse des AMP-Panels mit Port. Mit Benutzer und Passwort meldet Jarvis CPU, RAM und welche Instanzen laufen. „Erwartet“ = Instanzen, die laufen müssen (mit Komma). Tipp: In AMP einen eigenen Benutzer nur mit Leserechten anlegen.</li>
+        <li><b>WebDAV / HiDrive</b>: Adresse <code>https://webdav.hidrive.strato.com/</code>, Benutzer und Passwort von HiDrive. WebDAV muss in HiDrive unter Einstellungen → Zugriffsrechte freigeschaltet sein. „Erwartet“ = Mindest-Speicher in GB (optional).</li>
+        <li><b>Port</b>: <code>host:port</code>, z. B. für eine Datenbank oder einen Spieleserver.</li>
+        <li>„Zertifikat nicht prüfen“ nur bei selbstsignierten Zertifikaten (z. B. AMP ohne eigene Domain) anhaken.</li></ol></details>
+    </div>
+
     <h3>Nachrichten, Websuche und Briefing</h3>
     <div class="conn-sec">
       <label>RSS-Quellen (eine pro Zeile, leer = Tagesschau und heise)</label>
@@ -1314,6 +1347,7 @@ const PANELS = {
   home:    { name: "Home Assistant", hide: true },
   mail:    { name: "Mails", hide: true },
   sites:   { name: "Websites", hide: true },
+  apps:    { name: "App-Systeme", hide: true },
   github:  { name: "GitHub", hide: true },
   news:    { name: "Nachrichten", hide: true },
   suggest: { name: "Vorschläge", hide: true },
@@ -3070,6 +3104,7 @@ async function runBoot(force) {
       await check("Google Kalender", async () => st.gcal ? ["ok", "VERBUNDEN"] : ["off", "nicht eingerichtet"]);
       await check("GitHub", async () => st.github ? ["ok", "EINGERICHTET"] : ["off", "nicht eingerichtet"]);
       await check("Websites", async () => { if (!st.sites) return ["off", "keine eingetragen"]; const w = (await (await fetch("/j/sites", { cache: "no-store" })).json()).sites; const bad = w.filter(x => x.ok === false); return bad.length ? ["miss", bad.length + " gestört"] : ["ok", w.length + " ONLINE"]; });
+      await check("App-Systeme", async () => { if (!st.systems) return ["off", "keine eingetragen"]; const g = (await (await fetch("/j/systems", { cache: "no-store" })).json()).groups; const bad = g.reduce((n, x) => n + x.bad.length, 0), tot = g.reduce((n, x) => n + x.total, 0); return bad ? ["miss", bad + " gestört"] : ["ok", tot + " ONLINE"]; });
     }
     await check("Wetter", async () => lastWx ? ["ok", lastWx.temp + " " + lastWx.place] : ["miss", "nicht verfügbar"]);
     await check("Mikrofon", async () => { const p = await navigator.permissions?.query({ name: "microphone" }).catch(() => null); return p && p.state === "denied" ? ["miss", "gesperrt"] : ["ok", p ? (p.state === "granted" ? "FREIGEGEBEN" : "FRAGT NACH") : "?"]; });
@@ -3214,8 +3249,9 @@ onServerEvent = function (e) {
     toast(e.data.text);
     const me = !e.data.speaker || e.data.speaker === DEVICE_ID;
     if (me && !e.data.quiet && !J.quiet) { SFX.play("reminder"); if (settings.voice && !isSpeaking() && !abortCtl) setTimeout(() => speak(e.data.text), 600); }
-    if (e.data.source === "GitHub") loadGithub(); if (e.data.source === "Website") loadSites();
+    if (e.data.source === "GitHub") loadGithub(); if (e.data.source === "Website") loadSites(); if (e.data.source === "System") loadApps();
   } else if (e.type === "notes") loadNotes();
+  else if (e.type === "systems" && vis("apps")) loadApps();
 };
 
 /* ---------- Notizen und Aufgaben ---------- */
@@ -3317,6 +3353,92 @@ async function loadSites() {
     <small>${s.ts ? ago(s.ts) : ""}</small></div>`).join("");
 }
 
+/* ---------- App-Systeme ---------- */
+async function loadApps() {
+  const box = $("#sy-list"); if (!box) return;
+  let j; try { j = await (await fetch("/j/systems", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+  if (!j.groups.length) { box.innerHTML = '<span class="hint">Nichts eingetragen. Einstellungen → Verbindungen → Apps und Systeme.</span>'; return; }
+  box.innerHTML = j.groups.map(g => `<div class="sys-group ${g.bad.length ? "bad" : ""}"><header><span class="dot ${!g.total ? "" : g.bad.length ? "bad" : g.ok === g.total ? "ok" : ""}"></span>${escapeHtml(g.name)}<small>${g.ok}/${g.total} OK</small></header>` +
+    g.items.map(s => `<div class="site-row"><span class="dot ${s.off || s.ok == null ? "" : s.ok ? "ok" : "bad"}"></span>
+    <span>${s.url && s.type !== "tcp" ? `<a href="${escapeHtml(/^https?:/i.test(s.url) ? s.url : "https://" + s.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${escapeHtml(s.name)}</a>` : escapeHtml(s.name)}
+    <small>${escapeHtml(s.type_name)} · ${s.off ? "pausiert" : s.ok == null ? "noch nicht geprüft" : escapeHtml(s.ok ? (s.detail || "ok") + " · " + s.ms + " ms" : s.err || "Fehler")}${s.uptime != null ? " · " + s.uptime + " % in 24 h" : ""}${s.ssl_days != null ? " · Zertifikat " + Math.floor(s.ssl_days) + " T" : ""}</small>
+    ${s.sub && s.sub.length ? `<div class="sys-sub">${s.sub.map(x => `<span title="${escapeHtml(x.msg || "")}"><i class="dot ${x.ok ? "ok" : "bad"}"></i>${escapeHtml(x.name)}</span>`).join("")}</div>` : ""}${spark(s.history)}</span>
+    <small>${s.ts ? ago(s.ts) : ""}</small></div>`).join("") + "</div>").join("");
+}
+const SYSED = {
+  types: { http: "Website", json: "Prüfseite (JSON)", amp: "AMP-Panel", webdav: "WebDAV / HiDrive", tcp: "Port" },
+  ph: { http: "https://www.example.org", json: "https://www.example.org/jarvis-status.php", amp: "https://panel.example.org:8080", webdav: "https://webdav.hidrive.strato.com/", tcp: "db.example.org:3306" },
+  exp: { http: "Text auf der Seite (optional)", json: "", amp: "Instanzen, die laufen müssen (optional)", webdav: "Mindest-Speicher in GB (optional)", tcp: "" },
+  list: [],
+  async load() {
+    try { this.list = (await (await fetch("/j/systems/config", { cache: "no-store" })).json()).systems || []; } catch { this.list = []; }
+    this.render();
+  },
+  card(x, i) {
+    const t = x.type || "http", needUser = ["amp", "webdav"].includes(t), needPw = ["amp", "webdav", "json"].includes(t);
+    return `<div class="sys-card" data-i="${i}">
+      <div class="conn-grid">
+        <div><label>Name</label><input type="text" data-k="name" value="${escapeHtml(x.name || "")}" placeholder="z. B. AMP-Server"></div>
+        <div><label>Gruppe / App</label><input type="text" data-k="group" value="${escapeHtml(x.group || "")}" placeholder="ChallengeMe"></div>
+        <div><label>Art</label><select data-k="type">${Object.entries(this.types).map(([k, v]) => `<option value="${k}" ${k === t ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+        <div><label>Adresse</label><input type="text" data-k="url" value="${escapeHtml(x.url || "")}" placeholder="${this.ph[t]}"></div>
+        ${needUser ? `<div><label>Benutzer</label><input type="text" data-k="user" value="${escapeHtml(x.user || "")}" autocomplete="off"></div>` : ""}
+        ${needPw ? `<div><label>${t === "json" ? "Prüfschlüssel" : "Passwort"}</label><input type="password" data-k="password" placeholder="${x.has_password ? escapeHtml(x.password) : "noch nicht eingetragen"}" autocomplete="new-password"></div>` : ""}
+        ${this.exp[t] ? `<div><label>Erwartet</label><input type="text" data-k="expect" value="${escapeHtml(x.expect || "")}" placeholder="${this.exp[t]}"></div>` : ""}
+      </div>
+      <div class="conn-actions">
+        ${t !== "tcp" ? `<label style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-k="insecure" ${x.insecure ? "checked" : ""}>Zertifikat nicht prüfen</label>` : ""}
+        <label style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-k="off" ${x.off ? "checked" : ""}>pausieren</label>
+        <button class="small-btn" data-act="sy-test">Testen</button><button class="small-btn" data-act="sy-del">Entfernen</button><span class="st"></span>
+      </div></div>`;
+  },
+  render() {
+    const box = $("#sys-ed"); if (!box) return;
+    box.innerHTML = this.list.length ? this.list.map((x, i) => this.card(x, i)).join("") : '<span class="hint">Noch nichts eingetragen. „+ System“ oder „ChallengeMe-Vorlage“ klicken.</span>';
+  },
+  read() {
+    document.querySelectorAll("#sys-ed .sys-card").forEach(c => {
+      const x = this.list[+c.dataset.i]; if (!x) return;
+      c.querySelectorAll("[data-k]").forEach(i => {
+        const k = i.dataset.k;
+        if (i.type === "checkbox") x[k] = i.checked;
+        else if (i.type === "password") { if (i.value.trim()) x.password = i.value.trim(); else if (x.has_password) x.password = "••"; else x.password = ""; }
+        else x[k] = i.value.trim();
+      });
+    });
+  },
+  async click(btn) {
+    const act = btn.dataset.act, card = btn.closest(".sys-card"), st = (card || btn.closest(".conn-sec")).querySelector(".st");
+    this.read();
+    if (act === "sy-add") { this.list.push({ type: "http", group: (this.list[this.list.length - 1] || {}).group || "" }); this.render(); }
+    else if (act === "sy-preset") {
+      const g = "ChallengeMe";
+      [["Website", "http"], ["App-Prüfseite", "json"], ["AMP-Server", "amp"], ["HiDrive", "webdav", "https://webdav.hidrive.strato.com/"]]
+        .forEach(([name, type, url]) => { if (!this.list.some(x => x.group === g && x.type === type)) this.list.push({ name, type, group: g, url: url || "" }); });
+      this.render(); toast("Vorlage eingefügt: Adressen und Zugangsdaten eintragen, dann Speichern.");
+    }
+    else if (act === "sy-del") { if (!confirm("Dieses System entfernen?")) return; this.list.splice(+card.dataset.i, 1); this.render(); }
+    else if (act === "sy-test") {
+      st.className = "st"; st.textContent = "Prüfe…";
+      const x = this.list[+card.dataset.i];
+      const j = await (await jpost("/j/systems/test", { system: x })).json();
+      st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; SFX.play(j.ok ? "confirm" : "error");
+    }
+    else if (act === "sy-save") {
+      const missing = this.list.filter(x => !x.url);
+      if (missing.length) { st.className = "st bad"; st.textContent = "Bei " + missing.length + " Einträgen fehlt die Adresse."; return; }
+      const r = await jpost("/j/systems/config", { systems: this.list }, "PUT");
+      if (!r.ok) { st.className = "st bad"; st.textContent = "Speichern fehlgeschlagen."; SFX.play("error"); return; }
+      this.list = (await r.json()).systems || []; this.render();
+      st.className = "st ok"; st.textContent = "Gespeichert, wird geprüft…"; SFX.play("confirm");
+      setTimeout(() => { loadApps(); loadStatus(); }, 5000);
+    }
+  },
+};
+document.addEventListener("change", e => {
+  if (e.target.matches && e.target.matches('#sys-ed select[data-k="type"]')) { SYSED.read(); SYSED.render(); }
+});
+
 /* ---------- GitHub ---------- */
 const REV = { APPROVED: "✓ freigegeben", CHANGES_REQUESTED: "± Änderungen", COMMENTED: "💬", DISMISSED: "verworfen" };
 async function loadGithub(refresh) {
@@ -3376,7 +3498,7 @@ RING.action = async function (what) { const it = this.item; await _ringAction(wh
 
 /* ---------- Kacheln einblenden, sobald ein Dienst verbunden ist ---------- */
 function autoShowPanels(st) {
-  const map = { home: st.ha, mail: st.gmail, github: st.github, sites: st.sites > 0 };
+  const map = { home: st.ha, mail: st.gmail, github: st.github, sites: st.sites > 0, apps: st.systems > 0 };
   let changed = false;
   for (const [id, on] of Object.entries(map)) {
     const k = "jarvis.p2shown." + id;
@@ -3384,7 +3506,7 @@ function autoShowPanels(st) {
   }
   if (changed && !isMobileDev()) { saveLayout(); renderLayout(); refreshPanels(); }
 }
-function refreshPanels() { loadNotes(); loadNews(); if (vis("home")) loadHA(); if (vis("mail")) loadMail(); if (vis("sites")) loadSites(); if (vis("github")) loadGithub(); }
+function refreshPanels() { loadNotes(); loadNews(); if (vis("home")) loadHA(); if (vis("mail")) loadMail(); if (vis("sites")) loadSites(); if (vis("apps")) loadApps(); if (vis("github")) loadGithub(); }
 const _p1RenderLayout = renderLayout;
 renderLayout = function () { _p1RenderLayout(); clearTimeout(renderLayout._t); renderLayout._t = setTimeout(refreshPanels, 80); };
 
@@ -3443,7 +3565,7 @@ const CONN2 = {
   },
 };
 const _connLoad = CONN.load.bind(CONN);
-CONN.load = async function () { await _connLoad(); await CONN2.load(); };
+CONN.load = async function () { await _connLoad(); await CONN2.load(); SYSED.load(); };
 
 async function loadStatus() {
   try { P2.status = await (await fetch("/j/status", { cache: "no-store" })).json(); autoShowPanels(P2.status); } catch {}
@@ -3478,6 +3600,8 @@ document.addEventListener("click", e => {
   else if (["ml-sum", "ml-reply-open", "ml-draft", "ml-send", "ml-read"].includes(act)) mailAct(act);
   else if (act === "st-refresh") { toast("Prüfe Websites…"); fetch("/j/sites/check", { method: "POST" }).then(loadSites); }
   else if (act === "gh-refresh") loadGithub(true);
+  else if (act === "sy-refresh") { toast("Prüfe App-Systeme…"); fetch("/j/systems/check", { method: "POST" }).then(loadApps); }
+  else if (["sy-add", "sy-preset", "sy-del", "sy-test", "sy-save"].includes(act)) SYSED.click(b);
   else if (act === "nw-read") { toast("Fasse zusammen…"); fetch("/j/news/summary").then(r => r.json()).then(j => j.text && showAnswer({ say: j.text })); }
   else if (act === "briefing-now") { openDrawer(false); BRIEF.play(true); }
   else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code"].includes(act)) CONN2.click(b);
@@ -3498,6 +3622,7 @@ document.addEventListener("submit", async e => {
   setInterval(() => { if (vis("home")) loadHA(); }, 15000);
   setInterval(() => { if (vis("mail")) loadMail(); }, 120000);
   setInterval(() => { if (vis("sites")) loadSites(); }, 60000);
+  setInterval(() => { if (vis("apps")) loadApps(); }, 60000);
   setInterval(() => { if (vis("github")) loadGithub(); }, 120000);
   setInterval(loadNews, 15 * 60000);
   setInterval(loadNotes, 60000);

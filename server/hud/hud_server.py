@@ -1221,7 +1221,7 @@ async def status():
         "title": USER_TITLE,
         "ha": _ha_ready(s), "gmail": bool(s.get("gmail_user") and s.get("gmail_password")),
         "gcal": bool(s.get("gcal_refresh_token")), "github": bool(s.get("github_token")),
-        "sites": len(_lines(s.get("sites"))), "push": s.get("push_channel") or "auto",
+        "sites": len(_lines(s.get("sites"))), "systems": len([x for x in (s.get("systems") or []) if isinstance(x, dict) and not x.get("off")]), "push": s.get("push_channel") or "auto",
     })
 
 
@@ -3507,7 +3507,7 @@ async def briefing(request: Request):
     sysmsg = (f"Du bist J.A.R.V.I.S., ein höflicher, trocken-humorvoller britischer KI-Butler. Deutsch, siezen, Anrede '{USER_TITLE}'. "
               "Sprich das Morgen-Briefing, das vorgelesen wird: 120 bis 200 Wörter, fließender Text ohne Listen und ohne Markdown. "
               "Reihenfolge: kurze Begrüßung, Wetter (und Unwetter), Termine, Aufgaben und Erinnerungen, wichtige Mails (Werbung nur als Zahl), "
-              "Nachrichten nach Themen in je einem Satz, zuletzt Websites und GitHub nur wenn etwas auffällig ist, Alarme zuerst falls vorhanden. "
+              "Nachrichten nach Themen in je einem Satz, zuletzt Websites, App-Systeme und GitHub nur wenn etwas auffällig ist, Alarme zuerst falls vorhanden. "
               "Lass Bereiche ohne Daten weg. Eigene Formulierungen, keine Filmzitate.")
     res = await ai_chat([{"role": "system", "content": sysmsg}, {"role": "user", "content": _json.dumps(data, ensure_ascii=False)}],
                         max_tokens=700, temperature=0.7, timeout=60)
@@ -5452,6 +5452,474 @@ async def _start_phase3() -> None:
     _p3_init()
     for loop in (_emb_loop, _learn_loop, _diary_loop, _mail_watch_loop, _todo_loop, _ha_auto_loop, _stats_hist_loop):
         asyncio.create_task(loop())
+
+
+# =====================================================================
+# Apps und Systeme ueberwachen (z. B. eine eigene App mit Website,
+# Pruefseite, AMP-Server, HiDrive). Arten: http, json, tcp, amp, webdav.
+# Gespeichert in secrets.json unter "systems" (Passwoerter nur dort).
+# =====================================================================
+SYS_TYPES = {"http": "Website", "json": "Prüfseite (JSON)", "tcp": "Port", "amp": "AMP-Panel", "webdav": "WebDAV / HiDrive"}
+SYS_MAX = 40
+_sys_state: dict[str, dict] = {}
+_sys_wake = asyncio.Event()
+
+
+def _sys_init() -> None:
+    with _db_lock, _db() as con:
+        con.executescript("""
+        CREATE TABLE IF NOT EXISTS system_checks (id INTEGER PRIMARY KEY, ts REAL, sid TEXT, ok INTEGER, ms INTEGER, err TEXT);
+        CREATE INDEX IF NOT EXISTS system_checks_sid_ts ON system_checks(sid, ts);
+        """)
+
+
+def _sys_list(s: dict | None = None) -> list[dict]:
+    raw = (s if s is not None else _secrets_load()).get("systems") or []
+    out = []
+    for x in raw if isinstance(raw, list) else []:
+        if isinstance(x, dict) and x.get("id") and x.get("type") in SYS_TYPES and str(x.get("url") or "").strip():
+            out.append(x)
+    return out[:SYS_MAX]
+
+
+def _sys_clean(x: dict, old: dict | None) -> dict | None:
+    if not isinstance(x, dict):
+        return None
+    t = str(x.get("type") or "")
+    if t not in SYS_TYPES:
+        return None
+    sid = str(x.get("id") or "")
+    if not _re.fullmatch(r"[a-z0-9]{4,16}", sid):
+        sid = _secrets.token_hex(4)
+    pw = str(x.get("password") or "")
+    if (not pw or pw.startswith("••")) and old and old.get("id") == sid:
+        pw = old.get("password", "") if not x.get("clear_password") else ""
+    if pw.startswith("••"):
+        pw = ""
+    return {"id": sid, "type": t, "name": str(x.get("name") or "").strip()[:60], "group": str(x.get("group") or "").strip()[:40],
+            "url": str(x.get("url") or "").strip()[:300], "user": str(x.get("user") or "").strip()[:120], "password": pw[:300],
+            "expect": str(x.get("expect") or "").strip()[:200], "insecure": bool(x.get("insecure")), "off": bool(x.get("off"))}
+
+
+def _sys_public(x: dict) -> dict:
+    d = {k: v for k, v in x.items() if k != "password"}
+    d["password"] = _mask(x.get("password", ""))
+    d["has_password"] = bool(x.get("password"))
+    return d
+
+
+def _sys_label(x: dict) -> str:
+    n = x.get("name") or _urlparse(x["url"] if "://" in x["url"] else "//" + x["url"]).hostname or x["url"]
+    return f"{x['group']}: {n}" if x.get("group") else n
+
+
+def _sys_http_url(u: str) -> str:
+    return u if _re.match(r"^https?://", u, _re.I) else "https://" + u
+
+
+def _sys_client(x: dict, timeout: float = 15.0) -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=timeout, follow_redirects=True, verify=not x.get("insecure"),
+                             headers={"User-Agent": "JarvisHUD-Monitor/1.0"})
+
+
+def _err_name(exc: Exception) -> str:
+    if isinstance(exc, httpx.ConnectTimeout) or isinstance(exc, asyncio.TimeoutError):
+        return "Zeitüberschreitung"
+    if isinstance(exc, httpx.ConnectError):
+        m = str(exc)
+        if "CERTIFICATE" in m.upper():
+            return "Zertifikat ungültig"
+        if "Name or service" in m or "getaddrinfo" in m or "nodename" in m:
+            return "Adresse unbekannt (DNS)"
+        return "keine Verbindung"
+    if isinstance(exc, ConnectionRefusedError):
+        return "Verbindung abgelehnt"
+    if isinstance(exc, _socket.gaierror):
+        return "Adresse unbekannt (DNS)"
+    if isinstance(exc, OSError) and not isinstance(exc, httpx.HTTPError):
+        return "keine Verbindung"
+    if isinstance(exc, httpx.HTTPError):
+        return type(exc).__name__.replace("Error", "-Fehler")
+    return str(exc)[:120] or type(exc).__name__
+
+
+async def _chk_http(x: dict) -> dict:
+    url = _sys_http_url(x["url"])
+    async with _sys_client(x) as c:
+        r = await c.get(url)
+    if r.status_code >= 400:
+        return {"ok": False, "err": f"HTTP {r.status_code}"}
+    if x.get("expect") and x["expect"].lower() not in r.text.lower():
+        return {"ok": False, "err": f"Text „{x['expect'][:40]}“ fehlt"}
+    return {"ok": True, "detail": f"HTTP {r.status_code}"}
+
+
+async def _chk_json(x: dict) -> dict:
+    """Pruefseite der App: {"ok": true, "checks": {"datenbank": {"ok": true, "msg": "…"}, …}}"""
+    url = _sys_http_url(x["url"])
+    h = {"Accept": "application/json"}
+    if x.get("password"):
+        h.update({"X-Jarvis-Token": x["password"], "Authorization": f"Bearer {x['password']}"})
+    async with _sys_client(x) as c:
+        r = await c.get(url, headers=h)
+    if r.status_code in (401, 403):
+        return {"ok": False, "err": "Schlüssel abgelehnt"}
+    try:
+        j = r.json()
+    except Exception:
+        return {"ok": False, "err": f"HTTP {r.status_code}, keine JSON-Antwort"}
+    if not isinstance(j, dict):
+        return {"ok": False, "err": "unerwartete Antwort"}
+    raw = j.get("checks") or {}
+    subs = []
+    items = raw.items() if isinstance(raw, dict) else ((str(i.get("name", "?")), i) for i in raw if isinstance(i, dict)) if isinstance(raw, list) else []
+    for name, v in items:
+        if isinstance(v, dict):
+            subs.append({"name": str(name)[:40], "ok": bool(v.get("ok")), "msg": str(v.get("msg") or v.get("error") or "")[:120]})
+        else:
+            subs.append({"name": str(name)[:40], "ok": bool(v), "msg": ""})
+    subs = subs[:20]
+    if isinstance(j.get("ok"), bool):
+        ok = j["ok"]
+    elif "status" in j:
+        ok = str(j.get("status", "")).lower() in ("ok", "up", "online", "healthy")
+    else:
+        ok = bool(subs)
+    bad = [s["name"] for s in subs if not s["ok"]]
+    if r.status_code >= 400 and not subs:
+        return {"ok": False, "err": f"HTTP {r.status_code}"}
+    return {"ok": bool(ok) and not bad, "sub": subs, "err": ("gestört: " + ", ".join(bad)) if bad else ("" if ok else str(j.get("msg") or "meldet Fehler")[:120]),
+            "detail": f"{len(subs) - len(bad)}/{len(subs)} Teile ok" if subs else "meldet ok"}
+
+
+async def _chk_tcp(x: dict) -> dict:
+    u = x["url"].strip()
+    p = _urlparse(u if "://" in u else "//" + u)
+    host, port = p.hostname, p.port
+    if not host or not port:
+        return {"ok": False, "err": "Adresse als host:port angeben"}
+    _, w = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=8)
+    w.close()
+    try:
+        await w.wait_closed()
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "detail": f"Port {port} offen"}
+
+
+def _amp_pct(m: dict, key: str) -> str:
+    v = (m or {}).get(key) or {}
+    return f"{v.get('Percent')} %" if isinstance(v, dict) and v.get("Percent") is not None else ""
+
+
+async def _chk_amp(x: dict) -> dict:
+    base = _sys_http_url(x["url"]).rstrip("/")
+    async with _sys_client(x) as c:
+        if not x.get("user"):
+            r = await c.get(base)
+            return {"ok": r.status_code < 400, "err": "" if r.status_code < 400 else f"HTTP {r.status_code}", "detail": "Panel erreichbar (ohne Anmeldung)"}
+        h = {"Accept": "application/json", "Content-Type": "application/json"}
+        r = await c.post(f"{base}/API/Core/Login", json={"username": x["user"], "password": x.get("password", ""), "token": "", "rememberMe": False}, headers=h)
+        if r.status_code >= 400:
+            return {"ok": False, "err": f"Anmeldung: HTTP {r.status_code}"}
+        lj = r.json() if r.content else {}
+        sid = lj.get("sessionID") if isinstance(lj, dict) else None
+        if not lj.get("success") or not sid:
+            return {"ok": False, "err": "Anmeldung abgelehnt (" + str(lj.get("resultReason") or "Benutzer/Passwort prüfen")[:60] + ")"}
+        h2 = {**h, "Authorization": f"Bearer {sid}"}
+        try:
+            r = await c.post(f"{base}/API/Core/GetStatus", json={"SESSIONID": sid}, headers=h2)
+            stj = r.json() if r.status_code < 400 and r.content else {}
+            subs, detail = [], []
+            met = stj.get("Metrics") if isinstance(stj, dict) else None
+            for k, lab in (("CPU Usage", "CPU"), ("Memory Usage", "RAM")):
+                p = _amp_pct(met, k)
+                if p:
+                    detail.append(f"{lab} {p}")
+            found: set[str] = set()
+            want = [w.strip().lower() for w in _re.split(r"[,;\n]+", x.get("expect", "")) if w.strip()]
+            try:
+                r = await c.post(f"{base}/API/ADSModule/GetInstances", json={"SESSIONID": sid}, headers=h2)
+                tj = r.json() if r.status_code < 400 and r.content else None
+                inst = []
+                targets = tj if isinstance(tj, list) else (tj.get("result") if isinstance(tj, dict) else None) or []
+                for t in targets if isinstance(targets, list) else []:
+                    for i in (t.get("AvailableInstances") or []) if isinstance(t, dict) else []:
+                        if isinstance(i, dict) and i.get("Module") != "ADS":
+                            inst.append({"name": str(i.get("FriendlyName") or i.get("InstanceName") or "?"), "iname": str(i.get("InstanceName") or ""),
+                                         "running": bool(i.get("Running")), "app": (i.get("AppState") if isinstance(i.get("AppState"), int) else None)})
+                for i in inst:
+                    if want and i["name"].lower() not in want and i["iname"].lower() not in want:
+                        continue
+                    found.update({i["name"].lower(), i["iname"].lower()})
+                    subs.append({"name": i["name"][:40], "ok": i["running"], "msg": "läuft" if i["running"] else "gestoppt"})
+                if inst:
+                    detail.insert(0, f"{sum(i['running'] for i in inst)}/{len(inst)} Instanzen an")
+            except Exception:  # noqa: BLE001
+                pass
+            for w in (w for w in want if w not in found):
+                subs.append({"name": w[:40], "ok": False, "msg": "nicht gefunden"})
+            bad = [s["name"] for s in subs if not s["ok"]]
+            return {"ok": not bad, "sub": subs, "detail": ", ".join(detail) or "angemeldet", "err": ("gestoppt: " + ", ".join(bad)) if bad else ""}
+        finally:
+            try:
+                await c.post(f"{base}/API/Core/Logout", json={"SESSIONID": sid}, headers=h2)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+_DAV_BODY = ('<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop>'
+             '<d:quota-available-bytes/><d:quota-used-bytes/></d:prop></d:propfind>')
+
+
+async def _chk_webdav(x: dict) -> dict:
+    url = _sys_http_url(x["url"])
+    if not url.endswith("/"):
+        url += "/"
+    auth = (x["user"], x.get("password", "")) if x.get("user") else None
+    async with _sys_client(x) as c:
+        r = await c.request("PROPFIND", url, auth=auth, content=_DAV_BODY, headers={"Depth": "0", "Content-Type": "application/xml"})
+    if r.status_code == 401:
+        return {"ok": False, "err": "Anmeldung abgelehnt (Benutzer/Passwort, WebDAV freigeschaltet?)"}
+    if r.status_code not in (200, 207):
+        return {"ok": False, "err": f"HTTP {r.status_code}"}
+    detail = "erreichbar, angemeldet" if auth else "erreichbar"
+    try:
+        root = _ET.fromstring(r.content)
+        free = root.find(".//{DAV:}quota-available-bytes")
+        if free is not None and (free.text or "").strip().isdigit():
+            gb = int(free.text) / 1e9
+            detail += f", {gb:.0f} GB frei" if gb >= 10 else f", {gb:.1f} GB frei"
+            lim = x.get("expect", "")
+            if _re.fullmatch(r"\d+(\.\d+)?", lim) and gb < float(lim):
+                return {"ok": False, "err": f"nur noch {gb:.1f} GB frei"}
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "detail": detail}
+
+
+_SYS_CHECKS = {"http": _chk_http, "json": _chk_json, "tcp": _chk_tcp, "amp": _chk_amp, "webdav": _chk_webdav}
+
+
+async def _sys_run(x: dict) -> dict:
+    t0 = time.perf_counter()
+    try:
+        res = await asyncio.wait_for(_SYS_CHECKS[x["type"]](x), timeout=40)
+    except Exception as exc:  # noqa: BLE001
+        res = {"ok": False, "err": _err_name(exc)}
+    res["ms"] = int((time.perf_counter() - t0) * 1000)
+    res.setdefault("err", "")
+    res.setdefault("detail", "")
+    res.setdefault("sub", [])
+    return res
+
+
+async def _sys_check(x: dict) -> dict:
+    sid = x["id"]
+    st = _sys_state.setdefault(sid, {"fails": 0})
+    res = await _sys_run(x)
+    st.update(res, ts=time.time())
+    st["fails"] = 0 if res["ok"] else st["fails"] + 1
+    if x["type"] in ("http", "json", "amp", "webdav") and not x.get("insecure"):
+        u = _urlparse(_sys_http_url(x["url"]))
+        if u.scheme == "https" and u.hostname and time.time() - st.get("ssl_t", 0) > 6 * 3600:
+            try:
+                st["ssl_days"] = await asyncio.to_thread(_ssl_days, u.hostname, u.port or 443)
+            except Exception:  # noqa: BLE001
+                st["ssl_days"] = None
+            st["ssl_t"] = time.time()
+    _q("INSERT INTO system_checks(ts, sid, ok, ms, err) VALUES(?, ?, ?, ?, ?)", (time.time(), sid, int(res["ok"]), res["ms"], res["err"]))
+    label, key = _sys_label(x), f"sys:{sid}"
+    if st["fails"] >= 2:
+        alarm_raise(key, "rot", "System", f"{label} gestört ({res['err']})")
+        st["down_since"] = st.get("down_since") or time.time()
+    elif res["ok"] and st.get("down_since"):
+        mins = int((time.time() - st.pop("down_since")) / 60)
+        alarm_clear(key)
+        announce(f"{label} funktioniert wieder" + (f", nach etwa {mins} Minuten." if mins >= 2 else "."), "info", push_too=True, source="System")
+    elif res["ok"]:
+        alarm_clear(key)
+    days = st.get("ssl_days")
+    if days is not None and days <= 14:
+        alarm_raise(f"sysssl:{sid}", "orange" if days <= 3 else "gelb", "System", f"Zertifikat von {label} läuft in {max(0, int(days))} Tagen ab")
+    else:
+        alarm_clear(f"sysssl:{sid}")
+    return st
+
+
+async def _sys_loop() -> None:
+    while True:
+        try:
+            items = [x for x in _sys_list() if not x.get("off")]
+            ids = {x["id"] for x in items}
+            for sid in list(_sys_state):
+                if sid not in ids:
+                    _sys_state.pop(sid, None)
+                    alarm_clear(f"sys:{sid}")
+                    alarm_clear(f"sysssl:{sid}")
+            if items:
+                await asyncio.gather(*(_sys_check(x) for x in items))
+                emit("systems", {"bad": sum(1 for x in items if not _sys_state.get(x["id"], {}).get("ok", True))})
+            _q("DELETE FROM system_checks WHERE ts<?", (time.time() - 30 * 86400,))
+        except Exception as exc:  # noqa: BLE001
+            print(f"System-Pruefung: {exc}", flush=True)
+        _sys_wake.clear()
+        try:
+            await asyncio.wait_for(_sys_wake.wait(), timeout=300)
+        except asyncio.TimeoutError:
+            pass
+
+
+_SECRETS_HOOKS.append(lambda: _sys_wake.set())
+
+
+def _sys_overview() -> dict:
+    since = time.time() - 86400
+    groups: dict[str, dict] = {}
+    for x in _sys_list():
+        st = dict(_sys_state.get(x["id"]) or {})
+        rows = _q("SELECT ts, ok, ms FROM system_checks WHERE sid=? AND ts>? ORDER BY ts", (x["id"], since))
+        item = {"id": x["id"], "name": x.get("name") or x["url"], "type": x["type"], "type_name": SYS_TYPES[x["type"]],
+                "url": x["url"] if x["type"] != "tcp" else "", "off": x.get("off", False),
+                "ok": st.get("ok"), "ms": st.get("ms"), "err": st.get("err", ""), "detail": st.get("detail", ""), "sub": st.get("sub", []),
+                "ts": st.get("ts"), "ssl_days": st.get("ssl_days"),
+                "uptime": round(100 * sum(r["ok"] for r in rows) / len(rows), 1) if rows else None,
+                "history": [[int(r["ts"]), r["ms"] if r["ok"] else -1] for r in rows][-288:]}
+        g = groups.setdefault(x.get("group") or "Weitere Systeme", {"name": x.get("group") or "Weitere Systeme", "items": []})
+        g["items"].append(item)
+    out = []
+    for g in groups.values():
+        act = [i for i in g["items"] if not i["off"]]
+        g["total"], g["ok"] = len(act), sum(1 for i in act if i["ok"])
+        g["bad"] = [i["name"] for i in act if i["ok"] is False]
+        out.append(g)
+    return {"groups": out, "types": SYS_TYPES}
+
+
+@app.get("/j/systems")
+async def systems_get():
+    return JSONResponse(_sys_overview(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/systems/check")
+async def systems_check_now():
+    _sys_wake.set()
+    await asyncio.sleep(4)
+    return JSONResponse(_sys_overview(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/systems/config")
+async def systems_config_get():
+    return JSONResponse({"systems": [_sys_public(x) for x in (_secrets_load().get("systems") or []) if isinstance(x, dict)],
+                         "types": SYS_TYPES}, headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/systems/config")
+async def systems_config_put(request: Request):
+    try:
+        d = await request.json()
+        items = d.get("systems")
+        assert isinstance(items, list)
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    s = _secrets_load()
+    old = {x.get("id"): x for x in (s.get("systems") or []) if isinstance(x, dict)}
+    new = [c for c in (_sys_clean(x, old.get(x.get("id")) if isinstance(x, dict) else None) for x in items[:SYS_MAX]) if c]
+    s["systems"] = new
+    _secrets_save(s)
+    _sys_wake.set()
+    return await systems_config_get()
+
+
+@app.post("/j/systems/test")
+async def systems_test(request: Request):
+    try:
+        x = (await request.json()).get("system")
+    except Exception:
+        x = None
+    old = {o.get("id"): o for o in (_secrets_load().get("systems") or []) if isinstance(o, dict)}
+    c = _sys_clean(x, old.get(x.get("id")) if isinstance(x, dict) else None)
+    if not c or not c["url"]:
+        return JSONResponse({"ok": False, "msg": "Art und Adresse fehlen."})
+    r = await _sys_run(c)
+    msg = (r["detail"] or "in Ordnung") if r["ok"] else r["err"]
+    if r["sub"]:
+        msg += " · " + ", ".join(f"{s['name']} {'✓' if s['ok'] else '✗'}" for s in r["sub"][:8])
+    return JSONResponse({"ok": r["ok"], "msg": f"{msg} ({r['ms']} ms)"})
+
+
+# Briefing: gestoerte Systeme mitnehmen
+_briefing_data_p2 = briefing_data
+
+
+async def briefing_data(weather: str = "") -> dict:  # noqa: F811
+    out = await _briefing_data_p2(weather)
+    if _sys_state:
+        ov = _sys_overview()["groups"]
+        out["app_systeme"] = {g["name"]: ({"gestört": g["bad"]} if g["bad"] else "alles in Ordnung") for g in ov if g["total"]}
+    return out
+
+
+# Sprachbefehl: "Läuft ChallengeMe?", "Status von HiDrive", "Sind alle Systeme online?"
+_STATUS_WORDS = _re.compile(r"\b(status|zustand|online|offline|erreichbar|läuft|laufen|funktionier\w*|in ordnung|ok|gestört|down|alles gut)\b")
+
+
+def _sys_say(g: dict) -> str:
+    if not g["total"]:
+        return f"Für {g['name']} ist nichts aktiv."
+    if not g["bad"]:
+        return f"{g['name']}: alle {g['total']} Systeme laufen." if g["total"] > 1 else f"{g['name']} läuft."
+    det = []
+    for i in g["items"]:
+        if i["ok"] is False:
+            det.append(f"{i['name']} ({i['err']})" if i["err"] else i["name"])
+    return f"{g['name']}: {len(det)} von {g['total']} gestört, nämlich {', '.join(det)}."
+
+
+async def _sys_intent(text: str, low: str, dev: str) -> dict | None:
+    if not _STATUS_WORDS.search(low):
+        return None
+    items = _sys_list()
+    if not items:
+        return None
+    ov = _sys_overview()["groups"]
+    hit = [g for g in ov if g["name"].lower() != "weitere systeme" and _re.search(r"\b" + _re.escape(g["name"].lower()) + r"\b", low)]
+    if not hit:
+        names = [(g, i) for g in ov for i in g["items"] if len(i["name"]) >= 3 and _re.search(r"\b" + _re.escape(i["name"].lower()) + r"\b", low)]
+        if names:
+            g, i = names[0]
+            if i["ok"] is None:
+                return {"handled": True, "say": f"{i['name']} wurde noch nicht geprüft, {USER_TITLE}."}
+            return {"handled": True, "say": f"{i['name']} " + (f"läuft, {i['detail']}." if i["ok"] else f"ist gestört: {i['err']}.")}
+        if not _re.search(r"\b(alle|meine)\s+(app-?)?(systeme|dienste|apps)\b", low):
+            return None
+        hit = ov
+    return {"handled": True, "say": " ".join(_sys_say(g) for g in hit)}
+
+
+_phase3_intent = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str) -> dict | None:  # noqa: F811
+    low = text.lower().strip()
+    p = _pending.get(dev)
+    if not (p and time.time() - p["ts"] < 180):
+        try:
+            r = await _sys_intent(text, low, dev)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Sprachbefehl (Systeme): {exc}", flush=True)
+            r = None
+        if r:
+            return r
+    return await _phase3_intent(text, dev)
+
+
+@app.on_event("startup")
+async def _start_systems() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _sys_init()
+    asyncio.create_task(_sys_loop())
 
 
 if __name__ == "__main__":

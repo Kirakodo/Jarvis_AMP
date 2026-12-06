@@ -59,6 +59,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - `client/start-jarvis-remote.ps1`: Starter für den PC
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
 - `client/jarvis.ico`: Icon für die Desktop-Verknüpfung
+- `extras/jarvis-status.php`: Prüfseite für eine eigene PHP-App (Datenbank, HiDrive, AMP, Speicher), siehe „Apps und Systeme überwachen“
 - `docs/PHASENPLAN.md`: HUD-Funktionen in drei Phasen (Phase 1 umgesetzt)
 
 ## Einrichtung
@@ -199,6 +200,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 - **GitHub:** Zugriffstoken und die Repositories. Für Merge und Aktualisieren per Sprache braucht das Token Schreibrechte
   (Contents und Pull requests: Read and write), sonst reichen Leserechte.
 - **Websites:** eine Adresse pro Zeile.
+- **Apps und Systeme:** alles, was eine App braucht, als Gruppe (z. B. „ChallengeMe“), siehe unten.
 - **Nachrichten:** RSS-Quellen (leer = Tagesschau und heise), Themen mit Stichwörtern, Websuche an oder aus, Morgen-Briefing.
 - **Gedächtnis und Lernen:** aus Gesprächen lernen (extern, lokal oder aus), Gelerntes sofort übernehmen oder erst prüfen,
   Wissen in Gespräche einbringen, Tagebuch, Suche nach Bedeutung (Gemini, OpenAI oder lokal), lokales Bild-Modell.
@@ -226,10 +228,11 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Mails | Kachel mit dem Posteingang, Mail öffnen, zusammenfassen, Antwort in Stichworten diktieren, Jarvis formuliert, Senden erst nach Klick. Per Sprache: „Lies meine Mails“, „Antworte Anna: Donnerstag passt mir“ (mit Rückfrage) |
 | Google Kalender | Termine erscheinen in der Termin-Kachel. „Trag Zahnarzt am Dienstag um 10 ein“ (mit Rückfrage), „Was steht morgen an?“, „Wann ist mein nächster Termin?“ |
 | Websites | Prüfung alle 5 Minuten: grün/rot, Antwortzeit, Verfügbarkeit 24 Stunden, Ablauf des Zertifikats. Ausfall = roter Alarm mit Push, Zertifikat unter 14 Tagen = Hinweis |
+| App-Systeme | Kachel mit einer Gruppe je App: Website, Prüfseite der App, AMP-Server (CPU, RAM, laufende Instanzen), HiDrive, Ports. Grün/rot, Teile einzeln, 24 Stunden. Ausfall = roter Alarm mit Push, Ansage wenn es wieder geht. Per Sprache: „Läuft ChallengeMe?“, „Status von HiDrive“, „Sind alle Systeme online?“ |
 | GitHub | Pull Requests, Prüfungen, letzte Commits. Ansage und Push bei neuem Pull Request, neuem Review und roter Prüfung |
 | Nachrichten | Laufband unten (je Gerät abschaltbar), Kachel mit Themenfilter, „Was gibt es Neues?“ liest eine Kurzfassung vor |
 | Websuche | „Such im Internet nach …“. Bei Fragen nach Aktuellem sucht Jarvis selbst (über die externe KI mit eingebauter Suche) und zeigt die Quellen. Ergebnisse merkt er sich auf dem Server |
-| Morgen-Briefing | Beim ersten Öffnen am Morgen und nach dem Wecker: Wetter, Termine, Aufgaben, Mails, Nachrichten, Websites, GitHub. Jederzeit: „Jarvis, Briefing“ |
+| Morgen-Briefing | Beim ersten Öffnen am Morgen und nach dem Wecker: Wetter, Termine, Aufgaben, Mails, Nachrichten, Websites, App-Systeme, GitHub. Jederzeit: „Jarvis, Briefing“ |
 | Wachwort | Wort je Gerät wählbar, Empfindlichkeit, Nachfragen ohne Wachwort, Ruhezeit. Hören mehrere Geräte mit, antwortet nur das lauteste und deutlichste |
 | Gedächtnis | Knopf **Gedächtnis**: neue Einträge prüfen (übernehmen oder ablehnen), alle Einträge suchen (nach Bedeutung, Art, Zeitraum), bearbeiten, zusammenführen, löschen. Jarvis lernt selbst aus Gesprächen, Notizen, Websuchen, wichtigen Mails und Dateien. „Was weißt du über …?“ antwortet mit Quellen, „Vergiss, dass …“ löscht nach Rückfrage. Passendes Wissen fließt in normale Gespräche ein. Die Einträge erscheinen auch im Wissens-Netz |
 | Verlauf fragen | „Worüber haben wir gestern gesprochen?“, „Was habe ich letzte Woche gemacht?“, „Was war am Montag?“. Jeden Abend um 23:50 schreibt Jarvis einen Tagebucheintrag. Unter **Verlauf**: exportieren (Text oder JSON) und löschen (alles, älter als 7 oder 30 Tage, heute) |
@@ -242,6 +245,33 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Server-Verlauf | Kachel Systeme: CPU, RAM und Festplatte der letzten 24 Stunden, Grenzwert gestrichelt |
 | 3D-Kern | Partikel-Kugel im Kern, reagiert auf Stimme und Zustand. Einstellungen → Kern (automatisch aus auf Handy und langsamen Geräten) |
 | Wachwort-Training | Einstellungen → Wachwort → Training starten, dann 8 Mal „Jarvis“ sagen. Bei Fehlauslösung „Fehlalarm“ sagen oder „Das war kein Jarvis“ unter dem Kern antippen. Gilt je Gerät |
+
+## Apps und Systeme überwachen
+
+Prüft alle 5 Minuten, ob eine eigene App mit allem, was sie braucht, läuft.
+
+1. HUD öffnen, Zahnrad → **Verbindungen und Zugangsdaten…** → **Apps und Systeme überwachen**.
+2. **ChallengeMe-Vorlage** klicken (oder **+ System**). Es entstehen vier Einträge in der Gruppe „ChallengeMe“.
+3. Bei jedem Eintrag Adresse und Zugangsdaten eintragen, **Testen** klicken, zum Schluss **Speichern**.
+4. Die Kachel **App-Systeme** erscheint von selbst.
+
+| Art | Adresse | Zugang | Erwartet (optional) |
+| --- | --- | --- | --- |
+| Website | Startseite der App | – | Text, der auf der Seite stehen muss |
+| Prüfseite (JSON) | Adresse von `jarvis-status.php` | Prüfschlüssel | – |
+| AMP-Panel | Panel-Adresse mit Port, z. B. `https://panel.example.org:8080` | AMP-Benutzer und Passwort (am besten ein eigener Benutzer nur mit Leserechten) | Instanzen, die laufen müssen, mit Komma |
+| WebDAV / HiDrive | `https://webdav.hidrive.strato.com/` | HiDrive-Benutzer und Passwort | Mindest-Speicher in GB |
+| Port | `host:port` | – | – |
+
+**Prüfseite für eine PHP-App** (prüft von innen: Datenbank, HiDrive, AMP, Schreibrechte, Speicher):
+
+1. `extras/jarvis-status.php` aus diesem Repository herunterladen.
+2. Oben in der Datei bei `$CONFIG` einen langen Zufallswert als `token` und die Zugangsdaten eintragen. Nicht genutzte Teile leer lassen.
+3. Die Datei in den Web-Ordner der App hochladen.
+4. In Jarvis einen Eintrag der Art **Prüfseite (JSON)** mit der Adresse der Datei und dem `token` als Prüfschlüssel anlegen.
+
+Andere Apps können dasselbe Format liefern: `{"ok": true, "checks": {"datenbank": {"ok": true, "msg": "12 ms"}}}`.
+Zugangsdaten liegen nur in `jarvis/data/secrets.json` auf dem Server.
 
 ## Design
 
