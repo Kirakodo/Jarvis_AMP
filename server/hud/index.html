@@ -3072,11 +3072,12 @@ const CONN = {
     } catch { if (st) { st.className = "st bad"; st.textContent = "Speichern fehlgeschlagen."; } SFX.play("error"); return false; }
   },
   async test(what, prov, st) {
-    st.className = "st"; st.textContent = "Teste…";
+    st.className = "st"; st.textContent = "Teste… (bis zu 1 Minute)";
     try {
       const j = await (await jpost("/j/secrets/test", { what, provider: prov })).json();
+      if (!j.msg && j.detail) j.msg = "Test fehlgeschlagen: " + j.detail;
       if (j.models && prov) { const dl = document.getElementById("ml-" + prov); if (dl) dl.innerHTML = j.models.map(m => `<option value="${escapeHtml(m)}">`).join(""); }
-      if (j.model && prov) { const inp = document.querySelector(`[data-f="ai_${prov}_model"]`); if (inp && !inp.value) inp.value = j.model; }
+      if (j.model && prov && j.ok) { const inp = document.querySelector(`[data-f="ai_${prov}_model"]`); if (inp) inp.value = j.model; }
       st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; SFX.play(j.ok ? "confirm" : "error");
       if (what === "ical" && j.ok) loadCalendar();
     } catch { st.className = "st bad"; st.textContent = "Test fehlgeschlagen (Server nicht erreichbar)."; SFX.play("error"); }
