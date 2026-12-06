@@ -2581,7 +2581,7 @@ new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.
 let updInfo = null;
 async function checkUpdates(manual) {
   try {
-    const r = await fetch("/update/status", { cache: "no-store" }); if (!r.ok) throw 0;
+    const r = await fetch("/update/status" + (manual ? "?force=1" : ""), { cache: "no-store" }); if (!r.ok) throw 0;
     updInfo = await r.json();
   } catch { $("#upd-box").textContent = "Update-Prüfung nicht möglich (GitHub nicht erreichbar)."; return; }
   const u = updInfo, srv = u.mode === "server" ? u : u.server;

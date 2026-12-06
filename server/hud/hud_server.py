@@ -675,8 +675,9 @@ def _current_version() -> str:
         return ""
 
 
-async def _latest_version() -> str:
-    if time.time() - _latest["t"] > 1800 or not _latest["sha"]:
+async def _latest_version(force: bool = False) -> str:
+    # force ("Nach Updates suchen"): GitHub sofort fragen, hoechstens alle 15 s
+    if time.time() - _latest["t"] > (15 if force else 1800) or not _latest["sha"]:
         try:
             async with httpx.AsyncClient(timeout=10.0) as c:
                 r = await c.get(f"https://api.github.com/repos/{REPO}/commits/{REPO_BRANCH}",
@@ -698,8 +699,8 @@ def _local_only(request: Request) -> JSONResponse | None:
 
 
 @app.get("/update/status")
-async def update_status():
-    cur, latest = _current_version(), await _latest_version()
+async def update_status(force: int = 0):
+    cur, latest = _current_version(), await _latest_version(bool(force))
     out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7],
            "available": bool(latest) and cur != latest}
     if IS_PC:  # Stand des Servers mit abfragen
@@ -708,7 +709,7 @@ async def update_status():
             headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
         try:
             async with httpx.AsyncClient(timeout=10.0, verify=_backend_verify()) as c:
-                r = await c.get(f"{PREFS_UPSTREAM}/update/status", headers=headers)
+                r = await c.get(f"{PREFS_UPSTREAM}/update/status", headers=headers, params={"force": force})
             if r.status_code == 200:
                 out["server"] = r.json()
         except (httpx.HTTPError, ValueError):
