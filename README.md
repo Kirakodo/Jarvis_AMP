@@ -203,7 +203,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 
 - **Externe KI:** Google Gemini, OpenRouter, Anthropic Claude, OpenAI oder eine eigene OpenAI-kompatible Adresse.
   Jarvis fragt sie in der eingestellten Reihenfolge (Pfeile), fällt einer aus, nimmt er den nächsten, zuletzt das lokale
-  Modell. Genutzt für Begrüßung und schwierige Zeitangaben. Die Unterhaltung selbst läuft weiter über das lokale Modell.
+  Modell. Das gilt auch für die normale Unterhaltung im Chat. Unter jeder Antwort steht, wer geantwortet hat
+  (z. B. „21:37 · Claude“ oder „· lokal“).
 - **WhatsApp:** über den kostenlosen Dienst CallMeBot, nur an die eigene Nummer.
 - **Kalender:** private iCal-Links (nur lesen), einer pro Zeile.
 - **Benachrichtigungen:** Kanal wählbar (Home-Assistant-App, WhatsApp oder beide) und eine Ruhezeit des Servers: nachts nur Push,
