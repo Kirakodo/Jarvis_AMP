@@ -88,6 +88,8 @@ fi
 [[ $REAL_CERT == 1 ]] || export JARVIS_HUD_CERT="$R/data/tls/cert.pem" JARVIS_HUD_KEY="$R/data/tls/key.pem"
 
 PIDS=()
+declare -A SVC_NAME SVC_LOG
+svc() { SVC_NAME[$1]=$2; SVC_LOG[$1]=$3; }   # svc <pid> <name> <log>
 stop_all() {
   echo "Jarvis wird beendet ..."
   touch data/hud.stop
@@ -116,7 +118,7 @@ TAIL_PID=$!
 
 # 1) Ollama
 tools/ollama/bin/ollama serve >> data/logs/ollama.log 2>&1 &
-PIDS+=($!)
+PIDS+=($!); svc $! "Ollama (Sprachmodell)" data/logs/ollama.log
 wait_url "$OLLAMA_HOST/api/tags" 60 || echo "WARNUNG: Ollama antwortet nicht."
 CORES=$(nproc 2>/dev/null || echo ?)
 PHYS=$(lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)
@@ -145,11 +147,11 @@ urllib.request.urlopen(urllib.request.Request(sys.argv[1] + '/api/generate', d, 
 # 2) OpenJarvis-Server (nur lokal)
 (cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 \
    --engine ollama --model "$MODEL" --agent "$AGENT") >> data/logs/openjarvis.log 2>&1 &
-PIDS+=($!)
+PIDS+=($!); svc $! "OpenJarvis (Kern)" data/logs/openjarvis.log
 
 # 3) Piper-Sprachdienst (nur lokal)
 tts/.venv/bin/python -I app/server/tts/tts_server.py >> data/logs/tts.log 2>&1 &
-PIDS+=($!)
+PIDS+=($!); svc $! "Piper (Stimme)" data/logs/tts.log
 
 # 4) HUD (von aussen: HTTPS + Passwort), startet bei Absturz oder neuem Zertifikat neu
 rm -f data/hud.stop
@@ -162,8 +164,8 @@ rm -f data/hud.pause
     [[ -f data/hud.stop ]] && break
     sleep 2
   done ) &
-PIDS+=($!)
-if [[ $REAL_CERT == 1 ]]; then acme_renew_loop & PIDS+=($!); fi
+PIDS+=($!); svc $! "HUD" data/logs/hud.log
+if [[ $REAL_CERT == 1 ]]; then acme_renew_loop & PIDS+=($!); svc $! "Zertifikat-Erneuerung" ""; fi
 
 wait_url "http://127.0.0.1:8000/health" 180 || echo "WARNUNG: Jarvis-Server antwortet nicht, siehe data/logs/openjarvis.log"
 wait_url "https://127.0.0.1:$HUD_PORT/" 30 || true
@@ -174,5 +176,11 @@ openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" "$JARVIS
 
 # Laufen, bis AMP stoppt oder ein Dienst abstuerzt
 wait -n "${PIDS[@]}"
+for p in "${PIDS[@]}"; do
+  if ! kill -0 "$p" 2>/dev/null; then
+    echo "FEHLER: Dienst \"${SVC_NAME[$p]:-?}\" wurde beendet.${SVC_LOG[$p]:+ Letzte Zeilen aus ${SVC_LOG[$p]}:}"
+    [[ -n "${SVC_LOG[$p]}" && -f "${SVC_LOG[$p]}" ]] && tail -n 25 "${SVC_LOG[$p]}" | sed 's/^/  | /'
+  fi
+done
 echo "FEHLER: Ein Dienst wurde beendet, siehe data/logs/. Jarvis stoppt."
 stop_all
