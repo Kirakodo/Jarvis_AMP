@@ -1113,8 +1113,8 @@ async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.
                   timeout: float = 45.0, json_mode: bool = False) -> dict:
     """Antwort von der externen KI (Anbieter der Reihe nach), sonst vom lokalen Modell. Gibt {"text", "source"} zurueck."""
     for conf in (_ai_confs() if external else []):
-        if not conf["model"]:
-            continue
+        if not conf["model"] or time.time() < _ai_cool.get(conf["provider"], 0):
+            continue  # Anbieter meldete Kontingent erschoepft: eine Weile in Ruhe lassen
         r = await _ai_call(conf, messages, max_tokens, temperature, timeout)
         if r is not None:
             return {"text": r, "source": "extern", "provider": conf["provider"], "model": conf["model"]}
@@ -1132,6 +1132,7 @@ async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.
 
 
 _ai_last_error: dict[str, str] = {}
+_ai_cool: dict[str, float] = {}  # Anbieter -> Zeitpunkt, ab dem Hintergrund-Aufrufe wieder erlaubt sind
 
 
 async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float) -> str | None:
@@ -1153,6 +1154,8 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
         except Exception:  # noqa: BLE001
             pass
         _ai_last_error[conf["provider"]] = f"HTTP {r.status_code}: {detail}"
+        if r.status_code == 429:
+            _ai_cool[conf["provider"]] = time.time() + 1800  # 30 Min Pause, sonst bleibt das Limit dauerhaft voll
         print(f"Externe KI {conf['provider']} ({conf['model']}): HTTP {r.status_code} {r.text[:200]}", flush=True)
     except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as exc:
         _ai_last_error[conf["provider"]] = str(exc)[:300] or type(exc).__name__
@@ -1226,6 +1229,7 @@ async def secrets_test(request: Request):
             tried.append(cand)
             txt = await _ai_call(dict(conf, model=cand), ask, 30, 0, 20)
             if txt is not None:
+                _ai_cool.pop(prov, None)
                 if cand != s.get(f"ai_{prov}_model"):
                     s[f"ai_{prov}_model"] = cand
                     _secrets_save(s)
