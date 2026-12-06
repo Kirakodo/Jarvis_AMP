@@ -33,7 +33,15 @@ function Open-Hud {
     Start-Process $edgeExe -ArgumentList ($mode + @("--user-data-dir=`"$hudProfile`"", '--no-first-run', '--no-default-browser-check', `
         '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'))
 }
-if (Test-HudOpen) { Open-Hud; exit }
+# HUD laeuft schon: aus dem Mini-Modus (Kreis unten rechts) zurueckholen bzw. nach vorne holen, sonst neues Fenster
+$miniScript = Join-Path $hudDir 'assets\jarvis-mini.ps1'
+function Show-Hud {
+    if (-not (Test-Path $miniScript)) { return $false }
+    & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Restore | Out-Null
+    return ($LASTEXITCODE -gt 0)
+}
+if (Test-HudOpen) { if (-not (Show-Hud)) { Open-Hud }; exit }
+Remove-Item (Join-Path $hudDir 'mini.flag'), (Join-Path $hudDir 'mini-hidden.txt') -ErrorAction SilentlyContinue
 
 # 1) Lokales HUD: Spracherkennung hier, Befehle als Text an den Server
 $startedHud = $null

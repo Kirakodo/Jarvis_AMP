@@ -146,6 +146,17 @@ In `%USERPROFILE%\.openjarvis\`:
   Schließen mit **Alt+F4**. Wirkt ab dem nächsten Start über die Verknüpfung.
 - Am Handy startet das Vollbild beim ersten Tippen (Browser erlauben es erst dann). iPhone-Safari kann kein Vollbild für Webseiten.
 
+### Mini-Modus (nur am PC)
+
+- Oben rechts im HUD, links neben dem Vollbild-Knopf: **Mini-Modus**. Das HUD-Fenster verschwindet, Jarvis bleibt als
+  kleiner Kreis unten rechts über der Taskleiste. Wachwort, Stimme und Erinnerungen laufen weiter.
+- Der Kreis leuchtet je nach Zustand: Cyan = bereit, Grün = hört zu, Violett = denkt nach, hell pulsierend = spricht,
+  Orange = HUD-Dienst nicht erreichbar. Antworten erscheinen kurz als Sprechblase daneben (Klick schließt sie).
+- **Ziehen** verschiebt den Kreis (die Stelle wird gemerkt), **Klick** holt das HUD zurück.
+  **Rechtsklick**: Jarvis öffnen, Zurück in die Ecke, Jarvis beenden.
+- Die Verknüpfung „Jarvis HUD" holt ein laufendes HUD ebenfalls zurück (auch aus dem Mini-Modus).
+- Technik: `hud/assets/jarvis-mini.ps1` (Windows Forms, keine Installation nötig), Position in `hud/mini.json`.
+
 ### Handy-Modus
 
 **Einstellungen → Anzeige → Handy-Modus**: Automatisch (Standard, an bei Handys und schmalen Fenstern), An oder Aus.

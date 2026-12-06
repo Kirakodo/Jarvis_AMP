@@ -826,6 +826,61 @@ async def autoupdate(request: Request):
     return JSONResponse({"supported": True, "on": _autoupdate_on()}, headers={"Cache-Control": "no-store"})
 
 
+# ---------------- Mini-Modus am PC ----------------
+# HUD-Fenster verstecken, Jarvis als kleiner Kreis unten rechts (assets/jarvis-mini.ps1, Windows Forms).
+# Der Kreis fragt hier den Zustand ab (an/aus, Kern-Zustand, letzte Antwort fuer die Sprechblase).
+MINI_FLAG = HERE / "mini.flag"
+MINI_SCRIPT = HERE / "assets" / "jarvis-mini.ps1"
+_mini = {"core": "", "text": "", "seq": 0}
+
+
+def _mini_supported() -> bool:
+    return IS_PC and os.name == "nt" and MINI_SCRIPT.is_file()
+
+
+def _mini_on() -> bool:
+    try:
+        return MINI_FLAG.read_text(encoding="ascii").strip() == "1"
+    except OSError:
+        return False
+
+
+def _start_mini() -> None:
+    out = open(HERE / "mini.log", "ab")
+    _subprocess.Popen(["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", str(MINI_SCRIPT)],
+                      cwd=str(HERE), stdout=out, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL,
+                      creationflags=0x08000000)  # CREATE_NO_WINDOW (nur die Konsole, der Kreis ist sichtbar)
+
+
+@app.api_route("/local/mini", methods=["GET", "POST"])
+async def mini_mode(request: Request):
+    if (err := _local_only(request)):
+        return err
+    if request.method == "POST":
+        try:
+            data = await request.json()
+            assert isinstance(data, dict)
+        except Exception:
+            return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+        if "core" in data:
+            _mini["core"] = str(data.get("core") or "")[:20]
+        if data.get("text"):
+            _mini["text"] = str(data["text"])[:600]
+            _mini["seq"] += 1
+        if "on" in data:
+            on = bool(data["on"])
+            if on and not _mini_supported():
+                return JSONResponse({"detail": "Mini-Modus gibt es nur am Windows-PC"}, status_code=400)
+            MINI_FLAG.write_text("1" if on else "0", encoding="ascii")
+            if on:
+                try:
+                    _start_mini()
+                except OSError as exc:
+                    MINI_FLAG.write_text("0", encoding="ascii")
+                    return JSONResponse({"detail": f"Mini-Modus nicht gestartet: {exc}"}, status_code=500)
+    return JSONResponse({"supported": _mini_supported(), "on": _mini_on(), **_mini}, headers={"Cache-Control": "no-store"})
+
+
 def _startup_file() -> Path | None:
     appdata = os.environ.get("APPDATA")
     if os.name != "nt" or not appdata:
