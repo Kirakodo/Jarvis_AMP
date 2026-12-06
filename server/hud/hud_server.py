@@ -1160,6 +1160,63 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
     return None
 
 
+_WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+_PROV_NAMES = {"anthropic": "Claude", "gemini": "Gemini", "openai": "ChatGPT", "openrouter": "OpenRouter", "custom": "Externe KI"}
+
+
+def chat_system_prompt() -> str:
+    """Jarvis-Persoenlichkeit fuer das normale Gespraech (gilt fuer externe KI und lokales Modell)."""
+    now = _dt.datetime.now(_tz())
+    return (f"Du bist J.A.R.V.I.S., der persönliche KI-Assistent des Nutzers. Sprich immer Deutsch, im Ton eines ruhigen, "
+            f"höflichen, leicht trockenen britischen Butlers, und sprich den Nutzer mit {USER_TITLE} an. "
+            "Antworte direkt auf das, was der Nutzer gerade gesagt hat, knapp und natürlich, meist in ein bis drei Sätzen, "
+            "weil deine Antworten oft vorgelesen werden. Auf Smalltalk antwortest du kurz und freundlich. "
+            "Erfinde keine Ereignisse, Nachrichten, Reisen oder Tätigkeiten, von denen du nichts weißt. "
+            "Wenn du etwas nicht weißt, sag es. "
+            f"Heute ist {_WEEKDAYS[now.weekday()]}, der {now:%d.%m.%Y}, es ist {now:%H:%M} Uhr.")
+
+
+@app.post("/j/chat")
+async def j_chat(request: Request):
+    """Normales Gespraech: externe KI in der gewaehlten Reihenfolge. Klappt keine, sagt die Antwort {"local": true}
+    und das HUD fragt wie bisher das lokale Modell (mit demselben System-Prompt)."""
+    try:
+        body = await request.json()
+        hist = [m for m in (body.get("messages") or []) if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    hist = [{"role": m["role"], "content": str(m.get("content", ""))[:6000]} for m in hist if m.get("content")][-20:]
+    while hist and hist[0]["role"] != "user":  # Claude verlangt: erste Nachricht vom Nutzer
+        hist.pop(0)
+    text = next((m["content"] for m in reversed(hist) if m["role"] == "user"), "")
+    if PASSWORD and text:
+        _stats["requests"] += 1
+        dev = request.headers.get("x-jarvis-device", "?")
+        if dev in _online:
+            _online[dev]["requests"] += 1
+        t = text.replace("\n", " ")
+        event(f"Anfrage von {dev}: {t[:80]}{'...' if len(t) > 80 else ''}")
+    system = chat_system_prompt()
+    try:
+        ctx = (await mem_context_hits(text))[0]
+    except Exception:  # noqa: BLE001
+        ctx = ""
+    if ctx:
+        system += "\n\n" + ctx
+    msgs = [{"role": "system", "content": system}] + hist
+    errors = {}
+    if hist and _flag(_secrets_load(), "chat_external", True):
+        for conf in _ai_confs():
+            if not conf["model"]:
+                continue
+            r = await _ai_call(conf, msgs, 700, 0.6, 40.0)
+            if r:
+                return JSONResponse({"text": r, "provider": conf["provider"], "model": conf["model"],
+                                     "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
+            errors[conf["provider"]] = _ai_last_error.get(conf["provider"], "")
+    return JSONResponse({"local": True, "system": system, "errors": errors, "via": "lokal"})
+
+
 async def _ai_models(conf: dict) -> list[str]:
     async with httpx.AsyncClient(timeout=12.0) as c:
         r = await c.get(conf["url"] + "/models", headers=_ai_headers(conf))
@@ -4177,14 +4234,29 @@ async def mem_context(request: Request):
         q = str((await request.json()).get("text", ""))[:1000]
     except Exception:
         return JSONResponse({"context": ""})
-    if not _flag(_secrets_load(), "mem_context", True) or len(q) < 4:
-        return JSONResponse({"context": ""})
-    hits = [h for h in await mem_search(q, k=6) if h["score"] >= 0.45][:5]
-    if not hits:
-        return JSONResponse({"context": "", "facts": []})
-    ctx = ("Aus deinem Gedächtnis (nur nutzen, wenn es zur Frage passt):\n" +
-           "\n".join(f"- {h['text'][:400]}" for h in hits))
+    ctx, hits = await mem_context_hits(q)
     return JSONResponse({"context": ctx, "facts": hits})
+
+
+# Begruessung/Smalltalk braucht kein Gedaechtnis: sonst landen zufaellige Eintraege im Prompt
+_SMALLTALK_RE = _re.compile(r"^\W*(hey|hi|hallo|moin|servus|na|yo|guten (morgen|tag|abend)|gute nacht|danke|ok(ay)?|super|cool|"
+                            r"wie geht'?s|wie gehts|wie geht es dir|alles (gut|klar)|tsch(ü|ue)ss|bis (dann|später))\b", _re.I)
+
+
+async def mem_context_hits(q: str) -> tuple[str, list]:
+    """Nur wirklich passende Gedaechtnis-Eintraege (vorher kamen bei 'hey wie gehts' zufaellige Fakten dazu)."""
+    q = (q or "").strip()
+    words = _re.findall(r"\w+", q)
+    if not _flag(_secrets_load(), "mem_context", True) or len(q) < 4 or len(words) < 3:
+        return "", []
+    if _SMALLTALK_RE.match(q) and len(words) <= 6:
+        return "", []
+    hits = [h for h in await mem_search(q, k=6) if h["score"] >= 0.6][:3]
+    if not hits:
+        return "", []
+    ctx = ("Aus deinem Gedächtnis (nur nutzen, wenn es direkt zur Frage passt, sonst ignorieren):\n" +
+           "\n".join(f"- {h['text'][:400]}" for h in hits))
+    return ctx, hits
 
 
 # Wissens-Netz: Eintraege aus dem eigenen Gedaechtnis dazunehmen
