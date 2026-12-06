@@ -44,6 +44,12 @@
   }
   button { font: inherit; color: inherit; cursor: pointer; }
   input, select { font: inherit; color: var(--text); }
+  /* Auswahllisten: dunkles Aufklappmenü im HUD-Stil statt grauem System-Look */
+  :root { color-scheme: dark; }
+  select { color-scheme: dark; background-color: #0B2238; accent-color: var(--accent); }
+  select option, select optgroup { background-color: #0B2238; color: var(--text); }
+  select option:checked { background-color: #164e63; color: #E6FDFF; }
+  select option:disabled { color: rgba(230,253,255,.4); }
 
   /* ---------- Kopfzeile ---------- */
   header {
