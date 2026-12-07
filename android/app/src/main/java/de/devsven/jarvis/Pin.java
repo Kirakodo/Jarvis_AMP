@@ -47,6 +47,20 @@ final class Pin {
         return prefs(c).getString("pin", "");
     }
 
+    /** Zufälliger Schlüssel nur für diese App (interne Aufrufe vom Hintergrund-Dienst). */
+    static String secret(Context c) {
+        String k = prefs(c).getString("secret", "");
+        if (k.isEmpty()) {
+            byte[] r = new byte[16];
+            new java.security.SecureRandom().nextBytes(r);
+            StringBuilder b = new StringBuilder();
+            for (byte x : r) b.append(String.format(Locale.ROOT, "%02x", x));
+            k = b.toString();
+            prefs(c).edit().putString("secret", k).apply();
+        }
+        return k;
+    }
+
     static void save(Context c, String url, String pin) {
         prefs(c).edit().putString("url", url).putString("pin", pin == null ? "" : pin).apply();
     }

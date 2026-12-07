@@ -807,6 +807,8 @@
   <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
   <button data-mact="doc"><svg class="i"><use href="#i-clip"/></svg>Dokument</button>
   <button data-mact="screen"><svg class="i"><use href="#i-screen"/></svg>Bildschirm</button>
+  <button data-mact="bubble" hidden><svg class="i"><use href="#i-phone"/></svg><span id="m-bubble-l">Kreis</span></button>
+  <button data-mact="wakebg" hidden><svg class="i"><use href="#i-mic"/></svg><span id="m-wakebg-l">Wachwort im Hintergrund</span></button>
   <button data-mact="awake"><svg class="i"><use href="#i-sun"/></svg><span id="m-awake-l">Display an</span></button>
   <button data-mact="desktop"><svg class="i"><use href="#i-pc"/></svg>PC-Ansicht</button>
   <button data-mact="reload"><svg class="i"><use href="#i-refresh"/></svg>Neu laden</button>
@@ -3034,6 +3036,7 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-mact]"); if (!b) return;
   const a = b.dataset.mact; if (a !== "more") mSheet(false);
   const head = sel => { const x = document.querySelector(sel); if (x) x.click(); };
+  if (a === "more" && window.JarvisApp) APPF.label();
   if (a === "more" && window.JarvisApp) { const ib = document.querySelector('#m-sheet [data-mact="install"]'); if (ib && ib.lastChild) ib.lastChild.textContent = "Assistent"; }
   if (a === "more") { $("#m-sheet-info").textContent = `${location.host} · Gerät ${DEVICE_ID}${window.JarvisApp ? " · Android-App " + JarvisApp.version() : isStandalone() ? " · App" : ""}`; mSheet($("#m-sheet").hidden); }
   else if (a === "mem") head('header [data-act="mem-open"]');
@@ -3044,6 +3047,12 @@ document.addEventListener("click", e => {
   else if (a === "full") (isFull() ? exitFullscreen() : enterFullscreen());
   else if (a === "install") installApp();
   else if (a === "doc") $("#doc-pick").click();
+  else if (a === "bubble") APPF.toggle("bubble");
+  else if (a === "wakebg") APPF.toggle("wakeBg");
+  else if (a === "screen" && APPF.ok()) {
+    alertBox("Bildschirm zeigen", ["Den <b>schwebenden Jarvis-Kreis</b> einschalten (Mehr → Kreis).", "In der App, um die es geht, auf den Kreis tippen → <b>Bildschirm zeigen</b>.", "Android fragt einmal: <b>Jetzt starten</b>.", "Jarvis bekommt ein Bild des Bildschirms und antwortet darauf."]);
+    if (!APPF.get().bubble) APPF.toggle("bubble");
+  }
   else if (a === "screen") {
     if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) { setMobileTab("tiles"); startMedia("screen"); }
     else alertBox("Bildschirm teilen", ["Am Handy erlaubt der Browser das Teilen des Bildschirms nicht.", "Stattdessen einen <b>Screenshot</b> machen.", "Dann unten <b>Mehr → Dokument</b> (oder in einer anderen App <b>Teilen → Jarvis</b>) und den Screenshot wählen.", "Jarvis beschreibt ihn und beantwortet Fragen dazu."]);
@@ -3084,6 +3093,37 @@ document.addEventListener("focusout", e => {
   if (!e.target.closest || !e.target.closest(".composer")) return;
   setTimeout(() => { if (!document.activeElement || !document.activeElement.closest(".composer")) document.body.classList.remove("typing"); }, 150);
 });
+/* Android-App ab api 4: schwebender Kreis, Wachwort im Hintergrund */
+const APPF = {
+  ok: () => !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 4),
+  get() { try { return JSON.parse(JarvisApp.features()); } catch { return {}; } },
+  label() {
+    const on = this.ok(); document.querySelectorAll('#m-sheet [data-mact="bubble"], #m-sheet [data-mact="wakebg"]').forEach(b => b.hidden = !on);
+    if (!on) return; const f = this.get();
+    $("#m-bubble-l").textContent = "Kreis" + (f.bubble ? " ✓" : "");
+    $("#m-wakebg-l").textContent = "Wachwort im Hintergrund" + (f.wakeBg ? " ✓" : "");
+  },
+  toggle(k) {
+    const f = this.get(), on = !f[k]; JarvisApp.setFeature(k, on);
+    toast(k === "bubble" ? (on ? "Kreis an: erscheint, wenn du Jarvis verlässt" : "Kreis aus")
+      : (on ? "Wachwort im Hintergrund an. Kostet etwas Akku." : "Wachwort im Hintergrund aus"));
+    setTimeout(() => this.label(), 400);
+  },
+  push() {
+    if (!(window.JarvisApp && JarvisApp.setPref)) return;
+    try { JarvisApp.setPref("wake", JSON.stringify({ word: settings.wakeWord || "Jarvis", variants: settings.wakeVariants || [], sens: +settings.wakeSens || 1, quietFrom: settings.quietFrom || "", quietTo: settings.quietTo || "" })); } catch {}
+  },
+};
+APPF.push(); setInterval(() => APPF.push(), 60000);
+/* Hintergrund-Wachwort der App hat etwas gehört: wie das eigene Wachwort behandeln */
+window.jarvisHeard = (text, meta) => {
+  setMobileTab("chat");
+  const m = WAKE_MATCH(text || "");
+  let cmd = m ? (text.slice(0, m.index) + " " + text.slice(m.index + m.length)) : (text || "");
+  cmd = cmd.replace(/^[\s,.!?:;-]+|[\s,]+$/g, "").trim();
+  if (cmd.replace(/[^\p{L}\p{N}]/gu, "").length < 2) return window.jarvisListen();
+  send(cmd.charAt(0).toUpperCase() + cmd.slice(1), { voice: true });
+};
 /* Android-App als Sprachassistent (Taste lange drücken): sofort zuhören */
 window.jarvisListen = () => { setMobileTab("chat"); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); };
 new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))
