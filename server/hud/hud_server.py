@@ -4459,10 +4459,17 @@ async def mem_context_hits(q: str) -> tuple[str, list]:
 _build_graph_p1 = _build_graph
 
 
+GRAPH_MAX_FACTS = int(os.environ.get("JARVIS_GRAPH_FACTS", "700"))
+_FILE_PART_RE = _re.compile(r"^file:(\d+)#(\d+|s)$")
+
+
 def _build_graph() -> dict:
+    """Vorher: nur die 400 neuesten Eintraege -> ab 400 wuchs das Netz nicht mehr (jeder Dokument-Abschnitt war ein
+    eigener Eintrag). Jetzt: ein Knoten je Dokument statt je Abschnitt, mehr Platz fuer echte Fakten, echte Gesamtzahl."""
     g = _build_graph_p1()
     try:
-        rows = _q("SELECT id, ts, kind, text, source FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 400")
+        total = int((_q("SELECT COUNT(*) AS n FROM facts WHERE status!='abgelehnt'", one=True) or {}).get("n") or 0)
+        rows = _q("SELECT id, ts, kind, text, source, ref FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 20000")
     except Exception:  # noqa: BLE001
         return g
     if not rows:
@@ -4478,11 +4485,32 @@ def _build_graph() -> dict:
         index[nid] = len(nodes) - 1
         return index[nid]
 
-    words: dict[str, set] = {}
+    # Dokument-Abschnitte zu einem Knoten je Datei zusammenfassen
+    files: dict[str, dict] = {}
+    facts = []
     for r in rows:
+        m = _FILE_PART_RE.match(r["ref"] or "")
+        if m:
+            fe = files.setdefault(m.group(1), {"name": r["source"] or "Datei", "kind": r["kind"], "ts": r["ts"], "info": "", "parts": 0})
+            fe["parts"] += 1
+            if m.group(2) == "s":
+                fe["info"] = r["text"]
+        else:
+            facts.append(r)
+    words: dict[str, set] = {}
+    shown = 0
+    for fid, fe in sorted(files.items(), key=lambda kv: -kv[1]["ts"])[:150]:
+        fi = add("file:" + fid, fe["name"], "ding", fe["info"] or f"Dokument · {fe['parts']} Abschnitte im Gedächtnis")
+        edges.append([fi, add("q:dokumente", "Dokumente", "quelle"), 1.0])
+        shown += 1
+    for r in facts[:GRAPH_MAX_FACTS]:
         typ = {"person": "person", "datei": "ding", "foto": "ding", "projekt": "thema"}.get(r["kind"], "erinnerung")
         fi = add("f:" + str(r["id"]), r["text"], typ, f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}")
-        if r["source"]:
+        shown += 1
+        fm = _re.match(r"^file:(\d+)#f", r["ref"] or "")
+        if fm and "file:" + fm.group(1) in index:
+            edges.append([fi, index["file:" + fm.group(1)], 1.5])
+        elif r["source"]:
             edges.append([fi, add("q:" + r["source"].lower(), r["source"], "quelle"), 1.0])
         low = r["text"].lower()
         for name, ni in list(names.items())[:3000]:
@@ -4491,7 +4519,7 @@ def _build_graph() -> dict:
         for w in _re.findall(r"\b[A-ZÄÖÜ][\wäöüß-]{3,}\b", r["text"]):
             if w.lower() not in _STOP and w.lower() not in _DE_STOP:
                 words.setdefault(w, set()).add(fi)
-    for w, fs in sorted(words.items(), key=lambda kv: -len(kv[1]))[:50]:
+    for w, fs in sorted(words.items(), key=lambda kv: -len(kv[1]))[:60]:
         if len(fs) < 2:
             break
         ti = add("t:" + w.lower(), w, "thema")
@@ -4500,8 +4528,10 @@ def _build_graph() -> dict:
     for a, b, w in edges:
         if a < len(nodes) and b < len(nodes):
             nodes[a]["imp"] = round(nodes[a]["imp"] + w * 0.1, 1)
-    g["sources"] = {**g.get("sources", {}), "jarvis": len(rows)}
-    g["total"] = g.get("total", 0) + len(rows)
+    g["sources"] = {**g.get("sources", {}), "jarvis": total}
+    g["facts"] = total
+    g["shown"] = shown
+    g["total"] = g.get("total", 0) + total
     return g
 
 
@@ -4533,6 +4563,20 @@ async def learn_once() -> dict:
         last_k = k["id"]
         out["search"] += 1
     _kv_set("learn_knowledge", last_k)
+    # Schon gelernte Dokumente: einzelne Fakten nachtragen (je Durchlauf hoechstens 2)
+    if mode != "aus":
+        out["docs"] = 0
+        done = _docfacts_done()
+        for f in _q("SELECT * FROM files WHERE learned=1 ORDER BY ts DESC LIMIT 500"):
+            if f["id"] in done:
+                continue
+            n = await _file_facts(f)
+            if n is None:
+                break  # keine KI erreichbar: naechstes Mal
+            out["docs"] += 1
+            out["facts"] += n
+            if out["docs"] >= 2:
+                break
     # Gespraeche: in Paketen, sobald eine Unterhaltung 5 Minuten ruht
     last_m = int(_kv_get("learn_msg", 0) or 0)
     msgs = _q("SELECT id, ts, role, content FROM messages WHERE id>? ORDER BY id LIMIT 60", (last_m,))
@@ -5287,9 +5331,57 @@ def _file_learn(f: dict, text: str, summary: str) -> int:
     return n
 
 
+_DOC_FACTS_SYS = ("Du pflegst das Langzeitgedächtnis eines persönlichen Assistenten. Lies das Dokument des Nutzers und gib die "
+                  "dauerhaft nützlichen Fakten über den Nutzer und sein Leben als einzelne, eigenständige Sätze auf Deutsch zurück, "
+                  "z. B. Adresse, Wohnung (Größe, Miete, Nebenkosten, Vermieter), Verträge, Kundennummern, Beträge mit Zeitraum, "
+                  "Fristen, Personen und Firmen mit ihrer Rolle, Fahrzeuge, Arbeitgeber. Jeder Satz nennt, worauf er sich bezieht "
+                  "(z. B. „Laut Nebenkostenabrechnung 2025 betragen die Heizkosten 612,40 €.“). Keine Passwörter, PINs, TANs, "
+                  "IBAN oder Kartennummern. Erfinde nichts. Antworte nur als JSON: "
+                  '{"facts":[{"text":"…","kind":"fakt|person|projekt|plan|vorliebe"}]}. Ohne Brauchbares: {"facts":[]}')
+_SECRET_RE = _re.compile(r"\b(passwort|kennwort|pin|tan|iban|kartennummer)\b|\b[A-Z]{2}\d{2}(?:\s?\w{4}){3,}", _re.I)
+
+
+def _docfacts_done() -> set:
+    return {int(x) for x in (_kv_get("docfacts_done", []) or []) if str(x).isdigit()}
+
+
+def _docfacts_mark(fid: int, done: bool = True) -> None:
+    d = _docfacts_done()
+    d = d | {fid} if done else d - {fid}
+    _kv_set("docfacts_done", sorted(d)[-5000:])
+
+
+async def _file_facts(f: dict, text: str = "") -> int | None:
+    """Einzelne Fakten aus einem Dokument lernen (Adresse, Kosten, Vertraege ...). None = keine KI erreichbar."""
+    text = text or await _file_text(f)
+    if not text or len(text.strip()) < 40:
+        _docfacts_mark(f["id"])
+        return 0
+    r = await ai_chat([{"role": "system", "content": _DOC_FACTS_SYS},
+                       {"role": "user", "content": f"Datei: {f['name']}\n\n{text[:20000]}"}],
+                      max_tokens=1500, temperature=0.1, json_mode=True, timeout=120,
+                      external=(_secrets_load().get("mem_learn") or "extern").lower() != "lokal")
+    if not r.get("text"):
+        return None
+    d = _ai_json(r.get("text", "")) or {}
+    n = 0
+    for i, x in enumerate((d.get("facts") or [])[:30]):
+        if not isinstance(x, dict):
+            continue
+        txt = str(x.get("text", "")).strip()
+        if len(txt) < 8 or _SECRET_RE.search(txt):
+            continue
+        if fact_add(txt, str(x.get("kind", "fakt")), f["name"], f"file:{f['id']}#f{i}", "ok", f["ts"], unique_ref=True):
+            n += 1
+    _docfacts_mark(f["id"])
+    _graph_cache["t"] = 0.0
+    return n
+
+
 def _file_forget(fid: int) -> None:
     _q("DELETE FROM facts WHERE ref LIKE ? AND ref NOT LIKE ?", (f"file:{fid}#%", f"file:{fid}#n"))
     _q("UPDATE files SET learned=0 WHERE id=?", (fid,))
+    _docfacts_mark(fid, False)
     _graph_cache["t"] = 0.0
 
 
@@ -5316,6 +5408,8 @@ async def _file_process(fid: int) -> None:
             summary = text[:300]
         if f.get("learned", 1):
             _file_learn(f, text, summary)
+            if text:
+                await _file_facts(f, text)
         st = "fertig" if text else "kein Text"
         _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
         emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
@@ -5509,6 +5603,7 @@ async def files_learn(fid: int, request: Request):
     if not text:
         return JSONResponse({"ok": False, "msg": "Aus dieser Datei konnte ich keinen Text lesen."})
     n = _file_learn(f, text, f.get("summary") or text[:300])
+    n += await _file_facts(f, text) or 0
     event(f"Dokument gelernt: {f['name']} ({n} Einträge)")
     return JSONResponse({"ok": True, "learned": 1, "facts": n})
 

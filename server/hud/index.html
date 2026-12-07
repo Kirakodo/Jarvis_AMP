@@ -2378,7 +2378,7 @@ const KG = (() => {
     S.sel = -1; S.hover = -1; $("#kg-card").hidden = true;
     const counts = {}; for (const n of S.nodes) counts[n.type] = (counts[n.type] || 0) + 1; S.counts = counts;
     renderFilters();
-    $("#kg-stats").textContent = `${S.nodes.length} Knoten · ${S.edges.length} Verbindungen`;
+    $("#kg-stats").textContent = `${S.nodes.length} Knoten · ${S.edges.length} Verbindungen` + (d.facts ? ` · ${d.facts} Einträge im Gedächtnis` : "");
     if (!S.nodes.length) showEmpty("Noch leer", "Jarvis hat noch nichts gespeichert. Erzähl ihm etwas über dich, dann wächst das Netz.");
     else $("#kg-empty").hidden = true;
     S.alpha = 1;

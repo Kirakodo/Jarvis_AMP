@@ -44,6 +44,8 @@ Oben im HUD auf **Wissen** tippen. Jarvis zeigt sein Gedächtnis als Netz:
 - **Knoten** sind Personen, Themen, Dinge, Quellen und Erinnerungen (jede Art eine Farbe, oben ein- und ausschaltbar).
 - **Linien** zeigen, was zusammenhängt. **Größe** zeigt die Wichtigkeit (wie viele Verbindungen ein Knoten hat).
 - Ziehen verschiebt, Mausrad oder zwei Finger zoomen, Klick zeigt Details und Nachbarn, Doppelklick zoomt hin, Suche springt zum Treffer.
+- Oben steht, wie viele Einträge insgesamt im Gedächtnis sind. Ein Dokument ist **ein** Knoten (nicht jeder Abschnitt einzeln),
+  die daraus gelernten Fakten hängen daran. Gezeigt werden die neuesten 700 Fakten (`JARVIS_GRAPH_FACTS`), gespeichert bleibt alles.
 
 Die Daten kommen nur lesend vom Server (`/graph`) aus `jarvis/data/.openjarvis/`:
 `knowledge_graph.db` (Personen, Themen, Beziehungen), `knowledge.db` (importierte Dokumente mit Quelle und Beteiligten)
@@ -224,7 +226,9 @@ Dokument und sagt, wenn etwas nicht drinsteht. Ein weiteres Dokument kann direkt
 
 **Ins Gedächtnis** (Knopf oben): Erst damit lernt Jarvis den Inhalt dauerhaft. Danach kennt er das Dokument auch in
 normalen Gesprächen („Was stand in der Rechnung von …?“) und im Wissens-Netz. Ein zweiter Klick nimmt es wieder heraus,
-die Datei selbst bleibt. Hinweis: „Lernen“ heißt hier Gedächtnis (Abschnitte mit Suche nach Bedeutung), das Sprachmodell
+die Datei selbst bleibt. Zusätzlich zieht Jarvis einzelne Fakten heraus (z. B. Adresse, Miete, Nebenkosten, Vermieter,
+Verträge, Fristen), die im Wissens-Netz am Dokument hängen. Passwörter, PINs und IBAN werden dabei nicht gespeichert.
+Schon früher gelernte Dokumente bekommen ihre Fakten nach und nach automatisch (alle 5 Minuten bis zu 2 Dokumente). Hinweis: „Lernen“ heißt hier Gedächtnis (Abschnitte mit Suche nach Bedeutung), das Sprachmodell
 selbst wird nicht neu trainiert. Über die Büroklammer oder das Gedächtnis-Fenster hochgeladene Dateien lernt Jarvis wie bisher sofort.
 
 Technik: Seite `/doc` (`server/hud/assets/doc.html`), Dienste `/j/files/<id>` (Infos), `…/details` (Beschreibung,
