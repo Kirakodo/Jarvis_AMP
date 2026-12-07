@@ -424,6 +424,39 @@ async def assets(name: str) -> Response:
     return FileResponse(path, media_type=ASSET_TYPES[path.suffix], headers={"Cache-Control": "max-age=86400"})
 
 
+_HOST_INFO: dict = {}
+
+
+def _host_info() -> dict:
+    """Feste Geraete-Infos (Name, System, Prozessor) + aktuelle lokale IPs."""
+    if not _HOST_INFO:
+        import platform
+        import socket
+        cpu = platform.processor() or platform.machine()
+        try:
+            if os.name != "nt":
+                for line in open("/proc/cpuinfo", encoding="utf-8", errors="ignore"):
+                    if line.lower().startswith(("model name", "hardware")):
+                        cpu = line.split(":", 1)[1].strip(); break
+            else:
+                import winreg
+                k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+                cpu = winreg.QueryValueEx(k, "ProcessorNameString")[0].strip()
+        except Exception:
+            pass
+        _HOST_INFO.update(host=socket.gethostname(), os=f"{platform.system()} {platform.release()}",
+                          arch=platform.machine(), cpu_name=cpu[:100])
+    ips = []
+    try:
+        for nic, addrs in psutil.net_if_addrs().items():
+            for a in addrs:
+                if a.family.name == "AF_INET" and not a.address.startswith(("127.", "169.254.")):
+                    ips.append(a.address)
+    except Exception:
+        pass
+    return {**_HOST_INFO, "local_ips": ips[:6]}
+
+
 @app.get("/stats")
 async def stats() -> JSONResponse:
     vm = psutil.virtual_memory()
@@ -439,6 +472,7 @@ async def stats() -> JSONResponse:
         "disk_total_gb": round(disk.total / 1024**3),
         "uptime_s": int(time.time() - psutil.boot_time()),
         "battery": None,
+        **_host_info(),
     }
     try:
         b = psutil.sensors_battery()
@@ -1169,6 +1203,8 @@ async def _forward_services(request: Request, call_next):
     headers = {**_auth_headers(), "Content-Type": request.headers.get("content-type", "application/json")}
     if request.headers.get("x-jarvis-device"):
         headers["X-Jarvis-Device"] = request.headers["x-jarvis-device"]
+    if request.headers.get("user-agent"):
+        headers["User-Agent"] = request.headers["user-agent"]  # fuer die Geraete-Details auf dem Server
     try:
         async with httpx.AsyncClient(timeout=90.0, verify=_backend_verify()) as c:
             r = await c.request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
@@ -1637,14 +1673,34 @@ def _device_id(request: Request) -> str:
 
 def _devices_list() -> list[dict]:
     now = time.time()
-    return [{"id": k, "name": v.get("name") or k, "wake": v.get("wake", False), "mode": v.get("mode", ""),
+    names = _kv_get("device_names", {}) or {}
+    return [{"id": k, "name": names.get(k) or v.get("name") or k, "wake": v.get("wake", False), "mode": v.get("mode", ""),
              "ago": int(now - v["seen"])} for k, v in sorted(_devices.items()) if now - v["seen"] < 30]
+
+
+# Bekannte Geraete dauerhaft merken (auch offline): IP, erstes/letztes Mal gesehen, letzte Werte (RAM, CPU ...)
+def _known_touch(dev: str, force: bool = False, **extra) -> None:
+    if dev == "?":
+        return
+    known = _kv_get("devices_known", {}) or {}
+    k = known.get(dev) or {"first": time.time()}
+    live = _devices.get(dev) or {}
+    if not force and k.get("seen", 0) > time.time() - 60 and k.get("ip") == live.get("ip"):
+        return  # hoechstens einmal pro Minute schreiben
+    k.update({"seen": time.time(), "ip": live.get("ip", k.get("ip", "")), "ua": live.get("ua", k.get("ua", "")),
+              "name": live.get("name") or k.get("name", ""), "mode": live.get("mode") or k.get("mode", "")}, **extra)
+    known[dev] = k
+    _kv_set("devices_known", known)
 
 
 @app.get("/j/poll")
 async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = ""):
     dev = _device_id(request)
-    _devices[dev] = {"seen": time.time(), "wake": bool(wake), "name": name[:40], "mode": mode[:10]}
+    old = _devices.get(dev) or {}
+    _devices[dev] = {**old, "seen": time.time(), "wake": bool(wake), "name": name[:40], "mode": mode[:10],
+                     "ip": _client_ip(request), "ua": request.headers.get("user-agent", "")[:200],
+                     "since": old.get("since") or time.time()}
+    _known_touch(dev)
     if since <= 0:
         r = _q("SELECT MAX(id) AS m FROM events", one=True)
         last, evs = (r["m"] or 0) if r else 0, []
@@ -1743,16 +1799,86 @@ async def history_around(id: int, n: int = 6):
 @app.put("/j/device-name")
 async def device_name(request: Request):
     try:
-        name = str((await request.json()).get("name", ""))[:40].strip()
+        d = await request.json()
+        name = str(d.get("name", ""))[:40].strip()
     except Exception:
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
     names = _kv_get("device_names", {}) or {}
-    dev = _device_id(request)
+    dev = str(d.get("device") or "") or _device_id(request)  # auch andere Geraete umbenennen (Klick in "Geraete online")
+    if not _DEVICE_RE.match(dev):
+        return JSONResponse({"detail": "Ungueltige Geraete-ID"}, status_code=400)
     if name:
         names[dev] = name
     else:
         names.pop(dev, None)
     _kv_set("device_names", names)
+    return JSONResponse({"ok": True})
+
+
+def _clean_stats(v, depth: int = 0):
+    """Nur einfache Werte annehmen (Zahlen, kurze Texte, kleine Listen/Objekte)."""
+    if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
+        return v
+    if isinstance(v, str):
+        return v[:200]
+    if depth < 2 and isinstance(v, list):
+        return [_clean_stats(x, depth + 1) for x in v[:12]]
+    if depth < 2 and isinstance(v, dict):
+        return {str(k)[:40]: _clean_stats(x, depth + 1) for k, x in list(v.items())[:40]}
+    return None
+
+
+@app.post("/j/device-stats")
+async def device_stats_put(request: Request):
+    """Jedes Geraet meldet regelmaessig seine Werte (PC: CPU/RAM/Disk/Akku, Handy: Akku, Speicher, Netz ...)."""
+    dev = _device_id(request)
+    body = await request.body()
+    if dev == "?" or len(body) > 8000:
+        return JSONResponse({"detail": "Ungueltig"}, status_code=400)
+    try:
+        st = _clean_stats(_json.loads(body or b"{}"))
+        assert isinstance(st, dict)
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    live = _devices.setdefault(dev, {"seen": time.time(), "since": time.time()})
+    live["stats"], live["stats_ts"] = st, time.time()
+    known = (_kv_get("devices_known", {}) or {}).get(dev) or {}
+    if known.get("stats_ts", 0) < time.time() - 300:  # letzte Werte fuer "offline" alle 5 min sichern
+        _known_touch(dev, force=True, stats=st, stats_ts=time.time())
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/devices")
+async def devices_all():
+    """Alle bekannten Geraete mit Details (fuer das Geraete-Fenster im HUD)."""
+    now = time.time()
+    names = _kv_get("device_names", {}) or {}
+    known = _kv_get("devices_known", {}) or {}
+    out = []
+    for dev in set(known) | set(_devices):
+        k, live = known.get(dev) or {}, _devices.get(dev) or {}
+        seen = max(k.get("seen", 0), live.get("seen", 0))
+        online = now - live.get("seen", 0) < 30
+        st, st_ts = (live.get("stats"), live.get("stats_ts")) if live.get("stats") else (k.get("stats"), k.get("stats_ts"))
+        out.append({"id": dev, "name": names.get(dev) or live.get("name") or k.get("name") or dev,
+                    "custom_name": names.get(dev, ""), "own_name": live.get("name") or k.get("name", ""),
+                    "online": online, "seen": seen, "ago": int(now - seen) if seen else None,
+                    "first": k.get("first"), "since": live.get("since") if online else None,
+                    "ip": live.get("ip") or k.get("ip", ""), "ua": live.get("ua") or k.get("ua", ""),
+                    "mode": live.get("mode") or k.get("mode", ""), "wake": bool(live.get("wake")) and online,
+                    "stats": st or {}, "stats_ago": int(now - st_ts) if st_ts else None})
+    out.sort(key=lambda d: (not d["online"], -(d["seen"] or 0)))
+    return JSONResponse({"devices": out}, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/j/devices/{dev}")
+async def devices_forget(dev: str):
+    """Offline-Geraet aus der Liste entfernen (meldet es sich wieder, taucht es neu auf)."""
+    known = _kv_get("devices_known", {}) or {}
+    names = _kv_get("device_names", {}) or {}
+    known.pop(dev, None); names.pop(dev, None)
+    _kv_set("devices_known", known); _kv_set("device_names", names)
+    _devices.pop(dev, None)
     return JSONResponse({"ok": True})
 
 
