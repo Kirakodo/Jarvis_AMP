@@ -589,3 +589,6 @@ Die AMP-Konsole zeigt laufend, was passiert:
 ## Fehlersuche
 
 Logs liegen in der Instanz unter `jarvis/data/logs/`.
+
+**Stoppen dauert lange:** Seit dem Update vom 07.12. wartet Jarvis beim Stoppen höchstens 8 Sekunden auf Dienste und
+offene Verbindungen (z. B. Handy-App) und beendet den Rest dann hart. In der Konsole steht am Ende „Jarvis ist beendet.“

@@ -8107,6 +8107,9 @@ if __name__ == "__main__":
     tls_kw = {}
     if os.environ.get("JARVIS_HUD_CERT"):
         tls_kw = {"ssl_certfile": os.environ["JARVIS_HUD_CERT"], "ssl_keyfile": os.environ["JARVIS_HUD_KEY"]}
+    import inspect as _inspect
+    if "timeout_graceful_shutdown" in _inspect.signature(uvicorn.Config).parameters:
+        tls_kw["timeout_graceful_shutdown"] = 3  # offene Handy-/Live-Verbindungen nicht ewig abwarten
     config = uvicorn.Config(app, host=HOST, port=PORT, log_level=os.environ.get("JARVIS_LOG_LEVEL", "warning"),
                             forwarded_allow_ips="127.0.0.1", **tls_kw)
     config.load()

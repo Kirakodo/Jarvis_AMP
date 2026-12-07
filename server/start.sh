@@ -111,13 +111,28 @@ fi
 PIDS=()
 declare -A SVC_NAME SVC_LOG
 svc() { SVC_NAME[$1]=$2; SVC_LOG[$1]=$3; }   # svc <pid> <name> <log>
+running() { [[ -r /proc/$1/status ]] && ! grep -qs '^State:[[:space:]]*Z' "/proc/$1/status"; }   # laeuft und ist kein Zombie
+kids() { local f pp; for f in /proc/[0-9]*/status; do pp=$(awk '$1=="PPid:"{print $2}' "$f" 2>/dev/null); [[ $pp == "$1" ]] && { f=${f#/proc/}; echo "${f%/status}"; }; done; }
 stop_all() {
   echo "Jarvis wird beendet ..."
   touch data/hud.stop
+  trap '' TERM INT
+  local hud; hud="$(cat data/hud.pid 2>/dev/null)"
   for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null; done
-  kill -TERM "$(cat data/hud.pid 2>/dev/null)" 2>/dev/null
+  [[ -n $hud ]] && kill -TERM "$hud" 2>/dev/null
   kill "${TAIL_PID:-0}" "${CMD_PID:-0}" 2>/dev/null
-  wait
+  # Hoechstens 8 Sekunden auf sauberes Ende warten (offene Handy-Verbindungen halten Dienste sonst ewig fest)
+  for _ in $(seq 16); do
+    local alive=0
+    for p in "${PIDS[@]}" $hud; do running "$p" && alive=1; done
+    (( alive )) || break
+    sleep 0.5
+  done
+  # Was dann noch laeuft (auch Kind-Prozesse wie Modell-Downloads), wird hart beendet
+  kill_tree() { local c; for c in $(kids "$1"); do kill_tree "$c"; done; kill -KILL "$1" 2>/dev/null; }
+  for c in $(kids $$); do kill_tree "$c"; done
+  [[ -n $hud ]] && kill -KILL "$hud" 2>/dev/null
+  echo "Jarvis ist beendet."
   exit 0
 }
 trap stop_all TERM INT
