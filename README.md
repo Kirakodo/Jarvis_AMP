@@ -397,6 +397,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Start-Sequenz | System-Check beim Öffnen, danach Begrüßung. Einstellungen → Begrüßung und Start (lang, kurz, aus) |
 | Begrüßung | Jedes Mal neu formuliert (externe KI), mit Datum, Wetter und Terminen |
 | Systeme | Ringe für CPU, RAM, Festplatte von Server und PC, dazu alle Geräte online |
+| Geräte | Klick auf ein Gerät unter „Geräte online“ (oder „alle…“): Name, IP, online seit / zuletzt online, CPU, RAM, Speicher, Akku, Netz, System. Umbenennen (z. B. „Handy Sven“) und alte Geräte vergessen. Am PC echte Werte, in der Android-App ab Version mit Brücke api 3 RAM/Speicher/Akku/Takt (echte CPU-Auslastung gibt Android nicht frei), im Browser nur grobe Werte |
 | Wetter | Vorhersage 12 Stunden und 7 Tage, Regen-Radar (RainViewer), Unwetterwarnungen des DWD (über Bright Sky). Teile je Gerät abschaltbar |
 | Termine | Nächste 7 Tage aus iCal-Links, Google Kalender und allen Kalendern in Home Assistant |
 | Timer, Wecker, Erinnerungen | „Jarvis, Timer zehn Minuten“, „Weck mich morgen um halb sieben“, „Erinnere mich morgen um 9 an den Arzt“, „Welche Timer laufen?“, „Timer stoppen“. Liegen auf dem Server und klingeln auf allen offenen Geräten. „Stopp“ beendet das Klingeln. Erinnerungen kommen zusätzlich als Push aufs Handy |

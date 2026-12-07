@@ -399,6 +399,24 @@
   .dev-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   .dev-chip.me { border-color: var(--line-strong); color: var(--accent); }
   .dev-chip svg.i { width: 12px; height: 12px; }
+  button.dev-chip { background: none; color: inherit; cursor: pointer; font: inherit; font-size: 12px; }
+  button.dev-chip:hover { border-color: var(--accent); }
+  .dev-chip.off { color: var(--muted); border-style: dashed; }
+  .dev-chip.off i { background: var(--muted); box-shadow: none; }
+  .devd-wrap { display: grid; grid-template-columns: 220px 1fr; gap: 14px; min-height: 46vh; }
+  .devd-list { display: grid; gap: 6px; align-content: start; overflow-y: auto; max-height: 66vh; }
+  .devd-list button { text-align: left; border: 1px solid var(--line); background: rgba(255,255,255,.02); border-radius: 9px; padding: 6px 9px; font-size: 13px; color: inherit; display: flex; gap: 7px; align-items: center; }
+  .devd-list button small { display: block; color: var(--muted); font-size: 11px; }
+  .devd-list button.sel, .devd-list button:hover { border-color: var(--accent); }
+  .devd-list i { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+  .devd-list i.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .devd-name { display: flex; gap: 8px; align-items: center; }
+  .devd-rings { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0; }
+  .devd-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .devd-tbl td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .devd-tbl td:first-child { color: var(--muted); width: 38%; white-space: nowrap; }
+  .devd-tbl td:last-child { word-break: break-word; }
+  @media (max-width: 700px) { .devd-wrap { grid-template-columns: 1fr; } .devd-list { max-height: 26vh; } }
   /* Wetter */
   .wx-hours { display: flex; gap: 4px; overflow-x: auto; margin-top: 10px; padding-bottom: 4px; scrollbar-width: thin; }
   .wx-hours div { flex: 0 0 40px; text-align: center; border: 1px solid var(--line); border-radius: 8px; padding: 4px 0; font-size: 11px; color: var(--muted); }
@@ -1386,6 +1404,14 @@
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><span class="st"></span></div>
       <p class="hint">Orange ab dem Wert, Rot ab 97 Prozent (bei RAM und Festplatte). Den Verlauf der letzten 24 Stunden zeigt die Kachel „Systeme“.</p>
     </div>
+  </div>
+</section>
+
+<div class="dlg-bg" id="devd-bg" hidden data-act="devd-close"></div>
+<section class="dlg" id="devd" hidden role="dialog" aria-label="Geräte">
+  <div class="drawer-head"><h2>Geräte</h2><button class="icon-btn" data-act="devd-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body">
+    <div class="devd-wrap"><div class="devd-list" id="devd-list"></div><div id="devd-info"><span class="hint">Gerät links anklicken.</span></div></div>
   </div>
 </section>
 
@@ -3260,6 +3286,7 @@ loadStats = async function () {
   try {
     const s = await (await fetch("/stats")).json();
     uptimeBase = { s: s.uptime_s, t: Date.now() };
+    lastLocalStats = s;
     if (MODE === "pc") {
       fillRings("rl", s);
       const f = $("#rg-local-foot"); if (f) f.textContent = `${s.cpu_count} Kerne · ${s.ram_used_gb}/${s.ram_total_gb} GB` + (s.battery ? ` · Akku ${s.battery.percent} %${s.battery.plugged ? " ⚡" : ""}` : "");
@@ -3270,8 +3297,119 @@ loadStats = async function () {
 function renderDevices() {
   const box = $("#dev-list"); if (!box) return;
   $("#dev-count").textContent = J.ok ? J.devices.length : "–";
-  box.innerHTML = J.devices.map(d => `<span class="dev-chip ${d.id === DEVICE_ID ? "me" : ""}" title="${escapeHtml(d.id)}${d.wake ? " · Wachwort an" : ""}"><i></i><svg class="i"><use href="#i-${d.id.startsWith("handy") ? "phone" : "pc"}"/></svg>${escapeHtml(d.name)}${d.wake ? " 👂" : ""}</span>`).join("") || '<span class="hint">–</span>';
+  box.innerHTML = J.devices.map(d => `<button class="dev-chip ${d.id === DEVICE_ID ? "me" : ""}" data-act="devd-open" data-id="${escapeHtml(d.id)}" title="Details anzeigen · ${escapeHtml(d.id)}${d.wake ? " · Wachwort an" : ""}"><i></i><svg class="i"><use href="#i-${d.id.startsWith("handy") ? "phone" : "pc"}"/></svg>${escapeHtml(d.name)}${d.wake ? " 👂" : ""}</button>`).join("")
+    + `<button class="dev-chip off" data-act="devd-open" title="Alle Geräte, auch offline"><i></i>alle…</button>`;
 }
+
+/* ================= Geräte-Details: Klick auf ein Gerät (Name, IP, zuletzt online, RAM, CPU ...) ================= */
+let lastLocalStats = null;  // PC: letzte Werte von /stats (psutil)
+async function collectDeviceStats() {
+  if (MODE === "pc" && lastLocalStats) return { app: "pc", ...lastLocalStats };
+  if (window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 3) { try { return JSON.parse(JarvisApp.deviceInfo()); } catch {} }
+  const n = navigator, st = { app: window.JarvisApp ? "android-alt" : isStandalone() ? "pwa" : "browser" };
+  st.cpu_count = n.hardwareConcurrency || null;
+  if (n.deviceMemory) st.ram_total_gb = n.deviceMemory;  // Browser liefert nur grob (max. 8 GB), keine Auslastung
+  if (n.userAgentData && n.userAgentData.getHighEntropyValues) {
+    try { const h = await n.userAgentData.getHighEntropyValues(["model", "platformVersion", "architecture"]);
+      st.host = h.model || ""; st.os = `${h.platform} ${h.platformVersion || ""}`.trim(); st.arch = h.architecture || ""; } catch {}
+  }
+  if (n.getBattery) { try { const b = await n.getBattery(); st.battery = { percent: Math.round(b.level * 100), plugged: b.charging }; } catch {} }
+  if (n.connection) st.net = (n.connection.type && n.connection.type !== "unknown" ? n.connection.type + " · " : "") + (n.connection.effectiveType || "");
+  st.screen = `${screen.width}×${screen.height} @${devicePixelRatio}x`;
+  if (performance.memory) st.js_heap_mb = Math.round(performance.memory.usedJSHeapSize / 1048576);
+  return st;
+}
+async function sendDeviceStats() {
+  try { const st = await collectDeviceStats(); await jpost("/j/device-stats", st); } catch {}
+}
+setTimeout(sendDeviceStats, 4000); setInterval(sendDeviceStats, 20000);
+
+const DEVD = {
+  sel: "", list: [], timer: null,
+  open(on, id) {
+    $("#devd").hidden = $("#devd-bg").hidden = !on;
+    clearInterval(this.timer);
+    if (!on) return;
+    if (id) this.sel = id;
+    openDrawer(false); this.load(); this.timer = setInterval(() => this.load(), 5000);
+  },
+  async load() {
+    try { this.list = (await (await fetch("/j/devices", { cache: "no-store" })).json()).devices || []; } catch { $("#devd-info").innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    if (!this.list.some(d => d.id === this.sel)) this.sel = (this.list.find(d => d.id === DEVICE_ID) || this.list[0] || {}).id || "";
+    const ago = d => d.online ? "online" : d.seen ? "zuletzt " + this.when(d.seen) : "–";
+    $("#devd-list").innerHTML = this.list.map(d => `<button data-act="devd-pick" data-id="${escapeHtml(d.id)}" class="${d.id === this.sel ? "sel" : ""}"><i class="${d.online ? "on" : ""}"></i><span>${escapeHtml(d.name)}${d.id === DEVICE_ID ? " (dieses)" : ""}<small>${ago(d)}</small></span></button>`).join("") || '<span class="hint">Noch keine Geräte.</span>';
+    const ae = document.activeElement; if (ae && ae.id === "devd-newname") return;  // beim Tippen nicht neu zeichnen
+    this.show();
+  },
+  when(ts) {
+    const s = Date.now() / 1000 - ts;
+    if (s < 90) return "gerade eben";
+    if (s < 3600) return `vor ${Math.round(s / 60)} min`;
+    if (s < 86400) return `vor ${Math.round(s / 3600)} h`;
+    return new Date(ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  },
+  show() {
+    const d = this.list.find(x => x.id === this.sel), box = $("#devd-info");
+    if (!d) { box.innerHTML = '<span class="hint">Gerät links anklicken.</span>'; return; }
+    const s = d.stats || {}, rows = [], E = v => escapeHtml(String(v ?? ""));
+    const add = (k, v) => { if (v !== undefined && v !== null && v !== "") rows.push(`<tr><td>${k}</td><td>${v}</td></tr>`); };
+    const kind = { pc: "PC (HUD-Programm)", android: "Android-App", "android-alt": "Android-App (alte Version)", pwa: "Handy-App (Browser)", browser: "Browser" }[s.app] || (d.id.startsWith("handy") ? "Handy" : "PC");
+    add("Status", d.online ? `<b style="color:var(--ok)">online</b>${d.since ? " seit " + this.when(d.since).replace("vor ", "") : ""}` : `offline · zuletzt ${this.when(d.seen)}`);
+    add("Art", E(kind) + (s.app_version ? " " + E(s.app_version) : ""));
+    add("IP-Adresse", E(d.ip) + (s.local_ips && s.local_ips.length ? `<br><small class="hint">im Heimnetz: ${E(s.local_ips.join(", "))}</small>` : ""));
+    add("Gerät", E(s.host)); add("System", E([s.os, s.arch].filter(Boolean).join(" · ")));
+    add("Prozessor", E([s.cpu_name, s.cpu_count ? s.cpu_count + " Kerne" : ""].filter(Boolean).join(" · ")));
+    if (s.cpu !== undefined) add("CPU-Auslastung", Math.round(s.cpu) + " %");
+    else if (s.cpu_freq_percent !== undefined) add("CPU-Takt", s.cpu_freq_percent + " % vom Höchsttakt <small class=\"hint\">(Android verrät Apps keine echte Auslastung)</small>");
+    if (s.ram_percent !== undefined) add("RAM", `${Math.round(s.ram_percent)} %${s.ram_total_gb ? ` · ${s.ram_used_gb} von ${s.ram_total_gb} GB` : ""}${s.ram_low ? " · knapp!" : ""}`);
+    else if (s.ram_total_gb) add("RAM", `ca. ${s.ram_total_gb} GB <small class="hint">(Browser zeigt keine Auslastung – Android-App installieren)</small>`);
+    if (s.disk_percent !== undefined) add("Speicher", `${Math.round(s.disk_percent)} %${s.disk_total_gb ? ` · ${s.disk_used_gb} von ${s.disk_total_gb} GB` : ""} belegt`);
+    if (s.battery) add("Akku", `${s.battery.percent} %${s.battery.plugged ? " ⚡ lädt" : ""}${s.battery.temp_c ? " · " + s.battery.temp_c + " °C" : ""}`);
+    add("Netz", E(s.net)); add("Bildschirm", E(s.screen));
+    if (s.uptime_s) add("Läuft seit", fmtDur(s.uptime_s).replace(/:\d\d$/, "") + (s.uptime_s < 86400 ? " h" : ""));
+    if (s.js_heap_mb) add("HUD-Speicher", s.js_heap_mb + " MB");
+    add("Wachwort", d.online ? (d.wake ? "an 👂" : "aus") : "");
+    add("Erstmals gesehen", d.first ? new Date(d.first * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "");
+    add("Werte von", d.stats_ago !== null && d.stats_ago !== undefined ? this.when(Date.now() / 1000 - d.stats_ago) : "<span class=\"hint\">noch keine (HUD auf dem Gerät öffnen)</span>");
+    add("Geräte-ID", `<code>${E(d.id)}</code>`); add("Browser", `<small>${E(d.ua)}</small>`);
+    const rings = ["cpu", "ram_percent", "disk_percent"].some(k => s[k] !== undefined || (k === "cpu" && s.cpu_freq_percent !== undefined))
+      ? `<div class="devd-rings rings">${ringsHTML("dd")}</div>` : "";
+    box.innerHTML = `<div class="devd-name"><input type="text" id="devd-newname" maxlength="40" value="${E(d.custom_name || d.own_name || "")}" placeholder="${E(d.name)}" aria-label="Name">
+      <button class="small-btn" data-act="devd-rename">Umbenennen</button>${d.online ? "" : `<button class="small-btn" data-act="devd-forget" title="Aus der Liste entfernen">Vergessen</button>`}</div>
+      ${rings}<table class="devd-tbl">${rows.join("")}</table>`;
+    if (rings) {
+      const cpu = s.cpu !== undefined ? s.cpu : s.cpu_freq_percent;
+      [["dd-cpu", cpu], ["dd-ram", s.ram_percent], ["dd-disk", s.disk_percent]].forEach(([id, v]) => {
+        if (v === undefined || v === null) document.getElementById(id).closest(".ring").hidden = true; else setRing(id, v);
+      });
+      if (s.cpu === undefined) { const l = document.querySelector("#devd-info .ring small"); if (l) l.textContent = "Takt"; }
+    }
+  },
+  async rename() {
+    const name = $("#devd-newname").value.trim().slice(0, 40);
+    await jpost("/j/device-name", { device: this.sel, name }, "PUT").catch(() => {});
+    if (this.sel === DEVICE_ID) { settings.deviceName = name; saveSettings(); const o = $("#opt-devname"); if (o) o.value = name; }
+    $("#devd-newname").blur(); this.load(); poll();
+  },
+  async forget() {
+    if (!confirm("Gerät aus der Liste entfernen? Meldet es sich wieder, taucht es neu auf.")) return;
+    await fetch("/j/devices/" + encodeURIComponent(this.sel), { method: "DELETE" }).catch(() => {});
+    this.sel = ""; this.load();
+  },
+};
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const a = b.dataset.act;
+  if (a === "devd-open") DEVD.open(true, b.dataset.id);
+  else if (a === "devd-close") DEVD.open(false);
+  else if (a === "devd-pick") { DEVD.sel = b.dataset.id; DEVD.load(); }
+  else if (a === "devd-rename") DEVD.rename();
+  else if (a === "devd-forget") DEVD.forget();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("#devd").hidden) DEVD.open(false);
+  if (e.key === "Enter" && e.target.id === "devd-newname") DEVD.rename();
+});
 
 /* ================= Termine (iCal) ================= */
 let calEvents = [];
