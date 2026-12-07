@@ -3281,6 +3281,19 @@ window.jarvisHeard = (text, meta) => {
   if (cmd.replace(/[^\p{L}\p{N}]/gu, "").length < 2) return window.jarvisListen();
   send(cmd.charAt(0).toUpperCase() + cmd.slice(1), { voice: true });
 };
+/* Android-Zurück-Taste (App ruft das auf): erst das Oberste schließen, dann zum Chat. false = nichts mehr offen */
+window.jarvisBack = () => {
+  const jd = document.querySelectorAll(".jd-bg"); if (jd.length) { const d = jd[jd.length - 1]; (d.querySelector(".jd-no") || d.querySelector(".jd-ok")).click(); return true; }
+  if (!$("#m-sheet").hidden) { mSheet(false); return true; }
+  const snap = () => document.body.className + "|" + document.querySelectorAll("[hidden]").length;
+  const before = snap();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  if (snap() !== before) return true;
+  const ae = document.activeElement;
+  if (document.body.classList.contains("typing") && ae && ae.blur) { ae.blur(); return true; }
+  if (document.body.classList.contains("mobile") && document.body.classList.contains("m-tiles")) { setMobileTab("chat"); return true; }
+  return false;
+};
 /* Android-App als Sprachassistent (Taste lange drücken): sofort zuhören */
 window.jarvisListen = () => { setMobileTab("chat"); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); };
 new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))

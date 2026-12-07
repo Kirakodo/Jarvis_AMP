@@ -305,7 +305,8 @@ Ein „Hey Jarvis“ bei ausgeschaltetem Display gibt es nicht, das dürfen nur 
 **Im Hintergrund:** Nach dem ersten Öffnen läuft Jarvis als Dienst weiter (dauerhafte Benachrichtigung „Jarvis ist verbunden“)
 und meldet jede Minute die Werte des Handys (Akku, RAM, Speicher, Netz) an den Server, auch bei geschlossener App und nach
 einem Neustart. **Komplett beenden:** Mehr → **App beenden**, im Kreis-Menü **Jarvis beenden** oder **Beenden** in der
-Benachrichtigung. Dann sind Fenster, Kreis, Wachwort und Dienst aus, auch nach einem Neustart, bis du die App wieder öffnest. Falls das Handy den Dienst
+Benachrichtigung. Dann sind Fenster, Kreis, Wachwort und Dienst aus, auch nach einem Neustart, bis du die App wieder öffnest.
+**Zurück-Taste:** schließt erst die offene Rückfrage, das Mehr-Menü oder Fenster, dann geht es zum Chat, danach in den Hintergrund. Falls das Handy den Dienst
 trotzdem beendet: Einstellungen → Apps → Jarvis → Akku → **Nicht eingeschränkt**.
 
 **Schwebender Kreis** (Mehr → **Kreis**): Android fragt einmal nach „Über anderen Apps einblenden“. Danach schwebt der
