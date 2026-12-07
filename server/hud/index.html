@@ -567,6 +567,19 @@
   .mem-src { border-left: 2px solid var(--line-strong); padding: 3px 9px; margin: 6px 0; font-size: 13px; }
   .fl-row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13px; margin-bottom: 5px; }
   .fl-row a { color: var(--text); }
+  .fl-acts { display: flex; gap: 4px; align-items: center; }
+  /* Dokument-Fenster (Drag & Drop) */
+  .doc-dlg { position: fixed; inset: 3vh 3vw; z-index: 70; border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden;
+    background: linear-gradient(180deg, var(--bg2), var(--bg)); box-shadow: 0 0 40px rgba(34,211,238,.18); }
+  .doc-dlg iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .doc-bg { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 69; }
+  .drop-hint { position: fixed; inset: 0; z-index: 80; pointer-events: none; display: grid; place-items: center;
+    background: rgba(5,11,20,.72); border: 2px dashed var(--accent); font: 600 20px var(--display); color: var(--accent); letter-spacing: .06em; text-align: center; }
+  .drop-hint small { display: block; font: 500 14px var(--sans); color: var(--muted); letter-spacing: 0; margin-top: 6px; }
+  body.file-over .brand-logo, body.file-over .core svg { filter: drop-shadow(0 0 14px var(--accent)) drop-shadow(0 0 30px var(--accent)); }
+  .doc-offer { position: fixed; right: 18px; bottom: 18px; z-index: 75; max-width: 360px; background: #0B2238; border: 1px solid var(--accent);
+    border-radius: 12px; padding: 12px 14px; box-shadow: 0 0 24px rgba(34,211,238,.25); font-size: 15px; }
+  .doc-offer .row { display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end; }
   .fl-sum { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
   .chip.warn { color: var(--warn); }
   .fl-list { max-height: 42vh; overflow-y: auto; }
@@ -819,7 +832,7 @@
     <div class="messages" id="messages"></div>
     <div class="composer">
       <textarea id="input" placeholder="Nachricht an Jarvis…" title="Enter senden, Shift+Enter neue Zeile"></textarea>
-      <button class="clip-btn" data-act="file-pick" title="Datei oder Foto ins Gedächtnis (auch per Ziehen)"><svg class="i"><use href="#i-clip"/></svg></button>
+      <button class="clip-btn" data-act="file-pick" title="Datei oder Foto direkt ins Gedächtnis. Tipp: Datei aufs HUD ziehen öffnet das Dokument-Fenster"><svg class="i"><use href="#i-clip"/></svg></button>
       <button class="send-btn" id="btn-send" title="Senden"><svg class="i"><use href="#i-send"/></svg></button>
     </div>
   </section>
@@ -1340,6 +1353,10 @@
 </section>
 
 <div class="toast" id="toast"></div>
+<div class="doc-bg" id="doc-bg" hidden></div>
+<div class="doc-dlg" id="doc-dlg" hidden role="dialog" aria-label="Dokument"></div>
+<div class="drop-hint" id="drop-hint" hidden><div>Loslassen: Jarvis liest das Dokument<small>Danach kannst du dir eine Zusammenfassung zeigen lassen und Fragen stellen.</small></div></div>
+<div class="doc-offer" id="doc-offer" hidden></div>
 
 <script>
 "use strict";
@@ -3860,14 +3877,53 @@ const FILES = {
     $("#fl-info").textContent = `Texterkennung: ${j.ocr ? "an" : "aus (Tesseract fehlt)"} · Bild-Modell: ${j.vision ? "lokal " + j.vision + (j.external ? ", sonst extern" : "") : j.external ? "extern" : "keins eingerichtet"}`;
     box.innerHTML = j.files.length ? j.files.map(f => `<div class="fl-row">
       <span class="chip ${f.status === "fertig" ? "" : "warn"}">${escapeHtml(f.status)}</span>
-      <div><a href="/j/files/${f.id}/raw" target="_blank" rel="noopener">${escapeHtml(f.name)}</a><small>${new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${Math.max(1, Math.round(f.size / 1024))} KB · ${escapeHtml(f.how || "")}${f.origin === "ordner" ? " · Ordner-Abgleich" : ""}</small>
+      <div><a href="/j/files/${f.id}/raw" target="_blank" rel="noopener">${escapeHtml(f.name)}</a><small>${new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${Math.max(1, Math.round(f.size / 1024))} KB · ${escapeHtml(f.how || "")}${f.origin === "ordner" ? " · Ordner-Abgleich" : ""}${f.learned === 0 ? " · nicht im Gedächtnis" : ""}</small>
       ${f.summary ? `<div class="fl-sum">${escapeHtml(f.summary)}</div>` : ""}</div>
-      <button class="x-btn" data-act="fl-del" data-id="${f.id}" title="Datei und ihr Wissen löschen"><svg class="i"><use href="#i-x"/></svg></button></div>`).join("")
+      <div class="fl-acts"><button class="small-btn" data-act="doc-open" data-id="${f.id}" title="Beschreibung ansehen und Fragen stellen">Öffnen</button>
+      <button class="x-btn" data-act="fl-del" data-id="${f.id}" title="Datei und ihr Wissen löschen"><svg class="i"><use href="#i-x"/></svg></button></div></div>`).join("")
       : '<span class="hint">Noch keine Dateien. Dokumente und Fotos hier hochladen oder in der Unterhaltung über die Büroklammer.</span>';
     SYNC.load();
   },
   async del(id) { if (!confirm("Datei und alles, was Jarvis daraus gelernt hat, löschen?")) return; await fetch(`/j/files/${id}`, { method: "DELETE" }); this.load(); },
 };
+/* ---------- Dokument-Fenster (Drag & Drop aufs HUD) ---------- */
+const DOC = {
+  async drop(list) {
+    let last = null;
+    for (const f of list) {
+      const { blob, name } = await shrinkImage(f);
+      const fd = new FormData(); fd.append("file", blob, name); fd.append("learn", "0"); fd.append("origin", "dokument");
+      toast(`„${name}“ wird eingelesen…`);
+      try {
+        const r = await fetch("/j/files", { method: "POST", body: fd }); const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) { SFX.play("error"); toast(j.msg || "Hochladen fehlgeschlagen"); continue; }
+        last = { id: j.id, name: j.name || name };
+      } catch { SFX.play("error"); toast("Server nicht erreichbar"); }
+    }
+    if (last) this.offer(last, list.length);
+  },
+  offer(d, n) {
+    const box = $("#doc-offer");
+    box.innerHTML = `<b>„${escapeHtml(d.name)}“</b>${n > 1 ? ` (und ${n - 1} weitere)` : ""} habe ich. Soll ich es dir zusammenfassen? Danach kannst du Fragen dazu stellen.
+      <div class="row"><button class="small-btn" data-x="later">Später</button><button class="small-btn" data-x="open">Öffnen</button></div>`;
+    box.hidden = false; SFX.play("confirm");
+    box.onclick = e => { const x = e.target.dataset.x; if (!x) return; box.hidden = true; clearTimeout(this._t); if (x === "open") this.open(d.id); };
+    clearTimeout(this._t); this._t = setTimeout(() => { box.hidden = true; }, 30000);
+  },
+  open(id) {
+    $("#doc-offer").hidden = true;
+    $("#doc-dlg").innerHTML = `<iframe src="/doc?id=${encodeURIComponent(id)}&embed=1" title="Dokument"></iframe>`;
+    $("#doc-dlg").hidden = false; $("#doc-bg").hidden = false;
+  },
+  close() { $("#doc-dlg").hidden = true; $("#doc-bg").hidden = true; $("#doc-dlg").innerHTML = ""; if (!$("#mem-dlg").hidden) FILES.load(); },
+};
+$("#doc-bg").addEventListener("click", () => DOC.close());
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#doc-dlg").hidden) DOC.close(); });
+window.addEventListener("message", e => {
+  if (e.origin !== location.origin || !e.data || !e.data.jarvisDoc) return;
+  if (e.data.jarvisDoc === "close") DOC.close();
+  else if (e.data.jarvisDoc === "changed" && !$("#mem-dlg").hidden) FILES.load();
+});
 const SYNC = {
   async load() {
     const sec = $("#sync-sec"); if (!sec) return;
@@ -4146,6 +4202,7 @@ document.addEventListener("click", e => {
   else if (act === "file-pick") $("#file-pick").click();
   else if (act === "cam-pick") $("#cam-pick").click();
   else if (act === "fl-del") FILES.del(+b.dataset.id);
+  else if (act === "doc-open") DOC.open(+b.dataset.id);
   else if (act === "sync-save") SYNC.save();
   else if (act === "sync-hint") { $("#sync-folder").value = b.dataset.p; }
   else if (act === "sg-ans") answerSuggest(+b.dataset.id, !!b.dataset.yes);
@@ -4182,7 +4239,16 @@ document.addEventListener("keydown", e => {
 $("#mem-q").addEventListener("input", () => { clearTimeout(MEM._t); MEM._t = setTimeout(() => MEM.load(), 300); });
 // Dateien in die Unterhaltung ziehen
 document.addEventListener("dragover", e => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
-document.addEventListener("drop", e => { if (!e.dataTransfer || !e.dataTransfer.files.length || !e.target.closest('[data-panel="chat"], #mem-dlg')) return; e.preventDefault(); FILES.upload([...e.dataTransfer.files]); });
+// Dateien irgendwo aufs HUD ziehen: im Gedächtnis-Fenster direkt lernen, sonst Dokument-Fenster anbieten
+let dropN = 0;
+const dragFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+document.addEventListener("dragenter", e => { if (!dragFiles(e)) return; dropN++; document.body.classList.add("file-over"); $("#drop-hint").hidden = !$("#mem-dlg").hidden; });
+document.addEventListener("dragleave", () => { if (--dropN > 0) return; dropN = 0; document.body.classList.remove("file-over"); $("#drop-hint").hidden = true; });
+document.addEventListener("drop", e => {
+  dropN = 0; document.body.classList.remove("file-over"); $("#drop-hint").hidden = true;
+  if (!e.dataTransfer || !e.dataTransfer.files.length) return; e.preventDefault();
+  if (e.target.closest("#mem-dlg")) FILES.upload([...e.dataTransfer.files]); else DOC.drop([...e.dataTransfer.files]);
+});
 
 /* ---------- Start (Phase 3) ---------- */
 (async () => {

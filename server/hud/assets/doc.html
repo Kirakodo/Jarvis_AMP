@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis · Dokument</title>
+<link rel="icon" href="/assets/favicon.svg">
+<style>
+  @font-face { font-family: "Orbitron"; src: url("/assets/fonts/orbitron.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+  @font-face { font-family: "Rajdhani"; src: url("/assets/fonts/rajdhani-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+  @font-face { font-family: "Rajdhani"; src: url("/assets/fonts/rajdhani-600.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+  @font-face { font-family: "JetBrains Mono"; src: url("/assets/fonts/jetbrains-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+  :root {
+    --bg: #050b14; --bg2: #08182a; --panel: rgba(13, 24, 38, 0.82); --line: rgba(34, 211, 238, 0.16); --line-strong: rgba(34, 211, 238, 0.40);
+    --accent: #22d3ee; --accent-dim: rgba(34, 211, 238, 0.14); --text: #cfeff7; --muted: #7fa9b8; --ok: #4be39a; --warn: #ffb547; --bad: #ff6b6b;
+    --mono: "JetBrains Mono", "Consolas", ui-monospace, monospace; --display: "Orbitron", var(--mono);
+    --sans: "Rajdhani", "Segoe UI", system-ui, sans-serif; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { background: radial-gradient(900px 600px at 50% 30%, rgba(40,110,150,.16), transparent 60%), linear-gradient(180deg, var(--bg2), var(--bg));
+    color: var(--text); font: 500 15px/1.5 var(--sans); display: flex; flex-direction: column; }
+  body.embed { background: transparent; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); background: rgba(7,11,18,.6); }
+  header img { width: 30px; height: 30px; filter: drop-shadow(0 0 6px rgba(34,211,238,.6)); }
+  header h1 { font: 600 15px var(--display); letter-spacing: .06em; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #E6FDFF; }
+  header small { display: block; font: 12px var(--mono); color: var(--muted); letter-spacing: 0; }
+  .btn { background: var(--accent-dim); border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 12px; color: var(--text); text-decoration: none; font-size: 14px; white-space: nowrap; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.on { background: rgba(75,227,154,.14); border-color: var(--ok); color: var(--ok); }
+  .btn.x { padding: 4px 9px; font-size: 18px; line-height: 1; }
+  main { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; gap: 14px; padding: 14px 18px 18px; min-height: 0; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; overflow-y: auto; } .col { min-height: 50vh; } }
+  .col { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; min-height: 0; }
+  .col h2 { font: 600 12px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin: 0; padding: 12px 16px 8px; display: flex; gap: 8px; align-items: center; }
+  .col h2 span { flex: 1; }
+  .scroll { overflow-y: auto; padding: 0 16px 14px; flex: 1; }
+  .desc h3 { font: 600 13px var(--sans); text-transform: uppercase; letter-spacing: .08em; color: #E6FDFF; margin: 14px 0 4px; }
+  .desc h3:first-child { margin-top: 2px; }
+  .desc p { margin: 4px 0; } .desc ul { margin: 4px 0; padding-left: 20px; } .desc li { margin: 2px 0; }
+  .hint { color: var(--muted); font-size: 14px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--line); }
+  .preview { max-width: 100%; max-height: 260px; border-radius: 8px; border: 1px solid var(--line); margin: 6px 0 10px; display: block; }
+  .msgs { display: flex; flex-direction: column; gap: 8px; }
+  .m { padding: 8px 12px; border-radius: 10px; max-width: 92%; white-space: pre-wrap; word-wrap: break-word; }
+  .m.u { align-self: flex-end; background: rgba(34,211,238,.14); border: 1px solid var(--line-strong); }
+  .m.a { align-self: flex-start; background: rgba(11,34,56,.9); border: 1px solid var(--line); }
+  .m small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 8px; }
+  .chip { background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; color: var(--muted); }
+  .chip:hover { color: var(--text); border-color: var(--accent); }
+  form { display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--line); }
+  form textarea { flex: 1; resize: none; height: 42px; background: #0B2238; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); font: 500 15px var(--sans); padding: 8px 10px; }
+  form textarea:focus { outline: none; border-color: var(--accent); }
+  .dots::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  .drop { position: fixed; inset: 0; background: rgba(5,11,20,.82); border: 2px dashed var(--accent); display: grid; place-items: center; font: 600 18px var(--display); color: var(--accent); z-index: 9; pointer-events: none; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <img src="/assets/logo.svg" alt="">
+  <h1 id="name">Dokument<small id="meta">wird geladen…</small></h1>
+  <a class="btn" id="raw" target="_blank" rel="noopener" title="Originaldatei öffnen">Original</a>
+  <button class="btn" id="learn" title="Inhalt in Jarvis' Gedächtnis aufnehmen oder wieder herausnehmen">Ins Gedächtnis</button>
+  <button class="btn x" id="close" title="Schließen">×</button>
+</header>
+<main>
+  <section class="col">
+    <h2><span>Beschreibung</span><button class="btn" id="redo" title="Beschreibung neu erstellen" hidden>Neu</button></h2>
+    <div class="scroll"><img class="preview" id="img" hidden alt=""><div class="desc" id="desc"><span class="hint dots">Jarvis liest das Dokument</span></div></div>
+  </section>
+  <section class="col">
+    <h2><span>Fragen zum Dokument</span></h2>
+    <div class="scroll"><div class="msgs" id="msgs"><span class="hint" id="qhint">Stell mir eine Frage zu diesem Dokument.</span></div></div>
+    <div class="chips" id="chips">
+      <button class="chip">Was muss ich tun?</button><button class="chip">Gibt es Fristen oder Termine?</button>
+      <button class="chip">Erklär es mir einfach.</button><button class="chip">Welche Beträge stehen drin?</button>
+    </div>
+    <form id="ask"><textarea id="q" placeholder="Frage stellen… (Enter senden)"></textarea><button class="btn" type="submit">Fragen</button></form>
+  </section>
+</main>
+<div class="drop" id="drop" hidden>Loslassen: Jarvis liest das Dokument</div>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const P = new URLSearchParams(location.search);
+let id = parseInt(P.get("id") || "0", 10), doc = null, hist = [], busy = false;
+const EMBED = P.get("embed") === "1";
+if (EMBED) document.body.classList.add("embed");
+const H = { "X-Jarvis-Device": "doc-window" };
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? { headers: H, cache: "no-store" }
+    : { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && !("ok" in j)) throw new Error(j.detail || "HTTP " + r.status);
+  return j;
+}
+// Kleines Markdown: Überschriften, Stichpunkte, fett
+function md(t) {
+  const out = []; let list = false;
+  for (const raw of String(t).split("\n")) {
+    const l = raw.trim();
+    const b = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    if (/^[-*•]\s+/.test(l)) { if (!list) { out.push("<ul>"); list = true; } out.push("<li>" + b(l.replace(/^[-*•]\s+/, "")) + "</li>"); continue; }
+    if (list) { out.push("</ul>"); list = false; }
+    if (/^#{1,4}\s+/.test(l)) out.push("<h3>" + b(l.replace(/^#+\s+/, "")) + "</h3>");
+    else if (l) out.push("<p>" + b(l) + "</p>");
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+function close() {
+  if (EMBED) parent.postMessage({ jarvisDoc: "close" }, location.origin);
+  else window.close();
+}
+function setLearn() {
+  const b = $("#learn"), on = !!(doc && doc.learned);
+  b.classList.toggle("on", on);
+  b.textContent = on ? "✓ Im Gedächtnis" : "Ins Gedächtnis";
+  b.title = on ? `Jarvis hat dieses Dokument gelernt (${doc.facts || 0} Einträge). Klicken zum Herausnehmen.` : "Inhalt in Jarvis' Gedächtnis aufnehmen: Jarvis kennt das Dokument dann auch im normalen Gespräch.";
+}
+async function load() {
+  if (!id) { $("#desc").innerHTML = '<span class="err">Kein Dokument angegeben.</span>'; return; }
+  try { doc = await api(`/j/files/${id}`); }
+  catch (e) { $("#desc").innerHTML = `<span class="err">Dokument nicht gefunden (${esc(e.message)}).</span>`; return; }
+  document.title = "Jarvis · " + doc.name;
+  $("#name").firstChild.textContent = doc.name;
+  $("#meta").textContent = `${new Date(doc.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${kb(doc.size)}${doc.how ? " · " + doc.how : ""}`;
+  $("#raw").href = `/j/files/${id}/raw`;
+  if (doc.image) { $("#img").src = `/j/files/${id}/raw`; $("#img").hidden = false; }
+  setLearn();
+  if (doc.status === "verarbeite") { $("#desc").innerHTML = '<span class="hint dots">Jarvis liest das Dokument</span>'; setTimeout(load, 2000); return; }
+  if (doc.details) { $("#desc").innerHTML = md(doc.details); $("#redo").hidden = false; return; }
+  details(false);
+}
+async function details(fresh) {
+  $("#desc").innerHTML = '<span class="hint dots">Jarvis fasst das Dokument zusammen</span>'; $("#redo").hidden = true;
+  try {
+    const j = await api(`/j/files/${id}/details`, { fresh });
+    $("#desc").innerHTML = j.ok ? md(j.text) + (j.source ? `<p class="hint">· ${esc(j.source)}</p>` : "")
+      : `<span class="err">${esc(j.msg || "Fehler")}</span>` + (doc.summary ? `<p>${esc(doc.summary)}</p>` : "");
+  } catch (e) { $("#desc").innerHTML = `<span class="err">Server nicht erreichbar (${esc(e.message)}).</span>`; }
+  $("#redo").hidden = false;
+}
+function addMsg(role, text, src) {
+  $("#qhint")?.remove();
+  const d = document.createElement("div"); d.className = "m " + (role === "user" ? "u" : "a");
+  d.textContent = text; if (src) { const s = document.createElement("small"); s.textContent = "· " + src; d.append(s); }
+  $("#msgs").append(d); d.scrollIntoView({ block: "end", behavior: "smooth" }); return d;
+}
+async function ask(q) {
+  q = q.trim(); if (!q || busy || !id) return; busy = true; $("#q").value = "";
+  addMsg("user", q); const wait = addMsg("assistant", ""); wait.innerHTML = '<span class="hint dots">denkt nach</span>';
+  try {
+    const j = await api(`/j/files/${id}/ask`, { q, history: hist });
+    wait.remove(); addMsg("assistant", j.text, j.source);
+    if (j.ok) hist.push({ role: "user", content: q }, { role: "assistant", content: j.text });
+    hist = hist.slice(-8);
+  } catch (e) { wait.remove(); addMsg("assistant", "Server nicht erreichbar: " + e.message); }
+  busy = false;
+}
+$("#ask").addEventListener("submit", e => { e.preventDefault(); ask($("#q").value); });
+$("#q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask($("#q").value); } });
+$("#chips").addEventListener("click", e => { if (e.target.classList.contains("chip")) ask(e.target.textContent); });
+$("#redo").addEventListener("click", () => details(true));
+$("#close").addEventListener("click", close);
+document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+$("#learn").addEventListener("click", async () => {
+  if (!doc) return; const b = $("#learn"), on = !doc.learned;
+  if (!on && !confirm("Dokument aus Jarvis' Gedächtnis herausnehmen? Die Datei selbst bleibt gespeichert.")) return;
+  b.disabled = true; b.textContent = on ? "Lerne…" : "Nehme heraus…";
+  try {
+    const j = await api(`/j/files/${id}/learn`, { on });
+    if (j.ok) { doc.learned = j.learned; doc.facts = j.facts; } else alert(j.msg || "Hat nicht geklappt.");
+  } catch (e) { alert("Server nicht erreichbar: " + e.message); }
+  b.disabled = false; setLearn();
+  if (EMBED) parent.postMessage({ jarvisDoc: "changed" }, location.origin);
+});
+// Weiteres Dokument hier hineinziehen: wird eingelesen und hier angezeigt
+let dragN = 0;
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+document.addEventListener("dragenter", e => { if (hasFiles(e)) { dragN++; $("#drop").hidden = false; } });
+document.addEventListener("dragleave", () => { if (--dragN <= 0) { dragN = 0; $("#drop").hidden = true; } });
+document.addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });
+document.addEventListener("drop", async e => {
+  dragN = 0; $("#drop").hidden = true;
+  if (!hasFiles(e) || !e.dataTransfer.files.length) return; e.preventDefault();
+  const f = e.dataTransfer.files[0], fd = new FormData(); fd.append("file", f, f.name); fd.append("learn", "0"); fd.append("origin", "dokument");
+  $("#desc").innerHTML = '<span class="hint dots">Lade hoch</span>';
+  try {
+    const r = await fetch("/j/files", { method: "POST", headers: H, body: fd }); const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) { $("#desc").innerHTML = `<span class="err">${esc(j.msg || "Hochladen fehlgeschlagen")}</span>`; return; }
+    id = j.id; hist = []; $("#msgs").innerHTML = '<span class="hint" id="qhint">Stell mir eine Frage zu diesem Dokument.</span>'; $("#img").hidden = true;
+    history.replaceState(null, "", `?id=${id}${EMBED ? "&embed=1" : ""}`); load();
+    if (EMBED) parent.postMessage({ jarvisDoc: "changed" }, location.origin);
+  } catch (err) { $("#desc").innerHTML = `<span class="err">Server nicht erreichbar.</span>`; }
+});
+load();
+</script>
+</body>
+</html>

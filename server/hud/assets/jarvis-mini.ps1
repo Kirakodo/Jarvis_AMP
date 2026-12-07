@@ -2,6 +2,8 @@
 # Versteckt das HUD-Fenster und zeigt Jarvis als kleinen Kreis unten rechts ueber der Taskleiste.
 # Der Kreis ist verschiebbar (ziehen), ein Klick holt das HUD zurueck, Rechtsklick zeigt ein Menue.
 # Er leuchtet je nach Zustand (hoert zu, denkt nach, spricht) und zeigt Antworten kurz als Sprechblase.
+# Dokumente/Fotos auf den Kreis ziehen: Jarvis liest sie ein und fragt per Sprechblase, ob er sie zusammenfassen soll.
+# Ein Klick darauf oeffnet das Dokument-Fenster (Beschreibung, Fragen, "Ins Gedaechtnis").
 #
 # Gestartet vom HUD-Server (Knopf "Mini-Modus" im HUD). Mit -Restore (vom Starter) wird das HUD wieder gezeigt.
 param([switch]$Restore)
@@ -16,6 +18,7 @@ $edgePids = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAc
 $code = @'
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -48,6 +51,7 @@ static class Native {
 public static class Hud {
     public static string Url = "http://127.0.0.1:8765/";
     public static string Dir = ".";
+    public static string Profile = "";
     static string HiddenFile { get { return Path.Combine(Dir, "mini-hidden.txt"); } }
 
     static string Text(IntPtr h, bool cls) {
@@ -122,6 +126,44 @@ public static class Hud {
         using (StreamReader rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) return rd.ReadToEnd();
     }
 
+    // Datei an den HUD-Server schicken (am PC leitet er sie an den Jarvis-Server weiter). learn=0: erst nach "Ins Gedaechtnis" lernen.
+    public static Dictionary<string, object> Upload(string file) {
+        string boundary = "----jarvis" + DateTime.Now.Ticks.ToString("x");
+        string name = Path.GetFileName(file).Replace("\"", "'");
+        MemoryStream body = new MemoryStream();
+        Action<string> w = delegate (string t) { byte[] b = Encoding.UTF8.GetBytes(t); body.Write(b, 0, b.Length); };
+        foreach (string[] kv in new string[][] { new string[] { "learn", "0" }, new string[] { "origin", "mini" } })
+            w("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + kv[0] + "\"\r\n\r\n" + kv[1] + "\r\n");
+        w("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+        byte[] data = File.ReadAllBytes(file); body.Write(data, 0, data.Length);
+        w("\r\n--" + boundary + "--\r\n");
+        HttpWebRequest r = (HttpWebRequest)WebRequest.Create(Url + "j/files");
+        r.Method = "POST"; r.Timeout = 180000; r.ReadWriteTimeout = 180000; r.Proxy = null;
+        r.Headers["X-Jarvis-Device"] = "mini-bubble";
+        r.ContentType = "multipart/form-data; boundary=" + boundary; r.ContentLength = body.Length;
+        using (Stream s = r.GetRequestStream()) body.WriteTo(s);
+        string txt;
+        try {
+            using (WebResponse resp = r.GetResponse())
+            using (StreamReader rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) txt = rd.ReadToEnd();
+        } catch (WebException ex) {
+            if (ex.Response == null) throw;
+            using (StreamReader rd = new StreamReader(ex.Response.GetResponseStream(), Encoding.UTF8)) txt = rd.ReadToEnd();
+        }
+        return (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(txt);
+    }
+
+    // Dokument-Fenster als eigenes Edge-App-Fenster (der Kreis bleibt), sonst im Standard-Browser
+    public static void OpenDoc(long id) {
+        string url = Url + "doc?id=" + id;
+        try {
+            string prof = Profile.Length > 0 ? "--user-data-dir=\"" + Profile + "\" " : "";
+            Process.Start("msedge.exe", prof + "--app=\"" + url + "\" --window-size=1100,760");
+        } catch {
+            try { Process.Start(url); } catch { }
+        }
+    }
+
     public static void SetOff() { try { Http("POST", "local/mini", "{\"on\": false}"); } catch { } }
 
     // Vom Starter: Mini-Modus beenden und HUD zeigen. Rueckgabe = Anzahl gezeigter HUD-Fenster.
@@ -150,19 +192,25 @@ class Balloon : Form {
     string text = "";
     float scale;
     System.Windows.Forms.Timer hide = new System.Windows.Forms.Timer();
+    public MethodInvoker ClickAction;   // gesetzt bei Angeboten ("Klick hier ...")
     public Balloon(float scale) {
         this.scale = scale;
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
         StartPosition = FormStartPosition.Manual; BackColor = Color.FromArgb(11, 34, 56);
         Font = new Font("Segoe UI", 10f); DoubleBuffered = true; Cursor = Cursors.Hand;
         hide.Tick += delegate { hide.Stop(); Hide(); };
-        Click += delegate { hide.Stop(); Hide(); };
+        Click += delegate { hide.Stop(); Hide(); MethodInvoker a = ClickAction; ClickAction = null; if (a != null) a(); };
     }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams {
         get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80 | 0x08000000; return cp; }   // TOOLWINDOW | NOACTIVATE
     }
+    public void Offer(string t, Rectangle bubble, MethodInvoker click) {
+        Say(t, bubble); ClickAction = click;
+        hide.Stop(); hide.Interval = 30000; hide.Start();
+    }
     public void Say(string t, Rectangle bubble) {
+        ClickAction = null;
         t = (t ?? "").Trim();
         if (t.Length == 0) return;
         if (t.Length > 260) t = t.Substring(0, 257).TrimEnd() + "...";
@@ -208,6 +256,9 @@ public class Bubble : Form {
     volatile string core = ""; volatile bool online = true; volatile bool seenOn = false;
     long seq = -1;
     bool down = false, dragging = false, hover = false, leaving = false;
+    volatile bool fileOver = false, uploading = false;
+    long lastDoc = 0;
+    ToolStripMenuItem lastDocItem;
     Point downScreen, downLoc;
     System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer(), watch = new System.Windows.Forms.Timer();
     Balloon balloon;
@@ -224,12 +275,16 @@ public class Bubble : Form {
         using (GraphicsPath p = new GraphicsPath()) { p.AddEllipse(0, 0, D, D); Region = new Region(p); }
         Location = LoadPos();
         balloon = new Balloon(scale);
-        tip.SetToolTip(this, "Jarvis: klicken zum \u00d6ffnen, ziehen zum Verschieben, Rechtsklick f\u00fcr Men\u00fc");
+        tip.SetToolTip(this, "Jarvis: klicken zum \u00d6ffnen, ziehen zum Verschieben, Dokument hierher ziehen zum Einlesen, Rechtsklick f\u00fcr Men\u00fc");
+        AllowDrop = true;
 
         ContextMenuStrip m = new ContextMenuStrip();
         m.Renderer = new DarkMenu(); m.ShowImageMargin = false;
         m.ForeColor = Color.FromArgb(230, 253, 255); m.Font = new Font("Segoe UI", 10f);
         m.Items.Add("Jarvis \u00f6ffnen", null, delegate { OpenHud(); });
+        m.Items.Add("Dokument einlesen...", null, delegate { PickFile(); });
+        lastDocItem = new ToolStripMenuItem("Letztes Dokument \u00f6ffnen", null, delegate { if (lastDoc > 0) Hud.OpenDoc(lastDoc); });
+        lastDocItem.Enabled = false; m.Items.Add(lastDocItem);
         m.Items.Add("Zur\u00fcck in die Ecke", null, delegate { Location = DefaultPos(); SavePos(); });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Jarvis beenden", null, delegate { Quit(); });
@@ -295,6 +350,56 @@ public class Bubble : Form {
         base.OnMouseUp(e);
     }
 
+    // ---------- Dokumente per Drag & Drop ----------
+    protected override void OnDragEnter(DragEventArgs e) {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) && !uploading) { e.Effect = DragDropEffects.Copy; fileOver = true; }
+        else e.Effect = DragDropEffects.None;
+        base.OnDragEnter(e);
+    }
+    protected override void OnDragLeave(EventArgs e) { fileOver = false; base.OnDragLeave(e); }
+    protected override void OnDragDrop(DragEventArgs e) {
+        fileOver = false;
+        string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        if (files != null && files.Length > 0) StartUpload(files);
+        base.OnDragDrop(e);
+    }
+    void PickFile() {
+        using (OpenFileDialog d = new OpenFileDialog()) {
+            d.Title = "Dokument f\u00fcr Jarvis"; d.Multiselect = true;
+            d.Filter = "Dokumente und Fotos|*.pdf;*.docx;*.odt;*.txt;*.md;*.csv;*.tsv;*.json;*.log;*.xml;*.html;*.htm;*.yaml;*.yml;*.ini;*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp|Alle Dateien|*.*";
+            if (d.ShowDialog(this) == DialogResult.OK) StartUpload(d.FileNames);
+        }
+    }
+    void StartUpload(string[] files) {
+        if (uploading) return;
+        uploading = true;
+        balloon.Say("Einen Moment, ich lese das ein ...", Bounds);
+        Thread th = new Thread(delegate () {
+            long id = 0; string name = "", err = ""; int ok = 0;
+            foreach (string f in files) {
+                try {
+                    if (Directory.Exists(f)) { err = "Ordner gehen nicht, bitte einzelne Dateien."; continue; }
+                    if (new FileInfo(f).Length > 25L * 1024 * 1024) { err = Path.GetFileName(f) + " ist zu gro\u00df (h\u00f6chstens 25 MB)."; continue; }
+                    Dictionary<string, object> j = Hud.Upload(f);
+                    if (j.ContainsKey("ok") && Convert.ToBoolean(j["ok"])) {
+                        id = Convert.ToInt64(j["id"]); name = j.ContainsKey("name") && j["name"] != null ? j["name"].ToString() : Path.GetFileName(f); ok++;
+                    } else err = j.ContainsKey("msg") && j["msg"] != null ? j["msg"].ToString() : (j.ContainsKey("detail") ? Convert.ToString(j["detail"]) : "Hochladen fehlgeschlagen.");
+                } catch (Exception ex) { err = "Jarvis nicht erreichbar: " + ex.Message; }
+            }
+            UI(delegate {
+                uploading = false;
+                if (id > 0) {
+                    lastDoc = id; lastDocItem.Enabled = true;
+                    long open = id;
+                    string more = ok > 1 ? " (und " + (ok - 1) + " weitere)" : "";
+                    balloon.Offer("\u201e" + name + "\u201c" + more + " habe ich. Soll ich es dir zusammenfassen? Klick hier, dann kannst du auch Fragen dazu stellen.",
+                        Bounds, delegate { Hud.OpenDoc(open); });
+                } else balloon.Say(err.Length > 0 ? err : "Das hat nicht geklappt.", Bounds);
+            });
+        });
+        th.IsBackground = true; th.SetApartmentState(ApartmentState.STA); th.Start();
+    }
+
     // ---------- HUD zurueck / beenden ----------
     void OpenHud() {
         if (leaving) return; leaving = true;
@@ -342,10 +447,12 @@ public class Bubble : Form {
 
     // ---------- Zeichnen ----------
     void Step() {
-        float sp = core == "thinking" ? 2.2f : core == "speaking" ? 1.2f : core == "listening" ? 0.9f : 0.5f;
+        float sp = (uploading || core == "thinking") ? 2.2f : fileOver ? 3f : core == "speaking" ? 1.2f : core == "listening" ? 0.9f : 0.5f;
         angle = (angle + sp) % 360f; Invalidate();
     }
     Color Base() {
+        if (fileOver) return Color.FromArgb(125, 249, 255);
+        if (uploading) return Color.FromArgb(150, 160, 255);
         if (!online) return Color.FromArgb(255, 181, 71);
         switch (core) {
             case "listening": return Color.FromArgb(110, 240, 200);
@@ -362,7 +469,7 @@ public class Bubble : Form {
         else if (core == "speaking") l = 0.55f + 0.45f * (float)Math.Abs(Math.Sin(t * 9) * Math.Sin(t * 2.7));
         else if (core == "thinking") l = 0.6f + 0.4f * (float)(0.5 + 0.5 * Math.Sin(t * 6));
         else l = 0.55f + 0.12f * (float)Math.Sin(t * 1.6);
-        if (hover) l = Math.Min(1f, l + 0.2f);
+        if (hover || fileOver) l = Math.Min(1f, l + (fileOver ? 0.45f : 0.2f));
         return l;
     }
     static Color A(Color c, float a) { return Color.FromArgb(Math.Max(0, Math.Min(255, (int)(a * 255))), c); }
@@ -441,5 +548,6 @@ public class Bubble : Form {
 Add-Type -TypeDefinition $code -Language CSharp -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Web.Extensions
 [JarvisMini.Hud]::Url = $hudUrl
 [JarvisMini.Hud]::Dir = $hudDir
+[JarvisMini.Hud]::Profile = $hudProfile
 if ($Restore) { exit ([JarvisMini.Hud]::Restore([int[]]$edgePids)) }
 [JarvisMini.Bubble]::Run([int[]]$edgePids, $hudDir)

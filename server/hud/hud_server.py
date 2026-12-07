@@ -3884,6 +3884,9 @@ def _p3_init() -> None:
         cols = {r[1] for r in con.execute("PRAGMA table_info(notes)").fetchall()}
         if "ha_uid" not in cols:
             con.execute("ALTER TABLE notes ADD COLUMN ha_uid TEXT")
+        cols = {r[1] for r in con.execute("PRAGMA table_info(files)").fetchall()}
+        if "learned" not in cols:  # 1 = Inhalt steht im Gedaechtnis (bisher immer)
+            con.execute("ALTER TABLE files ADD COLUMN learned INTEGER DEFAULT 1")
 
 
 def _local_ts(day: str, end: bool = False) -> float | None:
@@ -4745,6 +4748,57 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
     return "", "Format nicht unterstützt"
 
 
+def _file_text_path(f: dict) -> Path:
+    """Ausgelesener Text liegt neben der Datei (fuer Fragen zum Dokument und spaeteres Lernen)."""
+    return Path(f["path"] + ".txt")
+
+
+def _file_details_path(f: dict) -> Path:
+    return Path(f["path"] + ".details.txt")
+
+
+async def _file_text(f: dict) -> str:
+    """Text einer Datei: gespeichert, sonst (aeltere Dateien) neu auslesen und speichern."""
+    tp = _file_text_path(f)
+    try:
+        return tp.read_text(encoding="utf-8")
+    except OSError:
+        pass
+    path = Path(f["path"])
+    if not path.is_file():
+        return ""
+    text, _how = await _file_extract(path, f["name"], f["mime"])
+    text = (text or "").strip()
+    if text:
+        try:
+            tp.write_text(text, encoding="utf-8")
+        except OSError:
+            pass
+    return text
+
+
+def _file_learn(f: dict, text: str, summary: str) -> int:
+    """Dokument ins Gedaechtnis: Zusammenfassung + Abschnitte als Eintraege (so 'lernt' Jarvis den Inhalt)."""
+    fid, kind = f["id"], ("foto" if Path(f["path"]).suffix.lower() in IMG_EXT else "datei")
+    n = 0
+    if summary:
+        n += bool(fact_add(f"{'Foto' if kind == 'foto' else 'Datei'} „{f['name']}“: {summary}", kind, f["name"], f"file:{fid}#s", "ok", f["ts"], unique_ref=True))
+    if kind == "datei" and len(text) > 300:
+        for i, ch in enumerate(_chunks(text)):
+            n += bool(fact_add(f"„{f['name']}“, Teil {i + 1}: {ch}", kind, f["name"], f"file:{fid}#{i}", "ok", f["ts"], unique_ref=True))
+    elif text and len(text) > 300:
+        n += bool(fact_add(f"Foto „{f['name']}“: {text}", kind, f["name"], f"file:{fid}#0", "ok", f["ts"], unique_ref=True))
+    _q("UPDATE files SET learned=1 WHERE id=?", (fid,))
+    _graph_cache["t"] = 0.0
+    return n
+
+
+def _file_forget(fid: int) -> None:
+    _q("DELETE FROM facts WHERE ref LIKE ? AND ref NOT LIKE ?", (f"file:{fid}#%", f"file:{fid}#n"))
+    _q("UPDATE files SET learned=0 WHERE id=?", (fid,))
+    _graph_cache["t"] = 0.0
+
+
 async def _file_process(fid: int) -> None:
     f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
     if not f:
@@ -4753,6 +4807,11 @@ async def _file_process(fid: int) -> None:
         path = Path(f["path"])
         text, how = await _file_extract(path, f["name"], f["mime"])
         text = (text or "").strip()
+        if text:
+            try:
+                _file_text_path(f).write_text(text, encoding="utf-8")
+            except OSError:
+                pass
         kind = "foto" if path.suffix.lower() in IMG_EXT else "datei"
         summary = ""
         if text and kind == "datei" and len(text) > 600:
@@ -4761,13 +4820,8 @@ async def _file_process(fid: int) -> None:
             summary = (r.get("text") or "").strip()
         elif text:
             summary = text[:300]
-        if summary:
-            fact_add(f"{'Foto' if kind == 'foto' else 'Datei'} „{f['name']}“: {summary}", kind, f["name"], f"file:{fid}#s", "ok", f["ts"], unique_ref=True)
-        if kind == "datei" and len(text) > 300:
-            for i, ch in enumerate(_chunks(text)):
-                fact_add(f"„{f['name']}“, Teil {i + 1}: {ch}", kind, f["name"], f"file:{fid}#{i}", "ok", f["ts"], unique_ref=True)
-        elif text and len(text) > 300:
-            fact_add(f"Foto „{f['name']}“: {text}", kind, f["name"], f"file:{fid}#0", "ok", f["ts"], unique_ref=True)
+        if f.get("learned", 1):
+            _file_learn(f, text, summary)
         st = "fertig" if text else "kein Text"
         _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
         emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
@@ -4777,7 +4831,7 @@ async def _file_process(fid: int) -> None:
 
 
 @app.post("/j/files")
-async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("")):
+async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form(""), learn: str = Form("1")):
     raw = await file.read(MAX_FILE + 1)
     if len(raw) > MAX_FILE:
         return JSONResponse({"ok": False, "msg": "Datei zu groß (höchstens 25 MB)."}, status_code=413)
@@ -4789,12 +4843,13 @@ async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("
     old = _q("SELECT id, name, status FROM files WHERE sha=?", (sha,), one=True)
     if old:
         return JSONResponse({"ok": True, "id": old["id"], "name": old["name"], "status": old["status"], "known": True})
+    learned = 0 if str(learn).strip().lower() in ("0", "false", "nein", "no") else 1
     path = FILES_DIR / sha[:2] / (sha + ext)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
     mime = file.content_type or _mimetypes.guess_type(name)[0] or "application/octet-stream"
-    fid = _q("INSERT INTO files(ts, name, mime, size, sha, path, status, origin) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-             (time.time(), name, mime, len(raw), sha, str(path), "verarbeite", (origin or "upload")[:40]))
+    fid = _q("INSERT INTO files(ts, name, mime, size, sha, path, status, origin, learned) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (time.time(), name, mime, len(raw), sha, str(path), "verarbeite", (origin or "upload")[:40], learned))
     if note.strip():
         fact_add(f"Zu „{name}“: {note.strip()}", "notiz", name, f"file:{fid}#n", "ok", unique_ref=True)
     asyncio.create_task(_file_process(fid))
@@ -4803,7 +4858,7 @@ async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("
 
 @app.get("/j/files")
 async def files_list(limit: int = 200):
-    rows = _q("SELECT id, ts, name, mime, size, status, how, summary, chars, origin FROM files ORDER BY ts DESC LIMIT ?", (max(1, min(1000, limit)),))
+    rows = _q("SELECT id, ts, name, mime, size, status, how, summary, chars, origin, learned FROM files ORDER BY ts DESC LIMIT ?", (max(1, min(1000, limit)),))
     return JSONResponse({"files": rows, "ocr": bool(_shutil.which("tesseract")),
                          "vision": _secrets_load().get("vision_model") or "", "external": bool(_ai_confs())},
                         headers={"Cache-Control": "no-store"})
@@ -4830,11 +4885,143 @@ async def files_del(fid: int):
     try:
         p = Path(f["path"]).resolve()
         if FILES_DIR.resolve() in p.parents:
-            p.unlink(missing_ok=True)
+            for q in (p, Path(str(p) + ".txt"), Path(str(p) + ".details.txt")):
+                q.unlink(missing_ok=True)
     except OSError:
         pass
     _graph_cache["t"] = 0.0
     return JSONResponse({"ok": True})
+
+
+# ---------------- Dokument-Fenster: Beschreibung, Fragen, Gedaechtnis an/aus ----------------
+_DOC_DETAILS_PROMPT = (
+    "Du bist Jarvis. Beschreibe dieses Dokument auf Deutsch für deinen Besitzer, klar und knapp, in genau diesen Abschnitten:\n"
+    "## Was ist das?\n(Art des Dokuments, von wem, an wen, Datum – soweit erkennbar, 1–2 Sätze)\n"
+    "## Zusammenfassung\n(3–6 Sätze, worum es geht)\n"
+    "## Wichtigste Punkte\n(Stichpunkte mit „- “)\n"
+    "## Daten, Fristen, Beträge\n(Stichpunkte; „Keine“ wenn nichts drinsteht)\n"
+    "## Was ist zu tun?\n(konkrete Aufgaben für den Besitzer oder „Nichts“)\n"
+    "Erfinde nichts, was nicht im Dokument steht.")
+DOC_FULL_CHARS = 60000
+
+
+def _doc_pick(text: str, q: str, n: int = 10) -> str:
+    """Lange Dokumente: Anfang + die Abschnitte mit den meisten Worttreffern zur Frage."""
+    if len(text) <= DOC_FULL_CHARS:
+        return text
+    ch = _chunks(text)
+    words = {w for w in _re.findall(r"\w{3,}", q.lower())}
+    scored = sorted(range(1, len(ch)), key=lambda i: -sum(ch[i].lower().count(w) for w in words))[:n - 1]
+    return "\n[…]\n".join(ch[i] for i in sorted([0, *scored]))
+
+
+def _doc_view(f: dict) -> dict:
+    return {k: f.get(k) for k in ("id", "ts", "name", "mime", "size", "status", "how", "summary", "chars", "origin", "learned")}
+
+
+@app.get("/j/files/{fid}")
+async def files_one(fid: int):
+    f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+    if not f:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    try:
+        details = _file_details_path(f).read_text(encoding="utf-8")
+    except OSError:
+        details = ""
+    facts = (_q("SELECT COUNT(*) AS n FROM facts WHERE ref LIKE ?", (f"file:{fid}#%",), one=True) or {}).get("n", 0)
+    return JSONResponse({**_doc_view(f), "details": details, "facts": facts,
+                         "image": Path(f["path"]).suffix.lower() in IMG_EXT}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/files/{fid}/details")
+async def files_details(fid: int, request: Request):
+    """Ausfuehrliche Beschreibung des Dokuments (einmal erzeugt, danach gespeichert)."""
+    f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+    if not f:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    try:
+        fresh = bool((await request.json()).get("fresh"))
+    except Exception:
+        fresh = False
+    dp = _file_details_path(f)
+    if not fresh:
+        try:
+            return JSONResponse({"ok": True, "text": dp.read_text(encoding="utf-8"), "cached": True})
+        except OSError:
+            pass
+    text = await _file_text(f)
+    if not text:
+        return JSONResponse({"ok": False, "text": "", "msg": "Aus dieser Datei konnte ich keinen Text lesen."})
+    r = await ai_chat([{"role": "system", "content": _DOC_DETAILS_PROMPT},
+                       {"role": "user", "content": f"Datei: {f['name']}\n\n{_doc_pick(text, '', 12)[:DOC_FULL_CHARS]}"}],
+                      max_tokens=900, temperature=0.2, timeout=80)
+    out = (r.get("text") or "").strip()
+    if not out:
+        return JSONResponse({"ok": False, "text": "", "msg": "Keine KI erreichbar. Bitte später nochmal versuchen."})
+    try:
+        dp.write_text(out, encoding="utf-8")
+    except OSError:
+        pass
+    return JSONResponse({"ok": True, "text": out, "source": _PROV_NAMES.get(r.get("provider", ""), "lokal")})
+
+
+@app.post("/j/files/{fid}/ask")
+async def files_ask(fid: int, request: Request):
+    """Frage zum Dokument; Antwort nur aus dem Dokument (plus kurzem Gespraechsverlauf)."""
+    f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+    if not f:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    try:
+        data = await request.json()
+        q = str(data.get("q", "")).strip()[:1500]
+        hist = [h for h in (data.get("history") or [])[-8:] if isinstance(h, dict)]
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    if not q:
+        return JSONResponse({"ok": False, "text": "Bitte eine Frage eingeben."})
+    text = await _file_text(f)
+    if not text:
+        return JSONResponse({"ok": False, "text": "Aus dieser Datei konnte ich keinen Text lesen."})
+    msgs = [{"role": "system", "content": (
+        "Du bist Jarvis. Beantworte Fragen zu dem folgenden Dokument auf Deutsch, knapp und genau. Stütze dich nur auf das Dokument; "
+        "steht etwas nicht drin, sag das ehrlich. Zitiere wichtige Stellen wörtlich in Anführungszeichen.\n\n"
+        f"Dokument „{f['name']}“:\n{_doc_pick(text, q)}")}]
+    for h in hist:
+        role = "assistant" if h.get("role") == "assistant" else "user"
+        msgs.append({"role": role, "content": str(h.get("content", ""))[:2000]})
+    msgs.append({"role": "user", "content": q})
+    r = await ai_chat(msgs, max_tokens=700, temperature=0.2, timeout=80)
+    out = (r.get("text") or "").strip()
+    return JSONResponse({"ok": bool(out), "text": out or "Keine KI erreichbar. Bitte später nochmal versuchen.",
+                         "source": _PROV_NAMES.get(r.get("provider", ""), "lokal") if out else ""})
+
+
+@app.post("/j/files/{fid}/learn")
+async def files_learn(fid: int, request: Request):
+    """Dokument ins Gedaechtnis aufnehmen (on) oder wieder herausnehmen (off). Die Datei selbst bleibt."""
+    f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+    if not f:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    try:
+        on = bool((await request.json()).get("on", True))
+    except Exception:
+        on = True
+    if not on:
+        _file_forget(fid)
+        event(f"Dokument aus dem Gedächtnis genommen: {f['name']}")
+        return JSONResponse({"ok": True, "learned": 0, "facts": 0})
+    text = await _file_text(f)
+    if not text:
+        return JSONResponse({"ok": False, "msg": "Aus dieser Datei konnte ich keinen Text lesen."})
+    n = _file_learn(f, text, f.get("summary") or text[:300])
+    event(f"Dokument gelernt: {f['name']} ({n} Einträge)")
+    return JSONResponse({"ok": True, "learned": 1, "facts": n})
+
+
+@app.get("/doc")
+async def doc_page() -> FileResponse:
+    """Dokument-Fenster (eigene schlanke Seite: im HUD als Einblendung, vom Mini-Kreis als eigenes Fenster)."""
+    return FileResponse(ASSETS / "doc.html", headers={"Cache-Control": "no-store"})
 
 
 # ---------------- Ordner-Abgleich (nur am PC: neue Dateien eines Ordners an den Server) ----------------
