@@ -816,6 +816,7 @@
   <button data-mact="desktop"><svg class="i"><use href="#i-pc"/></svg>PC-Ansicht</button>
   <button data-mact="reload"><svg class="i"><use href="#i-refresh"/></svg>Neu laden</button>
   <button data-mact="logout"><svg class="i"><use href="#i-power"/></svg>Abmelden</button>
+  <button data-mact="quit" hidden><svg class="i"><use href="#i-x"/></svg>App beenden</button>
   <div class="m-sheet-info" id="m-sheet-info"></div>
 </div>
 
@@ -3164,6 +3165,7 @@ document.addEventListener("click", e => {
   else if (a === "desktop") { sessionStorage.setItem("jarvis.pcview", "1"); applyMobile(); toast("PC-Ansicht bis zum nächsten Start. Sofort zurück: Neu laden"); }
   else if (a === "reload") { sessionStorage.removeItem("jarvis.pcview"); location.reload(); }
   else if (a === "logout") { if (confirm("Auf diesem Gerät abmelden?")) location.href = "/logout"; }
+  else if (a === "quit" && window.JarvisApp && JarvisApp.quit) { if (confirm("Jarvis komplett beenden? Kreis, Wachwort und Hintergrund sind dann aus, bis du die App wieder öffnest.")) JarvisApp.quit(); }
 });
 /* Gedächtnis-Zähler auch unten anzeigen */
 new MutationObserver(() => { const s = $("#mem-badge"), d = $("#m-mem-badge"); if (s && d) { d.hidden = s.hidden; d.textContent = s.textContent; } })
@@ -3203,6 +3205,7 @@ const APPF = {
   ok: () => !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 4),
   get() { try { return JSON.parse(JarvisApp.features()); } catch { return {}; } },
   label() {
+    const q = document.querySelector('#m-sheet [data-mact="quit"]'); if (q) q.hidden = !(window.JarvisApp && JarvisApp.quit);
     const on = this.ok(); document.querySelectorAll('#m-sheet [data-mact="bubble"], #m-sheet [data-mact="wakebg"]').forEach(b => b.hidden = !on);
     if (!on) return; const f = this.get();
     $("#m-bubble-l").textContent = "Kreis" + (f.bubble ? " ✓" : "");

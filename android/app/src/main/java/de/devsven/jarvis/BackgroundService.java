@@ -39,7 +39,9 @@ import java.util.concurrent.Executors;
  * - zeigt den schwebenden Kreis über anderen Apps (wenn eingeschaltet),
  * - hört auf das Wachwort (wenn eingeschaltet),
  * - macht auf Wunsch ein Bildschirmfoto und schickt es an Jarvis.
- * Android verlangt dafür eine dauerhafte Benachrichtigung. "Beenden" darin stoppt alles bis zum nächsten Öffnen der App.
+ * Android verlangt dafür eine dauerhafte Benachrichtigung. "Beenden" darin (oder im HUD Mehr → Beenden, oder im Kreis-Menü)
+ * schließt Jarvis komplett: Fenster, Kreis, Wachwort, Werte-Meldung. Auch nach einem Neustart des Handys bleibt Jarvis aus,
+ * bis die App wieder geöffnet wird.
  */
 public class BackgroundService extends Service {
     static final String STOP = "de.devsven.jarvis.STOP", REFRESH = "de.devsven.jarvis.REFRESH", SHOT = "de.devsven.jarvis.SHOT";
@@ -59,7 +61,20 @@ public class BackgroundService extends Service {
         }
     };
 
+    /** Jarvis komplett beenden: Dienst stoppen, App-Fenster schließen (auch aus "Zuletzt verwendet"), Prozess beenden. */
+    static void quitAll(Context c) {
+        Context app = c.getApplicationContext();
+        Pin.prefs(app).edit().putBoolean("quit", true).commit();
+        MainActivity.quitting = true;
+        MainActivity.closeAll();
+        try { app.stopService(new Intent(app, BackgroundService.class)); } catch (Exception ignored) {}
+        android.webkit.CookieManager.getInstance().flush();
+        // Kurz warten, damit Fenster und Dienst sauber zu sind, dann den ganzen Prozess beenden
+        new Handler(Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 600);
+    }
+
     static void start(Context c) {
+        if (Pin.prefs(c).getBoolean("quit", false)) return;
         if (Pin.base(c).isEmpty() || Pin.prefs(c).getString("device", "").isEmpty()) return;
         try {
             c.startForegroundService(new Intent(c, BackgroundService.class));
@@ -70,7 +85,7 @@ public class BackgroundService extends Service {
 
     /** Einstellungen neu anwenden (Kreis, Wachwort). fromApp = die App ist gerade sichtbar (nur dann darf das Mikro starten). */
     static void refresh(Context c, boolean fromApp) {
-        if (Pin.base(c).isEmpty()) return;
+        if (Pin.base(c).isEmpty() || MainActivity.quitting || Pin.prefs(c).getBoolean("quit", false)) return;
         try {
             c.startForegroundService(new Intent(c, BackgroundService.class).setAction(REFRESH).putExtra("fromApp", fromApp));
         } catch (Exception ignored) {}
@@ -130,6 +145,7 @@ public class BackgroundService extends Service {
             bubble.hide();
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
+            quitAll(this);
             return START_NOT_STICKY;
         }
         if (SHOT.equals(a)) {

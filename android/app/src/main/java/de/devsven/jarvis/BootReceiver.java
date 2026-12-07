@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** Nach dem Neustart des Handys den Hintergrund-Dienst wieder starten (wenn Jarvis eingerichtet ist). */
+/** Nach dem Neustart des Handys den Hintergrund-Dienst wieder starten (wenn Jarvis eingerichtet ist und nicht per "Beenden" geschlossen wurde). */
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
