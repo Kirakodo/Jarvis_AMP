@@ -2777,6 +2777,13 @@ addEventListener("appinstalled", () => { installEvt = null; toast("Jarvis ist je
 const APP_APK = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk";
 const isStandalone = () => !!window.JarvisApp || matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
 async function installApp() {
+  if (window.JarvisApp) return JarvisApp.openAssistantSettings
+    ? alertBox("Jarvis als Sprachassistent", [
+        `<a href="#" onclick="JarvisApp.openAssistantSettings();return false" style="color:var(--accent)">Handy-Einstellungen öffnen</a>.`,
+        "<b>Standard-App für digitalen Assistenten</b> (oder <b>Assistent und Spracheingabe → Assistent</b>) antippen.",
+        "<b>Jarvis</b> wählen und bestätigen.",
+        "Ab jetzt: Seiten- oder Home-Taste lange drücken (oder aus der unteren Ecke wischen), Jarvis hört sofort zu."])
+    : alertBox("App-Update nötig", [`<a href="${APP_APK}" style="color:var(--accent)">Neue Jarvis-App laden</a> und drüber installieren.`, "Danach hier nochmal tippen."]);
   if (isStandalone()) return toast("Jarvis läuft schon als App");
   if (/Android/i.test(navigator.userAgent)) return alertBox("Jarvis-App für Android", [
     `<a href="${APP_APK}" style="color:var(--accent)">Jarvis-App (APK) laden</a> und öffnen.`,
@@ -2804,6 +2811,7 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-mact]"); if (!b) return;
   const a = b.dataset.mact; if (a !== "more") mSheet(false);
   const head = sel => { const x = document.querySelector(sel); if (x) x.click(); };
+  if (a === "more" && window.JarvisApp) { const ib = document.querySelector('#m-sheet [data-mact="install"]'); if (ib && ib.lastChild) ib.lastChild.textContent = "Assistent"; }
   if (a === "more") { $("#m-sheet-info").textContent = `${location.host} · Gerät ${DEVICE_ID}${window.JarvisApp ? " · Android-App " + JarvisApp.version() : isStandalone() ? " · App" : ""}`; mSheet($("#m-sheet").hidden); }
   else if (a === "mem") head('header [data-act="mem-open"]');
   else if (a === "hist") head('header [data-act="hist-open"]');
@@ -2842,6 +2850,8 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared"].includes
     if (START.get("shared") === "0") toast("Teilen hat nicht geklappt");
   }, 1200);
 }
+/* Android-App als Sprachassistent (Taste lange drücken): sofort zuhören */
+window.jarvisListen = () => { setMobileTab("chat"); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); };
 new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 

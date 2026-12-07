@@ -277,6 +277,10 @@ public class MainActivity extends Activity {
 
     private void handle(Intent in, boolean fresh) {
         String action = in == null ? null : in.getAction();
+        if (Intent.ACTION_ASSIST.equals(action) || Intent.ACTION_VOICE_COMMAND.equals(action)) {
+            listen();
+            return;
+        }
         if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
             share(in);
             return;
@@ -284,6 +288,29 @@ public class MainActivity extends Activity {
         String path = in == null ? null : in.getStringExtra("path");
         if (path != null && path.startsWith("/")) web.loadUrl(base + path + (path.contains("?") ? "&" : "?") + "app=1");
         else if (fresh) web.loadUrl(base + "/?app=1");
+    }
+
+    /** Als Sprachassistent aufgerufen: sofort zuhören. Läuft das HUD schon, ohne neu zu laden. */
+    private void listen() {
+        String cur = web.getUrl();
+        if (cur != null && Pin.sameHost(cur, base) && !cur.contains("/login")) {
+            web.evaluateJavascript("(function(){if(window.jarvisListen){jarvisListen();return 1}return 0})()", r -> {
+                if (!"1".equals(r)) web.loadUrl(base + "/?act=mic&app=1");
+            });
+        } else {
+            web.loadUrl(base + "/?act=mic&app=1");
+        }
+    }
+
+    private void openAssistantSettings() {
+        String[] actions = {android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS,
+                "android.settings.MANAGE_DEFAULT_APPS_SETTINGS", android.provider.Settings.ACTION_SETTINGS};
+        for (String a : actions) {
+            try {
+                startActivity(new Intent(a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            } catch (Exception ignored) {}
+        }
     }
 
     private void share(Intent in) {
@@ -433,7 +460,8 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 1; }
+        @JavascriptInterface public int api() { return 2; }
+        @JavascriptInterface public void openAssistantSettings() { ui.post(MainActivity.this::openAssistantSettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
         @JavascriptInterface public void openSetup() { ui.post(() -> startActivity(new Intent(MainActivity.this, SetupActivity.class))); }
         @JavascriptInterface public void notify(String title, String text) { ui.post(() -> notifyUser(title, text)); }

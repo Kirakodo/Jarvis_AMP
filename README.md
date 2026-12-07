@@ -250,9 +250,14 @@ Was die App kann: ganzes HUD wie im Browser, Mikrofon/Kamera/Standort (Android f
 aus jeder App (Dateien, Fotos, Text, Links), Kurzbefehle (lange aufs Symbol drücken: Sprechen, Kacheln, Dokument,
 Verbindung), Display wach halten beim Wachwort. Neues Zertifikat auf dem Server: lange aufs Symbol → **Verbindung**, neu prüfen.
 
+**Als Sprachassistent** (statt Google Assistant/Gemini): in der App **Mehr → Assistent → Handy-Einstellungen öffnen**,
+dann **Standard-App für digitalen Assistenten → Jarvis**. Danach startet Jarvis beim langen Drücken der Seiten- oder
+Home-Taste (oder Wischen aus der unteren Ecke) und hört sofort zu. Auch die Taste am Headset (Sprachbefehl) öffnet Jarvis.
+Ein „Hey Jarvis“ bei ausgeschaltetem Display gibt es nicht, das dürfen nur System-Assistenten.
+
 Selten Updates nötig: Die App ist nur ein Fenster mit Zertifikat-Prüfung. Alles andere kommt vom Server,
 neue HUD-Funktionen gehen also ohne App-Update. Das HUD sieht die App an `window.JarvisApp`
-(`api()`, `version()`, `notify(titel, text)`, `vibrate(ms)`, `keepScreenOn(an)`, `openExternal(url)`, `toast(text)`, `openSetup()`).
+(`api()` (2), `version()`, `openAssistantSettings()`, `notify(titel, text)`, `vibrate(ms)`, `keepScreenOn(an)`, `openExternal(url)`, `toast(text)`, `openSetup()`).
 
 Bauen: GitHub Actions **Android-App** (`.github/workflows/android-app.yml`, Code in `android/`) baut bei jeder Änderung
 in `android/` und legt die APK im Release `android-app` ab. Damit sich Updates über die alte App installieren lassen,

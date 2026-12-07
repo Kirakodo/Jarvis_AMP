@@ -32,6 +32,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Als Sprachassistent: Einstellungen → Apps → Standard-Apps → Digitaler Assistent → Jarvis.
+                 Dann startet Jarvis beim langen Drücken von Seiten-/Home-Taste oder beim Wischen aus der Ecke. -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Taste am Headset / Sprachbefehl -->
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- Teilen → Jarvis aus jeder App -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
