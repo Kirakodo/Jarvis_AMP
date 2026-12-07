@@ -624,6 +624,10 @@
   .ticker a::before { content: "◆ "; color: var(--accent); font-size: 9px; }
   @keyframes tkRun { from { transform: translateX(0); } to { transform: translateX(-100%); } }
   body.mobile .ticker { display: none; }
+  /* Tippen am Handy: Kreis und untere Leiste weg, damit der Verlauf über der Tastatur lesbar bleibt */
+  body.mobile.typing [data-panel="core"], body.mobile.typing .m-nav, body.mobile.typing .m-mic { display: none !important; }
+  body.mobile.typing #grid { padding-bottom: 6px; }
+  body.mobile.typing [data-panel="chat"] .panel-head .small-btn { display: none; }
   .confirm-bar { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 64; display: flex; gap: 10px; align-items: center;
     background: #0b1d2c; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; box-shadow: 0 10px 40px rgba(0,0,0,.6); max-width: 92vw; }
   .confirm-bar span { font-size: 14px; }
@@ -3062,6 +3066,17 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared"].includes
     if (START.get("shared") === "0") toast("Teilen hat nicht geklappt");
   }, 1200);
 }
+/* Tippen am Handy: kompakte Ansicht, solange das Eingabefeld aktiv ist */
+document.addEventListener("focusin", e => {
+  if (!document.body.classList.contains("mobile") || !e.target.closest(".composer")) return;
+  document.body.classList.add("typing");
+  const scroll = () => { const m = $("#messages") || document.querySelector(".messages"); if (m) m.scrollTop = m.scrollHeight; };
+  setTimeout(scroll, 50); setTimeout(scroll, 350);
+});
+document.addEventListener("focusout", e => {
+  if (!e.target.closest || !e.target.closest(".composer")) return;
+  setTimeout(() => { if (!document.activeElement || !document.activeElement.closest(".composer")) document.body.classList.remove("typing"); }, 150);
+});
 /* Android-App als Sprachassistent (Taste lange drücken): sofort zuhören */
 window.jarvisListen = () => { setMobileTab("chat"); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); };
 new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))
