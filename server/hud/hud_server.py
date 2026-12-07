@@ -9458,10 +9458,35 @@ async def tasks_add(request: Request):
 
 @app.get("/j/tasks")
 async def tasks_list(limit: int = 30):
-    rows = _q("SELECT id, ts, text, status, ended FROM tasks ORDER BY id DESC LIMIT ?", (max(1, min(200, limit)),))
+    """Menue "Gedanken": alle Aufgaben (neueste zuerst) mit Zaehlern, dazu Dateien, die gerade eingelesen werden."""
+    rows = _q("SELECT id, ts, device, text, files, status, ended, substr(result, 1, 300) AS preview FROM tasks ORDER BY id DESC LIMIT ?",
+              (max(1, min(200, limit)),))
     for r in rows:
-        r["n"] = (_q("SELECT COUNT(*) AS n FROM thoughts WHERE task=?", (r["id"],), one=True) or {}).get("n", 0)
-    return JSONResponse({"tasks": rows}, headers={"Cache-Control": "no-store"})
+        cnt = {x["status"]: x["n"] for x in _q("SELECT status, COUNT(*) AS n FROM thoughts WHERE task=? GROUP BY status", (r["id"],))}
+        r["count"], r["n"] = cnt, sum(cnt.values())
+        r["files"] = _json.loads(r["files"] or "[]")
+    reading = _q("SELECT id, ts, name FROM files WHERE status='verarbeite' ORDER BY ts DESC LIMIT 20")
+    running = (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n", 0)
+    return JSONResponse({"tasks": rows, "reading": reading, "running": running}, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/j/tasks/{tid}")
+async def tasks_del(tid: int):
+    if tid in _task_jobs:
+        return JSONResponse({"ok": False, "msg": "Läuft noch, erst stoppen."}, status_code=409)
+    _q("DELETE FROM thoughts WHERE task=?", (tid,))
+    _q("DELETE FROM tasks WHERE id=?", (tid,))
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/tasks/clear")
+async def tasks_clear():
+    """Alle fertigen, abgebrochenen und fehlgeschlagenen Aufgaben aus der Liste entfernen."""
+    ids = [r["id"] for r in _q("SELECT id FROM tasks WHERE status!='denkt'") if r["id"] not in _task_jobs]
+    for i in ids:
+        _q("DELETE FROM thoughts WHERE task=?", (i,))
+        _q("DELETE FROM tasks WHERE id=?", (i,))
+    return JSONResponse({"ok": True, "n": len(ids)})
 
 
 @app.get("/j/tasks/live")
