@@ -326,6 +326,7 @@ async def share_target(request: Request) -> Response:
                                 str(form.get("url") or "").strip()) if x)
     if text:
         q["text"] = text[:4000]
+    ids: list[str] = []
     for f in form.getlist("file"):
         if not getattr(f, "filename", None):
             continue
@@ -333,7 +334,9 @@ async def share_target(request: Request) -> Response:
             r = await files_add(file=f, note="", origin="geteilt", learn="0")
             j = _json.loads(r.body)
             if j.get("ok"):
-                q["doc"] = str(j["id"])
+                if str(j["id"]) not in ids:
+                    ids.append(str(j["id"]))
+                q["doc"] = ",".join(ids)  # mehrere geteilte Dateien: alle im Dokument-Fenster
             else:
                 q["shared"] = "0"
         except Exception as exc:  # noqa: BLE001

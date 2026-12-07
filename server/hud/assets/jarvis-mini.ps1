@@ -154,8 +154,10 @@ public static class Hud {
     }
 
     // Dokument-Fenster als eigenes Edge-App-Fenster (der Kreis bleibt), sonst im Standard-Browser
-    public static void OpenDoc(long id) {
-        string url = Url + "doc?id=" + id;
+    // ids: eine Nummer oder mehrere mit Komma ("4,5,6": Liste oben im Dokument-Fenster)
+    public static void OpenDoc(string ids) {
+        string first = ids.Split(',')[0];
+        string url = Url + "doc?id=" + first + (ids.Contains(",") ? "&ids=" + ids : "");
         try {
             string prof = Profile.Length > 0 ? "--user-data-dir=\"" + Profile + "\" " : "";
             Process.Start("msedge.exe", prof + "--app=\"" + url + "\" --window-size=1100,760");
@@ -257,7 +259,7 @@ public class Bubble : Form {
     long seq = -1;
     bool down = false, dragging = false, hover = false, leaving = false;
     volatile bool fileOver = false, uploading = false;
-    long lastDoc = 0;
+    string lastDoc = "";
     ToolStripMenuItem lastDocItem;
     Point downScreen, downLoc;
     System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer(), watch = new System.Windows.Forms.Timer();
@@ -283,7 +285,7 @@ public class Bubble : Form {
         m.ForeColor = Color.FromArgb(230, 253, 255); m.Font = new Font("Segoe UI", 10f);
         m.Items.Add("Jarvis \u00f6ffnen", null, delegate { OpenHud(); });
         m.Items.Add("Dokument einlesen...", null, delegate { PickFile(); });
-        lastDocItem = new ToolStripMenuItem("Letztes Dokument \u00f6ffnen", null, delegate { if (lastDoc > 0) Hud.OpenDoc(lastDoc); });
+        lastDocItem = new ToolStripMenuItem("Letztes Dokument \u00f6ffnen", null, delegate { if (lastDoc.Length > 0) Hud.OpenDoc(lastDoc); });
         lastDocItem.Enabled = false; m.Items.Add(lastDocItem);
         m.Items.Add("Zur\u00fcck in die Ecke", null, delegate { Location = DefaultPos(); SavePos(); });
         m.Items.Add(new ToolStripSeparator());
@@ -375,25 +377,38 @@ public class Bubble : Form {
         uploading = true;
         balloon.Say("Einen Moment, ich lese das ein ...", Bounds);
         Thread th = new Thread(delegate () {
-            long id = 0; string name = "", err = ""; int ok = 0;
+            List<string> got = new List<string>(); string name = "", err = ""; int ok = 0, bad = 0;
+            // Ordner: alle Dateien darin (auch Unterordner), hoechstens 100
+            List<string> all = new List<string>();
             foreach (string f in files) {
+                if (Directory.Exists(f)) {
+                    try { foreach (string x in Directory.GetFiles(f, "*", SearchOption.AllDirectories)) { string fn = Path.GetFileName(x); if (!fn.StartsWith(".") && !fn.StartsWith("~$")) all.Add(x); } } catch { }
+                } else all.Add(f);
+            }
+            if (all.Count > 100) { all = all.GetRange(0, 100); err = "Nur die ersten 100 Dateien."; }
+            int n = 0;
+            foreach (string f in all) {
+                n++;
+                if (all.Count > 1) { int k = n; int tot = all.Count; UI(delegate { balloon.Say("Lese ein: " + k + " von " + tot + " ...", Bounds); }); }
                 try {
-                    if (Directory.Exists(f)) { err = "Ordner gehen nicht, bitte einzelne Dateien."; continue; }
                     if (new FileInfo(f).Length > 25L * 1024 * 1024) { err = Path.GetFileName(f) + " ist zu gro\u00df (h\u00f6chstens 25 MB)."; continue; }
                     Dictionary<string, object> j = Hud.Upload(f);
                     if (j.ContainsKey("ok") && Convert.ToBoolean(j["ok"])) {
-                        id = Convert.ToInt64(j["id"]); name = j.ContainsKey("name") && j["name"] != null ? j["name"].ToString() : Path.GetFileName(f); ok++;
-                    } else err = j.ContainsKey("msg") && j["msg"] != null ? j["msg"].ToString() : (j.ContainsKey("detail") ? Convert.ToString(j["detail"]) : "Hochladen fehlgeschlagen.");
-                } catch (Exception ex) { err = "Jarvis nicht erreichbar: " + ex.Message; }
+                        string sid = Convert.ToString(j["id"]); if (!got.Contains(sid)) got.Add(sid);
+                        if (name.Length == 0) name = j.ContainsKey("name") && j["name"] != null ? j["name"].ToString() : Path.GetFileName(f); ok++;
+                    } else { bad++; err = j.ContainsKey("msg") && j["msg"] != null ? j["msg"].ToString() : (j.ContainsKey("detail") ? Convert.ToString(j["detail"]) : "Hochladen fehlgeschlagen."); }
+                } catch (Exception ex) { bad++; err = "Jarvis nicht erreichbar: " + ex.Message; }
             }
             UI(delegate {
                 uploading = false;
-                if (id > 0) {
-                    lastDoc = id; lastDocItem.Enabled = true;
-                    long open = id;
-                    string more = ok > 1 ? " (und " + (ok - 1) + " weitere)" : "";
-                    balloon.Offer("\u201e" + name + "\u201c" + more + " habe ich. Soll ich es dir zusammenfassen? Klick hier, dann kannst du auch Fragen dazu stellen.",
-                        Bounds, delegate { Hud.OpenDoc(open); });
+                if (got.Count > 0) {
+                    string open = string.Join(",", got.ToArray());
+                    lastDoc = open; lastDocItem.Enabled = true;
+                    string miss = bad > 0 ? " (" + bad + " gingen nicht: " + err + ")" : "";
+                    string msg = got.Count > 1
+                        ? got.Count + " Dateien habe ich" + miss + ". Klick hier: Zusammenfassungen, Fragen und \u201eAlle ins Ged\u00e4chtnis\u201c."
+                        : "\u201e" + name + "\u201c habe ich" + miss + ". Soll ich es dir zusammenfassen? Klick hier, dann kannst du auch Fragen dazu stellen.";
+                    balloon.Offer(msg, Bounds, delegate { Hud.OpenDoc(open); });
                 } else balloon.Say(err.Length > 0 ? err : "Das hat nicht geklappt.", Bounds);
             });
         });

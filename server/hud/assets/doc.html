@@ -58,16 +58,27 @@
   @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
   .drop { position: fixed; inset: 0; background: rgba(5,11,20,.82); border: 2px dashed var(--accent); display: grid; place-items: center; font: 600 18px var(--display); color: var(--accent); z-index: 9; pointer-events: none; }
   .err { color: var(--bad); }
+  .docs { display: flex; gap: 6px; padding: 8px 18px 0; overflow-x: auto; scrollbar-width: thin; }
+  .docs button { flex: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent;
+    border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-size: 14px; color: var(--muted); }
+  .docs button.cur { border-color: var(--accent); color: #E6FDFF; background: var(--accent-dim); }
+  .docs button .st { margin-left: 6px; font-size: 12px; }
+  .docs button .st.ok { color: var(--ok); } .docs button .st.busy { color: var(--warn); } .docs button .st.bad { color: var(--bad); }
+  @media (max-width: 820px) { header { flex-wrap: wrap; } header h1 { flex-basis: calc(100% - 60px); } }
 </style>
 </head>
 <body>
 <header>
   <img src="/assets/logo.svg" alt="">
   <h1 id="name">Dokument<small id="meta">wird geladen…</small></h1>
+  <button class="btn" id="add" title="Weitere Dateien hinzufügen (mehrere auf einmal möglich)">+ Dateien</button>
+  <button class="btn" id="learn-all" hidden title="Alle Dateien dieser Liste ins Gedächtnis aufnehmen">Alle ins Gedächtnis</button>
   <a class="btn" id="raw" target="_blank" rel="noopener" title="Originaldatei öffnen">Original</a>
   <button class="btn" id="learn" title="Inhalt in Jarvis' Gedächtnis aufnehmen oder wieder herausnehmen">Ins Gedächtnis</button>
   <button class="btn x" id="close" title="Schließen">×</button>
 </header>
+<nav class="docs" id="docs" hidden></nav>
+<input type="file" id="pick" multiple hidden>
 <main>
   <section class="col">
     <h2><span>Beschreibung</span><button class="btn" id="redo" title="Beschreibung neu erstellen" hidden>Neu</button></h2>
@@ -83,12 +94,16 @@
     <form id="ask"><textarea id="q" placeholder="Frage stellen… (Enter senden)"></textarea><button class="btn" type="submit">Fragen</button></form>
   </section>
 </main>
-<div class="drop" id="drop" hidden>Loslassen: Jarvis liest das Dokument</div>
+<div class="drop" id="drop" hidden>Loslassen: Jarvis liest die Dateien</div>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
 const P = new URLSearchParams(location.search);
-let id = parseInt(P.get("id") || "0", 10), doc = null, hist = [], busy = false;
+// Mehrere Dateien: ?ids=1,2,3 (Liste oben), ?id= ist die gerade gezeigte
+let ids = (P.get("ids") || P.get("id") || "").split(",").map(x => parseInt(x, 10)).filter(x => x > 0);
+let id = parseInt(P.get("id") || "0", 10) || ids[0] || 0, doc = null, hist = [], busy = false;
+const DOCS = new Map();   // id -> {name, status, learned, hist}
+if (id && !ids.includes(id)) ids.unshift(id);
 const EMBED = P.get("embed") === "1";
 if (EMBED) document.body.classList.add("embed");
 const H = { "X-Jarvis-Device": "doc-window" };
@@ -125,24 +140,60 @@ function setLearn() {
   b.textContent = on ? "✓ Im Gedächtnis" : "Ins Gedächtnis";
   b.title = on ? `Jarvis hat dieses Dokument gelernt (${doc.facts || 0} Einträge). Klicken zum Herausnehmen.` : "Inhalt in Jarvis' Gedächtnis aufnehmen: Jarvis kennt das Dokument dann auch im normalen Gespräch.";
 }
+function setUrl() {
+  history.replaceState(null, "", `?id=${id}${ids.length > 1 ? "&ids=" + ids.join(",") : ""}${EMBED ? "&embed=1" : ""}`);
+}
+function renderDocs() {
+  const nav = $("#docs"); nav.hidden = ids.length < 2;
+  nav.innerHTML = ids.map(i => {
+    const d = DOCS.get(i) || {}, st = d.status === "verarbeite" ? '<span class="st busy">liest…</span>'
+      : d.learned ? '<span class="st ok">✓</span>' : d.status === "Fehler" ? '<span class="st bad">!</span>' : "";
+    return `<button data-id="${i}" class="${i === id ? "cur" : ""}" title="${esc(d.name || "")}">${esc(d.name || "Datei " + i)}${st}</button>`;
+  }).join("");
+  const open = ids.filter(i => !(DOCS.get(i) || {}).learned).length, b = $("#learn-all");
+  b.hidden = ids.length < 2 || (open === 0 && !b.disabled);
+  if (!b.disabled) b.textContent = `Alle ins Gedächtnis (${open})`;
+}
+async function refreshAll() {   // Status aller Dateien der Liste (für die Markierungen)
+  await Promise.all(ids.filter(i => i !== id).map(async i => {
+    try { const d = await api(`/j/files/${i}`); DOCS.set(i, { ...(DOCS.get(i) || {}), name: d.name, status: d.status, learned: d.learned }); } catch {}
+  }));
+  renderDocs();
+  if (ids.some(i => (DOCS.get(i) || {}).status === "verarbeite")) setTimeout(refreshAll, 3000);
+}
+function show(newId) {
+  if (newId === id) return;
+  if (DOCS.has(id)) DOCS.get(id).hist = hist;
+  id = newId; hist = (DOCS.get(id) || {}).hist || []; doc = null;
+  $("#msgs").innerHTML = hist.length ? "" : '<span class="hint" id="qhint">Stell mir eine Frage zu diesem Dokument.</span>';
+  for (const h of hist) addMsg(h.role, h.content);
+  $("#img").hidden = true; $("#redo").hidden = true;
+  setUrl(); renderDocs(); load();
+}
 async function load() {
-  if (!id) { $("#desc").innerHTML = '<span class="err">Kein Dokument angegeben.</span>'; return; }
+  if (!id) { $("#desc").innerHTML = '<span class="hint">Noch keine Datei. Oben auf <b>+ Dateien</b> tippen oder Dateien hierher ziehen.</span>'; $("#meta").textContent = ""; return; }
+  const want = id;
   try { doc = await api(`/j/files/${id}`); }
-  catch (e) { $("#desc").innerHTML = `<span class="err">Dokument nicht gefunden (${esc(e.message)}).</span>`; return; }
+  catch (e) { if (want === id) $("#desc").innerHTML = `<span class="err">Dokument nicht gefunden (${esc(e.message)}).</span>`; return; }
+  if (want !== id) return;
+  DOCS.set(id, { ...(DOCS.get(id) || {}), name: doc.name, status: doc.status, learned: doc.learned });
+  renderDocs();
   document.title = "Jarvis · " + doc.name;
   $("#name").firstChild.textContent = doc.name;
   $("#meta").textContent = `${new Date(doc.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${kb(doc.size)}${doc.how ? " · " + doc.how : ""}`;
   $("#raw").href = `/j/files/${id}/raw`;
   if (doc.image) { $("#img").src = `/j/files/${id}/raw`; $("#img").hidden = false; }
   setLearn();
-  if (doc.status === "verarbeite") { $("#desc").innerHTML = '<span class="hint dots">Jarvis liest das Dokument</span>'; setTimeout(load, 2000); return; }
+  if (doc.status === "verarbeite") { $("#desc").innerHTML = '<span class="hint dots">Jarvis liest das Dokument</span>'; setTimeout(() => { if (want === id) load(); }, 2000); return; }
   if (doc.details) { $("#desc").innerHTML = md(doc.details); $("#redo").hidden = false; return; }
   details(false);
 }
 async function details(fresh) {
+  const want = id;
   $("#desc").innerHTML = '<span class="hint dots">Jarvis fasst das Dokument zusammen</span>'; $("#redo").hidden = true;
   try {
-    const j = await api(`/j/files/${id}/details`, { fresh });
+    const j = await api(`/j/files/${want}/details`, { fresh });
+    if (want !== id) return;
     $("#desc").innerHTML = j.ok ? md(j.text) + (j.source ? `<p class="hint">· ${esc(j.source)}</p>` : "")
       : `<span class="err">${esc(j.msg || "Fehler")}</span>` + (doc.summary ? `<p>${esc(doc.summary)}</p>` : "");
   } catch (e) { $("#desc").innerHTML = `<span class="err">Server nicht erreichbar (${esc(e.message)}).</span>`; }
@@ -177,30 +228,65 @@ $("#learn").addEventListener("click", async () => {
   b.disabled = true; b.textContent = on ? "Lerne…" : "Nehme heraus…";
   try {
     const j = await api(`/j/files/${id}/learn`, { on });
-    if (j.ok) { doc.learned = j.learned; doc.facts = j.facts; } else alert(j.msg || "Hat nicht geklappt.");
+    if (j.ok) { doc.learned = j.learned; doc.facts = j.facts; DOCS.set(id, { ...(DOCS.get(id) || {}), learned: j.learned }); } else alert(j.msg || "Hat nicht geklappt.");
   } catch (e) { alert("Server nicht erreichbar: " + e.message); }
-  b.disabled = false; setLearn();
+  b.disabled = false; setLearn(); renderDocs();
   if (EMBED) parent.postMessage({ jarvisDoc: "changed" }, location.origin);
 });
-// Weiteres Dokument hier hineinziehen: wird eingelesen und hier angezeigt
+// Alle Dateien der Liste lernen: wartet, bis jede eingelesen ist, dann "Ins Gedächtnis"
+$("#learn-all").addEventListener("click", async () => {
+  const b = $("#learn-all"), todo = ids.filter(i => !(DOCS.get(i) || {}).learned);
+  if (!todo.length) return;
+  b.disabled = true; let n = 0, bad = [];
+  for (const i of todo) {
+    b.textContent = `Lerne ${++n}/${todo.length}…`;
+    try {
+      let d = await api(`/j/files/${i}`);
+      for (let k = 0; d.status === "verarbeite" && k < 90; k++) { await new Promise(r => setTimeout(r, 2000)); d = await api(`/j/files/${i}`); }
+      const j = await api(`/j/files/${i}/learn`, { on: true });
+      if (j.ok) DOCS.set(i, { ...(DOCS.get(i) || {}), name: d.name, status: d.status, learned: 1 }); else bad.push(`${d.name}: ${j.msg || "Fehler"}`);
+      if (i === id && doc) { doc.learned = 1; doc.facts = j.facts; setLearn(); }
+    } catch (e) { bad.push(`Datei ${i}: ${e.message}`); }
+    renderDocs();
+  }
+  b.disabled = false; renderDocs();
+  if (bad.length) alert("Nicht gelernt:\n" + bad.join("\n"));
+  if (EMBED) parent.postMessage({ jarvisDoc: "changed" }, location.origin);
+});
+// Weitere Dateien hinzufügen: hineinziehen oder "+ Dateien" (Handy/App: Auswahl mit mehreren Dateien)
+async function addFiles(list) {
+  list = [...list]; if (!list.length) return;
+  let first = 0, bad = [];
+  for (let k = 0; k < list.length; k++) {
+    const f = list[k], fd = new FormData(); fd.append("file", f, f.name); fd.append("learn", "0"); fd.append("origin", "dokument");
+    $("#meta").textContent = `Lade hoch ${k + 1}/${list.length}: ${f.name}`;
+    try {
+      const r = await fetch("/j/files", { method: "POST", headers: H, body: fd }); const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { bad.push(`${f.name}: ${j.msg || "Hochladen fehlgeschlagen"}`); continue; }
+      if (!ids.includes(j.id)) ids.push(j.id);
+      DOCS.set(j.id, { ...(DOCS.get(j.id) || {}), name: j.name, status: j.status });
+      first = first || j.id; renderDocs();
+    } catch { bad.push(`${f.name}: Server nicht erreichbar`); }
+  }
+  if (bad.length) alert("Nicht hochgeladen:\n" + bad.join("\n"));
+  if (first) { if (first === id) load(); else if (id && doc) show(first); else { id = first; setUrl(); load(); } refreshAll(); }
+  else if (doc) $("#meta").textContent = "";
+  if (EMBED) parent.postMessage({ jarvisDoc: "changed" }, location.origin);
+}
+$("#add").addEventListener("click", () => $("#pick").click());
+$("#pick").addEventListener("change", e => { const fl = [...e.target.files]; e.target.value = ""; addFiles(fl); });
+$("#docs").addEventListener("click", e => { const b = e.target.closest("button[data-id]"); if (b) show(+b.dataset.id); });
 let dragN = 0;
 const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
 document.addEventListener("dragenter", e => { if (hasFiles(e)) { dragN++; $("#drop").hidden = false; } });
 document.addEventListener("dragleave", () => { if (--dragN <= 0) { dragN = 0; $("#drop").hidden = true; } });
 document.addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });
-document.addEventListener("drop", async e => {
+document.addEventListener("drop", e => {
   dragN = 0; $("#drop").hidden = true;
   if (!hasFiles(e) || !e.dataTransfer.files.length) return; e.preventDefault();
-  const f = e.dataTransfer.files[0], fd = new FormData(); fd.append("file", f, f.name); fd.append("learn", "0"); fd.append("origin", "dokument");
-  $("#desc").innerHTML = '<span class="hint dots">Lade hoch</span>';
-  try {
-    const r = await fetch("/j/files", { method: "POST", headers: H, body: fd }); const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.ok) { $("#desc").innerHTML = `<span class="err">${esc(j.msg || "Hochladen fehlgeschlagen")}</span>`; return; }
-    id = j.id; hist = []; $("#msgs").innerHTML = '<span class="hint" id="qhint">Stell mir eine Frage zu diesem Dokument.</span>'; $("#img").hidden = true;
-    history.replaceState(null, "", `?id=${id}${EMBED ? "&embed=1" : ""}`); load();
-    if (EMBED) parent.postMessage({ jarvisDoc: "changed" }, location.origin);
-  } catch (err) { $("#desc").innerHTML = `<span class="err">Server nicht erreichbar.</span>`; }
+  addFiles(e.dataTransfer.files);
 });
+setUrl(); renderDocs(); if (ids.length > 1) refreshAll();
 load();
 </script>
 </body>
