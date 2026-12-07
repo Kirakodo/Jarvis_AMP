@@ -79,13 +79,28 @@ openjarvis/.venv/bin/python -I app/server/apply_settings.py "$R" || echo "WARNUN
 # sonst eigenes (einmalig erzeugt, bleibt bei Updates erhalten)
 source app/server/acme.sh
 REAL_CERT=0
-if acme_cert; then
+OWN_UNTIL=""
+if [[ -n "${JARVIS_CERT_DOMAIN:-}" ]]; then
+  # Eigenes Zertifikat vom Domain-Anbieter (z. B. STRATO SSL): CSR erzeugen bzw. Zertifikat pruefen (own_cert.py)
+  OWN_OUT=$(tools/bin/uv run --no-project --python 3.12 --with cryptography python app/server/own_cert.py data/tls/eigenes "$JARVIS_CERT_DOMAIN" 2>&1)
+  OWN_RC=$?
+  grep -v '^OK ' <<<"$OWN_OUT"
+  if [[ $OWN_RC == 0 ]]; then
+    read -r _ OWN_UNTIL OWN_DAYS < <(grep '^OK ' <<<"$OWN_OUT")
+    export JARVIS_HUD_CERT="$R/data/tls/eigenes/fullchain.pem" JARVIS_HUD_KEY="$R/data/tls/eigenes/key.pem" JARVIS_OWN_UNTIL="$OWN_UNTIL"
+    REAL_CERT=2
+    (( OWN_DAYS < 30 )) && echo "WARNUNG: Eigenes Zertifikat laeuft in $OWN_DAYS Tagen ab ($OWN_UNTIL). Beim Anbieter erneuern, siehe README."
+  fi
+fi
+if [[ $REAL_CERT == 2 ]]; then
+  :
+elif acme_cert; then
   REAL_CERT=1
 elif [[ ! -s data/tls/cert.pem ]]; then
   tools/bin/uv run --no-project --python 3.12 --with cryptography python app/server/make_cert.py data/tls \
     || { echo "FEHLER: Zertifikat konnte nicht erzeugt werden."; exit 1; }
 fi
-[[ $REAL_CERT == 1 ]] || export JARVIS_HUD_CERT="$R/data/tls/cert.pem" JARVIS_HUD_KEY="$R/data/tls/key.pem"
+[[ $REAL_CERT != 0 ]] || export JARVIS_HUD_CERT="$R/data/tls/cert.pem" JARVIS_HUD_KEY="$R/data/tls/key.pem"
 
 PIDS=()
 declare -A SVC_NAME SVC_LOG
@@ -171,7 +186,8 @@ wait_url "http://127.0.0.1:8000/health" 180 || echo "WARNUNG: Jarvis-Server antw
 wait_url "https://127.0.0.1:$HUD_PORT/" 30 || true
 
 echo "Modell: $MODEL | Agent: $AGENT | Stimme: $JARVIS_VOICE | Kontext: $OLLAMA_CONTEXT_LENGTH"
-openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" "$JARVIS_HUD_CERT" "${JARVIS_DOMAIN:-}" "$REAL_CERT" \
+SHOW_DOMAIN="${JARVIS_DOMAIN:-}"; [[ $REAL_CERT == 2 ]] && SHOW_DOMAIN="$JARVIS_CERT_DOMAIN"
+openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" "$JARVIS_HUD_CERT" "$SHOW_DOMAIN" "$REAL_CERT" \
   || echo "Jarvis ist bereit: Port $HUD_PORT (Adressen nicht ermittelbar)"
 
 # Laufen, bis AMP stoppt oder ein Dienst abstuerzt

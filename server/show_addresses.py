@@ -15,7 +15,8 @@ import urllib.request
 port = sys.argv[1]
 cert = sys.argv[2]
 domain = sys.argv[3] if len(sys.argv) > 3 else ""
-real = len(sys.argv) > 4 and sys.argv[4] == "1"
+mode = sys.argv[4] if len(sys.argv) > 4 else "0"   # 0 = selbst erstellt, 1 = Let's Encrypt, 2 = eigenes (z. B. STRATO)
+real = mode in ("1", "2")
 
 
 def fetch(url: str) -> str:
@@ -43,8 +44,9 @@ hosts += [f"[{ip}]" if ":" in ip else ip for ip in ips]
 
 sfx = "" if port == "443" else f":{port}"
 urls = list(dict.fromkeys(f"https://{h}{sfx}" for h in hosts)) or [f"https://SERVER:{port} (oeffentliche Adresse nicht ermittelbar)"]
-der = ssl.PEM_cert_to_DER_cert(open(cert, encoding="ascii").read())
-fp = hashlib.sha256(der).hexdigest().upper()
+pem = open(cert, encoding="ascii").read()
+pem = pem[:pem.index("-----END CERTIFICATE-----") + 25]  # nur das erste Zertifikat (bei einer Kette)
+fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
 
 print(f"Jarvis ist bereit: {urls[0]}")
 print("Erreichbar unter:")
@@ -58,6 +60,9 @@ if real:
         until = datetime.datetime.strptime(info["notAfter"], "%b %d %H:%M:%S %Y %Z").strftime("%d.%m.%Y")
     except Exception:
         until = "?"
-    print(f"Zertifikat: Let's Encrypt fuer {domain}, gueltig bis {until}, erneuert sich automatisch. Kein Fingerabdruck noetig.")
+    if mode == "2":
+        print(f"Zertifikat: eigenes fuer {domain}, gueltig bis {until}. Vor Ablauf beim Anbieter erneuern. Kein Fingerabdruck noetig.")
+    else:
+        print(f"Zertifikat: Let's Encrypt fuer {domain}, gueltig bis {until}, erneuert sich automatisch. Kein Fingerabdruck noetig.")
 else:
     print("Zertifikat-Fingerabdruck SHA-256: " + ":".join(fp[i:i + 2] for i in range(0, len(fp), 2)))
