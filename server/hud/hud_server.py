@@ -299,7 +299,47 @@ async def manifest() -> JSONResponse:
             {"src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
             {"src": "/assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
         ],
+        # Lange aufs App-Symbol drücken (Ersatz für den Mini-Modus am PC)
+        "shortcuts": [
+            {"name": "Sprechen", "short_name": "Sprechen", "url": "/?act=mic", "icons": [{"src": "/assets/icon-192.png", "sizes": "192x192"}]},
+            {"name": "Kacheln", "short_name": "Kacheln", "url": "/?tab=tiles", "icons": [{"src": "/assets/icon-192.png", "sizes": "192x192"}]},
+            {"name": "Dokument öffnen", "short_name": "Dokument", "url": "/?act=doc", "icons": [{"src": "/assets/icon-192.png", "sizes": "192x192"}]},
+        ],
+        # "Teilen → Jarvis" aus jeder App (Android, installierte App): Ersatz für Drag & Drop
+        "share_target": {
+            "action": "/share", "method": "POST", "enctype": "multipart/form-data",
+            "params": {"title": "title", "text": "text", "url": "url", "files": [{"name": "file", "accept": ["*/*"]}]},
+        },
     }, media_type="application/manifest+json", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.post("/share")
+async def share_target(request: Request) -> Response:
+    """Ziel von "Teilen → Jarvis" am Handy: Dateien ins Dokument-Fenster, Text/Link ins Eingabefeld."""
+    from urllib.parse import urlencode
+    try:
+        form = await request.form()
+    except Exception:  # noqa: BLE001
+        return Response(status_code=303, headers={"Location": "/?shared=0"})
+    q: dict[str, str] = {"tab": "chat"}
+    text = " ".join(x for x in (str(form.get("title") or "").strip(), str(form.get("text") or "").strip(),
+                                str(form.get("url") or "").strip()) if x)
+    if text:
+        q["text"] = text[:4000]
+    for f in form.getlist("file"):
+        if not getattr(f, "filename", None):
+            continue
+        try:
+            r = await files_add(file=f, note="", origin="geteilt", learn="0")
+            j = _json.loads(r.body)
+            if j.get("ok"):
+                q["doc"] = str(j["id"])
+            else:
+                q["shared"] = "0"
+        except Exception as exc:  # noqa: BLE001
+            print(f"[share] {exc}", flush=True)
+            q["shared"] = "0"
+    return Response(status_code=303, headers={"Location": "/?" + urlencode(q)})
 
 
 @app.get("/apple-touch-icon.png")

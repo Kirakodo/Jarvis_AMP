@@ -270,7 +270,18 @@
   /* Reiter "Kacheln": alle eingeschalteten Kacheln untereinander, scrollbar */
   body.mobile.m-tiles #grid { overflow-y: auto; -webkit-overflow-scrolling: touch; }
   body.mobile.m-tiles [data-panel="core"], body.mobile.m-tiles [data-panel="chat"] { display: none !important; }
-  body.mobile.m-tiles .panel:not([data-panel="core"]):not([data-panel="chat"]):not([hidden]) { display: flex !important; flex: none !important; max-height: none; }
+  body.mobile.m-tiles .panel:not([data-panel="core"]):not([data-panel="chat"]):not(.m-off) { display: flex !important; flex: none !important; max-height: none; }
+  body.mobile.m-tiles .panel.m-off { display: none !important; }
+  /* Kacheln am Handy anpassen: Reihenfolge und an/aus (eigene Liste nur fürs Handy) */
+  .m-tilebar { display: none; }
+  body.mobile.m-tiles .m-tilebar { display: flex; order: 0; gap: 8px; align-items: center; justify-content: space-between; padding: 2px 2px 0; color: var(--muted); font-size: 13px; }
+  .m-sort-ctl { display: none; }
+  body.m-sort .m-sort-ctl { display: flex; gap: 6px; align-items: center; margin-left: auto; }
+  .m-sort-ctl button { width: 38px; height: 34px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); font-size: 16px; line-height: 1; }
+  .m-sort-ctl input.switch { margin-left: 4px; }
+  body.mobile.m-tiles.m-sort .panel.m-off { display: flex !important; opacity: .45; }
+  body.m-sort .panel > :not(.panel-head) { display: none !important; }
+  body.m-sort .panel-head { border-bottom: 0; }
   body.mobile.m-tiles .m-mic { display: none; }
   body.mobile.m-tiles .m-nav { grid-template-columns: repeat(4, 1fr); }
   body.mobile.m-tiles .m-nav .m-gap { display: none; }
@@ -755,6 +766,9 @@
   <button data-mact="settings"><svg class="i"><use href="#i-gear"/></svg>Einstellungen</button>
   <button data-mact="full"><svg class="i"><use href="#i-expand"/></svg>Vollbild</button>
   <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
+  <button data-mact="doc"><svg class="i"><use href="#i-clip"/></svg>Dokument</button>
+  <button data-mact="screen"><svg class="i"><use href="#i-screen"/></svg>Bildschirm</button>
+  <button data-mact="awake"><svg class="i"><use href="#i-sun"/></svg><span id="m-awake-l">Display an</span></button>
   <button data-mact="desktop"><svg class="i"><use href="#i-pc"/></svg>PC-Ansicht</button>
   <button data-mact="reload"><svg class="i"><use href="#i-refresh"/></svg>Neu laden</button>
   <button data-mact="logout"><svg class="i"><use href="#i-power"/></svg>Abmelden</button>
@@ -1401,6 +1415,7 @@
   </div>
 </section>
 <input type="file" id="file-pick" multiple hidden>
+<input type="file" id="doc-pick" multiple hidden>
 <input type="file" id="cam-pick" accept="image/*" capture="environment" hidden>
 
 <div class="confirm-bar" id="confirm-bar" hidden><span id="cf-text"></span><button class="yes" data-act="cf-yes">Ja</button><button data-act="cf-no">Nein</button></div>
@@ -2656,14 +2671,85 @@ function setMobileTab(tab) {
   document.querySelectorAll("#m-nav [data-mtab]").forEach(b => b.classList.toggle("on", b.dataset.mtab === tab));
   sessionStorage.setItem("jarvis.mtab", tab);
   if (tab === "tiles") {
+    ensureTilebar();
     let empty = $("#m-tiles-empty");
     if (!empty) { empty = document.createElement("div"); empty.id = "m-tiles-empty"; empty.className = "m-tiles-empty";
       empty.textContent = "Keine Kacheln eingeschaltet. Mehr → Einstellungen → Kacheln."; $("#grid").appendChild(empty); }
-    empty.hidden = Object.keys(PANELS).some(id => id !== "core" && id !== "chat" && !layout.hidden.includes(id));
+    applyMobileTiles();
+    empty.hidden = mTileIds().some(id => !layout.mHidden.includes(id));
     $("#grid").scrollTop = 0;
     try { refreshPanels(); } catch {}
   } else setTimeout(() => { const m = $("#messages") || document.querySelector(".messages"); if (m) m.scrollTop = m.scrollHeight; }, 30);
 }
+/* Kacheln am Handy: eigene Reihenfolge (layout.mOrder) und eigene An/Aus-Liste (layout.mHidden), PC-Layout bleibt unberührt */
+const mTileIds = () => Object.keys(PANELS).filter(id => id !== "core" && id !== "chat");
+function applyMobileTiles() {
+  const ids = mTileIds();
+  if (!Array.isArray(layout.mHidden)) layout.mHidden = layout.hidden.filter(id => ids.includes(id));
+  layout.mOrder = [...(layout.mOrder || []).filter(id => ids.includes(id)), ...[...layout.left, ...layout.center, ...layout.right].filter(id => ids.includes(id) && !(layout.mOrder || []).includes(id))];
+  const mob = document.body.classList.contains("mobile");
+  layout.mOrder.forEach((id, i) => {
+    const el = getPanel(id); el.style.order = mob ? String(i + 1) : "";
+    el.classList.toggle("m-off", mob && layout.mHidden.includes(id));
+    let ctl = el.querySelector(".m-sort-ctl");
+    if (!ctl) {
+      ctl = document.createElement("span"); ctl.className = "m-sort-ctl";
+      ctl.innerHTML = `<button data-msort="up" title="Nach oben">▲</button><button data-msort="down" title="Nach unten">▼</button><input type="checkbox" class="switch" data-msort="on" title="Anzeigen">`;
+      el.querySelector(".panel-head").appendChild(ctl);
+    }
+    ctl.querySelector("input").checked = !layout.mHidden.includes(id);
+  });
+}
+function mSortAct(id, what, on) {
+  const o = layout.mOrder, i = o.indexOf(id);
+  if (what === "up" && i > 0) [o[i - 1], o[i]] = [o[i], o[i - 1]];
+  else if (what === "down" && i < o.length - 1) [o[i + 1], o[i]] = [o[i], o[i + 1]];
+  else if (what === "on") layout.mHidden = on ? layout.mHidden.filter(x => x !== id) : [...layout.mHidden, id];
+  saveLayout(); applyMobileTiles();
+  if (what === "on" && on) try { refreshPanels(); } catch {}
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-msort]"); if (!b || b.tagName === "INPUT") return;
+  e.preventDefault(); e.stopPropagation(); mSortAct(b.closest(".panel").dataset.panel, b.dataset.msort);
+}, true);
+document.addEventListener("change", e => { const b = e.target.closest("[data-msort=on]"); if (b) mSortAct(b.closest(".panel").dataset.panel, "on", b.checked); });
+function ensureTilebar() {
+  if ($("#m-tilebar")) return;
+  const bar = document.createElement("div"); bar.id = "m-tilebar"; bar.className = "m-tilebar";
+  bar.innerHTML = `<span id="m-tilebar-t">Deine Kacheln</span><button class="small-btn" id="m-sort-btn">Anpassen</button>`;
+  $("#grid").prepend(bar);
+  $("#m-sort-btn").onclick = () => {
+    const on = !document.body.classList.contains("m-sort"); document.body.classList.toggle("m-sort", on);
+    $("#m-sort-btn").textContent = on ? "Fertig" : "Anpassen";
+    $("#m-tilebar-t").textContent = on ? "Mit ▲▼ sortieren, Schalter = anzeigen" : "Deine Kacheln";
+    if (!on) { applyMobileTiles(); const em = $("#m-tiles-empty"); if (em) em.hidden = mTileIds().some(id => !layout.mHidden.includes(id)); }
+  };
+}
+
+/* Wachwort am Handy: Display bleibt an, solange Jarvis zuhört (sonst schaltet das Handy das Mikrofon ab).
+   Im Hintergrund oder bei ausgeschaltetem Display kann ein Browser grundsätzlich nicht zuhören. */
+const AWAKE = {
+  lock: null, manual: false,
+  want() { return document.visibilityState === "visible" && document.body.classList.contains("mobile") && (this.manual || (wake.on && !wake.quiet)); },
+  async sync() {
+    const lbl = $("#m-awake-l"); if (lbl) lbl.textContent = this.manual ? "Display an ✓" : "Display an";
+    if (!("wakeLock" in navigator)) return;
+    if (this.want() && !this.lock) { try { this.lock = await navigator.wakeLock.request("screen"); this.lock.addEventListener("release", () => { this.lock = null; }); } catch {} }
+    else if (!this.want() && this.lock) { try { await this.lock.release(); } catch {} this.lock = null; }
+  },
+};
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible") return;
+  // Zurück in der App: Mikrofon fürs Wachwort neu starten, falls das Handy es beendet hat
+  if (settings.wake && document.body.classList.contains("mobile")) {
+    const dead = !wake.on || !wake.stream || wake.stream.getAudioTracks().every(t => t.readyState === "ended");
+    if (dead) { try { wake.stop(); } catch {} await wake.start(); }
+    else if (wake.ctx && wake.ctx.state === "suspended") wake.ctx.resume().catch(() => {});
+  }
+  AWAKE.sync();
+});
+setInterval(() => AWAKE.sync(), 5000);
+
 const mSheet = on => { $("#m-sheet").hidden = !on; $("#m-sheet-bg").hidden = !on; };
 let installEvt = null;
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; });
@@ -2700,6 +2786,12 @@ document.addEventListener("click", e => {
   else if (a === "settings") openDrawer(true);
   else if (a === "full") (isFull() ? exitFullscreen() : enterFullscreen());
   else if (a === "install") installApp();
+  else if (a === "doc") $("#doc-pick").click();
+  else if (a === "screen") {
+    if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) { setMobileTab("tiles"); startMedia("screen"); }
+    else alertBox("Bildschirm teilen", ["Am Handy erlaubt der Browser das Teilen des Bildschirms nicht.", "Stattdessen einen <b>Screenshot</b> machen.", "Dann unten <b>Mehr → Dokument</b> (oder in einer anderen App <b>Teilen → Jarvis</b>) und den Screenshot wählen.", "Jarvis beschreibt ihn und beantwortet Fragen dazu."]);
+  }
+  else if (a === "awake") { AWAKE.manual = !AWAKE.manual; AWAKE.sync(); toast(AWAKE.manual ? "Display bleibt an, solange Jarvis offen ist" : "Display geht wieder normal aus"); }
   else if (a === "desktop") { settings.mobile = "off"; saveSettings(); applyMobile(); $("#opt-mobile").value = "off"; toast("PC-Ansicht. Zurück: Einstellungen → Anzeige → Handy-Modus"); }
   else if (a === "reload") location.reload();
   else if (a === "logout") { if (confirm("Auf diesem Gerät abmelden?")) location.href = "/logout"; }
@@ -2707,7 +2799,23 @@ document.addEventListener("click", e => {
 /* Gedächtnis-Zähler auch unten anzeigen */
 new MutationObserver(() => { const s = $("#mem-badge"), d = $("#m-mem-badge"); if (s && d) { d.hidden = s.hidden; d.textContent = s.textContent; } })
   .observe($("#mem-badge"), { attributes: true, childList: true, characterData: true, subtree: true });
-setMobileTab(sessionStorage.getItem("jarvis.mtab") === "tiles" ? "tiles" : "chat");
+applyMobileTiles();
+addEventListener("resize", () => applyMobileTiles());
+/* Aufruf über App-Kurzbefehl (lange aufs Symbol drücken) oder "Teilen → Jarvis" */
+const START = new URLSearchParams(location.search);
+setMobileTab(START.get("tab") === "tiles" ? "tiles" : START.get("tab") === "chat" ? "chat" : sessionStorage.getItem("jarvis.mtab") === "tiles" ? "tiles" : "chat");
+if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared"].includes(k))) {
+  window.history.replaceState(null, "", "/");
+  setTimeout(() => {
+    const act = START.get("act");
+    if (act === "mic") toggleMic();
+    else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
+    if (START.get("doc")) DOC.open(START.get("doc"));
+    const txt = START.get("text");
+    if (txt) { setMobileTab("chat"); const i = $("#input"); if (i) { i.value = txt; i.dispatchEvent(new Event("input")); i.focus(); } toast("Geteilter Text steht im Eingabefeld"); }
+    if (START.get("shared") === "0") toast("Teilen hat nicht geklappt");
+  }, 1200);
+}
 new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
@@ -3446,7 +3554,8 @@ startSequence();
    ===================================================================== */
 const P2 = { status: null };
 const ago = ts => { const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? "gerade" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " T"; };
-const vis = id => { const el = document.querySelector(`[data-panel="${id}"]`); return el && !el.hidden && el.isConnected; };
+const vis = id => { const el = document.querySelector(`[data-panel="${id}"]`); if (!el || !el.isConnected) return false;
+  return document.body.classList.contains("mobile") ? !el.classList.contains("m-off") : !el.hidden; };
 
 /* ---------- Antwort aus dem Server-Befehl anzeigen und sprechen ---------- */
 function showAnswer(j) {
@@ -4360,6 +4469,7 @@ async function p3Do(b) {
   if (what === "ha-analyze") loadSuggest();
 }
 document.addEventListener("change", e => {
+  if (e.target.id === "doc-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) DOC.drop(fl); return; }
   if (e.target.id === "file-pick" || e.target.id === "cam-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) FILES.upload(fl); }
   else if (["mem-kind", "mem-since", "mem-until", "mem-status-sel"].includes(e.target.id)) MEM.load();
 });
