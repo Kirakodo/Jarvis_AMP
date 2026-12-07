@@ -497,9 +497,19 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
+### Geräte rauswerfen oder sperren
+
+Rechts in der AMP-Konsole stehen alle verbundenen Geräte. Ein Klick auf ein Gerät zeigt **Kick** und **Ban**
+(ab ConfigVersion 5, dafür einmal **Fetch** und danach **Update**).
+
+- **Kick** = abmelden. Handy/Browser müssen das Passwort neu eingeben. Das PC-Programm (Passwort fest hinterlegt) ist 10 Minuten ausgesperrt.
+- **Ban** = sperren, bis du es wieder freigibst. Das Gerät sieht die Meldung „Gerät gesperrt“.
+- Befehle unten in der AMP-Konsole: `geraete` (wer ist online, mit ID), `kick <id>`, `ban <id>`, `unban <id>`, `gesperrt`, `hilfe`.
+- Dasselbe geht im HUD: Kachel **Systeme → Geräte online → alle…**, Gerät wählen, **Kick**, **Sperren** oder **Entsperren**.
+
 ### Erweiterte Einstellungen (ohne Fetch)
 
-Die AMP-Vorlage ist eingefroren (ConfigVersion 4): Neue Optionen kommen **nie mehr** als neues AMP-Feld, sondern in die Datei
+Die AMP-Vorlage ist eingefroren (ConfigVersion 5, einmalig für Kick/Ban-Knöpfe geändert): Neue Optionen kommen **nie mehr** als neues AMP-Feld, sondern in die Datei
 `jarvis/data/settings.env`. Bearbeiten über **Instanz → File Manager → jarvis/data/settings.env**, danach **Restart**.
 
 - Eine Einstellung pro Zeile, `NAME=Wert`. `#` am Anfang = aus.

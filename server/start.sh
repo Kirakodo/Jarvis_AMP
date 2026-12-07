@@ -116,7 +116,7 @@ stop_all() {
   touch data/hud.stop
   for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null; done
   kill -TERM "$(cat data/hud.pid 2>/dev/null)" 2>/dev/null
-  kill "${TAIL_PID:-0}" 2>/dev/null
+  kill "${TAIL_PID:-0}" "${CMD_PID:-0}" 2>/dev/null
   wait
   exit 0
 }
@@ -136,6 +136,16 @@ except urllib.error.HTTPError: pass" "$1" >/dev/null 2>&1; then return 0; fi
 # 0) Ereignisse (Verbindungen, Logins, Anfragen) live in der AMP-Konsole zeigen
 tail -n 0 -F "$JARVIS_EVENT_LOG" 2>/dev/null &
 TAIL_PID=$!
+
+# 0b) Befehle aus der AMP-Konsole (kick, ban, unban, geraete, hilfe) an das HUD weitergeben.
+# Hintergrund-Jobs bekommen sonst /dev/null als Eingabe, deshalb die Konsole ueber Kanal 3 durchreichen.
+export JARVIS_CONSOLE_CMDS="$R/data/console.cmds"
+exec 3<&0
+( while IFS= read -r line <&3; do
+    line="${line//$'\r'/}"; [[ -z "${line// /}" ]] && continue
+    printf '%s\n' "${line:0:200}" >> "$JARVIS_CONSOLE_CMDS"
+  done ) &
+CMD_PID=$!
 
 # 1) Ollama
 tools/ollama/bin/ollama serve >> data/logs/ollama.log 2>&1 &

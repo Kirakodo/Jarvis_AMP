@@ -124,10 +124,69 @@ def _seen(device: str, ip: str) -> None:
         d["seen"] = now
 
 
+CONSOLE_CMDS = os.environ.get("JARVIS_CONSOLE_CMDS", "")
+CONSOLE_HELP = ("Befehle: geraete | kick <id> | ban <id> | unban <id> | gesperrt | hilfe "
+                "(<id> z. B. handy-ab12cd34, siehe 'geraete')")
+
+
+def console_command(line: str) -> str:
+    """Ein Befehl aus der AMP-Konsole oder einem AMP-Knopf (Spielerliste)."""
+    parts = line.strip().split()
+    if not parts:
+        return ""
+    cmd, arg = parts[0].lower().lstrip("/"), (parts[1] if len(parts) > 1 else "")
+    if cmd in ("kick", "ban", "unban") and not arg:
+        return f"Bitte Geraete-ID angeben: {cmd} <id>. " + CONSOLE_HELP
+    if cmd == "kick":
+        return device_kick(arg, by="AMP")
+    if cmd == "ban":
+        return device_kick(arg, ban=True, by="AMP")
+    if cmd in ("unban", "entsperren"):
+        return device_unban(arg)
+    if cmd in ("gesperrt", "bans", "banlist"):
+        b = _mod()["banned"]
+        return ("Gesperrt: " + ", ".join(b)) if b else "Kein Geraet gesperrt."
+    if cmd in ("geraete", "geräte", "devices", "list", "players"):
+        if not _online:
+            return "Kein Geraet online."
+        names = _kv_get("device_names", {}) or {}
+        return "Online: " + "; ".join(f"{k} ({names.get(k) or '-'}, {v['ip']})" for k, v in _online.items())
+    if cmd in ("hilfe", "help", "?"):
+        return CONSOLE_HELP
+    return f"Unbekannter Befehl: {cmd}. " + CONSOLE_HELP
+
+
+def _console_poll() -> None:
+    if not CONSOLE_CMDS:
+        return
+    f = Path(CONSOLE_CMDS)
+    try:
+        if not f.exists() or f.stat().st_size == 0:
+            return
+        work = f.with_suffix(".work")
+        f.replace(work)  # atomar uebernehmen, neue Zeilen landen wieder in der alten Datei
+        lines = work.read_text(encoding="utf-8", errors="replace").splitlines()
+        work.unlink()
+    except OSError:
+        return
+    for line in lines[:50]:
+        try:
+            out = console_command(line)
+        except Exception as e:  # noqa: BLE001
+            out = f"Fehler: {e}"
+        if out:
+            event(out)
+
+
 async def _presence_loop() -> None:
     last_status = 0.0
+    tick = 0
     while True:
-        await asyncio.sleep(15)
+        await asyncio.sleep(1)
+        _console_poll()
+        tick += 1
+        if tick % 15:
+            continue
         now = time.time()
         for dev, d in list(_online.items()):
             if now - d["seen"] > PRESENCE_TIMEOUT:
@@ -198,15 +257,126 @@ def _session_token() -> str:
     return hmac.new(_session_key[0], PASSWORD.encode(), "sha256").hexdigest()
 
 
+def _cookie_parse(c: str) -> tuple[bool, float, str]:
+    """Cookie pruefen. Neu (v2): "2.<zeit>.<zufall>.<hmac>", einzeln widerrufbar (Kick/Ban je Geraet).
+    Alt: nur das gemeinsame Token (bleibt gueltig, wird beim naechsten Aufruf still auf v2 umgestellt).
+    Liefert (gueltig, ausgestellt_um, kennung)."""
+    if not c:
+        return False, 0.0, ""
+    if c.startswith("2."):
+        parts = c.split(".")
+        if len(parts) != 5:
+            return False, 0.0, ""
+        ts_s, nonce, sig = parts[1], parts[2] + "." + parts[3], parts[4]
+        want = hmac.new(_session_token().encode(), f"{ts_s}.{nonce}".encode(), "sha256").hexdigest()
+        if not hmac.compare_digest(sig.encode(), want.encode()) or nonce in _revoked():
+            return False, 0.0, ""
+        try:
+            return True, float(ts_s), nonce
+        except ValueError:
+            return False, 0.0, ""
+    return hmac.compare_digest(c.encode(), _session_token().encode()), 0.0, ""
+
+
 def _cookie_ok(request: Request) -> bool:
-    c = request.cookies.get(SESSION_COOKIE, "")
-    return bool(c) and hmac.compare_digest(c.encode(), _session_token().encode())
+    return _cookie_parse(request.cookies.get(SESSION_COOKIE, ""))[0]
 
 
 def _set_session(resp: Response, request: Request) -> Response:
-    resp.set_cookie(SESSION_COOKIE, _session_token(), max_age=SESSION_DAYS * 86400, httponly=True,
+    import secrets as _secrets
+    ts, nonce = str(int(time.time())), f"{_secrets.token_hex(8)}.{_secrets.token_hex(4)}"
+    sig = hmac.new(_session_token().encode(), f"{ts}.{nonce}".encode(), "sha256").hexdigest()
+    resp.set_cookie(SESSION_COOKIE, f"2.{ts}.{nonce}.{sig}", max_age=SESSION_DAYS * 86400, httponly=True,
                     samesite="lax", secure=request.url.scheme == "https", path="/")
     return resp
+
+
+# ---------------- Kick / Ban je Geraet (AMP-Konsole, AMP-Spielerliste, Geraete-Fenster im HUD) ----------------
+# kick  = abmelden: Cookie des Geraets wird ungueltig, es muss das Passwort neu eingeben.
+#         Geraete mit fest hinterlegtem Passwort (PC-Programm) sind 10 Minuten ausgesperrt.
+# ban   = sperren, bis "unban": jede Anfrage mit dieser Geraete-ID wird abgewiesen, Cookie ungueltig.
+_mod_cache: dict = {}
+
+
+def _mod_file() -> Path:
+    return Path(os.environ.get("JARVIS_DATA_DIR", HERE / "data")) / "devices_mod.json"
+
+
+def _mod() -> dict:
+    """{"revoked": {nonce: ts}, "kicked": {dev: ts}, "banned": {dev: {"ts", "by"}}} (klein, im Speicher gepuffert)."""
+    if not _mod_cache:
+        try:
+            d = _json.loads(_mod_file().read_text(encoding="utf-8"))
+        except Exception:
+            d = {}
+        _mod_cache.update({"revoked": d.get("revoked") or {}, "kicked": d.get("kicked") or {}, "banned": d.get("banned") or {}})
+    return _mod_cache
+
+
+def _mod_save() -> None:
+    m = _mod()
+    cut = time.time() - SESSION_DAYS * 86400  # abgelaufene Cookies muss man nicht mehr merken
+    m["revoked"] = {k: v for k, v in m["revoked"].items() if v > cut}
+    try:
+        f = _mod_file(); f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp"); tmp.write_text(_json.dumps(m), encoding="utf-8"); tmp.replace(f)
+    except OSError:
+        pass
+
+
+def _revoked() -> dict:
+    return _mod()["revoked"]
+
+
+def device_kick(dev: str, ban: bool = False, by: str = "") -> str:
+    """Geraet abmelden (und optional sperren). Gibt eine kurze Meldung fuer Konsole/HUD zurueck."""
+    if not _DEVICE_OK(dev):
+        return f"Unbekannte Geraete-ID: {dev}"
+    m, now = _mod(), time.time()
+    d = _online.get(dev) or {}
+    for nonce in d.get("cookies", set()):
+        m["revoked"][nonce] = now
+    m["kicked"][dev] = now
+    if ban:
+        m["banned"][dev] = {"ts": now, "by": by, "ip": d.get("ip", "")}
+    _mod_save()
+    if dev in _online:
+        x = _online.pop(dev)
+        event(f"Gerät getrennt: {dev} ({x['ip']}) {'gesperrt' if ban else 'rausgeworfen'}{' von ' + by if by else ''}")
+    try:
+        _devices.pop(dev, None)
+    except NameError:
+        pass
+    return f"{dev} {'gesperrt' if ban else 'abgemeldet'}."
+
+
+def device_unban(dev: str) -> str:
+    m = _mod()
+    was = m["banned"].pop(dev, None)
+    m["kicked"].pop(dev, None)
+    _mod_save()
+    return f"{dev} entsperrt." if was else f"{dev} war nicht gesperrt."
+
+
+def _mod_block(request: Request, dev: str, basic: bool, cookie_ts: float, nonce: str) -> Response | None:
+    """Gesperrte oder rausgeworfene Geraete abweisen."""
+    m = _mod()
+    if dev and dev in m["banned"]:
+        if nonce:
+            m["revoked"].setdefault(nonce, time.time()); _mod_save()
+        return JSONResponse({"detail": "Geraet gesperrt", "banned": True}, status_code=403)
+    t = m["kicked"].get(dev) if dev else None
+    if t:
+        if basic:
+            if time.time() - t < 600:
+                return JSONResponse({"detail": "Geraet abgemeldet, in 10 Minuten wieder moeglich", "kicked": True}, status_code=403)
+        elif cookie_ts < t:  # Cookie stammt von vor dem Kick (oder altes Cookie)
+            if nonce:
+                m["revoked"].setdefault(nonce, time.time()); _mod_save()
+            r = Response("Abgemeldet", status_code=401)
+            r.delete_cookie(SESSION_COOKIE, path="/")
+            return r
+    return None
 
 
 def _login_page(error: str = "", status: int = 401) -> Response:
@@ -252,7 +422,8 @@ async def require_password(request: Request, call_next):
     if path in PUBLIC_PATHS or path.startswith("/assets/fonts/"):
         return await call_next(request)
     basic = _password_ok(request.headers.get("authorization", ""))
-    if not basic and not _cookie_ok(request):
+    c_ok, c_ts, c_nonce = _cookie_parse(request.cookies.get(SESSION_COOKIE, ""))
+    if not basic and not c_ok:
         if request.headers.get("authorization"):
             _count_fail(ip, recent, now)
         else:
@@ -265,10 +436,15 @@ async def require_password(request: Request, call_next):
     m = path.startswith("/prefs/") and path[7:]
     dev = dev or (m if m else "")
     if dev and _DEVICE_OK(dev):
+        blocked = _mod_block(request, dev, basic, c_ts, c_nonce)
+        if blocked is not None:
+            return blocked
         _seen(dev, ip)
+        if c_nonce:
+            _online[dev].setdefault("cookies", set()).add(c_nonce)
     resp = await call_next(request)
-    if basic and path == "/" and not _cookie_ok(request):
-        _set_session(resp, request)  # Wer per Passwort-Fenster kam, bleibt ab jetzt per Cookie angemeldet
+    if (basic and path == "/" and not c_ok) or (c_ok and not c_nonce and not basic):
+        _set_session(resp, request)  # Passwort-Fenster oder altes Cookie -> eigenes, widerrufbares Cookie
     return resp
 
 
@@ -1855,7 +2031,7 @@ async def devices_all():
     names = _kv_get("device_names", {}) or {}
     known = _kv_get("devices_known", {}) or {}
     out = []
-    for dev in set(known) | set(_devices):
+    for dev in set(known) | set(_devices) | set(_mod()["banned"]):
         k, live = known.get(dev) or {}, _devices.get(dev) or {}
         seen = max(k.get("seen", 0), live.get("seen", 0))
         online = now - live.get("seen", 0) < 30
@@ -1866,9 +2042,30 @@ async def devices_all():
                     "first": k.get("first"), "since": live.get("since") if online else None,
                     "ip": live.get("ip") or k.get("ip", ""), "ua": live.get("ua") or k.get("ua", ""),
                     "mode": live.get("mode") or k.get("mode", ""), "wake": bool(live.get("wake")) and online,
-                    "stats": st or {}, "stats_ago": int(now - st_ts) if st_ts else None})
+                    "stats": st or {}, "stats_ago": int(now - st_ts) if st_ts else None,
+                    "banned": dev in _mod()["banned"]})
     out.sort(key=lambda d: (not d["online"], -(d["seen"] or 0)))
     return JSONResponse({"devices": out}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/devices/{dev}/{action}")
+async def devices_mod(dev: str, action: str, request: Request):
+    """Knoepfe im Geraete-Fenster: kick (abmelden), ban (sperren), unban (entsperren)."""
+    if not _DEVICE_RE.match(dev):
+        return JSONResponse({"detail": "Ungueltige Geraete-ID"}, status_code=400)
+    if action in ("kick", "ban") and dev == _device_id(request):
+        return JSONResponse({"detail": "Das eigene Geraet kann man nicht rauswerfen"}, status_code=400)
+    by = _dev_name(_device_id(request))
+    if action == "kick":
+        msg = device_kick(dev, by=by)
+    elif action == "ban":
+        msg = device_kick(dev, ban=True, by=by)
+    elif action == "unban":
+        msg = device_unban(dev)
+    else:
+        return JSONResponse({"detail": "Unbekannt"}, status_code=400)
+    event(msg)
+    return JSONResponse({"ok": True, "message": msg})
 
 
 @app.delete("/j/devices/{dev}")
