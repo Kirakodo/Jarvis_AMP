@@ -219,6 +219,11 @@ So geht's:
 - **Im normalen HUD** irgendwohin ins Fenster. Unten rechts fragt Jarvis „Soll ich es dir zusammenfassen?“, **Öffnen** zeigt das Fenster.
 - Später wieder öffnen: **Gedächtnis → Dateien und Fotos → Öffnen**.
 
+**Mehrere Dateien auf einmal:** Beliebig viele Dateien gleichzeitig ziehen (am PC auch einen ganzen Ordner auf den Kreis,
+höchstens 100 Dateien), am Handy über **Mehr → Dokument** mehrere auswählen oder aus einer App mehrere teilen. Im Fenster
+steht oben eine Liste aller Dateien (Haken = im Gedächtnis), **+ Dateien** fügt weitere hinzu, **Alle ins Gedächtnis**
+lernt alle auf einmal (wartet, bis jede eingelesen ist). Im HUD geht das auch direkt aus dem Hinweis unten rechts.
+
 Das Fenster zeigt links die **Beschreibung** (Was ist das, Zusammenfassung, wichtigste Punkte, Daten/Fristen/Beträge,
 Was ist zu tun) und rechts **Fragen zum Dokument** (freie Frage oder Schnellknöpfe). Jarvis antwortet nur aus dem
 Dokument und sagt, wenn etwas nicht drinsteht. Ein weiteres Dokument kann direkt ins Fenster gezogen werden.

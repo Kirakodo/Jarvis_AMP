@@ -4166,7 +4166,7 @@ const FILES = {
 /* ---------- Dokument-Fenster (Drag & Drop aufs HUD) ---------- */
 const DOC = {
   async drop(list) {
-    let last = null;
+    const got = [];
     for (const f of list) {
       const { blob, name } = await shrinkImage(f);
       const fd = new FormData(); fd.append("file", blob, name); fd.append("learn", "0"); fd.append("origin", "dokument");
@@ -4174,22 +4174,46 @@ const DOC = {
       try {
         const r = await fetch("/j/files", { method: "POST", body: fd }); const j = await r.json().catch(() => ({}));
         if (!r.ok || !j.ok) { SFX.play("error"); toast(j.msg || "Hochladen fehlgeschlagen"); continue; }
-        last = { id: j.id, name: j.name || name };
+        if (!got.some(g => g.id === j.id)) got.push({ id: j.id, name: j.name || name });
+        if (list.length > 1) toast(`${got.length}/${list.length} hochgeladen`);
       } catch { SFX.play("error"); toast("Server nicht erreichbar"); }
     }
-    if (last) this.offer(last, list.length);
+    if (got.length) this.offer(got);
   },
-  offer(d, n) {
-    const box = $("#doc-offer");
-    box.innerHTML = `<b>„${escapeHtml(d.name)}“</b>${n > 1 ? ` (und ${n - 1} weitere)` : ""} habe ich. Soll ich es dir zusammenfassen? Danach kannst du Fragen dazu stellen.
-      <div class="row"><button class="small-btn" data-x="later">Später</button><button class="small-btn" data-x="open">Öffnen</button></div>`;
+  offer(got) {
+    const box = $("#doc-offer"), d = got[0], n = got.length;
+    box.innerHTML = (n > 1 ? `<b>${n} Dateien</b> habe ich. Soll ich sie dir zusammenfassen? Du kannst Fragen dazu stellen oder alle auf einmal ins Gedächtnis nehmen.`
+      : `<b>„${escapeHtml(d.name)}“</b> habe ich. Soll ich es dir zusammenfassen? Danach kannst du Fragen dazu stellen.`) +
+      `<div class="row"><button class="small-btn" data-x="later">Später</button>${n > 1 ? '<button class="small-btn" data-x="learn">Alle ins Gedächtnis</button>' : ""}<button class="small-btn" data-x="open">Öffnen</button></div>`;
     box.hidden = false; SFX.play("confirm");
-    box.onclick = e => { const x = e.target.dataset.x; if (!x) return; box.hidden = true; clearTimeout(this._t); if (x === "open") this.open(d.id); };
+    box.onclick = e => { const x = e.target.dataset.x; if (!x) return; box.hidden = true; clearTimeout(this._t);
+      if (x === "open") this.open(got.map(g => g.id)); else if (x === "learn") this.learnAll(got); };
     clearTimeout(this._t); this._t = setTimeout(() => { box.hidden = true; }, 30000);
   },
-  open(id) {
+  // Mehrere Dateien direkt lernen (wartet, bis jede eingelesen ist)
+  async learnAll(got) {
+    let ok = 0;
+    for (const g of got) {
+      toast(`Lerne ${ok + 1}/${got.length}: „${g.name}“…`);
+      try {
+        for (let k = 0; k < 90; k++) {
+          const d = await (await fetch(`/j/files/${g.id}`, { cache: "no-store" })).json();
+          if (d.status !== "verarbeite") break;
+          await new Promise(r => setTimeout(r, 2000));
+        }
+        const j = await (await jpost(`/j/files/${g.id}/learn`, { on: true })).json();
+        if (j.ok) ok++;
+      } catch {}
+    }
+    SFX.play(ok === got.length ? "confirm" : "error");
+    toast(ok === got.length ? `Alle ${ok} Dateien sind im Gedächtnis.` : `${ok} von ${got.length} Dateien gelernt.`);
+    if (!$("#mem-dlg").hidden) FILES.load();
+  },
+  open(ids) {
     $("#doc-offer").hidden = true;
-    $("#doc-dlg").innerHTML = `<iframe src="/doc?id=${encodeURIComponent(id)}&embed=1" title="Dokument"></iframe>`;
+    const list = String(ids).split(",").map(x => parseInt(x, 10)).filter(x => x > 0);
+    if (!list.length) return;
+    $("#doc-dlg").innerHTML = `<iframe src="/doc?id=${list[0]}${list.length > 1 ? "&ids=" + list.join(",") : ""}&embed=1" title="Dokument"></iframe>`;
     $("#doc-dlg").hidden = false; $("#doc-bg").hidden = false;
   },
   close() { $("#doc-dlg").hidden = true; $("#doc-bg").hidden = true; $("#doc-dlg").innerHTML = ""; if (!$("#mem-dlg").hidden) FILES.load(); },
