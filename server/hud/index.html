@@ -2351,17 +2351,23 @@ const KG = (() => {
 
   async function open(on) {
     S.open = on; document.body.classList.toggle("kg-open", on);
+    clearInterval(S.poll);
     if (!on) { cancelAnimationFrame(S.raf); return; }
     resize(); loop();
-    if (!S.loaded) await load();
+    await load(true);  // bei jedem Öffnen neu laden (vorher nur beim ersten Mal -> neues Wissen erschien nie)
+    S.poll = setInterval(() => { if (S.open && !document.hidden) load(true); }, 60000);
   }
 
-  async function load() {
-    $("#kg-stats").textContent = "Lade Gedächtnis…";
+  async function load(quiet) {
+    if (!quiet || !S.loaded) $("#kg-stats").textContent = "Lade Gedächtnis…";
     try {
       const r = await fetch("/graph", { cache: "no-store" });
       if (!r.ok) throw new Error("HTTP " + r.status);
-      setData(await r.json());
+      const d = await r.json();
+      const sig = (d.nodes || []).map(n => n.id).join("|") + "#" + (d.edges || []).length;
+      if (quiet && S.loaded && sig === S.sig) return;  // nichts Neues: Ansicht nicht stören
+      S.sig = sig;
+      setData(d);
     } catch (err) {
       $("#kg-stats").textContent = "Nicht erreichbar";
       showEmpty("Gedächtnis nicht erreichbar", "Der Jarvis-Server antwortet gerade nicht. Später mit ↻ neu laden.");
@@ -2384,7 +2390,7 @@ const KG = (() => {
     S.sel = -1; S.hover = -1; $("#kg-card").hidden = true;
     const counts = {}; for (const n of S.nodes) counts[n.type] = (counts[n.type] || 0) + 1; S.counts = counts;
     renderFilters();
-    $("#kg-stats").textContent = `${S.nodes.length} Knoten · ${S.edges.length} Verbindungen`;
+    $("#kg-stats").textContent = `${S.nodes.length} Knoten · ${S.edges.length} Verbindungen` + (d.facts ? ` · ${d.facts} Einträge im Gedächtnis` : "");
     if (!S.nodes.length) showEmpty("Noch leer", "Jarvis hat noch nichts gespeichert. Erzähl ihm etwas über dich, dann wächst das Netz.");
     else $("#kg-empty").hidden = true;
     S.alpha = 1;
