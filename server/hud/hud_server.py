@@ -1686,6 +1686,38 @@ def chat_system_prompt() -> str:
             f"Heute ist {_WEEKDAYS[now.weekday()]}, der {now:%d.%m.%Y}, es ist {now:%H:%M} Uhr.")
 
 
+CHAT_DOC_CHARS = 24000
+
+
+async def _chat_docs(hist: list[dict], q: str) -> str:
+    """Links aus dem Gespraech, die Jarvis schon eingelesen hat: deren Inhalt fuer Rueckfragen mitgeben
+    (sonst behauptet die KI, sie koenne den Link nicht oeffnen)."""
+    urls: list[str] = []
+    for m in reversed(hist):
+        if m["role"] == "user":
+            for u in _URL_RE.findall(m["content"]):
+                u = u.rstrip(").,;:!?\"'>")
+                if u not in urls:
+                    urls.append(u)
+    out, left = [], CHAT_DOC_CHARS
+    for u in urls[:3]:
+        f = _q("SELECT * FROM files WHERE url=? AND status IN ('fertig', 'kein Text') ORDER BY ts DESC LIMIT 1", (u,), one=True)
+        if not f:
+            continue
+        text = (await _file_text(f)).strip()
+        if not text:
+            continue
+        part = _doc_pick(text, q, 8)[:left]
+        out.append(f"### {f['name']} (Link: {u})\n{part}")
+        left -= len(part)
+        if left < 2000:
+            break
+    if not out:
+        return ""
+    return ("Diese Links aus dem Gespräch hast du bereits geöffnet und gelesen. Ihr Inhalt steht hier; "
+            "beantworte Fragen dazu aus diesem Inhalt und sag nicht, du könntest Links nicht öffnen:\n\n" + "\n\n".join(out))
+
+
 @app.post("/j/chat")
 async def j_chat(request: Request):
     """Normales Gespraech: externe KI in der gewaehlten Reihenfolge. Klappt keine, sagt die Antwort {"local": true}
@@ -1713,6 +1745,13 @@ async def j_chat(request: Request):
         ctx = ""
     if ctx:
         system += "\n\n" + ctx
+    try:
+        docs = await _chat_docs(hist, text)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Chat-Dokumente: {exc}", flush=True)
+        docs = ""
+    if docs:
+        system += "\n\n" + docs
     ha_on = _ha_ready()
     msgs = [{"role": "system", "content": system + (HA_CHAT_HINT if ha_on else "")}] + hist
     errors = {}
@@ -5028,6 +5067,17 @@ async def learn_once() -> dict:
             out["facts"] += n
             if out["docs"] >= 2:
                 break
+    # Frueher unlesbare Dateien (z. B. gescannte PDFs von vor der Scan-Erkennung) erneut versuchen: je Lauf 1, je Datei hoechstens 3x
+    tries = {str(k): v for k, v in (_kv_get("unread_retry", {}) or {}).items()}
+    for f in _q("SELECT * FROM files WHERE status IN ('kein Text', 'Fehler') ORDER BY ts DESC LIMIT 50"):
+        n, last = (tries.get(str(f["id"])) or [0, 0])[:2]
+        if n >= 3 or time.time() - last < 6 * 3600:
+            continue
+        tries[str(f["id"])] = [n + 1, time.time()]
+        _kv_set("unread_retry", tries)
+        if await _file_text(f):
+            out["reread"] = out.get("reread", 0) + 1
+        break
     # Gespraeche: in Paketen, sobald eine Unterhaltung 5 Minuten ruht
     last_m = int(_kv_get("learn_msg", 0) or 0)
     msgs = _q("SELECT id, ts, role, content FROM messages WHERE id>? ORDER BY id LIMIT 60", (last_m,))
@@ -5829,19 +5879,24 @@ async def _file_text(f: dict) -> str:
     """Text einer Datei: gespeichert, sonst (aeltere Dateien) neu auslesen und speichern."""
     tp = _file_text_path(f)
     try:
-        return tp.read_text(encoding="utf-8")
+        text = tp.read_text(encoding="utf-8")
+        how = "nachträglich gelesen" if f.get("status") in ("kein Text", "Fehler") else (f.get("how") or "")
     except OSError:
-        pass
-    path = Path(f["path"])
-    if not path.is_file():
-        return ""
-    text, _how = await _file_extract(path, f["name"], f["mime"])
-    text = (text or "").strip()
+        path = Path(f["path"])
+        if not path.is_file():
+            return ""
+        text, how = await _file_extract(path, f["name"], f["mime"])
+        text = (text or "").strip()
+        if text:
+            try:
+                tp.write_text(text, encoding="utf-8")
+            except OSError:
+                pass
     if text:
-        try:
-            tp.write_text(text, encoding="utf-8")
-        except OSError:
-            pass
+        if f.get("status") in ("kein Text", "Fehler"):
+            # Frueher nicht lesbar (z. B. gescanntes PDF vor der Scan-Erkennung): jetzt Status, Zusammenfassung, Gedaechtnis nachziehen
+            _q("UPDATE files SET status=?, how=?, chars=? WHERE id=?", ("fertig", how, len(text), f["id"]))
+            asyncio.create_task(_file_finish(f, text, how))
     return text
 
 
@@ -5916,6 +5971,26 @@ def _file_forget(fid: int) -> None:
     _graph_cache["t"] = 0.0
 
 
+async def _file_finish(f: dict, text: str, how: str) -> None:
+    """Nach dem Auslesen: Kurz-Zusammenfassung, Gedaechtnis (falls an), Status speichern."""
+    fid = f["id"]
+    kind = "foto" if Path(f["path"]).suffix.lower() in IMG_EXT else "datei"
+    summary = ""
+    if text and kind == "datei" and len(text) > 600:
+        r = await ai_chat([{"role": "system", "content": "Fasse in ein bis zwei Sätzen auf Deutsch zusammen, worum es in diesem Dokument geht. Nur die Zusammenfassung."},
+                           {"role": "user", "content": f"Datei: {f['name']}\n\n{text[:8000]}"}], max_tokens=160, temperature=0.2, timeout=90)
+        summary = (r.get("text") or "").strip()
+    elif text:
+        summary = text[:300]
+    if f.get("learned", 1):
+        _file_learn(f, text, summary)
+        if text:
+            await _file_facts(f, text)
+    st = "fertig" if text else "kein Text"
+    _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
+    emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
+
+
 async def _file_process(fid: int) -> None:
     f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
     if not f:
@@ -5929,21 +6004,7 @@ async def _file_process(fid: int) -> None:
                 _file_text_path(f).write_text(text, encoding="utf-8")
             except OSError:
                 pass
-        kind = "foto" if path.suffix.lower() in IMG_EXT else "datei"
-        summary = ""
-        if text and kind == "datei" and len(text) > 600:
-            r = await ai_chat([{"role": "system", "content": "Fasse in ein bis zwei Sätzen auf Deutsch zusammen, worum es in diesem Dokument geht. Nur die Zusammenfassung."},
-                               {"role": "user", "content": f"Datei: {f['name']}\n\n{text[:8000]}"}], max_tokens=160, temperature=0.2, timeout=90)
-            summary = (r.get("text") or "").strip()
-        elif text:
-            summary = text[:300]
-        if f.get("learned", 1):
-            _file_learn(f, text, summary)
-            if text:
-                await _file_facts(f, text)
-        st = "fertig" if text else "kein Text"
-        _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
-        emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
+        await _file_finish(f, text, how)
     except Exception as exc:  # noqa: BLE001
         _q("UPDATE files SET status=?, how=? WHERE id=?", ("Fehler", str(exc)[:200], fid))
         emit("files", {"id": fid, "name": f["name"], "status": "Fehler"})
@@ -6090,8 +6151,10 @@ async def _youtube_text(url: str) -> str:
 def _store_file(raw: bytes, name: str, mime: str, origin: str, learned: int, url: str = "", ext: str = "") -> dict:
     """Wie ein Upload speichern und einlesen (gleicher Inhalt = vorhandener Eintrag)."""
     sha = _hashlib.sha256(raw).hexdigest()
-    old = _q("SELECT id, name, status FROM files WHERE sha=?", (sha,), one=True)
+    old = _q("SELECT id, name, status, url FROM files WHERE sha=?", (sha,), one=True)
     if old:
+        if url and not old.get("url"):  # dieselbe Datei kam schon als Upload: Link merken (fuer Rueckfragen im Chat)
+            _q("UPDATE files SET url=? WHERE id=?", (url[:2000], old["id"]))
         return {"ok": True, "id": old["id"], "name": old["name"], "status": old["status"], "known": True}
     ext = ext or Path(name).suffix.lower()
     path = FILES_DIR / sha[:2] / (sha + ext)
@@ -6246,7 +6309,7 @@ async def link_add(url: str, learn: int = 0, origin: str = "link") -> dict:
         title, text = _page_text(_decode(raw), final)
         if len(text) < 300:
             return {"ok": False, "msg": "Auf der Seite steht kaum Text (vielleicht nur mit Anmeldung oder JavaScript lesbar)."}
-        return _store_file(text.encode("utf-8"), f"{(title or host)[:150]} · {host}", "text/plain", origin, learn, final, ".txt")
+        return _store_file(text.encode("utf-8"), f"{(title or host)[:150]} · {host}", "text/plain", origin, learn, url, ".txt")
     # Datei-Link (PDF, Word, Bild, Audio ...): Dateiname aus der Antwort oder der Adresse
     m = _re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", cdisp, _re.I)
     name = unquote(m.group(1)) if m else (hint or unquote(Path(urlsplit(final).path).name or ""))
@@ -6256,7 +6319,7 @@ async def link_add(url: str, learn: int = 0, origin: str = "link") -> dict:
     name = Path(name).name or f"{host}{ext}"
     if not Path(name).suffix and ext:
         name += ext
-    return _store_file(raw, name, ctype or _mimetypes.guess_type(name)[0] or "application/octet-stream", origin, learn, final if fetch == url else url, ext)
+    return _store_file(raw, name, ctype or _mimetypes.guess_type(name)[0] or "application/octet-stream", origin, learn, url, ext)
 
 
 @app.post("/j/files/url")
