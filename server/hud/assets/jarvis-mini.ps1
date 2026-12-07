@@ -153,6 +153,25 @@ public static class Hud {
         return (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(txt);
     }
 
+    // Link (Webseite, Datei-Link, Video) vom Server einlesen lassen
+    public static Dictionary<string, object> UploadLink(string url) {
+        HttpWebRequest r = (HttpWebRequest)WebRequest.Create(Url + "j/files/url");
+        r.Method = "POST"; r.Timeout = 300000; r.ReadWriteTimeout = 300000; r.Proxy = null;
+        r.Headers["X-Jarvis-Device"] = "mini-bubble";
+        byte[] b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "url", url }, { "origin", "mini" } }));
+        r.ContentType = "application/json"; r.ContentLength = b.Length;
+        using (Stream s = r.GetRequestStream()) s.Write(b, 0, b.Length);
+        string txt;
+        try {
+            using (WebResponse resp = r.GetResponse())
+            using (StreamReader rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) txt = rd.ReadToEnd();
+        } catch (WebException ex) {
+            if (ex.Response == null) throw;
+            using (StreamReader rd = new StreamReader(ex.Response.GetResponseStream(), Encoding.UTF8)) txt = rd.ReadToEnd();
+        }
+        return (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(txt);
+    }
+
     // Dokument-Fenster als eigenes Edge-App-Fenster (der Kreis bleibt), sonst im Standard-Browser
     // ids: eine Nummer oder mehrere mit Komma ("4,5,6": Liste oben im Dokument-Fenster)
     public static void OpenDoc(string ids) {
@@ -354,7 +373,7 @@ public class Bubble : Form {
 
     // ---------- Dokumente per Drag & Drop ----------
     protected override void OnDragEnter(DragEventArgs e) {
-        if (e.Data.GetDataPresent(DataFormats.FileDrop) && !uploading) { e.Effect = DragDropEffects.Copy; fileOver = true; }
+        if ((e.Data.GetDataPresent(DataFormats.FileDrop) || DropLink(e.Data) != null) && !uploading) { e.Effect = DragDropEffects.Copy; fileOver = true; }
         else e.Effect = DragDropEffects.None;
         base.OnDragEnter(e);
     }
@@ -363,7 +382,23 @@ public class Bubble : Form {
         fileOver = false;
         string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
         if (files != null && files.Length > 0) StartUpload(files);
+        else { string link = DropLink(e.Data); if (link != null) StartUpload(new string[] { link }); }
         base.OnDragDrop(e);
+    }
+    // Link aus dem Browser (Adressleiste oder Link auf der Seite) auf den Kreis gezogen
+    static string DropLink(IDataObject d) {
+        try {
+            string t = null;
+            if (d.GetDataPresent("UniformResourceLocatorW")) {
+                MemoryStream ms = d.GetData("UniformResourceLocatorW") as MemoryStream;
+                if (ms != null) t = Encoding.Unicode.GetString(ms.ToArray()).TrimEnd('\0');
+            }
+            if (t == null && d.GetDataPresent(DataFormats.UnicodeText)) t = d.GetData(DataFormats.UnicodeText) as string;
+            if (t == null) return null;
+            t = t.Trim();
+            int i = t.IndexOfAny(new char[] { '\r', '\n', ' ' }); if (i > 0) t = t.Substring(0, i);
+            return (t.StartsWith("http://") || t.StartsWith("https://")) ? t : null;
+        } catch { return null; }
     }
     void PickFile() {
         using (OpenFileDialog d = new OpenFileDialog()) {
@@ -381,6 +416,7 @@ public class Bubble : Form {
             // Ordner: alle Dateien darin (auch Unterordner), hoechstens 100
             List<string> all = new List<string>();
             foreach (string f in files) {
+                if (f.StartsWith("http://") || f.StartsWith("https://")) { all.Add(f); continue; }
                 if (Directory.Exists(f)) {
                     try { foreach (string x in Directory.GetFiles(f, "*", SearchOption.AllDirectories)) { string fn = Path.GetFileName(x); if (!fn.StartsWith(".") && !fn.StartsWith("~$")) all.Add(x); } } catch { }
                 } else all.Add(f);
@@ -391,8 +427,9 @@ public class Bubble : Form {
                 n++;
                 if (all.Count > 1) { int k = n; int tot = all.Count; UI(delegate { balloon.Say("Lese ein: " + k + " von " + tot + " ...", Bounds); }); }
                 try {
-                    if (new FileInfo(f).Length > 25L * 1024 * 1024) { err = Path.GetFileName(f) + " ist zu gro\u00df (h\u00f6chstens 25 MB)."; continue; }
-                    Dictionary<string, object> j = Hud.Upload(f);
+                    bool isLink = f.StartsWith("http://") || f.StartsWith("https://");
+                    if (!isLink && new FileInfo(f).Length > 25L * 1024 * 1024) { err = Path.GetFileName(f) + " ist zu gro\u00df (h\u00f6chstens 25 MB)."; continue; }
+                    Dictionary<string, object> j = isLink ? Hud.UploadLink(f) : Hud.Upload(f);
                     if (j.ContainsKey("ok") && Convert.ToBoolean(j["ok"])) {
                         string sid = Convert.ToString(j["id"]); if (!got.Contains(sid)) got.Add(sid);
                         if (name.Length == 0) name = j.ContainsKey("name") && j["name"] != null ? j["name"].ToString() : Path.GetFileName(f); ok++;

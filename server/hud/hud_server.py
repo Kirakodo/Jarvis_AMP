@@ -4506,6 +4506,8 @@ def _p3_init() -> None:
         cols = {r[1] for r in con.execute("PRAGMA table_info(files)").fetchall()}
         if "learned" not in cols:  # 1 = Inhalt steht im Gedaechtnis (bisher immer)
             con.execute("ALTER TABLE files ADD COLUMN learned INTEGER DEFAULT 1")
+        if "url" not in cols:  # Quelle bei Links (Webseite, Datei-Link, Video)
+            con.execute("ALTER TABLE files ADD COLUMN url TEXT")
 
 
 def _local_ts(day: str, end: bool = False) -> float | None:
@@ -5281,7 +5283,13 @@ DOC_EXT = TEXT_EXT | IMG_EXT | OFFICE_EXT | MEDIA_EXT | {".pdf"}
 _WEB_IMG = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 BLOCK_EXT = {".exe", ".dll", ".msi", ".sys", ".com", ".scr", ".lnk", ".iso", ".img", ".dmg", ".apk"}
 _VISION_PROMPT = ("Beschreibe dieses Bild auf Deutsch für ein persönliches Gedächtnis: Was ist zu sehen (Personen, Orte, "
-                  "Gegenstände, Situation)? Gib jeden sichtbaren Text wörtlich wieder. Höchstens 150 Wörter.")
+                  "Gegenstände, Situation)? Höchstens 150 Wörter. Ist Text zu sehen (Brief, Rechnung, Schild, Bildschirm), "
+                  "gib ihn danach unter „Text:“ vollständig und wörtlich wieder, auch wenn er lang ist.")
+# Gescannte Dokumente (PDF ohne Textebene, Foto eines Briefs): nur den Text abschreiben
+_SCAN_PROMPT = ("Das ist eine gescannte Dokumentseite. Schreib den gesamten Text wörtlich und vollständig ab, in der Reihenfolge "
+                "der Seite. Behalte Überschriften, Aufzählungen und Tabellen bei (Tabellen als Zeilen mit „ | “ zwischen den Spalten, "
+                "Preislisten als „Posten | Betrag“). Nichts zusammenfassen, nichts weglassen, nichts erfinden. Unleserliches als [unleserlich]. "
+                "Nur der Text, ohne Einleitung.")
 
 
 def _xml_text(xml: str, para: str) -> str:
@@ -5334,7 +5342,7 @@ async def _gemini_file_text(raw: bytes, mime: str, prompt: str) -> str:
         return ""
 
 
-async def vision_describe(raw: bytes, mime: str) -> tuple[str, str]:
+async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500) -> tuple[str, str]:
     """Bild beschreiben: zuerst lokales Bild-Modell (falls eingetragen), sonst externes Modell."""
     s = _secrets_load()
     b64 = base64.b64encode(raw).decode()
@@ -5342,7 +5350,7 @@ async def vision_describe(raw: bytes, mime: str) -> tuple[str, str]:
         try:
             async with httpx.AsyncClient(timeout=240.0) as c:
                 r = await c.post(OLLAMA + "/api/chat", json={"model": s["vision_model"], "stream": False, "think": False,
-                                                             "messages": [{"role": "user", "content": _VISION_PROMPT, "images": [b64]}]})
+                                                             "messages": [{"role": "user", "content": prompt or _VISION_PROMPT, "images": [b64]}]})
             r.raise_for_status()
             txt = _strip_think(r.json().get("message", {}).get("content", ""))
             if len(txt) > 20:
@@ -5352,8 +5360,8 @@ async def vision_describe(raw: bytes, mime: str) -> tuple[str, str]:
     for conf in _ai_confs():
         if not conf["model"]:
             continue
-        body = {"model": conf["model"], "max_tokens": 500, "messages": [{"role": "user", "content": [
-            {"type": "text", "text": _VISION_PROMPT}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]}
+        body = {"model": conf["model"], "max_tokens": max_tokens, "messages": [{"role": "user", "content": [
+            {"type": "text", "text": prompt or _VISION_PROMPT}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]}
         try:
             async with httpx.AsyncClient(timeout=120.0) as c:
                 r = await c.post(conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf))
@@ -5367,6 +5375,75 @@ async def vision_describe(raw: bytes, mime: str) -> tuple[str, str]:
         except Exception as exc:  # noqa: BLE001
             print(f"Bild extern {conf['provider']}: {exc}", flush=True)
     return "", ""
+
+
+SCAN_MAX_PAGES = int(os.environ.get("JARVIS_SCAN_PAGES", "30"))
+
+
+def _pdf_page_images(path: Path) -> list[tuple[bytes, str]]:
+    """Seiten eines gescannten PDFs als Bilder: mit pdftoppm gerendert (falls vorhanden), sonst das groesste eingebettete Bild je Seite."""
+    out: list[tuple[bytes, str]] = []
+    if _shutil.which("pdftoppm"):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                _subprocess.run(["pdftoppm", "-r", "200", "-jpeg", "-l", str(SCAN_MAX_PAGES), str(path), str(Path(tmp) / "p")],
+                                capture_output=True, timeout=300)
+                for f in sorted(Path(tmp).glob("p*.jpg"), key=lambda x: int(_re.findall(r"\d+", x.stem)[-1])):
+                    out.append((f.read_bytes(), "image/jpeg"))
+            except Exception:  # noqa: BLE001
+                out = []
+        if out:
+            return out
+    try:
+        import pypdf  # optional
+        for page in pypdf.PdfReader(str(path)).pages[:SCAN_MAX_PAGES]:
+            best = None
+            for im in page.images:
+                if best is None or len(im.data) > len(best.data):
+                    best = im
+            if best is not None:
+                ext = Path(best.name).suffix.lower()
+                mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".jp2": "image/jp2",
+                        ".tif": "image/tiff", ".tiff": "image/tiff"}.get(ext, "image/png")
+                out.append((best.data, mime))
+    except Exception as exc:  # noqa: BLE001
+        print(f"PDF-Seitenbilder: {exc}", flush=True)
+    return out
+
+
+def _ocr_bytes(raw: bytes, suffix: str) -> str:
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as t:
+        t.write(raw)
+    try:
+        return _ocr(Path(t.name))
+    finally:
+        Path(t.name).unlink(missing_ok=True)
+
+
+async def _pdf_scan_text(path: Path) -> tuple[str, str]:
+    pages = await asyncio.to_thread(_pdf_page_images, path)
+    if not pages:
+        return "", ""
+    texts, hows = [], set()
+    for i, (img, mime) in enumerate(pages):
+        if mime not in _WEB_IMG or len(img) > 4_500_000:  # Bild-KIs nehmen nur JPEG/PNG/WEBP/GIF bis ~5 MB
+            conv = await asyncio.to_thread(_img_to_jpeg, img)
+            if conv:
+                img, mime = conv, "image/jpeg"
+        txt, how = ("", "")
+        if mime in _WEB_IMG:
+            txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000)
+        if not txt:
+            txt = await asyncio.to_thread(_ocr_bytes, img, ".jpg" if mime == "image/jpeg" else ".png")
+            how = "Texterkennung" if txt else ""
+        if how:
+            hows.add(_PROV_NAMES.get(how, how))
+        texts.append((f"--- Seite {i + 1} ---\n" if len(pages) > 1 else "") + (txt or "[Seite nicht lesbar]"))
+    if not hows:
+        return "", ""
+    return "\n\n".join(texts).strip(), f"gescanntes PDF, {len(pages)} Seite{'n' if len(pages) > 1 else ''} ({', '.join(sorted(hows))})"
 
 
 def _chunks(text: str, size: int = 1200, overlap: int = 150) -> list[str]:
@@ -5681,7 +5758,11 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
             return txt, "pdf lokal"
         txt = await _gemini_file_text(raw, "application/pdf", "Gib den vollständigen Text dieses Dokuments wieder. "
                                                               "Bilder kurz in eckigen Klammern beschreiben. Nur der Text.")
-        return txt, "pdf extern (Gemini)" if txt else "pdf ohne Text"
+        if txt:
+            return txt, "pdf extern (Gemini)"
+        # Gescannt (nur Bilder) und Gemini nicht verfuegbar: Seiten als Bilder an Texterkennung bzw. Bild-KI (z. B. Claude)
+        txt, how = await _pdf_scan_text(path)
+        return (txt, how) if txt else ("", "gescanntes PDF: keine Bild-KI erreichbar (externe KI oder Bild-Modell einrichten)")
     if ext in IMG_EXT:
         mime = mime if mime.startswith("image/") else (_mimetypes.guess_type(name)[0] or "image/jpeg")
         ocr = await asyncio.to_thread(_ocr, path)
@@ -5875,7 +5956,7 @@ async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("
 
 @app.get("/j/files")
 async def files_list(limit: int = 200):
-    rows = _q("SELECT id, ts, name, mime, size, status, how, summary, chars, origin, learned FROM files ORDER BY ts DESC LIMIT ?", (max(1, min(1000, limit)),))
+    rows = _q("SELECT id, ts, name, mime, size, status, how, summary, chars, origin, learned, url FROM files ORDER BY ts DESC LIMIT ?", (max(1, min(1000, limit)),))
     return JSONResponse({"files": rows, "ocr": bool(_shutil.which("tesseract")),
                          "vision": _secrets_load().get("vision_model") or "", "external": bool(_ai_confs())},
                         headers={"Cache-Control": "no-store"})
@@ -5910,6 +5991,163 @@ async def files_del(fid: int):
     return JSONResponse({"ok": True})
 
 
+
+# ---------------- Links: Webseite, Datei-Link oder Video wie ein Dokument behandeln ----------------
+_URL_RE = _re.compile(r"https?://[^\s<>\"']+", _re.I)
+_YT_RE = _re.compile(r"^https?://(www\.|m\.)?(youtube\.com/(watch|shorts|live)|youtu\.be/)", _re.I)
+_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+
+def _url_public(url: str) -> bool:
+    """Nur oeffentliche Adressen abrufen (nicht den Server selbst oder das Heimnetz)."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    try:
+        host = urlsplit(url).hostname or ""
+        if not host or host.lower() in ("localhost",) or host.lower().endswith((".local", ".internal", ".lan")):
+            return False
+        try:
+            infos = _socket.getaddrinfo(host, None)
+        except _socket.gaierror:
+            return True  # Name nicht aufloesbar: der Abruf scheitert dann selbst mit klarer Meldung
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0].split("%")[0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+                return False
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _page_text(html: str, url: str) -> tuple[str, str]:
+    """Lesbarer Text einer Webseite: Titel + Hauptinhalt (article/main bevorzugt), ohne Menues und Skripte."""
+    title = ""
+    for pat in (r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', r"(?is)<title[^>]*>(.*?)</title>"):
+        m = _re.search(pat, html)
+        if m and m.group(1).strip():
+            title = _html.unescape(_re.sub(r"\s+", " ", m.group(1))).strip()
+            break
+    desc = _re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)', html, _re.I)
+    body = _re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header|aside|form|iframe|template)\b[^>]*>.*?</\1>", " ", html)
+    body = _re.sub(r"(?s)<!--.*?-->", " ", body)
+    for tag in ("article", "main"):
+        m = _re.findall(rf"(?is)<{tag}\b[^>]*>(.*?)</{tag}>", body)
+        if m and sum(len(x) for x in m) > 1500:
+            body = "\n".join(m)
+            break
+    body = _re.sub(r"(?i)<br\s*/?>|</(p|div|h[1-6]|li|tr|section|article|blockquote|pre|table)>", "\n", body)
+    body = _re.sub(r"(?i)<li\b[^>]*>", "\n- ", body)
+    body = _re.sub(r"(?i)<h([1-6])\b[^>]*>", lambda mm: "\n" + "#" * int(mm.group(1)) + " ", body)
+    text = _html.unescape(_re.sub(r"<[^>]+>", " ", body))
+    lines = [_re.sub(r"[ \t ]+", " ", ln).strip() for ln in text.splitlines()]
+    text = _re.sub(r"\n{3,}", "\n\n", "\n".join(ln for ln in lines if ln and ln not in ("-", "#")))
+    head = f"Quelle: {url}\nTitel: {title}\n" + (f"Beschreibung: {_html.unescape(desc.group(1)).strip()}\n" if desc else "")
+    return title, head + "\n" + text.strip()
+
+
+async def _youtube_text(url: str) -> str:
+    """Video-Link: Gemini schaut das Video direkt (Beschreibung + Abschrift)."""
+    sec = _secrets_load()
+    key = sec.get("ai_gemini_key")
+    if not key:
+        return ""
+    body = {"contents": [{"parts": [{"file_data": {"file_uri": url}}, {"text": (
+        "Beschreibe dieses Video auf Deutsch: Titel, worum es geht, wichtigste Aussagen als Stichpunkte. "
+        "Danach unter „Abschrift:“ das Gesprochene möglichst wörtlich.")}]}]}
+    try:
+        async with httpx.AsyncClient(timeout=240.0) as c:
+            r = await c.post(f"https://generativelanguage.googleapis.com/v1beta/models/{sec.get('ai_gemini_model') or 'gemini-flash-latest'}:generateContent",
+                             json=body, headers={"x-goog-api-key": key})
+        r.raise_for_status()
+        return "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"]).strip()
+    except Exception as exc:  # noqa: BLE001
+        print(f"YouTube über Gemini: {exc}", flush=True)
+        return ""
+
+
+def _store_file(raw: bytes, name: str, mime: str, origin: str, learned: int, url: str = "", ext: str = "") -> dict:
+    """Wie ein Upload speichern und einlesen (gleicher Inhalt = vorhandener Eintrag)."""
+    sha = _hashlib.sha256(raw).hexdigest()
+    old = _q("SELECT id, name, status FROM files WHERE sha=?", (sha,), one=True)
+    if old:
+        return {"ok": True, "id": old["id"], "name": old["name"], "status": old["status"], "known": True}
+    ext = ext or Path(name).suffix.lower()
+    path = FILES_DIR / sha[:2] / (sha + ext)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    fid = _q("INSERT INTO files(ts, name, mime, size, sha, path, status, origin, learned, url) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (time.time(), name[:200], mime, len(raw), sha, str(path), "verarbeite", origin[:40], learned, url[:2000] or None))
+    asyncio.create_task(_file_process(fid))
+    return {"ok": True, "id": fid, "name": name[:200], "status": "verarbeite"}
+
+
+async def link_add(url: str, learn: int = 0, origin: str = "link") -> dict:
+    url = (url or "").strip().rstrip(").,;:!?\"'>")
+    if not _URL_RE.fullmatch(url):
+        return {"ok": False, "msg": "Das ist kein gültiger Link (muss mit http:// oder https:// beginnen)."}
+    if not await asyncio.to_thread(_url_public, url):
+        return {"ok": False, "msg": "Diese Adresse ist nicht öffentlich erreichbar (Heimnetz oder Server selbst)."}
+    from urllib.parse import urlsplit, unquote
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    recent = _q("SELECT id, name, status FROM files WHERE url=? AND ts>? ORDER BY ts DESC LIMIT 1", (url, time.time() - 600), one=True)
+    if recent:
+        return {"ok": True, "id": recent["id"], "name": recent["name"], "status": recent["status"], "known": True}
+    if _YT_RE.match(url):
+        txt = await _youtube_text(url)
+        if not txt:
+            return {"ok": False, "msg": "Videos kann ich nur mit einem Gemini-Schlüssel ansehen (Einstellungen → Verbindungen)."}
+        title = (_re.search(r"(?im)^\W*titel\W*:?\s*(.+)$", txt) or [None, ""])[1].strip(" *#") or "Video"
+        return _store_file(f"Quelle: {url}\n\n{txt}".encode("utf-8"), f"{title[:150]} · {host}", "text/plain", origin, learn, url, ".txt")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=60.0), follow_redirects=True, max_redirects=6,
+                                     headers={"User-Agent": _BROWSER_UA, "Accept-Language": "de-DE,de;q=0.9,en;q=0.7"}) as c:
+            async with c.stream("GET", url) as r:
+                if not await asyncio.to_thread(_url_public, str(r.url)):
+                    return {"ok": False, "msg": "Der Link leitet auf eine nicht öffentliche Adresse weiter."}
+                if r.status_code >= 400:
+                    return {"ok": False, "msg": f"Die Seite antwortet mit Fehler {r.status_code}" + (" (Anmeldung nötig?)" if r.status_code in (401, 403) else "") + "."}
+                raw = b""
+                async for chunk in r.aiter_bytes():
+                    raw += chunk
+                    if len(raw) > MAX_FILE:
+                        return {"ok": False, "msg": "Die Datei hinter dem Link ist zu groß (höchstens 25 MB)."}
+                ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
+                cdisp = r.headers.get("content-disposition", "")
+                final = str(r.url)
+    except httpx.HTTPError as exc:
+        return {"ok": False, "msg": f"Seite nicht erreichbar: {type(exc).__name__}"}
+    if ctype in ("text/html", "application/xhtml+xml") or (not ctype and raw.lstrip()[:15].lower().startswith((b"<!doctype", b"<html"))):
+        title, text = _page_text(_decode(raw), final)
+        if len(text) < 300:
+            return {"ok": False, "msg": "Auf der Seite steht kaum Text (vielleicht nur mit Anmeldung oder JavaScript lesbar)."}
+        return _store_file(text.encode("utf-8"), f"{(title or host)[:150]} · {host}", "text/plain", origin, learn, final, ".txt")
+    # Datei-Link (PDF, Word, Bild, Audio ...): Dateiname aus der Antwort oder der Adresse
+    m = _re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", cdisp, _re.I)
+    name = unquote(m.group(1)) if m else unquote(Path(urlsplit(final).path).name or "")
+    ext = Path(name).suffix.lower() or (_mimetypes.guess_extension(ctype) or "")
+    if ext in BLOCK_EXT:
+        return {"ok": False, "msg": f"Programme ({ext}) nimmt Jarvis nicht an."}
+    name = Path(name).name or f"{host}{ext}"
+    if not Path(name).suffix and ext:
+        name += ext
+    return _store_file(raw, name, ctype or _mimetypes.guess_type(name)[0] or "application/octet-stream", origin, learn, final, ext)
+
+
+@app.post("/j/files/url")
+async def files_url(request: Request):
+    """Link wie ein Dokument einlesen: Webseite (Haupttext), Datei-Link (PDF, Word, Bild ...) oder Video (mit Gemini)."""
+    try:
+        data = await request.json()
+        url = str(data.get("url", ""))[:2000]
+        learn = 1 if str(data.get("learn", "0")).lower() in ("1", "true", "ja") else 0
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    r = await link_add(url, learn, str(data.get("origin") or "link"))
+    if r.get("ok"):
+        event(f"Link eingelesen: {r.get('name')}")
+    return JSONResponse(r, status_code=200 if r.get("ok") else 422)
+
+
 # ---------------- Dokument-Fenster: Beschreibung, Fragen, Gedaechtnis an/aus ----------------
 _DOC_DETAILS_PROMPT = (
     "Du bist Jarvis. Beschreibe dieses Dokument auf Deutsch für deinen Besitzer, klar und knapp, in genau diesen Abschnitten:\n"
@@ -5933,7 +6171,7 @@ def _doc_pick(text: str, q: str, n: int = 10) -> str:
 
 
 def _doc_view(f: dict) -> dict:
-    return {k: f.get(k) for k in ("id", "ts", "name", "mime", "size", "status", "how", "summary", "chars", "origin", "learned")}
+    return {k: f.get(k) for k in ("id", "ts", "name", "mime", "size", "status", "how", "summary", "chars", "origin", "learned", "url")}
 
 
 @app.get("/j/files/{fid}")
