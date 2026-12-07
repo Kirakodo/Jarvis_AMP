@@ -56,6 +56,19 @@ und `memory.db` (Erinnerungen; häufige Begriffe darin werden zu Themen). Gleich
 einem Knoten. Gezeigt werden höchstens die 350 wichtigsten Knoten (änderbar mit `JARVIS_GRAPH_MAX` in `jarvis/data/settings.env`). Am PC holt das lokale HUD das Netz vom Server.
 Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr Jarvis sich merkt.
 
+### Wie Jarvis sein Gedächtnis im Gespräch nutzt
+
+- Was Jarvis dauerhaft über Sie weiß (Vorlieben, Personen, Projekte, Pläne, bis zu 30 Einträge), ist in jedem Gespräch dabei.
+- Dazu kommen bis zu 6 Einträge, die zur Frage passen (mit Datum, der neuere gilt). Die Schwelle steht in `JARVIS_MEM_CTX_MIN` (Standard 0.3).
+- Fällt Gemini für die Suche nach Bedeutung aus (z. B. Kontingent), sucht Jarvis trotzdem in allen Einträgen, auch in denen, die mit einem anderen Modell gespeichert sind.
+- Passt bei „Was weißt du über …“ nichts aus dem Gedächtnis, antwortet Jarvis normal statt „nichts gespeichert“.
+
+### Home Assistant im Gespräch
+
+Wünsche zu Licht, Heizung, Rollläden, Sensoren, Szenen oder Automationen gehen direkt an den Home-Assistant-Helfer.
+Er kennt alle Geräte mit Raum und Zustand, wählt nach Name **und** Raum, fragt bei mehreren gleich passenden Geräten nach
+und sagt nur „erledigt“, wenn er wirklich geschaltet hat. Feste Befehle schalten nur noch sofort, wenn das Gerät eindeutig ist.
+
 ## Inhalt
 
 - `jarvis.kvp`, `jarvisconfig.json`, `jarvisupdates.json`, `jarvisports.json`, `manifest.json`: AMP-Vorlage

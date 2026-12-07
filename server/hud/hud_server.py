@@ -1718,6 +1718,15 @@ async def _chat_docs(hist: list[dict], q: str) -> str:
             "beantworte Fragen dazu aus diesem Inhalt und sag nicht, du könntest Links nicht öffnen:\n\n" + "\n\n".join(out))
 
 
+_HA_LIKELY = _re.compile(
+    r"\b(home ?assistant|automation\w*|szene\w*|skript\w*|sensor\w*|steckdose\w*|thermostat\w*|heizung\w*|heizk\w*|rollladen|rolladen|"
+    r"rollos?|jalousie\w*|luftfeuchtigkeit|helligkeit|dimm\w*|staubsauger\w*|saugroboter\w*|integration\w*)\b|"
+    r"\b(\w*(?<!pf)licht\w*|\w*lampe\w*|\w*leuchte\w*|\w*ventilator\w*|fernseher|tv|radio|garage\w*|klima\w*)\b.*\b(an|aus|ein|auf|zu|heller|dunkler|lauter|leiser|"
+    r"prozent|%|schalt\w*|status|brennt|läuft|laeuft)\b|"
+    r"\b(schalt\w*|mach\w*|dreh\w*|stell\w*)\b.*\b(\w*(?<!pf)licht\w*|\w*lampe\w*|\w*leuchte\w*|\w*ventilator\w*|fernseher|tv|radio|garage\w*|klima\w*)\b|"
+    r"\bwie (warm|kalt|feucht) ist es (im|in der|drinnen|draußen|draussen)\b|\b(raum)?temperatur im\b", _re.I)
+
+
 @app.post("/j/chat")
 async def j_chat(request: Request):
     """Normales Gespraech: externe KI in der gewaehlten Reihenfolge. Klappt keine, sagt die Antwort {"local": true}
@@ -1740,6 +1749,12 @@ async def j_chat(request: Request):
         event(f"Anfrage von {dev}: {t[:80]}{'...' if len(t) > 80 else ''}")
     system = chat_system_prompt()
     try:
+        prof = mem_profile() if _flag(_secrets_load(), "mem_context", True) else ""
+    except Exception:  # noqa: BLE001
+        prof = ""
+    if prof:
+        system += "\n\n" + prof
+    try:
         ctx = (await mem_context_hits(text))[0]
     except Exception:  # noqa: BLE001
         ctx = ""
@@ -1753,6 +1768,14 @@ async def j_chat(request: Request):
     if docs:
         system += "\n\n" + docs
     ha_on = _ha_ready()
+    if ha_on and text and _HA_LIKELY.search(text) and _agent_ok():
+        # Eindeutig Home Assistant: direkt der Agent (vorher erst ein Umweg ueber das Gespraech, das manchmal selbst
+        # "Erledigt" behauptete, ohne etwas zu schalten)
+        conf = next(c for c in _ai_confs() if c["model"])
+        a = await ha_agent(text, hist, _device_id(request))
+        return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"),
+                             "provider": conf["provider"], "model": conf["model"],
+                             "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
     msgs = [{"role": "system", "content": system + (HA_CHAT_HINT if ha_on else "")}] + hist
     errors = {}
     if hist and _flag(_secrets_load(), "chat_external", True):
@@ -3279,6 +3302,17 @@ def _ha_match(phrase: str, states: list[dict], domains: set[str] | None = None) 
 _HA_DEVWORDS = r"licht|lampe|leuchte|steckdose|schalter|ventilator|heizung|rollladen|rolladen|jalousie|rollo|garage|\btor\b|schloss|tür\b|tuer\b|fernseher|\btv\b|radio|musik|szene|thermostat|klima"
 
 
+HA_SURE = 0.85  # feste Befehle nur bei eindeutigem Treffer, sonst entscheidet der Agent mit allen Geraeten
+
+
+def _agent_ok() -> bool:
+    """Externe KI fuer den Home-Assistant-Agenten vorhanden (das lokale Kleinmodell kann keine Werkzeuge bedienen)."""
+    try:
+        return _flag(_secrets_load(), "chat_external", True) and any(c["model"] for c in _ai_confs())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def _ha_intent(text: str, low: str, dev: str) -> dict | None:
     s = _secrets_load()
     if not _ha_ready(s):
@@ -3303,8 +3337,8 @@ async def _ha_intent(text: str, low: str, dev: str) -> dict | None:
         doms = {"sensor", "climate", "weather"} if _re.search(r"warm|kalt|grad|temperatur", low) else \
             {"sensor"} if _re.search(r"feucht|hell", low) else None
         st, sc = _ha_match(_re.sub(r"\b(wie|warm|kalt|feucht|hell|ist|es|welche|temperatur|grad|viel|wieviel|offen|geschlossen|abgeschlossen)\b", " ", low), states, doms)
-        if not st or sc < 0.55:
-            return None
+        if not st or sc < (HA_SURE if _agent_ok() else 0.55):
+            return None  # unsicher: der Home-Assistant-Agent sucht selbst (statt irgendeinen Sensor vorzulesen)
         a = st.get("attributes") or {}
         val = a.get("current_temperature", st["state"]) if st["entity_id"].startswith("climate.") else st["state"]
         unit = a.get("unit_of_measurement", "°C" if st["entity_id"].startswith("climate.") else "")
@@ -3315,6 +3349,8 @@ async def _ha_intent(text: str, low: str, dev: str) -> dict | None:
         return {"handled": True, "say": f"Home Assistant antwortet gerade nicht, {USER_TITLE}."}
     doms = HA_TOGGLE | {"cover", "lock", "scene", "script", "climate"}
     st, sc = _ha_match(phrase, states, doms)
+    if _agent_ok() and (not st or sc < HA_SURE):
+        return None  # unsicher: nicht raten (falsches Geraet) und nicht aufgeben, sondern den Agenten suchen lassen
     if not st or sc < 0.6:
         if _re.search(_HA_DEVWORDS, low):
             return {"handled": True, "say": f"Verzeihung, {USER_TITLE}, ein Gerät namens „{phrase.strip()}“ finde ich in Home Assistant nicht."}
@@ -4654,16 +4690,50 @@ async def embed(texts: list[str], query: bool = False):
     return None, "", False
 
 
+_qvec_cache: dict[tuple, np.ndarray] = {}
+
+
+async def _embed_query(q: str, model: str):
+    """Frage mit genau dem Modell einbetten, mit dem Eintraege gespeichert sind (Vektoren nur desselben Modells sind vergleichbar)."""
+    key = (model, q)
+    if key in _qvec_cache:
+        return _qvec_cache[key]
+    s = _secrets_load()
+    prov = "gemini" if model.startswith("gemini") else "openai" if model.startswith("text-embedding") else "lokal" if model.startswith("ollama:") else ""
+    if not prov or time.time() < _emb["cool"].get(prov, 0):
+        return None
+    if prov == "gemini" and not s.get("ai_gemini_key") or prov == "openai" and not s.get("ai_openai_key"):
+        return None
+    if prov == "lokal":
+        s = {**s, "mem_embed_model": model.removeprefix("ollama:")}
+    try:
+        vecs, got = await _embed_with(prov, [q], s, True)
+        v = np.asarray(vecs[0], dtype=np.float32)
+        v /= max(float(np.linalg.norm(v)), 1e-9)
+    except Exception as exc:  # noqa: BLE001
+        _emb["cool"][prov] = time.time() + 600
+        _emb["error"] = f"{prov}: {str(exc)[:160]}"
+        return None
+    if len(_qvec_cache) > 200:
+        _qvec_cache.clear()
+    _qvec_cache[key] = v
+    return v
+
+
 async def _emb_loop() -> None:
     """Neue oder geaenderte Eintraege einbetten; beim Wechsel zum bevorzugten Anbieter alles neu einbetten."""
     while True:
         try:
             rows = _q("SELECT id, text FROM facts WHERE emb IS NULL LIMIT 50")
+            redo = False
             if not rows and _emb["model"]:
                 rows = _q("SELECT id, text FROM facts WHERE emb_model IS NOT ? LIMIT 50", (_emb["model"],))
+                redo = True
             if rows:
                 m, model, primary = await embed([r["text"] for r in rows])
-                if m is not None:
+                # Neu einbetten nur mit dem bevorzugten Anbieter. Vorher: Gemini gesperrt (429) -> dieselben 50 Eintraege
+                # immer wieder lokal eingebettet, ohne Pause, und der Rest nie.
+                if m is not None and (primary or not redo):
                     if primary:
                         _emb["model"] = model
                     for r, v in zip(rows, m):
@@ -4749,14 +4819,23 @@ async def mem_search(q: str, k: int = 8, kinds: list[str] | None = None, since: 
     terms = _terms(q)
     score = np.array([0.6 * _kw(r["text"], terms) for r in rows], dtype=np.float32)
     if q.strip():
-        vec, model, _ = await embed([q], query=True)
-        if vec is not None:
-            idx = [i for i, r in enumerate(rows) if r["emb_model"] == model and r["emb"] and len(r["emb"]) == vec.shape[1] * 4]
-            if idx:
-                mat = np.frombuffer(b"".join(rows[i]["emb"] for i in idx), dtype=np.float32).reshape(len(idx), -1)
-                cos = mat @ vec[0]
-                for j, i in enumerate(idx):
-                    score[i] = 0.75 * float(cos[j]) + 0.25 * _kw(rows[i]["text"], terms)
+        # Vorher: Frage nur mit dem gerade erreichbaren Anbieter eingebettet -> Eintraege eines anderen Modells
+        # (z. B. Gemini gesperrt, lokal statt Gemini) waren fuer die Suche unsichtbar. Jetzt je Modell einbetten.
+        groups: dict[str, list[int]] = {}
+        for i, r in enumerate(rows):
+            if r["emb"] and r["emb_model"]:
+                groups.setdefault(r["emb_model"], []).append(i)
+        for model, idx in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:3]:
+            vec = await _embed_query(q, model)
+            if vec is None:
+                continue
+            idx = [i for i in idx if len(rows[i]["emb"]) == vec.shape[0] * 4]
+            if not idx:
+                continue
+            mat = np.frombuffer(b"".join(rows[i]["emb"] for i in idx), dtype=np.float32).reshape(len(idx), -1)
+            cos = mat @ vec
+            for j, i in enumerate(idx):
+                score[i] = 0.75 * float(cos[j]) + 0.25 * _kw(rows[i]["text"], terms)
     order = np.argsort(-score)[:k]
     return [_fact_view(rows[i], score[i]) for i in order if score[i] > 0]
 
@@ -4937,12 +5016,37 @@ async def mem_context_hits(q: str) -> tuple[str, list]:
         return "", []
     if _SMALLTALK_RE.match(q) and len(words) <= 6:
         return "", []
-    hits = [h for h in await mem_search(q, k=6) if h["score"] >= 0.6][:3]
+    # Vorher: nur Treffer ab 0.6 und hoechstens 3. Ohne passende Einbettung (Gemini 429) kam die Punktzahl kaum ueber 0.6,
+    # also fast nie Gedaechtnis im Gespraech. Jetzt: die besten Treffer relativ zum besten, die KI entscheidet, was passt.
+    hits = await mem_search(q, k=10)
     if not hits:
         return "", []
-    ctx = ("Aus deinem Gedächtnis (nur nutzen, wenn es direkt zur Frage passt, sonst ignorieren):\n" +
-           "\n".join(f"- {h['text'][:400]}" for h in hits))
+    top = hits[0]["score"]
+    hits = [h for h in hits if h["score"] >= MEM_CTX_MIN and h["score"] >= top - 0.25][:MEM_CTX_K]
+    if not hits:
+        return "", []
+    ctx = ("Aus deinem Gedächtnis (gespeicherte Einträge mit Datum; nutze sie, wenn sie zur Frage passen, sonst ignoriere sie. "
+           "Ist ein Eintrag veraltet oder widersprüchlich, gilt der neuere):\n" +
+           "\n".join(f"- ({_dt.datetime.fromtimestamp(h['ts'], _tz()).strftime('%d.%m.%Y')}, {h.get('source') or FACT_KINDS.get(h['kind'], '')}) {h['text'][:500]}"
+                      for h in hits))
     return ctx, hits
+
+
+MEM_CTX_MIN = float(os.environ.get("JARVIS_MEM_CTX_MIN", "0.3"))
+MEM_CTX_K = 6
+_PROFILE_KINDS = ("vorliebe", "person", "projekt", "plan", "fakt")
+
+
+def mem_profile(limit: int = 30) -> str:
+    """Was Jarvis dauerhaft ueber den Nutzer weiss (aus Gespraechen und von Hand), immer im Gespraech dabei.
+    Ohne das kannte Jarvis den Nutzer nur, wenn eine Frage zufaellig zu einem Eintrag passte."""
+    rows = _q("SELECT text, kind, ts FROM facts WHERE status IN ('ok','neu') AND kind IN (?,?,?,?,?) "
+              "AND (ref IS NULL OR (ref NOT LIKE 'file:%' AND ref NOT LIKE 'cal:%' AND ref NOT LIKE 'ha:%')) "
+              "ORDER BY CASE status WHEN 'ok' THEN 0 ELSE 1 END, ts DESC LIMIT ?", (*_PROFILE_KINDS, limit))
+    if not rows:
+        return ""
+    return ("Was du dauerhaft über den Nutzer weißt (dein Gedächtnis, nutze es von selbst, wo es passt, ohne es aufzuzählen):\n" +
+            "\n".join(f"- {r['text'][:300]}" for r in rows))
 
 
 # Wissens-Netz: Eintraege aus dem eigenen Gedaechtnis dazunehmen
@@ -7268,8 +7372,10 @@ async def _mem_intent(text: str, low: str, dev: str) -> dict | None:
     if m:
         topic = m.group(1).strip()
         if _re.match(r"^(mich|mir|uns)$", topic, _re.I):
+            # Vorher: nur die 8 neuesten Eintraege (oft Dokument-Fakten). Jetzt: Eintraege ueber den Nutzer, ohne Dokumente/HA
             hits = [_fact_view(x) for x in _q("SELECT * FROM facts WHERE status IN ('ok','neu') AND kind IN ('fakt','vorliebe','person','projekt','plan') "
-                                                "ORDER BY ts DESC LIMIT ?", (_SRC_LIMIT,))]
+                                                "AND (ref IS NULL OR (ref NOT LIKE 'file:%' AND ref NOT LIKE 'cal:%' AND ref NOT LIKE 'ha:%')) "
+                                                "ORDER BY ts DESC LIMIT 25")]
             if not hits:
                 return {"handled": True, "say": f"Über Sie habe ich noch nichts gespeichert, {USER_TITLE}. Das ändert sich mit jedem Gespräch."}
             r = await mem_answer(text, hits=hits)
@@ -7280,6 +7386,8 @@ async def _mem_intent(text: str, low: str, dev: str) -> dict | None:
                     return {"handled": True, "say": f"Dazu habe ich noch nichts gespeichert, {USER_TITLE}."}
                 return None  # nichts im Gedaechtnis: normal beantworten (Modell oder Websuche)
             r = await mem_answer(text, hits=hits)
+            if not r["sources"] and not _re.search(r"\b(datei|dokument|pdf|foto|bild)\b", low):
+                return None  # Treffer passten nicht: normales Gespraech (mit Gedaechtnis-Zusatz) statt "nichts gespeichert"
         src = "".join(f"\n- {s['text'][:160]} ({s.get('source') or FACT_KINDS.get(s['kind'], '')}, {_dt.datetime.fromtimestamp(s['ts'], _tz()).strftime('%d.%m.%Y')})"
                       for s in r["sources"])
         return {"handled": True, "say": r["text"], "display": r["text"] + (f"\n\n**Quellen:**{src}" if src else ""), "sources": r["sources"]}
@@ -7964,7 +8072,12 @@ Werkzeuge (verändern):
 - script {{"id":"name","config":{{"alias":"…","sequence":[…]}}}}: Skript anlegen
 - integration_add {{"domain":"…"}}: Einrichtung einer Integration starten (Config-Flow); danach flow_step
 - flow_step {{"flow_id":"…","data":{{...}}}}: nächsten Schritt einer Einrichtung abschicken
-Regeln: Erst nachsehen (find/services), dann handeln. Erfinde keine entity_id. Fehlen Angaben (z. B. Zugangsdaten für eine Integration), frag in "answer" nach.
+Geräte im Haus (entity_id | Name | Raum | Zustand), Ausschnitt:
+{entities}
+{memory}
+Regeln: Steht das passende Gerät oben, handle sofort (call), sonst erst find/services. Erfinde keine entity_id.
+Gerät nach Name UND Raum wählen; passen mehrere gleich gut, frag in "answer" kurz nach. "Alle Lichter im Raum X" = alle passenden entity_id als Liste.
+Behaupte nie, etwas getan zu haben, ohne das Werkzeug dafür benutzt zu haben, und prüfe bei Zweifel danach mit state. Fehlen Angaben (z. B. Zugangsdaten für eine Integration), frag in "answer" nach.
 Zeig dem Nutzer nie JSON in "answer". Höchstens {steps} Schritte."""
 
 _AGENT_READ = {"find", "state", "services", "template", "integrations", "calendar", "history"}
@@ -8079,7 +8192,60 @@ def _agent_say(tool: str, args: dict) -> str:
     return tool
 
 
-async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 8, resume: list | None = None) -> dict:
+_AGENT_DOMS = ["light", "switch", "cover", "climate", "fan", "media_player", "lock", "scene", "script", "vacuum", "humidifier",
+               "input_boolean", "automation", "valve", "water_heater", "alarm_control_panel", "button", "select", "number", "todo", "calendar"]
+_AGENT_CLAIM = _re.compile(r"\b(eingeschaltet|ausgeschaltet|angeschaltet|erledigt|angelegt|gestartet|geöffnet|geschlossen|eingestellt|"
+                           r"aktiviert|deaktiviert|gedimmt|ist (jetzt )?(an|aus))\b", _re.I)
+
+
+def _agent_entities(states: list[dict], limit: int = 9000) -> str:
+    """Ueberblick fuer den Agenten: vorher kannte er kein einziges Geraet und musste raten/suchen."""
+    rank = {d: i for i, d in enumerate(_AGENT_DOMS)}
+    rows = []
+    for st in states:
+        eid = st["entity_id"]
+        dom = eid.split(".")[0]
+        if st.get("state") in ("unavailable",) and dom not in rank:
+            continue
+        if dom in rank:
+            pri = rank[dom]
+        elif dom in ("sensor", "binary_sensor") and (_ha_area_of.get(eid) or (st.get("attributes") or {}).get("device_class")
+                                                    in ("temperature", "humidity", "power", "energy", "battery", "door", "window", "motion")):
+            pri = 50
+        else:
+            continue
+        a = st.get("attributes") or {}
+        unit = a.get("unit_of_measurement") or ""
+        rows.append((pri, f"{eid} | {_ha_name(st)} | {_ha_area_of.get(eid, '-')} | {st.get('state')}{(' ' + unit) if unit else ''}"))
+    rows.sort(key=lambda x: (x[0], x[1]))
+    out, n = [], 0
+    for _, line in rows:
+        if n + len(line) > limit:
+            out.append(f"… und {len(rows) - len(out)} weitere (mit find suchen)")
+            break
+        out.append(line)
+        n += len(line) + 1
+    return "\n".join(out) or "(keine geladen, mit find suchen)"
+
+
+def _agent_json(raw: str) -> dict:
+    """Erstes JSON-Objekt mit tool/answer. Vorher griff die Suche vom ersten { bis zum letzten } -> bei zwei Objekten
+    oder Text drumherum kam nichts heraus, und Jarvis sagte "Erledigt", ohne etwas getan zu haben."""
+    dec = _json.JSONDecoder()
+    first = None
+    for m in _re.finditer(r"\{", raw or ""):
+        try:
+            d, _ = dec.raw_decode(raw, m.start())
+        except ValueError:
+            continue
+        if isinstance(d, dict):
+            if d.get("tool") or d.get("answer"):
+                return d
+            first = first or d
+    return first or {}
+
+
+async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 10, resume: list | None = None) -> dict:
     """Mehrere Schritte mit Werkzeugen. Lesen und einfache Schaltungen sofort, Kritisches/Einrichtung nach Rueckfrage."""
     if not _ha_area_of:
         try:
@@ -8092,7 +8258,16 @@ async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 8, resume
         info = f"Home Assistant „{cfg.get('location_name', '')}“, Version {cfg.get('version', '?')}. Räume: {', '.join(sorted(set(_ha_area_of.values()))[:40]) or 'unbekannt'}."
     except Exception as exc:  # noqa: BLE001
         return {"say": f"Home Assistant antwortet gerade nicht, {USER_TITLE}: {exc}"}
-    sys_p = _AGENT_SYS.format(now=now.strftime("%A, %Y-%m-%d %H:%M"), tz=TIMEZONE, info=info, title=USER_TITLE, steps=steps)
+    try:
+        ents = _agent_entities(await ha_states(force=True))
+    except Exception:  # noqa: BLE001
+        ents = "(keine geladen, mit find suchen)"
+    try:
+        mem = (await mem_context_hits(text))[0] if not resume else ""
+    except Exception:  # noqa: BLE001
+        mem = ""
+    sys_p = _AGENT_SYS.format(now=now.strftime("%A, %Y-%m-%d %H:%M"), tz=TIMEZONE, info=info, title=USER_TITLE, steps=steps,
+                              entities=ents, memory=mem)
     convo = [{"role": "system", "content": sys_p}]
     if resume:
         convo += resume
@@ -8100,13 +8275,23 @@ async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 8, resume
         for m in hist[-6:-1]:
             convo.append({"role": m["role"], "content": m["content"][:1500]})
         convo.append({"role": "user", "content": text})
-    log = []
+    log, nudged = [], False
     for _ in range(steps):
         r = await ai_chat(convo, max_tokens=1200, temperature=0.1, json_mode=True, timeout=60)
         raw = r.get("text", "")
-        d = _ai_json(raw) or {}
+        if not raw:
+            return {"say": f"Ich erreiche gerade keine KI für Home Assistant, {USER_TITLE}."}
+        d = _agent_json(raw)
         if d.get("answer") or not d.get("tool"):
-            ans = str(d.get("answer") or "").strip() or (raw.strip() if raw and "{" not in raw[:3] else f"Erledigt, {USER_TITLE}.")
+            ans = str(d.get("answer") or "").strip() or (raw.strip() if "{" not in raw else "")
+            if not log and not resume and not nudged and (not ans or _AGENT_CLAIM.search(ans)):
+                # Behauptet Erfolg ohne ein einziges Werkzeug: einmal zurueckschicken
+                nudged = True
+                convo.append({"role": "assistant", "content": raw[:1500]})
+                convo.append({"role": "user", "content": "Du hast noch kein Werkzeug benutzt, es ist also nichts passiert. "
+                                                         "Führe es jetzt mit einem Werkzeug aus (nur JSON), oder sag ehrlich, was fehlt."})
+                continue
+            ans = ans or f"Das konnte ich nicht ausführen, {USER_TITLE}."
             if log:
                 event("Home Assistant (Jarvis): " + ", ".join(log)[:200])
             return {"say": ans}
@@ -8122,6 +8307,8 @@ async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 8, resume
         except Exception as exc:  # noqa: BLE001
             res = {"fehler": str(exc)[:300]}
         convo.append({"role": "user", "content": "Ergebnis: " + _json.dumps(res, ensure_ascii=False, default=str)[:8000]})
+    if log:
+        event("Home Assistant (Jarvis): " + ", ".join(log)[:200])
     return {"say": f"Das war mehr, als ich in einem Zug erledigen kann, {USER_TITLE}. Bitte etwas genauer."}
 
 
