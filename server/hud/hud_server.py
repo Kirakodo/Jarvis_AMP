@@ -165,6 +165,66 @@ def _client_ip(request: Request) -> str:
     return fwd.split(",")[0].strip() if fwd and peer == "127.0.0.1" else peer
 
 
+# ---------------- Anmeldung per Cookie (Handy-App bleibt angemeldet) ----------------
+# Basic-Auth bleibt fuer PC-Client und alte Lesezeichen. Zusaetzlich: Anmeldeseite + langlebiges Cookie,
+# damit die App auf dem Startbildschirm (Android/iPhone) nicht bei jedem Start nach dem Passwort fragt.
+SESSION_COOKIE = "jarvis_session"
+SESSION_DAYS = int(os.environ.get("JARVIS_SESSION_DAYS", "180") or 180)
+# Ohne Anmeldung erreichbar: nur App-Symbole, Manifest, Schriften und die Anmeldeseite selbst (nichts Privates)
+PUBLIC_PATHS = {"/manifest.webmanifest", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.ico",
+                "/login", "/logout", "/assets/favicon.svg", "/assets/logo.svg", "/assets/icon-192.png",
+                "/assets/icon-512.png", "/assets/icon-maskable-512.png", "/assets/apple-touch-icon.png"}
+_session_key: list[bytes] = []
+
+
+def _session_token() -> str:
+    """Geheimes Token = HMAC(zufaelliger Server-Schluessel, Passwort). Neues Passwort -> alle Cookies ungueltig."""
+    if not _session_key:
+        import secrets as _secrets
+        f = Path(os.environ.get("JARVIS_DATA_DIR", HERE / "data")) / "session.key"
+        try:
+            key = f.read_bytes()
+        except OSError:
+            key = b""
+        if len(key) < 32:
+            key = _secrets.token_bytes(32)
+            try:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(key)
+                os.chmod(f, 0o600)
+            except OSError:
+                pass  # dann gilt das Cookie nur bis zum Neustart
+        _session_key.append(key)
+    return hmac.new(_session_key[0], PASSWORD.encode(), "sha256").hexdigest()
+
+
+def _cookie_ok(request: Request) -> bool:
+    c = request.cookies.get(SESSION_COOKIE, "")
+    return bool(c) and hmac.compare_digest(c.encode(), _session_token().encode())
+
+
+def _set_session(resp: Response, request: Request) -> Response:
+    resp.set_cookie(SESSION_COOKIE, _session_token(), max_age=SESSION_DAYS * 86400, httponly=True,
+                    samesite="lax", secure=request.url.scheme == "https", path="/")
+    return resp
+
+
+def _login_page(error: str = "", status: int = 401) -> Response:
+    msg = f'<p class="err">{error}</p>' if error else ""
+    html = LOGIN_HTML.replace("<!--ERR-->", msg)
+    return Response(html, status_code=status, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+def _count_fail(ip: str, recent: list[float], now: float) -> None:
+    recent.append(now)
+    _stats["logins_failed"] += 1
+    if len(recent) >= MAX_FAILS:
+        event(f"Adresse gesperrt für {FAIL_WINDOW // 60} Min: {ip} ({len(recent)} Fehlversuche)")
+    else:
+        event(f"Login fehlgeschlagen von {ip} ({len(recent)}/{MAX_FAILS})")
+    _fails[ip] = recent
+
+
 @app.middleware("http")
 async def require_password(request: Request, call_next):
     """Passwortschutz mit Sperre gegen Raten, nur aktiv wenn JARVIS_HUD_PASSWORD gesetzt ist."""
@@ -172,25 +232,117 @@ async def require_password(request: Request, call_next):
         return await call_next(request)
     ip, now = _client_ip(request), time.time()
     recent = [t for t in _fails.get(ip, []) if now - t < FAIL_WINDOW]
+    path = request.url.path
     if len(recent) >= MAX_FAILS:
+        if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+            return _login_page(f"Zu viele Fehlversuche. Bitte in {FAIL_WINDOW // 60} Minuten erneut versuchen.", 429)
         return Response("Zu viele Fehlversuche, bitte spaeter erneut", status_code=429)
-    if not _password_ok(request.headers.get("authorization", "")):
+    if path == "/login" and request.method == "POST":
+        from urllib.parse import parse_qs
+        form = parse_qs((await request.body()).decode("utf-8", "replace"))
+        pw = (form.get("password") or [""])[0]
+        if pw and hmac.compare_digest(pw.encode(), PASSWORD.encode()):
+            _fails.pop(ip, None)
+            event(f"Angemeldet per Anmeldeseite: {ip}")
+            return _set_session(Response(status_code=303, headers={"Location": "/"}), request)
+        _count_fail(ip, recent, now)
+        if len(recent) >= MAX_FAILS:
+            return _login_page(f"Zu viele Fehlversuche. Bitte in {FAIL_WINDOW // 60} Minuten erneut versuchen.", 429)
+        return _login_page(f"Falsches Passwort ({len(recent)}/{MAX_FAILS}).")
+    if path in PUBLIC_PATHS or path.startswith("/assets/fonts/"):
+        return await call_next(request)
+    basic = _password_ok(request.headers.get("authorization", ""))
+    if not basic and not _cookie_ok(request):
         if request.headers.get("authorization"):
-            recent.append(now)
-            _stats["logins_failed"] += 1
-            if len(recent) >= MAX_FAILS:
-                event(f"Adresse gesperrt für {FAIL_WINDOW // 60} Min: {ip} ({len(recent)} Fehlversuche)")
-            else:
-                event(f"Login fehlgeschlagen von {ip} ({len(recent)}/{MAX_FAILS})")
-        _fails[ip] = recent
+            _count_fail(ip, recent, now)
+        else:
+            _fails[ip] = recent
+        if request.method == "GET" and "text/html" in request.headers.get("accept", "") and not request.headers.get("authorization"):
+            return _login_page()  # Browser/Handy: eigene Anmeldeseite statt grauem Passwort-Fenster
         return Response("Login noetig", status_code=401, headers={"WWW-Authenticate": 'Basic realm="Jarvis"'})
     _fails.pop(ip, None)
     dev = request.headers.get("x-jarvis-device", "")
-    m = request.url.path.startswith("/prefs/") and request.url.path[7:]
+    m = path.startswith("/prefs/") and path[7:]
     dev = dev or (m if m else "")
     if dev and _DEVICE_OK(dev):
         _seen(dev, ip)
-    return await call_next(request)
+    resp = await call_next(request)
+    if basic and path == "/" and not _cookie_ok(request):
+        _set_session(resp, request)  # Wer per Passwort-Fenster kam, bleibt ab jetzt per Cookie angemeldet
+    return resp
+
+
+@app.get("/login")
+async def login_form(request: Request) -> Response:
+    if not PASSWORD or _cookie_ok(request):
+        return Response(status_code=303, headers={"Location": "/"})
+    return _login_page(status=200)
+
+
+@app.get("/logout")
+async def logout() -> Response:
+    resp = Response(status_code=303, headers={"Location": "/", "Cache-Control": "no-store"})
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
+@app.get("/manifest.webmanifest")
+async def manifest() -> JSONResponse:
+    """Macht das HUD auf dem Handy installierbar (Startbildschirm, eigenes Fenster ohne Adresszeile)."""
+    return JSONResponse({
+        "id": "/", "name": "J.A.R.V.I.S", "short_name": "Jarvis", "lang": "de",
+        "description": "Dein Jarvis: Sprechen, Chat, Gedächtnis und Kacheln, von überall.",
+        "start_url": "/?app=1", "scope": "/", "display": "standalone", "orientation": "portrait",
+        "background_color": "#050B14", "theme_color": "#050B14",
+        "icons": [
+            {"src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": "/assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ],
+    }, media_type="application/manifest+json", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/apple-touch-icon.png")
+@app.get("/apple-touch-icon-precomposed.png")
+async def apple_icon() -> Response:
+    return FileResponse(HERE / "assets" / "apple-touch-icon.png", media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+
+LOGIN_HTML = """<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jarvis · Anmelden</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="theme-color" content="#050B14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Jarvis">
+<style>
+@font-face{font-family:Orbitron;src:url(/assets/fonts/orbitron.woff2) format("woff2");font-weight:400 900}
+@font-face{font-family:Rajdhani;src:url(/assets/fonts/rajdhani-500.woff2) format("woff2");font-weight:500}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:radial-gradient(900px 600px at 50% 40%,rgba(40,110,150,.2),transparent 60%),linear-gradient(180deg,#08182a,#050b14);
+color:#cfeff7;font:500 17px/1.4 Rajdhani,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px}
+form{width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:14px}
+img{width:132px;height:132px;filter:drop-shadow(0 0 14px rgba(34,211,238,.55))}
+h1{margin:0 0 6px;font:700 22px Orbitron,monospace;letter-spacing:.32em;color:#e6fdff;text-shadow:0 0 14px rgba(34,211,238,.55)}
+input{width:100%;padding:14px 16px;border-radius:12px;border:1px solid rgba(34,211,238,.4);background:rgba(13,24,38,.85);color:#e6fdff;font:inherit;font-size:18px}
+input:focus{outline:none;border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.18)}
+button{width:100%;padding:14px;border-radius:12px;border:1px solid #22d3ee;background:rgba(34,211,238,.16);color:#e6fdff;font:600 18px Rajdhani,sans-serif;letter-spacing:.08em}
+.err{margin:0;color:#ff6b6b;text-align:center}.hint{margin:0;color:#7fa9b8;font-size:14px;text-align:center}
+</style></head><body>
+<form method="post" action="/login">
+<img src="/assets/logo.svg" alt="">
+<h1>J.A.R.V.I.S</h1>
+<!--ERR-->
+<input type="text" name="username" value="jarvis" autocomplete="username" hidden>
+<input type="password" name="password" placeholder="HUD-Passwort" autocomplete="current-password" autofocus required>
+<button type="submit">Anmelden</button>
+<p class="hint">Dieses Gerät bleibt angemeldet, bis du dich abmeldest.</p>
+</form></body></html>"""
 
 
 @app.get("/")

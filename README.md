@@ -85,6 +85,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
    Der Port ist immer der in AMP eingestellte. Mehrere Adressen (Domain, IPv4, IPv6, Hostname) werden alle gezeigt.
    Eigene Domains trägst du unter **Configuration → Jarvis → Eigene Adressen** ein (mehrere mit Komma).
 6. Handy/Browser: eine Adresse aus der Konsole öffnen, Warnung einmal bestätigen, mit HUD-Passwort anmelden.
+   Als App aufs Handy: siehe [Handy-App](#handy-app-jarvis-von-unterwegs).
 
 ### Optional: echtes Zertifikat
 
@@ -199,11 +200,38 @@ selbst wird nicht neu trainiert. Über die Büroklammer oder das Gedächtnis-Fen
 Technik: Seite `/doc` (`server/hud/assets/doc.html`), Dienste `/j/files/<id>` (Infos), `…/details` (Beschreibung,
 wird gespeichert), `…/ask` (Fragen), `…/learn` (Gedächtnis an/aus). Der ausgelesene Text liegt neben der Datei in `jarvis/data/files/`.
 
-### Handy-Modus
+### Handy-App (Jarvis von unterwegs)
+
+Jarvis läuft auf dem Handy als App auf dem Startbildschirm, ohne App-Store. Einrichten:
+
+1. Am Handy im Browser (Android: Chrome, iPhone: Safari) eine Adresse aus der AMP-Konsole öffnen,
+   z. B. `https://203.0.113.10:8765`. Bei eigenem Zertifikat die Warnung einmal bestätigen.
+2. Auf der Anmeldeseite das HUD-Passwort eingeben. Das Gerät bleibt angemeldet (Cookie, 180 Tage,
+   Einstellung `JARVIS_SESSION_DAYS`), auch nach dem Schließen.
+3. Unten auf **Mehr → Als App** tippen und der Anleitung folgen
+   (Android: **⋮ → App installieren / Zum Startbildschirm hinzufügen**, iPhone: **Teilen → Zum Home-Bildschirm**).
+4. Jarvis ab jetzt über das neue Symbol starten. Es öffnet sich ohne Adresszeile.
+
+Hinweis: Mit dem eigenen (selbstsignierten) Zertifikat legt Android eine Verknüpfung an, die im Browser öffnet.
+Ein eigenes App-Fenster gibt es erst mit echtem Zertifikat (siehe [Optional: echtes Zertifikat](#optional-echtes-zertifikat)).
+
+Bedienung am Handy (untere Leiste):
+
+| Knopf | Was passiert |
+|---|---|
+| Jarvis | Kern und Unterhaltung |
+| Mikrofon (Mitte) | einmal tippen zum Sprechen, nochmal tippen zum Senden |
+| Kacheln | alle eingeschalteten Kacheln untereinander (Systeme, Wetter, Kalender, Mails, Home Assistant …) |
+| Gedächtnis | Gedächtnis prüfen und bearbeiten, Zähler für neue Einträge |
+| Mehr | Verlauf, Wissen, Stimme, Einstellungen, Vollbild, Als App, PC-Ansicht, Neu laden, Abmelden |
 
 **Einstellungen → Anzeige → Handy-Modus**: Automatisch (Standard, an bei Handys und schmalen Fenstern), An oder Aus.
-Zeigt nur den Kern und die Unterhaltung, große Knöpfe und unten einen runden Mikrofon-Knopf:
-einmal tippen zum Sprechen, nochmal tippen zum Senden.
+**Abmelden** löscht die Anmeldung auf diesem Gerät. Ein neues HUD-Passwort meldet alle Geräte ab.
+
+Technik: `/manifest.webmanifest`, Symbole in `server/hud/assets/` (`icon-192.png`, `icon-512.png`,
+`icon-maskable-512.png`, `apple-touch-icon.png`), Anmeldeseite `/login`, `/logout`, Cookie `jarvis_session`
+(HMAC aus zufälligem Schlüssel `jarvis/data/session.key` und Passwort). Ohne Anmeldung erreichbar sind nur Manifest,
+App-Symbole, Schriften und die Anmeldeseite.
 
 ### Spracheingabe (PC)
 
@@ -423,7 +451,8 @@ Die AMP-Konsole zeigt laufend, was passiert:
 ## Sicherheit
 
 - Nach außen ist nur das HUD erreichbar, immer per HTTPS. Ollama, Piper und OpenJarvis lauschen nur auf `127.0.0.1`.
-- HUD-Passwort mit mindestens 12 Zeichen. Nach 10 Fehlversuchen wird die Adresse 15 Minuten gesperrt.
+- HUD-Passwort mit mindestens 12 Zeichen. Nach 10 Fehlversuchen wird die Adresse 15 Minuten gesperrt (auch auf der Anmeldeseite).
+- Angemeldete Geräte bekommen ein Cookie (HttpOnly, nur HTTPS). Neues HUD-Passwort oder Löschen von `jarvis/data/session.key` meldet alle ab.
 - Der OpenJarvis-API-Schlüssel wird beim Installieren erzeugt (`jarvis/data/api.key`) und verlässt den Server nie.
 - Der PC prüft das Server-Zertifikat gegen die gepinnte Datei `jarvis-server.pem` (optional mit echtem Zertifikat: normale Prüfung).
 - Ein optionaler `DUCKDNS_TOKEN` steht nur in `jarvis/data/settings.env` auf dem Server, nie im Repo.
