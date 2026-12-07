@@ -589,6 +589,22 @@
   html, body { max-width: 100vw; }
   .toast { position: fixed; bottom: 20px; right: 20px; background: #10283a; border: 1px solid var(--line-strong); padding: 8px 14px; border-radius: 10px; z-index: 50; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
+  /* Hochladen + Verarbeitung: Fortschritt je Datei */
+  .up-box { position: fixed; right: 20px; bottom: 64px; width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 6px; z-index: 51; }
+  .up-box[hidden] { display: none; }
+  .up-item { background: #10283a; border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  .up-item .up-top { display: flex; align-items: center; gap: 8px; }
+  .up-item .up-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .up-item .up-x { background: none; border: none; color: var(--muted); width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .up-item .up-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); margin: 6px 0 4px; overflow: hidden; }
+  .up-item .up-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s; }
+  .up-item.busy .up-bar i { animation: upPulse 1.4s ease-in-out infinite; }
+  .up-item.bad { border-color: rgba(255,107,107,.6); }
+  .up-item.bad .up-bar i { background: #ff6b6b; width: 100% !important; }
+  .up-item.ok .up-bar i { background: #3ddc97; width: 100% !important; }
+  .up-item small { color: var(--muted); display: block; }
+  @keyframes upPulse { 50% { opacity: .45; } }
+  body.mobile .up-box { left: 12px; right: 12px; width: auto; bottom: calc(150px + env(safe-area-inset-bottom)); }
   /* ---------- Phase 2 ---------- */
   .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
   .tabs button { background: none; border: 1px solid var(--line); border-radius: 7px; padding: 2px 10px; font-size: 12.5px; color: var(--muted); }
@@ -1599,7 +1615,7 @@
     </div>
     <div id="mem-files" hidden>
       <div class="conn-actions"><button class="small-btn" data-act="file-pick"><svg class="i"><use href="#i-clip"/></svg> Dateien hochladen</button><button class="small-btn" data-act="cam-pick"><svg class="i"><use href="#i-cam"/></svg> Foto aufnehmen</button><span class="hint" id="fl-info"></span></div>
-      <p class="hint">PDF, Word (docx), OpenDocument (odt), Text, Markdown, CSV und Fotos bis 25 MB. Jarvis liest sie, fasst sie zusammen und kann danach Fragen dazu beantworten.</p>
+      <p class="hint">PDF, Word (docx), OpenDocument (odt), Text, Markdown, CSV und Fotos bis <span id="fl-max">100</span> MB, auch gescannte PDFs (Seite für Seite). Jarvis liest sie, fasst sie zusammen und kann danach Fragen dazu beantworten.</p>
       <div class="fl-list" id="fl-list"><span class="hint">Lade…</span></div>
       <div class="conn-sec" id="sync-sec" hidden>
         <b>Ordner-Abgleich (nur an diesem PC)</b>
@@ -1653,6 +1669,7 @@
 </section>
 
 <div class="toast" id="toast"></div>
+<div class="up-box" id="up-box" hidden></div>
 <div class="doc-bg" id="doc-bg" hidden></div>
 <div class="doc-dlg" id="doc-dlg" hidden role="dialog" aria-label="Dokument"></div>
 <div class="drop-hint" id="drop-hint" hidden><div>Loslassen: Jarvis liest das Dokument oder den Link<small>Danach kannst du dir eine Zusammenfassung zeigen lassen und Fragen stellen.</small></div></div>
@@ -4954,26 +4971,95 @@ async function shrinkImage(f) {
     return b ? { blob: b, name: f.name.replace(/\.\w+$/, "") + ".jpg" } : { blob: f, name: f.name };
   } catch { return { blob: f, name: f.name }; }
 }
+/* Hochladen mit Fortschritt: erst Prozent beim Senden, dann was der Server gerade macht (lesen, Seiten erkennen) */
+const UPLOAD = {
+  maxMb: 100, n: 0,
+  mb(b) { return (b / 1048576).toFixed(b < 10485760 ? 1 : 0).replace(".", ","); },
+  item(name) {
+    const box = $("#up-box"), el = document.createElement("div"), id = ++this.n;
+    el.className = "up-item busy";
+    el.innerHTML = `<div class="up-top"><span class="up-name"></span><button class="up-x" title="Ausblenden"><svg class="i"><use href="#i-x"/></svg></button></div><div class="up-bar"><i></i></div><small></small>`;
+    el.querySelector(".up-name").textContent = name;
+    el.querySelector(".up-x").onclick = () => { el.remove(); if (!box.children.length) box.hidden = true; };
+    box.appendChild(el); box.hidden = false;
+    const it = {
+      set(text, pct, state) {
+        el.querySelector("small").textContent = text;
+        if (pct != null) el.querySelector(".up-bar i").style.width = Math.max(2, Math.min(100, pct)) + "%";
+        if (state) { el.classList.remove("busy"); el.classList.add(state); setTimeout(() => { el.remove(); if (!box.children.length) box.hidden = true; }, state === "ok" ? 6000 : 15000); }
+      },
+    };
+    return it;
+  },
+  // Schickt eine Datei an /j/files. onPct(0..100) für eigene Anzeigen (z. B. Anhang-Chip). Gibt die Server-Antwort zurück.
+  send(blob, name, fields = {}, onPct) {
+    const ui = this.item(name);
+    if (blob.size > this.maxMb * 1048576) {
+      const msg = `„${name}“ ist ${this.mb(blob.size)} MB groß. Jarvis nimmt Dateien bis ${this.maxMb} MB an.`;
+      ui.set(msg, 100, "bad"); SFX.play("error");
+      return Promise.resolve({ ok: false, msg, tooBig: true });
+    }
+    const fd = new FormData(); fd.append("file", blob, name);
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    ui.set(`Hochladen 0 % (${this.mb(blob.size)} MB)`, 0);
+    return new Promise(res => {
+      const x = new XMLHttpRequest();
+      x.open("POST", "/j/files");
+      x.upload.onprogress = e => {
+        if (!e.lengthComputable) return;
+        const p = Math.round(e.loaded / e.total * 100);
+        ui.set(p < 100 ? `Hochladen ${p} % (${this.mb(e.loaded)} von ${this.mb(e.total)} MB)` : "Hochgeladen, Server speichert…", p * 0.5);
+        if (onPct) onPct(p);
+      };
+      x.onload = () => {
+        let j = {}; try { j = JSON.parse(x.responseText); } catch {}
+        if (j.max_mb) this.maxMb = j.max_mb;
+        if (x.status === 413 && !j.msg) j.msg = `„${name}“ ist zu groß für den Server.`;
+        if (x.status < 200 || x.status >= 300 || !j.ok) {
+          j.ok = false; j.msg = j.msg || `Hochladen fehlgeschlagen (Fehler ${x.status})`;
+          ui.set(j.msg, 100, "bad"); SFX.play("error"); res(j); return;
+        }
+        if (j.known) ui.set("Kennt Jarvis schon, nichts Neues zu tun.", 100, "ok");
+        else this.watch(j.id, ui);
+        res(j);
+      };
+      x.onerror = () => { ui.set("Verbindung abgebrochen. Bitte nochmal versuchen.", 100, "bad"); SFX.play("error"); res({ ok: false, msg: "Server nicht erreichbar" }); };
+      x.send(fd);
+    });
+  },
+  // Verarbeitung auf dem Server verfolgen, bis die Datei fertig ist
+  async watch(id, ui) {
+    ui.set("Hochgeladen. Jarvis liest die Datei…", 55);
+    const t0 = Date.now();
+    while (Date.now() - t0 < 3 * 3600 * 1000) {
+      await new Promise(r => setTimeout(r, 2000));
+      let d; try { d = await (await fetch(`/j/files/${id}`, { cache: "no-store" })).json(); } catch { continue; }
+      if (!d || !d.status) return ui.set("Datei nicht mehr da.", 100, "bad");
+      if (d.status !== "verarbeite") {
+        if (d.status === "fertig") return ui.set(`Fertig: ${d.how || "gelesen"}`, 100, "ok");
+        return ui.set(`${d.status}${d.how ? ": " + d.how : ""}`, 100, "bad");
+      }
+      const st = d.step || "Jarvis liest die Datei…", m = st.match(/Seite (\d+) von (\d+)/);
+      const secs = Math.round((Date.now() - t0) / 1000), took = secs >= 60 ? ` · ${Math.floor(secs / 60)} min ${secs % 60} s` : ` · ${secs} s`;
+      ui.set(st + took, m ? 55 + 40 * (+m[1] / +m[2]) : /Zusammenfassung|lernt/.test(st) ? 97 : 55);
+    }
+  },
+};
 const FILES = {
   async upload(list) {
     for (const f of list) {
       const { blob, name } = await shrinkImage(f);
-      const fd = new FormData(); fd.append("file", blob, name);
-      toast(`„${name}“ wird eingelesen…`);
-      try {
-        const r = await fetch("/j/files", { method: "POST", body: fd }); const j = await r.json().catch(() => ({}));
-        if (!r.ok || !j.ok) { SFX.play("error"); toast(j.msg || "Hochladen fehlgeschlagen"); }
-        else if (j.known) toast(`„${name}“ kennt Jarvis schon.`);
-      } catch { SFX.play("error"); toast("Server nicht erreichbar"); }
+      await UPLOAD.send(blob, name);
     }
     if (!$("#mem-dlg").hidden) this.load();
   },
   async load() {
     const box = $("#fl-list"); if (!box) return;
     let j; try { j = await (await fetch("/j/files", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    if (j.max_mb) { UPLOAD.maxMb = j.max_mb; const m = $("#fl-max"); if (m) m.textContent = j.max_mb; }
     $("#fl-info").textContent = `Texterkennung: ${j.ocr ? "an" : "aus (Tesseract fehlt)"} · Bild-Modell: ${j.vision ? "lokal " + j.vision + (j.external ? ", sonst extern" : "") : j.external ? "extern" : "keins eingerichtet"}`;
     box.innerHTML = j.files.length ? j.files.map(f => `<div class="fl-row">
-      <span class="chip ${f.status === "fertig" ? "" : "warn"}">${escapeHtml(f.status)}</span>
+      <span class="chip ${f.status === "fertig" ? "" : "warn"}" ${f.step ? `title="${escapeHtml(f.step)}"` : ""}>${escapeHtml(f.status === "verarbeite" && f.step ? f.step : f.status)}</span>
       <div><a href="/j/files/${f.id}/raw" target="_blank" rel="noopener">${escapeHtml(f.name)}</a><small>${new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${Math.max(1, Math.round(f.size / 1024))} KB · ${escapeHtml(f.how || "")}${f.origin === "ordner" ? " · Ordner-Abgleich" : ""}${f.learned === 0 ? " · nicht im Gedächtnis" : ""}</small>
       ${f.summary ? `<div class="fl-sum">${escapeHtml(f.summary)}</div>` : ""}</div>
       <div class="fl-acts"><button class="small-btn" data-act="doc-open" data-id="${f.id}" title="Beschreibung ansehen und Fragen stellen">Öffnen</button>
@@ -4989,14 +5075,9 @@ const DOC = {
     const got = [];
     for (const f of list) {
       const { blob, name } = await shrinkImage(f);
-      const fd = new FormData(); fd.append("file", blob, name); fd.append("learn", "0"); fd.append("origin", "dokument");
-      toast(`„${name}“ wird eingelesen…`);
-      try {
-        const r = await fetch("/j/files", { method: "POST", body: fd }); const j = await r.json().catch(() => ({}));
-        if (!r.ok || !j.ok) { SFX.play("error"); toast(j.msg || "Hochladen fehlgeschlagen"); continue; }
-        if (!got.some(g => g.id === j.id)) got.push({ id: j.id, name: j.name || name });
-        if (list.length > 1) toast(`${got.length}/${list.length} hochgeladen`);
-      } catch { SFX.play("error"); toast("Server nicht erreichbar"); }
+      const j = await UPLOAD.send(blob, name, { learn: "0", origin: "dokument" });
+      if (!j.ok) continue;
+      if (!got.some(g => g.id === j.id)) got.push({ id: j.id, name: j.name || name });
     }
     if (got.length) this.offer(got);
   },
@@ -5044,7 +5125,7 @@ const ATTACH = {
   render() {
     const bar = $("#attach-bar"); if (!bar) return;
     bar.hidden = !this.list.length;
-    bar.innerHTML = this.list.map((f, i) => `<span class="att-chip${f.busy ? " busy" : ""}${f.bad ? " bad" : ""}" title="${escapeHtml(f.name)}"><span>${escapeHtml(f.name)}</span><button data-act="att-del" data-id="${i}" title="Entfernen"><svg class="i"><use href="#i-x"/></svg></button></span>`).join("")
+    bar.innerHTML = this.list.map((f, i) => `<span class="att-chip${f.busy ? " busy" : ""}${f.bad ? " bad" : ""}" title="${escapeHtml(f.name)}"><span>${escapeHtml(f.name)}${f.busy && f.pct != null ? ` ${f.pct} %` : ""}</span><button data-act="att-del" data-id="${i}" title="Entfernen"><svg class="i"><use href="#i-x"/></svg></button></span>`).join("")
       + (this.list.length ? `<span class="att-hint">${this.list.length > 1 ? this.list.length + " Dateien: " : ""}Schreib, was Jarvis damit machen soll</span>` : "");
   },
   add(got) {
@@ -5058,9 +5139,8 @@ const ATTACH = {
     await Promise.all(items.map(async it => {
       try {
         const { blob, name } = await shrinkImage(it.file);
-        const fd = new FormData(); fd.append("file", blob, name); fd.append("learn", "0"); fd.append("origin", "aufgabe");
-        const r = await fetch("/j/files", { method: "POST", body: fd }); const j = await r.json().catch(() => ({}));
-        if (!r.ok || !j.ok) { it.bad = true; toast(j.msg || `„${it.name}“: Hochladen fehlgeschlagen`); }
+        const j = await UPLOAD.send(blob, name, { learn: "0", origin: "aufgabe" }, p => { it.pct = p; this.render(); });
+        if (!j.ok) { it.bad = true; toast(j.msg || `„${it.name}“: Hochladen fehlgeschlagen`); }
         else { it.id = j.id; it.name = j.name || name; }
       } catch { it.bad = true; toast("Server nicht erreichbar"); }
       it.busy = false; delete it.file; this.render();

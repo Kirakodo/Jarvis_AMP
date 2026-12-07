@@ -4565,7 +4565,18 @@ from urllib.parse import quote as _urlquote
 PLAIN_FIELDS |= {"mem_learn", "mem_auto_accept", "mem_embed", "mem_embed_model", "vision_model", "diary",
                  "ha_todo", "ha_suggest", "mail_watch", "mon_cpu", "mon_ram", "mon_disk", "mem_context"}
 FILES_DIR = DATA_DIR / "files"
-MAX_FILE = 25 * 1024 * 1024
+MAX_FILE_MB = max(1, int(os.environ.get("JARVIS_MAX_FILE_MB", "100") or 100))
+MAX_FILE = MAX_FILE_MB * 1024 * 1024
+# Was gerade mit einer Datei passiert (z. B. "Seite 4 von 31 wird erkannt"), fuer die Fortschrittsanzeige im HUD
+import contextvars as _contextvars
+_file_steps: dict[int, str] = {}
+_cur_file = _contextvars.ContextVar("jarvis_cur_file", default=0)
+
+
+def _file_step(text: str) -> None:
+    fid = _cur_file.get()
+    if fid:
+        _file_steps[fid] = text
 EMB_DIM = 768
 
 
@@ -5553,39 +5564,60 @@ async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: i
     return "", ""
 
 
-SCAN_MAX_PAGES = int(os.environ.get("JARVIS_SCAN_PAGES", "30"))
+SCAN_MAX_PAGES = int(os.environ.get("JARVIS_SCAN_PAGES", "300"))
+SCAN_PARALLEL = max(1, int(os.environ.get("JARVIS_SCAN_PARALLEL", "3") or 3))
 
 
-def _pdf_page_images(path: Path) -> list[tuple[bytes, str]]:
-    """Seiten eines gescannten PDFs als Bilder: mit pdftoppm gerendert (falls vorhanden), sonst das groesste eingebettete Bild je Seite."""
-    out: list[tuple[bytes, str]] = []
+def _pdf_page_count(path: Path) -> int:
+    try:
+        import pypdf  # optional
+        return len(pypdf.PdfReader(str(path)).pages)
+    except Exception:  # noqa: BLE001
+        pass
+    if _shutil.which("pdfinfo"):
+        try:
+            out = _subprocess.run(["pdfinfo", str(path)], capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
+            m = _re.search(r"^Pages:\s+(\d+)", out, _re.M)
+            if m:
+                return int(m.group(1))
+        except Exception:  # noqa: BLE001
+            pass
+    return 0
+
+
+def _pdf_page_image(path: Path, page: int) -> tuple[bytes, str] | None:
+    """Eine Seite (ab 1) eines gescannten PDFs als Bild: mit pdftoppm gerendert, sonst das groesste eingebettete Bild."""
     if _shutil.which("pdftoppm"):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                _subprocess.run(["pdftoppm", "-r", "200", "-jpeg", "-l", str(SCAN_MAX_PAGES), str(path), str(Path(tmp) / "p")],
-                                capture_output=True, timeout=300)
-                for f in sorted(Path(tmp).glob("p*.jpg"), key=lambda x: int(_re.findall(r"\d+", x.stem)[-1])):
-                    out.append((f.read_bytes(), "image/jpeg"))
+                _subprocess.run(["pdftoppm", "-r", "200", "-jpeg", "-f", str(page), "-l", str(page), str(path), str(Path(tmp) / "p")],
+                                capture_output=True, timeout=180)
+                got = sorted(Path(tmp).glob("p*.jpg"))
+                if got:
+                    return got[0].read_bytes(), "image/jpeg"
             except Exception:  # noqa: BLE001
-                out = []
-        if out:
-            return out
+                pass
     try:
         import pypdf  # optional
-        for page in pypdf.PdfReader(str(path)).pages[:SCAN_MAX_PAGES]:
-            best = None
-            for im in page.images:
-                if best is None or len(im.data) > len(best.data):
-                    best = im
-            if best is not None:
-                ext = Path(best.name).suffix.lower()
-                mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".jp2": "image/jp2",
-                        ".tif": "image/tiff", ".tiff": "image/tiff"}.get(ext, "image/png")
-                out.append((best.data, mime))
+        best = None
+        for im in pypdf.PdfReader(str(path)).pages[page - 1].images:
+            if best is None or len(im.data) > len(best.data):
+                best = im
+        if best is not None:
+            ext = Path(best.name).suffix.lower()
+            mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".jp2": "image/jp2",
+                    ".tif": "image/tiff", ".tiff": "image/tiff"}.get(ext, "image/png")
+            return best.data, mime
     except Exception as exc:  # noqa: BLE001
-        print(f"PDF-Seitenbilder: {exc}", flush=True)
-    return out
+        print(f"PDF-Seitenbild {page}: {exc}", flush=True)
+    return None
+
+
+def _pdf_page_images(path: Path) -> list[tuple[bytes, str]]:
+    """Alle Seiten als Bilder (fuer kleine PDFs; grosse Scans laufen seitenweise ueber _pdf_scan_text)."""
+    n = min(_pdf_page_count(path), SCAN_MAX_PAGES)
+    return [im for im in (_pdf_page_image(path, i) for i in range(1, n + 1)) if im]
 
 
 def _ocr_bytes(raw: bytes, suffix: str) -> str:
@@ -5598,28 +5630,48 @@ def _ocr_bytes(raw: bytes, suffix: str) -> str:
         Path(t.name).unlink(missing_ok=True)
 
 
+async def _scan_page(img: bytes, mime: str) -> tuple[str, str]:
+    if mime not in _WEB_IMG or len(img) > 4_500_000:  # Bild-KIs nehmen nur JPEG/PNG/WEBP/GIF bis ~5 MB
+        conv = await asyncio.to_thread(_img_to_jpeg, img)
+        if conv:
+            img, mime = conv, "image/jpeg"
+    txt, how = ("", "")
+    if mime in _WEB_IMG:
+        txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000)
+    if not txt:
+        txt = await asyncio.to_thread(_ocr_bytes, img, ".jpg" if mime == "image/jpeg" else ".png")
+        how = "Texterkennung" if txt else ""
+    return txt, how
+
+
 async def _pdf_scan_text(path: Path) -> tuple[str, str]:
-    pages = await asyncio.to_thread(_pdf_page_images, path)
-    if not pages:
+    """Gescanntes PDF Seite fuer Seite lesen (wenige Seiten gleichzeitig), mit Fortschritt je Seite."""
+    total = await asyncio.to_thread(_pdf_page_count, path)
+    if total <= 0:
         return "", ""
-    texts, hows = [], set()
-    for i, (img, mime) in enumerate(pages):
-        if mime not in _WEB_IMG or len(img) > 4_500_000:  # Bild-KIs nehmen nur JPEG/PNG/WEBP/GIF bis ~5 MB
-            conv = await asyncio.to_thread(_img_to_jpeg, img)
-            if conv:
-                img, mime = conv, "image/jpeg"
-        txt, how = ("", "")
-        if mime in _WEB_IMG:
-            txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000)
-        if not txt:
-            txt = await asyncio.to_thread(_ocr_bytes, img, ".jpg" if mime == "image/jpeg" else ".png")
-            how = "Texterkennung" if txt else ""
+    n = min(total, SCAN_MAX_PAGES)
+    texts: list[str] = [""] * n
+    hows: set[str] = set()
+    done = 0
+    sem = asyncio.Semaphore(SCAN_PARALLEL)
+    _file_step(f"Gescannt: {n} Seite{'n' if n > 1 else ''} gefunden, Texterkennung startet")
+
+    async def one(i: int) -> None:
+        nonlocal done
+        async with sem:
+            im = await asyncio.to_thread(_pdf_page_image, path, i + 1)
+            txt, how = await _scan_page(*im) if im else ("", "")
         if how:
             hows.add(_PROV_NAMES.get(how, how))
-        texts.append((f"--- Seite {i + 1} ---\n" if len(pages) > 1 else "") + (txt or "[Seite nicht lesbar]"))
+        texts[i] = (f"--- Seite {i + 1} ---\n" if n > 1 else "") + (txt or "[Seite nicht lesbar]")
+        done += 1
+        _file_step(f"Seite {done} von {n} erkannt")
+
+    await asyncio.gather(*(one(i) for i in range(n)))
     if not hows:
         return "", ""
-    return "\n\n".join(texts).strip(), f"gescanntes PDF, {len(pages)} Seite{'n' if len(pages) > 1 else ''} ({', '.join(sorted(hows))})"
+    more = f", nur die ersten {n} von {total} Seiten" if total > n else ""
+    return "\n\n".join(texts).strip(), f"gescanntes PDF, {n} Seite{'n' if n > 1 else ''}{more} ({', '.join(sorted(hows))})"
 
 
 def _chunks(text: str, size: int = 1200, overlap: int = 150) -> list[str]:
@@ -5929,9 +5981,11 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
         txt = _strings(raw)
         return txt, "Textstücke (altes Format)" if txt else "altes Format ohne lesbaren Text"
     if ext == ".pdf":
+        _file_step("PDF: Text wird gesucht")
         txt = await asyncio.to_thread(_pdf_text_local, path)
         if len(txt.strip()) >= 80:
             return txt, "pdf lokal"
+        _file_step("PDF ist gescannt: Seiten werden erkannt")
         txt = await _gemini_file_text(raw, "application/pdf", "Gib den vollständigen Text dieses Dokuments wieder. "
                                                               "Bilder kurz in eckigen Klammern beschreiben. Nur der Text.")
         if txt:
@@ -6081,12 +6135,14 @@ async def _file_finish(f: dict, text: str, how: str) -> None:
     kind = "foto" if Path(f["path"]).suffix.lower() in IMG_EXT else "datei"
     summary = ""
     if text and kind == "datei" and len(text) > 600:
+        _file_step("Zusammenfassung wird geschrieben")
         r = await ai_chat([{"role": "system", "content": "Fasse in ein bis zwei Sätzen auf Deutsch zusammen, worum es in diesem Dokument geht. Nur die Zusammenfassung."},
                            {"role": "user", "content": f"Datei: {f['name']}\n\n{text[:8000]}"}], max_tokens=160, temperature=0.2, timeout=90)
         summary = (r.get("text") or "").strip()
     elif text:
         summary = text[:300]
     if f.get("learned", 1):
+        _file_step("Jarvis lernt den Inhalt")
         _file_learn(f, text, summary)
         if text:
             await _file_facts(f, text)
@@ -6095,10 +6151,16 @@ async def _file_finish(f: dict, text: str, how: str) -> None:
     emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
 
 
+def _os_replace(src: Path, dst: Path) -> None:
+    os.replace(src, dst)
+
+
 async def _file_process(fid: int) -> None:
     f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
     if not f:
         return
+    _cur_file.set(fid)
+    _file_step("Datei wird gelesen")
     try:
         path = Path(f["path"])
         text, how = await _file_extract(path, f["name"], f["mime"])
@@ -6112,29 +6174,52 @@ async def _file_process(fid: int) -> None:
     except Exception as exc:  # noqa: BLE001
         _q("UPDATE files SET status=?, how=? WHERE id=?", ("Fehler", str(exc)[:200], fid))
         emit("files", {"id": fid, "name": f["name"], "status": "Fehler"})
+    finally:
+        _file_steps.pop(fid, None)
 
 
 @app.post("/j/files")
 async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form(""), learn: str = Form("1")):
-    raw = await file.read(MAX_FILE + 1)
-    if len(raw) > MAX_FILE:
-        return JSONResponse({"ok": False, "msg": "Datei zu groß (höchstens 25 MB)."}, status_code=413)
     name = Path(file.filename or "datei").name[:200] or "datei"
     ext = Path(name).suffix.lower()
     if ext in BLOCK_EXT:
         return JSONResponse({"ok": False, "msg": f"Programme ({ext}) nimmt Jarvis nicht an."}, status_code=415)
-    sha = _hashlib.sha256(raw).hexdigest()
-    old = _q("SELECT id, name, status FROM files WHERE sha=?", (sha,), one=True)
-    if old:
-        return JSONResponse({"ok": True, "id": old["id"], "name": old["name"], "status": old["status"], "known": True})
+    # In Stuecken auf die Platte schreiben (grosse Scans nicht ganz in den Speicher laden)
+    FILES_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = FILES_DIR / f".upload-{_secrets.token_hex(8)}"
+    h, size = _hashlib.sha256(), 0
+    try:
+        with open(tmp, "wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_FILE:
+                    break
+                h.update(chunk)
+                out.write(chunk)
+        if size > MAX_FILE:
+            tmp.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "msg": f"„{name}“ ist zu groß. Jarvis nimmt Dateien bis {MAX_FILE_MB} MB an.",
+                                 "max_mb": MAX_FILE_MB}, status_code=413)
+        sha = h.hexdigest()
+        old = _q("SELECT id, name, status FROM files WHERE sha=?", (sha,), one=True)
+        if old:
+            tmp.unlink(missing_ok=True)
+            return JSONResponse({"ok": True, "id": old["id"], "name": old["name"], "status": old["status"], "known": True})
+        path = FILES_DIR / sha[:2] / (sha + ext)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _os_replace(tmp, path)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        return JSONResponse({"ok": False, "msg": f"Speichern fehlgeschlagen: {exc}"}, status_code=500)
     learned = 0 if str(learn).strip().lower() in ("0", "false", "nein", "no") else 1
-    path = FILES_DIR / sha[:2] / (sha + ext)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(raw)
     mime = file.content_type if file.content_type and file.content_type != "application/octet-stream" else ""
     mime = mime or _mimetypes.guess_type(name)[0] or "application/octet-stream"
     fid = _q("INSERT INTO files(ts, name, mime, size, sha, path, status, origin, learned) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-             (time.time(), name, mime, len(raw), sha, str(path), "verarbeite", (origin or "upload")[:40], learned))
+             (time.time(), name, mime, size, sha, str(path), "verarbeite", (origin or "upload")[:40], learned))
+    _file_steps[fid] = "wartet auf Verarbeitung"
     if note.strip():
         fact_add(f"Zu „{name}“: {note.strip()}", "notiz", name, f"file:{fid}#n", "ok", unique_ref=True)
     asyncio.create_task(_file_process(fid))
@@ -6144,7 +6229,10 @@ async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("
 @app.get("/j/files")
 async def files_list(limit: int = 200):
     rows = _q("SELECT id, ts, name, mime, size, status, how, summary, chars, origin, learned, url FROM files ORDER BY ts DESC LIMIT ?", (max(1, min(1000, limit)),))
-    return JSONResponse({"files": rows, "ocr": bool(_shutil.which("tesseract")),
+    for r in rows:
+        if r["id"] in _file_steps:
+            r["step"] = _file_steps[r["id"]]
+    return JSONResponse({"files": rows, "max_mb": MAX_FILE_MB, "ocr": bool(_shutil.which("tesseract")),
                          "vision": _secrets_load().get("vision_model") or "", "external": bool(_ai_confs())},
                         headers={"Cache-Control": "no-store"})
 
@@ -6403,7 +6491,7 @@ async def link_add(url: str, learn: int = 0, origin: str = "link") -> dict:
                 async for chunk in r.aiter_bytes():
                     raw += chunk
                     if len(raw) > MAX_FILE:
-                        return {"ok": False, "msg": "Die Datei hinter dem Link ist zu groß (höchstens 25 MB)."}
+                        return {"ok": False, "msg": f"Die Datei hinter dem Link ist zu groß (höchstens {MAX_FILE_MB} MB)."}
                 ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
                 cdisp = r.headers.get("content-disposition", "")
                 final = str(r.url)
@@ -6464,7 +6552,10 @@ def _doc_pick(text: str, q: str, n: int = 10) -> str:
 
 
 def _doc_view(f: dict) -> dict:
-    return {k: f.get(k) for k in ("id", "ts", "name", "mime", "size", "status", "how", "summary", "chars", "origin", "learned", "url")}
+    out = {k: f.get(k) for k in ("id", "ts", "name", "mime", "size", "status", "how", "summary", "chars", "origin", "learned", "url")}
+    if f.get("id") in _file_steps:
+        out["step"] = _file_steps[f["id"]]
+    return out
 
 
 @app.get("/j/files/{fid}")
