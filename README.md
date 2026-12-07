@@ -450,6 +450,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | GitHub-Aktionen | „Merge Pull Request 12“, „Aktualisiere Pull Request 12“ oder die Knöpfe in der Kachel. Immer mit Rückfrage, Warnung bei roten Prüfungen |
 | Server-Verlauf | Kachel Systeme: CPU, RAM und Festplatte der letzten 24 Stunden, Grenzwert gestrichelt |
 | 3D-Kern | Partikel-Kugel im Kern, reagiert auf Stimme und Zustand. Einstellungen → Kern (automatisch aus auf Handy und langsamen Geräten) |
+| Stimmen | Einstellungen → Stimme einstellen: 9 Piper-Stimmen (Thorsten, Thorsten schnell, Thorsten mit Gefühl mit 8 Stimmungen wie Flüstern oder Wütend, Karlsson, Pavoque, Kerstin, Ramona, Eva, Alan britisch). Fehlende Stimmen lädt Jarvis beim ersten Auswählen selbst (20–110 MB). Neue Voreinstellungen: Butler, Bord-KI, Androide, Kommandant, Flüster-KI, Kampfmodus, Frech & witzig, Nachtmodus. Gilt je Gerät. Stimmungen wirken am PC erst nach einem Neustart von Jarvis |
 | Wachwort-Training | Einstellungen → Wachwort → Training starten, dann 8 Mal „Jarvis“ sagen. Bei Fehlauslösung „Fehlalarm“ sagen oder „Das war kein Jarvis“ unter dem Kern antippen. Gilt je Gerät |
 
 ## Apps und Systeme überwachen

@@ -1,9 +1,10 @@
 """Lokaler Sprachdienst fuer Jarvis (Piper, offline).
 
 POST /synthesize  JSON {"text": "...", "length_scale": 1.0, "noise_scale": 0.667,
-                        "noise_w_scale": 0.8, "sentence_silence": 0.15, "voice": "de_DE-thorsten-high"}
+                        "noise_w_scale": 0.8, "sentence_silence": 0.15, "voice": "de_DE-thorsten-high",
+                        "speaker": "whisper"}   (speaker nur bei Stimmen mit mehreren Sprechern)
                   -> audio/wav
-GET  /voices      -> Liste der vorhandenen Stimmen
+GET  /voices      -> Liste der vorhandenen Stimmen (+ Sprecher je Stimme)
 GET  /health
 
 Lauscht nur auf 127.0.0.1 (Port 8766, per JARVIS_TTS_PORT aenderbar). Die Stimme bleibt im Speicher, dadurch sind Antworten schnell.
@@ -33,6 +34,24 @@ _lock = threading.Lock()
 
 def available() -> list[str]:
     return sorted(p.name[: -len(".onnx")] for p in VOICE_DIR.glob("*.onnx"))
+
+
+def speakers(name: str) -> list[str]:
+    """Sprecher-Namen einer Stimme (leer = nur ein Sprecher), direkt aus der .onnx.json."""
+    try:
+        cfg = json.loads((VOICE_DIR / f"{name}.onnx.json").read_text(encoding="utf-8"))
+        return list((cfg.get("speaker_id_map") or {}).keys()) if int(cfg.get("num_speakers") or 1) > 1 else []
+    except (OSError, ValueError):
+        return []
+
+
+def speaker_id(voice: PiperVoice, speaker) -> int | None:
+    if voice.config.num_speakers <= 1 or speaker in (None, ""):
+        return None
+    if isinstance(speaker, int) or str(speaker).isdigit():
+        sid = int(speaker)
+        return sid if 0 <= sid < voice.config.num_speakers else None
+    return voice.config.speaker_id_map.get(str(speaker))
 
 
 def get_voice(name: str) -> PiperVoice:
@@ -67,7 +86,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self._send(200, b'{"status":"ok"}', "application/json")
         elif self.path == "/voices":
-            self._send(200, json.dumps({"voices": available(), "default": DEFAULT_VOICE}).encode(), "application/json")
+            self._send(200, json.dumps({"voices": available(), "default": DEFAULT_VOICE, "version": 2,
+                                          "speakers": {v: speakers(v) for v in available()}}).encode(), "application/json")
         else:
             self._send(404, b"{}", "application/json")
 
@@ -85,6 +105,7 @@ class Handler(BaseHTTPRequestHandler):
                 noise_scale=clamp(data.get("noise_scale"), 0.0, 1.5, 0.667),
                 noise_w_scale=clamp(data.get("noise_w_scale"), 0.0, 1.5, 0.8),
                 sentence_silence=clamp(data.get("sentence_silence"), 0.0, 1.5, 0.15),
+                speaker_id=speaker_id(voice, data.get("speaker")),
             )
             buf = io.BytesIO()
             with wave.open(buf, "wb") as w:
