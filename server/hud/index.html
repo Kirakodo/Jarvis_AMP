@@ -702,6 +702,8 @@
   .core .core-3d { position: absolute; left: 50%; top: 50%; width: 47%; height: 47%; transform: translate(-50%, -50%); pointer-events: none; }
   body.core3d .core .glow-core { opacity: .28; }
   #wt-false { position: relative; z-index: 3; }
+#m-back{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9999;padding:14px 22px;font-size:18px;border-radius:999px;border:1px solid #22d3ee;background:#0b1622ee;color:#e6f7ff;box-shadow:0 0 18px #22d3ee66}
+#m-back[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -789,6 +791,7 @@
 <button class="m-mic" id="m-mic" data-act="mic" title="Tippen zum Sprechen, nochmal tippen zum Senden"><svg class="i"><use href="#i-mic"/></svg></button>
 
 <!-- ======= Handy: untere Leiste und Menü "Mehr" ======= -->
+<button id="m-back" hidden onclick="sessionStorage.removeItem('jarvis.pcview');settings.mobile='auto';saveSettings();applyMobile()">📱 Handy-Ansicht</button>
 <nav class="m-nav" id="m-nav">
   <button data-mtab="chat" class="on"><svg class="i"><use href="#i-chat"/></svg><span>Jarvis</span></button>
   <button data-mtab="tiles"><svg class="i"><use href="#i-layout"/></svg><span>Kacheln</span></button>
@@ -1598,10 +1601,13 @@ const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringif
       const v = JSON.stringify(p[k]);
       if (localStorage.getItem("jarvis." + k) !== v) { localStorage.setItem("jarvis." + k, v); changed = true; }
     }
-    if (changed && !sessionStorage.getItem("jarvis.synced")) { sessionStorage.setItem("jarvis.synced", "1"); location.reload(); }
+    if (changed && !sessionStorage.getItem("jarvis.synced")) { sessionStorage.setItem("jarvis.synced", "1"); sessionStorage.setItem("jarvis.syncing", "1"); location.reload(); }
   } catch {}
 })();
 const sessionStart = Date.now();
+// In der App: jeder Start beginnt in der Handy-Ansicht (Neu laden nach Server-Abgleich zählt nicht als Start)
+if (/[?&]app=1/.test(location.search) && !sessionStorage.getItem("jarvis.syncing")) sessionStorage.removeItem("jarvis.pcview");
+sessionStorage.removeItem("jarvis.syncing");
 const $ = (s, r = document) => r.querySelector(s);
 
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600); }
@@ -1713,7 +1719,12 @@ $("#w-right").oninput = e => { layout.widthRight = +e.target.value; saveLayout()
 $("#opt-voice").onchange = e => { settings.voice = e.target.checked; saveSettings(); updateVoiceButton(); };
 $("#opt-wake").onchange = e => setWake(e.target.checked);
 $("#opt-autosend").onchange =e => { settings.autosend = e.target.checked; saveSettings(); };
-$("#opt-mobile").onchange = e => { sessionStorage.removeItem("jarvis.pcview"); localStorage.setItem("jarvis.pcviewfix", "1"); settings.mobile = e.target.value; saveSettings(); applyMobile(); };
+$("#opt-mobile").onchange = e => {
+  const v = e.target.value; sessionStorage.removeItem("jarvis.pcview");
+  if (v === "off" && DEVICE_ID.startsWith("handy-")) { sessionStorage.setItem("jarvis.pcview", "1"); settings.mobile = "auto"; toast("PC-Ansicht bis zum nächsten Start"); }
+  else settings.mobile = v;
+  saveSettings(); applyMobile();
+};
 $("#opt-kiosk").onchange = e => { settings.kiosk = e.target.checked; saveSettings(); if (settings.kiosk) enterFullscreen(); };
 $("#opt-geo").onchange = e => { settings.geo = e.target.checked; saveSettings(); loadWeather(); };
 $("#opt-city").onchange = e => { settings.city = e.target.value.trim(); saveSettings(); loadWeather(); };
@@ -2899,12 +2910,12 @@ if (settings.kiosk && !isFull()) {
 /* ================= Handy-Modus ================= */
 function applyMobile() {
   // "PC-Ansicht" aus dem Mehr-Menü gilt nur bis zum nächsten Start (sessionStorage)
-  if (DEVICE_ID.startsWith("handy-") && settings.mobile === "off" && !localStorage.getItem("jarvis.pcviewfix")) {  // nur einmal, wenn wirklich "off" gespeichert war
-    localStorage.setItem("jarvis.pcviewfix", "1"); settings.mobile = "auto"; saveSettings();  // alte, dauerhaft gespeicherte PC-Ansicht einmal zurücksetzen
-  }
+  // Am Handy wird "Aus" nie dauerhaft gespeichert: auch ein alter Stand vom Server wird hier immer zurückgesetzt
+  if (DEVICE_ID.startsWith("handy-") && settings.mobile === "off") { settings.mobile = "auto"; saveSettings(); }
   const m = sessionStorage.getItem("jarvis.pcview") ? "off" : (settings.mobile || "auto");
   const on = m === "on" || (m === "auto" && (DEVICE_ID.startsWith("handy-") || matchMedia("(max-width: 760px)").matches));
   document.body.classList.toggle("mobile", on);
+  const back = $("#m-back"); if (back) back.hidden = on || !DEVICE_ID.startsWith("handy-");
   if (on && document.body.classList.contains("editing")) setEditing(false);
 }
 applyMobile(); addEventListener("resize", applyMobile);
