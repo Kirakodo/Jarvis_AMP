@@ -6880,7 +6880,24 @@ async def _start_systems() -> None:
 
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
-    ssl = {}
+    tls_kw = {}
     if os.environ.get("JARVIS_HUD_CERT"):
-        ssl = {"ssl_certfile": os.environ["JARVIS_HUD_CERT"], "ssl_keyfile": os.environ["JARVIS_HUD_KEY"]}
-    uvicorn.run(app, host=HOST, port=PORT, log_level=os.environ.get("JARVIS_LOG_LEVEL", "warning"), forwarded_allow_ips="127.0.0.1", **ssl)
+        tls_kw = {"ssl_certfile": os.environ["JARVIS_HUD_CERT"], "ssl_keyfile": os.environ["JARVIS_HUD_KEY"]}
+    config = uvicorn.Config(app, host=HOST, port=PORT, log_level=os.environ.get("JARVIS_LOG_LEVEL", "warning"),
+                            forwarded_allow_ips="127.0.0.1", **tls_kw)
+    config.load()
+    # Zwei Zertifikate auf einem Port: Wer den Namen des echten Zertifikats aufruft (Handy-App), bekommt es.
+    # Alles andere (z. B. alte PC-Verbindung per IP mit gepinntem Fingerabdruck) bekommt das eigene Zertifikat.
+    fb_cert, fb_key = os.environ.get("JARVIS_HUD_FALLBACK_CERT", ""), os.environ.get("JARVIS_HUD_FALLBACK_KEY", "")
+    names = {n.strip().lower() for n in os.environ.get("JARVIS_HUD_CERT_NAMES", "").split(",") if n.strip()}
+    if config.ssl is not None and fb_cert and fb_key and names and Path(fb_cert).is_file() and Path(fb_key).is_file():
+        import ssl as _ssl
+        fb_ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_SERVER)
+        fb_ctx.load_cert_chain(fb_cert, fb_key)
+
+        def _pick_cert(sock, server_name, _ctx):
+            if not server_name or server_name.lower() not in names:
+                sock.context = fb_ctx
+        config.ssl.sni_callback = _pick_cert
+        print(f"[tls] echtes Zertifikat fuer {', '.join(sorted(names))}, sonst eigenes (alte Verbindungen)", flush=True)
+    uvicorn.Server(config).run()

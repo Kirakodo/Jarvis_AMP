@@ -106,7 +106,9 @@ Kostenlos über Let's Encrypt, erneuert sich alle 60 Tage selbst. Zwei Wege: Duc
    Jarvis ist bereit: https://jarvis-beispiel.duckdns.org:8765
    Zertifikat: Let's Encrypt fuer jarvis-beispiel.duckdns.org, gueltig bis …, erneuert sich automatisch. Kein Fingerabdruck noetig.
    ```
-6. PC: in `remote.json` die neue Adresse eintragen und `fingerprint` löschen, danach `jarvis-server.pem` löschen (siehe unten).
+6. PC: nichts zu tun. Wer die alte Adresse (IP + Fingerabdruck) nutzt, bekommt weiter das eigene Zertifikat.
+   Nur die neue Adresse liefert das echte Zertifikat. Optional kann der PC auf die neue Adresse wechseln
+   (`remote.json`: neue `url`, `fingerprint` löschen, `jarvis-server.pem` löschen).
 
 Die DuckDNS-Adresse wird bei jedem Start auf die aktuelle Server-IP gesetzt. Klappt das Zertifikat nicht,
 startet Jarvis mit dem eigenen Zertifikat weiter, Details in `jarvis/data/logs/acme.log`.

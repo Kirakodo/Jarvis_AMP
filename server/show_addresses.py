@@ -60,6 +60,12 @@ if real:
         until = datetime.datetime.strptime(info["notAfter"], "%b %d %H:%M:%S %Y %Z").strftime("%d.%m.%Y")
     except Exception:
         until = "?"
+    fb = os.environ.get("JARVIS_HUD_FALLBACK_CERT", "")
+    if fb and os.path.isfile(fb):
+        fpem = open(fb, encoding="ascii").read()
+        ffp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(fpem[:fpem.index("-----END CERTIFICATE-----") + 25])).hexdigest().upper()
+        print("Alte Verbindungen (IP-Adresse, PC mit Fingerabdruck) gehen weiter, Fingerabdruck SHA-256: "
+              + ":".join(ffp[i:i + 2] for i in range(0, len(ffp), 2)))
     if mode == "2":
         print(f"Zertifikat: eigenes fuer {domain}, gueltig bis {until}. Vor Ablauf beim Anbieter erneuern. Kein Fingerabdruck noetig.")
     else:
