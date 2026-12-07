@@ -118,6 +118,7 @@ NODE_VER="v24.22.2"
 wb_install() {
   local narch=x64; [[ $ARCH == arm64 ]] && narch=arm64
   if [[ "$(cat tools/node/version 2>/dev/null)" != "$NODE_VER" ]]; then
+    echo "Lade Node ${NODE_VER} (ca. 30 MB) ..."
     dl "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-${narch}.tar.xz" node.tar.xz || return 1
     rm -rf tools/node && mkdir -p tools/node
     PY - <<'PYEOF' || return 1
@@ -134,11 +135,13 @@ PYEOF
     echo "Weltblick ist aktuell (${WB_REF:0:7})."; return 0
   fi
   mkdir -p weltblick
+  echo "Lade Weltblick-Quellcode (${WB_REF:0:7}, ca. 150 MB) ..."
   dl "https://codeload.github.com/bilawalsidhu/gods-eye-view/tar.gz/${WB_REF}" gev.tgz || return 1
   rm -rf weltblick/app.new && mkdir weltblick/app.new
   tar -xzf gev.tgz -C weltblick/app.new --strip-components=1 && rm -f gev.tgz
   # Eigene Schluessel (POWER UP) und Zwischenspeicher bleiben erhalten
   for k in .env .gev-cache .gev-logs; do [[ -e weltblick/app/$k ]] && mv "weltblick/app/$k" weltblick/app.new/; done
+  echo "Installiere Weltblick-Pakete (ca. 500 MB, dauert einige Minuten, die Konsole bleibt dabei ruhig) ..."
   (cd weltblick/app.new && PUPPETEER_SKIP_DOWNLOAD=1 npm_config_cache="$R/tools/npm-cache" retry npm ci --no-audit --no-fund --loglevel=error) || return 1
   rm -rf weltblick/app && mv weltblick/app.new weltblick/app
   echo "$WB_REF" > weltblick/ref

@@ -1,0 +1,49 @@
+/* Jarvis-Look fuer den Weltblick: Farben, Schriften und Name wie im HUD */
+@font-face { font-family: "Orbitron"; src: url("/assets/fonts/orbitron.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: "Rajdhani"; src: url("/assets/fonts/rajdhani-500.woff2") format("woff2"); font-weight: 400 500; font-display: swap; }
+@font-face { font-family: "Rajdhani"; src: url("/assets/fonts/rajdhani-600.woff2") format("woff2"); font-weight: 600 800; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/assets/fonts/jetbrains-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+html:root {
+  --bg-dark: #050b14;
+  --glass-bg: rgba(8, 24, 42, 0.78);
+  --glass-bg-strong: rgba(8, 24, 42, 0.88);
+  --glass-well: rgba(34, 211, 238, 0.05);
+  --glass-well-hover: rgba(34, 211, 238, 0.1);
+  --glass-border: rgba(34, 211, 238, 0.2);
+  --glass-border-hover: rgba(125, 249, 255, 0.38);
+  --glass-border-focus: rgba(125, 249, 255, 0.65);
+  --glass-divider: rgba(34, 211, 238, 0.12);
+  --accent: #22d3ee;
+  --accent-dim: rgba(34, 211, 238, 0.15);
+  --accent-glow: rgba(34, 211, 238, 0.45);
+  --scroll-thumb: rgba(34, 211, 238, 0.46);
+  --smart-auto-color: #7df9ff;
+  --text-primary: #e6fdff;
+  --text-secondary: rgba(230, 253, 255, 0.62);
+  --text-dim: rgba(230, 253, 255, 0.36);
+  --menu-bg: #0b2238;
+  --font-sans: "Rajdhani", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+body { background: #050b14; font-family: var(--font-sans); }
+#title-wordmark, .title-accent, #title-bar h1 { font-family: "Orbitron", sans-serif !important; letter-spacing: .32em; }
+#title-bar .title-accent { color: #22d3ee; text-shadow: 0 0 14px rgba(34, 211, 238, .55); }
+#title-bar .subtitle { font-family: "JetBrains Mono", monospace; color: rgba(125, 249, 255, .7); }
+#title-bar .title-logo img { filter: drop-shadow(0 0 8px rgba(34, 211, 238, .55)); }
+/* Sprache ist fest Deutsch, Geschichten-Hinweis und Begruessung kommen von Jarvis */
+#locale-picker, .locale-picker { display: none !important; }
+.loader-logo img { filter: drop-shadow(0 0 14px rgba(34, 211, 238, .6)); }
+/* Ecken-Anzeige: Jarvis-Cyan statt Bernstein */
+#intel-hud {
+  --hud-reg-amber: #7df9ff !important;
+  --hud-reg-amber-line: rgba(34, 211, 238, .78) !important;
+  --hud-reg-amber-tip: rgba(34, 211, 238, .16) !important;
+  --hud-reg-amber-rule: rgba(34, 211, 238, .44) !important;
+  --cockpit-accent: #22d3ee !important;
+}
+/* Im Jarvis-HUD: Hintergrund wie das HUD, leichte Rasterlinien */
+html.jarvis-embed body {
+  background: radial-gradient(ellipse at 50% 40%, #0b2238 0%, #050b14 70%);
+}
+/* Im HUD steht "Weltblick" schon in der Jarvis-Leiste: kein zweiter Titel */
+html.jarvis-embed #title-bar h1, html.jarvis-embed #title-bar .subtitle { display: none !important; }
