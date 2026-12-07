@@ -63,6 +63,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - `server/apply_settings.py`: übernimmt Persönlichkeit, Sprache und Stimme aus den AMP-Einstellungen
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
 - `client/start-jarvis-remote.ps1`: Starter für den PC
+- `android/`: eigene Android-App (WebView mit Zertifikat-Fingerabdruck), gebaut von `.github/workflows/android-app.yml`
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
 - `client/jarvis.ico`: Icon für die Desktop-Verknüpfung
 - `extras/jarvis-status.php`: Prüfseite für eine eigene PHP-App (Datenbank, HiDrive, AMP, Speicher), siehe „Apps und Systeme überwachen“
@@ -86,7 +87,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
    Der Port ist immer der in AMP eingestellte. Mehrere Adressen (Domain, IPv4, IPv6, Hostname) werden alle gezeigt.
    Eigene Domains trägst du unter **Configuration → Jarvis → Eigene Adressen** ein (mehrere mit Komma).
 6. Handy/Browser: eine Adresse aus der Konsole öffnen, Warnung einmal bestätigen, mit HUD-Passwort anmelden.
-   Als App aufs Handy: siehe [Handy-App](#handy-app-jarvis-von-unterwegs).
+   Als App aufs Handy: siehe [Android-App](#android-app-ohne-duckdns-ohne-fremde-dienste) oder [Handy-App im Browser](#handy-app-im-browser-pwa).
 
 ### Optional: echtes Zertifikat
 
@@ -230,7 +231,35 @@ selbst wird nicht neu trainiert. Über die Büroklammer oder das Gedächtnis-Fen
 Technik: Seite `/doc` (`server/hud/assets/doc.html`), Dienste `/j/files/<id>` (Infos), `…/details` (Beschreibung,
 wird gespeichert), `…/ask` (Fragen), `…/learn` (Gedächtnis an/aus). Der ausgelesene Text liegt neben der Datei in `jarvis/data/files/`.
 
-### Handy-App (Jarvis von unterwegs)
+### Android-App (ohne DuckDNS, ohne fremde Dienste)
+
+Eigene Android-App: verbindet sich direkt mit der IP und dem Port aus der AMP-Konsole und prüft das
+eigene Zertifikat über den Fingerabdruck (wie der PC). Kein DuckDNS, kein Let's Encrypt nötig.
+
+Installieren:
+
+1. Am Handy diesen Link öffnen: https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk
+   (oder im HUD **Mehr → Als App** auf einem Android-Handy).
+2. Falls Android fragt: **Einstellungen → Installation aus dieser Quelle erlauben**, zurück, **Installieren**.
+3. App **Jarvis** öffnen. Adresse aus der AMP-Konsole eintippen, z. B. `203.0.113.10:8765`, **Prüfen**.
+4. Den angezeigten Fingerabdruck mit der AMP-Konsole vergleichen (Zeile „Zertifikat-Fingerabdruck SHA-256“).
+   Genau gleich: **Stimmt überein, speichern**. Man kann ihn auch vorher ins zweite Feld einfügen, dann prüft die App selbst.
+5. Mit dem HUD-Passwort anmelden. Die App bleibt angemeldet.
+
+Was die App kann: ganzes HUD wie im Browser, Mikrofon/Kamera/Standort (Android fragt einmal), **Teilen → Jarvis**
+aus jeder App (Dateien, Fotos, Text, Links), Kurzbefehle (lange aufs Symbol drücken: Sprechen, Kacheln, Dokument,
+Verbindung), Display wach halten beim Wachwort. Neues Zertifikat auf dem Server: lange aufs Symbol → **Verbindung**, neu prüfen.
+
+Selten Updates nötig: Die App ist nur ein Fenster mit Zertifikat-Prüfung. Alles andere kommt vom Server,
+neue HUD-Funktionen gehen also ohne App-Update. Das HUD sieht die App an `window.JarvisApp`
+(`api()`, `version()`, `notify(titel, text)`, `vibrate(ms)`, `keepScreenOn(an)`, `openExternal(url)`, `toast(text)`, `openSetup()`).
+
+Bauen: GitHub Actions **Android-App** (`.github/workflows/android-app.yml`, Code in `android/`) baut bei jeder Änderung
+in `android/` und legt die APK im Release `android-app` ab. Damit sich Updates über die alte App installieren lassen,
+braucht es immer denselben Schlüssel: Secret `JARVIS_KEYSTORE_B64` (Schlüsseldatei als Base64, Passwort `jarvis-app`,
+Alias `jarvis`; anderes Passwort über Secret `JARVIS_KEYSTORE_PASS`). Schlüsseldatei gut aufheben, ohne sie gehen keine Updates.
+
+### Handy-App im Browser (PWA)
 
 Jarvis läuft auf dem Handy als App auf dem Startbildschirm, ohne App-Store. Einrichten:
 

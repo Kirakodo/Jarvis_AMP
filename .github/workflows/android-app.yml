@@ -1,0 +1,80 @@
+# Jarvis Android-App (APK) bauen und als Download bereitstellen.
+# Ergebnis: https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk
+#
+# Läuft von selbst, wenn sich etwas im Ordner android/ ändert, oder per Hand:
+# Actions -> Android-App -> Run workflow.
+#
+# Signatur: Damit sich neue Versionen über die alte installieren lassen, braucht es immer denselben Schlüssel.
+# Secret JARVIS_KEYSTORE_B64 (Settings -> Secrets and variables -> Actions) = Schlüsseldatei als Base64.
+# Fehlt das Secret, wird ein Wegwerf-Schlüssel benutzt (dann muss man vor dem nächsten Update deinstallieren).
+name: Android-App
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-app
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Schlüssel vorbereiten
+        env:
+          KS_B64: ${{ secrets.JARVIS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/jarvis.jks"
+            echo "Fester Schlüssel aus dem Secret."
+          else
+            keytool -genkeypair -keystore "$RUNNER_TEMP/jarvis.jks" -storepass jarvis-app -keypass jarvis-app \
+              -alias jarvis -keyalg RSA -keysize 3072 -validity 36500 -dname "CN=Jarvis" -noprompt
+            echo "::warning::Secret JARVIS_KEYSTORE_B64 fehlt. Wegwerf-Schlüssel benutzt: vor dem nächsten Update muss die App deinstalliert werden."
+          fi
+          echo "JARVIS_KEYSTORE=$RUNNER_TEMP/jarvis.jks" >> "$GITHUB_ENV"
+
+      - name: APK bauen
+        working-directory: android
+        env:
+          JARVIS_KEYSTORE_PASS: ${{ secrets.JARVIS_KEYSTORE_PASS }}
+        run: |
+          [ -n "$JARVIS_KEYSTORE_PASS" ] || unset JARVIS_KEYSTORE_PASS
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/jarvis.apk"
+          ls -la "$RUNNER_TEMP/jarvis.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-apk
+          path: ${{ runner.temp }}/jarvis.apk
+
+      - name: Als Download bereitstellen (Release "android-app")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTE="Jarvis-App 1.0.${GITHUB_RUN_NUMBER} (Branch ${GITHUB_REF_NAME}, $(date -u +%Y-%m-%d)). Am Handy öffnen und installieren."
+          if gh release view android-app >/dev/null 2>&1; then
+            gh release upload android-app "$RUNNER_TEMP/jarvis.apk" --clobber
+            gh release edit android-app --notes "$NOTE"
+          else
+            gh release create android-app "$RUNNER_TEMP/jarvis.apk" --title "Jarvis Android-App" --notes "$NOTE" --target "$GITHUB_SHA"
+          fi
