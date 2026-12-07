@@ -414,6 +414,11 @@
   button.dev-chip { background: none; color: inherit; cursor: pointer; font: inherit; font-size: 12px; }
   button.dev-chip:hover { border-color: var(--accent); }
   .dev-chip.off { color: var(--muted); border-style: dashed; }
+  .dev-chip.sel { border-color: var(--accent); box-shadow: 0 0 8px rgba(0,229,255,.25); }
+  .devd-list .ban { color: var(--bad, #ff5a6a); font-size: 11px; }
+  .rg-title .small-btn { font-size: 10px; padding: 1px 7px; letter-spacing: .05em; }
+  #dev-blocked { position: fixed; inset: 0; z-index: 99; background: rgba(2,6,12,.94); display: grid; place-items: center; text-align: center; padding: 24px; }
+  #dev-blocked b { display: block; font: 600 20px var(--mono); color: var(--accent); margin-bottom: 8px; }
   .dev-chip.off i { background: var(--muted); box-shadow: none; }
   .devd-wrap { display: grid; grid-template-columns: 220px 1fr; gap: 14px; min-height: 46vh; }
   .devd-list { display: grid; gap: 6px; align-content: start; overflow-y: auto; max-height: 66vh; }
@@ -817,7 +822,7 @@
     <div class="panel-body">
       <div class="ring-group" id="rg-server"><div class="rg-title"><span>SERVER</span><span id="rg-server-up"></span></div><div class="rings" id="rings-server"></div></div>
       <div class="sh-wrap"><div class="rg-title"><span>SERVER 24 H</span><span id="sh-legend"></span></div><svg id="sh-chart" viewBox="0 0 300 64" preserveAspectRatio="none"></svg></div>
-      <div class="ring-group" id="rg-local" hidden><div class="rg-title"><span>DIESES GERÄT</span><span id="rg-local-up"></span></div><div class="rings" id="rings-local"></div><div class="rg-foot" id="rg-local-foot"></div></div>
+      <div class="ring-group" id="rg-local" hidden><div class="rg-title"><span id="rg-local-name">DIESES GERÄT</span><span><span id="rg-local-up"></span> <button class="small-btn" data-act="devd-open" id="rg-local-det" hidden>Details</button></span></div><div class="rings" id="rings-local"></div><div class="rg-foot" id="rg-local-foot"></div></div>
       <div class="rg-title"><span>GERÄTE ONLINE</span><span id="dev-count">–</span></div>
       <div class="dev-list" id="dev-list"><span class="hint">–</span></div>
     </div>
@@ -3247,8 +3252,10 @@ async function poll() {
   try {
     const q = new URLSearchParams({ since: J.last, wake: wake.on && !wake.quiet ? 1 : 0, name: settings.deviceName || "", mode: MODE });
     const r = await fetch("/j/poll?" + q, { cache: "no-store" });
+    if (r.status === 403 || r.status === 401) { deviceBlocked(r); throw 0; }
     if (!r.ok) throw 0;
     const d = await r.json(); const first = !J.polled;
+    const blk = $("#dev-blocked"); if (blk) blk.remove();
     J.ok = true; J.polled = true; J.last = d.last; J.items = d.items || []; J.alarms = d.alarms || []; J.devices = d.devices || []; J.quiet = !!d.quiet;
     J.skew = d.now * 1000 - Date.now();
     if (!first) for (const e of d.events || []) onServerEvent(e);
@@ -3436,8 +3443,8 @@ loadStats = async function () {
     uptimeBase = { s: s.uptime_s, t: Date.now() };
     lastLocalStats = s;
     if (MODE === "pc") {
-      fillRings("rl", s);
-      const f = $("#rg-local-foot"); if (f) f.textContent = `${s.cpu_count} Kerne · ${s.ram_used_gb}/${s.ram_total_gb} GB` + (s.battery ? ` · Akku ${s.battery.percent} %${s.battery.plugged ? " ⚡" : ""}` : "");
+      if (!sysSel) fillRings("rl", s);
+      const f = $("#rg-local-foot"); if (f && !sysSel) f.textContent = `${s.cpu_count} Kerne · ${s.ram_used_gb}/${s.ram_total_gb} GB` + (s.battery ? ` · Akku ${s.battery.percent} %${s.battery.plugged ? " ⚡" : ""}` : "");
       const sv = await (await fetch("/j/server-stats")).json(); fillRings("rs", sv);
     } else fillRings("rs", s);
   } catch {}
@@ -3445,12 +3452,58 @@ loadStats = async function () {
 function renderDevices() {
   const box = $("#dev-list"); if (!box) return;
   $("#dev-count").textContent = J.ok ? J.devices.length : "–";
-  box.innerHTML = J.devices.map(d => `<button class="dev-chip ${d.id === DEVICE_ID ? "me" : ""}" data-act="devd-open" data-id="${escapeHtml(d.id)}" title="Details anzeigen · ${escapeHtml(d.id)}${d.wake ? " · Wachwort an" : ""}"><i></i><svg class="i"><use href="#i-${d.id.startsWith("handy") ? "phone" : "pc"}"/></svg>${escapeHtml(d.name)}${d.wake ? " 👂" : ""}</button>`).join("")
+  if (sysSel && !J.devices.some(d => d.id === sysSel)) { sysSel = ""; renderSysSel(); }
+  box.innerHTML = J.devices.map(d => `<button class="dev-chip ${d.id === DEVICE_ID ? "me" : ""} ${d.id === sysSel ? "sel" : ""}" data-act="dev-sel" data-id="${escapeHtml(d.id)}" title="Werte oben anzeigen · ${escapeHtml(d.id)}${d.wake ? " · Wachwort an" : ""}"><i></i><svg class="i"><use href="#i-${d.id.startsWith("handy") ? "phone" : "pc"}"/></svg>${escapeHtml(d.name)}${d.wake ? " 👂" : ""}</button>`).join("")
     + `<button class="dev-chip off" data-act="devd-open" title="Alle Geräte, auch offline"><i></i>alle…</button>`;
 }
 
 /* ================= Geräte-Details: Klick auf ein Gerät (Name, IP, zuletzt online, RAM, CPU ...) ================= */
 let lastLocalStats = null;  // PC: letzte Werte von /stats (psutil)
+/* Kachel Systeme: anderes Geraet waehlen -> Ringe zeigen dessen Werte statt "Dieses Geraet" */
+let sysSel = "", sysSelTimer = null;
+function selectSysDevice(id) {
+  sysSel = (id === DEVICE_ID || id === sysSel) ? "" : id;
+  clearInterval(sysSelTimer);
+  if (sysSel) sysSelTimer = setInterval(renderSysSel, 5000);
+  renderDevices(); renderSysSel();
+}
+async function renderSysSel() {
+  const g = $("#rg-local"); if (!g) return;
+  const det = $("#rg-local-det");
+  if (!sysSel) {
+    g.hidden = MODE !== "pc"; $("#rg-local-name").textContent = "DIESES GERÄT"; if (det) det.hidden = true;
+    const l = document.querySelector("#rings-local .ring:first-child small"); if (l) l.textContent = "CPU";
+    document.querySelectorAll("#rings-local .ring").forEach(r => r.hidden = false);
+    if (MODE === "pc" && lastLocalStats) loadStats();
+    return;
+  }
+  let d;
+  try { d = ((await (await fetch("/j/devices", { cache: "no-store" })).json()).devices || []).find(x => x.id === sysSel); } catch {}
+  if (!d || !sysSel) return;
+  const s = d.stats || {};
+  g.hidden = false; $("#rg-local-name").textContent = d.name.toUpperCase(); if (det) { det.hidden = false; det.dataset.id = d.id; }
+  const cpu = s.cpu !== undefined ? s.cpu : s.cpu_freq_percent;
+  [["rl-cpu", cpu], ["rl-ram", s.ram_percent], ["rl-disk", s.disk_percent]].forEach(([id, v]) => {
+    const el = document.getElementById(id); if (!el) return;
+    el.closest(".ring").hidden = v === undefined || v === null; if (v !== undefined && v !== null) setRing(id, v);
+  });
+  const l = document.querySelector("#rings-local .ring:first-child small"); if (l) l.textContent = s.cpu === undefined ? "Takt" : "CPU";
+  const up = $("#rg-local-up"); if (up) up.textContent = s.uptime_s ? "läuft " + fmtDur(s.uptime_s).replace(/:\d\d$/, "") + (s.uptime_s < 86400 ? " h" : "") : (d.online ? "" : "offline");
+  const f = $("#rg-local-foot");
+  if (f) f.textContent = [s.cpu_count ? s.cpu_count + " Kerne" : "", s.ram_total_gb ? (s.ram_used_gb !== undefined ? `${s.ram_used_gb}/` : "ca. ") + `${s.ram_total_gb} GB` : "",
+    s.battery ? `Akku ${s.battery.percent} %${s.battery.plugged ? " ⚡" : ""}` : "", s.net || ""].filter(Boolean).join(" · ")
+    || (d.stats_ago === null ? "Noch keine Werte – HUD auf dem Gerät öffnen" : "Dieses Gerät meldet keine Werte (Browser)");
+}
+function deviceBlocked(r) {
+  r.clone().json().catch(() => ({})).then(j => {
+    if (r.status === 401) { location.reload(); return; }  // abgemeldet (Kick) -> Anmeldeseite
+    if (!j.banned && !j.kicked) return;
+    let o = $("#dev-blocked");
+    if (!o) { o = document.createElement("div"); o.id = "dev-blocked"; document.body.appendChild(o); }
+    o.innerHTML = j.banned ? `<div><b>Gerät gesperrt</b>Dieses Gerät wurde für Jarvis gesperrt.<br><small class="hint">Freigeben: AMP-Konsole „unban ${escapeHtml(DEVICE_ID)}“ oder im HUD eines anderen Geräts.</small></div>`
+      : `<div><b>Abgemeldet</b>Dieses Gerät wurde abgemeldet. In 10 Minuten geht es wieder.</div>`;
+  });
+}
 async function collectDeviceStats() {
   if (MODE === "pc" && lastLocalStats) return { app: "pc", ...lastLocalStats };
   if (window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 3) { try { return JSON.parse(JarvisApp.deviceInfo()); } catch {} }
@@ -3485,7 +3538,7 @@ const DEVD = {
     try { this.list = (await (await fetch("/j/devices", { cache: "no-store" })).json()).devices || []; } catch { $("#devd-info").innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
     if (!this.list.some(d => d.id === this.sel)) this.sel = (this.list.find(d => d.id === DEVICE_ID) || this.list[0] || {}).id || "";
     const ago = d => d.online ? "online" : d.seen ? "zuletzt " + this.when(d.seen) : "–";
-    $("#devd-list").innerHTML = this.list.map(d => `<button data-act="devd-pick" data-id="${escapeHtml(d.id)}" class="${d.id === this.sel ? "sel" : ""}"><i class="${d.online ? "on" : ""}"></i><span>${escapeHtml(d.name)}${d.id === DEVICE_ID ? " (dieses)" : ""}<small>${ago(d)}</small></span></button>`).join("") || '<span class="hint">Noch keine Geräte.</span>';
+    $("#devd-list").innerHTML = this.list.map(d => `<button data-act="devd-pick" data-id="${escapeHtml(d.id)}" class="${d.id === this.sel ? "sel" : ""}"><i class="${d.online ? "on" : ""}"></i><span>${escapeHtml(d.name)}${d.id === DEVICE_ID ? " (dieses)" : ""}<small>${d.banned ? '<span class="ban">gesperrt</span> · ' : ""}${ago(d)}</small></span></button>`).join("") || '<span class="hint">Noch keine Geräte.</span>';
     const ae = document.activeElement; if (ae && ae.id === "devd-newname") return;  // beim Tippen nicht neu zeichnen
     this.show();
   },
@@ -3502,6 +3555,7 @@ const DEVD = {
     const s = d.stats || {}, rows = [], E = v => escapeHtml(String(v ?? ""));
     const add = (k, v) => { if (v !== undefined && v !== null && v !== "") rows.push(`<tr><td>${k}</td><td>${v}</td></tr>`); };
     const kind = { pc: "PC (HUD-Programm)", android: "Android-App", "android-alt": "Android-App (alte Version)", pwa: "Handy-App (Browser)", browser: "Browser" }[s.app] || (d.id.startsWith("handy") ? "Handy" : "PC");
+    if (d.banned) add("Sperre", '<b class="ban" style="color:var(--bad,#ff5a6a)">gesperrt</b> – Entsperren oben oder in der AMP-Konsole „unban ' + E(d.id) + '“');
     add("Status", d.online ? `<b style="color:var(--ok)">online</b>${d.since ? " seit " + this.when(d.since).replace("vor ", "") : ""}` : `offline · zuletzt ${this.when(d.seen)}`);
     add("Art", E(kind) + (s.app_version ? " " + E(s.app_version) : ""));
     add("IP-Adresse", E(d.ip) + (s.local_ips && s.local_ips.length ? `<br><small class="hint">im Heimnetz: ${E(s.local_ips.join(", "))}</small>` : ""));
@@ -3523,7 +3577,8 @@ const DEVD = {
     const rings = ["cpu", "ram_percent", "disk_percent"].some(k => s[k] !== undefined || (k === "cpu" && s.cpu_freq_percent !== undefined))
       ? `<div class="devd-rings rings">${ringsHTML("dd")}</div>` : "";
     box.innerHTML = `<div class="devd-name"><input type="text" id="devd-newname" maxlength="40" value="${E(d.custom_name || d.own_name || "")}" placeholder="${E(d.name)}" aria-label="Name">
-      <button class="small-btn" data-act="devd-rename">Umbenennen</button>${d.online ? "" : `<button class="small-btn" data-act="devd-forget" title="Aus der Liste entfernen">Vergessen</button>`}</div>
+      <button class="small-btn" data-act="devd-rename">Umbenennen</button>${d.id === DEVICE_ID ? "" : d.banned ? `<button class="small-btn" data-act="devd-mod" data-mod="unban">Entsperren</button>`
+        : `${d.online ? `<button class="small-btn" data-act="devd-mod" data-mod="kick" title="Abmelden: muss das Passwort neu eingeben">Kick</button>` : ""}<button class="small-btn" data-act="devd-mod" data-mod="ban" title="Sperren, bis du es wieder freigibst">Sperren</button>`}${d.online ? "" : `<button class="small-btn" data-act="devd-forget" title="Aus der Liste entfernen">Vergessen</button>`}</div>
       ${rings}<table class="devd-tbl">${rows.join("")}</table>`;
     if (rings) {
       const cpu = s.cpu !== undefined ? s.cpu : s.cpu_freq_percent;
@@ -3539,6 +3594,12 @@ const DEVD = {
     if (this.sel === DEVICE_ID) { settings.deviceName = name; saveSettings(); const o = $("#opt-devname"); if (o) o.value = name; }
     $("#devd-newname").blur(); this.load(); poll();
   },
+  async mod(action) {
+    const q = { kick: "Gerät abmelden? Es muss danach das Passwort neu eingeben.", ban: "Gerät sperren? Es kommt erst wieder rein, wenn du es entsperrst." }[action];
+    if (q && !confirm(q)) return;
+    try { const j = await (await jpost(`/j/devices/${encodeURIComponent(this.sel)}/${action}`)).json(); if (j.message) toast(j.message); } catch {}
+    this.load(); poll();
+  },
   async forget() {
     if (!confirm("Gerät aus der Liste entfernen? Meldet es sich wieder, taucht es neu auf.")) return;
     await fetch("/j/devices/" + encodeURIComponent(this.sel), { method: "DELETE" }).catch(() => {});
@@ -3553,6 +3614,8 @@ document.addEventListener("click", e => {
   else if (a === "devd-pick") { DEVD.sel = b.dataset.id; DEVD.load(); }
   else if (a === "devd-rename") DEVD.rename();
   else if (a === "devd-forget") DEVD.forget();
+  else if (a === "devd-mod") DEVD.mod(b.dataset.mod);
+  else if (a === "dev-sel") selectSysDevice(b.dataset.id);
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !$("#devd").hidden) DEVD.open(false);
