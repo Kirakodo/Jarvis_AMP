@@ -2,9 +2,17 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>J.A.R.V.I.S</title>
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<!-- Als App aufs Handy (Startbildschirm): Manifest + Symbole -->
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="theme-color" content="#050B14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Jarvis">
 <style>
   /* Schriften lokal mitgeliefert, Lizenz: SIL OFL 1.1 (assets/fonts/OFL-*.txt) */
   @font-face { font-family: "Orbitron"; src: url("/assets/fonts/orbitron.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
@@ -232,14 +240,55 @@
   body.mobile .core-controls #btn-mic { display: none; }
   body.mobile [data-panel="chat"] { order: 2; flex: 1 1 auto; min-height: 0; display: flex !important; padding-bottom: 92px; }
   body.mobile .composer textarea { font-size: 17px; }
-  body.mobile .m-mic { display: flex; position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%);
-    width: 76px; height: 76px; border-radius: 50%; align-items: center; justify-content: center; z-index: 30;
+  body.mobile .m-mic { display: flex; position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    width: 72px; height: 72px; border-radius: 50%; align-items: center; justify-content: center; z-index: 30;
     background: radial-gradient(circle at 50% 40%, rgba(34,211,238,.35), rgba(13,24,38,.95)); border: 2px solid var(--accent);
     box-shadow: 0 0 24px rgba(34,211,238,.35); touch-action: manipulation; }
   body.mobile .m-mic svg.i { width: 32px; height: 32px; }
   body.mobile .m-mic.rec { border-color: var(--bad); box-shadow: 0 0 30px rgba(255,107,107,.55); animation: mpulse 1.2s infinite; }
   @keyframes mpulse { 50% { transform: translateX(-50%) scale(1.08); } }
-  body.mobile .toast { left: 12px; right: 12px; bottom: 104px; text-align: center; }
+  body.mobile .toast { left: 12px; right: 12px; bottom: calc(100px + env(safe-area-inset-bottom)); text-align: center; }
+  /* Untere Leiste: Jarvis | Kacheln | (Mikrofon) | Gedächtnis | Mehr */
+  .m-nav, .m-sheet, .m-sheet-bg { display: none; }
+  body.mobile { padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  body.mobile .m-nav { display: grid; grid-template-columns: 1fr 1fr 84px 1fr 1fr; position: fixed; left: 0; right: 0; bottom: 0; z-index: 29;
+    height: calc(64px + env(safe-area-inset-bottom)); padding: 0 6px env(safe-area-inset-bottom);
+    background: rgba(5, 11, 20, .94); border-top: 1px solid var(--line); backdrop-filter: blur(10px); }
+  .m-nav button { background: none; border: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    color: var(--muted); font-size: 11.5px; letter-spacing: .03em; position: relative; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .m-nav button svg.i { width: 23px; height: 23px; }
+  .m-nav button.on { color: var(--accent); }
+  .m-nav button.on::before { content: ""; position: absolute; top: 0; left: 28%; right: 28%; height: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .m-nav .badge { position: absolute; top: 6px; right: calc(50% - 20px); }
+  body.mobile #grid { padding-bottom: calc(94px + env(safe-area-inset-bottom)); }
+  body.mobile.m-tiles #grid { padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
+  body.mobile [data-panel="chat"] { padding-bottom: 0; }
+  /* Kopfzeile am Handy: nur Logo, Verbindung, Warnungen, Update (Knöpfe liegen unten) */
+  body.mobile header .icon-btn { display: none; }
+  body.mobile header .brand h1 { display: block; font-size: 14px; letter-spacing: .22em; }
+  body.mobile header .brand-logo { width: 28px; height: 28px; }
+  /* Reiter "Kacheln": alle eingeschalteten Kacheln untereinander, scrollbar */
+  body.mobile.m-tiles #grid { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  body.mobile.m-tiles [data-panel="core"], body.mobile.m-tiles [data-panel="chat"] { display: none !important; }
+  body.mobile.m-tiles .panel:not([data-panel="core"]):not([data-panel="chat"]):not([hidden]) { display: flex !important; flex: none !important; max-height: none; }
+  body.mobile.m-tiles .m-mic { display: none; }
+  body.mobile.m-tiles .m-nav { grid-template-columns: repeat(4, 1fr); }
+  body.mobile.m-tiles .m-nav .m-gap { display: none; }
+  .m-tiles-empty { display: none; }
+  body.mobile.m-tiles .m-tiles-empty:not([hidden]) { display: block; order: 99; text-align: center; color: var(--muted); padding: 30px 16px; }
+  /* Menü "Mehr" als Blatt von unten */
+  body.mobile .m-sheet-bg:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 38; background: rgba(0,0,0,.5); }
+  body.mobile .m-sheet:not([hidden]) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 39;
+    padding: 14px 12px calc(16px + env(safe-area-inset-bottom)); background: #0b1520; border-top: 1px solid var(--line-strong);
+    border-radius: 18px 18px 0 0; animation: msheet .18s ease-out; }
+  @keyframes msheet { from { transform: translateY(100%); } }
+  .m-sheet .m-grip { grid-column: 1 / -1; width: 42px; height: 4px; border-radius: 2px; background: var(--line-strong); margin: 0 auto 6px; }
+  .m-sheet button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 4px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+  .m-sheet button svg.i { width: 24px; height: 24px; color: var(--accent); }
+  .m-sheet .m-sheet-info { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: center; padding-top: 4px; }
+  /* Installierte App (Startbildschirm): kein Vollbild-Knopf nötig */
+  @media (display-mode: standalone), (display-mode: fullscreen) { .m-sheet [data-mact="full"] { display: none; } }
   /* ---------- Einstellungen ---------- */
   .drawer-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 40; }
   .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 360px; max-width: 100%; background: #0b1520; border-left: 1px solid var(--line-strong); z-index: 41; transform: translateX(100%); transition: transform .2s ease; display: flex; flex-direction: column; }
@@ -689,6 +738,29 @@
 
 <button class="m-mic" id="m-mic" data-act="mic" title="Tippen zum Sprechen, nochmal tippen zum Senden"><svg class="i"><use href="#i-mic"/></svg></button>
 
+<!-- ======= Handy: untere Leiste und Menü "Mehr" ======= -->
+<nav class="m-nav" id="m-nav">
+  <button data-mtab="chat" class="on"><svg class="i"><use href="#i-chat"/></svg><span>Jarvis</span></button>
+  <button data-mtab="tiles"><svg class="i"><use href="#i-layout"/></svg><span>Kacheln</span></button>
+  <span class="m-gap"></span>
+  <button data-mact="mem"><svg class="i"><use href="#i-brain"/></svg><span>Gedächtnis</span><span class="badge" id="m-mem-badge" hidden></span></button>
+  <button data-mact="more"><svg class="i"><use href="#i-grip"/></svg><span>Mehr</span></button>
+</nav>
+<div class="m-sheet-bg" id="m-sheet-bg" hidden></div>
+<div class="m-sheet" id="m-sheet" hidden>
+  <div class="m-grip"></div>
+  <button data-mact="hist"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
+  <button data-mact="kg"><svg class="i"><use href="#i-net"/></svg>Wissen</button>
+  <button data-mact="voice"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
+  <button data-mact="settings"><svg class="i"><use href="#i-gear"/></svg>Einstellungen</button>
+  <button data-mact="full"><svg class="i"><use href="#i-expand"/></svg>Vollbild</button>
+  <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
+  <button data-mact="desktop"><svg class="i"><use href="#i-pc"/></svg>PC-Ansicht</button>
+  <button data-mact="reload"><svg class="i"><use href="#i-refresh"/></svg>Neu laden</button>
+  <button data-mact="logout"><svg class="i"><use href="#i-power"/></svg>Abmelden</button>
+  <div class="m-sheet-info" id="m-sheet-info"></div>
+</div>
+
 <div class="edit-banner">
   <span>Kacheln an den Griffen ziehen, um sie zu verschieben.</span>
   <button class="small-btn" id="btn-layout-done">Fertig</button>
@@ -986,6 +1058,7 @@
     <p class="hint">Am PC wirkt das ab dem nächsten Start über die Verknüpfung. Schließen im Vollbild: Alt+F4.</p>
     <div class="row"><label for="opt-mobile">Handy-Modus (große Knöpfe, nur Kern und Unterhaltung, Sprechen per Tippen)</label>
       <select id="opt-mobile"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
+    <button class="wide-btn" data-mact="install"><svg class="i"><use href="#i-phone"/></svg> Als App auf den Startbildschirm…</button>
     <div class="row" id="row-autostart" hidden><label for="opt-autostart">Mit Windows starten (Autostart)</label><input type="checkbox" class="switch" id="opt-autostart"></div>
 
     <h3>Updates</h3>
@@ -2576,6 +2649,65 @@ function applyMobile() {
   if (on && document.body.classList.contains("editing")) setEditing(false);
 }
 applyMobile(); addEventListener("resize", applyMobile);
+
+/* Untere Leiste: Reiter "Jarvis" (Kern + Unterhaltung) und "Kacheln" (alle eingeschalteten Kacheln) */
+function setMobileTab(tab) {
+  document.body.classList.toggle("m-tiles", tab === "tiles");
+  document.querySelectorAll("#m-nav [data-mtab]").forEach(b => b.classList.toggle("on", b.dataset.mtab === tab));
+  sessionStorage.setItem("jarvis.mtab", tab);
+  if (tab === "tiles") {
+    let empty = $("#m-tiles-empty");
+    if (!empty) { empty = document.createElement("div"); empty.id = "m-tiles-empty"; empty.className = "m-tiles-empty";
+      empty.textContent = "Keine Kacheln eingeschaltet. Mehr → Einstellungen → Kacheln."; $("#grid").appendChild(empty); }
+    empty.hidden = Object.keys(PANELS).some(id => id !== "core" && id !== "chat" && !layout.hidden.includes(id));
+    $("#grid").scrollTop = 0;
+    try { refreshPanels(); } catch {}
+  } else setTimeout(() => { const m = $("#messages") || document.querySelector(".messages"); if (m) m.scrollTop = m.scrollHeight; }, 30);
+}
+const mSheet = on => { $("#m-sheet").hidden = !on; $("#m-sheet-bg").hidden = !on; };
+let installEvt = null;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; });
+addEventListener("appinstalled", () => { installEvt = null; toast("Jarvis ist jetzt als App auf dem Startbildschirm"); });
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
+async function installApp() {
+  if (isStandalone()) return toast("Jarvis läuft schon als App");
+  if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice.catch(() => null); installEvt = null; if (r && r.outcome === "accepted") toast("Wird installiert …"); return; }
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  alertBox("Als App auf den Startbildschirm", ios
+    ? ["In Safari unten auf <b>Teilen</b> tippen (Viereck mit Pfeil).", "<b>Zum Home-Bildschirm</b> wählen.", "Rechts oben <b>Hinzufügen</b> tippen.", "Jarvis ab jetzt über das neue Symbol starten."]
+    : ["Im Browser oben rechts auf <b>⋮</b> (drei Punkte) tippen.", "<b>App installieren</b> oder <b>Zum Startbildschirm hinzufügen</b> wählen.", "<b>Installieren</b> bzw. <b>Hinzufügen</b> bestätigen.", "Jarvis ab jetzt über das neue Symbol starten."]);
+}
+function alertBox(title, steps) {
+  const bg = document.createElement("div"); bg.className = "m-sheet-bg"; bg.hidden = false; bg.style.cssText = "display:block;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6)";
+  bg.innerHTML = `<div style="position:absolute;left:14px;right:14px;top:50%;transform:translateY(-50%);max-width:460px;margin:auto;background:#0b1520;border:1px solid var(--line-strong);border-radius:14px;padding:18px 18px 14px">
+    <div style="font:600 16px var(--sans);color:var(--accent);margin-bottom:10px">${title}</div>
+    <ol style="margin:0 0 14px;padding-left:20px;line-height:1.6">${steps.map(s => `<li>${s}</li>`).join("")}</ol>
+    <button class="wide-btn" style="width:100%">Verstanden</button></div>`;
+  bg.onclick = e => { if (e.target === bg || e.target.tagName === "BUTTON") bg.remove(); };
+  document.body.appendChild(bg);
+}
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-mtab]"); if (t) return setMobileTab(t.dataset.mtab);
+  if (e.target.id === "m-sheet-bg") return mSheet(false);
+  const b = e.target.closest("[data-mact]"); if (!b) return;
+  const a = b.dataset.mact; if (a !== "more") mSheet(false);
+  const head = sel => { const x = document.querySelector(sel); if (x) x.click(); };
+  if (a === "more") { $("#m-sheet-info").textContent = `${location.host} · Gerät ${DEVICE_ID}${isStandalone() ? " · App" : ""}`; mSheet($("#m-sheet").hidden); }
+  else if (a === "mem") head('header [data-act="mem-open"]');
+  else if (a === "hist") head('header [data-act="hist-open"]');
+  else if (a === "kg") head('header [data-act="kg-open"]');
+  else if (a === "voice") openLab(true);
+  else if (a === "settings") openDrawer(true);
+  else if (a === "full") (isFull() ? exitFullscreen() : enterFullscreen());
+  else if (a === "install") installApp();
+  else if (a === "desktop") { settings.mobile = "off"; saveSettings(); applyMobile(); $("#opt-mobile").value = "off"; toast("PC-Ansicht. Zurück: Einstellungen → Anzeige → Handy-Modus"); }
+  else if (a === "reload") location.reload();
+  else if (a === "logout") { if (confirm("Auf diesem Gerät abmelden?")) location.href = "/logout"; }
+});
+/* Gedächtnis-Zähler auch unten anzeigen */
+new MutationObserver(() => { const s = $("#mem-badge"), d = $("#m-mem-badge"); if (s && d) { d.hidden = s.hidden; d.textContent = s.textContent; } })
+  .observe($("#mem-badge"), { attributes: true, childList: true, characterData: true, subtree: true });
+setMobileTab(sessionStorage.getItem("jarvis.mtab") === "tiles" ? "tiles" : "chat");
 new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
