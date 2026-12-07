@@ -36,7 +36,7 @@ import httpx
 import psutil
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 
 HERE = Path(__file__).resolve().parent
 BACKEND = os.environ.get("JARVIS_BACKEND", "http://127.0.0.1:8000")
@@ -567,6 +567,28 @@ button{width:100%;padding:14px;border-radius:12px;border:1px solid #22d3ee;backg
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-store"})
+
+
+_ALREADY_OPEN_PAGE = """<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>J.A.R.V.I.S</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<style>@font-face{font-family:Orbitron;src:url(/assets/fonts/orbitron.woff2) format("woff2")}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#030b14;color:#cfefff;font:17px system-ui,sans-serif;text-align:center}
+h1{font:600 22px Orbitron,sans-serif;letter-spacing:.12em;color:#22d3ee;margin:14px 0}p{max-width:30em;line-height:1.5;margin:0 auto 22px;opacity:.85}
+button{font:inherit;padding:10px 18px;margin:4px;border-radius:8px;border:1px solid #22d3ee;background:#06192a;color:#cfefff;cursor:pointer}
+button:hover{background:#0c2c44}</style></head><body><div>
+<img src="/assets/logo.svg" alt="" width="90"><h1>JARVIS IST SCHON OFFEN</h1>
+<p>Jarvis l\u00e4uft bereits in einem anderen Fenster. Damit er nicht doppelt zuh\u00f6rt, bleibt dieses Fenster leer.</p>
+<button id="here">Hier weitermachen</button><button id="close">Fenster schlie\u00dfen</button></div>
+<script>
+document.getElementById("here").onclick = () => { sessionStorage.setItem("jarvis.takeover", "1"); location.replace("/"); };
+document.getElementById("close").onclick = () => { window.close(); };
+</script></body></html>"""
+
+
+@app.get("/schon-offen")
+async def already_open() -> HTMLResponse:
+    """Hinweis fuer ein zweites HUD-Fenster im selben Browser (am PC darf nur eins laufen)."""
+    return HTMLResponse(_ALREADY_OPEN_PAGE, headers={"Cache-Control": "no-store"})
 
 
 _ui_ver: dict = {"key": None, "v": ""}

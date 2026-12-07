@@ -30,7 +30,8 @@ function Open-Hud {
     # Einstellung "Immer im Vollbild starten" (im HUD unter Einstellungen -> Anzeige) merkt sich das HUD in kiosk.flag
     $kiosk = (Get-Content (Join-Path $hudDir 'kiosk.flag') -Raw -ErrorAction SilentlyContinue) -match '1'
     # Kein --kiosk: Edge-Kiosk laeuft immer InPrivate und vergisst bei jedem Start Mikrofon-/Standort-Freigaben
-    $mode = if ($kiosk) { @("--app=$hudUrl", '--start-fullscreen') } else { @("--app=$hudUrl", '--window-size=1500,920') }
+    # Immer auf dem Hauptbildschirm (Position 0,0) und maximiert; danach holt Place-Hud es sicher nach vorne
+    $mode = if ($kiosk) { @("--app=$hudUrl", '--window-position=0,0', '--start-fullscreen') } else { @("--app=$hudUrl", '--window-position=0,0', '--start-maximized') }
     Start-Process $edgeExe -ArgumentList ($mode + @("--user-data-dir=`"$hudProfile`"", '--no-first-run', '--no-default-browser-check', `
         '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'))
 }
@@ -41,7 +42,23 @@ function Show-Hud {
     & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Restore | Out-Null
     return ($LASTEXITCODE -gt 0)
 }
-if (Test-HudOpen) { if (-not (Show-Hud)) { Open-Hud }; exit }
+# Neues HUD-Fenster maximiert auf den Hauptbildschirm und nach vorne holen (wartet bis 25 s auf das Fenster)
+function Place-Hud {
+    if (Test-Path $miniScript) { & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Place | Out-Null }
+    else { Start-Sleep 4 }
+}
+
+# Nur ein Starter gleichzeitig (z. B. Autostart und Doppelklick auf die Verknuepfung):
+# ein zweiter Start holt nur das vorhandene HUD nach vorne
+$created = $false
+$launcherMutex = New-Object System.Threading.Mutex($true, 'Local\JarvisHudLauncher', [ref]$created)
+if (-not $created) {
+    Write-Log 'Starter laeuft schon - hole HUD nach vorne'
+    for ($i = 0; $i -lt 15; $i++) { if ((Test-HudOpen) -and (Show-Hud)) { exit }; Start-Sleep 2 }
+    exit
+}
+
+if (Test-HudOpen) { if (-not (Show-Hud)) { Open-Hud; Place-Hud }; exit }
 Remove-Item (Join-Path $hudDir 'mini.flag'), (Join-Path $hudDir 'mini-hidden.txt') -ErrorAction SilentlyContinue
 
 # 1) Lokales HUD: Spracherkennung hier, Befehle als Text an den Server
@@ -75,7 +92,7 @@ if ((Test-Path (Join-Path $ttsDir '.venv\Scripts\python.exe')) -and -not (Test-U
 }
 
 Open-Hud
-Start-Sleep 4
+Place-Hud
 while (Test-HudOpen) { Start-Sleep 3 }
 Write-Log 'HUD geschlossen - raeume auf'
 if ($startedHud) {
@@ -85,3 +102,4 @@ if ($startedHud) {
         ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null }
 }
 if ($startedTts) { & taskkill.exe /PID $startedTts.Id /T /F | Out-Null }
+$launcherMutex.ReleaseMutex()
