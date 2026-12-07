@@ -9464,6 +9464,21 @@ async def tasks_list(limit: int = 30):
     return JSONResponse({"tasks": rows}, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/j/tasks/live")
+async def tasks_live():
+    """Fuer das Gehirn: laufende Aufgaben und die der letzten 2 Minuten, mit ihren Gedanken (ohne lange Ergebnisse)."""
+    rows = _q("SELECT id FROM tasks WHERE status='denkt' OR ended>? ORDER BY id DESC LIMIT 4", (time.time() - 120,))
+    out = []
+    for r in rows:
+        t = _task_view(r["id"], False)
+        if t:
+            t.pop("result", None)
+            for x in t["thoughts"]:
+                x.pop("output", None)
+            out.append(t)
+    return JSONResponse({"tasks": out, "now": time.time()}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/j/tasks/{tid}")
 async def tasks_one(tid: int, full: int = 0):
     t = _task_view(tid, bool(full))

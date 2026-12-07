@@ -8,7 +8,7 @@ ohne VPN-App auf Handy oder PC, und mit Passwort geschützt.
 
 **Was Jarvis kann (kurz):** Gespräche per Stimme oder Text (externe KI zuerst, lokales Modell als Ersatz),
 dauerhaftes Gedächtnis, das mit der Zeit dazulernt, Dokumente per Drag & Drop zusammenfassen und dazu Fragen beantworten,
-Mails, Kalender, Home Assistant, GitHub, Überwachung von Websites und eigenen Apps, Morgen-Briefing, Wissens-Netz,
+Mails, Kalender, Home Assistant, GitHub, Überwachung von Websites und eigenen Apps, Morgen-Briefing, Gehirn,
 HUD für PC (mit Mini-Modus) und Handy. Alles im Detail unter [Funktionen im HUD](#funktionen-im-hud).
 
 | Wo | Was |
@@ -37,9 +37,11 @@ Jedes Gerät bekommt beim ersten Öffnen eine eigene ID (`pc-…` oder `handy-�
 bei jeder Änderung auf dem Server gespeichert und beim Öffnen von dort geladen. Am PC leitet das lokale HUD
 das an den Server weiter.
 
-## Wissens-Netz
+## Gehirn
 
-Oben im HUD auf **Wissen** tippen. Jarvis zeigt sein Gedächtnis als Netz:
+(früher „Wissens-Netz“, Knopf **Gehirn** oben bzw. am Handy unter Mehr.) Laufende [Gedanken](#gedanken-aufgaben-aufteilen) erscheinen hier live als leuchtende Rauten: Spalten von links (lesen) nach rechts (zusammenführen), Linien zeigen, wer auf wen wartet, und Signale laufen zum gerade denkenden Gedanken. Oben links steht die Liste der Gedanken; ein Tipp zeigt das Ergebnis. Fertige Aufgaben bleiben 2 Minuten sichtbar.
+
+Oben im HUD auf **Gehirn** tippen. Jarvis zeigt sein Gedächtnis als Netz:
 
 - **Knoten** sind Personen, Themen, Dinge, Quellen und Erinnerungen (jede Art eine Farbe, oben ein- und ausschaltbar).
 - **Linien** zeigen, was zusammenhängt. **Größe** zeigt die Wichtigkeit (wie viele Verbindungen ein Knoten hat).
@@ -66,7 +68,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 ### Gedächtnis ordnen und zurücksetzen
 
 Jarvis ordnet jeden Eintrag einem **Thema** zu (z. B. ein Medikament, eine Person, die Wohnung) und speichert dazu ein kurzes **Detail**.
-Gleiche Angaben zum selben Thema werden zusammengelegt. Im Wissens-Netz entsteht ein Pfad:
+Gleiche Angaben zum selben Thema werden zusammengelegt. Im Gehirn entsteht ein Pfad:
 **Du → Dokument (Art + Datum, z. B. „Medikamentenplan 01.03.2025“) → Thema → Details**. Hängen Themen zusammen
 (Medikament wegen Krankheit), sind sie verlinkt, und Einträge, die ein anderes Thema nennen, hängen auch dort.
 Im Gespräch bekommt Jarvis zu jedem Treffer alles zum selben Thema mit.
@@ -195,7 +197,7 @@ Solange das eigene Zertifikat fehlt, nutzt Jarvis Let's Encrypt (nur wenn `JARVI
 In `%USERPROFILE%\.openjarvis\`:
 
 - `hud\hud_server.py` durch `server/hud/hud_server.py` aus diesem Repo ersetzen.
-- Ordner `server/hud/assets/` nach `hud\assets\` kopieren und `server/hud/index.html` nach `hud\` (Logo, Schriften, neuer Look, Wissens-Netz).
+- Ordner `server/hud/assets/` nach `hud\assets\` kopieren und `server/hud/index.html` nach `hud\` (Logo, Schriften, neuer Look, Gehirn).
 - `launcher\start-jarvis-remote.ps1` aus `client/` ablegen.
 - Icon für die Verknüpfung: Rechtsklick auf **Jarvis HUD** → **Eigenschaften** → **Anderes Symbol…** → `client/jarvis.ico` wählen.
 - `remote.json` mit den Werten aus der AMP-Konsole (Adresse und Fingerabdruck kopieren):
@@ -283,9 +285,9 @@ Was ist zu tun) und rechts **Fragen zum Dokument** (freie Frage oder Schnellknö
 Dokument und sagt, wenn etwas nicht drinsteht. Ein weiteres Dokument kann direkt ins Fenster gezogen werden.
 
 **Ins Gedächtnis** (Knopf oben): Erst damit lernt Jarvis den Inhalt dauerhaft. Danach kennt er das Dokument auch in
-normalen Gesprächen („Was stand in der Rechnung von …?“) und im Wissens-Netz. Ein zweiter Klick nimmt es wieder heraus,
+normalen Gesprächen („Was stand in der Rechnung von …?“) und im Gehirn. Ein zweiter Klick nimmt es wieder heraus,
 die Datei selbst bleibt. Zusätzlich zieht Jarvis einzelne Fakten heraus (z. B. Adresse, Miete, Nebenkosten, Vermieter,
-Verträge, Fristen), die im Wissens-Netz am Dokument hängen. Passwörter, PINs und IBAN werden dabei nicht gespeichert.
+Verträge, Fristen), die im Gehirn am Dokument hängen. Passwörter, PINs und IBAN werden dabei nicht gespeichert.
 Schon früher gelernte Dokumente bekommen ihre Fakten nach und nach automatisch (alle 5 Minuten bis zu 2 Dokumente). Hinweis: „Lernen“ heißt hier Gedächtnis (Abschnitte mit Suche nach Bedeutung), das Sprachmodell
 selbst wird nicht neu trainiert. Über das Gedächtnis-Fenster hochgeladene Dateien lernt Jarvis wie bisher sofort.
 
@@ -507,7 +509,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Websuche | „Such im Internet nach …“. Bei Fragen nach Aktuellem sucht Jarvis selbst (über die externe KI mit eingebauter Suche) und zeigt die Quellen. Ergebnisse merkt er sich auf dem Server |
 | Morgen-Briefing | Beim ersten Öffnen am Morgen und nach dem Wecker: Wetter, Termine, Aufgaben, Mails, Nachrichten, Websites, App-Systeme, GitHub. Jederzeit: „Jarvis, Briefing“ |
 | Wachwort | Wort je Gerät wählbar, Empfindlichkeit, Nachfragen ohne Wachwort, Ruhezeit. Hören mehrere Geräte mit, antwortet nur das lauteste und deutlichste |
-| Gedächtnis | Knopf **Gedächtnis**: neue Einträge prüfen (übernehmen oder ablehnen), alle Einträge suchen (nach Bedeutung, Art, Zeitraum), bearbeiten, zusammenführen, löschen. Jarvis lernt selbst aus Gesprächen, Notizen, Websuchen, wichtigen Mails und Dateien. „Was weißt du über …?“ antwortet mit Quellen, „Vergiss, dass …“ löscht nach Rückfrage. Passendes Wissen fließt in normale Gespräche ein. Die Einträge erscheinen auch im Wissens-Netz |
+| Gedächtnis | Knopf **Gedächtnis**: neue Einträge prüfen (übernehmen oder ablehnen), alle Einträge suchen (nach Bedeutung, Art, Zeitraum), bearbeiten, zusammenführen, löschen. Jarvis lernt selbst aus Gesprächen, Notizen, Websuchen, wichtigen Mails und Dateien. „Was weißt du über …?“ antwortet mit Quellen, „Vergiss, dass …“ löscht nach Rückfrage. Passendes Wissen fließt in normale Gespräche ein. Die Einträge erscheinen auch im Gehirn |
 | Verlauf fragen | „Worüber haben wir gestern gesprochen?“, „Was habe ich letzte Woche gemacht?“, „Was war am Montag?“. Jeden Abend um 23:50 schreibt Jarvis einen Tagebucheintrag. Unter **Verlauf**: exportieren (Text oder JSON) und löschen (alles, älter als 7 oder 30 Tage, heute) |
 | Dokument-Fenster | Datei aufs HUD oder auf den Mini-Kreis ziehen: Beschreibung, Fragen zum Dokument, „Ins Gedächtnis“ auf Knopfdruck. Siehe [Dokument-Fenster](#dokument-fenster) |
 | Gedanken | Büroklammer in der Unterhaltung: Dateien anhängen, Aufgabe schreiben. Jarvis teilt sie in Gedanken auf (je Datei lesen + verarbeiten, dann zusammenführen). Siehe [Gedanken](#gedanken-aufgaben-aufteilen) |
