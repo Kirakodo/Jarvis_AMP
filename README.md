@@ -37,6 +37,39 @@ Jedes Gerät bekommt beim ersten Öffnen eine eigene ID (`pc-…` oder `handy-�
 bei jeder Änderung auf dem Server gespeichert und beim Öffnen von dort geladen. Am PC leitet das lokale HUD
 das an den Server weiter.
 
+## Weltblick (Globus mit Live-Daten)
+
+Knopf **Weltblick** oben im HUD bzw. am Handy unter **Mehr**. Ein 3D-Globus mit öffentlichen Live-Daten: Flüge, Satelliten,
+Schiffe, Erdbeben, Brände, Wetter (Wolken, Regenradar, Blitze, Wind, Wirbelstürme), öffentliche Kameras, Straßenansicht,
+Radio, Nachrichten, Verkehr, Infrastruktur und mehr. Grundlage ist das Open-Source-Projekt
+[God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) von Bilawal Sidhu (MIT-Lizenz, © 2026 Bilawal Sidhu).
+Der Name „God's Eye View“ ist eine Marke seiner Inhaber; Jarvis nennt die Seite deshalb „Weltblick“.
+
+**Fragen:** Einfach Jarvis fragen, z. B. „Was fliegt gerade über mir?“, „Gab es heute Erdbeben?“, „Wo ist die ISS?“,
+„Welche Schiffe sind vor Hamburg?“. Jarvis holt die Daten über die Werkzeuge des Weltblicks (`/mcp`), antwortet kurz und
+öffnet den Globus an der passenden Stelle mit den passenden Ebenen. Im Weltblick-Fenster gibt es oben ein eigenes Fragefeld
+und den Reiter **Übersicht** mit allem, was abrufbar ist (ein Tipp auf eine Beispielfrage fragt Jarvis).
+Am besten klappt das mit einer externen KI (Einstellungen > Verbindungen); das lokale Modell öffnet den Globus nur mit den passenden Ebenen.
+„Über mir“ nutzt den Standort, den das HUD für das Wetter kennt.
+
+**Einrichten (einmalig):**
+1. In AMP die Jarvis-Instanz **stoppen**.
+2. **Update** klicken. Jarvis lädt dabei Node.js 24 und den Weltblick (ca. 600 MB, beim ersten Mal einige Minuten).
+3. **Start** klicken. In der Konsole steht „Weltblick startet“. Nach ein, zwei Minuten ist der Globus im HUD da.
+
+**Schlüssel (optional, alle kostenlos):** Im Globus unten rechts **Power Up**. Wichtig sind:
+Cesium ion (fotorealistisches 3D), AISStream (Schiffe), NASA FIRMS (aktive Brände). Die Schlüssel liegen in
+`jarvis/weltblick/app/.env` und bleiben bei Updates erhalten. Die eigene Sprachsteuerung des Globus braucht einen
+OpenAI- oder Gemini-Schlüssel; Jarvis selbst braucht das nicht.
+
+**Technik:** Der Weltblick läuft nur lokal auf dem Server (`127.0.0.1:4173`) und ist von außen nur über das HUD
+erreichbar (`/weltblick/`, mit HUD-Passwort). Seine Daten-Schnittstellen (`/api/…` außer `/api/v1` und `/api/health`)
+leitet das HUD ebenfalls weiter. Am PC geht alles an den Server. Log: `jarvis/data/logs/weltblick.log`.
+Einstellungen in `jarvis/data/settings.env`: `JARVIS_WELTBLICK=0` schaltet ihn aus, `JARVIS_WELTBLICK_REF` legt den Stand
+des Quellcodes fest (Standard: ein geprüfter Commit; für neuere Versionen ändern und **Update** klicken),
+`JARVIS_WELTBLICK_PORT` den internen Port. Nur öffentliche Daten, keine Ortung von Personen. Einige mitgelieferte Datensätze
+(z. B. Unterseekabel) sind nur für nicht-kommerzielle Nutzung freigegeben, siehe `DATA_SOURCES.md` im Weltblick.
+
 ## Gehirn
 
 (früher „Wissens-Netz“, Knopf **Gehirn** oben bzw. am Handy unter Mehr.) Laufende [Gedanken](#gedanken-aufgaben-aufteilen) erscheinen hier live als leuchtende Rauten: Spalten von links (lesen) nach rechts (zusammenführen), Linien zeigen, wer auf wen wartet, und Signale laufen zum gerade denkenden Gedanken. Oben links steht die Liste der Gedanken; ein Tipp zeigt das Ergebnis. Fertige Aufgaben bleiben 2 Minuten sichtbar.
@@ -96,6 +129,7 @@ und sagt nur „erledigt“, wenn er wirklich geschaltet hat. Feste Befehle scha
 - `server/settings.example.env`: alle erweiterten Einstellungen, wird nach `jarvis/data/settings.env` übernommen
 - `server/apply_settings.py`: übernimmt Persönlichkeit, Sprache und Stimme aus den AMP-Einstellungen
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
+- `server/weltblick/vite.config.mjs`: startet den Weltblick (God's Eye View) unter `/weltblick/` hinter dem HUD
 - `client/start-jarvis-remote.ps1`: Starter für den PC
 - `android/`: eigene Android-App (WebView mit Zertifikat-Fingerabdruck), gebaut von `.github/workflows/android-app.yml`
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP

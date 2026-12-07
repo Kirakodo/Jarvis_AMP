@@ -199,6 +199,27 @@ PIDS+=($!); svc $! "OpenJarvis (Kern)" data/logs/openjarvis.log
 tts/.venv/bin/python -I app/server/tts/tts_server.py >> data/logs/tts.log 2>&1 &
 PIDS+=($!); svc $! "Piper (Stimme)" data/logs/tts.log
 
+# 4a) Weltblick (God's Eye View): nur lokal, das HUD leitet /weltblick/ dorthin weiter.
+# Faellt er aus, startet er neu; Jarvis selbst laeuft auch ohne ihn weiter.
+WB_PORT="$(opt JARVIS_WELTBLICK_PORT 4173)"
+case "$WB_PORT" in ''|*[!0-9]*) WB_PORT=4173 ;; esac
+export JARVIS_WELTBLICK_URL=""
+if [[ "${JARVIS_WELTBLICK:-1}" != "0" && -x tools/node/bin/node && -f weltblick/app/node_modules/vite/bin/vite.js ]]; then
+  export JARVIS_WELTBLICK_URL="http://127.0.0.1:$WB_PORT"
+  ( cd weltblick/app || exit 0
+    while :; do
+      PATH="$R/tools/node/bin:$PATH" HOST=127.0.0.1 PORT="$WB_PORT" GEV_DIR="$R/weltblick/app" \
+        "$R/tools/node/bin/node" node_modules/vite/bin/vite.js --config "$R/app/server/weltblick/vite.config.mjs" \
+        >> "$R/data/logs/weltblick.log" 2>&1
+      [[ -f "$R/data/hud.stop" ]] && break
+      echo "WARNUNG: Weltblick wurde beendet, Neustart in 10 s (siehe data/logs/weltblick.log)."
+      sleep 10
+    done ) &
+  echo "Weltblick startet (intern Port $WB_PORT, im HUD unter /weltblick/)."
+elif [[ "${JARVIS_WELTBLICK:-1}" != "0" ]]; then
+  echo "Hinweis: Weltblick ist noch nicht installiert. 'Update' klicken (dauert beim ersten Mal einige Minuten)."
+fi
+
 # 4) HUD (von aussen: HTTPS + Passwort), startet bei Absturz oder neuem Zertifikat neu
 rm -f data/hud.stop
 rm -f data/hud.pause
