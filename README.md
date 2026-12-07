@@ -223,7 +223,22 @@ Bedienung am Handy (untere Leiste):
 | Mikrofon (Mitte) | einmal tippen zum Sprechen, nochmal tippen zum Senden |
 | Kacheln | alle eingeschalteten Kacheln untereinander (Systeme, Wetter, Kalender, Mails, Home Assistant …) |
 | Gedächtnis | Gedächtnis prüfen und bearbeiten, Zähler für neue Einträge |
-| Mehr | Verlauf, Wissen, Stimme, Einstellungen, Vollbild, Als App, PC-Ansicht, Neu laden, Abmelden |
+| Mehr | Verlauf, Wissen, Stimme, Einstellungen, Vollbild, Als App, Dokument, Bildschirm, Display an, PC-Ansicht, Neu laden, Abmelden |
+
+PC-Funktionen am Handy:
+
+| PC | Handy |
+|---|---|
+| Layout bearbeiten | **Kacheln → Anpassen**: mit ▲▼ sortieren, Schalter = anzeigen. Eigene Liste nur fürs Handy, das PC-Layout bleibt gleich |
+| Drag & Drop aufs HUD | **Mehr → Dokument** öffnet das Dokument-Fenster. In anderen Apps **Teilen → Jarvis** (Dateien, Fotos, Text, Links) |
+| Mini-Modus | Lange aufs App-Symbol drücken: **Sprechen**, **Kacheln**, **Dokument öffnen** |
+| Wachwort | Geht, solange die App offen ist. Das Display bleibt dann automatisch an. Kommst du zurück in die App, startet das Mikrofon neu |
+| Bildschirm teilen | Geht nur, wenn der Browser es kann (meist nicht). Sonst Screenshot über **Dokument** oder **Teilen → Jarvis** |
+| Ordner-Abgleich, Autostart, Selbst-Update | Nicht nötig: der PC füllt das Gedächtnis auf dem Server, das Handy sieht es. Neue Oberflächen lädt das Handy von selbst |
+
+Grenzen: Im Hintergrund oder bei ausgeschaltetem Display darf ein Browser nicht zuhören, auch nicht als installierte App.
+Ein schwebender Kreis über anderen Apps geht nur mit einer echten Android-App. **Teilen → Jarvis** und die Kurzbefehle
+gibt es nur bei installierter App mit echtem Zertifikat (Android). Ziel von „Teilen“ ist `POST /share`.
 
 **Einstellungen → Anzeige → Handy-Modus**: Automatisch (Standard, an bei Handys und schmalen Fenstern), An oder Aus.
 **Abmelden** löscht die Anmeldung auf diesem Gerät. Ein neues HUD-Passwort meldet alle Geräte ab.
