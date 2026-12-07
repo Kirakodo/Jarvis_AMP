@@ -767,6 +767,84 @@ async def tts_proxy(path: str, request: Request):
         return JSONResponse({"detail": "Sprachdienst nicht erreichbar"}, status_code=502)
 
 
+# ---------------- Stimmen-Auswahl (Piper) ----------------
+# Feste Liste passender Stimmen. Fehlende werden auf Wunsch von Hugging Face (rhasspy/piper-voices)
+# in den Stimmen-Ordner geladen; der Sprachdienst sieht sie danach sofort.
+VOICE_DIR = Path(os.environ.get("JARVIS_VOICE_DIR") or (HERE.parent / "tts" / "voices"))
+VOICE_CATALOG = [
+    {"id": "de_DE-thorsten-high", "name": "Thorsten", "info": "männlich, klar – Standard", "mb": 109},
+    {"id": "de_DE-thorsten-medium", "name": "Thorsten schnell", "info": "männlich, antwortet schneller", "mb": 61},
+    {"id": "de_DE-thorsten_emotional-medium", "name": "Thorsten mit Gefühl", "info": "männlich, 8 Stimmungen", "mb": 74,
+     "speakers": {"neutral": "Neutral", "amused": "Amüsiert", "whisper": "Flüstern", "sleepy": "Müde",
+                  "angry": "Wütend", "surprised": "Überrascht", "disgusted": "Angewidert", "drunk": "Beschwipst"}},
+    {"id": "de_DE-karlsson-low", "name": "Karlsson", "info": "männlich, tief", "mb": 61},
+    {"id": "de_DE-pavoque-low", "name": "Pavoque", "info": "männlich, sachlich", "mb": 61},
+    {"id": "de_DE-kerstin-low", "name": "Kerstin", "info": "weiblich, warm", "mb": 61},
+    {"id": "de_DE-ramona-low", "name": "Ramona", "info": "weiblich, ruhig", "mb": 61},
+    {"id": "de_DE-eva_k-x_low", "name": "Eva", "info": "weiblich, sehr klein und flink", "mb": 20},
+    {"id": "en_GB-alan-medium", "name": "Alan (britisch)", "info": "Englisch – deutscher Text klingt nach britischem Butler", "mb": 61},
+]
+_VOICE_IDS = {v["id"] for v in VOICE_CATALOG}
+_voice_jobs: dict[str, str] = {}   # id -> "laedt" | "Fehler: ..."
+
+
+def _voice_url(vid: str, suffix: str) -> str:
+    loc, speaker, quality = vid.split("-", 2)
+    return (f"https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+            f"{loc.split('_')[0]}/{loc}/{speaker}/{quality}/{vid}{suffix}?download=true")
+
+
+def _voice_download(vid: str) -> None:
+    try:
+        VOICE_DIR.mkdir(parents=True, exist_ok=True)
+        for suffix in (".onnx.json", ".onnx"):   # .onnx zuletzt: erst dann gilt die Stimme als vorhanden
+            part = VOICE_DIR / f"{vid}{suffix}.part"
+            with httpx.stream("GET", _voice_url(vid, suffix), timeout=300.0, follow_redirects=True) as r:
+                r.raise_for_status()
+                with open(part, "wb") as f:
+                    for chunk in r.iter_bytes():
+                        f.write(chunk)
+            part.replace(VOICE_DIR / f"{vid}{suffix}")
+        _voice_jobs.pop(vid, None)
+        event(f"Stimme geladen: {vid}")
+    except Exception as e:  # noqa: BLE001
+        _voice_jobs[vid] = f"Fehler: {e}"
+
+
+@app.get("/voice/catalog")
+async def voice_catalog():
+    installed = {p.name[: -len(".onnx")] for p in VOICE_DIR.glob("*.onnx")} if VOICE_DIR.is_dir() else set()
+    tts_ok, tts_v = False, 0
+    try:
+        async with httpx.AsyncClient(base_url=TTS, timeout=3.0) as c:
+            j = (await c.get("/voices")).json()
+        tts_ok, tts_v = True, int(j.get("version") or 1)
+        installed |= set(j.get("voices") or [])
+    except (httpx.HTTPError, ValueError):
+        pass
+    out = [dict(v, installed=v["id"] in installed, status=_voice_jobs.get(v["id"], "")) for v in VOICE_CATALOG]
+    return JSONResponse({"voices": out, "tts": tts_ok, "speakers_ok": tts_v >= 2}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/voice/install")
+async def voice_install(request: Request):
+    if not request.headers.get("x-jarvis-device"):
+        return JSONResponse({"detail": "Nicht erlaubt"}, status_code=403)
+    try:
+        vid = str((await request.json()).get("id") or "")
+    except ValueError:
+        vid = ""
+    if vid not in _VOICE_IDS:
+        return JSONResponse({"detail": "Unbekannte Stimme"}, status_code=400)
+    if (VOICE_DIR / f"{vid}.onnx").exists():
+        return JSONResponse({"ok": True, "installed": True})
+    if _voice_jobs.get(vid) != "laedt":
+        import threading as _th
+        _voice_jobs[vid] = "laedt"
+        _th.Thread(target=_voice_download, args=(vid,), daemon=True).start()
+    return JSONResponse({"ok": True, "installed": False})
+
+
 HOP_HEADERS = {"host", "content-length", "connection", "accept-encoding", "origin", "referer", "authorization"}
 
 
@@ -1124,7 +1202,8 @@ async def update_status(force: int = 0):
 
 # Welche Repo-Dateien am PC wohin gehoeren (relativ zu ~/.openjarvis/hud)
 _PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": "hud_server.py",
-             "client/start-jarvis-remote.ps1": "../launcher/start-jarvis-remote.ps1", "client/jarvis.ico": "../launcher/jarvis.ico"}
+             "client/start-jarvis-remote.ps1": "../launcher/start-jarvis-remote.ps1", "client/jarvis.ico": "../launcher/jarvis.ico",
+             "server/tts/tts_server.py": "../tts/tts_server.py"}
 
 
 def _install_update(sha: str) -> int:
@@ -1149,7 +1228,8 @@ def _install_update(sha: str) -> int:
                     dest = (HERE / rel[len("server/hud/"):]).resolve()
                 else:
                     continue
-                if not (str(dest).startswith(str(HERE.resolve())) or str(dest).startswith(str((HERE.parent / "launcher").resolve()))):
+                if not (str(dest).startswith(str(HERE.resolve())) or str(dest).startswith(str((HERE.parent / "launcher").resolve()))
+                        or (rel == "server/tts/tts_server.py" and dest.parent.is_dir())):
                     continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 part = dest.with_name(dest.name + ".neu")

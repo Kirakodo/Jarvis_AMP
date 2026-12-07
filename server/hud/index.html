@@ -1145,7 +1145,10 @@
   <div class="lab-body">
     <div class="lab-col">
       <h3>Sprecher</h3>
-      <label class="engine"><input type="radio" name="engine" value="piper"><span><b>Thorsten</b> – lokal, offline (Piper)<small>Natürliche deutsche Neuralstimme, alle Effekte möglich</small></span></label>
+      <label class="engine"><input type="radio" name="engine" value="piper"><span><b>Jarvis-Stimmen</b> – lokal, offline (Piper)<small>Natürliche Neuralstimmen, alle Effekte möglich</small></span></label>
+      <div class="row" id="piper-voice-row"><label>Stimme</label><select id="opt-piper-voice"></select></div>
+      <div class="row" id="piper-speaker-row" style="display:none"><label>Stimmung</label><select id="opt-piper-speaker"></select></div>
+      <p class="hint" id="piper-voice-state"></p>
       <label class="engine"><input type="radio" name="engine" value="edge"><span><b>Microsoft-Stimme</b> – online<small>Text geht an Microsoft; nur Tempo &amp; Tonhöhe</small></span></label>
       <div class="row" id="edge-voice-row"><label>Microsoft-Stimme</label><select id="opt-voice-name"></select></div>
       <h3>Voreinstellungen</h3>
@@ -1998,17 +2001,28 @@ function loadVoices() {
 }
 speechSynthesis.onvoiceschanged = loadVoices;
 /* ---- Stimm-Voreinstellungen ---- */
+// voice/speaker optional: ohne Angabe bleibt die gewählte Stimme
 const VOICE_PRESETS = {
   jarvis:     { name: "Jarvis",        tempo: 1.05, pitch: 0.94, expr: 0.55, pause: 0.12, reverb: 0.18, metal: 0.22, chorus: 0.15, bass: 2,  treble: 3,  volume: 0.9 },
   neutral:    { name: "Neutral",       tempo: 1.00, pitch: 1.00, expr: 0.67, pause: 0.20, reverb: 0.00, metal: 0.00, chorus: 0.00, bass: 0,  treble: 0,  volume: 0.9 },
   hologramm:  { name: "Hologramm",     tempo: 1.00, pitch: 0.97, expr: 0.50, pause: 0.15, reverb: 0.35, metal: 0.38, chorus: 0.45, bass: 0,  treble: 4,  volume: 0.9 },
   tief:       { name: "Tief & ruhig",  tempo: 0.93, pitch: 0.86, expr: 0.45, pause: 0.25, reverb: 0.22, metal: 0.10, chorus: 0.10, bass: 5,  treble: 0,  volume: 0.95 },
   funk:       { name: "Funkspruch",    tempo: 1.08, pitch: 1.00, expr: 0.60, pause: 0.10, reverb: 0.05, metal: 0.45, chorus: 0.00, bass: -9, treble: -2, volume: 0.9 },
+  butler:     { name: "Butler",        voice: "en_GB-alan-medium", tempo: 0.96, pitch: 0.95, expr: 0.50, pause: 0.22, reverb: 0.12, metal: 0.05, chorus: 0.00, bass: 2, treble: 1, volume: 0.95 },
+  bordki:     { name: "Bord-KI",       voice: "de_DE-kerstin-low", tempo: 1.00, pitch: 0.97, expr: 0.45, pause: 0.18, reverb: 0.40, metal: 0.18, chorus: 0.35, bass: 0, treble: 3, volume: 0.9 },
+  androide:   { name: "Androide",      voice: "de_DE-karlsson-low", tempo: 1.02, pitch: 0.92, expr: 0.20, pause: 0.10, reverb: 0.10, metal: 0.65, chorus: 0.20, bass: 1, treble: 4, volume: 0.9 },
+  kommandant: { name: "Kommandant",    voice: "de_DE-pavoque-low", tempo: 1.04, pitch: 0.88, expr: 0.55, pause: 0.12, reverb: 0.25, metal: 0.10, chorus: 0.05, bass: 4, treble: 2, volume: 1.0 },
+  fluester:   { name: "Flüster-KI",    voice: "de_DE-thorsten_emotional-medium", speaker: "whisper", tempo: 0.95, pitch: 0.97, expr: 0.50, pause: 0.25, reverb: 0.45, metal: 0.05, chorus: 0.30, bass: 0, treble: 2, volume: 1.2 },
+  kampf:      { name: "Kampfmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "angry", tempo: 1.10, pitch: 0.93, expr: 0.60, pause: 0.08, reverb: 0.15, metal: 0.40, chorus: 0.00, bass: 5, treble: 3, volume: 1.0 },
+  frech:      { name: "Frech & witzig", voice: "de_DE-thorsten_emotional-medium", speaker: "amused", tempo: 1.06, pitch: 1.00, expr: 0.75, pause: 0.12, reverb: 0.08, metal: 0.05, chorus: 0.00, bass: 1, treble: 2, volume: 0.9 },
+  nacht:      { name: "Nachtmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "sleepy", tempo: 0.90, pitch: 0.92, expr: 0.40, pause: 0.30, reverb: 0.20, metal: 0.00, chorus: 0.10, bass: 3, treble: -2, volume: 0.7 },
 };
 const FX_KEYS = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume"];
 if (!settings.fx) { settings.fx = { ...VOICE_PRESETS.jarvis }; delete settings.fx.name; }
 if (!settings.engine) settings.engine = "piper";
 if (!settings.preset) settings.preset = "jarvis";
+if (settings.piperVoice === undefined) settings.piperVoice = "";   // "" = Standard des Sprachdienstes
+if (settings.piperSpeaker === undefined) settings.piperSpeaker = "";
 
 /* ---- Effektkette (Web Audio) ---- */
 const out = { ctx: null, nodes: null, analyser: null, src: null, queue: [], playing: false, token: 0 };
@@ -2072,7 +2086,8 @@ function speechLevel() {
 async function synth(text) {
   const f = settings.fx;
   const r = await fetch("/tts/synthesize", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, length_scale: f.pitch / f.tempo, noise_scale: f.expr, noise_w_scale: 0.8, sentence_silence: f.pause }) });
+    body: JSON.stringify({ text, length_scale: f.pitch / f.tempo, noise_scale: f.expr, noise_w_scale: 0.8, sentence_silence: f.pause,
+      voice: settings.piperVoice || undefined, speaker: settings.piperSpeaker || undefined }) });
   if (!r.ok) throw new Error("TTS " + r.status);
   return out.ctx.decodeAudioData(await r.arrayBuffer());
 }
@@ -2176,21 +2191,75 @@ document.addEventListener("input", e => {
   document.querySelectorAll(".preset").forEach(b => b.classList.toggle("active", !b.dataset.preset));
 });
 document.addEventListener("change", e => {
-  if (e.target.name === "engine") { settings.engine = e.target.value; saveSettings(); renderLab(); }
+  if (e.target.name === "engine") { settings.engine = e.target.value; saveSettings(); renderLab(); renderPiperVoices(); }
 });
 document.addEventListener("click", e => {
   const p = e.target.closest("[data-preset]"); if (!p) return;
   const preset = VOICE_PRESETS[p.dataset.preset]; settings.fx = {}; FX_KEYS.forEach(k => settings.fx[k] = preset[k]);
-  settings.preset = p.dataset.preset; saveSettings(); applyFx(); renderLab(); speak($("#lab-text").value);
+  settings.preset = p.dataset.preset;
+  if (preset.voice) { settings.engine = "piper"; settings.piperVoice = preset.voice; settings.piperSpeaker = preset.speaker || ""; }
+  else if (p.dataset.preset === "jarvis") { settings.piperVoice = ""; settings.piperSpeaker = ""; }
+  saveSettings(); applyFx(); renderLab(); renderPiperVoices();
+  ensureVoice(settings.piperVoice).then(ok => ok && speak($("#lab-text").value));
 });
 async function openLab(on) {
   document.body.classList.toggle("lab-open", on);
   if (!on) return;
-  openDrawer(false); renderLab();
+  openDrawer(false); renderLab(); loadVoiceCatalog();
   try { const j = await (await fetch("/tts/voices")).json(); $("#tts-state").textContent = "Lokaler Sprachdienst bereit (" + j.voices.join(", ") + ")."; }
   catch { $("#tts-state").textContent = "Lokaler Sprachdienst nicht erreichbar – Jarvis nutzt dann automatisch die Microsoft-Stimme."; }
 }
 $("#lab-bg").onclick = () => openLab(false);
+
+/* ---- Piper-Stimmen: Auswahl, Stimmungen, Nachladen ---- */
+let voiceCat = { voices: [], speakers_ok: false };
+async function loadVoiceCatalog() {
+  try { voiceCat = await (await fetch("/voice/catalog", { cache: "no-store" })).json(); } catch { voiceCat = { voices: [], speakers_ok: false }; }
+  renderPiperVoices();
+  return voiceCat;
+}
+function renderPiperVoices() {
+  const sel = $("#opt-piper-voice"); if (!sel) return;
+  const cur = settings.piperVoice || "de_DE-thorsten-high";
+  sel.innerHTML = voiceCat.voices.length ? voiceCat.voices.map(v => `<option value="${v.id}">${escapeHtml(v.name)} – ${escapeHtml(v.info)}${v.installed ? "" : v.status === "laedt" ? " (lädt…)" : ` (laden, ~${v.mb} MB)`}</option>`).join("")
+    : `<option value="">Standard</option>`;
+  sel.value = cur;
+  const v = voiceCat.voices.find(x => x.id === cur), sp = v && v.speakers;
+  $("#piper-speaker-row").style.display = sp ? "" : "none";
+  if (sp) { $("#opt-piper-speaker").innerHTML = Object.entries(sp).map(([k, n]) => `<option value="${k}">${n}</option>`).join(""); $("#opt-piper-speaker").value = settings.piperSpeaker || "neutral"; }
+  const off = settings.engine !== "piper";
+  $("#piper-voice-row").classList.toggle("disabled", off); $("#piper-speaker-row").classList.toggle("disabled", off);
+  const st = $("#piper-voice-state");
+  st.textContent = v && v.status && v.status !== "laedt" ? "Laden fehlgeschlagen: " + v.status.replace(/^Fehler: /, "")
+    : v && v.status === "laedt" ? "Stimme wird geladen, das dauert je nach Leitung bis zu einer Minute…"
+    : sp && !voiceCat.speakers_ok ? "Stimmungen wirken erst nach einem Neustart von Jarvis (neuer Sprachdienst)." : "";
+}
+// Stimme bei Bedarf laden; true, sobald sie benutzbar ist
+async function ensureVoice(id) {
+  if (!id) return true;
+  if (!voiceCat.voices.length) await loadVoiceCatalog();
+  let v = voiceCat.voices.find(x => x.id === id);
+  if (!v || v.installed) return true;
+  try {
+    const r = await fetch("/voice/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+  } catch (e) { toast("Stimme konnte nicht geladen werden: " + e.message); return false; }
+  for (let i = 0; i < 150; i++) {          // max. ~5 Minuten
+    await loadVoiceCatalog(); v = voiceCat.voices.find(x => x.id === id);
+    if (!v) return false;
+    if (v.installed) { toast("Stimme " + v.name + " ist bereit"); return true; }
+    if (v.status && v.status !== "laedt") return false;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  return false;
+}
+$("#opt-piper-voice").onchange = async e => {
+  settings.piperVoice = e.target.value === "de_DE-thorsten-high" ? "" : e.target.value;
+  const v = voiceCat.voices.find(x => x.id === e.target.value); settings.piperSpeaker = v && v.speakers ? "neutral" : "";
+  saveSettings(); renderPiperVoices();
+  if (await ensureVoice(settings.piperVoice)) speak($("#lab-text").value);
+};
+$("#opt-piper-speaker").onchange = e => { settings.piperSpeaker = e.target.value; saveSettings(); speak($("#lab-text").value); };
 
 /* ================= Spracheingabe (lokal über OpenJarvis) ================= */
 let recorder = null, recChunks = [];
