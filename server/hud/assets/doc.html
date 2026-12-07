@@ -32,7 +32,24 @@
   .btn.on { background: rgba(75,227,154,.14); border-color: var(--ok); color: var(--ok); }
   .btn.x { padding: 4px 9px; font-size: 18px; line-height: 1; }
   main { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; gap: 14px; padding: 14px 18px 18px; min-height: 0; }
-  @media (max-width: 820px) { main { grid-template-columns: 1fr; overflow-y: auto; } .col { min-height: 50vh; } }
+  .tog { display: none; }
+  @media (max-width: 820px) {
+    /* Handy: Fragen-Bereich bekommt den Platz, Beschreibung ist einklappbar */
+    main { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; overflow: hidden; }
+    .col.dcol { flex: none; max-height: 38vh; }
+    .col.dcol h2 { cursor: pointer; }
+    .tog { display: inline; color: var(--muted); font: 500 13px var(--sans); text-transform: none; letter-spacing: 0; }
+    .col.dcol.zu { max-height: none; }
+    .col.dcol.zu .scroll { display: none; }
+    .col.qcol { flex: 1; min-height: 0; }
+    .preview { max-height: 140px; }
+    .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 6px; }
+    .chip { flex: none; }
+    .qcol.asked .chips { display: none; }
+    body:has(#q:focus) .col.dcol { display: none; }
+    header { gap: 6px; padding: 10px 12px; }
+    header .btn { padding: 5px 10px; font-size: 14px; }
+  }
   .col { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; min-height: 0; }
   .col h2 { font: 600 12px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin: 0; padding: 12px 16px 8px; display: flex; gap: 8px; align-items: center; }
   .col h2 span { flex: 1; }
@@ -80,11 +97,11 @@
 <nav class="docs" id="docs" hidden></nav>
 <input type="file" id="pick" multiple hidden>
 <main>
-  <section class="col">
-    <h2><span>Beschreibung</span><button class="btn" id="redo" title="Beschreibung neu erstellen" hidden>Neu</button></h2>
+  <section class="col dcol" id="dcol">
+    <h2 id="dhead"><span>Beschreibung</span><span class="tog" id="tog">▾ zuklappen</span><button class="btn" id="redo" title="Beschreibung neu erstellen" hidden>Neu</button></h2>
     <div class="scroll"><img class="preview" id="img" hidden alt=""><div class="desc" id="desc"><span class="hint dots">Jarvis liest das Dokument</span></div></div>
   </section>
-  <section class="col">
+  <section class="col qcol" id="qcol">
     <h2><span>Fragen zum Dokument</span></h2>
     <div class="scroll"><div class="msgs" id="msgs"><span class="hint" id="qhint">Stell mir eine Frage zu diesem Dokument.</span></div></div>
     <div class="chips" id="chips">
@@ -167,6 +184,7 @@ function show(newId) {
   id = newId; hist = (DOCS.get(id) || {}).hist || []; doc = null;
   $("#msgs").innerHTML = hist.length ? "" : '<span class="hint" id="qhint">Stell mir eine Frage zu diesem Dokument.</span>';
   for (const h of hist) addMsg(h.role, h.content);
+  $("#qcol").classList.toggle("asked", hist.length > 0); setDesc(!hist.length);
   $("#img").hidden = true; $("#redo").hidden = true;
   setUrl(); renderDocs(); load();
 }
@@ -207,6 +225,7 @@ function addMsg(role, text, src) {
 }
 async function ask(q) {
   q = q.trim(); if (!q || busy || !id) return; busy = true; $("#q").value = "";
+  setDesc(false); $("#qcol").classList.add("asked");
   addMsg("user", q); const wait = addMsg("assistant", ""); wait.innerHTML = '<span class="hint dots">denkt nach</span>';
   try {
     const j = await api(`/j/files/${id}/ask`, { q, history: hist });
@@ -219,6 +238,8 @@ async function ask(q) {
 $("#ask").addEventListener("submit", e => { e.preventDefault(); ask($("#q").value); });
 $("#q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask($("#q").value); } });
 $("#chips").addEventListener("click", e => { if (e.target.classList.contains("chip")) ask(e.target.textContent); });
+function setDesc(open) { $("#dcol").classList.toggle("zu", !open); $("#tog").textContent = open ? "▾ zuklappen" : "▸ aufklappen"; }
+$("#dhead").addEventListener("click", e => { if (e.target.id !== "redo") setDesc($("#dcol").classList.contains("zu")); });
 $("#redo").addEventListener("click", () => details(true));
 $("#close").addEventListener("click", close);
 document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
