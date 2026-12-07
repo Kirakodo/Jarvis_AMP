@@ -370,7 +370,7 @@
   .slider input { width: 100%; accent-color: var(--accent); margin: 4px 0 0; }
   .lab .disabled { opacity: .35; pointer-events: none; }
   @media (max-width: 760px) { .lab-body { grid-template-columns: 1fr; } }
-  /* ---------- Wissens-Netz ---------- */
+  /* ---------- Gehirn (früher Wissens-Netz) ---------- */
   .kg { position: fixed; inset: 0; z-index: 70; display: none; flex-direction: column;
     background: radial-gradient(1100px 700px at 50% 50%, rgba(34,211,238,.07), transparent 65%), linear-gradient(180deg, #08182a, #050b14); }
   body.kg-open .kg { display: flex; }
@@ -413,6 +413,10 @@
   .kg-hidden-list { display: flex; flex-wrap: wrap; gap: 5px; }
   .kg-hidden-list button { border: 1px dashed var(--line); background: none; border-radius: 7px; padding: 2px 8px; font-size: 12px; color: var(--muted); }
   .kg-card .kg-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+  .kg-think { position: absolute; left: 16px; top: 16px; width: min(330px, calc(100% - 32px)); max-height: 55%; overflow-y: auto; display: grid; gap: 8px; z-index: 2; }
+  .kg-think[hidden] { display: none; }
+  .kg-think .thoughts { margin: 0; background: rgba(5,11,20,.82); backdrop-filter: blur(6px); }
+  .kg-think .tk-title { padding: 0 10px 6px; color: var(--text); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kg-help { position: absolute; right: 16px; bottom: 14px; font-size: 12px; color: var(--muted); text-align: right; pointer-events: none; }
   @media (max-width: 760px) {
     .kg-head { gap: 8px; padding: 8px 12px; } .kg-head h2 { flex: 1; font-size: 13px; } .kg-stats, .kg-help { display: none; }
@@ -871,7 +875,7 @@
     <span class="chip alarm" id="head-alarm" title="Aktive Warnungen" hidden></span>
     <button class="icon-btn" data-act="hist-open" title="Gesprächsverlauf aller Geräte durchsuchen"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
     <button class="icon-btn" data-act="mem-open" title="Gedächtnis: prüfen, suchen, bearbeiten, Dateien"><svg class="i"><use href="#i-brain"/></svg>Gedächtnis<span class="badge" id="mem-badge" hidden></span></button>
-    <button class="icon-btn" data-act="kg-open" title="Wissens-Netz: Jarvis' Gedächtnis als Grafik"><svg class="i"><use href="#i-net"/></svg>Wissen</button>
+    <button class="icon-btn" data-act="kg-open" title="Gehirn: Jarvis' Gedächtnis und laufende Gedanken als Grafik"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
     <button class="icon-btn" id="btn-layout" title="Layout bearbeiten"><svg class="i"><use href="#i-layout"/></svg>Layout</button>
     <button class="icon-btn" id="btn-settings" title="Einstellungen"><svg class="i"><use href="#i-gear"/></svg></button>
@@ -903,7 +907,7 @@
 <div class="m-sheet" id="m-sheet" hidden>
   <div class="m-grip"></div>
   <button data-mact="hist"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
-  <button data-mact="kg"><svg class="i"><use href="#i-net"/></svg>Wissen</button>
+  <button data-mact="kg"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
   <button data-mact="voice"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
   <button data-mact="settings"><svg class="i"><use href="#i-gear"/></svg>Einstellungen</button>
   <button data-mact="full"><svg class="i"><use href="#i-expand"/></svg>Vollbild</button>
@@ -1274,9 +1278,9 @@
   </div>
 </section>
 
-<section class="kg" id="kg" role="dialog" aria-label="Wissens-Netz">
+<section class="kg" id="kg" role="dialog" aria-label="Gehirn">
   <div class="kg-head">
-    <h2><svg class="i"><use href="#i-net"/></svg>WISSENS-NETZ</h2>
+    <h2><svg class="i"><use href="#i-net"/></svg>GEHIRN</h2>
     <span class="kg-stats" id="kg-stats">–</span>
     <div class="kg-filters" id="kg-filters"></div>
     <input class="kg-search" id="kg-search" type="search" placeholder="Suchen… (Enter springt hin)">
@@ -1291,6 +1295,7 @@
     <div class="kg-empty" id="kg-empty" hidden></div>
     <div class="kg-card" id="kg-card" hidden></div>
     <div class="kg-opts" id="kg-opts" hidden></div>
+    <div class="kg-think" id="kg-think" hidden></div>
     <div class="kg-help">Kugel ziehen = festsetzen (bleibt dort) · Fläche ziehen = verschieben · Mausrad = Zoom · Klick = Details · Doppelklick = hinzoomen</div>
   </div>
 </section>
@@ -1469,7 +1474,7 @@
       <div class="conn-grid">
         <div><label>Lokales Modell für die Suche (Ollama)</label><input type="text" data-f="mem_embed_model" placeholder="nomic-embed-text"></div>
         <div><label>Lokales Bild-Modell für Fotos (leer = extern)</label><input type="text" data-f="vision_model" placeholder="z. B. qwen2.5vl:3b"></div>
-        <div><label>Dein Name (Mitte im Wissens-Netz)</label><input type="text" data-f="user_name" placeholder="z. B. Alex"></div>
+        <div><label>Dein Name (Mitte im Gehirn)</label><input type="text" data-f="user_name" placeholder="z. B. Alex"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn">Jetzt lernen</button><button class="small-btn" data-act="p3-do" data-do="organize">Jetzt ordnen</button><button class="small-btn" data-act="p3-do" data-do="diary">Tagebuch jetzt schreiben</button><span class="st"></span></div>
       <h3>Gedanken (Aufgaben aufteilen)</h3>
@@ -1485,7 +1490,7 @@
         <li>Alle paar Minuten liest Jarvis die neuen Gespräche und merkt sich dauerhafte Fakten: Vorlieben, Personen, Projekte, Pläne. Notizen, Websuchen, wichtige Mails, Dateien und Fotos kommen automatisch dazu.</li>
         <li>Neues aus Gesprächen und Mails steht unter „Gedächtnis → Prüfen“. Was du ablehnst, lernt Jarvis nicht noch einmal.</li>
         <li>Fragen: „Jarvis, was weißt du über …?“ Die Antwort nennt die Quellen. „Vergiss, dass …“ löscht nach Rückfrage.</li>
-        <li>Jarvis ordnet jeden Eintrag einem Thema zu (z. B. ein Medikament) und legt gleiche Angaben zusammen. Im Wissens-Netz: Du → Dokument → Thema → Details, Themen sind untereinander verlinkt. „Jetzt ordnen“ ordnet ältere Einträge sofort, „Neu ordnen“ sortiert alles neu (nichts geht verloren), „Alles vergessen“ leert das Gedächtnis (Dateien, Notizen und Verlauf bleiben).</li>
+        <li>Jarvis ordnet jeden Eintrag einem Thema zu (z. B. ein Medikament) und legt gleiche Angaben zusammen. Im Gehirn: Du → Dokument → Thema → Details, Themen sind untereinander verlinkt. „Jetzt ordnen“ ordnet ältere Einträge sofort, „Neu ordnen“ sortiert alles neu (nichts geht verloren), „Alles vergessen“ leert das Gedächtnis (Dateien, Notizen und Verlauf bleiben).</li>
         <li>Die Suche nach Bedeutung findet auch Einträge mit anderen Worten. Mit Gemini- oder OpenAI-Schlüssel geht das sofort, sonst lokal mit dem Modell nomic-embed-text (lädt der Server beim Start selbst).</li>
         <li>Fotos: Ohne lokales Bild-Modell beschreibt die externe KI das Bild. Ein lokales Bild-Modell trägst du in <code>jarvis/data/settings.env</code> bei <code>JARVIS_EXTRA_MODELS</code> ein (z. B. <code>nomic-embed-text,qwen2.5vl:3b</code>), Restart, dann hier den Namen. Auf CPU braucht es 10 bis 60 Sekunden pro Bild.</li></ol></details>
     </div>
@@ -2636,7 +2641,7 @@ function initPanel(id, node) {
     node.querySelector("#btn-send").onclick = () => abortCtl ? abortCtl.abort() : send(ta.value);
   }
 }
-/* ================= Wissens-Netz (Gedächtnis als Grafik) ================= */
+/* ================= Gehirn (Gedächtnis als Grafik, früher Wissens-Netz) ================= */
 const KG = (() => {
   const TYPES = {
     person:     { one: "Person", name: "Personen",     color: "#7DF9FF" },
@@ -2646,7 +2651,7 @@ const KG = (() => {
     erinnerung: { one: "Erinnerung", name: "Erinnerungen", color: "#6E9FB8" },
   };
   const S = { nodes: [], edges: [], adj: [], view: { x: 0, y: 0, k: 1 }, sel: -1, hover: -1, off: new Set(),
-    q: "", alpha: 0, raf: 0, dirty: true, open: false, w: 0, h: 0, dpr: 1, ptr: new Map(), drag: null, loaded: false, pulses: [], R: 200 };
+    q: "", alpha: 0, raf: 0, dirty: true, open: false, w: 0, h: 0, dpr: 1, ptr: new Map(), drag: null, loaded: false, pulses: [], R: 200, think: [] };
   let cv, ctx;
   // Ansicht (bleibt im Browser gespeichert): Gehirn-Form, Namen, Linien, ausgeblendete Kugeln, festgesetzte Positionen
   const OPT_DEF = { brain: true, pulses: true, labels: "auto", lines: true, arrows: true, glow: true, size: true, lonely: true, offTypes: [] };
@@ -2693,8 +2698,9 @@ const KG = (() => {
 
   async function open(on) {
     S.open = on; document.body.classList.toggle("kg-open", on);
-    clearInterval(S.poll);
+    clearInterval(S.poll); clearInterval(S.tpoll);
     if (!on) { cancelAnimationFrame(S.raf); return; }
+    loadThink(); S.tpoll = setInterval(() => { if (S.open && !document.hidden) loadThink(); }, 1500);
     resize(); loop();
     await load(true);  // bei jedem Öffnen neu laden (vorher nur beim ersten Mal -> neues Wissen erschien nie)
     S.poll = setInterval(() => { if (S.open && !document.hidden) load(true); }, 60000);
@@ -2862,7 +2868,7 @@ const KG = (() => {
     const focusI = S.hover >= 0 ? S.hover : S.sel;
     const near = new Set(focusI >= 0 ? [focusI, ...S.adj[focusI]] : []);
     const anyQ = !!S.q, sx = x => x * v.k + v.x, sy = y => y * v.k + v.y;
-    if (O.brain && N.length) drawBrain(sx, sy, v.k);
+    if (O.brain && (N.length || S.think.length)) drawBrain(sx, sy, v.k);
     // Linien
     ctx.lineWidth = 1;
     for (const [i, j, wt] of O.lines ? S.edges : []) {
@@ -2921,6 +2927,80 @@ const KG = (() => {
         ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
       }
     }
+    if (S.think.length) drawThoughts(sx, sy);
+  }
+  /* ---- Gedanken: laufende Aufgaben leuchten im Gehirn ---- */
+  async function loadThink() {
+    let j; try { j = await (await fetch("/j/tasks/live", { cache: "no-store" })).json(); } catch { return; }
+    S.think = (j.tasks || []).filter(t => t.thoughts && t.thoughts.length);
+    S.thinkT = j.now || Date.now() / 1000; S.thinkAt = performance.now();
+    const box = $("#kg-think"); box.hidden = !S.think.length;
+    const have = new Map([...box.children].map(c => [+c.dataset.task, c]));
+    for (const t of S.think) {
+      let wrap = have.get(t.id);
+      if (!wrap) { wrap = document.createElement("div"); wrap.dataset.task = t.id; const d = THOUGHTS.box(t, t.status === "denkt"); wrap.appendChild(d); box.appendChild(wrap); }
+      else THOUGHTS.fill(wrap.querySelector("details"), t);
+      const d = wrap.querySelector("details");
+      if (!d.querySelector(".tk-title")) d.querySelector("summary").insertAdjacentHTML("afterend", `<div class="tk-title" title="${escapeHtml(t.text)}">${escapeHtml(t.text)}</div>`);
+      have.delete(t.id);
+    }
+    for (const c of have.values()) c.remove();
+    if (S.think.length && !S.nodes.length) $("#kg-empty").hidden = true;
+    S.dirty = true;
+  }
+  function thinkLayout(t) {  // Spalten nach Abhängigkeit: lesen -> verarbeiten -> zusammenführen
+    const depth = new Map(), byId = new Map(t.thoughts.map(x => [x.id, x]));
+    const dep = x => { if (depth.has(x.id)) return depth.get(x.id); depth.set(x.id, 0);
+      const d = (x.deps || []).length ? 1 + Math.max(...x.deps.map(i => byId.has(i) ? dep(byId.get(i)) : 0)) : 0; depth.set(x.id, d); return d; };
+    t.thoughts.forEach(dep);
+    const maxD = Math.max(1, ...depth.values()), cols = new Map();
+    for (const x of t.thoughts) { const d = depth.get(x.id); if (!cols.has(d)) cols.set(d, []); cols.get(d).push(x); }
+    const R = S.R, pos = new Map();
+    for (const [d, list] of cols) list.forEach((x, k) => {
+      const yy = list.length === 1 ? -.12 : -.55 + .75 * k / (list.length - 1);
+      pos.set(x.id, [(-.55 + 1.05 * d / maxD) * R, yy * R]);
+    });
+    return pos;
+  }
+  const TH_COL = { wartet: "rgba(127,169,184,.55)", denkt: "#7DF9FF", fertig: "#4BE39A", Fehler: "#ff6b6b", abgebrochen: "#ffb547" };
+  function drawThoughts(sx, sy) {
+    const t = S.think.find(x => x.status === "denkt") || S.think[0]; if (!t) return;
+    const pos = thinkLayout(t), now = performance.now() / 1000, byFile = new Map(S.nodes.map(n => [n.id, n]));
+    ctx.save(); ctx.lineWidth = 1.4;
+    for (const x of t.thoughts) {  // Verbindungen: woran der Gedanke anknüpft
+      const [x2, y2] = pos.get(x.id);
+      const from = (x.deps || []).filter(d => pos.has(d)).map(d => pos.get(d));
+      const fn = x.file && byFile.get("file:" + x.file); if (fn && x.kind === "lesen") from.push([fn.x, fn.y]);
+      for (const [x1, y1] of from) {
+        const live = x.status === "denkt";
+        ctx.strokeStyle = live ? "rgba(125,249,255,.75)" : x.status === "fertig" ? "rgba(75,227,154,.35)" : "rgba(127,169,184,.18)";
+        ctx.setLineDash(x.status === "wartet" ? [4, 5] : []);
+        ctx.beginPath(); ctx.moveTo(sx(x1), sy(y1)); ctx.lineTo(sx(x2), sy(y2)); ctx.stroke();
+        if (live) {  // Signal läuft zum denkenden Gedanken
+          const u = (now * .9 + x.id * .37) % 1, px = sx(x1 + (x2 - x1) * u), py = sy(y1 + (y2 - y1) * u);
+          ctx.fillStyle = "#e6fdff"; ctx.shadowColor = "#7DF9FF"; ctx.shadowBlur = 14; ctx.beginPath(); ctx.arc(px, py, 2.6, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+        }
+      }
+    }
+    ctx.setLineDash([]); ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+    for (const x of t.thoughts) {
+      const [wx, wy] = pos.get(x.id), X = sx(wx), Y = sy(wy), c = TH_COL[x.status] || TH_COL.wartet;
+      const live = x.status === "denkt", r = (x.kind === "zusammenführen" ? 9 : 6.5) * (live ? 1 + .18 * Math.sin(now * 6 + x.id) : 1);
+      if (live) {  // Welle um den denkenden Gedanken
+        const w = (now * .8 + x.id * .21) % 1; ctx.strokeStyle = `rgba(125,249,255,${.55 * (1 - w)})`; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(X, Y, r + 4 + w * 18, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.shadowColor = c; ctx.shadowBlur = live ? 22 : x.status === "wartet" ? 0 : 10;
+      ctx.fillStyle = c; ctx.beginPath();  // Raute statt Kugel: Gedanke, kein Wissen
+      ctx.moveTo(X, Y - r * 1.25); ctx.lineTo(X + r, Y); ctx.lineTo(X, Y + r * 1.25); ctx.lineTo(X - r, Y); ctx.closePath(); ctx.fill();
+      ctx.shadowBlur = 0;
+      if (live || x.kind === "zusammenführen" || S.view.k > 1.4) {
+        ctx.font = `${live ? 600 : 500} 12px Rajdhani, sans-serif`; const txt = cut(x.title, 30);
+        ctx.strokeStyle = "rgba(5,11,20,.85)"; ctx.lineWidth = 3; ctx.strokeText(txt, X + r + 6, Y);
+        ctx.fillStyle = live ? "#e6fdff" : "rgba(207,239,247,.8)"; ctx.fillText(txt, X + r + 6, Y);
+      }
+    }
+    ctx.restore();
   }
   function tickPulses() {
     if (!(O.pulses && O.lines && S.edges.length)) { if (S.pulses.length) { S.pulses = []; S.dirty = true; } return; }
@@ -2938,7 +3018,7 @@ const KG = (() => {
     const f = () => {
       if (!S.open) return;
       if (S.alpha > .004) { step(); S.dirty = true; if (S.alpha <= .004 && S.autofit) { S.autofit = false; fit(true); } }
-      if (!document.hidden) tickPulses();
+      if (!document.hidden) { tickPulses(); if (S.think.some(t => t.status === "denkt")) S.dirty = true; }
       if (S.dirty) { draw(); S.dirty = false; }
       S.raf = requestAnimationFrame(f);
     };
