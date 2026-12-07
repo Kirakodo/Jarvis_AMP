@@ -1920,14 +1920,17 @@ async function send(text, opts = {}) {
       const r = await fetch("/j/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal, body: JSON.stringify({ messages: msgs }) });
       const j = r.ok ? await r.json() : {};
       if (j.text) {
-        bot.content = cleanReply(j.text); bot.via = j.via || "";
+        bot.content = cleanReply(j.display || j.text); bot.via = j.via || "";
+        if (j.display) bot.say = cleanReply(j.text);
+        if (j.confirm) CONFIRM.show(j.confirm);
         console.info("[chat] Antwort von", j.provider, j.model);
       } else { sys = j.system || ""; if (j.errors && Object.keys(j.errors).length) console.warn("[chat] Externe KI fehlgeschlagen, nehme lokales Modell:", j.errors); }
     } catch (e) { if (e.name === "AbortError") throw e; }
     if (bot.content) {
       history.push(bot); saveHistory(); renderMessages(); sfx("reply");
       if (typeof mirrorMsg !== "undefined") mirrorMsg(bot);
-      if (settings.voice) speak(bot.content); else { miniPush({ text: bot.content }); setCore(""); if (lastVoice) startFollowup(); }
+      const said = bot.say || bot.content; delete bot.say;
+      if (settings.voice) speak(said); else { miniPush({ text: said }); setCore(""); if (lastVoice) startFollowup(); }
       return;
     }
     // 2. Ersatz: lokales Modell, gestreamt, mit demselben System-Prompt
@@ -3993,7 +3996,7 @@ const vis = id => { const el = document.querySelector(`[data-panel="${id}"]`); i
 /* ---------- Antwort aus dem Server-Befehl anzeigen und sprechen ---------- */
 function showAnswer(j) {
   const content = j.display || j.say; if (!content) return;
-  const bm = { role: "assistant", content, time: nowTime() };
+  const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
   if (settings.voice) speak(j.say || content); else { miniPush({ text: j.say || content }); setCore(""); wake.resumeAfterSpeech(); if (lastVoice) startFollowup(); }

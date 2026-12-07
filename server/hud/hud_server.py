@@ -1611,7 +1611,8 @@ async def j_chat(request: Request):
         ctx = ""
     if ctx:
         system += "\n\n" + ctx
-    msgs = [{"role": "system", "content": system}] + hist
+    ha_on = _ha_ready()
+    msgs = [{"role": "system", "content": system + (HA_CHAT_HINT if ha_on else "")}] + hist
     errors = {}
     if hist and _flag(_secrets_load(), "chat_external", True):
         for conf in _ai_confs():
@@ -1619,6 +1620,11 @@ async def j_chat(request: Request):
                 continue
             r = await _ai_call(conf, msgs, 700, 0.6, 40.0)
             if r:
+                if ha_on and "[[HA]]" in r:  # Home Assistant: Jarvis fuehrt es selbst aus (Agent mit Werkzeugen)
+                    a = await ha_agent(text, hist, _device_id(request))
+                    return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"),
+                                         "provider": conf["provider"], "model": conf["model"],
+                                         "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
                 return JSONResponse({"text": r, "provider": conf["provider"], "model": conf["model"],
                                      "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
             errors[conf["provider"]] = _ai_last_error.get(conf["provider"], "")
@@ -7424,6 +7430,208 @@ async def phase2_intent(text: str, dev: str) -> dict | None:
 async def learn_sources_status():
     return JSONResponse({**_src, "areas": len(set(_ha_area_of.values())), "calendars": _hacal_cache["cals"],
                          "caps": _kv_get("ha_caps")}, headers={"Cache-Control": "no-store"})
+
+
+# ----- Home Assistant im Gespraech: Jarvis fuehrt Wuensche selbst aus (Agent mit Werkzeugen) -----
+HA_CHAT_HINT = ("\n\nDu bist mit dem Home Assistant des Nutzers verbunden und hast Administrator-Zugriff: Geräte schalten, Zustände "
+                "und Sensoren lesen, Dienste aufrufen, Automationen, Skripte, Szenen und Kalender anlegen, Integrationen einrichten. "
+                "Behaupte nie, keinen Zugriff auf Home Assistant zu haben. Will der Nutzer etwas in oder aus Home Assistant "
+                "(abfragen, schalten, einrichten, anlegen, ändern, Integrationen, Kalender, Automationen, Sensoren, Geräte, Gesundheit "
+                "oder andere Daten aus HA), antworte NUR mit [[HA]] und nichts sonst. Dann erledigt das Jarvis selbst.")
+
+_AGENT_SYS = """Du bist Jarvis und steuerst den Home Assistant des Nutzers über Werkzeuge. Jetzt: {now} ({tz}).
+Bekannt: {info}
+Antworte in JEDEM Schritt nur mit genau einem JSON-Objekt:
+{{"tool":"NAME","args":{{...}}}}  oder am Ende  {{"answer":"kurze Antwort auf Deutsch, Butler-Ton, Anrede {title}"}}
+Werkzeuge (lesen, ohne Rückfrage):
+- find {{"q":"Suchwörter","domain":"optional, z. B. sensor"}}: Entitäten suchen (id, Name, Zustand, Raum)
+- state {{"entity_id":"…"}}: Zustand mit allen Attributen
+- services {{"domain":"…"}}: Dienste einer Domain mit Feldern
+- template {{"template":"Jinja2"}}: Vorlage rendern (z. B. Räume, Summen, Verlauf von Zuständen)
+- integrations {{}}: eingerichtete Integrationen (domain, Titel, Status)
+- calendar {{"days":7}}: Termine aller Kalender
+- history {{"entity_id":"…","hours":24}}: Verlauf eines Sensors
+Werkzeuge (verändern):
+- call {{"domain":"…","service":"…","data":{{...}}}}: Dienst aufrufen (z. B. light.turn_on, notify.*, calendar.create_event, script.*, todo.add_item)
+- automation {{"config":{{"alias":"Jarvis: …","description":"…","trigger":[…],"condition":[…],"action":[…],"mode":"single"}}}}: Automation anlegen oder ersetzen (id optional)
+- script {{"id":"name","config":{{"alias":"…","sequence":[…]}}}}: Skript anlegen
+- integration_add {{"domain":"…"}}: Einrichtung einer Integration starten (Config-Flow); danach flow_step
+- flow_step {{"flow_id":"…","data":{{...}}}}: nächsten Schritt einer Einrichtung abschicken
+Regeln: Erst nachsehen (find/services), dann handeln. Erfinde keine entity_id. Fehlen Angaben (z. B. Zugangsdaten für eine Integration), frag in "answer" nach.
+Zeig dem Nutzer nie JSON in "answer". Höchstens {steps} Schritte."""
+
+_AGENT_READ = {"find", "state", "services", "template", "integrations", "calendar", "history"}
+_AGENT_SAFE_CALL = {"light", "switch", "fan", "scene", "media_player", "input_boolean", "input_number", "input_select", "input_text",
+                    "input_button", "button", "notify", "todo", "calendar", "persistent_notification", "tts", "humidifier", "vacuum",
+                    "homeassistant", "counter", "timer", "remote", "number", "select"}
+_AGENT_SAFE_SVC_BLOCK = {"homeassistant": {"restart", "stop", "reload_all", "reload_core_config", "set_location"}}
+
+
+def _agent_brief(st: dict) -> dict:
+    a = st.get("attributes") or {}
+    out = {"id": st["entity_id"], "name": _ha_name(st), "state": st.get("state")}
+    if a.get("unit_of_measurement"):
+        out["unit"] = a["unit_of_measurement"]
+    if _ha_area_of.get(st["entity_id"]):
+        out["raum"] = _ha_area_of[st["entity_id"]]
+    return out
+
+
+async def _agent_tool(tool: str, args: dict):
+    if tool == "find":
+        states = await ha_states(force=True)
+        q = [w for w in _re.findall(r"[a-z0-9]+", _norm_de(str(args.get("q") or ""))) if len(w) > 1]
+        dom = str(args.get("domain") or "").strip()
+        hits = []
+        for st in states:
+            if dom and not st["entity_id"].startswith(dom + "."):
+                continue
+            hay = _norm_de(f"{st['entity_id']} {_ha_name(st)} {_ha_area_of.get(st['entity_id'], '')}")
+            sc = sum(1 for w in q if w in hay)
+            if sc or not q:
+                hits.append((sc, st))
+        hits.sort(key=lambda x: -x[0])
+        return {"treffer": len(hits), "entitaeten": [_agent_brief(st) for _, st in hits[:60]]}
+    if tool == "state":
+        st = next((x for x in await ha_states(force=True) if x["entity_id"] == args.get("entity_id")), None)
+        return st or {"fehler": "Entität nicht gefunden"}
+    if tool == "services":
+        dom = str(args.get("domain") or "")
+        for d in await ha_req("GET", "services") or []:
+            if d.get("domain") == dom:
+                return {k: {"beschreibung": (v.get("description") or "")[:150], "felder": list((v.get("fields") or {}).keys())[:20]}
+                        for k, v in (d.get("services") or {}).items()}
+        return {"fehler": f"Domain {dom} hat keine Dienste"}
+    if tool == "template":
+        return {"ergebnis": str(await ha_req("POST", "template", {"template": str(args.get("template") or "")}, timeout=30))[:6000]}
+    if tool == "integrations":
+        es = await ha_req("GET", "config/config_entries/entry") or []
+        return [{"domain": e.get("domain"), "titel": e.get("title"), "status": e.get("state")} for e in es][:150]
+    if tool == "calendar":
+        now = _dt.datetime.now(_tz())
+        evs, errs = await calendar_range(now.replace(hour=0, minute=0), now + _dt.timedelta(days=max(1, min(int(args.get("days") or 7), 60))))
+        return {"termine": [{k: e.get(k) for k in ("title", "start", "end", "cal", "location")} for e in evs[:80]], "fehler": errs}
+    if tool == "history":
+        hrs = max(1, min(int(args.get("hours") or 24), 24 * 14))
+        start = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=hrs)).isoformat(timespec="seconds")
+        r = await ha_req("GET", f"history/period/{_urlquote(start)}?filter_entity_id={_urlquote(str(args.get('entity_id') or ''))}&minimal_response&no_attributes", timeout=30) or []
+        pts = r[0] if r else []
+        step = max(1, len(pts) // 80)
+        return [{"t": p.get("last_changed", "")[:16], "v": p.get("state")} for p in pts[::step]][:100]
+    if tool == "call":
+        dom, svc = str(args.get("domain") or ""), str(args.get("service") or "")
+        if not _re.fullmatch(r"[a-z0-9_]+", dom) or not _re.fullmatch(r"[a-z0-9_]+", svc):
+            return {"fehler": "ungültiger Dienst"}
+        r = await ha_req("POST", f"services/{dom}/{svc}", args.get("data") or {}, timeout=30)
+        _ha_cache["t"] = 0.0
+        if dom == "calendar":
+            _cal_flush()
+        return {"ok": True, "geaendert": [x.get("entity_id") for x in (r or []) if isinstance(x, dict)][:20]}
+    if tool == "automation":
+        cfg = dict(args.get("config") or {})
+        if not (cfg.get("trigger") or cfg.get("triggers")) or not (cfg.get("action") or cfg.get("actions")):
+            return {"fehler": "Automation braucht trigger und action"}
+        cfg.setdefault("alias", "Jarvis: Automation")
+        await ha_auto_create(cfg)
+        return {"ok": True, "alias": cfg["alias"]}
+    if tool == "script":
+        sid = _re.sub(r"[^a-z0-9_]", "_", str(args.get("id") or "jarvis_" + _secrets.token_hex(4)).lower())[:60]
+        await ha_req("POST", f"config/script/config/{sid}", dict(args.get("config") or {}))
+        return {"ok": True, "id": f"script.{sid}"}
+    if tool == "integration_add":
+        r = await ha_req("POST", "config/config_entries/flow", {"handler": str(args.get("domain") or ""), "show_advanced_options": False}, timeout=30)
+        return r or {"fehler": "keine Antwort"}
+    if tool == "flow_step":
+        r = await ha_req("POST", f"config/config_entries/flow/{_urlquote(str(args.get('flow_id') or ''))}", dict(args.get("data") or {}), timeout=30)
+        return r or {"fehler": "keine Antwort"}
+    return {"fehler": f"Unbekanntes Werkzeug {tool}"}
+
+
+def _agent_needs_ok(tool: str, args: dict) -> bool:
+    if tool in _AGENT_READ:
+        return False
+    if tool == "call":
+        dom, svc = str(args.get("domain") or ""), str(args.get("service") or "")
+        return dom not in _AGENT_SAFE_CALL or svc in _AGENT_SAFE_SVC_BLOCK.get(dom, set())
+    return True  # Automationen, Skripte, Integrationen: erst nach "Ja"
+
+
+def _agent_say(tool: str, args: dict) -> str:
+    if tool == "call":
+        d = args.get("data") or {}
+        tgt = d.get("entity_id") or (d.get("target") or {}).get("entity_id") or ""
+        return f"Dienst {args.get('domain')}.{args.get('service')}" + (f" für {tgt}" if tgt else "") + " ausführen"
+    if tool == "automation":
+        return f"die Automation „{(args.get('config') or {}).get('alias', 'Jarvis')}“ anlegen"
+    if tool == "script":
+        return f"das Skript „{(args.get('config') or {}).get('alias') or args.get('id')}“ anlegen"
+    if tool == "integration_add":
+        return f"die Integration „{args.get('domain')}“ einrichten"
+    if tool == "flow_step":
+        return "den nächsten Einrichtungsschritt abschicken"
+    return tool
+
+
+async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 8, resume: list | None = None) -> dict:
+    """Mehrere Schritte mit Werkzeugen. Lesen und einfache Schaltungen sofort, Kritisches/Einrichtung nach Rueckfrage."""
+    if not _ha_area_of:
+        try:
+            await _learn_ha_home()
+        except Exception:  # noqa: BLE001
+            pass
+    now = _dt.datetime.now(_tz())
+    try:
+        cfg = await ha_req("GET", "config")
+        info = f"Home Assistant „{cfg.get('location_name', '')}“, Version {cfg.get('version', '?')}. Räume: {', '.join(sorted(set(_ha_area_of.values()))[:40]) or 'unbekannt'}."
+    except Exception as exc:  # noqa: BLE001
+        return {"say": f"Home Assistant antwortet gerade nicht, {USER_TITLE}: {exc}"}
+    sys_p = _AGENT_SYS.format(now=now.strftime("%A, %Y-%m-%d %H:%M"), tz=TIMEZONE, info=info, title=USER_TITLE, steps=steps)
+    convo = [{"role": "system", "content": sys_p}]
+    if resume:
+        convo += resume
+    else:
+        for m in hist[-6:-1]:
+            convo.append({"role": m["role"], "content": m["content"][:1500]})
+        convo.append({"role": "user", "content": text})
+    log = []
+    for _ in range(steps):
+        r = await ai_chat(convo, max_tokens=1200, temperature=0.1, json_mode=True, timeout=60)
+        raw = r.get("text", "")
+        d = _ai_json(raw) or {}
+        if d.get("answer") or not d.get("tool"):
+            ans = str(d.get("answer") or "").strip() or (raw.strip() if raw and "{" not in raw[:3] else f"Erledigt, {USER_TITLE}.")
+            if log:
+                event("Home Assistant (Jarvis): " + ", ".join(log)[:200])
+            return {"say": ans}
+        tool, args = str(d["tool"]), d.get("args") if isinstance(d.get("args"), dict) else {}
+        convo.append({"role": "assistant", "content": _json.dumps({"tool": tool, "args": args}, ensure_ascii=False)})
+        if _agent_needs_ok(tool, args):
+            q = f"Soll ich {_agent_say(tool, args)}, {USER_TITLE}?"
+            return _ask(dev, "ha_agent", {"dev": dev, "text": text, "convo": convo[1:], "tool": tool, "args": args}, q,
+                        q + "\n\n```json\n" + _json.dumps(args, ensure_ascii=False, indent=1)[:2500] + "\n```")
+        try:
+            res = await _agent_tool(tool, args)
+            log.append(tool)
+        except Exception as exc:  # noqa: BLE001
+            res = {"fehler": str(exc)[:300]}
+        convo.append({"role": "user", "content": "Ergebnis: " + _json.dumps(res, ensure_ascii=False, default=str)[:8000]})
+    return {"say": f"Das war mehr, als ich in einem Zug erledigen kann, {USER_TITLE}. Bitte etwas genauer."}
+
+
+_run_pending_agent = _run_pending
+
+
+async def _run_pending(p: dict) -> str:
+    if p["kind"] != "ha_agent":
+        return await _run_pending_agent(p)
+    d = p["data"]
+    try:
+        res = await _agent_tool(d["tool"], d["args"])
+    except Exception as exc:  # noqa: BLE001
+        res = {"fehler": str(exc)[:300]}
+    resume = d["convo"] + [{"role": "user", "content": "Vom Nutzer bestätigt und ausgeführt. Ergebnis: " + _json.dumps(res, ensure_ascii=False, default=str)[:8000]}]
+    a = await ha_agent(d["text"], [], d.get("dev") or "?", steps=5, resume=resume)
+    return a["say"]  # braucht ein weiterer Schritt wieder ein "Ja", ist das die Frage
 
 
 # =====================================================================
