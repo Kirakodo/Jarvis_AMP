@@ -101,6 +101,12 @@ elif [[ ! -s data/tls/cert.pem ]]; then
     || { echo "FEHLER: Zertifikat konnte nicht erzeugt werden."; exit 1; }
 fi
 [[ $REAL_CERT != 0 ]] || export JARVIS_HUD_CERT="$R/data/tls/cert.pem" JARVIS_HUD_KEY="$R/data/tls/key.pem"
+if [[ $REAL_CERT != 0 ]]; then
+  # Eigenes Zertifikat bleibt fuer alte Verbindungen (IP-Adresse + Fingerabdruck in remote.json) aktiv
+  [[ -s data/tls/cert.pem ]] || tools/bin/uv run --no-project --python 3.12 --with cryptography python app/server/make_cert.py data/tls >/dev/null
+  CERT_NAMES="${JARVIS_DOMAIN:-}"; [[ $REAL_CERT == 2 ]] && CERT_NAMES="$JARVIS_CERT_DOMAIN"
+  export JARVIS_HUD_FALLBACK_CERT="$R/data/tls/cert.pem" JARVIS_HUD_FALLBACK_KEY="$R/data/tls/key.pem" JARVIS_HUD_CERT_NAMES="$CERT_NAMES"
+fi
 
 PIDS=()
 declare -A SVC_NAME SVC_LOG
