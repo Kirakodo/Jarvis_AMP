@@ -19,6 +19,7 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
+import android.view.View;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Environment;
@@ -139,8 +140,49 @@ public class MainActivity extends Activity {
         handle(intent, false);
     }
 
+    private View fullView;
+    private WebChromeClient.CustomViewCallback fullCb;
+    private volatile boolean fullscreen;
+
+    private void leaveFullscreen() {
+        if (fullView != null) {
+            ((android.view.ViewGroup) getWindow().getDecorView()).removeView(fullView);
+            fullView = null;
+            if (fullCb != null) { WebChromeClient.CustomViewCallback c = fullCb; fullCb = null; c.onCustomViewHidden(); }
+        }
+        immersive(false);
+    }
+
+    /** System-Leisten aus/an (Wischen vom Rand holt sie kurz zurück). */
+    @SuppressWarnings("deprecation")
+    private void immersive(boolean on) {
+        fullscreen = on;
+        View d = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(!on);
+            android.view.WindowInsetsController c = d.getWindowInsetsController();
+            if (c != null) {
+                if (on) {
+                    c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    c.hide(android.view.WindowInsets.Type.systemBars());
+                } else c.show(android.view.WindowInsets.Type.systemBars());
+            }
+        } else {
+            d.setSystemUiVisibility(on ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION : 0);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && fullscreen) immersive(true);
+    }
+
     @Override
     public void onBackPressed() {
+        if (fullView != null || fullscreen) { leaveFullscreen(); web.evaluateJavascript("document.fullscreenElement&&document.exitFullscreen().catch(()=>{});window.dispatchEvent(new Event('jarvisfull'))", null); return; }
         if (web != null && web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
@@ -217,6 +259,21 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            // Vollbild aus dem HUD (requestFullscreen): Ansicht über alles legen und System-Leisten ausblenden
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback cb) {
+                if (fullView != null) { cb.onCustomViewHidden(); return; }
+                fullView = view; fullCb = cb;
+                ((android.view.ViewGroup) getWindow().getDecorView()).addView(view,
+                        new android.widget.FrameLayout.LayoutParams(-1, -1));
+                immersive(true);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                leaveFullscreen();
+            }
+
             @Override
             public void onPermissionRequest(PermissionRequest req) {
                 ui.post(() -> webPermission(req));
@@ -546,7 +603,9 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 4; }
+        @JavascriptInterface public int api() { return 5; }
+        @JavascriptInterface public void setFullscreen(boolean on) { ui.post(() -> { if (on) immersive(true); else leaveFullscreen(); }); }
+        @JavascriptInterface public boolean isFullscreen() { return fullscreen; }
         /** api 4: schwebender Kreis, Wachwort im Hintergrund, Wachwort-Einstellungen vom HUD. */
         @JavascriptInterface public String features() { return MainActivity.this.features(); }
         @JavascriptInterface public void setFeature(String name, boolean on) { ui.post(() -> MainActivity.this.setFeature(name, on)); }

@@ -125,18 +125,45 @@ final class Bubble {
         if (menu != null) { closeMenu(); return; }
         menu = new LinearLayout(ctx);
         menu.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(12));
-        bg.setColor(Color.parseColor("#F00B2238"));
-        bg.setStroke(dp(1), Color.parseColor("#8022D3EE"));
-        menu.setBackground(bg);
-        menu.setPadding(dp(6), dp(6), dp(6), dp(6));
-        menu.setElevation(dp(10));
-        item("🎤  Sprechen", () -> open(new Intent(ctx, MainActivity.class).setAction(Intent.ACTION_ASSIST)));
-        item("🖥  Bildschirm zeigen", () -> ctx.startActivity(new Intent(ctx, ProjectionActivity.class)
+        menu.setBackground(new Hud.Frame(ctx));
+        menu.setPadding(dp(8), dp(10), dp(8), dp(8));
+        menu.setElevation(dp(12));
+        menu.setMinimumWidth(dp(236));
+
+        LinearLayout head = new LinearLayout(ctx);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(10), dp(2), dp(10), dp(8));
+        TextView title = new TextView(ctx);
+        title.setText("J.A.R.V.I.S");
+        title.setTypeface(Hud.display(ctx), Typeface.BOLD);
+        title.setTextSize(13);
+        title.setLetterSpacing(0.18f);
+        title.setTextColor(Hud.CYAN);
+        title.setShadowLayer(dp(6), 0, 0, Hud.CYAN);
+        head.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView state = new TextView(ctx);
+        state.setText("● BEREIT");
+        state.setTypeface(Hud.mono(ctx));
+        state.setTextSize(10);
+        state.setLetterSpacing(0.08f);
+        state.setTextColor(Color.parseColor("#34D399"));
+        head.addView(state);
+        menu.addView(head);
+
+        View rule = new View(ctx);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.TRANSPARENT, Color.argb(160, 34, 211, 238), Color.TRANSPARENT});
+        rule.setBackground(g);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+        rl.setMargins(dp(6), 0, dp(6), dp(6));
+        menu.addView(rule, rl);
+
+        item(Hud.MIC, "Sprechen", "MIKRO", Hud.CYAN, () -> open(new Intent(ctx, MainActivity.class).setAction(Intent.ACTION_ASSIST)));
+        item(Hud.SCREEN, "Bildschirm zeigen", "SCAN", Hud.CYAN, () -> ctx.startActivity(new Intent(ctx, ProjectionActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)));
-        item("◎  Jarvis öffnen", () -> open(new Intent(ctx, MainActivity.class)));
-        item("✕  Kreis ausblenden", () -> { hiddenUntilOpen = true; hide(); });
+        item(Hud.OPEN, "Jarvis öffnen", "HUD", Hud.CYAN, () -> open(new Intent(ctx, MainActivity.class)));
+        item(Hud.CLOSE, "Kreis ausblenden", "AUS", Hud.BAD, () -> { hiddenUntilOpen = true; hide(); });
 
         WindowManager.LayoutParams m = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -145,24 +172,53 @@ final class Bubble {
         m.gravity = Gravity.TOP | Gravity.START;
         int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
         boolean left = lp.x < screenW / 2;
-        m.x = left ? lp.x + dp(64) : Math.max(0, lp.x - dp(210));
+        m.x = left ? lp.x + dp(66) : Math.max(0, lp.x - dp(246));
         m.y = lp.y;
         menu.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == MotionEvent.ACTION_OUTSIDE) closeMenu();
             return false;
         });
-        try { wm.addView(menu, m); } catch (Exception e) { menu = null; }
+        menu.setAlpha(0f);
+        menu.setScaleX(0.92f); menu.setScaleY(0.92f);
+        menu.setPivotX(left ? 0 : dp(236)); menu.setPivotY(0);
+        try {
+            wm.addView(menu, m);
+            menu.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start();
+        } catch (Exception e) { menu = null; }
     }
 
-    private void item(String label, Runnable r) {
+    private void item(int icon, String label, String tag, int color, Runnable r) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(7), dp(10), dp(7));
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setCornerRadius(dp(8));
+        pressed.setColor(Color.argb(46, 34, 211, 238));
+        pressed.setStroke(dp(1), Color.argb(120, 34, 211, 238));
+        android.graphics.drawable.StateListDrawable st = new android.graphics.drawable.StateListDrawable();
+        st.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        st.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        row.setBackground(st);
+        row.setClickable(true);
+
+        row.addView(new Hud.Icon(ctx, icon, color), new LinearLayout.LayoutParams(dp(34), dp(34)));
         TextView t = new TextView(ctx);
         t.setText(label);
-        t.setTextColor(Color.parseColor("#E6FDFF"));
-        t.setTextSize(16);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(dp(14), dp(10), dp(18), dp(10));
-        t.setOnClickListener(v -> { closeMenu(); r.run(); });
-        menu.addView(t);
+        t.setTextColor(color == Hud.BAD ? Color.parseColor("#FCA5A5") : Hud.TEXT);
+        t.setTextSize(18);
+        t.setTypeface(Hud.sans(ctx));
+        t.setPadding(dp(12), 0, dp(12), 0);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView k = new TextView(ctx);
+        k.setText(tag);
+        k.setTypeface(Hud.mono(ctx));
+        k.setTextSize(9);
+        k.setLetterSpacing(0.1f);
+        k.setTextColor(Hud.MUTED);
+        row.addView(k);
+        row.setOnClickListener(v -> { closeMenu(); r.run(); });
+        menu.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
     }
 
     private void open(Intent i) {
