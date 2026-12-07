@@ -6103,6 +6103,107 @@ def _store_file(raw: bytes, name: str, mime: str, origin: str, learned: int, url
     return {"ok": True, "id": fid, "name": name[:200], "status": "verarbeite"}
 
 
+# ---- Cloud-Freigabelinks (OneDrive, SharePoint, Google Drive, Dropbox) in direkte Datei-Links umwandeln ----
+_ONEDRIVE_HOSTS = ("1drv.ms", "onedrive.live.com", "onedrive.com")
+_BADGER = {"token": "", "exp": 0.0}
+
+
+def _share_id(link: str) -> str:
+    return "u!" + base64.urlsafe_b64encode(link.encode("utf-8")).decode().rstrip("=")
+
+
+async def _badger_token(c: httpx.AsyncClient) -> str:
+    """Anonymes Token, mit dem auch die OneDrive-Webansicht oeffentliche Freigaben liest (gilt ca. 1 Woche)."""
+    if _BADGER["token"] and _BADGER["exp"] > time.time():
+        return _BADGER["token"]
+    r = await c.post("https://api-badgerp.svc.ms/v1.0/token", json={"appId": "5cbed6ac-a083-4e14-b191-b4ba07653de2"},
+                     headers={"AppId": "1141147648"})
+    r.raise_for_status()
+    tok = r.json().get("token") or ""
+    _BADGER.update(token=tok, exp=time.time() + 5 * 86400)
+    return tok
+
+
+async def _onedrive_item(c: httpx.AsyncClient, url: str) -> tuple[str, str]:
+    """OneDrive-Freigabe -> (Download-Adresse, Dateiname). Probiert alle bekannten Wege ohne Anmeldung."""
+    from urllib.parse import urlsplit, parse_qs, quote
+    final = url
+    host = (urlsplit(url).hostname or "").lower()
+    if host == "1drv.ms":
+        try:
+            async with c.stream("GET", url) as r:  # nur Weiterleitung aufloesen, Seite selbst nicht laden
+                final = str(r.url)
+        except httpx.HTTPError:
+            pass
+    qs = {k: v[0] for k, v in parse_qs(urlsplit(final).query).items()}
+    redeem = qs.get("redeem", "")
+    resid = qs.get("resid") or (qs.get("id") if "!" in qs.get("id", "") else "")
+    cid = qs.get("cid") or (resid.split("!")[0] if "!" in resid else "")
+    tries: list[tuple[str, dict]] = []
+    try:
+        tok = await _badger_token(c)
+    except Exception as exc:  # noqa: BLE001
+        print(f"OneDrive-Token: {exc}", flush=True)
+        tok = ""
+    if tok:
+        bh = {"Authorization": f"Badger {tok}", "Prefer": "autoredeem"}
+        base = "https://my.microsoftpersonalcontent.com/_api/v2.0/shares/"
+        if redeem:
+            tries.append((base + "u!" + quote(redeem.removeprefix("u!"), safe="") + "/driveitem", bh))
+        for link in dict.fromkeys((url, final)):
+            tries.append((base + _share_id(link) + "/driveitem", bh))
+    if cid and resid:
+        a = f"?authkey={quote(qs['authkey'])}" if qs.get("authkey") else ""
+        tries.append((f"https://api.onedrive.com/v1.0/drives/{quote(cid)}/items/{quote(resid)}{a}", {}))
+    for link in dict.fromkeys((url, final)):
+        tries.append((f"https://api.onedrive.com/v1.0/shares/{_share_id(link)}/root", {}))
+    last = ""
+    for api, hdr in tries:
+        try:
+            r = await c.get(api, headers=hdr)
+            if r.status_code == 200:
+                j = r.json()
+                if j.get("folder"):
+                    raise ValueError("ordner")
+                dl = j.get("@content.downloadUrl") or j.get("@microsoft.graph.downloadUrl") or ""
+                if dl:
+                    return dl, j.get("name") or ""
+            last = f"{r.status_code}"
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            last = type(exc).__name__
+    print(f"OneDrive-Link nicht lesbar ({last}): {url}", flush=True)
+    return "", ""
+
+
+async def _cloud_direct(c: httpx.AsyncClient, url: str) -> tuple[str, str, str]:
+    """(Abruf-Adresse, Dateiname-Hinweis, Fehlertext). Normale Links kommen unveraendert zurueck."""
+    from urllib.parse import urlsplit, urlunsplit, parse_qs, urlencode
+    sp = urlsplit(url)
+    host = (sp.hostname or "").lower().removeprefix("www.")
+    if host in _ONEDRIVE_HOSTS or host.endswith(".onedrive.live.com"):
+        try:
+            dl, name = await _onedrive_item(c, url)
+        except ValueError:
+            return "", "", "Das ist ein OneDrive-Ordner. Schick mir bitte den Link zu einer einzelnen Datei."
+        if not dl:
+            return "", "", ("Den OneDrive-Link kann ich nicht öffnen. Bitte in OneDrive bei „Teilen“ "
+                            "„Jeder mit dem Link kann anzeigen“ wählen und den Link neu kopieren.")
+        return dl, name, ""
+    if host.endswith("sharepoint.com") and "download=1" not in sp.query:
+        return urlunsplit(sp._replace(query=(sp.query + "&" if sp.query else "") + "download=1")), "", ""
+    if host == "drive.google.com":
+        m = _re.search(r"/file/d/([\w-]+)", sp.path) or _re.search(r"[?&]id=([\w-]+)", "?" + sp.query)
+        if m:
+            return f"https://drive.usercontent.google.com/download?id={m.group(1)}&export=download&confirm=t", "", ""
+    if host in ("dropbox.com", "dl.dropbox.com") and "/s" in sp.path:
+        q = {k: v[0] for k, v in parse_qs(sp.query).items()}
+        q["dl"] = "1"
+        return urlunsplit(sp._replace(query=urlencode(q))), "", ""
+    return url, "", ""
+
+
 async def link_add(url: str, learn: int = 0, origin: str = "link") -> dict:
     url = (url or "").strip().rstrip(").,;:!?\"'>")
     if not _URL_RE.fullmatch(url):
@@ -6123,7 +6224,10 @@ async def link_add(url: str, learn: int = 0, origin: str = "link") -> dict:
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=60.0), follow_redirects=True, max_redirects=6,
                                      headers={"User-Agent": _BROWSER_UA, "Accept-Language": "de-DE,de;q=0.9,en;q=0.7"}) as c:
-            async with c.stream("GET", url) as r:
+            fetch, hint, err = await _cloud_direct(c, url)
+            if err:
+                return {"ok": False, "msg": err}
+            async with c.stream("GET", fetch) as r:
                 if not await asyncio.to_thread(_url_public, str(r.url)):
                     return {"ok": False, "msg": "Der Link leitet auf eine nicht öffentliche Adresse weiter."}
                 if r.status_code >= 400:
@@ -6145,14 +6249,14 @@ async def link_add(url: str, learn: int = 0, origin: str = "link") -> dict:
         return _store_file(text.encode("utf-8"), f"{(title or host)[:150]} · {host}", "text/plain", origin, learn, final, ".txt")
     # Datei-Link (PDF, Word, Bild, Audio ...): Dateiname aus der Antwort oder der Adresse
     m = _re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", cdisp, _re.I)
-    name = unquote(m.group(1)) if m else unquote(Path(urlsplit(final).path).name or "")
+    name = unquote(m.group(1)) if m else (hint or unquote(Path(urlsplit(final).path).name or ""))
     ext = Path(name).suffix.lower() or (_mimetypes.guess_extension(ctype) or "")
     if ext in BLOCK_EXT:
         return {"ok": False, "msg": f"Programme ({ext}) nimmt Jarvis nicht an."}
     name = Path(name).name or f"{host}{ext}"
     if not Path(name).suffix and ext:
         name += ext
-    return _store_file(raw, name, ctype or _mimetypes.guess_type(name)[0] or "application/octet-stream", origin, learn, final, ext)
+    return _store_file(raw, name, ctype or _mimetypes.guess_type(name)[0] or "application/octet-stream", origin, learn, final if fetch == url else url, ext)
 
 
 @app.post("/j/files/url")

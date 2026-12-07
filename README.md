@@ -242,6 +242,8 @@ So geht's:
 ziehen, im Dokument-Fenster **+ Link** oder am Handy aus dem Browser an Jarvis teilen. Jarvis liest die Seite (nur den
 Hauptinhalt, ohne Menüs), beantwortet die Frage bzw. fasst sie zusammen und bietet **Öffnen** und **Ins Gedächtnis** an.
 Datei-Links (PDF, Word, Bilder …) werden wie hochgeladene Dateien gelesen, YouTube-Videos mit Gemini-Schlüssel angesehen.
+Freigabe-Links von OneDrive (auch 1drv.ms), SharePoint, Google Drive und Dropbox lädt Jarvis direkt als Datei. Die Freigabe
+muss auf „Jeder mit dem Link“ stehen.
 Seiten, die eine Anmeldung brauchen, und Adressen im Heimnetz kann Jarvis nicht abrufen.
 
 **Mehrere Dateien auf einmal:** Beliebig viele Dateien gleichzeitig ziehen (am PC auch einen ganzen Ordner auf den Kreis,
