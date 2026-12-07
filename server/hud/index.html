@@ -1448,6 +1448,12 @@
 
 <script>
 "use strict";
+/* Android-App (WebView) hat keine Browser-Stimme: Ersatz, damit das HUD trotzdem startet (Sprache kommt von Piper) */
+if (!("speechSynthesis" in window)) {
+  window.speechSynthesis = { speaking: false, pending: false, onvoiceschanged: null, getVoices: () => [], cancel() {}, pause() {}, resume() {},
+    speak(u) { setTimeout(() => { try { u.onend && u.onend(); } catch {} }, 0); }, addEventListener() {}, removeEventListener() {} };
+  window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+}
 /* ================= Zustand & Speicher ================= */
 const PANELS = {
   system:  { name: "Systeme (Ringe)" },
