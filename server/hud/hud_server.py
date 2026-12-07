@@ -5334,7 +5334,8 @@ def _file_learn(f: dict, text: str, summary: str) -> int:
 _DOC_FACTS_SYS = ("Du pflegst das Langzeitgedächtnis eines persönlichen Assistenten. Lies das Dokument des Nutzers und gib die "
                   "dauerhaft nützlichen Fakten über den Nutzer und sein Leben als einzelne, eigenständige Sätze auf Deutsch zurück, "
                   "z. B. Adresse, Wohnung (Größe, Miete, Nebenkosten, Vermieter), Verträge, Kundennummern, Beträge mit Zeitraum, "
-                  "Fristen, Personen und Firmen mit ihrer Rolle, Fahrzeuge, Arbeitgeber. Jeder Satz nennt, worauf er sich bezieht "
+                  "Fristen, Personen und Firmen mit ihrer Rolle, Fahrzeuge, Arbeitgeber, Gesundheit (jedes Medikament einzeln mit Wirkstoff, "
+                  "Dosis, wann und wie oft es genommen wird und wofür; Ärzte, Diagnosen, Klinikaufenthalte, Termine). Jeder Satz nennt, worauf er sich bezieht "
                   "(z. B. „Laut Nebenkostenabrechnung 2025 betragen die Heizkosten 612,40 €.“). Keine Passwörter, PINs, TANs, "
                   "IBAN oder Kartennummern. Erfinde nichts. Antworte nur als JSON: "
                   '{"facts":[{"text":"…","kind":"fakt|person|projekt|plan|vorliebe"}]}. Ohne Brauchbares: {"facts":[]}')
@@ -5359,13 +5360,13 @@ async def _file_facts(f: dict, text: str = "") -> int | None:
         return 0
     r = await ai_chat([{"role": "system", "content": _DOC_FACTS_SYS},
                        {"role": "user", "content": f"Datei: {f['name']}\n\n{text[:20000]}"}],
-                      max_tokens=1500, temperature=0.1, json_mode=True, timeout=120,
+                      max_tokens=4000, temperature=0.1, json_mode=True, timeout=150,
                       external=(_secrets_load().get("mem_learn") or "extern").lower() != "lokal")
     if not r.get("text"):
         return None
     d = _ai_json(r.get("text", "")) or {}
     n = 0
-    for i, x in enumerate((d.get("facts") or [])[:30]):
+    for i, x in enumerate((d.get("facts") or [])[:60]):
         if not isinstance(x, dict):
             continue
         txt = str(x.get("text", "")).strip()
