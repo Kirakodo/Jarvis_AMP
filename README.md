@@ -105,6 +105,7 @@ Gleiche Angaben zum selben Thema werden zusammengelegt. Im Gehirn entsteht ein P
 **Du → Dokument (Art + Datum, z. B. „Medikamentenplan 01.03.2025“) → Thema → Details**. Hängen Themen zusammen
 (Medikament wegen Krankheit), sind sie verlinkt, und Einträge, die ein anderes Thema nennen, hängen auch dort.
 Im Gespräch bekommt Jarvis zu jedem Treffer alles zum selben Thema mit.
+Wiederkehrende und ähnliche Angaben fasst Jarvis automatisch zusammen, z. B. 40 Einnahme-Termine zu „Einnahme täglich 08:00 + 20:00 Uhr (11.12.–31.12.2026)“ oder „Einnahme 18 Uhr“ + „Einnahme 22 Uhr“ zu einer Zeile. Die einzelnen Tage stehen in den Details, nach Monat sortiert.
 
 Einstellungen → Gedächtnis und Lernen:
 - **Dein Name**: steht in der Mitte des Netzes.

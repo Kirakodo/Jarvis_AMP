@@ -429,7 +429,8 @@
   .kg-card .tiles div { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-size: 11px; color: var(--muted); }
   .kg-card .tiles b { display: block; font: 600 15px var(--mono); color: var(--accent); }
   .kg-links { display: flex; flex-wrap: wrap; gap: 5px; }
-  .kg-links button { border: 1px solid var(--line); background: rgba(255,255,255,.03); border-radius: 7px; padding: 2px 8px; font-size: 12.5px; }
+  .kg-links button { border: 1px solid var(--line); background: rgba(255,255,255,.03); border-radius: 7px; padding: 3px 8px; font-size: 12.5px;
+    white-space: normal; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
   .kg-links button:hover { border-color: var(--line-strong); color: var(--accent); }
   .kg-empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--muted); padding: 20px; pointer-events: none; }
   .kg-empty b { display: block; font: 600 14px var(--display); letter-spacing: .2em; color: var(--accent); margin-bottom: 8px; }
@@ -3208,7 +3209,7 @@ const KG = (() => {
       ${p.info ? `<p>${escapeHtml(p.info)}</p>` : ""}
       <div class="tiles"><div>Wichtigkeit<b>${Math.round(p.imp || 1)}</b></div><div>Verbindungen<b>${nb.length}</b></div></div>
       <div class="kg-acts">${PIN[p.id] ? '<button data-kgact="unpin" title="Kugel darf sich wieder frei bewegen">Lösen</button>' : ""}<button data-kgact="hide" title="Diese Kugel ausblenden (Ansicht → wieder einblenden)">Ausblenden</button></div>
-      <div class="kg-links">${nb.slice(0, 40).map(n => `<button data-node="${n.i}" style="color:${typeOf(n).color}">${escapeHtml(cut(n.label, 28))}</button>`).join("")}</div>`;
+      <div class="kg-links">${nb.slice(0, 40).map(n => `<button data-node="${n.i}" style="color:${typeOf(n).color}">${escapeHtml(n.label)}</button>`).join("")}</div>`;
     card.hidden = false;
   }
 
