@@ -318,6 +318,32 @@
   .hint { color: var(--muted); font-size: 12px; }
   .wide-btn { width: 100%; padding: 8px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.03); margin-top: 8px; }
   .wide-btn:hover { border-color: var(--line-strong); }
+  /* ---------- Jarvis-Dialoge (statt Browser-confirm/alert/prompt) ---------- */
+  .jd-bg { position: fixed; inset: 0; z-index: 120; background: rgba(2,6,12,.72); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 16px; animation: jd-in .14s ease-out; }
+  .jd { position: relative; width: min(440px, 100%); background: linear-gradient(180deg, rgba(10,28,44,.97), rgba(5,13,22,.97)); border: 1px solid var(--line-strong);
+    border-radius: 12px; padding: 16px 18px 14px; box-shadow: 0 0 0 1px rgba(34,211,238,.06), 0 0 40px rgba(34,211,238,.12), 0 24px 60px rgba(0,0,0,.6); animation: jd-pop .16s ease-out; }
+  .jd::before, .jd::after { content: ""; position: absolute; width: 18px; height: 18px; border: 2px solid var(--accent); pointer-events: none; }
+  .jd::before { left: -1px; top: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: 12px; }
+  .jd::after { right: -1px; bottom: -1px; border-left: 0; border-top: 0; border-bottom-right-radius: 12px; }
+  .jd-tag { font: 600 10.5px var(--mono); letter-spacing: .28em; color: var(--accent); opacity: .85; display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .jd-tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .jd-tag::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-strong), transparent); }
+  .jd.danger .jd-tag { color: var(--bad); } .jd.danger .jd-tag::before { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+  .jd-title { font: 600 18px var(--sans); color: var(--text); margin-bottom: 6px; }
+  .jd-text { font: 500 16px/1.45 var(--sans); color: var(--text); white-space: pre-line; }
+  .jd-text ol { margin: 0; padding-left: 20px; line-height: 1.6; white-space: normal; }
+  .jd-input { width: 100%; margin-top: 12px; background: rgba(0,0,0,.35); border: 1px solid var(--line-strong); border-radius: 8px; padding: 9px 11px; color: var(--text); font: 500 16px var(--sans); outline: none; }
+  .jd-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+  .jd-btns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+  .jd-btns button { min-width: 104px; padding: 8px 16px; border-radius: 8px; font: 600 13px var(--mono); letter-spacing: .14em; text-transform: uppercase; cursor: pointer;
+    background: rgba(255,255,255,.03); border: 1px solid var(--line-strong); color: var(--muted); }
+  .jd-btns button:hover { color: var(--text); }
+  .jd-btns button:focus { outline: none; } .jd-btns button:focus-visible { box-shadow: 0 0 0 2px var(--accent-dim); }
+  .jd-btns button.jd-ok { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); box-shadow: 0 0 14px rgba(34,211,238,.18); }
+  .jd.danger .jd-btns button.jd-ok { color: var(--bad); border-color: var(--bad); background: rgba(255,107,107,.1); box-shadow: 0 0 14px rgba(255,107,107,.18); }
+  body.mobile .jd-btns button { flex: 1; padding: 11px; }
+  @keyframes jd-in { from { opacity: 0; } }
+  @keyframes jd-pop { from { opacity: 0; transform: scale(.96) translateY(6px); } }
   /* ---------- Stimme einstellen ---------- */
   .lab-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; z-index: 60; }
   .lab { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -48%) scale(.98); opacity: 0; pointer-events: none;
@@ -2910,7 +2936,7 @@ const KG = (() => {
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const act = b.dataset.act;
-  if (act === "clear") { if (confirm("Unterhaltung wirklich leeren?")) { history = []; saveHistory(); renderMessages(); } }
+  if (act === "clear") jConfirm("Unterhaltung wirklich leeren?", { ok: "Leeren", danger: true }).then(y => { if (y) { history = []; saveHistory(); renderMessages(); } });
   else if (act === "export") {
     const txt = history.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${m.content}`).join("\n\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "text/plain" })); a.download = "jarvis-unterhaltung.txt"; a.click();
@@ -3125,14 +3151,37 @@ async function installApp() {
     ? ["In Safari unten auf <b>Teilen</b> tippen (Viereck mit Pfeil).", "<b>Zum Home-Bildschirm</b> wählen.", "Rechts oben <b>Hinzufügen</b> tippen.", "Jarvis ab jetzt über das neue Symbol starten."]
     : ["Im Browser oben rechts auf <b>⋮</b> (drei Punkte) tippen.", "<b>App installieren</b> oder <b>Zum Startbildschirm hinzufügen</b> wählen.", "<b>Installieren</b> bzw. <b>Hinzufügen</b> bestätigen.", "Jarvis ab jetzt über das neue Symbol starten."]);
 }
+/* Jarvis-Dialoge: Rückfragen, Hinweise und Eingaben im HUD-Stil statt der Browser-Fenster.
+   jConfirm(text, {ok, cancel, danger, title}) -> Promise<bool>, jPrompt(text, wert) -> Promise<string|null>, jAlert(text) -> Promise */
+function jDialog({ text = "", html = "", title = "", tag = "J.A.R.V.I.S · RÜCKFRAGE", ok = "OK", cancel = "Abbrechen", input = null, danger = false }) {
+  return new Promise(res => {
+    const bg = document.createElement("div"); bg.className = "jd-bg";
+    bg.innerHTML = `<div class="jd${danger ? " danger" : ""}" role="dialog" aria-modal="true"><div class="jd-tag">${escapeHtml(tag)}</div>
+      ${title ? `<div class="jd-title">${escapeHtml(title)}</div>` : ""}<div class="jd-text"></div>
+      ${input !== null ? '<input class="jd-input" type="text">' : ""}
+      <div class="jd-btns">${cancel ? `<button class="jd-no">${escapeHtml(cancel)}</button>` : ""}<button class="jd-ok">${escapeHtml(ok)}</button></div></div>`;
+    const t = bg.querySelector(".jd-text"); if (html) t.innerHTML = html; else t.textContent = text;
+    const inp = bg.querySelector(".jd-input"); if (inp) inp.value = input;
+    const done = v => { document.removeEventListener("keydown", key, true); bg.remove(); res(v); };
+    const yes = () => done(inp ? inp.value : true), no = () => done(inp ? null : false);
+    const key = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); no(); } else if (e.key === "Enter" && !/^(TEXTAREA|BUTTON)$/.test(e.target.tagName)) { e.preventDefault(); e.stopPropagation(); yes(); } };
+    bg.querySelector(".jd-ok").onclick = yes;
+    const nb = bg.querySelector(".jd-no"); if (nb) nb.onclick = no;
+    bg.onclick = e => { if (e.target === bg) (cancel ? no : yes)(); };
+    document.addEventListener("keydown", key, true);
+    document.body.appendChild(bg);
+    try { SFX.play("click"); } catch {}
+    setTimeout(() => (inp || bg.querySelector(".jd-ok")).focus(), 30);
+    if (inp) inp.select();
+  });
+}
+const jConfirm = (text, o = {}) => jDialog({ text, ok: "Ja", cancel: "Abbrechen", ...o });
+const jAlert = (text, o = {}) => jDialog({ text, tag: "J.A.R.V.I.S · HINWEIS", cancel: "", ...o });
+const jPrompt = (text, value = "", o = {}) => jDialog({ text, input: value ?? "", tag: "J.A.R.V.I.S · EINGABE", ok: "Speichern", ...o });
+/* Falls irgendwo doch noch alert() aufgerufen wird: auch im Jarvis-Stil */
+window.alert = m => { jAlert(String(m ?? "")); };
 function alertBox(title, steps) {
-  const bg = document.createElement("div"); bg.className = "m-sheet-bg"; bg.hidden = false; bg.style.cssText = "display:block;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6)";
-  bg.innerHTML = `<div style="position:absolute;left:14px;right:14px;top:50%;transform:translateY(-50%);max-width:460px;margin:auto;background:#0b1520;border:1px solid var(--line-strong);border-radius:14px;padding:18px 18px 14px">
-    <div style="font:600 16px var(--sans);color:var(--accent);margin-bottom:10px">${title}</div>
-    <ol style="margin:0 0 14px;padding-left:20px;line-height:1.6">${steps.map(s => `<li>${s}</li>`).join("")}</ol>
-    <button class="wide-btn" style="width:100%">Verstanden</button></div>`;
-  bg.onclick = e => { if (e.target === bg || e.target.tagName === "BUTTON") bg.remove(); };
-  document.body.appendChild(bg);
+  jDialog({ title, html: `<ol>${steps.map(x => `<li>${x}</li>`).join("")}</ol>`, tag: "J.A.R.V.I.S · ANLEITUNG", ok: "Verstanden", cancel: "" });
 }
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-mtab]"); if (t) return setMobileTab(t.dataset.mtab);
@@ -3164,8 +3213,8 @@ document.addEventListener("click", e => {
   else if (a === "awake") { AWAKE.manual = !AWAKE.manual; AWAKE.sync(); toast(AWAKE.manual ? "Display bleibt an, solange Jarvis offen ist" : "Display geht wieder normal aus"); }
   else if (a === "desktop") { sessionStorage.setItem("jarvis.pcview", "1"); applyMobile(); toast("PC-Ansicht bis zum nächsten Start. Sofort zurück: Neu laden"); }
   else if (a === "reload") { sessionStorage.removeItem("jarvis.pcview"); location.reload(); }
-  else if (a === "logout") { if (confirm("Auf diesem Gerät abmelden?")) location.href = "/logout"; }
-  else if (a === "quit" && window.JarvisApp && JarvisApp.quit) { if (confirm("Jarvis komplett beenden? Kreis, Wachwort und Hintergrund sind dann aus, bis du die App wieder öffnest.")) JarvisApp.quit(); }
+  else if (a === "logout") { jConfirm("Auf diesem Gerät abmelden?", { ok: "Abmelden" }).then(y => { if (y) location.href = "/logout"; }); }
+  else if (a === "quit" && window.JarvisApp && JarvisApp.quit) { jConfirm("Kreis, Wachwort und Hintergrund sind dann aus, bis du die App wieder öffnest.", { title: "Jarvis komplett beenden?", ok: "Beenden", danger: true }).then(y => { if (y) JarvisApp.quit(); }); }
 });
 /* Gedächtnis-Zähler auch unten anzeigen */
 new MutationObserver(() => { const s = $("#mem-badge"), d = $("#m-mem-badge"); if (s && d) { d.hidden = s.hidden; d.textContent = s.textContent; } })
@@ -3766,12 +3815,12 @@ const DEVD = {
   },
   async mod(action) {
     const q = { kick: "Gerät abmelden? Es muss danach das Passwort neu eingeben.", ban: "Gerät sperren? Es kommt erst wieder rein, wenn du es entsperrst." }[action];
-    if (q && !confirm(q)) return;
+    if (q && !(await jConfirm(q, { ok: action === "ban" ? "Sperren" : "Abmelden", danger: true }))) return;
     try { const j = await (await jpost(`/j/devices/${encodeURIComponent(this.sel)}/${action}`)).json(); if (j.message) toast(j.message); } catch {}
     this.load(); poll();
   },
   async forget() {
-    if (!confirm("Gerät aus der Liste entfernen? Meldet es sich wieder, taucht es neu auf.")) return;
+    if (!(await jConfirm("Gerät aus der Liste entfernen? Meldet es sich wieder, taucht es neu auf.", { ok: "Entfernen", danger: true }))) return;
     await fetch("/j/devices/" + encodeURIComponent(this.sel), { method: "DELETE" }).catch(() => {});
     this.sel = ""; this.load();
   },
@@ -3961,7 +4010,7 @@ const CONN = {
       if (b.dataset.sec === "ical") loadCalendar();
     } else if (act === "conn-test") await this.test(b.dataset.what, prov && prov.dataset.prov, st);
     else if (act === "conn-clear") {
-      if (!confirm("Gespeicherten Wert wirklich löschen?")) return;
+      if (!(await jConfirm("Gespeicherten Wert wirklich löschen?", { ok: "Löschen", danger: true }))) return;
       const body = {}; b.dataset.fields.split(",").forEach(f => body[f] = ""); await this.save(body, st); if (b.dataset.fields === "ical_urls") loadCalendar();
     }
   },
@@ -4226,7 +4275,7 @@ async function loadHA() {
   }).join("") + (j.missing && j.missing.length ? `<span class="hint" style="grid-column:1/-1">Nicht gefunden: ${escapeHtml(j.missing.join(", "))}</span>` : "");
 }
 async function haTap(b) {
-  if (b.dataset.crit && !confirm(`${b.dataset.name} wirklich schalten?`)) return;
+  if (b.dataset.crit && !(await jConfirm(`${b.dataset.name} wirklich schalten?`, { ok: "Schalten", danger: true }))) return;
   b.style.opacity = .5;
   try { const j = await (await jpost("/j/ha/act", { entity_id: b.dataset.id, action: "toggle", confirmed: !!b.dataset.crit })).json(); SFX.play(j.ok ? "confirm" : "error"); if (!j.ok) toast(j.msg || "Fehler"); } catch { SFX.play("error"); }
   setTimeout(loadHA, 700);
@@ -4265,7 +4314,7 @@ async function mailAct(act) {
   } else if (act === "ml-send") {
     const to = $("#ml-to").value.trim(), body = $("#ml-rbody").value;
     if (!to || !body.trim()) return toast("Empfänger und Text fehlen");
-    if (!confirm(`Diese Mail jetzt an ${to} senden?`)) return;
+    if (!(await jConfirm(`Diese Mail jetzt an ${to} senden?`, { ok: "Senden" }))) return;
     try {
       const j = await (await jpost("/j/mail/send", { to, subject: $("#ml-rsubj").value, body, in_reply_to: ML.draft?.in_reply_to || "", references: ML.draft?.references || "" })).json();
       if (j.ok) { SFX.play("confirm"); toast("Gesendet"); ML_DLG(false); loadMail(true); } else { SFX.play("error"); st.className = "st bad"; st.textContent = j.msg || "Senden fehlgeschlagen."; }
@@ -4357,7 +4406,7 @@ const SYSED = {
         .forEach(([name, type, url]) => { if (!this.list.some(x => x.group === g && x.type === type)) this.list.push({ name, type, group: g, url: url || "" }); });
       this.render(); toast("Vorlage eingefügt: Adressen und Zugangsdaten eintragen, dann Speichern.");
     }
-    else if (act === "sy-del") { if (!confirm("Dieses System entfernen?")) return; this.list.splice(+card.dataset.i, 1); this.render(); }
+    else if (act === "sy-del") { if (!(await jConfirm("Dieses System entfernen?", { ok: "Entfernen", danger: true }))) return; this.list.splice(+card.dataset.i, 1); this.render(); }
     else if (act === "sy-test") {
       st.className = "st"; st.textContent = "Prüfe…";
       const x = this.list[+card.dataset.i];
@@ -4478,7 +4527,7 @@ const CONN2 = {
     if (act === "c2-save") { await CONN.save(this.body(sec), st); refreshPanels(); loadStatus(); }
     else if (act === "c2-test") { await CONN.save(this.body(sec)); await CONN.test(btn.dataset.what, "", st); refreshPanels(); loadStatus(); }
     else if (act === "c2-clear") {
-      if (!confirm("Gespeicherte Werte wirklich löschen?")) return;
+      if (!(await jConfirm("Gespeicherte Werte wirklich löschen?", { ok: "Löschen", danger: true }))) return;
       const b = {}; btn.dataset.fields.split(",").forEach(f => b[f] = ""); await CONN.save(b, st); refreshPanels();
     } else if (act === "ha-pick") {
       const box = $("#ha-pick"); if (!box.hidden) { box.hidden = true; return; }
@@ -4540,13 +4589,15 @@ document.addEventListener("click", e => {
   else if (act === "cf-no") CONFIRM.answer(false);
   else if (act === "nt-tab") { NT.kind = b.dataset.kind; document.querySelectorAll('[data-act="nt-tab"]').forEach(x => x.classList.toggle("on", x === b)); $("#nt-text").placeholder = NT.kind === "note" ? "Neue Notiz…" : "Neue Aufgabe…"; $("#nt-due").hidden = NT.kind === "note"; loadNotes(); }
   else if (act === "nt-done") jpost(`/j/notes/${b.dataset.id}`, { done: b.checked }, "PUT").then(() => { SFX.play("confirm"); loadNotes(); });
-  else if (act === "nt-del") { if (confirm("Eintrag löschen?")) fetch(`/j/notes/${b.dataset.id}`, { method: "DELETE" }).then(loadNotes); }
+  else if (act === "nt-del") { jConfirm("Eintrag löschen?", { ok: "Löschen", danger: true }).then(y => { if (y) fetch(`/j/notes/${b.dataset.id}`, { method: "DELETE" }).then(loadNotes); }); }
   else if (act === "nt-edit") {
     const r = NT.rows.find(x => x.id === +b.dataset.id); if (!r) return;
-    const t = prompt("Text ändern:", r.text); if (t === null) return;
-    const body = { text: t.trim() || r.text };
-    if (r.kind === "task") { const d = prompt("Fällig (z. B. „morgen 9“, leer = ohne Termin):", r.due ? fmtWhen(r.due) : ""); if (d !== null) body.due = d.trim(); }
-    jpost(`/j/notes/${r.id}`, body, "PUT").then(loadNotes);
+    (async () => {
+      const t = await jPrompt("Text ändern:", r.text); if (t === null) return;
+      const body = { text: t.trim() || r.text };
+      if (r.kind === "task") { const d = await jPrompt("Fällig (z. B. „morgen 9“, leer = ohne Termin):", r.due ? fmtWhen(r.due) : ""); if (d !== null) body.due = d.trim(); }
+      jpost(`/j/notes/${r.id}`, body, "PUT").then(loadNotes);
+    })();
   }
   else if (act === "ha-tap") haTap(b);
   else if (act === "ha-refresh") loadHA();
@@ -4650,9 +4701,9 @@ const MEM = {
     SFX.play("confirm"); this.load();
   },
   async set(id, st) { await jpost(`/j/mem/${id}`, { status: st }, "PUT"); SFX.play(st === "ok" ? "confirm" : "click"); this.load(); },
-  async del(id) { if (!confirm("Eintrag endgültig löschen?")) return; await fetch(`/j/mem/${id}`, { method: "DELETE" }); this.load(); },
+  async del(id) { if (!(await jConfirm("Eintrag endgültig löschen?", { ok: "Löschen", danger: true }))) return; await fetch(`/j/mem/${id}`, { method: "DELETE" }); this.load(); },
   async bulk(action, extra = {}) {
-    if (action === "delete" && !confirm(`${P3.mem.sel.size} Einträge endgültig löschen?`)) return;
+    if (action === "delete" && !(await jConfirm(`${P3.mem.sel.size} Einträge endgültig löschen?`, { ok: "Löschen", danger: true }))) return;
     await jpost("/j/mem/bulk", { ids: [...P3.mem.sel], action, ...extra }); P3.mem.sel.clear(); SFX.play("confirm"); this.load();
   },
   async merge() {
@@ -4729,7 +4780,7 @@ const FILES = {
       : '<span class="hint">Noch keine Dateien. Dokumente und Fotos hier hochladen oder in der Unterhaltung über die Büroklammer.</span>';
     SYNC.load();
   },
-  async del(id) { if (!confirm("Datei und alles, was Jarvis daraus gelernt hat, löschen?")) return; await fetch(`/j/files/${id}`, { method: "DELETE" }); this.load(); },
+  async del(id) { if (!(await jConfirm("Datei und alles, was Jarvis daraus gelernt hat, löschen?", { ok: "Löschen", danger: true }))) return; await fetch(`/j/files/${id}`, { method: "DELETE" }); this.load(); },
 };
 /* ---------- Dokument-Fenster (Drag & Drop aufs HUD) ---------- */
 const DOC = {
@@ -4907,7 +4958,7 @@ async function histDelete() {
   const v = $("#hist-range").value, p = new URLSearchParams();
   if (v === "all") p.set("all", "1"); else if (v === "today") p.set("since", dayStr(new Date())); else p.set("until", dayStr(new Date(Date.now() - +v * 86400000)));
   const what = { all: "den gesamten Verlauf aller Geräte", today: "den Verlauf von heute", 30: "alles älter als 30 Tage", 7: "alles älter als 7 Tage" }[v];
-  if (!confirm(`Wirklich ${what} auf dem Server löschen? Das lässt sich nicht rückgängig machen.`)) return;
+  if (!(await jConfirm(`Wirklich ${what} auf dem Server löschen? Das lässt sich nicht rückgängig machen.`, { ok: "Löschen", danger: true }))) return;
   const j = await (await fetch("/j/history?" + p, { method: "DELETE" })).json();
   toast(`${j.deleted || 0} Nachrichten gelöscht.`); HIST.search();
 }
