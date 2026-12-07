@@ -86,7 +86,8 @@ rm -f ollama.tar.zst
 echo "Ollama $(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1) installiert."
 
 echo "[5/6] lego (echte Zertifikate von Let's Encrypt)"
-LEGO_TAG=$(PY -c "import urllib.request; print(urllib.request.urlopen('https://github.com/go-acme/lego/releases/latest').geturl().rsplit('/', 1)[-1])")
+# Fest auf lego v4: v5 hat eine neue Befehlszeile (Fehler "flag provided but not defined: -accept-tos")
+LEGO_TAG="${JARVIS_LEGO_VERSION:-v4.35.2}"
 if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "$LEGO_TAG" ]]; then
   dl "https://github.com/go-acme/lego/releases/download/${LEGO_TAG}/lego_${LEGO_TAG}_linux_${ARCH}.tar.gz" lego.tgz
   rm -rf tools/lego && mkdir -p tools/lego && tar -xzf lego.tgz -C tools/lego && rm -f lego.tgz
