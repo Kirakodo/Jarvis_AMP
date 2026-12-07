@@ -78,6 +78,9 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCb;
     private boolean errorShown;
     private boolean askedNotify;
+    private String pendingHeard, pendingMeta;
+    /** App gerade sichtbar? (Kreis und Hintergrund-Wachwort pausieren dann) */
+    static volatile boolean visible;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
@@ -110,10 +113,14 @@ public class MainActivity extends Activity {
             web.loadUrl(base + "/?app=1");
         }
         if (web != null) web.onResume();
+        visible = true;
+        BackgroundService.refresh(this, true);
     }
 
     @Override
     protected void onPause() {
+        visible = false;
+        BackgroundService.refresh(this, false);
         if (web != null) web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();
@@ -200,6 +207,11 @@ public class MainActivity extends Activity {
                         requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
                     }
                     BackgroundService.start(MainActivity.this);
+                    if (pendingHeard != null) {
+                        String t = pendingHeard, m = pendingMeta;
+                        pendingHeard = null;
+                        ui.postDelayed(() -> heard(t, m), 1500);
+                    }
                 });
             }
         });
@@ -311,6 +323,17 @@ public class MainActivity extends Activity {
             share(in);
             return;
         }
+        String said = in == null ? null : in.getStringExtra("heard");
+        // Nur vom eigenen Hintergrund-Dienst (geheimer Schlüssel), damit fremde Apps keine Befehle schicken können
+        if (said != null && !Pin.secret(this).equals(in.getStringExtra("key"))) said = null;
+        if (said != null) {
+            String meta = in.getStringExtra("meta");
+            in.removeExtra("heard");
+            String cur = web.getUrl();
+            if (cur != null && Pin.sameHost(cur, base) && !cur.contains("/login") && !fresh) heard(said, meta);
+            else { pendingHeard = said; pendingMeta = meta; web.loadUrl(base + "/?app=1"); }
+            return;
+        }
         String path = in == null ? null : in.getStringExtra("path");
         if (path != null && path.startsWith("/")) web.loadUrl(base + path + (path.contains("?") ? "&" : "?") + "app=1");
         else if (fresh) web.loadUrl(base + "/?app=1");
@@ -325,6 +348,43 @@ public class MainActivity extends Activity {
             });
         } else {
             web.loadUrl(base + "/?act=mic&app=1");
+        }
+    }
+
+    /** Hintergrund-Wachwort hat etwas gehört: das HUD übernimmt (Wachwort prüfen, Befehl ausführen). */
+    private void heard(String text, String meta) {
+        String js = "(function(t,m){if(window.jarvisHeard){jarvisHeard(t,m);return 1}return 0})("
+                + JSONObject.quote(text) + ",JSON.parse(" + JSONObject.quote(meta == null || meta.isEmpty() ? "{}" : meta) + "))";
+        web.evaluateJavascript(js, r -> {
+            if (!"1".equals(r)) listen();
+        });
+    }
+
+    /** Schalter für Kreis und Hintergrund-Wachwort, mit den nötigen Freigaben. */
+    private void setFeature(String name, boolean on) {
+        if (!name.equals("bubble") && !name.equals("wakeBg")) return;
+        Pin.prefs(this).edit().putBoolean(name, on).apply();
+        if (on && name.equals("wakeBg") && !has(Manifest.permission.RECORD_AUDIO))
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+        if (on && !Bubble.allowed(this)) {
+            Toast.makeText(this, "Bitte „Über anderen Apps einblenden“ für Jarvis erlauben", Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {}
+        }
+        BackgroundService.refresh(this, true);
+    }
+
+    String features() {
+        try {
+            return new JSONObject()
+                    .put("bubble", Pin.prefs(this).getBoolean("bubble", false))
+                    .put("wakeBg", Pin.prefs(this).getBoolean("wakeBg", false))
+                    .put("overlay", Bubble.allowed(this))
+                    .put("mic", has(Manifest.permission.RECORD_AUDIO)).toString();
+        } catch (Exception e) {
+            return "{}";
         }
     }
 
@@ -486,7 +546,13 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 3; }
+        @JavascriptInterface public int api() { return 4; }
+        /** api 4: schwebender Kreis, Wachwort im Hintergrund, Wachwort-Einstellungen vom HUD. */
+        @JavascriptInterface public String features() { return MainActivity.this.features(); }
+        @JavascriptInterface public void setFeature(String name, boolean on) { ui.post(() -> MainActivity.this.setFeature(name, on)); }
+        @JavascriptInterface public void setPref(String key, String value) {
+            if ("wake".equals(key) && value != null && value.length() < 4000) Pin.prefs(MainActivity.this).edit().putString("wake", value).apply();
+        }
         /** api 3: Geräte-Werte für die Geräte-Details im HUD (RAM, Speicher, Akku, Netz, CPU-Takt). */
         @JavascriptInterface public String deviceInfo() { return DeviceInfo.get(MainActivity.this); }
         @JavascriptInterface public void openAssistantSettings() { ui.post(MainActivity.this::openAssistantSettings); }

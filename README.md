@@ -272,9 +272,21 @@ und meldet jede Minute die Werte des Handys (Akku, RAM, Speicher, Netz) an den S
 einem Neustart. **Beenden** in der Benachrichtigung stoppt den Dienst bis zum nächsten Öffnen. Falls das Handy den Dienst
 trotzdem beendet: Einstellungen → Apps → Jarvis → Akku → **Nicht eingeschränkt**.
 
+**Schwebender Kreis** (Mehr → **Kreis**): Android fragt einmal nach „Über anderen Apps einblenden“. Danach schwebt der
+Jarvis-Kreis über allen Apps, sobald du Jarvis verlässt. Ziehen = verschieben. Tippen = Menü: **Sprechen**,
+**Bildschirm zeigen**, **Jarvis öffnen**, **Kreis ausblenden** (bis zum nächsten Öffnen).
+
+**Bildschirm zeigen**: im Kreis-Menü. Android fragt jedes Mal „Jetzt starten“, dann geht ein Bild des Bildschirms
+an Jarvis (wie Teilen eines Screenshots) und Jarvis öffnet sich mit der Frage „Was siehst du auf meinem Bildschirm?“.
+
+**Wachwort im Hintergrund** (Mehr → **Wachwort im Hintergrund**): hört auch bei geschlossener App und ausgeschaltetem
+Display auf „Jarvis …“ (gleiches Wachwort, gleiche Ruhezeit wie im HUD). Sprache geht wie im HUD zur Erkennung an den
+eigenen Server (`/stt`). Braucht Mikrofon und „Über anderen Apps einblenden“, zeigt dauerhaft das Mikro-Symbol
+und kostet Akku. Nach einem Neustart des Handys startet es erst wieder, wenn Jarvis einmal geöffnet wurde (Android-Regel).
+
 Selten Updates nötig: Die App ist nur ein Fenster mit Zertifikat-Prüfung. Alles andere kommt vom Server,
 neue HUD-Funktionen gehen also ohne App-Update. Das HUD sieht die App an `window.JarvisApp`
-(`api()` (2), `version()`, `openAssistantSettings()`, `notify(titel, text)`, `vibrate(ms)`, `keepScreenOn(an)`, `openExternal(url)`, `toast(text)`, `openSetup()`).
+(`api()` (4), `version()`, `openAssistantSettings()`, `features()`, `setFeature(name, an)`, `setPref("wake", json)`, `notify(titel, text)`, `vibrate(ms)`, `keepScreenOn(an)`, `openExternal(url)`, `toast(text)`, `openSetup()`).
 
 Bauen: GitHub Actions **Android-App** (`.github/workflows/android-app.yml`, Code in `android/`) baut bei jeder Änderung
 in `android/` und legt die APK im Release `android-app` ab. Damit sich Updates über die alte App installieren lassen,
