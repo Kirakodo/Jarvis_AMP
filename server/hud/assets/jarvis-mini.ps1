@@ -6,7 +6,8 @@
 # Ein Klick darauf oeffnet das Dokument-Fenster (Beschreibung, Fragen, "Ins Gedaechtnis").
 #
 # Gestartet vom HUD-Server (Knopf "Mini-Modus" im HUD). Mit -Restore (vom Starter) wird das HUD wieder gezeigt.
-param([switch]$Restore)
+# Mit -Place (vom Starter nach dem Oeffnen) wird das neue HUD-Fenster maximiert auf den Hauptbildschirm geholt.
+param([switch]$Restore, [switch]$Place)
 $ErrorActionPreference = 'Stop'
 
 $hudDir     = Split-Path $PSScriptRoot -Parent          # ...\.openjarvis\hud
@@ -46,6 +47,10 @@ static class Native {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 }
 
 public static class Hud {
@@ -97,19 +102,54 @@ public static class Hud {
         return list;
     }
 
+    // HUD-Fenster zeigen: immer maximiert auf dem Hauptbildschirm und ganz vorne.
+    // Liegt es auf einem anderen (oder nicht mehr angeschlossenen) Bildschirm, wird es herueber geholt.
+    // Ein Vollbild-HUD auf dem Hauptbildschirm bleibt im Vollbild.
+    public static void Front(IntPtr h) {
+        Native.ShowWindow(h, 5);                                      // SW_SHOW
+        if (Native.IsIconic(h)) Native.ShowWindow(h, 9);              // SW_RESTORE
+        Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+        Screen on = Screen.FromHandle(h);
+        Rectangle r = WinRect(h);
+        bool full = on.Primary && r == on.Bounds;
+        if (!on.Primary || !r.IntersectsWith(wa)) {
+            Native.ShowWindow(h, 9);                                  // erst normal, sonst laesst es sich nicht verschieben
+            Native.SetWindowPos(h, IntPtr.Zero, wa.X + 40, wa.Y + 40, Math.Min(1500, wa.Width - 80), Math.Min(920, wa.Height - 80), 0x0014);
+        }
+        if (!full) Native.ShowWindow(h, 3);                           // SW_MAXIMIZE
+        // Windows laesst Hintergrund-Prozesse kein Fenster nach vorne holen: kurz an die Eingabe des vorderen Fensters haengen
+        uint dummy, fgThread = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out dummy);
+        uint me = Native.GetCurrentThreadId();
+        bool attached = fgThread != 0 && fgThread != me && Native.AttachThreadInput(me, fgThread, true);
+        Native.BringWindowToTop(h);
+        Native.SetForegroundWindow(h);
+        if (attached) Native.AttachThreadInput(me, fgThread, false);
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    static Rectangle WinRect(IntPtr h) {
+        RECT r; if (!GetWindowRect(h, out r)) return Rectangle.Empty;
+        return Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
+    }
+
+    public static void Dpi() { try { Native.SetProcessDPIAware(); } catch { } }
+
+    // Vom Starter nach dem Oeffnen: auf das neue HUD-Fenster warten und es maximiert nach vorne holen.
+    public static int Place(int[] pids) {
+        List<IntPtr> list = Find(pids, true);
+        foreach (IntPtr h in list) Front(h);
+        return list.Count;
+    }
+
     public static int ShowAll(List<IntPtr> hidden, int[] pids) {
         int n = 0;
         foreach (IntPtr h in hidden) {
             if (!IsHudClass(h)) continue;
-            Native.ShowWindow(h, 5);                                  // SW_SHOW
-            if (Native.IsIconic(h)) Native.ShowWindow(h, 9);          // SW_RESTORE
-            Native.SetForegroundWindow(h); n++;
+            Front(h); n++;
         }
         try { File.Delete(HiddenFile); } catch { }
-        if (n == 0) foreach (IntPtr h in Find(pids, true)) {
-            if (Native.IsIconic(h)) Native.ShowWindow(h, 9);
-            Native.SetForegroundWindow(h); n++;
-        }
+        if (n == 0) foreach (IntPtr h in Find(pids, true)) { Front(h); n++; }
         return n;
     }
 
@@ -601,5 +641,17 @@ Add-Type -TypeDefinition $code -Language CSharp -ReferencedAssemblies System.Win
 [JarvisMini.Hud]::Url = $hudUrl
 [JarvisMini.Hud]::Dir = $hudDir
 [JarvisMini.Hud]::Profile = $hudProfile
-if ($Restore) { exit ([JarvisMini.Hud]::Restore([int[]]$edgePids)) }
+if ($Restore) { [JarvisMini.Hud]::Dpi(); exit ([JarvisMini.Hud]::Restore([int[]]$edgePids)) }
+if ($Place) {
+    [JarvisMini.Hud]::Dpi()
+    # Edge braucht ein paar Sekunden fuer das Fenster: bis 25 s warten, dann noch einmal nachziehen
+    # (Edge stellt beim Laden manchmal die alte Fenster-Position wieder her)
+    for ($i = 0; $i -lt 50; $i++) {
+        $pids = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like "*$hudProfile*" } | ForEach-Object { [int]$_.ProcessId })
+        if ([JarvisMini.Hud]::Place([int[]]$pids) -gt 0) { Start-Sleep -Milliseconds 1500; exit ([JarvisMini.Hud]::Place([int[]]$pids)) }
+        Start-Sleep -Milliseconds 500
+    }
+    exit 0
+}
 [JarvisMini.Bubble]::Run([int[]]$edgePids, $hudDir)

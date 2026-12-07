@@ -1578,6 +1578,22 @@ const DEVICE_ID = localStorage.getItem("jarvis.device") || (() => {
   const id = (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? "handy-" : "pc-") + Math.random().toString(36).slice(2, 10);
   localStorage.setItem("jarvis.device", id); return id;
 })();
+/* Nur ein HUD-Fenster am PC: ein zweites Fenster im selben Browser zeigt nur einen Hinweis
+   (sonst hoeren zwei Fenster gleichzeitig aufs Wachwort). "Hier weitermachen" dort uebernimmt. */
+if (!DEVICE_ID.startsWith("handy-") && !window.JarvisApp && navigator.locks) {
+  const hudBc = "BroadcastChannel" in window ? new BroadcastChannel("jarvis-hud") : null;
+  if (sessionStorage.getItem("jarvis.takeover")) {
+    sessionStorage.removeItem("jarvis.takeover");
+    if (hudBc) hudBc.postMessage("leave");
+    navigator.locks.request("jarvis-hud-window", () => new Promise(() => {}));
+  } else {
+    navigator.locks.request("jarvis-hud-window", { ifAvailable: true }, lock => {
+      if (!lock) { location.replace("/schon-offen"); return; }
+      return new Promise(() => {});   // Sperre halten, solange dieses Fenster offen ist
+    });
+  }
+  if (hudBc) hudBc.onmessage = e => { if (e.data === "leave") location.replace("/schon-offen"); };
+}
 // Jede Anfrage traegt die Geraete-ID, damit der Server verbundene Geraete anzeigen kann
 const _fetch = window.fetch.bind(window);
 window.fetch = (u, o = {}) => {

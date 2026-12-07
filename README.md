@@ -188,6 +188,15 @@ In `%USERPROFILE%\.openjarvis\`:
   Schließen mit **Alt+F4**. Wirkt ab dem nächsten Start über die Verknüpfung.
 - Am Handy startet das Vollbild beim ersten Tippen (Browser erlauben es erst dann). iPhone-Safari kann kein Vollbild für Webseiten.
 
+### HUD-Fenster am PC
+
+- Das HUD öffnet sich immer **maximiert auf dem Hauptbildschirm** und ganz vorne. Liegt es noch auf einem anderen
+  oder abgesteckten Bildschirm, holt der Starter es herüber.
+- Es gibt nur **ein** HUD-Fenster. Ein zweiter Klick auf die Verknüpfung (oder Autostart plus Klick) holt das offene HUD
+  nach vorne, statt ein neues zu öffnen.
+- Wird das HUD im selben Browser ein zweites Mal geöffnet, zeigt das neue Fenster nur „Jarvis ist schon offen"
+  (damit nicht zwei Fenster aufs Wachwort hören). **Hier weitermachen** dort holt Jarvis in dieses Fenster.
+
 ### Mini-Modus (nur am PC)
 
 - Oben rechts im HUD, links neben dem Vollbild-Knopf: **Mini-Modus**. Das HUD-Fenster verschwindet, Jarvis bleibt als
