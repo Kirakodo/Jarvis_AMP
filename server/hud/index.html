@@ -1687,8 +1687,15 @@ const WMO = { 0: ["Klar", "☀"], 1: ["Überwiegend klar", "🌤"], 2: ["Teilwei
   51: ["Leichter Niesel", "🌦"], 53: ["Niesel", "🌦"], 55: ["Starker Niesel", "🌧"], 61: ["Leichter Regen", "🌦"], 63: ["Regen", "🌧"], 65: ["Starker Regen", "🌧"],
   66: ["Gefrierender Regen", "🌧"], 67: ["Gefrierender Regen", "🌧"], 71: ["Leichter Schnee", "🌨"], 73: ["Schnee", "🌨"], 75: ["Starker Schnee", "❄"], 77: ["Schneegriesel", "🌨"],
   80: ["Regenschauer", "🌦"], 81: ["Regenschauer", "🌧"], 82: ["Heftige Schauer", "⛈"], 85: ["Schneeschauer", "🌨"], 86: ["Schneeschauer", "❄"], 95: ["Gewitter", "⛈"], 96: ["Gewitter mit Hagel", "⛈"], 99: ["Gewitter mit Hagel", "⛈"] };
+/* Standort: zuletzt bekannte Position merken. Nur neu orten, wenn der Browser es ohne Nachfrage erlaubt
+   (Freigabe "granted") oder noch nie ein Standort bekannt war. So fragt Jarvis nicht bei jedem Start. */
+async function permState(name) { try { return (await navigator.permissions.query({ name })).state; } catch { return "unknown"; } }
 function getPosition() {
-  return new Promise((res, rej) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => res(p.coords), rej, { timeout: 10000, maximumAge: 1800000 }) : rej());
+  let last = null; try { last = JSON.parse(localStorage.getItem("jarvis.pos") || "null"); } catch {}
+  const fresh = () => new Promise((res, rej) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => {
+    localStorage.setItem("jarvis.pos", JSON.stringify({ latitude: p.coords.latitude, longitude: p.coords.longitude, t: Date.now() })); res(p.coords);
+  }, e => last ? res(last) : rej(e), { timeout: 10000, maximumAge: 1800000 }) : (last ? res(last) : rej()));
+  return permState("geolocation").then(st => (st === "granted" || !last) && st !== "denied" ? fresh() : (last ? last : Promise.reject()));
 }
 async function geocodeCity(name) {
   const j = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&name=${encodeURIComponent(name)}`)).json();
@@ -2608,7 +2615,13 @@ document.addEventListener("keydown", e => { if (e.ctrlKey && e.code === "Space")
 KG.init();
 renderLayout(); syncSettingsUI(); syncWakeUI(); renderMessages(); tick(); loadStats(); loadWeather(); loadVoices();
 setCore(""); animateLevel();
-if (settings.wake) wake.start();
+if (settings.wake) {
+  // Mikrofon schon freigegeben: sofort hören. Sonst erst beim ersten Tippen (keine Nachfrage gleich beim Start)
+  permState("microphone").then(st => {
+    if (st === "granted" || st === "unknown") wake.start();
+    else if (st === "prompt") { const go = () => { if (settings.wake && !wake.on) wake.start(); }; addEventListener("pointerdown", go, { once: true, capture: true }); }
+  });
+}
 
 /* ================= Mini-Modus (nur am Windows-PC) =================
    HUD-Fenster verschwindet, Jarvis bleibt als kleiner Kreis unten rechts über der Taskleiste.

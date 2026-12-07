@@ -29,7 +29,8 @@ function Test-HudOpen { [bool](Get-CimInstance Win32_Process -Filter "Name='msed
 function Open-Hud {
     # Einstellung "Immer im Vollbild starten" (im HUD unter Einstellungen -> Anzeige) merkt sich das HUD in kiosk.flag
     $kiosk = (Get-Content (Join-Path $hudDir 'kiosk.flag') -Raw -ErrorAction SilentlyContinue) -match '1'
-    $mode = if ($kiosk) { @("--kiosk", $hudUrl, '--edge-kiosk-type=fullscreen') } else { @("--app=$hudUrl", '--window-size=1500,920') }
+    # Kein --kiosk: Edge-Kiosk laeuft immer InPrivate und vergisst bei jedem Start Mikrofon-/Standort-Freigaben
+    $mode = if ($kiosk) { @("--app=$hudUrl", '--start-fullscreen') } else { @("--app=$hudUrl", '--window-size=1500,920') }
     Start-Process $edgeExe -ArgumentList ($mode + @("--user-data-dir=`"$hudProfile`"", '--no-first-run', '--no-default-browser-check', `
         '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'))
 }
