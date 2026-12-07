@@ -198,8 +198,15 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (fullView != null || fullscreen) { leaveFullscreen(); web.evaluateJavascript("document.fullscreenElement&&document.exitFullscreen().catch(()=>{});window.dispatchEvent(new Event('jarvisfull'))", null); return; }
-        if (web != null && web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        if (web == null) { super.onBackPressed(); return; }
+        // Erst fragt die App das HUD: offenes Fenster, Menü oder Rückfrage schließen, sonst zurück zum Chat
+        web.evaluateJavascript("(function(){try{return !!(window.jarvisBack&&window.jarvisBack())}catch(e){return false}})()", r -> {
+            if ("true".equals(r)) return;
+            String u = web.getUrl(), path = u == null ? "" : Uri.parse(u).getPath();
+            boolean home = path == null || path.isEmpty() || path.equals("/") || path.equals("/login");
+            if (!home && web.canGoBack()) web.goBack();
+            else moveTaskToBack(true); // Jarvis bleibt im Hintergrund, öffnet beim nächsten Mal sofort
+        });
     }
 
     private void setup() {
