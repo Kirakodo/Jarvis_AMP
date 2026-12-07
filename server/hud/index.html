@@ -686,9 +686,52 @@
   .mem-btns { display: flex; gap: 4px; align-items: center; }
   .small-btn.ok { color: var(--ok); border-color: rgba(75,227,154,.4); }
   .mem-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .mem-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mem-dates { display: contents; }
+  .small-btn.bad { color: var(--bad); border-color: rgba(255,107,107,.35); }
+  .small-btn:disabled { opacity: .45; }
+  .tabs .tab-clean { margin-left: auto; }
+  .big-acts { display: grid; gap: 8px; margin: 8px 0 4px; }
+  .big-act { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; text-align: left; padding: 12px 14px;
+    border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(34,211,238,.06); color: var(--text); font: 600 15px inherit; cursor: pointer; }
+  .big-act small { font-weight: 400; font-size: 12.5px; color: var(--muted); }
+  .big-act.danger { border-color: rgba(255,107,107,.55); background: rgba(255,107,107,.08); color: var(--bad); }
+  .big-act[data-armed="1"] { box-shadow: 0 0 0 2px currentColor inset; }
+  .big-act:disabled { opacity: .5; }
+  .big-acts .st { font-size: 13px; color: var(--muted); } .big-acts .st.ok { color: var(--ok); } .big-acts .st.bad { color: var(--bad); }
   .mem-foot .hint { margin-right: auto; }
   .mem-new { display: grid; grid-template-columns: 1fr 130px auto; gap: 6px; margin-top: 10px; }
-  @media (max-width: 700px) { .mem-new { grid-template-columns: 1fr 1fr; } .mem-new input { grid-column: 1 / -1; } .mem-tools input[type=date] { width: 128px; } }
+  @media (max-width: 700px) {
+    .mem-new { grid-template-columns: 1fr 1fr; } .mem-new input { grid-column: 1 / -1; }
+    /* Gedaechtnis am Handy: ganzer Bildschirm, gleich breite Reihen, grosse Tippflaechen */
+    #mem-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #mem-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    #mem-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    #mem-dlg .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; position: sticky; top: -8px; z-index: 2; background: #0b1520; padding: 8px 0; margin: -8px 0 6px; }
+    #mem-dlg .tabs button { padding: 9px 4px; font-size: 14px; }
+    #mem-dlg .tabs .lg { display: none; }
+    #mem-dlg .tabs .tab-clean { margin-left: 0; grid-column: span 2; }
+    .mem-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .mem-tools input[type=search] { grid-column: 1 / -1; }
+    .mem-tools select[hidden] { display: none; }
+    .mem-tools > select:only-of-type, #mem-kind:last-of-type { grid-column: auto; }
+    .mem-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; grid-column: 1 / -1; }
+    .mem-dates label { display: grid; gap: 2px; }
+    .mem-tools input, .mem-tools select, .mem-new input, .mem-new select, #mem-ask-q { padding: 9px 10px; font-size: 15px; width: 100%; }
+    .mem-tools input[type=date] { width: 100%; }
+    .mem-row { grid-template-columns: 22px 1fr 40px; padding: 10px; font-size: 14.5px; }
+    .mem-row input[type=checkbox] { width: 20px; height: 20px; }
+    .mem-btns { flex-direction: column; gap: 6px; }
+    .mem-btns .small-btn, .mem-btns .x-btn { width: 40px; min-height: 34px; justify-content: center; font-size: 15px; }
+    .mem-btns .x-btn { border: 1px solid rgba(255,107,107,.35); border-radius: 7px; color: var(--bad); }
+    .mem-foot { display: grid; gap: 8px; }
+    .mem-foot .hint { margin: 0; font-size: 12px; }
+    .mem-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .mem-acts .small-btn, #mem-dlg .small-btn, #mem-dlg .conn-actions .small-btn { padding: 9px 8px; font-size: 14px; }
+    #mem-allnew { grid-column: 1 / -1; }
+    #mem-ask .mem-new { grid-template-columns: 1fr; }
+    #mem-dlg .conn-actions { display: grid; grid-template-columns: 1fr; gap: 6px; }
+  }
   .mem-src { border-left: 2px solid var(--line-strong); padding: 3px 9px; margin: 6px 0; font-size: 13px; }
   .fl-row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13px; margin-bottom: 5px; }
   .fl-row a { color: var(--text); }
@@ -1397,8 +1440,11 @@
         <div><label>Dein Name (Mitte im Wissens-Netz)</label><input type="text" data-f="user_name" placeholder="z. B. Alex"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn">Jetzt lernen</button><button class="small-btn" data-act="p3-do" data-do="organize">Jetzt ordnen</button><button class="small-btn" data-act="p3-do" data-do="diary">Tagebuch jetzt schreiben</button><span class="st"></span></div>
-      <div class="row"><label>Gedächtnis zurücksetzen</label></div>
-      <div class="conn-actions"><button class="small-btn" data-act="mem-reset" data-scope="ordnen" title="Nichts geht verloren: Themen neu bilden, Dokumente neu lesen, Doppelte zusammenlegen">Neu ordnen</button><button class="small-btn" data-act="mem-reset" data-scope="alles" style="color:var(--bad)" title="Alle Einträge löschen. Dateien, Notizen und Verlauf bleiben.">Alles vergessen</button><span class="st"></span></div>
+      <h3>Gedächtnis aufräumen</h3>
+      <div class="big-acts">
+        <button class="big-act" data-act="mem-reset" data-scope="ordnen">Neu ordnen<small>Bildet alle Themen neu und liest Dokumente neu ein. Nichts geht verloren.</small></button>
+        <button class="big-act danger" data-act="mem-reset" data-scope="alles">Alles vergessen<small>Löscht alle Einträge im Gedächtnis. Dateien, Notizen und Verlauf bleiben.</small></button>
+        <span class="st"></span></div>
       <details><summary>Wie lernt Jarvis?</summary><ol>
         <li>Alle paar Minuten liest Jarvis die neuen Gespräche und merkt sich dauerhafte Fakten: Vorlieben, Personen, Projekte, Pläne. Notizen, Websuchen, wichtige Mails, Dateien und Fotos kommen automatisch dazu.</li>
         <li>Neues aus Gesprächen und Mails steht unter „Gedächtnis → Prüfen“. Was du ablehnst, lernt Jarvis nicht noch einmal.</li>
@@ -1493,20 +1539,21 @@
 <section class="dlg" id="mem-dlg" hidden role="dialog" aria-label="Gedächtnis">
   <div class="drawer-head"><h2>Gedächtnis</h2><button class="icon-btn" data-act="mem-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
-    <div class="tabs"><button data-act="mem-tab" data-tab="neu" id="mem-tab-neu" class="on">Prüfen</button><button data-act="mem-tab" data-tab="alle">Alle Einträge</button><button data-act="mem-tab" data-tab="dateien">Dateien und Fotos</button><button data-act="mem-tab" data-tab="fragen">Fragen</button></div>
+    <div class="tabs"><button data-act="mem-tab" data-tab="neu" id="mem-tab-neu" class="on">Prüfen</button><button data-act="mem-tab" data-tab="alle"><span class="lg">Alle </span>Einträge</button><button data-act="mem-tab" data-tab="dateien">Dateien<span class="lg"> und Fotos</span></button><button data-act="mem-tab" data-tab="fragen">Fragen</button><button data-act="mem-tab" data-tab="pflege" class="tab-clean">Aufräumen</button></div>
     <div id="mem-list-wrap">
       <div class="mem-tools">
         <input type="search" id="mem-q" placeholder="Suchen (nach Bedeutung)…">
         <select id="mem-kind"><option value="">Alle Arten</option></select>
         <select id="mem-status-sel" hidden><option value="ok,neu">Aktiv</option><option value="ok">Übernommen</option><option value="neu">Ungeprüft</option><option value="abgelehnt">Abgelehnt</option><option value="alle">Alles</option></select>
-        <label class="hint">von <input type="date" id="mem-since"></label><label class="hint">bis <input type="date" id="mem-until"></label>
+        <div class="mem-dates"><label class="hint">von <input type="date" id="mem-since"></label><label class="hint">bis <input type="date" id="mem-until"></label></div>
       </div>
       <div class="mem-list" id="mem-list"><span class="hint">Lade…</span></div>
       <div class="mem-foot"><span class="hint" id="mem-info"></span><span class="hint" id="mem-selinfo"></span>
+        <div class="mem-acts">
         <button class="small-btn ok" id="mem-allnew" data-act="mem-allnew">Alle neuen übernehmen</button>
         <button class="small-btn" id="mem-bulk-ok" data-act="mem-bulk" data-do="ok" disabled>Übernehmen</button>
         <button class="small-btn" id="mem-merge" data-act="mem-merge" disabled title="Ausgewählte zu einem Eintrag zusammenführen">Zusammenführen</button>
-        <button class="small-btn" id="mem-bulk-del" data-act="mem-bulk" data-do="delete" disabled>Löschen</button></div>
+        <button class="small-btn bad" id="mem-bulk-del" data-act="mem-bulk" data-do="delete" disabled>Löschen</button></div></div>
       <div class="mem-new"><input id="mem-new" placeholder="Neuer Eintrag, z. B. „Meine Schwester heißt Anna.“"><select id="mem-new-kind"><option value="fakt">Fakt</option><option value="vorliebe">Vorliebe</option><option value="person">Person</option><option value="projekt">Projekt</option><option value="plan">Plan</option></select><button class="small-btn" data-act="mem-add">Speichern</button></div>
     </div>
     <div id="mem-files" hidden>
@@ -1521,6 +1568,14 @@
         <div class="row"><label for="sync-existing">Auch Dateien einlesen, die schon im Ordner liegen</label><input type="checkbox" class="switch" id="sync-existing"></div>
         <div class="conn-actions"><button class="small-btn" data-act="sync-save">Speichern</button><span class="st" id="sync-st"></span></div>
       </div>
+    </div>
+    <div id="mem-pflege" hidden>
+      <p class="hint">Jarvis ordnet jeden Eintrag einem Thema zu (z. B. ein Medikament) und legt gleiche Angaben zusammen. Hier räumst du sofort auf oder fängst neu an.</p>
+      <div class="big-acts">
+        <button class="big-act" data-act="mem-organize">Jetzt ordnen<small>Sortiert ungeordnete Einträge sofort in Themen und legt Doppelte zusammen.</small></button>
+        <button class="big-act" data-act="mem-reset" data-scope="ordnen">Neu ordnen<small>Bildet alle Themen neu und liest Dokumente neu ein. Nichts geht verloren.</small></button>
+        <button class="big-act danger" data-act="mem-reset" data-scope="alles">Alles vergessen<small>Löscht alle Einträge im Gedächtnis. Dateien, Notizen und Verlauf bleiben.</small></button>
+        <span class="st"></span></div>
     </div>
     <div id="mem-ask" hidden>
       <div class="mem-new" style="grid-template-columns:1fr auto"><input id="mem-ask-q" placeholder="Was weißt du über …?"><button class="small-btn" data-act="mem-ask">Fragen</button></div>
@@ -4671,9 +4726,9 @@ const MEM = {
     P3.mem.tab = t;
     document.querySelectorAll('#mem-dlg [data-act="mem-tab"]').forEach(b => b.classList.toggle("on", b.dataset.tab === t));
     $("#mem-list-wrap").hidden = !(t === "neu" || t === "alle");
-    $("#mem-files").hidden = t !== "dateien"; $("#mem-ask").hidden = t !== "fragen";
+    $("#mem-files").hidden = t !== "dateien"; $("#mem-ask").hidden = t !== "fragen"; $("#mem-pflege").hidden = t !== "pflege";
     $("#mem-status-sel").hidden = t !== "alle"; $("#mem-allnew").hidden = t !== "neu";
-    if (t === "dateien") FILES.load(); else if (t === "fragen") $("#mem-ask-q").focus(); else this.load();
+    if (t === "dateien") FILES.load(); else if (t === "fragen") $("#mem-ask-q").focus(); else if (t !== "pflege") this.load();
   },
   async load() {
     const p = new URLSearchParams({ limit: "200", status: P3.mem.tab === "neu" ? "neu" : $("#mem-status-sel").value });
@@ -5196,23 +5251,36 @@ document.addEventListener("click", e => {
   else if (act === "wt-false") { const say = WT.neg(); toast(say); b.hidden = true; }
   else if (act === "p3-do") p3Do(b);
   else if (act === "mem-reset") memReset(b);
+  else if (act === "mem-organize") memOrganize(b);
 });
 async function memReset(b) {
   // Zweimal tippen statt confirm() (geht auch in der Handy-App)
-  const st = b.parentElement.querySelector(".st");
+  const box = b.parentElement, st = box.querySelector(".st");
+  const reset = x => { x.dataset.armed = ""; if (x.dataset.label) x.innerHTML = x.dataset.label; };
   if (b.dataset.armed !== "1") {
-    b.parentElement.querySelectorAll("[data-act=mem-reset]").forEach(x => { x.dataset.armed = ""; x.textContent = x.dataset.scope === "alles" ? "Alles vergessen" : "Neu ordnen"; });
-    b.dataset.armed = "1"; b.textContent = "Wirklich? Nochmal tippen";
-    st.className = "st"; st.textContent = b.dataset.scope === "alles" ? "Löscht alle Einträge. Dateien, Notizen und Verlauf bleiben." : "Sortiert alles neu, nichts geht verloren.";
-    clearTimeout(b._t); b._t = setTimeout(() => { b.dataset.armed = ""; b.textContent = b.dataset.scope === "alles" ? "Alles vergessen" : "Neu ordnen"; st.textContent = ""; }, 6000);
+    box.querySelectorAll("[data-act=mem-reset]").forEach(reset);
+    b.dataset.label = b.dataset.label || b.innerHTML;
+    b.dataset.armed = "1"; b.innerHTML = "Wirklich? Zum Bestätigen nochmal tippen<small>" + (b.dataset.scope === "alles" ? "Löscht alle Einträge. Dateien, Notizen und Verlauf bleiben." : "Sortiert alles neu, nichts geht verloren.") + "</small>";
+    st.className = "st"; st.textContent = "";
+    clearTimeout(b._t); b._t = setTimeout(() => reset(b), 6000);
     return;
   }
-  clearTimeout(b._t); b.dataset.armed = ""; b.textContent = b.dataset.scope === "alles" ? "Alles vergessen" : "Neu ordnen";
+  clearTimeout(b._t); reset(b);
   st.className = "st"; st.textContent = "Arbeite…";
   try {
     const j = await (await jpost("/j/mem/reset", { scope: b.dataset.scope })).json();
     st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg || "Erledigt.";
+    if (j.ok) MEM.count && MEM.count();
   } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+}
+async function memOrganize(b) {
+  const st = b.parentElement.querySelector(".st");
+  st.className = "st"; st.textContent = "Ordne… (kann bis zu einer Minute dauern)"; b.disabled = true;
+  try {
+    const j = await (await jpost("/j/mem/organize", {})).json();
+    st.className = "st " + (j.ok === false ? "bad" : "ok"); st.textContent = j.msg || "Erledigt.";
+  } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+  b.disabled = false;
 }
 async function p3Do(b) {
   const st = b.closest(".conn-sec").querySelector(".st"), what = b.dataset.do;
