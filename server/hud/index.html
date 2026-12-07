@@ -1711,7 +1711,7 @@ $("#w-right").oninput = e => { layout.widthRight = +e.target.value; saveLayout()
 $("#opt-voice").onchange = e => { settings.voice = e.target.checked; saveSettings(); updateVoiceButton(); };
 $("#opt-wake").onchange = e => setWake(e.target.checked);
 $("#opt-autosend").onchange =e => { settings.autosend = e.target.checked; saveSettings(); };
-$("#opt-mobile").onchange = e => { settings.mobile = e.target.value; saveSettings(); applyMobile(); };
+$("#opt-mobile").onchange = e => { sessionStorage.removeItem("jarvis.pcview"); localStorage.setItem("jarvis.pcviewfix", "1"); settings.mobile = e.target.value; saveSettings(); applyMobile(); };
 $("#opt-kiosk").onchange = e => { settings.kiosk = e.target.checked; saveSettings(); if (settings.kiosk) enterFullscreen(); };
 $("#opt-geo").onchange = e => { settings.geo = e.target.checked; saveSettings(); loadWeather(); };
 $("#opt-city").onchange = e => { settings.city = e.target.value.trim(); saveSettings(); loadWeather(); };
@@ -2893,7 +2893,11 @@ if (settings.kiosk && !isFull()) {
 }
 /* ================= Handy-Modus ================= */
 function applyMobile() {
-  const m = settings.mobile || "auto";
+  // "PC-Ansicht" aus dem Mehr-Menü gilt nur bis zum nächsten Start (sessionStorage)
+  if (DEVICE_ID.startsWith("handy-") && settings.mobile === "off" && !localStorage.getItem("jarvis.pcviewfix")) {  // nur einmal, wenn wirklich "off" gespeichert war
+    localStorage.setItem("jarvis.pcviewfix", "1"); settings.mobile = "auto"; saveSettings();  // alte, dauerhaft gespeicherte PC-Ansicht einmal zurücksetzen
+  }
+  const m = sessionStorage.getItem("jarvis.pcview") ? "off" : (settings.mobile || "auto");
   const on = m === "on" || (m === "auto" && (DEVICE_ID.startsWith("handy-") || matchMedia("(max-width: 760px)").matches));
   document.body.classList.toggle("mobile", on);
   if (on && document.body.classList.contains("editing")) setEditing(false);
@@ -3042,8 +3046,8 @@ document.addEventListener("click", e => {
     else alertBox("Bildschirm teilen", ["Am Handy erlaubt der Browser das Teilen des Bildschirms nicht.", "Stattdessen einen <b>Screenshot</b> machen.", "Dann unten <b>Mehr → Dokument</b> (oder in einer anderen App <b>Teilen → Jarvis</b>) und den Screenshot wählen.", "Jarvis beschreibt ihn und beantwortet Fragen dazu."]);
   }
   else if (a === "awake") { AWAKE.manual = !AWAKE.manual; AWAKE.sync(); toast(AWAKE.manual ? "Display bleibt an, solange Jarvis offen ist" : "Display geht wieder normal aus"); }
-  else if (a === "desktop") { settings.mobile = "off"; saveSettings(); applyMobile(); $("#opt-mobile").value = "off"; toast("PC-Ansicht. Zurück: Einstellungen → Anzeige → Handy-Modus"); }
-  else if (a === "reload") location.reload();
+  else if (a === "desktop") { sessionStorage.setItem("jarvis.pcview", "1"); applyMobile(); toast("PC-Ansicht bis zum nächsten Start. Sofort zurück: Neu laden"); }
+  else if (a === "reload") { sessionStorage.removeItem("jarvis.pcview"); location.reload(); }
   else if (a === "logout") { if (confirm("Auf diesem Gerät abmelden?")) location.href = "/logout"; }
 });
 /* Gedächtnis-Zähler auch unten anzeigen */
