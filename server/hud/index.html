@@ -766,6 +766,37 @@
   .gh-pr .gh-btn { padding: 0 5px; font-size: 10.5px; flex: none; }
   .hist-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
   .hist-tools select { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 3px 6px; font-size: 12.5px; }
+  /* Gedanken: Aufgabe in Teilschritte zerlegt */
+  .attach-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; border-top: 1px solid var(--line); }
+  .attach-bar[hidden] { display: none; }
+  .attach-bar + .composer { border-top: none; }
+  .att-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 3px 4px 3px 9px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--accent-dim); font-size: 12px; color: var(--text); }
+  .att-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .att-chip.busy span::after { content: " …"; color: var(--muted); }
+  .att-chip.bad { border-color: rgba(255,107,107,.5); background: rgba(255,107,107,.1); }
+  .att-chip button { background: none; border: none; color: var(--muted); width: 20px; height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+  .att-chip button:hover { color: var(--bad); }
+  .att-chip button .i { width: 12px; height: 12px; }
+  .att-hint { font-size: 11px; color: var(--muted); align-self: center; }
+  .thoughts { margin: 2px 0 8px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.22); font-size: 12.5px; }
+  .thoughts > summary { list-style: none; cursor: pointer; padding: 7px 10px; display: flex; align-items: center; gap: 8px; color: var(--accent); font-family: var(--mono); font-size: 11.5px; letter-spacing: .04em; }
+  .thoughts > summary::-webkit-details-marker { display: none; }
+  .thoughts > summary .bar { flex: 1; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .thoughts > summary .bar i { display: block; height: 100%; background: var(--accent); box-shadow: 0 0 8px var(--accent); transition: width .4s; }
+  .thoughts > summary .cnt { color: var(--muted); }
+  .th-list { display: grid; gap: 3px; padding: 0 8px 8px; max-height: 320px; overflow: auto; }
+  .th-row { display: grid; grid-template-columns: 14px 1fr auto; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 7px; cursor: pointer; }
+  .th-row:hover { background: var(--accent-dim); }
+  .th-row .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); opacity: .45; justify-self: center; }
+  .th-row.denkt .dot { background: var(--accent); opacity: 1; box-shadow: 0 0 8px var(--accent); animation: thPulse 1s ease-in-out infinite; }
+  .th-row.fertig .dot { background: var(--ok); opacity: 1; }
+  .th-row.Fehler .dot { background: var(--bad); opacity: 1; }
+  .th-row.abgebrochen .dot { background: var(--warn); opacity: .8; }
+  .th-row .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .th-row .t small { color: var(--muted); font-family: var(--mono); font-size: 10px; margin-right: 6px; }
+  .th-row .s { color: var(--muted); font-size: 11px; font-family: var(--mono); white-space: nowrap; }
+  .th-out { grid-column: 1 / -1; margin: 2px 0 4px 22px; padding: 6px 9px; border-left: 2px solid var(--line-strong); color: var(--text); font-size: 12px; max-height: 260px; overflow: auto; cursor: auto; }
+  @keyframes thPulse { 50% { transform: scale(.6); opacity: .5; } }
   .composer .clip-btn { background: none; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); width: 38px; display: inline-flex; align-items: center; justify-content: center; }
   .composer .clip-btn:hover { color: var(--accent); border-color: var(--accent); }
   .core .core-3d { position: absolute; left: 50%; top: 50%; width: 47%; height: 47%; transform: translate(-50%, -50%); pointer-events: none; }
@@ -1030,9 +1061,10 @@
       <button class="small-btn" data-act="export">Exportieren</button>
     </div>
     <div class="messages" id="messages"></div>
+    <div class="attach-bar" id="attach-bar" hidden></div>
     <div class="composer">
       <textarea id="input" placeholder="Nachricht an Jarvis…" title="Enter senden, Shift+Enter neue Zeile"></textarea>
-      <button class="clip-btn" data-act="file-pick" title="Datei oder Foto direkt ins Gedächtnis. Tipp: Datei aufs HUD ziehen öffnet das Dokument-Fenster"><svg class="i"><use href="#i-clip"/></svg></button>
+      <button class="clip-btn" data-act="task-pick" title="Dateien anhängen und Jarvis eine Aufgabe dazu geben. Er teilt sie in Gedanken auf (je Datei lesen und verarbeiten)"><svg class="i"><use href="#i-clip"/></svg></button>
       <button class="send-btn" id="btn-send" title="Senden"><svg class="i"><use href="#i-send"/></svg></button>
     </div>
   </section>
@@ -1440,6 +1472,10 @@
         <div><label>Dein Name (Mitte im Wissens-Netz)</label><input type="text" data-f="user_name" placeholder="z. B. Alex"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn">Jetzt lernen</button><button class="small-btn" data-act="p3-do" data-do="organize">Jetzt ordnen</button><button class="small-btn" data-act="p3-do" data-do="diary">Tagebuch jetzt schreiben</button><span class="st"></span></div>
+      <h3>Gedanken (Aufgaben aufteilen)</h3>
+      <div class="row"><label>Aufgaben in Gedanken aufteilen</label><select data-f="thoughts_mode" style="width:auto"><option value="auto">Bei Dateien und bei großen Aufgaben</option><option value="dateien">Nur bei angehängten Dateien</option></select></div>
+      <div class="row"><label>Gedanken gleichzeitig</label><select data-f="thoughts_parallel" style="width:auto"><option value="2">2</option><option value="3">3</option><option value="4" selected>4</option><option value="6">6</option><option value="8">8</option></select></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><span class="st"></span></div>
       <h3>Gedächtnis aufräumen</h3>
       <div class="big-acts">
         <button class="big-act" data-act="mem-reset" data-scope="ordnen">Neu ordnen<small>Bildet alle Themen neu und liest Dokumente neu ein. Nichts geht verloren.</small></button>
@@ -1585,6 +1621,7 @@
   </div>
 </section>
 <input type="file" id="file-pick" multiple hidden>
+<input type="file" id="task-pick" multiple hidden>
 <input type="file" id="doc-pick" multiple hidden>
 <input type="file" id="cam-pick" accept="image/*" capture="environment" hidden>
 
@@ -1993,12 +2030,15 @@ function msgEl(m) {
   const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "");
   el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${m.via ? " · " + escapeHtml(m.via) : ""}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
   el.querySelector(".content").innerHTML = m.role === "user" ? escapeHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
+  if (m.files && m.files.length) el.querySelector(".content").insertAdjacentHTML("beforeend", `<div class="att-hint">📎 ${m.files.map(f => escapeHtml(f.name)).join(", ")}</div>`);
+  if (m.task && typeof THOUGHTS !== "undefined") el.insertBefore(THOUGHTS.box(m.task, false), el.firstChild);
   el._msg = m; return el;
 }
 function renderMessages() {
   const box = $("#messages"); if (!box) return; box.innerHTML = "";
   if (!history.length) box.innerHTML = '<div class="empty-chat">Hallo! Frag mich etwas: tippen oder auf das Mikrofon drücken.</div>';
   history.forEach(m => box.appendChild(msgEl(m)));
+  if (typeof THOUGHTS !== "undefined" && THOUGHTS.liveEl) { const e = box.querySelector(".empty-chat"); if (e) e.remove(); box.appendChild(THOUGHTS.liveEl); }
   box.scrollTop = box.scrollHeight;
 }
 const nowTime = () => new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -2013,14 +2053,23 @@ function startFollowup() {
   setTimeout(() => { if (Date.now() >= wake.awaitUntil && coreState === "listening") setCore(""); }, secs * 1000 + 800);
 }
 async function send(text, opts = {}) {
-  text = (text || "").trim(); if (!text || abortCtl) return;
+  text = (text || "").trim(); if (abortCtl) return;
+  const att = typeof ATTACH !== "undefined" ? ATTACH.take() : null;
+  if (att === false) return;  // Dateien werden noch hochgeladen
+  if (!text && att) text = "Lies die Dateien und fasse jede kurz zusammen.";
+  if (!text || abortCtl) return;
   if (typeof RING !== "undefined" && RING.item && RING_STOP_RE.test(text)) { RING.action("stop"); return; }
   lastVoice = !!opts.voice;
   stopSpeaking(); wake.pause();
   const input = $("#input"); if (input) { input.value = ""; autoGrow(); }
   const userMsg = { role: "user", content: text, time: nowTime() };
+  if (att) userMsg.files = att.map(f => ({ id: f.id, name: f.name }));
   history.push(userMsg); saveHistory(); renderMessages(); sfx("send");
   if (typeof mirrorMsg !== "undefined") mirrorMsg(userMsg);
+  // Gedanken: Dateien angehängt oder große Aufgabe -> in Teilschritte zerlegen und parallel abarbeiten
+  if (typeof THOUGHTS !== "undefined" && (att || (THOUGHTS.likely(text) && !LINKS.find(text).length))) {
+    if (await THOUGHTS.run(text, att || [])) return;
+  }
   // Link(s) in der Nachricht: Seite einlesen und damit arbeiten (Zusammenfassung oder Antwort auf die Frage)
   const urls = typeof LINKS !== "undefined" ? LINKS.find(text) : [];
   if (urls.length) { try { await LINKS.chat(text, urls); } catch (e) { setCore(""); toast("Link: " + e.message); } return; }
@@ -4875,10 +4924,10 @@ const DOC = {
     const box = $("#doc-offer"), d = got[0], n = got.length;
     box.innerHTML = note ? note + `<div class="row"><button class="small-btn" data-x="later">Später</button><button class="small-btn" data-x="learn">${n > 1 ? "Alle ins Gedächtnis" : "Ins Gedächtnis"}</button><button class="small-btn" data-x="open">Öffnen</button></div>` : ((n > 1 ? `<b>${n} Dateien</b> habe ich. Soll ich sie dir zusammenfassen? Du kannst Fragen dazu stellen oder alle auf einmal ins Gedächtnis nehmen.`
       : `<b>„${escapeHtml(d.name)}“</b> habe ich. Soll ich es dir zusammenfassen? Danach kannst du Fragen dazu stellen.`) +
-      `<div class="row"><button class="small-btn" data-x="later">Später</button>${n > 1 ? '<button class="small-btn" data-x="learn">Alle ins Gedächtnis</button>' : ""}<button class="small-btn" data-x="open">Öffnen</button></div>`);
+      `<div class="row"><button class="small-btn" data-x="later">Später</button>${n > 1 ? '<button class="small-btn" data-x="learn">Alle ins Gedächtnis</button>' : ""}<button class="small-btn" data-x="task" title="Dateien anhängen und eine Aufgabe dazu schreiben">Aufgabe stellen</button><button class="small-btn" data-x="open">Öffnen</button></div>`);
     box.hidden = false; SFX.play("confirm");
     box.onclick = e => { const x = e.target.dataset.x; if (!x) return; box.hidden = true; clearTimeout(this._t);
-      if (x === "open") this.open(got.map(g => g.id)); else if (x === "learn") this.learnAll(got); };
+      if (x === "open") this.open(got.map(g => g.id)); else if (x === "learn") this.learnAll(got); else if (x === "task") ATTACH.add(got); };
     clearTimeout(this._t); this._t = setTimeout(() => { box.hidden = true; }, 30000);
   },
   // Mehrere Dateien direkt lernen (wartet, bis jede eingelesen ist)
@@ -4908,6 +4957,120 @@ const DOC = {
     $("#doc-dlg").hidden = false; $("#doc-bg").hidden = false;
   },
   close() { $("#doc-dlg").hidden = true; $("#doc-bg").hidden = true; $("#doc-dlg").innerHTML = ""; if (!$("#mem-dlg").hidden) FILES.load(); },
+};
+/* ---------- Gedanken: Dateien anhängen, Aufgabe in Teilschritte zerlegen ---------- */
+const ATTACH = {
+  list: [],  // {id, name, busy, bad, key}
+  render() {
+    const bar = $("#attach-bar"); if (!bar) return;
+    bar.hidden = !this.list.length;
+    bar.innerHTML = this.list.map((f, i) => `<span class="att-chip${f.busy ? " busy" : ""}${f.bad ? " bad" : ""}" title="${escapeHtml(f.name)}"><span>${escapeHtml(f.name)}</span><button data-act="att-del" data-id="${i}" title="Entfernen"><svg class="i"><use href="#i-x"/></svg></button></span>`).join("")
+      + (this.list.length ? `<span class="att-hint">${this.list.length > 1 ? this.list.length + " Dateien: " : ""}Schreib, was Jarvis damit machen soll</span>` : "");
+  },
+  add(got) {
+    for (const g of got) if (!this.list.some(f => f.id === g.id)) this.list.push({ id: g.id, name: g.name });
+    this.render(); const i = $("#input"); if (i) i.focus();
+  },
+  remove(i) { this.list.splice(i, 1); this.render(); },
+  async upload(files) {
+    const items = files.map(f => ({ name: f.name, busy: true, file: f }));
+    this.list.push(...items); this.render();
+    await Promise.all(items.map(async it => {
+      try {
+        const { blob, name } = await shrinkImage(it.file);
+        const fd = new FormData(); fd.append("file", blob, name); fd.append("learn", "0"); fd.append("origin", "aufgabe");
+        const r = await fetch("/j/files", { method: "POST", body: fd }); const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) { it.bad = true; toast(j.msg || `„${it.name}“: Hochladen fehlgeschlagen`); }
+        else { it.id = j.id; it.name = j.name || name; }
+      } catch { it.bad = true; toast("Server nicht erreichbar"); }
+      it.busy = false; delete it.file; this.render();
+    }));
+    this.list = this.list.filter(f => !f.bad); this.render();
+  },
+  // Beim Senden: angehängte Dateien übernehmen (null = keine, false = noch beim Hochladen)
+  take() {
+    if (!this.list.length) return null;
+    if (this.list.some(f => f.busy)) { toast("Einen Moment, die Dateien werden noch hochgeladen…"); return false; }
+    const out = this.list.filter(f => f.id); this.list = []; this.render();
+    return out.length ? out : null;
+  },
+};
+const THOUGHTS = {
+  // Lohnt sich das Aufteilen? (der Server-Planer entscheidet endgültig)
+  likely(text) {
+    const t = String(text || "");
+    if (/^\s*(jarvis[\s,]*)?(aufgabe|denk (gründlich|genau) nach|in gedanken)\b/i.test(t)) return true;
+    if (t.length < 140) return false;
+    const lines = t.split(/\n/).filter(l => /^\s*([-*•]|\d+[.)])\s+/.test(l)).length;
+    return lines >= 2 || (t.match(/\?/g) || []).length >= 2 ||
+      /\b(vergleich\w*|recherchier\w*|plane?|erstell\w*|analysier\w*|ausarbeit\w*|zusammenstell\w*|außerdem|danach|anschließend)\b/i.test(t);
+  },
+  secs(x) { return x.started ? Math.max(0, Math.round(((x.ended || Date.now() / 1000) - x.started))) + " s" : ""; },
+  kindIcon: { lesen: "LESEN", verarbeiten: "VERARB.", schritt: "SCHRITT", "zusammenführen": "ERGEBNIS" },
+  box(task, open) {
+    const d = document.createElement("details"); d.className = "thoughts"; d.open = !!open; d._task = task.id;
+    this.fill(d, task); return d;
+  },
+  fill(d, task) {
+    const th = task.thoughts || [], done = th.filter(x => ["fertig", "Fehler", "abgebrochen"].includes(x.status)).length;
+    const running = th.filter(x => x.status === "denkt").length;
+    const head = task.status === "denkt" ? `${running ? running + " denken gerade · " : ""}${done}/${th.length}` : `${th.length} Gedanken · ${task.status === "fertig" ? "fertig" : task.status}`;
+    const openRows = new Set([...d.querySelectorAll(".th-out")].map(o => +o.dataset.id));
+    d.innerHTML = `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
+      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(x.via) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${openRows.has(x.id) && x.output ? `<div class="th-out" data-id="${x.id}">${renderMarkdown(x.output)}</div>` : ""}`).join("")}</div>`;
+    d._data = task;
+    d.querySelector(".th-list").onclick = async e => {
+      const row = e.target.closest(".th-row"); if (!row) return;
+      const id = +row.dataset.th, nx = row.nextElementSibling;
+      if (nx && nx.classList.contains("th-out")) { nx.remove(); return; }
+      let x = (d._data.thoughts || []).find(t => t.id === id);
+      try { const full = await (await fetch(`/j/tasks/${d._task}?full=1`, { cache: "no-store" })).json(); x = (full.thoughts || []).find(t => t.id === id) || x; } catch {}
+      row.insertAdjacentHTML("afterend", `<div class="th-out" data-id="${id}">${x && x.output ? renderMarkdown(x.output) : '<span class="hint">' + (x && x.status === "wartet" ? "Wartet noch." : x && x.status === "denkt" ? "Denkt gerade nach…" : "Kein Ergebnis.") + "</span>"}</div>`);
+    };
+  },
+  snap(task) { return { id: task.id, status: task.status, thoughts: (task.thoughts || []).map(x => ({ id: x.id, kind: x.kind, title: x.title, status: x.status, via: x.via, started: x.started, ended: x.ended })) }; },
+  // true = erledigt (Antwort steht im Chat), false = lohnt sich nicht, normales Gespräch
+  async run(text, files) {
+    setCore("thinking", files.length ? "Teilt die Aufgabe auf…" : "Plant…"); setSendState(true);
+    abortCtl = new AbortController(); const sig = abortCtl.signal;
+    const msgs = history.filter(m => !m.error && !m.greet).slice(-12).map(m => ({ role: m.role, content: m.content }));
+    const bot = { role: "assistant", content: "", time: nowTime() };
+    const box = $("#messages"); const el = msgEl(bot); el.querySelector(".content").innerHTML = '<span class="hint">Jarvis teilt die Aufgabe in Gedanken auf…</span>';
+    box.appendChild(el); box.scrollTop = box.scrollHeight; this.liveEl = el;
+    let task = null;
+    try {
+      const r = await fetch("/j/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, signal: sig, body: JSON.stringify({ text, files: files.map(f => f.id), messages: msgs }) });
+      task = r.ok ? await r.json() : null;
+      if (!task || task.simple || !task.id) { el.remove(); this.liveEl = null; abortCtl = null; setSendState(false); if (files.length) { toast("Aufgabe konnte nicht starten"); return true; } return false; }
+      const d = this.box(task, true); el.insertBefore(d, el.firstChild);
+      el.querySelector(".content").innerHTML = `<span class="hint">${task.thoughts.length} Gedanken arbeiten…</span>`;
+      setCore("thinking", `${task.thoughts.length} Gedanken…`);
+      while (!sig.aborted) {
+        await new Promise(res => setTimeout(res, 1000));
+        try { task = await (await fetch(`/j/tasks/${task.id}`, { cache: "no-store", signal: sig })).json(); } catch (e) { if (e.name === "AbortError") break; continue; }
+        this.fill(d, task);
+        const c = task.count || {}; setCore("thinking", `Gedanken ${(c.fertig || 0) + (c.Fehler || 0)}/${task.thoughts.length}…`);
+        if (task.status !== "denkt") break;
+      }
+      if (sig.aborted) { jpost(`/j/tasks/${task.id}/stop`, {}); task.status = "abgebrochen"; }
+      bot.content = cleanReply(task.result || (task.status === "abgebrochen" ? "Abgebrochen." : "Keine Antwort."));
+      this.liveEl = null; bot.via = "Gedanken"; bot.task = this.snap(task); if (task.status !== "fertig") bot.error = task.status === "Fehler";
+      history.push(bot); saveHistory(); renderMessages(); sfx(task.status === "fertig" ? "reply" : "error");
+      if (typeof mirrorMsg !== "undefined") mirrorMsg(bot);
+      if (task.status === "fertig") {
+        const plain = bot.content.replace(/[#*_`>|]/g, "").split(/\n\s*\n/)[0].slice(0, 400);
+        if (settings.voice) speak(plain); else { miniPush({ text: plain }); setCore(""); if (lastVoice) startFollowup(); }
+      } else setCore("", task.status === "abgebrochen" ? "Abgebrochen" : "Fehler");
+    } catch (e) {
+      el.remove(); this.liveEl = null;
+      if (e.name === "AbortError") { if (task && task.id) jpost(`/j/tasks/${task.id}/stop`, {}); setCore("", "Abgebrochen"); }
+      else { history.push({ role: "assistant", error: true, content: "Gedanken: " + e.message, time: nowTime() }); saveHistory(); renderMessages(); setCore("", "Fehler"); }
+    } finally {
+      abortCtl = null; setSendState(false);
+      if (!isSpeaking()) wake.resumeAfterSpeech();
+    }
+    return true;
+  },
 };
 /* ---------- Links: Webseite, Datei-Link oder Video wie ein Dokument ---------- */
 const LINK_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/gi;
@@ -5236,6 +5399,8 @@ document.addEventListener("click", e => {
   else if (act === "mem-ask") MEM.ask();
   else if (act === "mem-do") MEM.action(b.dataset.do);
   else if (act === "file-pick") $("#file-pick").click();
+  else if (act === "task-pick") $("#task-pick").click();
+  else if (act === "att-del") ATTACH.remove(+b.dataset.id);
   else if (act === "cam-pick") $("#cam-pick").click();
   else if (act === "fl-del") FILES.del(+b.dataset.id);
   else if (act === "doc-open") DOC.open(+b.dataset.id);
@@ -5296,6 +5461,7 @@ async function p3Do(b) {
 }
 document.addEventListener("change", e => {
   if (e.target.id === "doc-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) DOC.drop(fl); return; }
+  if (e.target.id === "task-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) ATTACH.upload(fl); return; }
   if (e.target.id === "file-pick" || e.target.id === "cam-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) FILES.upload(fl); }
   else if (["mem-kind", "mem-since", "mem-until", "mem-status-sel"].includes(e.target.id)) MEM.load();
 });
