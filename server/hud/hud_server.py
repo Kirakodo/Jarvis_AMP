@@ -4606,9 +4606,17 @@ async def history_export(fmt: str = "md", since: str = "", until: str = "", devi
 
 
 # ---------------- Dateien und Fotos ----------------
-TEXT_EXT = {".txt", ".md", ".csv", ".json", ".log", ".xml", ".html", ".htm", ".ini", ".yaml", ".yml", ".tsv"}
-IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
-DOC_EXT = TEXT_EXT | IMG_EXT | {".pdf", ".docx", ".odt"}
+TEXT_EXT = {".txt", ".md", ".markdown", ".csv", ".json", ".log", ".xml", ".html", ".htm", ".xhtml", ".ini", ".yaml", ".yml", ".tsv",
+            ".toml", ".cfg", ".conf", ".env", ".properties", ".rst", ".tex", ".srt", ".vtt", ".vcf", ".ics", ".sql", ".svg",
+            ".py", ".js", ".ts", ".jsx", ".tsx", ".css", ".scss", ".java", ".kt", ".c", ".h", ".cpp", ".hpp", ".cs", ".go", ".rs",
+            ".php", ".rb", ".swift", ".sh", ".bash", ".ps1", ".psm1", ".bat", ".cmd", ".lua", ".r", ".m", ".vb", ".kvp", ".gradle"}
+IMG_EXT = {".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".ico"}
+OFFICE_EXT = {".docx", ".docm", ".dotx", ".odt", ".ott", ".xlsx", ".xlsm", ".xltx", ".ods", ".pptx", ".pptm", ".ppsx", ".odp",
+              ".epub", ".rtf", ".eml", ".msg", ".doc", ".xls", ".ppt", ".pages", ".numbers", ".key"}
+MEDIA_EXT = {".mp3", ".wav", ".m4a", ".ogg", ".oga", ".opus", ".flac", ".aac", ".webm", ".mp4", ".mov", ".m4v", ".mkv", ".avi", ".3gp"}
+DOC_EXT = TEXT_EXT | IMG_EXT | OFFICE_EXT | MEDIA_EXT | {".pdf"}
+_WEB_IMG = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+BLOCK_EXT = {".exe", ".dll", ".msi", ".sys", ".com", ".scr", ".lnk", ".iso", ".img", ".dmg", ".apk"}
 _VISION_PROMPT = ("Beschreibe dieses Bild auf Deutsch für ein persönliches Gedächtnis: Was ist zu sehen (Personen, Orte, "
                   "Gegenstände, Situation)? Gib jeden sichtbaren Text wörtlich wieder. Höchstens 150 Wörter.")
 
@@ -4712,27 +4720,298 @@ def _chunks(text: str, size: int = 1200, overlap: int = 150) -> list[str]:
     return [c for c in out if c]
 
 
+def _decode(raw: bytes) -> str:
+    if raw[:3] == b"\xef\xbb\xbf":
+        raw = raw[3:]
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    for enc in ("utf-8", "cp1252"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1", "replace")
+
+
+def _looks_text(raw: bytes) -> bool:
+    head = raw[:8192]
+    if not head:
+        return False
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return True
+    if b"\x00" in head:
+        return False
+    bad = sum(1 for c in head if c < 9 or 13 < c < 32)
+    return bad < len(head) * 0.02
+
+
+def _col_idx(ref: str) -> int:
+    n = 0
+    for ch in _re.match(r"[A-Z]*", ref or "").group(0):
+        n = n * 26 + ord(ch) - 64
+    return max(0, n - 1)
+
+
+def _xlsx_text(z: "_zipfile.ZipFile") -> str:
+    """Excel: jedes Blatt als Zeilen mit Tabs (gemeinsame Texte aufgeloest)."""
+    shared = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        x = z.read("xl/sharedStrings.xml").decode("utf-8", "replace")
+        shared = [_html.unescape(_re.sub(r"<[^>]+>", "", si)) for si in _re.findall(r"(?s)<si>(.*?)</si>", x)]
+    names = []
+    if "xl/workbook.xml" in z.namelist():
+        names = [_html.unescape(n) for n in _re.findall(r'<sheet [^>]*name="([^"]*)"', z.read("xl/workbook.xml").decode("utf-8", "replace"))]
+    sheets = sorted((n for n in z.namelist() if _re.match(r"xl/worksheets/sheet\d+\.xml$", n)), key=lambda n: int(_re.findall(r"\d+", n)[-1]))
+    out = []
+    for i, sh in enumerate(sheets):
+        out.append(f"## Blatt {names[i] if i < len(names) else i + 1}")
+        x = z.read(sh).decode("utf-8", "replace")
+        for row in _re.findall(r"(?s)<row[^>]*>(.*?)</row>", x)[:5000]:
+            cells = {}
+            for attrs, body in _re.findall(r"(?s)<c\b([^>]*?)(?:/>|>(.*?)</c>)", row):
+                ref = (_re.search(r'r="([A-Z]+)', attrs) or [None, ""])[1]
+                t = (_re.search(r't="(\w+)"', attrs) or [None, ""])[1]
+                v = _re.search(r"(?s)<v>(.*?)</v>", body or "")
+                if t == "s" and v:
+                    try:
+                        val = shared[int(v.group(1))]
+                    except (ValueError, IndexError):
+                        val = ""
+                elif t == "inlineStr":
+                    val = _html.unescape(_re.sub(r"<[^>]+>", "", body or ""))
+                else:
+                    val = _html.unescape(v.group(1)) if v else ""
+                if val != "":
+                    cells[_col_idx(ref)] = val.strip()
+            if cells:
+                out.append("\t".join(cells.get(k, "") for k in range(max(cells) + 1)))
+    return "\n".join(out)
+
+
+def _ods_text(xml: str) -> str:
+    out = []
+    for name, body in _re.findall(r'(?s)<table:table [^>]*table:name="([^"]*)"[^>]*>(.*?)</table:table>', xml):
+        out.append(f"## Blatt {_html.unescape(name)}")
+        for row in _re.findall(r"(?s)<table:table-row[^>]*>(.*?)</table:table-row>", body)[:5000]:
+            cells = [_html.unescape(_re.sub(r"<[^>]+>", " ", c)).strip() for c in
+                     _re.findall(r"(?s)<table:table-cell[^>]*?(?:/>|>(.*?)</table:table-cell>)", row)]
+            while cells and not cells[-1]:
+                cells.pop()
+            if cells:
+                out.append("\t".join(cells))
+    return "\n".join(out)
+
+
+def _pptx_text(z: "_zipfile.ZipFile") -> str:
+    out = []
+    key = lambda n: int(_re.findall(r"\d+", n)[-1])  # noqa: E731
+    for sl in sorted((n for n in z.namelist() if _re.match(r"ppt/slides/slide\d+\.xml$", n)), key=key):
+        x = z.read(sl).decode("utf-8", "replace")
+        paras = [" ".join(_html.unescape(t) for t in _re.findall(r"(?s)<a:t>(.*?)</a:t>", p)) for p in _re.findall(r"(?s)<a:p>(.*?)</a:p>", x)]
+        out.append(f"## Folie {key(sl)}\n" + "\n".join(p for p in paras if p.strip()))
+        note = f"ppt/notesSlides/notesSlide{key(sl)}.xml"
+        if note in z.namelist():
+            nt = " ".join(_html.unescape(t) for t in _re.findall(r"(?s)<a:t>(.*?)</a:t>", z.read(note).decode("utf-8", "replace")))
+            if nt.strip():
+                out.append(f"Notizen: {nt.strip()}")
+    return "\n\n".join(out)
+
+
+def _epub_text(z: "_zipfile.ZipFile") -> str:
+    parts = []
+    for n in sorted(z.namelist()):
+        if n.lower().endswith((".xhtml", ".html", ".htm")):
+            x = z.read(n).decode("utf-8", "replace")
+            parts.append(_strip_html(_re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", _re.sub(r"(?i)</(p|div|h\d|li|br)>", "\n", x))))
+    return "\n\n".join(p.strip() for p in parts if p.strip())
+
+
+def _rtf_text(rtf: str) -> str:
+    """Einfacher RTF-Leser: Steuerwoerter raus, Sonderzeichen (\\'xx, \\uN) umwandeln."""
+    out, stack, skip, i, n = [], [], False, 0, len(rtf)
+    dest = {"fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "generator", "themedata", "datastore", "latentstyles", "xmlnstbl", "listtable", "listoverridetable", "rsidtbl"}
+    uc = 1
+    while i < n:
+        c = rtf[i]
+        if c == "{":
+            stack.append(skip); i += 1
+        elif c == "}":
+            skip = stack.pop() if stack else False; i += 1
+        elif c == "\\":
+            m = _re.match(r"\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\(.)", rtf[i:])
+            if not m:
+                i += 1; continue
+            i += m.end()
+            if m.group(3):
+                if not skip:
+                    out.append(bytes([int(m.group(3), 16)]).decode("cp1252", "replace"))
+            elif m.group(4):
+                if m.group(4) == "*":
+                    skip = True
+                elif not skip and m.group(4) in "\\{}":
+                    out.append(m.group(4))
+            else:
+                w, arg = m.group(1), m.group(2)
+                if w in dest:
+                    skip = True
+                elif skip:
+                    pass
+                elif w in ("par", "line", "row", "sect", "page"):
+                    out.append("\n")
+                elif w in ("tab", "cell"):
+                    out.append("\t")
+                elif w == "uc" and arg:
+                    uc = int(arg)
+                elif w == "u" and arg:
+                    v = int(arg)
+                    out.append(chr(v + 65536 if v < 0 else v))
+                    for _ in range(uc):  # Ersatzzeichen ueberspringen
+                        i += 4 if rtf[i:i + 2] == "\\'" else 1
+        elif c in "\r\n":
+            i += 1
+        else:
+            if not skip:
+                out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def _eml_text(raw: bytes) -> str:
+    from email import policy as _policy
+    msg = _email.message_from_bytes(raw, policy=_policy.default)
+    head = "\n".join(f"{k}: {msg.get(k)}" for k in ("From", "To", "Cc", "Date", "Subject") if msg.get(k))
+    body, files = "", []
+    for part in msg.walk():
+        fn = part.get_filename()
+        if fn:
+            files.append(fn)
+            continue
+        ct = part.get_content_type()
+        if ct in ("text/plain", "text/html") and not body:
+            try:
+                t = part.get_content()
+            except Exception:  # noqa: BLE001
+                t = (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
+            body = _strip_html(t) if ct == "text/html" else t
+    return head + "\n\n" + body + (f"\n\nAnhänge: {', '.join(files)}" if files else "")
+
+
+def _strings(raw: bytes) -> str:
+    """Notloesung fuer alte Binaerformate (.doc/.xls/.ppt/.msg): lesbare Textstuecke (Unicode und 8 Bit)."""
+    found = []
+    for m in _re.finditer(rb"(?:[\x20-\x7e\xc0-\xff\n\r\t][\x00]){5,}", raw):
+        found.append(m.group(0).decode("utf-16-le", "ignore"))
+    for m in _re.finditer(rb"[\x20-\x7e\xc4\xd6\xdc\xe4\xf6\xfc\xdf\n\r\t]{8,}", raw):
+        found.append(m.group(0).decode("cp1252", "ignore"))
+    keep, seen = [], set()
+    for t in found:
+        t = t.strip()
+        if len(_re.findall(r"[A-Za-zÄÖÜäöüß]{2,}", t)) >= 3 and t not in seen:
+            seen.add(t)
+            keep.append(t)
+    return "\n".join(keep)
+
+
+def _office_convert(path: Path) -> str:
+    """Alte Office-Formate mit LibreOffice/antiword/catdoc, falls auf dem Server vorhanden."""
+    ext = path.suffix.lower()
+    tools = []
+    if ext == ".doc":
+        tools += [["antiword", str(path)], ["catdoc", "-w", str(path)]]
+    if ext == ".xls":
+        tools += [["xls2csv", str(path)]]
+    if ext == ".ppt":
+        tools += [["catppt", str(path)]]
+    for t in tools:
+        if _shutil.which(t[0]):
+            try:
+                r = _subprocess.run(t, capture_output=True, timeout=120)
+                txt = r.stdout.decode("utf-8", "replace").strip()
+                if len(txt) > 40:
+                    return txt
+            except Exception:  # noqa: BLE001
+                pass
+    office = _shutil.which("soffice") or _shutil.which("libreoffice")
+    if office:
+        import tempfile
+        target = {".xls": "csv", ".ods": "csv", ".numbers": "csv"}.get(ext, "txt:Text")
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                _subprocess.run([office, "--headless", "--convert-to", target, "--outdir", tmp, str(path)], capture_output=True, timeout=180)
+                for f in Path(tmp).iterdir():
+                    return _decode(f.read_bytes())
+            except Exception:  # noqa: BLE001
+                pass
+    return ""
+
+
+def _img_to_jpeg(raw: bytes) -> bytes | None:
+    """Bilder, die KI-Dienste nicht direkt nehmen (BMP, TIFF, HEIC, ICO ...), nach JPEG wandeln, wenn Pillow da ist."""
+    try:
+        from PIL import Image  # optional
+        try:
+            import pillow_heif  # optional, fuer HEIC
+            pillow_heif.register_heif_opener()
+        except Exception:  # noqa: BLE001
+            pass
+        im = Image.open(io.BytesIO(raw))
+        im.seek(0)
+        im = im.convert("RGB")
+        im.thumbnail((2000, 2000))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=88)
+        return buf.getvalue()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_MEDIA_MIME = {".mp3": "audio/mp3", ".wav": "audio/wav", ".m4a": "audio/aac", ".aac": "audio/aac", ".ogg": "audio/ogg", ".oga": "audio/ogg",
+               ".opus": "audio/ogg", ".flac": "audio/flac", ".webm": "video/webm", ".mp4": "video/mp4", ".m4v": "video/mp4",
+               ".mov": "video/mov", ".mkv": "video/x-matroska", ".avi": "video/avi", ".3gp": "video/3gpp"}
+
+
 async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
     ext = path.suffix.lower()
     raw = path.read_bytes()
     if ext in TEXT_EXT:
-        for enc in ("utf-8", "cp1252", "latin-1"):
-            try:
-                txt = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        if ext in (".html", ".htm"):
+        txt = _decode(raw)
+        if ext in (".html", ".htm", ".xhtml", ".svg"):
             txt = _strip_html(_re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", txt))
         return txt, "text"
-    if ext in (".docx", ".odt"):
-        try:
+    try:
+        if ext in (".docx", ".docm", ".dotx", ".odt", ".ott", ".xlsx", ".xlsm", ".xltx", ".ods", ".pptx", ".pptm", ".ppsx", ".odp", ".epub"):
             with _zipfile.ZipFile(io.BytesIO(raw)) as z:
-                if ext == ".docx":
-                    return _xml_text(z.read("word/document.xml").decode("utf-8", "replace"), r"</w:p>"), "docx"
-                return _xml_text(z.read("content.xml").decode("utf-8", "replace"), r"</text:p>|</text:h>"), "odt"
-        except Exception as exc:  # noqa: BLE001
-            return "", f"Fehler: {exc}"
+                if ext in (".docx", ".docm", ".dotx"):
+                    return _xml_text(z.read("word/document.xml").decode("utf-8", "replace"), r"</w:p>"), "Word"
+                if ext in (".xlsx", ".xlsm", ".xltx"):
+                    return _xlsx_text(z), "Excel"
+                if ext in (".pptx", ".pptm", ".ppsx"):
+                    return _pptx_text(z), "PowerPoint"
+                if ext == ".epub":
+                    return _epub_text(z), "E-Book"
+                xml = z.read("content.xml").decode("utf-8", "replace")
+                if ext == ".ods":
+                    return _ods_text(xml), "Tabelle (ODS)"
+                return _xml_text(xml, r"</text:p>|</text:h>"), "OpenDocument"
+        if ext == ".rtf":
+            return _rtf_text(_decode(raw)), "RTF"
+        if ext == ".eml":
+            return _eml_text(raw), "E-Mail"
+    except Exception as exc:  # noqa: BLE001
+        return "", f"Fehler: {exc}"
+    if ext in (".doc", ".xls", ".ppt", ".msg", ".pages", ".numbers", ".key"):
+        if ext == ".msg":
+            try:
+                import extract_msg  # optional
+                m = extract_msg.Message(str(path))
+                return f"Von: {m.sender}\nAn: {m.to}\nDatum: {m.date}\nBetreff: {m.subject}\n\n{m.body}", "Outlook-Mail"
+            except Exception:  # noqa: BLE001
+                pass
+        txt = await asyncio.to_thread(_office_convert, path)
+        if txt:
+            return txt, "Office (umgewandelt)"
+        txt = _strings(raw)
+        return txt, "Textstücke (altes Format)" if txt else "altes Format ohne lesbaren Text"
     if ext == ".pdf":
         txt = await asyncio.to_thread(_pdf_text_local, path)
         if len(txt.strip()) >= 80:
@@ -4741,11 +5020,34 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
                                                               "Bilder kurz in eckigen Klammern beschreiben. Nur der Text.")
         return txt, "pdf extern (Gemini)" if txt else "pdf ohne Text"
     if ext in IMG_EXT:
+        mime = mime if mime.startswith("image/") else (_mimetypes.guess_type(name)[0] or "image/jpeg")
         ocr = await asyncio.to_thread(_ocr, path)
-        desc, how = await vision_describe(raw, mime or "image/jpeg")
+        img, img_mime = raw, mime
+        if mime not in _WEB_IMG:
+            conv = await asyncio.to_thread(_img_to_jpeg, raw)
+            if conv:
+                img, img_mime = conv, "image/jpeg"
+        if img_mime in _WEB_IMG:
+            desc, how = await vision_describe(img, img_mime)
+        else:  # z. B. HEIC ohne Pillow: Gemini kann es direkt
+            desc = await _gemini_file_text(raw, "image/heic" if ext in (".heic", ".heif") else mime, _VISION_PROMPT)
+            how = "Gemini" if desc else ""
         txt = (desc + (f"\n\nErkannter Text: {ocr}" if ocr and ocr not in desc else "")).strip()
         return txt, " + ".join(x for x in (f"Bild ({how})" if how else "", "Texterkennung" if ocr else "") if x) or "Bild ohne Beschreibung"
-    return "", "Format nicht unterstützt"
+    if ext in MEDIA_EXT:
+        kind = "Video" if _MEDIA_MIME.get(ext, "").startswith("video") else "Audio"
+        txt = await _gemini_file_text(raw, _MEDIA_MIME.get(ext, mime), (
+            f"Dies ist eine {kind}-Datei. Schreib zuerst eine kurze Beschreibung (worum geht es, wer spricht, was ist zu sehen), "
+            "dann unter „Abschrift:“ alles Gesprochene wörtlich auf Deutsch bzw. in der Originalsprache."))
+        return txt, f"{kind} (Gemini)" if txt else f"{kind}: braucht einen Gemini-Schlüssel (Einstellungen → Verbindungen), höchstens 18 MB"
+    if _looks_text(raw):
+        return _decode(raw), "text (erkannt)"
+    if mime in ("application/pdf",) or mime.startswith(("image/", "audio/", "video/")):
+        txt = await _gemini_file_text(raw, mime, "Beschreibe diese Datei auf Deutsch und gib enthaltenen Text wörtlich wieder.")
+        if txt:
+            return txt, "extern (Gemini)"
+    txt = _strings(raw)
+    return (txt, "Textstücke (unbekanntes Format)") if len(txt) > 200 else ("", "Format nicht unterstützt")
 
 
 def _file_text_path(f: dict) -> Path:
@@ -4837,8 +5139,8 @@ async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("
         return JSONResponse({"ok": False, "msg": "Datei zu groß (höchstens 25 MB)."}, status_code=413)
     name = Path(file.filename or "datei").name[:200] or "datei"
     ext = Path(name).suffix.lower()
-    if ext not in DOC_EXT:
-        return JSONResponse({"ok": False, "msg": f"Dateityp {ext or '?'} wird nicht unterstützt."}, status_code=415)
+    if ext in BLOCK_EXT:
+        return JSONResponse({"ok": False, "msg": f"Programme ({ext}) nimmt Jarvis nicht an."}, status_code=415)
     sha = _hashlib.sha256(raw).hexdigest()
     old = _q("SELECT id, name, status FROM files WHERE sha=?", (sha,), one=True)
     if old:
@@ -4847,7 +5149,8 @@ async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("
     path = FILES_DIR / sha[:2] / (sha + ext)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
-    mime = file.content_type or _mimetypes.guess_type(name)[0] or "application/octet-stream"
+    mime = file.content_type if file.content_type and file.content_type != "application/octet-stream" else ""
+    mime = mime or _mimetypes.guess_type(name)[0] or "application/octet-stream"
     fid = _q("INSERT INTO files(ts, name, mime, size, sha, path, status, origin, learned) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
              (time.time(), name, mime, len(raw), sha, str(path), "verarbeite", (origin or "upload")[:40], learned))
     if note.strip():
@@ -5045,7 +5348,7 @@ def _sync_scan(folder: Path) -> list[tuple[str, Path, int, float]]:
         dirs[:] = [d for d in dirs if not d.startswith(".") and len(Path(root).parts) - base < 5]
         for fn in files:
             p = Path(root) / fn
-            if fn.startswith(".") or fn.startswith("~$") or p.suffix.lower() not in DOC_EXT:
+            if fn.startswith(".") or fn.startswith("~$") or p.suffix.lower() not in DOC_EXT or p.suffix.lower() in MEDIA_EXT:
                 continue
             try:
                 st = p.stat()
