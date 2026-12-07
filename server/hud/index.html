@@ -2882,13 +2882,17 @@ $("#btn-mini").onclick = enterMini;
 fetch("/local/mini", { cache: "no-store" }).then(r => r.ok ? r.json() : {}).then(j => { MINI.supported = !!j.supported; $("#btn-mini").hidden = !MINI.supported; }).catch(() => {});
 
 /* ================= Vollbild ================= */
-const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement) || matchMedia("(display-mode: fullscreen)").matches
+const appFull = () => !!(window.JarvisApp && JarvisApp.setFullscreen);  // App ab Brücke 5: Vollbild über Android selbst
+const isFull = () => (appFull() ? JarvisApp.isFullscreen() : false) || !!(document.fullscreenElement || document.webkitFullscreenElement) || matchMedia("(display-mode: fullscreen)").matches
   || (screen.height - innerHeight < 2 && screen.width - innerWidth < 2);
 function enterFullscreen() {
+  if (appFull()) { JarvisApp.setFullscreen(true); setTimeout(syncFullscreenUI, 300); return; }
+  if (window.JarvisApp) { toast("Vollbild braucht die neue App-Version: Mehr → App installieren"); return; }
   const el = document.documentElement, f = el.requestFullscreen || el.webkitRequestFullscreen;
   if (f) Promise.resolve(f.call(el, { navigationUI: "hide" })).catch(() => {});
 }
 function exitFullscreen() {
+  if (appFull()) { JarvisApp.setFullscreen(false); setTimeout(syncFullscreenUI, 300); return; }
   const f = document.exitFullscreen || document.webkitExitFullscreen;
   if (f && (document.fullscreenElement || document.webkitFullscreenElement)) Promise.resolve(f.call(document)).catch(() => {});
   else toast("Vollbild über den Starter: schließen mit Alt+F4");
@@ -2899,7 +2903,7 @@ function syncFullscreenUI() {
   $("#btn-fullscreen").title = on ? "Vollbild beenden" : "Vollbild (F11)";
 }
 $("#btn-fullscreen").onclick = () => (isFull() ? exitFullscreen() : enterFullscreen());
-["fullscreenchange", "webkitfullscreenchange", "resize"].forEach(ev => addEventListener(ev, syncFullscreenUI));
+["fullscreenchange", "webkitfullscreenchange", "resize", "jarvisfull"].forEach(ev => addEventListener(ev, syncFullscreenUI));
 syncFullscreenUI();
 /* Browser erlauben Vollbild erst nach einer Beruehrung: beim ersten Tippen/Klicken nachholen */
 if (settings.kiosk && !isFull()) {
