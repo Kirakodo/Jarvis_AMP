@@ -3,7 +3,6 @@ package de.devsven.jarvis;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
-import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -275,6 +274,26 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            // alert/confirm/prompt der Seite im Jarvis-Look statt "Auf der Seite … steht"
+            @Override
+            public boolean onJsAlert(WebView v, String url, String msg, android.webkit.JsResult r) {
+                HudDialog.show(MainActivity.this, "J.A.R.V.I.S · HINWEIS", null, msg, null, "OK", null, false, (ok, x) -> r.confirm());
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView v, String url, String msg, android.webkit.JsResult r) {
+                HudDialog.show(MainActivity.this, null, null, msg, null, "Ja", "Abbrechen", false, (ok, x) -> { if (ok) r.confirm(); else r.cancel(); });
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView v, String url, String msg, String def, android.webkit.JsPromptResult r) {
+                HudDialog.show(MainActivity.this, "J.A.R.V.I.S · EINGABE", null, msg, def == null ? "" : def, "OK", "Abbrechen", false,
+                        (ok, x) -> { if (ok) r.confirm(x); else r.cancel(); });
+                return true;
+            }
+
             // Vollbild aus dem HUD (requestFullscreen): Ansicht über alles legen und System-Leisten ausblenden
             @Override
             public void onShowCustomView(View view, CustomViewCallback cb) {
@@ -580,16 +599,11 @@ public class MainActivity extends Activity {
     private void showError(String msg) {
         if (errorShown || isFinishing()) return;
         errorShown = true;
-        new AlertDialog.Builder(this)
-                .setTitle("Jarvis")
-                .setMessage(msg)
-                .setCancelable(false)
-                .setPositiveButton("Nochmal", (d, w) -> { errorShown = false; web.loadUrl(base + "/?app=1"); })
-                .setNegativeButton("Verbindung ändern", (d, w) -> {
-                    errorShown = false;
-                    startActivity(new Intent(this, SetupActivity.class));
-                })
-                .show();
+        HudDialog.show(this, "J.A.R.V.I.S · VERBINDUNG", "Jarvis nicht erreichbar", msg, null, "Nochmal", "Verbindung ändern", false, (ok, v) -> {
+            errorShown = false;
+            if (ok) web.loadUrl(base + "/?app=1");
+            else startActivity(new Intent(this, SetupActivity.class));
+        });
     }
 
     private void notifyUser(String title, String text) {
