@@ -1394,12 +1394,16 @@
       <div class="conn-grid">
         <div><label>Lokales Modell für die Suche (Ollama)</label><input type="text" data-f="mem_embed_model" placeholder="nomic-embed-text"></div>
         <div><label>Lokales Bild-Modell für Fotos (leer = extern)</label><input type="text" data-f="vision_model" placeholder="z. B. qwen2.5vl:3b"></div>
+        <div><label>Dein Name (Mitte im Wissens-Netz)</label><input type="text" data-f="user_name" placeholder="z. B. Alex"></div>
       </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn">Jetzt lernen</button><button class="small-btn" data-act="p3-do" data-do="diary">Tagebuch jetzt schreiben</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn">Jetzt lernen</button><button class="small-btn" data-act="p3-do" data-do="organize">Jetzt ordnen</button><button class="small-btn" data-act="p3-do" data-do="diary">Tagebuch jetzt schreiben</button><span class="st"></span></div>
+      <div class="row"><label>Gedächtnis zurücksetzen</label></div>
+      <div class="conn-actions"><button class="small-btn" data-act="mem-reset" data-scope="ordnen" title="Nichts geht verloren: Themen neu bilden, Dokumente neu lesen, Doppelte zusammenlegen">Neu ordnen</button><button class="small-btn" data-act="mem-reset" data-scope="alles" style="color:var(--bad)" title="Alle Einträge löschen. Dateien, Notizen und Verlauf bleiben.">Alles vergessen</button><span class="st"></span></div>
       <details><summary>Wie lernt Jarvis?</summary><ol>
         <li>Alle paar Minuten liest Jarvis die neuen Gespräche und merkt sich dauerhafte Fakten: Vorlieben, Personen, Projekte, Pläne. Notizen, Websuchen, wichtige Mails, Dateien und Fotos kommen automatisch dazu.</li>
         <li>Neues aus Gesprächen und Mails steht unter „Gedächtnis → Prüfen“. Was du ablehnst, lernt Jarvis nicht noch einmal.</li>
         <li>Fragen: „Jarvis, was weißt du über …?“ Die Antwort nennt die Quellen. „Vergiss, dass …“ löscht nach Rückfrage.</li>
+        <li>Jarvis ordnet jeden Eintrag einem Thema zu (z. B. ein Medikament) und legt gleiche Angaben zusammen. Im Wissens-Netz: Du → Dokument → Thema → Details, Themen sind untereinander verlinkt. „Jetzt ordnen“ ordnet ältere Einträge sofort, „Neu ordnen“ sortiert alles neu (nichts geht verloren), „Alles vergessen“ leert das Gedächtnis (Dateien, Notizen und Verlauf bleiben).</li>
         <li>Die Suche nach Bedeutung findet auch Einträge mit anderen Worten. Mit Gemini- oder OpenAI-Schlüssel geht das sofort, sonst lokal mit dem Modell nomic-embed-text (lädt der Server beim Start selbst).</li>
         <li>Fotos: Ohne lokales Bild-Modell beschreibt die externe KI das Bild. Ein lokales Bild-Modell trägst du in <code>jarvis/data/settings.env</code> bei <code>JARVIS_EXTRA_MODELS</code> ein (z. B. <code>nomic-embed-text,qwen2.5vl:3b</code>), Restart, dann hier den Namen. Auf CPU braucht es 10 bis 60 Sekunden pro Bild.</li></ol></details>
     </div>
@@ -5191,12 +5195,30 @@ document.addEventListener("click", e => {
   else if (act === "wt-reset") WT.reset();
   else if (act === "wt-false") { const say = WT.neg(); toast(say); b.hidden = true; }
   else if (act === "p3-do") p3Do(b);
+  else if (act === "mem-reset") memReset(b);
 });
+async function memReset(b) {
+  // Zweimal tippen statt confirm() (geht auch in der Handy-App)
+  const st = b.parentElement.querySelector(".st");
+  if (b.dataset.armed !== "1") {
+    b.parentElement.querySelectorAll("[data-act=mem-reset]").forEach(x => { x.dataset.armed = ""; x.textContent = x.dataset.scope === "alles" ? "Alles vergessen" : "Neu ordnen"; });
+    b.dataset.armed = "1"; b.textContent = "Wirklich? Nochmal tippen";
+    st.className = "st"; st.textContent = b.dataset.scope === "alles" ? "Löscht alle Einträge. Dateien, Notizen und Verlauf bleiben." : "Sortiert alles neu, nichts geht verloren.";
+    clearTimeout(b._t); b._t = setTimeout(() => { b.dataset.armed = ""; b.textContent = b.dataset.scope === "alles" ? "Alles vergessen" : "Neu ordnen"; st.textContent = ""; }, 6000);
+    return;
+  }
+  clearTimeout(b._t); b.dataset.armed = ""; b.textContent = b.dataset.scope === "alles" ? "Alles vergessen" : "Neu ordnen";
+  st.className = "st"; st.textContent = "Arbeite…";
+  try {
+    const j = await (await jpost("/j/mem/reset", { scope: b.dataset.scope })).json();
+    st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg || "Erledigt.";
+  } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+}
 async function p3Do(b) {
   const st = b.closest(".conn-sec").querySelector(".st"), what = b.dataset.do;
   await CONN.save(CONN2.body(b.closest(".conn-sec")));
   st.className = "st"; st.textContent = "Arbeite…";
-  const url = { learn: "/j/mem/learn", diary: "/j/diary", "ha-analyze": "/j/ha/analyze", "todo-sync": "/j/ha/todo-sync", "mail-watch": "/j/mail/watch", "learn-sources": "/j/learn/sources" }[what];
+  const url = { organize: "/j/mem/organize", learn: "/j/mem/learn", diary: "/j/diary", "ha-analyze": "/j/ha/analyze", "todo-sync": "/j/ha/todo-sync", "mail-watch": "/j/mail/watch", "learn-sources": "/j/learn/sources" }[what];
   try {
     const j = await (await jpost(url, {})).json();
     st.className = "st " + (j.ok === false ? "bad" : "ok");

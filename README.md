@@ -63,6 +63,20 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - Fällt Gemini für die Suche nach Bedeutung aus (z. B. Kontingent), sucht Jarvis trotzdem in allen Einträgen, auch in denen, die mit einem anderen Modell gespeichert sind.
 - Passt bei „Was weißt du über …“ nichts aus dem Gedächtnis, antwortet Jarvis normal statt „nichts gespeichert“.
 
+### Gedächtnis ordnen und zurücksetzen
+
+Jarvis ordnet jeden Eintrag einem **Thema** zu (z. B. ein Medikament, eine Person, die Wohnung) und speichert dazu ein kurzes **Detail**.
+Gleiche Angaben zum selben Thema werden zusammengelegt. Im Wissens-Netz entsteht ein Pfad:
+**Du → Dokument (Art + Datum, z. B. „Medikamentenplan 01.03.2025“) → Thema → Details**. Hängen Themen zusammen
+(Medikament wegen Krankheit), sind sie verlinkt, und Einträge, die ein anderes Thema nennen, hängen auch dort.
+Im Gespräch bekommt Jarvis zu jedem Treffer alles zum selben Thema mit.
+
+Einstellungen → Gedächtnis und Lernen:
+- **Dein Name**: steht in der Mitte des Netzes.
+- **Jetzt ordnen**: ältere Einträge sofort ordnen (läuft sonst bei jedem Lernlauf im Hintergrund weiter).
+- **Neu ordnen** (zweimal tippen): alle Themen neu bilden, Dokumente neu lesen. Nichts geht verloren.
+- **Alles vergessen** (zweimal tippen): alle Einträge löschen. Dateien, Notizen und Verlauf bleiben, alte Gespräche werden nicht neu gelernt.
+
 ### Home Assistant im Gespräch
 
 Wünsche zu Licht, Heizung, Rollläden, Sensoren, Szenen oder Automationen gehen direkt an den Home-Assistant-Helfer.

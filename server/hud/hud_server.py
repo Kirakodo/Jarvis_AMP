@@ -8796,6 +8796,396 @@ async def _start_systems() -> None:
     asyncio.create_task(_sys_loop())
 
 
+# =====================================================================
+# Gehirn ordnen: jeder Eintrag bekommt ein Thema und ein kurzes Detail.
+# Im Netz entsteht ein Pfad: Nutzer -> Dokument/Quelle -> Thema -> Detail,
+# Themen sind untereinander verlinkt (statt 1000 Einzeleintraege "Pantoprazol ...").
+# Doppelte Angaben (gleiches Thema + gleiches Detail) werden zusammengelegt.
+# Dazu: Gedaechtnis neu ordnen oder ganz zuruecksetzen.
+# =====================================================================
+PLAIN_FIELDS |= {"user_name"}
+_ORG_SKIP_KINDS = ("tagebuch", "websuche", "mail")
+
+
+def _brain_init() -> None:
+    with _db_lock, _db() as con:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(facts)").fetchall()}
+        for c in ("topic", "detail", "about"):
+            if c not in cols:
+                con.execute(f"ALTER TABLE facts ADD COLUMN {c} TEXT")
+        con.execute("CREATE INDEX IF NOT EXISTS facts_topic ON facts(topic)")
+        cols = {r[1] for r in con.execute("PRAGMA table_info(files)").fetchall()}
+        if "label" not in cols:  # Art + Datum des Dokuments, z. B. "Medikamentenplan 01.03.2025"
+            con.execute("ALTER TABLE files ADD COLUMN label TEXT")
+
+
+def _tkey(t: str) -> str:
+    return _re.sub(r"\s+", " ", _re.sub(r"[„“\"'.,:;!?()]", " ", str(t or "").lower())).strip()
+
+
+def _topics_known(limit: int = 250) -> list[str]:
+    return [r["topic"] for r in _q("SELECT topic, COUNT(*) AS n FROM facts WHERE topic IS NOT NULL AND topic!='' "
+                                   "GROUP BY lower(topic) ORDER BY n DESC LIMIT ?", (limit,))]
+
+
+def _topic_canon(topic: str, known: dict[str, str]) -> str:
+    """Gleiches Ding = gleicher Knoten: Schreibweise eines schon bekannten Themas uebernehmen."""
+    t = _re.sub(r"\s+", " ", str(topic or "")).strip(" -–:;,.")[:60]
+    k = _tkey(t)
+    if not k:
+        return ""
+    if k in known:
+        return known[k]
+    for kk, name in known.items():  # "Pantoprazol 40 mg" -> "Pantoprazol"
+        if len(kk) >= 5 and (k.startswith(kk + " ") or kk.startswith(k + " ") and len(k) >= 5):
+            return name if len(kk) <= len(k) else t
+    known[k] = t
+    return t
+
+
+def _set_topic(fid: int, topic: str, detail: str, about: str, known: dict[str, str]) -> bool:
+    """Thema/Detail speichern. Gibt es dieselbe Angabe zum selben Thema schon, wird dieser Eintrag geloescht (False)."""
+    topic = _topic_canon(topic, known)
+    detail = _re.sub(r"\s+", " ", str(detail or "")).strip()[:90]
+    about = _topic_canon(about, known) if about and _tkey(about) != _tkey(topic) else ""
+    if topic and detail:
+        dup = _q("SELECT id FROM facts WHERE id!=? AND lower(topic)=lower(?) AND lower(detail)=lower(?) AND status!='abgelehnt' "
+                 "ORDER BY ts LIMIT 1", (fid, topic, detail), one=True)
+        if dup:
+            if about:
+                _q("UPDATE facts SET about=COALESCE(NULLIF(about,''), ?) WHERE id=?", (about, dup["id"]))
+            _q("DELETE FROM facts WHERE id=?", (fid,))
+            return False
+    _q("UPDATE facts SET topic=?, detail=?, about=? WHERE id=?", (topic, detail, about, fid))
+    return True
+
+
+def _known_map() -> dict[str, str]:
+    return {_tkey(t): t for t in _topics_known(2000)}
+
+
+_DOC_FACTS_SYS = (
+    "Du pflegst das Langzeitgedächtnis eines persönlichen Assistenten. Lies das Dokument des Nutzers und gib die dauerhaft "
+    "nützlichen Angaben über den Nutzer und sein Leben zurück: Adresse, Wohnung (Größe, Miete, Nebenkosten, Vermieter), Verträge, "
+    "Kundennummern, Beträge mit Zeitraum, Fristen, Personen und Firmen mit ihrer Rolle, Fahrzeuge, Arbeitgeber, Gesundheit "
+    "(Medikamente mit Dosis, Einnahmezeit, wofür; Ärzte, Diagnosen, Klinikaufenthalte, Termine). Keine Passwörter, PINs, TANs, "
+    "IBAN oder Kartennummern. Erfinde nichts.\n"
+    "Ordne jede Angabe einem THEMA zu: das Ding, um das es geht, kurz und immer gleich geschrieben (z. B. „Pantoprazol“ ohne Dosis, "
+    "„Dr. Meier (Hausarzt)“, „Wohnung“, „Auto“, „Refluxkrankheit“). DETAIL ist die Angabe selbst, kurz, ohne den Themen-Namen "
+    "(z. B. „Einnahme 18 Uhr“, „40 mg“, „verordnet von Dr. Meier“). Jede Angabe nur einmal, nichts doppelt. Hängt ein Thema mit einem "
+    "anderen zusammen (Medikament wegen Krankheit, Arzt behandelt Krankheit), nenne das andere Thema in „about“.\n"
+    "Antworte nur als JSON: {\"doc\":{\"title\":\"Art des Dokuments, z. B. Medikamentenplan, Arztbrief, Mietvertrag\",\"date\":\"TT.MM.JJJJ oder leer\"},"
+    "\"facts\":[{\"text\":\"eigenständiger Satz mit Bezug, z. B. Laut Medikamentenplan nimmt der Nutzer Pantoprazol um 18 Uhr.\","
+    "\"kind\":\"fakt|person|projekt|plan|vorliebe\",\"topic\":\"…\",\"detail\":\"…\",\"about\":\"…\"}]}. Ohne Brauchbares: {\"facts\":[]}")
+
+
+async def _file_facts(f: dict, text: str = "") -> int | None:  # noqa: F811
+    """Wie vorher, aber mit Thema/Detail/Dokument-Art. Neu lernen ersetzt die alten Fakten dieser Datei."""
+    text = text or await _file_text(f)
+    if not text or len(text.strip()) < 40:
+        _docfacts_mark(f["id"])
+        return 0
+    known_list = _topics_known(200)
+    hint = ("\n\nSchon bekannte Themen (genau so schreiben, wenn dasselbe gemeint ist): " + ", ".join(known_list)) if known_list else ""
+    r = await ai_chat([{"role": "system", "content": _DOC_FACTS_SYS + hint},
+                       {"role": "user", "content": f"Datei: {f['name']}\n\n{text[:20000]}"}],
+                      max_tokens=5000, temperature=0.1, json_mode=True, timeout=180,
+                      external=(_secrets_load().get("mem_learn") or "extern").lower() != "lokal")
+    if not r.get("text"):
+        return None
+    d = _ai_json(r.get("text", "")) or {}
+    doc = d.get("doc") if isinstance(d.get("doc"), dict) else {}
+    label = " ".join(x for x in (str(doc.get("title") or "").strip()[:50], str(doc.get("date") or "").strip()[:12]) if x)
+    if label:
+        _q("UPDATE files SET label=? WHERE id=?", (label, f["id"]))
+    _q("DELETE FROM facts WHERE ref LIKE ?", (f"file:{f['id']}#f%",))
+    known = _known_map()
+    n = 0
+    for i, x in enumerate((d.get("facts") or [])[:80]):
+        if not isinstance(x, dict):
+            continue
+        txt = str(x.get("text", "")).strip()
+        if len(txt) < 8 or _SECRET_RE.search(txt):
+            continue
+        fid = fact_add(txt, str(x.get("kind", "fakt")), label or f["name"], f"file:{f['id']}#f{i}", "ok", f["ts"], unique_ref=True)
+        if fid and _set_topic(fid, str(x.get("topic") or ""), str(x.get("detail") or ""), str(x.get("about") or ""), known):
+            n += 1
+    _docfacts_mark(f["id"])
+    _graph_cache["t"] = 0.0
+    return n
+
+
+_ORG_SYS = ("Du ordnest das Gedächtnis eines persönlichen Assistenten. Ordne jedem Eintrag ein THEMA zu (das Ding, um das es geht, "
+            "kurz und immer gleich geschrieben, z. B. „Pantoprazol“ ohne Dosis, „Lena (Tochter)“, „Wohnung“, „Kaffee“) und ein "
+            "kurzes DETAIL (die Angabe selbst ohne den Themen-Namen, höchstens 8 Wörter, z. B. „Einnahme 18 Uhr“, „trinkt morgens Espresso“). "
+            "Hängt das Thema mit einem anderen zusammen (Medikament wegen Krankheit, Person arbeitet bei Firma), nenne es in „about“. "
+            "Nimm ein schon bekanntes Thema, wenn dasselbe gemeint ist. Antworte nur als JSON: "
+            '{"items":[{"id":1,"topic":"…","detail":"…","about":""}]}')
+_FILE_CHUNK_RE = _re.compile(r"^file:\d+#(\d+|s|n)$")
+
+
+async def mem_organize(batches: int = 3, size: int = 40) -> dict:
+    """Eintraege ohne Thema nachtraeglich ordnen (je Lauf ein paar Pakete) und Doppelte zusammenlegen."""
+    out = {"geordnet": 0, "doppelt": 0, "offen": 0}
+    mode = (_secrets_load().get("mem_learn") or "extern").lower()
+    if mode == "aus":
+        return out
+    ph = ",".join("?" * len(_ORG_SKIP_KINDS))
+    for _ in range(batches):
+        rows = [r for r in _q(f"SELECT id, text, ref FROM facts WHERE topic IS NULL AND status!='abgelehnt' AND kind NOT IN ({ph}) "
+                              "ORDER BY ts DESC LIMIT 400", _ORG_SKIP_KINDS) if not _FILE_CHUNK_RE.match(r["ref"] or "")][:size]
+        if not rows:
+            break
+        known_list = _topics_known(200)
+        lines = "\n".join(f"{r['id']}: {r['text'][:400]}" for r in rows)
+        r = await ai_chat([{"role": "system", "content": _ORG_SYS + (("\nBekannte Themen: " + ", ".join(known_list)) if known_list else "")},
+                           {"role": "user", "content": lines}], max_tokens=3500, temperature=0.1, json_mode=True,
+                          external=(mode != "lokal"), timeout=150)
+        d = _ai_json(r.get("text", "")) or {}
+        items = {int(x["id"]): x for x in (d.get("items") or []) if isinstance(x, dict) and str(x.get("id", "")).isdigit()}
+        if not items:
+            break  # keine KI erreichbar: naechstes Mal
+        known = _known_map()
+        for row in rows:
+            x = items.get(row["id"])
+            if not x or not str(x.get("topic") or "").strip():
+                _q("UPDATE facts SET topic='' WHERE id=?", (row["id"],))  # nichts Passendes: nicht nochmal fragen
+                continue
+            if _set_topic(row["id"], str(x["topic"]), str(x.get("detail") or ""), str(x.get("about") or ""), known):
+                out["geordnet"] += 1
+            else:
+                out["doppelt"] += 1
+    # Eintraege ohne Thema aus derselben Datei mit gleichem Text: zusammenlegen
+    for r in _q("SELECT lower(text) AS t, COUNT(*) AS n, MIN(id) AS keep FROM facts GROUP BY lower(text) HAVING n > 1 LIMIT 500"):
+        _q("DELETE FROM facts WHERE lower(text)=? AND id!=?", (r["t"], r["keep"]))
+        out["doppelt"] += r["n"] - 1
+    out["offen"] = len([r for r in _q(f"SELECT ref FROM facts WHERE topic IS NULL AND status!='abgelehnt' AND kind NOT IN ({ph})",
+                                      _ORG_SKIP_KINDS) if not _FILE_CHUNK_RE.match(r["ref"] or "")])
+    if out["geordnet"] or out["doppelt"]:
+        _graph_cache["t"] = 0.0
+    return out
+
+
+_learn_once_org = learn_once
+
+
+async def learn_once() -> dict:  # noqa: F811
+    out = await _learn_once_org()
+    try:
+        o = await mem_organize()
+        out["geordnet"], out["doppelt"] = o["geordnet"], o["doppelt"]
+    except Exception as exc:  # noqa: BLE001
+        print(f"Gedächtnis ordnen: {exc}", flush=True)
+    return out
+
+
+@app.post("/j/mem/organize")
+async def mem_organize_now():
+    o = await mem_organize(batches=10)
+    return JSONResponse({"ok": True, **o, "msg": f"{o['geordnet']} Einträge geordnet, {o['doppelt']} doppelte zusammengelegt"
+                                                  + (f", {o['offen']} noch offen (läuft im Hintergrund weiter)." if o["offen"] else ".")})
+
+
+@app.post("/j/mem/reset")
+async def mem_reset(request: Request):
+    """scope=ordnen: alles neu sortieren (nichts geht verloren, Dokumente werden neu gelesen).
+    scope=alles: Gedaechtnis leeren (Dateien, Notizen und Verlauf bleiben, werden aber nicht neu gelernt)."""
+    try:
+        scope = str((await request.json()).get("scope", ""))
+    except Exception:
+        scope = ""
+    if scope == "ordnen":
+        _q("DELETE FROM facts WHERE ref LIKE 'file:%#f%'")
+        _q("UPDATE facts SET topic=NULL, detail=NULL, about=NULL")
+        _kv_set("docfacts_done", [])
+        _graph_cache["t"] = 0.0
+        n = (_q("SELECT COUNT(*) AS n FROM files WHERE learned=1", one=True) or {}).get("n", 0)
+        return JSONResponse({"ok": True, "msg": f"Wird neu geordnet. {n} Dokumente werden neu gelesen (je Lernlauf 2, alle 5 Minuten)."})
+    if scope == "alles":
+        n = (_q("SELECT COUNT(*) AS n FROM facts", one=True) or {}).get("n", 0)
+        _q("DELETE FROM facts")
+        _q("UPDATE files SET learned=0")
+        _kv_set("docfacts_done", [])
+        _kv_set("unread_retry", {})
+        _kv_set("learn_msg", (_q("SELECT MAX(id) AS m FROM messages", one=True) or {}).get("m") or 0)
+        _kv_set("learn_knowledge", (_q("SELECT MAX(id) AS m FROM knowledge", one=True) or {}).get("m") or 0)
+        _qvec_cache.clear()
+        _graph_cache["t"] = 0.0
+        emit("mem", {"reset": True})
+        return JSONResponse({"ok": True, "msg": f"Gedächtnis geleert ({n} Einträge). Jarvis lernt ab jetzt neu."})
+    return JSONResponse({"ok": False, "msg": "Unbekannte Auswahl."}, status_code=400)
+
+
+# ----- Im Gespraech: zu jedem Treffer alles zum selben Thema mitgeben (verlinkt statt verstreut) -----
+def _topic_lines(ids: list[int], limit: int = 14) -> str:
+    if not ids:
+        return ""
+    ph = ",".join("?" * len(ids))
+    tops = {r["topic"] for r in _q(f"SELECT topic FROM facts WHERE id IN ({ph}) AND topic IS NOT NULL AND topic!=''", tuple(ids))}
+    if not tops:
+        return ""
+    abouts = {r["about"] for r in _q(f"SELECT about FROM facts WHERE lower(topic) IN ({','.join('?' * len(tops))}) AND about!=''",
+                                     tuple(t.lower() for t in tops)) if r["about"]}
+    allt = list(tops | abouts)[:8]
+    out = []
+    for t in allt:
+        rows = _q("SELECT detail, about, source, ts FROM facts WHERE lower(topic)=lower(?) AND status!='abgelehnt' AND detail!='' "
+                  "ORDER BY ts DESC LIMIT ?", (t, limit))
+        if rows:
+            parts = []
+            for r in rows:
+                p = r["detail"] + (f" (zu {r['about']})" if r["about"] else "")
+                if p not in parts:
+                    parts.append(p)
+            out.append(f"- {t}: " + "; ".join(parts))
+    return ("Zusammenhänge im Gedächtnis (alles zum selben Thema):\n" + "\n".join(out)) if out else ""
+
+
+_mem_context_hits_org = mem_context_hits
+
+
+async def mem_context_hits(q: str) -> tuple[str, list]:  # noqa: F811
+    ctx, hits = await _mem_context_hits_org(q)
+    if hits:
+        try:
+            more = _topic_lines([h["id"] for h in hits])
+        except Exception:  # noqa: BLE001
+            more = ""
+        if more:
+            ctx += "\n\n" + more
+    return ctx, hits
+
+
+_mem_answer_org = mem_answer
+
+
+async def mem_answer(q: str, probe: str = "", hits: list | None = None) -> dict:  # noqa: F811
+    if hits is None:
+        hits = await mem_search(probe or q, k=_SRC_LIMIT)
+    try:  # Eintraege zum selben Thema dazunehmen (Pantoprazol -> Einnahmezeiten, Dosis, wofuer)
+        ids = {h["id"] for h in hits}
+        tops = {r["topic"] for r in _q(f"SELECT topic FROM facts WHERE id IN ({','.join('?' * len(ids))}) AND topic!=''", tuple(ids))
+                if r["topic"]} if ids else set()
+        for t in list(tops)[:4]:
+            for r in _q("SELECT * FROM facts WHERE lower(topic)=lower(?) AND status!='abgelehnt' ORDER BY ts DESC LIMIT 10", (t,)):
+                if r["id"] not in ids and len(hits) < 30:
+                    hits.append(_fact_view(r, 0.0))
+                    ids.add(r["id"])
+    except Exception as exc:  # noqa: BLE001
+        print(f"Gedächtnis-Antwort: {exc}", flush=True)
+    return await _mem_answer_org(q, probe, hits)
+
+
+# ----- Wissens-Netz als Pfad: Nutzer -> Dokument/Quelle -> Thema -> Detail -----
+def _build_graph() -> dict:  # noqa: F811
+    g = _build_graph_p1()
+    try:
+        total = int((_q("SELECT COUNT(*) AS n FROM facts WHERE status!='abgelehnt'", one=True) or {}).get("n") or 0)
+        rows = _q("SELECT id, ts, kind, text, source, ref, topic, detail, about FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 20000")
+        files = {str(r["id"]): r for r in _q("SELECT id, name, label, ts, summary FROM files")}
+    except Exception:  # noqa: BLE001
+        return g
+    nodes, edges = g["nodes"], g["edges"]
+    index = {n["id"]: i for i, n in enumerate(nodes)}
+    by_label = {n["label"].lower(): i for i, n in enumerate(nodes) if n["type"] in ("person", "thema", "ding")}
+    seen: set = set()
+
+    def add(nid, label, kind, info=""):
+        if nid in index:
+            return index[nid]
+        nodes.append({"id": nid, "label": _short(label, 60), "type": kind, "info": _short(info, 400), "imp": 1.0})
+        index[nid] = len(nodes) - 1
+        return index[nid]
+
+    def link(a, b, w=1.0):
+        if a != b and (a, b) not in seen and (b, a) not in seen:
+            seen.add((a, b))
+            edges.append([a, b, w])
+
+    if not rows:
+        return g
+    me = add("me", _secrets_load().get("user_name") or "Ich", "person", "Du: alles, was Jarvis über dich weiß, hängt hier dran.")
+
+    def doc(fid: str):
+        f = files.get(fid)
+        if not f:
+            return None
+        lab = f["label"] or f["name"]
+        di = add("file:" + fid, lab, "ding", (f["name"] + " · " if f["label"] else "") + (f["summary"] or "Dokument"))
+        link(me, di, 1.5)
+        return di
+
+    def src(name: str):
+        si = add("q:" + name.lower(), name, "quelle")
+        link(me, si, 1.0)
+        return si
+
+    topics: dict[str, int] = {}
+
+    def topic(name: str, kind: str):
+        k = _tkey(name)
+        if k in topics:
+            return topics[k]
+        ti = by_label.get(name.lower())
+        if ti is None:
+            ti = add("t:" + k, name, "person" if kind == "person" else "thema")
+        topics[k] = ti
+        return ti
+
+    shown = 0
+    later = []
+    for r in rows:
+        ref = r["ref"] or ""
+        m = _FILE_CHUNK_RE.match(ref)
+        if m:  # Dokument-Abschnitte: nur der Dokument-Knoten
+            doc(ref.split(":")[1].split("#")[0])
+            continue
+        fm = _re.match(r"^file:(\d+)#f", ref)
+        parent = doc(fm.group(1)) if fm else None
+        if parent is None:
+            parent = src(r["source"] or FACT_KINDS.get(r["kind"], "Gedächtnis"))
+        if r["topic"]:
+            ti = topic(r["topic"], r["kind"])
+            link(parent, ti, 1.2)
+            if r["about"]:
+                link(ti, topic(r["about"], "fakt"), 1.2)
+            if shown < GRAPH_MAX_FACTS:
+                di = add("f:" + str(r["id"]), r["detail"] or r["text"], "erinnerung", f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}")
+                link(ti, di, 1.0)
+                later.append((di, r["text"], ti))
+                shown += 1
+        elif shown < GRAPH_MAX_FACTS:
+            typ = {"person": "person", "datei": "ding", "foto": "ding", "projekt": "thema"}.get(r["kind"], "erinnerung")
+            fi = add("f:" + str(r["id"]), r["text"], typ, f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}")
+            link(parent, fi, 1.0)
+            later.append((fi, r["text"], None))
+            shown += 1
+    # Automatisch verlinken: nennt ein Eintrag ein anderes Thema, haengt er auch dort dran
+    names = [(k, i) for k, i in topics.items() if len(k) >= 4][:1500]
+    for fi, text, own in later:
+        low = text.lower()
+        for k, ti in names:
+            if ti != own and k in low:
+                link(fi, ti, 0.8)
+    for a, b, w in edges:
+        if a < len(nodes) and b < len(nodes):
+            nodes[a]["imp"] = round(nodes[a]["imp"] + w * 0.1, 1)
+            nodes[b]["imp"] = round(nodes[b]["imp"] + w * 0.1, 1)
+    g["sources"] = {**g.get("sources", {}), "jarvis": total}
+    g["facts"] = total
+    g["shown"] = shown
+    g["topics"] = len(topics)
+    g["total"] = g.get("total", 0) + total
+    return g
+
+
+@app.on_event("startup")
+async def _start_brain() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _brain_init()
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}
