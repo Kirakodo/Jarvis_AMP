@@ -366,7 +366,7 @@ public class Bubble : Form {
     void PickFile() {
         using (OpenFileDialog d = new OpenFileDialog()) {
             d.Title = "Dokument f\u00fcr Jarvis"; d.Multiselect = true;
-            d.Filter = "Dokumente und Fotos|*.pdf;*.docx;*.odt;*.txt;*.md;*.csv;*.tsv;*.json;*.log;*.xml;*.html;*.htm;*.yaml;*.yml;*.ini;*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp|Alle Dateien|*.*";
+            d.Filter = "Alle Dateien|*.*|Dokumente|*.pdf;*.doc;*.docx;*.odt;*.rtf;*.txt;*.md;*.xls;*.xlsx;*.ods;*.csv;*.ppt;*.pptx;*.odp;*.eml;*.msg;*.epub|Bilder|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.heic|Audio und Video|*.mp3;*.wav;*.m4a;*.ogg;*.mp4;*.mov;*.webm";
             if (d.ShowDialog(this) == DialogResult.OK) StartUpload(d.FileNames);
         }
     }

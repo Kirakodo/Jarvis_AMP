@@ -167,7 +167,21 @@ In `%USERPROFILE%\.openjarvis\`:
 
 ### Dokument-Fenster
 
-Dokumente und Fotos (PDF, Word, ODT, Text, Bilder bis 25 MB) einfach auf Jarvis ziehen:
+Fast jede Datei bis 25 MB einfach auf Jarvis ziehen (nur Programme wie `.exe` lehnt er ab):
+
+| Art | Formate |
+| --- | --- |
+| Dokumente | PDF, Word (`.docx`, alt `.doc`), OpenDocument (`.odt`), RTF, Text, Markdown, E-Books (`.epub`) |
+| Tabellen | Excel (`.xlsx`, alt `.xls`), `.ods`, CSV/TSV |
+| Präsentationen | PowerPoint (`.pptx`, alt `.ppt`) mit Sprechernotizen, `.odp` |
+| Mails | `.eml`, Outlook `.msg` |
+| Bilder | JPG, PNG, WEBP, GIF, BMP, TIFF, HEIC (iPhone), AVIF: Beschreibung durch die KI plus Texterkennung |
+| Audio und Video | MP3, WAV, M4A, OGG, MP4, MOV, WEBM: Beschreibung und Abschrift (braucht Gemini-Schlüssel, höchstens 18 MB) |
+| Sonstiges | Code- und Konfig-Dateien, jede andere Textdatei. Unbekannte Formate: Jarvis liest, was an Text drin ist |
+
+Alte Office-Formate (`.doc`, `.xls`, `.ppt`) liest Jarvis am besten, wenn auf dem Server LibreOffice oder antiword installiert ist, sonst nimmt er die lesbaren Textstücke.
+
+So geht's:
 
 - **Am PC im Mini-Modus** auf den Kreis unten rechts (siehe oben).
 - **Im normalen HUD** irgendwohin ins Fenster. Unten rechts fragt Jarvis „Soll ich es dir zusammenfassen?“, **Öffnen** zeigt das Fenster.
@@ -282,7 +296,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Gedächtnis | Knopf **Gedächtnis**: neue Einträge prüfen (übernehmen oder ablehnen), alle Einträge suchen (nach Bedeutung, Art, Zeitraum), bearbeiten, zusammenführen, löschen. Jarvis lernt selbst aus Gesprächen, Notizen, Websuchen, wichtigen Mails und Dateien. „Was weißt du über …?“ antwortet mit Quellen, „Vergiss, dass …“ löscht nach Rückfrage. Passendes Wissen fließt in normale Gespräche ein. Die Einträge erscheinen auch im Wissens-Netz |
 | Verlauf fragen | „Worüber haben wir gestern gesprochen?“, „Was habe ich letzte Woche gemacht?“, „Was war am Montag?“. Jeden Abend um 23:50 schreibt Jarvis einen Tagebucheintrag. Unter **Verlauf**: exportieren (Text oder JSON) und löschen (alles, älter als 7 oder 30 Tage, heute) |
 | Dokument-Fenster | Datei aufs HUD oder auf den Mini-Kreis ziehen: Beschreibung, Fragen zum Dokument, „Ins Gedächtnis“ auf Knopfdruck. Siehe [Dokument-Fenster](#dokument-fenster) |
-| Dateien und Fotos | Büroklammer in der Unterhaltung oder Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). PDF, Word, Text und Fotos bis 25 MB. Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
+| Dateien und Fotos | Büroklammer in der Unterhaltung oder Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). Fast alle Formate bis 25 MB (PDF, Office, Mails, Bilder, Audio, Video, Text), siehe [Dokument-Fenster](#dokument-fenster). Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
 | Vorschläge | Kachel **Vorschläge**: Termine aus Mails eintragen, Mails archivieren oder einsortieren, Mail-Regeln, Home-Assistant-Automationen. Ausgeführt wird erst nach „Ja“. Per Sprache: „Welche Vorschläge hast du?“, „Vorschlag 1 annehmen“ |
 | Mail-Wächter | Wichtige Mails meldet Jarvis per Ansage und Push. Sortierst du drei Mails eines Absenders gleich ein, schlägt er eine Regel vor, die er dann selbst ausführt |
 | HA-Aufgabenliste | Aufgaben gleichen sich jede Minute mit der Home-Assistant-To-do-Liste ab, in beide Richtungen |
