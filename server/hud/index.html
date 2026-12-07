@@ -375,6 +375,18 @@
   .kg-links button:hover { border-color: var(--line-strong); color: var(--accent); }
   .kg-empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--muted); padding: 20px; pointer-events: none; }
   .kg-empty b { display: block; font: 600 14px var(--display); letter-spacing: .2em; color: var(--accent); margin-bottom: 8px; }
+  .kg-opts { position: absolute; right: 16px; top: 12px; z-index: 3; width: 270px; max-height: calc(100% - 24px); overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px 14px; backdrop-filter: blur(6px); }
+  .kg-opts h4 { margin: 10px 0 6px; font: 600 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .kg-opts h4:first-child { margin-top: 0; }
+  .kg-opts label { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 13.5px; }
+  .kg-opts select { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 2px 6px; }
+  .kg-opts .row-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .kg-opts .row-btns button, .kg-card .kg-acts button { border: 1px solid var(--line); background: rgba(255,255,255,.03); border-radius: 7px; padding: 3px 9px; font-size: 12.5px; }
+  .kg-opts .row-btns button:hover, .kg-card .kg-acts button:hover { border-color: var(--line-strong); color: var(--accent); }
+  .kg-hidden-list { display: flex; flex-wrap: wrap; gap: 5px; }
+  .kg-hidden-list button { border: 1px dashed var(--line); background: none; border-radius: 7px; padding: 2px 8px; font-size: 12px; color: var(--muted); }
+  .kg-card .kg-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
   .kg-help { position: absolute; right: 16px; bottom: 14px; font-size: 12px; color: var(--muted); text-align: right; pointer-events: none; }
   @media (max-width: 760px) {
     .kg-head { gap: 8px; padding: 8px 12px; } .kg-head h2 { flex: 1; font-size: 13px; } .kg-stats, .kg-help { display: none; }
@@ -1149,6 +1161,7 @@
     <span class="kg-stats" id="kg-stats">–</span>
     <div class="kg-filters" id="kg-filters"></div>
     <input class="kg-search" id="kg-search" type="search" placeholder="Suchen… (Enter springt hin)">
+    <button class="icon-btn" data-act="kg-opts" title="Ansicht: Gehirn-Form, Namen, Linien, Kugeln ein- und ausblenden"><svg class="i"><use href="#i-layout"/></svg></button>
     <button class="icon-btn" data-act="kg-fit" title="Alles zeigen"><svg class="i"><use href="#i-core"/></svg></button>
     <button class="icon-btn" data-act="kg-reload" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
     <button class="icon-btn" data-act="mem-open" data-tab="alle" title="Einträge bearbeiten und prüfen"><svg class="i"><use href="#i-brain"/></svg></button>
@@ -1158,7 +1171,8 @@
     <canvas id="kg-canvas"></canvas>
     <div class="kg-empty" id="kg-empty" hidden></div>
     <div class="kg-card" id="kg-card" hidden></div>
-    <div class="kg-help">Ziehen = verschieben · Mausrad = Zoom · Klick = Details · Doppelklick = hinzoomen</div>
+    <div class="kg-opts" id="kg-opts" hidden></div>
+    <div class="kg-help">Kugel ziehen = festsetzen (bleibt dort) · Fläche ziehen = verschieben · Mausrad = Zoom · Klick = Details · Doppelklick = hinzoomen</div>
   </div>
 </section>
 
@@ -2384,8 +2398,17 @@ const KG = (() => {
     erinnerung: { one: "Erinnerung", name: "Erinnerungen", color: "#6E9FB8" },
   };
   const S = { nodes: [], edges: [], adj: [], view: { x: 0, y: 0, k: 1 }, sel: -1, hover: -1, off: new Set(),
-    q: "", alpha: 0, raf: 0, dirty: true, open: false, w: 0, h: 0, dpr: 1, ptr: new Map(), drag: null, loaded: false };
+    q: "", alpha: 0, raf: 0, dirty: true, open: false, w: 0, h: 0, dpr: 1, ptr: new Map(), drag: null, loaded: false, pulses: [], R: 200 };
   let cv, ctx;
+  // Ansicht (bleibt im Browser gespeichert): Gehirn-Form, Namen, Linien, ausgeblendete Kugeln, festgesetzte Positionen
+  const OPT_DEF = { brain: true, pulses: true, labels: "auto", lines: true, arrows: true, glow: true, size: true, lonely: true, offTypes: [] };
+  const O = (() => { try { return { ...OPT_DEF, ...JSON.parse(localStorage.getItem("jarvis.kg.opts") || "{}") }; } catch { return { ...OPT_DEF }; } })();
+  const loadJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "") || d; } catch { return d; } };
+  const PIN = loadJ("jarvis.kg.pins", {}), HIDE = new Set(loadJ("jarvis.kg.hidden", []));
+  for (const t of O.offTypes || []) S.off.add(t);
+  function saveOpts() { O.offTypes = [...S.off]; localStorage.setItem("jarvis.kg.opts", JSON.stringify(O)); }
+  function savePins() { localStorage.setItem("jarvis.kg.pins", JSON.stringify(PIN)); }
+  function saveHide() { localStorage.setItem("jarvis.kg.hidden", JSON.stringify([...HIDE])); }
   const typeOf = n => TYPES[n.type] || TYPES.ding;
 
   function init() {
@@ -2398,8 +2421,26 @@ const KG = (() => {
     $("#kg-search").addEventListener("input", e => { S.q = e.target.value.trim().toLowerCase(); S.dirty = true; });
     $("#kg-search").addEventListener("keydown", e => { if (e.key === "Enter") { const i = S.nodes.findIndex(n => match(n)); if (i >= 0) { select(i); focus(i, 1.8); } } });
     $("#kg-filters").addEventListener("click", e => { const b = e.target.closest("[data-type]"); if (!b) return;
-      const t = b.dataset.type; S.off.has(t) ? S.off.delete(t) : S.off.add(t); if (S.sel >= 0 && S.off.has(S.nodes[S.sel].type)) select(-1); renderFilters(); S.dirty = true; });
-    $("#kg-card").addEventListener("click", e => { const b = e.target.closest("[data-node]"); if (b) { const i = +b.dataset.node; select(i); focus(i); } });
+      const t = b.dataset.type; S.off.has(t) ? S.off.delete(t) : S.off.add(t); if (S.sel >= 0 && S.off.has(S.nodes[S.sel].type)) select(-1); renderFilters(); saveOpts(); S.dirty = true; });
+    $("#kg-card").addEventListener("click", e => {
+      const a = e.target.closest("[data-kgact]");
+      if (a) { const i = S.sel, p = S.nodes[i]; if (!p) return;
+        if (a.dataset.kgact === "unpin") { delete PIN[p.id]; p.fx = null; savePins(); S.alpha = Math.max(S.alpha, .3); select(i); }
+        else if (a.dataset.kgact === "hide") { HIDE.add(p.id); saveHide(); select(-1); renderOpts(); }
+        S.dirty = true; return; }
+      const b = e.target.closest("[data-node]"); if (b) { const i = +b.dataset.node; select(i); focus(i); } });
+    $("#kg-opts").addEventListener("change", e => { const f = e.target.dataset.o; if (!f) return;
+      O[f] = e.target.type === "checkbox" ? e.target.checked : e.target.value; saveOpts();
+      if (f === "brain" || f === "size") { applySizes(); S.alpha = 1; S.autofit = true; }
+      S.dirty = true; });
+    $("#kg-opts").addEventListener("click", e => { const b = e.target.closest("[data-oact]"); if (!b) return;
+      const a = b.dataset.oact;
+      if (a === "unhide") { HIDE.delete(b.dataset.id); saveHide(); }
+      else if (a === "unhide-all") { HIDE.clear(); saveHide(); }
+      else if (a === "unpin-all") { for (const k in PIN) delete PIN[k]; savePins(); for (const p of S.nodes) p.fx = null; S.alpha = 1; }
+      else if (a === "type-all") { S.off.clear(); saveOpts(); renderFilters(); }
+      else if (a === "reset") { Object.assign(O, OPT_DEF); S.off.clear(); saveOpts(); renderFilters(); applySizes(); S.alpha = 1; }
+      renderOpts(); S.dirty = true; });
   }
 
   async function open(on) {
@@ -2434,15 +2475,18 @@ const KG = (() => {
     const maxImp = Math.max(1, ...d.nodes.map(n => n.imp || 1));
     S.nodes = d.nodes.map((n, i) => {
       const old = keep.get(n.id), a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * R;
-      return { ...n, i, r: 2.5 + 24 * Math.pow((n.imp || 1) / maxImp, 0.75),
-        x: old ? old.x : Math.cos(a) * rr, y: old ? old.y : Math.sin(a) * rr, vx: 0, vy: 0, fx: null };
+      const pin = PIN[n.id];
+      return { ...n, i, r0: 2.5 + 24 * Math.pow((n.imp || 1) / maxImp, 0.75),
+        x: pin ? pin[0] : old ? old.x : Math.cos(a) * rr, y: pin ? pin[1] : old ? old.y : Math.sin(a) * rr, vx: 0, vy: 0,
+        fx: pin ? pin[0] : null, fy: pin ? pin[1] : null };
     });
+    applySizes();
     S.edges = (d.edges || []).filter(e => S.nodes[e[0]] && S.nodes[e[1]] && e[0] !== e[1]);
     S.adj = S.nodes.map(() => []);
     for (const [a, b] of S.edges) { S.adj[a].push(b); S.adj[b].push(a); }
-    S.sel = -1; S.hover = -1; $("#kg-card").hidden = true;
+    S.sel = -1; S.hover = -1; $("#kg-card").hidden = true; S.pulses = [];
     const counts = {}; for (const n of S.nodes) counts[n.type] = (counts[n.type] || 0) + 1; S.counts = counts;
-    renderFilters();
+    renderFilters(); renderOpts();
     $("#kg-stats").textContent = `${S.nodes.length} Knoten · ${S.edges.length} Verbindungen` + (d.facts ? ` · ${d.facts} Einträge im Gedächtnis` : "");
     if (!S.nodes.length) showEmpty("Noch leer", "Jarvis hat noch nichts gespeichert. Erzähl ihm etwas über dich, dann wächst das Netz.");
     else $("#kg-empty").hidden = true;
@@ -2452,6 +2496,30 @@ const KG = (() => {
   }
 
   function showEmpty(title, text) { const e = $("#kg-empty"); e.innerHTML = `<div><b>${escapeHtml(title)}</b>${escapeHtml(text)}</div>`; e.hidden = false; }
+
+  function applySizes() { S.R = Math.sqrt(S.nodes.length) * (O.brain ? 30 : 26) + (O.brain ? 90 : 40);
+    for (const p of S.nodes) p.r = (O.size ? p.r0 : 7) * (O.brain ? .55 : 1); }
+
+  function renderOpts() {
+    const box = $("#kg-opts"); if (box.hidden) return;
+    const ck = (f, t) => `<label>${t}<input type="checkbox" class="switch" data-o="${f}" ${O[f] ? "checked" : ""}></label>`;
+    const hidden = S.nodes.filter(n => HIDE.has(n.id));
+    box.innerHTML = `<h4>Darstellung</h4>
+      ${ck("brain", "Gehirn-Form")}${ck("pulses", "Signale (Impulse)")}${ck("glow", "Leuchten")}${ck("size", "Größe nach Wichtigkeit")}
+      <h4>Einblenden</h4>
+      <label>Namen<select data-o="labels">${[["auto", "automatisch"], ["alle", "immer alle"], ["wichtig", "nur wichtige"], ["aus", "aus"]]
+        .map(([v, t]) => `<option value="${v}" ${O.labels === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      ${ck("lines", "Verbindungen")}${ck("arrows", "Pfeilspitzen")}${ck("lonely", "Kugeln ohne Verbindung")}
+      <h4>Arten</h4>
+      ${Object.entries(TYPES).map(([t, v]) => `<label><span style="color:${v.color}">${v.name}</span><input type="checkbox" class="switch" data-type-opt="${t}" ${S.off.has(t) ? "" : "checked"}></label>`).join("")}
+      <h4>Ausgeblendete Kugeln (${hidden.length})</h4>
+      <div class="kg-hidden-list">${hidden.length ? hidden.map(n => `<button data-oact="unhide" data-id="${escapeHtml(n.id)}" title="Wieder einblenden">${escapeHtml(cut(n.label, 26))} ✕</button>`).join("") : '<small class="muted">Keine. Kugel anklicken → „Ausblenden“.</small>'}</div>
+      <div class="row-btns">${hidden.length ? '<button data-oact="unhide-all">Alle einblenden</button>' : ""}
+        <button data-oact="unpin-all">Alle Kugeln lösen (${Object.keys(PIN).length})</button><button data-oact="reset">Standard</button></div>`;
+    box.querySelectorAll("[data-type-opt]").forEach(c => c.addEventListener("change", () => {
+      const t = c.dataset.typeOpt; c.checked ? S.off.delete(t) : S.off.add(t); saveOpts(); renderFilters(); S.dirty = true; }));
+  }
+  function toggleOpts() { const b = $("#kg-opts"); b.hidden = !b.hidden; if (!b.hidden) { $("#kg-card").hidden = true; renderOpts(); } }
 
   function renderFilters() {
     $("#kg-filters").innerHTML = Object.entries(TYPES).filter(([t]) => S.counts && S.counts[t]).map(([t, v]) =>
@@ -2474,11 +2542,16 @@ const KG = (() => {
     for (const [i, j, w] of S.edges) {
       const p = N[i], q = N[j], dx = q.x - p.x, dy = q.y - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
       const deg = Math.max(1, Math.min(S.adj[i].length, S.adj[j].length));
-      const f = (d - (60 + p.r + q.r)) * 0.05 * a * Math.min(2, w || 1) / Math.sqrt(deg);
+      const f = (d - (60 + p.r + q.r)) * (O.brain ? 0.02 : 0.05) * a * Math.min(2, w || 1) / Math.sqrt(deg);
       const fx = dx / d * f, fy = dy / d * f; p.vx += fx; p.vy += fy; q.vx -= fx; q.vy -= fy;
     }
+    const R = S.R;
     for (const p of N) {
-      p.vx -= p.x * 0.006 * a; p.vy -= p.y * 0.006 * a;
+      if (O.brain) {  // jede Art hat ihren "Hirnlappen", alles bleibt in der Gehirn-Form
+        const L = LOBES[p.type] || LOBES.ding;
+        p.vx += (L[0] * R - p.x) * 0.014 * a; p.vy += (L[1] * R - p.y) * 0.014 * a;
+        const k = brainOut(p.x, p.y, R); if (k > 0) { p.vx -= p.x * Math.min(.5, k) * 0.3; p.vy -= p.y * Math.min(.5, k) * 0.3; }
+      } else { p.vx -= p.x * 0.006 * a; p.vy -= p.y * 0.006 * a; }
       if (p.fx !== null) { p.x = p.fx; p.y = p.fy; p.vx = p.vy = 0; continue; }
       p.vx *= 0.6; p.vy *= 0.6; p.x += p.vx; p.y += p.vy;
     }
@@ -2486,7 +2559,53 @@ const KG = (() => {
   }
 
   /* ---- Zeichnen ---- */
-  const visible = n => !S.off.has(n.type);
+  // Gehirn (Seitenansicht): gewellter Umriss des Großhirns, Kleinhirn und Hirnstamm als Zierde.
+  // Lappen-Mitten je Art (in Vielfachen von R): Stirn = Personen, Scheitel = Themen, Hinterkopf = Dinge, Schläfe = Quellen, Mitte = Erinnerungen
+  const LOBES = { person: [-.62, -.12], thema: [-.05, -.5], ding: [.62, -.1], quelle: [-.12, .38], erinnerung: [.08, -.02] };
+  const BRAIN_N = 144;
+  function brainR(th) {  // Radius des Umrisses (Vielfaches von R) in Richtung th
+    const x = Math.cos(th), y = Math.sin(th);
+    let r = 1 + .045 * Math.sin(7 * th + .6) + .025 * Math.sin(13 * th + 1.3);
+    return r / Math.hypot(x / 1.18, y / (y > 0 ? .62 : .86));
+  }
+  function brainOut(x, y, R) {  // 0 = innen, >0 = wie weit draußen
+    const d = Math.hypot(x, y) / R; if (d < .3) return 0;
+    return Math.max(0, d / (brainR(Math.atan2(y, x)) * .93) - 1);
+  }
+  function brainPath(sx, sy, R) {
+    ctx.beginPath();
+    for (let t = 0; t <= BRAIN_N; t++) { const th = t / BRAIN_N * Math.PI * 2, r = brainR(th) * R;
+      const X = sx(Math.cos(th) * r), Y = sy(Math.sin(th) * r); t ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }
+    ctx.closePath();
+  }
+  function drawBrain(sx, sy, k) {
+    const R = S.R; ctx.save();
+    // Hirnstamm und Kleinhirn (hinter dem Großhirn)
+    ctx.strokeStyle = "rgba(34,211,238,.22)"; ctx.fillStyle = "rgba(34,211,238,.03)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(sx(.12 * R), sy(.5 * R)); ctx.quadraticCurveTo(sx(.2 * R), sy(.85 * R), sx(.14 * R), sy(1.08 * R));
+    ctx.lineTo(sx(.3 * R), sy(1.08 * R)); ctx.quadraticCurveTo(sx(.34 * R), sy(.8 * R), sx(.36 * R), sy(.5 * R)); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(sx(.62 * R), sy(.62 * R), .3 * R * k, .19 * R * k, -.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(34,211,238,.12)";
+    for (let j = 1; j <= 4; j++) { ctx.beginPath(); ctx.ellipse(sx(.62 * R), sy(.62 * R), .3 * R * k * j / 5, .19 * R * k * j / 5, -.2, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke(); }
+    // Großhirn
+    brainPath(sx, sy, R);
+    const g = ctx.createRadialGradient(sx(0), sy(0), 0, sx(0), sy(0), R * k * 1.2);
+    g.addColorStop(0, "rgba(34,211,238,.07)"); g.addColorStop(1, "rgba(34,211,238,.015)");
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = "rgba(34,211,238,.38)"; ctx.lineWidth = 1.6; ctx.shadowColor = "rgba(34,211,238,.6)"; ctx.shadowBlur = 16; ctx.stroke();
+    ctx.shadowBlur = 0; ctx.clip();
+    ctx.strokeStyle = "rgba(34,211,238,.10)"; ctx.lineWidth = 1.2;  // Windungen
+    for (let j = 0; j < 9; j++) {
+      ctx.beginPath(); const y0 = (-.75 + j * .17) * R;
+      for (let t = 0; t <= 60; t++) { const xx = (-1.25 + 2.5 * t / 60) * R, yy = y0 + Math.sin(t * .55 + j * 1.7) * .05 * R + Math.sin(t * .17 + j) * .06 * R;
+        t ? ctx.lineTo(sx(xx), sy(yy)) : ctx.moveTo(sx(xx), sy(yy)); }
+      ctx.stroke(); }
+    ctx.strokeStyle = "rgba(34,211,238,.2)"; ctx.lineWidth = 1.4;  // Zentralfurche und Seitenfurche
+    ctx.beginPath(); ctx.moveTo(sx(-.08 * R), sy(-.86 * R)); ctx.quadraticCurveTo(sx(.06 * R), sy(-.4 * R), sx(-.05 * R), sy(.1 * R)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx(-.55 * R), sy(.18 * R)); ctx.quadraticCurveTo(sx(0), sy(.05 * R), sx(.42 * R), sy(-.12 * R)); ctx.stroke();
+    ctx.restore();
+  }
+  const visible = n => !S.off.has(n.type) && !HIDE.has(n.id) && (O.lonely || S.adj[n.i].length > 0);
   const match = n => S.q && visible(n) && n.label.toLowerCase().includes(S.q);
 
   function draw() {
@@ -2495,9 +2614,10 @@ const KG = (() => {
     const focusI = S.hover >= 0 ? S.hover : S.sel;
     const near = new Set(focusI >= 0 ? [focusI, ...S.adj[focusI]] : []);
     const anyQ = !!S.q, sx = x => x * v.k + v.x, sy = y => y * v.k + v.y;
+    if (O.brain && N.length) drawBrain(sx, sy, v.k);
     // Linien
     ctx.lineWidth = 1;
-    for (const [i, j, wt] of S.edges) {
+    for (const [i, j, wt] of O.lines ? S.edges : []) {
       const p = N[i], q = N[j]; if (!visible(p) || !visible(q)) continue;
       const hot = focusI >= 0 && (i === focusI || j === focusI);
       const dim = (focusI >= 0 && !hot) || (anyQ && !match(p) && !match(q));
@@ -2505,7 +2625,7 @@ const KG = (() => {
       ctx.lineWidth = hot ? 1.6 : 1;
       const x1 = sx(p.x), y1 = sy(p.y), x2 = sx(q.x), y2 = sy(q.y);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      if (v.k > .55 && !dim) {  // kleine Pfeilspitze am Ziel
+      if (O.arrows && v.k > .55 && !dim) {  // kleine Pfeilspitze am Ziel
         const dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy); if (d < 30) continue;
         const ux = dx / d, uy = dy / d, tx = x2 - ux * (q.r * v.k + 2), ty = y2 - uy * (q.r * v.k + 2), s = 5;
         ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.moveTo(tx, ty);
@@ -2514,6 +2634,7 @@ const KG = (() => {
     }
     // Knoten (Beschriftungen danach, damit sie oben liegen)
     const labels = [];
+    const top = new Set(N.filter(visible).sort((a, b) => b.r - a.r).slice(0, 12).map(n => n.i));  // Gehirn: nur die 12 wichtigsten beschriften
     for (const p of N) {
       if (!visible(p)) continue;
       const x = sx(p.x), y = sy(p.y), r = Math.max(2.5, p.r * v.k);
@@ -2521,14 +2642,17 @@ const KG = (() => {
       const c = typeOf(p).color, hot = near.has(p.i) || match(p);
       const dim = (focusI >= 0 && !near.has(p.i)) || (anyQ && !match(p));
       ctx.globalAlpha = dim ? .18 : 1;
-      if (r > 7 || hot) { ctx.shadowColor = c; ctx.shadowBlur = hot ? 18 : 10; }
+      if (O.glow && (r > 7 || hot)) { ctx.shadowColor = c; ctx.shadowBlur = hot ? 18 : 10; }
       const g = ctx.createRadialGradient(x - r * .35, y - r * .35, r * .1, x, y, r);
       g.addColorStop(0, "#e6fdff"); g.addColorStop(.35, c); g.addColorStop(1, shade(c));
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
       ctx.shadowBlur = 0;
       if (p.i === S.sel) { ctx.strokeStyle = "#e6fdff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r + 4, 0, Math.PI * 2); ctx.stroke(); }
       // Beschriftung
-      if (hot || r >= 9 || v.k > 1.7 || (v.k > 1.15 && r >= 5)) labels.push([p, x, y, r, hot, dim]);
+      if (p.fx !== null && PIN[p.id]) { ctx.fillStyle = "#e6fdff"; ctx.beginPath(); ctx.arc(x + r * .7, y - r * .7, 2.2, 0, Math.PI * 2); ctx.fill(); }
+      const showL = O.labels === "alle" ? true : O.labels === "aus" ? hot : O.labels === "wichtig" ? (hot || r >= 12)
+        : O.brain ? (hot || top.has(p.i) || v.k > 2.2) : (hot || r >= 9 || v.k > 1.7 || (v.k > 1.15 && r >= 5));
+      if (showL) labels.push([p, x, y, r, hot, dim]);
       ctx.globalAlpha = 1;
     }
     ctx.textBaseline = "middle"; ctx.lineJoin = "round";
@@ -2540,6 +2664,23 @@ const KG = (() => {
       ctx.fillStyle = hot ? "#e6fdff" : "rgba(207,239,247,.85)"; ctx.fillText(t, x + r + 5, y);
     }
     ctx.globalAlpha = 1;
+    // Signale: kleine Lichtpunkte laufen an den Verbindungen entlang (wie Nervenimpulse)
+    if (O.pulses && O.lines && S.edges.length) {
+      for (const u of S.pulses) {
+        const p = N[u.a], q = N[u.b]; if (!p || !q || !visible(p) || !visible(q)) continue;
+        const x = sx(p.x + (q.x - p.x) * u.t), y = sy(p.y + (q.y - p.y) * u.t);
+        ctx.fillStyle = "rgba(230,253,255,.9)"; ctx.shadowColor = "#7DF9FF"; ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+      }
+    }
+  }
+  function tickPulses() {
+    if (!(O.pulses && O.lines && S.edges.length)) { if (S.pulses.length) { S.pulses = []; S.dirty = true; } return; }
+    const want = Math.min(40, 4 + (S.edges.length >> 2));
+    while (S.pulses.length < want) { const e = S.edges[Math.random() * S.edges.length | 0], f = Math.random() < .5;
+      S.pulses.push({ a: f ? e[0] : e[1], b: f ? e[1] : e[0], t: 0, s: .006 + Math.random() * .012 }); }
+    for (const u of S.pulses) u.t += u.s;
+    S.pulses = S.pulses.filter(u => u.t < 1); S.dirty = true;
   }
   const cut = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
   function shade(hex) { const n = parseInt(hex.slice(1), 16); return `rgb(${(n >> 16) * .35 | 0},${(n >> 8 & 255) * .35 | 0},${(n & 255) * .45 | 0})`; }
@@ -2549,6 +2690,7 @@ const KG = (() => {
     const f = () => {
       if (!S.open) return;
       if (S.alpha > .004) { step(); S.dirty = true; if (S.alpha <= .004 && S.autofit) { S.autofit = false; fit(true); } }
+      if (!document.hidden) tickPulses();
       if (S.dirty) { draw(); S.dirty = false; }
       S.raf = requestAnimationFrame(f);
     };
@@ -2567,6 +2709,7 @@ const KG = (() => {
     const vis = S.nodes.filter(visible); if (!vis.length || !S.w) { S.view = { x: S.w / 2, y: S.h / 2, k: 1 }; return; }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of vis) { x0 = Math.min(x0, p.x - p.r); y0 = Math.min(y0, p.y - p.r); x1 = Math.max(x1, p.x + p.r + 90); y1 = Math.max(y1, p.y + p.r); }
+    if (O.brain) { const R = S.R; x0 = Math.min(x0, -1.2 * R); x1 = Math.max(x1, 1.2 * R); y0 = Math.min(y0, -.92 * R); y1 = Math.max(y1, 1.1 * R); }
     const k = Math.max(.2, Math.min(2, Math.min((S.w - 60) / (x1 - x0), (S.h - 60) / (y1 - y0))));
     const to = { k, x: S.w / 2 - (x0 + x1) / 2 * k, y: S.h / 2 - (y0 + y1) / 2 * k };
     if (smooth) animate(to); else { S.view = to; S.dirty = true; }
@@ -2625,7 +2768,9 @@ const KG = (() => {
     if (!d || S.ptr.size) { if (!S.ptr.size) S.drag = null; return; }
     S.drag = null;
     if (d.pinch) return;
-    if (d.i >= 0) { const p = S.nodes[d.i]; p.fx = null; }
+    if (d.i >= 0) { const p = S.nodes[d.i];
+      if (d.moved) { PIN[p.id] = [Math.round(p.fx), Math.round(p.fy)]; savePins(); }  // bleibt dort liegen
+      else if (!PIN[p.id]) p.fx = null; }
     if (!d.moved) select(d.i);
   }
 
@@ -2633,17 +2778,19 @@ const KG = (() => {
   function select(i) {
     S.sel = i; S.dirty = true; const card = $("#kg-card");
     if (i < 0) { card.hidden = true; return; }
+    $("#kg-opts").hidden = true;
     const p = S.nodes[i], t = typeOf(p);
     const nb = [...new Set(S.adj[i])].map(j => S.nodes[j]).sort((a, b) => (b.imp || 0) - (a.imp || 0));
     card.style.setProperty("--c", t.color);
     card.innerHTML = `<div class="kg-type">${t.one}</div><h3>${escapeHtml(p.label)}</h3>
       ${p.info ? `<p>${escapeHtml(p.info)}</p>` : ""}
       <div class="tiles"><div>Wichtigkeit<b>${Math.round(p.imp || 1)}</b></div><div>Verbindungen<b>${nb.length}</b></div></div>
+      <div class="kg-acts">${PIN[p.id] ? '<button data-kgact="unpin" title="Kugel darf sich wieder frei bewegen">Lösen</button>' : ""}<button data-kgact="hide" title="Diese Kugel ausblenden (Ansicht → wieder einblenden)">Ausblenden</button></div>
       <div class="kg-links">${nb.slice(0, 40).map(n => `<button data-node="${n.i}" style="color:${typeOf(n).color}">${escapeHtml(cut(n.label, 28))}</button>`).join("")}</div>`;
     card.hidden = false;
   }
 
-  return { init, open, load, fit, setData, get isOpen() { return S.open; } };
+  return { init, open, load, fit, setData, toggleOpts, get isOpen() { return S.open; } };
 })();
 
 document.addEventListener("click", e => {
@@ -2672,6 +2819,7 @@ document.addEventListener("click", e => {
   else if (act === "kg-close") KG.open(false);
   else if (act === "kg-fit") KG.fit(true);
   else if (act === "kg-reload") KG.load();
+  else if (act === "kg-opts") KG.toggleOpts();
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && KG.isOpen) KG.open(false); });
 document.addEventListener("keydown", e => { if (e.ctrlKey && e.code === "Space") { e.preventDefault(); toggleMic(); } });
