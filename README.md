@@ -58,6 +58,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - `server/start.sh`: startet Ollama, OpenJarvis, Piper und HUD (HTTPS auf dem AMP-Port)
 - `server/make_cert.py`: erzeugt das eigene HTTPS-Zertifikat (Standard)
 - `server/acme.sh`: holt und erneuert das echte Zertifikat von Let's Encrypt (nur wenn `JARVIS_DOMAIN` gesetzt ist)
+- `server/own_cert.py`: eigenes Zertifikat vom Domain-Anbieter (CSR erzeugen, Zertifikat prüfen, nur wenn `JARVIS_CERT_DOMAIN` gesetzt ist)
 - `server/settings.example.env`: alle erweiterten Einstellungen, wird nach `jarvis/data/settings.env` übernommen
 - `server/apply_settings.py`: übernimmt Persönlichkeit, Sprache und Stimme aus den AMP-Einstellungen
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
@@ -126,6 +127,33 @@ Bleibt Jarvis auf einem anderen Port als 443, geht ein echtes Zertifikat nur mit
 (DuckDNS wie oben, dazu beim Domain-Anbieter ein CNAME `_acme-challenge.jarvis` → `jarvis-beispiel.duckdns.org`).
 
 Andere DNS-Anbieter (z. B. Cloudflare) gehen über `JARVIS_DNS_PROVIDER` und deren Variablen in `settings.env`.
+
+#### Eigenes Zertifikat vom Domain-Anbieter (z. B. STRATO SSL)
+
+Für ein Zertifikat, das du beim Domain-Anbieter schon hast. Geht auf jedem Port (z. B. 8765), ohne DuckDNS.
+Nachteil: Erneuern geht von Hand (Jarvis warnt 30 Tage vorher in der Konsole).
+
+1. Beim Domain-Anbieter für die Subdomain (z. B. `jarvis.example.com`) einen **A-Record** auf die IPv4-Adresse des Servers setzen
+   (steht in der AMP-Konsole unter `Erreichbar unter`).
+2. AMP → Instanz → **File Manager** → `jarvis/data/settings.env`, unten eintragen (ohne `#`):
+   `JARVIS_CERT_DOMAIN=jarvis.example.com`
+3. **Update**, dann **Restart**. Die Konsole zeigt eine Zertifikatsanforderung (CSR) von
+   `-----BEGIN CERTIFICATE REQUEST-----` bis `-----END CERTIFICATE REQUEST-----`.
+   Sie liegt auch in `jarvis/data/tls/eigenes/jarvis.csr`. Der Schlüssel (`key.pem`) bleibt auf dem Server.
+4. Beim Anbieter das SSL-Zertifikat der Subdomain zuweisen und die CSR komplett ins CSR-Feld kopieren
+   (STRATO: Kunden-Login → **Domains** → **SSL-Verwaltung**, Schlüssellänge 2048 Bit ist schon richtig).
+5. Wenn das Zertifikat fertig ist (STRATO: Details des Zertifikats), im File Manager in `jarvis/data/tls/eigenes/` anlegen:
+   - `zertifikat.crt`: das Zertifikat
+   - `zwischen.crt`: das Intermediate-Zertifikat (das Root-CA-Zertifikat darf mit hinein, muss aber nicht)
+   Jeweils den ganzen Block mit `-----BEGIN CERTIFICATE-----` und `-----END CERTIFICATE-----` einfügen.
+6. **Restart**. Die Konsole zeigt `Jarvis ist bereit: https://jarvis.example.com:8765` und
+   `Zertifikat: eigenes für jarvis.example.com, gültig bis …`. Passt etwas nicht, steht dort der Grund,
+   und Jarvis läuft mit dem selbst erstellten Zertifikat weiter.
+7. PC: in `remote.json` die neue Adresse eintragen, `fingerprint` löschen und `jarvis-server.pem` löschen.
+
+Erneuern: beim Anbieter mit derselben CSR (`jarvis.csr`) neu ausstellen lassen, neue `zertifikat.crt` ablegen, **Restart**.
+Ein neuer Schlüssel entsteht nur, wenn du den Ordner `jarvis/data/tls/eigenes/` löschst.
+Solange das eigene Zertifikat fehlt, nutzt Jarvis Let's Encrypt (nur wenn `JARVIS_DOMAIN` gesetzt ist) oder das selbst erstellte.
 
 ### PC (Spracherkennung lokal, nur Text zum Server)
 
