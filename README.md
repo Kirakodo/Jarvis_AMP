@@ -44,6 +44,9 @@ Oben im HUD auf **Wissen** tippen. Jarvis zeigt sein Gedächtnis als Netz:
 - **Knoten** sind Personen, Themen, Dinge, Quellen und Erinnerungen (jede Art eine Farbe, oben ein- und ausschaltbar).
 - **Linien** zeigen, was zusammenhängt. **Größe** zeigt die Wichtigkeit (wie viele Verbindungen ein Knoten hat).
 - Ziehen verschiebt, Mausrad oder zwei Finger zoomen, Klick zeigt Details und Nachbarn, Doppelklick zoomt hin, Suche springt zum Treffer.
+- **Kugeln verschieben**: eine Kugel ziehen setzt sie fest, sie bleibt dort (auch nach Neustart, je Gerät). Kugel anklicken → **Lösen** oder **Ausblenden**.
+- Knopf **Ansicht** (oben): Gehirn-Form mit Signalen, Leuchten, Größe nach Wichtigkeit, Namen (automatisch/alle/nur wichtige/aus),
+  Verbindungen, Pfeilspitzen, Kugeln ohne Verbindung, Arten einzeln, ausgeblendete Kugeln wieder einblenden, alle Kugeln lösen, Standard.
 - Oben steht, wie viele Einträge insgesamt im Gedächtnis sind. Ein Dokument ist **ein** Knoten (nicht jeder Abschnitt einzeln),
   die daraus gelernten Fakten hängen daran. Gezeigt werden die neuesten 700 Fakten (`JARVIS_GRAPH_FACTS`), gespeichert bleibt alles.
 
