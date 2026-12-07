@@ -82,11 +82,27 @@ public class MainActivity extends Activity {
     private String pendingHeard, pendingMeta;
     /** App gerade sichtbar? (Kreis und Hintergrund-Wachwort pausieren dann) */
     static volatile boolean visible;
+    /** Gerade beim kompletten Beenden: nichts mehr neu starten. */
+    static volatile boolean quitting;
+    private static java.lang.ref.WeakReference<MainActivity> current = new java.lang.ref.WeakReference<>(null);
+
+    /** Offenes App-Fenster schließen und aus "Zuletzt verwendet" entfernen. */
+    static void closeAll() {
+        MainActivity a = current.get();
+        if (a != null) a.runOnUiThread(() -> {
+            visible = false;
+            a.finishAndRemoveTask();
+        });
+    }
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // App wird (wieder) geöffnet: ein früheres "Beenden" ist damit aufgehoben
+        quitting = false;
+        Pin.prefs(this).edit().remove("quit").apply();
+        current = new java.lang.ref.WeakReference<>(this);
         base = Pin.base(this);
         pin = Pin.pin(this);
         if (base.isEmpty()) {
@@ -121,7 +137,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         visible = false;
-        BackgroundService.refresh(this, false);
+        if (!quitting) BackgroundService.refresh(this, false);
         if (web != null) web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();
@@ -603,7 +619,9 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 5; }
+        @JavascriptInterface public int api() { return 6; }
+        /** api 6: Jarvis komplett beenden (Fenster, Kreis, Wachwort, Hintergrund-Dienst) bis zum nächsten Öffnen. */
+        @JavascriptInterface public void quit() { ui.post(() -> BackgroundService.quitAll(MainActivity.this)); }
         @JavascriptInterface public void setFullscreen(boolean on) { ui.post(() -> { if (on) immersive(true); else leaveFullscreen(); }); }
         @JavascriptInterface public boolean isFullscreen() { return fullscreen; }
         /** api 4: schwebender Kreis, Wachwort im Hintergrund, Wachwort-Einstellungen vom HUD. */

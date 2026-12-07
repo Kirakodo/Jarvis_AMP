@@ -20,7 +20,7 @@ import android.widget.TextView;
 
 /**
  * Schwebender Jarvis-Kreis über anderen Apps (wie der Mini-Modus am PC).
- * Ziehen = verschieben, Tippen = kleines Menü: Sprechen, Bildschirm zeigen, Öffnen, Ausblenden.
+ * Ziehen = verschieben, Tippen = kleines Menü: Sprechen, Bildschirm zeigen, Öffnen, Ausblenden, Beenden.
  */
 final class Bubble {
     private final Context ctx;
@@ -164,6 +164,7 @@ final class Bubble {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)));
         item(Hud.OPEN, "Jarvis öffnen", "HUD", Hud.CYAN, () -> open(new Intent(ctx, MainActivity.class)));
         item(Hud.CLOSE, "Kreis ausblenden", "AUS", Hud.BAD, () -> { hiddenUntilOpen = true; hide(); });
+        item(Hud.CLOSE, "Jarvis beenden", "ENDE", Hud.BAD, () -> BackgroundService.quitAll(ctx));
 
         WindowManager.LayoutParams m = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
