@@ -9186,6 +9186,301 @@ async def _start_brain() -> None:
     _brain_init()
 
 
+# =====================================================================
+# Gedanken: Jarvis teilt eine Aufgabe in einzelne Gedanken auf und arbeitet sie parallel ab.
+# Mit Dateien: je Datei ein Gedanke "lesen" und ein Gedanke "verarbeiten" (wartet auf das Lesen),
+# am Ende fuehrt ein Gedanke alles zur Antwort zusammen. Ohne Dateien plant die KI die Teilschritte
+# (nur wenn es sich lohnt, sonst normales Gespraech).
+# =====================================================================
+PLAIN_FIELDS |= {"thoughts_mode", "thoughts_parallel"}
+THOUGHTS_MAX_FILES = 20
+_task_jobs: dict[int, asyncio.Task] = {}
+_TASK_DEFAULT = "Lies die Dateien und fasse jede kurz zusammen. Nenne das Wichtigste."
+
+_PLAN_SYS = ("Du bist der Planer von Jarvis, einem persönlichen Assistenten. Zerlege die Aufgabe des Nutzers in Teilschritte "
+             "(„Gedanken“), die möglichst gleichzeitig bearbeitet werden können. Lohnt sich das nicht (einfache Frage, Smalltalk, "
+             "ein Befehl, eine kurze Antwort genügt), antworte {\"steps\":[]}. Höchstens 8 Schritte. Jeder Schritt hat: "
+             "title (kurz, höchstens 6 Wörter), prompt (genaue, eigenständig verständliche Anweisung), "
+             "web (true, wenn er aktuelle Infos aus dem Internet braucht), after (Nummern ab 1 der Schritte, deren Ergebnis er "
+             "braucht, sonst []). Plane keinen Schritt zum Zusammenfassen, der kommt automatisch. Antworte nur als JSON: "
+             "{\"steps\":[{\"title\":\"…\",\"prompt\":\"…\",\"web\":false,\"after\":[]}]}")
+
+
+def _thoughts_init() -> None:
+    with _db_lock, _db() as con:
+        con.executescript("""
+        CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, ts REAL, device TEXT, text TEXT, files TEXT,
+            status TEXT, result TEXT, ended REAL);
+        CREATE TABLE IF NOT EXISTS thoughts (id INTEGER PRIMARY KEY, task INTEGER, n INTEGER, kind TEXT, title TEXT,
+            prompt TEXT, deps TEXT, file INTEGER, web INTEGER DEFAULT 0, status TEXT DEFAULT 'wartet', output TEXT,
+            via TEXT, started REAL, ended REAL);
+        CREATE INDEX IF NOT EXISTS thoughts_task ON thoughts(task);
+        """)
+        # Nach einem Neustart laufen alte Aufgaben nicht weiter
+        con.execute("UPDATE thoughts SET status='abgebrochen' WHERE status IN ('wartet', 'denkt')")
+        con.execute("UPDATE tasks SET status='abgebrochen', ended=? WHERE status='denkt'", (time.time(),))
+
+
+@app.on_event("startup")
+async def _start_thoughts() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _thoughts_init()
+
+
+def _thoughts_parallel() -> int:
+    try:
+        return max(1, min(8, int(_secrets_load().get("thoughts_parallel") or 4)))
+    except (TypeError, ValueError):
+        return 4
+
+
+def _task_view(tid: int, full: bool = True) -> dict | None:
+    t = _q("SELECT * FROM tasks WHERE id=?", (tid,), one=True)
+    if not t:
+        return None
+    th = _q("SELECT id, n, kind, title, deps, file, web, status, output, via, started, ended FROM thoughts WHERE task=? ORDER BY n", (tid,))
+    for x in th:
+        x["deps"] = _json.loads(x["deps"] or "[]")
+        if not full and x["output"]:
+            x["output"] = x["output"][:600]
+    t["files"] = _json.loads(t["files"] or "[]")
+    t["thoughts"] = th
+    t["count"] = {s: sum(1 for x in th if x["status"] == s) for s in ("wartet", "denkt", "fertig", "Fehler", "abgebrochen")}
+    return t
+
+
+def _thought_set(thid: int, **kw) -> None:
+    keys = list(kw)
+    _q(f"UPDATE thoughts SET {', '.join(k + '=?' for k in keys)} WHERE id=?", (*[kw[k] for k in keys], thid))
+
+
+async def _task_plan(text: str, hist: list[dict]) -> list[dict]:
+    ctx = "\n".join(f"{'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:500]}" for m in hist[-6:-1])
+    r = await ai_chat([{"role": "system", "content": _PLAN_SYS},
+                       {"role": "user", "content": (f"Bisheriges Gespräch:\n{ctx}\n\n" if ctx else "") + f"Aufgabe: {text}"}],
+                      max_tokens=1200, temperature=0.2, json_mode=True, timeout=40,
+                      external=_flag(_secrets_load(), "chat_external", True))
+    d = _ai_json(r.get("text", "")) or {}
+    steps = []
+    for x in (d.get("steps") or [])[:8]:
+        if isinstance(x, dict) and str(x.get("prompt", "")).strip():
+            steps.append({"title": str(x.get("title") or x["prompt"])[:60].strip(), "prompt": str(x["prompt"])[:2000].strip(),
+                          "web": bool(x.get("web")), "after": [int(a) for a in (x.get("after") or []) if str(a).isdigit()]})
+    return steps
+
+
+def _task_create(text: str, files: list[dict], steps: list[dict], device: str) -> int:
+    tid = _q("INSERT INTO tasks(ts, device, text, files, status) VALUES(?, ?, ?, ?, ?)",
+             (time.time(), device, text, _json.dumps([{"id": f["id"], "name": f["name"]} for f in files], ensure_ascii=False), "denkt"))
+    n, work = 0, []
+
+    def add(kind, title, prompt="", deps=(), file=None, web=False) -> int:
+        nonlocal n
+        n += 1
+        return _q("INSERT INTO thoughts(task, n, kind, title, prompt, deps, file, web) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                  (tid, n, kind, title, prompt, _json.dumps(list(deps)), file, int(web)))
+    if files:
+        reads = [add("lesen", f"„{f['name']}“ lesen", file=f["id"]) for f in files]
+        work = [add("verarbeiten", f"„{f['name']}“ verarbeiten", text, [r], f["id"]) for f, r in zip(files, reads)]
+    else:
+        ids: list[int] = []
+        for i, s in enumerate(steps):
+            deps = [ids[a - 1] for a in s["after"] if 1 <= a <= i]
+            ids.append(add("schritt", s["title"], s["prompt"], deps, web=s["web"]))
+        work = ids
+    if len(work) > 1 or not files:
+        add("zusammenführen", "Alles zusammenführen", text, work)
+    return tid
+
+
+async def _thought_file(fid: int) -> tuple[dict, str]:
+    f = None
+    for _ in range(150):  # Datei wird evtl. noch eingelesen (hochgeladen kurz vor der Aufgabe)
+        f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+        if not f or f["status"] != "verarbeite":
+            break
+        await asyncio.sleep(2)
+    if not f:
+        raise RuntimeError("Datei nicht gefunden")
+    text = (await _file_text(f)).strip()
+    if not text:
+        raise RuntimeError(f"Aus „{f['name']}“ konnte ich keinen Text lesen")
+    return f, text
+
+
+async def _thought_do(t: dict, task: dict, mem: dict[int, str], names: dict[int, str]) -> tuple[str, str]:
+    """Einen Gedanken ausfuehren. Gibt (Ergebnis, ueber welche KI) zurueck."""
+    ext = _flag(_secrets_load(), "chat_external", True)
+    via = lambda r: _PROV_NAMES.get(r.get("provider", ""), "lokal")  # noqa: E731
+    deps = _json.loads(t["deps"] or "[]")
+    if t["kind"] == "lesen":
+        f, text = await _thought_file(t["file"])
+        mem[t["id"]] = text
+        n = f"{len(text):,}".replace(",", ".")
+        return f"{n} Zeichen gelesen ({f.get('how') or 'Text'}).\n\n{text[:400]}{'…' if len(text) > 400 else ''}", ""
+    if t["kind"] == "verarbeiten":
+        text, name = mem.get(deps[0], ""), names.get(t["file"], "Datei")
+        if not text:
+            raise RuntimeError("Nichts zu verarbeiten, das Lesen hat nicht geklappt")
+        r = await ai_chat([{"role": "system", "content": (
+            "Du bist ein einzelner Gedanke von Jarvis. Jarvis hat eine Aufgabe in Gedanken aufgeteilt; du bearbeitest nur EINE Datei. "
+            f"Gesamtaufgabe des Nutzers: „{task['text']}“. Liefere alles aus dieser Datei, was für die Aufgabe wichtig ist, "
+            "auf Deutsch, sachlich und vollständig (Zahlen, Daten, Namen genau übernehmen), ohne Einleitung. "
+            "Steht nichts Passendes drin, sag das in einem Satz.")},
+            {"role": "user", "content": f"Datei „{name}“:\n\n{_doc_pick(text, task['text'])[:DOC_FULL_CHARS]}"}],
+            max_tokens=1500, temperature=0.3, timeout=150, external=ext)
+        out = (r.get("text") or "").strip()
+        if not out:
+            raise RuntimeError("Keine KI erreichbar")
+        return out, via(r)
+    prev = "\n\n".join(f"### Ergebnis: {names.get(-d, d)}\n{mem[d]}" for d in deps if mem.get(d))
+    if t["kind"] == "schritt":
+        if t["web"]:
+            r = await web_search(t["prompt"] + (f"\n\nBisherige Ergebnisse:\n{prev[:4000]}" if prev else ""))
+            if r and r.get("text"):
+                src = "\n".join(f"- {s['title'] or s['url']}: {s['url']}" for s in (r.get("sources") or [])[:4])
+                return r["text"] + (f"\n\nQuellen:\n{src}" if src else ""), _PROV_NAMES.get(r.get("provider", ""), "") + " · Web"
+        r = await ai_chat([{"role": "system", "content": (
+            "Du bist ein einzelner Gedanke von Jarvis. Jarvis hat eine Aufgabe in Gedanken aufgeteilt; du erledigst nur deinen Teil. "
+            f"Gesamtaufgabe des Nutzers: „{task['text']}“. Antworte auf Deutsch, sachlich und vollständig, ohne Einleitung. "
+            "Erfinde nichts; was du nicht weißt, kennzeichnest du.")},
+            {"role": "user", "content": (prev + "\n\n" if prev else "") + f"Dein Teil: {t['prompt']}"}],
+            max_tokens=1500, temperature=0.4, timeout=150, external=ext)
+        out = (r.get("text") or "").strip()
+        if not out:
+            raise RuntimeError("Keine KI erreichbar")
+        return out, via(r)
+    # zusammenfuehren
+    failed = [names.get(-d, str(d)) for d in deps if not mem.get(d)]
+    system = chat_system_prompt().replace("meist in ein bis drei Sätzen", "so ausführlich wie nötig") + (
+        "\n\nDu hast die Aufgabe des Nutzers in einzelne Gedanken aufgeteilt, die sie parallel bearbeitet haben. "
+        "Führe ihre Ergebnisse jetzt zu EINER Antwort auf die Aufgabe zusammen: geordnet, ohne Wiederholungen, mit Markdown "
+        "(Überschriften, Listen) wenn es hilft. Beginne mit ein bis zwei Sätzen, die das Ergebnis direkt sagen (die werden vorgelesen). "
+        "Erwähne die Gedanken selbst nicht.")
+    try:
+        prof = mem_profile() if _flag(_secrets_load(), "mem_context", True) else ""
+    except Exception:  # noqa: BLE001
+        prof = ""
+    if prof:
+        system += "\n\n" + prof
+    user = (f"Aufgabe: {task['text']}\n\n{prev[:60000]}"
+            + (f"\n\nDiese Gedanken sind gescheitert: {', '.join(failed)}. Sag kurz, was fehlt." if failed else ""))
+    r = await ai_chat([{"role": "system", "content": system}, {"role": "user", "content": user}],
+                      max_tokens=2500, temperature=0.4, timeout=180, external=ext)
+    out = (r.get("text") or "").strip()
+    if not out:
+        raise RuntimeError("Keine KI erreichbar")
+    return out, via(r)
+
+
+async def _task_run(tid: int) -> None:
+    task = _q("SELECT * FROM tasks WHERE id=?", (tid,), one=True)
+    ths = _q("SELECT * FROM thoughts WHERE task=? ORDER BY n", (tid,))
+    sem = asyncio.Semaphore(_thoughts_parallel())
+    done = {t["id"]: asyncio.Event() for t in ths}
+    mem: dict[int, str] = {}
+    names: dict = {f["id"]: f["name"] for f in _json.loads(task["files"] or "[]")}
+    names.update({-t["id"]: t["title"] for t in ths})
+
+    async def one(t: dict) -> None:
+        try:
+            for d in _json.loads(t["deps"] or "[]"):
+                if d in done:
+                    await done[d].wait()
+            if t["kind"] == "verarbeiten" and not any(mem.get(d) for d in _json.loads(t["deps"] or "[]")):
+                _thought_set(t["id"], status="Fehler", output="Übersprungen: die Datei konnte nicht gelesen werden.", ended=time.time())
+                return
+            async with sem:
+                _thought_set(t["id"], status="denkt", started=time.time())
+                emit("thought", {"task": tid, "id": t["id"], "status": "denkt"})
+                try:
+                    out, via = await _thought_do(t, task, mem, names)
+                    if t["kind"] != "lesen":
+                        mem[t["id"]] = out
+                    _thought_set(t["id"], status="fertig", output=out[:20000], via=via, ended=time.time())
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    _thought_set(t["id"], status="Fehler", output=str(exc)[:500], ended=time.time())
+                emit("thought", {"task": tid, "id": t["id"], "status": "fertig"})
+        finally:
+            done[t["id"]].set()
+
+    try:
+        await asyncio.gather(*(one(t) for t in ths))
+        last = _q("SELECT * FROM thoughts WHERE task=? ORDER BY n DESC LIMIT 1", (tid,), one=True)
+        ok = last and last["status"] == "fertig"
+        result = last["output"] if ok else "Das hat leider nicht geklappt: " + ((last or {}).get("output") or "keine KI erreichbar") + "."
+        if ok and last["kind"] == "verarbeiten":  # nur eine Datei: Ergebnis direkt
+            result = last["output"]
+        _q("UPDATE tasks SET status=?, result=?, ended=? WHERE id=?", ("fertig" if ok else "Fehler", result, time.time(), tid))
+        n = len(ths)
+        event(f"Aufgabe in {n} Gedanken erledigt: {task['text'][:60]}")
+    except asyncio.CancelledError:
+        _q("UPDATE thoughts SET status='abgebrochen', ended=? WHERE task=? AND status IN ('wartet', 'denkt')", (time.time(), tid))
+        _q("UPDATE tasks SET status='abgebrochen', ended=? WHERE id=?", (time.time(), tid))
+    finally:
+        _task_jobs.pop(tid, None)
+        emit("task", {"id": tid, "status": (_q("SELECT status FROM tasks WHERE id=?", (tid,), one=True) or {}).get("status", "")})
+
+
+@app.post("/j/tasks")
+async def tasks_add(request: Request):
+    """Aufgabe in Gedanken aufteilen und starten. {"text", "files": [ids], "messages": [...]}.
+    Ohne Dateien plant die KI; lohnt sich das nicht, kommt {"simple": true} zurueck (normales Gespraech)."""
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    text = str(data.get("text") or "").strip()[:4000]
+    ids = [int(x) for x in (data.get("files") or []) if str(x).isdigit()][:THOUGHTS_MAX_FILES]
+    files = [f for f in (_q("SELECT id, name FROM files WHERE id=?", (i,), one=True) for i in dict.fromkeys(ids)) if f]
+    if not files and not text:
+        return JSONResponse({"ok": False, "msg": "Keine Aufgabe"}, status_code=400)
+    if not files and (_secrets_load().get("thoughts_mode") or "auto") == "dateien":
+        return JSONResponse({"ok": True, "simple": True})
+    text = text or _TASK_DEFAULT
+    steps: list[dict] = []
+    if not files:
+        hist = [{"role": m.get("role"), "content": str(m.get("content", ""))} for m in (data.get("messages") or [])
+                if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+        try:
+            steps = await _task_plan(text, hist)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Gedanken-Plan: {exc}", flush=True)
+        if len(steps) < 2:
+            return JSONResponse({"ok": True, "simple": True})
+    tid = _task_create(text, files, steps, _device_id(request))
+    _task_jobs[tid] = asyncio.create_task(_task_run(tid))
+    return JSONResponse({"ok": True, **(_task_view(tid) or {})})
+
+
+@app.get("/j/tasks")
+async def tasks_list(limit: int = 30):
+    rows = _q("SELECT id, ts, text, status, ended FROM tasks ORDER BY id DESC LIMIT ?", (max(1, min(200, limit)),))
+    for r in rows:
+        r["n"] = (_q("SELECT COUNT(*) AS n FROM thoughts WHERE task=?", (r["id"],), one=True) or {}).get("n", 0)
+    return JSONResponse({"tasks": rows}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/tasks/{tid}")
+async def tasks_one(tid: int, full: int = 0):
+    t = _task_view(tid, bool(full))
+    if not t:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    return JSONResponse(t, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/tasks/{tid}/stop")
+async def tasks_stop(tid: int):
+    job = _task_jobs.get(tid)
+    if job:
+        job.cancel()
+    return JSONResponse({"ok": True})
+
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}

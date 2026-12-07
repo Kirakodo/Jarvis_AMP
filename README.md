@@ -287,10 +287,27 @@ normalen Gesprächen („Was stand in der Rechnung von …?“) und im Wissens-N
 die Datei selbst bleibt. Zusätzlich zieht Jarvis einzelne Fakten heraus (z. B. Adresse, Miete, Nebenkosten, Vermieter,
 Verträge, Fristen), die im Wissens-Netz am Dokument hängen. Passwörter, PINs und IBAN werden dabei nicht gespeichert.
 Schon früher gelernte Dokumente bekommen ihre Fakten nach und nach automatisch (alle 5 Minuten bis zu 2 Dokumente). Hinweis: „Lernen“ heißt hier Gedächtnis (Abschnitte mit Suche nach Bedeutung), das Sprachmodell
-selbst wird nicht neu trainiert. Über die Büroklammer oder das Gedächtnis-Fenster hochgeladene Dateien lernt Jarvis wie bisher sofort.
+selbst wird nicht neu trainiert. Über das Gedächtnis-Fenster hochgeladene Dateien lernt Jarvis wie bisher sofort.
 
 Technik: Seite `/doc` (`server/hud/assets/doc.html`), Dienste `/j/files/<id>` (Infos), `…/details` (Beschreibung,
 wird gespeichert), `…/ask` (Fragen), `…/learn` (Gedächtnis an/aus). Der ausgelesene Text liegt neben der Datei in `jarvis/data/files/`.
+
+### Gedanken (Aufgaben aufteilen)
+
+Jarvis teilt größere Aufgaben in einzelne **Gedanken** auf und arbeitet sie gleichzeitig ab.
+
+1. In der Unterhaltung auf die **Büroklammer** tippen und Dateien wählen (oder im Dokument-Fenster **Aufgabe stellen**).
+   Die Dateien stehen als Kärtchen über dem Eingabefeld.
+2. Aufgabe schreiben, z. B. „Wie viel muss ich insgesamt zahlen?“, und senden.
+3. Jarvis zeigt die Gedanken live in der Antwort: bei 5 Dateien 5 × **lesen**, 5 × **verarbeiten** (jeder wartet auf
+   „seine“ Datei) und 1 × **zusammenführen**. Ein Tipp auf einen Gedanken zeigt sein Ergebnis.
+4. Die fertige Antwort steht darunter, der erste Satz wird vorgelesen. Der Stopp-Knopf bricht alle Gedanken ab.
+
+Ohne Dateien: Lange Aufgaben (z. B. mit Aufzählung, „vergleiche …“, „plane …“) oder Nachrichten, die mit „Aufgabe:“
+beginnen, plant die KI in bis zu 8 Schritte, auch mit Websuche und Schritten, die auf andere warten. Lohnt sich das
+nicht, antwortet Jarvis ganz normal. Einstellungen → Gedächtnis und Lernen → **Gedanken**: „nur bei Dateien“ und wie
+viele Gedanken gleichzeitig laufen (Standard 4, weniger bei Fehler 429 der KI). Angehängte Dateien kommen nicht
+automatisch ins Gedächtnis. Technik: `/j/tasks` (Tabellen `tasks`, `thoughts` in `jarvis.db`).
 
 ### Android-App (ohne DuckDNS, ohne fremde Dienste)
 
@@ -493,7 +510,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Gedächtnis | Knopf **Gedächtnis**: neue Einträge prüfen (übernehmen oder ablehnen), alle Einträge suchen (nach Bedeutung, Art, Zeitraum), bearbeiten, zusammenführen, löschen. Jarvis lernt selbst aus Gesprächen, Notizen, Websuchen, wichtigen Mails und Dateien. „Was weißt du über …?“ antwortet mit Quellen, „Vergiss, dass …“ löscht nach Rückfrage. Passendes Wissen fließt in normale Gespräche ein. Die Einträge erscheinen auch im Wissens-Netz |
 | Verlauf fragen | „Worüber haben wir gestern gesprochen?“, „Was habe ich letzte Woche gemacht?“, „Was war am Montag?“. Jeden Abend um 23:50 schreibt Jarvis einen Tagebucheintrag. Unter **Verlauf**: exportieren (Text oder JSON) und löschen (alles, älter als 7 oder 30 Tage, heute) |
 | Dokument-Fenster | Datei aufs HUD oder auf den Mini-Kreis ziehen: Beschreibung, Fragen zum Dokument, „Ins Gedächtnis“ auf Knopfdruck. Siehe [Dokument-Fenster](#dokument-fenster) |
-| Dateien und Fotos | Büroklammer in der Unterhaltung oder Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). Fast alle Formate bis 25 MB (PDF, Office, Mails, Bilder, Audio, Video, Text), siehe [Dokument-Fenster](#dokument-fenster). Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
+| Gedanken | Büroklammer in der Unterhaltung: Dateien anhängen, Aufgabe schreiben. Jarvis teilt sie in Gedanken auf (je Datei lesen + verarbeiten, dann zusammenführen). Siehe [Gedanken](#gedanken-aufgaben-aufteilen) |
+| Dateien und Fotos | Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). Fast alle Formate bis 25 MB (PDF, Office, Mails, Bilder, Audio, Video, Text), siehe [Dokument-Fenster](#dokument-fenster). Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
 | Vorschläge | Kachel **Vorschläge**: Termine aus Mails eintragen, Mails archivieren oder einsortieren, Mail-Regeln, Home-Assistant-Automationen, eigenen Kalender anlegen, Aufgabenliste abgleichen. Ausgeführt wird erst nach „Ja“. Per Sprache: „Welche Vorschläge hast du?“, „Vorschlag 1 annehmen“ |
 | Mail-Wächter | Wichtige Mails meldet Jarvis per Ansage und Push. Sortierst du drei Mails eines Absenders gleich ein, schlägt er eine Regel vor, die er dann selbst ausführt |
 | HA-Aufgabenliste | Aufgaben gleichen sich jede Minute mit der Home-Assistant-To-do-Liste ab, in beide Richtungen |
