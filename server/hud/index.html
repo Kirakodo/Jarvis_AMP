@@ -1527,7 +1527,7 @@
 <div class="toast" id="toast"></div>
 <div class="doc-bg" id="doc-bg" hidden></div>
 <div class="doc-dlg" id="doc-dlg" hidden role="dialog" aria-label="Dokument"></div>
-<div class="drop-hint" id="drop-hint" hidden><div>Loslassen: Jarvis liest das Dokument<small>Danach kannst du dir eine Zusammenfassung zeigen lassen und Fragen stellen.</small></div></div>
+<div class="drop-hint" id="drop-hint" hidden><div>Loslassen: Jarvis liest das Dokument oder den Link<small>Danach kannst du dir eine Zusammenfassung zeigen lassen und Fragen stellen.</small></div></div>
 <div class="doc-offer" id="doc-offer" hidden></div>
 
 <script>
@@ -1919,6 +1919,9 @@ async function send(text, opts = {}) {
   const userMsg = { role: "user", content: text, time: nowTime() };
   history.push(userMsg); saveHistory(); renderMessages(); sfx("send");
   if (typeof mirrorMsg !== "undefined") mirrorMsg(userMsg);
+  // Link(s) in der Nachricht: Seite einlesen und damit arbeiten (Zusammenfassung oder Antwort auf die Frage)
+  const urls = typeof LINKS !== "undefined" ? LINKS.find(text) : [];
+  if (urls.length) { try { await LINKS.chat(text, urls); } catch (e) { setCore(""); toast("Link: " + e.message); } return; }
   // Timer, Notizen, Geräte, Mails, Termine, Websuche usw. erledigt der Server direkt (ohne Sprachmodell)
   setCore("thinking", "Prüft…");
   const said = typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null;
@@ -3158,7 +3161,9 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared"].includes
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
     if (START.get("doc")) DOC.open(START.get("doc"));
     const txt = START.get("text");
-    if (txt) { setMobileTab("chat"); const i = $("#input"); if (i) { i.value = txt; i.dispatchEvent(new Event("input")); i.focus(); } toast("Geteilter Text steht im Eingabefeld"); }
+    const shLinks = txt && START.get("doc") ? [] : LINKS.find(txt);
+    if (shLinks.length) { LINKS.many(shLinks, true, "geteilt"); }
+    else if (txt) { setMobileTab("chat"); const i = $("#input"); if (i) { i.value = txt; i.dispatchEvent(new Event("input")); i.focus(); } toast("Geteilter Text steht im Eingabefeld"); }
     if (START.get("shared") === "0") toast("Teilen hat nicht geklappt");
   }, 1200);
 }
@@ -4720,11 +4725,11 @@ const DOC = {
     }
     if (got.length) this.offer(got);
   },
-  offer(got) {
+  offer(got, note) {
     const box = $("#doc-offer"), d = got[0], n = got.length;
-    box.innerHTML = (n > 1 ? `<b>${n} Dateien</b> habe ich. Soll ich sie dir zusammenfassen? Du kannst Fragen dazu stellen oder alle auf einmal ins Gedächtnis nehmen.`
+    box.innerHTML = note ? note + `<div class="row"><button class="small-btn" data-x="later">Später</button><button class="small-btn" data-x="learn">${n > 1 ? "Alle ins Gedächtnis" : "Ins Gedächtnis"}</button><button class="small-btn" data-x="open">Öffnen</button></div>` : ((n > 1 ? `<b>${n} Dateien</b> habe ich. Soll ich sie dir zusammenfassen? Du kannst Fragen dazu stellen oder alle auf einmal ins Gedächtnis nehmen.`
       : `<b>„${escapeHtml(d.name)}“</b> habe ich. Soll ich es dir zusammenfassen? Danach kannst du Fragen dazu stellen.`) +
-      `<div class="row"><button class="small-btn" data-x="later">Später</button>${n > 1 ? '<button class="small-btn" data-x="learn">Alle ins Gedächtnis</button>' : ""}<button class="small-btn" data-x="open">Öffnen</button></div>`;
+      `<div class="row"><button class="small-btn" data-x="later">Später</button>${n > 1 ? '<button class="small-btn" data-x="learn">Alle ins Gedächtnis</button>' : ""}<button class="small-btn" data-x="open">Öffnen</button></div>`);
     box.hidden = false; SFX.play("confirm");
     box.onclick = e => { const x = e.target.dataset.x; if (!x) return; box.hidden = true; clearTimeout(this._t);
       if (x === "open") this.open(got.map(g => g.id)); else if (x === "learn") this.learnAll(got); };
@@ -4757,6 +4762,50 @@ const DOC = {
     $("#doc-dlg").hidden = false; $("#doc-bg").hidden = false;
   },
   close() { $("#doc-dlg").hidden = true; $("#doc-bg").hidden = true; $("#doc-dlg").innerHTML = ""; if (!$("#mem-dlg").hidden) FILES.load(); },
+};
+/* ---------- Links: Webseite, Datei-Link oder Video wie ein Dokument ---------- */
+const LINK_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/gi;
+const LINKS = {
+  find(text) { return [...new Set(String(text || "").match(LINK_RE) || [])].slice(0, 5); },
+  async add(url, origin = "link") {
+    try {
+      const r = await jpost("/j/files/url", { url, origin }); const j = await r.json().catch(() => ({}));
+      return j.ok ? j : { ok: false, msg: j.msg || j.detail || "Link nicht lesbar" };
+    } catch { return { ok: false, msg: "Server nicht erreichbar" }; }
+  },
+  // Link(s) in der Unterhaltung: einlesen, dann Frage dazu beantworten (ohne Frage: Kurzfassung)
+  async chat(text, urls) {
+    setCore("thinking", "Liest den Link…");
+    let q = text; for (const u of urls) q = q.split(u).join(" ");
+    q = q.replace(/\s+/g, " ").trim();
+    if (q.replace(/[^\p{L}\p{N}]/gu, "").length < 4) q = "Fasse kurz zusammen, worum es geht (3 bis 5 Sätze), und nenne das Wichtigste.";
+    const got = [], parts = [], says = [];
+    for (const u of urls) {
+      const j = await this.add(u, "chat");
+      if (!j.ok) { parts.push(`**${u}**\n\n${j.msg}`); says.push(j.msg); continue; }
+      got.push({ id: j.id, name: j.name });
+      let a = "";
+      try { const r = await (await jpost(`/j/files/${j.id}/ask`, { q, history: [] })).json(); a = r.text || ""; } catch { a = "Server nicht erreichbar."; }
+      parts.push((urls.length > 1 ? `**${j.name}**\n\n` : "") + a); says.push(a);
+    }
+    showAnswer({ display: parts.join("\n\n"), say: says.join(" ") });
+    if (got.length) this.offerAfter(got);
+    return true;
+  },
+  offerAfter(got) {
+    DOC.offer(got, got.length > 1 ? `<b>${got.length} Links</b> habe ich gelesen. Im Dokument-Fenster kannst du mehr dazu fragen.`
+      : `<b>„${escapeHtml(got[0].name)}“</b> habe ich gelesen. Im Dokument-Fenster kannst du mehr dazu fragen.`);
+  },
+  async many(urls, open, origin) {
+    const got = [];
+    for (const u of urls) {
+      toast(`Lese ${u.replace(/^https?:\/\//, "").slice(0, 60)}…`);
+      const j = await this.add(u, origin);
+      if (j.ok) got.push({ id: j.id, name: j.name }); else { SFX.play("error"); toast(j.msg); }
+    }
+    if (!got.length) return;
+    if (open) DOC.open(got.map(g => g.id)); else DOC.offer(got);
+  },
 };
 $("#doc-bg").addEventListener("click", () => DOC.close());
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#doc-dlg").hidden) DOC.close(); });
@@ -5080,14 +5129,19 @@ document.addEventListener("keydown", e => {
 });
 $("#mem-q").addEventListener("input", () => { clearTimeout(MEM._t); MEM._t = setTimeout(() => MEM.load(), 300); });
 // Dateien in die Unterhaltung ziehen
-document.addEventListener("dragover", e => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+document.addEventListener("dragover", e => { if (e.dataTransfer && [...e.dataTransfer.types].some(t => t === "Files" || t === "text/uri-list")) e.preventDefault(); });
 // Dateien irgendwo aufs HUD ziehen: im Gedächtnis-Fenster direkt lernen, sonst Dokument-Fenster anbieten
 let dropN = 0;
-const dragFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+const dragFiles = e => e.dataTransfer && [...e.dataTransfer.types].some(t => t === "Files" || t === "text/uri-list") && !e.target.closest?.("textarea, input");
 document.addEventListener("dragenter", e => { if (!dragFiles(e)) return; dropN++; document.body.classList.add("file-over"); $("#drop-hint").hidden = !$("#mem-dlg").hidden; });
 document.addEventListener("dragleave", () => { if (--dropN > 0) return; dropN = 0; document.body.classList.remove("file-over"); $("#drop-hint").hidden = true; });
 document.addEventListener("drop", e => {
   dropN = 0; document.body.classList.remove("file-over"); $("#drop-hint").hidden = true;
+  if (e.dataTransfer && !e.dataTransfer.files.length && !e.target.closest("textarea, input")) {
+    const urls = LINKS.find(e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain"));
+    if (urls.length) { e.preventDefault(); LINKS.many(urls, false, "link"); }
+    return;
+  }
   if (!e.dataTransfer || !e.dataTransfer.files.length) return; e.preventDefault();
   if (e.target.closest("#mem-dlg")) FILES.upload([...e.dataTransfer.files]); else DOC.drop([...e.dataTransfer.files]);
 });

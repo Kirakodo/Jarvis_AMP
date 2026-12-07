@@ -216,6 +216,11 @@ Fast jede Datei bis 25 MB einfach auf Jarvis ziehen (nur Programme wie `.exe` le
 | Audio und Video | MP3, WAV, M4A, OGG, MP4, MOV, WEBM: Beschreibung und Abschrift (braucht Gemini-Schlüssel, höchstens 18 MB) |
 | Sonstiges | Code- und Konfig-Dateien, jede andere Textdatei. Unbekannte Formate: Jarvis liest, was an Text drin ist |
 
+**Gescannte PDFs** (nur Bilder, kein Text drin, z. B. ein eingescannter Aushang): Jarvis schickt jede Seite als Bild an
+die externe KI (Claude, ChatGPT … oder Gemini direkt als PDF) bzw. an das lokale Bild-Modell und lässt den Text wörtlich
+abschreiben. Ohne KI nimmt er die Texterkennung (Tesseract), falls installiert. Höchstens 30 Seiten (`JARVIS_SCAN_PAGES`).
+Fotos von Briefen oder Rechnungen werden genauso vollständig abgeschrieben.
+
 Alte Office-Formate (`.doc`, `.xls`, `.ppt`) liest Jarvis am besten, wenn auf dem Server LibreOffice oder antiword installiert ist, sonst nimmt er die lesbaren Textstücke.
 
 So geht's:
@@ -223,6 +228,12 @@ So geht's:
 - **Am PC im Mini-Modus** auf den Kreis unten rechts (siehe oben).
 - **Im normalen HUD** irgendwohin ins Fenster. Unten rechts fragt Jarvis „Soll ich es dir zusammenfassen?“, **Öffnen** zeigt das Fenster.
 - Später wieder öffnen: **Gedächtnis → Dateien und Fotos → Öffnen**.
+
+**Links:** Einen Link in die Unterhaltung schreiben (z. B. „Was steht hier drin? https://…“), aufs HUD oder den Mini-Kreis
+ziehen, im Dokument-Fenster **+ Link** oder am Handy aus dem Browser an Jarvis teilen. Jarvis liest die Seite (nur den
+Hauptinhalt, ohne Menüs), beantwortet die Frage bzw. fasst sie zusammen und bietet **Öffnen** und **Ins Gedächtnis** an.
+Datei-Links (PDF, Word, Bilder …) werden wie hochgeladene Dateien gelesen, YouTube-Videos mit Gemini-Schlüssel angesehen.
+Seiten, die eine Anmeldung brauchen, und Adressen im Heimnetz kann Jarvis nicht abrufen.
 
 **Mehrere Dateien auf einmal:** Beliebig viele Dateien gleichzeitig ziehen (am PC auch einen ganzen Ordner auf den Kreis,
 höchstens 100 Dateien), am Handy über **Mehr → Dokument** mehrere auswählen oder aus einer App mehrere teilen. Im Fenster

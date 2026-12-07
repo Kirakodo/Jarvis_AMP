@@ -72,6 +72,7 @@
   <img src="/assets/logo.svg" alt="">
   <h1 id="name">Dokument<small id="meta">wird geladen…</small></h1>
   <button class="btn" id="add" title="Weitere Dateien hinzufügen (mehrere auf einmal möglich)">+ Dateien</button>
+  <button class="btn" id="add-link" title="Link einfügen: Webseite, Datei-Link oder Video">+ Link</button>
   <button class="btn" id="learn-all" hidden title="Alle Dateien dieser Liste ins Gedächtnis aufnehmen">Alle ins Gedächtnis</button>
   <a class="btn" id="raw" target="_blank" rel="noopener" title="Originaldatei öffnen">Original</a>
   <button class="btn" id="learn" title="Inhalt in Jarvis' Gedächtnis aufnehmen oder wieder herausnehmen">Ins Gedächtnis</button>
@@ -94,7 +95,7 @@
     <form id="ask"><textarea id="q" placeholder="Frage stellen… (Enter senden)"></textarea><button class="btn" type="submit">Fragen</button></form>
   </section>
 </main>
-<div class="drop" id="drop" hidden>Loslassen: Jarvis liest die Dateien</div>
+<div class="drop" id="drop" hidden>Loslassen: Jarvis liest die Dateien oder den Link</div>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
@@ -181,7 +182,8 @@ async function load() {
   document.title = "Jarvis · " + doc.name;
   $("#name").firstChild.textContent = doc.name;
   $("#meta").textContent = `${new Date(doc.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${kb(doc.size)}${doc.how ? " · " + doc.how : ""}`;
-  $("#raw").href = `/j/files/${id}/raw`;
+  $("#raw").href = doc.url || `/j/files/${id}/raw`;
+  $("#raw").textContent = doc.url ? "Webseite" : "Original";
   if (doc.image) { $("#img").src = `/j/files/${id}/raw`; $("#img").hidden = false; }
   setLearn();
   if (doc.status === "verarbeite") { $("#desc").innerHTML = '<span class="hint dots">Jarvis liest das Dokument</span>'; setTimeout(() => { if (want === id) load(); }, 2000); return; }
@@ -274,17 +276,42 @@ async function addFiles(list) {
   if (EMBED) parent.postMessage({ jarvisDoc: "changed" }, location.origin);
 }
 $("#add").addEventListener("click", () => $("#pick").click());
+// Links (Webseite, PDF-Link, Video): eingelesen wie eine Datei
+async function addLinks(urls) {
+  urls = [...new Set(urls)]; if (!urls.length) return;
+  let first = 0, bad = [];
+  for (let k = 0; k < urls.length; k++) {
+    $("#meta").textContent = `Lese Link ${k + 1}/${urls.length}: ${urls[k]}`;
+    try {
+      const j = await api("/j/files/url", { url: urls[k], origin: "dokument" });
+      if (!j.ok) { bad.push(`${urls[k]}: ${j.msg || "nicht lesbar"}`); continue; }
+      if (!ids.includes(j.id)) ids.push(j.id);
+      DOCS.set(j.id, { ...(DOCS.get(j.id) || {}), name: j.name, status: j.status });
+      first = first || j.id; renderDocs();
+    } catch (e) { bad.push(`${urls[k]}: ${e.message}`); }
+  }
+  if (bad.length) alert("Nicht gelesen:\n" + bad.join("\n"));
+  if (first) { if (first === id) load(); else if (id && doc) show(first); else { id = first; setUrl(); load(); } refreshAll(); }
+  else if (doc) $("#meta").textContent = "";
+  if (EMBED) parent.postMessage({ jarvisDoc: "changed" }, location.origin);
+}
+const findLinks = t => String(t || "").match(/https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/gi) || [];
+$("#add-link").addEventListener("click", () => {
+  const t = prompt("Link einfügen (Webseite, PDF-Link oder Video). Mehrere mit Leerzeichen trennen:");
+  const urls = findLinks(t); if (t && !urls.length) alert("Das ist kein Link (muss mit http:// oder https:// beginnen)."); addLinks(urls);
+});
 $("#pick").addEventListener("change", e => { const fl = [...e.target.files]; e.target.value = ""; addFiles(fl); });
 $("#docs").addEventListener("click", e => { const b = e.target.closest("button[data-id]"); if (b) show(+b.dataset.id); });
 let dragN = 0;
-const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].some(t => t === "Files" || t === "text/uri-list") && !e.target.closest?.("textarea");
 document.addEventListener("dragenter", e => { if (hasFiles(e)) { dragN++; $("#drop").hidden = false; } });
 document.addEventListener("dragleave", () => { if (--dragN <= 0) { dragN = 0; $("#drop").hidden = true; } });
 document.addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });
 document.addEventListener("drop", e => {
   dragN = 0; $("#drop").hidden = true;
-  if (!hasFiles(e) || !e.dataTransfer.files.length) return; e.preventDefault();
-  addFiles(e.dataTransfer.files);
+  if (!hasFiles(e)) return;
+  if (!e.dataTransfer.files.length) { const u = findLinks(e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain")); if (u.length) { e.preventDefault(); addLinks(u); } return; }
+  e.preventDefault(); addFiles(e.dataTransfer.files);
 });
 setUrl(); renderDocs(); if (ids.length > 1) refreshAll();
 load();
