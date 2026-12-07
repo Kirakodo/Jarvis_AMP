@@ -267,6 +267,11 @@ dann **Standard-App für digitalen Assistenten → Jarvis**. Danach startet Jarv
 Home-Taste (oder Wischen aus der unteren Ecke) und hört sofort zu. Auch die Taste am Headset (Sprachbefehl) öffnet Jarvis.
 Ein „Hey Jarvis“ bei ausgeschaltetem Display gibt es nicht, das dürfen nur System-Assistenten.
 
+**Im Hintergrund:** Nach dem ersten Öffnen läuft Jarvis als Dienst weiter (dauerhafte Benachrichtigung „Jarvis ist verbunden“)
+und meldet jede Minute die Werte des Handys (Akku, RAM, Speicher, Netz) an den Server, auch bei geschlossener App und nach
+einem Neustart. **Beenden** in der Benachrichtigung stoppt den Dienst bis zum nächsten Öffnen. Falls das Handy den Dienst
+trotzdem beendet: Einstellungen → Apps → Jarvis → Akku → **Nicht eingeschränkt**.
+
 Selten Updates nötig: Die App ist nur ein Fenster mit Zertifikat-Prüfung. Alles andere kommt vom Server,
 neue HUD-Funktionen gehen also ohne App-Update. Das HUD sieht die App an `window.JarvisApp`
 (`api()` (2), `version()`, `openAssistantSettings()`, `notify(titel, text)`, `vibrate(ms)`, `keepScreenOn(an)`, `openExternal(url)`, `toast(text)`, `openSetup()`).
