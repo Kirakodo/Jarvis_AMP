@@ -4576,7 +4576,7 @@ const WB = (() => {
   }
   function load(hash) {
     const f = fr();
-    const src = h => "/weltblick/?lang=de" + (h && h !== "#" ? h : "");  // Globus auf Deutsch
+    const src = h => "/weltblick/?lang=de&welcome=0&intro=0" + (h && h !== "#" ? h : "");  // Globus auf Deutsch
     if (!S.loaded) { f.src = src(hash); S.loaded = true; return; }
     if (hash && hash !== "#") { try { f.contentWindow.location.hash = hash; } catch { f.src = src(hash); } }
   }

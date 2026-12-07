@@ -44,6 +44,8 @@ Schiffe, Erdbeben, Brände, Wetter (Wolken, Regenradar, Blitze, Wind, Wirbelstü
 Radio, Nachrichten, Verkehr, Infrastruktur und mehr. Grundlage ist das Open-Source-Projekt
 [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) von Bilawal Sidhu (MIT-Lizenz, © 2026 Bilawal Sidhu).
 Der Name „God's Eye View“ ist eine Marke seiner Inhaber; Jarvis nennt die Seite deshalb „Weltblick“.
+Der Globus ist komplett auf Deutsch und im Jarvis-Look (Farben, Schriften, Logo); Begrüßungs- und Hinweisfenster sind aus.
+Die Anpassungen liegen in `server/weltblick/` (`jarvis.css`, `jarvis.js`, `de-extra.json` für fehlende deutsche Texte).
 
 **Fragen:** Einfach Jarvis fragen, z. B. „Was fliegt gerade über mir?“, „Gab es heute Erdbeben?“, „Wo ist die ISS?“,
 „Welche Schiffe sind vor Hamburg?“. Jarvis holt die Daten über die Werkzeuge des Weltblicks (`/mcp`), antwortet kurz und
@@ -54,10 +56,11 @@ Am besten klappt das mit einer externen KI (Einstellungen > Verbindungen); das l
 
 **Einrichten (einmalig):**
 1. In AMP die Jarvis-Instanz **stoppen**.
-2. **Update** klicken. Jarvis lädt dabei Node.js 24 und den Weltblick (ca. 600 MB, beim ersten Mal einige Minuten).
+2. **Update** klicken. Jarvis lädt dabei Node.js 24 und den Weltblick (ca. 600 MB, beim ersten Mal 5–15 Minuten).
+   Während die Pakete installiert werden, bleibt die Konsole ruhig. Einfach warten, nichts abbrechen.
 3. **Start** klicken. In der Konsole steht „Weltblick startet“. Nach ein, zwei Minuten ist der Globus im HUD da.
 
-**Schlüssel (optional, alle kostenlos):** Im Globus unten rechts **Power Up**. Wichtig sind:
+**Schlüssel (optional, alle kostenlos):** Im Globus unten rechts **Startklar · … Schlüssel offen**. Wichtig sind:
 Cesium ion (fotorealistisches 3D), AISStream (Schiffe), NASA FIRMS (aktive Brände). Die Schlüssel liegen in
 `jarvis/weltblick/app/.env` und bleiben bei Updates erhalten. Die eigene Sprachsteuerung des Globus braucht einen
 OpenAI- oder Gemini-Schlüssel; Jarvis selbst braucht das nicht.
