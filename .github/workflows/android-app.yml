@@ -7,6 +7,11 @@
 # Signatur: Damit sich neue Versionen über die alte installieren lassen, braucht es immer denselben Schlüssel.
 # Secret JARVIS_KEYSTORE_B64 (Settings -> Secrets and variables -> Actions) = Schlüsseldatei als Base64.
 # Fehlt das Secret, wird ein Wegwerf-Schlüssel benutzt (dann muss man vor dem nächsten Update deinstallieren).
+#
+# Eigene Website (optional, z. B. https://devsven.de/Key/Jarvis/downloads/jarvis.apk), per SSH wie bei ChallengeMe:
+#   SSH_HOST, SSH_USER, SSH_PASSWORD  – Strato-SSH-Zugang
+#   JARVIS_WEB_DIR                    – Ordner auf dem Webspace, vom SSH-Startordner aus (ohne ~/), z. B. Key/Jarvis
+# Fehlt eins davon, wird nur das GitHub-Release gemacht.
 name: Android-App
 
 on:
@@ -78,3 +83,25 @@ jobs:
           else
             gh release create android-app "$RUNNER_TEMP/jarvis.apk" --title "Jarvis Android-App" --notes "$NOTE" --target "$GITHUB_SHA"
           fi
+
+      - name: Auf die eigene Website hochladen (<Ordner>/downloads/jarvis.apk)
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+          WEB_DIR: ${{ secrets.JARVIS_WEB_DIR }}
+        run: |
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSHPASS" ] || [ -z "$WEB_DIR" ]; then
+            echo "Website-Upload übersprungen (Secrets SSH_HOST, SSH_USER, SSH_PASSWORD, JARVIS_WEB_DIR fehlen)."
+            exit 0
+          fi
+          D=$(echo "$WEB_DIR" | sed 's#^~*/*##;s#/*$##')
+          sudo apt-get install -y -qq sshpass >/dev/null
+          SSH="sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30"
+          R="$SSH_USER@$SSH_HOST"
+          $SSH "$R" "mkdir -p ~/$D/downloads && cat > ~/$D/downloads/jarvis.apk.neu && mv ~/$D/downloads/jarvis.apk.neu ~/$D/downloads/jarvis.apk" < "$RUNNER_TEMP/jarvis.apk"
+          printf '%s\n' '# APK-Download: richtiger Dateityp, damit Android die Datei als App erkennt' 'Options -Indexes' \
+            'AddType application/vnd.android.package-archive .apk' '<FilesMatch "\.apk$">' '  Header set Content-Disposition "attachment"' '</FilesMatch>' \
+            | $SSH "$R" "cat > ~/$D/downloads/.htaccess"
+          echo "${GITHUB_RUN_NUMBER}" | $SSH "$R" "cat > ~/$D/downloads/version.txt"
+          echo "APK hochgeladen nach ~/$D/downloads/jarvis.apk"

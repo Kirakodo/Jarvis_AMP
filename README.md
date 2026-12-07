@@ -258,6 +258,9 @@ Bauen: GitHub Actions **Android-App** (`.github/workflows/android-app.yml`, Code
 in `android/` und legt die APK im Release `android-app` ab. Damit sich Updates über die alte App installieren lassen,
 braucht es immer denselben Schlüssel: Secret `JARVIS_KEYSTORE_B64` (Schlüsseldatei als Base64, Passwort `jarvis-app`,
 Alias `jarvis`; anderes Passwort über Secret `JARVIS_KEYSTORE_PASS`). Schlüsseldatei gut aufheben, ohne sie gehen keine Updates.
+Zusätzlich auf die eigene Website (Strato, per SSH wie bei ChallengeMe): Secrets `SSH_HOST`, `SSH_USER`, `SSH_PASSWORD`
+und `JARVIS_WEB_DIR` (Ordner vom SSH-Startordner aus, z. B. `Key/Jarvis`). Dann liegt die APK zusätzlich unter
+`<Ordner>/downloads/jarvis.apk` (mit `.htaccess` für den richtigen Dateityp und `version.txt`).
 
 ### Handy-App im Browser (PWA)
 
