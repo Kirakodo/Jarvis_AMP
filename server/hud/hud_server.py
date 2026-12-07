@@ -8953,6 +8953,9 @@ def _set_topic(fid: int, topic: str, detail: str, about: str, known: dict[str, s
     return True
 
 
+_known_map_cache: dict[str, str] = {}
+
+
 def _known_map() -> dict[str, str]:
     return {_tkey(t): t for t in _topics_known(2000)}
 
@@ -9026,7 +9029,8 @@ async def mem_organize(batches: int = 3, size: int = 40) -> dict:
     ph = ",".join("?" * len(_ORG_SKIP_KINDS))
     for _ in range(batches):
         rows = [r for r in _q(f"SELECT id, text, ref FROM facts WHERE topic IS NULL AND status!='abgelehnt' AND kind NOT IN ({ph}) "
-                              "ORDER BY ts DESC LIMIT 400", _ORG_SKIP_KINDS) if not _FILE_CHUNK_RE.match(r["ref"] or "")][:size]
+                              "AND (ref IS NULL OR ref NOT LIKE 'cal:%') ORDER BY ts DESC LIMIT 400", _ORG_SKIP_KINDS)
+                if not _FILE_CHUNK_RE.match(r["ref"] or "")][:size]
         if not rows:
             break
         known_list = _topics_known(200)
@@ -9052,7 +9056,8 @@ async def mem_organize(batches: int = 3, size: int = 40) -> dict:
     for r in _q("SELECT lower(text) AS t, COUNT(*) AS n, MIN(id) AS keep FROM facts GROUP BY lower(text) HAVING n > 1 LIMIT 500"):
         _q("DELETE FROM facts WHERE lower(text)=? AND id!=?", (r["t"], r["keep"]))
         out["doppelt"] += r["n"] - 1
-    out["offen"] = len([r for r in _q(f"SELECT ref FROM facts WHERE topic IS NULL AND status!='abgelehnt' AND kind NOT IN ({ph})",
+    out["offen"] = len([r for r in _q(f"SELECT ref FROM facts WHERE topic IS NULL AND status!='abgelehnt' AND kind NOT IN ({ph}) "
+                                      "AND (ref IS NULL OR ref NOT LIKE 'cal:%')",
                                       _ORG_SKIP_KINDS) if not _FILE_CHUNK_RE.match(r["ref"] or "")])
     if out["geordnet"] or out["doppelt"]:
         _graph_cache["t"] = 0.0
@@ -9122,15 +9127,15 @@ def _topic_lines(ids: list[int], limit: int = 14) -> str:
     allt = list(tops | abouts)[:8]
     out = []
     for t in allt:
-        rows = _q("SELECT detail, about, source, ts FROM facts WHERE lower(topic)=lower(?) AND status!='abgelehnt' AND detail!='' "
-                  "ORDER BY ts DESC LIMIT ?", (t, limit))
+        rows = _q("SELECT id, detail, text, about FROM facts WHERE lower(topic)=lower(?) AND status!='abgelehnt' AND detail!='' "
+                  "ORDER BY ts DESC LIMIT 300", (t,))
         if rows:
+            abouts = {r["about"] for r in rows if r["about"]}
             parts = []
-            for r in rows:
-                p = r["detail"] + (f" (zu {r['about']})" if r["about"] else "")
-                if p not in parts:
-                    parts.append(p)
-            out.append(f"- {t}: " + "; ".join(parts))
+            for _, label, _info in _collapse_details([(r["id"], r["detail"], r["text"]) for r in rows]):
+                if label not in parts:
+                    parts.append(label)
+            out.append(f"- {t}: " + "; ".join(parts[:limit]) + (f" (zu {', '.join(sorted(abouts))})" if abouts else ""))
     return ("Zusammenhänge im Gedächtnis (alles zum selben Thema):\n" + "\n".join(out)) if out else ""
 
 
@@ -9167,6 +9172,100 @@ async def mem_answer(q: str, probe: str = "", hits: list | None = None) -> dict:
     except Exception as exc:  # noqa: BLE001
         print(f"Gedächtnis-Antwort: {exc}", flush=True)
     return await _mem_answer_org(q, probe, hits)
+
+
+
+# ----- Wiederkehrende Angaben zusammenfassen (z. B. "Einnahme Fr 11.12.2026 20:00 Uhr" x 40 -> ein Knoten) -----
+_DATE_RE = _re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{2,4})\b")
+_TIME_RE = _re.compile(r"\b(\d{1,2})(?:[:.](\d{2})\b(?:\s*uhr)?|\s*uhr\b)", _re.I)
+
+
+def _times(text: str) -> list[str]:
+    text = _DATE_RE.sub(" ", text or "")
+    return [f"{int(m.group(1)):02d}:{m.group(2) or '00'}" for m in _TIME_RE.finditer(text) if int(m.group(1)) < 24]
+_WD_RE = _re.compile(r"\b(mo|di|mi|do|fr|sa|so|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b\.?,?", _re.I)
+_MONTHS_DE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+
+
+def _date_of(text: str):
+    m = _DATE_RE.search(text or "")
+    if not m:
+        return None
+    d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        return _dt.date(y + 2000 if y < 100 else y, mo, d)
+    except ValueError:
+        return None
+
+
+def _repeat_base(text: str) -> str:
+    t = _re.sub(r"\([^)]*\)", " ", _DATE_RE.sub(" ", text or ""))
+    t = _TIME_RE.sub(" ", t)
+    t = _WD_RE.sub(" ", t)
+    t = _re.sub(r"\b(am|um|uhr|termin|den|ab)\b", " ", t, flags=_re.I)
+    return _re.sub(r"[\s,.:;·–-]+", " ", t).strip()
+
+
+def _collapse_details(items: list[tuple], min_n: int = 3) -> list[tuple]:
+    """items: (key, detail, full_text). Gibt (keys, label, info) zurueck. Angaben mit Datum und gleichem Rest
+    (z. B. "Einnahme") werden ab min_n zu einer Zeile: "Einnahme täglich 08:00 + 20:00 Uhr (11.12.–31.12.2026)"."""
+    groups: dict[str, list] = {}
+    single = []
+    for key, det, full in items:
+        d = _date_of(det) or _date_of(full)
+        if d:
+            groups.setdefault(_repeat_base(det).lower() or "termin", []).append((key, det, full, d))
+        else:
+            single.append(([key], det, full))
+    # Ohne Datum: gleiche Angabe zu verschiedenen Uhrzeiten ("Einnahme 18 Uhr", "Einnahme 22 Uhr") -> eine Zeile,
+    # fast gleiche Saetze -> eine Zeile (die anderen stehen in den Details)
+    out: list[tuple] = []
+    tgroups: dict[str, list] = {}
+    rest = []
+    for keys, det, full in single:
+        if _TIME_RE.search(det) and _repeat_base(det):
+            tgroups.setdefault(_repeat_base(det).lower(), []).append((keys, det, full))
+        else:
+            rest.append((keys, det, full))
+    for base, lst in tgroups.items():
+        if len(lst) < 2:
+            rest += lst
+            continue
+        times = sorted({t for x in lst for t in _times(x[1])})
+        out.append(([k for x in lst for k in x[0]], f"{_repeat_base(lst[0][1])} {' + '.join(times)} Uhr", "\n".join(x[2] for x in lst)))
+    for keys, det, full in rest:
+        low = det.lower()
+        toks = set(_re.findall(r"\w+", low))
+        hit = None
+        for i, o in enumerate(out):
+            ot = set(_re.findall(r"\w+", o[1].lower()))
+            if _difflib.SequenceMatcher(None, low, o[1].lower()).ratio() > 0.85 or (toks and ot and (toks <= ot or ot <= toks) and min(len(toks), len(ot)) >= 2):
+                hit = i
+                break
+        if hit is not None:
+            o = out[hit]
+            out[hit] = (o[0] + list(keys), o[1] if len(o[1]) >= len(det) else det, o[2] + "\n" + full)
+            continue
+        out.append((list(keys), det, full))
+    for base, lst in groups.items():
+        if len(lst) < min_n:
+            out += [([k], det, full) for k, det, full, _ in lst]
+            continue
+        days = sorted({x[3] for x in lst})
+        times = sorted({t for x in lst for t in (_times(x[1]) or _times(x[2]))[:1]})
+        name = _repeat_base(lst[0][1]) or "Termine"
+        span = (days[-1] - days[0]).days + 1
+        how = "täglich" if span == len(days) and len(days) >= 3 else f"an {len(days)} Tagen"
+        rng = f"{days[0]:%d.%m.}–{days[-1]:%d.%m.%Y}" if days[0] != days[-1] else f"{days[0]:%d.%m.%Y}"
+        label = f"{name} {how}" + (f" {' + '.join(times)} Uhr" if times else "") + f" ({rng})"
+        by_month: dict[tuple, list] = {}
+        for d in days:
+            by_month.setdefault((d.year, d.month), []).append(d.day)
+        info = "\n".join(f"{_MONTHS_DE[m - 1]} {y}: " + ", ".join(f"{x}." for x in ds) for (y, m), ds in sorted(by_month.items()))
+        if times:
+            info += f"\nUhrzeiten: {', '.join(times)}"
+        out.append(([x[0] for x in lst], label, info))
+    return out
 
 
 # ----- Wissens-Netz als Pfad: Nutzer -> Dokument/Quelle -> Thema -> Detail -----
@@ -9227,6 +9326,10 @@ def _build_graph() -> dict:  # noqa: F811
 
     shown = 0
     later = []
+    tdet: dict[int, list] = {}  # Thema -> Details (werden unten zusammengefasst)
+    global _known_map_cache
+    _known_map_cache = _known_map()
+    known_keys = sorted((k for k in _known_map_cache if len(k) >= 4), key=len, reverse=True)
     for r in rows:
         ref = r["ref"] or ""
         m = _FILE_CHUNK_RE.match(ref)
@@ -9237,21 +9340,37 @@ def _build_graph() -> dict:  # noqa: F811
         parent = doc(fm.group(1)) if fm else None
         if parent is None:
             parent = src(r["source"] or FACT_KINDS.get(r["kind"], "Gedächtnis"))
-        if r["topic"]:
-            ti = topic(r["topic"], r["kind"])
+        tname, tdetail = r["topic"], r["detail"]
+        if not tname and ref.startswith("cal:"):  # Kalender-Termin: Thema aus dem Titel (bekanntes Thema bevorzugt)
+            m2 = _re.search(r"„([^“]+)“", r["text"])
+            title = (m2.group(1) if m2 else "").strip()
+            low = title.lower()
+            tname = next((topics_name for k in known_keys if k in low for topics_name in [_known_map_cache.get(k, title)]), title)
+            tdetail = ("Termin " + _re.sub(r"\s*\(Kalender[^)]*\)", "", r["text"].split("“", 1)[-1]).strip(" .")) if m2 else r["text"]
+        if tname:
+            ti = topic(tname, r["kind"])
             link(parent, ti, 1.2)
             if r["about"]:
                 link(ti, topic(r["about"], "fakt"), 1.2)
-            if shown < GRAPH_MAX_FACTS:
-                di = add("f:" + str(r["id"]), r["detail"] or r["text"], "erinnerung", f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}")
-                link(ti, di, 1.0)
-                later.append((di, r["text"], ti))
-                shown += 1
+            tdet.setdefault(ti, []).append((r["id"], tdetail or r["text"], r["text"], r["kind"]))
         elif shown < GRAPH_MAX_FACTS:
             typ = {"person": "person", "datei": "ding", "foto": "ding", "projekt": "thema"}.get(r["kind"], "erinnerung")
             fi = add("f:" + str(r["id"]), r["text"], typ, f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}")
             link(parent, fi, 1.0)
             later.append((fi, r["text"], None))
+            shown += 1
+    for ti, items in tdet.items():
+        kinds = {x[0]: x[3] for x in items}
+        texts = {x[0]: x[2] for x in items}
+        for keys, label, info in _collapse_details([(x[0], x[1], x[2]) for x in items]):
+            if shown >= GRAPH_MAX_FACTS:
+                break
+            if len(keys) > 1:
+                di = add("fg:" + str(keys[0]), label, "erinnerung", f"{len(keys)} Einträge zusammengefasst\n{info}")
+            else:
+                di = add("f:" + str(keys[0]), label, "erinnerung", f"{FACT_KINDS.get(kinds[keys[0]], kinds[keys[0]])} · {texts[keys[0]]}")
+                later.append((di, texts[keys[0]], ti))
+            link(ti, di, 1.0)
             shown += 1
     # Automatisch verlinken: nennt ein Eintrag ein anderes Thema, haengt er auch dort dran
     names = [(k, i) for k, i in topics.items() if len(k) >= 4][:1500]
