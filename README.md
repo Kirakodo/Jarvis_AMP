@@ -6,6 +6,11 @@ Jarvis (OpenJarvis) läuft als Instanz in CubeCoders AMP. Das Gehirn sitzt auf d
 der PC erkennt Sprache lokal und schickt nur Text. Jarvis ist per HTTPS von überall erreichbar,
 ohne VPN-App auf Handy oder PC, und mit Passwort geschützt.
 
+**Was Jarvis kann (kurz):** Gespräche per Stimme oder Text (externe KI zuerst, lokales Modell als Ersatz),
+dauerhaftes Gedächtnis, das mit der Zeit dazulernt, Dokumente per Drag & Drop zusammenfassen und dazu Fragen beantworten,
+Mails, Kalender, Home Assistant, GitHub, Überwachung von Websites und eigenen Apps, Morgen-Briefing, Wissens-Netz,
+HUD für PC (mit Mini-Modus) und Handy. Alles im Detail unter [Funktionen im HUD](#funktionen-im-hud).
+
 | Wo | Was |
 | --- | --- |
 | Server (AMP-Instanz) | OpenJarvis-Server, Ollama (`qwen3.5:2b`), Gedächtnis, Piper-Stimme, HUD für das Handy |
@@ -153,9 +158,32 @@ In `%USERPROFILE%\.openjarvis\`:
 - Der Kreis leuchtet je nach Zustand: Cyan = bereit, Grün = hört zu, Violett = denkt nach, hell pulsierend = spricht,
   Orange = HUD-Dienst nicht erreichbar. Antworten erscheinen kurz als Sprechblase daneben (Klick schließt sie).
 - **Ziehen** verschiebt den Kreis (die Stelle wird gemerkt), **Klick** holt das HUD zurück.
-  **Rechtsklick**: Jarvis öffnen, Zurück in die Ecke, Jarvis beenden.
+  **Rechtsklick**: Jarvis öffnen, Dokument einlesen…, Letztes Dokument öffnen, Zurück in die Ecke, Jarvis beenden.
+- **Dokumente auf den Kreis ziehen** (z. B. aus dem Explorer oder vom Desktop): Der Kreis leuchtet hell, Jarvis liest die
+  Datei ein und fragt per Sprechblase, ob er sie zusammenfassen soll. **Klick auf die Sprechblase** öffnet das
+  [Dokument-Fenster](#dokument-fenster) als eigenes Fenster. Der Mini-Modus bleibt dabei an.
 - Die Verknüpfung „Jarvis HUD" holt ein laufendes HUD ebenfalls zurück (auch aus dem Mini-Modus).
 - Technik: `hud/assets/jarvis-mini.ps1` (Windows Forms, keine Installation nötig), Position in `hud/mini.json`.
+
+### Dokument-Fenster
+
+Dokumente und Fotos (PDF, Word, ODT, Text, Bilder bis 25 MB) einfach auf Jarvis ziehen:
+
+- **Am PC im Mini-Modus** auf den Kreis unten rechts (siehe oben).
+- **Im normalen HUD** irgendwohin ins Fenster. Unten rechts fragt Jarvis „Soll ich es dir zusammenfassen?“, **Öffnen** zeigt das Fenster.
+- Später wieder öffnen: **Gedächtnis → Dateien und Fotos → Öffnen**.
+
+Das Fenster zeigt links die **Beschreibung** (Was ist das, Zusammenfassung, wichtigste Punkte, Daten/Fristen/Beträge,
+Was ist zu tun) und rechts **Fragen zum Dokument** (freie Frage oder Schnellknöpfe). Jarvis antwortet nur aus dem
+Dokument und sagt, wenn etwas nicht drinsteht. Ein weiteres Dokument kann direkt ins Fenster gezogen werden.
+
+**Ins Gedächtnis** (Knopf oben): Erst damit lernt Jarvis den Inhalt dauerhaft. Danach kennt er das Dokument auch in
+normalen Gesprächen („Was stand in der Rechnung von …?“) und im Wissens-Netz. Ein zweiter Klick nimmt es wieder heraus,
+die Datei selbst bleibt. Hinweis: „Lernen“ heißt hier Gedächtnis (Abschnitte mit Suche nach Bedeutung), das Sprachmodell
+selbst wird nicht neu trainiert. Über die Büroklammer oder das Gedächtnis-Fenster hochgeladene Dateien lernt Jarvis wie bisher sofort.
+
+Technik: Seite `/doc` (`server/hud/assets/doc.html`), Dienste `/j/files/<id>` (Infos), `…/details` (Beschreibung,
+wird gespeichert), `…/ask` (Fragen), `…/learn` (Gedächtnis an/aus). Der ausgelesene Text liegt neben der Datei in `jarvis/data/files/`.
 
 ### Handy-Modus
 
@@ -253,7 +281,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Wachwort | Wort je Gerät wählbar, Empfindlichkeit, Nachfragen ohne Wachwort, Ruhezeit. Hören mehrere Geräte mit, antwortet nur das lauteste und deutlichste |
 | Gedächtnis | Knopf **Gedächtnis**: neue Einträge prüfen (übernehmen oder ablehnen), alle Einträge suchen (nach Bedeutung, Art, Zeitraum), bearbeiten, zusammenführen, löschen. Jarvis lernt selbst aus Gesprächen, Notizen, Websuchen, wichtigen Mails und Dateien. „Was weißt du über …?“ antwortet mit Quellen, „Vergiss, dass …“ löscht nach Rückfrage. Passendes Wissen fließt in normale Gespräche ein. Die Einträge erscheinen auch im Wissens-Netz |
 | Verlauf fragen | „Worüber haben wir gestern gesprochen?“, „Was habe ich letzte Woche gemacht?“, „Was war am Montag?“. Jeden Abend um 23:50 schreibt Jarvis einen Tagebucheintrag. Unter **Verlauf**: exportieren (Text oder JSON) und löschen (alles, älter als 7 oder 30 Tage, heute) |
-| Dateien und Fotos | Büroklammer in der Unterhaltung, Dateien hineinziehen oder Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). PDF, Word, Text und Fotos bis 25 MB. Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
+| Dokument-Fenster | Datei aufs HUD oder auf den Mini-Kreis ziehen: Beschreibung, Fragen zum Dokument, „Ins Gedächtnis“ auf Knopfdruck. Siehe [Dokument-Fenster](#dokument-fenster) |
+| Dateien und Fotos | Büroklammer in der Unterhaltung oder Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). PDF, Word, Text und Fotos bis 25 MB. Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
 | Vorschläge | Kachel **Vorschläge**: Termine aus Mails eintragen, Mails archivieren oder einsortieren, Mail-Regeln, Home-Assistant-Automationen. Ausgeführt wird erst nach „Ja“. Per Sprache: „Welche Vorschläge hast du?“, „Vorschlag 1 annehmen“ |
 | Mail-Wächter | Wichtige Mails meldet Jarvis per Ansage und Push. Sortierst du drei Mails eines Absenders gleich ein, schlägt er eine Regel vor, die er dann selbst ausführt |
 | HA-Aufgabenliste | Aufgaben gleichen sich jede Minute mit der Home-Assistant-To-do-Liste ab, in beide Richtungen |
