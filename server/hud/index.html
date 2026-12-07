@@ -582,6 +582,22 @@
   .hist-ctx .msg { max-width: 100%; }
   .hist-ctx .msg.hit { border-color: var(--accent); box-shadow: 0 0 12px var(--accent-dim); }
   @media (max-width: 760px) { .hist-wrap { grid-template-columns: 1fr; } }
+  .th-tasks { overflow-y: auto; max-height: 64vh; display: grid; gap: 6px; align-content: start; }
+  .th-task { text-align: left; border: 1px solid var(--line); background: rgba(255,255,255,.02); border-radius: 10px; padding: 8px 10px; display: grid; grid-template-columns: 12px 1fr; gap: 4px 10px; align-items: center; color: var(--text); }
+  .th-task:hover, .th-task.sel { border-color: var(--accent); }
+  .th-task .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .th-task.denkt .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: thPulse 1s ease-in-out infinite; }
+  .th-task.fertig .dot { background: var(--ok); } .th-task.Fehler .dot { background: var(--bad); } .th-task.abgebrochen .dot { background: var(--warn); }
+  .th-task b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .th-task small { grid-column: 2; color: var(--muted); font: 500 11px var(--mono); }
+  .th-task .bar { grid-column: 2; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .th-task .bar i { display: block; height: 100%; background: var(--accent); }
+  .th-sec { font: 600 11px var(--mono); letter-spacing: .08em; color: var(--muted); margin: 6px 2px 0; }
+  .th-detail { overflow-y: auto; max-height: 64vh; display: flex; flex-direction: column; gap: 10px; }
+  .th-detail h3 { margin: 0; font-size: 15px; }
+  .th-detail .th-res { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(255,255,255,.03); }
+  .th-detail .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .m-sheet .badge { position: static; margin-left: 4px; }
   body.mobile header .head-right { min-width: 0; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
   body.mobile header .head-right::-webkit-scrollbar { display: none; }
   body.mobile .alarm-banner { flex-wrap: wrap; gap: 6px 10px; top: 58px; }
@@ -856,6 +872,7 @@
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
   <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-10.5 6.5"/></symbol>
   <symbol id="i-news" viewBox="0 0 24 24"><rect x="3" y="5" width="15" height="14" rx="2"/><path d="M18 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></symbol>
+  <symbol id="i-think" viewBox="0 0 24 24"><path d="M7 15.5A5 5 0 0 1 8 6a5.5 5.5 0 0 1 9.5 1.2A4.2 4.2 0 0 1 17 15.5z"/><circle cx="7" cy="19" r="1.4"/><circle cx="4" cy="21.5" r=".9"/><path d="M10 11h.01M13 11h.01M16 11h.01"/></symbol>
   <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 3 3h0a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-3 3h0a3 3 0 0 1-3-3"/></symbol>
   <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5 12.4 19a5 5 0 0 1-7.1-7.1l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3"/></symbol>
   <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></symbol>
@@ -875,6 +892,7 @@
     <span class="chip alarm" id="head-alarm" title="Aktive Warnungen" hidden></span>
     <button class="icon-btn" data-act="hist-open" title="Gesprächsverlauf aller Geräte durchsuchen"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
     <button class="icon-btn" data-act="mem-open" title="Gedächtnis: prüfen, suchen, bearbeiten, Dateien"><svg class="i"><use href="#i-brain"/></svg>Gedächtnis<span class="badge" id="mem-badge" hidden></span></button>
+    <button class="icon-btn" data-act="th-open" title="Gedanken: welche Aufgaben Jarvis gerade bearbeitet, und alle fertigen"><svg class="i"><use href="#i-think"/></svg>Gedanken<span class="badge" id="th-badge" hidden></span></button>
     <button class="icon-btn" data-act="kg-open" title="Gehirn: Jarvis' Gedächtnis und laufende Gedanken als Grafik"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
     <button class="icon-btn" id="btn-layout" title="Layout bearbeiten"><svg class="i"><use href="#i-layout"/></svg>Layout</button>
@@ -907,6 +925,7 @@
 <div class="m-sheet" id="m-sheet" hidden>
   <div class="m-grip"></div>
   <button data-mact="hist"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
+  <button data-mact="think"><svg class="i"><use href="#i-think"/></svg>Gedanken<span class="badge" id="m-th-badge" hidden></span></button>
   <button data-mact="kg"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
   <button data-mact="voice"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
   <button data-mact="settings"><svg class="i"><use href="#i-gear"/></svg>Einstellungen</button>
@@ -1573,6 +1592,15 @@
       <span style="margin-left:auto"></span><select id="hist-range"><option value="30">Älter als 30 Tage</option><option value="7">Älter als 7 Tage</option><option value="today">Nur heute</option><option value="all">Alles</option></select><button class="small-btn" data-act="hist-del">Löschen…</button></div>
     <div class="hint" id="hist-info"></div>
     <div class="hist-wrap"><div class="hist-res" id="hist-res"></div><div class="hist-ctx" id="hist-ctx"><span class="hint">Treffer anklicken, um das Gespräch drumherum zu sehen.</span></div></div>
+  </div>
+</section>
+
+<div class="dlg-bg" id="th-bg" hidden data-act="th-close"></div>
+<section class="dlg" id="th-dlg" hidden role="dialog" aria-label="Gedanken">
+  <div class="drawer-head"><h2>Gedanken</h2><button class="icon-btn" data-act="th-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body">
+    <div class="hist-tools"><span class="hint" id="th-info">Lade…</span><span style="margin-left:auto"></span><button class="small-btn" data-act="th-clear">Fertige entfernen</button></div>
+    <div class="hist-wrap"><div class="th-tasks" id="th-tasks"></div><div class="th-detail" id="th-detail"><span class="hint">Aufgabe antippen, um ihre Gedanken und das Ergebnis zu sehen.</span></div></div>
   </div>
 </section>
 
@@ -3383,6 +3411,7 @@ document.addEventListener("click", e => {
   else if (a === "mem") head('header [data-act="mem-open"]');
   else if (a === "hist") head('header [data-act="hist-open"]');
   else if (a === "kg") head('header [data-act="kg-open"]');
+  else if (a === "think") TASKS.open(true);
   else if (a === "voice") openLab(true);
   else if (a === "settings") openDrawer(true);
   else if (a === "full") (isFull() ? exitFullscreen() : enterFullscreen());
@@ -3649,7 +3678,7 @@ addEventListener("pointerdown", () => SFX.unlock(), { once: true, capture: true 
 document.addEventListener("click", e => {
   const b = e.target.closest("button, .switch, select"); if (!b) return;
   const act = b.dataset && b.dataset.act;
-  if (["conn-open", "hist-open", "voice-lab", "kg-open"].includes(act) || b.id === "btn-settings") SFX.play("open");
+  if (["conn-open", "hist-open", "voice-lab", "kg-open", "th-open"].includes(act) || b.id === "btn-settings") SFX.play("open");
   else if (/close/.test(act || "") || b.id === "btn-close-settings") SFX.play("close");
   else SFX.play("click");
 }, true);
@@ -4360,6 +4389,12 @@ document.addEventListener("click", e => {
   else if (["prov-move", "conn-save", "conn-test", "conn-clear"].includes(act)) CONN.click(b);
   else if (act === "hist-open") HIST.open(true);
   else if (act === "hist-close") HIST.open(false);
+  else if (act === "th-open") TASKS.open(true);
+  else if (act === "th-close") TASKS.open(false);
+  else if (act === "th-pick") TASKS.pick(+b.dataset.id);
+  else if (act === "th-stop") TASKS.stop(+b.dataset.id);
+  else if (act === "th-del") TASKS.del(+b.dataset.id);
+  else if (act === "th-clear") TASKS.clear();
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
   else if (act === "boot-test") { openDrawer(false); runBoot(true); }
 });
@@ -5152,6 +5187,61 @@ const THOUGHTS = {
     return true;
   },
 };
+/* ---------- Menü „Gedanken“: alle Aufgaben, laufend und fertig ---------- */
+const TASKS = {
+  sel: 0, isOpen: false, timer: null,
+  ago(ts) { const s = Date.now() / 1000 - ts; return s < 60 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : new Date(ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }); },
+  badge(n) { for (const id of ["th-badge", "m-th-badge"]) { const b = $("#" + id); if (b) { b.hidden = !n; b.textContent = n; } } },
+  open(on) {
+    this.isOpen = on; $("#th-dlg").hidden = $("#th-bg").hidden = !on;
+    clearInterval(this.timer);
+    if (on) { openDrawer(false); this.load(); this.timer = setInterval(() => { if (!document.hidden) this.load(); }, 2000); }
+  },
+  async load() {
+    let j; try { j = await (await fetch("/j/tasks?limit=60", { cache: "no-store" })).json(); } catch { $("#th-info").textContent = "Server nicht erreichbar."; return; }
+    this.badge(j.running || 0);
+    if (!this.isOpen) return;
+    const run = j.tasks.filter(t => t.status === "denkt"), old = j.tasks.filter(t => t.status !== "denkt");
+    $("#th-info").textContent = `${run.length ? run.length + " läuft gerade" : "Nichts läuft gerade"} · ${j.tasks.length} Aufgaben${j.reading.length ? " · " + j.reading.length + " Dateien werden eingelesen" : ""}`;
+    const card = t => { const c = t.count || {}, done = (c.fertig || 0) + (c.Fehler || 0) + (c.abgebrochen || 0);
+      return `<button class="th-task ${t.status}${t.id === this.sel ? " sel" : ""}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
+        <small>${t.status === "denkt" ? `${c.denkt || 0} denken · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
+        ${t.status === "denkt" ? `<span class="bar"><i style="width:${t.n ? Math.round(done / t.n * 100) : 0}%"></i></span>` : ""}</button>`; };
+    $("#th-tasks").innerHTML = (run.length ? '<div class="th-sec">LÄUFT GERADE</div>' + run.map(card).join("") : "")
+      + (j.reading.length ? '<div class="th-sec">WIRD EINGELESEN</div>' + j.reading.map(f => `<div class="th-task denkt"><span class="dot"></span><b>${escapeHtml(f.name)}</b><small>Datei wird gelesen · ${this.ago(f.ts)}</small></div>`).join("") : "")
+      + (old.length ? '<div class="th-sec">FERTIG</div>' + old.map(card).join("") : "")
+      || '<span class="hint">Noch keine Gedanken. Häng im Chat über die Büroklammer Dateien an und schreib eine Aufgabe dazu, oder gib Jarvis eine größere Aufgabe (z. B. „Aufgabe: …“).</span>';
+    if (!this.sel && j.tasks.length) this.sel = (run[0] || j.tasks[0]).id;
+    if (this.sel) this.detail();
+  },
+  async pick(id) { this.sel = id; await this.load(); if (window.matchMedia("(max-width: 760px)").matches) $("#th-detail").scrollIntoView({ behavior: "smooth", block: "start" }); },
+  async detail() {
+    let t; try { t = await (await fetch(`/j/tasks/${this.sel}?full=1`, { cache: "no-store" })).json(); } catch { return; }
+    if (!t || !t.id) { this.sel = 0; return; }
+    const box = $("#th-detail");
+    if (box._id !== t.id) {
+      box._id = t.id; box.innerHTML = "";
+      box.insertAdjacentHTML("beforeend", `<h3>${escapeHtml(t.text)}</h3><span class="hint th-meta"></span>`);
+      const d = THOUGHTS.box(t, true); box.appendChild(d);
+      box.insertAdjacentHTML("beforeend", '<div class="th-res" hidden></div><div class="acts"></div>');
+    } else THOUGHTS.fill(box.querySelector("details"), t);
+    box.querySelector(".th-meta").textContent = `${new Date(t.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}${t.files.length ? " · Dateien: " + t.files.map(f => f.name).join(", ") : ""}`;
+    const res = box.querySelector(".th-res");
+    if (t.result && res._v !== t.result) { res._v = t.result; res.innerHTML = renderMarkdown(t.result); }
+    res.hidden = !t.result;
+    box.querySelector(".acts").innerHTML = t.status === "denkt" ? `<button class="small-btn" data-act="th-stop" data-id="${t.id}">Stoppen</button>`
+      : `<button class="small-btn" data-act="th-del" data-id="${t.id}">Aus der Liste löschen</button>`;
+  },
+  async stop(id) { await jpost(`/j/tasks/${id}/stop`, {}); toast("Gedanken werden gestoppt"); setTimeout(() => this.load(), 600); },
+  async del(id) { await fetch(`/j/tasks/${id}`, { method: "DELETE" }); this.sel = 0; $("#th-detail")._id = 0; $("#th-detail").innerHTML = '<span class="hint">Gelöscht.</span>'; this.load(); },
+  async clear() {
+    if (!(await jConfirm("Alle fertigen Aufgaben aus der Liste entfernen? Laufende bleiben.", { ok: "Entfernen" }))) return;
+    const j = await (await jpost("/j/tasks/clear", {})).json().catch(() => ({}));
+    toast(`${j.n || 0} entfernt`); this.sel = 0; $("#th-detail")._id = 0; $("#th-detail").innerHTML = '<span class="hint">Aufgabe antippen, um ihre Gedanken und das Ergebnis zu sehen.</span>'; this.load();
+  },
+};
+document.addEventListener("keydown", e => { if (e.key === "Escape" && TASKS.isOpen) TASKS.open(false); });
+setTimeout(() => TASKS.load(), 4000);
 /* ---------- Links: Webseite, Datei-Link oder Video wie ein Dokument ---------- */
 const LINK_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/gi;
 const LINKS = {
@@ -5576,6 +5666,8 @@ document.addEventListener("drop", e => {
   setInterval(loadStatsHist, 5 * 60000);
   setInterval(loadSuggest, 5 * 60000);
 })();
+/* Gedanken: Zähler oben aktuell halten (Ereignisse vom Server) */
+{ const _thEv = onServerEvent; onServerEvent = function (e) { _thEv(e); if ((e.type === "task" || e.type === "thought") && typeof TASKS !== "undefined") { clearTimeout(TASKS._ev); TASKS._ev = setTimeout(() => TASKS.load(), 300); } }; }
 </script>
 </body>
 </html>

@@ -305,6 +305,11 @@ Jarvis teilt größere Aufgaben in einzelne **Gedanken** auf und arbeitet sie gl
    „seine“ Datei) und 1 × **zusammenführen**. Ein Tipp auf einen Gedanken zeigt sein Ergebnis.
 4. Die fertige Antwort steht darunter, der erste Satz wird vorgelesen. Der Stopp-Knopf bricht alle Gedanken ab.
 
+Menüpunkt **Gedanken** (oben im HUD, am Handy unter Mehr; die Zahl zeigt laufende Aufgaben): alle Aufgaben wie eine
+Thread-Liste, oben was gerade läuft (mit Fortschritt) und welche Dateien gerade eingelesen werden, darunter die fertigen.
+Antippen zeigt jeden Gedanken mit Ergebnis und die Antwort. Laufende lassen sich stoppen, fertige löschen
+(einzeln oder „Fertige entfernen“).
+
 Ohne Dateien: Lange Aufgaben (z. B. mit Aufzählung, „vergleiche …“, „plane …“) oder Nachrichten, die mit „Aufgabe:“
 beginnen, plant die KI in bis zu 8 Schritte, auch mit Websuche und Schritten, die auf andere warten. Lohnt sich das
 nicht, antwortet Jarvis ganz normal. Einstellungen → Gedächtnis und Lernen → **Gedanken**: „nur bei Dateien“ und wie
