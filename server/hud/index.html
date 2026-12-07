@@ -1349,6 +1349,33 @@
         <li>Zum Anlegen braucht das Token Administrator-Rechte in Home Assistant.</li></ol></details>
     </div>
 
+    <h3>Kalender aus Home Assistant</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Kalender lesen (calendar.…, eine pro Zeile, leer = alle)</label><textarea data-f="ha_calendars" rows="2" placeholder="calendar.familie"></textarea></div>
+        <div><label>Neue Termine eintragen in (leer = automatisch)</label><input type="text" data-f="cal_target" list="cal-target-list" placeholder="calendar.jarvis oder google"><datalist id="cal-target-list"></datalist></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="hacal-list">Kalender anzeigen</button><button class="small-btn" data-act="hacal-new">Eigenen Jarvis-Kalender anlegen</button><span class="st"></span></div>
+      <div id="hacal-box" class="hint" hidden></div>
+      <details><summary>So funktioniert es</summary><ol>
+        <li>Jarvis liest alle Kalender aus Home Assistant automatisch mit (Kachel „Termine“, Briefing, „Was steht heute an?“). Mit der Liste oben schränkst du das ein.</li>
+        <li>Eintragen: „Jarvis, trag Zahnarzt am Dienstag um zehn ein.“ Nennst du einen Kalender („… in den Familienkalender“), nimmt Jarvis den. Sonst: Feld oben, dann der Kalender „Jarvis“, dann Google.</li>
+        <li>Löschen: „Jarvis, lösch den Termin Zahnarzt.“ Jarvis fragt vorher.</li>
+        <li>Eigener Kalender: Knopf oben oder „Jarvis, leg dir einen eigenen Kalender an“. Jarvis legt in Home Assistant die Integration „Lokaler Kalender“ mit dem Namen „Jarvis“ an. Dafür braucht das Token Administrator-Rechte.</li>
+        <li>Nur lesbare Kalender (z. B. Feiertage, Abfall) zeigt Jarvis an, trägt dort aber nichts ein.</li></ol></details>
+    </div>
+
+    <h3>Aus verbundenen Diensten lernen</h3>
+    <div class="conn-sec">
+      <div class="row"><label>Jarvis lernt selbst aus Kalendern und Home Assistant und meldet neue Möglichkeiten</label><input type="checkbox" class="switch" data-f="learn_sources" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn-sources">Jetzt lernen und suchen</button><span class="st"></span></div>
+      <details><summary>Was lernt Jarvis hier?</summary><ol>
+        <li>Termine der nächsten 30 Tage kommen ins Gedächtnis. Abgesagte Termine verschwinden wieder. Termine, die sich oft wiederholen, merkt er sich als Gewohnheit.</li>
+        <li>Home Assistant: welche Geräte in welchem Raum sind und wer im Haushalt lebt. Danach versteht er auch „Licht im Wohnzimmer aus“.</li>
+        <li>Neue Kalender oder Aufgabenlisten in Home Assistant findet er selbst. Was er dafür einschalten muss, schlägt er in der Kachel „Vorschläge“ vor und macht es erst nach deinem „Ja“.</li>
+        <li>Läuft stündlich (Räume alle 6 Stunden). Alles steht danach unter „Gedächtnis“ mit Quelle „Kalender“ oder „Home Assistant“.</li></ol></details>
+    </div>
+
     <h3>Server-Grenzwerte</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -3940,6 +3967,22 @@ const CONN2 = {
         box.onchange = ev => { if (ev.target.type !== "checkbox") return; ev.target.checked ? cur.add(ev.target.value) : cur.delete(ev.target.value); ta.value = [...cur].join("\n"); };
         $("#ha-pick-q").oninput = ev => { const q = ev.target.value.toLowerCase(); box.querySelectorAll("label").forEach(l => l.hidden = q && !l.dataset.s.includes(q)); };
       } catch { box.innerHTML = '<span class="hint">Fehler beim Laden.</span>'; }
+    } else if (act === "hacal-list") {
+      await CONN.save(this.body(sec));
+      const box = $("#hacal-box"); box.hidden = false; box.textContent = "Lade Kalender…";
+      try {
+        const j = await (await fetch("/j/calendars", { cache: "no-store" })).json();
+        $("#cal-target-list").innerHTML = (j.targets || []).map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`).join("");
+        const rows = (j.ha || []).map(c => `<div>${c.read ? "✓" : "–"} <b>${escapeHtml(c.name)}</b> <small>${escapeHtml(c.id)} · ${c.write ? "beschreibbar" : "nur lesen"}</small></div>`).join("");
+        box.innerHTML = (rows || "<div>Keine Kalender in Home Assistant gefunden.</div>") + (j.error ? `<div style="color:var(--bad)">${escapeHtml(j.error)}</div>` : "") +
+          (j.google ? "<div>✓ <b>Google Kalender</b> verbunden</div>" : "") + (j.ical ? `<div>✓ ${j.ical} iCal-Link(s)</div>` : "") +
+          `<div style="margin-top:4px">Neue Termine landen in: <b>${j.target ? escapeHtml(j.target.name) : "– (kein beschreibbarer Kalender)"}</b></div>`;
+      } catch { box.textContent = "Fehler beim Laden."; }
+    } else if (act === "hacal-new") {
+      const name = "Jarvis";
+      st.className = "st"; st.textContent = "Lege an…";
+      try { const j = await (await jpost("/j/ha/calendar-create", { name })).json(); st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; if (j.ok) { CONN.load(); loadCalendar(); } }
+      catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
     } else if (act === "g-auth") {
       await CONN.save(this.body(sec));
       const j = await (await jpost("/j/google/auth-url")).json();
@@ -3992,7 +4035,7 @@ document.addEventListener("click", e => {
   else if (["sy-add", "sy-preset", "sy-del", "sy-test", "sy-save"].includes(act)) SYSED.click(b);
   else if (act === "nw-read") { toast("Fasse zusammen…"); fetch("/j/news/summary").then(r => r.json()).then(j => j.text && showAnswer({ say: j.text })); }
   else if (act === "briefing-now") { openDrawer(false); BRIEF.play(true); }
-  else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code"].includes(act)) CONN2.click(b);
+  else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code", "hacal-list", "hacal-new"].includes(act)) CONN2.click(b);
 });
 document.addEventListener("change", e => { if (e.target.id === "nw-topic") loadNews(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { ML_DLG(false); } });
@@ -4496,13 +4539,13 @@ async function p3Do(b) {
   const st = b.closest(".conn-sec").querySelector(".st"), what = b.dataset.do;
   await CONN.save(CONN2.body(b.closest(".conn-sec")));
   st.className = "st"; st.textContent = "Arbeite…";
-  const url = { learn: "/j/mem/learn", diary: "/j/diary", "ha-analyze": "/j/ha/analyze", "todo-sync": "/j/ha/todo-sync", "mail-watch": "/j/mail/watch" }[what];
+  const url = { learn: "/j/mem/learn", diary: "/j/diary", "ha-analyze": "/j/ha/analyze", "todo-sync": "/j/ha/todo-sync", "mail-watch": "/j/mail/watch", "learn-sources": "/j/learn/sources" }[what];
   try {
     const j = await (await jpost(url, {})).json();
     st.className = "st " + (j.ok === false ? "bad" : "ok");
     st.textContent = what === "learn" ? `Neu: ${j.facts} aus Gesprächen, ${j.notes} Notizen, ${j.search} Websuchen.` : j.msg || j.text || "Erledigt.";
   } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
-  if (what === "ha-analyze") loadSuggest();
+  if (what === "ha-analyze" || what === "learn-sources") loadSuggest();
 }
 document.addEventListener("change", e => {
   if (e.target.id === "doc-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) DOC.drop(fl); return; }

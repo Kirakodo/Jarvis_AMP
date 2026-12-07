@@ -376,6 +376,9 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 - **Mail-Wächter:** neue Mails alle 5 Minuten prüfen (an oder aus).
 - **Home Assistant: Aufgabenliste und Automationen:** To-do-Liste (`todo.…`) zum Abgleich, Automations-Vorschläge an oder aus.
   Zum Anlegen von Automationen braucht das Token Administrator-Rechte.
+- **Kalender aus Home Assistant:** welche HA-Kalender Jarvis liest (leer = alle) und wohin neue Termine gehen (leer = automatisch).
+  Knopf „Eigenen Jarvis-Kalender anlegen“ legt in Home Assistant einen Lokalen Kalender „Jarvis“ an (Token mit Administrator-Rechten).
+- **Aus verbundenen Diensten lernen:** Jarvis lernt stündlich aus Kalendern und Home Assistant und meldet neue Möglichkeiten (an oder aus).
 - **Server-Grenzwerte:** Warnung ab wie viel Prozent CPU, RAM und Festplatte (Standard 90).
 
 ## Funktionen im HUD
@@ -386,7 +389,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Begrüßung | Jedes Mal neu formuliert (externe KI), mit Datum, Wetter und Terminen |
 | Systeme | Ringe für CPU, RAM, Festplatte von Server und PC, dazu alle Geräte online |
 | Wetter | Vorhersage 12 Stunden und 7 Tage, Regen-Radar (RainViewer), Unwetterwarnungen des DWD (über Bright Sky). Teile je Gerät abschaltbar |
-| Termine | Nächste 7 Tage aus den iCal-Links |
+| Termine | Nächste 7 Tage aus iCal-Links, Google Kalender und allen Kalendern in Home Assistant |
 | Timer, Wecker, Erinnerungen | „Jarvis, Timer zehn Minuten“, „Weck mich morgen um halb sieben“, „Erinnere mich morgen um 9 an den Arzt“, „Welche Timer laufen?“, „Timer stoppen“. Liegen auf dem Server und klingeln auf allen offenen Geräten. „Stopp“ beendet das Klingeln. Erinnerungen kommen zusätzlich als Push aufs Handy |
 | Verlauf | Knopf **Verlauf**: alle Gespräche aller Geräte durchsuchen |
 | Alarm-Modus | Gelb = Hinweis, Orange = Warnung, Rot = kritisch (HUD färbt sich, Jarvis sagt den Grund, bei Rot Push aufs Handy). Auslöser: Server-Werte, Unwetter, Websites. Probealarm unter Einstellungen → Alarm-Modus |
@@ -396,6 +399,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Notizen und Aufgaben | „Notiere: …“, „Neue Aufgabe: Steuer machen bis Freitag“, „Welche Aufgaben habe ich?“, „Steuer machen ist erledigt“. Aufgaben mit Fälligkeit erinnern zur fälligen Zeit |
 | Mails | Kachel mit dem Posteingang, Mail öffnen, zusammenfassen, Antwort in Stichworten diktieren, Jarvis formuliert, Senden erst nach Klick. Per Sprache: „Lies meine Mails“, „Antworte Anna: Donnerstag passt mir“ (mit Rückfrage) |
 | Google Kalender | Termine erscheinen in der Termin-Kachel. „Trag Zahnarzt am Dienstag um 10 ein“ (mit Rückfrage), „Was steht morgen an?“, „Wann ist mein nächster Termin?“ |
+| Kalender in Home Assistant | Jarvis liest alle HA-Kalender mit. „Trag Zahnarzt am Dienstag um 10 ein“, „… in den Familienkalender“, „Lösch den Termin Zahnarzt“, „Welche Kalender kennst du?“, „Leg dir einen eigenen Kalender an“ (alles mit Rückfrage). Ohne Kalendername landet ein Termin im eingestellten Kalender, sonst im Kalender „Jarvis“, sonst in Google |
+| Lernen aus verbundenen Diensten | Stündlich: kommende Termine und regelmäßige Termine ins Gedächtnis (abgesagte fliegen wieder raus), aus Home Assistant die Räume mit ihren Geräten und die Personen im Haushalt. Danach versteht Jarvis auch „Deckenlicht in der Küche an“. Neue Kalender oder Aufgabenlisten in HA findet er selbst und schlägt vor, sie zu nutzen |
 | Websites | Prüfung alle 5 Minuten: grün/rot, Antwortzeit, Verfügbarkeit 24 Stunden, Ablauf des Zertifikats. Ausfall = roter Alarm mit Push, Zertifikat unter 14 Tagen = Hinweis |
 | App-Systeme | Kachel mit einer Gruppe je App: Website, Prüfseite der App, AMP-Server (CPU, RAM, laufende Instanzen), HiDrive, Ports. Grün/rot, Teile einzeln, 24 Stunden. Ausfall = roter Alarm mit Push, Ansage wenn es wieder geht. Per Sprache: „Läuft ChallengeMe?“, „Status von HiDrive“, „Sind alle Systeme online?“ |
 | GitHub | Pull Requests, Prüfungen, letzte Commits. Ansage und Push bei neuem Pull Request, neuem Review und roter Prüfung |
@@ -407,7 +412,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Verlauf fragen | „Worüber haben wir gestern gesprochen?“, „Was habe ich letzte Woche gemacht?“, „Was war am Montag?“. Jeden Abend um 23:50 schreibt Jarvis einen Tagebucheintrag. Unter **Verlauf**: exportieren (Text oder JSON) und löschen (alles, älter als 7 oder 30 Tage, heute) |
 | Dokument-Fenster | Datei aufs HUD oder auf den Mini-Kreis ziehen: Beschreibung, Fragen zum Dokument, „Ins Gedächtnis“ auf Knopfdruck. Siehe [Dokument-Fenster](#dokument-fenster) |
 | Dateien und Fotos | Büroklammer in der Unterhaltung oder Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). Fast alle Formate bis 25 MB (PDF, Office, Mails, Bilder, Audio, Video, Text), siehe [Dokument-Fenster](#dokument-fenster). Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
-| Vorschläge | Kachel **Vorschläge**: Termine aus Mails eintragen, Mails archivieren oder einsortieren, Mail-Regeln, Home-Assistant-Automationen. Ausgeführt wird erst nach „Ja“. Per Sprache: „Welche Vorschläge hast du?“, „Vorschlag 1 annehmen“ |
+| Vorschläge | Kachel **Vorschläge**: Termine aus Mails eintragen, Mails archivieren oder einsortieren, Mail-Regeln, Home-Assistant-Automationen, eigenen Kalender anlegen, Aufgabenliste abgleichen. Ausgeführt wird erst nach „Ja“. Per Sprache: „Welche Vorschläge hast du?“, „Vorschlag 1 annehmen“ |
 | Mail-Wächter | Wichtige Mails meldet Jarvis per Ansage und Push. Sortierst du drei Mails eines Absenders gleich ein, schlägt er eine Regel vor, die er dann selbst ausführt |
 | HA-Aufgabenliste | Aufgaben gleichen sich jede Minute mit der Home-Assistant-To-do-Liste ab, in beide Richtungen |
 | HA-Automationen | Einmal am Tag sucht Jarvis im Logbuch nach Dingen, die du oft zur gleichen Zeit schaltest, und schlägt eine Automation vor. „Erstelle eine Automation, die morgens um 6:45 die Kaffeemaschine anschaltet“ (mit Rückfrage) |

@@ -1511,7 +1511,9 @@ async def secrets_test(request: Request):
         try:
             cfg = await ha_req("GET", "config")
             n = len(await ha_states(force=True))
-            return JSONResponse({"ok": True, "msg": f"Verbunden mit „{cfg.get('location_name', 'Home Assistant')}“ (Version {cfg.get('version', '?')}), {n} Geräte und Sensoren."})
+            cals = await ha_calendars(force=True)
+            return JSONResponse({"ok": True, "msg": f"Verbunden mit „{cfg.get('location_name', 'Home Assistant')}“ (Version {cfg.get('version', '?')}), {n} Geräte und Sensoren, "
+                                                    f"{len(cals)} Kalender ({sum(1 for c in cals if c['write'])} beschreibbar)."})
         except Exception as exc:  # noqa: BLE001
             return JSONResponse({"ok": False, "msg": f"Keine Verbindung: {exc}"})
     if what == "gmail":
@@ -1665,7 +1667,7 @@ async def status():
         "ai": {"configured": bool(confs), "providers": [c["provider"] for c in confs],
                "provider": confs[0]["provider"] if confs else "", "model": confs[0]["model"] if confs else ""},
         "whatsapp": bool(s.get("whatsapp_phone") and s.get("whatsapp_key")),
-        "calendars": len([u for u in (s.get("ical_urls") or "").split() if u.startswith("http")]),
+        "calendars": len([u for u in (s.get("ical_urls") or "").split() if u.startswith("http")]) + len(_hacal_selected(await ha_calendars())),
         "location": bool(_kv_get("location")),
         "version": _current_version()[:7],
         "title": USER_TITLE,
@@ -2358,6 +2360,12 @@ def _expand(ev: dict, w_start: _dt.datetime, w_end: _dt.datetime) -> list:
 
 
 async def calendar_events(days: int = 7) -> tuple[list[dict], list[str]]:
+    now = _dt.datetime.now(_tz())
+    return await calendar_range(now.replace(hour=0, minute=0, second=0, microsecond=0), now + _dt.timedelta(days=days))
+
+
+async def calendar_range(w_start: _dt.datetime, w_end: _dt.datetime, limit: int = 200) -> tuple[list[dict], list[str]]:
+    """Alle Kalender zusammen: iCal-Links, Google Kalender und die Kalender aus Home Assistant."""
     s = _secrets_load()
     urls = [u for u in (s.get("ical_urls") or "").split() if u.startswith("http")]
     if time.time() - _ical_cache["t"] > 600:
@@ -2372,8 +2380,6 @@ async def calendar_events(days: int = 7) -> tuple[list[dict], list[str]]:
                     errs.append(f"Kalender {n}: {type(exc).__name__}")
         _ical_cache.update(t=time.time(), raw=raw, errs=errs)
     tz = _tz()
-    now = _dt.datetime.now(tz)
-    w_start, w_end = now.replace(hour=0, minute=0, second=0, microsecond=0), now + _dt.timedelta(days=days)
     out = []
     for cal, text in _ical_cache["raw"]:
         evs = _ical_parse(text, cal)
@@ -2393,17 +2399,19 @@ async def calendar_events(days: int = 7) -> tuple[list[dict], list[str]]:
                 out.append({"title": ev.get("title") or "(ohne Titel)", "location": ev.get("location", ""), "allday": bool(allday),
                             "start": sd.isoformat(), "end": ed.isoformat(), "cal": cal})
     g_evs, g_errs = await gcal_events(w_start, w_end)
-    have = {(e["title"].lower(), e["start"][:16]) for e in out}
-    out += [e for e in g_evs if (e["title"].lower(), e["start"][:16]) not in have]
+    h_evs, h_errs = await ha_cal_events(w_start, w_end)
+    for extra in (g_evs, h_evs):  # gleicher Termin aus mehreren Quellen nur einmal
+        have = {(e["title"].lower(), e["start"][:16]) for e in out}
+        out += [e for e in extra if (e["title"].lower(), e["start"][:16]) not in have]
     out.sort(key=lambda e: e["start"])
-    return out[:200], list(_ical_cache["errs"]) + g_errs
+    return out[:limit], list(_ical_cache["errs"]) + g_errs + h_errs
 
 
 @app.get("/j/calendar")
 async def calendar(days: int = 7):
     evs, errs = await calendar_events(max(1, min(days, 60)))
     s = _secrets_load()
-    return JSONResponse({"events": evs, "errors": errs, "configured": bool(s.get("ical_urls") or s.get("gcal_refresh_token"))}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"events": evs, "errors": errs, "configured": bool(s.get("ical_urls") or s.get("gcal_refresh_token") or _hacal_cache.get("cals"))}, headers={"Cache-Control": "no-store"})
 
 
 # ---------------- Begruessung (Punkt 1) ----------------
@@ -2644,10 +2652,8 @@ async def _run_pending(p: dict) -> str:
         _ha_cache["t"] = 0.0
         return f"Erledigt, {USER_TITLE}."
     if k == "gcal_add":
-        ev = await gcal_insert(d)
-        _ical_cache["t"] = 0.0
-        _gcal_cache["t"] = 0.0
-        return f"Eingetragen, {USER_TITLE}." if ev else "Der Termin ließ sich nicht eintragen."
+        name = await cal_insert(d)
+        return f"Eingetragen in „{name}“, {USER_TITLE}."
     if k == "mail_send":
         await asyncio.to_thread(_mail_send_sync, d["to"], d["subject"], d["body"], d.get("in_reply_to", ""), d.get("references", ""))
         _mail_cache["t"] = 0.0
@@ -3761,14 +3767,18 @@ async def gcal_events(w_start: _dt.datetime, w_end: _dt.datetime) -> tuple[list[
     if not s.get("gcal_refresh_token"):
         return [], []
     key = (w_start.date().isoformat(), w_end.date().isoformat())
-    if time.time() - _gcal_cache["t"] < 300 and _gcal_cache.get("key") == key:
-        return _gcal_cache["events"], _gcal_cache["errors"]
+    if not _gcal_cache["t"]:
+        _gcal_cache["by"] = {}
+    hit = _gcal_cache.setdefault("by", {}).get(key)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1], hit[2]
     tz = _tz()
     out, errs = [], []
     try:
         cals = (await _gcal("GET", "users/me/calendarList", params={"minAccessRole": "reader"})).get("items", [])
         want = set(_lines(s.get("gcal_calendars")))
         cals = [c for c in cals if (c["id"] in want or c.get("summary") in want) or (not want and c.get("selected"))]
+        _gcal_cache["write"] = {c["id"] for c in cals if c.get("accessRole") in ("owner", "writer")}
         _gcal_cache["cals"] = [{"id": c["id"], "name": c.get("summaryOverride") or c.get("summary", c["id"])} for c in cals]
         for cal in cals[:12]:
             try:
@@ -3790,10 +3800,13 @@ async def gcal_events(w_start: _dt.datetime, w_end: _dt.datetime) -> tuple[list[
                     sd = _dt.datetime.fromisoformat(st["dateTime"].replace("Z", "+00:00")).astimezone(tz)
                     ed = _dt.datetime.fromisoformat(en.get("dateTime", st["dateTime"]).replace("Z", "+00:00")).astimezone(tz)
                 out.append({"title": ev.get("summary") or "(ohne Titel)", "location": ev.get("location", ""), "allday": allday,
-                            "start": sd.isoformat(), "end": ed.isoformat(), "cal": cal.get("summaryOverride") or cal.get("summary", "Google")})
+                            "start": sd.isoformat(), "end": ed.isoformat(), "cal": cal.get("summaryOverride") or cal.get("summary", "Google"),
+                            "src": "google", "cal_id": cal["id"], "id": ev.get("id", ""), "uid": ev.get("iCalUID", ""),
+                            "write": cal.get("accessRole") in ("owner", "writer")})
     except Exception as exc:  # noqa: BLE001
         errs.append(f"Google Kalender: {exc}")
     _gcal_cache.update(t=time.time(), events=out, errors=errs, key=key)
+    _gcal_cache["by"][key] = (time.time(), out, errs)
     return out, errs
 
 
@@ -3839,11 +3852,13 @@ async def _calendar_intent(text: str, low: str, dev: str) -> dict | None:
     now = _dt.datetime.now(_tz())
     add = _re.search(r"\btrag\w*\b.+\bein\s*[.!]*$|\b(trag\w*|eintragen|notier\w*|leg\w*|erstell\w*|plane?)\b.*\b(termin|kalender)\b|\bneuer termin\b|\bin (den|meinen) kalender\b|\btermin\b.*\b(eintragen|anlegen|erstellen)\b", low)
     if add:
-        if not _secrets_load().get("gcal_refresh_token"):
-            return {"handled": True, "say": f"Zum Eintragen muss der Google Kalender verbunden sein, {USER_TITLE}. Einstellungen, Verbindungen, Google Kalender."}
+        target = await cal_target_for(text)
+        if not target:
+            return {"handled": True, "say": f"Zum Eintragen brauche ich einen beschreibbaren Kalender, {USER_TITLE}: Google Kalender verbinden "
+                                            "oder in Home Assistant einen Kalender anlegen. Sagen Sie: Leg dir einen eigenen Kalender an."}
         prompt = (f"Jetzt ist {now.strftime('%A, %Y-%m-%d %H:%M')} (Zeitzone {TIMEZONE}). Wandle den Satz in einen Kalendertermin um. "
                   'Antworte NUR mit JSON: {"title": "kurzer Titel", "start": "YYYY-MM-DDTHH:MM" oder "YYYY-MM-DD" bei ganztags, '
-                  '"minutes": Dauer in Minuten (Standard 60), "allday": true|false, "location": "" }')
+                  '"minutes": Dauer in Minuten (Standard 60), "allday": true|false, "location": "" }. Ein genannter Kalendername gehört nicht in den Titel.')
         res = await ai_chat([{"role": "system", "content": prompt}, {"role": "user", "content": text}], max_tokens=150, temperature=0, json_mode=True, timeout=25)
         p = None
         mm = _re.search(r"\{[\s\S]*\}", res.get("text", ""))
@@ -3863,13 +3878,13 @@ async def _calendar_intent(text: str, low: str, dev: str) -> dict | None:
             w = _parse_when(low, now)
             if w:
                 sd = w
-                title = _strip_when(_re.sub(r"\b(trag\w*|bitte|einen?|termin|in (den|meinen) kalender|ein|eintragen|neuer|anlegen|erstellen|jarvis)\b", " ", text, flags=_re.I))[:120]
+                title = _strip_when(_re.sub(r"\b(trag\w*|bitte|einen?|termin|in (den|dem|meinen) (?:[\wäöüß-]+ )?kalender\w*|ein|eintragen|neuer|anlegen|erstellen|jarvis)\b", " ", text, flags=_re.I))[:120]
         if not sd:
             return {"handled": True, "say": f"Wann soll der Termin stattfinden, {USER_TITLE}? Zum Beispiel: Trag Zahnarzt am Dienstag um zehn ein."}
         title = title or "Termin"
         ed = sd + _dt.timedelta(minutes=max(5, min(mins, 24 * 60)))
-        data = {"title": title, "start": sd.isoformat(), "end": ed.isoformat(), "allday": allday, "location": loc}
-        return _ask(dev, "gcal_add", data, f"Soll ich „{title}“ {_say_dt(sd, now, allday)} eintragen, {USER_TITLE}?")
+        data = {"title": title, "start": sd.isoformat(), "end": ed.isoformat(), "allday": allday, "location": loc, "target": target["id"]}
+        return _ask(dev, "gcal_add", data, f"Soll ich „{title}“ {_say_dt(sd, now, allday)} in den Kalender „{target['name']}“ eintragen, {USER_TITLE}?")
     q = _re.search(r"\b(welche termine|was steht\b.*\ban|was habe ich\b.*\b(heute|morgen|vor|termine)|meine termine|termine (heute|morgen|diese woche)|wann ist mein nächster termin|nächster termin)\b", low)
     if not q:
         return None
@@ -5648,16 +5663,15 @@ async def _suggest_run(sg: dict) -> str:
     d = _json.loads(sg["data"] or "{}")
     k = sg["kind"]
     if k == "termin":
-        if _secrets_load().get("gcal_refresh_token"):
-            ev = await gcal_insert(d)
-            _ical_cache["t"] = _gcal_cache["t"] = 0.0
-            return f"Termin eingetragen: {d['title']}." if ev else "Der Termin ließ sich nicht eintragen."
+        if await cal_target_for(d.get("title", "")):
+            name = await cal_insert(d)
+            return f"Termin eingetragen in „{name}“: {d['title']}."
         try:
             due = _dt.datetime.fromisoformat(d["start"]).replace(tzinfo=_tz()).timestamp()
         except (KeyError, ValueError):
             due = None
         note_add("task", d.get("title", "Termin"), due)
-        return f"Google Kalender ist nicht verbunden, daher als Aufgabe notiert: {d.get('title')}."
+        return f"Kein beschreibbarer Kalender verbunden, daher als Aufgabe notiert: {d.get('title')}."
     if k == "mail_move":
         await asyncio.to_thread(_mail_move_sync, d["uid"], d.get("msgid", ""), d["action"], d.get("label", ""))
         _mail_cache["t"] = 0.0
@@ -6408,6 +6422,586 @@ async def _start_phase3() -> None:
     _p3_init()
     for loop in (_emb_loop, _learn_loop, _diary_loop, _mail_watch_loop, _todo_loop, _ha_auto_loop, _stats_hist_loop):
         asyncio.create_task(loop())
+
+
+# =====================================================================
+# Home Assistant: Kalender (lesen, eintragen, loeschen, eigener Jarvis-Kalender)
+# und Lernen aus verbundenen Diensten (Kalender, Raeume, neue Faehigkeiten)
+# =====================================================================
+import collections as _collections
+
+PLAIN_FIELDS |= {"ha_calendars", "cal_target", "learn_sources"}
+_hacal_cache: dict = {"t": 0.0, "by": {}, "cals": [], "cals_t": 0.0, "error": ""}
+_ha_area_of: dict[str, str] = {}   # entity_id -> Raumname (fuer "Licht im Wohnzimmer")
+_src: dict = {"t": 0.0, "error": "", "last": {}}
+
+
+def _hacal_reset() -> None:
+    _hacal_cache.update(t=0.0, cals_t=0.0)
+
+
+_SECRETS_HOOKS.append(_hacal_reset)
+
+
+async def ha_calendars(force: bool = False) -> list[dict]:
+    """Kalender in Home Assistant: [{id, name, write}]. write = Termine anlegen/loeschen moeglich."""
+    if not _ha_ready():
+        _hacal_cache["cals"] = []
+        return []
+    if force or time.time() - _hacal_cache["cals_t"] > 600:
+        try:
+            lst = await ha_req("GET", "calendars") or []
+            feat = {st["entity_id"]: int((st.get("attributes") or {}).get("supported_features") or 0)
+                    for st in await ha_states(force) if st["entity_id"].startswith("calendar.")}
+            _hacal_cache["cals"] = [{"id": c["entity_id"], "name": c.get("name") or c["entity_id"],
+                                     "write": bool(feat.get(c["entity_id"], 0) & 1), "delete": bool(feat.get(c["entity_id"], 0) & 2)}
+                                    for c in lst if str(c.get("entity_id", "")).startswith("calendar.")]
+            _hacal_cache["error"] = ""
+        except Exception as exc:  # noqa: BLE001
+            _hacal_cache["error"] = str(exc)[:200]
+        _hacal_cache["cals_t"] = time.time()
+    return _hacal_cache["cals"]
+
+
+def _hacal_selected(cals: list[dict]) -> list[dict]:
+    want = set(_lines(_secrets_load().get("ha_calendars")))
+    return [c for c in cals if not want or c["id"] in want or c["name"] in want]
+
+
+def _ha_ev_time(v: dict, tz) -> tuple[_dt.datetime, bool]:
+    if "date" in v and "dateTime" not in v:
+        return _dt.datetime.combine(_dt.date.fromisoformat(v["date"]), _dt.time(), tzinfo=tz), True
+    d = _dt.datetime.fromisoformat(str(v.get("dateTime")).replace("Z", "+00:00"))
+    return (d if d.tzinfo else d.replace(tzinfo=tz)).astimezone(tz), False
+
+
+async def ha_cal_events(w_start: _dt.datetime, w_end: _dt.datetime) -> tuple[list[dict], list[str]]:
+    cals = _hacal_selected(await ha_calendars())
+    if not cals:
+        return [], []
+    key = (w_start.isoformat()[:13], w_end.isoformat()[:13])
+    if not _hacal_cache["t"]:
+        _hacal_cache["by"] = {}
+    hit = _hacal_cache["by"].get(key)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1], hit[2]
+    tz = _tz()
+    out, errs = [], []
+    for cal in cals[:20]:
+        try:
+            items = await ha_req("GET", f"calendars/{cal['id']}?start={_urlquote(w_start.isoformat())}&end={_urlquote(w_end.isoformat())}", timeout=30) or []
+        except Exception as exc:  # noqa: BLE001
+            errs.append(f"HA {cal['name']}: {exc}")
+            continue
+        for ev in items:
+            try:
+                sd, allday = _ha_ev_time(ev.get("start") or {}, tz)
+                ed, _ = _ha_ev_time(ev.get("end") or ev.get("start") or {}, tz)
+            except (ValueError, TypeError):
+                continue
+            out.append({"title": ev.get("summary") or "(ohne Titel)", "location": ev.get("location") or "", "allday": allday,
+                        "start": sd.isoformat(), "end": ed.isoformat(), "cal": cal["name"], "src": "ha", "cal_id": cal["id"],
+                        "uid": ev.get("uid") or "", "rid": ev.get("recurrence_id") or "", "write": cal["delete"],
+                        "desc": (ev.get("description") or "")[:500]})
+    _hacal_cache["t"] = time.time()
+    _hacal_cache["by"][key] = (time.time(), out, errs)
+    return out, errs
+
+
+async def cal_targets() -> list[dict]:
+    """Alle Kalender, in die Jarvis eintragen kann: Google (Ziel aus gcal_target) und beschreibbare HA-Kalender."""
+    s = _secrets_load()
+    out = []
+    if s.get("gcal_refresh_token"):
+        out.append({"id": "google", "name": "Google Kalender" + (f" ({s['gcal_target']})" if s.get("gcal_target") else ""), "src": "google"})
+    for c in await ha_calendars():
+        if c["write"]:
+            out.append({"id": c["id"], "name": c["name"], "src": "ha"})
+    return out
+
+
+async def cal_target_for(text: str = "") -> dict | None:
+    """Ziel-Kalender: im Satz genannter Kalender > Einstellung cal_target > Jarvis-Kalender in HA > Google > erster beschreibbarer."""
+    ts = await cal_targets()
+    if not ts:
+        return None
+    low = _norm_de(text or "")
+    for t in ts:
+        nm = _norm_de(t["name"]).strip()
+        if t["src"] == "ha" and len(nm) >= 3 and _re.search(r"\b" + _re.escape(nm) + r"\b", low):
+            return t
+    want = (_secrets_load().get("cal_target") or "").strip()
+    for t in ts:
+        if want and (t["id"] == want or t["name"] == want):
+            return t
+    for t in ts:
+        if t["src"] == "ha" and "jarvis" in _norm_de(t["name"] + " " + t["id"]):
+            return t
+    return next((t for t in ts if t["src"] == "google"), ts[0])
+
+
+def _cal_flush() -> None:
+    _ical_cache["t"] = 0.0
+    _gcal_cache["t"] = 0.0
+    _hacal_cache["t"] = 0.0
+
+
+async def cal_insert(d: dict) -> str:
+    """Termin eintragen. d: title, start, end (ISO), allday, location, optional target (google | calendar.x). Gibt den Kalendernamen zurueck."""
+    t = None
+    if d.get("target"):
+        t = next((x for x in await cal_targets() if x["id"] == d["target"]), None)
+    t = t or await cal_target_for(d.get("title", ""))
+    if not t:
+        raise RuntimeError("kein beschreibbarer Kalender verbunden")
+    if t["src"] == "google":
+        await gcal_insert(d)
+    else:
+        body = {"entity_id": t["id"], "summary": d["title"][:250]}
+        if d.get("location"):
+            body["location"] = d["location"][:250]
+        if d.get("description"):
+            body["description"] = d["description"][:2000]
+        if d.get("allday"):
+            day = _dt.date.fromisoformat(d["start"][:10])
+            body["start_date"], body["end_date"] = day.isoformat(), (day + _dt.timedelta(days=1)).isoformat()
+        else:
+            st = _dt.datetime.fromisoformat(d["start"])
+            en = _dt.datetime.fromisoformat(d.get("end") or "") if d.get("end") else st + _dt.timedelta(hours=1)
+            st, en = (x if x.tzinfo else x.replace(tzinfo=_tz()) for x in (st, en))
+            body["start_date_time"], body["end_date_time"] = st.isoformat(timespec="seconds"), en.isoformat(timespec="seconds")
+        await ha_req("POST", "services/calendar/create_event", body)
+    _cal_flush()
+    event(f"Termin eingetragen: {d['title'][:60]} ({t['name']})")
+    return t["name"]
+
+
+# ----- Home Assistant WebSocket (nur fuer Termine loeschen; REST kann das nicht) -----
+async def ha_ws(msg: dict, timeout: float = 20.0):
+    s = _secrets_load()
+    if not _ha_ready(s):
+        raise RuntimeError("Home Assistant ist nicht eingerichtet")
+    base = s["ha_url"].rstrip("/")
+    base = base[:-4] if base.endswith("/api") else base
+    u = _urlparse(base)
+    secure = u.scheme == "https"
+    port = u.port or (443 if secure else 80)
+    ctx = _ssl.create_default_context() if secure else None
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(u.hostname, port, ssl=ctx, server_hostname=u.hostname if secure else None), timeout)
+
+    async def send(obj: dict) -> None:
+        data = _json.dumps(obj).encode()
+        n, mask = len(data), os.urandom(4)
+        hdr = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 else bytes([0x80 | 127]) + n.to_bytes(8, "big"))
+        writer.write(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+        await writer.drain()
+
+    async def recv() -> dict:
+        buf = b""
+        while True:
+            h = await reader.readexactly(2)
+            op, n = h[0] & 0x0F, h[1] & 0x7F
+            if n == 126:
+                n = int.from_bytes(await reader.readexactly(2), "big")
+            elif n == 127:
+                n = int.from_bytes(await reader.readexactly(8), "big")
+            mk = await reader.readexactly(4) if h[1] & 0x80 else b""
+            pl = await reader.readexactly(n)
+            if mk:
+                pl = bytes(b ^ mk[i % 4] for i, b in enumerate(pl))
+            if op == 8:
+                raise RuntimeError("Home Assistant hat die Verbindung beendet")
+            if op == 9:
+                writer.write(bytes([0x8A, 0x80 | len(pl)]) + b"\0\0\0\0" + pl)
+                continue
+            if op in (0, 1, 2):
+                buf += pl
+                if h[0] & 0x80:
+                    return _json.loads(buf.decode("utf-8"))
+
+    try:
+        path = (u.path or "") + "/api/websocket"
+        key = base64.b64encode(os.urandom(16)).decode()
+        writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout)
+        if b" 101" not in head.split(b"\r\n", 1)[0]:
+            raise RuntimeError("WebSocket abgelehnt: " + head.split(b"\r\n", 1)[0].decode("latin-1"))
+        await asyncio.wait_for(recv(), timeout)  # auth_required
+        await send({"type": "auth", "access_token": s["ha_token"]})
+        a = await asyncio.wait_for(recv(), timeout)
+        if a.get("type") != "auth_ok":
+            raise RuntimeError("Token ungültig")
+        await send({"id": 1, **msg})
+        while True:
+            r = await asyncio.wait_for(recv(), timeout)
+            if r.get("id") == 1 and r.get("type") == "result":
+                if not r.get("success"):
+                    raise RuntimeError((r.get("error") or {}).get("message") or "Fehler")
+                return r.get("result")
+    finally:
+        writer.close()
+
+
+async def cal_delete(ev: dict) -> None:
+    if ev.get("src") == "google":
+        await _gcal("DELETE", f"calendars/{_quote(ev['cal_id'], safe='')}/events/{_quote(ev['id'], safe='')}")
+    elif ev.get("src") == "ha":
+        msg = {"type": "calendar/event/delete", "entity_id": ev["cal_id"], "uid": ev["uid"]}
+        if ev.get("rid"):
+            msg["recurrence_id"] = ev["rid"]
+        await ha_ws(msg)
+    else:
+        raise RuntimeError("Dieser Kalender ist nur lesbar")
+    _cal_flush()
+    event(f"Termin gelöscht: {ev.get('title', '')[:60]}")
+
+
+# ----- eigener Jarvis-Kalender in Home Assistant (Integration "Lokaler Kalender") -----
+async def ha_cal_create(name: str = "Jarvis") -> dict:
+    for c in await ha_calendars(force=True):
+        if _norm_de(c["name"]) == _norm_de(name):
+            return {"ok": True, "id": c["id"], "msg": f"Den Kalender „{c['name']}“ gibt es schon."}
+    f = await ha_req("POST", "config/config_entries/flow", {"handler": "local_calendar", "show_advanced_options": False})
+    if not f or f.get("type") != "form":
+        raise RuntimeError(f"Home Assistant: {(f or {}).get('reason') or 'Lokaler Kalender nicht verfügbar'}")
+    body = {"calendar_name": name}
+    for fld in f.get("data_schema") or []:  # neuere Versionen fragen: leer anlegen oder .ics importieren
+        if fld.get("name") == "import":
+            body["import"] = "create_empty"
+    r = await ha_req("POST", f"config/config_entries/flow/{f['flow_id']}", body)
+    if not r or r.get("type") != "create_entry":
+        raise RuntimeError(f"Home Assistant: {(r or {}).get('errors') or (r or {}).get('reason') or 'Anlegen fehlgeschlagen'}")
+    await asyncio.sleep(2)
+    cals = await ha_calendars(force=True)
+    c = next((x for x in cals if _norm_de(x["name"]) == _norm_de(name)), None)
+    s = _secrets_load()
+    if c and not s.get("cal_target"):
+        s["cal_target"] = c["id"]
+        _secrets_save(s)
+    event(f"Eigener Kalender in Home Assistant angelegt: {name}")
+    return {"ok": True, "id": c["id"] if c else "", "msg": f"Kalender „{name}“ ist in Home Assistant angelegt" + (", Termine landen ab jetzt dort." if c else ".")}
+
+
+@app.get("/j/calendars")
+async def calendars_list():
+    s = _secrets_load()
+    ha = await ha_calendars(force=True) if _ha_ready(s) else []
+    t = await cal_target_for()
+    sel = {c["id"] for c in _hacal_selected(ha)}
+    return JSONResponse({"ha": [{**c, "read": c["id"] in sel} for c in ha], "error": _hacal_cache["error"],
+                         "google": bool(s.get("gcal_refresh_token")), "ical": len([u for u in _lines(s.get("ical_urls")) if u.startswith("http")]),
+                         "targets": await cal_targets(), "target": t}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/ha/calendar-create")
+async def ha_calendar_create(request: Request):
+    try:
+        name = str((await request.json()).get("name") or "Jarvis").strip()[:40] or "Jarvis"
+    except Exception:
+        name = "Jarvis"
+    try:
+        return JSONResponse(await ha_cal_create(name))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": f"{exc}. Das Token braucht Administrator-Rechte."})
+
+
+# ----- Lernen aus verbundenen Diensten -----
+def _fmt_ev(e: dict) -> str:
+    sd = _dt.datetime.fromisoformat(e["start"])
+    when = f"{_WDN[sd.weekday()]}, {sd.strftime('%d.%m.%Y')}" + ("" if e["allday"] else f" um {sd.strftime('%H:%M')} Uhr")
+    return f"Termin „{e['title']}“ am {when}" + (f" in {e['location']}" if e.get("location") else "") + f" (Kalender {e['cal']})."
+
+
+async def _learn_calendar() -> dict:
+    tz = _tz()
+    now = _dt.datetime.now(tz)
+    out = {"termine": 0, "gewohnheiten": 0, "abgesagt": 0}
+    evs, errs = await calendar_range(now - _dt.timedelta(days=42), now + _dt.timedelta(days=30), limit=600)
+    if errs and not evs:
+        return out
+    known = _kv_get("cal_fact_refs", {}) or {}
+    seen = set()
+    for e in [x for x in evs if x["end"] >= now.isoformat()][:200]:
+        ref = f"cal:{e.get('uid') or e['title'].lower()[:60]}:{e['start'][:16]}"
+        seen.add(ref)
+        if ref not in known:
+            out["termine"] += 1
+        fact_add(_fmt_ev(e), "plan", "Kalender", ref, "ok", time.time(), unique_ref=True)
+        known[ref] = _dt.datetime.fromisoformat(e["start"]).timestamp()
+    for ref, st in list(known.items()):  # kuenftige Termine, die verschwunden sind -> abgesagt/verschoben
+        if ref not in seen and st > now.timestamp():
+            _q("DELETE FROM facts WHERE ref=?", (ref,))
+            known.pop(ref)
+            out["abgesagt"] += 1
+        elif st < now.timestamp() - 90 * 86400:
+            known.pop(ref)
+    _kv_set("cal_fact_refs", known)
+    # wiederkehrende Termine -> Gewohnheit
+    groups: dict[str, list] = {}
+    for e in evs:
+        groups.setdefault(_norm_de(e["title"]).strip(), []).append(e)
+    for key, lst in groups.items():
+        days = sorted({x["start"][:10] for x in lst})
+        if len(days) < 4 or not key or key == "(ohne titel)":
+            continue
+        wd = _collections.Counter(_dt.datetime.fromisoformat(x["start"]).weekday() for x in lst).most_common(1)[0]
+        hm = _collections.Counter(_dt.datetime.fromisoformat(x["start"]).strftime("%H:%M") for x in lst if not x["allday"]).most_common(1)
+        often = f"meist {_WDN[wd[0]].lower()}s" if wd[1] >= len(lst) * 0.6 else f"{len(days)}-mal in 10 Wochen"
+        txt = f"Regelmäßiger Termin: „{lst[0]['title']}“, {often}" + (f" um {hm[0][0]} Uhr" if hm and hm[0][1] >= len(lst) * 0.6 else "") + f" (Kalender {lst[0]['cal']})."
+        if not _q("SELECT id FROM facts WHERE ref=?", (f"calhabit:{key[:80]}",), one=True):
+            out["gewohnheiten"] += 1
+        fact_add(txt, "vorliebe", "Kalender", f"calhabit:{key[:80]}", "ok", time.time(), unique_ref=True)
+    return out
+
+
+_AREA_TPL = ("{% for a in areas() %}{{ a }}\t{{ area_name(a) }}\t{% for e in area_entities(a) %}{{ e }}|{{ state_attr(e, 'friendly_name') or e }};"
+             "{% endfor %}\n{% endfor %}")
+_LEARN_AREA_DOMS = {"light", "switch", "cover", "climate", "fan", "media_player", "lock", "sensor", "binary_sensor", "vacuum", "camera"}
+
+
+async def _learn_ha_home() -> dict:
+    out = {"raeume": 0}
+    txt = await ha_req("POST", "template", {"template": _AREA_TPL}, timeout=30)
+    rows = str(txt or "").strip().splitlines()
+    areas = []
+    _ha_area_of.clear()
+    for row in rows:
+        parts = row.split("\t")
+        if len(parts) < 3:
+            continue
+        aid, aname, ents = parts[0], parts[1], [x.split("|", 1) for x in parts[2].split(";") if "|" in x]
+        for eid, _nm in ents:
+            _ha_area_of[eid] = aname
+        names = [nm for eid, nm in ents if eid.split(".")[0] in _LEARN_AREA_DOMS and eid.split(".")[0] != "sensor"][:25]
+        sens = [nm for eid, nm in ents if eid.split(".")[0] == "sensor"][:10]
+        if not names and not sens:
+            continue
+        t = f"Im Raum „{aname}“ gibt es in Home Assistant: " + ", ".join(names or ["keine schaltbaren Geräte"]) + (f". Sensoren: {', '.join(sens)}" if sens else "") + "."
+        if not _q("SELECT id FROM facts WHERE ref=?", (f"ha:area:{aid}",), one=True):
+            out["raeume"] += 1
+        fact_add(t, "fakt", "Home Assistant", f"ha:area:{aid}", "ok", time.time(), unique_ref=True)
+        areas.append(aid)
+    for f in _q("SELECT id, ref FROM facts WHERE ref LIKE 'ha:area:%'"):
+        if rows and f["ref"][8:] not in areas:
+            _q("DELETE FROM facts WHERE id=?", (f["id"],))
+    persons = [_ha_name(st) for st in await ha_states() if st["entity_id"].startswith("person.")]
+    if persons:
+        fact_add("Personen im Haushalt laut Home Assistant: " + ", ".join(persons[:12]) + ".", "person", "Home Assistant", "ha:persons", "ok", time.time(), unique_ref=True)
+    return out
+
+
+async def _discover_ha() -> dict:
+    """Neue Faehigkeiten in HA finden (Kalender, Aufgabenlisten) und Jarvis damit erweitern."""
+    s = _secrets_load()
+    out = {"neu": []}
+    cals = await ha_calendars(force=True)
+    todos = [st["entity_id"] for st in await ha_states(force=True) if st["entity_id"].startswith("todo.")]
+    caps = {"cal": sorted(c["id"] for c in cals), "todo": sorted(todos)}
+    old = _kv_get("ha_caps")
+    if old is not None:
+        for c in cals:
+            if c["id"] not in old.get("cal", []):
+                out["neu"].append(f"Kalender „{c['name']}“")
+        for t in todos:
+            if t not in old.get("todo", []):
+                out["neu"].append(f"Aufgabenliste {t}")
+    _kv_set("ha_caps", caps)
+    w = [c["name"] for c in cals if c["write"]]
+    r = [c["name"] for c in cals if not c["write"]]
+    fact_add("Jarvis ist mit Home Assistant verbunden und nutzt dort " +
+             (f"{len(cals)} Kalender ({', '.join(c['name'] for c in cals[:10])}), davon beschreibbar: {', '.join(w) or 'keiner'}" if cals else "keine Kalender") +
+             (f"; Aufgabenlisten: {', '.join(todos[:10])}" if todos else "") + ".", "fakt", "Jarvis", "ha:caps", "ok", time.time(), unique_ref=True)
+    if out["neu"]:
+        event("Neu in Home Assistant entdeckt: " + ", ".join(out["neu"]))
+        emit("discover", {"neu": out["neu"]})
+    if cals and not w and not s.get("gcal_refresh_token"):
+        _suggest("ha_cal_create", "ha_cal_create", "Eigenen Jarvis-Kalender in Home Assistant anlegen?",
+                 f"Home Assistant hat {len(cals)} Kalender ({', '.join(r[:5])}), aber keiner ist beschreibbar. "
+                 "Mit einem eigenen Kalender „Jarvis“ (Integration „Lokaler Kalender“) kann Jarvis Termine selbst eintragen und löschen.", {"name": "Jarvis"})
+    elif not cals and not s.get("gcal_refresh_token"):
+        _suggest("ha_cal_create", "ha_cal_create", "Eigenen Jarvis-Kalender in Home Assistant anlegen?",
+                 "Jarvis hat noch keinen Kalender zum Eintragen. Er kann in Home Assistant einen eigenen Kalender „Jarvis“ anlegen.", {"name": "Jarvis"})
+    if todos and not (s.get("ha_todo") or "").strip():
+        for t in todos[:3]:
+            nm = next((_ha_name(st) for st in _ha_cache["states"] if st["entity_id"] == t), t)
+            _suggest("ha_todo_set", f"ha_todo_set:{t}", f"Aufgabenliste „{nm}“ mit Jarvis abgleichen?",
+                     f"In Home Assistant gibt es die Liste {t}. Jarvis kann seine Aufgaben jede Minute mit ihr abgleichen.", {"entity": t})
+    return out
+
+
+async def learn_sources(force: bool = False) -> dict:
+    s = _secrets_load()
+    if not _flag(s, "learn_sources", True):
+        return {}
+    if not force and time.time() - _src["t"] < 3600:
+        return _src["last"]
+    _src["t"] = time.time()
+    out: dict = {}
+    errs = []
+    try:
+        out["kalender"] = await _learn_calendar()
+    except Exception as exc:  # noqa: BLE001
+        errs.append(f"Kalender: {exc}")
+    if _ha_ready(s):
+        for name, fn in (("home", _learn_ha_home), ("entdeckt", _discover_ha)):
+            if name == "home" and not force and time.time() - float(_kv_get("src_home_t", 0) or 0) < 6 * 3600 and _ha_area_of:
+                continue
+            try:
+                out[name] = await fn()
+                if name == "home":
+                    _kv_set("src_home_t", time.time())
+            except Exception as exc:  # noqa: BLE001
+                errs.append(f"Home Assistant: {exc}")
+    _src.update(t=time.time(), error="; ".join(errs)[:300], last=out)
+    return out
+
+
+_learn_once_p3 = learn_once
+
+
+async def learn_once() -> dict:
+    out = await _learn_once_p3()
+    try:
+        r = await learn_sources()
+        k = r.get("kalender") or {}
+        out["sources"] = (k.get("termine", 0) + k.get("gewohnheiten", 0) + (r.get("home") or {}).get("raeume", 0)) if r else 0
+    except Exception as exc:  # noqa: BLE001
+        print(f"Lernen aus Diensten: {exc}", flush=True)
+    return out
+
+
+@app.post("/j/learn/sources")
+async def learn_sources_now():
+    try:
+        r = await learn_sources(force=True)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:200]})
+    if not r:
+        return JSONResponse({"ok": False, "msg": "Lernen aus Diensten ist ausgeschaltet."})
+    k = r.get("kalender") or {}
+    parts = [f"{k.get('termine', 0)} neue Termine", f"{k.get('gewohnheiten', 0)} regelmäßige Termine"]
+    if "home" in r:
+        parts.append(f"{r['home'].get('raeume', 0)} neue Räume")
+    if (r.get("entdeckt") or {}).get("neu"):
+        parts.append("neu entdeckt: " + ", ".join(r["entdeckt"]["neu"]))
+    return JSONResponse({"ok": not _src["error"], "msg": "Gelernt: " + ", ".join(parts) + "." + (f" Fehler: {_src['error']}" if _src["error"] else "")})
+
+
+# Raumnamen helfen beim Erkennen ("Licht im Wohnzimmer")
+_ha_match_p3 = _ha_match
+
+
+def _ha_match(phrase: str, states: list[dict], domains: set[str] | None = None) -> tuple[dict | None, float]:
+    if not _ha_area_of:
+        return _ha_match_p3(phrase, states, domains)
+    st2 = []
+    for st in states:
+        ar = _ha_area_of.get(st["entity_id"])
+        if ar and _norm_de(ar) not in _norm_de(_ha_name(st)):
+            st = {**st, "attributes": {**(st.get("attributes") or {}), "friendly_name": f"{_ha_name(st)} {ar}"}, "_orig": st}
+        st2.append(st)
+    best, sc = _ha_match_p3(phrase, st2, domains)
+    return (best.get("_orig", best) if best else None), sc
+
+
+# ----- Sprachbefehle: Termin loeschen, eigenen Kalender anlegen, Kalender auflisten -----
+_CAL_DEL = _re.compile(r"\b(lösch\w*|loesch\w*|streich\w*|entfern\w*|absagen|sag\w*)\b.*\btermin\b|\btermin\b.*\b(lösch\w*|loesch\w*|streichen|entfernen|absagen|ab)\b\s*[.!]*$", _re.I)
+_CAL_NEW = _re.compile(r"\b(leg\w*|erstell\w*|mach\w*|richt\w*)\b.*\b(eigenen?|neuen?)\b.*\bkalender\b", _re.I)
+_CAL_LIST = _re.compile(r"\bwelche kalender\b|\bkalender (kennst|hast|siehst) du\b", _re.I)
+
+
+async def _cal_intent(text: str, low: str, dev: str) -> dict | None:
+    if _CAL_LIST.search(low):
+        ts = await cal_targets()
+        cals = await ha_calendars()
+        ro = [c["name"] for c in cals if not c["write"]]
+        if not ts and not cals:
+            return {"handled": True, "say": f"Ich sehe noch keinen Kalender, {USER_TITLE}."}
+        t = await cal_target_for()
+        return {"handled": True, "say": (f"Eintragen kann ich in: {', '.join(x['name'] for x in ts)}. " if ts else "") +
+                (f"Nur lesen: {', '.join(ro)}. " if ro else "") + (f"Neue Termine landen in „{t['name']}“." if t else "")}
+    if _CAL_NEW.search(low) and "termin" not in low:
+        if not _ha_ready():
+            return {"handled": True, "say": f"Dafür muss Home Assistant verbunden sein, {USER_TITLE}."}
+        m = _re.search(r"\b(?:namens|namen|heißt|heisst|genannt)\s+[„\"]?([\wäöüÄÖÜß \-]{2,30}?)[“\"]?\s*[.!]*$", text, _re.I)
+        name = (m.group(1).strip() if m else "Jarvis")
+        return _ask(dev, "ha_cal_create", {"name": name}, f"Soll ich in Home Assistant einen eigenen Kalender „{name}“ anlegen, {USER_TITLE}?")
+    if not _CAL_DEL.search(low) or _re.search(r"\b(timer|wecker|erinnerung|notiz|aufgabe)\b", low):
+        return None
+    now = _dt.datetime.now(_tz())
+    evs, _ = await calendar_range(now - _dt.timedelta(hours=2), now + _dt.timedelta(days=60), limit=400)
+    evs = [e for e in evs if e.get("write") and (e.get("src") == "ha" and e.get("uid") or e.get("src") == "google" and e.get("id"))]
+    phrase = _re.sub(r"\b(lösch\w*|loesch\w*|streich\w*|entfern\w*|absagen|sag\w*|ab|bitte|den|die|das|termin|jarvis|meinen?|aus|dem|kalender|von|am|um|mit)\b", " ", low)
+    when = _parse_when(low, now)
+    words = [w for w in _re.findall(r"[a-zäöüß0-9]+", phrase) if len(w) > 2]
+    best, score = None, 0.0
+    for e in evs:
+        toks = _re.findall(r"[a-zäöüß0-9]+", e["title"].lower())
+        sc = sum(max((_difflib.SequenceMatcher(None, w, t).ratio() for t in toks), default=0) for w in words) / max(1, len(words)) if words else 0
+        if when and _dt.datetime.fromisoformat(e["start"]).date() == when.date():
+            sc += 0.4
+        if sc > score:
+            best, score = e, sc
+    if not best or score < 0.6:
+        return {"handled": True, "say": f"Welchen Termin soll ich löschen, {USER_TITLE}? Nennen Sie bitte den Titel, zum Beispiel: Lösch den Termin Zahnarzt."}
+    sd = _dt.datetime.fromisoformat(best["start"])
+    return _ask(dev, "cal_del", best, f"Soll ich „{best['title']}“ {_say_dt(sd, now, best['allday'])} aus „{best['cal']}“ löschen, {USER_TITLE}?")
+
+
+_run_pending_cal = _run_pending
+
+
+async def _run_pending(p: dict) -> str:
+    k, d = p["kind"], p["data"]
+    if k == "cal_del":
+        await cal_delete(d)
+        return f"Gelöscht, {USER_TITLE}."
+    if k == "ha_cal_create":
+        return (await ha_cal_create(d.get("name") or "Jarvis"))["msg"]
+    return await _run_pending_cal(p)
+
+
+_suggest_run_cal = _suggest_run
+
+
+async def _suggest_run(sg: dict) -> str:
+    d = _json.loads(sg["data"] or "{}")
+    if sg["kind"] == "ha_cal_create":
+        return (await ha_cal_create(d.get("name") or "Jarvis"))["msg"]
+    if sg["kind"] == "ha_todo_set":
+        s = _secrets_load()
+        s["ha_todo"] = d["entity"]
+        _secrets_save(s)
+        try:
+            await ha_todo_sync()
+        except Exception:  # noqa: BLE001
+            pass
+        return f"Die Aufgabenliste {d['entity']} wird ab jetzt abgeglichen."
+    return await _suggest_run_cal(sg)
+
+
+_phase2_intent_cal = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str) -> dict | None:
+    low = text.lower().strip()
+    p = _pending.get(dev)
+    if not (p and time.time() - p["ts"] < 180 and (_YES.search(low) or _NO.search(low))):
+        try:
+            r = await _cal_intent(text, low, dev)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Sprachbefehl (Kalender): {exc}", flush=True)
+            r = None
+        if r:
+            return r
+    return await _phase2_intent_cal(text, dev)
+
+
+@app.get("/j/learn/status")
+async def learn_sources_status():
+    return JSONResponse({**_src, "areas": len(set(_ha_area_of.values())), "calendars": _hacal_cache["cals"],
+                         "caps": _kv_get("ha_caps")}, headers={"Cache-Control": "no-store"})
 
 
 # =====================================================================
