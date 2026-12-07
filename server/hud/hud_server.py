@@ -872,6 +872,8 @@ HOP_HEADERS = {"host", "content-length", "connection", "accept-encoding", "origi
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 async def proxy(path: str, request: Request):
+    if WB_URL and path.split("/", 1)[0] not in _WB_OJ:  # Weltblick-Daten (/api/... ausser v1 und health)
+        return await _wb_forward(request, "/api/" + path)
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
     if API_KEY:  # Schluessel bleibt auf dem Server, nie im Browser
         headers["Authorization"] = f"Bearer {API_KEY}"
@@ -9610,6 +9612,315 @@ async def tasks_stop(tid: int):
         job.cancel()
     return JSONResponse({"ok": True})
 
+
+
+# =====================================================================
+# Weltblick: God's Eye View (Open Source, MIT, github.com/bilawalsidhu/gods-eye-view)
+# als Seite im HUD. Auf dem Server laeuft es lokal (JARVIS_WELTBLICK_URL, siehe start.sh)
+# unter /weltblick/; das HUD leitet weiter, damit alles ueber einen Port und das HUD-Passwort geht.
+# PC-Betrieb: /weltblick/ geht an den Server (wie /j/*).
+# Jarvis beantwortet Fragen dazu mit den Werkzeugen des Weltblicks (/mcp) und dreht den Globus hin.
+# =====================================================================
+WB_URL = os.environ.get("JARVIS_WELTBLICK_URL", "").rstrip("/")
+WB_REMOTE = "" if WB_URL else PREFS_UPSTREAM
+_WB_OJ = {"v1", "health"}  # /api/... dieser Pfade gehoert OpenJarvis, der Rest dem Weltblick
+_WB_DROP = {"host", "content-length", "connection", "accept-encoding", "origin", "referer", "authorization", "cookie",
+            "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "forwarded", "via", "upgrade",
+            "keep-alive", "transfer-encoding", "te", "trailer", "proxy-authorization"}
+_WB_BACK = ("content-type", "cache-control", "etag", "last-modified", "location", "expires", "vary", "content-disposition",
+            "content-language", "accept-ranges", "content-range")
+_wb_client: httpx.AsyncClient | None = None
+
+
+def _wb_target() -> tuple[str, dict, object]:
+    if WB_URL:
+        host = WB_URL.split("://", 1)[1]
+        return WB_URL, {"Host": host}, True
+    if WB_REMOTE:
+        return WB_REMOTE, _auth_headers(), _backend_verify()
+    return "", {}, True
+
+
+async def _wb_forward(request: Request, path: str, fallback_base: bool = False) -> Response:
+    """Leitet eine Anfrage an den Weltblick weiter (gestreamt). fallback_base: bei 404 nochmal unter /weltblick/."""
+    global _wb_client
+    base, extra, verify = _wb_target()
+    if not base:
+        return JSONResponse({"detail": "Weltblick ist nicht eingerichtet"}, status_code=404)
+    if _wb_client is None:
+        _wb_client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0), verify=verify, follow_redirects=False)
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in _WB_DROP}
+    headers.update(extra)
+    headers["Accept-Encoding"] = "identity"
+    if WB_URL and request.headers.get("origin"):
+        headers["Origin"] = WB_URL  # GEV vergleicht Origin mit Host: fuer ihn kommt alles von 127.0.0.1
+    body = await request.body()
+    for attempt in (path, "/weltblick" + path) if fallback_base else (path,):
+        try:
+            qs = request.url.query  # unveraendert lassen: Vite unterscheidet "?a&b" von "?a=&b="
+            req = _wb_client.build_request(request.method, base + attempt + ("?" + qs if qs else ""), headers=headers,
+                                           content=body)
+            up = await _wb_client.send(req, stream=True)
+        except httpx.HTTPError as exc:
+            return JSONResponse({"detail": f"Weltblick nicht erreichbar: {exc}"}, status_code=502)
+        if up.status_code == 404 and attempt is path and fallback_base:
+            await up.aclose()
+            continue
+        break
+    out = {k: v for k, v in up.headers.items() if k.lower() in _WB_BACK}
+    loc = out.get("location")
+    if loc and base and loc.startswith(base):
+        out["location"] = loc[len(base):] or "/"
+
+    async def gen():
+        try:
+            async for chunk in up.aiter_raw():
+                yield chunk
+        finally:
+            await up.aclose()
+    if request.method == "HEAD" or up.status_code in (204, 304):
+        await up.aclose()
+        return Response(status_code=up.status_code, headers=out)
+    return StreamingResponse(gen(), status_code=up.status_code, headers=out)
+
+
+@app.get("/weltblick")
+async def weltblick_root() -> Response:
+    return Response(status_code=307, headers={"Location": "/weltblick/"})
+
+
+@app.api_route("/weltblick/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"])
+async def weltblick_proxy(path: str, request: Request):
+    return await _wb_forward(request, "/weltblick/" + path)
+
+
+@app.api_route("/mcp", methods=["GET", "POST", "DELETE"])
+async def weltblick_mcp(request: Request):
+    return await _wb_forward(request, "/mcp")
+
+
+_wb_status = {"t": 0.0, "ok": False}
+
+
+@app.get("/j/weltblick/status")
+async def weltblick_status():
+    if not WB_URL:
+        return JSONResponse({"on": False, "ok": False})
+    if time.time() - _wb_status["t"] > 15:
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as c:
+                r = await c.get(WB_URL + "/weltblick/", headers={"Host": WB_URL.split("://", 1)[1]})
+            _wb_status["ok"] = r.status_code < 500
+        except httpx.HTTPError:
+            _wb_status["ok"] = False
+        _wb_status["t"] = time.time()
+    return JSONResponse({"on": True, "ok": _wb_status["ok"]})
+
+
+# ---------------- Jarvis fragt den Weltblick ----------------
+_WB_LIKELY = _re.compile(
+    r"\b(weltblick|globus|weltkarte|gods? ?eye|flug\w*|flieg\w*|flugzeug\w*|jet\w*|helikopter\w*|hubschrauber\w*|satellit\w*|starlink|"
+    r"iss|raumstation|erdbeben\w*|beben|tsunami|schiff\w*|frachter|tanker|containerschiff\w*|reederei|waldbr\w*|feuer\w*|"
+    r"wirbelst\w*|hurrikan\w*|taifun\w*|zyklon\w*|tropensturm\w*|raketenstart\w*|rakete\w*|webcam\w*|verkehrskamera\w*|livecam\w*|"
+    r"unterseekabel\w*|seekabel\w*|rechenzentr\w*|staudamm\w*|staudämme\w*|militär\w*|luftraum|sperrgebiet\w*|drohne\w*|"
+    r"regenradar|blitz\w*|gewitter\w*|satellitenbild\w*|luftqualität|feinstaub|stau\w*|verkehrslage|radiosender\w*|tiersichtung\w*)\b|"
+    r"\bbrennt es\b|\b(auf|in) (der|die|dem|den) (karte|globus|weltkarte)\b|\bvon oben\b|\baus dem all\b", _re.I)
+_WB_LAYERS = [  # Stichwort -> Ebene (ohne KI und als Hinweis)
+    (r"flug|flieg|flugzeug|jet|helikopter|hubschrauber", "flights"), (r"milit", "military"), (r"satellit|starlink|iss|raumstation", "satellites"),
+    (r"beben|tsunami", "earthquakes"), (r"schiff|frachter|tanker|reederei", "ais-live-vessels"), (r"waldbr|feuer|brennt", "local-firms"),
+    (r"wirbelst|hurrikan|taifun|zyklon|tropensturm", "weather-cyclones"), (r"rakete", "rocket-launches"),
+    (r"webcam|kamera|livecam", "cctv"), (r"kabel", "telegeography-submarine-cables"), (r"rechenzentr", "local-datacenters"),
+    (r"staudamm|staudämm", "local-dams"), (r"luftraum|sperrgebiet|drohne", "drone-airspace"), (r"regenradar|regen", "weather-radar"),
+    (r"blitz|gewitter", "weather-lightning"), (r"satellitenbild|wolken", "weather-satellite"), (r"luftqualit|feinstaub", "air-quality"),
+    (r"stau|verkehr", "traffic"), (r"radio", "radio"), (r"tier", "wildlife-sightings"), (r"nachricht|news", "news")]
+_WB_SKIP_TOOLS = {"panel_request", "get_bhote_koshi_flood"}
+_wb_tools_cache = {"t": 0.0, "tools": []}
+
+_WB_SYS = """Du bist Jarvis und steuerst den Weltblick: einen 3D-Globus mit öffentlichen Live-Daten (Flüge, Schiffe, Satelliten,
+Erdbeben, Brände, Wetter, öffentliche Kameras, Nachrichten u. a.). Jetzt: {now} ({tz}). {home}
+
+Werkzeuge (Argumente als JSON nach dem Schema, Ortsangaben als area {{"place": "..."}} oder {{"lat":..,"lon":..,"radius_km":..}}):
+{tools}
+
+Antworte NUR mit JSON, eins von beiden:
+1) Werkzeug benutzen: {{"tool": "name", "args": {{...}}}}
+2) Fertig: {{"answer": "kurze Antwort auf Deutsch, 1-3 Sätze, sprich den Nutzer mit {title} an",
+   "show": {{Argumente für show_in_gods_eye_view: area oder camera, layers, style, follow, annotations}}}}
+Regeln: Hol echte Daten mit einem Werkzeug, bevor du Zahlen nennst. Erfinde nichts. Höchstens {steps} Schritte.
+"Über mir", "bei mir", "hier" = der Standort oben. "show" immer angeben, damit der Globus die Antwort zeigt.
+Nur öffentliche Daten, keine Ortung von Personen."""
+
+
+async def _wb_rpc(method: str, params: dict | None = None, timeout: float = 60.0) -> dict:
+    body = {"jsonrpc": "2.0", "id": int(time.time() * 1000) % 1000000, "method": method, "params": params or {}}
+    async with httpx.AsyncClient(timeout=timeout) as c:
+        r = await c.post(WB_URL + "/mcp", json=body, headers={"Host": WB_URL.split("://", 1)[1],
+                                                               "Accept": "application/json, text/event-stream"})
+    txt = r.text
+    if txt.lstrip().startswith("event:") or "\ndata:" in txt:  # Streamable HTTP als SSE
+        txt = next((ln[5:].strip() for ln in txt.splitlines() if ln.startswith("data:")), "{}")
+    d = _json.loads(txt or "{}")
+    if d.get("error"):
+        raise RuntimeError(str(d["error"].get("message", d["error"]))[:300])
+    return d.get("result") or {}
+
+
+async def _wb_tools() -> list[dict]:
+    if time.time() - _wb_tools_cache["t"] > 600 or not _wb_tools_cache["tools"]:
+        res = await _wb_rpc("tools/list", timeout=15.0)
+        _wb_tools_cache["tools"] = [t for t in res.get("tools", []) if t.get("name") not in _WB_SKIP_TOOLS]
+        _wb_tools_cache["t"] = time.time()
+    return _wb_tools_cache["tools"]
+
+
+def _wb_tool_line(t: dict) -> str:
+    props = (t.get("inputSchema") or {}).get("properties") or {}
+    desc = str(t.get("description", "")).split(". ")[0][:220]
+    return f"- {t['name']}({', '.join(props)}): {desc}"
+
+
+async def _wb_call(name: str, args: dict) -> dict:
+    res = await _wb_rpc("tools/call", {"name": name, "arguments": args}, timeout=90.0)
+    data = res.get("structuredContent")
+    text = " ".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
+    return {"error": bool(res.get("isError")), "data": data, "text": text}
+
+
+def _wb_hash(url: str) -> str:
+    return "#" + url.split("#", 1)[1] if "#" in str(url) else ""
+
+
+def _wb_home() -> dict | None:
+    loc = _kv_get("location")
+    try:
+        return {"lat": float(loc["lat"]), "lon": float(loc["lon"])} if loc else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _wb_simple_view(text: str) -> dict:
+    low = text.lower()
+    layers = []
+    for rx, layer in _WB_LAYERS:
+        if _re.search(rx, low) and layer not in layers:
+            layers.append(layer)
+    home = _wb_home()
+    v: dict = {"layers": layers[:6]}
+    m = _re.search(r"\b(?:über|in|im|bei|vor|um|nach|auf|an)\s+(?:der |dem |den |die )?([A-ZÄÖÜ][\wäöüß.-]+(?:\s+[A-ZÄÖÜ][\wäöüß.-]+)?)", text)
+    if home and _re.search(r"über mir|bei mir|\bhier\b|in meiner nähe|um mich", low):
+        v["area"] = {"lat": home["lat"], "lon": home["lon"], "radius_km": 150}
+    elif m and m.group(1).lower() not in ("mir", "der", "dem", "den", "die"):
+        v["area"] = {"place": m.group(1)}
+    elif home:
+        v["area"] = {"lat": home["lat"], "lon": home["lon"], "radius_km": 800}
+    else:
+        v["camera"] = {"lat": 35.0, "lon": 10.0, "altitude_m": 18000000}
+    return v
+
+
+async def weltblick_agent(text: str, hist: list[dict], steps: int = 5) -> dict:
+    """Frage zum Weltblick: Daten ueber die Werkzeuge holen, kurz antworten, Globus-Ansicht als Link-Hash."""
+    try:
+        tools = await _wb_tools()
+    except Exception as exc:  # noqa: BLE001
+        return {"say": f"Der Weltblick antwortet gerade nicht, {USER_TITLE}. Er startet nach einem Update ein paar Minuten lang. ({str(exc)[:80]})"}
+    names = {t["name"] for t in tools}
+    home = _wb_home()
+    home_s = (f"Standort des Nutzers: lat {home['lat']:.3f}, lon {home['lon']:.3f}." if home else
+              "Standort des Nutzers unbekannt (dann nach dem Ort fragen oder Deutschland zeigen).")
+    now = _dt.datetime.now(_tz())
+    sys_p = _WB_SYS.format(now=now.strftime("%A, %Y-%m-%d %H:%M"), tz=TIMEZONE, home=home_s, title=USER_TITLE, steps=steps,
+                           tools="\n".join(_wb_tool_line(t) for t in tools if t["name"] != "show_in_gods_eye_view"))
+    convo = [{"role": "system", "content": sys_p}]
+    for m in hist[-4:-1]:
+        convo.append({"role": m["role"], "content": m["content"][:800]})
+    convo.append({"role": "user", "content": text})
+    last_view, used, answer, show = None, [], "", None
+    for _ in range(steps):
+        r = await ai_chat(convo, max_tokens=900, temperature=0.1, json_mode=True, timeout=60)
+        raw = r.get("text", "")
+        if not raw:
+            break
+        d = _agent_json(raw)
+        if d.get("answer") or not d.get("tool"):
+            answer = str(d.get("answer") or "").strip()
+            show = d.get("show") if isinstance(d.get("show"), dict) else None
+            break
+        tool, args = str(d["tool"]), d.get("args") if isinstance(d.get("args"), dict) else {}
+        convo.append({"role": "assistant", "content": _json.dumps({"tool": tool, "args": args}, ensure_ascii=False)})
+        if tool not in names:
+            convo.append({"role": "user", "content": f"Werkzeug {tool} gibt es nicht. Nimm eins aus der Liste."})
+            continue
+        if tool == "show_in_gods_eye_view":
+            show = args
+            convo.append({"role": "user", "content": "Ansicht gemerkt. Jetzt die Antwort als JSON mit answer."})
+            continue
+        try:
+            res = await _wb_call(tool, args)
+            used.append(tool)
+            if isinstance(res.get("data"), dict) and isinstance(res["data"].get("view"), dict):
+                last_view = res["data"]["view"]
+            out = res["text"] if res["error"] else _json.dumps(res["data"], ensure_ascii=False, default=str)
+        except Exception as exc:  # noqa: BLE001
+            out = _json.dumps({"fehler": str(exc)[:300]}, ensure_ascii=False)
+        convo.append({"role": "user", "content": "Ergebnis: " + out[:7000]})
+    if not show:
+        show = {"view": last_view} if last_view else _wb_simple_view(text)
+    if last_view and "view" not in show and not show.get("area") and not show.get("camera"):
+        show["view"] = last_view
+    show = {k: v for k, v in show.items() if v not in (None, [], {})}
+    wb_hash = ""
+    try:
+        if not (show.get("view") or show.get("area") or show.get("camera")):
+            show = {**_wb_simple_view(text), **show}
+        simple = _wb_simple_view(text)
+        world = {k: v for k, v in simple.items() if k != "area"}
+        home = _wb_home()
+        world["camera" if not home else "area"] = ({"lat": home["lat"], "lon": home["lon"], "radius_km": 800} if home
+                                                   else {"lat": 35.0, "lon": 10.0, "altitude_m": 18000000})
+        for cand in (show, simple, world):  # Ortsname nicht gefunden -> ohne Ort
+            res = await _wb_call("show_in_gods_eye_view", cand)
+            if not res["error"] and isinstance(res.get("data"), dict):
+                wb_hash = _wb_hash(res["data"].get("url", ""))
+                break
+            print(f"Weltblick-Ansicht {cand}: {res['text'][:120]}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Weltblick-Ansicht: {exc}", flush=True)
+    if used:
+        event("Weltblick (Jarvis): " + ", ".join(used)[:200])
+    if not answer:
+        answer = f"Ich zeige es dir im Weltblick, {USER_TITLE}." if wb_hash else f"Das konnte ich im Weltblick nicht finden, {USER_TITLE}."
+    return {"say": answer, "weltblick": wb_hash or "#"}
+
+
+_wb_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - erweitert die Sprachbefehle um den Weltblick
+    if WB_URL and _WB_LIKELY.search(text) and not _HA_LIKELY.search(text):
+        a = await weltblick_agent(text, [])
+        return {"handled": True, "say": a["say"], "display": a["say"], "weltblick": a.get("weltblick", "")}
+    return await _wb_prev_phase2(text, dev)
+
+
+@app.post("/j/weltblick/ask")
+async def weltblick_ask(request: Request):
+    """Direkt aus dem Weltblick-Fenster gefragt (auch ohne Stichwort)."""
+    try:
+        text = str((await request.json()).get("text", ""))[:500]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    if not WB_URL:
+        return JSONResponse({"say": "Der Weltblick ist auf dem Server nicht eingerichtet.", "weltblick": ""})
+    return JSONResponse(await weltblick_agent(text, []))
+
+
+@app.api_route("/{path:path}", methods=["GET", "HEAD"])
+async def weltblick_fallback(path: str, request: Request):
+    """Alles, was das HUD nicht kennt, gehoert zum Weltblick (er nutzt ein paar Pfade ohne /weltblick/)."""
+    if not (WB_URL or WB_REMOTE) or path.startswith(("j/", "local/")):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    return await _wb_forward(request, "/" + path, fallback_base=True)
 
 
 if __name__ == "__main__":

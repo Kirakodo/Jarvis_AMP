@@ -42,7 +42,7 @@ retry() {  # retry <befehl...>: bis zu 4 Versuche mit Pause
   return 1
 }
 
-echo "[1/6] uv"
+echo "[1/7] uv"
 if [[ ! -x "$UV" ]]; then
   dl "https://github.com/astral-sh/uv/releases/latest/download/uv-${UVARCH}-unknown-linux-gnu.tar.gz" uv.tgz
   tar -xzf uv.tgz -C tools/bin --strip-components=1
@@ -52,7 +52,7 @@ fi
 
 PY() { "$UV" run --no-project --python 3.12 python "$@"; }
 
-echo "[2/6] OpenJarvis"
+echo "[2/7] OpenJarvis"
 dl "https://codeload.github.com/open-jarvis/OpenJarvis/tar.gz/refs/heads/main" oj.tgz
 rm -rf openjarvis.new && mkdir openjarvis.new
 tar -xzf oj.tgz -C openjarvis.new --strip-components=1 && rm -f oj.tgz
@@ -63,7 +63,7 @@ retry "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pypdf   #
 # Optional fuer das Dokument-Fenster: Bilder wie HEIC/TIFF/BMP umwandeln, Outlook-Mails (.msg) lesen. Fehler hier stoeren nicht.
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pillow pillow-heif extract-msg || echo "Hinweis: Bild-/Outlook-Zusatz nicht installiert"
 
-echo "[3/6] Piper-Sprachdienst"
+echo "[3/7] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv
 retry "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
 V=de_DE-thorsten-high
@@ -73,7 +73,7 @@ if [[ ! -s "tts/voices/$V.onnx" ]]; then
   dl "$base/$V.onnx.json" "tts/voices/$V.onnx.json"
 fi
 
-echo "[4/6] Ollama"
+echo "[4/7] Ollama"
 mkdir -p tools/ollama
 dl "https://github.com/ollama/ollama/releases/latest/download/ollama-linux-${ARCH}.tar.zst" ollama.tar.zst
 rm -rf tools/ollama/*
@@ -85,7 +85,7 @@ PYEOF
 rm -f ollama.tar.zst
 echo "Ollama $(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1) installiert."
 
-echo "[5/6] lego (echte Zertifikate von Let's Encrypt)"
+echo "[5/7] lego (echte Zertifikate von Let's Encrypt)"
 # Fest auf lego v4: v5 hat eine neue Befehlszeile (Fehler "flag provided but not defined: -accept-tos")
 LEGO_TAG="${JARVIS_LEGO_VERSION:-v4.35.2}"
 if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "$LEGO_TAG" ]]; then
@@ -95,7 +95,7 @@ if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "
 fi
 tools/lego/lego --version | head -1
 
-echo "[6/6] Grundeinstellungen"
+echo "[6/7] Grundeinstellungen"
 mkdir -p data/.openjarvis
 [[ -f data/.openjarvis/config.toml ]] || cp app/server/config.toml data/.openjarvis/config.toml
 if [[ ! -s data/api.key ]]; then
@@ -107,6 +107,48 @@ chmod +x app/server/*.sh
 BR=$(grep -E '^JARVIS_REPO_BRANCH=' data/settings.env 2>/dev/null | tail -1 | cut -d= -f2- || true)   # kein Treffer ist ok (pipefail)
 PY -c "import urllib.request,sys; r=urllib.request.Request(sys.argv[1], headers={'Accept':'application/vnd.github.sha','User-Agent':'jarvis'}); print(urllib.request.urlopen(r, timeout=15).read().decode().strip())" \
   "https://api.github.com/repos/Kirakodo/Jarvis_AMP/commits/${BR:-main}" > app/VERSION 2>/dev/null || rm -f app/VERSION
+
+echo "[7/7] Weltblick (God's Eye View, Open Source)"
+# Globus mit Live-Daten als Seite im HUD. Aus mit JARVIS_WELTBLICK=0 in data/settings.env.
+# Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Stand fest (JARVIS_WELTBLICK_REF), damit ein Update nichts kaputt macht.
+setting() { grep -E "^$1=" data/settings.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true; }
+WB_ON="$(setting JARVIS_WELTBLICK)"
+WB_REF="$(setting JARVIS_WELTBLICK_REF)"; WB_REF="${WB_REF:-8363bdbc68e56af8ea4197e8f1ba6c631b95dab5}"
+NODE_VER="v24.22.2"
+wb_install() {
+  local narch=x64; [[ $ARCH == arm64 ]] && narch=arm64
+  if [[ "$(cat tools/node/version 2>/dev/null)" != "$NODE_VER" ]]; then
+    dl "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-${narch}.tar.xz" node.tar.xz || return 1
+    rm -rf tools/node && mkdir -p tools/node
+    PY - <<'PYEOF' || return 1
+import lzma, tarfile
+with lzma.open("node.tar.xz") as f:
+    tarfile.open(fileobj=f, mode="r|").extractall("tools/node.tmp", filter="tar")
+PYEOF
+    mv tools/node.tmp/node-*/* tools/node/ && rm -rf tools/node.tmp node.tar.xz
+    echo "$NODE_VER" > tools/node/version
+  fi
+  export PATH="$R/tools/node/bin:$PATH"
+  echo "Node $(node --version)"
+  if [[ "$(cat weltblick/ref 2>/dev/null)" == "$WB_REF" && -d weltblick/app/node_modules/vite ]]; then
+    echo "Weltblick ist aktuell (${WB_REF:0:7})."; return 0
+  fi
+  mkdir -p weltblick
+  dl "https://codeload.github.com/bilawalsidhu/gods-eye-view/tar.gz/${WB_REF}" gev.tgz || return 1
+  rm -rf weltblick/app.new && mkdir weltblick/app.new
+  tar -xzf gev.tgz -C weltblick/app.new --strip-components=1 && rm -f gev.tgz
+  # Eigene Schluessel (POWER UP) und Zwischenspeicher bleiben erhalten
+  for k in .env .gev-cache .gev-logs; do [[ -e weltblick/app/$k ]] && mv "weltblick/app/$k" weltblick/app.new/; done
+  (cd weltblick/app.new && PUPPETEER_SKIP_DOWNLOAD=1 npm_config_cache="$R/tools/npm-cache" retry npm ci --no-audit --no-fund --loglevel=error) || return 1
+  rm -rf weltblick/app && mv weltblick/app.new weltblick/app
+  echo "$WB_REF" > weltblick/ref
+  echo "Weltblick installiert (${WB_REF:0:7})."
+}
+if [[ "$WB_ON" == "0" ]]; then
+  echo "Weltblick ist aus (JARVIS_WELTBLICK=0)."
+elif ! wb_install; then
+  echo "WARNUNG: Weltblick konnte nicht installiert werden. Jarvis laeuft trotzdem. Spaeter erneut 'Update' klicken."
+fi
 
 rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
 echo "Installation fertig."

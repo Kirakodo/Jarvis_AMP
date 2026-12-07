@@ -370,6 +370,38 @@
   .slider input { width: 100%; accent-color: var(--accent); margin: 4px 0 0; }
   .lab .disabled { opacity: .35; pointer-events: none; }
   @media (max-width: 760px) { .lab-body { grid-template-columns: 1fr; } }
+  /* ---------- Weltblick (God's Eye View im HUD) ---------- */
+  .wb { position: fixed; inset: 0; z-index: 72; display: none; flex-direction: column; background: #050b14; }
+  body.wb-open .wb { display: flex; }
+  .wb-tabs { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .wb-tabs button { background: none; border: 0; color: var(--muted); padding: 7px 14px; font: 600 13px var(--mono); cursor: pointer; }
+  .wb-tabs button.on { background: rgba(34,211,238,.15); color: var(--text); }
+  .wb-ask { display: flex; gap: 6px; flex: 1; min-width: 220px; max-width: 560px; }
+  .wb-ask input { flex: 1; min-width: 0; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; color: var(--text); font-size: 15px; }
+  .wb-ask input:focus { outline: none; border-color: var(--line-strong); }
+  .wb-ask button { border: 1px solid var(--accent); background: rgba(34,211,238,.14); color: var(--text); border-radius: 9px; padding: 0 12px; cursor: pointer; }
+  .wb-stage { position: relative; flex: 1; min-height: 0; }
+  .wb-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #050b14; }
+  .wb-say { position: absolute; left: 50%; bottom: 74px; transform: translateX(-50%); width: min(620px, calc(100% - 24px)); z-index: 2;
+    background: rgba(7,17,30,.92); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px 40px 10px 14px; font-size: 15px;
+    box-shadow: 0 0 24px rgba(34,211,238,.18); backdrop-filter: blur(6px); }
+  .wb-say b { display: block; font: 700 11px var(--display); letter-spacing: .2em; color: var(--accent); margin-bottom: 4px; }
+  .wb-say button { position: absolute; top: 6px; right: 6px; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 18px; }
+  .wb-off { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--muted); }
+  .wb-off div { max-width: 520px; } .wb-off h3 { color: var(--text); font: 700 16px var(--display); letter-spacing: .12em; }
+  .wb-ov { flex: 1; overflow-y: auto; padding: 16px 18px 90px; }
+  .wb-ov h3 { font: 700 13px var(--display); letter-spacing: .2em; color: var(--accent); margin: 18px 0 10px; }
+  .wb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+  .wb-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 13px; display: flex; flex-direction: column; gap: 6px; }
+  .wb-card h4 { margin: 0; font: 600 15px var(--sans, inherit); color: var(--text); }
+  .wb-card p { margin: 0; color: var(--muted); font-size: 14px; }
+  .wb-card button { align-self: flex-start; text-align: left; background: rgba(34,211,238,.08); border: 1px solid var(--line); border-radius: 999px; color: var(--text); padding: 5px 11px; font-size: 13px; cursor: pointer; }
+  .wb-card button:hover { border-color: var(--accent); }
+  .wb-card .k { font: 500 11px var(--mono); color: var(--muted); } .wb-card .k.key { color: #FFB547; }
+  .wb-note { color: var(--muted); font-size: 13px; margin-top: 18px; max-width: 900px; }
+  @media (max-width: 700px) { .wb .kg-head { gap: 6px; padding: 8px 10px; } .wb .kg-head h2 { font-size: 13px; letter-spacing: .18em; }
+    .wb-ask { order: 9; flex-basis: 100%; max-width: none; } .wb-say { bottom: 64px; font-size: 14px; } }
+
   /* ---------- Gehirn (früher Wissens-Netz) ---------- */
   .kg { position: fixed; inset: 0; z-index: 70; display: none; flex-direction: column;
     background: radial-gradient(1100px 700px at 50% 50%, rgba(34,211,238,.07), transparent 65%), linear-gradient(180deg, #08182a, #050b14); }
@@ -909,6 +941,7 @@
     <button class="icon-btn" data-act="hist-open" title="Gesprächsverlauf aller Geräte durchsuchen"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
     <button class="icon-btn" data-act="mem-open" title="Gedächtnis: prüfen, suchen, bearbeiten, Dateien"><svg class="i"><use href="#i-brain"/></svg>Gedächtnis<span class="badge" id="mem-badge" hidden></span></button>
     <button class="icon-btn" data-act="th-open" title="Gedanken: welche Aufgaben Jarvis gerade bearbeitet, und alle fertigen"><svg class="i"><use href="#i-think"/></svg>Gedanken<span class="badge" id="th-badge" hidden></span></button>
+    <button class="icon-btn" data-act="wb-open" title="Weltblick: Globus mit Live-Daten (Flüge, Schiffe, Satelliten, Erdbeben, Wetter …), Jarvis zeigt dort seine Antworten"><svg class="i"><use href="#i-globe"/></svg>Weltblick</button>
     <button class="icon-btn" data-act="kg-open" title="Gehirn: Jarvis' Gedächtnis und laufende Gedanken als Grafik"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
     <button class="icon-btn" id="btn-layout" title="Layout bearbeiten"><svg class="i"><use href="#i-layout"/></svg>Layout</button>
@@ -948,6 +981,7 @@
   <button data-mact="full"><svg class="i"><use href="#i-expand"/></svg>Vollbild</button>
   <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
   <button data-mact="doc"><svg class="i"><use href="#i-clip"/></svg>Dokument</button>
+  <button data-mact="wb"><svg class="i"><use href="#i-globe"/></svg>Weltblick</button>
   <button data-mact="screen"><svg class="i"><use href="#i-screen"/></svg>Bildschirm</button>
   <button data-mact="bubble" hidden><svg class="i"><use href="#i-phone"/></svg><span id="m-bubble-l">Kreis</span></button>
   <button data-mact="wakebg" hidden><svg class="i"><use href="#i-mic"/></svg><span id="m-wakebg-l">Wachwort im Hintergrund</span></button>
@@ -1313,6 +1347,21 @@
   </div>
 </section>
 
+<section class="wb" id="wb" role="dialog" aria-label="Weltblick">
+  <div class="kg-head">
+    <h2><svg class="i"><use href="#i-globe"/></svg>WELTBLICK</h2>
+    <div class="wb-tabs" role="tablist"><button data-act="wb-tab" data-tab="globe" class="on">Globus</button><button data-act="wb-tab" data-tab="ov">Übersicht</button></div>
+    <form class="wb-ask" id="wb-ask"><input id="wb-q" type="text" autocomplete="off" placeholder="Frag Jarvis, z. B. Was fliegt gerade über mir?" aria-label="Frage an Jarvis zum Weltblick"><button type="submit">Fragen</button></form>
+    <button class="icon-btn" data-act="wb-reload" title="Weltblick neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+    <button class="icon-btn" data-act="wb-close" title="Schließen (Esc)"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="wb-stage" id="wb-stage">
+    <iframe id="wb-frame" title="Weltblick" allow="microphone; fullscreen; geolocation; autoplay"></iframe>
+    <div class="wb-say" id="wb-say" hidden></div>
+    <div class="wb-off" id="wb-off" hidden></div>
+  </div>
+  <div class="wb-ov" id="wb-ov" hidden></div>
+</section>
 <section class="kg" id="kg" role="dialog" aria-label="Gehirn">
   <div class="kg-head">
     <h2><svg class="i"><use href="#i-net"/></svg>GEHIRN</h2>
@@ -3189,6 +3238,11 @@ document.addEventListener("click", e => {
   else if (act === "media-off") stopMedia();
   else if (act === "weather-refresh") loadWeather();
   else if (act === "kg-open") { openDrawer(false); KG.open(true); }
+  else if (act === "wb-open") { openDrawer(false); WB.open(true); }
+  else if (act === "wb-close") WB.open(false);
+  else if (act === "wb-tab") WB.tab(b.dataset.tab);
+  else if (act === "wb-reload") WB.reload();
+  else if (act === "wb-q") WB.ask(b.dataset.q);
   else if (act === "kg-close") KG.open(false);
   else if (act === "kg-fit") KG.fit(true);
   else if (act === "kg-reload") KG.load();
@@ -3428,6 +3482,7 @@ document.addEventListener("click", e => {
   else if (a === "mem") head('header [data-act="mem-open"]');
   else if (a === "hist") head('header [data-act="hist-open"]');
   else if (a === "kg") head('header [data-act="kg-open"]');
+  else if (a === "wb") WB.open(true);
   else if (a === "think") TASKS.open(true);
   else if (a === "voice") openLab(true);
   else if (a === "settings") openDrawer(true);
@@ -4450,6 +4505,7 @@ const vis = id => { const el = document.querySelector(`[data-panel="${id}"]`); i
 /* ---------- Antwort aus dem Server-Befehl anzeigen und sprechen ---------- */
 function showAnswer(j) {
   const content = j.display || j.say; if (!content) return;
+  if (j.weltblick !== undefined && typeof WB !== "undefined") WB.show(j.weltblick, j.say || content);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -4468,6 +4524,95 @@ tryIntent = async function (text, full) {
     return full ? j : (j.say || "Erledigt.");
   } catch { return null; }
 };
+
+/* ================= Weltblick: God's Eye View (Open Source, MIT) als Seite im HUD =================
+   Läuft auf dem Server unter /weltblick/. Jarvis beantwortet Fragen dazu (Server: weltblick_agent)
+   und schickt eine Ansicht (#v=2&lat=…) mit, die hier im Globus geöffnet wird. */
+const WB = (() => {
+  const S = { open: false, loaded: false, status: null, tab: "globe", busy: false };
+  const fr = () => $("#wb-frame");
+  const OV = [
+    ["Himmel und All", [
+      ["Flüge live", "Alle Flugzeuge mit Transponder, Klick zeigt Route, Typ, Höhe. Cockpit-Ansicht, Militärflüge.", "Was fliegt gerade über mir?", ""],
+      ["Satelliten", "Von GPS bis Starlink, Bahnen und Überflüge über dir, ISS.", "Wann sehe ich die ISS das nächste Mal?", ""],
+      ["Raketenstarts", "Starts der letzten 30 Tage mit Rakete, Startplatz und Ergebnis.", "Welche Raketen sind diese Woche gestartet?", ""],
+      ["Luftraum", "Sperr- und Flugbeschränkungsgebiete, Drohnenzonen, GPS-Störungen.", "Gibt es GPS-Störungen über der Ostsee?", ""]]],
+    ["Erde und Wetter", [
+      ["Erdbeben", "USGS, letzte 24 Stunden, ab Stärke 2,5.", "Gab es heute starke Erdbeben?", ""],
+      ["Wetter", "Wolken mit Zeitleiste, Regenradar, Blitze, Wind, Wirbelstürme mit Prognose.", "Zeig mir die Wolken über Europa.", ""],
+      ["Brände", "Brandflächen und aktive Brände per Satellit (NASA FIRMS).", "Wo brennt es gerade?", "Schlüssel"],
+      ["Satellitenbilder", "Neueste klare Aufnahme eines Gebiets (Landsat/Sentinel-2).", "Zeig mir ein aktuelles Satellitenbild vom Brocken.", ""],
+      ["Luftqualität", "Feinstaub und Luftqualität, geschätzt oder von Messstationen.", "Wie ist die Luft in Berlin?", ""]]],
+    ["Wasser und Verkehr", [
+      ["Schiffe", "Schiffe mit AIS-Sender, Typ, Ziel, Spur.", "Welche Schiffe sind gerade vor Hamburg?", "Schlüssel"],
+      ["Verkehr", "Verkehrslage in Städten (live mit TomTom-Schlüssel, sonst simuliert).", "Wie ist der Verkehr in München?", ""],
+      ["Bus, Bahn, Leihräder", "Öffentlicher Nahverkehr, Züge und Leihrad-Stationen, wo freie Daten existieren.", "Zeig mir die Züge um Frankfurt.", ""]]],
+    ["Orte und Kameras", [
+      ["Öffentliche Kameras", "Verkehrs- und Stadtkameras mit aktuellem Bild.", "Zeig mir öffentliche Kameras in London.", ""],
+      ["Straßenansicht", "Fotos auf Straßenhöhe (KartaView, Panoramax, optional Mapillary/Google).", "Zeig mir den Hamburger Hafen auf Straßenhöhe.", ""],
+      ["Infrastruktur", "Rechenzentren, Staudämme, Unterseekabel, Militäranlagen aus OpenStreetMap.", "Welche Unterseekabel landen in Deutschland?", ""],
+      ["Lagebild", "Alles zu einem Ort auf einmal: Wetter, Beben, Brände, Flugzeuge, Schiffe.", "Gib mir ein Lagebild von Island.", ""]]],
+    ["Hören und Lesen", [
+      ["Radio weltweit", "Bis zu 750 Radiosender, auf dem Globus abspielbar.", "Spiel Radio aus Japan.", ""],
+      ["Nachrichten", "Konflikt-Nachrichten weltweit, lokale Nachrichten mit Schlüssel.", "Zeig mir Nachrichten auf dem Globus.", ""],
+      ["Tiersichtungen", "Gemeldete Tierbeobachtungen (iNaturalist).", "Welche Tiere wurden am Bodensee gesichtet?", ""]]]];
+  function renderOv() {
+    $("#wb-ov").innerHTML = OV.map(([g, items]) => `<h3>${g}</h3><div class="wb-grid">${items.map(([n, d, q, k]) =>
+      `<div class="wb-card"><h4>${n}</h4><p>${d}</p><button data-act="wb-q" data-q="${escapeHtml(q)}">„${escapeHtml(q)}“</button>${k ? '<span class="k key">braucht kostenlosen Schlüssel (im Globus: Power Up)</span>' : '<span class="k">ohne Anmeldung</span>'}</div>`).join("")}</div>`).join("")
+      + `<p class="wb-note">Ansichten im Globus: Normal, Nachtsicht, Wärmebild, Röhrenbildschirm, Schwarz-Weiß. Punkte anklicken zeigt Details und verfolgt sie.
+         Fotorealistisches 3D braucht einen kostenlosen Cesium-ion-Schlüssel (Power Up unten rechts im Globus). Nur öffentliche Daten, keine Ortung von Personen.
+         Grundlage: Open-Source-Projekt „God's Eye View“ von Bilawal Sidhu (MIT-Lizenz).</p>`;
+  }
+  async function check() {
+    try { S.status = await (await fetch("/j/weltblick/status", { cache: "no-store" })).json(); } catch { S.status = { on: false, ok: false }; }
+    const off = $("#wb-off");
+    if (S.status.on && S.status.ok) { off.hidden = true; return true; }
+    off.hidden = false;
+    off.innerHTML = S.status.on
+      ? `<div><h3>WELTBLICK STARTET …</h3><p>Der Globus braucht nach einem Neustart oder Update ein, zwei Minuten. Gleich nochmal versuchen.</p><button class="icon-btn" data-act="wb-reload">Nochmal versuchen</button></div>`
+      : `<div><h3>WELTBLICK IST NOCH NICHT INSTALLIERT</h3><p>In AMP die Jarvis-Instanz stoppen, <b>Update</b> klicken (dauert beim ersten Mal einige Minuten), dann wieder <b>Start</b>.</p></div>`;
+    return false;
+  }
+  function load(hash) {
+    const f = fr();
+    const src = h => "/weltblick/?lang=de" + (h && h !== "#" ? h : "");  // Globus auf Deutsch
+    if (!S.loaded) { f.src = src(hash); S.loaded = true; return; }
+    if (hash && hash !== "#") { try { f.contentWindow.location.hash = hash; } catch { f.src = src(hash); } }
+  }
+  return {
+    get isOpen() { return S.open; },
+    async open(on, hash) {
+      S.open = on; document.body.classList.toggle("wb-open", on);
+      if (!on) { $("#wb-say").hidden = true; return; }
+      if (typeof mSheet !== "undefined") mSheet(false);
+      if (!$("#wb-ov").innerHTML) renderOv();
+      if (await check()) { this.tab("globe", true); load(hash); }
+    },
+    tab(t, quiet) {
+      S.tab = t; document.querySelectorAll('#wb .wb-tabs button').forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+      $("#wb-ov").hidden = t !== "ov"; $("#wb-stage").hidden = t === "ov";
+    },
+    reload() { S.loaded = false; fr().removeAttribute("src"); this.open(true); },
+    say(text) {
+      const el = $("#wb-say"); if (!text) { el.hidden = true; return; }
+      el.innerHTML = `<b>JARVIS</b>${escapeHtml(text)}<button onclick="this.parentNode.hidden=true" aria-label="Ausblenden">×</button>`; el.hidden = false;
+    },
+    // Antwort vom Server: Ansicht im Globus öffnen und Text einblenden
+    async show(hash, text) { await this.open(true, hash); if (S.loaded) load(hash); this.say(text); },
+    async ask(q) {
+      q = String(q || "").trim(); if (!q || S.busy) return;
+      S.busy = true; this.tab("globe"); this.say("Moment, ich sehe nach …");
+      const um = { role: "user", content: q, time: nowTime() }; history.push(um); saveHistory(); renderMessages(); mirrorMsg(um);
+      try {
+        const j = await (await jpost("/j/weltblick/ask", { text: q })).json();
+        showAnswer({ say: j.say, display: j.say, weltblick: j.weltblick || "" });
+      } catch { this.say("Der Weltblick antwortet gerade nicht."); }
+      S.busy = false;
+    },
+  };
+})();
+$("#wb-ask").addEventListener("submit", e => { e.preventDefault(); const q = $("#wb-q").value; $("#wb-q").value = ""; WB.ask(q); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && WB.isOpen) WB.open(false); });
 
 /* ---------- Rückfrage-Leiste (Ja / Nein) ---------- */
 const CONFIRM = {
