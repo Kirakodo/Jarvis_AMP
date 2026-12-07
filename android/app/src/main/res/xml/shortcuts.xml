@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lange aufs App-Symbol drücken -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="mic" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_mic">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="de.devsven.jarvis" android:targetClass="de.devsven.jarvis.MainActivity">
+            <extra android:name="path" android:value="/?act=mic" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="tiles" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_tiles">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="de.devsven.jarvis" android:targetClass="de.devsven.jarvis.MainActivity">
+            <extra android:name="path" android:value="/?tab=tiles" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="doc" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_doc">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="de.devsven.jarvis" android:targetClass="de.devsven.jarvis.MainActivity">
+            <extra android:name="path" android:value="/?act=doc" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="setup" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_setup" android:shortcutLongLabel="@string/sc_setup_long">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="de.devsven.jarvis" android:targetClass="de.devsven.jarvis.SetupActivity" />
+    </shortcut>
+</shortcuts>

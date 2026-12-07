@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="sc_mic">Sprechen</string>
+    <string name="sc_tiles">Kacheln</string>
+    <string name="sc_doc">Dokument</string>
+    <string name="sc_setup">Verbindung</string>
+    <string name="sc_setup_long">Verbindung ändern</string>
+</resources>

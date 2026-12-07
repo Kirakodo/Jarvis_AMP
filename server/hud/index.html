@@ -1448,6 +1448,12 @@
 
 <script>
 "use strict";
+/* Android-App (WebView) hat keine Browser-Stimme: Ersatz, damit das HUD trotzdem startet (Sprache kommt von Piper) */
+if (!("speechSynthesis" in window)) {
+  window.speechSynthesis = { speaking: false, pending: false, onvoiceschanged: null, getVoices: () => [], cancel() {}, pause() {}, resume() {},
+    speak(u) { setTimeout(() => { try { u.onend && u.onend(); } catch {} }, 0); }, addEventListener() {}, removeEventListener() {} };
+  window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+}
 /* ================= Zustand & Speicher ================= */
 const PANELS = {
   system:  { name: "Systeme (Ringe)" },
@@ -2746,6 +2752,7 @@ const AWAKE = {
   want() { return document.visibilityState === "visible" && document.body.classList.contains("mobile") && (this.manual || (wake.on && !wake.quiet)); },
   async sync() {
     const lbl = $("#m-awake-l"); if (lbl) lbl.textContent = this.manual ? "Display an ✓" : "Display an";
+    if (window.JarvisApp) { try { JarvisApp.keepScreenOn(this.want()); } catch {} return; }  // Android-App: Display über die App wach halten
     if (!("wakeLock" in navigator)) return;
     if (this.want() && !this.lock) { try { this.lock = await navigator.wakeLock.request("screen"); this.lock.addEventListener("release", () => { this.lock = null; }); } catch {} }
     else if (!this.want() && this.lock) { try { await this.lock.release(); } catch {} this.lock = null; }
@@ -2767,9 +2774,15 @@ const mSheet = on => { $("#m-sheet").hidden = !on; $("#m-sheet-bg").hidden = !on
 let installEvt = null;
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; });
 addEventListener("appinstalled", () => { installEvt = null; toast("Jarvis ist jetzt als App auf dem Startbildschirm"); });
-const isStandalone = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
+const APP_APK = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk";
+const isStandalone = () => !!window.JarvisApp || matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
 async function installApp() {
   if (isStandalone()) return toast("Jarvis läuft schon als App");
+  if (/Android/i.test(navigator.userAgent)) return alertBox("Jarvis-App für Android", [
+    `<a href="${APP_APK}" style="color:var(--accent)">Jarvis-App (APK) laden</a> und öffnen.`,
+    "Falls gefragt: <b>Installation aus dieser Quelle erlauben</b>, dann <b>Installieren</b>.",
+    "App öffnen, Adresse <b>" + location.host + "</b> eintippen, <b>Prüfen</b>.",
+    "Fingerabdruck mit der AMP-Konsole vergleichen, <b>speichern</b>, mit deinem Passwort anmelden."]);
   if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice.catch(() => null); installEvt = null; if (r && r.outcome === "accepted") toast("Wird installiert …"); return; }
   const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   alertBox("Als App auf den Startbildschirm", ios
@@ -2791,7 +2804,7 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-mact]"); if (!b) return;
   const a = b.dataset.mact; if (a !== "more") mSheet(false);
   const head = sel => { const x = document.querySelector(sel); if (x) x.click(); };
-  if (a === "more") { $("#m-sheet-info").textContent = `${location.host} · Gerät ${DEVICE_ID}${isStandalone() ? " · App" : ""}`; mSheet($("#m-sheet").hidden); }
+  if (a === "more") { $("#m-sheet-info").textContent = `${location.host} · Gerät ${DEVICE_ID}${window.JarvisApp ? " · Android-App " + JarvisApp.version() : isStandalone() ? " · App" : ""}`; mSheet($("#m-sheet").hidden); }
   else if (a === "mem") head('header [data-act="mem-open"]');
   else if (a === "hist") head('header [data-act="hist-open"]');
   else if (a === "kg") head('header [data-act="kg-open"]');
