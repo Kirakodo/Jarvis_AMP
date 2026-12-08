@@ -1054,6 +1054,11 @@
   .ds-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
   .ds-swatches button { width: 34px; height: 34px; border-radius: 50%; border: 2px solid transparent; padding: 0; }
   .ds-swatches button.on { border-color: #fff; box-shadow: 0 0 10px rgba(255,255,255,.4); }
+  .ds-st-row span { display: flex; align-items: center; gap: 4px; }
+  .core-status .dot { background: var(--st, var(--muted)); }
+  .core-status.on .dot { background: var(--st, var(--ok)); box-shadow: 0 0 8px var(--st, var(--ok)); }
+  .core.st-pulse svg { animation: stPulse 1.4s ease-in-out infinite; }
+  @keyframes stPulse { 0%,100% { opacity: 1 } 50% { opacity: .45 } }
   .ds-val { width: 42px; text-align: right; font-size: 12px; color: var(--muted); }
   .ds .row input[type=color] { width: 44px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: none; padding: 0; }
   body.mobile .ds-pc-only { display: none; }
@@ -1247,6 +1252,11 @@
       <h3>Akzentfarbe</h3>
       <div class="ds-swatches" id="ds-swatches"></div>
       <div class="row"><label for="ds-accent">Eigene Farbe</label><input type="color" id="ds-accent" value="#22d3ee"></div>
+      <h3>Status-Farben (Jarvis-Kreis)</h3>
+      <p class="hint">Welche Farbe der Kreis je Zustand hat. Geht auch per Sprache, z. B. „Jarvis, stell die Farbe für keine Verbindung auf Rot“.</p>
+      <div id="ds-status"></div>
+      <div class="row"><label for="ds-st-pulse">Kreis pulsiert bei Fehler und ohne Verbindung</label><input type="checkbox" class="switch" id="ds-st-pulse"></div>
+      <div class="row"><label for="ds-st-tint">Ganzes HUD in Statusfarbe färben</label><input type="checkbox" class="switch" id="ds-st-tint"></div>
       <h3>Darstellung</h3>
       <div class="row"><label>Größe</label><input type="range" id="ds-zoom" min="80" max="130" step="5"><span class="ds-val" id="ds-zoom-v"></span></div>
       <div class="row"><label>Kacheln deckend</label><input type="range" id="ds-alpha" min="35" max="100" step="5"><span class="ds-val" id="ds-alpha-v"></span></div>
@@ -7496,7 +7506,7 @@ document.addEventListener("click", e => { const p = $("#apps-pop"); if (p && !p.
 
 /* ---- Aussehen ---- */
 const SWATCHES = [["Cyan", "#22d3ee"], ["Blau", "#3b82f6"], ["Violett", "#a78bfa"], ["Pink", "#f472b6"], ["Rot", "#f87171"], ["Orange", "#fb923c"], ["Gelb", "#facc15"], ["Grün", "#4ade80"], ["Weiß", "#e2e8f0"]];
-const LOOK_DEF = { accent: "#22d3ee", zoom: 100, alpha: 82, radius: 12, glow: false, compact: false };
+const LOOK_DEF = { accent: "#22d3ee", zoom: 100, alpha: 82, radius: 12, glow: false, compact: false, status: {}, stPulse: true, stTint: false };
 const look = () => Object.assign({}, LOOK_DEF, layout.look || {});
 function rgba(hex, a) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return null; const n = parseInt(m[1], 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`; }
 function applyLook() {
@@ -7885,7 +7895,7 @@ const ASSIST = {
     let r;
     try {
       r = await fetch("/j/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal,
-        body: JSON.stringify({ messages: msgs, vp: this.vp() }) });
+        body: JSON.stringify({ messages: msgs, vp: this.vp(), hud: typeof VSET !== "undefined" ? VSET.catalog() : undefined }) });
     } catch (e) { if (e.name === "AbortError") throw e; return null; }
     if (!r.ok) return null;                                   // alter Server: wie bisher über /j/chat
     if ((r.headers.get("content-type") || "").includes("application/json")) {
@@ -8099,6 +8109,155 @@ const AS = (() => {
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "voice"), 0, { id: "assist", n: "Werkzeuge", i: "i-bolt", g: "setup", m: "assist" });
 try { renderSheet(); } catch {}
+
+/* ================= Status-Farben des Jarvis-Kreises =================
+   Jeder Zustand hat eine eigene Farbe (im Designer unter Aussehen einstellbar, oder per Sprache).
+   Rangfolge: Keine Verbindung > Fehler > Hört zu/Denkt/Spricht > Eingeschränkt > Ruhezeit > Wachwort > Bereit. */
+const STATUS = {
+  DEF: {
+    idle: ["Bereit", "#5fd4f0"], wake: ["Wachwort aktiv", "#5fd4f0"], listening: ["Hört zu", "#6ef0c8"], thinking: ["Denkt nach", "#96a0ff"],
+    speaking: ["Spricht", "#3cdcff"], quiet: ["Ruhezeit", "#8b9bb4"], error: ["Fehler", "#fb923c"],
+    limited: ["Eingeschränkt (KI-Dienst nicht erreichbar)", "#ffb547"], offline: ["Keine Verbindung", "#ff4d4d"],
+  },
+  key: "", errUntil: 0, preview: "", previewT: 0, since: Date.now(),
+  color(k) { const s = (look().status || {})[k]; return /^#[0-9a-f]{6}$/i.test(s || "") ? s.toLowerCase() : this.DEF[k][1]; },
+  rgb(hex) { const n = parseInt(hex.slice(1), 16); return `${n >> 16}, ${(n >> 8) & 255}, ${n & 255}`; },
+  offline() { return !navigator.onLine || (Date.now() - this.since > 12000 && !J.ok); },
+  limited() { const c = $("#conn"); return !!c && c.classList.contains("off"); },
+  compute() {
+    if (this.preview) return this.preview;
+    if (this.offline()) return "offline";
+    if (Date.now() < this.errUntil) return "error";
+    if (["listening", "thinking", "speaking"].includes(coreState)) return coreState;
+    if (this.limited()) return "limited";
+    if (wake.on && wake.quiet) return "quiet";
+    return wake.on ? "wake" : "idle";
+  },
+  apply() {
+    const k = this.compute(), prev = this.key, L = look(), core = $("#core"); this.key = k;
+    const hex = this.color(k), alarm = /\balarm-(gelb|orange|rot)\b/.test(document.body.className);
+    if (core) {
+      for (const c of [...core.classList]) if (c.startsWith("st-")) core.classList.remove(c);
+      core.classList.add("st-" + k); core.classList.toggle("st-pulse", (k === "offline" || k === "error") && L.stPulse !== false);
+      if (alarm && k !== "offline" && !this.preview) core.style.removeProperty("--c"); else core.style.setProperty("--c", this.rgb(hex));
+    }
+    const st = $("#core-status"); if (st) st.style.setProperty("--st", hex);
+    const tint = L.stTint && !["idle", "wake"].includes(k) && (!alarm || k === "offline");
+    const bs = document.body.style;
+    if (tint) { bs.setProperty("--accent", hex); bs.setProperty("--accent-dim", rgba(hex, .14)); bs.setProperty("--line", rgba(hex, .18)); bs.setProperty("--line-strong", rgba(hex, .45)); }
+    else for (const v of ["--accent", "--accent-dim", "--line", "--line-strong"]) bs.removeProperty(v);
+    if (k === "offline" && !this.preview) {
+      const sub = $("#core-sub"); if (sub) sub.textContent = "KEINE VERBINDUNG";
+      const t = $("#core-status-text"); if (t) t.textContent = navigator.onLine ? "Keine Verbindung zum Jarvis-Server" : "Kein Internet";
+    }
+    if (prev === "offline" && k !== "offline") { this.key = k; _setCoreBase(coreState); }
+    if (typeof CORE_FX !== "undefined") CORE_FX.refreshColor();
+    if (k !== prev && typeof miniPush !== "undefined") miniPush({ color: hex });
+  },
+  show(k) { clearTimeout(this.previewT); this.preview = k; this.apply(); this.previewT = setTimeout(() => { this.preview = ""; this.apply(); }, 2500); },
+};
+const _setCoreBase = setCore;
+setCore = function (state, text) {
+  if (!state && text && /fehler|fehlgeschlagen|nicht erreich/i.test(text)) STATUS.errUntil = Date.now() + 5000;
+  _setCoreBase(state, text); STATUS.apply();
+};
+window.addEventListener("offline", () => STATUS.apply());
+window.addEventListener("online", async () => { try { await poll(); checkHealth(); } catch {} STATUS.apply(); });
+setInterval(() => STATUS.apply(), 2000);
+{ const _al = applyLook; applyLook = function () { _al(); STATUS.apply(); }; }
+
+/* ---- Designer: Status-Farben ---- */
+function syncStatusUI() {
+  const box = $("#ds-status"); if (!box) return;
+  if (!box.dataset.built) {
+    box.dataset.built = "1";
+    box.innerHTML = Object.entries(STATUS.DEF).map(([k, [n, c]]) => `<div class="row ds-st-row"><label for="ds-st-${k}">${n}</label>
+      <span><input type="color" id="ds-st-${k}" data-st="${k}" data-def="${c}"> <button class="small-btn" data-st-show="${k}" title="Kurz am Kreis zeigen">Zeigen</button> <button class="small-btn" data-st-reset="${k}" title="Standardfarbe">↺</button></span></div>`).join("");
+    box.addEventListener("input", e => { const k = e.target.dataset.st; if (!k) return; setLook("status", { ...(look().status || {}), [k]: e.target.value }); STATUS.show(k); });
+    box.addEventListener("click", e => {
+      const s = e.target.closest("[data-st-show]"), r = e.target.closest("[data-st-reset]");
+      if (s) STATUS.show(s.dataset.stShow);
+      if (r) { const st = { ...(look().status || {}) }; delete st[r.dataset.stReset]; setLook("status", st); STATUS.show(r.dataset.stReset); }
+    });
+  }
+  for (const k of Object.keys(STATUS.DEF)) { const i = $("#ds-st-" + k); if (i) i.value = STATUS.color(k); }
+  const L = look(); $("#ds-st-pulse").checked = L.stPulse !== false; $("#ds-st-tint").checked = !!L.stTint;
+}
+{ const _sl = syncLookUI; syncLookUI = function () { _sl(); syncStatusUI(); }; }
+$("#ds-st-pulse").onchange = e => setLook("stPulse", e.target.checked);
+$("#ds-st-tint").onchange = e => setLook("stTint", e.target.checked);
+syncLookUI(); STATUS.apply();
+
+/* ================= Einstellungen per Sprache =================
+   Das HUD beschreibt seine Einstellungen (aus den Einstellungen, dem Designer und der Stimme) und schickt die Liste
+   mit jeder Anfrage. Jarvis' Werkzeug "einstellung" sucht die passende aus und schickt {set: [{k, v}]} zurück. */
+const VSET = {
+  ROOTS: [[".drawer[aria-label='Einstellungen'] .drawer-body", ""], ["#ds [data-dspane='look']", "Aussehen"], ["#lab", "Stimme"]],
+  label(el) {
+    if (el.id === "opt-quietfrom") return "Ruhezeit von (HH:MM)"; if (el.id === "opt-quietto") return "Ruhezeit bis (HH:MM)";
+    if (el.id === "ds-accent") return "Akzentfarbe (ganzes HUD)";
+    if (el.dataset.st) return "Status-Farbe " + STATUS.DEF[el.dataset.st][0];
+    const lb = (el.id && document.querySelector(`label[for="${el.id}"]`)) || el.closest(".row")?.querySelector("label") || el.closest("label");
+    return (lb ? lb.textContent : el.title || el.placeholder || el.id).replace(/\s+/g, " ").trim();
+  },
+  section(el, def) {
+    let n = el.closest(".row") || el;
+    while (n) { let p = n.previousElementSibling; while (p) { if (p.tagName === "H3") return p.textContent.trim(); p = p.previousElementSibling; } n = n.parentElement; if (!n || n.matches(".drawer-body, [data-dspane], #lab")) break; }
+    return def;
+  },
+  catalog() {
+    const out = [], seen = new Set();
+    for (const [sel, def] of this.ROOTS) {
+      const root = document.querySelector(sel); if (!root) continue;
+      for (const el of root.querySelectorAll("input[id], select[id]")) {
+        if (seen.has(el.id) || ["radio", "button", "file", "hidden"].includes(el.type) || el.id === "lab-text" || el.closest(".row[hidden]")) continue;
+        seen.add(el.id);
+        const sec = this.section(el, def), lab = this.label(el), n = (sec && !lab.startsWith(sec) ? sec + ": " : "") + lab;
+        const it = { k: "el:" + el.id, n: n.slice(0, 110) };
+        if (el.type === "checkbox") { it.t = "bool"; it.v = el.checked; }
+        else if (el.tagName === "SELECT") { it.t = "sel"; it.v = el.value; it.o = [...el.options].map(o => [o.value, o.textContent.trim()]); }
+        else if (el.type === "color") { it.t = "color"; it.v = el.value; }
+        else if (el.type === "range" || el.type === "number") { it.t = "num"; it.v = +el.value; it.min = +el.min; it.max = +el.max; }
+        else { it.t = "text"; it.v = el.value; }
+        out.push(it);
+      }
+    }
+    if (typeof SLIDERS !== "undefined") for (const [k, lab, min, max] of Object.values(SLIDERS).flat()) out.push({ k: "fx:" + k, n: "Stimme: " + lab, t: "num", v: settings.fx?.[k], min, max });
+    if (typeof VOICE_PRESETS !== "undefined") out.push({ k: "preset", n: "Stimme: Voreinstellung", t: "sel", v: settings.preset || "", o: Object.entries(VOICE_PRESETS).map(([k, p]) => [k, p.name]) });
+    out.push({ k: "engine", n: "Stimme: Sprecher-Art", t: "sel", v: settings.engine || "", o: [["piper", "Jarvis-Stimmen (lokal, Piper)"], ["edge", "Microsoft-Stimme (online)"]] });
+    const mob = document.body.classList.contains("mobile"), hid = mob ? (layout.mHidden || []) : layout.hidden;
+    for (const [id, p] of Object.entries(PANELS)) if (id !== "core") out.push({ k: "tile:" + id, n: `Kachel „${p.name}“ anzeigen`, t: "bool", v: !hid.includes(id) });
+    return out;
+  },
+  setEl(el, v) {
+    if (el.type === "checkbox") el.checked = !!v;
+    else if (el.type === "color") el.value = /^#[0-9a-f]{6}$/i.test(v || "") ? v : (el.dataset.def || LOOK_DEF.accent);
+    else el.value = v;
+    el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true }));
+  },
+  apply(list) {
+    const done = [];
+    for (const { k, v } of list || []) {
+      try {
+        if (k.startsWith("el:")) { const el = document.getElementById(k.slice(3)); if (!el) continue; this.setEl(el, v); done.push(this.label(el)); }
+        else if (k.startsWith("fx:")) {
+          const f = k.slice(3); settings.fx[f] = +v; settings.preset = "custom"; saveSettings(); if (typeof applyFx !== "undefined") applyFx();
+          if (typeof renderLab !== "undefined") renderLab(); done.push((Object.values(SLIDERS).flat().find(x => x[0] === f) || [f, f])[1]);
+        }
+        else if (k === "preset") { const b = document.querySelector(`[data-preset="${CSS.escape(String(v))}"]`); if (b) { b.click(); done.push("Voreinstellung"); } }
+        else if (k === "engine") { const r = document.querySelector(`input[name=engine][value="${v === "edge" ? "edge" : "piper"}"]`); if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); done.push("Sprecher"); } }
+        else if (k.startsWith("tile:")) {
+          const id = k.slice(5); if (!PANELS[id]) continue;
+          const key = document.body.classList.contains("mobile") ? "mHidden" : "hidden"; const arr = (layout[key] || []).filter(x => x !== id);
+          if (!v) arr.push(id); layout[key] = arr; saveLayout(); renderLayout(); try { applyMobileTiles(); DS.refresh(); } catch {} done.push(PANELS[id].name);
+        }
+      } catch (e) { console.warn("[einstellung]", k, e); }
+    }
+    try { syncSettingsUI(); syncLookUI(); } catch {}
+    if (done.length) { sfx("confirm"); toast("Eingestellt: " + done.join(", ")); }
+  },
+};
+{ const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && Array.isArray(c.set)) VSET.apply(c.set); }; }
 </script>
 </body>
 </html>
