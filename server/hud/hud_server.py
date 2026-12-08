@@ -9816,6 +9816,479 @@ async def _th_talk(low: str) -> dict | None:
 
 
 # =====================================================================
+# Kamera-Erkennung: Objekte mit Rahmen und Namen, neue Objekte anlernen.
+# Die Erkennung laeuft im Browser (TensorFlow.js, COCO-SSD + MobileNet). Bibliothek und
+# Modelle laedt das HUD beim ersten Mal aus dem Netz (npm + Google-Speicher) und legt sie
+# unter DATA_DIR/vision ab; danach kommt alles vom eigenen Server.
+# Angelernte Objekte (Merkmals-Vektoren + Vorschaubild) liegen auf dem Server (kv vision_learned),
+# damit PC und Handy dasselbe kennen. Am PC geht /j/vision/* an den Server.
+# =====================================================================
+VISION_DIR = DATA_DIR / "vision"
+VISION_LIBS = {
+    "tf.min.js": ("@tensorflow/tfjs", "4.22.0", "package/dist/tf.min.js"),
+    "coco-ssd.min.js": ("@tensorflow-models/coco-ssd", "2.2.3", "package/dist/coco-ssd.min.js"),
+}
+VISION_MODELS = ("savedmodel/ssdlite_mobilenet_v2/", "tfjs/mobilenet_v1_0.50_224/")
+_vision_locks: dict[str, asyncio.Lock] = {}
+
+
+async def _vision_cached(rel: str, fetch) -> Path | None:
+    """Liefert die Datei aus dem Cache, laedt sie sonst einmal mit fetch() (-> bytes) nach."""
+    path = VISION_DIR / rel
+    if path.is_file():
+        return path
+    lock = _vision_locks.setdefault(rel, asyncio.Lock())
+    async with lock:
+        if path.is_file():
+            return path
+        try:
+            data = await fetch()
+        except Exception as e:  # noqa: BLE001
+            event(f"Kamera-Erkennung: Laden von {rel} fehlgeschlagen ({e})")
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        return path
+
+
+@app.get("/vision/lib/{name}")
+async def vision_lib(name: str) -> Response:
+    if name not in VISION_LIBS:
+        return Response("Nicht gefunden", status_code=404)
+    pkg, ver, member = VISION_LIBS[name]
+
+    async def fetch() -> bytes:
+        url = f"https://registry.npmjs.org/{pkg}/-/{pkg.split('/')[-1]}-{ver}.tgz"
+        async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as c:
+            r = await c.get(url)
+            r.raise_for_status()
+        with _tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as t:
+            f = t.extractfile(member)
+            if f is None:
+                raise RuntimeError("Datei fehlt im Paket")
+            return f.read()
+
+    path = await _vision_cached(f"lib/{ver}/{name}", fetch)
+    if not path:
+        return Response("Bibliothek konnte nicht geladen werden", status_code=502)
+    return FileResponse(path, media_type="text/javascript", headers={"Cache-Control": "max-age=604800"})
+
+
+@app.get("/vision/m/{rel:path}")
+async def vision_model(rel: str) -> Response:
+    if ".." in rel or not rel.startswith(VISION_MODELS) or not _re.fullmatch(r"[\w./-]+", rel):
+        return Response("Nicht gefunden", status_code=404)
+    name = rel.rsplit("/", 1)[-1]
+    if not (name == "model.json" or _re.fullmatch(r"group\d+-shard\d+of\d+(\.bin)?", name)):
+        return Response("Nicht gefunden", status_code=404)
+
+    async def fetch() -> bytes:
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as c:
+            r = await c.get("https://storage.googleapis.com/tfjs-models/" + rel)
+            r.raise_for_status()
+            return r.content
+
+    path = await _vision_cached("m/" + rel, fetch)
+    if not path:
+        return Response("Modell konnte nicht geladen werden", status_code=502)
+    mt = "application/json" if name.endswith(".json") else "application/octet-stream"
+    return FileResponse(path, media_type=mt, headers={"Cache-Control": "max-age=604800"})
+
+
+# ---------------- Externe Kameras (RTSP, Bild-/MJPEG-Adresse, Home Assistant) ----------------
+# Liste liegt auf dem Server (kv cams). Bilder holt das HUD, das die Kamera erreicht:
+# RTSP/HTTP-Kameras im Heimnetz holt das PC-HUD selbst (/cams/{id}/snap), Home-Assistant-Kameras der Server (/j/cams/{id}/snap).
+# RTSP braucht ffmpeg (System oder Python-Paket imageio-ffmpeg). Eine laufende Verbindung je Kamera, endet nach 20 s ohne Abruf.
+_cams_cache: dict = {"t": 0.0, "list": []}
+_rtsp: dict[str, dict] = {}
+RTSP_PATHS = ["", "/live", "/stream1", "/stream0", "/h264", "/onvif1", "/11", "/12", "/live/ch0", "/live/ch00_0", "/ch0_0.h264",
+              "/cam/realmonitor?channel=1&subtype=0", "/Streaming/Channels/101", "/h264Preview_01_main", "/av0_0", "/videoMain",
+              "/livestream/11", "/media/video1", "/user=admin_password=_channel=1_stream=0.sdp"]
+
+
+def _cam_public(c: dict) -> dict:
+    url = str(c.get("url") or "")
+    m = _re.match(r"^(\w+://)([^@/]*@)?(.*)$", url)
+    shown = (m.group(1) + ("***@" if m.group(2) else "") + m.group(3)) if m else url
+    return {"id": c["id"], "name": c.get("name", ""), "kind": c.get("kind", "http"), "url": shown, "entity": c.get("entity", "")}
+
+
+async def _cams_all(fresh: bool = False) -> list[dict]:
+    if not PREFS_UPSTREAM:
+        v = _kv_get("cams", [])
+        return v if isinstance(v, list) else []
+    if fresh or time.time() - _cams_cache["t"] > 30:
+        try:
+            async with httpx.AsyncClient(timeout=10.0, verify=_backend_verify()) as c:
+                r = await c.get(PREFS_UPSTREAM + "/j/cams", params={"raw": 1}, headers=_auth_headers())
+            _cams_cache.update(t=time.time(), list=r.json().get("cams", []))
+        except Exception:  # noqa: BLE001
+            pass
+    return _cams_cache["list"]
+
+
+@app.get("/j/cams")
+async def cams_list(request: Request, raw: int = 0):
+    cams = await _cams_all()
+    if raw and request.headers.get("authorization"):  # nur das PC-HUD (Server-Passwort) bekommt die Zugangsdaten
+        return JSONResponse({"cams": cams})
+    return JSONResponse({"cams": [_cam_public(c) for c in cams]}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/cams")
+async def cams_save(request: Request):
+    b = await request.json()
+    cams = _kv_get("cams", []) or []
+    kind = b.get("kind") if b.get("kind") in ("rtsp", "http", "ha") else "http"
+    name = " ".join(str(b.get("name") or "").split())[:40] or "Kamera"
+    url, entity = str(b.get("url") or "").strip()[:500], str(b.get("entity") or "").strip()[:120]
+    if kind == "ha" and not entity.startswith("camera."):
+        return JSONResponse({"detail": "Home-Assistant-Kamera wählen"}, status_code=400)
+    if kind == "rtsp" and not url.lower().startswith(("rtsp://", "rtsps://")):
+        return JSONResponse({"detail": "Adresse muss mit rtsp:// beginnen"}, status_code=400)
+    if kind == "http" and not url.lower().startswith(("http://", "https://")):
+        return JSONResponse({"detail": "Adresse muss mit http:// beginnen"}, status_code=400)
+    old = next((c for c in cams if c.get("id") == b.get("id")), None)
+    if old and "***@" in url:  # Passwort nicht geändert
+        url = old.get("url", "")
+    item = {"id": old["id"] if old else _secrets.token_hex(4), "name": name, "kind": kind, "url": url, "entity": entity}
+    cams = [item if c is old else c for c in cams] if old else [*cams, item][:20]
+    _kv_set("cams", cams)
+    return JSONResponse({"ok": True, "cam": _cam_public(item)})
+
+
+@app.post("/j/cams/delete")
+async def cams_delete(request: Request):
+    cid = (await request.json()).get("id")
+    _kv_set("cams", [c for c in (_kv_get("cams", []) or []) if c.get("id") != cid])
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/cams/ha")
+async def cams_ha_list():
+    try:
+        sts = await ha_states(True)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return JSONResponse({"cams": [{"entity": s["entity_id"], "name": _ha_name(s)} for s in sts if s.get("entity_id", "").startswith("camera.")]})
+
+
+def _ffmpeg() -> str:
+    p = _shutil.which("ffmpeg")
+    if p:
+        return p
+    try:
+        import imageio_ffmpeg  # type: ignore
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _jpeg_frames(buf: bytearray) -> tuple[bytes | None, bytearray]:
+    """Letztes vollständiges JPEG aus dem Puffer, Rest bleibt."""
+    last = None
+    while True:
+        s = buf.find(b"\xff\xd8")
+        if s < 0:
+            return last, bytearray()
+        e = buf.find(b"\xff\xd9", s + 2)
+        if e < 0:
+            return last, buf[s:]
+        last, buf = bytes(buf[s:e + 2]), buf[e + 2:]
+
+
+async def _rtsp_run(cid: str, url: str) -> None:
+    st = _rtsp[cid]
+    exe = _ffmpeg()
+    if not exe:
+        st["error"] = "ffmpeg fehlt (am PC: ffmpeg installieren, z. B. winget install ffmpeg)"
+        return
+    args = [exe, "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url, "-an", "-vf", "fps=5,scale='min(1280,iw)':-2",
+            "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "6", "pipe:1"]
+    if url.lower().startswith(("http://", "https://")):
+        args[3:5] = []
+    try:
+        proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    except Exception as exc:  # noqa: BLE001
+        st["error"] = f"ffmpeg startet nicht: {exc}"
+        return
+    st["proc"], buf = proc, bytearray()
+    try:
+        while time.time() - st["used"] < 20:
+            chunk = await asyncio.wait_for(proc.stdout.read(65536), timeout=15)
+            if not chunk:
+                break
+            buf += chunk
+            frame, buf = _jpeg_frames(buf)
+            if frame:
+                st.update(frame=frame, t=time.time(), error="")
+            if len(buf) > 8_000_000:
+                buf = bytearray()
+    except asyncio.TimeoutError:
+        st["error"] = "Kamera liefert kein Bild"
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+        err = (await proc.stderr.read()).decode("utf-8", "replace").strip()[-300:] if proc.stderr else ""
+        if err and not st.get("frame"):
+            st["error"] = "Kamera: " + err
+        st["proc"] = None
+
+
+async def _rtsp_frame(cid: str, url: str, wait: float = 12.0) -> tuple[bytes | None, str]:
+    st = _rtsp.get(cid)
+    if not st or st.get("url") != url:
+        st = _rtsp[cid] = {"url": url, "frame": None, "t": 0.0, "error": "", "proc": None, "task": None, "used": time.time()}
+    st["used"] = time.time()
+    if not st.get("task") or st["task"].done():
+        if st.get("error") and time.time() - st.get("err_t", 0) < 5:
+            return None, st["error"]
+        st["error"], st["frame"] = "", None
+        st["task"] = asyncio.create_task(_rtsp_run(cid, url))
+    end = time.time() + wait
+    while time.time() < end and not st.get("frame") and not (st["task"].done() and st.get("error")):
+        await asyncio.sleep(0.1)
+    if st.get("error"):
+        st["err_t"] = time.time()
+    return st.get("frame"), st.get("error") or ("" if st.get("frame") else "Kamera liefert kein Bild")
+
+
+async def _http_frame(url: str) -> tuple[bytes | None, str]:
+    """Einzelbild (JPEG/PNG) oder erstes Bild eines MJPEG-Streams."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, verify=False) as c:
+            async with c.stream("GET", url) as r:
+                if r.status_code == 401:
+                    return None, "Kamera will Benutzer/Passwort (in die Adresse: http://user:pass@…)"
+                r.raise_for_status()
+                if "multipart" not in r.headers.get("content-type", ""):
+                    return await r.aread(), ""
+                buf = bytearray()
+                async for chunk in r.aiter_bytes():
+                    buf += chunk
+                    frame, _rest = _jpeg_frames(buf)
+                    if frame:
+                        return frame, ""
+                    if len(buf) > 5_000_000:
+                        break
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Kamera nicht erreichbar ({exc.__class__.__name__})"
+    return None, "Kein Bild erhalten"
+
+
+async def _cam_snap(cid: str) -> Response:
+    cam = next((c for c in await _cams_all() if c.get("id") == cid), None)
+    if not cam:
+        cam = next((c for c in await _cams_all(True) if c.get("id") == cid), None)
+    if not cam:
+        return JSONResponse({"detail": "Kamera unbekannt"}, status_code=404)
+    if cam["kind"] == "ha":
+        try:
+            s = _secrets_load()
+            base = s["ha_url"].rstrip("/").removesuffix("/api")
+            async with httpx.AsyncClient(timeout=15.0) as c:
+                r = await c.get(f"{base}/api/camera_proxy/{cam['entity']}", headers={"Authorization": f"Bearer {s['ha_token']}"})
+            r.raise_for_status()
+            return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "no-store"})
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"detail": f"Home Assistant: {exc}"}, status_code=502)
+    frame, err = await (_rtsp_frame(cid, cam["url"]) if cam["kind"] == "rtsp" else _http_frame(cam["url"]))
+    if not frame:
+        return JSONResponse({"detail": err}, status_code=502)
+    return Response(frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/cams/{cid}/snap")
+async def cams_snap_server(cid: str):
+    return await _cam_snap(cid)
+
+
+@app.get("/cams/{cid}/snap")
+async def cams_snap_local(cid: str):
+    """Kameras im Heimnetz: das HUD holt das Bild selbst (am PC das PC-HUD)."""
+    return await _cam_snap(cid)
+
+
+@app.post("/cams/probe")
+async def cams_probe(request: Request):
+    """Probiert eine Kamera-Adresse (bei RTSP auch übliche Pfade) und sagt, was geht."""
+    b = await request.json()
+    url = str(b.get("url") or "").strip()
+    if "***@" in url:  # gespeichertes Passwort verwenden
+        old = next((c for c in await _cams_all(True) if c.get("id") == b.get("id")), None)
+        url = old.get("url", url) if old else url
+    if url.lower().startswith(("http://", "https://")):
+        frame, err = await _http_frame(url)
+        return JSONResponse({"ok": bool(frame), "url": url, "detail": err})
+    if not url.lower().startswith("rtsp://"):
+        return JSONResponse({"ok": False, "detail": "Adresse muss mit rtsp:// oder http:// beginnen"})
+    exe = _ffmpeg()
+    if not exe:
+        return JSONResponse({"ok": False, "detail": "ffmpeg fehlt (am PC: winget install ffmpeg)"})
+    m = _re.match(r"^(rtsp://[^/?]+)(.*)$", url)
+    base, path = m.group(1), m.group(2)
+    tries = [path] if path not in ("", "/") else RTSP_PATHS
+
+    async def one(p: str) -> bool:
+        try:
+            proc = await asyncio.create_subprocess_exec(exe, "-loglevel", "error", "-rtsp_transport", "tcp", "-i", base + p,
+                                                        "-frames:v", "1", "-f", "null", "-", stdout=asyncio.subprocess.DEVNULL,
+                                                        stderr=asyncio.subprocess.PIPE)
+            try:
+                _o, err = await asyncio.wait_for(proc.communicate(), timeout=8)
+            except asyncio.TimeoutError:
+                proc.kill()
+                return False
+            one.last = err.decode("utf-8", "replace").strip()[-200:]
+            return proc.returncode == 0
+        except Exception:  # noqa: BLE001
+            return False
+    one.last = ""
+    for p in tries:
+        if await one(p):
+            return JSONResponse({"ok": True, "url": base + p})
+        if "401" in one.last or "Unauthorized" in one.last:
+            return JSONResponse({"ok": False, "detail": "Kamera will Benutzer/Passwort: rtsp://benutzer:passwort@…"})
+        if "Connection refused" in one.last or "timed out" in one.last.lower():
+            break
+    return JSONResponse({"ok": False, "detail": "Kein Bild über RTSP. " + (one.last or "Keine Antwort.")})
+
+
+@app.post("/cams/scan")
+async def cams_scan():
+    """Sucht im eigenen Netz nach Kameras: ONVIF-Suche + offene Kamera-Ports (RTSP 554/8554, Web 80/8080/8000, Tuya 6668, XMeye 34567)."""
+    import socket
+    ips = set()
+    for addrs in psutil.net_if_addrs().values():
+        for a in addrs:
+            if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254.")) and a.netmask in ("255.255.255.0", "255.255.254.0", "255.255.252.0"):
+                ips.add(a.address)
+    nets = sorted({ip.rsplit(".", 1)[0] for ip in ips})[:3]
+    ports = {554: "RTSP", 8554: "RTSP", 80: "Web", 8080: "Web", 8000: "Web/ONVIF", 6668: "Tuya", 34567: "XMeye"}
+    sem = asyncio.Semaphore(200)
+    found: dict[str, dict] = {}
+
+    async def probe(ip: str, port: int):
+        async with sem:
+            try:
+                _r, w = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout=0.8)
+                w.close()
+                found.setdefault(ip, {"ip": ip, "ports": [], "onvif": False})["ports"].append(f"{port} {ports[port]}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def onvif():
+        msg = ('<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" '
+               'xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" '
+               'xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>uuid:' + _secrets.token_hex(16) +
+               '</w:MessageID><w:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action>'
+               'http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter'
+               '</d:Types></d:Probe></e:Body></e:Envelope>').encode()
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setblocking(False)
+        try:
+            s.sendto(msg, ("239.255.255.250", 3702))
+            end = time.time() + 3
+            while time.time() < end:
+                try:
+                    data, addr = s.recvfrom(65535)
+                    xa = _re.search(rb"XAddrs>([^<]+)<", data)
+                    f = found.setdefault(addr[0], {"ip": addr[0], "ports": [], "onvif": False})
+                    f["onvif"], f["xaddr"] = True, (xa.group(1).decode(errors="ignore") if xa else "")
+                except BlockingIOError:
+                    await asyncio.sleep(0.1)
+        except OSError:
+            pass
+        finally:
+            s.close()
+
+    tasks = [probe(f"{n}.{i}", p) for n in nets for i in range(1, 255) for p in ports]
+    await asyncio.gather(onvif(), *tasks)
+    own = ips
+    res = sorted((f for f in found.values() if f["ip"] not in own), key=lambda f: tuple(int(x) for x in f["ip"].split(".")))
+    return JSONResponse({"nets": [n + ".0/24" for n in nets], "found": res, "where": "pc" if IS_PC else "server"})
+
+
+VISION_MAX_OBJECTS = 80
+VISION_MAX_EXAMPLES = 48
+
+
+def _vision_objects() -> list[dict]:
+    v = _kv_get("vision_learned", [])
+    return v if isinstance(v, list) else []
+
+
+def _vision_vecs(raw) -> list[list[float]]:
+    out = []
+    for v in (raw or [])[:8]:
+        if isinstance(v, list) and 64 <= len(v) <= 2048 and all(isinstance(x, (int, float)) for x in v):
+            out.append([round(float(x), 4) for x in v])
+    return out
+
+
+@app.get("/j/vision/learned")
+async def vision_learned():
+    return JSONResponse({"objects": _vision_objects()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/learn")
+async def vision_learn(request: Request):
+    """Neues Beispiel fuer ein Objekt: {name, vecs:[[...]], thumb:'data:image/jpeg;base64,...'}"""
+    body = await request.json()
+    name = " ".join(str(body.get("name") or "").split())[:40]
+    vecs = _vision_vecs(body.get("vecs"))
+    if not name or not vecs:
+        return JSONResponse({"detail": "Name und Bild fehlen"}, status_code=400)
+    thumb = str(body.get("thumb") or "")
+    if not thumb.startswith("data:image/") or len(thumb) > 60000:
+        thumb = ""
+    objs = _vision_objects()
+    obj = next((o for o in objs if o.get("name", "").lower() == name.lower()), None)
+    if not obj:
+        if len(objs) >= VISION_MAX_OBJECTS:
+            return JSONResponse({"detail": f"Höchstens {VISION_MAX_OBJECTS} Objekte"}, status_code=400)
+        obj = {"name": name, "vecs": [], "thumb": thumb, "created": time.time()}
+        objs.append(obj)
+    if obj["vecs"] and len(obj["vecs"][0]) != len(vecs[0]):
+        obj["vecs"] = []  # anderes Modell als vorher: neu anfangen
+    obj["vecs"] = (obj["vecs"] + vecs)[-VISION_MAX_EXAMPLES:]
+    obj["thumb"] = thumb or obj.get("thumb", "")
+    obj["updated"] = time.time()
+    obj["shots"] = int(obj.get("shots", 0)) + 1
+    _kv_set("vision_learned", objs)
+    event(f"Kamera: Objekt gelernt: {name} ({obj['shots']}x)")
+    return JSONResponse({"ok": True, "name": obj["name"], "shots": obj["shots"]})
+
+
+@app.post("/j/vision/forget")
+async def vision_forget(request: Request):
+    body = await request.json()
+    name = str(body.get("name") or "").lower()
+    objs = [o for o in _vision_objects() if o.get("name", "").lower() != name]
+    _kv_set("vision_learned", objs)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/vision/rename")
+async def vision_rename(request: Request):
+    body = await request.json()
+    old = str(body.get("name") or "").lower()
+    new = " ".join(str(body.get("new") or "").split())[:40]
+    if not new:
+        return JSONResponse({"detail": "Neuer Name fehlt"}, status_code=400)
+    objs = _vision_objects()
+    if any(o.get("name", "").lower() == new.lower() for o in objs) and new.lower() != old:
+        return JSONResponse({"detail": "Den Namen gibt es schon"}, status_code=400)
+    for o in objs:
+        if o.get("name", "").lower() == old:
+            o["name"] = new
+    _kv_set("vision_learned", objs)
+    return JSONResponse({"ok": True})
+
+
+# =====================================================================
 # Weltblick: God's Eye View (Open Source, MIT, github.com/bilawalsidhu/gods-eye-view)
 # als Seite im HUD. Auf dem Server laeuft es lokal (JARVIS_WELTBLICK_URL, siehe start.sh)
 # unter /weltblick/; das HUD leitet weiter, damit alles ueber einen Port und das HUD-Passwort geht.
