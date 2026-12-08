@@ -10454,6 +10454,646 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Scanne ein Objekt
     return await _scan_prev_phase2(text, dev)
 
 
+# =====================================================================
+# Werkstatt: Jarvis baut sich selbst neue Funktionen
+# Wunsch ("Jarvis, bau dir eine Funktion, die ...") -> externe KI schreibt ein Erweiterungs-Modul ->
+# Pruefung (Syntax, verbotene Aufrufe, Probe-Import in eigenem Prozess) -> sofort aktiv ->
+# auf GitHub: Branch, Pull Request, direkt mergen (damit das naechste AMP-Update es mitbringt).
+# Erweiterungen liegen in data/plugins (bleibt bei Updates) und im Repo unter server/hud/plugins.
+# =====================================================================
+import ast as _ast
+import importlib.util as _ilu
+import inspect as _insp_wk
+from fastapi import APIRouter as _APIRouter
+
+PLUGIN_DIRS = [HERE / "plugins", DATA_DIR / "plugins"]  # Repo-Stand zuerst, eigener (neuerer) Stand gewinnt
+PLUGIN_REPO_PATH = "server/hud/plugins"
+_SLUG_RE = _re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+_plugins: dict[str, dict] = {}       # slug -> {"mod", "meta", "routes", "file", "error"}
+_wk_tasks: dict[int, asyncio.Task] = {}
+_WK_FORBIDDEN_MODS = {"subprocess", "ctypes", "multiprocessing", "pty", "pickle", "marshal", "shelve", "importlib",
+                      "builtins", "code", "codeop", "sys", "signal", "resource", "gc", "inspect"}
+_WK_FORBIDDEN_CALLS = {"eval", "exec", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr",
+                       "delattr", "breakpoint", "input", "exit", "quit"}
+_WK_FORBIDDEN_ATTRS = {"system", "popen", "spawnl", "spawnv", "execv", "execl", "execve", "fork", "kill", "rmtree",
+                       "unlink", "rmdir", "removedirs", "chmod", "chown", "putenv",
+                       "environ", "__subclasses__", "__globals__", "__builtins__", "__code__"}
+_WK_FORBIDDEN_TEXT = ("secrets.json", "jarvis.db", "session.key", "settings.env", "/etc/", "hud_server")
+
+
+def _wk_init() -> None:
+    _q("""CREATE TABLE IF NOT EXISTS selfbuild (id INTEGER PRIMARY KEY, ts REAL, wish TEXT, device TEXT,
+          status TEXT, step TEXT, slug TEXT, name TEXT, log TEXT DEFAULT '', pr TEXT DEFAULT '', error TEXT DEFAULT '',
+          done REAL)""")
+
+
+def _wk_set(jid: int, **kw) -> None:
+    if "log_add" in kw:
+        line = time.strftime("%H:%M:%S ") + kw.pop("log_add")
+        _q("UPDATE selfbuild SET log = log || ? WHERE id=?", (line + "\n", jid))
+    if kw:
+        cols = ", ".join(f"{k}=?" for k in kw)
+        _q(f"UPDATE selfbuild SET {cols} WHERE id=?", (*kw.values(), jid))
+    row = _q("SELECT * FROM selfbuild WHERE id=?", (jid,), one=True)
+    if row:
+        emit("selfbuild", _wk_view(row))
+
+
+def _wk_view(r: dict) -> dict:
+    return {k: r.get(k) for k in ("id", "ts", "wish", "status", "step", "slug", "name", "log", "pr", "error", "done")}
+
+
+# ---------------- Was eine Erweiterung von Jarvis benutzen darf ----------------
+class JarvisAPI:
+    """Wird jeder Erweiterung als `jarvis` uebergeben. Nur diese Funktionen sind fuer Erweiterungen gedacht."""
+
+    def __init__(self, slug: str):
+        self.slug = slug
+        self.data_dir = DATA_DIR / "plugin-data" / slug
+        self.user_title = USER_TITLE
+
+    async def ai(self, prompt: str, system: str = "", max_tokens: int = 600) -> str:
+        msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": str(prompt)}]
+        return (await ai_chat(msgs, max_tokens=max_tokens, temperature=0.5, timeout=60.0)).get("text", "")
+
+    def announce(self, text: str, push_too: bool = False) -> None:
+        announce(str(text)[:500], push_too=push_too, source=self.slug)
+
+    async def push(self, text: str) -> bool:
+        return (await push(str(text)[:500], "Jarvis"))[0]
+
+    def get(self, key: str, default=None):
+        return _kv_get(f"plugin:{self.slug}:{key}", default)
+
+    def set(self, key: str, value) -> None:
+        _kv_set(f"plugin:{self.slug}:{key}", value)
+
+    def path(self, name: str) -> Path:
+        """Datei im eigenen Ordner der Erweiterung (data/plugin-data/<name>)."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        p = (self.data_dir / str(name)).resolve()
+        if self.data_dir.resolve() not in p.parents:
+            raise ValueError("Nur Dateien im eigenen Ordner")
+        return p
+
+    def http(self, timeout: float = 20.0) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+
+    async def ha(self, method: str, path: str, body=None):
+        return await ha_req(method, path, body)
+
+    async def search(self, query: str) -> str:
+        r = await web_search(str(query))
+        return (r or {}).get("text", "") if isinstance(r, dict) else ""
+
+    def note(self, text: str, kind: str = "notiz") -> dict:
+        return note_add(kind, str(text)[:1000])
+
+    def now(self) -> _dt.datetime:
+        return _dt.datetime.now(_tz())
+
+
+# ---------------- Laden / Entladen ----------------
+def _wk_fallback_index() -> int:
+    for i, r in enumerate(app.router.routes):
+        if getattr(r, "path", "") == "/{path:path}":
+            return i
+    return len(app.router.routes)
+
+
+def _plugin_unload(slug: str) -> None:
+    p = _plugins.pop(slug, None)
+    if not p:
+        return
+    for r in p.get("routes", []):
+        try:
+            app.router.routes.remove(r)
+        except ValueError:
+            pass
+    t = p.get("tick_task")
+    if t:
+        t.cancel()
+
+
+def _plugin_file(slug: str) -> Path | None:
+    for d in reversed(PLUGIN_DIRS):
+        f = d / f"{slug}.py"
+        if f.is_file():
+            return f
+    return None
+
+
+def _plugin_disabled() -> list[str]:
+    return list(_kv_get("plugins_off", []) or [])
+
+
+async def _plugin_tick(slug: str, fn, api: JarvisAPI) -> None:
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await fn(api)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[werkstatt] {slug}.tick: {exc}", flush=True)
+
+
+def _plugin_load(slug: str, f: Path | None = None) -> str:
+    """Laedt (oder ersetzt) eine Erweiterung. Gibt "" zurueck oder den Fehlertext."""
+    f = f or _plugin_file(slug)
+    if not f:
+        return "Datei fehlt"
+    _plugin_unload(slug)
+    try:
+        spec = _ilu.spec_from_file_location(f"jarvis_plugin_{slug}", f)
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as exc:  # noqa: BLE001
+        _plugins[slug] = {"meta": {"name": slug}, "routes": [], "file": str(f), "error": f"{type(exc).__name__}: {exc}"[:400]}
+        return _plugins[slug]["error"]
+    meta = getattr(mod, "META", {}) if isinstance(getattr(mod, "META", None), dict) else {}
+    api = JarvisAPI(slug)
+    entry = {"mod": mod, "meta": meta, "routes": [], "file": str(f), "error": "", "api": api}
+    before = len(app.router.routes)
+    router = getattr(mod, "router", None)
+    if isinstance(router, _APIRouter):
+        app.include_router(router, prefix=f"/j/x/{slug}")
+    if callable(getattr(mod, "page", None)):
+        def _mk(m):
+            async def _page():
+                html = m.page()
+                html = await html if _insp_wk.isawaitable(html) else html
+                return HTMLResponse(str(html), headers={"Cache-Control": "no-store"})
+            return _page
+        app.add_api_route(f"/j/x/{slug}/", _mk(mod), methods=["GET"])
+    new = app.router.routes[before:]
+    del app.router.routes[before:]
+    i = _wk_fallback_index()
+    app.router.routes[i:i] = new  # vor die Weltblick-Weiterleitung, sonst waeren die Seiten nicht erreichbar
+    entry["routes"] = new
+    if _insp_wk.iscoroutinefunction(getattr(mod, "tick", None)):
+        entry["tick_task"] = asyncio.get_event_loop().create_task(_plugin_tick(slug, mod.tick, api))
+    _plugins[slug] = entry
+    return ""
+
+
+def _plugins_load_all() -> None:
+    off = set(_plugin_disabled())
+    slugs = sorted({f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})
+    for slug in slugs:
+        if slug in off:
+            continue
+        err = _plugin_load(slug)
+        print(f"[werkstatt] Erweiterung {slug}: {'geladen' if not err else 'FEHLER ' + err}", flush=True)
+
+
+def _plugin_public(slug: str) -> dict:
+    p = _plugins.get(slug) or {}
+    f = _plugin_file(slug)
+    meta = p.get("meta") or {}
+    if not p.get("mod") and f:  # ausgeschaltet: Name und Beschreibung aus der Datei lesen, ohne sie auszufuehren
+        try:
+            for n in _ast.parse(f.read_text(encoding="utf-8")).body:
+                if isinstance(n, _ast.Assign) and any(getattr(t, "id", "") == "META" for t in n.targets):
+                    meta = _ast.literal_eval(n.value)
+        except Exception:  # noqa: BLE001
+            pass
+    mod = p.get("mod")
+    return {"slug": slug, "name": meta.get("name") or slug, "beschreibung": meta.get("beschreibung", ""),
+            "befehle": [str(b) for b in (meta.get("befehle") or [])][:12], "on": slug in _plugins and not p.get("error"),
+            "off": slug in _plugin_disabled(), "error": p.get("error", ""), "page": bool(mod and callable(getattr(mod, "page", None))),
+            "ts": f.stat().st_mtime if f else 0, "lokal": bool(f and f.parent == DATA_DIR / "plugins")}
+
+
+# ---------------- Pruefen ----------------
+def _wk_static_check(code: str) -> str:
+    try:
+        tree = _ast.parse(code)
+    except SyntaxError as exc:
+        return f"Syntaxfehler Zeile {exc.lineno}: {exc.msg}"
+    for n in _ast.walk(tree):
+        if isinstance(n, _ast.Import):
+            for a in n.names:
+                if a.name.split(".")[0] in _WK_FORBIDDEN_MODS:
+                    return f"Import nicht erlaubt: {a.name}"
+        elif isinstance(n, _ast.ImportFrom):
+            if (n.module or "").split(".")[0] in _WK_FORBIDDEN_MODS:
+                return f"Import nicht erlaubt: {n.module}"
+        elif isinstance(n, _ast.Name) and n.id in _WK_FORBIDDEN_CALLS:
+            return f"Nicht erlaubt: {n.id}"
+        elif isinstance(n, _ast.Attribute) and n.attr in _WK_FORBIDDEN_ATTRS:
+            return f"Nicht erlaubt: .{n.attr}"
+        elif isinstance(n, _ast.Constant) and isinstance(n.value, str) and any(t in n.value for t in _WK_FORBIDDEN_TEXT):
+            return "Zugriff auf Jarvis' eigene Dateien ist nicht erlaubt"
+    names = {getattr(n, "name", None) for n in tree.body} | {t.id for n in tree.body if isinstance(n, _ast.Assign) for t in n.targets if isinstance(t, _ast.Name)}
+    if "META" not in names:
+        return "META fehlt"
+    if not names & {"handle", "router", "page", "tick"}:
+        return "Weder handle, router, page noch tick vorhanden"
+    return ""
+
+
+_WK_PROBE = r"""
+import importlib.util, inspect, sys, asyncio
+spec = importlib.util.spec_from_file_location("probe", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+assert isinstance(m.META, dict) and m.META.get("name"), "META braucht mindestens name"
+if hasattr(m, "handle"): assert inspect.iscoroutinefunction(m.handle), "handle muss async def sein"
+if hasattr(m, "tick"): assert inspect.iscoroutinefunction(m.tick), "tick muss async def sein"
+if hasattr(m, "router"):
+    from fastapi import APIRouter; assert isinstance(m.router, APIRouter), "router muss ein APIRouter sein"
+if hasattr(m, "page"):
+    h = m.page(); h = asyncio.run(h) if inspect.isawaitable(h) else h
+    assert isinstance(h, str) and len(h) > 20, "page() muss HTML als Text liefern"
+print("OK")
+"""
+
+
+def _wk_probe(path: Path) -> str:
+    try:
+        r = _subprocess.run([_sys.executable, "-I", "-c", _WK_PROBE, str(path)], capture_output=True, text=True, timeout=30,
+                            cwd=str(path.parent))
+    except _subprocess.TimeoutExpired:
+        return "Probe-Start dauert zu lange (Endlosschleife beim Laden?)"
+    if r.returncode != 0 or "OK" not in r.stdout:
+        return (r.stderr.strip().splitlines() or ["unbekannter Fehler"])[-1][:400]
+    return ""
+
+
+# ---------------- Die KI schreibt die Erweiterung ----------------
+WK_GUIDE = '''Du bist Jarvis' Werkstatt. Du schreibst eine Erweiterung (ein einzelnes Python-Modul) fuer den Jarvis-Server
+(FastAPI, Python 3.11+, Linux). Nur Standardbibliothek plus httpx und fastapi. Keine neuen Pakete.
+
+Aufbau des Moduls (alles ausser META ist optional, mindestens eins von handle/router/page/tick):
+
+META = {"name": "Kurzer Name", "beschreibung": "Ein Satz, was es kann",
+        "befehle": ["stichwort", "noch ein stichwort"]}   # kleingeschrieben; enthaelt die Nutzer-Nachricht eins davon, wird handle gefragt
+
+async def handle(text: str, jarvis):   # Chat/Sprachbefehl. Rueckgabe: Antwort-Text (wird gesprochen), oder None = nicht zustaendig
+    ...
+
+from fastapi import APIRouter
+router = APIRouter()                   # wird unter /j/x/<slug> eingehaengt, z. B. @router.get("/daten")
+
+def page() -> str:                     # eigenes Fenster im HUD (HTML, inline CSS/JS, dunkles Design, Akzent #3ad6ff,
+    return "<!DOCTYPE html>..."         # Schrift system-ui). Aus dem Fenster per fetch("daten") auf den eigenen router zugreifen.
+
+async def tick(jarvis):                # wird jede Minute aufgerufen (z. B. fuer Erinnerungen/Ueberwachung). Schnell bleiben.
+    ...
+
+Das Objekt `jarvis` (nur dies benutzen; beim router: jarvis-Objekt gibt es dort nicht, nutze Modul-Variablen
+oder speichere es in handle/tick zwischen):
+  await jarvis.ai(prompt, system="", max_tokens=600) -> str     KI fragen
+  jarvis.announce(text, push_too=False)                          Jarvis sagt etwas im HUD (und optional aufs Handy)
+  await jarvis.push(text) -> bool                                Nachricht aufs Handy
+  jarvis.get(key, default) / jarvis.set(key, value)              dauerhaft speichern (JSON-faehig)
+  jarvis.path("datei.json") -> Path                              Datei im eigenen Ordner
+  jarvis.http(timeout=20) -> httpx.AsyncClient                   fuer Web-APIs:  async with jarvis.http() as c: ...
+  await jarvis.ha(method, path, body=None)                       Home-Assistant-REST (z. B. "GET", "states")
+  await jarvis.search(frage) -> str                              Websuche, Antwort als Text
+  jarvis.note(text, kind="notiz")                                Notiz anlegen
+  jarvis.now() -> datetime                                       jetzt (Zeitzone des Nutzers)
+  jarvis.user_title                                              Anrede, z. B. "Sir"
+
+Regeln:
+- Antworten an den Nutzer auf Deutsch, kurz, im Stil eines Butlers, mit Anrede jarvis.user_title.
+- Verboten: subprocess, os.system, eval/exec, Dateien loeschen, sys, importlib, Zugriff auf Jarvis' eigene Dateien.
+  Dateien nur ueber jarvis.path(). Beim Laden des Moduls nichts Langsames tun (kein Netz).
+- Fehler abfangen und freundlich melden statt abstuerzen.
+- Bei handle: pruefe selbst, ob die Nachricht wirklich gemeint ist, sonst None.
+
+Antworte GENAU in diesem Format, ohne weiteren Text:
+SLUG: kleinbuchstaben_und_unterstrich (2-40 Zeichen, beginnt mit Buchstabe)
+NAME: Name fuer den Nutzer
+BESCHREIBUNG: ein Satz
+```python
+<der komplette Code>
+```'''
+
+
+def _wk_parse(text: str) -> dict | None:
+    m = _re.search(r"```(?:python|py)?\s*\n([\s\S]*?)```", text or "")
+    if not m:
+        return None
+    head = text[:m.start()]
+    g = lambda k: (_re.search(rf"^\s*{k}\s*:\s*(.+)$", head, _re.M | _re.I) or [None, ""])[1].strip()  # noqa: E731
+    slug = _re.sub(r"[^a-z0-9_]", "_", g("SLUG").lower()).strip("_")[:40]
+    if slug and not slug[0].isalpha():
+        slug = "f_" + slug
+    return {"slug": slug, "name": g("NAME")[:60], "beschreibung": g("BESCHREIBUNG")[:200], "code": m.group(1).strip() + "\n"}
+
+
+def _wk_existing_hint(wish: str) -> str:
+    low = wish.lower()
+    out, lines = [], []
+    for slug in sorted(set(_plugins) | {f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py")}):
+        pub = _plugin_public(slug)
+        lines.append(f"- {slug}: {pub['name']} ({pub['beschreibung']})")
+        if slug in low or pub["name"].lower() in low:
+            f = _plugin_file(slug)
+            if f:
+                out.append(f"Aktueller Code von {slug} (zum Aendern denselben SLUG verwenden):\n```python\n{f.read_text(encoding='utf-8')[:20000]}\n```")
+    head = ("Vorhandene Erweiterungen (neue Funktion = neuer SLUG; Aenderung an einer davon = derselbe SLUG):\n" + "\n".join(lines)) if lines else ""
+    return "\n\n".join(x for x in [head, *out] if x)
+
+
+async def _wk_ai(messages: list) -> tuple[str, str]:
+    errs = []
+    for conf in _ai_confs():
+        if not conf["model"]:
+            continue
+        r = await _ai_call(conf, messages, 8000, 0.2, 240.0)
+        if r:
+            return r, _PROV_NAMES.get(conf["provider"], conf["provider"])
+        errs.append(f"{conf['provider']}: {_ai_last_error.get(conf['provider'], '')}")
+    raise RuntimeError("Keine externe KI erreichbar. " + "; ".join(errs) if errs else
+                       "Für die Werkstatt brauche ich eine externe KI (Einstellungen → Verbindungen → KI).")
+
+
+# ---------------- GitHub: Branch, PR, direkt mergen ----------------
+async def _wk_github(slug: str, content: str | None, title: str, body: str) -> str:
+    """content=None loescht die Datei. Gibt die PR-Adresse zurueck."""
+    tok = _secrets_load().get("github_token")
+    if not tok:
+        raise RuntimeError("kein GitHub-Token eingetragen (Einstellungen → Verbindungen → GitHub)")
+    path = f"{PLUGIN_REPO_PATH}/{slug}.py"
+    branch = f"jarvis/{slug}-{int(time.time())}"
+    h = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    api = f"https://api.github.com/repos/{REPO}"
+
+    def chk(r: httpx.Response, what: str) -> dict:
+        if r.status_code >= 300:
+            msg = ""
+            try:
+                msg = r.json().get("message", "")
+            except Exception:  # noqa: BLE001
+                pass
+            hint = " Der Token braucht Schreibrechte: Contents und Pull requests (Read and write)." if r.status_code in (401, 403, 404) else ""
+            raise RuntimeError(f"GitHub {what}: HTTP {r.status_code} {msg}".strip() + hint)
+        return r.json() if r.content else {}
+
+    async with httpx.AsyncClient(timeout=30.0, headers=h) as c:
+        base = chk(await c.get(f"{api}/git/ref/heads/{REPO_BRANCH}"), "Stand lesen")["object"]["sha"]
+        chk(await c.post(f"{api}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": base}), "Branch anlegen")
+        try:
+            cur = await c.get(f"{api}/contents/{path}", params={"ref": branch})
+            sha = cur.json().get("sha") if cur.status_code == 200 else None
+            if content is None:
+                if not sha:
+                    return ""
+                chk(await c.request("DELETE", f"{api}/contents/{path}", json={"message": title, "sha": sha, "branch": branch}), "Datei löschen")
+            else:
+                d = {"message": title, "branch": branch, "content": base64.b64encode(content.encode()).decode()}
+                if sha:
+                    d["sha"] = sha
+                chk(await c.put(f"{api}/contents/{path}", json=d), "Datei speichern")
+            pr = chk(await c.post(f"{api}/pulls", json={"title": title, "head": branch, "base": REPO_BRANCH, "body": body}), "Pull Request")
+            for _ in range(5):  # GitHub braucht manchmal einen Moment, bis der PR mergebar ist
+                r = await c.put(f"{api}/pulls/{pr['number']}/merge", json={"merge_method": "squash", "commit_title": f"{title} (#{pr['number']})"})
+                if r.status_code < 300:
+                    break
+                if r.status_code not in (405, 409):
+                    chk(r, "Mergen")
+                await asyncio.sleep(3)
+            else:
+                chk(r, "Mergen")
+            return pr.get("html_url", "")
+        finally:
+            await c.delete(f"{api}/git/refs/heads/{branch}")
+
+
+def _wk_github_on() -> bool:
+    return _flag(_secrets_load(), "selfbuild_github", True)
+
+
+# ---------------- Ablauf eines Bauauftrags ----------------
+async def _wk_run(jid: int) -> None:
+    job = _q("SELECT * FROM selfbuild WHERE id=?", (jid,), one=True)
+    wish = job["wish"]
+    try:
+        _wk_set(jid, status="baut", step="Plane und schreibe den Code", log_add=f"Wunsch: {wish}")
+        msgs = [{"role": "system", "content": WK_GUIDE},
+                {"role": "user", "content": (_wk_existing_hint(wish) + "\n\n" if _plugins or any(d.is_dir() for d in PLUGIN_DIRS) else "")
+                 + f"Wunsch des Nutzers: {wish}"}]
+        res, err, via = None, "", ""
+        for attempt in range(1, 4):
+            text, via = await _wk_ai(msgs)
+            res = _wk_parse(text)
+            if not res or not _SLUG_RE.match(res["slug"] or ""):
+                err = "Antwort hatte nicht das verlangte Format (SLUG/NAME/BESCHREIBUNG + ```python```)"
+            else:
+                _wk_set(jid, slug=res["slug"], name=res["name"] or res["slug"], step=f"Prüfe den Code (Versuch {attempt})",
+                        log_add=f"{via} hat „{res['name']}“ geschrieben ({len(res['code'].splitlines())} Zeilen), prüfe …")
+                err = _wk_static_check(res["code"])
+                if not err:
+                    tmp = DATA_DIR / "plugins" / ".probe" / f"{res['slug']}.py"
+                    tmp.parent.mkdir(parents=True, exist_ok=True)
+                    tmp.write_text(res["code"], encoding="utf-8")
+                    err = await asyncio.to_thread(_wk_probe, tmp)
+                    tmp.unlink(missing_ok=True)
+            if not err:
+                break
+            _wk_set(jid, log_add=f"Versuch {attempt} abgelehnt: {err}")
+            msgs += [{"role": "assistant", "content": text},
+                     {"role": "user", "content": f"Das wurde abgelehnt: {err}\nBitte korrigieren und wieder GENAU im Format antworten."}]
+        if err:
+            raise RuntimeError(f"Nach 3 Versuchen kein gültiger Code: {err}")
+        slug = res["slug"]
+        # Speichern + sofort aktiv; klappt das Laden nicht, alten Stand zurueck
+        f = DATA_DIR / "plugins" / f"{slug}.py"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        old = f.read_text(encoding="utf-8") if f.is_file() else None
+        was = _plugin_file(slug)
+        f.write_text(res["code"], encoding="utf-8")
+        off = _plugin_disabled()
+        if slug in off:
+            _kv_set("plugins_off", [s for s in off if s != slug])
+        _wk_set(jid, step="Schalte die Funktion ein")
+        lerr = _plugin_load(slug, f)
+        if lerr:
+            if old is not None:
+                f.write_text(old, encoding="utf-8")
+            else:
+                f.unlink(missing_ok=True)
+            if was:
+                _plugin_load(slug)
+            raise RuntimeError(f"Laden fehlgeschlagen, alter Stand bleibt: {lerr}")
+        _wk_set(jid, log_add="Funktion ist aktiv.")
+        pr = ""
+        if _wk_github_on():
+            _wk_set(jid, step="Speichere auf GitHub (Pull Request + Merge)")
+            try:
+                title = f"Jarvis {'ändert' if was else 'baut'}: {res['name'] or slug}"
+                body = (f"Von Jarvis selbst gebaut (Werkstatt).\n\n**Wunsch:** {wish}\n\n**Was es kann:** {res['beschreibung']}\n\n"
+                        f"Geprüft: Syntax, verbotene Aufrufe, Probe-Import. Geschrieben von {via}.")
+                pr = await _wk_github(slug, res["code"], title, body)
+                _wk_set(jid, pr=pr, log_add=f"Gemergt: {pr}")
+            except Exception as exc:  # noqa: BLE001
+                _wk_set(jid, log_add=f"GitHub: {exc}")
+                _wk_set(jid, error=f"Nur lokal gespeichert. GitHub: {exc}"[:400])
+        meta = (_plugins.get(slug) or {}).get("meta") or {}
+        bef = ", ".join(f"„{b}“" for b in (meta.get("befehle") or [])[:3])
+        say = f"{USER_TITLE}, die neue Funktion „{res['name'] or slug}“ ist fertig und aktiv." + (f" Sag zum Beispiel {bef}." if bef else "")
+        _wk_set(jid, status="fertig", step="", done=time.time())
+        announce(say, source="Werkstatt")
+    except asyncio.CancelledError:
+        _wk_set(jid, status="abgebrochen", step="", done=time.time())
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _wk_set(jid, status="Fehler", step="", error=str(exc)[:400], done=time.time(), log_add=f"Fehler: {exc}")
+        announce(f"{USER_TITLE}, die neue Funktion konnte ich nicht bauen: {str(exc)[:160]}", source="Werkstatt")
+    finally:
+        _wk_tasks.pop(jid, None)
+
+
+def _wk_start(wish: str, dev: str) -> int:
+    jid = _q("INSERT INTO selfbuild(ts, wish, device, status, step) VALUES(?, ?, ?, 'baut', 'Wartet')", (time.time(), wish[:2000], dev))
+    _wk_tasks[jid] = asyncio.create_task(_wk_run(jid))
+    return jid
+
+
+# ---------------- Endpunkte ----------------
+@app.get("/j/selfbuild")
+async def wk_list():
+    jobs = [_wk_view(r) for r in _q("SELECT * FROM selfbuild ORDER BY id DESC LIMIT 40")]
+    slugs = sorted(set(_plugins) | {f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})
+    s = _secrets_load()
+    return JSONResponse({"jobs": jobs, "plugins": [_plugin_public(x) for x in slugs], "running": len(_wk_tasks),
+                         "github": _wk_github_on(), "github_token": bool(s.get("github_token")),
+                         "ai": any(c["model"] for c in _ai_confs())}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/selfbuild")
+async def wk_new(request: Request):
+    try:
+        wish = str((await request.json()).get("wish", "")).strip()
+    except Exception:  # noqa: BLE001
+        wish = ""
+    if len(wish) < 8:
+        return JSONResponse({"detail": "Beschreib die Funktion in einem Satz"}, status_code=400)
+    if len(_wk_tasks) >= 2:
+        return JSONResponse({"detail": "Ich baue gerade schon zwei Funktionen. Kurz warten."}, status_code=429)
+    return JSONResponse({"id": _wk_start(wish, _device_id(request))})
+
+
+@app.post("/j/selfbuild/settings")
+async def wk_settings(request: Request):
+    d = await request.json()
+    s = _secrets_load()
+    if "github" in d:
+        s["selfbuild_github"] = bool(d["github"])
+    _secrets_save(s)
+    return await wk_list()
+
+
+@app.post("/j/selfbuild/{jid}/stop")
+async def wk_stop(jid: int):
+    t = _wk_tasks.get(jid)
+    if t:
+        t.cancel()
+    return JSONResponse({"ok": bool(t)})
+
+
+@app.delete("/j/selfbuild/{jid}")
+async def wk_job_del(jid: int):
+    if jid in _wk_tasks:
+        return JSONResponse({"detail": "Läuft noch"}, status_code=400)
+    _q("DELETE FROM selfbuild WHERE id=?", (jid,))
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/selfbuild/plugins/{slug}/{action}")
+async def wk_plugin_act(slug: str, action: str):
+    if not _SLUG_RE.match(slug) or not _plugin_file(slug):
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    off = _plugin_disabled()
+    if action == "aus":
+        _plugin_unload(slug)
+        _kv_set("plugins_off", sorted(set(off) | {slug}))
+    elif action == "an":
+        _kv_set("plugins_off", [s for s in off if s != slug])
+        err = _plugin_load(slug)
+        if err:
+            return JSONResponse({"detail": err}, status_code=500)
+    else:
+        return JSONResponse({"detail": "an oder aus"}, status_code=400)
+    return JSONResponse(_plugin_public(slug))
+
+
+@app.get("/j/selfbuild/plugins/{slug}/code")
+async def wk_plugin_code(slug: str):
+    f = _plugin_file(slug) if _SLUG_RE.match(slug) else None
+    if not f:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    return Response(f.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
+
+
+@app.delete("/j/selfbuild/plugins/{slug}")
+async def wk_plugin_del(slug: str):
+    if not _SLUG_RE.match(slug) or not _plugin_file(slug):
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    _plugin_unload(slug)
+    for d in PLUGIN_DIRS:
+        (d / f"{slug}.py").unlink(missing_ok=True)
+    gh_err, pr = "", ""
+    if _wk_github_on() and _secrets_load().get("github_token"):
+        try:
+            pr = await _wk_github(slug, None, f"Jarvis entfernt: {slug}", "Von Jarvis entfernt (Werkstatt).")
+        except Exception as exc:  # noqa: BLE001
+            gh_err = str(exc)[:300]
+    if gh_err:
+        # Im Repo noch vorhanden: nach dem naechsten Update nicht wieder einschalten
+        _kv_set("plugins_off", sorted(set(_plugin_disabled()) | {slug}))
+    return JSONResponse({"ok": True, "pr": pr, "github_error": gh_err})
+
+
+# ---------------- Sprache/Chat: "Bau dir eine Funktion ..." und Befehle der Erweiterungen ----------------
+_WK_LIKELY = _re.compile(
+    r"\b(bau|baue|programmier\w*|entwick\w*|schreib|erstell\w*)\s+(dir|dich)\b.*\b(funktion|fähigkeit|faehigkeit|erweiterung|feature|modul|befehl)\w*"
+    r"|\b(bring|bringe)\s+dir\s+bei\b"
+    r"|\b(erweitere|verbessere|ändere|aendere)\s+(dich|deine\s+(funktion|erweiterung)\w*)\b"
+    r"|^\s*(jarvis[\s,]*)?(neue\s+funktion|werkstatt)\s*:", _re.I)
+_wk_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811
+    low = (text or "").lower()
+    if _WK_LIKELY.search(low) and not PREFS_UPSTREAM:
+        wish = _re.sub(r"^\s*(jarvis[\s,]*)?((neue\s+funktion|werkstatt)\s*:\s*)?", "", text).strip()
+        if len(_wk_tasks) >= 2:
+            return {"handled": True, "say": f"Ich baue gerade schon zwei Funktionen, {USER_TITLE}. Einen Moment."}
+        _wk_start(wish, dev)
+        say = (f"Verstanden, {USER_TITLE}. Ich baue mir das jetzt selbst und sage Bescheid, wenn es läuft."
+               + (" Danach speichere ich es auf GitHub." if _wk_github_on() else ""))
+        return {"handled": True, "say": say, "display": say, "selfbuild": True}
+    for slug, p in list(_plugins.items()):
+        mod = p.get("mod")
+        if not mod or p.get("error") or not _insp_wk.iscoroutinefunction(getattr(mod, "handle", None)):
+            continue
+        words = [str(w).lower() for w in (p["meta"].get("befehle") or []) if str(w).strip()]
+        if not any(w in low for w in words):
+            continue
+        try:
+            r = await asyncio.wait_for(mod.handle(text, p["api"]), 60)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[werkstatt] {slug}.handle: {exc}", flush=True)
+            return {"handled": True, "say": f"Meine Funktion „{p['meta'].get('name', slug)}“ hatte einen Fehler, {USER_TITLE}: {str(exc)[:120]}"}
+        if isinstance(r, dict) and (r.get("say") or r.get("display")):
+            return {"handled": True, **r}
+        if isinstance(r, str) and r.strip():
+            return {"handled": True, "say": r.strip()}
+    return await _wk_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _start_werkstatt() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _wk_init()
+    _q("UPDATE selfbuild SET status='abgebrochen', step='' WHERE status='baut'")  # beim Neustart unterbrochen
+    _plugins_load_all()
+
+
 @app.api_route("/{path:path}", methods=["GET", "HEAD"])
 async def weltblick_fallback(path: str, request: Request):
     """Alles, was das HUD nicht kennt, gehoert zum Weltblick (er nutzt ein paar Pfade ohne /weltblick/)."""
