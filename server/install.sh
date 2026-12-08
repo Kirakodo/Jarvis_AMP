@@ -64,8 +64,10 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "Zusatzpakete installieren" "$UV" pip inst
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pillow pillow-heif extract-msg || echo "Hinweis: Bild-/Outlook-Zusatz nicht installiert"
 # Optional fuer externe Kameras (RTSP): ffmpeg als Python-Paket, falls das System keins hat
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade imageio-ffmpeg || echo "Hinweis: ffmpeg fuer RTSP-Kameras nicht installiert"
-# 3D-Scan: Modelle druckfertig machen (STL/3MF). Fehler hier stoeren nur den 3D-Scan.
-"$UV" pip install --python openjarvis/.venv/bin/python --upgrade trimesh || echo "Hinweis: 3D-Scan-Zusatz (trimesh) nicht installiert"
+# 3D-Scan: Modelle druckfertig machen (STL/3MF). trimesh braucht scipy (Glaetten) und networkx (Teile trennen).
+# Fehler hier stoeren nur den 3D-Scan.
+BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Scan-Zusatz installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade trimesh scipy networkx \
+  || echo "Hinweis: 3D-Scan-Zusatz (trimesh, scipy, networkx) nicht installiert"
 
 echo "[3/9] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv

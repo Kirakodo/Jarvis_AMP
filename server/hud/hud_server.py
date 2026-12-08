@@ -11266,8 +11266,9 @@ async def _scan_run(sid: str) -> None:
         upd(status="fertig", progress=100, done=time.time(),
             msg=_scan_done_msg(job))
         announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
-    except ImportError:
-        upd(status="fehler", msg="Auf dem Server fehlt das Paket „trimesh“. In AMP: Stop, Update, Start.")
+    except ImportError as e:
+        mod = (getattr(e, "name", None) or "trimesh/scipy/networkx").split(".")[0]
+        upd(status="fehler", msg=f"Auf dem Server fehlt das Paket „{mod}“. In AMP: Stop, Update, Start, dann „Nochmal“.")
     except asyncio.CancelledError:
         if p.exists():  # gestoppt (nicht gelöscht)
             upd(status="fehler", msg="Gestoppt. Mit „Nochmal“ neu starten.")
