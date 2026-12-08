@@ -73,6 +73,32 @@ des Quellcodes fest (Standard: ein geprüfter Commit; für neuere Versionen änd
 `JARVIS_WELTBLICK_PORT` den internen Port. Nur öffentliche Daten, keine Ortung von Personen. Einige mitgelieferte Datensätze
 (z. B. Unterseekabel) sind nur für nicht-kommerzielle Nutzung freigegeben, siehe `DATA_SOURCES.md` im Weltblick.
 
+## Anzeige-Fenster („Zeig mir …“)
+
+Alles, was Jarvis zeigen soll, erscheint in einem eigenen Fenster im HUD (PC und Handy). Beispiele:
+
+- „Zeig mir einen Hundewelpen“: Bilder aus freien Quellen (Openverse, Wikimedia Commons), Klick = groß, ‹ › blättern.
+- „Zeig mir die Datei Steuer 2025.pdf“ oder „Zeig mir den Ordner Downloads“: erst in den Jarvis-Dokumenten, dann am PC
+  (Desktop, Dokumente, Downloads, Bilder, Musik, Videos, OneDrive; höchstens 8 MB). Bilder, PDF, Text, Video, Audio,
+  Office-Dateien als Text.
+- „Zeig mir eine Liste erreichbarer Kameras im Bereich Potsdam“: Liste mit Vorschaubild (Weltblick-Daten, sonst Websuche),
+  Kamerabilder laden jede Minute neu.
+- Alles andere („Zeig mir ein Rezept für …“): Text oder Liste mit Quellen.
+
+Fenster bedienen:
+
+- Mehrfach öffnen: jede Anfrage bekommt ein neues Fenster. Neues leeres Fenster: Funktionen → **Anzeige**.
+- Verschieben an der Kopfzeile, Größe an Rändern und Ecken. Doppelklick auf die Kopfzeile = maximieren.
+- Andocken: an den Bildschirmrand ziehen (Hälfte, Ecke = Viertel, oben = maximiert) oder Knopf „Andocken“.
+  Fenster richten sich beim Ziehen an anderen Fenstern aus.
+- Knöpfe: durchsichtig (nur der Inhalt, z. B. ein PNG über ein anderes Fenster legen, Regler = Sichtbarkeit),
+  andocken, eigenes Fenster (PC), verkleinern (Leiste unten links), maximieren, schließen.
+- Per Sprache: „Schließe alle Fenster“, „Fenster durchsichtig“, „Fenster links andocken“, „Fenster verkleinern“.
+- Offene Fenster bleiben nach dem Neuladen erhalten.
+
+Hinweis: „Durchsichtig“ wirkt innerhalb des Jarvis-HUDs (über Kacheln, Weltblick und andere Anzeige-Fenster).
+Ein herausgelöstes eigenes Fenster liegt frei auf dem Bildschirm, kann aber vom Browser aus nicht durchsichtig sein.
+
 ## Kamera: Objekte erkennen und anlernen
 
 Kachel **Kamera & Bildschirm** (am Handy unter Kacheln einblenden):
