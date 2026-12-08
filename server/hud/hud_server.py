@@ -1485,6 +1485,24 @@ async def _forward_services(request: Request, call_next):
         headers["X-Jarvis-Device"] = request.headers["x-jarvis-device"]
     if request.headers.get("user-agent"):
         headers["User-Agent"] = request.headers["user-agent"]  # fuer die Geraete-Details auf dem Server
+    if request.url.path == "/j/chat/stream":  # Gespraech Stueck fuer Stueck durchreichen (nicht erst sammeln)
+        c = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=180.0), verify=_backend_verify())
+        try:
+            up = await c.send(c.build_request("POST", PREFS_UPSTREAM + request.url.path, content=await request.body(), headers=headers),
+                              stream=True)
+        except httpx.HTTPError:
+            await c.aclose()
+            return JSONResponse({"detail": "Server nicht erreichbar"}, status_code=502)
+
+        async def relay():
+            try:
+                async for chunk in up.aiter_raw():
+                    yield chunk
+            finally:
+                await up.aclose()
+                await c.aclose()
+        return StreamingResponse(relay(), status_code=up.status_code, media_type=up.headers.get("content-type"),
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
     try:
         async with httpx.AsyncClient(timeout=90.0, verify=_backend_verify()) as c:
             r = await c.request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
@@ -2418,6 +2436,11 @@ async def intent(request: Request):
     low = text.lower()
     if dev != "?":
         _kv_set("last_active_device", dev)
+    if d.get("vp") is not None and not PREFS_UPSTREAM:
+        try:
+            _person_from_request(dev, d.get("vp"))  # Stimmprofil: wer spricht (siehe Assistent)
+        except Exception:  # noqa: BLE001
+            pass
     now = _dt.datetime.now(_tz(str(d.get("tz", ""))))
     is_timer = _re.search(r"\btimer\b|\bstoppuhr\b|\bcountdown\b", low)
     is_alarm = _re.search(r"\bweck\w*\b", low)
@@ -3182,7 +3205,8 @@ async def confirm(request: Request):
     if not yes:
         return JSONResponse({"ok": True, "say": f"Verstanden, {USER_TITLE}. Ich lasse es."})
     try:
-        return JSONResponse({"ok": True, "say": await _run_pending(p)})
+        r = await _run_pending(p)
+        return JSONResponse({"ok": True, **(r if isinstance(r, dict) else {"say": r})})
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "say": f"Das hat nicht geklappt: {exc}"})
 
@@ -4531,7 +4555,8 @@ async def phase2_intent(text: str, dev: str) -> dict | None:
         if _YES.search(low):
             _pending.pop(dev, None)
             try:
-                return {"handled": True, "say": await _run_pending(p)}
+                r = await _run_pending(p)
+                return {"handled": True, **(r if isinstance(r, dict) else {"say": r})}
             except Exception as exc:  # noqa: BLE001
                 return {"handled": True, "say": f"Das hat nicht geklappt: {exc}"}
         if _NO.search(low):
@@ -11615,6 +11640,1943 @@ async def hud_presets_del(name: str):
     lst = [p for p in (_kv_get(_HUD_PRESET_KEY, []) or []) if isinstance(p, dict) and p.get("name") != name]
     _kv_set(_HUD_PRESET_KEY, lst)
     return JSONResponse({"ok": True})
+
+
+# =====================================================================
+# Assistent: Werkzeug-Agent mit Ausfuehrungsdienst (prueft und protokolliert
+# jeden Werkzeugaufruf, Freigabe je Werkzeug), Absichtserkennung, mehrstufige
+# Aufgaben, MCP-Server als Werkzeuge, PC-Steuerung (Programme, Dateien, Medien,
+# Skripte, Bildschirm), Routinen ("Guten Morgen"), Streaming der externen KI,
+# Tonfall je Lage, Zusammenfassung langer Gespraeche, Personen (Stimmprofil,
+# Vorlieben).
+# =====================================================================
+import collections as _collections
+
+AS_DEFAULTS = {"agent": True, "tone": "auto", "steps": 6, "music": "spotify", "voice_id": True, "summary": True}
+
+
+def _as_settings() -> dict:
+    s = _kv_get("assist_settings", {}) or {}
+    return {**AS_DEFAULTS, **{k: v for k, v in s.items() if k in AS_DEFAULTS}}
+
+
+def _as_init() -> None:
+    _q("""CREATE TABLE IF NOT EXISTS tool_log (id INTEGER PRIMARY KEY, ts REAL, device TEXT, person TEXT, tool TEXT,
+          args TEXT, risk TEXT, decision TEXT, result TEXT, ms INTEGER, origin TEXT)""")
+    _q("CREATE INDEX IF NOT EXISTS tool_log_ts ON tool_log(ts)")
+
+
+# ---------------- Werkzeuge: Verzeichnis ----------------
+# risk: lesen (liest nur), normal (aendert Kleinigkeiten), kritisch (Daten, Geraete, Programme schliessen ...)
+# where: server oder pc (laeuft im HUD am PC, der Server schickt den Auftrag dorthin)
+TOOLS: dict[str, dict] = {}
+RISK_DEFAULT = {"lesen": "sofort", "normal": "sofort", "kritisch": "fragen"}
+RISK_NAMES = {"lesen": "Nur lesen", "normal": "Unkritisch", "kritisch": "Kritisch"}
+_SECRET_ARG = _re.compile(r"pass|token|secret|key|pin|kennwort", _re.I)
+
+
+def _tool(name: str, desc: str, params: dict | None = None, risk: str = "normal", where: str = "server", group: str = "Jarvis"):
+    """params: {"name": ("text"|"zahl"|"ganz"|"liste"|"objekt", pflicht, "Beschreibung")}"""
+    def deco(fn):
+        TOOLS[name] = {"name": name, "desc": desc, "params": params or {}, "risk": risk, "where": where, "fn": fn, "group": group}
+        return fn
+    return deco
+
+
+def _tool_policy(name: str, risk: str) -> str:
+    pol = (_kv_get("tool_policy", {}) or {}).get(name)
+    return pol if pol in ("sofort", "fragen", "aus") else RISK_DEFAULT.get(risk, "fragen")
+
+
+def _tool_check(t: dict, args) -> tuple[dict | None, str]:
+    """Argumente pruefen und in die richtigen Typen bringen. Unbekannte Argumente fallen weg."""
+    if not isinstance(args, dict):
+        return None, "args muss ein Objekt sein"
+    if t.get("schema") is not None:  # MCP: Pflichtfelder aus dem Schema
+        miss = [k for k in (t["schema"].get("required") or []) if k not in args]
+        return (None, "fehlt: " + ", ".join(miss)) if miss else (args, "")
+    out = {}
+    for k, (typ, req, _d) in t["params"].items():
+        v = args.get(k)
+        if v is None or v == "":
+            if req:
+                return None, f"Argument „{k}“ fehlt"
+            continue
+        try:
+            if typ == "text":
+                v = str(v)[:4000]
+            elif typ == "zahl":
+                v = float(v)
+            elif typ == "ganz":
+                v = int(float(v))
+            elif typ == "liste":
+                v = [str(x)[:500] for x in (v if isinstance(v, list) else [v])][:30]
+            elif typ == "objekt" and not isinstance(v, dict):
+                raise ValueError
+        except (TypeError, ValueError):
+            return None, f"Argument „{k}“ hat den falschen Typ ({typ} erwartet)"
+        out[k] = v
+    return out, ""
+
+
+def _tool_safe_args(args: dict) -> str:
+    try:
+        clean = {k: ("***" if _SECRET_ARG.search(str(k)) else v) for k, v in (args or {}).items()}
+        return _json.dumps(clean, ensure_ascii=False, default=str)[:1500]
+    except Exception:  # noqa: BLE001
+        return "{}"
+
+
+def _tool_log(ctx: dict, name: str, args: dict, risk: str, decision: str, result="", ms: int = 0) -> None:
+    try:
+        res = result if isinstance(result, str) else _json.dumps(
+            {k: v for k, v in (result or {}).items() if not str(k).startswith("_")}, ensure_ascii=False, default=str)
+        _q("INSERT INTO tool_log(ts, device, person, tool, args, risk, decision, result, ms, origin) VALUES(?,?,?,?,?,?,?,?,?,?)",
+           (time.time(), ctx.get("dev", "?"), ctx.get("person", ""), name, _tool_safe_args(args), risk, decision, res[:1500], ms,
+            ctx.get("origin", "agent")))
+        _q("DELETE FROM tool_log WHERE ts<?", (time.time() - 30 * 86400,))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Werkzeug-Protokoll: {exc}", flush=True)
+
+
+_tool_rate: dict[str, _collections.deque] = {}
+
+
+async def _tool_lookup(name: str) -> dict | None:
+    if name in TOOLS:
+        return TOOLS[name]
+    if name.startswith("mcp__"):
+        return (await _mcp_tools()).get(name)
+    return None
+
+
+async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:
+    """Ausfuehrungsdienst: JEDER Werkzeugaufruf (Agent, Routine, Sprachbefehl, MCP) geht hier durch.
+    Prueft: Werkzeug bekannt, Argumente gueltig, Freigabe (sofort/fragen/aus), Tempo-Grenze, PC erreichbar.
+    Protokolliert jeden Aufruf mit Entscheidung, Ergebnis und Dauer."""
+    t = await _tool_lookup(str(name))
+    if not t:
+        _tool_log(ctx, str(name), args if isinstance(args, dict) else {}, "?", "unbekannt")
+        return {"fehler": f"Unbekanntes Werkzeug „{name}“"}
+    args, err = _tool_check(t, args)
+    if err:
+        _tool_log(ctx, t["name"], {}, t["risk"], "abgewiesen", err)
+        return {"fehler": err}
+    dev = ctx.get("dev", "?")
+    q = _tool_rate.setdefault(dev, _collections.deque(maxlen=60))
+    now = time.time()
+    while q and now - q[0] > 60:
+        q.popleft()
+    if len(q) >= 40:
+        _tool_log(ctx, t["name"], args, t["risk"], "abgewiesen", "zu viele Aufrufe")
+        return {"fehler": "Zu viele Werkzeugaufrufe in einer Minute, bitte kurz warten."}
+    q.append(now)
+    pol = _tool_policy(t["name"], t["risk"])
+    if pol == "aus":
+        _tool_log(ctx, t["name"], args, t["risk"], "gesperrt")
+        return {"fehler": f"Das Werkzeug „{t['name']}“ ist in den Einstellungen gesperrt."}
+    if pol == "fragen" and not confirmed:
+        _tool_log(ctx, t["name"], args, t["risk"], "gefragt")
+        return {"_needs_ok": True}
+    if t["where"] == "pc" and not _pc_target(dev):
+        _tool_log(ctx, t["name"], args, t["risk"], "fehler", "kein PC online")
+        return {"fehler": "Am PC läuft gerade kein Jarvis-HUD. Bitte Jarvis am PC öffnen."}
+    t0 = time.time()
+    try:
+        res = await asyncio.wait_for(t["fn"](args, ctx), timeout=150)
+        if not isinstance(res, dict):
+            res = {"ergebnis": res}
+    except asyncio.TimeoutError:
+        res = {"fehler": "Zeitüberschreitung"}
+    except Exception as exc:  # noqa: BLE001
+        res = {"fehler": str(exc)[:400] or type(exc).__name__}
+    ms = int((time.time() - t0) * 1000)
+    _tool_log(ctx, t["name"], args, t["risk"], "bestätigt" if confirmed else ("fehler" if res.get("fehler") else "ok"), res, ms)
+    return res
+
+
+def _tool_ask_text(t: dict, args: dict) -> str:
+    say = t.get("ask")
+    if callable(say):
+        try:
+            return say(args)
+        except Exception:  # noqa: BLE001
+            pass
+    shown = ", ".join(f"{k}: {str(v)[:60]}" for k, v in args.items() if not _SECRET_ARG.search(k))
+    return f"„{t['name']}“ ausführen" + (f" ({shown})" if shown else "")
+
+
+def _tool_lines(pc_on: bool) -> str:
+    rows = []
+    for t in TOOLS.values():
+        if t["where"] == "pc" and not pc_on:
+            continue
+        if _tool_policy(t["name"], t["risk"]) == "aus":
+            continue
+        ps = ", ".join(f"{k}{'' if req else '?'}: {typ}" for k, (typ, req, _d) in t["params"].items())
+        rows.append(f"- {t['name']}({ps}): {t['desc']}")
+    return "\n".join(rows)
+
+
+# ---------------- MCP-Server als Werkzeuge ----------------
+_mcp_cache: dict = {"t": 0.0, "tools": {}, "errors": {}, "sessions": {}}
+
+
+def _mcp_servers() -> list[dict]:
+    lst = _kv_get("mcp_servers", []) or []
+    return [x for x in lst if isinstance(x, dict) and x.get("url")]
+
+
+def _mcp_slug(s: str) -> str:
+    return _re.sub(r"[^a-z0-9_]+", "_", _norm_de(str(s)).lower()).strip("_")[:30] or "server"
+
+
+async def _mcp_rpc(srv: dict, method: str, params: dict | None = None, timeout: float = 30.0, notify: bool = False):
+    url = srv["url"]
+    h = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    if srv.get("token"):
+        h["Authorization"] = "Bearer " + srv["token"]
+    sid = _mcp_cache["sessions"].get(url)
+    if sid:
+        h["Mcp-Session-Id"] = sid
+    body = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+    if not notify:
+        body["id"] = int(time.time() * 1000) % 100000000
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as c:
+        r = await c.post(url, json=body, headers=h)
+    if r.headers.get("mcp-session-id"):
+        _mcp_cache["sessions"][url] = r.headers["mcp-session-id"]
+    if notify:
+        return {}
+    if r.status_code >= 400:
+        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+    txt = r.text
+    if "text/event-stream" in r.headers.get("content-type", "") or txt.lstrip().startswith("event:"):
+        datas = [ln[5:].strip() for ln in txt.splitlines() if ln.startswith("data:")]
+        txt = next((d for d in reversed(datas) if '"result"' in d or '"error"' in d), datas[-1] if datas else "{}")
+    d = _json.loads(txt or "{}")
+    if d.get("error"):
+        raise RuntimeError(str(d["error"].get("message", d["error"]))[:300])
+    return d.get("result") or {}
+
+
+async def _mcp_connect(srv: dict) -> list[dict]:
+    _mcp_cache["sessions"].pop(srv["url"], None)
+    await _mcp_rpc(srv, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                       "clientInfo": {"name": "jarvis", "version": "1"}}, timeout=20)
+    try:
+        await _mcp_rpc(srv, "notifications/initialized", notify=True)
+    except Exception:  # noqa: BLE001
+        pass
+    res = await _mcp_rpc(srv, "tools/list", timeout=20)
+    return res.get("tools") or []
+
+
+async def _mcp_tools(force: bool = False) -> dict:
+    if not force and time.time() - _mcp_cache["t"] < 600:
+        return _mcp_cache["tools"]
+    out, errs = {}, {}
+    for srv in _mcp_servers():
+        if srv.get("off"):
+            continue
+        slug = _mcp_slug(srv.get("name") or srv["url"])
+        try:
+            for mt in (await _mcp_connect(srv))[:60]:
+                ann = mt.get("annotations") or {}
+                risk = "lesen" if ann.get("readOnlyHint") else "kritisch" if ann.get("destructiveHint") else "normal"
+                schema = mt.get("inputSchema") or {}
+                tname = f"mcp__{slug}__{_mcp_slug(mt.get('name', ''))}"
+
+                async def run(args, ctx, _srv=srv, _n=mt.get("name")):
+                    res = await _mcp_rpc(_srv, "tools/call", {"name": _n, "arguments": args}, timeout=90)
+                    text = " ".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
+                    return {"fehler": text[:2000] or "Fehler"} if res.get("isError") else \
+                        {"ergebnis": text[:8000], "daten": res.get("structuredContent")}
+                out[tname] = {"name": tname, "desc": f"[{srv.get('name') or slug}] " + str(mt.get("description", ""))[:240],
+                              "params": {k: ("objekt" if (v or {}).get("type") == "object" else "text", k in (schema.get("required") or []), "")
+                                         for k, v in (schema.get("properties") or {}).items()},
+                              "schema": schema, "risk": risk, "where": "server", "fn": run, "group": "MCP: " + (srv.get("name") or slug)}
+            errs.pop(srv["url"], None)
+        except Exception as exc:  # noqa: BLE001
+            errs[srv["url"]] = str(exc)[:200]
+    _mcp_cache.update({"t": time.time(), "tools": out, "errors": errs})
+    return out
+
+
+def _mcp_lines() -> str:
+    rows = []
+    for t in _mcp_cache["tools"].values():
+        if _tool_policy(t["name"], t["risk"]) == "aus":
+            continue
+        ps = ", ".join(f"{k}{'' if req else '?'}" for k, (_typ, req, _d) in t["params"].items())
+        rows.append(f"- {t['name']}({ps}): {t['desc']}")
+    return "\n".join(rows[:80])
+
+
+# ---------------- PC-Bruecke: Auftrag an das HUD am PC, Ergebnis zurueck ----------------
+_pc_waiters: dict[str, asyncio.Future] = {}
+_pc_claimed: dict[str, float] = {}
+
+
+def _pc_target(dev: str) -> str:
+    """Ein PC mit offenem Jarvis-HUD: am liebsten das fragende Geraet, sonst der zuletzt aktive PC."""
+    now = time.time()
+    pcs = [(k, v) for k, v in _devices.items() if v.get("mode") == "pc" and now - v.get("seen", 0) < 20]
+    if not pcs:
+        return ""
+    for k, _v in pcs:
+        if k == dev:
+            return k
+    last = _kv_get("last_active_device", "")
+    for k, _v in pcs:
+        if k == last:
+            return k
+    return max(pcs, key=lambda kv: kv[1].get("seen", 0))[0]
+
+
+async def pc_call(dev: str, action: str, args: dict, timeout: float = 25.0) -> dict:
+    target = _pc_target(dev)
+    if not target:
+        raise RuntimeError("Am PC läuft gerade kein Jarvis-HUD")
+    cid = _secrets.token_hex(8)
+    fut = asyncio.get_running_loop().create_future()
+    _pc_waiters[cid] = fut
+    emit("pc-call", {"id": cid, "target": target, "action": action, "args": args})
+    try:
+        return await asyncio.wait_for(fut, timeout)
+    except asyncio.TimeoutError:
+        raise RuntimeError("Der PC hat nicht rechtzeitig geantwortet") from None
+    finally:
+        _pc_waiters.pop(cid, None)
+
+
+@app.post("/j/pc/claim")
+async def pc_claim(request: Request):
+    """Mehrere HUD-Fenster am selben PC: nur das erste fuehrt den Auftrag aus."""
+    try:
+        cid = str((await request.json()).get("id", ""))
+    except Exception:  # noqa: BLE001
+        cid = ""
+    now = time.time()
+    for k in [k for k, v in _pc_claimed.items() if now - v > 300]:
+        _pc_claimed.pop(k, None)
+    if not cid or cid not in _pc_waiters or cid in _pc_claimed:
+        return JSONResponse({"ok": False})
+    _pc_claimed[cid] = now
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/pc/result")
+async def pc_result(request: Request):
+    body = await request.body()
+    if len(body) > 12_000_000:
+        return JSONResponse({"detail": "zu gross"}, status_code=413)
+    try:
+        d = _json.loads(body or b"{}")
+    except ValueError:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    fut = _pc_waiters.get(str(d.get("id", "")))
+    if fut and not fut.done():
+        fut.set_result(d.get("result") if isinstance(d.get("result"), dict) else {"fehler": "leere Antwort"})
+    return JSONResponse({"ok": True})
+
+
+# ---------------- PC: die Aktionen selbst (laufen im HUD-Server am PC) ----------------
+PC_APP_ALIASES = {
+    "rechner": "calc", "taschenrechner": "calc", "editor": "notepad", "notepad": "notepad", "notizblock": "notepad",
+    "explorer": "explorer", "datei explorer": "explorer", "dateien": "explorer", "einstellungen": "ms-settings:",
+    "windows einstellungen": "ms-settings:", "task manager": "taskmgr", "taskmanager": "taskmgr", "paint": "mspaint",
+    "terminal": "wt", "eingabeaufforderung": "cmd", "powershell": "powershell", "edge": "msedge", "chrome": "chrome",
+    "google chrome": "chrome", "firefox": "firefox", "spotify": "spotify:", "word": "winword", "excel": "excel",
+    "powerpoint": "powerpnt", "outlook": "outlook", "teams": "ms-teams:", "discord": "discord:", "steam": "steam:",
+    "vs code": "code", "visual studio code": "code", "kalender": "outlookcal:", "mail": "outlookmail:", "fotos": "ms-photos:",
+    "uhr": "ms-clock:", "wecker": "ms-clock:", "kamera": "microsoft.windows.camera:", "store": "ms-windows-store:",
+}
+PC_PROC_ALIASES = {"rechner": "calculatorapp", "taschenrechner": "calculatorapp", "editor": "notepad", "word": "winword",
+                   "powerpoint": "powerpnt", "vs code": "code", "visual studio code": "code", "google chrome": "chrome",
+                   "teams": "ms-teams", "task manager": "taskmgr", "einstellungen": "systemsettings", "paint": "mspaint"}
+PC_NO_CLOSE = {"msedge", "explorer", "csrss", "winlogon", "lsass", "svchost", "services", "system", "dwm", "python", "pythonw",
+               "powershell", "smss", "wininit", "fontdrvhost", "conhost"}
+PC_SCRIPT_DIR = Path.home() / ".openjarvis" / "skripte"
+PC_SCRIPT_EXT = {".ps1", ".bat", ".cmd", ".py", ".sh"}
+VK_MEDIA = {"play": 0xB3, "pause": 0xB3, "playpause": 0xB3, "weiter": 0xB3, "next": 0xB0, "naechstes": 0xB0, "prev": 0xB1,
+            "vorheriges": 0xB1, "stop": 0xB2, "mute": 0xAD, "stumm": 0xAD, "lauter": 0xAF, "leiser": 0xAE}
+
+
+def _pc_norm(s: str) -> str:
+    return " ".join(_re.findall(r"[a-z0-9]+", _norm_de(str(s or "")).lower()))
+
+
+def _pc_open(target: str) -> None:
+    if os.name == "nt":
+        os.startfile(target)  # noqa: S606 - startet nur, was der Nutzer verlangt (Programm, Datei, Ordner, Link)
+    else:
+        _subprocess.Popen(["open" if _sys.platform == "darwin" else "xdg-open", target], stdout=_subprocess.DEVNULL,
+                          stderr=_subprocess.DEVNULL)
+
+
+def _pc_shortcuts() -> list[Path]:
+    roots = []
+    if os.name == "nt":
+        for env in ("ProgramData", "APPDATA"):
+            if os.environ.get(env):
+                roots.append(Path(os.environ[env]) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+        roots.append(Path.home() / "Desktop")
+        roots.append(Path(os.environ.get("PUBLIC", "C:\\Users\\Public")) / "Desktop")
+    else:
+        roots += [Path("/usr/share/applications"), Path.home() / ".local" / "share" / "applications", Path("/Applications")]
+    out = []
+    for r in roots:
+        try:
+            for p in r.rglob("*"):
+                if p.suffix.lower() in (".lnk", ".url", ".appref-ms", ".desktop", ".app"):
+                    out.append(p)
+                if len(out) > 3000:
+                    break
+        except OSError:
+            continue
+    return out
+
+
+def _pc_best(q: str, names: list[tuple[str, object]]) -> object | None:
+    qn = _pc_norm(q)
+    if not qn:
+        return None
+    best, score = None, 0.0
+    for n, obj in names:
+        nn = _pc_norm(n)
+        if not nn:
+            continue
+        if nn == qn:
+            sc = 1.0
+        elif qn in nn.split() or nn.startswith(qn):
+            sc = 0.9 - min(0.3, (len(nn) - len(qn)) / 100)
+        elif qn in nn:
+            sc = 0.75
+        else:
+            sc = _difflib.SequenceMatcher(None, qn, nn).ratio() * 0.8
+        if sc > score:
+            best, score = obj, sc
+    return best if score >= 0.6 else None
+
+
+def _pc_custom_apps() -> dict:
+    try:
+        d = _json.loads((Path.home() / ".openjarvis" / "pc-apps.json").read_text(encoding="utf-8"))
+        return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _pc_start(name: str) -> dict:
+    custom = _pc_custom_apps()
+    hit = _pc_best(name, list(custom.items())) if custom else None
+    if hit:
+        _pc_open(str(hit))
+        return {"ok": True, "gestartet": name}
+    lnk = _pc_best(name, [(p.stem, p) for p in _pc_shortcuts()])
+    if lnk:
+        _pc_open(str(lnk))
+        return {"ok": True, "gestartet": lnk.stem}
+    alias = PC_APP_ALIASES.get(_pc_norm(name))
+    if alias:
+        _pc_open(alias)
+        return {"ok": True, "gestartet": name}
+    return {"fehler": f"Kein Programm „{name}“ gefunden. Eigene Programme in ~/.openjarvis/pc-apps.json eintragen (Name: Pfad)."}
+
+
+def _pc_procs() -> list[tuple[str, int]]:
+    out = []
+    for p in psutil.process_iter(["name", "pid", "username"]):
+        try:
+            n = (p.info.get("name") or "").rsplit(".", 1)[0]
+            if n and p.info.get("username"):  # nur Programme des Nutzers, keine Systemdienste
+                out.append((n, p.info["pid"]))
+        except (psutil.Error, AttributeError):
+            continue
+    return out
+
+
+def _pc_close(name: str) -> dict:
+    qn = PC_PROC_ALIASES.get(_pc_norm(name)) or PC_APP_ALIASES.get(_pc_norm(name), name).rstrip(":")
+    procs = _pc_procs()
+    stem = _pc_best(qn, [(n, n) for n, _pid in procs])
+    if not stem:
+        return {"fehler": f"„{name}“ läuft gerade nicht."}
+    if _pc_norm(str(stem)) in PC_NO_CLOSE:
+        return {"fehler": f"„{stem}“ schließe ich nicht, das braucht Windows oder Jarvis selbst."}
+    if os.name == "nt":
+        r = _subprocess.run(["taskkill", "/IM", f"{stem}.exe"], capture_output=True, timeout=20, creationflags=0x08000000)
+        if r.returncode != 0:  # manche Programme reagieren nicht auf "bitte schliessen"
+            return {"fehler": f"„{stem}“ wollte sich nicht schließen (ungespeicherte Änderungen?)."}
+    else:
+        for n, pid in procs:
+            if n == stem:
+                try:
+                    psutil.Process(pid).terminate()
+                except psutil.Error:
+                    pass
+    return {"ok": True, "geschlossen": stem}
+
+
+def _pc_list_apps() -> dict:
+    if os.name == "nt":
+        r = _subprocess.run(["tasklist", "/v", "/fo", "csv", "/nh"], capture_output=True, timeout=20, creationflags=0x08000000)
+        rows = []
+        for ln in r.stdout.decode("utf-8", "replace").splitlines():
+            parts = [x.strip('"') for x in ln.split('","')]
+            if len(parts) >= 9 and parts[-1] not in ("N/A", "Nicht zutreffend", "OleMainThreadWndName", ""):
+                rows.append(f"{parts[0].rsplit('.', 1)[0]}: {parts[-1][:80]}")
+        return {"fenster": sorted(set(rows))[:60]}
+    return {"programme": sorted({n for n, _ in _pc_procs()})[:80]}
+
+
+def _pc_roots() -> dict:
+    h = Path.home()
+    roots = {"desktop": h / "Desktop", "schreibtisch": h / "Desktop", "dokumente": h / "Documents", "downloads": h / "Downloads",
+             "bilder": h / "Pictures", "fotos": h / "Pictures", "musik": h / "Music", "videos": h / "Videos", "home": h}
+    for p in h.glob("OneDrive*"):
+        roots.setdefault("onedrive", p)
+        for sub, key in (("Desktop", "desktop"), ("Dokumente", "dokumente"), ("Documents", "dokumente"), ("Bilder", "bilder"),
+                         ("Pictures", "bilder")):
+            if (p / sub).is_dir():
+                roots[key] = p / sub
+    return roots
+
+
+def _pc_find(name: str) -> Path | None:
+    p = Path(os.path.expandvars(os.path.expanduser(name.strip().strip('"'))))
+    if p.is_absolute() and p.exists():
+        return p
+    roots = _pc_roots()
+    key = _pc_norm(name).replace("ordner ", "").replace("meine ", "").replace("mein ", "").strip()
+    if key in roots and roots[key].exists():
+        return roots[key]
+    cands, seen = [], 0
+    for r in dict.fromkeys(roots.values()):
+        if not r.is_dir():
+            continue
+        base_depth = len(r.parts)
+        for dirpath, dirnames, filenames in os.walk(r):
+            dirnames[:] = [d for d in dirnames if not d.startswith((".", "$")) and d not in ("node_modules", "AppData", "__pycache__")]
+            if len(Path(dirpath).parts) - base_depth >= 4:
+                dirnames[:] = []
+            for n in dirnames + filenames:
+                cands.append((n.rsplit(".", 1)[0] if n in filenames else n, Path(dirpath) / n))
+            seen += len(filenames) + len(dirnames)
+            if seen > 40000:
+                break
+    return _pc_best(name, cands)
+
+
+def _pc_media(action: str, steps: int = 0) -> dict:
+    a = _pc_norm(action).replace(" ", "")
+    vk = VK_MEDIA.get(a)
+    if not vk:
+        return {"fehler": f"Unbekannte Medien-Aktion „{action}“ (play, pause, next, prev, stop, mute, lauter, leiser)"}
+    if os.name != "nt":
+        return {"fehler": "Medientasten gehen nur unter Windows"}
+    import ctypes  # noqa: PLC0415
+    n = max(1, min(int(steps or (5 if a in ("lauter", "leiser") else 1)), 50))
+    for _ in range(n):
+        ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+    return {"ok": True}
+
+
+def _pc_volume(percent: float) -> dict:
+    if os.name != "nt":
+        return {"fehler": "Lautstärke geht nur unter Windows"}
+    import ctypes  # noqa: PLC0415
+    pct = max(0, min(100, int(percent)))
+    for _ in range(50):  # ganz leise, dann in 2-%-Schritten hoch
+        ctypes.windll.user32.keybd_event(0xAE, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(0xAE, 0, 2, 0)
+    for _ in range(pct // 2):
+        ctypes.windll.user32.keybd_event(0xAF, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(0xAF, 0, 2, 0)
+    return {"ok": True, "lautstaerke": pct}
+
+
+def _pc_music(query: str, service: str) -> dict:
+    q = (query or "").strip()
+    if not q:
+        return _pc_media("play")
+    if service == "youtube":
+        try:
+            r = httpx.get("https://www.youtube.com/results", params={"search_query": q}, timeout=10,
+                          headers={"Accept-Language": "de-DE", "User-Agent": "Mozilla/5.0"})
+            vid = _re.search(r'"videoId":"([\w-]{11})"', r.text)
+        except httpx.HTTPError:
+            vid = None
+        _pc_open(f"https://www.youtube.com/watch?v={vid.group(1)}" if vid else
+                 "https://www.youtube.com/results?search_query=" + _urlquote(q))
+        return {"ok": True, "dienst": "YouTube", "direkt": bool(vid)}
+    _pc_open("spotify:search:" + _urlquote(q))
+    return {"ok": True, "dienst": "Spotify", "hinweis": "Spotify zeigt die Suche, ein Tipp auf den Treffer spielt ab"}
+
+
+def _pc_scripts() -> list[Path]:
+    try:
+        PC_SCRIPT_DIR.mkdir(parents=True, exist_ok=True)
+        return sorted(p for p in PC_SCRIPT_DIR.iterdir() if p.is_file() and p.suffix.lower() in PC_SCRIPT_EXT)
+    except OSError:
+        return []
+
+
+def _pc_script(name: str) -> dict:
+    p = _pc_best(name, [(x.stem, x) for x in _pc_scripts()])
+    if not p:
+        return {"fehler": f"Kein Skript „{name}“ in {PC_SCRIPT_DIR}"}
+    ext = p.suffix.lower()
+    cmd = {".ps1": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(p)], ".bat": ["cmd.exe", "/c", str(p)],
+           ".cmd": ["cmd.exe", "/c", str(p)], ".py": [_sys.executable, str(p)], ".sh": ["bash", str(p)]}[ext]
+    try:
+        r = _subprocess.run(cmd, capture_output=True, timeout=120, cwd=str(PC_SCRIPT_DIR),
+                            creationflags=0x08000000 if os.name == "nt" else 0)
+    except _subprocess.TimeoutExpired:
+        return {"fehler": "Das Skript lief länger als 2 Minuten und wurde abgebrochen."}
+    out = (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+    return {"ok": r.returncode == 0, "code": r.returncode, "ausgabe": out[-1500:], "skript": p.name}
+
+
+def _pc_screen() -> dict:
+    raw = b""
+    try:
+        from PIL import Image, ImageGrab  # noqa: PLC0415
+        img = ImageGrab.grab(all_screens=True)
+        img.thumbnail((1920, 1920), Image.LANCZOS)
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, "JPEG", quality=72)
+        raw = buf.getvalue()
+    except Exception:  # noqa: BLE001
+        if os.name == "nt":
+            tmp = Path(os.environ.get("TEMP", str(Path.home()))) / "jarvis-screen.jpg"
+            ps = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+                  "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;"
+                  "$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height;$g=[System.Drawing.Graphics]::FromImage($i);"
+                  "$g.CopyFromScreen($b.Left,$b.Top,0,0,$i.Size);"
+                  f"$i.Save('{tmp}',[System.Drawing.Imaging.ImageFormat]::Jpeg)")
+            _subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps], capture_output=True, timeout=30, creationflags=0x08000000)
+            try:
+                raw = tmp.read_bytes()
+                tmp.unlink()
+            except OSError:
+                raw = b""
+    if not raw:
+        return {"fehler": "Bildschirmfoto ging nicht (Pillow fehlt?)"}
+    return {"ok": True, "bild": base64.b64encode(raw).decode(), "mime": "image/jpeg"}
+
+
+def _pc_lock() -> dict:
+    if os.name != "nt":
+        return {"fehler": "Sperren geht nur unter Windows"}
+    import ctypes  # noqa: PLC0415
+    ctypes.windll.user32.LockWorkStation()
+    return {"ok": True}
+
+
+def _pc_do(action: str, a: dict) -> dict:
+    if action == "start":
+        return _pc_start(str(a.get("name", "")))
+    if action == "close":
+        return _pc_close(str(a.get("name", "")))
+    if action == "apps":
+        return _pc_list_apps()
+    if action == "open":
+        p = _pc_find(str(a.get("ziel", "")))
+        if not p:
+            return {"fehler": f"„{a.get('ziel')}“ habe ich in Desktop, Dokumente, Downloads, Bilder, Musik, Videos und OneDrive nicht gefunden."}
+        _pc_open(str(p))
+        return {"ok": True, "geoeffnet": str(p)}
+    if action == "url":
+        u = str(a.get("url", ""))
+        if not _re.match(r"^https?://", u):
+            return {"fehler": "Nur http(s)-Links"}
+        _pc_open(u)
+        return {"ok": True}
+    if action == "media":
+        return _pc_media(str(a.get("aktion", "")), int(a.get("schritte") or 0))
+    if action == "volume":
+        return _pc_volume(float(a.get("prozent", 30)))
+    if action == "music":
+        return _pc_music(str(a.get("suche", "")), str(a.get("dienst", "spotify")))
+    if action == "scripts":
+        return {"skripte": [p.name for p in _pc_scripts()], "ordner": str(PC_SCRIPT_DIR)}
+    if action == "script":
+        return _pc_script(str(a.get("name", "")))
+    if action == "screen":
+        return _pc_screen()
+    if action == "lock":
+        return _pc_lock()
+    if action == "status":
+        vm = psutil.virtual_memory()
+        top = sorted(((p.info["name"], p.info["memory_info"].rss) for p in psutil.process_iter(["name", "memory_info"])
+                      if p.info.get("memory_info")), key=lambda x: -x[1])[:5]
+        bat = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
+        return {"cpu": psutil.cpu_percent(0.3), "ram": vm.percent, "ram_frei_gb": round(vm.available / 1024**3, 1),
+                "akku": round(bat.percent) if bat else None, "groesste": [f"{n} {round(m / 1024**2)} MB" for n, m in top]}
+    if action == "restart":
+        threading.Timer(1.0, _restart_self).start()
+        return {"ok": True}
+    return {"fehler": f"Unbekannte PC-Aktion {action}"}
+
+
+@app.post("/local/pc")
+async def local_pc(request: Request):
+    if (err := _local_only(request)):
+        return err
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    try:
+        res = await asyncio.to_thread(_pc_do, str(d.get("action", "")), d.get("args") if isinstance(d.get("args"), dict) else {})
+    except Exception as exc:  # noqa: BLE001
+        res = {"fehler": str(exc)[:300]}
+    return JSONResponse(res)
+
+
+# ---------------- Werkzeuge: Jarvis ----------------
+_CLIENT_KEYS = ("weltblick", "scan3d", "plugin_page", "plugin_name", "listen", "voice_enroll", "briefing")
+
+
+@_tool("befehl", "Einen Jarvis-Befehl so ausführen, als hätte der Nutzer ihn gesagt (Text): Notizen und Aufgaben, Mails lesen oder "
+                 "beantworten, Termine eintragen oder löschen, Nachrichten, Systeme prüfen, Weltblick, Vorschläge, GitHub, "
+                 "selbst gebaute Funktionen, 'Merke dir …', 'Was weißt du über …'. Kritisches fragt Jarvis selbst nach.",
+       {"text": ("text", True, "der Befehl, z. B. 'Neue Aufgabe: Steuer bis Freitag'")}, "normal")
+async def _t_befehl(a, ctx):
+    r = await phase2_intent(a["text"], ctx.get("dev", "?"))
+    if not r or not r.get("handled"):
+        return {"fehler": "Dafür gibt es keinen festen Befehl. Nimm ein anderes Werkzeug oder antworte selbst."}
+    if r.get("confirm"):
+        return {"_confirm": r}
+    if r.get("briefing"):
+        return {"ergebnis": await _briefing_text()}
+    out = {"ergebnis": r.get("say") or r.get("display") or "erledigt"}
+    cl = {k: r[k] for k in _CLIENT_KEYS if k in r}
+    if cl:
+        out["_client"] = cl
+    return out
+
+
+def _iso_ts(s: str) -> float | None:
+    try:
+        d = _dt.datetime.fromisoformat(str(s).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=_tz())
+    return d.timestamp()
+
+
+@_tool("timer", "Timer stellen", {"sekunden": ("zahl", True, ""), "name": ("text", False, "")}, "normal")
+async def _t_timer(a, ctx):
+    if not 1 <= a["sekunden"] <= 7 * 86400:
+        return {"fehler": "Dauer zwischen 1 Sekunde und 7 Tagen"}
+    it = _item_new("timer", time.time() + a["sekunden"], a.get("name", "")[:60], ctx.get("dev", "?"))
+    return {"ok": True, "id": it["id"], "laeuft_bis": _dt.datetime.fromtimestamp(it["due"], _tz()).strftime("%H:%M:%S")}
+
+
+@_tool("wecker", "Wecker stellen", {"zeit": ("text", True, "ISO, z. B. 2026-12-09T06:30")}, "normal")
+async def _t_wecker(a, ctx):
+    ts = _iso_ts(a["zeit"])
+    if not ts or ts < time.time():
+        return {"fehler": "Zeit ungültig oder vorbei"}
+    it = _item_new("alarm", ts, "", ctx.get("dev", "?"))
+    return {"ok": True, "id": it["id"]}
+
+
+@_tool("erinnerung", "Erinnerung stellen (kommt auch als Push aufs Handy)", {"zeit": ("text", True, "ISO"), "text": ("text", True, "")}, "normal")
+async def _t_erinnerung(a, ctx):
+    ts = _iso_ts(a["zeit"])
+    if not ts or ts < time.time():
+        return {"fehler": "Zeit ungültig oder vorbei"}
+    it = _item_new("reminder", ts, a["text"][:200], ctx.get("dev", "?"))
+    return {"ok": True, "id": it["id"]}
+
+
+@_tool("termine", "Termine aus allen Kalendern lesen", {"tage": ("ganz", False, "wie viele Tage ab heute, Standard 7"),
+                                                       "ab": ("text", False, "Startdatum ISO, Standard heute")}, "lesen")
+async def _t_termine(a, ctx):
+    start = _dt.datetime.now(_tz()).replace(hour=0, minute=0, second=0, microsecond=0)
+    if a.get("ab"):
+        ts = _iso_ts(a["ab"])
+        if ts:
+            start = _dt.datetime.fromtimestamp(ts, _tz())
+    evs, errs = await calendar_range(start, start + _dt.timedelta(days=max(1, min(int(a.get("tage") or 7), 90))))
+    return {"termine": [{k: e.get(k) for k in ("title", "start", "end", "cal", "location", "allday")} for e in evs[:60]], "fehler": errs}
+
+
+@_tool("gedaechtnis", "Im Gedächtnis suchen (eigene Daten: Gespräche, Notizen, Dokumente, Mails), mit Quellen", {"frage": ("text", True, "")}, "lesen")
+async def _t_gedaechtnis(a, ctx):
+    text, hits = await mem_context_hits(a["frage"])
+    return {"wissen": text[:6000] or "nichts Passendes gefunden", "treffer": len(hits or [])}
+
+
+@_tool("merken", "Etwas dauerhaft ins Gedächtnis schreiben (Fakt, Vorliebe, Entscheidung, Plan)",
+       {"text": ("text", True, "ganzer Satz"), "art": ("text", False, "fakt|vorliebe|person|projekt|plan")}, "normal")
+async def _t_merken(a, ctx):
+    art = a.get("art") if a.get("art") in FACT_KINDS else "fakt"
+    fid = fact_add(a["text"], kind=art, source="gespräch", status="ok")
+    if art == "vorliebe" and ctx.get("person"):
+        prefs = _kv_get("person_prefs", {}) or {}
+        prefs[ctx["person"]] = ([x for x in (prefs.get(ctx["person"]) or []) if x != a["text"]] + [a["text"]])[-40:]
+        _kv_set("person_prefs", prefs)
+    return {"ok": bool(fid), "id": fid}
+
+
+@_tool("websuche", "Im Internet suchen und zusammenfassen (mit Quellen)", {"frage": ("text", True, "")}, "lesen")
+async def _t_websuche(a, ctx):
+    r = await web_search(a["frage"])
+    return r or {"fehler": "Websuche nicht möglich (keine KI mit Suche erreichbar)"}
+
+
+@_tool("home_assistant", "Smart Home: Licht, Heizung, Rollläden, Schlösser, Steckdosen, Szenen, Sensoren, Automationen. "
+                         "Den Auftrag als ganzen Satz übergeben; Schlösser und Heizung fragt Jarvis selbst nach.",
+       {"auftrag": ("text", True, "")}, "normal", group="Smart Home")
+async def _t_ha(a, ctx):
+    if not _ha_ready():
+        return {"fehler": "Home Assistant ist nicht eingerichtet"}
+    r = await ha_agent(a["auftrag"], [], ctx.get("dev", "?"))
+    if r.get("confirm"):
+        return {"_confirm": {"handled": True, **r}}
+    return {"ergebnis": r.get("say", "")}
+
+
+@_tool("routine", "Eine Routine ausführen (mehrere Aktionen nacheinander)", {"name": ("text", True, "")}, "normal")
+async def _t_routine(a, ctx):
+    rt = _routine_find(a["name"])
+    if not rt:
+        return {"fehler": f"Keine Routine „{a['name']}“. Vorhanden: {', '.join(r['name'] for r in _routines()) or 'keine'}"}
+    r = await routine_run(rt, ctx)
+    return {"ergebnis": r.get("say", ""), **({"_confirm": r} if r.get("confirm") else {})}
+
+
+@_tool("systemstatus", "Zustand von Server, PC, überwachten Websites und App-Systemen", {}, "lesen")
+async def _t_status(a, ctx):
+    out = {}
+    try:
+        out["server"] = _json.loads((await stats()).body)
+    except Exception:  # noqa: BLE001
+        pass
+    for dev, v in _devices.items():
+        if v.get("mode") == "pc" and v.get("stats") and time.time() - v.get("stats_ts", 0) < 600:
+            out.setdefault("pcs", {})[_dev_name(dev)] = v["stats"]
+    try:
+        out["systeme"] = [{"name": g["name"], "gestoert": g["bad"], "gesamt": g["total"]} for g in _sys_overview()["groups"] if g["total"]]
+    except Exception:  # noqa: BLE001
+        pass
+    if _sites_state:
+        out["websites_gestoert"] = [u for u, st in _sites_state.items() if not st.get("ok", True)]
+    return out
+
+
+@_tool("dienst_neustarten", "Einen Jarvis-Dienst neu starten: jarvis (Server-HUD), weltblick, pc (Jarvis am PC)",
+       {"name": ("text", True, "jarvis|weltblick|pc")}, "kritisch")
+async def _t_restart(a, ctx):
+    n = _pc_norm(a["name"])
+    if n.startswith("pc"):
+        return await pc_call(ctx.get("dev", "?"), "restart", {})
+    if n.startswith("welt"):
+        killed = 0
+        for p in psutil.process_iter(["cmdline"]):
+            try:
+                if any("vite.js" in str(x) for x in (p.info.get("cmdline") or [])):
+                    p.terminate()
+                    killed += 1
+            except psutil.Error:
+                continue
+        return {"ok": bool(killed), "hinweis": "startet in etwa 10 Sekunden neu" if killed else "Weltblick lief nicht"}
+    if n in ("jarvis", "hud", "server"):
+        if PREFS_UPSTREAM:
+            return {"fehler": "Nur auf dem Server"}
+        threading.Timer(2.0, lambda: os._exit(0)).start()  # start.sh startet das HUD selbst neu
+        return {"ok": True, "hinweis": "Jarvis ist in etwa 5 Sekunden wieder da"}
+    return {"fehler": "Unbekannter Dienst. Möglich: jarvis, weltblick, pc"}
+
+
+@_tool("gespraech_zusammenfassen", "Das Gespräch der letzten Stunden zusammenfassen", {"stunden": ("zahl", False, "Standard 6")}, "lesen")
+async def _t_conv_sum(a, ctx):
+    return {"zusammenfassung": await _conv_summary_text(ctx.get("dev", "?"), float(a.get("stunden") or 6))}
+
+
+# ---------------- Werkzeuge: PC ----------------
+def _pc_tool(name, desc, params, risk, action, ask=None):
+    async def fn(a, ctx, _act=action):
+        return await pc_call(ctx.get("dev", "?"), _act, a, timeout=40 if _act in ("script", "screen") else 25)
+    _tool(name, desc, params, risk, "pc", group="PC")(fn)
+    if ask:
+        TOOLS[name]["ask"] = ask
+
+
+_pc_tool("pc_starten", "Programm am PC starten (Name wie im Startmenü, z. B. Spotify, Word, Rechner)", {"name": ("text", True, "")}, "normal", "start")
+_pc_tool("pc_schliessen", "Programm am PC schließen", {"name": ("text", True, "")}, "kritisch", "close",
+         ask=lambda a: f"das Programm „{a.get('name')}“ am PC schließen")
+_pc_tool("pc_programme", "Offene Programme und Fenster am PC auflisten", {}, "lesen", "apps")
+_pc_tool("pc_oeffnen", "Datei oder Ordner am PC öffnen (Name oder Pfad, z. B. 'Downloads', 'Steuer 2025.pdf')", {"ziel": ("text", True, "")}, "normal", "open")
+_pc_tool("pc_link", "Webseite am PC im Browser öffnen", {"url": ("text", True, "")}, "normal", "url")
+_pc_tool("pc_medien", "Medien am PC steuern: play, pause, next, prev, stop, mute, lauter, leiser", {"aktion": ("text", True, ""),
+         "schritte": ("ganz", False, "bei lauter/leiser, je 2 %")}, "normal", "media")
+_pc_tool("pc_lautstaerke", "Lautstärke am PC auf Prozent setzen", {"prozent": ("zahl", True, "")}, "normal", "volume")
+_pc_tool("pc_musik", "Musik am PC abspielen (Suche nach Lied, Künstler, Playlist). dienst: spotify oder youtube",
+         {"suche": ("text", False, ""), "dienst": ("text", False, "")}, "normal", "music")
+_pc_tool("pc_skripte", "Eigene Skripte am PC auflisten", {}, "lesen", "scripts")
+_pc_tool("pc_skript", "Eigenes Skript am PC ausführen (aus dem Ordner .openjarvis/skripte)", {"name": ("text", True, "")}, "kritisch", "script",
+         ask=lambda a: f"das Skript „{a.get('name')}“ am PC ausführen")
+_pc_tool("pc_status", "CPU, RAM, Akku und größte Programme am PC", {}, "lesen", "status")
+_pc_tool("pc_sperren", "PC sperren (Anmeldebildschirm)", {}, "normal", "lock")
+
+
+@_tool("pc_bildschirm", "Bildschirm am PC erfassen und beschreiben oder zusammenfassen; frage = worauf achten",
+       {"frage": ("text", False, "")}, "normal", "pc", group="PC")
+async def _t_screen(a, ctx):
+    r = await pc_call(ctx.get("dev", "?"), "screen", {}, timeout=40)
+    if r.get("fehler") or not r.get("bild"):
+        return {"fehler": r.get("fehler") or "kein Bild"}
+    prompt = ("Das ist ein Bildschirmfoto vom PC des Nutzers. Beschreibe auf Deutsch knapp, was zu sehen ist "
+              "(Programme, Fenster, wichtige Inhalte) und fasse Text darauf zusammen. ")
+    if a.get("frage"):
+        prompt += "Achte besonders auf: " + a["frage"]
+    text, how = await vision_describe(base64.b64decode(r["bild"]), r.get("mime", "image/jpeg"), prompt, max_tokens=900)
+    return {"bildschirm": text or "Das Bild konnte keine KI lesen.", "von": how}
+
+
+# ---------------- Routinen ----------------
+ROUTINE_DEFAULTS = [
+    {"name": "Guten Morgen", "phrases": ["guten morgen"], "steps": ["Briefing"], "on": True},
+    {"name": "Gute Nacht", "phrases": ["gute nacht"], "steps": ["Welche Termine habe ich morgen?"], "on": True},
+]
+
+
+def _routines() -> list[dict]:
+    lst = _kv_get("routines")
+    if lst is None:
+        lst = ROUTINE_DEFAULTS
+    return [r for r in lst if isinstance(r, dict) and r.get("name")]
+
+
+def _routine_find(name: str) -> dict | None:
+    return _pc_best(name, [(r["name"], r) for r in _routines()])
+
+
+def _routine_match(text: str) -> dict | None:
+    t = _pc_norm(_re.sub(r"^\s*jarvis[\s,]*", "", text, flags=_re.I)).strip()
+    t = _re.sub(r"\s*(jarvis|sir)$", "", t).strip()
+    for r in _routines():
+        if not r.get("on", True):
+            continue
+        for p in r.get("phrases") or []:
+            if _pc_norm(p) and t == _pc_norm(p):
+                return r
+    return None
+
+
+def _routine_split(s: str) -> list[str]:
+    parts = _re.split(r"\s*(?:;|,|\n|\bund dann\b|\bdanach\b|\banschließend\b|\bdann\b)\s*", s)
+    return [p.strip(" .") for p in parts if p.strip(" .")][:15]
+
+
+async def _briefing_text(weather: str = "") -> str:
+    data = await briefing_data(weather)
+    res = await ai_chat([{"role": "system", "content": f"Du bist J.A.R.V.I.S. Deutsch, siezen, Anrede '{USER_TITLE}'. Sprich ein kurzes "
+                          "Briefing zum Vorlesen, 80 bis 160 Wörter, fließender Text ohne Listen und Markdown. Bereiche ohne Daten weglassen."},
+                         {"role": "user", "content": _json.dumps(data, ensure_ascii=False)}], max_tokens=600, temperature=0.6, timeout=60)
+    text = " ".join((res.get("text") or "").split())
+    if text:
+        _kv_set("briefing_day", _dt.datetime.now(_tz()).date().isoformat())
+        return text
+    parts = [f"Heute ist {data['datum'][:-6]}."]
+    if data.get("wetter"):
+        parts.append(f"Wetter: {data['wetter']}.")
+    parts.append(f"Termine: {'; '.join(data['termine_heute'])}." if data.get("termine_heute") else "Keine Termine heute.")
+    if data.get("aufgaben"):
+        parts.append(f"Aufgaben: {'; '.join(data['aufgaben'][:5])}.")
+    return " ".join(parts)
+
+
+async def routine_run(rt: dict, ctx: dict) -> dict:
+    """Schritte nacheinander: erst als fester Jarvis-Befehl, sonst ueber den Werkzeug-Agenten (z. B. PC, Musik)."""
+    dev = ctx.get("dev", "?")
+    says, client, confirm = [], {}, None
+    for step in (rt.get("steps") or [])[:15]:
+        low = _pc_norm(step)
+        try:
+            if low in ("briefing", "morgen briefing", "lagebericht"):
+                says.append(await _briefing_text())
+                continue
+            if low in ("wetter", "wie ist das wetter"):
+                says.append(await _wx_brief() or "Kein Wetter verfügbar.")
+                continue
+            r = await phase2_intent(step, dev)
+            if r and r.get("handled"):
+                if r.get("confirm") and not confirm:
+                    confirm = r
+                    continue
+                if r.get("briefing"):
+                    says.append(await _briefing_text())
+                    continue
+                if r.get("say"):
+                    says.append(r["say"])
+                client.update({k: r[k] for k in _CLIENT_KEYS if k in r and k != "listen"})
+                continue
+            a = await agent_collect([{"role": "user", "content": step}], {**ctx, "origin": "routine"})
+            if a.get("confirm") and not confirm:
+                confirm = {"handled": True, **a}
+            elif a.get("text"):
+                says.append(a["text"])
+            client.update(a.get("client") or {})
+        except Exception as exc:  # noqa: BLE001
+            says.append(f"„{step}“ ging nicht: {str(exc)[:100]}")
+    _tool_log({**ctx, "origin": "routine"}, "routine:" + rt["name"], {"schritte": len(rt.get("steps") or [])}, "normal", "ok", " | ".join(says)[:1500])
+    say = " ".join(s for s in says if s).strip() or f"Routine „{rt['name']}“ erledigt, {USER_TITLE}."
+    if confirm:
+        return {**confirm, "say": (say + " " + confirm.get("say", "")).strip(), "display": (say + "\n\n" + (confirm.get("display") or confirm.get("say", ""))).strip(), **client}
+    return {"handled": True, "say": say, "display": say, **client}
+
+
+# ---------------- Personen: wer spricht, Vorlieben ----------------
+_dev_person: dict[str, dict] = {}
+VOICE_MIN_SAMPLES = 4
+
+
+def _people() -> dict:
+    p = _kv_get("people", {}) or {}
+    return p if isinstance(p, dict) else {}
+
+
+def _person_of(dev: str) -> str:
+    p = _dev_person.get(dev)
+    if p and time.time() - p["ts"] < 1800:
+        return p["name"]
+    return ""
+
+
+def _person_set(dev: str, name: str, how: str) -> None:
+    _dev_person[dev] = {"name": name, "ts": time.time(), "how": how}
+
+
+def _voiceprint_arr(x: np.ndarray, sr: int = 16000) -> list | None:
+    """Einfaches Stimmprofil: MFCC-Mittelwerte und -Streuung ueber die stimmhaften Abschnitte (nur numpy)."""
+    if x.size < sr * 0.6:
+        return None
+    x = np.append(x[0], x[1:] - 0.97 * x[:-1]).astype(np.float32)
+    n, hop, nfft = 400, 160, 512
+    nfr = 1 + (x.size - n) // hop
+    if nfr < 40:
+        return None
+    idx = np.arange(n)[None, :] + hop * np.arange(nfr)[:, None]
+    frames = x[idx] * np.hamming(n).astype(np.float32)
+    pw = (np.abs(np.fft.rfft(frames, nfft)) ** 2) / nfft
+    energy = 10 * np.log10(pw.sum(1) + 1e-10)
+    keep = energy > (np.percentile(energy, 95) - 30)
+    if keep.sum() < 30:
+        return None
+    pw = pw[keep]
+    mel = lambda f: 2595 * np.log10(1 + f / 700)  # noqa: E731
+    imel = lambda m: 700 * (10 ** (m / 2595) - 1)  # noqa: E731
+    pts = imel(np.linspace(mel(80), mel(7600), 42))
+    bins = np.floor((nfft + 1) * pts / sr).astype(int)
+    fb = np.zeros((40, nfft // 2 + 1), dtype=np.float32)
+    for i in range(1, 41):
+        a, b, c = bins[i - 1], bins[i], bins[i + 1]
+        if b > a:
+            fb[i - 1, a:b] = (np.arange(a, b) - a) / (b - a)
+        if c > b:
+            fb[i - 1, b:c] = (c - np.arange(b, c)) / (c - b)
+    logmel = np.log(pw @ fb.T + 1e-8)
+    k = np.arange(40)
+    dct = np.cos(np.pi / 40 * (k[None, :] + 0.5) * np.arange(1, 20)[:, None])
+    mf = logmel @ dct.T
+    vec = np.concatenate([mf.mean(0), mf.std(0)])
+    return [round(float(v), 3) for v in vec]
+
+
+_stt_run_prev = _stt_run
+
+
+def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:  # noqa: F811 - Stimmprofil mitliefern
+    r = _stt_run_prev(raw, hotword)
+    if r.get("text"):
+        try:
+            from faster_whisper import decode_audio  # noqa: PLC0415
+            vp = _voiceprint_arr(decode_audio(io.BytesIO(raw), sampling_rate=16000).astype(np.float32))
+            if vp:
+                r["vp"] = vp
+        except Exception as exc:  # noqa: BLE001
+            print(f"Stimmprofil: {exc}", flush=True)
+    return r
+
+
+def _vp_ok(vp) -> np.ndarray | None:
+    try:
+        a = np.asarray(vp, dtype=np.float32)
+        return a if a.shape == (38,) and np.all(np.isfinite(a)) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _voice_identify(vp) -> tuple[str, float]:
+    """Naechste Person nach Abstand (je Merkmal auf die Streuung aller Profile normiert). Kein Sicherheitsmerkmal."""
+    v = _vp_ok(vp)
+    people = {n: np.asarray(p.get("vps") or [], dtype=np.float32) for n, p in _people().items()}
+    people = {n: m for n, m in people.items() if m.ndim == 2 and m.shape[1] == 38 and len(m) >= VOICE_MIN_SAMPLES}
+    if v is None or not people:
+        return "", 0.0
+    allv = np.concatenate(list(people.values()))
+    sd = np.maximum(allv.std(0), 0.15)
+    scores = {}
+    for n, m in people.items():
+        mu = m.mean(0)
+        # Streuung der eigenen Saetze, jeweils gegen den Mittelwert der anderen (sonst zu optimistisch)
+        loo = [float(np.linalg.norm((m[i] - np.delete(m, i, 0).mean(0)) / sd)) for i in range(len(m))]
+        scores[n] = (float(np.linalg.norm((v - mu) / sd)), float(np.mean(loo)) or 1.0)
+    best = min(scores, key=lambda n: scores[n][0])
+    d, intra = scores[best]
+    others = [s[0] for n, s in scores.items() if n != best]
+    if d > intra * 1.5 or (others and d > 0.85 * min(others)):
+        return "", 0.0
+    return best, round(max(0.0, 1 - d / (intra * 1.5)), 2)
+
+
+def _person_from_request(dev: str, vp) -> str:
+    if vp is not None and _as_settings()["voice_id"]:
+        name, _conf = _voice_identify(vp)
+        if name:
+            _person_set(dev, name, "stimme")
+            return name
+    return _person_of(dev)
+
+
+def _prefs_of(name: str) -> list[str]:
+    p = _kv_get("person_prefs", {}) or {}
+    return [str(x) for x in (p.get(name) or [])][-30:]
+
+
+def _person_prompt(dev: str) -> str:
+    name = _person_of(dev)
+    if not name:
+        return ""
+    prefs = _prefs_of(name)
+    return (f"Gerade spricht {name}. Sprich {name} passend an." +
+            ("\nVorlieben von " + name + ":\n" + "\n".join(f"- {x}" for x in prefs) if prefs else ""))
+
+
+@app.post("/j/speaker/enroll")
+async def speaker_enroll(request: Request):
+    try:
+        d = await request.json()
+        name = str(d.get("name", "")).strip()[:40]
+        vps = [v for v in (d.get("vps") or []) if _vp_ok(v) is not None][:20]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    if not name or len(vps) < VOICE_MIN_SAMPLES:
+        return JSONResponse({"detail": f"Name und mindestens {VOICE_MIN_SAMPLES} Sätze nötig"}, status_code=400)
+    people = _people()
+    old = (people.get(name) or {}).get("vps") or []
+    people[name] = {"vps": (old + vps)[-24:], "ts": time.time()}
+    _kv_set("people", people)
+    _person_set(_device_id(request), name, "stimme")
+    return JSONResponse({"ok": True, "say": f"Danke, {name}. Ich erkenne Ihre Stimme jetzt.", "samples": len(people[name]["vps"])})
+
+
+@app.get("/j/people")
+async def people_list():
+    prefs = _kv_get("person_prefs", {}) or {}
+    names = sorted(set(_people()) | set(prefs))
+    return JSONResponse({"people": [{"name": n, "voice": len((_people().get(n) or {}).get("vps") or []), "prefs": _prefs_of(n)} for n in names],
+                         "active": {d: v["name"] for d, v in _dev_person.items() if time.time() - v["ts"] < 1800}})
+
+
+@app.delete("/j/people/{name}")
+async def people_del(name: str, what: str = "alles"):
+    people = _people()
+    people.pop(name, None)
+    _kv_set("people", people)
+    if what == "alles":
+        prefs = _kv_get("person_prefs", {}) or {}
+        prefs.pop(name, None)
+        _kv_set("person_prefs", prefs)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/people/{name}/prefs")
+async def people_prefs(name: str, request: Request):
+    try:
+        lst = [str(x).strip()[:300] for x in ((await request.json()).get("prefs") or []) if str(x).strip()][:40]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    prefs = _kv_get("person_prefs", {}) or {}
+    prefs[name[:40]] = lst
+    _kv_set("person_prefs", prefs)
+    return JSONResponse({"ok": True})
+
+
+# ---------------- Tonfall ----------------
+TONES = {
+    "butler": "Bleib beim ruhigen, höflichen, leicht trockenen Butler-Ton.",
+    "sachlich": "Sprich sachlich und professionell, ohne Witz, präzise.",
+    "locker": "Sprich locker und freundlich, ruhig mit etwas Humor, weiterhin höflich.",
+    "ruhig": "Sprich ruhig, warm und einfühlsam, langsam und klar.",
+}
+_TONE_WORK = _re.compile(r"\b(code|fehler|bug|server|programm|rechnung|steuer|vertrag|projekt|meeting|kunde|angebot|bericht|python|"
+                         r"excel|tabelle|analyse|github|deploy|api)\b", _re.I)
+_TONE_SOFT = _re.compile(r"\b(traurig|angst|sorge|krank|schmerz|müde|stress|gestresst|überfordert|schlecht geschlafen|arzt|"
+                         r"krankenhaus|tod|gestorben|allein|einsam|weinen)\b", _re.I)
+_TONE_FUN = _re.compile(r"\b(witz|lustig|haha|lol|spaß|langweilig|erzähl mal|wie geht'?s|na du|hey|moin|servus)\b", _re.I)
+
+
+def _tone_prompt(text: str) -> str:
+    t = _as_settings()["tone"]
+    if t in TONES:
+        return "Tonfall: " + TONES[t]
+    h = _dt.datetime.now(_tz()).hour
+    if _TONE_SOFT.search(text or ""):
+        pick = "ruhig"
+    elif _TONE_WORK.search(text or ""):
+        pick = "sachlich"
+    elif _TONE_FUN.search(text or ""):
+        pick = "locker"
+    elif h >= 22 or h < 6:
+        pick = "ruhig"
+    else:
+        pick = "butler"
+    return ("Tonfall: Passe deinen Ton der Lage an (Arbeit und Technik sachlich, Smalltalk locker, Sorgen ruhig und einfühlsam, "
+            f"spät abends leise und knapp). Jetzt passt: {TONES[pick]}")
+
+
+# ---------------- Lange Gespraeche zusammenfassen ----------------
+_conv_busy: set[str] = set()
+
+
+async def _conv_update(dev: str, older: list[dict]) -> None:
+    """Rollende Zusammenfassung je Geraet: aeltere Nachrichten, die nicht mehr woertlich mitgehen."""
+    if dev in _conv_busy:
+        return
+    _conv_busy.add(dev)
+    try:
+        cur = _kv_get("convsum:" + dev, {}) or {}
+        upto = float(cur.get("upto") or 0)
+        new = [m for m in older if float(m.get("ts") or 0) > upto]
+        if not new:
+            return
+        if new and float(new[0].get("ts") or 0) - upto > 6 * 3600:  # neue Unterhaltung
+            cur = {}
+        convo = "\n".join(f"{'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:1200]}" for m in new)
+        res = await ai_chat([{"role": "system", "content": "Fasse ein laufendes Gespräch zwischen Nutzer und Jarvis knapp auf Deutsch zusammen "
+                              "(höchstens 150 Wörter, Stichpunkte erlaubt): Themen, Entscheidungen, offene Fragen, Zusagen. Nichts erfinden."},
+                             {"role": "user", "content": ("Bisherige Zusammenfassung:\n" + cur["text"] + "\n\n" if cur.get("text") else "") +
+                              "Neue Nachrichten:\n" + convo}], max_tokens=400, temperature=0.2, timeout=60)
+        if res.get("text"):
+            _kv_set("convsum:" + dev, {"upto": max(float(m.get("ts") or 0) for m in new), "text": res["text"].strip()[:2500],
+                                       "ts": time.time()})
+    except Exception as exc:  # noqa: BLE001
+        print(f"Gesprächs-Zusammenfassung: {exc}", flush=True)
+    finally:
+        _conv_busy.discard(dev)
+
+
+async def _conv_summary_text(dev: str, hours: float = 6) -> str:
+    rows = _q("SELECT role, content, ts FROM messages WHERE ts>=? AND (device=? OR ?='') ORDER BY ts",
+              (time.time() - hours * 3600, dev if dev != "?" else "", dev if dev != "?" else ""))
+    if not rows:
+        return "In der Zeit haben wir nichts besprochen."
+    convo = "\n".join(f"{'Nutzer' if r['role'] == 'user' else 'Jarvis'}: {r['content'][:800]}" for r in rows[-150:])
+    res = await ai_chat([{"role": "system", "content": f"Fasse dieses Gespräch auf Deutsch zusammen, zum Vorlesen, 60 bis 150 Wörter, "
+                          f"fließender Text: worüber gesprochen wurde, was entschieden wurde, was offen ist. Anrede '{USER_TITLE}'."},
+                         {"role": "user", "content": convo[-24000:]}], max_tokens=500, temperature=0.3, timeout=60)
+    return " ".join((res.get("text") or "").split()) or "Die Zusammenfassung ging gerade nicht."
+
+
+# ---------------- Der Agent ----------------
+_AGENT2_SYS = """Du hast Werkzeuge. Erkenne zuerst die Absicht: frage (Wissen, Smalltalk), befehl (etwas tun), recherche (aktuelles aus dem Netz),
+planung (mehrere Schritte), geraet (Smart Home oder PC).
+Werkzeuge:
+{tools}
+{mcp}
+So antwortest du:
+- Brauchst du kein Werkzeug (Smalltalk, Allgemeinwissen, Erklären, Code schreiben/erklären/debuggen), antworte direkt als normaler Text.
+- Brauchst du ein Werkzeug, antworte NUR mit einem JSON-Objekt, ohne Text davor: {{"absicht": "...", "tool": "name", "args": {{...}}}}
+- Danach bekommst du das Ergebnis. Prüfe es: Bei "fehler" versuch einen anderen Weg oder sag ehrlich, was nicht ging. Dann das nächste
+  Werkzeug (JSON) oder die fertige Antwort als normaler Text (1-3 Sätze, zum Vorlesen, kein JSON, keine Werkzeugnamen).
+- Behaupte nie, etwas getan zu haben, ohne das Werkzeug dafür benutzt zu haben. Erfinde keine Ergebnisse. Höchstens {steps} Werkzeuge.
+- Fragen zu eigenen Daten (Termine, Mails, Notizen, Dokumente, früher Besprochenes): erst gedaechtnis oder termine, nenne die Quelle kurz.
+- Aktuelles (Nachrichten, Preise, Ergebnisse): websuche. Smart Home: home_assistant. {pc}
+- Was wichtig ist und bleiben soll (Entscheidungen, Vorlieben, Pläne), speicherst du mit merken.
+Jetzt: {now} ({tz})."""
+
+_agent2_ok = _re.compile(r"^\s*(```(json)?\s*)?\{", _re.I)
+
+
+def _agent2_system(base: str, dev: str) -> str:
+    pc = _pc_target(dev)
+    pc_txt = ("PC-Sachen (Programme, Dateien, Musik, Lautstärke, Bildschirm, Skripte): pc_… Werkzeuge, der PC ist online."
+              if pc else "Kein PC online: PC-Werkzeuge gibt es gerade nicht.")
+    mcp = _mcp_lines()
+    now = _dt.datetime.now(_tz())
+    return base + "\n\n" + _AGENT2_SYS.format(tools=_tool_lines(bool(pc)), mcp=("Weitere Werkzeuge (MCP):\n" + mcp) if mcp else "",
+                                              steps=int(_as_settings()["steps"]), pc=pc_txt, now=now.strftime("%A, %Y-%m-%d %H:%M"),
+                                              tz=TIMEZONE)
+
+
+async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float):
+    """Antwort der externen KI Stueck fuer Stueck (OpenAI-kompatibles Streaming, gilt fuer alle Anbieter hier)."""
+    body = {"model": conf["model"], "messages": messages, "max_tokens": max_tokens, "temperature": temperature, "stream": True}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, read=timeout)) as c:
+        async with c.stream("POST", conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf)) as r:
+            if r.status_code != 200:
+                txt = (await r.aread()).decode("utf-8", "replace")[:300]
+                _ai_last_error[conf["provider"]] = f"HTTP {r.status_code}: {txt}"
+                raise RuntimeError(f"HTTP {r.status_code}")
+            think = False
+            async for line in r.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    d = _json.loads(data)
+                    delta = (d.get("choices") or [{}])[0].get("delta") or {}
+                    piece = delta.get("content") or ""
+                    if isinstance(piece, list):
+                        piece = "".join(p.get("text", "") for p in piece if isinstance(p, dict))
+                except (ValueError, AttributeError, IndexError):
+                    continue
+                if not piece:
+                    continue
+                if "<think>" in piece:
+                    think = True
+                if think:
+                    if "</think>" in piece:
+                        think = False
+                        piece = piece.split("</think>", 1)[1]
+                    else:
+                        continue
+                yield piece
+
+
+def _agent2_parse(raw: str) -> dict:
+    d = _agent_json(raw)
+    if d.get("tool"):
+        return d
+    return {}
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):
+    """Werkzeug-Schleife. Liefert Ereignisse: delta (Text), status, tool, done (text, client, confirm), local (keine KI)."""
+    steps = max(1, min(int(_as_settings()["steps"]), 12))
+    confs = [c for c in _ai_confs() if c["model"]]
+    if not confs:
+        yield {"t": "local"}
+        return
+    conf_idx, text_out, client, used = 0, "", {}, []
+    for step in range(steps + 1):
+        raw, mode, started = "", "", False
+        while conf_idx < len(confs):
+            conf = confs[conf_idx]
+            try:
+                if stream:
+                    gen = _ai_stream(conf, convo, 1500, 0.5, 60.0)
+                    async for piece in gen:
+                        started = True
+                        raw += piece
+                        if not mode:
+                            s = raw.lstrip()
+                            if not s:
+                                continue
+                            mode = "tool" if s[0] in "{`" else "text"
+                            if mode == "text":
+                                yield {"t": "delta", "text": raw}
+                                text_out += raw
+                            continue
+                        if mode == "text":
+                            yield {"t": "delta", "text": piece}
+                            text_out += piece
+                else:
+                    r = await _ai_call(conf, convo, 1500, 0.5, 60.0)
+                    if r is None:
+                        raise RuntimeError(_ai_last_error.get(conf["provider"], "keine Antwort"))
+                    raw = r
+                    started = True
+                break
+            except Exception as exc:  # noqa: BLE001
+                print(f"Agent {conf['provider']}: {exc}", flush=True)
+                if started:  # mitten im Text abgebrochen: so lassen
+                    break
+                conf_idx += 1
+                raw, mode = "", ""
+        if conf_idx >= len(confs):
+            if step == 0:
+                yield {"t": "local"}
+                return
+            yield {"t": "done", "text": text_out or f"Die KI ist gerade ausgefallen, {USER_TITLE}.", "client": client, "via": "", "tools": used}
+            return
+        via = _PROV_NAMES.get(confs[conf_idx]["provider"], confs[conf_idx]["provider"])
+        d = _agent2_parse(raw) if mode != "text" or _agent2_ok.match(raw) else {}
+        if not d:
+            if mode != "text":  # sah aus wie JSON, war aber keins: als Text zeigen
+                ans = raw.strip()
+                try:
+                    j = _agent_json(raw)
+                    ans = str(j.get("answer") or ans)
+                except Exception:  # noqa: BLE001
+                    pass
+                if not stream or mode == "tool":
+                    yield {"t": "delta", "text": ans}
+                text_out += ans
+            elif not stream:
+                yield {"t": "delta", "text": raw}
+                text_out += raw
+            yield {"t": "done", "text": text_out.strip(), "client": client, "via": via + (" · Werkzeuge" if used else ""), "tools": used}
+            return
+        if step >= steps:
+            break
+        tool, args = str(d["tool"]), d.get("args") if isinstance(d.get("args"), dict) else {}
+        t = await _tool_lookup(tool)
+        yield {"t": "status", "text": _tool_status(tool, args), "absicht": str(d.get("absicht") or "")}
+        convo.append({"role": "assistant", "content": _json.dumps({"tool": tool, "args": args}, ensure_ascii=False)})
+        res = await tool_run(tool, args, ctx)
+        used.append(tool)
+        if res.get("_needs_ok"):
+            q = f"Soll ich {_tool_ask_text(t, args) if t else tool}, {USER_TITLE}?"
+            ask = _ask(ctx.get("dev", "?"), "agent2", {"convo": convo, "tool": tool, "args": args, "ctx": ctx}, q)
+            yield {"t": "done", "text": q, "confirm": ask["confirm"], "client": client, "via": via + " · Werkzeuge", "tools": used}
+            return
+        if res.get("_confirm"):
+            c = res["_confirm"]
+            yield {"t": "done", "text": c.get("display") or c.get("say", ""), "say": c.get("say", ""), "confirm": c.get("confirm"),
+                   "client": client, "via": via + " · Werkzeuge", "tools": used}
+            return
+        client.update(res.pop("_client", {}) or {})
+        yield {"t": "tool", "name": tool, "ok": not res.get("fehler")}
+        convo.append({"role": "user", "content": "Ergebnis: " + _json.dumps(res, ensure_ascii=False, default=str)[:9000]})
+    yield {"t": "done", "text": text_out or f"Das waren mehr Schritte, als ich in einem Zug schaffe, {USER_TITLE}. Bitte genauer.",
+           "client": client, "via": "Werkzeuge", "tools": used}
+
+
+def _tool_status(tool: str, args: dict) -> str:
+    names = {"termine": "Schaut in den Kalender", "gedaechtnis": "Durchsucht das Gedächtnis", "websuche": "Sucht im Internet",
+             "home_assistant": "Spricht mit Home Assistant", "befehl": "Führt aus", "pc_bildschirm": "Schaut auf den Bildschirm",
+             "pc_starten": "Startet am PC", "pc_oeffnen": "Öffnet am PC", "pc_musik": "Startet Musik", "routine": "Führt die Routine aus",
+             "merken": "Merkt sich das", "systemstatus": "Prüft die Systeme"}
+    return names.get(tool, "Werkzeug: " + tool) + "…"
+
+
+async def agent_collect(convo_tail: list, ctx: dict, system: str = "") -> dict:
+    """Agent ohne Streaming (Routinen, nach einem "Ja")."""
+    convo = convo_tail if convo_tail and convo_tail[0].get("role") == "system" else \
+        [{"role": "system", "content": _agent2_system(system or chat_system_prompt(), ctx.get("dev", "?"))}] + convo_tail
+    text, out = "", {}
+    async for ev in agent_events(convo, ctx, stream=False):
+        if ev["t"] == "delta":
+            text += ev["text"]
+        elif ev["t"] in ("done", "local"):
+            out = ev
+    if out.get("t") == "local":
+        return {"text": "", "local": True}
+    return {"text": (out.get("text") or text).strip(), "confirm": out.get("confirm"), "client": out.get("client") or {},
+            "say": out.get("say")}
+
+
+_run_pending_as = _run_pending
+
+
+async def _run_pending(p: dict):  # noqa: F811 - Werkzeug-Agent: nach "Ja" ausfuehren und weitermachen
+    if p["kind"] == "tool":
+        d = p["data"]
+        res = await tool_run(d["tool"], d["args"], d["ctx"], confirmed=True)
+        if res.get("fehler"):
+            return f"Das ging nicht, {USER_TITLE}: {res['fehler']}"
+        return d.get("done") or f"Erledigt, {USER_TITLE}."
+    if p["kind"] == "agent2":
+        d = p["data"]
+        res = await tool_run(d["tool"], d["args"], d["ctx"], confirmed=True)
+        if res.get("_confirm"):
+            return {**res["_confirm"]}
+        client = res.pop("_client", {}) or {}
+        convo = d["convo"] + [{"role": "user", "content": "Vom Nutzer bestätigt und ausgeführt. Ergebnis: " +
+                               _json.dumps(res, ensure_ascii=False, default=str)[:9000]}]
+        a = await agent_collect(convo, d["ctx"])
+        txt = a.get("text") or (f"Erledigt, {USER_TITLE}." if not res.get("fehler") else f"Das ging nicht: {res['fehler']}")
+        out = {"say": a.get("say") or txt, "display": txt, **client, **(a.get("client") or {})}
+        if a.get("confirm"):
+            out["confirm"] = a["confirm"]
+        return out
+    return await _run_pending_as(p)
+
+
+def _ask_tool(dev: str, name: str, args: dict, ctx: dict, done: str = "") -> dict:
+    t = TOOLS.get(name) or {"name": name}
+    q = f"Soll ich {_tool_ask_text(t, args)}, {USER_TITLE}?"
+    return _ask(dev, "tool", {"tool": name, "args": args, "ctx": ctx, "done": done}, q)
+
+
+async def _tool_say(dev: str, name: str, args: dict, ok: str, ctx: dict | None = None) -> dict:
+    """Fester Sprachbefehl -> Werkzeug (geht auch durch den Ausfuehrungsdienst)."""
+    ctx = ctx or {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+    res = await tool_run(name, args, ctx)
+    if res.get("_needs_ok"):
+        return _ask_tool(dev, name, args, ctx, ok)
+    if res.get("fehler"):
+        return {"handled": True, "say": f"{res['fehler']}"}
+    return {"handled": True, "say": ok.format(**{k: v for k, v in res.items() if isinstance(v, (str, int, float))}) if "{" in ok else ok}
+
+
+# ---------------- Feste Sprachbefehle (gehen auch ohne externe KI) ----------------
+_R_IAM = _re.compile(r"^\s*(?i:jarvis[\s,]*)?(?i:hier (?:ist|spricht)|mein name ist|ich hei(?:ß|ss)e)\s+([A-ZÄÖÜ][\wäöüß-]{1,30})\b")
+_R_IAM2 = _re.compile(r"^\s*(?i:jarvis[\s,]*)?(?i:ich bin)(?: (?:es|'?s),?)?\s+([A-ZÄÖÜa-zäöü][\wäöüß-]{1,30})[\s.!]*$")
+_R_WHO = _re.compile(r"\b(wer bin ich|wer spricht( gerade)?|erkennst du mich|wei(ß|ss)t du,? wer ich bin)\b", _re.I)
+_R_ENROLL = _re.compile(r"\b(lern\w*|merk dir|erkenne?)\b.*\b(meine stimme|stimmprofil)\b|\bstimme (an)?lernen\b", _re.I)
+_R_PREF = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:merk(?:e)? dir|notier(?:e)? dir|meine vorliebe)[,:]?\s*(?:dass\s*)?(ich (?:mag|liebe|bevorzuge|hasse|trinke (?:gern|am liebsten)|"
+                      r"esse (?:gern|am liebsten|kein\w*)|höre (?:gern|am liebsten)|will immer|möchte immer|mag kein\w*)\b.+)$", _re.I)
+_R_PREF_Q = _re.compile(r"\b(was mag ich|meine vorlieben|was wei(ß|ss)t du über meine vorlieben)\b", _re.I)
+_R_SUM = _re.compile(r"\b(fass\w*|zusammenfassung)\b.*\b(gespräch|unterhaltung|besprochen|chat)\b", _re.I)
+_R_RT_NEW = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:erstelle|leg|lege|mach|neue)\s+(?:mir\s+)?(?:eine\s+)?(?:neue\s+)?routine\s+(?:an\s+)?[„\"']?(.+?)[“\"']?\s*:\s*(.+)$", _re.I)
+_R_RT_ADD = _re.compile(r"^\s*(?:jarvis[\s,]*)?füge?\s+(?:zu[rm]?|in die)\s+routine\s+[„\"']?(.+?)[“\"']?\s+(?:hinzu)?\s*:\s*(.+)$", _re.I)
+_R_RT_RUN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:starte|führe|mach)\s+(?:die\s+)?routine\s+[„\"']?(.+?)[“\"']?(?:\s+aus)?[\s.!]*$", _re.I)
+_R_RT_LIST = _re.compile(r"\b(welche routinen|meine routinen|routinen auflisten)\b", _re.I)
+_R_RT_DEL = _re.compile(r"^\s*(?:jarvis[\s,]*)?lösch\w*\s+(?:die\s+)?routine\s+[„\"']?(.+?)[“\"']?[\s.!]*$", _re.I)
+_R_MEDIA = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:mach\s+(?:die\s+)?)?(pause|pausier\w*|musik pausieren|stopp? die musik|musik (?:stopp?|aus|weiter|fortsetzen)|"
+                       r"weiterspielen|musik weiterspielen|nächste[sr]? (?:lied|titel|song)|überspringen|vorherige[sr]? (?:lied|titel|song)|"
+                       r"lauter|leiser|stumm|ton aus|ton an)[\s.!]*$", _re.I)
+_R_VOL = _re.compile(r"\blautstärke\b.*?\b(\d{1,3})\s*(?:%|prozent)", _re.I)
+_R_PLAY = _re.compile(r"^\s*(?:jarvis[\s,]*)?spiel\w*\s+(?:mir\s+)?(.+?)(?:\s+(?:auf|bei|über)\s+(spotify|youtube))?(?:\s+(?:am|auf dem) pc)?[\s.!]*$", _re.I)
+_R_SCREEN = _re.compile(r"\b(screenshot|bildschirmfoto|was (ist|steht|siehst du) auf (meinem |dem )?bildschirm|"
+                        r"(fass\w*|beschreib\w*|lies)\b.*\bbildschirm)\b", _re.I)
+_R_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:starte|öffne)\s+(?:mir\s+)?(?:das\s+programm\s+|die\s+app\s+|den\s+|die\s+|das\s+)?(.+?)(?:\s+auf)?(?:\s+am pc)?[\s.!]*$", _re.I)
+_R_CLOSE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:schließ\w*|beende|mach)\s+(?:das\s+programm\s+|die\s+app\s+|den\s+|die\s+|das\s+)?(.+?)(?:\s+zu)?(?:\s+am pc)?[\s.!]*$", _re.I)
+_R_SCRIPT = _re.compile(r"\b(?:führe|starte)\s+(?:das\s+)?skript\s+[„\"']?(.+?)[“\"']?(?:\s+aus)?[\s.!]*$", _re.I)
+_R_RESTART = _re.compile(r"\bstarte\s+(?:den\s+|die\s+)?(jarvis|weltblick|server|hud|pc)(?:\s+am pc)?\s+neu\b", _re.I)
+_R_LOCK = _re.compile(r"\b(sperr\w*\s+(den\s+)?pc|pc\s+sperren)\b", _re.I)
+_R_STATUS = _re.compile(r"\b(systemstatus|wie geht es dem (server|pc)|wie ausgelastet|auslastung (vom|des) (server|pc))\b", _re.I)
+_NOT_APP = _re.compile(r"\b(weltblick|gehirn|gedächtnis|gedanken|verlauf|3d|scan|kalender ein|zuhör|mail|einstellungen im hud|designer|funktion)\b", _re.I)
+
+
+async def _as_intent(text: str, low: str, dev: str) -> dict | None:
+    """Vor allen anderen Befehlen: Personen, Vorlieben, Routinen, Gespraechs-Zusammenfassung."""
+    ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+    m = _R_IAM.match(text) or (_R_IAM2.match(text) if _people() or (_kv_get("person_prefs", {}) or {}) else None)
+    if m:
+        name = m.group(1)
+        known = {n.lower(): n for n in list(_people()) + list((_kv_get("person_prefs", {}) or {}))}
+        if _R_IAM.match(text) or name.lower() in known:
+            name = known.get(name.lower(), name[:1].upper() + name[1:])
+            _person_set(dev, name, "gesagt")
+            people = _people()
+            if name not in people:  # ab jetzt reicht "Ich bin <Name>"
+                people[name] = {"vps": [], "ts": time.time()}
+                _kv_set("people", people)
+            return {"handled": True, "say": f"Hallo {name}. Ich weiß jetzt, dass Sie es sind."}
+    if _R_ENROLL.search(low):
+        nm = _re.search(r"\b(?:ich bin|ich hei(?:ß|ss)e|für|von)\s+([A-ZÄÖÜa-zäöü][\wäöüß-]{1,30})", text)
+        name = (nm.group(1) if nm else "") or _person_of(dev) or str(_secrets_load().get("user_name") or "").strip()
+        if not name:
+            return {"handled": True, "say": "Gern. Sagen Sie dazu Ihren Namen, zum Beispiel: Lerne meine Stimme, ich bin Anna."}
+        name = name[:1].upper() + name[1:]
+        return {"handled": True, "voice_enroll": name,
+                "say": f"Gut, {name}. Sagen Sie jetzt nacheinander fünf kurze Sätze, ganz normal, ohne Jarvis davor. Zum Beispiel, was Sie heute vorhaben."}
+    if _R_WHO.search(low):
+        n = _person_of(dev)
+        how = (_dev_person.get(dev) or {}).get("how")
+        return {"handled": True, "say": (f"Sie sind {n}" + (", ich erkenne Ihre Stimme." if how == "stimme" else ".")) if n else
+                "Das weiß ich gerade nicht. Sagen Sie „Ich bin“ und Ihren Namen, oder „Lerne meine Stimme“."}
+    m = _R_PREF.match(text)
+    if m and len(m.group(1)) < 200:
+        name = _person_of(dev) or str(_secrets_load().get("user_name") or "").strip() or "Nutzer"
+        pref = m.group(1).strip().rstrip(".!")
+        prefs = _kv_get("person_prefs", {}) or {}
+        lst = [x for x in (prefs.get(name) or []) if x.lower() != pref.lower()] + [pref]
+        prefs[name] = lst[-40:]
+        _kv_set("person_prefs", prefs)
+        fact_add(f"{name}: {pref}", kind="vorliebe", source="gespräch", status="ok")
+        return {"handled": True, "say": f"Gemerkt{', ' + name if name != 'Nutzer' else ''}."}
+    if _R_PREF_Q.search(low):
+        name = _person_of(dev) or str(_secrets_load().get("user_name") or "").strip() or "Nutzer"
+        lst = _prefs_of(name)
+        return {"handled": True, "say": ("Sie haben mir gesagt: " + "; ".join(lst[-8:]) + ".") if lst else "Dazu habe ich mir noch nichts gemerkt."}
+    if _R_SUM.search(low) and not _re.search(r"\b(mail|dokument|datei|link|bildschirm)\b", low):
+        return {"handled": True, "say": await _conv_summary_text(dev, 12 if "heute" in low else 6)}
+    rt = _routine_match(text)
+    if rt:
+        return await routine_run(rt, ctx)
+    m = _R_RT_NEW.match(text)
+    if m:
+        name, steps = m.group(1).strip()[:40], _routine_split(m.group(2))
+        lst = [r for r in _routines() if _pc_norm(r["name"]) != _pc_norm(name)]
+        lst.append({"name": name[:1].upper() + name[1:], "phrases": [name.lower()], "steps": steps, "on": True})
+        _kv_set("routines", lst)
+        return {"handled": True, "say": f"Routine „{name}“ angelegt mit {len(steps)} Schritten. Sagen Sie einfach „{name}“."}
+    m = _R_RT_ADD.match(text)
+    if m:
+        rt = _routine_find(m.group(1))
+        if not rt:
+            return {"handled": True, "say": f"Die Routine „{m.group(1)}“ kenne ich nicht."}
+        lst = _routines()
+        for r in lst:
+            if r["name"] == rt["name"]:
+                r["steps"] = (r.get("steps") or []) + _routine_split(m.group(2))
+        _kv_set("routines", lst)
+        return {"handled": True, "say": f"Hinzugefügt. „{rt['name']}“ hat jetzt {len(next(r for r in lst if r['name'] == rt['name'])['steps'])} Schritte."}
+    m = _R_RT_RUN.match(text)
+    if m:
+        rt = _routine_find(m.group(1))
+        return await routine_run(rt, ctx) if rt else {"handled": True, "say": f"Die Routine „{m.group(1)}“ kenne ich nicht."}
+    if _R_RT_LIST.search(low):
+        lst = _routines()
+        return {"handled": True, "say": ("Routinen: " + "; ".join(f"{r['name']} ({len(r.get('steps') or [])} {'Schritt' if len(r.get('steps') or []) == 1 else 'Schritte'})" for r in lst) + ".")
+                if lst else "Es gibt noch keine Routinen."}
+    m = _R_RT_DEL.match(text)
+    if m:
+        rt = _routine_find(m.group(1))
+        if not rt:
+            return {"handled": True, "say": f"Die Routine „{m.group(1)}“ kenne ich nicht."}
+        _kv_set("routines", [r for r in _routines() if r["name"] != rt["name"]])
+        return {"handled": True, "say": f"Routine „{rt['name']}“ gelöscht."}
+    return None
+
+
+async def _pc_intent(text: str, low: str, dev: str) -> dict | None:
+    """Nach allen anderen Befehlen: PC-Steuerung (nur wenn ein PC mit Jarvis online ist)."""
+    if not _pc_target(dev):
+        if _R_SCREEN.search(low) or _re.search(r"\bam pc\b", low):
+            return {"handled": True, "say": "Am PC ist Jarvis gerade nicht offen. Dafür muss das HUD am PC laufen."}
+        return None
+    m = _R_MEDIA.match(text)
+    if m:
+        w = _pc_norm(m.group(1))
+        act = ("pause" if w.startswith(("pause", "pausier", "stopp", "musik pausier", "musik stop", "musik aus")) else "next" if w.startswith(("nachste", "uberspring"))
+               else "prev" if w.startswith("vorherige") else "mute" if w in ("stumm", "ton aus", "ton an") else
+               w if w in ("lauter", "leiser") else "play")
+        if act == "play" and not _re.search(r"weiter|fortsetzen", w):
+            act = "pause"
+        return await _tool_say(dev, "pc_medien", {"aktion": act}, "Erledigt.")
+    m = _R_VOL.search(text)
+    if m:
+        return await _tool_say(dev, "pc_lautstaerke", {"prozent": float(m.group(1))}, f"Lautstärke {m.group(1)} Prozent.")
+    if _R_LOCK.search(low):
+        return await _tool_say(dev, "pc_sperren", {}, "Der PC ist gesperrt.")
+    m = _R_RESTART.search(text)
+    if m:
+        n = m.group(1).lower()
+        n = "jarvis" if n in ("server", "hud") else n
+        return await _tool_say(dev, "dienst_neustarten", {"name": n}, "Wird neu gestartet.")
+    if _R_STATUS.search(low):
+        if "pc" in low:
+            r = await tool_run("pc_status", {}, {"dev": dev, "origin": "sprachbefehl"})
+            if not r.get("fehler"):
+                return {"handled": True, "say": f"Der PC: CPU {r.get('cpu')} Prozent, Arbeitsspeicher {r.get('ram')} Prozent belegt"
+                                                + (f", Akku {r['akku']} Prozent." if r.get("akku") is not None else ".")}
+        return None
+    if _R_SCREEN.search(low):
+        res = await tool_run("pc_bildschirm", {"frage": text}, {"dev": dev, "origin": "sprachbefehl"})
+        if res.get("_needs_ok"):
+            return _ask_tool(dev, "pc_bildschirm", {"frage": text}, {"dev": dev, "origin": "sprachbefehl"})
+        return {"handled": True, "say": res.get("bildschirm") or res.get("fehler", "Das ging nicht.")}
+    m = _R_SCRIPT.search(text)
+    if m:
+        return await _tool_say(dev, "pc_skript", {"name": m.group(1)}, "Das Skript ist gelaufen.")
+    m = _R_PLAY.match(text)
+    if m and not _re.search(r"\b(ein spiel|spielplan|spielstand)\b", low):
+        q = m.group(1).strip()
+        if _pc_norm(q) in ("musik", "was", "etwas", "ein lied", "irgendwas"):
+            q = ""
+        svc = (m.group(2) or _as_settings()["music"]).lower()
+        return await _tool_say(dev, "pc_musik", {"suche": q, "dienst": svc}, f"Läuft{(' auf ' + svc.capitalize()) if q else ''}.")
+    m = _R_CLOSE.match(text)
+    if m and not _NOT_APP.search(low) and (low.startswith(("schließ", "beende", "jarvis, schließ", "jarvis schließ")) or low.rstrip(".! ").endswith(" zu")):
+        return await _tool_say(dev, "pc_schliessen", {"name": m.group(1)}, "Geschlossen.")
+    m = _R_START.match(text)
+    if m and not _NOT_APP.search(low) and len(m.group(1)) < 60:
+        target = m.group(1)
+        if _re.search(r"\b(ordner|datei|dokument|downloads|desktop|schreibtisch|dokumente|bilder|musik|videos|onedrive)\b|\.\w{2,4}$", target, _re.I):
+            return await _tool_say(dev, "pc_oeffnen", {"ziel": _re.sub(r"^(den |die |das |meine?n? )?(ordner|datei) ", "", target)}, "Geöffnet.")
+        res = await tool_run("pc_starten", {"name": target}, {"dev": dev, "origin": "sprachbefehl"})
+        if res.get("_needs_ok"):
+            return _ask_tool(dev, "pc_starten", {"name": target}, {"dev": dev, "origin": "sprachbefehl"})
+        if not res.get("fehler"):
+            return {"handled": True, "say": f"{res.get('gestartet', target)} startet."}
+        return None  # weiter an das normale Gespraech (der Agent sucht sich ein Werkzeug)
+    return None
+
+
+_as_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Personen, Routinen, PC-Steuerung
+    low = (text or "").lower().strip()
+    if not PREFS_UPSTREAM and not _listen_active(dev):
+        p = _pending.get(dev)
+        if p and p["kind"] in ("tool", "agent2") and time.time() - p["ts"] < 180 and (_YES.search(low) or _NO.search(low)):
+            _pending.pop(dev, None)
+            if _NO.search(low):
+                _tool_log(p["data"].get("ctx") or {"dev": dev}, p["data"]["tool"], p["data"]["args"], "?", "abgelehnt")
+                return {"handled": True, "say": f"Verstanden, {USER_TITLE}. Ich lasse es."}
+            try:
+                r = await _run_pending(p)
+            except Exception as exc:  # noqa: BLE001
+                return {"handled": True, "say": f"Das hat nicht geklappt: {exc}"}
+            return {"handled": True, **(r if isinstance(r, dict) else {"say": r})}
+        try:
+            r = await _as_intent(text, low, dev)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Sprachbefehl (Assistent): {exc}", flush=True)
+            r = None
+        if r:
+            return r
+    r = await _as_prev_phase2(text, dev)
+    if r or PREFS_UPSTREAM or _listen_active(dev):
+        return r
+    try:
+        return await _pc_intent(text, low, dev)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Sprachbefehl (PC): {exc}", flush=True)
+        return None
+
+
+# ---------------- Gespraech mit Streaming und Werkzeugen ----------------
+async def _chat_context(hist: list[dict], text: str, dev: str) -> str:
+    system = chat_system_prompt() + "\n" + _tone_prompt(text)
+    pp = _person_prompt(dev)
+    if pp:
+        system += "\n\n" + pp
+    try:
+        prof = mem_profile() if _flag(_secrets_load(), "mem_context", True) else ""
+    except Exception:  # noqa: BLE001
+        prof = ""
+    if prof:
+        system += "\n\n" + prof
+    try:
+        ctx = (await mem_context_hits(text))[0]
+    except Exception:  # noqa: BLE001
+        ctx = ""
+    if ctx:
+        system += "\n\n" + ctx
+    try:
+        docs = await _chat_docs(hist, text)
+    except Exception:  # noqa: BLE001
+        docs = ""
+    if docs:
+        system += "\n\n" + docs
+    return system
+
+
+@app.post("/j/chat/stream")
+async def j_chat_stream(request: Request):
+    """Gespraech: externe KI gestreamt (Text kommt Satz fuer Satz), mit Werkzeugen. Ohne erreichbare KI {"local": true}."""
+    try:
+        body = await request.json()
+        raw_hist = [m for m in (body.get("messages") or []) if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    dev = _device_id(request)
+    hist = [{"role": m["role"], "content": str(m.get("content", ""))[:6000], "ts": float(m.get("ts") or 0)} for m in raw_hist if m.get("content")][-40:]
+    while hist and hist[0]["role"] != "user":
+        hist.pop(0)
+    text = next((m["content"] for m in reversed(hist) if m["role"] == "user"), "")
+    if not text:
+        return JSONResponse({"detail": "Keine Nachricht"}, status_code=400)
+    if dev != "?":
+        _kv_set("last_active_device", dev)
+    person = _person_from_request(dev, body.get("vp"))
+    if PASSWORD:
+        _stats["requests"] += 1
+        if dev in _online:
+            _online[dev]["requests"] += 1
+        event(f"Anfrage von {dev}: {text.replace(chr(10), ' ')[:80]}")
+    st = _as_settings()
+    keep = 16
+    older, recent = hist[:-keep], hist[-keep:]
+    while recent and recent[0]["role"] != "user":
+        older.append(recent.pop(0))
+    system = await _chat_context(recent, text, dev)
+    summ = (_kv_get("convsum:" + dev, {}) or {}) if st["summary"] else {}
+    if older and st["summary"]:
+        asyncio.create_task(_conv_update(dev, older))
+        if summ.get("text") and float(summ.get("upto") or 0) >= float(older[-1].get("ts") or 0) - 1:
+            system += "\n\nZusammenfassung des bisherigen Gesprächs:\n" + summ["text"]
+        else:
+            recent = older[-10:] + recent
+            while recent and recent[0]["role"] != "user":
+                recent.pop(0)
+            if summ.get("text"):
+                system += "\n\nZusammenfassung des Gesprächs davor:\n" + summ["text"]
+    msgs = [{"role": m["role"], "content": m["content"]} for m in recent]
+    ctx = {"dev": dev, "person": person, "origin": "gespräch", "text": text}
+    if not _flag(_secrets_load(), "chat_external", True) or not [c for c in _ai_confs() if c["model"]]:
+        return JSONResponse({"local": True, "system": system, "via": "lokal"})
+    if _mcp_servers():
+        try:
+            await asyncio.wait_for(_mcp_tools(), 8)
+        except Exception:  # noqa: BLE001
+            pass
+    agent_on = st["agent"]
+    convo = [{"role": "system", "content": _agent2_system(system, dev) if agent_on else system + (HA_CHAT_HINT if _ha_ready() else "")}] + msgs
+
+    async def gen():
+        def sse(d: dict) -> bytes:
+            return ("data: " + _json.dumps(d, ensure_ascii=False) + "\n\n").encode()
+        yield sse({"t": "start", "person": person})
+        try:
+            if _ha_ready() and _HA_LIKELY.search(text) and _agent_ok():
+                yield sse({"t": "status", "text": "Spricht mit Home Assistant…"})
+                res = await tool_run("home_assistant", {"auftrag": text}, ctx)
+                c = res.get("_confirm") or {}
+                if res.get("_needs_ok"):
+                    c = _ask_tool(dev, "home_assistant", {"auftrag": text}, ctx)
+                out = c.get("display") or c.get("say") or res.get("ergebnis") or res.get("fehler") or "Erledigt."
+                yield sse({"t": "done", "text": out, "say": c.get("say") or out, "confirm": c.get("confirm"), "via": "Home Assistant"})
+                return
+            if not agent_on:
+                conf = next(c for c in _ai_confs() if c["model"])
+                full = ""
+                async for piece in _ai_stream(conf, convo, 900, 0.6, 45.0):
+                    full += piece
+                    yield sse({"t": "delta", "text": piece})
+                if _ha_ready() and "[[HA]]" in full:
+                    a = await ha_agent(text, msgs, dev)
+                    yield sse({"t": "done", "text": a.get("display") or a["say"], "say": a["say"], "confirm": a.get("confirm"), "replace": True,
+                               "via": "Home Assistant"})
+                    return
+                yield sse({"t": "done", "text": full, "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
+                return
+            async for ev in agent_events(convo, ctx, stream=True):
+                if ev["t"] == "local":
+                    yield sse({"t": "local", "system": system})
+                    return
+                yield sse(ev)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Chat-Stream: {exc}", flush=True)
+            yield sse({"t": "error", "text": str(exc)[:200]})
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+# ---------------- Einstellungen, Werkzeugliste, Protokoll, MCP, Routinen ----------------
+@app.get("/j/assist")
+async def assist_info(request: Request):
+    pol = _kv_get("tool_policy", {}) or {}
+    tools = []
+    for t in list(TOOLS.values()) + list(_mcp_cache["tools"].values()):
+        tools.append({"name": t["name"], "desc": t["desc"], "risk": t["risk"], "risk_name": RISK_NAMES.get(t["risk"], t["risk"]),
+                      "where": t["where"], "group": t.get("group", ""), "policy": _tool_policy(t["name"], t["risk"]),
+                      "custom": t["name"] in pol})
+    return JSONResponse({"settings": _as_settings(), "tools": tools, "routines": _routines(), "pc": bool(_pc_target(_device_id(request))),
+                         "mcp": [{"name": s.get("name", ""), "url": s["url"], "token": bool(s.get("token")), "off": bool(s.get("off")),
+                                  "error": _mcp_cache["errors"].get(s["url"], ""),
+                                  "tools": len([1 for t in _mcp_cache["tools"].values() if t["group"] == "MCP: " + (s.get("name") or _mcp_slug(s["url"]))])}
+                                 for s in _mcp_servers()],
+                         "script_dir": str(PC_SCRIPT_DIR)})
+
+
+@app.put("/j/assist/settings")
+async def assist_settings_put(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    s = _as_settings()
+    for k, v in (d or {}).items():
+        if k in ("agent", "voice_id", "summary"):
+            s[k] = bool(v)
+        elif k == "tone" and v in ("auto", *TONES):
+            s[k] = v
+        elif k == "music" and v in ("spotify", "youtube"):
+            s[k] = v
+        elif k == "steps":
+            try:
+                s[k] = max(1, min(12, int(v)))
+            except (TypeError, ValueError):
+                pass
+    _kv_set("assist_settings", s)
+    return JSONResponse({"ok": True, "settings": s})
+
+
+@app.put("/j/assist/policy")
+async def assist_policy(request: Request):
+    try:
+        d = await request.json()
+        name, pol = str(d.get("tool", "")), str(d.get("policy", ""))
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    p = _kv_get("tool_policy", {}) or {}
+    if pol == "standard":
+        p.pop(name, None)
+    elif pol in ("sofort", "fragen", "aus"):
+        p[name] = pol
+    else:
+        return JSONResponse({"detail": "sofort, fragen, aus oder standard"}, status_code=400)
+    _kv_set("tool_policy", p)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/assist/log")
+async def assist_log(limit: int = 100, tool: str = ""):
+    limit = max(1, min(limit, 500))
+    rows = _q("SELECT * FROM tool_log WHERE (?='' OR tool=?) ORDER BY id DESC LIMIT ?", (tool, tool, limit))
+    return JSONResponse({"log": rows})
+
+
+@app.put("/j/assist/routines")
+async def assist_routines(request: Request):
+    try:
+        lst = (await request.json()).get("routines")
+        assert isinstance(lst, list)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "routines (Liste) nötig"}, status_code=400)
+    out = []
+    for r in lst[:40]:
+        if not isinstance(r, dict) or not str(r.get("name", "")).strip():
+            continue
+        out.append({"name": str(r["name"]).strip()[:40],
+                    "phrases": [str(p).strip()[:60] for p in (r.get("phrases") or []) if str(p).strip()][:6],
+                    "steps": [str(s).strip()[:300] for s in (r.get("steps") or []) if str(s).strip()][:15],
+                    "on": bool(r.get("on", True))})
+    _kv_set("routines", out)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/assist/routines/run")
+async def assist_routine_run(request: Request):
+    try:
+        name = str((await request.json()).get("name", ""))
+    except Exception:  # noqa: BLE001
+        name = ""
+    rt = _routine_find(name)
+    if not rt:
+        return JSONResponse({"detail": "Unbekannte Routine"}, status_code=404)
+    dev = _device_id(request)
+    return JSONResponse(await routine_run(rt, {"dev": dev, "person": _person_of(dev), "origin": "routine"}))
+
+
+@app.put("/j/assist/mcp")
+async def assist_mcp(request: Request):
+    try:
+        lst = (await request.json()).get("servers")
+        assert isinstance(lst, list)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "servers (Liste) nötig"}, status_code=400)
+    old = {s["url"]: s for s in _mcp_servers()}
+    out = []
+    for s in lst[:15]:
+        url = str((s or {}).get("url", "")).strip()
+        if not _re.match(r"^https?://", url):
+            continue
+        tok = str(s.get("token") or "")
+        if tok == "***":
+            tok = (old.get(url) or {}).get("token", "")
+        out.append({"name": str(s.get("name") or "").strip()[:30] or _urlparse(url).hostname or "mcp", "url": url, "token": tok,
+                    "off": bool(s.get("off"))})
+    _kv_set("mcp_servers", out)
+    await _mcp_tools(force=True)
+    return JSONResponse({"ok": True, "errors": _mcp_cache["errors"], "tools": len(_mcp_cache["tools"])})
+
+
+@app.on_event("startup")
+async def _start_assist() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _as_init()
 
 
 @app.api_route("/{path:path}", methods=["GET", "HEAD"])
