@@ -10893,7 +10893,7 @@ def _scan_save(job: dict) -> None:
 
 def _scan_public(job: dict) -> dict:
     keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
-            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used")
+            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used", "auto", "note")
     return {k: job.get(k) for k in keys}
 
 
@@ -10992,6 +10992,8 @@ def _scan_round(mesh, hint: bool = False):
 def _scan_done_msg(job: dict) -> str:
     d = job.get("dims_mm") or [0, 0, 0]
     msg = f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
+    if job.get("note"):
+        msg += " · aus dem besten Foto gebaut (die Fotos passten nicht zusammen)"
     if job.get("symmetric"):
         msg += " · rundum gleich erkannt, Seiten ergänzt"
     elif not job.get("watertight"):
@@ -11063,7 +11065,15 @@ async def _scan_run(sid: str) -> None:
                 if not _scan_photo_ok():
                     raise RuntimeError("Die Photogrammetrie ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start.")
                 if not (p / "model.glb").exists():
-                    await _scan_photo(job, upd)
+                    try:
+                        await _scan_photo(job, upd)
+                    except RuntimeError as e:
+                        if not job.get("auto") or not _scan_local_ok():
+                            raise
+                        # Automatisch: Fotos passten nicht zusammen -> mit dem besten Einzelfoto weitermachen
+                        upd(engine="lokal", progress=2, note=f"Photogrammetrie ging nicht ({str(e)[:120]}), darum aus einem Foto gebaut.",
+                            msg="Fotos passten nicht zusammen, baue aus dem besten Foto …")
+                        await _scan_local(job, upd)
             elif not _scan_local_ok():
                 raise RuntimeError("Der lokale 3D-Scan ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start.")
             elif not (p / "model.glb").exists():
@@ -11176,8 +11186,21 @@ async def scan3d_create(request: Request):
     files = [f for f in form.getlist("fotos") if hasattr(f, "read")]
     if not files:
         return JSONResponse({"detail": "Bitte mindestens ein Foto aufnehmen."}, status_code=400)
-    engine = str(form.get("engine") or "lokal")
-    engine = engine if engine in ("lokal", "meshy", "foto") else "lokal"
+    engine = str(form.get("engine") or "auto")
+    engine = engine if engine in ("lokal", "meshy", "foto", "auto") else "auto"
+    auto = engine == "auto"
+    if auto:  # Jarvis entscheidet: viele Fotos rundum -> Photogrammetrie, sonst ein Foto (TripoSR), zur Not Meshy
+        hand = str(form.get("motion") or "") == "hand"   # in der Hand gedreht: Hintergrund steht still, Photogrammetrie klappt nicht
+        if not hand and len(files) >= SCAN_PHOTO_MIN and _scan_photo_ok():
+            engine = "foto"
+        elif _scan_local_ok():
+            engine = "lokal"
+        elif _secrets_load().get("meshy_key"):
+            engine = "meshy"
+        elif len(files) >= SCAN_PHOTO_MIN and _scan_photo_ok():
+            engine = "foto"
+        else:
+            return JSONResponse({"detail": "Der 3D-Scan ist noch nicht installiert. In AMP: Stop, Update, Start."}, status_code=400)
     cap = SCAN_PHOTO_MAX if engine == "foto" else SCAN_MAX_IMAGES
     if len(files) > cap:  # gleichmaessig verteilt auswaehlen
         step = len(files) / cap
@@ -11190,7 +11213,7 @@ async def scan3d_create(request: Request):
         size = 100.0
     size = max(1.0, min(size, 2000.0))
     name = _re.sub(r"[\x00-\x1f]", "", str(form.get("name") or "").strip())[:60] or "Scan " + time.strftime("%d.%m. %H:%M")
-    if engine == "lokal":
+    if engine == "lokal" and not auto:
         files = files[:1]  # TripoSR nutzt ein Foto (das vordere)
     sid = _secrets.token_hex(6)
     p = SCAN_DIR / sid
@@ -11200,7 +11223,7 @@ async def scan3d_create(request: Request):
         if len(raw) > 25 * 1024 * 1024:
             return JSONResponse({"detail": "Ein Foto ist größer als 25 MB."}, status_code=400)
         (p / f"foto-{i + 1}.img").write_bytes(raw)
-    job = {"id": sid, "name": name, "size_mm": size, "engine": engine, "sym_hint": str(form.get("symmetric") or "") == "1", "texture": str(form.get("texture") or "") in ("1", "true", "on"),
+    job = {"id": sid, "name": name, "size_mm": size, "engine": engine, "auto": auto, "sym_hint": str(form.get("symmetric") or "") == "1", "texture": str(form.get("texture") or "") in ("1", "true", "on"),
            "status": "läuft", "progress": 0, "msg": "Startet …", "created": time.time(), "images": len(files), "files": []}
     _scan_save(job)
     _scan_start(sid)
