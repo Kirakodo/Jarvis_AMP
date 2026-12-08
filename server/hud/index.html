@@ -685,6 +685,7 @@
   .boot { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; cursor: pointer;
     background: radial-gradient(900px 600px at 50% 45%, rgba(34,211,238,.1), transparent 65%), #03070d; transition: opacity .6s; }
   .boot.out { opacity: 0; pointer-events: none; }
+  .boot.wait .boot-inner { visibility: hidden; }  /* vor dem Start nur dunkler Schirm, damit das HUD nicht kurz aufblitzt */
   .boot-inner { display: flex; flex-direction: column; align-items: center; gap: 18px; width: min(560px, 92vw); }
   .boot svg { width: min(230px, 46vw); height: auto; overflow: visible; }
   .boot svg circle { fill: none; stroke: #22d3ee; transform-origin: 100px 100px; }
@@ -1804,7 +1805,7 @@
 <div class="ring-ov" id="ring-ov" hidden><div class="ring-box"><h2 id="ring-kind">TIMER</h2><p id="ring-text"></p>
   <div class="row-btn"><button class="main" data-act="ring-stop">Stopp</button><button data-act="ring-snooze">+5 Minuten</button></div></div></div>
 
-<div class="boot" id="boot" hidden><div class="boot-inner">
+<div class="boot wait" id="boot"><div class="boot-inner">
   <svg viewBox="0 0 200 200"><defs><radialGradient id="bootGlow"><stop offset="0%" stop-color="#9eeaff" stop-opacity=".7"/><stop offset="100%" stop-color="#0b4a66" stop-opacity="0"/></radialGradient></defs>
     <circle class="b1" cx="100" cy="100" r="96"/><circle class="b2" cx="100" cy="100" r="84"/><circle class="b3" cx="100" cy="100" r="66"/><circle class="b4" cx="100" cy="100" r="46"/></svg>
   <div class="boot-title">J.A.R.V.I.S</div>
@@ -2281,7 +2282,7 @@ const pushPrefs = () => {
 const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(layout)); pushPrefs(); };
 const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
 const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200))); pushPrefs(); };
-(async () => {  // Stand vom Server holen; weicht er ab, einmal neu laden
+const PREFS_SYNC = (async () => {  // Stand vom Server holen; weicht er ab, einmal neu laden (vor der Start-Sequenz)
   try {
     const r = await fetch("/prefs/" + DEVICE_ID, { cache: "no-store" });
     if (r.status === 404) return pushPrefs();
@@ -2292,7 +2293,7 @@ const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringif
       const v = JSON.stringify(p[k]);
       if (localStorage.getItem("jarvis." + k) !== v) { localStorage.setItem("jarvis." + k, v); changed = true; }
     }
-    if (changed && !sessionStorage.getItem("jarvis.synced")) { sessionStorage.setItem("jarvis.synced", "1"); sessionStorage.setItem("jarvis.syncing", "1"); location.reload(); }
+    if (changed && !sessionStorage.getItem("jarvis.synced")) { sessionStorage.setItem("jarvis.synced", "1"); sessionStorage.setItem("jarvis.syncing", "1"); location.reload(); return new Promise(() => {}); }
   } catch {}
 })();
 const sessionStart = Date.now();
@@ -5284,8 +5285,8 @@ async function runBoot(force) {
   const el = $("#boot"), log = $("#boot-log");
   let skip = false; const sleep = ms => new Promise(r => setTimeout(r, skip ? 0 : ms));
   const missing = [];
-  if (mode === "aus") return missing;
-  el.hidden = false; el.classList.remove("out"); log.innerHTML = "";
+  if (mode === "aus") { el.classList.add("out"); setTimeout(() => { el.hidden = true; el.classList.remove("wait"); }, 650); return missing; }
+  el.hidden = false; el.classList.remove("out", "wait"); log.innerHTML = "";
   el.onclick = () => { skip = true; SFX.unlock(); };
   SFX.play("boot");
   const line = (label, state, cls) => { const d = document.createElement("div"); d.innerHTML = `<span>${label}</span><span class="${cls}">${state}</span>`; log.appendChild(d); SFX.play("bootLine"); return d; };
@@ -5338,6 +5339,9 @@ async function greet(prefix) {
   if (settings.voice && await audioReady()) speak((prefix ? prefix + " " : "") + text);
 }
 async function startSequence() {
+  // Erst den Abgleich mit dem Server abwarten: muss neu geladen werden, passiert das jetzt
+  // (noch dunkler Schirm) statt mitten in der Start-Sequenz, die sonst zweimal läuft.
+  if (!sessionStorage.getItem("jarvis.synced")) await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]);
   const missing = await runBoot(false);
   const t = TITLE;
   const prefix = bootMode() === "lang" ? (missing.length ? `Systeme bereit, ${t}. Nicht verfügbar: ${missing.join(", ")}.` : "") : "";
@@ -5408,7 +5412,7 @@ document.addEventListener("submit", async e => {
   loadCalendar(); setInterval(loadCalendar, 10 * 60 * 1000); setInterval(loadWxWarnings, 5 * 60 * 1000);
   importHistoryOnce();
 })();
-startSequence();
+startSequence().catch(() => { const b = $("#boot"); b.classList.add("out"); setTimeout(() => { b.hidden = true; }, 650); });
 </script>
 <script>
 "use strict";
