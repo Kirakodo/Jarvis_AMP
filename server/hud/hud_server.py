@@ -10043,8 +10043,9 @@ async def weltblick_ask(request: Request):
 
 
 # ---------------- 3D-Scan: Fotos eines Objekts -> 3D-Modell (STL/3MF/GLB) fuer Slicer und 3D-Drucker ----------------
-# Die Fotos (1-4, rundum) gehen an Meshy (Cloud-KI, eigener API-Schluessel in Einstellungen > Verbindungen).
-# Meshy liefert ein GLB. Der Server macht daraus druckfertige Dateien: Z nach oben, auf die Druckplatte gestellt,
+# Zwei Wege: "lokal" (Standard, Svens Wahl): TripoSR auf der Server-CPU, ein Foto, kostenlos, ohne Cloud.
+# "meshy": 1-4 Fotos an Meshy (Cloud-KI, eigener API-Schluessel in Einstellungen > Verbindungen).
+# Beide liefern ein GLB. Der Server macht daraus druckfertige Dateien: Z nach oben, auf die Druckplatte gestellt,
 # mittig, auf die gewuenschte Groesse in mm skaliert. Alles liegt in data/scans/<id>/.
 import zipfile as _zipfile
 
@@ -10054,6 +10055,62 @@ SCAN_MAX_IMAGES = 4
 SCAN_FORMATS = {"stl": "model/stl", "3mf": "model/3mf", "glb": "model/gltf-binary", "png": "image/png"}
 SECRET_FIELDS |= {"meshy_key"}
 _scan_tasks: dict[str, asyncio.Task] = {}
+# Lokal (TripoSR auf der CPU, ohne Cloud): install.sh legt jarvis/scan3d an
+SCAN_LOCAL_DIR = Path(os.environ.get("JARVIS_SCAN3D_DIR", DATA_DIR.parent / "scan3d"))
+SCAN_LOCAL_PY = SCAN_LOCAL_DIR / ".venv" / "bin" / "python"
+SCAN_LOCAL_RUN = HERE.parent / "scan3d" / "run_local.py"
+_scan_local_lock = asyncio.Lock()
+
+
+def _scan_local_ok() -> bool:
+    return os.environ.get("JARVIS_SCAN3D_LOCAL", "1") != "0" and SCAN_LOCAL_PY.exists() and SCAN_LOCAL_RUN.exists() \
+        and (SCAN_LOCAL_DIR / "ready").exists()
+
+
+async def _scan_local(job: dict, upd) -> None:
+    """Ein Foto -> model.glb mit TripoSR als eigener Prozess (blockiert das HUD nicht). Immer nur ein Scan gleichzeitig."""
+    p = SCAN_DIR / job["id"]
+    foto = sorted(p.glob("foto-*"))[0]
+    if _scan_local_lock.locked():
+        upd(progress=1, msg="Wartet, ein anderer Scan läuft gerade …")
+    async with _scan_local_lock:
+        res = str(os.environ.get("JARVIS_SCAN3D_RES") or "256")
+        args = [str(SCAN_LOCAL_PY), "-I", str(SCAN_LOCAL_RUN), "--image", str(foto), "--out", str(p / "model.glb"),
+                "--res", res if res.isdigit() else "256", "--models", str(SCAN_LOCAL_DIR / "models")]
+        thr = str(os.environ.get("JARVIS_SCAN3D_THREADS") or "")
+        if thr.isdigit():
+            args += ["--threads", thr]
+        upd(progress=2, msg="Startet die lokale 3D-KI …")
+        proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                    cwd=str(SCAN_LOCAL_RUN.parent), start_new_session=True)
+        err, tail = "", []
+        try:
+            assert proc.stdout is not None
+            async for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                tail = (tail + [line])[-5:]
+                if line.startswith("PROGRESS "):
+                    parts = line.split(" ", 2)
+                    try:
+                        upd(progress=max(2, min(int(parts[1]), 95)), msg=parts[2] if len(parts) > 2 else "")
+                    except ValueError:
+                        pass
+                elif line.startswith("ERROR "):
+                    err = line[6:]
+            rc = await asyncio.wait_for(proc.wait(), 60)
+        except asyncio.CancelledError:
+            proc.kill()
+            raise
+        if rc != 0 or not (p / "model.glb").exists():
+            if not err and rc in (-9, 137):
+                err = "Der Server hat den Scan beendet (zu wenig Arbeitsspeicher?). In settings.env JARVIS_SCAN3D_RES=128 setzen."
+            raise RuntimeError(err or f"Lokaler Scan fehlgeschlagen: {' | '.join(tail)[-250:]}")
+        # Vorschaubild: das freigestellte Foto
+        fr = p / "freigestellt.png"
+        if fr.exists():
+            fr.replace(p / "model.png")
 
 
 def _scan_path(sid: str) -> Path | None:
@@ -10080,7 +10137,7 @@ def _scan_save(job: dict) -> None:
 
 def _scan_public(job: dict) -> dict:
     keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
-            "images", "texture", "watertight", "triangles")
+            "images", "texture", "watertight", "triangles", "engine")
     return {k: job.get(k) for k in keys}
 
 
@@ -10185,6 +10242,18 @@ async def _scan_run(sid: str) -> None:
         emit("scan3d", _scan_public(job))
 
     try:
+        if job.get("engine") == "lokal":
+            if not _scan_local_ok():
+                raise RuntimeError("Der lokale 3D-Scan ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start.")
+            if not (p / "model.glb").exists():
+                await _scan_local(job, upd)
+            upd(progress=98, msg="Mache es druckfertig (STL, 3MF) …")
+            await asyncio.to_thread(_scan_export, job)
+            d = job.get("dims_mm") or [0, 0, 0]
+            upd(status="fertig", progress=100, done=time.time(),
+                msg=f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm" + ("" if job.get("watertight") else " (nicht ganz geschlossen, der Slicer repariert das meist)"))
+            announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
+            return
         key = _secrets_load().get("meshy_key", "")
         if not key:
             raise RuntimeError("Kein Meshy-Schlüssel. Einstellungen → Verbindungen → 3D-Scan.")
@@ -10271,7 +10340,8 @@ async def scan3d_list():
             if j:
                 jobs.append(_scan_public(j))
     jobs.sort(key=lambda j: j.get("created") or 0, reverse=True)
-    return JSONResponse({"configured": bool(_secrets_load().get("meshy_key")), "max_images": SCAN_MAX_IMAGES, "scans": jobs},
+    return JSONResponse({"configured": bool(_secrets_load().get("meshy_key")), "local": _scan_local_ok(),
+                         "max_images": SCAN_MAX_IMAGES, "scans": jobs},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -10293,6 +10363,10 @@ async def scan3d_create(request: Request):
         size = 100.0
     size = max(1.0, min(size, 2000.0))
     name = _re.sub(r"[\x00-\x1f]", "", str(form.get("name") or "").strip())[:60] or "Scan " + time.strftime("%d.%m. %H:%M")
+    engine = str(form.get("engine") or "lokal")
+    engine = engine if engine in ("lokal", "meshy") else "lokal"
+    if engine == "lokal":
+        files = files[:1]  # TripoSR nutzt ein Foto (das vordere)
     sid = _secrets.token_hex(6)
     p = SCAN_DIR / sid
     p.mkdir(parents=True, exist_ok=True)
@@ -10301,7 +10375,7 @@ async def scan3d_create(request: Request):
         if len(raw) > 25 * 1024 * 1024:
             return JSONResponse({"detail": "Ein Foto ist größer als 25 MB."}, status_code=400)
         (p / f"foto-{i + 1}.img").write_bytes(raw)
-    job = {"id": sid, "name": name, "size_mm": size, "texture": str(form.get("texture") or "") in ("1", "true", "on"),
+    job = {"id": sid, "name": name, "size_mm": size, "engine": engine, "texture": str(form.get("texture") or "") in ("1", "true", "on"),
            "status": "läuft", "progress": 0, "msg": "Startet …", "created": time.time(), "images": len(files), "files": []}
     _scan_save(job)
     _scan_start(sid)
@@ -10371,9 +10445,11 @@ _scan_prev_phase2 = phase2_intent
 
 async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Scanne ein Objekt" oeffnet den 3D-Scan
     if _SCAN_LIKELY.search(text or ""):
-        say = (f"Ich öffne den 3D-Scan, {USER_TITLE}. Mach bis zu vier Fotos rundum, dann baue ich dir das Modell."
+        say = (f"Ich öffne den 3D-Scan, {USER_TITLE}. Mach ein Foto von vorne, leicht von oben, dann baue ich dir das Modell."
+               if _scan_local_ok() else
+               f"Ich öffne den 3D-Scan, {USER_TITLE}. Mach bis zu vier Fotos rundum, dann baue ich dir das Modell."
                if _secrets_load().get("meshy_key") else
-               f"Ich öffne den 3D-Scan, {USER_TITLE}. Trag dafür einmal deinen Meshy-Schlüssel unter Einstellungen, Verbindungen ein.")
+               f"Ich öffne den 3D-Scan, {USER_TITLE}. Der lokale Scan ist noch nicht installiert: in AMP Stop, Update, Start.")
         return {"handled": True, "say": say, "display": say, "scan3d": True}
     return await _scan_prev_phase2(text, dev)
 

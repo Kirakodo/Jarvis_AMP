@@ -419,6 +419,8 @@
   .s3-shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .s3-shot.on { border-style: solid; border-color: var(--accent); }
   .s3-shot button { position: absolute; top: 3px; right: 3px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; line-height: 1; }
+  .s3-eng { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+  .s3-eng b { color: var(--text); }
   .s3-form { display: grid; grid-template-columns: 1fr 140px; gap: 8px; }
   .s3-form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
   .s3-form input[type=text], .s3-form input[type=number] { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: 15px; }
@@ -1409,7 +1411,7 @@
   </div>
   <div class="s3-body">
     <div class="s3-box">
-      <h3>1 · FOTOS RUNDUM</h3>
+      <h3 id="s3-h1">1 · FOTOS RUNDUM</h3>
       <div class="s3-cam" id="s3-cam"><span id="s3-camhint">Kamera aus.<br>„Kamera starten“ oder „Fotos wählen“.</span><video id="s3-video" autoplay muted playsinline hidden></video><span class="s3-guide" id="s3-guide" hidden></span></div>
       <div class="s3-row">
         <button class="small-btn" data-act="s3-cam"><svg class="i"><use href="#i-cam"/></svg> <span id="s3-camlabel">Kamera starten</span></button>
@@ -1419,15 +1421,19 @@
         <input type="file" id="s3-files" accept="image/*" multiple hidden>
       </div>
       <div class="s3-shots" id="s3-shots"></div>
-      <p class="s3-tip"><b>So gelingt es:</b> Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht ohne harte Schatten. Fotos <b>vorne, rechts, hinten, links</b>, leicht von oben, das Objekt füllt das Bild. 1 Foto geht auch, 4 Fotos werden genauer.</p>
+      <p class="s3-tip" id="s3-tipshot"></p>
     </div>
     <div class="s3-box">
       <h3>2 · MODELL ERSTELLEN</h3>
+      <div class="s3-eng" role="radiogroup" aria-label="Wer baut das Modell">
+        <label><input type="radio" name="s3-eng" value="lokal" checked> <b>Lokal</b> · kostenlos, auf deinem Server, 1 Foto</label>
+        <label><input type="radio" name="s3-eng" value="meshy"> <b>Meshy</b> · Cloud, bis 4 Fotos, kostet Guthaben</label>
+      </div>
       <div class="s3-form">
         <div><label for="s3-name">Name</label><input type="text" id="s3-name" maxlength="60" placeholder="z. B. Halterung"></div>
         <div><label for="s3-size">Größte Seite (mm)</label><input type="number" id="s3-size" min="1" max="2000" step="0.5" value="100"></div>
       </div>
-      <label class="s3-tip"><input type="checkbox" id="s3-tex"> Mit Farben (nur für Ansicht/Mehrfarbdruck, dauert länger)</label>
+      <label class="s3-tip" id="s3-texl"><input type="checkbox" id="s3-tex"> Mit Farben (nur für Ansicht/Mehrfarbdruck, dauert länger)</label>
       <div class="s3-row"><button class="small-btn big" data-act="s3-go" id="s3-go" disabled><svg class="i"><use href="#i-cube"/></svg> 3D-Modell erstellen</button><span class="s3-tip" id="s3-gohint"></span></div>
       <p class="s3-tip">Die Größe misst du am echten Objekt (längste Seite). Jarvis stellt das Modell auf die Druckplatte und skaliert es genau darauf. Danach STL oder 3MF laden und im Slicer (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura) öffnen.</p>
       <h3>MEINE MODELLE</h3>
@@ -5996,18 +6002,34 @@ document.addEventListener("drop", e => {
    Fotos (1-4) gehen an den Server (/j/scan3d), der sie an Meshy schickt und das Ergebnis druckfertig macht. */
 const S3 = (() => {
   const SIDES = ["Vorne", "Rechts", "Hinten", "Links"];
-  const S = { open: false, stream: null, facing: "environment", shots: [], max: 4, scans: [], configured: true, poll: null, busy: false };
+  const S = { open: false, stream: null, facing: "environment", shots: [], max: 4, maxCloud: 4, scans: [], configured: true, local: true, poll: null, busy: false,
+    engine: localStorage.getItem("jarvis.s3eng") || "lokal" };
   const fmtSize = n => (Math.round(n * 10) / 10).toLocaleString("de-DE");
+  function setEngine(e) {
+    S.engine = e === "meshy" ? "meshy" : "lokal"; localStorage.setItem("jarvis.s3eng", S.engine);
+    document.querySelectorAll('input[name="s3-eng"]').forEach(r => r.checked = r.value === S.engine);
+    S.max = S.engine === "lokal" ? 1 : S.maxCloud;
+    while (S.shots.length > S.max) { const sh = S.shots.pop(); URL.revokeObjectURL(sh.url); }
+    $("#s3-texl").hidden = S.engine === "lokal";
+    $("#s3-h1").textContent = S.engine === "lokal" ? "1 · FOTO" : "1 · FOTOS RUNDUM";  // lokal hat immer Farben im GLB, für den Druck egal
+    $("#s3-tipshot").innerHTML = S.engine === "lokal"
+      ? "<b>So gelingt es:</b> Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht ohne harte Schatten. <b>Ein Foto schräg von vorne und leicht von oben</b>, das Objekt ganz im Bild. Die Rückseite rät die KI. Dauert auf dem Server einige Minuten."
+      : "<b>So gelingt es:</b> Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht ohne harte Schatten. Fotos <b>vorne, rechts, hinten, links</b>, leicht von oben, das Objekt füllt das Bild. 1 Foto geht auch, 4 Fotos werden genauer.";
+    renderShots();
+  }
   function guide() {
     const g = $("#s3-guide"); const n = S.shots.length;
-    g.hidden = !S.stream; g.textContent = n < S.max ? `Foto ${n + 1}/${S.max}: ${SIDES[n]}` : "Alle 4 Fotos da";
+    g.hidden = !S.stream; g.textContent = n < S.max ? (S.max === 1 ? "Schräg von vorne, leicht von oben" : `Foto ${n + 1}/${S.max}: ${SIDES[n]}`) : (S.max === 1 ? "Foto da" : `Alle ${S.max} Fotos da`);
     $("#s3-snap").disabled = !S.stream || n >= S.max;
     $("#s3-go").disabled = !n || S.busy;
-    $("#s3-gohint").textContent = !S.configured ? "Erst Meshy-Schlüssel eintragen (Einstellungen → Verbindungen)." : n ? `${n} Foto${n > 1 ? "s" : ""} bereit` : "";
+    const miss = S.engine === "lokal" ? (!S.local ? "Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start." : "")
+      : (!S.configured ? "Erst Meshy-Schlüssel eintragen (Einstellungen → Verbindungen)." : "");
+    $("#s3-gohint").textContent = miss || (n ? `${n} Foto${n > 1 ? "s" : ""} bereit` : "");
   }
   function renderShots() {
-    $("#s3-shots").innerHTML = SIDES.map((side, i) => {
+    $("#s3-shots").innerHTML = SIDES.slice(0, S.max).map((side, i) => {
       const sh = S.shots[i];
+      if (S.max === 1) side = "Foto";
       return sh ? `<div class="s3-shot on"><img src="${sh.url}" alt="${side}"><button data-act="s3-del-shot" data-i="${i}" aria-label="Foto ${side} löschen">×</button></div>`
                 : `<div class="s3-shot">${side}</div>`;
     }).join("");
@@ -6024,7 +6046,7 @@ const S3 = (() => {
     } catch { return blob; }
   }
   function add(blob) {
-    if (S.shots.length >= S.max) { toast(`Höchstens ${S.max} Fotos`); return; }
+    if (S.shots.length >= S.max) { toast(S.max === 1 ? "Lokal reicht ein Foto. Mit × ersetzen." : `Höchstens ${S.max} Fotos`); return; }
     S.shots.push({ blob, url: URL.createObjectURL(blob) }); renderShots();
   }
   function stopCam() {
@@ -6055,7 +6077,7 @@ const S3 = (() => {
         ${ok ? `<button class="small-btn" data-act="s3-size" data-id="${j.id}" title="Andere Größe in mm">Größe</button>` : ""}
         ${err ? `<button class="small-btn" data-act="s3-retry" data-id="${j.id}">Nochmal</button>` : ""}
         <button class="small-btn" data-act="s3-del" data-id="${j.id}">Löschen</button></div>
-      ${ok && j.size_mm ? `<div class="m">${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
+      ${ok && j.size_mm ? `<div class="m">${j.engine === "lokal" ? "Lokal" : "Meshy"} · ${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
     </div></div>`;
   }
   function renderList() {
@@ -6066,7 +6088,8 @@ const S3 = (() => {
   async function load() {
     try {
       const j = await (await fetch("/j/scan3d", { cache: "no-store" })).json();
-      S.scans = j.scans || []; S.configured = !!j.configured; S.max = j.max_images || 4;
+      S.scans = j.scans || []; S.configured = !!j.configured; S.local = !!j.local; S.maxCloud = j.max_images || 4;
+      if (S.engine === "meshy" && !S.configured && S.local) setEngine("lokal");
     } catch { $("#s3-stats").textContent = "Server nicht erreichbar"; }
     renderList(); guide();
     clearTimeout(S.poll);
@@ -6078,7 +6101,7 @@ const S3 = (() => {
       S.open = on; document.body.classList.toggle("s3-open", on);
       if (!on) { stopCam(); clearTimeout(S.poll); return; }
       if (typeof mSheet !== "undefined") mSheet(false);
-      renderShots(); load();
+      setEngine(S.engine); load();
     },
     cam() { S.stream ? stopCam() : startCam(); },
     flip() { S.facing = S.facing === "environment" ? "user" : "environment"; startCam(); },
@@ -6089,22 +6112,24 @@ const S3 = (() => {
       const b = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
       if (b) { add(b); if (typeof SFX !== "undefined") SFX.play("confirm"); }
     },
-    async files(list) { for (const f of [...list]) { if (S.shots.length >= S.max) { toast(`Höchstens ${S.max} Fotos, der Rest wurde ignoriert`); break; } add(await shrink(f)); } },
+    engine: setEngine,
+    async files(list) { for (const f of [...list]) { if (S.shots.length >= S.max) { toast(S.max === 1 ? "Lokal wird nur das erste Foto genutzt" : `Höchstens ${S.max} Fotos, der Rest wurde ignoriert`); break; } add(await shrink(f)); } },
     delShot(i) { const sh = S.shots.splice(i, 1)[0]; if (sh) URL.revokeObjectURL(sh.url); renderShots(); },
     async go() {
       if (!S.shots.length || S.busy) return;
-      if (!S.configured) { toast("Erst den Meshy-Schlüssel eintragen: Einstellungen → Verbindungen → 3D-Scan"); openDrawer(true); return; }
+      if (S.engine === "meshy" && !S.configured) { toast("Erst den Meshy-Schlüssel eintragen: Einstellungen → Verbindungen → 3D-Scan"); openDrawer(true); return; }
+      if (S.engine === "lokal" && !S.local) { toast("Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start"); return; }
       const size = parseFloat(String($("#s3-size").value).replace(",", "."));
       if (!(size >= 1 && size <= 2000)) { toast("Größte Seite in mm angeben (1 bis 2000)"); $("#s3-size").focus(); return; }
       const fd = new FormData();
       for (const [i, sh] of S.shots.entries()) fd.append("fotos", sh.blob, `foto-${i + 1}.jpg`);
-      fd.append("name", $("#s3-name").value.trim()); fd.append("size_mm", String(size)); fd.append("texture", $("#s3-tex").checked ? "1" : "");
+      fd.append("name", $("#s3-name").value.trim()); fd.append("size_mm", String(size)); fd.append("texture", $("#s3-tex").checked ? "1" : ""); fd.append("engine", S.engine);
       S.busy = true; guide(); $("#s3-gohint").textContent = "Lade Fotos hoch …";
       try {
         const r = await fetch("/j/scan3d", { method: "POST", body: fd }); const j = await r.json();
         if (!r.ok) throw new Error(j.detail || "Fehler");
         S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; $("#s3-name").value = "";
-        renderShots(); toast("Scan läuft. Jarvis meldet sich, wenn das Modell fertig ist."); stopCam();
+        renderShots(); toast(S.engine === "lokal" ? "Scan läuft auf dem Server (einige Minuten). Jarvis meldet sich, wenn er fertig ist." : "Scan läuft. Jarvis meldet sich, wenn das Modell fertig ist."); stopCam();
       } catch (e) { toast("3D-Scan: " + e.message); }
       S.busy = false; guide(); load();
     },
@@ -6125,6 +6150,7 @@ const S3 = (() => {
     },
   };
 })();
+document.querySelectorAll('input[name="s3-eng"]').forEach(r => r.addEventListener("change", () => S3.engine(r.value)));
 $("#s3-files").addEventListener("change", e => { S3.files(e.target.files); e.target.value = ""; });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S3.isOpen) S3.open(false); });
 { const _s3Ev = onServerEvent; onServerEvent = function (e) { _s3Ev(e); if (e.type === "scan3d") S3.event(e.data); }; }
