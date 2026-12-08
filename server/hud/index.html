@@ -958,6 +958,92 @@
   #wt-false { position: relative; z-index: 3; }
 #m-back{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9999;padding:14px 22px;font-size:18px;border-radius:999px;border:1px solid #22d3ee;background:#0b1622ee;color:#e6f7ff;box-shadow:0 0 18px #22d3ee66}
 #m-back[hidden]{display:none}
+
+  /* ---------- Aufgeräumtes Menü "Mehr" (Handy): Gruppen, Schalter-Chips, Fußzeile ---------- */
+  body.mobile .m-sheet:not([hidden]) { display: flex; flex-direction: column; gap: 6px; max-height: 86vh; overflow-y: auto; }
+  .m-sheet .m-grip { flex: none; }
+  .m-sheet .m-sec { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 6px 2px 0; }
+  .m-sheet .m-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .m-sheet .m-grid button { padding: 10px 2px 8px; font-size: 12px; gap: 5px; position: relative; line-height: 1.15; text-align: center; }
+  .m-sheet .m-grid button svg.i { width: 22px; height: 22px; }
+  .m-sheet .m-grid .badge { position: absolute; top: 4px; right: 6px; }
+  .m-sheet .m-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .m-sheet .m-chips button, .m-sheet .m-foot button { flex-direction: row; gap: 6px; padding: 7px 11px; border-radius: 999px; font-size: 12.5px; }
+  .m-sheet .m-chips button svg.i, .m-sheet .m-foot button svg.i { width: 16px; height: 16px; }
+  .m-sheet .m-foot { display: flex; gap: 6px; justify-content: center; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .m-sheet .m-foot button { background: transparent; color: var(--muted); }
+  /* ---------- PC: Menü "Funktionen" ---------- */
+  .apps-pop { position: fixed; z-index: 44; top: 58px; right: 14px; width: 360px; max-width: calc(100vw - 20px); max-height: 75vh; overflow-y: auto;
+    background: #0b1520; border: 1px solid var(--line-strong); border-radius: 14px; padding: 12px; box-shadow: 0 14px 40px rgba(0,0,0,.6); }
+  .apps-pop h4 { margin: 8px 2px 6px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .apps-pop .ap-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .apps-pop .ap-grid button { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 4px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); font-size: 12.5px; position: relative; }
+  .apps-pop .ap-grid button:hover { border-color: var(--accent); }
+  .apps-pop .ap-grid button svg.i { width: 22px; height: 22px; color: var(--accent); }
+  .apps-pop .ap-grid .pin { position: absolute; top: 4px; right: 5px; width: 12px !important; height: 12px !important; opacity: .7; }
+  .apps-pop .ap-foot { margin-top: 10px; display: flex; justify-content: flex-end; }
+  /* ---------- HUD-Designer ---------- */
+  .ds-bg { position: fixed; inset: 0; z-index: 45; background: rgba(0,0,0,.25); }
+  .ds { position: fixed; top: 0; right: 0; bottom: 0; width: 410px; max-width: 100%; z-index: 46; background: #0b1520; border-left: 1px solid var(--line-strong);
+    display: flex; flex-direction: column; box-shadow: -10px 0 40px rgba(0,0,0,.5); }
+  body.ds-open:not(.mobile) .ds-bg { display: none !important; }
+  body.ds-open:not(.mobile) #grid { margin-right: 410px; }
+  body.ds-open .edit-banner { display: none !important; }
+  body.mobile .ds { width: 100%; border-left: 0; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .ds-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .ds-head h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; } .ds-head h2 svg { color: var(--accent); }
+  .ds-tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .ds-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 7px 9px; color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+  .ds-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .ds-body { flex: 1; overflow-y: auto; padding: 8px 14px 24px; }
+  .ds-body h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 16px 0 8px; }
+  .ds-tile { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; background: rgba(255,255,255,.02); }
+  .ds-tile.off { opacity: .5; }
+  .ds-tile .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+  .ds-tile .nm svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+  .ds-tile select { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 7px; padding: 3px 4px; font-size: 12px; }
+  .ds-tile .mv { width: 28px; height: 28px; border-radius: 7px; background: transparent; border: 1px solid var(--line); font-size: 12px; padding: 0; }
+  .ds-tile .mv svg { width: 14px; height: 14px; }
+  .ds-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .ds-cards button { text-align: left; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 4px; }
+  .ds-cards button:hover { border-color: var(--accent); }
+  .ds-cards b { display: flex; align-items: center; gap: 6px; font-size: 14px; } .ds-cards b svg { color: var(--accent); width: 18px; height: 18px; }
+  .ds-cards small { color: var(--muted); font-size: 12px; line-height: 1.3; }
+  .ds-form label.f { display: block; font-size: 12.5px; color: var(--muted); margin: 10px 0 4px; }
+  .ds-form input[type=text], .ds-form input[type=number], .ds-form textarea, .ds-form select { width: 100%; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; color: var(--text); font: inherit; }
+  .ds-form textarea { min-height: 110px; resize: vertical; }
+  .ds-form .ds-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+  .ds-form .ds-checks label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .ds-form .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .ds-form .acts button { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: transparent; }
+  .ds-form .acts button.pri { background: var(--accent); color: #04121a; border-color: var(--accent); font-weight: 600; }
+  .ds-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ds-swatches button { width: 34px; height: 34px; border-radius: 50%; border: 2px solid transparent; padding: 0; }
+  .ds-swatches button.on { border-color: #fff; box-shadow: 0 0 10px rgba(255,255,255,.4); }
+  .ds-val { width: 42px; text-align: right; font-size: 12px; color: var(--muted); }
+  .ds .row input[type=color] { width: 44px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: none; padding: 0; }
+  body.mobile .ds-pc-only { display: none; }
+  .ds-preset { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
+  .ds-preset .nm { flex: 1; min-width: 0; } .ds-preset small { display: block; color: var(--muted); font-size: 11.5px; }
+  /* Größe je Kachel */
+  .panel.sz-s .panel-body { max-height: 190px; overflow-y: auto; }
+  .panel.sz-l { flex: 1 1 auto; min-height: 340px; }
+  body.mobile.m-tiles .panel.sz-s .panel-body { max-height: 190px; }
+  /* Darstellung aus dem Designer */
+  body.look-glow .panel { box-shadow: 0 0 18px var(--accent-dim), inset 0 0 0 1px var(--accent-dim); }
+  body.look-compact:not(.mobile) main { gap: 8px; padding: 8px; } body.look-compact .col { gap: 8px; }
+  body.look-compact .panel-head { padding: 7px 11px; } body.look-compact .panel-body { padding: 8px 11px; }
+  /* Eigene Kacheln */
+  .cpanel .ct-acts { display: flex; gap: 4px; }
+  .cpanel .ct-acts button { padding: 2px 6px; } .cpanel .ct-acts svg { width: 14px; height: 14px; }
+  .cpanel iframe { width: 100%; border: 0; border-radius: 8px; background: #050b14; display: block; }
+  .cpanel img.ct-img { width: 100%; border-radius: 8px; display: block; }
+  .cpanel textarea.ct-note { width: 100%; min-height: 120px; background: transparent; border: 0; color: var(--text); font: inherit; resize: vertical; outline: none; }
+  .cpanel .ct-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cpanel .ct-btns button { padding: 7px 11px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.03); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .cpanel .ct-btns button:hover { border-color: var(--accent); }
+  .cpanel .ct-btns svg { width: 16px; height: 16px; color: var(--accent); }
+  .cpanel .ct-empty { color: var(--muted); font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -1013,6 +1099,13 @@
   <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5 12.4 19a5 5 0 0 1-7.1-7.1l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3"/></symbol>
   <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-9 8"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
+  <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8.5 8.5a3 3 0 0 1-2 .9L5 20l.6-4.5a3 3 0 0 1 .9-2z"/><path d="m12 6 6 6"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></symbol>
 </svg>
 
 <header>
@@ -1034,7 +1127,8 @@
     <button class="icon-btn" data-act="wk-open" title="Werkstatt: Jarvis baut sich selbst neue Funktionen und speichert sie auf GitHub"><svg class="i"><use href="#i-tool"/></svg>Werkstatt<span class="badge" id="wk-badge" hidden></span></button>
     <button class="icon-btn" data-act="kg-open" title="Gehirn: Jarvis' Gedächtnis und laufende Gedanken als Grafik"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
-    <button class="icon-btn" id="btn-layout" title="Layout bearbeiten"><svg class="i"><use href="#i-layout"/></svg>Layout</button>
+    <button class="icon-btn" id="btn-apps" title="Alle Funktionen"><svg class="i"><use href="#i-apps"/></svg>Funktionen</button>
+    <button class="icon-btn" id="btn-layout" title="HUD-Designer: Kacheln, Leiste, Farben, eigene Kacheln hinzufügen"><svg class="i"><use href="#i-brush"/></svg>Designer</button>
     <button class="icon-btn" id="btn-settings" title="Einstellungen"><svg class="i"><use href="#i-gear"/></svg></button>
     <button class="icon-btn" id="btn-mini" title="Mini-Modus: Jarvis als kleiner Kreis unten rechts" hidden><svg class="i"><use href="#i-mini"/></svg></button>
     <button class="icon-btn" id="btn-fullscreen" title="Vollbild (F11)"><svg class="i"><use href="#i-expand"/></svg></button>
@@ -1063,27 +1157,81 @@
 <div class="m-sheet-bg" id="m-sheet-bg" hidden></div>
 <div class="m-sheet" id="m-sheet" hidden>
   <div class="m-grip"></div>
-  <button data-mact="hist"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
-  <button data-mact="think"><svg class="i"><use href="#i-think"/></svg>Gedanken<span class="badge" id="m-th-badge" hidden></span></button>
-  <button data-mact="kg"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
-  <button data-mact="voice"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
-  <button data-mact="settings"><svg class="i"><use href="#i-gear"/></svg>Einstellungen</button>
-  <button data-mact="full"><svg class="i"><use href="#i-expand"/></svg>Vollbild</button>
-  <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
-  <button data-mact="doc"><svg class="i"><use href="#i-clip"/></svg>Dokument</button>
-  <button data-mact="wb"><svg class="i"><use href="#i-globe"/></svg>Weltblick</button>
-  <button data-mact="scan3d"><svg class="i"><use href="#i-cube"/></svg>3D-Scan</button>
-  <button data-mact="wk"><svg class="i"><use href="#i-tool"/></svg>Werkstatt<span class="badge" id="m-wk-badge" hidden></span></button>
-  <button data-mact="screen"><svg class="i"><use href="#i-screen"/></svg>Bildschirm</button>
-  <button data-mact="bubble" hidden><svg class="i"><use href="#i-phone"/></svg><span id="m-bubble-l">Kreis</span></button>
-  <button data-mact="wakebg" hidden><svg class="i"><use href="#i-mic"/></svg><span id="m-wakebg-l">Wachwort im Hintergrund</span></button>
-  <button data-mact="awake"><svg class="i"><use href="#i-sun"/></svg><span id="m-awake-l">Display an</span></button>
-  <button data-mact="desktop"><svg class="i"><use href="#i-pc"/></svg>PC-Ansicht</button>
-  <button data-mact="reload"><svg class="i"><use href="#i-refresh"/></svg>Neu laden</button>
-  <button data-mact="logout"><svg class="i"><use href="#i-power"/></svg>Abmelden</button>
-  <button data-mact="quit" hidden><svg class="i"><use href="#i-x"/></svg>App beenden</button>
+  <div id="m-sheet-groups"></div>
+  <div class="m-sec">Dieses Handy</div>
+  <div class="m-chips">
+    <button data-mact="awake"><svg class="i"><use href="#i-sun"/></svg><span id="m-awake-l">Display an</span></button>
+    <button data-mact="bubble" hidden><svg class="i"><use href="#i-mini"/></svg><span id="m-bubble-l">Kreis</span></button>
+    <button data-mact="wakebg" hidden><svg class="i"><use href="#i-mic"/></svg><span id="m-wakebg-l">Wachwort im Hintergrund</span></button>
+    <button data-mact="full"><svg class="i"><use href="#i-expand"/></svg>Vollbild</button>
+    <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
+    <button data-mact="desktop"><svg class="i"><use href="#i-pc"/></svg>PC-Ansicht</button>
+  </div>
+  <div class="m-foot">
+    <button data-mact="reload"><svg class="i"><use href="#i-refresh"/></svg>Neu laden</button>
+    <button data-mact="logout"><svg class="i"><use href="#i-power"/></svg>Abmelden</button>
+    <button data-mact="quit" hidden><svg class="i"><use href="#i-x"/></svg>App beenden</button>
+  </div>
   <div class="m-sheet-info" id="m-sheet-info"></div>
 </div>
+
+<!-- ======= HUD-Designer ======= -->
+<div class="ds-bg" id="ds-bg" hidden></div>
+<aside class="ds" id="ds" hidden>
+  <div class="ds-head"><h2><svg class="i"><use href="#i-brush"/></svg> HUD-Designer</h2><button class="icon-btn" id="ds-close" title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <nav class="ds-tabs">
+    <button data-dstab="tiles" class="on">Kacheln</button><button data-dstab="add">Hinzufügen</button><button data-dstab="bar">Leiste</button><button data-dstab="look">Aussehen</button><button data-dstab="presets">Vorlagen</button>
+  </nav>
+  <div class="ds-body">
+    <section data-dspane="tiles">
+      <p class="hint" id="ds-tiles-hint"></p>
+      <div id="ds-tiles"></div>
+      <div id="panel-toggles" hidden></div>
+    </section>
+    <section data-dspane="add" hidden>
+      <div id="ds-add-form" hidden></div>
+      <div id="ds-add-main">
+        <h3>Neue Kachel</h3>
+        <div class="ds-cards" id="ds-types"></div>
+        <h3>Eingebaute Kacheln (ausgeblendet)</h3>
+        <div id="ds-hidden-list"></div>
+        <h3>Werkstatt-Funktionen als Kachel</h3>
+        <div id="ds-plugins"><span class="hint">Lade…</span></div>
+      </div>
+    </section>
+    <section data-dspane="bar" hidden>
+      <p class="hint" id="ds-bar-hint"></p>
+      <div id="ds-bar"></div>
+    </section>
+    <section data-dspane="look" hidden>
+      <h3>Akzentfarbe</h3>
+      <div class="ds-swatches" id="ds-swatches"></div>
+      <div class="row"><label for="ds-accent">Eigene Farbe</label><input type="color" id="ds-accent" value="#22d3ee"></div>
+      <h3>Darstellung</h3>
+      <div class="row"><label>Größe</label><input type="range" id="ds-zoom" min="80" max="130" step="5"><span class="ds-val" id="ds-zoom-v"></span></div>
+      <div class="row"><label>Kacheln deckend</label><input type="range" id="ds-alpha" min="35" max="100" step="5"><span class="ds-val" id="ds-alpha-v"></span></div>
+      <div class="row"><label>Ecken rund</label><input type="range" id="ds-radius" min="0" max="24" step="2"><span class="ds-val" id="ds-radius-v"></span></div>
+      <div class="row"><label for="ds-glow">Leuchten um Kacheln</label><input type="checkbox" class="switch" id="ds-glow"></div>
+      <div class="row"><label for="ds-compact">Kompakt (weniger Abstand)</label><input type="checkbox" class="switch" id="ds-compact"></div>
+      <div class="ds-pc-only">
+        <h3>Spaltenbreite (PC)</h3>
+        <div class="row"><label>Links</label><input type="range" id="w-left" min="220" max="520" step="10"></div>
+        <div class="row"><label>Rechts</label><input type="range" id="w-right" min="260" max="640" step="10"></div>
+      </div>
+      <button class="wide-btn" id="ds-look-reset">Aussehen zurücksetzen</button>
+    </section>
+    <section data-dspane="presets" hidden>
+      <h3>Aktuelles HUD speichern</h3>
+      <div class="row"><input type="text" id="ds-preset-name" placeholder="Name, z. B. Arbeit" maxlength="60" style="flex:1;max-width:none"><button class="small-btn" id="ds-preset-save">Speichern</button></div>
+      <p class="hint">Vorlagen liegen auf dem Server. Jedes Gerät (PC, Handy) kann sie laden.</p>
+      <div id="ds-presets"><span class="hint">Lade…</span></div>
+      <h3>Datei</h3>
+      <div class="row"><button class="small-btn" id="ds-export">Als Datei sichern</button><button class="small-btn" id="ds-import">Aus Datei laden</button><input type="file" id="ds-import-f" accept=".json,application/json" hidden></div>
+      <h3>Zurücksetzen</h3>
+      <button class="wide-btn" id="btn-reset-layout">Kacheln auf Standard zurücksetzen</button>
+    </section>
+  </div>
+</aside>
 
 <div class="edit-banner">
   <span>Kacheln an den Griffen ziehen, um sie zu verschieben.</span>
@@ -1364,13 +1512,9 @@
     <div class="row"><label for="opt-briefing">Morgen-Briefing auf diesem Gerät abspielen</label><input type="checkbox" class="switch" id="opt-briefing"></div>
     <button class="wide-btn" data-act="briefing-now">Briefing jetzt abspielen</button>
 
-    <h3>Kacheln</h3>
-    <div id="panel-toggles"></div>
-    <p class="hint">Position: in jeder Zeile die Spalte wählen, oder oben auf „Layout“ klicken und die Kacheln ziehen.</p>
-
-    <h3>Spaltenbreite</h3>
-    <div class="row"><label>Links</label><input type="range" id="w-left" min="220" max="520" step="10"></div>
-    <div class="row"><label>Rechts</label><input type="range" id="w-right" min="260" max="640" step="10"></div>
+    <h3>Aussehen und Kacheln</h3>
+    <button class="wide-btn" data-act="ds-open"><svg class="i"><use href="#i-brush"/></svg> HUD-Designer öffnen…</button>
+    <p class="hint">Kacheln ein/aus, verschieben, eigene Kacheln hinzufügen, Leiste, Farben und Vorlagen.</p>
 
     <h3>Stimme</h3>
     <div class="row"><label for="opt-voice">Antworten vorlesen</label><input type="checkbox" class="switch" id="opt-voice"></div>
@@ -1400,8 +1544,6 @@
     <h3>Modell</h3>
     <div class="row"><label>Modell</label><select id="opt-model"></select></div>
 
-    <h3>Zurücksetzen</h3>
-    <button class="wide-btn" id="btn-reset-layout">Layout auf Standard zurücksetzen</button>
   </div>
 </aside>
 
@@ -1970,6 +2112,23 @@ let TITLE = "Sir";
 
 const load = (k, d) => { try { return Object.assign(structuredClone(d), JSON.parse(localStorage.getItem(k) || "{}")); } catch { return structuredClone(d); } };
 let layout = load("jarvis.layout", DEFAULT_LAYOUT);
+/* HUD-Designer: eigene Kacheln (layout.custom) sind normale Kacheln mit der Kennung "c-…" */
+const CT_ICON = { web: "i-link", image: "i-img", note: "i-note", cmds: "i-bolt", launch: "i-apps", plugin: "i-tool" };
+function registerCustomPanels() {
+  if (!Array.isArray(layout.custom)) layout.custom = [];
+  layout.custom = layout.custom.filter(c => c && /^c-[a-z0-9-]{1,40}$/.test(c.id) && CT_ICON[c.type]);
+  for (const id of Object.keys(PANELS)) if (PANELS[id].custom) delete PANELS[id];
+  for (const c of layout.custom) PANELS[c.id] = { name: c.name || "Eigene Kachel", custom: true };
+}
+registerCustomPanels();
+function buildCustomPanel(id) {
+  const d = layout.custom.find(c => c.id === id) || { id, type: "note", name: "?" };
+  const s = document.createElement("section"); s.className = "panel cpanel"; s.dataset.panel = id; s.dataset.ctype = d.type;
+  s.innerHTML = `<div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#${CT_ICON[d.type] || "i-layout"}"/></svg><span class="ct-name"></span></span><span class="ct-acts"></span></div><div class="panel-body"></div>`;
+  s.querySelector(".ct-name").textContent = d.name || "";
+  if (window.DS) DS.fillCustom(s, d);
+  return s;
+}
 let settings = load("jarvis.settings", DEFAULT_SETTINGS);
 let history = []; try { history = JSON.parse(localStorage.getItem("jarvis.history") || "[]"); } catch {}
 /* Einstellungen je Geraet auch auf dem Server speichern (data/devices/<id>.json) */
@@ -2063,7 +2222,7 @@ function renderLayout() {
 const panelCache = {};
 function getPanel(id) {
   if (!panelCache[id]) {
-    const node = document.getElementById("tpl-" + id).content.firstElementChild.cloneNode(true);
+    const node = PANELS[id] && PANELS[id].custom ? buildCustomPanel(id) : document.getElementById("tpl-" + id).content.firstElementChild.cloneNode(true);
     panelCache[id] = node;
     initPanel(id, node);
   }
@@ -2117,7 +2276,8 @@ document.addEventListener("pointerdown", e => {
 function setEditing(on) { document.body.classList.toggle("editing", on); $("#btn-layout").classList.toggle("active", on); renderLayout(); }
 $("#btn-layout").onclick = () => setEditing(!document.body.classList.contains("editing"));
 $("#btn-layout-done").onclick = () => setEditing(false);
-$("#btn-reset-layout").onclick = () => { layout = structuredClone(DEFAULT_LAYOUT); saveLayout(); renderLayout(); syncSettingsUI(); toast("Layout zurückgesetzt"); };
+$("#btn-reset-layout").onclick = () => { jConfirm("Alle Kacheln zurück an ihren Standard-Platz? Eigene Kacheln bleiben erhalten (am Ende rechts).", { ok: "Zurücksetzen" }).then(y => { if (!y) return;
+  const keep = { custom: layout.custom || [], look: layout.look }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
 
 /* ================= Einstellungen ================= */
 const openDrawer = on => document.body.classList.toggle("drawer-open", on);
@@ -6561,6 +6721,393 @@ const S3L = (() => {
   };
 })();
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S3L.isOpen) { e.stopPropagation(); S3L.cancel(); } }, true);
+</script>
+<script>
+/* ================= Aufgeräumtes Menü + HUD-Designer =================
+   - Alle Funktionen stehen in ACTS. Angeheftete (settings.bar) stehen am PC oben in der Leiste,
+     am Handy im Menü "Mehr" als Favoriten. Der Rest liegt am PC unter "Funktionen", am Handy in Gruppen.
+   - Designer: Kacheln (an/aus, Reihenfolge, Spalte, Größe), Hinzufügen (eigene Kacheln), Leiste, Aussehen, Vorlagen. */
+const ACTS = [
+  { id: "mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", pc: '[data-act="mem-open"]', m: "mem" },
+  { id: "think", n: "Gedanken", i: "i-think", g: "jarvis", pc: '[data-act="th-open"]', m: "think", badge: "th" },
+  { id: "hist", n: "Verlauf", i: "i-hist", g: "jarvis", pc: '[data-act="hist-open"]', m: "hist" },
+  { id: "kg", n: "Gehirn", i: "i-net", g: "jarvis", pc: '[data-act="kg-open"]', m: "kg" },
+  { id: "doc", n: "Dokument", i: "i-clip", g: "jarvis", m: "doc" },
+  { id: "wb", n: "Weltblick", i: "i-globe", g: "tools", pc: '[data-act="wb-open"]', m: "wb" },
+  { id: "scan3d", n: "3D-Scan", i: "i-cube", g: "tools", pc: '[data-act="s3-open"]', m: "scan3d" },
+  { id: "wk", n: "Werkstatt", i: "i-tool", g: "tools", pc: '[data-act="wk-open"]', m: "wk", badge: "wk" },
+  { id: "screen", n: "Bildschirm", i: "i-screen", g: "tools", m: "screen" },
+  { id: "voice", n: "Stimme", i: "i-wave", g: "setup", pc: '[data-act="voice-lab"]', m: "voice" },
+  { id: "designer", n: "Designer", i: "i-brush", g: "setup", m: "designer" },
+  { id: "settings", n: "Einstellungen", i: "i-gear", g: "setup", m: "settings" },
+];
+const ACT_GROUPS = [["jarvis", "Jarvis"], ["tools", "Werkzeuge"], ["setup", "Anpassen"]];
+const ACT = id => ACTS.find(a => a.id === id);
+const DEFAULT_BAR = ["mem", "think", "hist"];
+const isMob = () => document.body.classList.contains("mobile");
+/* PC: settings.bar (oben in der Leiste), Handy: settings.mFav (Favoriten oben im Menü "Mehr") */
+const barKey = () => isMob() ? "mFav" : "bar";
+function barList(key = barKey()) { const b = Array.isArray(settings[key]) ? settings[key] : key === "bar" ? DEFAULT_BAR : []; return b.filter(id => ACT(id)); }
+function runAct(id) {
+  const a = ACT(id); if (!a) return;
+  if (id === "designer") return DS.open(true);
+  if (id === "screen" && !isMob()) return startMedia("screen");
+  let px = $("#act-proxy"); if (!px) { px = document.createElement("div"); px.id = "act-proxy"; px.hidden = true; document.body.appendChild(px); }
+  const b = document.createElement("button"); b.dataset.mact = a.m; px.appendChild(b); b.click(); b.remove();
+}
+const actBtn = (a, extra = "") => `<button data-aid="${a.id}" ${extra}><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}${a.badge ? `<span class="badge" id="m-${a.badge}-badge" hidden></span>` : ""}</button>`;
+
+/* ---- Handy: Menü "Mehr" in Gruppen ---- */
+function renderSheet() {
+  const box = $("#m-sheet-groups"); if (!box) return;
+  const fav = barList("mFav").filter(id => id !== "mem");
+  let h = "";
+  if (fav.length) h += `<div class="m-sec">Favoriten</div><div class="m-grid">${fav.map(id => actBtn(ACT(id))).join("")}</div>`;
+  for (const [g, gn] of ACT_GROUPS) {
+    const list = ACTS.filter(a => a.g === g && a.id !== "mem" && !fav.includes(a.id));
+    if (list.length) h += `<div class="m-sec">${gn}</div><div class="m-grid">${list.map(a => actBtn(a)).join("")}</div>`;
+  }
+  box.innerHTML = h;
+  for (const [src, dst] of [["th-badge", "m-th-badge"], ["wk-badge", "m-wk-badge"]]) { const s = $("#" + src), d = $("#" + dst); if (s && d) { d.hidden = s.hidden; d.textContent = s.textContent; } }
+}
+$("#m-sheet").addEventListener("click", e => { const b = e.target.closest("[data-aid]"); if (!b) return; mSheet(false); runAct(b.dataset.aid); });
+
+/* ---- PC: Leiste oben + Menü "Funktionen" ---- */
+function applyBar() {
+  const head = $("header .head-right"), anchor = $("#btn-apps"); if (!head || !anchor) return;
+  const bar = barList("bar");
+  for (const a of ACTS) {
+    if (a.id === "designer" || a.id === "settings") continue;
+    let el = a.pc ? head.querySelector(a.pc) : head.querySelector(`[data-aid="${a.id}"]`);
+    if (!el && bar.includes(a.id)) {
+      el = document.createElement("button"); el.className = "icon-btn"; el.dataset.aid = a.id; el.title = a.n;
+      el.innerHTML = `<svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}`; el.onclick = () => runAct(a.id);
+    }
+    if (el) el.hidden = !bar.includes(a.id);
+  }
+  for (const id of bar) { const a = ACT(id); if (!a || id === "designer" || id === "settings") continue; const el = a.pc ? head.querySelector(a.pc) : head.querySelector(`[data-aid="${id}"]`); if (el) head.insertBefore(el, anchor); }
+  renderSheet();
+}
+function appsPop(on) {
+  let p = $("#apps-pop");
+  if (on === undefined) on = !p || p.hidden;
+  if (!p) { p = document.createElement("div"); p.id = "apps-pop"; p.className = "apps-pop"; p.hidden = true; document.body.appendChild(p);
+    p.addEventListener("click", e => { const b = e.target.closest("[data-aid]"); if (b) { appsPop(false); runAct(b.dataset.aid); } else if (e.target.id === "ap-edit") { appsPop(false); DS.open(true, "bar"); } }); }
+  if (on) {
+    const bar = barList("bar");
+    p.innerHTML = ACT_GROUPS.map(([g, gn]) => `<h4>${gn}</h4><div class="ap-grid">${ACTS.filter(a => a.g === g).map(a => `<button data-aid="${a.id}" title="${escapeHtml(a.n)}"><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}${bar.includes(a.id) ? '<svg class="i pin"><use href="#i-star"/></svg>' : ""}</button>`).join("")}</div>`).join("")
+      + `<div class="ap-foot"><button class="small-btn" id="ap-edit">Leiste anpassen…</button></div>`;
+    const r = $("#btn-apps").getBoundingClientRect(); p.style.top = (r.bottom + 8) + "px"; p.style.right = Math.max(10, innerWidth - r.right) + "px";
+  }
+  p.hidden = !on; $("#btn-apps").classList.toggle("active", on);
+}
+$("#btn-apps").onclick = e => { e.stopPropagation(); appsPop(); };
+document.addEventListener("click", e => { const p = $("#apps-pop"); if (p && !p.hidden && !e.target.closest("#apps-pop") && !e.target.closest("#btn-apps")) appsPop(false); });
+
+/* ---- Aussehen ---- */
+const SWATCHES = [["Cyan", "#22d3ee"], ["Blau", "#3b82f6"], ["Violett", "#a78bfa"], ["Pink", "#f472b6"], ["Rot", "#f87171"], ["Orange", "#fb923c"], ["Gelb", "#facc15"], ["Grün", "#4ade80"], ["Weiß", "#e2e8f0"]];
+const LOOK_DEF = { accent: "#22d3ee", zoom: 100, alpha: 82, radius: 12, glow: false, compact: false };
+const look = () => Object.assign({}, LOOK_DEF, layout.look || {});
+function rgba(hex, a) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return null; const n = parseInt(m[1], 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`; }
+function applyLook() {
+  const L = look(), st = document.documentElement.style;
+  if (L.accent && L.accent.toLowerCase() !== LOOK_DEF.accent && rgba(L.accent, 1)) {
+    st.setProperty("--accent", L.accent); st.setProperty("--accent-dim", rgba(L.accent, .14)); st.setProperty("--line", rgba(L.accent, .16)); st.setProperty("--line-strong", rgba(L.accent, .40));
+  } else for (const k of ["--accent", "--accent-dim", "--line", "--line-strong"]) st.removeProperty(k);
+  if (+L.alpha !== LOOK_DEF.alpha) st.setProperty("--panel", `rgba(13, 24, 38, ${Math.min(1, Math.max(.2, L.alpha / 100))})`); else st.removeProperty("--panel");
+  if (+L.radius !== LOOK_DEF.radius) st.setProperty("--radius", L.radius + "px"); else st.removeProperty("--radius");
+  const g = $("#grid"); if (g) g.style.zoom = +L.zoom !== 100 ? String(L.zoom / 100) : "";
+  document.body.classList.toggle("look-glow", !!L.glow); document.body.classList.toggle("look-compact", !!L.compact);
+}
+function setLook(k, v) { layout.look = Object.assign(look(), { [k]: v }); saveLayout(); applyLook(); syncLookUI(); }
+function syncLookUI() {
+  const L = look();
+  $("#ds-swatches").innerHTML = SWATCHES.map(([n, c]) => `<button title="${n}" data-col="${c}" style="background:${c}" class="${L.accent.toLowerCase() === c ? "on" : ""}"></button>`).join("");
+  $("#ds-accent").value = L.accent;
+  for (const [k, u] of [["zoom", " %"], ["alpha", " %"], ["radius", " px"]]) { $("#ds-" + k).value = L[k]; $(`#ds-${k}-v`).textContent = L[k] + u; }
+  $("#ds-glow").checked = !!L.glow; $("#ds-compact").checked = !!L.compact;
+}
+$("#ds-swatches").onclick = e => { const b = e.target.closest("[data-col]"); if (b) setLook("accent", b.dataset.col); };
+$("#ds-accent").oninput = e => setLook("accent", e.target.value);
+for (const k of ["zoom", "alpha", "radius"]) $("#ds-" + k).oninput = e => setLook(k, +e.target.value);
+$("#ds-glow").onchange = e => setLook("glow", e.target.checked);
+$("#ds-compact").onchange = e => setLook("compact", e.target.checked);
+$("#ds-look-reset").onclick = () => { delete layout.look; saveLayout(); applyLook(); syncLookUI(); toast("Aussehen zurückgesetzt"); };
+
+/* ---- Eigene Kacheln ---- */
+const CTYPES = [
+  { t: "cmds", n: "Schnellbefehle", d: "Knöpfe, die Jarvis einen Satz schicken, z. B. „Wie wird das Wetter?“" },
+  { t: "launch", n: "Schnellstart", d: "Knöpfe für Funktionen wie Weltblick, 3D-Scan oder Werkstatt." },
+  { t: "web", n: "Webseite", d: "Eine Seite direkt im HUD, z. B. ein Dashboard." },
+  { t: "image", n: "Bild / Kamera", d: "Bild-Adresse, die sich selbst neu lädt, z. B. ein Kamera-Schnappschuss." },
+  { t: "note", n: "Notiz", d: "Freier Text, direkt in der Kachel schreiben." },
+  { t: "plugin", n: "Werkstatt-Funktion", d: "Fenster einer Funktion, die Jarvis selbst gebaut hat." },
+];
+const okUrl = u => /^(https?:\/\/[^\s]+|\/[^\s]*)$/i.test(String(u || "").trim());
+const bust = u => u + (u.includes("?") ? "&" : "?") + "_t=" + Date.now();
+function fillCustom(s, d) {
+  const body = s.querySelector(".panel-body"), acts = s.querySelector(".ct-acts"); if (!body || !acts) return;
+  s.dataset.filled = "1"; clearInterval(s._t); body.innerHTML = ""; acts.innerHTML = "";
+  const btn = (icon, title, fn) => { const b = document.createElement("button"); b.className = "small-btn"; b.title = title; b.innerHTML = `<svg class="i"><use href="#${icon}"/></svg>`; b.onclick = e => { e.stopPropagation(); fn(); }; acts.appendChild(b); };
+  if (d.type === "web" || d.type === "plugin") {
+    const url = d.type === "plugin" ? `/j/x/${encodeURIComponent(d.slug || "")}/` : d.url;
+    if (!url || (d.type === "web" && !okUrl(url))) { body.innerHTML = '<span class="ct-empty">Keine gültige Adresse. Im Designer bearbeiten.</span>'; return; }
+    const f = document.createElement("iframe"); f.src = url; f.style.height = Math.min(1400, Math.max(120, +d.h || 360)) + "px"; f.loading = "lazy";
+    f.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"); f.referrerPolicy = "no-referrer";
+    body.appendChild(f);
+    if (d.type === "web") { const h = document.createElement("div"); h.className = "hint"; h.style.marginTop = "6px"; h.textContent = "Bleibt leer? Die Seite erlaubt keine Einbettung. Dann oben auf ↗ tippen."; body.appendChild(h); }
+    btn("i-refresh", "Neu laden", () => { f.src = url; });
+    btn("i-link", "In neuem Fenster öffnen", () => window.open(url, "_blank", "noopener"));
+  } else if (d.type === "image") {
+    if (!okUrl(d.url)) { body.innerHTML = '<span class="ct-empty">Keine gültige Bild-Adresse. Im Designer bearbeiten.</span>'; return; }
+    const img = document.createElement("img"); img.className = "ct-img"; img.alt = d.name || ""; img.src = bust(d.url); img.onclick = () => window.open(d.url, "_blank", "noopener");
+    img.onerror = () => { img.alt = "Bild nicht erreichbar"; }; body.appendChild(img);
+    const every = Math.max(0, +d.every || 0);
+    if (every) s._t = setInterval(() => { if (!s.isConnected) return clearInterval(s._t); if (!s.hidden && document.visibilityState === "visible") img.src = bust(d.url); }, Math.max(5, every) * 1000);
+    btn("i-refresh", "Neu laden", () => { img.src = bust(d.url); });
+  } else if (d.type === "note") {
+    const ta = document.createElement("textarea"); ta.className = "ct-note"; ta.placeholder = "Hier schreiben…"; ta.value = d.text || ""; let t;
+    ta.oninput = () => { clearTimeout(t); t = setTimeout(() => { const c = layout.custom.find(x => x.id === d.id); if (c) { c.text = ta.value.slice(0, 20000); saveLayout(); } }, 600); };
+    body.appendChild(ta);
+  } else if (d.type === "cmds") {
+    const w = document.createElement("div"); w.className = "ct-btns";
+    for (const c of (d.cmds || [])) { const b = document.createElement("button"); b.innerHTML = '<svg class="i"><use href="#i-bolt"/></svg>'; b.append(c); b.onclick = () => { if (isMob()) setMobileTab("chat"); send(c); }; w.appendChild(b); }
+    if (!w.children.length) w.innerHTML = '<span class="ct-empty">Noch keine Befehle. Im Designer bearbeiten.</span>';
+    body.appendChild(w);
+  } else if (d.type === "launch") {
+    const w = document.createElement("div"); w.className = "ct-btns";
+    w.innerHTML = (d.acts || []).map(ACT).filter(Boolean).map(a => `<button data-run="${a.id}"><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}</button>`).join("") || '<span class="ct-empty">Noch keine Funktionen gewählt.</span>';
+    w.onclick = e => { const b = e.target.closest("[data-run]"); if (b) runAct(b.dataset.run); };
+    body.appendChild(w);
+  }
+}
+function rebuildCustom(id) {
+  const old = panelCache[id]; if (!old) return;
+  const n = buildCustomPanel(id); n.hidden = old.hidden; n.className = old.className; n.style.order = old.style.order;
+  const ctl = old.querySelector(".m-sort-ctl"); if (ctl) n.querySelector(".panel-head").appendChild(ctl);
+  clearInterval(old._t); old.replaceWith(n); panelCache[id] = n;
+}
+function addCustom(d, col) {
+  d.id = "c-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  layout.custom.push(d); registerCustomPanels();
+  for (const c of ["left", "center", "right"]) layout[c] = layout[c].filter(x => x !== d.id);
+  (layout[col] || layout.right).unshift(d.id);
+  layout.mOrder = [d.id, ...(layout.mOrder || []).filter(x => x !== d.id)];
+  if (Array.isArray(layout.mHidden)) layout.mHidden = layout.mHidden.filter(x => x !== d.id);
+  saveLayout(); renderLayout(); try { applyMobileTiles(); } catch {}
+  toast(isMob() ? `„${d.name}“ hinzugefügt: unten unter Kacheln` : `„${d.name}“ hinzugefügt`);
+}
+function delCustom(id) {
+  const d = layout.custom.find(c => c.id === id); if (!d) return;
+  jConfirm(`Kachel „${d.name}“ löschen?`, { ok: "Löschen", danger: true }).then(y => {
+    if (!y) return;
+    layout.custom = layout.custom.filter(c => c.id !== id);
+    for (const k of ["left", "center", "right", "hidden", "mOrder", "mHidden"]) if (Array.isArray(layout[k])) layout[k] = layout[k].filter(x => x !== id);
+    if (layout.size) delete layout.size[id];
+    const el = panelCache[id]; if (el) { clearInterval(el._t); el.remove(); delete panelCache[id]; }
+    registerCustomPanels(); saveLayout(); renderLayout(); try { applyMobileTiles(); } catch {} DS.refresh(); toast("Kachel gelöscht");
+  });
+}
+
+/* ---- Designer ---- */
+const DS = (() => {
+  const S = { tab: "tiles", plugins: null, presets: null };
+  const panelName = id => (PANELS[id] && PANELS[id].name) || id;
+  const panelIcon = id => { if (PANELS[id] && PANELS[id].custom) { const d = layout.custom.find(c => c.id === id); return CT_ICON[d && d.type] || "i-layout"; }
+    const el = panelCache[id] || (document.getElementById("tpl-" + id) || {}).content; const u = el && el.querySelector(".panel-head .title use"); return u ? u.getAttribute("href").slice(1) : "i-layout"; };
+  function applyPanels() {
+    const sz = layout.size || {};
+    for (const id of Object.keys(panelCache)) { const el = panelCache[id]; el.classList.toggle("sz-s", sz[id] === "s"); el.classList.toggle("sz-l", sz[id] === "l"); }
+  }
+  function tileRow(id, on, opts) {
+    const custom = PANELS[id] && PANELS[id].custom, sz = (layout.size || {})[id] || "";
+    return `<div class="ds-tile ${on ? "" : "off"}" data-id="${id}">
+      <input type="checkbox" class="switch" data-t="on" ${on ? "checked" : ""} title="Anzeigen">
+      <span class="nm"><svg class="i"><use href="#${panelIcon(id)}"/></svg>${escapeHtml(panelName(id))}</span>
+      <button class="mv" data-t="up" title="Nach oben">▲</button><button class="mv" data-t="down" title="Nach unten">▼</button>
+      ${opts.col ? `<select data-t="col" title="Spalte"><option value="left">Links</option><option value="center">Mitte</option><option value="right">Rechts</option></select>` : ""}
+      ${id === "core" || id === "chat" ? "" : `<select data-t="size" title="Größe"><option value="">Auto</option><option value="s" ${sz === "s" ? "selected" : ""}>Klein</option><option value="l" ${sz === "l" ? "selected" : ""}>Groß</option></select>`}
+      ${custom ? `<button class="mv" data-t="edit" title="Bearbeiten"><svg class="i"><use href="#i-brush"/></svg></button><button class="mv" data-t="del" title="Löschen"><svg class="i"><use href="#i-x"/></svg></button>` : ""}
+    </div>`;
+  }
+  function renderTiles() {
+    const box = $("#ds-tiles"); if (!box) return;
+    if (isMob()) {
+      try { applyMobileTiles(); } catch {}
+      $("#ds-tiles-hint").textContent = "Reihenfolge und Auswahl für den Reiter „Kacheln“ an diesem Handy.";
+      box.innerHTML = (layout.mOrder || []).map(id => tileRow(id, !(layout.mHidden || []).includes(id), {})).join("");
+    } else {
+      $("#ds-tiles-hint").textContent = "Schalter = anzeigen. Mit ▲▼ oder am Griff ⋮⋮ der Kachel ziehen. Spalte und Größe je Kachel wählbar.";
+      box.innerHTML = [["left", "Links"], ["center", "Mitte"], ["right", "Rechts"]].map(([c, n]) => `<h3>${n}</h3>` + (layout[c].map(id => tileRow(id, !layout.hidden.includes(id), { col: true })).join("") || '<p class="hint">leer</p>')).join("");
+      box.querySelectorAll('select[data-t="col"]').forEach(s => { s.value = ["left", "center", "right"].find(c => layout[c].includes(s.closest(".ds-tile").dataset.id)); });
+    }
+  }
+  function tileAct(id, t, v) {
+    if (t === "edit") return showForm(layout.custom.find(c => c.id === id));
+    if (t === "del") return delCustom(id);
+    if (t === "size") { layout.size = Object.assign({}, layout.size, { [id]: v }); if (!v) delete layout.size[id]; saveLayout(); applyPanels(); return; }
+    if (isMob()) { mSortAct(id, t === "on" ? "on" : t, v); renderTiles(); return; }
+    if (t === "on") layout.hidden = v ? layout.hidden.filter(x => x !== id) : [...layout.hidden, id];
+    else if (t === "col") { for (const c of ["left", "center", "right"]) layout[c] = layout[c].filter(x => x !== id); layout[v].push(id); }
+    else { const c = ["left", "center", "right"].find(c => layout[c].includes(id)), o = layout[c], i = o.indexOf(id), j = t === "up" ? i - 1 : i + 1;
+      if (j >= 0 && j < o.length) [o[i], o[j]] = [o[j], o[i]]; }
+    saveLayout(); renderLayout(); if (t === "on" && v) try { refreshPanels(); } catch {}
+  }
+  $("#ds-tiles").addEventListener("click", e => { const b = e.target.closest("button[data-t]"); if (b) tileAct(b.closest(".ds-tile").dataset.id, b.dataset.t); });
+  $("#ds-tiles").addEventListener("change", e => { const t = e.target.dataset.t; if (t) tileAct(e.target.closest(".ds-tile").dataset.id, t, t === "on" ? e.target.checked : e.target.value); });
+
+  /* Hinzufügen */
+  function renderAdd() {
+    $("#ds-add-form").hidden = true; $("#ds-add-main").hidden = false;
+    $("#ds-types").innerHTML = CTYPES.map(c => `<button data-ct="${c.t}"><b><svg class="i"><use href="#${CT_ICON[c.t]}"/></svg>${c.n}</b><small>${c.d}</small></button>`).join("");
+    const hid = isMob() ? (layout.mHidden || []) : layout.hidden.filter(id => id !== "core");
+    $("#ds-hidden-list").innerHTML = hid.filter(id => PANELS[id]).map(id => `<div class="ds-tile" data-id="${id}"><span class="nm"><svg class="i"><use href="#${panelIcon(id)}"/></svg>${escapeHtml(panelName(id))}</span><button class="small-btn" data-show="${id}">Einblenden</button></div>`).join("") || '<p class="hint">Alle Kacheln sind sichtbar.</p>';
+    loadPlugins();
+  }
+  async function loadPlugins() {
+    try { const d = await (await fetch("/j/selfbuild", { cache: "no-store" })).json(); S.plugins = (d.plugins || []).filter(p => p.page && p.on); }
+    catch { S.plugins = null; }
+    const box = $("#ds-plugins"); if (!box) return;
+    if (!S.plugins) { box.innerHTML = '<p class="hint">Server nicht erreichbar.</p>'; return; }
+    box.innerHTML = S.plugins.map(p => `<div class="ds-tile"><span class="nm"><svg class="i"><use href="#i-tool"/></svg>${escapeHtml(p.name)}</span><button class="small-btn" data-plug="${escapeHtml(p.slug)}">Als Kachel</button></div>`).join("")
+      || '<p class="hint">Noch keine Werkstatt-Funktion mit eigenem Fenster. Sag z. B. „Jarvis, bau dir eine Funktion, die … anzeigt“.</p>';
+  }
+  $("#ds-add-main").addEventListener("click", e => {
+    const ct = e.target.closest("[data-ct]"); if (ct) return showForm(null, ct.dataset.ct);
+    const sh = e.target.closest("[data-show]");
+    if (sh) { const id = sh.dataset.show; if (isMob()) mSortAct(id, "on", true); else { layout.hidden = layout.hidden.filter(x => x !== id); saveLayout(); renderLayout(); try { refreshPanels(); } catch {} } toast(`„${panelName(id)}“ eingeblendet`); renderAdd(); }
+    const pl = e.target.closest("[data-plug]");
+    if (pl) { const p = (S.plugins || []).find(x => x.slug === pl.dataset.plug); if (p) addCustom({ type: "plugin", name: p.name, slug: p.slug, h: 420 }, "right"); }
+  });
+  function showForm(d, type) {
+    const edit = !!d; type = edit ? d.type : type; d = d || {};
+    const T = CTYPES.find(c => c.t === type); if (!T) return;
+    if (S.tab !== "add") setTab("add", true);
+    $("#ds-add-main").hidden = true; const f = $("#ds-add-form"); f.hidden = false; f.className = "ds-form";
+    let h = `<h3>${edit ? "Kachel bearbeiten" : "Neue Kachel"}: ${T.n}</h3><p class="hint">${T.d}</p>
+      <label class="f">Name</label><input type="text" id="cf-name" maxlength="40" value="${escapeHtml(d.name || T.n)}">`;
+    if (type === "web") h += `<label class="f">Adresse</label><input type="text" id="cf-url" placeholder="https://…" value="${escapeHtml(d.url || "")}">
+      <label class="f">Höhe in Pixel</label><input type="number" id="cf-h" min="120" max="1400" step="20" value="${+d.h || 360}">`;
+    if (type === "image") h += `<label class="f">Bild-Adresse</label><input type="text" id="cf-url" placeholder="https://…/snapshot.jpg" value="${escapeHtml(d.url || "")}">
+      <label class="f">Neu laden alle … Sekunden (0 = nie)</label><input type="number" id="cf-every" min="0" max="3600" value="${d.every ?? 30}">`;
+    if (type === "cmds") h += `<label class="f">Befehle, einer pro Zeile (max. 12)</label><textarea id="cf-cmds" placeholder="Wie wird das Wetter heute?\nWas steht heute an?\nMach das Licht im Wohnzimmer an">${escapeHtml((d.cmds || []).join("\n"))}</textarea>`;
+    if (type === "launch") h += `<label class="f">Funktionen</label><div class="ds-checks">${ACTS.map(a => `<label><input type="checkbox" value="${a.id}" ${(d.acts || []).includes(a.id) ? "checked" : ""}>${escapeHtml(a.n)}</label>`).join("")}</div>`;
+    if (type === "plugin") h += `<label class="f">Werkstatt-Funktion</label><select id="cf-slug">${(S.plugins || []).map(p => `<option value="${escapeHtml(p.slug)}" ${p.slug === d.slug ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("") || (d.slug ? `<option value="${escapeHtml(d.slug)}">${escapeHtml(d.slug)}</option>` : '<option value="">(keine vorhanden)</option>')}</select>
+      <label class="f">Höhe in Pixel</label><input type="number" id="cf-h" min="120" max="1400" step="20" value="${+d.h || 420}">`;
+    if (!edit && !isMob()) h += `<label class="f">Spalte</label><select id="cf-col"><option value="left">Links</option><option value="center">Mitte</option><option value="right" selected>Rechts</option></select>`;
+    h += `<p class="hint" id="cf-err"></p><div class="acts"><button id="cf-cancel">Abbrechen</button><button class="pri" id="cf-ok">${edit ? "Speichern" : "Hinzufügen"}</button></div>`;
+    f.innerHTML = h;
+    $("#cf-cancel").onclick = () => renderAdd();
+    $("#cf-ok").onclick = () => {
+      const v = id => ($("#" + id) || {}).value, err = m => { $("#cf-err").textContent = m; };
+      const nd = { type, name: (v("cf-name") || T.n).trim().slice(0, 40) || T.n };
+      if (type === "web" || type === "image") { nd.url = (v("cf-url") || "").trim(); if (!okUrl(nd.url)) return err("Bitte eine Adresse mit https:// eingeben."); }
+      if (type === "web") nd.h = Math.min(1400, Math.max(120, +v("cf-h") || 360));
+      if (type === "image") nd.every = Math.min(3600, Math.max(0, +v("cf-every") || 0));
+      if (type === "cmds") { nd.cmds = (v("cf-cmds") || "").split("\n").map(x => x.trim()).filter(Boolean).slice(0, 12).map(x => x.slice(0, 200)); if (!nd.cmds.length) return err("Mindestens einen Befehl eintragen."); }
+      if (type === "launch") { nd.acts = [...f.querySelectorAll(".ds-checks input:checked")].map(i => i.value); if (!nd.acts.length) return err("Mindestens eine Funktion wählen."); }
+      if (type === "plugin") { nd.slug = v("cf-slug"); nd.h = Math.min(1400, Math.max(120, +v("cf-h") || 420)); if (!nd.slug) return err("Keine Werkstatt-Funktion gewählt."); }
+      if (type === "note") nd.text = d.text || "";
+      if (edit) { Object.assign(d, nd); registerCustomPanels(); rebuildCustom(d.id); saveLayout(); renderLayout(); toast("Kachel gespeichert"); setTab("tiles"); }
+      else { addCustom(nd, v("cf-col") || "right"); renderAdd(); }
+    };
+  }
+
+  /* Leiste */
+  function renderBar() {
+    $("#ds-bar-hint").textContent = isMob() ? "Mit ★ angeheftete Funktionen stehen im Menü „Mehr“ ganz oben als Favoriten. Reihenfolge mit ▲▼." : "Mit ★ angeheftete Funktionen stehen oben in der Leiste. Alle anderen findest du unter „Funktionen“. Reihenfolge mit ▲▼.";
+    const bar = barList(), list = [...bar.map(ACT), ...ACTS.filter(a => !bar.includes(a.id))];
+    $("#ds-bar").innerHTML = list.map(a => { const on = bar.includes(a.id), fixed = !isMob() && (a.id === "designer" || a.id === "settings");
+      return `<div class="ds-tile ${on || fixed ? "" : "off"}" data-id="${a.id}"><button class="mv" data-b="pin" title="${on ? "Lösen" : "Anheften"}" ${fixed ? "disabled" : ""}>${on || fixed ? "★" : "☆"}</button>
+        <span class="nm"><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}${fixed ? ' <small class="hint">(immer oben)</small>' : ""}</span>
+        ${on ? '<button class="mv" data-b="up">▲</button><button class="mv" data-b="down">▼</button>' : ""}</div>`; }).join("");
+  }
+  $("#ds-bar").addEventListener("click", e => {
+    const b = e.target.closest("[data-b]"); if (!b) return;
+    const id = b.closest(".ds-tile").dataset.id, bar = barList(), i = bar.indexOf(id);
+    if (b.dataset.b === "pin") { if (i >= 0) bar.splice(i, 1); else bar.push(id); }
+    else { const j = b.dataset.b === "up" ? i - 1 : i + 1; if (i >= 0 && j >= 0 && j < bar.length) [bar[i], bar[j]] = [bar[j], bar[i]]; }
+    settings[barKey()] = bar; saveSettings(); applyBar(); renderBar();
+  });
+
+  /* Vorlagen */
+  const snapshot = () => ({ layout: structuredClone(layout), bar: barList("bar"), mFav: barList("mFav") });
+  async function applySnapshot(p) {
+    if (!p || typeof p.layout !== "object") return toast("Vorlage ist ungültig");
+    layout = Object.assign(structuredClone(DEFAULT_LAYOUT), p.layout);
+    if (Array.isArray(p.bar)) settings.bar = p.bar.filter(id => ACT(id));
+    if (Array.isArray(p.mFav)) settings.mFav = p.mFav.filter(id => ACT(id));
+    localStorage.setItem("jarvis.layout", JSON.stringify(layout)); localStorage.setItem("jarvis.settings", JSON.stringify(settings));
+    try { await fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }); } catch {}
+    toast("Vorlage geladen"); setTimeout(() => location.reload(), 400);
+  }
+  async function renderPresets() {
+    const box = $("#ds-presets");
+    try { S.presets = (await (await fetch("/j/hud/presets", { cache: "no-store" })).json()).presets || []; }
+    catch { box.innerHTML = '<p class="hint">Server nicht erreichbar.</p>'; return; }
+    box.innerHTML = S.presets.map((p, i) => `<div class="ds-preset"><span class="nm">${escapeHtml(p.name)}<small>${p.device ? escapeHtml(p.device) + " · " : ""}${new Date(p.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</small></span>
+      <button class="small-btn" data-pl="${i}">Laden</button><button class="small-btn" data-pd="${i}">Löschen</button></div>`).join("") || '<p class="hint">Noch keine Vorlagen gespeichert.</p>';
+  }
+  $("#ds-presets").addEventListener("click", e => {
+    const l = e.target.closest("[data-pl]"), d = e.target.closest("[data-pd]");
+    if (l) { const p = S.presets[+l.dataset.pl]; jConfirm(`Dieses Gerät auf die Vorlage „${p.name}“ umstellen?`, { ok: "Laden" }).then(y => { if (y) applySnapshot(p); }); }
+    if (d) { const p = S.presets[+d.dataset.pd]; jConfirm(`Vorlage „${p.name}“ löschen?`, { ok: "Löschen", danger: true }).then(async y => { if (!y) return; await fetch("/j/hud/presets/" + encodeURIComponent(p.name), { method: "DELETE" }).catch(() => {}); renderPresets(); }); }
+  });
+  $("#ds-preset-save").onclick = async () => {
+    const name = $("#ds-preset-name").value.trim(); if (!name) return toast("Bitte einen Namen eingeben");
+    if ((S.presets || []).some(p => p.name === name) && !(await jConfirm(`Vorlage „${name}“ überschreiben?`, { ok: "Überschreiben" }))) return;
+    try { const r = await fetch("/j/hud/presets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, ...snapshot() }) }); if (!r.ok) throw 0; toast(`Vorlage „${name}“ gespeichert`); $("#ds-preset-name").value = ""; }
+    catch { toast("Speichern hat nicht geklappt"); }
+    renderPresets();
+  };
+  $("#ds-export").onclick = () => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({ jarvis_hud: 1, ...snapshot() }, null, 1)], { type: "application/json" }));
+    a.download = `jarvis-hud-${DEVICE_ID}.json`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  };
+  $("#ds-import").onclick = () => $("#ds-import-f").click();
+  $("#ds-import-f").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    try { const p = JSON.parse(await f.text()); if (!p.jarvis_hud) throw 0; if (await jConfirm("HUD dieses Geräts durch die Datei ersetzen?", { ok: "Laden" })) applySnapshot(p); }
+    catch { toast("Das ist keine Jarvis-HUD-Datei"); }
+  };
+
+  /* Öffnen, Reiter */
+  function setTab(t, keepForm) {
+    S.tab = t;
+    document.querySelectorAll("#ds [data-dstab]").forEach(b => b.classList.toggle("on", b.dataset.dstab === t));
+    document.querySelectorAll("#ds [data-dspane]").forEach(p => p.hidden = p.dataset.dspane !== t);
+    if (t === "tiles") renderTiles(); else if (t === "add") { if (!keepForm) renderAdd(); } else if (t === "bar") renderBar(); else if (t === "look") { syncLookUI(); try { syncSettingsUI(); } catch {} } else if (t === "presets") renderPresets();
+  }
+  document.querySelector("#ds .ds-tabs").addEventListener("click", e => { const b = e.target.closest("[data-dstab]"); if (b) setTab(b.dataset.dstab); });
+  function open(on, tab) {
+    const was = document.body.classList.contains("ds-open");
+    document.body.classList.toggle("ds-open", on); $("#ds").hidden = !on; $("#ds-bg").hidden = !on;
+    if (!isMob() && on !== was) setEditing(on);
+    $("#btn-layout").classList.toggle("active", on);
+    if (on) { mSheet(false); setTab(tab || S.tab); }
+  }
+  $("#ds-close").onclick = $("#ds-bg").onclick = () => open(false);
+  return {
+    open, applyPanels, fillCustom,
+    refresh() { if (document.body.classList.contains("ds-open")) setTab(S.tab, S.tab === "add" && !$("#ds-add-form").hidden); },
+    renderTiles, get tab() { return S.tab; },
+  };
+})();
+window.DS = DS;
+$("#btn-layout").onclick = () => DS.open(!document.body.classList.contains("ds-open"));
+$("#btn-layout-done").onclick = () => DS.open(false);
+document.addEventListener("click", e => {
+  if (e.target.closest('[data-mact="designer"]')) DS.open(true);
+  if (e.target.closest('[data-act="ds-open"]')) { openDrawer(false); DS.open(true); }
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") { if (document.body.classList.contains("ds-open")) DS.open(false); appsPop(false); } });
+/* Layout neu gezeichnet (Ziehen, Schalter …): Größen anwenden, Liste im Designer nachziehen */
+{ const _rl = renderLayout; renderLayout = function () { _rl.apply(this, arguments); DS.applyPanels(); if (DS.tab === "tiles" && document.body.classList.contains("ds-open")) DS.renderTiles(); }; }
+/* Bereits gezeichnete eigene Kacheln jetzt füllen (sie wurden vor diesem Teil gebaut) */
+for (const id of Object.keys(panelCache)) { const el = panelCache[id]; if (PANELS[id] && PANELS[id].custom && !el.dataset.filled) fillCustom(el, layout.custom.find(c => c.id === id) || {}); }
+/* Handy/PC wechselt: Designer-Inhalt anpassen */
+addEventListener("resize", () => { clearTimeout(applyBar._r); applyBar._r = setTimeout(() => DS.refresh(), 200); });
+applyLook(); applyBar(); DS.applyPanels();
 </script>
 </body>
 </html>
