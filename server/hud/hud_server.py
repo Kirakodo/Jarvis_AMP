@@ -1883,6 +1883,14 @@ async def secrets_test(request: Request):
             first = next(iter(errs.items()))
             msg = f"Keine Antwort ({', '.join(tried)}). Fehler bei {first[0]}: {first[1][:200]}"
         return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
+    if what == "meshy":
+        if not s.get("meshy_key"):
+            return JSONResponse({"ok": False, "msg": "Kein Schlüssel eingetragen."})
+        try:
+            b = await _meshy("GET", "/openapi/v1/balance", s["meshy_key"])
+            return JSONResponse({"ok": True, "msg": f"Verbunden. Guthaben: {b.get('balance', '?')} Credits"})
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "msg": str(exc)[:200]})
     if what == "whatsapp":
         ok, msg = await push_whatsapp("Jarvis: Test erfolgreich. WhatsApp-Benachrichtigungen sind eingerichtet.", force=True)
         return JSONResponse({"ok": ok, "msg": msg})
@@ -10032,6 +10040,342 @@ async def weltblick_ask(request: Request):
     if not WB_URL:
         return JSONResponse({"say": "Der Weltblick ist auf dem Server nicht eingerichtet.", "weltblick": ""})
     return JSONResponse(await weltblick_agent(text, []))
+
+
+# ---------------- 3D-Scan: Fotos eines Objekts -> 3D-Modell (STL/3MF/GLB) fuer Slicer und 3D-Drucker ----------------
+# Die Fotos (1-4, rundum) gehen an Meshy (Cloud-KI, eigener API-Schluessel in Einstellungen > Verbindungen).
+# Meshy liefert ein GLB. Der Server macht daraus druckfertige Dateien: Z nach oben, auf die Druckplatte gestellt,
+# mittig, auf die gewuenschte Groesse in mm skaliert. Alles liegt in data/scans/<id>/.
+import zipfile as _zipfile
+
+SCAN_DIR = DATA_DIR / "scans"
+MESHY_API = os.environ.get("JARVIS_MESHY_API", "https://api.meshy.ai").rstrip("/")
+SCAN_MAX_IMAGES = 4
+SCAN_FORMATS = {"stl": "model/stl", "3mf": "model/3mf", "glb": "model/gltf-binary", "png": "image/png"}
+SECRET_FIELDS |= {"meshy_key"}
+_scan_tasks: dict[str, asyncio.Task] = {}
+
+
+def _scan_path(sid: str) -> Path | None:
+    if not _re.fullmatch(r"[a-f0-9]{12}", sid or ""):
+        return None
+    return SCAN_DIR / sid
+
+
+def _scan_load(sid: str) -> dict | None:
+    p = _scan_path(sid)
+    try:
+        return _json.loads((p / "scan.json").read_text(encoding="utf-8")) if p else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _scan_save(job: dict) -> None:
+    p = SCAN_DIR / job["id"]
+    p.mkdir(parents=True, exist_ok=True)
+    tmp = p / "scan.tmp"
+    tmp.write_text(_json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p / "scan.json")
+
+
+def _scan_public(job: dict) -> dict:
+    keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
+            "images", "texture", "watertight", "triangles")
+    return {k: job.get(k) for k in keys}
+
+
+def _scan_image_data_uri(raw: bytes) -> str:
+    """Foto verkleinern (max. 1600 px, JPEG) und als data-URI an Meshy geben. Ohne Pillow: Original."""
+    try:
+        from PIL import Image, ImageOps  # noqa: PLC0415
+        try:
+            import pillow_heif  # noqa: PLC0415
+            pillow_heif.register_heif_opener()
+        except Exception:  # noqa: BLE001
+            pass
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+        im.thumbnail((1600, 1600))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=88)
+        raw, mime = buf.getvalue(), "image/jpeg"
+    except Exception:  # noqa: BLE001
+        mime = "image/png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode(raw).decode()
+
+
+def _write_3mf(vertices, faces, name: str) -> bytes:
+    """Minimale 3MF-Datei (Einheit mm), ohne Zusatzpakete. Wird von PrusaSlicer, OrcaSlicer, Bambu, Cura gelesen."""
+    from xml.sax.saxutils import quoteattr  # noqa: PLC0415
+    vs = "".join(f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>' for x, y, z in vertices)
+    ts = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in faces)
+    model = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+             '<model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             f'<metadata name="Title">{_html_escape(name)}</metadata><metadata name="Application">Jarvis</metadata>'
+             f'<resources><object id="1" type="model" name={quoteattr(name)}><mesh><vertices>{vs}</vertices>'
+             f'<triangles>{ts}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>')
+    ctypes = ('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+              '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+              '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+    buf = io.BytesIO()
+    with _zipfile.ZipFile(buf, "w", _zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ctypes)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("3D/3dmodel.model", model)
+    return buf.getvalue()
+
+
+def _html_escape(s: str) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _scan_export(job: dict) -> None:
+    """GLB -> druckfertig (Z oben, auf der Platte, mittig, Groesse in mm) -> STL + 3MF. Laeuft im Thread."""
+    import trimesh  # noqa: PLC0415
+    p = SCAN_DIR / job["id"]
+    mesh = trimesh.load(str(p / "model.glb"), file_type="glb", force="mesh")
+    if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
+        raise ValueError("Das Modell enthält keine Flächen.")
+    mesh.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))  # glTF: Y oben -> Druck: Z oben
+    mesh.merge_vertices()
+    mesh.update_faces(mesh.nondegenerate_faces())
+    mesh.remove_unreferenced_vertices()
+    try:
+        trimesh.repair.fix_normals(mesh)
+        trimesh.repair.fill_holes(mesh)
+    except Exception:  # noqa: BLE001
+        pass
+    ext = mesh.extents
+    longest = float(max(ext)) or 1.0
+    mesh.apply_scale(float(job.get("size_mm") or 100) / longest)
+    lo, hi = mesh.bounds
+    mesh.apply_translation([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    (p / "model.stl").write_bytes(mesh.export(file_type="stl"))
+    (p / "model.3mf").write_bytes(_write_3mf(mesh.vertices, mesh.faces, job.get("name") or "Scan"))
+    job["dims_mm"] = [round(float(v), 1) for v in mesh.extents]
+    job["watertight"] = bool(mesh.is_watertight)
+    job["triangles"] = int(len(mesh.faces))
+    job["files"] = [f for f in ("stl", "3mf", "glb", "png") if (p / f"model.{f}").exists()]
+
+
+async def _meshy(method: str, path: str, key: str, body: dict | None = None) -> dict:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=15.0)) as c:
+        r = await c.request(method, MESHY_API + path, json=body, headers={"Authorization": f"Bearer {key}"})
+    if r.status_code >= 400:
+        try:
+            det = r.json().get("message") or r.text
+        except Exception:  # noqa: BLE001
+            det = r.text
+        hint = {401: "Schlüssel ungültig", 402: "Guthaben bei Meshy aufgebraucht", 429: "zu viele Anfragen, kurz warten"}.get(r.status_code, "")
+        raise RuntimeError(f"Meshy HTTP {r.status_code}{' (' + hint + ')' if hint else ''}: {str(det)[:200]}")
+    return r.json()
+
+
+async def _scan_run(sid: str) -> None:
+    job = _scan_load(sid)
+    if not job:
+        return
+    p = SCAN_DIR / sid
+
+    def upd(**kw) -> None:
+        job.update(kw)
+        _scan_save(job)
+        emit("scan3d", _scan_public(job))
+
+    try:
+        key = _secrets_load().get("meshy_key", "")
+        if not key:
+            raise RuntimeError("Kein Meshy-Schlüssel. Einstellungen → Verbindungen → 3D-Scan.")
+        if not job.get("task"):
+            imgs = sorted(p.glob("foto-*"))
+            uris = [await asyncio.to_thread(_scan_image_data_uri, f.read_bytes()) for f in imgs]
+            opts = {"should_remesh": True, "topology": "triangle", "target_polycount": 100000,
+                    "should_texture": bool(job.get("texture")), "enable_pbr": False}
+            if len(uris) == 1:
+                kind, body = "image-to-3d", {"image_url": uris[0], **opts}
+            else:
+                kind, body = "multi-image-to-3d", {"image_urls": uris, **opts}
+            upd(status="läuft", progress=2, msg="Fotos an Meshy gesendet …")
+            res = await _meshy("POST", f"/openapi/v1/{kind}", key, body)
+            tid = res.get("result") or res.get("id")
+            if not tid:
+                raise RuntimeError("Meshy hat keine Auftragsnummer geliefert.")
+            upd(task=tid, kind=kind)
+        deadline = time.time() + 30 * 60
+        while True:
+            t = await _meshy("GET", f"/openapi/v1/{job['kind']}/{job['task']}", key)
+            st = str(t.get("status", "")).upper()
+            if st == "SUCCEEDED":
+                break
+            if st in ("FAILED", "CANCELED", "EXPIRED"):
+                err = (t.get("task_error") or {}).get("message") or st
+                raise RuntimeError(f"Meshy konnte kein Modell bauen: {err}")
+            prog = int(t.get("progress") or 0)
+            upd(progress=max(3, min(prog, 95)), msg=("Wartet bei Meshy …" if st == "PENDING" else f"Meshy baut das Modell … {prog} %"))
+            if time.time() > deadline:
+                raise RuntimeError("Meshy braucht über 30 Minuten. Später „Nochmal“ drücken.")
+            await asyncio.sleep(5)
+        urls = t.get("model_urls") or {}
+        if not urls.get("glb"):
+            raise RuntimeError("Meshy hat kein GLB-Modell geliefert.")
+        upd(progress=96, msg="Lade Modell herunter …")
+        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=True) as c:
+            r = await c.get(urls["glb"])
+            r.raise_for_status()
+            (p / "model.glb").write_bytes(r.content)
+            if t.get("thumbnail_url"):
+                try:
+                    th = await c.get(t["thumbnail_url"])
+                    if th.status_code == 200:
+                        (p / "model.png").write_bytes(th.content)
+                except httpx.HTTPError:
+                    pass
+        upd(progress=98, msg="Mache es druckfertig (STL, 3MF) …")
+        await asyncio.to_thread(_scan_export, job)
+        d = job.get("dims_mm") or [0, 0, 0]
+        upd(status="fertig", progress=100, done=time.time(),
+            msg=f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm" + ("" if job.get("watertight") else " (nicht ganz geschlossen, der Slicer repariert das meist)"))
+        announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
+    except ImportError:
+        upd(status="fehler", msg="Auf dem Server fehlt das Paket „trimesh“. In AMP: Stop, Update, Start.")
+    except Exception as exc:  # noqa: BLE001
+        upd(status="fehler", msg=str(exc)[:300])
+    finally:
+        _scan_tasks.pop(sid, None)
+
+
+def _scan_start(sid: str) -> None:
+    if sid not in _scan_tasks:
+        _scan_tasks[sid] = asyncio.get_running_loop().create_task(_scan_run(sid))
+
+
+@app.on_event("startup")
+async def _scan_resume():
+    """Nach einem Neustart laufende Scans weiter abfragen (die Arbeit liegt ja bei Meshy)."""
+    if not SCAN_DIR.is_dir():
+        return
+    for f in SCAN_DIR.glob("*/scan.json"):
+        job = _scan_load(f.parent.name)
+        if job and job.get("status") == "läuft":
+            _scan_start(job["id"])
+
+
+@app.get("/j/scan3d")
+async def scan3d_list():
+    jobs = []
+    if SCAN_DIR.is_dir():
+        for f in SCAN_DIR.glob("*/scan.json"):
+            j = _scan_load(f.parent.name)
+            if j:
+                jobs.append(_scan_public(j))
+    jobs.sort(key=lambda j: j.get("created") or 0, reverse=True)
+    return JSONResponse({"configured": bool(_secrets_load().get("meshy_key")), "max_images": SCAN_MAX_IMAGES, "scans": jobs},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/scan3d")
+async def scan3d_create(request: Request):
+    try:
+        form = await request.form()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Fotos fehlen"}, status_code=400)
+    files = [f for f in form.getlist("fotos") if hasattr(f, "read")]
+    if not files:
+        return JSONResponse({"detail": "Bitte mindestens ein Foto aufnehmen."}, status_code=400)
+    if len(files) > SCAN_MAX_IMAGES:  # gleichmaessig verteilt auswaehlen
+        step = len(files) / SCAN_MAX_IMAGES
+        files = [files[int(i * step)] for i in range(SCAN_MAX_IMAGES)]
+    try:
+        size = float(str(form.get("size_mm") or "100").replace(",", "."))
+    except ValueError:
+        size = 100.0
+    size = max(1.0, min(size, 2000.0))
+    name = _re.sub(r"[\x00-\x1f]", "", str(form.get("name") or "").strip())[:60] or "Scan " + time.strftime("%d.%m. %H:%M")
+    sid = _secrets.token_hex(6)
+    p = SCAN_DIR / sid
+    p.mkdir(parents=True, exist_ok=True)
+    for i, f in enumerate(files):
+        raw = await f.read()
+        if len(raw) > 25 * 1024 * 1024:
+            return JSONResponse({"detail": "Ein Foto ist größer als 25 MB."}, status_code=400)
+        (p / f"foto-{i + 1}.img").write_bytes(raw)
+    job = {"id": sid, "name": name, "size_mm": size, "texture": str(form.get("texture") or "") in ("1", "true", "on"),
+           "status": "läuft", "progress": 0, "msg": "Startet …", "created": time.time(), "images": len(files), "files": []}
+    _scan_save(job)
+    _scan_start(sid)
+    return JSONResponse(_scan_public(job))
+
+
+@app.get("/j/scan3d/{sid}/file/{fmt}")
+async def scan3d_file(sid: str, fmt: str):
+    p, job = _scan_path(sid), _scan_load(sid)
+    if not p or not job or fmt not in SCAN_FORMATS or not (p / f"model.{fmt}").is_file():
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    safe = _re.sub(r"[^\w\-. ]", "_", job.get("name") or "scan").strip() or "scan"
+    return FileResponse(p / f"model.{fmt}", media_type=SCAN_FORMATS[fmt], filename=f"{safe}.{fmt}")
+
+
+@app.post("/j/scan3d/{sid}/size")
+async def scan3d_resize(sid: str, request: Request):
+    job = _scan_load(sid)
+    if not job or job.get("status") != "fertig":
+        return JSONResponse({"detail": "Scan nicht fertig"}, status_code=400)
+    try:
+        size = float(str((await request.json()).get("size_mm")).replace(",", "."))
+        assert 1 <= size <= 2000
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Größe 1 bis 2000 mm"}, status_code=400)
+    job["size_mm"] = size
+    try:
+        await asyncio.to_thread(_scan_export, job)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=500)
+    d = job["dims_mm"]
+    job["msg"] = f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
+    _scan_save(job)
+    return JSONResponse(_scan_public(job))
+
+
+@app.post("/j/scan3d/{sid}/retry")
+async def scan3d_retry(sid: str):
+    job = _scan_load(sid)
+    if not job or job.get("status") != "fehler":
+        return JSONResponse({"detail": "Nichts zu wiederholen"}, status_code=400)
+    if job.get("task") and not (SCAN_DIR / sid / "model.glb").exists() and "konnte kein Modell" in (job.get("msg") or ""):
+        job.pop("task", None)  # Meshy-Auftrag fehlgeschlagen: neu senden
+    job.update(status="läuft", msg="Nochmal …", progress=1)
+    _scan_save(job)
+    _scan_start(sid)
+    return JSONResponse(_scan_public(job))
+
+
+@app.delete("/j/scan3d/{sid}")
+async def scan3d_delete(sid: str):
+    p = _scan_path(sid)
+    if not p or not p.is_dir():
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    t = _scan_tasks.pop(sid, None)
+    if t:
+        t.cancel()
+    import shutil  # noqa: PLC0415
+    shutil.rmtree(p, ignore_errors=True)
+    return JSONResponse({"ok": True})
+
+
+_SCAN_LIKELY = _re.compile(r"\b(3\s?d[- ]?(scan|modell|model)\w*|scann?\w*\b.*\b(objekt|gegenstand|ding|teil)\w*|"
+                           r"(objekt|gegenstand|ding)\w*\b.*\bscann?\w*)", _re.I)
+_scan_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Scanne ein Objekt" oeffnet den 3D-Scan
+    if _SCAN_LIKELY.search(text or ""):
+        say = (f"Ich öffne den 3D-Scan, {USER_TITLE}. Mach bis zu vier Fotos rundum, dann baue ich dir das Modell."
+               if _secrets_load().get("meshy_key") else
+               f"Ich öffne den 3D-Scan, {USER_TITLE}. Trag dafür einmal deinen Meshy-Schlüssel unter Einstellungen, Verbindungen ein.")
+        return {"handled": True, "say": say, "display": say, "scan3d": True}
+    return await _scan_prev_phase2(text, dev)
 
 
 @app.api_route("/{path:path}", methods=["GET", "HEAD"])
