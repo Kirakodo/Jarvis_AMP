@@ -2581,10 +2581,14 @@ const EXTCAM = {
     try {
       const j = await (await fetch("/cams/scan", { method: "POST", headers: { "X-Jarvis-Device": DEVICE_ID } })).json();
       if (j.where !== "pc") this.info("Hinweis: Das durchsucht das Netz des Servers, nicht dein Zuhause. Für Kameras daheim am PC suchen.");
-      else this.info(j.found.length ? `${j.found.length} Geräte mit Kamera-Ports in ${j.nets.join(", ")}. Antippen übernimmt die Adresse.` : `Nichts gefunden in ${j.nets.join(", ")}.`);
+      else { const k = j.found.filter(f => f.cam).length;
+        this.info(!j.found.length ? `Nichts gefunden in ${j.nets.join(", ")}.` : k ? `${k} vermutliche Kamera(s) 📷 oben, darunter ${j.found.length - k} andere Geräte (Router, Drucker …). Antippen übernimmt die Adresse.`
+          : `${j.found.length} Geräte, aber keins sieht nach Kamera mit RTSP/ONVIF aus. Port 80/8080 sind meist Router, Drucker, Smart-Home. Akku-Kameras schlafen oft und tauchen gar nicht auf.`); }
       for (const f of j.found) {
         const b = document.createElement("button"); b.className = "small-btn";
-        b.textContent = `${f.ip}  ·  ${f.ports.join(", ") || "-"}${f.onvif ? "  ·  ONVIF" : ""}`;
+        const nm = [f.host, f.title].filter(Boolean).join(" · ") || "unbekanntes Gerät";
+        b.textContent = `${f.cam ? "📷 " : ""}${f.ip}  ·  ${nm}  ·  ${f.ports.join(", ") || "-"}${f.onvif ? "  ·  ONVIF" : ""}`;
+        if (!f.cam) b.style.opacity = ".6";
         b.onclick = () => {
           const rtsp = f.ports.find(p => /RTSP/.test(p));
           if (rtsp) { this.el("cf-kind").value = "rtsp"; this.el("cf-url").value = `rtsp://${f.ip}:${parseInt(rtsp)}`; }

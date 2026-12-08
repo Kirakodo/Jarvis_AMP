@@ -10181,6 +10181,33 @@ async def cams_probe(request: Request):
     return JSONResponse({"ok": False, "detail": "Kein Bild über RTSP. " + (one.last or "Keine Antwort.")})
 
 
+_CAM_HINT = _re.compile(r"cam|ipc|kamera|rtsp|onvif|hikvision|dahua|reolink|tapo|imou|ezviz|czeview|xmeye|netsurveillance|"
+                       r"yoosee|v380|tuya|smartlife|eseecloud|icsee|ubox|cloudedge|meari|annke|wyze|eufy|blink|ring|arlo|nvr|dvr", _re.I)
+
+
+async def _cam_identify(f: dict) -> None:
+    """Name des Geraets: Rechnername (Router-DNS), Seitentitel/Server der Weboberflaeche. Markiert vermutliche Kameras."""
+    import socket
+    try:
+        f["host"] = (await asyncio.wait_for(asyncio.to_thread(socket.gethostbyaddr, f["ip"]), 2))[0]
+    except Exception:  # noqa: BLE001
+        f["host"] = ""
+    web = next((p.split()[0] for p in f["ports"] if "Web" in p), "")
+    f["title"] = ""
+    if web:
+        try:
+            async with httpx.AsyncClient(timeout=2.0, verify=False, follow_redirects=True) as c:
+                r = await c.get(f"http://{f['ip']}:{web}/")
+            t = _re.search(r"<title[^>]*>([^<]{1,80})", r.text or "", _re.I)
+            f["title"] = " ".join(((t.group(1) if t else "") + " " + r.headers.get("server", "")).split())[:80]
+            if r.status_code == 401:
+                f["title"] = (f["title"] + " (Anmeldung nötig)").strip()
+        except Exception:  # noqa: BLE001
+            pass
+    text = " ".join([f.get("host", ""), f["title"], " ".join(f["ports"])])
+    f["cam"] = bool(f.get("onvif") or any("RTSP" in p or "XMeye" in p for p in f["ports"]) or _CAM_HINT.search(text))
+
+
 @app.post("/cams/scan")
 async def cams_scan():
     """Sucht im eigenen Netz nach Kameras: ONVIF-Suche + offene Kamera-Ports (RTSP 554/8554, Web 80/8080/8000, Tuya 6668, XMeye 34567)."""
@@ -10232,7 +10259,9 @@ async def cams_scan():
     tasks = [probe(f"{n}.{i}", p) for n in nets for i in range(1, 255) for p in ports]
     await asyncio.gather(onvif(), *tasks)
     own = ips
-    res = sorted((f for f in found.values() if f["ip"] not in own), key=lambda f: tuple(int(x) for x in f["ip"].split(".")))
+    res = [f for f in found.values() if f["ip"] not in own]
+    await asyncio.gather(*(_cam_identify(f) for f in res))
+    res.sort(key=lambda f: (not f.get("cam"), tuple(int(x) for x in f["ip"].split("."))))
     return JSONResponse({"nets": [n + ".0/24" for n in nets], "found": res, "where": "pc" if IS_PC else "server"})
 
 
