@@ -14782,6 +14782,116 @@ async def _start_assist() -> None:
     _as_init()
 
 
+# ---------------- Home Assistant: Jarvis als Sprachassistent (Assist) ----------------
+# Die Integration custom_components/jarvis in Home Assistant schickt jeden Satz hierher. Jarvis antwortet genau wie im
+# HUD: erst die festen Befehle (Timer, Wecker, "Ja"/"Nein" auf Rueckfragen ...), dann das Gespraech mit Werkzeugen.
+HA_ASSIST_DEV = "homeassistant"
+_ha_conv: dict[str, dict] = {}  # Gespraechsverlauf je HA-Gespraech (conversation_id), nur im Speicher
+HA_CONV_TTL = 15 * 60
+
+
+def _ha_conv_get(cid: str) -> list[dict]:
+    now = time.time()
+    for k in [k for k, v in _ha_conv.items() if now - v["t"] > HA_CONV_TTL]:
+        _ha_conv.pop(k, None)
+    c = _ha_conv.setdefault(cid, {"t": now, "msgs": []})
+    c["t"] = now
+    return c["msgs"]
+
+
+def _speech_text(t: str) -> str:
+    """Antwort fuer die Sprachausgabe: ohne Markdown, Links und Emojis."""
+    t = _re.sub(r"```[\s\S]*?```", "", t or "")
+    t = _re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = _re.sub(r"https?://\S+", "", t)
+    t = _re.sub(r"[*_`#>|]+", "", t)
+    t = _re.sub(r"[\U0001F000-\U0001FAFF☀-➿️]", "", t)
+    t = _re.sub(r"^\s*[-•]\s+", "", t, flags=_re.M)
+    return _re.sub(r"[ \t]+", " ", _re.sub(r"\n{2,}", "\n", t)).strip()
+
+
+async def _ha_assist_run(text: str, hist: list[dict]) -> dict:
+    """Ein Satz aus Home Assistant -> Antwort. Geht intern ueber /j/intent und /j/chat/stream (wie das HUD)."""
+    headers = {"X-Jarvis-Device": HA_ASSIST_DEV, "User-Agent": "Home Assistant (Jarvis-Integration)"}
+    if PASSWORD:
+        headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{PASSWORD}".encode()).decode()
+    tr = httpx.ASGITransport(app=app, client=("127.0.0.1", 0))
+    async with httpx.AsyncClient(transport=tr, base_url="http://jarvis.intern", headers=headers, timeout=180.0) as c:
+        r = await c.post("/j/intent", json={"text": text})
+        d = r.json() if r.status_code == 200 else {}
+        if d.get("handled"):
+            return {"text": d.get("display") or d.get("say") or "Erledigt.", "say": d.get("say") or "",
+                    "confirm": d.get("confirm"), "via": "Jarvis"}
+        r = await c.post("/j/chat/stream", json={"messages": hist})
+        if r.status_code != 200:
+            return {"text": f"Das ging nicht, {USER_TITLE}: {r.text[:200]}", "error": True}
+        if r.headers.get("content-type", "").startswith("application/json"):
+            evs = [r.json()]
+        else:
+            evs = []
+            for line in r.text.splitlines():
+                if line.startswith("data: "):
+                    try:
+                        evs.append(_json.loads(line[6:]))
+                    except ValueError:
+                        pass
+    full, done = "", {}
+    for ev in evs:
+        if ev.get("t") == "delta":
+            full += ev.get("text", "")
+        elif ev.get("t") in ("done", "error") or ev.get("local"):
+            done = ev
+        elif ev.get("t") == "local":
+            done = {"local": True, "system": ev.get("system", "")}
+    if done.get("local"):  # keine externe KI erreichbar: lokales Modell auf dem Server
+        msgs = [{"role": "system", "content": done.get("system") or chat_system_prompt()}] + \
+               [{"role": m["role"], "content": m["content"]} for m in hist[-12:]]
+        a = await ai_chat(msgs, 600, 0.6, external=False, timeout=90.0)
+        if not a.get("text"):
+            return {"text": f"Ich erreiche gerade kein KI-Modell, {USER_TITLE}.", "error": True}
+        return {"text": a["text"], "via": "lokal"}
+    if done.get("t") == "error":
+        return {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}: {done.get('text', '')}", "error": True}
+    out = done.get("text") or full
+    return {"text": out.strip() or "Erledigt.", "say": done.get("say") or "", "confirm": done.get("confirm"),
+            "via": done.get("via", "")}
+
+
+@app.get("/j/ha/assist")
+async def ha_assist_info():
+    """Verbindungstest der Home-Assistant-Integration."""
+    return JSONResponse({"ok": True, "name": "Jarvis", "version": _current_version()[:12],
+                         "ha": _ha_ready(), "ki": bool([c for c in _ai_confs() if c["model"]])})
+
+
+@app.post("/j/ha/assist")
+async def ha_assist(request: Request):
+    """Home Assistant (Assist) -> Jarvis. Rein: {"text", "conversation_id", "language"}.
+    Raus: {"speech", "text", "conversation_id", "continue": true wenn Jarvis auf "Ja"/"Nein" wartet}."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    text = str(d.get("text") or "").strip()[:2000]
+    cid = str(d.get("conversation_id") or "").strip()[:80] or _secrets.token_hex(8)
+    if not text:
+        return JSONResponse({"detail": "Kein Text"}, status_code=400)
+    hist = _ha_conv_get(cid)
+    hist.append({"role": "user", "content": text, "ts": time.time()})
+    del hist[:-30]
+    try:
+        res = await _ha_assist_run(text, list(hist))
+    except Exception as exc:  # noqa: BLE001
+        print(f"HA-Assist: {exc}", flush=True)
+        res = {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}.", "error": True}
+    shown = res.get("text") or ""
+    if not res.get("error"):
+        hist.append({"role": "assistant", "content": shown, "ts": time.time()})
+    speech = _speech_text(res.get("say") or shown) or "Erledigt."
+    return JSONResponse({"speech": speech, "text": shown, "conversation_id": cid, "continue": bool(res.get("confirm")),
+                         "via": res.get("via", ""), "error": bool(res.get("error"))})
+
+
 @app.api_route("/{path:path}", methods=["GET", "HEAD"])
 async def weltblick_fallback(path: str, request: Request):
     """Alles, was das HUD nicht kennt, gehoert zum Weltblick (er nutzt ein paar Pfade ohne /weltblick/)."""

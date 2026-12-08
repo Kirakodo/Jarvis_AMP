@@ -309,6 +309,44 @@ Wünsche zu Licht, Heizung, Rollläden, Sensoren, Szenen oder Automationen gehen
 Er kennt alle Geräte mit Raum und Zustand, wählt nach Name **und** Raum, fragt bei mehreren gleich passenden Geräten nach
 und sagt nur „erledigt“, wenn er wirklich geschaltet hat. Feste Befehle schalten nur noch sofort, wenn das Gerät eindeutig ist.
 
+## Jarvis in Home Assistant
+
+Jarvis kann in Home Assistant der Sprachassistent sein (Assist): im Assist-Fenster, in der Companion-App und auf
+Sprach-Satelliten. Jeder Satz geht an Jarvis auf dem Server. Jarvis antwortet wie im HUD, mit Gedächtnis, Werkzeugen,
+Timern und seiner eigenen Home-Assistant-Verbindung. Fragt Jarvis „Soll ich …?“, bleibt das Mikrofon offen für „Ja“ oder „Nein“.
+
+**1. Integration installieren (HACS)**
+1. Home Assistant → **HACS** → oben rechts **⋮** → **Benutzerdefinierte Repositories**.
+2. Repository `https://github.com/Kirakodo/Jarvis_AMP`, Typ **Integration** → **Hinzufügen**.
+3. In HACS nach **Jarvis** suchen → **Herunterladen**.
+4. Home Assistant neu starten (Einstellungen → System → oben rechts **⏻** → **Home Assistant neu starten**).
+
+Ohne HACS: den Ordner `custom_components/jarvis` aus diesem Repository nach `/config/custom_components/jarvis`
+kopieren (z. B. mit dem Add-on „File editor“ oder „Samba“) und Home Assistant neu starten.
+
+**2. Jarvis verbinden**
+1. Einstellungen → **Geräte & Dienste** → **Integration hinzufügen** → **Jarvis**.
+2. **Adresse von Jarvis**: genau wie in der AMP-Konsole hinter „Jarvis ist bereit:“ (mit `https://` und Port).
+3. **HUD-Passwort**: das Passwort aus den AMP-Einstellungen.
+4. **Fingerabdruck**: die SHA-256-Zeile aus der AMP-Konsole (bei eigenem Zertifikat, Standard). Bei echtem
+   Zertifikat (Let's Encrypt) leer lassen.
+5. **Absenden**. Falsche Angaben meldet das Fenster sofort (Adresse, Passwort oder Fingerabdruck).
+
+**3. Als Assistent einstellen**
+1. Einstellungen → **Sprachassistenten** → Assistent öffnen (oder **Assistent hinzufügen**).
+2. **Gesprächsagent**: **Jarvis** wählen.
+3. Optional **Befehle bevorzugt lokal verarbeiten** einschalten: einfache Befehle („Licht an“) erledigt dann
+   Home Assistant selbst (schneller), alles andere geht an Jarvis.
+4. **Aktualisieren**. Zum Testen oben rechts im Dashboard auf das Assist-Symbol tippen.
+
+Hinweise:
+- Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
+  (Einstellungen → Verbindungen → Home Assistant).
+- Im HUD erscheint Home Assistant als Gerät `homeassistant` (Geräteliste, Konsole).
+- Ein Gespräch merkt sich die letzten Sätze 15 Minuten lang.
+- Schnittstelle für eigene Zwecke: `POST /j/ha/assist` mit `{"text": "...", "conversation_id": "..."}`
+  (Basic-Login wie das HUD), Antwort `{"speech", "text", "conversation_id", "continue"}`.
+
 ## Inhalt
 
 - `jarvis.kvp`, `jarvisconfig.json`, `jarvisupdates.json`, `jarvisports.json`, `manifest.json`: AMP-Vorlage
@@ -322,6 +360,7 @@ und sagt nur „erledigt“, wenn er wirklich geschaltet hat. Feste Befehle scha
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
 - `server/weltblick/vite.config.mjs`: startet den Weltblick (God's Eye View) unter `/weltblick/` hinter dem HUD
 - `client/start-jarvis-remote.ps1`: Starter für den PC
+- `custom_components/jarvis/`, `hacs.json`: Home-Assistant-Integration (Jarvis als Assist-Gesprächsagent)
 - `android/`: eigene Android-App (WebView mit Zertifikat-Fingerabdruck), gebaut von `.github/workflows/android-app.yml`
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
 - `client/jarvis.ico`: Icon für die Desktop-Verknüpfung

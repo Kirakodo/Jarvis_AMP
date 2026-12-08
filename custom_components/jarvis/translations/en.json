@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Jarvis",
+        "description": "Find these values in the Jarvis AMP console (\"Jarvis ist bereit\" and \"Fingerabdruck\").",
+        "data": {
+          "url": "Jarvis address",
+          "password": "HUD password",
+          "fingerprint": "Fingerprint (SHA-256)",
+          "verify_ssl": "Verify certificate"
+        },
+        "data_description": {
+          "url": "Exactly as shown in the AMP console, with https:// and port.",
+          "fingerprint": "For Jarvis' own certificate. Leave empty for a real certificate.",
+          "verify_ssl": "Only turn off when no fingerprint is set."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach Jarvis at this address.",
+      "invalid_auth": "Wrong password.",
+      "cert": "Certificate does not match the fingerprint.",
+      "bad_fingerprint": "The fingerprint must be 64 hex characters."
+    },
+    "abort": {
+      "already_configured": "This Jarvis address is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Change Jarvis connection",
+        "data": {
+          "url": "Jarvis address",
+          "password": "HUD password",
+          "fingerprint": "Fingerprint (SHA-256)",
+          "verify_ssl": "Verify certificate"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach Jarvis at this address.",
+      "invalid_auth": "Wrong password.",
+      "cert": "Certificate does not match the fingerprint.",
+      "bad_fingerprint": "The fingerprint must be 64 hex characters."
+    }
+  }
+}
