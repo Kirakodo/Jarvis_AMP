@@ -2422,7 +2422,8 @@ async def intent(request: Request):
     is_timer = _re.search(r"\btimer\b|\bstoppuhr\b|\bcountdown\b", low)
     is_alarm = _re.search(r"\bweck\w*\b", low)
     is_rem = _re.search(r"\berinner\w*\s+mich\b|\berinnerung\b", low)
-    if not (is_timer or is_alarm or is_rem) or (dev in _pending and _re.match(r"^\s*(jarvis[\s,]*)?(ja|nein)\b", low)):
+    listening = not PREFS_UPSTREAM and _listen_active(dev) is not None  # Zuhör-Modus: alles nur mitschreiben
+    if listening or not (is_timer or is_alarm or is_rem) or (dev in _pending and _re.match(r"^\s*(jarvis[\s,]*)?(ja|nein)\b", low)):
         try:
             r = await phase2_intent(text, dev)
         except Exception as exc:  # noqa: BLE001
@@ -11297,6 +11298,286 @@ async def _start_werkstatt() -> None:
     _q("UPDATE selfbuild SET status='abgebrochen', step='' WHERE status='baut'")  # beim Neustart unterbrochen
     _plugins_load_all()
 
+
+# ---------------- Zuhör-Modus: Jarvis hört nur zu, beim Beenden gibt es Notizen oder Aufgaben ----------------
+# Start per Sprache/Text ("Hör nur zu", "Schreib mit", "Zuhör-Modus") oder Knopf. Danach wird alles Gesagte bzw.
+# Getippte nur mitgeschrieben (keine Antworten). "Zuhören beenden" / Knopf -> die KI wertet das Gespräch aus und
+# legt je nach Inhalt Notizen und/oder Aufgaben (mit Fälligkeit) an. "Zuhören verwerfen" bricht ohne Speichern ab.
+_LISTEN_START = _re.compile(
+    r"\b(hör|hoer|höre|hoere)\s+(mir\s+)?(jetzt\s+)?(nur|einfach|bloß|bloss|erstmal|erst\s+mal)\s+(mal\s+)?zu\b"
+    r"|\bzuhör-?\s?modus\b|\bzuhoer-?\s?modus\b"
+    r"|\b(schreib|schreibe)\s+(einfach\s+|jetzt\s+|bitte\s+)?(alles\s+|das\s+gespräch\s+|das\s+gespraech\s+)?mit\b"
+    r"|\b(starte|start)\s+(das\s+|den\s+)?(zuhören|zuhoeren|mitschreiben|mitschrift)\b", _re.I)
+_LISTEN_STOP_CORE = (
+    r"(zuhören|zuhoeren|zuhör-?\s?modus|zuhoer-?\s?modus|mitschrift|mitschreiben)\s+(beenden|beende|stoppen|stopp|stop|aus|fertig|ende)"
+    r"|(beende|beenden|stopp|stop|stoppe)\s+(das\s+|den\s+|die\s+)?(zuhören|zuhoeren|zuhör-?\s?modus|zuhoer-?\s?modus|mitschrift|mitschreiben)"
+    r"|(hör|höre|hoer|hoere)\s+auf\s+(zuzuhören|zuzuhoeren|mitzuschreiben)|du\s+kannst\s+aufhören(\s+zuzuhören)?"
+    r"|ende\s+(der\s+)?(mitschrift|aufnahme)|(mitschrift|aufnahme)\s+ende|fertig\s+mit\s+zuhören")
+_LISTEN_STOP = _re.compile(r"^\s*(hey\s+|ok(ay)?\s+)?(jarvis[\s,.!]*)?(bitte\s+)?(" + _LISTEN_STOP_CORE
+                           + r")[\s.!]*(bitte|danke|jarvis)?[\s.!]*$", _re.I)
+# Am Ende eines längeren Satzes nur mit Wachwort davor ("... und das war's. Jarvis, Zuhören beenden")
+_LISTEN_STOP_TAIL = _re.compile(r"\bjarvis[\s,.!]*(bitte\s+)?(" + _LISTEN_STOP_CORE + r")[\s.!]*(bitte|danke)?[\s.!]*$", _re.I)
+
+
+def _listen_is_stop(text: str) -> tuple[bool, str]:
+    """(Ende erkannt?, Text davor, der noch in die Mitschrift gehört)"""
+    t = text or ""
+    if _LISTEN_STOP.search(t):
+        return True, ""
+    m = _LISTEN_STOP_TAIL.search(t)
+    return (True, t[:m.start()].strip()) if m else (False, t)
+
+
+_LISTEN_DROP = _re.compile(
+    r"^\s*(jarvis[\s,.!]*)?(zuhören|zuhoeren|mitschrift|zuhör-?\s?modus)\s+(verwerfen|abbrechen|löschen|loeschen)"
+    r"|^\s*(jarvis[\s,.!]*)?(verwirf|lösche|loesche|brich)\s+(das\s+|die\s+)?(zuhören|mitschrift|gespräch|gespraech)(\s+ab)?[\s.!]*$", _re.I)
+
+
+def _listen_init() -> None:
+    _q("""CREATE TABLE IF NOT EXISTS listen (id INTEGER PRIMARY KEY, ts REAL, device TEXT, ended REAL,
+        parts TEXT DEFAULT '[]', status TEXT DEFAULT 'läuft', result TEXT)""")
+
+
+def _listen_active(dev: str) -> dict | None:
+    return _q("SELECT * FROM listen WHERE device=? AND status='läuft' ORDER BY id DESC LIMIT 1", (dev,), one=True)
+
+
+def _listen_parts(row: dict | None) -> list[dict]:
+    try:
+        return _json.loads((row or {}).get("parts") or "[]")
+    except ValueError:
+        return []
+
+
+def _listen_view(row: dict | None, full: bool = False) -> dict:
+    if not row:
+        return {"active": False}
+    parts = _listen_parts(row)
+    out = {"active": row["status"] == "läuft", "id": row["id"], "ts": row["ts"], "ended": row["ended"], "status": row["status"],
+           "count": len(parts), "words": sum(len(str(p.get("text", "")).split()) for p in parts)}
+    out["parts"] = parts if full else parts[-6:]
+    if row.get("result"):
+        try:
+            out["result"] = _json.loads(row["result"])
+        except ValueError:
+            pass
+    return out
+
+
+def _listen_start(dev: str) -> dict:
+    row = _listen_active(dev)
+    if row:
+        return row
+    lid = _q("INSERT INTO listen(ts, device, parts, status) VALUES(?, ?, '[]', 'läuft')", (time.time(), dev))
+    emit("listen", {"id": lid, "device": dev, "state": "start"})
+    return _q("SELECT * FROM listen WHERE id=?", (lid,), one=True)
+
+
+def _listen_add(dev: str, text: str, src: str = "") -> dict | None:
+    text = (text or "").strip()
+    row = _listen_active(dev)
+    if not row or not text:
+        return row
+    parts = _listen_parts(row)
+    parts.append({"t": time.time(), "text": text[:4000], "src": src if src in ("voice", "typed") else ""})
+    _q("UPDATE listen SET parts=? WHERE id=?", (_json.dumps(parts[-2000:], ensure_ascii=False), row["id"]))
+    return _q("SELECT * FROM listen WHERE id=?", (row["id"],), one=True)
+
+
+_LISTEN_PROMPT = (
+    "Du bekommst die Mitschrift eines Gesprächs oder Diktats, das Jarvis im Zuhör-Modus aufgenommen hat "
+    "(Spracherkennung, kann Fehler enthalten). Werte es aus. Entscheide selbst, was es ist: "
+    "\"aufgaben\" (es geht um Dinge, die zu tun sind), \"notizen\" (Infos, Ideen, Besprochenes) oder \"gemischt\". "
+    "Antworte NUR mit JSON: {\"art\": \"notizen|aufgaben|gemischt\", \"titel\": \"kurzer Titel, max 60 Zeichen\", "
+    "\"zusammenfassung\": \"2-4 Sätze\", \"notizen\": [\"kurze, eigenständige Notiz\", ...], "
+    "\"aufgaben\": [{\"text\": \"konkrete Aufgabe im Imperativ\", \"wer\": \"Person oder leer\", "
+    "\"faellig\": \"YYYY-MM-DDTHH:MM oder null\"}]}. "
+    "Regeln: Nur was wirklich gesagt wurde, nichts erfinden. Aufgaben nur, wenn etwas zu erledigen ist; "
+    "Fälligkeit nur, wenn ein Zeitpunkt genannt wurde (relativ zu JETZT umrechnen). Keine Doppelten. "
+    "Deutsch. Höchstens 15 Notizen und 15 Aufgaben.")
+
+
+async def _listen_analyse(parts: list[dict], now: _dt.datetime) -> dict | None:
+    lines = []
+    for p in parts:
+        t = _dt.datetime.fromtimestamp(p.get("t") or time.time(), now.tzinfo).strftime("%H:%M")
+        lines.append(f"[{t}] {p.get('text', '')}")
+    transcript = "\n".join(lines)[-24000:]
+    msgs = [{"role": "system", "content": _LISTEN_PROMPT + f" JETZT: {now.strftime('%A, %Y-%m-%d %H:%M')}."},
+            {"role": "user", "content": transcript}]
+    res = await ai_chat(msgs, max_tokens=1800, temperature=0.2, json_mode=True, timeout=60)
+    m = _re.search(r"\{[\s\S]*\}", res.get("text", "") or "")
+    if not m:
+        return None
+    try:
+        d = _json.loads(m.group(0))
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+async def _listen_stop(dev: str, tz: str = "", drop: bool = False) -> dict:
+    row = _listen_active(dev)
+    if not row:
+        return {"handled": True, "say": f"Ich höre gerade nicht im Zuhör-Modus zu, {USER_TITLE}.", "listen": "stop"}
+    parts = _listen_parts(row)
+    if drop:
+        _q("UPDATE listen SET status='verworfen', ended=?, parts='[]' WHERE id=?", (time.time(), row["id"]))
+        emit("listen", {"id": row["id"], "device": dev, "state": "drop"})
+        return {"handled": True, "say": f"Verworfen, {USER_TITLE}. Ich habe nichts gespeichert.", "listen": "stop"}
+    _q("UPDATE listen SET status='wertet aus', ended=? WHERE id=?", (time.time(), row["id"]))
+    if not parts:
+        _q("UPDATE listen SET status='leer' WHERE id=?", (row["id"],))
+        emit("listen", {"id": row["id"], "device": dev, "state": "stop"})
+        return {"handled": True, "say": f"Zuhör-Modus beendet, {USER_TITLE}. Ich habe nichts gehört.", "listen": "stop"}
+    now = _dt.datetime.now(_tz(tz))
+    try:
+        d = await _listen_analyse(parts, now)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[zuhören] Auswertung: {exc}", flush=True)
+        d = None
+    full = " ".join(str(p.get("text", "")) for p in parts).strip()
+    saved_notes, saved_tasks = [], []
+    if not d:  # keine KI erreichbar: die ganze Mitschrift als eine Notiz sichern
+        title = "Mitschrift " + now.strftime("%d.%m. %H:%M")
+        n = note_add("note", f"{title}: {full}"[:2000])
+        saved_notes.append(n["id"])
+        result = {"art": "notizen", "titel": title, "zusammenfassung": "", "notizen": [full[:2000]], "aufgaben": [], "ohne_ki": True}
+    else:
+        title = str(d.get("titel") or ("Gespräch " + now.strftime("%d.%m. %H:%M"))).strip()[:80]
+        summary = str(d.get("zusammenfassung") or "").strip()
+        notes = [str(x).strip() for x in (d.get("notizen") or []) if str(x).strip()][:15]
+        tasks = [t for t in (d.get("aufgaben") or []) if isinstance(t, dict) and str(t.get("text", "")).strip()][:15]
+        art = str(d.get("art") or "").lower()
+        if notes or summary:
+            body = title + (": " + summary if summary else "") + ("".join("\n• " + x for x in notes) if notes else "")
+            saved_notes.append(note_add("note", body[:2000])["id"])
+        clean_tasks = []
+        for t in tasks:
+            txt = str(t["text"]).strip()
+            who = str(t.get("wer") or "").strip()
+            if who and who.lower() not in ("ich", "sven", "mir", USER_TITLE.lower()) and who.lower() not in txt.lower():
+                txt += f" ({who})"
+            due = None
+            if t.get("faellig"):
+                try:
+                    dt = _dt.datetime.fromisoformat(str(t["faellig"])[:16])
+                    due = (dt if dt.tzinfo else dt.replace(tzinfo=now.tzinfo)).timestamp()
+                except ValueError:
+                    due = None
+            saved_tasks.append(note_add("task", txt[:1].upper() + txt[1:], due)["id"])
+            clean_tasks.append({"text": txt, "due": due})
+        result = {"art": art if art in ("notizen", "aufgaben", "gemischt") else ("aufgaben" if clean_tasks and not notes else "notizen"),
+                  "titel": title, "zusammenfassung": summary, "notizen": notes, "aufgaben": clean_tasks}
+    result.update({"note_ids": saved_notes, "task_ids": saved_tasks, "minuten": round(((row["ended"] or time.time()) - row["ts"]) / 60, 1)})
+    _q("UPDATE listen SET status='fertig', result=? WHERE id=?", (_json.dumps(result, ensure_ascii=False), row["id"]))
+    emit("listen", {"id": row["id"], "device": dev, "state": "stop"})
+    # Anzeige
+    md = [f"**{result['titel']}**"]
+    if result.get("zusammenfassung"):
+        md.append(result["zusammenfassung"])
+    if result["notizen"] and not result.get("ohne_ki"):
+        md.append("**Notizen**\n" + "\n".join("- " + x for x in result["notizen"]))
+    if result["aufgaben"]:
+        md.append("**Aufgaben**\n" + "\n".join(
+            "- ☐ " + t["text"] + (f" ({_fmt_when(_dt.datetime.fromtimestamp(t['due'], now.tzinfo), now)})" if t.get("due") else "")
+            for t in result["aufgaben"]))
+    if result.get("ohne_ki"):
+        md.append("Keine KI erreichbar, daher habe ich die ganze Mitschrift als Notiz gespeichert.")
+    nt, npts = len(saved_tasks), len(result["notizen"]) if not result.get("ohne_ki") else 0
+    bits = []
+    if nt:
+        bits.append(f"{nt} Aufgabe{'' if nt == 1 else 'n'}")
+    if saved_notes:
+        bits.append("eine Notiz" + (f" mit {npts} Punkt{'' if npts == 1 else 'en'}" if npts else ""))
+    say = f"Zuhör-Modus beendet, {USER_TITLE}. Ich habe {' und '.join(bits) or 'nichts'} gespeichert."
+    md.append(say.replace(f", {USER_TITLE}.", "."))
+    return {"handled": True, "say": say, "display": "\n\n".join(md), "listen": "stop", "listen_id": row["id"], "result": result}
+
+
+@app.get("/j/listen")
+async def listen_state(request: Request):
+    return JSONResponse(_listen_view(_listen_active(_device_id(request))))
+
+
+@app.get("/j/listen/history")
+async def listen_history(limit: int = 20):
+    rows = _q("SELECT * FROM listen WHERE status IN ('fertig','leer') ORDER BY id DESC LIMIT ?", (max(1, min(100, limit)),))
+    return JSONResponse({"items": [_listen_view(r) for r in rows]})
+
+
+@app.get("/j/listen/{lid}")
+async def listen_get(lid: int):
+    row = _q("SELECT * FROM listen WHERE id=?", (lid,), one=True)
+    if not row:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    return JSONResponse(_listen_view(row, full=True))
+
+
+@app.post("/j/listen/start")
+async def listen_start(request: Request):
+    dev = _device_id(request)
+    return JSONResponse(_listen_view(_listen_start(dev)))
+
+
+@app.post("/j/listen/add")
+async def listen_add(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    dev = _device_id(request)
+    text = str(d.get("text", ""))[:4000]
+    if _LISTEN_DROP.search(text):
+        return JSONResponse(await _listen_stop(dev, str(d.get("tz", "")), drop=True))
+    stop, rest = _listen_is_stop(text)
+    if stop:  # "Zuhören beenden" (auch am Ende eines Satzes) -> Rest noch mitschreiben, dann auswerten
+        if rest:
+            _listen_add(dev, rest, str(d.get("src", "")))
+        return JSONResponse(await _listen_stop(dev, str(d.get("tz", ""))))
+    row = _listen_add(dev, text, str(d.get("src", "")))
+    if not row:
+        return JSONResponse({"active": False, "detail": "Zuhör-Modus ist nicht aktiv"}, status_code=409)
+    return JSONResponse(_listen_view(row))
+
+
+@app.post("/j/listen/stop")
+async def listen_stop(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    return JSONResponse(await _listen_stop(_device_id(request), str(d.get("tz", "")), drop=bool(d.get("drop"))))
+
+
+_listen_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Zuhör-Modus geht allen anderen Befehlen vor
+    if not PREFS_UPSTREAM:
+        if _listen_active(dev):
+            if _LISTEN_DROP.search(text or ""):
+                return await _listen_stop(dev, drop=True)
+            stop, rest = _listen_is_stop(text or "")
+            if stop:
+                if rest:
+                    _listen_add(dev, rest, "typed")
+                return await _listen_stop(dev)
+            _listen_add(dev, text, "typed")
+            return {"handled": True, "say": "", "listen": "add", "silent": True}
+        if _LISTEN_START.search(text or ""):
+            _listen_start(dev)
+            say = (f"Ich höre jetzt nur zu, {USER_TITLE}, und schreibe mit. "
+                   "Sagen Sie „Zuhören beenden“, wenn Sie fertig sind.")
+            return {"handled": True, "say": say, "listen": "start"}
+    return await _listen_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _start_listen() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _listen_init()
 
 # ---------------- HUD-Designer: Vorlagen fuer alle Geraete ----------------
 _HUD_PRESET_KEY = "hud_presets"

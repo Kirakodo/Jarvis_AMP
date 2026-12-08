@@ -944,6 +944,23 @@
   #wt-false { position: relative; z-index: 3; }
 #m-back{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9999;padding:14px 22px;font-size:18px;border-radius:999px;border:1px solid #22d3ee;background:#0b1622ee;color:#e6f7ff;box-shadow:0 0 18px #22d3ee66}
 #m-back[hidden]{display:none}
+  /* Zuhör-Modus */
+  .listen-bar { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 60; width: min(640px, calc(100vw - 20px));
+    background: rgba(8, 20, 34, .96); border: 1px solid var(--warn); border-radius: var(--radius); box-shadow: 0 0 24px rgba(255,181,71,.25);
+    padding: 10px 12px; display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; font-family: var(--sans); }
+  .listen-bar .lb-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 10px var(--warn); animation: lbPulse 1.4s ease-in-out infinite; }
+  .listen-bar .lb-title { font-family: var(--display); font-size: 12px; letter-spacing: .12em; color: var(--warn); }
+  .listen-bar .lb-meta { color: var(--muted); font-size: 13px; margin-left: 8px; font-family: var(--mono); }
+  .listen-bar .lb-btns { display: flex; gap: 6px; }
+  .listen-bar .lb-last { grid-column: 1 / -1; color: var(--text); font-size: 14px; max-height: 66px; overflow: auto; opacity: .9; }
+  .listen-bar .lb-last:empty::before { content: "Sprechen oder unten tippen. Jarvis schreibt nur mit und antwortet nicht."; color: var(--muted); }
+  .listen-bar .lb-hint { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+  .listen-bar.busy .lb-dot { animation: none; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .listen-bar .small-btn.go { border-color: var(--warn); color: var(--warn); }
+  #btn-listen.active, [data-act="listen"].active, [data-mact="listen"].active { border-color: var(--warn); color: var(--warn); background: rgba(255,181,71,.14); }
+  body.mobile .listen-bar { top: 54px; }
+  @keyframes lbPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
+
 
   /* ---------- Aufgeräumtes Menü "Mehr" (Handy): Gruppen, Schalter-Chips, Fußzeile ---------- */
   body.mobile .m-sheet:not([hidden]) { display: flex; flex-direction: column; gap: 6px; max-height: 86vh; overflow-y: auto; }
@@ -1106,6 +1123,7 @@
     <span class="chip alarm" id="head-alarm" title="Aktive Warnungen" hidden></span>
     <button class="icon-btn" data-act="hist-open" title="Gesprächsverlauf aller Geräte durchsuchen"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
     <button class="icon-btn" data-act="mem-open" title="Gedächtnis: prüfen, suchen, bearbeiten, Dateien"><svg class="i"><use href="#i-brain"/></svg>Gedächtnis<span class="badge" id="mem-badge" hidden></span></button>
+    <button class="icon-btn" data-act="listen" id="btn-listen" title="Zuhör-Modus: Jarvis hört nur zu und schreibt mit. Beim Beenden gibt es Notizen oder Aufgaben. Sprachbefehl: „Hör nur zu“"><svg class="i"><use href="#i-note"/></svg>Zuhören</button>
     <button class="icon-btn" data-act="th-open" title="Gedanken: welche Aufgaben Jarvis gerade bearbeitet, und alle fertigen"><svg class="i"><use href="#i-think"/></svg>Gedanken<span class="badge" id="th-badge" hidden></span></button>
     <button class="icon-btn" data-act="wb-open" title="Weltblick: Globus mit Live-Daten (Flüge, Schiffe, Satelliten, Erdbeben, Wetter …), Jarvis zeigt dort seine Antworten"><svg class="i"><use href="#i-globe"/></svg>Weltblick</button>
     <button class="icon-btn" data-act="s3-open" title="3D-Scan: Objekt fotografieren, Jarvis macht daraus ein 3D-Modell (STL/3MF) für den 3D-Drucker"><svg class="i"><use href="#i-cube"/></svg>3D-Scan</button>
@@ -1125,6 +1143,13 @@
   <div class="col" data-col="right"></div>
 </main>
 
+<div class="listen-bar" id="listen-bar" hidden role="status" aria-live="polite">
+  <span class="lb-dot"></span>
+  <span><span class="lb-title">ZUHÖR-MODUS</span><span class="lb-meta" id="lb-meta">00:00</span></span>
+  <span class="lb-btns"><button class="small-btn go" data-act="listen-stop" title="Beenden und auswerten (oder sagen: „Zuhören beenden“)">Beenden</button><button class="small-btn" data-act="listen-drop" title="Abbrechen, nichts speichern">Verwerfen</button></span>
+  <div class="lb-last" id="lb-last"></div>
+  <div class="lb-hint" id="lb-hint">Zum Beenden sagen oder tippen: „Zuhören beenden“</div>
+</div>
 <div class="ticker" id="ticker" hidden><span class="tk-label">NEWS</span><div class="tk-run" id="tk-run"></div></div>
 
 <button class="m-mic" id="m-mic" data-act="mic" title="Tippen zum Sprechen, nochmal tippen zum Senden"><svg class="i"><use href="#i-mic"/></svg></button>
@@ -1344,6 +1369,7 @@
       <div class="core-controls">
         <button class="round-btn" data-act="wake" id="btn-wake" title="Wachwort „Jarvis“ an/aus"><svg class="i"><use href="#i-ear"/></svg></button>
         <button class="round-btn" data-act="mic" id="btn-mic" title="Einmal sprechen (Strg+Leertaste)"><svg class="i"><use href="#i-mic"/></svg></button>
+        <button class="round-btn" data-act="listen" title="Zuhör-Modus: nur mitschreiben, beim Beenden Notizen oder Aufgaben"><svg class="i"><use href="#i-note"/></svg></button>
         <button class="round-btn" data-act="focus-input" title="Tippen"><svg class="i"><use href="#i-kbd"/></svg></button>
         <button class="round-btn" data-act="voice" id="btn-voice" title="Vorlesen an/aus"><svg class="i"><use href="#i-speaker"/></svg></button>
       </div>
@@ -2468,6 +2494,10 @@ async function send(text, opts = {}) {
   if (!text && att) text = "Lies die Dateien und fasse jede kurz zusammen.";
   if (!text || abortCtl) return;
   if (typeof RING !== "undefined" && RING.item && RING_STOP_RE.test(text)) { RING.action("stop"); return; }
+  if (typeof LISTEN !== "undefined" && LISTEN.on) {  // Zuhör-Modus: nur mitschreiben, keine Antwort
+    const input = $("#input"); if (input) { input.value = ""; autoGrow(); }
+    LISTEN.add(text, opts.voice ? "voice" : "typed"); return;
+  }
   lastVoice = !!opts.voice;
   stopSpeaking(); wake.pause();
   const input = $("#input"); if (input) { input.value = ""; autoGrow(); }
@@ -2485,7 +2515,8 @@ async function send(text, opts = {}) {
   // Timer, Notizen, Geräte, Mails, Termine, Websuche usw. erledigt der Server direkt (ohne Sprachmodell)
   setCore("thinking", "Prüft…");
   const said = typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null;
-  if (said) { sfx("confirm"); showAnswer(typeof said === "string" ? { say: said } : said); return; }
+  if (said && said.listen === "add") { setCore(""); return; }
+  if (said) { sfx("confirm"); if (said.listen && typeof LISTEN !== "undefined") LISTEN.fromServer(said); showAnswer(typeof said === "string" ? { say: said } : said); return; }
   const bot = { role: "assistant", content: "", time: nowTime() };
   const box = $("#messages"); const el = msgEl(bot); box.appendChild(el); box.scrollTop = box.scrollHeight;
   el.querySelector(".content").innerHTML = '<span class="hint">Jarvis denkt nach…</span>';
@@ -2947,8 +2978,10 @@ const wake = {
     let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
     const rms = Math.sqrt(sum / buf.length);
     micLevel = micLevel * 0.6 + rms * 0.4; this._n = (this._n || 0) + 1;
-    if (!this.on || this.paused || this.busy) return;
-    if (this.quiet && Date.now() >= this.awaitUntil) return;      // Ruhezeit
+    const lst = typeof LISTEN !== "undefined" && LISTEN.on;
+    if (!this.on || (this.paused && !lst) || (this.busy && !lst)) return;
+    if (this.quiet && !lst && Date.now() >= this.awaitUntil) return;      // Ruhezeit
+    if (lst && isSpeaking()) return;                               // eigene Stimme nicht mitschreiben
     const sens = Math.min(2, Math.max(0.5, +settings.wakeSens || 1));
     const thr = Math.max(0.012 / sens, this.noise * 3.2 / sens);
     if (!this.seg) {
@@ -2964,7 +2997,10 @@ const wake = {
     if (this.silenceMs >= 850 || segMs >= 12000) {
       const seg = this.seg, voiced = this.voicedMs; this.reset();
       dlog("segment", { voicedMs: Math.round(voiced), segMs: Math.round(segMs), thr: +thr.toFixed(4), noise: +this.noise.toFixed(4), send: voiced >= 350 });
-      if (voiced >= 350 / Math.min(2, Math.max(0.5, +settings.wakeSens || 1))) this.transcribe(seg);
+      if (voiced >= 350 / Math.min(2, Math.max(0.5, +settings.wakeSens || 1))) {
+        if (lst) this.chain = (this.chain || Promise.resolve()).then(() => this.transcribe(seg));  // nichts verlieren
+        else this.transcribe(seg);
+      }
     }
   },
 
@@ -2978,6 +3014,7 @@ const wake = {
       const r = await fetch("/stt", { method: "POST", body: fd });
       if (!r.ok) throw new Error(await r.text());
       const j = await r.json();
+      if (typeof LISTEN !== "undefined" && LISTEN.on) { const t = (j.text || "").trim(); if (t && !LISTEN.noise(t)) LISTEN.add(t, "voice"); return; }
       await this.handleText((j.text || "").trim(), j);
     } catch (e) { dlog("transcribe-fehler", String(e)); if (waiting) setCore(""); }
     finally { this.busy = false; }
@@ -3537,6 +3574,9 @@ document.addEventListener("click", e => {
   else if (act === "say") speak(b.closest(".msg")._msg.content);
   else if (act === "mic") toggleMic();
   else if (act === "wake") setWake(!wake.on);
+  else if (act === "listen") LISTEN.toggle();
+  else if (act === "listen-stop") LISTEN.stop();
+  else if (act === "listen-drop") LISTEN.stop(true);
   else if (act === "voice-lab") openLab(true);
   else if (act === "lab-close") openLab(false);
   else if (act === "lab-play") speak($("#lab-text").value);
@@ -3714,8 +3754,8 @@ function ensureTilebar() {
 /* Wachwort am Handy: Display bleibt an, solange Jarvis zuhört (sonst schaltet das Handy das Mikrofon ab).
    Im Hintergrund oder bei ausgeschaltetem Display kann ein Browser grundsätzlich nicht zuhören. */
 const AWAKE = {
-  lock: null, manual: false,
-  want() { return document.visibilityState === "visible" && document.body.classList.contains("mobile") && (this.manual || (wake.on && !wake.quiet)); },
+  lock: null, manual: false, listen: false,
+  want() { return document.visibilityState === "visible" && document.body.classList.contains("mobile") && (this.manual || this.listen || (wake.on && !wake.quiet)); },
   async sync() {
     const lbl = $("#m-awake-l"); if (lbl) lbl.textContent = this.manual ? "Display an ✓" : "Display an";
     if (window.JarvisApp) { try { JarvisApp.keepScreenOn(this.want()); } catch {} return; }  // Android-App: Display über die App wach halten
@@ -3809,6 +3849,7 @@ document.addEventListener("click", e => {
   else if (a === "wb") WB.open(true);
   else if (a === "scan3d") S3.open(true);
   else if (a === "think") TASKS.open(true);
+  else if (a === "listen") LISTEN.toggle();
   else if (a === "voice") openLab(true);
   else if (a === "settings") openDrawer(true);
   else if (a === "full") (isFull() ? exitFullscreen() : enterFullscreen());
@@ -4854,6 +4895,90 @@ tryIntent = async function (text, full) {
     return full ? j : (j.say || "Erledigt.");
   } catch { return null; }
 };
+
+/* ================= Zuhör-Modus: Jarvis hört nur zu und schreibt mit =================
+   Start: Knopf „Zuhören“ oder sagen/tippen „Hör nur zu“, „Schreib mit“. Dann wird jeder gesprochene Satz (ohne Wachwort)
+   und jede getippte Nachricht nur mitgeschrieben. Beenden: Knopf oder „Zuhören beenden“ → Jarvis macht daraus
+   je nach Gespräch Notizen und/oder Aufgaben (landen in der Kachel Notizen/Aufgaben). „Zuhören verwerfen“ = nichts speichern. */
+const LISTEN = (() => {
+  const S = { on: false, id: 0, ts: 0, words: 0, ownMic: false, timer: 0, busy: false, last: [] };
+  const fmt = sec => { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(x).padStart(2, "0"); };
+  function render() {
+    const bar = $("#listen-bar"); if (!bar) return;
+    bar.hidden = !S.on && !S.busy; bar.classList.toggle("busy", S.busy);
+    $("#lb-meta").textContent = S.busy ? "wertet aus…" : `${fmt(Date.now() / 1000 - S.ts)} · ${S.words} Wörter`;
+    $("#lb-last").textContent = S.last.slice(-3).join(" … ");
+    $("#lb-hint").textContent = S.busy ? "Jarvis macht daraus Notizen oder Aufgaben…" : wake.on ? "Zum Beenden sagen oder tippen: „Zuhören beenden“" : "Mikrofon aus: unten tippen. Beenden mit dem Knopf oder „Zuhören beenden“";
+    document.querySelectorAll('[data-act="listen"], [data-mact="listen"]').forEach(b => b.classList.toggle("active", S.on));
+  }
+  async function micOn() {
+    if (wake.on) return;
+    try { await wake.start(); S.ownMic = wake.on; } catch { S.ownMic = false; }
+    if (!wake.on) toast("Mikrofon nicht verfügbar: Sie können trotzdem tippen");
+  }
+  function micOff() { if (S.ownMic && !settings.wake) wake.stop(); S.ownMic = false; syncWakeUI(); }
+  function enter(v) {
+    const was = S.on;
+    S.on = true; S.id = v.id || S.id; S.ts = v.ts || S.ts || Date.now() / 1000; S.words = v.words || 0;
+    S.last = (v.parts || []).map(p => p.text).slice(-3);
+    stopSpeaking(); wake.paused = false; wake.reset(); wake.awaitUntil = 0;
+    clearInterval(S.timer); S.timer = setInterval(render, 1000);
+    if (!was) { micOn(); try { AWAKE.listen = true; AWAKE.sync(); } catch {} }
+    setCore("listening", "Zuhör-Modus: schreibt mit…"); render();
+  }
+  function leave() {
+    S.on = false; clearInterval(S.timer); micOff(); render();
+    try { AWAKE.listen = false; AWAKE.sync(); } catch {}
+  }
+  async function start() {
+    try {
+      const r = await jpost("/j/listen/start", {}); const v = await r.json();
+      if (!r.ok) throw new Error(v.detail || r.status);
+      enter(v); sfx("listen"); toast("Zuhör-Modus an: Jarvis schreibt nur mit");
+    } catch (e) { toast("Zuhör-Modus: " + e.message); }
+  }
+  function finish(j) {
+    S.busy = false; leave();
+    if (j && (j.display || j.say)) { sfx("confirm"); showAnswer(j); }
+    else setCore("");
+    poll();
+  }
+  async function stop(drop = false) {
+    if (!S.on || S.busy) return;
+    if (drop && !(await jConfirm("Die Mitschrift wird nicht gespeichert.", { title: "Zuhören verwerfen?", ok: "Verwerfen", danger: true }))) return;
+    S.busy = true; S.on = false; clearInterval(S.timer); micOff(); render(); setCore("thinking", "Wertet aus…");
+    try {
+      if (wake.chain) await Promise.race([wake.chain, new Promise(r => setTimeout(r, 15000))]);  // letzte Sätze noch mitnehmen
+      const r = await jpost("/j/listen/stop", { tz: TZ, drop }); const j = await r.json();
+      finish(r.ok ? j : { say: "Auswertung fehlgeschlagen: " + (j.detail || r.status) });
+    } catch (e) { finish({ say: "Auswertung fehlgeschlagen: " + e.message }); }
+  }
+  async function add(text, src) {
+    text = (text || "").trim(); if (!text) return;
+    S.last.push(text); S.last = S.last.slice(-3); S.words += text.split(/\s+/).length; render();
+    try {
+      const r = await jpost("/j/listen/add", { text, src, tz: TZ }); const j = await r.json();
+      if (j.listen === "stop") { S.busy = true; render(); finish(j); return; }  // „Zuhören beenden“ erkannt
+      if (r.status === 409) { leave(); toast("Zuhör-Modus wurde beendet"); return; }
+      if (j.words != null) { S.words = j.words; render(); }
+    } catch { toast("Mitschrift: Server nicht erreichbar"); }
+  }
+  // Satzfetzen, die die Spracherkennung aus Stille macht
+  const noise = t => t.replace(/[^\p{L}\p{N}]/gu, "").length < 3 || /^(untertitel|vielen dank fürs zuschauen|danke fürs zuschauen|copyright)/i.test(t);
+  function fromServer(j) {
+    if (j.listen === "start") jget("/j/listen").then(v => { if (v && v.active) enter(v); });
+    else if (j.listen === "stop") leave();
+  }
+  async function jget(u) { try { return await (await fetch(u)).json(); } catch { return null; } }
+  async function sync() {  // nach Neuladen: laufenden Zuhör-Modus fortsetzen
+    const v = await jget("/j/listen");
+    if (v && v.active && !S.on) enter(v); else if (v && !v.active && S.on && !S.busy) leave();
+  }
+  setTimeout(sync, 1500);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
+  return { get on() { return S.on; }, toggle: () => S.on ? stop() : start(), start, stop, add, noise, fromServer, sync };
+})();
 
 /* ================= Weltblick: God's Eye View (Open Source, MIT) als Seite im HUD =================
    Läuft auf dem Server unter /weltblick/. Jarvis beantwortet Fragen dazu (Server: weltblick_agent)
@@ -6634,6 +6759,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && S3L.isOpen
    - Designer: Kacheln (an/aus, Reihenfolge, Spalte, Größe), Hinzufügen (eigene Kacheln), Leiste, Aussehen, Vorlagen. */
 const ACTS = [
   { id: "mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", pc: '[data-act="mem-open"]', m: "mem" },
+  { id: "listen", n: "Zuhören", i: "i-note", g: "jarvis", pc: '#btn-listen', m: "listen" },
   { id: "think", n: "Gedanken", i: "i-think", g: "jarvis", pc: '[data-act="th-open"]', m: "think", badge: "th" },
   { id: "hist", n: "Verlauf", i: "i-hist", g: "jarvis", pc: '[data-act="hist-open"]', m: "hist" },
   { id: "kg", n: "Gehirn", i: "i-net", g: "jarvis", pc: '[data-act="kg-open"]', m: "kg" },
@@ -6647,7 +6773,7 @@ const ACTS = [
 ];
 const ACT_GROUPS = [["jarvis", "Jarvis"], ["tools", "Werkzeuge"], ["setup", "Anpassen"]];
 const ACT = id => ACTS.find(a => a.id === id);
-const DEFAULT_BAR = ["mem", "think", "hist"];
+const DEFAULT_BAR = ["mem", "listen", "think", "hist"];
 const isMob = () => document.body.classList.contains("mobile");
 /* PC: settings.bar (oben in der Leiste), Handy: settings.mFav (Favoriten oben im Menü "Mehr") */
 const barKey = () => isMob() ? "mFav" : "bar";
