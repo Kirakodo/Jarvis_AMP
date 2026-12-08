@@ -481,6 +481,42 @@
   .s3v-bar .grp { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .s3v-bar .lbl { font: 600 11px var(--mono); color: var(--muted); letter-spacing: .08em; }
   .s3v-bar .small-btn.on { border-color: var(--accent); color: var(--accent); }
+  /* 3D-Designer: Bearbeiten-Leiste rechts (PC) bzw. unten (Handy) */
+  .s3v-mid { flex: 1; min-height: 0; display: flex; }
+  .s3v-mid .s3v-stage { flex: 1; }
+  .d3p { display: none; width: 390px; flex-direction: column; background: rgba(4,10,18,.92); border-left: 1px solid var(--line); min-height: 0; }
+  body.d3-on .d3p { display: flex; } body.d3-on .s3v-bar { display: none; }
+  body.d3-on .s3v-top [data-act="d3-toggle"] { border-color: var(--accent); color: var(--accent); }
+  .d3-tabs { display: flex; gap: 2px; padding: 6px 6px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .d3-tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: 600 11.5px var(--mono); letter-spacing: 0; padding: 8px 4px; cursor: pointer; white-space: nowrap; }
+  .d3-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .d3-hist { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); align-items: center; }
+  .d3-hist .small-btn[disabled] { opacity: .35; cursor: default; }
+  .d3-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px 24px; }
+  .d3-pane { display: none; flex-direction: column; gap: 12px; } .d3-pane.on { display: flex; }
+  .d3-sec { display: flex; flex-direction: column; gap: 6px; }
+  .d3-sec h4 { margin: 0; font: 600 11px var(--mono); letter-spacing: .1em; color: var(--muted); }
+  .d3-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--text); }
+  .d3-row .small-btn { font-size: 13px; padding: 5px 10px; }
+  .d3-row .small-btn.big { border-color: var(--accent); background: rgba(34,211,238,.14); padding: 7px 14px; }
+  .d3-row .small-btn.on { border-color: var(--accent); color: var(--accent); }
+  .d3-row label { display: inline-flex; gap: 4px; align-items: center; }
+  .d3-row input[type=number], .d3-row select { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 5px 7px; font-size: 14px; }
+  .d3-row input[type=number] { width: 72px; } .d3-row select { max-width: 100%; }
+  .d3-row input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+  .d3-ax { font: 700 12px var(--mono); color: var(--accent); width: 14px; }
+  .d3-tip { font-size: 12px; color: var(--muted); margin: 0; } .d3-tip b { color: var(--text); }
+  .d3-chk { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 13px; background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; }
+  .d3-chk span:nth-child(odd) { color: var(--muted); } .d3-chk .ok { color: #5be49b; } .d3-chk .bad { color: #ff8a8a; } .d3-chk .warn { color: #f5b14c; }
+  .d3-res { background: rgba(34,211,238,.07); border: 1px solid var(--accent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .d3-res b { font-size: 15px; }
+  .d3-steps { margin: 0; padding-left: 18px; font-size: 12px; color: var(--muted); } .d3-steps b { color: var(--text); }
+  .s3v-stage.pick { cursor: crosshair; }
+  @media (max-width: 760px) {
+    .s3v-mid { flex-direction: column; }
+    .d3p { width: auto; border-left: 0; border-top: 1px solid var(--line); max-height: 52%; }
+    .d3-tabs button { font-size: 11px; padding: 7px 4px; }
+  }
   .s3-item .th { cursor: pointer; }
   .s3l { position: fixed; inset: 0; z-index: 85; display: none; background: #000; }
   body.s3l-open .s3l { display: block; }
@@ -1739,6 +1775,7 @@
       <div class="s3-row"><button class="small-btn big" data-act="s3-go" id="s3-go" disabled><svg class="i"><use href="#i-cube"/></svg> 3D-Modell erstellen</button><span class="s3-tip" id="s3-gohint"></span></div>
       <p class="s3-tip">Die echte Größe kann Jarvis auf Fotos nicht messen: Er nimmt die zuletzt benutzte (Start 100 mm). Ändern geht jederzeit mit „Größe“ am fertigen Modell. Jarvis stellt das Modell auf die Druckplatte und skaliert es genau darauf. Danach STL oder 3MF laden und im Slicer (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura) öffnen.</p>
       <h3>MEINE MODELLE</h3>
+      <div class="s3-row"><button class="small-btn" data-act="d3-import" title="STL, OBJ, 3MF, PLY, GLB öffnen und im 3D-Designer bearbeiten, optimieren und drucken">Eigenes Modell öffnen</button><input type="file" id="d3-file" accept=".stl,.obj,.3mf,.ply,.off,.glb" hidden></div>
       <div class="s3-list" id="s3-list"><p class="s3-tip">Noch keine Scans.</p></div>
     </div>
   </div>
@@ -1746,13 +1783,115 @@
 <section class="s3v" id="s3v" role="dialog" aria-label="3D-Modell ansehen">
   <div class="s3v-top"><h2 id="s3v-title">3D-MODELL</h2>
     <button class="small-btn" data-act="s3v-reset" title="Ansicht zurücksetzen">Ansicht</button>
+    <button class="small-btn" data-act="d3-toggle" title="3D-Designer: drehen, skalieren, schneiden, reparieren, optimieren und für den Drucker vorbereiten">Bearbeiten</button>
     <button class="icon-btn" data-act="s3v-close" title="Schließen (Esc)"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="s3v-mid">
   <div class="s3v-stage" id="s3v-stage"><canvas id="s3v-c"></canvas><div class="s3v-info" id="s3v-info"></div><div class="s3v-busy" id="s3v-busy" hidden>Lädt …</div></div>
+  <aside class="d3p" id="d3p" aria-label="3D-Designer">
+    <div class="d3-tabs" id="d3-tabs">
+      <button data-act="d3-tab" data-t="form" class="on">Form</button><button data-act="d3-tab" data-t="cut">Schneiden</button><button data-act="d3-tab" data-t="opt">Optimieren</button><button data-act="d3-tab" data-t="add">Hinzufügen</button><button data-act="d3-tab" data-t="print">Drucken</button>
+    </div>
+    <div class="d3-hist">
+      <button class="small-btn" data-act="d3-op" data-op="undo" id="d3-undo" disabled title="Rückgängig">↶ Zurück</button>
+      <button class="small-btn" data-act="d3-op" data-op="redo" id="d3-redo" disabled title="Wiederholen">↷ Vor</button>
+      <span style="flex:1"></span>
+      <button class="small-btn" data-act="d3-orig" id="d3-orig" disabled title="Alle Änderungen verwerfen">Original</button>
+    </div>
+    <div class="d3-body">
+      <div class="d3-pane on" data-p="form">
+        <div class="d3-sec"><h4>DREHEN</h4>
+          <div class="d3-row"><span class="d3-ax">X</span><button class="small-btn" data-act="d3-op" data-op="rotate" data-achse="x" data-grad="-90">−90°</button><button class="small-btn" data-act="d3-op" data-op="rotate" data-achse="x" data-grad="90">+90°</button>
+            <span class="d3-ax">Y</span><button class="small-btn" data-act="d3-op" data-op="rotate" data-achse="y" data-grad="-90">−90°</button><button class="small-btn" data-act="d3-op" data-op="rotate" data-achse="y" data-grad="90">+90°</button></div>
+          <div class="d3-row"><span class="d3-ax">Z</span><button class="small-btn" data-act="d3-op" data-op="rotate" data-achse="z" data-grad="-90">−90°</button><button class="small-btn" data-act="d3-op" data-op="rotate" data-achse="z" data-grad="90">+90°</button><button class="small-btn" data-act="d3-op" data-op="rotate" data-achse="z" data-grad="45">+45°</button></div>
+          <div class="d3-row">Frei: <input type="number" id="d3-rot" value="15" step="1" min="-360" max="360">° um <select id="d3-rotax"><option value="x">X</option><option value="y">Y</option><option value="z" selected>Z</option></select><button class="small-btn" data-act="d3-rotfree">Drehen</button></div>
+        </div>
+        <div class="d3-sec"><h4>HINLEGEN</h4>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-op" data-op="layflat" title="Die größte ebene Fläche kommt nach unten auf die Druckplatte">Flach hinlegen</button><button class="small-btn" data-act="d3-pick" id="d3-pickbtn" title="Danach auf eine Fläche des Modells tippen: sie kommt nach unten">Fläche wählen …</button></div>
+        </div>
+        <div class="d3-sec"><h4>GRÖSSE (MM)</h4>
+          <div class="d3-row"><span class="d3-ax">X</span><input type="number" id="d3-sx" step="0.1" min="0.1"><span class="d3-ax">Y</span><input type="number" id="d3-sy" step="0.1" min="0.1"><span class="d3-ax">Z</span><input type="number" id="d3-sz" step="0.1" min="0.1"></div>
+          <div class="d3-row"><label><input type="checkbox" id="d3-lock" checked> Gleichmäßig (Seitenverhältnis bleibt)</label><button class="small-btn big" data-act="d3-scale">Übernehmen</button></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="scale" data-prozent="50">50 %</button><button class="small-btn" data-act="d3-op" data-op="scale" data-prozent="200">200 %</button><input type="number" id="d3-pct" value="100" min="1" max="10000"> %<button class="small-btn" data-act="d3-pctgo">OK</button><button class="small-btn" data-act="d3-op" data-op="scale" data-prozent="2540" title="Datei war in Zoll gespeichert">Zoll → mm</button></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="fit" data-auch_groesser="1" title="So groß wie möglich, aber passend fürs Druckbett">Aufs Druckbett einpassen</button></div>
+        </div>
+        <div class="d3-sec"><h4>SPIEGELN</h4>
+          <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="mirror" data-achse="x">an X</button><button class="small-btn" data-act="d3-op" data-op="mirror" data-achse="y">an Y</button><button class="small-btn" data-act="d3-op" data-op="mirror" data-achse="z">an Z</button></div>
+        </div>
+      </div>
+      <div class="d3-pane" data-p="cut">
+        <div class="d3-sec"><h4>SCHNEIDEN</h4>
+          <div class="d3-row">Richtung <select id="d3-cax"><option value="z">waagerecht (Höhe)</option><option value="x">senkrecht (X)</option><option value="y">senkrecht (Y)</option></select></div>
+          <div class="d3-row"><input type="range" id="d3-cr" min="0" max="100" step="0.1"><input type="number" id="d3-cv" step="0.1"> mm</div>
+          <div class="d3-row">Behalten <select id="d3-ckeep"><option value="beide">beide Teile (nebeneinander)</option><option value="oben">nur oben / rechts / hinten</option><option value="unten">nur unten / links / vorne</option></select></div>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-cut">Schneiden</button></div>
+          <p class="d3-tip">Die türkise Fläche im Bild zeigt den Schnitt. Die Schnittfläche wird geschlossen. Bei „beide Teile“ legt Jarvis das obere Teil mit der Schnittfläche nach unten, so druckt es ohne Stützen.</p>
+        </div>
+        <div class="d3-sec"><h4>BODEN GERADE MACHEN</h4>
+          <div class="d3-row">Unten <input type="number" id="d3-fb" value="0.5" step="0.1" min="0.05" max="50"> mm abschneiden <button class="small-btn" data-act="d3-flat">Los</button></div>
+          <p class="d3-tip">Für Scans mit wackliger Unterseite: danach steht das Modell flach und haftet besser.</p>
+        </div>
+      </div>
+      <div class="d3-pane" data-p="opt">
+        <div class="d3-sec"><h4>PRÜFUNG</h4><div class="d3-chk" id="d3-chk">…</div></div>
+        <div class="d3-sec"><h4>REPARIEREN</h4>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-op" data-op="repair" title="Doppelte Punkte, kaputte Dreiecke, falsch gedrehte Flächen, Löcher, Krümel">Automatisch reparieren</button></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="largest">Nur größtes Teil</button><button class="small-btn" data-act="d3-op" data-op="separate">Teile nebeneinander</button></div>
+        </div>
+        <div class="d3-sec"><h4>VEREINFACHEN (WENIGER DREIECKE)</h4>
+          <div class="d3-row"><input type="range" id="d3-simp" min="5" max="95" value="50"><span id="d3-simpv">50 %</span></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-simp">Vereinfachen</button><span class="d3-tip">Kleinere Datei, schneller im Slicer. Form bleibt fast gleich.</span></div>
+        </div>
+        <div class="d3-sec"><h4>OBERFLÄCHE</h4>
+          <div class="d3-row">Glätten <button class="small-btn" data-act="d3-op" data-op="smooth" data-stufe="1">leicht</button><button class="small-btn" data-act="d3-op" data-op="smooth" data-stufe="2">mittel</button><button class="small-btn" data-act="d3-op" data-op="smooth" data-stufe="4">stark</button></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="subdivide" title="Jedes Dreieck wird in 4 geteilt (rundere Flächen beim Glätten)">Feiner unterteilen</button></div>
+        </div>
+        <div class="d3-sec"><h4>ANZEIGE</h4>
+          <div class="d3-row"><button class="small-btn" data-act="d3-ov" id="d3-ovbtn" title="Stellen, die steiler als 45° überhängen, brauchen beim Druck Stützen">Überhänge rot zeigen</button></div>
+        </div>
+      </div>
+      <div class="d3-pane" data-p="add">
+        <div class="d3-sec"><h4>SOCKEL</h4>
+          <div class="d3-row"><select id="d3-bform"><option value="rund">rund</option><option value="eckig">eckig</option></select> Höhe <input type="number" id="d3-bh" value="3" step="0.5" min="0.4" max="50"> Rand <input type="number" id="d3-br" value="3" step="0.5" min="0" max="50"> mm</div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-base">Sockel anfügen</button></div>
+        </div>
+        <div class="d3-sec"><h4>FORM ANFÜGEN ODER LOCH</h4>
+          <div class="d3-row"><select id="d3-sk"><option value="wuerfel">Würfel</option><option value="zylinder">Zylinder</option><option value="kugel">Kugel</option><option value="kegel">Kegel</option></select>
+            <select id="d3-sa"><option value="add">hinzufügen</option><option value="sub">abziehen (Loch)</option></select></div>
+          <div class="d3-row">Größe <span class="d3-ax">X</span><input type="number" id="d3-shx" value="10" step="0.5" min="0.2"><span class="d3-ax">Y</span><input type="number" id="d3-shy" value="10" step="0.5" min="0.2"><span class="d3-ax">Z</span><input type="number" id="d3-shz" value="10" step="0.5" min="0.2"></div>
+          <div class="d3-row">Ort <span class="d3-ax">X</span><input type="number" id="d3-spx" value="0" step="0.5"><span class="d3-ax">Y</span><input type="number" id="d3-spy" value="0" step="0.5"><span class="d3-ax">Z</span><input type="number" id="d3-spz" value="0" step="0.5"></div>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-shape">Ausführen</button></div>
+          <p class="d3-tip">Ort = Mitte der Form, 0/0 ist die Mitte der Druckplatte, Z ist die Unterkante über der Platte. Der türkise Rahmen im Bild zeigt, wo die Form hinkommt. Tipp für ein Schraubloch: Zylinder, „abziehen“, 3,4 mm breit für M3.</p>
+        </div>
+        <div class="d3-sec"><h4>AUSHÖHLEN</h4>
+          <div class="d3-row">Wand <input type="number" id="d3-wall" value="2" step="0.2" min="0.8" max="20"> mm <button class="small-btn" data-act="d3-hollow">Aushöhlen</button></div>
+          <p class="d3-tip">Für große Deko-Figuren. Beim normalen Druck spart die Füllung im Slicer schon Material, dann ist Aushöhlen nicht nötig.</p>
+        </div>
+      </div>
+      <div class="d3-pane" data-p="print">
+        <div class="d3-sec"><h4>DRUCKER</h4>
+          <div class="d3-row"><select id="d3-pr"></select></div>
+          <p class="d3-tip">Welcher Ender 3 es ist, steht vorne oder hinten am Drucker. Alle haben ein 220 × 220 mm Bett (Max: 300 × 300).</p>
+        </div>
+        <div class="d3-sec"><h4>EINSTELLUNGEN</h4>
+          <div class="d3-row">Material <select id="d3-mat"></select> Qualität <select id="d3-q"><option value="fein">fein (0,12 mm)</option><option value="normal">normal (0,2 mm)</option><option value="schnell">schnell (0,28 mm)</option></select></div>
+          <div class="d3-row">Füllung <input type="range" id="d3-fill" min="0" max="100" step="5"><span id="d3-fillv"></span></div>
+          <div class="d3-row">Stützen <select id="d3-sup"><option value="aus">aus</option><option value="auto">automatisch</option><option value="bett">nur vom Druckbett aus</option></select></div>
+          <div class="d3-row"><label><input type="checkbox" id="d3-brim"> Haftrand (Brim) gegen Ablösen</label> Kopien <input type="number" id="d3-copies" min="1" max="20" value="1"></div>
+          <div class="d3-chk" id="d3-pchk"></div>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-slice" id="d3-slicebtn">G-Code erstellen</button></div>
+          <p class="d3-tip" id="d3-noslicer" hidden>Der Slicer ist auf dem Server noch nicht installiert. In AMP: <b>Stop</b>, <b>Update</b>, <b>Start</b>. Bis dahin: 3MF laden und im eigenen Slicer öffnen.</p>
+        </div>
+        <div class="d3-res" id="d3-res" hidden></div>
+        <div class="d3-sec"><h4>DATEIEN</h4><div class="d3-row" id="d3-files"></div></div>
+      </div>
+    </div>
+  </aside>
+  </div>
   <div class="s3v-bar">
     <div class="grp"><span class="lbl">RÄNDER</span>
       <button class="small-btn" data-act="s3v-smooth" data-v="0">Original</button><button class="small-btn" data-act="s3v-smooth" data-v="1">Glatt</button><button class="small-btn" data-act="s3v-smooth" data-v="2">Glatter</button><button class="small-btn" data-act="s3v-smooth" data-v="3">Sehr glatt</button>
       <button class="small-btn" data-act="s3v-clean" title="Kleine lose Teile entfernen und Löcher schließen">Krümel weg + Löcher zu</button></div>
-    <div class="grp"><span class="lbl">NEU BAUEN</span>
+    <div class="grp" id="s3v-rbgrp"><span class="lbl">NEU BAUEN</span>
       <button class="small-btn big" data-act="s3v-rebuild" data-e="best" data-q="high" title="Neu bauen mit dem besten Weg für diese Fotos und feiner gerechnet (dauert länger)">Höhere Qualität</button>
       <button class="small-btn" data-act="s3v-rebuild" data-e="auto" title="Mit denselben Fotos und demselben Weg nochmal rechnen">Nochmal</button>
       <button class="small-btn" data-act="s3v-rebuild" data-e="foto" id="s3v-rb-foto" title="Aus allen Fotos (Photogrammetrie, 10-30 Min)">Aus allen Fotos</button>
@@ -4150,6 +4289,7 @@ document.addEventListener("click", e => {
   else if (act === "s3-round") S3.round(b.dataset.id, b.dataset.on === "1");
   else if (act === "s3-del") S3.del(b.dataset.id);
   else if (act === "s3-view") S3V.open(b.dataset.id);
+  else if (act && act.startsWith("d3-")) D3.act(act, b);
   else if (act === "s3v-close") S3V.close();
   else if (act === "s3v-reset") S3V.reset();
   else if (act === "s3v-smooth") S3V.fix({ smooth: +b.dataset.v });
@@ -7011,11 +7151,13 @@ const S3 = (() => {
       ${run ? `<div class="s3-bar"><i style="width:${Math.max(2, j.progress || 0)}%"></i></div>` : ""}
       <div class="s3-row">${dl}
         ${ok ? `<button class="small-btn big" data-act="s3-view" data-id="${j.id}" title="In 3D drehen, glätten, neu bauen">Ansehen</button>` : ""}
+        ${ok ? `<button class="small-btn" data-act="d3-edit" data-id="${j.id}" title="3D-Designer: bearbeiten, optimieren, für den Drucker vorbereiten">Bearbeiten</button>` : ""}
         ${ok ? `<button class="small-btn" data-act="s3-size" data-id="${j.id}" title="Andere Größe in mm">Größe</button>` : ""}
         ${ok ? `<button class="small-btn" data-act="s3-round" data-id="${j.id}" data-on="${j.symmetric ? 0 : 1}" title="${j.symmetric ? "Original-Form der KI statt perfekt rund" : "Als rundherum gleich behandeln und perfekt rund ergänzen"}">${j.symmetric ? "Original-Form" : "Rund ergänzen"}</button>` : ""}
         ${err ? `<button class="small-btn" data-act="s3-retry" data-id="${j.id}">Nochmal</button>` : ""}
         <button class="small-btn" data-act="s3-del" data-id="${j.id}">Löschen</button></div>
-      ${ok && j.size_mm ? `<div class="m">${j.engine === "lokal" ? "1 Foto" : j.engine === "foto" ? "Viele Fotos" : "Meshy"}${j.auto ? " (automatisch)" : ""} · ${j.engine === "foto" && j.images_used ? j.images_used + " von " : ""}${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
+      ${ok && j.engine === "datei" ? `<div class="m">Eigene Datei · ${(j.dims_mm || []).map(fmtSize).join(" × ")} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
+      ${ok && j.size_mm && j.engine !== "datei" ? `<div class="m">${j.engine === "lokal" ? "1 Foto" : j.engine === "foto" ? "Viele Fotos" : "Meshy"}${j.auto ? " (automatisch)" : ""} · ${j.engine === "foto" && j.images_used ? j.images_used + " von " : ""}${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
     </div></div>`;
   }
   function renderList() {
@@ -7490,22 +7632,26 @@ const S3L = (() => {
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S3L.isOpen) { e.stopPropagation(); S3L.cancel(); } }, true);
 /* ===== 3D-Ansicht: fertiges Modell (STL) drehen/zoomen, Ränder glätten, neu bauen. Eigenes kleines WebGL, ohne Zusatz-Bibliothek. */
 const S3V = (() => {
-  const S = { id: null, gl: null, prog: null, buf: null, n: 0, rx: -1.0, rz: 0.6, dist: 2.6, panX: 0, panY: 0, ptr: new Map(), pinch: 0, raf: 0, size: 1, center: [0, 0, 0], grid: null, gridN: 0 };
-  const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 mvp; uniform mat3 nm; varying vec3 vn; varying float vz;
-    void main(){ vn = normalize(nm * n); vz = p.z; gl_Position = mvp * vec4(p, 1.0); }`;
-  const FS = `precision mediump float; varying vec3 vn; varying float vz; uniform vec3 col; uniform float lit;
+  const S = { id: null, gl: null, prog: null, buf: null, n: 0, rx: -1.0, rz: 0.6, dist: 2.6, panX: 0, panY: 0, ptr: new Map(), pinch: 0, raf: 0, size: 1, center: [0, 0, 0], grid: null, gridN: 0,
+    // 3D-Designer: Überhänge rot, Schnitt-Ebene, Form-Rahmen, Fläche antippen, Druckbett-Größe
+    ov: 0, plane: null, box: null, pick: false, bed: [220, 220, 250], tris: null, lo: [0, 0, 0], hi: [1, 1, 1], down: null, mvp: null, ovb: null, onPick: null };
+  const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 mvp; uniform mat3 nm; varying vec3 vn; varying float vz; varying float vo;
+    void main(){ vn = normalize(nm * n); vz = p.z; vo = n.z; gl_Position = mvp * vec4(p, 1.0); }`;
+  const FS = `precision mediump float; varying vec3 vn; varying float vz; varying float vo; uniform vec3 col; uniform float lit; uniform float ov; uniform float al;
     void main(){ vec3 l = normalize(vec3(0.4, 0.5, 1.0)); float d = abs(dot(normalize(vn), l));
       float rim = pow(1.0 - abs(normalize(vn).z), 2.0) * 0.35;
-      gl_FragColor = vec4(lit > 0.5 ? col * (0.28 + 0.72 * d) + vec3(0.13, 0.83, 0.93) * rim : col, 1.0); }`;
+      vec3 c = lit > 0.5 ? col * (0.28 + 0.72 * d) + vec3(0.13, 0.83, 0.93) * rim : col;
+      if (ov > 0.5 && lit > 0.5 && vo < -0.7072 && vz > 0.6) c = mix(c, vec3(1.0, 0.25, 0.22) * (0.45 + 0.55 * d), 0.8);
+      gl_FragColor = vec4(c, al); }`;
   function sh(gl, t, src) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); return s; }
   function init() {
     if (S.gl) return true;
     const c = $("#s3v-c"); const gl = c.getContext("webgl", { antialias: true }); if (!gl) { toast("3D-Ansicht: WebGL geht in diesem Browser nicht"); return false; }
     const pr = gl.createProgram(); gl.attachShader(pr, sh(gl, gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl, gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr);
-    S.gl = gl; S.prog = pr; S.buf = gl.createBuffer(); S.grid = gl.createBuffer();
+    S.gl = gl; S.prog = pr; S.buf = gl.createBuffer(); S.grid = gl.createBuffer(); S.ovb = gl.createBuffer();
     gl.getExtension("OES_element_index_uint");
     const st = $("#s3v-stage");
-    st.addEventListener("pointerdown", e => { st.setPointerCapture(e.pointerId); S.ptr.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button }); S.pinch = 0; });
+    st.addEventListener("pointerdown", e => { st.setPointerCapture(e.pointerId); S.ptr.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button }); S.pinch = 0; S.down = { x: e.clientX, y: e.clientY }; });
     st.addEventListener("pointermove", e => {
       const o = S.ptr.get(e.pointerId); if (!o) return;
       const dx = e.clientX - o.x, dy = e.clientY - o.y; o.x = e.clientX; o.y = e.clientY;
@@ -7515,7 +7661,10 @@ const S3V = (() => {
       else { S.rz += dx * 0.01; S.rx = Math.max(-3.1, Math.min(0.1, S.rx + dy * 0.01)); }
       draw();
     });
-    const up = e => { S.ptr.delete(e.pointerId); S.pinch = 0; };
+    const up = e => {
+      S.ptr.delete(e.pointerId); S.pinch = 0;
+      if (e.type === "pointerup" && S.pick && S.down && Math.hypot(e.clientX - S.down.x, e.clientY - S.down.y) < 6) pickAt(e);
+    };
     st.addEventListener("pointerup", up); st.addEventListener("pointercancel", up);
     st.addEventListener("contextmenu", e => e.preventDefault());
     st.addEventListener("wheel", e => { e.preventDefault(); S.dist = Math.max(0.6, Math.min(8, S.dist * (e.deltaY > 0 ? 1.1 : 0.9))); draw(); }, { passive: false });
@@ -7556,27 +7705,91 @@ const S3V = (() => {
       gl.useProgram(S.prog);
       const P = gl.getAttribLocation(S.prog, "p"), N = gl.getAttribLocation(S.prog, "n");
       gl.uniformMatrix4fv(gl.getUniformLocation(S.prog, "mvp"), false, mvp); gl.uniformMatrix3fv(gl.getUniformLocation(S.prog, "nm"), false, nm);
+      S.mvp = mvp; const U = k => gl.getUniformLocation(S.prog, k);
+      gl.uniform1f(U("ov"), S.ov ? 1 : 0); gl.uniform1f(U("al"), 1);
       // Druckplatte als Gitter
       gl.bindBuffer(gl.ARRAY_BUFFER, S.grid); gl.enableVertexAttribArray(P); gl.vertexAttribPointer(P, 3, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(N); gl.vertexAttribPointer(N, 3, gl.FLOAT, false, 24, 12);
       gl.uniform3f(gl.getUniformLocation(S.prog, "col"), 0.1, 0.32, 0.4); gl.uniform1f(gl.getUniformLocation(S.prog, "lit"), 0); gl.drawArrays(gl.LINES, 0, S.gridN);
       gl.bindBuffer(gl.ARRAY_BUFFER, S.buf); gl.vertexAttribPointer(P, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(N, 3, gl.FLOAT, false, 24, 12);
       gl.uniform3f(gl.getUniformLocation(S.prog, "col"), 0.82, 0.86, 0.9); gl.uniform1f(gl.getUniformLocation(S.prog, "lit"), 1); gl.drawArrays(gl.TRIANGLES, 0, S.n);
+      // Designer-Hilfen: Schnitt-Ebene (halb durchsichtig) und Rahmen der neuen Form
+      const put = (arr, mode, r, g, b, a) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, S.ovb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
+        gl.vertexAttribPointer(P, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(N, 3, gl.FLOAT, false, 24, 12);
+        gl.uniform3f(U("col"), r, g, b); gl.uniform1f(U("lit"), 0); gl.uniform1f(U("al"), a); gl.drawArrays(mode, 0, arr.length / 6);
+      };
+      if (S.plane) {
+        const { ax, pos } = S.plane, m = 0.12 * S.size, q = [];
+        const a0 = [S.lo[0] - m, S.lo[1] - m, S.lo[2] - m], a1 = [S.hi[0] + m, S.hi[1] + m, S.hi[2] + m];
+        const [u, v] = [[1, 2], [0, 2], [0, 1]][ax];
+        const corner = (cu, cv) => { const pt = [0, 0, 0]; pt[ax] = pos; pt[u] = cu ? a1[u] : a0[u]; pt[v] = cv ? a1[v] : a0[v]; return [...pt, 0, 0, 1]; };
+        q.push(...corner(0, 0), ...corner(1, 0), ...corner(1, 1), ...corner(0, 0), ...corner(1, 1), ...corner(0, 1));
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+        put(q, gl.TRIANGLES, 0.13, 0.83, 0.93, 0.32);
+        gl.depthMask(true); gl.disable(gl.BLEND);
+      }
+      if (S.box) {
+        const [a, b] = [S.box.lo, S.box.hi], c = [];
+        for (let i = 0; i < 8; i++) c.push([(i & 1) ? b[0] : a[0], (i & 2) ? b[1] : a[1], (i & 4) ? b[2] : a[2]]);
+        const e = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]], l = [];
+        e.forEach(([i, j]) => l.push(...c[i], 0, 0, 1, ...c[j], 0, 0, 1));
+        gl.disable(gl.DEPTH_TEST); put(l, gl.LINES, 0.13, 0.83, 0.93, 1); gl.enable(gl.DEPTH_TEST);
+      }
     });
   }
+  // Fläche antippen: Strahl durch den Bildpunkt, nächstes getroffenes Dreieck -> dessen Richtung kommt nach unten
+  function inv(m) {
+    const a = m, o = new Float32Array(16);
+    const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4], b03 = a[1] * a[6] - a[2] * a[5],
+      b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6], b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12],
+      b08 = a[8] * a[15] - a[11] * a[12], b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06; if (!det) return null; det = 1 / det;
+    o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * det; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * det; o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * det; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * det;
+    o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * det; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * det; o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * det; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * det;
+    o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * det; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * det; o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * det; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * det;
+    o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * det; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * det; o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * det; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * det;
+    return o;
+  }
+  function unproject(im, x, y, z) {
+    const v = [0, 1, 2, 3].map(r => im[r] * x + im[4 + r] * y + im[8 + r] * z + im[12 + r]);
+    return [v[0] / v[3], v[1] / v[3], v[2] / v[3]];
+  }
+  function pickAt(e) {
+    if (!S.mvp || !S.tris) return;
+    const r = $("#s3v-c").getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2;
+    const im = inv(S.mvp); if (!im) return;
+    const o = unproject(im, x, y, -1), f = unproject(im, x, y, 1), d = [f[0] - o[0], f[1] - o[1], f[2] - o[2]];
+    const t = S.tris; let best = Infinity, bi = -1;
+    for (let i = 0; i < t.length; i += 18) {
+      const e1 = [t[i + 6] - t[i], t[i + 7] - t[i + 1], t[i + 8] - t[i + 2]], e2 = [t[i + 12] - t[i], t[i + 13] - t[i + 1], t[i + 14] - t[i + 2]];
+      const pv = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
+      const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]; if (Math.abs(det) < 1e-12) continue;
+      const id = 1 / det, tv = [o[0] - t[i], o[1] - t[i + 1], o[2] - t[i + 2]];
+      const u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) * id; if (u < 0 || u > 1) continue;
+      const qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]];
+      const v = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) * id; if (v < 0 || u + v > 1) continue;
+      const tt = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) * id; if (tt > 0 && tt < best) { best = tt; bi = i; }
+    }
+    if (bi < 0) { toast("Daneben: bitte genau auf eine Fläche des Modells tippen"); return; }
+    if (S.onPick) S.onPick([t[bi + 3], t[bi + 4], t[bi + 5]]);
+  }
   function makeGrid(lo, hi) {
-    const ext = Math.max(hi[0] - lo[0], hi[1] - lo[1]) * 0.8 + 10, step = Math.pow(10, Math.floor(Math.log10(ext / 2))) || 10;
-    const cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2, a = []; const n = Math.ceil(ext / step);
-    for (let i = -n; i <= n; i++) { a.push(cx + i * step, cy - n * step, 0, 0, 0, 1, cx + i * step, cy + n * step, 0, 0, 0, 1, cx - n * step, cy + i * step, 0, 0, 0, 1, cx + n * step, cy + i * step, 0, 0, 0, 1); }
+    // Druckbett in echter Größe (mittig unter dem Modell, wie beim Druck), Linien alle 10 mm
+    const bx = S.bed[0] / 2, by = S.bed[1] / 2, a = [], big = Math.max(hi[0] - lo[0], hi[1] - lo[1]) > 2 * Math.max(bx, by);
+    const step = big ? 50 : 10;
+    for (let x = -bx; x <= bx + 0.01; x += step) a.push(x, -by, 0, 0, 0, 1, x, by, 0, 0, 0, 1);
+    for (let y = -by; y <= by + 0.01; y += step) a.push(-bx, y, 0, 0, 0, 1, bx, y, 0, 0, 0, 1);
     S.gl.bindBuffer(S.gl.ARRAY_BUFFER, S.grid); S.gl.bufferData(S.gl.ARRAY_BUFFER, new Float32Array(a), S.gl.STATIC_DRAW); S.gridN = a.length / 6;
   }
   function ui(j) {
     $("#s3v-title").textContent = (j.name || "3D-Modell").toUpperCase();
     const d = j.dims_mm || [0, 0, 0];
-    $("#s3v-info").innerHTML = escapeHtml(`${d.map(v => (Math.round(v * 10) / 10).toLocaleString("de-DE")).join(" × ")} mm · ${(j.triangles || 0).toLocaleString("de-DE")} Dreiecke · ${j.engine === "foto" ? "aus allen Fotos" : j.engine === "lokal" ? "aus 1 Foto" : "Meshy"}${j.quality === "high" ? " · hohe Qualität" : ""}`)
+    $("#s3v-info").innerHTML = escapeHtml(`${d.map(v => (Math.round(v * 10) / 10).toLocaleString("de-DE")).join(" × ")} mm · ${(j.triangles || 0).toLocaleString("de-DE")} Dreiecke · ${j.engine === "datei" ? "eigene Datei" : j.engine === "foto" ? "aus allen Fotos" : j.engine === "lokal" ? "aus 1 Foto" : "Meshy"}${j.edited ? " · bearbeitet" : ""}${j.quality === "high" ? " · hohe Qualität" : ""}`)
       + (j.note && j.engine === "lokal" ? `<small>${escapeHtml(j.note)}</small>` : "");
     document.querySelectorAll('[data-act="s3v-smooth"]').forEach(b => b.classList.toggle("on", +b.dataset.v === (j.smooth || 0)));
     const cl = $('[data-act="s3v-clean"]'); cl.classList.toggle("on", !!j.clean);
     $("#s3v-rb-foto").hidden = (j.images || 0) < 12;
+    $("#s3v-rbgrp").hidden = j.engine === "datei";
     $("#s3v-dl").innerHTML = ["stl", "3mf"].filter(f => (j.files || []).includes(f)).map(f => `<a class="small-btn" href="/j/scan3d/${j.id}/file/${f}?v=${Date.now()}" download="${escapeHtml((j.name || "scan").replace(/[^\w\-. äöüÄÖÜß]/g, "_"))}.${f}">${f.toUpperCase()}</a>`).join("");
   }
   async function loadModel() {
@@ -7585,6 +7798,7 @@ const S3V = (() => {
       const r = await fetch(`/j/scan3d/${S.id}/file/stl?v=${Date.now()}`, { cache: "no-store" }); if (!r.ok) throw new Error("Modell nicht gefunden");
       const m = parseStl(await r.arrayBuffer());
       S.gl.bindBuffer(S.gl.ARRAY_BUFFER, S.buf); S.gl.bufferData(S.gl.ARRAY_BUFFER, m.data, S.gl.STATIC_DRAW); S.n = m.n;
+      S.tris = m.data; S.lo = m.lo; S.hi = m.hi;
       S.center = [(m.lo[0] + m.hi[0]) / 2, (m.lo[1] + m.hi[1]) / 2, (m.lo[2] + m.hi[2]) / 2];
       S.size = Math.max(m.hi[0] - m.lo[0], m.hi[1] - m.lo[1], m.hi[2] - m.lo[2]) || 1;
       makeGrid(m.lo.map(v => v), m.hi.map(v => v));
@@ -7593,12 +7807,25 @@ const S3V = (() => {
     } catch (e) { $("#s3v-busy").textContent = "3D-Ansicht: " + e.message; }
   }
   return {
-    async open(id) {
+    async open(id, edit) {
       const j = S3.scan(id); if (!j) return;
       S.id = id; document.body.classList.add("s3v-open"); if (!init()) { this.close(); return; }
-      ui(j); await loadModel();
+      ui(j);
+      if (edit) await D3.show(true); else D3.show(false);
+      await loadModel();
     },
-    close() { S.id = null; S.n = 0; document.body.classList.remove("s3v-open"); },
+    close() { S.id = null; S.n = 0; S.plane = S.box = null; S.pick = false; document.body.classList.remove("s3v-open"); D3.show(false); },
+    // für den 3D-Designer
+    get id() { return S.id; },
+    get bounds() { return { lo: S.lo, hi: S.hi }; },
+    setBed(b) { if (b && b.length >= 2) { S.bed = b; if (S.gl && S.n) { makeGrid(S.lo, S.hi); draw(); } } },
+    setPlane(p) { S.plane = p; if (S.gl) draw(); },
+    setBox(b) { S.box = b; if (S.gl) draw(); },
+    setOv(on) { S.ov = !!on; if (S.gl) draw(); },
+    setPick(on, cb) { S.pick = !!on; S.onPick = cb || null; $("#s3v-stage").classList.toggle("pick", !!on); },
+    busy(txt) { $("#s3v-busy").hidden = !txt; if (txt) $("#s3v-busy").textContent = txt; },
+    async afterEdit(j) { ui(j); await loadModel(); S3.reload(); },
+    redraw() { if (S.gl) setTimeout(draw, 30); },
     reset() { Object.assign(S, { rx: -1.0, rz: 0.6, dist: 2.6, panX: 0, panY: 0 }); draw(); },
     async fix(body) {
       if (!S.id) return;
@@ -7620,6 +7847,197 @@ const S3V = (() => {
   };
 })();
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S3V.isOpen) { e.stopPropagation(); S3V.close(); } }, true);
+/* ===== 3D-Designer: Modell bearbeiten, optimieren, für den Drucker (Creality Ender 3, SD-Karte) slicen.
+   Die Bearbeitung rechnet der Server (/j/scan3d/{id}/edit), die 3D-Ansicht oben zeigt Schnitt-Ebene, Form-Rahmen, Überhänge. */
+const D3 = (() => {
+  const S = { on: false, tab: "form", cfg: null, chk: null, busy: false, ov: false };
+  const id = () => S3V.id;
+  const num = v => { const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : null; };
+  const f1 = n => (Math.round(n * 10) / 10).toLocaleString("de-DE");
+  const yes = (b, t, f) => `<span class="${b ? "ok" : "bad"}">${b ? "✓ " + t : "✗ " + f}</span>`;
+  async function cfg(force) {
+    if (S.cfg && !force) return S.cfg;
+    try { S.cfg = await (await fetch("/j/scan3d/drucker", { cache: "no-store" })).json(); } catch { S.cfg = null; }
+    if (!S.cfg) return null;
+    const s = S.cfg.settings;
+    $("#d3-pr").innerHTML = Object.entries(S.cfg.printers).map(([k, v]) => `<option value="${k}">${escapeHtml(v.name)} · ${v.bed.join(" × ")} mm</option>`).join("");
+    $("#d3-mat").innerHTML = S.cfg.materials.map(m => `<option>${m}</option>`).join("");
+    $("#d3-pr").value = s.drucker; $("#d3-mat").value = s.material; $("#d3-q").value = s.qualitaet; $("#d3-fill").value = s.fuellung;
+    $("#d3-fillv").textContent = s.fuellung + " %"; $("#d3-sup").value = s.stuetzen; $("#d3-brim").checked = !!s.haftrand; $("#d3-copies").value = s.kopien;
+    $("#d3-noslicer").hidden = !!S.cfg.slicer; $("#d3-slicebtn").disabled = !S.cfg.slicer;
+    S3V.setBed(S.cfg.printers[s.drucker].bed);
+    return S.cfg;
+  }
+  function printSettings() {
+    return { drucker: $("#d3-pr").value, material: $("#d3-mat").value, qualitaet: $("#d3-q").value, fuellung: +$("#d3-fill").value,
+      stuetzen: $("#d3-sup").value, haftrand: $("#d3-brim").checked, kopien: Math.max(1, Math.min(20, parseInt($("#d3-copies").value) || 1)) };
+  }
+  async function saveSettings() {
+    const r = await jpost("/j/scan3d/drucker", printSettings(), "PUT"); if (r.ok && S.cfg) { S.cfg.settings = (await r.json()).settings; S3V.setBed(S.cfg.printers[S.cfg.settings.drucker].bed); }
+    await check();
+  }
+  async function check() {
+    if (!id()) return;
+    let c; try { const r = await fetch(`/j/scan3d/${id()}/check`, { cache: "no-store" }); c = await r.json(); if (!r.ok) throw new Error(c.detail); } catch (e) { $("#d3-chk").textContent = "Prüfung ging nicht: " + e.message; return; }
+    S.chk = c;
+    $("#d3-undo").disabled = !c.undo; $("#d3-undo").title = c.undo ? "Rückgängig: " + c.undo : "Nichts rückgängig zu machen";
+    $("#d3-redo").disabled = !c.redo; $("#d3-redo").title = c.redo ? "Wiederholen: " + c.redo : "";
+    $("#d3-orig").disabled = !c.edited;
+    ["x", "y", "z"].forEach((a, i) => { if (document.activeElement !== $("#d3-s" + a)) $("#d3-s" + a).value = c.dims[i]; });
+    const fit = c.fits ? '<span class="ok">✓ passt</span>' : c.fits_rotated ? '<span class="warn">passt nur um 90° gedreht (Form → Z +90°)</span>' : '<span class="bad">✗ zu groß (Form → „Aufs Druckbett einpassen“)</span>';
+    $("#d3-chk").innerHTML = `<span>Maße</span><span>${c.dims.map(f1).join(" × ")} mm</span>
+      <span>Geschlossen</span>${yes(c.watertight, "ja, druckbar", `nein, ${c.open_edges.toLocaleString("de-DE")} offene Kanten → „Automatisch reparieren“`)}
+      <span>Teile</span><span class="${c.bodies > 1 ? "warn" : "ok"}">${c.bodies}${c.bodies > 1 ? " (lose Teile? → „Nur größtes Teil“)" : ""}</span>
+      <span>Dreiecke</span><span>${c.triangles.toLocaleString("de-DE")}${c.triangles > 500000 ? ' <span class="warn">(sehr viele → „Vereinfachen“)</span>' : ""}</span>
+      <span>Volumen</span><span>${c.volume_cm3 != null ? f1(c.volume_cm3) + " cm³ (voll gedruckt ca. " + f1(c.weight_full_g) + " g)" : "–"}</span>
+      <span>Überhänge</span><span class="${c.overhang_pct > 5 ? "warn" : "ok"}">${f1(c.overhang_pct)} %${c.overhang_pct > 5 ? " → Stützen an oder anders hinlegen" : ""}</span>
+      <span>Druckbett</span>${fit}`;
+    $("#d3-pchk").innerHTML = `<span>Modell</span><span>${c.dims.map(f1).join(" × ")} mm</span><span>Bett</span><span>${c.bed.join(" × ")} mm · ${escapeHtml(c.printer)}</span><span>Passt</span>${fit}
+      ${c.overhang_pct > 5 && $("#d3-sup").value === "aus" ? '<span>Tipp</span><span class="warn">Überhänge da: Stützen „automatisch“ wählen</span>' : ""}`;
+    cutRange();
+  }
+  function cutRange() {
+    if (!S.chk) return;
+    const ax = { x: 0, y: 1, z: 2 }[$("#d3-cax").value], ext = S.chk.dims[ax], key = id() + ax + ext;
+    const r = $("#d3-cr"); r.max = ext;
+    if (S.cutKey !== key) { S.cutKey = key; r.value = (ext / 2).toFixed(1); }   // neues Modell/andere Richtung: Schnitt in die Mitte
+    $("#d3-cv").value = (+r.value).toFixed(1);
+    preview();
+  }
+  function preview() {
+    if (!S.on || !id()) { S3V.setPlane(null); S3V.setBox(null); return; }
+    const { lo } = S3V.bounds;
+    if (S.tab === "cut") { const ax = { x: 0, y: 1, z: 2 }[$("#d3-cax").value]; S3V.setPlane({ ax, pos: lo[ax] + (num($("#d3-cv").value) || 0) }); } else S3V.setPlane(null);
+    if (S.tab === "add") {
+      const sx = num($("#d3-shx").value) || 1, sy = num($("#d3-shy").value) || 1, sz = num($("#d3-shz").value) || 1, px = num($("#d3-spx").value) || 0, py = num($("#d3-spy").value) || 0, pz = num($("#d3-spz").value) || 0;
+      S3V.setBox({ lo: [px - sx / 2, py - sy / 2, pz], hi: [px + sx / 2, py + sy / 2, pz + sz] });
+    } else S3V.setBox(null);
+  }
+  async function op(body) {
+    if (!id() || S.busy) return;
+    S.busy = true; S3V.setPick(false); $("#d3-pickbtn").classList.remove("on");
+    S3V.busy("Jarvis bearbeitet das Modell …");
+    try {
+      const r = await jpost(`/j/scan3d/${id()}/edit`, body), j = await r.json();
+      if (!r.ok) throw new Error(j.detail || "Fehler");
+      await S3V.afterEdit(j); toast(j.done || "Erledigt"); $("#d3-res").hidden = true;
+      await check();
+    } catch (e) { S3V.busy(""); toast(e.message); }
+    finally { S.busy = false; }
+  }
+  function showResult(sl, name) {
+    if (!sl) { $("#d3-res").hidden = true; return; }
+    const fn = escapeHtml((name || "modell").replace(/[^\w\-. äöüÄÖÜß]/g, "_")) + ".gcode";
+    $("#d3-res").hidden = false;
+    $("#d3-res").innerHTML = `<b>G-Code ist fertig</b>
+      <div>Druckzeit <b>${escapeHtml(sl.time || "?")}</b> · ${sl.filament_m != null ? f1(sl.filament_m) + " m" : ""}${sl.gramm ? " · " + f1(sl.gramm) + " g" : ""}${sl.kosten_eur ? " · ca. " + sl.kosten_eur.toLocaleString("de-DE", { minimumFractionDigits: 2 }) + " €" : ""}</div>
+      <div class="d3-tip">${escapeHtml(sl.drucker)} · ${escapeHtml(sl.material)} · ${escapeHtml(sl.qualitaet)} · Füllung ${sl.fuellung} % · Stützen ${escapeHtml(sl.stuetzen)}${sl.kopien > 1 ? " · " + sl.kopien + " Stück" : ""} · ${sl.kb} KB</div>
+      <div class="d3-row"><button class="small-btn big" data-act="d3-sd">Auf SD-Karte speichern</button><a class="small-btn" href="/j/scan3d/${id()}/file/gcode?v=${Math.round(sl.ts)}" download="${fn}">Herunterladen</a></div>
+      <ol class="d3-steps"><li>SD-Karte (oder USB-Stick) in den PC stecken.</li><li><b>„Auf SD-Karte speichern“</b> und die Karte als Ort wählen.</li><li>Karte auswerfen, in den Drucker stecken.</li><li>Am Drucker <b>Print / Drucken</b> → Datei <b>${fn}</b> wählen.</li></ol>`;
+  }
+  async function slice() {
+    if (!id() || S.busy) return;
+    S.busy = true; S3V.busy("Jarvis erstellt den G-Code (dauert je nach Modell bis zu ein paar Minuten) …");
+    try {
+      const r = await jpost(`/j/scan3d/${id()}/slice`, printSettings()), j = await r.json();
+      if (!r.ok) throw new Error(j.detail || "Fehler");
+      S3V.busy(""); showResult(j.slice, j.name); S3.reload(); toast("G-Code fertig");
+    } catch (e) { S3V.busy(""); toast(e.message); }
+    finally { S.busy = false; }
+  }
+  async function saveSD() {
+    const j = S3.scan(id()) || {}, name = (j.name || "modell").replace(/[^\w\-. ]/g, "_") + ".gcode", url = `/j/scan3d/${id()}/file/gcode`;
+    if (window.showSaveFilePicker) {
+      try {
+        const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: "G-Code für den Drucker", accept: { "text/plain": [".gcode"] } }] });
+        const blob = await (await fetch(url, { cache: "no-store" })).blob(); const w = await h.createWritable(); await w.write(blob); await w.close();
+        toast("Gespeichert. Karte auswerfen und in den Drucker stecken."); return;
+      } catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    toast("Wird heruntergeladen. Danach die Datei auf die SD-Karte kopieren.");
+  }
+  function files() {
+    const j = S3.scan(id()) || {}, fn = escapeHtml((j.name || "modell").replace(/[^\w\-. äöüÄÖÜß]/g, "_"));
+    $("#d3-files").innerHTML = `<a class="small-btn" href="/j/scan3d/${id()}/file/stl?v=${Date.now()}" download="${fn}.stl">STL</a><a class="small-btn" href="/j/scan3d/${id()}/file/3mf?v=${Date.now()}" download="${fn}.3mf">3MF</a><a class="small-btn" href="/j/scan3d/${id()}/obj" download="${fn}.obj">OBJ</a>`;
+  }
+  function tab(t) {
+    S.tab = t;
+    document.querySelectorAll("#d3-tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+    document.querySelectorAll(".d3-pane").forEach(p => p.classList.toggle("on", p.dataset.p === t));
+    if (t === "print") files();
+    preview();
+  }
+  async function importFile(f) {
+    if (!f) return;
+    toast("Öffne " + f.name + " …");
+    const fd = new FormData(); fd.append("datei", f);
+    try {
+      const r = await fetch("/j/scan3d/import", { method: "POST", body: fd }), j = await r.json();
+      if (!r.ok) throw new Error(j.detail || "Fehler");
+      await S3.reload(); S3V.open(j.id, true);
+    } catch (e) { toast("Öffnen: " + e.message); }
+  }
+  // Eingaben: live Vorschau, Einstellungen merken
+  document.addEventListener("input", e => {
+    const t = e.target; if (!t.id || !t.id.startsWith("d3-")) return;
+    if (t.id === "d3-cr") { $("#d3-cv").value = (+t.value).toFixed(1); preview(); }
+    else if (t.id === "d3-cv") { $("#d3-cr").value = num(t.value) || 0; preview(); }
+    else if (/^d3-s[hp][xyz]$/.test(t.id)) preview();
+    else if (t.id === "d3-simp") $("#d3-simpv").textContent = t.value + " %";
+    else if (t.id === "d3-fill") $("#d3-fillv").textContent = t.value + " %";
+    else if (t.id === "d3-sx" || t.id === "d3-sy" || t.id === "d3-sz") {
+      if (!$("#d3-lock").checked || !S.chk) return;
+      const i = { "d3-sx": 0, "d3-sy": 1, "d3-sz": 2 }[t.id], v = num(t.value); if (!v) return;
+      const k = v / S.chk.dims[i]; ["x", "y", "z"].forEach((a, j) => { if (j !== i) $("#d3-s" + a).value = (S.chk.dims[j] * k).toFixed(1); });
+    }
+  });
+  document.addEventListener("change", e => {
+    const t = e.target; if (!t.id) return;
+    if (t.id === "d3-cax") cutRange();
+    else if (["d3-pr", "d3-mat", "d3-q", "d3-fill", "d3-sup", "d3-brim", "d3-copies"].includes(t.id)) saveSettings();
+    else if (t.id === "d3-file") { importFile(t.files && t.files[0]); t.value = ""; }
+  });
+  return {
+    async show(on) {
+      S.on = !!on; document.body.classList.toggle("d3-on", S.on);
+      if (!S.on) { S3V.setPlane(null); S3V.setBox(null); S3V.setPick(false); S3V.setOv(false); S.ov = false; $("#d3-ovbtn").classList.remove("on"); S3V.redraw(); return; }
+      await cfg(true); tab(S.tab); await check();
+      const j = S3.scan(id()); showResult(j && j.slice, j && j.name);
+      S3V.redraw();
+    },
+    act(act, b) {
+      const d = b.dataset;
+      if (act === "d3-toggle") this.show(!S.on);
+      else if (act === "d3-edit") S3V.open(d.id, true);
+      else if (act === "d3-import") $("#d3-file").click();
+      else if (act === "d3-tab") tab(d.t);
+      else if (act === "d3-op") {
+        const body = { op: d.op };
+        ["achse", "grad", "prozent", "stufe", "auch_groesser"].forEach(k => { if (d[k] != null) body[k] = d[k]; });
+        op(body);
+      }
+      else if (act === "d3-orig") jConfirm("Alle Änderungen verwerfen und das Original zurückholen? (Rückgängig geht danach trotzdem.)").then(y => y && op({ op: "original" }));
+      else if (act === "d3-rotfree") op({ op: "rotate", achse: $("#d3-rotax").value, grad: num($("#d3-rot").value) });
+      else if (act === "d3-scale") op({ op: "scale", x: $("#d3-sx").value, y: $("#d3-sy").value, z: $("#d3-sz").value, gleich: $("#d3-lock").checked });
+      else if (act === "d3-pctgo") op({ op: "scale", prozent: num($("#d3-pct").value) });
+      else if (act === "d3-pick") {
+        const on = !b.classList.contains("on"); b.classList.toggle("on", on);
+        S3V.setPick(on, n => { b.classList.remove("on"); op({ op: "layflat", normal: n }); });
+        if (on) toast("Jetzt auf die Fläche tippen, die unten auf der Druckplatte liegen soll");
+      }
+      else if (act === "d3-cut") op({ op: "cut", achse: $("#d3-cax").value, bei: num($("#d3-cv").value), behalten: $("#d3-ckeep").value });
+      else if (act === "d3-flat") op({ op: "flatbottom", bei: num($("#d3-fb").value) });
+      else if (act === "d3-simp") op({ op: "simplify", prozent: +$("#d3-simp").value });
+      else if (act === "d3-ov") { S.ov = !S.ov; b.classList.toggle("on", S.ov); S3V.setOv(S.ov); }
+      else if (act === "d3-base") op({ op: "base", form: $("#d3-bform").value, hoehe: num($("#d3-bh").value), rand: num($("#d3-br").value) });
+      else if (act === "d3-hollow") op({ op: "hollow", wand: num($("#d3-wall").value) });
+      else if (act === "d3-shape") op({ op: "shape", form: $("#d3-sk").value, art: $("#d3-sa").value, sx: num($("#d3-shx").value), sy: num($("#d3-shy").value), sz: num($("#d3-shz").value), px: num($("#d3-spx").value), py: num($("#d3-spy").value), pz: num($("#d3-spz").value) });
+      else if (act === "d3-slice") slice();
+      else if (act === "d3-sd") saveSD();
+    },
+  };
+})();
 </script>
 <script>
 /* ================= Aufgeräumtes Menü + HUD-Designer =================

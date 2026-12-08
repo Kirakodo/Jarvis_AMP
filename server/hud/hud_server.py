@@ -10915,7 +10915,7 @@ def _scan_save(job: dict) -> None:
 
 def _scan_public(job: dict) -> dict:
     keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
-            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used", "auto", "note", "smooth", "clean", "th_task", "quality")
+            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used", "auto", "note", "smooth", "clean", "th_task", "quality", "edited", "slice")
     return {k: job.get(k) for k in keys}
 
 
@@ -11071,6 +11071,8 @@ def _scan_export(job: dict) -> None:
     job["watertight"] = bool(mesh.is_watertight)
     job["triangles"] = int(len(mesh.faces))
     job["files"] = [f for f in ("stl", "3mf", "glb", "png") if (p / f"model.{f}").exists()]
+    (p / "model.gcode").unlink(missing_ok=True)   # G-Code passt nicht mehr zum Modell
+    job["slice"] = None
 
 
 async def _meshy(method: str, path: str, key: str, body: dict | None = None) -> dict:
@@ -11309,7 +11311,7 @@ async def scan3d_list():
     jobs.sort(key=lambda j: j.get("created") or 0, reverse=True)
     return JSONResponse({"configured": bool(_secrets_load().get("meshy_key")), "local": _scan_local_ok(),
                          "photo": _scan_photo_ok(), "photo_why": _scan_photo_why(), "photo_max": SCAN_PHOTO_MAX, "photo_min": SCAN_PHOTO_MIN,
-                         "max_images": SCAN_MAX_IMAGES, "scans": jobs},
+                         "max_images": SCAN_MAX_IMAGES, "slicer": bool(_d3_slicer()), "scans": jobs},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -11518,8 +11520,11 @@ async def scan3d_rebuild(sid: str, request: Request):
     for f in list(p.glob("model.*")) + list(p.glob("pgm-*")):
         if f.is_file() and f.name != "model.png":
             f.unlink(missing_ok=True)
-    for k in ("task", "kind", "note", "dims_mm", "triangles", "images_used"):
+    for k in ("task", "kind", "note", "dims_mm", "triangles", "images_used", "hist", "redo", "edited", "slice"):
         job.pop(k, None)
+    import shutil  # noqa: PLC0415 - Designer-Stände gehören zum alten Modell
+    shutil.rmtree(p / "edit", ignore_errors=True)
+    (p / "orig.stl").unlink(missing_ok=True)
     job.update(engine=eng, status="läuft", progress=1, msg="Baut neu …", files=[], auto=False)
     _scan_save(job)
     _scan_start(sid)
@@ -11550,6 +11555,775 @@ async def scan3d_delete(sid: str):
     import shutil  # noqa: PLC0415
     shutil.rmtree(p, ignore_errors=True)
     return JSONResponse({"ok": True})
+
+
+# ---------------- 3D-Designer: fertiges Modell bearbeiten, optimieren und für den Drucker slicen ----------------
+# Jede Änderung arbeitet auf dem druckfertigen Modell (model.stl, Z oben, mm, mittig auf der Platte) und schreibt
+# STL, 3MF und GLB neu (das GLB, damit "Größe" und "Glätten" der 3D-Ansicht weiter auf dem bearbeiteten Stand rechnen).
+# Vorher kommt der alte Stand in edit/<n>.stl (Rückgängig, max. D3_HIST_MAX Schritte), der Stand vor der ersten Bearbeitung als orig.stl.
+# Drucken: PrusaSlicer (install.sh legt jarvis/slicer an) macht G-Code für Svens Drucker. Sven hat einen Creality Ender 3
+# ohne Netzwerk: die .gcode-Datei kommt auf die SD-Karte. Booleans (Schneiden mit Deckel, Formen abziehen, Sockel) mit manifold3d.
+import shutil as _shutil
+
+SCAN_FORMATS.update({"obj": "model/obj", "gcode": "text/x-gcode"})
+SLICER_DIR = Path(os.environ.get("JARVIS_SLICER_DIR", DATA_DIR.parent / "slicer"))
+D3_HIST_MAX = 30
+_d3_locks: dict[str, asyncio.Lock] = {}
+
+# Drucker (Druckbett x, y, Höhe in mm). Alle Creality Ender 3 drucken von SD-Karte/USB-Stick.
+D3_PRINTERS = {
+    "ender3": {"name": "Ender-3 / Ender-3 Pro", "bed": [220, 220, 250], "direct": False, "speed": 50, "flavor": "marlin2"},
+    "ender3v2": {"name": "Ender-3 V2 / V2 Neo", "bed": [220, 220, 250], "direct": False, "speed": 60, "flavor": "marlin2"},
+    "ender3s1": {"name": "Ender-3 S1 / S1 Pro / S1 Plus", "bed": [220, 220, 270], "direct": True, "speed": 60, "flavor": "marlin2"},
+    "ender3v3se": {"name": "Ender-3 V3 SE", "bed": [220, 220, 250], "direct": True, "speed": 120, "flavor": "marlin2"},
+    "ender3v3ke": {"name": "Ender-3 V3 KE", "bed": [220, 220, 240], "direct": True, "speed": 150, "flavor": "klipper"},
+    "ender3v3": {"name": "Ender-3 V3 (CoreXZ)", "bed": [220, 220, 250], "direct": True, "speed": 150, "flavor": "klipper"},
+    "ender3max": {"name": "Ender-3 Max / Max Neo", "bed": [300, 300, 340], "direct": False, "speed": 50, "flavor": "marlin2"},
+}
+# Material: Düse, Düse 1. Schicht, Bett, Dichte g/cm³, Lüfter %, Preis €/kg (für die Kosten-Schätzung)
+D3_MATERIALS = {
+    "PLA": {"t": 205, "t1": 210, "bed": 60, "rho": 1.24, "fan": 100, "eur": 20},
+    "PETG": {"t": 235, "t1": 240, "bed": 75, "rho": 1.27, "fan": 40, "eur": 22},
+    "ABS": {"t": 240, "t1": 245, "bed": 100, "rho": 1.04, "fan": 0, "eur": 22},
+    "TPU": {"t": 225, "t1": 225, "bed": 50, "rho": 1.21, "fan": 60, "eur": 30},
+}
+D3_QUALITY = {"fein": (0.12, 0.2), "normal": (0.2, 0.2), "schnell": (0.28, 0.28)}
+D3_DEFAULT = {"drucker": "ender3", "material": "PLA", "qualitaet": "normal", "fuellung": 15, "stuetzen": "aus",
+              "haftrand": False, "kopien": 1}
+
+
+def _d3_settings() -> dict:
+    s = dict(D3_DEFAULT)
+    saved = _kv_get("drucker3d", {}) or {}
+    if isinstance(saved, dict):
+        s.update({k: v for k, v in saved.items() if k in D3_DEFAULT})
+    if s["drucker"] not in D3_PRINTERS:
+        s["drucker"] = "ender3"
+    if s["material"] not in D3_MATERIALS:
+        s["material"] = "PLA"
+    if s["qualitaet"] not in D3_QUALITY:
+        s["qualitaet"] = "normal"
+    if s["stuetzen"] not in ("aus", "auto", "bett"):
+        s["stuetzen"] = "aus"
+    try:
+        s["fuellung"] = max(0, min(100, int(s["fuellung"])))
+        s["kopien"] = max(1, min(20, int(s["kopien"])))
+    except (TypeError, ValueError):
+        s["fuellung"], s["kopien"] = 15, 1
+    s["haftrand"] = bool(s["haftrand"])
+    return s
+
+
+def _d3_slicer() -> str:
+    env = os.environ.get("JARVIS_SLICER_BIN", "")
+    if env and Path(env).exists():
+        return env
+    w = SLICER_DIR / "prusa-slicer"
+    if (SLICER_DIR / "ready").exists() and w.exists():
+        return str(w)
+    return _shutil.which("prusa-slicer") or ""
+
+
+def _d3_mf():
+    try:
+        import manifold3d  # noqa: PLC0415
+        return manifold3d
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _d3_to_mf(mesh, close: bool = False):
+    mf = _d3_mf()
+    if mf is not None and close and not mesh.is_watertight:   # offene Scans: Löcher erst zumachen
+        try:
+            mesh = _d3_fill_loops(mesh.copy())
+        except Exception:  # noqa: BLE001
+            pass
+    if mf is None or not mesh.is_watertight:
+        return None
+    try:
+        m = mf.Manifold(mf.Mesh(vert_properties=np.asarray(mesh.vertices, dtype=np.float32),
+                                tri_verts=np.asarray(mesh.faces, dtype=np.uint32)))
+        return None if m.is_empty() else m
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _d3_from_mf(m):
+    import trimesh  # noqa: PLC0415
+    o = m.to_mesh()
+    return trimesh.Trimesh(np.asarray(o.vert_properties)[:, :3], np.asarray(o.tri_verts), process=True)
+
+
+def _d3_place(mesh):
+    """Mittig auf die Druckplatte stellen (x, y mittig um 0, unterste Stelle z = 0)."""
+    lo, hi = mesh.bounds
+    mesh.apply_translation([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    return mesh
+
+
+def _d3_load(job: dict):
+    import trimesh  # noqa: PLC0415
+    m = trimesh.load(str(SCAN_DIR / job["id"] / "model.stl"), file_type="stl", force="mesh")
+    if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
+        raise ValueError("Das Modell enthält keine Flächen.")
+    return m
+
+
+def _d3_write(job: dict, mesh) -> None:
+    """Bearbeiteten Stand speichern: STL, 3MF, GLB (glTF Y oben), Werte im Auftrag."""
+    import trimesh  # noqa: PLC0415
+    p = SCAN_DIR / job["id"]
+    if len(mesh.faces) == 0:
+        raise ValueError("Danach wäre vom Modell nichts mehr übrig.")
+    _d3_place(mesh)
+    (p / "model.stl").write_bytes(mesh.export(file_type="stl"))
+    (p / "model.3mf").write_bytes(_write_3mf(mesh.vertices, mesh.faces, job.get("name") or "Modell"))
+    g = mesh.copy()
+    g.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+    (p / "model.glb").write_bytes(g.export(file_type="glb"))
+    for f in ("model.obj", "model.gcode"):
+        (p / f).unlink(missing_ok=True)
+    ext = mesh.extents
+    job.update(dims_mm=[round(float(v), 1) for v in ext], size_mm=round(float(max(ext)), 2), watertight=bool(mesh.is_watertight),
+               triangles=int(len(mesh.faces)), smooth=0, clean=False, round_off=True, symmetric=False, edited=True, slice=None,
+               files=[f for f in ("stl", "3mf", "glb", "png") if (p / f"model.{f}").exists()])
+    d = job["dims_mm"]
+    job["msg"] = f"Bearbeitet: {d[0]:g} × {d[1]:g} × {d[2]:g} mm" + ("" if job["watertight"] else " (nicht ganz geschlossen)")
+
+
+def _d3_commit(job: dict, mesh, label: str) -> None:
+    """Alten Stand für Rückgängig sichern, dann neuen Stand schreiben."""
+    p = SCAN_DIR / job["id"]
+    h = p / "edit"
+    h.mkdir(exist_ok=True)
+    if not (p / "orig.stl").exists():   # Stand vor der ersten Bearbeitung (für "Original")
+        _shutil.copy2(p / "model.stl", p / "orig.stl")
+    hist, redo = job.get("hist") or [], job.get("redo") or []
+    n = max([e["n"] for e in hist + redo] + [0]) + 1
+    _shutil.copy2(p / "model.stl", h / f"{n}.stl")
+    hist.append({"n": n, "label": label})
+    while len(hist) > D3_HIST_MAX:
+        (h / f"{hist.pop(0)['n']}.stl").unlink(missing_ok=True)
+    for e in redo:
+        (h / f"{e['n']}.stl").unlink(missing_ok=True)
+    job["hist"], job["redo"] = hist, []
+    _d3_write(job, mesh)
+
+
+def _d3_step(job: dict, back: bool) -> str:
+    """Rückgängig (back) oder Wiederholen: Stand tauschen."""
+    import trimesh  # noqa: PLC0415
+    p = SCAN_DIR / job["id"]
+    src, dst = ("hist", "redo") if back else ("redo", "hist")
+    st = job.get(src) or []
+    if not st:
+        raise ValueError("Nichts mehr " + ("rückgängig zu machen." if back else "zu wiederholen."))
+    e = st.pop()
+    n = max([x["n"] for x in (job.get("hist") or []) + (job.get("redo") or []) + [e]] + [0]) + 1
+    _shutil.copy2(p / "model.stl", p / "edit" / f"{n}.stl")
+    (job.setdefault(dst, [])).append({"n": n, "label": e["label"]})
+    m = trimesh.load(str(p / "edit" / f"{e['n']}.stl"), file_type="stl", force="mesh")
+    (p / "edit" / f"{e['n']}.stl").unlink(missing_ok=True)
+    job[src] = st
+    _d3_write(job, m)
+    return e["label"]
+
+
+def _d3_num(d: dict, k: str, lo: float, hi: float, default: float | None = None) -> float:
+    try:
+        v = float(str(d.get(k)).replace(",", "."))
+    except (TypeError, ValueError):
+        if default is None:
+            raise ValueError(f"Wert „{k}“ fehlt.") from None
+        return default
+    if not lo <= v <= hi:
+        raise ValueError(f"„{k}“ muss zwischen {lo:g} und {hi:g} liegen.")
+    return v
+
+
+_D3_AX = {"x": 0, "y": 1, "z": 2}
+
+
+def _d3_axis(d: dict) -> int:
+    a = str(d.get("achse") or "z").lower()
+    if a not in _D3_AX:
+        raise ValueError("Achse x, y oder z")
+    return _D3_AX[a]
+
+
+def _d3_cleanup(mesh):
+    mesh.merge_vertices()
+    mesh.update_faces(mesh.nondegenerate_faces())
+    mesh.update_faces(mesh.unique_faces())
+    mesh.remove_unreferenced_vertices()
+    return mesh
+
+
+def _d3_fill_loops(mesh):
+    """Größere Löcher schließen (fill_holes kann nur ganz kleine): jeden offenen Rand mit einem Fächer zur Mitte zumachen."""
+    import trimesh  # noqa: PLC0415
+    rows = trimesh.grouping.group_rows(mesh.edges_sorted, require_count=1)
+    if not len(rows):
+        return mesh
+    nxt = {int(v): int(u) for u, v in mesh.edges[rows]}   # Rand rückwärts laufen = passende Drehrichtung
+    seen, verts, faces, vi = set(), [np.asarray(mesh.vertices)], [np.asarray(mesh.faces)], len(mesh.vertices)
+    for start in list(nxt):
+        if start in seen:
+            continue
+        loop, cur = [], start
+        while cur not in seen and cur in nxt and len(loop) < 100000:
+            seen.add(cur)
+            loop.append(cur)
+            cur = nxt[cur]
+        if len(loop) < 3 or cur != start:
+            continue
+        verts.append(np.asarray(mesh.vertices)[loop].mean(axis=0, keepdims=True))
+        faces.append(np.array([[a, b, vi] for a, b in zip(loop, loop[1:] + loop[:1])]))
+        vi += 1
+    out = trimesh.Trimesh(np.vstack(verts), np.vstack(faces), process=True)
+    trimesh.repair.fix_normals(out)
+    return out
+
+
+def _d3_arrange(parts: list, gap: float = 8.0):
+    """Teile nebeneinander auf die Platte legen (eine Reihe in x)."""
+    import trimesh  # noqa: PLC0415
+    x, out = 0.0, []
+    for q in parts:
+        lo, hi = q.bounds
+        q.apply_translation([x - lo[0], -(lo[1] + hi[1]) / 2, -lo[2]])
+        x += (hi[0] - lo[0]) + gap
+        out.append(q)
+    return trimesh.util.concatenate(out)
+
+
+def _d3_boolean(a, b, how: str):
+    """a + b (add) oder a - b (sub). Mit manifold3d echt verschmolzen; ohne nur zusammengelegt (der Slicer vereint überlappende Teile)."""
+    import trimesh  # noqa: PLC0415
+    ma, mb = _d3_to_mf(a), _d3_to_mf(b)
+    if ma is not None and mb is not None:
+        r = ma + mb if how == "add" else ma - mb
+        return _d3_from_mf(r)
+    if how == "add":
+        return trimesh.util.concatenate([a, b])
+    raise ValueError("Abziehen geht nur bei geschlossenen Modellen. Erst „Reparieren“ (Reiter Optimieren).")
+
+
+def _d3_shape(kind: str, size, pos):
+    import trimesh  # noqa: PLC0415
+    sx, sy, sz = size
+    if kind == "zylinder":
+        s = trimesh.creation.cylinder(radius=0.5, height=1.0, sections=72)
+    elif kind == "kugel":
+        s = trimesh.creation.icosphere(subdivisions=4, radius=0.5)
+    elif kind == "kegel":
+        s = trimesh.creation.cone(radius=0.5, height=1.0, sections=72)
+        s.apply_translation([0, 0, -0.5])
+    else:
+        s = trimesh.creation.box(extents=[1.0, 1.0, 1.0])
+    s.apply_scale([sx, sy, sz])
+    s.apply_translation([pos[0], pos[1], pos[2] + sz / 2])
+    return s
+
+
+def _d3_apply(job: dict, d: dict) -> str:
+    """Eine Bearbeitung ausführen. Gibt die Beschreibung für Rückgängig zurück."""
+    import trimesh  # noqa: PLC0415
+    op = str(d.get("op") or "")
+    if op in ("undo", "redo"):
+        lab = _d3_step(job, op == "undo")
+        return ("Rückgängig: " if op == "undo" else "Wiederholt: ") + lab
+    if op == "original":
+        p = SCAN_DIR / job["id"]
+        src = p / "orig.stl"
+        if not src.exists():
+            raise ValueError("Das Modell ist noch unverändert.")
+        m = trimesh.load(str(src), file_type="stl", force="mesh")
+        _d3_commit(job, _d3_cleanup(m), "Original wiederhergestellt")
+        return "Original wiederhergestellt"
+    m = _d3_load(job)
+    lo, hi = m.bounds
+    c = (lo + hi) / 2
+    if op == "rotate":
+        ax, deg = _d3_axis(d), _d3_num(d, "grad", -360, 360)
+        m.apply_transform(trimesh.transformations.rotation_matrix(np.radians(deg), np.eye(3)[ax], c))
+        lab = f"Gedreht {deg:g}° um {'XYZ'[ax]}"
+    elif op == "mirror":
+        ax = _d3_axis(d)
+        s = np.eye(4)
+        s[ax, ax] = -1
+        m.apply_transform(s)
+        lab = f"Gespiegelt an {'XYZ'[ax]}"
+    elif op == "scale":
+        if d.get("prozent") not in (None, ""):
+            f = _d3_num(d, "prozent", 1, 10000) / 100
+            fac = [f, f, f]
+            lab = f"Größe {f * 100:g} %"
+        else:
+            ext = m.extents
+            want = [d.get(k) for k in ("x", "y", "z")]
+            fac = [1.0, 1.0, 1.0]
+            for i, w in enumerate(want):
+                if w not in (None, ""):
+                    fac[i] = _d3_num({"v": w}, "v", 0.1, 3000) / float(ext[i] or 1)
+            if d.get("gleich", True):   # gleichmäßig: die geänderte Achse bestimmt alle
+                k = next((fac[i] for i in range(3) if want[i] not in (None, "") and abs(fac[i] - 1) > 1e-9), 1.0)
+                fac = [k, k, k]
+            lab = "Größe " + " × ".join(f"{float(e) * f:.1f}" for e, f in zip(ext, fac)) + " mm"
+        m.apply_scale(fac) if len(set(fac)) == 1 else m.apply_transform(np.diag(fac + [1.0]))
+    elif op == "fit":
+        bed = D3_PRINTERS[_d3_settings()["drucker"]]["bed"]
+        rand = _d3_num(d, "rand", 0, 50, 5)
+        k = min((bed[0] - 2 * rand) / m.extents[0], (bed[1] - 2 * rand) / m.extents[1], (bed[2] - 1) / m.extents[2])
+        if k >= 1 and not d.get("auch_groesser"):
+            raise ValueError("Passt schon aufs Druckbett.")
+        m.apply_scale(k)
+        lab = f"Aufs Druckbett eingepasst ({k * 100:.0f} %)"
+    elif op == "layflat":
+        n = d.get("normal")
+        if isinstance(n, list) and len(n) == 3:
+            nv = np.asarray(n, dtype=float)
+            nv /= np.linalg.norm(nv) or 1
+            lab = "Auf gewählte Fläche gelegt"
+        else:   # automatisch: größte Fläche der Hülle nach unten
+            hull = m.convex_hull
+            nv = hull.facets_normal[int(np.argmax(hull.facets_area))] if len(hull.facets) else hull.face_normals[int(np.argmax(hull.area_faces))]
+            lab = "Flach hingelegt (größte Fläche unten)"
+        m.apply_transform(trimesh.geometry.align_vectors(nv, [0, 0, -1]))
+    elif op == "cut":
+        ax = _d3_axis(d)
+        at = _d3_num(d, "bei", 0.01, 5000)   # mm ab der Unterseite / linken Seite
+        keep = str(d.get("behalten") or "beide")
+        pos = lo[ax] + at
+        if not lo[ax] < pos < hi[ax]:
+            raise ValueError("Der Schnitt liegt außerhalb des Modells.")
+        nrm = np.eye(3)[ax]
+        mm = _d3_to_mf(m, close=True)
+        if mm is not None:
+            a, b = mm.split_by_plane(nrm.tolist(), float(pos))
+            top, bot = _d3_from_mf(a), _d3_from_mf(b)
+        else:   # offenes Modell: mit Deckel, wenn möglich (braucht shapely), sonst offen
+            try:
+                top, bot = m.slice_plane(nrm * pos, nrm, cap=True), m.slice_plane(nrm * pos, -nrm, cap=True)
+            except Exception:  # noqa: BLE001
+                top, bot = m.slice_plane(nrm * pos, nrm), m.slice_plane(nrm * pos, -nrm)
+        if keep == "oben":
+            m = top
+        elif keep == "unten":
+            m = bot
+        else:
+            parts = [q for q in (bot, top) if q is not None and len(q.faces)]
+            if ax == 2 and len(parts) == 2:   # oberes Teil umdrehen: Schnittfläche liegt dann flach auf der Platte
+                parts[1].apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
+            m = _d3_arrange(parts)
+        lab = f"Geschnitten bei {at:g} mm ({'XYZ'[ax]}, {keep})"
+    elif op == "repair":
+        before = (bool(m.is_watertight), int(m.body_count))
+        _d3_cleanup(m)
+        trimesh.repair.fix_winding(m)
+        trimesh.repair.fix_inversion(m)
+        trimesh.repair.fix_normals(m)
+        trimesh.repair.fill_holes(m)
+        parts = m.split(only_watertight=False)
+        if len(parts) > 1:
+            big = max(q.area for q in parts)
+            m = trimesh.util.concatenate([q for q in parts if q.area >= 0.01 * big])
+        if not m.is_watertight:
+            try:
+                m = _d3_fill_loops(m)
+            except Exception:  # noqa: BLE001
+                pass
+        mm = _d3_to_mf(m)
+        if mm is not None:   # sauber neu aufbauen (entfernt Selbstüberschneidungen)
+            try:
+                m = _d3_from_mf(mm)
+            except Exception:  # noqa: BLE001
+                pass
+        lab = "Repariert" + ("" if m.is_watertight else " (noch Löcher: der Slicer schließt den Rest meist)")
+        if before[0] and m.is_watertight and before[1] == m.body_count:
+            lab = "Repariert (war schon in Ordnung)"
+    elif op == "largest":
+        parts = m.split(only_watertight=False)
+        if len(parts) < 2:
+            raise ValueError("Das Modell besteht nur aus einem Teil.")
+        m = max(parts, key=lambda q: q.area)
+        lab = f"Nur größtes Teil behalten ({len(parts) - 1} entfernt)"
+    elif op == "separate":
+        parts = [q for q in m.split(only_watertight=False) if len(q.faces) >= 4]
+        if len(parts) < 2:
+            raise ValueError("Das Modell besteht nur aus einem Teil.")
+        if len(parts) > 40:
+            raise ValueError(f"{len(parts)} Teile sind zu viele. Erst „Kleine Teile weg“.")
+        m = _d3_arrange(sorted(parts, key=lambda q: -q.area))
+        lab = f"{len(parts)} Teile nebeneinander gelegt"
+    elif op == "simplify":
+        pct = _d3_num(d, "prozent", 5, 95)   # so viel Prozent der Dreiecke bleiben
+        target = max(200, int(len(m.faces) * pct / 100))
+        if target >= len(m.faces):
+            raise ValueError("Das Modell hat schon so wenige Dreiecke.")
+        try:
+            m = m.simplify_quadric_decimation(face_count=target)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError("Vereinfachen geht nicht (Paket fast-simplification fehlt? In AMP: Update).") from exc
+        lab = f"Vereinfacht auf {len(m.faces):,} Dreiecke".replace(",", ".")
+    elif op == "smooth":
+        lvl = int(_d3_num(d, "stufe", 1, 5, 1))
+        trimesh.smoothing.filter_taubin(m, lamb=0.5, nu=-0.53, iterations=6 * lvl)
+        lab = f"Geglättet (Stufe {lvl})"
+    elif op == "subdivide":
+        if len(m.faces) * 4 > 2_000_000:
+            raise ValueError("Das Modell ist schon sehr fein.")
+        m = m.subdivide()
+        lab = f"Feiner gemacht ({len(m.faces):,} Dreiecke)".replace(",", ".")
+    elif op == "hollow":
+        wall = _d3_num(d, "wand", 0.8, 20)
+        if not m.is_watertight:
+            raise ValueError("Aushöhlen geht nur bei geschlossenen Modellen. Erst „Reparieren“.")
+        if min(m.extents) < wall * 3:
+            raise ValueError("Das Modell ist zu dünn für diese Wandstärke.")
+        inner = m.copy()
+        inner.vertices = inner.vertices - inner.vertex_normals * wall
+        inner.invert()
+        m = trimesh.util.concatenate([m, inner])
+        lab = f"Ausgehöhlt ({wall:g} mm Wand)"
+    elif op == "base":
+        h = _d3_num(d, "hoehe", 0.4, 50, 3)
+        rand = _d3_num(d, "rand", 0, 50, 3)
+        form = str(d.get("form") or "rund")
+        m.apply_translation([0, 0, h - min(0.3, h / 2)])   # leicht überlappen, damit es verschmilzt
+        lo, hi = m.bounds
+        foot = m.vertices[m.vertices[:, 2] < lo[2] + max(1.0, (hi[2] - lo[2]) * 0.1)]
+        if form == "eckig":
+            fl, fh = foot[:, :2].min(0), foot[:, :2].max(0)
+            b = trimesh.creation.box(extents=[fh[0] - fl[0] + 2 * rand, fh[1] - fl[1] + 2 * rand, h])
+            b.apply_translation([(fl[0] + fh[0]) / 2, (fl[1] + fh[1]) / 2, h / 2])
+        else:
+            cxy = (foot[:, :2].min(0) + foot[:, :2].max(0)) / 2
+            r = float(np.max(np.hypot(foot[:, 0] - cxy[0], foot[:, 1] - cxy[1]))) + rand
+            b = trimesh.creation.cylinder(radius=r, height=h, sections=96)
+            b.apply_translation([cxy[0], cxy[1], h / 2])
+        m = _d3_boolean(m, b, "add")
+        lab = f"Sockel ({form}, {h:g} mm)"
+    elif op == "shape":
+        kind = str(d.get("form") or "wuerfel")
+        how = "sub" if d.get("art") == "sub" else "add"
+        size = [_d3_num(d, k, 0.2, 2000) for k in ("sx", "sy", "sz")]
+        pos = [_d3_num(d, k, -2000, 2000, 0) for k in ("px", "py", "pz")]
+        m = _d3_boolean(m, _d3_shape(kind, size, pos), how)
+        names = {"wuerfel": "Würfel", "zylinder": "Zylinder", "kugel": "Kugel", "kegel": "Kegel"}
+        lab = f"{names.get(kind, 'Form')} {'abgezogen (Loch)' if how == 'sub' else 'hinzugefügt'}"
+    elif op == "flatbottom":   # Unterseite gerade abschneiden (wackelt nicht, haftet besser)
+        at = _d3_num(d, "bei", 0.05, 50, 0.5)
+        mm = _d3_to_mf(m, close=True)
+        if mm is not None:
+            m = _d3_from_mf(mm.split_by_plane([0, 0, 1], float(lo[2] + at))[0])
+        else:
+            try:
+                m = m.slice_plane([0, 0, lo[2] + at], [0, 0, 1], cap=True)
+            except Exception:  # noqa: BLE001
+                m = _d3_fill_loops(m.slice_plane([0, 0, lo[2] + at], [0, 0, 1]))
+        lab = f"Boden {at:g} mm gerade geschnitten"
+    else:
+        raise ValueError("Unbekannte Bearbeitung")
+    _d3_commit(job, _d3_cleanup(m) if op not in ("hollow",) else m, lab)
+    return lab
+
+
+def _d3_check(job: dict) -> dict:
+    """Druck-Prüfung: Maße, Volumen, geschlossen?, offene Kanten, Teile, Überhänge, passt aufs Bett."""
+    import trimesh  # noqa: PLC0415
+    m = _d3_load(job)
+    s = _d3_settings()
+    bed = D3_PRINTERS[s["drucker"]]["bed"]
+    ext = [float(v) for v in m.extents]
+    open_edges = int(len(trimesh.grouping.group_rows(m.edges_sorted, require_count=1)))
+    try:
+        bodies = int(m.body_count)
+    except Exception:  # noqa: BLE001
+        bodies = 1
+    fn, fa = m.face_normals, m.area_faces
+    zc = m.triangles_center[:, 2]
+    over = (fn[:, 2] < -0.7072) & (zc > 0.6)   # steiler als 45° nach unten, nicht auf der Platte
+    vol = abs(float(m.volume)) / 1000 if m.is_watertight else None
+    mat = D3_MATERIALS[s["material"]]
+    return {
+        "dims": [round(v, 1) for v in ext], "triangles": int(len(m.faces)), "watertight": bool(m.is_watertight),
+        "open_edges": open_edges, "bodies": bodies, "area_cm2": round(float(m.area) / 100, 1),
+        "volume_cm3": round(vol, 1) if vol is not None else None,
+        "weight_full_g": round(vol * mat["rho"], 1) if vol is not None else None,
+        "overhang_pct": round(float(fa[over].sum() / (fa.sum() or 1) * 100), 1),
+        "bed": bed, "printer": D3_PRINTERS[s["drucker"]]["name"],
+        "fits": ext[0] <= bed[0] and ext[1] <= bed[1] and ext[2] <= bed[2],
+        "fits_rotated": ext[1] <= bed[0] and ext[0] <= bed[1] and ext[2] <= bed[2],
+        "undo": ((job.get("hist") or [{}])[-1]).get("label"), "redo": ((job.get("redo") or [{}])[-1]).get("label"),
+        "edited": bool(job.get("edited")), "has_orig": (SCAN_DIR / job["id"] / "orig.stl").exists(),
+        "manifold": _d3_mf() is not None,
+    }
+
+
+_D3_START = ("M140 S[first_layer_bed_temperature]\nM104 S[first_layer_temperature]\nG28 ; Home\n"
+             "M190 S[first_layer_bed_temperature]\nM109 S[first_layer_temperature]\nG92 E0\nG1 Z2.0 F3000\n"
+             "G1 X0.1 Y20 Z0.3 F5000.0\nG1 X0.1 Y200.0 Z0.3 F1500.0 E15 ; Reinigungslinie\n"
+             "G1 X0.4 Y200.0 Z0.3 F5000.0\nG1 X0.4 Y20 Z0.3 F1500.0 E30\nG92 E0\nG1 Z2.0 F3000")
+_D3_END = ("G91\nG1 E-2 F2700\nG1 E-2 Z0.2 F2400\nG1 X5 Y5 F3000\nG1 Z10\nG90\nG1 X0 Y{bedy} F3000 ; Bett nach vorne\n"
+           "M106 S0\nM104 S0\nM140 S0\nM84 X Y E")
+
+
+def _d3_ini(s: dict) -> str:
+    pr, mat = D3_PRINTERS[s["drucker"]], D3_MATERIALS[s["material"]]
+    lh, flh = D3_QUALITY[s["qualitaet"]]
+    bx, by, bz = pr["bed"]
+    sp = pr["speed"] * (0.5 if s["material"] == "TPU" else 1)
+    cfg = {
+        "bed_shape": f"0x0,{bx}x0,{bx}x{by},0x{by}", "max_print_height": bz, "nozzle_diameter": 0.4, "filament_diameter": 1.75,
+        "gcode_flavor": pr["flavor"], "use_relative_e_distances": 0, "silent_mode": 0,
+        "layer_height": lh, "first_layer_height": flh, "perimeters": 3 if s["qualitaet"] == "fein" else 2,
+        "top_solid_layers": max(4, round(0.8 / lh)), "bottom_solid_layers": max(3, round(0.6 / lh)),
+        "fill_density": f"{s['fuellung']}%", "fill_pattern": "grid" if s["fuellung"] < 30 else "gyroid",
+        "temperature": mat["t"], "first_layer_temperature": mat["t1"], "bed_temperature": mat["bed"],
+        "first_layer_bed_temperature": mat["bed"], "filament_density": mat["rho"], "filament_cost": mat["eur"],
+        "fan_always_on": 1 if mat["fan"] else 0, "min_fan_speed": mat["fan"], "max_fan_speed": max(mat["fan"], 30) if mat["fan"] else 0,
+        "bridge_fan_speed": 100 if mat["fan"] else 0, "disable_fan_first_layers": 1, "cooling": 1 if mat["fan"] else 0,
+        "retract_length": 0.8 if pr["direct"] else 5, "retract_speed": 40 if pr["direct"] else 45, "retract_lift": 0.2,
+        "retract_before_travel": 1.5, "wipe": 0,
+        "perimeter_speed": sp, "external_perimeter_speed": sp * 0.6, "infill_speed": sp * 1.3, "solid_infill_speed": sp,
+        "top_solid_infill_speed": sp * 0.7, "support_material_speed": sp, "bridge_speed": sp * 0.6, "gap_fill_speed": sp * 0.6,
+        "travel_speed": 150 if pr["speed"] < 100 else 250, "first_layer_speed": 20,
+        "skirts": 1, "skirt_distance": 4, "skirt_height": 1, "brim_width": 5 if s["haftrand"] else 0,
+        "support_material": 1 if s["stuetzen"] != "aus" else 0, "support_material_auto": 1,
+        "support_material_buildplate_only": 1 if s["stuetzen"] == "bett" else 0, "support_material_threshold": 45,
+        "support_material_contact_distance": 0.2, "support_material_spacing": 2.5,
+        "start_gcode": _D3_START.replace("\n", "\\n"), "end_gcode": _D3_END.replace("{bedy}", str(by)).replace("\n", "\\n"),
+        "complete_objects": 0, "duplicate_distance": 8,
+    }
+    return "".join(f"{k} = {v}\n" for k, v in cfg.items())
+
+
+def _d3_parse_gcode(path: Path) -> dict:
+    out: dict = {}
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, path.stat().st_size - 60000))
+            tail = f.read().decode("utf-8", "replace")
+    except OSError:
+        return out
+    for line in tail.splitlines():
+        if not line.startswith(";") or "=" not in line:
+            continue
+        k, _, v = line[1:].partition("=")
+        k, v = k.strip(), v.strip()
+        if k == "estimated printing time (normal mode)":
+            out["time"] = v
+        elif k == "filament used [mm]":
+            out["filament_m"] = round(float(v.split(",")[0]) / 1000, 2)
+        elif k in ("total filament used [g]", "filament used [g]") and float(v.split(",")[0] or 0) > 0:
+            out["gramm"] = round(float(v.split(",")[0]), 1)
+        elif k in ("total filament cost", "filament cost") and float(v.split(",")[0] or 0) > 0:
+            out["kosten_eur"] = round(float(v.split(",")[0]), 2)
+        elif k == "layer_height":
+            out["schicht"] = v
+    return out
+
+
+async def _d3_slice(job: dict, s: dict) -> dict:
+    exe = _d3_slicer()
+    if not exe:
+        raise ValueError("Der Slicer (PrusaSlicer) ist auf dem Server noch nicht installiert. In AMP: Stop, Update, Start.")
+    p = SCAN_DIR / job["id"]
+    ini = p / "slice.ini"
+    ini.write_text(_d3_ini(s), encoding="utf-8")
+    bx, by, _ = D3_PRINTERS[s["drucker"]]["bed"]
+    out = p / "model.gcode.part"
+    cmd = [exe, "--export-gcode", "--load", str(ini), "--output", str(out)]
+    if s["kopien"] > 1:
+        cmd += ["--duplicate", str(s["kopien"])]
+    else:
+        cmd += ["--center", f"{bx / 2:g},{by / 2:g}"]
+    cmd.append(str(p / "model.stl"))
+    pr = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                              cwd=str(p), env={**os.environ, "HOME": str(p)})
+    try:
+        txt, _ = await asyncio.wait_for(pr.communicate(), 900)
+    except asyncio.TimeoutError:
+        pr.kill()
+        raise ValueError("Der Slicer brauchte zu lange (über 15 Minuten).") from None
+    txt = (txt or b"").decode("utf-8", "replace")
+    if pr.returncode != 0 or not out.exists() or out.stat().st_size < 100:
+        why = next((ln.strip() for ln in reversed(txt.splitlines()) if ln.strip() and "=>" not in ln), "")
+        if "outside" in txt.lower() or "print volume" in txt.lower() or "außerhalb" in txt.lower():
+            why = "Das Modell passt nicht aufs Druckbett. Erst „Aufs Bett einpassen“."
+        raise ValueError(f"Slicen fehlgeschlagen: {why[:240] or 'Fehler ' + str(pr.returncode)}")
+    out.replace(p / "model.gcode")
+    info = _d3_parse_gcode(p / "model.gcode")
+    if "gramm" not in info and info.get("filament_m"):   # Gewicht aus Länge (1,75 mm Draht)
+        info["gramm"] = round(info["filament_m"] * 1000 * np.pi * (1.75 / 2) ** 2 / 1000 * D3_MATERIALS[s["material"]]["rho"], 1)
+    if "kosten_eur" not in info and info.get("gramm"):
+        info["kosten_eur"] = round(info["gramm"] / 1000 * D3_MATERIALS[s["material"]]["eur"], 2)
+    info.update(drucker=D3_PRINTERS[s["drucker"]]["name"], material=s["material"], qualitaet=s["qualitaet"],
+                fuellung=s["fuellung"], stuetzen=s["stuetzen"], kopien=s["kopien"], ts=time.time(),
+                kb=round((p / "model.gcode").stat().st_size / 1024))
+    return info
+
+
+def _d3_job(sid: str) -> dict:
+    job = _scan_load(sid)
+    if not job or job.get("status") != "fertig" or not (SCAN_DIR / sid / "model.stl").exists():
+        raise ValueError("Modell nicht fertig oder nicht gefunden.")
+    return job
+
+
+def _d3_public(job: dict) -> dict:
+    out = _scan_public(job)
+    out.update(edited=bool(job.get("edited")), slice=job.get("slice"),
+               undo=((job.get("hist") or [{}])[-1]).get("label"), redo=((job.get("redo") or [{}])[-1]).get("label"))
+    return out
+
+
+@app.get("/j/scan3d/drucker")
+async def d3_printer_get():
+    return JSONResponse({"settings": _d3_settings(), "slicer": bool(_d3_slicer()),
+                         "printers": {k: {"name": v["name"], "bed": v["bed"]} for k, v in D3_PRINTERS.items()},
+                         "materials": list(D3_MATERIALS), "manifold": _d3_mf() is not None},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/scan3d/drucker")
+async def d3_printer_put(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    cur = _d3_settings()
+    cur.update({k: v for k, v in (d if isinstance(d, dict) else {}).items() if k in D3_DEFAULT})
+    _kv_set("drucker3d", cur)
+    return JSONResponse({"settings": _d3_settings()})
+
+
+@app.get("/j/scan3d/{sid}/check")
+async def d3_check(sid: str):
+    try:
+        job = _d3_job(sid)
+        return JSONResponse(await asyncio.to_thread(_d3_check, job), headers={"Cache-Control": "no-store"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+
+
+@app.post("/j/scan3d/{sid}/edit")
+async def d3_edit(sid: str, request: Request):
+    """Modell bearbeiten: op = rotate, mirror, scale, fit, layflat, cut, flatbottom, repair, largest, separate,
+    simplify, smooth, subdivide, hollow, base, shape, undo, redo, original."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    lock = _d3_locks.setdefault(sid, asyncio.Lock())
+    async with lock:
+        try:
+            job = _d3_job(sid)
+            lab = await asyncio.to_thread(_d3_apply, job, d if isinstance(d, dict) else {})
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"detail": f"Ging nicht: {str(exc)[:240]}"}, status_code=500)
+        _scan_save(job)
+    emit("scan3d", _scan_public(job))
+    return JSONResponse({**_d3_public(job), "done": lab})
+
+
+@app.post("/j/scan3d/{sid}/slice")
+async def d3_slice(sid: str, request: Request):
+    """G-Code für den Drucker erstellen (Einstellungen werden gemerkt). Danach /file/gcode laden und auf die SD-Karte."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    if isinstance(d, dict) and d:
+        cur = _d3_settings()
+        cur.update({k: v for k, v in d.items() if k in D3_DEFAULT})
+        _kv_set("drucker3d", cur)
+    s = _d3_settings()
+    lock = _d3_locks.setdefault(sid, asyncio.Lock())
+    async with lock:
+        try:
+            job = _d3_job(sid)
+            info = await _d3_slice(job, s)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)[:400]}, status_code=400)
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"detail": f"Slicen ging nicht: {str(exc)[:240]}"}, status_code=500)
+        job["slice"] = info
+        _scan_save(job)
+    return JSONResponse(_d3_public(job))
+
+
+@app.get("/j/scan3d/{sid}/obj")
+async def d3_obj(sid: str):
+    try:
+        job = _d3_job(sid)
+        m = await asyncio.to_thread(_d3_load, job)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=404)
+    safe = _re.sub(r"[^\w\-. ]", "_", job.get("name") or "modell").strip() or "modell"
+    return Response(m.export(file_type="obj"), media_type="model/obj",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}.obj"'})
+
+
+_D3_IMPORT = ("stl", "obj", "3mf", "ply", "off", "glb", "gltf")
+
+
+def _d3_import(raw: bytes, ext: str, name: str) -> dict:
+    import trimesh  # noqa: PLC0415
+    m = trimesh.load(io.BytesIO(raw), file_type=ext, force="mesh")
+    if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
+        raise ValueError("In der Datei ist kein 3D-Modell mit Flächen.")
+    if ext in ("glb", "gltf"):   # glTF: Y oben, Meter
+        m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+        if max(m.extents) < 10:
+            m.apply_scale(1000)
+    elif max(m.extents) < 3:   # sehr wahrscheinlich in cm/Zoll/Meter gespeichert: auf 50 mm bringen
+        m.apply_scale(50 / max(m.extents))
+    _d3_cleanup(m)
+    sid = _secrets.token_hex(6)
+    p = SCAN_DIR / sid
+    p.mkdir(parents=True, exist_ok=True)
+    job = {"id": sid, "name": name, "engine": "datei", "auto": False, "note": "", "status": "fertig", "progress": 100,
+           "created": time.time(), "done": time.time(), "images": 0, "files": []}
+    try:
+        _d3_write(job, m)
+        _shutil.copy2(p / "model.stl", p / "orig.stl")
+    except Exception:
+        _shutil.rmtree(p, ignore_errors=True)
+        raise
+    job["edited"] = False
+    d = job["dims_mm"]
+    job["msg"] = f"Geöffnet: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
+    _scan_save(job)
+    return job
+
+
+@app.post("/j/scan3d/import")
+async def d3_import(request: Request):
+    """Eigenes Modell öffnen (STL, OBJ, 3MF, PLY, OFF, GLB) und im Designer bearbeiten."""
+    try:
+        form = await request.form()
+        f = form.get("datei")
+        raw = await f.read()
+        fname = str(getattr(f, "filename", "") or "modell.stl")
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Datei fehlt"}, status_code=400)
+    if len(raw) > 200 * 1024 * 1024:
+        return JSONResponse({"detail": "Datei größer als 200 MB"}, status_code=400)
+    ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
+    if ext not in _D3_IMPORT:
+        return JSONResponse({"detail": "Unterstützt: STL, OBJ, 3MF, PLY, OFF, GLB"}, status_code=400)
+    name = _re.sub(r"[\x00-\x1f]", "", str(form.get("name") or fname.rsplit(".", 1)[0]).strip())[:60] or "Modell"
+    try:
+        job = await asyncio.to_thread(_d3_import, raw, ext, name)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Datei nicht lesbar: {str(exc)[:200]}"}, status_code=400)
+    emit("scan3d", _scan_public(job))
+    return JSONResponse(_d3_public(job))
 
 
 _SCAN_LIKELY = _re.compile(r"\b(3\s?d[- ]?(scan|modell|model)\w*|scann?\w*\b.*\b(objekt|gegenstand|ding|teil)\w*|"

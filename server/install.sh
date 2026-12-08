@@ -42,7 +42,7 @@ retry() {  # retry <befehl...>: bis zu 4 Versuche mit Pause
   return 1
 }
 
-echo "[1/9] uv"
+echo "[1/10] uv"
 if [[ ! -x "$UV" ]]; then
   dl "https://github.com/astral-sh/uv/releases/latest/download/uv-${UVARCH}-unknown-linux-gnu.tar.gz" uv.tgz
   tar -xzf uv.tgz -C tools/bin --strip-components=1
@@ -52,7 +52,7 @@ fi
 
 PY() { "$UV" run --no-project --python 3.12 python "$@"; }
 
-echo "[2/9] OpenJarvis"
+echo "[2/10] OpenJarvis"
 dl "https://codeload.github.com/open-jarvis/OpenJarvis/tar.gz/refs/heads/main" oj.tgz
 rm -rf openjarvis.new && mkdir openjarvis.new
 tar -xzf oj.tgz -C openjarvis.new --strip-components=1 && rm -f oj.tgz
@@ -68,8 +68,12 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "Zusatzpakete installieren" "$UV" pip inst
 # Fehler hier stoeren nur den 3D-Scan.
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Scan-Zusatz installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade trimesh scipy networkx \
   || echo "Hinweis: 3D-Scan-Zusatz (trimesh, scipy, networkx) nicht installiert"
+# 3D-Designer: Schneiden mit Deckel, Formen anfuegen/abziehen (manifold3d), Vereinfachen (fast-simplification),
+# Flaechen schliessen (mapbox_earcut), 3MF oeffnen (lxml). Fehler hier stoeren nur einzelne Designer-Funktionen.
+BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Designer-Zusatz installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade manifold3d fast-simplification mapbox_earcut shapely lxml \
+  || echo "Hinweis: 3D-Designer-Zusatz (manifold3d, fast-simplification) nicht installiert"
 
-echo "[3/9] Piper-Sprachdienst"
+echo "[3/10] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
 V=de_DE-thorsten-high
@@ -79,7 +83,7 @@ if [[ ! -s "tts/voices/$V.onnx" ]]; then
   dl "$base/$V.onnx.json" "tts/voices/$V.onnx.json"
 fi
 
-echo "[4/9] Ollama"
+echo "[4/10] Ollama"
 mkdir -p tools/ollama
 dl "https://github.com/ollama/ollama/releases/latest/download/ollama-linux-${ARCH}.tar.zst" ollama.tar.zst
 rm -rf tools/ollama/*
@@ -92,7 +96,7 @@ PYEOF
 rm -f ollama.tar.zst
 echo "Ollama $(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1) installiert."
 
-echo "[5/9] lego (echte Zertifikate von Let's Encrypt)"
+echo "[5/10] lego (echte Zertifikate von Let's Encrypt)"
 # Fest auf lego v4: v5 hat eine neue Befehlszeile (Fehler "flag provided but not defined: -accept-tos")
 LEGO_TAG="${JARVIS_LEGO_VERSION:-v4.35.2}"
 if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "$LEGO_TAG" ]]; then
@@ -102,7 +106,7 @@ if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "
 fi
 tools/lego/lego --version | head -1
 
-echo "[6/9] Grundeinstellungen"
+echo "[6/10] Grundeinstellungen"
 mkdir -p data/.openjarvis
 [[ -f data/.openjarvis/config.toml ]] || cp app/server/config.toml data/.openjarvis/config.toml
 if [[ ! -s data/api.key ]]; then
@@ -115,7 +119,7 @@ BR=$(grep -E '^JARVIS_REPO_BRANCH=' data/settings.env 2>/dev/null | tail -1 | cu
 PY -c "import urllib.request,sys; r=urllib.request.Request(sys.argv[1], headers={'Accept':'application/vnd.github.sha','User-Agent':'jarvis'}); print(urllib.request.urlopen(r, timeout=15).read().decode().strip())" \
   "https://api.github.com/repos/Kirakodo/Jarvis_AMP/commits/${BR:-main}" > app/VERSION 2>/dev/null || rm -f app/VERSION
 
-echo "[7/9] Weltblick (God's Eye View, Open Source)"
+echo "[7/10] Weltblick (God's Eye View, Open Source)"
 # Globus mit Live-Daten als Seite im HUD. Aus mit JARVIS_WELTBLICK=0 in data/settings.env.
 # Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Stand fest (JARVIS_WELTBLICK_REF), damit ein Update nichts kaputt macht.
 setting() { grep -E "^$1=" data/settings.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true; }
@@ -163,7 +167,7 @@ fi
 
 rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
 
-echo "[8/9] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
+echo "[8/10] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
 # Macht aus einem Foto ein 3D-Modell, ohne Cloud. Aus mit JARVIS_SCAN3D_LOCAL=0 in data/settings.env.
 # Code: app/server/scan3d (TripoSR, MIT). Pakete in scan3d/.venv (PyTorch nur CPU), Modelle in scan3d/models.
 S3_ON="$(setting JARVIS_SCAN3D_LOCAL)"
@@ -197,7 +201,7 @@ elif ! s3_install; then
   echo "WARNUNG: 3D-Scan lokal konnte nicht installiert werden. Jarvis laeuft trotzdem. Spaeter erneut 'Update' klicken."
 fi
 
-echo "[9/9] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
+echo "[9/10] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
 # Baut aus vielen Fotos rundum (12-60) ein genaues 3D-Modell, nur mit der CPU. Aus mit JARVIS_SCAN3D_PHOTO=0.
 # Programme aus conda-forge (COLMAP: BSD, OpenMVS: AGPL) ueber micromamba, ohne root, in scan3d/pgm.
 PG_ON="$(setting JARVIS_SCAN3D_PHOTO)"
@@ -233,6 +237,17 @@ elif mkdir -p scan3d && ! pg_install 2>&1 | tee scan3d/pgm-install.log; then
   echo "WARNUNG: Photogrammetrie konnte nicht installiert werden. Jarvis laeuft trotzdem. Spaeter erneut 'Update' klicken."
 else
   rm -f scan3d/pgm-error.txt
+fi
+
+echo "[10/10] Slicer fuer den 3D-Drucker (PrusaSlicer, beim ersten Mal ca. 150-250 MB)"
+# Der 3D-Designer macht damit G-Code fuer den Drucker (Creality Ender 3: Datei auf die SD-Karte). Aus mit JARVIS_SLICER=0.
+SL_ON="$(setting JARVIS_SLICER)"
+if [[ "$SL_ON" == "0" ]]; then
+  echo "Slicer ist aus (JARVIS_SLICER=0)."
+  rm -f slicer/ready
+elif ! BUSY_WATCH="$R/slicer" busy "PrusaSlicer laden" bash "$R/app/server/slicer_install.sh" "$R"; then
+  rm -f slicer/ready
+  echo "WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis laeuft trotzdem, im 3D-Designer gehen dann STL/3MF fuer den eigenen Slicer. Spaeter erneut 'Update' klicken."
 fi
 
 echo "Update fertig nach $(_dur $((SECONDS - INSTALL_START)))."
