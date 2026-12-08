@@ -133,6 +133,11 @@ So geht's:
 5. Jarvis meldet „Dein 3D-Modell ist fertig“. Unter „Meine Modelle“ **STL** oder **3MF** laden und im Slicer öffnen
    (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura). **Größe** ändert die mm nachträglich.
 
+**Runde Objekte (Mülleimer, Vase, Becher, Dose):** Jarvis prüft bei jedem Scan automatisch, ob das Objekt rundherum
+gleich ist. Dann baut er es als perfekt runden Körper neu, die nicht gezeigten Seiten ergänzt er selbst. Du musst also
+nicht alle Seiten zeigen. Der Live-Scan merkt es schon beim Filmen (Ansichten sehen gleich aus) und sagt „Sieht rundum
+gleich aus“. In der Liste steht dann „rundum gleich erkannt“; **Original-Form** schaltet das ab, **Rund ergänzen** wieder an.
+
 Einstellungen in `data/settings.env`: `JARVIS_SCAN3D_LOCAL=0` schaltet den lokalen Scan ab (spart 3 GB),
 `JARVIS_SCAN3D_RES` = 128 (schnell, grob), 256 (Standard) oder 320 (fein, mehr RAM), `JARVIS_SCAN3D_THREADS` = CPU-Kerne.
 

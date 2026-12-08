@@ -489,6 +489,7 @@
   .s3l-ring path, .s3l-ring circle { fill: rgba(255,255,255,.12); stroke: rgba(255,255,255,.25); stroke-width: .6; }
   .s3l-ring .on { fill: #3ddc84; stroke: #3ddc84; }
   .s3l-ring .cur { fill: rgba(34,211,238,.35); stroke: var(--accent); }
+  .s3l-ring .sym { fill: rgba(61,220,132,.35); stroke: #3ddc84; stroke-dasharray: 2 2; }
   .s3l-ring .me { fill: var(--accent); stroke: #fff; stroke-width: 1; }
   .s3l-ring text { fill: #fff; font: 700 13px var(--mono); text-anchor: middle; }
   .s3l-side { flex: 1; display: flex; flex-direction: column; gap: 2px; color: var(--text); font-size: 15px; }
@@ -4091,6 +4092,7 @@ document.addEventListener("click", e => {
   else if (act === "s3-go") S3.go();
   else if (act === "s3-size") S3.resize(b.dataset.id);
   else if (act === "s3-retry") S3.retry(b.dataset.id);
+  else if (act === "s3-round") S3.round(b.dataset.id, b.dataset.on === "1");
   else if (act === "s3-del") S3.del(b.dataset.id);
   else if (act === "wb-close") WB.open(false);
   else if (act === "wb-tab") WB.tab(b.dataset.tab);
@@ -6916,6 +6918,7 @@ const S3 = (() => {
       ${run ? `<div class="s3-bar"><i style="width:${Math.max(2, j.progress || 0)}%"></i></div>` : ""}
       <div class="s3-row">${dl}
         ${ok ? `<button class="small-btn" data-act="s3-size" data-id="${j.id}" title="Andere Größe in mm">Größe</button>` : ""}
+        ${ok ? `<button class="small-btn" data-act="s3-round" data-id="${j.id}" data-on="${j.symmetric ? 0 : 1}" title="${j.symmetric ? "Original-Form der KI statt perfekt rund" : "Als rundherum gleich behandeln und perfekt rund ergänzen"}">${j.symmetric ? "Original-Form" : "Rund ergänzen"}</button>` : ""}
         ${err ? `<button class="small-btn" data-act="s3-retry" data-id="${j.id}">Nochmal</button>` : ""}
         <button class="small-btn" data-act="s3-del" data-id="${j.id}">Löschen</button></div>
       ${ok && j.size_mm ? `<div class="m">${j.engine === "lokal" ? "Lokal" : "Meshy"} · ${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
@@ -6956,7 +6959,7 @@ const S3 = (() => {
     engine: setEngine,
     maxShots: () => S.max,
     camOff: () => stopCam(),
-    useShots(blobs) { S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; blobs.slice(0, S.max).forEach(b => add(b)); renderShots(); },
+    useShots(blobs, meta) { S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; S.sym = !!(meta && meta.symmetric); blobs.slice(0, S.max).forEach(b => add(b)); renderShots(); },
     async files(list) { for (const f of [...list]) { if (S.shots.length >= S.max) { toast(S.max === 1 ? "Lokal wird nur das erste Foto genutzt" : `Höchstens ${S.max} Fotos, der Rest wurde ignoriert`); break; } add(await shrink(f)); } },
     delShot(i) { const sh = S.shots.splice(i, 1)[0]; if (sh) URL.revokeObjectURL(sh.url); renderShots(); },
     async go() {
@@ -6967,12 +6970,12 @@ const S3 = (() => {
       if (!(size >= 1 && size <= 2000)) { toast("Größte Seite in mm angeben (1 bis 2000)"); $("#s3-size").focus(); return; }
       const fd = new FormData();
       for (const [i, sh] of S.shots.entries()) fd.append("fotos", sh.blob, `foto-${i + 1}.jpg`);
-      fd.append("name", $("#s3-name").value.trim()); fd.append("size_mm", String(size)); fd.append("texture", $("#s3-tex").checked ? "1" : ""); fd.append("engine", S.engine);
+      fd.append("name", $("#s3-name").value.trim()); fd.append("size_mm", String(size)); fd.append("texture", $("#s3-tex").checked ? "1" : ""); fd.append("engine", S.engine); if (S.sym) fd.append("symmetric", "1");
       S.busy = true; guide(); $("#s3-gohint").textContent = "Lade Fotos hoch …";
       try {
         const r = await fetch("/j/scan3d", { method: "POST", body: fd }); const j = await r.json();
         if (!r.ok) throw new Error(j.detail || "Fehler");
-        S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; $("#s3-name").value = "";
+        S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; S.sym = false; $("#s3-name").value = "";
         renderShots(); toast(S.engine === "lokal" ? "Scan läuft auf dem Server (einige Minuten). Jarvis meldet sich, wenn er fertig ist." : "Scan läuft. Jarvis meldet sich, wenn das Modell fertig ist."); stopCam();
       } catch (e) { toast("3D-Scan: " + e.message); }
       S.busy = false; guide(); load();
@@ -6982,6 +6985,10 @@ const S3 = (() => {
       const v = await jPrompt("Größte Seite in mm:", String(j.size_mm || 100)); if (v === null) return;
       const r = await jpost(`/j/scan3d/${id}/size`, { size_mm: v.replace(",", ".") }); const k = await r.json();
       toast(r.ok ? k.msg : "Größe: " + (k.detail || "Fehler")); load();
+    },
+    async round(id, on) {
+      const r = await jpost(`/j/scan3d/${id}/round`, { on }); const k = await r.json();
+      toast(r.ok ? k.msg : "Fehler: " + (k.detail || "")); load();
     },
     async retry(id) { await jpost(`/j/scan3d/${id}/retry`, {}); load(); },
     async del(id) {
@@ -7024,7 +7031,7 @@ const S3L = (() => {
   const sctx = small.getContext("2d", { willReadFrequently: true });
   const v = () => $("#s3l-video"), ov = () => $("#s3l-ov");
   const isPhone = () => document.body.classList.contains("mobile") || /Android|iPhone|iPad/i.test(navigator.userAgent);
-  const need = () => S.mode === "sensor" ? SECT * BANDS.length : N_FREE;
+  const need = () => S.mode === "sensor" ? (S.sym ? SECT + Object.keys(S.cells).filter(k => k.startsWith("0:")).length : SECT * BANDS.length) : N_FREE;
   const have = () => Object.keys(S.cells).length;
   const norm = a => ((a % 360) + 360) % 360;
   const adiff = (a, b) => Math.abs(norm(a - b + 180) - 180);
@@ -7041,7 +7048,7 @@ const S3L = (() => {
     if (S.az0 == null) S.az0 = az;
     S.ori = { az: norm(az - S.az0), el, t: performance.now() };
     S.hist.push(S.ori); if (S.hist.length > 120) S.hist.shift();
-    if (!S.mode && S.evN > 3 && !S.userMode) setMode(S.prof.modePhone === "hand" ? "hand" : S.prof.modePhone === "walk" ? "walk" : "sensor");
+    if (!S.mode && S.evN > 3 && !S.userMode) setMode(S.prof.modePhone === "hand" ? "hand" : "sensor");
   }
   async function sensorsOn() {
     try { if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch {}
@@ -7090,7 +7097,11 @@ const S3L = (() => {
     const change = diff(g, S.lastShotG);   // Unterschied zum letzten Foto (Mitte des Bildes)
     S.last = g;
     S.sharpMax = Math.max(S.sharpMax * 0.99, sharp);
-    return { g, lum, clip, sharp, sharpRel: sharp / S.sharpMax, box, motion, change };
+    // Farb-Histogramm der Bildmitte (4×4×4) als einfacher "Fingerabdruck" der Ansicht
+    const hist = new Float32Array(64); let hn = 0;
+    for (let y = 30; y < 90; y += 2) for (let x = 45; x < 115; x += 2) { const i = (y * W + x) * 4; hist[(d[i] >> 6) * 16 + (d[i + 1] >> 6) * 4 + (d[i + 2] >> 6)]++; hn++; }
+    for (let k = 0; k < 64; k++) hist[k] /= hn;
+    return { g, lum, clip, sharp, sharpRel: sharp / S.sharpMax, box, motion, change, hist };
   }
   function quality(a) {
     const block = [], soft = [];
@@ -7105,10 +7116,38 @@ const S3L = (() => {
     }
     return { block, soft, ok: !block.length };
   }
+  // Rundherum gleich? (Mülleimer, Vase …) Dann reichen wenige Seiten, den Rest ergänzt der Server (perfekt rund).
+  const hdist = (a, b) => { let s = 0; for (let k = 0; k < 64; k++) s += Math.abs(a[k] - b[k]); return s / 2; };
+  function checkSym(a) {
+    if (S.sym) return;
+    if (S.mode === "sensor") {
+      const side = Object.entries(S.cells).filter(([k, c]) => k.startsWith("0:") && c.hist).map(([, c]) => c);
+      if (side.length < 3) return;
+      const span = Math.max(...side.flatMap(x => side.map(y => adiff(x.az, y.az))));
+      if (span < 120) return;
+      const dmax = Math.max(...side.flatMap(x => side.filter(y => y !== x).map(y => hdist(x.hist, y.hist))));
+      if (dmax < 0.22) markSym();
+    } else if (S.mode === "hand" && S.step >= 1 && S.step < 6 && a) {
+      // Objekt wird gedreht (Bewegung), aber die Ansicht ändert sich nicht -> rundherum gleich
+      if (a.motion > 3 && a.change < P("changeMin") * 0.7) S.symTurn += a.motion; else if (a.change >= P("changeMin")) S.symTurn = 0;
+      if (S.symTurn > 100) markSym();
+    } else if (S.mode === "walk" && S.step >= 3 && S.step < 8) {
+      const sh = Object.values(S.cells).filter(c => c.hist && c.el < 50);
+      if (sh.length >= 3 && Math.max(...sh.flatMap(x => sh.filter(y => y !== x).map(y => hdist(x.hist, y.hist)))) < 0.2) markSym();
+    }
+  }
+  function markSym() {
+    S.sym = true;
+    if (S.mode === "hand" && S.step < 6) S.step = 6;
+    if (S.mode === "walk" && S.step < 8) S.step = 8;
+    S.symSay = performance.now();
+    say("Sieht rundherum gleich aus. Die übrigen Seiten ergänzt Jarvis selbst. Jetzt von oben scannen.", true);
+    drawRing();
+  }
   function nextText() {
     if (S.mode === "sensor") {
       const miss = b => [...Array(SECT).keys()].filter(i => !S.cells[`${b}:${i}`]).length;
-      const side = miss(0), top = miss(1);
+      const side = S.sym ? 0 : miss(0), top = miss(1);
       if (side > 2) return `Langsam um das Objekt herum gehen, Kamera aufs Objekt (noch ${side} von ${SECT} Seiten).`;
       if (top > 2) return S.ori && S.ori.el < 32 ? "Jetzt weiter von oben scannen: Handy höher halten und schräg nach unten aufs Objekt zielen."
         : `Von oben weiter herum gehen (noch ${top} von ${SECT}).`;
@@ -7141,7 +7180,7 @@ const S3L = (() => {
     const i = S.step;
     const az = o ? o.az : S.mode === "hand" ? (i < 6 ? i * 60 : i < 9 ? (i - 6) * 120 : 0) : (i * 45) % 360;
     const el = o ? o.el : S.mode === "hand" ? (i < 6 ? 15 : i < 9 ? 55 : -40) : (i >= 8 ? 50 : 20);
-    S.cells[cell] = { blob, url: URL.createObjectURL(blob), score, az, el, ori: o, idx: i };
+    S.cells[cell] = { blob, url: URL.createObjectURL(blob), score, az, el, ori: o, idx: i, hist: a ? a.hist : null };
     if (a) S.lastShotG = a.g;
     if (manual) { S.manual++; if (a) S.manualStats.push({ motion: a.motion, sharpRel: a.sharpRel, change: a.change }); } else S.auto++;
     const f = $("#s3l-flash"); f.classList.remove("go"); void f.offsetWidth; f.classList.add("go");
@@ -7189,7 +7228,7 @@ const S3L = (() => {
       BANDS.forEach((_, bi) => { for (let i = 0; i < SECT; i++) {
         const a0 = (i - 0.5) * 2 * Math.PI / SECT - Math.PI / 2 + 0.04, a1 = (i + 0.5) * 2 * Math.PI / SECT - Math.PI / 2 - 0.04;
         const [ro, ri] = R[bi], p = (r, a) => `${(C + r * Math.cos(a)).toFixed(1)} ${(C + r * Math.sin(a)).toFixed(1)}`;
-        parts.push(`<path d="M${p(ro, a0)} A${ro} ${ro} 0 0 1 ${p(ro, a1)} L${p(ri, a1)} A${ri} ${ri} 0 0 0 ${p(ri, a0)}Z" class="${S.cells[`${bi}:${i}`] ? "on" : ""}"/>`);
+        parts.push(`<path d="M${p(ro, a0)} A${ro} ${ro} 0 0 1 ${p(ro, a1)} L${p(ri, a1)} A${ri} ${ri} 0 0 0 ${p(ri, a0)}Z" class="${S.cells[`${bi}:${i}`] ? "on" : S.sym && bi === 0 ? "sym" : ""}"/>`);
       } });
       if (S.ori) { const a = S.ori.az * Math.PI / 180 - Math.PI / 2, r = S.ori.el >= 32 ? 22 : 37;
         parts.push(`<circle cx="${(C + r * Math.cos(a)).toFixed(1)}" cy="${(C + r * Math.sin(a)).toFixed(1)}" r="4.5" class="me"/>`); }
@@ -7221,8 +7260,10 @@ const S3L = (() => {
     if (o) { const rec = S.hist.filter(h => performance.now() - h.t < 400); steady = rec.length < 2 || Math.max(...rec.map(h => adiff(h.az, o.az) + Math.abs(h.el - o.el))) < 10; }
     else steady = a.motion < P("motionMax") * 0.6;
     S.still = steady ? S.still + 1 : 0;
+    checkSym(a);
     const txt = nextText();
     if (!txt) { say("Fertig! Alle Seiten sind drin. Tippe auf „Übernehmen“.", true); drawRing(); return; }
+    if (S.symSay && performance.now() - S.symSay < 3500) { drawRing(); return; }  // Hinweis „rundherum gleich“ kurz stehen lassen
     if (!q.ok) { say(q.block[0][1]); drawRing(); return; }
     if (S.mode === "sensor") {
       const cell = o ? cellOf(o) : null;
@@ -7263,7 +7304,7 @@ const S3L = (() => {
     // Oft selbst ausgelöst -> Auto-Auslöser war zu streng: schneller neue Fotos; nie selbst und schnell fertig -> etwas strenger
     const ch = p.changeMin ?? DEF.changeMin;
     p.changeMin = Math.round(Math.min(30, Math.max(8, rate > 0.3 ? ch * 0.85 : rate === 0 && S.auto >= need() ? ch * 1.05 : ch)) * 10) / 10;
-    if (isPhone()) p.modePhone = S.mode; else p.modePc = S.mode;
+    if (S.userMode) { if (isPhone()) p.modePhone = S.mode; else p.modePc = S.mode; }   // nur selbst gewählte Modi merken
     p.secs = Math.round(ema(p.secs, (performance.now() - S.t0) / 1000));
     p.n = n;
     S.prof = p;
@@ -7294,7 +7335,7 @@ const S3L = (() => {
     get isOpen() { return S.on; },
     async start(facing) {
       Object.values(S.cells).forEach(c => URL.revokeObjectURL(c.url));
-      Object.assign(S, { cells: {}, ori: null, az0: null, mode: "", hist: [], evN: 0, auto: 0, manual: 0, manualStats: [], userMode: false,
+      Object.assign(S, { cells: {}, ori: null, az0: null, mode: "", hist: [], evN: 0, auto: 0, manual: 0, manualStats: [], userMode: false, sym: false, symTurn: 0, symSay: 0,
         hint: "", spoken: "", last: null, lastShotG: null, still: 0, sharpMax: 1, step: 0, t0: performance.now() });
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast("Kamera geht hier nicht (nur über https)."); return; }
       try { S.prof = await (await fetch("/j/scan3d/profile", { cache: "no-store" })).json() || {}; } catch { S.prof = {}; }
@@ -7317,7 +7358,7 @@ const S3L = (() => {
       const chosen = pick(S3.maxShots());
       stop();
       if (!chosen.length) { toast("Noch kein Foto im Kasten"); return; }
-      S3.useShots(chosen.map(c => c.blob));
+      S3.useShots(chosen.map(c => c.blob), { symmetric: S.sym });
       learn(chosen.length);
       Object.values(S.cells).forEach(c => URL.revokeObjectURL(c.url)); S.cells = {};
       toast(`${chosen.length} beste${chosen.length === 1 ? "s Foto" : " Fotos"} übernommen. Jetzt Größe eintragen und „3D-Modell erstellen“.`);

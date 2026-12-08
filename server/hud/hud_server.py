@@ -10709,7 +10709,7 @@ def _scan_save(job: dict) -> None:
 
 def _scan_public(job: dict) -> dict:
     keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
-            "images", "texture", "watertight", "triangles", "engine")
+            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off")
     return {k: job.get(k) for k in keys}
 
 
@@ -10760,6 +10760,61 @@ def _html_escape(s: str) -> str:
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _scan_round(mesh, hint: bool = False):
+    """Ist das Objekt rundherum gleich (Mülleimer, Vase, Becher)? Dann als perfekt runden Drehkörper neu bauen:
+    die Seiten, die auf den Fotos fehlten oder die KI nur geraten hat, ergänzt Jarvis so selbst.
+    Prüfung: in 30 Höhen-Scheiben den größten Abstand zur Mittelachse in 16 Richtungen messen; schwanken die kaum,
+    ist es rund. hint = der Live-Scan hat schon gleiche Seiten gesehen (dann etwas großzügiger). Gibt None zurück, wenn nicht rund."""
+    import trimesh  # noqa: PLC0415
+    lo, hi = np.asarray(mesh.bounds[0], dtype=float), np.asarray(mesh.bounds[1], dtype=float)
+    ext = hi - lo
+    if ext[2] <= 0 or min(ext[0], ext[1]) <= 0:
+        return None
+    try:   # gleichmäßig verteilte Punkte auf der Oberfläche (grobe Netze haben sonst zu wenig Eckpunkte)
+        v = np.asarray(trimesh.sample.sample_surface(mesh, 30000)[0], dtype=float)
+    except Exception:  # noqa: BLE001
+        v = np.asarray(mesh.vertices, dtype=float)
+    if min(ext[0], ext[1]) / max(ext[0], ext[1]) < (0.8 if hint else 0.86):
+        return None   # Grundfläche nicht rund genug (z. B. Kiste, Stuhl)
+    cx, cy = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+    r = np.hypot(v[:, 0] - cx, v[:, 1] - cy)
+    sec = ((np.arctan2(v[:, 1] - cy, v[:, 0] - cx) + np.pi) / (2 * np.pi) * 16).astype(int) % 16
+    edges = np.linspace(lo[2] + ext[2] * 0.02, hi[2] - ext[2] * 0.02, 31)
+    cvs, prof = [], []
+    for z0, z1 in zip(edges[:-1], edges[1:]):
+        m = (v[:, 2] >= z0) & (v[:, 2] < z1)
+        if m.sum() < 32:
+            continue
+        mx = np.zeros(16)
+        np.maximum.at(mx, sec[m], r[m])
+        if (mx <= 0).any():
+            continue
+        cvs.append(float(mx.std() / mx.mean()))
+        prof.append(((z0 + z1) / 2, float(np.median(mx))))
+    if len(cvs) < 18 or float(np.median(cvs)) > (0.13 if hint else 0.09) or float(np.percentile(cvs, 85)) > (0.25 if hint else 0.18):
+        return None
+    zs = np.array([p_[0] for p_ in prof])
+    rs = np.array([p_[1] for p_ in prof])
+    rs = np.convolve(np.pad(rs, 1, mode="edge"), np.ones(3) / 3, mode="valid")  # leicht glätten
+    line = [[0.0, lo[2]], [rs[0], lo[2]]] + [[float(a_), float(b_)] for a_, b_ in zip(rs, zs)] + [[rs[-1], hi[2]], [0.0, hi[2]]]
+    try:
+        out = trimesh.creation.revolve(np.array(line), sections=96)
+    except Exception:  # noqa: BLE001
+        return None
+    out.apply_translation([cx, cy, 0])
+    return out
+
+
+def _scan_done_msg(job: dict) -> str:
+    d = job.get("dims_mm") or [0, 0, 0]
+    msg = f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
+    if job.get("symmetric"):
+        msg += " · rundum gleich erkannt, Seiten ergänzt"
+    elif not job.get("watertight"):
+        msg += " (nicht ganz geschlossen, der Slicer repariert das meist)"
+    return msg
+
+
 def _scan_export(job: dict) -> None:
     """GLB -> druckfertig (Z oben, auf der Platte, mittig, Groesse in mm) -> STL + 3MF. Laeuft im Thread."""
     import trimesh  # noqa: PLC0415
@@ -10776,6 +10831,11 @@ def _scan_export(job: dict) -> None:
         trimesh.repair.fill_holes(mesh)
     except Exception:  # noqa: BLE001
         pass
+    job["symmetric"] = False
+    if not job.get("round_off"):
+        rund = _scan_round(mesh, bool(job.get("sym_hint")))
+        if rund is not None:
+            mesh, job["symmetric"] = rund, True
     ext = mesh.extents
     longest = float(max(ext)) or 1.0
     mesh.apply_scale(float(job.get("size_mm") or 100) / longest)
@@ -10823,7 +10883,7 @@ async def _scan_run(sid: str) -> None:
             await asyncio.to_thread(_scan_export, job)
             d = job.get("dims_mm") or [0, 0, 0]
             upd(status="fertig", progress=100, done=time.time(),
-                msg=f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm" + ("" if job.get("watertight") else " (nicht ganz geschlossen, der Slicer repariert das meist)"))
+                msg=_scan_done_msg(job))
             announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
             return
         key = _secrets_load().get("meshy_key", "")
@@ -10877,7 +10937,7 @@ async def _scan_run(sid: str) -> None:
         await asyncio.to_thread(_scan_export, job)
         d = job.get("dims_mm") or [0, 0, 0]
         upd(status="fertig", progress=100, done=time.time(),
-            msg=f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm" + ("" if job.get("watertight") else " (nicht ganz geschlossen, der Slicer repariert das meist)"))
+            msg=_scan_done_msg(job))
         announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
     except ImportError:
         upd(status="fehler", msg="Auf dem Server fehlt das Paket „trimesh“. In AMP: Stop, Update, Start.")
@@ -10947,7 +11007,7 @@ async def scan3d_create(request: Request):
         if len(raw) > 25 * 1024 * 1024:
             return JSONResponse({"detail": "Ein Foto ist größer als 25 MB."}, status_code=400)
         (p / f"foto-{i + 1}.img").write_bytes(raw)
-    job = {"id": sid, "name": name, "size_mm": size, "engine": engine, "texture": str(form.get("texture") or "") in ("1", "true", "on"),
+    job = {"id": sid, "name": name, "size_mm": size, "engine": engine, "sym_hint": str(form.get("symmetric") or "") == "1", "texture": str(form.get("texture") or "") in ("1", "true", "on"),
            "status": "läuft", "progress": 0, "msg": "Startet …", "created": time.time(), "images": len(files), "files": []}
     _scan_save(job)
     _scan_start(sid)
@@ -11010,7 +11070,31 @@ async def scan3d_resize(sid: str, request: Request):
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"detail": str(exc)[:200]}, status_code=500)
     d = job["dims_mm"]
-    job["msg"] = f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
+    job["msg"] = _scan_done_msg(job)
+    _scan_save(job)
+    return JSONResponse(_scan_public(job))
+
+
+@app.post("/j/scan3d/{sid}/round")
+async def scan3d_round(sid: str, request: Request):
+    """Rund-Ergänzung für einen fertigen Scan an/aus (z. B. wenn ein Objekt doch nicht rundherum gleich ist)."""
+    job = _scan_load(sid)
+    if not job or job.get("status") != "fertig":
+        return JSONResponse({"detail": "Scan nicht fertig"}, status_code=400)
+    try:
+        on = bool((await request.json()).get("on", True))
+    except Exception:  # noqa: BLE001
+        on = True
+    job["round_off"] = not on
+    if on:
+        job["sym_hint"] = True  # selbst gewünscht: großzügiger prüfen
+    try:
+        await asyncio.to_thread(_scan_export, job)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=500)
+    job["msg"] = _scan_done_msg(job)
+    if on and not job.get("symmetric"):
+        job["msg"] += " · nicht rund genug zum Ergänzen"
     _scan_save(job)
     return JSONResponse(_scan_public(job))
 
