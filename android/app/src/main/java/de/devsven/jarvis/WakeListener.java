@@ -21,6 +21,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
+ * Zuhör-Modus im Hintergrund (setListen(true)): jeder gesprochene Satz wird erkannt (POST /stt) und nur mitgeschrieben
+ * (POST /j/listen/add), auch bei ausgeschaltetem Display. Sagt man „Zuhören beenden“, wertet der Server aus und
+ * der Dienst zeigt das Ergebnis als Benachrichtigung (Ended.ended).
+ *
  * Wachwort im Hintergrund: hört mit, schneidet Sprache heraus (wie das HUD) und lässt sie vom eigenen Server
  * erkennen (POST /stt). Steckt das Wachwort drin, öffnet sich Jarvis und das HUD übernimmt (window.jarvisHeard).
  * Solange die App offen ist, pausiert es, dann hört das HUD selbst zu.
@@ -32,8 +36,15 @@ final class WakeListener {
             "(^|[\\s,.!?])(hey\\s+|hallo\\s+|okay\\s+|ok\\s+|he\\s+)?(jarvis|jarwis|jarvi|javis|jawis|jervis|dschar?[vw]is|tschar?[vw]is|schar?[vw]is|char?[vw]is|j\\.a\\.r\\.v\\.i\\.s\\.?)(?=$|[\\s,.!?:;])",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
+    interface Ended {
+        /** Zuhör-Modus ist auf dem Server zu Ende (say = Ergebnis oder null, wenn er schon vorher beendet war). */
+        void ended(String say);
+    }
+
     private final Context ctx;
-    private volatile boolean run;
+    private final java.util.concurrent.ExecutorService sttQ = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile boolean run, listen;
+    private Ended onEnded;
     private Thread th;
     private PowerManager.WakeLock lock;
 
@@ -43,6 +54,16 @@ final class WakeListener {
 
     boolean running() {
         return run;
+    }
+
+    /** Zuhör-Modus statt Wachwort: alles mitschreiben, nichts beantworten. */
+    void setListen(boolean on, Ended cb) {
+        listen = on;
+        onEnded = cb;
+    }
+
+    boolean listening() {
+        return run && listen;
     }
 
     @SuppressLint("MissingPermission")
@@ -85,7 +106,7 @@ final class WakeListener {
                 int n = rec.read(buf, 0, CHUNK);
                 if (n <= 0) continue;
                 short[] c = java.util.Arrays.copyOf(buf, n);
-                if (MainActivity.visible || quiet()) { pre.clear(); seg = null; voiced = 0; continue; }
+                if (MainActivity.visible || (!listen && quiet())) { pre.clear(); seg = null; voiced = 0; continue; }
                 double sum = 0;
                 for (short s : c) { double v = s / 32768.0; sum += v * v; }
                 float rms = (float) Math.sqrt(sum / c.length);
@@ -104,11 +125,15 @@ final class WakeListener {
                 seg.add(c);
                 if (rms > thr * 0.7f) { silence = 0; voiced += CHUNK_MS; } else silence += CHUNK_MS;
                 float segMs = seg.size() * CHUNK_MS;
-                if (silence >= 850 || segMs >= 12000) {
+                if (silence >= 850 || segMs >= (listen ? 20000 : 12000)) {
                     List<short[]> s = seg;
                     float v = voiced;
                     seg = null; voiced = 0; silence = 0;
-                    if (v >= 350 / Math.min(2f, Math.max(0.5f, sens))) check(s);
+                    if (v >= 350 / Math.min(2f, Math.max(0.5f, sens))) {
+                        // Zuhören: in Reihenfolge im Hintergrund erkennen, damit beim Warten auf den Server nichts verloren geht
+                        if (listen) { byte[] w = wav(s); sttQ.execute(() -> note(w)); }
+                        else check(s);
+                    }
                 }
             }
         } finally {
@@ -167,6 +192,38 @@ final class WakeListener {
         } catch (Exception ignored) {
             // Server kurz nicht erreichbar: nächster Versuch beim nächsten Satz
         }
+    }
+
+    /** Zuhör-Modus: Satz erkennen lassen und mitschreiben. */
+    private void note(byte[] wav) {
+        if (!listen) return;
+        try {
+            Net.Result r = Net.multipart(ctx, "/stt", new String[]{"language", "de"}, "file", "zuhoeren.wav", "audio/wav", wav);
+            if (r.code != 200) return;
+            String text = new JSONObject(r.body).optString("text", "").trim();
+            if (noise(text) || !listen) return;
+            JSONObject b = new JSONObject().put("text", text).put("src", "voice-bg")
+                    .put("tz", java.util.TimeZone.getDefault().getID());
+            Net.Result a = Net.json(ctx, "/j/listen/add", b.toString(), 180000);
+            JSONObject j = a.body.isEmpty() ? new JSONObject() : new JSONObject(a.body);
+            Ended cb = onEnded;
+            if ("stop".equals(j.optString("listen"))) {
+                listen = false;
+                if (cb != null) cb.ended(j.optString("say", "Zuhör-Modus beendet."));
+            } else if (a.code == 409) {
+                listen = false;
+                if (cb != null) cb.ended(null);
+            }
+        } catch (Exception ignored) {
+            // Server kurz weg: dieser Satz fehlt, die nächsten kommen wieder an
+        }
+    }
+
+    /** Satzfetzen, die die Spracherkennung aus Stille macht (wie im HUD). */
+    static boolean noise(String t) {
+        if (t.replaceAll("[^\\p{L}\\p{N}]", "").length() < 3) return true;
+        return Pattern.compile("^(untertitel|vielen dank fürs zuschauen|danke fürs zuschauen|copyright)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
+                .matcher(t).find();
     }
 
     private static String norm(String s) {

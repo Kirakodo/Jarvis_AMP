@@ -640,7 +640,16 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 6; }
+        @JavascriptInterface public int api() { return 7; }
+        /** api 7: Zuhör-Modus läuft. Ist die App zu oder das Display aus, schreibt der Hintergrund-Dienst weiter mit. */
+        @JavascriptInterface public void listenMode(boolean on) {
+            ui.post(() -> {
+                Pin.prefs(MainActivity.this).edit().putBoolean("listenOn", on).apply();
+                if (on && !has(Manifest.permission.RECORD_AUDIO))
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+                BackgroundService.refresh(MainActivity.this, visible);
+            });
+        }
         /** api 6: Jarvis komplett beenden (Fenster, Kreis, Wachwort, Hintergrund-Dienst) bis zum nächsten Öffnen. */
         @JavascriptInterface public void quit() { ui.post(() -> BackgroundService.quitAll(MainActivity.this)); }
         @JavascriptInterface public void setFullscreen(boolean on) { ui.post(() -> { if (on) immersive(true); else leaveFullscreen(); }); }

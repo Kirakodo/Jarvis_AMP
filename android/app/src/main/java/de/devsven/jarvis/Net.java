@@ -39,24 +39,38 @@ final class Net {
         return send(ctx, path, "application/json", body.getBytes(StandardCharsets.UTF_8), 15000);
     }
 
+    /** Mit längerer Wartezeit, z. B. wenn der Server erst auswertet (Zuhör-Modus beenden). */
+    static Result json(Context ctx, String path, String body, int timeout) throws Exception {
+        return send(ctx, path, "application/json", body.getBytes(StandardCharsets.UTF_8), timeout);
+    }
+
+    /** GET, z. B. /j/listen (Stand des Zuhör-Modus). */
+    static Result get(Context ctx, String path) throws Exception {
+        return send(ctx, path, null, null, 15000);
+    }
+
     private static Result send(Context ctx, String path, String type, byte[] body, int timeout) throws Exception {
         SharedPreferences p = Pin.prefs(ctx);
         String base = Pin.base(ctx);
         if (base.isEmpty()) throw new Exception("Nicht eingerichtet");
         HttpsURLConnection c = Pin.open(ctx, base + path);
         try {
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
+            c.setRequestMethod(body == null ? "GET" : "POST");
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeout);
-            c.setFixedLengthStreamingMode(body.length);
-            c.setRequestProperty("Content-Type", type);
+            if (body != null) {
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(body.length);
+                c.setRequestProperty("Content-Type", type);
+            }
             String dev = p.getString("device", ""), cookie = p.getString("cookie", "");
             if (!dev.isEmpty()) c.setRequestProperty("X-Jarvis-Device", dev);
             if (!cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
-            try (OutputStream os = c.getOutputStream()) {
-                os.write(body);
+            if (body != null) {
+                try (OutputStream os = c.getOutputStream()) {
+                    os.write(body);
+                }
             }
             Result r = new Result();
             r.code = c.getResponseCode();

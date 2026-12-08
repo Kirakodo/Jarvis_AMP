@@ -38,13 +38,15 @@ import java.util.concurrent.Executors;
  * - meldet jede Minute die Werte dieses Handys (RAM, Speicher, Akku, Netz) an den Server,
  * - zeigt den schwebenden Kreis über anderen Apps (wenn eingeschaltet),
  * - hört auf das Wachwort (wenn eingeschaltet),
+ * - schreibt im Zuhör-Modus weiter mit, wenn die App zu oder das Display aus ist,
  * - macht auf Wunsch ein Bildschirmfoto und schickt es an Jarvis.
  * Android verlangt dafür eine dauerhafte Benachrichtigung. "Beenden" darin (oder im HUD Mehr → Beenden, oder im Kreis-Menü)
  * schließt Jarvis komplett: Fenster, Kreis, Wachwort, Werte-Meldung. Auch nach einem Neustart des Handys bleibt Jarvis aus,
  * bis die App wieder geöffnet wird.
  */
 public class BackgroundService extends Service {
-    static final String STOP = "de.devsven.jarvis.STOP", REFRESH = "de.devsven.jarvis.REFRESH", SHOT = "de.devsven.jarvis.SHOT";
+    static final String STOP = "de.devsven.jarvis.STOP", REFRESH = "de.devsven.jarvis.REFRESH", SHOT = "de.devsven.jarvis.SHOT",
+            LISTEN_STOP = "de.devsven.jarvis.LISTEN_STOP";
     private static final long EVERY_MS = 60_000;
 
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -57,6 +59,7 @@ public class BackgroundService extends Service {
         @Override
         public void run() {
             ex.execute(BackgroundService.this::sendStats);
+            ex.execute(BackgroundService.this::checkListen);
             h.postDelayed(this, EVERY_MS);
         }
     };
@@ -99,14 +102,20 @@ public class BackgroundService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 2,
                 new Intent(this, BackgroundService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         boolean listening = wake != null && wake.running();
-        return new Notification.Builder(this, "jarvis_bg")
+        boolean notes = listening && wake.listening();
+        Notification.Builder b = new Notification.Builder(this, "jarvis_bg")
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(listening ? "Jarvis hört auf das Wachwort" : "Jarvis ist verbunden")
-                .setContentText(listening ? "Sag „Jarvis …“, auch wenn die App zu ist" : "Meldet die Werte dieses Handys an deinen Jarvis-Server")
+                .setContentTitle(notes ? "Jarvis hört zu und schreibt mit" : listening ? "Jarvis hört auf das Wachwort" : "Jarvis ist verbunden")
+                .setContentText(notes ? "Display darf aus sein. Beenden: „Zuhören beenden“ sagen oder hier tippen"
+                        : listening ? "Sag „Jarvis …“, auch wenn die App zu ist" : "Meldet die Werte dieses Handys an deinen Jarvis-Server")
                 .setOngoing(true)
-                .setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null, "Beenden", stop).build())
-                .build();
+                .setContentIntent(open);
+        if (notes) {
+            PendingIntent end = PendingIntent.getService(this, 3,
+                    new Intent(this, BackgroundService.class).setAction(LISTEN_STOP), PendingIntent.FLAG_IMMUTABLE);
+            b.addAction(new Notification.Action.Builder(null, "Zuhören beenden", end).build());
+        }
+        return b.addAction(new Notification.Action.Builder(null, "Beenden", stop).build()).build();
     }
 
     /** Vordergrund mit den gerade nötigen Arten (Android 14 verlangt die Art passend zur Nutzung). */
@@ -148,6 +157,10 @@ public class BackgroundService extends Service {
             quitAll(this);
             return START_NOT_STICKY;
         }
+        if (LISTEN_STOP.equals(a)) {
+            ex.execute(this::stopListen);
+            return START_STICKY;
+        }
         if (SHOT.equals(a)) {
             shot(intent.getIntExtra("code", 0), intent.getParcelableExtra("data"));
             return START_STICKY;
@@ -161,16 +174,18 @@ public class BackgroundService extends Service {
     private void apply(boolean fromApp) {
         SharedPreferences p = Pin.prefs(this);
         bubble.update(p.getBoolean("bubble", false));
-        boolean wantWake = p.getBoolean("wakeBg", false)
-                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-        if (wantWake && !micType && fromApp) foreground(true, false);
+        boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        boolean wantListen = mic && p.getBoolean("listenOn", false);
+        boolean wantMic = wantListen || (mic && p.getBoolean("wakeBg", false));
+        if (wantMic && !micType && fromApp) foreground(true, false);
+        wake.setListen(wantListen, this::listenEnded);
         // Solange die App offen ist, hört das HUD selbst zu (Mikro nicht doppelt belegen)
-        if (wantWake && micType && !MainActivity.visible) {
+        if (wantMic && micType && !MainActivity.visible) {
             if (!wake.running()) wake.start();
         } else if (wake.running()) {
             wake.stop();
         }
-        if (!wantWake && micType) foreground(false, false);
+        if (!wantMic && micType) foreground(false, false);
         else getSystemService(NotificationManager.class).notify(1, note());
     }
 
@@ -186,6 +201,56 @@ public class BackgroundService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    // ---------- Zuhör-Modus ----------
+
+    /** Knopf „Zuhören beenden“ in der Benachrichtigung: auswerten lassen wie im HUD. */
+    private void stopListen() {
+        String say;
+        try {
+            JSONObject b = new JSONObject().put("tz", java.util.TimeZone.getDefault().getID());
+            Net.Result r = Net.json(this, "/j/listen/stop", b.toString(), 180000);
+            JSONObject j = r.body.isEmpty() ? new JSONObject() : new JSONObject(r.body);
+            say = r.code == 200 ? j.optString("say", "Zuhör-Modus beendet.") : "Auswertung fehlgeschlagen: " + j.optString("detail", "Fehler " + r.code);
+        } catch (Exception e) {
+            h.post(() -> tell("Zuhören", "Jarvis nicht erreichbar. Bitte später nochmal beenden."));
+            return;
+        }
+        listenEnded(say);
+    }
+
+    /** Zuhör-Modus zu Ende (gesagt, per Knopf oder anderswo beendet): Mikro zurück auf Wachwort/aus, Ergebnis zeigen. */
+    private void listenEnded(String say) {
+        Pin.prefs(this).edit().putBoolean("listenOn", false).apply();
+        h.post(() -> {
+            apply(false);
+            if (say != null && !say.isEmpty()) tell("Zuhör-Modus beendet", say + " Details in Notizen/Aufgaben.");
+        });
+    }
+
+    /** Läuft der Zuhör-Modus auf dem Server noch? (z. B. am PC beendet) */
+    private void checkListen() {
+        if (!Pin.prefs(this).getBoolean("listenOn", false)) return;
+        try {
+            Net.Result r = Net.get(this, "/j/listen");
+            if (r.code == 200 && !new JSONObject(r.body).optBoolean("active", false)) listenEnded(null);
+        } catch (Exception ignored) {}
+    }
+
+    private void tell(String title, String text) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("jarvis", "Jarvis", NotificationManager.IMPORTANCE_HIGH));
+        PendingIntent open = PendingIntent.getActivity(this, 4,
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
+        nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), new Notification.Builder(this, "jarvis")
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .build());
     }
 
     /** POST /j/device-stats, genau wie das HUD, mit gespeicherter Geräte-Kennung und Anmeldung. */
