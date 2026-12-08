@@ -438,6 +438,40 @@
   .s3-item .s3-row a, .s3-item .s3-row button { font-size: 12px; padding: 4px 10px; text-decoration: none; }
   @media (max-width: 760px) { .s3-body { grid-template-columns: 1fr; padding: 10px 10px 90px; } .s3-form { grid-template-columns: 1fr 110px; } }
 
+  /* Geführter Live-Scan */
+  .s3l { position: fixed; inset: 0; z-index: 85; display: none; background: #000; }
+  body.s3l-open .s3l { display: block; }
+  .s3l video, .s3l canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .s3l-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  .s3l-flash.go { animation: s3lf .35s ease-out; }
+  @keyframes s3lf { from { opacity: .55; } to { opacity: 0; } }
+  .s3l-head { position: absolute; left: 0; right: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 8px; pointer-events: none; }
+  .s3l-head > * { pointer-events: auto; }
+  .s3l-top { align-self: stretch; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 8px 12px; background: rgba(4,10,18,.78); backdrop-filter: blur(4px); }
+  .s3l-top .icon-btn { margin-left: auto; }
+  .s3l-title { font: 700 13px var(--display); letter-spacing: .22em; color: #e6fdff; display: flex; gap: 8px; align-items: center; }
+  .s3l-title svg { color: var(--accent); }
+  .s3l-q { flex: 1; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  @media (max-width: 600px) { .s3l-q { order: 3; flex-basis: 100%; justify-content: flex-start; } .s3l-q span { font-size: 11px; padding: 2px 7px; } }
+  .s3l-q span { font: 600 12px var(--mono); padding: 3px 9px; border-radius: 999px; border: 1px solid; }
+  .s3l-q .ok { color: #3ddc84; border-color: rgba(61,220,132,.5); background: rgba(61,220,132,.1); }
+  .s3l-q .bad { color: #FFB547; border-color: rgba(255,181,71,.6); background: rgba(255,181,71,.12); }
+  .s3l-hint { width: min(560px, calc(100% - 24px)); box-sizing: border-box; text-align: center;
+    background: rgba(7,17,30,.88); border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 14px; font-size: 17px; color: var(--text); box-shadow: 0 0 24px rgba(34,211,238,.2); }
+  .s3l-hint.good { border-color: #3ddc84; color: #c9ffe0; }
+  .s3l-bottom { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: rgba(4,10,18,.78); backdrop-filter: blur(4px); }
+  .s3l-ring { width: 96px; height: 96px; flex: none; }
+  .s3l-ring svg { width: 100%; height: 100%; }
+  .s3l-ring path, .s3l-ring circle { fill: rgba(255,255,255,.12); stroke: rgba(255,255,255,.25); stroke-width: .6; }
+  .s3l-ring .on { fill: #3ddc84; stroke: #3ddc84; }
+  .s3l-ring .cur { fill: rgba(34,211,238,.35); stroke: var(--accent); }
+  .s3l-ring .me { fill: var(--accent); stroke: #fff; stroke-width: 1; }
+  .s3l-ring text { fill: #fff; font: 700 13px var(--mono); text-anchor: middle; }
+  .s3l-side { flex: 1; display: flex; flex-direction: column; gap: 2px; color: var(--text); font-size: 15px; }
+  .s3l-leg { color: var(--muted); font-size: 12px; }
+  .s3l .small-btn.big { padding: 11px 18px; font-size: 16px; border-color: var(--accent); background: var(--accent); color: #04121c; font-weight: 700; }
+  .s3l .small-btn[disabled] { opacity: .4; }
+
   /* ---------- Gehirn (früher Wissens-Netz) ---------- */
   .kg { position: fixed; inset: 0; z-index: 70; display: none; flex-direction: column;
     background: radial-gradient(1100px 700px at 50% 50%, rgba(34,211,238,.07), transparent 65%), linear-gradient(180deg, #08182a, #050b14); }
@@ -1432,6 +1466,7 @@
       <h3 id="s3-h1">1 · FOTOS RUNDUM</h3>
       <div class="s3-cam" id="s3-cam"><span id="s3-camhint">Kamera aus.<br>„Kamera starten“ oder „Fotos wählen“.</span><video id="s3-video" autoplay muted playsinline hidden></video><span class="s3-guide" id="s3-guide" hidden></span></div>
       <div class="s3-row">
+        <button class="small-btn big" data-act="s3-live" title="Geführt: Live-Kamera mit Rahmen und Hinweisen, Fotos macht Jarvis selbst"><svg class="i"><use href="#i-cube"/></svg> Objekt scannen</button>
         <button class="small-btn" data-act="s3-cam"><svg class="i"><use href="#i-cam"/></svg> <span id="s3-camlabel">Kamera starten</span></button>
         <button class="small-btn big" data-act="s3-snap" id="s3-snap" disabled>Foto aufnehmen</button>
         <button class="small-btn" data-act="s3-pick">Fotos wählen</button>
@@ -1457,6 +1492,21 @@
       <h3>MEINE MODELLE</h3>
       <div class="s3-list" id="s3-list"><p class="s3-tip">Noch keine Scans.</p></div>
     </div>
+  </div>
+</section>
+<section class="s3l" id="s3l" role="dialog" aria-label="Objekt scannen">
+  <video id="s3l-video" autoplay muted playsinline></video>
+  <canvas id="s3l-ov"></canvas>
+  <div class="s3l-flash" id="s3l-flash"></div>
+  <div class="s3l-head">
+    <div class="s3l-top"><span class="s3l-title"><svg class="i"><use href="#i-cube"/></svg>OBJEKT SCANNEN</span><span class="s3l-q" id="s3l-q"></span>
+      <button class="icon-btn" data-act="s3l-cancel" title="Abbrechen (Esc)"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="s3l-hint" id="s3l-hint">Objekt in die Mitte nehmen …</div>
+  </div>
+  <div class="s3l-bottom">
+    <div class="s3l-ring" id="s3l-ring" title="Grün = gut erfasst. Außen: seitlich rundum, innen: von oben"></div>
+    <div class="s3l-side"><span id="s3l-count">0 Fotos</span><span class="s3l-leg" id="s3l-leg"></span></div>
+    <button class="small-btn big" data-act="s3l-done" id="s3l-done" disabled>Übernehmen</button>
   </div>
 </section>
 <section class="kg" id="kg" role="dialog" aria-label="Gehirn">
@@ -3369,6 +3419,9 @@ document.addEventListener("click", e => {
   else if (act === "s3-open") { openDrawer(false); S3.open(true); }
   else if (act === "s3-close") S3.open(false);
   else if (act === "s3-cam") S3.cam();
+  else if (act === "s3-live") { S3.camOff(); S3L.start(); }
+  else if (act === "s3l-cancel") S3L.cancel();
+  else if (act === "s3l-done") S3L.finish();
   else if (act === "s3-flip") S3.flip();
   else if (act === "s3-snap") S3.snap();
   else if (act === "s3-pick") $("#s3-files").click();
@@ -6160,6 +6213,9 @@ const S3 = (() => {
       if (b) { add(b); if (typeof SFX !== "undefined") SFX.play("confirm"); }
     },
     engine: setEngine,
+    maxShots: () => S.max,
+    camOff: () => stopCam(),
+    useShots(blobs) { S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; blobs.slice(0, S.max).forEach(b => add(b)); renderShots(); },
     async files(list) { for (const f of [...list]) { if (S.shots.length >= S.max) { toast(S.max === 1 ? "Lokal wird nur das erste Foto genutzt" : `Höchstens ${S.max} Fotos, der Rest wurde ignoriert`); break; } add(await shrink(f)); } },
     delShot(i) { const sh = S.shots.splice(i, 1)[0]; if (sh) URL.revokeObjectURL(sh.url); renderShots(); },
     async go() {
@@ -6270,6 +6326,241 @@ const WK = (() => {
 document.addEventListener("keydown", e => { if (e.key === "Escape" && WK.isOpen) WK.open(false); });
 setTimeout(() => WK.load(), 5000);
 { const _wkEv = onServerEvent; onServerEvent = function (e) { _wkEv(e); if (e.type === "selfbuild") { clearTimeout(WK._t); WK._t = setTimeout(() => WK.load(), 300); } }; }
+/* ================= 3D-Scan: geführter Live-Scan =================
+   Live-Kamera mit Rahmen ums Objekt, Abdeckungs-Ring (rundum + von oben) und Hinweisen.
+   Handy: Lage-Sensor (Kompass/Neigung) sagt, von wo fotografiert wird. PC (ohne Sensor): Objekt Schritt für Schritt drehen.
+   Fotos macht der Scan selbst, sobald Bild ruhig, scharf und hell genug ist. Danach wählt er die besten für den 3D-Scan aus. */
+const S3L = (() => {
+  const SECT = 8;                       // Abschnitte rundum (je 45°)
+  const BANDS = [[5, 35, "seitlich"], [35, 75, "von oben"]];
+  const PC_STEPS = ["Vorderseite", "¼ drehen", "Rückseite", "¼ drehen", "Von oben"];
+  const S = { on: false, stream: null, timer: 0, cells: {}, ori: null, az0: null, sensor: false, hist: [],
+    hint: "", hintAt: 0, spoken: "", spokenAt: 0, last: null, still: 0, sharpMax: 1, pcStep: 0, pcMoved: false, busy: false };
+  const small = document.createElement("canvas"); small.width = 160; small.height = 120;
+  const sctx = small.getContext("2d", { willReadFrequently: true });
+  const v = () => $("#s3l-video"), ov = () => $("#s3l-ov");
+  const need = () => S.sensor ? SECT * BANDS.length : PC_STEPS.length;
+  const have = () => Object.keys(S.cells).length;
+  const norm = a => ((a % 360) + 360) % 360;
+
+  // ---- Lage des Handys: Richtung rundum (relativ zum Start) und Neigung (0° = waagrecht, 90° = senkrecht von oben)
+  function onOri(e) {
+    if (e.alpha == null || e.beta == null) return;
+    if (!S.sensor) { Object.keys(S.cells).filter(k => k.startsWith("pc")).forEach(k => { URL.revokeObjectURL(S.cells[k].url); delete S.cells[k]; }); }
+    S.sensor = true;
+    const el = Math.max(0, Math.min(90, 90 - Math.abs(e.beta)));
+    const az = e.webkitCompassHeading != null ? e.webkitCompassHeading : 360 - e.alpha;
+    if (S.az0 == null) S.az0 = az;
+    S.ori = { az: norm(az - S.az0), el, t: performance.now() };
+    S.hist.push(S.ori); if (S.hist.length > 90) S.hist.shift();
+  }
+  async function sensorsOn() {
+    try { if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch {}
+    window.addEventListener("deviceorientation", onOri);
+  }
+  function cellOf(o) {
+    if (!S.sensor) return S.pcStep < PC_STEPS.length ? "pc" + S.pcStep : null;
+    const b = BANDS.findIndex(([lo, hi]) => o.el >= lo && o.el < hi); if (b < 0) return null;
+    return `${b}:${Math.floor(norm(o.az + 360 / SECT / 2) / (360 / SECT)) % SECT}`;
+  }
+  // ---- Bild prüfen: Licht, Schärfe, Objekt (Unterschied zum Rand), Bewegung
+  function analyze() {
+    const vid = v(); if (!vid.videoWidth) return null;
+    sctx.drawImage(vid, 0, 0, 160, 120);
+    const d = sctx.getImageData(0, 0, 160, 120).data, W = 160, H = 120;
+    const g = new Float32Array(W * H); let lum = 0, clip = 0;
+    for (let i = 0, p = 0; i < d.length; i += 4, p++) { g[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; lum += g[p]; if (g[p] > 250) clip++; }
+    lum /= W * H; clip /= W * H;
+    let lap = 0, n = 0;
+    for (let y = 1; y < H - 1; y += 2) for (let x = 1; x < W - 1; x += 2) {
+      const p = y * W + x, l = 4 * g[p] - g[p - 1] - g[p + 1] - g[p - W] - g[p + W]; lap += l * l; n++;
+    }
+    const sharp = lap / n;
+    // Hintergrund = Farbe am Bildrand
+    let br = 0, bg_ = 0, bb = 0, bn = 0;
+    const edge = (x, y) => { const i = (y * W + x) * 4; br += d[i]; bg_ += d[i + 1]; bb += d[i + 2]; bn++; };
+    for (let x = 0; x < W; x += 2) { edge(x, 1); edge(x, H - 2); } for (let y = 0; y < H; y += 2) { edge(1, y); edge(W - 2, y); }
+    br /= bn; bg_ /= bn; bb /= bn;
+    let x0 = W, y0 = H, x1 = -1, y1 = -1, fg = 0;
+    for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
+      const i = (y * W + x) * 4, dd = Math.abs(d[i] - br) + Math.abs(d[i + 1] - bg_) + Math.abs(d[i + 2] - bb);
+      if (dd > 70) { fg++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    const box = fg > 60 ? { x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H, fill: fg / (W * H) } : null;
+    let motion = 0;
+    if (S.last) { let s = 0; for (let p = 0; p < g.length; p += 7) s += Math.abs(g[p] - S.last[p]); motion = s / (g.length / 7); }
+    S.last = g;
+    S.sharpMax = Math.max(S.sharpMax * 0.995, sharp);
+    return { lum, clip, sharp, sharpRel: sharp / S.sharpMax, box, motion };
+  }
+  function quality(a) {
+    const issues = [];
+    if (a.lum < 55) issues.push(["light", "Zu dunkel. Mehr Licht oder näher ans Fenster."]);
+    else if (a.clip > 0.35 || a.lum > 240) issues.push(["light", "Zu hell. Etwas Licht wegnehmen oder aus dem direkten Licht gehen."]);
+    if (!a.box) issues.push(["obj", "Kein Objekt erkannt. Objekt in die Mitte, ruhiger einfarbiger Hintergrund."]);
+    else {
+      const big = Math.max(a.box.w, a.box.h), cx = a.box.x + a.box.w / 2, cy = a.box.y + a.box.h / 2;
+      if (a.box.x < 0.03 || a.box.y < 0.03 || a.box.x + a.box.w > 0.97 || a.box.y + a.box.h > 0.97) issues.push(["obj", big > 0.9 ? "Etwas weiter weg, das Objekt muss ganz ins Bild." : "Objekt ragt aus dem Bild. In die Mitte nehmen."]);
+      else if (big < 0.3) issues.push(["obj", "Näher ran, das Objekt ist zu klein."]);
+      else if (Math.abs(cx - 0.5) > 0.2 || Math.abs(cy - 0.5) > 0.2) issues.push(["obj", "Objekt mehr in die Mitte nehmen."]);
+    }
+    const moving = a.motion > 9;
+    if (!moving && a.sharpRel < 0.45 && a.sharp < 60) issues.push(["sharp", "Unscharf. Kurz ruhig halten oder Abstand ändern."]);
+    return { issues, moving, ok: !issues.length };
+  }
+  function nextTarget() {
+    if (!S.sensor) return S.pcStep < PC_STEPS.length ? PC_STEPS[S.pcStep] : null;
+    const missing = b => [...Array(SECT).keys()].filter(i => !S.cells[`${b}:${i}`]);
+    const side = missing(0), top = missing(1);
+    if (side.length > 2) return { band: 0, text: `Langsam weiter um das Objekt herum gehen (noch ${side.length} von ${SECT} Seiten).` };
+    if (top.length > 2) return { band: 1, text: S.ori && S.ori.el < 35 ? "Jetzt weiter von oben scannen: Handy höher halten und schräg nach unten zielen." : `Von oben weiter herum gehen (noch ${top.length} von ${SECT}).` };
+    if (side.length || top.length) return { band: side.length ? 0 : 1, text: `Fast fertig: noch ${side.length + top.length} Lücken im Ring schließen.` };
+    return null;
+  }
+  async function grab(cell, a, o) {
+    const vid = v(); const c = document.createElement("canvas");
+    const k = Math.min(1, 2048 / Math.max(vid.videoWidth, vid.videoHeight)); c.width = Math.round(vid.videoWidth * k); c.height = Math.round(vid.videoHeight * k);
+    c.getContext("2d").drawImage(vid, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92)); if (!blob) return;
+    const box = a.box, score = a.sharp * (box ? Math.min(1, Math.max(box.w, box.h) / 0.6) : 0.3);
+    const old = S.cells[cell];
+    if (old && old.score >= score) return;
+    if (old) URL.revokeObjectURL(old.url);
+    S.cells[cell] = { blob, url: URL.createObjectURL(blob), score, az: o ? o.az : (S.pcStep * 90) % 360, el: o ? o.el : (cell === "pc4" ? 50 : 20), n: Object.keys(S.cells).length };
+    flash();
+    try { SFX.play("click"); } catch {}
+  }
+  function flash() { const f = $("#s3l-flash"); f.classList.remove("go"); void f.offsetWidth; f.classList.add("go"); }
+  function say(text, good) {
+    const h = $("#s3l-hint"); if (S.hint !== text) { h.textContent = text; h.classList.toggle("good", !!good); S.hint = text; }
+    const now = performance.now();
+    if (typeof settings !== "undefined" && settings.voice && text !== S.spoken && now - S.spokenAt > 5000 && !isSpeaking()) {
+      S.spoken = text; S.spokenAt = now; try { speak(text); } catch {}
+    }
+  }
+  function drawBox(a, q) {
+    const cv = ov(), vid = v(); const r = cv.getBoundingClientRect();
+    if (cv.width !== Math.round(r.width) || cv.height !== Math.round(r.height)) { cv.width = Math.round(r.width); cv.height = Math.round(r.height); }
+    const ctx = cv.getContext("2d"); ctx.clearRect(0, 0, cv.width, cv.height);
+    if (!a || !a.box || !vid.videoWidth) return;
+    // object-fit: cover -> Bild ist beschnitten
+    const s = Math.max(cv.width / vid.videoWidth, cv.height / vid.videoHeight), dw = vid.videoWidth * s, dh = vid.videoHeight * s;
+    const ox = (cv.width - dw) / 2, oy = (cv.height - dh) / 2;
+    const x = ox + a.box.x * dw, y = oy + a.box.y * dh, w = a.box.w * dw, h = a.box.h * dh;
+    const col = q.ok ? "#3ddc84" : "#FFB547";
+    ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.shadowColor = col; ctx.shadowBlur = 10;
+    const L = Math.min(28, w / 3, h / 3);
+    [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]].forEach(([px, py, sx, sy]) => {
+      ctx.beginPath(); ctx.moveTo(px + sx * L, py); ctx.lineTo(px, py); ctx.lineTo(px, py + sy * L); ctx.stroke(); });
+    ctx.shadowBlur = 0; ctx.fillStyle = col; ctx.font = "600 13px Rajdhani, sans-serif";
+    const lab = q.ok ? "OBJEKT · GUT" : "OBJEKT"; const tw = ctx.measureText(lab).width + 12;
+    ctx.fillRect(x, Math.max(0, y - 20), tw, 18); ctx.fillStyle = "#04121c"; ctx.fillText(lab, x + 6, Math.max(13, y - 6));
+  }
+  function drawRing() {
+    const R = [[44, 30], [28, 16]], C = 50, parts = [];
+    if (S.sensor) {
+      BANDS.forEach((_, b) => { for (let i = 0; i < SECT; i++) {
+        const a0 = (i - 0.5) * 2 * Math.PI / SECT - Math.PI / 2 + 0.04, a1 = (i + 0.5) * 2 * Math.PI / SECT - Math.PI / 2 - 0.04;
+        const [ro, ri] = R[b], p = (r, a) => `${(C + r * Math.cos(a)).toFixed(1)} ${(C + r * Math.sin(a)).toFixed(1)}`;
+        const on = S.cells[`${b}:${i}`];
+        parts.push(`<path d="M${p(ro, a0)} A${ro} ${ro} 0 0 1 ${p(ro, a1)} L${p(ri, a1)} A${ri} ${ri} 0 0 0 ${p(ri, a0)}Z" class="${on ? "on" : ""}"/>`);
+      } });
+      if (S.ori) { const a = S.ori.az * Math.PI / 180 - Math.PI / 2, r = S.ori.el >= 35 ? 22 : 37;
+        parts.push(`<circle cx="${(C + r * Math.cos(a)).toFixed(1)}" cy="${(C + r * Math.sin(a)).toFixed(1)}" r="4.5" class="me"/>`); }
+    } else {
+      PC_STEPS.forEach((t, i) => { const a = i * 2 * Math.PI / PC_STEPS.length - Math.PI / 2;
+        parts.push(`<circle cx="${(C + 34 * Math.cos(a)).toFixed(1)}" cy="${(C + 34 * Math.sin(a)).toFixed(1)}" r="9" class="${S.cells["pc" + i] ? "on" : i === S.pcStep ? "cur" : ""}"/>`); });
+    }
+    $("#s3l-ring").innerHTML = `<svg viewBox="0 0 100 100">${parts.join("")}<text x="50" y="54">${have()}/${need()}</text></svg>`;
+    $("#s3l-count").textContent = `${have()} Foto${have() === 1 ? "" : "s"}`;
+    $("#s3l-leg").textContent = S.sensor ? "außen: rundum · innen: von oben" : `Schritt ${Math.min(S.pcStep + 1, PC_STEPS.length)}/${PC_STEPS.length}: ${PC_STEPS[Math.min(S.pcStep, PC_STEPS.length - 1)]}`;
+    $("#s3l-done").disabled = !have();
+  }
+  function chips(a, q) {
+    const st = k => q.issues.some(i => i[0] === k) ? "bad" : "ok";
+    $("#s3l-q").innerHTML = `<span class="${st("light")}">Licht</span><span class="${st("sharp")}">Schärfe</span><span class="${st("obj")}">Objekt</span>`
+      + (S.sensor && S.ori ? `<span class="ok">${Math.round(S.ori.el)}° von oben</span>` : "");
+  }
+  async function tick() {
+    if (!S.on || S.busy) return;
+    const a = analyze(); if (!a) return;
+    const q = quality(a); drawBox(a, q); chips(a, q);
+    const o = S.ori && performance.now() - S.ori.t < 1500 ? S.ori : null;
+    // Handy ruhig? (Sensor) bzw. Bild ruhig (PC)
+    const recent = o ? S.hist.filter(h => performance.now() - h.t < 600) : [];
+    const steady = o ? (recent.length < 2 || Math.max(...recent.map(h => Math.abs(norm(h.az - o.az + 180) - 180) + Math.abs(h.el - o.el))) < 5) : a.motion < 4;
+    S.still = steady && !q.moving ? S.still + 1 : 0;
+    if (!S.sensor && a.motion > 12) S.pcMoved = true;  // PC: Objekt wurde gedreht
+    const tgt = nextTarget();
+    if (!tgt) { say("Fertig! Rundum und von oben ist alles drin. Tippe auf „Übernehmen“.", true); drawRing(); return; }
+    if (!q.ok) { say(q.issues[0][1]); drawRing(); return; }
+    if (q.moving || S.still < 2) { say(S.sensor ? (typeof tgt === "string" ? tgt : tgt.text) : "Ruhig halten …"); drawRing(); return; }
+    const cell = cellOf(o || {});
+    if (S.sensor) {
+      if (cell && (!S.cells[cell] || S.still === 6)) { S.busy = true; await grab(cell, a, o); S.busy = false; }
+      say(tgt.text, false);
+    } else {
+      const firstOrMoved = S.pcStep === 0 || S.pcMoved;
+      if (cell && firstOrMoved && S.still >= 4) {
+        S.busy = true; await grab(cell, a, null); S.busy = false; S.pcStep++; S.pcMoved = false;
+      }
+      const t = nextTarget();
+      say(!t ? "Fertig! Tippe auf „Übernehmen“." : S.pcStep === 0 ? "Vorderseite zur Kamera, ruhig halten." :
+        t === "Von oben" ? "Jetzt von oben: Kamera schräg von oben auf das Objekt richten, ruhig halten." :
+        S.pcMoved ? "Ruhig halten …" : `Objekt eine Vierteldrehung weiter drehen (${S.pcStep + 1}/${PC_STEPS.length}).`, !t);
+    }
+    drawRing();
+  }
+  // Beste Fotos für den gewählten Weg: lokal 1 (seitlich-schräg, schärfstes), Meshy bis 4 (vorne/rechts/hinten/links)
+  function pick(max) {
+    const all = Object.values(S.cells);
+    if (max === 1) {
+      const pref = all.filter(c => c.el >= 12 && c.el <= 45); const pool = pref.length ? pref : all;
+      const front = c => 1 - Math.abs(norm(c.az + 180) - 180) / 360;  // vorne (Startrichtung) bevorzugen
+      return pool.sort((x, y) => y.score * front(y) - x.score * front(x)).slice(0, 1);
+    }
+    const out = [];
+    for (const tgt of [0, 90, 180, 270]) {
+      const dist = c => Math.abs(norm(c.az - tgt + 180) - 180);
+      const best = all.filter(c => !out.includes(c) && dist(c) <= 50).sort((x, y) => (dist(x) - dist(y)) || (y.score - x.score))[0];
+      if (best) out.push(best);
+    }
+    for (const c of all.sort((x, y) => y.score - x.score)) if (out.length < max && !out.includes(c)) out.push(c);
+    return out.slice(0, max);
+  }
+  function stop() {
+    S.on = false; clearInterval(S.timer); window.removeEventListener("deviceorientation", onOri);
+    if (S.stream) S.stream.getTracks().forEach(t => t.stop()); S.stream = null;
+    document.body.classList.remove("s3l-open");
+  }
+  return {
+    get isOpen() { return S.on; },
+    async start(facing) {
+      Object.values(S.cells).forEach(c => URL.revokeObjectURL(c.url));
+      Object.assign(S, { cells: {}, ori: null, az0: null, sensor: false, hist: [], hint: "", spoken: "", last: null, still: 0, sharpMax: 1, pcStep: 0, pcMoved: false });
+      try {
+        S.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing || "environment" }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
+      } catch { toast("Kamera nicht verfügbar"); return; }
+      await sensorsOn();
+      document.body.classList.add("s3l-open");
+      const vid = v(); vid.srcObject = S.stream; try { await vid.play(); } catch {}
+      S.on = true; say("Objekt in die Mitte nehmen …");
+      S.timer = setInterval(tick, 250); drawRing();
+      // Nach 1,5 s ohne Sensor-Daten: PC-Ablauf (Objekt drehen)
+      setTimeout(() => { if (S.on && !S.sensor) drawRing(); }, 1500);
+    },
+    cancel() { stop(); Object.values(S.cells).forEach(c => URL.revokeObjectURL(c.url)); S.cells = {}; },
+    finish() {
+      const max = S3.maxShots(); const chosen = pick(max);
+      stop();
+      if (!chosen.length) { toast("Noch kein Foto im Kasten"); return; }
+      S3.useShots(chosen.map(c => c.blob));
+      Object.values(S.cells).forEach(c => URL.revokeObjectURL(c.url)); S.cells = {};
+      toast(`${chosen.length} beste${chosen.length === 1 ? "s Foto" : " Fotos"} übernommen. Jetzt Größe eintragen und „3D-Modell erstellen“.`);
+    },
+  };
+})();
+document.addEventListener("keydown", e => { if (e.key === "Escape" && S3L.isOpen) { e.stopPropagation(); S3L.cancel(); } }, true);
 </script>
 </body>
 </html>
