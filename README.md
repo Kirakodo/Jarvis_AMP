@@ -57,7 +57,7 @@ Am besten klappt das mit einer externen KI (Einstellungen > Verbindungen); das l
 **Einrichten (einmalig):**
 1. In AMP die Jarvis-Instanz **stoppen**.
 2. **Update** klicken. Jarvis lädt dabei Node.js 24 und den Weltblick (ca. 600 MB, beim ersten Mal 5–15 Minuten).
-   Während die Pakete installiert werden, bleibt die Konsole ruhig. Einfach warten, nichts abbrechen.
+   Die Konsole zeigt dabei alle paar Sekunden, wie weit es ist. Einfach warten, nichts abbrechen.
 3. **Start** klicken. In der Konsole steht „Weltblick startet“. Nach ein, zwei Minuten ist der Globus im HUD da.
 
 **Schlüssel (optional, alle kostenlos):** Im Globus unten rechts **Startklar · … Schlüssel offen**. Wichtig sind:
@@ -865,6 +865,23 @@ Die AMP-Konsole zeigt laufend, was passiert:
 - Verbundene Geräte erscheinen in AMP in der Spielerliste (Name = Geräte-ID, mit IP). Anfragen erscheinen als Chat.
 - Ein Gerät gilt als getrennt, wenn es 2 Minuten nichts mehr gesendet hat.
 - Alle Zeilen stehen auch in `jarvis/data/logs/events.log`.
+
+### Fortschritt bei Update und Start
+
+Lange Schritte melden sich regelmäßig in der Konsole, damit man sieht, dass nichts hängt:
+
+```
+  Download ollama-linux-amd64.tar.zst (1.6 GB) ...
+  ... ollama-linux-amd64.tar.zst: 420 MB von 1.6 GB (26 %), 0:40 min
+  ... Python-Pakete fuer OpenJarvis installieren laeuft noch (1:20 min, bisher 310 MB geladen)
+[Start 2/5] Modell qwen3.5:2b in den Arbeitsspeicher laden (0:12 min seit Start)
+  ... qwen3.5:2b: 1.1 GB von 2.7 GB (40 %), 95 s
+  ... warte auf Jarvis-Server (OpenJarvis) (0:30 min von max. 3:00 min)
+Start dauerte 1:45 min.
+```
+
+- Downloads zeigen Menge und Prozent, Installationen zeigen „läuft noch“ mit Zeit.
+- Am Ende vom Update steht `Update fertig nach …`, am Ende vom Start `Jarvis ist bereit: …`.
 
 ## Sicherheit
 

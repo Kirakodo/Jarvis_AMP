@@ -137,8 +137,14 @@ stop_all() {
 }
 trap stop_all TERM INT
 
-wait_url() { # wait_url <url> <sekunden>
-  for _ in $(seq "$2"); do
+source app/server/progress.sh   # busy/dl: "laeuft noch"-Meldungen in der Konsole
+START_T=$SECONDS
+step() { echo "[Start $1] $2 ($(_dur $((SECONDS - START_T))) seit Start)"; }
+
+wait_url() { # wait_url <url> <sekunden> [<name>]: meldet sich alle 15 s, solange gewartet wird
+  local i
+  for i in $(seq "$2"); do
+    if [[ -n "${3:-}" ]] && (( i > 1 && i % 15 == 1 )); then echo "  ... warte auf $3 ($(_dur $((i - 1))) von max. $(_dur "$2"))"; fi
     if "$R/openjarvis/.venv/bin/python" -c "
 import ssl, sys, urllib.request, urllib.error
 try: urllib.request.urlopen(sys.argv[1], timeout=2, context=ssl._create_unverified_context())
@@ -162,10 +168,35 @@ exec 3<&0
   done ) &
 CMD_PID=$!
 
+# Modell ueber die Ollama-API laden und den Fortschritt zeilenweise zeigen (ollama pull zeigt ihn nur im Terminal)
+pull_model() { # pull_model <modell> [<sekunden zwischen meldungen>]
+  openjarvis/.venv/bin/python -I -u -c "
+import json, sys, time, urllib.request
+host, name, every = sys.argv[1], sys.argv[2], float(sys.argv[3])
+gb = lambda b: f'{b/1073741824:.2f} GB' if b >= 1073741824 else f'{b/1048576:.0f} MB'
+req = urllib.request.Request(host + '/api/pull', json.dumps({'model': name}).encode(), {'Content-Type': 'application/json'})
+last, status, t0 = 0.0, '', time.time()
+for raw in urllib.request.urlopen(req, timeout=600):
+    d = json.loads(raw or b'{}')
+    err = d.get('error')
+    if err: print('  FEHLER', name + ':', err); sys.exit(1)
+    st, tot, done = d.get('status', ''), d.get('total') or 0, d.get('completed') or 0
+    now = time.time()
+    if tot and done < tot and now - last >= every:
+        last = now
+        print(f'  ... {name}: {gb(done)} von {gb(tot)} ({done*100//tot} %), {int(now-t0)} s')
+    elif not tot and st != status and not st.startswith('pulling'):
+        print(f'  {name}: {st}')
+    status = st
+print(f'  Fertig: {name} in {int(time.time()-t0)} s.')
+" "$OLLAMA_HOST" "$1" "${2:-$PROGRESS_EVERY}"
+}
+
 # 1) Ollama
+step 1/5 "Ollama (Sprachmodell) starten"
 tools/ollama/bin/ollama serve >> data/logs/ollama.log 2>&1 &
 PIDS+=($!); svc $! "Ollama (Sprachmodell)" data/logs/ollama.log
-wait_url "$OLLAMA_HOST/api/tags" 60 || echo "WARNUNG: Ollama antwortet nicht."
+wait_url "$OLLAMA_HOST/api/tags" 60 Ollama || echo "WARNUNG: Ollama antwortet nicht."
 CORES=$(nproc 2>/dev/null || echo ?)
 PHYS=$(lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)
 RAM_GB=$(awk '/MemTotal/ {printf "%.0f", $2/1048576}' /proc/meminfo 2>/dev/null)
@@ -173,24 +204,27 @@ GPU=$(grep -qs . /proc/driver/nvidia/version && echo NVIDIA || echo keine)
 echo "Hardware: ${CORES} CPU-Threads (${PHYS:-?} Kerne), ${RAM_GB:-?} GB RAM, GPU: $GPU. Ollama nutzt alle Kerne automatisch."
 if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -qx "$MODEL"; then
   echo "Lade Modell $MODEL (einmalig, kann dauern) ..."
-  tools/ollama/bin/ollama pull "$MODEL"
+  pull_model "$MODEL" || tools/ollama/bin/ollama pull "$MODEL"
 fi
 # Zusaetzliche lokale Modelle (Suche nach Bedeutung, Fotos) im Hintergrund laden
 EXTRA="$(opt JARVIS_EXTRA_MODELS nomic-embed-text)"
 for m in ${EXTRA//,/ }; do
   if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -q "^${m}\(:latest\)\?$"; then
     echo "Lade Zusatzmodell $m im Hintergrund ..."
-    (tools/ollama/bin/ollama pull "$m" >> data/logs/ollama.log 2>&1 && echo "Zusatzmodell $m geladen." || echo "WARNUNG: Zusatzmodell $m nicht geladen.") &
+    (pull_model "$m" 30 && echo "Zusatzmodell $m geladen." || echo "WARNUNG: Zusatzmodell $m nicht geladen.") &
   fi
 done
 # Modell schon beim Start in den Speicher laden, damit die erste Antwort nicht warten muss
-openjarvis/.venv/bin/python -I -c "
+step 2/5 "Modell $MODEL in den Arbeitsspeicher laden"
+preload() { openjarvis/.venv/bin/python -I -c "
 import json, sys, urllib.request
 d = json.dumps({'model': sys.argv[2], 'prompt': '', 'keep_alive': sys.argv[3]}).encode()
 urllib.request.urlopen(urllib.request.Request(sys.argv[1] + '/api/generate', d, {'Content-Type': 'application/json'}), timeout=300).read()
-" "$OLLAMA_HOST" "$MODEL" "$OLLAMA_KEEP_ALIVE" >/dev/null 2>&1 && echo "Modell $MODEL geladen." || echo "WARNUNG: Modell konnte nicht vorgeladen werden."
+" "$OLLAMA_HOST" "$MODEL" "$OLLAMA_KEEP_ALIVE" >/dev/null 2>&1; }
+busy "Modell $MODEL vorladen" preload && echo "Modell $MODEL geladen." || echo "WARNUNG: Modell konnte nicht vorgeladen werden."
 
 # 2) OpenJarvis-Server (nur lokal)
+step 3/5 "OpenJarvis (Kern) und Piper (Stimme) starten"
 (cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 \
    --engine ollama --model "$MODEL" --agent "$AGENT") >> data/logs/openjarvis.log 2>&1 &
 PIDS+=($!); svc $! "OpenJarvis (Kern)" data/logs/openjarvis.log
@@ -221,6 +255,7 @@ elif [[ "${JARVIS_WELTBLICK:-1}" != "0" ]]; then
 fi
 
 # 4) HUD (von aussen: HTTPS + Passwort), startet bei Absturz oder neuem Zertifikat neu
+step 4/5 "HUD starten"
 rm -f data/hud.stop
 rm -f data/hud.pause
 ( while :; do
@@ -234,8 +269,10 @@ rm -f data/hud.pause
 PIDS+=($!); svc $! "HUD" data/logs/hud.log
 if [[ $REAL_CERT == 1 ]]; then acme_renew_loop & PIDS+=($!); svc $! "Zertifikat-Erneuerung" ""; fi
 
-wait_url "http://127.0.0.1:8000/health" 180 || echo "WARNUNG: Jarvis-Server antwortet nicht, siehe data/logs/openjarvis.log"
-wait_url "https://127.0.0.1:$HUD_PORT/" 30 || true
+step 5/5 "Warten, bis alles antwortet"
+wait_url "http://127.0.0.1:8000/health" 180 "Jarvis-Server (OpenJarvis)" || echo "WARNUNG: Jarvis-Server antwortet nicht, siehe data/logs/openjarvis.log"
+wait_url "https://127.0.0.1:$HUD_PORT/" 30 HUD || true
+echo "Start dauerte $(_dur $((SECONDS - START_T)))."
 
 echo "Modell: $MODEL | Agent: $AGENT | Stimme: $JARVIS_VOICE | Kontext: $OLLAMA_CONTEXT_LENGTH"
 SHOW_DOMAIN="${JARVIS_DOMAIN:-}"; [[ $REAL_CERT == 2 ]] && SHOW_DOMAIN="$JARVIS_CERT_DOMAIN"
