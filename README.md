@@ -596,6 +596,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Termine | Nächste 7 Tage aus iCal-Links, Google Kalender und allen Kalendern in Home Assistant |
 | Timer, Wecker, Erinnerungen | „Jarvis, Timer zehn Minuten“, „Weck mich morgen um halb sieben“, „Erinnere mich morgen um 9 an den Arzt“, „Welche Timer laufen?“, „Timer stoppen“. Liegen auf dem Server und klingeln auf allen offenen Geräten. „Stopp“ beendet das Klingeln. Erinnerungen kommen zusätzlich als Push aufs Handy |
 | Verlauf | Knopf **Verlauf**: alle Gespräche aller Geräte durchsuchen |
+| Menü | PC: oben stehen nur angeheftete Knöpfe (Standard: Gedächtnis, Gedanken, Verlauf), alles andere unter **Funktionen**. Handy: **Mehr** ist in Gruppen sortiert (Jarvis, Werkzeuge, Anpassen, Dieses Handy) |
+| HUD-Designer | Knopf **Designer** (PC oben, Handy unter Mehr). Reiter: **Kacheln** (an/aus, Reihenfolge, Spalte, Größe), **Hinzufügen** (eigene Kacheln: Schnellbefehle, Schnellstart, Webseite, Bild/Kamera, Notiz, selbst gebaute Funktion), **Leiste** (welche Funktionen oben bzw. als Favoriten stehen), **Aussehen** (Akzentfarbe, Größe, Deckkraft, Ecken, Leuchten, Kompakt, Spaltenbreite), **Vorlagen** (auf dem Server speichern und auf jedem Gerät laden, als Datei sichern) |
 | Alarm-Modus | Gelb = Hinweis, Orange = Warnung, Rot = kritisch (HUD färbt sich, Jarvis sagt den Grund, bei Rot Push aufs Handy). Auslöser: Server-Werte, Unwetter, Websites. Probealarm unter Einstellungen → Alarm-Modus |
 | Töne | Eigene Soundeffekte, Lautstärke und An/Aus je Gerät |
 | Rückfragen | Alles, was etwas verändert (Mail senden, Termin eintragen, Schloss, Tor, Heizung), fragt Jarvis vorher. Antwort per Sprache („Ja“, „Nein“) oder mit den Knöpfen unten |

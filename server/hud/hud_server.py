@@ -11298,6 +11298,44 @@ async def _start_werkstatt() -> None:
     _plugins_load_all()
 
 
+# ---------------- HUD-Designer: Vorlagen fuer alle Geraete ----------------
+_HUD_PRESET_KEY = "hud_presets"
+
+
+@app.get("/j/hud/presets")
+async def hud_presets_list():
+    lst = _kv_get(_HUD_PRESET_KEY, []) or []
+    return JSONResponse({"presets": lst if isinstance(lst, list) else []})
+
+
+@app.put("/j/hud/presets")
+async def hud_presets_put(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    name = str((b or {}).get("name") or "").strip()[:60]
+    lay = (b or {}).get("layout")
+    bar = (b or {}).get("bar")
+    if not name or not isinstance(lay, dict):
+        return JSONResponse({"detail": "Name und Layout noetig"}, status_code=400)
+    if len(_json.dumps(lay, ensure_ascii=False)) > 300_000:
+        return JSONResponse({"detail": "Vorlage zu gross"}, status_code=413)
+    lst = [p for p in (_kv_get(_HUD_PRESET_KEY, []) or []) if isinstance(p, dict) and p.get("name") != name]
+    lst.insert(0, {"name": name, "ts": time.time(), "device": request.headers.get("x-jarvis-device", "")[:60],
+                   "layout": lay, "bar": [str(x)[:20] for x in bar][:20] if isinstance(bar, list) else None,
+                   "mFav": [str(x)[:20] for x in b["mFav"]][:20] if isinstance(b.get("mFav"), list) else None})
+    _kv_set(_HUD_PRESET_KEY, lst[:30])
+    return JSONResponse({"ok": True})
+
+
+@app.delete("/j/hud/presets/{name}")
+async def hud_presets_del(name: str):
+    lst = [p for p in (_kv_get(_HUD_PRESET_KEY, []) or []) if isinstance(p, dict) and p.get("name") != name]
+    _kv_set(_HUD_PRESET_KEY, lst)
+    return JSONResponse({"ok": True})
+
+
 @app.api_route("/{path:path}", methods=["GET", "HEAD"])
 async def weltblick_fallback(path: str, request: Request):
     """Alles, was das HUD nicht kennt, gehoert zum Weltblick (er nutzt ein paar Pfade ohne /weltblick/)."""
