@@ -442,6 +442,8 @@
   .s3-shot.on { border-style: solid; border-color: var(--accent); }
   .s3-shots.many { grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); grid-auto-rows: 54px; gap: 5px; max-height: 240px; overflow-y: auto; }
   .s3-shots.many .s3-shot { aspect-ratio: auto; height: 54px; }
+  .s3-building { grid-column: 1 / -1; display: grid; gap: 6px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: rgba(0,0,0,.25); font-size: 13px; color: var(--muted); }
+  .s3-building b { color: var(--text); font-size: 14px; } .s3-building.err { border-color: var(--bad, #e55); } .s3-building.ok b { color: var(--accent); }
   .s3-adv { margin: 4px 0 10px; } .s3-adv summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
   .s3-shots.many .s3-shot button { width: 18px; height: 18px; font-size: 11px; }
   .s3-shot button { position: absolute; top: 3px; right: 3px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; line-height: 1; }
@@ -6887,6 +6889,13 @@ const S3 = (() => {
   }
   function renderShots() {
     const many = S.max > 4; $("#s3-shots").classList.toggle("many", many);
+    const last = !S.shots.length && S.lastId ? S.scans.find(x => x.id === S.lastId) : null;
+    if (last) {   // gerade abgeschickt: statt „0“ zeigen, was Jarvis mit den Fotos macht
+      const run = last.status === "läuft", ok = last.status === "fertig";
+      $("#s3-shots").classList.remove("many");
+      $("#s3-shots").innerHTML = `<div class="s3-building${ok ? " ok" : last.status === "fehler" ? " err" : ""}"><b>${run ? `Jarvis baut dein Modell aus ${last.images || ""} Fotos … ${Math.max(1, last.progress || 0)} %` : ok ? "Dein Modell ist fertig" : "Das hat nicht geklappt"}</b><span>${escapeHtml(last.msg || "")}</span>${run ? `<div class="s3-bar"><i style="width:${Math.max(2, last.progress || 0)}%"></i></div>` : ""}<span>${ok ? "Unten unter „Meine Modelle“ STL oder 3MF laden." : run ? "Du kannst die Seite schließen, Jarvis meldet sich, wenn es fertig ist." : ""}</span></div>`;
+      guide(); return;
+    }
     if (many) {
       $("#s3-shots").innerHTML = S.shots.map((sh, i) => `<div class="s3-shot on"><img src="${sh.url}" alt="Foto ${i + 1}"><button data-act="s3-del-shot" data-i="${i}" aria-label="Foto ${i + 1} löschen">×</button></div>`).join("")
         + (S.shots.length < S.max ? `<div class="s3-shot">${S.shots.length ? "+" : "0"}</div>` : "");
@@ -6911,6 +6920,7 @@ const S3 = (() => {
     } catch { return blob; }
   }
   function add(blob) {
+    S.lastId = null;
     if (S.shots.length >= S.max) { toast(S.max === 1 ? "Lokal reicht ein Foto. Mit × ersetzen." : `Höchstens ${S.max} Fotos`); return; }
     S.shots.push({ blob, url: URL.createObjectURL(blob) }); renderShots();
   }
@@ -6947,6 +6957,7 @@ const S3 = (() => {
     </div></div>`;
   }
   function renderList() {
+    if (S.lastId && !S.shots.length) renderShots();
     $("#s3-list").innerHTML = S.scans.length ? S.scans.map(itemHtml).join("") : '<p class="s3-tip">Noch keine Scans.</p>';
     const r = S.scans.filter(j => j.status === "läuft").length;
     $("#s3-stats").textContent = `${S.scans.length} Modell${S.scans.length === 1 ? "" : "e"}${r ? ` · ${r} in Arbeit` : ""}`;
@@ -7005,6 +7016,7 @@ const S3 = (() => {
       try {
         const r = await fetch("/j/scan3d", { method: "POST", body: fd }); const j = await r.json();
         if (!r.ok) throw new Error(j.detail || "Fehler");
+        S.lastId = j.id; S.scans = [j, ...S.scans.filter(x => x.id !== j.id)];
         S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; S.sym = false; $("#s3-name").value = "";
         renderShots(); toast(S.engine === "auto" ? "Jarvis baut jetzt das 3D-Modell (einige Minuten, mit vielen Fotos bis 30 Min). Er meldet sich, wenn es fertig ist." : S.engine === "foto" ? "Photogrammetrie läuft auf dem Server (10 bis 30 Minuten). Jarvis meldet sich, wenn er fertig ist." : S.engine === "lokal" ? "Scan läuft auf dem Server (einige Minuten). Jarvis meldet sich, wenn er fertig ist." : "Scan läuft. Jarvis meldet sich, wenn das Modell fertig ist."); stopCam();
       } catch (e) { toast("3D-Scan: " + e.message); }
