@@ -109,6 +109,76 @@ Das Kamerabild verlässt das Gerät nicht. Beim ersten Einschalten lädt das HUD
 (npm und Google, ca. 10 MB) und legt sie unter `data/vision/` ab. Angelernte Objekte liegen auf dem Server
 (PC und Handy kennen dieselben).
 
+## 3D-Scan (Objekt fotografieren, 3D-Modell für den Drucker)
+
+Knopf **3D-Scan** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Scanne dieses Objekt“.
+Zwei Wege, wählbar auf der Seite:
+
+- **Lokal** (Standard): läuft auf deinem Server, kostenlos, ohne Cloud. Ein Foto, die KI rät die Rückseite.
+  Dauert auf der CPU einige Minuten. Grundlage: TripoSR (Tripo AI und Stability AI, MIT-Lizenz).
+- **Meshy**: Cloud-KI, bis 4 Fotos rundum, schneller und genauer, kostet Guthaben. Braucht einen API-Schlüssel
+  (Einstellungen → Verbindungen → 3D-Scan).
+
+So geht's:
+1. Einmalig: in AMP **Stop**, **Update**, **Start**. Das erste Update lädt den lokalen 3D-Scan (ca. 3 GB, dauert länger).
+2. Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht.
+3. **Objekt scannen** (geführt): Live-Kamera mit Rahmen ums Objekt und Hinweisen wie „Näher ran“, „Zu dunkel“ oder
+   „Jetzt weiter von oben scannen“. Am Handy langsam einmal rundum gehen, dann von oben; der Ring unten zeigt, was schon
+   gut erfasst ist (grün). Am PC das Objekt vor der Kamera Schritt für Schritt drehen. Die Fotos macht Jarvis selbst,
+   sobald das Bild ruhig, scharf und hell genug ist, und übernimmt am Ende die besten.
+   Oder klassisch: **Kamera starten** und selbst fotografieren, bzw. **Fotos wählen**.
+4. Name und **größte Seite in mm** eintragen (am echten Objekt messen), **3D-Modell erstellen**.
+5. Jarvis meldet „Dein 3D-Modell ist fertig“. Unter „Meine Modelle“ **STL** oder **3MF** laden und im Slicer öffnen
+   (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura). **Größe** ändert die mm nachträglich.
+
+Einstellungen in `data/settings.env`: `JARVIS_SCAN3D_LOCAL=0` schaltet den lokalen Scan ab (spart 3 GB),
+`JARVIS_SCAN3D_RES` = 128 (schnell, grob), 256 (Standard) oder 320 (fein, mehr RAM), `JARVIS_SCAN3D_THREADS` = CPU-Kerne.
+
+**Technik:** Lokal: `server/scan3d/run_local.py` in `jarvis/scan3d/.venv` (PyTorch für CPU), Modelle in
+`jarvis/scan3d/models`, immer nur ein Scan gleichzeitig. Beide Wege liefern ein GLB. Der Server dreht es mit Z nach
+oben, stellt es mittig auf die Druckplatte, skaliert es auf die angegebene Größe und schreibt STL und 3MF.
+Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
+
+## Zuhör-Modus (nur mitschreiben, danach Notizen oder Aufgaben)
+
+Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Mehr**. Oder sag/tippe „Jarvis, hör nur zu“ bzw. „Schreib mit“.
+
+1. Oben erscheint die Leiste **Zuhör-Modus** mit Zeit und Wörtern. Jarvis antwortet jetzt nicht.
+2. Alles, was du sagst (ohne „Jarvis“ davor) oder tippst, wird mitgeschrieben. Das Mikrofon geht dafür an, auch wenn das Wachwort aus ist.
+3. Zum Beenden: Knopf **Beenden** oder sag/tippe „Jarvis, Zuhören beenden“.
+4. Jarvis wertet das Gespräch aus und legt je nach Inhalt **Notizen** und/oder **Aufgaben** (mit Fälligkeit, falls genannt) an. Du siehst sie im Chat und in der Kachel Notizen/Aufgaben.
+
+**Verwerfen** (oder „Zuhören verwerfen“) beendet ohne zu speichern. Ohne erreichbare KI wird die ganze Mitschrift als eine Notiz gespeichert.
+
+## Jarvis baut sich selbst neue Funktionen
+
+Einfach im Gespräch sagen, was er bauen soll, z. B. „Jarvis, bau dir etwas, das mir sagt, wann die ISS vorbeifliegt“
+oder „Baue mir eine Übersicht meiner Pflanzen“. Es gibt dafür keinen eigenen Knopf.
+
+1. Jarvis startet dafür einen **Gedanken** (Menü **Gedanken**) mit 4 Schritten: Code schreiben, Code prüfen,
+   Funktion einschalten, auf GitHub speichern und mergen. Pausieren und Beenden geht wie bei jedem Gedanken.
+2. Die externe KI (z. B. Claude) schreibt eine **Erweiterung** (kleines Python-Modul). Jarvis prüft sie: Syntax,
+   verbotene Aufrufe (Programme starten, Dateien löschen, eigene Zugangsdaten lesen) und einen Probe-Start. Bei
+   Fehlern bessert die KI bis zu 3-mal nach.
+3. Die Funktion ist **sofort aktiv**, ohne Neustart. Klappt das Einschalten nicht, bleibt der alte Stand.
+4. Jarvis legt auf GitHub einen Branch und Pull Request an und **merged ihn direkt**. Er schreibt dabei **nur in sein
+   eigenes Repo** (dieses), nie in andere, auch wenn der Token mehr darf.
+5. Jarvis sagt Bescheid und nennt die Befehle der neuen Funktion.
+
+Weitere Sätze: „Welche Funktionen hast du dir gebaut?“, „Öffne die Funktion Würfel“ (wenn sie ein eigenes Fenster hat),
+„Schalte die Funktion Würfel aus/an“, „Lösche die Funktion Würfel“ (auch auf GitHub), „Verbessere deine Funktion
+Würfel, so dass …“. Jarvis' eigenen Kern-Code ändert er nicht, nur seine Erweiterungen.
+
+**Für das Mergen auf GitHub** braucht Jarvis einen Token mit Schreibrechten:
+
+1. GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token.
+2. Repository access: **Only select repositories** → dieses Repo.
+3. Permissions: **Contents** = Read and write, **Pull requests** = Read and write.
+4. Im HUD: Einstellungen → Verbindungen → **GitHub** → Token eintragen → Speichern.
+
+Ohne Token läuft die Funktion trotzdem, sie liegt dann nur auf dem Server (`data/plugins`, bleibt bei Updates).
+Im Repo liegen Erweiterungen unter `server/hud/plugins/`.
+
 ## Gehirn
 
 (früher „Wissens-Netz“, Knopf **Gehirn** oben bzw. am Handy unter Mehr.) Laufende [Gedanken](#gedanken-aufgaben-aufteilen) erscheinen hier live als leuchtende Rauten: Spalten von links (lesen) nach rechts (zusammenführen), Linien zeigen, wer auf wen wartet, und Signale laufen zum gerade denkenden Gedanken. Oben links steht die Liste der Gedanken; ein Tipp zeigt das Ergebnis. Fertige Aufgaben bleiben 2 Minuten sichtbar.
@@ -381,8 +451,10 @@ Jarvis teilt größere Aufgaben in einzelne **Gedanken** auf und arbeitet sie gl
 
 Menüpunkt **Gedanken** (oben im HUD, am Handy unter Mehr; die Zahl zeigt laufende Aufgaben): alle Aufgaben wie eine
 Thread-Liste, oben was gerade läuft (mit Fortschritt) und welche Dateien gerade eingelesen werden, darunter die fertigen.
-Antippen zeigt jeden Gedanken mit Ergebnis und die Antwort. Laufende lassen sich stoppen, fertige löschen
-(einzeln oder „Fertige entfernen“).
+Antippen zeigt jeden Gedanken mit Ergebnis und die Antwort. Laufende lassen sich **pausieren** (laufende Schritte
+werden noch fertig, neue starten nicht), **fortsetzen** oder **beenden** (es wird nicht mehr daran gearbeitet),
+fertige löschen (einzeln oder „Fertige entfernen“). Per Sprache: „Pausiere den Gedanken“, „Mach mit dem Gedanken
+weiter“, „Beende den Gedanken“ (mit „alle“ für alle laufenden).
 
 Ohne Dateien: Lange Aufgaben (z. B. mit Aufzählung, „vergleiche …“, „plane …“) oder Nachrichten, die mit „Aufgabe:“
 beginnen, plant die KI in bis zu 8 Schritte, auch mit Websuche und Schritten, die auf andere warten. Lohnt sich das
@@ -571,6 +643,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Termine | Nächste 7 Tage aus iCal-Links, Google Kalender und allen Kalendern in Home Assistant |
 | Timer, Wecker, Erinnerungen | „Jarvis, Timer zehn Minuten“, „Weck mich morgen um halb sieben“, „Erinnere mich morgen um 9 an den Arzt“, „Welche Timer laufen?“, „Timer stoppen“. Liegen auf dem Server und klingeln auf allen offenen Geräten. „Stopp“ beendet das Klingeln. Erinnerungen kommen zusätzlich als Push aufs Handy |
 | Verlauf | Knopf **Verlauf**: alle Gespräche aller Geräte durchsuchen |
+| Menü | PC: oben stehen nur angeheftete Knöpfe (Standard: Gedächtnis, Gedanken, Verlauf), alles andere unter **Funktionen**. Handy: **Mehr** ist in Gruppen sortiert (Jarvis, Werkzeuge, Anpassen, Dieses Handy) |
+| HUD-Designer | Knopf **Designer** (PC oben, Handy unter Mehr). Reiter: **Kacheln** (an/aus, Reihenfolge, Spalte, Größe), **Hinzufügen** (eigene Kacheln: Schnellbefehle, Schnellstart, Webseite, Bild/Kamera, Notiz, selbst gebaute Funktion), **Leiste** (welche Funktionen oben bzw. als Favoriten stehen), **Aussehen** (Akzentfarbe, Größe, Deckkraft, Ecken, Leuchten, Kompakt, Spaltenbreite), **Vorlagen** (auf dem Server speichern und auf jedem Gerät laden, als Datei sichern) |
 | Alarm-Modus | Gelb = Hinweis, Orange = Warnung, Rot = kritisch (HUD färbt sich, Jarvis sagt den Grund, bei Rot Push aufs Handy). Auslöser: Server-Werte, Unwetter, Websites. Probealarm unter Einstellungen → Alarm-Modus |
 | Töne | Eigene Soundeffekte, Lautstärke und An/Aus je Gerät |
 | Rückfragen | Alles, was etwas verändert (Mail senden, Termin eintragen, Schloss, Tor, Heizung), fragt Jarvis vorher. Antwort per Sprache („Ja“, „Nein“) oder mit den Knöpfen unten |

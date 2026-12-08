@@ -1883,6 +1883,14 @@ async def secrets_test(request: Request):
             first = next(iter(errs.items()))
             msg = f"Keine Antwort ({', '.join(tried)}). Fehler bei {first[0]}: {first[1][:200]}"
         return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
+    if what == "meshy":
+        if not s.get("meshy_key"):
+            return JSONResponse({"ok": False, "msg": "Kein Schlüssel eingetragen."})
+        try:
+            b = await _meshy("GET", "/openapi/v1/balance", s["meshy_key"])
+            return JSONResponse({"ok": True, "msg": f"Verbunden. Guthaben: {b.get('balance', '?')} Credits"})
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "msg": str(exc)[:200]})
     if what == "whatsapp":
         ok, msg = await push_whatsapp("Jarvis: Test erfolgreich. WhatsApp-Benachrichtigungen sind eingerichtet.", force=True)
         return JSONResponse({"ok": ok, "msg": msg})
@@ -2414,7 +2422,8 @@ async def intent(request: Request):
     is_timer = _re.search(r"\btimer\b|\bstoppuhr\b|\bcountdown\b", low)
     is_alarm = _re.search(r"\bweck\w*\b", low)
     is_rem = _re.search(r"\berinner\w*\s+mich\b|\berinnerung\b", low)
-    if not (is_timer or is_alarm or is_rem) or (dev in _pending and _re.match(r"^\s*(jarvis[\s,]*)?(ja|nein)\b", low)):
+    listening = not PREFS_UPSTREAM and _listen_active(dev) is not None  # Zuhör-Modus: alles nur mitschreiben
+    if listening or not (is_timer or is_alarm or is_rem) or (dev in _pending and _re.match(r"^\s*(jarvis[\s,]*)?(ja|nein)\b", low)):
         try:
             r = await phase2_intent(text, dev)
         except Exception as exc:  # noqa: BLE001
@@ -9459,7 +9468,28 @@ def _task_view(tid: int, full: bool = True) -> dict | None:
     t["files"] = _json.loads(t["files"] or "[]")
     t["thoughts"] = th
     t["count"] = {s: sum(1 for x in th if x["status"] == s) for s in ("wartet", "denkt", "fertig", "Fehler", "abgebrochen")}
+    t["paused"] = t["status"] == "denkt" and tid in _task_paused and not _task_paused[tid].is_set()
     return t
+
+
+# Pausieren: laufende Schritte duerfen fertig werden, neue starten erst nach "Fortsetzen"
+_task_paused: dict[int, asyncio.Event] = {}
+
+
+async def task_gate(tid: int) -> None:
+    ev = _task_paused.get(tid)
+    if ev is not None:
+        await ev.wait()
+
+
+def task_pause(tid: int, on: bool) -> bool:
+    if tid not in _task_jobs:
+        return False
+    ev = _task_paused.setdefault(tid, asyncio.Event())
+    ev.clear() if on else ev.set()
+    emit("task", {"id": tid, "status": "denkt", "paused": on})
+    event(f"Gedanke {tid} {'pausiert' if on else 'fortgesetzt'}")
+    return True
 
 
 def _thought_set(thid: int, **kw) -> None:
@@ -9603,7 +9633,9 @@ async def _task_run(tid: int) -> None:
             if t["kind"] == "verarbeiten" and not any(mem.get(d) for d in _json.loads(t["deps"] or "[]")):
                 _thought_set(t["id"], status="Fehler", output="Übersprungen: die Datei konnte nicht gelesen werden.", ended=time.time())
                 return
+            await task_gate(tid)
             async with sem:
+                await task_gate(tid)
                 _thought_set(t["id"], status="denkt", started=time.time())
                 emit("thought", {"task": tid, "id": t["id"], "status": "denkt"})
                 try:
@@ -9634,6 +9666,7 @@ async def _task_run(tid: int) -> None:
         _q("UPDATE tasks SET status='abgebrochen', ended=? WHERE id=?", (time.time(), tid))
     finally:
         _task_jobs.pop(tid, None)
+        _task_paused.pop(tid, None)
         emit("task", {"id": tid, "status": (_q("SELECT status FROM tasks WHERE id=?", (tid,), one=True) or {}).get("status", "")})
 
 
@@ -9652,6 +9685,10 @@ async def tasks_add(request: Request):
         return JSONResponse({"ok": False, "msg": "Keine Aufgabe"}, status_code=400)
     if not files and (_secrets_load().get("thoughts_mode") or "auto") == "dateien":
         return JSONResponse({"ok": True, "simple": True})
+    if not files and text and _WK_LIKELY.search(text.lower()):  # "Bau dir …" -> Werkstatt-Gedanke
+        jid = _wk_start(_re.sub(r"^\s*(jarvis[\s,]*)?(neue\s+funktion\s*:\s*)?", "", text, flags=_re.I).strip(), _device_id(request))
+        tid = (_q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True) or {}).get("task")
+        return JSONResponse({"ok": True, **(_task_view(tid) or {})})
     text = text or _TASK_DEFAULT
     steps: list[dict] = []
     if not files:
@@ -9677,6 +9714,7 @@ async def tasks_list(limit: int = 30):
         cnt = {x["status"]: x["n"] for x in _q("SELECT status, COUNT(*) AS n FROM thoughts WHERE task=? GROUP BY status", (r["id"],))}
         r["count"], r["n"] = cnt, sum(cnt.values())
         r["files"] = _json.loads(r["files"] or "[]")
+        r["paused"] = r["status"] == "denkt" and r["id"] in _task_paused and not _task_paused[r["id"]].is_set()
     reading = _q("SELECT id, ts, name FROM files WHERE status='verarbeite' ORDER BY ts DESC LIMIT 20")
     running = (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n", 0)
     return JSONResponse({"tasks": rows, "reading": reading, "running": running}, headers={"Cache-Control": "no-store"})
@@ -9728,8 +9766,52 @@ async def tasks_one(tid: int, full: int = 0):
 async def tasks_stop(tid: int):
     job = _task_jobs.get(tid)
     if job:
+        ev = _task_paused.get(tid)
+        if ev:
+            ev.set()
         job.cancel()
     return JSONResponse({"ok": True})
+
+
+@app.post("/j/tasks/{tid}/pause")
+async def tasks_pause(tid: int):
+    return JSONResponse({"ok": task_pause(tid, True)})
+
+
+@app.post("/j/tasks/{tid}/resume")
+async def tasks_resume(tid: int):
+    return JSONResponse({"ok": task_pause(tid, False)})
+
+
+# "Jarvis, pausiere den Gedanken" / "mach weiter" / "beende die Gedanken"
+_TH_PAUSE = _re.compile(r"\b(pausier\w*|halte?\s+.*\ban)\b.*\b(gedanken?|aufgaben?)\b|\b(gedanken?|aufgaben?)\b.*\bpausier\w*", _re.I)
+_TH_RESUME = _re.compile(r"\b(setz\w*|mach\w*|führ\w*|fuehr\w*)\b.*\b(gedanken?|aufgaben?)\b.*\b(fort|weiter)\b"
+                         r"|\b(fortsetzen|weitermachen)\b.*\b(gedanken?|aufgaben?)\b|\b(gedanken?|aufgaben?)\b.*\b(fortsetzen|weitermachen)\b", _re.I)
+_TH_STOP = _re.compile(r"\b(beend\w*|stopp\w*|stop|brich\w*|abbrechen)\b.*\b(gedanken?|aufgaben?)\b|\b(gedanken?|aufgaben?)\b.*\b(beenden|stoppen|abbrechen)\b", _re.I)
+
+
+async def _th_talk(low: str) -> dict | None:
+    kind = "stop" if _TH_STOP.search(low) else "pause" if _TH_PAUSE.search(low) else "resume" if _TH_RESUME.search(low) else ""
+    if not kind:
+        return None
+    ids = sorted(_task_jobs, reverse=True)
+    if kind == "resume":
+        ids = [i for i in ids if i in _task_paused and not _task_paused[i].is_set()]
+    elif kind == "pause":
+        ids = [i for i in ids if not (i in _task_paused and not _task_paused[i].is_set())]
+    if not ids:
+        return {"handled": True, "say": {"stop": "Es läuft gerade kein Gedanke", "pause": "Es läuft gerade kein Gedanke",
+                                         "resume": "Es ist kein Gedanke pausiert"}[kind] + f", {USER_TITLE}."}
+    if not _re.search(r"\balle\b", low):
+        ids = ids[:1]
+    for i in ids:
+        if kind == "stop":
+            await tasks_stop(i)
+        else:
+            task_pause(i, kind == "pause")
+    what = (_q("SELECT text FROM tasks WHERE id=?", (ids[0],), one=True) or {}).get("text", "")[:60] if len(ids) == 1 else f"{len(ids)} Gedanken"
+    verb = {"stop": "beendet", "pause": "pausiert", "resume": "läuft weiter"}[kind]
+    return {"handled": True, "say": f"Erledigt, {USER_TITLE}. „{what}“ {'ist ' if kind != 'resume' else ''}{verb}."}
 
 
 
@@ -10505,6 +10587,1507 @@ async def weltblick_ask(request: Request):
     if not WB_URL:
         return JSONResponse({"say": "Der Weltblick ist auf dem Server nicht eingerichtet.", "weltblick": ""})
     return JSONResponse(await weltblick_agent(text, []))
+
+
+# ---------------- 3D-Scan: Fotos eines Objekts -> 3D-Modell (STL/3MF/GLB) fuer Slicer und 3D-Drucker ----------------
+# Zwei Wege: "lokal" (Standard, Svens Wahl): TripoSR auf der Server-CPU, ein Foto, kostenlos, ohne Cloud.
+# "meshy": 1-4 Fotos an Meshy (Cloud-KI, eigener API-Schluessel in Einstellungen > Verbindungen).
+# Beide liefern ein GLB. Der Server macht daraus druckfertige Dateien: Z nach oben, auf die Druckplatte gestellt,
+# mittig, auf die gewuenschte Groesse in mm skaliert. Alles liegt in data/scans/<id>/.
+import zipfile as _zipfile
+
+SCAN_DIR = DATA_DIR / "scans"
+MESHY_API = os.environ.get("JARVIS_MESHY_API", "https://api.meshy.ai").rstrip("/")
+SCAN_MAX_IMAGES = 4
+SCAN_FORMATS = {"stl": "model/stl", "3mf": "model/3mf", "glb": "model/gltf-binary", "png": "image/png"}
+SECRET_FIELDS |= {"meshy_key"}
+_scan_tasks: dict[str, asyncio.Task] = {}
+# Lokal (TripoSR auf der CPU, ohne Cloud): install.sh legt jarvis/scan3d an
+SCAN_LOCAL_DIR = Path(os.environ.get("JARVIS_SCAN3D_DIR", DATA_DIR.parent / "scan3d"))
+SCAN_LOCAL_PY = SCAN_LOCAL_DIR / ".venv" / "bin" / "python"
+SCAN_LOCAL_RUN = HERE.parent / "scan3d" / "run_local.py"
+_scan_local_lock = asyncio.Lock()
+
+
+def _scan_local_ok() -> bool:
+    return os.environ.get("JARVIS_SCAN3D_LOCAL", "1") != "0" and SCAN_LOCAL_PY.exists() and SCAN_LOCAL_RUN.exists() \
+        and (SCAN_LOCAL_DIR / "ready").exists()
+
+
+async def _scan_local(job: dict, upd) -> None:
+    """Ein Foto -> model.glb mit TripoSR als eigener Prozess (blockiert das HUD nicht). Immer nur ein Scan gleichzeitig."""
+    p = SCAN_DIR / job["id"]
+    foto = sorted(p.glob("foto-*"))[0]
+    if _scan_local_lock.locked():
+        upd(progress=1, msg="Wartet, ein anderer Scan läuft gerade …")
+    async with _scan_local_lock:
+        res = str(os.environ.get("JARVIS_SCAN3D_RES") or "256")
+        args = [str(SCAN_LOCAL_PY), "-I", str(SCAN_LOCAL_RUN), "--image", str(foto), "--out", str(p / "model.glb"),
+                "--res", res if res.isdigit() else "256", "--models", str(SCAN_LOCAL_DIR / "models")]
+        thr = str(os.environ.get("JARVIS_SCAN3D_THREADS") or "")
+        if thr.isdigit():
+            args += ["--threads", thr]
+        upd(progress=2, msg="Startet die lokale 3D-KI …")
+        proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                    cwd=str(SCAN_LOCAL_RUN.parent), start_new_session=True)
+        err, tail = "", []
+        try:
+            assert proc.stdout is not None
+            async for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                tail = (tail + [line])[-5:]
+                if line.startswith("PROGRESS "):
+                    parts = line.split(" ", 2)
+                    try:
+                        upd(progress=max(2, min(int(parts[1]), 95)), msg=parts[2] if len(parts) > 2 else "")
+                    except ValueError:
+                        pass
+                elif line.startswith("ERROR "):
+                    err = line[6:]
+            rc = await asyncio.wait_for(proc.wait(), 60)
+        except asyncio.CancelledError:
+            proc.kill()
+            raise
+        if rc != 0 or not (p / "model.glb").exists():
+            if not err and rc in (-9, 137):
+                err = "Der Server hat den Scan beendet (zu wenig Arbeitsspeicher?). In settings.env JARVIS_SCAN3D_RES=128 setzen."
+            raise RuntimeError(err or f"Lokaler Scan fehlgeschlagen: {' | '.join(tail)[-250:]}")
+        # Vorschaubild: das freigestellte Foto
+        fr = p / "freigestellt.png"
+        if fr.exists():
+            fr.replace(p / "model.png")
+
+
+def _scan_path(sid: str) -> Path | None:
+    if not _re.fullmatch(r"[a-f0-9]{12}", sid or ""):
+        return None
+    return SCAN_DIR / sid
+
+
+def _scan_load(sid: str) -> dict | None:
+    p = _scan_path(sid)
+    try:
+        return _json.loads((p / "scan.json").read_text(encoding="utf-8")) if p else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _scan_save(job: dict) -> None:
+    p = SCAN_DIR / job["id"]
+    p.mkdir(parents=True, exist_ok=True)
+    tmp = p / "scan.tmp"
+    tmp.write_text(_json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p / "scan.json")
+
+
+def _scan_public(job: dict) -> dict:
+    keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
+            "images", "texture", "watertight", "triangles", "engine")
+    return {k: job.get(k) for k in keys}
+
+
+def _scan_image_data_uri(raw: bytes) -> str:
+    """Foto verkleinern (max. 1600 px, JPEG) und als data-URI an Meshy geben. Ohne Pillow: Original."""
+    try:
+        from PIL import Image, ImageOps  # noqa: PLC0415
+        try:
+            import pillow_heif  # noqa: PLC0415
+            pillow_heif.register_heif_opener()
+        except Exception:  # noqa: BLE001
+            pass
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+        im.thumbnail((1600, 1600))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=88)
+        raw, mime = buf.getvalue(), "image/jpeg"
+    except Exception:  # noqa: BLE001
+        mime = "image/png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode(raw).decode()
+
+
+def _write_3mf(vertices, faces, name: str) -> bytes:
+    """Minimale 3MF-Datei (Einheit mm), ohne Zusatzpakete. Wird von PrusaSlicer, OrcaSlicer, Bambu, Cura gelesen."""
+    from xml.sax.saxutils import quoteattr  # noqa: PLC0415
+    vs = "".join(f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>' for x, y, z in vertices)
+    ts = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in faces)
+    model = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+             '<model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             f'<metadata name="Title">{_html_escape(name)}</metadata><metadata name="Application">Jarvis</metadata>'
+             f'<resources><object id="1" type="model" name={quoteattr(name)}><mesh><vertices>{vs}</vertices>'
+             f'<triangles>{ts}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>')
+    ctypes = ('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+              '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+              '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+    buf = io.BytesIO()
+    with _zipfile.ZipFile(buf, "w", _zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ctypes)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("3D/3dmodel.model", model)
+    return buf.getvalue()
+
+
+def _html_escape(s: str) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _scan_export(job: dict) -> None:
+    """GLB -> druckfertig (Z oben, auf der Platte, mittig, Groesse in mm) -> STL + 3MF. Laeuft im Thread."""
+    import trimesh  # noqa: PLC0415
+    p = SCAN_DIR / job["id"]
+    mesh = trimesh.load(str(p / "model.glb"), file_type="glb", force="mesh")
+    if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
+        raise ValueError("Das Modell enthält keine Flächen.")
+    mesh.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))  # glTF: Y oben -> Druck: Z oben
+    mesh.merge_vertices()
+    mesh.update_faces(mesh.nondegenerate_faces())
+    mesh.remove_unreferenced_vertices()
+    try:
+        trimesh.repair.fix_normals(mesh)
+        trimesh.repair.fill_holes(mesh)
+    except Exception:  # noqa: BLE001
+        pass
+    ext = mesh.extents
+    longest = float(max(ext)) or 1.0
+    mesh.apply_scale(float(job.get("size_mm") or 100) / longest)
+    lo, hi = mesh.bounds
+    mesh.apply_translation([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    (p / "model.stl").write_bytes(mesh.export(file_type="stl"))
+    (p / "model.3mf").write_bytes(_write_3mf(mesh.vertices, mesh.faces, job.get("name") or "Scan"))
+    job["dims_mm"] = [round(float(v), 1) for v in mesh.extents]
+    job["watertight"] = bool(mesh.is_watertight)
+    job["triangles"] = int(len(mesh.faces))
+    job["files"] = [f for f in ("stl", "3mf", "glb", "png") if (p / f"model.{f}").exists()]
+
+
+async def _meshy(method: str, path: str, key: str, body: dict | None = None) -> dict:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=15.0)) as c:
+        r = await c.request(method, MESHY_API + path, json=body, headers={"Authorization": f"Bearer {key}"})
+    if r.status_code >= 400:
+        try:
+            det = r.json().get("message") or r.text
+        except Exception:  # noqa: BLE001
+            det = r.text
+        hint = {401: "Schlüssel ungültig", 402: "Guthaben bei Meshy aufgebraucht", 429: "zu viele Anfragen, kurz warten"}.get(r.status_code, "")
+        raise RuntimeError(f"Meshy HTTP {r.status_code}{' (' + hint + ')' if hint else ''}: {str(det)[:200]}")
+    return r.json()
+
+
+async def _scan_run(sid: str) -> None:
+    job = _scan_load(sid)
+    if not job:
+        return
+    p = SCAN_DIR / sid
+
+    def upd(**kw) -> None:
+        job.update(kw)
+        _scan_save(job)
+        emit("scan3d", _scan_public(job))
+
+    try:
+        if job.get("engine") == "lokal":
+            if not _scan_local_ok():
+                raise RuntimeError("Der lokale 3D-Scan ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start.")
+            if not (p / "model.glb").exists():
+                await _scan_local(job, upd)
+            upd(progress=98, msg="Mache es druckfertig (STL, 3MF) …")
+            await asyncio.to_thread(_scan_export, job)
+            d = job.get("dims_mm") or [0, 0, 0]
+            upd(status="fertig", progress=100, done=time.time(),
+                msg=f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm" + ("" if job.get("watertight") else " (nicht ganz geschlossen, der Slicer repariert das meist)"))
+            announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
+            return
+        key = _secrets_load().get("meshy_key", "")
+        if not key:
+            raise RuntimeError("Kein Meshy-Schlüssel. Einstellungen → Verbindungen → 3D-Scan.")
+        if not job.get("task"):
+            imgs = sorted(p.glob("foto-*"))
+            uris = [await asyncio.to_thread(_scan_image_data_uri, f.read_bytes()) for f in imgs]
+            opts = {"should_remesh": True, "topology": "triangle", "target_polycount": 100000,
+                    "should_texture": bool(job.get("texture")), "enable_pbr": False}
+            if len(uris) == 1:
+                kind, body = "image-to-3d", {"image_url": uris[0], **opts}
+            else:
+                kind, body = "multi-image-to-3d", {"image_urls": uris, **opts}
+            upd(status="läuft", progress=2, msg="Fotos an Meshy gesendet …")
+            res = await _meshy("POST", f"/openapi/v1/{kind}", key, body)
+            tid = res.get("result") or res.get("id")
+            if not tid:
+                raise RuntimeError("Meshy hat keine Auftragsnummer geliefert.")
+            upd(task=tid, kind=kind)
+        deadline = time.time() + 30 * 60
+        while True:
+            t = await _meshy("GET", f"/openapi/v1/{job['kind']}/{job['task']}", key)
+            st = str(t.get("status", "")).upper()
+            if st == "SUCCEEDED":
+                break
+            if st in ("FAILED", "CANCELED", "EXPIRED"):
+                err = (t.get("task_error") or {}).get("message") or st
+                raise RuntimeError(f"Meshy konnte kein Modell bauen: {err}")
+            prog = int(t.get("progress") or 0)
+            upd(progress=max(3, min(prog, 95)), msg=("Wartet bei Meshy …" if st == "PENDING" else f"Meshy baut das Modell … {prog} %"))
+            if time.time() > deadline:
+                raise RuntimeError("Meshy braucht über 30 Minuten. Später „Nochmal“ drücken.")
+            await asyncio.sleep(5)
+        urls = t.get("model_urls") or {}
+        if not urls.get("glb"):
+            raise RuntimeError("Meshy hat kein GLB-Modell geliefert.")
+        upd(progress=96, msg="Lade Modell herunter …")
+        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=True) as c:
+            r = await c.get(urls["glb"])
+            r.raise_for_status()
+            (p / "model.glb").write_bytes(r.content)
+            if t.get("thumbnail_url"):
+                try:
+                    th = await c.get(t["thumbnail_url"])
+                    if th.status_code == 200:
+                        (p / "model.png").write_bytes(th.content)
+                except httpx.HTTPError:
+                    pass
+        upd(progress=98, msg="Mache es druckfertig (STL, 3MF) …")
+        await asyncio.to_thread(_scan_export, job)
+        d = job.get("dims_mm") or [0, 0, 0]
+        upd(status="fertig", progress=100, done=time.time(),
+            msg=f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm" + ("" if job.get("watertight") else " (nicht ganz geschlossen, der Slicer repariert das meist)"))
+        announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
+    except ImportError:
+        upd(status="fehler", msg="Auf dem Server fehlt das Paket „trimesh“. In AMP: Stop, Update, Start.")
+    except Exception as exc:  # noqa: BLE001
+        upd(status="fehler", msg=str(exc)[:300])
+    finally:
+        _scan_tasks.pop(sid, None)
+
+
+def _scan_start(sid: str) -> None:
+    if sid not in _scan_tasks:
+        _scan_tasks[sid] = asyncio.get_running_loop().create_task(_scan_run(sid))
+
+
+@app.on_event("startup")
+async def _scan_resume():
+    """Nach einem Neustart laufende Scans weiter abfragen (die Arbeit liegt ja bei Meshy)."""
+    if not SCAN_DIR.is_dir():
+        return
+    for f in SCAN_DIR.glob("*/scan.json"):
+        job = _scan_load(f.parent.name)
+        if job and job.get("status") == "läuft":
+            _scan_start(job["id"])
+
+
+@app.get("/j/scan3d")
+async def scan3d_list():
+    jobs = []
+    if SCAN_DIR.is_dir():
+        for f in SCAN_DIR.glob("*/scan.json"):
+            j = _scan_load(f.parent.name)
+            if j:
+                jobs.append(_scan_public(j))
+    jobs.sort(key=lambda j: j.get("created") or 0, reverse=True)
+    return JSONResponse({"configured": bool(_secrets_load().get("meshy_key")), "local": _scan_local_ok(),
+                         "max_images": SCAN_MAX_IMAGES, "scans": jobs},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/scan3d")
+async def scan3d_create(request: Request):
+    try:
+        form = await request.form()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Fotos fehlen"}, status_code=400)
+    files = [f for f in form.getlist("fotos") if hasattr(f, "read")]
+    if not files:
+        return JSONResponse({"detail": "Bitte mindestens ein Foto aufnehmen."}, status_code=400)
+    if len(files) > SCAN_MAX_IMAGES:  # gleichmaessig verteilt auswaehlen
+        step = len(files) / SCAN_MAX_IMAGES
+        files = [files[int(i * step)] for i in range(SCAN_MAX_IMAGES)]
+    try:
+        size = float(str(form.get("size_mm") or "100").replace(",", "."))
+    except ValueError:
+        size = 100.0
+    size = max(1.0, min(size, 2000.0))
+    name = _re.sub(r"[\x00-\x1f]", "", str(form.get("name") or "").strip())[:60] or "Scan " + time.strftime("%d.%m. %H:%M")
+    engine = str(form.get("engine") or "lokal")
+    engine = engine if engine in ("lokal", "meshy") else "lokal"
+    if engine == "lokal":
+        files = files[:1]  # TripoSR nutzt ein Foto (das vordere)
+    sid = _secrets.token_hex(6)
+    p = SCAN_DIR / sid
+    p.mkdir(parents=True, exist_ok=True)
+    for i, f in enumerate(files):
+        raw = await f.read()
+        if len(raw) > 25 * 1024 * 1024:
+            return JSONResponse({"detail": "Ein Foto ist größer als 25 MB."}, status_code=400)
+        (p / f"foto-{i + 1}.img").write_bytes(raw)
+    job = {"id": sid, "name": name, "size_mm": size, "engine": engine, "texture": str(form.get("texture") or "") in ("1", "true", "on"),
+           "status": "läuft", "progress": 0, "msg": "Startet …", "created": time.time(), "images": len(files), "files": []}
+    _scan_save(job)
+    _scan_start(sid)
+    return JSONResponse(_scan_public(job))
+
+
+@app.get("/j/scan3d/{sid}/file/{fmt}")
+async def scan3d_file(sid: str, fmt: str):
+    p, job = _scan_path(sid), _scan_load(sid)
+    if not p or not job or fmt not in SCAN_FORMATS or not (p / f"model.{fmt}").is_file():
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    safe = _re.sub(r"[^\w\-. ]", "_", job.get("name") or "scan").strip() or "scan"
+    return FileResponse(p / f"model.{fmt}", media_type=SCAN_FORMATS[fmt], filename=f"{safe}.{fmt}")
+
+
+@app.post("/j/scan3d/{sid}/size")
+async def scan3d_resize(sid: str, request: Request):
+    job = _scan_load(sid)
+    if not job or job.get("status") != "fertig":
+        return JSONResponse({"detail": "Scan nicht fertig"}, status_code=400)
+    try:
+        size = float(str((await request.json()).get("size_mm")).replace(",", "."))
+        assert 1 <= size <= 2000
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Größe 1 bis 2000 mm"}, status_code=400)
+    job["size_mm"] = size
+    try:
+        await asyncio.to_thread(_scan_export, job)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=500)
+    d = job["dims_mm"]
+    job["msg"] = f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
+    _scan_save(job)
+    return JSONResponse(_scan_public(job))
+
+
+@app.post("/j/scan3d/{sid}/retry")
+async def scan3d_retry(sid: str):
+    job = _scan_load(sid)
+    if not job or job.get("status") != "fehler":
+        return JSONResponse({"detail": "Nichts zu wiederholen"}, status_code=400)
+    if job.get("task") and not (SCAN_DIR / sid / "model.glb").exists() and "konnte kein Modell" in (job.get("msg") or ""):
+        job.pop("task", None)  # Meshy-Auftrag fehlgeschlagen: neu senden
+    job.update(status="läuft", msg="Nochmal …", progress=1)
+    _scan_save(job)
+    _scan_start(sid)
+    return JSONResponse(_scan_public(job))
+
+
+@app.delete("/j/scan3d/{sid}")
+async def scan3d_delete(sid: str):
+    p = _scan_path(sid)
+    if not p or not p.is_dir():
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    t = _scan_tasks.pop(sid, None)
+    if t:
+        t.cancel()
+    import shutil  # noqa: PLC0415
+    shutil.rmtree(p, ignore_errors=True)
+    return JSONResponse({"ok": True})
+
+
+_SCAN_LIKELY = _re.compile(r"\b(3\s?d[- ]?(scan|modell|model)\w*|scann?\w*\b.*\b(objekt|gegenstand|ding|teil)\w*|"
+                           r"(objekt|gegenstand|ding)\w*\b.*\bscann?\w*)", _re.I)
+_scan_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Scanne ein Objekt" oeffnet den 3D-Scan
+    if _SCAN_LIKELY.search(text or ""):
+        say = (f"Ich öffne den 3D-Scan, {USER_TITLE}. Mach ein Foto von vorne, leicht von oben, dann baue ich dir das Modell."
+               if _scan_local_ok() else
+               f"Ich öffne den 3D-Scan, {USER_TITLE}. Mach bis zu vier Fotos rundum, dann baue ich dir das Modell."
+               if _secrets_load().get("meshy_key") else
+               f"Ich öffne den 3D-Scan, {USER_TITLE}. Der lokale Scan ist noch nicht installiert: in AMP Stop, Update, Start.")
+        return {"handled": True, "say": say, "display": say, "scan3d": True}
+    return await _scan_prev_phase2(text, dev)
+
+
+# =====================================================================
+# Werkstatt: Jarvis baut sich selbst neue Funktionen
+# Wunsch ("Jarvis, bau dir eine Funktion, die ...") -> externe KI schreibt ein Erweiterungs-Modul ->
+# Pruefung (Syntax, verbotene Aufrufe, Probe-Import in eigenem Prozess) -> sofort aktiv ->
+# auf GitHub: Branch, Pull Request, direkt mergen (damit das naechste AMP-Update es mitbringt).
+# Erweiterungen liegen in data/plugins (bleibt bei Updates) und im Repo unter server/hud/plugins.
+# =====================================================================
+import ast as _ast
+import importlib.util as _ilu
+import inspect as _insp_wk
+from fastapi import APIRouter as _APIRouter
+
+PLUGIN_DIRS = [HERE / "plugins", DATA_DIR / "plugins"]  # Repo-Stand zuerst, eigener (neuerer) Stand gewinnt
+PLUGIN_REPO_PATH = "server/hud/plugins"
+_SLUG_RE = _re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+_plugins: dict[str, dict] = {}       # slug -> {"mod", "meta", "routes", "file", "error"}
+_wk_tasks: dict[int, asyncio.Task] = {}
+_WK_FORBIDDEN_MODS = {"subprocess", "ctypes", "multiprocessing", "pty", "pickle", "marshal", "shelve", "importlib",
+                      "builtins", "code", "codeop", "sys", "signal", "resource", "gc", "inspect"}
+_WK_FORBIDDEN_CALLS = {"eval", "exec", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr",
+                       "delattr", "breakpoint", "input", "exit", "quit"}
+_WK_FORBIDDEN_ATTRS = {"system", "popen", "spawnl", "spawnv", "execv", "execl", "execve", "fork", "kill", "rmtree",
+                       "unlink", "rmdir", "removedirs", "chmod", "chown", "putenv",
+                       "environ", "__subclasses__", "__globals__", "__builtins__", "__code__"}
+_WK_FORBIDDEN_TEXT = ("secrets.json", "jarvis.db", "session.key", "settings.env", "/etc/", "hud_server")
+
+
+def _wk_init() -> None:
+    _q("""CREATE TABLE IF NOT EXISTS selfbuild (id INTEGER PRIMARY KEY, ts REAL, wish TEXT, device TEXT,
+          status TEXT, step TEXT, slug TEXT, name TEXT, log TEXT DEFAULT '', pr TEXT DEFAULT '', error TEXT DEFAULT '',
+          done REAL)""")
+    try:
+        _q("ALTER TABLE selfbuild ADD COLUMN task INTEGER")
+    except Exception:  # noqa: BLE001 - Spalte gibt es schon
+        pass
+
+
+WK_STEPS = ["Code schreiben", "Code prüfen", "Funktion einschalten", "Auf GitHub speichern und mergen"]
+
+
+def _wk_phase(jid: int, phase: int, status: str = "denkt", output: str = "") -> None:
+    """Spiegelt den Bauauftrag als Gedanken (Menue "Gedanken"): Schritte vor `phase` fertig, `phase` laeuft/endet."""
+    row = _q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True)
+    tid = (row or {}).get("task")
+    if not tid:
+        return
+    now = time.time()
+    for t in _q("SELECT * FROM thoughts WHERE task=? ORDER BY n", (tid,)):
+        if t["n"] < phase and t["status"] in ("wartet", "denkt"):
+            _thought_set(t["id"], status="fertig", ended=now, started=t["started"] or now)
+        elif t["n"] == phase:
+            kw = {"status": status}
+            if status == "denkt" and not t["started"]:
+                kw["started"] = now
+            if status != "denkt":
+                kw["ended"] = now
+            if output:
+                kw["output"] = output[:20000]
+            _thought_set(t["id"], **kw)
+        emit("thought", {"task": tid, "id": t["id"], "status": status})
+
+
+def _wk_task_end(jid: int, status: str, result: str) -> None:
+    row = _q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True)
+    tid = (row or {}).get("task")
+    if not tid:
+        return
+    _q("UPDATE thoughts SET status='abgebrochen', ended=? WHERE task=? AND status IN ('wartet', 'denkt')", (time.time(), tid))
+    _q("UPDATE tasks SET status=?, result=?, ended=? WHERE id=?", (status, result, time.time(), tid))
+    _task_jobs.pop(tid, None)
+    _task_paused.pop(tid, None)
+    emit("task", {"id": tid, "status": status})
+
+
+def _wk_set(jid: int, **kw) -> None:
+    if "log_add" in kw:
+        line = time.strftime("%H:%M:%S ") + kw.pop("log_add")
+        _q("UPDATE selfbuild SET log = log || ? WHERE id=?", (line + "\n", jid))
+    if kw:
+        cols = ", ".join(f"{k}=?" for k in kw)
+        _q(f"UPDATE selfbuild SET {cols} WHERE id=?", (*kw.values(), jid))
+    row = _q("SELECT * FROM selfbuild WHERE id=?", (jid,), one=True)
+    if row:
+        emit("selfbuild", _wk_view(row))
+
+
+def _wk_view(r: dict) -> dict:
+    return {k: r.get(k) for k in ("id", "ts", "wish", "status", "step", "slug", "name", "log", "pr", "error", "done")}
+
+
+# ---------------- Was eine Erweiterung von Jarvis benutzen darf ----------------
+class JarvisAPI:
+    """Wird jeder Erweiterung als `jarvis` uebergeben. Nur diese Funktionen sind fuer Erweiterungen gedacht."""
+
+    def __init__(self, slug: str):
+        self.slug = slug
+        self.data_dir = DATA_DIR / "plugin-data" / slug
+        self.user_title = USER_TITLE
+
+    async def ai(self, prompt: str, system: str = "", max_tokens: int = 600) -> str:
+        msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": str(prompt)}]
+        return (await ai_chat(msgs, max_tokens=max_tokens, temperature=0.5, timeout=60.0)).get("text", "")
+
+    def announce(self, text: str, push_too: bool = False) -> None:
+        announce(str(text)[:500], push_too=push_too, source=self.slug)
+
+    async def push(self, text: str) -> bool:
+        return (await push(str(text)[:500], "Jarvis"))[0]
+
+    def get(self, key: str, default=None):
+        return _kv_get(f"plugin:{self.slug}:{key}", default)
+
+    def set(self, key: str, value) -> None:
+        _kv_set(f"plugin:{self.slug}:{key}", value)
+
+    def path(self, name: str) -> Path:
+        """Datei im eigenen Ordner der Erweiterung (data/plugin-data/<name>)."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        p = (self.data_dir / str(name)).resolve()
+        if self.data_dir.resolve() not in p.parents:
+            raise ValueError("Nur Dateien im eigenen Ordner")
+        return p
+
+    def http(self, timeout: float = 20.0) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+
+    async def ha(self, method: str, path: str, body=None):
+        return await ha_req(method, path, body)
+
+    async def search(self, query: str) -> str:
+        r = await web_search(str(query))
+        return (r or {}).get("text", "") if isinstance(r, dict) else ""
+
+    def note(self, text: str, kind: str = "notiz") -> dict:
+        return note_add(kind, str(text)[:1000])
+
+    def now(self) -> _dt.datetime:
+        return _dt.datetime.now(_tz())
+
+
+# ---------------- Laden / Entladen ----------------
+def _wk_fallback_index() -> int:
+    for i, r in enumerate(app.router.routes):
+        if getattr(r, "path", "") == "/{path:path}":
+            return i
+    return len(app.router.routes)
+
+
+def _plugin_unload(slug: str) -> None:
+    p = _plugins.pop(slug, None)
+    if not p:
+        return
+    for r in p.get("routes", []):
+        try:
+            app.router.routes.remove(r)
+        except ValueError:
+            pass
+    t = p.get("tick_task")
+    if t:
+        t.cancel()
+
+
+def _plugin_file(slug: str) -> Path | None:
+    for d in reversed(PLUGIN_DIRS):
+        f = d / f"{slug}.py"
+        if f.is_file():
+            return f
+    return None
+
+
+def _plugin_disabled() -> list[str]:
+    return list(_kv_get("plugins_off", []) or [])
+
+
+async def _plugin_tick(slug: str, fn, api: JarvisAPI) -> None:
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await fn(api)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[werkstatt] {slug}.tick: {exc}", flush=True)
+
+
+def _plugin_load(slug: str, f: Path | None = None) -> str:
+    """Laedt (oder ersetzt) eine Erweiterung. Gibt "" zurueck oder den Fehlertext."""
+    f = f or _plugin_file(slug)
+    if not f:
+        return "Datei fehlt"
+    _plugin_unload(slug)
+    try:
+        spec = _ilu.spec_from_file_location(f"jarvis_plugin_{slug}", f)
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as exc:  # noqa: BLE001
+        _plugins[slug] = {"meta": {"name": slug}, "routes": [], "file": str(f), "error": f"{type(exc).__name__}: {exc}"[:400]}
+        return _plugins[slug]["error"]
+    meta = getattr(mod, "META", {}) if isinstance(getattr(mod, "META", None), dict) else {}
+    api = JarvisAPI(slug)
+    entry = {"mod": mod, "meta": meta, "routes": [], "file": str(f), "error": "", "api": api}
+    before = len(app.router.routes)
+    router = getattr(mod, "router", None)
+    if isinstance(router, _APIRouter):
+        app.include_router(router, prefix=f"/j/x/{slug}")
+    if callable(getattr(mod, "page", None)):
+        def _mk(m):
+            async def _page():
+                html = m.page()
+                html = await html if _insp_wk.isawaitable(html) else html
+                return HTMLResponse(str(html), headers={"Cache-Control": "no-store"})
+            return _page
+        app.add_api_route(f"/j/x/{slug}/", _mk(mod), methods=["GET"])
+    new = app.router.routes[before:]
+    del app.router.routes[before:]
+    i = _wk_fallback_index()
+    app.router.routes[i:i] = new  # vor die Weltblick-Weiterleitung, sonst waeren die Seiten nicht erreichbar
+    entry["routes"] = new
+    if _insp_wk.iscoroutinefunction(getattr(mod, "tick", None)):
+        entry["tick_task"] = asyncio.get_event_loop().create_task(_plugin_tick(slug, mod.tick, api))
+    _plugins[slug] = entry
+    return ""
+
+
+def _plugins_load_all() -> None:
+    off = set(_plugin_disabled())
+    slugs = sorted({f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})
+    for slug in slugs:
+        if slug in off:
+            continue
+        err = _plugin_load(slug)
+        print(f"[werkstatt] Erweiterung {slug}: {'geladen' if not err else 'FEHLER ' + err}", flush=True)
+
+
+def _plugin_public(slug: str) -> dict:
+    p = _plugins.get(slug) or {}
+    f = _plugin_file(slug)
+    meta = p.get("meta") or {}
+    if not p.get("mod") and f:  # ausgeschaltet: Name und Beschreibung aus der Datei lesen, ohne sie auszufuehren
+        try:
+            for n in _ast.parse(f.read_text(encoding="utf-8")).body:
+                if isinstance(n, _ast.Assign) and any(getattr(t, "id", "") == "META" for t in n.targets):
+                    meta = _ast.literal_eval(n.value)
+        except Exception:  # noqa: BLE001
+            pass
+    mod = p.get("mod")
+    return {"slug": slug, "name": meta.get("name") or slug, "beschreibung": meta.get("beschreibung", ""),
+            "befehle": [str(b) for b in (meta.get("befehle") or [])][:12], "on": slug in _plugins and not p.get("error"),
+            "off": slug in _plugin_disabled(), "error": p.get("error", ""), "page": bool(mod and callable(getattr(mod, "page", None))),
+            "ts": f.stat().st_mtime if f else 0, "lokal": bool(f and f.parent == DATA_DIR / "plugins")}
+
+
+# ---------------- Pruefen ----------------
+def _wk_static_check(code: str) -> str:
+    try:
+        tree = _ast.parse(code)
+    except SyntaxError as exc:
+        return f"Syntaxfehler Zeile {exc.lineno}: {exc.msg}"
+    for n in _ast.walk(tree):
+        if isinstance(n, _ast.Import):
+            for a in n.names:
+                if a.name.split(".")[0] in _WK_FORBIDDEN_MODS:
+                    return f"Import nicht erlaubt: {a.name}"
+        elif isinstance(n, _ast.ImportFrom):
+            if (n.module or "").split(".")[0] in _WK_FORBIDDEN_MODS:
+                return f"Import nicht erlaubt: {n.module}"
+        elif isinstance(n, _ast.Name) and n.id in _WK_FORBIDDEN_CALLS:
+            return f"Nicht erlaubt: {n.id}"
+        elif isinstance(n, _ast.Attribute) and n.attr in _WK_FORBIDDEN_ATTRS:
+            return f"Nicht erlaubt: .{n.attr}"
+        elif isinstance(n, _ast.Constant) and isinstance(n.value, str) and any(t in n.value for t in _WK_FORBIDDEN_TEXT):
+            return "Zugriff auf Jarvis' eigene Dateien ist nicht erlaubt"
+    names = {getattr(n, "name", None) for n in tree.body} | {t.id for n in tree.body if isinstance(n, _ast.Assign) for t in n.targets if isinstance(t, _ast.Name)}
+    if "META" not in names:
+        return "META fehlt"
+    if not names & {"handle", "router", "page", "tick"}:
+        return "Weder handle, router, page noch tick vorhanden"
+    return ""
+
+
+_WK_PROBE = r"""
+import importlib.util, inspect, sys, asyncio
+spec = importlib.util.spec_from_file_location("probe", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+assert isinstance(m.META, dict) and m.META.get("name"), "META braucht mindestens name"
+if hasattr(m, "handle"): assert inspect.iscoroutinefunction(m.handle), "handle muss async def sein"
+if hasattr(m, "tick"): assert inspect.iscoroutinefunction(m.tick), "tick muss async def sein"
+if hasattr(m, "router"):
+    from fastapi import APIRouter; assert isinstance(m.router, APIRouter), "router muss ein APIRouter sein"
+if hasattr(m, "page"):
+    h = m.page(); h = asyncio.run(h) if inspect.isawaitable(h) else h
+    assert isinstance(h, str) and len(h) > 20, "page() muss HTML als Text liefern"
+print("OK")
+"""
+
+
+def _wk_probe(path: Path) -> str:
+    try:
+        r = _subprocess.run([_sys.executable, "-I", "-c", _WK_PROBE, str(path)], capture_output=True, text=True, timeout=30,
+                            cwd=str(path.parent))
+    except _subprocess.TimeoutExpired:
+        return "Probe-Start dauert zu lange (Endlosschleife beim Laden?)"
+    if r.returncode != 0 or "OK" not in r.stdout:
+        return (r.stderr.strip().splitlines() or ["unbekannter Fehler"])[-1][:400]
+    return ""
+
+
+# ---------------- Die KI schreibt die Erweiterung ----------------
+WK_GUIDE = '''Du bist Jarvis' Werkstatt. Du schreibst eine Erweiterung (ein einzelnes Python-Modul) fuer den Jarvis-Server
+(FastAPI, Python 3.11+, Linux). Nur Standardbibliothek plus httpx und fastapi. Keine neuen Pakete.
+
+Aufbau des Moduls (alles ausser META ist optional, mindestens eins von handle/router/page/tick):
+
+META = {"name": "Kurzer Name", "beschreibung": "Ein Satz, was es kann",
+        "befehle": ["stichwort", "noch ein stichwort"]}   # kleingeschrieben; enthaelt die Nutzer-Nachricht eins davon, wird handle gefragt
+
+async def handle(text: str, jarvis):   # Chat/Sprachbefehl. Rueckgabe: Antwort-Text (wird gesprochen), oder None = nicht zustaendig
+    ...
+
+from fastapi import APIRouter
+router = APIRouter()                   # wird unter /j/x/<slug> eingehaengt, z. B. @router.get("/daten")
+
+def page() -> str:                     # eigenes Fenster im HUD (HTML, inline CSS/JS, dunkles Design, Akzent #3ad6ff,
+    return "<!DOCTYPE html>..."         # Schrift system-ui). Aus dem Fenster per fetch("daten") auf den eigenen router zugreifen.
+
+async def tick(jarvis):                # wird jede Minute aufgerufen (z. B. fuer Erinnerungen/Ueberwachung). Schnell bleiben.
+    ...
+
+Das Objekt `jarvis` (nur dies benutzen; beim router: jarvis-Objekt gibt es dort nicht, nutze Modul-Variablen
+oder speichere es in handle/tick zwischen):
+  await jarvis.ai(prompt, system="", max_tokens=600) -> str     KI fragen
+  jarvis.announce(text, push_too=False)                          Jarvis sagt etwas im HUD (und optional aufs Handy)
+  await jarvis.push(text) -> bool                                Nachricht aufs Handy
+  jarvis.get(key, default) / jarvis.set(key, value)              dauerhaft speichern (JSON-faehig)
+  jarvis.path("datei.json") -> Path                              Datei im eigenen Ordner
+  jarvis.http(timeout=20) -> httpx.AsyncClient                   fuer Web-APIs:  async with jarvis.http() as c: ...
+  await jarvis.ha(method, path, body=None)                       Home-Assistant-REST (z. B. "GET", "states")
+  await jarvis.search(frage) -> str                              Websuche, Antwort als Text
+  jarvis.note(text, kind="notiz")                                Notiz anlegen
+  jarvis.now() -> datetime                                       jetzt (Zeitzone des Nutzers)
+  jarvis.user_title                                              Anrede, z. B. "Sir"
+
+Regeln:
+- Antworten an den Nutzer auf Deutsch, kurz, im Stil eines Butlers, mit Anrede jarvis.user_title.
+- Verboten: subprocess, os.system, eval/exec, Dateien loeschen, sys, importlib, Zugriff auf Jarvis' eigene Dateien.
+  Dateien nur ueber jarvis.path(). Beim Laden des Moduls nichts Langsames tun (kein Netz).
+- Fehler abfangen und freundlich melden statt abstuerzen.
+- Bei handle: pruefe selbst, ob die Nachricht wirklich gemeint ist, sonst None.
+
+Antworte GENAU in diesem Format, ohne weiteren Text:
+SLUG: kleinbuchstaben_und_unterstrich (2-40 Zeichen, beginnt mit Buchstabe)
+NAME: Name fuer den Nutzer
+BESCHREIBUNG: ein Satz
+```python
+<der komplette Code>
+```'''
+
+
+def _wk_parse(text: str) -> dict | None:
+    m = _re.search(r"```(?:python|py)?\s*\n([\s\S]*?)```", text or "")
+    if not m:
+        return None
+    head = text[:m.start()]
+    g = lambda k: (_re.search(rf"^\s*{k}\s*:\s*(.+)$", head, _re.M | _re.I) or [None, ""])[1].strip()  # noqa: E731
+    slug = _re.sub(r"[^a-z0-9_]", "_", g("SLUG").lower()).strip("_")[:40]
+    if slug and not slug[0].isalpha():
+        slug = "f_" + slug
+    return {"slug": slug, "name": g("NAME")[:60], "beschreibung": g("BESCHREIBUNG")[:200], "code": m.group(1).strip() + "\n"}
+
+
+def _wk_existing_hint(wish: str) -> str:
+    low = wish.lower()
+    out, lines = [], []
+    for slug in sorted(set(_plugins) | {f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py")}):
+        pub = _plugin_public(slug)
+        lines.append(f"- {slug}: {pub['name']} ({pub['beschreibung']})")
+        if slug in low or pub["name"].lower() in low:
+            f = _plugin_file(slug)
+            if f:
+                out.append(f"Aktueller Code von {slug} (zum Aendern denselben SLUG verwenden):\n```python\n{f.read_text(encoding='utf-8')[:20000]}\n```")
+    head = ("Vorhandene Erweiterungen (neue Funktion = neuer SLUG; Aenderung an einer davon = derselbe SLUG):\n" + "\n".join(lines)) if lines else ""
+    return "\n\n".join(x for x in [head, *out] if x)
+
+
+async def _wk_ai(messages: list) -> tuple[str, str]:
+    errs = []
+    for conf in _ai_confs():
+        if not conf["model"]:
+            continue
+        r = await _ai_call(conf, messages, 8000, 0.2, 240.0)
+        if r:
+            return r, _PROV_NAMES.get(conf["provider"], conf["provider"])
+        errs.append(f"{conf['provider']}: {_ai_last_error.get(conf['provider'], '')}")
+    raise RuntimeError("Keine externe KI erreichbar. " + "; ".join(errs) if errs else
+                       "Für die Werkstatt brauche ich eine externe KI (Einstellungen → Verbindungen → KI).")
+
+
+# ---------------- GitHub: Branch, PR, direkt mergen ----------------
+async def _wk_github(slug: str, content: str | None, title: str, body: str) -> str:
+    """content=None loescht die Datei. Gibt die PR-Adresse zurueck."""
+    tok = _secrets_load().get("github_token")
+    if not tok:
+        raise RuntimeError("kein GitHub-Token eingetragen (Einstellungen → Verbindungen → GitHub)")
+    path = f"{PLUGIN_REPO_PATH}/{slug}.py"
+    branch = f"jarvis/{slug}-{int(time.time())}"
+    h = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    api = f"https://api.github.com/repos/{REPO}"
+
+    def chk(r: httpx.Response, what: str) -> dict:
+        if r.status_code >= 300:
+            msg = ""
+            try:
+                msg = r.json().get("message", "")
+            except Exception:  # noqa: BLE001
+                pass
+            hint = " Der Token braucht Schreibrechte: Contents und Pull requests (Read and write)." if r.status_code in (401, 403, 404) else ""
+            raise RuntimeError(f"GitHub {what}: HTTP {r.status_code} {msg}".strip() + hint)
+        return r.json() if r.content else {}
+
+    async with httpx.AsyncClient(timeout=30.0, headers=h) as c:
+        base = chk(await c.get(f"{api}/git/ref/heads/{REPO_BRANCH}"), "Stand lesen")["object"]["sha"]
+        chk(await c.post(f"{api}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": base}), "Branch anlegen")
+        try:
+            cur = await c.get(f"{api}/contents/{path}", params={"ref": branch})
+            sha = cur.json().get("sha") if cur.status_code == 200 else None
+            if content is None:
+                if not sha:
+                    return ""
+                chk(await c.request("DELETE", f"{api}/contents/{path}", json={"message": title, "sha": sha, "branch": branch}), "Datei löschen")
+            else:
+                d = {"message": title, "branch": branch, "content": base64.b64encode(content.encode()).decode()}
+                if sha:
+                    d["sha"] = sha
+                chk(await c.put(f"{api}/contents/{path}", json=d), "Datei speichern")
+            pr = chk(await c.post(f"{api}/pulls", json={"title": title, "head": branch, "base": REPO_BRANCH, "body": body}), "Pull Request")
+            for _ in range(5):  # GitHub braucht manchmal einen Moment, bis der PR mergebar ist
+                r = await c.put(f"{api}/pulls/{pr['number']}/merge", json={"merge_method": "squash", "commit_title": f"{title} (#{pr['number']})"})
+                if r.status_code < 300:
+                    break
+                if r.status_code not in (405, 409):
+                    chk(r, "Mergen")
+                await asyncio.sleep(3)
+            else:
+                chk(r, "Mergen")
+            return pr.get("html_url", "")
+        finally:
+            await c.delete(f"{api}/git/refs/heads/{branch}")
+
+
+def _wk_github_on() -> bool:
+    return _flag(_secrets_load(), "selfbuild_github", True)
+
+
+# ---------------- Ablauf eines Bauauftrags ----------------
+async def _wk_run(jid: int) -> None:
+    job = _q("SELECT * FROM selfbuild WHERE id=?", (jid,), one=True)
+    wish = job["wish"]
+    try:
+        _wk_set(jid, status="baut", step="Plane und schreibe den Code", log_add=f"Wunsch: {wish}")
+        _wk_phase(jid, 1)
+        msgs = [{"role": "system", "content": WK_GUIDE},
+                {"role": "user", "content": (_wk_existing_hint(wish) + "\n\n" if _plugins or any(d.is_dir() for d in PLUGIN_DIRS) else "")
+                 + f"Wunsch des Nutzers: {wish}"}]
+        res, err, via = None, "", ""
+        tid = (_q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True) or {}).get("task") or 0
+        for attempt in range(1, 4):
+            await task_gate(tid)
+            text, via = await _wk_ai(msgs)
+            res = _wk_parse(text)
+            if not res or not _SLUG_RE.match(res["slug"] or ""):
+                err = "Antwort hatte nicht das verlangte Format (SLUG/NAME/BESCHREIBUNG + ```python```)"
+            else:
+                _wk_set(jid, slug=res["slug"], name=res["name"] or res["slug"], step=f"Prüfe den Code (Versuch {attempt})",
+                        log_add=f"{via} hat „{res['name']}“ geschrieben ({len(res['code'].splitlines())} Zeilen), prüfe …")
+                _wk_phase(jid, 2)
+                err = _wk_static_check(res["code"])
+                if not err:
+                    tmp = DATA_DIR / "plugins" / ".probe" / f"{res['slug']}.py"
+                    tmp.parent.mkdir(parents=True, exist_ok=True)
+                    tmp.write_text(res["code"], encoding="utf-8")
+                    err = await asyncio.to_thread(_wk_probe, tmp)
+                    tmp.unlink(missing_ok=True)
+            if not err:
+                break
+            _wk_set(jid, log_add=f"Versuch {attempt} abgelehnt: {err}")
+            _wk_phase(jid, 1, output=f"Versuch {attempt} abgelehnt: {err}")
+            msgs += [{"role": "assistant", "content": text},
+                     {"role": "user", "content": f"Das wurde abgelehnt: {err}\nBitte korrigieren und wieder GENAU im Format antworten."}]
+        if err:
+            raise RuntimeError(f"Nach 3 Versuchen kein gültiger Code: {err}")
+        slug = res["slug"]
+        await task_gate(tid)
+        # Speichern + sofort aktiv; klappt das Laden nicht, alten Stand zurueck
+        f = DATA_DIR / "plugins" / f"{slug}.py"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        old = f.read_text(encoding="utf-8") if f.is_file() else None
+        was = _plugin_file(slug)
+        f.write_text(res["code"], encoding="utf-8")
+        off = _plugin_disabled()
+        if slug in off:
+            _kv_set("plugins_off", [s for s in off if s != slug])
+        _wk_set(jid, step="Schalte die Funktion ein")
+        _wk_phase(jid, 3)
+        lerr = _plugin_load(slug, f)
+        if lerr:
+            if old is not None:
+                f.write_text(old, encoding="utf-8")
+            else:
+                f.unlink(missing_ok=True)
+            if was:
+                _plugin_load(slug)
+            raise RuntimeError(f"Laden fehlgeschlagen, alter Stand bleibt: {lerr}")
+        _wk_set(jid, log_add="Funktion ist aktiv.")
+        _wk_phase(jid, 3, "fertig", f"„{res['name'] or slug}“ ist aktiv.")
+        pr = ""
+        await task_gate(tid)
+        if _wk_github_on():
+            _wk_set(jid, step="Speichere auf GitHub (Pull Request + Merge)")
+            _wk_phase(jid, 4)
+            try:
+                title = f"Jarvis {'ändert' if was else 'baut'}: {res['name'] or slug}"
+                body = (f"Von Jarvis selbst gebaut (Werkstatt).\n\n**Wunsch:** {wish}\n\n**Was es kann:** {res['beschreibung']}\n\n"
+                        f"Geprüft: Syntax, verbotene Aufrufe, Probe-Import. Geschrieben von {via}.")
+                pr = await _wk_github(slug, res["code"], title, body)
+                _wk_set(jid, pr=pr, log_add=f"Gemergt: {pr}")
+                _wk_phase(jid, 4, "fertig", f"Pull Request gemergt: {pr}")
+            except Exception as exc:  # noqa: BLE001
+                _wk_set(jid, log_add=f"GitHub: {exc}")
+                _wk_phase(jid, 4, "Fehler", f"Nur auf dem Server gespeichert. GitHub: {exc}")
+                _wk_set(jid, error=f"Nur lokal gespeichert. GitHub: {exc}"[:400])
+        else:
+            _wk_phase(jid, 4, "fertig", "Übersprungen (GitHub aus)")
+        meta = (_plugins.get(slug) or {}).get("meta") or {}
+        bef = ", ".join(f"„{b}“" for b in (meta.get("befehle") or [])[:3])
+        say = f"{USER_TITLE}, die neue Funktion „{res['name'] or slug}“ ist fertig und aktiv." + (f" Sag zum Beispiel {bef}." if bef else "")
+        _wk_set(jid, status="fertig", step="", done=time.time())
+        _wk_phase(jid, 5)
+        _wk_task_end(jid, "fertig", say + (f"\n\nPull Request: {pr}" if pr else ""))
+        announce(say, source="Werkstatt")
+    except asyncio.CancelledError:
+        _wk_set(jid, status="abgebrochen", step="", done=time.time())
+        _wk_task_end(jid, "abgebrochen", "Abgebrochen.")
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _wk_set(jid, status="Fehler", step="", error=str(exc)[:400], done=time.time(), log_add=f"Fehler: {exc}")
+        cur = _q("SELECT t.n FROM thoughts t JOIN selfbuild s ON s.task=t.task WHERE s.id=? AND t.status='denkt' ORDER BY t.n LIMIT 1", (jid,), one=True)
+        if cur:
+            _wk_phase(jid, cur["n"], "Fehler", str(exc)[:500])
+        _wk_task_end(jid, "Fehler", f"Die neue Funktion konnte ich nicht bauen: {exc}")
+        announce(f"{USER_TITLE}, die neue Funktion konnte ich nicht bauen: {str(exc)[:160]}", source="Werkstatt")
+    finally:
+        _wk_tasks.pop(jid, None)
+
+
+def _wk_start(wish: str, dev: str) -> int:
+    # Als Gedanke anlegen (sichtbar im Menue "Gedanken" und im Gehirn, dort auch stoppbar)
+    tid = _q("INSERT INTO tasks(ts, device, text, files, status) VALUES(?, ?, ?, '[]', 'denkt')",
+             (time.time(), dev, f"Neue Funktion bauen: {wish[:300]}"))
+    for i, title in enumerate(WK_STEPS, 1):
+        _q("INSERT INTO thoughts(task, n, kind, title, prompt, deps, web) VALUES(?, ?, 'schritt', ?, ?, ?, 0)",
+           (tid, i, title, wish[:2000], "[]"))
+    jid = _q("INSERT INTO selfbuild(ts, wish, device, status, step, task) VALUES(?, ?, ?, 'baut', 'Wartet', ?)",
+             (time.time(), wish[:2000], dev, tid))
+    job = asyncio.create_task(_wk_run(jid))
+    _wk_tasks[jid] = job
+    _task_jobs[tid] = job
+    emit("task", {"id": tid, "status": "denkt"})
+    return jid
+
+
+# ---------------- Endpunkte ----------------
+@app.get("/j/selfbuild")
+async def wk_list():
+    jobs = [_wk_view(r) for r in _q("SELECT * FROM selfbuild ORDER BY id DESC LIMIT 40")]
+    slugs = sorted(set(_plugins) | {f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})
+    s = _secrets_load()
+    return JSONResponse({"jobs": jobs, "plugins": [_plugin_public(x) for x in slugs], "running": len(_wk_tasks),
+                         "github": _wk_github_on(), "github_token": bool(s.get("github_token")),
+                         "ai": any(c["model"] for c in _ai_confs())}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/selfbuild")
+async def wk_new(request: Request):
+    try:
+        wish = str((await request.json()).get("wish", "")).strip()
+    except Exception:  # noqa: BLE001
+        wish = ""
+    if len(wish) < 8:
+        return JSONResponse({"detail": "Beschreib die Funktion in einem Satz"}, status_code=400)
+    if len(_wk_tasks) >= 2:
+        return JSONResponse({"detail": "Ich baue gerade schon zwei Funktionen. Kurz warten."}, status_code=429)
+    return JSONResponse({"id": _wk_start(wish, _device_id(request))})
+
+
+@app.post("/j/selfbuild/settings")
+async def wk_settings(request: Request):
+    d = await request.json()
+    s = _secrets_load()
+    if "github" in d:
+        s["selfbuild_github"] = bool(d["github"])
+    _secrets_save(s)
+    return await wk_list()
+
+
+@app.post("/j/selfbuild/{jid}/stop")
+async def wk_stop(jid: int):
+    t = _wk_tasks.get(jid)
+    if t:
+        t.cancel()
+    return JSONResponse({"ok": bool(t)})
+
+
+@app.delete("/j/selfbuild/{jid}")
+async def wk_job_del(jid: int):
+    if jid in _wk_tasks:
+        return JSONResponse({"detail": "Läuft noch"}, status_code=400)
+    _q("DELETE FROM selfbuild WHERE id=?", (jid,))
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/selfbuild/plugins/{slug}/{action}")
+async def wk_plugin_act(slug: str, action: str):
+    if not _SLUG_RE.match(slug) or not _plugin_file(slug):
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    off = _plugin_disabled()
+    if action == "aus":
+        _plugin_unload(slug)
+        _kv_set("plugins_off", sorted(set(off) | {slug}))
+    elif action == "an":
+        _kv_set("plugins_off", [s for s in off if s != slug])
+        err = _plugin_load(slug)
+        if err:
+            return JSONResponse({"detail": err}, status_code=500)
+    else:
+        return JSONResponse({"detail": "an oder aus"}, status_code=400)
+    return JSONResponse(_plugin_public(slug))
+
+
+@app.get("/j/selfbuild/plugins/{slug}/code")
+async def wk_plugin_code(slug: str):
+    f = _plugin_file(slug) if _SLUG_RE.match(slug) else None
+    if not f:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    return Response(f.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
+
+
+@app.delete("/j/selfbuild/plugins/{slug}")
+async def wk_plugin_del(slug: str):
+    if not _SLUG_RE.match(slug) or not _plugin_file(slug):
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    _plugin_unload(slug)
+    for d in PLUGIN_DIRS:
+        (d / f"{slug}.py").unlink(missing_ok=True)
+    gh_err, pr = "", ""
+    if _wk_github_on() and _secrets_load().get("github_token"):
+        try:
+            pr = await _wk_github(slug, None, f"Jarvis entfernt: {slug}", "Von Jarvis entfernt (Werkstatt).")
+        except Exception as exc:  # noqa: BLE001
+            gh_err = str(exc)[:300]
+    if gh_err:
+        # Im Repo noch vorhanden: nach dem naechsten Update nicht wieder einschalten
+        _kv_set("plugins_off", sorted(set(_plugin_disabled()) | {slug}))
+    return JSONResponse({"ok": True, "pr": pr, "github_error": gh_err})
+
+
+# ---------------- Gespraech: "Bau ...", eigene Funktionen auflisten, loeschen, ein/aus, oeffnen ----------------
+# Nur im Gespraech, kein eigenes Fenster. Jarvis schreibt ausschliesslich in sein eigenes Repo (REPO), nie in andere,
+# auch wenn der GitHub-Token mehr darf.
+_WK_LIKELY = _re.compile(
+    r"^\s*(jarvis[\s,]*)?(bitte\s+)?(bau|baue|programmier\w*|entwickle|implementier\w*)\s+(dir|mir|uns|eine?n?|ein|das|folgendes)\b"
+    r"|^\s*(jarvis[\s,]*)?(bitte\s+)?(erstell\w*|schreib\w*|mach\w*)\s+dir\b.*\b(funktion|fähigkeit|faehigkeit|erweiterung|feature|modul|befehl|tool|werkzeug)"
+    r"|\bkannst du\b.*\b(bauen|programmieren|entwickeln|implementieren)\b"
+    r"|\b(bring|bringe)\s+dir\s+bei\b"
+    r"|\b(erweitere|verbessere|ändere|aendere)\s+(dich|deine\s+(eigene\s+)?(funktion|erweiterung)\w*)\b"
+    r"|^\s*(jarvis[\s,]*)?neue\s+funktion\s*:", _re.I)
+_WK_LIST = _re.compile(r"\b(welche|was für|zeig\w*|liste?)\b.*\b(eigenen?|gebauten?|neuen?|selbst gebaut\w*)\s+(funktionen|erweiterungen|fähigkeiten)"
+                       r"|\b(funktionen|erweiterungen)\b.*\b(hast du (dir )?(selbst )?gebaut)", _re.I)
+_WK_ACT = _re.compile(r"\b(?P<v>lösch\w*|loesch\w*|entfern\w*|öffne|oeffne|zeig)\s+(mir\s+)?(die\s+|deine\s+)?(eigene\s+)?(funktion|erweiterung)\s+(?P<n>.+?)[\s.!?]*$"
+                      r"|\bschalte?\s+(die\s+|deine\s+)?(funktion|erweiterung)\s+(?P<n2>.+?)\s+(?P<v2>aus|ab|ein|an)\b", _re.I)
+_wk_prev_phase2 = phase2_intent
+
+
+def _wk_find(name: str) -> str | None:
+    name = _re.sub(r"[„“\"']", "", name).strip().lower()
+    slugs = sorted({f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})
+    best, score = None, 0.0
+    for sl in slugs:
+        nm = str(_plugin_public(sl)["name"]).lower()
+        sc = max(_difflib.SequenceMatcher(None, name, nm).ratio(), _difflib.SequenceMatcher(None, name.replace(" ", "_"), sl).ratio(),
+                 1.0 if nm in name or sl in name else 0.0)
+        if sc > score:
+            best, score = sl, sc
+    return best if score >= 0.6 else None
+
+
+async def _wk_talk(text: str, low: str, dev: str) -> dict | None:
+    if _WK_LIST.search(low):
+        pubs = [_plugin_public(sl) for sl in sorted({f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})]
+        run = _q("SELECT wish FROM selfbuild WHERE status='baut'")
+        if not pubs and not run:
+            return {"handled": True, "say": f"Ich habe mir noch keine eigenen Funktionen gebaut, {USER_TITLE}. Sag einfach: Bau dir …"}
+        say = (f"Ich habe mir {len(pubs)} Funktion{'en' if len(pubs) != 1 else ''} gebaut: "
+               + ", ".join(p["name"] + (" (aus)" if p["off"] else "") for p in pubs) + "." if pubs else "")
+        if run:
+            say += f" Gerade baue ich: {run[0]['wish'][:80]}."
+        disp = "\n".join(f"- **{p['name']}**{' (aus)' if p['off'] else ''}: {p['beschreibung']}"
+                         + (f" Befehle: {', '.join(p['befehle'][:4])}" if p["befehle"] else "") for p in pubs)
+        return {"handled": True, "say": say.strip(), "display": (say.strip() + ("\n\n" + disp if disp else ""))}
+    m = _WK_ACT.search(text or "")
+    if m:
+        verb = (m.group("v") or m.group("v2") or "").lower()
+        slug = _wk_find(m.group("n") or m.group("n2") or "")
+        if not slug:
+            return None  # keine eigene Funktion gemeint
+        name = _plugin_public(slug)["name"]
+        if verb.startswith(("lösch", "loesch", "entfern")):
+            r = _json.loads((await wk_plugin_del(slug)).body)
+            return {"handled": True, "say": f"„{name}“ ist gelöscht, {USER_TITLE}." + (" Auf GitHub ging es nicht, sie bleibt dort ausgeschaltet." if r.get("github_error") else "")}
+        if verb in ("aus", "ab"):
+            await wk_plugin_act(slug, "aus")
+            return {"handled": True, "say": f"„{name}“ ist ausgeschaltet, {USER_TITLE}."}
+        if verb in ("ein", "an"):
+            r = await wk_plugin_act(slug, "an")
+            return {"handled": True, "say": f"„{name}“ ist wieder an, {USER_TITLE}." if r.status_code < 300 else f"„{name}“ startet nicht: {_json.loads(r.body).get('detail', '')[:120]}"}
+        if _plugin_public(slug)["page"]:
+            return {"handled": True, "say": f"Bitte sehr, {USER_TITLE}.", "plugin_page": slug, "plugin_name": name}
+        return {"handled": True, "say": f"„{name}“ hat kein eigenes Fenster, {USER_TITLE}. Sie reagiert auf: {', '.join(_plugin_public(slug)['befehle'][:4]) or 'nichts Bestimmtes'}."}
+    if _WK_LIKELY.search(low):
+        wish = _re.sub(r"^\s*(jarvis[\s,]*)?(neue\s+funktion\s*:\s*)?", "", text, flags=_re.I).strip()
+        if len(_wk_tasks) >= 2:
+            return {"handled": True, "say": f"Ich baue gerade schon zwei Funktionen, {USER_TITLE}. Einen Moment."}
+        _wk_start(wish, dev)
+        say = f"Verstanden, {USER_TITLE}. Ich habe einen Gedanken dafür gestartet und sage Bescheid, wenn es läuft."
+        return {"handled": True, "say": say, "display": say + " (Fortschritt unter „Gedanken“)"}
+    return None
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811
+    low = (text or "").lower()
+    if not PREFS_UPSTREAM:
+        r = await _th_talk(low) or await _wk_talk(text, low, dev)
+        if r:
+            return r
+    for slug, p in list(_plugins.items()):
+        mod = p.get("mod")
+        if not mod or p.get("error") or not _insp_wk.iscoroutinefunction(getattr(mod, "handle", None)):
+            continue
+        words = [str(w).lower() for w in (p["meta"].get("befehle") or []) if str(w).strip()]
+        if not any(w in low for w in words):
+            continue
+        try:
+            r = await asyncio.wait_for(mod.handle(text, p["api"]), 60)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[werkstatt] {slug}.handle: {exc}", flush=True)
+            return {"handled": True, "say": f"Meine Funktion „{p['meta'].get('name', slug)}“ hatte einen Fehler, {USER_TITLE}: {str(exc)[:120]}"}
+        if isinstance(r, dict) and (r.get("say") or r.get("display")):
+            return {"handled": True, **r}
+        if isinstance(r, str) and r.strip():
+            return {"handled": True, "say": r.strip()}
+    return await _wk_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _start_werkstatt() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _wk_init()
+    _q("UPDATE selfbuild SET status='abgebrochen', step='' WHERE status='baut'")  # beim Neustart unterbrochen
+    _plugins_load_all()
+
+
+# ---------------- Zuhör-Modus: Jarvis hört nur zu, beim Beenden gibt es Notizen oder Aufgaben ----------------
+# Start per Sprache/Text ("Hör nur zu", "Schreib mit", "Zuhör-Modus") oder Knopf. Danach wird alles Gesagte bzw.
+# Getippte nur mitgeschrieben (keine Antworten). "Zuhören beenden" / Knopf -> die KI wertet das Gespräch aus und
+# legt je nach Inhalt Notizen und/oder Aufgaben (mit Fälligkeit) an. "Zuhören verwerfen" bricht ohne Speichern ab.
+_LISTEN_START = _re.compile(
+    r"\b(hör|hoer|höre|hoere)\s+(mir\s+)?(jetzt\s+)?(nur|einfach|bloß|bloss|erstmal|erst\s+mal)\s+(mal\s+)?zu\b"
+    r"|\bzuhör-?\s?modus\b|\bzuhoer-?\s?modus\b"
+    r"|\b(schreib|schreibe)\s+(einfach\s+|jetzt\s+|bitte\s+)?(alles\s+|das\s+gespräch\s+|das\s+gespraech\s+)?mit\b"
+    r"|\b(starte|start)\s+(das\s+|den\s+)?(zuhören|zuhoeren|mitschreiben|mitschrift)\b", _re.I)
+_LISTEN_STOP_CORE = (
+    r"(zuhören|zuhoeren|zuhör-?\s?modus|zuhoer-?\s?modus|mitschrift|mitschreiben)\s+(beenden|beende|stoppen|stopp|stop|aus|fertig|ende)"
+    r"|(beende|beenden|stopp|stop|stoppe)\s+(das\s+|den\s+|die\s+)?(zuhören|zuhoeren|zuhör-?\s?modus|zuhoer-?\s?modus|mitschrift|mitschreiben)"
+    r"|(hör|höre|hoer|hoere)\s+auf\s+(zuzuhören|zuzuhoeren|mitzuschreiben)|du\s+kannst\s+aufhören(\s+zuzuhören)?"
+    r"|ende\s+(der\s+)?(mitschrift|aufnahme)|(mitschrift|aufnahme)\s+ende|fertig\s+mit\s+zuhören")
+_LISTEN_STOP = _re.compile(r"^\s*(hey\s+|ok(ay)?\s+)?(jarvis[\s,.!]*)?(bitte\s+)?(" + _LISTEN_STOP_CORE
+                           + r")[\s.!]*(bitte|danke|jarvis)?[\s.!]*$", _re.I)
+# Am Ende eines längeren Satzes nur mit Wachwort davor ("... und das war's. Jarvis, Zuhören beenden")
+_LISTEN_STOP_TAIL = _re.compile(r"\bjarvis[\s,.!]*(bitte\s+)?(" + _LISTEN_STOP_CORE + r")[\s.!]*(bitte|danke)?[\s.!]*$", _re.I)
+
+
+def _listen_is_stop(text: str) -> tuple[bool, str]:
+    """(Ende erkannt?, Text davor, der noch in die Mitschrift gehört)"""
+    t = text or ""
+    if _LISTEN_STOP.search(t):
+        return True, ""
+    m = _LISTEN_STOP_TAIL.search(t)
+    return (True, t[:m.start()].strip()) if m else (False, t)
+
+
+_LISTEN_DROP = _re.compile(
+    r"^\s*(jarvis[\s,.!]*)?(zuhören|zuhoeren|mitschrift|zuhör-?\s?modus)\s+(verwerfen|abbrechen|löschen|loeschen)"
+    r"|^\s*(jarvis[\s,.!]*)?(verwirf|lösche|loesche|brich)\s+(das\s+|die\s+)?(zuhören|mitschrift|gespräch|gespraech)(\s+ab)?[\s.!]*$", _re.I)
+
+
+def _listen_init() -> None:
+    _q("""CREATE TABLE IF NOT EXISTS listen (id INTEGER PRIMARY KEY, ts REAL, device TEXT, ended REAL,
+        parts TEXT DEFAULT '[]', status TEXT DEFAULT 'läuft', result TEXT)""")
+
+
+def _listen_active(dev: str) -> dict | None:
+    return _q("SELECT * FROM listen WHERE device=? AND status='läuft' ORDER BY id DESC LIMIT 1", (dev,), one=True)
+
+
+def _listen_parts(row: dict | None) -> list[dict]:
+    try:
+        return _json.loads((row or {}).get("parts") or "[]")
+    except ValueError:
+        return []
+
+
+def _listen_view(row: dict | None, full: bool = False) -> dict:
+    if not row:
+        return {"active": False}
+    parts = _listen_parts(row)
+    out = {"active": row["status"] == "läuft", "id": row["id"], "ts": row["ts"], "ended": row["ended"], "status": row["status"],
+           "count": len(parts), "words": sum(len(str(p.get("text", "")).split()) for p in parts)}
+    out["parts"] = parts if full else parts[-6:]
+    if row.get("result"):
+        try:
+            out["result"] = _json.loads(row["result"])
+        except ValueError:
+            pass
+    return out
+
+
+def _listen_start(dev: str) -> dict:
+    row = _listen_active(dev)
+    if row:
+        return row
+    lid = _q("INSERT INTO listen(ts, device, parts, status) VALUES(?, ?, '[]', 'läuft')", (time.time(), dev))
+    emit("listen", {"id": lid, "device": dev, "state": "start"})
+    return _q("SELECT * FROM listen WHERE id=?", (lid,), one=True)
+
+
+def _listen_add(dev: str, text: str, src: str = "") -> dict | None:
+    text = (text or "").strip()
+    row = _listen_active(dev)
+    if not row or not text:
+        return row
+    parts = _listen_parts(row)
+    parts.append({"t": time.time(), "text": text[:4000], "src": src if src in ("voice", "typed") else ""})
+    _q("UPDATE listen SET parts=? WHERE id=?", (_json.dumps(parts[-2000:], ensure_ascii=False), row["id"]))
+    return _q("SELECT * FROM listen WHERE id=?", (row["id"],), one=True)
+
+
+_LISTEN_PROMPT = (
+    "Du bekommst die Mitschrift eines Gesprächs oder Diktats, das Jarvis im Zuhör-Modus aufgenommen hat "
+    "(Spracherkennung, kann Fehler enthalten). Werte es aus. Entscheide selbst, was es ist: "
+    "\"aufgaben\" (es geht um Dinge, die zu tun sind), \"notizen\" (Infos, Ideen, Besprochenes) oder \"gemischt\". "
+    "Antworte NUR mit JSON: {\"art\": \"notizen|aufgaben|gemischt\", \"titel\": \"kurzer Titel, max 60 Zeichen\", "
+    "\"zusammenfassung\": \"2-4 Sätze\", \"notizen\": [\"kurze, eigenständige Notiz\", ...], "
+    "\"aufgaben\": [{\"text\": \"konkrete Aufgabe im Imperativ\", \"wer\": \"Person oder leer\", "
+    "\"faellig\": \"YYYY-MM-DDTHH:MM oder null\"}]}. "
+    "Regeln: Nur was wirklich gesagt wurde, nichts erfinden. Aufgaben nur, wenn etwas zu erledigen ist; "
+    "Fälligkeit nur, wenn ein Zeitpunkt genannt wurde (relativ zu JETZT umrechnen). Keine Doppelten. "
+    "Deutsch. Höchstens 15 Notizen und 15 Aufgaben.")
+
+
+async def _listen_analyse(parts: list[dict], now: _dt.datetime) -> dict | None:
+    lines = []
+    for p in parts:
+        t = _dt.datetime.fromtimestamp(p.get("t") or time.time(), now.tzinfo).strftime("%H:%M")
+        lines.append(f"[{t}] {p.get('text', '')}")
+    transcript = "\n".join(lines)[-24000:]
+    msgs = [{"role": "system", "content": _LISTEN_PROMPT + f" JETZT: {now.strftime('%A, %Y-%m-%d %H:%M')}."},
+            {"role": "user", "content": transcript}]
+    res = await ai_chat(msgs, max_tokens=1800, temperature=0.2, json_mode=True, timeout=60)
+    m = _re.search(r"\{[\s\S]*\}", res.get("text", "") or "")
+    if not m:
+        return None
+    try:
+        d = _json.loads(m.group(0))
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+async def _listen_stop(dev: str, tz: str = "", drop: bool = False) -> dict:
+    row = _listen_active(dev)
+    if not row:
+        return {"handled": True, "say": f"Ich höre gerade nicht im Zuhör-Modus zu, {USER_TITLE}.", "listen": "stop"}
+    parts = _listen_parts(row)
+    if drop:
+        _q("UPDATE listen SET status='verworfen', ended=?, parts='[]' WHERE id=?", (time.time(), row["id"]))
+        emit("listen", {"id": row["id"], "device": dev, "state": "drop"})
+        return {"handled": True, "say": f"Verworfen, {USER_TITLE}. Ich habe nichts gespeichert.", "listen": "stop"}
+    _q("UPDATE listen SET status='wertet aus', ended=? WHERE id=?", (time.time(), row["id"]))
+    if not parts:
+        _q("UPDATE listen SET status='leer' WHERE id=?", (row["id"],))
+        emit("listen", {"id": row["id"], "device": dev, "state": "stop"})
+        return {"handled": True, "say": f"Zuhör-Modus beendet, {USER_TITLE}. Ich habe nichts gehört.", "listen": "stop"}
+    now = _dt.datetime.now(_tz(tz))
+    try:
+        d = await _listen_analyse(parts, now)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[zuhören] Auswertung: {exc}", flush=True)
+        d = None
+    full = " ".join(str(p.get("text", "")) for p in parts).strip()
+    saved_notes, saved_tasks = [], []
+    if not d:  # keine KI erreichbar: die ganze Mitschrift als eine Notiz sichern
+        title = "Mitschrift " + now.strftime("%d.%m. %H:%M")
+        n = note_add("note", f"{title}: {full}"[:2000])
+        saved_notes.append(n["id"])
+        result = {"art": "notizen", "titel": title, "zusammenfassung": "", "notizen": [full[:2000]], "aufgaben": [], "ohne_ki": True}
+    else:
+        title = str(d.get("titel") or ("Gespräch " + now.strftime("%d.%m. %H:%M"))).strip()[:80]
+        summary = str(d.get("zusammenfassung") or "").strip()
+        notes = [str(x).strip() for x in (d.get("notizen") or []) if str(x).strip()][:15]
+        tasks = [t for t in (d.get("aufgaben") or []) if isinstance(t, dict) and str(t.get("text", "")).strip()][:15]
+        art = str(d.get("art") or "").lower()
+        if notes or summary:
+            body = title + (": " + summary if summary else "") + ("".join("\n• " + x for x in notes) if notes else "")
+            saved_notes.append(note_add("note", body[:2000])["id"])
+        clean_tasks = []
+        for t in tasks:
+            txt = str(t["text"]).strip()
+            who = str(t.get("wer") or "").strip()
+            if who and who.lower() not in ("ich", "sven", "mir", USER_TITLE.lower()) and who.lower() not in txt.lower():
+                txt += f" ({who})"
+            due = None
+            if t.get("faellig"):
+                try:
+                    dt = _dt.datetime.fromisoformat(str(t["faellig"])[:16])
+                    due = (dt if dt.tzinfo else dt.replace(tzinfo=now.tzinfo)).timestamp()
+                except ValueError:
+                    due = None
+            saved_tasks.append(note_add("task", txt[:1].upper() + txt[1:], due)["id"])
+            clean_tasks.append({"text": txt, "due": due})
+        result = {"art": art if art in ("notizen", "aufgaben", "gemischt") else ("aufgaben" if clean_tasks and not notes else "notizen"),
+                  "titel": title, "zusammenfassung": summary, "notizen": notes, "aufgaben": clean_tasks}
+    result.update({"note_ids": saved_notes, "task_ids": saved_tasks, "minuten": round(((row["ended"] or time.time()) - row["ts"]) / 60, 1)})
+    _q("UPDATE listen SET status='fertig', result=? WHERE id=?", (_json.dumps(result, ensure_ascii=False), row["id"]))
+    emit("listen", {"id": row["id"], "device": dev, "state": "stop"})
+    # Anzeige
+    md = [f"**{result['titel']}**"]
+    if result.get("zusammenfassung"):
+        md.append(result["zusammenfassung"])
+    if result["notizen"] and not result.get("ohne_ki"):
+        md.append("**Notizen**\n" + "\n".join("- " + x for x in result["notizen"]))
+    if result["aufgaben"]:
+        md.append("**Aufgaben**\n" + "\n".join(
+            "- ☐ " + t["text"] + (f" ({_fmt_when(_dt.datetime.fromtimestamp(t['due'], now.tzinfo), now)})" if t.get("due") else "")
+            for t in result["aufgaben"]))
+    if result.get("ohne_ki"):
+        md.append("Keine KI erreichbar, daher habe ich die ganze Mitschrift als Notiz gespeichert.")
+    nt, npts = len(saved_tasks), len(result["notizen"]) if not result.get("ohne_ki") else 0
+    bits = []
+    if nt:
+        bits.append(f"{nt} Aufgabe{'' if nt == 1 else 'n'}")
+    if saved_notes:
+        bits.append("eine Notiz" + (f" mit {npts} Punkt{'' if npts == 1 else 'en'}" if npts else ""))
+    say = f"Zuhör-Modus beendet, {USER_TITLE}. Ich habe {' und '.join(bits) or 'nichts'} gespeichert."
+    md.append(say.replace(f", {USER_TITLE}.", "."))
+    return {"handled": True, "say": say, "display": "\n\n".join(md), "listen": "stop", "listen_id": row["id"], "result": result}
+
+
+@app.get("/j/listen")
+async def listen_state(request: Request):
+    return JSONResponse(_listen_view(_listen_active(_device_id(request))))
+
+
+@app.get("/j/listen/history")
+async def listen_history(limit: int = 20):
+    rows = _q("SELECT * FROM listen WHERE status IN ('fertig','leer') ORDER BY id DESC LIMIT ?", (max(1, min(100, limit)),))
+    return JSONResponse({"items": [_listen_view(r) for r in rows]})
+
+
+@app.get("/j/listen/{lid}")
+async def listen_get(lid: int):
+    row = _q("SELECT * FROM listen WHERE id=?", (lid,), one=True)
+    if not row:
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    return JSONResponse(_listen_view(row, full=True))
+
+
+@app.post("/j/listen/start")
+async def listen_start(request: Request):
+    dev = _device_id(request)
+    return JSONResponse(_listen_view(_listen_start(dev)))
+
+
+@app.post("/j/listen/add")
+async def listen_add(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    dev = _device_id(request)
+    text = str(d.get("text", ""))[:4000]
+    if _LISTEN_DROP.search(text):
+        return JSONResponse(await _listen_stop(dev, str(d.get("tz", "")), drop=True))
+    stop, rest = _listen_is_stop(text)
+    if stop:  # "Zuhören beenden" (auch am Ende eines Satzes) -> Rest noch mitschreiben, dann auswerten
+        if rest:
+            _listen_add(dev, rest, str(d.get("src", "")))
+        return JSONResponse(await _listen_stop(dev, str(d.get("tz", ""))))
+    row = _listen_add(dev, text, str(d.get("src", "")))
+    if not row:
+        return JSONResponse({"active": False, "detail": "Zuhör-Modus ist nicht aktiv"}, status_code=409)
+    return JSONResponse(_listen_view(row))
+
+
+@app.post("/j/listen/stop")
+async def listen_stop(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    return JSONResponse(await _listen_stop(_device_id(request), str(d.get("tz", "")), drop=bool(d.get("drop"))))
+
+
+_listen_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Zuhör-Modus geht allen anderen Befehlen vor
+    if not PREFS_UPSTREAM:
+        if _listen_active(dev):
+            if _LISTEN_DROP.search(text or ""):
+                return await _listen_stop(dev, drop=True)
+            stop, rest = _listen_is_stop(text or "")
+            if stop:
+                if rest:
+                    _listen_add(dev, rest, "typed")
+                return await _listen_stop(dev)
+            _listen_add(dev, text, "typed")
+            return {"handled": True, "say": "", "listen": "add", "silent": True}
+        if _LISTEN_START.search(text or ""):
+            _listen_start(dev)
+            say = (f"Ich höre jetzt nur zu, {USER_TITLE}, und schreibe mit. "
+                   "Sagen Sie „Zuhören beenden“, wenn Sie fertig sind.")
+            return {"handled": True, "say": say, "listen": "start"}
+    return await _listen_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _start_listen() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _listen_init()
+
+# ---------------- HUD-Designer: Vorlagen fuer alle Geraete ----------------
+_HUD_PRESET_KEY = "hud_presets"
+
+
+@app.get("/j/hud/presets")
+async def hud_presets_list():
+    lst = _kv_get(_HUD_PRESET_KEY, []) or []
+    return JSONResponse({"presets": lst if isinstance(lst, list) else []})
+
+
+@app.put("/j/hud/presets")
+async def hud_presets_put(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    name = str((b or {}).get("name") or "").strip()[:60]
+    lay = (b or {}).get("layout")
+    bar = (b or {}).get("bar")
+    if not name or not isinstance(lay, dict):
+        return JSONResponse({"detail": "Name und Layout noetig"}, status_code=400)
+    if len(_json.dumps(lay, ensure_ascii=False)) > 300_000:
+        return JSONResponse({"detail": "Vorlage zu gross"}, status_code=413)
+    lst = [p for p in (_kv_get(_HUD_PRESET_KEY, []) or []) if isinstance(p, dict) and p.get("name") != name]
+    lst.insert(0, {"name": name, "ts": time.time(), "device": request.headers.get("x-jarvis-device", "")[:60],
+                   "layout": lay, "bar": [str(x)[:20] for x in bar][:20] if isinstance(bar, list) else None,
+                   "mFav": [str(x)[:20] for x in b["mFav"]][:20] if isinstance(b.get("mFav"), list) else None})
+    _kv_set(_HUD_PRESET_KEY, lst[:30])
+    return JSONResponse({"ok": True})
+
+
+@app.delete("/j/hud/presets/{name}")
+async def hud_presets_del(name: str):
+    lst = [p for p in (_kv_get(_HUD_PRESET_KEY, []) or []) if isinstance(p, dict) and p.get("name") != name]
+    _kv_set(_HUD_PRESET_KEY, lst)
+    return JSONResponse({"ok": True})
 
 
 @app.api_route("/{path:path}", methods=["GET", "HEAD"])
