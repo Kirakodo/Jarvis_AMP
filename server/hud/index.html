@@ -4437,6 +4437,8 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared"].includes
   setTimeout(() => {
     const act = START.get("act");
     if (act === "mic") toggleMic();
+    else if (act === "type") { setMobileTab("chat"); const i = $("#input"); if (i && !i.closest("[hidden]")) i.focus(); }  // Widget "Tippen"
+    else if (act === "listen") { if (typeof LISTEN !== "undefined" && LISTEN.toggle) LISTEN.toggle(); }  // Widget "Zuhören"
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
     if (START.get("doc")) DOC.open(START.get("doc"));
     const txt = START.get("text");

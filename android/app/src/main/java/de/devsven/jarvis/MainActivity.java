@@ -129,6 +129,7 @@ public class MainActivity extends Activity {
             web.loadUrl(base + "/?app=1");
         }
         if (web != null) web.onResume();
+        Widgets.refresh(this); // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung)
         visible = true;
         BackgroundService.refresh(this, true);
     }
@@ -624,7 +625,7 @@ public class MainActivity extends Activity {
         android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, open,
                 android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(this, "jarvis")
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_jarvis)
                 .setContentTitle(title == null || title.isEmpty() ? "Jarvis" : title)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))

@@ -104,7 +104,7 @@ public class BackgroundService extends Service {
         boolean listening = wake != null && wake.running();
         boolean notes = listening && wake.listening();
         Notification.Builder b = new Notification.Builder(this, "jarvis_bg")
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_jarvis)
                 .setContentTitle(notes ? "Jarvis hört zu und schreibt mit" : listening ? "Jarvis hört auf das Wachwort" : "Jarvis ist verbunden")
                 .setContentText(notes ? "Display darf aus sein. Beenden: „Zuhören beenden“ sagen oder hier tippen"
                         : listening ? "Sag „Jarvis …“, auch wenn die App zu ist" : "Meldet die Werte dieses Handys an deinen Jarvis-Server")
@@ -244,7 +244,7 @@ public class BackgroundService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 4,
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), new Notification.Builder(this, "jarvis")
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_jarvis)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
@@ -259,9 +259,10 @@ public class BackgroundService extends Service {
         try {
             JSONObject o = new JSONObject(DeviceInfo.get(this));
             o.put("background", true);
-            Net.json(this, "/j/device-stats", o.toString());
+            Widgets.report(this, Widgets.stateOf(Net.json(this, "/j/device-stats", o.toString())));
         } catch (Exception ignored) {
             // Server kurz weg: beim nächsten Mal wieder
+            Widgets.report(this, 1);
         }
     }
 
