@@ -9743,6 +9743,7 @@ async def tasks_list(limit: int = 30):
         r["files"] = _json.loads(r["files"] or "[]")
         r["paused"] = r["status"] == "denkt" and r["id"] in _task_paused and not _task_paused[r["id"]].is_set()
     reading = _q("SELECT id, ts, name FROM files WHERE status='verarbeite' ORDER BY ts DESC LIMIT 20")
+    reading = [f for f in reading if f["id"] not in globals().get("_bg_files", ())]  # die stehen schon als Gedanke da
     running = (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n", 0)
     return JSONResponse({"tasks": rows, "reading": reading, "running": running}, headers={"Cache-Control": "no-store"})
 
@@ -14579,6 +14580,487 @@ async def weltblick_fallback(path: str, request: Request):
     if not (WB_URL or WB_REMOTE) or path.startswith(("j/", "local/")):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
     return await _wb_forward(request, "/" + path, fallback_base=True)
+
+
+# =====================================================================
+# Alles, was Jarvis von selbst im Hintergrund tut, als Gedanke zeigen (Menue "Gedanken", Gehirn).
+# Lernlaeufe, Dokumente einlesen, 3D-Modell bauen, Werkzeuge, Routinen, Zuhoer-Auswertung, Mails pruefen ...
+# Jede Arbeit laeuft in einer eigenen asyncio-Aufgabe: "Beenden" bricht sie ab, "Pausieren" haelt sie vor
+# dem naechsten KI-Aufruf bzw. Teilschritt an und friert gestartete Programme (z. B. Photogrammetrie) ein.
+# Kurze Routine-Laeufe ohne Ergebnis (z. B. Lernlauf ohne Neues) verschwinden wieder aus der Liste.
+# Die Funktionen werden hier am Ende umhuellt, ihr Code selbst bleibt unveraendert.
+# =====================================================================
+_bg_cur: _contextvars.ContextVar = _contextvars.ContextVar("jarvis_bg_job", default=None)
+_bg_jobs: dict[int, "_BgJob"] = {}
+_bg_files: set[int] = set()
+BG_DEVICE = "jarvis"
+BG_SHOW_AFTER = 3.0   # Routine-Laeufe erst zeigen, wenn sie laenger dauern
+BG_KEEP = 150         # so viele selbst gestartete Gedanken bleiben in der Liste
+
+
+class _BgStop:
+    """Steht in _task_jobs: "Beenden" ruft cancel() und merkt sich, dass der Nutzer es war."""
+
+    def __init__(self, job: "_BgJob"):
+        self.job = job
+
+    def cancel(self, *a) -> bool:
+        self.job.user_stop = True
+        self.job.resume_pids()
+        return self.job.task.cancel() if self.job.task else False
+
+    def done(self) -> bool:
+        return bool(self.job.task and self.job.task.done())
+
+
+class _BgJob:
+    def __init__(self, title: str, steps: list[str] | None = None):
+        self.title, self.steps = title[:300], list(steps or [])
+        self.tid: int | None = None
+        self.task: asyncio.Task | None = None
+        self.user_stop = False
+        self.alive = True
+        self.pids: set[int] = set()
+        self.cur = 0           # laufender Gedanke (thoughts.id)
+        self.pending = ""      # Notiz, bevor der Gedanke sichtbar ist
+        self.t0 = time.time()
+
+    # --- sichtbar machen ---
+    def show(self) -> int | None:
+        if self.tid or not self.alive:
+            return self.tid
+        try:
+            self.tid = _q("INSERT INTO tasks(ts, device, text, files, status) VALUES(?, ?, ?, '[]', 'denkt')",
+                          (self.t0, BG_DEVICE, self.title))
+            for i, s in enumerate(self.steps or ["Arbeitet"], 1):
+                _q("INSERT INTO thoughts(task, n, kind, title, prompt, deps, web) VALUES(?, ?, 'schritt', ?, '', '[]', 0)",
+                   (self.tid, i, s[:60]))
+        except Exception as exc:  # noqa: BLE001 - Tabellen fehlen (z. B. am PC): einfach unsichtbar weiterarbeiten
+            print(f"Gedanke anlegen: {exc}", flush=True)
+            self.tid = None
+            return None
+        _bg_jobs[self.tid] = self
+        _task_jobs[self.tid] = _BgStop(self)  # type: ignore[assignment]
+        self.step(1)
+        if self.pending:
+            self.note(self.pending)
+        emit("task", {"id": self.tid, "status": "denkt"})
+        return self.tid
+
+    def step(self, n: int) -> None:
+        """Teilschritt n laeuft, alle davor sind fertig."""
+        if not self.tid:
+            return
+        now = time.time()
+        for t in _q("SELECT id, n, status, started FROM thoughts WHERE task=? AND kind='schritt' ORDER BY n", (self.tid,)):
+            if t["n"] < n and t["status"] in ("wartet", "denkt"):
+                _thought_set(t["id"], status="fertig", started=t["started"] or now, ended=now)
+            elif t["n"] == n and t["status"] == "wartet":
+                _thought_set(t["id"], status="denkt", started=now)
+                self.cur = t["id"]
+        emit("thought", {"task": self.tid, "id": self.cur, "status": "denkt"})
+
+    def note(self, text: str) -> None:
+        text = str(text or "").strip()
+        if not text:
+            return
+        if not self.tid or not self.cur:
+            self.pending = text
+            return
+        _thought_set(self.cur, output=text[:2000])
+
+    async def nested(self, title: str, factory, summary=None):
+        """Teil einer laufenden Arbeit (z. B. Werkzeug in einer Routine): eigener Gedanke in derselben Aufgabe."""
+        await self.gate()
+        self.show()
+        thid = None
+        if self.tid:
+            n = ((_q("SELECT MAX(n) AS n FROM thoughts WHERE task=?", (self.tid,), one=True) or {}).get("n") or 0) + 1
+            thid = _q("INSERT INTO thoughts(task, n, kind, title, prompt, deps, web, status, started) "
+                      "VALUES(?, ?, 'teil', ?, '', '[]', 0, 'denkt', ?)", (self.tid, n, title[:60], time.time()))
+            emit("thought", {"task": self.tid, "id": thid, "status": "denkt"})
+        try:
+            res = await factory()
+        except asyncio.CancelledError:
+            if thid:
+                _thought_set(thid, status="abgebrochen", ended=time.time())
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if thid:
+                _thought_set(thid, status="Fehler", output=str(exc)[:500], ended=time.time())
+            raise
+        if thid:
+            st, txt = _bg_summary(summary, res)
+            _thought_set(thid, status=st, output=txt[:2000], ended=time.time())
+            emit("thought", {"task": self.tid, "id": thid, "status": st})
+        return res
+
+    async def gate(self) -> None:
+        if self.tid:
+            await task_gate(self.tid)
+
+    # --- Programme einfrieren / weiterlaufen lassen ---
+    def _procs(self) -> list:
+        out = []
+        for pid in list(self.pids):
+            try:
+                p = psutil.Process(pid)
+                out += [p] + p.children(recursive=True)
+            except psutil.Error:
+                self.pids.discard(pid)
+        return out
+
+    def suspend_pids(self) -> None:
+        for p in self._procs():
+            try:
+                p.suspend()
+            except psutil.Error:
+                pass
+
+    def resume_pids(self) -> None:
+        for p in self._procs():
+            try:
+                p.resume()
+            except psutil.Error:
+                pass
+
+    # --- Ende ---
+    def finish(self, status: str, result: str) -> None:
+        self.alive = False
+        if not self.tid:
+            return
+        now = time.time()
+        if status == "fertig":
+            _q("UPDATE thoughts SET status='fertig', ended=?, started=COALESCE(started, ?) WHERE task=? AND status IN ('wartet', 'denkt')",
+               (now, now, self.tid))
+        else:
+            if self.cur and status == "Fehler":
+                _thought_set(self.cur, status="Fehler", output=result[:500], ended=now)
+            _q("UPDATE thoughts SET status='abgebrochen', ended=? WHERE task=? AND status IN ('wartet', 'denkt')", (now, self.tid))
+        _q("UPDATE tasks SET status=?, result=?, ended=? WHERE id=?", (status, result[:20000], now, self.tid))
+        self._forget()
+        emit("task", {"id": self.tid, "status": status})
+        _bg_prune()
+
+    def drop(self) -> None:
+        """Nichts Nennenswertes passiert: wieder aus der Liste nehmen."""
+        self.alive = False
+        if not self.tid:
+            return
+        _q("DELETE FROM thoughts WHERE task=?", (self.tid,))
+        _q("DELETE FROM tasks WHERE id=?", (self.tid,))
+        self._forget()
+        emit("task", {"id": self.tid, "status": "gelöscht"})
+
+    def _forget(self) -> None:
+        _bg_jobs.pop(self.tid, None)
+        _task_jobs.pop(self.tid, None)
+        _task_paused.pop(self.tid, None)
+
+
+def _bg_prune() -> None:
+    try:
+        old = _q("SELECT id FROM tasks WHERE device=? AND status!='denkt' ORDER BY id DESC LIMIT -1 OFFSET ?", (BG_DEVICE, BG_KEEP))
+        for r in old:
+            _q("DELETE FROM thoughts WHERE task=?", (r["id"],))
+            _q("DELETE FROM tasks WHERE id=?", (r["id"],))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _bg_summary(summary, res) -> tuple[str, str]:
+    """(Status, Ergebnistext) aus dem Rueckgabewert. summary darf ("Fehler", "…") oder nur Text liefern."""
+    try:
+        out = summary(res) if summary else ""
+    except Exception:  # noqa: BLE001
+        out = ""
+    if isinstance(out, tuple):
+        return out[0], str(out[1] or "")
+    if not out and res not in (None, "", {}, []):
+        out = res if isinstance(res, str) else _json.dumps(res, ensure_ascii=False, default=str)[:1500]
+    return "fertig", str(out or "Erledigt.")
+
+
+async def bg_run(title, factory, *, steps=None, keep=True, nest=False, quiet=None, summary=None, on_cancel=None, watch=None):
+    """Arbeit als Gedanke ausfuehren.
+    keep=True: immer zeigen. keep="auto": erst nach BG_SHOW_AFTER s zeigen und wieder entfernen, wenn quiet(Ergebnis) wahr ist.
+    nest=True: innerhalb einer anderen Hintergrund-Arbeit nur ein Teil-Gedanke. on_cancel: Rueckgabe nach "Beenden".
+    watch(job): laeuft nebenher (z. B. Fortschritt abfragen)."""
+    if PREFS_UPSTREAM:
+        return await factory()
+    parent = _bg_cur.get()
+    if parent is not None and parent.alive and nest:
+        return await parent.nested(title, factory, summary)
+    job = _BgJob(title, steps)
+
+    async def body():
+        _bg_cur.set(job)
+        return await factory()
+    job.task = asyncio.create_task(body())
+    if keep is True:
+        job.show()
+    w = asyncio.create_task(watch(job)) if watch else None
+    try:
+        if not job.tid:
+            done, _ = await asyncio.wait({job.task}, timeout=BG_SHOW_AFTER)
+            if not done:
+                job.show()
+        res = await job.task
+    except asyncio.CancelledError:
+        if not job.user_stop:  # Server faehrt herunter o. ae.: Arbeit mit abbrechen
+            job.task.cancel()
+            job.finish("abgebrochen", "Abgebrochen.")
+            raise
+        job.finish("abgebrochen", "Beendet.")
+        event(f"Gedanke beendet: {title[:80]}")
+        return on_cancel() if callable(on_cancel) else on_cancel
+    except Exception as exc:  # noqa: BLE001
+        job.show()
+        job.finish("Fehler", f"Hat nicht geklappt: {exc}"[:500])
+        raise
+    else:
+        try:
+            q = bool(quiet(res)) if quiet else False
+        except Exception:  # noqa: BLE001
+            q = False
+        st, txt = _bg_summary(summary, res)
+        if keep == "auto" and q and st == "fertig":
+            job.drop()
+        else:
+            job.show()
+            job.finish(st, txt)
+        return res
+    finally:
+        if w:
+            w.cancel()
+        job.resume_pids()
+
+
+def bg_note(text: str) -> None:
+    """Aus einer laufenden Arbeit heraus kurz sagen, was gerade passiert."""
+    j = _bg_cur.get()
+    if j is not None:
+        j.note(text)
+
+
+async def bg_gate() -> None:
+    """Haelt an, solange die laufende Hintergrund-Arbeit pausiert ist."""
+    j = _bg_cur.get()
+    if j is not None:
+        await j.gate()
+
+
+# Pausieren friert auch Programme ein, die die Arbeit gestartet hat
+_task_pause_bg_org = task_pause
+
+
+def task_pause(tid: int, on: bool) -> bool:  # noqa: F811
+    ok = _task_pause_bg_org(tid, on)
+    j = _bg_jobs.get(tid)
+    if ok and j:
+        j.suspend_pids() if on else j.resume_pids()
+    return ok
+
+
+class _BgPopen(_subprocess.Popen):
+    """Merkt sich gestartete Programme bei der laufenden Hintergrund-Arbeit (auch asyncio-Subprozesse)."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        j = _bg_cur.get()
+        if j is not None and getattr(self, "pid", None):
+            j.pids.add(self.pid)
+
+
+if not PREFS_UPSTREAM:
+    _subprocess.Popen = _BgPopen  # type: ignore[misc]
+
+
+def _bg_wrap(name: str, title, **opts):
+    """Globale Funktion `name` umhuellen. title(*args, **kw) -> Titel; Optionen wie bg_run, Funktionen bekommen die Argumente."""
+    org = globals()[name]
+
+    async def wrapper(*a, **kw):
+        o = {}
+        for k, v in opts.items():
+            o[k] = (lambda f: (lambda *x: f(a, kw, *x)))(v) if callable(v) and k in ("summary", "quiet", "watch", "on_cancel") else v
+        if callable(o.get("on_cancel")):
+            oc = o["on_cancel"]
+            o["on_cancel"] = lambda: oc()
+        try:
+            t = title(*a, **kw)
+        except Exception:  # noqa: BLE001
+            t = name
+        return await bg_run(t, lambda: org(*a, **kw), **o)
+    wrapper.__wrapped__ = org  # type: ignore[attr-defined]
+    globals()[name] = wrapper
+
+
+# Pausieren greift vor jedem KI-Aufruf, jeder Websuche und jeder Bildbeschreibung
+def _bg_gated(name: str) -> None:
+    org = globals()[name]
+
+    async def gated(*a, **kw):
+        await bg_gate()
+        return await org(*a, **kw)
+    gated.__wrapped__ = org  # type: ignore[attr-defined]
+    globals()[name] = gated
+
+
+for _n in ("ai_chat", "web_search", "vision_describe"):
+    _bg_gated(_n)
+
+
+_LEARN_KEYS = ("notes", "search", "docs", "facts", "reread", "geordnet", "doppelt", "sources",
+               "termine", "gewohnheiten", "raeume", "neu", "entdeckt")
+
+
+def _num_sum(d) -> float:
+    """Wie viel ist passiert? Zaehlt nur echte Arbeit (nicht "offen" oder Zeitstempel)."""
+    if isinstance(d, (int, float)) and not isinstance(d, bool):
+        return d
+    if isinstance(d, dict):
+        return sum(_num_sum(v) for k, v in d.items() if k in _LEARN_KEYS or isinstance(v, dict))
+    if isinstance(d, list):
+        return len(d)
+    return 0
+
+
+def _kv_text(d: dict, names: dict) -> str:
+    parts = [f"{names.get(k, k)}: {v}" for k, v in (d or {}).items()
+             if k in _LEARN_KEYS and isinstance(v, (int, float)) and not isinstance(v, bool) and v]
+    return ", ".join(parts) or "Nichts Neues."
+
+
+# ---------------- 3D-Modell bauen ----------------
+def _bg_scan_title(sid: str) -> str:
+    j = _scan_load(sid) or {}
+    return f"3D-Modell bauen: {j.get('name') or sid}"
+
+
+async def _bg_scan_watch(a, kw, job: _BgJob) -> None:
+    sid = a[0] if a else kw.get("sid")
+    last = None
+    while True:
+        await asyncio.sleep(2)
+        j = _scan_load(sid) or {}
+        pr, msg = int(j.get("progress") or 0), str(j.get("msg") or "")
+        if (pr, msg) != last:
+            last = (pr, msg)
+            job.step(1 if pr < 5 else 2 if pr < 98 else 3)
+            job.note(f"{pr} % · {msg}" if msg else f"{pr} %")
+
+
+def _bg_scan_done(a, kw, _res):
+    j = _scan_load(a[0] if a else kw.get("sid")) or {}
+    if j.get("status") == "fertig":
+        d = j.get("dims_mm") or []
+        return "fertig", str(j.get("msg") or "Fertig.") + (f"\n\nGröße: {' × '.join(str(round(x)) for x in d)} mm" if d else "")
+    return "Fehler", str(j.get("msg") or "Hat nicht geklappt.")
+
+
+def _bg_scan_cancel(a, kw):
+    j = _scan_load(a[0] if a else kw.get("sid"))
+    if j and j.get("status") == "läuft":
+        j.update(status="fehler", msg="Von dir beendet.")
+        _scan_save(j)
+        emit("scan3d", _scan_public(j))
+
+
+_bg_wrap("_scan_run", _bg_scan_title, steps=["Fotos vorbereiten", "3D-Modell bauen", "Druckfertig machen"],
+         watch=_bg_scan_watch, summary=_bg_scan_done, on_cancel=_bg_scan_cancel)
+
+
+# ---------------- Dokumente einlesen ----------------
+def _bg_file_title(fid: int) -> str:
+    f = _q("SELECT name FROM files WHERE id=?", (fid,), one=True) or {}
+    return f"„{f.get('name') or 'Datei'}“ einlesen"
+
+
+async def _bg_file_watch(a, kw, job: _BgJob) -> None:
+    fid = a[0] if a else kw.get("fid")
+    _bg_files.add(fid)
+    try:
+        last = ""
+        while True:
+            await asyncio.sleep(1)
+            s = _file_steps.get(fid, "")
+            if s and s != last:
+                last = s
+                job.note(s)
+    finally:
+        _bg_files.discard(fid)
+
+
+def _bg_file_done(a, kw, _res):
+    f = _q("SELECT status, how, name FROM files WHERE id=?", (a[0] if a else kw.get("fid"),), one=True) or {}
+    if f.get("status") == "Fehler":
+        return "Fehler", f"Konnte „{f.get('name')}“ nicht lesen: {f.get('how') or ''}"
+    return "fertig", f"„{f.get('name')}“ ist eingelesen" + (f" ({f['how']})." if f.get("how") else ".")
+
+
+def _bg_file_cancel(a, kw):
+    fid = a[0] if a else kw.get("fid")
+    _q("UPDATE files SET status='Fehler', how='Abgebrochen' WHERE id=? AND status='verarbeite'", (fid,))
+    emit("files", {"id": fid, "status": "Fehler"})
+
+
+_bg_wrap("_file_process", _bg_file_title, watch=_bg_file_watch, summary=_bg_file_done, on_cancel=_bg_file_cancel)
+_bg_wrap("link_add", lambda url, *a, **kw: f"Link einlesen: {str(url)[:120]}", nest=True,
+         summary=lambda a, kw, r: ("Fehler", str(r.get("msg") or r.get("detail") or "")) if isinstance(r, dict) and r.get("ok") is False
+         else str((r or {}).get("msg") or "Link übernommen.") if isinstance(r, dict) else "Erledigt.",
+         on_cancel=lambda a, kw: {"ok": False, "msg": "Abgebrochen."})
+
+
+# ---------------- Lernen und Gedaechtnis ----------------
+_LEARN_NAMES = {"notes": "Notizen", "search": "Websuchen", "docs": "Dokumente", "facts": "neue Fakten", "reread": "neu gelesen",
+                "neu": "neue Einträge", "geordnet": "geordnet", "doppelt": "doppelte zusammengelegt",
+                "sources": "aus Diensten", "termine": "Termine", "gewohnheiten": "Gewohnheiten", "raeume": "Räume"}
+_bg_wrap("learn_once", lambda *a, **kw: "Lernlauf: aus Gesprächen und Diensten lernen", keep="auto",
+         quiet=lambda a, kw, r: _num_sum(r) <= 0, summary=lambda a, kw, r: _kv_text(r, _LEARN_NAMES),
+         on_cancel=lambda a, kw: {})
+_bg_wrap("mem_organize", lambda *a, **kw: "Gedächtnis ordnen", keep="auto", nest=True,
+         quiet=lambda a, kw, r: not (r or {}).get("geordnet") and not (r or {}).get("doppelt"),
+         summary=lambda a, kw, r: _kv_text(r, _LEARN_NAMES),
+         on_cancel=lambda a, kw: {"geordnet": 0, "doppelt": 0, "offen": 0})
+_bg_wrap("learn_sources", lambda *a, **kw: "Aus Diensten lernen (Kalender, Home Assistant)", keep="auto", nest=True,
+         quiet=lambda a, kw, r: _num_sum(r) <= 0, summary=lambda a, kw, r: _kv_text({k: _num_sum(v) for k, v in (r or {}).items()}, _LEARN_NAMES),
+         on_cancel=lambda a, kw: {})
+_bg_wrap("diary_make", lambda day, *a, **kw: f"Tagebuch schreiben: {day.strftime('%d.%m.%Y') if hasattr(day, 'strftime') else day}",
+         keep="auto", quiet=lambda a, kw, r: not r, summary=lambda a, kw, r: str(r or "")[:1500])
+_bg_wrap("ha_auto_analyze", lambda *a, **kw: "Home Assistant: Gewohnheiten auswerten", keep="auto",
+         quiet=lambda a, kw, r: not r, summary=lambda a, kw, r: f"{r} Automationen vorgeschlagen." if r else "Nichts Neues.", on_cancel=lambda a, kw: 0)
+_bg_wrap("mail_watch_once", lambda *a, **kw: "Neue Mails prüfen", keep="auto",
+         quiet=lambda a, kw, r: not r, summary=lambda a, kw, r: f"{r} neue Mails angesehen." if r else "Keine neuen Mails.", on_cancel=lambda a, kw: 0)
+_bg_wrap("ha_todo_sync", lambda *a, **kw: "Aufgabenliste mit Home Assistant abgleichen", keep="auto",
+         quiet=lambda a, kw, r: True, on_cancel=lambda a, kw: _todo)
+_bg_wrap("_conv_update", lambda *a, **kw: "Gespräch zusammenfassen", keep="auto", quiet=lambda a, kw, r: True)
+
+
+# ---------------- Vorschlaege, Zuhoer-Modus, Routinen, Werkzeuge ----------------
+_bg_wrap("_suggest_run", lambda sg, *a, **kw: f"Vorschlag ausführen: {str((sg or {}).get('title') or '')[:100]}",
+         summary=lambda a, kw, r: str(r or "Erledigt."), on_cancel=lambda a, kw: "Abgebrochen.")
+_bg_wrap("_listen_stop", lambda dev, *a, **kw: "Zuhör-Modus auswerten (Notizen, Aufgaben)",
+         keep="auto", quiet=lambda a, kw, r: bool(kw.get("drop") or (len(a) > 2 and a[2]))
+         or "höre gerade nicht" in str((r or {}).get("say") or ""),
+         summary=lambda a, kw, r: str((r or {}).get("say") or "Ausgewertet."),
+         on_cancel=lambda a, kw: {"handled": True, "say": "Auswertung abgebrochen.", "listen": "stop"})
+
+
+_bg_wrap("routine_run", lambda rt, *a, **kw: f"Routine „{str((rt or {}).get('name') or '')[:60]}“", nest=True,
+         summary=lambda a, kw, r: str((r or {}).get("say") or "Ausgeführt.")[:1500],
+         on_cancel=lambda a, kw: {"handled": True, "say": "Routine abgebrochen."})
+
+
+def _bg_tool_sum(a, kw, r):
+    if isinstance(r, dict) and r.get("fehler"):
+        return "Fehler", str(r["fehler"])
+    return _json.dumps(r, ensure_ascii=False, default=str)[:1500] if not isinstance(r, str) else r[:1500]
+
+
+_bg_wrap("tool_run", lambda name, *a, **kw: f"Werkzeug: {name}", nest=True, keep="auto",
+         quiet=lambda a, kw, r: isinstance(r, dict) and bool(r.get("_needs_ok")),  # wartet auf "Ja": erst die Ausfuehrung zaehlt
+         summary=_bg_tool_sum, on_cancel=lambda a, kw: {"fehler": "Von dir beendet."})
 
 
 if __name__ == "__main__":

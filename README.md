@@ -529,6 +529,15 @@ nicht, antwortet Jarvis ganz normal. Einstellungen → Gedächtnis und Lernen �
 viele Gedanken gleichzeitig laufen (Standard 4, weniger bei Fehler 429 der KI). Angehängte Dateien kommen nicht
 automatisch ins Gedächtnis. Technik: `/j/tasks` (Tabellen `tasks`, `thoughts` in `jarvis.db`).
 
+**Alles, was Jarvis von selbst tut, steht auch dort** (markiert mit „⚙ von selbst“): 3D-Modell bauen (mit Fortschritt
+Fotos vorbereiten → Modell bauen → druckfertig machen), Dateien und Links einlesen, Lernläufe (Gedächtnis ordnen,
+aus Kalender/Home Assistant lernen), Tagebuch, neue Mails prüfen, Home-Assistant-Gewohnheiten, Zuhör-Auswertung,
+Vorschläge ausführen, Routinen und jeder Werkzeug-Aufruf (in einer Routine als Teil-Gedanken). Alle lassen sich
+**pausieren** (Jarvis hält vor dem nächsten KI-Aufruf an, gestartete Programme wie die Photogrammetrie werden
+eingefroren) und **beenden**. Kurze Routine-Läufe ohne Ergebnis (z. B. Lernlauf ohne Neues) verschwinden wieder,
+damit die Liste nicht vollläuft; es bleiben höchstens 150 selbst gestartete Gedanken. Updates am PC laufen am PC
+und erscheinen dort nicht.
+
 ### Android-App (ohne DuckDNS, ohne fremde Dienste)
 
 Eigene Android-App: verbindet sich direkt mit der IP und dem Port aus der AMP-Konsole und prüft das
