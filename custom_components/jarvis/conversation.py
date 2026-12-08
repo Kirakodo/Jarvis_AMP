@@ -9,12 +9,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import intent
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import ulid
 
 from .api import JarvisClient, JarvisError
-from .const import DOMAIN
+from .const import device_info
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -33,10 +32,7 @@ class JarvisConversationEntity(conversation.ConversationEntity, conversation.Abs
     def __init__(self, entry: ConfigEntry) -> None:
         self.entry = entry
         self._attr_unique_id = entry.entry_id
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)}, name=entry.title or "Jarvis",
-            manufacturer="Jarvis", model="Jarvis auf dem AMP-Server", entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = device_info(entry)
 
     @property
     def supported_languages(self) -> list[str] | Literal["*"]:

@@ -53,10 +53,11 @@ class JarvisClient:
         else:
             self._ssl = None if verify_ssl else False
 
-    async def _req(self, method: str, json: dict | None = None) -> dict:
+    async def _req(self, method: str, json: dict | None = None, path: str = "/j/ha/assist", data=None,
+                   raw: bool = False):
         try:
             async with self._session.request(
-                method, self._url + "/j/ha/assist", json=json, auth=self._auth, ssl=self._ssl,
+                method, self._url + path, json=json, data=data, auth=self._auth, ssl=self._ssl,
                 headers={"X-Jarvis-Device": "homeassistant"},
                 timeout=aiohttp.ClientTimeout(total=TIMEOUT),
             ) as r:
@@ -66,6 +67,8 @@ class JarvisClient:
                     raise JarvisAuthError("Zu viele Fehlversuche, bitte spaeter erneut")
                 if r.status != 200:
                     raise JarvisError(f"HTTP {r.status}: {(await r.text())[:200]}")
+                if raw:
+                    return await r.read()
                 return await r.json(content_type=None)
         except JarvisError:
             raise
@@ -82,3 +85,26 @@ class JarvisClient:
 
     async def ask(self, text: str, conversation_id: str | None, language: str) -> dict:
         return await self._req("POST", {"text": text, "conversation_id": conversation_id or "", "language": language})
+
+    async def transcribe(self, wav: bytes, language: str = "de") -> str:
+        """Sprache -> Text mit der Spracherkennung von Jarvis (faster-whisper auf dem Server)."""
+        form = aiohttp.FormData()
+        form.add_field("file", wav, filename="ha.wav", content_type="audio/wav")
+        form.add_field("language", (language or "de").split("-")[0])
+        form.add_field("hotword", "Jarvis")
+        d = await self._req("POST", path="/stt", data=form)
+        return str(d.get("text") or "").strip()
+
+    async def voices(self) -> list[dict]:
+        """Installierte Jarvis-Stimmen (Piper) mit Namen."""
+        d = await self._req("GET", path="/voice/catalog")
+        return [v for v in d.get("voices") or [] if v.get("installed")]
+
+    async def speak(self, text: str, voice: str = "", speaker: str = "") -> bytes:
+        """Text -> WAV mit der Stimme von Jarvis."""
+        body: dict = {"text": text}
+        if voice:
+            body["voice"] = voice
+        if speaker:
+            body["speaker"] = speaker
+        return await self._req("POST", body, path="/tts/synthesize", raw=True)
