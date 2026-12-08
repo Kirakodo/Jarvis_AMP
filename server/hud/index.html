@@ -467,6 +467,19 @@
   @media (max-width: 760px) { .s3-body { grid-template-columns: 1fr; padding: 10px 10px 90px; } .s3-form { grid-template-columns: 1fr 110px; } }
 
   /* Geführter Live-Scan */
+  .s3v { position: fixed; inset: 0; z-index: 86; display: none; flex-direction: column; background: radial-gradient(ellipse at 50% 40%, #0d2236, #03070d 75%); }
+  body.s3v-open .s3v { display: flex; }
+  .s3v-top { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: rgba(4,10,18,.78); }
+  .s3v-top h2 { margin: 0; font: 600 14px var(--mono); letter-spacing: .12em; color: var(--accent); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s3v-stage { position: relative; flex: 1; min-height: 0; touch-action: none; cursor: grab; }
+  .s3v-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .s3v-info { position: absolute; left: 10px; top: 8px; font: 500 12px var(--mono); color: var(--muted); pointer-events: none; }
+  .s3v-busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text); background: rgba(0,0,0,.45); font-size: 14px; }
+  .s3v-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; background: rgba(4,10,18,.85); border-top: 1px solid var(--line); }
+  .s3v-bar .grp { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .s3v-bar .lbl { font: 600 11px var(--mono); color: var(--muted); letter-spacing: .08em; }
+  .s3v-bar .small-btn.on { border-color: var(--accent); color: var(--accent); }
+  .s3-item .th { cursor: pointer; }
   .s3l { position: fixed; inset: 0; z-index: 85; display: none; background: #000; }
   body.s3l-open .s3l { display: block; }
   .s3l video, .s3l canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -1724,6 +1737,22 @@
       <h3>MEINE MODELLE</h3>
       <div class="s3-list" id="s3-list"><p class="s3-tip">Noch keine Scans.</p></div>
     </div>
+  </div>
+</section>
+<section class="s3v" id="s3v" role="dialog" aria-label="3D-Modell ansehen">
+  <div class="s3v-top"><h2 id="s3v-title">3D-MODELL</h2>
+    <button class="small-btn" data-act="s3v-reset" title="Ansicht zurücksetzen">Ansicht</button>
+    <button class="icon-btn" data-act="s3v-close" title="Schließen (Esc)"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="s3v-stage" id="s3v-stage"><canvas id="s3v-c"></canvas><div class="s3v-info" id="s3v-info"></div><div class="s3v-busy" id="s3v-busy" hidden>Lädt …</div></div>
+  <div class="s3v-bar">
+    <div class="grp"><span class="lbl">RÄNDER</span>
+      <button class="small-btn" data-act="s3v-smooth" data-v="0">Original</button><button class="small-btn" data-act="s3v-smooth" data-v="1">Glatt</button><button class="small-btn" data-act="s3v-smooth" data-v="2">Glatter</button><button class="small-btn" data-act="s3v-smooth" data-v="3">Sehr glatt</button>
+      <button class="small-btn" data-act="s3v-clean" title="Kleine lose Teile entfernen und Löcher schließen">Krümel weg + Löcher zu</button></div>
+    <div class="grp"><span class="lbl">NEU BAUEN</span>
+      <button class="small-btn" data-act="s3v-rebuild" data-e="auto" title="Mit denselben Fotos und demselben Weg nochmal rechnen">Nochmal</button>
+      <button class="small-btn" data-act="s3v-rebuild" data-e="foto" id="s3v-rb-foto" title="Aus allen Fotos (Photogrammetrie, 10-30 Min)">Aus allen Fotos</button>
+      <button class="small-btn" data-act="s3v-rebuild" data-e="lokal" title="Aus dem besten Foto (KI rät die Rückseite)">Aus bestem Foto</button></div>
+    <div class="grp" id="s3v-dl"></div>
   </div>
 </section>
 <section class="s3l" id="s3l" role="dialog" aria-label="Objekt scannen">
@@ -4115,6 +4144,12 @@ document.addEventListener("click", e => {
   else if (act === "s3-retry") S3.retry(b.dataset.id);
   else if (act === "s3-round") S3.round(b.dataset.id, b.dataset.on === "1");
   else if (act === "s3-del") S3.del(b.dataset.id);
+  else if (act === "s3-view") S3V.open(b.dataset.id);
+  else if (act === "s3v-close") S3V.close();
+  else if (act === "s3v-reset") S3V.reset();
+  else if (act === "s3v-smooth") S3V.fix({ smooth: +b.dataset.v });
+  else if (act === "s3v-clean") S3V.fix({ clean: !b.classList.contains("on") });
+  else if (act === "s3v-rebuild") S3V.rebuild(b.dataset.e);
   else if (act === "wb-close") WB.open(false);
   else if (act === "wb-tab") WB.tab(b.dataset.tab);
   else if (act === "wb-reload") WB.reload();
@@ -6954,11 +6989,12 @@ const S3 = (() => {
     const fname = escapeHtml((j.name || "scan").replace(/[^\w\-. äöüÄÖÜß]/g, "_"));
     const dl = ok ? ["stl", "3mf", "glb"].filter(f => (j.files || []).includes(f))
       .map(f => `<a class="small-btn" href="/j/scan3d/${j.id}/file/${f}" download="${fname}.${f}">${f.toUpperCase()}</a>`).join("") : "";
-    return `<div class="s3-item"><div class="th"${th}>${th ? "" : '<svg class="i"><use href="#i-cube"/></svg>'}</div><div>
+    return `<div class="s3-item"><div class="th"${th}${ok ? ` data-act="s3-view" data-id="${j.id}" title="In 3D ansehen"` : ""}>${th ? "" : '<svg class="i"><use href="#i-cube"/></svg>'}</div><div>
       <h4>${escapeHtml(j.name || "Scan")}</h4>
       <div class="m${err ? " err" : ""}">${escapeHtml(j.msg || "")}</div>
       ${run ? `<div class="s3-bar"><i style="width:${Math.max(2, j.progress || 0)}%"></i></div>` : ""}
       <div class="s3-row">${dl}
+        ${ok ? `<button class="small-btn big" data-act="s3-view" data-id="${j.id}" title="In 3D drehen, glätten, neu bauen">Ansehen</button>` : ""}
         ${ok ? `<button class="small-btn" data-act="s3-size" data-id="${j.id}" title="Andere Größe in mm">Größe</button>` : ""}
         ${ok ? `<button class="small-btn" data-act="s3-round" data-id="${j.id}" data-on="${j.symmetric ? 0 : 1}" title="${j.symmetric ? "Original-Form der KI statt perfekt rund" : "Als rundherum gleich behandeln und perfekt rund ergänzen"}">${j.symmetric ? "Original-Form" : "Rund ergänzen"}</button>` : ""}
         ${err ? `<button class="small-btn" data-act="s3-retry" data-id="${j.id}">Nochmal</button>` : ""}
@@ -7004,6 +7040,8 @@ const S3 = (() => {
     },
     engine: setEngine,
     engineName: () => S.engine,
+    scan: id => S.scans.find(x => x.id === id),
+    reload: () => load(),
     maxShots: () => S.max,
     camOff: () => stopCam(),
     useShots(blobs, meta) { S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; S.sym = !!(meta && meta.symmetric); S.motion = (meta && meta.mode) || ""; blobs.slice(0, S.max).forEach(b => add(b)); renderShots(); },
@@ -7433,6 +7471,137 @@ const S3L = (() => {
   };
 })();
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S3L.isOpen) { e.stopPropagation(); S3L.cancel(); } }, true);
+/* ===== 3D-Ansicht: fertiges Modell (STL) drehen/zoomen, Ränder glätten, neu bauen. Eigenes kleines WebGL, ohne Zusatz-Bibliothek. */
+const S3V = (() => {
+  const S = { id: null, gl: null, prog: null, buf: null, n: 0, rx: -1.0, rz: 0.6, dist: 2.6, panX: 0, panY: 0, ptr: new Map(), pinch: 0, raf: 0, size: 1, center: [0, 0, 0], grid: null, gridN: 0 };
+  const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 mvp; uniform mat3 nm; varying vec3 vn; varying float vz;
+    void main(){ vn = normalize(nm * n); vz = p.z; gl_Position = mvp * vec4(p, 1.0); }`;
+  const FS = `precision mediump float; varying vec3 vn; varying float vz; uniform vec3 col; uniform float lit;
+    void main(){ vec3 l = normalize(vec3(0.4, 0.5, 1.0)); float d = abs(dot(normalize(vn), l));
+      float rim = pow(1.0 - abs(normalize(vn).z), 2.0) * 0.35;
+      gl_FragColor = vec4(lit > 0.5 ? col * (0.28 + 0.72 * d) + vec3(0.13, 0.83, 0.93) * rim : col, 1.0); }`;
+  function sh(gl, t, src) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  function init() {
+    if (S.gl) return true;
+    const c = $("#s3v-c"); const gl = c.getContext("webgl", { antialias: true }); if (!gl) { toast("3D-Ansicht: WebGL geht in diesem Browser nicht"); return false; }
+    const pr = gl.createProgram(); gl.attachShader(pr, sh(gl, gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl, gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr);
+    S.gl = gl; S.prog = pr; S.buf = gl.createBuffer(); S.grid = gl.createBuffer();
+    gl.getExtension("OES_element_index_uint");
+    const st = $("#s3v-stage");
+    st.addEventListener("pointerdown", e => { st.setPointerCapture(e.pointerId); S.ptr.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button }); S.pinch = 0; });
+    st.addEventListener("pointermove", e => {
+      const o = S.ptr.get(e.pointerId); if (!o) return;
+      const dx = e.clientX - o.x, dy = e.clientY - o.y; o.x = e.clientX; o.y = e.clientY;
+      if (S.ptr.size === 2) { const [a, b] = [...S.ptr.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (S.pinch) S.dist = Math.max(0.6, Math.min(8, S.dist * S.pinch / d)); S.pinch = d; }
+      else if (o.b === 2 || e.shiftKey) { S.panX += dx * S.dist / 600; S.panY -= dy * S.dist / 600; }
+      else { S.rz += dx * 0.01; S.rx = Math.max(-3.1, Math.min(0.1, S.rx + dy * 0.01)); }
+      draw();
+    });
+    const up = e => { S.ptr.delete(e.pointerId); S.pinch = 0; };
+    st.addEventListener("pointerup", up); st.addEventListener("pointercancel", up);
+    st.addEventListener("contextmenu", e => e.preventDefault());
+    st.addEventListener("wheel", e => { e.preventDefault(); S.dist = Math.max(0.6, Math.min(8, S.dist * (e.deltaY > 0 ? 1.1 : 0.9))); draw(); }, { passive: false });
+    window.addEventListener("resize", () => S.id && draw());
+    return true;
+  }
+  function parseStl(buf) {
+    const dv = new DataView(buf), nt = dv.getUint32(80, true);
+    if (84 + nt * 50 !== buf.byteLength) throw new Error("STL nicht lesbar");
+    const out = new Float32Array(nt * 18); let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < nt; i++) {
+      const o = 84 + i * 50, v = [];
+      for (let k = 0; k < 3; k++) { const q = [dv.getFloat32(o + 12 + k * 12, true), dv.getFloat32(o + 16 + k * 12, true), dv.getFloat32(o + 20 + k * 12, true)]; v.push(q);
+        for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], q[a]); hi[a] = Math.max(hi[a], q[a]); } }
+      const e1 = [v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]], e2 = [v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]];
+      let nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0]; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+      for (let k = 0; k < 3; k++) out.set([v[k][0], v[k][1], v[k][2], nx, ny, nz], i * 18 + k * 6);
+    }
+    return { data: out, n: nt * 3, lo, hi };
+  }
+  function mul(a, b) { const r = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; r[i * 4 + j] = s; } return r; }
+  function rotX(t) { const c = Math.cos(t), s = Math.sin(t); return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]); }
+  function rotZ(t) { const c = Math.cos(t), s = Math.sin(t); return new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); }
+  function tr(x, y, z) { return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]); }
+  function persp(f, a, n, fa) { const t = 1 / Math.tan(f / 2); return new Float32Array([t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0]); }
+  function draw() {
+    cancelAnimationFrame(S.raf);
+    S.raf = requestAnimationFrame(() => {
+      const gl = S.gl, c = gl.canvas, dpr = Math.min(2, devicePixelRatio || 1);
+      const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+      if (!S.n) return;
+      const k = 1 / S.size;   // Modell auf Einheitsgröße
+      const model = mul(new Float32Array([k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1]), tr(-S.center[0], -S.center[1], -S.center[2]));
+      const view = mul(tr(S.panX, S.panY, -S.dist), mul(rotX(S.rx), rotZ(S.rz)));
+      const mv = mul(view, model), mvp = mul(persp(0.8, w / h, 0.05, 50), mv);
+      const nm = new Float32Array([mv[0], mv[1], mv[2], mv[4], mv[5], mv[6], mv[8], mv[9], mv[10]]);
+      gl.useProgram(S.prog);
+      const P = gl.getAttribLocation(S.prog, "p"), N = gl.getAttribLocation(S.prog, "n");
+      gl.uniformMatrix4fv(gl.getUniformLocation(S.prog, "mvp"), false, mvp); gl.uniformMatrix3fv(gl.getUniformLocation(S.prog, "nm"), false, nm);
+      // Druckplatte als Gitter
+      gl.bindBuffer(gl.ARRAY_BUFFER, S.grid); gl.enableVertexAttribArray(P); gl.vertexAttribPointer(P, 3, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(N); gl.vertexAttribPointer(N, 3, gl.FLOAT, false, 24, 12);
+      gl.uniform3f(gl.getUniformLocation(S.prog, "col"), 0.1, 0.32, 0.4); gl.uniform1f(gl.getUniformLocation(S.prog, "lit"), 0); gl.drawArrays(gl.LINES, 0, S.gridN);
+      gl.bindBuffer(gl.ARRAY_BUFFER, S.buf); gl.vertexAttribPointer(P, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(N, 3, gl.FLOAT, false, 24, 12);
+      gl.uniform3f(gl.getUniformLocation(S.prog, "col"), 0.82, 0.86, 0.9); gl.uniform1f(gl.getUniformLocation(S.prog, "lit"), 1); gl.drawArrays(gl.TRIANGLES, 0, S.n);
+    });
+  }
+  function makeGrid(lo, hi) {
+    const ext = Math.max(hi[0] - lo[0], hi[1] - lo[1]) * 0.8 + 10, step = Math.pow(10, Math.floor(Math.log10(ext / 2))) || 10;
+    const cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2, a = []; const n = Math.ceil(ext / step);
+    for (let i = -n; i <= n; i++) { a.push(cx + i * step, cy - n * step, 0, 0, 0, 1, cx + i * step, cy + n * step, 0, 0, 0, 1, cx - n * step, cy + i * step, 0, 0, 0, 1, cx + n * step, cy + i * step, 0, 0, 0, 1); }
+    S.gl.bindBuffer(S.gl.ARRAY_BUFFER, S.grid); S.gl.bufferData(S.gl.ARRAY_BUFFER, new Float32Array(a), S.gl.STATIC_DRAW); S.gridN = a.length / 6;
+  }
+  function ui(j) {
+    $("#s3v-title").textContent = (j.name || "3D-Modell").toUpperCase();
+    const d = j.dims_mm || [0, 0, 0];
+    $("#s3v-info").textContent = `${d.map(v => (Math.round(v * 10) / 10).toLocaleString("de-DE")).join(" × ")} mm · ${(j.triangles || 0).toLocaleString("de-DE")} Dreiecke · ${j.engine === "foto" ? "aus allen Fotos" : j.engine === "lokal" ? "aus 1 Foto" : "Meshy"}`;
+    document.querySelectorAll('[data-act="s3v-smooth"]').forEach(b => b.classList.toggle("on", +b.dataset.v === (j.smooth || 0)));
+    const cl = $('[data-act="s3v-clean"]'); cl.classList.toggle("on", !!j.clean);
+    $("#s3v-rb-foto").hidden = (j.images || 0) < 12;
+    $("#s3v-dl").innerHTML = ["stl", "3mf"].filter(f => (j.files || []).includes(f)).map(f => `<a class="small-btn" href="/j/scan3d/${j.id}/file/${f}?v=${Date.now()}" download="${escapeHtml((j.name || "scan").replace(/[^\w\-. äöüÄÖÜß]/g, "_"))}.${f}">${f.toUpperCase()}</a>`).join("");
+  }
+  async function loadModel() {
+    $("#s3v-busy").hidden = false; $("#s3v-busy").textContent = "Lädt …";
+    try {
+      const r = await fetch(`/j/scan3d/${S.id}/file/stl?v=${Date.now()}`, { cache: "no-store" }); if (!r.ok) throw new Error("Modell nicht gefunden");
+      const m = parseStl(await r.arrayBuffer());
+      S.gl.bindBuffer(S.gl.ARRAY_BUFFER, S.buf); S.gl.bufferData(S.gl.ARRAY_BUFFER, m.data, S.gl.STATIC_DRAW); S.n = m.n;
+      S.center = [(m.lo[0] + m.hi[0]) / 2, (m.lo[1] + m.hi[1]) / 2, (m.lo[2] + m.hi[2]) / 2];
+      S.size = Math.max(m.hi[0] - m.lo[0], m.hi[1] - m.lo[1], m.hi[2] - m.lo[2]) || 1;
+      makeGrid(m.lo.map(v => v), m.hi.map(v => v));
+      // Gitter liegt bei z = 0, Modell steht darauf
+      $("#s3v-busy").hidden = true; draw();
+    } catch (e) { $("#s3v-busy").textContent = "3D-Ansicht: " + e.message; }
+  }
+  return {
+    async open(id) {
+      const j = S3.scan(id); if (!j) return;
+      S.id = id; document.body.classList.add("s3v-open"); if (!init()) { this.close(); return; }
+      ui(j); await loadModel();
+    },
+    close() { S.id = null; S.n = 0; document.body.classList.remove("s3v-open"); },
+    reset() { Object.assign(S, { rx: -1.0, rz: 0.6, dist: 2.6, panX: 0, panY: 0 }); draw(); },
+    async fix(body) {
+      if (!S.id) return;
+      $("#s3v-busy").hidden = false; $("#s3v-busy").textContent = "Überarbeitet das Modell …";
+      try {
+        const r = await jpost(`/j/scan3d/${S.id}/fix`, body); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+        ui(j); await loadModel(); S3.reload();
+      } catch (e) { $("#s3v-busy").hidden = true; toast("Nachbessern: " + e.message); }
+    },
+    async rebuild(engine) {
+      if (!S.id) return;
+      const what = { auto: "nochmal genauso", foto: "aus allen Fotos (10 bis 30 Minuten)", lokal: "aus dem besten Foto" }[engine] || "";
+      if (!(await jConfirm(`Modell ${what} neu bauen? Das jetzige wird ersetzt.`))) return;
+      const r = await jpost(`/j/scan3d/${S.id}/rebuild`, { engine }); const j = await r.json();
+      if (!r.ok) { toast("Neu bauen: " + (j.detail || "Fehler")); return; }
+      this.close(); S3.reload(); toast("Jarvis baut das Modell neu. Er meldet sich, wenn es fertig ist.");
+    },
+    get isOpen() { return !!S.id; },
+  };
+})();
+document.addEventListener("keydown", e => { if (e.key === "Escape" && S3V.isOpen) { e.stopPropagation(); S3V.close(); } }, true);
 </script>
 <script>
 /* ================= Aufgeräumtes Menü + HUD-Designer =================

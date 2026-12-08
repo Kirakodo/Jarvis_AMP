@@ -10895,7 +10895,7 @@ def _scan_save(job: dict) -> None:
 
 def _scan_public(job: dict) -> dict:
     keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
-            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used", "auto", "note")
+            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used", "auto", "note", "smooth", "clean", "th_task")
     return {k: job.get(k) for k in keys}
 
 
@@ -11019,6 +11019,22 @@ def _scan_export(job: dict) -> None:
         trimesh.repair.fill_holes(mesh)
     except Exception:  # noqa: BLE001
         pass
+    # Nachbessern (in der 3D-Ansicht einstellbar): Krümel weg, Löcher zu, glätten
+    if job.get("clean"):
+        parts = mesh.split(only_watertight=False)
+        if len(parts) > 1:
+            big = max(q.area for q in parts)
+            mesh = trimesh.util.concatenate([q for q in parts if q.area >= 0.05 * big])
+        try:
+            trimesh.repair.fill_holes(mesh)
+        except Exception:  # noqa: BLE001
+            pass
+    lvl = int(job.get("smooth") or 0)
+    if lvl > 0:
+        try:
+            trimesh.smoothing.filter_taubin(mesh, lamb=0.5, nu=-0.53, iterations=6 * lvl)
+        except Exception:  # noqa: BLE001
+            pass
     job["symmetric"] = False
     if not job.get("round_off"):
         rund = _scan_round(mesh, bool(job.get("sym_hint")))
@@ -11050,6 +11066,86 @@ async def _meshy(method: str, path: str, key: str, body: dict | None = None) -> 
     return r.json()
 
 
+# Jeder Modell-Bau läuft als Gedanke (Menü „Gedanken“, Gehirn): Schritte je Weg, mit Prozent-Grenze bis wann er läuft
+SCAN_STEPS = {
+    "foto": [("Fotos vorbereiten", 3), ("Kamera-Positionen finden (COLMAP)", 40), ("Dichte Punktwolke rechnen (OpenMVS)", 82),
+             ("3D-Netz bauen", 96), ("Objekt aus der Umgebung schneiden", 98), ("Druckfertig machen (STL, 3MF)", 101)],
+    "lokal": [("3D-KI laden", 15), ("Objekt freistellen", 25), ("Form aus dem Foto bauen", 97), ("Druckfertig machen (STL, 3MF)", 101)],
+    "meshy": [("Fotos an Meshy senden", 3), ("Meshy baut das Modell", 96), ("Modell laden", 98), ("Druckfertig machen (STL, 3MF)", 101)],
+}
+
+
+def _scan_th_start(job: dict) -> None:
+    """Gedanke für diesen Bau anlegen (neu bei jedem Start/Neu-Bauen)."""
+    if PREFS_UPSTREAM:
+        return
+    try:
+        tid = _q("INSERT INTO tasks(ts, device, text, files, status) VALUES(?, ?, ?, '[]', 'denkt')",
+                 (time.time(), "3D-Scan", f"3D-Modell bauen: {job.get('name') or 'Scan'} ({job.get('images') or '?'} Fotos)"))
+    except Exception:  # noqa: BLE001 - Gedanken-Tabelle fehlt: dann eben ohne
+        return
+    job["th_task"], job["th_eng"] = tid, None
+    _scan_th_steps(job)
+    emit("task", {"id": tid, "status": "denkt"})
+
+
+def _scan_th_steps(job: dict) -> None:
+    tid, eng = job.get("th_task"), job.get("engine") or "lokal"
+    if not tid or job.get("th_eng") == eng:
+        return
+    now = time.time()
+    if job.get("th_eng"):  # Weg gewechselt (z. B. Fotos passten nicht zusammen): alte offene Schritte abbrechen
+        _q("UPDATE thoughts SET status='abgebrochen', output=?, ended=? WHERE task=? AND status IN ('wartet', 'denkt')",
+           (job.get("note") or "Weg gewechselt", now, tid))
+    base = int((_q("SELECT MAX(n) AS m FROM thoughts WHERE task=?", (tid,), one=True) or {}).get("m") or 0)
+    for i, (title, _) in enumerate(SCAN_STEPS.get(eng, SCAN_STEPS["lokal"]), 1):
+        _q("INSERT INTO thoughts(task, n, kind, title, prompt, deps, web) VALUES(?, ?, 'schritt', ?, '', '[]', 0)", (tid, base + i, title))
+    job["th_eng"], job["th_base"] = eng, base
+
+
+def _scan_th_sync(job: dict) -> None:
+    """Fortschritt des Baus auf die Gedanken-Schritte spiegeln."""
+    tid = job.get("th_task")
+    if not tid or PREFS_UPSTREAM:
+        return
+    try:
+        _scan_th_steps(job)
+        base, now, st = int(job.get("th_base") or 0), time.time(), job.get("status")
+        steps = SCAN_STEPS.get(job.get("th_eng") or "lokal", SCAN_STEPS["lokal"])
+        prog = int(job.get("progress") or 0)
+        cur = next((i for i, (_, b) in enumerate(steps, 1) if prog < b), len(steps))
+        for t in _q("SELECT * FROM thoughts WHERE task=? AND n>? ORDER BY n", (tid, base)):
+            k = t["n"] - base
+            if st == "fertig" or k < cur:
+                want = "fertig"
+            elif k == cur:
+                want = "Fehler" if st == "fehler" else "abgebrochen" if st == "gestoppt" else "denkt"
+            else:
+                want = "abgebrochen" if st in ("fehler", "gestoppt") else "wartet"
+            kw = {}
+            if t["status"] != want:
+                kw["status"] = want
+                if want in ("denkt", "fertig", "Fehler") and not t["started"]:
+                    kw["started"] = now
+                if want in ("fertig", "Fehler", "abgebrochen"):
+                    kw["ended"] = now
+            if k == cur and job.get("msg"):
+                kw["output"] = str(job["msg"])[:2000]
+            if kw:
+                _thought_set(t["id"], **kw)
+                emit("thought", {"task": tid, "id": t["id"], "status": kw.get("status", t["status"])})
+        if st in ("fertig", "fehler", "gestoppt"):
+            res = str(job.get("msg") or "")
+            if st == "fertig":
+                res = f"{res}\nDateien: STL und 3MF unter 3D-Scan → Meine Modelle."
+            _q("UPDATE tasks SET status=?, result=?, ended=? WHERE id=?",
+               ({"fertig": "fertig", "fehler": "Fehler", "gestoppt": "abgebrochen"}[st], res, now, tid))
+            _task_jobs.pop(tid, None)
+            emit("task", {"id": tid, "status": st})
+    except Exception:  # noqa: BLE001 - Gedanken sind nur Anzeige, der Bau läuft weiter
+        pass
+
+
 async def _scan_run(sid: str) -> None:
     job = _scan_load(sid)
     if not job:
@@ -11059,7 +11155,15 @@ async def _scan_run(sid: str) -> None:
     def upd(**kw) -> None:
         job.update(kw)
         _scan_save(job)
+        _scan_th_sync(job)
         emit("scan3d", _scan_public(job))
+
+    if not job.get("th_task") or (_q("SELECT status FROM tasks WHERE id=?", (job["th_task"],), one=True) or {}).get("status") != "denkt":
+        _scan_th_start(job)
+        _scan_save(job)
+    me = asyncio.current_task()
+    if job.get("th_task") and me:
+        _task_jobs[job["th_task"]] = me   # „Stoppen“ im Menü Gedanken stoppt den Bau
 
     try:
         if job.get("engine") in ("lokal", "foto"):
@@ -11091,7 +11195,9 @@ async def _scan_run(sid: str) -> None:
         if not key:
             raise RuntimeError("Kein Meshy-Schlüssel. Einstellungen → Verbindungen → 3D-Scan.")
         if not job.get("task"):
-            imgs = sorted(p.glob("foto-*"))
+            imgs = sorted(p.glob("foto-*"), key=lambda x: int(_re.sub(r"\D", "", x.stem) or 0))
+            if len(imgs) > SCAN_MAX_IMAGES:  # Meshy nimmt höchstens 4: gleichmäßig rundum verteilt
+                imgs = [imgs[int(i * len(imgs) / SCAN_MAX_IMAGES)] for i in range(SCAN_MAX_IMAGES)]
             uris = [await asyncio.to_thread(_scan_image_data_uri, f.read_bytes()) for f in imgs]
             opts = {"should_remesh": True, "topology": "triangle", "target_polycount": 100000,
                     "should_texture": bool(job.get("texture")), "enable_pbr": False}
@@ -11142,6 +11248,13 @@ async def _scan_run(sid: str) -> None:
         announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
     except ImportError:
         upd(status="fehler", msg="Auf dem Server fehlt das Paket „trimesh“. In AMP: Stop, Update, Start.")
+    except asyncio.CancelledError:
+        if p.exists():  # gestoppt (nicht gelöscht)
+            upd(status="fehler", msg="Gestoppt. Mit „Nochmal“ neu starten.")
+            _scan_th_sync({**job, "status": "gestoppt"})
+        elif job.get("th_task"):
+            _scan_th_sync({**job, "status": "gestoppt", "msg": "Scan gelöscht"})
+        raise
     except Exception as exc:  # noqa: BLE001
         upd(status="fehler", msg=str(exc)[:300])
     finally:
@@ -11314,6 +11427,66 @@ async def scan3d_round(sid: str, request: Request):
     if on and not job.get("symmetric"):
         job["msg"] += " · nicht rund genug zum Ergänzen"
     _scan_save(job)
+    return JSONResponse(_scan_public(job))
+
+
+@app.post("/j/scan3d/{sid}/fix")
+async def scan3d_fix(sid: str, request: Request):
+    """Fertiges Modell nachbessern: smooth 0-3 (Ränder glätten), clean (Krümel weg, Löcher schließen). Ohne neu zu rechnen."""
+    job = _scan_load(sid)
+    if not job or job.get("status") != "fertig":
+        return JSONResponse({"detail": "Scan nicht fertig"}, status_code=400)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    if "smooth" in d:
+        try:
+            job["smooth"] = max(0, min(3, int(d["smooth"])))
+        except (TypeError, ValueError):
+            pass
+    if "clean" in d:
+        job["clean"] = bool(d["clean"])
+    try:
+        await asyncio.to_thread(_scan_export, job)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=500)
+    job["msg"] = _scan_done_msg(job)
+    _scan_save(job)
+    emit("scan3d", _scan_public(job))
+    return JSONResponse(_scan_public(job))
+
+
+@app.post("/j/scan3d/{sid}/rebuild")
+async def scan3d_rebuild(sid: str, request: Request):
+    """Modell neu bauen: engine = "auto" (wie beim ersten Mal), "foto" (alle Fotos), "lokal" (bestes Foto) oder "meshy"."""
+    job, p = _scan_load(sid), _scan_path(sid)
+    if not job or not p or job.get("status") == "läuft":
+        return JSONResponse({"detail": "Scan läuft noch oder fehlt"}, status_code=400)
+    try:
+        eng = str((await request.json()).get("engine") or "auto")
+    except Exception:  # noqa: BLE001
+        eng = "auto"
+    n = len(list(p.glob("foto-*")))
+    if eng == "auto":
+        eng = job.get("first_engine") or job.get("engine") or "lokal"
+    if eng == "foto" and (n < SCAN_PHOTO_MIN or not _scan_photo_ok()):
+        return JSONResponse({"detail": f"Für „alle Fotos“ braucht es mindestens {SCAN_PHOTO_MIN} Fotos und die Photogrammetrie (installiert?). Dieser Scan hat {n}."}, status_code=400)
+    if eng == "lokal" and not _scan_local_ok():
+        return JSONResponse({"detail": "Der lokale 3D-Scan ist nicht installiert."}, status_code=400)
+    if eng == "meshy" and not _secrets_load().get("meshy_key"):
+        return JSONResponse({"detail": "Kein Meshy-Schlüssel eingetragen."}, status_code=400)
+    if eng not in ("foto", "lokal", "meshy"):
+        return JSONResponse({"detail": "Unbekannter Weg"}, status_code=400)
+    job.setdefault("first_engine", job.get("engine"))
+    for f in list(p.glob("model.*")) + list(p.glob("pgm-*")):
+        if f.is_file() and f.name != "model.png":
+            f.unlink(missing_ok=True)
+    for k in ("task", "kind", "note", "dims_mm", "triangles", "images_used"):
+        job.pop(k, None)
+    job.update(engine=eng, status="läuft", progress=1, msg="Baut neu …", files=[], auto=False)
+    _scan_save(job)
+    _scan_start(sid)
     return JSONResponse(_scan_public(job))
 
 

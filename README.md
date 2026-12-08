@@ -145,6 +145,14 @@ So geht's:
 5. Jarvis meldet „Dein 3D-Modell ist fertig“. Unter „Meine Modelle“ **STL** oder **3MF** laden und im Slicer öffnen
    (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura). **Größe** ändert die mm nachträglich.
 
+**Modell ansehen und nachbessern:** Bei jedem fertigen Modell **Ansehen** (oder aufs Vorschaubild tippen) öffnet eine
+3D-Ansicht: mit Maus oder Finger drehen, Mausrad oder zwei Finger zoomen, rechte Maustaste/Shift verschieben. Unten:
+**Ränder** Original / Glatt / Glatter / Sehr glatt, **Krümel weg + Löcher zu** (kleine lose Teile entfernen, Löcher
+schließen), **Neu bauen** nochmal, aus allen Fotos oder aus dem besten Foto, dazu STL/3MF laden.
+
+**Als Gedanke:** Jeder Modell-Bau erscheint unter **Gedanken** mit seinen Schritten (z. B. Kamera-Positionen finden,
+Punktwolke rechnen, Netz bauen, druckfertig machen). Dort sieht man, was gerade läuft, und kann ihn **stoppen**.
+
 **Runde Objekte (Mülleimer, Vase, Becher, Dose):** Jarvis prüft bei jedem Scan automatisch, ob das Objekt rundherum
 gleich ist. Dann baut er es als perfekt runden Körper neu, die nicht gezeigten Seiten ergänzt er selbst. Du musst also
 nicht alle Seiten zeigen. Der Live-Scan merkt es schon beim Filmen (Ansichten sehen gleich aus) und sagt „Sieht rundum
