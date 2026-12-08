@@ -1,0 +1,42 @@
+# Home-Assistant-Integration (custom_components/jarvis) als eigenes Release bereitstellen.
+# HACS meldet nur dann ein Update, wenn es ein neues Release gibt – also nur, wenn sich die
+# Integration ändert und ihre Version in custom_components/jarvis/manifest.json erhöht wurde.
+# Andere Änderungen in main (HUD, Server, App) lösen in Home Assistant kein Update aus.
+name: HA-Integration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "custom_components/jarvis/**"
+      - "hacs.json"
+      - ".github/workflows/ha-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ha-integration
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release für die neue Version anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(python3 -c "import json;print(json.load(open('custom_components/jarvis/manifest.json'))['version'])")
+          TAG="ha-v$VER"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG gibt es schon. Für ein Update in Home Assistant die Version in manifest.json erhöhen."
+            exit 0
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest \
+            --title "Jarvis für Home Assistant $VER" \
+            --notes "Home-Assistant-Integration Jarvis $VER (Gesprächsagent, Spracherkennung, Stimme). In HACS aktualisieren und Home Assistant neu starten."
+          echo "Release $TAG angelegt."
