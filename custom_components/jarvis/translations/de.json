@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Jarvis verbinden",
+        "description": "Die Angaben stehen in der AMP-Konsole von Jarvis (Zeile \"Jarvis ist bereit\" und \"Fingerabdruck\").",
+        "data": {
+          "url": "Adresse von Jarvis",
+          "password": "HUD-Passwort",
+          "fingerprint": "Fingerabdruck (SHA-256)",
+          "verify_ssl": "Zertifikat prüfen"
+        },
+        "data_description": {
+          "url": "Genau wie in der AMP-Konsole, mit https:// und Port.",
+          "fingerprint": "Bei eigenem Zertifikat von Jarvis hier einfügen. Leer lassen bei echtem Zertifikat (Let's Encrypt).",
+          "verify_ssl": "Nur ausschalten, wenn kein Fingerabdruck eingetragen ist und das Zertifikat nicht geprüft werden kann."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Jarvis ist unter dieser Adresse nicht erreichbar.",
+      "invalid_auth": "Passwort falsch (oder Adresse nach zu vielen Fehlversuchen kurz gesperrt).",
+      "cert": "Zertifikat passt nicht. Fingerabdruck aus der AMP-Konsole prüfen.",
+      "bad_fingerprint": "Der Fingerabdruck muss 64 Hex-Zeichen haben (Doppelpunkte sind egal)."
+    },
+    "abort": {
+      "already_configured": "Diese Jarvis-Adresse ist schon eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Jarvis-Verbindung ändern",
+        "data": {
+          "url": "Adresse von Jarvis",
+          "password": "HUD-Passwort",
+          "fingerprint": "Fingerabdruck (SHA-256)",
+          "verify_ssl": "Zertifikat prüfen"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Jarvis ist unter dieser Adresse nicht erreichbar.",
+      "invalid_auth": "Passwort falsch.",
+      "cert": "Zertifikat passt nicht. Fingerabdruck aus der AMP-Konsole prüfen.",
+      "bad_fingerprint": "Der Fingerabdruck muss 64 Hex-Zeichen haben."
+    }
+  }
+}

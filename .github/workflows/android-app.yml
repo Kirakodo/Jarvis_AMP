@@ -82,9 +82,9 @@ jobs:
           NOTE="Jarvis-App 1.0.${GITHUB_RUN_NUMBER} (Branch ${GITHUB_REF_NAME}, $(date -u +%Y-%m-%d)). jarvis.apk am Handy öffnen und installieren. jarvis-uhr.apk ist für Wear-OS-Uhren (Galaxy Watch, Pixel Watch)."
           if gh release view android-app >/dev/null 2>&1; then
             gh release upload android-app "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --clobber
-            gh release edit android-app --notes "$NOTE"
+            gh release edit android-app --notes "$NOTE" --prerelease  # Vorabversion: HACS nimmt sonst dieses Release statt main
           else
-            gh release create android-app "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --title "Jarvis Android-App" --notes "$NOTE" --target "$GITHUB_SHA"
+            gh release create android-app "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --title "Jarvis Android-App" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
           fi
 
       - name: Auf die eigene Website hochladen (<Ordner>/downloads/jarvis.apk)
