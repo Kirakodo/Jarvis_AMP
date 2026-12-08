@@ -33,7 +33,18 @@ def fail(text: str) -> None:
     sys.exit(2)
 
 
-def run(cmd: list[str], log: Path, p0: int, p1: int, text: str, est: float, env: dict) -> None:
+def why(log: Path) -> str:
+    """Die aussagekräftigen Zeilen aus dem Protokoll: Abbruchgrund (glog „F…“, Check failed, terminate) statt Stapel."""
+    try:
+        lines = [x.strip() for x in log.read_text("utf-8", "replace").splitlines() if x.strip() and not x.startswith("$ ")]
+    except OSError:
+        return ""
+    key = [x for x in lines if any(k in x for k in ("Check failed", "terminate called", "what():", "bad_alloc", "ERROR", "Error:"))
+           or (len(x) > 5 and x[0] in "FE" and x[1:5].isdigit())]
+    return " | ".join((key[-3:] if key else lines[-4:]))[-300:]
+
+
+def run(cmd: list[str], log: Path, p0: int, p1: int, text: str, est: float, env: dict, soft: bool = False) -> bool:
     """Programm starten, Fortschritt grob nach Zeit schaetzen (die Programme melden selbst nichts Brauchbares)."""
     say(p0, text)
     with log.open("ab") as lf:
@@ -50,12 +61,28 @@ def run(cmd: list[str], log: Path, p0: int, p1: int, text: str, est: float, env:
                 last = p
                 say(p, text)
     if proc.returncode != 0:
-        tail = ""
-        try:
-            tail = " | ".join(x.strip() for x in log.read_text("utf-8", "replace").splitlines()[-6:] if x.strip() and not x.startswith("$ "))[-240:]
-        except OSError:
-            pass
-        fail(f"{Path(cmd[0]).name} ist fehlgeschlagen ({proc.returncode}): {tail[-240:]}")
+        if soft:
+            return False
+        step = cmd[1] if Path(cmd[0]).name == "colmap" and len(cmd) > 1 else Path(cmd[0]).name
+        fail(f"{step} ist fehlgeschlagen ({proc.returncode}): {why(log)}")
+    return True
+
+
+def colmap_opts(colmap: str, sub: str, env: dict) -> str:
+    """Hilfe-Text eines COLMAP-Befehls (die Namen der Optionen haben sich zwischen Versionen geändert)."""
+    try:
+        return subprocess.run([colmap, sub, "-h"], capture_output=True, text=True, env=env, timeout=60).stdout
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def gpu_off(help_text: str, new: str, old: str) -> list[str]:
+    """CPU erzwingen: neue Namen (COLMAP 3.12+/4: FeatureExtraction.use_gpu), sonst alte (SiftExtraction.use_gpu)."""
+    if f"--{new}.use_gpu" in help_text:
+        return [f"--{new}.use_gpu", "0"]
+    if f"--{old}.use_gpu" in help_text:
+        return [f"--{old}.use_gpu", "0"]
+    return []
 
 
 def best_model(sparse: Path) -> Path | None:
@@ -112,6 +139,7 @@ def main() -> None:
     env = dict(os.environ)
     env.setdefault("OMP_NUM_THREADS", str(thr))
     env["QT_QPA_PLATFORM"] = "offscreen"  # COLMAP ohne Bildschirm
+    env.pop("DISPLAY", None)
     lib = bind.parent / "lib"
     if lib.is_dir():
         env["LD_LIBRARY_PATH"] = f"{lib}:{env.get('LD_LIBRARY_PATH', '')}".rstrip(":")
@@ -122,11 +150,40 @@ def main() -> None:
     colmap = str(tools["colmap"])
     sec = n_img * 6  # grobe Zeitschaetzung je Schritt
 
-    # 1) Kamera-Positionen (nur Sparse, die dichte COLMAP-Rechnung braucht eine Grafikkarte)
-    run([colmap, "automatic_reconstructor", "--workspace_path", str(work), "--image_path", str(img),
-         "--use_gpu", "0", "--dense", "0", "--quality", a.quality, "--single_camera", "1",
-         "--num_threads", str(thr)], log, 3, 35, "Sucht gleiche Punkte auf den Fotos …", sec * 2, env)
-    model = best_model(work / "sparse")
+    # 1) Kamera-Positionen in Einzelschritten, alles auf der CPU (Server ohne Grafikkarte und ohne Bildschirm).
+    #    automatic_reconstructor ist hier abgestürzt (SIFT-Thread, Abbruch -6), darum alles einzeln mit festen Optionen.
+    db, sparse = work / "database.db", work / "sparse"
+    sparse.mkdir()
+    hx = colmap_opts(colmap, "feature_extractor", env)
+    hm = colmap_opts(colmap, "exhaustive_matcher", env)
+    size = {"low": 1200, "medium": 1600, "high": 2400}[a.quality]
+    nfeat = {"low": 4096, "medium": 8192, "high": 12000}[a.quality]
+    def size_opt(sz: int) -> list[str]:
+        for k in ("FeatureExtraction.max_image_size", "SiftExtraction.max_image_size"):
+            if f"--{k}" in hx:
+                return [f"--{k}", str(sz)]
+        return []
+    def thr_opt(h: str, n: int, new: str, old: str) -> list[str]:
+        for k in (f"{new}.num_threads", f"{old}.num_threads"):
+            if f"--{k}" in h:
+                return [f"--{k}", str(n)]
+        return []
+    ext = [colmap, "feature_extractor", "--database_path", str(db), "--image_path", str(img),
+           "--ImageReader.single_camera", "1", "--ImageReader.camera_model", "SIMPLE_RADIAL",
+           *gpu_off(hx, "FeatureExtraction", "SiftExtraction")]
+    if "--SiftExtraction.max_num_features" in hx:
+        ext += ["--SiftExtraction.max_num_features", str(nfeat)]
+    # Viele Threads mit großen Bildern brauchen viel Arbeitsspeicher: höchstens 4, beim zweiten Versuch 1 und kleiner
+    if not run(ext + size_opt(size) + thr_opt(hx, min(thr, 4), "FeatureExtraction", "SiftExtraction"),
+               log, 3, 14, "Sucht markante Punkte auf den Fotos …", sec, env, soft=True):
+        db.unlink(missing_ok=True)
+        run(ext + size_opt(1200) + thr_opt(hx, 1, "FeatureExtraction", "SiftExtraction"),
+            log, 3, 14, "Sucht markante Punkte (sparsamer zweiter Versuch) …", sec * 2, env)
+    run([colmap, "exhaustive_matcher", "--database_path", str(db), *gpu_off(hm, "FeatureMatching", "SiftMatching"),
+         *thr_opt(hm, thr, "FeatureMatching", "SiftMatching")], log, 14, 24, "Vergleicht die Fotos miteinander …", sec, env)
+    run([colmap, "mapper", "--database_path", str(db), "--image_path", str(img), "--output_path", str(sparse),
+         "--Mapper.num_threads", str(thr)], log, 24, 38, "Berechnet, wo die Kamera stand …", sec, env)
+    model = best_model(sparse)
     if not model:
         fail("Die Fotos passen nicht zusammen. Mehr Fotos mit Überlappung machen (kleine Schritte, Objekt immer im Bild, "
              "Hintergrund mit Struktur, nicht spiegelnd).")
