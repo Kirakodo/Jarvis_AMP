@@ -116,11 +116,17 @@ Zwei Wege, wählbar auf der Seite:
 
 - **Lokal** (Standard): läuft auf deinem Server, kostenlos, ohne Cloud. Ein Foto, die KI rät die Rückseite.
   Dauert auf der CPU einige Minuten. Grundlage: TripoSR (Tripo AI und Stability AI, MIT-Lizenz).
+- **Viele Fotos** (Photogrammetrie): läuft auf deinem Server, kostenlos. Nutzt **alle** Fotos (12 bis 60, am besten
+  25 bis 40 rundum) und baut daraus die echte Form, auch Rückseite und Beine. Dauert auf der CPU 10 bis 30 Minuten.
+  Gut für Möbel wie einen Stuhl, matte Oberflächen mit Struktur. Schwierig: glänzend, durchsichtig, einfarbig glatt,
+  sehr dünne Teile. Das Objekt steht still und du gehst herum (nicht in der Hand drehen). Jarvis schneidet Boden und
+  Umgebung selbst weg. Grundlage: COLMAP (BSD) und OpenMVS (AGPL), als eigene Programme aus conda-forge.
 - **Meshy**: Cloud-KI, bis 4 Fotos rundum, schneller und genauer, kostet Guthaben. Braucht einen API-Schlüssel
   (Einstellungen → Verbindungen → 3D-Scan).
 
 So geht's:
-1. Einmalig: in AMP **Stop**, **Update**, **Start**. Das erste Update lädt den lokalen 3D-Scan (ca. 3 GB, dauert länger).
+1. Einmalig: in AMP **Stop**, **Update**, **Start**. Das erste Update lädt den lokalen 3D-Scan (ca. 3 GB) und die
+   Photogrammetrie (ca. 1 bis 2 GB), dauert länger.
 2. Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht.
 3. **Objekt scannen** (geführt): Live-Kamera mit Ziel-Rahmen und Hinweisen wie „Langsamer bewegen“, „Zu dunkel“ oder
    „Jetzt weiter von oben scannen“. Oben umschalten zwischen **Herumgehen** (Handy: einmal rundum, dann von oben; der Ring
@@ -140,11 +146,14 @@ gleich aus“. In der Liste steht dann „rundum gleich erkannt“; **Original-F
 
 Einstellungen in `data/settings.env`: `JARVIS_SCAN3D_LOCAL=0` schaltet den lokalen Scan ab (spart 3 GB),
 `JARVIS_SCAN3D_RES` = 128 (schnell, grob), 256 (Standard) oder 320 (fein, mehr RAM), `JARVIS_SCAN3D_THREADS` = CPU-Kerne.
+`JARVIS_SCAN3D_PHOTO=0` schaltet die Photogrammetrie ab, `JARVIS_SCAN3D_PHOTO_QUALITY` = low, medium (Standard) oder high.
 
 **Technik:** Lokal: `server/scan3d/run_local.py` in `jarvis/scan3d/.venv` (PyTorch für CPU), Modelle in
 `jarvis/scan3d/models`, immer nur ein Scan gleichzeitig. Beide Wege liefern ein GLB. Der Server dreht es mit Z nach
 oben, stellt es mittig auf die Druckplatte, skaliert es auf die angegebene Größe und schreibt STL und 3MF.
-Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
+Viele Fotos: `server/scan3d/run_photo.py` ruft COLMAP (Kamera-Positionen) und OpenMVS (dichte Punktwolke, Netz) aus
+`jarvis/scan3d/pgm` auf; der Server sucht dann den Boden, stellt das Modell gerade und schneidet das Objekt in der Mitte
+der Kamera-Runde aus. Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
 
 ## Werkzeuge, Routinen und PC-Steuerung
 

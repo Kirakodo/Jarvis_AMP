@@ -10685,6 +10685,190 @@ async def _scan_local(job: dict, upd) -> None:
             fr.replace(p / "model.png")
 
 
+# Photogrammetrie (viele Fotos, COLMAP + OpenMVS auf der CPU): install.sh legt jarvis/scan3d/pgm an
+SCAN_PHOTO_BIN = Path(os.environ.get("JARVIS_SCAN3D_PGM", SCAN_LOCAL_DIR / "pgm")) / "bin"
+SCAN_PHOTO_RUN = HERE.parent / "scan3d" / "run_photo.py"
+SCAN_PHOTO_MAX, SCAN_PHOTO_MIN = 60, 12
+
+
+def _scan_photo_ok() -> bool:
+    return os.environ.get("JARVIS_SCAN3D_PHOTO", "1") != "0" and SCAN_PHOTO_RUN.exists() \
+        and (SCAN_PHOTO_BIN / "colmap").exists() and (SCAN_PHOTO_BIN / "DensifyPointCloud").exists() \
+        and (SCAN_PHOTO_BIN.parent / "ready").exists()
+
+
+def _scan_photo_prep(job: dict) -> Path:
+    """Fotos als JPEG (max. 2000 px, richtig gedreht) in einen eigenen Ordner, so wie COLMAP sie lesen kann."""
+    from PIL import Image, ImageOps  # noqa: PLC0415
+    try:
+        import pillow_heif  # noqa: PLC0415
+        pillow_heif.register_heif_opener()
+    except Exception:  # noqa: BLE001
+        pass
+    p = SCAN_DIR / job["id"]
+    out = p / "pgm-fotos"
+    if out.exists():
+        _shutil.rmtree(out)
+    out.mkdir()
+    for i, f in enumerate(sorted(p.glob("foto-*"), key=lambda x: int(_re.sub(r"\D", "", x.stem) or 0))):
+        try:
+            im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
+        except Exception:  # noqa: BLE001
+            continue
+        im.thumbnail((2000, 2000))
+        im.save(out / f"{i + 1:03d}.jpg", "JPEG", quality=92)
+        if i == 0:
+            th = im.copy()
+            th.thumbnail((512, 512))
+            th.save(p / "model.png", "PNG")
+    return out
+
+
+def _scan_photo_clean(mesh, cams: list[dict]):
+    """Aus dem Netz der ganzen Szene (Boden, Wände, Möbel) nur das Objekt in der Mitte herausschneiden.
+    Objekt-Mitte = Punkt, auf den die Kamera am meisten gezielt hat. Oben = mittlere Oberkante der Fotos.
+    Boden = größte waagrechte Fläche unter dem Objekt (RANSAC). Ergebnis: Z oben, Boden bei z = 0."""
+    import trimesh  # noqa: PLC0415
+    C = np.array([c["c"] for c in cams], dtype=float)
+    F = np.array([c["f"] for c in cams], dtype=float)
+    U = np.array([c["u"] for c in cams], dtype=float)
+    F /= np.linalg.norm(F, axis=1, keepdims=True)
+    # Punkt mit dem kleinsten Abstand zu allen Blick-Geraden
+    A = np.zeros((3, 3))
+    b = np.zeros(3)
+    for c, f in zip(C, F):
+        m = np.eye(3) - np.outer(f, f)
+        A += m
+        b += m @ c
+    P = np.linalg.lstsq(A, b, rcond=None)[0]
+    up = U.mean(axis=0)
+    up /= np.linalg.norm(up) or 1
+
+    def rot_to_z(v):
+        v = v / np.linalg.norm(v)
+        z = np.array([0.0, 0.0, 1.0])
+        ax = np.cross(v, z)
+        s, c = np.linalg.norm(ax), float(v @ z)
+        if s < 1e-9:
+            return np.eye(3) if c > 0 else np.diag([1.0, -1.0, -1.0])
+        k = ax / s
+        K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+        return np.eye(3) + s * K + (1 - c) * K @ K
+
+    R = rot_to_z(up)
+    V = (np.asarray(mesh.vertices, dtype=float) - P) @ R.T
+    Cr = (C - P) @ R.T
+    D = float(np.median(np.hypot(Cr[:, 0], Cr[:, 1]))) or float(np.ptp(V, axis=0).max()) or 1.0
+    rad = 0.7 * D   # das Objekt steht innerhalb des Kamera-Kreises
+    near = np.hypot(V[:, 0], V[:, 1]) < rad
+    # Boden suchen: Ebene unter der Mitte, fast waagrecht
+    cand = V[near & (V[:, 2] < 0)]
+    rng = np.random.default_rng(7)
+    best, thr = None, 0.012 * D
+    if len(cand) >= 50:
+        for _ in range(300):
+            a, b2, c2 = cand[rng.choice(len(cand), 3, replace=False)]
+            nrm = np.cross(b2 - a, c2 - a)
+            ln = np.linalg.norm(nrm)
+            if ln < 1e-12:
+                continue
+            nrm /= ln
+            if nrm[2] < 0:
+                nrm = -nrm
+            if nrm[2] < 0.9:   # mehr als ~25° schief: keine Bodenfläche
+                continue
+            cnt = int((np.abs((cand - a) @ nrm) < thr).sum())
+            if best is None or cnt > best[0]:
+                best = (cnt, nrm, a)
+    if best is not None and best[0] > 0.05 * len(cand):
+        R2 = rot_to_z(best[1])
+        V = V @ R2.T
+        floor = float((best[2] @ R2.T)[2])
+    else:
+        floor = float(V[near, 2].min()) if near.any() else float(V[:, 2].min())
+    V[:, 2] -= floor
+    near = np.hypot(V[:, 0], V[:, 1]) < rad
+    slab = V[near & (np.abs(V[:, 2]) < 0.04 * D), 2]
+    if len(slab) > 50:  # Boden hat etwas Dicke/Rauschen: an seine Oberkante setzen
+        V[:, 2] -= float(np.percentile(slab, 90))
+    keep_v = near & (V[:, 2] > 0.01 * D)
+    faces = np.asarray(mesh.faces)
+    fk = keep_v[faces].all(axis=1)
+    if fk.sum() < 20:
+        raise RuntimeError("Kein Objekt in der Mitte gefunden. Das Objekt beim Herumgehen immer in der Bildmitte halten.")
+    m2 = trimesh.Trimesh(V, faces[fk], process=False)
+    m2.remove_unreferenced_vertices()
+    parts = m2.split(only_watertight=False)
+    if len(parts) > 1:  # Krümel und Reste von Nachbarmöbeln weg: Teile, die nah an der Mitte sind und groß genug
+        def score(q):
+            cxy = np.hypot(*q.centroid[:2])
+            return q.area * (1.0 if cxy < 0.35 * D else 0.1)
+        sc = [score(q) for q in parts]
+        top = max(sc)
+        m2 = trimesh.util.concatenate([q for q, s_ in zip(parts, sc) if s_ >= 0.08 * top])
+    m2.apply_translation([0, 0, -m2.bounds[0][2]])
+    return m2
+
+
+async def _scan_photo(job: dict, upd) -> None:
+    """Viele Fotos -> model.glb über COLMAP + OpenMVS (eigener Prozess). Teilt sich die Sperre mit dem lokalen Scan."""
+    import trimesh  # noqa: PLC0415
+    p = SCAN_DIR / job["id"]
+    if _scan_local_lock.locked():
+        upd(progress=1, msg="Wartet, ein anderer Scan läuft gerade …")
+    async with _scan_local_lock:
+        upd(progress=2, msg="Bereitet die Fotos vor …")
+        imgs = await asyncio.to_thread(_scan_photo_prep, job)
+        q = str(os.environ.get("JARVIS_SCAN3D_PHOTO_QUALITY") or "medium")
+        args = [_sys.executable, "-I", str(SCAN_PHOTO_RUN), "--images", str(imgs), "--work", str(p / "pgm"),
+                "--bin", str(SCAN_PHOTO_BIN), "--out", str(p / "pgm-mesh.ply"), "--cams", str(p / "pgm-cams.json"),
+                "--quality", q if q in ("low", "medium", "high") else "medium"]
+        thr = str(os.environ.get("JARVIS_SCAN3D_THREADS") or "")
+        if thr.isdigit():
+            args += ["--threads", thr]
+        proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                    start_new_session=True)
+        err, tail = "", []
+        try:
+            assert proc.stdout is not None
+            async for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                tail = (tail + [line])[-5:]
+                if line.startswith("PROGRESS "):
+                    parts = line.split(" ", 2)
+                    try:
+                        upd(progress=max(2, min(int(parts[1]), 96)), msg=parts[2] if len(parts) > 2 else "")
+                    except ValueError:
+                        pass
+                elif line.startswith("ERROR "):
+                    err = line[6:]
+            rc = await asyncio.wait_for(proc.wait(), 60)
+        except asyncio.CancelledError:
+            try:
+                os.killpg(proc.pid, 9)
+            except Exception:  # noqa: BLE001
+                proc.kill()
+            raise
+        if rc != 0 or not (p / "pgm-mesh.ply").exists():
+            if not err and rc in (-9, 137):
+                err = "Der Server hat die Photogrammetrie beendet (zu wenig Arbeitsspeicher?). In settings.env JARVIS_SCAN3D_PHOTO_QUALITY=low setzen."
+            raise RuntimeError(err or f"Photogrammetrie fehlgeschlagen: {' | '.join(tail)[-250:]}")
+    upd(progress=97, msg="Schneidet das Objekt aus der Umgebung …")
+
+    def _clean():
+        cams = _json.loads((p / "pgm-cams.json").read_text(encoding="utf-8"))
+        mesh = trimesh.load(str(p / "pgm-mesh.ply"), force="mesh")
+        obj = _scan_photo_clean(mesh, cams["cams"])
+        obj.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))  # Z oben -> glTF Y oben
+        (p / "model.glb").write_bytes(obj.export(file_type="glb"))
+        job["images_used"] = len(cams["cams"])
+        _shutil.rmtree(p / "pgm", ignore_errors=True)   # Zwischendateien (groß) weg, Netz + Kameras bleiben
+        _shutil.rmtree(p / "pgm-fotos", ignore_errors=True)
+    await asyncio.to_thread(_clean)
+
+
 def _scan_path(sid: str) -> Path | None:
     if not _re.fullmatch(r"[a-f0-9]{12}", sid or ""):
         return None
@@ -10709,7 +10893,7 @@ def _scan_save(job: dict) -> None:
 
 def _scan_public(job: dict) -> dict:
     keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
-            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off")
+            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used")
     return {k: job.get(k) for k in keys}
 
 
@@ -10874,10 +11058,15 @@ async def _scan_run(sid: str) -> None:
         emit("scan3d", _scan_public(job))
 
     try:
-        if job.get("engine") == "lokal":
-            if not _scan_local_ok():
+        if job.get("engine") in ("lokal", "foto"):
+            if job.get("engine") == "foto":
+                if not _scan_photo_ok():
+                    raise RuntimeError("Die Photogrammetrie ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start.")
+                if not (p / "model.glb").exists():
+                    await _scan_photo(job, upd)
+            elif not _scan_local_ok():
                 raise RuntimeError("Der lokale 3D-Scan ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start.")
-            if not (p / "model.glb").exists():
+            elif not (p / "model.glb").exists():
                 await _scan_local(job, upd)
             upd(progress=98, msg="Mache es druckfertig (STL, 3MF) …")
             await asyncio.to_thread(_scan_export, job)
@@ -10973,6 +11162,7 @@ async def scan3d_list():
                 jobs.append(_scan_public(j))
     jobs.sort(key=lambda j: j.get("created") or 0, reverse=True)
     return JSONResponse({"configured": bool(_secrets_load().get("meshy_key")), "local": _scan_local_ok(),
+                         "photo": _scan_photo_ok(), "photo_max": SCAN_PHOTO_MAX, "photo_min": SCAN_PHOTO_MIN,
                          "max_images": SCAN_MAX_IMAGES, "scans": jobs},
                         headers={"Cache-Control": "no-store"})
 
@@ -10986,17 +11176,20 @@ async def scan3d_create(request: Request):
     files = [f for f in form.getlist("fotos") if hasattr(f, "read")]
     if not files:
         return JSONResponse({"detail": "Bitte mindestens ein Foto aufnehmen."}, status_code=400)
-    if len(files) > SCAN_MAX_IMAGES:  # gleichmaessig verteilt auswaehlen
-        step = len(files) / SCAN_MAX_IMAGES
-        files = [files[int(i * step)] for i in range(SCAN_MAX_IMAGES)]
+    engine = str(form.get("engine") or "lokal")
+    engine = engine if engine in ("lokal", "meshy", "foto") else "lokal"
+    cap = SCAN_PHOTO_MAX if engine == "foto" else SCAN_MAX_IMAGES
+    if len(files) > cap:  # gleichmaessig verteilt auswaehlen
+        step = len(files) / cap
+        files = [files[int(i * step)] for i in range(cap)]
+    if engine == "foto" and len(files) < SCAN_PHOTO_MIN:
+        return JSONResponse({"detail": f"Für „Viele Fotos“ mindestens {SCAN_PHOTO_MIN} Fotos rundum, besser 25 bis 40."}, status_code=400)
     try:
         size = float(str(form.get("size_mm") or "100").replace(",", "."))
     except ValueError:
         size = 100.0
     size = max(1.0, min(size, 2000.0))
     name = _re.sub(r"[\x00-\x1f]", "", str(form.get("name") or "").strip())[:60] or "Scan " + time.strftime("%d.%m. %H:%M")
-    engine = str(form.get("engine") or "lokal")
-    engine = engine if engine in ("lokal", "meshy") else "lokal"
     if engine == "lokal":
         files = files[:1]  # TripoSR nutzt ein Foto (das vordere)
     sid = _secrets.token_hex(6)
