@@ -152,7 +152,9 @@ schließen), **Neu bauen** nochmal, aus allen Fotos oder aus dem besten Foto, da
 mit dem besten Weg für diese Fotos neu und rechnet feiner (Photogrammetrie `high`, Einzelfoto 320³), dauert länger.
 Wurde nur aus einem Foto gebaut, steht der Grund in der Ansicht und unter dem Modell. Klappt die Installation der
 Photogrammetrie beim Update nicht, schreibt `install.sh` den Fehler nach `jarvis/scan3d/pgm-error.txt`, und die
-3D-Scan-Seite zeigt ihn an.
+3D-Scan-Seite zeigt ihn an. Für druckfertige Modelle installiert das Update `trimesh` mit `scipy` (Glätten) und
+`networkx` (lose Teile trennen). Meldet ein Modell „Auf dem Server fehlt das Paket …“, einmal **Stop**, **Update**,
+**Start** und dann **Nochmal**.
 
 **Als Gedanke:** Jeder Modell-Bau erscheint unter **Gedanken** mit seinen Schritten (z. B. Kamera-Positionen finden,
 Punktwolke rechnen, Netz bauen, druckfertig machen). Dort sieht man, was gerade läuft, und kann ihn **stoppen**.
