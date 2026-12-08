@@ -52,7 +52,7 @@ def run(cmd: list[str], log: Path, p0: int, p1: int, text: str, est: float, env:
     if proc.returncode != 0:
         tail = ""
         try:
-            tail = " | ".join(x.strip() for x in log.read_text("utf-8", "replace").splitlines()[-4:] if x.strip())
+            tail = " | ".join(x.strip() for x in log.read_text("utf-8", "replace").splitlines()[-6:] if x.strip() and not x.startswith("$ "))[-240:]
         except OSError:
             pass
         fail(f"{Path(cmd[0]).name} ist fehlgeschlagen ({proc.returncode}): {tail[-240:]}")
