@@ -111,8 +111,14 @@ Das Kamerabild verlässt das Gerät nicht. Beim ersten Einschalten lädt das HUD
 
 ## 3D-Scan (Objekt fotografieren, 3D-Modell für den Drucker)
 
-Knopf **3D-Scan** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Scanne dieses Objekt“.
-Zwei Wege, wählbar auf der Seite:
+Knopf **3D-Scan** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Scanne dieses Objekt“ (startet gleich die Kamera).
+
+**Alles automatisch (Standard):** **Objekt scannen** tippen und das Objekt zeigen: am Handy einmal langsam herumgehen und
+noch eine Runde von oben, am PC das Objekt vor die Webcam halten und drehen. Jarvis sagt, was noch fehlt, macht die
+Fotos selbst, beendet den Scan, wenn alles drin ist, und baut das Modell von allein. Er wählt den Weg selbst:
+herumgegangen mit genug Fotos → **Viele Fotos**; in der Hand gedreht → aus dem besten Foto (**Lokal**). Passen die
+Fotos nicht zusammen, nimmt er automatisch das beste Einzelfoto. Name und Größe setzt er selbst (Größe = zuletzt
+benutzte, ändern mit **Größe** am fertigen Modell). Unter „Selbst einstellen“ kann man den Weg auch fest wählen:
 
 - **Lokal** (Standard): läuft auf deinem Server, kostenlos, ohne Cloud. Ein Foto, die KI rät die Rückseite.
   Dauert auf der CPU einige Minuten. Grundlage: TripoSR (Tripo AI und Stability AI, MIT-Lizenz).
