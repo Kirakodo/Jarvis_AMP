@@ -39,7 +39,9 @@ def why(log: Path) -> str:
         lines = [x.strip() for x in log.read_text("utf-8", "replace").splitlines() if x.strip() and not x.startswith("$ ")]
     except OSError:
         return ""
-    key = [x for x in lines if any(k in x for k in ("Check failed", "terminate called", "what():", "bad_alloc", "ERROR", "Error:"))
+    lines = [x for x in lines if not any(k in x for k in ("MEMORYINFO", "VmPeak", "VmSize", "ENDINFO"))]
+    key = [x for x in lines if any(k in x.lower() for k in ("check failed", "terminate called", "what():", "bad_alloc", "error",
+                                                             "unrecognised option", "unrecognized option", "unknown option", "cannot", "failed"))
            or (len(x) > 5 and x[0] in "FE" and x[1:5].isdigit())]
     return " | ".join((key[-3:] if key else lines[-4:]))[-300:]
 
@@ -199,16 +201,31 @@ def main() -> None:
     say(39, f"{len(cams)} von {n_img} Fotos passen zusammen")
     Path(a.cams).write_text(json.dumps({"n_img": n_img, "cams": cams}), encoding="utf-8")
 
-    # 3) OpenMVS: dichte Punktwolke + Netz (CPU: --cuda-device -2)
+    # 3) OpenMVS: dichte Punktwolke + Netz. Optionen nur setzen, wenn dieses OpenMVS sie kennt
+    #    (--cuda-device gibt es nur in Versionen mit CUDA; eine unbekannte Option bricht sofort mit Code 1 ab).
+    def mvs_help(tool: str) -> str:
+        try:
+            r = subprocess.run([str(tools[tool]), "--help"], capture_output=True, text=True, env=env, timeout=60)
+            return r.stdout + r.stderr
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def opt(h: str, name: str, val: str) -> list[str]:
+        return [f"--{name}", val] if f"--{name}" in h or f"{name}," in h or f" {name} " in h else []
+    hd, hr = mvs_help("DensifyPointCloud"), mvs_help("ReconstructMesh")
     mt = ["--max-threads", str(thr), "-w", str(work)]
     run([str(tools["InterfaceCOLMAP"]), "-i", str(dense), "-o", str(work / "scene.mvs"),
          "--image-folder", str(dense / "images"), *mt], log, 40, 42, "Übergibt an OpenMVS …", 10, env)
     res = {"low": "2", "medium": "1", "high": "0"}[a.quality]
-    run([str(tools["DensifyPointCloud"]), "-i", str(work / "scene.mvs"), "-o", str(work / "scene_dense.mvs"),
-         "--resolution-level", res, "--max-resolution", "2000", "--cuda-device", "-2", *mt],
-        log, 42, 82, "Rechnet die dichte Punktwolke (dauert am längsten) …", sec * 6, env)
+    dens = [str(tools["DensifyPointCloud"]), "-i", str(work / "scene.mvs"), "-o", str(work / "scene_dense.mvs"),
+            "-w", str(work), *opt(hd, "cuda-device", "-2")]
+    if not run(dens + opt(hd, "resolution-level", res) + opt(hd, "max-resolution", "2000") + opt(hd, "max-threads", str(thr)),
+               log, 42, 82, "Rechnet die dichte Punktwolke (dauert am längsten) …", sec * 6, env, soft=True):
+        # zweiter Versuch sparsamer (wenig Arbeitsspeicher): kleinere Bilder, weniger Threads
+        run(dens + opt(hd, "resolution-level", "2") + opt(hd, "max-resolution", "1200") + opt(hd, "max-threads", str(min(thr, 2))),
+            log, 42, 82, "Rechnet die dichte Punktwolke (sparsamer zweiter Versuch) …", sec * 6, env)
     run([str(tools["ReconstructMesh"]), "-i", str(work / "scene_dense.mvs"), "-o", str(work / "scene_mesh.mvs"),
-         "--target-face-num", str(a.faces), "--cuda-device", "-2", *mt],
+         "-w", str(work), *opt(hr, "target-face-num", str(a.faces)), *opt(hr, "cuda-device", "-2"), *opt(hr, "max-threads", str(thr))],
         log, 82, 95, "Baut das 3D-Netz …", sec * 2, env)
     plys = sorted(work.glob("scene_mesh*.ply"), key=lambda x: x.stat().st_mtime)
     if not plys:
