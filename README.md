@@ -87,6 +87,23 @@ Kachel **Kamera & Bildschirm** (am Handy unter Kacheln einblenden):
 
 Weitere Knöpfe: Pfeil = Vorder-/Rückkamera wechseln, Ecke oben rechts = Vollbild. Es geht auch mit **Bildschirm**.
 
+### Externe Kameras
+
+Erkennen und Lernen gehen auch mit Überwachungskameras:
+
+1. In der Kachel **+ Kamera** drücken.
+2. Namen eingeben und die Art wählen:
+   - **RTSP:** `rtsp://benutzer:passwort@IP:554/pfad`. Ohne Pfad probiert **Testen** die üblichen Pfade durch.
+   - **Bild-/MJPEG-Adresse:** `http://IP/snapshot.jpg` oder ein MJPEG-Stream.
+   - **Home Assistant:** Kamera aus der Liste wählen (alle `camera.*` aus deinem Home Assistant).
+3. **Netz durchsuchen** (nur am PC im Heimnetz) findet Geräte mit Kamera-Ports und ONVIF. Antippen übernimmt die Adresse.
+4. **Testen**, dann **Speichern**. Oben in der Auswahl die Kamera wählen, dann **Erkennen**.
+
+Wichtig: RTSP- und HTTP-Kameras im Heimnetz erreicht nur das HUD am PC (der Server steht woanders). Home-Assistant-Kameras
+gehen überall, auch am Handy. RTSP braucht ffmpeg: Auf dem Server installiert **Update** es mit, am PC `winget install ffmpeg`.
+Akku-Kameras mit Hersteller-Cloud (z. B. CZEview) haben meist kein RTSP. Dann bleibt **Bildschirm**: Kamera-App am PC zeigen
+(z. B. Handy-Spiegelung mit scrcpy) und den Bildschirm freigeben.
+
 **Technik:** Die Erkennung läuft im Browser (TensorFlow.js, COCO-SSD für 80 Alltagsdinge, MobileNet für angelernte Objekte).
 Das Kamerabild verlässt das Gerät nicht. Beim ersten Einschalten lädt das HUD Bibliothek und Modelle einmal aus dem Netz
 (npm und Google, ca. 10 MB) und legt sie unter `data/vision/` ab. Angelernte Objekte liegen auf dem Server

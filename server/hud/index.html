@@ -154,7 +154,14 @@
 
   /* ---------- Kamera ---------- */
   .cam-box { position: relative; aspect-ratio: 16/10; background: #04070c; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; text-align: center; }
-  .cam-box video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .cam-box video, .cam-box #cam-ext { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .cam-box:fullscreen #cam-ext { object-fit: contain; }
+  .cam-src { flex: 1; min-width: 0; }
+  .cam-form { display: grid; gap: 6px; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+  .cam-form input, .cam-form select { background: rgba(4,7,12,.6); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 8px; min-width: 0; }
+  .cam-form .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .cam-scan-res { display: grid; gap: 4px; font-size: 12px; }
+  .cam-scan-res button { text-align: left; }
   .cam-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   .cam-box canvas.vis-layer { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .cam-box.learning canvas.vis-layer { cursor: crosshair; }
@@ -1068,7 +1075,26 @@
   <section class="panel" data-panel="camera">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-cam"/></svg>Kamera &amp; Bildschirm</span></div>
     <div class="panel-body">
-      <div class="cam-box" id="cam-box"><span id="cam-hint">Aus. Starte Kamera oder Bildschirmfreigabe.</span><video id="cam-video" autoplay muted playsinline hidden></video><canvas class="vis-layer" id="vis-layer" hidden></canvas><div class="vis-status" id="vis-status"></div><button class="small-btn vis-full" data-act="vis-full" title="Vollbild"><svg class="i"><use href="#i-expand"/></svg></button></div>
+      <div class="cam-box" id="cam-box"><span id="cam-hint">Aus. Starte Kamera oder Bildschirmfreigabe.</span><video id="cam-video" autoplay muted playsinline hidden></video><canvas id="cam-ext" hidden></canvas><canvas class="vis-layer" id="vis-layer" hidden></canvas><div class="vis-status" id="vis-status"></div><button class="small-btn vis-full" data-act="vis-full" title="Vollbild"><svg class="i"><use href="#i-expand"/></svg></button></div>
+      <div class="cam-actions">
+        <select class="cam-src" id="cam-src" title="Kamera wählen"><option value="">Kamera dieses Geräts</option></select>
+        <button class="small-btn" data-act="cam-add" title="Externe Kamera hinzufügen oder bearbeiten">+ Kamera</button>
+      </div>
+      <div class="cam-form" id="cam-form" hidden>
+        <div class="row"><input id="cf-name" placeholder="Name, z. B. Garten" maxlength="40" style="flex:1">
+          <select id="cf-kind"><option value="rtsp">RTSP</option><option value="http">Bild-/MJPEG-Adresse</option><option value="ha">Home Assistant</option></select></div>
+        <input id="cf-url" placeholder="rtsp://benutzer:passwort@192.168.178.50:554/stream1" autocomplete="off">
+        <select id="cf-entity" hidden></select>
+        <div class="row">
+          <button class="small-btn" data-act="cam-scan">Netz durchsuchen</button>
+          <button class="small-btn" data-act="cam-probe">Testen</button>
+          <button class="small-btn ok" data-act="cam-save">Speichern</button>
+          <button class="small-btn bad" data-act="cam-del" id="cf-del" hidden>Löschen</button>
+          <button class="small-btn" data-act="cam-add-close">Schließen</button>
+        </div>
+        <span class="hint" id="cf-info"></span>
+        <div class="cam-scan-res" id="cf-res"></div>
+      </div>
       <div class="cam-actions">
         <button class="small-btn" data-act="cam"><svg class="i"><use href="#i-cam"/></svg> Kamera</button>
         <button class="small-btn" data-act="cam-flip" title="Vorder-/Rückkamera"><svg class="i"><use href="#i-refresh"/></svg></button>
@@ -2111,6 +2137,7 @@ async function startMedia(kind) {
 }
 let mediaKind = "", camFacing = localStorage.getItem("jarvis.camFacing") || "environment";
 function stopMedia() {
+  if (typeof EXTCAM !== "undefined" && EXTCAM.active) EXTCAM.stop();
   if (mediaStream) mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; mediaKind = "";
   const v = $("#cam-video"); if (v) { v.srcObject = null; v.hidden = true; $("#cam-hint").hidden = false; }
   if (typeof VISION !== "undefined") VISION.streamStopped();
@@ -2119,6 +2146,132 @@ function flipCamera() {
   camFacing = camFacing === "user" ? "environment" : "user"; localStorage.setItem("jarvis.camFacing", camFacing);
   if (mediaKind === "cam") startMedia("cam"); else toast(camFacing === "user" ? "Vorderkamera gewählt" : "Rückkamera gewählt");
 }
+/* ================= Externe Kameras (RTSP, Bild-Adresse, Home Assistant) =================
+   Bilder kommen als Einzelbilder vom HUD: Heimnetz-Kameras über das eigene HUD (/cams/…), Home Assistant über den Server (/j/cams/…). */
+const EXTCAM = {
+  list: [], active: "", ok: false, timer: 0, gen: 0, editId: "", fails: 0,
+  el(id) { return document.getElementById(id); },
+  async load() {
+    try { this.list = (await (await fetch("/j/cams")).json()).cams || []; } catch { }
+    const sel = this.el("cam-src"); if (!sel) return;
+    sel.innerHTML = '<option value="">Kamera dieses Geräts</option>' + this.list.map(c => `<option value="${c.id}"></option>`).join("");
+    this.list.forEach((c, i) => sel.options[i + 1].textContent = c.name + (c.kind === "ha" ? " (Home Assistant)" : ""));
+    sel.value = this.active && this.list.some(c => c.id === this.active) ? this.active : "";
+  },
+  snapUrl(c) { return (c.kind === "ha" ? "/j/cams/" : "/cams/") + c.id + "/snap?t=" + Date.now(); },
+  async start(id) {
+    const cam = this.list.find(c => c.id === id); if (!cam) return;
+    stopMedia(); this.active = id; this.ok = false; this.fails = 0; mediaKind = "ext";
+    const gen = ++this.gen, cv = this.el("cam-ext"), hint = this.el("cam-hint");
+    hint.textContent = `Verbinde mit „${cam.name}“…`; hint.hidden = false;
+    const tick = async () => {
+      if (gen !== this.gen) return;
+      try {
+        const r = await fetch(this.snapUrl(cam));
+        if (!r.ok) { let d = ""; try { d = (await r.json()).detail; } catch { } throw new Error(d || "HTTP " + r.status); }
+        const bmp = await createImageBitmap(await r.blob());
+        if (gen !== this.gen) return;
+        if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
+        cv.getContext("2d").drawImage(bmp, 0, 0); bmp.close?.();
+        if (!this.ok) { this.ok = true; cv.hidden = false; hint.hidden = true; VISION.streamStarted(); }
+        this.fails = 0;
+        this.timer = setTimeout(tick, cam.kind === "rtsp" ? 200 : 800);
+      } catch (e) {
+        this.fails++;
+        if (!this.ok || this.fails > 3) { hint.hidden = false; hint.textContent = `„${cam.name}“: ${e.message}. Neuer Versuch…`; }
+        this.timer = setTimeout(tick, 3000);
+      }
+    };
+    tick();
+  },
+  stop() {
+    this.gen++; clearTimeout(this.timer); this.active = ""; this.ok = false;
+    const cv = this.el("cam-ext"); if (cv) cv.hidden = true;
+    const h = this.el("cam-hint"); if (h) h.textContent = "Aus. Starte Kamera oder Bildschirmfreigabe.";
+    const sel = this.el("cam-src"); if (sel) sel.value = "";
+  },
+  /* ---------- Formular ---------- */
+  info(t) { const i = this.el("cf-info"); if (i) i.textContent = t || ""; },
+  openForm(on = true) {
+    const f = this.el("cam-form"); f.hidden = !on; if (!on) return;
+    const cam = this.list.find(c => c.id === this.el("cam-src").value);
+    this.editId = cam ? cam.id : "";
+    this.el("cf-name").value = cam ? cam.name : ""; this.el("cf-kind").value = cam ? cam.kind : "rtsp";
+    this.el("cf-url").value = cam ? cam.url : ""; this.el("cf-del").hidden = !cam; this.el("cf-res").innerHTML = "";
+    this.info(cam ? "Kamera bearbeiten." : "Neue Kamera. Adresse eintragen oder „Netz durchsuchen“ (nur am PC im Heimnetz).");
+    this.kindChanged(cam ? cam.entity : "");
+  },
+  async kindChanged(entity = "") {
+    const k = this.el("cf-kind").value, url = this.el("cf-url"), ent = this.el("cf-entity");
+    url.hidden = k === "ha"; ent.hidden = k !== "ha";
+    url.placeholder = k === "rtsp" ? "rtsp://benutzer:passwort@192.168.178.50:554/stream1" : "http://192.168.178.50/snapshot.jpg";
+    if (k === "ha") {
+      ent.innerHTML = "<option>Lade…</option>";
+      try { const r = await fetch("/j/cams/ha"); const j = await r.json(); if (!r.ok) throw new Error(j.detail);
+        ent.innerHTML = j.cams.length ? j.cams.map(c => `<option value="${c.entity}"></option>`).join("") : '<option value="">Keine Kamera in Home Assistant</option>';
+        j.cams.forEach((c, i) => ent.options[i].textContent = c.name); if (entity) ent.value = entity;
+      } catch (e) { ent.innerHTML = '<option value="">Home Assistant nicht erreichbar</option>'; this.info(e.message); }
+    }
+  },
+  async save() {
+    const body = { id: this.editId, name: this.el("cf-name").value, kind: this.el("cf-kind").value, url: this.el("cf-url").value, entity: this.el("cf-entity").value };
+    const r = await fetch("/j/cams", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json(); if (!r.ok) { this.info(j.detail || "Fehler"); return; }
+    await this.load(); this.openForm(false); this.el("cam-src").value = j.cam.id; this.start(j.cam.id); toast(`Kamera „${j.cam.name}“ gespeichert`);
+  },
+  async del() {
+    if (!this.editId) return; const b = this.el("cf-del");
+    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Wirklich löschen?"; return; }
+    b.dataset.sure = ""; b.textContent = "Löschen";
+    await fetch("/j/cams/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: this.editId }) });
+    if (this.active === this.editId) stopMedia(); await this.load(); this.openForm(false);
+  },
+  async probe() {
+    const url = this.el("cf-url").value.trim(); if (!url) { this.info("Erst eine Adresse eintragen"); return; }
+    this.info("Teste… (bei RTSP ohne Pfad werden übliche Pfade probiert, bis zu 2 Minuten)");
+    try {
+      const j = await (await fetch("/cams/probe", { method: "POST", headers: { "Content-Type": "application/json", "X-Jarvis-Device": DEVICE_ID }, body: JSON.stringify({ url, id: this.editId }) })).json();
+      if (j.ok) { if (!url.includes("***@")) this.el("cf-url").value = j.url; this.info("Bild erhalten. Jetzt Speichern."); } else this.info(j.detail || "Kein Bild");
+    } catch (e) { this.info("Test fehlgeschlagen: " + e.message); }
+  },
+  async scan() {
+    const res = this.el("cf-res"); res.innerHTML = ""; this.info("Suche im Netz… (ca. 10 Sekunden)");
+    try {
+      const j = await (await fetch("/cams/scan", { method: "POST", headers: { "X-Jarvis-Device": DEVICE_ID } })).json();
+      if (j.where !== "pc") this.info("Hinweis: Das durchsucht das Netz des Servers, nicht dein Zuhause. Für Kameras daheim am PC suchen.");
+      else this.info(j.found.length ? `${j.found.length} Geräte mit Kamera-Ports in ${j.nets.join(", ")}. Antippen übernimmt die Adresse.` : `Nichts gefunden in ${j.nets.join(", ")}.`);
+      for (const f of j.found) {
+        const b = document.createElement("button"); b.className = "small-btn";
+        b.textContent = `${f.ip}  ·  ${f.ports.join(", ") || "-"}${f.onvif ? "  ·  ONVIF" : ""}`;
+        b.onclick = () => {
+          const rtsp = f.ports.find(p => /RTSP/.test(p));
+          if (rtsp) { this.el("cf-kind").value = "rtsp"; this.el("cf-url").value = `rtsp://${f.ip}:${parseInt(rtsp)}`; }
+          else { this.el("cf-kind").value = "http"; const w = f.ports.find(p => /Web/.test(p)); this.el("cf-url").value = `http://${f.ip}${w ? ":" + parseInt(w) : ""}/`; }
+          this.kindChanged();
+          this.info(rtsp ? "RTSP gefunden. Benutzer/Passwort ggf. ergänzen (rtsp://user:pass@…), dann Testen." : "Kein RTSP-Port offen. Diese Kamera liefert ihr Bild vermutlich nur über die Hersteller-Cloud.");
+        };
+        res.appendChild(b);
+      }
+    } catch (e) { this.info("Suche fehlgeschlagen: " + e.message); }
+  },
+  act(a) {
+    if (a === "cam-add") this.openForm(this.el("cam-form").hidden);
+    else if (a === "cam-add-close") this.openForm(false);
+    else if (a === "cam-save") this.save();
+    else if (a === "cam-del") this.del();
+    else if (a === "cam-probe") this.probe();
+    else if (a === "cam-scan") this.scan();
+  },
+  bind() {
+    document.addEventListener("change", e => {
+      if (e.target.id === "cam-src") { if (e.target.value) this.start(e.target.value); else { stopMedia(); if (VISION.on) startMedia("cam"); } }
+      if (e.target.id === "cf-kind") this.kindChanged();
+    });
+    setTimeout(() => this.load(), 1500);
+  },
+};
+EXTCAM.bind();
+
 /* ================= Kamera-Erkennung: Rahmen + Namen, neue Objekte anlernen =================
    Läuft komplett im Browser (TensorFlow.js). COCO-SSD findet 80 Alltagsdinge, MobileNet liefert
    einen Merkmals-Vektor je Bildausschnitt. Angelernte Objekte = gespeicherte Vektoren (auf dem Server),
@@ -2168,11 +2321,13 @@ const VISION = {
     try { const j = await (await fetch("/j/vision/learned")).json(); this.learned = (j.objects || []).filter(o => o.vecs && o.vecs.length); } catch { }
     this.buttons(); if (!this.el("vis-list")?.hidden) this.renderList();
   },
-  video() { const v = this.el("cam-video"); return v && !v.hidden && v.videoWidth ? v : null; },
+  video() { const v = this.el("cam-video"); if (v && !v.hidden && v.videoWidth) return v;
+    const c = this.el("cam-ext"); return c && !c.hidden && EXTCAM.ok ? c : null; },
+  dims(v) { return [v.videoWidth || v.width || 1, v.videoHeight || v.height || 1]; },
   async toggle(on = !this.on) {
     this.on = on; this.buttons();
     if (!on) { this.setLearn(false); this.stopLoop(); this.clear(); this.status(""); return; }
-    if (!mediaStream && !(await startMedia("cam"))) { this.on = false; this.buttons(); return; }
+    if (!mediaStream && !EXTCAM.active && !(await startMedia("cam"))) { this.on = false; this.buttons(); return; }
     if (!(await this.load())) { this.on = false; this.buttons(); return; }
     this.startLoop();
   },
@@ -2222,7 +2377,7 @@ const VISION = {
       this.hits = (this.hits || []).filter(h => now - h.t < 2500);
       if (this.learned.length && this.feat && now - this.lastEmbed > 350) {
         this.lastEmbed = now;
-        const W = v.videoWidth, H = v.videoHeight;
+        const [W, H] = this.dims(v);
         if (!this.grid || this.grid.W !== W || this.grid.H !== H) {
           const g = []; for (const f of [0.65, 0.45, 0.3]) { const sz = Math.min(W, H) * f, st = sz / 2;
             for (let y = 0; y <= H - sz + 1; y += st) for (let x = 0; x <= W - sz + 1; x += st) g.push([x, y, sz, sz]); }
@@ -2252,10 +2407,10 @@ const VISION = {
   },
   /* Videopixel -> Anzeige (object-fit: cover bzw. contain im Vollbild) */
   map() {
-    const v = this.el("cam-video"), c = this.el("vis-layer"); if (!v || !c) return null;
+    const v = this.video() || this.el("cam-video"), c = this.el("vis-layer"); if (!v || !c) return null;
     const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
-    const W = v.videoWidth || 1, H = v.videoHeight || 1, fit = getComputedStyle(v).objectFit === "contain" ? Math.min : Math.max;
+    const [W, H] = this.dims(v), fit = getComputedStyle(v).objectFit === "contain" ? Math.min : Math.max;
     const s = fit(r.width / W, r.height / H), ox = (r.width - W * s) / 2, oy = (r.height - H * s) / 2;
     return { c, dpr, s, ox, oy, r, W, H };
   },
@@ -2286,7 +2441,7 @@ const VISION = {
     this.el("cam-box")?.classList.toggle("learning", on);
     if (on) {
       const v = this.video(); if (!v) { this.learnMode = false; return; }
-      const f = document.createElement("canvas"); f.width = v.videoWidth; f.height = v.videoHeight; f.getContext("2d").drawImage(v, 0, 0); this.frozen = f;
+      const f = document.createElement("canvas"); [f.width, f.height] = this.dims(v); f.getContext("2d").drawImage(v, 0, 0); this.frozen = f;
       this.el("vis-teach-hint").textContent = "Bild angehalten. Tippe auf einen Rahmen oder zieh einen Rahmen um das Objekt, dann Namen eingeben.";
       const n = this.el("vis-name"); n.value = ""; this.draw(); this.status("Lernen");
     } else if (this.on) this.draw();
@@ -2369,7 +2524,7 @@ const VISION = {
     }
     const m = text.trim().match(this.TEACH_RE);
     if (m && m[4]) {
-      const v = this.video(); const W = v.videoWidth, H = v.videoHeight;
+      const v = this.video(); const [W, H] = this.dims(v);
       // größter Rahmen nahe der Bildmitte, sonst die Bildmitte selbst
       const mid = this.boxes.filter(b => b.name !== "Person").sort((a, b) => b.bbox[2] * b.bbox[3] - a.bbox[2] * a.bbox[3])[0];
       const box = mid || { bbox: [W * .25, H * .2, W * .5, H * .6] };
@@ -3558,6 +3713,7 @@ document.addEventListener("click", e => {
   else if (act === "media-off") stopMedia();
   else if (act === "cam-flip") flipCamera();
   else if (act && act.startsWith("vis-")) VISION.act(act, b);
+  else if (act && act.startsWith("cam-") && act !== "cam-pick" && act !== "cam-flip") EXTCAM.act(act);
   else if (act === "weather-refresh") loadWeather();
   else if (act === "kg-open") { openDrawer(false); KG.open(true); }
   else if (act === "wb-open") { openDrawer(false); WB.open(true); }
