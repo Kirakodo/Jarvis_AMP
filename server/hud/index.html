@@ -685,21 +685,7 @@
   .hist-ctx .msg { max-width: 100%; }
   .hist-ctx .msg.hit { border-color: var(--accent); box-shadow: 0 0 12px var(--accent-dim); }
   @media (max-width: 760px) { .hist-wrap { grid-template-columns: 1fr; } }
-  .wk-new { display: flex; gap: 8px; align-items: stretch; margin: 8px 0; }
-  .wk-new textarea { flex: 1; resize: vertical; min-height: 44px; background: rgba(255,255,255,.03); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
-  .wk-gh { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
-  .wk-list { display: grid; gap: 6px; margin-bottom: 10px; }
-  .wk-item { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(255,255,255,.02); }
-  .wk-item h4 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; }
-  .wk-item .m { color: var(--muted); font: 500 12px var(--mono); margin-top: 3px; white-space: pre-wrap; word-break: break-word; }
-  .wk-item .m.err { color: var(--bad); }
-  .wk-item .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-  .wk-item details { margin-top: 4px; } .wk-item summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-  .wk-item .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
-  .wk-item.baut .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: thPulse 1s ease-in-out infinite; }
-  .wk-item.fertig .dot, .wk-item.an .dot { background: var(--ok); } .wk-item.Fehler .dot { background: var(--bad); } .wk-item.abgebrochen .dot { background: var(--warn); }
-  #wk-frame { width: 100%; height: 66vh; border: 1px solid var(--line); border-radius: 10px; background: #070b12; }
-  #wk-src { max-height: 66vh; overflow: auto; font: 12px var(--mono); background: rgba(0,0,0,.3); padding: 10px; border-radius: 10px; }
+  #wk-frame { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: 10px; background: #070b12; }
   .th-tasks { overflow-y: auto; max-height: 64vh; display: grid; gap: 6px; align-content: start; }
   .th-task { text-align: left; border: 1px solid var(--line); background: rgba(255,255,255,.02); border-radius: 10px; padding: 8px 10px; display: grid; grid-template-columns: 12px 1fr; gap: 4px 10px; align-items: center; color: var(--text); }
   .th-task:hover, .th-task.sel { border-color: var(--accent); }
@@ -1019,7 +1005,6 @@
   <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/></symbol>
   <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10M10 20v-6h4v6"/></symbol>
-  <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8-3-3 6.3-6.3a4 4 0 0 1-1.6-5.4z"/><path d="m3 21 6-6M5 13l6 6"/></symbol>
   <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
   <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-10.5 6.5"/></symbol>
@@ -1048,7 +1033,6 @@
     <button class="icon-btn" data-act="th-open" title="Gedanken: welche Aufgaben Jarvis gerade bearbeitet, und alle fertigen"><svg class="i"><use href="#i-think"/></svg>Gedanken<span class="badge" id="th-badge" hidden></span></button>
     <button class="icon-btn" data-act="wb-open" title="Weltblick: Globus mit Live-Daten (Flüge, Schiffe, Satelliten, Erdbeben, Wetter …), Jarvis zeigt dort seine Antworten"><svg class="i"><use href="#i-globe"/></svg>Weltblick</button>
     <button class="icon-btn" data-act="s3-open" title="3D-Scan: Objekt fotografieren, Jarvis macht daraus ein 3D-Modell (STL/3MF) für den 3D-Drucker"><svg class="i"><use href="#i-cube"/></svg>3D-Scan</button>
-    <button class="icon-btn" data-act="wk-open" title="Werkstatt: Jarvis baut sich selbst neue Funktionen und speichert sie auf GitHub"><svg class="i"><use href="#i-tool"/></svg>Werkstatt<span class="badge" id="wk-badge" hidden></span></button>
     <button class="icon-btn" data-act="kg-open" title="Gehirn: Jarvis' Gedächtnis und laufende Gedanken als Grafik"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
     <button class="icon-btn" id="btn-layout" title="Layout bearbeiten"><svg class="i"><use href="#i-layout"/></svg>Layout</button>
@@ -1098,7 +1082,6 @@
   <button data-mact="doc"><svg class="i"><use href="#i-clip"/></svg>Dokument</button>
   <button data-mact="wb"><svg class="i"><use href="#i-globe"/></svg>Weltblick</button>
   <button data-mact="scan3d"><svg class="i"><use href="#i-cube"/></svg>3D-Scan</button>
-  <button data-mact="wk"><svg class="i"><use href="#i-tool"/></svg>Werkstatt<span class="badge" id="m-wk-badge" hidden></span></button>
   <button data-mact="screen"><svg class="i"><use href="#i-screen"/></svg>Bildschirm</button>
   <button data-mact="bubble" hidden><svg class="i"><use href="#i-phone"/></svg><span id="m-bubble-l">Kreis</span></button>
   <button data-mact="wakebg" hidden><svg class="i"><use href="#i-mic"/></svg><span id="m-wakebg-l">Wachwort im Hintergrund</span></button>
@@ -1847,20 +1830,9 @@
 </section>
 
 <div class="dlg-bg" id="wk-bg" hidden data-act="wk-close"></div>
-<section class="dlg" id="wk-dlg" hidden role="dialog" aria-label="Werkstatt">
-  <div class="drawer-head"><h2>Werkstatt</h2><button class="icon-btn" data-act="wk-close"><svg class="i"><use href="#i-x"/></svg></button></div>
-  <div class="dlg-body" id="wk-main">
-    <p class="hint">Jarvis baut sich selbst neue Funktionen. Beschreib, was er können soll. Er schreibt den Code, prüft ihn, schaltet ihn sofort ein und speichert ihn auf GitHub (Pull Request, direkt gemergt). Geht auch per Sprache: „Jarvis, bau dir eine Funktion, die …“.</p>
-    <div class="wk-new"><textarea id="wk-wish" rows="2" placeholder="z. B. Bau dir eine Funktion, die mir sagt, wann die nächste ISS-Überfahrt ist"></textarea><button class="small-btn" data-act="wk-build">Bauen</button></div>
-    <label class="hint wk-gh"><input type="checkbox" id="wk-github"> Auf GitHub speichern und direkt mergen</label>
-    <div class="hint" id="wk-info"></div>
-    <div class="th-sec">EIGENE FUNKTIONEN</div><div id="wk-plugins" class="wk-list"></div>
-    <div class="th-sec">BAUAUFTRÄGE</div><div id="wk-jobs" class="wk-list"></div>
-  </div>
-  <div class="dlg-body" id="wk-view" hidden>
-    <div class="hist-tools"><button class="small-btn" data-act="wk-back">← Zurück</button><span class="hint" id="wk-view-t"></span></div>
-    <iframe id="wk-frame" title="Erweiterung"></iframe><pre id="wk-src" hidden></pre>
-  </div>
+<section class="dlg" id="wk-dlg" hidden role="dialog" aria-label="Funktion">
+  <div class="drawer-head"><h2 id="wk-title">Funktion</h2><button class="icon-btn" data-act="wk-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body"><iframe id="wk-frame" title="Funktion"></iframe></div>
 </section>
 
 <div class="dlg-bg" id="th-bg" hidden data-act="th-close"></div>
@@ -3717,7 +3689,6 @@ document.addEventListener("click", e => {
   else if (a === "scan3d") S3.open(true);
   else if (a === "think") TASKS.open(true);
   else if (a === "listen") LISTEN.toggle();
-  else if (a === "wk") WK.open(true);
   else if (a === "voice") openLab(true);
   else if (a === "settings") openDrawer(true);
   else if (a === "full") (isFull() ? exitFullscreen() : enterFullscreen());
@@ -4695,20 +4666,13 @@ document.addEventListener("click", e => {
   else if (["prov-move", "conn-save", "conn-test", "conn-clear"].includes(act)) CONN.click(b);
   else if (act === "hist-open") HIST.open(true);
   else if (act === "hist-close") HIST.open(false);
-  else if (act === "wk-open") WK.open(true);
   else if (act === "wk-close") WK.open(false);
-  else if (act === "wk-build") WK.build();
-  else if (act === "wk-stop") WK.stop(+b.dataset.id);
-  else if (act === "wk-jdel") WK.jdel(+b.dataset.id);
-  else if (act === "wk-toggle") WK.toggle(b.dataset.slug, b.dataset.to);
-  else if (act === "wk-del") WK.del(b.dataset.slug);
-  else if (act === "wk-page") WK.page(b.dataset.slug);
-  else if (act === "wk-code") WK.code(b.dataset.slug);
-  else if (act === "wk-back") WK.back();
   else if (act === "th-open") TASKS.open(true);
   else if (act === "th-close") TASKS.open(false);
   else if (act === "th-pick") TASKS.pick(+b.dataset.id);
   else if (act === "th-stop") TASKS.stop(+b.dataset.id);
+  else if (act === "th-pause") TASKS.pause(+b.dataset.id, true);
+  else if (act === "th-resume") TASKS.pause(+b.dataset.id, false);
   else if (act === "th-del") TASKS.del(+b.dataset.id);
   else if (act === "th-clear") TASKS.clear();
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
@@ -4751,7 +4715,7 @@ function showAnswer(j) {
   const content = j.display || j.say; if (!content) return;
   if (j.weltblick !== undefined && typeof WB !== "undefined") WB.show(j.weltblick, j.say || content);
   if (j.scan3d && typeof S3 !== "undefined") S3.open(true);
-  if (j.selfbuild && typeof WK !== "undefined") WK.load();
+  if (j.plugin_page && typeof WK !== "undefined") WK.page(j.plugin_page, j.plugin_name);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -5684,7 +5648,7 @@ const THOUGHTS = {
   fill(d, task) {
     const th = task.thoughts || [], done = th.filter(x => ["fertig", "Fehler", "abgebrochen"].includes(x.status)).length;
     const running = th.filter(x => x.status === "denkt").length;
-    const head = task.status === "denkt" ? `${running ? running + " denken gerade · " : ""}${done}/${th.length}` : `${th.length} Gedanken · ${task.status === "fertig" ? "fertig" : task.status}`;
+    const head = task.status === "denkt" ? `${task.paused ? "⏸ pausiert · " : running ? running + " denken gerade · " : ""}${done}/${th.length}` : `${th.length} Gedanken · ${task.status === "fertig" ? "fertig" : task.status}`;
     const openRows = new Set([...d.querySelectorAll(".th-out")].map(o => +o.dataset.id));
     d.innerHTML = `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
       <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(x.via) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${openRows.has(x.id) && x.output ? `<div class="th-out" data-id="${x.id}">${renderMarkdown(x.output)}</div>` : ""}`).join("")}</div>`;
@@ -5760,7 +5724,7 @@ const TASKS = {
     $("#th-info").textContent = `${run.length ? run.length + " läuft gerade" : "Nichts läuft gerade"} · ${j.tasks.length} Aufgaben${j.reading.length ? " · " + j.reading.length + " Dateien werden eingelesen" : ""}`;
     const card = t => { const c = t.count || {}, done = (c.fertig || 0) + (c.Fehler || 0) + (c.abgebrochen || 0);
       return `<button class="th-task ${t.status}${t.id === this.sel ? " sel" : ""}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
-        <small>${t.status === "denkt" ? `${c.denkt || 0} denken · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
+        <small>${t.status === "denkt" ? `${t.paused ? "⏸ pausiert" : (c.denkt || 0) + " denken"} · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
         ${t.status === "denkt" ? `<span class="bar"><i style="width:${t.n ? Math.round(done / t.n * 100) : 0}%"></i></span>` : ""}</button>`; };
     $("#th-tasks").innerHTML = (run.length ? '<div class="th-sec">LÄUFT GERADE</div>' + run.map(card).join("") : "")
       + (j.reading.length ? '<div class="th-sec">WIRD EINGELESEN</div>' + j.reading.map(f => `<div class="th-task denkt"><span class="dot"></span><b>${escapeHtml(f.name)}</b><small>Datei wird gelesen · ${this.ago(f.ts)}</small></div>`).join("") : "")
@@ -5784,10 +5748,12 @@ const TASKS = {
     const res = box.querySelector(".th-res");
     if (t.result && res._v !== t.result) { res._v = t.result; res.innerHTML = renderMarkdown(t.result); }
     res.hidden = !t.result;
-    box.querySelector(".acts").innerHTML = t.status === "denkt" ? `<button class="small-btn" data-act="th-stop" data-id="${t.id}">Stoppen</button>`
+    box.querySelector(".acts").innerHTML = t.status === "denkt" ? (t.paused ? `<button class="small-btn" data-act="th-resume" data-id="${t.id}">Fortsetzen</button>` : `<button class="small-btn" data-act="th-pause" data-id="${t.id}">Pausieren</button>`)
+        + ` <button class="small-btn" data-act="th-stop" data-id="${t.id}">Beenden</button>`
       : `<button class="small-btn" data-act="th-del" data-id="${t.id}">Aus der Liste löschen</button>`;
   },
-  async stop(id) { await jpost(`/j/tasks/${id}/stop`, {}); toast("Gedanken werden gestoppt"); setTimeout(() => this.load(), 600); },
+  async stop(id) { if (!(await jConfirm("Diesen Gedanken beenden? Es wird nicht mehr daran gearbeitet.", { ok: "Beenden", danger: true }))) return; await jpost(`/j/tasks/${id}/stop`, {}); toast("Gedanke wird beendet"); setTimeout(() => this.load(), 600); },
+  async pause(id, on) { await jpost(`/j/tasks/${id}/${on ? "pause" : "resume"}`, {}); toast(on ? "Pausiert. Laufende Schritte werden noch fertig, neue starten nicht." : "Geht weiter"); setTimeout(() => this.load(), 300); },
   async del(id) { await fetch(`/j/tasks/${id}`, { method: "DELETE" }); this.sel = 0; $("#th-detail")._id = 0; $("#th-detail").innerHTML = '<span class="hint">Gelöscht.</span>'; this.load(); },
   async clear() {
     if (!(await jConfirm("Alle fertigen Aufgaben aus der Liste entfernen? Laufende bleiben.", { ok: "Entfernen" }))) return;
@@ -6382,75 +6348,13 @@ document.querySelectorAll('input[name="s3-eng"]').forEach(r => r.addEventListene
 $("#s3-files").addEventListener("change", e => { S3.files(e.target.files); e.target.value = ""; });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S3.isOpen) S3.open(false); });
 { const _s3Ev = onServerEvent; onServerEvent = function (e) { _s3Ev(e); if (e.type === "scan3d") S3.event(e.data); }; }
-/* ================= Werkstatt: Jarvis baut sich selbst neue Funktionen ================= */
-const WK = (() => {
-  const S = { open: false, timer: null, d: null };
-  const ago = ts => { const s = Date.now() / 1000 - ts; return s < 60 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : new Date(ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }); };
-  function badge(n) { for (const id of ["wk-badge", "m-wk-badge"]) { const b = $("#" + id); if (b) { b.hidden = !n; b.textContent = n; } } }
-  function render() {
-    const d = S.d; if (!d) return;
-    $("#wk-github").checked = !!d.github;
-    $("#wk-info").textContent = !d.ai ? "Für die Werkstatt brauche ich eine externe KI (Einstellungen → Verbindungen → KI)."
-      : d.github && !d.github_token ? "Kein GitHub-Token eingetragen: Funktionen werden nur auf dem Server gespeichert. Token mit „Contents“ und „Pull requests“ (Read and write) unter Einstellungen → Verbindungen → GitHub eintragen."
-      : d.running ? `${d.running} Bauauftrag läuft` : "";
-    $("#wk-plugins").innerHTML = d.plugins.map(p => `<div class="wk-item ${p.on ? "an" : p.error ? "Fehler" : ""}">
-        <h4><span class="dot"></span>${escapeHtml(p.name)}<small class="hint">${p.off ? "aus" : p.on ? "aktiv" : "Fehler"}${p.lokal ? " · nur auf dem Server" : ""}</small></h4>
-        <div class="m">${escapeHtml(p.beschreibung || "")}${p.befehle.length ? "\nSag: " + p.befehle.map(b => "„" + escapeHtml(b) + "“").join(", ") : ""}</div>
-        ${p.error ? `<div class="m err">${escapeHtml(p.error)}</div>` : ""}
-        <div class="acts">${p.page && p.on ? `<button class="small-btn" data-act="wk-page" data-slug="${p.slug}">Öffnen</button>` : ""}
-          <button class="small-btn" data-act="wk-toggle" data-slug="${p.slug}" data-to="${p.off ? "an" : "aus"}">${p.off ? "Einschalten" : "Ausschalten"}</button>
-          <button class="small-btn" data-act="wk-code" data-slug="${p.slug}">Code</button>
-          <button class="small-btn" data-act="wk-del" data-slug="${p.slug}">Löschen</button></div></div>`).join("")
-      || '<span class="hint">Noch keine eigenen Funktionen.</span>';
-    $("#wk-jobs").innerHTML = d.jobs.map(j => `<div class="wk-item ${j.status}">
-        <h4><span class="dot"></span>${escapeHtml(j.name || j.wish.slice(0, 70))}<small class="hint">${escapeHtml(j.status)} · ${ago(j.ts)}</small></h4>
-        <div class="m">${escapeHtml(j.step || (j.status === "fertig" ? "Fertig und aktiv" : ""))}</div>
-        ${j.error ? `<div class="m err">${escapeHtml(j.error)}</div>` : ""}
-        ${j.pr ? `<div class="m"><a href="${escapeHtml(j.pr)}" target="_blank" rel="noopener">Pull Request auf GitHub</a></div>` : ""}
-        <details><summary>Ablauf</summary><div class="m">${escapeHtml(j.log || "")}</div></details>
-        <div class="acts">${j.status === "baut" ? `<button class="small-btn" data-act="wk-stop" data-id="${j.id}">Stoppen</button>` : `<button class="small-btn" data-act="wk-jdel" data-id="${j.id}">Aus der Liste löschen</button>`}</div></div>`).join("")
-      || '<span class="hint">Noch keine Aufträge.</span>';
-  }
-  async function load() {
-    try { S.d = await (await fetch("/j/selfbuild", { cache: "no-store" })).json(); } catch { $("#wk-info").textContent = "Server nicht erreichbar."; return; }
-    badge(S.d.running || 0); if (S.open) render();
-  }
-  $("#wk-github").addEventListener("change", async e => { await jpost("/j/selfbuild/settings", { github: e.target.checked }); load(); });
-  return {
-    get isOpen() { return S.open; },
-    load,
-    open(on) {
-      S.open = on; $("#wk-dlg").hidden = $("#wk-bg").hidden = !on; clearInterval(S.timer);
-      if (!on) { this.back(); return; }
-      if (typeof mSheet !== "undefined") mSheet(false); openDrawer(false); load();
-      S.timer = setInterval(() => { if (!document.hidden) load(); }, 3000);
-    },
-    async build() {
-      const wish = $("#wk-wish").value.trim(); if (wish.length < 8) { toast("Beschreib die Funktion in einem Satz"); return; }
-      const r = await jpost("/j/selfbuild", { wish }); const j = await r.json().catch(() => ({}));
-      if (!r.ok) { toast("Werkstatt: " + (j.detail || "Fehler")); return; }
-      $("#wk-wish").value = ""; toast("Jarvis baut. Er sagt Bescheid, wenn es läuft."); load();
-    },
-    async stop(id) { await jpost(`/j/selfbuild/${id}/stop`, {}); setTimeout(load, 500); },
-    async jdel(id) { await fetch(`/j/selfbuild/${id}`, { method: "DELETE" }); load(); },
-    async toggle(slug, to) { const r = await jpost(`/j/selfbuild/plugins/${slug}/${to}`, {}); if (!r.ok) toast("Fehler: " + ((await r.json().catch(() => ({}))).detail || r.status)); load(); },
-    async del(slug) {
-      if (!(await jConfirm(`Die Funktion „${slug}“ löschen? Sie wird auch auf GitHub entfernt.`, { danger: true }))) return;
-      const j = await (await fetch(`/j/selfbuild/plugins/${slug}`, { method: "DELETE" })).json().catch(() => ({}));
-      toast(j.github_error ? "Gelöscht, GitHub: " + j.github_error : "Gelöscht"); load();
-    },
-    page(slug) { $("#wk-main").hidden = true; $("#wk-view").hidden = false; $("#wk-src").hidden = true; const f = $("#wk-frame"); f.hidden = false; f.src = `/j/x/${slug}/`; $("#wk-view-t").textContent = slug; },
-    async code(slug) {
-      $("#wk-main").hidden = true; $("#wk-view").hidden = false; $("#wk-frame").hidden = true; const pre = $("#wk-src"); pre.hidden = false;
-      pre.textContent = "Lade…"; $("#wk-view-t").textContent = slug + " · Code";
-      try { pre.textContent = await (await fetch(`/j/selfbuild/plugins/${slug}/code`, { cache: "no-store" })).text(); } catch { pre.textContent = "Fehler"; }
-    },
-    back() { $("#wk-view").hidden = true; $("#wk-main").hidden = false; $("#wk-frame").src = "about:blank"; },
-  };
-})();
+/* ================= Selbst gebaute Funktionen: eigenes Fenster (nur auf Zuruf: „Jarvis, öffne die Funktion …“) ================= */
+const WK = {
+  isOpen: false,
+  open(on) { this.isOpen = on; $("#wk-dlg").hidden = $("#wk-bg").hidden = !on; if (!on) $("#wk-frame").src = "about:blank"; },
+  page(slug, name) { if (typeof mSheet !== "undefined") mSheet(false); openDrawer(false); $("#wk-title").textContent = name || slug; $("#wk-frame").src = `/j/x/${encodeURIComponent(slug)}/`; this.open(true); },
+};
 document.addEventListener("keydown", e => { if (e.key === "Escape" && WK.isOpen) WK.open(false); });
-setTimeout(() => WK.load(), 5000);
-{ const _wkEv = onServerEvent; onServerEvent = function (e) { _wkEv(e); if (e.type === "selfbuild") { clearTimeout(WK._t); WK._t = setTimeout(() => WK.load(), 300); } }; }
 /* ================= 3D-Scan: geführter Live-Scan =================
    Live-Kamera mit Rahmen ums Objekt, Abdeckungs-Ring (rundum + von oben) und Hinweisen.
    Handy: Lage-Sensor (Kompass/Neigung) sagt, von wo fotografiert wird. PC (ohne Sensor): Objekt Schritt für Schritt drehen.

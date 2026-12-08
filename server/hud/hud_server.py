@@ -9468,7 +9468,28 @@ def _task_view(tid: int, full: bool = True) -> dict | None:
     t["files"] = _json.loads(t["files"] or "[]")
     t["thoughts"] = th
     t["count"] = {s: sum(1 for x in th if x["status"] == s) for s in ("wartet", "denkt", "fertig", "Fehler", "abgebrochen")}
+    t["paused"] = t["status"] == "denkt" and tid in _task_paused and not _task_paused[tid].is_set()
     return t
+
+
+# Pausieren: laufende Schritte duerfen fertig werden, neue starten erst nach "Fortsetzen"
+_task_paused: dict[int, asyncio.Event] = {}
+
+
+async def task_gate(tid: int) -> None:
+    ev = _task_paused.get(tid)
+    if ev is not None:
+        await ev.wait()
+
+
+def task_pause(tid: int, on: bool) -> bool:
+    if tid not in _task_jobs:
+        return False
+    ev = _task_paused.setdefault(tid, asyncio.Event())
+    ev.clear() if on else ev.set()
+    emit("task", {"id": tid, "status": "denkt", "paused": on})
+    event(f"Gedanke {tid} {'pausiert' if on else 'fortgesetzt'}")
+    return True
 
 
 def _thought_set(thid: int, **kw) -> None:
@@ -9612,7 +9633,9 @@ async def _task_run(tid: int) -> None:
             if t["kind"] == "verarbeiten" and not any(mem.get(d) for d in _json.loads(t["deps"] or "[]")):
                 _thought_set(t["id"], status="Fehler", output="Übersprungen: die Datei konnte nicht gelesen werden.", ended=time.time())
                 return
+            await task_gate(tid)
             async with sem:
+                await task_gate(tid)
                 _thought_set(t["id"], status="denkt", started=time.time())
                 emit("thought", {"task": tid, "id": t["id"], "status": "denkt"})
                 try:
@@ -9643,6 +9666,7 @@ async def _task_run(tid: int) -> None:
         _q("UPDATE tasks SET status='abgebrochen', ended=? WHERE id=?", (time.time(), tid))
     finally:
         _task_jobs.pop(tid, None)
+        _task_paused.pop(tid, None)
         emit("task", {"id": tid, "status": (_q("SELECT status FROM tasks WHERE id=?", (tid,), one=True) or {}).get("status", "")})
 
 
@@ -9661,6 +9685,10 @@ async def tasks_add(request: Request):
         return JSONResponse({"ok": False, "msg": "Keine Aufgabe"}, status_code=400)
     if not files and (_secrets_load().get("thoughts_mode") or "auto") == "dateien":
         return JSONResponse({"ok": True, "simple": True})
+    if not files and text and _WK_LIKELY.search(text.lower()):  # "Bau dir …" -> Werkstatt-Gedanke
+        jid = _wk_start(_re.sub(r"^\s*(jarvis[\s,]*)?(neue\s+funktion\s*:\s*)?", "", text, flags=_re.I).strip(), _device_id(request))
+        tid = (_q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True) or {}).get("task")
+        return JSONResponse({"ok": True, **(_task_view(tid) or {})})
     text = text or _TASK_DEFAULT
     steps: list[dict] = []
     if not files:
@@ -9686,6 +9714,7 @@ async def tasks_list(limit: int = 30):
         cnt = {x["status"]: x["n"] for x in _q("SELECT status, COUNT(*) AS n FROM thoughts WHERE task=? GROUP BY status", (r["id"],))}
         r["count"], r["n"] = cnt, sum(cnt.values())
         r["files"] = _json.loads(r["files"] or "[]")
+        r["paused"] = r["status"] == "denkt" and r["id"] in _task_paused and not _task_paused[r["id"]].is_set()
     reading = _q("SELECT id, ts, name FROM files WHERE status='verarbeite' ORDER BY ts DESC LIMIT 20")
     running = (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n", 0)
     return JSONResponse({"tasks": rows, "reading": reading, "running": running}, headers={"Cache-Control": "no-store"})
@@ -9737,8 +9766,52 @@ async def tasks_one(tid: int, full: int = 0):
 async def tasks_stop(tid: int):
     job = _task_jobs.get(tid)
     if job:
+        ev = _task_paused.get(tid)
+        if ev:
+            ev.set()
         job.cancel()
     return JSONResponse({"ok": True})
+
+
+@app.post("/j/tasks/{tid}/pause")
+async def tasks_pause(tid: int):
+    return JSONResponse({"ok": task_pause(tid, True)})
+
+
+@app.post("/j/tasks/{tid}/resume")
+async def tasks_resume(tid: int):
+    return JSONResponse({"ok": task_pause(tid, False)})
+
+
+# "Jarvis, pausiere den Gedanken" / "mach weiter" / "beende die Gedanken"
+_TH_PAUSE = _re.compile(r"\b(pausier\w*|halte?\s+.*\ban)\b.*\b(gedanken?|aufgaben?)\b|\b(gedanken?|aufgaben?)\b.*\bpausier\w*", _re.I)
+_TH_RESUME = _re.compile(r"\b(setz\w*|mach\w*|führ\w*|fuehr\w*)\b.*\b(gedanken?|aufgaben?)\b.*\b(fort|weiter)\b"
+                         r"|\b(fortsetzen|weitermachen)\b.*\b(gedanken?|aufgaben?)\b|\b(gedanken?|aufgaben?)\b.*\b(fortsetzen|weitermachen)\b", _re.I)
+_TH_STOP = _re.compile(r"\b(beend\w*|stopp\w*|stop|brich\w*|abbrechen)\b.*\b(gedanken?|aufgaben?)\b|\b(gedanken?|aufgaben?)\b.*\b(beenden|stoppen|abbrechen)\b", _re.I)
+
+
+async def _th_talk(low: str) -> dict | None:
+    kind = "stop" if _TH_STOP.search(low) else "pause" if _TH_PAUSE.search(low) else "resume" if _TH_RESUME.search(low) else ""
+    if not kind:
+        return None
+    ids = sorted(_task_jobs, reverse=True)
+    if kind == "resume":
+        ids = [i for i in ids if i in _task_paused and not _task_paused[i].is_set()]
+    elif kind == "pause":
+        ids = [i for i in ids if not (i in _task_paused and not _task_paused[i].is_set())]
+    if not ids:
+        return {"handled": True, "say": {"stop": "Es läuft gerade kein Gedanke", "pause": "Es läuft gerade kein Gedanke",
+                                         "resume": "Es ist kein Gedanke pausiert"}[kind] + f", {USER_TITLE}."}
+    if not _re.search(r"\balle\b", low):
+        ids = ids[:1]
+    for i in ids:
+        if kind == "stop":
+            await tasks_stop(i)
+        else:
+            task_pause(i, kind == "pause")
+    what = (_q("SELECT text FROM tasks WHERE id=?", (ids[0],), one=True) or {}).get("text", "")[:60] if len(ids) == 1 else f"{len(ids)} Gedanken"
+    verb = {"stop": "beendet", "pause": "pausiert", "resume": "läuft weiter"}[kind]
+    return {"handled": True, "say": f"Erledigt, {USER_TITLE}. „{what}“ {'ist ' if kind != 'resume' else ''}{verb}."}
 
 
 
@@ -10486,6 +10559,47 @@ def _wk_init() -> None:
     _q("""CREATE TABLE IF NOT EXISTS selfbuild (id INTEGER PRIMARY KEY, ts REAL, wish TEXT, device TEXT,
           status TEXT, step TEXT, slug TEXT, name TEXT, log TEXT DEFAULT '', pr TEXT DEFAULT '', error TEXT DEFAULT '',
           done REAL)""")
+    try:
+        _q("ALTER TABLE selfbuild ADD COLUMN task INTEGER")
+    except Exception:  # noqa: BLE001 - Spalte gibt es schon
+        pass
+
+
+WK_STEPS = ["Code schreiben", "Code prüfen", "Funktion einschalten", "Auf GitHub speichern und mergen"]
+
+
+def _wk_phase(jid: int, phase: int, status: str = "denkt", output: str = "") -> None:
+    """Spiegelt den Bauauftrag als Gedanken (Menue "Gedanken"): Schritte vor `phase` fertig, `phase` laeuft/endet."""
+    row = _q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True)
+    tid = (row or {}).get("task")
+    if not tid:
+        return
+    now = time.time()
+    for t in _q("SELECT * FROM thoughts WHERE task=? ORDER BY n", (tid,)):
+        if t["n"] < phase and t["status"] in ("wartet", "denkt"):
+            _thought_set(t["id"], status="fertig", ended=now, started=t["started"] or now)
+        elif t["n"] == phase:
+            kw = {"status": status}
+            if status == "denkt" and not t["started"]:
+                kw["started"] = now
+            if status != "denkt":
+                kw["ended"] = now
+            if output:
+                kw["output"] = output[:20000]
+            _thought_set(t["id"], **kw)
+        emit("thought", {"task": tid, "id": t["id"], "status": status})
+
+
+def _wk_task_end(jid: int, status: str, result: str) -> None:
+    row = _q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True)
+    tid = (row or {}).get("task")
+    if not tid:
+        return
+    _q("UPDATE thoughts SET status='abgebrochen', ended=? WHERE task=? AND status IN ('wartet', 'denkt')", (time.time(), tid))
+    _q("UPDATE tasks SET status=?, result=?, ended=? WHERE id=?", (status, result, time.time(), tid))
+    _task_jobs.pop(tid, None)
+    _task_paused.pop(tid, None)
+    emit("task", {"id": tid, "status": status})
 
 
 def _wk_set(jid: int, **kw) -> None:
@@ -10873,11 +10987,14 @@ async def _wk_run(jid: int) -> None:
     wish = job["wish"]
     try:
         _wk_set(jid, status="baut", step="Plane und schreibe den Code", log_add=f"Wunsch: {wish}")
+        _wk_phase(jid, 1)
         msgs = [{"role": "system", "content": WK_GUIDE},
                 {"role": "user", "content": (_wk_existing_hint(wish) + "\n\n" if _plugins or any(d.is_dir() for d in PLUGIN_DIRS) else "")
                  + f"Wunsch des Nutzers: {wish}"}]
         res, err, via = None, "", ""
+        tid = (_q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True) or {}).get("task") or 0
         for attempt in range(1, 4):
+            await task_gate(tid)
             text, via = await _wk_ai(msgs)
             res = _wk_parse(text)
             if not res or not _SLUG_RE.match(res["slug"] or ""):
@@ -10885,6 +11002,7 @@ async def _wk_run(jid: int) -> None:
             else:
                 _wk_set(jid, slug=res["slug"], name=res["name"] or res["slug"], step=f"Prüfe den Code (Versuch {attempt})",
                         log_add=f"{via} hat „{res['name']}“ geschrieben ({len(res['code'].splitlines())} Zeilen), prüfe …")
+                _wk_phase(jid, 2)
                 err = _wk_static_check(res["code"])
                 if not err:
                     tmp = DATA_DIR / "plugins" / ".probe" / f"{res['slug']}.py"
@@ -10895,11 +11013,13 @@ async def _wk_run(jid: int) -> None:
             if not err:
                 break
             _wk_set(jid, log_add=f"Versuch {attempt} abgelehnt: {err}")
+            _wk_phase(jid, 1, output=f"Versuch {attempt} abgelehnt: {err}")
             msgs += [{"role": "assistant", "content": text},
                      {"role": "user", "content": f"Das wurde abgelehnt: {err}\nBitte korrigieren und wieder GENAU im Format antworten."}]
         if err:
             raise RuntimeError(f"Nach 3 Versuchen kein gültiger Code: {err}")
         slug = res["slug"]
+        await task_gate(tid)
         # Speichern + sofort aktiv; klappt das Laden nicht, alten Stand zurueck
         f = DATA_DIR / "plugins" / f"{slug}.py"
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -10910,6 +11030,7 @@ async def _wk_run(jid: int) -> None:
         if slug in off:
             _kv_set("plugins_off", [s for s in off if s != slug])
         _wk_set(jid, step="Schalte die Funktion ein")
+        _wk_phase(jid, 3)
         lerr = _plugin_load(slug, f)
         if lerr:
             if old is not None:
@@ -10920,36 +11041,60 @@ async def _wk_run(jid: int) -> None:
                 _plugin_load(slug)
             raise RuntimeError(f"Laden fehlgeschlagen, alter Stand bleibt: {lerr}")
         _wk_set(jid, log_add="Funktion ist aktiv.")
+        _wk_phase(jid, 3, "fertig", f"„{res['name'] or slug}“ ist aktiv.")
         pr = ""
+        await task_gate(tid)
         if _wk_github_on():
             _wk_set(jid, step="Speichere auf GitHub (Pull Request + Merge)")
+            _wk_phase(jid, 4)
             try:
                 title = f"Jarvis {'ändert' if was else 'baut'}: {res['name'] or slug}"
                 body = (f"Von Jarvis selbst gebaut (Werkstatt).\n\n**Wunsch:** {wish}\n\n**Was es kann:** {res['beschreibung']}\n\n"
                         f"Geprüft: Syntax, verbotene Aufrufe, Probe-Import. Geschrieben von {via}.")
                 pr = await _wk_github(slug, res["code"], title, body)
                 _wk_set(jid, pr=pr, log_add=f"Gemergt: {pr}")
+                _wk_phase(jid, 4, "fertig", f"Pull Request gemergt: {pr}")
             except Exception as exc:  # noqa: BLE001
                 _wk_set(jid, log_add=f"GitHub: {exc}")
+                _wk_phase(jid, 4, "Fehler", f"Nur auf dem Server gespeichert. GitHub: {exc}")
                 _wk_set(jid, error=f"Nur lokal gespeichert. GitHub: {exc}"[:400])
+        else:
+            _wk_phase(jid, 4, "fertig", "Übersprungen (GitHub aus)")
         meta = (_plugins.get(slug) or {}).get("meta") or {}
         bef = ", ".join(f"„{b}“" for b in (meta.get("befehle") or [])[:3])
         say = f"{USER_TITLE}, die neue Funktion „{res['name'] or slug}“ ist fertig und aktiv." + (f" Sag zum Beispiel {bef}." if bef else "")
         _wk_set(jid, status="fertig", step="", done=time.time())
+        _wk_phase(jid, 5)
+        _wk_task_end(jid, "fertig", say + (f"\n\nPull Request: {pr}" if pr else ""))
         announce(say, source="Werkstatt")
     except asyncio.CancelledError:
         _wk_set(jid, status="abgebrochen", step="", done=time.time())
+        _wk_task_end(jid, "abgebrochen", "Abgebrochen.")
         raise
     except Exception as exc:  # noqa: BLE001
         _wk_set(jid, status="Fehler", step="", error=str(exc)[:400], done=time.time(), log_add=f"Fehler: {exc}")
+        cur = _q("SELECT t.n FROM thoughts t JOIN selfbuild s ON s.task=t.task WHERE s.id=? AND t.status='denkt' ORDER BY t.n LIMIT 1", (jid,), one=True)
+        if cur:
+            _wk_phase(jid, cur["n"], "Fehler", str(exc)[:500])
+        _wk_task_end(jid, "Fehler", f"Die neue Funktion konnte ich nicht bauen: {exc}")
         announce(f"{USER_TITLE}, die neue Funktion konnte ich nicht bauen: {str(exc)[:160]}", source="Werkstatt")
     finally:
         _wk_tasks.pop(jid, None)
 
 
 def _wk_start(wish: str, dev: str) -> int:
-    jid = _q("INSERT INTO selfbuild(ts, wish, device, status, step) VALUES(?, ?, ?, 'baut', 'Wartet')", (time.time(), wish[:2000], dev))
-    _wk_tasks[jid] = asyncio.create_task(_wk_run(jid))
+    # Als Gedanke anlegen (sichtbar im Menue "Gedanken" und im Gehirn, dort auch stoppbar)
+    tid = _q("INSERT INTO tasks(ts, device, text, files, status) VALUES(?, ?, ?, '[]', 'denkt')",
+             (time.time(), dev, f"Neue Funktion bauen: {wish[:300]}"))
+    for i, title in enumerate(WK_STEPS, 1):
+        _q("INSERT INTO thoughts(task, n, kind, title, prompt, deps, web) VALUES(?, ?, 'schritt', ?, ?, ?, 0)",
+           (tid, i, title, wish[:2000], "[]"))
+    jid = _q("INSERT INTO selfbuild(ts, wish, device, status, step, task) VALUES(?, ?, ?, 'baut', 'Wartet', ?)",
+             (time.time(), wish[:2000], dev, tid))
+    job = asyncio.create_task(_wk_run(jid))
+    _wk_tasks[jid] = job
+    _task_jobs[tid] = job
+    emit("task", {"id": tid, "status": "denkt"})
     return jid
 
 
@@ -11048,25 +11193,84 @@ async def wk_plugin_del(slug: str):
     return JSONResponse({"ok": True, "pr": pr, "github_error": gh_err})
 
 
-# ---------------- Sprache/Chat: "Bau dir eine Funktion ..." und Befehle der Erweiterungen ----------------
+# ---------------- Gespraech: "Bau ...", eigene Funktionen auflisten, loeschen, ein/aus, oeffnen ----------------
+# Nur im Gespraech, kein eigenes Fenster. Jarvis schreibt ausschliesslich in sein eigenes Repo (REPO), nie in andere,
+# auch wenn der GitHub-Token mehr darf.
 _WK_LIKELY = _re.compile(
-    r"\b(bau|baue|programmier\w*|entwick\w*|schreib|erstell\w*)\s+(dir|dich)\b.*\b(funktion|fähigkeit|faehigkeit|erweiterung|feature|modul|befehl)\w*"
+    r"^\s*(jarvis[\s,]*)?(bitte\s+)?(bau|baue|programmier\w*|entwickle|implementier\w*)\s+(dir|mir|uns|eine?n?|ein|das|folgendes)\b"
+    r"|^\s*(jarvis[\s,]*)?(bitte\s+)?(erstell\w*|schreib\w*|mach\w*)\s+dir\b.*\b(funktion|fähigkeit|faehigkeit|erweiterung|feature|modul|befehl|tool|werkzeug)"
+    r"|\bkannst du\b.*\b(bauen|programmieren|entwickeln|implementieren)\b"
     r"|\b(bring|bringe)\s+dir\s+bei\b"
-    r"|\b(erweitere|verbessere|ändere|aendere)\s+(dich|deine\s+(funktion|erweiterung)\w*)\b"
-    r"|^\s*(jarvis[\s,]*)?(neue\s+funktion|werkstatt)\s*:", _re.I)
+    r"|\b(erweitere|verbessere|ändere|aendere)\s+(dich|deine\s+(eigene\s+)?(funktion|erweiterung)\w*)\b"
+    r"|^\s*(jarvis[\s,]*)?neue\s+funktion\s*:", _re.I)
+_WK_LIST = _re.compile(r"\b(welche|was für|zeig\w*|liste?)\b.*\b(eigenen?|gebauten?|neuen?|selbst gebaut\w*)\s+(funktionen|erweiterungen|fähigkeiten)"
+                       r"|\b(funktionen|erweiterungen)\b.*\b(hast du (dir )?(selbst )?gebaut)", _re.I)
+_WK_ACT = _re.compile(r"\b(?P<v>lösch\w*|loesch\w*|entfern\w*|öffne|oeffne|zeig)\s+(mir\s+)?(die\s+|deine\s+)?(eigene\s+)?(funktion|erweiterung)\s+(?P<n>.+?)[\s.!?]*$"
+                      r"|\bschalte?\s+(die\s+|deine\s+)?(funktion|erweiterung)\s+(?P<n2>.+?)\s+(?P<v2>aus|ab|ein|an)\b", _re.I)
 _wk_prev_phase2 = phase2_intent
+
+
+def _wk_find(name: str) -> str | None:
+    name = _re.sub(r"[„“\"']", "", name).strip().lower()
+    slugs = sorted({f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})
+    best, score = None, 0.0
+    for sl in slugs:
+        nm = str(_plugin_public(sl)["name"]).lower()
+        sc = max(_difflib.SequenceMatcher(None, name, nm).ratio(), _difflib.SequenceMatcher(None, name.replace(" ", "_"), sl).ratio(),
+                 1.0 if nm in name or sl in name else 0.0)
+        if sc > score:
+            best, score = sl, sc
+    return best if score >= 0.6 else None
+
+
+async def _wk_talk(text: str, low: str, dev: str) -> dict | None:
+    if _WK_LIST.search(low):
+        pubs = [_plugin_public(sl) for sl in sorted({f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})]
+        run = _q("SELECT wish FROM selfbuild WHERE status='baut'")
+        if not pubs and not run:
+            return {"handled": True, "say": f"Ich habe mir noch keine eigenen Funktionen gebaut, {USER_TITLE}. Sag einfach: Bau dir …"}
+        say = (f"Ich habe mir {len(pubs)} Funktion{'en' if len(pubs) != 1 else ''} gebaut: "
+               + ", ".join(p["name"] + (" (aus)" if p["off"] else "") for p in pubs) + "." if pubs else "")
+        if run:
+            say += f" Gerade baue ich: {run[0]['wish'][:80]}."
+        disp = "\n".join(f"- **{p['name']}**{' (aus)' if p['off'] else ''}: {p['beschreibung']}"
+                         + (f" Befehle: {', '.join(p['befehle'][:4])}" if p["befehle"] else "") for p in pubs)
+        return {"handled": True, "say": say.strip(), "display": (say.strip() + ("\n\n" + disp if disp else ""))}
+    m = _WK_ACT.search(text or "")
+    if m:
+        verb = (m.group("v") or m.group("v2") or "").lower()
+        slug = _wk_find(m.group("n") or m.group("n2") or "")
+        if not slug:
+            return None  # keine eigene Funktion gemeint
+        name = _plugin_public(slug)["name"]
+        if verb.startswith(("lösch", "loesch", "entfern")):
+            r = _json.loads((await wk_plugin_del(slug)).body)
+            return {"handled": True, "say": f"„{name}“ ist gelöscht, {USER_TITLE}." + (" Auf GitHub ging es nicht, sie bleibt dort ausgeschaltet." if r.get("github_error") else "")}
+        if verb in ("aus", "ab"):
+            await wk_plugin_act(slug, "aus")
+            return {"handled": True, "say": f"„{name}“ ist ausgeschaltet, {USER_TITLE}."}
+        if verb in ("ein", "an"):
+            r = await wk_plugin_act(slug, "an")
+            return {"handled": True, "say": f"„{name}“ ist wieder an, {USER_TITLE}." if r.status_code < 300 else f"„{name}“ startet nicht: {_json.loads(r.body).get('detail', '')[:120]}"}
+        if _plugin_public(slug)["page"]:
+            return {"handled": True, "say": f"Bitte sehr, {USER_TITLE}.", "plugin_page": slug, "plugin_name": name}
+        return {"handled": True, "say": f"„{name}“ hat kein eigenes Fenster, {USER_TITLE}. Sie reagiert auf: {', '.join(_plugin_public(slug)['befehle'][:4]) or 'nichts Bestimmtes'}."}
+    if _WK_LIKELY.search(low):
+        wish = _re.sub(r"^\s*(jarvis[\s,]*)?(neue\s+funktion\s*:\s*)?", "", text, flags=_re.I).strip()
+        if len(_wk_tasks) >= 2:
+            return {"handled": True, "say": f"Ich baue gerade schon zwei Funktionen, {USER_TITLE}. Einen Moment."}
+        _wk_start(wish, dev)
+        say = f"Verstanden, {USER_TITLE}. Ich habe einen Gedanken dafür gestartet und sage Bescheid, wenn es läuft."
+        return {"handled": True, "say": say, "display": say + " (Fortschritt unter „Gedanken“)"}
+    return None
 
 
 async def phase2_intent(text: str, dev: str):  # noqa: F811
     low = (text or "").lower()
-    if _WK_LIKELY.search(low) and not PREFS_UPSTREAM:
-        wish = _re.sub(r"^\s*(jarvis[\s,]*)?((neue\s+funktion|werkstatt)\s*:\s*)?", "", text).strip()
-        if len(_wk_tasks) >= 2:
-            return {"handled": True, "say": f"Ich baue gerade schon zwei Funktionen, {USER_TITLE}. Einen Moment."}
-        _wk_start(wish, dev)
-        say = (f"Verstanden, {USER_TITLE}. Ich baue mir das jetzt selbst und sage Bescheid, wenn es läuft."
-               + (" Danach speichere ich es auf GitHub." if _wk_github_on() else ""))
-        return {"handled": True, "say": say, "display": say, "selfbuild": True}
+    if not PREFS_UPSTREAM:
+        r = await _th_talk(low) or await _wk_talk(text, low, dev)
+        if r:
+            return r
     for slug, p in list(_plugins.items()):
         mod = p.get("mod")
         if not mod or p.get("error") or not _insp_wk.iscoroutinefunction(getattr(mod, "handle", None)):
