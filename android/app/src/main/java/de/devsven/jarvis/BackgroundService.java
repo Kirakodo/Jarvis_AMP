@@ -259,9 +259,10 @@ public class BackgroundService extends Service {
         try {
             JSONObject o = new JSONObject(DeviceInfo.get(this));
             o.put("background", true);
-            Net.json(this, "/j/device-stats", o.toString());
+            Widgets.report(this, Widgets.stateOf(Net.json(this, "/j/device-stats", o.toString())));
         } catch (Exception ignored) {
             // Server kurz weg: beim nächsten Mal wieder
+            Widgets.report(this, 1);
         }
     }
 

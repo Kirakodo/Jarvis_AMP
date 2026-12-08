@@ -129,6 +129,7 @@ public class MainActivity extends Activity {
             web.loadUrl(base + "/?app=1");
         }
         if (web != null) web.onResume();
+        Widgets.refresh(this); // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung)
         visible = true;
         BackgroundService.refresh(this, true);
     }

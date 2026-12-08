@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="kachel">Jarvis</string>
+    <string name="kachel_desc">Sprechen und letzte Antwort</string>
+    <string name="kompl">Jarvis</string>
+</resources>

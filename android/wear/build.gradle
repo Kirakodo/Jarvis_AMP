@@ -1,0 +1,50 @@
+plugins { id "com.android.application" }
+
+// Jarvis für Wear-OS-Uhren (Galaxy Watch 4+, Pixel Watch). Gleiche App-Kennung und gleicher Schlüssel wie die
+// Handy-App, sonst können Uhr und Handy nicht miteinander reden.
+def run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+def ks = System.getenv("JARVIS_KEYSTORE")
+
+android {
+    namespace "de.devsven.jarvis.uhr"
+    compileSdk 35
+    defaultConfig {
+        applicationId "de.devsven.jarvis"
+        minSdk 30
+        targetSdk 34
+        versionCode run
+        versionName "1.0.${run}"
+    }
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("JARVIS_KEYSTORE_PASS") ?: "jarvis-app"
+                keyAlias "jarvis"
+                keyPassword System.getenv("JARVIS_KEYSTORE_PASS") ?: "jarvis-app"
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ks) signingConfig signingConfigs.release
+        }
+    }
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.google.android.gms:play-services-wearable:18.2.0"
+    implementation "androidx.wear.tiles:tiles:1.4.1"
+    implementation "androidx.wear.protolayout:protolayout:1.2.1"
+    implementation "androidx.wear.watchface:watchface-complications-data-source:1.2.1"
+    implementation "com.google.guava:guava:33.3.1-android"
+}

@@ -39,3 +39,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // Verbindung zur Wear-OS-Uhr (Fragen von der Uhr annehmen und beantworten)
+    implementation "com.google.android.gms:play-services-wearable:18.2.0"
+}

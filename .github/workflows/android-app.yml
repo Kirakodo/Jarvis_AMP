@@ -65,23 +65,26 @@ jobs:
           [ -n "$JARVIS_KEYSTORE_PASS" ] || unset JARVIS_KEYSTORE_PASS
           gradle --no-daemon assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/jarvis.apk"
-          ls -la "$RUNNER_TEMP/jarvis.apk"
+          cp wear/build/outputs/apk/release/wear-release.apk "$RUNNER_TEMP/jarvis-uhr.apk"
+          ls -la "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: jarvis-apk
-          path: ${{ runner.temp }}/jarvis.apk
+          path: |
+            ${{ runner.temp }}/jarvis.apk
+            ${{ runner.temp }}/jarvis-uhr.apk
 
       - name: Als Download bereitstellen (Release "android-app")
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTE="Jarvis-App 1.0.${GITHUB_RUN_NUMBER} (Branch ${GITHUB_REF_NAME}, $(date -u +%Y-%m-%d)). Am Handy öffnen und installieren."
+          NOTE="Jarvis-App 1.0.${GITHUB_RUN_NUMBER} (Branch ${GITHUB_REF_NAME}, $(date -u +%Y-%m-%d)). jarvis.apk am Handy öffnen und installieren. jarvis-uhr.apk ist für Wear-OS-Uhren (Galaxy Watch, Pixel Watch)."
           if gh release view android-app >/dev/null 2>&1; then
-            gh release upload android-app "$RUNNER_TEMP/jarvis.apk" --clobber
+            gh release upload android-app "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --clobber
             gh release edit android-app --notes "$NOTE"
           else
-            gh release create android-app "$RUNNER_TEMP/jarvis.apk" --title "Jarvis Android-App" --notes "$NOTE" --target "$GITHUB_SHA"
+            gh release create android-app "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --title "Jarvis Android-App" --notes "$NOTE" --target "$GITHUB_SHA"
           fi
 
       - name: Auf die eigene Website hochladen (<Ordner>/downloads/jarvis.apk)
@@ -100,6 +103,7 @@ jobs:
           SSH="sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30"
           R="$SSH_USER@$SSH_HOST"
           $SSH "$R" "mkdir -p ~/$D/downloads && cat > ~/$D/downloads/jarvis.apk.neu && mv ~/$D/downloads/jarvis.apk.neu ~/$D/downloads/jarvis.apk" < "$RUNNER_TEMP/jarvis.apk"
+          $SSH "$R" "cat > ~/$D/downloads/jarvis-uhr.apk.neu && mv ~/$D/downloads/jarvis-uhr.apk.neu ~/$D/downloads/jarvis-uhr.apk" < "$RUNNER_TEMP/jarvis-uhr.apk"
           printf '%s\n' '# APK-Download: richtiger Dateityp, damit Android die Datei als App erkennt' 'Options -Indexes' \
             'AddType application/vnd.android.package-archive .apk' '<FilesMatch "\.apk$">' '  Header set Content-Disposition "attachment"' '</FilesMatch>' \
             | $SSH "$R" "cat > ~/$D/downloads/.htaccess"

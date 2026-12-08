@@ -6,4 +6,8 @@
     <string name="sc_doc">Dokument</string>
     <string name="sc_setup">Verbindung</string>
     <string name="sc_setup_long">Verbindung ändern</string>
+    <string name="w_klein">Jarvis</string>
+    <string name="w_klein_desc">Tippen und sprechen</string>
+    <string name="w_leiste">Jarvis-Leiste</string>
+    <string name="w_leiste_desc">Sprechen, Tippen, Zuhören, Kacheln</string>
 </resources>
