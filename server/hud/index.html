@@ -6432,7 +6432,7 @@ const TASKS = {
     $("#th-info").textContent = `${run.length ? run.length + " läuft gerade" : "Nichts läuft gerade"} · ${j.tasks.length} Aufgaben${j.reading.length ? " · " + j.reading.length + " Dateien werden eingelesen" : ""}`;
     const card = t => { const c = t.count || {}, done = (c.fertig || 0) + (c.Fehler || 0) + (c.abgebrochen || 0);
       return `<button class="th-task ${t.status}${t.id === this.sel ? " sel" : ""}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
-        <small>${t.status === "denkt" ? `${t.paused ? "⏸ pausiert" : (c.denkt || 0) + " denken"} · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
+        <small>${t.device === "jarvis" ? "⚙ von selbst · " : ""}${t.status === "denkt" ? `${t.paused ? "⏸ pausiert" : (c.denkt || 0) + " denken"} · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
         ${t.status === "denkt" ? `<span class="bar"><i style="width:${t.n ? Math.round(done / t.n * 100) : 0}%"></i></span>` : ""}</button>`; };
     $("#th-tasks").innerHTML = (run.length ? '<div class="th-sec">LÄUFT GERADE</div>' + run.map(card).join("") : "")
       + (j.reading.length ? '<div class="th-sec">WIRD EINGELESEN</div>' + j.reading.map(f => `<div class="th-task denkt"><span class="dot"></span><b>${escapeHtml(f.name)}</b><small>Datei wird gelesen · ${this.ago(f.ts)}</small></div>`).join("") : "")
@@ -6461,7 +6461,7 @@ const TASKS = {
       : `<button class="small-btn" data-act="th-del" data-id="${t.id}">Aus der Liste löschen</button>`;
   },
   async stop(id) { if (!(await jConfirm("Diesen Gedanken beenden? Es wird nicht mehr daran gearbeitet.", { ok: "Beenden", danger: true }))) return; await jpost(`/j/tasks/${id}/stop`, {}); toast("Gedanke wird beendet"); setTimeout(() => this.load(), 600); },
-  async pause(id, on) { await jpost(`/j/tasks/${id}/${on ? "pause" : "resume"}`, {}); toast(on ? "Pausiert. Laufende Schritte werden noch fertig, neue starten nicht." : "Geht weiter"); setTimeout(() => this.load(), 300); },
+  async pause(id, on) { await jpost(`/j/tasks/${id}/${on ? "pause" : "resume"}`, {}); toast(on ? "Pausiert. Jarvis hält beim nächsten Schritt an." : "Geht weiter"); setTimeout(() => this.load(), 300); },
   async del(id) { await fetch(`/j/tasks/${id}`, { method: "DELETE" }); this.sel = 0; $("#th-detail")._id = 0; $("#th-detail").innerHTML = '<span class="hint">Gelöscht.</span>'; this.load(); },
   async clear() {
     if (!(await jConfirm("Alle fertigen Aufgaben aus der Liste entfernen? Laufende bleiben.", { ok: "Entfernen" }))) return;
