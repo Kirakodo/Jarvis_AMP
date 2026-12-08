@@ -51,14 +51,39 @@ fi
 "$UV" --version
 
 PY() { "$UV" run --no-project --python 3.12 python "$@"; }
+setting() { grep -E "^$1=" data/settings.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true; }
+
+# Nur laden, was sich geaendert hat: vorher den neuesten Stand nachsehen und mit dem gemerkten vergleichen.
+# JARVIS_ALLES_NEU=1 in data/settings.env laedt einmal alles neu (danach wieder auf 0 setzen).
+ALLES_NEU="$(setting JARVIS_ALLES_NEU)"
+GELADEN=()   # was bei diesem Update wirklich neu kam (Zusammenfassung am Ende)
+gh_sha() {  # gh_sha <besitzer/repo> <zweig>: neuester Commit, leer wenn GitHub nicht antwortet
+  PY -c "import urllib.request,sys; r=urllib.request.Request('https://api.github.com/repos/%s/commits/%s' % (sys.argv[1], sys.argv[2]), headers={'Accept':'application/vnd.github.sha','User-Agent':'jarvis'}); print(urllib.request.urlopen(r, timeout=20).read().decode().strip())" "$1" "$2" 2>/dev/null || true
+}
+gh_latest() {  # gh_latest <besitzer/repo>: Name der neuesten Version (z. B. v0.13.5), leer wenn unbekannt
+  PY -c "import urllib.request,sys; r=urllib.request.Request('https://github.com/%s/releases/latest' % sys.argv[1], headers={'User-Agent':'jarvis'}, method='HEAD'); print(urllib.request.urlopen(r, timeout=20).geturl().rstrip('/').rsplit('/', 1)[-1])" "$1" 2>/dev/null || true
+}
+aktuell() {  # aktuell <merk-datei> <neuer-stand>: 0 wenn schon installiert (und nicht JARVIS_ALLES_NEU=1)
+  [[ "$ALLES_NEU" != "1" && -n "$2" && "$(cat "$1" 2>/dev/null)" == "$2" ]]
+}
 
 echo "[2/10] OpenJarvis"
-dl "https://codeload.github.com/open-jarvis/OpenJarvis/tar.gz/refs/heads/main" oj.tgz
-rm -rf openjarvis.new && mkdir openjarvis.new
-tar -xzf oj.tgz -C openjarvis.new --strip-components=1 && rm -f oj.tgz
-if [[ -d openjarvis/.venv ]]; then mv openjarvis/.venv openjarvis.new/.venv; fi
-rm -rf openjarvis && mv openjarvis.new openjarvis
-(cd openjarvis && BUSY_WATCH="$UV_CACHE_DIR" retry busy "Python-Pakete fuer OpenJarvis installieren (beim ersten Mal einige 100 MB)" "$UV" sync --frozen --no-dev --python 3.12 --extra server --extra speech)
+OJ_SHA="$(gh_sha open-jarvis/OpenJarvis main)"
+if [[ -x openjarvis/.venv/bin/python ]] && aktuell openjarvis/.jarvis-ref "$OJ_SHA"; then
+  echo "  OpenJarvis ist aktuell (${OJ_SHA:0:7}), nichts zu laden."
+else
+  [[ -n "$OJ_SHA" ]] && echo "  Neuer Stand von OpenJarvis: ${OJ_SHA:0:7} (bisher: $(cut -c1-7 openjarvis/.jarvis-ref 2>/dev/null || echo keiner))"
+  dl "https://codeload.github.com/open-jarvis/OpenJarvis/tar.gz/${OJ_SHA:-refs/heads/main}" oj.tgz
+  rm -rf openjarvis.new && mkdir openjarvis.new
+  tar -xzf oj.tgz -C openjarvis.new --strip-components=1 && rm -f oj.tgz
+  if [[ -d openjarvis/.venv ]]; then mv openjarvis/.venv openjarvis.new/.venv; fi
+  rm -rf openjarvis && mv openjarvis.new openjarvis
+  (cd openjarvis && BUSY_WATCH="$UV_CACHE_DIR" retry busy "Python-Pakete fuer OpenJarvis installieren (beim ersten Mal einige 100 MB, danach nur Geaendertes)" "$UV" sync --frozen --no-dev --python 3.12 --extra server --extra speech)
+  [[ -n "$OJ_SHA" ]] && echo "$OJ_SHA" > openjarvis/.jarvis-ref
+  GELADEN+=("OpenJarvis ${OJ_SHA:0:7}")
+fi
+# Zusatzpakete: uv prueft nur, ob es neuere Versionen gibt. Geladen wird nur, was neu ist, der Rest kommt aus dem Zwischenspeicher.
+echo "  Zusatzpakete auf neue Versionen pruefen ..."
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "Zusatzpakete installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pypdf   # PDF-Text fuer das Gedaechtnis (HUD)
 # Optional fuer das Dokument-Fenster: Bilder wie HEIC/TIFF/BMP umwandeln, Outlook-Mails (.msg) lesen. Fehler hier stoeren nicht.
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pillow pillow-heif extract-msg || echo "Hinweis: Bild-/Outlook-Zusatz nicht installiert"
@@ -84,16 +109,26 @@ if [[ ! -s "tts/voices/$V.onnx" ]]; then
 fi
 
 echo "[4/10] Ollama"
-mkdir -p tools/ollama
-dl "https://github.com/ollama/ollama/releases/latest/download/ollama-linux-${ARCH}.tar.zst" ollama.tar.zst
-rm -rf tools/ollama/*
-echo "  Ollama entpacken ..."
-"$UV" run --no-project --python 3.12 --with zstandard python - <<'PYEOF'
+OL_TAG="$(gh_latest ollama/ollama)"
+if [[ -x tools/ollama/bin/ollama ]] && aktuell tools/ollama/.jarvis-version "$OL_TAG"; then
+  echo "  Ollama ist aktuell ($OL_TAG), nichts zu laden."
+else
+  [[ -n "$OL_TAG" ]] && echo "  Neue Ollama-Version: $OL_TAG (bisher: $(cat tools/ollama/.jarvis-version 2>/dev/null || echo keine))"
+  mkdir -p tools/ollama
+  if [[ -n "$OL_TAG" ]]; then OL_URL="https://github.com/ollama/ollama/releases/download/${OL_TAG}/ollama-linux-${ARCH}.tar.zst"
+  else OL_URL="https://github.com/ollama/ollama/releases/latest/download/ollama-linux-${ARCH}.tar.zst"; fi
+  dl "$OL_URL" ollama.tar.zst
+  rm -rf tools/ollama/*
+  echo "  Ollama entpacken ..."
+  "$UV" run --no-project --python 3.12 --with zstandard python - <<'PYEOF'
 import tarfile, zstandard
 with open("ollama.tar.zst", "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as r:
     tarfile.open(fileobj=r, mode="r|").extractall("tools/ollama", filter="tar")
 PYEOF
-rm -f ollama.tar.zst
+  rm -f ollama.tar.zst
+  [[ -n "$OL_TAG" ]] && echo "$OL_TAG" > tools/ollama/.jarvis-version
+  GELADEN+=("Ollama $OL_TAG")
+fi
 echo "Ollama $(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1) installiert."
 
 echo "[5/10] lego (echte Zertifikate von Let's Encrypt)"
@@ -116,13 +151,12 @@ fi
 chmod +x app/server/*.sh
 # Stand merken, damit das HUD neue Versionen erkennt (Zweig: JARVIS_REPO_BRANCH in settings.env, sonst main)
 BR=$(grep -E '^JARVIS_REPO_BRANCH=' data/settings.env 2>/dev/null | tail -1 | cut -d= -f2- || true)   # kein Treffer ist ok (pipefail)
-PY -c "import urllib.request,sys; r=urllib.request.Request(sys.argv[1], headers={'Accept':'application/vnd.github.sha','User-Agent':'jarvis'}); print(urllib.request.urlopen(r, timeout=15).read().decode().strip())" \
-  "https://api.github.com/repos/Kirakodo/Jarvis_AMP/commits/${BR:-main}" > app/VERSION 2>/dev/null || rm -f app/VERSION
+APP_SHA="$(gh_sha Kirakodo/Jarvis_AMP "${BR:-main}")"
+if [[ -n "$APP_SHA" ]]; then echo "$APP_SHA" > app/VERSION; else rm -f app/VERSION; fi
 
 echo "[7/10] Weltblick (God's Eye View, Open Source)"
 # Globus mit Live-Daten als Seite im HUD. Aus mit JARVIS_WELTBLICK=0 in data/settings.env.
 # Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Stand fest (JARVIS_WELTBLICK_REF), damit ein Update nichts kaputt macht.
-setting() { grep -E "^$1=" data/settings.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true; }
 WB_ON="$(setting JARVIS_WELTBLICK)"
 WB_REF="$(setting JARVIS_WELTBLICK_REF)"; WB_REF="${WB_REF:-8363bdbc68e56af8ea4197e8f1ba6c631b95dab5}"
 NODE_VER="v24.22.2"
@@ -139,10 +173,11 @@ with lzma.open("node.tar.xz") as f:
 PYEOF
     mv tools/node.tmp/node-*/* tools/node/ && rm -rf tools/node.tmp node.tar.xz
     echo "$NODE_VER" > tools/node/version
+    GELADEN+=("Node $NODE_VER")
   fi
   export PATH="$R/tools/node/bin:$PATH"
   echo "Node $(node --version)"
-  if [[ "$(cat weltblick/ref 2>/dev/null)" == "$WB_REF" && -d weltblick/app/node_modules/vite ]]; then
+  if aktuell weltblick/ref "$WB_REF" && [[ -d weltblick/app/node_modules/vite ]]; then
     echo "Weltblick ist aktuell (${WB_REF:0:7})."; return 0
   fi
   mkdir -p weltblick
@@ -158,6 +193,7 @@ PYEOF
   rm -rf weltblick/app && mv weltblick/app.new weltblick/app
   echo "$WB_REF" > weltblick/ref
   echo "Weltblick installiert (${WB_REF:0:7})."
+  GELADEN+=("Weltblick ${WB_REF:0:7}")
 }
 if [[ "$WB_ON" == "0" ]]; then
   echo "Weltblick ist aus (JARVIS_WELTBLICK=0)."
@@ -250,4 +286,10 @@ elif ! BUSY_WATCH="$R/slicer" busy "PrusaSlicer laden" bash "$R/app/server/slice
   echo "WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis laeuft trotzdem, im 3D-Designer gehen dann STL/3MF fuer den eigenen Slicer. Spaeter erneut 'Update' klicken."
 fi
 
+if (( ${#GELADEN[@]} )); then
+  echo "Neu geladen: $(IFS=,; echo "${GELADEN[*]}" | sed 's/,/, /g'). Alles andere war schon aktuell."
+else
+  echo "Alles war schon aktuell, es wurde nichts Grosses neu geladen."
+fi
+if [[ "$ALLES_NEU" == "1" ]]; then echo "Hinweis: JARVIS_ALLES_NEU=1 steht noch in data/settings.env. Auf 0 setzen, sonst laedt jedes Update wieder alles."; fi
 echo "Update fertig nach $(_dur $((SECONDS - INSTALL_START)))."

@@ -982,6 +982,28 @@ Start dauerte 1:45 min.
 - Downloads zeigen Menge und Prozent, Installationen zeigen „läuft noch“ mit Zeit.
 - Am Ende vom Update steht `Update fertig nach …`, am Ende vom Start `Jarvis ist bereit: …`.
 
+### Update lädt nur Neues
+
+**Update** lädt nur, was sich wirklich geändert hat. Vorher fragt es GitHub nach dem neuesten Stand und vergleicht:
+
+- **OpenJarvis**: nur neu laden und Pakete installieren, wenn es einen neuen Commit gibt (gemerkt in `jarvis/openjarvis/.jarvis-ref`).
+- **Ollama** (ca. 1,6 GB): nur bei einer neuen Version (gemerkt in `jarvis/tools/ollama/.jarvis-version`).
+- **Python-Pakete**: uv prüft auf neue Versionen und lädt nur diese, der Rest kommt aus dem Zwischenspeicher.
+- **uv, Stimme, Weltblick, Node, lego, 3D-Scan, Slicer**: nur wenn sie fehlen oder die Version sich ändert.
+
+In der Konsole steht z. B. `OpenJarvis ist aktuell (a1b2c3d), nichts zu laden.` und am Ende
+`Neu geladen: …` oder `Alles war schon aktuell`. Nur die Jarvis-Dateien selbst (ca. 3 MB) kommen jedes Mal neu.
+
+Das erste Update nach dieser Änderung lädt OpenJarvis und Ollama noch einmal, weil noch kein Stand gemerkt ist.
+Antwortet GitHub nicht, lädt das Update sicherheitshalber wie früher alles.
+
+Alles einmal neu laden (z. B. wenn etwas kaputt ist):
+
+1. In AMP **File Manager** öffnen, `jarvis/data/settings.env` bearbeiten.
+2. Zeile `JARVIS_ALLES_NEU=1` einfügen, speichern.
+3. **Stop**, **Update**, **Start**.
+4. Danach die Zeile wieder auf `JARVIS_ALLES_NEU=0` setzen.
+
 ## Sicherheit
 
 - Nach außen ist nur das HUD erreichbar, immer per HTTPS. Ollama, Piper und OpenJarvis lauschen nur auf `127.0.0.1`.
