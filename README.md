@@ -103,24 +103,24 @@ Einstellungen in `data/settings.env`: `JARVIS_SCAN3D_LOCAL=0` schaltet den lokal
 oben, stellt es mittig auf die Druckplatte, skaliert es auf die angegebene Größe und schreibt STL und 3MF.
 Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
 
-## Werkstatt (Jarvis baut sich selbst neue Funktionen)
+## Jarvis baut sich selbst neue Funktionen
 
-Knopf **Werkstatt** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Jarvis, bau dir eine Funktion, die …“.
+Einfach im Gespräch sagen, was er bauen soll, z. B. „Jarvis, bau dir etwas, das mir sagt, wann die ISS vorbeifliegt“
+oder „Baue mir eine Übersicht meiner Pflanzen“. Es gibt dafür keinen eigenen Knopf.
 
-So läuft es ab:
-
-1. Jarvis lässt die externe KI (z. B. Claude) eine **Erweiterung** schreiben: ein kleines Python-Modul.
-2. Er prüft den Code: Syntax, verbotene Aufrufe (z. B. Programme starten, Dateien löschen, eigene Zugangsdaten lesen)
-   und einen Probe-Start in einem eigenen Prozess. Bei Fehlern bessert die KI bis zu 3-mal nach.
+1. Jarvis startet dafür einen **Gedanken** (Menü **Gedanken**) mit 4 Schritten: Code schreiben, Code prüfen,
+   Funktion einschalten, auf GitHub speichern und mergen. Pausieren und Beenden geht wie bei jedem Gedanken.
+2. Die externe KI (z. B. Claude) schreibt eine **Erweiterung** (kleines Python-Modul). Jarvis prüft sie: Syntax,
+   verbotene Aufrufe (Programme starten, Dateien löschen, eigene Zugangsdaten lesen) und einen Probe-Start. Bei
+   Fehlern bessert die KI bis zu 3-mal nach.
 3. Die Funktion ist **sofort aktiv**, ohne Neustart. Klappt das Einschalten nicht, bleibt der alte Stand.
-4. Er speichert sie auf GitHub: Branch, Pull Request und **direkt gemergt** (Schalter in der Werkstatt, Standard an).
-5. Jarvis sagt Bescheid, wenn es fertig ist, und nennt die Befehle dafür.
+4. Jarvis legt auf GitHub einen Branch und Pull Request an und **merged ihn direkt**. Er schreibt dabei **nur in sein
+   eigenes Repo** (dieses), nie in andere, auch wenn der Token mehr darf.
+5. Jarvis sagt Bescheid und nennt die Befehle der neuen Funktion.
 
-Erweiterungen können: auf Befehle im Chat/per Sprache antworten, ein eigenes Fenster haben (Knopf **Öffnen**),
-eigene Daten speichern, jede Minute etwas prüfen (z. B. Erinnern), Web-APIs, Home Assistant und die Websuche nutzen.
-Jarvis' eigenen Kern-Code ändert die Werkstatt nicht. „Verbessere deine Funktion Würfel …“ ändert eine vorhandene Erweiterung.
-
-In der Werkstatt: Einschalten/Ausschalten, Code ansehen, Löschen (löscht auch auf GitHub), Ablauf jedes Bauauftrags.
+Weitere Sätze: „Welche Funktionen hast du dir gebaut?“, „Öffne die Funktion Würfel“ (wenn sie ein eigenes Fenster hat),
+„Schalte die Funktion Würfel aus/an“, „Lösche die Funktion Würfel“ (auch auf GitHub), „Verbessere deine Funktion
+Würfel, so dass …“. Jarvis' eigenen Kern-Code ändert er nicht, nur seine Erweiterungen.
 
 **Für das Mergen auf GitHub** braucht Jarvis einen Token mit Schreibrechten:
 
@@ -404,8 +404,10 @@ Jarvis teilt größere Aufgaben in einzelne **Gedanken** auf und arbeitet sie gl
 
 Menüpunkt **Gedanken** (oben im HUD, am Handy unter Mehr; die Zahl zeigt laufende Aufgaben): alle Aufgaben wie eine
 Thread-Liste, oben was gerade läuft (mit Fortschritt) und welche Dateien gerade eingelesen werden, darunter die fertigen.
-Antippen zeigt jeden Gedanken mit Ergebnis und die Antwort. Laufende lassen sich stoppen, fertige löschen
-(einzeln oder „Fertige entfernen“).
+Antippen zeigt jeden Gedanken mit Ergebnis und die Antwort. Laufende lassen sich **pausieren** (laufende Schritte
+werden noch fertig, neue starten nicht), **fortsetzen** oder **beenden** (es wird nicht mehr daran gearbeitet),
+fertige löschen (einzeln oder „Fertige entfernen“). Per Sprache: „Pausiere den Gedanken“, „Mach mit dem Gedanken
+weiter“, „Beende den Gedanken“ (mit „alle“ für alle laufenden).
 
 Ohne Dateien: Lange Aufgaben (z. B. mit Aufzählung, „vergleiche …“, „plane …“) oder Nachrichten, die mit „Aufgabe:“
 beginnen, plant die KI in bis zu 8 Schritte, auch mit Websuche und Schritten, die auf andere warten. Lohnt sich das
