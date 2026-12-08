@@ -9,7 +9,7 @@ ohne VPN-App auf Handy oder PC, und mit Passwort geschützt.
 **Was Jarvis kann (kurz):** Gespräche per Stimme oder Text (externe KI zuerst, lokales Modell als Ersatz),
 dauerhaftes Gedächtnis, das mit der Zeit dazulernt, Dokumente per Drag & Drop zusammenfassen und dazu Fragen beantworten,
 Mails, Kalender, Home Assistant, GitHub, Überwachung von Websites und eigenen Apps, Morgen-Briefing, Gehirn,
-HUD für PC (mit Mini-Modus) und Handy. Alles im Detail unter [Funktionen im HUD](#funktionen-im-hud).
+Werkzeuge mit Freigaben und Protokoll, PC-Steuerung, Routinen, Stimmerkennung, HUD für PC (mit Mini-Modus) und Handy. Alles im Detail unter [Funktionen im HUD](#funktionen-im-hud).
 
 | Wo | Was |
 | --- | --- |
@@ -138,6 +138,51 @@ Einstellungen in `data/settings.env`: `JARVIS_SCAN3D_LOCAL=0` schaltet den lokal
 `jarvis/scan3d/models`, immer nur ein Scan gleichzeitig. Beide Wege liefern ein GLB. Der Server dreht es mit Z nach
 oben, stellt es mittig auf die Druckplatte, skaliert es auf die angegebene Größe und schreibt STL und 3MF.
 Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
+
+## Werkzeuge, Routinen und PC-Steuerung
+
+Jarvis erkennt im Gespräch, was du willst (Frage, Befehl, Recherche, Planung, Gerät), und benutzt dafür selbst seine
+**Werkzeuge**: Kalender, Gedächtnis, Websuche, Home Assistant, Timer, Notizen, Routinen, PC und eigene MCP-Server.
+Auch mehrere nacheinander, er prüft jedes Ergebnis und merkt sich Wichtiges. Einstellungen: **Funktionen → Werkzeuge**
+(am Handy unter **Mehr → Anpassen**).
+
+- **Antwort kommt sofort:** Die externe KI wird gestreamt. Der Text erscheint Wort für Wort, und Jarvis spricht schon ab dem ersten Satz.
+- **Tonfall:** passt sich an (Technik sachlich, Smalltalk locker, Sorgen ruhig, spät abends leise). Fest einstellbar unter Werkzeuge → Allgemein.
+- **Lange Gespräche:** Ältere Nachrichten fasst Jarvis im Hintergrund zusammen und behält so den Faden. „Fasse unser Gespräch zusammen“ geht jederzeit.
+
+**Sicherheit (Ausführungsdienst):** Jeder Werkzeugaufruf, egal ob aus dem Gespräch, einer Routine, einem Sprachbefehl oder von
+einem MCP-Server, geht durch eine Prüfstelle. Sie prüft Werkzeug und Angaben, die Freigabe und ein Tempolimit und schreibt alles
+ins **Protokoll** (Werkzeuge → Protokoll, 30 Tage). Freigabe je Werkzeug unter **Werkzeuge → Freigaben**: Standard = Lesen und
+Unkritisches sofort, Kritisches (Programm schließen, Skript, Dienst neu starten, löschende MCP-Werkzeuge) erst nach „Ja“.
+Jedes Werkzeug kann auf Sofort, Nachfragen oder Gesperrt gestellt werden.
+
+**PC steuern** (das HUD muss am PC offen sein, geht auch vom Handy aus):
+
+| Sag | Was passiert |
+| --- | --- |
+| „Starte Spotify“, „Öffne Word“ | Programm aus dem Startmenü starten |
+| „Schließ Spotify“ | Programm schließen (mit Rückfrage) |
+| „Öffne den Ordner Downloads“, „Öffne Steuer 2025.pdf“ | Datei oder Ordner suchen (Desktop, Dokumente, Downloads, Bilder, Musik, Videos, OneDrive) und öffnen |
+| „Spiel Queen“, „Spiel Jazz auf YouTube“, „Pause“, „Nächstes Lied“, „Lauter“, „Lautstärke 30 Prozent“ | Musik und Medien |
+| „Was ist auf meinem Bildschirm?“, „Fasse meinen Bildschirm zusammen“ | Bildschirmfoto, die Bild-KI beschreibt und fasst zusammen |
+| „Führe das Skript Backup aus“ | eigenes Skript (mit Rückfrage) |
+| „Starte den Weltblick neu“, „Starte Jarvis neu“ | Dienst neu starten (mit Rückfrage) |
+| „Sperr den PC“, „Wie geht es dem PC?“ | PC sperren, CPU/RAM/Akku |
+
+Eigene Skripte (.ps1, .bat, .cmd, .py) kommen am PC in den Ordner `.openjarvis\skripte` im Benutzerordner. Programme, die Jarvis
+nicht findet, trägst du in `.openjarvis\pc-apps.json` ein, z. B. `{"Mein Spiel": "D:\\Spiele\\spiel.exe"}`.
+Spotify öffnet die Suche (ein Tipp spielt ab), YouTube spielt den ersten Treffer direkt.
+
+**Routinen:** Ein Satz löst mehrere Aktionen aus. Vorhanden: „Guten Morgen“ (Briefing) und „Gute Nacht“ (Termine morgen).
+„Erstelle eine Routine Feierabend: Licht im Wohnzimmer aus, Spiele Jazz, Wetter“, „Füge zur Routine Guten Morgen hinzu:
+Kaffeemaschine an“, „Welche Routinen habe ich?“, „Lösche die Routine Feierabend“. Bearbeiten unter Werkzeuge → Routinen.
+
+**Wer spricht:** „Ich bin Anna“ oder „Hier spricht Sven“. Mit „Lerne meine Stimme, ich bin Anna“ sprichst du 5 kurze Sätze,
+danach erkennt Jarvis dich an der Stimme (einfache Erkennung für den Haushalt, kein Schutz: Kritisches fragt er trotzdem nach).
+Vorlieben je Person: „Merk dir, ich trinke am liebsten Tee“, „Was mag ich?“. Bearbeiten unter Werkzeuge → Personen.
+
+**MCP-Server:** Unter Werkzeuge → MCP Adresse (Streamable HTTP) und optional Token eintragen. Ihre Werkzeuge stehen Jarvis
+danach im Gespräch zur Verfügung und erscheinen unter Freigaben.
 
 ## Zuhör-Modus (nur mitschreiben, danach Notizen oder Aufgaben)
 
@@ -676,6 +721,10 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | 3D-Kern | Partikel-Kugel im Kern, reagiert auf Stimme und Zustand. Einstellungen → Kern (automatisch aus auf Handy und langsamen Geräten) |
 | Stimmen | Einstellungen → Stimme einstellen: 9 Piper-Stimmen (Thorsten, Thorsten schnell, Thorsten mit Gefühl mit 8 Stimmungen wie Flüstern oder Wütend, Karlsson, Pavoque, Kerstin, Ramona, Eva, Alan britisch). Fehlende Stimmen lädt Jarvis beim ersten Auswählen selbst (20–110 MB). Neue Voreinstellungen: Butler, Bord-KI, Androide, Kommandant, Flüster-KI, Kampfmodus, Frech & witzig, Nachtmodus. Gilt je Gerät. Stimmungen wirken am PC erst nach einem Neustart von Jarvis |
 | Wachwort-Training | Einstellungen → Wachwort → Training starten, dann 8 Mal „Jarvis“ sagen. Bei Fehlauslösung „Fehlalarm“ sagen oder „Das war kein Jarvis“ unter dem Kern antippen. Gilt je Gerät |
+| Werkzeuge | Jarvis benutzt im Gespräch selbst Kalender, Gedächtnis, Websuche, Home Assistant, PC und MCP-Server, auch mehrere nacheinander. Jeder Aufruf wird geprüft und protokolliert. Siehe [Werkzeuge, Routinen und PC-Steuerung](#werkzeuge-routinen-und-pc-steuerung) |
+| PC steuern | „Starte Spotify“, „Öffne Downloads“, „Pause“, „Was ist auf meinem Bildschirm?“, „Führe das Skript Backup aus“ |
+| Routinen | „Guten Morgen“ löst mehrere Aktionen aus, eigene Routinen per Sprache oder unter Werkzeuge → Routinen |
+| Wer spricht | „Ich bin Anna“, „Lerne meine Stimme“, Vorlieben je Person |
 
 ## Apps und Systeme überwachen
 

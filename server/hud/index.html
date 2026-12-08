@@ -3000,7 +3000,11 @@ async function send(text, opts = {}) {
   try {
     // 1. Externe KI (Claude, Gemini … in der gewählten Reihenfolge) mit Jarvis-Persönlichkeit und passendem Gedächtnis
     let sys = "";
-    try {
+    // 1a. Gestreamt und mit Werkzeugen (Kalender, Smart Home, PC, Websuche …): Text erscheint und wird gesprochen, sobald er kommt
+    const st = typeof ASSIST !== "undefined" ? await ASSIST.chat(bot, el, box) : null;
+    if (st && st.done) return;
+    if (st && st.local) sys = st.system || "";
+    if (!st) try {
       const r = await fetch("/j/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal, body: JSON.stringify({ messages: msgs }) });
       const j = r.ok ? await r.json() : {};
       if (j.text) {
@@ -7615,6 +7619,307 @@ for (const id of Object.keys(panelCache)) { const el = panelCache[id]; if (PANEL
 /* Handy/PC wechselt: Designer-Inhalt anpassen */
 addEventListener("resize", () => { clearTimeout(applyBar._r); applyBar._r = setTimeout(() => DS.refresh(), 200); });
 applyLook(); applyBar(); DS.applyPanels();
+</script>
+<style>
+  #as-dlg { width: min(960px, 96vw); }
+  #as-dlg .as-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  #as-dlg .as-row label { display: flex; gap: 6px; align-items: center; }
+  #as-dlg .as-grp { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; }
+  #as-dlg .as-tool { display: grid; grid-template-columns: minmax(140px, 200px) 1fr 90px 130px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  #as-dlg .as-tool b { font-family: var(--mono); font-weight: 500; word-break: break-all; }
+  #as-dlg .as-tool small { color: var(--muted); }
+  #as-dlg .as-risk { font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); text-align: center; }
+  #as-dlg .as-risk.lesen { color: var(--ok, #5fd38d); } #as-dlg .as-risk.kritisch { color: var(--warn); border-color: var(--warn); }
+  #as-dlg table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  #as-dlg td, #as-dlg th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  #as-dlg td.mono { font-family: var(--mono); font-size: 11px; word-break: break-all; max-width: 260px; }
+  #as-dlg .as-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 8px 0; }
+  #as-dlg .as-card input[type=text], #as-dlg .as-card input[type=password], #as-dlg .as-card textarea { width: 100%; box-sizing: border-box; }
+  #as-dlg .ok { color: var(--ok, #5fd38d); } #as-dlg .bad { color: var(--warn); }
+  .msg .as-status { font-size: 12px; color: var(--muted); font-style: italic; }
+  @media (max-width: 640px) { #as-dlg .as-tool { grid-template-columns: 1fr 1fr; } #as-dlg .as-tool small { grid-column: 1 / -1; } }
+</style>
+<script>
+/* ================= Assistent: Gespräch gestreamt mit Werkzeugen, Sprechen ab dem ersten Satz,
+   PC-Aufträge vom Server ausführen, Stimme lernen (wer spricht), Fenster „Werkzeuge“
+   (Einstellungen, Freigaben je Werkzeug, Protokoll, Routinen, MCP-Server, Personen) ================= */
+
+/* ---- Sprechen, während der Text noch kommt ---- */
+const SPQ = {
+  on: false, buf: "", parts: [], tok: 0, playing: false, finished: false, waiter: null, all: "",
+  clean(t) { return t.replace(/```[\s\S]*?```/g, " Codeblock. ").replace(/[*_`#>|]/g, "").replace(/https?:\/\/\S+/g, "Link").replace(/\s+/g, " ").trim(); },
+  begin() { stopSpeaking(); this.on = true; this.buf = ""; this.all = ""; this.parts = []; this.finished = false; this.tok = out.token; if (settings.engine === "piper") ensureOut(); },
+  abort() { if (!this.on) return; this.on = false; this.parts = []; if (this.waiter) { this.waiter(); this.waiter = null; } },
+  enqueue(t) { const c = this.clean(t); if (!c) return; this.all += c + " "; this.parts.push({ text: c }); if (this.waiter) { this.waiter(); this.waiter = null; } this.pump(); },
+  push(delta) {
+    if (!this.on) return; this.buf += delta;
+    if ((this.buf.match(/```/g) || []).length % 2) return;          // Codeblock noch offen
+    const min = this.parts.length || this.all ? 40 : 12;            // erster Satz darf kurz sein (schneller Start)
+    const re = /[.!?;:](?=\s)|\n\n/g; let m, cut = -1;
+    while ((m = re.exec(this.buf))) if (m.index + 1 >= min) cut = m.index + 1;
+    if (cut > 0) { this.enqueue(this.buf.slice(0, cut)); this.buf = this.buf.slice(cut); }
+  },
+  end() { if (!this.on) return; if (this.buf.trim()) this.enqueue(this.buf); this.buf = ""; this.finished = true; if (this.waiter) { this.waiter(); this.waiter = null; } this.pump(); },
+  async browserSay(text) {
+    await new Promise(res => { const u = new SpeechSynthesisUtterance(text); u.lang = "de-DE"; u.rate = settings.fx.tempo; u.pitch = settings.fx.pitch;
+      const v = voices.find(v => v.name === settings.voiceName); if (v) u.voice = v; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
+  },
+  async pump() {
+    if (this.playing) return; this.playing = true;
+    try {
+      while (this.on && out.token === this.tok) {
+        if (!this.parts.length) { if (this.finished) break; await new Promise(r => this.waiter = r); continue; }
+        const p = this.parts.shift();
+        out.playing = true; setCore("speaking", "Spricht…");
+        if (settings.engine !== "piper") { await this.browserSay(p.text); continue; }
+        if (this.parts[0] && !this.parts[0].audio) this.parts[0].audio = synth(this.parts[0].text).catch(() => null);
+        let buf = null; try { buf = await (p.audio || synth(p.text)); } catch { buf = null; }
+        if (!this.on || out.token !== this.tok) return;
+        if (!buf) { await this.browserSay(p.text); continue; }
+        await new Promise(res => { const s = out.ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = settings.fx.pitch;
+          s.connect(out.nodes.input); s.onended = res; out.src = s; s.start(); });
+      }
+      if (this.on && out.token === this.tok) {
+        if (settings.engine === "piper") await new Promise(r => setTimeout(r, 250 + settings.fx.reverb * 900));
+        if (out.token === this.tok) { this.on = false; speakDone(); }
+      }
+    } finally { this.playing = false; }
+  },
+};
+{ const _stop = stopSpeaking; stopSpeaking = function () { SPQ.abort(); _stop(); }; }
+{ const _isSp = isSpeaking; isSpeaking = function () { return _isSp() || (SPQ.on && (SPQ.playing || SPQ.parts.length > 0)); }; }
+
+/* ---- Wer spricht: Stimmprofil der letzten Spracheingabe mitschicken ---- */
+const ASSIST = {
+  lastVp: null,
+  vp() { const v = this.lastVp; return v && lastVoice && Date.now() - v.t < 30000 ? v.vp : undefined; },
+  client(c) {
+    if (!c) return;
+    if (c.weltblick !== undefined && typeof WB !== "undefined") WB.show(c.weltblick, "");
+    if (c.scan3d && typeof S3 !== "undefined") S3.open(true);
+    if (c.plugin_page && typeof WK !== "undefined") WK.page(c.plugin_page, c.plugin_name);
+    if (c.voice_enroll) ENROLL.start(c.voice_enroll);
+  },
+  async chat(bot, el, box) {
+    const msgs = history.filter(m => !m.error && !m.greet && (m.role === "user" || m.role === "assistant")).slice(-40)
+      .map(m => ({ role: m.role, content: m.content, ts: m.ts || 0 }));
+    let r;
+    try {
+      r = await fetch("/j/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal,
+        body: JSON.stringify({ messages: msgs, vp: this.vp() }) });
+    } catch (e) { if (e.name === "AbortError") throw e; return null; }
+    if (!r.ok) return null;                                   // alter Server: wie bisher über /j/chat
+    if ((r.headers.get("content-type") || "").includes("application/json")) {
+      const j = await r.json(); return j.local ? { local: true, system: j.system } : null;
+    }
+    const voice = settings.voice; if (voice) SPQ.begin();
+    const content = el.querySelector(".content");
+    let raw = "", fin = null, buf = "", status = "";
+    const show = () => { content.innerHTML = (raw ? renderMarkdown(cleanReply(raw)) : "") + (status && !fin ? `<div class="as-status">${escapeHtml(status)}</div>` : ""); box.scrollTop = box.scrollHeight; };
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i; while ((i = buf.indexOf("\n\n")) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
+          if (!line.startsWith("data:")) continue;
+          let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+          if (ev.t === "delta") { raw += ev.text; status = ""; show(); if (voice) SPQ.push(ev.text); if (coreState !== "speaking") setCore("thinking", "Antwortet…"); }
+          else if (ev.t === "status") { status = ev.text; show(); setCore("thinking", ev.text); }
+          else if (ev.t === "local") { SPQ.abort(); return { local: true, system: ev.system }; }
+          else if (ev.t === "error") { if (!raw) { SPQ.abort(); return null; } }
+          else if (ev.t === "done") fin = ev;
+          else if (ev.t === "start" && ev.person) bot.person = ev.person;
+        }
+      }
+    } catch (e) { SPQ.abort(); if (e.name === "AbortError") { if (raw) { bot.content = cleanReply(raw); } throw e; } if (!raw) return null; }
+    if (!fin && !raw) { SPQ.abort(); return null; }
+    fin = fin || { text: raw };
+    const streamed = !!raw.trim() && !fin.replace;
+    bot.content = cleanReply(fin.replace || !raw.trim() ? (fin.text || raw) : raw);
+    bot.via = fin.via || ""; status = "";
+    history.push(bot); saveHistory(); renderMessages(); sfx("reply");
+    if (typeof mirrorMsg !== "undefined") mirrorMsg(bot);
+    if (fin.confirm) CONFIRM.show(fin.confirm); else CONFIRM.hide();
+    this.client(fin.client);
+    const said = fin.say || bot.content;
+    if (voice) { if (streamed) SPQ.end(); else { SPQ.abort(); speak(said); } }
+    else { miniPush({ text: said }); setCore(""); if (lastVoice) startFollowup(); }
+    if (voice && streamed) miniPush({ text: SPQ.clean(bot.content) });
+    return { done: true };
+  },
+  /* Auftrag vom Server an diesen PC (Programme, Dateien, Medien, Skripte, Bildschirm) */
+  async pcCall(d) {
+    if (MODE !== "pc" || !d || d.target !== DEVICE_ID) return;
+    try { const c = await (await jpost("/j/pc/claim", { id: d.id })).json(); if (!c.ok) return; } catch { return; }
+    let result;
+    try { const r = await fetch("/local/pc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: d.action, args: d.args || {} }) });
+      result = await r.json(); } catch (e) { result = { fehler: "PC: " + e.message }; }
+    try { await jpost("/j/pc/result", { id: d.id, result }); } catch {}
+  },
+};
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "pc-call") ASSIST.pcCall(e.data); }; }
+/* Sprachbefehle bekommen das Stimmprofil mit */
+tryIntent = async function (text, full) {
+  try {
+    const r = await jpost("/j/intent", { text, tz: TZ, vp: ASSIST.vp() }); if (!r.ok) return null;
+    const j = await r.json(); if (!j.handled) return null;
+    if (j.briefing) { const b = await fetchBriefing(); j.say = b || "Das Briefing ist gerade nicht verfügbar."; j.display = j.say; }
+    poll(); if (j.confirm === undefined) CONFIRM.hide();
+    return full ? j : (j.say || "Erledigt.");
+  } catch { return null; }
+};
+{ const _sa = showAnswer; showAnswer = function (j) { _sa(j); if (j && j.voice_enroll) ENROLL.start(j.voice_enroll); }; }
+CONFIRM.answer = async function (yes) {
+  const c = this.cur; if (!c) return; this.hide();
+  try { const j = await (await jpost("/j/confirm", { id: c.id, yes })).json(); SFX.play(j.ok ? "confirm" : "error"); showAnswer({ ...j, say: j.say, display: j.display || j.say }); }
+  catch { SFX.play("error"); toast("Server nicht erreichbar"); }
+};
+
+/* ---- Stimme lernen: 5 Sätze ohne Wachwort ---- */
+const ENROLL = {
+  on: false, name: "", vps: [], own: false, target: 5,
+  async start(name) {
+    if (MODE !== "pc" && !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { toast("Kein Mikrofon"); return; }
+    this.on = true; this.name = name; this.vps = [];
+    if (!wake.on) { try { await wake.start(); this.own = wake.on; } catch { this.own = false; } }
+    if (!wake.on) { this.on = false; toast("Mikrofon nicht verfügbar"); return; }
+    toast(`Stimme lernen: ${name}, bitte ${this.target} kurze Sätze sprechen`); this.show();
+  },
+  show() { setCore("listening", `Stimme lernen: ${this.vps.length} von ${this.target}`); },
+  add(vp) {
+    if (!vp) { toast("Etwas zu kurz, bitte einen längeren Satz"); return; }
+    this.vps.push(vp); sfx("confirm"); this.show();
+    if (this.vps.length >= this.target) this.finish();
+  },
+  async finish() {
+    this.on = false;
+    if (this.own && !settings.wake) wake.stop(); this.own = false; syncWakeUI();
+    try { const r = await jpost("/j/speaker/enroll", { name: this.name, vps: this.vps }); const j = await r.json(); showAnswer({ say: j.say || j.detail || "Fertig." }); }
+    catch (e) { toast("Stimme lernen: " + e.message); setCore(""); }
+  },
+};
+{ const _ht = wake.handleText.bind(wake);
+  wake.handleText = async function (text, meta = {}) {
+    if (meta && meta.vp) ASSIST.lastVp = { vp: meta.vp, t: Date.now() };
+    if (ENROLL.on) { if (text) ENROLL.add(meta && meta.vp); return; }
+    return _ht(text, meta);
+  }; }
+
+/* ---- Fenster „Werkzeuge“ ---- */
+const AS = (() => {
+  const S = { tab: "set", data: null };
+  const POL = [["standard", "Standard"], ["sofort", "Sofort"], ["fragen", "Nachfragen"], ["aus", "Gesperrt"]];
+  const TONES = [["auto", "Passt sich an (Standard)"], ["butler", "Butler"], ["sachlich", "Sachlich"], ["locker", "Locker"], ["ruhig", "Ruhig"]];
+  function ensure() {
+    if ($("#as-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "as-bg"; bg.hidden = true; bg.dataset.act = "as-close";
+    const d = document.createElement("section"); d.className = "dlg"; d.id = "as-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Werkzeuge");
+    d.innerHTML = `<div class="drawer-head"><h2>Werkzeuge und Routinen</h2><button class="icon-btn" data-act="as-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs">${[["set", "Allgemein"], ["tools", "Freigaben"], ["log", "Protokoll"], ["rt", "Routinen"], ["mcp", "MCP"], ["people", "Personen"]]
+        .map(([k, n]) => `<button data-act="as-tab" data-tab="${k}">${n}</button>`).join("")}</div><div id="as-body"><span class="hint">Lade…</span></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function load() { try { S.data = await (await fetch("/j/assist", { cache: "no-store" })).json(); } catch { S.data = null; } }
+  async function open(on) {
+    ensure(); $("#as-dlg").hidden = $("#as-bg").hidden = !on;
+    if (on) { openDrawer(false); await load(); tab(S.tab); }
+  }
+  const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${escapeHtml(n)}</option>`).join("")}</select>`;
+  async function tab(t) {
+    S.tab = t; document.querySelectorAll('#as-dlg [data-act="as-tab"]').forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+    const B = $("#as-body"), d = S.data;
+    if (!d) { B.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    if (t === "set") {
+      const s = d.settings;
+      B.innerHTML = `<div class="as-row"><label><input type="checkbox" id="as-agent"${s.agent ? " checked" : ""}> Werkzeuge im Gespräch (Jarvis erkennt die Absicht und benutzt Kalender, Smart Home, PC, Websuche … selbst)</label></div>
+        <div class="as-row"><label>Tonfall ${sel("as-tone", TONES, s.tone)}</label><label>Höchstens <input type="number" id="as-steps" min="1" max="12" value="${s.steps}" style="width:60px"> Werkzeuge je Anfrage</label></div>
+        <div class="as-row"><label>Musik am PC über ${sel("as-music", [["spotify", "Spotify"], ["youtube", "YouTube"]], s.music)}</label></div>
+        <div class="as-row"><label><input type="checkbox" id="as-voiceid"${s.voice_id ? " checked" : ""}> Erkennen, wer spricht (Stimmprofil)</label>
+          <label><input type="checkbox" id="as-summary"${s.summary ? " checked" : ""}> Lange Gespräche zusammenfassen</label></div>
+        <div class="as-grp">PC</div>
+        <div class="as-row">${d.pc ? '<span class="ok">● Ein PC mit Jarvis ist online.</span>' : '<span class="bad">● Kein PC online. PC-Befehle gehen, sobald das HUD am PC offen ist.</span>'}</div>
+        <div class="as-row hint">Eigene Skripte (.ps1, .bat, .cmd, .py) legst du am PC in <b>${escapeHtml(d.script_dir)}</b> ab. Eigene Programme: Datei <b>.openjarvis/pc-apps.json</b> mit {"Name": "Pfad"}.</div>
+        <div class="as-row"><button class="small-btn go" data-act="as-save-set">Speichern</button></div>`;
+    } else if (t === "tools") {
+      const groups = {}; d.tools.forEach(x => (groups[x.group || "Jarvis"] = groups[x.group || "Jarvis"] || []).push(x));
+      B.innerHTML = `<p class="hint">Jeder Werkzeugaufruf geht durch den Ausführungsdienst: Er prüft Werkzeug und Angaben, die Freigabe und schreibt ins Protokoll.
+        Standard: Lesen und Unkritisches sofort, Kritisches erst nach „Ja“.</p>` +
+        Object.entries(groups).map(([g, list]) => `<div class="as-grp">${escapeHtml(g)}</div>` + list.map(x => `<div class="as-tool"><b>${escapeHtml(x.name)}</b><small>${escapeHtml(x.desc)}</small>
+          <span class="as-risk ${x.risk}">${escapeHtml(x.risk_name)}</span>${sel("as-pol-" + x.name, POL.map(([k, n]) => [k, k === "standard" ? `Standard (${x.risk === "kritisch" ? "nachfragen" : "sofort"})` : n]), x.custom ? x.policy : "standard").replace("<select", `<select data-tool="${escapeHtml(x.name)}" class="as-pol"`)}</div>`).join("")).join("");
+      B.querySelectorAll(".as-pol").forEach(s => s.onchange = async () => { await jpost("/j/assist/policy", { tool: s.dataset.tool, policy: s.value }, "PUT"); toast("Freigabe gespeichert"); await load(); });
+    } else if (t === "log") {
+      let j = { log: [] }; try { j = await (await fetch("/j/assist/log?limit=150", { cache: "no-store" })).json(); } catch {}
+      B.innerHTML = `<div class="as-row"><button class="small-btn" data-act="as-tab" data-tab="log">Neu laden</button><span class="hint">Die letzten 150 Aufrufe (30 Tage gespeichert)</span></div>
+        <table><tr><th>Zeit</th><th>Werkzeug</th><th>Entscheidung</th><th>Angaben</th><th>Ergebnis</th></tr>${j.log.map(x => `<tr>
+          <td>${new Date(x.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" })}<br><small class="hint">${escapeHtml(x.origin || "")}${x.person ? " · " + escapeHtml(x.person) : ""}</small></td>
+          <td class="mono">${escapeHtml(x.tool)}</td><td class="${/fehler|gesperrt|abgewiesen|unbekannt|abgelehnt/.test(x.decision) ? "bad" : "ok"}">${escapeHtml(x.decision)}${x.ms ? `<br><small class="hint">${x.ms} ms</small>` : ""}</td>
+          <td class="mono">${escapeHtml((x.args || "").slice(0, 200))}</td><td class="mono">${escapeHtml((x.result || "").slice(0, 240))}</td></tr>`).join("") || '<tr><td colspan="5" class="hint">Noch keine Aufrufe.</td></tr>'}</table>`;
+    } else if (t === "rt") {
+      const card = (r, i) => `<div class="as-card" data-i="${i}"><div class="as-row"><input type="text" class="rt-name" value="${escapeHtml(r.name)}" placeholder="Name" style="max-width:220px">
+          <label><input type="checkbox" class="rt-on"${r.on !== false ? " checked" : ""}> aktiv</label><span style="margin-left:auto"></span>
+          <button class="small-btn" data-act="as-rt-run" data-name="${escapeHtml(r.name)}">Jetzt ausführen</button><button class="small-btn" data-act="as-rt-del">Löschen</button></div>
+        <div class="hint">Auslöser (Sätze, durch Komma getrennt)</div><input type="text" class="rt-phr" value="${escapeHtml((r.phrases || []).join(", "))}">
+        <div class="hint" style="margin-top:6px">Schritte (je Zeile ein Befehl, wie gesprochen: „Schalte das Licht im Wohnzimmer an“, „Wetter“, „Briefing“, „Spiele Jazz“)</div>
+        <textarea class="rt-steps" rows="${Math.max(3, (r.steps || []).length + 1)}">${escapeHtml((r.steps || []).join("\n"))}</textarea></div>`;
+      B.innerHTML = `<p class="hint">Eine Routine startet, wenn du genau einen der Auslöser sagst (z. B. „Guten Morgen“). Per Sprache: „Erstelle eine Routine Feierabend: Licht aus, Musik an“,
+        „Füge zur Routine Guten Morgen hinzu: Kaffeemaschine an“.</p><div id="rt-list">${d.routines.map(card).join("")}</div>
+        <div class="as-row"><button class="small-btn" data-act="as-rt-add">+ Neue Routine</button><button class="small-btn go" data-act="as-rt-save">Speichern</button></div>`;
+    } else if (t === "mcp") {
+      const card = (m, i) => `<div class="as-card" data-i="${i}"><div class="as-row"><input type="text" class="mc-name" value="${escapeHtml(m.name || "")}" placeholder="Name" style="max-width:180px">
+          <label><input type="checkbox" class="mc-on"${m.off ? "" : " checked"}> aktiv</label><span class="${m.error ? "bad" : "ok"}">${m.url ? (m.error ? "Fehler: " + escapeHtml(m.error) : (m.tools || 0) + " Werkzeuge") : ""}</span>
+          <span style="margin-left:auto"></span><button class="small-btn" data-act="as-mc-del">Entfernen</button></div>
+        <input type="text" class="mc-url" value="${escapeHtml(m.url || "")}" placeholder="https://…/mcp (Streamable HTTP)">
+        <input type="password" class="mc-token" value="${m.token ? "***" : ""}" placeholder="Token (optional, Bearer)" style="margin-top:6px"></div>`;
+      B.innerHTML = `<p class="hint">MCP-Server erweitern Jarvis um Werkzeuge (z. B. Notion, Dateien, eigene Dienste). Jarvis fragt sie über Streamable HTTP ab. Ihre Werkzeuge erscheinen unter „Freigaben“:
+        nur lesende sofort, löschende erst nach „Ja“, alle anderen sofort (dort änderbar).</p><div id="mc-list">${d.mcp.map(card).join("")}</div>
+        <div class="as-row"><button class="small-btn" data-act="as-mc-add">+ MCP-Server</button><button class="small-btn go" data-act="as-mc-save">Speichern und verbinden</button></div>`;
+    } else if (t === "people") {
+      let j = { people: [] }; try { j = await (await fetch("/j/people", { cache: "no-store" })).json(); } catch {}
+      B.innerHTML = `<p class="hint">Jarvis merkt sich, wer spricht: per Satz („Ich bin Anna“, „Hier spricht Sven“) oder am Stimmprofil (5 Sätze). Das Stimmprofil ist eine einfache Erkennung
+        für den Haushalt und kein Schutz: Kritisches fragt Jarvis trotzdem nach. Vorlieben fließen ins Gespräch ein („Merk dir, ich trinke am liebsten Tee“).</p>
+        ${j.people.map(p => `<div class="as-card" data-name="${escapeHtml(p.name)}"><div class="as-row"><b>${escapeHtml(p.name)}</b><span class="hint">${p.voice ? p.voice + " Sätze im Stimmprofil" : "kein Stimmprofil"}</span>
+          <span style="margin-left:auto"></span><button class="small-btn" data-act="as-pp-voice">Stimme lernen</button><button class="small-btn" data-act="as-pp-save">Vorlieben speichern</button><button class="small-btn" data-act="as-pp-del">Löschen</button></div>
+          <textarea class="pp-prefs" rows="3" placeholder="Eine Vorliebe je Zeile">${escapeHtml(p.prefs.join("\n"))}</textarea></div>`).join("") || '<span class="hint">Noch keine Personen.</span>'}
+        <div class="as-row"><input type="text" id="pp-new" placeholder="Name" style="max-width:200px"><button class="small-btn" data-act="as-pp-new">Stimme lernen</button></div>`;
+    }
+  }
+  const rtRead = () => [...document.querySelectorAll("#rt-list .as-card")].map(c => ({ name: c.querySelector(".rt-name").value.trim(), on: c.querySelector(".rt-on").checked,
+    phrases: c.querySelector(".rt-phr").value.split(",").map(s => s.trim()).filter(Boolean), steps: c.querySelector(".rt-steps").value.split("\n").map(s => s.trim()).filter(Boolean) })).filter(r => r.name);
+  const mcRead = () => [...document.querySelectorAll("#mc-list .as-card")].map(c => ({ name: c.querySelector(".mc-name").value.trim(), url: c.querySelector(".mc-url").value.trim(),
+    token: c.querySelector(".mc-token").value, off: !c.querySelector(".mc-on").checked })).filter(m => m.url);
+  async function act(a, b) {
+    if (a === "as-close") return open(false);
+    if (a === "as-tab") return tab(b.dataset.tab);
+    if (a === "as-save-set") {
+      await jpost("/j/assist/settings", { agent: $("#as-agent").checked, tone: $("#as-tone").value, steps: +$("#as-steps").value, music: $("#as-music").value,
+        voice_id: $("#as-voiceid").checked, summary: $("#as-summary").checked }, "PUT"); toast("Gespeichert"); await load(); return;
+    }
+    if (a === "as-rt-add") { S.data.routines = rtRead().concat([{ name: "Neue Routine", phrases: [], steps: [], on: true }]); return tab("rt"); }
+    if (a === "as-rt-del") { b.closest(".as-card").remove(); return; }
+    if (a === "as-rt-save") { const r = await jpost("/j/assist/routines", { routines: rtRead() }, "PUT"); toast(r.ok ? "Routinen gespeichert" : "Fehler"); await load(); return tab("rt"); }
+    if (a === "as-rt-run") { open(false); toast("Routine läuft…"); try { const j = await (await jpost("/j/assist/routines/run", { name: b.dataset.name })).json(); showAnswer(j); } catch {} return; }
+    if (a === "as-mc-add") { S.data.mcp = mcRead().concat([{ name: "", url: "" }]); return tab("mcp"); }
+    if (a === "as-mc-del") { b.closest(".as-card").remove(); return; }
+    if (a === "as-mc-save") { toast("Verbinde…"); const j = await (await jpost("/j/assist/mcp", { servers: mcRead() }, "PUT")).json(); toast(`${j.tools || 0} MCP-Werkzeuge`); await load(); return tab("mcp"); }
+    if (a === "as-pp-voice" || a === "as-pp-new") {
+      const name = a === "as-pp-new" ? $("#pp-new").value.trim() : b.closest(".as-card").dataset.name; if (!name) { toast("Name eingeben"); return; }
+      open(false); if (isMob()) setMobileTab("chat"); showAnswer({ say: `Gut, ${name}. Sagen Sie jetzt nacheinander fünf kurze Sätze, ohne Jarvis davor.`, voice_enroll: name }); return;
+    }
+    if (a === "as-pp-save") { const c = b.closest(".as-card"); await jpost(`/j/people/${encodeURIComponent(c.dataset.name)}/prefs`, { prefs: c.querySelector(".pp-prefs").value.split("\n") }); toast("Gespeichert"); return; }
+    if (a === "as-pp-del") { const c = b.closest(".as-card"); if (!(await jConfirm("Stimmprofil und Vorlieben werden gelöscht.", { title: c.dataset.name + " löschen?", ok: "Löschen", danger: true }))) return;
+      await fetch(`/j/people/${encodeURIComponent(c.dataset.name)}`, { method: "DELETE" }); return tab("people"); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='as-']"); if (b) { e.preventDefault(); act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-mact="assist"]')) open(true);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#as-dlg") && !$("#as-dlg").hidden) open(false); });
+  return { open };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "voice"), 0, { id: "assist", n: "Werkzeuge", i: "i-bolt", g: "setup", m: "assist" });
+try { renderSheet(); } catch {}
 </script>
 </body>
 </html>
