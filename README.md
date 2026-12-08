@@ -86,7 +86,11 @@ Zwei Wege, wählbar auf der Seite:
 So geht's:
 1. Einmalig: in AMP **Stop**, **Update**, **Start**. Das erste Update lädt den lokalen 3D-Scan (ca. 3 GB, dauert länger).
 2. Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht.
-3. **Kamera starten** und das Foto machen (lokal: schräg von vorne, leicht von oben). Oder **Fotos wählen**.
+3. **Objekt scannen** (geführt): Live-Kamera mit Rahmen ums Objekt und Hinweisen wie „Näher ran“, „Zu dunkel“ oder
+   „Jetzt weiter von oben scannen“. Am Handy langsam einmal rundum gehen, dann von oben; der Ring unten zeigt, was schon
+   gut erfasst ist (grün). Am PC das Objekt vor der Kamera Schritt für Schritt drehen. Die Fotos macht Jarvis selbst,
+   sobald das Bild ruhig, scharf und hell genug ist, und übernimmt am Ende die besten.
+   Oder klassisch: **Kamera starten** und selbst fotografieren, bzw. **Fotos wählen**.
 4. Name und **größte Seite in mm** eintragen (am echten Objekt messen), **3D-Modell erstellen**.
 5. Jarvis meldet „Dein 3D-Modell ist fertig“. Unter „Meine Modelle“ **STL** oder **3MF** laden und im Slicer öffnen
    (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura). **Größe** ändert die mm nachträglich.
