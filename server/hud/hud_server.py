@@ -3878,11 +3878,13 @@ async def github(refresh: int = 0):
 
 
 # ---------------- Websuche (externes Modell mit eingebauter Suche) ----------------
-async def web_search(query: str) -> dict | None:
+async def web_search(query: str, fmt: str = "") -> dict | None:
+    """fmt: eigene Vorgabe fuer die Form der Antwort (z. B. JSON-Liste fuers Anzeige-Fenster), sonst kurz in Saetzen."""
     s = _secrets_load()
     now = _dt.datetime.now(_tz())
     prompt = (f"Heute ist {now.strftime('%d.%m.%Y %H:%M')}. Suche im Internet und beantworte auf Deutsch, sachlich und knapp "
-              f"(höchstens 4 Sätze, kein Markdown, keine Links im Text): {query}")
+              f"(höchstens 4 Sätze, kein Markdown, keine Links im Text): {query}") if not fmt else \
+             (f"Heute ist {now.strftime('%d.%m.%Y %H:%M')}. Suche im Internet: {query}\n\n{fmt}")
     for prov in _ai_order(s):
         conf = _ai_one(s, prov)
         if not conf:
@@ -3902,7 +3904,7 @@ async def web_search(query: str) -> dict | None:
                 elif prov == "openrouter":
                     r = await c.post(conf["url"] + "/chat/completions", headers=_ai_headers(conf),
                                      json={"model": conf["model"] or "openrouter/auto", "plugins": [{"id": "web", "max_results": 5}],
-                                           "messages": [{"role": "user", "content": prompt}], "max_tokens": 600})
+                                           "messages": [{"role": "user", "content": prompt}], "max_tokens": 1800 if fmt else 600})
                     r.raise_for_status()
                     msg = r.json()["choices"][0]["message"]
                     text = msg.get("content") or ""
@@ -3944,7 +3946,7 @@ async def web_search(query: str) -> dict | None:
                     if x["url"] and x["url"] not in seen:
                         seen.add(x["url"])
                         uniq.append(x)
-                res = {"text": " ".join(text.split()), "sources": uniq[:6], "provider": prov}
+                res = {"text": text.strip() if fmt else " ".join(text.split()), "sources": uniq[:12 if fmt else 6], "provider": prov}
                 _q("INSERT INTO knowledge(ts, source, query, text, sources) VALUES(?, ?, ?, ?, ?)",
                    (time.time(), "websuche:" + prov, query[:500], res["text"][:4000], _json.dumps(res["sources"], ensure_ascii=False)))
                 return res
@@ -14057,6 +14059,32 @@ def _pc_screen() -> dict:
     return {"ok": True, "bild": base64.b64encode(raw).decode(), "mime": "image/jpeg"}
 
 
+def _pc_show(ziel: str) -> dict:
+    p = _pc_find(ziel)
+    if not p:
+        return {"fehler": f"„{ziel}“ habe ich in Desktop, Dokumente, Downloads, Bilder, Musik, Videos und OneDrive nicht gefunden."}
+    if p.is_dir():
+        rows = []
+        try:
+            for e in sorted(p.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))[:300]:
+                if e.name.startswith((".", "$")) or e.name.lower() in ("desktop.ini", "thumbs.db"):
+                    continue
+                try:
+                    rows.append({"name": e.name, "dir": e.is_dir(), "size": 0 if e.is_dir() else e.stat().st_size, "pfad": str(e)})
+                except OSError:
+                    pass
+        except OSError as exc:
+            return {"fehler": f"Ordner nicht lesbar: {exc}"}
+        return {"ordner": str(p), "eintraege": rows}
+    size = p.stat().st_size
+    if size > 8 * 1024 * 1024:
+        return {"fehler": f"„{p.name}“ ist {size / 1024**2:.0f} MB groß, zum Anzeigen höchstens 8 MB. Sag „öffne {p.stem}“, dann öffne ich sie am PC."}
+    if p.suffix.lower() in BLOCK_EXT:
+        return {"fehler": f"„{p.name}“ ist ein Programm, das zeige ich nicht an."}
+    import mimetypes  # noqa: PLC0415
+    return {"name": p.name, "pfad": str(p), "mime": mimetypes.guess_type(p.name)[0] or "", "daten": base64.b64encode(p.read_bytes()).decode()}
+
+
 def _pc_lock() -> dict:
     if os.name != "nt":
         return {"fehler": "Sperren geht nur unter Windows"}
@@ -14078,6 +14106,8 @@ def _pc_do(action: str, a: dict) -> dict:
             return {"fehler": f"„{a.get('ziel')}“ habe ich in Desktop, Dokumente, Downloads, Bilder, Musik, Videos und OneDrive nicht gefunden."}
         _pc_open(str(p))
         return {"ok": True, "geoeffnet": str(p)}
+    if action == "show":  # Anzeige-Fenster: Datei als Daten zurück, Ordner als Liste (nichts wird geöffnet)
+        return _pc_show(str(a.get("ziel", "")))
     if action == "url":
         u = str(a.get("url", ""))
         if not _re.match(r"^https?://", u):
@@ -14127,7 +14157,7 @@ async def local_pc(request: Request):
 
 
 # ---------------- Werkzeuge: Jarvis ----------------
-_CLIENT_KEYS = ("weltblick", "scan3d", "plugin_page", "plugin_name", "listen", "voice_enroll", "briefing")
+_CLIENT_KEYS = ("weltblick", "scan3d", "plugin_page", "plugin_name", "listen", "voice_enroll", "briefing", "show")
 
 
 @_tool("befehl", "Einen Jarvis-Befehl so ausführen, als hätte der Nutzer ihn gesagt (Text): Notizen und Aufgaben, Mails lesen oder "
@@ -16153,6 +16183,408 @@ def _bg_tool_sum(a, kw, r):
 _bg_wrap("tool_run", lambda name, *a, **kw: f"Werkzeug: {name}", nest=True, keep="auto",
          quiet=lambda a, kw, r: isinstance(r, dict) and bool(r.get("_needs_ok")),  # wartet auf "Ja": erst die Ausfuehrung zaehlt
          summary=_bg_tool_sum, on_cancel=lambda a, kw: {"fehler": "Von dir beendet."})
+
+
+# ---------------- Anzeige-Fenster: alles, was Jarvis zeigt ("Zeig mir …") ----------------
+# Jede Bitte mit "zeig"/"anzeigen" (oder "öffne die Datei …") landet in einem Anzeige-Fenster im HUD:
+# Bilder aus dem Netz, eigene Dateien (Jarvis-Dokumente oder Dateien am PC), Listen (z. B. Kameras), Text, Webseiten.
+# Antwort ans HUD: "show": {"type": "images|file|list|text|web", "title": "...", ...}. Das HUD öffnet dafür ein Fenster
+# (mehrfach, verschiebbar, andockbar, durchsichtig). Kein Fenster nötig (Timer, Licht …) -> wie bisher.
+import mimetypes as _mimetypes
+
+SHOW_DIR = DATA_DIR / "show"
+SHOW_PC_MAX_MB = 8
+SHOW_UA = {"User-Agent": "Jarvis-HUD/1.0 (persoenlicher Assistent)"}
+_SHOW_VERB = _re.compile(r"\b(zeig\w*|anzeig\w*|show me)\b|\b(öffne|oeffne)\b.*\b(datei|dokument|pdf|bild|foto|ordner)\b", _re.I)
+_SHOW_FILE = _re.compile(r"\b(datei|dokument|pdf|ordner)\b|\w\.(png|jpe?g|gif|webp|svg|pdf|txt|md|docx?|xlsx?|pptx?|csv|mp4|mp3)\b", _re.I)
+_SHOW_FILE_NAME = _re.compile(r"\b(?:datei|dokument|pdf|ordner|bild|foto)\w*\s+(?:namens\s+|mit dem namen\s+|von\s+)?[„\"'“]?(.+?)[“\"'”]?[\s.!?]*$", _re.I)
+_SHOW_CAMS = _re.compile(r"\b(kameras?|cameras?|cams|webcams?|livecams?|verkehrskameras?|stadtkameras?)\b", _re.I)
+_SHOW_LIST = _re.compile(r"\b(liste\w*|übersicht|tabelle|alle|welche)\b", _re.I)
+_SHOW_IMG = _re.compile(r"\b(bild|bilder|foto|fotos|photo|photos)\b|\bzeig\w*\s+(?:mir\s+|uns\s+)?(?:mal\s+)?(?:ein|eine|einen|einem)\s+(?!liste|übersicht|tabelle)", _re.I)
+_SHOW_OWN = _re.compile(r"\b(mein\w*|unser\w*|von mir|hochgeladen\w*)\b", _re.I)
+# Diese Wünsche haben eigene Fenster oder Kacheln (Globus, Timer, Mails …): erst die bisherigen Befehle fragen
+_SHOW_KNOWN = _re.compile(r"\b(timer|wecker|erinnerung\w*|notiz\w*|aufgabe\w*|termin\w*|kalender|mails?|e-mails?|nachrichten|news|"
+                          r"vorschl\w*|funktion\w*|erweiterung\w*|einstellung\w*|routine\w*|gedanken|gedächtnis|verlauf|weltblick|globus)\b", _re.I)
+
+
+def _show_clean_query(text: str) -> str:
+    q = _re.sub(r"^\s*(hey\s+)?(jarvis[\s,]*)?(kannst du\s+|könntest du\s+|bitte\s+)?", "", text, flags=_re.I)
+    q = _re.sub(r"\b(zeig\w*|anzeig\w*|show me|öffne|oeffne)\b\s*(mir|uns|mal|bitte|doch|kurz|\s)*", "", q, flags=_re.I)
+    return q.strip(" ,.!?").strip() or text.strip()
+
+
+def _show_blob_save(raw: bytes, name: str) -> str:
+    SHOW_DIR.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    for p in SHOW_DIR.glob("*"):  # alte Anzeigen nach einem Tag weg
+        try:
+            if now - p.stat().st_mtime > 86400:
+                p.unlink()
+        except OSError:
+            pass
+    ext = Path(name).suffix.lower()[:10] if _re.match(r"^\.[a-z0-9]{1,9}$", Path(name).suffix.lower()) else ""
+    tok = _secrets.token_urlsafe(12) + ext
+    (SHOW_DIR / tok).write_bytes(raw)
+    return tok
+
+
+@app.get("/j/show/blob/{tok}")
+async def show_blob(tok: str):
+    if not _re.match(r"^[A-Za-z0-9_-]{10,40}(\.[a-z0-9]{1,9})?$", tok):
+        return JSONResponse({"detail": "Nicht gefunden"}, status_code=404)
+    p = SHOW_DIR / tok
+    if not p.is_file():
+        return JSONResponse({"detail": "Nicht mehr vorhanden"}, status_code=404)
+    mime = _mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+    return FileResponse(p, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
+
+
+async def _show_images(q: str, q_en: str = "", n: int = 24) -> list[dict]:
+    """Freie Bilder ohne Schlüssel: Openverse (CC-Lizenzen) und Wikimedia Commons."""
+    out: list[dict] = []
+    async with httpx.AsyncClient(timeout=15.0, headers=SHOW_UA, follow_redirects=True) as c:
+        async def openverse():
+            r = await c.get("https://api.openverse.org/v1/images/", params={"q": q_en or q, "page_size": n, "mature": "false"})
+            r.raise_for_status()
+            return [{"src": x.get("url"), "thumb": x.get("thumbnail") or x.get("url"), "title": x.get("title") or "",
+                     "credit": " · ".join(v for v in (x.get("creator"), (x.get("license") or "").upper() and "CC " + (x.get("license") or "").upper()) if v),
+                     "link": x.get("foreign_landing_url") or x.get("url")} for x in r.json().get("results", []) if x.get("url")]
+
+        async def commons(term):
+            r = await c.get("https://commons.wikimedia.org/w/api.php", params={
+                "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": n,
+                "gsrsearch": f"{term} filetype:bitmap", "prop": "imageinfo", "iiprop": "url|extmetadata",
+                "iiextmetadatafilter": "Artist|LicenseShortName", "iiurlwidth": 480})
+            r.raise_for_status()
+            pages = sorted((r.json().get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
+            res = []
+            for p in pages:
+                ii = (p.get("imageinfo") or [{}])[0]
+                if not ii.get("url"):
+                    continue
+                meta = ii.get("extmetadata") or {}
+                artist = _re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", ""))[:60]
+                lic = (meta.get("LicenseShortName") or {}).get("value", "")
+                res.append({"src": ii["url"], "thumb": ii.get("thumburl") or ii["url"],
+                            "title": _re.sub(r"^File:|\.\w+$", "", p.get("title", "")), "credit": " · ".join(v for v in (artist, lic) if v),
+                            "link": ii.get("descriptionurl") or ii["url"]})
+            return res
+
+        jobs = [openverse(), commons(q_en or q)] + ([commons(q)] if q_en and q_en.lower() != q.lower() else [])
+        for res in await asyncio.gather(*jobs, return_exceptions=True):
+            if isinstance(res, Exception):
+                print(f"Bildersuche: {res}", flush=True)
+                continue
+            out += res
+    seen, uniq = set(), []
+    for x in out:
+        if x["src"] not in seen:
+            seen.add(x["src"])
+            uniq.append(x)
+    return uniq[:n * 2]
+
+
+async def _show_plan(text: str) -> dict:
+    """KI: was soll gezeigt werden? Liefert art, suche (deutsch), suche_en, titel."""
+    prompt = ("Der Nutzer will, dass Jarvis ihm etwas in einem Anzeige-Fenster zeigt. Bestimme, was. Antworte NUR mit JSON: "
+              '{"art": "bilder|datei|liste|text|webseite", "suche": "Suchbegriff deutsch", "suche_en": "search term english", '
+              '"titel": "kurzer Fenstertitel", "url": "nur bei webseite, sonst leer"}. '
+              "bilder = Fotos/Bilder von etwas (Tiere, Orte, Dinge, Personen des öffentlichen Lebens). datei = eine Datei oder ein "
+              "Ordner des Nutzers. liste = mehrere Einträge (z. B. Kameras, Restaurants, Termine von Veranstaltungen). "
+              "text = Erklärung, Rezept, Anleitung, Fakten. webseite = eine bestimmte Website.")
+    res = await ai_chat([{"role": "system", "content": prompt}, {"role": "user", "content": text}], max_tokens=160,
+                        temperature=0, json_mode=True, timeout=25)
+    m = _re.search(r"\{[\s\S]*\}", res.get("text", ""))
+    try:
+        d = _json.loads(m.group(0)) if m else {}
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _show_json(text: str):
+    m = _re.search(r"\{[\s\S]*\}", text or "")
+    try:
+        return _json.loads(m.group(0)) if m else None
+    except ValueError:
+        return None
+
+
+def _show_items(raw) -> list[dict]:
+    items = []
+    for x in raw if isinstance(raw, list) else []:
+        if not isinstance(x, dict):
+            continue
+        it = {"title": str(x.get("titel") or x.get("title") or x.get("name") or "")[:200],
+              "info": str(x.get("info") or x.get("beschreibung") or x.get("description") or "")[:400]}
+        for k_src, k_dst in (("link", "link"), ("url", "link"), ("bild", "image"), ("image", "image"), ("snapshot", "image"),
+                             ("stream", "stream")):
+            v = x.get(k_src)
+            if isinstance(v, str) and _re.match(r"^https?://", v) and k_dst not in it:
+                it[k_dst] = v[:800]
+        for k in ("lat", "lon"):
+            try:
+                it[k] = round(float(x[k]), 5)
+            except (KeyError, TypeError, ValueError):
+                pass
+        if it["title"] or it.get("link"):
+            items.append(it)
+    return items[:60]
+
+
+_SHOW_LIST_FMT = ('Antworte NUR mit JSON: {"titel": "kurzer Titel", "antwort": "1 Satz auf Deutsch", "eintraege": '
+                  '[{"titel": "...", "info": "kurz: Ort, Art, Zeiten …", "link": "https://… (Seite des Eintrags)", '
+                  '"bild": "https://… direktes Bild oder Vorschaubild, wenn bekannt, sonst leer"}]}. '
+                  "Bis zu 25 Einträge, nur echte, gefundene Einträge mit funktionierendem Link. Nichts erfinden.")
+
+
+async def _show_list_web(query: str, title: str) -> dict:
+    r = await web_search(query, _SHOW_LIST_FMT)
+    if not r:
+        return {}
+    d = _show_json(r.get("text", "")) or {}
+    items = _show_items(d.get("eintraege") or d.get("items"))
+    if not items and r.get("sources"):  # keine Liste bekommen: Text und Quellen zeigen
+        return {"type": "text", "title": title, "text": r.get("text", "")[:6000],
+                "links": [{"title": s.get("title") or s["url"], "link": s["url"]} for s in r["sources"]]}
+    return {"type": "list", "title": str(d.get("titel") or title)[:120], "items": items, "say": str(d.get("antwort") or ""),
+            "links": [{"title": s.get("title") or s["url"], "link": s["url"]} for s in r.get("sources", [])[:8]]}
+
+
+async def _show_list_wb(query: str, title: str) -> dict:
+    """Listen aus dem Weltblick (z. B. öffentliche Kameras mit Vorschaubild) statt aus der Websuche."""
+    if not WB_URL:
+        return {}
+    try:
+        tools = await _wb_tools()
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anzeige (Weltblick): {exc}", flush=True)
+        return {}
+    home = _wb_home()
+    sys = ("Du holst für Jarvis eine Liste aus dem Weltblick (öffentliche Live-Daten). Werkzeuge:\n"
+           + "\n".join(_wb_tool_line(t) for t in tools)
+           + ("\nStandort des Nutzers: lat %.4f, lon %.4f." % (home["lat"], home["lon"]) if home else "")
+           + '\nAntworte NUR mit JSON: entweder {"tool": "name", "args": {...}} oder am Ende ' + _SHOW_LIST_FMT
+           + " Übernimm Bild-/Stream-Adressen, Koordinaten (lat, lon) und Namen genau aus den Werkzeug-Daten. Höchstens 4 Schritte.")
+    convo = [{"role": "system", "content": sys}, {"role": "user", "content": query}]
+    for _ in range(5):
+        res = await ai_chat(convo, max_tokens=2500, temperature=0, json_mode=True, timeout=60)
+        d = _show_json(res.get("text", "")) or {}
+        if d.get("tool"):
+            convo.append({"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)})
+            try:
+                r = await _wb_call(str(d["tool"]), d.get("args") if isinstance(d.get("args"), dict) else {})
+                out = r["text"] if r["error"] else _json.dumps(r["data"], ensure_ascii=False, default=str)
+            except Exception as exc:  # noqa: BLE001
+                out = _json.dumps({"fehler": str(exc)[:300]}, ensure_ascii=False)
+            convo.append({"role": "user", "content": "Ergebnis: " + out[:12000]})
+            continue
+        items = _show_items(d.get("eintraege") or d.get("items"))
+        if items:
+            return {"type": "list", "title": str(d.get("titel") or title)[:120], "items": items, "say": str(d.get("antwort") or ""),
+                    "live": True}
+        break
+    return {}
+
+
+async def _show_file(name: str, dev: str, want_own_only: bool = False) -> dict:
+    """Datei: erst unter Jarvis' Dokumenten, dann am PC (Desktop, Dokumente, Downloads, Bilder … wie "öffne")."""
+    name = name.strip(" „“\"'.,!?")
+    if not name:
+        return {}
+    rows = _q("SELECT id, name, mime, path, summary FROM files ORDER BY ts DESC LIMIT 2000")
+    hit = _pc_best(name, [(r["name"], r) for r in rows] + [(r["name"].rsplit(".", 1)[0], r) for r in rows])
+    if hit:
+        f = hit
+        out = {"type": "file", "title": f["name"], "name": f["name"], "mime": f["mime"] or "", "src": f"/j/files/{f['id']}/raw",
+               "where": "Jarvis-Dokumente"}
+        ext = Path(f["name"]).suffix.lower()
+        if ext in OFFICE_EXT or not (f["mime"] or "").startswith(("image/", "video/", "audio/", "text/", "application/pdf")):
+            try:
+                out["text"] = _file_text_path(f).read_text(encoding="utf-8")[:80000]
+            except OSError:
+                out["text"] = f.get("summary") or ""
+        return out
+    if want_own_only or not _pc_target(dev):
+        return {}
+    try:
+        r = await pc_call(dev, "show", {"ziel": name}, timeout=60)
+    except RuntimeError as exc:
+        return {"type": "text", "title": name, "text": str(exc)}
+    if r.get("fehler"):
+        return {"type": "text", "title": name, "text": r["fehler"]}
+    if r.get("ordner"):
+        return {"type": "list", "title": Path(r["ordner"]).name or r["ordner"], "where": r["ordner"],
+                "items": [{"title": e["name"], "info": ("Ordner" if e.get("dir") else _fmt_size(e.get("size", 0))), "pc": e.get("pfad", "")}
+                          for e in r.get("eintraege", [])][:300]}
+    try:
+        raw = base64.b64decode(r.get("daten", ""))
+    except ValueError:
+        return {"type": "text", "title": name, "text": "Die Datei kam vom PC nicht lesbar an."}
+    fname = r.get("name") or name
+    tok = _show_blob_save(raw, fname)
+    mime = r.get("mime") or _mimetypes.guess_type(fname)[0] or "application/octet-stream"
+    out = {"type": "file", "title": fname, "name": fname, "mime": mime, "src": f"/j/show/blob/{tok}", "where": r.get("pfad", "PC"),
+           "pc": r.get("pfad", "")}
+    if Path(fname).suffix.lower() in OFFICE_EXT:
+        try:
+            text, _how = await asyncio.wait_for(_file_extract(SHOW_DIR / tok, fname, mime), timeout=90)
+            out["text"] = (text or "")[:80000]
+        except Exception as exc:  # noqa: BLE001
+            out["text"] = f"Den Inhalt konnte ich nicht auslesen ({str(exc)[:80]})."
+    return out
+
+
+def _fmt_size(n) -> str:
+    try:
+        n = float(n)
+    except (TypeError, ValueError):
+        return ""
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}".replace(".", ",")
+        n /= 1024
+    return ""
+
+
+async def show_make(text: str, dev: str, prev: dict | None = None) -> dict | None:
+    """Baut den Inhalt fürs Anzeige-Fenster. None = nichts gefunden."""
+    low = text.lower()
+    q = _show_clean_query(text)
+    # 1. Dateien und Ordner (eigene Dokumente, PC)
+    if _SHOW_FILE.search(text):
+        m = _SHOW_FILE_NAME.search(q) or _SHOW_FILE_NAME.search(text)
+        name = (m.group(1) if m else q)
+        name = _re.sub(r"^(die|das|den|der|meine?n?|eine?n?)\s+", "", name.strip(), flags=_re.I)
+        r = await _show_file(name, dev)
+        if r:
+            return r
+    # 2. Öffentliche Kameras: Liste mit Vorschaubild (Weltblick-Daten, sonst Websuche)
+    if _SHOW_CAMS.search(low) and not _re.search(r"\b(garten|haus|einfahrt|tür|tuer|klingel|wohnzimmer|garage)\b", low):
+        title = q[:1].upper() + q[1:80]
+        r = await _show_list_wb(text, title) or await _show_list_web(
+            text + " (öffentlich erreichbare Webcams/Live-Kameras mit Link zur Live-Ansicht)", title)
+        if r:
+            return r
+    # 3. Eigene Fotos ("zeig mir meine Fotos vom Urlaub")
+    if _SHOW_OWN.search(low) and _SHOW_IMG.search(low):
+        words = [w for w in _re.findall(r"[a-zäöüß0-9]{3,}", low) if w not in ("zeig", "zeige", "mir", "meine", "mein", "fotos", "foto",
+                                                                              "bilder", "bild", "von", "vom", "den", "die", "das", "der")]
+        rows = _q("SELECT id, name, summary FROM files WHERE mime LIKE 'image/%' ORDER BY ts DESC LIMIT 2000")
+        hits = [r for r in rows if not words or any(w in ((r["name"] or "") + " " + (r["summary"] or "")).lower() for w in words)]
+        if hits:
+            return {"type": "images", "title": q[:80], "items": [{"src": f"/j/files/{r['id']}/raw", "thumb": f"/j/files/{r['id']}/raw",
+                                                                  "title": r["name"], "credit": "eigenes Foto"} for r in hits[:60]]}
+    # 4. Was genau? KI entscheidet (Bilder, Liste, Text, Webseite)
+    plan = await _show_plan(text)
+    art = str(plan.get("art") or ("bilder" if _SHOW_IMG.search(text) else "liste" if _SHOW_LIST.search(text) else "text")).lower()
+    title = str(plan.get("titel") or q)[:80]
+    if art == "datei":
+        r = await _show_file(str(plan.get("suche") or q), dev)
+        if r:
+            return r
+        return {"type": "text", "title": title, "text": f"„{plan.get('suche') or q}“ habe ich weder in deinen Jarvis-Dokumenten "
+                                                        "noch am PC gefunden." + ("" if _pc_target(dev) else " Am PC läuft gerade kein Jarvis.")}
+    if art == "webseite" and _re.match(r"^https?://", str(plan.get("url") or "")):
+        return {"type": "web", "title": title, "url": str(plan["url"])[:800]}
+    if art == "bilder":
+        imgs = await _show_images(str(plan.get("suche") or q), str(plan.get("suche_en") or ""))
+        if imgs:
+            return {"type": "images", "title": title, "items": imgs}
+    if art == "liste":
+        r = await _show_list_web(text, title)
+        if r:
+            return r
+    # Text: Websuche oder Wissen der KI, ausführlicher als im Gespräch
+    r = await web_search(text, "Antworte auf Deutsch, gut gegliedert (Absätze, Aufzählungen mit '- '), ohne Links im Text.")
+    if r and r.get("text"):
+        return {"type": "text", "title": title, "text": r["text"][:12000],
+                "links": [{"title": s.get("title") or s["url"], "link": s["url"]} for s in r.get("sources", [])[:8]]}
+    res = await ai_chat([{"role": "system", "content": "Du bist Jarvis. Antworte auf Deutsch, gut gegliedert, für ein Anzeige-Fenster."},
+                         {"role": "user", "content": text}], max_tokens=900, temperature=0.4, timeout=60)
+    if res.get("text"):
+        return {"type": "text", "title": title, "text": res["text"][:12000]}
+    return None
+
+
+def _show_say(show: dict) -> str:
+    t, title = show.get("type"), show.get("title") or ""
+    if show.get("say"):
+        return show["say"]
+    if t == "images":
+        return f"Hier sind Bilder: {title}, {USER_TITLE}."
+    if t == "file":
+        return f"Hier ist {show.get('name') or title}, {USER_TITLE}."
+    if t == "list":
+        n = len(show.get("items") or [])
+        return f"Ich habe {n} {'Eintrag' if n == 1 else 'Einträge'} gefunden, {USER_TITLE}." if n else f"Ich habe nichts gefunden, {USER_TITLE}."
+    if t == "web":
+        return f"Ich öffne {title}, {USER_TITLE}."
+    return f"Hier ist es, {USER_TITLE}."
+
+
+_show_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Zeig mir …" -> Anzeige-Fenster
+    low = (text or "").lower()
+    if PREFS_UPSTREAM or not _SHOW_VERB.search(low) or _listen_active(dev):
+        return await _show_prev_phase2(text, dev)
+    p = _pending.get(dev)
+    if p and time.time() - p["ts"] < 180 and (_YES.search(low) or _NO.search(low)):
+        return await _show_prev_phase2(text, dev)
+    direct = (_SHOW_FILE.search(text) or _SHOW_CAMS.search(low) or _SHOW_IMG.search(text)) and not _SHOW_KNOWN.search(low)
+    r = None
+    if not direct:
+        r = await _show_prev_phase2(text, dev)
+        if r and r.get("handled"):
+            if any(k in r for k in ("weltblick", "scan3d", "plugin_page", "confirm", "listen", "show", "briefing")):
+                return r
+            body = r.get("display") or r.get("say") or ""
+            if body and len(body) > 60:  # längere Antwort eines festen Befehls (Notizen, Mails …) zusätzlich im Fenster
+                r["show"] = {"type": "text", "title": _show_clean_query(text)[:80], "text": body}
+            return r
+    try:
+        show = await show_make(text, dev)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anzeige: {exc}", flush=True)
+        show = None
+    if not show:
+        return r if r else await _show_prev_phase2(text, dev) if direct else None
+    say = _show_say(show)
+    show.pop("say", None)
+    event(f"Anzeige: {show.get('type')} – {str(show.get('title'))[:80]}")
+    return {"handled": True, "say": say, "display": say, "show": show}
+
+
+@app.post("/j/show")
+async def show_api(request: Request):
+    """Direkt aus einem Anzeige-Fenster gefragt ("Neue Anzeige")."""
+    try:
+        text = str((await request.json()).get("text", ""))[:500].strip()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    if not text:
+        return JSONResponse({"detail": "Was soll ich zeigen?"}, status_code=400)
+    show = await show_make(text if _SHOW_VERB.search(text) else "Zeig mir " + text, _device_id(request))
+    if not show:
+        return JSONResponse({"say": f"Dazu habe ich nichts gefunden, {USER_TITLE}."})
+    say = _show_say(show)
+    show.pop("say", None)
+    return JSONResponse({"say": say, "show": show})
+
+
+@_tool("anzeigen", "Etwas im Anzeige-Fenster des Nutzers zeigen (Bilder, Datei, Liste, Text, Webseite). Immer benutzen, wenn der "
+                   "Nutzer etwas sehen will ('zeig mir …'). anfrage = was gezeigt werden soll, z. B. 'Bilder von Hundewelpen', "
+                   "'Datei Steuer 2025.pdf', 'Liste öffentlicher Kameras in Potsdam'.", {"anfrage": ("text", True, "")}, "lesen")
+async def _t_anzeigen(a, ctx):
+    q = a["anfrage"]
+    show = await show_make(q if _SHOW_VERB.search(q) else "Zeig mir " + q, ctx.get("dev", "?"))
+    if not show:
+        return {"fehler": "Nichts gefunden"}
+    say = _show_say(show)
+    show.pop("say", None)
+    return {"ergebnis": say + " (wird im Anzeige-Fenster gezeigt)", "_client": {"show": show}}
 
 
 if __name__ == "__main__":
