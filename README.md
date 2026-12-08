@@ -343,6 +343,8 @@ Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
   (Einstellungen → Verbindungen → Home Assistant).
 - Im HUD erscheint Home Assistant als Gerät `homeassistant` (Geräteliste, Konsole).
+- Das Jarvis-Symbol in Home Assistant kommt aus `custom_components/jarvis/brand/` (ab Home Assistant 2026.3).
+  In der HACS-Suche selbst bleibt es vor der Installation leer.
 - Ein Gespräch merkt sich die letzten Sätze 15 Minuten lang.
 - Schnittstelle für eigene Zwecke: `POST /j/ha/assist` mit `{"text": "...", "conversation_id": "..."}`
   (Basic-Login wie das HUD), Antwort `{"speech", "text", "conversation_id", "continue"}`.
