@@ -311,7 +311,7 @@ und sagt nur „erledigt“, wenn er wirklich geschaltet hat. Feste Befehle scha
 
 ## Jarvis in Home Assistant
 
-Jarvis kann in Home Assistant der Sprachassistent sein (Assist): im Assist-Fenster, in der Companion-App und auf
+Jarvis kann in Home Assistant der Sprachassistent sein (Assist), auf Wunsch auch mit seiner Spracherkennung und Stimme: im Assist-Fenster, in der Companion-App und auf
 Sprach-Satelliten. Jeder Satz geht an Jarvis auf dem Server. Jarvis antwortet wie im HUD, mit Gedächtnis, Werkzeugen,
 Timern und seiner eigenen Home-Assistant-Verbindung. Fragt Jarvis „Soll ich …?“, bleibt das Mikrofon offen für „Ja“ oder „Nein“.
 
@@ -335,6 +335,9 @@ kopieren (z. B. mit dem Add-on „File editor“ oder „Samba“) und Home Assi
 **3. Als Assistent einstellen**
 1. Einstellungen → **Sprachassistenten** → Assistent öffnen (oder **Assistent hinzufügen**).
 2. **Gesprächsagent**: **Jarvis** wählen.
+   Für alles mit Jarvis: **Sprache-zu-Text** = **Jarvis Spracherkennung** (Whisper auf dem Server) und
+   **Text-zu-Sprache** = **Jarvis Stimme** (Piper), dazu die **Stimme** wählen (alle im HUD geladenen Stimmen,
+   „Thorsten mit Gefühl“ auch mit Stimmung).
 3. Optional **Befehle bevorzugt lokal verarbeiten** einschalten: einfache Befehle („Licht an“) erledigt dann
    Home Assistant selbst (schneller), alles andere geht an Jarvis.
 4. **Aktualisieren**. Zum Testen oben rechts im Dashboard auf das Assist-Symbol tippen.
