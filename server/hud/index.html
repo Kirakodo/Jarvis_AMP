@@ -4307,7 +4307,8 @@ function ensureTilebar() {
    Im Hintergrund oder bei ausgeschaltetem Display kann ein Browser grundsätzlich nicht zuhören. */
 const AWAKE = {
   lock: null, manual: false, listen: false,
-  want() { return document.visibilityState === "visible" && document.body.classList.contains("mobile") && (this.manual || this.listen || (wake.on && !wake.quiet)); },
+  // Zuhör-Modus in der Android-App (Brücke 7): Display darf aus, die App schreibt im Hintergrund weiter mit
+  want() { return document.visibilityState === "visible" && document.body.classList.contains("mobile") && (this.manual || (this.listen && !appBgListen()) || (wake.on && !wake.quiet)); },
   async sync() {
     const lbl = $("#m-awake-l"); if (lbl) lbl.textContent = this.manual ? "Display an ✓" : "Display an";
     if (window.JarvisApp) { try { JarvisApp.keepScreenOn(this.want()); } catch {} return; }  // Android-App: Display über die App wach halten
@@ -5455,6 +5456,7 @@ tryIntent = async function (text, full) {
    Start: Knopf „Zuhören“ oder sagen/tippen „Hör nur zu“, „Schreib mit“. Dann wird jeder gesprochene Satz (ohne Wachwort)
    und jede getippte Nachricht nur mitgeschrieben. Beenden: Knopf oder „Zuhören beenden“ → Jarvis macht daraus
    je nach Gespräch Notizen und/oder Aufgaben (landen in der Kachel Notizen/Aufgaben). „Zuhören verwerfen“ = nichts speichern. */
+function appBgListen() { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 7); } catch { return false; } }
 const LISTEN = (() => {
   const S = { on: false, id: 0, ts: 0, words: 0, ownMic: false, timer: 0, busy: false, last: [] };
   const fmt = sec => { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60;
@@ -5464,7 +5466,7 @@ const LISTEN = (() => {
     bar.hidden = !S.on && !S.busy; bar.classList.toggle("busy", S.busy);
     $("#lb-meta").textContent = S.busy ? "wertet aus…" : `${fmt(Date.now() / 1000 - S.ts)} · ${S.words} Wörter`;
     $("#lb-last").textContent = S.last.slice(-3).join(" … ");
-    $("#lb-hint").textContent = S.busy ? "Jarvis macht daraus Notizen oder Aufgaben…" : wake.on ? "Zum Beenden sagen oder tippen: „Zuhören beenden“" : "Mikrofon aus: unten tippen. Beenden mit dem Knopf oder „Zuhören beenden“";
+    $("#lb-hint").textContent = S.busy ? "Jarvis macht daraus Notizen oder Aufgaben…" : appBgListen() ? "Display darf aus sein, Jarvis schreibt weiter mit. Beenden: „Zuhören beenden“" : wake.on ? "Zum Beenden sagen oder tippen: „Zuhören beenden“" : "Mikrofon aus: unten tippen. Beenden mit dem Knopf oder „Zuhören beenden“";
     document.querySelectorAll('[data-act="listen"], [data-mact="listen"]').forEach(b => b.classList.toggle("active", S.on));
   }
   async function micOn() {
@@ -5480,11 +5482,13 @@ const LISTEN = (() => {
     stopSpeaking(); wake.paused = false; wake.reset(); wake.awaitUntil = 0;
     clearInterval(S.timer); S.timer = setInterval(render, 1000);
     if (!was) { micOn(); try { AWAKE.listen = true; AWAKE.sync(); } catch {} }
+    if (appBgListen()) try { JarvisApp.listenMode(true); } catch {}
     setCore("listening", "Zuhör-Modus: schreibt mit…"); render();
   }
   function leave() {
     S.on = false; clearInterval(S.timer); micOff(); render();
     try { AWAKE.listen = false; AWAKE.sync(); } catch {}
+    if (appBgListen()) try { JarvisApp.listenMode(false); } catch {}
   }
   async function start() {
     try {
@@ -5503,6 +5507,7 @@ const LISTEN = (() => {
     if (!S.on || S.busy) return;
     if (drop && !(await jConfirm("Die Mitschrift wird nicht gespeichert.", { title: "Zuhören verwerfen?", ok: "Verwerfen", danger: true }))) return;
     S.busy = true; S.on = false; clearInterval(S.timer); micOff(); render(); setCore("thinking", "Wertet aus…");
+    if (appBgListen()) try { JarvisApp.listenMode(false); } catch {}
     try {
       if (wake.chain) await Promise.race([wake.chain, new Promise(r => setTimeout(r, 15000))]);  // letzte Sätze noch mitnehmen
       const r = await jpost("/j/listen/stop", { tz: TZ, drop }); const j = await r.json();
@@ -5511,6 +5516,7 @@ const LISTEN = (() => {
   }
   async function add(text, src) {
     text = (text || "").trim(); if (!text) return;
+    if (src === "voice" && document.hidden && appBgListen()) return;  // App im Hintergrund: der App-Dienst schreibt mit (nicht doppelt)
     S.last.push(text); S.last = S.last.slice(-3); S.words += text.split(/\s+/).length; render();
     try {
       const r = await jpost("/j/listen/add", { text, src, tz: TZ }); const j = await r.json();
