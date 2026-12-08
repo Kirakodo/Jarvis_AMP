@@ -444,6 +444,7 @@
   .s3-shots.many .s3-shot { aspect-ratio: auto; height: 54px; }
   .s3-building { grid-column: 1 / -1; display: grid; gap: 6px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: rgba(0,0,0,.25); font-size: 13px; color: var(--muted); }
   .s3-building b { color: var(--text); font-size: 14px; } .s3-building.err { border-color: var(--bad, #e55); } .s3-building.ok b { color: var(--accent); }
+  .s3-warn { color: var(--warn, #f5b14c); border-left: 3px solid var(--warn, #f5b14c); padding-left: 8px; }
   .s3-adv { margin: 4px 0 10px; } .s3-adv summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
   .s3-shots.many .s3-shot button { width: 18px; height: 18px; font-size: 11px; }
   .s3-shot button { position: absolute; top: 3px; right: 3px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; line-height: 1; }
@@ -473,7 +474,8 @@
   .s3v-top h2 { margin: 0; font: 600 14px var(--mono); letter-spacing: .12em; color: var(--accent); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .s3v-stage { position: relative; flex: 1; min-height: 0; touch-action: none; cursor: grab; }
   .s3v-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .s3v-info { position: absolute; left: 10px; top: 8px; font: 500 12px var(--mono); color: var(--muted); pointer-events: none; }
+  .s3v-info { position: absolute; left: 10px; right: 10px; top: 8px; font: 500 12px var(--mono); color: var(--muted); pointer-events: none; }
+  .s3v-info small { display: block; margin-top: 4px; font: 400 12px var(--sans, inherit); color: var(--text); opacity: .85; }
   .s3v-busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text); background: rgba(0,0,0,.45); font-size: 14px; }
   .s3v-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; background: rgba(4,10,18,.85); border-top: 1px solid var(--line); }
   .s3v-bar .grp { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -1719,6 +1721,7 @@
     <div class="s3-box">
       <h3>2 · MODELL ERSTELLEN</h3>
       <p class="s3-tip" id="s3-autotip">Jarvis wählt selbst, wie er das Modell baut: aus vielen Fotos rundum (genau) oder aus dem besten Foto. Nach „Objekt scannen“ startet er von allein.</p>
+      <p class="s3-tip s3-warn" id="s3-photowhy" hidden></p>
       <details class="s3-adv"><summary>Selbst einstellen (Weg, Name, Größe)</summary>
       <div class="s3-eng" role="radiogroup" aria-label="Wer baut das Modell">
         <label><input type="radio" name="s3-eng" value="auto" checked> <b>Automatisch</b> · Jarvis entscheidet (empfohlen)</label>
@@ -1749,6 +1752,7 @@
       <button class="small-btn" data-act="s3v-smooth" data-v="0">Original</button><button class="small-btn" data-act="s3v-smooth" data-v="1">Glatt</button><button class="small-btn" data-act="s3v-smooth" data-v="2">Glatter</button><button class="small-btn" data-act="s3v-smooth" data-v="3">Sehr glatt</button>
       <button class="small-btn" data-act="s3v-clean" title="Kleine lose Teile entfernen und Löcher schließen">Krümel weg + Löcher zu</button></div>
     <div class="grp"><span class="lbl">NEU BAUEN</span>
+      <button class="small-btn big" data-act="s3v-rebuild" data-e="best" data-q="high" title="Neu bauen mit dem besten Weg für diese Fotos und feiner gerechnet (dauert länger)">Höhere Qualität</button>
       <button class="small-btn" data-act="s3v-rebuild" data-e="auto" title="Mit denselben Fotos und demselben Weg nochmal rechnen">Nochmal</button>
       <button class="small-btn" data-act="s3v-rebuild" data-e="foto" id="s3v-rb-foto" title="Aus allen Fotos (Photogrammetrie, 10-30 Min)">Aus allen Fotos</button>
       <button class="small-btn" data-act="s3v-rebuild" data-e="lokal" title="Aus dem besten Foto (KI rät die Rückseite)">Aus bestem Foto</button></div>
@@ -4149,7 +4153,7 @@ document.addEventListener("click", e => {
   else if (act === "s3v-reset") S3V.reset();
   else if (act === "s3v-smooth") S3V.fix({ smooth: +b.dataset.v });
   else if (act === "s3v-clean") S3V.fix({ clean: !b.classList.contains("on") });
-  else if (act === "s3v-rebuild") S3V.rebuild(b.dataset.e);
+  else if (act === "s3v-rebuild") S3V.rebuild(b.dataset.e, b.dataset.q);
   else if (act === "wb-close") WB.open(false);
   else if (act === "wb-tab") WB.tab(b.dataset.tab);
   else if (act === "wb-reload") WB.reload();
@@ -7013,6 +7017,7 @@ const S3 = (() => {
       const j = await (await fetch("/j/scan3d", { cache: "no-store" })).json();
       S.scans = j.scans || []; S.configured = !!j.configured; S.local = !!j.local; S.maxCloud = j.max_images || 4;
       S.photo = !!j.photo; S.photoMin = j.photo_min || 12;
+      $("#s3-photowhy").hidden = !!j.photo || !j.photo_why; $("#s3-photowhy").textContent = j.photo_why ? "Achtung: „Viele Fotos“ (genau, für Möbel) geht gerade nicht, Jarvis baut deshalb nur aus einem Foto. Grund: " + j.photo_why : "";
       if (j.photo_max && j.photo_max !== S.photoMax) { S.photoMax = j.photo_max; if (S.engine === "foto") S.max = S.photoMax; }
       if (S.engine === "meshy" && !S.configured && S.local) setEngine("lokal");
     } catch { $("#s3-stats").textContent = "Server nicht erreichbar"; }
@@ -7555,7 +7560,8 @@ const S3V = (() => {
   function ui(j) {
     $("#s3v-title").textContent = (j.name || "3D-Modell").toUpperCase();
     const d = j.dims_mm || [0, 0, 0];
-    $("#s3v-info").textContent = `${d.map(v => (Math.round(v * 10) / 10).toLocaleString("de-DE")).join(" × ")} mm · ${(j.triangles || 0).toLocaleString("de-DE")} Dreiecke · ${j.engine === "foto" ? "aus allen Fotos" : j.engine === "lokal" ? "aus 1 Foto" : "Meshy"}`;
+    $("#s3v-info").innerHTML = escapeHtml(`${d.map(v => (Math.round(v * 10) / 10).toLocaleString("de-DE")).join(" × ")} mm · ${(j.triangles || 0).toLocaleString("de-DE")} Dreiecke · ${j.engine === "foto" ? "aus allen Fotos" : j.engine === "lokal" ? "aus 1 Foto" : "Meshy"}${j.quality === "high" ? " · hohe Qualität" : ""}`)
+      + (j.note && j.engine === "lokal" ? `<small>${escapeHtml(j.note)}</small>` : "");
     document.querySelectorAll('[data-act="s3v-smooth"]').forEach(b => b.classList.toggle("on", +b.dataset.v === (j.smooth || 0)));
     const cl = $('[data-act="s3v-clean"]'); cl.classList.toggle("on", !!j.clean);
     $("#s3v-rb-foto").hidden = (j.images || 0) < 12;
@@ -7590,11 +7596,11 @@ const S3V = (() => {
         ui(j); await loadModel(); S3.reload();
       } catch (e) { $("#s3v-busy").hidden = true; toast("Nachbessern: " + e.message); }
     },
-    async rebuild(engine) {
+    async rebuild(engine, quality) {
       if (!S.id) return;
-      const what = { auto: "nochmal genauso", foto: "aus allen Fotos (10 bis 30 Minuten)", lokal: "aus dem besten Foto" }[engine] || "";
+      const what = quality === "high" ? "in höherer Qualität (dauert länger, mit vielen Fotos bis zu einer Stunde)" : { auto: "nochmal genauso", foto: "aus allen Fotos (10 bis 30 Minuten)", lokal: "aus dem besten Foto" }[engine] || "";
       if (!(await jConfirm(`Modell ${what} neu bauen? Das jetzige wird ersetzt.`))) return;
-      const r = await jpost(`/j/scan3d/${S.id}/rebuild`, { engine }); const j = await r.json();
+      const r = await jpost(`/j/scan3d/${S.id}/rebuild`, { engine, quality: quality || "" }); const j = await r.json();
       if (!r.ok) { toast("Neu bauen: " + (j.detail || "Fehler")); return; }
       this.close(); S3.reload(); toast("Jarvis baut das Modell neu. Er meldet sich, wenn es fertig ist.");
     },

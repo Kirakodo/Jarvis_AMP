@@ -148,7 +148,11 @@ So geht's:
 **Modell ansehen und nachbessern:** Bei jedem fertigen Modell **Ansehen** (oder aufs Vorschaubild tippen) öffnet eine
 3D-Ansicht: mit Maus oder Finger drehen, Mausrad oder zwei Finger zoomen, rechte Maustaste/Shift verschieben. Unten:
 **Ränder** Original / Glatt / Glatter / Sehr glatt, **Krümel weg + Löcher zu** (kleine lose Teile entfernen, Löcher
-schließen), **Neu bauen** nochmal, aus allen Fotos oder aus dem besten Foto, dazu STL/3MF laden.
+schließen), **Neu bauen** nochmal, aus allen Fotos oder aus dem besten Foto, dazu STL/3MF laden. **Höhere Qualität** baut
+mit dem besten Weg für diese Fotos neu und rechnet feiner (Photogrammetrie `high`, Einzelfoto 320³), dauert länger.
+Wurde nur aus einem Foto gebaut, steht der Grund in der Ansicht und unter dem Modell. Klappt die Installation der
+Photogrammetrie beim Update nicht, schreibt `install.sh` den Fehler nach `jarvis/scan3d/pgm-error.txt`, und die
+3D-Scan-Seite zeigt ihn an.
 
 **Als Gedanke:** Jeder Modell-Bau erscheint unter **Gedanken** mit seinen Schritten (z. B. Kamera-Positionen finden,
 Punktwolke rechnen, Netz bauen, druckfertig machen). Dort sieht man, was gerade läuft, und kann ihn **stoppen**.

@@ -10649,7 +10649,7 @@ async def _scan_local(job: dict, upd) -> None:
     if _scan_local_lock.locked():
         upd(progress=1, msg="Wartet, ein anderer Scan läuft gerade …")
     async with _scan_local_lock:
-        res = str(os.environ.get("JARVIS_SCAN3D_RES") or "256")
+        res = "320" if job.get("quality") == "high" else str(os.environ.get("JARVIS_SCAN3D_RES") or "256")
         args = [str(SCAN_LOCAL_PY), "-I", str(SCAN_LOCAL_RUN), "--image", str(foto), "--out", str(p / "model.glb"),
                 "--res", res if res.isdigit() else "256", "--models", str(SCAN_LOCAL_DIR / "models")]
         thr = str(os.environ.get("JARVIS_SCAN3D_THREADS") or "")
@@ -10698,6 +10698,22 @@ def _scan_photo_ok() -> bool:
     return os.environ.get("JARVIS_SCAN3D_PHOTO", "1") != "0" and SCAN_PHOTO_RUN.exists() \
         and (SCAN_PHOTO_BIN / "colmap").exists() and (SCAN_PHOTO_BIN / "DensifyPointCloud").exists() \
         and (SCAN_PHOTO_BIN.parent / "ready").exists()
+
+
+def _scan_photo_why() -> str:
+    """Warum „Viele Fotos“ nicht geht (leer = geht). Für die Seite und als Hinweis am Modell."""
+    if os.environ.get("JARVIS_SCAN3D_PHOTO", "1") == "0":
+        return "In settings.env ausgeschaltet (JARVIS_SCAN3D_PHOTO=0)."
+    if _scan_photo_ok():
+        return ""
+    err = SCAN_LOCAL_DIR / "pgm-error.txt"
+    if err.exists():
+        try:
+            lines = [x.strip() for x in err.read_text("utf-8", "replace").splitlines() if x.strip()]
+            return "Installation beim letzten Update fehlgeschlagen (" + lines[0] + "): " + " | ".join(lines[1:])[-300:]
+        except OSError:
+            pass
+    return "Noch nicht installiert. In AMP: Stop, Update (lädt beim ersten Mal 1 bis 2 GB), Start."
 
 
 def _scan_photo_prep(job: dict) -> Path:
@@ -10797,6 +10813,9 @@ def _scan_photo_clean(mesh, cams: list[dict]):
     keep_v = near & (V[:, 2] > 0.01 * D)
     faces = np.asarray(mesh.faces)
     fk = keep_v[faces].all(axis=1)
+    if fk.sum() < 20:   # nichts über dem Boden in der Mitte: großzügiger schneiden statt aufgeben
+        keep_v = np.hypot(V[:, 0], V[:, 1]) < 1.2 * D
+        fk = keep_v[faces].all(axis=1)
     if fk.sum() < 20:
         raise RuntimeError("Kein Objekt in der Mitte gefunden. Das Objekt beim Herumgehen immer in der Bildmitte halten.")
     m2 = trimesh.Trimesh(V, faces[fk], process=False)
@@ -10822,7 +10841,7 @@ async def _scan_photo(job: dict, upd) -> None:
     async with _scan_local_lock:
         upd(progress=2, msg="Bereitet die Fotos vor …")
         imgs = await asyncio.to_thread(_scan_photo_prep, job)
-        q = str(os.environ.get("JARVIS_SCAN3D_PHOTO_QUALITY") or "medium")
+        q = str(job.get("quality") or os.environ.get("JARVIS_SCAN3D_PHOTO_QUALITY") or "medium")
         args = [_sys.executable, "-I", str(SCAN_PHOTO_RUN), "--images", str(imgs), "--work", str(p / "pgm"),
                 "--bin", str(SCAN_PHOTO_BIN), "--out", str(p / "pgm-mesh.ply"), "--cams", str(p / "pgm-cams.json"),
                 "--quality", q if q in ("low", "medium", "high") else "medium"]
@@ -10896,7 +10915,7 @@ def _scan_save(job: dict) -> None:
 
 def _scan_public(job: dict) -> dict:
     keys = ("id", "name", "status", "progress", "msg", "created", "done", "size_mm", "dims_mm", "files",
-            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used", "auto", "note", "smooth", "clean", "th_task")
+            "images", "texture", "watertight", "triangles", "engine", "symmetric", "round_off", "images_used", "auto", "note", "smooth", "clean", "th_task", "quality")
     return {k: job.get(k) for k in keys}
 
 
@@ -10995,8 +11014,8 @@ def _scan_round(mesh, hint: bool = False):
 def _scan_done_msg(job: dict) -> str:
     d = job.get("dims_mm") or [0, 0, 0]
     msg = f"Fertig: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
-    if job.get("note"):
-        msg += " · aus dem besten Foto gebaut (die Fotos passten nicht zusammen)"
+    if job.get("note") and job.get("engine") == "lokal":
+        msg += " · aus dem besten Foto gebaut. " + str(job["note"])
     if job.get("symmetric"):
         msg += " · rundum gleich erkannt, Seiten ergänzt"
     elif not job.get("watertight"):
@@ -11178,7 +11197,7 @@ async def _scan_run(sid: str) -> None:
                         if not job.get("auto") or not _scan_local_ok():
                             raise
                         # Automatisch: Fotos passten nicht zusammen -> mit dem besten Einzelfoto weitermachen
-                        upd(engine="lokal", progress=2, note=f"Photogrammetrie ging nicht ({str(e)[:120]}), darum aus einem Foto gebaut.",
+                        upd(engine="lokal", progress=2, note=f"Die Fotos passten nicht zusammen ({str(e)[:160]}).",
                             msg="Fotos passten nicht zusammen, baue aus dem besten Foto …")
                         await _scan_local(job, upd)
             elif not _scan_local_ok():
@@ -11288,7 +11307,7 @@ async def scan3d_list():
                 jobs.append(_scan_public(j))
     jobs.sort(key=lambda j: j.get("created") or 0, reverse=True)
     return JSONResponse({"configured": bool(_secrets_load().get("meshy_key")), "local": _scan_local_ok(),
-                         "photo": _scan_photo_ok(), "photo_max": SCAN_PHOTO_MAX, "photo_min": SCAN_PHOTO_MIN,
+                         "photo": _scan_photo_ok(), "photo_why": _scan_photo_why(), "photo_max": SCAN_PHOTO_MAX, "photo_min": SCAN_PHOTO_MIN,
                          "max_images": SCAN_MAX_IMAGES, "scans": jobs},
                         headers={"Cache-Control": "no-store"})
 
@@ -11305,19 +11324,27 @@ async def scan3d_create(request: Request):
     engine = str(form.get("engine") or "auto")
     engine = engine if engine in ("lokal", "meshy", "foto", "auto") else "auto"
     auto = engine == "auto"
+    auto_note = ""
     if auto:  # Jarvis entscheidet: viele Fotos rundum -> Photogrammetrie, sonst ein Foto (TripoSR), zur Not Meshy
         hand = str(form.get("motion") or "") == "hand"   # in der Hand gedreht: Hintergrund steht still, Photogrammetrie klappt nicht
+        auto_note = ""
         if not hand and len(files) >= SCAN_PHOTO_MIN and _scan_photo_ok():
             engine = "foto"
         elif _scan_local_ok():
             engine = "lokal"
+            if hand:
+                auto_note = "In der Hand gedreht: dafür nimmt Jarvis das beste Foto."
+            elif len(files) < SCAN_PHOTO_MIN:
+                auto_note = f"Nur {len(files)} Fotos, für „alle Fotos“ braucht es mindestens {SCAN_PHOTO_MIN}."
+            else:
+                auto_note = "„Viele Fotos“ geht auf dem Server noch nicht: " + _scan_photo_why()
         elif _secrets_load().get("meshy_key"):
             engine = "meshy"
         elif len(files) >= SCAN_PHOTO_MIN and _scan_photo_ok():
             engine = "foto"
         else:
             return JSONResponse({"detail": "Der 3D-Scan ist noch nicht installiert. In AMP: Stop, Update, Start."}, status_code=400)
-    cap = SCAN_PHOTO_MAX if engine == "foto" else SCAN_MAX_IMAGES
+    cap = SCAN_PHOTO_MAX if engine == "foto" or auto else SCAN_MAX_IMAGES   # automatisch: alle behalten (für „Neu bauen“)
     if len(files) > cap:  # gleichmaessig verteilt auswaehlen
         step = len(files) / cap
         files = [files[int(i * step)] for i in range(cap)]
@@ -11339,7 +11366,7 @@ async def scan3d_create(request: Request):
         if len(raw) > 25 * 1024 * 1024:
             return JSONResponse({"detail": "Ein Foto ist größer als 25 MB."}, status_code=400)
         (p / f"foto-{i + 1}.img").write_bytes(raw)
-    job = {"id": sid, "name": name, "size_mm": size, "engine": engine, "auto": auto, "sym_hint": str(form.get("symmetric") or "") == "1", "texture": str(form.get("texture") or "") in ("1", "true", "on"),
+    job = {"id": sid, "name": name, "size_mm": size, "engine": engine, "auto": auto, "note": auto_note if auto else "", "sym_hint": str(form.get("symmetric") or "") == "1", "texture": str(form.get("texture") or "") in ("1", "true", "on"),
            "status": "läuft", "progress": 0, "msg": "Startet …", "created": time.time(), "images": len(files), "files": []}
     _scan_save(job)
     _scan_start(sid)
@@ -11465,14 +11492,21 @@ async def scan3d_rebuild(sid: str, request: Request):
     if not job or not p or job.get("status") == "läuft":
         return JSONResponse({"detail": "Scan läuft noch oder fehlt"}, status_code=400)
     try:
-        eng = str((await request.json()).get("engine") or "auto")
+        body = await request.json()
     except Exception:  # noqa: BLE001
-        eng = "auto"
+        body = {}
+    eng = str(body.get("engine") or "auto")
+    if body.get("quality") in ("high", "medium"):
+        job["quality"] = body["quality"]
     n = len(list(p.glob("foto-*")))
     if eng == "auto":
         eng = job.get("first_engine") or job.get("engine") or "lokal"
-    if eng == "foto" and (n < SCAN_PHOTO_MIN or not _scan_photo_ok()):
-        return JSONResponse({"detail": f"Für „alle Fotos“ braucht es mindestens {SCAN_PHOTO_MIN} Fotos und die Photogrammetrie (installiert?). Dieser Scan hat {n}."}, status_code=400)
+    if eng == "best":   # beste verfügbare Art für diese Fotos
+        eng = "foto" if n >= SCAN_PHOTO_MIN and _scan_photo_ok() else "lokal" if _scan_local_ok() else "meshy"
+    if eng == "foto" and n < SCAN_PHOTO_MIN:
+        return JSONResponse({"detail": f"Für „alle Fotos“ braucht es mindestens {SCAN_PHOTO_MIN} Fotos, dieser Scan hat {n}."}, status_code=400)
+    if eng == "foto" and not _scan_photo_ok():
+        return JSONResponse({"detail": "„Viele Fotos“ geht auf dem Server noch nicht: " + _scan_photo_why()}, status_code=400)
     if eng == "lokal" and not _scan_local_ok():
         return JSONResponse({"detail": "Der lokale 3D-Scan ist nicht installiert."}, status_code=400)
     if eng == "meshy" and not _secrets_load().get("meshy_key"):

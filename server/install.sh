@@ -215,16 +215,22 @@ pg_install() {
       --override-channels -c conda-forge colmap openmvs || return 1
     rm -rf scan3d/mamba/pkgs   # Download-Zwischenspeicher, spart Platz
   fi
-  QT_QPA_PLATFORM=offscreen scan3d/pgm/bin/colmap help >/dev/null 2>&1 || { echo "COLMAP startet nicht."; return 1; }
+  # Startet COLMAP? (Ausgabe pruefen, der Rueckgabewert von "help" ist nicht bei jeder Version 0)
+  local out
+  out="$(QT_QPA_PLATFORM=offscreen scan3d/pgm/bin/colmap help 2>&1 || true)"
+  if ! grep -qi "colmap" <<<"$out"; then echo "COLMAP startet nicht:"; echo "$out" | tail -n 5; return 1; fi
   touch scan3d/pgm/ready
   echo "Photogrammetrie ist bereit."
 }
 if [[ "$PG_ON" == "0" ]]; then
   echo "Photogrammetrie ist aus (JARVIS_SCAN3D_PHOTO=0)."
   rm -f scan3d/pgm/ready
-elif ! pg_install; then
+elif mkdir -p scan3d && ! pg_install 2>&1 | tee scan3d/pgm-install.log; then
   rm -f scan3d/pgm/ready
+  { date "+%d.%m. %H:%M"; grep -v "^\s*$" scan3d/pgm-install.log | tail -n 6; } > scan3d/pgm-error.txt   # zeigt die 3D-Scan-Seite an
   echo "WARNUNG: Photogrammetrie konnte nicht installiert werden. Jarvis laeuft trotzdem. Spaeter erneut 'Update' klicken."
+else
+  rm -f scan3d/pgm-error.txt
 fi
 
 echo "Update fertig nach $(_dur $((SECONDS - INSTALL_START)))."
