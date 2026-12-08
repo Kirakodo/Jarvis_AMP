@@ -10963,6 +10963,37 @@ async def scan3d_file(sid: str, fmt: str):
     return FileResponse(p / f"model.{fmt}", media_type=SCAN_FORMATS[fmt], filename=f"{safe}.{fmt}")
 
 
+SCAN_PROFILE = SCAN_DIR / "profile.json"
+_SCAN_PROFILE_KEYS = {"n": (int, float), "motionMax": (int, float), "sharpMin": (int, float), "changeMin": (int, float),
+                      "manualRate": (int, float), "modePc": str, "modePhone": str, "secs": (int, float)}
+
+
+@app.get("/j/scan3d/profile")
+async def scan3d_profile_get():
+    """Was Jarvis aus Svens bisherigen Live-Scans gelernt hat (Schwellen, bevorzugter Modus)."""
+    try:
+        d = _json.loads(SCAN_PROFILE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        d = {}
+    return JSONResponse(d if isinstance(d, dict) else {}, headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/scan3d/profile")
+async def scan3d_profile_put(request: Request):
+    try:
+        d = await request.json()
+        assert isinstance(d, dict)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    out = {k: v for k, v in d.items() if k in _SCAN_PROFILE_KEYS and isinstance(v, _SCAN_PROFILE_KEYS[k]) and not isinstance(v, bool)}
+    for k in ("modePc", "modePhone"):
+        if k in out and out[k] not in ("sensor", "walk", "hand"):
+            out.pop(k)
+    SCAN_DIR.mkdir(parents=True, exist_ok=True)
+    SCAN_PROFILE.write_text(_json.dumps(out), encoding="utf-8")
+    return JSONResponse(out)
+
+
 @app.post("/j/scan3d/{sid}/size")
 async def scan3d_resize(sid: str, request: Request):
     job = _scan_load(sid)
