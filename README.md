@@ -103,6 +103,17 @@ Einstellungen in `data/settings.env`: `JARVIS_SCAN3D_LOCAL=0` schaltet den lokal
 oben, stellt es mittig auf die Druckplatte, skaliert es auf die angegebene Größe und schreibt STL und 3MF.
 Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
 
+## Zuhör-Modus (nur mitschreiben, danach Notizen oder Aufgaben)
+
+Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Mehr**. Oder sag/tippe „Jarvis, hör nur zu“ bzw. „Schreib mit“.
+
+1. Oben erscheint die Leiste **Zuhör-Modus** mit Zeit und Wörtern. Jarvis antwortet jetzt nicht.
+2. Alles, was du sagst (ohne „Jarvis“ davor) oder tippst, wird mitgeschrieben. Das Mikrofon geht dafür an, auch wenn das Wachwort aus ist.
+3. Zum Beenden: Knopf **Beenden** oder sag/tippe „Jarvis, Zuhören beenden“.
+4. Jarvis wertet das Gespräch aus und legt je nach Inhalt **Notizen** und/oder **Aufgaben** (mit Fälligkeit, falls genannt) an. Du siehst sie im Chat und in der Kachel Notizen/Aufgaben.
+
+**Verwerfen** (oder „Zuhören verwerfen“) beendet ohne zu speichern. Ohne erreichbare KI wird die ganze Mitschrift als eine Notiz gespeichert.
+
 ## Werkstatt (Jarvis baut sich selbst neue Funktionen)
 
 Knopf **Werkstatt** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Jarvis, bau dir eine Funktion, die …“.
