@@ -73,6 +73,25 @@ des Quellcodes fest (Standard: ein geprüfter Commit; für neuere Versionen änd
 `JARVIS_WELTBLICK_PORT` den internen Port. Nur öffentliche Daten, keine Ortung von Personen. Einige mitgelieferte Datensätze
 (z. B. Unterseekabel) sind nur für nicht-kommerzielle Nutzung freigegeben, siehe `DATA_SOURCES.md` im Weltblick.
 
+## Kamera: Objekte erkennen und anlernen
+
+Kachel **Kamera & Bildschirm** (am Handy unter Kacheln einblenden):
+
+1. **Erkennen** drücken. Die Kamera geht an, Jarvis zieht einen Rahmen um alles, was er erkennt, und schreibt den Namen dran
+   (blau = bekannte Alltagsdinge wie Person, Tasse, Handy, Auto; grün = von dir angelernt). Unten steht „Erkannt: …“.
+2. **Neues Objekt anlernen:** **Lernen** drücken. Das Bild bleibt stehen. Auf einen Rahmen tippen oder mit dem Finger/der Maus
+   einen Rahmen um das Objekt ziehen, Namen eingeben, **Merken**.
+3. Am besten 2–3× aus verschiedenen Winkeln anlernen (gleicher Name). Danach erkennt Jarvis es live.
+4. **Gelernt** zeigt alle angelernten Objekte: umbenennen oder löschen.
+5. Sprache, wenn die Erkennung läuft: „Was siehst du?“ oder „Das ist meine Tasse“ (lernt das Objekt in der Bildmitte).
+
+Weitere Knöpfe: Pfeil = Vorder-/Rückkamera wechseln, Ecke oben rechts = Vollbild. Es geht auch mit **Bildschirm**.
+
+**Technik:** Die Erkennung läuft im Browser (TensorFlow.js, COCO-SSD für 80 Alltagsdinge, MobileNet für angelernte Objekte).
+Das Kamerabild verlässt das Gerät nicht. Beim ersten Einschalten lädt das HUD Bibliothek und Modelle einmal aus dem Netz
+(npm und Google, ca. 10 MB) und legt sie unter `data/vision/` ab. Angelernte Objekte liegen auf dem Server
+(PC und Handy kennen dieselben).
+
 ## Gehirn
 
 (früher „Wissens-Netz“, Knopf **Gehirn** oben bzw. am Handy unter Mehr.) Laufende [Gedanken](#gedanken-aufgaben-aufteilen) erscheinen hier live als leuchtende Rauten: Spalten von links (lesen) nach rechts (zusammenführen), Linien zeigen, wer auf wen wartet, und Signale laufen zum gerade denkenden Gedanken. Oben links steht die Liste der Gedanken; ein Tipp zeigt das Ergebnis. Fertige Aufgaben bleiben 2 Minuten sichtbar.

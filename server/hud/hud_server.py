@@ -9734,6 +9734,165 @@ async def tasks_stop(tid: int):
 
 
 # =====================================================================
+# Kamera-Erkennung: Objekte mit Rahmen und Namen, neue Objekte anlernen.
+# Die Erkennung laeuft im Browser (TensorFlow.js, COCO-SSD + MobileNet). Bibliothek und
+# Modelle laedt das HUD beim ersten Mal aus dem Netz (npm + Google-Speicher) und legt sie
+# unter DATA_DIR/vision ab; danach kommt alles vom eigenen Server.
+# Angelernte Objekte (Merkmals-Vektoren + Vorschaubild) liegen auf dem Server (kv vision_learned),
+# damit PC und Handy dasselbe kennen. Am PC geht /j/vision/* an den Server.
+# =====================================================================
+VISION_DIR = DATA_DIR / "vision"
+VISION_LIBS = {
+    "tf.min.js": ("@tensorflow/tfjs", "4.22.0", "package/dist/tf.min.js"),
+    "coco-ssd.min.js": ("@tensorflow-models/coco-ssd", "2.2.3", "package/dist/coco-ssd.min.js"),
+}
+VISION_MODELS = ("savedmodel/ssdlite_mobilenet_v2/", "tfjs/mobilenet_v1_0.50_224/")
+_vision_locks: dict[str, asyncio.Lock] = {}
+
+
+async def _vision_cached(rel: str, fetch) -> Path | None:
+    """Liefert die Datei aus dem Cache, laedt sie sonst einmal mit fetch() (-> bytes) nach."""
+    path = VISION_DIR / rel
+    if path.is_file():
+        return path
+    lock = _vision_locks.setdefault(rel, asyncio.Lock())
+    async with lock:
+        if path.is_file():
+            return path
+        try:
+            data = await fetch()
+        except Exception as e:  # noqa: BLE001
+            event(f"Kamera-Erkennung: Laden von {rel} fehlgeschlagen ({e})")
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        return path
+
+
+@app.get("/vision/lib/{name}")
+async def vision_lib(name: str) -> Response:
+    if name not in VISION_LIBS:
+        return Response("Nicht gefunden", status_code=404)
+    pkg, ver, member = VISION_LIBS[name]
+
+    async def fetch() -> bytes:
+        url = f"https://registry.npmjs.org/{pkg}/-/{pkg.split('/')[-1]}-{ver}.tgz"
+        async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as c:
+            r = await c.get(url)
+            r.raise_for_status()
+        with _tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as t:
+            f = t.extractfile(member)
+            if f is None:
+                raise RuntimeError("Datei fehlt im Paket")
+            return f.read()
+
+    path = await _vision_cached(f"lib/{ver}/{name}", fetch)
+    if not path:
+        return Response("Bibliothek konnte nicht geladen werden", status_code=502)
+    return FileResponse(path, media_type="text/javascript", headers={"Cache-Control": "max-age=604800"})
+
+
+@app.get("/vision/m/{rel:path}")
+async def vision_model(rel: str) -> Response:
+    if ".." in rel or not rel.startswith(VISION_MODELS) or not _re.fullmatch(r"[\w./-]+", rel):
+        return Response("Nicht gefunden", status_code=404)
+    name = rel.rsplit("/", 1)[-1]
+    if not (name == "model.json" or _re.fullmatch(r"group\d+-shard\d+of\d+(\.bin)?", name)):
+        return Response("Nicht gefunden", status_code=404)
+
+    async def fetch() -> bytes:
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as c:
+            r = await c.get("https://storage.googleapis.com/tfjs-models/" + rel)
+            r.raise_for_status()
+            return r.content
+
+    path = await _vision_cached("m/" + rel, fetch)
+    if not path:
+        return Response("Modell konnte nicht geladen werden", status_code=502)
+    mt = "application/json" if name.endswith(".json") else "application/octet-stream"
+    return FileResponse(path, media_type=mt, headers={"Cache-Control": "max-age=604800"})
+
+
+VISION_MAX_OBJECTS = 80
+VISION_MAX_EXAMPLES = 48
+
+
+def _vision_objects() -> list[dict]:
+    v = _kv_get("vision_learned", [])
+    return v if isinstance(v, list) else []
+
+
+def _vision_vecs(raw) -> list[list[float]]:
+    out = []
+    for v in (raw or [])[:8]:
+        if isinstance(v, list) and 64 <= len(v) <= 2048 and all(isinstance(x, (int, float)) for x in v):
+            out.append([round(float(x), 4) for x in v])
+    return out
+
+
+@app.get("/j/vision/learned")
+async def vision_learned():
+    return JSONResponse({"objects": _vision_objects()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/learn")
+async def vision_learn(request: Request):
+    """Neues Beispiel fuer ein Objekt: {name, vecs:[[...]], thumb:'data:image/jpeg;base64,...'}"""
+    body = await request.json()
+    name = " ".join(str(body.get("name") or "").split())[:40]
+    vecs = _vision_vecs(body.get("vecs"))
+    if not name or not vecs:
+        return JSONResponse({"detail": "Name und Bild fehlen"}, status_code=400)
+    thumb = str(body.get("thumb") or "")
+    if not thumb.startswith("data:image/") or len(thumb) > 60000:
+        thumb = ""
+    objs = _vision_objects()
+    obj = next((o for o in objs if o.get("name", "").lower() == name.lower()), None)
+    if not obj:
+        if len(objs) >= VISION_MAX_OBJECTS:
+            return JSONResponse({"detail": f"Höchstens {VISION_MAX_OBJECTS} Objekte"}, status_code=400)
+        obj = {"name": name, "vecs": [], "thumb": thumb, "created": time.time()}
+        objs.append(obj)
+    if obj["vecs"] and len(obj["vecs"][0]) != len(vecs[0]):
+        obj["vecs"] = []  # anderes Modell als vorher: neu anfangen
+    obj["vecs"] = (obj["vecs"] + vecs)[-VISION_MAX_EXAMPLES:]
+    obj["thumb"] = thumb or obj.get("thumb", "")
+    obj["updated"] = time.time()
+    obj["shots"] = int(obj.get("shots", 0)) + 1
+    _kv_set("vision_learned", objs)
+    event(f"Kamera: Objekt gelernt: {name} ({obj['shots']}x)")
+    return JSONResponse({"ok": True, "name": obj["name"], "shots": obj["shots"]})
+
+
+@app.post("/j/vision/forget")
+async def vision_forget(request: Request):
+    body = await request.json()
+    name = str(body.get("name") or "").lower()
+    objs = [o for o in _vision_objects() if o.get("name", "").lower() != name]
+    _kv_set("vision_learned", objs)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/vision/rename")
+async def vision_rename(request: Request):
+    body = await request.json()
+    old = str(body.get("name") or "").lower()
+    new = " ".join(str(body.get("new") or "").split())[:40]
+    if not new:
+        return JSONResponse({"detail": "Neuer Name fehlt"}, status_code=400)
+    objs = _vision_objects()
+    if any(o.get("name", "").lower() == new.lower() for o in objs) and new.lower() != old:
+        return JSONResponse({"detail": "Den Namen gibt es schon"}, status_code=400)
+    for o in objs:
+        if o.get("name", "").lower() == old:
+            o["name"] = new
+    _kv_set("vision_learned", objs)
+    return JSONResponse({"ok": True})
+
+
+# =====================================================================
 # Weltblick: God's Eye View (Open Source, MIT, github.com/bilawalsidhu/gods-eye-view)
 # als Seite im HUD. Auf dem Server laeuft es lokal (JARVIS_WELTBLICK_URL, siehe start.sh)
 # unter /weltblick/; das HUD leitet weiter, damit alles ueber einen Port und das HUD-Passwort geht.
