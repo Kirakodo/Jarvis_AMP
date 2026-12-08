@@ -154,8 +154,30 @@
 
   /* ---------- Kamera ---------- */
   .cam-box { position: relative; aspect-ratio: 16/10; background: #04070c; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; text-align: center; }
-  .cam-box video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .cam-actions { display: flex; gap: 6px; margin-top: 8px; }
+  .cam-box video, .cam-box #cam-ext { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .cam-box:fullscreen #cam-ext { object-fit: contain; }
+  .cam-src { flex: 1; min-width: 0; }
+  .cam-form { display: grid; gap: 6px; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+  .cam-form input, .cam-form select { background: rgba(4,7,12,.6); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 8px; min-width: 0; }
+  .cam-form .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .cam-scan-res { display: grid; gap: 4px; font-size: 12px; }
+  .cam-scan-res button { text-align: left; }
+  .cam-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .cam-box canvas.vis-layer { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .cam-box.learning canvas.vis-layer { cursor: crosshair; }
+  .cam-box:fullscreen { aspect-ratio: auto; border-radius: 0; border: none; }
+  .cam-box:fullscreen video { object-fit: contain; }
+  .vis-status { position: absolute; left: 6px; bottom: 6px; right: 6px; font: 500 11px var(--mono); color: #eafaff; text-shadow: 0 1px 3px #000; pointer-events: none; text-align: left; }
+  .vis-full { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 4px 6px !important; background: rgba(4,7,12,.6) !important; }
+  .small-btn.on { color: var(--accent); border-color: var(--line-strong); background: var(--accent-dim); }
+  .vis-teach { display: flex; gap: 6px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
+  .vis-teach input { flex: 1; min-width: 120px; background: rgba(4,7,12,.6); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 8px; }
+  .vis-teach .hint { width: 100%; }
+  .vis-list { margin-top: 8px; display: grid; gap: 6px; max-height: 260px; overflow: auto; }
+  .vis-item { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
+  .vis-item img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; background: #04070c; }
+  .vis-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vis-item .ct { color: var(--muted); font-size: 12px; }
 
   /* ---------- Kern ---------- */
   .core-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px 12px; min-height: 380px; }
@@ -1301,12 +1323,44 @@
   <section class="panel" data-panel="camera">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-cam"/></svg>Kamera &amp; Bildschirm</span></div>
     <div class="panel-body">
-      <div class="cam-box" id="cam-box"><span id="cam-hint">Aus. Starte Kamera oder Bildschirmfreigabe.</span><video id="cam-video" autoplay muted playsinline hidden></video></div>
+      <div class="cam-box" id="cam-box"><span id="cam-hint">Aus. Starte Kamera oder Bildschirmfreigabe.</span><video id="cam-video" autoplay muted playsinline hidden></video><canvas id="cam-ext" hidden></canvas><canvas class="vis-layer" id="vis-layer" hidden></canvas><div class="vis-status" id="vis-status"></div><button class="small-btn vis-full" data-act="vis-full" title="Vollbild"><svg class="i"><use href="#i-expand"/></svg></button></div>
+      <div class="cam-actions">
+        <select class="cam-src" id="cam-src" title="Kamera wählen"><option value="">Kamera dieses Geräts</option></select>
+        <button class="small-btn" data-act="cam-add" title="Externe Kamera hinzufügen oder bearbeiten">+ Kamera</button>
+      </div>
+      <div class="cam-form" id="cam-form" hidden>
+        <div class="row"><input id="cf-name" placeholder="Name, z. B. Garten" maxlength="40" style="flex:1">
+          <select id="cf-kind"><option value="rtsp">RTSP</option><option value="http">Bild-/MJPEG-Adresse</option><option value="ha">Home Assistant</option></select></div>
+        <input id="cf-url" placeholder="rtsp://benutzer:passwort@192.168.178.50:554/stream1" autocomplete="off">
+        <select id="cf-entity" hidden></select>
+        <div class="row">
+          <button class="small-btn" data-act="cam-scan">Netz durchsuchen</button>
+          <button class="small-btn" data-act="cam-probe">Testen</button>
+          <button class="small-btn ok" data-act="cam-save">Speichern</button>
+          <button class="small-btn bad" data-act="cam-del" id="cf-del" hidden>Löschen</button>
+          <button class="small-btn" data-act="cam-add-close">Schließen</button>
+        </div>
+        <span class="hint" id="cf-info"></span>
+        <div class="cam-scan-res" id="cf-res"></div>
+      </div>
       <div class="cam-actions">
         <button class="small-btn" data-act="cam"><svg class="i"><use href="#i-cam"/></svg> Kamera</button>
+        <button class="small-btn" data-act="cam-flip" title="Vorder-/Rückkamera"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="small-btn" data-act="screen"><svg class="i"><use href="#i-screen"/></svg> Bildschirm</button>
         <button class="small-btn" data-act="media-off"><svg class="i"><use href="#i-power"/></svg> Aus</button>
       </div>
+      <div class="cam-actions">
+        <button class="small-btn" data-act="vis-on" id="vis-on-btn"><svg class="i"><use href="#i-brain"/></svg> Erkennen</button>
+        <button class="small-btn" data-act="vis-learn" id="vis-learn-btn"><svg class="i"><use href="#i-bulb"/></svg> Lernen</button>
+        <button class="small-btn" data-act="vis-list" id="vis-list-btn">Gelernt</button>
+      </div>
+      <div class="vis-teach" id="vis-teach" hidden>
+        <span class="hint" id="vis-teach-hint">Tippe auf einen Rahmen oder zieh einen Rahmen um das Objekt.</span>
+        <input id="vis-name" maxlength="40" placeholder="Wie heißt das?" autocomplete="off" enterkeyhint="done">
+        <button class="small-btn ok" data-act="vis-save">Merken</button>
+        <button class="small-btn" data-act="vis-cancel">Abbrechen</button>
+      </div>
+      <div class="vis-list" id="vis-list" hidden></div>
     </div>
   </section>
 </template>
@@ -2407,15 +2461,433 @@ let mediaStream = null;
 async function startMedia(kind) {
   stopMedia();
   try {
-    mediaStream = kind === "screen" ? await navigator.mediaDevices.getDisplayMedia({ video: true }) : await navigator.mediaDevices.getUserMedia({ video: true });
+    mediaStream = kind === "screen" ? await navigator.mediaDevices.getDisplayMedia({ video: true })
+      : await navigator.mediaDevices.getUserMedia({ video: { facingMode: camFacing, width: { ideal: 1280 }, height: { ideal: 720 } } });
     const v = $("#cam-video"); v.srcObject = mediaStream; v.hidden = false; $("#cam-hint").hidden = true;
+    mediaKind = kind;
     mediaStream.getVideoTracks()[0].onended = stopMedia;
-  } catch (e) { toast(kind === "screen" ? "Bildschirmfreigabe abgebrochen" : "Kamera nicht verfügbar"); }
+    if (typeof VISION !== "undefined") VISION.streamStarted();
+    return true;
+  } catch (e) { toast(kind === "screen" ? "Bildschirmfreigabe abgebrochen" : "Kamera nicht verfügbar"); return false; }
 }
+let mediaKind = "", camFacing = localStorage.getItem("jarvis.camFacing") || "environment";
 function stopMedia() {
-  if (mediaStream) mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null;
+  if (typeof EXTCAM !== "undefined" && EXTCAM.active) EXTCAM.stop();
+  if (mediaStream) mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; mediaKind = "";
   const v = $("#cam-video"); if (v) { v.srcObject = null; v.hidden = true; $("#cam-hint").hidden = false; }
+  if (typeof VISION !== "undefined") VISION.streamStopped();
 }
+function flipCamera() {
+  camFacing = camFacing === "user" ? "environment" : "user"; localStorage.setItem("jarvis.camFacing", camFacing);
+  if (mediaKind === "cam") startMedia("cam"); else toast(camFacing === "user" ? "Vorderkamera gewählt" : "Rückkamera gewählt");
+}
+/* ================= Externe Kameras (RTSP, Bild-Adresse, Home Assistant) =================
+   Bilder kommen als Einzelbilder vom HUD: Heimnetz-Kameras über das eigene HUD (/cams/…), Home Assistant über den Server (/j/cams/…). */
+const EXTCAM = {
+  list: [], active: "", ok: false, timer: 0, gen: 0, editId: "", fails: 0,
+  el(id) { return document.getElementById(id); },
+  async load() {
+    try { this.list = (await (await fetch("/j/cams")).json()).cams || []; } catch { }
+    const sel = this.el("cam-src"); if (!sel) return;
+    sel.innerHTML = '<option value="">Kamera dieses Geräts</option>' + this.list.map(c => `<option value="${c.id}"></option>`).join("");
+    this.list.forEach((c, i) => sel.options[i + 1].textContent = c.name + (c.kind === "ha" ? " (Home Assistant)" : ""));
+    sel.value = this.active && this.list.some(c => c.id === this.active) ? this.active : "";
+  },
+  snapUrl(c) { return (c.kind === "ha" ? "/j/cams/" : "/cams/") + c.id + "/snap?t=" + Date.now(); },
+  async start(id) {
+    const cam = this.list.find(c => c.id === id); if (!cam) return;
+    stopMedia(); this.active = id; this.ok = false; this.fails = 0; mediaKind = "ext";
+    const gen = ++this.gen, cv = this.el("cam-ext"), hint = this.el("cam-hint");
+    hint.textContent = `Verbinde mit „${cam.name}“…`; hint.hidden = false;
+    const tick = async () => {
+      if (gen !== this.gen) return;
+      try {
+        const r = await fetch(this.snapUrl(cam));
+        if (!r.ok) { let d = ""; try { d = (await r.json()).detail; } catch { } throw new Error(d || "HTTP " + r.status); }
+        const bmp = await createImageBitmap(await r.blob());
+        if (gen !== this.gen) return;
+        if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
+        cv.getContext("2d").drawImage(bmp, 0, 0); bmp.close?.();
+        if (!this.ok) { this.ok = true; cv.hidden = false; hint.hidden = true; VISION.streamStarted(); }
+        this.fails = 0;
+        this.timer = setTimeout(tick, cam.kind === "rtsp" ? 200 : 800);
+      } catch (e) {
+        this.fails++;
+        if (!this.ok || this.fails > 3) { hint.hidden = false; hint.textContent = `„${cam.name}“: ${e.message}. Neuer Versuch…`; }
+        this.timer = setTimeout(tick, 3000);
+      }
+    };
+    tick();
+  },
+  stop() {
+    this.gen++; clearTimeout(this.timer); this.active = ""; this.ok = false;
+    const cv = this.el("cam-ext"); if (cv) cv.hidden = true;
+    const h = this.el("cam-hint"); if (h) h.textContent = "Aus. Starte Kamera oder Bildschirmfreigabe.";
+    const sel = this.el("cam-src"); if (sel) sel.value = "";
+  },
+  /* ---------- Formular ---------- */
+  info(t) { const i = this.el("cf-info"); if (i) i.textContent = t || ""; },
+  openForm(on = true) {
+    const f = this.el("cam-form"); f.hidden = !on; if (!on) return;
+    const cam = this.list.find(c => c.id === this.el("cam-src").value);
+    this.editId = cam ? cam.id : "";
+    this.el("cf-name").value = cam ? cam.name : ""; this.el("cf-kind").value = cam ? cam.kind : "rtsp";
+    this.el("cf-url").value = cam ? cam.url : ""; this.el("cf-del").hidden = !cam; this.el("cf-res").innerHTML = "";
+    this.info(cam ? "Kamera bearbeiten." : "Neue Kamera. Adresse eintragen oder „Netz durchsuchen“ (nur am PC im Heimnetz).");
+    this.kindChanged(cam ? cam.entity : "");
+  },
+  async kindChanged(entity = "") {
+    const k = this.el("cf-kind").value, url = this.el("cf-url"), ent = this.el("cf-entity");
+    url.hidden = k === "ha"; ent.hidden = k !== "ha";
+    url.placeholder = k === "rtsp" ? "rtsp://benutzer:passwort@192.168.178.50:554/stream1" : "http://192.168.178.50/snapshot.jpg";
+    if (k === "ha") {
+      ent.innerHTML = "<option>Lade…</option>";
+      try { const r = await fetch("/j/cams/ha"); const j = await r.json(); if (!r.ok) throw new Error(j.detail);
+        ent.innerHTML = j.cams.length ? j.cams.map(c => `<option value="${c.entity}"></option>`).join("") : '<option value="">Keine Kamera in Home Assistant</option>';
+        j.cams.forEach((c, i) => ent.options[i].textContent = c.name); if (entity) ent.value = entity;
+      } catch (e) { ent.innerHTML = '<option value="">Home Assistant nicht erreichbar</option>'; this.info(e.message); }
+    }
+  },
+  async save() {
+    const body = { id: this.editId, name: this.el("cf-name").value, kind: this.el("cf-kind").value, url: this.el("cf-url").value, entity: this.el("cf-entity").value };
+    const r = await fetch("/j/cams", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json(); if (!r.ok) { this.info(j.detail || "Fehler"); return; }
+    await this.load(); this.openForm(false); this.el("cam-src").value = j.cam.id; this.start(j.cam.id); toast(`Kamera „${j.cam.name}“ gespeichert`);
+  },
+  async del() {
+    if (!this.editId) return; const b = this.el("cf-del");
+    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Wirklich löschen?"; return; }
+    b.dataset.sure = ""; b.textContent = "Löschen";
+    await fetch("/j/cams/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: this.editId }) });
+    if (this.active === this.editId) stopMedia(); await this.load(); this.openForm(false);
+  },
+  async probe() {
+    const url = this.el("cf-url").value.trim(); if (!url) { this.info("Erst eine Adresse eintragen"); return; }
+    this.info("Teste… (bei RTSP ohne Pfad werden übliche Pfade probiert, bis zu 2 Minuten)");
+    try {
+      const j = await (await fetch("/cams/probe", { method: "POST", headers: { "Content-Type": "application/json", "X-Jarvis-Device": DEVICE_ID }, body: JSON.stringify({ url, id: this.editId }) })).json();
+      if (j.ok) { if (!url.includes("***@")) this.el("cf-url").value = j.url; this.info("Bild erhalten. Jetzt Speichern."); } else this.info(j.detail || "Kein Bild");
+    } catch (e) { this.info("Test fehlgeschlagen: " + e.message); }
+  },
+  async scan() {
+    const res = this.el("cf-res"); res.innerHTML = ""; this.info("Suche im Netz… (ca. 10 Sekunden)");
+    try {
+      const j = await (await fetch("/cams/scan", { method: "POST", headers: { "X-Jarvis-Device": DEVICE_ID } })).json();
+      if (j.where !== "pc") this.info("Hinweis: Das durchsucht das Netz des Servers, nicht dein Zuhause. Für Kameras daheim am PC suchen.");
+      else this.info(j.found.length ? `${j.found.length} Geräte mit Kamera-Ports in ${j.nets.join(", ")}. Antippen übernimmt die Adresse.` : `Nichts gefunden in ${j.nets.join(", ")}.`);
+      for (const f of j.found) {
+        const b = document.createElement("button"); b.className = "small-btn";
+        b.textContent = `${f.ip}  ·  ${f.ports.join(", ") || "-"}${f.onvif ? "  ·  ONVIF" : ""}`;
+        b.onclick = () => {
+          const rtsp = f.ports.find(p => /RTSP/.test(p));
+          if (rtsp) { this.el("cf-kind").value = "rtsp"; this.el("cf-url").value = `rtsp://${f.ip}:${parseInt(rtsp)}`; }
+          else { this.el("cf-kind").value = "http"; const w = f.ports.find(p => /Web/.test(p)); this.el("cf-url").value = `http://${f.ip}${w ? ":" + parseInt(w) : ""}/`; }
+          this.kindChanged();
+          this.info(rtsp ? "RTSP gefunden. Benutzer/Passwort ggf. ergänzen (rtsp://user:pass@…), dann Testen." : "Kein RTSP-Port offen. Diese Kamera liefert ihr Bild vermutlich nur über die Hersteller-Cloud.");
+        };
+        res.appendChild(b);
+      }
+    } catch (e) { this.info("Suche fehlgeschlagen: " + e.message); }
+  },
+  act(a) {
+    if (a === "cam-add") this.openForm(this.el("cam-form").hidden);
+    else if (a === "cam-add-close") this.openForm(false);
+    else if (a === "cam-save") this.save();
+    else if (a === "cam-del") this.del();
+    else if (a === "cam-probe") this.probe();
+    else if (a === "cam-scan") this.scan();
+  },
+  bind() {
+    document.addEventListener("change", e => {
+      if (e.target.id === "cam-src") { if (e.target.value) this.start(e.target.value); else { stopMedia(); if (VISION.on) startMedia("cam"); } }
+      if (e.target.id === "cf-kind") this.kindChanged();
+    });
+    setTimeout(() => this.load(), 1500);
+  },
+};
+EXTCAM.bind();
+
+/* ================= Kamera-Erkennung: Rahmen + Namen, neue Objekte anlernen =================
+   Läuft komplett im Browser (TensorFlow.js). COCO-SSD findet 80 Alltagsdinge, MobileNet liefert
+   einen Merkmals-Vektor je Bildausschnitt. Angelernte Objekte = gespeicherte Vektoren (auf dem Server),
+   erkannt wird über Ähnlichkeit (Kosinus). Bibliothek + Modelle kommen vom eigenen HUD (/vision/...). */
+const VISION = {
+  DE: { person: "Person", bicycle: "Fahrrad", car: "Auto", motorcycle: "Motorrad", airplane: "Flugzeug", bus: "Bus", train: "Zug", truck: "Lkw", boat: "Boot",
+    "traffic light": "Ampel", "fire hydrant": "Hydrant", "stop sign": "Stoppschild", "parking meter": "Parkuhr", bench: "Bank", bird: "Vogel", cat: "Katze", dog: "Hund",
+    horse: "Pferd", sheep: "Schaf", cow: "Kuh", elephant: "Elefant", bear: "Bär", zebra: "Zebra", giraffe: "Giraffe", backpack: "Rucksack", umbrella: "Regenschirm",
+    handbag: "Handtasche", tie: "Krawatte", suitcase: "Koffer", frisbee: "Frisbee", skis: "Ski", snowboard: "Snowboard", "sports ball": "Ball", kite: "Drachen",
+    "baseball bat": "Baseballschläger", "baseball glove": "Baseballhandschuh", skateboard: "Skateboard", surfboard: "Surfbrett", "tennis racket": "Tennisschläger",
+    bottle: "Flasche", "wine glass": "Weinglas", cup: "Tasse", fork: "Gabel", knife: "Messer", spoon: "Löffel", bowl: "Schüssel", banana: "Banane", apple: "Apfel",
+    sandwich: "Sandwich", orange: "Orange", broccoli: "Brokkoli", carrot: "Karotte", "hot dog": "Hotdog", pizza: "Pizza", donut: "Donut", cake: "Kuchen", chair: "Stuhl",
+    couch: "Sofa", "potted plant": "Pflanze", bed: "Bett", "dining table": "Tisch", toilet: "Toilette", tv: "Fernseher", laptop: "Laptop", mouse: "Maus",
+    remote: "Fernbedienung", keyboard: "Tastatur", "cell phone": "Handy", microwave: "Mikrowelle", oven: "Ofen", toaster: "Toaster", sink: "Spüle",
+    refrigerator: "Kühlschrank", book: "Buch", clock: "Uhr", vase: "Vase", scissors: "Schere", "teddy bear": "Teddy", "hair drier": "Föhn", toothbrush: "Zahnbürste" },
+  on: false, learnMode: false, loading: null, coco: null, feat: null, learned: [], boxes: [], busy: false, timer: 0, lastEmbed: 0,
+  sel: null, drag: null, frozen: null, minSim: 0.78,
+  el(id) { return document.getElementById(id); },
+  status(t) { const s = this.el("vis-status"); if (s) s.textContent = t || ""; },
+  buttons() {
+    const on = this.el("vis-on-btn"); if (on) on.classList.toggle("on", this.on);
+    const l = this.el("vis-learn-btn"); if (l) l.classList.toggle("on", this.learnMode);
+    const g = this.el("vis-list-btn"); if (g) g.textContent = this.learned.length ? `Gelernt (${this.learned.length})` : "Gelernt";
+  },
+  script(src) {
+    return new Promise((ok, bad) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => bad(new Error("Laden fehlgeschlagen: " + src)); document.head.appendChild(s); });
+  },
+  async load() {
+    if (this.coco) return true;
+    if (!this.loading) this.loading = (async () => {
+      this.status("Lade Erkennung… (beim ersten Mal kann das etwas dauern)");
+      if (!window.tf) await this.script("/vision/lib/tf.min.js");
+      if (!window.cocoSsd) await this.script("/vision/lib/coco-ssd.min.js");
+      try { await tf.setBackend("webgl"); } catch { await tf.setBackend("cpu"); }
+      await tf.ready();
+      this.coco = await cocoSsd.load({ base: "lite_mobilenet_v2", modelUrl: "/vision/m/savedmodel/ssdlite_mobilenet_v2/model.json" });
+      const mn = await tf.loadLayersModel("/vision/m/tfjs/mobilenet_v1_0.50_224/model.json");
+      this.feat = tf.model({ inputs: mn.inputs, outputs: mn.getLayer("global_average_pooling2d_1").output });
+      tf.tidy(() => this.feat.predict(tf.zeros([1, 224, 224, 3])));  // aufwärmen
+      await this.refresh();
+      this.status("");
+    })().catch(e => { this.loading = null; throw e; });
+    try { await this.loading; return true; }
+    catch (e) { console.warn("[vision]", e); this.status(""); toast("Erkennung konnte nicht geladen werden"); return false; }
+  },
+  async refresh() {
+    try { const j = await (await fetch("/j/vision/learned")).json(); this.learned = (j.objects || []).filter(o => o.vecs && o.vecs.length); } catch { }
+    this.buttons(); if (!this.el("vis-list")?.hidden) this.renderList();
+  },
+  video() { const v = this.el("cam-video"); if (v && !v.hidden && v.videoWidth) return v;
+    const c = this.el("cam-ext"); return c && !c.hidden && EXTCAM.ok ? c : null; },
+  dims(v) { return [v.videoWidth || v.width || 1, v.videoHeight || v.height || 1]; },
+  async toggle(on = !this.on) {
+    this.on = on; this.buttons();
+    if (!on) { this.setLearn(false); this.stopLoop(); this.clear(); this.status(""); return; }
+    if (!mediaStream && !EXTCAM.active && !(await startMedia("cam"))) { this.on = false; this.buttons(); return; }
+    if (!(await this.load())) { this.on = false; this.buttons(); return; }
+    this.startLoop();
+  },
+  streamStarted() { if (this.on) this.startLoop(); },
+  streamStopped() { this.stopLoop(); this.setLearn(false); this.hits = []; this.clear(); this.status(""); },
+  startLoop() {
+    this.stopLoop(); const c = this.el("vis-layer"); if (c) c.hidden = false;
+    const tick = async () => { if (!this.on) return; if (!this.learnMode) await this.step(); this.timer = setTimeout(tick, document.hidden ? 1500 : 200); };
+    tick();
+  },
+  stopLoop() { clearTimeout(this.timer); this.timer = 0; },
+  clear() { this.boxes = []; const c = this.el("vis-layer"); if (c) { c.getContext("2d").clearRect(0, 0, c.width, c.height); if (!this.on) c.hidden = true; } },
+  /* Ausschnitt (Videopixel) -> 224x224 Leinwand */
+  crop(src, b, pad = 0) {
+    const W = src.videoWidth || src.width, H = src.videoHeight || src.height;
+    let [x, y, w, h] = b; const s = Math.max(w, h) * (1 + pad);  // quadratisch, damit nichts verzerrt
+    const cx = x + w / 2, cy = y + h / 2; let sx = cx - s / 2, sy = cy - s / 2, sw = s, sh = s;
+    sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(sw, W - sx); sh = Math.min(sh, H - sy);
+    const c = document.createElement("canvas"); c.width = c.height = 224;
+    c.getContext("2d").drawImage(src, sx, sy, sw, sh, 0, 0, 224, 224); return c;
+  },
+  embed(canvases) {
+    return tf.tidy(() => {
+      const x = tf.stack(canvases.map(c => tf.browser.fromPixels(c))).toFloat().div(127.5).sub(1);
+      const f = this.feat.predict(x); return f.div(f.norm("euclidean", 1, true)).arraySync();
+    });
+  },
+  best(vec) {
+    const sims = this.learned.map(o => { let m = -1; for (const v of o.vecs) { let d = 0; for (let i = 0; i < v.length; i++) d += v[i] * vec[i]; if (d > m) m = d; } return { name: o.name, sim: m }; })
+      .sort((a, b) => b.sim - a.sim);
+    const top = sims[0], second = sims[1] ? sims[1].sim : 0;
+    return top && top.sim >= this.minSim && top.sim - second > 0.02 ? top : null;
+  },
+  iou(a, b) {
+    const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]), x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+    const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1); return i / (a[2] * a[3] + b[2] * b[3] - i || 1);
+  },
+  async step() {
+    const v = this.video(); if (!v || this.busy || !this.coco) return;
+    this.busy = true;
+    try {
+      const det = await this.coco.detect(v, 20, 0.3);
+      let boxes = det.filter(d => d.score >= 0.5).map(d => ({ bbox: d.bbox, name: this.DE[d.class] || d.class, score: d.score, learned: false }));
+      // Angelernte Objekte: Kandidaten = gefundene Rahmen (auch unsichere) + ein Teil des Rasters (reihum)
+      // + Varianten um frühere Treffer herum (so bleibt der Rahmen am Objekt dran)
+      const now = Date.now();
+      this.hits = (this.hits || []).filter(h => now - h.t < 2500);
+      if (this.learned.length && this.feat && now - this.lastEmbed > 350) {
+        this.lastEmbed = now;
+        const [W, H] = this.dims(v);
+        if (!this.grid || this.grid.W !== W || this.grid.H !== H) {
+          const g = []; for (const f of [0.65, 0.45, 0.3]) { const sz = Math.min(W, H) * f, st = sz / 2;
+            for (let y = 0; y <= H - sz + 1; y += st) for (let x = 0; x <= W - sz + 1; x += st) g.push([x, y, sz, sz]); }
+          this.grid = { W, H, list: g, i: 0 };
+        }
+        const cand = det.map(d => d.bbox);
+        for (const h of this.hits) { const [x, y, w, hh] = h.bbox;
+          for (const [dx, dy, k] of [[0, 0, 1], [-.12, 0, 1], [.12, 0, 1], [0, -.12, 1], [0, .12, 1], [0, 0, .82], [0, 0, 1.2]]) {
+            const nw = w * k, nh = hh * k; cand.push([Math.max(0, x + w / 2 - nw / 2 + dx * w), Math.max(0, y + hh / 2 - nh / 2 + dy * hh), nw, nh]); } }
+        const G = this.grid; for (let k = 0; k < 12 && k < G.list.length; k++) { cand.push(G.list[G.i]); G.i = (G.i + 1) % G.list.length; }
+        const list = cand.slice(0, 32), vecs = this.embed(list.map(b => this.crop(v, b)));
+        const fresh = [];
+        list.forEach((b, i) => { const m = this.best(vecs[i]); if (m) fresh.push({ bbox: b, name: m.name, score: m.sim, learned: true, t: now }); });
+        // pro Name den besten Treffer behalten (neu schlägt alt, wenn er nicht deutlich schlechter ist)
+        const all = [...fresh, ...this.hits.map(h => ({ ...h, score: h.score - 0.03 }))].sort((a, b) => b.score - a.score);
+        const keep = [];
+        for (const h of all) if (!keep.some(k => k.name === h.name || this.iou(k.bbox, h.bbox) > .3)) keep.push(h);
+        this.hits = keep;
+      }
+      for (const k of this.hits || []) {
+        const same = boxes.find(b => !b.learned && this.iou(b.bbox, k.bbox) > .5);
+        if (same) Object.assign(same, { name: k.name, learned: true, score: k.score }); else boxes.push({ ...k });
+      }
+      this.boxes = boxes; this.draw();
+    } catch (e) { console.warn("[vision]", e); }
+    finally { this.busy = false; }
+  },
+  /* Videopixel -> Anzeige (object-fit: cover bzw. contain im Vollbild) */
+  map() {
+    const v = this.video() || this.el("cam-video"), c = this.el("vis-layer"); if (!v || !c) return null;
+    const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
+    const [W, H] = this.dims(v), fit = getComputedStyle(v).objectFit === "contain" ? Math.min : Math.max;
+    const s = fit(r.width / W, r.height / H), ox = (r.width - W * s) / 2, oy = (r.height - H * s) / 2;
+    return { c, dpr, s, ox, oy, r, W, H };
+  },
+  draw() {
+    const m = this.map(); if (!m) return; const { c, dpr, s, ox, oy } = m; const g = c.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (this.frozen) g.drawImage(this.frozen, ox, oy, m.W * s, m.H * s);
+    g.font = "600 11px JetBrains Mono, monospace"; g.textBaseline = "top";
+    for (const b of this.boxes) {
+      const [x, y, w, h] = b.bbox; const X = ox + x * s, Y = oy + y * s, Wd = w * s, Hd = h * s;
+      const col = b === this.sel ? "#ffb547" : b.learned ? "#4be39a" : "#22d3ee";
+      g.strokeStyle = col; g.lineWidth = 2; g.strokeRect(X, Y, Wd, Hd);
+      const t = (b.name + (b.learned ? "" : " " + Math.round(b.score * 100) + "%")).toUpperCase(), tw = g.measureText(t).width + 8;
+      const ly = Y >= 16 ? Y - 16 : Y, lx = Math.max(0, Math.min(X, m.r.width - tw)); g.fillStyle = col; g.fillRect(lx, ly, tw, 16); g.fillStyle = "#04121c"; g.fillText(t, lx + 4, ly + 3);
+    }
+    if (this.drag) { const d = this.drag; g.setLineDash([6, 4]); g.strokeStyle = "#ffb547"; g.lineWidth = 2;
+      g.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0)); g.setLineDash([]); }
+    if (!this.learnMode) {
+      const cnt = {}; this.boxes.forEach(b => cnt[b.name] = (cnt[b.name] || 0) + 1);
+      const parts = Object.entries(cnt).map(([n, k]) => k > 1 ? `${k}× ${n}` : n);
+      this.status(parts.length ? "Erkannt: " + parts.join(", ") : "Nichts erkannt");
+    }
+  },
+  /* ---------- Anlernen ---------- */
+  setLearn(on) {
+    this.learnMode = on; this.sel = null; this.drag = null; this.frozen = null;
+    const t = this.el("vis-teach"); if (t) t.hidden = !on;
+    this.el("cam-box")?.classList.toggle("learning", on);
+    if (on) {
+      const v = this.video(); if (!v) { this.learnMode = false; return; }
+      const f = document.createElement("canvas"); [f.width, f.height] = this.dims(v); f.getContext("2d").drawImage(v, 0, 0); this.frozen = f;
+      this.el("vis-teach-hint").textContent = "Bild angehalten. Tippe auf einen Rahmen oder zieh einen Rahmen um das Objekt, dann Namen eingeben.";
+      const n = this.el("vis-name"); n.value = ""; this.draw(); this.status("Lernen");
+    } else if (this.on) this.draw();
+    this.buttons();
+  },
+  async learnClick() {
+    if (this.learnMode) { this.setLearn(false); return; }
+    if (!this.on) await this.toggle(true);
+    if (!this.coco || !this.video()) return;
+    this.setLearn(true);
+  },
+  point(e) { const m = this.map(); const r = m.r; const x = e.clientX - r.left, y = e.clientY - r.top; return { x, y, vx: (x - m.ox) / m.s, vy: (y - m.oy) / m.s }; },
+  down(e) { if (!this.learnMode) return; e.preventDefault(); const p = this.point(e); this.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, v0: p }; this.el("vis-layer").setPointerCapture?.(e.pointerId); },
+  move(e) { if (!this.drag) return; const p = this.point(e); this.drag.x1 = p.x; this.drag.y1 = p.y; this.drag.v1 = p; this.draw(); },
+  up(e) {
+    if (!this.drag) return; const d = this.drag; this.drag = null; const p = this.point(e);
+    if (Math.abs(d.x1 - d.x0) < 12 && Math.abs(d.y1 - d.y0) < 12) {  // Tippen: kleinsten Rahmen unter dem Finger wählen
+      const hit = this.boxes.filter(b => p.vx >= b.bbox[0] && p.vx <= b.bbox[0] + b.bbox[2] && p.vy >= b.bbox[1] && p.vy <= b.bbox[1] + b.bbox[3]).sort((a, b) => a.bbox[2] * a.bbox[3] - b.bbox[2] * b.bbox[3])[0];
+      this.sel = hit || null;
+    } else {
+      const m = this.map(); const x0 = Math.max(0, Math.min(d.v0.vx, p.vx)), y0 = Math.max(0, Math.min(d.v0.vy, p.vy));
+      const x1 = Math.min(m.W, Math.max(d.v0.vx, p.vx)), y1 = Math.min(m.H, Math.max(d.v0.vy, p.vy));
+      this.sel = { bbox: [x0, y0, x1 - x0, y1 - y0], name: "Neu", learned: false, score: 1 }; this.boxes = this.boxes.filter(b => b.name !== "Neu" || b.learned); this.boxes.push(this.sel);
+    }
+    if (this.sel) {
+      const n = this.el("vis-name"); if (!n.value && this.sel.name !== "Neu") n.value = this.sel.name;
+      this.el("vis-teach-hint").textContent = "Ausgewählt. Namen eingeben und Merken drücken."; n.focus();
+    }
+    this.draw();
+  },
+  async save(nameArg, boxArg) {
+    const name = (nameArg || this.el("vis-name")?.value || "").trim();
+    const sel = boxArg || this.sel, src = this.frozen || this.video();
+    if (!name) { toast("Bitte einen Namen eingeben"); return false; }
+    if (!sel || !src) { toast("Bitte zuerst einen Rahmen wählen oder ziehen"); return false; }
+    const b = sel.bbox;
+    // mehrere Varianten (Ausschnitt etwas enger/weiter, gespiegelt) machen die Erkennung robuster
+    const base = [this.crop(src, b, 0), this.crop(src, b, 0.15), this.crop(src, [b[0] + b[2] * .08, b[1] + b[3] * .08, b[2] * .84, b[3] * .84], 0)];
+    const flip = document.createElement("canvas"); flip.width = flip.height = 224; const fg = flip.getContext("2d"); fg.translate(224, 0); fg.scale(-1, 1); fg.drawImage(base[0], 0, 0);
+    const vecs = this.embed([...base, flip]);
+    const th = document.createElement("canvas"); th.width = th.height = 96; th.getContext("2d").drawImage(base[0], 0, 0, 96, 96);
+    try {
+      const r = await fetch("/j/vision/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, vecs, thumb: th.toDataURL("image/jpeg", 0.7) }) });
+      const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+      toast(j.shots > 1 ? `„${j.name}“ ergänzt (${j.shots}× gelernt)` : `„${j.name}“ gelernt. Noch 2–3× aus anderen Winkeln anlernen macht es sicherer.`);
+      sfx("confirm"); await this.refresh(); if (!boxArg) this.setLearn(false); return j.name;
+    } catch (e) { toast("Lernen fehlgeschlagen: " + e.message); return false; }
+  },
+  /* ---------- Liste ---------- */
+  renderList() {
+    const box = this.el("vis-list"); if (!box) return;
+    if (!this.learned.length) { box.innerHTML = '<span class="hint">Noch nichts gelernt. Kamera an, „Lernen“ drücken, Objekt einrahmen, Namen eingeben.</span>'; return; }
+    box.innerHTML = "";
+    for (const o of this.learned) {
+      const d = document.createElement("div"); d.className = "vis-item";
+      d.innerHTML = `<img alt=""><span class="nm"></span><span class="ct"></span><button class="small-btn" data-vis="ren" title="Umbenennen">Name</button><button class="small-btn bad" data-vis="del" title="Löschen"><svg class="i"><use href="#i-x"/></svg></button>`;
+      if (o.thumb) d.querySelector("img").src = o.thumb;
+      d.querySelector(".nm").textContent = o.name; d.querySelector(".ct").textContent = `${o.shots || 1}×`;
+      d.querySelector('[data-vis="del"]').onclick = async () => { if (d.dataset.sure !== "1") { d.dataset.sure = "1"; d.querySelector('[data-vis="del"]').textContent = "Löschen?"; return; }
+        await fetch("/j/vision/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: o.name }) }); this.refresh(); };
+      d.querySelector('[data-vis="ren"]').onclick = () => {
+        const nm = d.querySelector(".nm"); const inp = document.createElement("input"); inp.value = o.name; inp.maxLength = 40; inp.className = "nm";
+        inp.style.cssText = "background:rgba(4,7,12,.6);border:1px solid var(--line-strong);border-radius:6px;padding:2px 6px"; nm.replaceWith(inp); inp.focus();
+        const done = async () => { const nv = inp.value.trim(); if (nv && nv !== o.name) { const r = await fetch("/j/vision/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: o.name, new: nv }) }); if (!r.ok) toast((await r.json()).detail || "Fehler"); } this.refresh(); };
+        inp.onkeydown = e => { if (e.key === "Enter") done(); if (e.key === "Escape") this.refresh(); }; inp.onblur = done;
+      };
+      box.appendChild(d);
+    }
+  },
+  /* ---------- Sprache: „Was siehst du?“, „Das ist meine Tasse“ ---------- */
+  SEE_RE: /^(jarvis[,\s]+)?(was (siehst|erkennst) du|was ist (das|vor (mir|der kamera))|was hab(e)? ich (da|hier)( in der hand)?)\??$/i,
+  TEACH_RE: /^(jarvis[,\s]+)?(das ist|merk dir[,:]? das ist|lern[e]?[,:]? das ist)\s+(ein|eine|einen|mein|meine|meinen|der|die|das)?\s*(.{1,40}?)[.!]?$/i,
+  async voice(text) {
+    if (!this.on || !this.video()) return null;
+    if (this.SEE_RE.test(text.trim())) {
+      if (!this.boxes.length) return "Ich sehe gerade nichts, was ich kenne.";
+      const cnt = {}; this.boxes.forEach(b => cnt[b.name] = (cnt[b.name] || 0) + 1);
+      const parts = Object.entries(cnt).map(([n, k]) => k > 1 ? `${k}× ${n}` : n);
+      return "Ich sehe: " + parts.join(", ") + ".";
+    }
+    const m = text.trim().match(this.TEACH_RE);
+    if (m && m[4]) {
+      const v = this.video(); const [W, H] = this.dims(v);
+      // größter Rahmen nahe der Bildmitte, sonst die Bildmitte selbst
+      const mid = this.boxes.filter(b => b.name !== "Person").sort((a, b) => b.bbox[2] * b.bbox[3] - a.bbox[2] * a.bbox[3])[0];
+      const box = mid || { bbox: [W * .25, H * .2, W * .5, H * .6] };
+      const name = m[4].charAt(0).toUpperCase() + m[4].slice(1);
+      const ok = await this.save(name, box);
+      return ok ? `Verstanden, das ist ${m[3] ? m[3] + " " : ""}${ok}. Ich merke es mir.` : "Das konnte ich mir leider nicht merken.";
+    }
+    return null;
+  },
+  async act(a) {
+    if (a === "vis-on") this.toggle();
+    else if (a === "vis-learn") this.learnClick();
+    else if (a === "vis-save") this.save();
+    else if (a === "vis-cancel") this.setLearn(false);
+    else if (a === "vis-list") { const l = this.el("vis-list"); l.hidden = !l.hidden; if (!l.hidden) { this.renderList(); this.refresh(); } }
+    else if (a === "vis-full") { const b = this.el("cam-box"); if (document.fullscreenElement) document.exitFullscreen(); else b.requestFullscreen?.().catch(() => toast("Vollbild nicht möglich")); }
+  },
+  bind() {
+    document.addEventListener("pointerdown", e => { if (e.target.id === "vis-layer") this.down(e); });
+    document.addEventListener("pointermove", e => { if (this.drag) this.move(e); });
+    document.addEventListener("pointerup", e => { if (this.drag) this.up(e); });
+    document.addEventListener("keydown", e => { if (e.target.id === "vis-name" && e.key === "Enter") { e.preventDefault(); this.save(); } });
+    document.addEventListener("fullscreenchange", () => setTimeout(() => this.draw(), 100));
+    window.addEventListener("resize", () => { if (this.on) this.draw(); });
+  },
+};
+VISION.bind();
+
 
 /* ================= Kernstatus ================= */
 let coreState = "";
@@ -2514,6 +2986,8 @@ async function send(text, opts = {}) {
   if (urls.length) { try { await LINKS.chat(text, urls); } catch (e) { setCore(""); toast("Link: " + e.message); } return; }
   // Timer, Notizen, Geräte, Mails, Termine, Websuche usw. erledigt der Server direkt (ohne Sprachmodell)
   setCore("thinking", "Prüft…");
+  const seen = typeof VISION !== "undefined" ? await VISION.voice(text) : null;
+  if (seen) { sfx("confirm"); showAnswer({ say: seen }); return; }
   const said = typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null;
   if (said && said.listen === "add") { setCore(""); return; }
   if (said) { sfx("confirm"); if (said.listen && typeof LISTEN !== "undefined") LISTEN.fromServer(said); showAnswer(typeof said === "string" ? { say: said } : said); return; }
@@ -3590,6 +4064,9 @@ document.addEventListener("click", e => {
   else if (act === "cam") startMedia("cam");
   else if (act === "screen") startMedia("screen");
   else if (act === "media-off") stopMedia();
+  else if (act === "cam-flip") flipCamera();
+  else if (act && act.startsWith("vis-")) VISION.act(act, b);
+  else if (act && act.startsWith("cam-") && act !== "cam-pick" && act !== "cam-flip") EXTCAM.act(act);
   else if (act === "weather-refresh") loadWeather();
   else if (act === "kg-open") { openDrawer(false); KG.open(true); }
   else if (act === "wb-open") { openDrawer(false); WB.open(true); }

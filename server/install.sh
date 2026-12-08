@@ -62,6 +62,8 @@ rm -rf openjarvis && mv openjarvis.new openjarvis
 retry "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pypdf   # PDF-Text fuer das Gedaechtnis (HUD)
 # Optional fuer das Dokument-Fenster: Bilder wie HEIC/TIFF/BMP umwandeln, Outlook-Mails (.msg) lesen. Fehler hier stoeren nicht.
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pillow pillow-heif extract-msg || echo "Hinweis: Bild-/Outlook-Zusatz nicht installiert"
+# Optional fuer externe Kameras (RTSP): ffmpeg als Python-Paket, falls das System keins hat
+"$UV" pip install --python openjarvis/.venv/bin/python --upgrade imageio-ffmpeg || echo "Hinweis: ffmpeg fuer RTSP-Kameras nicht installiert"
 # 3D-Scan: Modelle druckfertig machen (STL/3MF). Fehler hier stoeren nur den 3D-Scan.
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade trimesh || echo "Hinweis: 3D-Scan-Zusatz (trimesh) nicht installiert"
 
