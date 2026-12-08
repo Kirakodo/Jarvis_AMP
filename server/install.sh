@@ -20,9 +20,9 @@ case "$(uname -m)" in
   *) echo "Nicht unterstuetzte CPU: $(uname -m)"; exit 1 ;;
 esac
 
-dl() { # dl <url> <datei>
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$2" "$1"; else wget -q --tries=5 --timeout=60 -O "$2" "$1"; fi
-}
+# dl (Download mit Fortschritt) und busy (meldet "laeuft noch") zeigen in der AMP-Konsole, dass nichts haengt
+source "$R/app/server/progress.sh"
+INSTALL_START=$SECONDS
 
 export UV_PYTHON_INSTALL_DIR="$R/tools/python"
 export UV_CACHE_DIR="$R/tools/uv-cache"
@@ -58,8 +58,8 @@ rm -rf openjarvis.new && mkdir openjarvis.new
 tar -xzf oj.tgz -C openjarvis.new --strip-components=1 && rm -f oj.tgz
 if [[ -d openjarvis/.venv ]]; then mv openjarvis/.venv openjarvis.new/.venv; fi
 rm -rf openjarvis && mv openjarvis.new openjarvis
-(cd openjarvis && retry "$UV" sync --frozen --no-dev --python 3.12 --extra server --extra speech)
-retry "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pypdf   # PDF-Text fuer das Gedaechtnis (HUD)
+(cd openjarvis && BUSY_WATCH="$UV_CACHE_DIR" retry busy "Python-Pakete fuer OpenJarvis installieren (beim ersten Mal einige 100 MB)" "$UV" sync --frozen --no-dev --python 3.12 --extra server --extra speech)
+BUSY_WATCH="$UV_CACHE_DIR" retry busy "Zusatzpakete installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pypdf   # PDF-Text fuer das Gedaechtnis (HUD)
 # Optional fuer das Dokument-Fenster: Bilder wie HEIC/TIFF/BMP umwandeln, Outlook-Mails (.msg) lesen. Fehler hier stoeren nicht.
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pillow pillow-heif extract-msg || echo "Hinweis: Bild-/Outlook-Zusatz nicht installiert"
 # Optional fuer externe Kameras (RTSP): ffmpeg als Python-Paket, falls das System keins hat
@@ -69,7 +69,7 @@ retry "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pypdf   #
 
 echo "[3/9] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv
-retry "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
+BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
 V=de_DE-thorsten-high
 if [[ ! -s "tts/voices/$V.onnx" ]]; then
   base="https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high"
@@ -81,6 +81,7 @@ echo "[4/9] Ollama"
 mkdir -p tools/ollama
 dl "https://github.com/ollama/ollama/releases/latest/download/ollama-linux-${ARCH}.tar.zst" ollama.tar.zst
 rm -rf tools/ollama/*
+echo "  Ollama entpacken ..."
 "$UV" run --no-project --python 3.12 --with zstandard python - <<'PYEOF'
 import tarfile, zstandard
 with open("ollama.tar.zst", "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as r:
@@ -145,8 +146,9 @@ PYEOF
   tar -xzf gev.tgz -C weltblick/app.new --strip-components=1 && rm -f gev.tgz
   # Eigene Schluessel (POWER UP) und Zwischenspeicher bleiben erhalten
   for k in .env .gev-cache .gev-logs; do [[ -e weltblick/app/$k ]] && mv "weltblick/app/$k" weltblick/app.new/; done
-  echo "Installiere Weltblick-Pakete (ca. 500 MB, dauert einige Minuten, die Konsole bleibt dabei ruhig) ..."
-  (cd weltblick/app.new && PUPPETEER_SKIP_DOWNLOAD=1 npm_config_cache="$R/tools/npm-cache" retry npm ci --no-audit --no-fund --loglevel=error) || return 1
+  echo "Installiere Weltblick-Pakete (ca. 500 MB, dauert einige Minuten) ..."
+  (cd weltblick/app.new && PUPPETEER_SKIP_DOWNLOAD=1 npm_config_cache="$R/tools/npm-cache" BUSY_WATCH="$R/weltblick/app.new/node_modules" \
+    retry busy "Weltblick-Pakete installieren" npm ci --no-audit --no-fund --loglevel=error) || return 1
   rm -rf weltblick/app && mv weltblick/app.new weltblick/app
   echo "$WB_REF" > weltblick/ref
   echo "Weltblick installiert (${WB_REF:0:7})."
@@ -158,7 +160,6 @@ elif ! wb_install; then
 fi
 
 rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
-echo "Installation fertig."
 
 echo "[8/9] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
 # Macht aus einem Foto ein 3D-Modell, ohne Cloud. Aus mit JARVIS_SCAN3D_LOCAL=0 in data/settings.env.
@@ -168,8 +169,8 @@ s3_install() {
   local py=scan3d/.venv/bin/python
   [[ -x $py ]] || "$UV" venv --python 3.12 scan3d/.venv || return 1
   echo "Installiere PyTorch fuer die CPU (ca. 200 MB) ..."
-  retry "$UV" pip install --python $py --index-url https://download.pytorch.org/whl/cpu torch || return 1
-  retry "$UV" pip install --python $py "transformers>=4.35,<4.50" omegaconf einops huggingface-hub \
+  BUSY_WATCH="$UV_CACHE_DIR" retry busy "PyTorch installieren" "$UV" pip install --python $py --index-url https://download.pytorch.org/whl/cpu torch || return 1
+  BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Scan-Pakete installieren" "$UV" pip install --python $py "transformers>=4.35,<4.50" omegaconf einops huggingface-hub \
     rembg onnxruntime pymcubes trimesh pillow pillow-heif imageio || return 1
   mkdir -p scan3d/models/u2net scan3d/models/hf
   if [[ ! -s scan3d/models/u2net/u2net.onnx ]]; then
@@ -178,7 +179,7 @@ s3_install() {
     mv scan3d/models/u2net/u2net.onnx.part scan3d/models/u2net/u2net.onnx
   fi
   echo "Lade 3D-Modell TripoSR (ca. 1,7 GB, nur beim ersten Mal) ..."
-  HF_HOME="$R/scan3d/models/hf" retry $py -I -c '
+  HF_HOME="$R/scan3d/models/hf" HF_HUB_DISABLE_PROGRESS_BARS=1 BUSY_WATCH="$R/scan3d/models/hf" retry busy "TripoSR laden" $py -I -c '
 from huggingface_hub import hf_hub_download as d
 for r, f in (("stabilityai/TripoSR", "config.yaml"), ("stabilityai/TripoSR", "model.ckpt"), ("facebook/dino-vitb16", "config.json")):
     d(r, f)
@@ -210,7 +211,7 @@ pg_install() {
   if [[ ! -x scan3d/pgm/bin/colmap || ! -x scan3d/pgm/bin/DensifyPointCloud ]]; then
     echo "Installiere COLMAP und OpenMVS (dauert einige Minuten) ..."
     rm -rf scan3d/pgm
-    MAMBA_ROOT_PREFIX="$R/scan3d/mamba" retry "$mm" create -y -q -p "$R/scan3d/pgm" \
+    MAMBA_ROOT_PREFIX="$R/scan3d/mamba" BUSY_WATCH="$R/scan3d/mamba" retry busy "COLMAP und OpenMVS laden" "$mm" create -y -q -p "$R/scan3d/pgm" \
       --override-channels -c conda-forge colmap openmvs || return 1
     rm -rf scan3d/mamba/pkgs   # Download-Zwischenspeicher, spart Platz
   fi
@@ -225,3 +226,5 @@ elif ! pg_install; then
   rm -f scan3d/pgm/ready
   echo "WARNUNG: Photogrammetrie konnte nicht installiert werden. Jarvis laeuft trotzdem. Spaeter erneut 'Update' klicken."
 fi
+
+echo "Update fertig nach $(_dur $((SECONDS - INSTALL_START)))."
