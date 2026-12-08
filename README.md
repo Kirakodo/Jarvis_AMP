@@ -99,6 +99,35 @@ Einstellungen in `data/settings.env`: `JARVIS_SCAN3D_LOCAL=0` schaltet den lokal
 oben, stellt es mittig auf die Druckplatte, skaliert es auf die angegebene Größe und schreibt STL und 3MF.
 Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
 
+## Werkstatt (Jarvis baut sich selbst neue Funktionen)
+
+Knopf **Werkstatt** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Jarvis, bau dir eine Funktion, die …“.
+
+So läuft es ab:
+
+1. Jarvis lässt die externe KI (z. B. Claude) eine **Erweiterung** schreiben: ein kleines Python-Modul.
+2. Er prüft den Code: Syntax, verbotene Aufrufe (z. B. Programme starten, Dateien löschen, eigene Zugangsdaten lesen)
+   und einen Probe-Start in einem eigenen Prozess. Bei Fehlern bessert die KI bis zu 3-mal nach.
+3. Die Funktion ist **sofort aktiv**, ohne Neustart. Klappt das Einschalten nicht, bleibt der alte Stand.
+4. Er speichert sie auf GitHub: Branch, Pull Request und **direkt gemergt** (Schalter in der Werkstatt, Standard an).
+5. Jarvis sagt Bescheid, wenn es fertig ist, und nennt die Befehle dafür.
+
+Erweiterungen können: auf Befehle im Chat/per Sprache antworten, ein eigenes Fenster haben (Knopf **Öffnen**),
+eigene Daten speichern, jede Minute etwas prüfen (z. B. Erinnern), Web-APIs, Home Assistant und die Websuche nutzen.
+Jarvis' eigenen Kern-Code ändert die Werkstatt nicht. „Verbessere deine Funktion Würfel …“ ändert eine vorhandene Erweiterung.
+
+In der Werkstatt: Einschalten/Ausschalten, Code ansehen, Löschen (löscht auch auf GitHub), Ablauf jedes Bauauftrags.
+
+**Für das Mergen auf GitHub** braucht Jarvis einen Token mit Schreibrechten:
+
+1. GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token.
+2. Repository access: **Only select repositories** → dieses Repo.
+3. Permissions: **Contents** = Read and write, **Pull requests** = Read and write.
+4. Im HUD: Einstellungen → Verbindungen → **GitHub** → Token eintragen → Speichern.
+
+Ohne Token läuft die Funktion trotzdem, sie liegt dann nur auf dem Server (`data/plugins`, bleibt bei Updates).
+Im Repo liegen Erweiterungen unter `server/hud/plugins/`.
+
 ## Gehirn
 
 (früher „Wissens-Netz“, Knopf **Gehirn** oben bzw. am Handy unter Mehr.) Laufende [Gedanken](#gedanken-aufgaben-aufteilen) erscheinen hier live als leuchtende Rauten: Spalten von links (lesen) nach rechts (zusammenführen), Linien zeigen, wer auf wen wartet, und Signale laufen zum gerade denkenden Gedanken. Oben links steht die Liste der Gedanken; ein Tipp zeigt das Ergebnis. Fertige Aufgaben bleiben 2 Minuten sichtbar.
