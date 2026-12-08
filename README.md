@@ -156,6 +156,30 @@ Photogrammetrie beim Update nicht, schreibt `install.sh` den Fehler nach `jarvis
 `networkx` (lose Teile trennen). Meldet ein Modell „Auf dem Server fehlt das Paket …“, einmal **Stop**, **Update**,
 **Start** und dann **Nochmal**.
 
+**3D-Designer (bearbeiten, optimieren, drucken):** Bei jedem fertigen Modell **Bearbeiten** (oder in der 3D-Ansicht oben
+**Bearbeiten**). Eigene Dateien (STL, OBJ, 3MF, PLY, GLB) öffnet **Eigenes Modell öffnen** unter „Meine Modelle“.
+Rechts (am Handy unten) gibt es fünf Reiter:
+
+- **Form:** drehen (±90°, 45°, freier Winkel), **Flach hinlegen** (größte Fläche nach unten) oder **Fläche wählen**
+  und aufs Modell tippen, Größe in mm je Achse (gleichmäßig oder frei), Prozent, Zoll → mm, **Aufs Druckbett einpassen**,
+  spiegeln.
+- **Schneiden:** waagerecht oder senkrecht, Position mit Schieber (türkise Fläche zeigt den Schnitt), oben/unten/beide
+  Teile behalten (Schnittfläche wird geschlossen, oberes Teil liegt danach flach). **Boden gerade machen** für Scans.
+- **Optimieren:** Prüfung (geschlossen, offene Kanten, Teile, Volumen, Gewicht, Überhänge, passt aufs Bett),
+  **Automatisch reparieren**, nur größtes Teil, Teile nebeneinander, **Vereinfachen** (weniger Dreiecke), Glätten,
+  feiner unterteilen, **Überhänge rot zeigen**.
+- **Hinzufügen:** Sockel (rund/eckig), Würfel/Zylinder/Kugel/Kegel anfügen oder als **Loch abziehen** (Rahmen zeigt
+  den Ort), Aushöhlen mit Wandstärke.
+- **Drucken:** Drucker (Creality Ender-3, Pro, V2/Neo, S1, V3 SE, V3 KE, V3, Max), Material (PLA, PETG, ABS, TPU),
+  Qualität, Füllung, Stützen, Haftrand, Kopien. **G-Code erstellen** slict auf dem Server (PrusaSlicer) und zeigt
+  Druckzeit, Filament, Gewicht und Kosten. **Auf SD-Karte speichern** (Chrome/Edge fragen nach dem Ort, dort die
+  SD-Karte wählen) oder **Herunterladen**. Karte in den Drucker, am Drucker **Print** → Datei wählen.
+
+Jeder Schritt lässt sich mit **Zurück** / **Vor** rückgängig machen (30 Schritte), **Original** holt den Anfang zurück.
+Der Slicer kommt mit dem Update (Schritt 10/10, ca. 150 bis 250 MB, ohne root: das Paket `prusa-slicer` samt fehlender
+Bibliotheken wird mit apt in `jarvis/slicer` geladen). Aus mit `JARVIS_SLICER=0` in `data/settings.env`. Ohne Slicer
+gehen STL/3MF für den eigenen Slicer weiter. Booleans und Schnitte nutzen `manifold3d`, Vereinfachen `fast-simplification`.
+
 **Als Gedanke:** Jeder Modell-Bau erscheint unter **Gedanken** mit seinen Schritten (z. B. Kamera-Positionen finden,
 Punktwolke rechnen, Netz bauen, druckfertig machen). Dort sieht man, was gerade läuft, und kann ihn **stoppen**.
 
