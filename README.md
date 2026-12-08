@@ -396,6 +396,9 @@ Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
   (Einstellungen → Verbindungen → Home Assistant).
 - Im HUD erscheint Home Assistant als Gerät `homeassistant` (Geräteliste, Konsole).
+- HACS meldet nur ein Update, wenn sich die Integration selbst ändert: Jede neue Version
+  (`custom_components/jarvis/manifest.json`) bekommt automatisch ein eigenes Release `ha-v…`.
+  Änderungen an HUD, Server oder App lösen in Home Assistant kein Update aus.
 - Das Jarvis-Symbol in Home Assistant kommt aus `custom_components/jarvis/brand/` (ab Home Assistant 2026.3).
   In der HACS-Suche selbst bleibt es vor der Installation leer.
 - Ein Gespräch merkt sich die letzten Sätze 15 Minuten lang.
