@@ -440,6 +440,9 @@
   .s3-shot { position: relative; aspect-ratio: 1; border: 1px dashed var(--line); border-radius: 9px; overflow: hidden; display: grid; place-items: center; font: 500 12px var(--mono); color: var(--muted); background: rgba(0,0,0,.25); }
   .s3-shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .s3-shot.on { border-style: solid; border-color: var(--accent); }
+  .s3-shots.many { grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); grid-auto-rows: 54px; gap: 5px; max-height: 240px; overflow-y: auto; }
+  .s3-shots.many .s3-shot { aspect-ratio: auto; height: 54px; }
+  .s3-shots.many .s3-shot button { width: 18px; height: 18px; font-size: 11px; }
   .s3-shot button { position: absolute; top: 3px; right: 3px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; line-height: 1; }
   .s3-eng { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
   .s3-eng b { color: var(--text); }
@@ -1691,6 +1694,7 @@
       <h3>2 · MODELL ERSTELLEN</h3>
       <div class="s3-eng" role="radiogroup" aria-label="Wer baut das Modell">
         <label><input type="radio" name="s3-eng" value="lokal" checked> <b>Lokal</b> · kostenlos, auf deinem Server, 1 Foto</label>
+        <label><input type="radio" name="s3-eng" value="foto"> <b>Viele Fotos</b> · kostenlos, auf deinem Server, 12–60 Fotos rundum, genau, 10–30 Min</label>
         <label><input type="radio" name="s3-eng" value="meshy"> <b>Meshy</b> · Cloud, bis 4 Fotos, kostet Guthaben</label>
       </div>
       <div class="s3-form">
@@ -6846,30 +6850,40 @@ document.addEventListener("drop", e => {
 const S3 = (() => {
   const SIDES = ["Vorne", "Rechts", "Hinten", "Links"];
   const S = { open: false, stream: null, facing: "environment", shots: [], max: 4, maxCloud: 4, scans: [], configured: true, local: true, poll: null, busy: false,
+    photo: false, photoMax: 60, photoMin: 12,
     engine: localStorage.getItem("jarvis.s3eng") || "lokal" };
   const fmtSize = n => (Math.round(n * 10) / 10).toLocaleString("de-DE");
   function setEngine(e) {
-    S.engine = e === "meshy" ? "meshy" : "lokal"; localStorage.setItem("jarvis.s3eng", S.engine);
+    S.engine = e === "meshy" || e === "foto" ? e : "lokal"; localStorage.setItem("jarvis.s3eng", S.engine);
     document.querySelectorAll('input[name="s3-eng"]').forEach(r => r.checked = r.value === S.engine);
-    S.max = S.engine === "lokal" ? 1 : S.maxCloud;
+    S.max = S.engine === "lokal" ? 1 : S.engine === "foto" ? S.photoMax : S.maxCloud;
     while (S.shots.length > S.max) { const sh = S.shots.pop(); URL.revokeObjectURL(sh.url); }
-    $("#s3-texl").hidden = S.engine === "lokal";
-    $("#s3-h1").textContent = S.engine === "lokal" ? "1 · FOTO" : "1 · FOTOS RUNDUM";  // lokal hat immer Farben im GLB, für den Druck egal
-    $("#s3-tipshot").innerHTML = S.engine === "lokal"
+    $("#s3-texl").hidden = S.engine !== "meshy";
+    $("#s3-h1").textContent = S.engine === "lokal" ? "1 · FOTO" : S.engine === "foto" ? "1 · VIELE FOTOS RUNDUM" : "1 · FOTOS RUNDUM";  // lokal hat immer Farben im GLB, für den Druck egal
+    $("#s3-tipshot").innerHTML = S.engine === "foto"
+      ? "<b>So gelingt es:</b> Am besten <b>„Objekt scannen“</b> und langsam <b>einmal rundherum gehen</b>, dann noch eine Runde schräg von oben. <b>25 bis 40 Fotos</b>, jedes überlappt stark mit dem vorigen, das Objekt immer in der Mitte. Das Objekt steht still, du bewegst dich (nicht in der Hand drehen). Gut: matte Oberflächen, Muster, Holz, Stoff, Raum mit Möbeln drumherum. Schwierig: glänzend, durchsichtig, einfarbig glatt, sehr dünne Teile. Dauert auf dem Server 10 bis 30 Minuten."
+      : S.engine === "lokal"
       ? "<b>So gelingt es:</b> Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht ohne harte Schatten. <b>Ein Foto schräg von vorne und leicht von oben</b>, das Objekt ganz im Bild. Die Rückseite rät die KI. Dauert auf dem Server einige Minuten."
       : "<b>So gelingt es:</b> Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht ohne harte Schatten. Fotos <b>vorne, rechts, hinten, links</b>, leicht von oben, das Objekt füllt das Bild. 1 Foto geht auch, 4 Fotos werden genauer.";
     renderShots();
   }
   function guide() {
     const g = $("#s3-guide"); const n = S.shots.length;
-    g.hidden = !S.stream; g.textContent = n < S.max ? (S.max === 1 ? "Schräg von vorne, leicht von oben" : `Foto ${n + 1}/${S.max}: ${SIDES[n]}`) : (S.max === 1 ? "Foto da" : `Alle ${S.max} Fotos da`);
+    g.hidden = !S.stream; g.textContent = S.engine === "foto" ? `Foto ${n + 1}: kleiner Schritt weiter` : n < S.max ? (S.max === 1 ? "Schräg von vorne, leicht von oben" : `Foto ${n + 1}/${S.max}: ${SIDES[n]}`) : (S.max === 1 ? "Foto da" : `Alle ${S.max} Fotos da`);
     $("#s3-snap").disabled = !S.stream || n >= S.max;
-    $("#s3-go").disabled = !n || S.busy;
-    const miss = S.engine === "lokal" ? (!S.local ? "Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start." : "")
+    $("#s3-go").disabled = !n || S.busy || (S.engine === "foto" && n < S.photoMin);
+    const miss = S.engine === "foto" ? (!S.photo ? "Photogrammetrie noch nicht installiert: in AMP Stop, Update, Start." : n && n < S.photoMin ? `${n} Fotos, mindestens ${S.photoMin} nötig (besser 25 bis 40)` : "")
+      : S.engine === "lokal" ? (!S.local ? "Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start." : "")
       : (!S.configured ? "Erst Meshy-Schlüssel eintragen (Einstellungen → Verbindungen)." : "");
     $("#s3-gohint").textContent = miss || (n ? `${n} Foto${n > 1 ? "s" : ""} bereit` : "");
   }
   function renderShots() {
+    const many = S.max > 4; $("#s3-shots").classList.toggle("many", many);
+    if (many) {
+      $("#s3-shots").innerHTML = S.shots.map((sh, i) => `<div class="s3-shot on"><img src="${sh.url}" alt="Foto ${i + 1}"><button data-act="s3-del-shot" data-i="${i}" aria-label="Foto ${i + 1} löschen">×</button></div>`).join("")
+        + (S.shots.length < S.max ? `<div class="s3-shot">${S.shots.length ? "+" : "0"}</div>` : "");
+      guide(); return;
+    }
     $("#s3-shots").innerHTML = SIDES.slice(0, S.max).map((side, i) => {
       const sh = S.shots[i];
       if (S.max === 1) side = "Foto";
@@ -6921,7 +6935,7 @@ const S3 = (() => {
         ${ok ? `<button class="small-btn" data-act="s3-round" data-id="${j.id}" data-on="${j.symmetric ? 0 : 1}" title="${j.symmetric ? "Original-Form der KI statt perfekt rund" : "Als rundherum gleich behandeln und perfekt rund ergänzen"}">${j.symmetric ? "Original-Form" : "Rund ergänzen"}</button>` : ""}
         ${err ? `<button class="small-btn" data-act="s3-retry" data-id="${j.id}">Nochmal</button>` : ""}
         <button class="small-btn" data-act="s3-del" data-id="${j.id}">Löschen</button></div>
-      ${ok && j.size_mm ? `<div class="m">${j.engine === "lokal" ? "Lokal" : "Meshy"} · ${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
+      ${ok && j.size_mm ? `<div class="m">${j.engine === "lokal" ? "Lokal" : j.engine === "foto" ? "Viele Fotos" : "Meshy"} · ${j.engine === "foto" && j.images_used ? j.images_used + " von " : ""}${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
     </div></div>`;
   }
   function renderList() {
@@ -6933,6 +6947,8 @@ const S3 = (() => {
     try {
       const j = await (await fetch("/j/scan3d", { cache: "no-store" })).json();
       S.scans = j.scans || []; S.configured = !!j.configured; S.local = !!j.local; S.maxCloud = j.max_images || 4;
+      S.photo = !!j.photo; S.photoMin = j.photo_min || 12;
+      if (j.photo_max && j.photo_max !== S.photoMax) { S.photoMax = j.photo_max; if (S.engine === "foto") S.max = S.photoMax; }
       if (S.engine === "meshy" && !S.configured && S.local) setEngine("lokal");
     } catch { $("#s3-stats").textContent = "Server nicht erreichbar"; }
     renderList(); guide();
@@ -6957,6 +6973,7 @@ const S3 = (() => {
       if (b) { add(b); if (typeof SFX !== "undefined") SFX.play("confirm"); }
     },
     engine: setEngine,
+    engineName: () => S.engine,
     maxShots: () => S.max,
     camOff: () => stopCam(),
     useShots(blobs, meta) { S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; S.sym = !!(meta && meta.symmetric); blobs.slice(0, S.max).forEach(b => add(b)); renderShots(); },
@@ -6966,6 +6983,8 @@ const S3 = (() => {
       if (!S.shots.length || S.busy) return;
       if (S.engine === "meshy" && !S.configured) { toast("Erst den Meshy-Schlüssel eintragen: Einstellungen → Verbindungen → 3D-Scan"); openDrawer(true); return; }
       if (S.engine === "lokal" && !S.local) { toast("Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start"); return; }
+      if (S.engine === "foto" && !S.photo) { toast("Photogrammetrie noch nicht installiert: in AMP Stop, Update, Start"); return; }
+      if (S.engine === "foto" && S.shots.length < S.photoMin) { toast(`Mindestens ${S.photoMin} Fotos rundum, besser 25 bis 40`); return; }
       const size = parseFloat(String($("#s3-size").value).replace(",", "."));
       if (!(size >= 1 && size <= 2000)) { toast("Größte Seite in mm angeben (1 bis 2000)"); $("#s3-size").focus(); return; }
       const fd = new FormData();
@@ -6976,7 +6995,7 @@ const S3 = (() => {
         const r = await fetch("/j/scan3d", { method: "POST", body: fd }); const j = await r.json();
         if (!r.ok) throw new Error(j.detail || "Fehler");
         S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; S.sym = false; $("#s3-name").value = "";
-        renderShots(); toast(S.engine === "lokal" ? "Scan läuft auf dem Server (einige Minuten). Jarvis meldet sich, wenn er fertig ist." : "Scan läuft. Jarvis meldet sich, wenn das Modell fertig ist."); stopCam();
+        renderShots(); toast(S.engine === "foto" ? "Photogrammetrie läuft auf dem Server (10 bis 30 Minuten). Jarvis meldet sich, wenn er fertig ist." : S.engine === "lokal" ? "Scan läuft auf dem Server (einige Minuten). Jarvis meldet sich, wenn er fertig ist." : "Scan läuft. Jarvis meldet sich, wenn das Modell fertig ist."); stopCam();
       } catch (e) { toast("3D-Scan: " + e.message); }
       S.busy = false; guide(); load();
     },
@@ -7020,9 +7039,9 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && WK.isOpen)
    Den Auslöser gibt es immer auch zum Selbst-Drücken. Jarvis lernt aus jedem Scan (/j/scan3d/profile):
    wie ruhig/scharf Svens Fotos sind, wie oft er selbst auslöst (dann wird der Auto-Auslöser lockerer), welchen Modus er nimmt. */
 const S3L = (() => {
-  const SECT = 8;
+  // „Viele Fotos“ (Photogrammetrie) braucht dichtere Fotos mit viel Überlappung: 16 statt 8 Richtungen, 32 statt 12 Fotos
+  let SECT = 8, N_FREE = 12, DENSE = false;
   const BANDS = [[0, 32, "seitlich"], [32, 91, "von oben"]];
-  const N_FREE = 12;
   const DEF = { motionMax: 14, sharpMin: 0.35, changeMin: 16 };
   const S = { on: false, stream: null, timer: 0, cells: {}, ori: null, az0: null, mode: "", hist: [], evN: 0, auto: 0, manual: 0,
     hint: "", spoken: "", spokenAt: 0, last: null, lastShotG: null, still: 0, sharpMax: 1, step: 0, busy: false, t0: 0,
@@ -7031,7 +7050,7 @@ const S3L = (() => {
   const sctx = small.getContext("2d", { willReadFrequently: true });
   const v = () => $("#s3l-video"), ov = () => $("#s3l-ov");
   const isPhone = () => document.body.classList.contains("mobile") || /Android|iPhone|iPad/i.test(navigator.userAgent);
-  const need = () => S.mode === "sensor" ? (S.sym ? SECT + Object.keys(S.cells).filter(k => k.startsWith("0:")).length : SECT * BANDS.length) : N_FREE;
+  const need = () => S.mode === "sensor" ? (S.sym && !DENSE ? SECT + Object.keys(S.cells).filter(k => k.startsWith("0:")).length : SECT * BANDS.length) : N_FREE;
   const have = () => Object.keys(S.cells).length;
   const norm = a => ((a % 360) + 360) % 360;
   const adiff = (a, b) => Math.abs(norm(a - b + 180) - 180);
@@ -7138,6 +7157,7 @@ const S3L = (() => {
   }
   function markSym() {
     S.sym = true;
+    if (DENSE) return;   // Photogrammetrie braucht trotzdem alle Seiten (die Form wird danach ergänzt)
     if (S.mode === "hand" && S.step < 6) S.step = 6;
     if (S.mode === "walk" && S.step < 8) S.step = 8;
     S.symSay = performance.now();
@@ -7147,7 +7167,7 @@ const S3L = (() => {
   function nextText() {
     if (S.mode === "sensor") {
       const miss = b => [...Array(SECT).keys()].filter(i => !S.cells[`${b}:${i}`]).length;
-      const side = S.sym ? 0 : miss(0), top = miss(1);
+      const side = S.sym && !DENSE ? 0 : miss(0), top = miss(1);
       if (side > 2) return `Langsam um das Objekt herum gehen, Kamera aufs Objekt (noch ${side} von ${SECT} Seiten).`;
       if (top > 2) return S.ori && S.ori.el < 32 ? "Jetzt weiter von oben scannen: Handy höher halten und schräg nach unten aufs Objekt zielen."
         : `Von oben weiter herum gehen (noch ${top} von ${SECT}).`;
@@ -7158,12 +7178,12 @@ const S3L = (() => {
     if (k >= N_FREE) return null;
     if (S.mode === "hand") {
       if (k === 0) return "Objekt in die Mitte vor die Kamera halten.";
-      if (k < 6) return `Langsam weiter drehen, einmal rundherum (${k}/${N_FREE}).`;
-      if (k < 9) return `Jetzt die Oberseite zur Kamera kippen und weiter drehen (${k}/${N_FREE}).`;
+      if (k < N_FREE / 2) return `Langsam weiter drehen, einmal rundherum (${k}/${N_FREE}).`;
+      if (k < N_FREE * 0.75) return `Jetzt die Oberseite zur Kamera kippen und weiter drehen (${k}/${N_FREE}).`;
       return `Jetzt die Unterseite zeigen (${k}/${N_FREE}).`;
     }
     if (k === 0) return "Objekt in den Rahmen, kurz ruhig halten.";
-    if (k < 8) return `Ein paar Schritte weiter um das Objekt gehen (${k}/${N_FREE}).`;
+    if (k < (DENSE ? 22 : 8)) return DENSE ? `Einen kleinen Schritt weiter um das Objekt gehen, Objekt in der Mitte lassen (${k}/${N_FREE}).` : `Ein paar Schritte weiter um das Objekt gehen (${k}/${N_FREE}).`;
     return `Jetzt weiter von oben scannen: Handy höher, schräg nach unten aufs Objekt (${k}/${N_FREE}).`;
   }
   async function grab(cell, a, manual) {
@@ -7178,8 +7198,9 @@ const S3L = (() => {
     if (old) URL.revokeObjectURL(old.url);
     const o = S.mode === "sensor" && S.ori ? { ...S.ori } : null;
     const i = S.step;
-    const az = o ? o.az : S.mode === "hand" ? (i < 6 ? i * 60 : i < 9 ? (i - 6) * 120 : 0) : (i * 45) % 360;
-    const el = o ? o.el : S.mode === "hand" ? (i < 6 ? 15 : i < 9 ? 55 : -40) : (i >= 8 ? 50 : 20);
+    const h1 = N_FREE / 2, h2 = N_FREE * 0.75, w1 = DENSE ? 22 : 8;
+    const az = o ? o.az : S.mode === "hand" ? (i < h1 ? i * 360 / h1 : i < h2 ? (i - h1) * 360 / (h2 - h1) : 0) : (i * 360 / w1) % 360;
+    const el = o ? o.el : S.mode === "hand" ? (i < h1 ? 15 : i < h2 ? 55 : -40) : (i >= w1 ? 50 : 20);
     S.cells[cell] = { blob, url: URL.createObjectURL(blob), score, az, el, ori: o, idx: i, hist: a ? a.hist : null };
     if (a) S.lastShotG = a.g;
     if (manual) { S.manual++; if (a) S.manualStats.push({ motion: a.motion, sharpRel: a.sharpRel, change: a.change }); } else S.auto++;
@@ -7234,7 +7255,7 @@ const S3L = (() => {
         parts.push(`<circle cx="${(C + r * Math.cos(a)).toFixed(1)}" cy="${(C + r * Math.sin(a)).toFixed(1)}" r="4.5" class="me"/>`); }
     } else {
       for (let i = 0; i < N_FREE; i++) { const a = i * 2 * Math.PI / N_FREE - Math.PI / 2;
-        parts.push(`<circle cx="${(C + 37 * Math.cos(a)).toFixed(1)}" cy="${(C + 37 * Math.sin(a)).toFixed(1)}" r="6.5" class="${S.cells["f" + i] ? "on" : i === S.step ? "cur" : ""}"/>`); }
+        parts.push(`<circle cx="${(C + 37 * Math.cos(a)).toFixed(1)}" cy="${(C + 37 * Math.sin(a)).toFixed(1)}" r="${N_FREE > 16 ? 3.4 : 6.5}" class="${S.cells["f" + i] ? "on" : i === S.step ? "cur" : ""}"/>`); }
     }
     $("#s3l-ring").innerHTML = `<svg viewBox="0 0 100 100">${parts.join("")}<text x="50" y="54">${have()}/${need()}</text></svg>`;
     $("#s3l-count").textContent = `${have()} Foto${have() === 1 ? "" : "s"}`;
@@ -7271,7 +7292,7 @@ const S3L = (() => {
       say(q.soft.length && S.still > 6 ? q.soft[0][1] : nextText() || txt);
     } else {
       // Neues Foto, sobald die Ansicht sich genug verändert hat und das Bild ruhig/scharf ist (erstes sofort)
-      const fresh = S.step === 0 || a.change > P("changeMin");
+      const fresh = S.step === 0 || a.change > P("changeMin") * (DENSE ? 0.6 : 1);
       if (fresh && S.still >= (S.mode === "hand" ? 1 : 2)) {
         S.busy = true; if (await grab("f" + S.step, a)) S.step++; S.busy = false;
       }
@@ -7312,6 +7333,7 @@ const S3L = (() => {
   }
   function pick(max) {
     const all = Object.values(S.cells);
+    if (max > 4) return all.sort((x, y) => (x.idx - y.idx) || (x.el - y.el) || (x.az - y.az)).slice(0, max);  // Photogrammetrie: alle
     if (max === 1) {
       const pref = all.filter(c => c.el >= 0 && c.el <= 45), pool = pref.length ? pref : all;
       const front = c => 1 - adiff(c.az, 0) / 360;
@@ -7339,6 +7361,7 @@ const S3L = (() => {
         hint: "", spoken: "", last: null, lastShotG: null, still: 0, sharpMax: 1, step: 0, t0: performance.now() });
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast("Kamera geht hier nicht (nur über https)."); return; }
       try { S.prof = await (await fetch("/j/scan3d/profile", { cache: "no-store" })).json() || {}; } catch { S.prof = {}; }
+      DENSE = S3.engineName() === "foto"; SECT = DENSE ? 16 : 8; N_FREE = DENSE ? 32 : 12;
       const face = facing || (!isPhone() ? "user" : "environment");
       try {
         S.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: face }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
@@ -7349,6 +7372,7 @@ const S3L = (() => {
       const vid = v(); vid.srcObject = S.stream; try { await vid.play(); } catch {}
       S.on = true; say("Starte …");
       S.timer = setInterval(tick, 250); drawRing();
+      if (DENSE && S.mode === "hand") toast("Tipp für „Viele Fotos“: Objekt hinstellen und mit dem Handy langsam herumgehen. In der Hand drehen klappt nur vor einfarbigem, ruhigem Hintergrund.");
     },
     // Modus umschalten: Herumgehen <-> In der Hand drehen
     toggleMode() { S.userMode = true; setMode(S.mode === "hand" ? (S.evN > 3 ? "sensor" : "walk") : "hand"); S.lastShotG = null; },

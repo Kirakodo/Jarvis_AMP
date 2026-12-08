@@ -6,3 +6,10 @@ geändert ist nur `tsr/models/isosurface.py` (PyMCubes statt torchmcubes, damit 
 
 - `install.sh` legt `jarvis/scan3d/.venv` an (PyTorch nur für CPU) und lädt die Modelle nach `jarvis/scan3d/models`.
 - Das HUD startet `run_local.py` je Scan als eigenen Prozess.
+
+## Viele Fotos (Photogrammetrie)
+
+- `run_photo.py`: Fotos -> COLMAP (`automatic_reconstructor` ohne GPU, nur Kamera-Positionen) -> OpenMVS
+  (`InterfaceCOLMAP`, `DensifyPointCloud`, `ReconstructMesh`, alles mit `--cuda-device -2` = CPU) -> `mesh.ply` + `cams.json`.
+- Die Programme kommen aus conda-forge und liegen in `jarvis/scan3d/pgm` (install.sh Schritt 9). Sie werden nur
+  aufgerufen, nicht in Jarvis eingebaut. Lizenzen: COLMAP BSD-3-Clause, OpenMVS AGPL-3.0.

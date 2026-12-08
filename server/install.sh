@@ -42,7 +42,7 @@ retry() {  # retry <befehl...>: bis zu 4 Versuche mit Pause
   return 1
 }
 
-echo "[1/8] uv"
+echo "[1/9] uv"
 if [[ ! -x "$UV" ]]; then
   dl "https://github.com/astral-sh/uv/releases/latest/download/uv-${UVARCH}-unknown-linux-gnu.tar.gz" uv.tgz
   tar -xzf uv.tgz -C tools/bin --strip-components=1
@@ -52,7 +52,7 @@ fi
 
 PY() { "$UV" run --no-project --python 3.12 python "$@"; }
 
-echo "[2/8] OpenJarvis"
+echo "[2/9] OpenJarvis"
 dl "https://codeload.github.com/open-jarvis/OpenJarvis/tar.gz/refs/heads/main" oj.tgz
 rm -rf openjarvis.new && mkdir openjarvis.new
 tar -xzf oj.tgz -C openjarvis.new --strip-components=1 && rm -f oj.tgz
@@ -67,7 +67,7 @@ retry "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pypdf   #
 # 3D-Scan: Modelle druckfertig machen (STL/3MF). Fehler hier stoeren nur den 3D-Scan.
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade trimesh || echo "Hinweis: 3D-Scan-Zusatz (trimesh) nicht installiert"
 
-echo "[3/8] Piper-Sprachdienst"
+echo "[3/9] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv
 retry "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
 V=de_DE-thorsten-high
@@ -77,7 +77,7 @@ if [[ ! -s "tts/voices/$V.onnx" ]]; then
   dl "$base/$V.onnx.json" "tts/voices/$V.onnx.json"
 fi
 
-echo "[4/8] Ollama"
+echo "[4/9] Ollama"
 mkdir -p tools/ollama
 dl "https://github.com/ollama/ollama/releases/latest/download/ollama-linux-${ARCH}.tar.zst" ollama.tar.zst
 rm -rf tools/ollama/*
@@ -89,7 +89,7 @@ PYEOF
 rm -f ollama.tar.zst
 echo "Ollama $(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1) installiert."
 
-echo "[5/8] lego (echte Zertifikate von Let's Encrypt)"
+echo "[5/9] lego (echte Zertifikate von Let's Encrypt)"
 # Fest auf lego v4: v5 hat eine neue Befehlszeile (Fehler "flag provided but not defined: -accept-tos")
 LEGO_TAG="${JARVIS_LEGO_VERSION:-v4.35.2}"
 if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "$LEGO_TAG" ]]; then
@@ -99,7 +99,7 @@ if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "
 fi
 tools/lego/lego --version | head -1
 
-echo "[6/8] Grundeinstellungen"
+echo "[6/9] Grundeinstellungen"
 mkdir -p data/.openjarvis
 [[ -f data/.openjarvis/config.toml ]] || cp app/server/config.toml data/.openjarvis/config.toml
 if [[ ! -s data/api.key ]]; then
@@ -112,7 +112,7 @@ BR=$(grep -E '^JARVIS_REPO_BRANCH=' data/settings.env 2>/dev/null | tail -1 | cu
 PY -c "import urllib.request,sys; r=urllib.request.Request(sys.argv[1], headers={'Accept':'application/vnd.github.sha','User-Agent':'jarvis'}); print(urllib.request.urlopen(r, timeout=15).read().decode().strip())" \
   "https://api.github.com/repos/Kirakodo/Jarvis_AMP/commits/${BR:-main}" > app/VERSION 2>/dev/null || rm -f app/VERSION
 
-echo "[7/8] Weltblick (God's Eye View, Open Source)"
+echo "[7/9] Weltblick (God's Eye View, Open Source)"
 # Globus mit Live-Daten als Seite im HUD. Aus mit JARVIS_WELTBLICK=0 in data/settings.env.
 # Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Stand fest (JARVIS_WELTBLICK_REF), damit ein Update nichts kaputt macht.
 setting() { grep -E "^$1=" data/settings.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true; }
@@ -160,7 +160,7 @@ fi
 rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
 echo "Installation fertig."
 
-echo "[8/8] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
+echo "[8/9] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
 # Macht aus einem Foto ein 3D-Modell, ohne Cloud. Aus mit JARVIS_SCAN3D_LOCAL=0 in data/settings.env.
 # Code: app/server/scan3d (TripoSR, MIT). Pakete in scan3d/.venv (PyTorch nur CPU), Modelle in scan3d/models.
 S3_ON="$(setting JARVIS_SCAN3D_LOCAL)"
@@ -192,4 +192,36 @@ if [[ "$S3_ON" == "0" ]]; then
 elif ! s3_install; then
   rm -f scan3d/ready
   echo "WARNUNG: 3D-Scan lokal konnte nicht installiert werden. Jarvis laeuft trotzdem. Spaeter erneut 'Update' klicken."
+fi
+
+echo "[9/9] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
+# Baut aus vielen Fotos rundum (12-60) ein genaues 3D-Modell, nur mit der CPU. Aus mit JARVIS_SCAN3D_PHOTO=0.
+# Programme aus conda-forge (COLMAP: BSD, OpenMVS: AGPL) ueber micromamba, ohne root, in scan3d/pgm.
+PG_ON="$(setting JARVIS_SCAN3D_PHOTO)"
+pg_install() {
+  local mm=scan3d/micromamba mmarch=linux-64
+  [[ $ARCH == arm64 ]] && mmarch=linux-aarch64
+  mkdir -p scan3d
+  if [[ ! -x $mm ]]; then
+    echo "Lade micromamba ..."
+    dl "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-$mmarch" $mm.part || return 1
+    chmod +x $mm.part && mv $mm.part $mm
+  fi
+  if [[ ! -x scan3d/pgm/bin/colmap || ! -x scan3d/pgm/bin/DensifyPointCloud ]]; then
+    echo "Installiere COLMAP und OpenMVS (dauert einige Minuten) ..."
+    rm -rf scan3d/pgm
+    MAMBA_ROOT_PREFIX="$R/scan3d/mamba" retry "$mm" create -y -q -p "$R/scan3d/pgm" \
+      --override-channels -c conda-forge colmap openmvs || return 1
+    rm -rf scan3d/mamba/pkgs   # Download-Zwischenspeicher, spart Platz
+  fi
+  QT_QPA_PLATFORM=offscreen scan3d/pgm/bin/colmap help >/dev/null 2>&1 || { echo "COLMAP startet nicht."; return 1; }
+  touch scan3d/pgm/ready
+  echo "Photogrammetrie ist bereit."
+}
+if [[ "$PG_ON" == "0" ]]; then
+  echo "Photogrammetrie ist aus (JARVIS_SCAN3D_PHOTO=0)."
+  rm -f scan3d/pgm/ready
+elif ! pg_install; then
+  rm -f scan3d/pgm/ready
+  echo "WARNUNG: Photogrammetrie konnte nicht installiert werden. Jarvis laeuft trotzdem. Spaeter erneut 'Update' klicken."
 fi
