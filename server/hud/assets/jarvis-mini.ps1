@@ -314,7 +314,7 @@ public class Bubble : Form {
     List<IntPtr> hidden = new List<IntPtr>();
     float scale = 1f; int D;
     float angle = 0f; DateTime t0 = DateTime.Now;
-    volatile string core = ""; volatile bool online = true; volatile bool seenOn = false;
+    volatile string core = ""; volatile string stColor = ""; volatile bool online = true; volatile bool seenOn = false;
     long seq = -1;
     bool down = false, dragging = false, hover = false, leaving = false;
     volatile bool fileOver = false, uploading = false;
@@ -525,6 +525,7 @@ public class Bubble : Form {
                 online = true;
                 bool on = j.ContainsKey("on") && Convert.ToBoolean(j["on"]);
                 core = j.ContainsKey("core") && j["core"] != null ? j["core"].ToString() : "";
+                stColor = j.ContainsKey("color") && j["color"] != null ? j["color"].ToString() : "";
                 long s = j.ContainsKey("seq") ? Convert.ToInt64(j["seq"]) : 0;
                 string txt = j.ContainsKey("text") && j["text"] != null ? j["text"].ToString() : "";
                 if (on) seenOn = true;
@@ -546,6 +547,8 @@ public class Bubble : Form {
         if (fileOver) return Color.FromArgb(125, 249, 255);
         if (uploading) return Color.FromArgb(150, 160, 255);
         if (!online) return Color.FromArgb(255, 181, 71);
+        string sc = stColor;   // Statusfarbe aus dem HUD (Designer / per Sprache eingestellt)
+        if (sc.Length == 7 && sc[0] == '#') { try { return ColorTranslator.FromHtml(sc); } catch { } }
         switch (core) {
             case "listening": return Color.FromArgb(110, 240, 200);
             case "speaking": return Color.FromArgb(60, 220, 255);

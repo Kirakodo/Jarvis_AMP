@@ -1353,7 +1353,7 @@ async def autoupdate(request: Request):
 # Der Kreis fragt hier den Zustand ab (an/aus, Kern-Zustand, letzte Antwort fuer die Sprechblase).
 MINI_FLAG = HERE / "mini.flag"
 MINI_SCRIPT = HERE / "assets" / "jarvis-mini.ps1"
-_mini = {"core": "", "text": "", "seq": 0}
+_mini = {"core": "", "text": "", "seq": 0, "color": ""}
 
 
 def _mini_supported() -> bool:
@@ -1386,6 +1386,8 @@ async def mini_mode(request: Request):
             return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
         if "core" in data:
             _mini["core"] = str(data.get("core") or "")[:20]
+        if isinstance(data.get("color"), str) and _re.fullmatch(r"#[0-9a-fA-F]{6}", data["color"]):
+            _mini["color"] = data["color"].lower()
         if data.get("text"):
             _mini["text"] = str(data["text"])[:600]
             _mini["seq"] += 1
@@ -13346,6 +13348,193 @@ async def _t_screen(a, ctx):
     return {"bildschirm": text or "Das Bild konnte keine KI lesen.", "von": how}
 
 
+# ---------------- Einstellungen per Sprache ----------------
+# Das HUD schickt bei jeder Anfrage seine Einstellungen mit (Name, Art, Wert, Auswahl). Jarvis findet die passende
+# Einstellung, prueft den Wert und schickt den Auftrag zurueck an genau dieses Geraet (client "set").
+# Werkzeug-Einstellungen (Tonfall, Musik …) liegen auf dem Server und werden hier direkt gespeichert.
+_hud_cat: dict[str, list] = {}
+_COLOR_NAMES = {
+    "rot": "#ff4d4d", "hellrot": "#f87171", "dunkelrot": "#b91c1c", "orange": "#fb923c", "gelb": "#facc15", "gold": "#fbbf24",
+    "gruen": "#4ade80", "hellgruen": "#86efac", "dunkelgruen": "#16a34a", "tuerkis": "#2dd4bf", "cyan": "#22d3ee",
+    "blau": "#3b82f6", "hellblau": "#7dd3fc", "dunkelblau": "#1e40af", "violett": "#a78bfa", "lila": "#a855f7",
+    "pink": "#f472b6", "magenta": "#e879f9", "rosa": "#f9a8d4", "weiss": "#e2e8f0", "grau": "#94a3b8", "silber": "#cbd5e1",
+    "schwarz": "#0f172a", "braun": "#a16207", "mint": "#6ee7b7", "eisblau": "#a5f3fc",
+}
+_SET_STOP = {"die", "der", "das", "den", "dem", "des", "ein", "eine", "fuer", "von", "vom", "im", "in", "am", "an", "auf", "zu", "bei",
+             "mit", "und", "wenn", "farbe", "einstellung", "jarvis", "hud", "bitte", "mal", "kreis", "status"}
+def _as_cat() -> list:
+    return [("as:agent", "Werkzeuge: Werkzeuge im Gespräch benutzen", "bool", None),
+            ("as:tone", "Werkzeuge: Tonfall", "sel", [["auto", "Automatisch"]] + [[k, k.capitalize()] for k in TONES]),
+            ("as:steps", "Werkzeuge: Höchstens Werkzeuge je Anfrage", "num", (1, 12)),
+            ("as:music", "Werkzeuge: Musik am PC über", "sel", [["spotify", "Spotify"], ["youtube", "YouTube"]]),
+            ("as:voice_id", "Werkzeuge: Sprecher an der Stimme erkennen", "bool", None),
+            ("as:summary", "Werkzeuge: Lange Gespräche zusammenfassen", "bool", None)]
+
+
+def _client_merge(client: dict, add: dict) -> None:
+    """Auftraege ans Geraet sammeln; mehrere Einstellungen in einer Antwort gehen nicht verloren."""
+    for k, v in add.items():
+        if k == "set" and isinstance(v, list):
+            client["set"] = (client.get("set") or []) + v
+        else:
+            client[k] = v
+
+
+def _hud_cat_store(dev: str, cat) -> None:
+    if not isinstance(cat, list):
+        return
+    out = []
+    for it in cat[:400]:
+        if isinstance(it, dict) and isinstance(it.get("k"), str) and isinstance(it.get("n"), str) and it.get("t") in ("bool", "num", "sel", "color", "text"):
+            o = it.get("o") if isinstance(it.get("o"), list) else None
+            out.append({"k": it["k"][:80], "n": it["n"][:120], "t": it["t"], "v": it.get("v"),
+                        "o": [[str(x[0])[:60], str(x[1])[:80]] for x in (o or [])[:60] if isinstance(x, list) and len(x) == 2] or None,
+                        "min": it.get("min"), "max": it.get("max")})
+    _hud_cat[dev] = out
+
+
+def _set_catalog(dev: str) -> list[dict]:
+    s = _as_settings()
+    srv = [{"k": k, "n": n, "t": t, "v": s.get(k[3:]), "o": o if t == "sel" else None,
+            "min": o[0] if t == "num" else None, "max": o[1] if t == "num" else None} for k, n, t, o in _as_cat()]
+    return list(_hud_cat.get(dev) or []) + srv
+
+
+def _set_words(s: str) -> list[str]:
+    return [w for w in _pc_norm(s).split() if w not in _SET_STOP]
+
+
+def _set_find(name: str, cat: list[dict]) -> tuple[dict | None, list[dict]]:
+    """Beste Einstellung zum Namen; bei Gleichstand oder schwachem Treffer None + Kandidaten."""
+    qn = _pc_norm(name)
+    for it in cat:
+        if _pc_norm(it["n"]) == qn or it["k"] == name:
+            return it, []
+    qw = _set_words(name)
+    raw = not qw  # nur Fuellwoerter wie "Farbe": dann mit allen Woertern vergleichen
+    qw = qw or qn.split()
+    if not qw:
+        return None, []
+    scored = []
+    for it in cat:
+        nn = it["n"].replace("„", " ").replace("“", " ")
+        nw = _pc_norm(nn).split() if raw else _set_words(nn)
+        hit = 0.0
+        for w in qw:
+            if w in nw:
+                hit += 1
+            elif any(len(w) >= 4 and (x.startswith(w[:max(4, len(w) - 2)]) or w.startswith(x[:max(4, len(x) - 2)])) for x in nw if len(x) >= 4):
+                hit += 0.8
+        if hit:
+            scored.append((hit / len(qw) - 0.01 * max(0, len(nw) - len(qw)), it))
+    scored.sort(key=lambda x: -x[0])
+    if not scored:
+        return None, []
+    best = scored[0]
+    if best[0] >= 0.6 and (len(scored) == 1 or best[0] - scored[1][0] >= 0.15):
+        return best[1], []
+    return None, [x[1] for x in scored[:8]]
+
+
+def _set_value(it: dict, wert: str):
+    """Gesprochenen Wert in den passenden Typ bringen. Gibt (wert, fehler) zurueck."""
+    w = _pc_norm(wert)
+    t = it["t"]
+    if t == "bool":
+        if w in ("umschalten", "wechseln", "toggle"):
+            return not bool(it.get("v")), ""
+        if _re.search(r"\b(aus|ausschalten|nein|false|0|deaktivier\w*|abschalten|ab|stopp|ausblenden|verstecken|weg|entfernen)\b", w):
+            return False, ""
+        if _re.search(r"\b(an|ein|einschalten|ja|true|1|aktivier\w*|anschalten|einblenden|zeigen|anzeigen|sichtbar)\b", w):
+            return True, ""
+        return None, "Bitte an oder aus."
+    if t == "num":
+        m = _re.search(r"-?\d+(?:[.,]\d+)?", str(wert))
+        if not m:
+            return None, "Bitte eine Zahl."
+        v = float(m.group(0).replace(",", "."))
+        lo, hi = it.get("min"), it.get("max")
+        if isinstance(hi, (int, float)) and hi <= 2 and v > hi and ("prozent" in w or "%" in str(wert) or v > 2):
+            v = v / 100
+        if isinstance(lo, (int, float)):
+            v = max(float(lo), v)
+        if isinstance(hi, (int, float)):
+            v = min(float(hi), v)
+        return (int(v) if v == int(v) else round(v, 3)), ""
+    if t == "sel":
+        opts = it.get("o") or []
+        for val, lab in opts:
+            if w in (_pc_norm(val), _pc_norm(lab)):
+                return val, ""
+        b = _pc_best(wert, [(lab, val) for val, lab in opts] + [(val, val) for val, _l in opts])
+        if b is not None:
+            return b, ""
+        return None, "Möglich: " + ", ".join(lab for _v, lab in opts[:20])
+    if t == "color":
+        if w in ("standard", "normal", "zuruecksetzen", "zurueck", "default", "original"):
+            return "", ""
+        m = _re.search(r"#?([0-9a-fA-F]{6})\b", str(wert))
+        if m:
+            return "#" + m.group(1).lower(), ""
+        for k in sorted(_COLOR_NAMES, key=len, reverse=True):
+            if k in w.replace(" ", ""):
+                return _COLOR_NAMES[k], ""
+        return None, "Farbe unbekannt. Möglich: " + ", ".join(_COLOR_NAMES) + " oder #RRGGBB."
+    return str(wert).strip()[:120], ""
+
+
+def _set_show(it: dict, v) -> str:
+    if it["t"] == "bool":
+        return "an" if v else "aus"
+    if it["t"] == "sel":
+        return next((lab for val, lab in it.get("o") or [] if val == v), str(v))
+    if it["t"] == "color" and v == "":
+        return "Standard"
+    return str(v)
+
+
+@_tool("einstellungen", "Alle Einstellungen dieses Geräts und von Jarvis auflisten (Name, aktueller Wert, Auswahl). "
+       "Nutzen, wenn unklar ist, wie eine Einstellung heißt.", {"suche": ("text", False, "Stichwort, z. B. Farbe, Wachwort, Kachel")}, "lesen")
+async def _t_einstellungen(a, ctx):
+    cat = _set_catalog(ctx.get("dev", "?"))
+    if a.get("suche"):
+        q = _set_words(a["suche"]) or _pc_norm(a["suche"]).split()
+        cat = [it for it in cat if any(w[:5] in _pc_norm(it["n"]) for w in q)] or cat
+    rows = []
+    for it in cat[:150]:
+        extra = (" (" + "/".join(lab for _v, lab in (it.get("o") or [])[:12]) + ")") if it["t"] == "sel" else \
+                (f" ({it.get('min')}–{it.get('max')})" if it["t"] == "num" and it.get("max") is not None else "")
+        rows.append(f"{it['n']} = {_set_show(it, it.get('v'))}{extra}")
+    if not _hud_cat.get(ctx.get("dev", "?")):
+        rows.append("(Die Geräte-Einstellungen fehlen: Das HUD auf diesem Gerät ist zu alt oder hat sie nicht geschickt.)")
+    return {"einstellungen": rows}
+
+
+@_tool("einstellung", "Eine Einstellung ändern: Farben (auch Status-Farben des Jarvis-Kreises, z. B. 'Keine Verbindung' = rot), "
+       "Aussehen, Kacheln ein/aus, Stimme, Wachwort, Töne, Wetter, Anzeige, Werkzeuge, Tonfall … "
+       "name = wie die Einstellung heißt (ungefähr reicht), wert = neuer Wert (an/aus, Zahl, Farbe wie 'rot' oder '#ff0000', "
+       "Auswahl, 'standard' setzt Farben zurück). Mehrere Änderungen = mehrere Aufrufe.",
+       {"name": ("text", True, "z. B. 'Status-Farbe Keine Verbindung', 'Akzentfarbe', 'Soundeffekte'"), "wert": ("text", True, "")}, "normal")
+async def _t_einstellung(a, ctx):
+    dev = ctx.get("dev", "?")
+    cat = _set_catalog(dev)
+    it, cands = _set_find(a["name"], cat)
+    if not it:
+        if cands:
+            return {"fehler": "Nicht eindeutig. Meintest du: " + "; ".join(c["n"] for c in cands) + "? Nimm den genauen Namen."}
+        return {"fehler": "Diese Einstellung gibt es nicht. Ruf 'einstellungen' auf, um die Namen zu sehen."}
+    v, err = _set_value(it, a["wert"])
+    if err:
+        return {"fehler": f"„{it['n']}“: {err}"}
+    if it["k"].startswith("as:"):
+        s = _as_settings()
+        s[it["k"][3:]] = v
+        _kv_set("assist_settings", s)
+        return {"ok": True, "einstellung": it["n"], "neu": _set_show(it, v)}
+    it["v"] = v
+    return {"ok": True, "einstellung": it["n"], "neu": _set_show(it, v), "_client": {"set": [{"k": it["k"], "v": v}]}}
+
+
 # ---------------- Routinen ----------------
 ROUTINE_DEFAULTS = [
     {"name": "Guten Morgen", "phrases": ["guten morgen"], "steps": ["Briefing"], "on": True},
@@ -13429,7 +13618,7 @@ async def routine_run(rt: dict, ctx: dict) -> dict:
                 confirm = {"handled": True, **a}
             elif a.get("text"):
                 says.append(a["text"])
-            client.update(a.get("client") or {})
+            _client_merge(client, a.get("client") or {})
         except Exception as exc:  # noqa: BLE001
             says.append(f"„{step}“ ging nicht: {str(exc)[:100]}")
     _tool_log({**ctx, "origin": "routine"}, "routine:" + rt["name"], {"schritte": len(rt.get("steps") or [])}, "normal", "ok", " | ".join(says)[:1500])
@@ -13852,7 +14041,7 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
             yield {"t": "done", "text": c.get("display") or c.get("say", ""), "say": c.get("say", ""), "confirm": c.get("confirm"),
                    "client": client, "via": via + " · Werkzeuge", "tools": used}
             return
-        client.update(res.pop("_client", {}) or {})
+        _client_merge(client, res.pop("_client", {}) or {})
         yield {"t": "tool", "name": tool, "ok": not res.get("fehler")}
         convo.append({"role": "user", "content": "Ergebnis: " + _json.dumps(res, ensure_ascii=False, default=str)[:9000]})
     yield {"t": "done", "text": text_out or f"Das waren mehr Schritte, als ich in einem Zug schaffe, {USER_TITLE}. Bitte genauer.",
@@ -14183,6 +14372,7 @@ async def j_chat_stream(request: Request):
     if dev != "?":
         _kv_set("last_active_device", dev)
     person = _person_from_request(dev, body.get("vp"))
+    _hud_cat_store(dev, body.get("hud"))
     if PASSWORD:
         _stats["requests"] += 1
         if dev in _online:
