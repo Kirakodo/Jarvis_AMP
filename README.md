@@ -73,6 +73,23 @@ des Quellcodes fest (Standard: ein geprüfter Commit; für neuere Versionen änd
 `JARVIS_WELTBLICK_PORT` den internen Port. Nur öffentliche Daten, keine Ortung von Personen. Einige mitgelieferte Datensätze
 (z. B. Unterseekabel) sind nur für nicht-kommerzielle Nutzung freigegeben, siehe `DATA_SOURCES.md` im Weltblick.
 
+## 3D-Scan (Objekt fotografieren, 3D-Modell für den Drucker)
+
+Knopf **3D-Scan** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Scanne dieses Objekt“.
+
+1. Einmalig: Einstellungen → Verbindungen → **3D-Scan (Meshy)**: API-Schlüssel von meshy.ai eintragen, „Speichern“, „Testen“.
+   Die Meshy-API braucht einen Tarif mit Guthaben (Credits).
+2. Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht.
+3. **Kamera starten** und 1 bis 4 Fotos machen: vorne, rechts, hinten, links, leicht von oben. Oder **Fotos wählen**.
+4. Name und **größte Seite in mm** eintragen (am echten Objekt messen), **3D-Modell erstellen**.
+5. Nach 1–3 Minuten meldet Jarvis „Dein 3D-Modell ist fertig“. Unter „Meine Modelle“ **STL** oder **3MF** laden
+   und im Slicer öffnen (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura). **Größe** ändert die mm nachträglich.
+
+**Technik:** Die Fotos gehen vom Server an Meshy (Bild-zu-3D-KI). Der Server lädt das Ergebnis (GLB), dreht es mit
+Z nach oben, stellt es mittig auf die Druckplatte, skaliert es auf die angegebene Größe und schreibt STL und 3MF
+(Paket `trimesh`, kommt mit dem AMP-Update). Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten,
+Maße und Löcher können daher abweichen. Für Passteile lieber nachmessen.
+
 ## Gehirn
 
 (früher „Wissens-Netz“, Knopf **Gehirn** oben bzw. am Handy unter Mehr.) Laufende [Gedanken](#gedanken-aufgaben-aufteilen) erscheinen hier live als leuchtende Rauten: Spalten von links (lesen) nach rechts (zusammenführen), Linien zeigen, wer auf wen wartet, und Signale laufen zum gerade denkenden Gedanken. Oben links steht die Liste der Gedanken; ein Tipp zeigt das Ergebnis. Fertige Aufgaben bleiben 2 Minuten sichtbar.

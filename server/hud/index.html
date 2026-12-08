@@ -402,6 +402,40 @@
   @media (max-width: 700px) { .wb .kg-head { gap: 6px; padding: 8px 10px; } .wb .kg-head h2 { font-size: 13px; letter-spacing: .18em; }
     .wb-ask { order: 9; flex-basis: 100%; max-width: none; } .wb-say { bottom: 64px; font-size: 14px; } }
 
+  /* ---------- 3D-Scan: Fotos -> 3D-Modell für den 3D-Drucker ---------- */
+  .s3 { position: fixed; inset: 0; z-index: 73; display: none; flex-direction: column; background: linear-gradient(180deg, #08182a, #050b14); }
+  body.s3-open .s3 { display: flex; }
+  .s3-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 90px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-content: start; }
+  .s3-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .s3-box h3 { margin: 0; font: 700 12px var(--display); letter-spacing: .2em; color: var(--accent); }
+  .s3-cam { position: relative; aspect-ratio: 4 / 3; background: #000; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: grid; place-items: center; color: var(--muted); text-align: center; }
+  .s3-cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .s3-cam .s3-guide { position: absolute; left: 8px; top: 8px; background: rgba(7,17,30,.85); border: 1px solid var(--line-strong); border-radius: 8px; padding: 4px 9px; font: 600 13px var(--mono); color: var(--text); }
+  .s3-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .s3-row .small-btn.big { padding: 9px 16px; font-size: 15px; border-color: var(--accent); background: rgba(34,211,238,.14); }
+  .s3-row .small-btn[disabled] { opacity: .4; cursor: default; }
+  .s3-shots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .s3-shot { position: relative; aspect-ratio: 1; border: 1px dashed var(--line); border-radius: 9px; overflow: hidden; display: grid; place-items: center; font: 500 12px var(--mono); color: var(--muted); background: rgba(0,0,0,.25); }
+  .s3-shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .s3-shot.on { border-style: solid; border-color: var(--accent); }
+  .s3-shot button { position: absolute; top: 3px; right: 3px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; line-height: 1; }
+  .s3-form { display: grid; grid-template-columns: 1fr 140px; gap: 8px; }
+  .s3-form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .s3-form input[type=text], .s3-form input[type=number] { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: 15px; }
+  .s3-tip { color: var(--muted); font-size: 13px; margin: 0; }
+  .s3-tip b { color: var(--text); }
+  .s3-list { display: flex; flex-direction: column; gap: 10px; }
+  .s3-item { display: grid; grid-template-columns: 84px 1fr; gap: 10px; background: rgba(0,0,0,.2); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+  .s3-item .th { width: 84px; height: 84px; border-radius: 8px; background: #000 center/cover no-repeat; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); }
+  .s3-item h4 { margin: 0 0 2px; font-size: 15px; color: var(--text); }
+  .s3-item .m { font-size: 13px; color: var(--muted); }
+  .s3-item .m.err { color: #ff8a8a; }
+  .s3-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin: 5px 0; }
+  .s3-bar i { display: block; height: 100%; background: var(--accent); box-shadow: 0 0 8px var(--accent); transition: width .5s; }
+  .s3-item .s3-row { margin-top: 6px; gap: 6px; }
+  .s3-item .s3-row a, .s3-item .s3-row button { font-size: 12px; padding: 4px 10px; text-decoration: none; }
+  @media (max-width: 760px) { .s3-body { grid-template-columns: 1fr; padding: 10px 10px 90px; } .s3-form { grid-template-columns: 1fr 110px; } }
+
   /* ---------- Gehirn (früher Wissens-Netz) ---------- */
   .kg { position: fixed; inset: 0; z-index: 70; display: none; flex-direction: column;
     background: radial-gradient(1100px 700px at 50% 50%, rgba(34,211,238,.07), transparent 65%), linear-gradient(180deg, #08182a, #050b14); }
@@ -918,6 +952,7 @@
   <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/></symbol>
   <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10M10 20v-6h4v6"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
   <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-10.5 6.5"/></symbol>
   <symbol id="i-news" viewBox="0 0 24 24"><rect x="3" y="5" width="15" height="14" rx="2"/><path d="M18 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></symbol>
@@ -943,6 +978,7 @@
     <button class="icon-btn" data-act="mem-open" title="Gedächtnis: prüfen, suchen, bearbeiten, Dateien"><svg class="i"><use href="#i-brain"/></svg>Gedächtnis<span class="badge" id="mem-badge" hidden></span></button>
     <button class="icon-btn" data-act="th-open" title="Gedanken: welche Aufgaben Jarvis gerade bearbeitet, und alle fertigen"><svg class="i"><use href="#i-think"/></svg>Gedanken<span class="badge" id="th-badge" hidden></span></button>
     <button class="icon-btn" data-act="wb-open" title="Weltblick: Globus mit Live-Daten (Flüge, Schiffe, Satelliten, Erdbeben, Wetter …), Jarvis zeigt dort seine Antworten"><svg class="i"><use href="#i-globe"/></svg>Weltblick</button>
+    <button class="icon-btn" data-act="s3-open" title="3D-Scan: Objekt fotografieren, Jarvis macht daraus ein 3D-Modell (STL/3MF) für den 3D-Drucker"><svg class="i"><use href="#i-cube"/></svg>3D-Scan</button>
     <button class="icon-btn" data-act="kg-open" title="Gehirn: Jarvis' Gedächtnis und laufende Gedanken als Grafik"><svg class="i"><use href="#i-net"/></svg>Gehirn</button>
     <button class="icon-btn" data-act="voice-lab" title="Stimme einstellen"><svg class="i"><use href="#i-wave"/></svg>Stimme</button>
     <button class="icon-btn" id="btn-layout" title="Layout bearbeiten"><svg class="i"><use href="#i-layout"/></svg>Layout</button>
@@ -983,6 +1019,7 @@
   <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
   <button data-mact="doc"><svg class="i"><use href="#i-clip"/></svg>Dokument</button>
   <button data-mact="wb"><svg class="i"><use href="#i-globe"/></svg>Weltblick</button>
+  <button data-mact="scan3d"><svg class="i"><use href="#i-cube"/></svg>3D-Scan</button>
   <button data-mact="screen"><svg class="i"><use href="#i-screen"/></svg>Bildschirm</button>
   <button data-mact="bubble" hidden><svg class="i"><use href="#i-phone"/></svg><span id="m-bubble-l">Kreis</span></button>
   <button data-mact="wakebg" hidden><svg class="i"><use href="#i-mic"/></svg><span id="m-wakebg-l">Wachwort im Hintergrund</span></button>
@@ -1363,6 +1400,41 @@
   </div>
   <div class="wb-ov" id="wb-ov" hidden></div>
 </section>
+<section class="s3" id="s3" role="dialog" aria-label="3D-Scan">
+  <div class="kg-head">
+    <h2><svg class="i"><use href="#i-cube"/></svg>3D-SCAN</h2>
+    <span class="kg-stats" id="s3-stats"></span>
+    <span style="flex:1"></span>
+    <button class="icon-btn" data-act="s3-close" title="Schließen (Esc)"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="s3-body">
+    <div class="s3-box">
+      <h3>1 · FOTOS RUNDUM</h3>
+      <div class="s3-cam" id="s3-cam"><span id="s3-camhint">Kamera aus.<br>„Kamera starten“ oder „Fotos wählen“.</span><video id="s3-video" autoplay muted playsinline hidden></video><span class="s3-guide" id="s3-guide" hidden></span></div>
+      <div class="s3-row">
+        <button class="small-btn" data-act="s3-cam"><svg class="i"><use href="#i-cam"/></svg> <span id="s3-camlabel">Kamera starten</span></button>
+        <button class="small-btn big" data-act="s3-snap" id="s3-snap" disabled>Foto aufnehmen</button>
+        <button class="small-btn" data-act="s3-pick">Fotos wählen</button>
+        <button class="small-btn" data-act="s3-flip" id="s3-flip" hidden title="Vorder-/Rückkamera">Kamera wechseln</button>
+        <input type="file" id="s3-files" accept="image/*" multiple hidden>
+      </div>
+      <div class="s3-shots" id="s3-shots"></div>
+      <p class="s3-tip"><b>So gelingt es:</b> Objekt allein auf einen ruhigen, einfarbigen Untergrund stellen, gutes Licht ohne harte Schatten. Fotos <b>vorne, rechts, hinten, links</b>, leicht von oben, das Objekt füllt das Bild. 1 Foto geht auch, 4 Fotos werden genauer.</p>
+    </div>
+    <div class="s3-box">
+      <h3>2 · MODELL ERSTELLEN</h3>
+      <div class="s3-form">
+        <div><label for="s3-name">Name</label><input type="text" id="s3-name" maxlength="60" placeholder="z. B. Halterung"></div>
+        <div><label for="s3-size">Größte Seite (mm)</label><input type="number" id="s3-size" min="1" max="2000" step="0.5" value="100"></div>
+      </div>
+      <label class="s3-tip"><input type="checkbox" id="s3-tex"> Mit Farben (nur für Ansicht/Mehrfarbdruck, dauert länger)</label>
+      <div class="s3-row"><button class="small-btn big" data-act="s3-go" id="s3-go" disabled><svg class="i"><use href="#i-cube"/></svg> 3D-Modell erstellen</button><span class="s3-tip" id="s3-gohint"></span></div>
+      <p class="s3-tip">Die Größe misst du am echten Objekt (längste Seite). Jarvis stellt das Modell auf die Druckplatte und skaliert es genau darauf. Danach STL oder 3MF laden und im Slicer (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura) öffnen.</p>
+      <h3>MEINE MODELLE</h3>
+      <div class="s3-list" id="s3-list"><p class="s3-tip">Noch keine Scans.</p></div>
+    </div>
+  </div>
+</section>
 <section class="kg" id="kg" role="dialog" aria-label="Gehirn">
   <div class="kg-head">
     <h2><svg class="i"><use href="#i-net"/></svg>GEHIRN</h2>
@@ -1514,6 +1586,19 @@
         <li>Unter „Permissions“: Contents und Pull requests auf „Read and write“ (nötig für Merge und Aktualisieren per Sprache, Jarvis fragt immer vorher), Checks und Commit statuses auf „Read-only“. Metadata ist automatisch dabei.</li>
         <li>Nur lesen reicht auch: Dann gehen Kachel und Ansagen, aber kein Merge.</li>
         <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
+    </div>
+
+    <h3>3D-Scan (Meshy)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>API-Schlüssel</label><input type="password" data-f="meshy_key" autocomplete="new-password" placeholder="msy_…"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="meshy">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="meshy_key">löschen</button><span class="st"></span></div>
+      <details><summary>So bekommst du den Schlüssel</summary><ol>
+        <li>Öffne <a href="https://www.meshy.ai/settings/api" target="_blank" rel="noopener">meshy.ai → Einstellungen → API</a> und melde dich an.</li>
+        <li>Die API braucht einen Meshy-Tarif mit Guthaben (Credits). Ein Scan kostet einige Credits, Meshy zeigt den Preis.</li>
+        <li>„Create API Key“ klicken, Schlüssel (beginnt mit msy_) kopieren, hier eintragen, „Speichern“, dann „Testen“.</li>
+        <li>Deine Fotos gehen zum Bauen des Modells an Meshy. Die fertigen Dateien liegen auf deinem Server.</li></ol></details>
     </div>
 
     <h3>Eigene Websites überwachen</h3>
@@ -3240,6 +3325,17 @@ document.addEventListener("click", e => {
   else if (act === "weather-refresh") loadWeather();
   else if (act === "kg-open") { openDrawer(false); KG.open(true); }
   else if (act === "wb-open") { openDrawer(false); WB.open(true); }
+  else if (act === "s3-open") { openDrawer(false); S3.open(true); }
+  else if (act === "s3-close") S3.open(false);
+  else if (act === "s3-cam") S3.cam();
+  else if (act === "s3-flip") S3.flip();
+  else if (act === "s3-snap") S3.snap();
+  else if (act === "s3-pick") $("#s3-files").click();
+  else if (act === "s3-del-shot") S3.delShot(+b.dataset.i);
+  else if (act === "s3-go") S3.go();
+  else if (act === "s3-size") S3.resize(b.dataset.id);
+  else if (act === "s3-retry") S3.retry(b.dataset.id);
+  else if (act === "s3-del") S3.del(b.dataset.id);
   else if (act === "wb-close") WB.open(false);
   else if (act === "wb-tab") WB.tab(b.dataset.tab);
   else if (act === "wb-reload") WB.reload();
@@ -3484,6 +3580,7 @@ document.addEventListener("click", e => {
   else if (a === "hist") head('header [data-act="hist-open"]');
   else if (a === "kg") head('header [data-act="kg-open"]');
   else if (a === "wb") WB.open(true);
+  else if (a === "scan3d") S3.open(true);
   else if (a === "think") TASKS.open(true);
   else if (a === "voice") openLab(true);
   else if (a === "settings") openDrawer(true);
@@ -4507,6 +4604,7 @@ const vis = id => { const el = document.querySelector(`[data-panel="${id}"]`); i
 function showAnswer(j) {
   const content = j.display || j.say; if (!content) return;
   if (j.weltblick !== undefined && typeof WB !== "undefined") WB.show(j.weltblick, j.say || content);
+  if (j.scan3d && typeof S3 !== "undefined") S3.open(true);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -5894,6 +5992,142 @@ document.addEventListener("drop", e => {
 })();
 /* Gedanken: Zähler oben aktuell halten (Ereignisse vom Server) */
 { const _thEv = onServerEvent; onServerEvent = function (e) { _thEv(e); if ((e.type === "task" || e.type === "thought") && typeof TASKS !== "undefined") { clearTimeout(TASKS._ev); TASKS._ev = setTimeout(() => TASKS.load(), 300); } }; }
+/* ================= 3D-Scan: Objekt fotografieren -> 3D-Modell (STL/3MF/GLB) für Slicer und 3D-Drucker =================
+   Fotos (1-4) gehen an den Server (/j/scan3d), der sie an Meshy schickt und das Ergebnis druckfertig macht. */
+const S3 = (() => {
+  const SIDES = ["Vorne", "Rechts", "Hinten", "Links"];
+  const S = { open: false, stream: null, facing: "environment", shots: [], max: 4, scans: [], configured: true, poll: null, busy: false };
+  const fmtSize = n => (Math.round(n * 10) / 10).toLocaleString("de-DE");
+  function guide() {
+    const g = $("#s3-guide"); const n = S.shots.length;
+    g.hidden = !S.stream; g.textContent = n < S.max ? `Foto ${n + 1}/${S.max}: ${SIDES[n]}` : "Alle 4 Fotos da";
+    $("#s3-snap").disabled = !S.stream || n >= S.max;
+    $("#s3-go").disabled = !n || S.busy;
+    $("#s3-gohint").textContent = !S.configured ? "Erst Meshy-Schlüssel eintragen (Einstellungen → Verbindungen)." : n ? `${n} Foto${n > 1 ? "s" : ""} bereit` : "";
+  }
+  function renderShots() {
+    $("#s3-shots").innerHTML = SIDES.map((side, i) => {
+      const sh = S.shots[i];
+      return sh ? `<div class="s3-shot on"><img src="${sh.url}" alt="${side}"><button data-act="s3-del-shot" data-i="${i}" aria-label="Foto ${side} löschen">×</button></div>`
+                : `<div class="s3-shot">${side}</div>`;
+    }).join("");
+    guide();
+  }
+  // Fotos vor dem Hochladen verkleinern (max. 2048 px), spart Zeit am Handy
+  async function shrink(blob) {
+    try {
+      const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+      const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      return await new Promise(r => c.toBlob(b => r(b || blob), "image/jpeg", 0.9));
+    } catch { return blob; }
+  }
+  function add(blob) {
+    if (S.shots.length >= S.max) { toast(`Höchstens ${S.max} Fotos`); return; }
+    S.shots.push({ blob, url: URL.createObjectURL(blob) }); renderShots();
+  }
+  function stopCam() {
+    if (S.stream) S.stream.getTracks().forEach(t => t.stop());
+    S.stream = null; $("#s3-video").hidden = true; $("#s3-camhint").hidden = false; $("#s3-camlabel").textContent = "Kamera starten"; $("#s3-flip").hidden = true; guide();
+  }
+  async function startCam() {
+    stopCam();
+    try {
+      S.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: S.facing }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
+    } catch { toast("Kamera nicht verfügbar. Nimm „Fotos wählen“."); return; }
+    const v = $("#s3-video"); v.srcObject = S.stream; v.hidden = false; $("#s3-camhint").hidden = true;
+    $("#s3-camlabel").textContent = "Kamera aus";
+    try { $("#s3-flip").hidden = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput").length < 2; } catch {}
+    guide();
+  }
+  function itemHtml(j) {
+    const run = j.status === "läuft", err = j.status === "fehler", ok = j.status === "fertig";
+    const th = j.files && j.files.includes("png") ? ` style="background-image:url('/j/scan3d/${j.id}/file/png')"` : "";
+    const fname = escapeHtml((j.name || "scan").replace(/[^\w\-. äöüÄÖÜß]/g, "_"));
+    const dl = ok ? ["stl", "3mf", "glb"].filter(f => (j.files || []).includes(f))
+      .map(f => `<a class="small-btn" href="/j/scan3d/${j.id}/file/${f}" download="${fname}.${f}">${f.toUpperCase()}</a>`).join("") : "";
+    return `<div class="s3-item"><div class="th"${th}>${th ? "" : '<svg class="i"><use href="#i-cube"/></svg>'}</div><div>
+      <h4>${escapeHtml(j.name || "Scan")}</h4>
+      <div class="m${err ? " err" : ""}">${escapeHtml(j.msg || "")}</div>
+      ${run ? `<div class="s3-bar"><i style="width:${Math.max(2, j.progress || 0)}%"></i></div>` : ""}
+      <div class="s3-row">${dl}
+        ${ok ? `<button class="small-btn" data-act="s3-size" data-id="${j.id}" title="Andere Größe in mm">Größe</button>` : ""}
+        ${err ? `<button class="small-btn" data-act="s3-retry" data-id="${j.id}">Nochmal</button>` : ""}
+        <button class="small-btn" data-act="s3-del" data-id="${j.id}">Löschen</button></div>
+      ${ok && j.size_mm ? `<div class="m">${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
+    </div></div>`;
+  }
+  function renderList() {
+    $("#s3-list").innerHTML = S.scans.length ? S.scans.map(itemHtml).join("") : '<p class="s3-tip">Noch keine Scans.</p>';
+    const r = S.scans.filter(j => j.status === "läuft").length;
+    $("#s3-stats").textContent = `${S.scans.length} Modell${S.scans.length === 1 ? "" : "e"}${r ? ` · ${r} in Arbeit` : ""}`;
+  }
+  async function load() {
+    try {
+      const j = await (await fetch("/j/scan3d", { cache: "no-store" })).json();
+      S.scans = j.scans || []; S.configured = !!j.configured; S.max = j.max_images || 4;
+    } catch { $("#s3-stats").textContent = "Server nicht erreichbar"; }
+    renderList(); guide();
+    clearTimeout(S.poll);
+    if (S.open && S.scans.some(j => j.status === "läuft")) S.poll = setTimeout(load, 4000);
+  }
+  return {
+    get isOpen() { return S.open; },
+    open(on) {
+      S.open = on; document.body.classList.toggle("s3-open", on);
+      if (!on) { stopCam(); clearTimeout(S.poll); return; }
+      if (typeof mSheet !== "undefined") mSheet(false);
+      renderShots(); load();
+    },
+    cam() { S.stream ? stopCam() : startCam(); },
+    flip() { S.facing = S.facing === "environment" ? "user" : "environment"; startCam(); },
+    async snap() {
+      const v = $("#s3-video"); if (!S.stream || !v.videoWidth) return;
+      const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext("2d").drawImage(v, 0, 0);
+      const b = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+      if (b) { add(b); if (typeof SFX !== "undefined") SFX.play("confirm"); }
+    },
+    async files(list) { for (const f of [...list]) { if (S.shots.length >= S.max) { toast(`Höchstens ${S.max} Fotos, der Rest wurde ignoriert`); break; } add(await shrink(f)); } },
+    delShot(i) { const sh = S.shots.splice(i, 1)[0]; if (sh) URL.revokeObjectURL(sh.url); renderShots(); },
+    async go() {
+      if (!S.shots.length || S.busy) return;
+      if (!S.configured) { toast("Erst den Meshy-Schlüssel eintragen: Einstellungen → Verbindungen → 3D-Scan"); openDrawer(true); return; }
+      const size = parseFloat(String($("#s3-size").value).replace(",", "."));
+      if (!(size >= 1 && size <= 2000)) { toast("Größte Seite in mm angeben (1 bis 2000)"); $("#s3-size").focus(); return; }
+      const fd = new FormData();
+      for (const [i, sh] of S.shots.entries()) fd.append("fotos", sh.blob, `foto-${i + 1}.jpg`);
+      fd.append("name", $("#s3-name").value.trim()); fd.append("size_mm", String(size)); fd.append("texture", $("#s3-tex").checked ? "1" : "");
+      S.busy = true; guide(); $("#s3-gohint").textContent = "Lade Fotos hoch …";
+      try {
+        const r = await fetch("/j/scan3d", { method: "POST", body: fd }); const j = await r.json();
+        if (!r.ok) throw new Error(j.detail || "Fehler");
+        S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; $("#s3-name").value = "";
+        renderShots(); toast("Scan läuft. Jarvis meldet sich, wenn das Modell fertig ist."); stopCam();
+      } catch (e) { toast("3D-Scan: " + e.message); }
+      S.busy = false; guide(); load();
+    },
+    async resize(id) {
+      const j = S.scans.find(x => x.id === id); if (!j) return;
+      const v = await jPrompt("Größte Seite in mm:", String(j.size_mm || 100)); if (v === null) return;
+      const r = await jpost(`/j/scan3d/${id}/size`, { size_mm: v.replace(",", ".") }); const k = await r.json();
+      toast(r.ok ? k.msg : "Größe: " + (k.detail || "Fehler")); load();
+    },
+    async retry(id) { await jpost(`/j/scan3d/${id}/retry`, {}); load(); },
+    async del(id) {
+      const ok = await jConfirm("Dieses 3D-Modell löschen?", { danger: true });
+      if (!ok) return; await fetch(`/j/scan3d/${id}`, { method: "DELETE" }); load();
+    },
+    event(d) {
+      const i = S.scans.findIndex(x => x.id === d.id); if (i >= 0) S.scans[i] = d; else S.scans.unshift(d);
+      if (S.open) renderList();
+    },
+  };
+})();
+$("#s3-files").addEventListener("change", e => { S3.files(e.target.files); e.target.value = ""; });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && S3.isOpen) S3.open(false); });
+{ const _s3Ev = onServerEvent; onServerEvent = function (e) { _s3Ev(e); if (e.type === "scan3d") S3.event(e.data); }; }
 </script>
 </body>
 </html>
