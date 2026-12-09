@@ -9857,8 +9857,9 @@ VISION_DIR = DATA_DIR / "vision"
 VISION_LIBS = {
     "tf.min.js": ("@tensorflow/tfjs", "4.22.0", "package/dist/tf.min.js"),
     "coco-ssd.min.js": ("@tensorflow-models/coco-ssd", "2.2.3", "package/dist/coco-ssd.min.js"),
+    "posenet.min.js": ("@tensorflow-models/posenet", "2.2.2", "package/dist/posenet.min.js"),  # Haltung: Hände, Kopf, Hüfte, Knie
 }
-VISION_MODELS = ("savedmodel/ssdlite_mobilenet_v2/", "tfjs/mobilenet_v1_0.50_224/")
+VISION_MODELS = ("savedmodel/ssdlite_mobilenet_v2/", "tfjs/mobilenet_v1_0.50_224/", "savedmodel/posenet/mobilenet/float/050/")
 _vision_locks: dict[str, asyncio.Lock] = {}
 
 
@@ -9911,7 +9912,7 @@ async def vision_model(rel: str) -> Response:
     if ".." in rel or not rel.startswith(VISION_MODELS) or not _re.fullmatch(r"[\w./-]+", rel):
         return Response("Nicht gefunden", status_code=404)
     name = rel.rsplit("/", 1)[-1]
-    if not (name == "model.json" or _re.fullmatch(r"group\d+-shard\d+of\d+(\.bin)?", name)):
+    if not (name == "model.json" or _re.fullmatch(r"model-stride(8|16)\.json", name) or _re.fullmatch(r"group\d+-shard\d+of\d+(\.bin)?", name)):
         return Response("Nicht gefunden", status_code=404)
 
     async def fetch() -> bytes:
@@ -10029,13 +10030,13 @@ def _jpeg_frames(buf: bytearray) -> tuple[bytes | None, bytearray]:
         last, buf = bytes(buf[s:e + 2]), buf[e + 2:]
 
 
-async def _rtsp_run(cid: str, url: str) -> None:
+async def _rtsp_run(cid: str, url: str, fps: int = 5, width: int = 1280) -> None:
     st = _rtsp[cid]
     exe = _ffmpeg()
     if not exe:
         st["error"] = "ffmpeg fehlt (am PC: ffmpeg installieren, z. B. winget install ffmpeg)"
         return
-    args = [exe, "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url, "-an", "-vf", "fps=5,scale='min(1280,iw)':-2",
+    args = [exe, "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url, "-an", "-vf", f"fps={fps},scale='min({width},iw)':-2",
             "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "6", "pipe:1"]
     if url.lower().startswith(("http://", "https://")):
         args[3:5] = []
@@ -10067,7 +10068,10 @@ async def _rtsp_run(cid: str, url: str) -> None:
         st["proc"] = None
 
 
-async def _rtsp_frame(cid: str, url: str, wait: float = 12.0) -> tuple[bytes | None, str]:
+async def _rtsp_frame(cid: str, url: str, wait: float = 12.0, fps: int = 5, width: int = 1280) -> tuple[bytes | None, str]:
+    # Je Kamera und Einstellung (Bildrate, Breite) eine eigene ffmpeg-Verbindung: zwei Fenster mit
+    # unterschiedlicher Einstellung stören sich nicht. Unbenutzte enden nach 20 s von selbst.
+    cid = f"{cid}|{fps}|{width}"
     st = _rtsp.get(cid)
     if not st or st.get("url") != url:
         st = _rtsp[cid] = {"url": url, "frame": None, "t": 0.0, "error": "", "proc": None, "task": None, "used": time.time()}
@@ -10076,7 +10080,7 @@ async def _rtsp_frame(cid: str, url: str, wait: float = 12.0) -> tuple[bytes | N
         if st.get("error") and time.time() - st.get("err_t", 0) < 5:
             return None, st["error"]
         st["error"], st["frame"] = "", None
-        st["task"] = asyncio.create_task(_rtsp_run(cid, url))
+        st["task"] = asyncio.create_task(_rtsp_run(cid, url, fps, width))
     end = time.time() + wait
     while time.time() < end and not st.get("frame") and not (st["task"].done() and st.get("error")):
         await asyncio.sleep(0.1)
@@ -10108,7 +10112,40 @@ async def _http_frame(url: str) -> tuple[bytes | None, str]:
     return None, "Kein Bild erhalten"
 
 
-async def _cam_snap(cid: str) -> Response:
+def _snap_opts(fps, w) -> tuple[int, int]:
+    """Stream-Einstellung aus der Anfrage: Bildrate 1-15, Breite 0 (= Original, höchstens 1920) oder 160-1920."""
+    try:
+        f = max(1, min(15, int(fps or 5)))
+    except (TypeError, ValueError):
+        f = 5
+    try:
+        wd = int(w or 0)
+    except (TypeError, ValueError):
+        wd = 0
+    wd = 1920 if wd <= 0 else max(160, min(1920, wd))
+    return f, wd
+
+
+def _shrink_jpeg(raw: bytes, width: int, mime: str = "image/jpeg") -> tuple[bytes, str]:
+    """Einzelbilder (HTTP, Home Assistant) auf die gewünschte Breite verkleinern, wenn Pillow da ist."""
+    if width >= 1920:
+        return raw, mime
+    try:
+        from PIL import Image  # optional
+        im = Image.open(io.BytesIO(raw))
+        if im.width <= width:
+            return raw, mime
+        im = im.convert("RGB")
+        im.thumbnail((width, width * 4))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=80)
+        return out.getvalue(), "image/jpeg"
+    except Exception:  # noqa: BLE001
+        return raw, mime
+
+
+async def _cam_snap(cid: str, fps=None, w=None) -> Response:
+    fps, width = _snap_opts(fps, w)
     cam = next((c for c in await _cams_all() if c.get("id") == cid), None)
     if not cam:
         cam = next((c for c in await _cams_all(True) if c.get("id") == cid), None)
@@ -10121,24 +10158,31 @@ async def _cam_snap(cid: str) -> Response:
             async with httpx.AsyncClient(timeout=15.0) as c:
                 r = await c.get(f"{base}/api/camera_proxy/{cam['entity']}", headers={"Authorization": f"Bearer {s['ha_token']}"})
             r.raise_for_status()
-            return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "no-store"})
+            img, mt = _shrink_jpeg(r.content, width, r.headers.get("content-type", "image/jpeg"))
+            return Response(img, media_type=mt, headers={"Cache-Control": "no-store"})
         except Exception as exc:  # noqa: BLE001
             return JSONResponse({"detail": f"Home Assistant: {exc}"}, status_code=502)
-    frame, err = await (_rtsp_frame(cid, cam["url"]) if cam["kind"] == "rtsp" else _http_frame(cam["url"]))
+    if cam["kind"] == "rtsp":
+        frame, err = await _rtsp_frame(cid, cam["url"], fps=fps, width=width)
+    else:
+        frame, err = await _http_frame(cam["url"])
+        if frame:
+            frame, _mt = _shrink_jpeg(frame, width)
     if not frame:
         return JSONResponse({"detail": err}, status_code=502)
     return Response(frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/j/cams/{cid}/snap")
-async def cams_snap_server(cid: str):
-    return await _cam_snap(cid)
+async def cams_snap_server(cid: str, fps: int = 5, w: int = 0):
+    return await _cam_snap(cid, fps, w)
 
 
 @app.get("/cams/{cid}/snap")
-async def cams_snap_local(cid: str):
-    """Kameras im Heimnetz: das HUD holt das Bild selbst (am PC das PC-HUD)."""
-    return await _cam_snap(cid)
+async def cams_snap_local(cid: str, fps: int = 5, w: int = 0):
+    """Kameras im Heimnetz: das HUD holt das Bild selbst (am PC das PC-HUD).
+    fps/w = Stream-Einstellung des Fensters (Bildrate, Breite in Pixeln, 0 = Original)."""
+    return await _cam_snap(cid, fps, w)
 
 
 @app.post("/cams/probe")
@@ -10316,6 +10360,242 @@ async def vision_rename(request: Request):
             o["name"] = new
     _kv_set("vision_learned", objs)
     return JSONResponse({"ok": True})
+
+
+# ---------------- Tätigkeiten: Regeln, Bereiche, Protokoll, KI-Prüfung ----------------
+# Die Erkennung (Personen, Gegenstände, Haltung) läuft im Browser. Hier liegen nur die Regeln
+# ("Person + Controller in der Hand = Spielt, rot"), die eingezeichneten Bereiche je Kamera
+# ("Arbeitsplatz"), das Protokoll erkannter Tätigkeiten und die genaue Prüfung mit dem Bild-Modell.
+ACT_COLORS = ("rot", "gruen", "gelb", "orange", "blau", "lila", "weiss")
+ACT_RELS = ("hand", "gesicht", "nah", "bild", "ohne")
+ACT_POSES = ("", "sitzt", "steht", "liegt", "arme_hoch")
+ACT_ALERTS = ("aus", "hud", "push")
+ACT_MAX_RULES = 40
+ACT_MAX_EVENTS = 300
+ACT_DEFAULT_RULES = [
+    {"name": "Spielt", "color": "rot", "when": [{"objs": ["Controller"], "rel": "hand"}]},
+    {"name": "Telefoniert", "color": "orange", "when": [{"objs": ["Handy"], "rel": "gesicht"}]},
+    {"name": "Am Handy", "color": "orange", "when": [{"objs": ["Handy"], "rel": "hand"}]},
+    {"name": "Trinkt", "color": "blau", "when": [{"objs": ["Tasse", "Flasche", "Weinglas"], "rel": "gesicht"}]},
+    {"name": "Isst", "color": "blau", "when": [{"objs": ["Gabel", "Löffel", "Sandwich", "Pizza", "Banane", "Apfel", "Donut", "Kuchen", "Hotdog"], "rel": "gesicht"}]},
+    {"name": "Liest", "color": "gruen", "when": [{"objs": ["Buch"], "rel": "hand"}]},
+    {"name": "Arbeitet am Computer", "color": "gruen", "when": [{"objs": ["Laptop", "Tastatur", "Maus"], "rel": "nah"}]},
+    {"name": "Am Arbeitsplatz", "color": "gruen", "zone": "Arbeitsplatz", "when": []},
+    {"name": "Schaut fern", "color": "blau", "pose": "sitzt", "when": [{"objs": ["Fernseher"], "rel": "bild"}]},
+    {"name": "Liegt", "color": "gelb", "pose": "liegt", "when": []},
+]
+_act_last_push: dict[str, float] = {}
+
+
+def _clean_name(v, n: int = 40) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+def _act_rule_clean(r: dict) -> dict | None:
+    if not isinstance(r, dict):
+        return None
+    name = _clean_name(r.get("name"))
+    if not name:
+        return None
+    when = []
+    for c in (r.get("when") or [])[:4]:
+        if not isinstance(c, dict):
+            continue
+        objs = [o for o in (_clean_name(x) for x in (c.get("objs") or [])[:12]) if o]
+        rel = c.get("rel") if c.get("rel") in ACT_RELS else "nah"
+        if objs:
+            when.append({"objs": objs, "rel": rel})
+    zone = _clean_name(r.get("zone"))
+    pose = r.get("pose") if r.get("pose") in ACT_POSES else ""
+    if not when and not zone and not pose:
+        return None  # Regel ohne Bedingung würde jede Person treffen
+    try:
+        min_s = max(0, min(3600, int(r.get("min_s") or 0)))
+    except (TypeError, ValueError):
+        min_s = 0
+    try:
+        cool = max(1, min(1440, int(r.get("cooldown") or 10)))
+    except (TypeError, ValueError):
+        cool = 10
+    cams = [_clean_name(c, 64) for c in (r.get("cams") or [])[:32] if _clean_name(c, 64)]
+    rid = str(r.get("id") or "")
+    if not _re.fullmatch(r"[a-z0-9]{4,16}", rid):
+        rid = _secrets.token_hex(4)
+    return {"id": rid, "name": name, "color": r.get("color") if r.get("color") in ACT_COLORS else "rot", "on": r.get("on") is not False,
+            "when": when, "zone": zone, "pose": pose, "cams": cams, "min_s": min_s,
+            "alert": r.get("alert") if r.get("alert") in ACT_ALERTS else "aus", "cooldown": cool}
+
+
+def _act_rules() -> list[dict]:
+    v = _kv_get("vision_rules", None)
+    if not isinstance(v, list):
+        v = [x for x in (_act_rule_clean(r) for r in ACT_DEFAULT_RULES) if x]
+        _kv_set("vision_rules", v)
+    return v
+
+
+@app.get("/j/vision/rules")
+async def vision_rules_get():
+    return JSONResponse({"rules": _act_rules(), "colors": ACT_COLORS, "rels": ACT_RELS, "poses": ACT_POSES},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/rules")
+async def vision_rules_set(request: Request):
+    """Ganze Regelliste speichern (Reihenfolge = Vorrang). {rules:[...]} oder {reset:true} für die Vorgaben."""
+    body = await request.json()
+    if body.get("reset"):
+        _kv_set("vision_rules", None)
+        return JSONResponse({"ok": True, "rules": _act_rules()})
+    raw = body.get("rules")
+    if not isinstance(raw, list):
+        return JSONResponse({"detail": "Regeln fehlen"}, status_code=400)
+    rules, seen = [], set()
+    for r in raw[:ACT_MAX_RULES]:
+        c = _act_rule_clean(r)
+        if c and c["id"] not in seen:
+            seen.add(c["id"])
+            rules.append(c)
+    _kv_set("vision_rules", rules)
+    return JSONResponse({"ok": True, "rules": rules})
+
+
+def _act_zones() -> dict:
+    v = _kv_get("vision_zones", {})
+    return v if isinstance(v, dict) else {}
+
+
+@app.get("/j/vision/zones")
+async def vision_zones_get():
+    return JSONResponse({"zones": _act_zones()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/zones")
+async def vision_zones_set(request: Request):
+    """Bereiche einer Kamera setzen: {cam, zones:[{name, box:[x,y,w,h] in 0..1]}}."""
+    body = await request.json()
+    cam = _clean_name(body.get("cam"), 64)
+    if not cam:
+        return JSONResponse({"detail": "Kamera fehlt"}, status_code=400)
+    out = []
+    for z in (body.get("zones") or [])[:12]:
+        try:
+            name = _clean_name(z.get("name"))
+            x, y, w, h = (max(0.0, min(1.0, float(v))) for v in z.get("box"))
+        except Exception:  # noqa: BLE001
+            continue
+        if name and w > 0.01 and h > 0.01:
+            out.append({"name": name, "box": [round(x, 4), round(y, 4), round(min(w, 1 - x), 4), round(min(h, 1 - y), 4)]})
+    zones = _act_zones()
+    if out:
+        zones[cam] = out
+    else:
+        zones.pop(cam, None)
+    _kv_set("vision_zones", zones)
+    return JSONResponse({"ok": True, "zones": out})
+
+
+@app.get("/j/vision/events")
+async def vision_events_get(limit: int = 100):
+    ev = _kv_get("vision_events", [])
+    ev = ev if isinstance(ev, list) else []
+    return JSONResponse({"events": ev[-max(1, min(limit, ACT_MAX_EVENTS)):][::-1]}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/events/clear")
+async def vision_events_clear():
+    _kv_set("vision_events", [])
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/vision/event")
+async def vision_event(request: Request):
+    """Eine Tätigkeit hat begonnen: {rule, name, color, cam, cam_name, person, thumb, alert}. Speichert ins Protokoll,
+    bei alert=push zusätzlich aufs Handy (höchstens einmal je Regel und Kamera innerhalb der Sperrzeit der Regel)."""
+    b = await request.json()
+    name = _clean_name(b.get("name"))
+    if not name:
+        return JSONResponse({"detail": "Name fehlt"}, status_code=400)
+    thumb = str(b.get("thumb") or "")
+    if not thumb.startswith("data:image/") or len(thumb) > 120000:
+        thumb = ""
+    rule = next((r for r in _act_rules() if r["id"] == b.get("rule")), None)
+    e = {"t": time.time(), "name": name, "rule": str(b.get("rule") or "")[:16], "color": b.get("color") if b.get("color") in ACT_COLORS else "rot",
+         "cam": _clean_name(b.get("cam"), 64), "cam_name": _clean_name(b.get("cam_name")) or "Kamera", "objs": [_clean_name(o) for o in (b.get("objs") or [])[:6]],
+         "thumb": thumb}
+    ev = _kv_get("vision_events", [])
+    ev = (ev if isinstance(ev, list) else []) + [e]
+    # Bilder nur bei den letzten 60 Einträgen behalten, damit die Datenbank klein bleibt
+    for old in ev[:-60]:
+        old.pop("thumb", None)
+    _kv_set("vision_events", ev[-ACT_MAX_EVENTS:])
+    event(f"Kamera: {e['cam_name']}: {name}")
+    pushed, why = False, ""
+    if rule and rule.get("alert") == "push":
+        key = rule["id"] + "|" + e["cam"]
+        if time.time() - _act_last_push.get(key, 0) >= rule.get("cooldown", 10) * 60:
+            _act_last_push[key] = time.time()
+            pushed, why = await push(f"{e['cam_name']}: {name}" + (f" ({', '.join(e['objs'])})" if e["objs"] else ""), "Jarvis Kamera",
+                                     "rot" if e["color"] == "rot" else "info")
+        else:
+            why = "Sperrzeit läuft noch"
+    return JSONResponse({"ok": True, "pushed": pushed, "detail": why})
+
+
+_ACT_ASK_PROMPT = (
+    "Du prüfst ein Kamerabild. Personen sind mit nummerierten Rahmen markiert (P1, P2 …). Es sind {n} markierte Personen. "
+    "Beschreibe für JEDE markierte Person ganz genau, was sie gerade tut (kurz, 1 bis 4 Wörter, Deutsch, z. B. \"spielt Videospiel\", "
+    "\"arbeitet an der Maschine\", \"telefoniert\"), welche Gegenstände sie benutzt und ob das nach Arbeit, Pause oder Freizeit aussieht. "
+    "Beschreibe auch, was auf Bildschirmen zu sehen ist, falls welche im Bild sind. Erfinde nichts; wenn etwas nicht sicher zu erkennen ist, sag \"unklar\". "
+    "Antworte NUR mit JSON in genau dieser Form: "
+    "{{\"personen\":[{{\"nr\":1,\"taetigkeit\":\"…\",\"gegenstaende\":[\"…\"],\"art\":\"arbeit|pause|freizeit|unklar\",\"sicher\":0.0}}],"
+    "\"bildschirme\":[\"…\"],\"szene\":\"ein Satz\"}}"
+)
+
+
+@app.post("/j/vision/ask")
+async def vision_ask(request: Request):
+    """Genaue Prüfung mit dem Bild-Modell (lokal oder extern): {image:'data:image/jpeg;base64,…', persons:n}."""
+    b = await request.json()
+    img = str(b.get("image") or "")
+    m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
+    if not m or len(img) > 6_000_000:
+        return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
+    try:
+        n = max(0, min(20, int(b.get("persons") or 0)))
+    except (TypeError, ValueError):
+        n = 0
+    raw = base64.b64decode(m.group(2))
+    txt, how = await vision_describe(raw, m.group(1), _ACT_ASK_PROMPT.format(n=n), max_tokens=900)
+    if not txt:
+        return JSONResponse({"detail": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)"}, status_code=502)
+    data = None
+    j = _re.search(r"\{.*\}", txt, _re.S)
+    if j:
+        try:
+            data = _json.loads(j.group(0))
+        except Exception:  # noqa: BLE001
+            data = None
+    if not isinstance(data, dict):
+        return JSONResponse({"ok": True, "how": how, "personen": [], "bildschirme": [], "szene": _strip_think(txt)[:400]})
+    pers = []
+    for p in (data.get("personen") or [])[:20]:
+        if not isinstance(p, dict):
+            continue
+        try:
+            nr = int(p.get("nr"))
+        except (TypeError, ValueError):
+            continue
+        try:
+            sure = max(0.0, min(1.0, float(p.get("sicher") or 0)))
+        except (TypeError, ValueError):
+            sure = 0.0
+        pers.append({"nr": nr, "taetigkeit": _clean_name(p.get("taetigkeit"), 60) or "unklar",
+                     "gegenstaende": [_clean_name(g) for g in (p.get("gegenstaende") or [])[:6] if _clean_name(g)],
+                     "art": p.get("art") if p.get("art") in ("arbeit", "pause", "freizeit", "unklar") else "unklar", "sicher": sure})
+    return JSONResponse({"ok": True, "how": how, "personen": pers,
+                         "bildschirme": [_clean_name(x, 80) for x in (data.get("bildschirme") or [])[:6] if _clean_name(x, 80)],
+                         "szene": _clean_name(data.get("szene"), 300)})
 
 
 # =====================================================================
