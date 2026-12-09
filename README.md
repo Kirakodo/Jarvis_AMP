@@ -243,6 +243,23 @@ Der Slicer kommt mit dem Update (Schritt 10/10, ca. 150 bis 250 MB, ohne root: d
 Bibliotheken wird mit apt in `jarvis/slicer` geladen). Aus mit `JARVIS_SLICER=0` in `data/settings.env`. Ohne Slicer
 gehen STL/3MF für den eigenen Slicer weiter. Booleans und Schnitte nutzen `manifold3d`, Vereinfachen `fast-simplification`.
 
+**Mehr im Designer (seit Dezember):**
+
+- **Neues Modell aus Vorlage** (Liste „Meine Modelle“): Würfel, Kiste mit Wand, Schlüsselanhänger, Schild, Haken,
+  Zylinder, Ring, Rohr. Neue Formen auch beim Hinzufügen: Pyramide, Sechseck, Prisma, Ring, Rohr.
+- **Text** erhaben oder eingraviert, Höhe, Tiefe, Seite (oben, vorne, hinten, links, rechts) und Position.
+- **Loch bohren** mit Durchmesser und Tiefe, mittig oder an einer angetippten Stelle.
+- **Dicker/dünner** (Wand um x mm), **Beste Lage** (wenig Überhang), **Gespiegelte Kopie**, **Anderes Modell dazu**,
+  **Abstand messen** (zwei Punkte antippen).
+- **Schneiden mit Zapfen** (Teile stecken wieder zusammen) und **In druckbare Teile zerlegen**, wenn es nicht aufs Bett passt.
+
+**Alles per Sprache:** Mikro-Knopf oben im Designer oder normal mit Jarvis sprechen. Beispiele: „Mach das Modell 5 cm
+hoch“, „Dreh es um 90 Grad“, „Stell es auf den Kopf“, „Schneide es in der Mitte durch mit Zapfen“, „Schreib Sven oben
+drauf“, „Graviere 2026 vorne ein“, „Bohr ein 5 mm Loch“, „Höhle es aus mit 2 mm Wand“, „Mach mir einen
+Schlüsselanhänger mit Text Max“, „Neue Kiste 60 mal 40 mal 30“, „Ist das druckbar?“, „Zeig die Überhänge“,
+„Mach G-Code mit PETG und Stützen“, „Druck es zweimal“, „Mein Drucker ist ein Ender 3 V2“, „Rückgängig“.
+Mehr Beispiele stehen im Designer unter **Alles geht auch per Sprache**.
+
 **Als Gedanke:** Jeder Modell-Bau erscheint unter **Gedanken** mit seinen Schritten (z. B. Kamera-Positionen finden,
 Punktwolke rechnen, Netz bauen, druckfertig machen). Dort sieht man, was gerade läuft, und kann ihn **stoppen**.
 

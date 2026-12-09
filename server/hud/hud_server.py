@@ -12092,7 +12092,183 @@ def _d3_boolean(a, b, how: str):
     raise ValueError("Abziehen geht nur bei geschlossenen Modellen. Erst „Reparieren“ (Reiter Optimieren).")
 
 
-def _d3_shape(kind: str, size, pos):
+# --- 3D-Designer, Erweiterungen: Text, Seiten, Zapfen, beste Lage, Vorlagen ---
+_D3_FONTS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+             "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf", "C:/Windows/Fonts/arialbd.ttf")
+
+
+def _d3_font(px: int):
+    from PIL import ImageFont  # noqa: PLC0415
+    for f in _D3_FONTS:
+        if Path(f).exists():
+            try:
+                return ImageFont.truetype(f, px)
+            except Exception:  # noqa: BLE001
+                pass
+    try:
+        return ImageFont.load_default(size=px)   # Pillow >= 10.1 bringt eine Schrift mit
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("Für Text fehlt eine Schrift (Pillow mit FreeType).") from exc
+
+
+def _d3_text_mesh(text: str, height: float, depth: float):
+    """Text als 3D-Körper: Schrift als Bild malen, Pixel zu Flächen vereinen (shapely), hochziehen.
+    Liegt in der XY-Ebene, mittig um 0, unten bei z = 0, Buchstaben-Höhe (Großbuchstaben) = height mm."""
+    import trimesh  # noqa: PLC0415
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+    from shapely.geometry import box as _sbox  # noqa: PLC0415
+    from shapely.ops import unary_union  # noqa: PLC0415
+    text = " ".join(str(text or "").split())[:60]
+    if not text:
+        raise ValueError("Welcher Text?")
+    px = 160
+    font = _d3_font(px)
+    l, t, r, b = font.getbbox(text)
+    im = Image.new("L", (r - l + 20, b - t + 20), 0)
+    ImageDraw.Draw(im).text((10 - l, 10 - t), text, font=font, fill=255)
+    a = np.asarray(im) > 127
+    rows = []
+    for y in range(a.shape[0]):
+        row = a[y]
+        if not row.any():
+            continue
+        d = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
+        for x0, x1 in zip(np.where(d == 1)[0], np.where(d == -1)[0]):
+            rows.append(_sbox(x0, -y - 1, x1, -y))
+    if not rows:
+        raise ValueError("Der Text ist leer.")
+    poly = unary_union(rows).simplify(0.7)
+    cap = font.getbbox("H")
+    k = height / max(1, cap[3] - cap[1])   # mm pro Pixel
+    geoms = list(poly.geoms) if hasattr(poly, "geoms") else [poly]
+    parts = [trimesh.creation.extrude_polygon(g, depth) for g in geoms if g.area > 4]
+    m = trimesh.util.concatenate(parts)
+    m.apply_scale([k, k, 1])
+    lo, hi = m.bounds
+    m.apply_translation([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    return m
+
+
+# Seite des Modells nach oben drehen (Text vorne usw.): Drehung, bei der die Seite oben liegt und die Schrift lesbar bleibt
+def _d3_side_rot(side: str):
+    import trimesh  # noqa: PLC0415
+    R = trimesh.transformations.rotation_matrix
+    rx = R(-np.pi / 2, [1, 0, 0])
+    return {"oben": np.eye(4), "vorne": rx, "hinten": rx @ R(np.pi, [0, 0, 1]),
+            "links": rx @ R(np.pi / 2, [0, 0, 1]), "rechts": rx @ R(-np.pi / 2, [0, 0, 1]),
+            "unten": R(np.pi, [1, 0, 0])}.get(side, np.eye(4))
+
+
+def _d3_on_top(m, part, px: float, py: float, how: str, depth: float):
+    """part (unten bei z = 0) auf die Oberseite des Modells an x/y setzen: erhaben (add) oder vertieft (sub)."""
+    import trimesh  # noqa: PLC0415
+    lo, hi = m.bounds
+    cx, cy = (lo[0] + hi[0]) / 2 + px, (lo[1] + hi[1]) / 2 + py
+    plo, phi = part.bounds
+    w2, h2 = (phi[0] - plo[0]) / 2, (phi[1] - plo[1]) / 2
+    v = m.vertices
+    inside = (v[:, 0] > cx - w2) & (v[:, 0] < cx + w2) & (v[:, 1] > cy - h2) & (v[:, 1] < cy + h2)
+    if inside.sum() < 3:   # zu wenig Punkte unter dem Text: Oberflächenhöhe per Strahl von oben messen
+        try:
+            pts = np.array([[cx + dx * w2, cy + dy * h2, hi[2] + 10] for dx in (-0.9, 0, 0.9) for dy in (-0.9, 0, 0.9)])
+            loc, _, _ = m.ray.intersects_location(pts, np.tile([0, 0, -1.0], (len(pts), 1)))
+            zs = loc[:, 2] if len(loc) else np.array([hi[2]])
+        except Exception:  # noqa: BLE001
+            zs = np.array([hi[2]])
+    else:
+        zs = v[inside, 2]
+    ztop, zlow = float(zs.max()), float(np.percentile(zs, 5))
+    p = part.copy()
+    pz = p.extents[2]
+    if how == "add":   # vom tiefsten Punkt unter dem Text bis depth über den höchsten: steht auf jeder Oberfläche
+        p.apply_scale([1, 1, (ztop - zlow + depth + 0.3) / pz])
+        p.apply_translation([cx, cy, zlow - 0.3])
+    else:
+        p.apply_scale([1, 1, (depth + 20) / pz])
+        p.apply_translation([cx, cy, ztop - depth])
+    return _d3_boolean(m, p, how)
+
+
+def _d3_side_apply(m, side: str, fn):
+    """fn(m_gedreht) auf der gewählten Seite ausführen und zurückdrehen."""
+    T = _d3_side_rot(side)
+    m.apply_transform(T)
+    out = fn(m)
+    out.apply_transform(np.linalg.inv(T))
+    return out
+
+
+def _d3_pin_spots(sec_polys, d: float, n: int = 2):
+    """Stellen für Zapfen im Schnitt: möglichst weit vom Rand, untereinander weit auseinander."""
+    from shapely.geometry import Point, Polygon  # noqa: PLC0415
+    from shapely.ops import unary_union  # noqa: PLC0415
+    polys = []
+    for ring in sec_polys:
+        if len(ring) >= 3:
+            polys.append(Polygon(ring))
+    if not polys:
+        return []
+    try:
+        area = unary_union([p.buffer(0) for p in polys])
+    except Exception:  # noqa: BLE001
+        return []
+    x0, y0, x1, y1 = area.bounds
+    step = max(d / 2, min(x1 - x0, y1 - y0) / 30)
+    cand = []
+    for x in np.arange(x0, x1, step):
+        for y in np.arange(y0, y1, step):
+            pt = Point(x, y)
+            if area.contains(pt):
+                cl = area.boundary.distance(pt)
+                if cl > d * 0.9:
+                    cand.append((x, y, cl))
+    if not cand:
+        return []
+    cand.sort(key=lambda c: -c[2])
+    spots = [cand[0]]
+    while len(spots) < n:
+        best = max(cand, key=lambda c: min(np.hypot(c[0] - s[0], c[1] - s[1]) for s in spots))
+        if min(np.hypot(best[0] - s[0], best[1] - s[1]) for s in spots) < d * 2.5:
+            break
+        spots.append(best)
+    return [(float(x), float(y)) for x, y, _ in spots]
+
+
+def _d3_overhang(nrm: np.ndarray, area: np.ndarray, z: np.ndarray) -> float:
+    return float(area[(nrm[:, 2] < -0.7072) & (z > 0.6)].sum())
+
+
+def _d3_best_pose(m):
+    """Beste Lage für den Druck: wenig Überhang (= wenig Stützen), große Auflage, nicht zu hoch."""
+    import trimesh  # noqa: PLC0415
+    cands = [np.eye(4)]
+    for ax, ang in (([1, 0, 0], 90), ([1, 0, 0], -90), ([0, 1, 0], 90), ([0, 1, 0], -90), ([1, 0, 0], 180)):
+        cands.append(trimesh.transformations.rotation_matrix(np.radians(ang), ax))
+    try:
+        hull = m.convex_hull
+        order = np.argsort(-hull.facets_area)[:8]
+        for i in order:
+            cands.append(trimesh.geometry.align_vectors(hull.facets_normal[i], [0, 0, -1]))
+    except Exception:  # noqa: BLE001
+        pass
+    tot = float(m.area) or 1
+    best, score_b = cands[0], None
+    for T in cands:
+        R = T[:3, :3]
+        n = m.face_normals @ R.T
+        c = m.triangles_center @ R.T
+        c[:, 2] -= c[:, 2].min()
+        ov = _d3_overhang(n, m.area_faces, c[:, 2]) / tot
+        foot = float(m.area_faces[(n[:, 2] < -0.98) & (c[:, 2] < 0.6)].sum()) / tot
+        v = m.vertices @ R.T
+        h = float(v[:, 2].max() - v[:, 2].min()) / (float(max(m.extents)) or 1)
+        score = ov * 3 - foot * 1.5 + h * 0.15
+        if score_b is None or score < score_b - 1e-6:
+            best, score_b = T, score
+    return best
+
+
+def _d3_shape(kind: str, size, pos, wall: float = 2.0):
     import trimesh  # noqa: PLC0415
     sx, sy, sz = size
     if kind == "zylinder":
@@ -12102,6 +12278,27 @@ def _d3_shape(kind: str, size, pos):
     elif kind == "kegel":
         s = trimesh.creation.cone(radius=0.5, height=1.0, sections=72)
         s.apply_translation([0, 0, -0.5])
+    elif kind == "pyramide":
+        s = trimesh.creation.cone(radius=0.7071, height=1.0, sections=4)
+        s.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 4, [0, 0, 1]))
+        s.apply_translation([0, 0, -0.5])
+    elif kind == "sechseck":
+        s = trimesh.creation.cylinder(radius=0.5, height=1.0, sections=6)
+    elif kind == "prisma":
+        s = trimesh.creation.cylinder(radius=0.5, height=1.0, sections=3)
+    elif kind in ("ring", "rohr"):   # Ring (Öse) liegt flach; Rohr = Zylinder mit Wand
+        if kind == "ring":   # Röhren-Dicke = Höhe (höchstens ein Drittel der Breite)
+            tt = max(0.03, min(sz, sx / 3) / sx)
+            s = trimesh.creation.torus(major_radius=0.5 - tt / 2, minor_radius=tt / 2, major_sections=64, minor_sections=24)
+            s.apply_scale([1, 1, 1 / tt])
+        else:
+            w = max(0.2, min(wall, min(sx, sy) / 2 - 0.2))
+            outer = trimesh.creation.cylinder(radius=sx / 2, height=sz, sections=72)
+            inner = trimesh.creation.cylinder(radius=sx / 2 - w, height=sz + 2, sections=72)
+            s = _d3_boolean(outer, inner, "sub")
+            s.apply_scale([1, sy / sx, 1])
+            s.apply_translation([pos[0], pos[1], pos[2] + sz / 2])
+            return s
     else:
         s = trimesh.creation.box(extents=[1.0, 1.0, 1.0])
     s.apply_scale([sx, sy, sz])
@@ -12182,7 +12379,30 @@ def _d3_apply(job: dict, d: dict) -> str:
             raise ValueError("Der Schnitt liegt außerhalb des Modells.")
         nrm = np.eye(3)[ax]
         mm = _d3_to_mf(m, close=True)
-        if mm is not None:
+        pins = bool(d.get("zapfen")) and keep == "beide"
+        if pins:   # Steckverbindung: Zapfen am unteren Teil, passende Löcher (+0,3 mm Spiel) im oberen
+            if mm is None:
+                raise ValueError("Zapfen gehen nur bei geschlossenen Modellen. Erst „Reparieren“ oder ohne Zapfen schneiden.")
+            R = trimesh.transformations.rotation_matrix
+            T = {0: R(-np.pi / 2, [0, 1, 0]), 1: R(np.pi / 2, [1, 0, 0]), 2: np.eye(4)}[ax]
+            mr = m.copy()
+            mr.apply_transform(T)
+            mmr = _d3_to_mf(mr, close=True)
+            a, b = mmr.split_by_plane([0, 0, 1], float(pos))
+            dp = _d3_num(d, "zapfen_d", 2, 20, 5)
+            L = max(4.0, dp * 1.2)
+            spots = _d3_pin_spots(mmr.slice(float(pos)).to_polygons(), dp, int(_d3_num(d, "zapfen_n", 1, 4, 2)))
+            if not spots:
+                raise ValueError("Die Schnittfläche ist zu klein für Zapfen. Kleinere Zapfen nehmen oder ohne Zapfen schneiden.")
+            mf = _d3_mf()
+            for x, y in spots:
+                b = b + mf.Manifold.cylinder(2 * L, dp / 2, dp / 2, 48).translate([x, y, float(pos) - L])
+                a = a - mf.Manifold.cylinder(L + 0.6, dp / 2 + 0.15, dp / 2 + 0.15, 48).translate([x, y, float(pos) - 0.1])
+            top, bot = _d3_from_mf(a), _d3_from_mf(b)
+            Ti = np.linalg.inv(T)
+            top.apply_transform(Ti)
+            bot.apply_transform(Ti)
+        elif mm is not None:
             a, b = mm.split_by_plane(nrm.tolist(), float(pos))
             top, bot = _d3_from_mf(a), _d3_from_mf(b)
         else:   # offenes Modell: mit Deckel, wenn möglich (braucht shapely), sonst offen
@@ -12199,7 +12419,7 @@ def _d3_apply(job: dict, d: dict) -> str:
             if ax == 2 and len(parts) == 2:   # oberes Teil umdrehen: Schnittfläche liegt dann flach auf der Platte
                 parts[1].apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
             m = _d3_arrange(parts)
-        lab = f"Geschnitten bei {at:g} mm ({'XYZ'[ax]}, {keep})"
+        lab = f"Geschnitten bei {at:g} mm ({'XYZ'[ax]}, {keep}{', mit Zapfen' if pins else ''})"
     elif op == "repair":
         before = (bool(m.is_watertight), int(m.body_count))
         _d3_cleanup(m)
@@ -12292,8 +12512,9 @@ def _d3_apply(job: dict, d: dict) -> str:
         how = "sub" if d.get("art") == "sub" else "add"
         size = [_d3_num(d, k, 0.2, 2000) for k in ("sx", "sy", "sz")]
         pos = [_d3_num(d, k, -2000, 2000, 0) for k in ("px", "py", "pz")]
-        m = _d3_boolean(m, _d3_shape(kind, size, pos), how)
-        names = {"wuerfel": "Würfel", "zylinder": "Zylinder", "kugel": "Kugel", "kegel": "Kegel"}
+        m = _d3_boolean(m, _d3_shape(kind, size, pos, _d3_num(d, "wand", 0.2, 50, 2)), how)
+        names = {"wuerfel": "Würfel", "zylinder": "Zylinder", "kugel": "Kugel", "kegel": "Kegel", "pyramide": "Pyramide",
+                 "sechseck": "Sechseck", "prisma": "Prisma", "ring": "Ring", "rohr": "Rohr"}
         lab = f"{names.get(kind, 'Form')} {'abgezogen (Loch)' if how == 'sub' else 'hinzugefügt'}"
     elif op == "flatbottom":   # Unterseite gerade abschneiden (wackelt nicht, haftet besser)
         at = _d3_num(d, "bei", 0.05, 50, 0.5)
@@ -12306,6 +12527,69 @@ def _d3_apply(job: dict, d: dict) -> str:
             except Exception:  # noqa: BLE001
                 m = _d3_fill_loops(m.slice_plane([0, 0, lo[2] + at], [0, 0, 1]))
         lab = f"Boden {at:g} mm gerade geschnitten"
+    elif op == "text":
+        txt = str(d.get("text") or "").strip()
+        h = _d3_num(d, "hoehe", 2, 300, 8)
+        depth = _d3_num(d, "tiefe", 0.2, 30, 1)
+        how = "sub" if d.get("art") == "sub" else "add"
+        side = str(d.get("seite") or "oben")
+        if side not in ("oben", "vorne", "hinten", "links", "rechts", "unten"):
+            raise ValueError("Seite: oben, vorne, hinten, links, rechts oder unten")
+        tm = _d3_text_mesh(txt, h, depth)
+        px, py = _d3_num(d, "px", -2000, 2000, 0), _d3_num(d, "py", -2000, 2000, 0)
+        m = _d3_side_apply(m, side, lambda q: _d3_on_top(q, tm, px, py, how, depth))
+        lab = f"Text „{txt[:20]}“ {'graviert' if how == 'sub' else 'erhaben'} ({side})"
+    elif op == "drill":   # Loch an angetippter Stelle (oder mittig von oben durch)
+        dia = _d3_num(d, "durchmesser", 0.5, 200, 5)
+        depth = _d3_num(d, "tiefe", 0, 2000, 0)   # 0 = ganz durch
+        pt, nv = d.get("punkt"), d.get("normal")
+        if isinstance(pt, list) and len(pt) == 3 and isinstance(nv, list) and len(nv) == 3:
+            p0, n0 = np.asarray(pt, dtype=float), np.asarray(nv, dtype=float)
+        else:
+            p0, n0 = np.array([c[0] + _d3_num(d, "px", -2000, 2000, 0), c[1] + _d3_num(d, "py", -2000, 2000, 0), hi[2]]), np.array([0, 0, 1.0])
+        n0 /= np.linalg.norm(n0) or 1
+        L = depth or float(np.linalg.norm(m.extents)) * 2 + 2
+        cyl = trimesh.creation.cylinder(radius=dia / 2, height=L + 1, sections=48)
+        cyl.apply_translation([0, 0, -(L + 1) / 2 + 1])   # von 1 mm außen bis L nach innen
+        cyl.apply_transform(trimesh.geometry.align_vectors([0, 0, 1], n0))
+        cyl.apply_translation(p0)
+        m = _d3_boolean(m, cyl, "sub")
+        lab = f"Loch {dia:g} mm" + (f", {depth:g} mm tief" if depth else ", durch")
+    elif op == "offset":   # dicker / dünner (Wände verstärken)
+        mm_ = _d3_num(d, "mm", -10, 10)
+        if abs(mm_) < 0.01:
+            raise ValueError("0 mm ändert nichts.")
+        m.vertices = m.vertices + m.vertex_normals * mm_
+        lab = f"{abs(mm_):g} mm {'dicker' if mm_ > 0 else 'dünner'}"
+    elif op == "orient":
+        m.apply_transform(_d3_best_pose(m))
+        lab = "Beste Lage für den Druck"
+    elif op == "combine":
+        other = _scan_load(str(d.get("andere") or ""))
+        if not other or not (SCAN_DIR / other["id"] / "model.stl").exists():
+            raise ValueError("Das andere Modell gibt es nicht (oder es ist nicht fertig).")
+        o = _d3_load(other)
+        olo, ohi = o.bounds
+        if d.get("px") in (None, "") and d.get("py") in (None, ""):   # rechts daneben
+            o.apply_translation([hi[0] + 5 - olo[0], c[1] - (olo[1] + ohi[1]) / 2, lo[2] - olo[2]])
+        else:
+            o.apply_translation([c[0] + _d3_num(d, "px", -2000, 2000, 0) - (olo[0] + ohi[0]) / 2,
+                                 c[1] + _d3_num(d, "py", -2000, 2000, 0) - (olo[1] + ohi[1]) / 2,
+                                 lo[2] + _d3_num(d, "pz", -2000, 2000, 0) - olo[2]])
+        m = _d3_boolean(m, o, "add")
+        lab = f"„{other.get('name') or 'Modell'}“ dazu"
+    elif op == "mirrorcopy":
+        ax = _d3_axis(d)
+        cp = m.copy()
+        s = np.eye(4)
+        s[ax, ax] = -1
+        cp.apply_transform(s)
+        sh = [0.0, 0.0, 0.0]
+        sh[ax] = (hi[ax] - lo[ax]) + 5
+        cp.apply_translation(sh)
+        cp.apply_translation([0, 0, lo[2] - cp.bounds[0][2]])
+        m = trimesh.util.concatenate([m, cp])
+        lab = f"Gespiegelte Kopie daneben ({'XYZ'[ax]})"
     else:
         raise ValueError("Unbekannte Bearbeitung")
     _d3_commit(job, _d3_cleanup(m) if op not in ("hollow",) else m, lab)
@@ -12551,6 +12835,172 @@ async def d3_obj(sid: str):
                     headers={"Content-Disposition": f'attachment; filename="{safe}.obj"'})
 
 
+def _d3_new_job(m, name: str, engine: str = "datei", msg: str = "Geöffnet") -> dict:
+    """Neues Modell (eigene Datei, Vorlage oder Teil) anlegen."""
+    sid = _secrets.token_hex(6)
+    p = SCAN_DIR / sid
+    p.mkdir(parents=True, exist_ok=True)
+    job = {"id": sid, "name": name[:60] or "Modell", "engine": engine, "auto": False, "note": "", "status": "fertig", "progress": 100,
+           "created": time.time(), "done": time.time(), "images": 0, "files": []}
+    try:
+        _d3_write(job, m)
+        _shutil.copy2(p / "model.stl", p / "orig.stl")
+    except Exception:
+        _shutil.rmtree(p, ignore_errors=True)
+        raise
+    job["edited"] = False
+    d = job["dims_mm"]
+    job["msg"] = f"{msg}: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
+    _scan_save(job)
+    return job
+
+
+D3_TEMPLATES = {   # Vorlage -> (Name, Standardmaße x, y, z)
+    "wuerfel": ("Würfel", 20, 20, 20), "zylinder": ("Zylinder", 20, 20, 20), "kugel": ("Kugel", 20, 20, 20),
+    "kegel": ("Kegel", 20, 20, 20), "pyramide": ("Pyramide", 20, 20, 20), "sechseck": ("Sechseck", 20, 20, 10),
+    "ring": ("Ring", 30, 30, 5), "rohr": ("Rohr", 20, 20, 30), "prisma": ("Prisma", 20, 20, 20),
+    "schild": ("Schild", 80, 30, 3), "anhaenger": ("Schlüsselanhänger", 50, 20, 3), "box": ("Kiste", 60, 40, 30),
+    "untersetzer": ("Untersetzer", 90, 90, 4),
+}
+
+
+def _d3_template(kind: str, d: dict):
+    import trimesh  # noqa: PLC0415
+    if kind not in D3_TEMPLATES:
+        raise ValueError("Vorlagen: " + ", ".join(v[0] for v in D3_TEMPLATES.values()))
+    name, dx, dy, dz = D3_TEMPLATES[kind]
+    sx, sy, sz = (_d3_num(d, k, 0.5, 1000, v) for k, v in (("sx", dx), ("sy", dy), ("sz", dz)))
+    if kind in ("wuerfel", "zylinder", "kugel", "kegel", "pyramide", "sechseck", "ring", "rohr", "prisma"):
+        return name, _d3_shape(kind, [sx, sy, sz], [0, 0, 0], _d3_num(d, "wand", 0.4, 50, 2))
+    text = str(d.get("text") or "").strip()
+    if kind == "box":
+        w = _d3_num(d, "wand", 0.8, 20, 2)
+        outer = trimesh.creation.box(extents=[sx, sy, sz])
+        inner = trimesh.creation.box(extents=[sx - 2 * w, sy - 2 * w, sz])
+        inner.apply_translation([0, 0, w])
+        m = _d3_boolean(outer, inner, "sub")
+    elif kind == "untersetzer":
+        m = trimesh.creation.cylinder(radius=sx / 2, height=sz, sections=128)
+    else:   # Schild / Anhänger: Platte mit runden Ecken
+        r = min(sx, sy) * 0.2
+        try:
+            from shapely.geometry import box as _sbox  # noqa: PLC0415
+            m = trimesh.creation.extrude_polygon(_sbox(-sx / 2 + r, -sy / 2 + r, sx / 2 - r, sy / 2 - r).buffer(r, 16), sz)
+        except Exception:  # noqa: BLE001
+            m = trimesh.creation.box(extents=[sx, sy, sz])
+        if kind == "anhaenger":
+            hole = trimesh.creation.cylinder(radius=min(2.5, sy / 5), height=sz * 3, sections=48)
+            hole.apply_translation([-sx / 2 + sy / 2.5, 0, 0])
+            m = _d3_boolean(m, hole, "sub")
+    _d3_place(m)
+
+    def fit(tm, room_x, room_y):   # Text darf höchstens 85 % der Fläche füllen
+        k = min(1.0, room_x * 0.85 / max(1e-6, tm.extents[0]), room_y * 0.8 / max(1e-6, tm.extents[1]))
+        tm.apply_scale([k, k, 1])
+        return tm
+    if text:
+        if kind == "anhaenger":   # Text rechts neben dem Loch
+            room = sx - sy * 0.9
+            tm = fit(_d3_text_mesh(text, min(sy * 0.45, room / max(1, len(text)) * 1.35), 1), room, sy)
+            m = _d3_on_top(m, tm, sy * 0.45 - 0.5, 0, "add", 1.0)
+        else:
+            tm = fit(_d3_text_mesh(text, min(sy * 0.45, sx * 0.9 / max(1, len(text)) * 1.35), 1 if kind != "box" else 0.8),
+                     sx, sy if kind != "box" else sz)
+            m = _d3_on_top(m, tm, 0, 0, "add", 1.0) if kind != "box" else _d3_side_apply(m, "vorne", lambda q: _d3_on_top(q, tm, 0, 0, "sub", 0.8))
+        name = f"{name} {text}"
+    return name, m
+
+
+def _d3_split_bed(job: dict) -> list[dict]:
+    """Zu großes Modell in Teile schneiden, die aufs Druckbett passen. Jedes Teil wird ein eigenes Modell."""
+    m = _d3_load(job)
+    bed = D3_PRINTERS[_d3_settings()["drucker"]]["bed"]
+    lim = [bed[0] - 10, bed[1] - 10, bed[2] - 2]
+    ext = m.extents
+    n = [max(1, int(np.ceil(ext[i] / lim[i]))) for i in range(3)]
+    if n == [1, 1, 1]:
+        raise ValueError("Das Modell passt schon aufs Druckbett.")
+    if n[0] * n[1] * n[2] > 27:
+        raise ValueError(f"Das wären {n[0] * n[1] * n[2]} Teile. Lieber erst kleiner machen.")
+    mm = _d3_to_mf(m, close=True)
+    if mm is None:
+        raise ValueError("Zerlegen geht nur bei geschlossenen Modellen. Erst „Reparieren“.")
+    lo = m.bounds[0]
+    pieces = [mm]
+    for ax in range(3):
+        for k in range(1, n[ax]):
+            pos = float(lo[ax] + ext[ax] * k / n[ax])
+            nv = [0.0, 0.0, 0.0]
+            nv[ax] = 1.0
+            nxt = []
+            for q in pieces:
+                a, b = q.split_by_plane(nv, pos)
+                nxt += [x for x in (a, b) if not x.is_empty()]
+            pieces = nxt
+    out = []
+    for i, q in enumerate(pieces, 1):
+        part = _d3_cleanup(_d3_from_mf(q))
+        if len(part.faces) < 4:
+            continue
+        out.append(_d3_new_job(part, f"{job.get('name') or 'Modell'} – Teil {i}", "datei", f"Teil {i} von {len(pieces)}"))
+    return out
+
+
+# ---- welches Modell ist im Designer offen (für Sprachbefehle) ----
+_d3_active: dict = {"id": None, "open": False, "ts": 0.0}
+
+
+@app.post("/j/scan3d/aktiv")
+async def d3_active_set(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    sid = str(d.get("id") or "")
+    if sid and _scan_load(sid):
+        _d3_active.update(id=sid, open=bool(d.get("open", True)), ts=time.time())
+    else:
+        _d3_active.update(open=False, ts=time.time())
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/scan3d/neu")
+async def d3_new(request: Request):
+    """Neues Modell aus einer Vorlage (Würfel, Zylinder, Schild mit Text, Schlüsselanhänger, Kiste, ...)."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    try:
+        name, m = await asyncio.to_thread(_d3_template, str(d.get("vorlage") or "wuerfel"), d)
+        job = await asyncio.to_thread(_d3_new_job, m, str(d.get("name") or name), "neu", "Neu")
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Ging nicht: {str(exc)[:240]}"}, status_code=500)
+    emit("scan3d", _scan_public(job))
+    return JSONResponse(_d3_public(job))
+
+
+@app.post("/j/scan3d/{sid}/zerlegen")
+async def d3_split(sid: str):
+    try:
+        job = _d3_job(sid)
+        parts = await asyncio.to_thread(_d3_split_bed, job)
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Ging nicht: {str(exc)[:240]}"}, status_code=500)
+    for j in parts:
+        emit("scan3d", _scan_public(j))
+    return JSONResponse({"parts": [_d3_public(j) for j in parts]})
+
+
+@app.get("/j/scan3d/vorlagen")
+async def d3_templates():
+    return JSONResponse({k: {"name": v[0], "masse": list(v[1:])} for k, v in D3_TEMPLATES.items()})
+
+
 _D3_IMPORT = ("stl", "obj", "3mf", "ply", "off", "glb", "gltf")
 
 
@@ -12566,22 +13016,7 @@ def _d3_import(raw: bytes, ext: str, name: str) -> dict:
     elif max(m.extents) < 3:   # sehr wahrscheinlich in cm/Zoll/Meter gespeichert: auf 50 mm bringen
         m.apply_scale(50 / max(m.extents))
     _d3_cleanup(m)
-    sid = _secrets.token_hex(6)
-    p = SCAN_DIR / sid
-    p.mkdir(parents=True, exist_ok=True)
-    job = {"id": sid, "name": name, "engine": "datei", "auto": False, "note": "", "status": "fertig", "progress": 100,
-           "created": time.time(), "done": time.time(), "images": 0, "files": []}
-    try:
-        _d3_write(job, m)
-        _shutil.copy2(p / "model.stl", p / "orig.stl")
-    except Exception:
-        _shutil.rmtree(p, ignore_errors=True)
-        raise
-    job["edited"] = False
-    d = job["dims_mm"]
-    job["msg"] = f"Geöffnet: {d[0]:g} × {d[1]:g} × {d[2]:g} mm"
-    _scan_save(job)
-    return job
+    return _d3_new_job(m, name, "datei", "Geöffnet")
 
 
 @app.post("/j/scan3d/import")
@@ -12623,6 +13058,333 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Scanne ein Objekt
         return {"handled": True, "say": say, "display": say, "scan3d": True}
     return await _scan_prev_phase2(text, dev)
 
+
+# ---------------- 3D-Designer per Sprache ----------------
+# Wenn der Designer offen ist (oder der Satz "Modell", "3D", "Designer" enthält), versteht Jarvis Befehle wie
+# "Dreh es um 90 Grad", "Mach es 5 Zentimeter hoch", "Schneide es in der Mitte mit Zapfen", "Schreib Sven drauf",
+# "Bohr ein 5 mm Loch", "Neuer Schlüsselanhänger mit Text Sven", "Erstelle den G-Code mit PETG und Stützen".
+_D3_NUMW = {"null": 0, "ein": 1, "eins": 1, "eine": 1, "einen": 1, "einem": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5,
+            "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12, "fünfzehn": 15, "zwanzig": 20,
+            "dreißig": 30, "vierzig": 40, "fünfundvierzig": 45, "fünfzig": 50, "sechzig": 60, "siebzig": 70, "achtzig": 80,
+            "neunzig": 90, "hundert": 100, "einhundert": 100, "hundertzwanzig": 120, "hundertfünfzig": 150,
+            "hundertachtzig": 180, "zweihundert": 200, "dreihundert": 300}
+_D3_SHAPEW = {"würfel": "wuerfel", "quader": "wuerfel", "zylinder": "zylinder", "kugel": "kugel", "kegel": "kegel",
+              "pyramide": "pyramide", "sechseck": "sechseck", "ring": "ring", "öse": "ring", "rohr": "rohr", "prisma": "prisma"}
+_D3_TPLW = dict(_D3_SHAPEW, **{"schild": "schild", "namensschild": "schild", "schlüsselanhänger": "anhaenger",
+                               "anhänger": "anhaenger", "kiste": "box", "box": "box", "kästchen": "box", "untersetzer": "untersetzer"})
+_D3_WORDS = _re.compile(r"\b(modell\w*|3\s?d|designer|druck\w*|g[- ]?code|gcode|slice\w*|slicen)\b", _re.I)
+_D3_CMD = _re.compile(r"\b(dreh|spiegel|leg|skalier|größer|kleiner|groß|hoch|breit|schneid|halbier|reparier|flick|vereinfach|"
+                      r"glätt|glatt|feiner|unterteil|aushöhl|hohl|dicker|dünner|verstärk|sockel|standfuß|schreib|graviere|"
+                      r"präg|text|bohr|loch|füg|zerleg|teile|kopie|überhäng|prüf|druckbar|passt|rückgängig|wiederhol|"
+                      r"original|neu|erstell|bau|lage|einpass|bett|zoll|würfel|zylinder|kugel|ring|öse|boden|krümel|kopf|stell|höhl|"
+                      r"druck|mach|kiste|box|schild|anhänger|untersetzer|kegel|pyramide|rohr|zapfen|spiegel|mal\b)", _re.I)
+
+
+def _d3_nums(t: str) -> str:
+    t = _re.sub(r"(\d),(\d)", r"\1.\2", t)
+    t = _re.sub(r"\b(ein|zwei|drei|vier|fünf|sechs|zehn)mal\b", lambda m: f"{_D3_NUMW[m.group(1)]} mal", t)
+    return _re.sub(r"\b(" + "|".join(sorted(_D3_NUMW, key=len, reverse=True)) + r")\b", lambda m: str(_D3_NUMW[m.group(1)]), t)
+
+
+def _d3_mm(t: str, after: str = "") -> float | None:
+    """Erste Längenangabe (mm oder cm) im Text, optional nur nach einem Wort."""
+    m = _re.search((f"(?:{after}).*?" if after else "") + r"(\d+(?:\.\d+)?)\s*(mm|millimeter|cm|zentimeter|m\b|meter)", t)
+    if not m:
+        return None
+    num, unit = m.groups()[-2:]
+    v = float(num)
+    return v * 10 if unit in ("cm", "zentimeter") else v * 1000 if unit in ("m", "meter") else v
+
+
+def _d3_voice_target() -> dict | None:
+    sid = _d3_active.get("id")
+    if sid:
+        j = _scan_load(sid)
+        if j and j.get("status") == "fertig":
+            return j
+    best = None
+    if SCAN_DIR.is_dir():
+        for f in SCAN_DIR.glob("*/scan.json"):
+            j = _scan_load(f.parent.name)
+            if j and j.get("status") == "fertig" and (best is None or (j.get("created") or 0) > (best.get("created") or 0)):
+                best = j
+    return best
+
+
+def _d3_voice_parse(raw: str, job: dict | None) -> tuple[str, dict]:
+    """Satz -> (Art, Daten). Art: op (Bearbeitung), neu, zerlegen, slice, check, open, ov, drucker oder ''."""
+    t0 = " ".join(str(raw or "").split())
+    t0 = _re.sub(r"^(hey\s+)?jarvis[,:]?\s*", "", t0, flags=_re.I)
+    t = _d3_nums(t0.lower())
+    has = lambda p: _re.search(p, t) is not None  # noqa: E731
+    ax_of = lambda: "x" if has(r"\bx\b|x-achse|nach vorne|nach hinten|vorwärts|rückwärts|kipp") else "y" if has(r"\by\b|y-achse|zur seite|seitlich") else "z"  # noqa: E731
+
+    if has(r"\b(öffne|zeig|starte|geh)\w*\b.*\b(3\s?d[- ]?)?designer\b") and not _D3_CMD.search(_re.sub(r".*designer", "", t)):
+        return "open", {}
+    if has(r"\b(mein|der) drucker ist\b|\bich habe (einen|1) ender\b"):
+        for k, v in sorted(D3_PRINTERS.items(), key=lambda kv: -len(kv[0])):
+            key = k.replace("ender3", "ender 3 ").strip()
+            if key.replace(" ", "") in t.replace("-", "").replace(" ", ""):
+                return "drucker", {"drucker": k}
+        return "drucker", {"drucker": "ender3"}
+    if has(r"\brückgängig\b|\bmach das (wieder )?weg\b|\bzurücknehmen\b"):
+        return "op", {"op": "undo"}
+    if has(r"\bwiederhol"):
+        return "op", {"op": "redo"}
+    if has(r"\b(zurück )?zum original\b|\boriginal (wieder|zurück)|\balles zurück"):
+        return "op", {"op": "original"}
+    # Neues Modell aus Vorlage
+    mt = _re.search(r"\b(neu\w*|erstell\w*|mach\w*|bau\w*|druck\w* mir)\b.*?\b(" + "|".join(_D3_TPLW) + r")\b", t)
+    if mt and not has(r"\b(hinzu|dazu|drauf|darauf|anfügen|an das modell|ans modell)\b"):
+        d = {"vorlage": _D3_TPLW[mt.group(2)]}
+        tx = _re.search(r"\b(?:mit (?:dem )?(?:text|namen|aufschrift)|text|aufschrift)\s+[\"„“']?(.+?)[\"“”']?$", t0, _re.I)
+        if tx:
+            d["text"] = tx.group(1).strip(" .!")
+        dims = [float(x) * (10 if u in ("cm", "zentimeter") else 1) for x, u in _re.findall(r"(\d+(?:\.\d+)?)\s*(mm|millimeter|cm|zentimeter)", t)]
+        if dims:
+            name, dx, dy, dz = D3_TEMPLATES[d["vorlage"]]
+            if len(dims) >= 3:
+                d.update(sx=dims[0], sy=dims[1], sz=dims[2])
+            elif len(dims) == 2:
+                d.update(sx=dims[0], sy=dims[1])
+            else:
+                k = dims[0] / max(dx, dy, dz)
+                d.update(sx=dx * k, sy=dy * k, sz=dz * k)
+        return "neu", d
+    if has(r"\bzerleg|\bin (druckbare |mehrere )?teile\b|\bpasst nicht aufs\b"):
+        return "zerlegen", {}
+    if has(r"überh[aä]ng\w*.*\b(zeig|anzeig|rot|markier)|\b(zeig|markier)\w*.*überh[aä]ng"):
+        return "ov", {"on": not has(r"\b(aus|weg|nicht mehr)\b")}
+    # Text drauf
+    mt = _re.search(r"\b(?:schreib\w*|graviere?\w*|präg\w*|ritz\w*)\s+(?:den text\s+|das wort\s+)?[\"„“']?(.+?)[\"“”']?"
+                    r"(?:\s+(?:drauf|darauf|oben|oben drauf|vorne|vorne drauf|hinten|links|rechts|unten|rein|hinein|ein|auf das modell|aufs modell|in das modell|ins modell))*\s*[.!]?$", t0, _re.I)
+    if mt or has(r"\btext\b.*\b(drauf|darauf|vorne|oben)\b"):
+        txt = mt.group(1) if mt else _re.sub(r".*\btext\b\s*", "", t0, flags=_re.I)
+        txt = _re.sub(r"\s+(drauf|darauf|oben|vorne|hinten|links|rechts|unten|rein|hinein)\b.*$", "", txt, flags=_re.I)
+        txt = _re.sub(r"\s+(mit\s+)?(\d+(?:[.,]\d+)?|" + "|".join(_D3_NUMW) + r")\s*(mm|millimeter|cm|zentimeter)\b.*$", "", txt, flags=_re.I)
+        txt = txt.strip(" .!\"„“")
+        side = next((s for s in ("vorne", "hinten", "links", "rechts", "unten") if has(rf"\b{s}\b")), "oben")
+        d = {"op": "text", "text": txt, "seite": side, "art": "sub" if has(r"\bgravier|\bein(ritz|gravier)|\brein\b|\bhinein\b|vertieft") else "add"}
+        h = _d3_mm(t, r"(groß|hoch|höhe|schrift)") or _d3_mm(t)
+        if h:
+            d["hoehe"] = h
+        return "op", d
+    if has(r"\bbohr\w*|\bloch\b|\blöcher\b") and not has(r"löcher (zu|schließen|stopfen|füllen)"):
+        d = {"op": "drill", "durchmesser": _d3_mm(t) or 5}
+        tf = _re.search(r"(\d+(?:\.\d+)?)\s*(mm|millimeter|cm|zentimeter)\s+tief", t)
+        if tf:
+            d["tiefe"] = float(tf.group(1)) * (10 if tf.group(2) in ("cm", "zentimeter") else 1)
+            d["durchmesser"] = _d3_mm(t.replace(tf.group(0), "")) or 5
+        return "op", d
+    ms = _re.search(r"\b(" + "|".join(_D3_SHAPEW) + r")\b", t)
+    if ms and has(r"\b(hinzu|dazu|drauf|darauf|anfügen|setz|pack|füg)"):
+        kind = _D3_SHAPEW[ms.group(1)]
+        s = _d3_mm(t) or (12 if ms.group(1) == "öse" else 10)
+        d = {"op": "shape", "form": kind, "art": "add", "sx": s, "sy": s, "sz": s / 4 if kind == "ring" else s}
+        if job and job.get("dims_mm"):
+            dz = job["dims_mm"][2]
+            d.update(px=0, py=0, pz=dz - 0.5)   # oben drauf, mittig
+            if ms.group(1) == "öse":   # Öse am Rand, flach auf der Platte
+                d.update(px=job["dims_mm"][0] / 2 + s / 2 - 2, pz=0, sz=min(3, dz))
+        return "op", d
+    if has(r"\bprüf\w*|\bdruckbar\b|\bwie (groß|schwer|hoch|breit)\b|\bpasst (es|das)\b|\bwie viel\w* (material|filament)"):
+        return "check", {}
+    if has(r"\bdreh\w*|\bauf den kopf\b|\bkopfüber\b|\bumdrehen\b"):
+        if has(r"auf den kopf|kopfüber|umdrehen"):
+            return "op", {"op": "rotate", "achse": "x", "grad": 180}
+        g = _re.search(r"(-?\d+(?:\.\d+)?)\s*grad", t)
+        deg = float(g.group(1)) if g else 90.0
+        if has(r"\brechts\b|im uhrzeigersinn"):
+            deg = -abs(deg)
+        return "op", {"op": "rotate", "achse": ax_of(), "grad": deg}
+    if has(r"gespiegelte kopie|spiegelkopie|\bpaar\b.*\b(links|rechts)"):
+        return "op", {"op": "mirrorcopy", "achse": "x"}
+    if has(r"\bspiegel\w*"):
+        return "op", {"op": "mirror", "achse": "z" if has(r"\bz\b|oben nach unten") else "y" if has(r"\by\b|vorne nach hinten") else "x"}
+    if has(r"beste lage|optimal\w* (hin)?leg|richtig hinleg|wenig\w* stützen|ohne stützen druckbar"):
+        return "op", {"op": "orient"}
+    if has(r"\bflach\b|\bhinleg|\bleg\w* (es |das modell )?hin\b"):
+        return "op", {"op": "layflat"}
+    if has(r"\bboden\b.*\b(gerade|flach|eben)|\b(gerade|flach|eben)\w* boden"):
+        return "op", {"op": "flatbottom", "bei": _d3_mm(t) or 0.5}
+    if has(r"\bschneid\w*|\bhalbier\w*|\bdurchschneid|\bteil\w* (es|das modell) in der mitte"):
+        dims = (job or {}).get("dims_mm") or [0, 0, 0]
+        ax = "x" if has(r"senkrecht|längs|von oben nach unten") else "y" if has(r"\bquer\b|von vorne nach hinten") else ax_of()
+        i = {"x": 0, "y": 1, "z": 2}[ax]
+        at = _d3_mm(t, r"\b(bei|auf|in)\b") or _d3_mm(t)
+        if at is None:
+            pc = _re.search(r"(\d+)\s*prozent", t)
+            at = dims[i] * (float(pc.group(1)) / 100 if pc else 0.5)
+        keep = "unten" if has(r"\boben weg|nur (den |das )?unte|unte\w* (teil )?behalt") else "oben" if has(r"\bunten weg|nur (den |das )?obe|obe\w* (teil )?behalt") else "beide"
+        return "op", {"op": "cut", "achse": ax, "bei": round(at, 2), "behalten": keep,
+                      "zapfen": has(r"zapfen|stecker|steck\w*|dübel|verbind")}
+    if has(r"\breparier\w*|\bflick\w*|löcher (zu|schließen|stopfen|füllen)|\bmach\w* .*\bdicht\b"):
+        return "op", {"op": "repair"}
+    if has(r"krümel|kleine teile|nur (das )?größte teil|lose teile"):
+        return "op", {"op": "largest"}
+    if has(r"\bvereinfach\w*|weniger dreiecke"):
+        pc = _re.search(r"(\d+)\s*prozent", t)
+        return "op", {"op": "simplify", "prozent": float(pc.group(1)) if pc else 50}
+    if has(r"\bglätt\w*|\bglatt\w*"):
+        return "op", {"op": "smooth", "stufe": 4 if has(r"stark|sehr|viel") else 1 if has(r"leicht|bisschen|wenig") else 2}
+    if has(r"\bfeiner\b|\bunterteil"):
+        return "op", {"op": "subdivide"}
+    if has(r"\baushöhl\w*|\bhohl\b|\bhöhl\w* .*\baus\b"):
+        return "op", {"op": "hollow", "wand": _d3_mm(t) or 2}
+    if has(r"\bdicker\b|\bdünner\b|\bverstärk\w*"):
+        v = _d3_mm(t) or 1
+        return "op", {"op": "offset", "mm": -v if has(r"\bdünner\b") else v}
+    if has(r"\bsockel\b|\bstandfuß\b|\bfuß\b"):
+        return "op", {"op": "base", "form": "eckig" if has(r"eckig|quadrat|rechteck") else "rund", "hoehe": _d3_mm(t) or 3, "rand": 3}
+    if has(r"aufs? (das )?(druck)?bett|einpass|passend (für|auf) den drucker|so groß wie (möglich|es geht)"):
+        return "op", {"op": "fit", "auch_groesser": 1}
+    if has(r"\bzoll\b|\binch\b"):
+        return "op", {"op": "scale", "prozent": 2540}
+    if has(r"doppelt so groß|verdoppel"):
+        return "op", {"op": "scale", "prozent": 200}
+    if has(r"halb so groß|halbe größe"):
+        return "op", {"op": "scale", "prozent": 50}
+    pc = _re.search(r"(\d+(?:\.\d+)?)\s*prozent", t)
+    if pc and has(r"größ|klein|skalier|groß"):
+        p = float(pc.group(1))
+        return "op", {"op": "scale", "prozent": p if not has(r"größer|kleiner") else 100 + p if has(r"größer") else 100 - p}
+    v = _d3_mm(t)
+    if v and has(r"\b(hoch|höhe|breit|breite|lang|länge|tief|tiefe|groß|größe)\b"):
+        dims = (job or {}).get("dims_mm") or [1, 1, 1]
+        key = "z" if has(r"\bhoch|höhe") else "y" if has(r"\btief") else "x" if has(r"\bbreit|lang|länge") else "xyz"[int(np.argmax(dims))]
+        return "op", {"op": "scale", key: v, "gleich": not has(r"nur (die )?(höhe|breite|länge|tiefe)|\bnur\b")}
+    if has(r"\bgrößer\b"):
+        return "op", {"op": "scale", "prozent": 120}
+    if has(r"\bkleiner\b"):
+        return "op", {"op": "scale", "prozent": 80}
+    if has(r"\b(g[- ]?code|gcode|slice\w*|slicen|zum drucken|druck\w*)\b") and not has(r"\bprüf"):
+        d: dict = {}
+        for mat in D3_MATERIALS:
+            if has(rf"\b{mat.lower()}\b"):
+                d["material"] = mat
+        if has(r"\bfein\w*|genau\w*|hohe qualität"):
+            d["qualitaet"] = "fein"
+        elif has(r"\bschnell\w*|grob\w*|entwurf"):
+            d["qualitaet"] = "schnell"
+        f = _re.search(r"(\d+)\s*prozent\s*füll|füllung\s*(?:von\s*)?(\d+)", t)
+        if f:
+            d["fuellung"] = int(f.group(1) or f.group(2))
+        if has(r"ohne stütz|keine stütz|stützen aus"):
+            d["stuetzen"] = "aus"
+        elif has(r"stütz\w* (nur )?vom (druck)?bett"):
+            d["stuetzen"] = "bett"
+        elif has(r"\bmit stütz|stützen an|\bstützen\b"):
+            d["stuetzen"] = "auto"
+        if has(r"ohne (haftrand|brim)"):
+            d["haftrand"] = False
+        elif has(r"haftrand|brim"):
+            d["haftrand"] = True
+        k = _re.search(r"(\d+)\s*(mal|stück|kopien|exemplare)", t)
+        if k:
+            d["kopien"] = int(k.group(1))
+        return "slice", d
+    if has(r"\bprüf\w*|\bdruckbar\b|\bwie (groß|schwer|hoch|breit)\b|\bpasst (es|das)\b|\bwie viel\w* (material|filament)"):
+        return "check", {}
+    return "", {}
+
+
+async def _d3_voice(text: str, dev: str) -> dict | None:
+    t = (text or "").lower()
+    designer_open = bool(_d3_active.get("open")) and time.time() - float(_d3_active.get("ts") or 0) < 6 * 3600
+    if not designer_open and not _D3_WORDS.search(t):
+        return None
+    if not _D3_CMD.search(t) and not _re.search(r"designer|g[- ]?code|gcode|slice", t):
+        return None
+    job = _d3_voice_target()
+    kind, d = _d3_voice_parse(text, job)
+    if not kind:
+        return None
+    # Ohne offenen Designer nur bei klar gemeinten Modell-Befehlen (sonst bleibt "Druck" usw. bei anderen Funktionen)
+    if not designer_open and kind not in ("open", "neu", "drucker") and not _re.search(r"modell|3\s?d|designer|g[- ]?code|gcode|slice", t):
+        return None
+    out = lambda say, **cl: {"handled": True, "say": say, "display": say, "d3": cl}  # noqa: E731
+    if kind == "drucker":
+        cur = _d3_settings()
+        cur.update(d)
+        _kv_set("drucker3d", cur)
+        return out(f"Alles klar, {USER_TITLE}: Drucker ist jetzt {D3_PRINTERS[d['drucker']]['name']}.", id=job and job["id"], tab="print")
+    if kind == "neu":
+        try:
+            name, m = await asyncio.to_thread(_d3_template, d["vorlage"], d)
+            nj = await asyncio.to_thread(_d3_new_job, m, name, "neu", "Neu")
+        except ValueError as exc:
+            return out(f"Das ging nicht: {exc}")
+        emit("scan3d", _scan_public(nj))
+        _d3_active.update(id=nj["id"], open=True, ts=time.time())
+        dd = nj["dims_mm"]
+        return out(f"{name} ist fertig, {dd[0]:g} mal {dd[1]:g} mal {dd[2]:g} Millimeter. Ich öffne das Modell im Designer.",
+                   id=nj["id"], open=True, reload=True)
+    if not job:
+        return out(f"Es gibt noch kein fertiges 3D-Modell, {USER_TITLE}. Sag zum Beispiel „Neuer Würfel 20 Millimeter“.")
+    sid = job["id"]
+    if kind == "open":
+        _d3_active.update(id=sid, open=True, ts=time.time())
+        return out(f"Ich öffne „{job.get('name') or 'das Modell'}“ im 3D-Designer.", id=sid, open=True)
+    if kind == "ov":
+        return out("Überhänge sind rot markiert." if d["on"] else "Überhänge ausgeblendet.", id=sid, open=True, ov=d["on"], tab="opt")
+    if kind == "zerlegen":
+        try:
+            parts = await asyncio.to_thread(_d3_split_bed, job)
+        except ValueError as exc:
+            return out(str(exc), id=sid)
+        for j in parts:
+            emit("scan3d", _scan_public(j))
+        return out(f"In {len(parts)} Teile zerlegt. Jedes Teil ist ein eigenes Modell unter „Meine Modelle“, das erste öffne ich.",
+                   id=parts[0]["id"] if parts else sid, open=True, reload=True)
+    if kind == "check":
+        c = await asyncio.to_thread(_d3_check, job)
+        dm = c["dims"]
+        say = (f"„{job.get('name') or 'Modell'}“ ist {dm[0]:g} mal {dm[1]:g} mal {dm[2]:g} Millimeter"
+               + (f", voll gedruckt etwa {c['weight_full_g']:g} Gramm" if c.get("weight_full_g") else "")
+               + (". Es ist geschlossen und druckbar" if c["watertight"] else ". Es hat noch Löcher, sag „Reparieren“")
+               + (". Es passt aufs Druckbett." if c["fits"] else ". Es ist zu groß fürs Druckbett, sag „Aufs Bett einpassen“ oder „Zerlegen“.")
+               + (f" {c['overhang_pct']:g} Prozent hängen über, dafür Stützen anschalten oder „beste Lage“." if c["overhang_pct"] > 5 else ""))
+        return out(say, id=sid, open=True, tab="opt")
+    lock = _d3_locks.setdefault(sid, asyncio.Lock())
+    if kind == "slice":
+        if d:
+            cur = _d3_settings()
+            cur.update(d)
+            _kv_set("drucker3d", cur)
+        async with lock:
+            try:
+                info = await _d3_slice(job, _d3_settings())
+            except ValueError as exc:
+                return out(str(exc), id=sid, open=True, tab="print")
+            job["slice"] = info
+            _scan_save(job)
+        return out(f"Der G-Code ist fertig: Druckzeit {info.get('time', 'unbekannt')}, etwa {info.get('gramm', 0):g} Gramm "
+                   f"{info.get('material', '')}. Tipp auf „Auf SD-Karte speichern“.", id=sid, open=True, reload=True, tab="print")
+    async with lock:
+        try:
+            job = _d3_job(sid)
+            lab = await asyncio.to_thread(_d3_apply, job, d)
+        except ValueError as exc:
+            return out(f"Das ging nicht: {exc}", id=sid, open=True)
+        except Exception as exc:  # noqa: BLE001
+            return out(f"Das ging nicht: {str(exc)[:160]}", id=sid, open=True)
+        _scan_save(job)
+    emit("scan3d", _scan_public(job))
+    dm = job.get("dims_mm") or [0, 0, 0]
+    tab = {"cut": "cut", "flatbottom": "cut", "repair": "opt", "largest": "opt", "simplify": "opt", "smooth": "opt", "subdivide": "opt",
+           "text": "add", "drill": "add", "shape": "add", "base": "add", "hollow": "add", "offset": "add", "mirrorcopy": "form"}.get(d.get("op"), "form")
+    return out(f"Erledigt: {lab}. Jetzt {dm[0]:g} mal {dm[1]:g} mal {dm[2]:g} Millimeter.", id=sid, open=True, reload=True, tab=tab)
+
+
+_d3_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - 3D-Designer per Sprache (vor dem 3D-Scan prüfen)
+    try:
+        r = await _d3_voice(text, dev)
+    except Exception as exc:  # noqa: BLE001
+        r = {"handled": True, "say": f"Beim 3D-Designer ging etwas schief: {str(exc)[:160]}", "display": f"3D-Designer: {exc}"}
+    return r if r else await _d3_prev_phase2(text, dev)
 
 # =====================================================================
 # Werkstatt: Jarvis baut sich selbst neue Funktionen
@@ -14569,7 +15331,7 @@ async def local_pc(request: Request):
 
 
 # ---------------- Werkzeuge: Jarvis ----------------
-_CLIENT_KEYS = ("weltblick", "scan3d", "plugin_page", "plugin_name", "listen", "voice_enroll", "briefing", "show")
+_CLIENT_KEYS = ("weltblick", "scan3d", "plugin_page", "plugin_name", "listen", "voice_enroll", "briefing", "show", "d3")
 
 
 @_tool("befehl", "Einen Jarvis-Befehl so ausführen, als hätte der Nutzer ihn gesagt (Text): Notizen und Aufgaben, Mails lesen oder "
@@ -14589,6 +15351,21 @@ async def _t_befehl(a, ctx):
     if cl:
         out["_client"] = cl
     return out
+
+
+@_tool("designer3d", "3D-Designer: das offene 3D-Modell bearbeiten oder drucken. aktion ist ein deutscher Befehl wie "
+                     "'dreh es um 90 grad', 'mach es 50 mm hoch', 'schneide es in der mitte mit zapfen', 'schreib Sven drauf', "
+                     "'bohr ein 5 mm loch', 'reparieren', 'vereinfachen', 'sockel', 'beste lage', 'zerlegen', 'prüfen', "
+                     "'neuer schlüsselanhänger mit text Sven', 'erstelle den g-code mit petg und stützen', 'rückgängig'.",
+       {"aktion": ("text", True, "der Befehl auf Deutsch")}, "normal")
+async def _t_designer3d(a, ctx):
+    txt = str(a.get("aktion") or "")
+    if not _D3_WORDS.search(txt.lower()):
+        txt = "Modell: " + txt   # Werkzeug ist immer fürs Modell gemeint
+    r = await _d3_voice(txt, ctx.get("dev", "?"))
+    if not r:
+        return {"fehler": "Diesen Designer-Befehl verstehe ich nicht. Beispiele: drehen, skalieren, schneiden, Text, Loch, reparieren, G-Code."}
+    return {"ergebnis": r.get("say"), "_client": {"d3": r.get("d3")}}
 
 
 def _iso_ts(s: str) -> float | None:
