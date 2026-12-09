@@ -11302,7 +11302,7 @@ const AND = (() => {
           <div class="an-row"><button class="small-btn go" data-act="an-tab" data-tab="setup">Zur Einrichtung</button></div></div>`)
       + handysCard(st, sy)
       + (!(st.handys || []).length ? "" : `<div class="an-card"><h4>Version und Bildschirm${nm ? " · " + E(nm) : ""}</h4>${sy.installiert ? `
-          <div class="an-row"><label>Version <select id="an-ver">${(sy.versionen || []).map(v => `<option value="${v}"${v === curV ? " selected" : ""}>Android ${v.split(".")[0]}</option>`).join("")}</select></label>
+          <div class="an-row"><label>Version <select id="an-ver">${(sy.versionen || []).map(v => `<option value="${v}"${v === curV ? " selected" : ""}>${"Android " + String(v).replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")}</option>`).join("")}</select></label>
             <label>Bildschirm <select id="an-scrsel">${(sy.bildschirme || []).map(x => `<option value="${x.id}"${curS && curS.id === x.id ? " selected" : ""}>${E(x.n)}</option>`).join("")}<option value="eigen"${curS ? "" : " selected"}>Eigene Größe…</option></select></label></div>
           <div class="an-row" id="an-own"${curS ? " hidden" : ""}><label>Breite <input type="number" id="an-w" value="${E(sy.width || 720)}"></label><label>Höhe <input type="number" id="an-h" value="${E(sy.height || 1280)}"></label><label>dpi <input type="number" id="an-dpi" value="${E(sy.dpi || 320)}"></label></div>
           <div class="an-row"><button class="small-btn go" data-act="an-sys">Umstellen</button><span id="an-sys-st" class="${sy.state === "error" ? "bad" : sy.state === "running" ? "ok" : "hint"}">${E(sy.msg || "")}</span></div>
@@ -11358,7 +11358,7 @@ const AND = (() => {
     const can = hs.length < max;
     return `<div class="an-card" id="an-new"><h4>Handys (${hs.length} von ${max})</h4>${rows || '<div class="hint" style="margin:4px 0 8px">Noch kein Handy. Lege hier das erste an (oder sag „Lege ein Android-Handy an“).</div>'}
       ${!st.multi && sy.installiert ? '<div class="hint">Für weitere Handys das Einrichtungs-Skript (Reiter „Server“) einmal neu als root ausführen.</div>' : ""}
-      ${can ? `<div class="an-row"><label>Neues Handy mit <select id="an-hver">${(sy.versionen || ["13.0.0"]).map(v => `<option value="${v}"${v === "13.0.0" ? " selected" : ""}>Android ${v.split(".")[0]}</option>`).join("")}</select></label>
+      ${can ? `<div class="an-row"><label>Neues Handy mit <select id="an-hver">${(sy.versionen || ["13.0.0"]).map(v => `<option value="${v}"${v === "13.0.0" ? " selected" : ""}>${"Android " + String(v).replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")}</option>`).join("")}</select></label>
         <input type="text" id="an-hnm" placeholder="Name (optional), z. B. Testhandy"><button class="small-btn go" data-act="an-hnew">＋ Anlegen</button></div>` : ""}
       <div class="hint">Jedes Handy hat eigene Apps, Daten, Version und Bildschirm. Jedes braucht etwa 1,5–2 GB Arbeitsspeicher auf dem Server.
         ${hs.some(x => x.mit_amp) || (!hs.length && st.multi) ? "Die Handys starten und stoppen mit AMP (auch nach einem Absturz) und werden beim AMP-Update aktualisiert. Von Hand ausgeschaltete bleiben aus." : "Damit die Handys mit AMP starten, stoppen und sich aktualisieren: das Einrichtungs-Skript einmal neu ausführen."}
@@ -11463,7 +11463,7 @@ const AND = (() => {
     if (a === "an-sys") {
       const scr = $("#an-scrsel").value, body = { version: $("#an-ver").value, screen: scr === "eigen" ? "" : scr };
       if (scr === "eigen") Object.assign(body, { w: +$("#an-w").value, h: +$("#an-h").value, dpi: +$("#an-dpi").value });
-      if (!(await jConfirm(`Android startet mit Android ${body.version.split(".")[0]} neu. Das dauert 1–3 Minuten.`, { title: "Umstellen?", ok: "Umstellen" }))) return;
+      if (!(await jConfirm(`Android startet mit Android ${body.version.replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")} neu. Das dauert 1–3 Minuten.`, { title: "Umstellen?", ok: "Umstellen" }))) return;
       const j = await post("/j/android/system", body); if (res(j, "Wird umgestellt…")) { stopLive(); setTimeout(renderHandys, 1500); } return;
     }
     /* Tests */
@@ -11827,7 +11827,7 @@ const WIN = (() => {
       <div class="hint">Jeder PC hat eigene Programme, Daten, Windows-Version und Größe. Die PCs starten und stoppen mit AMP (auch nach einem Absturz) und werden beim AMP-Update aktualisiert. Von Hand ausgeschaltete bleiben aus.</div></div>`;
     const form = `<div class="wn-card"><h4>${p ? "Einstellungen" : "Neuer Windows-PC"}</h4>
         <div class="wn-row"><label>Name <input type="text" id="wn-name" value="${E(p ? p.name : "")}" placeholder="z. B. Test-PC"></label></div>
-        <div class="wn-row"><label>Windows <select id="wn-ver">${(st.versionen || []).map(v => `<option value="${v.id}"${v.id === cur.version ? " selected" : ""}>${E(v.n)} · Test ${v.tage} Tage · ${v.gb} GB Download</option>`).join("")}</select></label></div>
+        <div class="wn-row"><label>Windows <select id="wn-ver">${(st.versionen || []).map(v => `<option value="${v.id}"${v.id === cur.version ? " selected" : ""}>${E(v.n)} · ${v.lizenz ? "eigener Lizenzschlüssel nötig" : v.tage ? `Test ${v.tage} Tage` : "frei"} · ${v.gb} GB Download</option>`).join("")}</select></label></div>
         <div class="wn-row"><label>Größe <select id="wn-size"><option value="">eigene Werte</option>${(st.groessen || []).map(g => `<option value="${g.id}"${+g.ram === +cur.ram && +g.cpus === +cur.cpus && +g.disk === +cur.disk ? " selected" : ""}>${E(g.n)}</option>`).join("")}</select></label></div>
         <div class="wn-row"><label>RAM GB <input type="number" id="wn-ram" min="1" max="256" value="${cur.ram}"></label><label>Kerne <input type="number" id="wn-cpus" min="1" max="${+(st.host || {}).cpus || 64}" value="${cur.cpus}"></label>
           <label>Platte GB <input type="number" id="wn-disk" min="16" max="4096" value="${cur.disk}"></label></div>
@@ -11844,7 +11844,7 @@ const WIN = (() => {
       ${form}
       <div class="wn-card"><h4>Zurücksetzen und Löschen</h4><div class="wn-row"><button class="small-btn warn" data-act="wn-power" data-a="reset">Zurücksetzen (alles löschen, neu installieren)</button><button class="small-btn warn" data-act="wn-power" data-a="delete">PC löschen</button>
           ${p.laeuft ? '<button class="small-btn" data-act="wn-agent">Jarvis-Agent in Windows aktualisieren</button>' : ""}</div>
-        <div class="hint">Testversionen laufen ${p.test_tage} Tage. Danach „Zurücksetzen“: Das löscht alle Daten dieses PCs (alle Windows-Versionen und den geteilten Ordner) und installiert neu. Einstellungen bleiben.</div></div>`;
+        <div class="hint">${p.lizenz ? "Diese Version braucht deinen eigenen Lizenzschlüssel (in Windows unter Einstellungen → Aktivierung eingeben). „Zurücksetzen“:" : p.test_tage ? `Testversionen laufen ${p.test_tage} Tage. Danach „Zurücksetzen“:` : "„Zurücksetzen“:"} Das löscht alle Daten dieses PCs (alle Windows-Versionen und den geteilten Ordner) und installiert neu. Einstellungen bleiben.</div></div>`;
     bindForm(); $("#wn-std").onchange = async e => { await jpost("/j/windows/settings", { standard: e.target.checked ? p.pc : 0 }, "PUT"); await status(); };
     if (p.laeuft) {
       const j = await (await fetch(`/j/windows/${p.pc}/info`, { cache: "no-store" })).json().catch(() => ({ fehler: "Server nicht erreichbar" }));
@@ -12098,7 +12098,7 @@ try { renderSheet(); } catch {}
 </style>
 <script>
 "use strict";
-/* ================= Linux-PCs (Simulation auf dem Server, qemux/qemu mit Ubuntu/Debian) =================
+/* ================= Linux-PCs (Simulation auf dem Server, qemux/qemu mit Ubuntu, Debian, Fedora, Rocky, Alma, CentOS, openSUSE, Arch) =================
    Bis zu 5 PCs. Bildschirm: Bilder vom Server (VNC), Maus, Mausrad und Tastatur mit echten Tastencodes (deutsche Tastatur passt).
    Dazu Programme (apt, eigene .deb-Datei), Langzeittests, Version/Größe/Auflösung, Machbarkeit und Einrichtung.
    Alles geht auch per Sprache ohne dieses Fenster. */
@@ -12209,7 +12209,7 @@ const LNX = (() => {
   /* ---------- Reiter ---------- */
   function needPc(B) {
     const p = pcInfo();
-    if (!p) { B.innerHTML = `<div class="dv-empty"><b>Noch kein Linux-PC</b>Lege den ersten PC an. Linux (Ubuntu oder Debian) lädt und richtet sich dann selbst ein (10–20 Minuten).
+    if (!p) { B.innerHTML = `<div class="dv-empty"><b>Noch kein Linux-PC</b>Lege den ersten PC an. Linux (z. B. Ubuntu, Debian, Fedora, openSUSE oder Arch) lädt und richtet sich dann selbst ein (10–20 Minuten).
       <div class="lx-row"><button class="small-btn go" data-act="lx-new">＋ Ersten PC anlegen</button></div></div>`; return null; }
     return p;
   }
@@ -12244,8 +12244,8 @@ const LNX = (() => {
       B.innerHTML = `<div class="lx-card"><h4>Programm installieren</h4>
           <div class="lx-row"><input type="text" id="lx-find" placeholder="Name, z. B. Firefox, VLC, GIMP, LibreOffice"><button class="small-btn" data-act="lx-search">Suchen</button><button class="small-btn go" data-act="lx-inst">Installieren</button></div>
           <div id="lx-hits"></div>
-          <div class="lx-row"><label class="small-btn" style="cursor:pointer">Datei hochladen (.deb, AppImage …)…<input type="file" id="lx-file" hidden></label></div>
-          <div class="hint">Programme kommen aus den Paketquellen (apt) von Ubuntu bzw. Debian. Per Sprache: „Installiere VLC auf dem Linux-PC“.</div></div>
+          <div class="lx-row"><label class="small-btn" style="cursor:pointer">Datei hochladen (.deb, .rpm, AppImage …)…<input type="file" id="lx-file" hidden></label></div>
+          <div class="hint">Programme kommen aus den Paketquellen der Linux-Version (apt, dnf, zypper oder pacman). Per Sprache: „Installiere VLC auf dem Linux-PC“.</div></div>
         <div class="lx-card"><h4>Anwendungsmenü</h4><div class="lx-list" id="lx-apps"><span class="hint">Lade…</span></div></div>
         <div class="lx-card"><h4>Installierte Pakete (von Hand)</h4><div class="lx-list" id="lx-progs"><span class="hint">Lade…</span></div></div>`;
       $("#lx-find").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("lx-search"); } };
@@ -12356,7 +12356,7 @@ const LNX = (() => {
       <details><summary>Technik: Verbindung zum Server</summary><div class="dv-diag">Auftragsordner: ${E(dg.ordner || "?")}<br>Jarvis läuft als ${E(dg.benutzer || "?")}:${E(dg.gruppe || "?")}${dg.container ? " · im Container" : ""}<br>${E(dg.text || "")}</div>
         <div class="lx-row"><input type="text" id="lx-hosts" value="${E((S.st.hosts) || "")}" placeholder="Adressen: jarvis-lx{n}, 127.0.0.1, 172.17.0.1"><button class="small-btn" data-act="lx-hosts">Speichern</button></div>
         <span class="hint">Adressen leer = Standard. {n} = Nummer des PCs. Die erste, die antwortet, gilt.</span></details>
-      <div class="hint">Bildschirm und Agent sind nur intern erreichbar, nicht aus dem Internet. Ubuntu und Debian sind freie Software, ohne Ablaufzeit.</div></div>`;
+      <div class="hint">Bildschirm und Agent sind nur intern erreichbar, nicht aus dem Internet. Alle Linux-Versionen sind freie Software, ohne Ablaufzeit.</div></div>`;
     if (!ok) S.sysTimer = setTimeout(async () => {   // selbst weiterprüfen, bis der Umschalter antwortet
       if (S.tab !== "setup" || $("#lnx-dlg").hidden) return;
       await status(); if (S.st.installiert) { toast("Linux-Server ist eingerichtet"); sfx("confirm"); } renderSetup();

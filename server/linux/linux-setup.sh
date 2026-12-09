@@ -78,7 +78,7 @@ echo "  Jarvis: Prozess $PID, Benutzer $JU, Gruppe $JG$(grep -qE '[0-9a-f]{64}' 
 echo "  Auftragsordner: $CTL"
 
 echo "[3/4] Jarvis-Agent fuer Linux laden"
-for f in agent.py; do
+for f in agent.py desktop-setup.sh; do
   if curl -fsSL "$RAW/$f" -o "/usr/local/share/jarvis-linux/$f.tmp"; then
     mv -f "/usr/local/share/jarvis-linux/$f.tmp" "/usr/local/share/jarvis-linux/$f"
   else
@@ -108,7 +108,7 @@ if [[ ! -d $CTL || -L $CTL || "$(stat -c %u "$CTL")" != 0 || "$(realpath "$CTL")
 fi
 RAW="${JARVIS_RAW:-https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/linux}"
 IMG="${JARVIS_LINUX_IMAGE:-qemux/qemu}"
-VERSIONS=" u24 u22 d13 d12 "
+VERSIONS=" u26 u24 u22 d13 d12 fed r10 r9 a10 a9 c10 tw arch "
 
 # Schreiben in den Auftragsordner (Jarvis darf dort Dateien anlegen): immer neue Datei (mktemp) und umbenennen,
 # so folgt root nie einem Verweis, den jemand dort abgelegt hat.
@@ -157,33 +157,47 @@ qtool() {  # Werkzeug aus dem Container-Abbild (qemu-img, xorriso), Ordner $1 is
   local dir=$1; shift
   docker run --rm --network none --entrypoint "$1" -v "$dir:/w" "$IMG" "${@:2}"
 }
-image_url() {  # offizielle Cloud-Abbilder (mit Pruefsumme)
+pick() {  # pick <Ordner-URL> <Muster>: neueste passende Datei aus der Ordnerliste des Servers
+  curl -fsSL "$1/" 2>/dev/null | grep -oE "$2" | sort -uV | tail -1
+}
+image_url() {  # offizielle Cloud-Abbilder: "Ordner|Datei|Pruefsummen-Datei"
+  local b d f
   case "$1" in
-    u24) echo "https://cloud-images.ubuntu.com/noble/current|noble-server-cloudimg-amd64.img|SHA256SUMS|sha256sum" ;;
-    u22) echo "https://cloud-images.ubuntu.com/jammy/current|jammy-server-cloudimg-amd64.img|SHA256SUMS|sha256sum" ;;
-    d13) echo "https://cloud.debian.org/images/cloud/trixie/latest|debian-13-generic-amd64.qcow2|SHA512SUMS|sha512sum" ;;
-    d12) echo "https://cloud.debian.org/images/cloud/bookworm/latest|debian-12-generic-amd64.qcow2|SHA512SUMS|sha512sum" ;;
+    u26|u24|u22) d="${1#u}.04"; echo "https://cloud-images.ubuntu.com/releases/$d/release|ubuntu-$d-server-cloudimg-amd64.img|SHA256SUMS" ;;
+    d13) echo "https://cloud.debian.org/images/cloud/trixie/latest|debian-13-generic-amd64.qcow2|SHA512SUMS" ;;
+    d12) echo "https://cloud.debian.org/images/cloud/bookworm/latest|debian-12-generic-amd64.qcow2|SHA512SUMS" ;;
+    fed)  # Fedora: neueste Version mit Cloud-Abbild (Dateiname enthaelt die Ausgabe)
+      b=https://download.fedoraproject.org/pub/fedora/linux/releases
+      for d in $(curl -fsSL "$b/" 2>/dev/null | grep -oE 'href="[0-9]{2}/' | grep -oE '[0-9]{2}' | sort -rn | head -3); do
+        f="$(pick "$b/$d/Cloud/x86_64/images" "Fedora-Cloud-Base-Generic[-.0-9a-zA-Z_]*x86_64\.qcow2")"
+        [[ -n $f ]] && { echo "$b/$d/Cloud/x86_64/images|$f|$(pick "$b/$d/Cloud/x86_64/images" "Fedora-Cloud-[-.0-9a-zA-Z_]*x86_64-CHECKSUM")"; return; }
+      done ;;
+    r10|r9) d="${1#r}"; f="Rocky-$d-GenericCloud-Base.latest.x86_64.qcow2"; echo "https://dl.rockylinux.org/pub/rocky/$d/images/x86_64|$f|$f.CHECKSUM" ;;
+    a10|a9) d="${1#a}"; b="https://repo.almalinux.org/almalinux/$d/cloud/x86_64/images"
+      f="$(pick "$b" "AlmaLinux-$d-GenericCloud-$d\.[0-9]+-[0-9]+(\.[0-9]+)?\.x86_64\.qcow2")"; echo "$b|${f:-AlmaLinux-$d-GenericCloud-latest.x86_64.qcow2}|CHECKSUM" ;;
+    c10) f="CentOS-Stream-GenericCloud-10-latest.x86_64.qcow2"; echo "https://cloud.centos.org/centos/10-stream/x86_64/images|$f|$f.SHA256SUM" ;;
+    tw) f="openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2"; echo "https://download.opensuse.org/tumbleweed/appliances|$f|$f.sha256" ;;
+    arch) f="Arch-Linux-x86_64-cloudimg.qcow2"; echo "https://geo.mirror.pkgbuild.com/images/latest|$f|$f.SHA256" ;;
   esac
 }
 base_image() {  # Abbild von Version $1 laden (einmal fuer alle PCs, nach 30 Tagen neu) und Pruefsumme pruefen
-  local v=$1 url file sums tool dir="$DATA/images" f tmp
-  IFS='|' read -r url file sums tool <<<"$(image_url "$v")"
-  [[ -n $url ]] || return 1
+  local v=$1 url file sums dir="$DATA/images" f tmp want got
+  IFS='|' read -r url file sums <<<"$(image_url "$v")"
   f="$dir/$v.qcow2"; tmp="$dir/$v.download"; mkdir -p "$dir"
   [[ -s $f && -z "$(find "$f" -mtime +30 2>/dev/null)" ]] && return 0
+  [[ -n $url && -n $file && -n $sums ]] || { [[ -s $f ]]; return; }
   curl -fsSL "$url/$sums" -o "$dir/$v.sums" || { [[ -s $f ]]; return; }
   if ! curl -fSL --retry 3 -o "$tmp" "$url/$file" 2>/dev/null; then rm -f -- "${tmp:?}"; [[ -s $f ]]; return; fi
-  local want got
-  want="$(grep -E "[ *]$file\$" "$dir/$v.sums" | head -1 | cut -d' ' -f1)"
-  got="$($tool "$tmp" | cut -d' ' -f1)"
+  # Pruefsummen-Dateien gibt es in mehreren Formen ("hash  datei", "SHA256 (datei) = hash"): Zeile mit dem Dateinamen, darin der Hash
+  want="$(grep -F "$file" "$dir/$v.sums" | grep -oE '\b([0-9a-f]{128}|[0-9a-f]{64})\b' | head -1)"
+  if (( ${#want} == 128 )); then got="$(sha512sum "$tmp" | cut -d' ' -f1)"; else got="$(sha256sum "$tmp" | cut -d' ' -f1)"; fi
   if [[ -z $want || "$want" != "$got" ]]; then rm -f -- "${tmp:?}"; echo "Pruefsumme falsch: $file" >&2; [[ -s $f ]]; return; fi
   mv -f "$tmp" "$f"
 }
 seed() {  # cloud-init (NoCloud): Benutzer, Desktop, Sprache, Agent. Liegt als CD "cidata" im PC.
-  local n=$1 dir=$2 loc=de_DE.UTF-8 pw agent extra=""
+  local n=$1 dir=$2 loc=de_DE.UTF-8 pw agent desk
   [[ $LANG_W == English ]] && loc=en_US.UTF-8
-  pw="$(cat "$DATA/pc$n/password")"; agent="$(base64 -w0 "$SHARE/agent.py")"
-  case "$VERSION" in d*) extra="  - firefox-esr" ;; esac
+  pw="$(cat "$DATA/pc$n/password")"; agent="$(base64 -w0 "$SHARE/agent.py")"; desk="$(base64 -w0 "$SHARE/desktop-setup.sh")"
   mkdir -p "$dir/seed"
   printf 'instance-id: jarvis-lx%s-%s-%s\nlocal-hostname: jarvis-lx%s\n' "$n" "$VERSION" "$(date +%s)" "$n" > "$dir/seed/meta-data"
   cat > "$dir/seed/user-data" <<USERDATA
@@ -196,7 +210,6 @@ keyboard:
 users:
   - name: jarvis
     gecos: Jarvis
-    groups: [sudo, adm]
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     lock_passwd: false
@@ -205,37 +218,16 @@ chpasswd:
   users:
     - {name: jarvis, password: "$pw", type: text}
 ssh_pwauth: true
-package_update: true
-packages:
-  - xfce4
-  - xfce4-terminal
-  - xfce4-taskmanager
-  - mousepad
-  - ristretto
-  - galculator
-  - thunar
-  - lightdm
-  - lightdm-gtk-greeter
-  - xserver-xorg
-  - dbus-x11
-  - xdotool
-  - wmctrl
-  - xclip
-  - x11-xserver-utils
-  - python3
-  - python3-gi
-  - gir1.2-atspi-2.0
-  - at-spi2-core
-  - locales-all
-  - fonts-dejavu
-  - qemu-guest-agent
-  - openssh-server
-$extra
+package_update: false
 write_files:
   - path: /opt/jarvis/agent.py
     permissions: "0755"
     encoding: b64
     content: $agent
+  - path: /opt/jarvis/desktop-setup.sh
+    permissions: "0755"
+    encoding: b64
+    content: $desk
   - path: /opt/jarvis/token
     permissions: "0600"
     content: "$(cat "$DATA/pc$n/token")"
@@ -280,12 +272,7 @@ write_files:
       Exec=sh -c 'setxkbmap de; xset s off -dpms; gsettings set org.gnome.desktop.interface toolkit-accessibility true; xfconf-query -c xfce4-session -p /general/StartAssistiveTechnologies -n -t bool -s true; /usr/local/bin/jarvis-res'
       NoDisplay=true
 runcmd:
-  - [sh, -c, "mkdir -p /mnt/shared && (grep -q ' /mnt/shared ' /etc/fstab || echo 'shared /mnt/shared 9p trans=virtio,version=9p2000.L,nofail 0 0' >> /etc/fstab); mount /mnt/shared || true"]
-  - [sh, -c, "apt-get install -y linux-modules-extra-\$(uname -r) >/dev/null 2>&1 || true"]
-  - [sh, -c, "apt-get remove -y light-locker xfce4-screensaver >/dev/null 2>&1 || true"]
-  - [sh, -c, "mkdir -p /etc/jarvis && chown -R jarvis /opt/jarvis"]
-  - [systemctl, set-default, graphical.target]
-  - [systemctl, enable, jarvis-agent.service]
+  - [sh, /opt/jarvis/desktop-setup.sh, "$loc"]
 power_state:
   mode: reboot
   condition: true
@@ -413,7 +400,9 @@ follow() {
     old_img="$(docker image inspect -f '{{.Id}}' "$IMG" 2>/dev/null)"
     docker pull -q "$IMG" >/dev/null 2>&1 || true
     new_img="$(docker image inspect -f '{{.Id}}' "$IMG" 2>/dev/null)"
-    curl -fsSL "$RAW/agent.py" -o "$SHARE/agent.py.tmp" 2>/dev/null && mv -f "$SHARE/agent.py.tmp" "$SHARE/agent.py" || rm -f "$SHARE/agent.py.tmp"
+    for f in agent.py desktop-setup.sh; do
+      curl -fsSL "$RAW/$f" -o "$SHARE/$f.tmp" 2>/dev/null && mv -f "$SHARE/$f.tmp" "$SHARE/$f" || rm -f "$SHARE/$f.tmp"
+    done
     for i in 1 2 3 4 5; do
       # Neues Container-Abbild: Container neu anlegen (Linux und Daten bleiben auf der Platte). Den Agenten erneuert Jarvis selbst.
       if [[ -n $new_img && "$old_img" != "$new_img" ]] && docker inspect "jarvis-lx$i" >/dev/null 2>&1; then

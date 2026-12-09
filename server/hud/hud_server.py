@@ -21136,7 +21136,29 @@ async def android_ctl(request: Request):
 # Docker darf nur root. Das Einrichtungs-Skript installiert dafür einen kleinen Umschalter (systemd), der auf eine
 # Auftragsdatei wartet: Jarvis schreibt den Wunsch hinein, der Umschalter prüft ihn und startet Android neu.
 ANDROID_CTL_DIR = ctl_pick("JARVIS_ANDROID_CTL", "/var/lib/jarvis-android-ctl", "android")
-ANDROID_VERSIONS = ["11.0.0", "12.0.0", "13.0.0", "14.0.0", "15.0.0"]
+ANDROID_VERSIONS = ["8.1.0", "9.0.0", "10.0.0", "11.0.0", "12.0.0", "12.0.0_64only", "13.0.0", "13.0.0_64only", "14.0.0", "14.0.0_64only",
+                    "15.0.0", "15.0.0_64only", "16.0.0", "16.0.0_64only"]   # Redroid-Abbilder; _64only = ohne 32-Bit-Apps, schlanker
+
+
+def and_ver(v: str) -> str:
+    """"14", "Android 8.1", "15 64 bit", "16.0.0_64only" -> Redroid-Version ("" wenn leer)."""
+    v = str(v or "").strip().lower()
+    if not v or v in ANDROID_VERSIONS:
+        return v
+    m = _re.search(r"(\d{1,2})(?:\.(\d))?", v)
+    if not m:
+        return v
+    num = int(m.group(1))
+    out = "8.1.0" if num == 8 else f"{num}.0.0"
+    if _re.search(r"64\s*-?\s*(?:bit|only)|nur\s*64|64only", v):
+        out += "_64only"
+    return out
+
+
+def and_ver_name(v: str) -> str:
+    return "Android " + str(v).replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")
+
+
 ANDROID_SCREENS = [
     {"id": "handy", "n": "Handy (720 × 1280)", "w": 720, "h": 1280, "dpi": 320},
     {"id": "handy-hd", "n": "Handy Full HD (1080 × 1920)", "w": 1080, "h": 1920, "dpi": 420},
@@ -21167,9 +21189,9 @@ def and_ctl_apply(version: str = "", screen: str = "", w: int = 0, h: int = 0, d
                           "(Fenster Android → Server)."}
     if st.get("state") == "working":
         return {"fehler": "Android wird gerade schon umgestellt. Bitte kurz warten."}
-    ver = version or st.get("version") or "13.0.0"
+    ver = and_ver(version) or st.get("version") or "13.0.0"
     if ver not in ANDROID_VERSIONS:
-        return {"fehler": f"Android {ver} gibt es hier nicht. Möglich: " + ", ".join(v.split(".")[0] for v in ANDROID_VERSIONS)}
+        return {"fehler": f"Android {ver} gibt es hier nicht. Möglich: " + ", ".join(and_ver_name(v)[8:] for v in ANDROID_VERSIONS)}
     sc = next((x for x in ANDROID_SCREENS if x["id"] == screen), None)
     if sc:
         w, h, dpi = sc["w"], sc["h"], sc["dpi"]
@@ -21240,12 +21262,9 @@ def and_handy_action(aktion: str, n: int = 0, version: str = "", name: str = "")
         if not free:
             return {"fehler": f"Es gibt schon {ANDROID_MAX} Handys. Lösche zuerst eins."}
         n = n if n in free else free[0]
-        if version and "." not in version:
-            num = _re.sub(r"\D", "", version) or "13"
-            version = f"{int(num)}.0.0"
-        ver = version or "13.0.0"
+        ver = and_ver(version) or "13.0.0"
         if ver not in ANDROID_VERSIONS:
-            return {"fehler": f"Android {ver} gibt es hier nicht. Möglich: " + ", ".join(v.split(".")[0] for v in ANDROID_VERSIONS)}
+            return {"fehler": f"Android {ver} gibt es hier nicht. Möglich: " + ", ".join(and_ver_name(v)[8:] for v in ANDROID_VERSIONS)}
         err = _and_ctl_write(n, f"action=start\nversion={ver}\nwidth=720\nheight=1280\ndpi=320\n")
         if err:
             return {"fehler": err}
@@ -21386,13 +21405,10 @@ async def android_handys_set(request: Request):
 
 
 @_tool("android_system", "Android-Version oder Bildschirmgröße des Android-Handys umstellen (Neustart, ca. 1–3 Minuten). "
-       "version: 11, 12, 13, 14 oder 15; bildschirm: handy, handy-hd, handy-lang, tablet, tablet-quer",
+       "version: 8.1, 9, 10 bis 16 (mit „64“ = nur 64-Bit); bildschirm: handy, handy-hd, handy-lang, tablet, tablet-quer",
        {"version": ("text", False, ""), "bildschirm": ("text", False, "")}, "kritisch", group="Android-Handy")
 async def _t_and_sys(a, ctx):
-    v = str(a.get("version") or "").strip()
-    if v and "." not in v:
-        num = _re.sub(r"\D", "", v) or "0"
-        v = f"{int(num)}.0.0"
+    v = and_ver(str(a.get("version") or ""))
     await _sc_stop()
     return and_ctl_apply(v, str(a.get("bildschirm") or ""))
 
@@ -21781,7 +21797,7 @@ async def _t_and_test_status(a, ctx):
 
 
 # ---------------- Android: mehrere Handys (bis 5) ----------------
-@_tool("android_handys", "Jarvis' Android-Handys (bis 5) verwalten. aktion: liste, neu (version 11–15, name), start, stop, waehlen "
+@_tool("android_handys", "Jarvis' Android-Handys (bis 5) verwalten. aktion: liste, neu (version 8.1, 9 bis 16, name), start, stop, waehlen "
        "(Handy für folgende Befehle), name (umbenennen). handy: Nummer 1–5", {"aktion": ("text", True, ""), "handy": ("ganz", False, ""),
        "version": ("text", False, ""), "name": ("text", False, "")}, "normal", group="Android-Handy")
 async def _t_and_handys(a, ctx):
@@ -21852,7 +21868,7 @@ _AND_T_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:den\s+)?(?:langze
 _AND_T_STOP = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:stopp?e?|beende|halte)\s+(?:den\s+|die\s+|alle\s+)?(?:langzeit-?)?tests?(?:\s+[„\"']?(.+?)[“\"']?)?(?:\s+an)?[\s.!]*$", _re.I)
 _AND_T_STAT = _re.compile(r"\b(wie läuft|wie laeuft|stand)\b.*\b(langzeit-?)?test|\bwelche tests\b|\btests? (läuft|laeuft|laufen)\b", _re.I)
 _AND_T_RAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:einen\s+)?zufallstest\s+(?:mit|für|fuer|in)\s+(?:der\s+app\s+)?[„\"']?(.+?)[“\"']?(?:\s+(\d+))?(?:\s+(?:für|fuer)\s+(\d+|eine[n]?)\s+(stunden?|minuten?))?[\s.!]*$", _re.I)
-_AND_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*|mach\w*)\b.*\b" + _AND_W + r"\b.*\bandroid\s*(\d{2})\b|\bandroid\s*(\d{2})\b.*\b(umstellen|wechseln|nehmen|installieren)\b", _re.I)
+_AND_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*|mach\w*)\b.*\b" + _AND_W + r"\b.*\bandroid\s*(\d{1,2}(?:\.1)?)\b|\bandroid\s*(\d{1,2}(?:\.1)?)\b.*\b(umstellen|wechseln|nehmen|installieren)\b", _re.I)
 _and_prev_phase2b = phase2_intent
 
 
@@ -21888,11 +21904,11 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy: Ver
         return say(and_test_say())
     m = _AND_VER.search(t)
     if m:
-        v = m.group(1) or m.group(2)
-        r = and_ctl_apply(f"{int(v)}.0.0")
+        v = and_ver((m.group(1) or m.group(2)) + (" 64only" if _re.search(r"64\s*-?\s*bit|nur\s*64", t, _re.I) else ""))
+        r = and_ctl_apply(v)
         if r.get("ok"):
             await _sc_stop()
-        return say(r.get("fehler") or f"Ich stelle das Android-Handy auf Android {int(v)} um. Das dauert ein bis drei Minuten.")
+        return say(r.get("fehler") or f"Ich stelle das Android-Handy auf {and_ver_name(v)} um. Das dauert ein bis drei Minuten.")
     return await _and_prev_phase2b(text, dev)
 
 
@@ -21918,7 +21934,37 @@ WIN_VERSIONS = [
     {"id": "2025", "n": "Windows Server 2025", "tage": 180, "gb": 7.6},
     {"id": "2022", "n": "Windows Server 2022", "tage": 180, "gb": 6.0},
     {"id": "2019", "n": "Windows Server 2019", "tage": 180, "gb": 5.3},
+    {"id": "2016", "n": "Windows Server 2016", "tage": 180, "gb": 6.5},
+    {"id": "2012", "n": "Windows Server 2012 R2", "tage": 180, "gb": 4.3},
+    {"id": "8e", "n": "Windows 8.1 Enterprise (alt)", "tage": 90, "gb": 3.7},
+    {"id": "reactos", "n": "ReactOS (freier Windows-Nachbau, nur Bildschirm)", "tage": 0, "gb": 0.1},
+    # Ohne Testlizenz: laufen nur mit eigenem, gültigem Lizenzschlüssel (lizenz=True)
+    {"id": "11p", "n": "Windows 11 Pro", "tage": 0, "gb": 7.2, "lizenz": True},
+    {"id": "10p", "n": "Windows 10 Pro", "tage": 0, "gb": 5.7, "lizenz": True},
+    {"id": "tiny11", "n": "Tiny11 (Windows 11, abgespeckt)", "tage": 0, "gb": 3.8, "lizenz": True},
+    {"id": "tiny10", "n": "Tiny10 (Windows 10, abgespeckt)", "tage": 0, "gb": 3.6, "lizenz": True},
+    {"id": "7u", "n": "Windows 7 Ultimate (alt, nur Bildschirm)", "tage": 0, "gb": 3.1, "lizenz": True},
+    {"id": "vu", "n": "Windows Vista Ultimate (alt, nur Bildschirm)", "tage": 0, "gb": 3.0, "lizenz": True},
+    {"id": "xp", "n": "Windows XP Professional (alt, nur Bildschirm)", "tage": 0, "gb": 0.6, "lizenz": True},
+    {"id": "2k", "n": "Windows 2000 (alt, nur Bildschirm)", "tage": 0, "gb": 0.4, "lizenz": True},
+    {"id": "2008", "n": "Windows Server 2008 R2 (alt, nur Bildschirm)", "tage": 0, "gb": 3.0, "lizenz": True},
+    {"id": "2003", "n": "Windows Server 2003 (alt, nur Bildschirm)", "tage": 0, "gb": 0.6, "lizenz": True},
 ]
+# Sprache: "Windows 7", "Windows 11 Pro", "Server 2008", "Tiny11" -> Versions-Id
+_WIN_VRE = (r"windows\s*(11|10|8\.1|8|7|vista|xp|2000)\b(\s*(?:ltsc|pro(?:fessional)?|enterprise|ultimate))?"
+            r"|server\s*(2025|2022|2019|2016|2012|2008|2003)|(reactos|tiny\s*1[01])")
+
+
+def _win_vid(m) -> str:
+    """Treffer von _WIN_VRE -> Id. Windows 11/10 ohne Zusatz = Enterprise-Testversion."""
+    if m.group(4):
+        return "reactos" if m.group(4).lower() == "reactos" else "tiny" + m.group(4)[-2:]
+    if m.group(3):
+        return m.group(3)
+    v, ed = m.group(1).lower(), (m.group(2) or "").strip().lower()
+    if v in ("11", "10"):
+        return v + ("l" if ed == "ltsc" else "p" if ed.startswith("pro") else "e")
+    return {"8": "8e", "8.1": "8e", "7": "7u", "vista": "vu", "xp": "xp", "2000": "2k"}[v]
 WIN_SIZES = [
     {"id": "mini", "n": "Mini (1 Kern, 2 GB RAM, 32 GB)", "cpus": 1, "ram": 2, "disk": 32},
     {"id": "klein", "n": "Klein (2 Kerne, 4 GB RAM, 64 GB)", "cpus": 2, "ram": 4, "disk": 64},
@@ -21993,7 +22039,7 @@ def win_pc(n: int) -> dict:
         return {}
     v = _win_ver(st.get("version", ""))
     name = _win_conf()["namen"].get(str(n)) or f"PC {n}"
-    return {"pc": n, "name": name, **st, "version_name": v["n"], "test_tage": v["tage"], "laeuft": st.get("laeuft") == "ja"}
+    return {"pc": n, "name": name, **st, "version_name": v["n"], "test_tage": v["tage"], "lizenz": bool(v.get("lizenz")), "laeuft": st.get("laeuft") == "ja"}
 
 
 def win_pcs() -> list[dict]:
@@ -22074,7 +22120,9 @@ def win_create(n: int = 0, version: str = "", groesse: str = "", ram=None, cpus=
     kw: dict = {}
     if version:
         v = str(version).lower().replace("windows", "").replace(" ", "").replace("server", "")
-        v = {"11": "11e", "10": "10e", "11ltsc": "11l", "10ltsc": "10l", "11enterprise": "11e", "10enterprise": "10e"}.get(v, v)
+        v = {"11": "11e", "10": "10e", "11ltsc": "11l", "10ltsc": "10l", "11enterprise": "11e", "10enterprise": "10e", "8": "8e", "8.1": "8e",
+             "81": "8e", "2012r2": "2012", "2008r2": "2008", "11pro": "11p", "10pro": "10p", "11professional": "11p", "10professional": "10p", "7": "7u", "7ultimate": "7u", "vista": "vu",
+             "vistaultimate": "vu", "xpprofessional": "xp", "xppro": "xp", "2000": "2k"}.get(v, v)
         if v not in [x["id"] for x in WIN_VERSIONS]:
             return {"fehler": "Diese Windows-Version gibt es hier nicht. Möglich: " + ", ".join(x["n"] for x in WIN_VERSIONS)}
         kw["version"] = v
@@ -23436,7 +23484,8 @@ async def _t_win_pcs(a, ctx):
 
 
 @_tool("windows_pc_verwalten", "Windows-PC anlegen, ändern, starten, stoppen, neu starten, zurücksetzen (löscht ALLES dieses PCs) oder löschen. "
-       "aktion: anlegen|aendern|starten|stoppen|neustart|zuruecksetzen|loeschen. version: 11e, 11l, 10e, 10l, 2025, 2022, 2019 (Microsoft-Testversionen). "
+       "aktion: anlegen|aendern|starten|stoppen|neustart|zuruecksetzen|loeschen. version: 11e, 11l, 10e, 10l, 8e, 2025, 2022, 2019, 2016, 2012 (Microsoft-Testversionen), reactos (frei); "
+       "mit eigenem Lizenzschlüssel: 11p, 10p (Pro), tiny11, tiny10, 7u, vu, xp, 2k, 2008, 2003. "
        "groesse: mini|klein|mittel|gross oder ram (GB), kerne, platte (GB) einzeln, aufloesung z. B. 1920x1080",
        {"aktion": ("text", True, ""), "pc": _PCP, "version": ("text", False, ""), "groesse": ("text", False, ""), "ram": ("ganz", False, ""),
         "kerne": ("ganz", False, ""), "platte": ("ganz", False, ""), "aufloesung": ("text", False, ""), "name": ("text", False, "")}, "kritisch", group=_WG)
@@ -23593,7 +23642,7 @@ _WIN_LIST = _re.compile(r"\bwelche (?:apps|programme)\b", _re.I)
 _WIN_PCLIST = _re.compile(r"\b(welche|wie viele)\b.*\b(windows[\s-]*(?:pcs|rechner|computer)|virtuelle[nm]? pcs)\b|\bstatus\b.*\bwindows", _re.I)
 _WIN_POWER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(starte|stoppe|schalte|fahr\w*|neu ?starten|starte\s+neu|setz\w*)\b(.*)$", _re.I)
 _WIN_NEW = _re.compile(r"\b(?:leg\w*|erstell\w*|mach\w*|richte?\w*)\b.*\b(?:neue[nmrs]?|eine[nmrs]?|zweite[nmrs]?|weitere[nmrs]?)\s+(?:windows[\s-]*(?:pc|rechner|computer|vm)|virtuelle[nmrs]?\s+pc)", _re.I)
-_WIN_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*)\b.*\b" + _WIN_W + r"\b.*\b(?:auf\s+)?(?:windows\s*(11|10)(\s*ltsc)?|server\s*(2025|2022|2019))\b", _re.I)
+_WIN_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*)\b.*\b" + _WIN_W + r"\b.*?(?:" + _WIN_VRE + ")", _re.I)
 _WIN_SIZE = _re.compile(r"\b(\d{1,3})\s*(?:gb|gigabyte)\s*(ram|arbeitsspeicher|speicher|platte|festplatte)?\b|\b(\d{1,2})\s*kerne?\b|\b(\d{3,4})\s*[x×]\s*(\d{3,4})\b", _re.I)
 _WIN_ASKRE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:was\s+(?:zeigt|steht auf|ist auf|läuft auf|laeuft auf)\s+(?:de[mnr]\s+)?" + _WIN_W + r"|(?:schau|guck|sieh)\w*\s+(?:mal\s+)?auf\s+(?:de[nm]\s+)?" + _WIN_W
                          + r"(?:\s+(?:nach|was|wie|ob|wann|welche)\b\s*(.*))?)[\s.!?]*$", _re.I)
@@ -23650,10 +23699,11 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Windows-PCs per Sp
         return say(f"Auf PC {n}: " + ", ".join(a["name"] for a in r[:25]) + ("" if len(r) <= 25 else f" und {len(r) - 25} weitere") + ".")
     m = _WIN_VER.search(t)
     if m:
-        v = f"{m.group(1)}{'l' if m.group(2) else 'e'}" if m.group(1) else m.group(3)
+        v = _win_vid(m)
         r = win_create(n, v)
         return say(r.get("fehler") or f"Ich stelle PC {n} auf {_win_ver(v)['n']} um. Die andere Version bleibt gespeichert. "
-                                      "Ist die neue Version zum ersten Mal dran, dauert es 20 bis 40 Minuten.")
+                                      "Ist die neue Version zum ersten Mal dran, dauert es 20 bis 40 Minuten."
+                                      + (" Diese Version braucht deinen eigenen Lizenzschlüssel (in Windows unter Aktivierung eingeben)." if _win_ver(v).get("lizenz") else ""))
     m = _WIN_POWER.match(t)
     if m:
         verb, rest = m.group(1).lower(), (m.group(2) or "").lower()
@@ -23678,10 +23728,8 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Windows-PCs per Sp
 
 
 def _WIN_VER_PICK(t: str) -> str:
-    m = _re.search(r"windows\s*(11|10)(\s*ltsc)?|server\s*(2025|2022|2019)", t, _re.I)
-    if not m:
-        return ""
-    return f"{m.group(1)}{'l' if m.group(2) else 'e'}" if m.group(1) else m.group(3)
+    m = _re.search(_WIN_VRE, t, _re.I)
+    return _win_vid(m) if m else ""
 
 
 def _win_size_from(t: str) -> dict:
@@ -23703,9 +23751,9 @@ def _win_size_from(t: str) -> dict:
 # =====================================================================
 # Linux-PCs (Simulation auf dem Server): bis zu 5 Linux-PCs als Docker-Container (qemux/qemu, QEMU mit KVM).
 # Einrichtung einmalig als root: server/linux/linux-setup.sh (Umschalter jarvis-linux-ctl, genau wie bei den Windows-PCs).
-# Linux kommt als offizielles Cloud-Abbild (Ubuntu, Debian) und richtet sich beim ersten Start selbst ein (cloud-init):
+# Linux kommt als offizielles Cloud-Abbild (Ubuntu, Debian, Fedora, Rocky, Alma, CentOS, openSUSE, Arch) und richtet sich beim ersten Start selbst ein (cloud-init):
 # Desktop (Xfce) mit automatischer Anmeldung, deutsche Sprache und Tastatur, Jarvis-Agent (Python, Port 8770, mit Schlüssel).
-# Bildschirm: derselbe VNC-Client wie bei Windows. Apps: apt. Freie Software, keine Lizenzgrenzen.
+# Bildschirm: derselbe VNC-Client wie bei Windows. Apps: Paketquellen der Version (apt, dnf, zypper, pacman). Freie Software, keine Lizenzgrenzen.
 # Alles geht auch per Sprache und als Werkzeug für den Agenten, ohne Fenster.
 # =====================================================================
 LX_CTL_DIR = ctl_pick("JARVIS_LINUX_CTL", "/var/lib/jarvis-linux-ctl", "linux")
@@ -23713,11 +23761,40 @@ LX_MAX = 5
 LX_SETUP_URL = "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/linux/linux-setup.sh"
 LX_AGENT_FILE = HERE.parent / "linux" / "agent.py"
 LX_VERSIONS = [
+    {"id": "u26", "n": "Ubuntu 26.04 LTS", "tage": 0, "gb": 0.7},
     {"id": "u24", "n": "Ubuntu 24.04 LTS", "tage": 0, "gb": 0.6},
     {"id": "u22", "n": "Ubuntu 22.04 LTS", "tage": 0, "gb": 0.7},
     {"id": "d13", "n": "Debian 13", "tage": 0, "gb": 0.4},
     {"id": "d12", "n": "Debian 12", "tage": 0, "gb": 0.4},
+    {"id": "fed", "n": "Fedora (neueste)", "tage": 0, "gb": 0.6},
+    {"id": "r10", "n": "Rocky Linux 10", "tage": 0, "gb": 0.6},
+    {"id": "r9", "n": "Rocky Linux 9", "tage": 0, "gb": 0.6},
+    {"id": "a10", "n": "AlmaLinux 10", "tage": 0, "gb": 0.5},
+    {"id": "a9", "n": "AlmaLinux 9", "tage": 0, "gb": 0.5},
+    {"id": "c10", "n": "CentOS Stream 10", "tage": 0, "gb": 0.9},
+    {"id": "tw", "n": "openSUSE Tumbleweed", "tage": 0, "gb": 0.3},
+    {"id": "arch", "n": "Arch Linux", "tage": 0, "gb": 0.5},
 ]
+# Sprache: Name (und Nummer) einer Linux-Ausgabe -> Versions-Id
+_LX_DISTRO = (r"\b(ubuntu|debian|fedora|rocky(?:[\s-]*linux)?|alma(?:[\s-]*linux)?|centos(?:[\s-]*stream)?|open[\s-]*suse(?:[\s-]*tumbleweed)?|tumbleweed"
+              r"|arch(?:[\s-]*linux)?)\b(?:\s*(\d{1,2})(?:\.04)?\b)?")
+_LX_DISTRO_DEF = {"ubuntu": ("u", "24", ("26", "24", "22")), "debian": ("d", "13", ("13", "12")), "rocky": ("r", "10", ("10", "9")),
+                  "alma": ("a", "10", ("10", "9")), "centos": ("c", "10", ("10",))}
+
+
+def _lx_distro(name: str, num: str = "") -> str:
+    """("Rocky Linux", "9") -> "r9"; ohne passende Nummer die Standard-Ausgabe."""
+    k = _re.sub(r"[\s-]+", "", (name or "").lower())
+    if k.startswith(("opensuse", "tumbleweed")):
+        return "tw"
+    if k.startswith("arch"):
+        return "arch"
+    if k.startswith("fedora"):
+        return "fed"
+    for key, (pre, dflt, ok) in _LX_DISTRO_DEF.items():
+        if k.startswith(key):
+            return pre + (num if num in ok else dflt)
+    return ""
 LX_SIZES = [
     {"id": "mini", "n": "Mini (1 Kern, 2 GB RAM, 16 GB)", "cpus": 1, "ram": 2, "disk": 16},
     {"id": "klein", "n": "Klein (2 Kerne, 4 GB RAM, 32 GB)", "cpus": 2, "ram": 4, "disk": 32},
@@ -23844,8 +23921,11 @@ def lx_ctl(action: str, n: int, **kw) -> dict:
 
 
 def _lx_ver_id(version: str) -> str:
+    m = _re.fullmatch(r"\s*" + _LX_DISTRO + r"\s*(?:lts)?\s*", str(version), _re.I)
+    if m:
+        return _lx_distro(m.group(1), m.group(2) or "")
     v = _pc_norm(str(version)).replace(" ", "").replace("lts", "").replace(".04", "")
-    v = {"ubuntu": "u24", "ubuntu24": "u24", "ubuntu2404": "u24", "24": "u24", "ubuntu22": "u22", "ubuntu2204": "u22", "22": "u22",
+    v = {"26": "u26", "ubuntu": "u24", "ubuntu24": "u24", "ubuntu2404": "u24", "24": "u24", "ubuntu22": "u22", "ubuntu2204": "u22", "22": "u22",
          "debian": "d13", "debian13": "d13", "trixie": "d13", "13": "d13", "debian12": "d12", "bookworm": "d12", "12": "d12"}.get(v, v)
     return v
 
@@ -23998,13 +24078,31 @@ async def lx_apps(n: int) -> list[dict]:
     return [a for a in (await _lx_get(n, "/apps")) or [] if a.get("name")]
 
 
+# Paketverwaltung je Linux-Familie: apt (Ubuntu/Debian), dnf (Fedora/Rocky/Alma/CentOS), zypper (openSUSE), pacman (Arch).
+# Jedes Skript sucht zuerst den Paketmanager ($pm) und gibt einheitliche Zeilen aus.
+_LX_PM = "pm=; for x in apt-get dnf zypper pacman; do command -v $x >/dev/null 2>&1 && { pm=$x; break; }; done; export DEBIAN_FRONTEND=noninteractive; "
+_LX_PM_NAME = {"apt-get": "apt", "dnf": "dnf", "zypper": "zypper", "pacman": "pacman"}
+
+
+async def lx_pm(n: int) -> str:
+    out = await lx_sh(n, _LX_PM + 'echo "PM=$pm"', 20)
+    m = _re.search(r"PM=(\S*)", out)
+    return _LX_PM_NAME.get(m.group(1) if m else "", "")
+
+
 async def lx_programs(n: int) -> list[dict]:
-    """Von Hand installierte Pakete (apt-mark showmanual) mit Version."""
-    out = await lx_sh(n, "dpkg-query -W -f='${Package}\\t${Version}\\t${Maintainer}\\n' $(apt-mark showmanual 2>/dev/null) 2>/dev/null", 60)
-    progs = []
+    """Von Hand installierte Pakete mit Version (Name, Version, Hersteller durch Tabulator getrennt)."""
+    out = await lx_sh(n, _LX_PM + """case $pm in
+  apt-get) dpkg-query -W -f='${Package}\\t${Version}\\t${Maintainer}\\n' $(apt-mark showmanual 2>/dev/null) 2>/dev/null ;;
+  dnf) dnf -q repoquery --userinstalled --qf '%{name}\\t%{version}\\t%{vendor}\\n' 2>/dev/null | grep . ;;
+  zypper) zypper -q --no-refresh packages --userinstalled 2>/dev/null | awk -F'|' 'NF>4 && $1 ~ /i/ {gsub(/ /,"",$3); gsub(/ /,"",$4); print $3"\\t"$4"\\t"}' ;;
+  pacman) pacman -Qe 2>/dev/null | awk '{print $1"\\t"$2"\\t"}' ;;
+esac""", 90)
+    progs, seen = [], set()
     for ln in out.splitlines():
         parts = ln.split("\t")
-        if parts and parts[0]:
+        if parts and parts[0] and parts[0] not in seen and _re.fullmatch(r"[A-Za-z0-9][\w.+\-]*", parts[0]):
+            seen.add(parts[0])
             progs.append({"name": parts[0], "version": parts[1] if len(parts) > 1 else "", "hersteller": _re.sub(r"\s*<.*", "", parts[2]) if len(parts) > 2 else ""})
     return progs
 
@@ -24092,34 +24190,77 @@ async def lx_close(n: int, app: str) -> dict:
     return {"ok": True, "geschlossen": [w["titel"] for w in hit]}
 
 
-def _apt_table(txt: str) -> list[dict]:
+def _apt_table(txt: str, quelle: str = "apt") -> list[dict]:
     out = []
     for ln in txt.splitlines():
         if " - " in ln:
             pid, desc = ln.split(" - ", 1)
-            out.append({"name": pid.strip(), "id": pid.strip(), "version": "", "quelle": "apt", "info": desc.strip()[:120]})
+            if pid.strip() and _re.fullmatch(r"[A-Za-z0-9][\w.+\-]*", pid.strip()):
+                out.append({"name": pid.strip(), "id": pid.strip(), "version": "", "quelle": quelle, "info": desc.strip()[:120]})
     return out
 
 
 async def lx_search(n: int, q: str) -> dict:
-    out = await lx_sh(n, f"apt-cache search --names-only -- {_shq(q)} 2>/dev/null | head -40; apt-cache search -- {_shq(q)} 2>/dev/null | head -20", 60)
+    """In den Paketquellen suchen. Ausgabe je Paketmanager als Zeilen "name - beschreibung"."""
+    qq = _shq(q)
+    out = await lx_sh(n, _LX_PM + f"""echo "PM=$pm"; case $pm in
+  apt-get) apt-cache search --names-only -- {qq} 2>/dev/null | head -40; apt-cache search -- {qq} 2>/dev/null | head -20 ;;
+  dnf) dnf -q repoquery --latest-limit 1 --qf '%{{name}} - %{{summary}}\\n' "*"{qq}"*" 2>/dev/null | grep . | sort -u | head -60 ;;
+  zypper) zypper -q --no-refresh se -t package -- {qq} 2>/dev/null | awk -F'|' 'NF>3 && $2 !~ /Name/ {{gsub(/^ +| +$/,"",$2); gsub(/^ +| +$/,"",$3); print $2" - "$3}}' | head -60 ;;
+  pacman) pacman -Ss -- {qq} 2>/dev/null | awk '/^[^ ]/ {{split($1,a,"/"); n=a[2]; next}} n {{sub(/^ +/,""); print n" - "$0; n=""}}' | head -60 ;;
+esac""", 90)
+    m = _re.search(r"PM=(\S*)", out)
+    quelle = _LX_PM_NAME.get(m.group(1) if m else "", "apt")
     hits, seen = [], set()
-    for h in _apt_table(out):
+    for h in _apt_table(out, quelle):
         if h["id"] not in seen:
             seen.add(h["id"])
             hits.append(h)
     ql = _pc_norm(q)
     hits.sort(key=lambda h: (_pc_norm(h["id"]) != ql, not _pc_norm(h["id"]).startswith(ql), len(h["id"])))
-    return {"quelle": "apt", "treffer": hits[:25]}
+    return {"quelle": quelle, "treffer": hits[:25]}
+
+
+_LX_PKG_SH = {  # Installieren/Entfernen je Paketmanager ({p} = Paketname oder Pfad, schon in Anführungszeichen)
+    "install": """case $pm in
+  apt-get) sudo -n apt-get update -qq >/dev/null 2>&1; sudo -n -E apt-get install -y -q {p} ;;
+  dnf) sudo -n dnf install -y -q {p} ;;
+  zypper) sudo -n zypper -n --gpg-auto-import-keys in {p} ;;
+  pacman) sudo -n pacman -Sy --noconfirm --needed {p} ;;
+  *) echo "Kein Paketmanager gefunden"; false ;;
+esac""",
+    "file": """case $pm in
+  apt-get) sudo -n -E apt-get install -y -q {p} ;;
+  dnf) sudo -n dnf install -y -q {p} ;;
+  zypper) sudo -n zypper -n --no-gpg-checks in {p} ;;
+  pacman) sudo -n pacman -U --noconfirm {p} ;;
+  *) false ;;
+esac""",
+    "remove": """case $pm in
+  apt-get) sudo -n -E apt-get remove -y -q {p} ;;
+  dnf) sudo -n dnf remove -y -q {p} ;;
+  zypper) sudo -n zypper -n rm {p} ;;
+  pacman) sudo -n pacman -R --noconfirm {p} ;;
+  *) false ;;
+esac""",
+}
+
+
+async def _lx_pkg(n: int, op: str, arg: str, timeout: int) -> tuple[bool, str]:
+    out = await lx_sh(n, _LX_PM + "{ " + _LX_PKG_SH[op].format(p=_shq(arg)) + "\n} 2>&1 | tail -4; echo RC=${PIPESTATUS[0]}", timeout)
+    rc = _re.search(r"RC=(-?\d+)", out)
+    return bool(rc and rc.group(1) == "0"), (out.replace(rc.group(0), "") if rc else out).strip()
 
 
 async def lx_install(n: int, q: str, pid: str = "") -> dict:
-    """Programm installieren (apt, als root über sudo)."""
+    """Programm installieren (Paketquellen der Linux-Version: apt, dnf, zypper oder pacman; als root über sudo)."""
     q = (q or pid or "").strip()
     if not q:
         return {"fehler": "Welches Programm?"}
+    quelle = ""
     if not pid:
-        hits = (await lx_search(n, q)).get("treffer") or []
+        res = await lx_search(n, q)
+        hits, quelle = res.get("treffer") or [], res.get("quelle") or ""
         alias = {"vlc": "vlc", "firefox": "firefox-esr", "chrome": "chromium", "chromium": "chromium", "gimp": "gimp", "libreoffice": "libreoffice",
                  "7zip": "p7zip-full", "notepad++": "geany", "vscode": "code", "thunderbird": "thunderbird"}
         cand = [h["id"] for h in hits]
@@ -24132,15 +24273,13 @@ async def lx_install(n: int, q: str, pid: str = "") -> dict:
             best = _pc_best(q, [(h["id"], h) for h in hits])
             pid = (best or {}).get("id", "")
         if not pid:
-            return {"fehler": f"„{q}“ gibt es bei apt nicht. Anderen Namen versuchen oder die .deb-Datei hochladen."}
-    if not _re.fullmatch(r"[a-z0-9][a-z0-9.+\-]{0,80}", pid):
+            return {"fehler": f"„{q}“ gibt es in den Paketquellen ({quelle or 'Linux'}) nicht. Anderen Namen versuchen oder die Paket-Datei hochladen."}
+    if not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,80}", pid):
         return {"fehler": "Ungültiger Paketname."}
-    out = await lx_sh(n, "export DEBIAN_FRONTEND=noninteractive; sudo -n apt-get update -qq >/dev/null 2>&1; "
-                         f"sudo -n -E apt-get install -y -q {pid} 2>&1 | tail -4; echo RC=${{PIPESTATUS[0]}}", 1500)
-    rc = _re.search(r"RC=(-?\d+)", out)
-    if rc and rc.group(1) != "0":
-        return {"fehler": f"apt: Installation von {pid} ging nicht. " + out.replace(rc.group(0), "").strip()[-300:]}
-    return {"ok": True, "app": pid, "quelle": "apt", "pc": n}
+    ok, out = await _lx_pkg(n, "install", pid, 1500)
+    if not ok:
+        return {"fehler": f"Installation von {pid} ging nicht. " + out[-300:]}
+    return {"ok": True, "app": pid, "quelle": quelle or "Paketquellen", "pc": n}
 
 
 async def lx_uninstall(n: int, name: str) -> dict:
@@ -24148,12 +24287,12 @@ async def lx_uninstall(n: int, name: str) -> dict:
     p = next((x for x in progs if _pc_norm(x["name"]) == _pc_norm(name)), None) or _pc_best(name, [(x["name"], x) for x in progs])
     if not p:
         return {"fehler": f"„{name}“ ist auf Linux-PC {n} nicht installiert."}
-    if p["name"] in ("xfce4", "lightdm", "python3", "sudo", "openssh-server", "cloud-init", "xdotool", "wmctrl"):
+    if p["name"] in ("xfce4", "xfce4-session", "lightdm", "python3", "python", "sudo", "openssh-server", "openssh", "cloud-init", "xdotool", "wmctrl",
+                     "systemd", "bash", "qemu-guest-agent", "at-spi2-core"):
         return {"fehler": f"{p['name']} braucht Jarvis für den PC. Das entferne ich nicht."}
-    out = await lx_sh(n, f"export DEBIAN_FRONTEND=noninteractive; sudo -n -E apt-get remove -y -q {_shq(p['name'])} 2>&1 | tail -3; echo RC=${{PIPESTATUS[0]}}", 900)
-    rc = _re.search(r"RC=(-?\d+)", out)
-    if rc and rc.group(1) != "0":
-        return {"fehler": f"Deinstallation von {p['name']} ging nicht. " + out.replace(rc.group(0), "").strip()[-200:]}
+    ok, out = await _lx_pkg(n, "remove", p["name"], 900)
+    if not ok:
+        return {"fehler": f"Deinstallation von {p['name']} ging nicht. " + out[-200:]}
     return {"ok": True, "app": p["name"]}
 
 
@@ -24161,10 +24300,9 @@ async def lx_upload(n: int, data: bytes, name: str) -> dict:
     name = _re.sub(r"[^\w.\- ]", "_", name or "datei.bin")[:120]
     r = await _lx_agent_req(n, "POST", f"/upload?name={_quote(name)}", timeout=600, content=data)
     path = r.json().get("pfad", "")
-    if name.lower().endswith(".deb"):
-        out = await lx_sh(n, f"export DEBIAN_FRONTEND=noninteractive; sudo -n -E apt-get install -y -q {_shq(path)} 2>&1 | tail -3; echo RC=${{PIPESTATUS[0]}}", 1200)
-        ok = _re.search(r"RC=0\b", out)
-        return {"ok": True, "pfad": path, "installiert": True} if ok else {"fehler": f"Installation der .deb-Datei ging nicht ({out.strip()[-120:]})", "pfad": path}
+    if name.lower().endswith((".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz")):
+        ok, out = await _lx_pkg(n, "file", path, 1200)
+        return {"ok": True, "pfad": path, "installiert": True} if ok else {"fehler": f"Installation der Paket-Datei ging nicht ({out[-160:]})", "pfad": path}
     if name.lower().endswith((".appimage", ".sh", ".run")):
         await lx_sh(n, f"chmod +x {_shq(path)}", 20)
         return {"ok": True, "pfad": path, "hinweis": "Die Datei ist ausführbar. Im Bildschirm starten oder „öffne …“ sagen."}
@@ -24837,7 +24975,8 @@ async def _t_lx_pcs(a, ctx):
 
 
 @_tool("linux_pc_verwalten", "Linux-PC anlegen, ändern, starten, stoppen, neu starten, zurücksetzen (löscht ALLES dieses PCs) oder löschen. "
-       "aktion: anlegen|aendern|starten|stoppen|neustart|zuruecksetzen|loeschen. version: u24 (Ubuntu 24.04), u22 (Ubuntu 22.04), d13 (Debian 13), d12 (Debian 12). "
+       "aktion: anlegen|aendern|starten|stoppen|neustart|zuruecksetzen|loeschen. version: u26/u24/u22 (Ubuntu 26.04/24.04/22.04), d13/d12 (Debian), fed (Fedora), r10/r9 (Rocky), a10/a9 (AlmaLinux), "
+       "c10 (CentOS Stream 10), tw (openSUSE Tumbleweed), arch (Arch Linux). "
        "groesse: mini|klein|mittel|gross oder ram (GB), kerne, platte (GB) einzeln, aufloesung z. B. 1920x1080",
        {"aktion": ("text", True, ""), "pc": _PCP, "version": ("text", False, ""), "groesse": ("text", False, ""), "ram": ("ganz", False, ""),
         "kerne": ("ganz", False, ""), "platte": ("ganz", False, ""), "aufloesung": ("text", False, ""), "name": ("text", False, "")}, "kritisch", group=_LXG)
@@ -24925,7 +25064,7 @@ async def _t_lx_input(a, ctx):
     return await _lx_call(_f)
 
 
-@_tool("linux_installieren", "Programm auf einem Linux-PC installieren (apt), z. B. Firefox, VLC, GIMP, LibreOffice",
+@_tool("linux_installieren", "Programm auf einem Linux-PC installieren (Paketquellen: apt, dnf, zypper oder pacman), z. B. Firefox, VLC, GIMP, LibreOffice",
        {"app": ("text", True, ""), "pc": _PCP}, "normal", group=_LXG)
 async def _t_lx_inst(a, ctx):
     return await _lx_call(lx_install, lx_pick(a.get("pc")), str(a.get("app", "")))
@@ -24984,7 +25123,7 @@ TOOLS["linux_befehl"]["ask"] = lambda a: f"auf dem Linux-PC diesen Befehl ausfü
 
 
 # ---------------- Linux: Sprachbefehle (ohne Fenster) ----------------
-_LX_W = (r"(?:linux[\s-]*(?:pc|rechner|computer|vm|maschine|server)s?(?:\s*(?:nummer\s*)?\d)?|(?:ubuntu|debian)[\s-]*(?:pc|rechner|vm)s?(?:\s*\d)?"
+_LX_W = (r"(?:linux[\s-]*(?:pc|rechner|computer|vm|maschine|server)s?(?:\s*(?:nummer\s*)?\d)?|(?:ubuntu|debian|fedora|rocky|alma|centos|open[\s-]*suse|arch)[\s-]*(?:linux[\s-]*)?(?:pc|rechner|vm)s?(?:\s*\d)?"
          r"|(?:simulierte|virtuelle)[nm]?\s+linux[\s-]*(?:pc|rechner)s?(?:\s*\d)?)")
 _LX_SHOW = _re.compile(r"\b(zeig\w*|öffne|oeffne|mach\w*\b.*\bauf|bildschirm)\b|^\s*(?:jarvis[\s,]*)?(?:de[nm]\s+)?" + _LX_W + r"\s*(öffnen|zeigen|anzeigen)?[\s.!?]*$", _re.I)
 _LX_INST = _re.compile(r"^\s*(?:jarvis[\s,]*)?installier\w*\s+(?:das programm\s+|mir\s+)?[„\"']?(.+?)[“\"']?\s+auf\s+(?:de[mn]|das|meine?m?)\s+" + _LX_W + r"[\s.!]*$", _re.I)
@@ -24993,8 +25132,8 @@ _LX_CLOSE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:schließ\w*|schliess\w*|beende
 _LX_LIST = _re.compile(r"\bwelche (?:apps|programme)\b", _re.I)
 _LX_PCLIST = _re.compile(r"\b(welche|wie viele)\b.*\b(linux[\s-]*(?:pcs|rechner|computer))\b|\bstatus\b.*\blinux", _re.I)
 _LX_POWER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(starte|stoppe|schalte|fahr\w*|neu ?starten|starte\s+neu|setz\w*)\b(.*)$", _re.I)
-_LX_NEW = _re.compile(r"\b(?:leg\w*|erstell\w*|mach\w*|richte?\w*)\b.*\b(?:neue[nmrs]?|eine[nmrs]?|zweite[nmrs]?|weitere[nmrs]?)\s+(?:linux[\s-]*(?:pc|rechner|computer|vm)|virtuelle[nmrs]?\s+linux|(?:ubuntu|debian)[\s-]*(?:pc|rechner|vm))", _re.I)
-_LX_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*)\b.*\b" + _LX_W + r"\b.*\b(?:auf\s+)?(?:ubuntu\s*(24|22)(?:\.04)?|debian\s*(13|12))\b", _re.I)
+_LX_NEW = _re.compile(r"\b(?:leg\w*|erstell\w*|mach\w*|richte?\w*)\b.*\b(?:neue[nmrs]?|eine[nmrs]?|zweite[nmrs]?|weitere[nmrs]?)\s+(?:linux[\s-]*(?:pc|rechner|computer|vm)|virtuelle[nmrs]?\s+linux|(?:ubuntu|debian|fedora|rocky|alma|centos|open[\s-]*suse|arch)[\s-]*(?:linux[\s-]*)?(?:pc|rechner|vm))", _re.I)
+_LX_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*)\b.*\b" + _LX_W + r"\b.*?" + _LX_DISTRO, _re.I)
 _LX_SIZE = _re.compile(r"\b(\d{1,3})\s*(?:gb|gigabyte)\s*(ram|arbeitsspeicher|speicher|platte|festplatte)?\b|\b(\d{1,2})\s*kerne?\b|\b(\d{3,4})\s*[x×]\s*(\d{3,4})\b", _re.I)
 _LX_ASKRE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:was\s+(?:zeigt|steht auf|ist auf|läuft auf|laeuft auf)\s+(?:de[mnr]\s+)?" + _LX_W + r"|(?:schau|guck|sieh)\w*\s+(?:mal\s+)?auf\s+(?:de[nm]\s+)?" + _LX_W
                          + r"(?:\s+(?:nach|was|wie|ob|wann|welche)\b\s*(.*))?)[\s.!?]*$", _re.I)
@@ -25051,7 +25190,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Linux-PCs per Spra
         return say(f"Auf PC {n}: " + ", ".join(a["name"] for a in r[:25]) + ("" if len(r) <= 25 else f" und {len(r) - 25} weitere") + ".")
     m = _LX_VER.search(t)
     if m:
-        v = f"u{m.group(1)}" if m.group(1) else f"d{m.group(2)}"
+        v = _lx_distro(m.group(1), m.group(2) or "")
         r = lx_create(n, v)
         return say(r.get("fehler") or f"Ich stelle PC {n} auf {_lx_ver(v)['n']} um. Die andere Version bleibt gespeichert. "
                                       "Ist die neue Version zum ersten Mal dran, dauert es 10 bis 20 Minuten.")
@@ -25079,12 +25218,8 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Linux-PCs per Spra
 
 
 def _LX_VER_PICK(t: str) -> str:
-    m = _re.search(r"ubuntu\s*(24|22)?|debian\s*(13|12)?", t, _re.I)
-    if not m:
-        return ""
-    if m.group(0).lower().startswith("ubuntu"):
-        return f"u{m.group(1) or '24'}"
-    return f"d{m.group(2) or '13'}"
+    m = _re.search(_LX_DISTRO, t, _re.I)
+    return _lx_distro(m.group(1), m.group(2) or "") if m else ""
 
 
 def _lx_size_from(t: str) -> dict:
@@ -25177,7 +25312,7 @@ _AND_NUMW = r"(?:[1-5]|eins|zwei|drei|vier|fünf|fuenf)"
 _AND_ORD = r"(?:erste|zweite|dritte|vierte|fünfte|fuenfte)[nmrs]?"
 _AND_HREF = _re.compile(r"\b(?:(" + _AND_ORD + r")\s+android-?handy|android-?handy\s*(?:nummer\s*|nr\.?\s*)?(" + _AND_NUMW + r")"
                         r"|(?<!android-)(?<!android )handy\s*(?:nummer\s*|nr\.?\s*)?([2-5]|zwei|drei|vier|fünf|fuenf))\b", _re.I)
-_AND_HNEW = _re.compile(r"\b(neue[sn]?|weitere[sn]?|noch ein(?:e[sn]?)?|zusätzliche[sn]?)\s+(?:simulierte[sn]?\s+)?android-?handy\b(?:.*\bandroid\s*(\d{2})\b)?"
+_AND_HNEW = _re.compile(r"\b(neue[sn]?|weitere[sn]?|noch ein(?:e[sn]?)?|zusätzliche[sn]?)\s+(?:simulierte[sn]?\s+)?android-?handy\b(?:.*\bandroid\s*(\d{1,2}(?:\.1)?)\b)?"
                         r"(?:.*\b(?:namens|name|heißt|heisst)\s+[„\"']?([\w -]{1,30}?)[“\"']?[\s.!]*$)?", _re.I)
 _AND_HLIST = _re.compile(r"\b(welche|wie viele|zeig\w*|liste)\b.*\bandroid-?handys\b|\bandroid-?handys\b.*\b(gibt es|habe ich|laufen)\b", _re.I)
 _and_prev_phase2c = phase2_intent

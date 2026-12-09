@@ -207,9 +207,9 @@ handle() {  # handle <auftragsdatei> <N>
     start) ;;
     *) status error "Unbekannter Auftrag: $act"; return 1 ;;
   esac
-  NV="$(get version '0-9.')"; NW="$(get width '0-9')"; NH="$(get height '0-9')"; ND="$(get dpi '0-9')"
+  NV="$(get version '0-9._a-z')"; NW="$(get width '0-9')"; NH="$(get height '0-9')"; ND="$(get dpi '0-9')"
   NV="${NV:-$VER}"; NW="${NW:-$W}"; NH="${NH:-$H}"; ND="${ND:-$DPI}"
-  case "$NV" in 11.0.0|12.0.0|13.0.0|14.0.0|15.0.0) ;; *) status error "Ungueltige Android-Version: $NV"; return 1 ;; esac
+  case "$NV" in 8.1.0|9.0.0|10.0.0|11.0.0|1[2-6].0.0|1[2-6].0.0_64only) ;; *) status error "Ungueltige Android-Version: $NV"; return 1 ;; esac
   if ! ok_num "$NW" 320 2560 || ! ok_num "$NH" 320 2560 || ! ok_num "$ND" 120 640; then status error "Ungueltige Bildschirmgroesse"; return 1; fi
   old=""; [[ -f $ENVF ]] && old="$VER $W $H $DPI"
   VER="$NV"; W="$NW"; H="$NH"; DPI="$ND"
