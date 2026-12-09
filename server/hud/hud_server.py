@@ -21024,7 +21024,7 @@ async def _t_and_test_status(a, ctx):
 _AND_T_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:den\s+)?(?:langzeit-?)?test\s+[„\"']?(.+?)[“\"']?(?:\s+auf\s+(?:de[mn]|das)\s+" + _AND_W + r")?[\s.!]*$", _re.I)
 _AND_T_STOP = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:stopp?e?|beende|halte)\s+(?:den\s+|die\s+|alle\s+)?(?:langzeit-?)?tests?(?:\s+[„\"']?(.+?)[“\"']?)?(?:\s+an)?[\s.!]*$", _re.I)
 _AND_T_STAT = _re.compile(r"\b(wie läuft|wie laeuft|stand)\b.*\b(langzeit-?)?test|\bwelche tests\b|\btests? (läuft|laeuft|laufen)\b", _re.I)
-_AND_T_RAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:einen\s+)?zufallstest\s+(?:mit|für|fuer|in)\s+(?:der\s+app\s+)?[„\"']?(.+?)[“\"']?(?:\s+(\d+))?[\s.!]*$", _re.I)
+_AND_T_RAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:einen\s+)?zufallstest\s+(?:mit|für|fuer|in)\s+(?:der\s+app\s+)?[„\"']?(.+?)[“\"']?(?:\s+(\d+))?(?:\s+(?:für|fuer)\s+(\d+|eine[n]?)\s+(stunden?|minuten?))?[\s.!]*$", _re.I)
 _AND_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*|mach\w*)\b.*\b" + _AND_W + r"\b.*\bandroid\s*(\d{2})\b|\bandroid\s*(\d{2})\b.*\b(umstellen|wechseln|nehmen|installieren)\b", _re.I)
 _and_prev_phase2b = phase2_intent
 
@@ -21037,12 +21037,14 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy: Ver
     m = _AND_T_RAND.match(t)
     if m:
         name = f"Zufallstest {m.group(1).strip()}"
+        n = 1 if (m.group(3) or "1").lower().startswith("ein") else int(m.group(3) or 1)
+        dauer = n * (60 if (m.group(4) or "stunde").lower().startswith("stund") else 1) if m.group(3) else 60
         tests = [x for x in _and_tests() if _pc_norm(x.get("name")) != _pc_norm(name)]
         tests.append(_and_test_norm({"name": name, "schritte": [f"zufall {m.group(1).strip()} {m.group(2) or 500}", "schließe " + m.group(1).strip(), "warte 2"],
-                                     "wiederholungen": 0, "dauer_min": 60, "pause_s": 5}))
+                                     "wiederholungen": 0, "dauer_min": dauer, "pause_s": 5}))
         _kv_set("android_tests", tests[-50:])
         r = and_test_start(name)
-        return say(r.get("fehler") or f"Zufallstest für {m.group(1).strip()} läuft, eine Stunde lang. Frag „Wie läuft der Test?“.")
+        return say(r.get("fehler") or f"Zufallstest für {m.group(1).strip()} läuft, {dauer} Minuten lang. Frag „Wie läuft der Test?“.")
     m = _AND_T_START.match(t)
     if m and not _re.search(r"\b(timer|wecker)\b", t, _re.I):
         r = and_test_start(m.group(1))
