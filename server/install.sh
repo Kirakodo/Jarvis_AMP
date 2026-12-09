@@ -142,6 +142,13 @@ fi
 tools/lego/lego --version | head -1
 # ADB fuer das Android-Handy (Redroid, siehe server/android/redroid-setup.sh). Google liefert ADB nur fuer x86_64;
 # auf ARM-Servern wird ein vorhandenes "adb" (Paket adb) benutzt. Fehler hier stoeren nur das Android-Handy.
+# Live-Bildschirm des Android-Handys: scrcpy-Server (Open Source, laeuft auf dem Handy), passend zur Version im HUD
+SCRCPY_VER=3.3.4
+if [[ ! -s "tools/scrcpy-server-v$SCRCPY_VER" ]]; then
+  dl "https://github.com/Genymobile/scrcpy/releases/download/v$SCRCPY_VER/scrcpy-server-v$SCRCPY_VER" "tools/scrcpy-server-v$SCRCPY_VER.part" \
+    && mv "tools/scrcpy-server-v$SCRCPY_VER.part" "tools/scrcpy-server-v$SCRCPY_VER" && GELADEN+=("scrcpy $SCRCPY_VER") \
+    || { rm -f "tools/scrcpy-server-v$SCRCPY_VER.part"; echo "Hinweis: scrcpy nicht geladen (Live-Bildschirm nutzt dann Bildschirmfotos)"; }
+fi
 if [[ $ARCH == amd64 ]]; then
   if [[ ! -x tools/platform-tools/adb || "$ALLES_NEU" == "1" ]]; then
     echo "  Lade Android-Werkzeuge (ADB, ca. 7 MB) ..."

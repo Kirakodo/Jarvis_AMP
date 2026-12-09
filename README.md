@@ -302,8 +302,21 @@ Läuft rund um die Uhr, braucht kein KVM und keinen PC.
    `jarvis-android` (startet mit dem Server neu). ADB ist nur intern erreichbar, nicht aus dem Internet. Apps und Daten liegen in `/var/lib/jarvis-android`.
 3. Eine Minute warten. Im HUD: **Funktionen → Android → Einrichten → Neu verbinden**.
 
+Das Skript richtet auch den **Umschalter** ein (kleiner Systemdienst `jarvis-android-ctl`). Damit kann das HUD später die
+Android-Version und die Bildschirmgröße umstellen, ohne dass du wieder root brauchst. Wer das Skript vor dieser Version
+ausgeführt hat: einmal **Update** in AMP klicken und den Befehl aus Schritt 2 noch einmal ausführen (Apps und Daten bleiben).
+
 **Fenster „Android“** (Funktionen → Android, oder „Zeig mir das Android-Handy“):
-- *Bildschirm*: live sehen und bedienen. Klicken = tippen, halten = lange tippen, ziehen = wischen, Mausrad = scrollen, Rechtsklick = zurück. Text tippen, Tasten, Android-Einstellungen.
+- *Bildschirm*: wie ein echter Bildschirm. Live-Video (bis 30 Bilder/s, über scrcpy), Finger = Maus: klicken, halten, ziehen und wischen
+  gehen direkt. Mausrad = scrollen, Rechtsklick = zurück. Ins Bild klicken und mit der PC-Tastatur schreiben (auch Strg+V).
+  Knöpfe für Vollbild, Mitteilungen, Schnelleinstellungen und Drehen. Ist die Leitung langsam: „Fotos statt Video“.
+- *Tests*: **Langzeittests**. Ein Test ist eine Liste von Schritten, eine Zeile je Schritt:
+  `öffne Einstellungen`, `warte 3`, `tippe WLAN`, `tippe 360 640`, `lang 360 640`, `wische hoch`, `schreibe Hallo`, `taste zurück`,
+  `prüfe Netzwerk`, `prüfe nicht Fehler`, `foto`, `schließe Einstellungen`, `schließe alle`, `zufall Einstellungen 50`.
+  Dazu Runden oder Minuten (z. B. 8 Stunden), Pause und was bei Fehlern passiert. Jarvis zählt Runden, Fehler und App-Abstürze
+  (aus dem Android-Absturzprotokoll) und legt einen Bericht mit Fotos an. Bei jeder App gibt es unter *Apps* einen Knopf „Test“.
+- *Einrichten*: **Android-Version** (11 bis 15) und **Bildschirm** (Handy, Handy HD, Handy lang, Tablet, Tablet quer oder eigene Größe)
+  umstellen. Jede Version hat eigene Apps und Daten, beim Zurückwechseln ist alles wieder da. Umstellen dauert 1 bis 5 Minuten.
 - *Apps*: aus F-Droid installieren (Name oder Paket), **Aurora Store** (Play-Store-Apps ohne Google-Konto), eigene APK hochladen. Öffnen, fragen, umbenennen, entfernen.
 - *Mitteilungen*: Benachrichtigungen aller Apps.
 - *Einrichten*: Status, Anleitung, ADB-Adressen (Standard `jarvis-android:5555, 127.0.0.1:5555, 172.17.0.1:5555`).
@@ -314,6 +327,9 @@ Läuft rund um die Uhr, braucht kein KVM und keinen PC.
 - „Welche Apps sind auf dem Android-Handy?“
 - „Gibt es Benachrichtigungen auf dem Android-Handy?“
 - „Installiere NINA auf dem Android-Handy“
+- „Starte einen Zufallstest mit Einstellungen für 2 Stunden“, „Starte den Android-Test Beispiel“
+- „Wie läuft der Android-Test?“, „Stopp den Android-Test“
+- „Stell das Android-Handy auf Android 14“
 
 Jarvis öffnet die App, liest den Text der Oberfläche und macht ein Bildschirmfoto, die KI (Bild-Modell oder externe KI) beantwortet die Frage.
 Im Gespräch kann Jarvis das Handy auch selbst bedienen (Werkzeuge „android_…“, Gruppe Android-Handy unter Werkzeuge → Freigaben).
