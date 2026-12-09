@@ -19811,6 +19811,12 @@ async def _adb_raw(args: list[str], timeout: float = 30.0, serial: str = "") -> 
 
 async def and_connect(force: bool = False) -> str:
     """Verbindet ADB mit dem Android-Handy (erste Adresse, die antwortet). Gibt die Seriennummer zurück."""
+    if _and_ctl_status(1)["installiert"]:   # mit Umschalter: nur angelegte Handys (Standard: keins)
+        hs = and_handys()
+        if not hs:
+            raise AndroidError("Es ist noch kein Android-Handy angelegt. Sag „Lege ein Android-Handy an“ oder im Fenster Android → Handys.")
+        if _and_n() not in [h["n"] for h in hs]:
+            raise AndroidError(f"Handy {_and_n()} gibt es nicht. Vorhanden: " + ", ".join(h["name"] for h in hs) + ".")
     async with _and_lk():
         if _and_st()["serial"] and not force and time.time() - _and_st()["t"] < 20:
             return _and_st()["serial"]
@@ -20732,6 +20738,8 @@ def and_ctl_apply(version: str = "", screen: str = "", w: int = 0, h: int = 0, d
 
 def _and_multi() -> bool:
     """Kann der Umschalter auf dem Server mehrere Handys? (Skript ab dieser Version)"""
+    if ANDROID_CTL_DIR == DATA_DIR / "ctl" / "android" and _and_ctl_status(1)["installiert"]:
+        return True   # Auftragsordner in den Jarvis-Daten: Skript ist neu genug
     return any(_and_ctl_status(i).get("multi") == "1" for i in range(1, ANDROID_MAX + 1))
 
 
@@ -20750,14 +20758,15 @@ def _and_ctl_write(n: int, body: str) -> str:
 
 
 def and_handys() -> list[dict]:
-    """Alle Handys: Nummer, Name, Zustand (running/working/stopped/error), Version, Größe. Handy 1 gibt es immer."""
+    """Alle Handys: Nummer, Name, Zustand (running/working/stopped/error), Version, Größe. Standard: keins.
+    Nur ganz alte Einrichtungen ohne Umschalter haben Handy 1 ohne Statusdatei."""
     c = _kv_get("android", {}) or {}
     names = c.get("handy_namen") or {}
     aktiv = int(c.get("aktiv") or 1)
     out = []
     for i in range(1, ANDROID_MAX + 1):
         st = _and_ctl_status(i)
-        if i > 1 and not st.get("state"):
+        if not st.get("state") and (i > 1 or st["installiert"]):
             continue
         out.append({"n": i, "name": str(names.get(str(i)) or f"Handy {i}"), "zustand": st.get("state") or "", "meldung": st.get("msg", ""),
                     "von_hand": st.get("manual") == "1", "mit_amp": st.get("follow") == "1",
@@ -20778,7 +20787,7 @@ def and_handy_action(aktion: str, n: int = 0, version: str = "", name: str = "")
     aktion = _pc_norm(aktion).replace(" ", "")
     hs = {h["n"]: h for h in and_handys()}
     if aktion in ("neu", "anlegen", "erstellen"):
-        free = [i for i in range(2, ANDROID_MAX + 1) if i not in hs]
+        free = [i for i in range(1, ANDROID_MAX + 1) if i not in hs]
         if not free:
             return {"fehler": f"Es gibt schon {ANDROID_MAX} Handys. Lösche zuerst eins."}
         n = n if n in free else free[0]
@@ -20791,8 +20800,9 @@ def and_handy_action(aktion: str, n: int = 0, version: str = "", name: str = "")
         err = _and_ctl_write(n, f"action=start\nversion={ver}\nwidth=720\nheight=1280\ndpi=320\n")
         if err:
             return {"fehler": err}
-        if name:
-            _and_handy_name(n, name)
+        _and_handy_name(n, name)   # leer = alten Namen einer früher gelöschten Nummer nicht übernehmen
+        if int((_kv_get("android", {}) or {}).get("aktiv") or 0) not in hs:
+            _and_save(aktiv=n)   # erstes Handy (oder das gewählte gibt es nicht mehr): gleich auswählen
         return {"ok": True, "handy": n, "name": name or f"Handy {n}", "version": ver.split(".")[0],
                 "info": f"Handy {n} wird angelegt (Android {ver.split('.')[0]}). Das dauert 1 bis 5 Minuten."}
     if not n:
@@ -20813,14 +20823,14 @@ def and_handy_action(aktion: str, n: int = 0, version: str = "", name: str = "")
         _and_drop_runs(n)
         err = _and_ctl_write(n, "action=reset\n")
     elif aktion in ("loeschen", "loschen", "entfernen"):
-        if n == 1:
-            return {"fehler": "Handy 1 ist das Haupt-Handy und kann nicht gelöscht werden (nur ausschalten)."}
         _and_drop_runs(n)
         err = _and_ctl_write(n, "action=delete\n")
         if not err:
+            _and_handy_name(n, "")
             c = _kv_get("android", {}) or {}
             if int(c.get("aktiv") or 1) == n:
-                _and_save(aktiv=1)
+                rest = [i for i in hs if i != n]
+                _and_save(aktiv=rest[0] if rest else 1)
     else:
         return {"fehler": "aktion: neu, start, stop, zuruecksetzen, loeschen, waehlen, name"}
     if err:

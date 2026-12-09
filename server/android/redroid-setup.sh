@@ -7,11 +7,9 @@
 # installierten Umschalter /usr/local/sbin/jarvis-android-ctl (systemd, wartet auf <Jarvis-Daten>/ctl/android/request).
 # Jarvis muss dabei laufen (AMP-Instanz gestartet): Das Skript sucht den Jarvis-Prozess und findet so den Auftragsordner,
 # auch wenn AMP Jarvis in einem Container laufen laesst.
-# Weitere Handys (bis 5) legt Jarvis ueber denselben Umschalter an (HUD: Android > Handy-Auswahl > Neues Handy).
-# Einstellungen per Umgebung: ANDROID_VERSION (13.0.0), ANDROID_W/H/DPI (720/1280/320). Sonst gilt die letzte Wahl.
+# Standard: kein Handy. Handys (bis 5) legt Jarvis an (HUD: Android > Handys); jedes laesst sich ganz loeschen.
 set -euo pipefail
 NAME=jarvis-android
-RESTART_OTHERS=0
 LEGACY=/var/lib/jarvis-android-ctl
 
 [[ $EUID -eq 0 ]] || { echo "Bitte als root ausfuehren (z. B. mit sudo)."; exit 1; }
@@ -69,7 +67,6 @@ if ! grep -qw binder /proc/filesystems && [[ ! -e /dev/hwbinder || ! -e /dev/vnd
   for c in $(docker ps -a --format '{{.Names}}' | grep -E '^jarvis-android(-[2-5])?$' || true); do docker rm -f "$c" >/dev/null 2>&1 || true; done
   rmmod binder_linux 2>/dev/null || true
   modprobe binder_linux devices="$DEVS" || { echo "FEHLER: binder laesst sich nicht neu laden. Bitte Server neu starten und das Skript nochmal ausfuehren."; exit 1; }
-  RESTART_OTHERS=1
 fi
 modprobe ashmem_linux 2>/dev/null || true   # nur alte Kernel, neue brauchen es nicht
 echo binder_linux > /etc/modules-load.d/jarvis-android.conf
@@ -199,7 +196,6 @@ handle() {  # handle <auftragsdatei> <N>
       docker rm -f "$NAME" >/dev/null 2>&1 || true
       MANUAL=1; status stopped "Handy $N ist ausgeschaltet (Apps und Daten bleiben)"; return 0 ;;
     delete)
-      (( N == 1 )) && { status error "Handy 1 kann nicht geloescht werden"; return 1; }
       docker rm -f "$NAME" >/dev/null 2>&1 || true
       rm -rf "$BASE" "$BASE"-1[1-5].0.0
       rm -f "$ENVF" "$STF"; echo "  Handy $N geloescht"; return 0 ;;
@@ -279,9 +275,6 @@ if [[ "${1:-}" == request ]]; then
 fi
 n="${1:-1}"; ok_num "$n" 1 5 || { echo "Handy-Nummer 1 bis 5"; exit 1; }
 inst "$n"
-if (( n == 1 )); then  # nur beim Einrichten: Einstellung per Umgebung
-  VER="${ANDROID_VERSION:-$VER}"; W="${ANDROID_W:-$W}"; H="${ANDROID_H:-$H}"; DPI="${ANDROID_DPI:-$DPI}"
-fi
 start
 JARVIS_CTL_SCRIPT
 chmod 755 /usr/local/sbin/jarvis-android-ctl
@@ -328,18 +321,23 @@ systemctl enable --now jarvis-android-follow.timer >/dev/null 2>&1 || echo "  Hi
 systemctl enable --now jarvis-android-ctl.path >/dev/null 2>&1 || echo "  Hinweis: systemd-Umschalter nicht aktiv (Umstellen im HUD geht dann nicht)"
 echo "  Umschalter ist eingerichtet."
 
-echo "[3/3] Android starten"
-if /usr/local/sbin/jarvis-android-ctl; then
-  echo
-  echo "Fertig. Android ist gestartet. Im Jarvis-HUD: Funktionen > Android (verbindet sich selbst)."
-  echo "Version, Bildschirm und weitere Handys stellst du ab jetzt im HUD um (Android > Handys)."
-  if (( RESTART_OTHERS )); then   # weitere Handys, die vor dem Neuladen liefen, wieder starten
-    for i in 2 3 4 5; do
-      [[ -f /etc/jarvis-android-$i.env ]] && ! grep -q '^state=stopped' "$CTL/status-$i" 2>/dev/null && { /usr/local/sbin/jarvis-android-ctl "$i" || true; }
-    done
-  fi
-else
-  echo "FEHLER: Android startet nicht. Bitte Screenshot dieser Ausgabe an Jarvis/Claude schicken."
+echo "[3/3] Vorhandene Handys"
+# Standard: kein Handy. Angelegt werden Handys im HUD (Android > Handys). Schon angelegte laufen weiter (Daten bleiben).
+[[ ! -f /etc/jarvis-android.env && -d /var/lib/jarvis-android ]] && printf 'VER=13.0.0\nW=720\nH=1280\nDPI=320\n' > /etc/jarvis-android.env   # sehr alte Einrichtung ohne Einstellungsdatei
+had=0; fail=0
+for i in 1 2 3 4 5; do
+  f=/etc/jarvis-android.env; (( i > 1 )) && f="/etc/jarvis-android-$i.env"
+  [[ -f $f ]] || continue
+  had=1
+  s="$CTL/status"; (( i > 1 )) && s="$CTL/status-$i"
+  if grep -q '^manual=1' "$s" 2>/dev/null; then echo "  Handy $i: von Hand ausgeschaltet, bleibt aus"; continue; fi
+  /usr/local/sbin/jarvis-android-ctl "$i" || fail=1
+done
+echo
+if (( fail )); then
+  echo "FEHLER: Ein Handy startet nicht. Bitte Screenshot dieser Ausgabe an Jarvis/Claude schicken."
   dmesg 2>/dev/null | grep -iE "binder|denied" | tail -10 || true
   exit 1
 fi
+if (( had )); then echo "Fertig. Deine Handys laufen wieder. Im Jarvis-HUD: Funktionen > Android."
+else echo "Fertig. Noch kein Handy angelegt. Im Jarvis-HUD: Funktionen > Android > Handys > \"Anlegen\" (oder sag: \"Lege ein Android-Handy an\")."; fi
