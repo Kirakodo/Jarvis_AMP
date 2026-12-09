@@ -6377,6 +6377,7 @@ function showAnswer(j) {
   if (j.d3 && typeof D3 !== "undefined") D3.voice(j.d3, j.say || content);
   if (j.plugin_page && typeof WK !== "undefined") WK.page(j.plugin_page, j.plugin_name);
   if (j.android && typeof AND !== "undefined") AND.open(true, undefined, typeof j.android === "number" ? j.android : 0);
+  if (j.windows && typeof WIN !== "undefined") WIN.open(true, j.windows);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -9555,6 +9556,7 @@ const ASSIST = {
     if (c.plugin_page && typeof WK !== "undefined") WK.page(c.plugin_page, c.plugin_name);
     if (c.voice_enroll) ENROLL.start(c.voice_enroll);
     if (c.android && typeof AND !== "undefined") AND.open(true, undefined, typeof c.android === "number" ? c.android : 0);
+    if (c.windows && typeof WIN !== "undefined") WIN.open(true, c.windows);
     if (c.hud) HUDCMD.run(c.hud);
   },
   async chat(bot, el, box) {
@@ -11343,6 +11345,441 @@ const AND = (() => {
   return { open };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "android", n: "Android", i: "i-phone", g: "tools", m: "android" });
+try { renderSheet(); } catch {}
+</script>
+<style>
+  #win-dlg { width: min(1240px, 97vw); }
+  #win-dlg .dlg-body { overflow-x: hidden; }
+  #win-dlg .tabs { flex-wrap: wrap; }
+  #win-dlg .wn-pcs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
+  #win-dlg .wn-pc { border: 1px solid var(--line); background: rgba(34,211,238,.04); color: var(--text); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+  #win-dlg .wn-pc.on { border-color: var(--accent, #22d3ee); box-shadow: 0 0 0 1px var(--accent, #22d3ee) inset; }
+  #win-dlg .wn-pc i { font-style: normal; margin-right: 4px; }
+  #win-dlg .wn-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  #win-dlg .wn-row input[type=text], #win-dlg .wn-row select { flex: 1 1 180px; width: auto; min-width: 0; }
+  #win-dlg .wn-row input[type=number] { width: 80px; }
+  #win-dlg .wn-sp { margin-left: auto; }
+  #win-dlg #wn-head-st { margin-right: 12px; font-size: 13px; }
+  #win-dlg .ok { color: var(--ok, #5fd38d); } #win-dlg .bad { color: var(--warn); } #win-dlg .mid { color: #e5c07b; }
+  #win-dlg .wn-live { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+  #win-dlg .wn-mon { position: relative; border: 2px solid var(--line); border-radius: 10px; padding: 6px; background: #05090f; box-shadow: 0 0 24px rgba(34,211,238,.12); }
+  #win-dlg .wn-scr { display: block; width: 100%; height: auto; max-height: 68vh; object-fit: contain; border-radius: 4px; cursor: default; user-select: none; -webkit-user-drag: none; touch-action: none; background: #000; outline: none; }
+  #win-dlg .wn-scr:focus { box-shadow: 0 0 0 2px var(--accent, #22d3ee); }
+  #win-dlg .wn-empty { min-height: 300px; display: grid; place-items: center; text-align: center; color: var(--muted); font-size: 13px; padding: 20px; }
+  #win-dlg .wn-tools { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  #win-dlg .wn-tools button { font-size: 12px; padding: 4px 9px; }
+  #win-dlg .wn-mode { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  #win-dlg .wn-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: rgba(34,211,238,.035); font-size: 13px; margin-bottom: 8px; }
+  #win-dlg .wn-card h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  #win-dlg .wn-card textarea { width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 12.5px; }
+  #win-dlg .wn-app { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  #win-dlg .wn-app b { font-weight: 500; } #win-dlg .wn-app small { color: var(--muted); font-family: var(--mono); font-size: 11px; word-break: break-all; }
+  #win-dlg .wn-app .wn-nm { flex: 1; min-width: 160px; display: flex; flex-direction: column; }
+  #win-dlg .wn-list { max-height: 46vh; overflow: auto; }
+  #win-dlg pre { white-space: pre-wrap; font-family: var(--mono); font-size: 12px; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; user-select: all; }
+  #win-dlg .wn-ans { white-space: pre-wrap; line-height: 1.45; }
+  #win-dlg .wn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 14px; font-size: 13px; }
+  #win-dlg .wn-grid b { display: block; font-size: 15px; font-weight: 500; }
+  #win-dlg .wn-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin: 6px 0; }
+  #win-dlg .wn-bar i { display: block; height: 100%; background: var(--accent, #22d3ee); }
+  #win-dlg .wn-log { max-height: 260px; overflow: auto; font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: rgba(0,0,0,.3); }
+  #win-dlg .wn-log div.bad { color: var(--warn); }
+  #win-dlg .wn-shots { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
+  #win-dlg .wn-shots img { height: 120px; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; }
+  #win-dlg .wn-stat { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; }
+  #win-dlg .wn-stat b { font-size: 16px; font-weight: 500; }
+  .wn-full { background: #000 !important; display: flex !important; flex-direction: column; align-items: center; justify-content: center; border: none !important; border-radius: 0 !important; padding: 0 !important; }
+  .wn-full .wn-scr { max-height: 100vh !important; height: 100vh !important; border-radius: 0 !important; }
+  .wn-full .wn-tools, .wn-full .wn-mode { display: none; }
+  @media (max-width: 760px) {
+    #win-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #win-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    #win-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    #win-dlg .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    #win-dlg .tabs button { padding: 9px 2px; font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #win-dlg .wn-live { grid-template-columns: 1fr; }
+  }
+</style>
+<script>
+"use strict";
+/* ================= Windows-PCs (Simulation auf dem Server, dockur/windows) =================
+   Bis zu 5 PCs. Bildschirm: Bilder vom Server (VNC), Maus, Mausrad und Tastatur mit echten Tastencodes (deutsche Tastatur passt).
+   Dazu Programme (winget/Chocolatey, eigene Datei), Langzeittests, Version/Größe/Auflösung, Machbarkeit und Einrichtung.
+   Alles geht auch per Sprache ohne dieses Fenster. */
+const WIN = (() => {
+  const S = { tab: "live", pc: 0, st: null, seq: 0, live: false, ac: null, url: "", fw: 0, fh: 0, q: [], busy: false, lastMove: 0, btn: 0,
+              testTimer: 0, sysTimer: 0, openRun: "", tests: [], newPc: false, hits: [] };
+  const E = s => escapeHtml(String(s ?? ""));
+  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler); sfx("error"); return false; } if (ok) toast(ok); return true; };
+  const pcInfo = () => ((S.st || {}).pcs || []).find(p => p.pc === S.pc);
+  function ensure() {
+    if ($("#win-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "win-bg"; bg.hidden = true; bg.dataset.act = "wn-close";
+    const d = document.createElement("section"); d.className = "dlg"; d.id = "win-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Windows-PCs");
+    d.innerHTML = `<div class="drawer-head"><h2>Windows-PCs</h2><span class="wn-sp" id="wn-head-st"></span><button class="icon-btn" data-act="wn-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="wn-pcs" id="wn-pcs"></div><div class="tabs">${[["live", "Bildschirm"], ["apps", "Programme"], ["tests", "Tests"], ["pc", "PC"], ["setup", "Einrichten"]]
+        .map(([k, n]) => `<button data-act="wn-tab" data-tab="${k}">${n}</button>`).join("")}</div><div id="wn-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  const dot = p => p.state === "error" ? '<i class="bad">●</i>' : p.state === "installing" || p.state === "working" ? '<i class="mid">●</i>' : p.laeuft ? `<i class="${p.bereit ? "ok" : "mid"}">●</i>` : '<i class="hint">○</i>';
+  async function status() {
+    try { S.st = await (await fetch("/j/windows", { cache: "no-store" })).json(); } catch { S.st = { pcs: [], installiert: false, fehler: "Server nicht erreichbar." }; }
+    const pcs = S.st.pcs || [];
+    if (!pcs.some(p => p.pc === S.pc)) S.pc = (pcs.find(p => p.pc === S.st.standard) || pcs.find(p => p.laeuft) || pcs[0] || {}).pc || 0;
+    const box = $("#wn-pcs"); if (box) box.innerHTML = pcs.map(p => `<button class="wn-pc${p.pc === S.pc && !S.newPc ? " on" : ""}" data-act="wn-pick" data-pc="${p.pc}">${dot(p)}${E(p.name)}</button>`).join("")
+      + (pcs.length < (S.st.max || 5) && S.st.installiert ? `<button class="wn-pc${S.newPc ? " on" : ""}" data-act="wn-new">＋ Neuer PC</button>` : "");
+    const p = pcInfo(), h = $("#wn-head-st");
+    if (h) h.innerHTML = !S.st.installiert ? '<span class="bad">● nicht eingerichtet</span>' : !p ? '<span class="hint">noch kein PC</span>'
+      : `<span class="${p.state === "error" ? "bad" : p.laeuft && p.bereit ? "ok" : "mid"}">● ${E(p.name)}: ${E(p.state === "running" && p.bereit ? p.version_name : p.msg || p.state)}</span>`;
+    return S.st;
+  }
+  async function open(on, pc) {
+    ensure(); $("#win-dlg").hidden = $("#win-bg").hidden = !on;
+    if (!on) { stopAll(); return; }
+    openDrawer(false); if (pc && +pc) { S.pc = +pc; S.newPc = false; }
+    $("#wn-body").innerHTML = '<span class="hint">Verbinde…</span>';
+    await status();
+    show(!S.st.installiert ? "setup" : !pcInfo() ? "pc" : S.tab);
+  }
+  function stopAll() { stopLive(); clearTimeout(S.testTimer); clearTimeout(S.sysTimer); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+
+  /* ---------- Bildschirm: Bilder per Warten-auf-Änderung ---------- */
+  function stopLive() { S.live = false; if (S.ac) { try { S.ac.abort(); } catch {} S.ac = null; } }
+  async function loop() {
+    stopLive(); S.live = true; S.seq = 0; const ac = new AbortController(); S.ac = ac; const pc = S.pc;
+    while (S.live && S.ac === ac && S.tab === "live" && !$("#win-dlg").hidden && pc === S.pc) {
+      if (document.hidden) { await new Promise(r => setTimeout(r, 1000)); continue; }
+      const img = $("#wn-img"); if (!img) break;
+      try {
+        const w = Math.min(1920, Math.round(img.parentElement.clientWidth * (window.devicePixelRatio || 1)) || 1280);
+        const r = await fetch(`/j/windows/${pc}/frame?after=${S.seq}&w=${w}&q=${isMob() ? 60 : 72}`, { cache: "no-store", signal: ac.signal });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "kein Bild");
+        const seq = +(r.headers.get("X-Seq") || 0); S.fw = +(r.headers.get("X-W") || 0); S.fh = +(r.headers.get("X-H") || 0);
+        const blob = await r.blob();
+        if (seq && seq === S.seq) continue;
+        S.seq = seq || S.seq + 1;
+        const u = URL.createObjectURL(blob);
+        await new Promise(ok => { img.onload = img.onerror = ok; img.src = u; });
+        if (S.url) URL.revokeObjectURL(S.url); S.url = u;
+        img.hidden = false; const em = $("#wn-empty"); if (em) em.hidden = true;
+        if (!seq) await new Promise(r => setTimeout(r, 400));   // ältere Weiterleitung ohne Bildnummer: nicht zu oft fragen
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        const em = $("#wn-empty"); if (em) { em.hidden = false; em.textContent = e.message; } if (img) img.hidden = true;
+        await new Promise(r => setTimeout(r, 3000)); await status();
+      }
+    }
+  }
+  /* ---------- Eingaben (gesammelt, Reihenfolge bleibt) ---------- */
+  function send(ev) { S.q.push(ev); if (!S.busy) flush(); }
+  async function flush() {
+    if (!S.q.length) return; S.busy = true; const ev = S.q.splice(0, S.q.length);
+    const j = await post(`/j/windows/${S.pc}/input`, { ev }); if (j.fehler) toast(j.fehler);
+    S.busy = false; if (S.q.length) flush();
+  }
+  function bindScreen() {
+    const img = $("#wn-img");
+    const px = e => { const r = img.getBoundingClientRect(), W = S.fw || img.naturalWidth, H = S.fh || img.naturalHeight;
+      const sc = Math.min(r.width / W, r.height / H), ox = (r.width - W * sc) / 2, oy = (r.height - H * sc) / 2;   // object-fit: contain
+      return { x: Math.round(Math.min(W - 1, Math.max(0, (e.clientX - r.left - ox) / sc))), y: Math.round(Math.min(H - 1, Math.max(0, (e.clientY - r.top - oy) / sc))) }; };
+    const mask = b => ({ 0: 1, 1: 2, 2: 4 })[b] || 0;
+    img.addEventListener("pointerdown", e => { e.preventDefault(); img.focus(); img.setPointerCapture(e.pointerId); S.btn |= mask(e.button); send({ t: "m", ...px(e), b: S.btn }); });
+    img.addEventListener("pointermove", e => { const n = performance.now(); if (n - S.lastMove < (S.btn ? 16 : 50)) return; S.lastMove = n; send({ t: "m", ...px(e), b: S.btn }); });
+    const up = e => { S.btn &= ~mask(e.button); send({ t: "m", ...px(e), b: S.btn }); };
+    img.addEventListener("pointerup", up); img.addEventListener("pointercancel", e => { S.btn = 0; send({ t: "m", ...px(e), b: 0 }); });
+    img.addEventListener("wheel", e => { e.preventDefault(); send({ t: "w", ...px(e), v: e.deltaY > 0 ? -1 : 1 }); }, { passive: false });
+    img.addEventListener("contextmenu", e => e.preventDefault());
+    const key = d => async e => {
+      if (d && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !e.altKey) {   // Zwischenablage des Geräts in Windows einfügen
+        e.preventDefault(); try { const t = await navigator.clipboard.readText(); if (t) send({ t: "text", s: t }); } catch { toast("Kein Zugriff auf die Zwischenablage"); } return;
+      }
+      if (e.key === "Escape" && document.fullscreenElement && d) return;   // Esc beendet das Vollbild
+      e.preventDefault(); send({ t: "k", code: e.code, key: e.key, d });
+    };
+    img.addEventListener("keydown", key(true)); img.addEventListener("keyup", key(false));
+    img.addEventListener("blur", () => { if (S.btn) { S.btn = 0; } });
+  }
+  function fullscreen() {
+    const m = $("#wn-mon"); if (!m) return;
+    if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
+    (m.requestFullscreen ? m.requestFullscreen() : Promise.reject()).then(() => { m.classList.add("wn-full"); $("#wn-img").focus(); try { navigator.keyboard && navigator.keyboard.lock(); } catch {} })
+      .catch(() => m.classList.toggle("wn-full"));
+  }
+  document.addEventListener("fullscreenchange", () => { const m = $("#wn-mon"); if (m && !document.fullscreenElement) m.classList.remove("wn-full"); });
+
+  /* ---------- Reiter ---------- */
+  function needPc(B) {
+    const p = pcInfo();
+    if (!S.st.installiert) { B.innerHTML = `<div class="wn-card"><span class="bad">Der Server ist für Windows-PCs noch nicht eingerichtet.</span><div class="wn-row"><button class="small-btn go" data-act="wn-tab" data-tab="setup">Einrichten…</button></div></div>`; return null; }
+    if (!p) { B.innerHTML = `<div class="wn-card"><span class="hint">Noch kein Windows-PC.</span><div class="wn-row"><button class="small-btn go" data-act="wn-new">＋ Neuen PC anlegen</button></div></div>`; return null; }
+    return p;
+  }
+  async function show(t) {
+    S.tab = t; stopLive(); clearTimeout(S.testTimer); clearTimeout(S.sysTimer);
+    if (t !== "pc") S.newPc = false;
+    document.querySelectorAll('#win-dlg [data-act="wn-tab"]').forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+    document.querySelectorAll("#wn-pcs .wn-pc").forEach(b => b.classList.toggle("on", S.newPc ? b.dataset.act === "wn-new" : +b.dataset.pc === S.pc));
+    const B = $("#wn-body");
+    if (t === "setup") return renderSetup();
+    if (t === "tests") return renderTests();
+    if (t === "pc") return renderPc();
+    const p = needPc(B); if (!p) return;
+    if (t === "live") {
+      B.innerHTML = `<div class="wn-live"><div><div class="wn-mon" id="wn-mon"><img class="wn-scr" id="wn-img" tabindex="0" alt="Bildschirm von ${E(p.name)}" hidden draggable="false"><div class="wn-empty" id="wn-empty">${p.laeuft ? "Verbinde Bildschirm…" : "Der PC ist aus."}</div></div>
+          <div class="wn-tools"><button class="small-btn" data-act="wn-full" title="Vollbild (Esc beendet)">⛶ Vollbild</button><button class="small-btn" data-act="wn-combo" data-k="strg+alt+entf">Strg+Alt+Entf</button>
+            <button class="small-btn" data-act="wn-combo" data-k="win">⊞ Start</button><button class="small-btn" data-act="wn-combo" data-k="alt+tab">Alt+Tab</button><button class="small-btn" data-act="wn-combo" data-k="alt+f4">Alt+F4</button>
+            <button class="small-btn" data-act="wn-combo" data-k="win+d">Desktop</button><button class="small-btn" data-act="wn-combo" data-k="strg+shift+esc">Task-Manager</button>
+            ${p.laeuft ? "" : '<button class="small-btn go" data-act="wn-power" data-a="start">Einschalten</button>'}</div>
+          <div class="wn-mode">Klicken = Maus (rechts = Rechtsklick), Mausrad = scrollen. Ins Bild klicken, dann tippt die Tastatur direkt in Windows. Strg+V fügt deine Zwischenablage ein.</div></div>
+        <div>
+          <div class="wn-card"><h4>Text senden</h4><div class="wn-row"><input type="text" id="wn-text" placeholder="Text in Windows einfügen (Enter)"><button class="small-btn" data-act="wn-send">Senden</button></div></div>
+          <div class="wn-card"><h4>Jarvis fragen</h4><div class="wn-row"><input type="text" id="wn-q" placeholder="Was zeigt der Bildschirm?"><button class="small-btn go" data-act="wn-ask">Fragen</button></div><div class="wn-ans" id="wn-ans"></div></div>
+          <div class="wn-card"><h4>Offene Fenster <button class="small-btn" data-act="wn-wins" style="float:right;font-size:11px;padding:2px 8px">Neu laden</button></h4><div id="wn-wins"><span class="hint">…</span></div></div>
+        </div></div>`;
+      bindScreen(); $("#wn-text").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("wn-send"); } };
+      $("#wn-q").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("wn-ask"); } };
+      if (p.laeuft) { loop(); loadWins(); } else $("#wn-wins").innerHTML = '<span class="hint">PC ist aus.</span>';
+    } else if (t === "apps") {
+      B.innerHTML = `<div class="wn-card"><h4>Programm installieren</h4>
+          <div class="wn-row"><input type="text" id="wn-find" placeholder="Name, z. B. Firefox, 7-Zip, VLC, Notepad++"><button class="small-btn" data-act="wn-search">Suchen</button><button class="small-btn go" data-act="wn-inst">Installieren</button></div>
+          <div id="wn-hits"></div>
+          <div class="wn-row"><label class="small-btn" style="cursor:pointer">Installationsdatei hochladen (.msi/.exe)…<input type="file" id="wn-file" hidden></label></div>
+          <div class="hint">Windows 10/11 nutzen winget (Microsoft), LTSC und Server Chocolatey. Per Sprache: „Installiere Firefox auf dem Windows-PC“.</div></div>
+        <div class="wn-card"><h4>Startmenü</h4><div class="wn-list" id="wn-apps"><span class="hint">Lade…</span></div></div>
+        <div class="wn-card"><h4>Installierte Programme</h4><div class="wn-list" id="wn-progs"><span class="hint">Lade…</span></div></div>`;
+      $("#wn-find").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("wn-search"); } };
+      $("#wn-file").onchange = async e => {
+        const f = e.target.files[0]; if (!f) return; toast(`Lade ${f.name} hoch…`);
+        let j; try { j = await (await fetch(`/j/windows/${S.pc}/upload?name=` + encodeURIComponent(f.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f })).json(); } catch (er) { j = { fehler: er.message }; }
+        if (res(j, j.installiert ? "Installiert" : j.gestartet ? "Installationsprogramm läuft (im Bildschirm fertig klicken)" : "Hochgeladen nach " + j.pfad)) { if (j.gestartet) show("live"); else loadApps(); }
+      };
+      loadApps();
+    }
+  }
+  async function loadWins() {
+    const box = $("#wn-wins"); if (!box) return;
+    const j = await (await fetch(`/j/windows/${S.pc}/windows`, { cache: "no-store" })).json().catch(() => ({ fehler: "Server nicht erreichbar" }));
+    box.innerHTML = j.fehler ? `<span class="hint">${E(j.fehler)}</span>` : (j.fenster || []).map(w => `<div class="wn-app" data-name="${E(w.titel)}"><div class="wn-nm"><b>${E(w.titel)}</b><small>${E(w.prozess)}</small></div><button class="small-btn" data-act="wn-closeapp">Schließen</button></div>`).join("") || '<span class="hint">Keine Fenster offen.</span>';
+  }
+  async function loadApps() {
+    const a = $("#wn-apps"), pr = $("#wn-progs"); if (!a) return;
+    const j = await (await fetch(`/j/windows/${S.pc}/apps`, { cache: "no-store" })).json().catch(() => ({ fehler: "Server nicht erreichbar" }));
+    if (j.fehler) { a.innerHTML = pr.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+    a.innerHTML = (j.apps || []).map(x => `<div class="wn-app" data-name="${E(x.name)}"><div class="wn-nm"><b>${E(x.name)}</b></div><button class="small-btn go" data-act="wn-open">Öffnen</button><button class="small-btn" data-act="wn-askapp">Fragen</button><button class="small-btn" data-act="wn-mktest">Test</button></div>`).join("") || '<span class="hint">Keine.</span>';
+    pr.innerHTML = (j.programme || []).map(x => `<div class="wn-app" data-name="${E(x.name)}"><div class="wn-nm"><b>${E(x.name)}</b><small>${E([x.version, x.hersteller].filter(Boolean).join(" · "))}</small></div><button class="small-btn" data-act="wn-uninst">Entfernen</button></div>`).join("") || '<span class="hint">Keine.</span>';
+  }
+
+  /* ---------- PC: Status, Einstellungen, Anlegen ---------- */
+  const gb = v => v == null || v === "" ? "?" : v;
+  function fits(h, ram) { const free = (+h.ram_gb || 0) - 2 - ((S.st.pcs || []).filter(p => p.laeuft).reduce((s, p) => s + (+p.ram || 0), 0)); return Math.max(0, Math.floor(free / ram)); }
+  async function renderPc() {
+    const B = $("#wn-body"), st = S.st || {};
+    if (!st.installiert) return renderSetup();
+    const p = S.newPc || !pcInfo() ? null : pcInfo();
+    const cur = p || { version: "11e", ram: 4, cpus: 2, disk: 64, width: 1280, height: 720, name: "", lang: "German" };
+    const res0 = `${cur.width}x${cur.height}`;
+    const form = `<div class="wn-card"><h4>${p ? "Einstellungen" : "Neuer Windows-PC"}</h4>
+        <div class="wn-row"><label>Name <input type="text" id="wn-name" value="${E(p ? p.name : "")}" placeholder="z. B. Test-PC"></label></div>
+        <div class="wn-row"><label>Windows <select id="wn-ver">${(st.versionen || []).map(v => `<option value="${v.id}"${v.id === cur.version ? " selected" : ""}>${E(v.n)} · Test ${v.tage} Tage · ${v.gb} GB Download</option>`).join("")}</select></label></div>
+        <div class="wn-row"><label>Größe <select id="wn-size"><option value="">eigene Werte</option>${(st.groessen || []).map(g => `<option value="${g.id}"${+g.ram === +cur.ram && +g.cpus === +cur.cpus && +g.disk === +cur.disk ? " selected" : ""}>${E(g.n)}</option>`).join("")}</select></label></div>
+        <div class="wn-row"><label>RAM GB <input type="number" id="wn-ram" min="1" max="256" value="${cur.ram}"></label><label>Kerne <input type="number" id="wn-cpus" min="1" max="${+(st.host || {}).cpus || 64}" value="${cur.cpus}"></label>
+          <label>Platte GB <input type="number" id="wn-disk" min="16" max="4096" value="${cur.disk}"></label></div>
+        <div class="wn-row"><label>Auflösung <select id="wn-res">${(st.bildschirme || []).concat(st.bildschirme.includes(res0) ? [] : [res0]).map(r => `<option${r === res0 ? " selected" : ""}>${r}</option>`).join("")}</select></label>
+          <label>Sprache <select id="wn-lang"><option value="German"${cur.lang !== "English" ? " selected" : ""}>Deutsch</option><option value="English"${cur.lang === "English" ? " selected" : ""}>Englisch</option></select></label></div>
+        <div class="hint">Weniger als 4 GB RAM oder 32 GB Platte geht, Windows 11 wird dann aber sehr langsam oder die Installation scheitert. Platz auf dem Server: ${E(gb((st.host || {}).ram_frei_gb))} GB RAM frei, ${E(gb((st.host || {}).disk_frei_gb))} GB Platte frei.</div>
+        <div class="wn-row"><button class="small-btn go" data-act="wn-apply">${p ? "Übernehmen (Neustart)" : "PC anlegen"}</button>${p ? '<button class="small-btn" data-act="wn-res-now">Nur Auflösung sofort ändern</button>' : ""}</div>
+        ${p ? '<div class="hint">Andere Windows-Version: eigene Festplatte je Version, beim Zurückwechseln ist alles wieder da. Kleinere Platte geht nur mit Neuinstallation.</div>' : '<div class="hint">Beim ersten Start lädt der PC Windows direkt von Microsoft und installiert es (20–40 Minuten). Den Fortschritt siehst du im Bildschirm.</div>'}</div>`;
+    if (!p) { B.innerHTML = form; bindForm(); return; }
+    B.innerHTML = `<div class="wn-card"><h4>Status</h4><div class="wn-row"><span class="${p.state === "error" ? "bad" : p.laeuft ? "ok" : "hint"}">● ${E(p.msg || p.state)}</span>${p.laeuft && !p.bereit && p.state !== "installing" ? '<span class="hint">(Windows startet oder installiert sich noch)</span>' : ""}</div>
+        <div class="wn-grid" id="wn-info"><span class="hint">${p.laeuft ? "Lese Daten aus Windows…" : ""}</span></div>
+        <div class="wn-row">${p.laeuft ? '<button class="small-btn" data-act="wn-power" data-a="restart">Neu starten</button><button class="small-btn" data-act="wn-power" data-a="stop">Ausschalten</button>' : '<button class="small-btn go" data-act="wn-power" data-a="start">Einschalten</button>'}
+          <label class="wn-row" style="margin:0"><input type="checkbox" id="wn-std"${st.standard === p.pc ? " checked" : ""}> Standard-PC für Sprachbefehle</label></div></div>
+      ${form}
+      <div class="wn-card"><h4>Zurücksetzen und Löschen</h4><div class="wn-row"><button class="small-btn" data-act="wn-power" data-a="reset">Zurücksetzen (alles löschen, neu installieren)</button><button class="small-btn" data-act="wn-power" data-a="delete">PC löschen</button>
+          ${p.laeuft ? '<button class="small-btn" data-act="wn-agent">Jarvis-Agent in Windows aktualisieren</button>' : ""}</div>
+        <div class="hint">Testversionen laufen ${p.test_tage} Tage. Danach „Zurücksetzen“: Das löscht alle Daten dieses PCs (alle Windows-Versionen und den geteilten Ordner) und installiert neu. Einstellungen bleiben.</div></div>`;
+    bindForm(); $("#wn-std").onchange = async e => { await jpost("/j/windows/settings", { standard: e.target.checked ? p.pc : 0 }, "PUT"); await status(); };
+    if (p.laeuft) {
+      const j = await (await fetch(`/j/windows/${p.pc}/info`, { cache: "no-store" })).json().catch(() => ({ fehler: "Server nicht erreichbar" }));
+      const box = $("#wn-info"); if (!box || S.tab !== "pc") return;
+      box.innerHTML = j.fehler ? `<span class="hint">${E(j.fehler)}</span>` : [["Windows", j.name], ["Build", j.build], ["Testzeit übrig", j.rest_min != null ? Math.round(j.rest_min / 1440) + " Tage" : "?"],
+        ["RAM", `${j.ram_frei_gb} von ${j.ram_gb} GB frei`], ["Platte C:", `${j.platte_frei_gb} GB frei`], ["Bildschirm", `${j.breite}×${j.hoehe}`], ["Läuft seit", `${j.laeuft_seit_min} min`],
+        ["Installieren über", j.winget ? "winget" : j.choco ? "Chocolatey" : "Chocolatey (wird eingerichtet)"]].map(([k, v]) => `<div><span class="hint">${k}</span><b>${E(v)}</b></div>`).join("");
+    }
+    if (p.state === "working" || p.state === "installing") S.sysTimer = setTimeout(async () => { if (S.tab === "pc" && !$("#win-dlg").hidden) { await status(); renderPc(); } }, 8000);
+  }
+  function bindForm() {
+    const sz = $("#wn-size"); if (!sz) return;
+    sz.onchange = () => { const g = (S.st.groessen || []).find(x => x.id === sz.value); if (g) { $("#wn-ram").value = g.ram; $("#wn-cpus").value = g.cpus; $("#wn-disk").value = g.disk; } };
+    ["#wn-ram", "#wn-cpus", "#wn-disk"].forEach(id => { $(id).oninput = () => { sz.value = ""; }; });
+  }
+
+  /* ---------- Einrichten und Machbarkeit ---------- */
+  async function renderSetup() {
+    await status(); const st = S.st || {}, h = st.host || {}, B = $("#wn-body");
+    const kvmOk = h.kvm === "ja", virt = +h.virt || 0;
+    const cmd = `curl -fsSL ${st.setup_url || "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows/windows-setup.sh"} | bash`;
+    B.innerHTML = `<div class="wn-card"><h4>Machbarkeit (Server)</h4><div class="wn-grid">
+          <div><span class="hint">KVM (Virtualisierung)</span><b class="${kvmOk ? "ok" : virt ? "mid" : "bad"}">${kvmOk ? "ja" : virt ? "CPU kann es" : h.kvm === "unbekannt" ? "unbekannt" : "nein"}</b></div>
+          <div><span class="hint">CPU-Kerne</span><b>${E(gb(h.cpus))}</b></div><div><span class="hint">RAM</span><b>${E(gb(h.ram_frei_gb))} von ${E(gb(h.ram_gb))} GB frei</b></div>
+          <div><span class="hint">Platte frei</span><b>${E(gb(h.disk_frei_gb))} GB</b></div>
+          <div><span class="hint">Platz für weitere PCs</span><b>${h.ram_gb ? `${Math.min(fits(h, 4), Math.floor((+h.disk_frei_gb || 0) / 64))} × Klein · ${Math.min(fits(h, 8), Math.floor((+h.disk_frei_gb || 0) / 96))} × Mittel` : "?"}</b></div></div>
+        <div class="hint">${h.quelle === "server" ? "Gemessen vom Server (root)." : "Von Jarvis selbst gelesen; genau wird es nach dem Einrichten."}</div></div>
+      <div class="wn-card"><h4>Einrichten (einmal, als root)</h4>
+        ${st.installiert ? '<div class="ok" style="margin-bottom:6px">● Eingerichtet. Nochmal ausführen ist harmlos (aktualisiert nur).</div>' : ""}
+        <ol style="margin:4px 0 0 18px;padding:0;line-height:1.6"><li>Per SSH als root auf den Server (oder Konsole des Hosters).</li><li>Diese Zeile einfügen und Enter:</li></ol>
+        <pre>${E(cmd)}</pre><div class="wn-row"><button class="small-btn" data-act="wn-copy">Kopieren</button><button class="small-btn go" data-act="wn-retry">Neu prüfen</button></div>
+        <ol start="3" style="margin:4px 0 0 18px;padding:0;line-height:1.6"><li>Hier „Neu prüfen“, dann unter „PC“ den ersten PC anlegen.</li></ol>
+        <div class="hint">Das Skript prüft KVM, richtet den Umschalter ein (Jarvis darf nur Aufträge ablegen, root prüft und führt aus) und lädt den Jarvis-Agenten für Windows.
+          Bildschirm und Agent sind nur intern erreichbar, nicht aus dem Internet. Lizenz: Microsoft-Testversionen (90 bzw. 180 Tage).</div></div>
+      <div class="wn-card"><h4>Adressen</h4><div class="wn-row"><input type="text" id="wn-hosts" value="${E((S.st.hosts) || "")}" placeholder="jarvis-win{n}, 127.0.0.1, 172.17.0.1"><button class="small-btn" data-act="wn-hosts">Speichern</button></div>
+        <span class="hint">Leer = Standard. {n} = Nummer des PCs. Die erste Adresse, die antwortet, gilt.</span></div>`;
+  }
+
+  /* ---------- Langzeittests ---------- */
+  const fmtT = s => new Date(s * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  const dur = s => { s = Math.max(0, Math.round(s)); return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`; };
+  async function renderTests(keepEdit) {
+    const B = $("#wn-body"); if (S.tab !== "tests") return;
+    let j = { tests: [], laeufe: [] }; try { j = await (await fetch("/j/windows/tests", { cache: "no-store" })).json(); } catch {}
+    S.tests = j.tests || [];
+    const pcs = (S.st || {}).pcs || [];
+    const live = (j.laeufe || []).filter(r => r.status === "läuft");
+    const runCard = r => { const p = r.plan || {}; const pct = p.wiederholungen ? Math.min(100, r.runde / p.wiederholungen * 100)
+        : p.dauer_min ? Math.min(100, ((r.ende || Date.now() / 1000) - r.start) / (p.dauer_min * 60) * 100) : 0;
+      return `<div class="wn-card" data-run="${E(r.id)}"><div class="wn-row"><b>${E(r.name)}</b><span class="hint">PC ${E(r.pc)}</span><span class="${r.status === "läuft" ? "ok" : "hint"}">${r.status === "läuft" ? "● läuft" : E(r.ende_grund || "fertig")}</span>
+          <span class="hint">${fmtT(r.start)} · ${dur((r.ende || Date.now() / 1000) - r.start)}</span><span class="wn-sp"></span>
+          ${r.status === "läuft" ? '<button class="small-btn" data-act="wn-tstop">Stoppen</button>' : '<button class="small-btn" data-act="wn-tdel">Löschen</button>'}<button class="small-btn" data-act="wn-tlog">${S.openRun === r.id ? "Weniger" : "Bericht"}</button></div>
+        ${pct ? `<div class="wn-bar"><i style="width:${pct.toFixed(1)}%"></i></div>` : ""}
+        <div class="wn-stat"><span>Runde <b>${r.runde}</b>${p.wiederholungen ? " / " + p.wiederholungen : ""}</span><span class="ok">ok <b>${r.ok}</b></span><span class="${r.fehler ? "bad" : ""}">Fehler <b>${r.fehler}</b></span>
+          <span class="${r.abstuerze ? "bad" : ""}">Abstürze <b>${r.abstuerze}</b></span>${r.dauer_schnitt_s != null ? `<span>Ø Runde <b>${r.dauer_schnitt_s} s</b></span>` : ""}</div>
+        ${r.schritt ? `<div class="hint">Jetzt: ${E(r.schritt)}</div>` : ""}<div id="wn-det-${E(r.id)}"></div></div>`; };
+    const testCard = (x, i) => `<div class="wn-card wn-test" data-i="${i}"><div class="wn-row"><input type="text" class="t-name" value="${E(x.name)}" placeholder="Name">
+          <select class="t-pc"><option value="0">Standard-PC</option>${pcs.map(p => `<option value="${p.pc}"${+x.pc === p.pc ? " selected" : ""}>${E(p.name)}</option>`).join("")}</select><span class="wn-sp"></span>
+          <button class="small-btn go" data-act="wn-tstart">Starten</button><button class="small-btn" data-act="wn-tdelplan">Entfernen</button></div>
+        <div class="hint">Schritte (einer je Zeile): öffne &lt;Programm&gt; · schließe &lt;Programm&gt; · schließe alle · warte 3 · klicke &lt;Text&gt; · klicke 200 400 · doppelklick &lt;Text&gt; · rechtsklick &lt;Text&gt; · schreibe &lt;Text&gt; · taste enter/alt+f4/strg+s · scrolle runter · prüfe &lt;Text&gt; · prüfe nicht &lt;Text&gt; · befehl &lt;PowerShell&gt; · foto</div>
+        <textarea class="t-steps" rows="${Math.max(4, (x.schritte || []).length + 1)}">${E((x.schritte || []).join("\n"))}</textarea>
+        <div class="wn-row"><label>Runden <input type="number" class="t-rep" min="0" value="${x.wiederholungen ?? 10}"></label><label>höchstens Minuten <input type="number" class="t-min" min="0" value="${x.dauer_min ?? 0}"></label>
+          <label>Pause s <input type="number" class="t-pause" min="0" step="0.5" value="${x.pause_s ?? 2}"></label>
+          <label>Bei Fehler <select class="t-err"><option value="weiter"${x.bei_fehler !== "stopp" ? " selected" : ""}>weiter</option><option value="stopp"${x.bei_fehler === "stopp" ? " selected" : ""}>stoppen</option></select></label></div>
+        <div class="hint">0 Runden und 0 Minuten = läuft, bis du stoppst. Abstürze zählt Jarvis über das Windows-Ereignisprotokoll.</div></div>`;
+    if (keepEdit && $("#wn-tplans")) {
+      $("#wn-truns").innerHTML = (j.laeufe || []).map(runCard).join("") || '<span class="hint">Noch keine Läufe.</span>';
+    } else {
+      B.innerHTML = `<div class="wn-card"><h4>Läufe</h4><div id="wn-truns">${(j.laeufe || []).map(runCard).join("") || '<span class="hint">Noch keine Läufe.</span>'}</div></div>
+        <div class="wn-card"><h4>Tests</h4><p class="hint">Ein Langzeittest wiederholt die Schritte immer wieder und zählt Fehler und Abstürze. Bei Fehlern hebt Jarvis ein Bildschirmfoto auf.
+          Per Sprache: „Starte den Test Editor auf dem Windows-PC 2“, „Wie läuft der Windows-Test?“, „Stoppe den Windows-Test“.</p>
+          <div id="wn-tplans">${S.tests.map(testCard).join("")}</div>
+          <div class="wn-row"><button class="small-btn" data-act="wn-tadd">+ Neuer Test</button><button class="small-btn go" data-act="wn-tsave">Speichern</button></div></div>`;
+    }
+    if (S.openRun) loadRun(S.openRun);
+    if (live.length) S.testTimer = setTimeout(() => renderTests(true), 3000);
+  }
+  async function loadRun(id) {
+    const box = $("#wn-det-" + CSS.escape(id)); if (!box) return;
+    let r; try { r = await (await fetch("/j/windows/tests/run/" + encodeURIComponent(id), { cache: "no-store" })).json(); } catch { return; }
+    box.innerHTML = ((r.fotos || []).length ? `<div class="wn-shots">${r.fotos.map(f => `<img src="/j/windows/tests/run/${encodeURIComponent(id)}/foto/${f.n}" title="Runde ${f.runde}: ${E(f.grund)}" data-act="wn-shot" loading="lazy">`).join("")}</div>` : "")
+      + `<div class="wn-log">${(r.log || []).slice().reverse().map(x => `<div class="${x.bad ? "bad" : ""}">${new Date(x.t * 1000).toLocaleTimeString("de-DE")} ${E(x.m)}</div>`).join("")}</div>`;
+  }
+  const readTests = () => [...document.querySelectorAll("#wn-tplans .wn-test")].map(c => ({ name: c.querySelector(".t-name").value.trim(), pc: +c.querySelector(".t-pc").value || 0,
+    schritte: c.querySelector(".t-steps").value.split("\n").map(s => s.trim()).filter(Boolean), wiederholungen: +c.querySelector(".t-rep").value || 0,
+    dauer_min: +c.querySelector(".t-min").value || 0, pause_s: +c.querySelector(".t-pause").value || 0, bei_fehler: c.querySelector(".t-err").value })).filter(t => t.name);
+  async function saveTests() { const j = await (await jpost("/j/windows/tests", { tests: readTests() }, "PUT")).json().catch(() => ({})); if (j.ok) S.tests = j.tests; return j.ok; }
+
+  async function act(a, b) {
+    if (a === "wn-close") return open(false);
+    if (a === "wn-tab") return show(b.dataset.tab);
+    if (a === "wn-pick") { S.pc = +b.dataset.pc; S.newPc = false; await status(); return show(S.tab === "setup" ? "live" : S.tab); }
+    if (a === "wn-new") { S.newPc = true; await status(); return show("pc"); }
+    if (a === "wn-retry") { await status(); return renderSetup(); }
+    if (a === "wn-full") return fullscreen();
+    if (a === "wn-combo") { send({ t: "combo", k: b.dataset.k }); const i = $("#wn-img"); if (i) i.focus(); return; }
+    if (a === "wn-send") { const t = $("#wn-text").value; if (!t) return; send({ t: "text", s: t }); $("#wn-text").value = ""; return; }
+    if (a === "wn-ask") { const box = $("#wn-ans"); box.textContent = "Jarvis schaut nach…"; const j = await post(`/j/windows/${S.pc}/ask`, { app: "", frage: $("#wn-q").value.trim() }); box.textContent = j.fehler || j.antwort || ""; return; }
+    if (a === "wn-wins") return loadWins();
+    if (a === "wn-copy") { const t = $("#win-dlg pre").textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
+    if (a === "wn-hosts") { await jpost("/j/windows/settings", { hosts: $("#wn-hosts").value }, "PUT"); toast("Gespeichert"); return; }
+    if (a === "wn-search") {
+      const q = $("#wn-find").value.trim(); if (!q) return; const box = $("#wn-hits"); box.innerHTML = '<span class="hint">Suche…</span>';
+      const j = await post(`/j/windows/${S.pc}/search`, { q }); if (j.fehler) { box.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+      box.innerHTML = (j.treffer || []).map(h => `<div class="wn-app" data-id="${E(h.id)}" data-name="${E(h.name)}"><div class="wn-nm"><b>${E(h.name)}</b><small>${E(h.id)} · ${E(h.version)}</small></div><button class="small-btn go" data-act="wn-insthit">Installieren</button></div>`).join("")
+        || `<span class="hint">${E(j.hinweis || "Nichts gefunden.")}</span>`; return;
+    }
+    if (a === "wn-inst" || a === "wn-insthit") {
+      const row = b.closest(".wn-app"); const q = row ? row.dataset.name : $("#wn-find").value.trim(); if (!q) { toast("Name eingeben"); return; }
+      toast(`Installiere ${q}… (kann ein paar Minuten dauern)`); const j = await post(`/j/windows/${S.pc}/install`, row ? { app: q, id: row.dataset.id } : { app: q });
+      if (res(j, `${j.app || q} installiert`)) loadApps(); return;
+    }
+    if (a === "wn-power") {
+      const p = pcInfo(), w = b.dataset.a;
+      const txt = { stop: ["Windows fährt herunter.", "Ausschalten?", "Ausschalten"], restart: ["Windows startet neu (1–2 Minuten).", "Neu starten?", "Neu starten"],
+        reset: [`ALLES von ${p.name} wird gelöscht: alle Windows-Versionen, Programme, Dateien und der geteilte Ordner. Danach installiert sich Windows neu (20–40 Minuten).`, "Zurücksetzen?", "Alles löschen"],
+        delete: [`${p.name} wird mit allen Daten gelöscht.`, "PC löschen?", "Löschen"] }[w];
+      if (txt && !(await jConfirm(txt[0], { title: txt[1], ok: txt[2], danger: w === "reset" || w === "delete" }))) return;
+      stopLive(); const j = await post("/j/windows/pc", { aktion: w, pc: p.pc });
+      if (res(j, { start: "Startet…", stop: "Fährt herunter…", restart: "Startet neu…", reset: "Wird zurückgesetzt…", delete: "Gelöscht" }[w])) { setTimeout(async () => { await status(); show(w === "delete" ? "pc" : S.tab); }, 1500); }
+      return;
+    }
+    if (a === "wn-apply") {
+      const p = S.newPc ? null : pcInfo(); const [w, h] = $("#wn-res").value.split("x");
+      const body = { aktion: "create", pc: p ? p.pc : 0, version: $("#wn-ver").value, ram: +$("#wn-ram").value, cpus: +$("#wn-cpus").value, disk: +$("#wn-disk").value,
+        aufloesung: `${w}x${h}`, sprache: $("#wn-lang").value, name: $("#wn-name").value.trim() };
+      if (p) {
+        const smaller = body.disk < +p.disk && body.version === p.version;
+        if (smaller && !(await jConfirm(`Die Platte wird kleiner (${body.disk} statt ${p.disk} GB). Das geht nur mit Neuinstallation: Alle Daten von ${p.name} für diese Windows-Version werden gelöscht.`, { title: "Kleinere Platte?", ok: "Neu installieren", danger: true }))) return;
+        if (!smaller && !(await jConfirm(`${p.name} startet mit den neuen Einstellungen neu.`, { title: "Übernehmen?", ok: "Übernehmen" }))) return;
+        body.neu = smaller;
+      }
+      const j = await post("/j/windows/pc", body);
+      if (res(j, p ? "Wird umgestellt…" : `PC ${j.pc} wird angelegt…`)) { S.pc = j.pc; S.newPc = false; setTimeout(async () => { await status(); show("pc"); }, 1500); }
+      return;
+    }
+    if (a === "wn-res-now") { const j = await post(`/j/windows/${S.pc}/resolution`, { aufloesung: $("#wn-res").value }); res(j, "Auflösung geändert"); return; }
+    if (a === "wn-agent") { res(await post(`/j/windows/${S.pc}/agent-update`, {}), "Agent aktualisiert"); return; }
+    /* Tests */
+    if (a === "wn-tadd") {
+      const list = readTests(); list.push({ name: "Neuer Test", pc: S.pc, schritte: ["öffne Editor", "warte 2", "schreibe Hallo", "taste strg+a", "taste entf", "schließe Editor"], wiederholungen: 10, dauer_min: 0, pause_s: 2, bei_fehler: "weiter" });
+      await jpost("/j/windows/tests", { tests: list }, "PUT"); return renderTests();
+    }
+    if (a === "wn-tsave") { toast((await saveTests()) ? "Tests gespeichert" : "Fehler beim Speichern"); return; }
+    if (a === "wn-tdelplan") { b.closest(".wn-test").remove(); await saveTests(); return; }
+    if (a === "wn-tstart") { await saveTests(); const c = b.closest(".wn-test"); const j = await post("/j/windows/tests/start", { name: c.querySelector(".t-name").value, pc: +c.querySelector(".t-pc").value || 0 });
+      if (res(j, `Test „${j.name}“ läuft auf PC ${j.pc}`)) renderTests(true); return; }
+    if (a === "wn-shot") { window.open(b.src, "_blank"); return; }
+    const run = b.closest("[data-run]");
+    if (run) {
+      if (a === "wn-tstop") { res(await post("/j/windows/tests/stop", { id: run.dataset.run }), "Wird gestoppt"); setTimeout(() => renderTests(true), 800); return; }
+      if (a === "wn-tdel") { await fetch("/j/windows/tests/run/" + encodeURIComponent(run.dataset.run), { method: "DELETE" }); return renderTests(true); }
+      if (a === "wn-tlog") { S.openRun = S.openRun === run.dataset.run ? "" : run.dataset.run; return renderTests(true); }
+    }
+    const row = b.closest(".wn-app"); if (!row) return;
+    const n = row.dataset.name;
+    if (a === "wn-open") { const j = await post(`/j/windows/${S.pc}/open`, { app: n }); if (res(j)) show("live"); return; }
+    if (a === "wn-closeapp") { res(await post(`/j/windows/${S.pc}/close`, { app: n }), "Geschlossen"); setTimeout(loadWins, 4500); return; }
+    if (a === "wn-askapp") {
+      const q = await jPrompt("Was soll Jarvis im Programm nachsehen? (leer = Zusammenfassung)", "", { title: n + " fragen", ok: "Fragen" }); if (q === null) return;
+      toast("Jarvis schaut nach…"); const j = await post(`/j/windows/${S.pc}/ask`, { app: n, frage: q || "" });
+      if (res(j)) showAnswer({ say: j.antwort, display: `${n}: ${j.antwort}` }); return;
+    }
+    if (a === "wn-mktest") {
+      let list = []; try { list = (await (await fetch("/j/windows/tests", { cache: "no-store" })).json()).tests || []; } catch {}
+      list.push({ name: "Test " + n, pc: S.pc, schritte: [`öffne ${n}`, "warte 3", "foto", `schließe ${n}`, "warte 2"], wiederholungen: 50, dauer_min: 0, pause_s: 2, bei_fehler: "weiter" });
+      await jpost("/j/windows/tests", { tests: list }, "PUT"); toast("Test angelegt: Schritte anpassen, dann Starten"); return show("tests");
+    }
+    if (a === "wn-uninst") {
+      if (!(await jConfirm(`${n} wird von ${(pcInfo() || {}).name || "diesem PC"} entfernt.`, { title: n + " entfernen?", ok: "Entfernen", danger: true }))) return;
+      toast("Entferne…"); const j = await post(`/j/windows/${S.pc}/uninstall`, { app: n }); if (res(j, "Entfernt")) loadApps(); return;
+    }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='wn-']"); if (b && b.closest("#win-dlg, #win-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-mact="windows"]')) open(true);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#win-dlg") && !$("#win-dlg").hidden && !document.fullscreenElement && document.activeElement !== $("#wn-img")) open(false); });
+  return { open };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "windows", n: "Windows", i: "i-pc", g: "tools", m: "windows" });
 try { renderSheet(); } catch {}
 </script>
 </body>

@@ -364,6 +364,49 @@ Im Gespräch kann Jarvis das Handy auch selbst bedienen (Werkzeuge „android_�
 **Grenzen:** Kein Google Play (dafür Aurora Store). Auf einem x86-Server laufen Apps nicht, die nur für ARM-Handys gebaut sind.
 Apps mit strenger Sicherheitsprüfung (manche Banking-Apps) verweigern evtl. den Start in einer Simulation. Text-Eingabe kennt keine Umlaute (ä → ae).
 
+## Windows-PCs (Simulation auf dem Server)
+
+Bis zu **5 Windows-PCs** als Docker-Container ([dockur/windows](https://github.com/dockur/windows), QEMU mit KVM) auf dem Server.
+Lizenz: offizielle **Microsoft-Testversionen** (Windows 11/10 Enterprise und LTSC 90 Tage, Server 2025/2022/2019 180 Tage),
+danach den PC zurücksetzen. Windows lädt jeder PC beim ersten Start selbst von Microsoft (5 bis 8 GB) und installiert sich (20 bis 40 Minuten).
+
+**Voraussetzung:** Der Server braucht KVM (`/dev/kvm`). Pro PC grob 4 GB RAM, 2 Kerne, 64 GB Platte (frei einstellbar, ab 1 GB RAM / 16 GB Platte).
+Im HUD unter **Windows → Einrichten** steht, ob es passt und wie viele PCs noch Platz haben.
+
+**Einrichten (einmalig, als root per SSH):**
+
+1. In AMP einmal **Update** klicken (bringt das Fenster „Windows“).
+2. Als root ausführen:
+   ```
+   curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows/windows-setup.sh | bash
+   ```
+   Das Skript prüft KVM, installiert den **Umschalter** `jarvis-windows-ctl` (Jarvis legt nur Aufträge ab, root prüft und führt aus)
+   und lädt den Jarvis-Agenten für Windows. Bildschirm (VNC) und Agent sind nur intern erreichbar, nicht aus dem Internet.
+   Daten liegen in `/var/lib/jarvis-windows/pc1` … `pc5`.
+3. Im HUD: **Funktionen → Windows → PC → Neuen PC anlegen** (oder „Lege einen neuen Windows-PC mit Windows 11 an“).
+
+**Mit AMP starten und stoppen:** Jarvis schreibt alle 20 s einen Herzschlag. Ein Timer (root, alle 30 s) startet die PCs, solange
+die AMP-Instanz läuft, und fährt sie herunter, wenn sie gestoppt oder gekillt wurde (nach höchstens 2 Minuten).
+Nach einem AMP-**Update** holt er das neue Container-Abbild und den neuen Agenten. Von Hand ausgeschaltete PCs bleiben aus.
+
+**Fenster „Windows“** (Funktionen → Windows, oder „Zeig mir den Windows-PC 2“):
+- *Bildschirm*: Live-Bild, Maus (links/rechts), Mausrad, Tastatur direkt (echte Tastencodes, deutsche Tastatur passt),
+  Strg+V fügt die Zwischenablage ein, Knöpfe für Strg+Alt+Entf, Start, Alt+Tab, Alt+F4, Vollbild. Offene Fenster, Jarvis fragen.
+- *Programme*: Suchen und installieren (winget, bei LTSC/Server Chocolatey), eigene .msi/.exe hochladen, Startmenü, installierte Programme entfernen.
+- *Tests*: Langzeittests je PC mit Schritten wie `öffne Editor`, `klicke Speichern`, `schreibe Hallo`, `taste alt+f4`, `prüfe Gespeichert`,
+  `befehl Get-Date`, `foto`. Jarvis zählt Runden, Fehler und Abstürze (Windows-Ereignisprotokoll) und hebt Fotos auf.
+- *PC*: Status, Testzeit übrig, Ein/Aus/Neustart, Name, Windows-Version (jede Version hat eigene Platte), RAM, Kerne, Platte, Auflösung, Sprache.
+  **Zurücksetzen löscht alles von diesem PC** (alle Versionen, geteilter Ordner) und installiert neu.
+
+**Per Sprache (ohne Fenster):**
+- „Welche Programme sind auf dem Windows-PC 2?“, „Öffne Firefox auf dem Windows-PC“, „Schließe Editor auf dem Windows-PC“
+- „Installiere VLC auf dem Windows-PC 1“, „Was zeigt der Windows-PC?“
+- „Lege einen neuen Windows-PC mit Windows 10 und 8 GB RAM an“, „Wie viele Windows-PCs gibt es?“
+- „Starte/Stoppe Windows-PC 2“, „Stell Windows-PC 1 auf Windows 10 LTSC um“, „Gib Windows-PC 1 12 GB RAM“
+- „Starte den Test Beispiel: Editor auf dem Windows-PC 1“, „Wie läuft der Windows-Test?“, „Stoppe den Windows-Test“
+
+Im Gespräch kann Jarvis die PCs auch selbst bedienen (Werkzeuge „windows_…“, Gruppe Windows-PCs unter Werkzeuge → Freigaben).
+
 ## Werkzeuge, Routinen und PC-Steuerung
 
 Jarvis erkennt im Gespräch, was du willst (Frage, Befehl, Recherche, Planung, Gerät), und benutzt dafür selbst seine
