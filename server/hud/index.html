@@ -1139,6 +1139,45 @@
   .cpanel .ct-empty { color: var(--muted); font-size: 12.5px; }
   /* ===== Anzeige-Fenster: alles, was Jarvis zeigt (mehrfach, verschiebbar, andockbar, durchsichtig) ===== */
   #sw-layer { position: fixed; inset: 0; z-index: 74; pointer-events: none; }
+  /* Kamera-Fenster, Monitorwand, Tätigkeiten */
+  body.mobile .sw { min-width: 150px; min-height: 110px; }
+  .swc { position: absolute; inset: 0; background: #02050a; overflow: hidden; }
+  .swc video, .swc .swc-img, .swc .swc-ov { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .swc .swc-ov { pointer-events: none; touch-action: none; }
+  .swc .swc-ov.zdraw, .cam-box canvas.vis-layer.zdraw { pointer-events: auto; cursor: crosshair; }
+  .swc-hint { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--muted); font: 500 12px var(--mono); }
+  .swc-st { position: absolute; left: 6px; right: 6px; bottom: 5px; font: 500 11px var(--mono); color: #eafaff; text-shadow: 0 1px 3px #000; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .swc-bar { position: absolute; top: 5px; right: 5px; left: 5px; display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; opacity: 0; transition: opacity .15s; z-index: 3; }
+  .swc:hover .swc-bar, .swc:focus-within .swc-bar, body.mobile .swc-bar { opacity: 1; }
+  .swc-bar select, .swc-bar button, .swc-set select, .swc-set button { font: 600 11px var(--mono); color: var(--text); background: rgba(4,10,18,.82); border: 1px solid var(--line-strong); border-radius: 6px; padding: 3px 7px; }
+  .swc-bar select { max-width: 46%; margin-right: auto; }
+  .swc-bar button.on { border-color: var(--accent); color: var(--accent); }
+  .swc-set { position: absolute; top: 34px; right: 5px; z-index: 4; display: grid; gap: 6px; padding: 8px 10px; background: rgba(6,16,28,.95); border: 1px solid var(--accent); border-radius: 8px; font: 500 11px var(--mono); }
+  .swc-set[hidden] { display: none; }
+  .swc-set label { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .swc-row { display: flex; gap: 8px; align-items: center; } .swc-info { color: var(--muted); }
+  .zd-form { position: absolute; left: 6px; right: 6px; bottom: 26px; z-index: 5; display: flex; gap: 6px; flex-wrap: wrap; padding: 6px; background: rgba(6,16,28,.95); border: 1px solid #ffb547; border-radius: 8px; }
+  .zd-form input { flex: 1; min-width: 120px; background: rgba(4,7,12,.6); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; color: var(--text); }
+  .vr { padding: 10px 12px; display: grid; gap: 8px; font-size: 13px; }
+  .vr .hint { margin: 0; }
+  .vr-tabs { display: flex; gap: 4px; } .vr-tabs button { flex: 1; padding: 5px; border-radius: 6px; border: 1px solid var(--line); background: rgba(34,211,238,.05); color: var(--muted); font: 600 12px var(--mono); }
+  .vr-tabs button.on { border-color: var(--accent); color: var(--accent); }
+  .vr-list, .vr-ev { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .vr-list li, .vr-ev li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: rgba(4,10,18,.4); }
+  .vr-list li.off { opacity: .5; }
+  .vr-list .tx, .vr-ev .tx { flex: 1; min-width: 0; display: grid; } .vr-list small, .vr-ev small { color: var(--muted); font-size: 11.5px; }
+  .vr-list .ac { display: flex; gap: 3px; } .vr-list .ac button, .vr-foot button, .vr-edit button { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: rgba(34,211,238,.06); color: var(--text); font: 600 11.5px var(--mono); }
+  .vr-foot { display: flex; gap: 6px; flex-wrap: wrap; } .vr button.ok { border-color: var(--accent); color: var(--accent); }
+  .vr-dot { width: 12px; height: 12px; border-radius: 3px; flex: 0 0 auto; }
+  .vr h4 { margin: 6px 0 0; font: 600 12px var(--mono); color: var(--accent); }
+  .vr-ev img { width: 96px; border-radius: 6px; cursor: zoom-in; } .vr-ev img.big { width: 100%; max-width: 480px; cursor: zoom-out; }
+  .vr-ev li:has(img.big) { flex-wrap: wrap; }
+  .vr-edit label { display: grid; gap: 3px; font: 500 12px var(--mono); color: var(--muted); }
+  .vr-edit input, .vr-edit select { background: rgba(4,7,12,.6); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; color: var(--text); font-size: 13px; }
+  .vr-edit fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: grid; gap: 6px; } .vr-edit legend { font: 600 11.5px var(--mono); color: var(--muted); }
+  .vr-cond { display: flex; gap: 4px; } .vr-cond input { flex: 1; min-width: 0; }
+  .vr-edit label.vr-ck { display: flex; gap: 6px; align-items: center; color: var(--text); }
+
   .sw { position: absolute; display: flex; flex-direction: column; pointer-events: auto; min-width: 220px; min-height: 140px;
     background: rgba(8, 20, 34, .96); border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden;
     box-shadow: 0 18px 50px rgba(0,0,0,.55), 0 0 0 1px rgba(34,211,238,.05); }
@@ -1528,6 +1567,15 @@
         <button class="small-btn" data-act="vis-on" id="vis-on-btn"><svg class="i"><use href="#i-brain"/></svg> Erkennen</button>
         <button class="small-btn" data-act="vis-learn" id="vis-learn-btn"><svg class="i"><use href="#i-bulb"/></svg> Lernen</button>
         <button class="small-btn" data-act="vis-list" id="vis-list-btn">Gelernt</button>
+      </div>
+      <div class="cam-actions">
+        <button class="small-btn" data-act="vis-acts" title="Regeln: was zählt als welche Tätigkeit, melden, Protokoll"><svg class="i"><use href="#i-apps"/></svg> Tätigkeiten</button>
+        <button class="small-btn" data-act="vis-zone" title="Bereich im Bild einzeichnen, z. B. Arbeitsplatz">Bereich</button>
+        <button class="small-btn" data-act="vis-ai" title="KI prüft genau, was die Personen tun">KI prüfen</button>
+      </div>
+      <div class="cam-actions">
+        <button class="small-btn" data-act="vis-wall" title="Alle Kameras als Fenster nebeneinander (nochmal = schließen)"><svg class="i"><use href="#i-screen"/></svg> Monitorwand</button>
+        <button class="small-btn" data-act="vis-win" title="Diese Kamera in einem eigenen Fenster">+ Fenster</button>
       </div>
       <div class="vis-teach" id="vis-teach" hidden>
         <span class="hint" id="vis-teach-hint">Tippe auf einen Rahmen oder zieh einen Rahmen um das Objekt.</span>
@@ -2949,12 +2997,36 @@ const VISION = {
       const mn = await tf.loadLayersModel("/vision/m/tfjs/mobilenet_v1_0.50_224/model.json");
       this.feat = tf.model({ inputs: mn.inputs, outputs: mn.getLayer("global_average_pooling2d_1").output });
       tf.tidy(() => this.feat.predict(tf.zeros([1, 224, 224, 3])));  // aufwärmen
+      this.loadPose();  // Haltung (Hände, Kopf, Knie) für Tätigkeiten, im Hintergrund; ohne geht es mit Faustregeln
       await this.refresh();
+      if (typeof VACT !== "undefined") await VACT.load();
       this.status("");
     })().catch(e => { this.loading = null; throw e; });
     try { await this.loading; return true; }
     catch (e) { console.warn("[vision]", e); this.status(""); toast("Erkennung konnte nicht geladen werden"); return false; }
   },
+  /* PoseNet (MobileNet 0.50): 17 Körperpunkte je Person. Fehlt es, arbeiten die Tätigkeiten mit Faustregeln. */
+  async loadPose() {
+    if (this.pose || this.poseLoading) return this.poseLoading;
+    this.poseLoading = (async () => {
+      try {
+        if (!window.posenet) await this.script("/vision/lib/posenet.min.js");
+        this.pose = await posenet.load({ architecture: "MobileNetV1", outputStride: 16, inputResolution: { width: 353, height: 257 }, multiplier: 0.5,
+          modelUrl: "/vision/m/savedmodel/posenet/mobilenet/float/050/model-stride16.json" });
+      } catch (e) { console.warn("[vision] Haltung nicht verfügbar", e); this.pose = false; }
+    })();
+    return this.poseLoading;
+  },
+  async poses(v) {
+    if (!this.pose) return [];
+    try {
+      const r = await this.pose.estimateMultiplePoses(v, { flipHorizontal: false, maxDetections: 6, scoreThreshold: 0.25, nmsRadius: 20 });
+      return r.map(p => { const k = {}; p.keypoints.forEach(q => { if (q.score >= 0.3) k[q.part] = { x: q.position.x, y: q.position.y, s: q.score }; }); return { score: p.score, k }; });
+    } catch (e) { console.warn("[vision] Haltung", e); return []; }
+  },
+  /* Alle Quellen (Kachel + Kamera-Fenster) teilen sich die Modelle: immer nur eine Erkennung zur Zeit. */
+  _q: Promise.resolve(),
+  run(fn) { const p = this._q.then(fn, fn); this._q = p.catch(() => { }); return p; },
   async refresh() {
     try { const j = await (await fetch("/j/vision/learned")).json(); this.learned = (j.objects || []).filter(o => o.vecs && o.vecs.length); } catch { }
     this.buttons(); if (!this.el("vis-list")?.hidden) this.renderList();
@@ -2970,7 +3042,9 @@ const VISION = {
     this.startLoop();
   },
   streamStarted() { if (this.on) this.startLoop(); },
-  streamStopped() { this.stopLoop(); this.setLearn(false); this.hits = []; this.clear(); this.status(""); },
+  streamStopped() { this.stopLoop(); this.setLearn(false); this.st = null; this.clear(); this.status(""); },
+  srcKey() { return EXTCAM.active || (mediaKind === "screen" ? "screen" : "dev"); },
+  srcName() { const c = EXTCAM.active && EXTCAM.list.find(x => x.id === EXTCAM.active); return c ? c.name : mediaKind === "screen" ? "Bildschirm" : "Kamera dieses Geräts"; },
   startLoop() {
     this.stopLoop(); const c = this.el("vis-layer"); if (c) c.hidden = false;
     const tick = async () => { if (!this.on) return; if (!this.learnMode) await this.step(); this.timer = setTimeout(tick, document.hidden ? 1500 : 200); };
@@ -3007,70 +3081,112 @@ const VISION = {
     const v = this.video(); if (!v || this.busy || !this.coco) return;
     this.busy = true;
     try {
+      const key = this.srcKey(); if (!this.st || this.st.key !== key) this.st = { key };
+      const boxes = await this.run(() => this.analyze(v, this.st));
+      this.boxes = typeof VACT !== "undefined" ? VACT.apply(boxes, this.st, v, { key, name: this.srcName() }) : boxes;
+      this.draw();
+    } catch (e) { console.warn("[vision]", e); }
+    finally { this.busy = false; }
+  },
+  /* Ein Bild auswerten: COCO-Rahmen + angelernte Objekte (+ Haltung, wenn Regeln sie brauchen). st = Zustand je Quelle. */
+  async analyze(v, st) {
+    {
       const det = await this.coco.detect(v, 20, 0.3);
       let boxes = det.filter(d => d.score >= 0.5).map(d => ({ bbox: d.bbox, name: this.DE[d.class] || d.class, score: d.score, learned: false }));
       // Angelernte Objekte: Kandidaten = gefundene Rahmen (auch unsichere) + ein Teil des Rasters (reihum)
       // + Varianten um frühere Treffer herum (so bleibt der Rahmen am Objekt dran)
       const now = Date.now();
-      this.hits = (this.hits || []).filter(h => now - h.t < 2500);
-      if (this.learned.length && this.feat && now - this.lastEmbed > 350) {
-        this.lastEmbed = now;
+      st.hits = (st.hits || []).filter(h => now - h.t < 2500);
+      // Haltung zuerst (nur wenn Personen da sind und eine Regel sie braucht, höchstens ~3× pro Sekunde je Quelle):
+      // die Hände zeigen, wo kleine angelernte Gegenstände (Controller, Werkzeug) zu suchen sind
+      const people = boxes.some(b => b.name === "Person");
+      if (typeof VACT !== "undefined" && VACT.needPose() && this.pose && people) {
+        if (now - (st.poseT || 0) > 300) { st.poses = await this.poses(v); st.poseT = now; }
+      } else st.poses = [];
+      if (this.learned.length && this.feat && now - (st.lastEmbed || 0) > 350) {
+        st.lastEmbed = now;
         const [W, H] = this.dims(v);
-        if (!this.grid || this.grid.W !== W || this.grid.H !== H) {
+        if (!st.grid || st.grid.W !== W || st.grid.H !== H) {
           const g = []; for (const f of [0.65, 0.45, 0.3]) { const sz = Math.min(W, H) * f, st = sz / 2;
             for (let y = 0; y <= H - sz + 1; y += st) for (let x = 0; x <= W - sz + 1; x += st) g.push([x, y, sz, sz]); }
-          this.grid = { W, H, list: g, i: 0 };
+          st.grid = { W, H, list: g, i: 0 };
         }
-        const cand = det.map(d => d.bbox);
-        for (const h of this.hits) { const [x, y, w, hh] = h.bbox;
+        const cand = [];
+        // Ausschnitte an den Händen und am Kopf jeder Person (dort sind Controller, Handy, Werkzeug)
+        for (const q of st.poses || []) {
+          const pts = Object.values(q.k); if (pts.length < 4) continue;
+          const ys = pts.map(t => t.y), xs = pts.map(t => t.x), hk = Math.max(Math.max(...ys) - Math.min(...ys), (Math.max(...xs) - Math.min(...xs)) * .8, 60);
+          const sq = (x, y, sz) => cand.push([Math.max(0, x - sz / 2), Math.max(0, y - sz / 2), sz, sz]);
+          const wr = [q.k.leftWrist, q.k.rightWrist].filter(Boolean);
+          for (const w of wr) for (const f of [.18, .3]) sq(w.x, w.y, hk * f);
+          if (wr.length === 2 && Math.hypot(wr[0].x - wr[1].x, wr[0].y - wr[1].y) < hk * .45) sq((wr[0].x + wr[1].x) / 2, (wr[0].y + wr[1].y) / 2, hk * .32);
+          const head = q.k.nose || q.k.leftEar || q.k.rightEar; if (head) sq(head.x, head.y, hk * .3);
+        }
+        for (const h of st.hits) { const [x, y, w, hh] = h.bbox;
           for (const [dx, dy, k] of [[0, 0, 1], [-.12, 0, 1], [.12, 0, 1], [0, -.12, 1], [0, .12, 1], [0, 0, .82], [0, 0, 1.2]]) {
             const nw = w * k, nh = hh * k; cand.push([Math.max(0, x + w / 2 - nw / 2 + dx * w), Math.max(0, y + hh / 2 - nh / 2 + dy * hh), nw, nh]); } }
-        const G = this.grid; for (let k = 0; k < 12 && k < G.list.length; k++) { cand.push(G.list[G.i]); G.i = (G.i + 1) % G.list.length; }
-        const list = cand.slice(0, 32), vecs = this.embed(list.map(b => this.crop(v, b)));
+        const G = st.grid; for (let k = 0; k < 12 && k < G.list.length; k++) { cand.push(G.list[G.i]); G.i = (G.i + 1) % G.list.length; }
+        cand.push(...det.slice(0, 10).map(d => d.bbox));
+        const list = cand.slice(0, 40), vecs = this.embed(list.map(b => this.crop(v, b)));
         const fresh = [];
         list.forEach((b, i) => { const m = this.best(vecs[i]); if (m) fresh.push({ bbox: b, name: m.name, score: m.sim, learned: true, t: now }); });
         // pro Name den besten Treffer behalten (neu schlägt alt, wenn er nicht deutlich schlechter ist)
-        const all = [...fresh, ...this.hits.map(h => ({ ...h, score: h.score - 0.03 }))].sort((a, b) => b.score - a.score);
+        const all = [...fresh, ...st.hits.map(h => ({ ...h, score: h.score - 0.03 }))].sort((a, b) => b.score - a.score);
         const keep = [];
         for (const h of all) if (!keep.some(k => k.name === h.name || this.iou(k.bbox, h.bbox) > .3)) keep.push(h);
-        this.hits = keep;
+        st.hits = keep;
       }
-      for (const k of this.hits || []) {
+      for (const k of st.hits || []) {
         const same = boxes.find(b => !b.learned && this.iou(b.bbox, k.bbox) > .5);
         if (same) Object.assign(same, { name: k.name, learned: true, score: k.score }); else boxes.push({ ...k });
       }
-      this.boxes = boxes; this.draw();
-    } catch (e) { console.warn("[vision]", e); }
-    finally { this.busy = false; }
+      return boxes;
+    }
   },
   /* Videopixel -> Anzeige (object-fit: cover bzw. contain im Vollbild) */
-  map() {
-    const v = this.video() || this.el("cam-video"), c = this.el("vis-layer"); if (!v || !c) return null;
+  map() { return this.mapFor(this.el("vis-layer"), this.video() || this.el("cam-video")); },
+  mapFor(c, v) {
+    if (!v || !c) return null;
     const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
     const [W, H] = this.dims(v), fit = getComputedStyle(v).objectFit === "contain" ? Math.min : Math.max;
     const s = fit(r.width / W, r.height / H), ox = (r.width - W * s) / 2, oy = (r.height - H * s) / 2;
     return { c, dpr, s, ox, oy, r, W, H };
   },
-  draw() {
-    const m = this.map(); if (!m) return; const { c, dpr, s, ox, oy } = m; const g = c.getContext("2d");
+  /* Rahmen zeichnen (Kachel und Kamera-Fenster). Tätigkeiten: Person + benutzte Gegenstände in der Farbe der Regel. */
+  paint(m, boxes, opt = {}) {
+    const { c, dpr, s, ox, oy } = m; const g = c.getContext("2d");
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (this.frozen) g.drawImage(this.frozen, ox, oy, m.W * s, m.H * s);
+    if (opt.frozen) g.drawImage(opt.frozen, ox, oy, m.W * s, m.H * s);
+    if (typeof VACT !== "undefined") VACT.paintZones(g, m, opt.key);
     g.font = "600 11px JetBrains Mono, monospace"; g.textBaseline = "top";
-    for (const b of this.boxes) {
+    const label = (t, X, Y, col, below) => {
+      const tw = g.measureText(t).width + 8; let ly = below ? Y : (Y >= 16 ? Y - 16 : Y); const lx = Math.max(0, Math.min(X, m.r.width - tw));
+      g.fillStyle = col; g.fillRect(lx, ly, tw, 16); g.fillStyle = "#04121c"; g.fillText(t, lx + 4, ly + 3); return ly;
+    };
+    for (const b of boxes) {
       const [x, y, w, h] = b.bbox; const X = ox + x * s, Y = oy + y * s, Wd = w * s, Hd = h * s;
-      const col = b === this.sel ? "#ffb547" : b.learned ? "#4be39a" : "#22d3ee";
-      g.strokeStyle = col; g.lineWidth = 2; g.strokeRect(X, Y, Wd, Hd);
-      const t = (b.name + (b.learned ? "" : " " + Math.round(b.score * 100) + "%")).toUpperCase(), tw = g.measureText(t).width + 8;
-      const ly = Y >= 16 ? Y - 16 : Y, lx = Math.max(0, Math.min(X, m.r.width - tw)); g.fillStyle = col; g.fillRect(lx, ly, tw, 16); g.fillStyle = "#04121c"; g.fillText(t, lx + 4, ly + 3);
+      const actCol = b.act ? VACT.hex(b.act.rule.color) : b.actColor ? VACT.hex(b.actColor) : "";
+      const col = b === opt.sel ? "#ffb547" : actCol || (b.learned ? "#4be39a" : "#22d3ee");
+      g.strokeStyle = col; g.lineWidth = b.act ? 3 : 2; g.strokeRect(X, Y, Wd, Hd);
+      const t = (b.act ? b.act.rule.name : b.name + (b.learned || b.actColor ? "" : " " + Math.round(b.score * 100) + "%")).toUpperCase();
+      label(t, X, Y, col);
+      if (b.ai) label(("KI: " + b.ai).toUpperCase(), X, Y + Hd - 16 > Y ? Y + Hd - 16 : Y, "#c4a1ff", true);
     }
+    if (typeof ZDRAW !== "undefined") ZDRAW.paintOn(c, g, m);
+  },
+  draw() {
+    const m = this.map(); if (!m) return; const { c } = m; const g = c.getContext("2d");
+    this.paint(m, this.boxes, { frozen: this.frozen, sel: this.sel, key: this.srcKey() });
     if (this.drag) { const d = this.drag; g.setLineDash([6, 4]); g.strokeStyle = "#ffb547"; g.lineWidth = 2;
       g.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0)); g.setLineDash([]); }
-    if (!this.learnMode) {
-      const cnt = {}; this.boxes.forEach(b => cnt[b.name] = (cnt[b.name] || 0) + 1);
-      const parts = Object.entries(cnt).map(([n, k]) => k > 1 ? `${k}× ${n}` : n);
-      this.status(parts.length ? "Erkannt: " + parts.join(", ") : "Nichts erkannt");
-    }
+    if (!this.learnMode) this.status(this.summary(this.boxes));
+  },
+  summary(boxes) {
+    const cnt = {}; boxes.forEach(b => cnt[b.name] = (cnt[b.name] || 0) + 1);
+    const parts = Object.entries(cnt).map(([n, k]) => k > 1 ? `${k}× ${n}` : n);
+    const acts = boxes.filter(b => b.act).map(b => b.act.rule.name);
+    return (acts.length ? "Tätigkeit: " + acts.join(", ") + " · " : "") + (parts.length ? "Erkannt: " + parts.join(", ") : "Nichts erkannt");
   },
   /* ---------- Anlernen ---------- */
   setLearn(on) {
@@ -3190,6 +3306,305 @@ const VISION = {
   },
 };
 VISION.bind();
+
+/* ================= Tätigkeiten: was tun die Personen? =================
+   Regeln (auf dem Server, für alle Geräte gleich), z. B. „Person + Controller in der Hand = Spielt (rot)“,
+   „Person im Bereich Arbeitsplatz = Am Arbeitsplatz (grün)“. Geprüft wird je Person:
+   - Gegenstand in der Hand: Handgelenk (PoseNet) am Gegenstand, sonst Faustregel (Gegenstand im unteren Teil des Personen-Rahmens)
+   - am Gesicht: Nase/Augen/Ohren am Gegenstand (Trinken, Telefonieren), sonst oberes Drittel des Rahmens
+   - in der Nähe: Abstand der Rahmen höchstens 0,6 × Personenbreite · im Bild: irgendwo zu sehen · ohne: NICHT an der Person
+   - Bereich: Fußpunkt der Person liegt im eingezeichneten Bereich dieser Kamera · Haltung: sitzt, steht, liegt, Arme hoch
+   Erst wenn eine Regel eine Weile ununterbrochen zutrifft (mind. 0,7 s bzw. „Mindestdauer“), gilt die Tätigkeit.
+   Die Regel weiter oben in der Liste hat Vorrang (Spielt vor Am Arbeitsplatz). */
+const VACT = {
+  rules: [], zones: {}, last: {}, loaded: 0,
+  COL: { rot: "#ff4d5e", gruen: "#3ee08f", gelb: "#ffd84d", orange: "#ff9a3c", blau: "#4db8ff", lila: "#b57bff", weiss: "#f1f5f9" },
+  NAMES: { rot: "Rot", gruen: "Grün", gelb: "Gelb", orange: "Orange", blau: "Blau", lila: "Lila", weiss: "Weiß" },
+  RELS: { hand: "in der Hand", gesicht: "am Gesicht", nah: "in der Nähe", bild: "im Bild", ohne: "ohne (nicht an der Person)" },
+  POSES: { "": "egal", sitzt: "sitzt", steht: "steht", liegt: "liegt", arme_hoch: "Arme hoch" },
+  ALERTS: { aus: "nicht melden", hud: "im HUD melden (Ton + Hinweis)", push: "aufs Handy melden (Push)" },
+  hex(c) { return this.COL[c] || this.COL.rot; },
+  async load(force) {
+    if (!force && Date.now() - this.loaded < 30000) return;
+    try {
+      const [r, z] = await Promise.all([fetch("/j/vision/rules").then(x => x.json()), fetch("/j/vision/zones").then(x => x.json())]);
+      this.rules = r.rules || []; this.zones = z.zones || {}; this.loaded = Date.now();
+    } catch (e) { console.warn("[act]", e); }
+  },
+  async saveRules(rules) {
+    const r = await jpost("/j/vision/rules", { rules }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+    this.rules = j.rules; return j.rules;
+  },
+  async saveZones(key, list) {
+    const r = await jpost("/j/vision/zones", { cam: key, zones: list }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+    if (j.zones.length) this.zones[key] = j.zones; else delete this.zones[key];
+  },
+  needPose() { return this.rules.some(r => r.on && (r.pose || r.when.some(c => c.rel === "hand" || c.rel === "gesicht"))); },
+  /* ---------- Geometrie ---------- */
+  ptRect(p, b) { const dx = Math.max(b[0] - p.x, 0, p.x - (b[0] + b[2])), dy = Math.max(b[1] - p.y, 0, p.y - (b[1] + b[3])); return Math.hypot(dx, dy); },
+  rectRect(a, b) { const dx = Math.max(b[0] - (a[0] + a[2]), 0, a[0] - (b[0] + b[2])), dy = Math.max(b[1] - (a[1] + a[3]), 0, a[1] - (b[1] + b[3])); return Math.hypot(dx, dy); },
+  inter(a, b) { return Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1])); },
+  mid(a, b) { return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a || b || null; },
+  /* Körperpunkte der passenden Pose (die meisten Punkte im Rahmen der Person) */
+  bindPoses(persons, poses) {
+    const free = [...(poses || [])];
+    for (const p of persons) {
+      const [x, y, w, h] = p.bbox, ex = w * .12, ey = h * .08; let best = null, bn = 2;
+      for (const q of free) {
+        const pts = Object.values(q.k), n = pts.filter(t => t.x >= x - ex && t.x <= x + w + ex && t.y >= y - ey && t.y <= y + h + ey).length;
+        if (n > bn && n >= pts.length * .6) { bn = n; best = q; }
+      }
+      p.kp = best ? best.k : null; if (best) free.splice(free.indexOf(best), 1);
+    }
+  },
+  small(p, o) { return o.bbox[2] * o.bbox[3] <= p.bbox[2] * p.bbox[3] * .35; },
+  inHand(p, o) {
+    if (!this.small(p, o)) return false;
+    const k = p.kp || {}, wr = [k.leftWrist, k.rightWrist].filter(Boolean);
+    if (wr.length) {
+      const d = Math.min(...wr.map(w => this.ptRect(w, o.bbox))), lim = Math.max(p.bbox[3] * .12, p.bbox[2] * .18);
+      if (d <= lim) return d / lim;
+      if (wr.some(w => w.s >= .5)) return false;  // Hände sicher gesehen, aber nicht am Gegenstand
+    }
+    // Faustregel ohne Handgelenke: Gegenstand im Rahmen der Person, unterhalb der Schultern
+    const [x, y, w, h] = p.bbox, cx = o.bbox[0] + o.bbox[2] / 2, cy = o.bbox[1] + o.bbox[3] / 2;
+    return cx >= x - w * .1 && cx <= x + w * 1.1 && cy >= y + h * .3 && cy <= y + h * 1.02 ? .9 : false;
+  },
+  atFace(p, o) {
+    if (!this.small(p, o)) return false;
+    const k = p.kp || {}, pts = [k.nose, k.leftEye, k.rightEye, k.leftEar, k.rightEar].filter(Boolean);
+    if (pts.length) {
+      const head = { x: pts.reduce((a, t) => a + t.x, 0) / pts.length, y: pts.reduce((a, t) => a + t.y, 0) / pts.length };
+      const hs = k.leftEar && k.rightEar ? Math.hypot(k.leftEar.x - k.rightEar.x, k.leftEar.y - k.rightEar.y)
+        : k.leftEye && k.rightEye ? Math.hypot(k.leftEye.x - k.rightEye.x, k.leftEye.y - k.rightEye.y) * 2.2 : p.bbox[3] * .12;
+      const d = this.ptRect(head, o.bbox), lim = Math.max(hs * 1.2, p.bbox[3] * .06);
+      return d <= lim ? d / lim : false;
+    }
+    const [x, y, w, h] = p.bbox, cx = o.bbox[0] + o.bbox[2] / 2, cy = o.bbox[1] + o.bbox[3] / 2;
+    return cx >= x && cx <= x + w && cy >= y - h * .05 && cy <= y + h * .28 ? .9 : false;
+  },
+  near(p, o) { const d = this.rectRect(p.bbox, o.bbox), lim = p.bbox[2] * .6; return d <= lim ? d / (lim || 1) : false; },
+  /* Haltung aus Körperpunkten (Winkel von Oberkörper und Oberschenkeln), sonst Faustregeln */
+  posture(p, objs) {
+    const k = p.kp || {}, out = { sitzt: false, steht: false, liegt: false, arme_hoch: false };
+    const sh = this.mid(k.leftShoulder, k.rightShoulder), hip = this.mid(k.leftHip, k.rightHip);
+    const deg = (a, b) => Math.atan2(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) * 180 / Math.PI;  // 0 = senkrecht
+    const seat = objs.some(o => /^(stuhl|sofa|bett|bank)$/i.test(o.name) && this.inter(o.bbox, [p.bbox[0], p.bbox[1] + p.bbox[3] / 2, p.bbox[2], p.bbox[3] / 2]) > p.bbox[2] * p.bbox[3] / 2 * .15);
+    if (sh && hip && (k.leftShoulder || k.rightShoulder) && (k.leftHip || k.rightHip)) {
+      const torso = Math.hypot(sh.x - hip.x, sh.y - hip.y) || 1, ta = deg(sh, hip);
+      out.liegt = ta > 55;
+      const thighs = [[k.leftHip, k.leftKnee], [k.rightHip, k.rightKnee]].filter(([a, b]) => a && b);
+      if (thighs.length && !out.liegt) {
+        const ang = Math.max(...thighs.map(([a, b]) => deg(a, b))), drop = Math.min(...thighs.map(([a, b]) => Math.abs(b.y - a.y))) / torso;
+        out.sitzt = ang > 50 || drop < .45;          // Oberschenkel waagrecht oder (von vorn gesehen) stark verkürzt
+        out.steht = !out.sitzt && ang < 25 && drop > .7 && ta < 25;
+      } else if (!out.liegt) { out.sitzt = seat; out.steht = !seat && p.bbox[3] > p.bbox[2] * 2.3; }
+    } else {
+      out.liegt = p.bbox[2] > p.bbox[3] * 1.25;
+      out.sitzt = !out.liegt && seat; out.steht = !out.liegt && !seat && p.bbox[3] > p.bbox[2] * 2.3;
+    }
+    const top = k.nose ? k.nose.y : sh ? sh.y : null;
+    out.arme_hoch = top != null && !!k.leftWrist && !!k.rightWrist && k.leftWrist.y < top && k.rightWrist.y < top;
+    return out;
+  },
+  zonesFor(key, W, H) { return (this.zones[key] || []).map(z => ({ name: z.name, box: [z.box[0] * W, z.box[1] * H, z.box[2] * W, z.box[3] * H] })); },
+  inZone(p, z) {
+    const fx = p.bbox[0] + p.bbox[2] / 2, fy = p.bbox[1] + p.bbox[3] * .95, b = z.box;
+    if (fx >= b[0] && fx <= b[0] + b[2] && fy >= b[1] && fy <= b[1] + b[3]) return true;
+    return this.inter(p.bbox, b) >= p.bbox[2] * p.bbox[3] * .4;  // oder großer Teil der Person im Bereich
+  },
+  /* Eine Regel für eine Person prüfen. Ergebnis: benutzte Gegenstände (Liste, evtl. leer) oder null */
+  test(r, p, objs, persons, zones) {
+    if (r.zone) { const z = zones.find(z => z.name.toLowerCase() === r.zone.toLowerCase()); if (!z || !this.inZone(p, z)) return null; }
+    if (r.pose) { p.post = p.post || this.posture(p, objs); if (!p.post[r.pose]) return null; }
+    const used = [];
+    for (const c of r.when) {
+      const names = c.objs.map(n => n.toLowerCase());
+      const pool = names.includes("person") ? [...objs, ...persons.filter(q => q !== p)] : objs;
+      const cands = pool.filter(o => names.includes(String(o.name).toLowerCase()));
+      if (c.rel === "ohne") { if (cands.some(o => this.near(p, o) !== false && this.inter(p.bbox, o.bbox) > 0)) return null; continue; }
+      if (c.rel === "bild") { if (!cands.length) return null; used.push(cands.sort((a, b) => b.score - a.score)[0]); continue; }
+      const fn = c.rel === "hand" ? this.inHand : c.rel === "gesicht" ? this.atFace : this.near;
+      const hit = cands.map(o => [o, fn.call(this, p, o)]).filter(x => x[1] !== false).sort((a, b) => a[1] - b[1])[0];
+      if (!hit) return null; used.push(hit[0]);
+    }
+    return used;
+  },
+  /* Alle Personen eines Bildes: Tätigkeit bestimmen, über die Zeit glätten, melden. Gibt die Rahmen (ergänzt) zurück. */
+  apply(boxes, st, v, src) {
+    const now = Date.now(), [W, H] = VISION.dims(v);
+    const persons = boxes.filter(b => b.name === "Person" && !b.learned), objs = boxes.filter(b => !persons.includes(b));
+    this.bindPoses(persons, st.poses);
+    // Personen über die Bilder hinweg verfolgen (größte Überlappung), damit die Dauer stimmt
+    // Zeit zwischen zwei Auswertungen dieser Quelle (bei vielen Kameras oder langsamen Geräten länger): Toleranzen daran ausrichten
+    st.dt = st.lastT ? Math.min(10000, (st.dt || now - st.lastT) * .7 + (now - st.lastT) * .3) : 300; st.lastT = now;
+    const gap = Math.max(1500, st.dt * 2.5);
+    st.tracks = (st.tracks || []).filter(t => now - t.t < Math.max(3000, st.dt * 4)); st.nid = st.nid || 1;
+    const freeT = [...st.tracks];
+    for (const p of persons.sort((a, b) => b.bbox[2] * b.bbox[3] - a.bbox[2] * a.bbox[3])) {
+      let best = null, bi = .2; for (const t of freeT) { const i = VISION.iou(t.bbox, p.bbox); if (i > bi) { bi = i; best = t; } }
+      if (best) freeT.splice(freeT.indexOf(best), 1); else { best = { id: st.nid++, since: {}, seen: {}, n: {}, objs: {}, rep: "" }; st.tracks.push(best); }
+      best.bbox = p.bbox; best.t = now; p.track = best;
+    }
+    const zones = this.zonesFor(src.key, W, H);
+    const rules = this.rules.filter(r => r.on && (!r.cams.length || r.cams.includes(src.key)));
+    for (const p of persons) {
+      const T = p.track;
+      for (const r of rules) {
+        const used = this.test(r, p, objs, persons, zones);
+        if (used) { T.since[r.id] = T.since[r.id] || now; T.seen[r.id] = now; T.n[r.id] = (T.n[r.id] || 0) + 1; T.objs[r.id] = used; }
+      }
+      for (const id of Object.keys(T.since)) if (now - T.seen[id] > gap) { delete T.since[id]; delete T.seen[id]; delete T.n[id]; delete T.objs[id]; }
+      // gilt erst nach mind. 2 Bildern hintereinander (kein Flackern) und nach der Mindestdauer der Regel
+      const r = rules.find(r => T.since[r.id] && T.n[r.id] >= 2 && now - T.since[r.id] >= r.min_s * 1000);
+      if (r) {
+        p.act = { rule: r, since: T.since[r.id], track: T.id };
+        for (const o of T.objs[r.id] || []) if (boxes.includes(o)) { o.actColor = r.color; }
+        if (T.rep !== r.id) { T.rep = r.id; this.report(r, p, (T.objs[r.id] || []).filter(o => boxes.includes(o)), src, v); }
+      } else T.rep = "";
+    }
+    // KI-Beschriftung (genaue Prüfung) 30 s lang an der nächstliegenden Person zeigen
+    if (st.ai && now - st.ai.t < 30000) for (const a of st.ai.items) {
+      let best = null, bi = .15; for (const p of persons) { const i = VISION.iou(p.bbox, a.bbox); if (i > bi) { bi = i; best = p; } }
+      if (best) best.ai = a.text;
+    }
+    return boxes;
+  },
+  /* ---------- Melden ---------- */
+  report(r, p, used, src, v) {
+    if (r.alert === "aus") return;
+    const key = r.id + "|" + src.key; if (Date.now() - (this.last[key] || 0) < (r.cooldown || 10) * 60000) return;
+    this.last[key] = Date.now();
+    toast(`${src.name}: ${r.name}`); sfx(r.color === "rot" ? "rot" : r.color === "orange" ? "orange" : "gelb");
+    let thumb = "";
+    try {
+      const [W, H] = VISION.dims(v), k = Math.min(1, 480 / W), c = document.createElement("canvas");
+      c.width = Math.round(W * k); c.height = Math.round(H * k); const g = c.getContext("2d"); g.drawImage(v, 0, 0, c.width, c.height);
+      g.lineWidth = 3; g.font = "600 13px sans-serif"; g.textBaseline = "top";
+      for (const b of [p, ...used]) { const [x, y, w, h] = b.bbox.map(n => n * k); g.strokeStyle = this.hex(r.color); g.strokeRect(x, y, w, h);
+        const t = b === p ? r.name : b.name; const tw = g.measureText(t).width + 8; g.fillStyle = this.hex(r.color); g.fillRect(x, Math.max(0, y - 18), tw, 18); g.fillStyle = "#04121c"; g.fillText(t, x + 4, Math.max(0, y - 18) + 3); }
+      thumb = c.toDataURL("image/jpeg", .7);
+    } catch { }
+    jpost("/j/vision/event", { rule: r.id, name: r.name, color: r.color, cam: src.key, cam_name: src.name, objs: used.map(o => o.name), thumb })
+      .then(x => x.json()).then(j => { if (r.alert === "push" && !j.pushed && j.detail && !/Sperrzeit/.test(j.detail)) toast("Push: " + j.detail); }).catch(() => { });
+  },
+  paintZones(g, m, key) {
+    if (!key) return; const { s, ox, oy } = m;
+    g.save(); g.font = "600 10px JetBrains Mono, monospace"; g.textBaseline = "top";
+    for (const z of this.zonesFor(key, m.W, m.H)) {
+      const [x, y, w, h] = z.box, X = ox + x * s, Y = oy + y * s;
+      g.fillStyle = "rgba(255,181,71,.07)"; g.fillRect(X, Y, w * s, h * s);
+      g.setLineDash([5, 4]); g.strokeStyle = "rgba(255,181,71,.75)"; g.lineWidth = 1.5; g.strokeRect(X, Y, w * s, h * s); g.setLineDash([]);
+      const t = "BEREICH: " + z.name.toUpperCase(), tw = g.measureText(t).width + 8;
+      g.fillStyle = "rgba(255,181,71,.85)"; g.fillRect(X, Y, tw, 14); g.fillStyle = "#04121c"; g.fillText(t, X + 4, Y + 2);
+    }
+    g.restore();
+  },
+  /* ---------- Genaue Prüfung mit dem Bild-Modell ---------- */
+  async ask(v, boxes, st, srcName) {
+    const persons = boxes.filter(b => b.name === "Person" && !b.learned);
+    const [W, H] = VISION.dims(v), k = Math.min(1, 1024 / W), c = document.createElement("canvas");
+    c.width = Math.round(W * k); c.height = Math.round(H * k); const g = c.getContext("2d"); g.drawImage(v, 0, 0, c.width, c.height);
+    g.lineWidth = 3; g.font = "bold 20px sans-serif"; g.textBaseline = "top";
+    persons.forEach((p, i) => { const [x, y, w, h] = p.bbox.map(n => n * k); g.strokeStyle = "#ff00ff"; g.strokeRect(x, y, w, h);
+      g.fillStyle = "#ff00ff"; g.fillRect(x, y, 38, 24); g.fillStyle = "#fff"; g.fillText("P" + (i + 1), x + 4, y + 2); });
+    toast("KI prüft das Bild genau…");
+    const r = await jpost("/j/vision/ask", { image: c.toDataURL("image/jpeg", .85), persons: persons.length }); const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || "Fehler");
+    st.ai = { t: Date.now(), items: (j.personen || []).filter(x => persons[x.nr - 1]).map(x => ({ bbox: persons[x.nr - 1].bbox, text: x.taetigkeit })) };
+    const ART = { arbeit: "Arbeit", pause: "Pause", freizeit: "Freizeit", unklar: "unklar" };
+    const lines = [`**${srcName}**`, j.szene ? j.szene : "",
+      ...(j.personen || []).map(x => `- **Person ${x.nr}:** ${x.taetigkeit}${x.gegenstaende.length ? " (mit " + x.gegenstaende.join(", ") + ")" : ""} · ${ART[x.art] || x.art}${x.sicher ? " · " + Math.round(x.sicher * 100) + " % sicher" : ""}`),
+      ...(j.bildschirme || []).length ? ["", "**Auf den Bildschirmen:** " + j.bildschirme.join("; ")] : [], "", `_Geprüft mit: ${j.how || "KI"}_`].filter((l, i) => l !== "" || i > 1);
+    if (typeof SHOW !== "undefined") SHOW.open({ type: "text", title: "KI-Prüfung: " + srcName, text: lines.join("\n") });
+    return j;
+  },
+};
+
+/* ================= Bereich einzeichnen (z. B. „Arbeitsplatz“) =================
+   Auf einem Kamerabild einen Rahmen ziehen und benennen. Gilt für genau diese Kamera. */
+const ZDRAW = {
+  cur: null,
+  start(layer, getSrc, key, done) {
+    this.cancel(); const v = getSrc(); if (!v) { toast("Erst Kamera starten"); return; }
+    this.cur = { layer, getSrc, key, done, drag: null }; layer.classList.add("zdraw"); layer.hidden = false;
+    toast("Rahmen um den Bereich ziehen (z. B. Arbeitsplatz)");
+  },
+  cancel() { if (!this.cur) return; this.cur.layer.classList.remove("zdraw"); this.cur.form?.remove(); const d = this.cur.done; this.cur = null; d?.(); },
+  pos(e) { const r = this.cur.layer.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; },
+  down(e) { if (!this.cur || e.target !== this.cur.layer || this.cur.form) return; e.preventDefault(); e.stopPropagation(); const p = this.pos(e); this.cur.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; },
+  move(e) { if (!this.cur?.drag) return; const p = this.pos(e); Object.assign(this.cur.drag, { x1: p.x, y1: p.y }); },
+  up() {
+    const C = this.cur; if (!C?.drag || C.form) return; const d = C.drag; C.drag = null;
+    if (Math.abs(d.x1 - d.x0) < 12 || Math.abs(d.y1 - d.y0) < 12) return;
+    const m = VISION.mapFor(C.layer, C.getSrc()); if (!m) return this.cancel();
+    const vx = x => Math.max(0, Math.min(1, (x - m.ox) / m.s / m.W)), vy = y => Math.max(0, Math.min(1, (y - m.oy) / m.s / m.H));
+    const x0 = vx(Math.min(d.x0, d.x1)), x1 = vx(Math.max(d.x0, d.x1)), y0 = vy(Math.min(d.y0, d.y1)), y1 = vy(Math.max(d.y0, d.y1));
+    C.box = [x0, y0, x1 - x0, y1 - y0];
+    const f = document.createElement("form"); f.className = "zd-form";
+    f.innerHTML = `<input list="zd-names" maxlength="40" placeholder="Name des Bereichs, z. B. Arbeitsplatz" required><datalist id="zd-names"><option>Arbeitsplatz</option><option>Schreibtisch</option><option>Sofa</option><option>Tür</option><option>Maschine</option><option>Küche</option></datalist><button class="small-btn ok">Speichern</button><button type="button" class="small-btn">Abbrechen</button>`;
+    f.querySelector('button[type="button"]').onclick = () => this.cancel();
+    f.onsubmit = async ev => {
+      ev.preventDefault(); const name = f.querySelector("input").value.trim(); if (!name) return;
+      await VACT.load(true);  // frischer Stand vom Server, damit keine Bereiche verloren gehen
+      const list = (VACT.zones[C.key] || []).filter(z => z.name.toLowerCase() !== name.toLowerCase()).concat([{ name, box: C.box }]);
+      try { await VACT.saveZones(C.key, list); toast(`Bereich „${name}“ gespeichert`); sfx("confirm"); } catch (er) { toast("Bereich: " + er.message); }
+      this.cancel();
+    };
+    C.layer.parentElement.appendChild(f); C.form = f; setTimeout(() => f.querySelector("input").focus(), 30);
+  },
+  paintOn(c, g, m) {
+    const C = this.cur; if (!C || C.layer !== c) return;
+    const d = C.drag; g.save(); g.setLineDash([6, 4]); g.strokeStyle = "#ffb547"; g.lineWidth = 2;
+    if (d && !C.form) g.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+    else if (C.box) { const [x, y, w, h] = C.box; g.strokeRect(m.ox + x * m.W * m.s, m.oy + y * m.H * m.s, w * m.W * m.s, h * m.H * m.s); }
+    g.restore();
+  },
+};
+document.addEventListener("pointerdown", e => ZDRAW.down(e), true);
+document.addEventListener("pointermove", e => ZDRAW.move(e));
+document.addEventListener("pointerup", e => ZDRAW.up(e));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && ZDRAW.cur) ZDRAW.cancel(); });
+/* Kachel: neue Knöpfe (Tätigkeiten, Bereich, KI prüfen, Monitorwand, Kamera-Fenster) und Sprache */
+{
+  const _act = VISION.act.bind(VISION);
+  VISION.act = async function (a, b) {
+    if (a === "vis-acts") return typeof CAMWIN !== "undefined" && CAMWIN.rules();
+    if (a === "vis-wall") return typeof WALL !== "undefined" && WALL.toggle();
+    if (a === "vis-win") return typeof CAMWIN !== "undefined" && CAMWIN.open(EXTCAM.active || "");
+    if (a === "vis-zone") {
+      if (!this.on) await this.toggle(true); if (!this.on) return;
+      const c = this.el("vis-layer"); this.stopLoop();
+      return ZDRAW.start(c, () => this.video(), this.srcKey(), () => { if (this.on) this.startLoop(); });
+    }
+    if (a === "vis-ai") {
+      if (!this.on) await this.toggle(true); const v = this.video(); if (!v) return;
+      this.st = this.st || { key: this.srcKey() };
+      try { await VACT.ask(v, this.boxes, this.st, this.srcName()); } catch (e) { toast("KI-Prüfung: " + e.message); }
+      return;
+    }
+    return _act(a, b);
+  };
+  // Während des Einzeichnens weiter zeichnen (die Erkennung pausiert)
+  setInterval(() => { if (ZDRAW.cur && ZDRAW.cur.layer.id === "vis-layer") VISION.draw(); }, 60);
+  const ACT_RE = /^(jarvis[,\s]+)?(was (macht|tut) (die person|der mann|die frau|er|sie|jemand|man) (da|gerade|hier)?|was (passiert|läuft) (da|gerade|hier)|was machen (die|alle)( leute| personen)?( da| gerade)?)( genau)?\??$/i;
+  const _voice = VISION.voice.bind(VISION);
+  VISION.voice = async function (text) {
+    const t = String(text || "").trim();
+    if (ACT_RE.test(t) && this.on && this.video()) {
+      if (/genau\??$/i.test(t)) {
+        try { const j = await VACT.ask(this.video(), this.boxes, this.st || (this.st = { key: this.srcKey() }), this.srcName());
+          const ps = (j.personen || []).map(x => `Person ${x.nr} ${x.taetigkeit}`); return (j.szene ? j.szene + " " : "") + (ps.length ? ps.join(", ") + "." : ""); }
+        catch (e) { return "Die genaue Prüfung ging nicht: " + e.message; }
+      }
+      const pers = this.boxes.filter(b => b.name === "Person" && !b.learned);
+      if (!pers.length) return "Ich sehe gerade keine Person.";
+      const parts = pers.map((p, i) => `${pers.length > 1 ? "Person " + (i + 1) + ": " : ""}${p.act ? p.act.rule.name.toLowerCase() : "nichts Bestimmtes erkannt"}`);
+      return parts.join(", ") + ". Sag „Was macht die Person genau?“, dann prüft die KI das Bild.";
+    }
+    return _voice(text);
+  };
+}
 
 
 /* ================= Kernstatus ================= */
@@ -8991,7 +9406,7 @@ const VSET = {
 const SHOW = (() => {
   const KEY = "jarvis-show-v1", MAX_WIN = 16, GAP = 8, SNAP = 14;
   const S = { wins: new Map(), z: 10, seq: 0, drag: null };
-  const ICON = { images: "i-img", file: "i-note", list: "i-apps", text: "i-note", web: "i-globe", ask: "i-plus" };
+  const ICON = { images: "i-img", file: "i-note", list: "i-apps", text: "i-note", web: "i-globe", ask: "i-plus", cam: "i-cam", vrules: "i-brain" };
   const svg = d => `<svg viewBox="0 0 24 24">${d}</svg>`;
   const IC = {
     clear: svg('<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><path d="M8 15l3-3 2 2 3-4"/>'),
@@ -9020,9 +9435,10 @@ const SHOW = (() => {
       tl: [0, 0, hw, hh], tr: [w - hw, 0, hw, hh], bl: [0, h - hh, hw, hh], br: [w - hw, h - hh, hw, hh],
       center: [Math.round(w * .15), Math.round(h * .1), Math.round(w * .7), Math.round(h * .8)] })[d] || null;
   }
+  const MINW = () => mob() ? 150 : 220, MINH = () => mob() ? 110 : 140;
   function clamp(g) {
     const { w, h } = area();
-    g.w = Math.max(220, Math.min(g.w, w)); g.h = Math.max(140, Math.min(g.h, h));
+    g.w = Math.max(MINW(), Math.min(g.w, w)); g.h = Math.max(MINH(), Math.min(g.h, h));
     g.x = Math.max(-g.w + 80, Math.min(g.x, w - 80)); g.y = Math.max(0, Math.min(g.y, h - 36));
     return g;
   }
@@ -9139,8 +9555,8 @@ const SHOW = (() => {
       if (d.dir.includes("s")) g.h = d.g0.h + dy;
       if (d.dir.includes("w")) { g.w = d.g0.w - dx; g.x = d.g0.x + dx; }
       if (d.dir.includes("n")) { g.h = d.g0.h - dy; g.y = d.g0.y + dy; }
-      if (g.w < 220) { if (d.dir.includes("w")) g.x -= 220 - g.w; g.w = 220; }
-      if (g.h < 140) { if (d.dir.includes("n")) g.y -= 140 - g.h; g.h = 140; }
+      if (g.w < MINW()) { if (d.dir.includes("w")) g.x -= MINW() - g.w; g.w = MINW(); }
+      if (g.h < MINH()) { if (d.dir.includes("n")) g.y -= MINH() - g.h; g.h = MINH(); }
       W.g = g; place(W);
     }
   });
@@ -9169,7 +9585,7 @@ const SHOW = (() => {
   }
   function close(id, quiet) {
     const W = S.wins.get(id); if (!W) return;
-    clearInterval(W.live); W.el.remove(); S.wins.delete(id); renderTray(); save();
+    clearInterval(W.live); try { W.stop?.(); } catch { } W.el.remove(); S.wins.delete(id); renderTray(); save();
     if (!quiet) sfx("close");
   }
   function minimize(id) { const W = S.wins.get(id); if (!W) return; W.min = true; W.el.hidden = true; renderTray(); save(); }
@@ -9183,7 +9599,7 @@ const SHOW = (() => {
   /* ---------- Inhalte ---------- */
   function setTitle(W) { W.el.querySelector(".sw-title").textContent = W.data.title || "Anzeige"; W.el.querySelector(".sw-title").title = W.data.title || ""; }
   function render(W) {
-    setTitle(W); clearInterval(W.live);
+    setTitle(W); clearInterval(W.live); try { W.stop?.(); } catch { } W.stop = null;
     const body = W.el.querySelector(".sw-body"), d = W.data;
     body.innerHTML = "";
     try { (R[d.type] || R.text)(W, body, d); } catch (e) { body.innerHTML = `<div class="sw-empty">Anzeige nicht möglich: ${esc(e.message)}</div>`; }
@@ -9310,8 +9726,9 @@ const SHOW = (() => {
     pw.document.close();
     const clone = W.el.cloneNode(true); clone.classList.remove("clear");
     pw.document.getElementById("sw-layer").appendChild(clone);
-    const fake = { ...W, el: clone, live: 0 };
+    const fake = { ...W, el: clone, live: 0, stop: null };
     try { render(fake); } catch {}
+    pw.addEventListener("pagehide", () => { clearInterval(fake.live); try { fake.stop?.(); } catch { } });
     close(W.id, true);
   }
   /* ---------- Speichern / Wiederherstellen ---------- */
@@ -9328,7 +9745,12 @@ const SHOW = (() => {
     arr.sort((a, b) => (a.z || 0) - (b.z || 0)).forEach(o => open(o.data, { ...o, quiet: true, restore: true }));
   }
   return {
-    open, close, ask, minimize, restore, load,
+    open, close, ask, minimize, restore, load, save, area, mob, focus: id => { const W = S.wins.get(id); if (W) focus(W); },
+    addType(name, fn, icon) { R[name] = fn; if (icon) ICON[name] = icon; },
+    list() { return [...S.wins.values()]; },
+    get(id) { return S.wins.get(id); },
+    setGeom(id, g, anim = true) { const W = S.wins.get(id); if (!W) return; W.dock = ""; W.g = { ...g }; if (W.min) { W.min = false; W.el.hidden = false; renderTray(); } place(W, anim); },
+    retitle(id) { const W = S.wins.get(id); if (W) setTitle(W); },
     get count() { return S.wins.size; },
     top() { return S.wins.get(S.top) || [...S.wins.values()].pop(); },
     closeAll() { [...S.wins.keys()].forEach(id => close(id, true)); },
@@ -9339,6 +9761,347 @@ const SHOW = (() => {
     palette() { open({ type: "ask", title: "Neue Anzeige" }); },
   };
 })();
+/* ================= Kamera-Fenster und Monitorwand =================
+   Jede Kamera in einem eigenen Anzeige-Fenster (verschieben, andocken, maximieren wie alle Fenster).
+   Oben im Fenster: Kamera wählen, Erkennung an/aus, Stream (Bildrate, Auflösung, wie oft erkannt wird),
+   Bereich einzeichnen, KI-Prüfung. Die Monitorwand ordnet alle Kamera-Fenster an: „Fokus“ (eine groß in der Mitte,
+   die anderen drumherum) oder „Raster“ (alle gleich groß). „Groß“ holt ein Fenster in die Mitte. */
+const CAMWIN = (() => {
+  const PREF = "jarvis.camwin";
+  const pref = () => { try { return JSON.parse(localStorage.getItem(PREF) || "{}"); } catch { return {}; } };
+  const FPS = [1, 2, 5, 10, 15], RES = [[320, "Klein (320 px)"], [640, "Mittel (640 px)"], [1280, "HD (1280 px)"], [0, "Original"]];
+  const RATE = [[250, "Schnell (4× pro Sek.)"], [600, "Normal (2× pro Sek.)"], [1500, "Sparsam (alle 1,5 Sek.)"]];
+  const esc = s => escapeHtml(String(s ?? ""));
+  const camName = id => id === "" ? "Kamera dieses Geräts" : (EXTCAM.list.find(c => c.id === id)?.name || "Kamera");
+  function render(W, body, d) {
+    d.fps = FPS.includes(+d.fps) ? +d.fps : 5; d.q = RES.some(r => r[0] === +d.q) ? +d.q : 640; d.rate = RATE.some(r => r[0] === +d.rate) ? +d.rate : 600; d.det = d.det !== false;
+    body.innerHTML = `<div class="swc"><video autoplay muted playsinline hidden></video><canvas class="swc-img" hidden></canvas><canvas class="swc-ov"></canvas>
+      <div class="swc-hint">Verbinde…</div><div class="swc-st"></div>
+      <div class="swc-bar"><select class="swc-src" title="Welche Kamera in diesem Fenster"></select>
+        <button data-c="det" title="Erkennung und Tätigkeiten an/aus">Erkennen</button>
+        <button data-c="set" title="Stream einstellen: Bildrate, Auflösung, Erkennung">Stream</button>
+        <button data-c="zone" title="Bereich einzeichnen (z. B. Arbeitsplatz)">Bereich</button>
+        <button data-c="ai" title="KI prüft genau, was die Personen tun">KI</button>
+        ${d.wall ? `<button data-c="main" title="Dieses Fenster groß in die Mitte">Groß</button>` : ""}</div>
+      <div class="swc-set" hidden>
+        <label>Bildrate <select data-s="fps">${FPS.map(f => `<option value="${f}">${f} Bilder/Sek.</option>`).join("")}</select></label>
+        <label>Auflösung <select data-s="q">${RES.map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</select></label>
+        <label>Erkennung <select data-s="rate">${RATE.map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</select></label>
+        <div class="swc-row"><button data-c="all" title="Diese Einstellung in allen Kamera-Fenstern verwenden">Für alle Fenster</button><span class="swc-info"></span></div>
+      </div></div>`;
+    const $b = q => body.querySelector(q);
+    const vid = $b("video"), cv = $b(".swc-img"), ov = $b(".swc-ov"), hint = $b(".swc-hint"), stEl = $b(".swc-st"), sel = $b(".swc-src"), set = $b(".swc-set");
+    const C = { gen: 0, timer: 0, dt: 0, zt: 0, ms: null, ok: false, st: { key: d.cam || "dev" }, boxes: [], frames: [] };
+    const src = () => d.cam === "" ? (vid.videoWidth ? vid : null) : (C.ok ? cv : null);
+    const buttons = () => { $b('[data-c="det"]').classList.toggle("on", d.det); set.querySelector('[data-s="fps"]').value = d.fps; set.querySelector('[data-s="q"]').value = d.q; set.querySelector('[data-s="rate"]').value = d.rate; };
+    const fillSel = () => {
+      sel.innerHTML = '<option value="">Kamera dieses Geräts</option>' + EXTCAM.list.map(c => `<option value="${esc(c.id)}">${esc(c.name)}${c.kind === "ha" ? " (Home Assistant)" : ""}</option>`).join("");
+      sel.value = d.cam || "";
+    };
+    const info = () => { const n = C.frames.length; const f = n > 1 ? (n - 1) / ((C.frames[n - 1] - C.frames[0]) / 1000) : 0;
+      const v = src(); $b(".swc-info").textContent = v ? `Gerade: ${VISION.dims(v).join("×")} · ${f ? f.toFixed(1) : "–"} Bilder/Sek.` : ""; };
+    function stop() {
+      C.gen++; clearTimeout(C.timer); clearTimeout(C.dt); clearInterval(C.zt);
+      if (C.ms) C.ms.getTracks().forEach(t => t.stop()); C.ms = null; vid.srcObject = null; C.ok = false;
+      if (typeof ZDRAW !== "undefined" && ZDRAW.cur?.layer === ov) ZDRAW.cancel();
+    }
+    async function start() {
+      stop(); const gen = ++C.gen; C.st = { key: d.cam === "" ? "dev" : d.cam }; C.boxes = []; C.frames = [];
+      hint.hidden = false; hint.textContent = "Verbinde…"; cv.hidden = true; vid.hidden = true;
+      if (d.cam === "") {
+        try {
+          const ms = await navigator.mediaDevices.getUserMedia({ video: { facingMode: camFacing, width: { ideal: d.q || 1920 }, frameRate: { ideal: d.fps, max: d.fps } } });
+          if (gen !== C.gen) { ms.getTracks().forEach(t => t.stop()); return; }
+          C.ms = ms; vid.srcObject = ms; vid.hidden = false; hint.hidden = true; C.ok = true;
+        } catch { hint.textContent = "Kamera nicht verfügbar (Freigabe im Browser erlauben)"; return; }
+      } else {
+        if (!EXTCAM.list.some(c => c.id === d.cam)) await EXTCAM.load();
+        fillSel();
+        const cam = EXTCAM.list.find(c => c.id === d.cam);
+        if (!cam) { hint.textContent = "Diese Kamera gibt es nicht mehr. Oben eine andere wählen."; return; }
+        let fails = 0;
+        const tick = async () => {
+          if (gen !== C.gen) return;
+          if (W.min || document.hidden) { C.timer = setTimeout(tick, 1000); return; }
+          const t0 = performance.now();
+          try {
+            const r = await fetch(EXTCAM.snapUrl(cam) + `&fps=${d.fps}&w=${d.q}`);
+            if (!r.ok) { let m = ""; try { m = (await r.json()).detail; } catch { } throw new Error(m || "HTTP " + r.status); }
+            const bmp = await createImageBitmap(await r.blob());
+            if (gen !== C.gen) { bmp.close?.(); return; }
+            if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
+            cv.getContext("2d").drawImage(bmp, 0, 0); bmp.close?.();
+            if (!C.ok) { C.ok = true; cv.hidden = false; hint.hidden = true; }
+            C.frames.push(Date.now()); if (C.frames.length > 10) C.frames.shift();
+            fails = 0; C.timer = setTimeout(tick, Math.max(0, 1000 / d.fps - (performance.now() - t0)));
+          } catch (e) {
+            fails++; if (!C.ok || fails > 3) { hint.hidden = false; hint.textContent = `„${cam.name}“: ${e.message}. Neuer Versuch…`; }
+            C.timer = setTimeout(tick, 3000);
+          }
+        };
+        tick();
+      }
+      detLoop(gen);
+    }
+    function paint() {
+      const v = src(); const g = ov.getContext("2d");
+      if (!v) { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ov.width, ov.height); stEl.textContent = ""; return; }
+      const m = VISION.mapFor(ov, v); if (!m) return;
+      VISION.paint(m, d.det ? C.boxes : [], { key: C.st.key });
+      stEl.textContent = d.det ? VISION.summary(C.boxes) : "";
+      if (!set.hidden) info();
+    }
+    async function detLoop(gen) {
+      if (gen !== C.gen) return;
+      const v = src();
+      if (d.cam === "" && v) { C.frames.push(Date.now()); if (C.frames.length > 10) C.frames.shift(); }
+      if (d.det && v && !W.min && !document.hidden && !(ZDRAW.cur && ZDRAW.cur.layer === ov)) {
+        if (!VISION.coco && !(await VISION.load())) { d.det = false; buttons(); SHOW.save(); }
+        VACT.load();
+        if (VISION.coco && gen === C.gen) {
+          try {
+            const boxes = await VISION.run(() => VISION.analyze(v, C.st));
+            if (gen !== C.gen) return;
+            C.boxes = VACT.apply(boxes, C.st, v, { key: C.st.key, name: camName(d.cam) });
+          } catch (e) { console.warn("[kamera-fenster]", e); }
+        }
+      }
+      paint();
+      C.dt = setTimeout(() => detLoop(gen), d.det ? d.rate : 500);
+    }
+    body.querySelector(".swc-bar").addEventListener("click", async e => {
+      const b = e.target.closest("[data-c]"); if (!b) return; const c = b.dataset.c;
+      if (c === "det") { d.det = !d.det; buttons(); SHOW.save(); paint(); }
+      else if (c === "set") { set.hidden = !set.hidden; b.classList.toggle("on", !set.hidden); info(); }
+      else if (c === "zone") {
+        if (!src()) return toast("Erst muss ein Bild da sein");
+        clearInterval(C.zt); C.zt = setInterval(paint, 60);
+        ZDRAW.start(ov, src, C.st.key, () => { clearInterval(C.zt); paint(); });
+      }
+      else if (c === "ai") {
+        const v = src(); if (!v) return toast("Erst muss ein Bild da sein");
+        if (!VISION.coco && !(await VISION.load())) return;
+        try { if (!C.boxes.length && d.det === false) C.boxes = await VISION.run(() => VISION.analyze(v, C.st)); await VACT.ask(v, C.boxes, C.st, camName(d.cam)); }
+        catch (er) { toast("KI-Prüfung: " + er.message); }
+      }
+      else if (c === "main") WALL.makeMain(W.id);
+    });
+    set.addEventListener("change", e => {
+      const k = e.target.dataset.s; if (!k) return; d[k] = +e.target.value;
+      localStorage.setItem(PREF, JSON.stringify({ ...pref(), fps: d.fps, q: d.q, rate: d.rate, det: d.det }));
+      SHOW.save(); if (k !== "rate") start();
+    });
+    set.querySelector('[data-c="all"]').addEventListener("click", () => {
+      for (const o of SHOW.list()) if (o.data.type === "cam" && o !== W) { Object.assign(o.data, { fps: d.fps, q: d.q, rate: d.rate }); o.restart?.(); }
+      SHOW.save(); toast("Für alle Kamera-Fenster übernommen");
+    });
+    sel.addEventListener("change", () => { d.cam = sel.value; d.title = camName(d.cam); SHOW.retitle(W.id); SHOW.save(); start(); });
+    fillSel(); buttons();
+    // Fenstergröße geändert (ziehen, andocken, Monitorwand neu angeordnet): Rahmen sofort neu zeichnen
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => paint()) : null; ro?.observe(body.querySelector(".swc"));
+    W.stop = () => { stop(); ro?.disconnect(); }; W.restart = () => { buttons(); start(); };
+    start();
+  }
+  function open(cam = "", extra = {}, opt = {}) {
+    const p = pref(), d = { type: "cam", title: camName(cam), cam, fps: p.fps || 5, q: p.q ?? 640, rate: p.rate || 600, det: p.det ?? true };
+    for (const [k, v] of Object.entries(extra)) if (v !== undefined) d[k] = v;
+    return SHOW.open(d, opt);
+  }
+  SHOW.addType("cam", render, "i-cam");
+
+  /* ---------- Fenster „Tätigkeiten“: Regeln, Protokoll, Bereiche ---------- */
+  function rulesWin(W, body, d) {
+    d.tab = d.tab || "regeln";
+    let edit = null, ready = false;  // edit = Regel, die gerade bearbeitet wird; ready = Regeln vom Server geladen
+    const known = () => [...new Set(["Controller", ...Object.values(VISION.DE), ...VISION.learned.map(o => o.name)])].sort((a, b) => a.localeCompare(b, "de"));
+    const camKeys = () => [["dev", "Kamera dieses Geräts"], ["screen", "Bildschirm"], ...EXTCAM.list.map(c => [c.id, c.name])];
+    const camLabel = k => (camKeys().find(x => x[0] === k) || [k, k])[1];
+    const sum = r => [
+      ...r.when.map(c => `${c.objs.join(" oder ")} ${VACT.RELS[c.rel].replace(/ \(.*\)/, "")}`),
+      r.zone ? `im Bereich „${r.zone}“` : "", r.pose ? VACT.POSES[r.pose] : "", r.min_s ? `ab ${r.min_s} s` : "",
+      r.alert !== "aus" ? (r.alert === "push" ? "Handy" : "HUD") + " melden" : "", r.cams.length ? "nur " + r.cams.map(camLabel).join(", ") : ""].filter(Boolean).join(" · ");
+    async function save(rules) { try { await VACT.saveRules(rules); } catch (e) { toast("Regeln: " + e.message); } draw(); }
+    function tabs() {
+      return `<div class="vr-tabs">${[["regeln", "Regeln"], ["protokoll", "Protokoll"], ["bereiche", "Bereiche"]].map(([k, n]) => `<button data-tab="${k}" class="${d.tab === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+    }
+    function draw() {
+      if (!ready) { body.innerHTML = '<div class="vr"><p class="hint">Lädt…</p></div>'; return; }
+      if (d.tab === "regeln" && edit) return drawEdit();
+      if (d.tab === "regeln") {
+        body.innerHTML = `<div class="vr">${tabs()}<p class="hint">Jede Person wird mit den Regeln von oben nach unten geprüft; die erste, die zutrifft, gilt (Farbe = Rahmen).
+          Was die Erkennung nicht kennt (z. B. Controller), zuerst in der Kamera-Kachel mit „Lernen“ anlernen.</p>
+          <ul class="vr-list">${VACT.rules.map((r, i) => `<li data-i="${i}" class="${r.on ? "" : "off"}"><input type="checkbox" data-r="on" ${r.on ? "checked" : ""} title="An/Aus">
+            <i class="vr-dot" style="background:${VACT.hex(r.color)}"></i><div class="tx"><b>${esc(r.name)}</b><small>${esc(sum(r))}</small></div>
+            <div class="ac"><button data-r="up" title="Nach oben (mehr Vorrang)">▲</button><button data-r="down" title="Nach unten">▼</button>
+            <button data-r="edit">Ändern</button><button data-r="del" title="Löschen">✕</button></div></li>`).join("") || '<li class="hint">Keine Regeln.</li>'}</ul>
+          <div class="vr-foot"><button data-r="new" class="ok">+ Neue Regel</button><button data-r="reset">Vorgaben wiederherstellen</button></div></div>`;
+      } else if (d.tab === "protokoll") {
+        body.innerHTML = `<div class="vr">${tabs()}<div class="vr-foot"><button data-r="reload">Neu laden</button><button data-r="clear">Protokoll leeren</button></div><ul class="vr-ev"><li class="hint">Lädt…</li></ul></div>`;
+        fetch("/j/vision/events?limit=150").then(r => r.json()).then(j => {
+          const ul = body.querySelector(".vr-ev"); if (!ul) return;
+          ul.innerHTML = (j.events || []).map(e => `<li>${e.thumb ? `<img src="${esc(e.thumb)}" alt="" title="Antippen: groß">` : ""}<div class="tx"><b style="color:${VACT.hex(e.color)}">${esc(e.name)}</b>
+            <small>${esc(e.cam_name)} · ${new Date(e.t * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })}${e.objs?.length ? " · " + esc(e.objs.join(", ")) : ""}</small></div></li>`).join("")
+            || '<li class="hint">Noch nichts gemeldet. Regeln mit „im HUD melden“ oder „aufs Handy melden“ schreiben hier hinein.</li>';
+        }).catch(e => { const ul = body.querySelector(".vr-ev"); if (ul) ul.innerHTML = `<li class="hint">Fehler: ${esc(e.message)}</li>`; });
+      } else {
+        const keys = Object.keys(VACT.zones);
+        body.innerHTML = `<div class="vr">${tabs()}<p class="hint">Bereiche gelten je Kamera. Einzeichnen: im Kamera-Fenster oder in der Kamera-Kachel auf „Bereich“, Rahmen ziehen, Namen eingeben.
+          In einer Regel bei „Bereich“ denselben Namen eintragen.</p>
+          ${keys.map(k => `<h4>${esc(camLabel(k))}</h4><ul class="vr-list">${VACT.zones[k].map((z, i) => `<li><i class="vr-dot" style="background:#ffb547"></i><div class="tx"><b>${esc(z.name)}</b>
+            <small>${Math.round(z.box[2] * 100)} × ${Math.round(z.box[3] * 100)} % des Bildes</small></div><div class="ac"><button data-z="${esc(k)}" data-zi="${i}" title="Löschen">✕</button></div></li>`).join("")}</ul>`).join("")
+          || '<p class="hint">Noch keine Bereiche.</p>'}</div>`;
+      }
+    }
+    function drawEdit() {
+      const r = edit, rows = r.when.length ? r.when : [{ objs: [], rel: "hand" }];
+      const opt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}" ${k === v ? "selected" : ""}>${esc(n)}</option>`).join("");
+      const zoneNames = [...new Set(Object.values(VACT.zones).flat().map(z => z.name))];
+      body.innerHTML = `<form class="vr vr-edit">${tabs()}
+        <label>Name der Tätigkeit <input name="name" maxlength="40" required value="${esc(r.name)}" placeholder="z. B. Spielt"></label>
+        <label>Farbe <select name="color">${opt(VACT.NAMES, r.color)}</select></label>
+        <fieldset><legend>Bedingungen (alle müssen zutreffen)</legend>
+          ${rows.map((c, i) => `<div class="vr-cond" data-ci="${i}"><input name="objs" list="vr-known" value="${esc(c.objs.join(", "))}" placeholder="Gegenstand, mehrere mit Komma = oder">
+            <select name="rel">${opt(VACT.RELS, c.rel)}</select><button type="button" data-r="cdel" title="Bedingung entfernen">✕</button></div>`).join("")}
+          <button type="button" data-r="cadd">+ Bedingung</button>
+          <datalist id="vr-known">${known().map(n => `<option value="${esc(n)}">`).join("")}</datalist></fieldset>
+        <label>Bereich (leer = egal) <input name="zone" list="vr-zones" maxlength="40" value="${esc(r.zone)}" placeholder="z. B. Arbeitsplatz"><datalist id="vr-zones">${zoneNames.map(n => `<option value="${esc(n)}">`).join("")}</datalist></label>
+        <label>Haltung <select name="pose">${opt(VACT.POSES, r.pose)}</select></label>
+        <label>Mindestdauer in Sekunden <input name="min_s" type="number" min="0" max="3600" value="${r.min_s || 0}"></label>
+        <label>Melden <select name="alert">${opt(VACT.ALERTS, r.alert)}</select></label>
+        <label>Höchstens alle … Minuten melden <input name="cooldown" type="number" min="1" max="1440" value="${r.cooldown || 10}"></label>
+        <fieldset><legend>Kameras</legend><label class="vr-ck"><input type="checkbox" name="allcams" ${r.cams.length ? "" : "checked"}> Alle Kameras</label>
+          ${camKeys().map(([k, n]) => `<label class="vr-ck"><input type="checkbox" name="cam" value="${esc(k)}" ${r.cams.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</fieldset>
+        <div class="vr-foot"><button class="ok">Speichern</button><button type="button" data-r="cancel">Abbrechen</button></div></form>`;
+    }
+    function readEdit() {
+      const f = body.querySelector("form.vr-edit"); if (!f) return;
+      const F = n => f.querySelector(`[name="${n}"]`);
+      Object.assign(edit, { name: F("name").value.trim(), color: F("color").value, zone: F("zone").value.trim(), pose: F("pose").value,
+        min_s: +F("min_s").value || 0, alert: F("alert").value, cooldown: +F("cooldown").value || 10,
+        cams: F("allcams").checked ? [] : [...f.querySelectorAll('[name="cam"]:checked')].map(x => x.value),
+        when: [...f.querySelectorAll(".vr-cond")].map(c => ({ objs: c.querySelector('[name="objs"]').value.split(/\s*(?:,|\boder\b)\s*/i).map(x => x.trim()).filter(Boolean), rel: c.querySelector('[name="rel"]').value })) });
+    }
+    body.onclick = async e => {
+      const t = e.target.closest("[data-tab]"); if (t) { if (edit) readEdit(); d.tab = t.dataset.tab; SHOW.save(); return draw(); }
+      const img = e.target.closest(".vr-ev img"); if (img) return img.classList.toggle("big");
+      const z = e.target.closest("[data-z]"); if (z) { const k = z.dataset.z, list = VACT.zones[k].filter((_, i) => i !== +z.dataset.zi); try { await VACT.saveZones(k, list); } catch (er) { toast(er.message); } return draw(); }
+      const b = e.target.closest("[data-r]"); if (!b) return; const a = b.dataset.r, li = b.closest("li[data-i]"), i = li ? +li.dataset.i : -1, rules = VACT.rules.map(r => ({ ...r }));
+      if (a === "up" && i > 0) { [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]]; save(rules); }
+      else if (a === "down" && i >= 0 && i < rules.length - 1) { [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]]; save(rules); }
+      else if (a === "del") { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Löschen?"; return; } rules.splice(i, 1); save(rules); }
+      else if (a === "edit") { edit = JSON.parse(JSON.stringify(VACT.rules[i])); edit._i = i; draw(); }
+      else if (a === "new") { edit = { name: "", color: "rot", on: true, when: [{ objs: [], rel: "hand" }], zone: "", pose: "", cams: [], min_s: 0, alert: "aus", cooldown: 10, _i: -1 }; draw(); }
+      else if (a === "reset") { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Alle eigenen Regeln ersetzen?"; return; }
+        try { const r = await jpost("/j/vision/rules", { reset: true }); VACT.rules = (await r.json()).rules; } catch (er) { toast(er.message); } draw(); }
+      else if (a === "cadd") { readEdit(); if (edit.when.length < 4) edit.when.push({ objs: [], rel: "nah" }); drawEdit(); }
+      else if (a === "cdel") { readEdit(); edit.when.splice(+b.closest(".vr-cond").dataset.ci, 1); drawEdit(); }
+      else if (a === "cancel") { edit = null; draw(); }
+      else if (a === "reload") draw();
+      else if (a === "clear") { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Wirklich leeren?"; return; } await jpost("/j/vision/events/clear", {}); draw(); }
+    };
+    body.onchange = e => {
+      if (e.target.dataset.r === "on") { const i = +e.target.closest("li").dataset.i, rules = VACT.rules.map(r => ({ ...r })); rules[i].on = e.target.checked; save(rules); }
+      if (e.target.name === "allcams" && e.target.checked) body.querySelectorAll('[name="cam"]').forEach(x => x.checked = false);
+      if (e.target.name === "cam" && e.target.checked) body.querySelector('[name="allcams"]').checked = false;
+    };
+    body.onsubmit = async e => {
+      e.preventDefault(); readEdit();
+      edit.when = edit.when.filter(c => c.objs.length);
+      if (!edit.name) return toast("Bitte einen Namen eingeben");
+      if (!edit.when.length && !edit.zone && !edit.pose) return toast("Mindestens eine Bedingung, einen Bereich oder eine Haltung angeben");
+      const rules = VACT.rules.map(r => ({ ...r })), { _i, ...r } = edit;
+      if (_i >= 0) rules[_i] = r; else rules.push(r);
+      edit = null; await save(rules); toast(`Regel „${r.name}“ gespeichert`);
+    };
+    draw();
+    Promise.all([VACT.load(true), EXTCAM.list.length ? 0 : EXTCAM.load(), VISION.learned.length ? 0 : VISION.refresh()]).then(() => { ready = VACT.loaded > 0; if (!ready) body.innerHTML = '<div class="vr"><p class="hint">Regeln konnten nicht geladen werden. Fenster schließen und neu öffnen.</p></div>'; else if (!edit) draw(); });
+  }
+  SHOW.addType("vrules", rulesWin, "i-brain");
+  return {
+    open,
+    rules() {
+      const w = SHOW.list().find(W => W.data.type === "vrules");
+      if (w) { SHOW.restore(w.id); SHOW.focus(w.id); return; }
+      SHOW.open({ type: "vrules", title: "Tätigkeiten" }, { g: (() => { const { w, h } = SHOW.area(); const ww = Math.min(620, w - 20), hh = Math.min(680, h - 40); return { x: (w - ww) / 2, y: 20, w: ww, h: hh }; })() });
+    },
+  };
+})();
+
+const WALL = {
+  KEY: "jarvis.wall.layout",
+  wins() { return SHOW.list().filter(W => W.data.type === "cam" && W.data.wall); },
+  async toggle() { if (this.wins().length) { this.close(); toast("Monitorwand geschlossen"); } else await this.open(); },
+  close() { this.wins().forEach(W => SHOW.close(W.id, true)); },
+  async open(layout) {
+    await EXTCAM.load(); this.close();
+    layout = layout === "raster" || layout === "fokus" ? layout : localStorage.getItem(this.KEY) || "fokus"; localStorage.setItem(this.KEY, layout);
+    const ids = (EXTCAM.list.length ? EXTCAM.list.map(c => c.id) : [""]).slice(0, 15);
+    const rects = this.rects(ids.length, layout);
+    ids.forEach((id, i) => CAMWIN.open(id, { wall: 1, main: i === 0, q: i === 0 && layout === "fokus" && ids.length > 1 ? 1280 : undefined }, { g: rects[i], dock: "", quiet: true }));
+    sfx("open");
+    toast(EXTCAM.list.length > 15 ? "Monitorwand: die ersten 15 Kameras" : `Monitorwand mit ${ids.length} ${ids.length === 1 ? "Kamera" : "Kameras"}. Oben im Fenster Kamera und Stream einstellen.`);
+  },
+  layout(layout) {
+    const ws = this.wins(); if (!ws.length) return this.open(layout);
+    localStorage.setItem(this.KEY, layout);
+    ws.sort((a, b) => (b.data.main ? 1 : 0) - (a.data.main ? 1 : 0) || a.t - b.t);
+    const rects = this.rects(ws.length, layout); ws.forEach((W, i) => SHOW.setGeom(W.id, rects[i])); SHOW.save();
+  },
+  makeMain(id) {
+    const ws = this.wins(), W = SHOW.get(id), M = ws.find(o => o.data.main && o !== W); if (!W) return;
+    if (!M) { W.data.main = true; SHOW.save(); return; }
+    const ra = M.el.getBoundingClientRect(), rb = W.el.getBoundingClientRect(), g = r => ({ x: r.left, y: r.top, w: r.width, h: r.height });
+    SHOW.setGeom(M.id, g(rb)); SHOW.setGeom(id, g(ra)); M.data.main = false; W.data.main = true;
+    if (M.data.q > W.data.q) { [M.data.q, W.data.q] = [W.data.q, M.data.q]; M.restart?.(); W.restart?.(); }  // Mitte bekommt die bessere Auflösung
+    SHOW.focus(id); SHOW.save();
+  },
+  /* Fensterplätze: Fokus = eine groß, die anderen drumherum; Raster = alle gleich groß (16:9 so groß wie möglich) */
+  rects(n, layout) {
+    const { w, h } = SHOW.area(), G = 6, mob = SHOW.mob();
+    const cell = (x, y, cw, ch) => ({ x: Math.round(x + G / 2), y: Math.round(y + G / 2), w: Math.round(cw - G), h: Math.round(ch - G) });
+    const grid = (k, x0, y0, W0, H0) => {
+      if (k <= 0) return []; let best = 1, bestA = 0;
+      for (let c = 1; c <= k; c++) { const r = Math.ceil(k / c), cw = W0 / c, ch = H0 / r, a = Math.min(cw, ch * 16 / 9) * Math.min(ch, cw * 9 / 16); if (a > bestA) { bestA = a; best = c; } }
+      const c = best, r = Math.ceil(k / c), cw = W0 / c, ch = H0 / r;
+      return Array.from({ length: k }, (_, i) => cell(x0 + (i % c) * cw, y0 + Math.floor(i / c) * ch, cw, ch));
+    };
+    if (layout === "raster" || n <= 1) return grid(n, 0, 0, w, h);
+    if (mob) return [cell(0, 0, w, h * .45), ...grid(n - 1, 0, h * .45, w, h * .55)];
+    if (n <= 4) return [cell(0, 0, w * .7, h), ...grid(n - 1, w * .7, 0, w * .3, h)];
+    if (n <= 11) {
+      const uw = w / 4, uh = h / 4, U = (c, r) => cell(c * uw, r * uh, uw, uh);
+      const slots = [U(0, 0), U(3, 0), U(0, 1), U(3, 1), U(0, 2), U(3, 2), U(1, 3), U(2, 3), U(0, 3), U(3, 3)];
+      return [cell(uw, 0, uw * 2, uh * 3), ...slots.slice(0, n - 1)];
+    }
+    if (n <= 13) {
+      const uw = w / 6, uh = h / 4, U = (c, r) => cell(c * uw, r * uh, uw, uh);
+      const slots = [U(0, 0), U(5, 0), U(0, 1), U(5, 1), U(0, 2), U(5, 2), U(1, 3), U(2, 3), U(3, 3), U(4, 3), U(0, 3), U(5, 3)];
+      return [cell(uw, 0, uw * 4, uh * 3), ...slots.slice(0, n - 1)];
+    }
+    return grid(n, 0, 0, w, h);
+  },
+};
+/* Sprache: „Monitorwand“, „Zeig mir alle Kameras“, „Monitorwand als Raster“, „Monitorwand schließen“, „Zeig mir die Kamera Garten“ */
+{
+  const _ti = tryIntent;
+  tryIntent = async function (text, full) {
+    const low = String(text || "").toLowerCase().trim(), done = say => full ? { handled: true, say, display: say } : say;
+    if (/monitor ?wand|überwachungs ?(wand|monitor)|alle kameras|kamerawand/.test(low)) {
+      if (/schlie(ß|ss)|\bzu\b|\baus\b|weg|beende/.test(low)) { WALL.close(); return done("Monitorwand geschlossen."); }
+      if (/raster|gleich groß|kacheln/.test(low)) { await WALL.layout("raster"); return done("Monitorwand als Raster."); }
+      if (/fokus|mitte|groß/.test(low)) { await WALL.layout("fokus"); return done("Monitorwand mit einer Kamera groß in der Mitte."); }
+      await WALL.open(); return done("Hier ist die Monitorwand.");
+    }
+    if (/\btätigkeit(en)?\b.*\b(regeln?|einstell|öffne|zeig)|\b(regeln?|einstell|öffne|zeig).*\btätigkeit(en)?\b/.test(low)) { CAMWIN.rules(); return done("Hier sind die Tätigkeiten."); }
+    const m = low.match(/^(jarvis[,\s]+)?(zeig|öffne)( mir)? (die )?kamera (.{2,40}?)[.!]?$/);
+    if (m) {
+      if (!EXTCAM.list.length) await EXTCAM.load();
+      const c = EXTCAM.list.find(c => c.name.toLowerCase() === m[5]) || EXTCAM.list.find(c => c.name.toLowerCase().includes(m[5]));
+      if (c) { CAMWIN.open(c.id); return done(`Kamera „${c.name}“.`); }
+    }
+    return _ti(text, full);
+  };
+}
 SHOW.load();
 /* Antworten mit "show" öffnen ein Anzeige-Fenster (Sprachbefehl, Gespräch mit Werkzeugen, Routinen) */
 { const _sa = showAnswer; showAnswer = function (j) { if (j && j.show) SHOW.open(j.show); return _sa(j); }; }

@@ -135,6 +135,43 @@ Das Kamerabild verlässt das Gerät nicht. Beim ersten Einschalten lädt das HUD
 (npm und Google, ca. 10 MB) und legt sie unter `data/vision/` ab. Angelernte Objekte liegen auf dem Server
 (PC und Handy kennen dieselben).
 
+### Tätigkeiten erkennen (was tun die Personen?)
+
+Bei laufender Erkennung bekommt jede Person einen farbigen Rahmen mit ihrer Tätigkeit, z. B. **Spielt** (rot) oder
+**Am Arbeitsplatz** (grün). Die Gegenstände, die dazu gehören (z. B. der Controller), bekommen dieselbe Farbe.
+
+1. Gegenstände, die die Erkennung nicht kennt (z. B. **Controller**), einmal anlernen: **Lernen**, Rahmen um den Gegenstand
+   ziehen, Namen eingeben. 2–3× aus anderen Winkeln macht es sicherer.
+2. Für Orte einen **Bereich** einzeichnen: Knopf **Bereich**, Rahmen ziehen, Namen eingeben (z. B. „Arbeitsplatz“).
+   Bereiche gelten je Kamera.
+3. Knopf **Tätigkeiten** öffnet die Regeln. Jede Regel: Name, Farbe, Bedingungen (Gegenstand **in der Hand**, **am Gesicht**,
+   **in der Nähe**, **im Bild** oder **ohne**), Bereich, Haltung (sitzt, steht, liegt, Arme hoch), Mindestdauer, Kameras und
+   **Melden** (nicht, im HUD mit Ton, aufs Handy per Push; höchstens alle … Minuten). Oben in der Liste = Vorrang.
+   Fertige Vorgaben: Spielt, Telefoniert, Am Handy, Trinkt, Isst, Liest, Arbeitet am Computer, Am Arbeitsplatz, Schaut fern, Liegt.
+4. Reiter **Protokoll**: jede gemeldete Tätigkeit mit Uhrzeit, Kamera und Bild.
+
+**KI prüfen** schickt das aktuelle Bild an das Bild-Modell (lokal oder extern, wie bei Fotos) und zeigt genau, was jede
+Person tut, auch was auf Bildschirmen läuft. Per Sprache: „Was macht die Person?“, „Was macht die Person genau?“.
+
+Wie es geht: PoseNet findet Hände, Kopf, Hüfte und Knie jeder Person. „In der Hand“ heißt: ein Handgelenk liegt am Gegenstand.
+Angelernte kleine Gegenstände sucht Jarvis gezielt an den Händen und am Kopf. Eine Tätigkeit gilt erst, wenn sie in mindestens
+zwei Bildern hintereinander zutrifft (kein Flackern).
+
+### Monitorwand
+
+Knopf **Monitorwand** (oder „Monitorwand“, „Zeig mir alle Kameras“) öffnet jede Kamera in einem eigenen Anzeige-Fenster:
+**Fokus** = eine Kamera groß in der Mitte, die anderen drumherum; **Raster** = alle gleich groß
+(„Monitorwand als Raster“, „… Fokus“, „Monitorwand schließen“). Die Fenster lassen sich wie alle Anzeige-Fenster verschieben,
+andocken und maximieren. Oben im Fenster (Maus drüber):
+
+- Auswahl: welche Kamera in diesem Fenster läuft
+- **Erkennen**: Rahmen und Tätigkeiten an/aus
+- **Stream**: Bildrate (1–15 Bilder/Sek.), Auflösung (320, 640, 1280 px, Original), wie oft erkannt wird; „Für alle Fenster“
+- **Bereich**, **KI** wie oben, **Groß** holt das Fenster in die Mitte
+
+Einzelne Kamera im Fenster: **+ Fenster** in der Kachel oder „Zeig mir die Kamera Garten“. Alle Fenster teilen sich die
+Erkennung (immer eine Auswertung zur Zeit), bei vielen Kameras also „Sparsam“ wählen.
+
 ## 3D-Scan (Objekt fotografieren, 3D-Modell für den Drucker)
 
 Knopf **3D-Scan** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Scanne dieses Objekt“ (startet gleich die Kamera).
