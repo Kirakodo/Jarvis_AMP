@@ -3,50 +3,209 @@ package de.devsven.jarvis;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
+import android.view.View;
 import android.widget.RemoteViews;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.Date;
 import java.util.Locale;
 
 /**
- * Startbildschirm-Widgets. Klein: Jarvis-Kern (tippen = sprechen). Leiste: Kern, Zustand und Knöpfe.
- * Der Kern zeigt die Verbindung wie im HUD: Cyan = verbunden, Rot = keine Verbindung, Gelb = Anmeldung fehlt.
+ * Startbildschirm-Widgets. Jedes Widget hat eigene Einstellungen (WidgetSetup): Hintergrund, Farbe, Titel, Knöpfe …
+ * Daten (Wetter, Termine, Aufgaben, Server, letzte Antwort) kommen gesammelt von GET /j/widget.
+ * Der Jarvis-Kern zeigt die Verbindung wie im HUD: Akzentfarbe = verbunden, Rot = keine Verbindung, Gelb = Anmeldung fehlt.
  */
 public final class Widgets {
     private Widgets() {}
 
     static final String ACTION_CHECK = "de.devsven.jarvis.WIDGET_CHECK";
-    private static final int CYAN = Color.parseColor("#22D3EE"), RED = Color.parseColor("#F87171"),
-            AMBER = Color.parseColor("#FBBF24"), MUTED = Color.parseColor("#7FA9C0");
+    static final int RED = Color.parseColor("#F87171"), AMBER = Color.parseColor("#FBBF24"), MUTED = Color.parseColor("#7FA9C0"),
+            TEXT = Color.parseColor("#E6FDFF");
 
-    /** Klein, 1x1. */
-    public static class Klein extends AppWidgetProvider {
-        @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { draw(c); check(c, goAsync()); }
+    // ---------- Arten ----------
+    static final String KLEIN = "klein", LEISTE = "leiste", BEFEHLE = "befehle", WETTER = "wetter", TERMINE = "termine",
+            AUFGABEN = "aufgaben", SERVER = "server", ANTWORT = "antwort";
+
+    public abstract static class Base extends AppWidgetProvider {
+        abstract String kind();
+
+        @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+            draw(c);
+            check(c, goAsync(), false);
+        }
+
         @Override public void onReceive(Context c, Intent i) {
             super.onReceive(c, i);
-            if (ACTION_CHECK.equals(i.getAction())) check(c, goAsync());
+            if (ACTION_CHECK.equals(i.getAction())) check(c, goAsync(), true);
+        }
+
+        @Override public void onDeleted(Context c, int[] ids) {
+            SharedPreferences.Editor e = prefs(c).edit();
+            for (int id : ids) for (String k : prefs(c).getAll().keySet()) if (k.startsWith("w" + id + "_")) e.remove(k);
+            e.apply();
+        }
+
+        @Override public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, android.os.Bundle o) { draw(c); }
+    }
+
+    public static class Klein extends Base { @Override String kind() { return KLEIN; } }
+    public static class Leiste extends Base { @Override String kind() { return LEISTE; } }
+    public static class Befehle extends Base { @Override String kind() { return BEFEHLE; } }
+    public static class Wetter extends Base { @Override String kind() { return WETTER; } }
+    public static class Termine extends Base { @Override String kind() { return TERMINE; } }
+    public static class Aufgaben extends Base { @Override String kind() { return AUFGABEN; } }
+    public static class Server extends Base { @Override String kind() { return SERVER; } }
+    public static class Antwort extends Base { @Override String kind() { return ANTWORT; } }
+
+    static final Class<?>[] ALL = {Klein.class, Leiste.class, Befehle.class, Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class};
+
+    static String kindOf(Context c, int id) {
+        android.appwidget.AppWidgetProviderInfo info = AppWidgetManager.getInstance(c).getAppWidgetInfo(id);
+        String n = info == null ? "" : info.provider.getClassName();
+        for (Class<?> k : ALL) {
+            if (k.getName().equals(n)) {
+                try { return ((Base) k.getDeclaredConstructor().newInstance()).kind(); } catch (Exception ignored) {}
+            }
+        }
+        return KLEIN;
+    }
+
+    // ---------- Knöpfe (Aktionen) ----------
+    static final class Act {
+        final String id, name;
+        final int icon;
+        Act(String id, String name, int icon) { this.id = id; this.name = name; this.icon = icon; }
+    }
+
+    static final Act[] ACTS = {
+            new Act("mic", "Sprechen", R.drawable.w_mic),
+            new Act("type", "Tippen", R.drawable.w_keys),
+            new Act("listen", "Zuhören", R.drawable.w_ear),
+            new Act("tiles", "Kacheln", R.drawable.w_grid),
+            new Act("open", "Öffnen", R.drawable.w_open),
+            new Act("cam", "Kamera", R.drawable.w_cam),
+            new Act("screen", "Bildschirm", R.drawable.w_screen),
+            new Act("doc", "Dokument", R.drawable.w_doc),
+            new Act("mem", "Gedächtnis", R.drawable.w_brain),
+            new Act("think", "Gedanken", R.drawable.w_think),
+            new Act("hist", "Verlauf", R.drawable.w_hist),
+            new Act("kg", "Gehirn", R.drawable.w_brain),
+            new Act("wb", "Weltblick", R.drawable.w_globe),
+            new Act("scan3d", "3D-Scan", R.drawable.w_cube),
+            new Act("voice", "Stimme", R.drawable.w_wave),
+            new Act("settings", "Einstellungen", R.drawable.w_gear),
+            new Act("cmd1", "Befehl 1", R.drawable.w_bolt),
+            new Act("cmd2", "Befehl 2", R.drawable.w_bolt),
+            new Act("cmd3", "Befehl 3", R.drawable.w_bolt),
+    };
+
+    static Act act(String id) {
+        for (Act a : ACTS) if (a.id.equals(id)) return a;
+        return ACTS[0];
+    }
+
+    /** Name eines Knopfs, bei eigenen Befehlen der vergebene Name oder der Satz. */
+    static String actName(Context c, String id) {
+        if (id.startsWith("cmd")) {
+            SharedPreferences p = prefs(c);
+            String n = p.getString(id + "_name", ""), t = p.getString(id + "_text", "");
+            return !n.isEmpty() ? n : !t.isEmpty() ? t : act(id).name;
+        }
+        return act(id).name;
+    }
+
+    static final String DEF_LEISTE = "mic,type,listen,tiles", DEF_BEFEHLE = "mic,type,listen,cam,tiles";
+
+    private static final int FLAGS = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+
+    static PendingIntent intentFor(Context c, String id) {
+        switch (id) {
+            case "mic": {
+                Intent i = new Intent(c, MainActivity.class).setAction(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return PendingIntent.getActivity(c, 1, i, FLAGS);
+            }
+            case "screen": {
+                Intent i = new Intent(c, ProjectionActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                return PendingIntent.getActivity(c, 2, i, FLAGS);
+            }
+            case "cmd1": case "cmd2": case "cmd3": {
+                Intent i = new Intent(c, Command.class).setAction("de.devsven.jarvis.CMD").setData(Uri.parse("jarvis-cmd://" + id))
+                        .putExtra("cmd", id);
+                return PendingIntent.getBroadcast(c, 30 + id.charAt(3), i, FLAGS);
+            }
+            case "type": return open(c, "type", "/?tab=chat&act=type");
+            case "listen": return open(c, "listen", "/?tab=chat&act=listen");
+            case "tiles": return open(c, "tiles", "/?tab=tiles");
+            case "cam": return open(c, "cam", "/?act=cam");
+            case "open": return open(c, "open", "/");
+            default: return open(c, id, "/?run=" + id);
         }
     }
 
-    /** Breit, 4x1. */
-    public static class Leiste extends AppWidgetProvider {
-        @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { draw(c); check(c, goAsync()); }
-        @Override public void onReceive(Context c, Intent i) {
-            super.onReceive(c, i);
-            if (ACTION_CHECK.equals(i.getAction())) check(c, goAsync());
-        }
+    static PendingIntent open(Context c, String key, String path) {
+        Intent i = new Intent(c, MainActivity.class).setAction(Intent.ACTION_VIEW)
+                .setData(Uri.parse("jarvis-widget://" + key)) // eindeutig, damit sich die Knöpfe nicht überschreiben
+                .putExtra("path", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(c, 100 + Math.abs(key.hashCode() % 1000), i, FLAGS);
     }
 
+    private static PendingIntent recheck(Context c) {
+        Intent i = new Intent(c, Leiste.class).setAction(ACTION_CHECK);
+        return PendingIntent.getBroadcast(c, 20, i, FLAGS);
+    }
+
+    // ---------- Einstellungen ----------
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("widgets", Context.MODE_PRIVATE);
+    }
+
+    static final int[] COLORS = {0xFF22D3EE, 0xFF60A5FA, 0xFF34D399, 0xFFA78BFA, 0xFFF472B6, 0xFFFB923C, 0xFFFBBF24, 0xFFE6FDFF};
+    static final String[] COLOR_NAMES = {"Cyan", "Blau", "Grün", "Lila", "Pink", "Orange", "Gelb", "Weiß"};
+    static final int[] ALPHAS = {255, 217, 153, 77, 0};
+    static final String[] ALPHA_NAMES = {"Voll", "85 %", "60 %", "30 %", "Aus"};
+
+    static int accent(Context c, int id) { return prefs(c).getInt("w" + id + "_color", COLORS[0]); }
+    static int alpha(Context c, int id) { return prefs(c).getInt("w" + id + "_alpha", 240); }
+    static boolean showTitle(Context c, int id) { return prefs(c).getBoolean("w" + id + "_title", true); }
+    static boolean showBorder(Context c, int id) { return prefs(c).getBoolean("w" + id + "_border", true); }
+    static int count(Context c, int id) { return prefs(c).getInt("w" + id + "_count", 4); }
+    static String tap(Context c, int id) { return prefs(c).getString("w" + id + "_tap", "mic"); }
+
+    static String[] buttons(Context c, int id, String kind) {
+        String def = BEFEHLE.equals(kind) ? DEF_BEFEHLE : DEF_LEISTE;
+        return prefs(c).getString("w" + id + "_buttons", def).split(",");
+    }
+
+    /** Wie oft Daten neu geholt werden (Minuten, für alle Widgets). */
+    static int interval(Context c) { return prefs(c).getInt("interval", 15); }
+
+    // ---------- Verbindung und Daten ----------
     /** Vom Hintergrund-Dienst: Ergebnis der letzten Anfrage übernehmen (kein eigener Netzaufruf). */
     static void report(Context c, int state) {
         save(c, state);
+        draw(c);
+    }
+
+    /** Vom Hintergrund-Dienst (jede Minute): Daten neu holen, wenn die eingestellte Zeit um ist. */
+    static void tick(Context c) {
+        if (!hasData(c)) return;
+        if (System.currentTimeMillis() - prefs(c).getLong("data_t", 0) < interval(c) * 60_000L) return;
+        fetch(c);
         draw(c);
     }
 
@@ -57,16 +216,41 @@ public final class Widgets {
         return 1;
     }
 
-    private static void check(Context c, android.content.BroadcastReceiver.PendingResult pr) {
+    /** Gibt es ein Widget, das Daten vom Server braucht? */
+    static boolean hasData(Context c) {
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        for (Class<?> k : new Class<?>[]{Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class})
+            if (m.getAppWidgetIds(new ComponentName(c, k)).length > 0) return true;
+        return false;
+    }
+
+    private static void fetch(Context c) {
+        if (Pin.base(c).isEmpty()) { save(c, 3); return; }
+        try {
+            Net.Result r = Net.get(c, "/j/widget?events=5&tasks=5");
+            int st = stateOf(r);
+            save(c, st);
+            if (st == 0 && r.body.startsWith("{"))
+                prefs(c).edit().putString("data", r.body).putLong("data_t", System.currentTimeMillis()).apply();
+        } catch (Exception e) {
+            save(c, 1);
+        }
+    }
+
+    private static void check(Context c, BroadcastReceiver.PendingResult pr, boolean force) {
         Context app = c.getApplicationContext();
         new Thread(() -> {
             try {
-                int st;
-                if (Pin.base(app).isEmpty()) st = 3;
-                else {
-                    try { st = stateOf(Net.get(app, "/j/status")); } catch (Exception e) { st = 1; }
+                if (hasData(app) && (force || System.currentTimeMillis() - prefs(app).getLong("data_t", 0) > 60_000)) {
+                    fetch(app);
+                } else {
+                    int st;
+                    if (Pin.base(app).isEmpty()) st = 3;
+                    else {
+                        try { st = stateOf(Net.get(app, "/j/status")); } catch (Exception e) { st = 1; }
+                    }
+                    save(app, st);
                 }
-                save(app, st);
                 draw(app);
             } finally {
                 pr.finish();
@@ -80,69 +264,317 @@ public final class Widgets {
         e.apply();
     }
 
-    static void draw(Context c) {
-        AppWidgetManager m = AppWidgetManager.getInstance(c);
-        SharedPreferences p = Pin.prefs(c);
-        int st = p.getInt("w_state", -1);
-        int color = st == 0 ? CYAN : st == 1 ? RED : st == 2 ? AMBER : MUTED;
-        String text;
-        switch (st) {
-            case 0: text = "Verbunden"; break;
-            case 1:
-                long ok = p.getLong("w_ok", 0);
-                text = "Keine Verbindung" + (ok > 0 ? " · zuletzt " + new SimpleDateFormat("HH:mm", Locale.GERMANY).format(new Date(ok)) : "");
-                break;
-            case 2: text = "Bitte in der App anmelden"; break;
-            case 3: text = "Nicht eingerichtet"; break;
-            default: text = "Prüfe Verbindung …";
-        }
-
-        int[] small = m.getAppWidgetIds(new ComponentName(c, Klein.class));
-        if (small.length > 0) {
-            RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_klein);
-            v.setInt(R.id.w_ring, "setColorFilter", color);
-            v.setOnClickPendingIntent(R.id.w_root, speak(c));
-            m.updateAppWidget(small, v);
-        }
-        int[] wide = m.getAppWidgetIds(new ComponentName(c, Leiste.class));
-        if (wide.length > 0) {
-            RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_leiste);
-            v.setInt(R.id.w_ring, "setColorFilter", color);
-            v.setTextViewText(R.id.w_status, text);
-            v.setTextColor(R.id.w_status, st == 0 ? MUTED : color);
-            v.setOnClickPendingIntent(R.id.w_ring, open(c, 10, "/"));
-            v.setOnClickPendingIntent(R.id.w_info, recheck(c));
-            v.setOnClickPendingIntent(R.id.w_mic, speak(c));
-            v.setOnClickPendingIntent(R.id.w_keys, open(c, 11, "/?tab=chat&act=type"));
-            v.setOnClickPendingIntent(R.id.w_ear, open(c, 12, "/?tab=chat&act=listen"));
-            v.setOnClickPendingIntent(R.id.w_grid, open(c, 13, "/?tab=tiles"));
-            m.updateAppWidget(wide, v);
-        }
-    }
-
-    private static final int FLAGS = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-
-    private static PendingIntent speak(Context c) {
-        Intent i = new Intent(c, MainActivity.class).setAction(Intent.ACTION_ASSIST)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return PendingIntent.getActivity(c, 1, i, FLAGS);
-    }
-
-    private static PendingIntent open(Context c, int code, String path) {
-        Intent i = new Intent(c, MainActivity.class).setAction(Intent.ACTION_VIEW)
-                .setData(Uri.parse("jarvis-widget://" + code)) // eindeutig, damit sich die Knöpfe nicht überschreiben
-                .putExtra("path", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return PendingIntent.getActivity(c, code, i, FLAGS);
-    }
-
-    private static PendingIntent recheck(Context c) {
-        Intent i = new Intent(c, Leiste.class).setAction(ACTION_CHECK);
-        return PendingIntent.getBroadcast(c, 20, i, FLAGS);
+    private static JSONObject data(Context c) {
+        try { return new JSONObject(prefs(c).getString("data", "{}")); } catch (Exception e) { return new JSONObject(); }
     }
 
     /** Nach Einrichtung/Anmeldung aufrufen, damit die Widgets sofort neu prüfen. */
     static void refresh(Context c) {
-        c.sendBroadcast(new Intent(c, Klein.class).setAction(ACTION_CHECK));
         c.sendBroadcast(new Intent(c, Leiste.class).setAction(ACTION_CHECK));
+    }
+
+    // ---------- Zeichnen ----------
+    static void draw(Context c) {
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        SharedPreferences p = Pin.prefs(c);
+        int st = p.getInt("w_state", -1);
+        JSONObject d = data(c);
+        for (Class<?> k : ALL) {
+            for (int id : m.getAppWidgetIds(new ComponentName(c, k))) {
+                try {
+                    RemoteViews v = build(c, id, kindOf(c, id), st, d);
+                    if (v != null) m.updateAppWidget(id, v);
+                } catch (Exception ignored) {
+                    // ein kaputtes Widget soll die anderen nicht aufhalten
+                }
+            }
+        }
+    }
+
+    static String stateText(Context c, int st) {
+        switch (st) {
+            case 0: return "Verbunden";
+            case 1:
+                long ok = Pin.prefs(c).getLong("w_ok", 0);
+                return "Keine Verbindung" + (ok > 0 ? " · zuletzt " + new SimpleDateFormat("HH:mm", Locale.GERMANY).format(new Date(ok)) : "");
+            case 2: return "Bitte in der App anmelden";
+            case 3: return "Nicht eingerichtet";
+            default: return "Prüfe Verbindung …";
+        }
+    }
+
+    static int stateColor(int st, int accent) {
+        return st == 0 ? accent : st == 1 ? RED : st == 2 ? AMBER : MUTED;
+    }
+
+    private static void frame(RemoteViews v, Context c, int id) {
+        int acc = accent(c, id);
+        v.setInt(R.id.w_fill, "setImageAlpha", alpha(c, id));
+        v.setViewVisibility(R.id.w_stroke, showBorder(c, id) ? View.VISIBLE : View.GONE);
+        v.setInt(R.id.w_stroke, "setColorFilter", acc);
+        v.setInt(R.id.w_stroke, "setImageAlpha", 150);
+    }
+
+    private static void head(RemoteViews v, Context c, int id, String title, String sub) {
+        boolean on = showTitle(c, id);
+        v.setViewVisibility(R.id.w_head, on ? View.VISIBLE : View.GONE);
+        v.setTextViewText(R.id.w_title, title);
+        v.setTextColor(R.id.w_title, accent(c, id));
+        v.setTextViewText(R.id.w_sub, sub == null ? "" : sub);
+    }
+
+    private static void button(RemoteViews v, Context c, int view, String act, int acc) {
+        v.setImageViewResource(view, act(act).icon);
+        v.setInt(view, "setColorFilter", acc);
+        v.setContentDescription(view, actName(c, act));
+        v.setOnClickPendingIntent(view, intentFor(c, act));
+    }
+
+    static RemoteViews build(Context c, int id, String kind, int st, JSONObject d) {
+        String pkg = c.getPackageName();
+        int acc = accent(c, id);
+        RemoteViews v;
+        switch (kind) {
+            case KLEIN: {
+                v = new RemoteViews(pkg, R.layout.widget_klein);
+                frame(v, c, id);
+                v.setInt(R.id.w_ring, "setColorFilter", stateColor(st, acc));
+                v.setViewVisibility(R.id.w_label, showTitle(c, id) ? View.VISIBLE : View.GONE);
+                v.setOnClickPendingIntent(R.id.w_click, intentFor(c, tap(c, id)));
+                return v;
+            }
+            case LEISTE: {
+                v = new RemoteViews(pkg, R.layout.widget_leiste);
+                frame(v, c, id);
+                v.setInt(R.id.w_ring, "setColorFilter", stateColor(st, acc));
+                v.setViewVisibility(R.id.w_label, showTitle(c, id) ? View.VISIBLE : View.GONE);
+                v.setTextViewText(R.id.w_status, stateText(c, st));
+                v.setTextColor(R.id.w_status, st == 0 ? MUTED : stateColor(st, acc));
+                v.setOnClickPendingIntent(R.id.w_ring, intentFor(c, "open"));
+                v.setOnClickPendingIntent(R.id.w_info, recheck(c));
+                String[] b = buttons(c, id, kind);
+                int[] views = {R.id.w_b0, R.id.w_b1, R.id.w_b2, R.id.w_b3};
+                for (int i = 0; i < views.length; i++) {
+                    String a = i < b.length ? b[i].trim() : "";
+                    if (a.isEmpty() || "none".equals(a)) { v.setViewVisibility(views[i], View.GONE); continue; }
+                    v.setViewVisibility(views[i], View.VISIBLE);
+                    button(v, c, views[i], a, acc);
+                }
+                return v;
+            }
+            case BEFEHLE: {
+                v = new RemoteViews(pkg, R.layout.widget_befehle);
+                frame(v, c, id);
+                String[] b = buttons(c, id, kind);
+                int[][] cells = {{R.id.w_c0, R.id.w_c0i, R.id.w_c0t}, {R.id.w_c1, R.id.w_c1i, R.id.w_c1t}, {R.id.w_c2, R.id.w_c2i, R.id.w_c2t},
+                        {R.id.w_c3, R.id.w_c3i, R.id.w_c3t}, {R.id.w_c4, R.id.w_c4i, R.id.w_c4t}};
+                boolean labels = showTitle(c, id);
+                for (int i = 0; i < cells.length; i++) {
+                    String a = i < b.length ? b[i].trim() : "";
+                    if (a.isEmpty() || "none".equals(a)) { v.setViewVisibility(cells[i][0], View.GONE); continue; }
+                    v.setViewVisibility(cells[i][0], View.VISIBLE);
+                    v.setImageViewResource(cells[i][1], act(a).icon);
+                    v.setInt(cells[i][1], "setColorFilter", acc);
+                    v.setTextViewText(cells[i][2], actName(c, a));
+                    v.setViewVisibility(cells[i][2], labels ? View.VISIBLE : View.GONE);
+                    v.setOnClickPendingIntent(cells[i][0], intentFor(c, a));
+                }
+                return v;
+            }
+            case WETTER: {
+                v = new RemoteViews(pkg, R.layout.widget_wetter);
+                frame(v, c, id);
+                JSONObject w = d.optJSONObject("weather");
+                head(v, c, id, "WETTER", w == null ? "" : w.optString("place"));
+                if (w == null) {
+                    v.setTextViewText(R.id.w_icon, "·");
+                    v.setTextViewText(R.id.w_temp, "–");
+                    v.setTextViewText(R.id.w_desc, st == 0 || d.length() > 0 ? "Kein Standort bekannt" : stateText(c, st));
+                    v.setTextViewText(R.id.w_more, "Standort im HUD freigeben (Wetter-Kachel)");
+                } else {
+                    v.setTextViewText(R.id.w_icon, w.optString("icon", "·"));
+                    v.setTextViewText(R.id.w_temp, w.optInt("temp") + "°");
+                    v.setTextViewText(R.id.w_desc, w.optString("desc"));
+                    StringBuilder more = new StringBuilder();
+                    if (!w.isNull("min") && !w.isNull("max")) more.append(w.optInt("min")).append("° / ").append(w.optInt("max")).append("°");
+                    if (!w.isNull("rain")) more.append(more.length() > 0 ? " · " : "").append("Regen ").append(w.optInt("rain")).append(" %");
+                    more.append(more.length() > 0 ? " · " : "").append("gefühlt ").append(w.optInt("feel")).append("°");
+                    v.setTextViewText(R.id.w_more, more.toString());
+                }
+                v.setTextColor(R.id.w_temp, TEXT);
+                v.setOnClickPendingIntent(R.id.w_click, intentFor(c, "tiles"));
+                return v;
+            }
+            case TERMINE: {
+                v = new RemoteViews(pkg, R.layout.widget_termine);
+                frame(v, c, id);
+                JSONArray ev = d.optJSONArray("events");
+                head(v, c, id, "TERMINE", ev == null ? "" : ev.length() == 0 ? "" : null);
+                rows(v, c, id, ev, true, st, d);
+                v.setOnClickPendingIntent(R.id.w_click, open(c, "termine", "/?ask=" + Uri.encode("Was steht in den nächsten Tagen an?")));
+                return v;
+            }
+            case AUFGABEN: {
+                v = new RemoteViews(pkg, R.layout.widget_aufgaben);
+                frame(v, c, id);
+                JSONArray t = d.optJSONArray("tasks");
+                int open = d.optInt("tasks_open", t == null ? 0 : t.length());
+                head(v, c, id, "AUFGABEN", open > 0 ? open + " offen" : "");
+                rows(v, c, id, t, false, st, d);
+                v.setOnClickPendingIntent(R.id.w_click, intentFor(c, "mem"));
+                return v;
+            }
+            case SERVER: {
+                v = new RemoteViews(pkg, R.layout.widget_server);
+                frame(v, c, id);
+                JSONObject s = d.optJSONObject("server");
+                head(v, c, id, "SERVER", stateText(c, st));
+                v.setTextColor(R.id.w_sub, st == 0 ? MUTED : stateColor(st, acc));
+                int[][] bars = {{R.id.w_s0p, R.id.w_s0v}, {R.id.w_s1p, R.id.w_s1v}, {R.id.w_s2p, R.id.w_s2v}};
+                String[] keys = {"cpu", "ram", "disk"};
+                for (int i = 0; i < 3; i++) {
+                    int val = s == null ? 0 : s.optInt(keys[i]);
+                    v.setProgressBar(bars[i][0], 100, val, false);
+                    v.setTextViewText(bars[i][1], s == null ? "–" : val + " %");
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        int col = val >= 90 ? RED : val >= 75 ? AMBER : acc;
+                        v.setColorStateList(bars[i][0], "setProgressTintList", ColorStateList.valueOf(col));
+                    }
+                }
+                v.setOnClickPendingIntent(R.id.w_click, recheck(c));
+                return v;
+            }
+            case ANTWORT: {
+                v = new RemoteViews(pkg, R.layout.widget_antwort);
+                frame(v, c, id);
+                JSONObject l = d.optJSONObject("last");
+                String when = "";
+                if (l != null && l.optDouble("ts", 0) > 0)
+                    when = new SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(new Date((long) (l.optDouble("ts") * 1000)));
+                head(v, c, id, "JARVIS", when);
+                if (l == null) {
+                    v.setTextViewText(R.id.w_q, "");
+                    v.setTextViewText(R.id.w_a, st == 0 || d.length() > 0 ? "Noch keine Antwort. Tippen Sie auf das Mikrofon." : stateText(c, st));
+                } else {
+                    String q = l.optString("question");
+                    v.setTextViewText(R.id.w_q, q.isEmpty() ? "" : "„" + q + "“");
+                    v.setTextViewText(R.id.w_a, l.optString("answer"));
+                }
+                button(v, c, R.id.w_b0, "type", acc);
+                button(v, c, R.id.w_b1, "mic", acc);
+                v.setOnClickPendingIntent(R.id.w_click, intentFor(c, "hist"));
+                return v;
+            }
+            default:
+                return null;
+        }
+    }
+
+    private static final int[][] ROWS = {{R.id.w_r0, R.id.w_r0a, R.id.w_r0b}, {R.id.w_r1, R.id.w_r1a, R.id.w_r1b},
+            {R.id.w_r2, R.id.w_r2a, R.id.w_r2b}, {R.id.w_r3, R.id.w_r3a, R.id.w_r3b}, {R.id.w_r4, R.id.w_r4a, R.id.w_r4b}};
+
+    private static void rows(RemoteViews v, Context c, int id, JSONArray list, boolean events, int st, JSONObject d) {
+        int n = Math.min(count(c, id), ROWS.length), shown = 0, acc = accent(c, id);
+        for (int i = 0; i < ROWS.length; i++) {
+            JSONObject o = list == null || i >= list.length() || i >= n ? null : list.optJSONObject(i);
+            if (o == null) { v.setViewVisibility(ROWS[i][0], View.GONE); continue; }
+            v.setViewVisibility(ROWS[i][0], View.VISIBLE);
+            v.setTextColor(ROWS[i][1], acc);
+            if (events) {
+                v.setTextViewText(ROWS[i][1], when(o.optString("start"), o.optBoolean("allday")));
+                v.setTextViewText(ROWS[i][2], o.optString("title"));
+            } else {
+                double due = o.optDouble("due", 0);
+                v.setTextViewText(ROWS[i][1], due > 0 ? due((long) (due * 1000)) : "•");
+                v.setTextViewText(ROWS[i][2], o.optString("text"));
+            }
+            shown++;
+        }
+        String empty = "";
+        if (shown == 0) {
+            if (d.length() == 0) empty = stateText(c, st);
+            else empty = events ? "Keine Termine in den nächsten 7 Tagen" : "Keine offenen Aufgaben";
+        }
+        v.setViewVisibility(R.id.w_empty, empty.isEmpty() ? View.GONE : View.VISIBLE);
+        v.setTextViewText(R.id.w_empty, empty);
+    }
+
+    private static final String[] WD = {"Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"};
+
+    static String when(String iso, boolean allday) {
+        try {
+            OffsetDateTime t = OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()).toOffsetDateTime();
+            LocalDate day = t.toLocalDate(), today = LocalDate.now();
+            String d = day.equals(today) ? "Heute" : day.equals(today.plusDays(1)) ? "Morgen"
+                    : WD[day.getDayOfWeek().getValue() - 1] + " " + day.getDayOfMonth() + "." + day.getMonthValue() + ".";
+            return allday ? d : d + " " + String.format(Locale.GERMANY, "%02d:%02d", t.getHour(), t.getMinute());
+        } catch (Exception e) {
+            return iso.length() >= 16 ? iso.substring(11, 16) : iso;
+        }
+    }
+
+    static String due(long ms) {
+        LocalDate day = new Date(ms).toInstant().atZone(ZoneId.systemDefault()).toLocalDate(), today = LocalDate.now();
+        if (day.isBefore(today)) return "Überfällig";
+        if (day.equals(today)) return "Heute";
+        if (day.equals(today.plusDays(1))) return "Morgen";
+        return WD[day.getDayOfWeek().getValue() - 1] + " " + day.getDayOfMonth() + "." + day.getMonthValue() + ".";
+    }
+
+    /** Eigener Befehl („Licht aus“): im Hintergrund an Jarvis, Antwort als Mitteilung. App bleibt zu. */
+    public static class Command extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            String id = i.getStringExtra("cmd");
+            if (id == null) return;
+            String text = prefs(c).getString(id + "_text", "").trim();
+            Context app = c.getApplicationContext();
+            if (text.isEmpty()) {
+                android.widget.Toast.makeText(app, "Noch kein Satz hinterlegt: Widget lange drücken → Einstellungen",
+                        android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            PendingResult pr = goAsync();
+            android.widget.Toast.makeText(app, "Jarvis: " + text, android.widget.Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                String ans;
+                try {
+                    JSONArray msgs = new JSONArray().put(new JSONObject().put("role", "user").put("content", text));
+                    Net.Result r = Net.json(app, "/j/chat", new JSONObject().put("messages", msgs).toString(), 60000);
+                    int st = stateOf(r);
+                    save(app, st);
+                    if (st == 2) ans = "Bitte in der Jarvis-App anmelden.";
+                    else if (st != 0) ans = "Jarvis antwortet gerade nicht (Fehler " + r.code + ").";
+                    else {
+                        JSONObject j = new JSONObject(r.body);
+                        String show = j.optString("display", "");
+                        ans = !show.isEmpty() ? show : j.optString("text", "");
+                        if (ans.isEmpty()) ans = "Gerade ist keine KI erreichbar.";
+                        else prefs(app).edit().putString("data", data(app).put("last", new JSONObject()
+                                .put("question", text).put("answer", ans).put("ts", System.currentTimeMillis() / 1000.0)).toString()).apply();
+                    }
+                } catch (Exception e) {
+                    save(app, 1);
+                    ans = "Keine Verbindung zum Jarvis-Server.";
+                }
+                notify(app, text, ans);
+                draw(app);
+                pr.finish();
+            }).start();
+        }
+
+        private static void notify(Context c, String q, String a) {
+            android.app.NotificationManager nm = c.getSystemService(android.app.NotificationManager.class);
+            nm.createNotificationChannel(new android.app.NotificationChannel("jarvis", "Jarvis", android.app.NotificationManager.IMPORTANCE_HIGH));
+            PendingIntent open = PendingIntent.getActivity(c, 3, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), FLAGS);
+            nm.notify(7700 + Math.abs(q.hashCode() % 100), new android.app.Notification.Builder(c, "jarvis")
+                    .setSmallIcon(R.drawable.ic_stat_jarvis)
+                    .setContentTitle(q)
+                    .setContentText(a)
+                    .setStyle(new android.app.Notification.BigTextStyle().bigText(a))
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build());
+        }
     }
 }

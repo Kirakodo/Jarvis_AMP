@@ -2117,6 +2117,95 @@ async def server_stats():
     return await stats()
 
 
+# ---------------- Handy-Widgets: alles Noetige in einer kleinen Antwort ----------------
+_WMO = {0: ("Klar", "☀"), 1: ("Überwiegend klar", "🌤"), 2: ("Teilweise bewölkt", "⛅"), 3: ("Bedeckt", "☁"), 45: ("Nebel", "🌫"),
+        48: ("Reifnebel", "🌫"), 51: ("Leichter Niesel", "🌦"), 53: ("Niesel", "🌦"), 55: ("Starker Niesel", "🌧"),
+        61: ("Leichter Regen", "🌦"), 63: ("Regen", "🌧"), 65: ("Starker Regen", "🌧"), 66: ("Gefrierender Regen", "🌧"),
+        67: ("Gefrierender Regen", "🌧"), 71: ("Leichter Schnee", "🌨"), 73: ("Schnee", "🌨"), 75: ("Starker Schnee", "❄"),
+        77: ("Schneegriesel", "🌨"), 80: ("Regenschauer", "🌦"), 81: ("Regenschauer", "🌧"), 82: ("Heftige Schauer", "⛈"),
+        85: ("Schneeschauer", "🌨"), 86: ("Schneeschauer", "❄"), 95: ("Gewitter", "⛈"), 96: ("Gewitter mit Hagel", "⛈"),
+        99: ("Gewitter mit Hagel", "⛈")}
+_widget_wx: dict = {"t": 0.0, "data": None, "key": None}
+
+
+async def _widget_weather():
+    loc = _kv_get("location") or {}
+    if not loc.get("lat"):
+        return None
+    key = (loc["lat"], loc["lon"])
+    if _widget_wx["key"] == key and time.time() - _widget_wx["t"] < 600:
+        return _widget_wx["data"]
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as c:
+            r = await c.get("https://api.open-meteo.com/v1/forecast", params={
+                "latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "wind_speed_unit": "kmh",
+                "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m",
+                "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max", "forecast_days": 1})
+        r.raise_for_status()
+        j = r.json()
+        cur, day = j.get("current") or {}, j.get("daily") or {}
+        desc, icon = _WMO.get(int(cur.get("weather_code", -1)), ("–", "·"))
+        first = lambda k: (day.get(k) or [None])[0]  # noqa: E731
+        data = {"temp": round(cur.get("temperature_2m", 0)), "feel": round(cur.get("apparent_temperature", 0)),
+                "desc": desc, "icon": icon, "wind": round(cur.get("wind_speed_10m", 0)), "hum": cur.get("relative_humidity_2m"),
+                "max": None if first("temperature_2m_max") is None else round(first("temperature_2m_max")),
+                "min": None if first("temperature_2m_min") is None else round(first("temperature_2m_min")),
+                "rain": first("precipitation_probability_max"), "place": str(loc.get("label") or "").split(",")[0]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Widget-Wetter: {exc}", flush=True)
+        return _widget_wx["data"]
+    _widget_wx.update(t=time.time(), data=data, key=key)
+    return data
+
+
+@app.get("/j/widget")
+async def widget_data(events: int = 5, tasks: int = 5):
+    """Fuer die Startbildschirm-Widgets der Android-App: Wetter, naechste Termine, offene Aufgaben, Serverwerte,
+    letzte Antwort. Alles optional: was fehlt, ist null bzw. leer."""
+    out: dict = {"t": int(time.time())}
+    try:
+        out["weather"] = await _widget_weather()
+    except Exception:  # noqa: BLE001
+        out["weather"] = None
+    try:
+        now = _dt.datetime.now(_tz())
+        evs, _errs = await calendar_events(7)
+        up = []
+        for e in evs:
+            try:
+                end = _dt.datetime.fromisoformat(e["end"])
+            except Exception:  # noqa: BLE001
+                continue
+            if end > now:
+                up.append({"title": e.get("title", ""), "start": e.get("start", ""), "allday": bool(e.get("allday")),
+                           "location": e.get("location", "")})
+        up.sort(key=lambda e: e["start"])
+        out["events"] = up[:max(1, min(events, 10))]
+    except Exception:  # noqa: BLE001
+        out["events"] = []
+    try:
+        rows = _q("SELECT id, text, due FROM notes WHERE kind='task' AND done=0 "
+                  "ORDER BY CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT ?", (max(1, min(tasks, 10)),))
+        out["tasks"] = [{"id": r["id"], "text": r["text"], "due": r["due"]} for r in rows]
+        out["tasks_open"] = (_q("SELECT COUNT(*) AS n FROM notes WHERE kind='task' AND done=0", one=True) or {}).get("n", 0)
+    except Exception:  # noqa: BLE001
+        out["tasks"], out["tasks_open"] = [], 0
+    try:
+        vm = psutil.virtual_memory()
+        disk = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else "/")
+        out["server"] = {"cpu": round(psutil.cpu_percent(None)), "ram": round(vm.percent), "disk": round(disk.percent),
+                         "uptime_s": int(time.time() - psutil.boot_time())}
+    except Exception:  # noqa: BLE001
+        out["server"] = None
+    try:
+        a = _q("SELECT content, ts FROM messages WHERE role='assistant' ORDER BY ts DESC LIMIT 1", one=True)
+        q = _q("SELECT content FROM messages WHERE role='user' AND ts<=? ORDER BY ts DESC LIMIT 1", (a["ts"],), one=True) if a else None
+        out["last"] = {"answer": a["content"][:600], "question": (q or {}).get("content", "")[:200], "ts": a["ts"]} if a else None
+    except Exception:  # noqa: BLE001
+        out["last"] = None
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
 # ---------------- Gemeinsamer Verlauf (alle Geraete) ----------------
 @app.post("/j/history")
 async def history_add(request: Request):

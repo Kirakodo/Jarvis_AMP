@@ -95,7 +95,7 @@
             </intent-filter>
         </service>
 
-        <!-- Startbildschirm-Widgets -->
+        <!-- Startbildschirm-Widgets (lange auf den Startbildschirm drücken -> Widgets -> Jarvis) -->
         <receiver android:name=".Widgets$Klein" android:exported="false" android:label="@string/w_klein">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_klein" />
@@ -104,6 +104,37 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_leiste" />
         </receiver>
+        <receiver android:name=".Widgets$Befehle" android:exported="false" android:label="@string/w_befehle">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_befehle" />
+        </receiver>
+        <receiver android:name=".Widgets$Wetter" android:exported="false" android:label="@string/w_wetter">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wetter" />
+        </receiver>
+        <receiver android:name=".Widgets$Termine" android:exported="false" android:label="@string/w_termine">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_termine" />
+        </receiver>
+        <receiver android:name=".Widgets$Aufgaben" android:exported="false" android:label="@string/w_aufgaben">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_aufgaben" />
+        </receiver>
+        <receiver android:name=".Widgets$Server" android:exported="false" android:label="@string/w_server">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_server" />
+        </receiver>
+        <receiver android:name=".Widgets$Antwort" android:exported="false" android:label="@string/w_antwort">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_antwort" />
+        </receiver>
+        <!-- Eigener Befehl aus dem Kurzbefehle-Widget: läuft im Hintergrund -->
+        <receiver android:name=".Widgets$Command" android:exported="false" />
+        <!-- Einstellungen eines Widgets (beim Hinzufügen und über "Widget bearbeiten") -->
+        <activity android:name=".WidgetSetup" android:exported="true" android:label="Widget einstellen"
+            android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

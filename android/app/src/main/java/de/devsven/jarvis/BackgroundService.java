@@ -60,6 +60,7 @@ public class BackgroundService extends Service {
         public void run() {
             ex.execute(BackgroundService.this::sendStats);
             ex.execute(BackgroundService.this::checkListen);
+            ex.execute(() -> Widgets.tick(BackgroundService.this));
             h.postDelayed(this, EVERY_MS);
         }
     };

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Letzte Antwort von Jarvis + Sprechen -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/w_fill" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_fill" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/w_stroke" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_stroke" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:padding="12dp">
+        <LinearLayout android:id="@+id/w_head" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:id="@+id/w_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#22D3EE" android:text="" android:textStyle="bold" android:letterSpacing="0.18" />
+            <TextView android:id="@+id/w_sub" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#7FA9C0" android:text="" android:maxLines="1" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_click" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView android:id="@+id/w_q" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#7FA9C0" android:text="" android:layout_marginTop="4dp" android:maxLines="1" android:ellipsize="end" />
+            <TextView android:id="@+id/w_a" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="13sp" android:textColor="#E6FDFF" android:text="" android:layout_marginTop="2dp" android:maxLines="6" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="end">
+            <ImageView android:id="@+id/w_b0" android:layout_width="34dp" android:layout_height="34dp"
+                android:background="@drawable/w_btn" android:padding="7dp" android:contentDescription="Tippen" android:src="@drawable/w_keys" />
+            <ImageView android:id="@+id/w_b1" android:layout_width="34dp" android:layout_height="34dp" android:layout_marginStart="8dp"
+                android:background="@drawable/w_btn" android:padding="7dp" android:contentDescription="Sprechen" android:src="@drawable/w_mic" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

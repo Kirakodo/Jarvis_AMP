@@ -22,6 +22,11 @@
             <extra android:name="path" android:value="/?act=doc" />
         </intent>
     </shortcut>
+    <shortcut android:shortcutId="widgets" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_widgets">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="de.devsven.jarvis" android:targetClass="de.devsven.jarvis.WidgetSetup" />
+    </shortcut>
     <shortcut android:shortcutId="setup" android:icon="@mipmap/ic_launcher"
         android:shortcutShortLabel="@string/sc_setup" android:shortcutLongLabel="@string/sc_setup_long">
         <intent android:action="android.intent.action.VIEW"
