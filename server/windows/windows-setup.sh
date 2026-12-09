@@ -3,16 +3,45 @@
 # Einmalig als root ausfuehren (SSH oder Konsole des Hosters):
 #   curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows/windows-setup.sh | bash
 # Nochmal ausfuehren ist harmlos (aktualisiert nur den Umschalter, PCs und Daten bleiben).
-# Danach legt Jarvis die PCs selbst an, startet/stoppt sie und stellt Version und Groesse um (HUD: Windows > PC),
+# Danach legt Jarvis die PCs selbst an, startet/stoppt sie und stellt Version und Groesse um (HUD: Windows > Einstellungen),
 # ueber den hier installierten Umschalter /usr/local/sbin/jarvis-windows-ctl (systemd, wartet auf Auftraege in
-# /var/lib/jarvis-windows-ctl/req-*). Windows selbst laedt der Container beim ersten Start direkt von Microsoft.
+# <Jarvis-Daten>/ctl/windows/req-*). Windows selbst laedt der Container beim ersten Start direkt von Microsoft.
+# Jarvis muss dabei laufen (AMP-Instanz gestartet): Das Skript sucht den Jarvis-Prozess und findet so den Auftragsordner,
+# auch wenn AMP Jarvis in einem Container laufen laesst.
 set -euo pipefail
-CTL=/var/lib/jarvis-windows-ctl
+LEGACY=/var/lib/jarvis-windows-ctl
 DATA=/var/lib/jarvis-windows
 RAW="${JARVIS_RAW:-https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows}"
 
 [[ $EUID -eq 0 ]] || { echo "Bitte als root ausfuehren (z. B. mit sudo)."; exit 1; }
 command -v docker >/dev/null || { echo "Docker fehlt. Bitte zuerst Docker installieren."; exit 1; }
+
+# Auftragsordner in den Jarvis-Daten (data/ctl/windows). Laeuft Jarvis in einem Container (AMP "Container verwenden"),
+# sieht es /var/lib des Servers nicht: Dann wird der Pfad im Container ueber docker inspect auf den Server-Pfad umgerechnet.
+hud_pid() { pgrep -f 'python[0-9.]* .*hud_server\.py' | head -1 || true; }
+hud_ctl() {  # $1 = windows|android, gibt den Server-Pfad aus
+  local pid cwd hud data inner cid d s dst="" src=""
+  pid="$(hud_pid)"; [[ -n $pid ]] || return 1
+  cwd="$(readlink "/proc/$pid/cwd")"
+  data="$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^JARVIS_DATA_DIR=//p' | head -1)"
+  if [[ -z $data ]]; then
+    hud="$(tr '\0' '\n' < "/proc/$pid/cmdline" | grep -m1 'hud_server\.py$' || true)"
+    [[ $hud == /* ]] || hud="$cwd/$hud"
+    data="$(dirname "$hud")/data"
+  fi
+  [[ $data == /* ]] || data="$cwd/$data"
+  inner="$(realpath -m "$data/ctl/$1")"
+  cid="$(grep -oE '[0-9a-f]{64}' "/proc/$pid/cgroup" | head -1 || true)"
+  if [[ -n $cid ]] && docker inspect "$cid" >/dev/null 2>&1; then
+    while IFS='|' read -r d s; do
+      [[ -n $d && ( $inner == "$d" || $inner == "$d"/* ) && ${#d} -gt ${#dst} ]] && { dst=$d; src=$s; }
+    done < <(docker inspect -f '{{range .Mounts}}{{.Destination}}|{{.Source}}{{"\n"}}{{end}}' "$cid")
+    [[ -n $dst ]] || return 2
+    realpath -m "$src/${inner#"$dst"}"
+  else
+    echo "$inner"
+  fi
+}
 
 echo "[1/4] KVM pruefen"
 if [[ ! -e /dev/kvm ]]; then
@@ -26,13 +55,27 @@ fi
 echo "  KVM ist da: $(ls -l /dev/kvm)"
 echo "  CPU-Kerne: $(nproc), RAM: $(awk '/MemTotal/{printf "%d GB", $2/1048576}' /proc/meminfo), frei auf $(dirname "$DATA"): $(df -BG --output=avail "$(dirname "$DATA")" | tail -1 | tr -d ' ')"
 
-echo "[2/4] Ordner und Rechte"
+echo "[2/4] Jarvis finden, Ordner und Rechte"
+PID="$(hud_pid)"
+if [[ -z $PID ]]; then
+  echo "FEHLER: Jarvis laeuft gerade nicht. Bitte in AMP die Jarvis-Instanz starten, 1 Minute warten und das Skript erneut ausfuehren."
+  exit 1
+fi
+CTL="$(hud_ctl windows)" || { echo "FEHLER: Den Datenordner von Jarvis im Container nicht gefunden (docker inspect)."; exit 1; }
+# Jarvis darf nur Auftraege in $CTL ablegen; geprueft und ausgefuehrt wird als root. Rechte ueber die Zahl (UID/GID),
+# denn im Container hat der Jarvis-Benutzer auf dem Server oft keinen Namen.
+JU="$(awk '/^Uid:/{print $2}' "/proc/$PID/status")"; JG="$(awk '/^Gid:/{print $2}' "/proc/$PID/status")"
 mkdir -p "$CTL" "$DATA" /usr/local/share/jarvis-windows
-# Jarvis (AMP-Benutzer) darf nur Auftraege in $CTL ablegen; geprueft und ausgefuehrt wird als root.
-U="$(ps -eo user:32,cmd | awk '/hud_server\.py/ && !/awk/ {print $1; exit}')"; U="${U:-amp}"
-G="$(id -gn "$U" 2>/dev/null || echo root)"
-chown root:"$G" "$CTL"; chmod 2770 "$CTL"; chmod 700 "$DATA"
-echo "  Jarvis-Benutzer: $U (Gruppe $G)"
+chmod 755 "$(dirname "$CTL")"
+if [[ -L $CTL || "$(realpath "$CTL")" != "$CTL" ]]; then echo "FEHLER: $CTL ist ein Verweis. Bitte pruefen und loeschen."; exit 1; fi
+if [[ -d $LEGACY && $LEGACY != "$CTL" ]]; then   # aeltere Einrichtung: Status und Schluessel mitnehmen
+  cp -a "$LEGACY"/. "$CTL"/ 2>/dev/null || true; rm -f "$CTL"/req-*; rm -rf "$LEGACY"
+fi
+chown root:"$JG" "$CTL"; chmod 2770 "$CTL"; chmod 700 "$DATA"
+find "$CTL" -maxdepth 1 -type f -exec chgrp "$JG" {} +   # Schluessel muss Jarvis lesen koennen
+printf 'CTL=%q\n' "$CTL" > /etc/jarvis-windows.conf; chmod 644 /etc/jarvis-windows.conf
+echo "  Jarvis: Prozess $PID, Benutzer $JU, Gruppe $JG$(grep -qE '[0-9a-f]{64}' "/proc/$PID/cgroup" && echo ', laeuft im Container')"
+echo "  Auftragsordner: $CTL"
 
 echo "[3/4] Jarvis-Agent fuer Windows laden"
 for f in agent.ps1 install.bat; do
@@ -58,17 +101,28 @@ cat > /usr/local/sbin/jarvis-windows-ctl <<'JARVIS_CTL_SCRIPT'
 #                                 Aelter als 90 s (Stopp, Kill, Update) = alle PCs herunterfahren. Von Hand Ausgeschaltetes bleibt aus.
 set -uo pipefail
 CTL=/var/lib/jarvis-windows-ctl; DATA=/var/lib/jarvis-windows; SHARE=/usr/local/share/jarvis-windows
+[[ -r /etc/jarvis-windows.conf ]] && . /etc/jarvis-windows.conf   # Auftragsordner in den Jarvis-Daten (vom Einrichtungs-Skript)
+# Der Ordner gehoert root (Jarvis darf nur hineinschreiben). Ist er ein Verweis oder gehoert jemand anderem: nichts tun.
+if [[ ! -d $CTL || -L $CTL || "$(stat -c %u "$CTL")" != 0 || "$(realpath "$CTL")" != "$CTL" ]]; then
+  echo "Auftragsordner $CTL fehlt oder ist nicht sicher. Bitte windows-setup.sh erneut ausfuehren." >&2; exit 1
+fi
 RAW="${JARVIS_RAW:-https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows}"
 IMG="${JARVIS_WINDOWS_IMAGE:-dockurr/windows}"
 VERSIONS=" 11e 11l 10e 10l 2025 2022 2019 "
 
+# Schreiben in den Auftragsordner (Jarvis darf dort Dateien anlegen): immer neue Datei (mktemp) und umbenennen,
+# so folgt root nie einem Verweis, den jemand dort abgelegt hat.
+put() {  # put NAME MODUS [GRUPPE] < Inhalt
+  local t; t="$(mktemp "$CTL/.w.XXXXXX")" || return 1
+  cat > "$t"; chmod "$2" "$t"; [[ -n ${3:-} ]] && chgrp "$3" "$t"
+  mv -f "$t" "$CTL/$1"
+}
 host_info() {
   local kvm=nein; [[ -c /dev/kvm ]] && kvm=ja
   printf 'kvm=%s\nvirt=%s\ncpus=%s\nram_gb=%s\nram_frei_gb=%s\ndisk_frei_gb=%s\nt=%s\n' "$kvm" \
     "$(grep -cE 'vmx|svm' /proc/cpuinfo || true)" "$(nproc)" \
     "$(awk '/MemTotal/{printf "%d", $2/1048576}' /proc/meminfo)" "$(awk '/MemAvailable/{printf "%d", $2/1048576}' /proc/meminfo)" \
-    "$(df -BG --output=avail "$DATA" | tail -1 | tr -dc 0-9)" "$(date +%s)" > "$CTL/host.tmp"
-  chmod 644 "$CTL/host.tmp"; mv -f "$CTL/host.tmp" "$CTL/host"
+    "$(df -BG --output=avail "$DATA" | tail -1 | tr -dc 0-9)" "$(date +%s)" | put host 644
 }
 load() {  # Einstellungen von PC $1 laden (Standard: Windows 11 Enterprise, 2 Kerne, 4 GB, 64 GB, 1280x720)
   VERSION=11e; RAM=4; CPUS=2; DISK=64; WIDTH=1280; HEIGHT=720; LANG_W=German
@@ -84,19 +138,18 @@ status() {  # status <pc> <state> <meldung>
   if [[ ! -d $DATA/pc$n ]]; then rm -f "$CTL/pc$n.status" "$CTL/pc$n.token" "$CTL/pc$n.pass"; echo "  PC $n: $3"; return; fi
   load "$n"
   printf 'state=%s\nmsg=%s\nlaeuft=%s\nversion=%s\nram=%s\ncpus=%s\ndisk=%s\nwidth=%s\nheight=%s\nlang=%s\nt=%s\n' "$2" "$3" "$run" \
-    "$VERSION" "$RAM" "$CPUS" "$DISK" "$WIDTH" "$HEIGHT" "$LANG_W" "$(date +%s)" > "$CTL/pc$n.status.tmp"
-  chmod 644 "$CTL/pc$n.status.tmp"; mv -f "$CTL/pc$n.status.tmp" "$CTL/pc$n.status"
+    "$VERSION" "$RAM" "$CPUS" "$DISK" "$WIDTH" "$HEIGHT" "$LANG_W" "$(date +%s)" | put "pc$n.status" 644
   echo "  PC $n: $3"
 }
 ok_num() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= $2 && $1 <= $3 )); }
 want() { [[ -d $DATA/pc$1 ]] && echo "$2" > "$DATA/pc$1/wanted"; }   # Wunschzustand: 1 = soll mit AMP laufen
 running() { [[ "$(docker inspect -f '{{.State.Running}}' "jarvis-win$1" 2>/dev/null)" == true ]]; }
 secret() {  # Schluessel fuer den Agenten und Windows-Passwort (fuer Remote Desktop), Gruppe darf lesen
-  local n=$1 g; g="$(stat -c %G "$CTL")"
+  local n=$1 g; g="$(stat -c %g "$CTL")"
   [[ -s $DATA/pc$n/token ]] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$DATA/pc$n/token"
   [[ -s $DATA/pc$n/password ]] || head -c 9 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 12 > "$DATA/pc$n/password"
-  install -m 640 -o root -g "$g" "$DATA/pc$n/token" "$CTL/pc$n.token"
-  install -m 640 -o root -g "$g" "$DATA/pc$n/password" "$CTL/pc$n.pass"
+  put "pc$n.token" 640 "$g" < "$DATA/pc$n/token"
+  put "pc$n.pass" 640 "$g" < "$DATA/pc$n/password"
   mkdir -p "$DATA/pc$n/oem" "$DATA/pc$n/shared"
   cp -f "$SHARE/agent.ps1" "$SHARE/install.bat" "$DATA/pc$n/oem/"
   cp -f "$DATA/pc$n/token" "$DATA/pc$n/oem/token.txt"
@@ -148,6 +201,7 @@ ram_ok() {  # passt PC $1 mit $RAM GB noch in den Speicher? (2 GB bleiben fuer J
 }
 do_request() {
   local f=$1 REQ A N
+  [[ -f $f && ! -L $f ]] || { rm -f "$f"; return 1; }
   REQ="$(head -c 2000 "$f")"; rm -f "$f"
   get() { grep -E "^$1=" <<<"$REQ" | tail -1 | cut -d= -f2- | tr -cd 'A-Za-z0-9.'; }
   A="$(get action)"; N="$(get pc)"
@@ -186,7 +240,7 @@ do_request() {
   esac
 }
 follow() {
-  [[ -f $CTL/alive ]] || return 0          # Jarvis hat noch nie einen Herzschlag geschrieben (altes HUD): nichts tun
+  [[ -f $CTL/alive && ! -L $CTL/alive ]] || return 0          # Jarvis hat noch nie einen Herzschlag geschrieben (altes HUD): nichts tun
   local age ver i
   age=$(( $(date +%s) - $(stat -c %Y "$CTL/alive") ))
   if (( age > 90 )); then                  # AMP gestoppt, gekillt oder im Update: alle PCs herunterfahren (parallel)
@@ -223,7 +277,7 @@ follow() {
     if docker start "jarvis-win$i" >/dev/null 2>&1; then status "$i" running "Windows startet (mit AMP)"; else run_pc "$i"; fi
   done
 }
-exec 9>"$CTL/.lock"
+exec 9>/run/jarvis-windows-ctl.lock
 host_info
 if [[ "${1:-}" == follow ]]; then
   flock -n 9 || exit 0                     # gerade laeuft ein Auftrag: beim naechsten Mal
@@ -292,5 +346,5 @@ systemctl enable --now jarvis-windows-ctl.path >/dev/null 2>&1 || echo "  Hinwei
 for d in "$DATA"/pc*/oem; do [[ -d $d ]] && cp -f /usr/local/share/jarvis-windows/agent.ps1 /usr/local/share/jarvis-windows/install.bat "$d/"; done
 echo "  Umschalter ist eingerichtet."
 echo
-echo "Fertig. Im HUD: Windows > PC > \"Neuen PC anlegen\" (oder sag: \"Lege einen Windows-PC an\")."
+echo "Fertig. Im HUD: Windows > \"Ersten PC anlegen\" (oder sag: \"Lege einen Windows-PC an\")."
 echo "Beim ersten Start laedt jeder PC Windows von Microsoft (5-8 GB) und installiert es (20-40 Minuten)."

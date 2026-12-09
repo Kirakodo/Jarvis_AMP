@@ -725,6 +725,59 @@ _DEVICE_RE = _re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 PREFS_UPSTREAM = BACKEND[:-4] if BACKEND.endswith("/api") and BACKEND.startswith("https://") else ""
 
 
+# ---------------- Auftragsordner für die root-Umschalter (Android-Handys, Windows-PCs) ----------------
+# Docker darf nur root. Jarvis legt Aufträge in einen Ordner, ein Umschalter auf dem Server (systemd, root) führt sie aus.
+# Läuft Jarvis selbst in einem Container (AMP-Einstellung „Container verwenden“), sieht es /var/lib des Servers nicht.
+# Darum liegt der Ordner in den Jarvis-Daten (data/ctl/<name>); das Einrichtungs-Skript findet ihn über den laufenden Prozess.
+def in_container() -> bool:
+    if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
+        return True
+    try:
+        return any(k in Path("/proc/1/cgroup").read_text(errors="ignore") for k in ("docker", "containerd", "kubepods", "lxc"))
+    except OSError:
+        return False
+
+
+def ctl_pick(env: str, legacy: str, name: str) -> Path:
+    if os.environ.get(env):
+        return Path(os.environ[env])
+    lg = Path(legacy)
+    if lg.is_dir() and os.access(lg, os.W_OK):  # ältere Einrichtung direkt auf dem Server
+        return lg
+    return DATA_DIR / "ctl" / name
+
+
+def ctl_diag(d: Path, marker: str = "") -> dict:
+    """Warum ein Umschalter (nicht) erreichbar ist, für die Anzeige im Fenster."""
+    import grp as _grp
+    import pwd as _pwd
+    def _nm(f, i):
+        try:
+            return f(i)[0]
+        except (KeyError, OSError):
+            return str(i)
+    out = {"ordner": str(d), "container": in_container(), "benutzer": _nm(_pwd.getpwuid, os.getuid()),
+           "gruppe": _nm(_grp.getgrgid, os.getgid()), "kvm_sichtbar": Path("/dev/kvm").exists()}
+    if not d.is_dir():
+        out["grund"] = "fehlt"
+        out["text"] = "Das Einrichtungs-Skript ist noch nicht gelaufen (oder lief vor diesem Update)."
+    elif not os.access(d, os.W_OK):
+        try:
+            stt = d.stat()
+            own = f"{_nm(_pwd.getpwuid, stt.st_uid)}:{_nm(_grp.getgrgid, stt.st_gid)} {oct(stt.st_mode & 0o7777)[2:]}"
+        except OSError:
+            own = "?"
+        out["grund"] = "rechte"
+        out["text"] = f"Der Ordner gehört {own}, Jarvis läuft als {out['benutzer']}:{out['gruppe']}. Einrichtungs-Skript bitte erneut ausführen."
+    elif marker and not (d / marker).exists():
+        out["grund"] = "umschalter"
+        out["text"] = "Der Ordner ist da, aber der Umschalter hat noch nicht geantwortet. Läuft das Einrichtungs-Skript noch?"
+    else:
+        out["grund"] = ""
+        out["text"] = "Umschalter verbunden."
+    return out
+
+
 def _remember_kiosk(raw: bytes) -> None:
     """PC-Betrieb: Einstellung "Immer im Vollbild" lokal merken, damit der Starter Edge im Kiosk-Modus oeffnet."""
     try:
@@ -19783,7 +19836,7 @@ async def and_connect(force: bool = False) -> str:
             errs.append(f"{addr}: {txt[:120]}")
         _and_st().update(serial="", err="; ".join(errs))
         raise AndroidError("Das Android-Handy ist nicht erreichbar. Läuft der Redroid-Container auf dem Server? "
-                           "(Einrichtung im Fenster „Android“ unter „Einrichten“.)")
+                           "(Einrichtung im Fenster „Android“ unter „Server“.)")
 
 
 async def and_shell(cmd: str, timeout: float = 30.0) -> str:
@@ -20627,7 +20680,7 @@ async def android_ctl(request: Request):
 # ---------------- Android: Version und Bildschirmgröße umstellen ----------------
 # Docker darf nur root. Das Einrichtungs-Skript installiert dafür einen kleinen Umschalter (systemd), der auf eine
 # Auftragsdatei wartet: Jarvis schreibt den Wunsch hinein, der Umschalter prüft ihn und startet Android neu.
-ANDROID_CTL_DIR = Path(os.environ.get("JARVIS_ANDROID_CTL", "/var/lib/jarvis-android-ctl"))
+ANDROID_CTL_DIR = ctl_pick("JARVIS_ANDROID_CTL", "/var/lib/jarvis-android-ctl", "android")
 ANDROID_VERSIONS = ["11.0.0", "12.0.0", "13.0.0", "14.0.0", "15.0.0"]
 ANDROID_SCREENS = [
     {"id": "handy", "n": "Handy (720 × 1280)", "w": 720, "h": 1280, "dpi": 320},
@@ -20656,7 +20709,7 @@ def and_ctl_apply(version: str = "", screen: str = "", w: int = 0, h: int = 0, d
     st = _and_ctl_status()
     if not st["installiert"]:
         return {"fehler": "Der Umschalter ist auf dem Server noch nicht eingerichtet. Bitte das Einrichtungs-Skript einmal neu ausführen "
-                          "(Fenster Android → Einrichten)."}
+                          "(Fenster Android → Server)."}
     if st.get("state") == "working":
         return {"fehler": "Android wird gerade schon umgestellt. Bitte kurz warten."}
     ver = version or st.get("version") or "13.0.0"
@@ -20686,7 +20739,7 @@ def _and_ctl_write(n: int, body: str) -> str:
     """Auftrag für den Umschalter ablegen (Handy 1: request, sonst request-N). Gibt einen Fehlertext zurück oder ""."""
     if n > 1 and not _and_multi():
         return ("Für mehrere Handys muss das Einrichtungs-Skript auf dem Server einmal neu ausgeführt werden "
-                "(als root, Befehl im Fenster Android → Einrichten).")
+                "(als root, Befehl im Fenster Android → Server).")
     try:
         tmp = ANDROID_CTL_DIR / f"tmp.request-{n}"   # Name darf nicht mit "request" anfangen (der Umschalter wartet darauf)
         tmp.write_text(body + f"t={int(time.time())}\n", encoding="utf-8")
@@ -20820,7 +20873,8 @@ def _and_handy_find(word: str) -> int:
 
 @app.get("/j/android/system")
 async def android_system():
-    return JSONResponse({**_and_ctl_status(), "versionen": ANDROID_VERSIONS, "bildschirme": ANDROID_SCREENS}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({**_and_ctl_status(), "diagnose": ctl_diag(ANDROID_CTL_DIR), "versionen": ANDROID_VERSIONS, "bildschirme": ANDROID_SCREENS},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/android/system")
@@ -20834,7 +20888,9 @@ async def android_system_set(request: Request):
 async def _and_heartbeat_loop() -> None:
     """Herzschlag für den Umschalter: Die Handys laufen mit AMP mit. Fehlt er 90 s (AMP gestoppt oder gekillt), beendet der
     Server die Handys. Kommt er wieder, starten sie. Eine neue App-Version (AMP-Update) lädt neue Android-Images."""
+    global ANDROID_CTL_DIR
     while True:
+        ANDROID_CTL_DIR = ctl_pick("JARVIS_ANDROID_CTL", "/var/lib/jarvis-android-ctl", "android")  # Skript kann den Ordner verlegt haben
         try:
             if ANDROID_CTL_DIR.is_dir() and os.access(ANDROID_CTL_DIR, os.W_OK):
                 tmp = ANDROID_CTL_DIR / "tmp.alive"
@@ -21391,7 +21447,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy: Ver
 # =====================================================================
 import struct as _struct
 
-WIN_CTL_DIR = Path(os.environ.get("JARVIS_WINDOWS_CTL", "/var/lib/jarvis-windows-ctl"))
+WIN_CTL_DIR = ctl_pick("JARVIS_WINDOWS_CTL", "/var/lib/jarvis-windows-ctl", "windows")
 WIN_MAX = 5
 WIN_SETUP_URL = "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows/windows-setup.sh"
 WIN_AGENT_FILE = HERE.parent / "windows" / "agent.ps1"
@@ -21447,7 +21503,7 @@ def _win_save(**kw) -> None:
 
 
 def win_installed() -> bool:
-    return WIN_CTL_DIR.is_dir() and os.access(WIN_CTL_DIR, os.W_OK)
+    return WIN_CTL_DIR.is_dir() and os.access(WIN_CTL_DIR, os.W_OK) and (WIN_CTL_DIR / "host").exists()
 
 
 def win_host() -> dict:
@@ -21523,7 +21579,7 @@ def win_ctl(action: str, n: int, **kw) -> dict:
     """Auftrag an den Umschalter (root) schreiben: create, start, stop, restart, reset, delete, host."""
     if not win_installed():
         return {"fehler": "Die Windows-PCs sind auf dem Server noch nicht eingerichtet. Bitte das Einrichtungs-Skript einmal als root "
-                          "ausführen (Fenster Windows → Einrichten)."}
+                          "ausführen (Fenster Windows → Server)."}
     if action not in ("create", "start", "stop", "restart", "reset", "delete", "host"):
         return {"fehler": "Unbekannte Aktion"}
     if action != "host":
@@ -21625,7 +21681,7 @@ def _win_token(n: int) -> str:
 async def _win_agent_req(n: int, method: str, path: str, timeout: float = 30.0, **kw) -> httpx.Response:
     tok = _win_token(n)
     if not tok:
-        raise WinError(f"PC {n} ist nicht eingerichtet (kein Schlüssel). Im Fenster Windows → PC anlegen.")
+        raise WinError(f"PC {n} ist nicht eingerichtet (kein Schlüssel). Im Fenster Windows → Einstellungen anlegen.")
     addrs = _win_addrs(n, "agent")
     if _win_agents.get(n):
         addrs.sort(key=lambda a: f"{a[0]}:{a[1]}" != _win_agents[n])
@@ -22399,9 +22455,11 @@ async def _win_heartbeat() -> None:
         return
 
     async def loop():
+        global WIN_CTL_DIR
         done: set = set()
         k = 0
         while True:
+            WIN_CTL_DIR = ctl_pick("JARVIS_WINDOWS_CTL", "/var/lib/jarvis-windows-ctl", "windows")  # Skript kann den Ordner verlegt haben
             if win_installed():
                 try:
                     tmp = WIN_CTL_DIR / ".alive.tmp"
@@ -22438,7 +22496,7 @@ async def windows_status():
                 p["bereit"] = True
             except (WinError, asyncio.TimeoutError, httpx.HTTPError, ValueError):
                 pass
-    return JSONResponse({"installiert": win_installed(), "host": win_host(), "pcs": pcs, "max": WIN_MAX, "versionen": WIN_VERSIONS, "groessen": WIN_SIZES,
+    return JSONResponse({"installiert": win_installed(), "diagnose": ctl_diag(WIN_CTL_DIR, "host"), "host": win_host(), "pcs": pcs, "max": WIN_MAX, "versionen": WIN_VERSIONS, "groessen": WIN_SIZES,
                          "bildschirme": WIN_SCREENS, "setup_url": WIN_SETUP_URL, "namen": _win_conf()["namen"], "standard": _win_conf()["standard"],
                          "hosts": (_kv_get("windows", {}) or {}).get("hosts", "")},
                         headers={"Cache-Control": "no-store"})

@@ -3,17 +3,52 @@
 # Einmalig als root ausfuehren (SSH oder Konsole des Hosters):
 #   curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh | bash
 # Nochmal ausfuehren ist harmlos (aktualisiert nur, Apps und Daten bleiben).
-# Danach stellt Jarvis Android-Version und Bildschirmgroesse selbst um (HUD: Android > Einrichten), ueber den hier
-# installierten Umschalter /usr/local/sbin/jarvis-android-ctl (systemd, wartet auf /var/lib/jarvis-android-ctl/request).
+# Danach stellt Jarvis Android-Version und Bildschirmgroesse selbst um (HUD: Android > Handys), ueber den hier
+# installierten Umschalter /usr/local/sbin/jarvis-android-ctl (systemd, wartet auf <Jarvis-Daten>/ctl/android/request).
+# Jarvis muss dabei laufen (AMP-Instanz gestartet): Das Skript sucht den Jarvis-Prozess und findet so den Auftragsordner,
+# auch wenn AMP Jarvis in einem Container laufen laesst.
 # Weitere Handys (bis 5) legt Jarvis ueber denselben Umschalter an (HUD: Android > Handy-Auswahl > Neues Handy).
 # Einstellungen per Umgebung: ANDROID_VERSION (13.0.0), ANDROID_W/H/DPI (720/1280/320). Sonst gilt die letzte Wahl.
 set -euo pipefail
 NAME=jarvis-android
 RESTART_OTHERS=0
-CTL=/var/lib/jarvis-android-ctl
+LEGACY=/var/lib/jarvis-android-ctl
 
 [[ $EUID -eq 0 ]] || { echo "Bitte als root ausfuehren (z. B. mit sudo)."; exit 1; }
 command -v docker >/dev/null || { echo "Docker fehlt. Bitte zuerst Docker installieren."; exit 1; }
+
+# Auftragsordner in den Jarvis-Daten (data/ctl/android). Laeuft Jarvis in einem Container (AMP "Container verwenden"),
+# sieht es /var/lib des Servers nicht: Dann wird der Pfad im Container ueber docker inspect auf den Server-Pfad umgerechnet.
+hud_pid() { pgrep -f 'python[0-9.]* .*hud_server\.py' | head -1 || true; }
+hud_ctl() {  # $1 = windows|android, gibt den Server-Pfad aus
+  local pid cwd hud data inner cid d s dst="" src=""
+  pid="$(hud_pid)"; [[ -n $pid ]] || return 1
+  cwd="$(readlink "/proc/$pid/cwd")"
+  data="$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^JARVIS_DATA_DIR=//p' | head -1)"
+  if [[ -z $data ]]; then
+    hud="$(tr '\0' '\n' < "/proc/$pid/cmdline" | grep -m1 'hud_server\.py$' || true)"
+    [[ $hud == /* ]] || hud="$cwd/$hud"
+    data="$(dirname "$hud")/data"
+  fi
+  [[ $data == /* ]] || data="$cwd/$data"
+  inner="$(realpath -m "$data/ctl/$1")"
+  cid="$(grep -oE '[0-9a-f]{64}' "/proc/$pid/cgroup" | head -1 || true)"
+  if [[ -n $cid ]] && docker inspect "$cid" >/dev/null 2>&1; then
+    while IFS='|' read -r d s; do
+      [[ -n $d && ( $inner == "$d" || $inner == "$d"/* ) && ${#d} -gt ${#dst} ]] && { dst=$d; src=$s; }
+    done < <(docker inspect -f '{{range .Mounts}}{{.Destination}}|{{.Source}}{{"\n"}}{{end}}' "$cid")
+    [[ -n $dst ]] || return 2
+    realpath -m "$src/${inner#"$dst"}"
+  else
+    echo "$inner"
+  fi
+}
+PID="$(hud_pid)"
+if [[ -z $PID ]]; then
+  echo "FEHLER: Jarvis laeuft gerade nicht. Bitte in AMP die Jarvis-Instanz starten, 1 Minute warten und das Skript erneut ausfuehren."
+  exit 1
+fi
+CTL="$(hud_ctl android)" || { echo "FEHLER: Den Datenordner von Jarvis im Container nicht gefunden (docker inspect)."; exit 1; }
 
 echo "[1/3] Android-Kernel-Modul (binder)"
 # Je Handy drei Geraete: Handy 1 binder/hwbinder/vndbinder, Handy N binderN/hwbinderN/vndbinderN (N = 2 bis 5).
@@ -50,21 +85,37 @@ echo "  binder ist da (bleibt nach Neustart)."
 
 
 echo "[2/3] Umschalter fuer Version, Bildschirm und weitere Handys einrichten"
-mkdir -p "$CTL"
-# Jarvis (AMP-Benutzer) darf nur Auftraege in $CTL ablegen; geprueft und ausgefuehrt wird als root.
-U="$(ps -eo user:32,cmd | awk '/hud_server\.py/ && !/awk/ {print $1; exit}')"; U="${U:-amp}"
-G="$(id -gn "$U" 2>/dev/null || echo root)"
-chown root:"$G" "$CTL"; chmod 2770 "$CTL"
-echo "  Jarvis-Benutzer: $U (Gruppe $G)"
+# Jarvis darf nur Auftraege in $CTL ablegen; geprueft und ausgefuehrt wird als root. Rechte ueber die Zahl (UID/GID),
+# denn im Container hat der Jarvis-Benutzer auf dem Server oft keinen Namen.
+JU="$(awk '/^Uid:/{print $2}' "/proc/$PID/status")"; JG="$(awk '/^Gid:/{print $2}' "/proc/$PID/status")"
+mkdir -p "$CTL"; chmod 755 "$(dirname "$CTL")"
+if [[ -L $CTL || "$(realpath "$CTL")" != "$CTL" ]]; then echo "FEHLER: $CTL ist ein Verweis. Bitte pruefen und loeschen."; exit 1; fi
+if [[ -d $LEGACY && $LEGACY != "$CTL" ]]; then   # aeltere Einrichtung: Status mitnehmen
+  cp -a "$LEGACY"/. "$CTL"/ 2>/dev/null || true; rm -f "$CTL"/request* "$CTL"/lock; rm -rf "$LEGACY"
+fi
+chown root:"$JG" "$CTL"; chmod 2770 "$CTL"
+find "$CTL" -maxdepth 1 -type f -exec chgrp "$JG" {} +   # Schluessel muss Jarvis lesen koennen
+printf 'CTL=%q\n' "$CTL" > /etc/jarvis-android.conf; chmod 644 /etc/jarvis-android.conf
+echo "  Jarvis: Prozess $PID, Benutzer $JU, Gruppe $JG$(grep -qE '[0-9a-f]{64}' "/proc/$PID/cgroup" && echo ', laeuft im Container')"
+echo "  Auftragsordner: $CTL"
 cat > /usr/local/sbin/jarvis-android-ctl <<'JARVIS_CTL_SCRIPT'
 #!/usr/bin/env bash
 # Jarvis Android-Umschalter (installiert von redroid-setup.sh). Bis zu 5 Handys (1 bis 5).
 #   jarvis-android-ctl [N]      Handy N (Standard 1) mit der gespeicherten Einstellung (neu) starten
-#   jarvis-android-ctl request  Auftraege von Jarvis aus /var/lib/jarvis-android-ctl/request[-N] pruefen und ausfuehren
+#   jarvis-android-ctl request  Auftraege von Jarvis aus $CTL/request[-N] pruefen und ausfuehren
 # Handy 1: Container jarvis-android, Port 5555, Daten /var/lib/jarvis-android[-VERSION]
 # Handy N: Container jarvis-android-N, Port 5554+N, Daten /var/lib/jarvis-android-hN[-VERSION]
 set -uo pipefail
 CTL=/var/lib/jarvis-android-ctl
+[[ -r /etc/jarvis-android.conf ]] && . /etc/jarvis-android.conf   # Auftragsordner in den Jarvis-Daten (vom Einrichtungs-Skript)
+# Der Ordner gehoert root (Jarvis darf nur hineinschreiben). Ist er ein Verweis oder gehoert jemand anderem: nichts tun.
+if [[ ! -d $CTL || -L $CTL || "$(stat -c %u "$CTL")" != 0 || "$(realpath "$CTL")" != "$CTL" ]]; then
+  echo "Auftragsordner $CTL fehlt oder ist nicht sicher. Bitte redroid-setup.sh erneut ausfuehren." >&2; exit 1
+fi
+put() {  # put NAME < Inhalt: neue Datei (mktemp) und umbenennen, so folgt root nie einem Verweis im Auftragsordner
+  local t; t="$(mktemp "$CTL/.w.XXXXXX")" || return 1
+  cat > "$t"; chmod 644 "$t"; mv -f "$t" "$CTL/$1"
+}
 inst() {  # inst <N>: Name, Dateien und gespeicherte Einstellung von Handy N
   N="$1"
   if (( N == 1 )); then NAME=jarvis-android; ENVF=/etc/jarvis-android.env; STF="$CTL/status"; BASE=/var/lib/jarvis-android
@@ -75,8 +126,7 @@ inst() {  # inst <N>: Name, Dateien und gespeicherte Einstellung von Handy N
 }
 MANUAL=0   # 1 = im HUD von Hand ausgeschaltet (bleibt aus, auch wenn AMP startet)
 status() {  # status <state> <meldung>
-  printf 'state=%s\nmsg=%s\nhandy=%s\nmulti=1\nfollow=1\nmanual=%s\nversion=%s\nwidth=%s\nheight=%s\ndpi=%s\nt=%s\n' "$1" "$2" "$N" "$MANUAL" "$VER" "$W" "$H" "$DPI" "$(date +%s)" > "$STF.tmp"
-  chmod 644 "$STF.tmp"; mv -f "$STF.tmp" "$STF"; echo "  Handy $N: $2"
+  printf 'state=%s\nmsg=%s\nhandy=%s\nmulti=1\nfollow=1\nmanual=%s\nversion=%s\nwidth=%s\nheight=%s\ndpi=%s\nt=%s\n' "$1" "$2" "$N" "$MANUAL" "$VER" "$W" "$H" "$DPI" "$(date +%s)" | put "${STF##*/}"; echo "  Handy $N: $2"
 }
 ok_num() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= $2 && $1 <= $3 )); }
 start() {
@@ -174,9 +224,9 @@ if [[ "${1:-}" == follow ]]; then
   #  - Herzschlag juenger als 90 s: AMP laeuft -> alle Handys starten (ausser von Hand ausgeschaltete).
   #    Neue App-Version (AMP-Update): Android-Images neu laden, Container mit neuem Image neu anlegen (Daten bleiben).
   #  - Aelter oder fehlt: AMP ist gestoppt oder abgestuerzt/gekillt -> alle Handys beenden (Apps und Daten bleiben).
-  exec 9>"$CTL/lock"; flock -n 9 || exit 0
+  exec 9>/run/jarvis-android-ctl.lock; flock -n 9 || exit 0
   age=99999; ver=""
-  if [[ -f "$CTL/alive" ]]; then
+  if [[ -f "$CTL/alive" && ! -L "$CTL/alive" ]]; then
     age=$(( $(date +%s) - $(stat -c %Y "$CTL/alive") ))
     ver="$(head -c 100 "$CTL/alive" | tr -cd 'A-Za-z0-9._-')"
   fi
@@ -208,15 +258,16 @@ if [[ "${1:-}" == follow ]]; then
       MANUAL=0; start || true
     fi
   done
-  (( age <= 90 )) && [[ -n "$ver" ]] && echo "$ver" > "$CTL/.amp-version"
+  (( age <= 90 )) && [[ -n "$ver" ]] && echo "$ver" | put .amp-version
   exit 0
 fi
 if [[ "${1:-}" == request ]]; then
-  exec 9>"$CTL/lock"; flock 9   # nicht gleichzeitig mit "follow"
+  exec 9>/run/jarvis-android-ctl.lock; flock 9   # nicht gleichzeitig mit "follow"
   # Alle Auftraege abarbeiten, auch die, die waehrend der Arbeit dazukommen
   while :; do
     found=0
     for f in "$CTL/request" "$CTL"/request-[1-5]; do
+      [[ -L "$f" ]] && { rm -f "$f"; continue; }
       [[ -f "$f" ]] || continue
       found=1
       n=1; [[ "$f" == "$CTL"/request-* ]] && n="${f##*-}"
@@ -280,8 +331,8 @@ echo "  Umschalter ist eingerichtet."
 echo "[3/3] Android starten"
 if /usr/local/sbin/jarvis-android-ctl; then
   echo
-  echo "Fertig. Android ist gestartet. Jetzt im Jarvis-HUD: Funktionen > Android > Einrichten > Neu verbinden."
-  echo "Version und Bildschirmgroesse stellst du ab jetzt im HUD um (Android > Einrichten)."
+  echo "Fertig. Android ist gestartet. Im Jarvis-HUD: Funktionen > Android (verbindet sich selbst)."
+  echo "Version, Bildschirm und weitere Handys stellst du ab jetzt im HUD um (Android > Handys)."
   if (( RESTART_OTHERS )); then   # weitere Handys, die vor dem Neuladen liefen, wieder starten
     for i in 2 3 4 5; do
       [[ -f /etc/jarvis-android-$i.env ]] && ! grep -q '^state=stopped' "$CTL/status-$i" 2>/dev/null && { /usr/local/sbin/jarvis-android-ctl "$i" || true; }
