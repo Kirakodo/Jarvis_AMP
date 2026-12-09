@@ -1509,7 +1509,8 @@ async def _forward_services(request: Request, call_next):
         async with httpx.AsyncClient(timeout=90.0, verify=_backend_verify()) as c:
             r = await c.request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
                                 content=await request.body(), headers=headers)
-        return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
+        return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"),
+                        headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h")})  # Windows-Bildschirm
     except httpx.HTTPError:
         return JSONResponse({"detail": "Server nicht erreichbar"}, status_code=502)
 
@@ -21072,6 +21073,1805 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy: Ver
             await _sc_stop()
         return say(r.get("fehler") or f"Ich stelle das Android-Handy auf Android {int(v)} um. Das dauert ein bis drei Minuten.")
     return await _and_prev_phase2b(text, dev)
+
+
+# =====================================================================
+# Windows-PCs (Simulation auf dem Server): bis zu 5 Windows-PCs als Docker-Container (dockur/windows, QEMU mit KVM).
+# Einrichtung einmalig als root: server/windows/windows-setup.sh (Umschalter jarvis-windows-ctl, wie beim Android-Handy).
+# Bildschirm: Jarvis spricht selbst VNC mit dem PC (Bild als JPEG, Maus und Tastatur mit echten Tastencodes).
+# Apps, Befehle, Oberflächen-Text: über den kleinen Jarvis-Agenten in Windows (PowerShell, Port 8770, mit Schlüssel).
+# Lizenz: nur Microsoft-Testversionen (90 bzw. 180 Tage), danach "Zurücksetzen" (löscht alles von diesem PC).
+# Alles geht auch per Sprache und als Werkzeug für den Agenten, ohne Fenster.
+# =====================================================================
+import struct as _struct
+
+WIN_CTL_DIR = Path(os.environ.get("JARVIS_WINDOWS_CTL", "/var/lib/jarvis-windows-ctl"))
+WIN_MAX = 5
+WIN_SETUP_URL = "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows/windows-setup.sh"
+WIN_AGENT_FILE = HERE.parent / "windows" / "agent.ps1"
+WIN_VERSIONS = [
+    {"id": "11e", "n": "Windows 11 Enterprise", "tage": 90, "gb": 6.6},
+    {"id": "11l", "n": "Windows 11 LTSC (schlank, ohne Store)", "tage": 90, "gb": 4.7},
+    {"id": "10e", "n": "Windows 10 Enterprise", "tage": 90, "gb": 5.2},
+    {"id": "10l", "n": "Windows 10 LTSC (schlank, ohne Store)", "tage": 90, "gb": 4.6},
+    {"id": "2025", "n": "Windows Server 2025", "tage": 180, "gb": 7.6},
+    {"id": "2022", "n": "Windows Server 2022", "tage": 180, "gb": 6.0},
+    {"id": "2019", "n": "Windows Server 2019", "tage": 180, "gb": 5.3},
+]
+WIN_SIZES = [
+    {"id": "mini", "n": "Mini (1 Kern, 2 GB RAM, 32 GB)", "cpus": 1, "ram": 2, "disk": 32},
+    {"id": "klein", "n": "Klein (2 Kerne, 4 GB RAM, 64 GB)", "cpus": 2, "ram": 4, "disk": 64},
+    {"id": "mittel", "n": "Mittel (4 Kerne, 8 GB RAM, 96 GB)", "cpus": 4, "ram": 8, "disk": 96},
+    {"id": "gross", "n": "Groß (6 Kerne, 12 GB RAM, 128 GB)", "cpus": 6, "ram": 12, "disk": 128},
+]
+WIN_SCREENS = ["1024x768", "1280x720", "1280x800", "1366x768", "1600x900", "1920x1080", "2560x1440"]
+_WIN_PORTS = {"vnc": (5900, 45900), "agent": (8770, 45870)}
+
+
+class WinError(RuntimeError):
+    pass
+
+
+def _win_ver(v: str) -> dict:
+    return next((x for x in WIN_VERSIONS if x["id"] == v), {"id": v, "n": f"Windows {v}", "tage": 90, "gb": 6})
+
+
+def _win_read(name: str) -> dict:
+    out = {}
+    try:
+        for ln in (WIN_CTL_DIR / name).read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                out[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return out
+
+
+def _win_conf() -> dict:
+    c = _kv_get("windows", {}) or {}
+    return {"namen": {str(k): str(v) for k, v in (c.get("namen") or {}).items()}, "standard": int(c.get("standard") or 0),
+            "hosts": str(c.get("hosts") or os.environ.get("JARVIS_WINDOWS_HOSTS", "jarvis-win{n}, 127.0.0.1, 172.17.0.1"))}
+
+
+def _win_save(**kw) -> None:
+    c = _kv_get("windows", {}) or {}
+    c.update(kw)
+    _kv_set("windows", c)
+
+
+def win_installed() -> bool:
+    return WIN_CTL_DIR.is_dir() and os.access(WIN_CTL_DIR, os.W_OK)
+
+
+def win_host() -> dict:
+    """Machbarkeit: KVM, Kerne, RAM, Platte. Vom Umschalter (root, genau) oder selbst gelesen (Näherung)."""
+    h = _win_read("host")
+    if h:
+        h["quelle"] = "server"
+        return h
+    out = {"quelle": "selbst", "kvm": "ja" if os.path.exists("/dev/kvm") else "unbekannt"}
+    try:
+        txt = Path("/proc/cpuinfo").read_text(errors="replace")
+        out["virt"] = str(len(_re.findall(r"\b(?:vmx|svm)\b", txt)))
+    except OSError:
+        pass
+    try:
+        out["cpus"] = str(os.cpu_count() or 0)
+        vm = psutil.virtual_memory()
+        out["ram_gb"], out["ram_frei_gb"] = str(int(vm.total / 2**30)), str(int(vm.available / 2**30))
+        out["disk_frei_gb"] = str(int(_shutil.disk_usage("/").free / 2**30))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def win_pc(n: int) -> dict:
+    st = _win_read(f"pc{n}.status")
+    if not st:
+        return {}
+    v = _win_ver(st.get("version", ""))
+    name = _win_conf()["namen"].get(str(n)) or f"PC {n}"
+    return {"pc": n, "name": name, **st, "version_name": v["n"], "test_tage": v["tage"], "laeuft": st.get("laeuft") == "ja"}
+
+
+def win_pcs() -> list[dict]:
+    return [p for p in (win_pc(n) for n in range(1, WIN_MAX + 1)) if p]
+
+
+def win_pick(n=None, text: str = "") -> int:
+    """Welcher PC ist gemeint? Zahl, Name oder Standard (erster laufender)."""
+    try:
+        if n not in (None, "", 0) and 1 <= int(n) <= WIN_MAX:
+            return int(n)
+    except (TypeError, ValueError):
+        q = _pc_norm(str(n))
+        for k, v in _win_conf()["namen"].items():
+            if q and q in _pc_norm(v):
+                return int(k)
+        m = _re.search(r"\d", str(n))
+        if m and 1 <= int(m.group()) <= WIN_MAX:
+            return int(m.group())
+    if text:
+        low = _pc_norm(text)
+        for k, v in _win_conf()["namen"].items():
+            if _pc_norm(v) and _pc_norm(v) in low:
+                return int(k)
+        m = _re.search(r"\b(?:pc|rechner|computer|vm|nummer|nr)\s*(\d)\b", low)
+        if m and 1 <= int(m.group(1)) <= WIN_MAX:
+            return int(m.group(1))
+        words = {"eins": 1, "ersten": 1, "erste": 1, "zwei": 2, "zweiten": 2, "zweite": 2, "drei": 3, "dritten": 3, "dritte": 3,
+                 "vier": 4, "vierten": 4, "vierte": 4, "funf": 5, "fuenf": 5, "funften": 5, "fuenften": 5, "funfte": 5}
+        for w, num in words.items():
+            if _re.search(r"\b" + w + r"\b", low):
+                return num
+    pcs = win_pcs()
+    std = _win_conf()["standard"]
+    if std and any(p["pc"] == std for p in pcs):
+        return std
+    run = [p["pc"] for p in pcs if p["laeuft"]]
+    return run[0] if run else (pcs[0]["pc"] if pcs else 1)
+
+
+def win_ctl(action: str, n: int, **kw) -> dict:
+    """Auftrag an den Umschalter (root) schreiben: create, start, stop, restart, reset, delete, host."""
+    if not win_installed():
+        return {"fehler": "Die Windows-PCs sind auf dem Server noch nicht eingerichtet. Bitte das Einrichtungs-Skript einmal als root "
+                          "ausführen (Fenster Windows → Einrichten)."}
+    if action not in ("create", "start", "stop", "restart", "reset", "delete", "host"):
+        return {"fehler": "Unbekannte Aktion"}
+    if action != "host":
+        if not 1 <= int(n) <= WIN_MAX:
+            return {"fehler": f"Es gibt nur PC 1 bis {WIN_MAX}."}
+        st = _win_read(f"pc{n}.status")
+        if action != "create" and not st:
+            return {"fehler": f"PC {n} gibt es noch nicht."}
+        if st.get("state") == "working" and time.time() - float(st.get("t") or 0) < 900:
+            return {"fehler": f"PC {n} wird gerade schon umgestellt. Bitte kurz warten."}
+    lines = [f"action={action}", f"pc={int(n)}"] + [f"{k}={v}" for k, v in kw.items() if v not in (None, "")]
+    tmp = WIN_CTL_DIR / f".tmp-{_secrets.token_hex(4)}"
+    tmp.write_text("\n".join(lines) + f"\nt={int(time.time())}\n", encoding="utf-8")
+    os.replace(tmp, WIN_CTL_DIR / f"req-{int(time.time() * 1000)}-{_secrets.token_hex(2)}")
+    _win_agents.pop(int(n), None)
+    v = _win_vnc.pop(int(n), None)
+    if v and action in ("stop", "restart", "reset", "delete", "create"):
+        v.close()
+    elif v:
+        _win_vnc[int(n)] = v
+    return {"ok": True, "pc": n, "aktion": action}
+
+
+def win_create(n: int = 0, version: str = "", groesse: str = "", ram=None, cpus=None, disk=None, aufloesung: str = "",
+               sprache: str = "", neu: bool = False) -> dict:
+    """PC anlegen oder Einstellungen ändern. n=0: nächster freier Platz."""
+    if not n:
+        used = {p["pc"] for p in win_pcs()}
+        free = [i for i in range(1, WIN_MAX + 1) if i not in used]
+        if not free:
+            return {"fehler": f"Es gibt schon {WIN_MAX} Windows-PCs. Erst einen löschen."}
+        n = free[0]
+    kw: dict = {}
+    if version:
+        v = str(version).lower().replace("windows", "").replace(" ", "").replace("server", "")
+        v = {"11": "11e", "10": "10e", "11ltsc": "11l", "10ltsc": "10l", "11enterprise": "11e", "10enterprise": "10e"}.get(v, v)
+        if v not in [x["id"] for x in WIN_VERSIONS]:
+            return {"fehler": "Diese Windows-Version gibt es hier nicht. Möglich: " + ", ".join(x["n"] for x in WIN_VERSIONS)}
+        kw["version"] = v
+    if groesse:
+        s = next((x for x in WIN_SIZES if x["id"] == _pc_norm(groesse).replace(" ", "")), None)
+        if not s:
+            return {"fehler": "Größe: " + ", ".join(x["n"] for x in WIN_SIZES) + " oder RAM/Kerne/Platte einzeln."}
+        kw.update(ram=s["ram"], cpus=s["cpus"], disk=s["disk"])
+    for k, val, lo, hi in (("ram", ram, 1, 256), ("cpus", cpus, 1, 64), ("disk", disk, 16, 4096)):
+        if val not in (None, "", 0):
+            try:
+                iv = int(float(str(val).replace(",", ".")))
+            except ValueError:
+                return {"fehler": f"{k}: Zahl erwartet"}
+            if not lo <= iv <= hi:
+                return {"fehler": f"{k} muss zwischen {lo} und {hi} liegen."}
+            kw[k] = iv
+    if aufloesung:
+        m = _re.search(r"(\d{3,4})\s*[x×*]\s*(\d{3,4})", str(aufloesung))
+        if not m:
+            return {"fehler": "Auflösung wie 1920x1080 angeben."}
+        kw["width"], kw["height"] = m.group(1), m.group(2)
+    if sprache:
+        kw["lang"] = "English" if _pc_norm(sprache).startswith(("en", "eng")) else "German"
+    if neu:
+        kw["neu"] = 1
+    if "ram" in kw:
+        h = win_host()
+        try:
+            others = sum(int(p.get("ram") or 0) for p in win_pcs() if p["laeuft"] and p["pc"] != n)
+            if others + kw["ram"] + 2 > int(h.get("ram_gb") or 0) > 0:
+                return {"fehler": f"Zu wenig RAM: Dieser PC braucht {kw['ram']} GB, andere laufende PCs nutzen {others} GB, "
+                                  f"der Server hat {h.get('ram_gb')} GB (2 GB bleiben für Jarvis)."}
+        except ValueError:
+            pass
+    r = win_ctl("create", n, **kw)
+    if r.get("ok"):
+        r["pc"] = n
+    return r
+
+
+# ---------------- Agent in Windows (PowerShell über HTTP) ----------------
+_win_agents: dict = {}   # pc -> "host:port" der zuletzt funktionierenden Adresse
+_win_locks: dict = {}
+
+
+def _win_addrs(n: int, kind: str) -> list[tuple[str, int]]:
+    inner, base = _WIN_PORTS[kind]
+    out = []
+    for h in [x.strip() for x in _win_conf()["hosts"].replace(";", ",").split(",") if x.strip()]:
+        h = h.replace("{n}", str(n))
+        out.append((h, inner) if h.startswith("jarvis-win") else (h, base + n))
+    return out
+
+
+def _win_token(n: int) -> str:
+    try:
+        return (WIN_CTL_DIR / f"pc{n}.token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+async def _win_agent_req(n: int, method: str, path: str, timeout: float = 30.0, **kw) -> httpx.Response:
+    tok = _win_token(n)
+    if not tok:
+        raise WinError(f"PC {n} ist nicht eingerichtet (kein Schlüssel). Im Fenster Windows → PC anlegen.")
+    addrs = _win_addrs(n, "agent")
+    if _win_agents.get(n):
+        addrs.sort(key=lambda a: f"{a[0]}:{a[1]}" != _win_agents[n])
+    errs = []
+    for host, port in addrs:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=4.0)) as c:
+                r = await c.request(method, f"http://{host}:{port}{path}", headers={"X-Jarvis-Token": tok}, **kw)
+        except httpx.ConnectError as exc:
+            errs.append(f"{host}:{port}: {str(exc)[:80]}")
+            continue
+        except httpx.TimeoutException:
+            raise WinError(f"PC {n} antwortet nicht rechtzeitig.") from None
+        except httpx.HTTPError as exc:
+            errs.append(f"{host}:{port}: {str(exc)[:80]}")
+            continue
+        if r.status_code == 403:
+            raise WinError(f"PC {n}: Der Agent kennt den Schlüssel nicht (PC zurücksetzen hilft).")
+        _win_agents[n] = f"{host}:{port}"
+        return r
+    _win_agents.pop(n, None)
+    st = win_pc(n)
+    if not st:
+        raise WinError(f"PC {n} gibt es noch nicht.")
+    if not st["laeuft"]:
+        raise WinError(f"PC {n} ist ausgeschaltet. Sag „Starte Windows-PC {n}“.")
+    if st.get("state") == "installing":
+        raise WinError(f"Auf PC {n} wird Windows noch installiert (20–40 Minuten). Den Fortschritt siehst du im Bildschirm.")
+    raise WinError(f"PC {n}: Windows ist noch nicht bereit (startet oder der Jarvis-Agent läuft nicht). " + ("; ".join(errs[:2]) if errs else ""))
+
+
+async def win_ps(n: int, script: str, timeout: int = 60) -> str:
+    """PowerShell-Skript auf PC n ausführen (in der Sitzung des Benutzers) und die Ausgabe zurückgeben."""
+    lock = _win_locks.setdefault(n, asyncio.Lock())
+    async with lock:
+        r = await _win_agent_req(n, "POST", "/ps", timeout=timeout + 15, json={"script": script, "timeout": timeout})
+    try:
+        j = r.json()
+    except ValueError:
+        raise WinError(f"PC {n}: unerwartete Antwort vom Agenten") from None
+    out, err = str(j.get("out") or ""), str(j.get("err") or "")
+    if j.get("rc") == 124:
+        raise WinError(f"PC {n}: Befehl dauerte zu lange ({timeout} s).")
+    if j.get("rc") and not out.strip():
+        raise WinError((err.strip() or f"Fehler (Code {j.get('rc')})")[:400])
+    return out
+
+
+def _win_json(txt: str):
+    txt = (txt or "").strip()
+    i = min([x for x in (txt.find("["), txt.find("{")) if x >= 0], default=-1)
+    if i < 0:
+        return []
+    try:
+        d = _json.loads(txt[i:])
+    except ValueError:
+        return []
+    return d if isinstance(d, list) else [d]
+
+
+def _psq(s: str) -> str:
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+async def win_ping(n: int) -> dict:
+    r = await _win_agent_req(n, "GET", "/ping", timeout=6)
+    return r.json()
+
+
+_PS_INFO = r"""
+$os = Get-CimInstance Win32_OperatingSystem
+Add-Type -AssemblyName System.Windows.Forms
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$lic = Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL AND ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f'" -ErrorAction SilentlyContinue | Select-Object -First 1
+[pscustomobject]@{ name = $os.Caption; version = $os.Version; build = $os.BuildNumber; rechner = $env:COMPUTERNAME; benutzer = $env:USERNAME
+  laeuft_seit_min = [int]((Get-Date) - $os.LastBootUpTime).TotalMinutes; ram_gb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
+  ram_frei_gb = [math]::Round($os.FreePhysicalMemory / 1MB, 1); breite = $b.Width; hoehe = $b.Height
+  rest_min = $(if ($lic) { [int]$lic.GracePeriodRemaining } else { $null }); lizenz = $(if ($lic) { $lic.Description } else { '' })
+  winget = [bool](Get-Command winget -ErrorAction SilentlyContinue); choco = [bool](Get-Command choco -ErrorAction SilentlyContinue)
+  platte_frei_gb = [math]::Round((Get-PSDrive C).Free / 1GB, 1) } | ConvertTo-Json -Compress
+"""
+
+_PS_APPS = r"""
+$a = @(Get-StartApps | Where-Object { $_.Name -and $_.Name -notmatch '^(Uninstall|Deinstall)' } | Sort-Object Name -Unique | Select-Object Name, AppID)
+ConvertTo-Json -InputObject $a -Compress
+"""
+
+_PS_PROGRAMS = r"""
+$k = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+$p = @(Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and -not $_.SystemComponent -and -not $_.ParentKeyName } |
+  Sort-Object DisplayName -Unique | Select-Object @{n='name';e={$_.DisplayName}}, @{n='version';e={$_.DisplayVersion}}, @{n='hersteller';e={$_.Publisher}},
+  @{n='quiet';e={$_.QuietUninstallString}}, @{n='uninst';e={$_.UninstallString}}, @{n='id';e={$_.PSChildName}})
+ConvertTo-Json -InputObject $p -Compress
+"""
+
+_PS_WINDOWS = r"""
+$w = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | Select-Object Id, ProcessName, MainWindowTitle)
+ConvertTo-Json -InputObject $w -Compress
+"""
+
+_PS_UI = r"""
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public class JFg { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }
+'@
+$h = [JFg]::GetForegroundWindow()
+$out = New-Object System.Collections.ArrayList
+$title = ''
+if ($h -ne [IntPtr]::Zero) {
+  $root = [Windows.Automation.AutomationElement]::FromHandle($h)
+  $title = $root.Current.Name
+  $all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  foreach ($e in $all) {
+    if ($out.Count -ge 400 -or $sw.ElapsedMilliseconds -gt 8000) { break }
+    try {
+      $c = $e.Current
+      if ($c.IsOffscreen) { continue }
+      $n = $c.Name; if (-not $n) { continue }
+      $r = $c.BoundingRectangle
+      if ($r.Width -le 0 -or $r.Height -le 0) { continue }
+      $val = ''
+      try { $vp = $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern); $val = $vp.Current.Value } catch {}
+      [void]$out.Add([pscustomobject]@{ n = $n; t = $c.ControlType.ProgrammaticName -replace '^ControlType\.', ''; x = [int]($r.X + $r.Width / 2); y = [int]($r.Y + $r.Height / 2); v = $val; on = $c.IsEnabled })
+    } catch {}
+  }
+}
+[pscustomobject]@{ fenster = $title; elemente = $out } | ConvertTo-Json -Compress -Depth 4
+"""
+
+_WIN_CLICKABLE = {"Button", "MenuItem", "ListItem", "TabItem", "Hyperlink", "CheckBox", "RadioButton", "TreeItem", "SplitButton", "ComboBox", "DataItem"}
+
+
+async def win_info(n: int) -> dict:
+    d = _win_json(await win_ps(n, _PS_INFO, 40))
+    return d[0] if d else {}
+
+
+async def win_apps(n: int) -> list[dict]:
+    return [{"name": a.get("Name", ""), "id": a.get("AppID", "")} for a in _win_json(await win_ps(n, _PS_APPS, 40)) if a.get("Name")]
+
+
+async def win_programs(n: int) -> list[dict]:
+    return [p for p in _win_json(await win_ps(n, _PS_PROGRAMS, 40)) if p.get("name")]
+
+
+async def win_windows(n: int) -> list[dict]:
+    return [{"id": w.get("Id"), "prozess": w.get("ProcessName"), "titel": w.get("MainWindowTitle")} for w in _win_json(await win_ps(n, _PS_WINDOWS, 30))]
+
+
+async def win_ui(n: int) -> dict:
+    d = _win_json(await win_ps(n, _PS_UI, 40))
+    d = d[0] if d else {}
+    el = d.get("elemente") or []
+    if isinstance(el, dict):
+        el = [el]
+    return {"fenster": d.get("fenster") or "", "elemente": el}
+
+
+def _win_ui_text(ui: dict, limit: int = 4000) -> str:
+    lines, seen = [], set()
+    for e in ui.get("elemente", []):
+        t = str(e.get("n") or "").strip()
+        v = str(e.get("v") or "").strip()
+        s = t + (f": {v}" if v and v != t else "")
+        if s and s not in seen:
+            seen.add(s)
+            lines.append(f"[{e.get('t')}] {s}" if e.get("t") in _WIN_CLICKABLE else s)
+    out = (f"Fenster: {ui.get('fenster')}\n" if ui.get("fenster") else "") + "\n".join(lines)
+    return out[:limit]
+
+
+async def _win_find_app(n: int, q: str) -> dict | None:
+    q = (q or "").strip().strip("„“\"'")
+    if not q:
+        return None
+    apps = await win_apps(n)
+    hit = next((a for a in apps if _pc_norm(a["name"]) == _pc_norm(q)), None)
+    return hit or _pc_best(q, [(a["name"], a) for a in apps])
+
+
+_WIN_EXE = {"editor": "notepad", "notepad": "notepad", "rechner": "calc", "taschenrechner": "calc", "paint": "mspaint", "explorer": "explorer",
+            "datei explorer": "explorer", "cmd": "cmd", "eingabeaufforderung": "cmd", "powershell": "powershell", "task manager": "taskmgr",
+            "taskmanager": "taskmgr", "systemsteuerung": "control", "einstellungen": "ms-settings:", "edge": "msedge", "registrierungs editor": "regedit"}
+
+
+async def win_open(n: int, app: str) -> dict:
+    a = await _win_find_app(n, app)
+    if a and _difflib.SequenceMatcher(None, _pc_norm(a["name"]), _pc_norm(app)).ratio() > 0.45 or a and _pc_norm(app) in _pc_norm(a["name"]):
+        await win_ps(n, f"Start-Process ('shell:AppsFolder\\' + {_psq(a['id'])})", 30)
+        return {"ok": True, "app": a["name"], "pc": n}
+    exe = _WIN_EXE.get(_pc_norm(app))
+    if exe or _re.fullmatch(r"[\w.\-:]+", app or ""):
+        await win_ps(n, f"Start-Process {_psq(exe or app)}", 30)
+        return {"ok": True, "app": app, "pc": n}
+    return {"fehler": f"Ein Programm „{app}“ finde ich auf PC {n} nicht."}
+
+
+async def win_close(n: int, app: str) -> dict:
+    """Programm schließen (erst freundlich, nach 4 s hart). "alle" = alle Fenster außer Explorer."""
+    if _pc_norm(app) in ("alle", "alles", "alle apps", "alle programme", "alle fenster"):
+        script = (r"$p = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -notin 'explorer','powershell','ShellExperienceHost',"
+                  r"'StartMenuExperienceHost','SearchHost','TextInputHost' }; $p | ForEach-Object { [void]$_.CloseMainWindow() }; Start-Sleep 4; "
+                  r"$p | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue; $p.Count")
+        out = await win_ps(n, script, 30)
+        return {"ok": True, "geschlossen": int(_re.sub(r"\D", "", out) or 0)}
+    wins = await win_windows(n)
+    q = _pc_norm(app)
+    hit = [w for w in wins if q and (q in _pc_norm(w["titel"]) or q in _pc_norm(w["prozess"]))]
+    if not hit:
+        best = _pc_best(app, [(w["titel"], w) for w in wins] + [(w["prozess"], w) for w in wins])
+        hit = [best] if best else []
+    if not hit:
+        return {"fehler": f"„{app}“ ist auf PC {n} nicht offen."}
+    ids = ",".join(str(int(w["id"])) for w in hit)
+    await win_ps(n, f"$p = Get-Process -Id {ids} -ErrorAction SilentlyContinue; $p | ForEach-Object {{ [void]$_.CloseMainWindow() }}; Start-Sleep 4; "
+                    "$p | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue", 30)
+    return {"ok": True, "geschlossen": [w["titel"] for w in hit]}
+
+
+def _winget_table(txt: str) -> list[dict]:
+    """Tabelle von "winget search" lesen (Spalten über die Position der Überschriften, sprachunabhängig)."""
+    lines = [ln.split("\r")[-1].rstrip() for ln in txt.splitlines()]
+    for i, ln in enumerate(lines):
+        if _re.fullmatch(r"-{10,}", ln.strip()) and i > 0:
+            head = lines[i - 1]
+            starts = [m.start() for m in _re.finditer(r"\S+", head)]
+            if len(starts) < 3:
+                return []
+            out = []
+            for row in lines[i + 1:]:
+                if not row.strip() or len(row) < starts[2]:
+                    continue
+                cols = [row[s:e].strip() for s, e in zip(starts, starts[1:] + [len(row) + 1])]
+                out.append({"name": cols[0], "id": cols[1], "version": cols[2], "quelle": cols[3] if len(cols) > 3 else ""})
+            return out
+    return []
+
+
+async def win_search(n: int, q: str) -> dict:
+    info = await win_ps(n, "[bool](Get-Command winget -ErrorAction SilentlyContinue)", 20)
+    if "True" in info:
+        out = await win_ps(n, f"winget search --accept-source-agreements --disable-interactivity -- {_psq(q)} 2>&1 | Out-String -Width 400", 90)
+        return {"quelle": "winget", "treffer": _winget_table(out)[:25]}
+    out = await win_ps(n, "if (-not (Get-Command choco -ErrorAction SilentlyContinue)) { 'NOCHOCO' } else { choco search " + _psq(q) + " --limit-output 2>&1 }", 90)
+    if "NOCHOCO" in out:
+        return {"quelle": "choco", "treffer": [], "hinweis": "Auf dieser Windows-Version gibt es kein winget. Beim ersten Installieren richtet Jarvis Chocolatey ein."}
+    hits = []
+    for ln in out.splitlines():
+        if "|" in ln:
+            pid, ver = ln.split("|", 1)
+            hits.append({"name": pid, "id": pid, "version": ver.strip(), "quelle": "choco"})
+    return {"quelle": "choco", "treffer": hits[:25]}
+
+
+async def win_install(n: int, q: str, pid: str = "") -> dict:
+    """Programm installieren: winget (Windows 10/11), sonst Chocolatey (LTSC/Server)."""
+    q = (q or pid or "").strip()
+    if not q:
+        return {"fehler": "Welches Programm?"}
+    s = {"treffer": []} if pid else await win_search(n, q)
+    if not pid:
+        hits = s.get("treffer") or []
+        exact = next((h for h in hits if _pc_norm(h["name"]) == _pc_norm(q) or _pc_norm(h["id"]) == _pc_norm(q)), None)
+        best = exact or _pc_best(q, [(h["name"], h) for h in hits])
+        pid = (best or {}).get("id", "") if hits else ""
+        if not pid and s.get("quelle") == "winget":
+            return {"fehler": f"„{q}“ gibt es bei winget nicht. Anderen Namen versuchen oder die Installationsdatei hochladen."}
+        pid = pid or q
+    if s.get("quelle", "winget") == "winget" and "True" in await win_ps(n, "[bool](Get-Command winget -ErrorAction SilentlyContinue)", 20):
+        out = await win_ps(n, f"winget install --id {_psq(pid)} -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 "
+                              "| Out-String -Width 300; 'RC=' + $LASTEXITCODE", 1500)
+        rc = _re.search(r"RC=(-?\d+)", out)
+        if rc and rc.group(1) not in ("0", "-1978335189"):  # -1978335189 = schon installiert
+            tail = [ln.split("\r")[-1] for ln in out.splitlines() if ln.strip() and not ln.startswith("RC=")][-3:]
+            return {"fehler": f"winget: Installation von {pid} ging nicht. " + " ".join(tail)[:300]}
+        return {"ok": True, "app": pid, "quelle": "winget", "pc": n}
+    script = (r"if (-not (Get-Command choco -ErrorAction SilentlyContinue)) { Set-ExecutionPolicy Bypass -Scope Process -Force; "
+              r"[Net.ServicePointManager]::SecurityProtocol = 3072; iex ((New-Object Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1')) | Out-Null; "
+              r"$env:Path += ';C:\ProgramData\chocolatey\bin' }; choco install " + _psq(pid) + " -y --no-progress 2>&1 | Select-Object -Last 4 | Out-String; 'RC=' + $LASTEXITCODE")
+    out = await win_ps(n, script, 1500)
+    rc = _re.search(r"RC=(-?\d+)", out)
+    if rc and rc.group(1) not in ("0", "3010"):
+        return {"fehler": "Chocolatey: " + out.replace(rc.group(0), "").strip()[-300:]}
+    return {"ok": True, "app": pid, "quelle": "choco", "pc": n}
+
+
+async def win_uninstall(n: int, name: str) -> dict:
+    progs = await win_programs(n)
+    p = next((x for x in progs if _pc_norm(x["name"]) == _pc_norm(name)), None) or _pc_best(name, [(x["name"], x) for x in progs])
+    if not p:
+        return {"fehler": f"„{name}“ ist auf PC {n} nicht installiert."}
+    cmd = p.get("quiet") or ""
+    guid = _re.search(r"\{[0-9A-Fa-f-]{36}\}", p.get("uninst") or "") or _re.fullmatch(r"\{[0-9A-Fa-f-]{36}\}", p.get("id") or "")
+    if not cmd and guid:
+        cmd = f"msiexec.exe /x {guid.group(0)} /qn /norestart"
+    if cmd:
+        out = await win_ps(n, f"cmd.exe /c {_psq(cmd)} 2>&1 | Out-String; 'RC=' + $LASTEXITCODE", 900)
+    else:
+        out = await win_ps(n, f"winget uninstall --name {_psq(p['name'])} -e --silent --accept-source-agreements --disable-interactivity 2>&1 | Out-String; "
+                              "'RC=' + $LASTEXITCODE", 900)
+    rc = _re.search(r"RC=(-?\d+)", out)
+    if rc and rc.group(1) not in ("0", "3010", "1605"):
+        return {"fehler": f"Deinstallation von {p['name']} ging nicht (Code {rc.group(1)}). Notfalls im Bildschirm über Einstellungen → Apps."}
+    return {"ok": True, "app": p["name"]}
+
+
+async def win_upload(n: int, data: bytes, name: str) -> dict:
+    name = _re.sub(r"[^\w.\- ]", "_", name or "datei.bin")[:120]
+    r = await _win_agent_req(n, "POST", f"/upload?name={_quote(name)}", timeout=600, content=data)
+    path = r.json().get("pfad", "")
+    low = name.lower()
+    if low.endswith(".msi"):
+        out = await win_ps(n, f"Start-Process msiexec.exe -ArgumentList '/i', {_psq(path)}, '/qn', '/norestart' -Wait -PassThru | ForEach-Object {{ 'RC=' + $_.ExitCode }}", 1200)
+        ok = _re.search(r"RC=(0|3010)\b", out)
+        return {"ok": True, "pfad": path, "installiert": True} if ok else {"fehler": f"MSI-Installation ging nicht ({out.strip()[-80:]})", "pfad": path}
+    if low.endswith(".exe"):
+        await win_ps(n, f"Start-Process {_psq(path)}", 30)
+        return {"ok": True, "pfad": path, "gestartet": True, "hinweis": "Installationsprogramm läuft: im Bildschirm fertig klicken."}
+    return {"ok": True, "pfad": path}
+
+
+async def win_resolution(n: int, w: int, h: int) -> dict:
+    script = r"""
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public class JRes {
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Ansi)]
+ public struct DM { [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string dmDeviceName; public short dmSpecVersion; public short dmDriverVersion;
+  public short dmSize; public short dmDriverExtra; public int dmFields; public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation;
+  public int dmDisplayFixedOutput; public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
+  [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string dmFormName; public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth;
+  public int dmPelsHeight; public int dmDisplayFlags; public int dmDisplayFrequency; public int dmICMMethod; public int dmICMIntent; public int dmMediaType;
+  public int dmDitherType; public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight; }
+ [DllImport("user32.dll")] public static extern int EnumDisplaySettings(string d, int m, ref DM dm);
+ [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DM dm, int f);
+ public static int Set(int w, int h) { DM dm = new DM(); dm.dmSize = (short)Marshal.SizeOf(typeof(DM)); EnumDisplaySettings(null, -1, ref dm);
+  dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000; return ChangeDisplaySettings(ref dm, 1); }
+}
+'@
+[JRes]::Set(%W%, %H%)
+""".replace("%W%", str(int(w))).replace("%H%", str(int(h)))
+    out = (await win_ps(n, script, 30)).strip()
+    if out.endswith("0"):
+        return {"ok": True, "aufloesung": f"{w}×{h}"}
+    return {"fehler": f"Windows nimmt {w}×{h} nicht an (Code {out[-3:]}). Andere Auflösung versuchen."}
+
+
+async def win_crashes(n: int, since: float) -> list[str]:
+    t = _dt.datetime.fromtimestamp(since).strftime("%Y-%m-%dT%H:%M:%S")
+    out = await win_ps(n, "$e = @(Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1002; StartTime=[datetime]'" + t + "'} -ErrorAction SilentlyContinue | "
+                          "Select-Object -First 20 | ForEach-Object { ($(if ($_.Id -eq 1002) {'Hängt: '} else {'Absturz: '}) + (($_.Message -split \"`n\")[0]).Trim()) }); "
+                          "ConvertTo-Json -InputObject $e -Compress", 30)
+    return [str(x)[:200] for x in _win_json(out) if x]
+
+
+async def win_type(n: int, text: str) -> dict:
+    """Text eintippen: über die Zwischenablage (alle Zeichen, Umlaute) und Strg+V; ohne Agent Taste für Taste."""
+    try:
+        await win_ps(n, f"Set-Clipboard -Value {_psq(text)}", 20)
+        await win_keys(n, "strg+v")
+        return {"ok": True}
+    except WinError:
+        v = await win_vnc(n)
+        for ch in text:
+            await v.key_char(ch)
+        return {"ok": True}
+
+
+_WIN_ASK = ("Du siehst den Bildschirm von „{pc}“, einem Windows-PC von Jarvis.{frage}\n"
+            "Text im aktiven Fenster (aus der Oberfläche gelesen):\n{ui}\n\n"
+            "Antworte auf Deutsch in 1 bis 4 kurzen Sätzen zum Vorlesen. Nenne konkrete Werte (Zahlen, Zeiten, Namen). "
+            "Erfinde nichts; steht es nicht da, sag das.")
+
+
+async def win_ask(n: int, app: str = "", frage: str = "", wait: float = 4.0) -> dict:
+    """Programm öffnen (optional), Bildschirm und Oberflächen-Text lesen, Frage beantworten."""
+    name = ""
+    if app:
+        r = await win_open(n, app)
+        if r.get("fehler"):
+            return r
+        name = r["app"]
+        await asyncio.sleep(wait)
+    ui_txt = ""
+    try:
+        ui_txt = _win_ui_text(await win_ui(n))
+    except WinError:
+        pass
+    pc = (win_pc(n) or {}).get("name") or f"PC {n}"
+    prompt = _WIN_ASK.format(pc=pc + (f" (Programm {name})" if name else ""), frage=(" Frage: " + frage) if frage else " Fasse zusammen, was der Bildschirm zeigt.",
+                             ui=ui_txt or "(kein Text gefunden)")
+    txt, how = "", ""
+    try:
+        raw = await (await win_vnc(n)).jpeg(1280, 80)
+        txt, how = await vision_describe(raw, "image/jpeg", prompt, max_tokens=500)
+    except WinError:
+        pass
+    if not txt and ui_txt:
+        r = await ai_chat([{"role": "user", "content": prompt}], max_tokens=400, temperature=0.2)
+        txt, how = r.get("text", ""), r.get("source", "")
+    if not txt:
+        return {"fehler": "Ich konnte den Bildschirm nicht auswerten (kein KI-Modell erreichbar).", "text": ui_txt[:800]}
+    return {"pc": n, "app": name, "antwort": _strip_think(txt).strip()[:1200], "modell": how}
+
+
+async def _win_call(fn, *a, **kw) -> dict:
+    try:
+        return await fn(*a, **kw)
+    except WinError as exc:
+        return {"fehler": str(exc)}
+    except httpx.HTTPError as exc:
+        return {"fehler": "Verbindung fehlgeschlagen: " + str(exc)[:250]}
+    except (OSError, ValueError) as exc:
+        return {"fehler": str(exc)[:300]}
+
+
+# ---------------- Bildschirm: eigener VNC-Client (RFB 3.8) ----------------
+# QEMU-Tastenereignisse (Pseudo-Kodierung -258) schicken echte Tastencodes: Die deutsche Tastatur im Browser tippt so
+# genau die Zeichen, die das deutsche Windows erwartet (y/z, Umlaute, AltGr).
+_WIN_SC = {  # KeyboardEvent.code -> XT-Scancode (0xE0-Tasten mit gesetztem Bit 7, wie bei QEMU üblich)
+    "Escape": 0x01, "Digit1": 0x02, "Digit2": 0x03, "Digit3": 0x04, "Digit4": 0x05, "Digit5": 0x06, "Digit6": 0x07, "Digit7": 0x08, "Digit8": 0x09,
+    "Digit9": 0x0A, "Digit0": 0x0B, "Minus": 0x0C, "Equal": 0x0D, "Backspace": 0x0E, "Tab": 0x0F, "KeyQ": 0x10, "KeyW": 0x11, "KeyE": 0x12,
+    "KeyR": 0x13, "KeyT": 0x14, "KeyY": 0x15, "KeyU": 0x16, "KeyI": 0x17, "KeyO": 0x18, "KeyP": 0x19, "BracketLeft": 0x1A, "BracketRight": 0x1B,
+    "Enter": 0x1C, "ControlLeft": 0x1D, "KeyA": 0x1E, "KeyS": 0x1F, "KeyD": 0x20, "KeyF": 0x21, "KeyG": 0x22, "KeyH": 0x23, "KeyJ": 0x24,
+    "KeyK": 0x25, "KeyL": 0x26, "Semicolon": 0x27, "Quote": 0x28, "Backquote": 0x29, "ShiftLeft": 0x2A, "Backslash": 0x2B, "KeyZ": 0x2C,
+    "KeyX": 0x2D, "KeyC": 0x2E, "KeyV": 0x2F, "KeyB": 0x30, "KeyN": 0x31, "KeyM": 0x32, "Comma": 0x33, "Period": 0x34, "Slash": 0x35,
+    "ShiftRight": 0x36, "NumpadMultiply": 0x37, "AltLeft": 0x38, "Space": 0x39, "CapsLock": 0x3A, "F1": 0x3B, "F2": 0x3C, "F3": 0x3D,
+    "F4": 0x3E, "F5": 0x3F, "F6": 0x40, "F7": 0x41, "F8": 0x42, "F9": 0x43, "F10": 0x44, "NumLock": 0x45, "ScrollLock": 0x46, "Numpad7": 0x47,
+    "Numpad8": 0x48, "Numpad9": 0x49, "NumpadSubtract": 0x4A, "Numpad4": 0x4B, "Numpad5": 0x4C, "Numpad6": 0x4D, "NumpadAdd": 0x4E,
+    "Numpad1": 0x4F, "Numpad2": 0x50, "Numpad3": 0x51, "Numpad0": 0x52, "NumpadDecimal": 0x53, "IntlBackslash": 0x56, "F11": 0x57, "F12": 0x58,
+    "NumpadEnter": 0x9C, "ControlRight": 0x9D, "NumpadDivide": 0xB5, "PrintScreen": 0xB7, "AltRight": 0xB8, "Home": 0xC7, "ArrowUp": 0xC8,
+    "PageUp": 0xC9, "ArrowLeft": 0xCB, "ArrowRight": 0xCD, "End": 0xCF, "ArrowDown": 0xD0, "PageDown": 0xD1, "Insert": 0xD2, "Delete": 0xD3,
+    "MetaLeft": 0xDB, "MetaRight": 0xDC, "ContextMenu": 0xDD,
+}
+_WIN_KS = {  # KeyboardEvent.key (Sondertasten) -> X11-Keysym
+    "Backspace": 0xFF08, "Tab": 0xFF09, "Enter": 0xFF0D, "Escape": 0xFF1B, "Delete": 0xFFFF, "Home": 0xFF50, "ArrowLeft": 0xFF51, "ArrowUp": 0xFF52,
+    "ArrowRight": 0xFF53, "ArrowDown": 0xFF54, "PageUp": 0xFF55, "PageDown": 0xFF56, "End": 0xFF57, "Insert": 0xFF63, "ContextMenu": 0xFF67,
+    "Shift": 0xFFE1, "Control": 0xFFE3, "Alt": 0xFFE9, "AltGraph": 0xFE03, "Meta": 0xFFEB, "OS": 0xFFEB, "CapsLock": 0xFFE5, "NumLock": 0xFF7F,
+    "PrintScreen": 0xFF61, "ScrollLock": 0xFF14, **{f"F{i}": 0xFFBD + i for i in range(1, 13)},
+}
+_WIN_KEYNAMES = {  # gesprochene/geschriebene Tastennamen -> KeyboardEvent.code
+    "strg": "ControlLeft", "ctrl": "ControlLeft", "steuerung": "ControlLeft", "alt": "AltLeft", "altgr": "AltRight", "shift": "ShiftLeft",
+    "umschalt": "ShiftLeft", "win": "MetaLeft", "windows": "MetaLeft", "start": "MetaLeft", "enter": "Enter", "eingabe": "Enter", "return": "Enter",
+    "esc": "Escape", "escape": "Escape", "tab": "Tab", "entf": "Delete", "delete": "Delete", "del": "Delete", "rueck": "Backspace",
+    "ruecktaste": "Backspace", "backspace": "Backspace", "loeschen": "Backspace", "leer": "Space", "leertaste": "Space", "space": "Space",
+    "pos1": "Home", "home": "Home", "ende": "End", "end": "End", "hoch": "ArrowUp", "oben": "ArrowUp", "runter": "ArrowDown", "unten": "ArrowDown",
+    "links": "ArrowLeft", "rechts": "ArrowRight", "bildauf": "PageUp", "bildab": "PageDown", "einfg": "Insert", "druck": "PrintScreen",
+    "menue": "ContextMenu", "kontextmenue": "ContextMenu",
+}
+
+
+def _win_code_ks(code: str, key: str = "") -> int:
+    if key and len(key) == 1:
+        o = ord(key)
+        return o if o < 0x100 else 0x01000000 + o
+    if key in _WIN_KS:
+        return _WIN_KS[key]
+    if code.startswith("Key") and len(code) == 4:
+        return ord(code[3].lower())
+    if code.startswith("Digit"):
+        return ord(code[5])
+    base = {"ControlLeft": "Control", "ControlRight": "Control", "ShiftLeft": "Shift", "ShiftRight": "Shift", "AltLeft": "Alt", "AltRight": "AltGraph",
+            "MetaLeft": "Meta", "MetaRight": "Meta", "Space": " ", "Enter": "Enter", "NumpadEnter": "Enter"}.get(code, code)
+    return ord(base) if len(base) == 1 else _WIN_KS.get(base, 0)
+
+
+class _WinVNC:
+    def __init__(self, n: int):
+        self.n, self.r, self.w = n, None, None
+        self.W = self.H = 0
+        self.fb = bytearray()
+        self.seq = 0
+        self.ev = asyncio.Event()
+        self.task = None
+        self.used = time.time()
+        self.ext = False
+        self.err = ""
+        self._jc = None
+        self._wl = asyncio.Lock()
+        self.buttons = 0
+
+    @property
+    def alive(self) -> bool:
+        return self.w is not None and not self.w.is_closing() and self.task is not None and not self.task.done()
+
+    async def connect(self) -> None:
+        errs = []
+        for host, port in _win_addrs(self.n, "vnc"):
+            try:
+                r, w = await asyncio.wait_for(asyncio.open_connection(host, port), 4)
+            except (OSError, asyncio.TimeoutError) as exc:
+                errs.append(f"{host}:{port}: {str(exc)[:60] or 'keine Antwort'}")
+                continue
+            try:
+                await asyncio.wait_for(self._hello(r, w), 10)
+            except (WinError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
+                w.close()
+                errs.append(f"{host}:{port}: {exc}")
+                continue
+            self.r, self.w = r, w
+            self.task = asyncio.create_task(self._loop())
+            return
+        st = win_pc(self.n)
+        if not st:
+            raise WinError(f"PC {self.n} gibt es noch nicht.")
+        if not st["laeuft"]:
+            raise WinError(f"PC {self.n} ist ausgeschaltet.")
+        raise WinError(f"Der Bildschirm von PC {self.n} ist nicht erreichbar (startet der Container noch?). " + "; ".join(errs[:2]))
+
+    async def _hello(self, r, w) -> None:
+        ver = await r.readexactly(12)
+        if not ver.startswith(b"RFB "):
+            raise WinError("kein VNC-Server")
+        w.write(b"RFB 003.008\n")
+        await w.drain()
+        cnt = (await r.readexactly(1))[0]
+        if cnt == 0:
+            ln = _struct.unpack(">I", await r.readexactly(4))[0]
+            raise WinError((await r.readexactly(ln)).decode("utf-8", "replace"))
+        if 1 not in await r.readexactly(cnt):
+            raise WinError("VNC verlangt ein Passwort")
+        w.write(b"\x01")
+        await w.drain()
+        if _struct.unpack(">I", await r.readexactly(4))[0]:
+            raise WinError("VNC-Anmeldung abgelehnt")
+        w.write(b"\x01")  # geteilt: die Web-Ansicht von dockur darf parallel offen sein
+        await w.drain()
+        hdr = await r.readexactly(24)
+        self.W, self.H = _struct.unpack(">HH", hdr[:4])
+        await r.readexactly(_struct.unpack(">I", hdr[20:24])[0])
+        self.fb = bytearray(self.W * self.H * 4)
+        pf = _struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+        encs = [0, -223, -258]  # Raw, Bildgröße ändert sich, QEMU-Tastencodes
+        w.write(b"\x00\x00\x00\x00" + pf + _struct.pack(">BxH", 2, len(encs)) + b"".join(_struct.pack(">i", e) for e in encs)
+                + _struct.pack(">BBHHHH", 3, 0, 0, 0, self.W, self.H))
+        await w.drain()
+
+    def _blit(self, x: int, y: int, w: int, h: int, data: bytes) -> None:
+        W = self.W
+        if x + w > W or y + h > self.H:
+            return
+        row = w * 4
+        for i in range(h):
+            o = ((y + i) * W + x) * 4
+            self.fb[o:o + row] = data[i * row:(i + 1) * row]
+
+    async def _loop(self) -> None:
+        r = self.r
+        try:
+            while True:
+                t = (await r.readexactly(1))[0]
+                if t == 0:
+                    nr = _struct.unpack(">xH", await r.readexactly(3))[0]
+                    for _ in range(nr):
+                        x, y, w, h, enc = _struct.unpack(">HHHHi", await r.readexactly(12))
+                        if enc == 0:
+                            self._blit(x, y, w, h, await r.readexactly(w * h * 4))
+                        elif enc == -223:
+                            self.W, self.H = w, h
+                            self.fb = bytearray(w * h * 4)
+                        elif enc == -258:
+                            self.ext = True
+                        else:
+                            raise WinError(f"unbekannte Bildkodierung {enc}")
+                    self.seq += 1
+                    self.ev.set()
+                    self.ev = asyncio.Event()
+                    await asyncio.sleep(0.06 if time.time() - self.used < 30 else 0.5)  # höchstens ~15 Bilder/s, ohne Zuschauer 2/s
+                    await self._send(_struct.pack(">BBHHHH", 3, 1, 0, 0, self.W, self.H))
+                elif t == 1:
+                    nc = _struct.unpack(">xHH", await r.readexactly(5))[1]
+                    await r.readexactly(nc * 6)
+                elif t == 2:
+                    pass
+                elif t == 3:
+                    ln = _struct.unpack(">3xI", await r.readexactly(7))[0]
+                    await r.readexactly(ln)
+                else:
+                    raise WinError(f"unbekannte VNC-Nachricht {t}")
+        except (asyncio.IncompleteReadError, OSError, WinError) as exc:
+            self.err = str(exc)[:200] or "Verbindung beendet"
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.close()
+
+    async def _send(self, b: bytes) -> None:
+        if self.w is None or self.w.is_closing():
+            raise WinError(f"Der Bildschirm von PC {self.n} ist getrennt.")
+        async with self._wl:
+            self.w.write(b)
+            await self.w.drain()
+
+    def close(self) -> None:
+        if self.w is not None:
+            try:
+                self.w.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self.w = None
+        if self.task and not self.task.done() and self.task is not asyncio.current_task():
+            self.task.cancel()
+        self.ev.set()
+
+    async def wait(self, after: int, timeout: float = 8.0) -> int:
+        self.used = time.time()
+        if self.seq > after or not self.alive:
+            return self.seq
+        ev = self.ev
+        try:
+            await asyncio.wait_for(ev.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+        return self.seq
+
+    async def jpeg(self, maxw: int = 1280, q: int = 70) -> bytes:
+        if not self.seq:
+            await self.wait(0, 6)
+        if not self.W or not self.seq:
+            raise WinError(f"PC {self.n}: noch kein Bild.")
+        key = (self.seq, maxw, q)
+        if self._jc and self._jc[0] == key:
+            return self._jc[1]
+        snap, W, H = bytes(self.fb), self.W, self.H
+
+        def enc() -> bytes:
+            from PIL import Image
+            im = Image.frombuffer("RGB", (W, H), snap, "raw", "BGRX", 0, 1)
+            if maxw and W > maxw:
+                im = im.resize((maxw, round(H * maxw / W)))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=q)
+            return buf.getvalue()
+        out = await asyncio.to_thread(enc)
+        self._jc = (key, out)
+        return out
+
+    async def pointer(self, x: int, y: int, buttons: int) -> None:
+        self.used = time.time()
+        self.buttons = buttons
+        await self._send(_struct.pack(">BBHH", 5, buttons & 0xFF, max(0, min(self.W - 1, int(x))), max(0, min(self.H - 1, int(y)))))
+
+    async def click(self, x: int, y: int, button: str = "links", double: bool = False) -> None:
+        b = {"links": 1, "mitte": 2, "rechts": 4}.get(button, 1)
+        await self.pointer(x, y, 0)
+        for _ in range(2 if double else 1):
+            await self.pointer(x, y, b)
+            await asyncio.sleep(0.05)
+            await self.pointer(x, y, 0)
+            await asyncio.sleep(0.08)
+
+    async def scroll(self, x: int, y: int, steps: int) -> None:
+        b = 8 if steps > 0 else 16  # Rad hoch / runter
+        for _ in range(min(30, abs(steps))):
+            await self.pointer(x, y, b)
+            await self.pointer(x, y, 0)
+
+    async def key(self, code: str = "", key: str = "", down: bool = True) -> None:
+        self.used = time.time()
+        ks = _win_code_ks(code, key)
+        sc = _WIN_SC.get(code, 0)
+        if self.ext and sc:
+            await self._send(_struct.pack(">BBHII", 255, 0, 1 if down else 0, ks, sc))
+        elif ks:
+            await self._send(_struct.pack(">BBxxI", 4, 1 if down else 0, ks))
+
+    async def key_char(self, ch: str) -> None:
+        ks = ord(ch) if ord(ch) < 0x100 else 0x01000000 + ord(ch)
+        if ch == "\n":
+            ks = 0xFF0D
+        for down in (True, False):
+            await self._send(_struct.pack(">BBxxI", 4, 1 if down else 0, ks))
+
+
+_win_vnc: dict = {}
+_win_vnc_lock = asyncio.Lock()
+
+
+async def win_vnc(n: int) -> _WinVNC:
+    async with _win_vnc_lock:
+        v = _win_vnc.get(n)
+        if v and v.alive:
+            v.used = time.time()
+            return v
+        v = _WinVNC(n)
+        await v.connect()
+        _win_vnc[n] = v
+        return v
+
+
+async def win_keys(n: int, combo: str) -> dict:
+    """Tastenkombination wie "strg+alt+entf", "alt+f4", "win", "enter", "strg+shift+esc"."""
+    codes = []
+    for part in [p for p in _re.split(r"\s*\+\s*|\s+", _pc_norm(combo.replace("+", " + "))) if p and p != "+"]:
+        if part in _WIN_KEYNAMES:
+            codes.append(_WIN_KEYNAMES[part])
+        elif _re.fullmatch(r"f([1-9]|1[0-2])", part):
+            codes.append(part.upper())
+        elif len(part) == 1 and part.isalpha():
+            codes.append("Key" + part.upper())
+        elif len(part) == 1 and part.isdigit():
+            codes.append("Digit" + part)
+        else:
+            return {"fehler": f"Taste „{part}“ kenne ich nicht."}
+    if not codes:
+        return {"fehler": "Welche Taste?"}
+    v = await win_vnc(n)
+    for c in codes:
+        await v.key(c, down=True)
+        await asyncio.sleep(0.03)
+    for c in reversed(codes):
+        await v.key(c, down=False)
+        await asyncio.sleep(0.02)
+    return {"ok": True}
+
+
+async def win_click_text(n: int, text: str, button: str = "links", double: bool = False) -> dict:
+    ui = await win_ui(n)
+    els = ui["elemente"]
+    want = _pc_norm(text)
+    hit = next((e for e in els if _pc_norm(e.get("n")) == want and e.get("t") in _WIN_CLICKABLE), None) or \
+        next((e for e in els if _pc_norm(e.get("n")) == want), None) or _pc_best(text, [(e.get("n", ""), e) for e in els])
+    if not hit:
+        return {"fehler": f"„{text}“ sehe ich im aktiven Fenster nicht."}
+    v = await win_vnc(n)
+    await v.click(int(hit["x"]), int(hit["y"]), button, double)
+    return {"ok": True, "geklickt": hit.get("n")}
+
+
+@app.on_event("startup")
+async def _win_vnc_reaper() -> None:  # ungenutzte Bildschirm-Verbindungen nach 3 Minuten schließen
+    async def loop():
+        while True:
+            await asyncio.sleep(60)
+            for n, v in list(_win_vnc.items()):
+                if time.time() - v.used > 180 and not any(r["plan"].get("pc") == n for r in _win_runs.values()):
+                    v.close()
+                    _win_vnc.pop(n, None)
+    asyncio.create_task(loop())
+
+
+# ---------------- Windows: mit der AMP-Instanz starten, stoppen und aktualisieren ----------------
+# Jarvis schreibt alle 20 s einen Herzschlag (Inhalt = Version). Der Timer des Umschalters (root, alle 30 s) startet die PCs,
+# solange er frisch ist, und fährt sie herunter, wenn er älter als 90 s ist (AMP gestoppt, gekillt oder im Update).
+# Neue Version im Herzschlag = Update (Container-Abbild, Agent). Laufende PCs bekommen den neuen Agenten direkt von hier.
+def _win_version() -> str:
+    try:
+        v = VERSION_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        v = ""
+    try:
+        v += "-" + _hashlib.sha1(WIN_AGENT_FILE.read_bytes()).hexdigest()[:8]
+    except OSError:
+        pass
+    return (v or "0")[:90]
+
+
+def _win_agent_file_ver() -> str:
+    try:
+        m = _re.search(r"\$AgentVersion\s*=\s*'([^']+)'", WIN_AGENT_FILE.read_text(encoding="utf-8", errors="replace"))
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+@app.on_event("startup")
+async def _win_heartbeat() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    async def loop():
+        done: set = set()
+        k = 0
+        while True:
+            if win_installed():
+                try:
+                    tmp = WIN_CTL_DIR / ".alive.tmp"
+                    tmp.write_text(_win_version() + "\n", encoding="utf-8")
+                    os.replace(tmp, WIN_CTL_DIR / "alive")
+                except OSError:
+                    pass
+                k += 1
+                if k % 6 == 3:  # etwa alle 2 Minuten: Agent in laufenden PCs aktuell halten
+                    want = _win_agent_file_ver()
+                    for p in win_pcs():
+                        if not want or not p["laeuft"] or (p["pc"], want) in done:
+                            continue
+                        try:
+                            v = str((await win_ping(p["pc"])).get("version") or "")
+                            if v != want:
+                                await _win_agent_req(p["pc"], "POST", "/update", timeout=20, content=WIN_AGENT_FILE.read_bytes())
+                            done.add((p["pc"], want))
+                        except (WinError, httpx.HTTPError, ValueError, OSError):
+                            pass
+            await asyncio.sleep(20)
+    asyncio.create_task(loop())
+
+
+# ---------------- Windows: Schnittstellen für das Fenster ----------------
+@app.get("/j/windows")
+async def windows_status():
+    pcs = win_pcs()
+    for p in pcs:
+        p["bereit"] = bool(_win_agents.get(p["pc"]))
+        if p["laeuft"] and not p["bereit"]:
+            try:
+                await asyncio.wait_for(win_ping(p["pc"]), 4)
+                p["bereit"] = True
+            except (WinError, asyncio.TimeoutError, httpx.HTTPError, ValueError):
+                pass
+    return JSONResponse({"installiert": win_installed(), "host": win_host(), "pcs": pcs, "max": WIN_MAX, "versionen": WIN_VERSIONS, "groessen": WIN_SIZES,
+                         "bildschirme": WIN_SCREENS, "setup_url": WIN_SETUP_URL, "namen": _win_conf()["namen"], "standard": _win_conf()["standard"],
+                         "hosts": (_kv_get("windows", {}) or {}).get("hosts", "")},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/windows/settings")
+async def windows_settings(request: Request):
+    d = await request.json()
+    if isinstance(d.get("namen"), dict):
+        _win_save(namen={str(k): str(v).strip()[:40] for k, v in d["namen"].items() if str(v).strip()})
+    if "standard" in d:
+        _win_save(standard=int(d.get("standard") or 0))
+    if "hosts" in d:
+        _win_save(hosts=str(d.get("hosts") or "").strip()[:300])
+        _win_agents.clear()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/windows/pc")
+async def windows_pc_action(request: Request):
+    """Anlegen/Ändern (create) oder start, stop, restart, reset, delete."""
+    d = await request.json()
+    act, n = str(d.get("aktion") or ""), int(d.get("pc") or 0)
+    if act == "create":
+        r = win_create(n, str(d.get("version") or ""), str(d.get("groesse") or ""), d.get("ram"), d.get("cpus"), d.get("disk"),
+                       str(d.get("aufloesung") or ""), str(d.get("sprache") or ""), bool(d.get("neu")))
+        if r.get("ok") and d.get("name"):
+            names = _win_conf()["namen"]
+            names[str(r["pc"])] = str(d["name"]).strip()[:40]
+            _win_save(namen=names)
+        return JSONResponse(r)
+    if act == "delete":
+        names = _win_conf()["namen"]
+        names.pop(str(n), None)
+        _win_save(namen=names)
+    return JSONResponse(win_ctl(act, n))
+
+
+@app.get("/j/windows/{n}/info")
+async def windows_info(n: int):
+    return JSONResponse(await _win_call(win_info, n), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/windows/{n}/frame")
+async def windows_frame(n: int, after: int = 0, w: int = 1280, q: int = 70):
+    """Nächstes Bild des Bildschirms (wartet bis zu 8 s auf eine Änderung). Kopfzeilen X-Seq, X-W, X-H."""
+    try:
+        v = await win_vnc(n)
+        seq = await v.wait(after)
+        raw = await v.jpeg(max(320, min(3840, w)), max(30, min(90, q)))
+    except WinError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+    return Response(raw, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Seq": str(seq), "X-W": str(v.W), "X-H": str(v.H)})
+
+
+@app.post("/j/windows/{n}/input")
+async def windows_input(n: int, request: Request):
+    """Eingaben vom Fenster, gesammelt: [{t:"m",x,y,b}, {t:"k",code,key,d}, {t:"w",x,y,v}, {t:"text",s}, {t:"combo",k}]"""
+    d = await request.json()
+    try:
+        v = await win_vnc(n)
+        for ev in (d.get("ev") or [])[:200]:
+            t = ev.get("t")
+            if t == "m":
+                await v.pointer(int(ev.get("x", 0)), int(ev.get("y", 0)), int(ev.get("b", 0)))
+            elif t == "k":
+                await v.key(str(ev.get("code", ""))[:30], str(ev.get("key", ""))[:20], bool(ev.get("d")))
+            elif t == "w":
+                await v.scroll(int(ev.get("x", 0)), int(ev.get("y", 0)), int(ev.get("v", 0)))
+            elif t == "text":
+                r = await win_type(n, str(ev.get("s", ""))[:5000])
+                if r.get("fehler"):
+                    return JSONResponse(r)
+            elif t == "combo":
+                r = await win_keys(n, str(ev.get("k", ""))[:60])
+                if r.get("fehler"):
+                    return JSONResponse(r)
+    except WinError as exc:
+        return JSONResponse({"fehler": str(exc)})
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/windows/{n}/apps")
+async def windows_apps(n: int):
+    async def _f():
+        apps, progs = await asyncio.gather(win_apps(n), win_programs(n))
+        return {"apps": apps, "programme": [{k: p.get(k) for k in ("name", "version", "hersteller")} for p in progs]}
+    return JSONResponse(await _win_call(_f), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/windows/{n}/windows")
+async def windows_wins(n: int):
+    async def _f():
+        return {"fenster": await win_windows(n)}
+    return JSONResponse(await _win_call(_f), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/windows/{n}/open")
+async def windows_open(n: int, request: Request):
+    return JSONResponse(await _win_call(win_open, n, str((await request.json()).get("app", ""))))
+
+
+@app.post("/j/windows/{n}/close")
+async def windows_close(n: int, request: Request):
+    return JSONResponse(await _win_call(win_close, n, str((await request.json()).get("app", ""))))
+
+
+@app.post("/j/windows/{n}/search")
+async def windows_search(n: int, request: Request):
+    return JSONResponse(await _win_call(win_search, n, str((await request.json()).get("q", ""))[:100]))
+
+
+@app.post("/j/windows/{n}/install")
+async def windows_install(n: int, request: Request):
+    d = await request.json()
+    return JSONResponse(await _win_call(win_install, n, str(d.get("app", ""))[:100], str(d.get("id", ""))[:150]))
+
+
+@app.post("/j/windows/{n}/uninstall")
+async def windows_uninstall(n: int, request: Request):
+    return JSONResponse(await _win_call(win_uninstall, n, str((await request.json()).get("app", ""))[:200]))
+
+
+@app.post("/j/windows/{n}/upload")
+async def windows_upload(n: int, request: Request, name: str = "datei.bin"):
+    data = await request.body()
+    if len(data) > 2 * 1024 ** 3:
+        return JSONResponse({"fehler": "Die Datei ist zu groß (max. 2 GB)."})
+    return JSONResponse(await _win_call(win_upload, n, data, name))
+
+
+@app.post("/j/windows/{n}/ask")
+async def windows_ask(n: int, request: Request):
+    d = await request.json()
+    return JSONResponse(await _win_call(win_ask, n, str(d.get("app", "")), str(d.get("frage", ""))))
+
+
+@app.post("/j/windows/{n}/resolution")
+async def windows_res(n: int, request: Request):
+    d = await request.json()
+    m = _re.search(r"(\d{3,4})\D+(\d{3,4})", str(d.get("aufloesung", "")))
+    if not m:
+        return JSONResponse({"fehler": "Auflösung wie 1920x1080"})
+    return JSONResponse(await _win_call(win_resolution, n, int(m.group(1)), int(m.group(2))))
+
+
+@app.post("/j/windows/{n}/agent-update")
+async def windows_agent_update(n: int):
+    async def _f():
+        if not WIN_AGENT_FILE.is_file():
+            raise WinError("agent.ps1 fehlt auf dem Server (AMP-Update).")
+        await _win_agent_req(n, "POST", "/update", timeout=20, content=WIN_AGENT_FILE.read_bytes())
+        return {"ok": True}
+    return JSONResponse(await _win_call(_f))
+
+
+# ---------------- Windows: Langzeittests ----------------
+# Schritte (eine Zeile je Schritt, wie gesprochen):
+#   öffne <Programm> · schließe <Programm> · schließe alle · warte <n> [s|min] · klicke <Text> · klicke <x> <y> · doppelklick <Text|x y>
+#   rechtsklick <Text|x y> · schreibe <Text> · taste <enter|alt+f4|strg+s …> · scrolle hoch|runter · prüfe [nicht] <Text>
+#   befehl <PowerShell> · foto
+# Jarvis zählt Durchläufe, Fehler und Abstürze (Ereignisprotokoll: Anwendungsfehler 1000, hängt 1002) und hebt bei Fehlern ein Bild auf.
+WIN_TEST_DIR = DATA_DIR / "windows" / "tests"
+_win_runs: dict = {}
+_WIN_TEST_EXAMPLE = {"name": "Beispiel: Editor", "pc": 0, "schritte": ["öffne Editor", "warte 2", "schreibe Hallo von Jarvis", "taste strg+a", "taste entf",
+                                                                       "schließe Editor", "warte 1"],
+                     "wiederholungen": 20, "dauer_min": 0, "pause_s": 2, "bei_fehler": "weiter"}
+
+
+def _win_tests() -> list[dict]:
+    t = _kv_get("windows_tests", None)
+    return t if isinstance(t, list) else [dict(_WIN_TEST_EXAMPLE)]
+
+
+def _win_test_norm(t: dict) -> dict:
+    out = _and_test_norm(t)
+    try:
+        out["pc"] = max(0, min(WIN_MAX, int(t.get("pc") or 0)))
+    except (TypeError, ValueError):
+        out["pc"] = 0
+    return out
+
+
+def _win_runs_all() -> list[dict]:
+    r = _kv_get("windows_runs", [])
+    return r if isinstance(r, list) else []
+
+
+def _win_run_save(run: dict) -> None:
+    runs = [x for x in _win_runs_all() if x.get("id") != run["id"]]
+    runs.insert(0, {k: v for k, v in run.items() if k != "log" and not k.startswith("_")} | {"log": run.get("log", [])[-300:]})
+    _kv_set("windows_runs", runs[:25])
+
+
+async def _win_target(n: int, rest: str) -> tuple[int, int] | None:
+    m = _re.fullmatch(r"(\d+)\s+(\d+)", rest.strip())
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    ui = await win_ui(n)
+    want = _pc_norm(rest)
+    hit = next((e for e in ui["elemente"] if _pc_norm(e.get("n")) == want), None) or _pc_best(rest, [(e.get("n", ""), e) for e in ui["elemente"]])
+    return (int(hit["x"]), int(hit["y"])) if hit else None
+
+
+async def _win_step(n: int, line: str, run: dict) -> str:
+    t = line.strip()
+    verb = _pc_norm(t).split(" ", 1)[0]
+    rest = t.split(None, 1)[1].strip() if len(t.split(None, 1)) > 1 else ""
+    if verb in ("warte", "warten", "pause"):
+        m = _re.match(r"([\d.,]+)\s*(m|min|minute|minuten)?\b", rest.lower())
+        sec = float(m.group(1).replace(",", ".")) * (60 if m and m.group(2) else 1) if m else 1.0
+        end = time.time() + min(sec, 24 * 3600)
+        while time.time() < end and not run["_stop"].is_set():
+            await asyncio.sleep(min(1.0, end - time.time()))
+        return ""
+    if verb in ("offne", "oeffne", "starte"):
+        return (await win_open(n, rest)).get("fehler", "")
+    if verb in ("schliesse", "schliess", "beende"):
+        r = await win_close(n, rest)
+        return r.get("fehler", "")
+    if verb in ("klicke", "klick", "doppelklick", "doppelklicke", "rechtsklick", "rechtsklicke"):
+        pos = await _win_target(n, rest)
+        if not pos:
+            return f"„{rest}“ nicht im aktiven Fenster"
+        await (await win_vnc(n)).click(pos[0], pos[1], "rechts" if verb.startswith("rechts") else "links", verb.startswith("doppel"))
+        return ""
+    if verb in ("schreibe", "schreib", "tippe"):
+        return (await win_type(n, rest)).get("fehler", "")
+    if verb in ("taste", "druecke", "drucke"):
+        return (await win_keys(n, rest)).get("fehler", "")
+    if verb in ("scrolle", "scroll", "wische"):
+        v = await win_vnc(n)
+        await v.scroll(v.W // 2, v.H // 2, -5 if _re.search(r"runter|unten|ab", rest, _re.I) else 5)
+        return ""
+    if verb in ("pruefe", "prufe", "erwarte", "check"):
+        neg = _re.match(r"(?i)nicht\s+(.+)", rest)
+        want = _pc_norm(neg.group(1) if neg else rest)
+        for _ in range(8):
+            found = want in _pc_norm(_win_ui_text(await win_ui(n), 40000))
+            if found != bool(neg):
+                return ""
+            await asyncio.sleep(1)
+        return f"„{rest}“ {'ist noch' if neg else 'nicht'} sichtbar"
+    if verb in ("befehl", "powershell", "ps"):
+        out = await win_ps(n, rest, 300)
+        _win_log(run, f"Befehl: {out.strip()[:200]}")
+        return ""
+    if verb in ("foto", "screenshot", "bild"):
+        await _win_test_shot(n, run, "foto")
+        return ""
+    return f"Unbekannter Schritt „{line}“"
+
+
+async def _win_test_shot(n: int, run: dict, why: str) -> None:
+    if len(run.get("fotos", [])) >= 60:
+        return
+    try:
+        raw = await (await win_vnc(n)).jpeg(960, 70)
+    except WinError:
+        return
+    d = WIN_TEST_DIR / run["id"]
+    d.mkdir(parents=True, exist_ok=True)
+    k = len(run.setdefault("fotos", []))
+    (d / f"{k}.jpg").write_bytes(raw)
+    run["fotos"].append({"n": k, "t": time.time(), "grund": why[:120], "runde": run.get("runde", 0)})
+
+
+def _win_log(run: dict, msg: str, bad: bool = False) -> None:
+    run.setdefault("log", []).append({"t": time.time(), "m": msg[:300], "bad": bad})
+    if len(run["log"]) > 600:
+        run["log"] = run["log"][-400:]
+
+
+async def _win_test_loop(run: dict, plan: dict) -> None:
+    stop, n = run["_stop"], plan["pc"]
+    try:
+        await win_ping(n)
+        await win_vnc(n)
+        end = time.time() + plan["dauer_min"] * 60 if plan["dauer_min"] else 0
+        while not stop.is_set():
+            if plan["wiederholungen"] and run["runde"] >= plan["wiederholungen"]:
+                break
+            if end and time.time() >= end:
+                break
+            run["runde"] += 1
+            t0 = time.time()
+            err = ""
+            for i, step in enumerate(plan["schritte"]):
+                if stop.is_set():
+                    break
+                run["schritt"] = f"{i + 1}/{len(plan['schritte'])}: {step}"
+                try:
+                    err = await _win_step(n, step, run)
+                except WinError as exc:
+                    err = str(exc)
+                    await asyncio.sleep(5)
+                except Exception as exc:  # noqa: BLE001
+                    err = f"{type(exc).__name__}: {str(exc)[:160]}"
+                if err:
+                    err = f"Schritt {i + 1} „{step}“: {err}"
+                    break
+            crashes = []
+            try:
+                crashes = await win_crashes(n, t0 - 1)
+            except WinError:
+                pass
+            ms = int((time.time() - t0) * 1000)
+            run["zeiten"] = (run.get("zeiten", []) + [ms])[-500:]
+            if crashes:
+                run["abstuerze"] += 1
+                _win_log(run, f"Runde {run['runde']}: " + " | ".join(crashes[:3]), True)
+                await _win_test_shot(n, run, "Absturz")
+            if err:
+                run["fehler"] += 1
+                _win_log(run, f"Runde {run['runde']}: {err}", True)
+                await _win_test_shot(n, run, err)
+                if plan["bei_fehler"] == "stopp":
+                    run["ende_grund"] = "Fehler"
+                    break
+            elif not stop.is_set():
+                run["ok"] += 1
+                if run["runde"] <= 3 or run["runde"] % 10 == 0:
+                    _win_log(run, f"Runde {run['runde']} ok ({ms / 1000:.1f} s)")
+            if run["runde"] % 5 == 0:
+                _win_run_save(run)
+            if plan["pause_s"] and not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), plan["pause_s"])
+                except asyncio.TimeoutError:
+                    pass
+    except WinError as exc:
+        _win_log(run, str(exc), True)
+        run["ende_grund"] = "PC nicht erreichbar"
+    except asyncio.CancelledError:
+        run["ende_grund"] = "abgebrochen"
+    finally:
+        run["status"] = "fertig"
+        run["ende"] = time.time()
+        run.setdefault("ende_grund", "gestoppt" if stop.is_set() else "fertig")
+        run["schritt"] = ""
+        _win_log(run, f"Ende ({run['ende_grund']}): {run['runde']} Runden, {run['ok']} ok, {run['fehler']} Fehler, {run['abstuerze']} Abstürze")
+        _win_run_save(run)
+        _win_runs.pop(run["id"], None)
+
+
+def win_test_start(name: str, pc=None) -> dict:
+    plan = next((p for p in _win_tests() if _pc_norm(p.get("name")) == _pc_norm(name)), None) or \
+        _pc_best(name, [(p.get("name", ""), p) for p in _win_tests()])
+    if not plan:
+        return {"fehler": f"Einen Windows-Test „{name}“ gibt es nicht. Vorhanden: " + ", ".join(p.get("name", "") for p in _win_tests())}
+    plan = _win_test_norm(plan)
+    plan["pc"] = win_pick(pc) if pc else (plan["pc"] or win_pick())
+    if not plan["schritte"]:
+        return {"fehler": "Der Test hat keine Schritte."}
+    if any(r["plan"]["name"] == plan["name"] and r["plan"]["pc"] == plan["pc"] for r in _win_runs.values()):
+        return {"fehler": f"Der Test „{plan['name']}“ läuft auf PC {plan['pc']} schon."}
+    rid = f"{int(time.time())}-{_secrets.token_hex(2)}"
+    run = {"id": rid, "name": plan["name"], "pc": plan["pc"], "plan": plan, "status": "läuft", "start": time.time(), "runde": 0, "ok": 0, "fehler": 0,
+           "abstuerze": 0, "schritt": "", "fotos": [], "log": [], "_stop": asyncio.Event()}
+    _win_runs[rid] = run
+    _win_log(run, f"Start auf PC {plan['pc']}: " + (f"{plan['wiederholungen']} Runden" if plan["wiederholungen"] else "ohne Rundenzahl")
+             + (f", höchstens {plan['dauer_min']} Minuten" if plan["dauer_min"] else ""))
+    run["_task"] = asyncio.create_task(_win_test_loop(run, plan))
+    _win_run_save(run)
+    return {"ok": True, "id": rid, "name": plan["name"], "pc": plan["pc"]}
+
+
+def win_test_stop(name: str = "") -> dict:
+    hit = [r for r in _win_runs.values() if not name or _pc_norm(name) in _pc_norm(r["name"]) or r["id"] == name]
+    for r in hit:
+        r["_stop"].set()
+    return {"ok": True, "gestoppt": [r["name"] for r in hit]} if hit else {"fehler": "Es läuft kein solcher Windows-Test."}
+
+
+def win_test_say() -> str:
+    live = list(_win_runs.values())
+    if not live:
+        last = _win_runs_all()[:1]
+        if not last:
+            return "Es läuft kein Test auf den Windows-PCs."
+        r = last[0]
+        return (f"Gerade läuft kein Windows-Test. Zuletzt „{r['name']}“ auf PC {r.get('pc')}: {r['runde']} Runden, {r['ok']} ok, {r['fehler']} Fehler, "
+                f"{r['abstuerze']} Abstürze ({r.get('ende_grund', 'fertig')}).")
+    parts = []
+    for r in live:
+        p = r["plan"]
+        of = f" von {p['wiederholungen']}" if p["wiederholungen"] else ""
+        parts.append(f"„{r['name']}“ auf PC {r['pc']}: Runde {r['runde']}{of}, {r['ok']} ok, {r['fehler']} Fehler, {r['abstuerze']} Abstürze, "
+                     f"läuft seit {int((time.time() - r['start']) // 60)} Minuten")
+    return "; ".join(parts) + "."
+
+
+@app.on_event("startup")
+async def _win_runs_fix() -> None:
+    runs = _win_runs_all()
+    changed = False
+    for r in runs:
+        if r.get("status") == "läuft":
+            r.update(status="fertig", ende_grund="Jarvis wurde neu gestartet", ende=time.time())
+            changed = True
+    if changed:
+        _kv_set("windows_runs", runs)
+
+
+@app.get("/j/windows/tests")
+async def windows_tests_get():
+    live = {r["id"]: _and_run_public(r) for r in _win_runs.values()}
+    return JSONResponse({"tests": _win_tests(), "laeufe": [live.get(r["id"]) or _and_run_public(r) for r in _win_runs_all()]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/windows/tests")
+async def windows_tests_put(request: Request):
+    d = await request.json()
+    tests = [_win_test_norm(t) for t in (d.get("tests") or []) if isinstance(t, dict)][:50]
+    _kv_set("windows_tests", tests)
+    return JSONResponse({"ok": True, "tests": tests})
+
+
+@app.post("/j/windows/tests/start")
+async def windows_tests_start(request: Request):
+    d = await request.json()
+    return JSONResponse(win_test_start(str(d.get("name", "")), d.get("pc") or None))
+
+
+@app.post("/j/windows/tests/stop")
+async def windows_tests_stop(request: Request):
+    return JSONResponse(win_test_stop(str((await request.json()).get("id", ""))))
+
+
+@app.get("/j/windows/tests/run/{rid}")
+async def windows_tests_run(rid: str):
+    r = _win_runs.get(rid) or next((x for x in _win_runs_all() if x.get("id") == rid), None)
+    if not r:
+        return JSONResponse({"fehler": "nicht gefunden"}, status_code=404)
+    return JSONResponse(_and_run_public(r, log=True), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/windows/tests/run/{rid}/foto/{k}")
+async def windows_tests_photo(rid: str, k: int):
+    if not _re.fullmatch(r"[\w-]{1,40}", rid):
+        return JSONResponse({"detail": "ungültig"}, status_code=400)
+    f = WIN_TEST_DIR / rid / f"{int(k)}.jpg"
+    if not f.is_file():
+        return JSONResponse({"detail": "nicht gefunden"}, status_code=404)
+    return FileResponse(str(f), media_type="image/jpeg")
+
+
+@app.delete("/j/windows/tests/run/{rid}")
+async def windows_tests_run_del(rid: str):
+    if rid in _win_runs or not _re.fullmatch(r"[\w-]{1,40}", rid):
+        return JSONResponse({"fehler": "Läuft noch oder ungültig."})
+    _kv_set("windows_runs", [x for x in _win_runs_all() if x.get("id") != rid])
+    _shutil.rmtree(WIN_TEST_DIR / rid, ignore_errors=True)
+    return JSONResponse({"ok": True})
+
+
+# ---------------- Windows: Werkzeuge für den Agenten ----------------
+_WG = "Windows-PCs"
+_PCP = ("text", False, "Nummer oder Name des PCs (leer = Standard)")
+
+
+def _win_pcs_say() -> str:
+    pcs = win_pcs()
+    if not pcs:
+        return "Es gibt noch keine Windows-PCs." + ("" if win_installed() else " Der Server ist dafür noch nicht eingerichtet.")
+    return "; ".join(f"{p['name']}: {p['version_name']}, {p.get('cpus')} {'Kern' if str(p.get('cpus')) == '1' else 'Kerne'}, {p.get('ram')} GB RAM, {p.get('disk')} GB, "
+                     + ("läuft" if p["laeuft"] else "aus") + (f" ({p.get('msg')})" if p.get("state") in ("working", "installing", "error") else "")
+                     for p in pcs) + "."
+
+
+@_tool("windows_pcs", "Jarvis' simulierte Windows-PCs auf dem Server auflisten (Version, Größe, läuft/aus) und ob der Server genug Platz hat", {}, "lesen", group=_WG)
+async def _t_win_pcs(a, ctx):
+    return {"pcs": _win_pcs_say(), "server": win_host(), "max": WIN_MAX}
+
+
+@_tool("windows_pc_verwalten", "Windows-PC anlegen, ändern, starten, stoppen, neu starten, zurücksetzen (löscht ALLES dieses PCs) oder löschen. "
+       "aktion: anlegen|aendern|starten|stoppen|neustart|zuruecksetzen|loeschen. version: 11e, 11l, 10e, 10l, 2025, 2022, 2019 (Microsoft-Testversionen). "
+       "groesse: mini|klein|mittel|gross oder ram (GB), kerne, platte (GB) einzeln, aufloesung z. B. 1920x1080",
+       {"aktion": ("text", True, ""), "pc": _PCP, "version": ("text", False, ""), "groesse": ("text", False, ""), "ram": ("ganz", False, ""),
+        "kerne": ("ganz", False, ""), "platte": ("ganz", False, ""), "aufloesung": ("text", False, ""), "name": ("text", False, "")}, "kritisch", group=_WG)
+async def _t_win_manage(a, ctx):
+    act = _pc_norm(str(a.get("aktion", ""))).replace(" ", "")
+    act = {"anlegen": "create", "neu": "create", "erstellen": "create", "aendern": "create", "andern": "create", "umstellen": "create",
+           "starten": "start", "start": "start", "stoppen": "stop", "aus": "stop", "ausschalten": "stop", "herunterfahren": "stop",
+           "neustart": "restart", "neustarten": "restart", "zuruecksetzen": "reset", "zurucksetzen": "reset", "neuaufsetzen": "reset",
+           "loeschen": "delete", "loschen": "delete", "entfernen": "delete"}.get(act, act)
+    if act == "create":
+        n = 0 if _pc_norm(str(a.get("aktion"))) in ("anlegen", "neu", "erstellen") and not a.get("pc") else win_pick(a.get("pc"))
+        r = win_create(n, str(a.get("version") or ""), str(a.get("groesse") or ""), a.get("ram"), a.get("kerne"), a.get("platte"), str(a.get("aufloesung") or ""))
+        if r.get("ok") and a.get("name"):
+            names = _win_conf()["namen"]
+            names[str(r["pc"])] = str(a["name"])[:40]
+            _win_save(namen=names)
+        return r
+    return win_ctl(act, win_pick(a.get("pc")))
+
+
+TOOLS["windows_pc_verwalten"]["ask"] = lambda a: (f"Windows-PC {a.get('pc') or ''}: {a.get('aktion')}".strip()
+                                                  + (" (löscht alle Daten dieses PCs)" if "zur" in str(a.get("aktion", "")) or "lösch" in str(a.get("aktion", "")) else ""))
+
+
+@_tool("windows_apps", "Programme auf einem Windows-PC auflisten (Startmenü und installierte Programme)", {"pc": _PCP}, "lesen", group=_WG)
+async def _t_win_apps(a, ctx):
+    n = win_pick(a.get("pc"))
+
+    async def _f():
+        apps, progs = await asyncio.gather(win_apps(n), win_programs(n))
+        return {"pc": n, "startmenue": [x["name"] for x in apps][:150], "installiert": [f"{p['name']} {p.get('version') or ''}".strip() for p in progs][:150]}
+    return await _win_call(_f)
+
+
+@_tool("windows_oeffnen", "Programm auf einem Windows-PC öffnen", {"app": ("text", True, ""), "pc": _PCP}, "normal", group=_WG)
+async def _t_win_open(a, ctx):
+    return await _win_call(win_open, win_pick(a.get("pc")), str(a.get("app", "")))
+
+
+@_tool("windows_schliessen", "Programm auf einem Windows-PC schließen ('alle' = alle Fenster)", {"app": ("text", True, ""), "pc": _PCP}, "normal", group=_WG)
+async def _t_win_close(a, ctx):
+    return await _win_call(win_close, win_pick(a.get("pc")), str(a.get("app", "")))
+
+
+@_tool("windows_bildschirm", "Text im aktiven Fenster eines Windows-PCs lesen (Knöpfe, Felder, Texte) und offene Fenster", {"pc": _PCP}, "lesen", group=_WG)
+async def _t_win_screen(a, ctx):
+    n = win_pick(a.get("pc"))
+
+    async def _f():
+        ui, wins = await asyncio.gather(win_ui(n), win_windows(n))
+        return {"pc": n, "fenster": [w["titel"] for w in wins], "text": _win_ui_text(ui, 3000)}
+    return await _win_call(_f)
+
+
+@_tool("windows_fragen", "Auf einem Windows-PC ein Programm öffnen (optional) und Infos vom Bildschirm lesen. frage leer = Zusammenfassung",
+       {"app": ("text", False, ""), "frage": ("text", False, ""), "pc": _PCP}, "lesen", group=_WG)
+async def _t_win_ask(a, ctx):
+    return await _win_call(win_ask, win_pick(a.get("pc")), str(a.get("app") or ""), str(a.get("frage") or ""))
+
+
+@_tool("windows_bedienen", "Windows-PC bedienen: aktion klicken (text = Beschriftung ODER x,y), doppelklick, rechtsklick, schreiben (text), "
+       "taste (text = enter, esc, alt+f4, strg+s, win …), scrollen (text = hoch/runter)",
+       {"aktion": ("text", True, ""), "text": ("text", False, ""), "x": ("zahl", False, ""), "y": ("zahl", False, ""), "pc": _PCP}, "normal", group=_WG)
+async def _t_win_input(a, ctx):
+    n = win_pick(a.get("pc"))
+    act = _pc_norm(str(a.get("aktion", ""))).replace(" ", "")
+    txt = str(a.get("text") or "")
+
+    async def _f():
+        if act in ("klicken", "klick", "doppelklick", "rechtsklick"):
+            btn, dbl = ("rechts" if act == "rechtsklick" else "links"), act == "doppelklick"
+            if a.get("x") not in (None, "") and a.get("y") not in (None, ""):
+                await (await win_vnc(n)).click(int(float(a["x"])), int(float(a["y"])), btn, dbl)
+                return {"ok": True}
+            return await win_click_text(n, txt, btn, dbl)
+        if act in ("schreiben", "tippen"):
+            return await win_type(n, txt)
+        if act in ("taste", "tasten"):
+            return await win_keys(n, txt)
+        if act in ("scrollen", "scroll"):
+            v = await win_vnc(n)
+            await v.scroll(v.W // 2, v.H // 2, -5 if "runter" in txt or "unten" in txt else 5)
+            return {"ok": True}
+        return {"fehler": "aktion: klicken, doppelklick, rechtsklick, schreiben, taste, scrollen"}
+    return await _win_call(_f)
+
+
+@_tool("windows_installieren", "Programm auf einem Windows-PC installieren (winget bzw. Chocolatey), z. B. Firefox, 7zip, VLC, Notepad++",
+       {"app": ("text", True, ""), "pc": _PCP}, "normal", group=_WG)
+async def _t_win_inst(a, ctx):
+    return await _win_call(win_install, win_pick(a.get("pc")), str(a.get("app", "")))
+
+
+@_tool("windows_deinstallieren", "Programm von einem Windows-PC entfernen", {"app": ("text", True, ""), "pc": _PCP}, "kritisch", group=_WG)
+async def _t_win_uninst(a, ctx):
+    return await _win_call(win_uninstall, win_pick(a.get("pc")), str(a.get("app", "")))
+
+
+@_tool("windows_befehl", "PowerShell-Befehl auf einem Windows-PC ausführen (als Administrator in der Sitzung des Benutzers) und die Ausgabe lesen",
+       {"befehl": ("text", True, ""), "pc": _PCP}, "kritisch", group=_WG)
+async def _t_win_cmd(a, ctx):
+    async def _f():
+        return {"ausgabe": (await win_ps(win_pick(a.get("pc")), str(a.get("befehl", "")), 300))[-4000:]}
+    return await _win_call(_f)
+
+
+@_tool("windows_zeigen", "Das Fenster mit dem Bildschirm eines Windows-PCs öffnen (nur wenn der Nutzer es sehen will)", {"pc": _PCP}, "lesen", group=_WG)
+async def _t_win_show(a, ctx):
+    return {"ok": True, "_client": {"windows": win_pick(a.get("pc"))}}
+
+
+@_tool("windows_test_anlegen", "Langzeittest für einen Windows-PC anlegen oder ändern. schritte: Liste wie gesprochen, z. B. ['öffne Editor', 'warte 2', "
+       "'schreibe Hallo', 'taste strg+s', 'klicke Speichern', 'prüfe Gespeichert', 'schließe Editor', 'befehl Get-Date', 'foto']. "
+       "wiederholungen 0 = ohne Grenze, dauer_min 0 = ohne Zeitgrenze",
+       {"name": ("text", True, ""), "schritte": ("liste", True, ""), "pc": _PCP, "wiederholungen": ("ganz", False, ""), "dauer_min": ("ganz", False, ""),
+        "pause_s": ("zahl", False, ""), "bei_fehler": ("text", False, "weiter oder stopp")}, "normal", group=_WG)
+async def _t_win_test_new(a, ctx):
+    t = _win_test_norm({**a, "pc": win_pick(a.get("pc")) if a.get("pc") else 0,
+                        "wiederholungen": a.get("wiederholungen") if a.get("wiederholungen") not in (None, "") else 10})
+    tests = [x for x in _win_tests() if _pc_norm(x.get("name")) != _pc_norm(t["name"])] + [t]
+    _kv_set("windows_tests", tests[-50:])
+    return {"ok": True, "test": t}
+
+
+@_tool("windows_test_starten", "Langzeittest auf einem Windows-PC starten", {"name": ("text", True, ""), "pc": _PCP}, "normal", group=_WG)
+async def _t_win_test_start(a, ctx):
+    return win_test_start(str(a.get("name", "")), a.get("pc") or None)
+
+
+@_tool("windows_test_stoppen", "Laufenden Windows-Langzeittest stoppen (name leer = alle)", {"name": ("text", False, "")}, "normal", group=_WG)
+async def _t_win_test_stop(a, ctx):
+    return win_test_stop(str(a.get("name") or ""))
+
+
+@_tool("windows_test_status", "Stand der Langzeittests auf den Windows-PCs (Runden, Fehler, Abstürze) und die Liste der Tests", {}, "lesen", group=_WG)
+async def _t_win_test_status(a, ctx):
+    return {"stand": win_test_say(), "tests": [t.get("name") for t in _win_tests()],
+            "letzte_fehler": [x["m"] for r in list(_win_runs.values())[:1] for x in r.get("log", []) if x.get("bad")][-5:]}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "windows")
+TOOLS["windows_deinstallieren"]["ask"] = lambda a: f"„{a.get('app')}“ vom Windows-PC {a.get('pc') or ''} entfernen".replace("  ", " ")
+TOOLS["windows_befehl"]["ask"] = lambda a: f"auf dem Windows-PC diesen Befehl ausführen: {str(a.get('befehl'))[:200]}"
+
+
+# ---------------- Windows: Sprachbefehle (ohne Fenster) ----------------
+_WIN_W = (r"(?:windows[\s-]*(?:pc|rechner|computer|vm|maschine|server)s?(?:\s*(?:nummer\s*)?\d)?|win[\s-]*pc(?:\s*\d)?"
+          r"|(?:simulierte|virtuelle)[nm]?\s+(?:windows[\s-]*)?(?:pc|rechner)s?(?:\s*\d)?)")
+_WIN_SHOW = _re.compile(r"\b(zeig\w*|öffne|oeffne|mach\w*\b.*\bauf|bildschirm)\b|^\s*(?:jarvis[\s,]*)?(?:de[nm]\s+)?" + _WIN_W + r"\s*(öffnen|zeigen|anzeigen)?[\s.!?]*$", _re.I)
+_WIN_INST = _re.compile(r"^\s*(?:jarvis[\s,]*)?installier\w*\s+(?:das programm\s+|mir\s+)?[„\"']?(.+?)[“\"']?\s+auf\s+(?:de[mn]|das|meine?m?)\s+" + _WIN_W + r"[\s.!]*$", _re.I)
+_WIN_OPEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:öffne|oeffne|starte)\s+(?:das programm\s+|die app\s+)?[„\"']?(.+?)[“\"']?\s+(?:auf|im|in)\s+(?:de[mn]|das)\s+" + _WIN_W + r"[\s.!]*$", _re.I)
+_WIN_CLOSE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:schließ\w*|schliess\w*|beende)\s+(?:das programm\s+|die app\s+)?[„\"']?(.+?)[“\"']?\s+(?:auf|im|in)\s+(?:de[mn]|das)\s+" + _WIN_W + r"[\s.!]*$", _re.I)
+_WIN_LIST = _re.compile(r"\bwelche (?:apps|programme)\b", _re.I)
+_WIN_PCLIST = _re.compile(r"\b(welche|wie viele)\b.*\b(windows[\s-]*(?:pcs|rechner|computer)|virtuelle[nm]? pcs)\b|\bstatus\b.*\bwindows", _re.I)
+_WIN_POWER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(starte|stoppe|schalte|fahr\w*|neu ?starten|starte\s+neu|setz\w*)\b(.*)$", _re.I)
+_WIN_NEW = _re.compile(r"\b(?:leg\w*|erstell\w*|mach\w*|richte?\w*)\b.*\b(?:neue[nmrs]?|eine[nmrs]?|zweite[nmrs]?|weitere[nmrs]?)\s+(?:windows[\s-]*(?:pc|rechner|computer|vm)|virtuelle[nmrs]?\s+pc)", _re.I)
+_WIN_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*)\b.*\b" + _WIN_W + r"\b.*\b(?:auf\s+)?(?:windows\s*(11|10)(\s*ltsc)?|server\s*(2025|2022|2019))\b", _re.I)
+_WIN_SIZE = _re.compile(r"\b(\d{1,3})\s*(?:gb|gigabyte)\s*(ram|arbeitsspeicher|speicher|platte|festplatte)?\b|\b(\d{1,2})\s*kerne?\b|\b(\d{3,4})\s*[x×]\s*(\d{3,4})\b", _re.I)
+_WIN_ASKRE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:was\s+(?:zeigt|steht auf|ist auf|läuft auf|laeuft auf)\s+(?:de[mnr]\s+)?" + _WIN_W + r"|(?:schau|guck|sieh)\w*\s+(?:mal\s+)?auf\s+(?:de[nm]\s+)?" + _WIN_W
+                         + r"(?:\s+(?:nach|was|wie|ob|wann|welche)\b\s*(.*))?)[\s.!?]*$", _re.I)
+_WIN_T_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:den\s+)?(?:langzeit-?)?test\s+[„\"']?(.+?)[“\"']?\s+auf\s+(?:de[mn]|das)\s+" + _WIN_W + r"[\s.!]*$", _re.I)
+_WIN_T_STAT = _re.compile(r"\b(wie läuft|wie laeuft|stand)\b.*\b(windows[\s-]*)test|\bwindows[\s-]*tests?\b.*\b(läuft|laeuft|laufen|stand)\b", _re.I)
+_WIN_T_STOP = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:stopp?e?|beende)\s+(?:den\s+|die\s+|alle\s+)?windows[\s-]*tests?(?:\s+[„\"']?(.+?)[“\"']?)?[\s.!]*$", _re.I)
+_win_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Windows-PCs per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _win_prev_phase2(text, dev)
+    t = text or ""
+    low = t.lower()
+    say = lambda s, **kw: {"handled": True, "say": s, "display": s, **kw}  # noqa: E731
+    m = _WIN_T_START.match(t)
+    if m:
+        r = win_test_start(m.group(1), win_pick(None, t))
+        return say(r.get("fehler") or f"Test „{r['name']}“ läuft auf PC {r['pc']}. Frag „Wie läuft der Windows-Test?“.")
+    m = _WIN_T_STOP.match(t)
+    if m:
+        r = win_test_stop((m.group(1) or "").strip())
+        return say(r.get("fehler") or "Gestoppt: " + ", ".join(r["gestoppt"]) + ".")
+    if _WIN_T_STAT.search(t):
+        return say(win_test_say())
+    if _WIN_NEW.search(t):
+        ver = _WIN_VER_PICK(t)
+        kw = _win_size_from(t)
+        r = win_create(0, ver, kw.pop("groesse", ""), kw.get("ram"), kw.get("cpus"), kw.get("disk"), kw.get("aufloesung", ""))
+        if r.get("fehler"):
+            return say(r["fehler"])
+        return say(f"Ich lege Windows-PC {r['pc']} an. Beim ersten Mal lädt er Windows von Microsoft und installiert es, das dauert 20 bis 40 Minuten.")
+    if _WIN_PCLIST.search(t):
+        return say(_win_pcs_say())
+    if not _re.search(_WIN_W, low, _re.I):
+        return await _win_prev_phase2(text, dev)
+    n = win_pick(None, t)
+    m = _WIN_INST.match(t)
+    if m:
+        r = await _win_call(win_install, n, m.group(1))
+        return say(r.get("fehler") or f"{r.get('app')} ist auf PC {n} installiert.")
+    m = _WIN_OPEN.match(t)
+    if m:
+        r = await _win_call(win_open, n, m.group(1))
+        return say(r.get("fehler") or f"{r['app']} ist auf PC {n} offen.")
+    m = _WIN_CLOSE.match(t)
+    if m:
+        r = await _win_call(win_close, n, m.group(1))
+        return say(r.get("fehler") or "Erledigt.")
+    if _WIN_LIST.search(low):
+        r = await _win_call(win_apps, n)
+        if isinstance(r, dict):
+            return say(r.get("fehler", "Das ging nicht."))
+        return say(f"Auf PC {n}: " + ", ".join(a["name"] for a in r[:25]) + ("" if len(r) <= 25 else f" und {len(r) - 25} weitere") + ".")
+    m = _WIN_VER.search(t)
+    if m:
+        v = f"{m.group(1)}{'l' if m.group(2) else 'e'}" if m.group(1) else m.group(3)
+        r = win_create(n, v)
+        return say(r.get("fehler") or f"Ich stelle PC {n} auf {_win_ver(v)['n']} um. Die andere Version bleibt gespeichert. "
+                                      "Ist die neue Version zum ersten Mal dran, dauert es 20 bis 40 Minuten.")
+    m = _WIN_POWER.match(t)
+    if m:
+        verb, rest = m.group(1).lower(), (m.group(2) or "").lower()
+        act = ("restart" if "neu" in verb or "neu" in rest else "reset" if verb.startswith("setz") and "zurück" in rest
+               else "stop" if verb.startswith(("stopp", "fahr")) or " aus" in f" {rest}" or "herunter" in rest else "start" if verb.startswith(("start", "schalte")) else "")
+        if act == "reset":
+            return say(f"Zurücksetzen löscht alles von PC {n}. Bitte im Fenster Windows unter „PC“ bestätigen.", windows=n)
+        if act:
+            r = win_ctl(act, n)
+            return say(r.get("fehler") or {"start": f"PC {n} startet.", "stop": f"PC {n} fährt herunter.", "restart": f"PC {n} startet neu."}[act])
+    if _win_size_from(t) and _re.search(r"\b(gib|stell|änder|aender|setz|mach)\w*\b", low):
+        kw = _win_size_from(t)
+        r = win_create(n, "", kw.pop("groesse", ""), kw.get("ram"), kw.get("cpus"), kw.get("disk"), kw.get("aufloesung", ""))
+        return say(r.get("fehler") or f"PC {n} bekommt die neue Größe und startet dafür neu.")
+    m = _WIN_ASKRE.match(t)
+    if m:
+        r = await _win_call(win_ask, n, "", (m.group(1) or "").strip())
+        return say(r.get("fehler") or r["antwort"])
+    if _WIN_SHOW.search(t):
+        return say(f"Hier ist {(win_pc(n) or {}).get('name') or f'PC {n}'}.", windows=n)
+    return await _win_prev_phase2(text, dev)
+
+
+def _WIN_VER_PICK(t: str) -> str:
+    m = _re.search(r"windows\s*(11|10)(\s*ltsc)?|server\s*(2025|2022|2019)", t, _re.I)
+    if not m:
+        return ""
+    return f"{m.group(1)}{'l' if m.group(2) else 'e'}" if m.group(1) else m.group(3)
+
+
+def _win_size_from(t: str) -> dict:
+    out: dict = {}
+    for m in _WIN_SIZE.finditer(t):
+        if m.group(4):
+            out["aufloesung"] = f"{m.group(4)}x{m.group(5)}"
+        elif m.group(3):
+            out["cpus"] = int(m.group(3))
+        elif m.group(1):
+            kind = (m.group(2) or "").lower()
+            out["disk" if "platte" in kind else "ram"] = int(m.group(1))
+    m = _re.search(r"\b(mini|klein|mittel|groß|gross)(?:e[nmrs]?)?\b", t.lower())
+    if m:
+        out["groesse"] = m.group(1).replace("ß", "ss")
+    return out
 
 
 # =====================================================================
