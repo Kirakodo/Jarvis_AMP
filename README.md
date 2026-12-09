@@ -573,9 +573,8 @@ Oben im HUD auf **Gehirn** tippen. Jarvis zeigt sein Gedächtnis als Netz:
   Routinen (Gewohnheiten), erledigte Aufgaben/Gedanken mit Ergebnis, Erinnerungen und Wecker, Kamera-Erkennungen, Zuhör-Sitzungen,
   selbst gebaute Funktionen, überwachte Websites, Spotify (Lieblingskünstler, Playlists) und seine eigenen Werkzeuge.
 - **Schlafphase** (nachts 2–5 Uhr, sofort: `POST /j/mem/sleep`): Neues der letzten 2 Tage wird je Thema zu einem Satz fürs
-  Langzeitgedächtnis verfestigt, widerlegte alte Einträge (alte Dosis, alte Adresse) werden aussortiert.
-- Im Gehirn leuchtet gerade Gelerntes (15 Minuten) mit einer Welle, unter jedem Bereich steht „zuletzt gelernt vor …“,
-  alte Erinnerungen verblassen langsam.
+  Langzeitgedächtnis verfestigt. Jarvis vergisst nichts: widerlegte alte Angaben (alte Dosis, alte Adresse) bleiben als „Früher: …“ erhalten, die neue gilt.
+- Im Gehirn leuchtet gerade Gelerntes (15 Minuten) mit einer Welle, unter jedem Bereich steht „zuletzt gelernt vor …“.
 
 Die Daten kommen nur lesend vom Server (`/graph`) aus `jarvis/data/.openjarvis/`:
 `knowledge_graph.db` (Personen, Themen, Beziehungen), `knowledge.db` (importierte Dokumente mit Quelle und Beteiligten)

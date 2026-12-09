@@ -4913,7 +4913,7 @@ const KG = (() => {
       const c = typeOf(p).color, hot = near.has(p.i) || match(p);
       const dim = (focusI >= 0 && !near.has(p.i)) || (anyQ && !match(p));
       const age = p.ts ? (Date.now() / 1000 - p.ts) / 86400 : 0, fresh = O.brain && p.ts && age < 1 / 96;  // < 15 Min.
-      ctx.globalAlpha = dim ? .18 : (O.brain && p.type === "erinnerung" && age > 30 ? Math.max(.45, 1 - (age - 30) / 400) : 1);  // Altes verblasst
+      ctx.globalAlpha = dim ? .18 : 1;  // nichts verblasst: Jarvis vergisst nichts
       if (fresh) {  // gerade gelernt: Welle um die Kugel
         const w = (performance.now() / 1400 + p.i * .13) % 1; ctx.strokeStyle = `rgba(125,249,255,${.8 * (1 - w)})`; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(x, y, r + 3 + w * 16, 0, Math.PI * 2); ctx.stroke(); S.fresh = true;

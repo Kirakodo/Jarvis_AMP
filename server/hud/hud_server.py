@@ -18011,7 +18011,7 @@ async def _learn_experience(force: bool = False) -> dict:
 _SLEEP_SYS = ("Du bist die Schlafphase im Gedächtnis eines persönlichen Assistenten (wie das Gehirn nachts). Du bekommst Einträge zu "
               "einem Thema, die neuesten zuletzt. 1) Fasse das Dauerhafte in EINEM Satz für das Langzeitgedächtnis zusammen "
               "(„summary“, leer wenn nichts Dauerhaftes). 2) Nenne die IDs veralteter Einträge, die von einem neueren Eintrag "
-              "widerlegt oder ersetzt werden („outdated“, z. B. alte Dosis, alte Adresse). Nichts erfinden. Antworte nur als JSON: "
+              "widerlegt oder ersetzt werden („outdated“, z. B. alte Dosis, alte Adresse; sie bleiben als Verlauf erhalten). Nichts erfinden. Antworte nur als JSON: "
               '{"summary":"…","outdated":[1,2]}')
 
 
@@ -18042,8 +18042,9 @@ async def _sleep_phase(force: bool = False) -> dict:
             break  # keine KI: naechste Nacht
         ids = {x["id"] for x in rows}
         old = [int(i) for i in (d.get("outdated") or []) if str(i).isdigit() and int(i) in ids and int(i) != rows[-1]["id"]]
-        for i in old:
-            _q("UPDATE facts SET status='abgelehnt', detail=COALESCE(detail,'') || ' (veraltet)' WHERE id=?", (i,))
+        for i in old:  # nichts vergessen: bleibt als Verlauf ("früher ..."), die neue Angabe gilt
+            _q("UPDATE facts SET detail='früher: ' || COALESCE(NULLIF(detail,''), text), text=CASE WHEN text LIKE 'Früher: %' THEN text ELSE 'Früher: ' || text END "
+               "WHERE id=? AND COALESCE(detail,'') NOT LIKE 'früher:%'", (i,))
         out["veraltet"] += len(old)
         summ = str(d.get("summary") or "").strip()
         if summ and len(rows) >= 3:
@@ -18059,7 +18060,7 @@ async def _sleep_phase(force: bool = False) -> dict:
 @app.post("/j/mem/sleep")
 async def mem_sleep_now():
     o = await _sleep_phase(force=True)
-    return JSONResponse({"ok": True, **o, "msg": f"Schlafphase: {o.get('verfestigt', 0)} Themen verfestigt, {o.get('veraltet', 0)} veraltete Einträge aussortiert."})
+    return JSONResponse({"ok": True, **o, "msg": f"Schlafphase: {o.get('verfestigt', 0)} Themen verfestigt, {o.get('veraltet', 0)} Einträge als „früher“ markiert (nichts gelöscht)."})
 
 
 _learn_once_v2 = learn_once
