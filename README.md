@@ -526,7 +526,14 @@ Oben im HUD auf **Gehirn** tippen. Jarvis zeigt sein Gedächtnis als Netz:
 - Knopf **Ansicht** (oben): Gehirn-Form mit Signalen, Leuchten, Größe nach Wichtigkeit, Namen (automatisch/alle/nur wichtige/aus),
   Verbindungen, Pfeilspitzen, Kugeln ohne Verbindung, Arten einzeln, ausgeblendete Kugeln wieder einblenden, alle Kugeln lösen, Standard.
 - Oben steht, wie viele Einträge insgesamt im Gedächtnis sind. Ein Dokument ist **ein** Knoten (nicht jeder Abschnitt einzeln),
-  die daraus gelernten Fakten hängen daran. Gezeigt werden die neuesten 700 Fakten (`JARVIS_GRAPH_FACTS`), gespeichert bleibt alles.
+  die daraus gelernten Fakten hängen daran. Alles Gelernte kommt ins Gehirn (bis 8000 Fakten, `JARVIS_GRAPH_FACTS`),
+  auch gelernte Dateien ohne eigene Fakten. OneDrive-Dateien hängen an der Quelle **OneDrive**.
+- **Hirnbereiche wie beim echten Gehirn** (Seitenansicht, Stirn links): Präfrontaler Cortex = Themen, Projekte, Pläne ·
+  Orbitofrontal = Personen · Scheitellappen = Dinge und Dateien · Hinterhauptlappen = Bilder und Fotos ·
+  Hippocampus = Kurzzeitgedächtnis (Neues der letzten 2 Tage) · Schläfenlappen = Langzeitgedächtnis ·
+  Kleinhirn = Vorlieben und Gewohnheiten · Hirnstamm = Quellen · Thalamus = Du (Mitte).
+  Das Gehirn wächst mit dem Wissen, die Kugeln verteilen sich über ihren Bereich, Verbindungen laufen als gebogene Synapsen
+  zwischen den Bereichen. Bereichsnamen lassen sich unter **Ansicht** ausblenden.
 
 Die Daten kommen nur lesend vom Server (`/graph`) aus `jarvis/data/.openjarvis/`:
 `knowledge_graph.db` (Personen, Themen, Beziehungen), `knowledge.db` (importierte Dokumente mit Quelle und Beteiligten)
