@@ -260,6 +260,13 @@ Schlüsselanhänger mit Text Max“, „Neue Kiste 60 mal 40 mal 30“, „Ist d
 „Mach G-Code mit PETG und Stützen“, „Druck es zweimal“, „Mein Drucker ist ein Ender 3 V2“, „Rückgängig“.
 Mehr Beispiele stehen im Designer unter **Alles geht auch per Sprache**.
 
+**Ohne den Designer zu öffnen:** Alles klappt auch einfach im Gespräch, am PC, Handy oder über Home Assistant. Jarvis nimmt
+das zuletzt benutzte Modell, oder du nennst es beim Namen („Bohr ein Loch in den Anhänger“, „Nimm die Kiste“). Nach
+einem 3D-Befehl reichen 20 Minuten lang kurze Sätze wie „Dreh es um 90 Grad“ oder „Rückgängig“. Dazu: „Welche Modelle
+habe ich?“, „Welches Modell ist ausgewählt?“, „Nenn es Halter“, „Füg den Haken zum Schild hinzu“, „Nimm ab jetzt PETG“,
+„Füllung auf 20 Prozent“, „Mach den G-Code“ und „Lade den G-Code herunter“ (die Datei kommt aufs Gerät, dann auf die
+SD-Karte). Der Designer öffnet sich nur, wenn du „Zeig mir das Modell“ oder „Zeig die Überhänge“ sagst.
+
 **Als Gedanke:** Jeder Modell-Bau erscheint unter **Gedanken** mit seinen Schritten (z. B. Kamera-Positionen finden,
 Punktwolke rechnen, Netz bauen, druckfertig machen). Dort sieht man, was gerade läuft, und kann ihn **stoppen**.
 
