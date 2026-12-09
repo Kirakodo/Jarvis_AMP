@@ -11181,8 +11181,10 @@ const AND = (() => {
   }
   function handysCard(st, sy) {
     const hs = st.handys || [], max = st.max || 5;
-    const zu = { running: ["ok", "läuft"], working: ["hint", "startet…"], stopped: ["hint", "aus"], error: ["bad", "Fehler"], "": ["ok", "läuft"] };
-    const rows = hs.map(x => { const z = zu[x.zustand] || ["hint", x.zustand]; return `<div class="an-row an-hrow" data-h="${x.n}"><b>${E(x.name)}</b>
+    const zu = { running: ["ok", "läuft"], working: ["hint", "startet…"], stopped: ["hint", "aus"], error: ["bad", "Fehler"] };
+    const rows = hs.map(x => { let z = zu[x.zustand] || ["hint", x.zustand];
+      if (x.n === S.h && !st.verbunden && (x.zustand === "running" || !x.zustand)) z = ["bad", "nicht erreichbar"];   // Umschalter meint „läuft“, ADB erreicht es aber nicht
+      else if (!x.zustand) z = st.verbunden && x.n === S.h ? ["ok", "läuft"] : ["hint", "unbekannt"];   // ohne Statusdatei (Skript alt) return `<div class="an-row an-hrow" data-h="${x.n}"><b>${E(x.name)}</b>
         <span class="${z[0]}">● ${z[1]}</span><span class="hint">${x.version ? "Android " + E(x.version) : ""} ${E(x.groesse || "")} · Port ${5554 + x.n}</span><span class="an-sp"></span>
         ${x.n === S.h ? '<span class="hint">im Fenster</span>' : '<button class="small-btn" data-act="an-hpick">Anzeigen</button>'}
         ${x.zustand === "stopped" || x.zustand === "error" ? '<button class="small-btn" data-act="an-hstart">Einschalten</button>' : x.zustand === "working" ? "" : '<button class="small-btn" data-act="an-hstop">Ausschalten</button>'}
