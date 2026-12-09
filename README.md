@@ -99,6 +99,19 @@ Fenster bedienen:
 Hinweis: „Durchsichtig“ wirkt innerhalb des Jarvis-HUDs (über Kacheln, Weltblick und andere Anzeige-Fenster).
 Ein herausgelöstes eigenes Fenster liegt frei auf dem Bildschirm, kann aber vom Browser aus nicht durchsichtig sein.
 
+### Kachel groß (Klick auf den Kachel-Namen)
+
+Ein Klick (Handy: Tippen) auf den Namen einer Kachel, z. B. „Systeme“, öffnet sie als großes Fenster. Das gilt für alle
+Kacheln, auch selbst gebaute, am PC, im Handy-Browser und in der Android-App.
+
+- Die Kachel bleibt lebendig (Werte laufen weiter) und hat mehr Platz. Daneben stehen mehr Details und Knöpfe zu den
+  passenden Einstellungen, z. B. bei „Systeme“: Server-Verlauf über 6 h, 24 h, 3 oder 7 Tage mit Mittel- und Spitzenwerten,
+  Server-Grenzwerte und Geräte verwalten.
+- Das Fenster lässt sich wie jedes Anzeige-Fenster andocken, maximieren und verkleinern.
+- In der Spalte steht solange „Groß geöffnet · zurückholen“. Schließen oder „Zurück in die Spalte“ holt die Kachel zurück.
+- Per Sprache: „Jarvis, zeig Systeme groß“, „Kachel Wetter vergrößern“, „Termine groß“, „Systeme wieder klein“,
+  „Kacheln schließen“.
+
 ## Kamera: Objekte erkennen und anlernen
 
 Kachel **Kamera & Bildschirm** (am Handy unter Kacheln einblenden):

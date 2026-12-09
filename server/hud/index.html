@@ -1335,6 +1335,49 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .sw-dockmenu p { grid-column: 1 / -1; margin: 2px 0 0; font: 500 11px var(--mono); color: var(--muted); text-align: center; }
   /* Leiste mit verkleinerten Fenstern */
   #sw-tray { position: fixed; left: 12px; bottom: 12px; z-index: 75; display: flex; gap: 6px; flex-wrap: wrap; max-width: 70vw; }
+  /* ---------- Kachel groß (Klick auf den Kachel-Namen) ---------- */
+  .panel-head .title { cursor: zoom-in; border-radius: 6px; transition: color .15s; }
+  .panel-head .title:hover { color: var(--accent); }
+  body.editing .panel-head .title, body.m-sort .panel-head .title { cursor: default; }
+  .zt-ph { opacity: .75; border-style: dashed !important; }
+  .zt-ph .panel-head .title { cursor: zoom-out; }
+  .sw-tilewin [data-sw="pop"] { display: none; }
+  .sw-tilewin:not(.clear) .sw-body { background: rgba(var(--dk-rgb), .97); }
+  .zt { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 14px; padding: 14px; min-height: 100%; box-sizing: border-box; align-items: start; }
+  .sw[data-dock="left"] .zt, .sw[data-dock="right"] .zt, .sw.narrow .zt { grid-template-columns: 1fr; }
+  .zt-main { min-width: 0; }
+  #sw-layer .zt-main > .panel { display: flex !important; flex: none !important; max-height: none; height: auto; order: 0 !important; padding-bottom: 0 !important; }
+  #sw-layer .zt-main > .panel > .panel-head .title, #sw-layer .zt-main > .panel .drag-handle, #sw-layer .zt-main > .panel .m-sort-ctl { display: none !important; }
+  #sw-layer .zt-main > .panel > .panel-head { justify-content: flex-end; min-height: 0; }
+  #sw-layer .zt-main > .panel > .panel-head:not(:has(> button, > select, > input)) { display: none; }
+  #sw-layer .zt-main > .panel .panel-body { max-height: none !important; overflow: visible; font-size: 14.5px; }
+  #sw-layer .zt-main > .panel.chat { height: min(70vh, 640px); }
+  #sw-layer .zt-main .ring svg { max-width: 132px; }
+  #sw-layer .zt-main .ring b { font-size: 22px; }
+  #sw-layer .zt-main .ring small { font-size: 13px; }
+  #sw-layer .zt-main .rg-title { font-size: 12.5px; }
+  #sw-layer .zt-main .ring-group { padding: 12px 14px 10px; }
+  #sw-layer .zt-main .sh-wrap svg { height: 120px; }
+  .zt-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .zt-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(var(--acc-rgb),.035); }
+  .zt-card h4 { margin: 0 0 8px; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .zt-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .zt-btns .small-btn { padding: 5px 10px; font-size: 12.5px; }
+  .zt-btns .small-btn:hover, .zt-range .small-btn.on { color: var(--accent); border-color: var(--accent); }
+  .zt-range { display: flex; gap: 4px; } .zt-range .small-btn { letter-spacing: 0; }
+  .zt-chart { display: block; width: 100%; height: 150px; margin: 6px 0 2px; }
+  .zt-chart polyline { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .zt-axis { display: flex; justify-content: space-between; font: 500 10.5px var(--mono); color: var(--muted); margin-bottom: 8px; }
+  .zt-stats table { width: 100%; border-collapse: collapse; font: 500 12.5px var(--mono); }
+  .zt-stats th { text-align: right; color: var(--muted); font-weight: 500; font-size: 10.5px; letter-spacing: .08em; padding: 3px 4px; }
+  .zt-stats td { text-align: right; padding: 4px; border-top: 1px solid var(--line); }
+  .zt-stats td:first-child, .zt-stats th:first-child { text-align: left; }
+  .zt-stats i { font-style: normal; } .zt-stats .c { color: var(--accent); } .zt-stats .r { color: #a78bfa; } .zt-stats .d { color: #4BE39A; }
+  .zt-say { font-size: 12px; color: var(--muted); line-height: 1.5; padding: 2px 4px; }
+  h3.zt-flash { color: var(--accent); text-shadow: 0 0 10px var(--accent); transition: color .3s; }
+  body.mobile .zt { grid-template-columns: 1fr; padding: 10px; gap: 10px; }
+  body.mobile #sw-layer .zt-main .ring svg { max-width: 104px; }
+  body.mobile #sw-layer .zt-main > .panel.chat { height: 60vh; }
   body.mobile #sw-tray { bottom: 76px; left: 8px; }
   #sw-tray button { display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 6px 10px; border-radius: 999px;
     border: 1px solid var(--line-strong); background: rgba(var(--panel-rgb),.94); color: var(--text); font: 600 12px var(--mono); }
@@ -10607,6 +10650,195 @@ const WALL = {
     return _ti(text, full);
   };
 }
+/* ================= Kachel groß: Klick auf den Kachel-Namen öffnet die Kachel als großes Fenster =================
+   Die echte Kachel wandert (lebendig, sie aktualisiert sich weiter) in ein Anzeige-Fenster: andocken, maximieren,
+   verkleinern wie jedes Fenster. Darunter stehen mehr Details und Wege zu den passenden Einstellungen.
+   In der Spalte bleibt solange ein Platzhalter („Groß geöffnet“), Klick darauf holt die Kachel zurück.
+   Per Sprache: „Jarvis, zeig Systeme groß“, „Kachel Wetter vergrößern“, „Systeme wieder klein“, „Kacheln schließen“. */
+const ZOOM = (() => {
+  const S = new Map();   // id -> { W, ph }
+  const esc = s => escapeHtml(String(s ?? ""));
+  const pName = id => { try { const t = getPanel(id).querySelector(".panel-head .title"); const n = (t && t.textContent || "").trim(); if (n) return n; } catch {} return (PANELS[id] && PANELS[id].name || id).replace(/\s*\(.*\)$/, ""); };
+  const ok = id => !!PANELS[id] && id !== "core";
+  /* Einstellungen öffnen und zur passenden Überschrift springen */
+  function goSet(where, head) {
+    if (where === "conn") CONN.open(true); else if (where === "ds") DS.open(true, head || "tiles"); else openDrawer(true);
+    if (!head || where === "ds") return;
+    setTimeout(() => {
+      const root = where === "conn" ? document.getElementById("conn-dlg") : document.querySelector(".drawer");
+      const h = root && [...root.querySelectorAll("h3")].find(x => x.textContent.trim().toLowerCase().startsWith(head.toLowerCase()));
+      if (h) { h.scrollIntoView({ block: "start", behavior: "smooth" }); h.classList.add("zt-flash"); setTimeout(() => h.classList.remove("zt-flash"), 2200); }
+    }, 260);
+  }
+  /* Je Kachel: Einstellungen [Name, Ort, Überschrift] und optional mehr Details */
+  const SET = {
+    system: [["Server-Grenzwerte", "conn", "Server-Grenzwerte"], ["Geräte verwalten", "devd"]],
+    weather: [["Wetter-Anzeige", "drawer", "Wetter-Anzeige"], ["Ort und Wetter", "drawer", "Wetter"]],
+    calendar: [["Kalender aus Home Assistant", "conn", "Kalender aus Home Assistant"], ["Google Kalender", "conn", "Google Kalender"], ["iCal-Links", "conn", "Kalender (private"]],
+    timers: [["Töne", "drawer", "Töne"]],
+    notes: [["Aufgabenliste (Home Assistant)", "conn", "Home Assistant: Aufgabenliste"]],
+    clock: [["Anzeige", "drawer", "Anzeige"]],
+    camera: [["Tätigkeiten und Regeln", "rules"]],
+    chat: [["Stimme", "drawer", "Stimme"], ["Externe KI", "conn", "Externe KI"], ["Gesprächsverlauf", "act:hist-open"]],
+    home: [["Home Assistant", "conn", "Home Assistant"]],
+    mail: [["Gmail", "conn", "Gmail"], ["Mail-Wächter", "conn", "Mail-Wächter"]],
+    sites: [["Websites überwachen", "conn", "Eigene Websites"]],
+    apps: [["Apps und Systeme", "conn", "Apps und Systeme"]],
+    github: [["GitHub-Zugang", "conn", "GitHub"]],
+    news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
+    suggest: [["Gedächtnis und Lernen", "conn", "Gedächtnis und Lernen"]],
+  };
+  const SAY = {
+    system: "„Wie ausgelastet ist der Server?“",
+    weather: "„Wie wird das Wetter morgen?“", calendar: "„Was steht heute an?“", timers: "„Stell einen Timer auf zehn Minuten“",
+    notes: "„Was steht auf meiner Liste?“", mail: "„Habe ich neue Mails?“", news: "„Was gibt es Neues?“",
+  };
+  const MORE = {
+    /* Systeme: Verlauf wählbar (6 h bis 7 Tage) mit Mittel- und Spitzenwerten */
+    async system(box) {
+      const st = { h: +(localStorage.getItem("jarvis.zt.sysH") || 24) };
+      box.innerHTML = `<div class="rg-title"><span>SERVER-VERLAUF</span><span class="zt-range">${[[6, "6 h"], [24, "24 h"], [72, "3 Tage"], [168, "7 Tage"]].map(([h, n]) => `<button class="small-btn" data-h="${h}">${n}</button>`).join("")}</span></div>
+        <svg class="zt-chart" viewBox="0 0 600 140" preserveAspectRatio="none"></svg><div class="zt-axis"></div><div class="zt-stats"></div>`;
+      const draw = async () => {
+        box.querySelectorAll("[data-h]").forEach(b => b.classList.toggle("on", +b.dataset.h === st.h));
+        let j; try { j = await (await fetch(`/j/stats/history?hours=${st.h}&points=300`, { cache: "no-store" })).json(); } catch { box.querySelector(".zt-stats").innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+        const pts = j.points || [], W = 600, H = 140, t1 = Date.now() / 1000, t0 = t1 - st.h * 3600, el = box.querySelector(".zt-chart");
+        if (pts.length < 2) { el.innerHTML = `<text x="300" y="74" text-anchor="middle" class="sh-empty">Noch zu wenig Werte (einer pro Minute)</text>`; box.querySelector(".zt-stats").innerHTML = ""; return; }
+        const X = ts => ((ts - t0) / (t1 - t0) * W).toFixed(1), Y = v => (H - Math.max(0, Math.min(100, v)) / 100 * H).toFixed(1);
+        const line = k => pts.map(p => `${X(p.ts)},${Y(p[k])}`).join(" "), lim = j.limits || {};
+        el.innerHTML = [25, 50, 75].map(v => `<line class="sh-grid" x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}"/>`).join("") +
+          [1, 2, 3].map(q => `<line class="sh-grid" x1="${W * q / 4}" x2="${W * q / 4}" y1="0" y2="${H}"/>`).join("") +
+          `<line class="sh-lim" x1="0" x2="${W}" y1="${Y(lim.cpu || 90)}" y2="${Y(lim.cpu || 90)}"/>` +
+          `<polyline class="sh-disk" points="${line("disk")}"/><polyline class="sh-ram" points="${line("ram")}"/><polyline class="sh-cpu" points="${line("cpu")}"/>`;
+        const fmt = ts => new Date(ts * 1000).toLocaleString("de-DE", st.h > 24 ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+        box.querySelector(".zt-axis").innerHTML = [0, 1, 2, 3, 4].map(q => `<span>${fmt(t0 + (t1 - t0) * q / 4)}</span>`).join("");
+        const sum = k => { const v = pts.map(p => +p[k] || 0); return { now: v[v.length - 1], avg: v.reduce((a, b) => a + b, 0) / v.length, max: Math.max(...v) }; };
+        box.querySelector(".zt-stats").innerHTML = `<table><tr><th></th><th>Jetzt</th><th>Mittel</th><th>Spitze</th><th>Warnung ab</th></tr>` +
+          [["cpu", "CPU", "c"], ["ram", "RAM", "r"], ["disk", "Disk", "d"]].map(([k, n, c]) => { const s = sum(k); return `<tr><td><i class="${c}">${n}</i></td><td>${Math.round(s.now)} %</td><td>${Math.round(s.avg)} %</td><td>${Math.round(s.max)} %</td><td>${lim[k] || 90} %</td></tr>`; }).join("") + `</table>`;
+      };
+      box.querySelector(".zt-range").addEventListener("click", e => { const b = e.target.closest("[data-h]"); if (!b) return; st.h = +b.dataset.h; localStorage.setItem("jarvis.zt.sysH", st.h); draw(); });
+      draw(); return setInterval(draw, 60000);
+    },
+  };
+  /* ---------- Fenster-Typ „tile“ ---------- */
+  function render(W, body, d) {
+    const id = d.id;
+    if (!ok(id)) { body.innerHTML = '<div class="sw-empty">Diese Kachel gibt es nicht mehr.</div>'; return; }
+    const panel = getPanel(id);
+    d.title = pName(id); SHOW.retitle(W.id);
+    W.el.classList.add("sw-tilewin");
+    const ph = S.get(id)?.ph || Object.assign(document.createElement("section"), { className: "panel zt-ph" });
+    ph.dataset.ph = id; ph.style.order = panel.style.order;
+    if (!S.has(id)) { ph.hidden = panel.hidden; ph.classList.toggle("m-off", panel.classList.contains("m-off")); }
+    ph.innerHTML = `<div class="panel-head"><span class="title"><svg class="i"><use href="#i-expand"/></svg>${esc(d.title)}</span></div><div class="panel-body"><button class="small-btn" data-zt-back="${esc(id)}">Groß geöffnet · zurückholen</button></div>`;
+    if (panel.parentNode && !body.contains(panel)) panel.replaceWith(ph);
+    const sets = (PANELS[id].custom ? [["Im Designer bearbeiten", "ds", "tiles"]] : SET[id] || []);
+    body.innerHTML = `<div class="zt"><div class="zt-main"></div><div class="zt-side">
+      <div class="zt-more"></div>
+      ${sets.length ? `<div class="zt-card"><h4>Einstellungen</h4><div class="zt-btns">${sets.map(([n, w, h], i) => `<button class="small-btn" data-zs="${i}">${esc(n)}</button>`).join("")}</div></div>` : ""}
+      <div class="zt-card"><h4>Kachel</h4><div class="zt-btns"><button class="small-btn" data-zk="ds">Größe und Platz im Designer</button><button class="small-btn" data-zk="back">Zurück in die Spalte</button></div></div>
+      <div class="zt-say">🎤 „Jarvis, zeig ${esc(d.title)} groß“ · „${esc(d.title)} wieder klein“${SAY[id] ? " · " + SAY[id] : ""}</div>
+    </div></div>`;
+    body.querySelector(".zt-main").appendChild(panel);
+    panel.hidden = false; panel.classList.remove("m-off");
+    S.set(id, { W, ph });
+    let timer = 0;
+    const more = body.querySelector(".zt-more");
+    if (MORE[id]) { more.classList.add("zt-card"); Promise.resolve(MORE[id](more)).then(t => { timer = t; }).catch(() => {}); } else more.remove();
+    body.querySelector(".zt-side").addEventListener("click", e => {
+      const s = e.target.closest("[data-zs]"), k = e.target.closest("[data-zk]");
+      if (s) {
+        const [, w, h] = sets[+s.dataset.zs];
+        SHOW.minimize(W.id);
+        if (w === "devd") DEVD.open(true); else if (w === "rules") CAMWIN.rules(); else if (w.startsWith("act:")) document.querySelector(`[data-act="${w.slice(4)}"]`)?.click();
+        else goSet(w, h);
+      } else if (k) { if (k.dataset.zk === "ds") { SHOW.minimize(W.id); goSet("ds", "tiles"); } else SHOW.close(W.id); }
+    });
+    /* Öffnet ein Knopf in der Kachel einen Dialog (z. B. „Details“), liegt der unter den Fenstern: Fenster kurz verkleinern */
+    const dlgOpen = () => document.body.classList.contains("drawer-open") || document.body.classList.contains("ds-open") || !!document.querySelector(".dlg:not([hidden]), #devd:not([hidden])");
+    body.querySelector(".zt-main").addEventListener("click", () => { const was = dlgOpen(); setTimeout(() => { if (!was && dlgOpen()) SHOW.minimize(W.id); }, 120); }, true);
+    // Inhalte gleich neu laden (größere Fläche, ggf. bisher ausgeblendet)
+    try { refreshPanels(); } catch {}
+    try { if (id === "system") loadStatsHist(); } catch {}
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => W.el.classList.toggle("narrow", body.clientWidth < 680)) : null; ro?.observe(body);
+    W.stop = () => { clearInterval(timer); ro?.disconnect(); W.el.classList.remove("narrow"); back(id); };
+  }
+  /* Kachel an ihren Platz zurück */
+  function back(id) {
+    const z = S.get(id); if (!z) return; S.delete(id);
+    const panel = getPanel(id);
+    if (z.ph.isConnected) z.ph.replaceWith(panel); else { try { renderLayout(); } catch {} }
+    try { applyMobileTiles(); } catch {}
+    panel.hidden = layout.hidden.includes(id);
+  }
+  /* Layout neu aufgebaut (Designer, Handy-Kacheln): große Kacheln bleiben im Fenster */
+  function reattach() {
+    for (const [id, z] of S) {
+      const panel = getPanel(id), host = z.W.el.querySelector(".zt-main");
+      if (!host) continue;
+      if (panel.parentNode !== host) { if (panel.parentNode) panel.replaceWith(z.ph); host.appendChild(panel); }
+      panel.hidden = false; panel.classList.remove("m-off");
+    }
+  }
+  { const _rl = renderLayout; renderLayout = function () { _rl.apply(this, arguments); reattach(); }; }
+  { const _am = applyMobileTiles; applyMobileTiles = function () { _am.apply(this, arguments); for (const [id, z] of S) { getPanel(id).classList.remove("m-off"); z.ph.classList.toggle("m-off", document.body.classList.contains("mobile") && layout.mHidden?.includes(id)); } }; }
+
+  function open(id) {
+    if (!ok(id)) return false;
+    const z = S.get(id);
+    if (z && SHOW.get(z.W.id)) { SHOW.restore(z.W.id); return true; }
+    const big = !SHOW.mob(); const { w, h } = SHOW.area();
+    const ww = Math.min(1100, w - 40), hh = Math.min(760, h - 40);
+    SHOW.open({ type: "tile", id, title: pName(id) }, big ? { g: { x: (w - ww) / 2, y: Math.max(10, (h - hh) / 2), w: ww, h: hh } } : {});
+    return true;
+  }
+  function close(id) { const z = S.get(id); if (z) SHOW.close(z.W.id); return !!z; }
+  SHOW.addType("tile", render, "i-expand");
+
+  /* Klick auf den Kachel-Namen */
+  document.addEventListener("click", e => {
+    const back = e.target.closest("[data-zt-back]"); if (back) { close(back.dataset.ztBack); return; }
+    const t = e.target.closest(".panel-head .title"); if (!t) return;
+    const phx = t.closest(".zt-ph"); if (phx) { close(phx.dataset.ph); return; }
+    const p = t.closest(".panel[data-panel]"); if (!p || t.closest("#sw-layer")) return;
+    const b = document.body.classList;
+    if (b.contains("editing") || b.contains("m-sort") || b.contains("ds-open")) return;
+    if (open(p.dataset.panel)) e.preventDefault();
+  });
+
+  /* ---------- Sprache ---------- */
+  const ALIAS = { system: ["systeme", "system", "server", "auslastung"], weather: ["wetter"], clock: ["uhr", "laufzeit"], camera: ["kamera", "bildschirm"],
+    chat: ["unterhaltung", "chat"], calendar: ["termine", "kalender"], timers: ["timer", "erinnerungen", "wecker"], notes: ["notizen", "aufgaben"],
+    home: ["home assistant", "smart home", "haus"], mail: ["mails", "e-mails", "mail"], sites: ["websites", "webseiten"], apps: ["app-systeme", "app systeme", "apps"],
+    github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"] };
+  function find(low) {
+    const c = [];
+    for (const id of Object.keys(PANELS)) {
+      if (!ok(id)) continue;
+      for (const a of [...(ALIAS[id] || []), pName(id).toLowerCase()]) if (a && new RegExp(`(^|[^\\p{L}-])${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}]|$)`, "u").test(low)) c.push([a.length, id]);
+    }
+    c.sort((a, b) => b[0] - a[0]); return c.length ? c[0][1] : "";
+  }
+  const W = s => new RegExp(`(?<!\\p{L})(?:${s})(?!\\p{L})`, "u");
+  const OPEN_RE = W("groß|gross|größer|vergrößer\\p{L}*|im großen fenster|vollbild|großansicht|details? (?:zu|von|der|vom)");
+  const CLOSE_RE = W("wieder klein|klein machen|verkleiner\\p{L}*|zurück in die spalte|schlie(?:ß|ss)\\p{L}*|zu machen|zumachen");
+  const VERB_RE = W("(?:zeig|öffne|mach|hol)\\p{L}*"), TILE_RE = W("kacheln?"), WINPOS_RE = W("fenster");
+  const _ti = tryIntent;
+  tryIntent = async function (text, full) {
+    const low = String(text || "").toLowerCase().replace(/^jarvis[,\s]+/, "");
+    const tile = TILE_RE.test(low), id = find(low);
+    const r = say => full ? { handled: true, say, display: say } : say;
+    if (CLOSE_RE.test(low) && (tile ? true : id && S.has(id))) {
+      if (id && S.has(id)) { close(id); return r(`${pName(id)} ist wieder klein.`); }
+      if (tile && S.size) { [...S.keys()].forEach(close); return r("Kacheln sind wieder klein."); }
+    }
+    if (id && !(WINPOS_RE.test(low) && /dock|links|rechts|oben|unten/.test(low)) && OPEN_RE.test(low) && (tile || VERB_RE.test(low) || /^\S+( \S+)? (groß|vergrößern)[.!]?$/.test(low))) {
+      open(id); return r(`${pName(id)} groß.`);
+    }
+    return _ti(text, full);
+  };
+  return { open, close, goSet, get open_ids() { return [...S.keys()]; } };
+})();
 SHOW.load();
 /* Antworten mit "show" öffnen ein Anzeige-Fenster (Sprachbefehl, Gespräch mit Werkzeugen, Routinen) */
 { const _sa = showAnswer; showAnswer = function (j) { if (j && j.show) SHOW.open(j.show); return _sa(j); }; }
