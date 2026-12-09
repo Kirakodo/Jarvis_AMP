@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Server-Auslastung (CPU, RAM, Platte) -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/w_fill" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_fill" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/w_stroke" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_stroke" android:importantForAccessibility="no" />
+    <LinearLayout android:id="@+id/w_click" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:padding="12dp" android:gravity="center_vertical">
+        <LinearLayout android:id="@+id/w_head" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:id="@+id/w_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#22D3EE" android:text="" android:textStyle="bold" android:letterSpacing="0.18" />
+            <TextView android:id="@+id/w_sub" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#7FA9C0" android:text="" android:maxLines="1" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+            android:gravity="center_vertical" android:layout_marginTop="5dp">
+            <TextView android:id="@+id/w_s0l" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#7FA9C0" android:text="CPU" android:minWidth="44dp" />
+            <ProgressBar android:id="@+id/w_s0p" style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="0dp" android:layout_height="6dp" android:layout_weight="1" android:layout_marginStart="6dp"
+                android:max="100" android:progress="0" android:progressDrawable="@drawable/w_bar" />
+            <TextView android:id="@+id/w_s0v" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#E6FDFF" android:text="–" android:minWidth="36dp" android:gravity="end" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+            android:gravity="center_vertical" android:layout_marginTop="5dp">
+            <TextView android:id="@+id/w_s1l" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#7FA9C0" android:text="RAM" android:minWidth="44dp" />
+            <ProgressBar android:id="@+id/w_s1p" style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="0dp" android:layout_height="6dp" android:layout_weight="1" android:layout_marginStart="6dp"
+                android:max="100" android:progress="0" android:progressDrawable="@drawable/w_bar" />
+            <TextView android:id="@+id/w_s1v" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#E6FDFF" android:text="–" android:minWidth="36dp" android:gravity="end" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+            android:gravity="center_vertical" android:layout_marginTop="5dp">
+            <TextView android:id="@+id/w_s2l" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#7FA9C0" android:text="Platte" android:minWidth="44dp" />
+            <ProgressBar android:id="@+id/w_s2p" style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="0dp" android:layout_height="6dp" android:layout_weight="1" android:layout_marginStart="6dp"
+                android:max="100" android:progress="0" android:progressDrawable="@drawable/w_bar" />
+            <TextView android:id="@+id/w_s2v" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#E6FDFF" android:text="–" android:minWidth="36dp" android:gravity="end" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

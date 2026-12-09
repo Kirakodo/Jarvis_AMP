@@ -5189,13 +5189,16 @@ addEventListener("resize", () => applyMobileTiles());
 /* Aufruf über App-Kurzbefehl (lange aufs Symbol drücken) oder "Teilen → Jarvis" */
 const START = new URLSearchParams(location.search);
 setMobileTab(START.get("tab") === "tiles" ? "tiles" : START.get("tab") === "chat" ? "chat" : sessionStorage.getItem("jarvis.mtab") === "tiles" ? "tiles" : "chat");
-if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared"].includes(k))) {
+if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask"].includes(k))) {
   window.history.replaceState(null, "", "/");
   setTimeout(() => {
     const act = START.get("act");
     if (act === "mic") toggleMic();
     else if (act === "type") { setMobileTab("chat"); const i = $("#input"); if (i && !i.closest("[hidden]")) i.focus(); }  // Widget "Tippen"
     else if (act === "listen") { if (typeof LISTEN !== "undefined" && LISTEN.toggle) LISTEN.toggle(); }  // Widget "Zuhören"
+    else if (act === "cam") { setMobileTab("tiles"); startMedia("cam"); }  // Widget "Kamera"
+    if (START.get("run") && typeof runAct === "function") runAct(START.get("run"));  // Widget-Knopf: Funktion aus ACTS
+    if (START.get("ask")) { setMobileTab("chat"); send(START.get("ask")); }  // Widget: Frage direkt stellen
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
     if (START.get("doc")) DOC.open(START.get("doc"));
     const txt = START.get("text");

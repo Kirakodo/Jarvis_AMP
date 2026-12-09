@@ -4,10 +4,23 @@
     <string name="sc_mic">Sprechen</string>
     <string name="sc_tiles">Kacheln</string>
     <string name="sc_doc">Dokument</string>
+    <string name="sc_widgets">Widgets</string>
     <string name="sc_setup">Verbindung</string>
     <string name="sc_setup_long">Verbindung ändern</string>
     <string name="w_klein">Jarvis</string>
     <string name="w_klein_desc">Tippen und sprechen</string>
     <string name="w_leiste">Jarvis-Leiste</string>
-    <string name="w_leiste_desc">Sprechen, Tippen, Zuhören, Kacheln</string>
+    <string name="w_leiste_desc">Zustand und 4 Knöpfe nach Wahl</string>
+    <string name="w_befehle">Jarvis-Kurzbefehle</string>
+    <string name="w_befehle_desc">Bis zu 5 Knöpfe, auch eigene Befehle wie „Licht aus“</string>
+    <string name="w_wetter">Jarvis-Wetter</string>
+    <string name="w_wetter_desc">Wetter am Standort</string>
+    <string name="w_termine">Jarvis-Termine</string>
+    <string name="w_termine_desc">Nächste Termine aus allen Kalendern</string>
+    <string name="w_aufgaben">Jarvis-Aufgaben</string>
+    <string name="w_aufgaben_desc">Offene Aufgaben</string>
+    <string name="w_server">Jarvis-Server</string>
+    <string name="w_server_desc">CPU, RAM und Platte des Servers</string>
+    <string name="w_antwort">Jarvis-Antwort</string>
+    <string name="w_antwort_desc">Letzte Antwort, Sprechen und Tippen</string>
 </resources>

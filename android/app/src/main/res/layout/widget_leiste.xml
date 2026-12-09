@@ -1,47 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Breites Widget: Kern + Zustand + Knöpfe Sprechen, Tippen, Zuhören, Kacheln -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/w_root"
-    android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="@drawable/w_bg" android:gravity="center_vertical" android:orientation="horizontal"
-    android:paddingStart="12dp" android:paddingEnd="10dp" android:paddingTop="6dp" android:paddingBottom="6dp">
-    <ImageView
-        android:id="@+id/w_ring"
-        android:layout_width="40dp" android:layout_height="40dp"
-        android:contentDescription="Jarvis öffnen" android:src="@drawable/w_ring" />
-    <LinearLayout
-        android:id="@+id/w_info"
-        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-        android:layout_marginStart="10dp" android:orientation="vertical">
-        <TextView
-            android:id="@+id/w_label"
-            android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-condensed" android:letterSpacing="0.2" android:text="JARVIS"
-            android:textColor="#E6FDFF" android:textSize="13sp" android:textStyle="bold" />
-        <TextView
-            android:id="@+id/w_status"
-            android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-condensed" android:maxLines="1" android:ellipsize="end"
-            android:text="Prüfe Verbindung …" android:textColor="#7FA9C0" android:textSize="11sp" />
+<!-- Breites Widget: Kern + Zustand + 4 Knöpfe (wählbar in den Einstellungen) -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/w_fill" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_fill" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/w_stroke" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_stroke" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:gravity="center_vertical" android:orientation="horizontal"
+        android:paddingStart="12dp" android:paddingEnd="10dp" android:paddingTop="6dp" android:paddingBottom="6dp">
+        <ImageView android:id="@+id/w_ring" android:layout_width="40dp" android:layout_height="40dp"
+            android:contentDescription="Jarvis öffnen" android:src="@drawable/w_ring" />
+        <LinearLayout android:id="@+id/w_info" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="10dp" android:orientation="vertical">
+            <TextView android:id="@+id/w_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="13sp" android:textColor="#E6FDFF" android:text="JARVIS" android:letterSpacing="0.2" android:textStyle="bold" />
+            <TextView android:id="@+id/w_status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#7FA9C0" android:text="Prüfe Verbindung …" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <ImageView android:id="@+id/w_b0" android:layout_width="38dp" android:layout_height="38dp" android:layout_marginStart="6dp"
+            android:background="@drawable/w_btn" android:padding="8dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+        <ImageView android:id="@+id/w_b1" android:layout_width="38dp" android:layout_height="38dp" android:layout_marginStart="6dp"
+            android:background="@drawable/w_btn" android:padding="8dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+        <ImageView android:id="@+id/w_b2" android:layout_width="38dp" android:layout_height="38dp" android:layout_marginStart="6dp"
+            android:background="@drawable/w_btn" android:padding="8dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+        <ImageView android:id="@+id/w_b3" android:layout_width="38dp" android:layout_height="38dp" android:layout_marginStart="6dp"
+            android:background="@drawable/w_btn" android:padding="8dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
     </LinearLayout>
-    <ImageView
-        android:id="@+id/w_mic"
-        android:layout_width="38dp" android:layout_height="38dp" android:layout_marginStart="6dp"
-        android:background="@drawable/w_btn" android:padding="8dp"
-        android:contentDescription="Sprechen" android:src="@drawable/w_mic" />
-    <ImageView
-        android:id="@+id/w_keys"
-        android:layout_width="38dp" android:layout_height="38dp" android:layout_marginStart="6dp"
-        android:background="@drawable/w_btn" android:padding="8dp"
-        android:contentDescription="Tippen" android:src="@drawable/w_keys" />
-    <ImageView
-        android:id="@+id/w_ear"
-        android:layout_width="38dp" android:layout_height="38dp" android:layout_marginStart="6dp"
-        android:background="@drawable/w_btn" android:padding="8dp"
-        android:contentDescription="Zuhören" android:src="@drawable/w_ear" />
-    <ImageView
-        android:id="@+id/w_grid"
-        android:layout_width="38dp" android:layout_height="38dp" android:layout_marginStart="6dp"
-        android:background="@drawable/w_btn" android:padding="8dp"
-        android:contentDescription="Kacheln" android:src="@drawable/w_grid" />
-</LinearLayout>
+</FrameLayout>
