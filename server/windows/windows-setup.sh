@@ -3,7 +3,7 @@
 # Einmalig als root ausfuehren (SSH oder Konsole des Hosters):
 #   curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows/windows-setup.sh | bash
 # Nochmal ausfuehren ist harmlos (aktualisiert nur den Umschalter, PCs und Daten bleiben).
-# Danach legt Jarvis die PCs selbst an, startet/stoppt sie und stellt Version und Groesse um (HUD: Windows > Einstellungen),
+# Danach legt Jarvis die PCs selbst an, startet/stoppt sie und stellt Version und Groesse um (HUD: Windows > Geraete),
 # ueber den hier installierten Umschalter /usr/local/sbin/jarvis-windows-ctl (systemd, wartet auf Auftraege in
 # <Jarvis-Daten>/ctl/windows/req-*). Windows selbst laedt der Container beim ersten Start direkt von Microsoft.
 # Jarvis muss dabei laufen (AMP-Instanz gestartet): Das Skript sucht den Jarvis-Prozess und findet so den Auftragsordner,

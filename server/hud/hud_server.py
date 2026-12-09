@@ -19814,7 +19814,7 @@ async def and_connect(force: bool = False) -> str:
     if _and_ctl_status(1)["installiert"]:   # mit Umschalter: nur angelegte Handys (Standard: keins)
         hs = and_handys()
         if not hs:
-            raise AndroidError("Es ist noch kein Android-Handy angelegt. Sag „Lege ein Android-Handy an“ oder im Fenster Android → Handys.")
+            raise AndroidError("Es ist noch kein Android-Handy angelegt. Sag „Lege ein Android-Handy an“ oder im Fenster Android → Geräte.")
         if _and_n() not in [h["n"] for h in hs]:
             raise AndroidError(f"Handy {_and_n()} gibt es nicht. Vorhanden: " + ", ".join(h["name"] for h in hs) + ".")
     async with _and_lk():
@@ -21691,7 +21691,7 @@ def _win_token(n: int) -> str:
 async def _win_agent_req(n: int, method: str, path: str, timeout: float = 30.0, **kw) -> httpx.Response:
     tok = _win_token(n)
     if not tok:
-        raise WinError(f"PC {n} ist nicht eingerichtet (kein Schlüssel). Im Fenster Windows → Einstellungen anlegen.")
+        raise WinError(f"PC {n} ist nicht eingerichtet (kein Schlüssel). Im Fenster Windows → Geräte anlegen.")
     addrs = _win_addrs(n, "agent")
     if _win_agents.get(n):
         addrs.sort(key=lambda a: f"{a[0]}:{a[1]}" != _win_agents[n])

@@ -10940,7 +10940,7 @@ const AND = (() => {
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "and-bg"; bg.hidden = true; bg.dataset.act = "an-close";
     const d = document.createElement("section"); d.className = "dlg devx"; d.id = "and-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Android-Handy");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-phone"/></svg>Android</h2><span class="an-sp" id="an-head-st"></span><button class="icon-btn" data-act="an-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
-      <div class="dlg-body"><div class="dv-dev" id="an-chips"></div><div class="tabs" role="tablist">${[["live", "Bildschirm"], ["apps", "Apps"], ["tests", "Tests"], ["notif", "Mitteilungen"], ["handys", "Handys"], ["setup", "Server"]]
+      <div class="dlg-body"><div class="dv-dev" id="an-chips"></div><div class="tabs" role="tablist">${[["live", "Bildschirm"], ["apps", "Apps"], ["tests", "Tests"], ["notif", "Mitteilungen"], ["handys", "Geräte"], ["setup", "Server"]]
         .map(([k, n]) => `<button data-act="an-tab" data-tab="${k}" role="tab">${n}</button>`).join("")}</div><div id="an-body"></div></div>`;
     document.body.append(bg, d);
   }
@@ -11109,7 +11109,7 @@ const AND = (() => {
     const B = $("#an-body"), st = S.st || {};
     if (!["setup", "tests", "handys"].includes(t) && !st.verbunden) {
       B.innerHTML = `<div class="dv-empty"><b>Handy nicht verbunden</b>${E(st.fehler || "Jarvis erreicht das Android-Handy gerade nicht.")}
-        <div class="an-row"><button class="small-btn go" data-act="an-retry">Neu verbinden</button><button class="small-btn" data-act="an-tab" data-tab="handys">Handys</button><button class="small-btn" data-act="an-tab" data-tab="setup">Server</button></div></div>`; return;
+        <div class="an-row"><button class="small-btn go" data-act="an-retry">Neu verbinden</button><button class="small-btn" data-act="an-tab" data-tab="handys">Geräte</button><button class="small-btn" data-act="an-tab" data-tab="setup">Server</button></div></div>`; return;
     }
     if (t === "live") {
       B.innerHTML = `<div class="an-live"><div class="an-phone" id="an-phone"><canvas class="an-scr" id="an-cv" tabindex="0" hidden></canvas><img class="an-scr" id="an-img" alt="Bildschirm des Android-Handys" hidden draggable="false"><div class="an-empty" id="an-empty">Verbinde Bildschirm…</div>
@@ -11182,19 +11182,19 @@ const AND = (() => {
     const why = { fehlt: "Noch nicht gelaufen (oder vor dem letzten Jarvis-Update).", rechte: dg.text }[dg.grund] || "";
     const step = (cls, n, body) => `<li class="${cls}"><i>${cls === "done" ? "✓" : cls === "bad" ? "!" : n}</i><div>${body}</div></li>`;
     B.innerHTML = `<div class="dv-setup">
-      <div class="dv-hero${inst && con ? " ok" : ""}"><div class="dv-ring">${inst && con ? "✓" : "1×"}</div><div><b>${inst && con ? "Android ist bereit" : inst && !(st.handys || []).length ? "Eingerichtet, noch kein Handy" : inst ? "Eingerichtet, Handy noch nicht verbunden" : "Server einmal einrichten"}</b>
-        <span>${inst && con ? `Verbunden mit ${E(st.serial)} · Android ${E(st.version)} · ${E((st.groesse || []).join("×"))}` : inst && !(st.handys || []).length ? "Lege unter „Handys“ das erste an." : inst ? "Das Handy startet gerade oder ist aus. Unter „Handys“ einschalten." : "Android läuft als Docker-Container auf dem Server. Das darf nur root, darum einmal dieses Skript."}</span></div></div>
+      <div class="dv-hero${inst ? " ok" : ""}"><div class="dv-ring">${inst ? "✓" : "1×"}</div><div><b>${inst ? "Server ist eingerichtet" : "Server einmal einrichten"}</b>
+        <span>${inst && con ? `Alles bereit. Verbunden mit Android ${E(st.version)} · ${E((st.groesse || []).join("×"))}.` : inst && !(st.handys || []).length ? "Jetzt das erste Handy anlegen." : inst ? "Das Handy startet gerade oder ist aus. Unter „Geräte“ einschalten." : "Android läuft als Docker-Container auf dem Server. Das darf nur root, darum einmal dieses Skript."}</span></div></div>
       <ol class="dv-steps">
         ${step("done", 1, "<b>Jarvis läuft</b><div class='hint'>Die AMP-Instanz muss gestartet sein, während das Skript läuft.</div>")}
         ${step(inst ? "done" : dg.grund === "rechte" ? "bad" : "now", 2, `<b>Skript als root ausführen</b>${inst ? "<div class='hint'>Erledigt. Nochmal ausführen ist harmlos (aktualisiert nur).</div>" : `
           <div class="hint">Per SSH als <b>root</b> auf den Server (oder Konsole deines Hosters), diese Zeile einfügen, Enter. Warten bis „Fertig. Android ist gestartet“ kommt.</div>
           <div class="dv-cmd"><code>${E(cmd)}</code><button class="small-btn go" data-act="an-copy">Kopieren</button></div>
           ${why ? `<div class="${dg.grund === "fehlt" ? "hint" : "bad"}" style="font-size:12.5px">Stand: ${E(why)}</div>` : ""}`}`)}
-        ${inst && !(st.handys || []).length ? step("now", 3, `<b>Erstes Handy anlegen</b><div class="hint">Standard ist kein Handy. Du legst bis zu 5 an, jedes lässt sich ganz löschen.</div>
-          <div class="an-row"><button class="small-btn go" data-act="an-tab" data-tab="handys">＋ Handy anlegen</button></div>`) :
+        ${inst && !(st.handys || []).length ? step("now", 3, `<b>Erstes Handy anlegen</b>
+          <div class="an-row"><button class="small-btn go" data-act="an-chip" data-h="neu">＋ Handy anlegen</button></div>`) :
           step(con ? "done" : inst ? "now" : "", 3, `<b>Handy verbunden</b>${con ? "<div class='hint'>Erledigt.</div>" : `<div class="hint">${E(st.fehler || "")}</div>
           ${st.adb ? "" : '<div class="bad" style="font-size:12.5px">ADB fehlt in Jarvis: in AMP einmal „Update“ klicken.</div>'}
-          <div class="an-row"><button class="small-btn${inst ? " go" : ""}" data-act="an-retry">Neu verbinden</button>${inst ? '<button class="small-btn" data-act="an-tab" data-tab="handys">Handys</button>' : ""}</div>`}`)}
+          <div class="an-row"><button class="small-btn${inst ? " go" : ""}" data-act="an-retry">Neu verbinden</button>${inst ? '<button class="small-btn" data-act="an-tab" data-tab="handys">Geräte</button>' : ""}</div>`}`)}
       </ol>
       ${con ? '<div class="an-row"><button class="small-btn" data-act="an-settings">Android-Einstellungen öffnen</button><button class="small-btn" data-act="an-reboot">Android neu starten</button></div>' : ""}
       ${inst ? `<details><summary>Skript erneut ausführen (Update)</summary><div class="dv-cmd"><code>${E(cmd)}</code><button class="small-btn" data-act="an-copy">Kopieren</button></div></details>` : ""}
@@ -11484,8 +11484,13 @@ try { renderSheet(); } catch {}
   .dv-empty b { display: block; font: 600 14px var(--display); letter-spacing: .08em; color: var(--text); margin-bottom: 6px; }
   .dv-empty .an-row, .dv-empty .wn-row { justify-content: center; margin-top: 12px; }
   .devx details > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin: 4px 0; }
+  .devx .drawer-head { flex-wrap: nowrap; }
+  .devx .drawer-head .an-sp, .devx .drawer-head .wn-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; margin-left: auto; }
+  .devx .drawer-head .icon-btn { flex: none; }
   @media (max-width: 760px) {
     .devx .drawer-head h2 { font-size: 14px; letter-spacing: .12em; }
+    .devx .drawer-head h2 svg { display: none; }
+    .devx .dv-pill { font-size: 11px; padding: 3px 8px; }
     .devx .tabs button { padding: 11px 12px 10px; font-size: 11px; }
     .dv-hero { padding: 12px; } .dv-hero .dv-ring { width: 42px; height: 42px; font-size: 15px; }
     .dv-cmd { flex-direction: column; }
@@ -11509,7 +11514,7 @@ const WIN = (() => {
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "win-bg"; bg.hidden = true; bg.dataset.act = "wn-close";
     const d = document.createElement("section"); d.className = "dlg devx"; d.id = "win-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Windows-PCs");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-pc"/></svg>Windows-PCs</h2><span class="wn-sp" id="wn-head-st"></span><button class="icon-btn" data-act="wn-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
-      <div class="dlg-body"><div class="dv-dev" id="wn-pcs"></div><div class="tabs" role="tablist">${[["live", "Bildschirm"], ["apps", "Programme"], ["tests", "Tests"], ["pc", "Einstellungen"], ["setup", "Server"]]
+      <div class="dlg-body"><div class="dv-dev" id="wn-pcs"></div><div class="tabs" role="tablist">${[["live", "Bildschirm"], ["apps", "Apps"], ["tests", "Tests"], ["pc", "Geräte"], ["setup", "Server"]]
         .map(([k, n]) => `<button data-act="wn-tab" data-tab="${k}" role="tab">${n}</button>`).join("")}</div><div id="wn-body"></div></div>`;
     document.body.append(bg, d);
   }
@@ -11673,6 +11678,16 @@ const WIN = (() => {
     const p = S.newPc || !pcInfo() ? null : pcInfo();
     const cur = p || { version: "11e", ram: 4, cpus: 2, disk: 64, width: 1280, height: 720, name: "", lang: "German" };
     const res0 = `${cur.width}x${cur.height}`;
+    const vn = id => ((st.versionen || []).find(v => v.id === id) || {}).n || id || "";
+    const pcs = st.pcs || [], max = st.max || 5;
+    const list = `<div class="wn-card"><h4>PCs (${pcs.length} von ${max})</h4>${pcs.map(x => `<div class="wn-row" style="border-top:1px solid var(--line);padding-top:6px">
+        ${dot(x)}<b>${E(x.name)}</b><span class="hint">${E(vn(x.version).replace(/ \(.*\)/, ""))} · ${E(x.ram)} GB · ${E(x.cpus)} Kerne · ${E(x.disk)} GB</span><span class="wn-sp"></span>
+        ${x.pc === S.pc && !S.newPc ? '<span class="hint">ausgewählt</span>' : `<button class="small-btn" data-act="wn-row" data-a="pick" data-pc="${x.pc}">Anzeigen</button>`}
+        ${x.laeuft ? `<button class="small-btn" data-act="wn-row" data-a="stop" data-pc="${x.pc}">Ausschalten</button>` : `<button class="small-btn" data-act="wn-row" data-a="start" data-pc="${x.pc}">Einschalten</button>`}
+        <button class="small-btn warn" data-act="wn-row" data-a="reset" data-pc="${x.pc}">Zurücksetzen</button><button class="small-btn warn" data-act="wn-row" data-a="delete" data-pc="${x.pc}">Löschen</button></div>`).join("")
+        || '<div class="hint" style="margin:4px 0 8px">Noch kein PC. Lege unten den ersten an (oder sag „Lege einen Windows-PC an“).</div>'}
+      ${pcs.length < max && !S.newPc && pcs.length ? '<div class="wn-row"><button class="small-btn go" data-act="wn-new">＋ Neuer PC</button></div>' : ""}
+      <div class="hint">Jeder PC hat eigene Programme, Daten, Windows-Version und Größe. Die PCs starten und stoppen mit AMP (auch nach einem Absturz) und werden beim AMP-Update aktualisiert. Von Hand ausgeschaltete bleiben aus.</div></div>`;
     const form = `<div class="wn-card"><h4>${p ? "Einstellungen" : "Neuer Windows-PC"}</h4>
         <div class="wn-row"><label>Name <input type="text" id="wn-name" value="${E(p ? p.name : "")}" placeholder="z. B. Test-PC"></label></div>
         <div class="wn-row"><label>Windows <select id="wn-ver">${(st.versionen || []).map(v => `<option value="${v.id}"${v.id === cur.version ? " selected" : ""}>${E(v.n)} · Test ${v.tage} Tage · ${v.gb} GB Download</option>`).join("")}</select></label></div>
@@ -11684,8 +11699,8 @@ const WIN = (() => {
         <div class="hint">Weniger als 4 GB RAM oder 32 GB Platte geht, Windows 11 wird dann aber sehr langsam oder die Installation scheitert. Platz auf dem Server: ${E(gb((st.host || {}).ram_frei_gb))} GB RAM frei, ${E(gb((st.host || {}).disk_frei_gb))} GB Platte frei.</div>
         <div class="wn-row"><button class="small-btn go" data-act="wn-apply">${p ? "Übernehmen (Neustart)" : "PC anlegen"}</button>${p ? '<button class="small-btn" data-act="wn-res-now">Nur Auflösung sofort ändern</button>' : ""}</div>
         ${p ? '<div class="hint">Andere Windows-Version: eigene Festplatte je Version, beim Zurückwechseln ist alles wieder da. Kleinere Platte geht nur mit Neuinstallation.</div>' : '<div class="hint">Beim ersten Start lädt der PC Windows direkt von Microsoft und installiert es (20–40 Minuten). Den Fortschritt siehst du im Bildschirm.</div>'}</div>`;
-    if (!p) { B.innerHTML = form; bindForm(); return; }
-    B.innerHTML = `<div class="wn-card"><h4>Status</h4><div class="wn-row"><span class="${p.state === "error" ? "bad" : p.laeuft ? "ok" : "hint"}">● ${E(p.msg || p.state)}</span>${p.laeuft && !p.bereit && p.state !== "installing" ? '<span class="hint">(Windows startet oder installiert sich noch)</span>' : ""}</div>
+    if (!p) { B.innerHTML = list + form; bindForm(); return; }
+    B.innerHTML = list + `<div class="wn-card"><h4>Status · ${E(p.name)}</h4><div class="wn-row"><span class="${p.state === "error" ? "bad" : p.laeuft ? "ok" : "hint"}">● ${E(p.msg || p.state)}</span>${p.laeuft && !p.bereit && p.state !== "installing" ? '<span class="hint">(Windows startet oder installiert sich noch)</span>' : ""}</div>
         <div class="wn-grid" id="wn-info"><span class="hint">${p.laeuft ? "Lese Daten aus Windows…" : ""}</span></div>
         <div class="wn-row">${p.laeuft ? '<button class="small-btn" data-act="wn-power" data-a="restart">Neu starten</button><button class="small-btn" data-act="wn-power" data-a="stop">Ausschalten</button>' : '<button class="small-btn go" data-act="wn-power" data-a="start">Einschalten</button>'}
           <label class="wn-row" style="margin:0"><input type="checkbox" id="wn-std"${st.standard === p.pc ? " checked" : ""}> Standard-PC für Sprachbefehle</label></div></div>
@@ -11725,7 +11740,7 @@ const WIN = (() => {
     const step = (cls, n, body) => `<li class="${cls}"><i>${cls === "done" ? "✓" : cls === "bad" ? "!" : n}</i><div>${body}</div></li>`;
     B.innerHTML = `<div class="dv-setup">
       <div class="dv-hero${ok ? " ok" : ""}"><div class="dv-ring">${ok ? "✓" : "1×"}</div><div><b>${ok ? "Server ist eingerichtet" : "Server einmal einrichten"}</b>
-        <span>${ok ? (hasPc ? "Alles bereit. Deine PCs findest du oben." : "Jetzt den ersten PC anlegen.") : "Windows-PCs laufen als Docker-Container auf dem Server. Das darf nur root, darum einmal dieses Skript."}</span></div></div>
+        <span>${ok ? (hasPc ? "Alles bereit. Deine PCs findest du unter „Geräte“." : "Jetzt den ersten PC anlegen.") : "Windows-PCs laufen als Docker-Container auf dem Server. Das darf nur root, darum einmal dieses Skript."}</span></div></div>
       <ol class="dv-steps">
         ${step("done", 1, "<b>Jarvis läuft</b><div class='hint'>Die AMP-Instanz muss gestartet sein, während das Skript läuft.</div>")}
         ${step(ok ? "done" : dg.grund === "fehlt" ? "now" : "bad", 2, `<b>Skript als root ausführen</b>${ok ? "<div class='hint'>Erledigt. Nochmal ausführen ist harmlos.</div>" : `
@@ -11821,6 +11836,11 @@ const WIN = (() => {
       const row = b.closest(".wn-app"); const q = row ? row.dataset.name : $("#wn-find").value.trim(); if (!q) { toast("Name eingeben"); return; }
       toast(`Installiere ${q}… (kann ein paar Minuten dauern)`); const j = await post(`/j/windows/${S.pc}/install`, row ? { app: q, id: row.dataset.id } : { app: q });
       if (res(j, `${j.app || q} installiert`)) loadApps(); return;
+    }
+    if (a === "wn-row") {
+      S.pc = +b.dataset.pc; S.newPc = false; await status();
+      if (b.dataset.a === "pick") return show("live");
+      return act("wn-power", b);
     }
     if (a === "wn-power") {
       const p = pcInfo(), w = b.dataset.a;
