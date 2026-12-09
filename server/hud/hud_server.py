@@ -2438,6 +2438,8 @@ async def intent(request: Request):
     low = text.lower()
     if dev != "?":
         _kv_set("last_active_device", dev)
+    if isinstance(d.get("hud"), list) and not PREFS_UPSTREAM:
+        _hud_cat_store(dev, d.get("hud"))  # Einstellungen/Leiste dieses Geräts für feste Sprachbefehle ohne Fenster
     if d.get("vp") is not None and not PREFS_UPSTREAM:
         try:
             _person_from_request(dev, d.get("vp"))  # Stimmprofil: wer spricht (siehe Assistent)
@@ -16102,6 +16104,9 @@ So antwortest du:
 - Fragen zu eigenen Daten (Termine, Mails, Notizen, Dokumente, früher Besprochenes): erst gedaechtnis oder termine, nenne die Quelle kurz.
 - Aktuelles (Nachrichten, Preise, Ergebnisse): websuche. Smart Home: home_assistant. {pc}
 - Was wichtig ist und bleiben soll (Entscheidungen, Vorlieben, Pläne), speicherst du mit merken.
+- Der Nutzer will kein Fenster öffnen müssen: Erledige alles selbst mit den Werkzeugen (Kameras, Tätigkeiten, Gedanken, Gedächtnis, Verlauf,
+  Dokumente, Einstellungen, Geräte, Alarme …) und sag das Ergebnis. Schick ihn nie in ein Fenster, wenn ein Werkzeug es kann.
+  Ein Fenster nur, wenn etwas zu sehen sein muss (anzeigen).
 Jetzt: {now} ({tz})."""
 
 _agent2_ok = _re.compile(r"^\s*(```(json)?\s*)?\{", _re.I)
@@ -18222,6 +18227,740 @@ _bg_wrap("od_sync", lambda *a, **kw: "OneDrive abgleichen und lernen", keep="aut
          summary=lambda a, kw, r: f"{(r or {}).get('gelernt', 0)} Dateien gelernt, {(r or {}).get('geaendert', 0)} geändert, "
                                   f"{(r or {}).get('geloescht', 0)} gelöscht.",
          on_cancel=lambda a, kw: {})
+
+
+# =====================================================================
+# Alles ohne Fenster: Was bisher nur in einem geöffneten Fenster ging, geht jetzt auch per Sprache, im Chat und als
+# Werkzeug für den Agenten. Kameras (ansehen, Tätigkeiten, Regeln, Objekte), Gedanken, Gedächtnis pflegen, Verlauf,
+# Dokumente, Werkzeug-Freigaben und Protokoll, Geräte, Alarme, OneDrive, Designer-Vorlagen und Leiste.
+# Ein Fenster geht nur noch auf, wenn wirklich etwas angezeigt werden muss.
+# =====================================================================
+_nf_loop: asyncio.AbstractEventLoop | None = None
+
+
+@app.on_event("startup")
+async def _nf_start() -> None:
+    global _nf_loop
+    _nf_loop = asyncio.get_running_loop()
+
+
+def _nf_ago(ts: float) -> str:
+    d = _dt.datetime.fromtimestamp(ts, _tz())
+    today = _dt.datetime.now(_tz()).date()
+    if d.date() == today:
+        return d.strftime("%H:%M")
+    if d.date() == today - _dt.timedelta(days=1):
+        return "gestern " + d.strftime("%H:%M")
+    return d.strftime("%d.%m. %H:%M")
+
+
+def _nf_pick(q: str, items: list, key=lambda x: x.get("name", "")):
+    """Bester Treffer zu einem gesprochenen Namen (ungefähr reicht)."""
+    if not q:
+        return None
+    return _pc_best(q, [(key(x), x) for x in items])
+
+
+# ---------------- Kameras ----------------
+_NF_CAM_PROMPT = ("Du siehst ein aktuelles Bild der Kamera „{name}“. Beschreibe auf Deutsch in 1 bis 3 kurzen Sätzen zum Vorlesen, "
+                  "was gerade zu sehen ist: Personen (was sie tun), Tiere, Fahrzeuge, offene Türen/Tore, Auffälliges. "
+                  "Erfinde nichts; was nicht sicher zu erkennen ist, nennst du nicht.{frage}")
+
+
+async def _nf_cam_find(name: str) -> dict | None:
+    cams = await _cams_all()
+    if not cams:
+        cams = await _cams_all(True)
+    n = _pc_norm(name)
+    for c in cams:
+        if _pc_norm(c.get("name", "")) == n:
+            return c
+    return _nf_pick(name, cams)
+
+
+async def _nf_cam_image(cam: dict, dev: str) -> tuple[bytes, str, str]:
+    """Aktuelles Bild: erst vom Server (Home Assistant, erreichbare Kameras), sonst über das HUD am PC (Kameras im Heimnetz)."""
+    err = ""
+    try:
+        r = await _cam_snap(cam["id"], 1, 960)
+        if r.status_code == 200 and r.body:
+            return bytes(r.body), r.media_type or "image/jpeg", ""
+        try:
+            err = _json.loads(r.body).get("detail", "")
+        except Exception:  # noqa: BLE001
+            err = "kein Bild"
+    except Exception as exc:  # noqa: BLE001
+        err = str(exc)[:200]
+    if cam.get("kind") != "ha" and _pc_target(dev):
+        try:
+            res = await pc_call(dev, "camsnap", {"id": cam["id"]}, timeout=35)
+            if res.get("bild"):
+                return base64.b64decode(res["bild"]), res.get("mime") or "image/jpeg", ""
+            err = res.get("fehler") or err
+        except Exception as exc:  # noqa: BLE001
+            err = str(exc)[:200]
+    return b"", "", err or "Die Kamera liefert gerade kein Bild."
+
+
+_nf_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, a: dict):  # noqa: F811 - am PC: Kamerabild für "Was siehst du auf Kamera …"
+    if action == "camsnap":
+        if _nf_loop is None:
+            return {"fehler": "Jarvis am PC startet noch"}
+        r = asyncio.run_coroutine_threadsafe(_cam_snap(str(a.get("id", "")), 1, 960), _nf_loop).result(30)
+        if r.status_code != 200:
+            try:
+                return {"fehler": _json.loads(r.body).get("detail", "kein Bild")}
+            except Exception:  # noqa: BLE001
+                return {"fehler": "kein Bild"}
+        return {"bild": base64.b64encode(bytes(r.body)).decode(), "mime": r.media_type or "image/jpeg"}
+    return _nf_prev_pc_do(action, a)
+
+
+async def nf_cam_look(name: str, frage: str, dev: str) -> dict:
+    cam = await _nf_cam_find(name)
+    if not cam:
+        cams = await _cams_all()
+        return {"fehler": f"Eine Kamera „{name}“ kenne ich nicht." + (" Vorhanden: " + ", ".join(c.get("name", "") for c in cams) if cams else
+                                                                         " Es ist noch keine Kamera eingerichtet.")}
+    raw, mime, err = await _nf_cam_image(cam, dev)
+    if not raw:
+        return {"fehler": f"Kamera „{cam.get('name')}“: {err}"}
+    txt, how = await vision_describe(raw, mime, _NF_CAM_PROMPT.format(name=cam.get("name", ""), frage=f" Achte besonders auf: {frage}" if frage else ""),
+                                     max_tokens=400)
+    if not txt:
+        return {"fehler": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)."}
+    return {"kamera": cam.get("name"), "beschreibung": _strip_think(txt).strip()[:800], "modell": how}
+
+
+def _nf_events(hours: float = 24, cam: str = "", name: str = "") -> list[dict]:
+    ev = _kv_get("vision_events", [])
+    ev = ev if isinstance(ev, list) else []
+    since = time.time() - hours * 3600
+    out = [e for e in ev if e.get("t", 0) >= since]
+    if cam:
+        cn = _pc_norm(cam)
+        out = [e for e in out if cn in _pc_norm(e.get("cam_name", ""))]
+    if name:
+        nn = _pc_norm(name)
+        out = [e for e in out if nn in _pc_norm(e.get("name", "")) or _pc_norm(e.get("name", "")) in nn]
+    return out
+
+
+def nf_events_say(hours: float = 24, cam: str = "", name: str = "") -> str:
+    ev = _nf_events(hours, cam, name)
+    span = f"in den letzten {int(hours)} Stunden" if hours < 24 else "heute" if hours == 24 else f"in den letzten {round(hours / 24)} Tagen"
+    if not ev:
+        return f"Die Kameras haben {span} keine Tätigkeiten erkannt, {USER_TITLE}." + ("" if _kv_get("vision_events", []) else
+                                                                                       " Die Erkennung läuft, solange eine Kamera im HUD offen ist.")
+    cnt = _collections.Counter(f"{e.get('name')} ({e.get('cam_name')})" for e in ev)
+    last = ev[-1]
+    top = "; ".join(f"{k} {v}-mal" if v > 1 else k for k, v in cnt.most_common(6))
+    return f"{len(ev)} {'Tätigkeit' if len(ev) == 1 else 'Tätigkeiten'} {span}: {top}. Zuletzt um {_nf_ago(last['t'])}: {last.get('name')} bei {last.get('cam_name')}."
+
+
+def _nf_rule_say(r: dict) -> str:
+    cond = []
+    for c in r.get("when") or []:
+        rel = {"hand": "in der Hand", "gesicht": "am Gesicht", "nah": "in der Nähe", "bild": "im Bild", "ohne": "nicht im Bild"}.get(c.get("rel"), "")
+        cond.append("/".join(c.get("objs") or []) + " " + rel)
+    if r.get("zone"):
+        cond.append("im Bereich " + r["zone"])
+    if r.get("pose"):
+        cond.append("Person " + r["pose"].replace("_", " "))
+    return (f"{r['name']} ({'an' if r.get('on', True) else 'aus'}, {r.get('color')}"
+            + (", meldet aufs Handy" if r.get("alert") == "push" else ", meldet im HUD" if r.get("alert") == "hud" else "") + "): " + ", ".join(cond))
+
+
+def nf_rule(aktion: str, name: str = "", a: dict | None = None) -> dict:
+    a = a or {}
+    rules = _act_rules()
+    akt = _pc_norm(aktion)
+    if akt in ("liste", "zeigen", "welche", "alle"):
+        return {"regeln": [_nf_rule_say(r) for r in rules]}
+    if akt in ("neu", "anlegen", "hinzufugen", "erstellen", "aendern", "andern"):
+        if not name:
+            return {"fehler": "Die Regel braucht einen Namen, z. B. „Am Handy“."}
+        old = next((r for r in rules if _pc_norm(r["name"]) == _pc_norm(name)), None)
+        objs = a.get("gegenstaende") or []
+        if isinstance(objs, str):
+            objs = [x.strip() for x in _re.split(r",|\bund\b|\boder\b", objs) if x.strip()]
+        rel = _pc_norm(a.get("bezug") or "")
+        rel = next((x for x in ACT_RELS if rel.startswith(x[:3])), "nah") if rel else "nah"
+        pose = _pc_norm(a.get("haltung") or "").replace(" ", "_")
+        pose = next((p for p in ACT_POSES if p and pose.startswith(p[:4])), "")
+        color = _pc_norm(a.get("farbe") or "").replace("grun", "gruen").replace("weis", "weiss")
+        alert = _pc_norm(a.get("melden") or "")
+        alert = "push" if alert.startswith(("handy", "push", "ja", "an")) else "hud" if alert.startswith("hud") else "aus" if alert else ""
+        new = dict(old or {}, name=name[:40])
+        if objs:
+            new["when"] = [{"objs": objs[:12], "rel": rel}]
+        if a.get("bereich"):
+            new["zone"] = a["bereich"]
+        if pose:
+            new["pose"] = pose
+        if color in ACT_COLORS:
+            new["color"] = color
+        if alert:
+            new["alert"] = alert
+        if a.get("kameras"):
+            new["cams"] = a["kameras"] if isinstance(a["kameras"], list) else [str(a["kameras"])]
+        if a.get("dauer_s"):
+            new["min_s"] = a["dauer_s"]
+        c = _act_rule_clean(new)
+        if not c:
+            return {"fehler": "Die Regel braucht mindestens einen Gegenstand, einen Bereich oder eine Haltung."}
+        rules = [c if r is old else r for r in rules] if old else rules + [c]
+        _kv_set("vision_rules", rules[:ACT_MAX_RULES])
+        emit("vision-rules", {})
+        return {"ok": True, "regel": _nf_rule_say(c), "neu": not old}
+    r = _nf_pick(name, rules) if name else None
+    if not r:
+        return {"fehler": f"Eine Regel „{name}“ gibt es nicht. Vorhanden: " + ", ".join(x["name"] for x in rules)}
+    if akt in ("loeschen", "losch", "entfernen", "weg"):
+        rules = [x for x in rules if x["id"] != r["id"]]
+    elif akt in ("an", "ein", "einschalten", "aktivieren", "aus", "ausschalten", "deaktivieren"):
+        r["on"] = akt in ("an", "ein", "einschalten", "aktivieren")
+    elif akt in ("melden", "handy", "push"):
+        r["alert"] = "push"
+    elif akt in ("hud", "anzeigen"):
+        r["alert"] = "hud"
+    elif akt in ("nicht melden", "stumm", "ruhig"):
+        r["alert"] = "aus"
+    else:
+        return {"fehler": "aktion: liste, neu, loeschen, an, aus, melden, hud, nicht melden"}
+    _kv_set("vision_rules", rules)
+    emit("vision-rules", {})
+    return {"ok": True, "regel": r["name"], "aktion": aktion}
+
+
+def nf_objects(aktion: str, name: str = "", neu: str = "") -> dict:
+    objs = _vision_objects()
+    akt = _pc_norm(aktion)
+    if akt in ("liste", "welche", "alle", ""):
+        return {"objekte": [f"{o.get('name')} ({o.get('shots', 1)} Bilder)" for o in objs],
+                "hinweis": "Neue Objekte anlernen geht nur mit Kamera im Bild: „Lerne dieses Objekt“ bei offener Kamera."}
+    o = _nf_pick(name, objs)
+    if not o:
+        return {"fehler": f"Ein Objekt „{name}“ habe ich nicht gelernt." + (" Gelernt: " + ", ".join(x.get("name", "") for x in objs) if objs else "")}
+    if akt in ("vergessen", "loeschen", "entfernen"):
+        _kv_set("vision_learned", [x for x in objs if x is not o])
+    elif akt in ("umbenennen", "nennen"):
+        neu = " ".join(str(neu or "").split())[:40]
+        if not neu:
+            return {"fehler": "Neuer Name fehlt."}
+        o["name"] = neu
+        _kv_set("vision_learned", objs)
+    else:
+        return {"fehler": "aktion: liste, vergessen, umbenennen"}
+    emit("vision-learned", {})
+    return {"ok": True, "objekt": o.get("name")}
+
+
+@_tool("kameras", "Eigene Kameras auflisten, dazu angelernte Objekte und Tätigkeits-Regeln (ohne Fenster)", {}, "lesen", group="Kamera")
+async def _t_kameras(a, ctx):
+    cams = await _cams_all()
+    kinds = {"ha": "Home Assistant", "rtsp": "RTSP"}
+    return {"kameras": [f"{c.get('name')} ({kinds.get(c.get('kind'), 'Bild-Adresse')})" for c in cams],
+            "objekte": [o.get("name") for o in _vision_objects()], "regeln": [r["name"] for r in _act_rules() if r.get("on", True)]}
+
+
+@_tool("kamera_ansehen", "Jetzt in eine eigene Kamera schauen und beschreiben, was zu sehen ist (ohne Fenster). "
+       "Für 'Was ist in der Garage los?', 'Ist jemand an der Haustür?'", {"kamera": ("text", True, "Name der Kamera"),
+                                                                           "frage": ("text", False, "worauf achten")}, "lesen", group="Kamera")
+async def _t_kamera_ansehen(a, ctx):
+    return await nf_cam_look(a["kamera"], a.get("frage", ""), ctx.get("dev", "?"))
+
+
+@_tool("taetigkeiten", "Was die Kameras an Tätigkeiten erkannt haben (Protokoll): wer hat wann gespielt, telefoniert, gearbeitet …",
+       {"stunden": ("zahl", False, "Zeitraum in Stunden, Standard 24"), "kamera": ("text", False, ""), "name": ("text", False, "Tätigkeit")},
+       "lesen", group="Kamera")
+async def _t_taetigkeiten(a, ctx):
+    ev = _nf_events(float(a.get("stunden") or 24), a.get("kamera", ""), a.get("name", ""))
+    return {"anzahl": len(ev), "zusammenfassung": nf_events_say(float(a.get("stunden") or 24), a.get("kamera", ""), a.get("name", "")),
+            "eintraege": [f"{_nf_ago(e['t'])} {e.get('cam_name')}: {e.get('name')}" for e in ev[-25:]]}
+
+
+@_tool("taetigkeit_regel", "Tätigkeits-Regeln der Kameras verwalten (ohne Fenster). aktion: liste, neu (auch ändern), loeschen, an, aus, "
+       "melden (aufs Handy), hud, nicht melden. Für neu: gegenstaende (z. B. ['Handy']), bezug (hand, gesicht, nah, bild, ohne), "
+       "farbe (rot, gruen, gelb, orange, blau, lila, weiss), haltung (sitzt, steht, liegt, arme_hoch), bereich (eingezeichneter Bereich), melden (handy, hud, aus)",
+       {"aktion": ("text", True, ""), "name": ("text", False, "Name der Regel, z. B. 'Am Handy'"), "gegenstaende": ("liste", False, ""),
+        "bezug": ("text", False, ""), "farbe": ("text", False, ""), "haltung": ("text", False, ""), "bereich": ("text", False, ""),
+        "melden": ("text", False, ""), "kameras": ("liste", False, ""), "dauer_s": ("ganz", False, "erst nach so vielen Sekunden")},
+       "normal", group="Kamera")
+async def _t_taetigkeit_regel(a, ctx):
+    return nf_rule(a["aktion"], a.get("name", ""), a)
+
+
+@_tool("taetigkeiten_leeren", "Das Protokoll der erkannten Tätigkeiten löschen", {}, "kritisch", group="Kamera")
+async def _t_taetigkeiten_leeren(a, ctx):
+    _kv_set("vision_events", [])
+    return {"ok": True}
+
+
+TOOLS["taetigkeiten_leeren"]["ask"] = lambda a: "das Protokoll der erkannten Tätigkeiten löschen"
+
+
+@_tool("kamera_objekte", "Angelernte Objekte der Kamera-Erkennung: aktion liste, vergessen, umbenennen (name, neu)",
+       {"aktion": ("text", True, ""), "name": ("text", False, ""), "neu": ("text", False, "")}, "normal", group="Kamera")
+async def _t_kamera_objekte(a, ctx):
+    return nf_objects(a["aktion"], a.get("name", ""), a.get("neu", ""))
+
+
+# ---------------- Gedanken (laufende Arbeiten) ----------------
+def _nf_tasks(running_only: bool = True) -> list[dict]:
+    sql = "SELECT id, ts, text, status FROM tasks " + ("WHERE status='denkt' " if running_only else "") + "ORDER BY id DESC LIMIT 20"
+    return _q(sql)
+
+
+def nf_thoughts(aktion: str, wer: str = "") -> dict:
+    akt = _pc_norm(aktion)
+    run = _nf_tasks(True)
+    if akt in ("liste", "welche", ""):
+        paused = {t["id"] for t in run if t["id"] in _task_paused and not _task_paused[t["id"]].is_set()}
+        last = [t for t in _nf_tasks(False) if t["status"] != "denkt"][:3]
+        return {"laufend": [f"{i + 1}: {t['text'][:90]}" + (" (pausiert)" if t["id"] in paused else "") for i, t in enumerate(run)],
+                "zuletzt_fertig": [f"{t['text'][:80]} ({t['status']})" for t in last]}
+    if akt in ("aufraeumen", "leeren"):
+        ids = [r["id"] for r in _q("SELECT id FROM tasks WHERE status!='denkt'") if r["id"] not in _task_jobs]
+        for i in ids:
+            _q("DELETE FROM thoughts WHERE task=?", (i,))
+            _q("DELETE FROM tasks WHERE id=?", (i,))
+        return {"ok": True, "entfernt": len(ids)}
+    if not run:
+        return {"fehler": "Gerade läuft kein Gedanke."}
+    w = _pc_norm(wer)
+    if not w or w in ("alle", "alles"):
+        sel = run
+    elif w.isdigit() or _re.fullmatch(_NUMW, w):
+        i = int(_num(w)) - 1
+        sel = [run[i]] if 0 <= i < len(run) else []
+    elif w in ("letzte", "letzten", "neueste", "aktuelle"):
+        sel = run[:1]
+    else:
+        t = _nf_pick(wer, run, key=lambda x: x["text"])
+        sel = [t] if t else []
+    if not sel:
+        return {"fehler": "Diesen Gedanken finde ich nicht. Laufend: " + "; ".join(f"{i + 1}: {t['text'][:60]}" for i, t in enumerate(run))}
+    n = 0
+    for t in sel:
+        tid = t["id"]
+        if akt in ("stoppen", "stopp", "beenden", "abbrechen"):
+            job = _task_jobs.get(tid)
+            if job:
+                ev = _task_paused.get(tid)
+                if ev:
+                    ev.set()
+                job.cancel()
+                n += 1
+        elif akt in ("pausieren", "pause", "anhalten"):
+            n += bool(task_pause(tid, True))
+        elif akt in ("fortsetzen", "weiter", "weitermachen"):
+            n += bool(task_pause(tid, False))
+        else:
+            return {"fehler": "aktion: liste, stoppen, pausieren, fortsetzen, aufraeumen"}
+    return {"ok": bool(n), "anzahl": n, "gedanken": [t["text"][:80] for t in sel]}
+
+
+@_tool("gedanken", "Laufende Gedanken (Arbeiten im Hintergrund) ohne Fenster steuern: aktion liste, stoppen, pausieren, fortsetzen, aufraeumen. "
+       "wer = Nummer aus der Liste, Stichwort oder 'alle'", {"aktion": ("text", True, ""), "wer": ("text", False, "")}, "normal")
+async def _t_gedanken(a, ctx):
+    return nf_thoughts(a["aktion"], a.get("wer", ""))
+
+
+# ---------------- Gedächtnis pflegen ----------------
+async def nf_memory(aktion: str) -> dict:
+    akt = _pc_norm(aktion)
+    if akt in ("aufraeumen", "ordnen", "sortieren"):
+        o = await mem_organize(batches=10)
+        return {"ok": True, "text": f"{o['geordnet']} Einträge geordnet, {o['doppelt']} doppelte zusammengelegt"
+                                    + (f", {o['offen']} noch offen, das läuft im Hintergrund weiter." if o.get("offen") else ".")}
+    if akt in ("lernen", "lerne", "jetzt lernen"):
+        _kv_set("learn_fail", 0)
+        o = await learn_once()
+        return {"ok": True, "text": f"Gelernt: {o.get('facts', 0)} neue Fakten, {o.get('notes', 0)} aus Notizen, {o.get('search', 0)} aus Suchen."}
+    if akt in ("stand", "status", "wie viel", "groesse"):
+        rows = {r["status"]: r["n"] for r in _q("SELECT status, COUNT(*) AS n FROM facts GROUP BY status")}
+        files = (_q("SELECT COUNT(*) AS n FROM files", one=True) or {}).get("n", 0)
+        return {"ok": True, "text": f"Im Gedächtnis sind {rows.get('ok', 0)} Einträge" + (f", {rows['neu']} warten auf Bestätigung" if rows.get("neu") else "")
+                                    + f", dazu {files} Dokumente."}
+    if akt in ("neue bestaetigen", "alle bestaetigen", "bestaetigen"):
+        n = (_q("SELECT COUNT(*) AS n FROM facts WHERE status='neu'", one=True) or {}).get("n", 0)
+        _q("UPDATE facts SET status='ok' WHERE status='neu'")
+        return {"ok": True, "text": f"{n} neue Einträge bestätigt."}
+    return {"fehler": "aktion: aufraeumen, lernen, stand, bestaetigen"}
+
+
+@_tool("gedaechtnis_pflege", "Gedächtnis ohne Fenster pflegen: aktion aufraeumen (ordnen, Doppeltes zusammenlegen), lernen (jetzt aus Gesprächen, "
+       "Notizen, Mails lernen), stand (wie viel gespeichert ist), bestaetigen (neue Einträge übernehmen)", {"aktion": ("text", True, "")}, "normal")
+async def _t_gedaechtnis_pflege(a, ctx):
+    return await nf_memory(a["aktion"])
+
+
+# ---------------- Verlauf ----------------
+def nf_history(q: str, limit: int = 8) -> list[dict]:
+    words = [w for w in _re.findall(r"[\wäöüß-]{3,}", q.lower()) if w not in ("über", "ueber", "haben", "wir", "habe", "ich", "dem", "der", "die", "das")][:6]
+    if not words:
+        return []
+    rows = _q("SELECT ts, device, role, content FROM messages WHERE " + " AND ".join("LOWER(content) LIKE ?" for _ in words)
+              + " ORDER BY ts DESC LIMIT ?", (*[f"%{w}%" for w in words], max(1, min(limit, 30))))
+    return rows
+
+
+@_tool("verlauf_suchen", "Im Gesprächsverlauf aller Geräte suchen (wann wurde worüber gesprochen), ohne Fenster",
+       {"suche": ("text", True, ""), "anzahl": ("ganz", False, "")}, "lesen")
+async def _t_verlauf_suchen(a, ctx):
+    rows = nf_history(a["suche"], int(a.get("anzahl") or 8))
+    return {"treffer": [f"{_nf_ago(r['ts'])} {'Du' if r['role'] == 'user' else 'Jarvis'} ({_dev_name(r['device'])}): {r['content'][:200]}" for r in rows]}
+
+
+# ---------------- Dokumente ----------------
+def _nf_file(name: str) -> dict | None:
+    rows = _q("SELECT id, ts, name, summary, status, learned FROM files ORDER BY ts DESC LIMIT 400")
+    return _nf_pick(name, rows)
+
+
+@_tool("dokumente", "Eigene Dokumente und Dateien auflisten (neueste zuerst), optional nach Stichwort", {"suche": ("text", False, "")}, "lesen")
+async def _t_dokumente(a, ctx):
+    rows = _q("SELECT id, ts, name, summary FROM files ORDER BY ts DESC LIMIT 400")
+    if a.get("suche"):
+        q = _pc_norm(a["suche"])
+        rows = [r for r in rows if q in _pc_norm(r["name"]) or q in _pc_norm(r.get("summary") or "")]
+    return {"anzahl": len(rows), "dokumente": [f"{r['name']} ({_nf_ago(r['ts'])})" + (f": {r['summary'][:120]}" if r.get("summary") else "") for r in rows[:20]]}
+
+
+@_tool("dokument_fragen", "Eine Frage zu einem bestimmten Dokument beantworten, nur aus dem Dokument (ohne Dokument-Fenster)",
+       {"dokument": ("text", True, "Name der Datei, ungefähr reicht"), "frage": ("text", True, "")}, "lesen")
+async def _t_dokument_fragen(a, ctx):
+    f = _nf_file(a["dokument"])
+    if not f:
+        return {"fehler": f"Ein Dokument „{a['dokument']}“ finde ich nicht."}
+    f = _q("SELECT * FROM files WHERE id=?", (f["id"],), one=True)
+    text = await _file_text(f)
+    if not text:
+        return {"fehler": f"Aus „{f['name']}“ konnte ich keinen Text lesen."}
+    r = await ai_chat([{"role": "system", "content": "Du bist Jarvis. Beantworte die Frage zum folgenden Dokument auf Deutsch, knapp, zum Vorlesen. "
+                                                     "Nur aus dem Dokument; steht es nicht drin, sag das.\n\n"
+                                                     f"Dokument „{f['name']}“:\n{_doc_pick(text, a['frage'])}"},
+                       {"role": "user", "content": a["frage"]}], max_tokens=500, temperature=0.2, timeout=80)
+    out = (r.get("text") or "").strip()
+    return {"dokument": f["name"], "antwort": _strip_think(out)} if out else {"fehler": "Keine KI erreichbar."}
+
+
+# ---------------- Werkzeuge: Freigabe und Protokoll ----------------
+_NF_POL = {"sofort": "sofort", "immer": "sofort", "ohne fragen": "sofort", "fragen": "fragen", "nachfragen": "fragen", "vorher fragen": "fragen",
+           "aus": "aus", "sperren": "aus", "gesperrt": "aus", "standard": "standard", "zuruecksetzen": "standard"}
+
+
+@_tool("werkzeug_freigabe", "Freigabe eines Werkzeugs ändern: stufe sofort (ohne Nachfrage), fragen (vorher fragen), aus (gesperrt), standard",
+       {"werkzeug": ("text", True, "Name des Werkzeugs, z. B. pc_schliessen"), "stufe": ("text", True, "")}, "kritisch")
+async def _t_werkzeug_freigabe(a, ctx):
+    t = TOOLS.get(a["werkzeug"]) or _nf_pick(a["werkzeug"], list(TOOLS.values()))
+    if not t:
+        return {"fehler": f"Ein Werkzeug „{a['werkzeug']}“ gibt es nicht."}
+    pol = _NF_POL.get(_pc_norm(a["stufe"]))
+    if not pol:
+        return {"fehler": "stufe: sofort, fragen, aus oder standard"}
+    if t["name"] == "werkzeug_freigabe" and pol in ("sofort", "aus"):
+        return {"fehler": "Diese Freigabe bleibt immer mit Nachfrage."}
+    p = _kv_get("tool_policy", {}) or {}
+    if pol == "standard":
+        p.pop(t["name"], None)
+    else:
+        p[t["name"]] = pol
+    _kv_set("tool_policy", p)
+    return {"ok": True, "werkzeug": t["name"], "freigabe": _tool_policy(t["name"], t["risk"])}
+
+
+TOOLS["werkzeug_freigabe"]["ask"] = lambda a: f"die Freigabe von „{a.get('werkzeug')}“ auf „{a.get('stufe')}“ stellen"
+
+
+@_tool("werkzeug_protokoll", "Was Jarvis zuletzt ausgeführt hat (Werkzeug-Protokoll mit Ergebnis)",
+       {"anzahl": ("ganz", False, "Standard 10"), "werkzeug": ("text", False, "")}, "lesen")
+async def _t_werkzeug_protokoll(a, ctx):
+    n = max(1, min(int(a.get("anzahl") or 10), 40))
+    rows = _q("SELECT ts, tool, decision, origin FROM tool_log WHERE (?='' OR tool=?) AND tool NOT IN ('werkzeug_protokoll') ORDER BY id DESC LIMIT ?",
+              (a.get("werkzeug", ""), a.get("werkzeug", ""), n))
+    return {"protokoll": [f"{_nf_ago(r['ts'])} {r['tool']}: {r['decision']}" + (f" ({r['origin']})" if r.get("origin") else "") for r in rows]}
+
+
+# ---------------- Geräte ----------------
+def nf_devices() -> list[dict]:
+    now = time.time()
+    names = _kv_get("device_names", {}) or {}
+    known = _kv_get("devices_known", {}) or {}
+    out = []
+    for dev in set(known) | set(_devices):
+        live, k = _devices.get(dev) or {}, known.get(dev) or {}
+        seen = max(k.get("seen", 0), live.get("seen", 0))
+        out.append({"id": dev, "name": names.get(dev) or live.get("name") or k.get("name") or dev, "online": now - live.get("seen", 0) < 30,
+                    "seen": seen, "mode": live.get("mode") or k.get("mode", "")})
+    out.sort(key=lambda d: (not d["online"], -(d["seen"] or 0)))
+    return out
+
+
+@_tool("geraete", "Welche Geräte mit Jarvis verbunden sind (online, zuletzt gesehen)", {}, "lesen")
+async def _t_geraete(a, ctx):
+    ds = nf_devices()
+    return {"online": [d["name"] + (" (PC)" if d["mode"] == "pc" else "") for d in ds if d["online"]],
+            "offline": [f"{d['name']} (zuletzt {_nf_ago(d['seen'])})" for d in ds if not d["online"] and d["seen"]][:10]}
+
+
+@_tool("geraet_umbenennen", "Ein Gerät umbenennen; ohne geraet = dieses Gerät", {"name": ("text", True, "neuer Name"), "geraet": ("text", False, "bisheriger Name")}, "normal")
+async def _t_geraet_umbenennen(a, ctx):
+    dev = ctx.get("dev", "?")
+    if a.get("geraet"):
+        d = _nf_pick(a["geraet"], nf_devices())
+        if not d:
+            return {"fehler": f"Ein Gerät „{a['geraet']}“ kenne ich nicht."}
+        dev = d["id"]
+    if not _DEVICE_RE.match(dev):
+        return {"fehler": "Dieses Gerät kann ich nicht umbenennen."}
+    names = _kv_get("device_names", {}) or {}
+    names[dev] = a["name"].strip()[:40]
+    _kv_set("device_names", names)
+    return {"ok": True, "name": names[dev]}
+
+
+# ---------------- Alarme ----------------
+def nf_alarms(aktion: str) -> dict:
+    akt = _pc_norm(aktion)
+    if akt in ("quittieren", "bestaetigen", "ok"):
+        rows = _q("SELECT id FROM alarms WHERE active=1 AND acked=0")
+        for r in rows:
+            _q("UPDATE alarms SET acked=1 WHERE id=?", (r["id"],))
+            emit("alarm-ack", {"id": r["id"]})
+        return {"ok": True, "text": f"{len(rows)} {'Alarm' if len(rows) == 1 else 'Alarme'} quittiert." if rows else "Es gibt keinen offenen Alarm."}
+    if akt.startswith("test") or akt.startswith("probe"):
+        lvl = next((l for l in LEVELS if l in akt), "gelb")
+        alarm_raise("test", lvl, "Test", f"Probealarm Stufe {lvl}")
+        return {"ok": True, "text": f"Probealarm Stufe {lvl} ausgelöst."}
+    rows = _q("SELECT * FROM alarms WHERE active=1 ORDER BY ts DESC LIMIT 10")
+    if not rows:
+        return {"ok": True, "text": "Kein Alarm aktiv, alles ruhig."}
+    return {"ok": True, "text": f"{len(rows)} aktiv: " + "; ".join(f"{r['level']}: {r['text']}" + (" (quittiert)" if r["acked"] else "") for r in rows)}
+
+
+@_tool("alarme", "Alarme ohne Fenster: aktion liste (aktive Alarme), quittieren, test (Probealarm, optional Stufe gelb/orange/rot im Text)",
+       {"aktion": ("text", True, "")}, "normal")
+async def _t_alarme(a, ctx):
+    return nf_alarms(a["aktion"])
+
+
+# ---------------- OneDrive ----------------
+async def nf_onedrive(aktion: str) -> dict:
+    if not _od_ready():
+        return {"ok": False, "text": "OneDrive ist noch nicht verbunden. Das Verbinden geht einmalig in den Einstellungen unter Dienste."}
+    if _pc_norm(aktion).startswith(("abgleich", "sync", "synchron", "jetzt")):
+        if _od_state["running"]:
+            return {"ok": True, "text": "Der OneDrive-Abgleich läuft schon."}
+        asyncio.create_task(od_sync(force=True))
+        return {"ok": True, "text": "OneDrive-Abgleich gestartet. Neue Dateien lerne ich nach und nach."}
+    last = _od_state.get("last") or 0
+    return {"ok": True, "text": "OneDrive ist verbunden" + (f", zuletzt abgeglichen {_nf_ago(last)}" if last else "")
+                                + (f". Fehler: {_od_state['error']}" if _od_state.get("error") else ".")}
+
+
+@_tool("onedrive", "OneDrive ohne Fenster: aktion stand oder abgleich (neue Dateien jetzt holen und lernen)", {"aktion": ("text", True, "")}, "normal")
+async def _t_onedrive(a, ctx):
+    return await nf_onedrive(a["aktion"])
+
+
+# ---------------- Designer: Vorlagen und Leiste ----------------
+def _nf_presets() -> list[dict]:
+    v = _kv_get("hud_presets", [])
+    return v if isinstance(v, list) else []
+
+
+@_tool("hud_vorlage", "HUD-Vorlagen aus dem Designer: aktion liste oder laden (name). Laden stellt dieses Gerät auf die Vorlage um.",
+       {"aktion": ("text", True, ""), "name": ("text", False, "")}, "normal")
+async def _t_hud_vorlage(a, ctx):
+    ps = _nf_presets()
+    if _pc_norm(a["aktion"]) in ("liste", "welche", ""):
+        return {"vorlagen": [p.get("name") for p in ps]}
+    p = _nf_pick(a.get("name", ""), ps)
+    if not p:
+        return {"fehler": "Diese Vorlage gibt es nicht." + (" Vorhanden: " + ", ".join(x.get("name", "") for x in ps) if ps else " Es sind noch keine gespeichert.")}
+    return {"ok": True, "vorlage": p["name"], "_client": {"hud_preset": p["name"]}}
+
+
+def _nf_bar_item(dev: str, name: str) -> dict | None:
+    items = [it for it in (_hud_cat.get(dev) or []) if it["k"].startswith("bar:")]
+    return _nf_pick(name, items, key=lambda it: it["n"].split(": ", 1)[-1])
+
+
+# ---------------- Feste Sprachbefehle (gehen auch ohne externe KI) ----------------
+_NF_CAM_ASK = _re.compile(r"\b(was siehst du|was ist|was passiert|was tut sich|was läuft|wer ist|ist (da )?jemand|ist was|schau\w*|guck\w*|wie sieht es)\b", _re.I)
+_NF_CAM_WORD = _re.compile(r"\bkamera\s+[„\"']?(.+?)[“\"']?(?:\s+(?:los|zu sehen|gerade|jetzt|an|aus))*[\s?.!]*$", _re.I)
+_NF_EV = _re.compile(r"\b(welche|was für|zeig\w* mir keine)?\s*tätigkeiten\b|\bwas (ist|war|wurde)\b.*\bauf den kameras\b|\bwas haben die kameras\b|"
+                     r"\bwas (ist|war) (heute |gestern )?(bei|auf) (den )?kameras\b", _re.I)
+_NF_RULE_SET = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:die\s+)?(?:tätigkeits-?)?regel\s+[„\"']?(.+?)[“\"']?\s+(an|aus|einschalten|ausschalten|aktivieren|deaktivieren|"
+                           r"löschen|entfernen|aufs handy melden|melden|nicht mehr melden|nicht melden)[\s.!]*$", _re.I)
+_NF_RULE_LIST = _re.compile(r"\b(welche|meine|zeig\w*|liste)\b.*\b(tätigkeits-?)?regeln\b|\bregeln der kameras?\b", _re.I)
+_NF_OBJ_LIST = _re.compile(r"\bwelche objekte\b|\b(angelernte|gelernte) objekte\b", _re.I)
+_NF_OBJ_FORGET = _re.compile(r"^\s*(?:jarvis[\s,]*)?vergiss\s+das\s+objekt\s+[„\"']?(.+?)[“\"']?[\s.!]*$", _re.I)
+_NF_OBJ_RENAME = _re.compile(r"^\s*(?:jarvis[\s,]*)?benenne\s+das\s+objekt\s+[„\"']?(.+?)[“\"']?\s+(?:in|zu)\s+[„\"']?(.+?)[“\"']?\s+um[\s.!]*$", _re.I)
+_NF_CAM_LIST = _re.compile(r"\b(welche kameras|meine kameras|kameras auflisten)\b", _re.I)
+_NF_TH_LIST = _re.compile(r"\b(was denkst du gerade|woran (denkst|arbeitest) du|welche gedanken|was läuft (gerade )?im hintergrund|laufende gedanken)\b", _re.I)
+_NF_TH_ACT = _re.compile(r"\b(stopp?e?|beende|brich|halte?|pausier\w*|setze?|mach)\b\s+(?:den\s+|die\s+|alle\s+)?(?:gedanken?|arbeit\w*)\s*"
+                         r"(?:nummer\s+)?(.*?)\s*(ab|an|fort|weiter)?[\s.!]*$", _re.I)
+_NF_TH_CLEAR = _re.compile(r"\b(räum|räume)\b.*\bgedanken\b.*\bauf\b|\bgedanken (aufräumen|leeren)\b", _re.I)
+_NF_MEM_ORG = _re.compile(r"\b(räum|räume|ordne|sortier\w*)\b.*\b(dein|das|mein)\s+gedächtnis\b|\bgedächtnis (aufräumen|ordnen)\b", _re.I)
+_NF_MEM_LEARN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(lern\w* jetzt|jetzt lernen|lern\w* (aus )?(meinen|den) (daten|gesprächen|notizen|mails) jetzt)[\s.!]*$", _re.I)
+_NF_MEM_STAT = _re.compile(r"\b(wie viel(e)? (weißt du|hast du gespeichert|einträge)|wie groß ist dein gedächtnis|stand (des|vom) gedächtnis)\b", _re.I)
+_NF_HIST = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:wann haben wir|wann hab(?:e)? ich|wann hatten wir)\s+(?:das letzte mal\s+|zuletzt\s+)?(?:über|ueber|von)\s+(.+?)\s+"
+                       r"(?:gesprochen|geredet|geschrieben|gesprochen haben)[\s?.!]*$|^\s*(?:jarvis[\s,]*)?such\w*\s+im\s+verlauf\s+nach\s+(.+?)[\s?.!]*$", _re.I)
+_NF_DOCS = _re.compile(r"\bwelche (dokumente|dateien) (hast du|habe ich|kennst du)\b|\bmeine (neuesten |letzten )?(dokumente|dateien)\b", _re.I)
+_NF_LOG = _re.compile(r"\bwas hast du (heute |zuletzt |eben )?(ausgeführt|gemacht|erledigt)\b|\bwerkzeug-?protokoll\b", _re.I)
+_NF_DEV = _re.compile(r"\bwelche geräte\b|\bgeräte (online|verbunden)\b", _re.I)
+_NF_DEV_NAME = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:nenne|benenne)\s+(?:dieses|das)\s+gerät\s+(?:in\s+)?[„\"']?(.+?)[“\"']?(?:\s+um)?[\s.!]*$", _re.I)
+_NF_ALARM = _re.compile(r"\b(welche alarme|gibt es (einen )?alarm|alarme? (quittieren|bestätigen|ausschalten|aus)|quittier\w* (den |die |alle )?alarme?|probealarm)\b", _re.I)
+_NF_OD = _re.compile(r"\bonedrive\b.*\b(abgleichen|synchronisieren|abgleich|sync|aktualisieren|verbunden|stand)\b|\b(gleich\w*|synchronisier\w*)\b.*\bonedrive\b", _re.I)
+_NF_PRESET = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:lade|nimm|wechsle zu)\s+(?:die\s+)?(?:designer-?|hud-?)?vorlage\s+[„\"']?(.+?)[“\"']?[\s.!]*$|\bwelche (designer-?|hud-?)?vorlagen\b", _re.I)
+_NF_BAR = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:nimm|leg|setz|pack|füge?)\s+(?:das\s+|die\s+|den\s+)?(.+?)\s+(in|zu|aus|von)\s+(?:die|der|den|meine[nr]?)\s+"
+                      r"(leiste|favoriten|menüleiste)(?:\s+(?:hinzu|raus|weg))?[\s.!]*$", _re.I)
+
+
+async def _nf_intent(text: str, low: str, dev: str) -> dict | None:
+    say = lambda s: {"handled": True, "say": s, "display": s}  # noqa: E731
+    # Kamera ansehen: "Was siehst du auf der Kamera Garage?", "Ist jemand an der Kamera Haustür?"
+    if "kamera" in low and _NF_CAM_ASK.search(low) and not _re.search(r"\b(zeig|öffne|bildschirm|monitorwand|alle kameras)\b", low):
+        m = _NF_CAM_WORD.search(text)
+        if m:
+            r = await nf_cam_look(m.group(1), text, dev)
+            return say(r.get("beschreibung") or r.get("fehler", "Das ging nicht."))
+    if "kamera" not in low and _NF_CAM_ASK.search(low) and _re.search(r"\b(los|zu sehen|jemand)\b", low) and not _re.search(r"\b(welt|heute|morgen|bildschirm)\b", low):
+        cams = await _cams_all()
+        cam = next((c for c in sorted(cams, key=lambda c: -len(c.get("name", ""))) if len(c.get("name", "")) >= 4 and c["name"].lower() in low), None)
+        if cam:
+            r = await nf_cam_look(cam["name"], text, dev)
+            return say(r.get("beschreibung") or r.get("fehler", "Das ging nicht."))
+    if _NF_CAM_LIST.search(low):
+        cams = await _cams_all()
+        return say(("Kameras: " + ", ".join(c.get("name", "") for c in cams) + ".") if cams else "Es ist noch keine Kamera eingerichtet.")
+    m = _NF_RULE_SET.match(text)
+    if m:
+        w = _pc_norm(m.group(2))
+        akt = ("loeschen" if w.startswith(("losch", "entfern")) else "nicht melden" if "nicht" in w else "melden" if "melden" in w
+               else "an" if w in ("an", "einschalten", "aktivieren") else "aus")
+        r = nf_rule(akt, m.group(1))
+        return say(r.get("fehler") or f"Regel „{r['regel']}“: " + {"loeschen": "gelöscht", "nicht melden": "meldet nicht mehr", "melden": "meldet jetzt aufs Handy",
+                                                                    "an": "ist an", "aus": "ist aus"}[akt] + ".")
+    if _NF_RULE_LIST.search(low):
+        r = nf_rule("liste")
+        return say(("Regeln: " + "; ".join(r["regeln"]) + ".") if r["regeln"] else "Es gibt keine Tätigkeits-Regeln.")
+    if _NF_EV.search(low) and not _re.search(r"\b(regel|einstell|öffne|zeig mir die)\b", low):
+        hours = 24 * 7 if "woche" in low else 48 if "gestern" in low else 24
+        nm = _re.search(r"\b(?:wie oft|wann)\b.*?\b(gespielt|telefoniert|gearbeitet|gelesen|getrunken|gegessen|ferngesehen|gelegen)\b", low)
+        name = {"gespielt": "Spielt", "telefoniert": "Telefoniert", "gearbeitet": "Arbeit", "gelesen": "Liest", "getrunken": "Trinkt",
+                "gegessen": "Isst", "ferngesehen": "Schaut fern", "gelegen": "Liegt"}.get(nm.group(1), "") if nm else ""
+        return say(nf_events_say(hours, "", name))
+    if _NF_OBJ_LIST.search(low):
+        r = nf_objects("liste")
+        return say(("Gelernte Objekte: " + ", ".join(r["objekte"]) + ".") if r["objekte"] else "Ich habe noch keine eigenen Objekte gelernt.")
+    m = _NF_OBJ_FORGET.match(text)
+    if m:
+        r = nf_objects("vergessen", m.group(1))
+        return say(r.get("fehler") or f"„{r['objekt']}“ vergessen.")
+    m = _NF_OBJ_RENAME.match(text)
+    if m:
+        r = nf_objects("umbenennen", m.group(1), m.group(2))
+        return say(r.get("fehler") or f"Heißt jetzt „{r['objekt']}“.")
+    # Gedanken
+    if _NF_TH_CLEAR.search(low):
+        r = nf_thoughts("aufraeumen")
+        return say(f"{r['entfernt']} fertige Gedanken entfernt.")
+    if _NF_TH_LIST.search(low):
+        r = nf_thoughts("liste")
+        if not r["laufend"]:
+            return say("Gerade läuft nichts im Hintergrund." + (" Zuletzt: " + "; ".join(r["zuletzt_fertig"][:2]) + "." if r["zuletzt_fertig"] else ""))
+        return say(f"{len(r['laufend'])} {'Gedanke läuft' if len(r['laufend']) == 1 else 'Gedanken laufen'}: " + "; ".join(r["laufend"]) + ".")
+    m = _NF_TH_ACT.search(low)
+    if m and _re.search(r"\bgedanke", low):
+        v = m.group(1)
+        akt = "pausieren" if v.startswith(("pausier", "halt")) and m.group(3) not in ("fort", "weiter") else "fortsetzen" if (m.group(3) in ("fort", "weiter") or v.startswith("setz")) else "stoppen"
+        wer = "alle" if "alle" in low else (m.group(2) or "").strip()
+        r = nf_thoughts(akt, wer)
+        if r.get("fehler"):
+            return say(r["fehler"])
+        verb = {"stoppen": "gestoppt", "pausieren": "pausiert", "fortsetzen": "läuft weiter"}[akt]
+        return say(f"{r['anzahl']} {'Gedanke' if r['anzahl'] == 1 else 'Gedanken'} {verb}." if r["anzahl"] else "Da war nichts zu tun.")
+    # Gedächtnis
+    if _NF_MEM_ORG.search(low):
+        return say((await nf_memory("aufraeumen"))["text"])
+    if _NF_MEM_LEARN.match(text):
+        return say((await nf_memory("lernen"))["text"])
+    if _NF_MEM_STAT.search(low):
+        return say((await nf_memory("stand"))["text"])
+    m = _NF_HIST.match(text)
+    if m:
+        q = (m.group(1) or m.group(2) or "").strip()
+        rows = nf_history(q, 5)
+        if not rows:
+            return say(f"Über „{q}“ finde ich nichts im Verlauf, {USER_TITLE}.")
+        first = rows[-1]
+        return say(f"Zuletzt am {_nf_ago(rows[0]['ts'])}: „{rows[0]['content'][:140]}“." + (f" Insgesamt {len(rows)} Stellen, die älteste {_nf_ago(first['ts'])}." if len(rows) > 1 else ""))
+    if _NF_DOCS.search(low):
+        rows = _q("SELECT name, ts FROM files ORDER BY ts DESC LIMIT 8")
+        return say(("Die neuesten: " + ", ".join(f"{r['name']} ({_nf_ago(r['ts'])})" for r in rows) + ".") if rows else "Ich habe noch keine Dokumente.")
+    if _NF_LOG.search(low):
+        rows = _q("SELECT ts, tool, decision FROM tool_log ORDER BY id DESC LIMIT 6")
+        return say(("Zuletzt: " + "; ".join(f"{_nf_ago(r['ts'])} {r['tool']} ({r['decision']})" for r in rows) + ".") if rows else "Ich habe noch nichts ausgeführt.")
+    if _NF_DEV.search(low):
+        ds = nf_devices()
+        on = [d["name"] for d in ds if d["online"]]
+        return say(("Online: " + ", ".join(on) + ".") if on else "Gerade ist kein Gerät online.")
+    m = _NF_DEV_NAME.match(text)
+    if m:
+        r = await _t_geraet_umbenennen({"name": m.group(1)}, {"dev": dev})
+        return say(r.get("fehler") or f"Dieses Gerät heißt jetzt „{r['name']}“.")
+    if _NF_ALARM.search(low):
+        akt = "test" + (" " + next((l for l in LEVELS if l in low), "")) if "probe" in low else \
+              "quittieren" if _re.search(r"quittier|bestätig|ausschalten|\baus\b", low) else "liste"
+        return say(nf_alarms(akt)["text"])
+    if _NF_OD.search(low):
+        return say((await nf_onedrive("abgleich" if _re.search(r"gleich|synchron|sync|aktualis", low) else "stand"))["text"])
+    m = _NF_PRESET.search(text)
+    if m:
+        if not m.group(1):
+            ps = _nf_presets()
+            return say(("Vorlagen: " + ", ".join(p.get("name", "") for p in ps) + ".") if ps else "Es sind noch keine Vorlagen gespeichert.")
+        r = await _t_hud_vorlage({"aktion": "laden", "name": m.group(1)}, {"dev": dev})
+        if r.get("fehler"):
+            return say(r["fehler"])
+        return {**say(f"Ich lade die Vorlage „{r['vorlage']}“."), **r["_client"]}
+    m = _NF_BAR.match(text)
+    if m:
+        it = _nf_bar_item(dev, m.group(1))
+        if it:
+            on = m.group(2).lower() in ("in", "zu")
+            where = "Favoriten" if "favorit" in it["n"].lower() else "Leiste"
+            return {**say(f"{it['n'].split(': ', 1)[-1]} ist {'jetzt in' if on else 'nicht mehr in'} der {where}."), "set": [{"k": it["k"], "v": on}]}
+    return None
+
+
+_nf_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - alles ohne Fenster (Kameras, Gedanken, Gedächtnis, Geräte …)
+    low = (text or "").lower().strip()
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _nf_prev_phase2(text, dev)
+    p = _pending.get(dev)
+    if p and time.time() - p["ts"] < 180 and (_YES.search(low) or _NO.search(low)):
+        return await _nf_prev_phase2(text, dev)
+    try:
+        r = await _nf_intent(text, low, dev)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Sprachbefehl (ohne Fenster): {exc}", flush=True)
+        r = None
+    return r or await _nf_prev_phase2(text, dev)
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "hud_preset", "set")
+
 
 
 if __name__ == "__main__":

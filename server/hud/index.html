@@ -9122,6 +9122,12 @@ const DS = (() => {
   $("#ds-close").onclick = $("#ds-bg").onclick = () => open(false);
   return {
     open, applyPanels, fillCustom,
+    /* Vorlage per Sprache laden („Lade die Vorlage Arbeit“), ohne den Designer zu öffnen */
+    async loadPreset(name) {
+      try { S.presets = (await (await fetch("/j/hud/presets", { cache: "no-store" })).json()).presets || []; } catch { return toast("Server nicht erreichbar"); }
+      const n = String(name || "").toLowerCase(), p = S.presets.find(x => x.name.toLowerCase() === n) || S.presets.find(x => x.name.toLowerCase().includes(n));
+      if (p) applySnapshot(p); else toast(`Vorlage „${name}“ nicht gefunden`);
+    },
     refresh() { if (document.body.classList.contains("ds-open")) setTab(S.tab, S.tab === "add" && !$("#ds-add-form").hidden); },
     renderTiles, get tab() { return S.tab; },
   };
@@ -9323,8 +9329,11 @@ const ASSIST = {
 /* Sprachbefehle bekommen das Stimmprofil mit */
 tryIntent = async function (text, full) {
   try {
-    const r = await jpost("/j/intent", { text, tz: TZ, vp: ASSIST.vp() }); if (!r.ok) return null;
+    const r = await jpost("/j/intent", { text, tz: TZ, vp: ASSIST.vp(), hud: typeof VSET !== "undefined" ? VSET.catalog() : undefined }); if (!r.ok) return null;
     const j = await r.json(); if (!j.handled) return null;
+    /* ohne Fenster: Einstellungen/Leiste ("set") und Designer-Vorlagen ("hud_preset") gleich hier anwenden */
+    if (Array.isArray(j.set) && typeof VSET !== "undefined") VSET.apply(j.set);
+    if (j.hud_preset && window.DS) setTimeout(() => DS.loadPreset(j.hud_preset), 1500);
     if (j.briefing) { const b = await fetchBriefing(); j.say = b || "Das Briefing ist gerade nicht verfügbar."; j.display = j.say; }
     poll(); if (j.confirm === undefined) CONFIRM.hide();
     return full ? j : (j.say || "Erledigt.");
@@ -9600,6 +9609,9 @@ const VSET = {
     out.push({ k: "engine", n: "Stimme: Sprecher-Art", t: "sel", v: settings.engine || "", o: [["piper", "Jarvis-Stimmen (lokal, Piper)"], ["edge", "Microsoft-Stimme (online)"]] });
     const mob = document.body.classList.contains("mobile"), hid = mob ? (layout.mHidden || []) : layout.hidden;
     for (const [id, p] of Object.entries(PANELS)) if (id !== "core") out.push({ k: "tile:" + id, n: `Kachel „${p.name}“ anzeigen`, t: "bool", v: !hid.includes(id) });
+    /* Leiste oben (PC) bzw. Favoriten im Menü „Mehr“ (Handy): „Nimm Gehirn in die Leiste“ */
+    if (typeof ACTS !== "undefined") { const bar = barList(), w = mob ? "Favoriten" : "Leiste oben";
+      for (const a of ACTS) if (!(mob && a.id === "mem") && !(!mob && (a.id === "designer" || a.id === "settings"))) out.push({ k: "bar:" + a.id, n: `${w}: ${a.n}`, t: "bool", v: bar.includes(a.id) }); }
     return out;
   },
   setEl(el, v) {
@@ -9619,6 +9631,11 @@ const VSET = {
         }
         else if (k === "preset") { const b = document.querySelector(`[data-preset="${CSS.escape(String(v))}"]`); if (b) { b.click(); done.push("Voreinstellung"); } }
         else if (k === "engine") { const r = document.querySelector(`input[name=engine][value="${v === "edge" ? "edge" : "piper"}"]`); if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); done.push("Sprecher"); } }
+        else if (k.startsWith("bar:")) {
+          const id = k.slice(4); if (typeof ACT === "undefined" || !ACT(id)) continue;
+          const key = barKey(), arr = barList(key).filter(x => x !== id); if (v) arr.push(id);
+          settings[key] = arr; saveSettings(); applyBar(); done.push(ACT(id).n);
+        }
         else if (k.startsWith("tile:")) {
           const id = k.slice(5); if (!PANELS[id]) continue;
           const key = document.body.classList.contains("mobile") ? "mHidden" : "hidden"; const arr = (layout[key] || []).filter(x => x !== id);
@@ -9630,7 +9647,7 @@ const VSET = {
     if (done.length) { sfx("confirm"); toast("Eingestellt: " + done.join(", ")); }
   },
 };
-{ const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && Array.isArray(c.set)) VSET.apply(c.set); }; }
+{ const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && Array.isArray(c.set)) VSET.apply(c.set); if (c && c.hud_preset) setTimeout(() => DS.loadPreset(c.hud_preset), 1500); }; }
 </script>
 <script>
 "use strict";
