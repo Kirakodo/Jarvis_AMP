@@ -22227,6 +22227,9 @@ def _win_code_ks(code: str, key: str = "") -> int:
 
 
 class _WinVNC:
+    _addrs = staticmethod(_win_addrs)   # Adressen und Status: die Linux-PCs nutzen dieselbe Klasse mit eigenen
+    _pc = staticmethod(win_pc)
+
     def __init__(self, n: int):
         self.n, self.r, self.w = n, None, None
         self.W = self.H = 0
@@ -22247,7 +22250,7 @@ class _WinVNC:
 
     async def connect(self) -> None:
         errs = []
-        for host, port in _win_addrs(self.n, "vnc"):
+        for host, port in self._addrs(self.n, "vnc"):
             try:
                 r, w = await asyncio.wait_for(asyncio.open_connection(host, port), 4)
             except (OSError, asyncio.TimeoutError) as exc:
@@ -22262,7 +22265,7 @@ class _WinVNC:
             self.r, self.w = r, w
             self.task = asyncio.create_task(self._loop())
             return
-        st = win_pc(self.n)
+        st = self._pc(self.n)
         if not st:
             raise WinError(f"PC {self.n} gibt es noch nicht.")
         if not st["laeuft"]:
@@ -22450,7 +22453,7 @@ async def win_vnc(n: int) -> _WinVNC:
         return v
 
 
-async def win_keys(n: int, combo: str) -> dict:
+async def win_keys(n: int, combo: str, vnc=None) -> dict:
     """Tastenkombination wie "strg+alt+entf", "alt+f4", "win", "enter", "strg+shift+esc"."""
     codes = []
     for part in [p for p in _re.split(r"\s*\+\s*|\s+", _pc_norm(combo.replace("+", " + "))) if p and p != "+"]:
@@ -22466,7 +22469,7 @@ async def win_keys(n: int, combo: str) -> dict:
             return {"fehler": f"Taste „{part}“ kenne ich nicht."}
     if not codes:
         return {"fehler": "Welche Taste?"}
-    v = await win_vnc(n)
+    v = await (vnc or win_vnc)(n)
     for c in codes:
         await v.key(c, down=True)
         await asyncio.sleep(0.03)
@@ -23301,6 +23304,1409 @@ def _WIN_VER_PICK(t: str) -> str:
 def _win_size_from(t: str) -> dict:
     out: dict = {}
     for m in _WIN_SIZE.finditer(t):
+        if m.group(4):
+            out["aufloesung"] = f"{m.group(4)}x{m.group(5)}"
+        elif m.group(3):
+            out["cpus"] = int(m.group(3))
+        elif m.group(1):
+            kind = (m.group(2) or "").lower()
+            out["disk" if "platte" in kind else "ram"] = int(m.group(1))
+    m = _re.search(r"\b(mini|klein|mittel|groß|gross)(?:e[nmrs]?)?\b", t.lower())
+    if m:
+        out["groesse"] = m.group(1).replace("ß", "ss")
+    return out
+
+
+# =====================================================================
+# Linux-PCs (Simulation auf dem Server): bis zu 5 Linux-PCs als Docker-Container (qemux/qemu, QEMU mit KVM).
+# Einrichtung einmalig als root: server/linux/linux-setup.sh (Umschalter jarvis-linux-ctl, genau wie bei den Windows-PCs).
+# Linux kommt als offizielles Cloud-Abbild (Ubuntu, Debian) und richtet sich beim ersten Start selbst ein (cloud-init):
+# Desktop (Xfce) mit automatischer Anmeldung, deutsche Sprache und Tastatur, Jarvis-Agent (Python, Port 8770, mit Schlüssel).
+# Bildschirm: derselbe VNC-Client wie bei Windows. Apps: apt. Freie Software, keine Lizenzgrenzen.
+# Alles geht auch per Sprache und als Werkzeug für den Agenten, ohne Fenster.
+# =====================================================================
+LX_CTL_DIR = ctl_pick("JARVIS_LINUX_CTL", "/var/lib/jarvis-linux-ctl", "linux")
+LX_MAX = 5
+LX_SETUP_URL = "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/linux/linux-setup.sh"
+LX_AGENT_FILE = HERE.parent / "linux" / "agent.py"
+LX_VERSIONS = [
+    {"id": "u24", "n": "Ubuntu 24.04 LTS", "tage": 0, "gb": 0.6},
+    {"id": "u22", "n": "Ubuntu 22.04 LTS", "tage": 0, "gb": 0.7},
+    {"id": "d13", "n": "Debian 13", "tage": 0, "gb": 0.4},
+    {"id": "d12", "n": "Debian 12", "tage": 0, "gb": 0.4},
+]
+LX_SIZES = [
+    {"id": "mini", "n": "Mini (1 Kern, 2 GB RAM, 16 GB)", "cpus": 1, "ram": 2, "disk": 16},
+    {"id": "klein", "n": "Klein (2 Kerne, 4 GB RAM, 32 GB)", "cpus": 2, "ram": 4, "disk": 32},
+    {"id": "mittel", "n": "Mittel (4 Kerne, 8 GB RAM, 64 GB)", "cpus": 4, "ram": 8, "disk": 64},
+    {"id": "gross", "n": "Groß (6 Kerne, 12 GB RAM, 128 GB)", "cpus": 6, "ram": 12, "disk": 128},
+]
+LX_SCREENS = WIN_SCREENS
+_LX_PORTS = {"vnc": (5900, 46200), "agent": (8770, 46170)}
+
+
+def _lx_ver(v: str) -> dict:
+    return next((x for x in LX_VERSIONS if x["id"] == v), {"id": v, "n": f"Linux {v}", "tage": 0, "gb": 1})
+
+
+def _lx_read(name: str) -> dict:
+    out = {}
+    try:
+        for ln in (LX_CTL_DIR / name).read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                out[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return out
+
+
+def _lx_conf() -> dict:
+    c = _kv_get("linux", {}) or {}
+    return {"namen": {str(k): str(v) for k, v in (c.get("namen") or {}).items()}, "standard": int(c.get("standard") or 0),
+            "hosts": str(c.get("hosts") or os.environ.get("JARVIS_LINUX_HOSTS", "jarvis-lx{n}, 127.0.0.1, 172.17.0.1"))}
+
+
+def _lx_save(**kw) -> None:
+    c = _kv_get("linux", {}) or {}
+    c.update(kw)
+    _kv_set("linux", c)
+
+
+def lx_installed() -> bool:
+    return LX_CTL_DIR.is_dir() and os.access(LX_CTL_DIR, os.W_OK) and (LX_CTL_DIR / "host").exists()
+
+
+def lx_host() -> dict:
+    h = _lx_read("host")
+    if h:
+        h["quelle"] = "server"
+        return h
+    return win_host()   # Windows-Umschalter weiß dasselbe über den Server, sonst selbst gelesen
+
+
+def lx_pc(n: int) -> dict:
+    st = _lx_read(f"pc{n}.status")
+    if not st:
+        return {}
+    v = _lx_ver(st.get("version", ""))
+    name = _lx_conf()["namen"].get(str(n)) or f"PC {n}"
+    return {"pc": n, "name": name, **st, "version_name": v["n"], "test_tage": 0, "laeuft": st.get("laeuft") == "ja"}
+
+
+def lx_pcs() -> list[dict]:
+    return [p for p in (lx_pc(n) for n in range(1, LX_MAX + 1)) if p]
+
+
+def lx_pick(n=None, text: str = "") -> int:
+    """Welcher Linux-PC ist gemeint? Zahl, Name oder Standard (erster laufender)."""
+    try:
+        if n not in (None, "", 0) and 1 <= int(n) <= LX_MAX:
+            return int(n)
+    except (TypeError, ValueError):
+        q = _pc_norm(str(n))
+        for k, v in _lx_conf()["namen"].items():
+            if q and q in _pc_norm(v):
+                return int(k)
+        m = _re.search(r"\d", str(n))
+        if m and 1 <= int(m.group()) <= LX_MAX:
+            return int(m.group())
+    if text:
+        low = _pc_norm(text)
+        for k, v in _lx_conf()["namen"].items():
+            if _pc_norm(v) and _pc_norm(v) in low:
+                return int(k)
+        m = _re.search(r"\b(?:pc|rechner|computer|vm|nummer|nr)\s*(\d)\b", low)
+        if m and 1 <= int(m.group(1)) <= LX_MAX:
+            return int(m.group(1))
+        words = {"eins": 1, "ersten": 1, "erste": 1, "zwei": 2, "zweiten": 2, "zweite": 2, "drei": 3, "dritten": 3, "dritte": 3,
+                 "vier": 4, "vierten": 4, "vierte": 4, "funf": 5, "fuenf": 5, "funften": 5, "fuenften": 5, "funfte": 5}
+        for w, num in words.items():
+            if _re.search(r"\b" + w + r"\b", low):
+                return num
+    pcs = lx_pcs()
+    std = _lx_conf()["standard"]
+    if std and any(p["pc"] == std for p in pcs):
+        return std
+    run = [p["pc"] for p in pcs if p["laeuft"]]
+    return run[0] if run else (pcs[0]["pc"] if pcs else 1)
+
+
+def lx_ctl(action: str, n: int, **kw) -> dict:
+    """Auftrag an den Umschalter (root) schreiben: create, start, stop, restart, reset, delete, host."""
+    if not lx_installed():
+        return {"fehler": "Die Linux-PCs sind auf dem Server noch nicht eingerichtet. Bitte das Einrichtungs-Skript einmal als root "
+                          "ausführen (Fenster Linux → Server)."}
+    if action not in ("create", "start", "stop", "restart", "reset", "delete", "host"):
+        return {"fehler": "Unbekannte Aktion"}
+    if action != "host":
+        if not 1 <= int(n) <= LX_MAX:
+            return {"fehler": f"Es gibt nur PC 1 bis {LX_MAX}."}
+        st = _lx_read(f"pc{n}.status")
+        if action != "create" and not st:
+            return {"fehler": f"Linux-PC {n} gibt es noch nicht."}
+        if st.get("state") == "working" and time.time() - float(st.get("t") or 0) < 900:
+            return {"fehler": f"Linux-PC {n} wird gerade schon umgestellt. Bitte kurz warten."}
+    lines = [f"action={action}", f"pc={int(n)}"] + [f"{k}={v}" for k, v in kw.items() if v not in (None, "")]
+    tmp = LX_CTL_DIR / f".tmp-{_secrets.token_hex(4)}"
+    tmp.write_text("\n".join(lines) + f"\nt={int(time.time())}\n", encoding="utf-8")
+    os.replace(tmp, LX_CTL_DIR / f"req-{int(time.time() * 1000)}-{_secrets.token_hex(2)}")
+    _lx_agents.pop(int(n), None)
+    v = _lx_vnc.pop(int(n), None)
+    if v and action in ("stop", "restart", "reset", "delete", "create"):
+        v.close()
+    elif v:
+        _lx_vnc[int(n)] = v
+    return {"ok": True, "pc": n, "aktion": action}
+
+
+def _lx_ver_id(version: str) -> str:
+    v = _pc_norm(str(version)).replace(" ", "").replace("lts", "").replace(".04", "")
+    v = {"ubuntu": "u24", "ubuntu24": "u24", "ubuntu2404": "u24", "24": "u24", "ubuntu22": "u22", "ubuntu2204": "u22", "22": "u22",
+         "debian": "d13", "debian13": "d13", "trixie": "d13", "13": "d13", "debian12": "d12", "bookworm": "d12", "12": "d12"}.get(v, v)
+    return v
+
+
+def lx_create(n: int = 0, version: str = "", groesse: str = "", ram=None, cpus=None, disk=None, aufloesung: str = "",
+              sprache: str = "", neu: bool = False) -> dict:
+    """Linux-PC anlegen oder Einstellungen ändern. n=0: nächster freier Platz."""
+    if not n:
+        used = {p["pc"] for p in lx_pcs()}
+        free = [i for i in range(1, LX_MAX + 1) if i not in used]
+        if not free:
+            return {"fehler": f"Es gibt schon {LX_MAX} Linux-PCs. Erst einen löschen."}
+        n = free[0]
+    kw: dict = {}
+    if version:
+        v = _lx_ver_id(version)
+        if v not in [x["id"] for x in LX_VERSIONS]:
+            return {"fehler": "Diese Linux-Version gibt es hier nicht. Möglich: " + ", ".join(x["n"] for x in LX_VERSIONS)}
+        kw["version"] = v
+    if groesse:
+        s = next((x for x in LX_SIZES if x["id"] == _pc_norm(groesse).replace(" ", "")), None)
+        if not s:
+            return {"fehler": "Größe: " + ", ".join(x["n"] for x in LX_SIZES) + " oder RAM/Kerne/Platte einzeln."}
+        kw.update(ram=s["ram"], cpus=s["cpus"], disk=s["disk"])
+    for k, val, lo, hi in (("ram", ram, 1, 256), ("cpus", cpus, 1, 64), ("disk", disk, 8, 4096)):
+        if val not in (None, "", 0):
+            try:
+                iv = int(float(str(val).replace(",", ".")))
+            except ValueError:
+                return {"fehler": f"{k}: Zahl erwartet"}
+            if not lo <= iv <= hi:
+                return {"fehler": f"{k} muss zwischen {lo} und {hi} liegen."}
+            kw[k] = iv
+    if aufloesung:
+        m = _re.search(r"(\d{3,4})\s*[x×*]\s*(\d{3,4})", str(aufloesung))
+        if not m:
+            return {"fehler": "Auflösung wie 1920x1080 angeben."}
+        kw["width"], kw["height"] = m.group(1), m.group(2)
+    if sprache:
+        kw["lang"] = "English" if _pc_norm(sprache).startswith(("en", "eng")) else "German"
+    if neu:
+        kw["neu"] = 1
+    if "ram" in kw:
+        h = lx_host()
+        try:
+            others = sum(int(p.get("ram") or 0) for p in lx_pcs() if p["laeuft"] and p["pc"] != n) + \
+                sum(int(p.get("ram") or 0) for p in win_pcs() if p["laeuft"])
+            if others + kw["ram"] + 2 > int(h.get("ram_gb") or 0) > 0:
+                return {"fehler": f"Zu wenig RAM: Dieser PC braucht {kw['ram']} GB, andere laufende PCs nutzen {others} GB, "
+                                  f"der Server hat {h.get('ram_gb')} GB (2 GB bleiben für Jarvis)."}
+        except ValueError:
+            pass
+    r = lx_ctl("create", n, **kw)
+    if r.get("ok"):
+        r["pc"] = n
+    return r
+
+
+# ---------------- Agent in Linux (Python über HTTP) ----------------
+_lx_agents: dict = {}
+_lx_locks: dict = {}
+
+
+def _lx_addrs(n: int, kind: str) -> list[tuple[str, int]]:
+    inner, base = _LX_PORTS[kind]
+    out = []
+    for h in [x.strip() for x in _lx_conf()["hosts"].replace(";", ",").split(",") if x.strip()]:
+        h = h.replace("{n}", str(n))
+        out.append((h, inner) if h.startswith("jarvis-lx") else (h, base + n))
+    return out
+
+
+def _lx_token(n: int) -> str:
+    try:
+        return (LX_CTL_DIR / f"pc{n}.token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+async def _lx_agent_req(n: int, method: str, path: str, timeout: float = 30.0, **kw) -> httpx.Response:
+    tok = _lx_token(n)
+    if not tok:
+        raise WinError(f"Linux-PC {n} ist nicht eingerichtet (kein Schlüssel). Im Fenster Linux → Geräte anlegen.")
+    addrs = _lx_addrs(n, "agent")
+    if _lx_agents.get(n):
+        addrs.sort(key=lambda a: f"{a[0]}:{a[1]}" != _lx_agents[n])
+    errs = []
+    for host, port in addrs:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=4.0)) as c:
+                r = await c.request(method, f"http://{host}:{port}{path}", headers={"X-Jarvis-Token": tok}, **kw)
+        except httpx.TimeoutException:
+            raise WinError(f"Linux-PC {n} antwortet nicht rechtzeitig.") from None
+        except httpx.HTTPError as exc:
+            errs.append(f"{host}:{port}: {str(exc)[:80]}")
+            continue
+        if r.status_code == 403:
+            raise WinError(f"Linux-PC {n}: Der Agent kennt den Schlüssel nicht (PC zurücksetzen hilft).")
+        _lx_agents[n] = f"{host}:{port}"
+        return r
+    _lx_agents.pop(n, None)
+    st = lx_pc(n)
+    if not st:
+        raise WinError(f"Linux-PC {n} gibt es noch nicht.")
+    if not st["laeuft"]:
+        raise WinError(f"Linux-PC {n} ist ausgeschaltet. Sag „Starte Linux-PC {n}“.")
+    if st.get("state") == "installing":
+        raise WinError(f"Auf Linux-PC {n} richtet sich Linux noch ein (10 bis 20 Minuten). Den Fortschritt siehst du im Bildschirm.")
+    raise WinError(f"Linux-PC {n}: Linux ist noch nicht bereit (startet oder der Jarvis-Agent läuft nicht). " + ("; ".join(errs[:2]) if errs else ""))
+
+
+async def lx_sh(n: int, script: str, timeout: int = 60) -> str:
+    """Bash-Skript auf Linux-PC n ausführen (als Benutzer jarvis in der Sitzung, sudo ohne Passwort) und die Ausgabe zurückgeben."""
+    lock = _lx_locks.setdefault(n, asyncio.Lock())
+    async with lock:
+        r = await _lx_agent_req(n, "POST", "/sh", timeout=timeout + 15, json={"script": script, "timeout": timeout})
+    try:
+        j = r.json()
+    except ValueError:
+        raise WinError(f"Linux-PC {n}: unerwartete Antwort vom Agenten") from None
+    out, err = str(j.get("out") or ""), str(j.get("err") or "")
+    if j.get("rc") == 124:
+        raise WinError(f"Linux-PC {n}: Befehl dauerte zu lange ({timeout} s).")
+    if j.get("rc") and not out.strip():
+        raise WinError((err.strip() or f"Fehler (Code {j.get('rc')})")[:400])
+    return out
+
+
+async def lx_ping(n: int) -> dict:
+    r = await _lx_agent_req(n, "GET", "/ping", timeout=6)
+    return r.json()
+
+
+async def _lx_get(n: int, path: str, timeout: int = 40):
+    lock = _lx_locks.setdefault(n, asyncio.Lock())
+    async with lock:
+        r = await _lx_agent_req(n, "GET", path, timeout=timeout)
+    try:
+        return r.json()
+    except ValueError:
+        raise WinError(f"Linux-PC {n}: unerwartete Antwort vom Agenten") from None
+
+
+async def lx_info(n: int) -> dict:
+    return await _lx_get(n, "/info")
+
+
+async def lx_apps(n: int) -> list[dict]:
+    """Programme im Anwendungsmenü (.desktop-Einträge)."""
+    return [a for a in (await _lx_get(n, "/apps")) or [] if a.get("name")]
+
+
+async def lx_programs(n: int) -> list[dict]:
+    """Von Hand installierte Pakete (apt-mark showmanual) mit Version."""
+    out = await lx_sh(n, "dpkg-query -W -f='${Package}\\t${Version}\\t${Maintainer}\\n' $(apt-mark showmanual 2>/dev/null) 2>/dev/null", 60)
+    progs = []
+    for ln in out.splitlines():
+        parts = ln.split("\t")
+        if parts and parts[0]:
+            progs.append({"name": parts[0], "version": parts[1] if len(parts) > 1 else "", "hersteller": _re.sub(r"\s*<.*", "", parts[2]) if len(parts) > 2 else ""})
+    return progs
+
+
+async def lx_windows(n: int) -> list[dict]:
+    out = await lx_sh(n, "wmctrl -lp 2>/dev/null | while read -r id d pid host title; do printf '%s\\t%s\\t%s\\t%s\\n' \"$id\" \"$d\" \"$pid\" "
+                         "\"$(cat /proc/$pid/comm 2>/dev/null)\"; printf '%s\\n' \"$title\"; done", 20)
+    wins, lines = [], out.splitlines()
+    for head, title in zip(lines[0::2], lines[1::2]):
+        p = head.split("\t")
+        if len(p) >= 4 and p[1] != "-1":
+            wins.append({"id": p[0], "pid": int(p[2]) if p[2].isdigit() else 0, "prozess": p[3], "titel": title})
+    return wins
+
+
+async def lx_ui(n: int) -> dict:
+    d = await _lx_get(n, "/ui", 40)
+    el = d.get("elemente") or []
+    return {"fenster": d.get("fenster") or "", "elemente": el if isinstance(el, list) else []}
+
+
+_LX_CLICKABLE = {"push button", "menu item", "list item", "page tab", "link", "check box", "radio button", "toggle button", "combo box", "table cell",
+                 "menu", "tree item", "button"}
+
+
+def _lx_ui_text(ui: dict, limit: int = 4000) -> str:
+    lines, seen = [], set()
+    for e in ui.get("elemente", []):
+        t = str(e.get("n") or "").strip()
+        v = str(e.get("v") or "").strip()
+        s = t + (f": {v}" if v and v != t else "")
+        if s and s not in seen:
+            seen.add(s)
+            lines.append(f"[{e.get('t')}] {s}" if e.get("t") in _LX_CLICKABLE else s)
+    out = (f"Fenster: {ui.get('fenster')}\n" if ui.get("fenster") else "") + "\n".join(lines)
+    return out[:limit]
+
+
+async def _lx_find_app(n: int, q: str) -> dict | None:
+    q = (q or "").strip().strip("„“\"'")
+    if not q:
+        return None
+    apps = await lx_apps(n)
+    hit = next((a for a in apps if _pc_norm(a["name"]) == _pc_norm(q)), None)
+    return hit or _pc_best(q, [(a["name"], a) for a in apps])
+
+
+_LX_EXE = {"editor": "mousepad", "texteditor": "mousepad", "text editor": "mousepad", "rechner": "galculator", "taschenrechner": "galculator",
+           "terminal": "xfce4-terminal", "konsole": "xfce4-terminal", "dateien": "thunar", "dateimanager": "thunar", "explorer": "thunar",
+           "einstellungen": "xfce4-settings-manager", "systemsteuerung": "xfce4-settings-manager", "taskmanager": "xfce4-taskmanager",
+           "task manager": "xfce4-taskmanager", "browser": "firefox", "firefox": "firefox"}
+
+
+async def lx_open(n: int, app: str) -> dict:
+    a = await _lx_find_app(n, app)
+    if a and (_difflib.SequenceMatcher(None, _pc_norm(a["name"]), _pc_norm(app)).ratio() > 0.45 or _pc_norm(app) in _pc_norm(a["name"])):
+        await lx_sh(n, f"setsid -f gtk-launch {_shq(a['id'])} >/dev/null 2>&1 || setsid -f sh -c {_shq(a.get('exec') or a['id'])} >/dev/null 2>&1", 30)
+        return {"ok": True, "app": a["name"], "pc": n}
+    exe = _LX_EXE.get(_pc_norm(app))
+    if exe or _re.fullmatch(r"[\w.\-]+", app or ""):
+        out = await lx_sh(n, f"command -v {_shq(exe or app)} >/dev/null && setsid -f {_shq(exe or app)} >/dev/null 2>&1 && echo OK || echo FEHLT", 30)
+        if "OK" in out:
+            return {"ok": True, "app": app, "pc": n}
+    return {"fehler": f"Ein Programm „{app}“ finde ich auf Linux-PC {n} nicht."}
+
+
+async def lx_close(n: int, app: str) -> dict:
+    """Programm schließen (erst freundlich über das Fenster, nach 4 s hart). "alle" = alle Fenster."""
+    wins = await lx_windows(n)
+    skip = {"xfdesktop", "xfce4-panel", "wrapper-2.0", "xfce4-notifyd"}
+    if _pc_norm(app) in ("alle", "alles", "alle apps", "alle programme", "alle fenster"):
+        hit = [w for w in wins if w["prozess"] not in skip and w["titel"] not in ("Desktop", "xfce4-panel")]
+    else:
+        q = _pc_norm(app)
+        hit = [w for w in wins if q and (q in _pc_norm(w["titel"]) or q in _pc_norm(w["prozess"]))]
+        if not hit:
+            best = _pc_best(app, [(w["titel"], w) for w in wins] + [(w["prozess"], w) for w in wins])
+            hit = [best] if best else []
+        if not hit:
+            return {"fehler": f"„{app}“ ist auf Linux-PC {n} nicht offen."}
+    if hit:
+        ids = " ".join(_shq(w["id"]) for w in hit)
+        pids = " ".join(str(int(w["pid"])) for w in hit if w.get("pid"))
+        await lx_sh(n, f"for w in {ids}; do wmctrl -ic \"$w\"; done; sleep 4; for p in {pids}; do kill -0 $p 2>/dev/null && kill -9 $p; done; true", 30)
+    return {"ok": True, "geschlossen": [w["titel"] for w in hit]}
+
+
+def _apt_table(txt: str) -> list[dict]:
+    out = []
+    for ln in txt.splitlines():
+        if " - " in ln:
+            pid, desc = ln.split(" - ", 1)
+            out.append({"name": pid.strip(), "id": pid.strip(), "version": "", "quelle": "apt", "info": desc.strip()[:120]})
+    return out
+
+
+async def lx_search(n: int, q: str) -> dict:
+    out = await lx_sh(n, f"apt-cache search --names-only -- {_shq(q)} 2>/dev/null | head -40; apt-cache search -- {_shq(q)} 2>/dev/null | head -20", 60)
+    hits, seen = [], set()
+    for h in _apt_table(out):
+        if h["id"] not in seen:
+            seen.add(h["id"])
+            hits.append(h)
+    ql = _pc_norm(q)
+    hits.sort(key=lambda h: (_pc_norm(h["id"]) != ql, not _pc_norm(h["id"]).startswith(ql), len(h["id"])))
+    return {"quelle": "apt", "treffer": hits[:25]}
+
+
+async def lx_install(n: int, q: str, pid: str = "") -> dict:
+    """Programm installieren (apt, als root über sudo)."""
+    q = (q or pid or "").strip()
+    if not q:
+        return {"fehler": "Welches Programm?"}
+    if not pid:
+        hits = (await lx_search(n, q)).get("treffer") or []
+        alias = {"vlc": "vlc", "firefox": "firefox-esr", "chrome": "chromium", "chromium": "chromium", "gimp": "gimp", "libreoffice": "libreoffice",
+                 "7zip": "p7zip-full", "notepad++": "geany", "vscode": "code", "thunderbird": "thunderbird"}
+        cand = [h["id"] for h in hits]
+        want = alias.get(_pc_norm(q).replace(" ", ""), "")
+        pid = next((c for c in cand if c == want), "") or next((c for c in cand if _pc_norm(c) == _pc_norm(q).replace(" ", "-")), "") or \
+            next((c for c in cand if _pc_norm(c) == _pc_norm(q)), "")
+        if not pid and q.lower() == "firefox" and "firefox" in cand:
+            pid = "firefox"
+        if not pid:
+            best = _pc_best(q, [(h["id"], h) for h in hits])
+            pid = (best or {}).get("id", "")
+        if not pid:
+            return {"fehler": f"„{q}“ gibt es bei apt nicht. Anderen Namen versuchen oder die .deb-Datei hochladen."}
+    if not _re.fullmatch(r"[a-z0-9][a-z0-9.+\-]{0,80}", pid):
+        return {"fehler": "Ungültiger Paketname."}
+    out = await lx_sh(n, "export DEBIAN_FRONTEND=noninteractive; sudo -n apt-get update -qq >/dev/null 2>&1; "
+                         f"sudo -n -E apt-get install -y -q {pid} 2>&1 | tail -4; echo RC=${{PIPESTATUS[0]}}", 1500)
+    rc = _re.search(r"RC=(-?\d+)", out)
+    if rc and rc.group(1) != "0":
+        return {"fehler": f"apt: Installation von {pid} ging nicht. " + out.replace(rc.group(0), "").strip()[-300:]}
+    return {"ok": True, "app": pid, "quelle": "apt", "pc": n}
+
+
+async def lx_uninstall(n: int, name: str) -> dict:
+    progs = await lx_programs(n)
+    p = next((x for x in progs if _pc_norm(x["name"]) == _pc_norm(name)), None) or _pc_best(name, [(x["name"], x) for x in progs])
+    if not p:
+        return {"fehler": f"„{name}“ ist auf Linux-PC {n} nicht installiert."}
+    if p["name"] in ("xfce4", "lightdm", "python3", "sudo", "openssh-server", "cloud-init", "xdotool", "wmctrl"):
+        return {"fehler": f"{p['name']} braucht Jarvis für den PC. Das entferne ich nicht."}
+    out = await lx_sh(n, f"export DEBIAN_FRONTEND=noninteractive; sudo -n -E apt-get remove -y -q {_shq(p['name'])} 2>&1 | tail -3; echo RC=${{PIPESTATUS[0]}}", 900)
+    rc = _re.search(r"RC=(-?\d+)", out)
+    if rc and rc.group(1) != "0":
+        return {"fehler": f"Deinstallation von {p['name']} ging nicht. " + out.replace(rc.group(0), "").strip()[-200:]}
+    return {"ok": True, "app": p["name"]}
+
+
+async def lx_upload(n: int, data: bytes, name: str) -> dict:
+    name = _re.sub(r"[^\w.\- ]", "_", name or "datei.bin")[:120]
+    r = await _lx_agent_req(n, "POST", f"/upload?name={_quote(name)}", timeout=600, content=data)
+    path = r.json().get("pfad", "")
+    if name.lower().endswith(".deb"):
+        out = await lx_sh(n, f"export DEBIAN_FRONTEND=noninteractive; sudo -n -E apt-get install -y -q {_shq(path)} 2>&1 | tail -3; echo RC=${{PIPESTATUS[0]}}", 1200)
+        ok = _re.search(r"RC=0\b", out)
+        return {"ok": True, "pfad": path, "installiert": True} if ok else {"fehler": f"Installation der .deb-Datei ging nicht ({out.strip()[-120:]})", "pfad": path}
+    if name.lower().endswith((".appimage", ".sh", ".run")):
+        await lx_sh(n, f"chmod +x {_shq(path)}", 20)
+        return {"ok": True, "pfad": path, "hinweis": "Die Datei ist ausführbar. Im Bildschirm starten oder „öffne …“ sagen."}
+    return {"ok": True, "pfad": path}
+
+
+async def lx_resolution(n: int, w: int, h: int) -> dict:
+    w, h = int(w), int(h)
+    out = (await lx_sh(n, f"/usr/local/bin/jarvis-res {w}x{h} 2>&1; echo RC=$?", 30)).strip()
+    if out.endswith("RC=0"):
+        return {"ok": True, "aufloesung": f"{w}×{h}"}
+    return {"fehler": f"Linux nimmt {w}×{h} nicht an ({out[-120:]}). Andere Auflösung versuchen."}
+
+
+async def lx_crashes(n: int, since: float) -> list[str]:
+    t = _dt.datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M:%S")
+    out = await lx_sh(n, f"journalctl --no-pager -q -o cat --since {_shq(t)} 2>/dev/null | grep -iE 'segfault|core dumped|dumped core|traps:|Abgebrochen' | head -20", 30)
+    return [ln.strip()[:200] for ln in out.splitlines() if ln.strip()]
+
+
+async def lx_type(n: int, text: str) -> dict:
+    """Text eintippen: xdotool (alle Zeichen, Umlaute); ohne Agent Taste für Taste über VNC."""
+    try:
+        await lx_sh(n, f"xdotool type --delay 8 -- {_shq(text)}", 60 + len(text) // 20)
+        return {"ok": True}
+    except WinError:
+        v = await lx_vnc(n)
+        for ch in text:
+            await v.key_char(ch)
+        return {"ok": True}
+
+
+async def lx_keys(n: int, combo: str) -> dict:
+    return await win_keys(n, combo, vnc=lx_vnc)
+
+
+_LX_ASK = ("Du siehst den Bildschirm von „{pc}“, einem Linux-PC von Jarvis.{frage}\n"
+           "Text im aktiven Fenster (aus der Oberfläche gelesen):\n{ui}\n\n"
+           "Antworte auf Deutsch in 1 bis 4 kurzen Sätzen zum Vorlesen. Nenne konkrete Werte (Zahlen, Zeiten, Namen). "
+           "Erfinde nichts; steht es nicht da, sag das.")
+
+
+async def lx_ask(n: int, app: str = "", frage: str = "", wait: float = 4.0) -> dict:
+    """Programm öffnen (optional), Bildschirm und Oberflächen-Text lesen, Frage beantworten."""
+    name = ""
+    if app:
+        r = await lx_open(n, app)
+        if r.get("fehler"):
+            return r
+        name = r["app"]
+        await asyncio.sleep(wait)
+    ui_txt = ""
+    try:
+        ui_txt = _lx_ui_text(await lx_ui(n))
+    except WinError:
+        pass
+    pc = (lx_pc(n) or {}).get("name") or f"Linux-PC {n}"
+    prompt = _LX_ASK.format(pc=pc + (f" (Programm {name})" if name else ""), frage=(" Frage: " + frage) if frage else " Fasse zusammen, was der Bildschirm zeigt.",
+                            ui=ui_txt or "(kein Text gefunden)")
+    txt, how = "", ""
+    try:
+        raw = await (await lx_vnc(n)).jpeg(1280, 80)
+        txt, how = await vision_describe(raw, "image/jpeg", prompt, max_tokens=500)
+    except WinError:
+        pass
+    if not txt and ui_txt:
+        r = await ai_chat([{"role": "user", "content": prompt}], max_tokens=400, temperature=0.2)
+        txt, how = r.get("text", ""), r.get("source", "")
+    if not txt:
+        return {"fehler": "Ich konnte den Bildschirm nicht auswerten (kein KI-Modell erreichbar).", "text": ui_txt[:800]}
+    return {"pc": n, "app": name, "antwort": _strip_think(txt).strip()[:1200], "modell": how}
+
+
+_lx_call = _win_call
+
+
+async def lx_click_text(n: int, text: str, button: str = "links", double: bool = False) -> dict:
+    ui = await lx_ui(n)
+    els = ui["elemente"]
+    want = _pc_norm(text)
+    hit = next((e for e in els if _pc_norm(e.get("n")) == want and e.get("t") in _LX_CLICKABLE), None) or \
+        next((e for e in els if _pc_norm(e.get("n")) == want), None) or _pc_best(text, [(e.get("n", ""), e) for e in els])
+    if not hit:
+        return {"fehler": f"„{text}“ sehe ich im aktiven Fenster nicht."}
+    v = await lx_vnc(n)
+    await v.click(int(hit["x"]), int(hit["y"]), button, double)
+    return {"ok": True, "geklickt": hit.get("n")}
+
+
+# ---------------- Linux: Bildschirm (derselbe VNC-Client wie bei Windows) ----------------
+class _LxVNC(_WinVNC):
+    _addrs = staticmethod(_lx_addrs)
+    _pc = staticmethod(lx_pc)
+
+
+_lx_vnc: dict = {}
+_lx_vnc_lock = asyncio.Lock()
+
+
+async def lx_vnc(n: int) -> _LxVNC:
+    async with _lx_vnc_lock:
+        v = _lx_vnc.get(n)
+        if v and v.alive:
+            v.used = time.time()
+            return v
+        v = _LxVNC(n)
+        await v.connect()
+        _lx_vnc[n] = v
+        return v
+
+
+@app.on_event("startup")
+async def _lx_vnc_reaper() -> None:  # ungenutzte Bildschirm-Verbindungen nach 3 Minuten schließen
+    async def loop():
+        while True:
+            await asyncio.sleep(60)
+            for n, v in list(_lx_vnc.items()):
+                if time.time() - v.used > 180 and not any(r["plan"].get("pc") == n for r in _lx_runs.values()):
+                    v.close()
+                    _lx_vnc.pop(n, None)
+    asyncio.create_task(loop())
+
+
+# ---------------- Linux: mit der AMP-Instanz starten, stoppen und aktualisieren ----------------
+# Jarvis schreibt alle 20 s einen Herzschlag (Inhalt = Version). Der Timer des Umschalters (root, alle 30 s) startet die PCs,
+# solange er frisch ist, und fährt sie herunter, wenn er älter als 90 s ist (AMP gestoppt, gekillt oder im Update).
+# Neue Version im Herzschlag = Update (Container-Abbild, Agent). Laufende PCs bekommen den neuen Agenten direkt von hier.
+def _lx_version() -> str:
+    try:
+        v = VERSION_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        v = ""
+    try:
+        v += "-" + _hashlib.sha1(LX_AGENT_FILE.read_bytes()).hexdigest()[:8]
+    except OSError:
+        pass
+    return (v or "0")[:90]
+
+
+def _lx_agent_file_ver() -> str:
+    try:
+        m = _re.search(r"^AGENT_VERSION\s*=\s*[\"']([^\"']+)", LX_AGENT_FILE.read_text(encoding="utf-8", errors="replace"), _re.M)
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+@app.on_event("startup")
+async def _lx_heartbeat() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    async def loop():
+        global LX_CTL_DIR
+        done: set = set()
+        k = 0
+        while True:
+            LX_CTL_DIR = ctl_pick("JARVIS_LINUX_CTL", "/var/lib/jarvis-linux-ctl", "linux")  # Skript kann den Ordner verlegt haben
+            if lx_installed():
+                try:
+                    tmp = LX_CTL_DIR / ".alive.tmp"
+                    tmp.write_text(_lx_version() + "\n", encoding="utf-8")
+                    os.replace(tmp, LX_CTL_DIR / "alive")
+                except OSError:
+                    pass
+                k += 1
+                if k % 6 == 3:  # etwa alle 2 Minuten: Agent in laufenden PCs aktuell halten
+                    want = _lx_agent_file_ver()
+                    for p in lx_pcs():
+                        if not want or not p["laeuft"] or (p["pc"], want) in done:
+                            continue
+                        try:
+                            v = str((await lx_ping(p["pc"])).get("version") or "")
+                            if v != want:
+                                await _lx_agent_req(p["pc"], "POST", "/update", timeout=20, content=LX_AGENT_FILE.read_bytes())
+                            done.add((p["pc"], want))
+                        except (WinError, httpx.HTTPError, ValueError, OSError):
+                            pass
+            await asyncio.sleep(20)
+    asyncio.create_task(loop())
+
+
+# ---------------- Linux: Schnittstellen für das Fenster ----------------
+@app.get("/j/linux")
+async def linux_status():
+    pcs = lx_pcs()
+    for p in pcs:
+        p["bereit"] = bool(_lx_agents.get(p["pc"]))
+        if p["laeuft"] and not p["bereit"]:
+            try:
+                await asyncio.wait_for(lx_ping(p["pc"]), 4)
+                p["bereit"] = True
+            except (WinError, asyncio.TimeoutError, httpx.HTTPError, ValueError):
+                pass
+    return JSONResponse({"installiert": lx_installed(), "diagnose": ctl_diag(LX_CTL_DIR, "host"), "host": lx_host(), "pcs": pcs, "max": LX_MAX, "versionen": LX_VERSIONS, "groessen": LX_SIZES,
+                         "bildschirme": LX_SCREENS, "setup_url": LX_SETUP_URL, "namen": _lx_conf()["namen"], "standard": _lx_conf()["standard"],
+                         "hosts": (_kv_get("linux", {}) or {}).get("hosts", "")},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/linux/settings")
+async def linux_settings(request: Request):
+    d = await request.json()
+    if isinstance(d.get("namen"), dict):
+        _lx_save(namen={str(k): str(v).strip()[:40] for k, v in d["namen"].items() if str(v).strip()})
+    if "standard" in d:
+        _lx_save(standard=int(d.get("standard") or 0))
+    if "hosts" in d:
+        _lx_save(hosts=str(d.get("hosts") or "").strip()[:300])
+        _lx_agents.clear()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/linux/pc")
+async def linux_pc_action(request: Request):
+    """Anlegen/Ändern (create) oder start, stop, restart, reset, delete."""
+    d = await request.json()
+    act, n = str(d.get("aktion") or ""), int(d.get("pc") or 0)
+    if act == "create":
+        r = lx_create(n, str(d.get("version") or ""), str(d.get("groesse") or ""), d.get("ram"), d.get("cpus"), d.get("disk"),
+                       str(d.get("aufloesung") or ""), str(d.get("sprache") or ""), bool(d.get("neu")))
+        if r.get("ok") and d.get("name"):
+            names = _lx_conf()["namen"]
+            names[str(r["pc"])] = str(d["name"]).strip()[:40]
+            _lx_save(namen=names)
+        return JSONResponse(r)
+    if act == "delete":
+        names = _lx_conf()["namen"]
+        names.pop(str(n), None)
+        _lx_save(namen=names)
+    return JSONResponse(lx_ctl(act, n))
+
+
+@app.get("/j/linux/{n}/info")
+async def linux_info(n: int):
+    return JSONResponse(await _lx_call(lx_info, n), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/linux/{n}/frame")
+async def linux_frame(n: int, after: int = 0, w: int = 1280, q: int = 70):
+    """Nächstes Bild des Bildschirms (wartet bis zu 8 s auf eine Änderung). Kopfzeilen X-Seq, X-W, X-H."""
+    try:
+        v = await lx_vnc(n)
+        seq = await v.wait(after)
+        raw = await v.jpeg(max(320, min(3840, w)), max(30, min(90, q)))
+    except WinError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+    return Response(raw, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Seq": str(seq), "X-W": str(v.W), "X-H": str(v.H)})
+
+
+@app.post("/j/linux/{n}/input")
+async def linux_input(n: int, request: Request):
+    """Eingaben vom Fenster, gesammelt: [{t:"m",x,y,b}, {t:"k",code,key,d}, {t:"w",x,y,v}, {t:"text",s}, {t:"combo",k}]"""
+    d = await request.json()
+    try:
+        v = await lx_vnc(n)
+        for ev in (d.get("ev") or [])[:200]:
+            t = ev.get("t")
+            if t == "m":
+                await v.pointer(int(ev.get("x", 0)), int(ev.get("y", 0)), int(ev.get("b", 0)))
+            elif t == "k":
+                await v.key(str(ev.get("code", ""))[:30], str(ev.get("key", ""))[:20], bool(ev.get("d")))
+            elif t == "w":
+                await v.scroll(int(ev.get("x", 0)), int(ev.get("y", 0)), int(ev.get("v", 0)))
+            elif t == "text":
+                r = await lx_type(n, str(ev.get("s", ""))[:5000])
+                if r.get("fehler"):
+                    return JSONResponse(r)
+            elif t == "combo":
+                r = await lx_keys(n, str(ev.get("k", ""))[:60])
+                if r.get("fehler"):
+                    return JSONResponse(r)
+    except WinError as exc:
+        return JSONResponse({"fehler": str(exc)})
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/linux/{n}/apps")
+async def linux_apps(n: int):
+    async def _f():
+        apps, progs = await asyncio.gather(lx_apps(n), lx_programs(n))
+        return {"apps": apps, "programme": [{k: p.get(k) for k in ("name", "version", "hersteller")} for p in progs]}
+    return JSONResponse(await _lx_call(_f), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/linux/{n}/windows")
+async def linux_lxs(n: int):
+    async def _f():
+        return {"fenster": await lx_windows(n)}
+    return JSONResponse(await _lx_call(_f), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/linux/{n}/open")
+async def linux_open(n: int, request: Request):
+    return JSONResponse(await _lx_call(lx_open, n, str((await request.json()).get("app", ""))))
+
+
+@app.post("/j/linux/{n}/close")
+async def linux_close(n: int, request: Request):
+    return JSONResponse(await _lx_call(lx_close, n, str((await request.json()).get("app", ""))))
+
+
+@app.post("/j/linux/{n}/search")
+async def linux_search(n: int, request: Request):
+    return JSONResponse(await _lx_call(lx_search, n, str((await request.json()).get("q", ""))[:100]))
+
+
+@app.post("/j/linux/{n}/install")
+async def linux_install(n: int, request: Request):
+    d = await request.json()
+    return JSONResponse(await _lx_call(lx_install, n, str(d.get("app", ""))[:100], str(d.get("id", ""))[:150]))
+
+
+@app.post("/j/linux/{n}/uninstall")
+async def linux_uninstall(n: int, request: Request):
+    return JSONResponse(await _lx_call(lx_uninstall, n, str((await request.json()).get("app", ""))[:200]))
+
+
+@app.post("/j/linux/{n}/upload")
+async def linux_upload(n: int, request: Request, name: str = "datei.bin"):
+    data = await request.body()
+    if len(data) > 2 * 1024 ** 3:
+        return JSONResponse({"fehler": "Die Datei ist zu groß (max. 2 GB)."})
+    return JSONResponse(await _lx_call(lx_upload, n, data, name))
+
+
+@app.post("/j/linux/{n}/ask")
+async def linux_ask(n: int, request: Request):
+    d = await request.json()
+    return JSONResponse(await _lx_call(lx_ask, n, str(d.get("app", "")), str(d.get("frage", ""))))
+
+
+@app.post("/j/linux/{n}/resolution")
+async def linux_res(n: int, request: Request):
+    d = await request.json()
+    m = _re.search(r"(\d{3,4})\D+(\d{3,4})", str(d.get("aufloesung", "")))
+    if not m:
+        return JSONResponse({"fehler": "Auflösung wie 1920x1080"})
+    return JSONResponse(await _lx_call(lx_resolution, n, int(m.group(1)), int(m.group(2))))
+
+
+@app.post("/j/linux/{n}/agent-update")
+async def linux_agent_update(n: int):
+    async def _f():
+        if not LX_AGENT_FILE.is_file():
+            raise WinError("agent.py fehlt auf dem Server (AMP-Update).")
+        await _lx_agent_req(n, "POST", "/update", timeout=20, content=LX_AGENT_FILE.read_bytes())
+        return {"ok": True}
+    return JSONResponse(await _lx_call(_f))
+
+
+# ---------------- Linux: Langzeittests ----------------
+# Schritte (eine Zeile je Schritt, wie gesprochen):
+#   öffne <Programm> · schließe <Programm> · schließe alle · warte <n> [s|min] · klicke <Text> · klicke <x> <y> · doppelklick <Text|x y>
+#   rechtsklick <Text|x y> · schreibe <Text> · taste <enter|alt+f4|strg+s …> · scrolle hoch|runter · prüfe [nicht] <Text>
+#   befehl <Bash> · foto
+# Jarvis zählt Durchläufe, Fehler und Abstürze (Systemprotokoll: segfault, core dumped) und hebt bei Fehlern ein Bild auf.
+LX_TEST_DIR = DATA_DIR / "linux" / "tests"
+_lx_runs: dict = {}
+_LX_TEST_EXAMPLE = {"name": "Beispiel: Editor", "pc": 0, "schritte": ["öffne Editor", "warte 2", "schreibe Hallo von Jarvis", "taste strg+a", "taste entf",
+                                                                       "schließe Editor", "warte 1"],
+                     "wiederholungen": 20, "dauer_min": 0, "pause_s": 2, "bei_fehler": "weiter"}
+
+
+def _lx_tests() -> list[dict]:
+    t = _kv_get("linux_tests", None)
+    return t if isinstance(t, list) else [dict(_LX_TEST_EXAMPLE)]
+
+
+def _lx_test_norm(t: dict) -> dict:
+    out = _and_test_norm(t)
+    try:
+        out["pc"] = max(0, min(LX_MAX, int(t.get("pc") or 0)))
+    except (TypeError, ValueError):
+        out["pc"] = 0
+    return out
+
+
+def _lx_runs_all() -> list[dict]:
+    r = _kv_get("linux_runs", [])
+    return r if isinstance(r, list) else []
+
+
+def _lx_run_save(run: dict) -> None:
+    runs = [x for x in _lx_runs_all() if x.get("id") != run["id"]]
+    runs.insert(0, {k: v for k, v in run.items() if k != "log" and not k.startswith("_")} | {"log": run.get("log", [])[-300:]})
+    _kv_set("linux_runs", runs[:25])
+
+
+async def _lx_target(n: int, rest: str) -> tuple[int, int] | None:
+    m = _re.fullmatch(r"(\d+)\s+(\d+)", rest.strip())
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    ui = await lx_ui(n)
+    want = _pc_norm(rest)
+    hit = next((e for e in ui["elemente"] if _pc_norm(e.get("n")) == want), None) or _pc_best(rest, [(e.get("n", ""), e) for e in ui["elemente"]])
+    return (int(hit["x"]), int(hit["y"])) if hit else None
+
+
+async def _lx_step(n: int, line: str, run: dict) -> str:
+    t = line.strip()
+    verb = _pc_norm(t).split(" ", 1)[0]
+    rest = t.split(None, 1)[1].strip() if len(t.split(None, 1)) > 1 else ""
+    if verb in ("warte", "warten", "pause"):
+        m = _re.match(r"([\d.,]+)\s*(m|min|minute|minuten)?\b", rest.lower())
+        sec = float(m.group(1).replace(",", ".")) * (60 if m and m.group(2) else 1) if m else 1.0
+        end = time.time() + min(sec, 24 * 3600)
+        while time.time() < end and not run["_stop"].is_set():
+            await asyncio.sleep(min(1.0, end - time.time()))
+        return ""
+    if verb in ("offne", "oeffne", "starte"):
+        return (await lx_open(n, rest)).get("fehler", "")
+    if verb in ("schliesse", "schliess", "beende"):
+        r = await lx_close(n, rest)
+        return r.get("fehler", "")
+    if verb in ("klicke", "klick", "doppelklick", "doppelklicke", "rechtsklick", "rechtsklicke"):
+        pos = await _lx_target(n, rest)
+        if not pos:
+            return f"„{rest}“ nicht im aktiven Fenster"
+        await (await lx_vnc(n)).click(pos[0], pos[1], "rechts" if verb.startswith("rechts") else "links", verb.startswith("doppel"))
+        return ""
+    if verb in ("schreibe", "schreib", "tippe"):
+        return (await lx_type(n, rest)).get("fehler", "")
+    if verb in ("taste", "druecke", "drucke"):
+        return (await lx_keys(n, rest)).get("fehler", "")
+    if verb in ("scrolle", "scroll", "wische"):
+        v = await lx_vnc(n)
+        await v.scroll(v.W // 2, v.H // 2, -5 if _re.search(r"runter|unten|ab", rest, _re.I) else 5)
+        return ""
+    if verb in ("pruefe", "prufe", "erwarte", "check"):
+        neg = _re.match(r"(?i)nicht\s+(.+)", rest)
+        want = _pc_norm(neg.group(1) if neg else rest)
+        for _ in range(8):
+            found = want in _pc_norm(_lx_ui_text(await lx_ui(n), 40000))
+            if found != bool(neg):
+                return ""
+            await asyncio.sleep(1)
+        return f"„{rest}“ {'ist noch' if neg else 'nicht'} sichtbar"
+    if verb in ("befehl", "bash", "shell", "terminal"):
+        out = await lx_sh(n, rest, 300)
+        _lx_log(run, f"Befehl: {out.strip()[:200]}")
+        return ""
+    if verb in ("foto", "screenshot", "bild"):
+        await _lx_test_shot(n, run, "foto")
+        return ""
+    return f"Unbekannter Schritt „{line}“"
+
+
+async def _lx_test_shot(n: int, run: dict, why: str) -> None:
+    if len(run.get("fotos", [])) >= 60:
+        return
+    try:
+        raw = await (await lx_vnc(n)).jpeg(960, 70)
+    except WinError:
+        return
+    d = LX_TEST_DIR / run["id"]
+    d.mkdir(parents=True, exist_ok=True)
+    k = len(run.setdefault("fotos", []))
+    (d / f"{k}.jpg").write_bytes(raw)
+    run["fotos"].append({"n": k, "t": time.time(), "grund": why[:120], "runde": run.get("runde", 0)})
+
+
+def _lx_log(run: dict, msg: str, bad: bool = False) -> None:
+    run.setdefault("log", []).append({"t": time.time(), "m": msg[:300], "bad": bad})
+    if len(run["log"]) > 600:
+        run["log"] = run["log"][-400:]
+
+
+async def _lx_test_loop(run: dict, plan: dict) -> None:
+    stop, n = run["_stop"], plan["pc"]
+    try:
+        await lx_ping(n)
+        await lx_vnc(n)
+        end = time.time() + plan["dauer_min"] * 60 if plan["dauer_min"] else 0
+        while not stop.is_set():
+            if plan["wiederholungen"] and run["runde"] >= plan["wiederholungen"]:
+                break
+            if end and time.time() >= end:
+                break
+            run["runde"] += 1
+            t0 = time.time()
+            err = ""
+            for i, step in enumerate(plan["schritte"]):
+                if stop.is_set():
+                    break
+                run["schritt"] = f"{i + 1}/{len(plan['schritte'])}: {step}"
+                try:
+                    err = await _lx_step(n, step, run)
+                except WinError as exc:
+                    err = str(exc)
+                    await asyncio.sleep(5)
+                except Exception as exc:  # noqa: BLE001
+                    err = f"{type(exc).__name__}: {str(exc)[:160]}"
+                if err:
+                    err = f"Schritt {i + 1} „{step}“: {err}"
+                    break
+            crashes = []
+            try:
+                crashes = await lx_crashes(n, t0 - 1)
+            except WinError:
+                pass
+            ms = int((time.time() - t0) * 1000)
+            run["zeiten"] = (run.get("zeiten", []) + [ms])[-500:]
+            if crashes:
+                run["abstuerze"] += 1
+                _lx_log(run, f"Runde {run['runde']}: " + " | ".join(crashes[:3]), True)
+                await _lx_test_shot(n, run, "Absturz")
+            if err:
+                run["fehler"] += 1
+                _lx_log(run, f"Runde {run['runde']}: {err}", True)
+                await _lx_test_shot(n, run, err)
+                if plan["bei_fehler"] == "stopp":
+                    run["ende_grund"] = "Fehler"
+                    break
+            elif not stop.is_set():
+                run["ok"] += 1
+                if run["runde"] <= 3 or run["runde"] % 10 == 0:
+                    _lx_log(run, f"Runde {run['runde']} ok ({ms / 1000:.1f} s)")
+            if run["runde"] % 5 == 0:
+                _lx_run_save(run)
+            if plan["pause_s"] and not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), plan["pause_s"])
+                except asyncio.TimeoutError:
+                    pass
+    except WinError as exc:
+        _lx_log(run, str(exc), True)
+        run["ende_grund"] = "PC nicht erreichbar"
+    except asyncio.CancelledError:
+        run["ende_grund"] = "abgebrochen"
+    finally:
+        run["status"] = "fertig"
+        run["ende"] = time.time()
+        run.setdefault("ende_grund", "gestoppt" if stop.is_set() else "fertig")
+        run["schritt"] = ""
+        _lx_log(run, f"Ende ({run['ende_grund']}): {run['runde']} Runden, {run['ok']} ok, {run['fehler']} Fehler, {run['abstuerze']} Abstürze")
+        _lx_run_save(run)
+        _lx_runs.pop(run["id"], None)
+
+
+def lx_test_start(name: str, pc=None) -> dict:
+    plan = next((p for p in _lx_tests() if _pc_norm(p.get("name")) == _pc_norm(name)), None) or \
+        _pc_best(name, [(p.get("name", ""), p) for p in _lx_tests()])
+    if not plan:
+        return {"fehler": f"Einen Linux-Test „{name}“ gibt es nicht. Vorhanden: " + ", ".join(p.get("name", "") for p in _lx_tests())}
+    plan = _lx_test_norm(plan)
+    plan["pc"] = lx_pick(pc) if pc else (plan["pc"] or lx_pick())
+    if not plan["schritte"]:
+        return {"fehler": "Der Test hat keine Schritte."}
+    if any(r["plan"]["name"] == plan["name"] and r["plan"]["pc"] == plan["pc"] for r in _lx_runs.values()):
+        return {"fehler": f"Der Test „{plan['name']}“ läuft auf PC {plan['pc']} schon."}
+    rid = f"{int(time.time())}-{_secrets.token_hex(2)}"
+    run = {"id": rid, "name": plan["name"], "pc": plan["pc"], "plan": plan, "status": "läuft", "start": time.time(), "runde": 0, "ok": 0, "fehler": 0,
+           "abstuerze": 0, "schritt": "", "fotos": [], "log": [], "_stop": asyncio.Event()}
+    _lx_runs[rid] = run
+    _lx_log(run, f"Start auf PC {plan['pc']}: " + (f"{plan['wiederholungen']} Runden" if plan["wiederholungen"] else "ohne Rundenzahl")
+             + (f", höchstens {plan['dauer_min']} Minuten" if plan["dauer_min"] else ""))
+    run["_task"] = asyncio.create_task(_lx_test_loop(run, plan))
+    _lx_run_save(run)
+    return {"ok": True, "id": rid, "name": plan["name"], "pc": plan["pc"]}
+
+
+def lx_test_stop(name: str = "") -> dict:
+    hit = [r for r in _lx_runs.values() if not name or _pc_norm(name) in _pc_norm(r["name"]) or r["id"] == name]
+    for r in hit:
+        r["_stop"].set()
+    return {"ok": True, "gestoppt": [r["name"] for r in hit]} if hit else {"fehler": "Es läuft kein solcher Linux-Test."}
+
+
+def lx_test_say() -> str:
+    live = list(_lx_runs.values())
+    if not live:
+        last = _lx_runs_all()[:1]
+        if not last:
+            return "Es läuft kein Test auf den Linux-PCs."
+        r = last[0]
+        return (f"Gerade läuft kein Linux-Test. Zuletzt „{r['name']}“ auf PC {r.get('pc')}: {r['runde']} Runden, {r['ok']} ok, {r['fehler']} Fehler, "
+                f"{r['abstuerze']} Abstürze ({r.get('ende_grund', 'fertig')}).")
+    parts = []
+    for r in live:
+        p = r["plan"]
+        of = f" von {p['wiederholungen']}" if p["wiederholungen"] else ""
+        parts.append(f"„{r['name']}“ auf PC {r['pc']}: Runde {r['runde']}{of}, {r['ok']} ok, {r['fehler']} Fehler, {r['abstuerze']} Abstürze, "
+                     f"läuft seit {int((time.time() - r['start']) // 60)} Minuten")
+    return "; ".join(parts) + "."
+
+
+@app.on_event("startup")
+async def _lx_runs_fix() -> None:
+    runs = _lx_runs_all()
+    changed = False
+    for r in runs:
+        if r.get("status") == "läuft":
+            r.update(status="fertig", ende_grund="Jarvis wurde neu gestartet", ende=time.time())
+            changed = True
+    if changed:
+        _kv_set("linux_runs", runs)
+
+
+@app.get("/j/linux/tests")
+async def linux_tests_get():
+    live = {r["id"]: _and_run_public(r) for r in _lx_runs.values()}
+    return JSONResponse({"tests": _lx_tests(), "laeufe": [live.get(r["id"]) or _and_run_public(r) for r in _lx_runs_all()]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/linux/tests")
+async def linux_tests_put(request: Request):
+    d = await request.json()
+    tests = [_lx_test_norm(t) for t in (d.get("tests") or []) if isinstance(t, dict)][:50]
+    _kv_set("linux_tests", tests)
+    return JSONResponse({"ok": True, "tests": tests})
+
+
+@app.post("/j/linux/tests/start")
+async def linux_tests_start(request: Request):
+    d = await request.json()
+    return JSONResponse(lx_test_start(str(d.get("name", "")), d.get("pc") or None))
+
+
+@app.post("/j/linux/tests/stop")
+async def linux_tests_stop(request: Request):
+    return JSONResponse(lx_test_stop(str((await request.json()).get("id", ""))))
+
+
+@app.get("/j/linux/tests/run/{rid}")
+async def linux_tests_run(rid: str):
+    r = _lx_runs.get(rid) or next((x for x in _lx_runs_all() if x.get("id") == rid), None)
+    if not r:
+        return JSONResponse({"fehler": "nicht gefunden"}, status_code=404)
+    return JSONResponse(_and_run_public(r, log=True), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/linux/tests/run/{rid}/foto/{k}")
+async def linux_tests_photo(rid: str, k: int):
+    if not _re.fullmatch(r"[\w-]{1,40}", rid):
+        return JSONResponse({"detail": "ungültig"}, status_code=400)
+    f = LX_TEST_DIR / rid / f"{int(k)}.jpg"
+    if not f.is_file():
+        return JSONResponse({"detail": "nicht gefunden"}, status_code=404)
+    return FileResponse(str(f), media_type="image/jpeg")
+
+
+@app.delete("/j/linux/tests/run/{rid}")
+async def linux_tests_run_del(rid: str):
+    if rid in _lx_runs or not _re.fullmatch(r"[\w-]{1,40}", rid):
+        return JSONResponse({"fehler": "Läuft noch oder ungültig."})
+    _kv_set("linux_runs", [x for x in _lx_runs_all() if x.get("id") != rid])
+    _shutil.rmtree(LX_TEST_DIR / rid, ignore_errors=True)
+    return JSONResponse({"ok": True})
+
+
+# ---------------- Linux: Werkzeuge für den Agenten ----------------
+_LXG = "Linux-PCs"
+_PCP = ("text", False, "Nummer oder Name des PCs (leer = Standard)")
+
+
+def _lx_pcs_say() -> str:
+    pcs = lx_pcs()
+    if not pcs:
+        return "Es gibt noch keine Linux-PCs." + ("" if lx_installed() else " Der Server ist dafür noch nicht eingerichtet.")
+    return "; ".join(f"{p['name']}: {p['version_name']}, {p.get('cpus')} {'Kern' if str(p.get('cpus')) == '1' else 'Kerne'}, {p.get('ram')} GB RAM, {p.get('disk')} GB, "
+                     + ("läuft" if p["laeuft"] else "aus") + (f" ({p.get('msg')})" if p.get("state") in ("working", "installing", "error") else "")
+                     for p in pcs) + "."
+
+
+@_tool("linux_pcs", "Jarvis' simulierte Linux-PCs auf dem Server auflisten (Version, Größe, läuft/aus) und ob der Server genug Platz hat", {}, "lesen", group=_LXG)
+async def _t_lx_pcs(a, ctx):
+    return {"pcs": _lx_pcs_say(), "server": lx_host(), "max": LX_MAX}
+
+
+@_tool("linux_pc_verwalten", "Linux-PC anlegen, ändern, starten, stoppen, neu starten, zurücksetzen (löscht ALLES dieses PCs) oder löschen. "
+       "aktion: anlegen|aendern|starten|stoppen|neustart|zuruecksetzen|loeschen. version: u24 (Ubuntu 24.04), u22 (Ubuntu 22.04), d13 (Debian 13), d12 (Debian 12). "
+       "groesse: mini|klein|mittel|gross oder ram (GB), kerne, platte (GB) einzeln, aufloesung z. B. 1920x1080",
+       {"aktion": ("text", True, ""), "pc": _PCP, "version": ("text", False, ""), "groesse": ("text", False, ""), "ram": ("ganz", False, ""),
+        "kerne": ("ganz", False, ""), "platte": ("ganz", False, ""), "aufloesung": ("text", False, ""), "name": ("text", False, "")}, "kritisch", group=_LXG)
+async def _t_lx_manage(a, ctx):
+    act = _pc_norm(str(a.get("aktion", ""))).replace(" ", "")
+    act = {"anlegen": "create", "neu": "create", "erstellen": "create", "aendern": "create", "andern": "create", "umstellen": "create",
+           "starten": "start", "start": "start", "stoppen": "stop", "aus": "stop", "ausschalten": "stop", "herunterfahren": "stop",
+           "neustart": "restart", "neustarten": "restart", "zuruecksetzen": "reset", "zurucksetzen": "reset", "neuaufsetzen": "reset",
+           "loeschen": "delete", "loschen": "delete", "entfernen": "delete"}.get(act, act)
+    if act == "create":
+        n = 0 if _pc_norm(str(a.get("aktion"))) in ("anlegen", "neu", "erstellen") and not a.get("pc") else lx_pick(a.get("pc"))
+        r = lx_create(n, str(a.get("version") or ""), str(a.get("groesse") or ""), a.get("ram"), a.get("kerne"), a.get("platte"), str(a.get("aufloesung") or ""))
+        if r.get("ok") and a.get("name"):
+            names = _lx_conf()["namen"]
+            names[str(r["pc"])] = str(a["name"])[:40]
+            _lx_save(namen=names)
+        return r
+    return lx_ctl(act, lx_pick(a.get("pc")))
+
+
+TOOLS["linux_pc_verwalten"]["ask"] = lambda a: (f"Linux-PC {a.get('pc') or ''}: {a.get('aktion')}".strip()
+                                                  + (" (löscht alle Daten dieses PCs)" if "zur" in str(a.get("aktion", "")) or "lösch" in str(a.get("aktion", "")) else ""))
+
+
+@_tool("linux_apps", "Programme auf einem Linux-PC auflisten (Anwendungsmenü und installierte Pakete)", {"pc": _PCP}, "lesen", group=_LXG)
+async def _t_lx_apps(a, ctx):
+    n = lx_pick(a.get("pc"))
+
+    async def _f():
+        apps, progs = await asyncio.gather(lx_apps(n), lx_programs(n))
+        return {"pc": n, "startmenue": [x["name"] for x in apps][:150], "installiert": [f"{p['name']} {p.get('version') or ''}".strip() for p in progs][:150]}
+    return await _lx_call(_f)
+
+
+@_tool("linux_oeffnen", "Programm auf einem Linux-PC öffnen", {"app": ("text", True, ""), "pc": _PCP}, "normal", group=_LXG)
+async def _t_lx_open(a, ctx):
+    return await _lx_call(lx_open, lx_pick(a.get("pc")), str(a.get("app", "")))
+
+
+@_tool("linux_schliessen", "Programm auf einem Linux-PC schließen ('alle' = alle Fenster)", {"app": ("text", True, ""), "pc": _PCP}, "normal", group=_LXG)
+async def _t_lx_close(a, ctx):
+    return await _lx_call(lx_close, lx_pick(a.get("pc")), str(a.get("app", "")))
+
+
+@_tool("linux_bildschirm", "Text im aktiven Fenster eines Linux-PCs lesen (Knöpfe, Felder, Texte) und offene Fenster", {"pc": _PCP}, "lesen", group=_LXG)
+async def _t_lx_screen(a, ctx):
+    n = lx_pick(a.get("pc"))
+
+    async def _f():
+        ui, wins = await asyncio.gather(lx_ui(n), lx_windows(n))
+        return {"pc": n, "fenster": [w["titel"] for w in wins], "text": _lx_ui_text(ui, 3000)}
+    return await _lx_call(_f)
+
+
+@_tool("linux_fragen", "Auf einem Linux-PC ein Programm öffnen (optional) und Infos vom Bildschirm lesen. frage leer = Zusammenfassung",
+       {"app": ("text", False, ""), "frage": ("text", False, ""), "pc": _PCP}, "lesen", group=_LXG)
+async def _t_lx_ask(a, ctx):
+    return await _lx_call(lx_ask, lx_pick(a.get("pc")), str(a.get("app") or ""), str(a.get("frage") or ""))
+
+
+@_tool("linux_bedienen", "Linux-PC bedienen: aktion klicken (text = Beschriftung ODER x,y), doppelklick, rechtsklick, schreiben (text), "
+       "taste (text = enter, esc, alt+f4, strg+s, win …), scrollen (text = hoch/runter)",
+       {"aktion": ("text", True, ""), "text": ("text", False, ""), "x": ("zahl", False, ""), "y": ("zahl", False, ""), "pc": _PCP}, "normal", group=_LXG)
+async def _t_lx_input(a, ctx):
+    n = lx_pick(a.get("pc"))
+    act = _pc_norm(str(a.get("aktion", ""))).replace(" ", "")
+    txt = str(a.get("text") or "")
+
+    async def _f():
+        if act in ("klicken", "klick", "doppelklick", "rechtsklick"):
+            btn, dbl = ("rechts" if act == "rechtsklick" else "links"), act == "doppelklick"
+            if a.get("x") not in (None, "") and a.get("y") not in (None, ""):
+                await (await lx_vnc(n)).click(int(float(a["x"])), int(float(a["y"])), btn, dbl)
+                return {"ok": True}
+            return await lx_click_text(n, txt, btn, dbl)
+        if act in ("schreiben", "tippen"):
+            return await lx_type(n, txt)
+        if act in ("taste", "tasten"):
+            return await lx_keys(n, txt)
+        if act in ("scrollen", "scroll"):
+            v = await lx_vnc(n)
+            await v.scroll(v.W // 2, v.H // 2, -5 if "runter" in txt or "unten" in txt else 5)
+            return {"ok": True}
+        return {"fehler": "aktion: klicken, doppelklick, rechtsklick, schreiben, taste, scrollen"}
+    return await _lx_call(_f)
+
+
+@_tool("linux_installieren", "Programm auf einem Linux-PC installieren (apt), z. B. Firefox, VLC, GIMP, LibreOffice",
+       {"app": ("text", True, ""), "pc": _PCP}, "normal", group=_LXG)
+async def _t_lx_inst(a, ctx):
+    return await _lx_call(lx_install, lx_pick(a.get("pc")), str(a.get("app", "")))
+
+
+@_tool("linux_deinstallieren", "Programm von einem Linux-PC entfernen", {"app": ("text", True, ""), "pc": _PCP}, "kritisch", group=_LXG)
+async def _t_lx_uninst(a, ctx):
+    return await _lx_call(lx_uninstall, lx_pick(a.get("pc")), str(a.get("app", "")))
+
+
+@_tool("linux_befehl", "Bash-Befehl auf einem Linux-PC ausführen (als Benutzer jarvis in der Sitzung, sudo ohne Passwort) und die Ausgabe lesen",
+       {"befehl": ("text", True, ""), "pc": _PCP}, "kritisch", group=_LXG)
+async def _t_lx_cmd(a, ctx):
+    async def _f():
+        return {"ausgabe": (await lx_sh(lx_pick(a.get("pc")), str(a.get("befehl", "")), 300))[-4000:]}
+    return await _lx_call(_f)
+
+
+@_tool("linux_zeigen", "Das Fenster mit dem Bildschirm eines Linux-PCs öffnen (nur wenn der Nutzer es sehen will)", {"pc": _PCP}, "lesen", group=_LXG)
+async def _t_lx_show(a, ctx):
+    return {"ok": True, "_client": {"linux": lx_pick(a.get("pc"))}}
+
+
+@_tool("linux_test_anlegen", "Langzeittest für einen Linux-PC anlegen oder ändern. schritte: Liste wie gesprochen, z. B. ['öffne Editor', 'warte 2', "
+       "'schreibe Hallo', 'taste strg+s', 'klicke Speichern', 'prüfe Gespeichert', 'schließe Editor', 'befehl Get-Date', 'foto']. "
+       "wiederholungen 0 = ohne Grenze, dauer_min 0 = ohne Zeitgrenze",
+       {"name": ("text", True, ""), "schritte": ("liste", True, ""), "pc": _PCP, "wiederholungen": ("ganz", False, ""), "dauer_min": ("ganz", False, ""),
+        "pause_s": ("zahl", False, ""), "bei_fehler": ("text", False, "weiter oder stopp")}, "normal", group=_LXG)
+async def _t_lx_test_new(a, ctx):
+    t = _lx_test_norm({**a, "pc": lx_pick(a.get("pc")) if a.get("pc") else 0,
+                        "wiederholungen": a.get("wiederholungen") if a.get("wiederholungen") not in (None, "") else 10})
+    tests = [x for x in _lx_tests() if _pc_norm(x.get("name")) != _pc_norm(t["name"])] + [t]
+    _kv_set("linux_tests", tests[-50:])
+    return {"ok": True, "test": t}
+
+
+@_tool("linux_test_starten", "Langzeittest auf einem Linux-PC starten", {"name": ("text", True, ""), "pc": _PCP}, "normal", group=_LXG)
+async def _t_lx_test_start(a, ctx):
+    return lx_test_start(str(a.get("name", "")), a.get("pc") or None)
+
+
+@_tool("linux_test_stoppen", "Laufenden Linux-Langzeittest stoppen (name leer = alle)", {"name": ("text", False, "")}, "normal", group=_LXG)
+async def _t_lx_test_stop(a, ctx):
+    return lx_test_stop(str(a.get("name") or ""))
+
+
+@_tool("linux_test_status", "Stand der Langzeittests auf den Linux-PCs (Runden, Fehler, Abstürze) und die Liste der Tests", {}, "lesen", group=_LXG)
+async def _t_lx_test_status(a, ctx):
+    return {"stand": lx_test_say(), "tests": [t.get("name") for t in _lx_tests()],
+            "letzte_fehler": [x["m"] for r in list(_lx_runs.values())[:1] for x in r.get("log", []) if x.get("bad")][-5:]}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "linux")
+TOOLS["linux_deinstallieren"]["ask"] = lambda a: f"„{a.get('app')}“ vom Linux-PC {a.get('pc') or ''} entfernen".replace("  ", " ")
+TOOLS["linux_befehl"]["ask"] = lambda a: f"auf dem Linux-PC diesen Befehl ausführen: {str(a.get('befehl'))[:200]}"
+
+
+# ---------------- Linux: Sprachbefehle (ohne Fenster) ----------------
+_LX_W = (r"(?:linux[\s-]*(?:pc|rechner|computer|vm|maschine|server)s?(?:\s*(?:nummer\s*)?\d)?|(?:ubuntu|debian)[\s-]*(?:pc|rechner|vm)s?(?:\s*\d)?"
+         r"|(?:simulierte|virtuelle)[nm]?\s+linux[\s-]*(?:pc|rechner)s?(?:\s*\d)?)")
+_LX_SHOW = _re.compile(r"\b(zeig\w*|öffne|oeffne|mach\w*\b.*\bauf|bildschirm)\b|^\s*(?:jarvis[\s,]*)?(?:de[nm]\s+)?" + _LX_W + r"\s*(öffnen|zeigen|anzeigen)?[\s.!?]*$", _re.I)
+_LX_INST = _re.compile(r"^\s*(?:jarvis[\s,]*)?installier\w*\s+(?:das programm\s+|mir\s+)?[„\"']?(.+?)[“\"']?\s+auf\s+(?:de[mn]|das|meine?m?)\s+" + _LX_W + r"[\s.!]*$", _re.I)
+_LX_OPEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:öffne|oeffne|starte)\s+(?:das programm\s+|die app\s+)?[„\"']?(.+?)[“\"']?\s+(?:auf|im|in)\s+(?:de[mn]|das)\s+" + _LX_W + r"[\s.!]*$", _re.I)
+_LX_CLOSE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:schließ\w*|schliess\w*|beende)\s+(?:das programm\s+|die app\s+)?[„\"']?(.+?)[“\"']?\s+(?:auf|im|in)\s+(?:de[mn]|das)\s+" + _LX_W + r"[\s.!]*$", _re.I)
+_LX_LIST = _re.compile(r"\bwelche (?:apps|programme)\b", _re.I)
+_LX_PCLIST = _re.compile(r"\b(welche|wie viele)\b.*\b(linux[\s-]*(?:pcs|rechner|computer))\b|\bstatus\b.*\blinux", _re.I)
+_LX_POWER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(starte|stoppe|schalte|fahr\w*|neu ?starten|starte\s+neu|setz\w*)\b(.*)$", _re.I)
+_LX_NEW = _re.compile(r"\b(?:leg\w*|erstell\w*|mach\w*|richte?\w*)\b.*\b(?:neue[nmrs]?|eine[nmrs]?|zweite[nmrs]?|weitere[nmrs]?)\s+(?:linux[\s-]*(?:pc|rechner|computer|vm)|virtuelle[nmrs]?\s+linux|(?:ubuntu|debian)[\s-]*(?:pc|rechner|vm))", _re.I)
+_LX_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*)\b.*\b" + _LX_W + r"\b.*\b(?:auf\s+)?(?:ubuntu\s*(24|22)(?:\.04)?|debian\s*(13|12))\b", _re.I)
+_LX_SIZE = _re.compile(r"\b(\d{1,3})\s*(?:gb|gigabyte)\s*(ram|arbeitsspeicher|speicher|platte|festplatte)?\b|\b(\d{1,2})\s*kerne?\b|\b(\d{3,4})\s*[x×]\s*(\d{3,4})\b", _re.I)
+_LX_ASKRE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:was\s+(?:zeigt|steht auf|ist auf|läuft auf|laeuft auf)\s+(?:de[mnr]\s+)?" + _LX_W + r"|(?:schau|guck|sieh)\w*\s+(?:mal\s+)?auf\s+(?:de[nm]\s+)?" + _LX_W
+                         + r"(?:\s+(?:nach|was|wie|ob|wann|welche)\b\s*(.*))?)[\s.!?]*$", _re.I)
+_LX_T_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:den\s+)?(?:langzeit-?)?test\s+[„\"']?(.+?)[“\"']?\s+auf\s+(?:de[mn]|das)\s+" + _LX_W + r"[\s.!]*$", _re.I)
+_LX_T_STAT = _re.compile(r"\b(wie läuft|wie laeuft|stand)\b.*\b(linux[\s-]*)test|\blinux[\s-]*tests?\b.*\b(läuft|laeuft|laufen|stand)\b", _re.I)
+_LX_T_STOP = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:stopp?e?|beende)\s+(?:den\s+|die\s+|alle\s+)?linux[\s-]*tests?(?:\s+[„\"']?(.+?)[“\"']?)?[\s.!]*$", _re.I)
+_lx_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Linux-PCs per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _lx_prev_phase2(text, dev)
+    t = text or ""
+    low = t.lower()
+    say = lambda s, **kw: {"handled": True, "say": s, "display": s, **kw}  # noqa: E731
+    m = _LX_T_START.match(t)
+    if m:
+        r = lx_test_start(m.group(1), lx_pick(None, t))
+        return say(r.get("fehler") or f"Test „{r['name']}“ läuft auf PC {r['pc']}. Frag „Wie läuft der Linux-Test?“.")
+    m = _LX_T_STOP.match(t)
+    if m:
+        r = lx_test_stop((m.group(1) or "").strip())
+        return say(r.get("fehler") or "Gestoppt: " + ", ".join(r["gestoppt"]) + ".")
+    if _LX_T_STAT.search(t):
+        return say(lx_test_say())
+    if _LX_NEW.search(t):
+        ver = _LX_VER_PICK(t)
+        kw = _lx_size_from(t)
+        r = lx_create(0, ver, kw.pop("groesse", ""), kw.get("ram"), kw.get("cpus"), kw.get("disk"), kw.get("aufloesung", ""))
+        if r.get("fehler"):
+            return say(r["fehler"])
+        return say(f"Ich lege Linux-PC {r['pc']} an. Beim ersten Mal lädt er Linux (unter 1 GB) und richtet den Desktop ein, das dauert 10 bis 20 Minuten.")
+    if _LX_PCLIST.search(t):
+        return say(_lx_pcs_say())
+    if not _re.search(_LX_W, low, _re.I):
+        return await _lx_prev_phase2(text, dev)
+    n = lx_pick(None, t)
+    m = _LX_INST.match(t)
+    if m:
+        r = await _lx_call(lx_install, n, m.group(1))
+        return say(r.get("fehler") or f"{r.get('app')} ist auf PC {n} installiert.")
+    m = _LX_OPEN.match(t)
+    if m:
+        r = await _lx_call(lx_open, n, m.group(1))
+        return say(r.get("fehler") or f"{r['app']} ist auf PC {n} offen.")
+    m = _LX_CLOSE.match(t)
+    if m:
+        r = await _lx_call(lx_close, n, m.group(1))
+        return say(r.get("fehler") or "Erledigt.")
+    if _LX_LIST.search(low):
+        r = await _lx_call(lx_apps, n)
+        if isinstance(r, dict):
+            return say(r.get("fehler", "Das ging nicht."))
+        return say(f"Auf PC {n}: " + ", ".join(a["name"] for a in r[:25]) + ("" if len(r) <= 25 else f" und {len(r) - 25} weitere") + ".")
+    m = _LX_VER.search(t)
+    if m:
+        v = f"u{m.group(1)}" if m.group(1) else f"d{m.group(2)}"
+        r = lx_create(n, v)
+        return say(r.get("fehler") or f"Ich stelle PC {n} auf {_lx_ver(v)['n']} um. Die andere Version bleibt gespeichert. "
+                                      "Ist die neue Version zum ersten Mal dran, dauert es 10 bis 20 Minuten.")
+    m = _LX_POWER.match(t)
+    if m:
+        verb, rest = m.group(1).lower(), (m.group(2) or "").lower()
+        act = ("restart" if "neu" in verb or "neu" in rest else "reset" if verb.startswith("setz") and "zurück" in rest
+               else "stop" if verb.startswith(("stopp", "fahr")) or " aus" in f" {rest}" or "herunter" in rest else "start" if verb.startswith(("start", "schalte")) else "")
+        if act == "reset":
+            return say(f"Zurücksetzen löscht alles von PC {n}. Bitte im Fenster Linux unter „Geräte“ bestätigen.", linux=n)
+        if act:
+            r = lx_ctl(act, n)
+            return say(r.get("fehler") or {"start": f"PC {n} startet.", "stop": f"PC {n} fährt herunter.", "restart": f"PC {n} startet neu."}[act])
+    if _lx_size_from(t) and _re.search(r"\b(gib|stell|änder|aender|setz|mach)\w*\b", low):
+        kw = _lx_size_from(t)
+        r = lx_create(n, "", kw.pop("groesse", ""), kw.get("ram"), kw.get("cpus"), kw.get("disk"), kw.get("aufloesung", ""))
+        return say(r.get("fehler") or f"PC {n} bekommt die neue Größe und startet dafür neu.")
+    m = _LX_ASKRE.match(t)
+    if m:
+        r = await _lx_call(lx_ask, n, "", (m.group(1) or "").strip())
+        return say(r.get("fehler") or r["antwort"])
+    if _LX_SHOW.search(t):
+        return say(f"Hier ist {(lx_pc(n) or {}).get('name') or f'PC {n}'}.", linux=n)
+    return await _lx_prev_phase2(text, dev)
+
+
+def _LX_VER_PICK(t: str) -> str:
+    m = _re.search(r"ubuntu\s*(24|22)?|debian\s*(13|12)?", t, _re.I)
+    if not m:
+        return ""
+    if m.group(0).lower().startswith("ubuntu"):
+        return f"u{m.group(1) or '24'}"
+    return f"d{m.group(2) or '13'}"
+
+
+def _lx_size_from(t: str) -> dict:
+    out: dict = {}
+    for m in _LX_SIZE.finditer(t):
         if m.group(4):
             out["aufloesung"] = f"{m.group(4)}x{m.group(5)}"
         elif m.group(3):
