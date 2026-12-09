@@ -18224,6 +18224,428 @@ _bg_wrap("od_sync", lambda *a, **kw: "OneDrive abgleichen und lernen", keep="aut
          on_cancel=lambda a, kw: {})
 
 
+# =====================================================================
+# Spotify (Web API): verbinden, suchen, abspielen, steuern
+# Anmeldung wie beim Google Kalender: eigene Spotify-App (nur Client-ID, PKCE), Umleitung auf
+# http://127.0.0.1:53682/callback, die Adresse aus der Adresszeile wird ins HUD kopiert.
+# Abspielen und Steuern verlangt bei Spotify ein Premium-Konto. Spielt auf jedem Spotify-Gerät
+# (PC, Handy, Lautsprecher); ist keins aktiv, startet Jarvis Spotify am PC.
+# =====================================================================
+SPOTIFY_AUTH = "https://accounts.spotify.com/authorize"
+SPOTIFY_TOKEN = "https://accounts.spotify.com/api/token"
+SPOTIFY_API = "https://api.spotify.com/v1"
+SPOTIFY_REDIRECT = "http://127.0.0.1:53682/callback"
+SPOTIFY_SCOPE = ("user-read-playback-state user-modify-playback-state user-read-currently-playing "
+                 "playlist-read-private playlist-read-collaborative user-library-read user-read-private")
+SECRET_FIELDS |= {"spotify_refresh_token"}
+PLAIN_FIELDS |= {"spotify_client_id", "spotify_device"}
+_sptok: dict = {}
+_sp_oauth: dict = {}
+_sp_last: dict = {"t": 0.0}  # wann Jarvis zuletzt über Spotify abgespielt hat (Pause/Weiter gehen dann an Spotify)
+_SECRETS_HOOKS.append(_sptok.clear)
+
+
+def _sp_ready() -> bool:
+    s = _secrets_load()
+    return bool(s.get("spotify_client_id") and s.get("spotify_refresh_token"))
+
+
+@app.post("/j/spotify/auth-url")
+async def spotify_auth_url():
+    s = _secrets_load()
+    if not s.get("spotify_client_id"):
+        return JSONResponse({"ok": False, "msg": "Zuerst die Client-ID eintragen und speichern."})
+    verifier = _secrets.token_urlsafe(48)
+    state = _secrets.token_urlsafe(12)
+    challenge = base64.urlsafe_b64encode(_hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    _sp_oauth.clear()
+    _sp_oauth.update(state=state, verifier=verifier, t=time.time())
+    q = {"client_id": s["spotify_client_id"].strip(), "response_type": "code", "redirect_uri": SPOTIFY_REDIRECT, "scope": SPOTIFY_SCOPE,
+         "state": state, "code_challenge_method": "S256", "code_challenge": challenge, "show_dialog": "true"}
+    return JSONResponse({"ok": True, "url": SPOTIFY_AUTH + "?" + _urlencode(q)})
+
+
+@app.post("/j/spotify/code")
+async def spotify_code(request: Request):
+    try:
+        raw = str((await request.json()).get("url", "")).strip()
+    except Exception:  # noqa: BLE001
+        raw = ""
+    qs = _parse_qs(_urlparse(raw).query) if ("code=" in raw or "error=" in raw) else {"code": [raw]}
+    if qs.get("error"):
+        return JSONResponse({"ok": False, "msg": f"Spotify meldet: {qs['error'][0]}"})
+    code = (qs.get("code") or [""])[0]
+    if not code or not _sp_oauth or time.time() - _sp_oauth.get("t", 0) > 1800:
+        return JSONResponse({"ok": False, "msg": "Kein Code gefunden oder Anmeldung abgelaufen. Bitte neu starten."})
+    if qs.get("state") and qs["state"][0] != _sp_oauth.get("state"):
+        return JSONResponse({"ok": False, "msg": "Die Adresse gehört nicht zu dieser Anmeldung. Bitte neu starten."})
+    s = _secrets_load()
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(SPOTIFY_TOKEN, data={"grant_type": "authorization_code", "code": code, "redirect_uri": SPOTIFY_REDIRECT,
+                                              "client_id": s.get("spotify_client_id", "").strip(), "code_verifier": _sp_oauth.get("verifier", "")})
+    j = r.json() if r.content else {}
+    if r.status_code != 200 or not j.get("refresh_token"):
+        return JSONResponse({"ok": False, "msg": f"Anmeldung fehlgeschlagen: {j.get('error_description') or j.get('error') or r.status_code}"})
+    s["spotify_refresh_token"] = j["refresh_token"]
+    _secrets_save(s)
+    _sptok.update(token=j.get("access_token", ""), exp=time.time() + int(j.get("expires_in", 3600)) - 60)
+    _sp_oauth.clear()
+    try:
+        me = await _sp("GET", "/me")
+        who = me.get("display_name") or me.get("id") or ""
+        prem = me.get("product") == "premium"
+    except Exception:  # noqa: BLE001
+        who, prem = "", True
+    msg = f"Spotify ist verbunden{(' als ' + who) if who else ''}."
+    if not prem:
+        msg += " Achtung: Abspielen über Jarvis verlangt Spotify Premium."
+    return JSONResponse({"ok": True, "msg": msg})
+
+
+async def _sp_token() -> str:
+    if _sptok.get("token") and _sptok.get("exp", 0) > time.time():
+        return _sptok["token"]
+    s = _secrets_load()
+    if not s.get("spotify_refresh_token"):
+        raise RuntimeError("Spotify ist nicht verbunden. Einstellungen → Verbindungen → Spotify")
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(SPOTIFY_TOKEN, data={"grant_type": "refresh_token", "refresh_token": s["spotify_refresh_token"],
+                                              "client_id": s.get("spotify_client_id", "").strip()})
+    j = r.json() if r.content else {}
+    if r.status_code != 200:
+        raise RuntimeError("Spotify-Anmeldung abgelaufen, bitte neu verbinden" if j.get("error") == "invalid_grant"
+                           else f"Spotify: {j.get('error_description') or j.get('error') or r.status_code}")
+    if j.get("refresh_token") and j["refresh_token"] != s["spotify_refresh_token"]:
+        s["spotify_refresh_token"] = j["refresh_token"]  # Spotify tauscht den Schlüssel manchmal aus
+        _secrets_save(s)
+    _sptok.update(token=j["access_token"], exp=time.time() + int(j.get("expires_in", 3600)) - 60)
+    return _sptok["token"]
+
+
+class SpotifyError(RuntimeError):
+    def __init__(self, msg: str, reason: str = "", status: int = 0):
+        super().__init__(msg)
+        self.reason, self.status = reason, status
+
+
+_SP_REASONS = {"PREMIUM_REQUIRED": "Abspielen über Jarvis geht nur mit Spotify Premium.",
+               "NO_ACTIVE_DEVICE": "Gerade ist kein Spotify-Gerät aktiv.",
+               "UNKNOWN": "Spotify hat den Befehl abgelehnt."}
+
+
+async def _sp(method: str, path: str, params: dict | None = None, body: dict | None = None):
+    for attempt in (0, 1):
+        tok = await _sp_token()
+        async with httpx.AsyncClient(timeout=20.0) as c:
+            r = await c.request(method, SPOTIFY_API + path, params=params, json=body, headers={"Authorization": f"Bearer {tok}"})
+        if r.status_code == 401 and attempt == 0:
+            _sptok.clear()
+            continue
+        if r.status_code == 429 and attempt == 0:
+            await asyncio.sleep(min(5.0, float(r.headers.get("Retry-After", "2") or 2)))
+            continue
+        break
+    if r.status_code in (200, 201, 202, 204):
+        try:
+            return r.json() if r.content else {}
+        except ValueError:
+            return {}
+    try:
+        err = (r.json() or {}).get("error") or {}
+    except ValueError:
+        err = {}
+    reason = str(err.get("reason") or "") if isinstance(err, dict) else ""
+    msg = err.get("message") if isinstance(err, dict) else str(err)
+    if r.status_code == 404 and not reason and "device" in str(msg).lower():
+        reason = "NO_ACTIVE_DEVICE"
+    raise SpotifyError(_SP_REASONS.get(reason) or f"Spotify: {msg or r.status_code}", reason, r.status_code)
+
+
+async def sp_devices() -> list[dict]:
+    return [d for d in ((await _sp("GET", "/me/player/devices")) or {}).get("devices", []) if not d.get("is_restricted")]
+
+
+async def _sp_pick_device(dev: str, want: str = "") -> dict | None:
+    """Wunschgerät > aktives Gerät > Standardgerät aus den Einstellungen > Computer > erstes. Sonst Spotify am PC starten."""
+    devs = await sp_devices()
+    pref = want or _secrets_load().get("spotify_device", "")
+    if want:
+        hit = _sp_match_dev(want, devs)
+        if hit:
+            return hit
+    act = next((d for d in devs if d.get("is_active")), None)
+    if act and not want:
+        return act
+    if pref:
+        hit = _pc_best(pref, [(d.get("name", ""), d) for d in devs])
+        if hit:
+            return hit
+    comp = next((d for d in devs if d.get("type") == "Computer"), None)
+    if comp or devs:
+        return comp or devs[0]
+    if not _pc_target(dev):
+        return None
+    try:  # Spotify am PC öffnen und warten, bis es sich bei Spotify meldet
+        await pc_call(dev, "start", {"name": "spotify"}, timeout=20)
+    except Exception:  # noqa: BLE001
+        return None
+    for _ in range(12):
+        await asyncio.sleep(1.5)
+        devs = await sp_devices()
+        if devs:
+            return next((d for d in devs if d.get("type") == "Computer"), devs[0])
+    return None
+
+
+def _sp_artists(it: dict) -> str:
+    return ", ".join(a.get("name", "") for a in (it.get("artists") or [])[:2] if a.get("name"))
+
+
+_SP_KIND = _re.compile(r"^(?:die\s+|das\s+|den\s+|meine?n?\s+)?(playlist|wiedergabeliste|album|künstler|kuenstler|interpret|band|podcast)\s+", _re.I)
+_SP_LIKED = _re.compile(r"^(?:meine\s+)?(lieblings(?:songs|lieder|musik)|gespeicherten?\s+(?:songs|lieder)|likes|geliketen?\s+songs)$", _re.I)
+_SP_BY = _re.compile(r"^(?:musik|lieder|songs|etwas|was)\s+(?:von|vom)\s+(.+)$", _re.I)
+
+
+async def sp_play(query: str, dev: str = "", device: str = "") -> dict:
+    """Suche -> abspielen. Ohne Suche: weiterspielen."""
+    q = (query or "").strip().strip(".!?")
+    d = await _sp_pick_device(dev, device)
+    if not d:
+        return {"fehler": "Ich finde kein Spotify-Gerät. Öffne Spotify am PC oder Handy, dann klappt es."}
+    params = {"device_id": d["id"]}
+    if not q:
+        await _sp("PUT", "/me/player/play", params=params)
+        _sp_last["t"] = time.time()
+        return {"ok": True, "titel": "", "geraet": d.get("name", "")}
+    body, title = None, q
+    if _SP_LIKED.match(q):
+        items = ((await _sp("GET", "/me/tracks", params={"limit": 50})) or {}).get("items", [])
+        uris = [x["track"]["uri"] for x in items if (x.get("track") or {}).get("uri")]
+        if not uris:
+            return {"fehler": "In deinen Lieblingssongs ist noch nichts."}
+        await _sp("PUT", "/me/player/shuffle", params={**params, "state": "true"})
+        body, title = {"uris": uris}, "deine Lieblingssongs"
+    else:
+        kind, m = "", _SP_KIND.match(q)
+        if m:
+            kind = {"wiedergabeliste": "playlist", "kuenstler": "artist", "künstler": "artist", "interpret": "artist", "band": "artist",
+                    "podcast": "show"}.get(m.group(1).lower(), m.group(1).lower())
+            q = q[m.end():].strip()
+        mb = _SP_BY.match(q)
+        if mb and not kind:
+            kind, q = "artist", mb.group(1).strip()
+        if kind == "playlist":  # erst die eigenen Playlists
+            own = ((await _sp("GET", "/me/playlists", params={"limit": 50})) or {}).get("items", [])
+            hit = _pc_best(q, [(p.get("name", ""), p) for p in own if p])
+            if hit:
+                body, title = {"context_uri": hit["uri"]}, f"deine Playlist {hit.get('name')}"
+        if not body:
+            types = kind or "track,playlist,artist"
+            res = await _sp("GET", "/search", params={"q": q, "type": types, "limit": 5, "market": "from_token"})
+            tr = [t for t in ((res.get("tracks") or {}).get("items") or []) if t]
+            pl = [p for p in ((res.get("playlists") or {}).get("items") or []) if p]
+            ar = [a for a in ((res.get("artists") or {}).get("items") or []) if a]
+            al = [a for a in ((res.get("albums") or {}).get("items") or []) if a]
+            sh = [a for a in ((res.get("shows") or {}).get("items") or []) if a]
+            best_ar = _pc_best(q, [(a.get("name", ""), a) for a in ar]) if ar else None
+            if kind == "artist" or (not kind and best_ar and _pc_norm(best_ar.get("name", "")) == _pc_norm(q)):
+                a = best_ar or (ar[0] if ar else None)
+                if a:
+                    body, title = {"context_uri": a["uri"]}, f"Musik von {a.get('name')}"
+            elif kind == "album" and al:
+                body, title = {"context_uri": al[0]["uri"]}, f"das Album {al[0].get('name')} von {_sp_artists(al[0])}"
+            elif kind == "show" and sh:
+                body, title = {"context_uri": sh[0]["uri"]}, f"den Podcast {sh[0].get('name')}"
+            elif kind == "playlist" and pl:
+                body, title = {"context_uri": pl[0]["uri"]}, f"die Playlist {pl[0].get('name')}"
+            elif tr:
+                t = tr[0]
+                alb = (t.get("album") or {}).get("uri")
+                body = {"context_uri": alb, "offset": {"uri": t["uri"]}} if alb else {"uris": [t["uri"]]}
+                title = f"{t.get('name')} von {_sp_artists(t)}"
+            elif pl:
+                body, title = {"context_uri": pl[0]["uri"]}, f"die Playlist {pl[0].get('name')}"
+        if not body:
+            return {"fehler": f"Auf Spotify habe ich nichts zu „{query}“ gefunden."}
+    await _sp("PUT", "/me/player/play", params=params, body=body)
+    _sp_last["t"] = time.time()
+    event(f"Spotify: {title} auf {d.get('name')}")
+    return {"ok": True, "titel": title, "geraet": d.get("name", "")}
+
+
+async def sp_now() -> dict:
+    st = await _sp("GET", "/me/player", params={"additional_types": "episode"})
+    if not st:
+        return {"laeuft": False}
+    it = st.get("item") or {}
+    return {"laeuft": bool(st.get("is_playing")), "titel": it.get("name", ""), "kuenstler": _sp_artists(it) or (it.get("show") or {}).get("name", ""),
+            "geraet": (st.get("device") or {}).get("name", ""), "lautstaerke": (st.get("device") or {}).get("volume_percent"),
+            "zufall": st.get("shuffle_state"), "wiederholen": st.get("repeat_state")}
+
+
+async def sp_control(action: str, value: float | None = None) -> dict:
+    a = _pc_norm(action).replace(" ", "")
+    if a in ("pause", "stop", "stopp", "anhalten"):
+        await _sp("PUT", "/me/player/pause")
+    elif a in ("play", "weiter", "fortsetzen", "resume"):
+        await _sp("PUT", "/me/player/play")
+        _sp_last["t"] = time.time()
+    elif a in ("next", "naechstes", "nachstes", "skip", "ueberspringen"):
+        await _sp("POST", "/me/player/next")
+    elif a in ("prev", "vorheriges", "zurueck", "previous"):
+        await _sp("POST", "/me/player/previous")
+    elif a in ("lauter", "leiser", "lautstaerke", "volume"):
+        if value is None or a in ("lauter", "leiser"):
+            cur = (await sp_now()).get("lautstaerke")
+            cur = 50 if cur is None else cur
+            step = value if value is not None else 15
+            value = cur + step if a == "lauter" else cur - step if a == "leiser" else cur
+        await _sp("PUT", "/me/player/volume", params={"volume_percent": max(0, min(100, int(value)))})
+        return {"ok": True, "lautstaerke": max(0, min(100, int(value)))}
+    elif a in ("zufall", "shuffle", "zufallan"):
+        await _sp("PUT", "/me/player/shuffle", params={"state": "false" if value == 0 else "true"})
+    elif a in ("zufallaus",):
+        await _sp("PUT", "/me/player/shuffle", params={"state": "false"})
+    elif a in ("wiederholen", "repeat"):
+        await _sp("PUT", "/me/player/repeat", params={"state": "off" if value == 0 else "context"})
+    else:
+        return {"fehler": f"Unbekannte Spotify-Aktion „{action}“ (pause, weiter, next, prev, lauter, leiser, lautstaerke, zufall, wiederholen)"}
+    return {"ok": True}
+
+
+async def _sp_call(coro_fn, *a, **kw) -> dict:
+    try:
+        return await coro_fn(*a, **kw)
+    except SpotifyError as exc:
+        return {"fehler": str(exc)}
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return {"fehler": str(exc)[:300]}
+
+
+@app.get("/j/spotify")
+async def spotify_status():
+    s = _secrets_load()
+    out = {"configured": bool(s.get("spotify_client_id")), "connected": bool(s.get("spotify_refresh_token")), "redirect": SPOTIFY_REDIRECT}
+    if out["connected"]:
+        try:
+            me = await _sp("GET", "/me")
+            out.update(user=me.get("display_name") or me.get("id"), premium=me.get("product") == "premium")
+            out["devices"] = [{"name": d.get("name"), "type": d.get("type"), "active": d.get("is_active")} for d in await sp_devices()]
+            out["now"] = await sp_now()
+        except Exception as exc:  # noqa: BLE001
+            out["error"] = str(exc)[:300]
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Spotify: Werkzeuge ----------------
+@_tool("spotify_abspielen", "Auf Spotify abspielen (Lied, Künstler, Album, Playlist, 'meine Lieblingssongs'). suche leer = weiterspielen. "
+       "geraet: Name des Spotify-Geräts (leer = aktives/Standard)", {"suche": ("text", False, ""), "geraet": ("text", False, "")}, "normal", group="Spotify")
+async def _t_sp_play(a, ctx):
+    return await _sp_call(sp_play, str(a.get("suche") or ""), ctx.get("dev", "?"), str(a.get("geraet") or ""))
+
+
+@_tool("spotify_steuern", "Spotify steuern: pause, weiter, next, prev, lauter, leiser, lautstaerke (wert 0-100), zufall, wiederholen (wert 0 = aus)",
+       {"aktion": ("text", True, ""), "wert": ("zahl", False, "")}, "normal", group="Spotify")
+async def _t_sp_ctl(a, ctx):
+    v = a.get("wert")
+    return await _sp_call(sp_control, str(a.get("aktion", "")), float(v) if v not in (None, "") else None)
+
+
+@_tool("spotify_laeuft", "Was läuft gerade auf Spotify (Titel, Künstler, Gerät, Lautstärke)", {}, "lesen", group="Spotify")
+async def _t_sp_now(a, ctx):
+    return await _sp_call(sp_now)
+
+
+@_tool("spotify_geraete", "Spotify-Geräte auflisten (PC, Handy, Lautsprecher)", {}, "lesen", group="Spotify")
+async def _t_sp_devs(a, ctx):
+    async def _f():
+        return {"geraete": [f"{d.get('name')} ({d.get('type')}{', aktiv' if d.get('is_active') else ''})" for d in await sp_devices()]}
+    return await _sp_call(_f)
+
+
+_sp_prev_pc_tool_music = TOOLS["pc_musik"]["fn"]
+
+
+async def _sp_pc_music(a, ctx):  # "pc_musik" mit Spotify: über die Spotify-Verbindung statt nur die Suche öffnen
+    args = _music_args(a)
+    if args["dienst"] == "spotify" and _sp_ready():
+        return await _sp_call(sp_play, str(args.get("suche") or ""), ctx.get("dev", "?"))
+    return await _sp_prev_pc_tool_music(a, ctx)
+
+
+TOOLS["pc_musik"]["fn"] = _sp_pc_music
+TOOLS["pc_musik"]["where"] = "server"
+
+
+# ---------------- Spotify: Sprachbefehle ----------------
+_SP_NOW = _re.compile(r"\b(was (?:läuft|laeuft|spielt) (?:da|gerade|grad|jetzt)?|welche[sr]? (?:lied|song|titel) (?:ist|läuft|laeuft) (?:das|gerade)?|wie hei(?:ß|ss)t (?:das|dieses) (?:lied|song))\b", _re.I)
+_SP_DEV_TAIL = _re.compile(r"^(.*\S)\s+(?:auf|im|in)\s+(?:dem\s+|der\s+|die\s+|meinem\s+|meiner\s+)?([\wäöüß][\wäöüß .'-]{1,40})$", _re.I)
+_SP_TYPES = {"handy": "Smartphone", "telefon": "Smartphone", "smartphone": "Smartphone", "pc": "Computer", "computer": "Computer",
+             "laptop": "Computer", "rechner": "Computer", "lautsprecher": "Speaker", "box": "Speaker", "fernseher": "TV", "tv": "TV",
+             "tablet": "Tablet", "auto": "Automobile", "uhr": "Smartwatch", "konsole": "GameConsole"}
+
+
+def _sp_match_dev(want: str, devs: list[dict]) -> dict | None:
+    typ = _SP_TYPES.get(_pc_norm(want))
+    if typ:
+        return next((d for d in devs if d.get("type") == typ and d.get("is_active")), None) or next((d for d in devs if d.get("type") == typ), None)
+    return _pc_best(want, [(d.get("name", ""), d) for d in devs])
+_sp_prev_phase2 = phase2_intent
+
+
+async def _sp_recent() -> bool:
+    if time.time() - _sp_last["t"] < 6 * 3600:
+        return True
+    try:
+        return bool((await sp_now()).get("laeuft"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Spotify-Verbindung: abspielen/steuern ohne PC
+    if PREFS_UPSTREAM or _listen_active(dev) or not _sp_ready():
+        return await _sp_prev_phase2(text, dev)
+    low = (text or "").lower()
+    m = _R_PLAY.match(text or "")
+    if m and not _re.search(r"\b(ein spiel|spielplan|spielstand)\b", low):
+        svc = _music_args({"dienst": m.group(2) or ""})["dienst"]
+        if svc == "spotify":
+            q = m.group(1).strip()
+            if _pc_norm(q) in ("musik", "was", "etwas", "ein lied", "irgendwas"):
+                q = ""
+            want = ""
+            t = _SP_DEV_TAIL.search(q)
+            if t:
+                try:
+                    devs = await sp_devices()
+                except Exception:  # noqa: BLE001
+                    devs = []
+                if _sp_match_dev(t.group(2), devs):
+                    want, q = t.group(2), _re.sub(r"\s+(?:auf|über|bei|mit)\s+spotify$", "", t.group(1), flags=_re.I).strip()
+            res = await _sp_call(sp_play, q, dev, want)
+            if res.get("fehler"):
+                return {"handled": True, "say": res["fehler"]}
+            say = f"Läuft: {res['titel']}" if res.get("titel") else "Läuft weiter"
+            return {"handled": True, "say": say + (f" auf {res['geraet']}." if res.get("geraet") else ".")}
+    if _SP_NOW.search(low):
+        r = await _sp_call(sp_now)
+        if r.get("titel"):
+            return {"handled": True, "say": f"{'Gerade läuft' if r.get('laeuft') else 'Pausiert ist'} {r['titel']}"
+                                            + (f" von {r['kuenstler']}" if r.get("kuenstler") else "") + (f" auf {r['geraet']}." if r.get("geraet") else ".")}
+    mm = _R_MEDIA.match(text or "")
+    if mm and await _sp_recent():
+        w = _pc_norm(mm.group(1))
+        act = ("pause" if w.startswith(("pause", "pausier", "stopp", "musik pausier", "musik stop", "musik aus")) else "next" if w.startswith(("nachste", "uberspring"))
+               else "prev" if w.startswith("vorherige") else w if w in ("lauter", "leiser") else "mute" if w in ("stumm", "ton aus", "ton an") else "play")
+        if act == "play" and not _re.search(r"weiter|fortsetzen", w):
+            act = "pause"
+        if act != "mute":
+            r = await _sp_call(sp_control, act)
+            if not r.get("fehler"):
+                return {"handled": True, "say": "Erledigt."}
+    return await _sp_prev_phase2(text, dev)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}
