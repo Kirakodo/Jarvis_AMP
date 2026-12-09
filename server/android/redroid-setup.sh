@@ -73,8 +73,9 @@ inst() {  # inst <N>: Name, Dateien und gespeicherte Einstellung von Handy N
   [[ -f $ENVF ]] && source "$ENVF"
   return 0
 }
+MANUAL=0   # 1 = im HUD von Hand ausgeschaltet (bleibt aus, auch wenn AMP startet)
 status() {  # status <state> <meldung>
-  printf 'state=%s\nmsg=%s\nhandy=%s\nmulti=1\nversion=%s\nwidth=%s\nheight=%s\ndpi=%s\nt=%s\n' "$1" "$2" "$N" "$VER" "$W" "$H" "$DPI" "$(date +%s)" > "$STF.tmp"
+  printf 'state=%s\nmsg=%s\nhandy=%s\nmulti=1\nfollow=1\nmanual=%s\nversion=%s\nwidth=%s\nheight=%s\ndpi=%s\nt=%s\n' "$1" "$2" "$N" "$MANUAL" "$VER" "$W" "$H" "$DPI" "$(date +%s)" > "$STF.tmp"
   chmod 644 "$STF.tmp"; mv -f "$STF.tmp" "$STF"; echo "  Handy $N: $2"
 }
 ok_num() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= $2 && $1 <= $3 )); }
@@ -99,7 +100,7 @@ start() {
   # ADB nur intern erreichbar (localhost + Docker-Netz), NICHT aus dem Internet.
   local gw; gw="$(docker network inspect bridge -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null)"
   # use_memfd: neue Kernel (ab 5.18, z. B. Debian 12 mit 6.1) haben kein ashmem mehr. Ohne diese Angabe bootet Android nicht.
-  docker run -d --name "$NAME" --restart unless-stopped --privileged \
+  docker run -d --name "$NAME" --restart no --privileged \
     -v "$data:/data" ${devs[@]+"${devs[@]}"} -p "127.0.0.1:$PORT:5555" -p "${gw:-172.17.0.1}:$PORT:5555" \
     "redroid/redroid:${VER}-latest" \
     androidboot.redroid_width="$W" androidboot.redroid_height="$H" androidboot.redroid_dpi="$DPI" \
@@ -146,7 +147,7 @@ handle() {  # handle <auftragsdatei> <N>
   case "$act" in
     stop)
       docker rm -f "$NAME" >/dev/null 2>&1 || true
-      status stopped "Handy $N ist ausgeschaltet (Apps und Daten bleiben)"; return 0 ;;
+      MANUAL=1; status stopped "Handy $N ist ausgeschaltet (Apps und Daten bleiben)"; return 0 ;;
     delete)
       (( N == 1 )) && { status error "Handy 1 kann nicht geloescht werden"; return 1; }
       docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -168,7 +169,50 @@ handle() {  # handle <auftragsdatei> <N>
   VER="$NV"; W="$NW"; H="$NH"; DPI="$ND"
   start_or_back "$old"
 }
+if [[ "${1:-}" == follow ]]; then
+  # Mit AMP mitlaufen (Timer alle 30 s): Jarvis (HUD) schreibt alle 20 s einen Herzschlag nach $CTL/alive (Inhalt = App-Version).
+  #  - Herzschlag juenger als 90 s: AMP laeuft -> alle Handys starten (ausser von Hand ausgeschaltete).
+  #    Neue App-Version (AMP-Update): Android-Images neu laden, Container mit neuem Image neu anlegen (Daten bleiben).
+  #  - Aelter oder fehlt: AMP ist gestoppt oder abgestuerzt/gekillt -> alle Handys beenden (Apps und Daten bleiben).
+  exec 9>"$CTL/lock"; flock -n 9 || exit 0
+  age=99999; ver=""
+  if [[ -f "$CTL/alive" ]]; then
+    age=$(( $(date +%s) - $(stat -c %Y "$CTL/alive") ))
+    ver="$(head -c 100 "$CTL/alive" | tr -cd 'A-Za-z0-9._-')"
+  fi
+  for n in 1 2 3 4 5; do
+    inst "$n"
+    [[ -f "$ENVF" ]] || continue
+    st="$(grep -E '^state=' "$STF" 2>/dev/null | cut -d= -f2)"; man="$(grep -E '^manual=' "$STF" 2>/dev/null | cut -d= -f2)"
+    running="$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || echo false)"
+    if (( age > 90 )); then
+      if [[ "$running" == true ]]; then
+        docker rm -f "$NAME" >/dev/null 2>&1 || true
+        MANUAL=0; status stopped "Aus, weil AMP gestoppt ist (startet mit AMP wieder)"
+      fi
+      continue
+    fi
+    [[ "$st" == stopped && "$man" == 1 ]] && continue   # von Hand ausgeschaltet
+    stt="$(grep -E '^t=' "$STF" 2>/dev/null | cut -d= -f2)"; since=$(( $(date +%s) - ${stt:-0} ))
+    [[ "$st" == working ]] && (( since < 900 )) && continue
+    [[ "$st" == error && "$running" != true ]] && (( since < 600 )) && continue   # nach Fehler nicht alle 30 s neu versuchen
+    renew=0
+    if [[ -n "$ver" && "$ver" != "$(cat "$CTL/.amp-version" 2>/dev/null)" ]]; then
+      echo "  Handy $N: AMP-Update ($ver), lade Android $VER neu ..."
+      docker pull -q "redroid/redroid:${VER}-latest" >/dev/null 2>&1 || true
+      img="$(docker image inspect -f '{{.Id}}' "redroid/redroid:${VER}-latest" 2>/dev/null)"
+      [[ -n "$img" && "$img" != "$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null)" ]] && renew=1
+    fi
+    [[ "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$NAME" 2>/dev/null)" == unless-stopped ]] && renew=1   # alte Einrichtung
+    if [[ "$running" != true || $renew == 1 ]]; then
+      MANUAL=0; start || true
+    fi
+  done
+  (( age <= 90 )) && [[ -n "$ver" ]] && echo "$ver" > "$CTL/.amp-version"
+  exit 0
+fi
 if [[ "${1:-}" == request ]]; then
+  exec 9>"$CTL/lock"; flock 9   # nicht gleichzeitig mit "follow"
   # Alle Auftraege abarbeiten, auch die, die waehrend der Arbeit dazukommen
   while :; do
     found=0
@@ -208,7 +252,28 @@ Type=oneshot
 ExecStart=/usr/local/sbin/jarvis-android-ctl request
 TimeoutStartSec=900
 JARVIS_UNIT
+# Mit AMP mitlaufen: alle 30 s pruefen, ob Jarvis (AMP) laeuft, und die Handys danach starten, beenden oder aktualisieren
+cat > /etc/systemd/system/jarvis-android-follow.service <<'JARVIS_UNIT'
+[Unit]
+Description=Jarvis Android-Handys laufen mit AMP mit
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jarvis-android-ctl follow
+TimeoutStartSec=1800
+JARVIS_UNIT
+cat > /etc/systemd/system/jarvis-android-follow.timer <<'JARVIS_UNIT'
+[Unit]
+Description=Jarvis Android-Handys laufen mit AMP mit (alle 30 s)
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=30
+AccuracySec=5
+[Install]
+WantedBy=timers.target
+JARVIS_UNIT
 systemctl daemon-reload
+systemctl enable --now jarvis-android-follow.timer >/dev/null 2>&1 || echo "  Hinweis: Timer nicht aktiv (Handys laufen dann nicht mit AMP mit)"
 systemctl enable --now jarvis-android-ctl.path >/dev/null 2>&1 || echo "  Hinweis: systemd-Umschalter nicht aktiv (Umstellen im HUD geht dann nicht)"
 echo "  Umschalter ist eingerichtet."
 
