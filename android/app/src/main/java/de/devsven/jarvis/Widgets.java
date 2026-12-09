@@ -190,6 +190,24 @@ public final class Widgets {
     static final int[] THEME_FILL = {R.drawable.w_fill, R.drawable.w_fill_nachtblau, R.drawable.w_fill_maroon, R.drawable.w_fill_wald,
             R.drawable.w_fill_petrol, R.drawable.w_fill_violett, R.drawable.w_fill_kupfer, R.drawable.w_fill_graphit};
 
+    static final int[] STROKE_COLORS = {0xFF22D3EE, 0xFF60A5FA, 0xFF34D399, 0xFFA78BFA, 0xFFF472B6, 0xFFFB923C, 0xFFFBBF24, 0xFFE6FDFF,
+            0xFF6B95FF, 0xFFE0566B, 0xFF4CC27A, 0xFF2CC4B5, 0xFFA283FF, 0xFFE8963F, 0xFFC8CED8};
+    static final int[] STROKE_RES = {R.drawable.w_stroke_c0, R.drawable.w_stroke_c1, R.drawable.w_stroke_c2, R.drawable.w_stroke_c3,
+            R.drawable.w_stroke_c4, R.drawable.w_stroke_c5, R.drawable.w_stroke_c6, R.drawable.w_stroke_c7, R.drawable.w_stroke_c8,
+            R.drawable.w_stroke_c9, R.drawable.w_stroke_c10, R.drawable.w_stroke_c11, R.drawable.w_stroke_c12, R.drawable.w_stroke_c13,
+            R.drawable.w_stroke_c14};
+    /** Rand-Grafik in der naechstliegenden festen Farbe. */
+    static int strokeRes(int col) {
+        int best = 0; long bd = Long.MAX_VALUE;
+        for (int i = 0; i < STROKE_COLORS.length; i++) {
+            int o = STROKE_COLORS[i];
+            long dr = Color.red(o) - Color.red(col), dg = Color.green(o) - Color.green(col), db = Color.blue(o) - Color.blue(col);
+            long d = dr * dr + dg * dg + db * db;
+            if (d < bd) { bd = d; best = i; }
+        }
+        return STROKE_RES[best];
+    }
+
     static String themeSetting(Context c, int id) { return prefs(c).getString("w" + id + "_theme", "hud"); }
     static String hudTheme(Context c) {
         JSONObject t = data(c).optJSONObject("theme");
@@ -339,7 +357,7 @@ public final class Widgets {
         v.setImageViewResource(R.id.w_fill, THEME_FILL[theme(c, id)]);
         v.setInt(R.id.w_fill, "setImageAlpha", alpha(c, id));
         v.setViewVisibility(R.id.w_stroke, showBorder(c, id) ? View.VISIBLE : View.GONE);
-        v.setInt(R.id.w_stroke, "setColorFilter", acc);
+        v.setImageViewResource(R.id.w_stroke, strokeRes(acc));  // fester Rand statt Farbfilter: manche Startbildschirme (Samsung) fuellten sonst die ganze Flaeche
         v.setInt(R.id.w_stroke, "setImageAlpha", 150);
     }
 
