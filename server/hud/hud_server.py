@@ -14687,6 +14687,33 @@ async def _start_listen() -> None:
         return
     _listen_init()
 
+# ---------------- HUD-Designer: Farbthema fuer alle Geraete ----------------
+_HUD_THEME_KEY = "hud_theme"
+_HUD_THEMES = {"cyan", "nachtblau", "maroon", "wald", "petrol", "violett", "kupfer", "graphit"}
+
+
+@app.get("/j/hud/theme")
+async def hud_theme_get():
+    v = _kv_get(_HUD_THEME_KEY, {}) or {}
+    return JSONResponse(v if isinstance(v, dict) else {})
+
+
+@app.put("/j/hud/theme")
+async def hud_theme_put(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    theme = str((b or {}).get("theme") or "")
+    if theme not in _HUD_THEMES:
+        return JSONResponse({"detail": "Unbekanntes Farbthema"}, status_code=400)
+    acc = str((b or {}).get("accent") or "")
+    v = {"theme": theme, "accent": acc if _re.fullmatch(r"#[0-9a-fA-F]{6}", acc) else "", "ts": int(time.time() * 1000),
+         "device": request.headers.get("x-jarvis-device", "")[:60]}
+    _kv_set(_HUD_THEME_KEY, v)
+    return JSONResponse({"ok": True, **v})
+
+
 # ---------------- HUD-Designer: Vorlagen fuer alle Geraete ----------------
 _HUD_PRESET_KEY = "hud_presets"
 
