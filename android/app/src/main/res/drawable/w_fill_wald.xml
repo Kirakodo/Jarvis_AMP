@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget-Fläche, Farbthema wald (Deckkraft per Einstellung) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="270" android:startColor="#FF0F2A1A" android:endColor="#FF020705" />
+    <corners android:radius="18dp" />
+</shape>

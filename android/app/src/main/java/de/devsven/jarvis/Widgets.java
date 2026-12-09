@@ -181,7 +181,32 @@ public final class Widgets {
     static final int[] ALPHAS = {255, 217, 153, 77, 0};
     static final String[] ALPHA_NAMES = {"Voll", "85 %", "60 %", "30 %", "Aus"};
 
-    static int accent(Context c, int id) { return prefs(c).getInt("w" + id + "_color", COLORS[0]); }
+    /* Farbthemen wie im HUD-Designer (gleiche ids): Akzent + Hintergrund-Verlauf. "hud" = wie im HUD eingestellt. */
+    static final String[] THEMES = {"cyan", "nachtblau", "maroon", "wald", "petrol", "violett", "kupfer", "graphit"};
+    static final String[] THEME_NAMES = {"Cyan", "Nachtblau", "Maroon-Rot", "Waldgrün", "Petrol", "Mitternachtsviolett", "Kupfer", "Graphit"};
+    static final int[] THEME_ACCENTS = {0xFF22D3EE, 0xFF6B95FF, 0xFFE0566B, 0xFF4CC27A, 0xFF2CC4B5, 0xFFA283FF, 0xFFE8963F, 0xFFC8CED8};
+    static final int[][] THEME_BG = {{0xFF0B2238, 0xFF050B14}, {0xFF000000, 0xFF0A1A4A}, {0xFF2A0A12, 0xFF0A0304}, {0xFF0F2A1A, 0xFF020705},
+            {0xFF0A2E35, 0xFF01080A}, {0xFF1E1440, 0xFF05030C}, {0xFF2E1A0A, 0xFF0A0603}, {0xFF1D1F24, 0xFF070708}};
+    static final int[] THEME_FILL = {R.drawable.w_fill, R.drawable.w_fill_nachtblau, R.drawable.w_fill_maroon, R.drawable.w_fill_wald,
+            R.drawable.w_fill_petrol, R.drawable.w_fill_violett, R.drawable.w_fill_kupfer, R.drawable.w_fill_graphit};
+
+    static String themeSetting(Context c, int id) { return prefs(c).getString("w" + id + "_theme", "hud"); }
+    static String hudTheme(Context c) {
+        JSONObject t = data(c).optJSONObject("theme");
+        return t == null ? "cyan" : t.optString("theme", "cyan");
+    }
+    /** Index in THEMES, das fuer dieses Widget gilt. */
+    static int theme(Context c, int id) {
+        String t = themeSetting(c, id);
+        if ("hud".equals(t)) t = hudTheme(c);
+        for (int i = 0; i < THEMES.length; i++) if (THEMES[i].equals(t)) return i;
+        return 0;
+    }
+    /** Eigene Farbe hat Vorrang, sonst die Farbe des Themas. */
+    static int accent(Context c, int id) {
+        SharedPreferences p = prefs(c);
+        return p.contains("w" + id + "_color") ? p.getInt("w" + id + "_color", COLORS[0]) : THEME_ACCENTS[theme(c, id)];
+    }
     static int alpha(Context c, int id) { return prefs(c).getInt("w" + id + "_alpha", 240); }
     static boolean showTitle(Context c, int id) { return prefs(c).getBoolean("w" + id + "_title", true); }
     static boolean showBorder(Context c, int id) { return prefs(c).getBoolean("w" + id + "_border", true); }
@@ -311,6 +336,7 @@ public final class Widgets {
 
     private static void frame(RemoteViews v, Context c, int id) {
         int acc = accent(c, id);
+        v.setImageViewResource(R.id.w_fill, THEME_FILL[theme(c, id)]);
         v.setInt(R.id.w_fill, "setImageAlpha", alpha(c, id));
         v.setViewVisibility(R.id.w_stroke, showBorder(c, id) ? View.VISIBLE : View.GONE);
         v.setInt(R.id.w_stroke, "setColorFilter", acc);

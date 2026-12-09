@@ -2163,6 +2163,11 @@ async def widget_data(events: int = 5, tasks: int = 5):
     """Fuer die Startbildschirm-Widgets der Android-App: Wetter, naechste Termine, offene Aufgaben, Serverwerte,
     letzte Antwort. Alles optional: was fehlt, ist null bzw. leer."""
     out: dict = {"t": int(time.time())}
+    try:  # Farbthema aus dem HUD-Designer, damit die Widgets dazu passen
+        th = _kv_get("hud_theme", {}) or {}
+        out["theme"] = {"theme": th.get("theme", "cyan"), "accent": th.get("accent", "")} if isinstance(th, dict) else None
+    except Exception:  # noqa: BLE001
+        out["theme"] = None
     try:
         out["weather"] = await _widget_weather()
     except Exception:  # noqa: BLE001
