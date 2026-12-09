@@ -9483,6 +9483,23 @@ const SPQ = {
 { const _stop = stopSpeaking; stopSpeaking = function () { SPQ.abort(); _stop(); }; }
 { const _isSp = isSpeaking; isSpeaking = function () { return _isSp() || (SPQ.on && (SPQ.playing || SPQ.parts.length > 0)); }; }
 
+/* ---- HUD/App per Sprache bedienen: Server schickt {hud: "<aktion>"} ("Leere den Chat" …) ---- */
+const HUDCMD = {
+  run(a) {
+    try {
+      if (a === "chat_leeren") setTimeout(() => { history = []; saveHistory(); renderMessages(); }, 1500);  // Antwort kurz zeigen, dann leer
+      else if (a === "chat_speichern") document.querySelector('[data-act="export"]')?.click();
+      else if (a === "fenster_schliessen") { if (typeof SHOW !== "undefined") SHOW.closeAll(); }
+      else if (a === "vollbild_an") enterFullscreen();
+      else if (a === "vollbild_aus") exitFullscreen();
+      else if (a === "nur_chat_an") { if (isMob()) { setMobileTab("chat"); document.body.classList.add("chatonly"); } }
+      else if (a === "nur_chat_aus") document.body.classList.remove("chatonly");
+      else if (a === "neu_laden") setTimeout(() => location.reload(), 2500);
+      else if (a === "still") stopSpeaking();
+    } catch (e) { console.warn("[hud]", a, e); }
+  },
+};
+
 /* ---- Wer spricht: Stimmprofil der letzten Spracheingabe mitschicken ---- */
 const ASSIST = {
   lastVp: null,
@@ -9495,6 +9512,7 @@ const ASSIST = {
     if (c.plugin_page && typeof WK !== "undefined") WK.page(c.plugin_page, c.plugin_name);
     if (c.voice_enroll) ENROLL.start(c.voice_enroll);
     if (c.android && typeof AND !== "undefined") AND.open(true);
+    if (c.hud) HUDCMD.run(c.hud);
   },
   async chat(bot, el, box) {
     const msgs = history.filter(m => !m.error && !m.greet && (m.role === "user" || m.role === "assistant")).slice(-40)
@@ -9564,6 +9582,7 @@ tryIntent = async function (text, full) {
     /* ohne Fenster: Einstellungen/Leiste ("set") und Designer-Vorlagen ("hud_preset") gleich hier anwenden */
     if (Array.isArray(j.set) && typeof VSET !== "undefined") VSET.apply(j.set);
     if (j.hud_preset && window.DS) setTimeout(() => DS.loadPreset(j.hud_preset), 1500);
+    if (j.hud) HUDCMD.run(j.hud);
     if (j.briefing) { const b = await fetchBriefing(); j.say = b || "Das Briefing ist gerade nicht verfügbar."; j.display = j.say; }
     poll(); if (j.confirm === undefined) CONFIRM.hide();
     return full ? j : (j.say || "Erledigt.");

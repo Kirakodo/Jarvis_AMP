@@ -14888,7 +14888,7 @@ async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:
     t = await _tool_lookup(str(name))
     if not t:
         _tool_log(ctx, str(name), args if isinstance(args, dict) else {}, "?", "unbekannt")
-        return {"fehler": f"Unbekanntes Werkzeug „{name}“"}
+        return {"fehler": f"Unbekanntes Werkzeug „{name}“. Nimm ein Werkzeug aus der Liste oder antworte selbst.", "_intern": True}
     args, err = _tool_check(t, args)
     if err:
         _tool_log(ctx, t["name"], {}, t["risk"], "abgewiesen", err)
@@ -15623,7 +15623,9 @@ _CLIENT_KEYS = ("weltblick", "scan3d", "plugin_page", "plugin_name", "listen", "
 async def _t_befehl(a, ctx):
     r = await phase2_intent(a["text"], ctx.get("dev", "?"))
     if not r or not r.get("handled"):
-        return {"fehler": "Dafür gibt es keinen festen Befehl. Nimm ein anderes Werkzeug oder antworte selbst."}
+        # Nur ein Hinweis an die KI (nicht an den Nutzer): sie soll ausweichen oder selbst antworten
+        return {"fehler": "Kein fester Jarvis-Befehl dafür. Erledige es mit einem anderen Werkzeug oder antworte dem Nutzer "
+                          "direkt selbst. Erwähne diesen Hinweis nicht.", "_intern": True}
     if r.get("confirm"):
         return {"_confirm": r}
     if r.get("briefing"):
@@ -16535,6 +16537,7 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
                    "client": client, "via": via + " · Werkzeuge", "tools": used}
             return
         _client_merge(client, res.pop("_client", {}) or {})
+        res.pop("_intern", None)
         yield {"t": "tool", "name": tool, "ok": not res.get("fehler")}
         convo.append({"role": "user", "content": "Ergebnis: " + _json.dumps(res, ensure_ascii=False, default=str)[:9000]})
     yield {"t": "done", "text": text_out or f"Das waren mehr Schritte, als ich in einem Zug schaffe, {USER_TITLE}. Bitte genauer.",
@@ -17658,13 +17661,16 @@ _bg_wrap("routine_run", lambda rt, *a, **kw: f"Routine „{str((rt or {}).get('n
 
 
 def _bg_tool_sum(a, kw, r):
+    if isinstance(r, dict) and r.get("_intern"):  # Hinweis an die KI, kein echter Fehler: nicht als Fehler zeigen
+        return "fertig", "Anderer Weg."
     if isinstance(r, dict) and r.get("fehler"):
         return "Fehler", str(r["fehler"])
     return _json.dumps(r, ensure_ascii=False, default=str)[:1500] if not isinstance(r, str) else r[:1500]
 
 
 _bg_wrap("tool_run", lambda name, *a, **kw: f"Werkzeug: {name}", nest=True, keep="auto",
-         quiet=lambda a, kw, r: isinstance(r, dict) and bool(r.get("_needs_ok")),  # wartet auf "Ja": erst die Ausfuehrung zaehlt
+         # wartet auf "Ja" (erst die Ausfuehrung zaehlt) oder nur ein Hinweis an die KI: nicht in die Gedanken-Liste
+         quiet=lambda a, kw, r: isinstance(r, dict) and bool(r.get("_needs_ok") or r.get("_intern")),
          summary=_bg_tool_sum, on_cancel=lambda a, kw: {"fehler": "Von dir beendet."})
 
 
@@ -20315,6 +20321,72 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy per 
 def re_and_strip(s: str) -> str:
     return _re.sub(r"\s+(?:auf|im|in)\s+(?:de[mn]|das)\s+" + _AND_W + r"$", "", s, flags=_re.I).strip()
 
+
+
+# =====================================================================
+# HUD/App bedienen per Sprache: "Leere den Chat", "Speichere die Unterhaltung", "Schließ alle Fenster",
+# "Vollbild an", "Lade das HUD neu". Die Antwort traegt {"hud": "<aktion>"}; das Geraet fuehrt sie selbst aus.
+# =====================================================================
+HUD_ACTIONS = {
+    "chat_leeren": ("die Unterhaltung im Chat leeren", "Erledigt, der Chat ist leer."),
+    "chat_speichern": ("die Unterhaltung als Textdatei speichern", "Die Unterhaltung wird gespeichert."),
+    "fenster_schliessen": ("alle offenen Fenster schließen", "Alle Fenster sind zu."),
+    "vollbild_an": ("das HUD in den Vollbildmodus schalten", "Vollbild ist an."),
+    "vollbild_aus": ("den Vollbildmodus beenden", "Vollbild ist aus."),
+    "nur_chat_an": ("nur den Chat zeigen (Handy)", "Ich zeige nur noch den Chat."),
+    "nur_chat_aus": ("wieder alles zeigen statt nur den Chat", "Alles wieder sichtbar."),
+    "neu_laden": ("das HUD bzw. die App neu laden", "Ich lade neu."),
+    "still": ("aufhören zu sprechen", "In Ordnung."),
+}
+_HUD_PRE = r"^\s*(?:hey\s+)?(?:jarvis[\s,]*)?(?:kannst du\s+|könntest du\s+|bitte\s+)?(?:mir\s+)?(?:mal\s+)?(?:bitte\s+)?"
+_HUD_CHAT = r"(?:den\s+|die\s+|das\s+|unseren?\s+|meinen?\s+)?(?:chat(?:verlauf|fenster)?|unterhaltung|gespräch(?:sverlauf)?|nachrichten im chat)"
+_HUD_RX = [
+    ("chat_leeren", _re.compile(_HUD_PRE + r"(?:leer\w*|lösch\w*|räum\w*|säuber\w*|mach\w*|setz\w*)\s+(?:bitte\s+|mal\s+|jetzt\s+)*" + _HUD_CHAT
+                                + r"(?:\s+(?:leer|auf|zurück|frei|sauber|weg))?(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("chat_leeren", _re.compile(_HUD_PRE + _HUD_CHAT + r"\s+(?:leeren|löschen|aufräumen|zurücksetzen|leer machen)(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("chat_leeren", _re.compile(_HUD_PRE + r"(?:fang\w*\s+)?(?:ein\s+)?neues\s+gespräch(?:\s+an|\s+beginnen|\s+starten)?(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("chat_speichern", _re.compile(_HUD_PRE + r"(?:speicher\w*|exportier\w*|sicher\w*)\s+(?:bitte\s+|mal\s+)*" + _HUD_CHAT
+                                   + r"(?:\s+(?:als\s+(?:datei|text\w*)|ab))?(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("fenster_schliessen", _re.compile(_HUD_PRE + r"(?:schließ\w*|mach\w*)\s+alle\s+fenster(?:\s+zu)?[\s.!]*$", _re.I)),
+    ("vollbild_an", _re.compile(_HUD_PRE + r"(?:vollbild(?:modus)?\s+(?:an|ein)|(?:mach|schalt\w*|geh\w*)\s+(?:in\s+den\s+|auf\s+)?vollbild(?:modus)?(?:\s+an|\s+ein)?)[\s.!]*$", _re.I)),
+    ("vollbild_aus", _re.compile(_HUD_PRE + r"(?:vollbild(?:modus)?\s+(?:aus|beenden)|(?:beende\w*|verlass\w*)\s+(?:den\s+)?vollbild(?:modus)?)[\s.!]*$", _re.I)),
+    ("neu_laden", _re.compile(_HUD_PRE + r"(?:lade?|lad)\s+(?:das\s+|die\s+)?(?:hud|app|oberfläche|seite)\s+neu[\s.!]*$", _re.I)),
+]
+
+
+def _hud_match(text: str) -> str:
+    t = (text or "").strip()
+    return next((k for k, rx in _HUD_RX if rx.search(t)), "")
+
+
+@_tool("hud_bedienen", "Das HUD bzw. die Jarvis-App auf dem Gerät des Nutzers bedienen. aktion: "
+                       + ", ".join(f"{k} ({v[0]})" for k, v in HUD_ACTIONS.items())
+                       + ". Für Einstellungen (Farben, Kacheln, Leiste) das Werkzeug einstellung nehmen.",
+       {"aktion": ("text", True, "eine der Aktionen, z. B. chat_leeren")}, "normal")
+async def _t_hud_bedienen(a, ctx):
+    akt = _pc_norm(str(a.get("aktion") or "")).replace(" ", "_")
+    akt = {"chat_loeschen": "chat_leeren", "verlauf_leeren": "chat_leeren", "neues_gespraech": "chat_leeren",
+           "fenster_schliessen": "fenster_schliessen", "vollbild": "vollbild_an", "neu_starten": "neu_laden"}.get(akt, akt)
+    if akt not in HUD_ACTIONS:
+        akt = _hud_match(str(a.get("aktion") or "")) or akt
+    if akt not in HUD_ACTIONS:
+        return {"fehler": "Unbekannte HUD-Aktion. Möglich: " + ", ".join(HUD_ACTIONS), "_intern": True}
+    return {"ergebnis": HUD_ACTIONS[akt][1], "_client": {"hud": akt}}
+
+
+_hud_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - HUD/App bedienen ("Leere den Chat" …)
+    if not PREFS_UPSTREAM and not _listen_active(dev):
+        akt = _hud_match(text)
+        if akt:
+            msg = HUD_ACTIONS[akt][1]
+            return {"handled": True, "say": msg, "display": msg, "hud": akt}
+    return await _hud_prev_phase2(text, dev)
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "hud")
 
 
 # Alle Seiten, die nach der Weltblick-Auffangseite ("/{path:path}") angelegt wurden (Spotify, Android …), davor einsortieren,
