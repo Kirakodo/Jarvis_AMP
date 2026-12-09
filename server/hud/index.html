@@ -2204,6 +2204,34 @@
         <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li></ol></details>
     </div>
 
+    <h3>OneDrive (Jarvis lernt aus deinen Dateien)</h3>
+    <div class="conn-sec" id="od-sec">
+      <div class="conn-grid">
+        <div><label>Anwendungs-ID (Client-ID) deiner Microsoft-App</label><input type="text" data-f="od_client_id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off"></div>
+        <div><label>Nur diese Ordner (mit Komma; leer = ganzes OneDrive)</label><input type="text" data-f="od_folders" placeholder="Dokumente, Projekte"></div>
+        <div><label>Diese Ordner auslassen (mit Komma)</label><input type="text" data-f="od_skip" placeholder="Eigene Aufnahmen, Privat"></div>
+        <div><label>Dateien je Durchgang (Standard 20)</label><input type="text" data-f="od_per_run" placeholder="20" inputmode="numeric"></div>
+        <div><label>Alle wie viele Minuten nachsehen (Standard 60)</label><input type="text" data-f="od_interval" placeholder="60" inputmode="numeric"></div>
+        <div><label>Kontoart</label><select data-f="od_tenant"><option value="consumers">Privates Microsoft-Konto</option><option value="common">Privat oder Arbeit/Schule</option><option value="organizations">Nur Arbeit/Schule</option></select></div>
+      </div>
+      <div class="row"><label>Jarvis liest OneDrive regelmäßig und lernt neue und geänderte Dateien</label><input type="checkbox" class="switch" data-f="od_learn" data-default="1"></div>
+      <div class="row"><label>Auch Dateien, die schon in OneDrive liegen (sonst nur neue ab jetzt)</label><input type="checkbox" class="switch" data-f="od_existing" data-default="1"></div>
+      <div class="row"><label>Auch Fotos (kostet mehr KI-Anfragen)</label><input type="checkbox" class="switch" data-f="od_photos"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-connect">Mit Microsoft verbinden…</button><button class="small-btn" data-act="od-sync">Jetzt abgleichen</button><button class="small-btn" data-act="od-disconnect">Verbindung trennen</button><span class="st" id="od-st"></span></div>
+      <div id="od-code" class="hint" hidden></div>
+      <div id="od-info" class="hint"></div>
+      <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
+        <li>Microsoft verlangt für eigene Apps ein kostenloses Azure-Konto. Hast du keins: <a href="https://azure.microsoft.com/free" target="_blank" rel="noopener">azure.microsoft.com/free</a> mit deinem Microsoft-Konto anlegen. Die Karte dient nur zur Prüfung, App-Registrierungen kosten nichts.</li>
+        <li>Öffne <a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener">entra.microsoft.com → App-Registrierungen</a> und klicke „Neue Registrierung“.</li>
+        <li>Name „Jarvis“. Bei „Unterstützte Kontotypen“ die Option mit „persönliche Microsoft-Konten“ wählen. Umleitungs-URI leer lassen. „Registrieren“.</li>
+        <li>Links „Authentifizierung“ → ganz unten „Öffentliche Clientflows zulassen“ auf „Ja“ stellen → „Speichern“.</li>
+        <li>Links „API-Berechtigungen“: „User.Read“ ist schon da. „Berechtigung hinzufügen“ → „Microsoft Graph“ → „Delegierte Berechtigungen“ → „Files.Read“ ankreuzen → hinzufügen.</li>
+        <li>Unter „Übersicht“ die „Anwendungs-ID (Client)“ kopieren, oben einfügen, „Speichern“.</li>
+        <li>„Mit Microsoft verbinden…“ klicken. Jarvis zeigt einen Code. Auf <a href="https://microsoft.com/devicelogin" target="_blank" rel="noopener">microsoft.com/devicelogin</a> den Code eingeben, mit deinem OneDrive-Konto anmelden und zustimmen. Das geht auch am Handy.</li>
+        <li>Fertig. Jarvis liest nur (keine Änderungen an deinen Dateien). Er holt je Durchgang bis zu 20 Dateien, die neuesten zuerst. Alles steht danach unter „Dateien“ mit „OneDrive“ und im Gedächtnis. Gelöschte Dateien vergisst er wieder.</li>
+        <li>Fragen: „Jarvis, such in meinem OneDrive nach Steuer“ oder „Was steht in meinem Mietvertrag?“.</li></ol></details>
+    </div>
+
     <h3>GitHub</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -6642,8 +6670,58 @@ const CONN2 = {
     }
   },
 };
+/* ---------- OneDrive: anmelden (Geraete-Code), Stand, abgleichen ---------- */
+const OD = {
+  t: null,
+  async load() {
+    const info = $("#od-info"), st = $("#od-st"), box = $("#od-code");
+    if (!info) return;
+    let j;
+    try { j = await (await fetch("/j/onedrive", { cache: "no-store" })).json(); } catch { return; }
+    const lg = j.login || {};
+    if (lg.status === "warte" && lg.until * 1000 > Date.now()) {
+      box.hidden = false;
+      box.innerHTML = `Öffne <a href="${escapeHtml(lg.url)}" target="_blank" rel="noopener">${escapeHtml(lg.url)}</a> und gib diesen Code ein: <b style="font-size:1.4em;letter-spacing:2px;user-select:all">${escapeHtml(lg.code)}</b>`;
+      clearTimeout(this.t); this.t = setTimeout(() => this.load(), 3000);
+    } else {
+      box.hidden = true;
+      if (lg.msg) { st.className = "st " + (lg.status === "ok" ? "ok" : "bad"); st.textContent = lg.msg; }
+    }
+    const c = j.counts || {}, n = k => c[k] || 0, last = j.last || {};
+    const parts = [];
+    if (j.connected) {
+      parts.push(`✓ Verbunden${j.account ? " als <b>" + escapeHtml(j.account) + "</b>" : ""}${j.running ? " · gleicht gerade ab…" : ""}`);
+      parts.push(`Gelernt: <b>${n("ok")}</b> Dateien · warten noch: <b>${n("neu")}</b> · übersprungen: ${n("übersprungen") + n("alt")}${n("fehler") ? " · Fehler: " + n("fehler") : ""}`);
+      if (last.t) parts.push(`Zuletzt: ${new Date(last.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} (${last.gelernt || 0} neu gelernt)`);
+      if (j.running) { clearTimeout(this.t); this.t = setTimeout(() => this.load(), 5000); }
+    } else parts.push("Noch nicht verbunden.");
+    if (j.error) parts.push(`<span style="color:var(--bad)">${escapeHtml(j.error)}</span>`);
+    info.innerHTML = parts.map(p => `<div>${p}</div>`).join("");
+  },
+  async click(btn) {
+    const act = btn.dataset.act, sec = btn.closest(".conn-sec"), st = sec.querySelector(".st");
+    st.className = "st"; st.textContent = "Arbeite…";
+    try {
+      if (act === "od-connect") {
+        await CONN.save(CONN2.body(sec));
+        const j = await (await jpost("/j/onedrive/connect", {})).json();
+        st.className = "st " + (j.ok ? "" : "bad"); st.textContent = j.ok ? "Code bei Microsoft eingeben…" : j.msg;
+        if (j.ok) window.open(j.url, "_blank", "noopener");
+      } else if (act === "od-sync") {
+        await CONN.save(CONN2.body(sec));
+        const j = await (await jpost("/j/onedrive/sync", {})).json();
+        st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg;
+      } else if (act === "od-disconnect") {
+        if (!(await jConfirm("OneDrive trennen? Was Jarvis schon gelernt hat, bleibt.", { ok: "Trennen", danger: true }))) { st.textContent = ""; return; }
+        const j = await (await jpost("/j/onedrive/disconnect", {})).json();
+        st.className = "st ok"; st.textContent = j.msg;
+      }
+    } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+    this.load();
+  },
+};
 const _connLoad = CONN.load.bind(CONN);
-CONN.load = async function () { await _connLoad(); await CONN2.load(); SYSED.load(); };
+CONN.load = async function () { await _connLoad(); await CONN2.load(); SYSED.load(); OD.load(); };
 
 async function loadStatus() {
   try { P2.status = await (await fetch("/j/status", { cache: "no-store" })).json(); autoShowPanels(P2.status); } catch {}
@@ -6685,6 +6763,7 @@ document.addEventListener("click", e => {
   else if (act === "nw-read") { toast("Fasse zusammen…"); fetch("/j/news/summary").then(r => r.json()).then(j => j.text && showAnswer({ say: j.text })); }
   else if (act === "briefing-now") { openDrawer(false); BRIEF.play(true); }
   else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code", "hacal-list", "hacal-new"].includes(act)) CONN2.click(b);
+  else if (["od-connect", "od-sync", "od-disconnect"].includes(act)) OD.click(b);
 });
 document.addEventListener("change", e => { if (e.target.id === "nw-topic") loadNews(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { ML_DLG(false); } });
@@ -6915,7 +6994,7 @@ const FILES = {
     $("#fl-info").textContent = `Texterkennung: ${j.ocr ? "an" : "aus (Tesseract fehlt)"} · Bild-Modell: ${j.vision ? "lokal " + j.vision + (j.external ? ", sonst extern" : "") : j.external ? "extern" : "keins eingerichtet"}`;
     box.innerHTML = j.files.length ? j.files.map(f => `<div class="fl-row">
       <span class="chip ${f.status === "fertig" ? "" : "warn"}" ${f.step ? `title="${escapeHtml(f.step)}"` : ""}>${escapeHtml(f.status === "verarbeite" && f.step ? f.step : f.status)}</span>
-      <div><a href="/j/files/${f.id}/raw" target="_blank" rel="noopener">${escapeHtml(f.name)}</a><small>${new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${Math.max(1, Math.round(f.size / 1024))} KB · ${escapeHtml(f.how || "")}${f.origin === "ordner" ? " · Ordner-Abgleich" : ""}${f.learned === 0 ? " · nicht im Gedächtnis" : ""}</small>
+      <div><a href="/j/files/${f.id}/raw" target="_blank" rel="noopener">${escapeHtml(f.name)}</a><small>${new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${Math.max(1, Math.round(f.size / 1024))} KB · ${escapeHtml(f.how || "")}${f.origin === "ordner" ? " · Ordner-Abgleich" : f.origin === "onedrive" ? " · OneDrive" : ""}${f.learned === 0 ? " · nicht im Gedächtnis" : ""}</small>
       ${f.summary ? `<div class="fl-sum">${escapeHtml(f.summary)}</div>` : ""}</div>
       <div class="fl-acts"><button class="small-btn" data-act="doc-open" data-id="${f.id}" title="Beschreibung ansehen und Fragen stellen">Öffnen</button>
       <button class="x-btn" data-act="fl-del" data-id="${f.id}" title="Datei und ihr Wissen löschen"><svg class="i"><use href="#i-x"/></svg></button></div></div>`).join("")

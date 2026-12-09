@@ -16867,6 +16867,447 @@ async def _t_anzeigen(a, ctx):
     return {"ergebnis": say + " (wird im Anzeige-Fenster gezeigt)", "_client": {"show": show}}
 
 
+# =====================================================================
+# OneDrive: Jarvis liest dein OneDrive direkt (Microsoft Graph) und lernt daraus.
+# Anmeldung per Geraete-Code (Code auf microsoft.com/devicelogin eingeben, geht auch am Handy).
+# Neue und geaenderte Dateien kommen wie ein Upload ins Gedaechtnis (Herkunft "onedrive").
+# =====================================================================
+SECRET_FIELDS |= {"od_refresh_token"}
+PLAIN_FIELDS |= {"od_client_id", "od_tenant", "od_folders", "od_skip", "od_learn", "od_existing", "od_photos",
+                 "od_per_run", "od_interval"}
+OD_GRAPH = "https://graph.microsoft.com/v1.0"
+OD_SCOPE = "Files.Read User.Read offline_access"
+_odtok: dict = {}
+_od_state: dict = {"running": False, "last": 0.0, "error": "", "sent": 0, "login": {}}
+_od_wake = asyncio.Event()
+
+
+def _od_init() -> None:
+    _q("""CREATE TABLE IF NOT EXISTS od_items (id TEXT PRIMARY KEY, parent TEXT, name TEXT, folder INTEGER DEFAULT 0,
+          root INTEGER DEFAULT 0, size INTEGER DEFAULT 0, ctag TEXT, mtime TEXT, url TEXT, file_id INTEGER,
+          state TEXT DEFAULT '', tries INTEGER DEFAULT 0)""")
+    _q("CREATE INDEX IF NOT EXISTS od_items_state ON od_items(state)")
+
+
+def _od_login_base(s: dict) -> str:
+    t = (s.get("od_tenant") or "consumers").strip() or "consumers"
+    return f"https://login.microsoftonline.com/{_quote(t, safe='')}/oauth2/v2.0"
+
+
+def _od_ready(s: dict | None = None) -> bool:
+    s = s or _secrets_load()
+    return bool(s.get("od_client_id") and s.get("od_refresh_token"))
+
+
+def _od_on_secrets() -> None:
+    _odtok.clear()
+    _od_wake.set()
+
+
+_SECRETS_HOOKS.append(_od_on_secrets)
+
+
+def _od_err(j: dict, code: int) -> str:
+    e = j.get("error") or code
+    d = str(j.get("error_description") or "").split("\r\n")[0].split(" Trace ID")[0]
+    hints = {
+        "invalid_client": "Die Anwendungs-ID stimmt nicht oder „Öffentliche Clientflows zulassen“ ist nicht eingeschaltet.",
+        "unauthorized_client": "Die App erlaubt diese Kontoart nicht. Bei „Unterstützte Kontotypen“ persönliche Microsoft-Konten erlauben.",
+        "invalid_grant": "Die Anmeldung ist abgelaufen. Bitte neu mit Microsoft verbinden.",
+    }
+    return hints.get(str(e)) or (f"{e}: {d}" if d else str(e))
+
+
+@app.post("/j/onedrive/connect")
+async def onedrive_connect():
+    """Anmeldung starten: Microsoft gibt einen kurzen Code, den gibt man auf microsoft.com/devicelogin ein."""
+    s = _secrets_load()
+    if not s.get("od_client_id"):
+        return JSONResponse({"ok": False, "msg": "Zuerst die Anwendungs-ID (Client-ID) eintragen und speichern."})
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(_od_login_base(s) + "/devicecode", data={"client_id": s["od_client_id"].strip(), "scope": OD_SCOPE})
+    j = r.json() if r.content else {}
+    if r.status_code != 200 or not j.get("device_code"):
+        return JSONResponse({"ok": False, "msg": "Microsoft lehnt ab: " + _od_err(j, r.status_code)})
+    login = {"code": j["user_code"], "url": j.get("verification_uri") or "https://microsoft.com/devicelogin",
+             "until": time.time() + int(j.get("expires_in", 900)), "status": "warte", "msg": ""}
+    _od_state["login"] = login
+    asyncio.create_task(_od_poll_login(j["device_code"], int(j.get("interval", 5)), login))
+    return JSONResponse({"ok": True, "code": login["code"], "url": login["url"],
+                         "msg": f"Öffne {login['url']} und gib den Code {login['code']} ein."})
+
+
+async def _od_poll_login(device_code: str, interval: int, login: dict) -> None:
+    s = _secrets_load()
+    base = _od_login_base(s)
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        while time.time() < login["until"] and _od_state.get("login") is login:
+            await asyncio.sleep(max(2, interval))
+            try:
+                r = await c.post(base + "/token", data={"grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                                                        "client_id": s["od_client_id"].strip(), "device_code": device_code})
+            except httpx.HTTPError:
+                continue
+            j = r.json() if r.content else {}
+            err = j.get("error")
+            if err == "authorization_pending":
+                continue
+            if err == "slow_down":
+                interval += 5
+                continue
+            if r.status_code != 200 or not j.get("refresh_token"):
+                login.update(status="fehler", msg="Anmeldung abgebrochen." if err == "authorization_declined" else
+                             ("Der Code ist abgelaufen. Bitte neu starten." if err == "expired_token" else _od_err(j, r.status_code)))
+                return
+            s = _secrets_load()
+            s["od_refresh_token"] = j["refresh_token"]
+            _secrets_save(s)
+            _odtok.update(token=j.get("access_token", ""), exp=time.time() + int(j.get("expires_in", 3000)) - 60)
+            try:
+                me = await _od_get("/me")
+                _kv_set("od_account", me.get("userPrincipalName") or me.get("mail") or me.get("displayName") or "")
+            except Exception:  # noqa: BLE001
+                pass
+            login.update(status="ok", msg="OneDrive ist verbunden. Jarvis liest jetzt deine Dateien ein.")
+            event("OneDrive verbunden")
+            _od_wake.set()
+            return
+    if login.get("status") == "warte":
+        login.update(status="fehler", msg="Der Code ist abgelaufen. Bitte neu starten.")
+
+
+async def _od_token() -> str:
+    if _odtok.get("token") and _odtok.get("exp", 0) > time.time():
+        return _odtok["token"]
+    s = _secrets_load()
+    if not _od_ready(s):
+        raise RuntimeError("OneDrive ist nicht verbunden")
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(_od_login_base(s) + "/token", data={"client_id": s["od_client_id"].strip(), "grant_type": "refresh_token",
+                                                             "refresh_token": s["od_refresh_token"], "scope": OD_SCOPE})
+    j = r.json() if r.content else {}
+    if r.status_code != 200:
+        raise RuntimeError(_od_err(j, r.status_code))
+    if j.get("refresh_token") and j["refresh_token"] != s["od_refresh_token"]:
+        s["od_refresh_token"] = j["refresh_token"]  # Microsoft tauscht das Token ab und zu aus
+        _secrets_save(s)
+        _odtok.clear()
+    _odtok.update(token=j["access_token"], exp=time.time() + int(j.get("expires_in", 3000)) - 60)
+    return _odtok["token"]
+
+
+async def _od_get(path: str, params: dict | None = None) -> dict:
+    tok = await _od_token()
+    url = path if path.startswith("https://") else OD_GRAPH + path
+    async with httpx.AsyncClient(timeout=60.0) as c:
+        for attempt in range(4):
+            r = await c.get(url, params=params, headers={"Authorization": f"Bearer {tok}"})
+            if r.status_code in (429, 503) and attempt < 3:
+                await asyncio.sleep(min(60, int(r.headers.get("Retry-After", "5") or 5)))
+                continue
+            break
+    if r.status_code == 410:  # Abgleich-Stand zu alt: von vorne
+        raise LookupError("resync")
+    if r.status_code >= 400:
+        try:
+            msg = r.json().get("error", {}).get("message", "")
+        except Exception:  # noqa: BLE001
+            msg = ""
+        raise RuntimeError(f"OneDrive antwortet {r.status_code}{': ' + msg if msg else ''}")
+    return r.json() if r.content else {}
+
+
+async def _od_download(item_id: str) -> bytes:
+    tok = await _od_token()
+    async with httpx.AsyncClient(timeout=300.0, follow_redirects=True) as c:
+        # httpx laesst die Anmeldung bei der Weiterleitung auf den Download-Server weg
+        r = await c.get(f"{OD_GRAPH}/me/drive/items/{_quote(item_id, safe='!')}/content", headers={"Authorization": f"Bearer {tok}"})
+    if r.status_code >= 400:
+        raise RuntimeError(f"Download {r.status_code}")
+    return r.content
+
+
+def _od_path(item_id: str) -> str:
+    """Pfad aus den gemerkten Ordnern zusammensetzen (z. B. „Dokumente/Steuer“)."""
+    parts, cur, n = [], item_id, 0
+    while cur and n < 40:
+        row = _q("SELECT parent, name, root FROM od_items WHERE id=?", (cur,), one=True)
+        if not row or row["root"]:
+            break
+        parts.append(row["name"])
+        cur, n = row["parent"], n + 1
+    return "/".join(reversed(parts))
+
+
+def _od_eligible(name: str, size: int, s: dict) -> bool:
+    ext = Path(name).suffix.lower()
+    if name.startswith(("~$", ".")) or ext in BLOCK_EXT or ext in MEDIA_EXT or size <= 0 or size > MAX_FILE:
+        return False
+    if ext in IMG_EXT:
+        return _flag(s, "od_photos", False)
+    return ext in DOC_EXT
+
+
+def _od_skipped(item_id: str, s: dict) -> bool:
+    skip = {x.lower().strip("/ ") for x in _lines(s.get("od_skip"))}
+    if not skip:
+        return False
+    path = _od_path(item_id).lower()
+    segs = path.split("/")[:-1]
+    return any(x in segs or path.startswith(x + "/") for x in skip)
+
+
+def _od_folders(s: dict) -> list[str]:
+    return [x.strip().strip("/") for x in _lines(s.get("od_folders")) if x.strip().strip("/")] or [""]
+
+
+async def _od_delta(folder: str, s: dict) -> dict:
+    """Aenderungen seit dem letzten Mal holen (beim ersten Mal: alle Dateien des Ordners)."""
+    key = f"od_delta:{folder}"
+    first = not _kv_get(key)
+    url = _kv_get(key) or (f"{OD_GRAPH}/me/drive/root/delta" if not folder else
+                           f"{OD_GRAPH}/me/drive/root:/{_quote(folder, safe='/')}:/delta")
+    seen_new = changed = gone = 0
+    take_old = _flag(s, "od_existing", True)
+    pages = 0
+    while url and pages < 400:
+        try:
+            j = await _od_get(url)
+        except LookupError:
+            _kv_set(key, "")
+            url, first = (f"{OD_GRAPH}/me/drive/root/delta" if not folder else f"{OD_GRAPH}/me/drive/root:/{_quote(folder, safe='/')}:/delta"), False
+            continue
+        pages += 1
+        for it in j.get("value") or []:
+            iid = it.get("id")
+            if not iid:
+                continue
+            if "deleted" in it:
+                row = _q("SELECT file_id FROM od_items WHERE id=?", (iid,), one=True)
+                if row and row.get("file_id"):
+                    await _od_forget_file(row["file_id"])
+                    gone += 1
+                _q("DELETE FROM od_items WHERE id=?", (iid,))
+                continue
+            par = (it.get("parentReference") or {}).get("id", "")
+            is_folder = 1 if ("folder" in it or "package" in it) else 0
+            is_root = 1 if "root" in it else 0
+            ctag = it.get("cTag") or it.get("eTag") or ""
+            old = _q("SELECT ctag, state, file_id FROM od_items WHERE id=?", (iid,), one=True)
+            _q("""INSERT INTO od_items(id, parent, name, folder, root, size, ctag, mtime, url) VALUES(?,?,?,?,?,?,?,?,?)
+                  ON CONFLICT(id) DO UPDATE SET parent=excluded.parent, name=excluded.name, folder=excluded.folder, root=excluded.root,
+                  size=excluded.size, mtime=excluded.mtime, url=excluded.url""",
+               (iid, par, it.get("name", ""), is_folder, is_root, int(it.get("size") or 0), old["ctag"] if old else "",
+                it.get("lastModifiedDateTime", ""), it.get("webUrl", "")))
+            if is_folder or "file" not in it:
+                continue
+            if old and old.get("ctag") == ctag:
+                continue
+            if not _od_eligible(it.get("name", ""), int(it.get("size") or 0), s) or _od_skipped(iid, s):
+                _q("UPDATE od_items SET ctag=?, state='übersprungen' WHERE id=?", (ctag, iid))
+                continue
+            if first and not old and not take_old:
+                _q("UPDATE od_items SET ctag=?, state='alt' WHERE id=?", (ctag, iid))
+                continue
+            _q("UPDATE od_items SET ctag=?, state='neu', tries=0 WHERE id=?", (ctag, iid))
+            if old:
+                changed += 1
+            else:
+                seen_new += 1
+        url = j.get("@odata.nextLink")
+        if j.get("@odata.deltaLink"):
+            _kv_set(key, j["@odata.deltaLink"])
+            break
+        if not url:
+            break
+    return {"neu": seen_new, "geaendert": changed, "geloescht": gone}
+
+
+async def _od_forget_file(fid: int) -> None:
+    f = _q("SELECT origin FROM files WHERE id=?", (fid,), one=True)
+    if f and f.get("origin") == "onedrive":  # nur, was aus OneDrive kam (eigene Uploads bleiben)
+        await files_del(fid)
+
+
+async def _od_wait_file(fid: int, limit: float = 600.0) -> None:
+    """Eine Datei nach der anderen: warten, bis Jarvis sie gelesen hat (schont KI-Kontingent)."""
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        f = _q("SELECT status FROM files WHERE id=?", (fid,), one=True)
+        if not f or f["status"] != "verarbeite":
+            return
+        await asyncio.sleep(3)
+
+
+async def od_sync(force: bool = False) -> dict:
+    s = _secrets_load()
+    if not _od_ready(s):
+        return {}
+    if not force and not _flag(s, "od_learn", True):
+        return {}
+    if _od_state["running"]:
+        return {"läuft": 1}
+    _od_state.update(running=True, error="")
+    out = {"neu": 0, "geaendert": 0, "geloescht": 0, "gelernt": 0}
+    try:
+        cfg = "|".join(_od_folders(s))
+        if _kv_get("od_cfg") != cfg:  # andere Ordner gewaehlt: Abgleich neu aufsetzen (Gelerntes bleibt)
+            for k in _q("SELECT k FROM kv WHERE k LIKE 'od_delta:%'"):
+                _q("DELETE FROM kv WHERE k=?", (k["k"],))
+            _kv_set("od_cfg", cfg)
+        for folder in _od_folders(s):
+            try:
+                d = await _od_delta(folder, s)
+            except RuntimeError as exc:
+                if "404" in str(exc):
+                    raise RuntimeError(f"Ordner „{folder}“ gibt es in OneDrive nicht") from exc
+                raise
+            for k, v in d.items():
+                out[k] += v
+        per_run = max(1, min(200, int(float(s.get("od_per_run") or 20))))
+        todo = [r for r in _q("SELECT * FROM od_items WHERE state='neu' AND folder=0 ORDER BY mtime DESC LIMIT ?", (per_run * 3,))]
+        for row in todo:
+            if out["gelernt"] >= per_run:
+                break
+            if _od_skipped(row["id"], s):
+                _q("UPDATE od_items SET state='übersprungen' WHERE id=?", (row["id"],))
+                continue
+            try:
+                raw = await _od_download(row["id"])
+            except Exception as exc:  # noqa: BLE001
+                _q("UPDATE od_items SET tries=tries+1, state=CASE WHEN tries>=2 THEN 'fehler' ELSE 'neu' END WHERE id=?", (row["id"],))
+                _od_state["error"] = f"{row['name']}: {exc}"[:200]
+                continue
+            name = row["name"]
+            mime = _mimetypes.guess_type(name)[0] or "application/octet-stream"
+            r = _store_file(raw, name, mime, "onedrive", 1, row.get("url") or "")
+            fid = r.get("id")
+            if row.get("file_id") and row["file_id"] != fid:  # alte Fassung der Datei vergessen
+                await _od_forget_file(row["file_id"])
+            _q("UPDATE od_items SET state='ok', file_id=? WHERE id=?", (fid, row["id"]))
+            path = _od_path(row["id"])
+            if fid and not r.get("known"):
+                fact_add(f"„{name}“ liegt in OneDrive unter {path or name}.", "notiz", name, f"file:{fid}#n", "ok", unique_ref=True)
+                out["gelernt"] += 1
+                _od_state["sent"] += 1
+                await _od_wait_file(fid)
+    except Exception as exc:  # noqa: BLE001
+        _od_state["error"] = str(exc)[:300]
+        print(f"OneDrive: {exc}", flush=True)
+    finally:
+        _od_state.update(running=False, last=time.time())
+        _kv_set("od_last", {"t": time.time(), **out, "error": _od_state["error"]})
+    return out
+
+
+async def _od_loop() -> None:
+    await asyncio.sleep(90)
+    while True:
+        s = _secrets_load()
+        try:
+            if _od_ready(s) and _flag(s, "od_learn", True):
+                await od_sync()
+        except Exception as exc:  # noqa: BLE001
+            _od_state["error"] = str(exc)[:300]
+        interval = max(10, min(24 * 60, int(float(s.get("od_interval") or 60)))) * 60
+        if _q("SELECT 1 FROM od_items WHERE state='neu' LIMIT 1", one=True):
+            interval = min(interval, 10 * 60)
+        _od_wake.clear()
+        try:
+            await asyncio.wait_for(_od_wake.wait(), interval)
+        except asyncio.TimeoutError:
+            pass
+
+
+@app.get("/j/onedrive")
+async def onedrive_status():
+    s = _secrets_load()
+    counts = {r["state"] or "–": r["n"] for r in _q("SELECT state, COUNT(*) AS n FROM od_items WHERE folder=0 GROUP BY state")}
+    return JSONResponse({"connected": _od_ready(s), "account": _kv_get("od_account", ""), "running": _od_state["running"],
+                         "error": _od_state["error"], "last": _kv_get("od_last", {}), "counts": counts,
+                         "login": _od_state.get("login") or {}, "folders": _od_folders(s)}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/onedrive/sync")
+async def onedrive_sync_now():
+    if not _od_ready():
+        return JSONResponse({"ok": False, "msg": "OneDrive ist noch nicht verbunden."})
+    if _od_state["running"]:
+        return JSONResponse({"ok": True, "msg": "Läuft schon."})
+    asyncio.create_task(od_sync(force=True))
+    return JSONResponse({"ok": True, "msg": "Abgleich gestartet. Neue Dateien erscheinen nach und nach unter „Dateien“."})
+
+
+@app.post("/j/onedrive/disconnect")
+async def onedrive_disconnect():
+    s = _secrets_load()
+    s.pop("od_refresh_token", None)
+    _secrets_save(s)
+    _odtok.clear()
+    _od_state["login"] = {}
+    _kv_set("od_account", "")
+    return JSONResponse({"ok": True, "msg": "OneDrive getrennt. Gelerntes bleibt im Gedächtnis."})
+
+
+@_tool("onedrive_suchen", "In OneDrive nach Dateien suchen (Name und Inhalt), mit Pfad, Datum und Link",
+       {"suche": ("text", True, "Suchbegriff")}, "lesen")
+async def _t_onedrive_suchen(a, ctx):
+    if not _od_ready():
+        return {"fehler": "OneDrive ist nicht verbunden (Einstellungen > Verbindungen > OneDrive)."}
+    q = a["suche"].replace("'", "''")
+    j = await _od_get(f"/me/drive/root/search(q='{_quote(q, safe='')}')", {"$top": "25"})
+    out = []
+    for it in j.get("value") or []:
+        known = _q("SELECT file_id FROM od_items WHERE id=?", (it.get("id"),), one=True)
+        out.append({"id": it.get("id"), "name": it.get("name"), "ordner": "folder" in it,
+                    "pfad": _od_path(it["id"]) if known else (it.get("parentReference") or {}).get("path", "").replace("/drive/root:", ""),
+                    "geaendert": it.get("lastModifiedDateTime", "")[:10], "groesse_kb": int(it.get("size") or 0) // 1024,
+                    "link": it.get("webUrl", ""), "im_gedaechtnis": bool(known and known.get("file_id"))})
+    return {"treffer": out}
+
+
+@_tool("onedrive_lernen", "Eine Datei aus OneDrive jetzt einlesen und ins Gedächtnis aufnehmen (id aus onedrive_suchen)",
+       {"id": ("text", True, "OneDrive-Datei-ID")}, "normal")
+async def _t_onedrive_lernen(a, ctx):
+    if not _od_ready():
+        return {"fehler": "OneDrive ist nicht verbunden."}
+    it = await _od_get(f"/me/drive/items/{_quote(a['id'], safe='!')}")
+    if "file" not in it:
+        return {"fehler": "Das ist ein Ordner. Bitte eine einzelne Datei nennen."}
+    size = int(it.get("size") or 0)
+    if size > MAX_FILE:
+        return {"fehler": f"Die Datei ist größer als {MAX_FILE_MB} MB."}
+    raw = await _od_download(it["id"])
+    r = _store_file(raw, it.get("name", "datei"), _mimetypes.guess_type(it.get("name", ""))[0] or "application/octet-stream",
+                    "onedrive", 1, it.get("webUrl", ""))
+    _q("""INSERT INTO od_items(id, parent, name, size, ctag, mtime, url, file_id, state) VALUES(?,?,?,?,?,?,?,?, 'ok')
+          ON CONFLICT(id) DO UPDATE SET file_id=excluded.file_id, ctag=excluded.ctag, state='ok'""",
+       (it["id"], (it.get("parentReference") or {}).get("id", ""), it.get("name", ""), size, it.get("cTag") or it.get("eTag") or "",
+        it.get("lastModifiedDateTime", ""), it.get("webUrl", ""), r.get("id")))
+    return {"ergebnis": f"„{it.get('name')}“ wird eingelesen und kommt ins Gedächtnis.", "datei_id": r.get("id")}
+
+
+@app.on_event("startup")
+async def _start_onedrive() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _od_init()
+    asyncio.create_task(_od_loop())
+
+
+# Die Seiten oben stehen hinter der Weltblick-Auffangseite ("/{path:path}"): davor einsortieren, sonst antwortet GET mit 404
+for _r in [r for r in app.router.routes if getattr(r, "path", "").startswith("/j/onedrive")]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+_bg_wrap("od_sync", lambda *a, **kw: "OneDrive abgleichen und lernen", keep="auto",
+         quiet=lambda a, kw, r: not (r or {}).get("gelernt") and not (r or {}).get("geloescht"),
+         summary=lambda a, kw, r: f"{(r or {}).get('gelernt', 0)} Dateien gelernt, {(r or {}).get('geaendert', 0)} geändert, "
+                                  f"{(r or {}).get('geloescht', 0)} gelöscht.",
+         on_cancel=lambda a, kw: {})
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}
