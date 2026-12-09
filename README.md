@@ -312,7 +312,7 @@ Läuft rund um die Uhr, braucht kein KVM und keinen PC.
    curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh | bash
    ```
    Das Skript lädt das Kernel-Modul *binder* (bleibt nach Neustart) und richtet den Umschalter ein. **Standard ist kein Handy:**
-   Du legst im HUD unter *Handys* bis zu 5 an (oder „Lege ein Android-Handy an“), jedes lässt sich ganz löschen, auch das erste.
+   Du legst im HUD unter *Geräte* bis zu 5 an (oder „Lege ein Android-Handy an“), jedes lässt sich ganz löschen, auch das erste.
    ADB ist nur intern erreichbar, nicht aus dem Internet. Apps und Daten liegen in `/var/lib/jarvis-android*` und bleiben bei AMP-Neustarts und Updates erhalten.
 3. Eine Minute warten. Im HUD: **Funktionen → Android**. Der Reiter **Server** zeigt Schritt für Schritt, was fertig ist, und prüft selbst nach.
 
@@ -320,7 +320,7 @@ Das Skript richtet auch den **Umschalter** ein (kleiner Systemdienst `jarvis-and
 Android-Version und die Bildschirmgröße umstellen, ohne dass du wieder root brauchst. Wer das Skript vor dieser Version
 ausgeführt hat: einmal **Update** in AMP klicken und den Befehl aus Schritt 2 noch einmal ausführen (Apps und Daten bleiben).
 
-**Mehrere Handys (bis 5):** Oben im Fenster wählst du das Handy, unter *Handys* legst du neue an (eigene Android-Version,
+**Mehrere Handys (bis 5):** Oben im Fenster wählst du das Handy, unter *Geräte* legst du neue an (eigene Android-Version,
 eigener Name), schaltest sie aus und ein, setzt sie zurück oder löschst sie. Jedes Handy hat eigene Apps, Daten, Bildschirm und Tests.
 **Zurücksetzen** löscht alle Apps, Daten, Einstellungen und Testberichte genau dieses Handys (alle Versionen) und startet es frisch, die anderen
 bleiben unverändert. Jedes Handy braucht etwa 1,5–2 GB Arbeitsspeicher. Für weitere Handys das Einrichtungs-Skript einmal neu ausführen
@@ -340,7 +340,7 @@ bis du es wieder einschaltest. Eingerichtet vom Einrichtungs-Skript (systemd-Tim
   `prüfe Netzwerk`, `prüfe nicht Fehler`, `foto`, `schließe Einstellungen`, `schließe alle`, `zufall Einstellungen 50`.
   Dazu Runden oder Minuten (z. B. 8 Stunden), Pause und was bei Fehlern passiert. Jarvis zählt Runden, Fehler und App-Abstürze
   (aus dem Android-Absturzprotokoll) und legt einen Bericht mit Fotos an. Bei jeder App gibt es unter *Apps* einen Knopf „Test“.
-- *Handys*: bis zu 5 Handys anlegen, ein-/ausschalten, umbenennen, zurücksetzen. **Android-Version** (11 bis 15) und **Bildschirm** (Handy, Handy HD, Handy lang, Tablet, Tablet quer oder eigene Größe)
+- *Geräte*: bis zu 5 Handys anlegen, ein-/ausschalten, umbenennen, zurücksetzen. **Android-Version** (11 bis 15) und **Bildschirm** (Handy, Handy HD, Handy lang, Tablet, Tablet quer oder eigene Größe)
   umstellen. Jede Version hat eigene Apps und Daten, beim Zurückwechseln ist alles wieder da. Umstellen dauert 1 bis 5 Minuten.
 - *Apps*: aus F-Droid installieren (Name oder Paket), **Aurora Store** (Play-Store-Apps ohne Google-Konto), eigene APK hochladen. Öffnen, fragen, umbenennen, entfernen.
 - *Mitteilungen*: Benachrichtigungen aller Apps.
@@ -398,10 +398,10 @@ Nach einem AMP-**Update** holt er das neue Container-Abbild und den neuen Agente
 **Fenster „Windows“** (Funktionen → Windows, oder „Zeig mir den Windows-PC 2“):
 - *Bildschirm*: Live-Bild, Maus (links/rechts), Mausrad, Tastatur direkt (echte Tastencodes, deutsche Tastatur passt),
   Strg+V fügt die Zwischenablage ein, Knöpfe für Strg+Alt+Entf, Start, Alt+Tab, Alt+F4, Vollbild. Offene Fenster, Jarvis fragen.
-- *Programme*: Suchen und installieren (winget, bei LTSC/Server Chocolatey), eigene .msi/.exe hochladen, Startmenü, installierte Programme entfernen.
+- *Apps*: Suchen und installieren (winget, bei LTSC/Server Chocolatey), eigene .msi/.exe hochladen, Startmenü, installierte Programme entfernen.
 - *Tests*: Langzeittests je PC mit Schritten wie `öffne Editor`, `klicke Speichern`, `schreibe Hallo`, `taste alt+f4`, `prüfe Gespeichert`,
   `befehl Get-Date`, `foto`. Jarvis zählt Runden, Fehler und Abstürze (Windows-Ereignisprotokoll) und hebt Fotos auf.
-- *Einstellungen*: Status, Testzeit übrig, Ein/Aus/Neustart, Name, Windows-Version (jede Version hat eigene Platte), RAM, Kerne, Platte, Auflösung, Sprache.
+- *Geräte*: Liste aller PCs (anzeigen, ein/aus, zurücksetzen, löschen), Status, Testzeit übrig, Ein/Aus/Neustart, Name, Windows-Version (jede Version hat eigene Platte), RAM, Kerne, Platte, Auflösung, Sprache.
   **Zurücksetzen löscht alles von diesem PC** (alle Versionen, geteilter Ordner) und installiert neu.
 
 **Per Sprache (ohne Fenster):**

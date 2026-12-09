@@ -3,11 +3,11 @@
 # Einmalig als root ausfuehren (SSH oder Konsole des Hosters):
 #   curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh | bash
 # Nochmal ausfuehren ist harmlos (aktualisiert nur, Apps und Daten bleiben).
-# Danach stellt Jarvis Android-Version und Bildschirmgroesse selbst um (HUD: Android > Handys), ueber den hier
+# Danach stellt Jarvis Android-Version und Bildschirmgroesse selbst um (HUD: Android > Geraete), ueber den hier
 # installierten Umschalter /usr/local/sbin/jarvis-android-ctl (systemd, wartet auf <Jarvis-Daten>/ctl/android/request).
 # Jarvis muss dabei laufen (AMP-Instanz gestartet): Das Skript sucht den Jarvis-Prozess und findet so den Auftragsordner,
 # auch wenn AMP Jarvis in einem Container laufen laesst.
-# Standard: kein Handy. Handys (bis 5) legt Jarvis an (HUD: Android > Handys); jedes laesst sich ganz loeschen.
+# Standard: kein Handy. Handys (bis 5) legt Jarvis an (HUD: Android > Geraete); jedes laesst sich ganz loeschen.
 set -euo pipefail
 NAME=jarvis-android
 LEGACY=/var/lib/jarvis-android-ctl
@@ -322,7 +322,7 @@ systemctl enable --now jarvis-android-ctl.path >/dev/null 2>&1 || echo "  Hinwei
 echo "  Umschalter ist eingerichtet."
 
 echo "[3/3] Vorhandene Handys"
-# Standard: kein Handy. Angelegt werden Handys im HUD (Android > Handys). Schon angelegte laufen weiter (Daten bleiben).
+# Standard: kein Handy. Angelegt werden Handys im HUD (Android > Geraete). Schon angelegte laufen weiter (Daten bleiben).
 [[ ! -f /etc/jarvis-android.env && -d /var/lib/jarvis-android ]] && printf 'VER=13.0.0\nW=720\nH=1280\nDPI=320\n' > /etc/jarvis-android.env   # sehr alte Einrichtung ohne Einstellungsdatei
 had=0; fail=0
 for i in 1 2 3 4 5; do
@@ -340,4 +340,4 @@ if (( fail )); then
   exit 1
 fi
 if (( had )); then echo "Fertig. Deine Handys laufen wieder. Im Jarvis-HUD: Funktionen > Android."
-else echo "Fertig. Noch kein Handy angelegt. Im Jarvis-HUD: Funktionen > Android > Handys > \"Anlegen\" (oder sag: \"Lege ein Android-Handy an\")."; fi
+else echo "Fertig. Noch kein Handy angelegt. Im Jarvis-HUD: Funktionen > Android > Geraete > \"Anlegen\" (oder sag: \"Lege ein Android-Handy an\")."; fi
