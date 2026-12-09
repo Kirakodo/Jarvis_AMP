@@ -13723,7 +13723,23 @@ async def hud_presets_del(name: str):
 # =====================================================================
 import collections as _collections
 
-AS_DEFAULTS = {"agent": True, "tone": "auto", "steps": 6, "music": "spotify", "voice_id": True, "summary": True}
+AS_DEFAULTS = {"agent": True, "tone": "auto", "steps": 6, "music": "spotify", "fx_quality": "beste", "voice_id": True, "summary": True}
+MUSIC_SERVICES = [["spotify", "Spotify"], ["youtube", "YouTube (Browser)"], ["fxchain", "YouTube im FXChainPlayer"]]
+FX_QUALITIES = [["beste", "Beste"], ["gut", "Gut (bis 160 kbit/s)"], ["spar", "Sparsam (kleinste Datei)"]]
+_FX_WORDS = ("fxchain", "fx chain", "fxchainplayer", "fxchain player", "fx chain player", "dem player", "den player", "player")
+
+
+def _music_args(a: dict) -> dict:
+    """Musik-Wunsch fuer den PC: YouTube laeuft im FXChainPlayer, wenn das eingestellt ist (Spotify bleibt Spotify)."""
+    s = _as_settings()
+    svc = _pc_norm(str(a.get("dienst") or "")) or s["music"]
+    if svc in _FX_WORDS or "fxchain" in svc.replace(" ", ""):
+        svc = "fxchain"
+    elif svc.startswith("youtube"):
+        svc = "fxchain" if s["music"] == "fxchain" else "youtube"
+    elif svc not in ("spotify", "youtube", "fxchain"):
+        svc = s["music"]
+    return {**a, "dienst": svc, "qualitaet": s.get("fx_quality", "beste")}
 
 
 def _as_settings() -> dict:
@@ -14269,8 +14285,124 @@ def _pc_volume(percent: float) -> dict:
     return {"ok": True, "lautstaerke": pct}
 
 
-def _pc_music(query: str, service: str) -> dict:
+# ---------------- PC: Musik im FXChainPlayer ----------------
+# FXChainPlayer (github.com/akustikrausch/FXChainPlayer-Releases) spielt nur eigene Dateien/Streams durch seine
+# Effektkette (EQ, VST3, Lautheit …). Darum: Lied auf YouTube suchen, nur den Ton mit yt-dlp holen (Zwischenspeicher
+# ~/.openjarvis/musik-cache) und die Datei im FXChainPlayer öffnen. Spotify geht nicht (Kopierschutz, kein Eingang).
+FX_CACHE = Path.home() / ".openjarvis" / "musik-cache"
+FX_FORMATS = {"beste": "bestaudio[ext=m4a]/bestaudio",
+              "gut": "bestaudio[ext=m4a][abr<=160]/bestaudio[abr<=160]/bestaudio[ext=m4a]/bestaudio",
+              "spar": "worstaudio[ext=m4a]/worstaudio"}
+
+
+def _fx_exe() -> str | None:
+    """FXChainPlayer.exe finden: pc-apps.json, übliche Installationsordner, Startmenü-Verknüpfung."""
+    for n, path in _pc_custom_apps().items():
+        if "fxchain" in _pc_norm(n).replace(" ", "") and Path(path).exists():
+            return path
+    if os.name != "nt":
+        app = Path("/Applications/FXChainPlayer.app/Contents/MacOS/FXChainPlayer")
+        return str(app) if app.exists() else None
+    for env in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        base = os.environ.get(env)
+        if not base:
+            continue
+        for sub in ("", "Programs"):
+            for p in (Path(base) / sub).glob("FXChain*/FXChainPlayer*.exe"):
+                if "unins" not in p.name.lower():
+                    return str(p)
+    for lnk in _pc_shortcuts():
+        if lnk.suffix.lower() == ".lnk" and "fxchain" in lnk.stem.lower().replace(" ", ""):
+            try:
+                r = _subprocess.run(["powershell", "-NoProfile", "-Command",
+                                     "(New-Object -ComObject WScript.Shell).CreateShortcut($args[0]).TargetPath", str(lnk)],
+                                    capture_output=True, timeout=15, creationflags=0x08000000)
+                t = r.stdout.decode("utf-8", "replace").strip()
+                if t and Path(t).exists():
+                    return t
+            except (OSError, _subprocess.SubprocessError):
+                pass
+    return None
+
+
+def _fx_ytdlp():
+    try:
+        import yt_dlp  # noqa: PLC0415
+        return yt_dlp
+    except ImportError:
+        pass
+    r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp"], capture_output=True, timeout=120,
+                        creationflags=0x08000000 if os.name == "nt" else 0)
+    if r.returncode != 0:
+        raise RuntimeError("yt-dlp ließ sich nicht installieren: " + r.stderr.decode("utf-8", "replace")[-200:])
+    import importlib  # noqa: PLC0415
+    importlib.invalidate_caches()
+    import yt_dlp  # noqa: PLC0415
+    return yt_dlp
+
+
+def _fx_cache_trim(keep: int = 40, max_mb: int = 800) -> None:
+    try:
+        files = sorted((p for p in FX_CACHE.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    total = 0
+    for i, p in enumerate(files):
+        total += p.stat().st_size
+        if i >= keep or total > max_mb * 1024 * 1024:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
+def _fx_fetch(query: str, quality: str) -> tuple[Path, str]:
+    """Ton des ersten YouTube-Treffers holen (Link oder Suche). Gibt Datei und Titel zurück."""
+    yt_dlp = _fx_ytdlp()
+    FX_CACHE.mkdir(parents=True, exist_ok=True)
+    src = query if _re.match(r"^https?://", query) else "ytsearch1:" + query
+    opts = {"format": FX_FORMATS.get(quality, FX_FORMATS["beste"]), "outtmpl": str(FX_CACHE / f"%(id)s-{quality}.%(ext)s"),
+            "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True, "overwrites": False, "socket_timeout": 20}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(src, download=True)
+        if info and info.get("entries"):
+            info = info["entries"][0] if info["entries"] else None
+        if not info:
+            raise RuntimeError(f"Auf YouTube nichts zu „{query}“ gefunden")
+        f = Path(ydl.prepare_filename(info))
+    if not f.exists():
+        hits = sorted(FX_CACHE.glob(f"{info.get('id')}-{quality}.*"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not hits:
+            raise RuntimeError("Der Download hat keine Datei ergeben")
+        f = hits[0]
+    os.utime(f)
+    _fx_cache_trim()
+    return f, str(info.get("title") or query)
+
+
+def _pc_fxchain(query: str, quality: str) -> dict:
+    exe = _fx_exe()
+    if not exe:
+        raise RuntimeError("FXChainPlayer ist am PC nicht installiert oder nicht gefunden. Pfad in ~/.openjarvis/pc-apps.json "
+                           "eintragen: {\"FXChainPlayer\": \"C:\\…\\FXChainPlayer.exe\"}")
+    if not query:  # nur „Musik an“: Player starten bzw. weiterspielen
+        _subprocess.Popen([exe], stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
+        return {"ok": True, "dienst": "FXChainPlayer"}
+    f, title = _fx_fetch(query, quality)
+    _subprocess.Popen([exe, str(f)], stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
+    return {"ok": True, "dienst": "FXChainPlayer", "titel": title, "qualitaet": quality, "datei": f.name}
+
+
+def _pc_music(query: str, service: str, quality: str = "beste") -> dict:
     q = (query or "").strip()
+    if service == "fxchain":
+        try:
+            return _pc_fxchain(q, quality)
+        except Exception as exc:  # noqa: BLE001 - lieber im Browser abspielen als gar nicht
+            if not q:
+                return {"fehler": str(exc)[:300]}
+            res = _pc_music(q, "youtube")
+            return {**res, "hinweis": f"FXChainPlayer ging nicht ({str(exc)[:200]}), läuft stattdessen im Browser."}
     if not q:
         return _pc_media("play")
     if service == "youtube":
@@ -14399,7 +14531,7 @@ def _pc_do(action: str, a: dict) -> dict:
     if action == "volume":
         return _pc_volume(float(a.get("prozent", 30)))
     if action == "music":
-        return _pc_music(str(a.get("suche", "")), str(a.get("dienst", "spotify")))
+        return _pc_music(str(a.get("suche", "")), str(a.get("dienst", "spotify")), str(a.get("qualitaet", "beste")))
     if action == "scripts":
         return {"skripte": [p.name for p in _pc_scripts()], "ordner": str(PC_SCRIPT_DIR)}
     if action == "script":
@@ -14603,6 +14735,9 @@ async def _t_conv_sum(a, ctx):
 # ---------------- Werkzeuge: PC ----------------
 def _pc_tool(name, desc, params, risk, action, ask=None):
     async def fn(a, ctx, _act=action):
+        if _act == "music":
+            a = _music_args(a)
+            return await pc_call(ctx.get("dev", "?"), _act, a, timeout=150 if a["dienst"] == "fxchain" else 25)
         return await pc_call(ctx.get("dev", "?"), _act, a, timeout=40 if _act in ("script", "screen") else 25)
     _tool(name, desc, params, risk, "pc", group="PC")(fn)
     if ask:
@@ -14618,7 +14753,7 @@ _pc_tool("pc_link", "Webseite am PC im Browser öffnen", {"url": ("text", True, 
 _pc_tool("pc_medien", "Medien am PC steuern: play, pause, next, prev, stop, mute, lauter, leiser", {"aktion": ("text", True, ""),
          "schritte": ("ganz", False, "bei lauter/leiser, je 2 %")}, "normal", "media")
 _pc_tool("pc_lautstaerke", "Lautstärke am PC auf Prozent setzen", {"prozent": ("zahl", True, "")}, "normal", "volume")
-_pc_tool("pc_musik", "Musik am PC abspielen (Suche nach Lied, Künstler, Playlist). dienst: spotify oder youtube",
+_pc_tool("pc_musik", "Musik am PC abspielen (Suche nach Lied, Künstler, Playlist). dienst: spotify, youtube oder fxchain (YouTube-Lied im FXChainPlayer); leer = Einstellung",
          {"suche": ("text", False, ""), "dienst": ("text", False, "")}, "normal", "music")
 _pc_tool("pc_skripte", "Eigene Skripte am PC auflisten", {}, "lesen", "scripts")
 _pc_tool("pc_skript", "Eigenes Skript am PC ausführen (aus dem Ordner .openjarvis/skripte)", {"name": ("text", True, "")}, "kritisch", "script",
@@ -14659,7 +14794,8 @@ def _as_cat() -> list:
     return [("as:agent", "Werkzeuge: Werkzeuge im Gespräch benutzen", "bool", None),
             ("as:tone", "Werkzeuge: Tonfall", "sel", [["auto", "Automatisch"]] + [[k, k.capitalize()] for k in TONES]),
             ("as:steps", "Werkzeuge: Höchstens Werkzeuge je Anfrage", "num", (1, 12)),
-            ("as:music", "Werkzeuge: Musik am PC über", "sel", [["spotify", "Spotify"], ["youtube", "YouTube"]]),
+            ("as:music", "Werkzeuge: Musik am PC über", "sel", MUSIC_SERVICES),
+            ("as:fx_quality", "Werkzeuge: Qualität im FXChainPlayer", "sel", FX_QUALITIES),
             ("as:voice_id", "Werkzeuge: Sprecher an der Stimme erkennen", "bool", None),
             ("as:summary", "Werkzeuge: Lange Gespräche zusammenfassen", "bool", None)]
 
@@ -15427,7 +15563,7 @@ _R_MEDIA = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:mach\s+(?:die\s+)?)?(pause|paus
                        r"weiterspielen|musik weiterspielen|nächste[sr]? (?:lied|titel|song)|überspringen|vorherige[sr]? (?:lied|titel|song)|"
                        r"lauter|leiser|stumm|ton aus|ton an)[\s.!]*$", _re.I)
 _R_VOL = _re.compile(r"\blautstärke\b.*?\b(\d{1,3})\s*(?:%|prozent)", _re.I)
-_R_PLAY = _re.compile(r"^\s*(?:jarvis[\s,]*)?spiel\w*\s+(?:mir\s+)?(.+?)(?:\s+(?:auf|bei|über)\s+(spotify|youtube))?(?:\s+(?:am|auf dem) pc)?[\s.!]*$", _re.I)
+_R_PLAY = _re.compile(r"^\s*(?:jarvis[\s,]*)?spiel\w*\s+(?:mir\s+)?(.+?)(?:\s+(?:auf|bei|über|im|in)\s+(spotify|youtube(?: music)?|fx ?chain(?: ?player)?|de[mn] player))?(?:\s+(?:am|auf dem) pc)?[\s.!]*$", _re.I)
 _R_SCREEN = _re.compile(r"\b(screenshot|bildschirmfoto|was (ist|steht|siehst du) auf (meinem |dem )?bildschirm|"
                         r"(fass\w*|beschreib\w*|lies)\b.*\bbildschirm)\b", _re.I)
 _R_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:starte|öffne)\s+(?:mir\s+)?(?:das\s+programm\s+|die\s+app\s+|den\s+|die\s+|das\s+)?(.+?)(?:\s+auf)?(?:\s+am pc)?[\s.!]*$", _re.I)
@@ -15567,8 +15703,9 @@ async def _pc_intent(text: str, low: str, dev: str) -> dict | None:
         q = m.group(1).strip()
         if _pc_norm(q) in ("musik", "was", "etwas", "ein lied", "irgendwas"):
             q = ""
-        svc = (m.group(2) or _as_settings()["music"]).lower()
-        return await _tool_say(dev, "pc_musik", {"suche": q, "dienst": svc}, f"Läuft{(' auf ' + svc.capitalize()) if q else ''}.")
+        svc = _music_args({"dienst": m.group(2) or ""})["dienst"]
+        name = {"fxchain": " im FXChainPlayer", "youtube": " auf YouTube", "spotify": " auf Spotify"}.get(svc, "")
+        return await _tool_say(dev, "pc_musik", {"suche": q, "dienst": svc}, f"Läuft{name if q else ''}.")
     m = _R_CLOSE.match(text)
     if m and not _NOT_APP.search(low) and (low.startswith(("schließ", "beende", "jarvis, schließ", "jarvis schließ")) or low.rstrip(".! ").endswith(" zu")):
         return await _tool_say(dev, "pc_schliessen", {"name": m.group(1)}, "Geschlossen.")
@@ -15768,7 +15905,9 @@ async def assist_settings_put(request: Request):
             s[k] = bool(v)
         elif k == "tone" and v in ("auto", *TONES):
             s[k] = v
-        elif k == "music" and v in ("spotify", "youtube"):
+        elif k == "music" and v in ("spotify", "youtube", "fxchain"):
+            s[k] = v
+        elif k == "fx_quality" and v in ("beste", "gut", "spar"):
             s[k] = v
         elif k == "steps":
             try:

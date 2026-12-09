@@ -287,6 +287,7 @@ Jedes Werkzeug kann auf Sofort, Nachfragen oder Gesperrt gestellt werden.
 | „Schließ Spotify“ | Programm schließen (mit Rückfrage) |
 | „Öffne den Ordner Downloads“, „Öffne Steuer 2025.pdf“ | Datei oder Ordner suchen (Desktop, Dokumente, Downloads, Bilder, Musik, Videos, OneDrive) und öffnen |
 | „Spiel Queen“, „Spiel Jazz auf YouTube“, „Pause“, „Nächstes Lied“, „Lauter“, „Lautstärke 30 Prozent“ | Musik und Medien |
+| „Spiel Thunderstruck im FXChainPlayer“ | Lied von YouTube im FXChainPlayer (mit deinem EQ/Effekten) |
 | „Was ist auf meinem Bildschirm?“, „Fasse meinen Bildschirm zusammen“ | Bildschirmfoto, die Bild-KI beschreibt und fasst zusammen |
 | „Führe das Skript Backup aus“ | eigenes Skript (mit Rückfrage) |
 | „Starte den Weltblick neu“, „Starte Jarvis neu“ | Dienst neu starten (mit Rückfrage) |
@@ -295,6 +296,14 @@ Jedes Werkzeug kann auf Sofort, Nachfragen oder Gesperrt gestellt werden.
 Eigene Skripte (.ps1, .bat, .cmd, .py) kommen am PC in den Ordner `.openjarvis\skripte` im Benutzerordner. Programme, die Jarvis
 nicht findet, trägst du in `.openjarvis\pc-apps.json` ein, z. B. `{"Mein Spiel": "D:\\Spiele\\spiel.exe"}`.
 Spotify öffnet die Suche (ein Tipp spielt ab), YouTube spielt den ersten Treffer direkt.
+
+**FXChainPlayer:** Ist [FXChainPlayer](https://github.com/akustikrausch/FXChainPlayer-Releases) am PC installiert, stellst du
+im HUD unter **Werkzeuge → Einstellungen → Musik am PC über** „YouTube im FXChainPlayer“ ein. Dann holt Jarvis bei „Spiel …“
+(und bei „… auf YouTube“) nur den Ton des ersten YouTube-Treffers (yt-dlp, wird beim ersten Mal selbst installiert, Zwischenspeicher
+`.openjarvis\musik-cache`, höchstens 40 Lieder/800 MB) und öffnet ihn im FXChainPlayer. Klang, EQ, Effekte und Lautheit stellst du
+im Player ein, die Download-Qualität unter **Qualität im FXChainPlayer** (Beste, Gut, Sparsam). „… auf Spotify“ bleibt in Spotify:
+Spotify kann nicht durch den Player laufen (Kopierschutz). Findet Jarvis den Player nicht, trag ihn in `.openjarvis\pc-apps.json`
+ein (`{"FXChainPlayer": "C:\\Pfad\\FXChainPlayer.exe"}`); bis dahin läuft das Lied im Browser.
 
 **Routinen:** Ein Satz löst mehrere Aktionen aus. Vorhanden: „Guten Morgen“ (Briefing) und „Gute Nacht“ (Termine morgen).
 „Erstelle eine Routine Feierabend: Licht im Wohnzimmer aus, Spiele Jazz, Wetter“, „Füge zur Routine Guten Morgen hinzu:
