@@ -9517,10 +9517,15 @@ def _build_graph() -> dict:  # noqa: F811
         print(f"[Gehirn] Gedaechtnis nicht lesbar: {exc}", flush=True)
         return g
     try:
-        rows = _q("SELECT id, ts, kind, text, source, ref, topic, detail, about FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 50000")
+        rows = _q("SELECT id, ts, kind, text, source, ref, topic, detail, about, who, place, why FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 50000")
+    except Exception:  # noqa: BLE001  (noch ohne wer/wo/warum)
+        rows = None
+    try:
+        rows = rows if rows is not None else [{**dict(r), "who": None, "place": None, "why": None} for r in
+                                               _q("SELECT id, ts, kind, text, source, ref, topic, detail, about FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 50000")]
     except Exception as exc:  # noqa: BLE001  (alte Datenbank ohne topic/detail/about)
         print(f"[Gehirn] ohne Themen-Spalten: {exc}", flush=True)
-        rows = [{**dict(r), "topic": None, "detail": None, "about": None}
+        rows = [{**dict(r), "topic": None, "detail": None, "about": None, "who": None, "place": None, "why": None}
                 for r in _q("SELECT id, ts, kind, text, source, ref FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 50000")]
     rows = [{**dict(r), "text": str(r["text"] or "")} for r in rows]
     files: dict = {}
@@ -9651,9 +9656,13 @@ def _build_graph() -> dict:  # noqa: F811
             return topics[k]
         ti = by_label.get(name.lower())
         if ti is None:
-            ti = add("t:" + k, name, "person" if kind == "person" else "thema")
+            ti = add("t:" + k, name, "person" if kind == "person" or k in who_keys else "thema")
         topics[k] = ti
         return ti
+
+    # Wer als "who" genannt wird, ist eine Person (auch wenn das Thema zuerst als Ding auftaucht)
+    who_keys = {_tkey(p) for r in rows for p in str(r.get("who") or "").split(",") if p.strip()}
+    sleep_ids = {r["id"] for r in rows if str(r.get("ref") or "").startswith("sleep:")}
 
     shown = 0
     later = []
@@ -9687,8 +9696,10 @@ def _build_graph() -> dict:  # noqa: F811
                 low = title.lower()
                 tname = next((topics_name for k in known_keys if k in low for topics_name in [_known_map_cache.get(k, title)]), title)
                 tdetail = ("Termin " + _re.sub(r"\s*\(Kalender[^)]*\)", "", r["text"].split("“", 1)[-1]).strip(" .")) if m2 else r["text"]
+            anchor = None
             if tname:
                 ti = topic(tname, r["kind"])
+                anchor = ti
                 link(parent, ti, 1.2)
                 if r["about"]:
                     link(ti, topic(r["about"], "fakt"), 1.2)
@@ -9696,10 +9707,22 @@ def _build_graph() -> dict:  # noqa: F811
                 fts[r["id"]] = r["ts"]
             elif shown < GRAPH_MAX_FACTS:
                 typ = {"person": "person", "datei": "ding", "foto": "ding", "projekt": "thema"}.get(r["kind"], "erinnerung")
-                fi = add("f:" + str(r["id"]), r["text"], typ, f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}", r["ts"], r["kind"] or "")
+                fi = add("f:" + str(r["id"]), r["text"], typ, f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}"
+                         + (f"\nWarum: {r['why']}" if r.get("why") else ""), r["ts"], r["kind"] or "")
+                anchor = fi
                 link(parent, fi, 1.0)
                 later.append((fi, r["text"], None))
                 shown += 1
+            if anchor is not None:  # wer / wo: Personen und Orte als eigene Knoten, alles dazu haengt dran
+                for pn in [p.strip() for p in str(r.get("who") or "").split(",") if 2 < len(p.strip()) < 50][:4]:
+                    link(anchor, topic(pn, "person"), 1.0)
+                pl = str(r.get("place") or "").strip()
+                if 2 < len(pl) < 60:
+                    pk = "o:" + _tkey(pl)
+                    if pk not in index:
+                        add(pk, pl, "thema", "Ort")
+                        nodes[index[pk]]["zone"] = "orte"
+                    link(anchor, index[pk], 1.0)
         except Exception as exc:  # noqa: BLE001  (ein kaputter Eintrag darf das Gehirn nicht leeren)
             print(f"[Gehirn] Eintrag {r.get('id')} übersprungen: {exc}", flush=True)
     for fid, f in files.items():  # auch gelernte Dateien ohne eigene Fakten (z. B. OneDrive) gehoeren ins Gehirn
@@ -9712,6 +9735,8 @@ def _build_graph() -> dict:  # noqa: F811
             if shown >= GRAPH_MAX_FACTS:
                 break
             newest = max((fts.get(k) or 0) for k in keys) or None
+            if any(k in sleep_ids for k in keys):
+                newest = None  # in der Schlafphase verfestigt: Langzeitgedaechtnis, nicht mehr Kurzzeit
             if len(keys) > 1:
                 di = add("fg:" + str(keys[0]), label, "erinnerung", f"{len(keys)} Einträge zusammengefasst\n{info}", newest, kinds[keys[0]] or "")
             else:
@@ -9745,6 +9770,10 @@ def _build_graph() -> dict:  # noqa: F811
     g["shown"] = shown
     g["topics"] = len(topics)
     g["total"] = g.get("total", 0) + total
+    try:
+        g["sleep"] = _kv_get("sleep_last") or None
+    except Exception:  # noqa: BLE001
+        pass
     return g
 
 
@@ -17796,6 +17825,257 @@ def _bg_scan_cancel(a, kw):
         j.update(status="fehler", msg="Von dir beendet.")
         _scan_save(j)
         emit("scan3d", _scan_public(j))
+
+
+# =====================================================================
+# Lernen 2 (Sven, 09.12.): jeder Fakt mit wer/wo/wann/warum, mehr Quellen (alles, was Jarvis tut und sieht),
+# naechtliche "Schlafphase" wie beim Menschen (Kurzzeit -> Langzeit, Widersprueche, Verblassen).
+# =====================================================================
+def _learn2_init() -> None:
+    with _db_lock, _db() as con:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(facts)").fetchall()}
+        for c, t in (("who", "TEXT"), ("place", "TEXT"), ("when_d", "TEXT"), ("why", "TEXT")):
+            if c not in cols:
+                con.execute(f"ALTER TABLE facts ADD COLUMN {c} {t}")
+
+
+@app.on_event("startup")
+async def _learn2_start() -> None:
+    if not PREFS_UPSTREAM:
+        try:
+            _learn2_init()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Lernen] Spalten: {exc}", flush=True)
+
+
+_W_SYS = ("Du ergänzt das Gedächtnis eines persönlichen Assistenten. Bestimme für jeden Eintrag die W-Fragen, NUR wenn sie im Eintrag "
+          "stehen oder eindeutig folgen (sonst leer, nichts erfinden): who = beteiligte Personen außer dem Nutzer (Namen oder Rolle, "
+          "z. B. „Lena (Tochter)“, „Dr. Meier“), kommagetrennt; place = Ort (Stadt, Adresse, Gebäude, Raum); when = Datum als "
+          "JJJJ-MM-TT oder Zeitraum wie „täglich 18 Uhr“; why = Grund oder Zweck in höchstens 8 Wörtern. Antworte nur als JSON: "
+          '{"items":[{"id":1,"who":"","place":"","when":"","why":""}]}')
+_W_SKIP = ("websuche", "mail")
+
+
+async def mem_wpass(batches: int = 2, size: int = 40) -> int:
+    """Wer/wo/wann/warum fuer Eintraege nachtragen (je Lauf ein paar Pakete)."""
+    mode = (_secrets_load().get("mem_learn") or "extern").lower()
+    if mode == "aus":
+        return 0
+    done = 0
+    ph = ",".join("?" * len(_W_SKIP))
+    for _ in range(batches):
+        try:
+            rows = [r for r in _q(f"SELECT id, text, ref, topic FROM facts WHERE who IS NULL AND status!='abgelehnt' AND kind NOT IN ({ph}) "
+                                  "ORDER BY ts DESC LIMIT 300", _W_SKIP) if not _FILE_CHUNK_RE.match(r["ref"] or "")][:size]
+        except Exception:  # noqa: BLE001  (Spalte fehlt noch)
+            return done
+        if not rows:
+            break
+        lines = "\n".join(f"{r['id']}: {(r['topic'] + ': ') if r['topic'] else ''}{str(r['text'])[:350]}" for r in rows)
+        r = await ai_chat([{"role": "system", "content": _W_SYS}, {"role": "user", "content": lines}], max_tokens=3000,
+                          temperature=0.1, json_mode=True, external=(mode != "lokal"), timeout=150)
+        d = _ai_json(r.get("text", "")) or {}
+        items = {int(x["id"]): x for x in (d.get("items") or []) if isinstance(x, dict) and str(x.get("id", "")).isdigit()}
+        if not items:
+            break
+        for row in rows:
+            x = items.get(row["id"]) or {}
+            cl = lambda k, n: _re.sub(r"\s+", " ", str(x.get(k) or "")).strip(" ,.;")[:n]  # noqa: E731
+            _q("UPDATE facts SET who=?, place=?, when_d=?, why=? WHERE id=?", (cl("who", 120), cl("place", 80), cl("when", 40), cl("why", 90), row["id"]))
+            done += 1
+    if done:
+        _graph_cache["t"] = 0.0
+    return done
+
+
+def _hour_word(hours: list[int]) -> str:
+    if not hours:
+        return ""
+    h = Counter(hours).most_common(1)[0][0]
+    return "nachts" if h < 5 else "morgens" if h < 11 else "mittags" if h < 14 else "nachmittags" if h < 18 else "abends" if h < 22 else "nachts"
+
+
+def _lt(ts: float, fmt: str = "%d.%m.%Y") -> str:
+    try:
+        return _dt.datetime.fromtimestamp(float(ts), _tz()).strftime(fmt)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def _learn_experience(force: bool = False) -> dict:
+    """Aus allem lernen, was Jarvis selbst tut und sieht (stuendlich)."""
+    if not force and time.time() - float(_kv_get("exp_t", 0) or 0) < 3600:
+        return {}
+    _kv_set("exp_t", time.time())
+    out: dict = {}
+    now = time.time()
+
+    def add(text, kind, source, ref):
+        if fact_add(text, kind, source, ref, "ok", unique_ref=True):
+            out[source] = out.get(source, 0) + 1
+
+    # 1) Werkzeuge und Routinen: was nutzt Sven oft und wann (Gewohnheiten -> Kleinhirn)
+    try:
+        use: dict[str, list] = {}
+        for r in _q("SELECT ts, tool FROM tool_log WHERE ts>? AND (decision IS NULL OR decision NOT LIKE 'abgelehnt%')", (now - 30 * 86400,)):
+            if r["tool"] and not str(r["tool"]).startswith("_"):
+                use.setdefault(r["tool"], []).append(_dt.datetime.fromtimestamp(r["ts"], _tz()).hour)
+        for tool, hrs in sorted(use.items(), key=lambda kv: -len(kv[1]))[:25]:
+            if len(hrs) >= 3:
+                add(f"Der Nutzer lässt Jarvis oft „{tool.replace('_', ' ')}“ machen ({len(hrs)}× in 30 Tagen, meist {_hour_word(hrs)}).",
+                    "vorliebe", "Gewohnheiten", f"habit:tool:{tool}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] Werkzeuge: {exc}", flush=True)
+    # 2) Erledigte Aufgaben (Gedanken) mit Ergebnis
+    try:
+        for r in _q("SELECT id, ts, text, result FROM tasks WHERE status='fertig' AND result IS NOT NULL AND ts>? ORDER BY id DESC LIMIT 40",
+                    (now - 60 * 86400,)):
+            res = str(r["result"] or "").strip()
+            if len(res) > 40 and not str(r["text"] or "").startswith(("Lernlauf", "Gedächtnis ordnen")):
+                add(f"Aufgabe „{_short(r['text'], 120)}“ am {_lt(r['ts'])} erledigt. Ergebnis: {_short(res, 500)}", "notiz", "Aufgaben", f"task:{r['id']}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] Aufgaben: {exc}", flush=True)
+    # 3) Erinnerungen und Wecker (Plaene, wiederkehrende Gewohnheiten)
+    try:
+        for r in _q("SELECT id, kind, due, text, created FROM items WHERE kind!='timer' AND created>? AND text IS NOT NULL AND text!='' "
+                    "ORDER BY id DESC LIMIT 80", (now - 60 * 86400,)):
+            add(f"{'Wecker' if r['kind'] == 'alarm' else 'Erinnerung'} „{_short(r['text'], 140)}“ für {_lt(r['due'], '%d.%m.%Y %H:%M')}.",
+                "plan", "Erinnerungen", f"item:{r['id']}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] Erinnerungen: {exc}", flush=True)
+    # 4) Kamera: was wurde wo wie oft erkannt
+    try:
+        ev = _kv_get("vision_events", []) or []
+        seen: dict[tuple, list] = {}
+        for e in ev if isinstance(ev, list) else []:
+            if e.get("t", 0) > now - 30 * 86400 and e.get("name"):
+                seen.setdefault((e["name"], e.get("cam_name") or "Kamera"), []).append(_dt.datetime.fromtimestamp(e["t"], _tz()).hour)
+        for (name, cam), hrs in seen.items():
+            add(f"Kamera „{cam}“ hat „{name}“ in 30 Tagen {len(hrs)}× erkannt, meist {_hour_word(hrs)}.", "fakt", "Kamera",
+                f"cam:{_tkey(name)}|{_tkey(cam)}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] Kamera: {exc}", flush=True)
+    # 5) Zuhoer-Modus: Zusammenfassungen der Sitzungen
+    try:
+        for r in _q("SELECT id, ts, result FROM listen WHERE status='fertig' AND result IS NOT NULL ORDER BY id DESC LIMIT 30"):
+            try:
+                res = _json.loads(r["result"] or "{}") or {}
+            except Exception:  # noqa: BLE001
+                res = {}
+            summ = str(res.get("zusammenfassung") or "").strip() or " · ".join(str(x) for x in (res.get("notizen") or [])[:3])
+            if summ:
+                add(f"Zuhören am {_lt(r['ts'])}: {res.get('titel') or 'Gespräch'}. {_short(summ, 500)}", "notiz", "Zuhören", f"listen:{r['id']}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] Zuhören: {exc}", flush=True)
+    # 6) Was Jarvis sich selbst gebaut hat (eigene Faehigkeiten)
+    try:
+        for r in _q("SELECT id, ts, wish, name, status FROM selfbuild WHERE status IN ('fertig', 'gemergt', 'aktiv') ORDER BY id DESC LIMIT 40"):
+            add(f"Jarvis kann seit {_lt(r['ts'])} selbst gebaut: „{r['name'] or _short(r['wish'], 80)}“ (Wunsch: {_short(r['wish'], 160)}).",
+                "fakt", "Jarvis selbst", f"selfbuild:{r['id']}")
+    except Exception:  # noqa: BLE001
+        pass
+    # 7) Ueberwachte Websites/Apps
+    try:
+        for r in _q("SELECT url, COUNT(*) AS n, AVG(ok) AS up FROM site_checks WHERE ts>? GROUP BY url LIMIT 30", (now - 7 * 86400,)):
+            add(f"Jarvis überwacht „{r['url']}“ (letzte 7 Tage zu {round((r['up'] or 0) * 100)} % erreichbar).", "fakt", "Überwachung",
+                f"site:{_tkey(r['url'])}")
+    except Exception:  # noqa: BLE001
+        pass
+    # 8) Musik: Lieblingskuenstler und Playlists aus Spotify
+    try:
+        if "_sp_ready" in globals() and _sp_ready():
+            liked = await _sp("GET", "/me/tracks", {"limit": 50}) or {}
+            arts = Counter(a.get("name") for it in (liked.get("items") or []) for a in ((it.get("track") or {}).get("artists") or [])[:1] if a.get("name"))
+            if arts:
+                add("Lieblingskünstler des Nutzers laut Spotify (gespeicherte Songs): " + ", ".join(f"{a} ({n})" for a, n in arts.most_common(10)) + ".",
+                    "vorliebe", "Spotify", "spotify:artists")
+            pls = await _sp("GET", "/me/playlists", {"limit": 30}) or {}
+            names = [p.get("name") for p in (pls.get("items") or []) if p and p.get("name")]
+            if names:
+                add("Playlists des Nutzers bei Spotify: " + ", ".join(names[:20]) + ".", "vorliebe", "Spotify", "spotify:playlists")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] Spotify: {exc}", flush=True)
+    # 9) Was Jarvis kann (Werkzeuge) - damit er es selbst weiss und vorschlagen kann
+    try:
+        tools = globals().get("TOOLS") or globals().get("_TOOLS") or {}
+        names = sorted(k for k in (tools.keys() if isinstance(tools, dict) else []) if not str(k).startswith("_"))
+        if names:
+            add("Jarvis kann diese Werkzeuge nutzen: " + ", ".join(n.replace("_", " ") for n in names[:150]) + ".", "fakt", "Jarvis selbst", "self:tools")
+    except Exception:  # noqa: BLE001
+        pass
+    if out:
+        _graph_cache["t"] = 0.0
+    return out
+
+
+_SLEEP_SYS = ("Du bist die Schlafphase im Gedächtnis eines persönlichen Assistenten (wie das Gehirn nachts). Du bekommst Einträge zu "
+              "einem Thema, die neuesten zuletzt. 1) Fasse das Dauerhafte in EINEM Satz für das Langzeitgedächtnis zusammen "
+              "(„summary“, leer wenn nichts Dauerhaftes). 2) Nenne die IDs veralteter Einträge, die von einem neueren Eintrag "
+              "widerlegt oder ersetzt werden („outdated“, z. B. alte Dosis, alte Adresse). Nichts erfinden. Antworte nur als JSON: "
+              '{"summary":"…","outdated":[1,2]}')
+
+
+async def _sleep_phase(force: bool = False) -> dict:
+    """Nachts (2-5 Uhr) einmal: Neues der letzten 2 Tage je Thema verfestigen, Widersprueche aufloesen."""
+    now = _dt.datetime.now(_tz())
+    day = now.strftime("%Y-%m-%d")
+    if not force and (not 2 <= now.hour < 5 or _kv_get("sleep_day") == day):
+        return {}
+    mode = (_secrets_load().get("mem_learn") or "extern").lower()
+    if mode == "aus":
+        return {}
+    _kv_set("sleep_day", day)
+    out = {"verfestigt": 0, "veraltet": 0}
+    since = time.time() - 2 * 86400
+    topics = _q("SELECT topic, COUNT(*) AS n FROM facts WHERE topic IS NOT NULL AND topic!='' AND ts>? AND status!='abgelehnt' "
+                "GROUP BY lower(topic) ORDER BY n DESC LIMIT 25", (since,))
+    for t in topics:
+        rows = _q("SELECT id, ts, text, detail FROM facts WHERE lower(topic)=lower(?) AND status!='abgelehnt' AND (ref IS NULL OR ref NOT LIKE 'sleep:%') "
+                  "ORDER BY ts DESC LIMIT 30", (t["topic"],))[::-1]
+        if len(rows) < 2:
+            continue
+        lines = "\n".join(f"{r['id']} ({_lt(r['ts'])}): {_short(r['text'], 300)}" for r in rows)
+        r = await ai_chat([{"role": "system", "content": _SLEEP_SYS}, {"role": "user", "content": f"Thema: {t['topic']}\n{lines}"}],
+                          max_tokens=600, temperature=0.1, json_mode=True, external=(mode != "lokal"), timeout=120)
+        d = _ai_json(r.get("text", "")) or {}
+        if not d:
+            break  # keine KI: naechste Nacht
+        ids = {x["id"] for x in rows}
+        old = [int(i) for i in (d.get("outdated") or []) if str(i).isdigit() and int(i) in ids and int(i) != rows[-1]["id"]]
+        for i in old:
+            _q("UPDATE facts SET status='abgelehnt', detail=COALESCE(detail,'') || ' (veraltet)' WHERE id=?", (i,))
+        out["veraltet"] += len(old)
+        summ = str(d.get("summary") or "").strip()
+        if summ and len(rows) >= 3:
+            fid = fact_add(summ, "fakt", "Schlafphase", f"sleep:{_tkey(t['topic'])}", "ok", unique_ref=True)
+            if fid:
+                _q("UPDATE facts SET topic=?, detail=? WHERE id=?", (t["topic"], "Zusammenfassung (Langzeit)", fid))
+                out["verfestigt"] += 1
+    _kv_set("sleep_last", {"t": time.time(), **out})
+    _graph_cache["t"] = 0.0
+    return out
+
+
+@app.post("/j/mem/sleep")
+async def mem_sleep_now():
+    o = await _sleep_phase(force=True)
+    return JSONResponse({"ok": True, **o, "msg": f"Schlafphase: {o.get('verfestigt', 0)} Themen verfestigt, {o.get('veraltet', 0)} veraltete Einträge aussortiert."})
+
+
+_learn_once_v2 = learn_once
+
+
+async def learn_once() -> dict:  # noqa: F811
+    out = await _learn_once_v2()
+    for name, fn in (("wfragen", mem_wpass), ("erfahrung", _learn_experience), ("schlaf", _sleep_phase)):
+        try:
+            res = await fn()
+            if res:
+                out[name] = res
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Lernen] {name}: {exc}", flush=True)
+    return out
+
 
 
 _bg_wrap("_scan_run", _bg_scan_title, steps=["Fotos vorbereiten", "3D-Modell bauen", "Druckfertig machen"],

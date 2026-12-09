@@ -4782,6 +4782,7 @@ const KG = (() => {
     okzipital:   { n: "Hinterhauptlappen", t: "Bilder · Fotos", c: [.93, -.06], r: [.2, .3] },
     temporal:    { n: "Schläfenlappen", t: "Langzeitgedächtnis", c: [-.12, .34], r: [.46, .17] },
     hippocampus: { n: "Hippocampus", t: "Kurzzeitgedächtnis (2 Tage)", c: [.3, .07], r: [.27, .12] },
+    orte:        { n: "Entorhinaler Cortex", t: "Orte", c: [.6, .3], r: [.17, .1] },
     thalamus:    { n: "Thalamus", t: "Du", c: [-.12, -.04], r: [.09, .07] },
     kleinhirn:   { n: "Kleinhirn", t: "Vorlieben · Gewohnheiten", c: [.62, .63], r: [.25, .13] },
     stamm:       { n: "Hirnstamm", t: "Quellen", c: [.24, .86], r: [.07, .2] },
@@ -4843,6 +4844,8 @@ const KG = (() => {
     ctx.restore();
     // Hirnbereiche: zarte Flächen + Namen (nur die, in denen etwas liegt)
     const used = new Set(S.nodes.filter(visible).map(p => p.zone));
+    const last = {}; for (const p of S.nodes) { const t = +p.ts; if (t && (!last[p.zone] || t > last[p.zone])) last[p.zone] = t; }
+    const ago = t => { const m = (Date.now() / 1000 - t) / 60; return m < 2 ? "gerade eben" : m < 60 ? `vor ${m | 0} Min.` : m < 1440 ? `vor ${m / 60 | 0} Std.` : `vor ${m / 1440 | 0} T.`; };
     ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const [id, z] of Object.entries(ZONES)) {
       if (!used.has(id)) continue;
@@ -4852,7 +4855,8 @@ const KG = (() => {
       if (O.zones !== false && rx > 40) {
         const fs = Math.max(10, Math.min(15, rx / 9)), ty = Y - ry - fs * .2;
         ctx.font = `700 ${fs}px Rajdhani, sans-serif`; ctx.fillStyle = "rgba(125,249,255,.55)"; ctx.fillText(z.n.toUpperCase(), X, ty - fs * .55);
-        ctx.font = `500 ${fs * .85}px Rajdhani, sans-serif`; ctx.fillStyle = "rgba(207,239,247,.38)"; ctx.fillText(z.t, X, ty + fs * .45);
+        ctx.font = `500 ${fs * .85}px Rajdhani, sans-serif`; ctx.fillStyle = "rgba(207,239,247,.38)";
+        ctx.fillText(z.t + (last[id] ? ` · zuletzt gelernt ${ago(last[id])}` : ""), X, ty + fs * .45);
       }
     }
     ctx.setLineDash([]); ctx.restore();
@@ -4861,7 +4865,7 @@ const KG = (() => {
   const match = n => S.q && visible(n) && n.label.toLowerCase().includes(S.q);
 
   function draw() {
-    const { w, h, dpr, view: v } = S, N = S.nodes;
+    const { w, h, dpr, view: v } = S, N = S.nodes; S.fresh = false;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
     const focusI = S.hover >= 0 ? S.hover : S.sel;
     const near = new Set(focusI >= 0 ? [focusI, ...S.adj[focusI]] : []);
@@ -4908,8 +4912,13 @@ const KG = (() => {
       if (x < -60 || y < -60 || x > w + 60 || y > h + 60) continue;
       const c = typeOf(p).color, hot = near.has(p.i) || match(p);
       const dim = (focusI >= 0 && !near.has(p.i)) || (anyQ && !match(p));
-      ctx.globalAlpha = dim ? .18 : 1;
-      if (O.glow && (r > 7 || hot)) { ctx.shadowColor = c; ctx.shadowBlur = hot ? 18 : 10; }
+      const age = p.ts ? (Date.now() / 1000 - p.ts) / 86400 : 0, fresh = O.brain && p.ts && age < 1 / 96;  // < 15 Min.
+      ctx.globalAlpha = dim ? .18 : (O.brain && p.type === "erinnerung" && age > 30 ? Math.max(.45, 1 - (age - 30) / 400) : 1);  // Altes verblasst
+      if (fresh) {  // gerade gelernt: Welle um die Kugel
+        const w = (performance.now() / 1400 + p.i * .13) % 1; ctx.strokeStyle = `rgba(125,249,255,${.8 * (1 - w)})`; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, y, r + 3 + w * 16, 0, Math.PI * 2); ctx.stroke(); S.fresh = true;
+      }
+      if (O.glow && (r > 7 || hot || fresh)) { ctx.shadowColor = c; ctx.shadowBlur = hot || fresh ? 18 : 10; }
       const g = ctx.createRadialGradient(x - r * .35, y - r * .35, r * .1, x, y, r);
       g.addColorStop(0, "#e6fdff"); g.addColorStop(.35, c); g.addColorStop(1, shade(c));
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
@@ -5046,7 +5055,7 @@ const KG = (() => {
       S.raf = requestAnimationFrame(f);  // zuerst neu planen: ein Fehler unten darf die Anzeige nie anhalten (sonst bleibt sie leer)
       try {
         if (S.alpha > .004) { step(); S.dirty = true; if (S.alpha <= .004 && S.autofit) { S.autofit = false; fit(true); } }
-        if (!document.hidden) { tickPulses(); if (S.think.some(t => t.status === "denkt")) S.dirty = true; }
+        if (!document.hidden) { tickPulses(); if (S.think.some(t => t.status === "denkt") || S.fresh) S.dirty = true; }
         if (!isFinite(S.view.x) || !isFinite(S.view.y) || !isFinite(S.view.k) || !S.view.k) fit();
         if (S.dirty) { S.dirty = false; ctx.restore(); ctx.save(); draw(); }
       } catch (err) {
