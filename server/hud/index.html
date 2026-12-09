@@ -1968,6 +1968,8 @@
         <li>„Reparier es“, „Vereinfache es“, „Glätte es leicht“, „Ist das druckbar?“</li>
         <li>„Neuer Schlüsselanhänger mit Text Sven“, „Mach mir eine Kiste 80 mm“</li>
         <li>„Erstelle den G-Code mit PETG und Stützen“, „Druck es zweimal“, „Rückgängig“</li>
+        <li>„Lade den G-Code herunter“, „Nimm ab jetzt PETG“, „Nenn es Halter“, „Bohr ein Loch von vorne“</li>
+        <li>Ohne Designer: „Welche Modelle habe ich?“, „Nimm den Anhänger“, „Füg den Haken zum Schild hinzu“</li>
       </ul>
       <p class="d3-tip">Mikrofon oben rechts antippen, sprechen, nochmal antippen. Oder einfach „Jarvis, …“ sagen.</p>
     </details>
@@ -8689,6 +8691,7 @@ const D3 = (() => {
   return {
     // Antwort auf einen Sprachbefehl: Modell öffnen bzw. neu laden, Reiter wechseln
     async voice(c, say) {
+      if (c && c.dl && c.dl.url) { const a = document.createElement("a"); a.href = c.dl.url; a.download = c.dl.name || ""; document.body.appendChild(a); a.click(); a.remove(); }
       if (!c || !c.id) { if (say && S3V.isOpen) toast(say); return; }
       await S3.reload();
       if (!S3V.isOpen || S3V.id !== c.id || !S.on) { if (c.open || S3V.isOpen) await S3V.open(c.id, true); }

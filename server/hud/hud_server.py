@@ -12545,6 +12545,12 @@ def _d3_apply(job: dict, d: dict) -> str:
         pt, nv = d.get("punkt"), d.get("normal")
         if isinstance(pt, list) and len(pt) == 3 and isinstance(nv, list) and len(nv) == 3:
             p0, n0 = np.asarray(pt, dtype=float), np.asarray(nv, dtype=float)
+        elif str(d.get("seite") or "oben") in ("vorne", "hinten", "links", "rechts", "unten"):   # mittig in eine Seite
+            n0 = (_d3_side_rot(str(d["seite"]))[:3, :3] @ np.array([0, 0, 1.0]))
+            n0 = np.round(n0, 6)
+            ax = int(np.argmax(np.abs(n0)))
+            p0 = (lo + hi) / 2
+            p0[ax] = hi[ax] if n0[ax] > 0 else lo[ax]
         else:
             p0, n0 = np.array([c[0] + _d3_num(d, "px", -2000, 2000, 0), c[1] + _d3_num(d, "py", -2000, 2000, 0), hi[2]]), np.array([0, 0, 1.0])
         n0 /= np.linalg.norm(n0) or 1
@@ -13111,6 +13117,49 @@ def _d3_voice_target() -> dict | None:
     return best
 
 
+# Ohne offenen Designer: eindeutige 3D-Befehle immer, kurze ("Dreh es …") nach einem 3D-Befehl in den letzten 20 Minuten
+_D3_STRONG = _re.compile(r"\bbohr\w*|\bgraviere?\w*|\beingravier|\bzapfen\b|\baushöhl|\bhöhl\w* .*\baus\b|\bzerleg\w* (es|ihn)\b|"
+                         r"\bin druckbare teile\b|\büberh[aä]ng|g[- ]?code|\bgcode\b|\bslice|\bslicen\b|\bschlüsselanhänger|"
+                         r"\bnamensschild|\bfilament\b|\bdruckbett\b|\bdrucklage\b|\bstl\b|\b3mf\b|\bbeste lage\b|\bdruckbar\b|"
+                         r"\b(petg|pla|abs|tpu)\b|\bfüllung\b")
+_D3_NEWTPL = _re.compile(r"\b(neu\w*|erstell\w*|bau\w*|mach\w* mir|druck\w* mir)\b.*?\b(" + "|".join(_D3_TPLW) + r")\b")
+_D3_UNDO = _re.compile(r"\brückgängig\b|\bwiederhol\w*|\bzum original\b|\bzurücknehmen\b")
+_D3_PRON = _re.compile(r"\b(es|das|dieses|ihn|ihm|teil|objekt|ding|den|die)\b")
+_D3_FOREIGN = _re.compile(r"\b(licht\w*|lampe\w*|heizung|thermostat|musik|lied|song|playlist|lauter|leiser|lautstärke|timer|wecker|"
+                          r"erinner\w*|termin\w*|kalender|rollo\w*|rolll?aden|jalousie\w*|fernseher|tv|radio|spotify|nachricht\w*|"
+                          r"e?-?mail\w*|whatsapp|wetter|staubsauger|steckdose|ventilator|klima\w*|tür|einkauf\w*|notiz\w*|aufgabe\w*)\b")
+_D3_NAME_STOP = {"modell", "modelle", "neues", "neuer", "neue", "datei", "bitte", "einen", "eine", "einem", "mache", "machen",
+                 "drucken", "drucker", "zeige", "dieses", "dieser", "jetzt", "danach", "nochmal", "millimeter", "zentimeter",
+                 "prozent", "oben", "unten", "vorne", "hinten", "links", "rechts", "mitte", "loch", "text", "größer", "kleiner"}
+
+
+def _d3_jobs() -> list[dict]:
+    out = []
+    if SCAN_DIR.is_dir():
+        for f in SCAN_DIR.glob("*/scan.json"):
+            j = _scan_load(f.parent.name)
+            if j and j.get("status") == "fertig":
+                out.append(j)
+    return sorted(out, key=lambda j: -(j.get("created") or 0))
+
+
+def _d3_named(t: str) -> list[dict]:
+    """Modelle, deren Name im Satz vorkommt ("bohr ein Loch in den Anhänger"), in Reihenfolge im Satz."""
+    words = [(m.start(), m.group(0)) for m in _re.finditer(r"[a-zäöüß0-9]{4,}", t)]
+    hits: dict[str, tuple[int, dict]] = {}
+    for j in _d3_jobs():
+        name = str(j.get("name") or "").lower()
+        if not name:
+            continue
+        for pos, w in words:
+            if w in _D3_NAME_STOP or (len(w) < 5 and not _re.search(rf"\b{_re.escape(w)}\b", name)):
+                continue
+            if w in name and j["id"] not in hits:
+                hits[j["id"]] = (pos, j)
+                break
+    return [j for _, j in sorted(hits.values(), key=lambda x: x[0])]
+
+
 def _d3_voice_parse(raw: str, job: dict | None) -> tuple[str, dict]:
     """Satz -> (Art, Daten). Art: op (Bearbeitung), neu, zerlegen, slice, check, open, ov, drucker oder ''."""
     t0 = " ".join(str(raw or "").split())
@@ -13127,6 +13176,32 @@ def _d3_voice_parse(raw: str, job: dict | None) -> tuple[str, dict]:
             if key.replace(" ", "") in t.replace("-", "").replace(" ", ""):
                 return "drucker", {"drucker": k}
         return "drucker", {"drucker": "ender3"}
+    if has(r"\bwelche (3d[- ]?)?modelle\b|\bmeine (3d[- ]?)?modelle\b|\bliste\w* .*\bmodelle\b|\balle (3d[- ]?)?modelle\b"):
+        return "list", {}
+    if has(r"\bwelches modell\b|\b(aktuelle|ausgewählte) modell\b|\bworan arbeite"):
+        return "which", {}
+    mr = _re.search(r"\b(?:nenn|benenn|tauf)\w*\s+(?:es|das modell|das|ihn)\s+(?:um\s+)?(?:in\s+)?[\"„“']?(.+?)[\"“”']?\s*(?:um)?\s*[.!]?$", t0, _re.I)
+    if mr:
+        return "rename", {"name": mr.group(1).strip(" .!\"„“")[:60]}
+    if has(r"\b(lad|speicher|hol|schick|kopier)\w*\b.*\b(g[- ]?code|gcode|druckdatei)\b.*\b(runter|herunter|handy|pc|sd|karte|mir)\b"
+           r"|\b(lad|speicher)\w* (es|ihn|das modell) .*\b(herunter|runter)\b|\bschick\w* (es|ihn|das modell) (an|zum) (den )?drucker\b"):
+        return "dl", {"fmt": "stl" if has(r"\bstl\b") else "3mf" if has(r"\b3mf\b") else "gcode"}
+    if has(r"\b(lad|speicher|exportier)\w*\b.*\b(stl|3mf)\b"):
+        return "dl", {"fmt": "stl" if has(r"\bstl\b") else "3mf"}
+    if not has(r"g[- ]?code|gcode|slice|slicen|\bdruck\w*\b") and has(r"\b(stell|setz|nimm|nehm\w*|immer|standard\w*|ab jetzt|material|füllung)\b"):
+        d: dict = {}
+        for mat in D3_MATERIALS:
+            if has(rf"\b{mat.lower()}\b"):
+                d["material"] = mat
+        f = _re.search(r"(\d+)\s*prozent\s*füll|füllung\s*(?:auf\s*|von\s*)?(\d+)", t)
+        if f:
+            d["fuellung"] = int(f.group(1) or f.group(2))
+        if d:
+            return "set", d
+    if has(r"\b(nimm|nehm\w*|wähl\w*|arbeite\w* mit|wechsel\w* zu|geh\w* zu)\b") and not _D3_CMD.search(_re.sub(r"\b(nimm|nehm\w*|wähl\w*|" + "|".join(_D3_TPLW) + r")\b", "", t)):
+        return "select", {"neuestes": has(r"\b(letzte|neueste|jüngste)")}
+    if has(r"\bzeig\w*\b.*\b(modell|es mir|ihn mir)\b") and not has(r"überh[aä]ng|modelle\b"):
+        return "open", {}
     if has(r"\brückgängig\b|\bmach das (wieder )?weg\b|\bzurücknehmen\b"):
         return "op", {"op": "undo"}
     if has(r"\bwiederhol"):
@@ -13135,12 +13210,18 @@ def _d3_voice_parse(raw: str, job: dict | None) -> tuple[str, dict]:
         return "op", {"op": "original"}
     # Neues Modell aus Vorlage
     mt = _re.search(r"\b(neu\w*|erstell\w*|mach\w*|bau\w*|druck\w* mir)\b.*?\b(" + "|".join(_D3_TPLW) + r")\b", t)
-    if mt and not has(r"\b(hinzu|dazu|drauf|darauf|anfügen|an das modell|ans modell)\b"):
+    if mt and not has(r"\b(hinzu|dazu|drauf|darauf|anfügen|an das modell|ans modell)\b") and not has(
+            r"\b(den|die|das|dem|der|des)\s+(" + "|".join(_D3_TPLW) + r")\b"):   # "Mach den Anhänger dicker" = bearbeiten
         d = {"vorlage": _D3_TPLW[mt.group(2)]}
         tx = _re.search(r"\b(?:mit (?:dem )?(?:text|namen|aufschrift)|text|aufschrift)\s+[\"„“']?(.+?)[\"“”']?$", t0, _re.I)
         if tx:
             d["text"] = tx.group(1).strip(" .!")
         dims = [float(x) * (10 if u in ("cm", "zentimeter") else 1) for x, u in _re.findall(r"(\d+(?:\.\d+)?)\s*(mm|millimeter|cm|zentimeter)", t)]
+        mx = _re.search(r"(\d+(?:\.\d+)?)\s*(?:mm|cm)?\s*(?:mal|x|×)\s*(\d+(?:\.\d+)?)\s*(?:mm|cm)?(?:\s*(?:mal|x|×)\s*(\d+(?:\.\d+)?))?"
+                        r"\s*(mm|millimeter|cm|zentimeter)?", t)
+        if mx:
+            k = 10 if mx.group(4) in ("cm", "zentimeter") else 1
+            dims = [float(v) * k for v in mx.groups()[:3] if v]
         if dims:
             name, dx, dy, dz = D3_TEMPLATES[d["vorlage"]]
             if len(dims) >= 3:
@@ -13171,6 +13252,9 @@ def _d3_voice_parse(raw: str, job: dict | None) -> tuple[str, dict]:
         return "op", d
     if has(r"\bbohr\w*|\bloch\b|\blöcher\b") and not has(r"löcher (zu|schließen|stopfen|füllen)"):
         d = {"op": "drill", "durchmesser": _d3_mm(t) or 5}
+        side = next((s_ for s_ in ("vorne", "hinten", "links", "rechts", "unten") if has(rf"\b{s_}\b|von {s_}")), "")
+        if side:
+            d["seite"] = side
         tf = _re.search(r"(\d+(?:\.\d+)?)\s*(mm|millimeter|cm|zentimeter)\s+tief", t)
         if tf:
             d["tiefe"] = float(tf.group(1)) * (10 if tf.group(2) in ("cm", "zentimeter") else 1)
@@ -13290,19 +13374,58 @@ def _d3_voice_parse(raw: str, job: dict | None) -> tuple[str, dict]:
 
 async def _d3_voice(text: str, dev: str) -> dict | None:
     t = (text or "").lower()
-    designer_open = bool(_d3_active.get("open")) and time.time() - float(_d3_active.get("ts") or 0) < 6 * 3600
-    if not designer_open and not _D3_WORDS.search(t):
+    now = time.time()
+    designer_open = bool(_d3_active.get("open")) and now - float(_d3_active.get("ts") or 0) < 6 * 3600
+    recent = now - float(_d3_active.get("vts") or 0) < 20 * 60   # gerade eben schon übers Modell gesprochen
+    words3d = bool(_re.search(r"modell|3\s?d|designer|g[- ]?code|gcode|slice", t))
+    strong = bool(_D3_STRONG.search(t) or _D3_NEWTPL.search(t))
+    foreign = bool(_D3_FOREIGN.search(t)) and not words3d
+    if foreign and not designer_open:
         return None
-    if not _D3_CMD.search(t) and not _re.search(r"designer|g[- ]?code|gcode|slice", t):
+    named = _d3_named(t) if (designer_open or recent or words3d or strong or _D3_CMD.search(t)) else []
+    ctx = recent and bool(_D3_PRON.search(t) or _D3_UNDO.search(t))
+    if not (designer_open or _D3_WORDS.search(t) or strong or named or ctx):
         return None
-    job = _d3_voice_target()
+    if not _D3_CMD.search(t) and not named and not _re.search(r"designer|g[- ]?code|gcode|slice|modell|stl|3mf|filament|petg|pla|abs|tpu|füllung", t):
+        return None
+    job = named[-1] if len(named) == 1 else (named[-1] if named and _re.search(r"\b(zu[mr]?|an)\b", t) else named[0]) if named else _d3_voice_target()
     kind, d = _d3_voice_parse(text, job)
+    if len(named) >= 2 and _re.search(r"\b(füg|kombinier|vereinig|verbind|kleb)\w*|\bsetz\w* .*\bzusammen|\bpack\w* .*\b(dazu|drauf|an)\b", t):
+        other = next(j for j in named if j["id"] != job["id"])
+        kind, d = "op", {"op": "combine", "andere": other["id"]}
     if not kind:
         return None
     # Ohne offenen Designer nur bei klar gemeinten Modell-Befehlen (sonst bleibt "Druck" usw. bei anderen Funktionen)
-    if not designer_open and kind not in ("open", "neu", "drucker") and not _re.search(r"modell|3\s?d|designer|g[- ]?code|gcode|slice", t):
+    if (not designer_open and kind not in ("open", "neu", "drucker", "list", "which", "set") and not words3d and not strong
+            and not named and not ctx):
         return None
-    out = lambda say, **cl: {"handled": True, "say": say, "display": say, "d3": cl}  # noqa: E731
+    if kind == "select" and not named and not d.get("neuestes"):
+        return None
+    _d3_active["vts"] = now
+    # Designer nur öffnen, wenn er schon offen ist oder ausdrücklich gewünscht ("Zeig es mir", "Öffne den Designer")
+    show_it = designer_open or kind in ("open", "ov")
+
+    def out(say, **cl):
+        if cl.get("id"):
+            _d3_active["id"] = cl["id"]
+        if not show_it:
+            cl["open"] = False
+            cl.pop("tab", None)
+        return {"handled": True, "say": say, "display": say, "d3": cl}
+
+    if kind == "list":
+        js = _d3_jobs()
+        if not js:
+            return out(f"Du hast noch keine 3D-Modelle, {USER_TITLE}. Sag zum Beispiel „Neuer Schlüsselanhänger mit Text Sven“.")
+        cur = (_d3_voice_target() or {}).get("id")
+        names = [f"{j.get('name') or 'Modell'}" + (" (ausgewählt)" if j["id"] == cur else "") for j in js[:12]]
+        return out(f"Du hast {len(js)} Modell{'e' if len(js) != 1 else ''}: " + ", ".join(names) + ".")
+    if kind == "set":
+        cur = _d3_settings()
+        cur.update(d)
+        _kv_set("drucker3d", cur)
+        parts = ([d["material"]] if d.get("material") else []) + ([f"{d['fuellung']} Prozent Füllung"] if d.get("fuellung") else [])
+        return out("Gemerkt: " + " und ".join(parts) + ". Das gilt ab jetzt für den G-Code.")
     if kind == "drucker":
         cur = _d3_settings()
         cur.update(d)
@@ -13315,16 +13438,45 @@ async def _d3_voice(text: str, dev: str) -> dict | None:
         except ValueError as exc:
             return out(f"Das ging nicht: {exc}")
         emit("scan3d", _scan_public(nj))
-        _d3_active.update(id=nj["id"], open=True, ts=time.time())
         dd = nj["dims_mm"]
-        return out(f"{name} ist fertig, {dd[0]:g} mal {dd[1]:g} mal {dd[2]:g} Millimeter. Ich öffne das Modell im Designer.",
+        return out(f"{name} ist fertig, {dd[0]:g} mal {dd[1]:g} mal {dd[2]:g} Millimeter."
+                   + (" Ich öffne das Modell im Designer." if show_it else " Sag einfach, was ich daran ändern soll, oder „Mach den G-Code“."),
                    id=nj["id"], open=True, reload=True)
     if not job:
         return out(f"Es gibt noch kein fertiges 3D-Modell, {USER_TITLE}. Sag zum Beispiel „Neuer Würfel 20 Millimeter“.")
     sid = job["id"]
     if kind == "open":
-        _d3_active.update(id=sid, open=True, ts=time.time())
         return out(f"Ich öffne „{job.get('name') or 'das Modell'}“ im 3D-Designer.", id=sid, open=True)
+    if kind in ("select", "which"):
+        if d.get("neuestes"):
+            job = _d3_jobs()[0]
+            sid = job["id"]
+        dm = job.get("dims_mm") or [0, 0, 0]
+        pre = "Ich nehme jetzt" if kind == "select" else "Ausgewählt ist"
+        return out(f"{pre} „{job.get('name') or 'Modell'}“, {dm[0]:g} mal {dm[1]:g} mal {dm[2]:g} Millimeter.", id=sid)
+    if kind == "rename":
+        if not d.get("name"):
+            return out("Wie soll das Modell heißen?", id=sid)
+        job = _d3_job(sid)
+        job["name"] = d["name"]
+        _scan_save(job)
+        emit("scan3d", _scan_public(job))
+        return out(f"Das Modell heißt jetzt „{d['name']}“.", id=sid, reload=True)
+    if kind == "dl":
+        fmt = d.get("fmt") or "gcode"
+        if fmt == "gcode" and not (job.get("slice") and (SCAN_DIR / sid / "model.gcode").exists()):
+            async with _d3_locks.setdefault(sid, asyncio.Lock()):
+                try:
+                    info = await _d3_slice(job, _d3_settings())
+                except ValueError as exc:
+                    return out(str(exc), id=sid)
+                job["slice"] = info
+                _scan_save(job)
+        nm = _re.sub(r"[^\w\-. äöüÄÖÜß]", "_", job.get("name") or "modell")
+        url = f"/j/scan3d/{sid}/file/{fmt}?v={int(time.time())}"
+        say = (f"Ich lade die {fmt.upper()}-Datei von „{job.get('name') or 'Modell'}“ herunter."
+               + (" Kopier sie auf die SD-Karte und steck die Karte in den Drucker." if fmt == "gcode" else ""))
+        return out(say, id=sid, dl={"url": url, "name": f"{nm}.{fmt}"})
     if kind == "ov":
         return out("Überhänge sind rot markiert." if d["on"] else "Überhänge ausgeblendet.", id=sid, open=True, ov=d["on"], tab="opt")
     if kind == "zerlegen":
@@ -13334,7 +13486,8 @@ async def _d3_voice(text: str, dev: str) -> dict | None:
             return out(str(exc), id=sid)
         for j in parts:
             emit("scan3d", _scan_public(j))
-        return out(f"In {len(parts)} Teile zerlegt. Jedes Teil ist ein eigenes Modell unter „Meine Modelle“, das erste öffne ich.",
+        return out(f"In {len(parts)} Teile zerlegt. Jedes Teil ist ein eigenes Modell unter „Meine Modelle“"
+                   + (", das erste öffne ich." if show_it else f". Ich nehme jetzt das erste. Für den G-Code sag „Mach den G-Code“."),
                    id=parts[0]["id"] if parts else sid, open=True, reload=True)
     if kind == "check":
         c = await asyncio.to_thread(_d3_check, job)
@@ -13359,7 +13512,7 @@ async def _d3_voice(text: str, dev: str) -> dict | None:
             job["slice"] = info
             _scan_save(job)
         return out(f"Der G-Code ist fertig: Druckzeit {info.get('time', 'unbekannt')}, etwa {info.get('gramm', 0):g} Gramm "
-                   f"{info.get('material', '')}. Tipp auf „Auf SD-Karte speichern“.", id=sid, open=True, reload=True, tab="print")
+                   f"{info.get('material', '')}. " + ("Tipp auf „Auf SD-Karte speichern“." if show_it else "Sag „Lade den G-Code herunter“, dann kommt die Datei aufs Gerät."), id=sid, open=True, reload=True, tab="print")
     async with lock:
         try:
             job = _d3_job(sid)
@@ -14113,7 +14266,7 @@ async def _wk_talk(text: str, low: str, dev: str) -> dict | None:
         if _plugin_public(slug)["page"]:
             return {"handled": True, "say": f"Bitte sehr, {USER_TITLE}.", "plugin_page": slug, "plugin_name": name}
         return {"handled": True, "say": f"„{name}“ hat kein eigenes Fenster, {USER_TITLE}. Sie reagiert auf: {', '.join(_plugin_public(slug)['befehle'][:4]) or 'nichts Bestimmtes'}."}
-    if _WK_LIKELY.search(low):
+    if _WK_LIKELY.search(low) and not _D3_NEWTPL.search(_d3_nums(low)):   # "Bau mir einen Ring" = 3D-Modell, keine Funktion
         wish = _re.sub(r"^\s*(jarvis[\s,]*)?(neue\s+funktion\s*:\s*)?", "", text, flags=_re.I).strip()
         if len(_wk_tasks) >= 2:
             return {"handled": True, "say": f"Ich baue gerade schon zwei Funktionen, {USER_TITLE}. Einen Moment."}
@@ -15353,7 +15506,9 @@ async def _t_befehl(a, ctx):
     return out
 
 
-@_tool("designer3d", "3D-Designer: das offene 3D-Modell bearbeiten oder drucken. aktion ist ein deutscher Befehl wie "
+@_tool("designer3d", "3D-Designer: 3D-Modelle bearbeiten oder drucken, auch ohne geöffneten Designer (letztes/ausgewähltes Modell "
+                     "oder per Name). aktion ist ein deutscher Befehl wie 'welche modelle habe ich', 'nimm den anhänger', "
+                     "'lade den g-code herunter', 'nimm petg', 'nenn es Halter', "
                      "'dreh es um 90 grad', 'mach es 50 mm hoch', 'schneide es in der mitte mit zapfen', 'schreib Sven drauf', "
                      "'bohr ein 5 mm loch', 'reparieren', 'vereinfachen', 'sockel', 'beste lage', 'zerlegen', 'prüfen', "
                      "'neuer schlüsselanhänger mit text Sven', 'erstelle den g-code mit petg und stützen', 'rückgängig'.",
@@ -17734,7 +17889,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Zeig mir …" -> 
     if not direct:
         r = await _show_prev_phase2(text, dev)
         if r and r.get("handled"):
-            if any(k in r for k in ("weltblick", "scan3d", "plugin_page", "confirm", "listen", "show", "briefing")):
+            if any(k in r for k in ("weltblick", "scan3d", "plugin_page", "confirm", "listen", "show", "briefing", "d3")):
                 return r
             body = r.get("display") or r.get("say") or ""
             if body and len(body) > 60:  # längere Antwort eines festen Befehls (Notizen, Mails …) zusätzlich im Fenster
