@@ -19546,6 +19546,663 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Spotify-Verbindung
     return await _sp_prev_phase2(text, dev)
 
 
+# =====================================================================
+# Android-Handy (Simulation auf dem Server): Redroid läuft als Docker-Container auf dem AMP-Server
+# (Einrichtung einmalig als root: server/android/redroid-setup.sh). Jarvis steuert es über ADB:
+# Bildschirm ansehen und bedienen (Fenster "Android"), Apps installieren (APK, F-Droid, Aurora Store),
+# Apps öffnen und auslesen (Oberflächen-Text + Bildschirmfoto -> KI), Benachrichtigungen lesen.
+# Alles geht auch per Sprache und als Werkzeug für den Agenten, ohne Fenster.
+# =====================================================================
+ANDROID_DEFAULT_ADDR = os.environ.get("JARVIS_ANDROID_ADDR", "jarvis-android:5555, 127.0.0.1:5555, 172.17.0.1:5555")
+_and_state: dict = {"serial": "", "t": 0.0, "size": None, "err": ""}
+_and_lock = asyncio.Lock()
+
+
+class AndroidError(RuntimeError):
+    pass
+
+
+def _and_conf() -> dict:
+    c = _kv_get("android", {}) or {}
+    return {"adressen": str(c.get("adressen") or ANDROID_DEFAULT_ADDR), "namen": dict(c.get("namen") or {})}
+
+
+def _and_save(**kw) -> None:
+    c = _kv_get("android", {}) or {}
+    c.update(kw)
+    _kv_set("android", c)
+
+
+def _adb_path() -> str:
+    if os.environ.get("JARVIS_ADB"):
+        return os.environ["JARVIS_ADB"]
+    for p in (HERE.parents[2] / "tools" / "platform-tools" / "adb", HERE.parents[1] / "tools" / "platform-tools" / "adb"):
+        try:
+            if p.is_file():
+                return str(p)
+        except IndexError:
+            pass
+    return _shutil.which("adb") or ""
+
+
+async def _adb_raw(args: list[str], timeout: float = 30.0, serial: str = "") -> tuple[int, bytes, bytes]:
+    adb = _adb_path()
+    if not adb:
+        raise AndroidError("ADB fehlt auf dem Server. Bitte in AMP einmal „Update“ klicken (lädt die Android-Werkzeuge).")
+    cmd = [adb] + (["-s", serial] if serial else []) + args
+    p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(p.communicate(), timeout)
+    except asyncio.TimeoutError:
+        try:
+            p.kill()
+        except ProcessLookupError:
+            pass
+        raise AndroidError("Das Android-Handy antwortet nicht (Zeitüberschreitung).")
+    return p.returncode or 0, out, err
+
+
+async def and_connect(force: bool = False) -> str:
+    """Verbindet ADB mit dem Android-Handy (erste Adresse, die antwortet). Gibt die Seriennummer zurück."""
+    async with _and_lock:
+        if _and_state["serial"] and not force and time.time() - _and_state["t"] < 20:
+            return _and_state["serial"]
+        if _and_state["serial"] and not force:
+            rc, out, _ = await _adb_raw(["get-state"], 8, _and_state["serial"])
+            if rc == 0 and b"device" in out:
+                _and_state["t"] = time.time()
+                return _and_state["serial"]
+        errs = []
+        for addr in [a.strip() for a in _and_conf()["adressen"].replace(";", ",").split(",") if a.strip()]:
+            try:
+                rc, out, err = await _adb_raw(["connect", addr], 12)
+            except AndroidError as exc:
+                errs.append(f"{addr}: {exc}")
+                continue
+            txt = (out + err).decode("utf-8", "replace").strip()
+            if "connected" in txt and "cannot" not in txt and "failed" not in txt:
+                rc, st, _ = await _adb_raw(["get-state"], 8, addr)
+                if rc == 0 and b"device" in st:
+                    _and_state.update(serial=addr, t=time.time(), err="")
+                    return addr
+                txt = "verbunden, aber noch nicht bereit (startet Android gerade?)"
+            errs.append(f"{addr}: {txt[:120]}")
+        _and_state.update(serial="", err="; ".join(errs))
+        raise AndroidError("Das Android-Handy ist nicht erreichbar. Läuft der Redroid-Container auf dem Server? "
+                           "(Einrichtung im Fenster „Android“ unter „Einrichten“.)")
+
+
+async def and_shell(cmd: str, timeout: float = 30.0) -> str:
+    s = await and_connect()
+    rc, out, err = await _adb_raw(["shell", cmd], timeout, s)
+    if rc != 0 and not out:
+        _and_state["t"] = 0
+        raise AndroidError((err.decode("utf-8", "replace").strip() or "ADB-Fehler")[:300])
+    return out.decode("utf-8", "replace")
+
+
+async def and_size() -> tuple[int, int]:
+    if not _and_state.get("size"):
+        txt = await and_shell("wm size", 10)
+        m = _re.findall(r"(\d+)x(\d+)", txt)
+        _and_state["size"] = (int(m[-1][0]), int(m[-1][1])) if m else (720, 1280)
+    return _and_state["size"]
+
+
+async def and_screen(maxw: int = 720, quality: int = 70) -> tuple[bytes, str]:
+    s = await and_connect()
+    rc, out, err = await _adb_raw(["exec-out", "screencap", "-p"], 20, s)
+    if rc != 0 or not out.startswith(b"\x89PNG"):
+        raise AndroidError("Kein Bildschirmbild: " + (err.decode("utf-8", "replace").strip() or "unbekannt")[:200])
+    try:
+        from PIL import Image  # optional, macht das Bild kleiner
+        im = Image.open(io.BytesIO(out)).convert("RGB")
+        _and_state["size"] = im.size
+        if maxw and im.width > maxw:
+            im = im.resize((maxw, round(im.height * maxw / im.width)))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=quality)
+        return buf.getvalue(), "image/jpeg"
+    except Exception:  # noqa: BLE001
+        return out, "image/png"
+
+
+async def and_ui() -> list[dict]:
+    """Alle Elemente der aktuellen Oberfläche (Text, Beschreibung, Mitte, anklickbar)."""
+    txt = await and_shell("uiautomator dump /sdcard/jarvis-ui.xml >/dev/null 2>&1; cat /sdcard/jarvis-ui.xml", 25)
+    i = txt.find("<?xml")
+    if i < 0:
+        i = txt.find("<hierarchy")
+    if i < 0:
+        return []
+    try:
+        root = _ET.fromstring(txt[i:].strip())
+    except _ET.ParseError:
+        return []
+    out = []
+    for n in root.iter("node"):
+        t, d = (n.get("text") or "").strip(), (n.get("content-desc") or "").strip()
+        m = _re.findall(r"\d+", n.get("bounds") or "")
+        if len(m) != 4:
+            continue
+        x1, y1, x2, y2 = map(int, m)
+        if not (t or d or n.get("clickable") == "true"):
+            continue
+        out.append({"text": t, "desc": d, "x": (x1 + x2) // 2, "y": (y1 + y2) // 2, "klick": n.get("clickable") == "true",
+                    "id": (n.get("resource-id") or "").split("/")[-1], "pkg": n.get("package") or ""})
+    return out
+
+
+def _and_ui_text(nodes: list[dict], limit: int = 4000) -> str:
+    seen, lines = set(), []
+    for n in nodes:
+        s = n["text"] or n["desc"]
+        if s and s not in seen:
+            seen.add(s)
+            lines.append(s)
+    return "\n".join(lines)[:limit]
+
+
+def _and_pretty(pkg: str) -> str:
+    parts = [p for p in pkg.split(".") if p not in ("com", "de", "org", "net", "io", "app", "android", "apps", "mobile", "at", "ch", "eu", "co", "uk")]
+    return (parts[-1] if parts else pkg).replace("_", " ").capitalize()
+
+
+async def and_apps(alle: bool = False) -> list[dict]:
+    txt = await and_shell("pm list packages" + ("" if alle else " -3"), 20)
+    names = _and_conf()["namen"]
+    pk = sorted({ln.split(":", 1)[1].strip() for ln in txt.splitlines() if ln.startswith("package:")})
+    return [{"paket": p, "name": names.get(p) or _and_pretty(p)} for p in pk]
+
+
+async def _and_find_app(name: str, system: bool = True) -> dict | None:
+    apps = await and_apps(True)
+    for a in apps:
+        if a["paket"] == name.strip():
+            return a
+    user = await and_apps()
+    hit = _pc_best(name, [(a["name"], a) for a in user] + [(a["paket"], a) for a in user])
+    if hit or not system:
+        return hit
+    syslabels = {"einstellungen": "com.android.settings", "settings": "com.android.settings", "browser": "org.lineageos.jelly",
+                 "kontakte": "com.android.contacts", "dateien": "com.android.documentsui", "kamera": "com.android.camera2"}
+    p = syslabels.get(_pc_norm(name))
+    if p and any(a["paket"] == p for a in apps):
+        return next(a for a in apps if a["paket"] == p)
+    return _pc_best(name, [(a["name"], a) for a in apps])
+
+
+async def and_open(name: str) -> dict:
+    a = await _and_find_app(name)
+    if not a:
+        return {"fehler": f"Eine App „{name}“ ist auf dem Android-Handy nicht installiert."}
+    await and_shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard 2>/dev/null", 10)
+    out = await and_shell(f"monkey -p {_shq(a['paket'])} -c android.intent.category.LAUNCHER 1", 20)
+    if "No activities found" in out or "aborted" in out.lower():
+        return {"fehler": f"„{a['name']}“ lässt sich nicht starten."}
+    return {"ok": True, "app": a["name"], "paket": a["paket"]}
+
+
+def _shq(s: str) -> str:
+    return "'" + str(s).replace("'", "'\\''") + "'"
+
+
+_AND_KEYS = {"zurueck": "KEYCODE_BACK", "back": "KEYCODE_BACK", "home": "KEYCODE_HOME", "start": "KEYCODE_HOME", "apps": "KEYCODE_APP_SWITCH",
+             "verlauf": "KEYCODE_APP_SWITCH", "enter": "KEYCODE_ENTER", "senden": "KEYCODE_ENTER", "loeschen": "KEYCODE_DEL", "del": "KEYCODE_DEL",
+             "lauter": "KEYCODE_VOLUME_UP", "leiser": "KEYCODE_VOLUME_DOWN", "power": "KEYCODE_POWER", "menue": "KEYCODE_MENU",
+             "wach": "KEYCODE_WAKEUP", "tab": "KEYCODE_TAB", "suche": "KEYCODE_SEARCH"}
+
+
+async def and_input(kind: str, x: float = 0, y: float = 0, x2: float = 0, y2: float = 0, text: str = "", key: str = "", ms: int = 300,
+                    rel: bool = False) -> dict:
+    """rel=True: x/y sind Anteile 0..1 der Bildschirmgröße (aus dem Fenster)."""
+    if rel:
+        w, h = await and_size()
+        x, y, x2, y2 = x * w, y * h, x2 * w, y2 * h
+    if kind == "tap":
+        await and_shell(f"input tap {int(x)} {int(y)}", 10)
+    elif kind == "long":
+        await and_shell(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} 800", 10)
+    elif kind == "swipe":
+        await and_shell(f"input swipe {int(x)} {int(y)} {int(x2)} {int(y2)} {max(50, min(3000, int(ms)))}", 10)
+    elif kind == "text":
+        t = _norm_and_text(text)
+        if t:
+            await and_shell("input text " + _shq(t.replace(" ", "%s")), 15)
+    elif kind == "key":
+        k = _AND_KEYS.get(_pc_norm(key).replace(" ", ""), key if str(key).upper().startswith("KEYCODE_") else "")
+        if not k:
+            return {"fehler": f"Unbekannte Taste „{key}“ (zurueck, home, apps, enter, loeschen, lauter, leiser, power)"}
+        await and_shell(f"input keyevent {k}", 10)
+    else:
+        return {"fehler": f"Unbekannte Eingabe „{kind}“"}
+    return {"ok": True}
+
+
+def _norm_and_text(t: str) -> str:
+    # "input text" kann nur einfache Zeichen: Umlaute umschreiben, Steuerzeichen weg
+    t = str(t or "").translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss", "\n": " ", "\t": " "}))
+    return "".join(ch for ch in t if 32 <= ord(ch) < 127)[:500]
+
+
+async def and_tap_text(text: str) -> dict:
+    nodes = await and_ui()
+    want = _pc_norm(text)
+    best = next((n for n in nodes if _pc_norm(n["text"] or n["desc"]) == want), None) or \
+        _pc_best(text, [((n["text"] or n["desc"]), n) for n in nodes if n["text"] or n["desc"]])
+    if not best:
+        return {"fehler": f"„{text}“ ist auf dem Bildschirm nicht zu finden.", "sichtbar": _and_ui_text(nodes, 600)}
+    await and_input("tap", best["x"], best["y"])
+    return {"ok": True, "getippt": best["text"] or best["desc"]}
+
+
+async def and_notifications() -> list[dict]:
+    txt = await and_shell("dumpsys notification --noredact", 25)
+    out, cur = [], None
+    for ln in txt.splitlines():
+        s = ln.strip()
+        m = _re.match(r"NotificationRecord\(.*?pkg=(\S+)", s)
+        if m:
+            cur = {"paket": m.group(1), "titel": "", "text": ""}
+            out.append(cur)
+            continue
+        if cur is None:
+            continue
+        m = _re.match(r"android\.(title|text|bigText)=\S+ \((.*)\)$", s)
+        if m:
+            key = "titel" if m.group(1) == "title" else "text"
+            if not cur[key] or m.group(1) == "bigText":
+                cur[key] = m.group(2)[:400]
+    names = _and_conf()["namen"]
+    res = []
+    for n in out:
+        if n["paket"] in ("android", "com.android.systemui") or not (n["titel"] or n["text"]):
+            continue
+        n["app"] = names.get(n["paket"]) or _and_pretty(n["paket"])
+        if n not in res:
+            res.append(n)
+    return res
+
+
+async def and_install_bytes(data: bytes, name: str = "app.apk") -> dict:
+    import tempfile
+    if not data or data[:2] != b"PK":
+        return {"fehler": "Das ist keine APK-Datei."}
+    s = await and_connect()
+    with tempfile.NamedTemporaryFile(suffix=".apk", delete=False) as f:
+        f.write(data)
+        path = f.name
+    try:
+        rc, out, err = await _adb_raw(["install", "-r", "-g", path], 300, s)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    txt = (out + err).decode("utf-8", "replace")
+    if "Success" in txt:
+        return {"ok": True, "datei": name}
+    if "NO_MATCHING_ABIS" in txt:
+        return {"fehler": "Diese App gibt es nur für eine andere Prozessor-Art (meist ARM). Das Android-Handy auf dem Server kann sie nicht ausführen."}
+    if "VERSION_DOWNGRADE" in txt:
+        return {"fehler": "Auf dem Handy ist schon eine neuere Version dieser App."}
+    m = _re.search(r"Failure \[([^\]]+)\]", txt)
+    return {"fehler": "Installation fehlgeschlagen: " + (m.group(1) if m else txt.strip()[-200:])}
+
+
+FDROID_API = "https://f-droid.org/api/v1/packages/"
+FDROID_SEARCH = "https://search.f-droid.org/api/search_apps"
+_AND_STORES = {"aurora": ("com.aurora.store", "Aurora Store"), "fdroid": ("org.fdroid.fdroid", "F-Droid")}
+
+
+async def and_install_fdroid(query: str) -> dict:
+    """App aus F-Droid installieren (Paketname oder Suchbegriff). Aurora Store = Zugang zu den Play-Store-Apps ohne Google-Konto."""
+    q = query.strip()
+    nq = _pc_norm(q)
+    pkg, label = "", ""
+    for k, (p, n) in _AND_STORES.items():
+        if k in nq.replace(" ", "") or _pc_norm(n) == nq or (k == "aurora" and ("play" in nq or "store" == nq)):
+            pkg, label = p, n
+    async with httpx.AsyncClient(timeout=120.0, follow_redirects=True, headers={"User-Agent": "jarvis"}) as c:
+        if not pkg and _re.fullmatch(r"[a-zA-Z][\w]*(\.[\w]+)+", q):
+            pkg = q
+        if not pkg:
+            r = await c.get(FDROID_SEARCH, params={"q": q, "lang": "de"})
+            apps = (r.json().get("apps") if r.status_code == 200 else None) or []
+            if not apps:
+                return {"fehler": f"Bei F-Droid gibt es keine App „{q}“. Für Apps aus dem Play Store: erst den Aurora Store installieren."}
+            a = apps[0]
+            pkg = a.get("url", "").rstrip("/").rsplit("/", 1)[-1]
+            label = a.get("name") or pkg
+        r = await c.get(FDROID_API + pkg)
+        if r.status_code != 200:
+            return {"fehler": f"„{q}“ gibt es bei F-Droid nicht."}
+        j = r.json()
+        code = j.get("suggestedVersionCode") or ((j.get("packages") or [{}])[0]).get("versionCode")
+        if not code:
+            return {"fehler": f"F-Droid nennt keine Version für „{pkg}“."}
+        apk = await c.get(f"https://f-droid.org/repo/{pkg}_{code}.apk")
+        if apk.status_code != 200:
+            return {"fehler": f"Download von F-Droid fehlgeschlagen (HTTP {apk.status_code})."}
+    res = await and_install_bytes(apk.content, f"{pkg}.apk")
+    if res.get("ok"):
+        if label:
+            names = _and_conf()["namen"]
+            names[pkg] = label
+            _and_save(namen=names)
+        res.update(app=label or _and_pretty(pkg), paket=pkg)
+    return res
+
+
+_AND_ASK = ("Du siehst den Bildschirm der App „{app}“ auf Jarvis' Android-Handy.{frage}\n"
+            "Text auf dem Bildschirm (aus der Oberfläche gelesen):\n{ui}\n\n"
+            "Antworte auf Deutsch in 1 bis 4 kurzen Sätzen zum Vorlesen. Nenne konkrete Werte (Zahlen, Zeiten, Namen). "
+            "Erfinde nichts; steht es nicht da, sag das.")
+
+
+async def and_ask(app: str, frage: str = "", wait: float = 3.5) -> dict:
+    """App öffnen, Bildschirm lesen und die Frage beantworten (Bild-Modell, sonst nur Text)."""
+    name = ""
+    if app:
+        r = await and_open(app)
+        if r.get("fehler"):
+            return r
+        name = r["app"]
+        await asyncio.sleep(wait)
+    nodes = await and_ui()
+    ui = _and_ui_text(nodes)
+    if not name:
+        pk = next((n["pkg"] for n in nodes if n["pkg"]), "")
+        name = _and_conf()["namen"].get(pk) or _and_pretty(pk) if pk else "Bildschirm"
+    prompt = _AND_ASK.format(app=name, frage=(" Frage: " + frage) if frage else " Fasse zusammen, was die App gerade zeigt.", ui=ui or "(kein Text gefunden)")
+    txt, how = "", ""
+    try:
+        raw, mime = await and_screen(900, 80)
+        txt, how = await vision_describe(raw, mime, prompt, max_tokens=500)
+    except AndroidError:
+        pass
+    if not txt and ui:
+        r = await ai_chat([{"role": "user", "content": prompt}], max_tokens=400, temperature=0.2)
+        txt, how = r.get("text", ""), r.get("source", "")
+    if not txt:
+        return {"fehler": "Ich konnte den Bildschirm nicht auswerten (kein KI-Modell erreichbar).", "app": name, "text": ui[:800]}
+    return {"app": name, "antwort": _strip_think(txt).strip()[:1200], "modell": how}
+
+
+async def _and_call(fn, *a, **kw) -> dict:
+    try:
+        return await fn(*a, **kw)
+    except AndroidError as exc:
+        return {"fehler": str(exc)}
+    except httpx.HTTPError as exc:
+        return {"fehler": "Download fehlgeschlagen: " + str(exc)[:250]}
+    except OSError as exc:
+        return {"fehler": str(exc)[:300]}
+
+
+# ---------------- Android: Schnittstellen für das Fenster ----------------
+@app.get("/j/android")
+async def android_status():
+    out = {"adb": bool(_adb_path()), "adressen": _and_conf()["adressen"], "namen": _and_conf()["namen"], "verbunden": False, "setup_url":
+           "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh"}
+    try:
+        out["serial"] = await and_connect()
+        out["verbunden"] = True
+        out["version"] = (await and_shell("getprop ro.build.version.release", 10)).strip()
+        out["abi"] = (await and_shell("getprop ro.product.cpu.abilist", 10)).strip()
+        out["groesse"] = list(await and_size())
+    except AndroidError as exc:
+        out["fehler"] = str(exc)
+        out["details"] = _and_state.get("err", "")
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/android/settings")
+async def android_settings(request: Request):
+    d = await request.json()
+    if "adressen" in d:
+        _and_save(adressen=str(d.get("adressen") or "").strip()[:500])
+        _and_state.update(serial="", t=0, size=None)
+    if isinstance(d.get("namen"), dict):
+        _and_save(namen={str(k)[:200]: str(v)[:80] for k, v in d["namen"].items() if v})
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/android/screen")
+async def android_screen(w: int = 540):
+    try:
+        raw, mime = await and_screen(max(240, min(1080, w)))
+    except AndroidError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+    return Response(raw, media_type=mime, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/android/input")
+async def android_input(request: Request):
+    d = await request.json()
+    kind = str(d.get("type", ""))
+    if kind == "tap_text":
+        return JSONResponse(await _and_call(and_tap_text, str(d.get("text", ""))))
+    if kind == "settings":
+        r = await _and_call(and_shell, "input keyevent KEYCODE_WAKEUP; am start -a android.settings.SETTINGS", 15)
+        return JSONResponse(r if isinstance(r, dict) else {"ok": True})
+    return JSONResponse(await _and_call(and_input, kind, float(d.get("x", 0)), float(d.get("y", 0)), float(d.get("x2", 0)), float(d.get("y2", 0)),
+                                        str(d.get("text", "")), str(d.get("key", "")), int(d.get("ms", 300) or 300), bool(d.get("rel", True))))
+
+
+@app.get("/j/android/apps")
+async def android_apps():
+    return JSONResponse(await _and_call(lambda: _wrap_apps()), headers={"Cache-Control": "no-store"})
+
+
+async def _wrap_apps() -> dict:
+    return {"apps": await and_apps()}
+
+
+@app.post("/j/android/open")
+async def android_open(request: Request):
+    return JSONResponse(await _and_call(and_open, str((await request.json()).get("app", ""))))
+
+
+@app.post("/j/android/uninstall")
+async def android_uninstall(request: Request):
+    pkg = str((await request.json()).get("paket", ""))
+    if not _re.fullmatch(r"[\w.]+", pkg):
+        return JSONResponse({"fehler": "Ungültiger Paketname"})
+    return JSONResponse(await _and_call(_and_uninstall, pkg))
+
+
+async def _and_uninstall(pkg: str) -> dict:
+    s = await and_connect()
+    rc, out, err = await _adb_raw(["uninstall", pkg], 60, s)
+    return {"ok": True} if b"Success" in out else {"fehler": (out + err).decode("utf-8", "replace").strip()[:200] or "fehlgeschlagen"}
+
+
+@app.post("/j/android/install")
+async def android_install(request: Request, name: str = "app.apk"):
+    data = await request.body()
+    if len(data) > 400 * 1024 * 1024:
+        return JSONResponse({"fehler": "Die Datei ist zu groß (max. 400 MB)."})
+    return JSONResponse(await _and_call(and_install_bytes, data, name[:120]))
+
+
+@app.post("/j/android/fdroid")
+async def android_fdroid(request: Request):
+    return JSONResponse(await _and_call(and_install_fdroid, str((await request.json()).get("app", ""))))
+
+
+@app.get("/j/android/notifications")
+async def android_notifs():
+    async def _f():
+        return {"benachrichtigungen": await and_notifications()}
+    return JSONResponse(await _and_call(_f), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/android/ask")
+async def android_ask(request: Request):
+    d = await request.json()
+    return JSONResponse(await _and_call(and_ask, str(d.get("app", "")), str(d.get("frage", ""))))
+
+
+@app.post("/j/android/reboot")
+async def android_reboot():
+    async def _f():
+        s = await and_connect()
+        await _adb_raw(["reboot"], 20, s)
+        _and_state.update(serial="", t=0)
+        return {"ok": True}
+    return JSONResponse(await _and_call(_f))
+
+
+# ---------------- Android: Werkzeuge für den Agenten ----------------
+@_tool("android_apps", "Apps auf Jarvis' simuliertem Android-Handy (auf dem Server) auflisten", {}, "lesen", group="Android-Handy")
+async def _t_and_apps(a, ctx):
+    async def _f():
+        return {"apps": [f"{x['name']} ({x['paket']})" for x in await and_apps()]}
+    return await _and_call(_f)
+
+
+@_tool("android_app_fragen", "Eine App auf dem Android-Handy öffnen und daraus Infos lesen (z. B. Kontostand, Paketstatus, Wetterwarnung). "
+       "app: Name oder Paket, frage: was du wissen willst (leer = Zusammenfassung). app leer = aktueller Bildschirm",
+       {"app": ("text", False, ""), "frage": ("text", False, "")}, "lesen", group="Android-Handy")
+async def _t_and_ask(a, ctx):
+    return await _and_call(and_ask, str(a.get("app") or ""), str(a.get("frage") or ""))
+
+
+@_tool("android_bildschirm", "Text auf dem aktuellen Bildschirm des Android-Handys lesen (alle sichtbaren Texte und Knöpfe)", {}, "lesen", group="Android-Handy")
+async def _t_and_screen(a, ctx):
+    async def _f():
+        nodes = await and_ui()
+        return {"app": next((n["pkg"] for n in nodes if n["pkg"]), ""), "text": _and_ui_text(nodes, 3000),
+                "knoepfe": [n["text"] or n["desc"] for n in nodes if n["klick"] and (n["text"] or n["desc"])][:40]}
+    return await _and_call(_f)
+
+
+@_tool("android_benachrichtigungen", "Benachrichtigungen auf dem Android-Handy lesen", {}, "lesen", group="Android-Handy")
+async def _t_and_notif(a, ctx):
+    async def _f():
+        return {"benachrichtigungen": [f"{n['app']}: {n['titel']} – {n['text']}".strip(" –") for n in await and_notifications()][:30]}
+    return await _and_call(_f)
+
+
+@_tool("android_oeffnen", "Eine App auf dem Android-Handy öffnen", {"app": ("text", True, "")}, "normal", group="Android-Handy")
+async def _t_and_open(a, ctx):
+    return await _and_call(and_open, str(a.get("app", "")))
+
+
+@_tool("android_bedienen", "Android-Handy bedienen: aktion tippen_text (text = Beschriftung des Knopfs), tippen (x,y in Pixeln), "
+       "wischen (x,y,x2,y2), schreiben (text), taste (text = zurueck/home/apps/enter/loeschen)",
+       {"aktion": ("text", True, ""), "text": ("text", False, ""), "x": ("zahl", False, ""), "y": ("zahl", False, ""),
+        "x2": ("zahl", False, ""), "y2": ("zahl", False, "")}, "normal", group="Android-Handy")
+async def _t_and_input(a, ctx):
+    act = _pc_norm(str(a.get("aktion", ""))).replace(" ", "_")
+    num = lambda k: float(a.get(k) or 0)  # noqa: E731
+    if act in ("tippen_text", "antippen", "klicken"):
+        return await _and_call(and_tap_text, str(a.get("text", "")))
+    kind = {"tippen": "tap", "wischen": "swipe", "schreiben": "text", "taste": "key", "lang": "long"}.get(act)
+    if not kind:
+        return {"fehler": "aktion: tippen_text, tippen, wischen, schreiben, taste"}
+    return await _and_call(and_input, kind, num("x"), num("y"), num("x2"), num("y2"), str(a.get("text", "")), str(a.get("text", "")))
+
+
+@_tool("android_installieren", "App auf dem Android-Handy installieren: aus F-Droid (Name oder Paket). 'aurora' = Aurora Store "
+       "(Zugang zu Play-Store-Apps)", {"app": ("text", True, "")}, "normal", group="Android-Handy")
+async def _t_and_inst(a, ctx):
+    return await _and_call(and_install_fdroid, str(a.get("app", "")))
+
+
+@_tool("android_deinstallieren", "App vom Android-Handy entfernen", {"app": ("text", True, "")}, "kritisch", group="Android-Handy")
+async def _t_and_uninst(a, ctx):
+    async def _f():
+        x = await _and_find_app(str(a.get("app", "")))
+        if not x:
+            return {"fehler": "App nicht gefunden"}
+        return await _and_uninstall(x["paket"])
+    return await _and_call(_f)
+
+
+@_tool("android_zeigen", "Das Fenster mit dem Bildschirm des Android-Handys öffnen (nur wenn der Nutzer es sehen will)", {}, "lesen", group="Android-Handy")
+async def _t_and_show(a, ctx):
+    return {"ok": True, "_client": {"android": True}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "android")
+TOOLS["android_deinstallieren"]["ask"] = lambda a: f"die App „{a.get('app')}“ vom Android-Handy entfernen"
+
+
+# ---------------- Android: Sprachbefehle (ohne Fenster) ----------------
+_AND_W = r"(?:android(?:-?handy|-?telefon)?|simulierte[nm]? handy|server-?handy|jarvis-?handy|emulator)"
+_AND_SHOW = _re.compile(r"\b(zeig\w*|öffne|oeffne|auf\s*machen|mach\w*\b.*\bauf|bildschirm)\b|^\s*(?:jarvis[\s,]*)?(?:das\s+)?" + _AND_W + r"\s*(öffnen|zeigen|anzeigen)?[\s.!?]*$", _re.I)
+_AND_LIST = _re.compile(r"\bwelche apps\b.*\b" + _AND_W + r"\b", _re.I)
+_AND_NOTIF = _re.compile(r"\b(benachrichtigung\w*|mitteilung\w*|neuigkeiten)\b.*\b" + _AND_W + r"\b|\b" + _AND_W + r"\b.*\bbenachrichtigung\w*", _re.I)
+_AND_INST = _re.compile(r"^\s*(?:jarvis[\s,]*)?installier\w*\s+(?:die app\s+|mir\s+)?[„\"']?(.+?)[“\"']?\s+auf\s+(?:de[mn]|das|meine?m?)\s+" + _AND_W + r"[\s.!]*$", _re.I)
+_AND_OPEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:öffne|oeffne|starte)\s+(?:die app\s+)?[„\"']?(.+?)[“\"']?\s+(?:auf|im|in)\s+(?:de[mn]|das)\s+" + _AND_W + r"[\s.!]*$", _re.I)
+_AND_ASKRE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:frag|schau|guck|sieh)\w*\s+(?:mal\s+)?(?:in\s+|bei\s+)?(?:der\s+|die\s+|den\s+)?(?:app\s+)?[„\"']?(.+?)[“\"']?\s+(?:nach|was|wie|ob|wann|welche)\b\s*(.*)"
+                         r"|was\s+(?:zeigt|steht in|sagt)\s+(?:die\s+app\s+|der\s+app\s+)?[„\"']?(.+?)[“\"']?(?:\s+an)?)[\s.!?]*$", _re.I)
+_and_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _and_prev_phase2(text, dev)
+    t = text or ""
+    low = t.lower()
+    say = lambda s, **kw: {"handled": True, "say": s, "display": s, **kw}  # noqa: E731
+    if _re.search(r"\b" + _AND_W + r"\b", low):
+        m = _AND_INST.match(t)
+        if m:
+            r = await _and_call(and_install_fdroid, m.group(1))
+            return say(r.get("fehler") or f"{r.get('app')} ist auf dem Android-Handy installiert.")
+        m = _AND_OPEN.match(t)
+        if m:
+            r = await _and_call(and_ask, m.group(1), "")
+            if r.get("antwort"):
+                return say(f"{r['app']} ist offen. {r['antwort']}")
+            return say(f"{r['app']} ist offen." if r.get("app") else r.get("fehler", "Das ging nicht."))
+        if _AND_LIST.search(low):
+            r = await _and_call(_wrap_apps)
+            if r.get("fehler"):
+                return say(r["fehler"])
+            return say(("Auf dem Android-Handy: " + ", ".join(a["name"] for a in r["apps"]) + ".") if r["apps"] else "Auf dem Android-Handy sind noch keine eigenen Apps.")
+        if _AND_NOTIF.search(low):
+            try:
+                ns = await and_notifications()
+            except AndroidError as exc:
+                return say(str(exc))
+            if not ns:
+                return say("Auf dem Android-Handy gibt es keine Benachrichtigungen.")
+            return say(f"{len(ns)} Benachrichtigung{'en' if len(ns) != 1 else ''}: " + "; ".join(f"{n['app']}: {n['titel']} {n['text']}".strip() for n in ns[:6]) + ".")
+        if _AND_SHOW.search(t):
+            return say("Hier ist das Android-Handy.", android=True)
+    m = _AND_ASKRE.match(t)
+    if m:
+        app_name = (m.group(1) or m.group(3) or "").strip()
+        frage = (m.group(2) or "").strip()
+        if app_name and not _re.search(r"\b(kamera|welt|kalender|gedächtnis|wetter|termin)\b", app_name.lower()):
+            a = None
+            if _and_state["serial"] or time.time() - _and_state.get("fail_t", 0) > 300:
+                try:
+                    a = await _and_find_app(re_and_strip(app_name), system=False)
+                except AndroidError:
+                    _and_state["fail_t"] = time.time()
+            if a:
+                r = await _and_call(and_ask, a["paket"], frage or t)
+                return say(r.get("fehler") or r["antwort"])
+    return await _and_prev_phase2(text, dev)
+
+
+def re_and_strip(s: str) -> str:
+    return _re.sub(r"\s+(?:auf|im|in)\s+(?:de[mn]|das)\s+" + _AND_W + r"$", "", s, flags=_re.I).strip()
+
+
+
+# Alle Seiten, die nach der Weltblick-Auffangseite ("/{path:path}") angelegt wurden (Spotify, Android …), davor einsortieren,
+# sonst antwortet GET mit 404
+_fb_i = _wk_fallback_index()
+for _r in [r for r in app.router.routes[_fb_i + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}

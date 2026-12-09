@@ -140,6 +140,26 @@ if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "
   echo "$LEGO_TAG" > tools/lego/version
 fi
 tools/lego/lego --version | head -1
+# ADB fuer das Android-Handy (Redroid, siehe server/android/redroid-setup.sh). Google liefert ADB nur fuer x86_64;
+# auf ARM-Servern wird ein vorhandenes "adb" (Paket adb) benutzt. Fehler hier stoeren nur das Android-Handy.
+if [[ $ARCH == amd64 ]]; then
+  if [[ ! -x tools/platform-tools/adb || "$ALLES_NEU" == "1" ]]; then
+    echo "  Lade Android-Werkzeuge (ADB, ca. 7 MB) ..."
+    if dl "https://dl.google.com/android/repository/platform-tools-latest-linux.zip" pt.zip; then
+      rm -rf tools/platform-tools
+      PY -c "import zipfile; zipfile.ZipFile('pt.zip').extractall('tools')" && chmod +x tools/platform-tools/adb || echo "Hinweis: ADB nicht entpackt"
+      rm -f pt.zip
+      GELADEN+=("ADB")
+    else
+      echo "Hinweis: ADB nicht geladen (Android-Handy geht erst nach dem naechsten Update)"
+    fi
+  fi
+  [[ -x tools/platform-tools/adb ]] && echo "  ADB: $(tools/platform-tools/adb version | head -1)"
+elif command -v adb >/dev/null; then
+  echo "  ADB: $(adb version | head -1)"
+else
+  echo "  Hinweis: Kein ADB fuer ARM gefunden. Fuer das Android-Handy einmal als root: apt install adb"
+fi
 
 echo "[6/10] Grundeinstellungen"
 mkdir -p data/.openjarvis

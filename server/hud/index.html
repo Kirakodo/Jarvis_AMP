@@ -6193,6 +6193,7 @@ function showAnswer(j) {
   if (j.scan3d && typeof S3 !== "undefined") { S3.open(true); S3.camOff(); S3L.start(); }
   if (j.d3 && typeof D3 !== "undefined") D3.voice(j.d3, j.say || content);
   if (j.plugin_page && typeof WK !== "undefined") WK.page(j.plugin_page, j.plugin_name);
+  if (j.android && typeof AND !== "undefined") AND.open(true);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -9327,6 +9328,7 @@ const ASSIST = {
     if (c.d3 && typeof D3 !== "undefined") D3.voice(c.d3, "");
     if (c.plugin_page && typeof WK !== "undefined") WK.page(c.plugin_page, c.plugin_name);
     if (c.voice_enroll) ENROLL.start(c.voice_enroll);
+    if (c.android && typeof AND !== "undefined") AND.open(true);
   },
   async chat(bot, el, box) {
     const msgs = history.filter(m => !m.error && !m.greet && (m.role === "user" || m.role === "assistant")).slice(-40)
@@ -10443,5 +10445,209 @@ SHOW.load();
   };
 }
 </script>
+<style>
+  #and-dlg { width: min(1040px, 96vw); }
+  #and-dlg .dlg-body { overflow-x: hidden; }
+  #and-dlg .tabs { flex-wrap: wrap; }
+  #and-dlg .an-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  #and-dlg .an-sp { margin-left: auto; }
+  #and-dlg .an-row input[type=text] { flex: 1 1 180px; width: auto; min-width: 0; }
+  #and-dlg #an-head-st { margin-right: 12px; font-size: 13px; }
+  #and-dlg .ok { color: var(--ok, #5fd38d); } #and-dlg .bad { color: var(--warn); }
+  #and-dlg .an-live { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: start; }
+  #and-dlg .an-phone { position: relative; border: 2px solid var(--line); border-radius: 22px; padding: 10px 8px 6px; background: #05090f; box-shadow: 0 0 24px rgba(34,211,238,.12); }
+  #and-dlg .an-phone img { display: block; height: min(64vh, 640px); max-width: 100%; object-fit: contain; border-radius: 10px; cursor: pointer; user-select: none; -webkit-user-drag: none; touch-action: none; background: #000; }
+  #and-dlg .an-phone .an-empty { width: 300px; height: min(64vh, 640px); display: grid; place-items: center; text-align: center; color: var(--muted); font-size: 13px; padding: 20px; box-sizing: border-box; }
+  #and-dlg .an-nav { display: flex; justify-content: space-around; padding-top: 6px; }
+  #and-dlg .an-nav button { background: none; border: none; color: var(--text); padding: 6px 14px; font-size: 18px; cursor: pointer; opacity: .8; }
+  #and-dlg .an-nav button:hover { opacity: 1; color: var(--accent, #22d3ee); }
+  #and-dlg .an-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  #and-dlg .an-side input[type=text], #and-dlg .an-card input[type=text], #and-dlg textarea { width: 100%; box-sizing: border-box; }
+  #and-dlg .an-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: rgba(34,211,238,.035); font-size: 13px; }
+  #and-dlg .an-card h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  #and-dlg .an-app { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  #and-dlg .an-app b { font-weight: 500; } #and-dlg .an-app small { color: var(--muted); font-family: var(--mono); font-size: 11px; word-break: break-all; }
+  #and-dlg .an-app .an-nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #and-dlg pre { white-space: pre-wrap; font-family: var(--mono); font-size: 12px; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; user-select: all; }
+  #and-dlg .an-ans { white-space: pre-wrap; line-height: 1.45; }
+  @media (max-width: 700px) {
+    #and-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #and-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    #and-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    #and-dlg .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    #and-dlg .tabs button { padding: 9px 2px; font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #and-dlg .an-live { grid-template-columns: 1fr; }
+    #and-dlg .an-phone { justify-self: center; }
+    #and-dlg .an-phone img, #and-dlg .an-phone .an-empty { height: auto; max-height: 62vh; width: 100%; }
+  }
+</style>
+<script>
+"use strict";
+/* ================= Android-Handy (Simulation auf dem Server, Redroid) =================
+   Live-Bildschirm zum Bedienen (tippen, wischen, schreiben, Tasten), Apps installieren (APK, F-Droid, Aurora Store),
+   Apps fragen, Benachrichtigungen, Einrichten. Alles geht auch per Sprache ohne dieses Fenster. */
+const AND = (() => {
+  const S = { tab: "live", st: null, timer: 0, busy: false, down: null, url: "" };
+  const E = s => escapeHtml(String(s ?? ""));
+  function ensure() {
+    if ($("#and-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "and-bg"; bg.hidden = true; bg.dataset.act = "an-close";
+    const d = document.createElement("section"); d.className = "dlg"; d.id = "and-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Android-Handy");
+    d.innerHTML = `<div class="drawer-head"><h2>Android-Handy</h2><span class="an-sp" id="an-head-st"></span><button class="icon-btn" data-act="an-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs">${[["live", "Bildschirm"], ["apps", "Apps"], ["notif", "Mitteilungen"], ["setup", "Einrichten"]]
+        .map(([k, n]) => `<button data-act="an-tab" data-tab="${k}">${n}</button>`).join("")}</div><div id="an-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function status() { try { S.st = await (await fetch("/j/android", { cache: "no-store" })).json(); } catch { S.st = { verbunden: false, fehler: "Server nicht erreichbar." }; }
+    const h = $("#an-head-st"); if (h) h.innerHTML = S.st.verbunden ? `<span class="ok">● Android ${E(S.st.version)}</span>` : '<span class="bad">● nicht verbunden</span>'; return S.st; }
+  async function open(on, tab) {
+    ensure(); $("#and-dlg").hidden = $("#and-bg").hidden = !on;
+    if (!on) { stopLive(); return; }
+    openDrawer(false); $("#an-body").innerHTML = '<span class="hint">Verbinde mit dem Android-Handy…</span>';
+    await status(); show(tab || (S.st.verbunden ? S.tab : "setup"));
+  }
+  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler); sfx("error"); return false; } if (ok) toast(ok); return true; };
+
+  /* ---- Bildschirm: Bild holen, Tippen/Wischen umrechnen ---- */
+  function stopLive() { clearTimeout(S.timer); S.timer = 0; }
+  async function frame() {
+    clearTimeout(S.timer);
+    const img = $("#an-img"); if (!img || $("#and-dlg").hidden || S.tab !== "live") return;
+    if (document.hidden) { S.timer = setTimeout(frame, 1500); return; }
+    try {
+      const r = await fetch(`/j/android/screen?w=${isMob() ? 480 : 540}&t=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "kein Bild");
+      const u = URL.createObjectURL(await r.blob());
+      img.onload = () => { if (S.url) URL.revokeObjectURL(S.url); S.url = u; };
+      img.src = u; img.hidden = false; const em = $("#an-empty"); if (em) em.hidden = true;
+      S.timer = setTimeout(frame, 350);
+    } catch (e) { const em = $("#an-empty"); if (em) { em.hidden = false; em.textContent = e.message; } img.hidden = true; S.timer = setTimeout(frame, 3000); }
+  }
+  const rel = (ev, img) => { const r = img.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)) }; };
+  async function input(d) { const j = await post("/j/android/input", { rel: true, ...d }); res(j); clearTimeout(S.timer); S.timer = setTimeout(frame, 120); return j; }
+  function bindImg() {
+    const img = $("#an-img"); if (!img) return;
+    img.addEventListener("pointerdown", e => { e.preventDefault(); img.setPointerCapture(e.pointerId); S.down = { ...rel(e, img), t: Date.now() }; });
+    img.addEventListener("pointerup", e => {
+      if (!S.down) return; const p = rel(e, img), d = S.down; S.down = null; const ms = Date.now() - d.t;
+      const moved = Math.hypot(p.x - d.x, p.y - d.y) > 0.02;
+      if (moved) input({ type: "swipe", x: d.x, y: d.y, x2: p.x, y2: p.y, ms: Math.max(120, Math.min(1500, ms)) });
+      else input({ type: ms > 550 ? "long" : "tap", x: d.x, y: d.y });
+    });
+    img.addEventListener("wheel", e => { e.preventDefault(); const dy = e.deltaY > 0 ? -0.3 : 0.3; input({ type: "swipe", x: 0.5, y: 0.5, x2: 0.5, y2: 0.5 + dy, ms: 250 }); }, { passive: false });
+    img.addEventListener("contextmenu", e => { e.preventDefault(); input({ type: "key", key: "zurueck" }); });
+  }
+
+  async function show(t) {
+    S.tab = t; stopLive(); document.querySelectorAll('#and-dlg [data-act="an-tab"]').forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+    const B = $("#an-body"), st = S.st || {};
+    if (t !== "setup" && !st.verbunden) {
+      B.innerHTML = `<div class="an-card"><span class="bad">${E(st.fehler || "Nicht verbunden.")}</span><div class="an-row"><button class="small-btn go" data-act="an-retry">Neu verbinden</button><button class="small-btn" data-act="an-tab" data-tab="setup">Einrichten…</button></div></div>`; return;
+    }
+    if (t === "live") {
+      B.innerHTML = `<div class="an-live"><div class="an-phone"><img id="an-img" alt="Bildschirm des Android-Handys" hidden draggable="false"><div class="an-empty" id="an-empty">Lade Bildschirm…</div>
+          <div class="an-nav"><button data-act="an-key" data-key="zurueck" title="Zurück">◁</button><button data-act="an-key" data-key="home" title="Startseite">○</button><button data-act="an-key" data-key="apps" title="Letzte Apps">□</button></div></div>
+        <div class="an-side">
+          <div class="an-card"><h4>Schreiben</h4><div class="an-row"><input type="text" id="an-text" placeholder="Text ins Handy tippen (Enter = senden)"><button class="small-btn" data-act="an-send">Tippen</button></div>
+            <div class="an-row"><button class="small-btn" data-act="an-key" data-key="enter">Enter</button><button class="small-btn" data-act="an-key" data-key="loeschen">⌫</button>
+              <button class="small-btn" data-act="an-key" data-key="leiser">Leiser</button><button class="small-btn" data-act="an-key" data-key="lauter">Lauter</button></div>
+            <div class="hint">Klicken = tippen, gedrückt halten = lange tippen, ziehen = wischen, Mausrad = scrollen, Rechtsklick = zurück. Umlaute werden als ae/oe/ue getippt.</div></div>
+          <div class="an-card"><h4>Jarvis fragen</h4><div class="an-row"><input type="text" id="an-q" placeholder="Was zeigt der Bildschirm? z. B. Wie viele Pakete sind unterwegs?"><button class="small-btn go" data-act="an-ask">Fragen</button></div>
+            <div class="an-ans" id="an-ans"></div></div>
+          <div class="an-card"><h4>Schnell</h4><div class="an-row"><button class="small-btn" data-act="an-settings">Android-Einstellungen</button><button class="small-btn" data-act="an-tab" data-tab="apps">Apps installieren…</button></div></div>
+        </div></div>`;
+      bindImg(); $("#an-text").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("an-send"); } };
+      $("#an-q").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("an-ask"); } };
+      frame();
+    } else if (t === "apps") {
+      B.innerHTML = `<div class="an-card"><h4>App installieren</h4>
+          <div class="an-row"><input type="text" id="an-fd" placeholder="Name oder Paket aus F-Droid, z. B. „NINA“ oder „Wetter“" style="flex:1"><button class="small-btn go" data-act="an-fdroid">Installieren</button></div>
+          <div class="an-row"><button class="small-btn" data-act="an-store" data-app="aurora">Aurora Store (Play-Store-Apps)</button><button class="small-btn" data-act="an-store" data-app="fdroid">F-Droid</button>
+            <label class="small-btn" style="cursor:pointer">APK-Datei hochladen…<input type="file" id="an-apk" accept=".apk,application/vnd.android.package-archive" hidden></label></div>
+          <div class="hint">Im Aurora Store findest du die Apps aus dem Play Store (anonym, ohne Google-Konto). Apps, die nur für ARM-Handys gebaut sind, laufen auf einem x86-Server nicht.</div></div>
+        <div class="an-card"><h4>Installierte Apps</h4><div id="an-apps"><span class="hint">Lade…</span></div></div>`;
+      $("#an-apk").onchange = async e => { const f = e.target.files[0]; if (!f) return; toast(`Installiere ${f.name}…`);
+        let j; try { j = await (await fetch("/j/android/install?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f })).json(); } catch (er) { j = { fehler: er.message }; }
+        if (res(j, `${f.name} installiert`)) loadApps(); };
+      $("#an-fd").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("an-fdroid"); } };
+      loadApps();
+    } else if (t === "notif") {
+      B.innerHTML = '<span class="hint">Lade…</span>';
+      const j = await (await fetch("/j/android/notifications", { cache: "no-store" })).json().catch(() => ({ fehler: "Server nicht erreichbar" }));
+      B.innerHTML = `<div class="an-row"><button class="small-btn" data-act="an-tab" data-tab="notif">Neu laden</button><span class="hint">Jarvis liest diese auch per Sprache: „Was gibt es Neues auf dem Android-Handy?“</span></div>` +
+        (j.fehler ? `<span class="bad">${E(j.fehler)}</span>` : (j.benachrichtigungen || []).map(n => `<div class="an-app"><div class="an-nm"><b>${E(n.app)}: ${E(n.titel)}</b><span>${E(n.text)}</span></div></div>`).join("") || '<span class="hint">Keine Mitteilungen.</span>');
+    } else if (t === "setup") {
+      const cmd = `curl -fsSL ${st.setup_url || "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh"} | bash`;
+      B.innerHTML = `<div class="an-card"><h4>Status</h4>${st.verbunden ? `<span class="ok">● Verbunden mit ${E(st.serial)} · Android ${E(st.version)} · ${E((st.groesse || []).join("×"))} · ${E(st.abi)}</span>`
+          : `<span class="bad">● ${E(st.fehler || "nicht verbunden")}</span>${st.details ? `<div class="hint">${E(st.details)}</div>` : ""}`}
+          ${st.adb ? "" : '<div class="bad">ADB fehlt auf dem Server: in AMP einmal „Update“ klicken.</div>'}
+          <div class="an-row"><button class="small-btn go" data-act="an-retry">Neu verbinden</button>${st.verbunden ? '<button class="small-btn" data-act="an-settings">Android-Einstellungen öffnen</button><button class="small-btn" data-act="an-reboot">Android neu starten</button>' : ""}</div></div>
+        <div class="an-card"><h4>Einrichten (einmalig)</h4>
+          <ol style="margin:4px 0 8px 18px;padding:0;line-height:1.6">
+            <li>Am Server als <b>root</b> anmelden (SSH oder Konsole deines Hosters).</li>
+            <li>Diesen Befehl einfügen und Enter drücken (dauert ein paar Minuten):</li></ol>
+          <pre>${E(cmd)}</pre><div class="an-row"><button class="small-btn" data-act="an-copy">Befehl kopieren</button></div>
+          <ol start="3" style="margin:4px 0 0 18px;padding:0;line-height:1.6"><li>Eine Minute warten, dann hier „Neu verbinden“.</li></ol>
+          <div class="hint">Das Skript lädt das binder-Modul, startet Android im Docker-Container „jarvis-android“ (startet mit dem Server neu) und macht ADB nur intern erreichbar, nicht aus dem Internet.</div></div>
+        <div class="an-card"><h4>Adressen (ADB)</h4><input type="text" id="an-addr" value="${E(st.adressen || "")}"><div class="an-row"><button class="small-btn" data-act="an-addr-save">Speichern und verbinden</button><span class="hint">Mehrere mit Komma, die erste, die antwortet, gilt.</span></div></div>`;
+    }
+  }
+  async function loadApps() {
+    const box = $("#an-apps"); if (!box) return;
+    const j = await (await fetch("/j/android/apps", { cache: "no-store" })).json().catch(() => ({ fehler: "Server nicht erreichbar" }));
+    if (j.fehler) { box.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+    box.innerHTML = (j.apps || []).map(a => `<div class="an-app" data-pkg="${E(a.paket)}" data-name="${E(a.name)}"><div class="an-nm"><b>${E(a.name)}</b><small>${E(a.paket)}</small></div>
+      <button class="small-btn go" data-act="an-open">Öffnen</button><button class="small-btn" data-act="an-askapp">Fragen</button><button class="small-btn" data-act="an-rename">Name</button><button class="small-btn" data-act="an-del">Entfernen</button></div>`).join("")
+      || '<span class="hint">Noch keine eigenen Apps. Oben installieren.</span>';
+  }
+  async function act(a, b) {
+    if (a === "an-close") return open(false);
+    if (a === "an-tab") return show(b.dataset.tab);
+    if (a === "an-retry") { $("#an-body").innerHTML = '<span class="hint">Verbinde…</span>'; await status(); return show(S.st.verbunden && S.tab === "setup" ? "live" : S.tab); }
+    if (a === "an-key") return input({ type: "key", key: b.dataset.key });
+    if (a === "an-send") { const t = $("#an-text").value; if (!t) return; await input({ type: "text", text: t }); $("#an-text").value = ""; return; }
+    if (a === "an-settings") { await post("/j/android/input", { type: "settings" }); return show("live"); }
+    if (a === "an-ask") {
+      const q = $("#an-q").value.trim(); const box = $("#an-ans"); box.textContent = "Jarvis schaut nach…";
+      const j = await post("/j/android/ask", { app: "", frage: q }); box.textContent = j.fehler || j.antwort || ""; return;
+    }
+    if (a === "an-fdroid" || a === "an-store") {
+      const q = a === "an-store" ? b.dataset.app : $("#an-fd").value.trim(); if (!q) { toast("Name eingeben"); return; }
+      toast("Lade und installiere…"); const j = await post("/j/android/fdroid", { app: q }); if (res(j, `${j.app || q} installiert`)) loadApps(); return;
+    }
+    const row = b.closest(".an-app"); if (!row) return;
+    if (a === "an-open") { const j = await post("/j/android/open", { app: row.dataset.pkg }); if (res(j)) show("live"); return; }
+    if (a === "an-askapp") {
+      const q = await jPrompt("Was soll Jarvis in der App nachsehen? (leer = Zusammenfassung)", "", { title: row.dataset.name + " fragen", ok: "Fragen" }); if (q === null) return;
+      toast("Jarvis schaut nach…"); const j = await post("/j/android/ask", { app: row.dataset.pkg, frage: q || "" });
+      if (res(j)) showAnswer({ say: j.antwort, display: `${j.app}: ${j.antwort}` }); return;
+    }
+    if (a === "an-rename") {
+      const n = await jPrompt("So nennst du die App, wenn du Jarvis fragst.", row.dataset.name, { title: "Name der App", ok: "Speichern" }); if (!n) return;
+      await jpost("/j/android/settings", { namen: { ...(S.st.namen || {}), [row.dataset.pkg]: n } }, "PUT"); return loadApps();
+    }
+    if (a === "an-del") {
+      if (!(await jConfirm("Die App und ihre Daten werden vom Android-Handy gelöscht.", { title: row.dataset.name + " entfernen?", ok: "Entfernen", danger: true }))) return;
+      const j = await post("/j/android/uninstall", { paket: row.dataset.pkg }); if (res(j, "Entfernt")) loadApps(); return;
+    }
+  }
+  async function act2(a) {
+    if (a === "an-copy") { const t = $("#and-dlg pre").textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return true; }
+    if (a === "an-reboot") { if (!(await jConfirm("Android startet neu (ca. 1 Minute).", { title: "Neu starten?", ok: "Neu starten" }))) return true; res(await post("/j/android/reboot", {}), "Android startet neu"); return true; }
+    if (a === "an-addr-save") { await jpost("/j/android/settings", { adressen: $("#an-addr").value }, "PUT"); await status(); show("setup"); return true; }
+    return false;
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='an-']"); if (b && b.closest("#and-dlg, #and-bg")) { e.preventDefault(); act2(b.dataset.act).then(done => { if (!done) act(b.dataset.act, b); }); return; }
+    if (e.target.closest('[data-mact="android"]')) open(true);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#and-dlg") && !$("#and-dlg").hidden) open(false); });
+  return { open };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "android", n: "Android", i: "i-phone", g: "tools", m: "android" });
+try { renderSheet(); } catch {}
+</script>
 </body>
+
 </html>

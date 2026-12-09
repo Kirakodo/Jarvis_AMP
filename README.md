@@ -286,6 +286,41 @@ Viele Fotos: `server/scan3d/run_photo.py` ruft COLMAP (Kamera-Positionen) und Op
 `jarvis/scan3d/pgm` auf; der Server sucht dann den Boden, stellt das Modell gerade und schneidet das Objekt in der Mitte
 der Kamera-Runde aus. Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
 
+## Android-Handy (Simulation auf dem Server)
+
+Ein eigenes Android-Handy, das als Docker-Container ([Redroid](https://github.com/remote-android/redroid-doc)) auf dem Server läuft.
+Du installierst dort Apps, und Jarvis liest Infos aus den Apps (Paketstatus, Warnungen, Kontostände …) und ihre Benachrichtigungen.
+Läuft rund um die Uhr, braucht kein KVM und keinen PC.
+
+**Einrichten (einmalig, braucht root):**
+1. In AMP einmal **Update** klicken (lädt ADB, das Steuer-Werkzeug für Android).
+2. Am Server als root anmelden (SSH oder Konsole des Hosters) und diesen Befehl ausführen:
+   ```
+   curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh | bash
+   ```
+   Das Skript lädt das Kernel-Modul *binder* (bleibt nach Neustart), lädt Android 13 (ca. 1 GB) und startet den Container
+   `jarvis-android` (startet mit dem Server neu). ADB ist nur intern erreichbar, nicht aus dem Internet. Apps und Daten liegen in `/var/lib/jarvis-android`.
+3. Eine Minute warten. Im HUD: **Funktionen → Android → Einrichten → Neu verbinden**.
+
+**Fenster „Android“** (Funktionen → Android, oder „Zeig mir das Android-Handy“):
+- *Bildschirm*: live sehen und bedienen. Klicken = tippen, halten = lange tippen, ziehen = wischen, Mausrad = scrollen, Rechtsklick = zurück. Text tippen, Tasten, Android-Einstellungen.
+- *Apps*: aus F-Droid installieren (Name oder Paket), **Aurora Store** (Play-Store-Apps ohne Google-Konto), eigene APK hochladen. Öffnen, fragen, umbenennen, entfernen.
+- *Mitteilungen*: Benachrichtigungen aller Apps.
+- *Einrichten*: Status, Anleitung, ADB-Adressen (Standard `jarvis-android:5555, 127.0.0.1:5555, 172.17.0.1:5555`).
+
+**Per Sprache, ohne Fenster:**
+- „Frag die App DHL, wann mein Paket kommt“, „Was zeigt NINA?“
+- „Öffne Paket auf dem Android-Handy“
+- „Welche Apps sind auf dem Android-Handy?“
+- „Gibt es Benachrichtigungen auf dem Android-Handy?“
+- „Installiere NINA auf dem Android-Handy“
+
+Jarvis öffnet die App, liest den Text der Oberfläche und macht ein Bildschirmfoto, die KI (Bild-Modell oder externe KI) beantwortet die Frage.
+Im Gespräch kann Jarvis das Handy auch selbst bedienen (Werkzeuge „android_…“, Gruppe Android-Handy unter Werkzeuge → Freigaben).
+
+**Grenzen:** Kein Google Play (dafür Aurora Store). Auf einem x86-Server laufen Apps nicht, die nur für ARM-Handys gebaut sind.
+Apps mit strenger Sicherheitsprüfung (manche Banking-Apps) verweigern evtl. den Start in einer Simulation. Text-Eingabe kennt keine Umlaute (ä → ae).
+
 ## Werkzeuge, Routinen und PC-Steuerung
 
 Jarvis erkennt im Gespräch, was du willst (Frage, Befehl, Recherche, Planung, Gerät), und benutzt dafür selbst seine
