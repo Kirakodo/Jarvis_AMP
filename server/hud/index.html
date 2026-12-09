@@ -662,9 +662,21 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .kg-hidden-list { display: flex; flex-wrap: wrap; gap: 5px; }
   .kg-hidden-list button { border: 1px dashed var(--line); background: none; border-radius: 7px; padding: 2px 8px; font-size: 12px; color: var(--muted); }
   .kg-card .kg-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
-  .kg-think { position: absolute; left: 16px; top: 16px; width: min(330px, calc(100% - 32px)); max-height: 55%; overflow-y: auto; display: grid; gap: 8px; z-index: 2; }
+  /* Gedanken im Gehirn: eine kleine Leiste oben links, Liste nur auf Tipp (verdeckt das Netz nicht) */
+  .kg-think { position: absolute; left: 12px; top: 10px; width: min(330px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; z-index: 2; pointer-events: none; }
+  .kg-think > * { pointer-events: auto; }
   .kg-think[hidden] { display: none; }
+  .kg-think-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line);
+    background: rgba(var(--dk-rgb),.85); backdrop-filter: blur(6px); color: var(--accent); font: 500 12px var(--mono); letter-spacing: .04em; cursor: pointer; }
+  .kg-think-pill svg { width: 15px; height: 15px; } .kg-think-pill .chev { color: var(--muted); transition: transform .2s; }
+  .kg-think.open .kg-think-pill .chev { transform: rotate(180deg); }
+  .kg-think-pill .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: kgp 1.2s ease-in-out infinite; }
+  @keyframes kgp { 50% { opacity: .3; } }
+  .kg-think-list { display: none; max-height: min(45vh, 360px); overflow-y: auto; gap: 6px; }
+  .kg-think.open .kg-think-list { display: grid; }
   .kg-think .thoughts { margin: 0; background: rgba(var(--dk-rgb),.82); backdrop-filter: blur(6px); }
+  .kg-think .thoughts > summary .bar { display: none; } .kg-think .thoughts > summary .cnt { margin-left: auto; white-space: nowrap; }
+  .kg-think .tk-name { flex: 1; max-width: none !important; color: var(--text); font-family: var(--sans, inherit); letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
   .kg-think .tk-title { padding: 0 10px 6px; color: var(--text); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kg-help { position: absolute; right: 16px; bottom: 14px; font-size: 12px; color: var(--muted); text-align: right; pointer-events: none; }
   @media (max-width: 760px) {
@@ -4667,7 +4679,7 @@ const KG = (() => {
   function seed(p) {
     const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random());
     if (O.brain) { const z = ZONES[p.zone] || ZONES.parietal, R = S.R;
-      p.x = (z.c[0] + Math.cos(a) * z.r[0] * rr * .9) * R; p.y = (z.c[1] + Math.sin(a) * z.r[1] * rr * .9) * R; }
+      const k = zs(p.zone); p.x = (z.c[0] + Math.cos(a) * z.r[0] * k * rr * .9) * R; p.y = (z.c[1] + Math.sin(a) * z.r[1] * k * rr * .9) * R; }
     else { const R = Math.sqrt(S.nodes.length) * 26 + 40; p.x = Math.cos(a) * rr * R; p.y = Math.sin(a) * rr * R; }
   }
 
@@ -4676,11 +4688,16 @@ const KG = (() => {
   function applySizes() {
     if (O.brain) {  // Platz je Kugel ~ SPACE², der vollste Bereich bestimmt die Gehirngröße -> weit aufgespannt statt Ball
       const cnt = {}; for (const p of S.nodes) cnt[p.zone] = (cnt[p.zone] || 0) + 1;
-      let R = 260;
-      for (const [z, c] of Object.entries(cnt)) { const Z = ZONES[z]; if (Z) R = Math.max(R, Math.sqrt(c * SPACE * SPACE / (Math.PI * Z.r[0] * Z.r[1]))); }
-      S.R = Math.min(R, 9000);
+      // Gesamtgröße nach allen Kugeln (viel Luft), volle Bereiche wachsen zusätzlich bis 1,9-fach -> keine dichten "Bälle"
+      const air = SPACE * SPACE * 2.2;
+      let R = Math.max(300, Math.sqrt(S.nodes.length * air / 1.4));
+      for (const [z, c] of Object.entries(cnt)) { const Z = ZONES[z]; if (Z) R = Math.max(R, Math.sqrt(c * air / (Math.PI * Z.r[0] * Z.r[1] * 1.9 * 1.9))); }
+      S.R = Math.min(R, 12000);
+      S.zs = {};
+      for (const [z, c] of Object.entries(cnt)) { const Z = ZONES[z]; if (Z) S.zs[z] = Math.max(1, Math.min(1.9, Math.sqrt(c * air / (Math.PI * Z.r[0] * Z.r[1] * S.R * S.R)))); }
     } else S.R = Math.sqrt(S.nodes.length) * 26 + 40;
-    for (const p of S.nodes) p.r = O.brain ? Math.min(14, (O.size ? p.r0 : 7) * .42 + 1.2) : (O.size ? p.r0 : 7); }
+    for (const p of S.nodes) p.r = O.brain ? Math.min(10, (O.size ? p.r0 : 7) * .32 + 1.5) : (O.size ? p.r0 : 7); }
+  const zs = z => (S.zs && S.zs[z]) || 1;  // Wachstum eines vollen Bereichs
 
   function renderOpts() {
     const box = $("#kg-opts"); if (box.hidden) return;
@@ -4711,10 +4728,10 @@ const KG = (() => {
   /* ---- Physik: Abstoßung (nur Nachbarn, Raster), Federn, Gehirn: jede Kugel bleibt in ihrem Hirnbereich ---- */
   function step() {
     const N = S.nodes, n = N.length, a = S.alpha, brain = O.brain;
-    const cell = brain ? SPACE * 2.6 : 400, cut2 = cell * cell, grid = new Map();
+    const cell = brain ? SPACE * 3.2 : 400, cut2 = cell * cell, grid = new Map();
     for (const p of N) { if (!isFinite(p.x) || !isFinite(p.y)) seed(p); p.vx = isFinite(p.vx) ? p.vx : 0; p.vy = isFinite(p.vy) ? p.vy : 0;
       const k = Math.floor(p.x / cell) * 73856093 ^ Math.floor(p.y / cell) * 19349663; let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(p); }
-    const rep = brain ? 900 : 1300, rk = brain ? 30 : 60;
+    const rep = brain ? 1400 : 1300, rk = brain ? 30 : 60;
     for (const p of N) {
       const gx = Math.floor(p.x / cell), gy = Math.floor(p.y / cell);
       for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
@@ -4741,7 +4758,7 @@ const KG = (() => {
     const R = S.R;
     for (const p of N) {
       if (brain) {
-        const z = ZONES[p.zone] || ZONES.parietal, cx = z.c[0] * R, cy = z.c[1] * R, rx = z.r[0] * R, ry = z.r[1] * R;
+        const z = ZONES[p.zone] || ZONES.parietal, zk = zs(p.zone), cx = z.c[0] * R, cy = z.c[1] * R, rx = z.r[0] * R * zk, ry = z.r[1] * R * zk;
         const ex = (p.x - cx) / rx, ey = (p.y - cy) / ry, e = Math.sqrt(ex * ex + ey * ey);
         p.vx += (cx - p.x) * 0.0004 * a; p.vy += (cy - p.y) * 0.0004 * a;  // kaum zur Mitte: Kugeln füllen ihren Bereich aus
         if (e > 1) { const k = (1 - 1 / e) * 0.35; p.vx -= (p.x - cx) * k; p.vy -= (p.y - cy) * k; }  // Bereichsgrenze
@@ -4829,7 +4846,7 @@ const KG = (() => {
     ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const [id, z] of Object.entries(ZONES)) {
       if (!used.has(id)) continue;
-      const X = sx(z.c[0] * R), Y = sy(z.c[1] * R), rx = z.r[0] * R * k, ry = z.r[1] * R * k;
+      const X = sx(z.c[0] * R), Y = sy(z.c[1] * R), rx = z.r[0] * R * k * zs(id), ry = z.r[1] * R * k * zs(id);
       ctx.fillStyle = "rgba(34,211,238,.025)"; ctx.strokeStyle = "rgba(34,211,238,.10)"; ctx.setLineDash([3, 6]); ctx.lineWidth = 1;
       ctx.beginPath(); ctx.ellipse(X, Y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       if (O.zones !== false && rx > 40) {
@@ -4933,16 +4950,24 @@ const KG = (() => {
   /* ---- Gedanken: laufende Aufgaben leuchten im Gehirn ---- */
   async function loadThink() {
     let j; try { j = await (await fetch("/j/tasks/live", { cache: "no-store" })).json(); } catch { return; }
-    S.think = (j.tasks || []).filter(t => t.thoughts && t.thoughts.length);
+    // nur laufende Aufgaben (fertige verschwinden sofort, sie stehen im Chat)
+    S.think = (j.tasks || []).filter(t => t.thoughts && t.thoughts.length && t.status === "denkt");
     S.thinkT = j.now || Date.now() / 1000; S.thinkAt = performance.now();
-    const box = $("#kg-think"); box.hidden = !S.think.length;
+    const root = $("#kg-think"); root.hidden = !S.think.length;
+    if (!root.firstChild) {
+      root.innerHTML = '<button class="kg-think-pill" title="Laufende Gedanken zeigen/verstecken"><span class="pulse"></span><svg class="i"><use href="#i-brain"/></svg><span class="lbl"></span><span class="chev">▾</span></button><div class="kg-think-list"></div>';
+      root.firstChild.onclick = () => root.classList.toggle("open");
+    }
+    const steps = S.think.reduce((a, t) => a + t.thoughts.filter(x => x.status === "denkt").length, 0);
+    root.querySelector(".lbl").textContent = `${S.think.length} Aufgabe${S.think.length === 1 ? "" : "n"} denk${S.think.length === 1 ? "t" : "en"}` + (steps ? ` · ${steps} Gedanken` : "");
+    const box = root.querySelector(".kg-think-list");
     const have = new Map([...box.children].map(c => [+c.dataset.task, c]));
     for (const t of S.think) {
       let wrap = have.get(t.id);
-      if (!wrap) { wrap = document.createElement("div"); wrap.dataset.task = t.id; const d = THOUGHTS.box(t, t.status === "denkt"); wrap.appendChild(d); box.appendChild(wrap); }
+      if (!wrap) { wrap = document.createElement("div"); wrap.dataset.task = t.id; const d = THOUGHTS.box(t, false); wrap.appendChild(d); box.appendChild(wrap); }
       else THOUGHTS.fill(wrap.querySelector("details"), t);
       const d = wrap.querySelector("details");
-      if (!d.querySelector(".tk-title")) d.querySelector("summary").insertAdjacentHTML("afterend", `<div class="tk-title" title="${escapeHtml(t.text)}">${escapeHtml(t.text)}</div>`);
+      const nm = d.querySelector("summary > span"); if (nm) { nm.textContent = cut(t.text || "Aufgabe", 34); nm.title = t.text || ""; nm.className = "tk-name"; }
       have.delete(t.id);
     }
     for (const c of have.values()) c.remove();
