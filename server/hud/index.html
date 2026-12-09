@@ -9041,7 +9041,44 @@ applyLook(); applyBar(); DS.applyPanels();
   #as-dlg .as-card input[type=text], #as-dlg .as-card input[type=password], #as-dlg .as-card textarea { width: 100%; box-sizing: border-box; }
   #as-dlg .ok { color: var(--ok, #5fd38d); } #as-dlg .bad { color: var(--warn); }
   .msg .as-status { font-size: 12px; color: var(--muted); font-style: italic; }
+  #as-dlg .dlg-body { overflow-x: hidden; }
+  #as-dlg .tabs { flex-wrap: wrap; }
+  #as-dlg input[type=number] { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; color: var(--text); font: inherit; }
+  #as-dlg .as-card { background: rgba(34,211,238,.035); }
+  #as-dlg .as-card .as-row > * { min-width: 0; }
+  #as-dlg .as-sp { margin-left: auto; }
   @media (max-width: 640px) { #as-dlg .as-tool { grid-template-columns: 1fr 1fr; } #as-dlg .as-tool small { grid-column: 1 / -1; } }
+  @media (max-width: 700px) {
+    /* Werkzeuge am Handy: ganzer Bildschirm wie das Gedaechtnis, Reiter als Raster, nichts laeuft seitlich raus */
+    #as-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #as-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    #as-dlg .drawer-head h2 { font-size: 18px; }
+    #as-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    #as-dlg .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; position: sticky; top: -8px; z-index: 2; background: #0b1520; padding: 8px 0; margin: -8px 0 6px; }
+    #as-dlg .tabs button { padding: 9px 4px; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #as-dlg .as-row { font-size: 14px; }
+    #as-dlg .as-row > label { flex: 1 1 100%; flex-wrap: wrap; }
+    #as-dlg .as-row > label:has(input[type=checkbox]) { flex-wrap: nowrap; align-items: flex-start; }
+    #as-dlg .as-row > label:has(input[type=checkbox]) input { margin-top: 3px; flex: none; }
+    #as-dlg .as-row > label select { flex: 1 1 100%; }
+    #as-dlg input[type=text], #as-dlg input[type=password], #as-dlg textarea, #as-dlg select { padding: 9px 10px; font-size: 15px; }
+    #as-dlg .small-btn { padding: 7px 12px; font-size: 13.5px; }
+    #as-dlg .as-card { padding: 10px; }
+    #as-dlg .as-card .as-row { gap: 8px; }
+    #as-dlg .as-card .as-row > input[type=text] { flex: 1 1 100%; max-width: none !important; }
+    #as-dlg .as-card .as-row > label { flex: 0 0 auto; }
+    #as-dlg .as-card .as-row > b { flex: 1 1 auto; }
+    #as-dlg .as-sp { display: none; }
+    #as-dlg .as-row > .small-btn { flex: 1 1 auto; }
+    #as-dlg .as-tool { grid-template-columns: 1fr minmax(0, 1.6fr); padding: 10px 0; }
+    #as-dlg .as-tool select { min-width: 0; }
+    /* Protokoll: jede Zeile als Karte */
+    #as-dlg table, #as-dlg tbody, #as-dlg tr, #as-dlg td { display: block; width: 100%; }
+    #as-dlg tr:first-child:has(th) { display: none; }
+    #as-dlg tr { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 8px 0; background: rgba(34,211,238,.035); box-sizing: border-box; }
+    #as-dlg td { border: none; padding: 3px 0; max-width: none !important; }
+    #as-dlg td[data-l]::before { content: attr(data-l); display: block; font: 11px var(--font, inherit); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  }
 </style>
 <script>
 /* ================= Assistent: Gespräch gestreamt mit Werkzeugen, Sprechen ab dem ersten Satz,
@@ -9260,11 +9297,11 @@ const AS = (() => {
       B.innerHTML = `<div class="as-row"><button class="small-btn" data-act="as-tab" data-tab="log">Neu laden</button><span class="hint">Die letzten 150 Aufrufe (30 Tage gespeichert)</span></div>
         <table><tr><th>Zeit</th><th>Werkzeug</th><th>Entscheidung</th><th>Angaben</th><th>Ergebnis</th></tr>${j.log.map(x => `<tr>
           <td>${new Date(x.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" })}<br><small class="hint">${escapeHtml(x.origin || "")}${x.person ? " · " + escapeHtml(x.person) : ""}</small></td>
-          <td class="mono">${escapeHtml(x.tool)}</td><td class="${/fehler|gesperrt|abgewiesen|unbekannt|abgelehnt/.test(x.decision) ? "bad" : "ok"}">${escapeHtml(x.decision)}${x.ms ? `<br><small class="hint">${x.ms} ms</small>` : ""}</td>
-          <td class="mono">${escapeHtml((x.args || "").slice(0, 200))}</td><td class="mono">${escapeHtml((x.result || "").slice(0, 240))}</td></tr>`).join("") || '<tr><td colspan="5" class="hint">Noch keine Aufrufe.</td></tr>'}</table>`;
+          <td class="mono" data-l="Werkzeug">${escapeHtml(x.tool)}</td><td data-l="Entscheidung" class="${/fehler|gesperrt|abgewiesen|unbekannt|abgelehnt/.test(x.decision) ? "bad" : "ok"}">${escapeHtml(x.decision)}${x.ms ? `<br><small class="hint">${x.ms} ms</small>` : ""}</td>
+          <td class="mono" data-l="Angaben">${escapeHtml((x.args || "").slice(0, 200))}</td><td class="mono" data-l="Ergebnis">${escapeHtml((x.result || "").slice(0, 240))}</td></tr>`).join("") || '<tr><td colspan="5" class="hint">Noch keine Aufrufe.</td></tr>'}</table>`;
     } else if (t === "rt") {
       const card = (r, i) => `<div class="as-card" data-i="${i}"><div class="as-row"><input type="text" class="rt-name" value="${escapeHtml(r.name)}" placeholder="Name" style="max-width:220px">
-          <label><input type="checkbox" class="rt-on"${r.on !== false ? " checked" : ""}> aktiv</label><span style="margin-left:auto"></span>
+          <label><input type="checkbox" class="rt-on"${r.on !== false ? " checked" : ""}> aktiv</label><span class="as-sp"></span>
           <button class="small-btn" data-act="as-rt-run" data-name="${escapeHtml(r.name)}">Jetzt ausführen</button><button class="small-btn" data-act="as-rt-del">Löschen</button></div>
         <div class="hint">Auslöser (Sätze, durch Komma getrennt)</div><input type="text" class="rt-phr" value="${escapeHtml((r.phrases || []).join(", "))}">
         <div class="hint" style="margin-top:6px">Schritte (je Zeile ein Befehl, wie gesprochen: „Schalte das Licht im Wohnzimmer an“, „Wetter“, „Briefing“, „Spiele Jazz“)</div>
@@ -9275,7 +9312,7 @@ const AS = (() => {
     } else if (t === "mcp") {
       const card = (m, i) => `<div class="as-card" data-i="${i}"><div class="as-row"><input type="text" class="mc-name" value="${escapeHtml(m.name || "")}" placeholder="Name" style="max-width:180px">
           <label><input type="checkbox" class="mc-on"${m.off ? "" : " checked"}> aktiv</label><span class="${m.error ? "bad" : "ok"}">${m.url ? (m.error ? "Fehler: " + escapeHtml(m.error) : (m.tools || 0) + " Werkzeuge") : ""}</span>
-          <span style="margin-left:auto"></span><button class="small-btn" data-act="as-mc-del">Entfernen</button></div>
+          <span class="as-sp"></span><button class="small-btn" data-act="as-mc-del">Entfernen</button></div>
         <input type="text" class="mc-url" value="${escapeHtml(m.url || "")}" placeholder="https://…/mcp (Streamable HTTP)">
         <input type="password" class="mc-token" value="${m.token ? "***" : ""}" placeholder="Token (optional, Bearer)" style="margin-top:6px"></div>`;
       B.innerHTML = `<p class="hint">MCP-Server erweitern Jarvis um Werkzeuge (z. B. Notion, Dateien, eigene Dienste). Jarvis fragt sie über Streamable HTTP ab. Ihre Werkzeuge erscheinen unter „Freigaben“:
@@ -9286,7 +9323,7 @@ const AS = (() => {
       B.innerHTML = `<p class="hint">Jarvis merkt sich, wer spricht: per Satz („Ich bin Anna“, „Hier spricht Sven“) oder am Stimmprofil (5 Sätze). Das Stimmprofil ist eine einfache Erkennung
         für den Haushalt und kein Schutz: Kritisches fragt Jarvis trotzdem nach. Vorlieben fließen ins Gespräch ein („Merk dir, ich trinke am liebsten Tee“).</p>
         ${j.people.map(p => `<div class="as-card" data-name="${escapeHtml(p.name)}"><div class="as-row"><b>${escapeHtml(p.name)}</b><span class="hint">${p.voice ? p.voice + " Sätze im Stimmprofil" : "kein Stimmprofil"}</span>
-          <span style="margin-left:auto"></span><button class="small-btn" data-act="as-pp-voice">Stimme lernen</button><button class="small-btn" data-act="as-pp-save">Vorlieben speichern</button><button class="small-btn" data-act="as-pp-del">Löschen</button></div>
+          <span class="as-sp"></span><button class="small-btn" data-act="as-pp-voice">Stimme lernen</button><button class="small-btn" data-act="as-pp-save">Vorlieben speichern</button><button class="small-btn" data-act="as-pp-del">Löschen</button></div>
           <textarea class="pp-prefs" rows="3" placeholder="Eine Vorliebe je Zeile">${escapeHtml(p.prefs.join("\n"))}</textarea></div>`).join("") || '<span class="hint">Noch keine Personen.</span>'}
         <div class="as-row"><input type="text" id="pp-new" placeholder="Name" style="max-width:200px"><button class="small-btn" data-act="as-pp-new">Stimme lernen</button></div>`;
     }
