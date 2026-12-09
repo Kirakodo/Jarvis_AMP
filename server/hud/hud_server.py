@@ -10880,11 +10880,17 @@ async def weltblick_agent(text: str, hist: list[dict], steps: int = 5) -> dict:
 
 
 _wb_prev_phase2 = phase2_intent
+_WB_SHOW = _re.compile(r"\b(zeig\w*|anzeig\w*|öffne\w*|oeffne\w*|show)\b|\bauf (der|die) (karte|weltkarte|globus)\b", _re.I)
 
 
 async def phase2_intent(text: str, dev: str):  # noqa: F811 - erweitert die Sprachbefehle um den Weltblick
     if WB_URL and _WB_LIKELY.search(text) and not _HA_LIKELY.search(text):
         a = await weltblick_agent(text, [])
+        if not _WB_SHOW.search(text):  # nur antworten; die Karte geht erst bei "zeig …" auf (Sven, 09.12.)
+            say = a["say"]
+            if say.startswith("Ich zeige es dir im Weltblick"):
+                say = f"Dazu habe ich keine klare Antwort, {USER_TITLE}. Sag „zeig“, dann öffne ich die Karte."
+            return {"handled": True, "say": say, "display": say}
         return {"handled": True, "say": a["say"], "display": a["say"], "weltblick": a.get("weltblick", "")}
     return await _wb_prev_phase2(text, dev)
 
