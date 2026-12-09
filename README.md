@@ -634,6 +634,25 @@ Freigabe-Links von OneDrive (auch 1drv.ms), SharePoint, Google Drive und Dropbox
 muss auf „Jeder mit dem Link“ stehen.
 Seiten, die eine Anmeldung brauchen, und Adressen im Heimnetz kann Jarvis nicht abrufen.
 
+### OneDrive
+
+Jarvis kann dein ganzes OneDrive (oder nur bestimmte Ordner) direkt lesen und daraus lernen, auch wenn der PC aus ist.
+Er liest nur, ändert nichts. Einrichtung unter **Einstellungen → Verbindungen → OneDrive** (einmalig, etwa 10 Minuten):
+
+1. Microsoft verlangt für eigene Apps ein kostenloses Azure-Konto. Falls nötig auf azure.microsoft.com/free mit deinem
+   Microsoft-Konto anlegen (App-Registrierungen kosten nichts).
+2. Auf entra.microsoft.com → **App-Registrierungen → Neue Registrierung**: Name „Jarvis“, Kontotyp mit
+   „persönliche Microsoft-Konten“, Umleitungs-URI leer lassen.
+3. **Authentifizierung → Öffentliche Clientflows zulassen = Ja**, speichern.
+4. **API-Berechtigungen → Berechtigung hinzufügen → Microsoft Graph → Delegiert → Files.Read**.
+5. Die **Anwendungs-ID (Client)** im HUD eintragen, **Speichern**, **Mit Microsoft verbinden…**.
+6. Den angezeigten Code auf microsoft.com/devicelogin eingeben und zustimmen (geht auch am Handy).
+
+Danach holt Jarvis jede Stunde neue und geänderte Dateien (je Durchgang bis zu 20, die neuesten zuerst; solange noch
+welche warten, alle 10 Minuten). Sie stehen unter **Dateien** mit „OneDrive“ und im Gedächtnis, samt Ort in OneDrive.
+Gelöschte Dateien vergisst er wieder. Einstellbar: nur bestimmte Ordner, Ordner auslassen, vorhandene Dateien ja/nein,
+Fotos ja/nein, Anzahl und Abstand. Im Gespräch: „Such in meinem OneDrive nach Steuer“, „Lern die Datei …“.
+
 **Mehrere Dateien auf einmal:** Beliebig viele Dateien gleichzeitig ziehen (am PC auch einen ganzen Ordner auf den Kreis,
 höchstens 100 Dateien), am Handy über **Mehr → Dokument** mehrere auswählen oder aus einer App mehrere teilen. Im Fenster
 steht oben eine Liste aller Dateien (Haken = im Gedächtnis), **+ Dateien** fügt weitere hinzu, **Alle ins Gedächtnis**
@@ -893,6 +912,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Dokument-Fenster | Datei aufs HUD oder auf den Mini-Kreis ziehen: Beschreibung, Fragen zum Dokument, „Ins Gedächtnis“ auf Knopfdruck. Siehe [Dokument-Fenster](#dokument-fenster) |
 | Gedanken | Büroklammer in der Unterhaltung: Dateien anhängen, Aufgabe schreiben. Jarvis teilt sie in Gedanken auf (je Datei lesen + verarbeiten, dann zusammenführen). Siehe [Gedanken](#gedanken-aufgaben-aufteilen) |
 | Dateien und Fotos | Gedächtnis → Dateien und Fotos (auch „Foto aufnehmen“ am Handy). Fast alle Formate bis 25 MB (PDF, Office, Mails, Bilder, Audio, Video, Text), siehe [Dokument-Fenster](#dokument-fenster). Jarvis liest, fasst zusammen und beantwortet Fragen dazu. Fotos beschreibt das lokale Bild-Modell, sonst die externe KI. Am PC zusätzlich: Ordner-Abgleich (z. B. OneDrive), neue Dateien gehen alle 5 Minuten an Jarvis |
+| OneDrive | Jarvis liest dein OneDrive direkt vom Server (auch wenn der PC aus ist) und lernt neue und geänderte Dateien. Siehe [OneDrive](#onedrive) |
 | Vorschläge | Kachel **Vorschläge**: Termine aus Mails eintragen, Mails archivieren oder einsortieren, Mail-Regeln, Home-Assistant-Automationen, eigenen Kalender anlegen, Aufgabenliste abgleichen. Ausgeführt wird erst nach „Ja“. Per Sprache: „Welche Vorschläge hast du?“, „Vorschlag 1 annehmen“ |
 | Mail-Wächter | Wichtige Mails meldet Jarvis per Ansage und Push. Sortierst du drei Mails eines Absenders gleich ein, schlägt er eine Regel vor, die er dann selbst ausführt |
 | HA-Aufgabenliste | Aufgaben gleichen sich jede Minute mit der Home-Assistant-To-do-Liste ab, in beide Richtungen |
