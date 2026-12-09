@@ -568,6 +568,14 @@ Oben im HUD auf **Gehirn** tippen. Jarvis zeigt sein Gedächtnis als Netz:
   („Fotos in Köln“), bei Screenshots nach App, sonst nach Monat. Gleichnamige Themen werden verbunden.
 - **Bild-Metadaten**: Beim Lernen liest Jarvis Aufnahmezeit, GPS-Ort (über OpenStreetMap, abschaltbar mit `geo_lookup=0`) und Gerät
   aus und gibt sie der Bild-KI mit (wann, wo, womit, vermuteter Anlass). Schon gelernte Bilder werden im Hintergrund nachgetragen.
+- **Lernen**: Zu jedem Eintrag merkt sich Jarvis **wer, wo, wann, warum**. Personen und Orte (Entorhinaler Cortex) werden eigene
+  Knoten, alles dazu hängt daran. Jarvis lernt außerdem stündlich aus allem, was er selbst tut und sieht: oft genutzte Werkzeuge und
+  Routinen (Gewohnheiten), erledigte Aufgaben/Gedanken mit Ergebnis, Erinnerungen und Wecker, Kamera-Erkennungen, Zuhör-Sitzungen,
+  selbst gebaute Funktionen, überwachte Websites, Spotify (Lieblingskünstler, Playlists) und seine eigenen Werkzeuge.
+- **Schlafphase** (nachts 2–5 Uhr, sofort: `POST /j/mem/sleep`): Neues der letzten 2 Tage wird je Thema zu einem Satz fürs
+  Langzeitgedächtnis verfestigt, widerlegte alte Einträge (alte Dosis, alte Adresse) werden aussortiert.
+- Im Gehirn leuchtet gerade Gelerntes (15 Minuten) mit einer Welle, unter jedem Bereich steht „zuletzt gelernt vor …“,
+  alte Erinnerungen verblassen langsam.
 
 Die Daten kommen nur lesend vom Server (`/graph`) aus `jarvis/data/.openjarvis/`:
 `knowledge_graph.db` (Personen, Themen, Beziehungen), `knowledge.db` (importierte Dokumente mit Quelle und Beteiligten)
