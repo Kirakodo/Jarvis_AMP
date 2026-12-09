@@ -24,9 +24,23 @@ if ! grep -qw binder /proc/filesystems && [[ ! -e /dev/binder ]]; then
       exit 1; }
   }
 fi
+# Android braucht alle drei Geraete. Fehlen hwbinder/vndbinder (Modul ohne Angabe geladen), Modul neu laden.
+if ! grep -qw binder /proc/filesystems && [[ ! -e /dev/hwbinder || ! -e /dev/vndbinder ]]; then
+  echo "  binder neu laden (hwbinder/vndbinder fehlen) ..."
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  rmmod binder_linux 2>/dev/null || true
+  modprobe binder_linux devices="binder,hwbinder,vndbinder" || { echo "FEHLER: binder laesst sich nicht neu laden. Bitte Server neu starten und das Skript nochmal ausfuehren."; exit 1; }
+fi
 modprobe ashmem_linux 2>/dev/null || true   # nur alte Kernel, neue brauchen es nicht
 echo binder_linux > /etc/modules-load.d/jarvis-android.conf
 echo 'options binder_linux devices="binder,hwbinder,vndbinder"' > /etc/modprobe.d/jarvis-android.conf
+# Android-Dienste laufen im Container nicht als root: Die Geraete muessen fuer alle les-/schreibbar sein
+# (sonst "Opening /dev/binder failed: Permission denied"). Die udev-Regel haelt das nach einem Neustart.
+echo 'KERNEL=="binder", MODE="0666"
+KERNEL=="hwbinder", MODE="0666"
+KERNEL=="vndbinder", MODE="0666"' > /etc/udev/rules.d/99-jarvis-android.rules
+chmod 666 /dev/binder /dev/hwbinder /dev/vndbinder 2>/dev/null || true
+ls -l /dev/binder /dev/hwbinder /dev/vndbinder 2>/dev/null | sed 's/^/  /' || true
 echo "  binder ist da (bleibt nach Neustart)."
 
 echo "[2/4] Android-Abbild laden (redroid/redroid:${VER}-latest, ca. 1 GB)"
