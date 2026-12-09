@@ -413,6 +413,36 @@ Nach einem AMP-**Update** holt er das neue Container-Abbild und den neuen Agente
 
 Im Gespräch kann Jarvis die PCs auch selbst bedienen (Werkzeuge „windows_…“, Gruppe Windows-PCs unter Werkzeuge → Freigaben).
 
+## Linux-PCs (Simulation auf dem Server)
+
+Bis zu **5 Linux-PCs** als Docker-Container ([qemux/qemu](https://github.com/qemus/qemu), QEMU mit KVM), genau wie die Windows-PCs.
+Versionen: **Ubuntu 24.04 / 22.04** und **Debian 13 / 12** (offizielle Cloud-Abbilder, unter 1 GB, Prüfsumme wird geprüft).
+Freie Software, keine Lizenzgrenzen. Beim ersten Start richtet sich jeder PC selbst ein (cloud-init, 10 bis 20 Minuten):
+Xfce-Desktop mit automatischer Anmeldung (Benutzer `jarvis`, sudo ohne Passwort), deutsche Sprache und Tastatur, Jarvis-Agent.
+macOS und iOS gibt es nicht: macOS darf laut Apple-Lizenz nur auf Apple-Hardware laufen, iOS lässt sich auf Linux-Servern nicht simulieren.
+
+**Voraussetzung:** KVM wie bei Windows. Pro PC grob 2 bis 4 GB RAM, 1 bis 2 Kerne, 16 bis 32 GB Platte (frei einstellbar).
+
+**Einrichten (einmalig, als root per SSH):** In AMP **Update** klicken, Jarvis muss **laufen**, dann:
+```
+curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/linux/linux-setup.sh | bash
+```
+Das Skript installiert den Umschalter `jarvis-linux-ctl` (Auftragsordner `data/ctl/linux`) und den Timer `jarvis-linux-follow`.
+Daten liegen in `/var/lib/jarvis-linux/pc1` … `pc5`, die Abbilder in `/var/lib/jarvis-linux/images`. Standardmäßig gibt es **keinen** PC.
+Angelegte PCs bleiben über AMP-Neustarts erhalten, starten/stoppen mit AMP und werden beim AMP-Update aktualisiert (wie Windows).
+Bildschirm (VNC), Agent und SSH sind nur intern erreichbar. Geteilter Ordner: im PC unter `/mnt/shared`.
+
+**Fenster „Linux“** (Funktionen → Linux, oder „Zeig mir den Linux-PC 2“), gleiche Reiter wie Windows:
+- *Bildschirm*: Live-Bild, Maus, Tastatur, Knöpfe für Menü, Alt+Tab, Alt+F4, Desktop, Terminal, Vollbild. Offene Fenster, Jarvis fragen.
+- *Apps*: Suchen und installieren über apt, eigene .deb/AppImage hochladen, Anwendungsmenü, installierte Pakete entfernen.
+- *Tests*: Langzeittests wie bei Windows (`befehl` = Bash). Abstürze aus dem Systemprotokoll (segfault, core dumped).
+- *Geräte*: alle PCs, Version (eigene Platte je Version), RAM, Kerne, Platte, Auflösung, Sprache. **Zurücksetzen löscht alles von diesem PC.**
+- *Server*: Einrichtungs-Assistent und Machbarkeit.
+
+**Per Sprache (ohne Fenster):** „Lege einen neuen Linux-PC mit Debian an“, „Welche Linux-PCs gibt es?“, „Installiere VLC auf dem Linux-PC“,
+„Öffne Terminal auf dem Linux-PC 2“, „Was zeigt der Linux-PC?“, „Stelle den Linux-PC 1 auf Ubuntu 22 um“, „Stoppe Linux-PC 2“,
+„Wie läuft der Linux-Test?“. Werkzeuge „linux_…“ (Gruppe Linux-PCs).
+
 ## Werkzeuge, Routinen und PC-Steuerung
 
 Jarvis erkennt im Gespräch, was du willst (Frage, Befehl, Recherche, Planung, Gerät), und benutzt dafür selbst seine
