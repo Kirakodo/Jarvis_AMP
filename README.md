@@ -311,8 +311,9 @@ Läuft rund um die Uhr, braucht kein KVM und keinen PC.
    ```
    curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh | bash
    ```
-   Das Skript lädt das Kernel-Modul *binder* (bleibt nach Neustart), lädt Android 13 (ca. 1 GB) und startet den Container
-   `jarvis-android` (startet mit dem Server neu). ADB ist nur intern erreichbar, nicht aus dem Internet. Apps und Daten liegen in `/var/lib/jarvis-android`.
+   Das Skript lädt das Kernel-Modul *binder* (bleibt nach Neustart) und richtet den Umschalter ein. **Standard ist kein Handy:**
+   Du legst im HUD unter *Handys* bis zu 5 an (oder „Lege ein Android-Handy an“), jedes lässt sich ganz löschen, auch das erste.
+   ADB ist nur intern erreichbar, nicht aus dem Internet. Apps und Daten liegen in `/var/lib/jarvis-android*` und bleiben bei AMP-Neustarts und Updates erhalten.
 3. Eine Minute warten. Im HUD: **Funktionen → Android**. Der Reiter **Server** zeigt Schritt für Schritt, was fertig ist, und prüft selbst nach.
 
 Das Skript richtet auch den **Umschalter** ein (kleiner Systemdienst `jarvis-android-ctl`). Damit kann das HUD später die
