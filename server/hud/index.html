@@ -6376,7 +6376,7 @@ function showAnswer(j) {
   if (j.scan3d && typeof S3 !== "undefined") { S3.open(true); S3.camOff(); S3L.start(); }
   if (j.d3 && typeof D3 !== "undefined") D3.voice(j.d3, j.say || content);
   if (j.plugin_page && typeof WK !== "undefined") WK.page(j.plugin_page, j.plugin_name);
-  if (j.android && typeof AND !== "undefined") AND.open(true);
+  if (j.android && typeof AND !== "undefined") AND.open(true, undefined, typeof j.android === "number" ? j.android : 0);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -9554,7 +9554,7 @@ const ASSIST = {
     if (c.d3 && typeof D3 !== "undefined") D3.voice(c.d3, "");
     if (c.plugin_page && typeof WK !== "undefined") WK.page(c.plugin_page, c.plugin_name);
     if (c.voice_enroll) ENROLL.start(c.voice_enroll);
-    if (c.android && typeof AND !== "undefined") AND.open(true);
+    if (c.android && typeof AND !== "undefined") AND.open(true, undefined, typeof c.android === "number" ? c.android : 0);
     if (c.hud) HUDCMD.run(c.hud);
   },
   async chat(bot, el, box) {
@@ -10873,6 +10873,10 @@ SHOW.load();
   #and-dlg .an-row input[type=number] { width: 80px; }
   #and-dlg .an-sp { margin-left: auto; }
   #and-dlg #an-head-st { margin-right: 12px; font-size: 13px; }
+  #and-dlg #an-handy { margin-left: 12px; max-width: 220px; font-size: 13px; }
+  #and-dlg .an-hrow { border-top: 1px solid rgba(127,127,127,.18); padding-top: 6px; }
+  #and-dlg .an-card.flash { animation: anflash 1.2s ease 2; }
+  @keyframes anflash { 50% { box-shadow: 0 0 0 2px var(--accent, #4cc3ff); } }
   #and-dlg .ok { color: var(--ok, #5fd38d); } #and-dlg .bad { color: var(--warn); }
   #and-dlg .an-live { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: start; }
   #and-dlg .an-phone { position: relative; border: 2px solid var(--line); border-radius: 22px; padding: 10px 8px 6px; background: #05090f; box-shadow: 0 0 24px rgba(34,211,238,.12); display: flex; flex-direction: column; align-items: center; }
@@ -10925,22 +10929,38 @@ SHOW.load();
    Alles geht auch per Sprache ohne dieses Fenster. */
 const AND = (() => {
   const S = { tab: "live", st: null, timer: 0, down: null, url: "", live: false, ac: null, vw: 0, vh: 0, dec: null, cfg: null, gotKey: false,
-              q: [], busy: false, lastMove: 0, testTimer: 0, sys: null, sysTimer: 0, openRun: "" };
+              q: [], busy: false, lastMove: 0, testTimer: 0, sys: null, sysTimer: 0, openRun: "", h: 0 };
   const E = s => escapeHtml(String(s ?? ""));
+  /* Mehrere Handys: jede Anfrage nennt das Handy dieses Fensters (?h=N), auch wenn Jarvis per Sprache ein anderes wählt */
+  const hq = u => S.h && String(u).startsWith("/j/android") && !String(u).startsWith("/j/android/tests/run/") ? u + (String(u).includes("?") ? "&" : "?") + "h=" + S.h : u;
+  const fetch = (u, o) => window.fetch(hq(u), o);
+  const jpost = (u, body, method = "POST") => window.fetch(hq(u), { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   const videoOn = () => typeof VideoDecoder !== "undefined" && localStorage.getItem("jarvis.and.video") !== "0";
   function ensure() {
     if ($("#and-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "and-bg"; bg.hidden = true; bg.dataset.act = "an-close";
     const d = document.createElement("section"); d.className = "dlg"; d.id = "and-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Android-Handy");
-    d.innerHTML = `<div class="drawer-head"><h2>Android-Handy</h2><span class="an-sp" id="an-head-st"></span><button class="icon-btn" data-act="an-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+    d.innerHTML = `<div class="drawer-head"><h2>Android</h2><select id="an-handy" title="Welches Handy"></select><span class="an-sp" id="an-head-st"></span><button class="icon-btn" data-act="an-close"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="dlg-body"><div class="tabs">${[["live", "Bildschirm"], ["apps", "Apps"], ["tests", "Tests"], ["notif", "Mitteilungen"], ["setup", "Einrichten"]]
         .map(([k, n]) => `<button data-act="an-tab" data-tab="${k}">${n}</button>`).join("")}</div><div id="an-body"></div></div>`;
     document.body.append(bg, d);
   }
   async function status() { try { S.st = await (await fetch("/j/android", { cache: "no-store" })).json(); } catch { S.st = { verbunden: false, fehler: "Server nicht erreichbar." }; }
+    if (S.st.handy) S.h = S.st.handy;
+    const sel = $("#an-handy"); if (sel) { const hs = S.st.handys || [{ n: 1, name: "Handy 1" }];
+      sel.innerHTML = hs.map(x => `<option value="${x.n}"${x.n === S.h ? " selected" : ""}>${E(x.name)}${x.version ? " · Android " + E(x.version) : ""}${x.zustand === "stopped" ? " (aus)" : x.zustand === "working" ? " (startet)" : ""}</option>`).join("")
+        + (hs.length < (S.st.max || 5) ? '<option value="neu">＋ Neues Handy…</option>' : ""); }
     const h = $("#an-head-st"); if (h) h.innerHTML = S.st.verbunden ? `<span class="ok">● Android ${E(S.st.version)}</span>` : '<span class="bad">● nicht verbunden</span>'; return S.st; }
-  async function open(on, tab) {
+  async function pickHandy(v) {
+    if (v === "neu") { $("#an-handy").value = String(S.h || 1); await show("setup"); const c = $("#an-new"); if (c) { c.scrollIntoView({ block: "center" }); c.classList.add("flash"); } return; }
+    stopAll(); S.h = +v || 1; S.openRun = "";
+    await jpost("/j/android/handys", { aktion: "waehlen", handy: S.h });   // gilt dann auch für Sprachbefehle
+    $("#an-body").innerHTML = '<span class="hint">Verbinde…</span>'; await status(); show(S.st.verbunden ? S.tab : "setup");
+  }
+  async function open(on, tab, h) {
     ensure(); $("#and-dlg").hidden = $("#and-bg").hidden = !on;
+    if (on && h) { if (S.h && S.h !== h) stopAll(); S.h = h; }
+    const hs = $("#an-handy"); if (hs && !hs.onchange) hs.onchange = () => pickHandy(hs.value);
     if (!on) { stopAll(); return; }
     openDrawer(false); $("#an-body").innerHTML = '<span class="hint">Verbinde mit dem Android-Handy…</span>';
     await status(); show(tab || (S.st.verbunden ? S.tab : "setup"));
@@ -11138,7 +11158,8 @@ const AND = (() => {
           : `<span class="bad">● ${E(st.fehler || "nicht verbunden")}</span>${st.details ? `<div class="hint">${E(st.details)}</div>` : ""}`}
           ${st.adb ? "" : '<div class="bad">ADB fehlt auf dem Server: in AMP einmal „Update“ klicken.</div>'}
           <div class="an-row"><button class="small-btn go" data-act="an-retry">Neu verbinden</button>${st.verbunden ? '<button class="small-btn" data-act="an-settings">Android-Einstellungen öffnen</button><button class="small-btn" data-act="an-reboot">Android neu starten</button>' : ""}</div></div>
-        <div class="an-card"><h4>Android-Version und Bildschirm</h4>${sy.installiert ? `
+        ${handysCard(st, sy)}
+        <div class="an-card"><h4>Android-Version und Bildschirm${(st.handys || []).length > 1 ? " · " + E(((st.handys || []).find(x => x.n === S.h) || {}).name || "") : ""}</h4>${sy.installiert ? `
           <div class="an-row"><label>Version <select id="an-ver">${(sy.versionen || []).map(v => `<option value="${v}"${v === curV ? " selected" : ""}>Android ${v.split(".")[0]}</option>`).join("")}</select></label>
             <label>Bildschirm <select id="an-scrsel">${(sy.bildschirme || []).map(x => `<option value="${x.id}"${curS && curS.id === x.id ? " selected" : ""}>${E(x.n)}</option>`).join("")}<option value="eigen"${curS ? "" : " selected"}>Eigene Größe…</option></select></label></div>
           <div class="an-row" id="an-own"${curS ? " hidden" : ""}><label>Breite <input type="number" id="an-w" value="${E(sy.width || 720)}"></label><label>Höhe <input type="number" id="an-h" value="${E(sy.height || 1280)}"></label><label>dpi <input type="number" id="an-dpi" value="${E(sy.dpi || 320)}"></label></div>
@@ -11154,7 +11175,24 @@ const AND = (() => {
           <div class="hint">Das Skript lädt das binder-Modul, installiert den Umschalter für Version/Bildschirm, startet Android im Docker-Container „jarvis-android“ (startet mit dem Server neu) und macht ADB nur intern erreichbar, nicht aus dem Internet.</div></div>
         <div class="an-card"><h4>Adressen (ADB)</h4><div class="an-row"><input type="text" id="an-addr" value="${E(st.adressen || "")}"><button class="small-btn" data-act="an-addr-save">Speichern und verbinden</button></div><span class="hint">Mehrere mit Komma, die erste, die antwortet, gilt.</span></div>`;
     const sel = $("#an-scrsel"); if (sel) sel.onchange = () => { $("#an-own").hidden = sel.value !== "eigen"; };
-    if (sy.state === "working") S.sysTimer = setTimeout(async () => { if (S.tab === "setup" && !$("#and-dlg").hidden) { await status(); renderSetup(); } }, 5000);
+    if (sy.state === "working" || (st.handys || []).some(x => x.zustand === "working")) S.sysTimer = setTimeout(async () => { if (S.tab === "setup" && !$("#and-dlg").hidden) { await status(); renderSetup(); } }, 5000);
+  }
+  function handysCard(st, sy) {
+    const hs = st.handys || [], max = st.max || 5;
+    const zu = { running: ["ok", "läuft"], working: ["hint", "startet…"], stopped: ["hint", "aus"], error: ["bad", "Fehler"], "": ["ok", "läuft"] };
+    const rows = hs.map(x => { const z = zu[x.zustand] || ["hint", x.zustand]; return `<div class="an-row an-hrow" data-h="${x.n}"><b>${E(x.name)}</b>
+        <span class="${z[0]}">● ${z[1]}</span><span class="hint">${x.version ? "Android " + E(x.version) : ""} ${E(x.groesse || "")} · Port ${5554 + x.n}</span><span class="an-sp"></span>
+        ${x.n === S.h ? '<span class="hint">im Fenster</span>' : '<button class="small-btn" data-act="an-hpick">Anzeigen</button>'}
+        ${x.zustand === "stopped" || x.zustand === "error" ? '<button class="small-btn" data-act="an-hstart">Einschalten</button>' : x.zustand === "working" ? "" : '<button class="small-btn" data-act="an-hstop">Ausschalten</button>'}
+        <button class="small-btn" data-act="an-hname">Umbenennen</button><button class="small-btn" data-act="an-hreset">Zurücksetzen</button>${x.n > 1 ? '<button class="small-btn" data-act="an-hdel">Löschen</button>' : ""}</div>
+        ${x.zustand === "error" && x.meldung ? `<div class="bad" style="font-size:12px">${E(x.meldung)}</div>` : ""}`; }).join("");
+    const can = hs.length < max;
+    return `<div class="an-card" id="an-new"><h4>Handys (${hs.length} von ${max})</h4>${rows}
+      ${!st.multi && sy.installiert !== undefined ? '<div class="hint">Für weitere Handys das Einrichtungs-Skript unten einmal neu als root ausführen.</div>' : ""}
+      ${can ? `<div class="an-row"><label>Neues Handy mit <select id="an-hver">${(sy.versionen || ["13.0.0"]).map(v => `<option value="${v}"${v === "13.0.0" ? " selected" : ""}>Android ${v.split(".")[0]}</option>`).join("")}</select></label>
+        <input type="text" id="an-hnm" placeholder="Name (optional), z. B. Testhandy"><button class="small-btn go" data-act="an-hnew">＋ Anlegen</button></div>` : ""}
+      <div class="hint">Jedes Handy hat eigene Apps, Daten, Version und Bildschirm. Jedes braucht etwa 1,5–2 GB Arbeitsspeicher auf dem Server.
+        Per Sprache: „Erstelle ein neues Android-Handy mit Android 14“, „Öffne DHL auf Handy 2“, „Wechsle zu Handy 2“, „Schalte Handy 3 aus“, „Setze Handy 2 endgültig zurück“.</div></div>`;
   }
   async function loadApps() {
     const box = $("#an-apps"); if (!box) return;
@@ -11168,6 +11206,7 @@ const AND = (() => {
   /* ---------- Langzeittests ---------- */
   const fmtT = s => new Date(s * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
   const dur = s => { s = Math.max(0, Math.round(s)); return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`; };
+  const hName = n => (((S.st || {}).handys || []).find(x => x.n === n) || {}).name || "Handy " + n;
   async function renderTests(keepEdit) {
     const B = $("#an-body"); if (S.tab !== "tests") return;
     let j = { tests: [], laeufe: [] }; try { j = await (await fetch("/j/android/tests", { cache: "no-store" })).json(); } catch {}
@@ -11175,7 +11214,7 @@ const AND = (() => {
     const live = (j.laeufe || []).filter(r => r.status === "läuft");
     const runCard = r => { const p = r.plan || {}; const pct = p.wiederholungen ? Math.min(100, r.runde / p.wiederholungen * 100)
         : p.dauer_min ? Math.min(100, ((r.ende || Date.now() / 1000) - r.start) / (p.dauer_min * 60) * 100) : 0;
-      return `<div class="an-card" data-run="${E(r.id)}"><div class="an-row"><b>${E(r.name)}</b><span class="${r.status === "läuft" ? "ok" : "hint"}">${r.status === "läuft" ? "● läuft" : E(r.ende_grund || "fertig")}</span>
+      return `<div class="an-card" data-run="${E(r.id)}"><div class="an-row"><b>${E(r.name)}</b>${(S.st && (S.st.handys || []).length > 1) || (r.handy || 1) !== 1 ? `<span class="hint">${E(hName(r.handy || 1))}</span>` : ""}<span class="${r.status === "läuft" ? "ok" : "hint"}">${r.status === "läuft" ? "● läuft" : E(r.ende_grund || "fertig")}</span>
           <span class="hint">${fmtT(r.start)} · ${dur((r.ende || Date.now() / 1000) - r.start)}</span><span class="an-sp"></span>
           ${r.status === "läuft" ? '<button class="small-btn" data-act="an-tstop">Stoppen</button>' : '<button class="small-btn" data-act="an-tdel">Löschen</button>'}<button class="small-btn" data-act="an-tlog">${S.openRun === r.id ? "Weniger" : "Bericht"}</button></div>
         ${pct ? `<div class="an-bar"><i style="width:${pct.toFixed(1)}%"></i></div>` : ""}
@@ -11183,7 +11222,7 @@ const AND = (() => {
           <span class="${r.abstuerze ? "bad" : ""}">Abstürze <b>${r.abstuerze}</b></span>${r.dauer_schnitt_s != null ? `<span>Ø Runde <b>${r.dauer_schnitt_s} s</b></span>` : ""}</div>
         ${r.schritt ? `<div class="hint">Jetzt: ${E(r.schritt)}</div>` : ""}<div class="an-detail" id="an-det-${E(r.id)}"></div></div>`; };
     const testCard = (x, i) => `<div class="an-card an-test" data-i="${i}"><div class="an-row"><input type="text" class="t-name" value="${E(x.name)}" placeholder="Name"><span class="an-sp"></span>
-          <button class="small-btn go" data-act="an-tstart">Starten</button><button class="small-btn" data-act="an-tdelplan">Entfernen</button></div>
+          <button class="small-btn go" data-act="an-tstart" title="Startet auf dem Handy, das oben gewählt ist">Starten</button><button class="small-btn" data-act="an-tdelplan">Entfernen</button></div>
         <div class="hint">Schritte (einer je Zeile): öffne &lt;App&gt; · schließe &lt;App&gt; · schließe alle · warte 3 · tippe &lt;Text&gt; · tippe 200 400 · lang &lt;Text&gt; · wische hoch/runter/links/rechts · schreibe &lt;Text&gt; · taste zurück/home/enter · prüfe &lt;Text&gt; · prüfe nicht &lt;Text&gt; · zufall &lt;App&gt; 500 · foto</div>
         <textarea class="t-steps" rows="${Math.max(4, (x.schritte || []).length + 1)}">${E((x.schritte || []).join("\n"))}</textarea>
         <div class="an-row"><label>Runden <input type="number" class="t-rep" min="0" value="${x.wiederholungen ?? 10}"></label><label>höchstens Minuten <input type="number" class="t-min" min="0" value="${x.dauer_min ?? 0}"></label>
@@ -11230,6 +11269,23 @@ const AND = (() => {
       const q = a === "an-store" ? b.dataset.app : $("#an-fd").value.trim(); if (!q) { toast("Name eingeben"); return; }
       toast("Lade und installiere…"); const j = await post("/j/android/fdroid", { app: q }); if (res(j, `${j.app || q} installiert`)) loadApps(); return;
     }
+    if (a === "an-hnew") {
+      const j = await post("/j/android/handys", { aktion: "neu", version: $("#an-hver").value, name: $("#an-hnm").value.trim() });
+      if (res(j, j.info)) { S.h = j.handy; await jpost("/j/android/handys", { aktion: "waehlen", handy: j.handy }); await status(); show("setup"); } return;
+    }
+    const hrow = b.closest(".an-hrow");
+    if (hrow) {
+      const n = +hrow.dataset.h, nm = hrow.querySelector("b").textContent;
+      if (a === "an-hpick") { $("#an-handy").value = String(n); return pickHandy(String(n)); }
+      if (a === "an-hstart") { res(await post("/j/android/handys", { aktion: "start", handy: n }), nm + " startet (1–3 Minuten)"); await status(); return show("setup"); }
+      if (a === "an-hstop") { if (!(await jConfirm("Android wird beendet. Apps und Daten bleiben, Einschalten geht jederzeit.", { title: nm + " ausschalten?", ok: "Ausschalten" }))) return;
+        if (n === S.h) stopLive(); res(await post("/j/android/handys", { aktion: "stop", handy: n }), nm + " wird ausgeschaltet"); setTimeout(async () => { await status(); show("setup"); }, 1500); return; }
+      if (a === "an-hname") { const v = await jPrompt("Name für " + nm, nm); if (v == null) return; res(await post("/j/android/handys", { aktion: "name", handy: n, name: v })); await status(); return show("setup"); }
+      if (a === "an-hreset") { if (!(await jConfirm(`Alle Apps, Daten, Einstellungen und Testberichte von ${nm} werden gelöscht (alle Android-Versionen dieses Handys). Danach startet es frisch. Andere Handys bleiben unverändert.`, { title: nm + " zurücksetzen?", ok: "Zurücksetzen", danger: true }))) return;
+        if (n === S.h) stopLive(); res(await post("/j/android/handys", { aktion: "zuruecksetzen", handy: n }), nm + " wird zurückgesetzt"); setTimeout(async () => { await status(); show("setup"); }, 1500); return; }
+      if (a === "an-hdel") { if (!(await jConfirm(`${nm} wird mit allen Apps und Daten (alle Versionen) gelöscht. Das lässt sich nicht rückgängig machen.`, { title: nm + " löschen?", ok: "Endgültig löschen", danger: true }))) return;
+        if (n === S.h) { stopLive(); S.h = 1; } res(await post("/j/android/handys", { aktion: "loeschen", handy: n }), nm + " wird gelöscht"); setTimeout(async () => { await status(); show("setup"); }, 1500); return; }
+    }
     if (a === "an-copy") { const t = $("#and-dlg pre").textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
     if (a === "an-reboot") { if (!(await jConfirm("Android startet neu (ca. 1 Minute).", { title: "Neu starten?", ok: "Neu starten" }))) return; res(await post("/j/android/reboot", {}), "Android startet neu"); return; }
     if (a === "an-addr-save") { await jpost("/j/android/settings", { adressen: $("#an-addr").value }, "PUT"); await status(); return show("setup"); }
@@ -11248,7 +11304,7 @@ const AND = (() => {
     }
     if (a === "an-tsave") { toast((await saveTests()) ? "Tests gespeichert" : "Fehler beim Speichern"); return; }
     if (a === "an-tdelplan") { b.closest(".an-test").remove(); await saveTests(); return; }
-    if (a === "an-tstart") { await saveTests(); const j = await post("/j/android/tests/start", { name: b.closest(".an-test").querySelector(".t-name").value }); if (res(j, `Test „${j.name}“ läuft`)) renderTests(true); return; }
+    if (a === "an-tstart") { await saveTests(); const j = await post("/j/android/tests/start", { name: b.closest(".an-test").querySelector(".t-name").value }); if (res(j, `Test „${j.name}“ läuft auf ${hName(j.handy || S.h || 1)}`)) renderTests(true); return; }
     if (a === "an-shot") { window.open(b.src, "_blank"); return; }
     const run = b.closest("[data-run]");
     if (run) {

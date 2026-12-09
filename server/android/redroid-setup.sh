@@ -5,46 +5,51 @@
 # Nochmal ausfuehren ist harmlos (aktualisiert nur, Apps und Daten bleiben).
 # Danach stellt Jarvis Android-Version und Bildschirmgroesse selbst um (HUD: Android > Einrichten), ueber den hier
 # installierten Umschalter /usr/local/sbin/jarvis-android-ctl (systemd, wartet auf /var/lib/jarvis-android-ctl/request).
+# Weitere Handys (bis 5) legt Jarvis ueber denselben Umschalter an (HUD: Android > Handy-Auswahl > Neues Handy).
 # Einstellungen per Umgebung: ANDROID_VERSION (13.0.0), ANDROID_W/H/DPI (720/1280/320). Sonst gilt die letzte Wahl.
 set -euo pipefail
 NAME=jarvis-android
+RESTART_OTHERS=0
 CTL=/var/lib/jarvis-android-ctl
 
 [[ $EUID -eq 0 ]] || { echo "Bitte als root ausfuehren (z. B. mit sudo)."; exit 1; }
 command -v docker >/dev/null || { echo "Docker fehlt. Bitte zuerst Docker installieren."; exit 1; }
 
 echo "[1/3] Android-Kernel-Modul (binder)"
+# Je Handy drei Geraete: Handy 1 binder/hwbinder/vndbinder, Handy N binderN/hwbinderN/vndbinderN (N = 2 bis 5).
+DEVS="binder,hwbinder,vndbinder"; for i in 2 3 4 5; do DEVS="$DEVS,binder$i,hwbinder$i,vndbinder$i"; done
 if ! grep -qw binder /proc/filesystems && [[ ! -e /dev/binder ]]; then
-  modprobe binder_linux devices="binder,hwbinder,vndbinder" 2>/dev/null || {
+  modprobe binder_linux devices="$DEVS" 2>/dev/null || {
     echo "  binder fehlt im Kernel. Versuche das Kernel-Zusatzpaket ..."
     apt-get update -qq && apt-get install -y -qq "linux-modules-extra-$(uname -r)" 2>/dev/null || true
-    modprobe binder_linux devices="binder,hwbinder,vndbinder" || {
+    modprobe binder_linux devices="$DEVS" || {
       echo "FEHLER: Der Kernel dieses Servers hat kein binder-Modul ($(uname -r))."
       echo "Bei vielen Hostern hilft ein Standard-Debian-Kernel (apt install linux-image-amd64, neu starten)."
       exit 1; }
   }
 fi
-# Android braucht alle drei Geraete. Fehlen hwbinder/vndbinder (Modul ohne Angabe geladen), Modul neu laden.
-if ! grep -qw binder /proc/filesystems && [[ ! -e /dev/hwbinder || ! -e /dev/vndbinder ]]; then
-  echo "  binder neu laden (hwbinder/vndbinder fehlen) ..."
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+# Fehlen Geraete (aelteres Skript oder Modul ohne Angabe geladen): alle Android-Handys kurz stoppen, Modul neu laden.
+if ! grep -qw binder /proc/filesystems && [[ ! -e /dev/hwbinder || ! -e /dev/vndbinder || ! -e /dev/vndbinder5 ]]; then
+  echo "  binder neu laden (Geraete fuer weitere Handys fehlen, Android startet danach neu) ..."
+  for c in $(docker ps -a --format '{{.Names}}' | grep -E '^jarvis-android(-[2-5])?$' || true); do docker rm -f "$c" >/dev/null 2>&1 || true; done
   rmmod binder_linux 2>/dev/null || true
-  modprobe binder_linux devices="binder,hwbinder,vndbinder" || { echo "FEHLER: binder laesst sich nicht neu laden. Bitte Server neu starten und das Skript nochmal ausfuehren."; exit 1; }
+  modprobe binder_linux devices="$DEVS" || { echo "FEHLER: binder laesst sich nicht neu laden. Bitte Server neu starten und das Skript nochmal ausfuehren."; exit 1; }
+  RESTART_OTHERS=1
 fi
 modprobe ashmem_linux 2>/dev/null || true   # nur alte Kernel, neue brauchen es nicht
 echo binder_linux > /etc/modules-load.d/jarvis-android.conf
-echo 'options binder_linux devices="binder,hwbinder,vndbinder"' > /etc/modprobe.d/jarvis-android.conf
+echo "options binder_linux devices=\"$DEVS\"" > /etc/modprobe.d/jarvis-android.conf
 # Android-Dienste laufen im Container nicht als root: Die Geraete muessen fuer alle les-/schreibbar sein
 # (sonst "Opening /dev/binder failed: Permission denied"). Die udev-Regel haelt das nach einem Neustart.
-echo 'KERNEL=="binder", MODE="0666"
-KERNEL=="hwbinder", MODE="0666"
-KERNEL=="vndbinder", MODE="0666"' > /etc/udev/rules.d/99-jarvis-android.rules
-chmod 666 /dev/binder /dev/hwbinder /dev/vndbinder 2>/dev/null || true
+echo 'KERNEL=="binder*", MODE="0666"
+KERNEL=="hwbinder*", MODE="0666"
+KERNEL=="vndbinder*", MODE="0666"' > /etc/udev/rules.d/99-jarvis-android.rules
+chmod 666 /dev/binder* /dev/hwbinder* /dev/vndbinder* 2>/dev/null || true
 ls -l /dev/binder /dev/hwbinder /dev/vndbinder 2>/dev/null | sed 's/^/  /' || true
 echo "  binder ist da (bleibt nach Neustart)."
 
 
-echo "[2/3] Umschalter fuer Version und Bildschirm einrichten"
+echo "[2/3] Umschalter fuer Version, Bildschirm und weitere Handys einrichten"
 mkdir -p "$CTL"
 # Jarvis (AMP-Benutzer) darf nur Auftraege in $CTL ablegen; geprueft und ausgefuehrt wird als root.
 U="$(ps -eo user:32,cmd | awk '/hud_server\.py/ && !/awk/ {print $1; exit}')"; U="${U:-amp}"
@@ -53,36 +58,41 @@ chown root:"$G" "$CTL"; chmod 2770 "$CTL"
 echo "  Jarvis-Benutzer: $U (Gruppe $G)"
 cat > /usr/local/sbin/jarvis-android-ctl <<'JARVIS_CTL_SCRIPT'
 #!/usr/bin/env bash
-# Jarvis Android-Umschalter (installiert von redroid-setup.sh).
-#   jarvis-android-ctl          Android mit der gespeicherten Einstellung (neu) starten
-#   jarvis-android-ctl request  Auftrag von Jarvis aus /var/lib/jarvis-android-ctl/request pruefen und ausfuehren
+# Jarvis Android-Umschalter (installiert von redroid-setup.sh). Bis zu 5 Handys (1 bis 5).
+#   jarvis-android-ctl [N]      Handy N (Standard 1) mit der gespeicherten Einstellung (neu) starten
+#   jarvis-android-ctl request  Auftraege von Jarvis aus /var/lib/jarvis-android-ctl/request[-N] pruefen und ausfuehren
+# Handy 1: Container jarvis-android, Port 5555, Daten /var/lib/jarvis-android[-VERSION]
+# Handy N: Container jarvis-android-N, Port 5554+N, Daten /var/lib/jarvis-android-hN[-VERSION]
 set -uo pipefail
-NAME=jarvis-android; CTL=/var/lib/jarvis-android-ctl; ENVF=/etc/jarvis-android.env
-VER=13.0.0; W=720; H=1280; DPI=320
-[[ -f $ENVF ]] && source "$ENVF"
-VER="${ANDROID_VERSION:-$VER}"; W="${ANDROID_W:-$W}"; H="${ANDROID_H:-$H}"; DPI="${ANDROID_DPI:-$DPI}"
+CTL=/var/lib/jarvis-android-ctl
+inst() {  # inst <N>: Name, Dateien und gespeicherte Einstellung von Handy N
+  N="$1"
+  if (( N == 1 )); then NAME=jarvis-android; ENVF=/etc/jarvis-android.env; STF="$CTL/status"; BASE=/var/lib/jarvis-android
+  else NAME="jarvis-android-$N"; ENVF="/etc/jarvis-android-$N.env"; STF="$CTL/status-$N"; BASE="/var/lib/jarvis-android-h$N"; fi
+  PORT=$((5554 + N)); VER=13.0.0; W=720; H=1280; DPI=320
+  [[ -f $ENVF ]] && source "$ENVF"
+  return 0
+}
 status() {  # status <state> <meldung>
-  printf 'state=%s\nmsg=%s\nversion=%s\nwidth=%s\nheight=%s\ndpi=%s\nt=%s\n' "$1" "$2" "$VER" "$W" "$H" "$DPI" "$(date +%s)" > "$CTL/status.tmp"
-  chmod 644 "$CTL/status.tmp"; mv -f "$CTL/status.tmp" "$CTL/status"; echo "  $2"
+  printf 'state=%s\nmsg=%s\nhandy=%s\nmulti=1\nversion=%s\nwidth=%s\nheight=%s\ndpi=%s\nt=%s\n' "$1" "$2" "$N" "$VER" "$W" "$H" "$DPI" "$(date +%s)" > "$STF.tmp"
+  chmod 644 "$STF.tmp"; mv -f "$STF.tmp" "$STF"; echo "  Handy $N: $2"
 }
 ok_num() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= $2 && $1 <= $3 )); }
-OLD=""
-if [[ "${1:-}" == request ]]; then
-  [[ -f $CTL/request ]] || exit 0
-  REQ="$(head -c 2000 "$CTL/request")"; rm -f "$CTL/request"
-  get() { grep -E "^$1=" <<<"$REQ" | tail -1 | cut -d= -f2- | tr -cd '0-9.'; }
-  NV="$(get version)"; NW="$(get width)"; NH="$(get height)"; ND="$(get dpi)"
-  case "$NV" in 11.0.0|12.0.0|13.0.0|14.0.0|15.0.0) ;; *) status error "Ungueltige Android-Version: $NV"; exit 1 ;; esac
-  if ! ok_num "$NW" 320 2560 || ! ok_num "$NH" 320 2560 || ! ok_num "$ND" 120 640; then status error "Ungueltige Bildschirmgroesse"; exit 1; fi
-  OLD="$VER $W $H $DPI"
-  VER="$NV"; W="$NW"; H="$NH"; DPI="$ND"
-fi
 start() {
-  local data=/var/lib/jarvis-android
-  [[ "$VER" != 13.0.0 ]] && data="/var/lib/jarvis-android-$VER"   # jede Version hat eigene Apps und Daten
+  local data="$BASE"
+  [[ "$VER" != 13.0.0 ]] && data="$BASE-$VER"   # jede Version hat eigene Apps und Daten
   status working "Lade Android $VER (beim ersten Mal ca. 1 GB) ..."
   docker pull -q "redroid/redroid:${VER}-latest" >/dev/null || { status error "Android $VER konnte nicht geladen werden"; return 1; }
-  chmod 666 /dev/binder /dev/hwbinder /dev/vndbinder 2>/dev/null || true
+  chmod 666 /dev/binder* /dev/hwbinder* /dev/vndbinder* 2>/dev/null || true
+  # Jedes Handy braucht eigene binder-Geraete (zwei Androids auf einem Geraet stoeren sich). Handy N bekommt binderN usw.
+  local devs=()
+  if (( N > 1 )) && ! grep -qw binder /proc/filesystems; then
+    local d
+    for d in binder hwbinder vndbinder; do
+      [[ -e /dev/$d$N ]] || { status error "Geraet /dev/$d$N fehlt: Einrichtungs-Skript bitte noch einmal als root ausfuehren"; return 1; }
+      devs+=(-v "/dev/$d$N:/dev/$d")
+    done
+  fi
   status working "Starte Android $VER (${W}x${H}, ${DPI} dpi) ..."
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   mkdir -p "$data"
@@ -90,12 +100,12 @@ start() {
   local gw; gw="$(docker network inspect bridge -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null)"
   # use_memfd: neue Kernel (ab 5.18, z. B. Debian 12 mit 6.1) haben kein ashmem mehr. Ohne diese Angabe bootet Android nicht.
   docker run -d --name "$NAME" --restart unless-stopped --privileged \
-    -v "$data:/data" -p "127.0.0.1:5555:5555" -p "${gw:-172.17.0.1}:5555:5555" \
+    -v "$data:/data" ${devs[@]+"${devs[@]}"} -p "127.0.0.1:$PORT:5555" -p "${gw:-172.17.0.1}:$PORT:5555" \
     "redroid/redroid:${VER}-latest" \
     androidboot.redroid_width="$W" androidboot.redroid_height="$H" androidboot.redroid_dpi="$DPI" \
     androidboot.redroid_gpu_mode=guest androidboot.redroid_fps=30 androidboot.use_memfd=true >/dev/null \
     || { status error "Container startet nicht"; return 1; }
-  # AMP-Instanzen in eigenen Docker-Netzen: Container dazuhaengen (Adresse jarvis-android:5555)
+  # AMP-Instanzen in eigenen Docker-Netzen: Container dazuhaengen (Adresse jarvis-android[-N]:5555)
   for c in $(docker ps --format '{{.Names}}' | grep -iE '^AMP' || true); do
     for net in $(docker inspect "$c" -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'); do
       [[ "$net" == bridge || "$net" == host || "$net" == none ]] && continue
@@ -117,21 +127,74 @@ start() {
   printf 'VER=%s\nW=%s\nH=%s\nDPI=%s\n' "$VER" "$W" "$H" "$DPI" > "$ENVF"
   status running "Android $VER laeuft (${W}x${H}, ${DPI} dpi)"
 }
-if ! start; then
-  if [[ -n "$OLD" && "$OLD" != "$VER $W $H $DPI" ]]; then
-    read -r VER W H DPI <<<"$OLD"
+start_or_back() {  # start_or_back <alte Einstellung>
+  local old="$1"
+  start && return 0
+  if [[ -n "$old" && "$old" != "$VER $W $H $DPI" ]]; then
+    read -r VER W H DPI <<<"$old"
     echo "  Zurueck auf die vorherige Einstellung ..."
     start && status error "Umstellen ging nicht, Android $VER laeuft wieder"
   fi
-  exit 1
+  return 1
+}
+handle() {  # handle <auftragsdatei> <N>
+  local f="$1" REQ act NV NW NH ND old
+  REQ="$(head -c 2000 "$f")"; rm -f "$f"
+  inst "$2"
+  get() { grep -E "^$1=" <<<"$REQ" | tail -1 | cut -d= -f2- | tr -cd "$2"; }
+  act="$(get action 'a-z')"; act="${act:-start}"
+  case "$act" in
+    stop)
+      docker rm -f "$NAME" >/dev/null 2>&1 || true
+      status stopped "Handy $N ist ausgeschaltet (Apps und Daten bleiben)"; return 0 ;;
+    delete)
+      (( N == 1 )) && { status error "Handy 1 kann nicht geloescht werden"; return 1; }
+      docker rm -f "$NAME" >/dev/null 2>&1 || true
+      rm -rf "$BASE" "$BASE"-1[1-5].0.0
+      rm -f "$ENVF" "$STF"; echo "  Handy $N geloescht"; return 0 ;;
+    reset)   # Zuruecksetzen: alle Apps, Daten und Einstellungen DIESES Handys (alle Versionen) loeschen, frisch starten
+      docker rm -f "$NAME" >/dev/null 2>&1 || true
+      rm -rf "$BASE" "$BASE"-1[1-5].0.0
+      echo "  Handy $N: alle Daten geloescht"
+      start; return $? ;;
+    start) ;;
+    *) status error "Unbekannter Auftrag: $act"; return 1 ;;
+  esac
+  NV="$(get version '0-9.')"; NW="$(get width '0-9')"; NH="$(get height '0-9')"; ND="$(get dpi '0-9')"
+  NV="${NV:-$VER}"; NW="${NW:-$W}"; NH="${NH:-$H}"; ND="${ND:-$DPI}"
+  case "$NV" in 11.0.0|12.0.0|13.0.0|14.0.0|15.0.0) ;; *) status error "Ungueltige Android-Version: $NV"; return 1 ;; esac
+  if ! ok_num "$NW" 320 2560 || ! ok_num "$NH" 320 2560 || ! ok_num "$ND" 120 640; then status error "Ungueltige Bildschirmgroesse"; return 1; fi
+  old=""; [[ -f $ENVF ]] && old="$VER $W $H $DPI"
+  VER="$NV"; W="$NW"; H="$NH"; DPI="$ND"
+  start_or_back "$old"
+}
+if [[ "${1:-}" == request ]]; then
+  # Alle Auftraege abarbeiten, auch die, die waehrend der Arbeit dazukommen
+  while :; do
+    found=0
+    for f in "$CTL/request" "$CTL"/request-[1-5]; do
+      [[ -f "$f" ]] || continue
+      found=1
+      n=1; [[ "$f" == "$CTL"/request-* ]] && n="${f##*-}"
+      handle "$f" "$n" || true
+    done
+    (( found )) || break
+  done
+  exit 0
 fi
+n="${1:-1}"; ok_num "$n" 1 5 || { echo "Handy-Nummer 1 bis 5"; exit 1; }
+inst "$n"
+if (( n == 1 )); then  # nur beim Einrichten: Einstellung per Umgebung
+  VER="${ANDROID_VERSION:-$VER}"; W="${ANDROID_W:-$W}"; H="${ANDROID_H:-$H}"; DPI="${ANDROID_DPI:-$DPI}"
+fi
+start
 JARVIS_CTL_SCRIPT
 chmod 755 /usr/local/sbin/jarvis-android-ctl
 cat > /etc/systemd/system/jarvis-android-ctl.path <<JARVIS_UNIT
 [Unit]
 Description=Jarvis Android-Umschalter (wartet auf Auftraege)
 [Path]
-PathExists=$CTL/request
+PathExistsGlob=$CTL/request*
 Unit=jarvis-android-ctl.service
 [Install]
 WantedBy=multi-user.target
@@ -154,6 +217,11 @@ if /usr/local/sbin/jarvis-android-ctl; then
   echo
   echo "Fertig. Android ist gestartet. Jetzt im Jarvis-HUD: Funktionen > Android > Einrichten > Neu verbinden."
   echo "Version und Bildschirmgroesse stellst du ab jetzt im HUD um (Android > Einrichten)."
+  if (( RESTART_OTHERS )); then   # weitere Handys, die vor dem Neuladen liefen, wieder starten
+    for i in 2 3 4 5; do
+      [[ -f /etc/jarvis-android-$i.env ]] && ! grep -q '^state=stopped' "$CTL/status-$i" 2>/dev/null && { /usr/local/sbin/jarvis-android-ctl "$i" || true; }
+    done
+  fi
 else
   echo "FEHLER: Android startet nicht. Bitte Screenshot dieser Ausgabe an Jarvis/Claude schicken."
   dmesg 2>/dev/null | grep -iE "binder|denied" | tail -10 || true
