@@ -108,7 +108,7 @@ if [[ ! -d $CTL || -L $CTL || "$(stat -c %u "$CTL")" != 0 || "$(realpath "$CTL")
 fi
 RAW="${JARVIS_RAW:-https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows}"
 IMG="${JARVIS_WINDOWS_IMAGE:-dockurr/windows}"
-VERSIONS=" 11e 11l 10e 10l 2025 2022 2019 "
+VERSIONS=" 11e 11l 10e 10l 8e 2025 2022 2019 2016 2012 reactos 11p 10p tiny11 tiny10 7u vu xp 2k 2008 2003 "
 
 # Schreiben in den Auftragsordner (Jarvis darf dort Dateien anlegen): immer neue Datei (mktemp) und umbenennen,
 # so folgt root nie einem Verweis, den jemand dort abgelegt hat.
@@ -168,9 +168,10 @@ run_pc() {
   for p in "$((45800 + n)):8006" "$((45900 + n)):5900" "$((45870 + n)):8770" "$((45930 + n)):3389"; do
     ports+=(-p "127.0.0.1:$p" -p "$gw:$p")
   done
+  local DV=$VERSION; case $VERSION in 11p|10p) DV=${VERSION%p} ;; esac   # Pro-Ausgaben heissen bei dockur "11"/"10"
   docker run -d --name "jarvis-win$n" --restart no --stop-timeout 120 \
     --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN "${ports[@]}" \
-    -e VERSION="$VERSION" -e RAM_SIZE="${RAM}G" -e CPU_CORES="$CPUS" -e DISK_SIZE="${DISK}G" \
+    -e VERSION="$DV" -e RAM_SIZE="${RAM}G" -e CPU_CORES="$CPUS" -e DISK_SIZE="${DISK}G" \
     -e WIDTH="$WIDTH" -e HEIGHT="$HEIGHT" -e LANGUAGE="$LANG_W" -e REGION=de-DE -e KEYBOARD=de-DE \
     -e USERNAME=Jarvis -e PASSWORD="$(cat "$DATA/pc$n/password")" -e HOST="JARVIS-PC$n" -e USER_PORTS=8770 \
     -v "$data:/storage" -v "$DATA/pc$n/oem:/oem" -v "$DATA/pc$n/shared:/shared" \

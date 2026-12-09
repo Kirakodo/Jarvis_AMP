@@ -340,7 +340,7 @@ bis du es wieder einschaltest. Eingerichtet vom Einrichtungs-Skript (systemd-Tim
   `prüfe Netzwerk`, `prüfe nicht Fehler`, `foto`, `schließe Einstellungen`, `schließe alle`, `zufall Einstellungen 50`.
   Dazu Runden oder Minuten (z. B. 8 Stunden), Pause und was bei Fehlern passiert. Jarvis zählt Runden, Fehler und App-Abstürze
   (aus dem Android-Absturzprotokoll) und legt einen Bericht mit Fotos an. Bei jeder App gibt es unter *Apps* einen Knopf „Test“.
-- *Geräte*: bis zu 5 Handys anlegen, ein-/ausschalten, umbenennen, zurücksetzen. **Android-Version** (11 bis 15) und **Bildschirm** (Handy, Handy HD, Handy lang, Tablet, Tablet quer oder eigene Größe)
+- *Geräte*: bis zu 5 Handys anlegen, ein-/ausschalten, umbenennen, zurücksetzen. **Android-Version** (8.1, 9, 10 bis 16; ab 12 auch „nur 64-Bit“, schlanker) und **Bildschirm** (Handy, Handy HD, Handy lang, Tablet, Tablet quer oder eigene Größe)
   umstellen. Jede Version hat eigene Apps und Daten, beim Zurückwechseln ist alles wieder da. Umstellen dauert 1 bis 5 Minuten.
 - *Apps*: aus F-Droid installieren (Name oder Paket), **Aurora Store** (Play-Store-Apps ohne Google-Konto), eigene APK hochladen. Öffnen, fragen, umbenennen, entfernen.
 - *Mitteilungen*: Benachrichtigungen aller Apps.
@@ -354,7 +354,7 @@ bis du es wieder einschaltest. Eingerichtet vom Einrichtungs-Skript (systemd-Tim
 - „Installiere NINA auf dem Android-Handy“
 - „Starte einen Zufallstest mit Einstellungen für 2 Stunden“, „Starte den Android-Test Beispiel“
 - „Wie läuft der Android-Test?“, „Stopp den Android-Test“
-- „Stell das Android-Handy auf Android 14“
+- „Stell das Android-Handy auf Android 14“, „Stell das Android-Handy auf Android 15 64 Bit um“
 - „Erstelle ein neues Android-Handy mit Android 14“, „Welche Android-Handys gibt es?“, „Wechsle zu Handy 2“
 - „Öffne DHL auf Handy 2“, „Starte einen Zufallstest mit DHL auf Handy 3“, „Schalte Handy 3 aus“
 - „Setze Handy 2 endgültig zurück“, „Lösche Android-Handy 3 endgültig“
@@ -368,8 +368,10 @@ Apps mit strenger Sicherheitsprüfung (manche Banking-Apps) verweigern evtl. den
 ## Windows-PCs (Simulation auf dem Server)
 
 Bis zu **5 Windows-PCs** als Docker-Container ([dockur/windows](https://github.com/dockur/windows), QEMU mit KVM) auf dem Server.
-Lizenz: offizielle **Microsoft-Testversionen** (Windows 11/10 Enterprise und LTSC 90 Tage, Server 2025/2022/2019 180 Tage),
-danach den PC zurücksetzen. Windows lädt jeder PC beim ersten Start selbst von Microsoft (5 bis 8 GB) und installiert sich (20 bis 40 Minuten).
+Lizenz: offizielle **Microsoft-Testversionen** (Windows 11/10 Enterprise und LTSC, 8.1 Enterprise 90 Tage, Server 2025/2022/2019/2016/2012 R2
+180 Tage), danach den PC zurücksetzen. Frei: **ReactOS** (Windows-Nachbau, nur Bildschirm).
+Mit **eigenem Lizenzschlüssel** (in Windows unter Aktivierung eingeben): Windows 11/10 Pro, Tiny11, Tiny10 sowie die alten Windows 7, Vista,
+XP, 2000, Server 2008 R2 und 2003 (alte Versionen nur Bildschirm, ohne Jarvis-Agent). Per Sprache: „Stell den Windows-PC auf Windows 7 um“. Windows lädt jeder PC beim ersten Start selbst von Microsoft (5 bis 8 GB) und installiert sich (20 bis 40 Minuten).
 
 **Voraussetzung:** Der Server braucht KVM (`/dev/kvm`). Pro PC grob 4 GB RAM, 2 Kerne, 64 GB Platte (frei einstellbar, ab 1 GB RAM / 16 GB Platte).
 Im HUD unter **Windows → Server** steht, ob es passt und wie viele PCs noch Platz haben.
@@ -416,7 +418,9 @@ Im Gespräch kann Jarvis die PCs auch selbst bedienen (Werkzeuge „windows_…�
 ## Linux-PCs (Simulation auf dem Server)
 
 Bis zu **5 Linux-PCs** als Docker-Container ([qemux/qemu](https://github.com/qemus/qemu), QEMU mit KVM), genau wie die Windows-PCs.
-Versionen: **Ubuntu 24.04 / 22.04** und **Debian 13 / 12** (offizielle Cloud-Abbilder, unter 1 GB, Prüfsumme wird geprüft).
+Versionen (offizielle Cloud-Abbilder, unter 1 GB, Prüfsumme wird geprüft): **Ubuntu 26.04 / 24.04 / 22.04**, **Debian 13 / 12**,
+**Fedora** (neueste), **Rocky Linux 10 / 9**, **AlmaLinux 10 / 9**, **CentOS Stream 10**, **openSUSE Tumbleweed**, **Arch Linux**.
+Den Desktop richtet `server/linux/desktop-setup.sh` passend zur Familie ein (apt, dnf, zypper, pacman).
 Freie Software, keine Lizenzgrenzen. Beim ersten Start richtet sich jeder PC selbst ein (cloud-init, 10 bis 20 Minuten):
 Xfce-Desktop mit automatischer Anmeldung (Benutzer `jarvis`, sudo ohne Passwort), deutsche Sprache und Tastatur, Jarvis-Agent.
 macOS und iOS gibt es nicht: macOS darf laut Apple-Lizenz nur auf Apple-Hardware laufen, iOS lässt sich auf Linux-Servern nicht simulieren.
@@ -434,12 +438,12 @@ Bildschirm (VNC), Agent und SSH sind nur intern erreichbar. Geteilter Ordner: im
 
 **Fenster „Linux“** (Funktionen → Linux, oder „Zeig mir den Linux-PC 2“), gleiche Reiter wie Windows:
 - *Bildschirm*: Live-Bild, Maus, Tastatur, Knöpfe für Menü, Alt+Tab, Alt+F4, Desktop, Terminal, Vollbild. Offene Fenster, Jarvis fragen.
-- *Apps*: Suchen und installieren über apt, eigene .deb/AppImage hochladen, Anwendungsmenü, installierte Pakete entfernen.
+- *Apps*: Suchen und installieren über die Paketquellen (apt, dnf, zypper, pacman), eigene .deb/.rpm/AppImage hochladen, Anwendungsmenü, installierte Pakete entfernen.
 - *Tests*: Langzeittests wie bei Windows (`befehl` = Bash). Abstürze aus dem Systemprotokoll (segfault, core dumped).
 - *Geräte*: alle PCs, Version (eigene Platte je Version), RAM, Kerne, Platte, Auflösung, Sprache. **Zurücksetzen löscht alles von diesem PC.**
 - *Server*: Einrichtungs-Assistent und Machbarkeit.
 
-**Per Sprache (ohne Fenster):** „Lege einen neuen Linux-PC mit Debian an“, „Welche Linux-PCs gibt es?“, „Installiere VLC auf dem Linux-PC“,
+**Per Sprache (ohne Fenster):** „Lege einen neuen Linux-PC mit Debian an“, „Lege einen neuen Fedora-PC an“, „Stelle den Linux-PC auf Rocky Linux 9 um“, „Welche Linux-PCs gibt es?“, „Installiere VLC auf dem Linux-PC“,
 „Öffne Terminal auf dem Linux-PC 2“, „Was zeigt der Linux-PC?“, „Stelle den Linux-PC 1 auf Ubuntu 22 um“, „Stoppe Linux-PC 2“,
 „Wie läuft der Linux-Test?“. Werkzeuge „linux_…“ (Gruppe Linux-PCs).
 
