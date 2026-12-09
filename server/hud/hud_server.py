@@ -6192,12 +6192,23 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
             conv = await asyncio.to_thread(_img_to_jpeg, raw)
             if conv:
                 img, img_mime = conv, "image/jpeg"
+        meta_line = ""
+        try:  # Wann, wo, womit (EXIF): fuer die Bild-KI und als eigener Satz im Gedaechtnis
+            meta = await _photo_meta(path, name, raw)
+            meta_line = _photo_meta_line(meta)
+            if _cur_file.get():
+                _q("UPDATE files SET meta=? WHERE id=?", (_json.dumps(meta, ensure_ascii=False), _cur_file.get()))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Bild] Metadaten nicht lesbar: {exc}", flush=True)
+        vprompt = _VISION_PROMPT + (f" Bekannt aus den Bild-Daten: {meta_line}. Nutze das. Schätze am Ende in einem Satz unter "
+                                    "„Anlass:“, warum das Bild vermutlich gemacht wurde." if meta_line else
+                                    " Schätze am Ende in einem Satz unter „Anlass:“, warum das Bild vermutlich gemacht wurde.")
         if img_mime in _WEB_IMG:
-            desc, how = await vision_describe(img, img_mime)
+            desc, how = await vision_describe(img, img_mime, vprompt)
         else:  # z. B. HEIC ohne Pillow: Gemini kann es direkt
-            desc = await _gemini_file_text(raw, "image/heic" if ext in (".heic", ".heif") else mime, _VISION_PROMPT)
+            desc = await _gemini_file_text(raw, "image/heic" if ext in (".heic", ".heif") else mime, vprompt)
             how = "Gemini" if desc else ""
-        txt = (desc + (f"\n\nErkannter Text: {ocr}" if ocr and ocr not in desc else "")).strip()
+        txt = ((meta_line + "\n\n" if meta_line else "") + desc + (f"\n\nErkannter Text: {ocr}" if ocr and ocr not in desc else "")).strip()
         return txt, " + ".join(x for x in (f"Bild ({how})" if how else "", "Texterkennung" if ocr else "") if x) or "Bild ohne Beschreibung"
     if ext in MEDIA_EXT:
         kind = "Video" if _MEDIA_MIME.get(ext, "").startswith("video") else "Audio"
@@ -9097,6 +9108,8 @@ def _brain_init() -> None:
                 con.execute(f"ALTER TABLE facts ADD COLUMN {c} TEXT")
         con.execute("CREATE INDEX IF NOT EXISTS facts_topic ON facts(topic)")
         cols = {r[1] for r in con.execute("PRAGMA table_info(files)").fetchall()}
+        if "meta" not in cols:  # Bild-Metadaten (Aufnahmezeit, Ort, Geraet) als JSON
+            con.execute("ALTER TABLE files ADD COLUMN meta TEXT")
         if "label" not in cols:  # Art + Datum des Dokuments, z. B. "Medikamentenplan 01.03.2025"
             con.execute("ALTER TABLE files ADD COLUMN label TEXT")
 
@@ -9458,6 +9471,11 @@ def _collapse_details(items: list[tuple], min_n: int = 3) -> list[tuple]:
 
 
 # ----- Wissens-Netz als Pfad: Nutzer -> Dokument/Quelle -> Thema -> Detail -----
+_IMG_STOP = set("""
+bild bilder foto fotos aufnahme aufgenommen bildschirmfoto anlass gerät screenshot hintergrund vordergrund mitte seite seiten oben unten links rechts text texte schrift
+farbe farben eine einer einem einen viele mehrere einige diese dieser dieses dort hier daneben darauf darunter davor dahinter
+person personen mann frau menschen ansicht szene bildschirm teil teile rand ecke bereich bereiche oberfläche form linie linien
+""".split())
 _IMG_EXT = _re.compile(r"\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)$", _re.I)
 
 
@@ -9506,9 +9524,10 @@ def _build_graph() -> dict:  # noqa: F811
                 for r in _q("SELECT id, ts, kind, text, source, ref FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 50000")]
     rows = [{**dict(r), "text": str(r["text"] or "")} for r in rows]
     files: dict = {}
-    for sql in ("SELECT id, name, label, ts, summary, mime, status, origin FROM files", "SELECT id, name, ts, summary, mime, status FROM files"):
+    for sql in ("SELECT id, name, label, ts, summary, mime, status, origin, meta FROM files",
+                "SELECT id, name, label, ts, summary, mime, status, origin FROM files", "SELECT id, name, ts, summary, mime, status FROM files"):
         try:
-            files = {str(r["id"]): {"label": None, "origin": None, **dict(r)} for r in _q(sql)}
+            files = {str(r["id"]): {"label": None, "origin": None, "meta": None, **dict(r)} for r in _q(sql)}
             break
         except Exception:  # noqa: BLE001
             continue
@@ -9535,10 +9554,80 @@ def _build_graph() -> dict:  # noqa: F811
     me = add("me", _secrets_load().get("user_name") or "Ich", "person", "Du: alles, was Jarvis über dich weiß, hängt hier dran.")
     nodes[me]["zone"] = "thalamus"
 
+    # Bilder nicht einzeln: nach Inhalt (Begriffe aus der Bildbeschreibung) gebündelt, z. B. "Schaltschrank (5 Bilder)".
+    # Ohne gemeinsamen Begriff: nach Monat ("Fotos 01.2025"). Die Gruppen haengen unten auch an gleichnamigen Themen.
+    img_group: dict[str, list] = {}  # Datei-ID -> Gruppen-Schluessel
+    img_info: dict[str, dict] = {}   # Schluessel -> {label, files}
+    try:
+        imgs = {fid: f for fid, f in files.items() if _IMG_EXT.search(f.get("name") or "") or str(f.get("mime") or "").startswith("image/")}
+        words_of: dict[str, list] = {}
+        freq: Counter = Counter()
+        for fid, f in imgs.items():
+            ws = []
+            summ = str(f.get("summary") or "")
+            starts = {m_.group(1).lower() for m_ in _re.finditer(r"(?:^|[.!?:]\s+)([A-ZÄÖÜ][a-zäöüß]+)", summ)}
+            for w in _re.findall(r"\b[A-ZÄÖÜ][a-zäöüß]{3,}(?:-[A-ZÄÖÜ]?[a-zäöüß]+)?\b", summ):
+                lw = w.lower()
+                if lw in starts and _re.search(r"(e|es|er|en|em|ig|lich|isch)$", lw):  # Adjektiv am Satzanfang ("Unscharfes Bild")
+                    continue
+                if lw in _STOP or lw in _DE_STOP or lw in _IMG_STOP or lw in ws:
+                    continue
+                ws.append(lw)
+            words_of[fid] = ws
+            freq.update(set(ws))
+        names: dict[str, str] = {}
+        for fid, ws in words_of.items():
+            for w in ws:
+                names.setdefault(w, w[:1].upper() + w[1:])
+        for fid, f in imgs.items():
+            keys = sorted((w for w in words_of[fid] if freq[w] >= 2), key=lambda w: -freq[w])[:2]
+            try:
+                meta = _json.loads(f.get("meta") or "{}") or {}
+            except Exception:  # noqa: BLE001
+                meta = {}
+            town = str(meta.get("place") or "").split(",")[0].split(" (")[0].strip()
+            if town:  # Wo: Bilder vom selben Ort haengen zusammen
+                keys.append("ort:" + town.lower())
+                names.setdefault("ort:" + town.lower(), "Fotos in " + town)
+            if meta.get("screenshot") and meta.get("app") and not keys:
+                keys.append("app:" + str(meta["app"]).lower())
+                names.setdefault(keys[-1], f"Screenshots {meta['app']}")
+            if not keys:  # Wann: sonst nach Monat
+                when = str(meta.get("when") or "")
+                m = _re.search(r"(20\d\d)[-_]?(\d\d)[-_]?\d\d", when or (f.get("name") or ""))
+                ym = f"{m.group(2)}.{m.group(1)}" if m else (time.strftime("%m.%Y", time.localtime(float(f.get("ts") or 0))) if f.get("ts") else "ohne Datum")
+                keys = ["monat:" + ym]
+                names.setdefault(keys[0], "Fotos " + ym)
+            img_group[fid] = keys
+            for k in keys:
+                img_info.setdefault(k, {"label": names.get(k, k), "files": []})["files"].append(f)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gehirn] Bilder nicht gebuendelt: {exc}", flush=True)
+        img_group, img_info = {}, {}
+
+    def img_node(key: str):
+        g_ = img_info[key]
+        fl = g_["files"]
+        newest = max((float(x.get("ts") or 0) for x in fl), default=0) or None
+        info = f"{len(fl)} Bild{'er' if len(fl) != 1 else ''}:\n" + "\n".join(
+            f"• {x.get('name')}: {_short(x.get('summary') or '', 140)}" for x in fl[:12]) + ("\n…" if len(fl) > 12 else "")
+        gi = add("img:" + key, f"{g_['label']} ({len(fl)} Bild{'er' if len(fl) != 1 else ''})", "ding", info, newest, "foto", "image/")
+        if key not in linked_files:
+            linked_files.add(key)
+            origins = {x.get("origin") for x in fl}
+            link(src("OneDrive") if "onedrive" in origins else me, gi, 1.5)
+        return gi
+
     def doc(fid: str):
         f = files.get(fid)
         if not f:
             return None
+        if fid in img_group:  # Bild -> Inhalts-Gruppe(n)
+            ids = [img_node(k) for k in img_group[fid]]
+            for a_ in ids[1:]:
+                link(ids[0], a_, 0.8)
+            linked_files.add(fid)
+            return ids[0]
         lab = f["label"] or f["name"] or ("Datei " + fid)
         di = add("file:" + fid, lab, "ding", (f["name"] + " · " if f["label"] else "") + (f["summary"] or "Dokument"),
                  f["ts"], "foto" if _IMG_EXT.search(f["name"] or "") else "datei", f.get("mime") or "")
@@ -9582,6 +9671,10 @@ def _build_graph() -> dict:  # noqa: F811
             m = _FILE_CHUNK_RE.match(ref)
             if m:  # Dokument-Abschnitte: nur der Dokument-Knoten
                 doc(ref.split(":")[1].split("#")[0])
+                continue
+            mm = _re.match(r"^file:(\d+)#m$", ref)
+            if mm:  # Bild-Metadaten: stecken in der Bildgruppe, kein eigener Knoten
+                doc(mm.group(1))
                 continue
             fm = _re.match(r"^file:(\d+)#f", ref)
             parent = doc(fm.group(1)) if fm else None
@@ -9627,6 +9720,15 @@ def _build_graph() -> dict:  # noqa: F811
                 later.append((di, texts[keys[0]], ti))
             link(ti, di, 1.0)
             shown += 1
+    for key in img_info:
+        nid = "img:" + key
+        if nid not in index or key.startswith(("monat:", "ort:", "app:")):
+            continue
+        ti = topics.get(_tkey(key)) if "_tkey" in globals() else None
+        if ti is None:
+            ti = by_label.get(key)
+        if ti is not None:
+            link(index[nid], ti, 1.2)
     # Automatisch verlinken: nennt ein Eintrag ein anderes Thema, haengt er auch dort dran
     names = [(k, i) for k, i in topics.items() if len(k) >= 4][:1500]
     for fi, text, own in later:
@@ -24883,6 +24985,146 @@ _fb_i = _wk_fallback_index()
 for _r in [r for r in app.router.routes[_fb_i + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+# =====================================================================
+# Bild-Metadaten: wann (Aufnahmezeit), wo (GPS -> Ort), womit (Geraet). Fuer Bildbeschreibung, Gedaechtnis und Gehirn.
+# =====================================================================
+_GEO_LAST = [0.0]
+
+
+def _exif_read(path: Path, raw: bytes | None = None) -> dict:
+    out: dict = {}
+    try:
+        from PIL import Image  # noqa: PLC0415
+        try:
+            import pillow_heif  # noqa: PLC0415
+            pillow_heif.register_heif_opener()
+        except Exception:  # noqa: BLE001
+            pass
+        im = Image.open(io.BytesIO(raw)) if raw else Image.open(path)
+        ex = im.getexif()
+        if not ex:
+            return out
+        sub = ex.get_ifd(0x8769) or {}
+        dt = sub.get(36867) or sub.get(36868) or ex.get(306)
+        if dt:
+            m = _re.match(r"(\d{4}):(\d\d):(\d\d)[ T](\d\d):(\d\d)", str(dt))
+            if m and m.group(1) != "0000":
+                out["when"] = f"{m.group(1)}-{m.group(2)}-{m.group(3)} {m.group(4)}:{m.group(5)}"
+        dev = " ".join(x for x in (str(ex.get(271) or "").strip(), str(ex.get(272) or "").strip()) if x)
+        if dev:
+            out["device"] = dev[:60]
+        gps = ex.get_ifd(0x8825) or {}
+
+        def deg(v, ref):
+            d, mi, se = (float(x) for x in v)
+            val = d + mi / 60 + se / 3600
+            return -val if str(ref).upper() in ("S", "W") else val
+        if gps.get(2) and gps.get(4):
+            lat, lon = deg(gps[2], gps.get(1, "N")), deg(gps[4], gps.get(3, "E"))
+            if abs(lat) > 0.0001 or abs(lon) > 0.0001:
+                out["lat"], out["lon"] = round(lat, 5), round(lon, 5)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+async def _geo_place(lat: float, lon: float) -> str:
+    """GPS -> "Ort, Land" (OpenStreetMap Nominatim, hoechstens 1 Anfrage/s, Ergebnis wird gemerkt)."""
+    key = f"geo:{lat:.3f},{lon:.3f}"
+    hit = _kv_get(key)
+    if hit is not None:
+        return hit
+    if str(_secrets_load().get("geo_lookup", "1")).lower() in ("0", "false", "aus", "nein"):
+        return ""
+    wait = 1.1 - (time.time() - _GEO_LAST[0])
+    if wait > 0:
+        await asyncio.sleep(wait)
+    _GEO_LAST[0] = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": "JarvisHUD/1.0"}) as c:
+            r = await c.get("https://nominatim.openstreetmap.org/reverse",
+                            params={"lat": lat, "lon": lon, "format": "jsonv2", "zoom": 14, "accept-language": "de"})
+        a = (r.json() or {}).get("address", {}) if r.status_code == 200 else {}
+    except Exception:  # noqa: BLE001
+        return ""
+    town = a.get("city") or a.get("town") or a.get("village") or a.get("municipality") or a.get("county") or ""
+    part = a.get("suburb") or a.get("city_district") or ""
+    place = ", ".join(x for x in (f"{town} ({part})" if town and part and part != town else town, a.get("country", "")) if x)
+    _kv_set(key, place)
+    return place
+
+
+async def _photo_meta(path: Path, name: str, raw: bytes | None = None) -> dict:
+    meta = await asyncio.to_thread(_exif_read, path, raw)
+    if "when" not in meta:  # Datum aus dem Dateinamen (20250116_110814.jpg, IMG-20250116-WA0001.jpg, Screenshot_20250111_...)
+        m = _re.search(r"(20\d\d)[-_]?(\d\d)[-_]?(\d\d)(?:[-_ ]?(\d\d)[-_.]?(\d\d))?", name or "")
+        if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31:
+            meta["when"] = f"{m.group(1)}-{m.group(2)}-{m.group(3)}" + (f" {m.group(4)}:{m.group(5)}" if m.group(4) and int(m.group(4)) < 24 else "")
+            meta["when_from"] = "Dateiname"
+    if "lat" in meta:
+        meta["place"] = await _geo_place(meta["lat"], meta["lon"])
+    if _re.search(r"screenshot|bildschirmfoto", name or "", _re.I):
+        meta["screenshot"] = True
+        app_m = _re.search(r"screenshot[_-]\d{8}[_-]\d{6}[_-](\w+)", name or "", _re.I)
+        if app_m:
+            meta["app"] = app_m.group(1)
+    return meta
+
+
+def _photo_meta_line(meta: dict) -> str:
+    parts = []
+    if meta.get("when"):
+        d = meta["when"]
+        try:
+            dt = time.strptime(d[:16], "%Y-%m-%d %H:%M") if len(d) > 10 else time.strptime(d[:10], "%Y-%m-%d")
+            d = time.strftime("%d.%m.%Y %H:%M" if len(meta["when"]) > 10 else "%d.%m.%Y", dt)
+        except ValueError:
+            pass
+        parts.append(("Bildschirmfoto vom " if meta.get("screenshot") else "Aufgenommen am ") + d)
+    elif meta.get("screenshot"):
+        parts.append("Bildschirmfoto")
+    if meta.get("app"):
+        parts.append(f"App: {meta['app']}")
+    if meta.get("place"):
+        parts.append(f"Ort: {meta['place']}")
+    elif "lat" in meta:
+        parts.append(f"GPS {meta['lat']}, {meta['lon']}")
+    if meta.get("device"):
+        parts.append(f"Gerät: {meta['device']}")
+    return " · ".join(parts)
+
+
+@app.on_event("startup")
+async def _photo_meta_backfill_start() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    async def run():
+        await asyncio.sleep(60)
+        while True:
+            try:
+                rows = _q("SELECT id, name, path FROM files WHERE meta IS NULL AND status IN ('fertig', 'kein Text') ORDER BY id DESC LIMIT 50")
+            except Exception:  # noqa: BLE001
+                return
+            rows = [r for r in rows if Path(r["name"] or "").suffix.lower() in IMG_EXT]
+            if not rows:
+                await asyncio.sleep(600)
+                continue
+            for r in rows:
+                try:
+                    meta = await _photo_meta(Path(r["path"]), r["name"]) if Path(r["path"] or "").is_file() else {}
+                    _q("UPDATE files SET meta=? WHERE id=?", (_json.dumps(meta, ensure_ascii=False), r["id"]))
+                    line = _photo_meta_line(meta)
+                    if line:
+                        fact_add(f"Bild „{r['name']}“: {line}", "foto", r["name"], f"file:{r['id']}#m", "ok", unique_ref=True)
+                except Exception as exc:  # noqa: BLE001
+                    _q("UPDATE files SET meta='{}' WHERE id=?", (r["id"],))
+                    print(f"[Bild] Metadaten {r['name']}: {exc}", flush=True)
+                await asyncio.sleep(0.2)
+            _graph_cache["t"] = 0.0
+    asyncio.create_task(run())
 
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen

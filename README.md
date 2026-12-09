@@ -564,6 +564,10 @@ Oben im HUD auf **Gehirn** tippen. Jarvis zeigt sein Gedächtnis als Netz:
   Kleinhirn = Vorlieben und Gewohnheiten · Hirnstamm = Quellen · Thalamus = Du (Mitte).
   Das Gehirn wächst mit dem Wissen, die Kugeln verteilen sich über ihren Bereich, Verbindungen laufen als gebogene Synapsen
   zwischen den Bereichen. Bereichsnamen lassen sich unter **Ansicht** ausblenden.
+- **Bilder** sind nicht jedes ein eigener Knoten: Jarvis bündelt sie nach Inhalt (z. B. „Schaltschrank (5 Bilder)“), nach Ort
+  („Fotos in Köln“), bei Screenshots nach App, sonst nach Monat. Gleichnamige Themen werden verbunden.
+- **Bild-Metadaten**: Beim Lernen liest Jarvis Aufnahmezeit, GPS-Ort (über OpenStreetMap, abschaltbar mit `geo_lookup=0`) und Gerät
+  aus und gibt sie der Bild-KI mit (wann, wo, womit, vermuteter Anlass). Schon gelernte Bilder werden im Hintergrund nachgetragen.
 
 Die Daten kommen nur lesend vom Server (`/graph`) aus `jarvis/data/.openjarvis/`:
 `knowledge_graph.db` (Personen, Themen, Beziehungen), `knowledge.db` (importierte Dokumente mit Quelle und Beteiligten)
