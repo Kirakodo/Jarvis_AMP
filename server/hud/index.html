@@ -9239,7 +9239,9 @@ const AS = (() => {
       const s = d.settings;
       B.innerHTML = `<div class="as-row"><label><input type="checkbox" id="as-agent"${s.agent ? " checked" : ""}> Werkzeuge im Gespräch (Jarvis erkennt die Absicht und benutzt Kalender, Smart Home, PC, Websuche … selbst)</label></div>
         <div class="as-row"><label>Tonfall ${sel("as-tone", TONES, s.tone)}</label><label>Höchstens <input type="number" id="as-steps" min="1" max="12" value="${s.steps}" style="width:60px"> Werkzeuge je Anfrage</label></div>
-        <div class="as-row"><label>Musik am PC über ${sel("as-music", [["spotify", "Spotify"], ["youtube", "YouTube"]], s.music)}</label></div>
+        <div class="as-row"><label>Musik am PC über ${sel("as-music", [["spotify", "Spotify"], ["youtube", "YouTube (Browser)"], ["fxchain", "YouTube im FXChainPlayer"]], s.music)}</label>
+          <label>Qualität im FXChainPlayer ${sel("as-fxq", [["beste", "Beste"], ["gut", "Gut (bis 160 kbit/s)"], ["spar", "Sparsam"]], s.fx_quality || "beste")}</label></div>
+        <div class="as-row hint">FXChainPlayer: Jarvis sucht das Lied auf YouTube, holt nur den Ton und spielt ihn im FXChainPlayer ab. EQ, Effekte und Lautheit stellst du im Player ein. Spotify kann nicht durch den Player laufen (Kopierschutz).</div>
         <div class="as-row"><label><input type="checkbox" id="as-voiceid"${s.voice_id ? " checked" : ""}> Erkennen, wer spricht (Stimmprofil)</label>
           <label><input type="checkbox" id="as-summary"${s.summary ? " checked" : ""}> Lange Gespräche zusammenfassen</label></div>
         <div class="as-grp">PC</div>
@@ -9297,7 +9299,7 @@ const AS = (() => {
     if (a === "as-close") return open(false);
     if (a === "as-tab") return tab(b.dataset.tab);
     if (a === "as-save-set") {
-      await jpost("/j/assist/settings", { agent: $("#as-agent").checked, tone: $("#as-tone").value, steps: +$("#as-steps").value, music: $("#as-music").value,
+      await jpost("/j/assist/settings", { agent: $("#as-agent").checked, tone: $("#as-tone").value, steps: +$("#as-steps").value, music: $("#as-music").value, fx_quality: $("#as-fxq").value,
         voice_id: $("#as-voiceid").checked, summary: $("#as-summary").checked }, "PUT"); toast("Gespeichert"); await load(); return;
     }
     if (a === "as-rt-add") { S.data.routines = rtRead().concat([{ name: "Neue Routine", phrases: [], steps: [], on: true }]); return tab("rt"); }
