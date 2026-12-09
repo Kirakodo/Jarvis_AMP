@@ -306,20 +306,20 @@ Du installierst dort Apps, und Jarvis liest Infos aus den Apps (Paketstatus, War
 Läuft rund um die Uhr, braucht kein KVM und keinen PC.
 
 **Einrichten (einmalig, braucht root):**
-1. In AMP einmal **Update** klicken (lädt ADB, das Steuer-Werkzeug für Android).
+1. In AMP einmal **Update** klicken (lädt ADB, das Steuer-Werkzeug für Android). Die Jarvis-Instanz muss danach **laufen**.
 2. Am Server als root anmelden (SSH oder Konsole des Hosters) und diesen Befehl ausführen:
    ```
    curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh | bash
    ```
    Das Skript lädt das Kernel-Modul *binder* (bleibt nach Neustart), lädt Android 13 (ca. 1 GB) und startet den Container
    `jarvis-android` (startet mit dem Server neu). ADB ist nur intern erreichbar, nicht aus dem Internet. Apps und Daten liegen in `/var/lib/jarvis-android`.
-3. Eine Minute warten. Im HUD: **Funktionen → Android → Einrichten → Neu verbinden**.
+3. Eine Minute warten. Im HUD: **Funktionen → Android**. Der Reiter **Server** zeigt Schritt für Schritt, was fertig ist, und prüft selbst nach.
 
 Das Skript richtet auch den **Umschalter** ein (kleiner Systemdienst `jarvis-android-ctl`). Damit kann das HUD später die
 Android-Version und die Bildschirmgröße umstellen, ohne dass du wieder root brauchst. Wer das Skript vor dieser Version
 ausgeführt hat: einmal **Update** in AMP klicken und den Befehl aus Schritt 2 noch einmal ausführen (Apps und Daten bleiben).
 
-**Mehrere Handys (bis 5):** Oben im Fenster wählst du das Handy, unter *Einrichten → Handys* legst du neue an (eigene Android-Version,
+**Mehrere Handys (bis 5):** Oben im Fenster wählst du das Handy, unter *Handys* legst du neue an (eigene Android-Version,
 eigener Name), schaltest sie aus und ein, setzt sie zurück oder löschst sie. Jedes Handy hat eigene Apps, Daten, Bildschirm und Tests.
 **Zurücksetzen** löscht alle Apps, Daten, Einstellungen und Testberichte genau dieses Handys (alle Versionen) und startet es frisch, die anderen
 bleiben unverändert. Jedes Handy braucht etwa 1,5–2 GB Arbeitsspeicher. Für weitere Handys das Einrichtungs-Skript einmal neu ausführen
@@ -339,11 +339,11 @@ bis du es wieder einschaltest. Eingerichtet vom Einrichtungs-Skript (systemd-Tim
   `prüfe Netzwerk`, `prüfe nicht Fehler`, `foto`, `schließe Einstellungen`, `schließe alle`, `zufall Einstellungen 50`.
   Dazu Runden oder Minuten (z. B. 8 Stunden), Pause und was bei Fehlern passiert. Jarvis zählt Runden, Fehler und App-Abstürze
   (aus dem Android-Absturzprotokoll) und legt einen Bericht mit Fotos an. Bei jeder App gibt es unter *Apps* einen Knopf „Test“.
-- *Einrichten*: **Android-Version** (11 bis 15) und **Bildschirm** (Handy, Handy HD, Handy lang, Tablet, Tablet quer oder eigene Größe)
+- *Handys*: bis zu 5 Handys anlegen, ein-/ausschalten, umbenennen, zurücksetzen. **Android-Version** (11 bis 15) und **Bildschirm** (Handy, Handy HD, Handy lang, Tablet, Tablet quer oder eigene Größe)
   umstellen. Jede Version hat eigene Apps und Daten, beim Zurückwechseln ist alles wieder da. Umstellen dauert 1 bis 5 Minuten.
 - *Apps*: aus F-Droid installieren (Name oder Paket), **Aurora Store** (Play-Store-Apps ohne Google-Konto), eigene APK hochladen. Öffnen, fragen, umbenennen, entfernen.
 - *Mitteilungen*: Benachrichtigungen aller Apps.
-- *Einrichten*: Status, Anleitung, ADB-Adressen (Standard `jarvis-android:5555, 127.0.0.1:5555, 172.17.0.1:5555`).
+- *Server*: Einrichtungs-Assistent mit Schritten (prüft selbst nach), Verbindung, ADB-Adressen (Standard `jarvis-android:5555, 127.0.0.1:5555, 172.17.0.1:5555`).
 
 **Per Sprache, ohne Fenster:**
 - „Frag die App DHL, wann mein Paket kommt“, „Was zeigt NINA?“
@@ -371,11 +371,11 @@ Lizenz: offizielle **Microsoft-Testversionen** (Windows 11/10 Enterprise und LTS
 danach den PC zurücksetzen. Windows lädt jeder PC beim ersten Start selbst von Microsoft (5 bis 8 GB) und installiert sich (20 bis 40 Minuten).
 
 **Voraussetzung:** Der Server braucht KVM (`/dev/kvm`). Pro PC grob 4 GB RAM, 2 Kerne, 64 GB Platte (frei einstellbar, ab 1 GB RAM / 16 GB Platte).
-Im HUD unter **Windows → Einrichten** steht, ob es passt und wie viele PCs noch Platz haben.
+Im HUD unter **Windows → Server** steht, ob es passt und wie viele PCs noch Platz haben.
 
 **Einrichten (einmalig, als root per SSH):**
 
-1. In AMP einmal **Update** klicken (bringt das Fenster „Windows“).
+1. In AMP einmal **Update** klicken (bringt das Fenster „Windows“). Die Jarvis-Instanz muss danach **laufen**.
 2. Als root ausführen:
    ```
    curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows/windows-setup.sh | bash
@@ -383,7 +383,12 @@ Im HUD unter **Windows → Einrichten** steht, ob es passt und wie viele PCs noc
    Das Skript prüft KVM, installiert den **Umschalter** `jarvis-windows-ctl` (Jarvis legt nur Aufträge ab, root prüft und führt aus)
    und lädt den Jarvis-Agenten für Windows. Bildschirm (VNC) und Agent sind nur intern erreichbar, nicht aus dem Internet.
    Daten liegen in `/var/lib/jarvis-windows/pc1` … `pc5`.
-3. Im HUD: **Funktionen → Windows → PC → Neuen PC anlegen** (oder „Lege einen neuen Windows-PC mit Windows 11 an“).
+3. Im HUD: **Funktionen → Windows → Ersten PC anlegen** (oder „Lege einen neuen Windows-PC mit Windows 11 an“).
+
+**Läuft Jarvis in AMP im Container?** (AMP-Einstellung „Container verwenden“.) Dann sieht Jarvis die Ordner des Servers nicht.
+Beide Skripte finden darum den laufenden Jarvis-Prozess und legen den Auftragsordner in die Jarvis-Daten (`data/ctl/windows`
+bzw. `data/ctl/android`), auf dem Server über `docker inspect` umgerechnet. Deshalb muss Jarvis beim Ausführen laufen.
+Ältere Einrichtungen (`/var/lib/jarvis-*-ctl`) übernimmt das Skript beim erneuten Ausführen.
 
 **Mit AMP starten und stoppen:** Jarvis schreibt alle 20 s einen Herzschlag. Ein Timer (root, alle 30 s) startet die PCs, solange
 die AMP-Instanz läuft, und fährt sie herunter, wenn sie gestoppt oder gekillt wurde (nach höchstens 2 Minuten).
@@ -395,7 +400,7 @@ Nach einem AMP-**Update** holt er das neue Container-Abbild und den neuen Agente
 - *Programme*: Suchen und installieren (winget, bei LTSC/Server Chocolatey), eigene .msi/.exe hochladen, Startmenü, installierte Programme entfernen.
 - *Tests*: Langzeittests je PC mit Schritten wie `öffne Editor`, `klicke Speichern`, `schreibe Hallo`, `taste alt+f4`, `prüfe Gespeichert`,
   `befehl Get-Date`, `foto`. Jarvis zählt Runden, Fehler und Abstürze (Windows-Ereignisprotokoll) und hebt Fotos auf.
-- *PC*: Status, Testzeit übrig, Ein/Aus/Neustart, Name, Windows-Version (jede Version hat eigene Platte), RAM, Kerne, Platte, Auflösung, Sprache.
+- *Einstellungen*: Status, Testzeit übrig, Ein/Aus/Neustart, Name, Windows-Version (jede Version hat eigene Platte), RAM, Kerne, Platte, Auflösung, Sprache.
   **Zurücksetzen löscht alles von diesem PC** (alle Versionen, geteilter Ordner) und installiert neu.
 
 **Per Sprache (ohne Fenster):**

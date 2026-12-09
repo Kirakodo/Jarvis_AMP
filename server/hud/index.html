@@ -10869,7 +10869,6 @@ SHOW.load();
 <style>
   #and-dlg { width: min(1100px, 96vw); }
   #and-dlg .dlg-body { overflow-x: hidden; }
-  #and-dlg .tabs { flex-wrap: wrap; }
   #and-dlg .an-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
   #and-dlg .an-row input[type=text], #and-dlg .an-row select { flex: 1 1 180px; width: auto; min-width: 0; }
   #and-dlg .an-row input[type=number] { width: 80px; }
@@ -10916,8 +10915,6 @@ SHOW.load();
     #and-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
     #and-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
     #and-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
-    #and-dlg .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    #and-dlg .tabs button { padding: 9px 2px; font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #and-dlg .an-live { grid-template-columns: 1fr; }
     #and-dlg .an-phone { justify-self: center; max-width: 100%; }
     #and-dlg .an-scr, #and-dlg .an-empty { height: auto; max-height: 64vh; width: 100%; }
@@ -10941,28 +10938,31 @@ const AND = (() => {
   function ensure() {
     if ($("#and-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "and-bg"; bg.hidden = true; bg.dataset.act = "an-close";
-    const d = document.createElement("section"); d.className = "dlg"; d.id = "and-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Android-Handy");
-    d.innerHTML = `<div class="drawer-head"><h2>Android</h2><select id="an-handy" title="Welches Handy"></select><span class="an-sp" id="an-head-st"></span><button class="icon-btn" data-act="an-close"><svg class="i"><use href="#i-x"/></svg></button></div>
-      <div class="dlg-body"><div class="tabs">${[["live", "Bildschirm"], ["apps", "Apps"], ["tests", "Tests"], ["notif", "Mitteilungen"], ["setup", "Einrichten"]]
-        .map(([k, n]) => `<button data-act="an-tab" data-tab="${k}">${n}</button>`).join("")}</div><div id="an-body"></div></div>`;
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "and-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Android-Handy");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-phone"/></svg>Android</h2><span class="an-sp" id="an-head-st"></span><button class="icon-btn" data-act="an-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="dv-dev" id="an-chips"></div><div class="tabs" role="tablist">${[["live", "Bildschirm"], ["apps", "Apps"], ["tests", "Tests"], ["notif", "Mitteilungen"], ["handys", "Handys"], ["setup", "Server"]]
+        .map(([k, n]) => `<button data-act="an-tab" data-tab="${k}" role="tab">${n}</button>`).join("")}</div><div id="an-body"></div></div>`;
     document.body.append(bg, d);
   }
   async function status() { try { S.st = await (await fetch("/j/android", { cache: "no-store" })).json(); } catch { S.st = { verbunden: false, fehler: "Server nicht erreichbar." }; }
     if (S.st.handy) S.h = S.st.handy;
-    const sel = $("#an-handy"); if (sel) { const hs = S.st.handys || [{ n: 1, name: "Handy 1" }];
-      sel.innerHTML = hs.map(x => `<option value="${x.n}"${x.n === S.h ? " selected" : ""}>${E(x.name)}${x.version ? " · Android " + E(x.version) : ""}${x.zustand === "stopped" ? " (aus)" : x.zustand === "working" ? " (startet)" : ""}</option>`).join("")
-        + (hs.length < (S.st.max || 5) ? '<option value="neu">＋ Neues Handy…</option>' : ""); }
-    const h = $("#an-head-st"); if (h) h.innerHTML = S.st.verbunden ? `<span class="ok">● Android ${E(S.st.version)}</span>` : '<span class="bad">● nicht verbunden</span>'; return S.st; }
+    const box = $("#an-chips"); if (box) { const hs = S.st.handys || [{ n: 1, name: "Handy 1" }];
+      const dt = x => x.zustand === "error" ? '<i class="bad">●</i>' : x.zustand === "working" ? '<i class="mid">●</i>' : x.zustand === "stopped" ? '<i class="hint">○</i>'
+        : x.n === S.h ? (S.st.verbunden ? '<i class="ok">●</i>' : '<i class="bad">●</i>') : '<i class="hint">●</i>';
+      box.innerHTML = hs.map(x => `<button class="${x.n === S.h ? "on" : ""}" data-act="an-chip" data-h="${x.n}">${dt(x)}${E(x.name)}<small>${x.version ? "Android " + E(String(x.version).split(".")[0]) : ""}</small></button>`).join("")
+        + (hs.length < (S.st.max || 5) ? '<button class="add" data-act="an-chip" data-h="neu">＋ Neues Handy</button>' : ""); }
+    const h = $("#an-head-st"); if (h) h.innerHTML = S.st.verbunden ? `<span class="dv-pill ok ok">Android ${E(S.st.version)} · verbunden</span>` : '<span class="dv-pill bad bad">nicht verbunden</span>';
+    document.querySelectorAll('#and-dlg [data-act="an-tab"]').forEach(b => { b.disabled = !S.st.verbunden && ["live", "apps", "notif"].includes(b.dataset.tab); b.title = b.disabled ? "Handy ist nicht verbunden" : ""; });
+    return S.st; }
   async function pickHandy(v) {
-    if (v === "neu") { $("#an-handy").value = String(S.h || 1); await show("setup"); const c = $("#an-new"); if (c) { c.scrollIntoView({ block: "center" }); c.classList.add("flash"); } return; }
+    if (v === "neu") { await show("handys"); const c = $("#an-new"); if (c) { c.scrollIntoView({ block: "center" }); c.classList.add("flash"); const i = $("#an-hnm"); if (i) i.focus(); } return; }
     stopAll(); S.h = +v || 1; S.openRun = "";
     await jpost("/j/android/handys", { aktion: "waehlen", handy: S.h });   // gilt dann auch für Sprachbefehle
-    $("#an-body").innerHTML = '<span class="hint">Verbinde…</span>'; await status(); show(S.st.verbunden ? S.tab : "setup");
+    $("#an-body").innerHTML = '<span class="hint">Verbinde…</span>'; await status(); show(S.st.verbunden ? S.tab : "handys");
   }
   async function open(on, tab, h) {
     ensure(); $("#and-dlg").hidden = $("#and-bg").hidden = !on;
     if (on && h) { if (S.h && S.h !== h) stopAll(); S.h = h; }
-    const hs = $("#an-handy"); if (hs && !hs.onchange) hs.onchange = () => pickHandy(hs.value);
     if (!on) { stopAll(); return; }
     openDrawer(false); $("#an-body").innerHTML = '<span class="hint">Verbinde mit dem Android-Handy…</span>';
     await status(); show(tab || (S.st.verbunden ? S.tab : "setup"));
@@ -11104,9 +11104,11 @@ const AND = (() => {
   async function show(t) {
     S.tab = t; stopLive(); clearTimeout(S.testTimer); clearTimeout(S.sysTimer);
     document.querySelectorAll('#and-dlg [data-act="an-tab"]').forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+    { const tb = $('#and-dlg .tabs [data-tab="' + t + '"]'); if (tb && tb.parentElement.scrollWidth > tb.parentElement.clientWidth) tb.parentElement.scrollTo({ left: tb.offsetLeft - 40, behavior: "smooth" }); }
     const B = $("#an-body"), st = S.st || {};
-    if (t !== "setup" && t !== "tests" && !st.verbunden) {
-      B.innerHTML = `<div class="an-card"><span class="bad">${E(st.fehler || "Nicht verbunden.")}</span><div class="an-row"><button class="small-btn go" data-act="an-retry">Neu verbinden</button><button class="small-btn" data-act="an-tab" data-tab="setup">Einrichten…</button></div></div>`; return;
+    if (!["setup", "tests", "handys"].includes(t) && !st.verbunden) {
+      B.innerHTML = `<div class="dv-empty"><b>Handy nicht verbunden</b>${E(st.fehler || "Jarvis erreicht das Android-Handy gerade nicht.")}
+        <div class="an-row"><button class="small-btn go" data-act="an-retry">Neu verbinden</button><button class="small-btn" data-act="an-tab" data-tab="handys">Handys</button><button class="small-btn" data-act="an-tab" data-tab="setup">Server</button></div></div>`; return;
     }
     if (t === "live") {
       B.innerHTML = `<div class="an-live"><div class="an-phone" id="an-phone"><canvas class="an-scr" id="an-cv" tabindex="0" hidden></canvas><img class="an-scr" id="an-img" alt="Bildschirm des Android-Handys" hidden draggable="false"><div class="an-empty" id="an-empty">Verbinde Bildschirm…</div>
@@ -11145,54 +11147,77 @@ const AND = (() => {
       const j = await (await fetch("/j/android/notifications", { cache: "no-store" })).json().catch(() => ({ fehler: "Server nicht erreichbar" }));
       B.innerHTML = `<div class="an-row"><button class="small-btn" data-act="an-tab" data-tab="notif">Neu laden</button><span class="hint">Jarvis liest diese auch per Sprache: „Gibt es Benachrichtigungen auf dem Android-Handy?“</span></div>` +
         (j.fehler ? `<span class="bad">${E(j.fehler)}</span>` : (j.benachrichtigungen || []).map(n => `<div class="an-app"><div class="an-nm"><b>${E(n.app)}: ${E(n.titel)}</b><span>${E(n.text)}</span></div></div>`).join("") || '<span class="hint">Keine Mitteilungen.</span>');
+    } else if (t === "handys") {
+      await renderHandys();
     } else if (t === "setup") {
       renderSetup();
     }
   }
-  async function renderSetup() {
-    const B = $("#an-body"), st = S.st || {};
-    let sy = {}; try { sy = await (await fetch("/j/android/system", { cache: "no-store" })).json(); } catch {}
-    S.sys = sy; if (S.tab !== "setup") return;
-    const cmd = `curl -fsSL ${st.setup_url || "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh"} | bash`;
+  async function sysLoad() { let sy = {}; try { sy = await (await fetch("/j/android/system", { cache: "no-store" })).json(); } catch {} S.sys = sy; return sy; }
+  /* ---------- Handys: Liste, Neues Handy, Version und Bildschirm ---------- */
+  async function renderHandys() {
+    const B = $("#an-body"), st = S.st || {}; const sy = await sysLoad(); if (S.tab !== "handys") return;
     const curV = sy.version || st.version && (st.version + ".0.0") || "13.0.0";
     const curS = (sy.bildschirme || []).find(x => String(x.w) === String(sy.width) && String(x.h) === String(sy.height));
-    B.innerHTML = `<div class="an-card"><h4>Status</h4>${st.verbunden ? `<span class="ok">● Verbunden mit ${E(st.serial)} · Android ${E(st.version)} · ${E((st.groesse || []).join("×"))} · ${E(st.abi)}</span>`
-          : `<span class="bad">● ${E(st.fehler || "nicht verbunden")}</span>${st.details ? `<div class="hint">${E(st.details)}</div>` : ""}`}
-          ${st.adb ? "" : '<div class="bad">ADB fehlt auf dem Server: in AMP einmal „Update“ klicken.</div>'}
-          <div class="an-row"><button class="small-btn go" data-act="an-retry">Neu verbinden</button>${st.verbunden ? '<button class="small-btn" data-act="an-settings">Android-Einstellungen öffnen</button><button class="small-btn" data-act="an-reboot">Android neu starten</button>' : ""}</div></div>
-        ${handysCard(st, sy)}
-        <div class="an-card"><h4>Android-Version und Bildschirm${(st.handys || []).length > 1 ? " · " + E(((st.handys || []).find(x => x.n === S.h) || {}).name || "") : ""}</h4>${sy.installiert ? `
+    const nm = ((st.handys || []).find(x => x.n === S.h) || {}).name || "";
+    B.innerHTML = (sy.installiert ? "" : `<div class="dv-empty" style="margin-bottom:10px"><b>Server noch nicht eingerichtet</b>Handys anlegen, starten und umstellen geht, sobald das Einrichtungs-Skript gelaufen ist.
+          <div class="an-row"><button class="small-btn go" data-act="an-tab" data-tab="setup">Zur Einrichtung</button></div></div>`)
+      + handysCard(st, sy)
+      + `<div class="an-card"><h4>Version und Bildschirm${nm ? " · " + E(nm) : ""}</h4>${sy.installiert ? `
           <div class="an-row"><label>Version <select id="an-ver">${(sy.versionen || []).map(v => `<option value="${v}"${v === curV ? " selected" : ""}>Android ${v.split(".")[0]}</option>`).join("")}</select></label>
             <label>Bildschirm <select id="an-scrsel">${(sy.bildschirme || []).map(x => `<option value="${x.id}"${curS && curS.id === x.id ? " selected" : ""}>${E(x.n)}</option>`).join("")}<option value="eigen"${curS ? "" : " selected"}>Eigene Größe…</option></select></label></div>
           <div class="an-row" id="an-own"${curS ? " hidden" : ""}><label>Breite <input type="number" id="an-w" value="${E(sy.width || 720)}"></label><label>Höhe <input type="number" id="an-h" value="${E(sy.height || 1280)}"></label><label>dpi <input type="number" id="an-dpi" value="${E(sy.dpi || 320)}"></label></div>
           <div class="an-row"><button class="small-btn go" data-act="an-sys">Umstellen</button><span id="an-sys-st" class="${sy.state === "error" ? "bad" : sy.state === "running" ? "ok" : "hint"}">${E(sy.msg || "")}</span></div>
           <div class="hint">Umstellen startet Android neu (1–3 Minuten, beim ersten Mal einer Version länger, ca. 1 GB Download). Jede Version hat eigene Apps und Daten, beim Zurückwechseln ist alles wieder da.</div>`
-          : `<span class="hint">Zum Umstellen braucht der Server den Umschalter. Einmal den Befehl unten (Einrichten) als root ausführen, dann geht es hier und per Sprache („Stell das Android-Handy auf Android 14 um“).</span>`}</div>
-        <div class="an-card"><h4>Einrichten (einmalig)</h4>
-          <ol style="margin:4px 0 8px 18px;padding:0;line-height:1.6">
-            <li>Am Server als <b>root</b> anmelden (SSH oder Konsole deines Hosters).</li>
-            <li>Diesen Befehl einfügen und Enter drücken (dauert ein paar Minuten):</li></ol>
-          <pre>${E(cmd)}</pre><div class="an-row"><button class="small-btn" data-act="an-copy">Befehl kopieren</button></div>
-          <ol start="3" style="margin:4px 0 0 18px;padding:0;line-height:1.6"><li>Warten bis „Android ist gestartet“ erscheint, dann hier „Neu verbinden“.</li></ol>
-          <div class="hint">Das Skript lädt das binder-Modul, installiert den Umschalter für Version/Bildschirm, startet Android im Docker-Container „jarvis-android“ (startet mit dem Server neu) und macht ADB nur intern erreichbar, nicht aus dem Internet.</div></div>
-        <div class="an-card"><h4>Adressen (ADB)</h4><div class="an-row"><input type="text" id="an-addr" value="${E(st.adressen || "")}"><button class="small-btn" data-act="an-addr-save">Speichern und verbinden</button></div><span class="hint">Mehrere mit Komma, die erste, die antwortet, gilt.</span></div>`;
+          : `<span class="hint">Geht nach der Einrichtung, dann auch per Sprache („Stell das Android-Handy auf Android 14 um“).</span>`}</div>`;
     const sel = $("#an-scrsel"); if (sel) sel.onchange = () => { $("#an-own").hidden = sel.value !== "eigen"; };
-    if (sy.state === "working" || (st.handys || []).some(x => x.zustand === "working")) S.sysTimer = setTimeout(async () => { if (S.tab === "setup" && !$("#and-dlg").hidden) { await status(); renderSetup(); } }, 5000);
+    if (sy.state === "working" || (st.handys || []).some(x => x.zustand === "working")) S.sysTimer = setTimeout(async () => { if (S.tab === "handys" && !$("#and-dlg").hidden) { await status(); renderHandys(); } }, 5000);
+  }
+  /* ---------- Server: Einrichtungs-Assistent, Verbindung, Adressen ---------- */
+  async function renderSetup() {
+    const B = $("#an-body"), st = S.st || {}; const sy = await sysLoad(); if (S.tab !== "setup") return;
+    const dg = sy.diagnose || {}, inst = !!sy.installiert, con = !!st.verbunden;
+    const cmd = `curl -fsSL ${st.setup_url || "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh"} | bash`;
+    const why = { fehlt: "Noch nicht gelaufen (oder vor dem letzten Jarvis-Update).", rechte: dg.text }[dg.grund] || "";
+    const step = (cls, n, body) => `<li class="${cls}"><i>${cls === "done" ? "✓" : cls === "bad" ? "!" : n}</i><div>${body}</div></li>`;
+    B.innerHTML = `<div class="dv-setup">
+      <div class="dv-hero${inst && con ? " ok" : ""}"><div class="dv-ring">${inst && con ? "✓" : "1×"}</div><div><b>${inst && con ? "Android ist bereit" : inst ? "Eingerichtet, Handy noch nicht verbunden" : "Server einmal einrichten"}</b>
+        <span>${inst && con ? `Verbunden mit ${E(st.serial)} · Android ${E(st.version)} · ${E((st.groesse || []).join("×"))}` : inst ? "Das Handy startet gerade oder ist aus. Unter „Handys“ einschalten." : "Android läuft als Docker-Container auf dem Server. Das darf nur root, darum einmal dieses Skript."}</span></div></div>
+      <ol class="dv-steps">
+        ${step("done", 1, "<b>Jarvis läuft</b><div class='hint'>Die AMP-Instanz muss gestartet sein, während das Skript läuft.</div>")}
+        ${step(inst ? "done" : dg.grund === "rechte" ? "bad" : "now", 2, `<b>Skript als root ausführen</b>${inst ? "<div class='hint'>Erledigt. Nochmal ausführen ist harmlos (aktualisiert nur).</div>" : `
+          <div class="hint">Per SSH als <b>root</b> auf den Server (oder Konsole deines Hosters), diese Zeile einfügen, Enter. Warten bis „Fertig. Android ist gestartet“ kommt.</div>
+          <div class="dv-cmd"><code>${E(cmd)}</code><button class="small-btn go" data-act="an-copy">Kopieren</button></div>
+          ${why ? `<div class="${dg.grund === "fehlt" ? "hint" : "bad"}" style="font-size:12.5px">Stand: ${E(why)}</div>` : ""}`}`)}
+        ${step(con ? "done" : inst ? "now" : "", 3, `<b>Handy verbunden</b>${con ? "<div class='hint'>Erledigt.</div>" : `<div class="hint">${E(st.fehler || "")}</div>
+          ${st.adb ? "" : '<div class="bad" style="font-size:12.5px">ADB fehlt in Jarvis: in AMP einmal „Update“ klicken.</div>'}
+          <div class="an-row"><button class="small-btn${inst ? " go" : ""}" data-act="an-retry">Neu verbinden</button>${inst ? '<button class="small-btn" data-act="an-tab" data-tab="handys">Handys</button>' : ""}</div>`}`)}
+      </ol>
+      ${con ? '<div class="an-row"><button class="small-btn" data-act="an-settings">Android-Einstellungen öffnen</button><button class="small-btn" data-act="an-reboot">Android neu starten</button></div>' : ""}
+      ${inst ? `<details><summary>Skript erneut ausführen (Update)</summary><div class="dv-cmd"><code>${E(cmd)}</code><button class="small-btn" data-act="an-copy">Kopieren</button></div></details>` : ""}
+      <details${!con && st.details ? " open" : ""}><summary>Technik: Verbindung</summary><div class="dv-diag">${st.details ? E(st.details) + "<br>" : ""}Auftragsordner: ${E(dg.ordner || "?")}<br>Jarvis läuft als ${E(dg.benutzer || "?")}:${E(dg.gruppe || "?")}${dg.container ? " · im Container" : ""}<br>${E(dg.text || "")}</div>
+        <div class="an-row"><input type="text" id="an-addr" value="${E(st.adressen || "")}" placeholder="ADB-Adressen"><button class="small-btn" data-act="an-addr-save">Speichern und verbinden</button></div>
+        <span class="hint">ADB-Adressen, mehrere mit Komma, die erste, die antwortet, gilt. ADB ist nur intern erreichbar, nicht aus dem Internet.</span></details></div>`;
+    if (!inst || !con) S.sysTimer = setTimeout(async () => {   // selbst weiterprüfen, bis alles steht
+      if (S.tab !== "setup" || $("#and-dlg").hidden) return;
+      const was = con; await status(); if (!was && S.st.verbunden) { toast("Android-Handy verbunden"); sfx("confirm"); } renderSetup();
+    }, 6000);
   }
   function handysCard(st, sy) {
     const hs = st.handys || [], max = st.max || 5;
     const zu = { running: ["ok", "läuft"], working: ["hint", "startet…"], stopped: ["hint", "aus"], error: ["bad", "Fehler"] };
     const rows = hs.map(x => { let z = zu[x.zustand] || ["hint", x.zustand];
       if (x.n === S.h && !st.verbunden && (x.zustand === "running" || !x.zustand)) z = ["bad", "nicht erreichbar"];   // Umschalter meint „läuft“, ADB erreicht es aber nicht
-      else if (!x.zustand) z = st.verbunden && x.n === S.h ? ["ok", "läuft"] : ["hint", "unbekannt"];   // ohne Statusdatei (Skript alt) return `<div class="an-row an-hrow" data-h="${x.n}"><b>${E(x.name)}</b>
+      else if (!x.zustand) z = st.verbunden && x.n === S.h ? ["ok", "läuft"] : ["hint", "unbekannt"];   // ohne Statusdatei (Skript alt)
+      return `<div class="an-row an-hrow" data-h="${x.n}"><b>${E(x.name)}</b>
         <span class="${z[0]}">● ${z[1]}</span><span class="hint">${x.version ? "Android " + E(x.version) : ""} ${E(x.groesse || "")} · Port ${5554 + x.n}</span><span class="an-sp"></span>
         ${x.n === S.h ? '<span class="hint">im Fenster</span>' : '<button class="small-btn" data-act="an-hpick">Anzeigen</button>'}
         ${x.zustand === "stopped" || x.zustand === "error" ? '<button class="small-btn" data-act="an-hstart">Einschalten</button>' : x.zustand === "working" ? "" : '<button class="small-btn" data-act="an-hstop">Ausschalten</button>'}
-        <button class="small-btn" data-act="an-hname">Umbenennen</button><button class="small-btn" data-act="an-hreset">Zurücksetzen</button>${x.n > 1 ? '<button class="small-btn" data-act="an-hdel">Löschen</button>' : ""}</div>
+        <button class="small-btn" data-act="an-hname">Umbenennen</button><button class="small-btn warn" data-act="an-hreset">Zurücksetzen</button>${x.n > 1 ? '<button class="small-btn warn" data-act="an-hdel">Löschen</button>' : ""}</div>
         ${x.zustand === "error" && x.meldung ? `<div class="bad" style="font-size:12px">${E(x.meldung)}</div>` : ""}`; }).join("");
     const can = hs.length < max;
     return `<div class="an-card" id="an-new"><h4>Handys (${hs.length} von ${max})</h4>${rows}
-      ${!st.multi && sy.installiert !== undefined ? '<div class="hint">Für weitere Handys das Einrichtungs-Skript unten einmal neu als root ausführen.</div>' : ""}
+      ${!st.multi && sy.installiert ? '<div class="hint">Für weitere Handys das Einrichtungs-Skript (Reiter „Server“) einmal neu als root ausführen.</div>' : ""}
       ${can ? `<div class="an-row"><label>Neues Handy mit <select id="an-hver">${(sy.versionen || ["13.0.0"]).map(v => `<option value="${v}"${v === "13.0.0" ? " selected" : ""}>Android ${v.split(".")[0]}</option>`).join("")}</select></label>
         <input type="text" id="an-hnm" placeholder="Name (optional), z. B. Testhandy"><button class="small-btn go" data-act="an-hnew">＋ Anlegen</button></div>` : ""}
       <div class="hint">Jedes Handy hat eigene Apps, Daten, Version und Bildschirm. Jedes braucht etwa 1,5–2 GB Arbeitsspeicher auf dem Server.
@@ -11259,7 +11284,7 @@ const AND = (() => {
   async function act(a, b) {
     if (a === "an-close") return open(false);
     if (a === "an-tab") return show(b.dataset.tab);
-    if (a === "an-retry") { $("#an-body").innerHTML = '<span class="hint">Verbinde…</span>'; await status(); return show(S.st.verbunden && S.tab === "setup" ? "live" : S.tab); }
+    if (a === "an-retry") { $("#an-body").innerHTML = '<span class="hint">Verbinde…</span>'; await status(); return show(S.st.verbunden && (S.tab === "setup" || S.tab === "handys") ? "live" : S.tab); }
     if (a === "an-key") return key(b.dataset.key);
     if (a === "an-cmd") { if (S.live) send({ t: b.dataset.c }); else toast("Geht nur im Live-Video"); return; }
     if (a === "an-full") return fullscreen();
@@ -11276,29 +11301,30 @@ const AND = (() => {
     }
     if (a === "an-hnew") {
       const j = await post("/j/android/handys", { aktion: "neu", version: $("#an-hver").value, name: $("#an-hnm").value.trim() });
-      if (res(j, j.info)) { S.h = j.handy; await jpost("/j/android/handys", { aktion: "waehlen", handy: j.handy }); await status(); show("setup"); } return;
+      if (res(j, j.info)) { S.h = j.handy; await jpost("/j/android/handys", { aktion: "waehlen", handy: j.handy }); await status(); show("handys"); } return;
     }
     const hrow = b.closest(".an-hrow");
     if (hrow) {
       const n = +hrow.dataset.h, nm = hrow.querySelector("b").textContent;
-      if (a === "an-hpick") { $("#an-handy").value = String(n); return pickHandy(String(n)); }
-      if (a === "an-hstart") { res(await post("/j/android/handys", { aktion: "start", handy: n }), nm + " startet (1–3 Minuten)"); await status(); return show("setup"); }
+      if (a === "an-hpick") return pickHandy(String(n));
+      if (a === "an-hstart") { res(await post("/j/android/handys", { aktion: "start", handy: n }), nm + " startet (1–3 Minuten)"); await status(); return show("handys"); }
       if (a === "an-hstop") { if (!(await jConfirm("Android wird beendet. Apps und Daten bleiben. Es bleibt aus, auch wenn AMP neu startet, bis du es wieder einschaltest.", { title: nm + " ausschalten?", ok: "Ausschalten" }))) return;
-        if (n === S.h) stopLive(); res(await post("/j/android/handys", { aktion: "stop", handy: n }), nm + " wird ausgeschaltet"); setTimeout(async () => { await status(); show("setup"); }, 1500); return; }
-      if (a === "an-hname") { const v = await jPrompt("Name für " + nm, nm); if (v == null) return; res(await post("/j/android/handys", { aktion: "name", handy: n, name: v })); await status(); return show("setup"); }
+        if (n === S.h) stopLive(); res(await post("/j/android/handys", { aktion: "stop", handy: n }), nm + " wird ausgeschaltet"); setTimeout(async () => { await status(); show("handys"); }, 1500); return; }
+      if (a === "an-hname") { const v = await jPrompt("Name für " + nm, nm); if (v == null) return; res(await post("/j/android/handys", { aktion: "name", handy: n, name: v })); await status(); return show("handys"); }
       if (a === "an-hreset") { if (!(await jConfirm(`Alle Apps, Daten, Einstellungen und Testberichte von ${nm} werden gelöscht (alle Android-Versionen dieses Handys). Danach startet es frisch. Andere Handys bleiben unverändert.`, { title: nm + " zurücksetzen?", ok: "Zurücksetzen", danger: true }))) return;
-        if (n === S.h) stopLive(); res(await post("/j/android/handys", { aktion: "zuruecksetzen", handy: n }), nm + " wird zurückgesetzt"); setTimeout(async () => { await status(); show("setup"); }, 1500); return; }
+        if (n === S.h) stopLive(); res(await post("/j/android/handys", { aktion: "zuruecksetzen", handy: n }), nm + " wird zurückgesetzt"); setTimeout(async () => { await status(); show("handys"); }, 1500); return; }
       if (a === "an-hdel") { if (!(await jConfirm(`${nm} wird mit allen Apps und Daten (alle Versionen) gelöscht. Das lässt sich nicht rückgängig machen.`, { title: nm + " löschen?", ok: "Endgültig löschen", danger: true }))) return;
-        if (n === S.h) { stopLive(); S.h = 1; } res(await post("/j/android/handys", { aktion: "loeschen", handy: n }), nm + " wird gelöscht"); setTimeout(async () => { await status(); show("setup"); }, 1500); return; }
+        if (n === S.h) { stopLive(); S.h = 1; } res(await post("/j/android/handys", { aktion: "loeschen", handy: n }), nm + " wird gelöscht"); setTimeout(async () => { await status(); show("handys"); }, 1500); return; }
     }
-    if (a === "an-copy") { const t = $("#and-dlg pre").textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
+    if (a === "an-chip") return pickHandy(b.dataset.h);
+    if (a === "an-copy") { const t = (b.parentElement.querySelector("code") || $("#and-dlg .dv-cmd code")).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
     if (a === "an-reboot") { if (!(await jConfirm("Android startet neu (ca. 1 Minute).", { title: "Neu starten?", ok: "Neu starten" }))) return; res(await post("/j/android/reboot", {}), "Android startet neu"); return; }
-    if (a === "an-addr-save") { await jpost("/j/android/settings", { adressen: $("#an-addr").value }, "PUT"); await status(); return show("setup"); }
+    if (a === "an-addr-save") { await jpost("/j/android/settings", { adressen: $("#an-addr").value }, "PUT"); await status(); return show(S.st.verbunden ? "live" : "setup"); }
     if (a === "an-sys") {
       const scr = $("#an-scrsel").value, body = { version: $("#an-ver").value, screen: scr === "eigen" ? "" : scr };
       if (scr === "eigen") Object.assign(body, { w: +$("#an-w").value, h: +$("#an-h").value, dpi: +$("#an-dpi").value });
       if (!(await jConfirm(`Android startet mit Android ${body.version.split(".")[0]} neu. Das dauert 1–3 Minuten.`, { title: "Umstellen?", ok: "Umstellen" }))) return;
-      const j = await post("/j/android/system", body); if (res(j, "Wird umgestellt…")) { stopLive(); setTimeout(renderSetup, 1500); } return;
+      const j = await post("/j/android/system", body); if (res(j, "Wird umgestellt…")) { stopLive(); setTimeout(renderHandys, 1500); } return;
     }
     /* Tests */
     if (a === "an-tadd") {
@@ -11352,11 +11378,6 @@ try { renderSheet(); } catch {}
 <style>
   #win-dlg { width: min(1240px, 97vw); }
   #win-dlg .dlg-body { overflow-x: hidden; }
-  #win-dlg .tabs { flex-wrap: wrap; }
-  #win-dlg .wn-pcs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
-  #win-dlg .wn-pc { border: 1px solid var(--line); background: rgba(34,211,238,.04); color: var(--text); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
-  #win-dlg .wn-pc.on { border-color: var(--accent, #22d3ee); box-shadow: 0 0 0 1px var(--accent, #22d3ee) inset; }
-  #win-dlg .wn-pc i { font-style: normal; margin-right: 4px; }
   #win-dlg .wn-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
   #win-dlg .wn-row input[type=text], #win-dlg .wn-row select { flex: 1 1 180px; width: auto; min-width: 0; }
   #win-dlg .wn-row input[type=number] { width: 80px; }
@@ -11397,9 +11418,74 @@ try { renderSheet(); } catch {}
     #win-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
     #win-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
     #win-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
-    #win-dlg .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    #win-dlg .tabs button { padding: 9px 2px; font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #win-dlg .wn-live { grid-template-columns: 1fr; }
+  }
+  /* ===== Gemeinsamer Jarvis-Look für die Geräte-Fenster (Android, Windows) ===== */
+  .devx { background: linear-gradient(180deg, rgba(var(--acc-rgb), .05), transparent 140px), var(--surf, var(--panel)); }
+  .devx .drawer-head { gap: 12px; flex-wrap: wrap; background: linear-gradient(90deg, rgba(var(--acc-rgb), .12), transparent 70%); position: relative; }
+  .devx .drawer-head::after { content: ""; position: absolute; left: 0; bottom: -1px; height: 1px; width: 38%; background: linear-gradient(90deg, var(--accent), transparent); box-shadow: 0 0 8px var(--accent); }
+  .devx .drawer-head h2 { margin: 0; font: 600 16px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 14px rgba(var(--acc-rgb), .5);
+    display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .devx .drawer-head h2 svg { width: 20px; height: 20px; filter: drop-shadow(0 0 6px rgba(var(--acc-rgb), .6)); }
+  .devx .dv-pill { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--mono); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: rgba(0,0,0,.25); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .devx .dv-pill.ok { border-color: rgba(95,211,141,.45); } .devx .dv-pill.bad { border-color: rgba(255,181,71,.5); }
+  .devx .dv-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; flex: none; }
+  .devx .dv-dev { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 0 10px; padding: 2px 0; }
+  .devx .dv-dev::-webkit-scrollbar, .devx .tabs::-webkit-scrollbar { display: none; }
+  .devx .dv-dev button { flex: none; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: rgba(var(--acc-rgb), .04); color: var(--text);
+    border-radius: 10px; padding: 6px 12px; font: 500 12.5px var(--mono); cursor: pointer; }
+  .devx .dv-dev button small { color: var(--muted); font-size: 11px; }
+  .devx .dv-dev button.on { border-color: var(--accent); background: rgba(var(--acc-rgb), .12); box-shadow: 0 0 0 1px var(--accent) inset, 0 0 14px rgba(var(--acc-rgb), .25); }
+  .devx .dv-dev button.add { border-style: dashed; color: var(--accent); }
+  .devx .dv-dev i { font-style: normal; }
+  .devx .tabs { display: flex; flex-wrap: nowrap; gap: 0; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); margin: 0 0 12px; }
+  .devx .tabs button { flex: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 9px 14px 8px; color: var(--muted);
+    font: 500 11.5px var(--display); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; cursor: pointer; }
+  .devx .tabs button:hover:not(:disabled) { color: var(--text); }
+  .devx .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); background: linear-gradient(0deg, rgba(var(--acc-rgb), .14), transparent); text-shadow: 0 0 10px rgba(var(--acc-rgb), .55); }
+  .devx .tabs button:disabled { opacity: .3; cursor: not-allowed; }
+  .devx .an-card, .devx .wn-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px;
+    background: linear-gradient(160deg, rgba(var(--acc-rgb), .07), rgba(var(--acc-rgb), .015) 55%), rgba(0,0,0,.18); }
+  .devx .an-card::before, .devx .wn-card::before { content: ""; position: absolute; left: -1px; top: -1px; width: 14px; height: 14px; border-left: 2px solid var(--accent); border-top: 2px solid var(--accent); border-top-left-radius: 12px; opacity: .8; pointer-events: none; }
+  .devx .an-card h4, .devx .wn-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  .devx .small-btn { border-radius: 8px; }
+  .devx .small-btn.go { background: rgba(var(--acc-rgb), .16); border-color: var(--accent); color: var(--accent); }
+  .devx .small-btn.warn { border-color: rgba(255,181,71,.5); color: var(--warn); }
+  .devx pre { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+  /* Einrichtungs-Assistent */
+  .dv-setup { display: grid; gap: 10px; }
+  .dv-hero { display: flex; gap: 14px; align-items: center; padding: 14px; border: 1px solid var(--line); border-radius: 14px;
+    background: radial-gradient(400px 140px at 0% 0%, rgba(var(--acc-rgb), .18), transparent 70%), rgba(0,0,0,.2); }
+  .dv-hero .dv-ring { flex: none; width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--accent); display: grid; place-items: center; box-shadow: 0 0 18px rgba(var(--acc-rgb), .35), inset 0 0 12px rgba(var(--acc-rgb), .25);
+    font: 700 18px var(--display); color: var(--accent); }
+  .dv-hero.ok .dv-ring { border-color: var(--ok, #5fd38d); color: var(--ok, #5fd38d); box-shadow: 0 0 18px rgba(95,211,141,.35); }
+  .dv-hero b { display: block; font: 600 14px var(--display); letter-spacing: .06em; color: var(--text); margin-bottom: 3px; }
+  .dv-hero span { font-size: 13px; color: var(--muted); }
+  .dv-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .dv-steps > li { display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0,0,0,.16); font-size: 13px; }
+  .dv-steps > li > i { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 700 12px var(--display); font-style: normal; border: 1px solid var(--line); color: var(--muted); }
+  .dv-steps > li.done > i { border-color: var(--ok, #5fd38d); color: var(--ok, #5fd38d); background: rgba(95,211,141,.1); }
+  .dv-steps > li.now { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(var(--acc-rgb), .25) inset; }
+  .dv-steps > li.now > i { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 10px rgba(var(--acc-rgb), .4); }
+  .dv-steps > li.bad > i { border-color: var(--warn); color: var(--warn); }
+  .dv-steps b { font-weight: 600; }
+  .dv-cmd { display: flex; gap: 6px; align-items: stretch; margin: 8px 0 4px; }
+  .dv-cmd code { flex: 1; min-width: 0; font: 12px/1.5 var(--mono); background: rgba(0,0,0,.45); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; word-break: break-all; user-select: all; color: var(--hi, var(--text)); }
+  .dv-cmd button { flex: none; }
+  .dv-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  .dv-facts > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  .dv-facts b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; }
+  .dv-facts b.ok { color: var(--ok, #5fd38d); } .dv-facts b.bad { color: var(--warn); } .dv-facts b.mid { color: #e5c07b; }
+  .dv-diag { font: 11.5px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .dv-empty { text-align: center; padding: 34px 16px; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted); font-size: 13px; }
+  .dv-empty b { display: block; font: 600 14px var(--display); letter-spacing: .08em; color: var(--text); margin-bottom: 6px; }
+  .dv-empty .an-row, .dv-empty .wn-row { justify-content: center; margin-top: 12px; }
+  .devx details > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin: 4px 0; }
+  @media (max-width: 760px) {
+    .devx .drawer-head h2 { font-size: 14px; letter-spacing: .12em; }
+    .devx .tabs button { padding: 11px 12px 10px; font-size: 11px; }
+    .dv-hero { padding: 12px; } .dv-hero .dv-ring { width: 42px; height: 42px; font-size: 15px; }
+    .dv-cmd { flex-direction: column; }
   }
 </style>
 <script>
@@ -11418,10 +11504,10 @@ const WIN = (() => {
   function ensure() {
     if ($("#win-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "win-bg"; bg.hidden = true; bg.dataset.act = "wn-close";
-    const d = document.createElement("section"); d.className = "dlg"; d.id = "win-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Windows-PCs");
-    d.innerHTML = `<div class="drawer-head"><h2>Windows-PCs</h2><span class="wn-sp" id="wn-head-st"></span><button class="icon-btn" data-act="wn-close"><svg class="i"><use href="#i-x"/></svg></button></div>
-      <div class="dlg-body"><div class="wn-pcs" id="wn-pcs"></div><div class="tabs">${[["live", "Bildschirm"], ["apps", "Programme"], ["tests", "Tests"], ["pc", "PC"], ["setup", "Einrichten"]]
-        .map(([k, n]) => `<button data-act="wn-tab" data-tab="${k}">${n}</button>`).join("")}</div><div id="wn-body"></div></div>`;
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "win-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Windows-PCs");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-pc"/></svg>Windows-PCs</h2><span class="wn-sp" id="wn-head-st"></span><button class="icon-btn" data-act="wn-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="dv-dev" id="wn-pcs"></div><div class="tabs" role="tablist">${[["live", "Bildschirm"], ["apps", "Programme"], ["tests", "Tests"], ["pc", "Einstellungen"], ["setup", "Server"]]
+        .map(([k, n]) => `<button data-act="wn-tab" data-tab="${k}" role="tab">${n}</button>`).join("")}</div><div id="wn-body"></div></div>`;
     document.body.append(bg, d);
   }
   const dot = p => p.state === "error" ? '<i class="bad">●</i>' : p.state === "installing" || p.state === "working" ? '<i class="mid">●</i>' : p.laeuft ? `<i class="${p.bereit ? "ok" : "mid"}">●</i>` : '<i class="hint">○</i>';
@@ -11429,11 +11515,13 @@ const WIN = (() => {
     try { S.st = await (await fetch("/j/windows", { cache: "no-store" })).json(); } catch { S.st = { pcs: [], installiert: false, fehler: "Server nicht erreichbar." }; }
     const pcs = S.st.pcs || [];
     if (!pcs.some(p => p.pc === S.pc)) S.pc = (pcs.find(p => p.pc === S.st.standard) || pcs.find(p => p.laeuft) || pcs[0] || {}).pc || 0;
-    const box = $("#wn-pcs"); if (box) box.innerHTML = pcs.map(p => `<button class="wn-pc${p.pc === S.pc && !S.newPc ? " on" : ""}" data-act="wn-pick" data-pc="${p.pc}">${dot(p)}${E(p.name)}</button>`).join("")
-      + (pcs.length < (S.st.max || 5) && S.st.installiert ? `<button class="wn-pc${S.newPc ? " on" : ""}" data-act="wn-new">＋ Neuer PC</button>` : "");
+    const vn = id => ((S.st.versionen || []).find(v => v.id === id) || {}).n || "";
+    const box = $("#wn-pcs"); if (box) { box.innerHTML = pcs.map(p => `<button class="${p.pc === S.pc && !S.newPc ? "on" : ""}" data-act="wn-pick" data-pc="${p.pc}">${dot(p)}${E(p.name)}<small>${E(vn(p.version).replace("Windows ", "Win ").replace(/ \(.*\)/, ""))}</small></button>`).join("")
+      + (pcs.length < (S.st.max || 5) && S.st.installiert ? `<button class="add${S.newPc ? " on" : ""}" data-act="wn-new">＋ Neuer PC</button>` : ""); box.hidden = !box.innerHTML; }
     const p = pcInfo(), h = $("#wn-head-st");
-    if (h) h.innerHTML = !S.st.installiert ? '<span class="bad">● nicht eingerichtet</span>' : !p ? '<span class="hint">noch kein PC</span>'
-      : `<span class="${p.state === "error" ? "bad" : p.laeuft && p.bereit ? "ok" : "mid"}">● ${E(p.name)}: ${E(p.state === "running" && p.bereit ? p.version_name : p.msg || p.state)}</span>`;
+    if (h) h.innerHTML = !S.st.installiert ? '<span class="dv-pill bad bad">Server nicht eingerichtet</span>' : !p ? '<span class="dv-pill hint">noch kein PC</span>'
+      : `<span class="dv-pill ${p.state === "error" ? "bad bad" : p.laeuft && p.bereit ? "ok ok" : "mid"}">${E(p.name)}: ${E(p.state === "running" && p.bereit ? p.version_name : p.msg || p.state)}</span>`;
+    document.querySelectorAll('#win-dlg [data-act="wn-tab"]').forEach(b => { b.disabled = !S.st.installiert && b.dataset.tab !== "setup"; b.title = b.disabled ? "Erst den Server einrichten" : ""; });
     return S.st;
   }
   async function open(on, pc) {
@@ -11513,15 +11601,17 @@ const WIN = (() => {
   /* ---------- Reiter ---------- */
   function needPc(B) {
     const p = pcInfo();
-    if (!S.st.installiert) { B.innerHTML = `<div class="wn-card"><span class="bad">Der Server ist für Windows-PCs noch nicht eingerichtet.</span><div class="wn-row"><button class="small-btn go" data-act="wn-tab" data-tab="setup">Einrichten…</button></div></div>`; return null; }
-    if (!p) { B.innerHTML = `<div class="wn-card"><span class="hint">Noch kein Windows-PC.</span><div class="wn-row"><button class="small-btn go" data-act="wn-new">＋ Neuen PC anlegen</button></div></div>`; return null; }
+    if (!p) { B.innerHTML = `<div class="dv-empty"><b>Noch kein Windows-PC</b>Lege den ersten PC an. Windows lädt sich dann selbst von Microsoft (20–40 Minuten).
+      <div class="wn-row"><button class="small-btn go" data-act="wn-new">＋ Ersten PC anlegen</button></div></div>`; return null; }
     return p;
   }
   async function show(t) {
+    if (S.st && !S.st.installiert) t = "setup";   // ohne Einrichtung gibt es nur den Assistenten (keine doppelten Seiten)
     S.tab = t; stopLive(); clearTimeout(S.testTimer); clearTimeout(S.sysTimer);
     if (t !== "pc") S.newPc = false;
     document.querySelectorAll('#win-dlg [data-act="wn-tab"]').forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-    document.querySelectorAll("#wn-pcs .wn-pc").forEach(b => b.classList.toggle("on", S.newPc ? b.dataset.act === "wn-new" : +b.dataset.pc === S.pc));
+    { const tb = $('#win-dlg .tabs [data-tab="' + t + '"]'); if (tb && tb.parentElement.scrollWidth > tb.parentElement.clientWidth) tb.parentElement.scrollTo({ left: tb.offsetLeft - 40, behavior: "smooth" }); }
+    document.querySelectorAll("#wn-pcs button").forEach(b => b.classList.toggle("on", S.newPc ? b.dataset.act === "wn-new" : +b.dataset.pc === S.pc));
     const B = $("#wn-body");
     if (t === "setup") return renderSetup();
     if (t === "tests") return renderTests();
@@ -11577,7 +11667,6 @@ const WIN = (() => {
   function fits(h, ram) { const free = (+h.ram_gb || 0) - 2 - ((S.st.pcs || []).filter(p => p.laeuft).reduce((s, p) => s + (+p.ram || 0), 0)); return Math.max(0, Math.floor(free / ram)); }
   async function renderPc() {
     const B = $("#wn-body"), st = S.st || {};
-    if (!st.installiert) return renderSetup();
     const p = S.newPc || !pcInfo() ? null : pcInfo();
     const cur = p || { version: "11e", ram: 4, cpus: 2, disk: 64, width: 1280, height: 720, name: "", lang: "German" };
     const res0 = `${cur.width}x${cur.height}`;
@@ -11598,7 +11687,7 @@ const WIN = (() => {
         <div class="wn-row">${p.laeuft ? '<button class="small-btn" data-act="wn-power" data-a="restart">Neu starten</button><button class="small-btn" data-act="wn-power" data-a="stop">Ausschalten</button>' : '<button class="small-btn go" data-act="wn-power" data-a="start">Einschalten</button>'}
           <label class="wn-row" style="margin:0"><input type="checkbox" id="wn-std"${st.standard === p.pc ? " checked" : ""}> Standard-PC für Sprachbefehle</label></div></div>
       ${form}
-      <div class="wn-card"><h4>Zurücksetzen und Löschen</h4><div class="wn-row"><button class="small-btn" data-act="wn-power" data-a="reset">Zurücksetzen (alles löschen, neu installieren)</button><button class="small-btn" data-act="wn-power" data-a="delete">PC löschen</button>
+      <div class="wn-card"><h4>Zurücksetzen und Löschen</h4><div class="wn-row"><button class="small-btn warn" data-act="wn-power" data-a="reset">Zurücksetzen (alles löschen, neu installieren)</button><button class="small-btn warn" data-act="wn-power" data-a="delete">PC löschen</button>
           ${p.laeuft ? '<button class="small-btn" data-act="wn-agent">Jarvis-Agent in Windows aktualisieren</button>' : ""}</div>
         <div class="hint">Testversionen laufen ${p.test_tage} Tage. Danach „Zurücksetzen“: Das löscht alle Daten dieses PCs (alle Windows-Versionen und den geteilten Ordner) und installiert neu. Einstellungen bleiben.</div></div>`;
     bindForm(); $("#wn-std").onchange = async e => { await jpost("/j/windows/settings", { standard: e.target.checked ? p.pc : 0 }, "PUT"); await status(); };
@@ -11619,24 +11708,41 @@ const WIN = (() => {
 
   /* ---------- Einrichten und Machbarkeit ---------- */
   async function renderSetup() {
-    await status(); const st = S.st || {}, h = st.host || {}, B = $("#wn-body");
-    const kvmOk = h.kvm === "ja", virt = +h.virt || 0;
+    await status(); const st = S.st || {}, h = st.host || {}, dg = st.diagnose || {}, B = $("#wn-body"); if (S.tab !== "setup") return;
+    const kvmOk = h.kvm === "ja", virt = +h.virt || 0, inCont = dg.container && !dg.kvm_sichtbar && h.quelle !== "server";
     const cmd = `curl -fsSL ${st.setup_url || "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/windows/windows-setup.sh"} | bash`;
-    B.innerHTML = `<div class="wn-card"><h4>Machbarkeit (Server)</h4><div class="wn-grid">
-          <div><span class="hint">KVM (Virtualisierung)</span><b class="${kvmOk ? "ok" : virt ? "mid" : "bad"}">${kvmOk ? "ja" : virt ? "CPU kann es" : h.kvm === "unbekannt" ? "unbekannt" : "nein"}</b></div>
-          <div><span class="hint">CPU-Kerne</span><b>${E(gb(h.cpus))}</b></div><div><span class="hint">RAM</span><b>${E(gb(h.ram_frei_gb))} von ${E(gb(h.ram_gb))} GB frei</b></div>
-          <div><span class="hint">Platte frei</span><b>${E(gb(h.disk_frei_gb))} GB</b></div>
-          <div><span class="hint">Platz für weitere PCs</span><b>${h.ram_gb ? `${Math.min(fits(h, 4), Math.floor((+h.disk_frei_gb || 0) / 64))} × Klein · ${Math.min(fits(h, 8), Math.floor((+h.disk_frei_gb || 0) / 96))} × Mittel` : "?"}</b></div></div>
-        <div class="hint">${h.quelle === "server" ? "Gemessen vom Server (root)." : "Von Jarvis selbst gelesen; genau wird es nach dem Einrichten."}</div></div>
-      <div class="wn-card"><h4>Einrichten (einmal, als root)</h4>
-        ${st.installiert ? '<div class="ok" style="margin-bottom:6px">● Eingerichtet. Nochmal ausführen ist harmlos (aktualisiert nur).</div>' : ""}
-        <ol style="margin:4px 0 0 18px;padding:0;line-height:1.6"><li>Per SSH als root auf den Server (oder Konsole des Hosters).</li><li>Diese Zeile einfügen und Enter:</li></ol>
-        <pre>${E(cmd)}</pre><div class="wn-row"><button class="small-btn" data-act="wn-copy">Kopieren</button><button class="small-btn go" data-act="wn-retry">Neu prüfen</button></div>
-        <ol start="3" style="margin:4px 0 0 18px;padding:0;line-height:1.6"><li>Hier „Neu prüfen“, dann unter „PC“ den ersten PC anlegen.</li></ol>
-        <div class="hint">Das Skript prüft KVM, richtet den Umschalter ein (Jarvis darf nur Aufträge ablegen, root prüft und führt aus) und lädt den Jarvis-Agenten für Windows.
-          Bildschirm und Agent sind nur intern erreichbar, nicht aus dem Internet. Lizenz: Microsoft-Testversionen (90 bzw. 180 Tage).</div></div>
-      <div class="wn-card"><h4>Adressen</h4><div class="wn-row"><input type="text" id="wn-hosts" value="${E((S.st.hosts) || "")}" placeholder="jarvis-win{n}, 127.0.0.1, 172.17.0.1"><button class="small-btn" data-act="wn-hosts">Speichern</button></div>
-        <span class="hint">Leer = Standard. {n} = Nummer des PCs. Die erste Adresse, die antwortet, gilt.</span></div>`;
+    const ok = !!st.installiert, hasPc = (st.pcs || []).length > 0;
+    const why = { fehlt: "Noch nicht gelaufen (oder vor dem letzten Jarvis-Update).", rechte: dg.text, umschalter: dg.text }[dg.grund] || "";
+    const kvm = kvmOk ? ["ok", "ja"] : inCont ? ["mid", "prüft das Skript"] : virt ? ["mid", "CPU kann es"] : h.kvm === "unbekannt" ? ["mid", "unbekannt"] : ["bad", "nein"];
+    const facts = `<div class="dv-facts">
+        <div>KVM (Virtualisierung)<b class="${kvm[0]}">${kvm[1]}</b></div><div>CPU-Kerne<b>${E(gb(h.cpus))}</b></div>
+        <div>RAM frei<b>${E(gb(h.ram_frei_gb))} / ${E(gb(h.ram_gb))} GB</b></div><div>Platte frei<b>${E(gb(h.disk_frei_gb))} GB</b></div>
+        <div>Platz für<b>${h.ram_gb ? `${Math.min(fits(h, 4), Math.floor((+h.disk_frei_gb || 0) / 64))} Kleine · ${Math.min(fits(h, 8), Math.floor((+h.disk_frei_gb || 0) / 96))} Mittlere` : "?"}</b></div></div>
+      <div class="hint" style="margin-top:6px">${h.quelle === "server" ? "Gemessen vom Server." : inCont ? "Jarvis läuft in AMP in einem Container und sieht den Server nur teilweise. Genau misst es das Skript." : "Von Jarvis selbst gelesen. Genau misst es das Skript."}</div>`;
+    const step = (cls, n, body) => `<li class="${cls}"><i>${cls === "done" ? "✓" : cls === "bad" ? "!" : n}</i><div>${body}</div></li>`;
+    B.innerHTML = `<div class="dv-setup">
+      <div class="dv-hero${ok ? " ok" : ""}"><div class="dv-ring">${ok ? "✓" : "1×"}</div><div><b>${ok ? "Server ist eingerichtet" : "Server einmal einrichten"}</b>
+        <span>${ok ? (hasPc ? "Alles bereit. Deine PCs findest du oben." : "Jetzt den ersten PC anlegen.") : "Windows-PCs laufen als Docker-Container auf dem Server. Das darf nur root, darum einmal dieses Skript."}</span></div></div>
+      <ol class="dv-steps">
+        ${step("done", 1, "<b>Jarvis läuft</b><div class='hint'>Die AMP-Instanz muss gestartet sein, während das Skript läuft.</div>")}
+        ${step(ok ? "done" : dg.grund === "fehlt" ? "now" : "bad", 2, `<b>Skript als root ausführen</b>${ok ? "<div class='hint'>Erledigt. Nochmal ausführen ist harmlos.</div>" : `
+          <div class="hint">Per SSH als <b>root</b> auf den Server (oder Konsole deines Hosters), diese Zeile einfügen, Enter. Warten bis „Fertig.“ kommt.</div>
+          <div class="dv-cmd"><code>${E(cmd)}</code><button class="small-btn go" data-act="wn-copy">Kopieren</button></div>
+          ${why ? `<div class="${dg.grund === "fehlt" ? "hint" : "bad"}" style="font-size:12.5px">Stand: ${E(why)}</div>` : ""}`}`)}
+        ${step(ok && hasPc ? "done" : ok ? "now" : "", 3, `<b>Ersten PC anlegen</b>${ok ? (hasPc ? "<div class='hint'>Erledigt.</div>" : '<div class="wn-row"><button class="small-btn go" data-act="wn-new">＋ PC anlegen</button></div>')
+          : "<div class='hint'>Geht, sobald Schritt 2 fertig ist. Dieses Fenster prüft alle paar Sekunden selbst.</div>"}`)}
+      </ol>
+      ${ok ? "" : '<div class="wn-row"><button class="small-btn" data-act="wn-retry">Jetzt prüfen</button><span class="hint" id="wn-chk"></span></div>'}
+      <div class="wn-card"><h4>Server</h4>${facts}</div>
+      ${ok ? `<details><summary>Skript erneut ausführen (Update)</summary><div class="dv-cmd"><code>${E(cmd)}</code><button class="small-btn" data-act="wn-copy">Kopieren</button></div></details>` : ""}
+      <details><summary>Technik: Verbindung zum Server</summary><div class="dv-diag">Auftragsordner: ${E(dg.ordner || "?")}<br>Jarvis läuft als ${E(dg.benutzer || "?")}:${E(dg.gruppe || "?")}${dg.container ? " · im Container" : ""}<br>${E(dg.text || "")}</div>
+        <div class="wn-row"><input type="text" id="wn-hosts" value="${E((S.st.hosts) || "")}" placeholder="Adressen: jarvis-win{n}, 127.0.0.1, 172.17.0.1"><button class="small-btn" data-act="wn-hosts">Speichern</button></div>
+        <span class="hint">Adressen leer = Standard. {n} = Nummer des PCs. Die erste, die antwortet, gilt.</span></details>
+      <div class="hint">Bildschirm und Agent sind nur intern erreichbar, nicht aus dem Internet. Lizenz: Microsoft-Testversionen (90 bzw. 180 Tage), danach „Zurücksetzen“.</div></div>`;
+    if (!ok) S.sysTimer = setTimeout(async () => {   // selbst weiterprüfen, bis der Umschalter antwortet
+      if (S.tab !== "setup" || $("#win-dlg").hidden) return;
+      await status(); if (S.st.installiert) { toast("Windows-Server ist eingerichtet"); sfx("confirm"); } renderSetup();
+    }, 6000);
   }
 
   /* ---------- Langzeittests ---------- */
@@ -11694,13 +11800,13 @@ const WIN = (() => {
     if (a === "wn-tab") return show(b.dataset.tab);
     if (a === "wn-pick") { S.pc = +b.dataset.pc; S.newPc = false; await status(); return show(S.tab === "setup" ? "live" : S.tab); }
     if (a === "wn-new") { S.newPc = true; await status(); return show("pc"); }
-    if (a === "wn-retry") { await status(); return renderSetup(); }
+    if (a === "wn-retry") { const c = $("#wn-chk"); if (c) c.textContent = "prüfe…"; clearTimeout(S.sysTimer); await status(); return show(S.st.installiert ? (pcInfo() ? "live" : "setup") : "setup"); }
     if (a === "wn-full") return fullscreen();
     if (a === "wn-combo") { send({ t: "combo", k: b.dataset.k }); const i = $("#wn-img"); if (i) i.focus(); return; }
     if (a === "wn-send") { const t = $("#wn-text").value; if (!t) return; send({ t: "text", s: t }); $("#wn-text").value = ""; return; }
     if (a === "wn-ask") { const box = $("#wn-ans"); box.textContent = "Jarvis schaut nach…"; const j = await post(`/j/windows/${S.pc}/ask`, { app: "", frage: $("#wn-q").value.trim() }); box.textContent = j.fehler || j.antwort || ""; return; }
     if (a === "wn-wins") return loadWins();
-    if (a === "wn-copy") { const t = $("#win-dlg pre").textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
+    if (a === "wn-copy") { const t = (b.parentElement.querySelector("code") || $("#win-dlg .dv-cmd code")).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
     if (a === "wn-hosts") { await jpost("/j/windows/settings", { hosts: $("#wn-hosts").value }, "PUT"); toast("Gespeichert"); return; }
     if (a === "wn-search") {
       const q = $("#wn-find").value.trim(); if (!q) return; const box = $("#wn-hits"); box.innerHTML = '<span class="hint">Suche…</span>';
