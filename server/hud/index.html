@@ -512,6 +512,15 @@
   .d3-res b { font-size: 15px; }
   .d3-steps { margin: 0; padding-left: 18px; font-size: 12px; color: var(--muted); } .d3-steps b { color: var(--text); }
   .s3v-stage.pick { cursor: crosshair; }
+  .d3-mic.rec { border-color: #ff5a5a; color: #ff5a5a; box-shadow: 0 0 10px rgba(255,90,90,.5); }
+  .d3-say { font-size: 12px; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .d3-say summary { cursor: pointer; color: var(--accent); font: 600 11px var(--mono); letter-spacing: .08em; }
+  .d3-say ul { margin: 6px 0 2px; padding-left: 16px; } .d3-say li { margin: 2px 0; }
+  .d3-row input[type=text] { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 5px 8px; font-size: 14px; flex: 1; min-width: 120px; }
+  .d3-meas { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: rgba(4,10,18,.9); border: 1px solid var(--accent); border-radius: 9px; padding: 6px 12px; font: 600 14px var(--mono); color: var(--accent); }
+  .s3-new { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .s3-new select, .s3-new input { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; color: var(--text); font-size: 14px; }
+  .s3-new input { flex: 1; min-width: 120px; }
   @media (max-width: 760px) {
     .s3v-mid { flex-direction: column; }
     .d3p { width: auto; border-left: 0; border-top: 1px solid var(--line); max-height: 52%; }
@@ -1926,6 +1935,7 @@
       <p class="s3-tip">Die echte Größe kann Jarvis auf Fotos nicht messen: Er nimmt die zuletzt benutzte (Start 100 mm). Ändern geht jederzeit mit „Größe“ am fertigen Modell. Jarvis stellt das Modell auf die Druckplatte und skaliert es genau darauf. Danach STL oder 3MF laden und im Slicer (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura) öffnen.</p>
       <h3>MEINE MODELLE</h3>
       <div class="s3-row"><button class="small-btn" data-act="d3-import" title="STL, OBJ, 3MF, PLY, GLB öffnen und im 3D-Designer bearbeiten, optimieren und drucken">Eigenes Modell öffnen</button><input type="file" id="d3-file" accept=".stl,.obj,.3mf,.ply,.off,.glb" hidden></div>
+      <div class="s3-new"><select id="d3-nv"><option value="wuerfel">Würfel</option><option value="zylinder">Zylinder</option><option value="kugel">Kugel</option><option value="kegel">Kegel</option><option value="pyramide">Pyramide</option><option value="sechseck">Sechseck</option><option value="ring">Ring</option><option value="rohr">Rohr</option><option value="schild">Schild mit Text</option><option value="anhaenger">Schlüsselanhänger</option><option value="box">Kiste</option><option value="untersetzer">Untersetzer</option></select><input type="text" id="d3-nt" maxlength="40" placeholder="Text (für Schild/Anhänger)"><button class="small-btn" data-act="d3-new">Neues Modell</button></div>
       <div class="s3-list" id="s3-list"><p class="s3-tip">Noch keine Scans.</p></div>
     </div>
   </div>
@@ -1933,10 +1943,11 @@
 <section class="s3v" id="s3v" role="dialog" aria-label="3D-Modell ansehen">
   <div class="s3v-top"><h2 id="s3v-title">3D-MODELL</h2>
     <button class="small-btn" data-act="s3v-reset" title="Ansicht zurücksetzen">Ansicht</button>
+    <button class="small-btn d3-mic" data-act="mic" id="d3-mic" title="Sprechen: z. B. „Dreh es um 90 Grad“, „Schreib Sven drauf“, „Erstelle den G-Code“"><svg class="i"><use href="#i-mic"/></svg></button>
     <button class="small-btn" data-act="d3-toggle" title="3D-Designer: drehen, skalieren, schneiden, reparieren, optimieren und für den Drucker vorbereiten">Bearbeiten</button>
     <button class="icon-btn" data-act="s3v-close" title="Schließen (Esc)"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="s3v-mid">
-  <div class="s3v-stage" id="s3v-stage"><canvas id="s3v-c"></canvas><div class="s3v-info" id="s3v-info"></div><div class="s3v-busy" id="s3v-busy" hidden>Lädt …</div></div>
+  <div class="s3v-stage" id="s3v-stage"><canvas id="s3v-c"></canvas><div class="s3v-info" id="s3v-info"></div><div class="s3v-busy" id="s3v-busy" hidden>Lädt …</div><div class="d3-meas" id="d3-meas" hidden></div></div>
   <aside class="d3p" id="d3p" aria-label="3D-Designer">
     <div class="d3-tabs" id="d3-tabs">
       <button data-act="d3-tab" data-t="form" class="on">Form</button><button data-act="d3-tab" data-t="cut">Schneiden</button><button data-act="d3-tab" data-t="opt">Optimieren</button><button data-act="d3-tab" data-t="add">Hinzufügen</button><button data-act="d3-tab" data-t="print">Drucken</button>
@@ -1947,6 +1958,19 @@
       <span style="flex:1"></span>
       <button class="small-btn" data-act="d3-orig" id="d3-orig" disabled title="Alle Änderungen verwerfen">Original</button>
     </div>
+    <details class="d3-say"><summary>🎤 ALLES GEHT AUCH PER SPRACHE</summary>
+      <ul>
+        <li>„Dreh es um 90 Grad“, „Stell es auf den Kopf“, „Spiegel es“, „Finde die beste Lage“</li>
+        <li>„Mach es 5 Zentimeter hoch“, „Doppelt so groß“, „Aufs Bett einpassen“</li>
+        <li>„Schneide es in der Mitte mit Zapfen“, „Zerlege es in druckbare Teile“</li>
+        <li>„Schreib Sven drauf“, „Graviere Jarvis vorne rein“, „Bohr ein 5 mm Loch“</li>
+        <li>„Füge eine Öse hinzu“, „Sockel rund 3 mm“, „Mach es 1 mm dicker“, „Höhle es aus“</li>
+        <li>„Reparier es“, „Vereinfache es“, „Glätte es leicht“, „Ist das druckbar?“</li>
+        <li>„Neuer Schlüsselanhänger mit Text Sven“, „Mach mir eine Kiste 80 mm“</li>
+        <li>„Erstelle den G-Code mit PETG und Stützen“, „Druck es zweimal“, „Rückgängig“</li>
+      </ul>
+      <p class="d3-tip">Mikrofon oben rechts antippen, sprechen, nochmal antippen. Oder einfach „Jarvis, …“ sagen.</p>
+    </details>
     <div class="d3-body">
       <div class="d3-pane on" data-p="form">
         <div class="d3-sec"><h4>DREHEN</h4>
@@ -1956,7 +1980,7 @@
           <div class="d3-row">Frei: <input type="number" id="d3-rot" value="15" step="1" min="-360" max="360">° um <select id="d3-rotax"><option value="x">X</option><option value="y">Y</option><option value="z" selected>Z</option></select><button class="small-btn" data-act="d3-rotfree">Drehen</button></div>
         </div>
         <div class="d3-sec"><h4>HINLEGEN</h4>
-          <div class="d3-row"><button class="small-btn big" data-act="d3-op" data-op="layflat" title="Die größte ebene Fläche kommt nach unten auf die Druckplatte">Flach hinlegen</button><button class="small-btn" data-act="d3-pick" id="d3-pickbtn" title="Danach auf eine Fläche des Modells tippen: sie kommt nach unten">Fläche wählen …</button></div>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-op" data-op="layflat" title="Die größte ebene Fläche kommt nach unten auf die Druckplatte">Flach hinlegen</button><button class="small-btn" data-act="d3-pick" id="d3-pickbtn" title="Danach auf eine Fläche des Modells tippen: sie kommt nach unten">Fläche wählen …</button><button class="small-btn" data-act="d3-op" data-op="orient" title="Jarvis probiert Lagen durch und nimmt die mit den wenigsten Überhängen (= wenig Stützen)">Beste Lage</button></div>
         </div>
         <div class="d3-sec"><h4>GRÖSSE (MM)</h4>
           <div class="d3-row"><span class="d3-ax">X</span><input type="number" id="d3-sx" step="0.1" min="0.1"><span class="d3-ax">Y</span><input type="number" id="d3-sy" step="0.1" min="0.1"><span class="d3-ax">Z</span><input type="number" id="d3-sz" step="0.1" min="0.1"></div>
@@ -1966,6 +1990,10 @@
         </div>
         <div class="d3-sec"><h4>SPIEGELN</h4>
           <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="mirror" data-achse="x">an X</button><button class="small-btn" data-act="d3-op" data-op="mirror" data-achse="y">an Y</button><button class="small-btn" data-act="d3-op" data-op="mirror" data-achse="z">an Z</button></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="mirrorcopy" data-achse="x" title="Zum Beispiel für ein linkes und ein rechtes Teil">Gespiegelte Kopie daneben</button></div>
+        </div>
+        <div class="d3-sec"><h4>MESSEN</h4>
+          <div class="d3-row"><button class="small-btn" data-act="d3-measure" id="d3-measbtn" title="Zwei Punkte auf dem Modell antippen">Abstand messen …</button></div>
         </div>
       </div>
       <div class="d3-pane" data-p="cut">
@@ -1973,12 +2001,16 @@
           <div class="d3-row">Richtung <select id="d3-cax"><option value="z">waagerecht (Höhe)</option><option value="x">senkrecht (X)</option><option value="y">senkrecht (Y)</option></select></div>
           <div class="d3-row"><input type="range" id="d3-cr" min="0" max="100" step="0.1"><input type="number" id="d3-cv" step="0.1"> mm</div>
           <div class="d3-row">Behalten <select id="d3-ckeep"><option value="beide">beide Teile (nebeneinander)</option><option value="oben">nur oben / rechts / hinten</option><option value="unten">nur unten / links / vorne</option></select></div>
+          <div class="d3-row"><label><input type="checkbox" id="d3-pins"> Mit Zapfen (Steckverbindung)</label> Ø <input type="number" id="d3-pind" value="5" step="0.5" min="2" max="20"> mm</div>
           <div class="d3-row"><button class="small-btn big" data-act="d3-cut">Schneiden</button></div>
           <p class="d3-tip">Die türkise Fläche im Bild zeigt den Schnitt. Die Schnittfläche wird geschlossen. Bei „beide Teile“ legt Jarvis das obere Teil mit der Schnittfläche nach unten, so druckt es ohne Stützen.</p>
         </div>
         <div class="d3-sec"><h4>BODEN GERADE MACHEN</h4>
           <div class="d3-row">Unten <input type="number" id="d3-fb" value="0.5" step="0.1" min="0.05" max="50"> mm abschneiden <button class="small-btn" data-act="d3-flat">Los</button></div>
           <p class="d3-tip">Für Scans mit wackliger Unterseite: danach steht das Modell flach und haftet besser.</p>
+        </div>
+        <div class="d3-sec"><h4>ZU GROSS FÜR DEN DRUCKER?</h4>
+          <div class="d3-row"><button class="small-btn" data-act="d3-split" title="Schneidet das Modell so, dass jedes Teil aufs Druckbett passt. Jedes Teil wird ein eigenes Modell.">In druckbare Teile zerlegen</button></div>
         </div>
       </div>
       <div class="d3-pane" data-p="opt">
@@ -1993,6 +2025,7 @@
         </div>
         <div class="d3-sec"><h4>OBERFLÄCHE</h4>
           <div class="d3-row">Glätten <button class="small-btn" data-act="d3-op" data-op="smooth" data-stufe="1">leicht</button><button class="small-btn" data-act="d3-op" data-op="smooth" data-stufe="2">mittel</button><button class="small-btn" data-act="d3-op" data-op="smooth" data-stufe="4">stark</button></div>
+          <div class="d3-row">Wände <input type="number" id="d3-off" value="1" step="0.2" min="0.1" max="10"> mm <button class="small-btn" data-act="d3-offset" data-s="1">dicker</button><button class="small-btn" data-act="d3-offset" data-s="-1">dünner</button></div>
           <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="subdivide" title="Jedes Dreieck wird in 4 geteilt (rundere Flächen beim Glätten)">Feiner unterteilen</button></div>
         </div>
         <div class="d3-sec"><h4>ANZEIGE</h4>
@@ -2004,13 +2037,27 @@
           <div class="d3-row"><select id="d3-bform"><option value="rund">rund</option><option value="eckig">eckig</option></select> Höhe <input type="number" id="d3-bh" value="3" step="0.5" min="0.4" max="50"> Rand <input type="number" id="d3-br" value="3" step="0.5" min="0" max="50"> mm</div>
           <div class="d3-row"><button class="small-btn" data-act="d3-base">Sockel anfügen</button></div>
         </div>
+        <div class="d3-sec"><h4>TEXT</h4>
+          <div class="d3-row"><input type="text" id="d3-tx" maxlength="60" placeholder="z. B. Sven"></div>
+          <div class="d3-row">Höhe <input type="number" id="d3-th" value="8" step="0.5" min="2" max="300"> Tiefe <input type="number" id="d3-td" value="1" step="0.2" min="0.2" max="30"> mm</div>
+          <div class="d3-row"><select id="d3-ta"><option value="add">erhaben</option><option value="sub">graviert (vertieft)</option></select>
+            <select id="d3-ts"><option value="oben">oben</option><option value="vorne">vorne</option><option value="hinten">hinten</option><option value="links">links</option><option value="rechts">rechts</option><option value="unten">unten</option></select></div>
+          <div class="d3-row">Versatz <span class="d3-ax">↔</span><input type="number" id="d3-tpx" value="0" step="1"><span class="d3-ax">↕</span><input type="number" id="d3-tpy" value="0" step="1"> mm <button class="small-btn big" data-act="d3-text">Text setzen</button></div>
+        </div>
+        <div class="d3-sec"><h4>LOCH BOHREN</h4>
+          <div class="d3-row">Ø <input type="number" id="d3-dd" value="5" step="0.1" min="0.5" max="200"> Tiefe <input type="number" id="d3-dt" value="0" step="0.5" min="0" max="2000"> mm (0 = durch)</div>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-drillpick" id="d3-drillbtn" title="Danach auf die Stelle am Modell tippen">Stelle antippen …</button><button class="small-btn" data-act="d3-drill">Mittig von oben</button></div>
+        </div>
         <div class="d3-sec"><h4>FORM ANFÜGEN ODER LOCH</h4>
-          <div class="d3-row"><select id="d3-sk"><option value="wuerfel">Würfel</option><option value="zylinder">Zylinder</option><option value="kugel">Kugel</option><option value="kegel">Kegel</option></select>
+          <div class="d3-row"><select id="d3-sk"><option value="wuerfel">Würfel</option><option value="zylinder">Zylinder</option><option value="kugel">Kugel</option><option value="kegel">Kegel</option><option value="pyramide">Pyramide</option><option value="sechseck">Sechseck</option><option value="prisma">Prisma</option><option value="ring">Ring / Öse</option><option value="rohr">Rohr</option></select>
             <select id="d3-sa"><option value="add">hinzufügen</option><option value="sub">abziehen (Loch)</option></select></div>
           <div class="d3-row">Größe <span class="d3-ax">X</span><input type="number" id="d3-shx" value="10" step="0.5" min="0.2"><span class="d3-ax">Y</span><input type="number" id="d3-shy" value="10" step="0.5" min="0.2"><span class="d3-ax">Z</span><input type="number" id="d3-shz" value="10" step="0.5" min="0.2"></div>
           <div class="d3-row">Ort <span class="d3-ax">X</span><input type="number" id="d3-spx" value="0" step="0.5"><span class="d3-ax">Y</span><input type="number" id="d3-spy" value="0" step="0.5"><span class="d3-ax">Z</span><input type="number" id="d3-spz" value="0" step="0.5"></div>
           <div class="d3-row"><button class="small-btn big" data-act="d3-shape">Ausführen</button></div>
           <p class="d3-tip">Ort = Mitte der Form, 0/0 ist die Mitte der Druckplatte, Z ist die Unterkante über der Platte. Der türkise Rahmen im Bild zeigt, wo die Form hinkommt. Tipp für ein Schraubloch: Zylinder, „abziehen“, 3,4 mm breit für M3.</p>
+        </div>
+        <div class="d3-sec"><h4>ANDERES MODELL DAZU</h4>
+          <div class="d3-row"><select id="d3-other"></select><button class="small-btn" data-act="d3-combine">Dazu (rechts daneben)</button></div>
         </div>
         <div class="d3-sec"><h4>AUSHÖHLEN</h4>
           <div class="d3-row">Wand <input type="number" id="d3-wall" value="2" step="0.2" min="0.8" max="20"> mm <button class="small-btn" data-act="d3-hollow">Aushöhlen</button></div>
@@ -6119,6 +6166,7 @@ function showAnswer(j) {
   const content = j.display || j.say; if (!content) return;
   if (j.weltblick !== undefined && typeof WB !== "undefined") WB.show(j.weltblick, j.say || content);
   if (j.scan3d && typeof S3 !== "undefined") { S3.open(true); S3.camOff(); S3L.start(); }
+  if (j.d3 && typeof D3 !== "undefined") D3.voice(j.d3, j.say || content);
   if (j.plugin_page && typeof WK !== "undefined") WK.page(j.plugin_page, j.plugin_name);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
@@ -7753,7 +7801,7 @@ const S3 = (() => {
         ${err ? `<button class="small-btn" data-act="s3-retry" data-id="${j.id}">Nochmal</button>` : ""}
         <button class="small-btn" data-act="s3-del" data-id="${j.id}">Löschen</button></div>
       ${ok && j.engine === "datei" ? `<div class="m">Eigene Datei · ${(j.dims_mm || []).map(fmtSize).join(" × ")} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
-      ${ok && j.size_mm && j.engine !== "datei" ? `<div class="m">${j.engine === "lokal" ? "1 Foto" : j.engine === "foto" ? "Viele Fotos" : "Meshy"}${j.auto ? " (automatisch)" : ""} · ${j.engine === "foto" && j.images_used ? j.images_used + " von " : ""}${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
+      ${ok && j.size_mm && j.engine !== "datei" && j.engine !== "neu" ? `<div class="m">${j.engine === "lokal" ? "1 Foto" : j.engine === "foto" ? "Viele Fotos" : "Meshy"}${j.auto ? " (automatisch)" : ""} · ${j.engine === "foto" && j.images_used ? j.images_used + " von " : ""}${j.images || "?"} Foto(s) · größte Seite ${fmtSize(j.size_mm)} mm${j.triangles ? " · " + j.triangles.toLocaleString("de-DE") + " Dreiecke" : ""}</div>` : ""}
     </div></div>`;
   }
   function renderList() {
@@ -7796,6 +7844,7 @@ const S3 = (() => {
     engine: setEngine,
     engineName: () => S.engine,
     scan: id => S.scans.find(x => x.id === id),
+    list: () => S.scans.slice(),
     reload: () => load(),
     maxShots: () => S.max,
     camOff: () => stopCam(),
@@ -8324,6 +8373,12 @@ const S3V = (() => {
         put(q, gl.TRIANGLES, 0.13, 0.83, 0.93, 0.32);
         gl.depthMask(true); gl.disable(gl.BLEND);
       }
+      if (S.line && S.line.length) {
+        const l = [];
+        S.line.forEach(p => { const s = S.size * 0.012; l.push(p[0] - s, p[1], p[2], 0, 0, 1, p[0] + s, p[1], p[2], 0, 0, 1, p[0], p[1] - s, p[2], 0, 0, 1, p[0], p[1] + s, p[2], 0, 0, 1, p[0], p[1], p[2] - s, 0, 0, 1, p[0], p[1], p[2] + s, 0, 0, 1); });
+        if (S.line.length === 2) l.push(...S.line[0], 0, 0, 1, ...S.line[1], 0, 0, 1);
+        gl.disable(gl.DEPTH_TEST); put(l, gl.LINES, 1, 0.71, 0.28, 1); gl.enable(gl.DEPTH_TEST);
+      }
       if (S.box) {
         const [a, b] = [S.box.lo, S.box.hi], c = [];
         for (let i = 0; i < 8; i++) c.push([(i & 1) ? b[0] : a[0], (i & 2) ? b[1] : a[1], (i & 4) ? b[2] : a[2]]);
@@ -8367,7 +8422,7 @@ const S3V = (() => {
       const tt = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) * id; if (tt > 0 && tt < best) { best = tt; bi = i; }
     }
     if (bi < 0) { toast("Daneben: bitte genau auf eine Fläche des Modells tippen"); return; }
-    if (S.onPick) S.onPick([t[bi + 3], t[bi + 4], t[bi + 5]]);
+    if (S.onPick) S.onPick([t[bi + 3], t[bi + 4], t[bi + 5]], [o[0] + d[0] * best, o[1] + d[1] * best, o[2] + d[2] * best]);
   }
   function makeGrid(lo, hi) {
     // Druckbett in echter Größe (mittig unter dem Modell, wie beim Druck), Linien alle 10 mm
@@ -8380,7 +8435,7 @@ const S3V = (() => {
   function ui(j) {
     $("#s3v-title").textContent = (j.name || "3D-Modell").toUpperCase();
     const d = j.dims_mm || [0, 0, 0];
-    $("#s3v-info").innerHTML = escapeHtml(`${d.map(v => (Math.round(v * 10) / 10).toLocaleString("de-DE")).join(" × ")} mm · ${(j.triangles || 0).toLocaleString("de-DE")} Dreiecke · ${j.engine === "datei" ? "eigene Datei" : j.engine === "foto" ? "aus allen Fotos" : j.engine === "lokal" ? "aus 1 Foto" : "Meshy"}${j.edited ? " · bearbeitet" : ""}${j.quality === "high" ? " · hohe Qualität" : ""}`)
+    $("#s3v-info").innerHTML = escapeHtml(`${d.map(v => (Math.round(v * 10) / 10).toLocaleString("de-DE")).join(" × ")} mm · ${(j.triangles || 0).toLocaleString("de-DE")} Dreiecke · ${j.engine === "datei" ? "eigene Datei" : j.engine === "neu" ? "neues Modell" : j.engine === "foto" ? "aus allen Fotos" : j.engine === "lokal" ? "aus 1 Foto" : "Meshy"}${j.edited ? " · bearbeitet" : ""}${j.quality === "high" ? " · hohe Qualität" : ""}`)
       + (j.note && j.engine === "lokal" ? `<small>${escapeHtml(j.note)}</small>` : "");
     document.querySelectorAll('[data-act="s3v-smooth"]').forEach(b => b.classList.toggle("on", +b.dataset.v === (j.smooth || 0)));
     const cl = $('[data-act="s3v-clean"]'); cl.classList.toggle("on", !!j.clean);
@@ -8410,7 +8465,7 @@ const S3V = (() => {
       if (edit) await D3.show(true); else D3.show(false);
       await loadModel();
     },
-    close() { S.id = null; S.n = 0; S.plane = S.box = null; S.pick = false; document.body.classList.remove("s3v-open"); D3.show(false); },
+    close() { D3.show(false); S.id = null; S.n = 0; S.plane = S.box = S.line = null; S.pick = false; document.body.classList.remove("s3v-open"); },
     // für den 3D-Designer
     get id() { return S.id; },
     get bounds() { return { lo: S.lo, hi: S.hi }; },
@@ -8418,6 +8473,7 @@ const S3V = (() => {
     setPlane(p) { S.plane = p; if (S.gl) draw(); },
     setBox(b) { S.box = b; if (S.gl) draw(); },
     setOv(on) { S.ov = !!on; if (S.gl) draw(); },
+    setLine(pts) { S.line = pts; if (S.gl) draw(); },
     setPick(on, cb) { S.pick = !!on; S.onPick = cb || null; $("#s3v-stage").classList.toggle("pick", !!on); },
     busy(txt) { $("#s3v-busy").hidden = !txt; if (txt) $("#s3v-busy").textContent = txt; },
     async afterEdit(j) { ui(j); await loadModel(); S3.reload(); },
@@ -8446,7 +8502,27 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && S3V.isOpen
 /* ===== 3D-Designer: Modell bearbeiten, optimieren, für den Drucker (Creality Ender 3, SD-Karte) slicen.
    Die Bearbeitung rechnet der Server (/j/scan3d/{id}/edit), die 3D-Ansicht oben zeigt Schnitt-Ebene, Form-Rahmen, Überhänge. */
 const D3 = (() => {
-  const S = { on: false, tab: "form", cfg: null, chk: null, busy: false, ov: false };
+  const S = { on: false, tab: "form", cfg: null, chk: null, busy: false, ov: false, meas: [] };
+  const active = open => fetch("/j/scan3d/aktiv", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: id(), open }) }).catch(() => {});
+  // Mikro-Knopf im Designer zeigt die Aufnahme wie der Haupt-Knopf
+  setTimeout(() => { const m = $("#btn-mic"); if (m) new MutationObserver(() => $("#d3-mic").classList.toggle("rec", m.classList.contains("rec"))).observe(m, { attributes: true, attributeFilter: ["class"] }); }, 0);
+  function others() {
+    const list = (typeof S3 !== "undefined" && S3.list ? S3.list() : []).filter(j => j.status === "fertig" && j.id !== id());
+    $("#d3-other").innerHTML = list.length ? list.map(j => `<option value="${j.id}">${escapeHtml(j.name || "Modell")}</option>`).join("") : '<option value="">(keine anderen Modelle)</option>';
+  }
+  function measure(on) {
+    S.meas = []; S3V.setLine(null); $("#d3-meas").hidden = true; $("#d3-measbtn").classList.toggle("on", on);
+    if (!on) { S3V.setPick(false); return; }
+    toast("Ersten Punkt antippen");
+    S3V.setPick(true, (n, p) => {
+      if (S.meas.length >= 2) S.meas = [];
+      S.meas.push(p); S3V.setLine(S.meas.slice());
+      if (S.meas.length === 1) { toast("Zweiten Punkt antippen"); return; }
+      const [a, b] = S.meas, dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+      $("#d3-meas").hidden = false;
+      $("#d3-meas").textContent = `${f1(Math.hypot(dx, dy, dz))} mm  (X ${f1(Math.abs(dx))} · Y ${f1(Math.abs(dy))} · Z ${f1(Math.abs(dz))})`;
+    });
+  }
   const id = () => S3V.id;
   const num = v => { const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : null; };
   const f1 = n => (Math.round(n * 10) / 10).toLocaleString("de-DE");
@@ -8564,6 +8640,22 @@ const D3 = (() => {
     if (t === "print") files();
     preview();
   }
+  async function split() {
+    if (!id() || S.busy) return;
+    S.busy = true; S3V.busy("Jarvis zerlegt das Modell in druckbare Teile …");
+    try {
+      const r = await jpost(`/j/scan3d/${id()}/zerlegen`, {}), j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+      S3V.busy(""); await S3.reload(); toast(`${j.parts.length} Teile, jedes ist ein eigenes Modell. Das erste ist offen.`);
+      if (j.parts[0]) S3V.open(j.parts[0].id, true);
+    } catch (e) { S3V.busy(""); toast(e.message); }
+    finally { S.busy = false; }
+  }
+  async function newModel(body) {
+    try {
+      const r = await jpost("/j/scan3d/neu", body), j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+      await S3.reload(); S3V.open(j.id, true);
+    } catch (e) { toast("Neues Modell: " + e.message); }
+  }
   async function importFile(f) {
     if (!f) return;
     toast("Öffne " + f.name + " …");
@@ -8595,9 +8687,20 @@ const D3 = (() => {
     else if (t.id === "d3-file") { importFile(t.files && t.files[0]); t.value = ""; }
   });
   return {
+    // Antwort auf einen Sprachbefehl: Modell öffnen bzw. neu laden, Reiter wechseln
+    async voice(c, say) {
+      if (!c || !c.id) { if (say && S3V.isOpen) toast(say); return; }
+      await S3.reload();
+      if (!S3V.isOpen || S3V.id !== c.id || !S.on) { if (c.open || S3V.isOpen) await S3V.open(c.id, true); }
+      else if (c.reload) { const j = S3.scan(c.id); if (j) await S3V.afterEdit(j); await check(); const jj = S3.scan(c.id); showResult(jj && jj.slice, jj && jj.name); }
+      if (c.tab) tab(c.tab);
+      if (c.ov !== undefined) { S.ov = !!c.ov; $("#d3-ovbtn").classList.toggle("on", S.ov); S3V.setOv(S.ov); }
+      if (say && S3V.isOpen) toast(say);
+    },
     async show(on) {
       S.on = !!on; document.body.classList.toggle("d3-on", S.on);
-      if (!S.on) { S3V.setPlane(null); S3V.setBox(null); S3V.setPick(false); S3V.setOv(false); S.ov = false; $("#d3-ovbtn").classList.remove("on"); S3V.redraw(); return; }
+      if (!S.on) { if (id()) active(false); measure(false); S3V.setPlane(null); S3V.setBox(null); S3V.setPick(false); S3V.setOv(false); S.ov = false; $("#d3-ovbtn").classList.remove("on"); S3V.redraw(); return; }
+      active(true); others();
       await cfg(true); tab(S.tab); await check();
       const j = S3.scan(id()); showResult(j && j.slice, j && j.name);
       S3V.redraw();
@@ -8622,7 +8725,7 @@ const D3 = (() => {
         S3V.setPick(on, n => { b.classList.remove("on"); op({ op: "layflat", normal: n }); });
         if (on) toast("Jetzt auf die Fläche tippen, die unten auf der Druckplatte liegen soll");
       }
-      else if (act === "d3-cut") op({ op: "cut", achse: $("#d3-cax").value, bei: num($("#d3-cv").value), behalten: $("#d3-ckeep").value });
+      else if (act === "d3-cut") op({ op: "cut", achse: $("#d3-cax").value, bei: num($("#d3-cv").value), behalten: $("#d3-ckeep").value, zapfen: $("#d3-pins").checked, zapfen_d: num($("#d3-pind").value) || 5 });
       else if (act === "d3-flat") op({ op: "flatbottom", bei: num($("#d3-fb").value) });
       else if (act === "d3-simp") op({ op: "simplify", prozent: +$("#d3-simp").value });
       else if (act === "d3-ov") { S.ov = !S.ov; b.classList.toggle("on", S.ov); S3V.setOv(S.ov); }
@@ -8630,6 +8733,21 @@ const D3 = (() => {
       else if (act === "d3-hollow") op({ op: "hollow", wand: num($("#d3-wall").value) });
       else if (act === "d3-shape") op({ op: "shape", form: $("#d3-sk").value, art: $("#d3-sa").value, sx: num($("#d3-shx").value), sy: num($("#d3-shy").value), sz: num($("#d3-shz").value), px: num($("#d3-spx").value), py: num($("#d3-spy").value), pz: num($("#d3-spz").value) });
       else if (act === "d3-slice") slice();
+      else if (act === "d3-measure") measure(!b.classList.contains("on"));
+      else if (act === "d3-offset") op({ op: "offset", mm: (num($("#d3-off").value) || 1) * +d.s });
+      else if (act === "d3-text") {
+        const tx = $("#d3-tx").value.trim(); if (!tx) { toast("Erst Text eintippen"); $("#d3-tx").focus(); return; }
+        op({ op: "text", text: tx, hoehe: num($("#d3-th").value), tiefe: num($("#d3-td").value), art: $("#d3-ta").value, seite: $("#d3-ts").value, px: num($("#d3-tpx").value), py: num($("#d3-tpy").value) });
+      }
+      else if (act === "d3-drill") op({ op: "drill", durchmesser: num($("#d3-dd").value), tiefe: num($("#d3-dt").value) || 0 });
+      else if (act === "d3-drillpick") {
+        const on = !b.classList.contains("on"); b.classList.toggle("on", on);
+        S3V.setPick(on, (n, p) => { b.classList.remove("on"); op({ op: "drill", punkt: p, normal: n, durchmesser: num($("#d3-dd").value), tiefe: num($("#d3-dt").value) || 0 }); });
+        if (on) toast("Jetzt auf die Stelle tippen, wo das Loch hin soll");
+      }
+      else if (act === "d3-combine") { const o = $("#d3-other").value; if (!o) { toast("Kein anderes Modell da"); return; } op({ op: "combine", andere: o }); }
+      else if (act === "d3-split") split();
+      else if (act === "d3-new") newModel({ vorlage: $("#d3-nv").value, text: $("#d3-nt").value.trim() });
       else if (act === "d3-sd") saveSD();
     },
   };
@@ -9138,6 +9256,7 @@ const ASSIST = {
     if (!c) return;
     if (c.weltblick !== undefined && typeof WB !== "undefined") WB.show(c.weltblick, "");
     if (c.scan3d && typeof S3 !== "undefined") { S3.open(true); S3.camOff(); S3L.start(); }
+    if (c.d3 && typeof D3 !== "undefined") D3.voice(c.d3, "");
     if (c.plugin_page && typeof WK !== "undefined") WK.page(c.plugin_page, c.plugin_name);
     if (c.voice_enroll) ENROLL.start(c.voice_enroll);
   },
