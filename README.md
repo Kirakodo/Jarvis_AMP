@@ -325,6 +325,11 @@ eigener Name), schaltest sie aus und ein, setzt sie zurück oder löschst sie. J
 bleiben unverändert. Jedes Handy braucht etwa 1,5–2 GB Arbeitsspeicher. Für weitere Handys das Einrichtungs-Skript einmal neu ausführen
 (es legt je Handy eigene binder-Geräte an; laufende Handys starten dabei einmal neu).
 
+**Läuft mit AMP mit:** Die Handys starten, wenn die AMP-Instanz startet, und werden beendet, wenn sie stoppt oder abstürzt bzw. gekillt wird
+(Jarvis meldet sich alle 20 s beim Server; fehlt die Meldung 90 s, gehen die Handys aus). Nach einem AMP-Update lädt der Server neue
+Android-Images und legt die Handys damit neu an (Apps und Daten bleiben). Ein Handy, das du im HUD von Hand ausschaltest, bleibt aus,
+bis du es wieder einschaltest. Eingerichtet vom Einrichtungs-Skript (systemd-Timer `jarvis-android-follow`, alle 30 s).
+
 **Fenster „Android“** (Funktionen → Android, oder „Zeig mir das Android-Handy“):
 - *Bildschirm*: wie ein echter Bildschirm. Live-Video (bis 30 Bilder/s, über scrcpy), Finger = Maus: klicken, halten, ziehen und wischen
   gehen direkt. Mausrad = scrollen, Rechtsklick = zurück. Ins Bild klicken und mit der PC-Tastatur schreiben (auch Strg+V).

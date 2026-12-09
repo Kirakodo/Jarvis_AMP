@@ -20706,6 +20706,7 @@ def and_handys() -> list[dict]:
         if i > 1 and not st.get("state"):
             continue
         out.append({"n": i, "name": str(names.get(str(i)) or f"Handy {i}"), "zustand": st.get("state") or "", "meldung": st.get("msg", ""),
+                    "von_hand": st.get("manual") == "1", "mit_amp": st.get("follow") == "1",
                     "version": (st.get("version") or "").split(".")[0], "groesse": f"{st.get('width', '')}×{st.get('height', '')}" if st.get("width") else "",
                     "aktiv": i == aktiv, "laeuft": st.get("state") == "running" or (i == 1 and not st.get("state"))})
     return out
@@ -20827,6 +20828,26 @@ async def android_system_set(request: Request):
     await _sc_stop()
     r = and_ctl_apply(str(d.get("version") or ""), str(d.get("screen") or ""), int(d.get("w") or 0), int(d.get("h") or 0), int(d.get("dpi") or 0))
     return JSONResponse(r)
+
+
+async def _and_heartbeat_loop() -> None:
+    """Herzschlag für den Umschalter: Die Handys laufen mit AMP mit. Fehlt er 90 s (AMP gestoppt oder gekillt), beendet der
+    Server die Handys. Kommt er wieder, starten sie. Eine neue App-Version (AMP-Update) lädt neue Android-Images."""
+    while True:
+        try:
+            if ANDROID_CTL_DIR.is_dir() and os.access(ANDROID_CTL_DIR, os.W_OK):
+                tmp = ANDROID_CTL_DIR / "tmp.alive"
+                tmp.write_text((_current_version() or "0")[:80] + "\n", encoding="ascii", errors="ignore")
+                os.replace(tmp, ANDROID_CTL_DIR / "alive")
+        except OSError:
+            pass
+        await asyncio.sleep(20)
+
+
+@app.on_event("startup")
+async def _and_heartbeat_start() -> None:
+    if not PREFS_UPSTREAM:
+        asyncio.create_task(_and_heartbeat_loop())
 
 
 @app.get("/j/android/handys")

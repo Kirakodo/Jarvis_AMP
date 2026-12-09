@@ -11192,6 +11192,7 @@ const AND = (() => {
       ${can ? `<div class="an-row"><label>Neues Handy mit <select id="an-hver">${(sy.versionen || ["13.0.0"]).map(v => `<option value="${v}"${v === "13.0.0" ? " selected" : ""}>Android ${v.split(".")[0]}</option>`).join("")}</select></label>
         <input type="text" id="an-hnm" placeholder="Name (optional), z. B. Testhandy"><button class="small-btn go" data-act="an-hnew">＋ Anlegen</button></div>` : ""}
       <div class="hint">Jedes Handy hat eigene Apps, Daten, Version und Bildschirm. Jedes braucht etwa 1,5–2 GB Arbeitsspeicher auf dem Server.
+        ${hs.some(x => x.mit_amp) ? "Die Handys starten und stoppen mit AMP (auch nach einem Absturz) und werden beim AMP-Update aktualisiert. Von Hand ausgeschaltete bleiben aus." : "Damit die Handys mit AMP starten, stoppen und sich aktualisieren: das Einrichtungs-Skript einmal neu ausführen."}
         Per Sprache: „Erstelle ein neues Android-Handy mit Android 14“, „Öffne DHL auf Handy 2“, „Wechsle zu Handy 2“, „Schalte Handy 3 aus“, „Setze Handy 2 endgültig zurück“.</div></div>`;
   }
   async function loadApps() {
@@ -11278,7 +11279,7 @@ const AND = (() => {
       const n = +hrow.dataset.h, nm = hrow.querySelector("b").textContent;
       if (a === "an-hpick") { $("#an-handy").value = String(n); return pickHandy(String(n)); }
       if (a === "an-hstart") { res(await post("/j/android/handys", { aktion: "start", handy: n }), nm + " startet (1–3 Minuten)"); await status(); return show("setup"); }
-      if (a === "an-hstop") { if (!(await jConfirm("Android wird beendet. Apps und Daten bleiben, Einschalten geht jederzeit.", { title: nm + " ausschalten?", ok: "Ausschalten" }))) return;
+      if (a === "an-hstop") { if (!(await jConfirm("Android wird beendet. Apps und Daten bleiben. Es bleibt aus, auch wenn AMP neu startet, bis du es wieder einschaltest.", { title: nm + " ausschalten?", ok: "Ausschalten" }))) return;
         if (n === S.h) stopLive(); res(await post("/j/android/handys", { aktion: "stop", handy: n }), nm + " wird ausgeschaltet"); setTimeout(async () => { await status(); show("setup"); }, 1500); return; }
       if (a === "an-hname") { const v = await jPrompt("Name für " + nm, nm); if (v == null) return; res(await post("/j/android/handys", { aktion: "name", handy: n, name: v })); await status(); return show("setup"); }
       if (a === "an-hreset") { if (!(await jConfirm(`Alle Apps, Daten, Einstellungen und Testberichte von ${nm} werden gelöscht (alle Android-Versionen dieses Handys). Danach startet es frisch. Andere Handys bleiben unverändert.`, { title: nm + " zurücksetzen?", ok: "Zurücksetzen", danger: true }))) return;
