@@ -96,7 +96,7 @@ public class WidgetSetup extends Activity {
             }
             if (kind.equals(Widgets.KLEIN)) {
                 section("Beim Tippen");
-                String[] ids = {"mic", "open", "listen", "type", "cam", "cmd1", "cmd2", "cmd3"};
+                String[] ids = {"mic", "chat", "open", "listen", "type", "tiles", "cam", "cmd1", "cmd2", "cmd3"};
                 String[] names = new String[ids.length];
                 int sel = 0;
                 for (int i = 0; i < ids.length; i++) { names[i] = Widgets.actName(this, ids[i]); if (ids[i].equals(tap)) sel = i; }
