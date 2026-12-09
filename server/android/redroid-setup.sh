@@ -41,9 +41,10 @@ docker run -d --name "$NAME" --restart unless-stopped --privileged \
   -v "$DATA:/data" -p "127.0.0.1:5555:5555" -p "${GW:-172.17.0.1}:5555:5555" \
   "redroid/redroid:${VER}-latest" \
   androidboot.redroid_width="$W" androidboot.redroid_height="$H" androidboot.redroid_dpi="$DPI" \
-  androidboot.redroid_gpu_mode=guest androidboot.redroid_fps=15 >/dev/null
+  androidboot.redroid_gpu_mode=guest androidboot.redroid_fps=15 androidboot.use_memfd=true >/dev/null
+# use_memfd: neue Kernel (ab 5.18, z. B. Debian 12 mit 6.1) haben kein ashmem mehr. Ohne diese Angabe bootet Android nicht.
 
-echo "[4/4] Mit dem AMP-Netz verbinden"
+echo "[4/4] Mit AMP verbinden"
 # AMP-Instanzen laufen oft selbst in Docker: dann den Container ins selbe Netz haengen (Adresse jarvis-android:5555).
 for c in $(docker ps --format '{{.Names}}' | grep -iE '^AMP' || true); do
   for net in $(docker inspect "$c" -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'); do
@@ -51,12 +52,25 @@ for c in $(docker ps --format '{{.Names}}' | grep -iE '^AMP' || true); do
     docker network connect "$net" "$NAME" 2>/dev/null && echo "  verbunden mit Netz $net (von $c)" || true
   done
 done
+echo "  AMP im Host-Netz oder direkt installiert: Jarvis erreicht das Handy unter 127.0.0.1:5555."
 
-sleep 8
-if docker ps --filter "name=^${NAME}$" --format '{{.Status}}' | grep -q Up; then
+echo "Warte, bis Android gestartet ist (bis zu 3 Minuten) ..."
+BOOT=""
+for i in $(seq 1 36); do
+  sleep 5
+  BOOT="$(docker exec "$NAME" getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+  [[ "$BOOT" == 1 ]] && break
+  (( i % 6 == 0 )) && echo "  laeuft noch ($((i * 5)) s) ..."
+done
+if [[ "$BOOT" == 1 ]]; then
   echo
-  echo "Fertig. Das Android-Handy laeuft (Container $NAME, Daten in $DATA)."
-  echo "Android braucht beim ersten Start ca. 1 Minute. Danach im Jarvis-HUD: Funktionen > Android > Verbinden."
+  echo "Fertig. Android ist gestartet (Container $NAME, Daten in $DATA)."
+  echo "Jetzt im Jarvis-HUD: Funktionen > Android > Einrichten > Neu verbinden."
+elif docker ps --filter "name=^${NAME}$" --format '{{.Status}}' | grep -q Up; then
+  echo "FEHLER: Der Container laeuft, aber Android startet nicht. Letzte Meldungen:"
+  docker exec "$NAME" logcat -d -b all 2>/dev/null | grep -iE " (E|F) " | tail -25 || true
+  dmesg 2>/dev/null | grep -iE "binder|redroid|denied" | tail -10 || true
+  exit 1
 else
   echo "FEHLER: Der Container laeuft nicht. Letzte Meldungen:"
   docker logs --tail 30 "$NAME" || true
