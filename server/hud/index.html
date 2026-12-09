@@ -888,6 +888,13 @@
   body.mobile.typing [data-panel="core"], body.mobile.typing .m-nav, body.mobile.typing .m-mic { display: none !important; }
   body.mobile.typing #grid { padding-bottom: 6px; }
   body.mobile.typing [data-panel="chat"] .panel-head .small-btn { display: none; }
+  /* Nur Unterhaltung (Widget "Chat"): Kopfzeile, Kreis und untere Leiste weg, Chat als Vollbild */
+  .co-btn { display: none; }
+  body.mobile.chatonly > header, body.mobile.chatonly [data-panel="core"], body.mobile.chatonly .m-nav, body.mobile.chatonly .m-mic { display: none !important; }
+  body.mobile.chatonly [data-panel="chat"] { padding-bottom: 0; }
+  body.mobile.chatonly #grid { padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; }
+  body.mobile.chatonly .co-btn { display: inline-flex; align-items: center; justify-content: center; }
+  body.mobile.chatonly .co-btn.rec { border-color: var(--bad); color: var(--bad); }
   .confirm-bar { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 64; display: flex; gap: 10px; align-items: center;
     background: #0b1d2c; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; box-shadow: 0 10px 40px rgba(0,0,0,.6); max-width: 92vw; }
   .confirm-bar span { font-size: 14px; }
@@ -1411,6 +1418,7 @@
   <div class="m-chips">
     <button data-mact="awake"><svg class="i"><use href="#i-sun"/></svg><span id="m-awake-l">Display an</span></button>
     <button data-mact="bubble" hidden><svg class="i"><use href="#i-mini"/></svg><span id="m-bubble-l">Kreis</span></button>
+    <button data-mact="bgsvc" hidden><svg class="i"><use href="#i-bolt"/></svg><span id="m-bgsvc-l">Im Hintergrund</span></button>
     <button data-mact="wakebg" hidden><svg class="i"><use href="#i-mic"/></svg><span id="m-wakebg-l">Wachwort im Hintergrund</span></button>
     <button data-mact="full"><svg class="i"><use href="#i-expand"/></svg>Vollbild</button>
     <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
@@ -1668,6 +1676,8 @@
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-chat"/></svg>Unterhaltung</span>
       <button class="small-btn" data-act="clear">Leeren</button>
       <button class="small-btn" data-act="export">Exportieren</button>
+      <button class="small-btn co-btn" id="co-mic" data-act="mic" title="Sprechen"><svg class="i"><use href="#i-mic"/></svg></button>
+      <button class="small-btn co-btn" data-act="chatonly-off" title="Ganze Ansicht">✕</button>
     </div>
     <div class="messages" id="messages"></div>
     <div class="attach-bar" id="attach-bar" hidden></div>
@@ -4869,6 +4879,7 @@ document.addEventListener("click", e => {
   else if (act === "copy") { navigator.clipboard.writeText(b.closest(".msg")._msg.content); toast("Kopiert"); }
   else if (act === "say") speak(b.closest(".msg")._msg.content);
   else if (act === "mic") toggleMic();
+  else if (act === "chatonly-off") document.body.classList.remove("chatonly");
   else if (act === "wake") setWake(!wake.on);
   else if (act === "listen") LISTEN.toggle();
   else if (act === "listen-stop") LISTEN.stop();
@@ -5002,6 +5013,7 @@ applyMobile(); addEventListener("resize", applyMobile);
 /* Untere Leiste: Reiter "Jarvis" (Kern + Unterhaltung) und "Kacheln" (alle eingeschalteten Kacheln) */
 function setMobileTab(tab) {
   document.body.classList.toggle("m-tiles", tab === "tiles");
+  if (tab === "tiles") document.body.classList.remove("chatonly");
   document.querySelectorAll("#m-nav [data-mtab]").forEach(b => b.classList.toggle("on", b.dataset.mtab === tab));
   sessionStorage.setItem("jarvis.mtab", tab);
   if (tab === "tiles") {
@@ -5166,6 +5178,7 @@ document.addEventListener("click", e => {
   else if (a === "install") installApp();
   else if (a === "doc") $("#doc-pick").click();
   else if (a === "bubble") APPF.toggle("bubble");
+  else if (a === "bgsvc") APPF.toggle("bg");
   else if (a === "wakebg") APPF.toggle("wakeBg");
   else if (a === "screen" && APPF.ok()) {
     alertBox("Bildschirm zeigen", ["Den <b>schwebenden Jarvis-Kreis</b> einschalten (Mehr → Kreis).", "In der App, um die es geht, auf den Kreis tippen → <b>Bildschirm zeigen</b>.", "Android fragt einmal: <b>Jetzt starten</b>.", "Jarvis bekommt ein Bild des Bildschirms und antwortet darauf."]);
@@ -5197,6 +5210,7 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
     else if (act === "type") { setMobileTab("chat"); const i = $("#input"); if (i && !i.closest("[hidden]")) i.focus(); }  // Widget "Tippen"
     else if (act === "listen") { if (typeof LISTEN !== "undefined" && LISTEN.toggle) LISTEN.toggle(); }  // Widget "Zuhören"
     else if (act === "cam") { setMobileTab("tiles"); startMedia("cam"); }  // Widget "Kamera"
+    else if (act === "chatonly") { setMobileTab("chat"); document.body.classList.add("chatonly"); }  // Widget "Chat": nur die Unterhaltung
     if (START.get("run") && typeof runAct === "function") runAct(START.get("run"));  // Widget-Knopf: Funktion aus ACTS
     if (START.get("ask")) { setMobileTab("chat"); send(START.get("ask")); }  // Widget: Frage direkt stellen
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
@@ -5226,12 +5240,15 @@ const APPF = {
   label() {
     const q = document.querySelector('#m-sheet [data-mact="quit"]'); if (q) q.hidden = !(window.JarvisApp && JarvisApp.quit);
     const on = this.ok(); document.querySelectorAll('#m-sheet [data-mact="bubble"], #m-sheet [data-mact="wakebg"]').forEach(b => b.hidden = !on);
+    const bg = document.querySelector('#m-sheet [data-mact="bgsvc"]'); if (bg) bg.hidden = !(on && "bg" in this.get());
     if (!on) return; const f = this.get();
     $("#m-bubble-l").textContent = "Kreis" + (f.bubble ? " ✓" : "");
     $("#m-wakebg-l").textContent = "Wachwort im Hintergrund" + (f.wakeBg ? " ✓" : "");
+    if ($("#m-bgsvc-l")) $("#m-bgsvc-l").textContent = "Im Hintergrund" + (f.bg ? " ✓" : "");
   },
   toggle(k) {
     const f = this.get(), on = !f[k]; JarvisApp.setFeature(k, on);
+    if (k === "bg") { toast(on ? "Jarvis läuft im Hintergrund weiter (Widgets, Kreis, Wachwort)" : "Im Hintergrund aus: Jarvis läuft nur, solange die App offen ist"); setTimeout(() => this.label(), 400); return; }
     toast(k === "bubble" ? (on ? "Kreis an: erscheint, wenn du Jarvis verlässt" : "Kreis aus")
       : (on ? "Wachwort im Hintergrund an. Kostet etwas Akku." : "Wachwort im Hintergrund aus"));
     setTimeout(() => this.label(), 400);
@@ -5261,12 +5278,13 @@ window.jarvisBack = () => {
   if (snap() !== before) return true;
   const ae = document.activeElement;
   if (document.body.classList.contains("typing") && ae && ae.blur) { ae.blur(); return true; }
+  if (document.body.classList.contains("chatonly")) { document.body.classList.remove("chatonly"); return true; }
   if (document.body.classList.contains("mobile") && document.body.classList.contains("m-tiles")) { setMobileTab("chat"); return true; }
   return false;
 };
 /* Android-App als Sprachassistent (Taste lange drücken): sofort zuhören */
 window.jarvisListen = () => { setMobileTab("chat"); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); };
-new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))
+new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"); $("#m-mic").classList.toggle("rec", r); $("#co-mic")?.classList.toggle("rec", r); })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
 /* ================= Autostart (nur am PC) ================= */

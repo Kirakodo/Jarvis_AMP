@@ -462,6 +462,12 @@ public class MainActivity extends Activity {
 
     /** Schalter für Kreis und Hintergrund-Wachwort, mit den nötigen Freigaben. */
     private void setFeature(String name, boolean on) {
+        if (name.equals("bg")) {  // App im Hintergrund an/aus
+            Pin.prefs(this).edit().putBoolean("bgOff", !on).apply();
+            if (on) BackgroundService.start(this); else BackgroundService.stop(this);
+            BackgroundService.refresh(this, true);
+            return;
+        }
         if (!name.equals("bubble") && !name.equals("wakeBg")) return;
         Pin.prefs(this).edit().putBoolean(name, on).apply();
         if (on && name.equals("wakeBg") && !has(Manifest.permission.RECORD_AUDIO))
@@ -481,6 +487,7 @@ public class MainActivity extends Activity {
             return new JSONObject()
                     .put("bubble", Pin.prefs(this).getBoolean("bubble", false))
                     .put("wakeBg", Pin.prefs(this).getBoolean("wakeBg", false))
+                    .put("bg", !Pin.prefs(this).getBoolean("bgOff", false))
                     .put("overlay", Bubble.allowed(this))
                     .put("mic", has(Manifest.permission.RECORD_AUDIO)).toString();
         } catch (Exception e) {
