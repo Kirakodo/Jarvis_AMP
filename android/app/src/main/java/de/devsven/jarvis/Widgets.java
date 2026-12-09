@@ -149,7 +149,7 @@ public final class Widgets {
                         .putExtra("cmd", id);
                 return PendingIntent.getBroadcast(c, 30 + id.charAt(3), i, FLAGS);
             }
-            case "chat": return open(c, "chat", "/?tab=chat");  // nur den Chat öffnen, ohne Tastatur
+            case "chat": return open(c, "chat", "/?tab=chat&act=chatonly");  // nur die Unterhaltung als Vollbild, ohne Tastatur
             case "type": return open(c, "type", "/?tab=chat&act=type");
             case "listen": return open(c, "listen", "/?tab=chat&act=listen");
             case "tiles": return open(c, "tiles", "/?tab=tiles");

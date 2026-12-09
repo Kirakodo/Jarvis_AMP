@@ -77,8 +77,16 @@ public class BackgroundService extends Service {
         new Handler(Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 600);
     }
 
+    /** Schalter „Im Hintergrund“ (HUD Mehr): aus = kein Dienst, kein Kreis, kein Wachwort, nichts läuft, wenn die App zu ist. */
+    static boolean off(Context c) { return Pin.prefs(c).getBoolean("bgOff", false); }
+
+    static void stop(Context c) {
+        try { c.stopService(new Intent(c, BackgroundService.class)); } catch (Exception ignored) {}
+    }
+
     static void start(Context c) {
         if (Pin.prefs(c).getBoolean("quit", false)) return;
+        if (off(c)) return;
         if (Pin.base(c).isEmpty() || Pin.prefs(c).getString("device", "").isEmpty()) return;
         try {
             c.startForegroundService(new Intent(c, BackgroundService.class));
@@ -90,6 +98,7 @@ public class BackgroundService extends Service {
     /** Einstellungen neu anwenden (Kreis, Wachwort). fromApp = die App ist gerade sichtbar (nur dann darf das Mikro starten). */
     static void refresh(Context c, boolean fromApp) {
         if (Pin.base(c).isEmpty() || MainActivity.quitting || Pin.prefs(c).getBoolean("quit", false)) return;
+        if (off(c)) { stop(c); return; }
         try {
             c.startForegroundService(new Intent(c, BackgroundService.class).setAction(REFRESH).putExtra("fromApp", fromApp));
         } catch (Exception ignored) {}

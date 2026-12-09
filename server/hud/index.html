@@ -888,6 +888,49 @@
   body.mobile.typing [data-panel="core"], body.mobile.typing .m-nav, body.mobile.typing .m-mic { display: none !important; }
   body.mobile.typing #grid { padding-bottom: 6px; }
   body.mobile.typing [data-panel="chat"] .panel-head .small-btn { display: none; }
+  /* Nur Unterhaltung (Widget "Chat"): Vollbild-Chat, ruhig wie ein Assistent – dunkle Fläche, Begrüßung in der Mitte,
+     runde Eingabeleiste unten mit +, Mikro und Live. Alles in Jarvis-Farben. */
+  .co-btn, .co-in, .co-hero { display: none; }
+  body.mobile.chatonly > header, body.mobile.chatonly [data-panel="core"], body.mobile.chatonly .m-nav, body.mobile.chatonly .m-mic,
+  body.mobile.chatonly .ticker { display: none !important; }
+  body.mobile.chatonly { background: radial-gradient(130% 60% at 50% 110%, rgba(34,211,238,.42), rgba(20,70,140,.35) 40%, transparent 75%), #02050a !important; }
+  body.mobile.chatonly::before, body.mobile.chatonly::after { display: none !important; }
+  body.mobile.chatonly #grid { padding: calc(4px + env(safe-area-inset-top)) 0 0 !important; background: none !important; }
+  body.mobile.chatonly [data-panel="chat"] { padding-bottom: 0; background: none !important; border: none !important; box-shadow: none !important; }
+  body.mobile.chatonly [data-panel="chat"]::before, body.mobile.chatonly [data-panel="chat"]::after { display: none !important; }
+  body.mobile.chatonly [data-panel="chat"] .panel-head { border: none; background: none; padding: 8px 12px; }
+  body.mobile.chatonly [data-panel="chat"] .panel-head .title { font-size: 0; }
+  body.mobile.chatonly [data-panel="chat"] .panel-head .title::after { content: "J.A.R.V.I.S"; font: 600 15px var(--display); letter-spacing: .22em; color: var(--text); }
+  body.mobile.chatonly [data-panel="chat"] .panel-head .title .i, body.mobile.chatonly [data-panel="chat"] .drag-handle,
+  body.mobile.chatonly [data-panel="chat"] .panel-head .small-btn:not(.co-btn) { display: none; }
+  body.mobile.chatonly .co-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0;
+    border-radius: 50%; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); font-size: 16px; }
+  body.mobile.chatonly .co-x { order: -1; margin-right: 6px; }
+  body.mobile.chatonly .messages { padding: 10px 16px 18px; }
+  body.mobile.chatonly .msg { border: none; font-size: 16.5px; line-height: 1.55; }
+  body.mobile.chatonly .msg.bot { background: none; padding-left: 2px; max-width: 100%; }
+  body.mobile.chatonly .msg.user { background: rgba(34,211,238,.14); border-radius: 20px 20px 6px 20px; padding: 10px 16px; }
+  body.mobile.chatonly .messages.co-empty .msg.greet, body.mobile.chatonly .messages.co-empty .empty-chat { display: none; }
+  body.mobile.chatonly .messages.co-empty .co-hero { display: flex; }
+  .co-hero { flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 22px; text-align: center; padding: 0 22px 8vh; }
+  .co-hero svg { width: 64px; height: 64px; filter: drop-shadow(0 0 14px rgba(34,211,238,.55)); }
+  .co-hero h2 { margin: 0; font: 500 30px/1.25 var(--sans, inherit); color: var(--text); letter-spacing: .01em; }
+  .co-hero h2 span { background: linear-gradient(90deg, #7DF9FF, #22D3EE 45%, #60A5FA); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  body.mobile.chatonly .attach-bar { margin: 0 14px; }
+  body.mobile.chatonly .composer { margin: 0 12px calc(12px + env(safe-area-inset-bottom)); padding: 6px 6px 6px 8px; gap: 4px; align-items: center;
+    border: 1px solid rgba(34,211,238,.22); border-radius: 30px; background: rgba(16,24,36,.92); box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  body.mobile.chatonly .composer textarea { background: none; border: none; box-shadow: none; padding: 12px 6px; min-height: 0; font-size: 17px; }
+  body.mobile.chatonly .composer .clip-btn { display: none; }
+  body.mobile.chatonly .co-in { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 44px; height: 44px;
+    border-radius: 50%; border: none; background: none; color: var(--text); padding: 0; }
+  body.mobile.chatonly .co-in .i { width: 24px; height: 24px; }
+  body.mobile.chatonly .co-live { width: 50px; height: 50px; background: radial-gradient(circle at 50% 35%, rgba(34,211,238,.55), rgba(14,60,110,.95));
+    border: 1px solid rgba(125,249,255,.5); box-shadow: 0 0 18px rgba(34,211,238,.35); }
+  body.mobile.chatonly .co-live.on { animation: mpulse2 1.6s infinite; border-color: #7DF9FF; }
+  @keyframes mpulse2 { 50% { box-shadow: 0 0 30px rgba(125,249,255,.7); } }
+  body.mobile.chatonly .co-mic.rec { color: var(--bad); }
+  body.mobile.chatonly .composer .send-btn { width: 50px; height: 50px; border-radius: 50%; flex: 0 0 auto; }
+  body.mobile.chatonly .composer:not(.has-text) .send-btn, body.mobile.chatonly .composer.has-text .co-live { display: none; }
   .confirm-bar { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 64; display: flex; gap: 10px; align-items: center;
     background: #0b1d2c; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; box-shadow: 0 10px 40px rgba(0,0,0,.6); max-width: 92vw; }
   .confirm-bar span { font-size: 14px; }
@@ -1411,6 +1454,7 @@
   <div class="m-chips">
     <button data-mact="awake"><svg class="i"><use href="#i-sun"/></svg><span id="m-awake-l">Display an</span></button>
     <button data-mact="bubble" hidden><svg class="i"><use href="#i-mini"/></svg><span id="m-bubble-l">Kreis</span></button>
+    <button data-mact="bgsvc" hidden><svg class="i"><use href="#i-bolt"/></svg><span id="m-bgsvc-l">Im Hintergrund</span></button>
     <button data-mact="wakebg" hidden><svg class="i"><use href="#i-mic"/></svg><span id="m-wakebg-l">Wachwort im Hintergrund</span></button>
     <button data-mact="full"><svg class="i"><use href="#i-expand"/></svg>Vollbild</button>
     <button data-mact="install"><svg class="i"><use href="#i-phone"/></svg>Als App</button>
@@ -1668,11 +1712,16 @@
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-chat"/></svg>Unterhaltung</span>
       <button class="small-btn" data-act="clear">Leeren</button>
       <button class="small-btn" data-act="export">Exportieren</button>
+      <button class="small-btn co-btn co-new" data-act="clear" title="Neue Unterhaltung"><svg class="i"><use href="#i-plus"/></svg></button>
+      <button class="small-btn co-btn co-x" data-act="chatonly-off" title="Ganze Ansicht">✕</button>
     </div>
     <div class="messages" id="messages"></div>
     <div class="attach-bar" id="attach-bar" hidden></div>
     <div class="composer">
+      <button class="co-in co-plus" data-act="task-pick" title="Dateien anhängen"><svg class="i"><use href="#i-plus"/></svg></button>
       <textarea id="input" placeholder="Nachricht an Jarvis…" title="Enter senden, Shift+Enter neue Zeile"></textarea>
+      <button class="co-in co-mic" id="co-mic" data-act="mic" title="Sprechen"><svg class="i"><use href="#i-mic"/></svg></button>
+      <button class="co-in co-live" id="co-live" data-act="co-live" title="Live: Jarvis hört dauerhaft zu (Wachwort)"><svg class="i"><use href="#i-wave"/></svg></button>
       <button class="clip-btn" data-act="task-pick" title="Dateien anhängen und Jarvis eine Aufgabe dazu geben. Er teilt sie in Gedanken auf (je Datei lesen und verarbeiten)"><svg class="i"><use href="#i-clip"/></svg></button>
       <button class="send-btn" id="btn-send" title="Senden"><svg class="i"><use href="#i-send"/></svg></button>
     </div>
@@ -3752,18 +3801,33 @@ function renderMarkdown(src) {
   return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${blocks[i]}</code></pre>`);
 }
 function msgEl(m) {
-  const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "");
+  const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "") + (m.greet ? " greet" : "");
   el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${m.via ? " · " + escapeHtml(m.via) : ""}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
   el.querySelector(".content").innerHTML = m.role === "user" ? escapeHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
   if (m.files && m.files.length) el.querySelector(".content").insertAdjacentHTML("beforeend", `<div class="att-hint">📎 ${m.files.map(f => escapeHtml(f.name)).join(", ")}</div>`);
   if (m.task && typeof THOUGHTS !== "undefined") el.insertBefore(THOUGHTS.box(m.task, false), el.firstChild);
   el._msg = m; return el;
 }
+/* Chat-Vollbild: leere Unterhaltung -> Jarvis-Kern und Begrüßung in der Mitte */
+function coHero(box) {
+  box = box || $("#messages"); if (!box) return;
+  const empty = !history.some(m => !m.greet && !m.error) && !(typeof THOUGHTS !== "undefined" && THOUGHTS.liveEl);
+  box.classList.toggle("co-empty", empty);
+  let h = box.querySelector(".co-hero");
+  if (!empty) { if (h) h.remove(); return; }
+  if (!h) { h = document.createElement("div"); h.className = "co-hero"; box.appendChild(h); }
+  const hr = new Date().getHours(), gruss = hr < 5 ? "Noch wach" : hr < 11 ? "Guten Morgen" : hr < 18 ? "Hallo" : "Guten Abend";
+  const t = typeof TITLE !== "undefined" && TITLE ? TITLE : "Sir";
+  h.innerHTML = `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="co-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7DF9FF"/><stop offset=".55" stop-color="#22D3EE"/><stop offset="1" stop-color="#60A5FA"/></linearGradient></defs>
+    <circle cx="32" cy="32" r="29" fill="none" stroke="url(#co-g)" stroke-width="3" stroke-dasharray="30 6 12 6"/><circle cx="32" cy="32" r="19" fill="none" stroke="url(#co-g)" stroke-width="1.6" opacity=".8"/><circle cx="32" cy="32" r="8" fill="url(#co-g)"/></svg>
+    <h2>${gruss} ${escapeHtml(t)},<br><span>womit darf ich helfen?</span></h2>`;
+}
 function renderMessages() {
   const box = $("#messages"); if (!box) return; box.innerHTML = "";
   if (!history.length) box.innerHTML = '<div class="empty-chat">Hallo! Frag mich etwas: tippen oder auf das Mikrofon drücken.</div>';
   history.forEach(m => box.appendChild(msgEl(m)));
   if (typeof THOUGHTS !== "undefined" && THOUGHTS.liveEl) { const e = box.querySelector(".empty-chat"); if (e) e.remove(); box.appendChild(THOUGHTS.liveEl); }
+  coHero(box);
   box.scrollTop = box.scrollHeight;
 }
 const nowTime = () => new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -3873,7 +3937,7 @@ function setSendState(busy) {
   const b = $("#btn-send"); if (!b) return; b.classList.toggle("stop", busy); b.title = busy ? "Stoppen" : "Senden";
   b.innerHTML = `<svg class="i"><use href="#i-${busy ? "stop" : "send"}"/></svg>`;
 }
-function autoGrow() { const t = $("#input"); if (!t) return; t.style.height = "40px"; t.style.height = Math.min(140, t.scrollHeight) + "px"; }
+function autoGrow() { const t = $("#input"); if (!t) return; t.style.height = "40px"; t.style.height = Math.min(140, t.scrollHeight) + "px"; t.closest(".composer")?.classList.toggle("has-text", !!t.value.trim()); }
 
 /* ================= Sprachausgabe ================= */
 let voices = [];
@@ -4869,6 +4933,8 @@ document.addEventListener("click", e => {
   else if (act === "copy") { navigator.clipboard.writeText(b.closest(".msg")._msg.content); toast("Kopiert"); }
   else if (act === "say") speak(b.closest(".msg")._msg.content);
   else if (act === "mic") toggleMic();
+  else if (act === "chatonly-off") document.body.classList.remove("chatonly");
+  else if (act === "co-live") setWake(!wake.on).then(() => $("#co-live")?.classList.toggle("on", !!wake.on));
   else if (act === "wake") setWake(!wake.on);
   else if (act === "listen") LISTEN.toggle();
   else if (act === "listen-stop") LISTEN.stop();
@@ -5002,6 +5068,7 @@ applyMobile(); addEventListener("resize", applyMobile);
 /* Untere Leiste: Reiter "Jarvis" (Kern + Unterhaltung) und "Kacheln" (alle eingeschalteten Kacheln) */
 function setMobileTab(tab) {
   document.body.classList.toggle("m-tiles", tab === "tiles");
+  if (tab === "tiles") document.body.classList.remove("chatonly");
   document.querySelectorAll("#m-nav [data-mtab]").forEach(b => b.classList.toggle("on", b.dataset.mtab === tab));
   sessionStorage.setItem("jarvis.mtab", tab);
   if (tab === "tiles") {
@@ -5166,6 +5233,7 @@ document.addEventListener("click", e => {
   else if (a === "install") installApp();
   else if (a === "doc") $("#doc-pick").click();
   else if (a === "bubble") APPF.toggle("bubble");
+  else if (a === "bgsvc") APPF.toggle("bg");
   else if (a === "wakebg") APPF.toggle("wakeBg");
   else if (a === "screen" && APPF.ok()) {
     alertBox("Bildschirm zeigen", ["Den <b>schwebenden Jarvis-Kreis</b> einschalten (Mehr → Kreis).", "In der App, um die es geht, auf den Kreis tippen → <b>Bildschirm zeigen</b>.", "Android fragt einmal: <b>Jetzt starten</b>.", "Jarvis bekommt ein Bild des Bildschirms und antwortet darauf."]);
@@ -5197,6 +5265,7 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
     else if (act === "type") { setMobileTab("chat"); const i = $("#input"); if (i && !i.closest("[hidden]")) i.focus(); }  // Widget "Tippen"
     else if (act === "listen") { if (typeof LISTEN !== "undefined" && LISTEN.toggle) LISTEN.toggle(); }  // Widget "Zuhören"
     else if (act === "cam") { setMobileTab("tiles"); startMedia("cam"); }  // Widget "Kamera"
+    else if (act === "chatonly") { setMobileTab("chat"); document.body.classList.add("chatonly"); coHero(); $("#co-live")?.classList.toggle("on", !!wake.on); }  // Widget "Chat": nur die Unterhaltung
     if (START.get("run") && typeof runAct === "function") runAct(START.get("run"));  // Widget-Knopf: Funktion aus ACTS
     if (START.get("ask")) { setMobileTab("chat"); send(START.get("ask")); }  // Widget: Frage direkt stellen
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
@@ -5208,6 +5277,8 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
     if (START.get("shared") === "0") toast("Teilen hat nicht geklappt");
   }, 1200);
 }
+/* Chat-Vollbild: Senden-Knopf nur, wenn etwas im Feld steht (sonst Live-Knopf) */
+document.addEventListener("input", e => { if (e.target && e.target.id === "input") e.target.closest(".composer")?.classList.toggle("has-text", !!e.target.value.trim()); });
 /* Tippen am Handy: kompakte Ansicht, solange das Eingabefeld aktiv ist */
 document.addEventListener("focusin", e => {
   if (!document.body.classList.contains("mobile") || !e.target.closest(".composer")) return;
@@ -5226,12 +5297,15 @@ const APPF = {
   label() {
     const q = document.querySelector('#m-sheet [data-mact="quit"]'); if (q) q.hidden = !(window.JarvisApp && JarvisApp.quit);
     const on = this.ok(); document.querySelectorAll('#m-sheet [data-mact="bubble"], #m-sheet [data-mact="wakebg"]').forEach(b => b.hidden = !on);
+    const bg = document.querySelector('#m-sheet [data-mact="bgsvc"]'); if (bg) bg.hidden = !(on && "bg" in this.get());
     if (!on) return; const f = this.get();
     $("#m-bubble-l").textContent = "Kreis" + (f.bubble ? " ✓" : "");
     $("#m-wakebg-l").textContent = "Wachwort im Hintergrund" + (f.wakeBg ? " ✓" : "");
+    if ($("#m-bgsvc-l")) $("#m-bgsvc-l").textContent = "Im Hintergrund" + (f.bg ? " ✓" : "");
   },
   toggle(k) {
     const f = this.get(), on = !f[k]; JarvisApp.setFeature(k, on);
+    if (k === "bg") { toast(on ? "Jarvis läuft im Hintergrund weiter (Widgets, Kreis, Wachwort)" : "Im Hintergrund aus: Jarvis läuft nur, solange die App offen ist"); setTimeout(() => this.label(), 400); return; }
     toast(k === "bubble" ? (on ? "Kreis an: erscheint, wenn du Jarvis verlässt" : "Kreis aus")
       : (on ? "Wachwort im Hintergrund an. Kostet etwas Akku." : "Wachwort im Hintergrund aus"));
     setTimeout(() => this.label(), 400);
@@ -5261,12 +5335,13 @@ window.jarvisBack = () => {
   if (snap() !== before) return true;
   const ae = document.activeElement;
   if (document.body.classList.contains("typing") && ae && ae.blur) { ae.blur(); return true; }
+  if (document.body.classList.contains("chatonly")) { document.body.classList.remove("chatonly"); return true; }
   if (document.body.classList.contains("mobile") && document.body.classList.contains("m-tiles")) { setMobileTab("chat"); return true; }
   return false;
 };
 /* Android-App als Sprachassistent (Taste lange drücken): sofort zuhören */
 window.jarvisListen = () => { setMobileTab("chat"); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); };
-new MutationObserver(() => $("#m-mic").classList.toggle("rec", !!$("#btn-mic")?.classList.contains("rec")))
+new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"); $("#m-mic").classList.toggle("rec", r); $("#co-mic")?.classList.toggle("rec", r); })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
 /* ================= Autostart (nur am PC) ================= */
