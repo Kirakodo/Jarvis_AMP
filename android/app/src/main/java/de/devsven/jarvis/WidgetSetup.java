@@ -31,6 +31,8 @@ public class WidgetSetup extends Activity {
     private SharedPreferences p;
     private LinearLayout col;
     private int alpha, color, count, slot;
+    private boolean colorSet;
+    private String theme = "hud";
     private boolean title, border;
     private String tap;
     private final List<String> slots = new ArrayList<>();
@@ -53,6 +55,8 @@ public class WidgetSetup extends Activity {
             kind = Widgets.kindOf(this, id);
             alpha = Widgets.alpha(this, id);
             color = Widgets.accent(this, id);
+            colorSet = p.contains("w" + id + "_color");
+            theme = Widgets.themeSetting(this, id);
             title = Widgets.showTitle(this, id);
             border = Widgets.showBorder(this, id);
             count = Widgets.count(this, id);
@@ -83,6 +87,8 @@ public class WidgetSetup extends Activity {
         if (has) {
             section("Hintergrund");
             chips(Widgets.ALPHA_NAMES, indexOf(Widgets.ALPHAS, alpha, 1), i -> alpha = Widgets.ALPHAS[i]);
+            section("Farbthema");
+            themes();
             section("Farbe");
             colors();
             section(kind.equals(Widgets.BEFEHLE) ? "Beschriftung" : kind.equals(Widgets.KLEIN) || kind.equals(Widgets.LEISTE) ? "Name „JARVIS“" : "Titelzeile");
@@ -170,8 +176,9 @@ public class WidgetSetup extends Activity {
         SharedPreferences.Editor e = p.edit();
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
             String w = "w" + id + "_";
-            e.putInt(w + "alpha", alpha).putInt(w + "color", color).putBoolean(w + "title", title).putBoolean(w + "border", border)
+            e.putInt(w + "alpha", alpha).putString(w + "theme", theme).putBoolean(w + "title", title).putBoolean(w + "border", border)
                     .putInt(w + "count", count).putString(w + "tap", tap == null ? "mic" : tap);
+            if (colorSet) e.putInt(w + "color", color); else e.remove(w + "color");
             if (!slots.isEmpty()) e.putString(w + "buttons", String.join(",", slots));
         }
         for (int i = 0; i < 3; i++) {
@@ -251,6 +258,57 @@ public class WidgetSetup extends Activity {
         col.addView(f);
     }
 
+    /** Farbthemen wie im HUD: dunkler Verlauf als Kreis, Rand in der Themenfarbe. "Wie HUD" folgt dem HUD-Designer. */
+    private void themes() {
+        Flow f = new Flow(this, dp(10));
+        List<View> all = new ArrayList<>();
+        String[] ids = new String[Widgets.THEMES.length + 1];
+        ids[0] = "hud";
+        System.arraycopy(Widgets.THEMES, 0, ids, 1, Widgets.THEMES.length);
+        TextView label = text("", 13, Hud.MUTED);
+        for (String t : ids) {
+            View v = new View(this);
+            v.setLayoutParams(new ViewGroup.LayoutParams(dp(40), dp(40)));
+            v.setTag(t);
+            v.setContentDescription(themeName(t));
+            themeDot(v, t, t.equals(theme));
+            v.setOnClickListener(x -> {
+                theme = t; colorSet = false;
+                for (View o : all) themeDot(o, (String) o.getTag(), o.getTag().equals(t));
+                label.setText(themeName(t));
+                if (colorViews != null) for (View o : colorViews) dot(o, (Integer) o.getTag(), false);
+            });
+            all.add(v);
+            f.addView(v);
+        }
+        col.addView(f);
+        label.setText(themeName(theme));
+        label.setPadding(0, dp(6), 0, 0);
+        col.addView(label);
+    }
+
+    private String themeName(String t) {
+        if ("hud".equals(t)) return "Wie im HUD (" + Widgets.THEME_NAMES[themeIndex(Widgets.hudTheme(this))] + ")";
+        return Widgets.THEME_NAMES[themeIndex(t)];
+    }
+
+    private static int themeIndex(String t) {
+        for (int i = 0; i < Widgets.THEMES.length; i++) if (Widgets.THEMES[i].equals(t)) return i;
+        return 0;
+    }
+
+    private void themeDot(View v, String t, boolean on) {
+        int i = themeIndex("hud".equals(t) ? Widgets.hudTheme(this) : t);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, Widgets.THEME_BG[i]);
+        g.setShape(GradientDrawable.OVAL);
+        int acc = Widgets.THEME_ACCENTS[i];
+        g.setStroke(dp(on ? 3 : 2), on ? Color.WHITE : acc);
+        v.setBackground(g);
+        v.setAlpha("hud".equals(t) && !on ? 0.85f : 1f);
+    }
+
+    private List<View> colorViews;
+
     private void colors() {
         Flow f = new Flow(this, dp(10));
         List<View> all = new ArrayList<>();
@@ -259,15 +317,16 @@ public class WidgetSetup extends Activity {
             View v = new View(this);
             v.setContentDescription(Widgets.COLOR_NAMES[i]);
             v.setLayoutParams(new ViewGroup.LayoutParams(dp(34), dp(34)));
-            dot(v, c, c == color);
+            dot(v, c, colorSet && c == color);
             v.setOnClickListener(x -> {
-                color = c;
+                color = c; colorSet = true;
                 for (View o : all) dot(o, (Integer) o.getTag(), (Integer) o.getTag() == c);
             });
             v.setTag(c);
             all.add(v);
             f.addView(v);
         }
+        colorViews = all;
         col.addView(f);
     }
 
