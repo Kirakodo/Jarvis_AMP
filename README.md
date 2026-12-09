@@ -319,6 +319,12 @@ Das Skript richtet auch den **Umschalter** ein (kleiner Systemdienst `jarvis-and
 Android-Version und die Bildschirmgröße umstellen, ohne dass du wieder root brauchst. Wer das Skript vor dieser Version
 ausgeführt hat: einmal **Update** in AMP klicken und den Befehl aus Schritt 2 noch einmal ausführen (Apps und Daten bleiben).
 
+**Mehrere Handys (bis 5):** Oben im Fenster wählst du das Handy, unter *Einrichten → Handys* legst du neue an (eigene Android-Version,
+eigener Name), schaltest sie aus und ein, setzt sie zurück oder löschst sie. Jedes Handy hat eigene Apps, Daten, Bildschirm und Tests.
+**Zurücksetzen** löscht alle Apps, Daten, Einstellungen und Testberichte genau dieses Handys (alle Versionen) und startet es frisch, die anderen
+bleiben unverändert. Jedes Handy braucht etwa 1,5–2 GB Arbeitsspeicher. Für weitere Handys das Einrichtungs-Skript einmal neu ausführen
+(es legt je Handy eigene binder-Geräte an; laufende Handys starten dabei einmal neu).
+
 **Fenster „Android“** (Funktionen → Android, oder „Zeig mir das Android-Handy“):
 - *Bildschirm*: wie ein echter Bildschirm. Live-Video (bis 30 Bilder/s, über scrcpy), Finger = Maus: klicken, halten, ziehen und wischen
   gehen direkt. Mausrad = scrollen, Rechtsklick = zurück. Ins Bild klicken und mit der PC-Tastatur schreiben (auch Strg+V).
@@ -343,6 +349,9 @@ ausgeführt hat: einmal **Update** in AMP klicken und den Befehl aus Schritt 2 n
 - „Starte einen Zufallstest mit Einstellungen für 2 Stunden“, „Starte den Android-Test Beispiel“
 - „Wie läuft der Android-Test?“, „Stopp den Android-Test“
 - „Stell das Android-Handy auf Android 14“
+- „Erstelle ein neues Android-Handy mit Android 14“, „Welche Android-Handys gibt es?“, „Wechsle zu Handy 2“
+- „Öffne DHL auf Handy 2“, „Starte einen Zufallstest mit DHL auf Handy 3“, „Schalte Handy 3 aus“
+- „Setze Handy 2 endgültig zurück“, „Lösche Android-Handy 3 endgültig“
 
 Jarvis öffnet die App, liest den Text der Oberfläche und macht ein Bildschirmfoto, die KI (Bild-Modell oder externe KI) beantwortet die Frage.
 Im Gespräch kann Jarvis das Handy auch selbst bedienen (Werkzeuge „android_…“, Gruppe Android-Handy unter Werkzeuge → Freigaben).

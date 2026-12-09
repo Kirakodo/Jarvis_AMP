@@ -1490,7 +1490,8 @@ async def _forward_services(request: Request, call_next):
     if request.url.path in ("/j/chat/stream", "/j/android/stream"):  # Stueck fuer Stueck durchreichen (nicht erst sammeln)
         c = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=180.0), verify=_backend_verify())
         try:
-            up = await c.send(c.build_request(request.method, PREFS_UPSTREAM + request.url.path, content=await request.body(), headers=headers),
+            up = await c.send(c.build_request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
+                                              content=await request.body(), headers=headers),
                               stream=True)
         except httpx.HTTPError:
             await c.aclose()
@@ -19682,8 +19683,28 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Spotify-Verbindung
 # Alles geht auch per Sprache und als Werkzeug für den Agenten, ohne Fenster.
 # =====================================================================
 ANDROID_DEFAULT_ADDR = os.environ.get("JARVIS_ANDROID_ADDR", "jarvis-android:5555, 127.0.0.1:5555, 172.17.0.1:5555")
-_and_state: dict = {"serial": "", "t": 0.0, "size": None, "err": ""}
-_and_lock = asyncio.Lock()
+ANDROID_MAX = 5   # bis zu 5 Handys (Handy 1 = jarvis-android, Handy N = jarvis-android-N auf Port 5554+N)
+import contextvars as _contextvars  # noqa: E402
+_and_hv: _contextvars.ContextVar = _contextvars.ContextVar("jarvis_android_handy", default=0)  # 0 = das gewählte Handy
+_and_states: dict = {}
+_and_locks: dict = {}
+
+
+def _and_n() -> int:
+    """Nummer des Handys, um das es gerade geht (Anfrage ?h=N, Werkzeug handy=N, „auf Handy 2“), sonst das gewählte."""
+    n = _and_hv.get() or (_kv_get("android", {}) or {}).get("aktiv") or 1
+    try:
+        return max(1, min(ANDROID_MAX, int(n)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _and_st() -> dict:
+    return _and_states.setdefault(_and_n(), {"serial": "", "t": 0.0, "size": None, "err": ""})
+
+
+def _and_lk() -> asyncio.Lock:
+    return _and_locks.setdefault(_and_n(), asyncio.Lock())
 
 
 class AndroidError(RuntimeError):
@@ -19692,7 +19713,12 @@ class AndroidError(RuntimeError):
 
 def _and_conf() -> dict:
     c = _kv_get("android", {}) or {}
-    return {"adressen": str(c.get("adressen") or ANDROID_DEFAULT_ADDR), "namen": dict(c.get("namen") or {})}
+    n = _and_n()
+    if n == 1:
+        addr = str(c.get("adressen") or ANDROID_DEFAULT_ADDR)
+    else:
+        addr = str((c.get("adressen_h") or {}).get(str(n)) or f"jarvis-android-{n}:5555, 127.0.0.1:{5554 + n}, 172.17.0.1:{5554 + n}")
+    return {"adressen": addr, "namen": dict(c.get("namen") or {}), "handy": n}
 
 
 def _and_save(**kw) -> None:
@@ -19732,14 +19758,14 @@ async def _adb_raw(args: list[str], timeout: float = 30.0, serial: str = "") -> 
 
 async def and_connect(force: bool = False) -> str:
     """Verbindet ADB mit dem Android-Handy (erste Adresse, die antwortet). Gibt die Seriennummer zurück."""
-    async with _and_lock:
-        if _and_state["serial"] and not force and time.time() - _and_state["t"] < 20:
-            return _and_state["serial"]
-        if _and_state["serial"] and not force:
-            rc, out, _ = await _adb_raw(["get-state"], 8, _and_state["serial"])
+    async with _and_lk():
+        if _and_st()["serial"] and not force and time.time() - _and_st()["t"] < 20:
+            return _and_st()["serial"]
+        if _and_st()["serial"] and not force:
+            rc, out, _ = await _adb_raw(["get-state"], 8, _and_st()["serial"])
             if rc == 0 and b"device" in out:
-                _and_state["t"] = time.time()
-                return _and_state["serial"]
+                _and_st()["t"] = time.time()
+                return _and_st()["serial"]
         errs = []
         for addr in [a.strip() for a in _and_conf()["adressen"].replace(";", ",").split(",") if a.strip()]:
             try:
@@ -19751,11 +19777,11 @@ async def and_connect(force: bool = False) -> str:
             if "connected" in txt and "cannot" not in txt and "failed" not in txt:
                 rc, st, _ = await _adb_raw(["get-state"], 8, addr)
                 if rc == 0 and b"device" in st:
-                    _and_state.update(serial=addr, t=time.time(), err="")
+                    _and_st().update(serial=addr, t=time.time(), err="")
                     return addr
                 txt = "verbunden, aber noch nicht bereit (startet Android gerade?)"
             errs.append(f"{addr}: {txt[:120]}")
-        _and_state.update(serial="", err="; ".join(errs))
+        _and_st().update(serial="", err="; ".join(errs))
         raise AndroidError("Das Android-Handy ist nicht erreichbar. Läuft der Redroid-Container auf dem Server? "
                            "(Einrichtung im Fenster „Android“ unter „Einrichten“.)")
 
@@ -19764,17 +19790,17 @@ async def and_shell(cmd: str, timeout: float = 30.0) -> str:
     s = await and_connect()
     rc, out, err = await _adb_raw(["shell", cmd], timeout, s)
     if rc != 0 and not out:
-        _and_state["t"] = 0
+        _and_st()["t"] = 0
         raise AndroidError((err.decode("utf-8", "replace").strip() or "ADB-Fehler")[:300])
     return out.decode("utf-8", "replace")
 
 
 async def and_size() -> tuple[int, int]:
-    if not _and_state.get("size"):
+    if not _and_st().get("size"):
         txt = await and_shell("wm size", 10)
         m = _re.findall(r"(\d+)x(\d+)", txt)
-        _and_state["size"] = (int(m[-1][0]), int(m[-1][1])) if m else (720, 1280)
-    return _and_state["size"]
+        _and_st()["size"] = (int(m[-1][0]), int(m[-1][1])) if m else (720, 1280)
+    return _and_st()["size"]
 
 
 async def and_screen(maxw: int = 720, quality: int = 70) -> tuple[bytes, str]:
@@ -19785,7 +19811,7 @@ async def and_screen(maxw: int = 720, quality: int = 70) -> tuple[bytes, str]:
     try:
         from PIL import Image  # optional, macht das Bild kleiner
         im = Image.open(io.BytesIO(out)).convert("RGB")
-        _and_state["size"] = im.size
+        _and_st()["size"] = im.size
         if maxw and im.width > maxw:
             im = im.resize((maxw, round(im.height * maxw / im.width)))
         buf = io.BytesIO()
@@ -20069,10 +20095,20 @@ async def _and_call(fn, *a, **kw) -> dict:
 
 
 # ---------------- Android: Schnittstellen für das Fenster ----------------
+@app.middleware("http")
+async def _and_pick_handy(request: Request, call_next):
+    """/j/android/…?h=N: alles in dieser Anfrage betrifft Handy N (ohne h: das gewählte Handy)."""
+    if request.url.path.startswith("/j/android") and not PREFS_UPSTREAM:
+        h = request.query_params.get("h", "")
+        _and_hv.set(int(h) if h.isdigit() and 1 <= int(h) <= ANDROID_MAX else _and_n())
+    return await call_next(request)
+
+
 @app.get("/j/android")
 async def android_status():
     out = {"adb": bool(_adb_path()), "adressen": _and_conf()["adressen"], "namen": _and_conf()["namen"], "verbunden": False, "setup_url":
-           "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh"}
+           "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/android/redroid-setup.sh",
+           "handy": _and_n(), "handys": and_handys(), "multi": _and_multi(), "max": ANDROID_MAX}
     try:
         out["serial"] = await and_connect()
         out["verbunden"] = True
@@ -20081,7 +20117,7 @@ async def android_status():
         out["groesse"] = list(await and_size())
     except AndroidError as exc:
         out["fehler"] = str(exc)
-        out["details"] = _and_state.get("err", "")
+        out["details"] = _and_st().get("err", "")
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
@@ -20089,8 +20125,13 @@ async def android_status():
 async def android_settings(request: Request):
     d = await request.json()
     if "adressen" in d:
-        _and_save(adressen=str(d.get("adressen") or "").strip()[:500])
-        _and_state.update(serial="", t=0, size=None)
+        if _and_n() == 1:
+            _and_save(adressen=str(d.get("adressen") or "").strip()[:500])
+        else:
+            ah = dict((_kv_get("android", {}) or {}).get("adressen_h") or {})
+            ah[str(_and_n())] = str(d.get("adressen") or "").strip()[:500]
+            _and_save(adressen_h=ah)
+        _and_st().update(serial="", t=0, size=None)
     if isinstance(d.get("namen"), dict):
         _and_save(namen={str(k)[:200]: str(v)[:80] for k, v in d["namen"].items() if v})
     return JSONResponse({"ok": True})
@@ -20177,7 +20218,7 @@ async def android_reboot():
     async def _f():
         s = await and_connect()
         await _adb_raw(["reboot"], 20, s)
-        _and_state.update(serial="", t=0)
+        _and_st().update(serial="", t=0)
         return {"ok": True}
     return JSONResponse(await _and_call(_f))
 
@@ -20308,11 +20349,11 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy per 
         frage = (m.group(2) or "").strip()
         if app_name and not _re.search(r"\b(kamera|welt|kalender|gedächtnis|wetter|termin)\b", app_name.lower()):
             a = None
-            if _and_state["serial"] or time.time() - _and_state.get("fail_t", 0) > 300:
+            if _and_st()["serial"] or time.time() - _and_st().get("fail_t", 0) > 300:
                 try:
                     a = await _and_find_app(re_and_strip(app_name), system=False)
                 except AndroidError:
-                    _and_state["fail_t"] = time.time()
+                    _and_st()["fail_t"] = time.time()
             if a:
                 r = await _and_call(and_ask, a["paket"], frage or t)
                 return say(r.get("fehler") or r["antwort"])
@@ -20328,9 +20369,17 @@ def re_and_strip(s: str) -> str:
 # Der HUD-Server reicht das Video als eigenen Datenstrom an den Browser (WebCodecs) und Eingaben direkt weiter.
 # Geht das nicht (alter Browser, Fehler), nimmt das Fenster wie bisher Bildschirmfotos.
 SCRCPY_VERSION = "3.3.4"
-_sc: dict = {"proc": None, "video": None, "ctl": None, "task": None, "subs": set(), "codec": 0, "w": 0, "h": 0, "config": b"",
-             "err": "", "idle": 0.0, "port": 0}
-_sc_lock = asyncio.Lock()
+_scs: dict = {}        # je Handy ein Video-Dienst
+_sc_locks: dict = {}
+
+
+def _scg() -> dict:
+    return _scs.setdefault(_and_n(), {"proc": None, "video": None, "ctl": None, "task": None, "subs": set(), "codec": 0, "w": 0, "h": 0,
+                                      "config": b"", "err": "", "idle": 0.0, "port": 0})
+
+
+def _sc_lk() -> asyncio.Lock:
+    return _sc_locks.setdefault(_and_n(), asyncio.Lock())
 
 
 def _scrcpy_jar() -> str:
@@ -20345,30 +20394,31 @@ def _scrcpy_jar() -> str:
 
 async def _sc_stop() -> None:
     for k in ("video", "ctl"):
-        w = _sc.get(k)
+        w = _scg().get(k)
         if w:
             try:
                 w[1].close()
             except Exception:  # noqa: BLE001
                 pass
-        _sc[k] = None
-    p = _sc.get("proc")
+        _scg()[k] = None
+    p = _scg().get("proc")
     if p and p.returncode is None:
         try:
             p.kill()
         except ProcessLookupError:
             pass
-    _sc.update(proc=None, config=b"", w=0, h=0)
-    t = _sc.get("task")
+    _scg().update(proc=None, config=b"", w=0, h=0)
+    t = _scg().get("task")
     if t and not t.done() and t is not asyncio.current_task():
         t.cancel()
-    _sc["task"] = None
+    _scg()["task"] = None
 
 
 async def _sc_start() -> None:
     """Startet den scrcpy-Server auf dem Handy und verbindet Video + Steuerung (nur einmal, für alle Zuschauer)."""
-    async with _sc_lock:
-        if _sc["proc"] and _sc["proc"].returncode is None and _sc["video"] and _sc["ctl"]:
+    _and_hv.set(_and_n())   # Handy-Nummer festhalten: Lesen/Steuern bleiben bei diesem Handy
+    async with _sc_lk():
+        if _scg()["proc"] and _scg()["proc"].returncode is None and _scg()["video"] and _scg()["ctl"]:
             return
         await _sc_stop()
         jar = _scrcpy_jar()
@@ -20390,12 +20440,12 @@ async def _sc_start() -> None:
                 f"scid={scid:08x}", "log_level=warn", "tunnel_forward=true", "audio=false", "control=true", "cleanup=true",
                 "send_device_meta=false", "video_codec=h264", "max_size=1080", "max_fps=30", "video_bit_rate=4000000",
                 "power_off_on_close=false", "clipboard_autosync=false"]
-        _sc["proc"] = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-        _sc["port"] = port
+        _scg()["proc"] = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _scg()["port"] = port
         video = None
         for _ in range(40):  # bis der Server auf dem Handy lauscht (erstes Byte = Lebenszeichen)
             await asyncio.sleep(0.25)
-            if _sc["proc"].returncode is not None:
+            if _scg()["proc"].returncode is not None:
                 break
             try:
                 r, w = await asyncio.open_connection("127.0.0.1", port)
@@ -20409,16 +20459,16 @@ async def _sc_start() -> None:
                 pass
         if not video:
             err = b""
-            if _sc["proc"].returncode is not None and _sc["proc"].stderr:
-                err = await _sc["proc"].stderr.read()
+            if _scg()["proc"].returncode is not None and _scg()["proc"].stderr:
+                err = await _scg()["proc"].stderr.read()
             await _sc_stop()
             raise AndroidError("Der Video-Dienst startet nicht" + (": " + err.decode("utf-8", "replace").strip()[-200:] if err else "."))
         r, w = await asyncio.open_connection("127.0.0.1", port)
-        _sc["ctl"] = (r, w)
-        _sc["video"] = video
+        _scg()["ctl"] = (r, w)
+        _scg()["video"] = video
         meta = await asyncio.wait_for(video[0].readexactly(12), 15)
-        _sc["codec"], _sc["w"], _sc["h"] = int.from_bytes(meta[:4], "big"), int.from_bytes(meta[4:8], "big"), int.from_bytes(meta[8:], "big")
-        _sc["task"] = asyncio.create_task(_sc_reader())
+        _scg()["codec"], _scg()["w"], _scg()["h"] = int.from_bytes(meta[:4], "big"), int.from_bytes(meta[4:8], "big"), int.from_bytes(meta[8:], "big")
+        _scg()["task"] = asyncio.create_task(_sc_reader())
         asyncio.create_task(_sc_ctl_drain(r))
 
 
@@ -20432,7 +20482,7 @@ async def _sc_ctl_drain(r) -> None:  # Nachrichten vom Handy (z. B. Zwischenabla
 
 def _sc_pub(kind: int, data: bytes) -> None:
     pkt = bytes([kind]) + len(data).to_bytes(4, "big") + data
-    for q in list(_sc["subs"]):
+    for q in list(_scg()["subs"]):
         if q.qsize() > 60 and kind == 4:   # Zuschauer kommt nicht hinterher: bis zum nächsten Schlüsselbild nichts mehr
             q.need_key = True
             continue
@@ -20444,7 +20494,7 @@ def _sc_pub(kind: int, data: bytes) -> None:
 
 
 async def _sc_reader() -> None:
-    r = _sc["video"][0]
+    r = _scg()["video"][0]
     try:
         while True:
             head = await r.readexactly(12)
@@ -20452,26 +20502,26 @@ async def _sc_reader() -> None:
             size = int.from_bytes(head[8:], "big")
             data = await r.readexactly(size)
             if pts & (1 << 63):
-                _sc["config"] = data
+                _scg()["config"] = data
                 _sc_pub(2, data)
             elif pts & (1 << 62):
                 _sc_pub(3, data)
             else:
                 _sc_pub(4, data)
-            if not _sc["subs"] and time.time() - _sc["idle"] > 60:
+            if not _scg()["subs"] and time.time() - _scg()["idle"] > 60:
                 break   # niemand schaut mehr zu: Dienst auf dem Handy beenden (spart CPU)
     except (asyncio.IncompleteReadError, ConnectionError, OSError):
         pass
     except asyncio.CancelledError:
         return
-    for q in list(_sc["subs"]):
+    for q in list(_scg()["subs"]):
         q.put_nowait(b"")
-    _sc["task"] = None
+    _scg()["task"] = None
     await _sc_stop()
 
 
 def _sc_send(msg: bytes) -> bool:
-    c = _sc.get("ctl")
+    c = _scg().get("ctl")
     if not c:
         return False
     try:
@@ -20515,7 +20565,7 @@ def _sc_msg(ev: dict) -> bytes:
 
 async def _sc_idle_stop() -> None:
     await asyncio.sleep(65)
-    if not _sc["subs"] and time.time() - _sc["idle"] >= 60:
+    if not _scg()["subs"] and time.time() - _scg()["idle"] >= 60:
         await _sc_stop()
 
 
@@ -20528,11 +20578,11 @@ async def android_stream():
         return JSONResponse({"detail": str(exc)}, status_code=503)
     q: asyncio.Queue = asyncio.Queue()
     q.need_key = True
-    _sc["subs"].add(q)
-    info = _json.dumps({"codec": _sc["codec"], "w": _sc["w"], "h": _sc["h"]}).encode()
+    _scg()["subs"].add(q)
+    info = _json.dumps({"codec": _scg()["codec"], "w": _scg()["w"], "h": _scg()["h"]}).encode()
     q.put_nowait(bytes([1]) + len(info).to_bytes(4, "big") + info)
-    if _sc["config"]:
-        q.put_nowait(bytes([2]) + len(_sc["config"]).to_bytes(4, "big") + _sc["config"])
+    if _scg()["config"]:
+        q.put_nowait(bytes([2]) + len(_scg()["config"]).to_bytes(4, "big") + _scg()["config"])
     _sc_send(_sc_msg({"t": "reset"}))  # neues Schlüsselbild für den neuen Zuschauer
 
     async def gen():
@@ -20546,8 +20596,8 @@ async def android_stream():
                     break
                 yield pkt
         finally:
-            _sc["subs"].discard(q)
-            _sc["idle"] = time.time()
+            _scg()["subs"].discard(q)
+            _scg()["idle"] = time.time()
             asyncio.create_task(_sc_idle_stop())
     return StreamingResponse(gen(), media_type="application/octet-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
@@ -20557,7 +20607,7 @@ async def android_ctl(request: Request):
     """Eingaben vom Live-Bildschirm: {"ev": [{"t": "touch", "a": 0, "x", "y", "w", "h"}, {"t": "text", "s"}, {"t": "key", "k"} …]}"""
     d = await request.json()
     evs = d.get("ev") if isinstance(d.get("ev"), list) else [d]
-    if not _sc.get("ctl"):
+    if not _scg().get("ctl"):
         return JSONResponse({"fehler": "Live-Bildschirm nicht verbunden"}, status_code=409)
     ok = True
     for ev in evs[:200]:
@@ -20568,7 +20618,7 @@ async def android_ctl(request: Request):
         if m:
             ok = _sc_send(m) and ok
     try:
-        await _sc["ctl"][1].drain()
+        await _scg()["ctl"][1].drain()
     except Exception:  # noqa: BLE001
         ok = False
     return JSONResponse({"ok": ok})
@@ -20588,8 +20638,9 @@ ANDROID_SCREENS = [
 ]
 
 
-def _and_ctl_status() -> dict:
-    f = ANDROID_CTL_DIR / "status"
+def _and_ctl_status(n: int = 0) -> dict:
+    n = n or _and_n()
+    f = ANDROID_CTL_DIR / ("status" if n == 1 else f"status-{n}")
     out = {"installiert": ANDROID_CTL_DIR.is_dir() and os.access(ANDROID_CTL_DIR, os.W_OK)}
     try:
         for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -20619,11 +20670,151 @@ def and_ctl_apply(version: str = "", screen: str = "", w: int = 0, h: int = 0, d
     dpi = dpi or int(st.get("dpi") or 320)
     if not (320 <= w <= 2560 and 320 <= h <= 2560 and 120 <= dpi <= 640):
         return {"fehler": "Bildschirmgröße außerhalb des Bereichs (320–2560 Pixel, 120–640 dpi)."}
-    tmp = ANDROID_CTL_DIR / "request.tmp"
-    tmp.write_text(f"version={ver}\nwidth={w}\nheight={h}\ndpi={dpi}\nt={int(time.time())}\n", encoding="utf-8")
-    os.replace(tmp, ANDROID_CTL_DIR / "request")
-    _and_state.update(serial="", t=0, size=None)
-    return {"ok": True, "version": ver, "groesse": f"{w}×{h}", "dpi": dpi}
+    err = _and_ctl_write(_and_n(), f"action=start\nversion={ver}\nwidth={w}\nheight={h}\ndpi={dpi}\n")
+    if err:
+        return {"fehler": err}
+    _and_st().update(serial="", t=0, size=None)
+    return {"ok": True, "handy": _and_n(), "version": ver, "groesse": f"{w}×{h}", "dpi": dpi}
+
+
+def _and_multi() -> bool:
+    """Kann der Umschalter auf dem Server mehrere Handys? (Skript ab dieser Version)"""
+    return any(_and_ctl_status(i).get("multi") == "1" for i in range(1, ANDROID_MAX + 1))
+
+
+def _and_ctl_write(n: int, body: str) -> str:
+    """Auftrag für den Umschalter ablegen (Handy 1: request, sonst request-N). Gibt einen Fehlertext zurück oder ""."""
+    if n > 1 and not _and_multi():
+        return ("Für mehrere Handys muss das Einrichtungs-Skript auf dem Server einmal neu ausgeführt werden "
+                "(als root, Befehl im Fenster Android → Einrichten).")
+    try:
+        tmp = ANDROID_CTL_DIR / f"tmp.request-{n}"   # Name darf nicht mit "request" anfangen (der Umschalter wartet darauf)
+        tmp.write_text(body + f"t={int(time.time())}\n", encoding="utf-8")
+        os.replace(tmp, ANDROID_CTL_DIR / ("request" if n == 1 else f"request-{n}"))
+    except OSError as exc:
+        return f"Auftrag ging nicht: {exc}"[:200]
+    return ""
+
+
+def and_handys() -> list[dict]:
+    """Alle Handys: Nummer, Name, Zustand (running/working/stopped/error), Version, Größe. Handy 1 gibt es immer."""
+    c = _kv_get("android", {}) or {}
+    names = c.get("handy_namen") or {}
+    aktiv = int(c.get("aktiv") or 1)
+    out = []
+    for i in range(1, ANDROID_MAX + 1):
+        st = _and_ctl_status(i)
+        if i > 1 and not st.get("state"):
+            continue
+        out.append({"n": i, "name": str(names.get(str(i)) or f"Handy {i}"), "zustand": st.get("state") or "", "meldung": st.get("msg", ""),
+                    "version": (st.get("version") or "").split(".")[0], "groesse": f"{st.get('width', '')}×{st.get('height', '')}" if st.get("width") else "",
+                    "aktiv": i == aktiv, "laeuft": st.get("state") == "running" or (i == 1 and not st.get("state"))})
+    return out
+
+
+def and_handy_say() -> str:
+    hs = and_handys()
+    zu = {"running": "läuft", "working": "startet gerade", "stopped": "ist aus", "error": "hat einen Fehler", "": "läuft"}
+    return "; ".join(f"{h['name']}" + (f" (Android {h['version']})" if h["version"] else "") + f" {zu.get(h['zustand'], h['zustand'])}"
+                     + (", ausgewählt" if h["aktiv"] else "") for h in hs) + "."
+
+
+def and_handy_action(aktion: str, n: int = 0, version: str = "", name: str = "") -> dict:
+    """aktion: neu, start, stop, loeschen, waehlen, name"""
+    aktion = _pc_norm(aktion).replace(" ", "")
+    hs = {h["n"]: h for h in and_handys()}
+    if aktion in ("neu", "anlegen", "erstellen"):
+        free = [i for i in range(2, ANDROID_MAX + 1) if i not in hs]
+        if not free:
+            return {"fehler": f"Es gibt schon {ANDROID_MAX} Handys. Lösche zuerst eins."}
+        n = n if n in free else free[0]
+        if version and "." not in version:
+            num = _re.sub(r"\D", "", version) or "13"
+            version = f"{int(num)}.0.0"
+        ver = version or "13.0.0"
+        if ver not in ANDROID_VERSIONS:
+            return {"fehler": f"Android {ver} gibt es hier nicht. Möglich: " + ", ".join(v.split(".")[0] for v in ANDROID_VERSIONS)}
+        err = _and_ctl_write(n, f"action=start\nversion={ver}\nwidth=720\nheight=1280\ndpi=320\n")
+        if err:
+            return {"fehler": err}
+        if name:
+            _and_handy_name(n, name)
+        return {"ok": True, "handy": n, "name": name or f"Handy {n}", "version": ver.split(".")[0],
+                "info": f"Handy {n} wird angelegt (Android {ver.split('.')[0]}). Das dauert 1 bis 5 Minuten."}
+    if not n:
+        n = _and_n()
+    if n not in hs:
+        return {"fehler": f"Handy {n} gibt es nicht. Vorhanden: " + ", ".join(h["name"] for h in hs.values())}
+    if aktion in ("waehlen", "wahlen", "aktiv", "nimm", "wechseln"):
+        _and_save(aktiv=n)
+        return {"ok": True, "handy": n, "name": hs[n]["name"]}
+    if aktion == "name":
+        _and_handy_name(n, name)
+        return {"ok": True, "handy": n, "name": name or f"Handy {n}"}
+    if aktion in ("start", "starten", "an", "ein", "einschalten"):
+        err = _and_ctl_write(n, "action=start\n")
+    elif aktion in ("stop", "stopp", "aus", "ausschalten"):
+        err = _and_ctl_write(n, "action=stop\n")
+    elif aktion in ("zuruecksetzen", "zurucksetzen", "reset"):
+        _and_drop_runs(n)
+        err = _and_ctl_write(n, "action=reset\n")
+    elif aktion in ("loeschen", "loschen", "entfernen"):
+        if n == 1:
+            return {"fehler": "Handy 1 ist das Haupt-Handy und kann nicht gelöscht werden (nur ausschalten)."}
+        _and_drop_runs(n)
+        err = _and_ctl_write(n, "action=delete\n")
+        if not err:
+            c = _kv_get("android", {}) or {}
+            if int(c.get("aktiv") or 1) == n:
+                _and_save(aktiv=1)
+    else:
+        return {"fehler": "aktion: neu, start, stop, zuruecksetzen, loeschen, waehlen, name"}
+    if err:
+        return {"fehler": err}
+    _and_states.pop(n, None)
+    return {"ok": True, "handy": n, "name": hs[n]["name"]}
+
+
+def _and_drop_runs(n: int) -> None:
+    """Beim Zurücksetzen/Löschen: Tests dieses Handys stoppen, ihre Berichte und Fotos löschen."""
+    for r in list(_and_runs.values()):
+        if (r.get("handy") or 1) == n:
+            r["_drop"] = True
+            r["_stop"].set()
+    keep = []
+    for r in _and_runs_all():
+        if (r.get("handy") or 1) == n:
+            if _re.fullmatch(r"[\w-]{1,40}", str(r.get("id", ""))):
+                _shutil.rmtree(AND_TEST_DIR / r["id"], ignore_errors=True)
+        else:
+            keep.append(r)
+    _kv_set("android_runs", keep)
+
+
+def _and_handy_name(n: int, name: str) -> None:
+    c = _kv_get("android", {}) or {}
+    names = dict(c.get("handy_namen") or {})
+    if name.strip():
+        names[str(n)] = name.strip()[:40]
+    else:
+        names.pop(str(n), None)
+    _and_save(handy_namen=names)
+
+
+def _and_handy_find(word: str) -> int:
+    """'2', 'zwei', 'zweite', 'Testhandy' -> Nummer (0 = unbekannt)"""
+    w = _pc_norm(word)
+    nums = {"eins": 1, "ein": 1, "erste": 1, "zwei": 2, "zweite": 2, "drei": 3, "dritte": 3, "vier": 4, "vierte": 4, "funf": 5, "fuenf": 5, "funfte": 5, "fuenfte": 5}
+    m = _re.search(r"\b([1-5])\b", w)
+    if m:
+        return int(m.group(1))
+    for k, v in nums.items():
+        if _re.search(r"\b" + k + r"[nmrs]?\b", w):
+            return v
+    for h in and_handys():
+        if _pc_norm(h["name"]) and _pc_norm(h["name"]) in w:
+            return h["n"]
+    return 0
 
 
 @app.get("/j/android/system")
@@ -20637,6 +20828,25 @@ async def android_system_set(request: Request):
     await _sc_stop()
     r = and_ctl_apply(str(d.get("version") or ""), str(d.get("screen") or ""), int(d.get("w") or 0), int(d.get("h") or 0), int(d.get("dpi") or 0))
     return JSONResponse(r)
+
+
+@app.get("/j/android/handys")
+async def android_handys_get():
+    return JSONResponse({"handys": and_handys(), "multi": _and_multi(), "max": ANDROID_MAX}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/android/handys")
+async def android_handys_set(request: Request):
+    """{"aktion": "neu"|"start"|"stop"|"loeschen"|"waehlen"|"name", "handy": N, "version": "14", "name": "…"}"""
+    d = await request.json()
+    n = int(d.get("handy") or 0)
+    if _pc_norm(str(d.get("aktion", ""))) in ("stop", "loeschen", "zuruecksetzen") and n:
+        tok = _and_hv.set(n)
+        try:
+            await _sc_stop()
+        finally:
+            _and_hv.reset(tok)
+    return JSONResponse(and_handy_action(str(d.get("aktion", "")), n, str(d.get("version") or ""), str(d.get("name") or "")))
 
 
 @_tool("android_system", "Android-Version oder Bildschirmgröße des Android-Handys umstellen (Neustart, ca. 1–3 Minuten). "
@@ -20687,6 +20897,9 @@ def _and_runs_all() -> list[dict]:
 
 
 def _and_run_save(run: dict) -> None:
+    if run.get("_drop"):   # Handy wurde zurückgesetzt/gelöscht: Bericht nicht mehr speichern
+        _shutil.rmtree(AND_TEST_DIR / run["id"], ignore_errors=True)
+        return
     runs = [x for x in _and_runs_all() if x.get("id") != run["id"]]
     runs.insert(0, {k: v for k, v in run.items() if k != "log" and not k.startswith("_")} | {"log": run.get("log", [])[-300:]})
     _kv_set("android_runs", runs[:25])
@@ -20752,7 +20965,7 @@ async def _and_step(line: str, run: dict) -> str:
         await and_input("swipe", *d, ms=300, rel=True)
         return ""
     if verb in ("schreibe", "schreib", "tippe_text"):
-        if _sc.get("ctl"):
+        if _scg().get("ctl"):
             _sc_send(_sc_msg({"t": "text", "s": rest}))
         else:
             await and_input("text", text=rest)
@@ -20808,6 +21021,7 @@ def _and_log(run: dict, msg: str, bad: bool = False) -> None:
 
 
 async def _and_test_loop(run: dict, plan: dict) -> None:
+    _and_hv.set(run.get("handy") or 1)   # dieser Test bleibt bei seinem Handy (eigene Aufgabe, eigener Kontext)
     stop = run["_stop"]
     try:
         await and_connect()
@@ -20888,7 +21102,7 @@ def _and_run_public(run: dict, log: bool = False) -> dict:
     return out
 
 
-def and_test_start(name: str) -> dict:
+def and_test_start(name: str, handy: int = 0) -> dict:
     plan = next((p for p in _and_tests() if _pc_norm(p.get("name")) == _pc_norm(name)), None) or \
         _pc_best(name, [(p.get("name", ""), p) for p in _and_tests()])
     if not plan:
@@ -20896,17 +21110,18 @@ def and_test_start(name: str) -> dict:
     plan = _and_test_norm(plan)
     if not plan["schritte"]:
         return {"fehler": "Der Test hat keine Schritte."}
-    if any(r["plan"]["name"] == plan["name"] for r in _and_runs.values()):
-        return {"fehler": f"Der Test „{plan['name']}“ läuft schon."}
+    handy = handy or _and_n()
+    if any(r["plan"]["name"] == plan["name"] and r.get("handy", 1) == handy for r in _and_runs.values()):
+        return {"fehler": f"Der Test „{plan['name']}“ läuft auf Handy {handy} schon."}
     rid = f"{int(time.time())}-{_secrets.token_hex(2)}"
-    run = {"id": rid, "name": plan["name"], "plan": plan, "status": "läuft", "start": time.time(), "runde": 0, "ok": 0, "fehler": 0,
+    run = {"id": rid, "name": plan["name"], "plan": plan, "handy": handy, "status": "läuft", "start": time.time(), "runde": 0, "ok": 0, "fehler": 0,
            "abstuerze": 0, "schritt": "", "fotos": [], "log": [], "_stop": asyncio.Event()}
     _and_runs[rid] = run
-    _and_log(run, "Start: " + (f"{plan['wiederholungen']} Runden" if plan["wiederholungen"] else "ohne Rundenzahl")
+    _and_log(run, f"Start auf Handy {handy}: " + (f"{plan['wiederholungen']} Runden" if plan["wiederholungen"] else "ohne Rundenzahl")
              + (f", höchstens {plan['dauer_min']} Minuten" if plan["dauer_min"] else ""))
     run["_task"] = asyncio.create_task(_and_test_loop(run, plan))
     _and_run_save(run)
-    return {"ok": True, "id": rid, "name": plan["name"]}
+    return {"ok": True, "id": rid, "name": plan["name"], "handy": handy}
 
 
 def and_test_stop(name: str = "") -> dict:
@@ -20929,7 +21144,8 @@ def and_test_say() -> str:
     for r in live:
         p = r["plan"]
         of = f" von {p['wiederholungen']}" if p["wiederholungen"] else ""
-        parts.append(f"„{r['name']}“: Runde {r['runde']}{of}, {r['ok']} ok, {r['fehler']} Fehler, {r['abstuerze']} Abstürze, "
+        wo = f" auf Handy {r.get('handy', 1)}" if len(and_handys()) > 1 else ""
+        parts.append(f"„{r['name']}“{wo}: Runde {r['runde']}{of}, {r['ok']} ok, {r['fehler']} Fehler, {r['abstuerze']} Abstürze, "
                      f"läuft seit {int((time.time() - r['start']) // 60)} Minuten")
     return "; ".join(parts) + "."
 
@@ -20963,7 +21179,8 @@ async def android_tests_put(request: Request):
 
 @app.post("/j/android/tests/start")
 async def android_tests_start(request: Request):
-    return JSONResponse(and_test_start(str((await request.json()).get("name", ""))))
+    d = await request.json()
+    return JSONResponse(and_test_start(str(d.get("name", "")), int(d.get("handy") or 0)))
 
 
 @app.post("/j/android/tests/stop")
@@ -21027,6 +21244,73 @@ async def _t_and_test_status(a, ctx):
             "letzte_fehler": [x["m"] for r in list(_and_runs.values())[:1] for x in r.get("log", []) if x.get("bad")][-5:]}
 
 
+# ---------------- Android: mehrere Handys (bis 5) ----------------
+@_tool("android_handys", "Jarvis' Android-Handys (bis 5) verwalten. aktion: liste, neu (version 11–15, name), start, stop, waehlen "
+       "(Handy für folgende Befehle), name (umbenennen). handy: Nummer 1–5", {"aktion": ("text", True, ""), "handy": ("ganz", False, ""),
+       "version": ("text", False, ""), "name": ("text", False, "")}, "normal", group="Android-Handy")
+async def _t_and_handys(a, ctx):
+    act = _pc_norm(str(a.get("aktion") or "liste"))
+    if act in ("liste", "status", "zeigen", ""):
+        return {"handys": and_handys(), "stand": and_handy_say()}
+    if act in ("loeschen", "loschen", "entfernen", "zuruecksetzen", "zurucksetzen", "reset"):
+        return {"fehler": "Dafür die Werkzeuge android_handy_loeschen oder android_handy_zuruecksetzen nehmen."}
+    n = int(a.get("handy") or 0)
+    if act in ("stop", "stopp", "aus") and n:
+        tok = _and_hv.set(n)
+        try:
+            await _sc_stop()
+        finally:
+            _and_hv.reset(tok)
+    return and_handy_action(act, n, str(a.get("version") or ""), str(a.get("name") or ""))
+
+
+@_tool("android_handy_loeschen", "Ein Android-Handy (2–5) mit allen Apps und Daten endgültig löschen", {"handy": ("ganz", True, "")}, "kritisch",
+       group="Android-Handy")
+async def _t_and_handy_del(a, ctx):
+    n = int(a.get("handy") or 0)
+    tok = _and_hv.set(n or 1)
+    try:
+        await _sc_stop()
+    finally:
+        _and_hv.reset(tok)
+    return and_handy_action("loeschen", n)
+
+
+@_tool("android_handy_zuruecksetzen", "Ein Android-Handy (1–5) auf Werkszustand zurücksetzen: alle Apps, Daten, Einstellungen und Testberichte "
+       "genau dieses Handys löschen, dann frisch starten. Andere Handys bleiben", {"handy": ("ganz", True, "")}, "kritisch", group="Android-Handy")
+async def _t_and_handy_reset(a, ctx):
+    n = int(a.get("handy") or 0)
+    tok = _and_hv.set(n or 1)
+    try:
+        await _sc_stop()
+    finally:
+        _and_hv.reset(tok)
+    return and_handy_action("zuruecksetzen", n)
+
+
+TOOLS["android_handy_zuruecksetzen"]["ask"] = lambda a: f"Android-Handy {a.get('handy')} zurücksetzen (alle Apps und Daten dieses Handys löschen)"
+TOOLS["android_handy_loeschen"]["ask"] = lambda a: f"Android-Handy {a.get('handy')} mit allen Apps und Daten löschen"
+
+
+def _and_tool_handy(fn):
+    async def run(a, ctx):
+        n = a.get("handy") if isinstance(a, dict) else None
+        if not n:
+            return await fn(a, ctx)
+        tok = _and_hv.set(max(1, min(ANDROID_MAX, int(n))))
+        try:
+            return await fn(a, ctx)
+        finally:
+            _and_hv.reset(tok)
+    return run
+
+
+for _tn, _t in list(TOOLS.items()):   # alle Android-Werkzeuge: optional handy=N
+    if _t.get("group") == "Android-Handy" and _tn not in ("android_handys", "android_handy_loeschen", "android_handy_zuruecksetzen"):
+        _t["params"] = {**_t["params"], "handy": ("ganz", False, "Nummer des Android-Handys 1–5 (leer = das gewählte)")}
+        _t["fn"] = _and_tool_handy(_t["fn"])
+
+
 # ---------------- Android: Sprachbefehle für Version und Tests ----------------
 _AND_T_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:den\s+)?(?:langzeit-?)?test\s+[„\"']?(.+?)[“\"']?(?:\s+auf\s+(?:de[mn]|das)\s+" + _AND_W + r")?[\s.!]*$", _re.I)
 _AND_T_STOP = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:stopp?e?|beende|halte)\s+(?:den\s+|die\s+|alle\s+)?(?:langzeit-?)?tests?(?:\s+[„\"']?(.+?)[“\"']?)?(?:\s+an)?[\s.!]*$", _re.I)
@@ -21043,15 +21327,16 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy: Ver
     say = lambda s: {"handled": True, "say": s, "display": s}  # noqa: E731
     m = _AND_T_RAND.match(t)
     if m:
-        name = f"Zufallstest {m.group(1).strip()}"
+        app_n = re_and_strip(m.group(1).strip())
+        name = f"Zufallstest {app_n}"
         n = 1 if (m.group(3) or "1").lower().startswith("ein") else int(m.group(3) or 1)
         dauer = n * (60 if (m.group(4) or "stunde").lower().startswith("stund") else 1) if m.group(3) else 60
         tests = [x for x in _and_tests() if _pc_norm(x.get("name")) != _pc_norm(name)]
-        tests.append(_and_test_norm({"name": name, "schritte": [f"zufall {m.group(1).strip()} {m.group(2) or 500}", "schließe " + m.group(1).strip(), "warte 2"],
+        tests.append(_and_test_norm({"name": name, "schritte": [f"zufall {app_n} {m.group(2) or 500}", "schließe " + app_n, "warte 2"],
                                      "wiederholungen": 0, "dauer_min": dauer, "pause_s": 5}))
         _kv_set("android_tests", tests[-50:])
         r = and_test_start(name)
-        return say(r.get("fehler") or f"Zufallstest für {m.group(1).strip()} läuft, {dauer} Minuten lang. Frag „Wie läuft der Test?“.")
+        return say(r.get("fehler") or f"Zufallstest für {app_n} läuft, {dauer} Minuten lang. Frag „Wie läuft der Test?“.")
     m = _AND_T_START.match(t)
     if m and not _re.search(r"\b(timer|wecker)\b", t, _re.I):
         r = and_test_start(m.group(1))
@@ -22938,6 +23223,97 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - HUD/App bedienen (
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "hud")
+
+
+# ---------------- Android: mehrere Handys per Sprache ----------------
+# „… auf Handy 2“, „… auf dem zweiten Android-Handy“, „Android-Handy Test …“: Befehl gilt für dieses Handy.
+# Dazu: „Neues Android-Handy (mit Android 14)“, „Welche Android-Handys gibt es?“, „Wechsle zu Android-Handy 2“,
+# „Schalte Android-Handy 3 aus/ein“, „Lösche Android-Handy 3 endgültig“.
+_AND_NUMW = r"(?:[1-5]|eins|zwei|drei|vier|fünf|fuenf)"
+_AND_ORD = r"(?:erste|zweite|dritte|vierte|fünfte|fuenfte)[nmrs]?"
+_AND_HREF = _re.compile(r"\b(?:(" + _AND_ORD + r")\s+android-?handy|android-?handy\s*(?:nummer\s*|nr\.?\s*)?(" + _AND_NUMW + r")"
+                        r"|(?<!android-)(?<!android )handy\s*(?:nummer\s*|nr\.?\s*)?([2-5]|zwei|drei|vier|fünf|fuenf))\b", _re.I)
+_AND_HNEW = _re.compile(r"\b(neue[sn]?|weitere[sn]?|noch ein(?:e[sn]?)?|zusätzliche[sn]?)\s+(?:simulierte[sn]?\s+)?android-?handy\b(?:.*\bandroid\s*(\d{2})\b)?"
+                        r"(?:.*\b(?:namens|name|heißt|heisst)\s+[„\"']?([\w -]{1,30}?)[“\"']?[\s.!]*$)?", _re.I)
+_AND_HLIST = _re.compile(r"\b(welche|wie viele|zeig\w*|liste)\b.*\bandroid-?handys\b|\bandroid-?handys\b.*\b(gibt es|habe ich|laufen)\b", _re.I)
+_and_prev_phase2c = phase2_intent
+
+
+def _and_handy_ref(t: str) -> tuple[int, str]:
+    """Findet „Handy 2“ / „zweites Android-Handy“ im Text. Gibt (Nummer, Text ohne Nummer) zurück; 0 = keins genannt."""
+    m = _AND_HREF.search(t)
+    if not m:
+        for h in and_handys():   # eigene Namen: „… auf dem Testhandy“
+            if h["n"] > 1 and h["name"] != f"Handy {h['n']}" and _re.search(r"\b" + _re.escape(h["name"]) + r"\b", t, _re.I):
+                return h["n"], _re.sub(r"\b" + _re.escape(h["name"]) + r"\b", "Android-Handy", t, flags=_re.I)
+        return 0, t
+    n = _and_handy_find(m.group(1) or m.group(2) or m.group(3) or "")
+    pre = t[:m.start()]
+    if _re.search(r"\b(auf|von|vom)\s+$", pre, _re.I):
+        pre += "dem "   # „auf Handy 2“ -> „auf dem Android-Handy“ (so verstehen es die übrigen Befehle)
+    return n, (pre + "Android-Handy" + t[m.end():]).strip()
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android: mehrere Handys
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _and_prev_phase2c(text, dev)
+    t = text or ""
+    say = lambda s, **kw: {"handled": True, "say": s, "display": s, **kw}  # noqa: E731
+    m = _AND_HNEW.search(t)
+    if m and _re.search(r"\b(erstell\w*|anleg\w*|leg\w*|mach\w*|bau\w*|einricht\w*|richt\w*|starte?|ich (?:will|möchte|brauche)|gib mir)\b", t, _re.I):
+        r = and_handy_action("neu", 0, m.group(2) or "", (m.group(3) or "").strip())
+        if r.get("ok"):
+            _and_save(aktiv=r["handy"])
+            return say(r["info"] + " Ich nehme es ab jetzt für Android-Befehle. Frag „Welche Android-Handys gibt es?“.")
+        return say(r["fehler"])
+    if _AND_HLIST.search(t):
+        return say(and_handy_say())
+    n, rest = _and_handy_ref(t)
+    if not n:
+        return await _and_prev_phase2c(text, dev)
+    if _re.search(r"\b(setz\w*\b.*\bzurück|setz\w*\b.*\bzurueck|zurücksetzen|zuruecksetzen|werkszustand)", t, _re.I):
+        if not _re.search(r"\bendgültig|endgueltig\b", t, _re.I):
+            return say(f"Das löscht auf Handy {n} alle Apps, Daten und Einstellungen. Sag dazu „Setze Android-Handy {n} endgültig zurück“.")
+        tok = _and_hv.set(n)
+        try:
+            await _sc_stop()
+        finally:
+            _and_hv.reset(tok)
+        r = and_handy_action("zuruecksetzen", n)
+        return say(r.get("fehler") or f"{r['name']} wird zurückgesetzt und startet frisch (1 bis 3 Minuten).")
+    if _re.search(r"\b(lösch\w*|loesch\w*|entfern\w*)\b", t, _re.I) and not _re.search(r"\bapp\b", t, _re.I):
+        if not _re.search(r"\bendgültig|endgueltig\b", t, _re.I):
+            return say(f"Das löscht Handy {n} mit allen Apps und Daten. Sag dazu „Lösche Android-Handy {n} endgültig“.")
+        tok = _and_hv.set(n)
+        try:
+            await _sc_stop()
+        finally:
+            _and_hv.reset(tok)
+        r = and_handy_action("loeschen", n)
+        return say(r.get("fehler") or f"Handy {n} wird gelöscht.")
+    if _re.match(r"^\s*(?:jarvis[\s,]*)?(?:wechsl\w*|wechsel\w*|nimm|nehm\w*|wähl\w*|waehl\w*|benutz\w*)\s+(?:(?:zu[mr]?|auf|ab jetzt)\s+)?"
+                 r"(?:das\s+|dem\s+|den\s+)?android-?handy\s*[.!]*$", rest, _re.I):
+        r = and_handy_action("waehlen", n)
+        return say(r.get("fehler") or f"Ab jetzt gelten Android-Befehle für {r['name']}.")
+    if _re.search(r"\b(schalt\w*|mach\w*|fahr\w*)\b.*\b(aus|ab|runter)\b[\s.!]*$|\bausschalten\b|^\s*(?:jarvis[\s,]*)?stopp?e?\s+(?:das\s+)?android-?handy\s*[.!]*$", rest, _re.I):
+        tok = _and_hv.set(n)
+        try:
+            await _sc_stop()
+        finally:
+            _and_hv.reset(tok)
+        r = and_handy_action("stop", n)
+        return say(r.get("fehler") or f"{r['name']} wird ausgeschaltet. Apps und Daten bleiben.")
+    if _re.search(r"\b(schalt\w*|fahr\w*)\b.*\b(an|ein|hoch)\b[\s.!]*$|\beinschalten\b|\bstarte?\s+(?:das\s+)?android-?handy\s*[.!]*$", rest, _re.I):
+        r = and_handy_action("start", n)
+        return say(r.get("fehler") or f"{r['name']} startet, das dauert ein bis drei Minuten.")
+    tok = _and_hv.set(n)
+    try:
+        r = await _and_prev_phase2c(rest, dev)
+    finally:
+        _and_hv.reset(tok)
+    if isinstance(r, dict) and r.get("android") is True:
+        r["android"] = n   # Fenster gleich mit diesem Handy öffnen
+    return r
 
 
 # Alle Seiten, die nach der Weltblick-Auffangseite ("/{path:path}") angelegt wurden (Spotify, Android …), davor einsortieren,
