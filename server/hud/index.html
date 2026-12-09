@@ -4560,7 +4560,7 @@ const KG = (() => {
     q: "", alpha: 0, raf: 0, dirty: true, open: false, w: 0, h: 0, dpr: 1, ptr: new Map(), drag: null, loaded: false, pulses: [], R: 200, think: [] };
   let cv, ctx;
   // Ansicht (bleibt im Browser gespeichert): Gehirn-Form, Namen, Linien, ausgeblendete Kugeln, festgesetzte Positionen
-  const OPT_DEF = { brain: true, pulses: true, labels: "auto", lines: true, arrows: true, glow: true, size: true, lonely: true, offTypes: [] };
+  const OPT_DEF = { brain: true, zones: true, pulses: true, labels: "auto", lines: true, arrows: true, glow: true, size: true, lonely: true, offTypes: [] };
   const O = (() => { try { return { ...OPT_DEF, ...JSON.parse(localStorage.getItem("jarvis.kg.opts") || "{}") }; } catch { return { ...OPT_DEF }; } })();
   const loadJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "") || d; } catch { return d; } };
   const PIN = loadJ("jarvis.kg.pins", {}), HIDE = new Set(loadJ("jarvis.kg.hidden", []));
@@ -4590,7 +4590,8 @@ const KG = (() => {
       const b = e.target.closest("[data-node]"); if (b) { const i = +b.dataset.node; select(i); focus(i); } });
     $("#kg-opts").addEventListener("change", e => { const f = e.target.dataset.o; if (!f) return;
       O[f] = e.target.type === "checkbox" ? e.target.checked : e.target.value; saveOpts();
-      if (f === "brain" || f === "size") { applySizes(); S.alpha = 1; S.autofit = true; }
+      if (f === "brain") { applySizes(); for (const p of S.nodes) if (p.fx === null) seed(p); S.alpha = 1; S.autofit = true; }
+      if (f === "size") { applySizes(); S.alpha = 1; S.autofit = true; }
       S.dirty = true; });
     $("#kg-opts").addEventListener("click", e => { const b = e.target.closest("[data-oact]"); if (!b) return;
       const a = b.dataset.oact;
@@ -4631,17 +4632,23 @@ const KG = (() => {
   function setData(d) {
     S.loaded = true;
     const keep = new Map(S.nodes.map(n => [n.id, n]));
-    const R = Math.sqrt(d.nodes.length) * 26 + 40;
-    const maxImp = Math.max(1, ...d.nodes.map(n => n.imp || 1));
-    S.nodes = d.nodes.map((n, i) => {
-      const old = keep.get(n.id), a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * R;
-      const pin = PIN[n.id];
-      return { ...n, i, r0: 2.5 + 24 * Math.pow((n.imp || 1) / maxImp, 0.75),
-        x: pin ? pin[0] : old ? old.x : Math.cos(a) * rr, y: pin ? pin[1] : old ? old.y : Math.sin(a) * rr, vx: 0, vy: 0,
-        fx: pin ? pin[0] : null, fy: pin ? pin[1] : null };
+    const raw = (d.nodes || []).filter(n => n && n.id != null);
+    const num = v => { v = +v; return isFinite(v) ? v : 0; };
+    const maxImp = Math.max(1, ...raw.map(n => Math.max(0, num(n.imp) || 1)));
+    S.nodes = raw.map((n, i) => {
+      const old = keep.get(n.id), pin = PIN[n.id], okPin = pin && isFinite(pin[0]) && isFinite(pin[1]);
+      const imp = Math.max(0, num(n.imp) || 1);
+      const p = { ...n, id: String(n.id), label: String(n.label ?? n.id), info: n.info == null ? "" : String(n.info), imp, i,
+        r0: 2.5 + 24 * Math.pow(imp / maxImp, 0.75), vx: 0, vy: 0, fx: okPin ? pin[0] : null, fy: okPin ? pin[1] : null };
+      p.zone = zoneOf(p);
+      if (okPin) { p.x = pin[0]; p.y = pin[1]; }
+      else if (old && isFinite(old.x) && isFinite(old.y) && old.zone === p.zone) { p.x = old.x; p.y = old.y; }
+      else p.x = p.y = NaN;  // unten im eigenen Bereich verteilen
+      return p;
     });
     applySizes();
-    S.edges = (d.edges || []).filter(e => S.nodes[e[0]] && S.nodes[e[1]] && e[0] !== e[1]);
+    for (const p of S.nodes) if (!isFinite(p.x) || !isFinite(p.y)) seed(p);
+    S.edges = (d.edges || []).filter(e => Array.isArray(e) && S.nodes[e[0]] && S.nodes[e[1]] && e[0] !== e[1]);
     S.adj = S.nodes.map(() => []);
     for (const [a, b] of S.edges) { S.adj[a].push(b); S.adj[b].push(a); }
     S.sel = -1; S.hover = -1; $("#kg-card").hidden = true; S.pulses = [];
@@ -4651,21 +4658,36 @@ const KG = (() => {
     if (!S.nodes.length) showEmpty("Noch leer", "Jarvis hat noch nichts gespeichert. Erzähl ihm etwas über dich, dann wächst das Netz.");
     else $("#kg-empty").hidden = true;
     S.alpha = 1;
-    for (let t = 0; t < 140 && S.nodes.length; t++) step();  // vorwärmen, damit es nicht wild springt
+    const warm = S.nodes.length > 2500 ? 40 : S.nodes.length > 1000 ? 80 : 140;
+    for (let t = 0; t < warm && S.nodes.length; t++) step();  // vorwärmen, damit es nicht wild springt
     fit(); S.alpha = 0.35; S.autofit = true; S.dirty = true;
+  }
+
+  // Neue Kugel: im Gehirn zufällig in ihrem Bereich, sonst im Kreis um die Mitte
+  function seed(p) {
+    const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random());
+    if (O.brain) { const z = ZONES[p.zone] || ZONES.parietal, R = S.R;
+      p.x = (z.c[0] + Math.cos(a) * z.r[0] * rr * .9) * R; p.y = (z.c[1] + Math.sin(a) * z.r[1] * rr * .9) * R; }
+    else { const R = Math.sqrt(S.nodes.length) * 26 + 40; p.x = Math.cos(a) * rr * R; p.y = Math.sin(a) * rr * R; }
   }
 
   function showEmpty(title, text) { const e = $("#kg-empty"); e.innerHTML = `<div><b>${escapeHtml(title)}</b>${escapeHtml(text)}</div>`; e.hidden = false; }
 
-  function applySizes() { S.R = Math.sqrt(S.nodes.length) * (O.brain ? 30 : 26) + (O.brain ? 90 : 40);
-    for (const p of S.nodes) p.r = (O.size ? p.r0 : 7) * (O.brain ? .55 : 1); }
+  function applySizes() {
+    if (O.brain) {  // Platz je Kugel ~ SPACE², der vollste Bereich bestimmt die Gehirngröße -> weit aufgespannt statt Ball
+      const cnt = {}; for (const p of S.nodes) cnt[p.zone] = (cnt[p.zone] || 0) + 1;
+      let R = 260;
+      for (const [z, c] of Object.entries(cnt)) { const Z = ZONES[z]; if (Z) R = Math.max(R, Math.sqrt(c * SPACE * SPACE / (Math.PI * Z.r[0] * Z.r[1]))); }
+      S.R = Math.min(R, 9000);
+    } else S.R = Math.sqrt(S.nodes.length) * 26 + 40;
+    for (const p of S.nodes) p.r = O.brain ? Math.min(14, (O.size ? p.r0 : 7) * .42 + 1.2) : (O.size ? p.r0 : 7); }
 
   function renderOpts() {
     const box = $("#kg-opts"); if (box.hidden) return;
     const ck = (f, t) => `<label>${t}<input type="checkbox" class="switch" data-o="${f}" ${O[f] ? "checked" : ""}></label>`;
     const hidden = S.nodes.filter(n => HIDE.has(n.id));
     box.innerHTML = `<h4>Darstellung</h4>
-      ${ck("brain", "Gehirn-Form")}${ck("pulses", "Signale (Impulse)")}${ck("glow", "Leuchten")}${ck("size", "Größe nach Wichtigkeit")}
+      ${ck("brain", "Gehirn-Form (Hirnbereiche)")}${ck("zones", "Hirnbereiche beschriften")}${ck("pulses", "Signale (Impulse)")}${ck("glow", "Leuchten")}${ck("size", "Größe nach Wichtigkeit")}
       <h4>Einblenden</h4>
       <label>Namen<select data-o="labels">${[["auto", "automatisch"], ["alle", "immer alle"], ["wichtig", "nur wichtige"], ["aus", "aus"]]
         .map(([v, t]) => `<option value="${v}" ${O.labels === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -4686,42 +4708,80 @@ const KG = (() => {
       `<button class="kg-chip${S.off.has(t) ? " off" : ""}" data-type="${t}" style="--c:${v.color}"><i></i>${v.name} <b>${S.counts[t]}</b></button>`).join("");
   }
 
-  /* ---- Physik: Abstoßung, Federn, leichte Schwerkraft zur Mitte ---- */
+  /* ---- Physik: Abstoßung (nur Nachbarn, Raster), Federn, Gehirn: jede Kugel bleibt in ihrem Hirnbereich ---- */
   function step() {
-    const N = S.nodes, n = N.length, a = S.alpha;
-    for (let i = 0; i < n; i++) {
-      const p = N[i];
-      for (let j = i + 1; j < n; j++) {
-        const q = N[j]; let dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy;
-        if (d2 > 160000) continue;
-        if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
-        const f = (1300 + (p.r + q.r) * 60) * a / d2, d = Math.sqrt(d2);
-        dx /= d; dy /= d; p.vx -= dx * f; p.vy -= dy * f; q.vx += dx * f; q.vy += dy * f;
+    const N = S.nodes, n = N.length, a = S.alpha, brain = O.brain;
+    const cell = brain ? SPACE * 2.6 : 400, cut2 = cell * cell, grid = new Map();
+    for (const p of N) { if (!isFinite(p.x) || !isFinite(p.y)) seed(p); p.vx = isFinite(p.vx) ? p.vx : 0; p.vy = isFinite(p.vy) ? p.vy : 0;
+      const k = Math.floor(p.x / cell) * 73856093 ^ Math.floor(p.y / cell) * 19349663; let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(p); }
+    const rep = brain ? 900 : 1300, rk = brain ? 30 : 60;
+    for (const p of N) {
+      const gx = Math.floor(p.x / cell), gy = Math.floor(p.y / cell);
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+        const c = grid.get((gx + ox) * 73856093 ^ (gy + oy) * 19349663); if (!c) continue;
+        for (const q of c) {
+          if (q.i <= p.i) continue;
+          let dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy;
+          if (d2 > cut2) continue;
+          if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
+          const f = Math.min(8, (rep + (p.r + q.r) * rk) * a / d2), d = Math.sqrt(d2);
+          dx /= d; dy /= d; p.vx -= dx * f; p.vy -= dy * f; q.vx += dx * f; q.vy += dy * f;
+        }
       }
     }
     for (const [i, j, w] of S.edges) {
       const p = N[i], q = N[j], dx = q.x - p.x, dy = q.y - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
       const deg = Math.max(1, Math.min(S.adj[i].length, S.adj[j].length));
-      const f = (d - (60 + p.r + q.r)) * (O.brain ? 0.02 : 0.05) * a * Math.min(2, w || 1) / Math.sqrt(deg);
+      // im Gehirn ziehen nur Verbindungen im selben Bereich; Bereichs-übergreifende sind lange "Synapsen"
+      if (brain && p.zone !== q.zone) continue;
+      const kf = brain ? 0.02 : 0.05;
+      const f = (d - ((brain ? SPACE * 1.4 : 60) + p.r + q.r)) * kf * a * Math.min(2, w || 1) / Math.sqrt(deg);
       const fx = dx / d * f, fy = dy / d * f; p.vx += fx; p.vy += fy; q.vx -= fx; q.vy -= fy;
     }
     const R = S.R;
     for (const p of N) {
-      if (O.brain) {  // jede Art hat ihren "Hirnlappen", alles bleibt in der Gehirn-Form
-        const L = LOBES[p.type] || LOBES.ding;
-        p.vx += (L[0] * R - p.x) * 0.014 * a; p.vy += (L[1] * R - p.y) * 0.014 * a;
-        const k = brainOut(p.x, p.y, R); if (k > 0) { p.vx -= p.x * Math.min(.5, k) * 0.3; p.vy -= p.y * Math.min(.5, k) * 0.3; }
+      if (brain) {
+        const z = ZONES[p.zone] || ZONES.parietal, cx = z.c[0] * R, cy = z.c[1] * R, rx = z.r[0] * R, ry = z.r[1] * R;
+        const ex = (p.x - cx) / rx, ey = (p.y - cy) / ry, e = Math.sqrt(ex * ex + ey * ey);
+        p.vx += (cx - p.x) * 0.0004 * a; p.vy += (cy - p.y) * 0.0004 * a;  // kaum zur Mitte: Kugeln füllen ihren Bereich aus
+        if (e > 1) { const k = (1 - 1 / e) * 0.35; p.vx -= (p.x - cx) * k; p.vy -= (p.y - cy) * k; }  // Bereichsgrenze
       } else { p.vx -= p.x * 0.006 * a; p.vy -= p.y * 0.006 * a; }
       if (p.fx !== null) { p.x = p.fx; p.y = p.fy; p.vx = p.vy = 0; continue; }
-      p.vx *= 0.6; p.vy *= 0.6; p.x += p.vx; p.y += p.vy;
+      p.vx *= 0.6; p.vy *= 0.6;
+      const v = Math.hypot(p.vx, p.vy); if (v > 40) { p.vx *= 40 / v; p.vy *= 40 / v; }
+      p.x += p.vx; p.y += p.vy;
     }
     S.alpha *= 0.985;
   }
 
   /* ---- Zeichnen ---- */
   // Gehirn (Seitenansicht): gewellter Umriss des Großhirns, Kleinhirn und Hirnstamm als Zierde.
-  // Lappen-Mitten je Art (in Vielfachen von R): Stirn = Personen, Scheitel = Themen, Hinterkopf = Dinge, Schläfe = Quellen, Mitte = Erinnerungen
-  const LOBES = { person: [-.62, -.12], thema: [-.05, -.5], ding: [.62, -.1], quelle: [-.12, .38], erinnerung: [.08, -.02] };
+  // Hirnbereiche wie beim echten Gehirn (Seitenansicht, Stirn links), Mitte c und Halbachsen r in Vielfachen von R
+  const SPACE = 30;  // Abstand der Kugeln im Gehirn
+  const ZONES = {
+    praefrontal: { n: "Präfrontaler Cortex", t: "Themen · Projekte · Pläne", c: [-.66, -.36], r: [.38, .3] },
+    sozial:      { n: "Orbitofrontal", t: "Personen", c: [-.8, .2], r: [.26, .17] },
+    parietal:    { n: "Scheitellappen", t: "Dinge · Dateien", c: [.3, -.5], r: [.42, .27] },
+    okzipital:   { n: "Hinterhauptlappen", t: "Bilder · Fotos", c: [.93, -.06], r: [.2, .3] },
+    temporal:    { n: "Schläfenlappen", t: "Langzeitgedächtnis", c: [-.12, .34], r: [.46, .17] },
+    hippocampus: { n: "Hippocampus", t: "Kurzzeitgedächtnis (2 Tage)", c: [.3, .07], r: [.27, .12] },
+    thalamus:    { n: "Thalamus", t: "Du", c: [-.12, -.04], r: [.09, .07] },
+    kleinhirn:   { n: "Kleinhirn", t: "Vorlieben · Gewohnheiten", c: [.62, .63], r: [.25, .13] },
+    stamm:       { n: "Hirnstamm", t: "Quellen", c: [.24, .86], r: [.07, .2] },
+  };
+  const IMG = /\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)\b/i;
+  function zoneOf(n) {
+    if (n.zone && ZONES[n.zone]) return n.zone;  // Server weiß es genauer
+    if (n.id === "me") return "thalamus";
+    if (n.type === "quelle") return "stamm";
+    if (n.type === "person") return "sozial";
+    if (n.type === "thema") return "praefrontal";
+    if (n.kind === "foto" || IMG.test(n.label)) return "okzipital";
+    if (n.kind === "vorliebe") return "kleinhirn";
+    if (n.type === "ding") return "parietal";
+    const ts = +n.ts; if (ts && Date.now() / 1000 - ts < 2 * 86400) return "hippocampus";
+    return "temporal";
+  }
   const BRAIN_N = 144;
   function brainR(th) {  // Radius des Umrisses (Vielfaches von R) in Richtung th
     const x = Math.cos(th), y = Math.sin(th);
@@ -4764,6 +4824,21 @@ const KG = (() => {
     ctx.beginPath(); ctx.moveTo(sx(-.08 * R), sy(-.86 * R)); ctx.quadraticCurveTo(sx(.06 * R), sy(-.4 * R), sx(-.05 * R), sy(.1 * R)); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(sx(-.55 * R), sy(.18 * R)); ctx.quadraticCurveTo(sx(0), sy(.05 * R), sx(.42 * R), sy(-.12 * R)); ctx.stroke();
     ctx.restore();
+    // Hirnbereiche: zarte Flächen + Namen (nur die, in denen etwas liegt)
+    const used = new Set(S.nodes.filter(visible).map(p => p.zone));
+    ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const [id, z] of Object.entries(ZONES)) {
+      if (!used.has(id)) continue;
+      const X = sx(z.c[0] * R), Y = sy(z.c[1] * R), rx = z.r[0] * R * k, ry = z.r[1] * R * k;
+      ctx.fillStyle = "rgba(34,211,238,.025)"; ctx.strokeStyle = "rgba(34,211,238,.10)"; ctx.setLineDash([3, 6]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(X, Y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (O.zones !== false && rx > 40) {
+        const fs = Math.max(10, Math.min(15, rx / 9)), ty = Y - ry - fs * .2;
+        ctx.font = `700 ${fs}px Rajdhani, sans-serif`; ctx.fillStyle = "rgba(125,249,255,.55)"; ctx.fillText(z.n.toUpperCase(), X, ty - fs * .55);
+        ctx.font = `500 ${fs * .85}px Rajdhani, sans-serif`; ctx.fillStyle = "rgba(207,239,247,.38)"; ctx.fillText(z.t, X, ty + fs * .45);
+      }
+    }
+    ctx.setLineDash([]); ctx.restore();
   }
   const visible = n => !S.off.has(n.type) && !HIDE.has(n.id) && (O.lonely || S.adj[n.i].length > 0);
   const match = n => S.q && visible(n) && n.label.toLowerCase().includes(S.q);
@@ -4777,7 +4852,22 @@ const KG = (() => {
     if (O.brain && (N.length || S.think.length)) drawBrain(sx, sy, v.k);
     // Linien
     ctx.lineWidth = 1;
-    for (const [i, j, wt] of O.lines ? S.edges : []) {
+    if (O.brain && O.lines) {  // gebogene Synapsen, in drei Pfaden gebündelt (normal, gedimmt, hervorgehoben)
+      const paths = [new Path2D(), new Path2D(), new Path2D()];
+      for (let e = 0; e < S.edges.length; e++) {
+        const [i, j] = S.edges[e], p = N[i], q = N[j]; if (!visible(p) || !visible(q)) continue;
+        const hot = focusI >= 0 && (i === focusI || j === focusI);
+        const dim = !hot && (focusI >= 0 || (anyQ && !match(p) && !match(q)));
+        const x1 = sx(p.x), y1 = sy(p.y), x2 = sx(q.x), y2 = sy(q.y), dx = x2 - x1, dy = y2 - y1;
+        if (!hot && (Math.max(x1, x2) < -20 || Math.min(x1, x2) > w + 20 || Math.max(y1, y2) < -20 || Math.min(y1, y2) > h + 20)) continue;
+        const bend = (e & 1 ? .16 : -.16) * (p.zone === q.zone ? .6 : 1.4), mx = (x1 + x2) / 2 - dy * bend, my = (y1 + y2) / 2 + dx * bend;
+        const P = paths[hot ? 2 : dim ? 1 : 0]; P.moveTo(x1, y1); P.quadraticCurveTo(mx, my, x2, y2);
+      }
+      ctx.strokeStyle = "rgba(34,211,238,.16)"; ctx.stroke(paths[0]);
+      ctx.strokeStyle = "rgba(34,211,238,.04)"; ctx.stroke(paths[1]);
+      ctx.strokeStyle = "rgba(125,249,255,.85)"; ctx.lineWidth = 1.5; ctx.stroke(paths[2]); ctx.lineWidth = 1;
+    }
+    for (const [i, j, wt] of O.lines && !O.brain ? S.edges : []) {
       const p = N[i], q = N[j]; if (!visible(p) || !visible(q)) continue;
       const hot = focusI >= 0 && (i === focusI || j === focusI);
       const dim = (focusI >= 0 && !hot) || (anyQ && !match(p) && !match(q));
@@ -4828,7 +4918,12 @@ const KG = (() => {
     if (O.pulses && O.lines && S.edges.length) {
       for (const u of S.pulses) {
         const p = N[u.a], q = N[u.b]; if (!p || !q || !visible(p) || !visible(q)) continue;
-        const x = sx(p.x + (q.x - p.x) * u.t), y = sy(p.y + (q.y - p.y) * u.t);
+        let x = sx(p.x + (q.x - p.x) * u.t), y = sy(p.y + (q.y - p.y) * u.t);
+        if (O.brain && u.e != null) {  // gleiche Biegung wie die Linie
+          const x1 = sx(p.x), y1 = sy(p.y), x2 = sx(q.x), y2 = sy(q.y), dx = x2 - x1, dy = y2 - y1, f = u.a === S.edges[u.e][0] ? 1 : -1;
+          const bend = (u.e & 1 ? .16 : -.16) * (p.zone === q.zone ? .6 : 1.4) * f, mx = (x1 + x2) / 2 - dy * bend, my = (y1 + y2) / 2 + dx * bend, t = u.t;
+          x = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * mx + t * t * x2; y = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * my + t * t * y2;
+        }
         ctx.fillStyle = "rgba(230,253,255,.9)"; ctx.shadowColor = "#7DF9FF"; ctx.shadowBlur = 12;
         ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
       }
@@ -4910,23 +5005,29 @@ const KG = (() => {
   }
   function tickPulses() {
     if (!(O.pulses && O.lines && S.edges.length)) { if (S.pulses.length) { S.pulses = []; S.dirty = true; } return; }
-    const want = Math.min(40, 4 + (S.edges.length >> 2));
-    while (S.pulses.length < want) { const e = S.edges[Math.random() * S.edges.length | 0], f = Math.random() < .5;
-      S.pulses.push({ a: f ? e[0] : e[1], b: f ? e[1] : e[0], t: 0, s: .006 + Math.random() * .012 }); }
+    const want = Math.min(O.brain ? 90 : 40, 4 + (S.edges.length >> 2));
+    while (S.pulses.length < want) { const ei = Math.random() * S.edges.length | 0, e = S.edges[ei], f = Math.random() < .5;
+      S.pulses.push({ a: f ? e[0] : e[1], b: f ? e[1] : e[0], e: ei, t: 0, s: .006 + Math.random() * .012 }); }
     for (const u of S.pulses) u.t += u.s;
     S.pulses = S.pulses.filter(u => u.t < 1); S.dirty = true;
   }
-  const cut = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+  const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
   function shade(hex) { const n = parseInt(hex.slice(1), 16); return `rgb(${(n >> 16) * .35 | 0},${(n >> 8 & 255) * .35 | 0},${(n & 255) * .45 | 0})`; }
 
   function loop() {
     cancelAnimationFrame(S.raf);
     const f = () => {
       if (!S.open) return;
-      if (S.alpha > .004) { step(); S.dirty = true; if (S.alpha <= .004 && S.autofit) { S.autofit = false; fit(true); } }
-      if (!document.hidden) { tickPulses(); if (S.think.some(t => t.status === "denkt")) S.dirty = true; }
-      if (S.dirty) { draw(); S.dirty = false; }
-      S.raf = requestAnimationFrame(f);
+      S.raf = requestAnimationFrame(f);  // zuerst neu planen: ein Fehler unten darf die Anzeige nie anhalten (sonst bleibt sie leer)
+      try {
+        if (S.alpha > .004) { step(); S.dirty = true; if (S.alpha <= .004 && S.autofit) { S.autofit = false; fit(true); } }
+        if (!document.hidden) { tickPulses(); if (S.think.some(t => t.status === "denkt")) S.dirty = true; }
+        if (!isFinite(S.view.x) || !isFinite(S.view.y) || !isFinite(S.view.k) || !S.view.k) fit();
+        if (S.dirty) { S.dirty = false; ctx.restore(); ctx.save(); draw(); }
+      } catch (err) {
+        if (!S.errAt || performance.now() - S.errAt > 5000) { S.errAt = performance.now(); console.warn("Gehirn: Zeichenfehler", err); }
+        try { ctx.setTransform(1, 0, 0, 1, 0, 0); } catch {}
+      }
     };
     S.raf = requestAnimationFrame(f);
   }
@@ -4936,7 +5037,8 @@ const KG = (() => {
     const ow = S.w, oh = S.h; S.w = r.width; S.h = r.height; S.dpr = window.devicePixelRatio || 1;
     cv.width = S.w * S.dpr; cv.height = S.h * S.dpr;
     if (ow) { S.view.x += (S.w - ow) / 2; S.view.y += (S.h - oh) / 2; } else { S.view.x = S.w / 2; S.view.y = S.h / 2; }
-    S.dirty = true;
+    ctx.save(); S.dirty = true;
+    if (S.open && S.loaded && (!ow || !oh || Math.abs(S.w - ow) > 40)) fit();  // neu einpassen (z. B. Handy gedreht)
   }
 
   function fit(smooth) {

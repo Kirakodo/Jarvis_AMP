@@ -1041,7 +1041,7 @@ threading.Thread(target=_stt_get, daemon=True).start()
 import sqlite3
 from collections import Counter
 
-GRAPH_MAX_NODES = int(os.environ.get("JARVIS_GRAPH_MAX", "350"))
+GRAPH_MAX_NODES = int(os.environ.get("JARVIS_GRAPH_MAX", "4000"))
 _graph_cache: dict = {"t": 0.0, "data": None}
 _STOP = set("""
 aber alle allem allen aller alles also auch auf aus bei beim bin bis bist dann das dass dein deine dem den denn der
@@ -1142,7 +1142,7 @@ def _build_graph() -> dict:
         docs = _rows(con, """SELECT doc_id, MAX(title) AS title, MAX(source) AS source, MAX(author) AS author,
                                     MAX(participants) AS participants, MAX(timestamp) AS ts, MIN(content) AS content
                              FROM knowledge_chunks WHERE deleted_at IS NULL
-                             GROUP BY doc_id ORDER BY ts DESC LIMIT 400""")
+                             GROUP BY doc_id ORDER BY ts DESC LIMIT 4000""")
         found["knowledge"] = len(docs)
         for r in docs:
             did = node("d:" + r["doc_id"], r["title"] or r["content"], "ding", r["content"])
@@ -1160,7 +1160,7 @@ def _build_graph() -> dict:
     # 3) Erinnerungen: verknuepft mit bekannten Namen und haeufigen Begriffen
     con = _ro(base / "memory.db")
     if con:
-        mems = _rows(con, "SELECT id, content, source FROM documents ORDER BY created_at DESC LIMIT 400")
+        mems = _rows(con, "SELECT id, content, source FROM documents ORDER BY created_at DESC LIMIT 4000")
         found["memory"] = len(mems)
         names = {n["label"].lower(): nid for nid, n in nodes.items() if n["type"] in ("person", "thema", "ding") and len(n["label"]) >= 3}
         name_parts = {part for name in names for part in _re.split(r"[\s-]+", name)}
@@ -5255,7 +5255,7 @@ def mem_profile(limit: int = 30) -> str:
 _build_graph_p1 = _build_graph
 
 
-GRAPH_MAX_FACTS = int(os.environ.get("JARVIS_GRAPH_FACTS", "700"))
+GRAPH_MAX_FACTS = int(os.environ.get("JARVIS_GRAPH_FACTS", "8000"))
 _FILE_PART_RE = _re.compile(r"^file:(\d+)#(\d+|s)$")
 
 
@@ -9458,23 +9458,70 @@ def _collapse_details(items: list[tuple], min_n: int = 3) -> list[tuple]:
 
 
 # ----- Wissens-Netz als Pfad: Nutzer -> Dokument/Quelle -> Thema -> Detail -----
+_IMG_EXT = _re.compile(r"\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)$", _re.I)
+
+
+def _graph_zone(kind: str, ftype: str, ts, name: str = "", mime: str = "") -> str:
+    """Hirnbereich eines Knotens (wie beim echten Gehirn): Kurzzeit = Hippocampus, Langzeit = Schlaefenlappen usw."""
+    if ftype == "quelle":
+        return "stamm"
+    if ftype == "person":
+        return "sozial"
+    if ftype == "thema":
+        return "praefrontal"
+    if kind == "foto" or (mime or "").startswith("image/") or _IMG_EXT.search(name or ""):
+        return "okzipital"
+    if kind == "vorliebe":
+        return "kleinhirn"
+    if ftype == "ding":
+        return "parietal"
+    try:
+        if ts and time.time() - float(ts) < 2 * 86400:
+            return "hippocampus"
+    except (TypeError, ValueError):
+        pass
+    return "temporal"
+
+
 def _build_graph() -> dict:  # noqa: F811
-    g = _build_graph_p1()
+    """Gehirn: ALLES Gelernte (Fakten, Dokumente, OneDrive, Fotos ...) als Knoten, jeder mit Hirnbereich (zone) und Alter (ts).
+    Vorher fiel bei einem Fehler (z. B. fehlende Spalte) still alles auf das alte Netz ohne "Du"/Themen zurueck."""
+    try:
+        g = _build_graph_p1()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gehirn] altes Wissens-Netz nicht lesbar: {exc}", flush=True)
+        g = {"nodes": [], "edges": [], "sources": {}, "total": 0}
+    for n in g["nodes"]:
+        n.setdefault("zone", _graph_zone("", n.get("type", ""), None, n.get("label", "")))
     try:
         total = int((_q("SELECT COUNT(*) AS n FROM facts WHERE status!='abgelehnt'", one=True) or {}).get("n") or 0)
-        rows = _q("SELECT id, ts, kind, text, source, ref, topic, detail, about FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 20000")
-        files = {str(r["id"]): r for r in _q("SELECT id, name, label, ts, summary FROM files")}
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gehirn] Gedaechtnis nicht lesbar: {exc}", flush=True)
         return g
+    try:
+        rows = _q("SELECT id, ts, kind, text, source, ref, topic, detail, about FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 50000")
+    except Exception as exc:  # noqa: BLE001  (alte Datenbank ohne topic/detail/about)
+        print(f"[Gehirn] ohne Themen-Spalten: {exc}", flush=True)
+        rows = [{**dict(r), "topic": None, "detail": None, "about": None}
+                for r in _q("SELECT id, ts, kind, text, source, ref FROM facts WHERE status!='abgelehnt' ORDER BY ts DESC LIMIT 50000")]
+    rows = [{**dict(r), "text": str(r["text"] or "")} for r in rows]
+    files: dict = {}
+    for sql in ("SELECT id, name, label, ts, summary, mime, status, origin FROM files", "SELECT id, name, ts, summary, mime, status FROM files"):
+        try:
+            files = {str(r["id"]): {"label": None, "origin": None, **dict(r)} for r in _q(sql)}
+            break
+        except Exception:  # noqa: BLE001
+            continue
     nodes, edges = g["nodes"], g["edges"]
     index = {n["id"]: i for i, n in enumerate(nodes)}
-    by_label = {n["label"].lower(): i for i, n in enumerate(nodes) if n["type"] in ("person", "thema", "ding")}
+    by_label = {str(n["label"]).lower(): i for i, n in enumerate(nodes) if n["type"] in ("person", "thema", "ding")}
     seen: set = set()
 
-    def add(nid, label, kind, info=""):
+    def add(nid, label, kind, info="", ts=None, fkind="", mime=""):
         if nid in index:
             return index[nid]
-        nodes.append({"id": nid, "label": _short(label, 60), "type": kind, "info": _short(info, 400), "imp": 1.0})
+        nodes.append({"id": nid, "label": _short(label, 60) or nid, "type": kind, "info": _short(info, 400), "imp": 1.0,
+                      "ts": ts, "kind": fkind, "zone": _graph_zone(fkind, kind, ts, str(label or ""), mime)})
         index[nid] = len(nodes) - 1
         return index[nid]
 
@@ -9483,18 +9530,24 @@ def _build_graph() -> dict:  # noqa: F811
             seen.add((a, b))
             edges.append([a, b, w])
 
-    if not rows:
+    if not rows and not files:
         return g
     me = add("me", _secrets_load().get("user_name") or "Ich", "person", "Du: alles, was Jarvis über dich weiß, hängt hier dran.")
+    nodes[me]["zone"] = "thalamus"
 
     def doc(fid: str):
         f = files.get(fid)
         if not f:
             return None
-        lab = f["label"] or f["name"]
-        di = add("file:" + fid, lab, "ding", (f["name"] + " · " if f["label"] else "") + (f["summary"] or "Dokument"))
-        link(me, di, 1.5)
+        lab = f["label"] or f["name"] or ("Datei " + fid)
+        di = add("file:" + fid, lab, "ding", (f["name"] + " · " if f["label"] else "") + (f["summary"] or "Dokument"),
+                 f["ts"], "foto" if _IMG_EXT.search(f["name"] or "") else "datei", f.get("mime") or "")
+        if fid not in linked_files:
+            linked_files.add(fid)
+            link(src("OneDrive") if f.get("origin") == "onedrive" else me, di, 1.5)
         return di
+
+    linked_files: set = set()
 
     def src(name: str):
         si = add("q:" + name.lower(), name, "quelle")
@@ -9515,49 +9568,62 @@ def _build_graph() -> dict:  # noqa: F811
 
     shown = 0
     later = []
+    fts: dict = {}  # Fakt -> Zeitpunkt (Kurz-/Langzeitgedaechtnis)
     tdet: dict[int, list] = {}  # Thema -> Details (werden unten zusammengefasst)
     global _known_map_cache
-    _known_map_cache = _known_map()
+    try:
+        _known_map_cache = _known_map()
+    except Exception:  # noqa: BLE001
+        _known_map_cache = {}
     known_keys = sorted((k for k in _known_map_cache if len(k) >= 4), key=len, reverse=True)
     for r in rows:
-        ref = r["ref"] or ""
-        m = _FILE_CHUNK_RE.match(ref)
-        if m:  # Dokument-Abschnitte: nur der Dokument-Knoten
-            doc(ref.split(":")[1].split("#")[0])
-            continue
-        fm = _re.match(r"^file:(\d+)#f", ref)
-        parent = doc(fm.group(1)) if fm else None
-        if parent is None:
-            parent = src(r["source"] or FACT_KINDS.get(r["kind"], "Gedächtnis"))
-        tname, tdetail = r["topic"], r["detail"]
-        if not tname and ref.startswith("cal:"):  # Kalender-Termin: Thema aus dem Titel (bekanntes Thema bevorzugt)
-            m2 = _re.search(r"„([^“]+)“", r["text"])
-            title = (m2.group(1) if m2 else "").strip()
-            low = title.lower()
-            tname = next((topics_name for k in known_keys if k in low for topics_name in [_known_map_cache.get(k, title)]), title)
-            tdetail = ("Termin " + _re.sub(r"\s*\(Kalender[^)]*\)", "", r["text"].split("“", 1)[-1]).strip(" .")) if m2 else r["text"]
-        if tname:
-            ti = topic(tname, r["kind"])
-            link(parent, ti, 1.2)
-            if r["about"]:
-                link(ti, topic(r["about"], "fakt"), 1.2)
-            tdet.setdefault(ti, []).append((r["id"], tdetail or r["text"], r["text"], r["kind"]))
-        elif shown < GRAPH_MAX_FACTS:
-            typ = {"person": "person", "datei": "ding", "foto": "ding", "projekt": "thema"}.get(r["kind"], "erinnerung")
-            fi = add("f:" + str(r["id"]), r["text"], typ, f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}")
-            link(parent, fi, 1.0)
-            later.append((fi, r["text"], None))
-            shown += 1
+        try:
+            ref = r["ref"] or ""
+            m = _FILE_CHUNK_RE.match(ref)
+            if m:  # Dokument-Abschnitte: nur der Dokument-Knoten
+                doc(ref.split(":")[1].split("#")[0])
+                continue
+            fm = _re.match(r"^file:(\d+)#f", ref)
+            parent = doc(fm.group(1)) if fm else None
+            if parent is None:
+                parent = src(r["source"] or FACT_KINDS.get(r["kind"], "Gedächtnis"))
+            tname, tdetail = r["topic"], r["detail"]
+            if not tname and ref.startswith("cal:"):  # Kalender-Termin: Thema aus dem Titel (bekanntes Thema bevorzugt)
+                m2 = _re.search(r"„([^“]+)“", r["text"])
+                title = (m2.group(1) if m2 else "").strip()
+                low = title.lower()
+                tname = next((topics_name for k in known_keys if k in low for topics_name in [_known_map_cache.get(k, title)]), title)
+                tdetail = ("Termin " + _re.sub(r"\s*\(Kalender[^)]*\)", "", r["text"].split("“", 1)[-1]).strip(" .")) if m2 else r["text"]
+            if tname:
+                ti = topic(tname, r["kind"])
+                link(parent, ti, 1.2)
+                if r["about"]:
+                    link(ti, topic(r["about"], "fakt"), 1.2)
+                tdet.setdefault(ti, []).append((r["id"], tdetail or r["text"], r["text"], r["kind"]))
+                fts[r["id"]] = r["ts"]
+            elif shown < GRAPH_MAX_FACTS:
+                typ = {"person": "person", "datei": "ding", "foto": "ding", "projekt": "thema"}.get(r["kind"], "erinnerung")
+                fi = add("f:" + str(r["id"]), r["text"], typ, f"{FACT_KINDS.get(r['kind'], r['kind'])} · {r['text']}", r["ts"], r["kind"] or "")
+                link(parent, fi, 1.0)
+                later.append((fi, r["text"], None))
+                shown += 1
+        except Exception as exc:  # noqa: BLE001  (ein kaputter Eintrag darf das Gehirn nicht leeren)
+            print(f"[Gehirn] Eintrag {r.get('id')} übersprungen: {exc}", flush=True)
+    for fid, f in files.items():  # auch gelernte Dateien ohne eigene Fakten (z. B. OneDrive) gehoeren ins Gehirn
+        if (f.get("status") or "") not in ("Fehler", "verarbeite") and fid not in linked_files:
+            doc(fid)
     for ti, items in tdet.items():
         kinds = {x[0]: x[3] for x in items}
         texts = {x[0]: x[2] for x in items}
         for keys, label, info in _collapse_details([(x[0], x[1], x[2]) for x in items]):
             if shown >= GRAPH_MAX_FACTS:
                 break
+            newest = max((fts.get(k) or 0) for k in keys) or None
             if len(keys) > 1:
-                di = add("fg:" + str(keys[0]), label, "erinnerung", f"{len(keys)} Einträge zusammengefasst\n{info}")
+                di = add("fg:" + str(keys[0]), label, "erinnerung", f"{len(keys)} Einträge zusammengefasst\n{info}", newest, kinds[keys[0]] or "")
             else:
-                di = add("f:" + str(keys[0]), label, "erinnerung", f"{FACT_KINDS.get(kinds[keys[0]], kinds[keys[0]])} · {texts[keys[0]]}")
+                di = add("f:" + str(keys[0]), label, "erinnerung", f"{FACT_KINDS.get(kinds[keys[0]], kinds[keys[0]])} · {texts[keys[0]]}",
+                         newest, kinds[keys[0]] or "")
                 later.append((di, texts[keys[0]], ti))
             link(ti, di, 1.0)
             shown += 1
