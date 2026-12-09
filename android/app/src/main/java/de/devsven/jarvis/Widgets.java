@@ -94,6 +94,7 @@ public final class Widgets {
 
     static final Act[] ACTS = {
             new Act("mic", "Sprechen", R.drawable.w_mic),
+            new Act("chat", "Chat", R.drawable.w_chat),
             new Act("type", "Tippen", R.drawable.w_keys),
             new Act("listen", "Zuhören", R.drawable.w_ear),
             new Act("tiles", "Kacheln", R.drawable.w_grid),
@@ -148,6 +149,7 @@ public final class Widgets {
                         .putExtra("cmd", id);
                 return PendingIntent.getBroadcast(c, 30 + id.charAt(3), i, FLAGS);
             }
+            case "chat": return open(c, "chat", "/?tab=chat");  // nur den Chat öffnen, ohne Tastatur
             case "type": return open(c, "type", "/?tab=chat&act=type");
             case "listen": return open(c, "listen", "/?tab=chat&act=listen");
             case "tiles": return open(c, "tiles", "/?tab=tiles");
