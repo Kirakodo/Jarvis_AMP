@@ -260,6 +260,13 @@ Schlüsselanhänger mit Text Max“, „Neue Kiste 60 mal 40 mal 30“, „Ist d
 „Mach G-Code mit PETG und Stützen“, „Druck es zweimal“, „Mein Drucker ist ein Ender 3 V2“, „Rückgängig“.
 Mehr Beispiele stehen im Designer unter **Alles geht auch per Sprache**.
 
+**Ohne den Designer zu öffnen:** Alles klappt auch einfach im Gespräch, am PC, Handy oder über Home Assistant. Jarvis nimmt
+das zuletzt benutzte Modell, oder du nennst es beim Namen („Bohr ein Loch in den Anhänger“, „Nimm die Kiste“). Nach
+einem 3D-Befehl reichen 20 Minuten lang kurze Sätze wie „Dreh es um 90 Grad“ oder „Rückgängig“. Dazu: „Welche Modelle
+habe ich?“, „Welches Modell ist ausgewählt?“, „Nenn es Halter“, „Füg den Haken zum Schild hinzu“, „Nimm ab jetzt PETG“,
+„Füllung auf 20 Prozent“, „Mach den G-Code“ und „Lade den G-Code herunter“ (die Datei kommt aufs Gerät, dann auf die
+SD-Karte). Der Designer öffnet sich nur, wenn du „Zeig mir das Modell“ oder „Zeig die Überhänge“ sagst.
+
 **Als Gedanke:** Jeder Modell-Bau erscheint unter **Gedanken** mit seinen Schritten (z. B. Kamera-Positionen finden,
 Punktwolke rechnen, Netz bauen, druckfertig machen). Dort sieht man, was gerade läuft, und kann ihn **stoppen**.
 
@@ -313,6 +320,12 @@ Jedes Werkzeug kann auf Sofort, Nachfragen oder Gesperrt gestellt werden.
 Eigene Skripte (.ps1, .bat, .cmd, .py) kommen am PC in den Ordner `.openjarvis\skripte` im Benutzerordner. Programme, die Jarvis
 nicht findet, trägst du in `.openjarvis\pc-apps.json` ein, z. B. `{"Mein Spiel": "D:\\Spiele\\spiel.exe"}`.
 Spotify öffnet die Suche (ein Tipp spielt ab), YouTube spielt den ersten Treffer direkt.
+
+**Spotify verbinden:** Unter **Einstellungen → Verbindungen → Spotify** trägst du die Client-ID deiner eigenen Spotify-App ein
+(Anleitung steht dort, Redirect-URI `http://127.0.0.1:53682/callback`) und klickst „Mit Spotify verbinden…“. Danach spielt Jarvis
+direkt ab: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf
+dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Das geht auch ohne PC (auf jedem Spotify-Gerät). Ist keins an, öffnet Jarvis
+Spotify am PC. Spotify verlangt dafür ein **Premium-Konto**.
 
 **FXChainPlayer:** Ist [FXChainPlayer](https://github.com/akustikrausch/FXChainPlayer-Releases) am PC installiert, stellst du
 im HUD unter **Werkzeuge → Einstellungen → Musik am PC über** „YouTube im FXChainPlayer“ ein. Dann holt Jarvis bei „Spiel …“
