@@ -314,6 +314,12 @@ Eigene Skripte (.ps1, .bat, .cmd, .py) kommen am PC in den Ordner `.openjarvis\s
 nicht findet, trägst du in `.openjarvis\pc-apps.json` ein, z. B. `{"Mein Spiel": "D:\\Spiele\\spiel.exe"}`.
 Spotify öffnet die Suche (ein Tipp spielt ab), YouTube spielt den ersten Treffer direkt.
 
+**Spotify verbinden:** Unter **Einstellungen → Verbindungen → Spotify** trägst du die Client-ID deiner eigenen Spotify-App ein
+(Anleitung steht dort, Redirect-URI `http://127.0.0.1:53682/callback`) und klickst „Mit Spotify verbinden…“. Danach spielt Jarvis
+direkt ab: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf
+dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Das geht auch ohne PC (auf jedem Spotify-Gerät). Ist keins an, öffnet Jarvis
+Spotify am PC. Spotify verlangt dafür ein **Premium-Konto**.
+
 **FXChainPlayer:** Ist [FXChainPlayer](https://github.com/akustikrausch/FXChainPlayer-Releases) am PC installiert, stellst du
 im HUD unter **Werkzeuge → Einstellungen → Musik am PC über** „YouTube im FXChainPlayer“ ein. Dann holt Jarvis bei „Spiel …“
 (und bei „… auf YouTube“) nur den Ton des ersten YouTube-Treffers (yt-dlp, wird beim ersten Mal selbst installiert, Zwischenspeicher

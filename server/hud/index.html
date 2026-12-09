@@ -2279,6 +2279,29 @@
         <li>Fragen: „Jarvis, such in meinem OneDrive nach Steuer“ oder „Was steht in meinem Mietvertrag?“.</li></ol></details>
     </div>
 
+    <h3>Spotify (Jarvis spielt ab)</h3>
+    <div class="conn-sec" id="sp-sec">
+      <div class="conn-grid">
+        <div><label>Client-ID deiner Spotify-App</label><input type="text" data-f="spotify_client_id" placeholder="32 Zeichen aus dem Spotify-Dashboard" autocomplete="off"></div>
+        <div><label>Standard-Gerät (Name, leer = gerade aktives Gerät oder PC)</label><input type="text" data-f="spotify_device" placeholder="z. B. Kirakodo_SurPro"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="sp-load">Geräte prüfen</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
+      <div id="sp-code-box" hidden style="margin-top:8px">
+        <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/callback?…) und füge sie hier ein:</label>
+        <input type="text" id="sp-code" placeholder="http://127.0.0.1:53682/callback?code=…&amp;state=…">
+        <div class="conn-actions"><button class="small-btn" data-act="sp-code">Übernehmen</button></div>
+      </div>
+      <div id="sp-info" class="hint"></div>
+      <details><summary>So richtest du den Zugang ein (einmalig, etwa 5 Minuten)</summary><ol>
+        <li>Abspielen über Jarvis verlangt bei Spotify ein <b>Premium-Konto</b> (gilt auch für die eigene App).</li>
+        <li>Öffne <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, mit deinem Spotify-Konto anmelden, Nutzungsbedingungen bestätigen.</li>
+        <li>„Create app“: Name „Jarvis“, Beschreibung „Jarvis“, bei „Redirect URIs“ genau <b style="user-select:all">http://127.0.0.1:53682/callback</b> eintragen und „Add“ klicken. Bei „Which API/SDKs“ „Web API“ ankreuzen. Speichern.</li>
+        <li>In der App auf „Settings“: die „Client ID“ kopieren, oben einfügen, „Speichern“. Den Client Secret brauchst du nicht.</li>
+        <li>„Mit Spotify verbinden…“ klicken, anmelden, „Zustimmen“. Der Browser zeigt danach „Seite nicht erreichbar“: die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“.</li>
+        <li>Sagen: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Stellst du unter Werkzeuge → Einstellungen „Musik am PC über“ auf Spotify, reicht „Spiel …“.</li>
+        <li>Ist kein Spotify-Gerät an, öffnet Jarvis Spotify am PC. Handy und Lautsprecher gehen, wenn dort Spotify offen ist.</li></ol></details>
+    </div>
+
     <h3>GitHub</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -6718,6 +6741,41 @@ const CONN2 = {
     }
   },
 };
+/* ---------- Spotify: anmelden (PKCE wie Google), Geräte, was läuft ---------- */
+const SP = {
+  async load() {
+    const info = $("#sp-info"), st = $("#sp-st");
+    if (!info) return;
+    let j;
+    try { j = await (await fetch("/j/spotify", { cache: "no-store" })).json(); } catch { return; }
+    const parts = [];
+    if (j.connected && !j.error) {
+      parts.push(`✓ Verbunden${j.user ? " als <b>" + escapeHtml(j.user) + "</b>" : ""}${j.premium === false ? ' · <span style="color:var(--bad)">kein Premium: Abspielen geht nicht</span>' : ""}`);
+      const dv = j.devices || [];
+      parts.push(dv.length ? "Geräte: " + dv.map(d => `${d.active ? "<b>" : ""}${escapeHtml(d.name)}${d.active ? "</b> (aktiv)" : ""}`).join(", ") : "Gerade kein Spotify-Gerät an (Jarvis öffnet Spotify am PC).");
+      if (j.now && j.now.titel) parts.push(`${j.now.laeuft ? "Läuft" : "Pausiert"}: ${escapeHtml(j.now.titel)}${j.now.kuenstler ? " – " + escapeHtml(j.now.kuenstler) : ""}`);
+      st.className = "st ok"; st.textContent = "Verbunden.";
+    } else if (j.connected) parts.push(`<span style="color:var(--bad)">${escapeHtml(j.error)}</span>`);
+    else parts.push(j.configured ? "Noch nicht angemeldet." : "Noch nicht eingerichtet.");
+    info.innerHTML = parts.map(p => `<div>${p}</div>`).join("");
+  },
+  async click(btn) {
+    const act = btn.dataset.act, sec = btn.closest(".conn-sec"), st = sec.querySelector(".st");
+    st.className = "st"; st.textContent = "Arbeite…";
+    try {
+      if (act === "sp-auth") {
+        await CONN.save(CONN2.body(sec));
+        const j = await (await jpost("/j/spotify/auth-url")).json();
+        if (!j.ok) { st.className = "st bad"; st.textContent = j.msg; return; }
+        window.open(j.url, "_blank", "noopener"); $("#sp-code-box").hidden = false; st.textContent = "Bei Spotify anmelden, dann die Adresse einfügen.";
+      } else if (act === "sp-code") {
+        const j = await (await jpost("/j/spotify/code", { url: $("#sp-code").value })).json();
+        st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; SFX.play(j.ok ? "confirm" : "error");
+        if (j.ok) { $("#sp-code-box").hidden = true; $("#sp-code").value = ""; CONN.load(); }
+      } else if (act === "sp-load") { await this.load(); if (st.textContent === "Arbeite…") st.textContent = ""; }
+    } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+  },
+};
 /* ---------- OneDrive: anmelden (Geraete-Code), Stand, abgleichen ---------- */
 const OD = {
   t: null,
@@ -6769,7 +6827,7 @@ const OD = {
   },
 };
 const _connLoad = CONN.load.bind(CONN);
-CONN.load = async function () { await _connLoad(); await CONN2.load(); SYSED.load(); OD.load(); };
+CONN.load = async function () { await _connLoad(); await CONN2.load(); SYSED.load(); OD.load(); SP.load(); };
 
 async function loadStatus() {
   try { P2.status = await (await fetch("/j/status", { cache: "no-store" })).json(); autoShowPanels(P2.status); } catch {}
@@ -6812,6 +6870,7 @@ document.addEventListener("click", e => {
   else if (act === "briefing-now") { openDrawer(false); BRIEF.play(true); }
   else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code", "hacal-list", "hacal-new"].includes(act)) CONN2.click(b);
   else if (["od-connect", "od-sync", "od-disconnect"].includes(act)) OD.click(b);
+  else if (["sp-auth", "sp-code", "sp-load"].includes(act)) SP.click(b);
 });
 document.addEventListener("change", e => { if (e.target.id === "nw-topic") loadNews(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { ML_DLG(false); } });
