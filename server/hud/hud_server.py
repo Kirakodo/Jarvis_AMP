@@ -15396,6 +15396,38 @@ async def listen_add(request: Request):
     return JSONResponse(_listen_view(row))
 
 
+@app.post("/j/listen/ask")
+async def listen_ask(request: Request):
+    """Zwischenfrage im Zuhör-Modus: Antwort zum bisher Gehörten, die Mitschrift läuft weiter (wird nicht mitgeschrieben)."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    q = str(d.get("q", "")).strip()[:1000]
+    row = _listen_active(_device_id(request))
+    if not q:
+        return JSONResponse({"detail": "Keine Frage"}, status_code=400)
+    parts = _listen_parts(row) if row else []
+    if not parts:
+        return JSONResponse({"text": f"Bisher habe ich noch nichts mitgeschrieben, {USER_TITLE}."})
+    now = _dt.datetime.now(_tz(str(d.get("tz", ""))))
+    lines = []
+    for p in parts:
+        t = _dt.datetime.fromtimestamp(p.get("t") or time.time(), now.tzinfo).strftime("%H:%M")
+        lines.append(f"[{t}] {p.get('text', '')}")
+    transcript = "\n".join(lines)[-24000:]
+    sys_p = (f"Du bist Jarvis. Du schreibst gerade ein Gespräch mit (Zuhör-Modus). {USER_TITLE} stellt eine Zwischenfrage zum bisher Gehörten. "
+             "Antworte kurz (1-4 Sätze), auf Deutsch, nur anhand der Mitschrift. Steht es nicht drin, sag das ehrlich. "
+             f"JETZT: {now.strftime('%A, %Y-%m-%d %H:%M')}.\n\nMITSCHRIFT:\n{transcript}")
+    try:
+        res = await ai_chat([{"role": "system", "content": sys_p}, {"role": "user", "content": q}], max_tokens=400, temperature=0.3, timeout=45)
+        text = str(res.get("text", "") or "").strip()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[zuhören] Zwischenfrage: {exc}", flush=True)
+        text = ""
+    return JSONResponse({"text": text or "Dazu konnte ich gerade keine KI erreichen. Die Mitschrift läuft weiter."})
+
+
 @app.post("/j/listen/stop")
 async def listen_stop(request: Request):
     try:
