@@ -435,8 +435,22 @@ public class MainActivity extends Activity {
             return;
         }
         String path = in == null ? null : in.getStringExtra("path");
-        if (path != null && path.startsWith("/")) web.loadUrl(base + path + (path.contains("?") ? "&" : "?") + "app=1");
+        if (path != null && path.startsWith("/")) open(path, fresh);
         else if (fresh) web.loadUrl(base + "/?app=1");
+        else if (Intent.ACTION_MAIN.equals(action)) open("/", false);  // App-Symbol: zurück in den normalen Jarvis-Modus
+    }
+
+    /** Widget/App-Symbol: läuft das HUD schon, ohne Neuladen umschalten (kein Zucken), sonst laden. */
+    private void open(String path, boolean fresh) {
+        String url = base + path + (path.contains("?") ? "&" : "?") + "app=1";
+        String cur = web.getUrl();
+        if (fresh || cur == null || !Pin.sameHost(cur, base) || cur.contains("/login")) {
+            if (!"/".equals(path) || fresh || cur == null) web.loadUrl(url);
+            return;
+        }
+        web.evaluateJavascript("(function(q){if(window.jarvisOpen){return jarvisOpen(q)}return 0})(" + JSONObject.quote(path) + ")", r -> {
+            if (!"1".equals(r) && !"/".equals(path)) web.loadUrl(url);
+        });
     }
 
     /** Als Sprachassistent aufgerufen: sofort zuhören. Läuft das HUD schon, ohne neu zu laden. */

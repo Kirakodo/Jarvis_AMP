@@ -5761,6 +5761,20 @@ window.jarvisBack = () => {
   return false;
 };
 /* Android-App als Sprachassistent (Taste lange drücken): sofort zuhören */
+/* App schon offen + Widget/App-Symbol angetippt: ohne Neuladen umschalten (kein Zucken).
+   "?act=chatonly" = Chat-Startbildschirm mit leerer Unterhaltung, ohne act = normaler Jarvis-Modus.
+   Gibt 0 zurück, wenn die App doch neu laden soll (andere Aufrufe). */
+window.jarvisOpen = qs => {
+  const q = new URLSearchParams(String(qs || "").replace(/^[^?]*\?/, "")), act = q.get("act");
+  const known = ["tab", "act", "doc", "text", "shared", "run", "ask"].filter(k => q.has(k));
+  if (act === "chatonly" && known.every(k => k === "tab" || k === "act")) {
+    if (typeof CONV !== "undefined" && CONV.show) CONV.show(false);
+    setMobileTab("chat"); document.body.classList.add("chatonly"); CONV.fresh();
+    $("#co-live")?.classList.toggle("on", !!wake.on); return 1;
+  }
+  if (!known.length) { document.body.classList.remove("chatonly"); return 1; }
+  return 0;
+};
 window.jarvisListen = () => { setMobileTab("chat"); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); };
 new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"); $("#m-mic").classList.toggle("rec", r); $("#co-mic")?.classList.toggle("rec", r); })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
@@ -6586,7 +6600,7 @@ const CORE_FX = (() => {
 /* ================= Start-Sequenz und Begrüßung ================= */
 function bootMode() { const b = settings.boot || "auto"; return b === "auto" ? (isMobileDev() ? "kurz" : "lang") : b; }
 async function runBoot(force) {
-  const mode = force ? "lang" : CHAT_ONLY_START ? "aus" : bootMode();
+  const mode = force ? "lang" : CHAT_ONLY_START && bootMode() !== "aus" ? "kurz" : bootMode();  // Chat-Widget: kurzer Jarvis-Ladebildschirm
   const el = $("#boot"), log = $("#boot-log");
   let skip = false; const sleep = ms => new Promise(r => setTimeout(r, skip ? 0 : ms));
   const missing = [];
