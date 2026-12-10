@@ -1986,6 +1986,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label>Wort</label><input type="text" id="opt-wakeword" placeholder="Jarvis"></div>
     <div class="row"><label>Empfindlichkeit</label><input type="range" id="opt-wakesens" min="0.5" max="2" step="0.1"></div>
     <div class="row"><label>Nachfragen ohne Wachwort (Sekunden, 0 = aus)</label><input type="range" id="opt-followup" min="0" max="20" step="1"></div>
+    <div class="row"><label for="opt-barge">Unterbrechen, während Jarvis spricht</label><input type="checkbox" class="switch" id="opt-barge"></div>
+    <div class="row"><label for="opt-barge-wake">Unterbrechen nur mit Wachwort oder „Stopp“</label><input type="checkbox" class="switch" id="opt-barge-wake"></div>
+    <p class="hint">Jarvis hört weiter zu, während er spricht. Redest du dazwischen, wird er leiser; ist es eine Zwischenfrage oder ein Einwand („Nein, das stimmt nicht …“), hört er auf und geht darauf ein. „Stopp“ oder „Halt“ beendet nur das Sprechen. Seine eigene Stimme erkennt er und ignoriert sie.</p>
     <div class="row"><label>Ruhezeit von / bis</label><span><input type="text" id="opt-quietfrom" placeholder="23:00" style="width:64px"> <input type="text" id="opt-quietto" placeholder="07:00" style="width:64px"></span></div>
     <p class="hint">Hören mehrere Geräte das Wachwort, antwortet nur das, das dich am lautesten und deutlichsten hört.</p>
     <div class="row"><label>Wachwort-Training</label><span><button class="small-btn" id="wt-start" data-act="wt-start">Training starten</button> <button class="small-btn" data-act="wt-reset">Zurücksetzen</button></span></div>
@@ -2818,7 +2821,7 @@ const DEFAULT_LAYOUT = {
   widthLeft: 300, widthRight: 400,
 };
 const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false, mobile: "auto",
-  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, wakeWord: "Jarvis", wakeSens: 1, followup: 8, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
+  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, wakeWord: "Jarvis", wakeSens: 1, followup: 8, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
   wx: { forecast: true, radar: true, warn: true } };
 let TITLE = "Sir";
 
@@ -4118,6 +4121,10 @@ function renderMessages() {
 const nowTime = () => new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 
 let abortCtl = null, lastVoice = false;
+/* Wurde eine Antwort beim Vorlesen unterbrochen, erfährt die KI, bis wohin der Nutzer zugehört hat */
+function histContent(m) {
+  return m.role === "assistant" && m.cut ? m.content + `\n\n[Hinweis: Der Nutzer hat diese Antwort beim Vorlesen unterbrochen, nach „…${m.cut}“. Gehe direkt auf seinen Einwand oder seine Zwischenfrage ein; wiederhole nicht alles.]` : m.content;
+}
 function startFollowup() {
   lastVoice = false;
   const secs = +settings.followup || 0;
@@ -4139,6 +4146,7 @@ async function send(text, opts = {}) {
   }
   lastVoice = !!opts.voice;
   stopSpeaking(); wake.pause();
+  if (lastVoice && typeof BARGE !== "undefined") BARGE.tempMic();
   const input = $("#input"); if (input) { input.value = ""; autoGrow(); }
   const userMsg = { role: "user", content: text, time: nowTime() };
   if (att) userMsg.files = att.map(f => ({ id: f.id, name: f.name }));
@@ -4163,7 +4171,7 @@ async function send(text, opts = {}) {
   el.querySelector(".content").innerHTML = '<span class="hint">Jarvis denkt nach…</span>';
   setCore("thinking", "Denkt nach…"); setSendState(true);
   abortCtl = new AbortController();
-  const msgs = history.filter(m => !m.error && !m.greet).slice(-20).map(m => ({ role: m.role, content: m.content }));
+  const msgs = history.filter(m => !m.error && !m.greet).slice(-20).map(m => ({ role: m.role, content: histContent(m) }));
   try {
     // 1. Externe KI (Claude, Gemini … in der gewählten Reihenfolge) mit Jarvis-Persönlichkeit und passendem Gedächtnis
     let sys = "";
@@ -4331,13 +4339,13 @@ async function synth(text) {
   return out.ctx.decodeAudioData(await r.arrayBuffer());
 }
 function isSpeaking() { return out.playing || speechSynthesis.speaking || speechSynthesis.pending; }
-function speakDone() { out.playing = false; setCore(""); wake.resumeAfterSpeech(); if (lastVoice) startFollowup(); }
+function speakDone() { out.playing = false; setCore(""); if (typeof BARGE !== "undefined") BARGE.duck(false); wake.resumeAfterSpeech(); if (lastVoice) startFollowup(); if (typeof BARGE !== "undefined") BARGE.release(); }
 
 async function speak(text) {
   stopSpeaking();
   const plain = text.replace(/```[\s\S]*?```/g, " Codeblock. ").replace(/[*_`#>|]/g, "").replace(/https?:\/\/\S+/g, "Link").replace(/\s+/g, " ").trim();
   if (!plain) { setCore(""); return; }
-  miniPush({ text: plain });
+  miniPush({ text: plain }); out.said = ""; out.next = plain;
   if (settings.engine !== "piper") return speakBrowser(plain);
   ensureOut();
   const token = ++out.token;
@@ -4353,6 +4361,7 @@ async function speak(text) {
       const buf = await next;
       if (token !== out.token) return;
       next = i + 1 < parts.length ? synth(parts[i + 1]) : null;
+      out.said += parts[i];
       await new Promise(res => {
         const s = out.ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = settings.fx.pitch;
         s.connect(out.nodes.input); s.onended = res; out.src = s; s.start();
@@ -4372,7 +4381,7 @@ function speakBrowser(plain) {
   parts.forEach((p, i) => {
     const u = new SpeechSynthesisUtterance(p); u.lang = "de-DE"; u.rate = settings.fx.tempo; u.pitch = settings.fx.pitch;
     const v = voices.find(v => v.name === settings.voiceName); if (v) u.voice = v;
-    if (i === 0) u.onstart = () => setCore("speaking", "Spricht…");
+    u.onstart = () => { out.said += p; if (i === 0) setCore("speaking", "Spricht…"); };
     if (i === parts.length - 1) { u.onend = speakDone; u.onerror = speakDone; }
     speechSynthesis.speak(u);
   });
@@ -4587,7 +4596,7 @@ const wake = {
     if (this.on) return;
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch (e) { dlog("mikrofon-fehler", String(e)); toast("Mikrofon nicht erlaubt – Wachwort-Modus aus"); settings.wake = false; saveSettings(); syncWakeUI(); return; }
+    } catch (e) { dlog("mikrofon-fehler", String(e)); if (typeof BARGE !== "undefined" && BARGE.temp) return; toast("Mikrofon nicht erlaubt – Wachwort-Modus aus"); settings.wake = false; saveSettings(); syncWakeUI(); return; }
     this.ctx = new AudioContext();
     const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "text/javascript" }));
     await this.ctx.audioWorklet.addModule(url);
@@ -4615,7 +4624,7 @@ const wake = {
     this.stream = this.ctx = this.an = null; micLevel = 0; syncWakeUI(); setCore(coreState);
     if (typeof CORE_FX !== "undefined") CORE_FX.setMicAnalyser(null);
   },
-  reset() { this.pre = []; this.seg = null; this.voicedMs = 0; this.silenceMs = 0; },
+  reset() { this.pre = []; this.seg = null; this.voicedMs = 0; this.silenceMs = 0; this.segBarge = false; },
   pause() { this.paused = true; this.reset(); },
   resumeAfterSpeech() { if (this.on) setTimeout(() => { if (!abortCtl && !isSpeaking()) { this.paused = false; this.reset(); } }, 500); },
 
@@ -4624,15 +4633,19 @@ const wake = {
     const rms = Math.sqrt(sum / buf.length);
     micLevel = micLevel * 0.6 + rms * 0.4; this._n = (this._n || 0) + 1;
     const lst = typeof LISTEN !== "undefined" && LISTEN.on;
-    if (!this.on || (this.paused && !lst) || (this.busy && !lst)) return;
-    if (this.quiet && !lst && Date.now() >= this.awaitUntil) return;      // Ruhezeit
+    const barge = !lst && typeof BARGE !== "undefined" && BARGE.armed();   // Jarvis spricht/denkt: Dazwischenreden erlaubt
+    if (!this.on || (this.paused && !lst && !barge) || (this.busy && !lst && !barge)) return;
+    if (this.quiet && !lst && !barge && Date.now() >= this.awaitUntil) return;      // Ruhezeit
     if (lst && isSpeaking()) return;                               // eigene Stimme nicht mitschreiben
+    if (this.seg && this.segBarge && !barge) { this.reset(); BARGE.duck(false); return; }   // Jarvis ist inzwischen fertig
     const sens = Math.min(2, Math.max(0.5, +settings.wakeSens || 1));
-    const thr = Math.max(0.012 / sens, this.noise * 3.2 / sens);
+    const talking = barge && isSpeaking();
+    let thr = Math.max(0.012 / sens, this.noise * 3.2 / sens);
+    if (talking) thr = Math.max(thr * 2.2, 0.03 / sens);           // eigene Stimme (Echo) soll nicht auslösen
     if (!this.seg) {
-      if (rms < thr) this.noise = this.noise * 0.97 + rms * 0.03;
+      if (rms < thr && !talking) this.noise = this.noise * 0.97 + rms * 0.03;
       this.pre.push(buf); if (this.pre.length > 12) this.pre.shift();
-      if (rms > thr) { this.voicedMs += this.chunkMs; if (this.voicedMs >= 130) { this.seg = this.pre.slice(); this.pre = []; this.silenceMs = 0; } }
+      if (rms > thr) { this.voicedMs += this.chunkMs; if (this.voicedMs >= (barge ? 220 : 130)) { this.seg = this.pre.slice(); this.pre = []; this.silenceMs = 0; this.segBarge = barge; if (barge) BARGE.duck(true); } }
       else this.voicedMs = 0;
       return;
     }
@@ -4640,8 +4653,9 @@ const wake = {
     if (rms > thr * 0.7) { this.silenceMs = 0; this.voicedMs += this.chunkMs; } else this.silenceMs += this.chunkMs;
     const segMs = this.seg.length * this.chunkMs;
     if (this.silenceMs >= 850 || segMs >= 12000) {
-      const seg = this.seg, voiced = this.voicedMs; this.reset();
-      dlog("segment", { voicedMs: Math.round(voiced), segMs: Math.round(segMs), thr: +thr.toFixed(4), noise: +this.noise.toFixed(4), send: voiced >= 350 });
+      const seg = this.seg, voiced = this.voicedMs, sb = this.segBarge; this.reset();
+      dlog("segment", { voicedMs: Math.round(voiced), segMs: Math.round(segMs), thr: +thr.toFixed(4), noise: +this.noise.toFixed(4), send: voiced >= 350, barge: !!sb });
+      if (sb) { if (voiced >= 400 / sens) BARGE.check(seg); else BARGE.duck(false); return; }
       if (voiced >= 350 / Math.min(2, Math.max(0.5, +settings.wakeSens || 1))) {
         if (lst) this.chain = (this.chain || Promise.resolve()).then(() => this.transcribe(seg));  // nichts verlieren
         else this.transcribe(seg);
@@ -4712,8 +4726,107 @@ function encodeWav(chunks, rate) {
   new Int16Array(buf, 44).set(pcm);
   return new Blob([buf], { type: "audio/wav" });
 }
+/* ================= Unterbrechen: Jarvis hört weiter zu, während er spricht =================
+   Spricht oder denkt Jarvis, läuft das Mikrofon weiter (Wachwort-Modus, sonst nach einer Spracheingabe kurz von selbst).
+   Redet jemand dazwischen, wird Jarvis leiser; die Spracherkennung entscheidet dann:
+   - eigene Stimme (Echo aus dem Lautsprecher) oder Leeres -> weiter wie bisher
+   - „Stopp“, „Halt“, „Sei still“ … -> nur aufhören zu sprechen
+   - sonst (Einwand, Zwischenfrage) -> aufhören, laufende Antwort abbrechen und das Gesagte als neue Frage schicken.
+     Die KI erfährt, bis wohin der Nutzer zugehört hat (histContent).
+   Ohne Spracheingabe (Begrüßung, Ansagen, getippte Frage) oder mit „nur mit Wachwort“ braucht es „Jarvis …“ oder „Stopp“. */
+const BARGE_STOP_RE = /^(?:(?:nein|ok(?:ay)?|danke|jarvis)[\s,.!]*)*(?:stopp?|halt|ruhe|still|sei (?:mal )?(?:still|ruhig)|hör (?:mal )?auf|aufhören|abbrechen|abbruch|genug|das reicht|schon gut|lass gut sein|pause|warte(?: mal)?|moment(?: mal)?|psst?|sch+)(?:[\s,.!]*(?:danke|bitte|jetzt|jarvis|sir))*[\s,.!?]*$/i;
+const BARGE = {
+  temp: false, ducked: false, _rel: 0,
+  armed() {
+    if (settings.barge === false || !wake.on) return false;
+    if (typeof ENROLL !== "undefined" && ENROLL.on) return false;
+    return isSpeaking() || (!!abortCtl && lastVoice);
+  },
+  duck(on) {
+    if (this.ducked === on) return; this.ducked = on;
+    if (!out.nodes || !out.ctx) return;
+    const v = (settings.fx?.volume ?? 1) * 1.1;
+    try { out.nodes.master.gain.setTargetAtTime(on ? v * 0.3 : v, out.ctx.currentTime, 0.06); } catch {}
+  },
+  /* Ohne Wachwort-Modus: Mikrofon nur für diese Antwort (+ Nachfragezeit) einschalten */
+  async tempMic() {
+    if (settings.barge === false || wake.on || this.temp) return;
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
+    this.temp = true;
+    try { await wake.start(); } catch {}
+    if (!wake.on) { this.temp = false; return; }
+    wake.pause(); dlog("unterbrechen: mikrofon an (nur für diese Antwort)");
+  },
+  release() {
+    if (!this.temp) return;
+    clearTimeout(this._rel);
+    this._rel = setTimeout(() => {
+      if (!this.temp) return;
+      if (isSpeaking() || abortCtl || Date.now() < wake.awaitUntil || wake.busy) return this.release();
+      this.temp = false; if (!settings.wake && !(typeof LISTEN !== "undefined" && LISTEN.on)) wake.stop(); syncWakeUI();
+    }, 1500);
+  },
+  ref() { return ((out.said || "") .split(/\s+/).slice(-80).join(" ") + " " + (out.next || "")).trim(); },
+  words(t) {
+    return t.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(w => w.length >= 3);
+  },
+  /* Hat das Mikrofon nur Jarvis' eigene Stimme gehört? */
+  echo(text, ref) {
+    const t = this.words(text); if (!t.length || !ref) return false;
+    const rw = this.words(ref), r = new Set(rw);
+    if (t.length === 1) return r.has(t[0]);
+    // Echo kommt in derselben Reihenfolge zurück: Wortpaare vergleichen (ein Einwand mit einzelnen gleichen Wörtern zählt nicht)
+    const pairs = new Set(rw.slice(1).map((w, i) => rw[i] + " " + w));
+    let hit = 0; for (let i = 1; i < t.length; i++) if (pairs.has(t[i - 1] + " " + t[i])) hit++;
+    return hit / (t.length - 1) >= 0.5;
+  },
+  async waitIdle(ms = 5000) { const end = Date.now() + ms; while (abortCtl && Date.now() < end) await new Promise(r => setTimeout(r, 60)); },
+  async check(chunks) {
+    const ref = this.ref(), voiceTurn = lastVoice;
+    wake.busy = true;
+    let j = {};
+    try {
+      const fd = new FormData(); fd.append("file", encodeWav(chunks, wake.ctx.sampleRate), "barge.wav"); fd.append("language", "de");
+      fd.append("hotword", settings.wakeWord || "Jarvis");
+      const r = await fetch("/stt", { method: "POST", body: fd });
+      if (!r.ok) throw new Error(await r.text());
+      j = await r.json();
+    } catch (e) { dlog("unterbrechen: fehler", String(e)); this.duck(false); wake.busy = false; return; }
+    wake.busy = false;
+    const text = (j.text || "").trim();
+    if (!this.armed() && !isSpeaking() && !abortCtl) {   // Jarvis ist inzwischen fertig: wie ein normaler Satz behandeln
+      this.duck(false); if (text) wake.handleText(text, j); return;
+    }
+    const m = text ? WAKE_MATCH(text) : null;
+    const stop = BARGE_STOP_RE.test(text.replace(/[„“"]/g, "").trim());
+    const echo = !m && !stop && this.echo(text, ref);
+    dlog("unterbrechen: text", { text, wake: !!m, stop, echo });
+    if (!text || echo || text.replace(/[^\p{L}\p{N}]/gu, "").length < 2) { this.duck(false); return; }
+    if (!m && !stop && (!voiceTurn || settings.bargeWake)) { this.duck(false); return; }   // ohne Wachwort nur im Sprach-Gespräch
+    // --- Unterbrechen ---
+    const said = isSpeaking() ? (out.said || "").trim() : "";   // nur noch gedacht: es gibt nichts Gesprochenes
+    if (abortCtl) try { abortCtl.abort(); } catch {}
+    stopSpeaking(); sfx("wake");
+    await this.waitIdle();
+    const last = [...history].reverse().find(x => x.role === "assistant" && !x.error);
+    if (last && said) { last.cut = said.split(/\s+/).slice(-14).join(" "); saveHistory(); renderMessages(); }
+    let cmd = m ? (text.slice(0, m.index) + " " + text.slice(m.index + m.length)) : text;
+    cmd = cmd.replace(/^[\s,.!?:;-]+|[\s,]+$/g, "").trim();
+    if (stop && (!cmd || BARGE_STOP_RE.test(cmd))) {
+      setCore("", "Unterbrochen");
+      wake.paused = false; wake.reset(); if (voiceTurn) { lastVoice = true; startFollowup(); } this.release(); return;
+    }
+    if (cmd.replace(/[^\p{L}\p{N}]/gu, "").length < 2) {     // nur „Jarvis“ dazwischengerufen
+      wake.paused = false; wake.reset(); wake.awaitUntil = Date.now() + 8000;
+      if (settings.voice) { wake.pause(); speak("Ja, " + TITLE + "?"); } else setCore("listening", "Ich höre, " + TITLE + "…");
+      return;
+    }
+    wake.awaitUntil = 0;
+    send(cmd.charAt(0).toUpperCase() + cmd.slice(1), { voice: true });
+  },
+};
 function syncWakeUI() {
-  const b = $("#btn-wake"); if (b) b.classList.toggle("active", wake.on);
+  const b = $("#btn-wake"); if (b) b.classList.toggle("active", wake.on && !BARGE.temp);
   const s = $("#opt-wake"); if (s) s.checked = !!settings.wake;
 }
 async function setWake(on) { settings.wake = on; saveSettings(); on ? await wake.start() : wake.stop(); syncWakeUI(); toast(wake.on ? `Wachwort aktiv – sag „${settings.wakeWord || "Jarvis"} …“` : "Wachwort aus"); }
@@ -6674,7 +6787,7 @@ function syncP1Settings() {
   $("#opt-greet").value = settings.greet || "tageszeit"; $("#opt-boot").value = settings.boot || "auto";
   $("#opt-sfx").checked = settings.sfx !== false; $("#opt-sfxvol").value = settings.sfxVol ?? 0.6;
   $("#opt-wakeword").value = settings.wakeWord || ""; $("#opt-wakesens").value = settings.wakeSens || 1;
-  $("#opt-followup").value = settings.followup ?? 8; $("#opt-quietfrom").value = settings.quietFrom || ""; $("#opt-quietto").value = settings.quietTo || "";
+  $("#opt-followup").value = settings.followup ?? 8; $("#opt-barge").checked = settings.barge !== false; $("#opt-barge-wake").checked = !!settings.bargeWake; $("#opt-quietfrom").value = settings.quietFrom || ""; $("#opt-quietto").value = settings.quietTo || "";
   const wx = settings.wx || {}; $("#opt-wx-forecast").checked = wx.forecast !== false; $("#opt-wx-radar").checked = wx.radar !== false; $("#opt-wx-warn").checked = wx.warn !== false;
   $("#opt-devname").value = settings.deviceName || "";
 }
@@ -6682,6 +6795,7 @@ const bindSet = (id, key, conv = v => v, after) => { $(id).onchange = e => { set
 bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-sfx", "sfx"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
 bindSet("#opt-wakeword", "wakeWord", v => v.trim().slice(0, 30), () => { buildWakeMatcher(); toast("Wachwort: „" + (settings.wakeWord || "Jarvis") + "“"); });
 bindSet("#opt-wakesens", "wakeSens", Number); bindSet("#opt-followup", "followup", Number);
+bindSet("#opt-barge", "barge"); bindSet("#opt-barge-wake", "bargeWake");
 bindSet("#opt-quietfrom", "quietFrom", v => v.trim()); bindSet("#opt-quietto", "quietTo", v => v.trim());
 bindSet("#opt-devname", "deviceName", v => v.trim().slice(0, 40), () => { jpost("/j/device-name", { name: settings.deviceName }, "PUT").catch(() => {}); poll(); });
 for (const k of ["forecast", "radar", "warn"]) $("#opt-wx-" + k).onchange = e => { settings.wx = { ...(settings.wx || {}), [k]: e.target.checked }; saveSettings(); loadWeather(); };
@@ -7809,7 +7923,7 @@ const THOUGHTS = {
   async run(text, files) {
     setCore("thinking", files.length ? "Teilt die Aufgabe auf…" : "Plant…"); setSendState(true);
     abortCtl = new AbortController(); const sig = abortCtl.signal;
-    const msgs = history.filter(m => !m.error && !m.greet).slice(-12).map(m => ({ role: m.role, content: m.content }));
+    const msgs = history.filter(m => !m.error && !m.greet).slice(-12).map(m => ({ role: m.role, content: histContent(m) }));
     const bot = { role: "assistant", content: "", time: nowTime() };
     const box = $("#messages"); const el = msgEl(bot); el.querySelector(".content").innerHTML = '<span class="hint">Jarvis teilt die Aufgabe in Gedanken auf…</span>';
     box.appendChild(el); box.scrollTop = box.scrollHeight; this.liveEl = el;
@@ -9902,7 +10016,7 @@ applyLook(); applyBar(); DS.applyPanels();
 const SPQ = {
   on: false, buf: "", parts: [], tok: 0, playing: false, finished: false, waiter: null, all: "",
   clean(t) { return t.replace(/```[\s\S]*?```/g, " Codeblock. ").replace(/[*_`#>|]/g, "").replace(/https?:\/\/\S+/g, "Link").replace(/\s+/g, " ").trim(); },
-  begin() { stopSpeaking(); this.on = true; this.buf = ""; this.all = ""; this.parts = []; this.finished = false; this.tok = out.token; if (settings.engine === "piper") ensureOut(); },
+  begin() { stopSpeaking(); this.on = true; this.buf = ""; this.all = ""; this.parts = []; this.finished = false; this.tok = out.token; out.said = ""; out.next = ""; if (settings.engine === "piper") ensureOut(); },
   abort() { if (!this.on) return; this.on = false; this.parts = []; if (this.waiter) { this.waiter(); this.waiter = null; } },
   enqueue(t) { const c = this.clean(t); if (!c) return; this.all += c + " "; this.parts.push({ text: c }); if (this.waiter) { this.waiter(); this.waiter = null; } this.pump(); },
   push(delta) {
@@ -9924,7 +10038,7 @@ const SPQ = {
       while (this.on && out.token === this.tok) {
         if (!this.parts.length) { if (this.finished) break; await new Promise(r => this.waiter = r); continue; }
         const p = this.parts.shift();
-        out.playing = true; setCore("speaking", "Spricht…");
+        out.playing = true; setCore("speaking", "Spricht…"); out.said += p.text + " "; out.next = this.parts[0] ? this.parts[0].text : "";
         if (settings.engine !== "piper") { await this.browserSay(p.text); continue; }
         if (this.parts[0] && !this.parts[0].audio) this.parts[0].audio = synth(this.parts[0].text).catch(() => null);
         let buf = null; try { buf = await (p.audio || synth(p.text)); } catch { buf = null; }
@@ -9940,7 +10054,7 @@ const SPQ = {
     } finally { this.playing = false; }
   },
 };
-{ const _stop = stopSpeaking; stopSpeaking = function () { SPQ.abort(); _stop(); }; }
+{ const _stop = stopSpeaking; stopSpeaking = function () { SPQ.abort(); _stop(); if (typeof BARGE !== "undefined") BARGE.duck(false); }; }
 { const _isSp = isSpeaking; isSpeaking = function () { return _isSp() || (SPQ.on && (SPQ.playing || SPQ.parts.length > 0)); }; }
 
 /* ---- HUD/App per Sprache bedienen: Server schickt {hud: "<aktion>"} ("Leere den Chat" …) ---- */
@@ -9979,7 +10093,7 @@ const ASSIST = {
   },
   async chat(bot, el, box) {
     const msgs = history.filter(m => !m.error && !m.greet && (m.role === "user" || m.role === "assistant")).slice(-40)
-      .map(m => ({ role: m.role, content: m.content, ts: m.ts || 0 }));
+      .map(m => ({ role: m.role, content: histContent(m), ts: m.ts || 0 }));
     let r;
     try {
       r = await fetch("/j/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal,

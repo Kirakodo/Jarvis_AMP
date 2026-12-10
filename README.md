@@ -518,6 +518,22 @@ Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Meh
 
 **Verwerfen** (oder „Zuhören verwerfen“) beendet ohne zu speichern. Ohne erreichbare KI wird die ganze Mitschrift als eine Notiz gespeichert.
 
+## Jarvis unterbrechen (dazwischenreden)
+
+Jarvis hört weiter zu, während er spricht oder noch nachdenkt. Du kannst ihn also einfach unterbrechen:
+
+- **Einwand oder Zwischenfrage:** z. B. „Nein, das stimmt nicht, es ist Paris“ oder „Was heißt das genau?“.
+  Jarvis wird sofort leiser, hört auf und geht direkt darauf ein. Er weiß dabei, bis wohin du zugehört hast.
+- **Nur aufhören:** „Stopp“, „Halt“, „Sei still“, „Das reicht“, „Moment“.
+- Seine eigene Stimme aus dem Lautsprecher erkennt er und ignoriert sie.
+- Hast du per Sprache gefragt, reicht es, einfach loszureden. Bei Ansagen, Begrüßung oder getippten Fragen
+  braucht es „Jarvis, …“ oder „Stopp“ (damit Gespräche im Raum ihn nicht abwürgen).
+- Ist das Wachwort aus, geht das Mikrofon nach einer Spracheingabe nur für diese Antwort an.
+
+Einstellungen → **Wachwort**: „Unterbrechen, während Jarvis spricht“ (an/aus) und „Unterbrechen nur mit Wachwort oder
+„Stopp““. Beides geht auch per Sprache, z. B. „Jarvis, schalte Unterbrechen nur mit Wachwort ein“.
+Tipp: Mit Kopfhörer oder einem Mikrofon mit Echo-Unterdrückung klappt es am besten.
+
 ## Jarvis baut sich selbst neue Funktionen
 
 Einfach im Gespräch sagen, was er bauen soll, z. B. „Jarvis, bau dir etwas, das mir sagt, wann die ISS vorbeifliegt“
