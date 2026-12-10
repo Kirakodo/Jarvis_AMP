@@ -914,6 +914,13 @@ nicht, antwortet Jarvis ganz normal. Einstellungen → Gedächtnis und Lernen �
 viele Gedanken gleichzeitig laufen (Standard 4, weniger bei Fehler 429 der KI). Angehängte Dateien kommen nicht
 automatisch ins Gedächtnis. Technik: `/j/tasks` (Tabellen `tasks`, `thoughts` in `jarvis.db`).
 
+**Gerät getrennt? Jarvis arbeitet weiter.** Gedanken laufen auf dem Server, egal ob das Gerät noch verbunden ist.
+Auch eine normale Antwort bricht nicht mehr ab, wenn die Verbindung reißt (Handy gesperrt, WLAN weg, Seite neu
+geladen): Nach 2 Sekunden läuft sie als Gedanke „Antwort für <Gerät>: …“ weiter. Ist sie fertig, steht sie im
+Verlauf, das Gerät bekommt sie beim nächsten Verbinden nachgereicht („Antwort nachgereicht“), und ist es dann noch
+weg, kommt eine kurze Push-Nachricht. Der Stopp-Knopf beendet die Antwort dagegen wirklich. Technik:
+`/j/chat/late` (abholen), `/j/chat/stop`.
+
 **Alles, was Jarvis von selbst tut, steht auch dort** (markiert mit „⚙ von selbst“): 3D-Modell bauen (mit Fortschritt
 Fotos vorbereiten → Modell bauen → druckfertig machen), Dateien und Links einlesen, Lernläufe (Gedächtnis ordnen,
 aus Kalender/Home Assistant lernen), Tagebuch, neue Mails prüfen, Home-Assistant-Gewohnheiten, Zuhör-Auswertung,
