@@ -26049,6 +26049,856 @@ async def _photo_meta_backfill_start() -> None:
             _graph_cache["t"] = 0.0
     asyncio.create_task(run())
 
+# =====================================================================
+# Filme und Serien: Netflix, Disney+, Prime Video, Crunchyroll
+# Keiner der Dienste hat eine offene API. Darum:
+#  - TMDB (kostenloser Schlüssel) sagt, wo ein Titel in Deutschland im Abo oder gratis läuft
+#    (Daten von JustWatch). Jarvis öffnet den Titel dort: am PC im Browser, sonst als Link im Chat
+#    (am Handy öffnet der Link die App des Dienstes).
+#  - Trakt (Geräte-Code wie OneDrive) liefert Verlauf, Merkliste, Bewertungen und Empfehlungen.
+#    Trakt gleicht Netflix und Prime Video selbst ab (Trakt → Einstellungen → Streaming Scrobbler).
+#  - Eigene Liste (Tabelle watch): „Merk dir …“, „Hab … gesehen“, gestartete Titel, Netflix-Verlauf (CSV).
+#  Alles kommt ins Gehirn (Vorlieben, Verlauf). Gelöscht wird nichts.
+# =====================================================================
+TMDB_API = "https://api.themoviedb.org/3"
+TRAKT_API = "https://api.trakt.tv"
+SECRET_FIELDS |= {"tmdb_key", "trakt_client_secret", "trakt_refresh_token"}
+PLAIN_FIELDS |= {"trakt_client_id", "st_abos", "st_ziel", "st_learn"}
+_trtok: dict = {}
+_st_state: dict = {"login": {}, "last": {}}
+_st_cache: dict = {}
+_SECRETS_HOOKS.append(_trtok.clear)
+
+# Dienst-Schlüssel -> (Anzeigename, Suche, Erkennung im TMDB-Anbieternamen)
+ST_SERVICES = {
+    "netflix": ("Netflix", "https://www.netflix.com/search?q={q}", ("netflix",)),
+    "disney": ("Disney+", "https://www.disneyplus.com/search?q={q}", ("disney",)),
+    "prime": ("Prime Video", "https://www.amazon.de/gp/video/search?phrase={q}", ("amazon prime video", "prime video")),
+    "crunchyroll": ("Crunchyroll", "https://www.crunchyroll.com/de/search?q={q}", ("crunchyroll",)),
+}
+_ST_ALIAS = {"netflix": "netflix", "disney": "disney", "disney+": "disney", "disney plus": "disney", "disneyplus": "disney",
+             "prime": "prime", "prime video": "prime", "amazon": "prime", "amazon prime": "prime", "amazon prime video": "prime",
+             "primevideo": "prime", "crunchyroll": "crunchyroll", "crunchy": "crunchyroll"}
+_ST_MOODS = {  # Stimmung/Genre -> TMDB-Genre-IDs (Film und Serie)
+    "lustig": {35}, "komödie": {35}, "komoedie": {35}, "witzig": {35}, "spannend": {53, 9648, 80}, "thriller": {53},
+    "action": {28, 10759}, "horror": {27}, "gruselig": {27}, "romantisch": {10749}, "liebe": {10749}, "doku": {99},
+    "dokumentation": {99}, "sci-fi": {878, 10765}, "science fiction": {878, 10765}, "fantasy": {14, 10765}, "krimi": {80},
+    "anime": {16}, "zeichentrick": {16}, "animation": {16}, "familie": {10751}, "kinder": {10751, 10762}, "drama": {18},
+    "abenteuer": {12, 10759}, "krieg": {10752, 10768}, "western": {37}, "mystery": {9648}, "entspannt": {35, 10751, 99},
+}
+
+
+def _st_svc(name: str) -> str:
+    """Dienst aus Sprache oder TMDB-Anbietername -> netflix|disney|prime|crunchyroll (sonst "")."""
+    n = _re.sub(r"\s+", " ", str(name or "").lower().replace("+", " plus").replace("-", " ")).strip()
+    if n in _ST_ALIAS:
+        return _ST_ALIAS[n]
+    n2 = n.replace(" plus", "+")
+    if n2 in _ST_ALIAS:
+        return _ST_ALIAS[n2]
+    for k, (_disp, _url, keys) in ST_SERVICES.items():
+        if any(x in n for x in keys):
+            return k
+    return ""
+
+
+def _st_abos(s: dict | None = None) -> list[str]:
+    raw = str((s or _secrets_load()).get("st_abos") or "").strip()
+    if not raw:
+        return list(ST_SERVICES)
+    out = [_st_svc(x) for x in _re.split(r"[,;]", raw)]
+    return [x for x in dict.fromkeys(out) if x] or list(ST_SERVICES)
+
+
+def _st_init() -> None:
+    _q("""CREATE TABLE IF NOT EXISTS watch (id INTEGER PRIMARY KEY, k TEXT UNIQUE, ts REAL, titel TEXT, typ TEXT, tmdb INTEGER,
+          jahr TEXT, status TEXT, quelle TEXT, bewertung REAL, genres TEXT, info TEXT)""")
+
+
+@app.on_event("startup")
+async def _st_startup():
+    _st_init()
+
+
+def _st_log(titel: str, status: str, quelle: str = "jarvis", typ: str = "", tmdb: int | None = None, jahr: str = "",
+            ts: float | None = None, bewertung: float | None = None, info: str = "", key: str = "") -> bool:
+    """Eintrag in die Seh-Liste (doppelte werden übersprungen). status: gesehen|gemerkt|gestartet|bewertet."""
+    titel = str(titel or "").strip()[:200]
+    if not titel:
+        return False
+    ts = float(ts or time.time())
+    k = key or f"{quelle}:{status}:{titel.lower()}:{_dt.datetime.fromtimestamp(ts).strftime('%Y-%m-%d')}"
+    rid = _q("INSERT OR IGNORE INTO watch(k, ts, titel, typ, tmdb, jahr, status, quelle, bewertung, info) VALUES(?,?,?,?,?,?,?,?,?,?)",
+             (k, ts, titel, typ or "", tmdb, str(jahr or ""), status, quelle, bewertung, info[:300]))
+    return bool(rid)
+
+
+# ---------------- TMDB: suchen, wo läuft es ----------------
+async def _tmdb(path: str, params: dict | None = None) -> dict:
+    key = str(_secrets_load().get("tmdb_key") or "").strip()
+    if not key:
+        raise RuntimeError("TMDB ist noch nicht eingerichtet: Einstellungen → Verbindungen → Filme & Serien")
+    ck = path + "?" + _json.dumps(params or {}, sort_keys=True)
+    hit = _st_cache.get(ck)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    p = {"language": "de-DE", **(params or {})}
+    h = {"Accept": "application/json"}
+    if key.startswith("eyJ"):
+        h["Authorization"] = "Bearer " + key   # „API-Lesezugriffstoken“
+    else:
+        p["api_key"] = key                     # „API-Schlüssel“ (32 Zeichen)
+    async with httpx.AsyncClient(timeout=15.0) as c:
+        r = await c.get(TMDB_API + path, params=p, headers=h)
+    if r.status_code == 401:
+        raise RuntimeError("TMDB lehnt den Schlüssel ab. Bitte in den Einstellungen prüfen.")
+    if r.status_code == 404:
+        return {}
+    r.raise_for_status()
+    j = r.json() or {}
+    if len(_st_cache) > 600:
+        _st_cache.clear()
+    _st_cache[ck] = (time.time() + 6 * 3600, j)
+    return j
+
+
+def _st_item(x: dict, typ: str = "") -> dict:
+    typ = typ or x.get("media_type") or ("tv" if x.get("name") and not x.get("title") else "movie")
+    titel = x.get("title") or x.get("name") or ""
+    datum = x.get("release_date") or x.get("first_air_date") or ""
+    return {"tmdb": x.get("id"), "typ": typ, "titel": titel, "jahr": datum[:4], "genres": list(x.get("genre_ids") or []),
+            "note": round(float(x.get("vote_average") or 0), 1), "kurz": _short(x.get("overview") or "", 220),
+            "beliebt": float(x.get("popularity") or 0)}
+
+
+async def st_find(titel: str, typ: str = "") -> dict | None:
+    """Titel bei TMDB finden. typ: film|serie (leer = beides)."""
+    q = str(titel or "").strip()
+    m = _re.search(r"\s*\(?((?:19|20)\d\d)\)?\s*$", q)
+    jahr = m.group(1) if m else ""
+    if m:
+        q = q[:m.start()].strip()
+    t = {"film": "movie", "movie": "movie", "serie": "tv", "tv": "tv", "show": "tv"}.get(str(typ or "").lower(), "")
+    j = await _tmdb(f"/search/{t or 'multi'}", {"query": q, "include_adult": "false", "region": "DE"})
+    res = [x for x in (j.get("results") or []) if (t or x.get("media_type") in ("movie", "tv"))]
+    if not res:
+        return None
+    norm = _pc_norm(q)
+
+    def score(x):
+        it = _st_item(x, t)
+        s = it["beliebt"] / 50.0
+        if _pc_norm(it["titel"]) == norm or _pc_norm(x.get("original_title") or x.get("original_name") or "") == norm:
+            s += 10
+        if jahr and it["jahr"] == jahr:
+            s += 20
+        return s
+    return _st_item(max(res[:10], key=score), t)
+
+
+async def st_where(it: dict) -> dict:
+    """Wo läuft der Titel in Deutschland? -> {"abo": [dienste], "gratis": [namen], "leihen": [namen], "link": TMDB-Seite}"""
+    j = await _tmdb(f"/{it['typ']}/{it['tmdb']}/watch/providers")
+    de = (j.get("results") or {}).get("DE") or {}
+    out = {"abo": [], "abo_andere": [], "gratis": [], "leihen": [], "link": de.get("link") or ""}
+    for p in de.get("flatrate") or []:
+        k = _st_svc(p.get("provider_name", ""))
+        if k and k not in out["abo"]:
+            out["abo"].append(k)
+        elif not k:
+            out["abo_andere"].append(p.get("provider_name", ""))
+    for p in (de.get("free") or []) + (de.get("ads") or []):
+        k = _st_svc(p.get("provider_name", ""))
+        if k and k not in out["abo"]:
+            out["abo"].append(k)   # z. B. Netflix mit Werbung zählt wie Abo
+        elif not k and p.get("provider_name") not in out["gratis"]:
+            out["gratis"].append(p.get("provider_name", ""))
+    for p in (de.get("rent") or []) + (de.get("buy") or []):
+        if p.get("provider_name") not in out["leihen"]:
+            out["leihen"].append(p.get("provider_name", ""))
+    out["mein"] = [k for k in out["abo"] if k in _st_abos()]
+    return out
+
+
+def _st_where_text(it: dict, w: dict) -> str:
+    name = f"„{it['titel']}“" + (f" ({it['jahr']})" if it.get("jahr") else "")
+    if w["mein"]:
+        return f"{name} läuft in deinem Abo bei {', '.join(ST_SERVICES[k][0] for k in w['mein'])}."
+    if w["gratis"]:
+        return f"{name} läuft kostenlos bei {', '.join(w['gratis'][:3])}."
+    if w["abo"] or w["abo_andere"]:
+        alle = [ST_SERVICES[k][0] for k in w["abo"]] + w["abo_andere"]
+        return f"{name} läuft im Abo bei {', '.join(alle[:4])}, das hast du aber nicht."
+    if w["leihen"]:
+        return f"{name} gibt es gerade nur zum Leihen oder Kaufen ({', '.join(w['leihen'][:3])})."
+    return f"Für {name} finde ich gerade keinen Streaming-Anbieter in Deutschland."
+
+
+# ---------------- Starten ----------------
+async def _st_open(url: str, dev: str) -> str:
+    """Öffnet den Link am PC, wenn das passt. Gibt "PC" zurück oder "" (dann Link im Chat)."""
+    ziel = str(_secrets_load().get("st_ziel") or "auto")
+    if ziel == "link":
+        return ""
+    pc = _pc_target(dev)
+    if not pc or (ziel == "auto" and pc != dev):
+        return ""
+    try:
+        await pc_call(dev, "url", {"url": url})
+        return "PC"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Streaming] PC öffnen: {exc}", flush=True)
+        return ""
+
+
+async def st_start(titel: str, dienst: str = "", dev: str = "?", typ: str = "") -> dict:
+    want = _st_svc(dienst) if dienst else ""
+    it, w = None, None
+    if str(_secrets_load().get("tmdb_key") or "").strip():
+        it = await st_find(titel, typ)
+        if it:
+            w = await st_where(it)
+    if not it and not want:
+        if not str(_secrets_load().get("tmdb_key") or "").strip():
+            return {"ok": False, "fehler": "Sag dazu, auf welchem Dienst (z. B. „Starte Arcane auf Netflix“), oder richte TMDB ein, "
+                                           "dann finde ich den Dienst selbst: Einstellungen → Verbindungen → Filme & Serien."}
+        return {"ok": False, "fehler": f"Zu „{titel}“ finde ich keinen Film und keine Serie."}
+    name = it["titel"] if it else str(titel).strip()
+    svc, note = want, ""
+    if not svc and w:
+        svc = (w["mein"] or [""])[0]
+        if not svc and w["gratis"]:
+            url = w["link"] or f"https://www.themoviedb.org/{it['typ']}/{it['tmdb']}/watch?locale=DE"
+            where = await _st_open(url, dev)
+            _st_log(name, "gestartet", "jarvis", it["typ"], it["tmdb"], it["jahr"], info=w["gratis"][0])
+            return {"ok": True, "titel": name, "dienst": w["gratis"][0], "kostenlos": True, "url": url, "geoeffnet": where,
+                    "hinweis": f"Läuft kostenlos bei {w['gratis'][0]}. Die Übersicht zeigt den Link dorthin."}
+        if not svc:
+            return {"ok": False, "titel": name, "fehler": _st_where_text(it, w)}
+    elif svc and w and svc not in w["abo"] and (w["abo"] or w["gratis"]):
+        alle = [ST_SERVICES[k][0] for k in w["abo"]] + w["gratis"]
+        note = f"Laut TMDB läuft „{name}“ gerade eher bei {', '.join(alle[:3])}. Ich öffne trotzdem {ST_SERVICES[svc][0]}."
+    disp, tmpl, _k = ST_SERVICES[svc]
+    url = tmpl.format(q=_urlquote(name))
+    where = await _st_open(url, dev)
+    _st_log(name, "gestartet", "jarvis", (it or {}).get("typ", ""), (it or {}).get("tmdb"), (it or {}).get("jahr", ""), info=disp)
+    return {"ok": True, "titel": name, "dienst": disp, "url": url, "geoeffnet": where, "hinweis": note or
+            f"{disp} zeigt den Titel, ein Tipp auf den Treffer startet ihn (die Dienste erlauben keinen direkten Start von außen)."}
+
+
+def _st_start_say(r: dict) -> tuple[str, str]:
+    """(gesprochen, angezeigt) für ein Start-Ergebnis."""
+    if not r.get("ok"):
+        return r.get("fehler", "Das hat nicht geklappt."), r.get("fehler", "Das hat nicht geklappt.")
+    if r.get("geoeffnet") == "PC":
+        s = f"Ich öffne „{r['titel']}“ bei {r['dienst']} am PC."
+        return s + (" " + r["hinweis"] if r.get("hinweis", "").startswith("Laut") else ""), s + f"\n\n{r.get('hinweis', '')}"
+    s = f"„{r['titel']}“ bei {r['dienst']}" + (" (kostenlos)" if r.get("kostenlos") else "") + ": tipp auf den Link."
+    return s, f"[„{r['titel']}“ bei {r['dienst']} öffnen]({r['url']})\n\n{r.get('hinweis', '')}"
+
+
+# ---------------- Trakt: verbinden (Geräte-Code), lesen, schreiben ----------------
+def _tr_ready(s: dict | None = None) -> bool:
+    s = s or _secrets_load()
+    return bool(s.get("trakt_client_id") and s.get("trakt_client_secret") and s.get("trakt_refresh_token"))
+
+
+def _tr_head(s: dict, tok: str = "") -> dict:
+    h = {"Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": str(s.get("trakt_client_id", "")).strip(),
+         "User-Agent": "Jarvis/1.0"}
+    if tok:
+        h["Authorization"] = "Bearer " + tok
+    return h
+
+
+@app.post("/j/streaming/trakt-connect")
+async def trakt_connect():
+    s = _secrets_load()
+    if not (s.get("trakt_client_id") and s.get("trakt_client_secret")):
+        return JSONResponse({"ok": False, "msg": "Zuerst Client ID und Client Secret von Trakt eintragen und speichern."})
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(TRAKT_API + "/oauth/device/code", json={"client_id": s["trakt_client_id"].strip()}, headers=_tr_head(s))
+    j = r.json() if r.content and r.headers.get("content-type", "").startswith("application/json") else {}
+    if r.status_code != 200 or not j.get("device_code"):
+        return JSONResponse({"ok": False, "msg": f"Trakt lehnt ab ({r.status_code}). Client ID prüfen."})
+    login = {"code": j["user_code"], "url": j.get("verification_url") or "https://trakt.tv/activate",
+             "until": time.time() + int(j.get("expires_in", 600)), "status": "warte", "msg": ""}
+    _st_state["login"] = login
+    asyncio.create_task(_tr_poll(j["device_code"], int(j.get("interval", 5)), login))
+    return JSONResponse({"ok": True, "code": login["code"], "url": login["url"],
+                         "msg": f"Öffne {login['url']} und gib den Code {login['code']} ein."})
+
+
+async def _tr_poll(device_code: str, interval: int, login: dict) -> None:
+    s = _secrets_load()
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        while time.time() < login["until"] and _st_state.get("login") is login:
+            await asyncio.sleep(max(2, interval))
+            try:
+                r = await c.post(TRAKT_API + "/oauth/device/token", headers=_tr_head(s),
+                                 json={"code": device_code, "client_id": s["trakt_client_id"].strip(),
+                                       "client_secret": s["trakt_client_secret"].strip()})
+            except httpx.HTTPError:
+                continue
+            if r.status_code == 400:   # wartet noch auf die Eingabe
+                continue
+            if r.status_code == 429:
+                interval += 3
+                continue
+            if r.status_code != 200:
+                login.update(status="fehler", msg={404: "Code ungültig, bitte neu starten.", 409: "Code schon benutzt.",
+                                                   410: "Der Code ist abgelaufen. Bitte neu starten.",
+                                                   418: "Anmeldung abgelehnt."}.get(r.status_code, f"Trakt meldet {r.status_code}."))
+                return
+            j = r.json()
+            s = _secrets_load()
+            s["trakt_refresh_token"] = j["refresh_token"]
+            _secrets_save(s)
+            _trtok.update(token=j["access_token"], exp=time.time() + int(j.get("expires_in", 86400)) - 120)
+            login.update(status="ok", msg="Trakt ist verbunden. Jarvis holt jetzt deinen Verlauf.")
+            event("Trakt verbunden")
+            asyncio.create_task(st_sync())
+            return
+    if login.get("status") == "warte":
+        login.update(status="fehler", msg="Der Code ist abgelaufen. Bitte neu starten.")
+
+
+async def _tr_token() -> str:
+    if _trtok.get("token") and _trtok.get("exp", 0) > time.time():
+        return _trtok["token"]
+    s = _secrets_load()
+    if not _tr_ready(s):
+        raise RuntimeError("Trakt ist nicht verbunden: Einstellungen → Verbindungen → Filme & Serien")
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(TRAKT_API + "/oauth/token", headers=_tr_head(s), json={
+            "refresh_token": s["trakt_refresh_token"], "client_id": s["trakt_client_id"].strip(),
+            "client_secret": s["trakt_client_secret"].strip(), "redirect_uri": "urn:ietf:wg:oauth:2.0:oob", "grant_type": "refresh_token"})
+    if r.status_code != 200:
+        raise RuntimeError("Trakt-Anmeldung abgelaufen, bitte neu verbinden" if r.status_code in (400, 401) else f"Trakt: {r.status_code}")
+    j = r.json()
+    s["trakt_refresh_token"] = j.get("refresh_token") or s["trakt_refresh_token"]
+    _secrets_save(s)
+    _trtok.update(token=j["access_token"], exp=time.time() + int(j.get("expires_in", 86400)) - 120)
+    return _trtok["token"]
+
+
+async def _tr(method: str, path: str, params: dict | None = None, body=None):
+    for attempt in (0, 1):
+        tok = await _tr_token()
+        async with httpx.AsyncClient(timeout=25.0) as c:
+            r = await c.request(method, TRAKT_API + path, params=params, json=body, headers=_tr_head(_secrets_load(), tok))
+        if r.status_code == 401 and attempt == 0:
+            _trtok.clear()
+            continue
+        if r.status_code == 429 and attempt == 0:
+            await asyncio.sleep(min(5.0, float(r.headers.get("Retry-After", "2") or 2)))
+            continue
+        break
+    if r.status_code >= 400:
+        raise RuntimeError(f"Trakt: {r.status_code}")
+    try:
+        return r.json() if r.content else {}
+    except ValueError:
+        return {}
+
+
+def _tr_ts(s: str) -> float:
+    try:
+        return _dt.datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except Exception:  # noqa: BLE001
+        return time.time()
+
+
+def _tr_obj(x: dict) -> tuple[str, str, int | None, str]:
+    """Trakt-Eintrag -> (titel, typ, tmdb, jahr). Folgen zählen für ihre Serie."""
+    o = x.get("movie") or x.get("show") or {}
+    typ = "movie" if x.get("movie") else "tv"
+    return o.get("title") or "", typ, (o.get("ids") or {}).get("tmdb"), str(o.get("year") or "")
+
+
+async def st_sync() -> dict:
+    """Trakt -> Seh-Liste (Verlauf, Merkliste, Bewertungen)."""
+    if not _tr_ready():
+        return {"ok": False, "fehler": "Trakt ist nicht verbunden."}
+    n = {"gesehen": 0, "gemerkt": 0, "bewertet": 0}
+    try:
+        for page in (1, 2, 3):
+            hist = await _tr("GET", "/sync/history", {"limit": 100, "page": page}) or []
+            for x in hist:
+                t, typ, tm, j = _tr_obj(x)
+                ep = x.get("episode") or {}
+                info = f"S{ep.get('season')}E{ep.get('number')} {ep.get('title') or ''}".strip() if ep else ""
+                if _st_log(t, "gesehen", "trakt", typ, tm, j, _tr_ts(x.get("watched_at")), info=info, key=f"trakt:h:{x.get('id')}"):
+                    n["gesehen"] += 1
+            if len(hist) < 100:
+                break
+        for x in await _tr("GET", "/sync/watchlist", {"limit": 200}) or []:
+            t, typ, tm, j = _tr_obj(x)
+            if t and _st_log(t, "gemerkt", "trakt", typ, tm, j, _tr_ts(x.get("listed_at")), key=f"trakt:w:{typ}:{tm or t}"):
+                n["gemerkt"] += 1
+        for x in await _tr("GET", "/sync/ratings") or []:
+            t, typ, tm, j = _tr_obj(x)
+            if t and not x.get("episode") and not x.get("season") and _st_log(
+                    t, "bewertet", "trakt", typ, tm, j, _tr_ts(x.get("rated_at")), bewertung=x.get("rating"), key=f"trakt:r:{typ}:{tm or t}"):
+                n["bewertet"] += 1
+    except Exception as exc:  # noqa: BLE001
+        _st_state["last"] = {"t": time.time(), "fehler": str(exc)[:200]}
+        return {"ok": False, "fehler": str(exc)[:300]}
+    _st_state["last"] = {"t": time.time(), **n}
+    _kv_set("st_last", _st_state["last"])
+    return {"ok": True, **n}
+
+
+# ---------------- Empfehlen ----------------
+def _st_seen() -> set[str]:
+    return {_pc_norm(r["titel"]) for r in _q("SELECT DISTINCT titel FROM watch WHERE status IN ('gesehen','bewertet')")}
+
+
+async def st_recommend(stimmung: str = "", typ: str = "", anzahl: int = 5) -> dict:
+    t = {"film": "movie", "movie": "movie", "serie": "tv", "tv": "tv", "serien": "tv"}.get(str(typ or "").lower(), "")
+    want_g: set[int] = set()
+    for w, g in _ST_MOODS.items():
+        if w in str(stimmung or "").lower():
+            want_g |= g
+    seen = _st_seen()
+    cands: dict[str, dict] = {}
+
+    def put(it: dict, grund: str, bonus: float):
+        if not it or not it.get("tmdb") or (t and it["typ"] != t):
+            return
+        k = f"{it['typ']}:{it['tmdb']}"
+        if _pc_norm(it["titel"]) in seen:
+            return
+        c = cands.setdefault(k, {**it, "gruende": [], "punkte": 0.0})
+        if grund not in c["gruende"]:
+            c["gruende"].append(grund)
+        c["punkte"] += bonus
+    # 1) Merkliste
+    for r in _q("SELECT titel, typ, tmdb, jahr FROM watch WHERE status='gemerkt' ORDER BY ts DESC LIMIT 20"):
+        try:
+            if r["tmdb"] and r["typ"] in ("movie", "tv"):
+                d = await _tmdb(f"/{r['typ']}/{r['tmdb']}")
+                it = _st_item({**d, "genre_ids": [g.get("id") for g in d.get("genres") or []]}, r["typ"]) if d else None
+            else:
+                it = await st_find(r["titel"], {"movie": "film", "tv": "serie"}.get(r["typ"] or "", ""))
+            put(it, "steht auf deiner Merkliste", 6)
+        except Exception:  # noqa: BLE001
+            continue
+    # 2) Trakt-Empfehlungen
+    if _tr_ready():
+        for kind, ty in (("movies", "movie"), ("shows", "tv")):
+            if t and t != ty:
+                continue
+            try:
+                for x in (await _tr("GET", f"/recommendations/{kind}", {"limit": 15, "ignore_collected": "true"}) or [])[:15]:
+                    tm = (x.get("ids") or {}).get("tmdb")
+                    if tm:
+                        d = await _tmdb(f"/{ty}/{tm}")
+                        if d:
+                            put(_st_item({**d, "genre_ids": [g.get("id") for g in d.get("genres") or []]}, ty), "Trakt empfiehlt es dir", 3)
+            except Exception:  # noqa: BLE001
+                pass
+    # 3) Ähnlich zu dem, was zuletzt gefallen hat
+    likes = _q("SELECT titel, typ, tmdb FROM watch WHERE status IN ('gesehen','bewertet') AND (bewertung IS NULL OR bewertung>=7) "
+               "GROUP BY titel ORDER BY MAX(ts) DESC LIMIT 6")
+    for r in likes:
+        try:
+            it0 = ({"tmdb": r["tmdb"], "typ": r["typ"], "titel": r["titel"]} if r["tmdb"] and r["typ"] in ("movie", "tv")
+                   else await st_find(r["titel"]))
+            if not it0:
+                continue
+            for x in ((await _tmdb(f"/{it0['typ']}/{it0['tmdb']}/recommendations")).get("results") or [])[:8]:
+                put(_st_item(x, it0["typ"]), f"ähnlich wie „{it0['titel']}“", 2)
+        except Exception:  # noqa: BLE001
+            continue
+    # 4) Gerade beliebt (Auffüllen)
+    if len(cands) < anzahl * 2:
+        try:
+            for x in ((await _tmdb(f"/trending/{t or 'all'}/week")).get("results") or [])[:20]:
+                if x.get("media_type", t) in ("movie", "tv"):
+                    put(_st_item(x, t), "gerade beliebt", 0.5)
+        except Exception:  # noqa: BLE001
+            pass
+    lst = list(cands.values())
+    for c in lst:
+        if want_g and set(c.get("genres") or []) & want_g:
+            c["punkte"] += 4
+        c["punkte"] += min(2.0, c.get("note", 0) / 5)
+    if want_g:
+        hit = [c for c in lst if set(c.get("genres") or []) & want_g]
+        lst = hit or lst
+    lst.sort(key=lambda c: -c["punkte"])
+    out = []
+    # nur was in deinen Abos oder gratis läuft (Anbieter parallel nachschlagen)
+    top = lst[:24]
+    wheres = await asyncio.gather(*(st_where(c) for c in top), return_exceptions=True)
+    for c, w in zip(top, wheres):
+        if isinstance(w, BaseException):
+            continue
+        if w["mein"]:
+            wo = ", ".join(ST_SERVICES[k][0] for k in w["mein"])
+        elif w["gratis"]:
+            wo = w["gratis"][0] + " (kostenlos)"
+        else:
+            continue
+        out.append({"titel": c["titel"], "jahr": c.get("jahr", ""), "art": "Film" if c["typ"] == "movie" else "Serie", "wo": wo,
+                    "warum": ", ".join(c["gruende"][:2]), "note": c.get("note"), "kurz": c.get("kurz", "")})
+        if len(out) >= max(1, min(int(anzahl or 5), 10)):
+            break
+    if not out:
+        return {"ok": False, "fehler": "Ich finde gerade nichts Passendes in deinen Abos. Sag mir ein paar Titel, die dir gefallen haben."}
+    return {"ok": True, "vorschlaege": out}
+
+
+def _st_rec_say(r: dict) -> tuple[str, str]:
+    if not r.get("ok"):
+        return r["fehler"], r["fehler"]
+    v = r["vorschlaege"]
+    say = "Wie wäre es mit " + ", ".join(f"„{x['titel']}“ bei {x['wo']}" for x in v[:3]) + "? Sag „Starte …“, dann öffne ich es."
+    disp = "**Vorschläge für heute**\n\n" + "\n".join(
+        f"- **{x['titel']}**{' (' + x['jahr'] + ')' if x['jahr'] else ''} · {x['art']} · {x['wo']}"
+        f"{' · ★ ' + str(x['note']) if x.get('note') else ''}\n  {x['warum']}. {x['kurz']}" for x in v)
+    return say, disp + "\n\nSag „Starte …“, dann öffne ich es."
+
+
+# ---------------- Merken / gesehen / Verlauf ----------------
+async def st_mark(titel: str, status: str, bewertung: float | None = None) -> dict:
+    it = None
+    try:
+        it = await st_find(titel)
+    except (RuntimeError, httpx.HTTPError):
+        pass
+    name = it["titel"] if it else str(titel).strip()
+    _st_log(name, status, "jarvis", (it or {}).get("typ", ""), (it or {}).get("tmdb"), (it or {}).get("jahr", ""),
+            bewertung=bewertung, key=f"jarvis:{status}:{name.lower()}" if status == "gemerkt" else "")
+    if bewertung is not None:
+        _st_log(name, "bewertet", "jarvis", (it or {}).get("typ", ""), (it or {}).get("tmdb"), (it or {}).get("jahr", ""), bewertung=bewertung)
+    sync = ""
+    if it and _tr_ready():   # auch bei Trakt eintragen, damit alles an einem Ort ist
+        kind = "movies" if it["typ"] == "movie" else "shows"
+        try:
+            if status == "gemerkt":
+                await _tr("POST", "/sync/watchlist", body={kind: [{"ids": {"tmdb": it["tmdb"]}}]})
+            elif status == "gesehen" and it["typ"] == "movie":
+                await _tr("POST", "/sync/history", body={kind: [{"ids": {"tmdb": it["tmdb"]}}]})
+            if bewertung is not None:
+                await _tr("POST", "/sync/ratings", body={kind: [{"ids": {"tmdb": it["tmdb"]}, "rating": int(max(1, min(10, bewertung)))}]})
+            sync = " Auch bei Trakt eingetragen."
+        except Exception:  # noqa: BLE001
+            pass
+    _st_learn_now()
+    msg = {"gemerkt": f"Ich habe „{name}“ auf deine Merkliste gesetzt.", "gesehen": f"Notiert: Du hast „{name}“ gesehen."}.get(status, "Notiert.")
+    return {"ok": True, "titel": name, "msg": msg + sync}
+
+
+def st_history(anzahl: int = 15) -> dict:
+    rows = _q("SELECT titel, typ, status, quelle, MAX(ts) AS ts, MAX(bewertung) AS bew FROM watch GROUP BY titel, status "
+              "ORDER BY ts DESC LIMIT ?", (max(1, min(int(anzahl or 15), 100)),))
+    return {"ok": True, "eintraege": [{"titel": r["titel"], "was": r["status"], "wann": _lt(r["ts"]), "quelle": r["quelle"],
+                                       **({"bewertung": r["bew"]} if r["bew"] else {})} for r in rows]}
+
+
+# ---------------- Ins Gehirn ----------------
+_GENRE_DE: dict[int, str] = {}
+
+
+async def _st_genres() -> dict[int, str]:
+    if not _GENRE_DE:
+        for ty in ("movie", "tv"):
+            for g in (await _tmdb(f"/genre/{ty}/list")).get("genres") or []:
+                _GENRE_DE[g["id"]] = g["name"]
+    return _GENRE_DE
+
+
+def _st_learn_now() -> None:
+    try:
+        asyncio.get_running_loop().create_task(st_learn())
+    except RuntimeError:
+        pass
+
+
+async def st_learn() -> dict:
+    """Seh-Verlauf, Merkliste, Lieblingsgenres und Dienste ins Gedächtnis (Vorlieben)."""
+    s = _secrets_load()
+    if not _flag(s, "st_learn", True):
+        return {}
+    out = {"n": 0}
+
+    def add(text, ref):
+        if fact_add(text, "vorliebe", "Filme & Serien", ref, "ok", unique_ref=True):
+            out["n"] += 1
+    add("Der Nutzer hat diese Streaming-Abos: " + ", ".join(ST_SERVICES[k][0] for k in _st_abos(s)) + ".", "st:abos")
+    seen = _q("SELECT titel, typ, MAX(ts) AS ts, COUNT(*) AS n FROM watch WHERE status='gesehen' GROUP BY titel ORDER BY ts DESC LIMIT 60")
+    if seen:
+        add("Zuletzt gesehene Filme und Serien: " + ", ".join(f"{r['titel']} ({_lt(r['ts'])})" for r in seen[:15]) + ".", "st:zuletzt")
+        oft = sorted(seen, key=lambda r: -r["n"])[:10]
+        if oft and oft[0]["n"] > 3:
+            add("Am meisten geschaut (Folgen/Male): " + ", ".join(f"{r['titel']} ({r['n']})" for r in oft if r["n"] > 1) + ".", "st:oft")
+        for r in seen[:40]:  # jeder Titel ein eigener Knoten im Netz
+            add(f"Der Nutzer hat „{r['titel']}“ ({'Film' if r['typ'] == 'movie' else 'Serie' if r['typ'] == 'tv' else 'Film/Serie'}) "
+                f"gesehen, zuletzt am {_lt(r['ts'])}.", f"st:seen:{_pc_norm(r['titel'])[:80]}")
+    marked = _q("SELECT DISTINCT titel FROM watch WHERE status='gemerkt' AND titel NOT IN "
+               "(SELECT titel FROM watch WHERE status IN ('gesehen','bewertet')) ORDER BY ts DESC LIMIT 30")
+    if marked:
+        add("Auf der Merkliste (will der Nutzer noch schauen): " + ", ".join(r["titel"] for r in marked) + ".", "st:merkliste")
+    top = _q("SELECT titel, MAX(bewertung) AS b FROM watch WHERE bewertung IS NOT NULL GROUP BY titel ORDER BY b DESC LIMIT 30")
+    if top:
+        gut = [f"{r['titel']} ({r['b']:g}/10)" for r in top if (r["b"] or 0) >= 8][:12]
+        schlecht = [r["titel"] for r in top if (r["b"] or 0) <= 4][:8]
+        if gut:
+            add("Lieblingstitel (hoch bewertet): " + ", ".join(gut) + ".", "st:top")
+        if schlecht:
+            add("Diese Titel haben dem Nutzer nicht gefallen: " + ", ".join(schlecht) + ".", "st:flop")
+    # Lieblingsgenres (TMDB-Genres der gesehenen Titel, je Lauf bis zu 25 nachschlagen)
+    if str(s.get("tmdb_key") or "").strip():
+        try:
+            names = await _st_genres()
+            for r in _q("SELECT id, titel, typ, tmdb FROM watch WHERE genres IS NULL AND status IN ('gesehen','bewertet','gemerkt') "
+                        "GROUP BY titel ORDER BY ts DESC LIMIT 25"):
+                g: list = []
+                if r["tmdb"] and r["typ"] in ("movie", "tv"):
+                    d = await _tmdb(f"/{r['typ']}/{r['tmdb']}")
+                    g = [x.get("id") for x in d.get("genres") or []]
+                else:
+                    it = await st_find(r["titel"])
+                    if it:
+                        g = it["genres"]
+                        _q("UPDATE watch SET tmdb=?, typ=? WHERE titel=? AND tmdb IS NULL", (it["tmdb"], it["typ"], r["titel"]))
+                _q("UPDATE watch SET genres=? WHERE titel=?", (",".join(str(x) for x in g), r["titel"]))
+            cnt: Counter = Counter()
+            for r in _q("SELECT titel, MAX(genres) AS genres FROM watch WHERE status IN ('gesehen','bewertet') AND genres IS NOT NULL "
+                        "AND genres!='' GROUP BY titel"):
+                for x in str(r["genres"]).split(","):
+                    if x.strip().isdigit() and int(x) in names:
+                        cnt[names[int(x)]] += 1
+            if cnt:
+                add("Lieblingsgenres bei Filmen und Serien: " + ", ".join(f"{k} ({v})" for k, v in cnt.most_common(8)) + ".", "st:genres")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Lernen] Genres: {exc}", flush=True)
+    if out["n"]:
+        _graph_cache["t"] = 0.0
+    return out
+
+
+_st_prev_learn_once = learn_once
+
+
+async def learn_once() -> dict:  # noqa: F811 - auch aus Filmen und Serien lernen
+    out = await _st_prev_learn_once()
+    try:
+        last = float((_kv_get("st_last", {}) or {}).get("t") or 0)
+        if _tr_ready() and time.time() - last > 6 * 3600:
+            await st_sync()
+        res = await st_learn()
+        if res.get("n"):
+            out["filme"] = res
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] Filme & Serien: {exc}", flush=True)
+    return out
+
+
+# ---------------- HUD: Stand, Test, Netflix-Verlauf ----------------
+@app.get("/j/streaming")
+async def streaming_status():
+    s = _secrets_load()
+    c = {r["status"]: r["n"] for r in _q("SELECT status, COUNT(DISTINCT titel) AS n FROM watch GROUP BY status")}
+    return JSONResponse({"tmdb": bool(str(s.get("tmdb_key") or "").strip()), "trakt": _tr_ready(s),
+                         "trakt_conf": bool(s.get("trakt_client_id") and s.get("trakt_client_secret")),
+                         "login": _st_state.get("login") or {}, "last": _kv_get("st_last", {}) or {}, "counts": c,
+                         "abos": [ST_SERVICES[k][0] for k in _st_abos(s)]}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/streaming/test")
+async def streaming_test():
+    try:
+        it = await st_find("Arcane")
+        if not it:
+            return JSONResponse({"ok": False, "msg": "TMDB antwortet, findet aber nichts."})
+        w = await st_where(it)
+        return JSONResponse({"ok": True, "msg": "TMDB geht. Beispiel: " + _st_where_text(it, w)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:300]})
+
+
+@app.post("/j/streaming/sync")
+async def streaming_sync():
+    r = await st_sync()
+    if not r.get("ok"):
+        return JSONResponse({"ok": False, "msg": r.get("fehler", "Fehler")})
+    asyncio.create_task(st_learn())
+    return JSONResponse({"ok": True, "msg": f"Trakt abgeglichen: {r['gesehen']} neu gesehen, {r['gemerkt']} gemerkt, {r['bewertet']} bewertet."})
+
+
+@app.post("/j/streaming/disconnect")
+async def streaming_disconnect():
+    s = _secrets_load()
+    s.pop("trakt_refresh_token", None)
+    _secrets_save(s)
+    _trtok.clear()
+    _st_state["login"] = {}
+    return JSONResponse({"ok": True, "msg": "Trakt getrennt. Was Jarvis schon gelernt hat, bleibt."})
+
+
+@app.post("/j/streaming/netflix-csv")
+async def streaming_netflix_csv(file: UploadFile):
+    """Netflix-Verlauf (NetflixViewingHistory.csv: Title, Date) einlesen. Folgen zählen für ihre Serie."""
+    import csv as _csv
+    import io as _io
+    raw = (await file.read())[:5_000_000].decode("utf-8-sig", "replace")
+    n = 0
+    for row in _csv.reader(_io.StringIO(raw)):
+        if len(row) < 2 or row[0].strip().lower() == "title":
+            continue
+        title, date = row[0].strip(), row[1].strip()
+        ts = None
+        for fmt in ("%d.%m.%y", "%d.%m.%Y", "%m/%d/%y", "%m/%d/%Y", "%Y-%m-%d"):
+            try:
+                ts = _dt.datetime.strptime(date, fmt).timestamp()
+                break
+            except ValueError:
+                continue
+        parts = [p.strip() for p in title.split(":")]
+        serie = len(parts) >= 3 or bool(_re.search(r"staffel|season|folge|episode|teil|kapitel", title, _re.I))
+        name = parts[0] if serie else title
+        if _st_log(name, "gesehen", "netflix", "tv" if serie else "", None, "", ts, info=title if serie else "",
+                   key=f"netflix:{title.lower()}:{date}"):
+            n += 1
+    asyncio.create_task(st_learn())
+    return JSONResponse({"ok": True, "msg": f"Netflix-Verlauf eingelesen: {n} neue Einträge. Jarvis lernt daraus."})
+
+
+# ---------------- Werkzeuge ----------------
+@_tool("film_empfehlen", "Was soll ich heute schauen? Vorschläge (Filme/Serien), die in den Abos (Netflix, Disney+, Prime Video, Crunchyroll) "
+       "oder gratis laufen, aus Merkliste, Verlauf und Trakt. stimmung: z. B. lustig, spannend, anime, horror; typ: film|serie",
+       {"stimmung": ("text", False, ""), "typ": ("text", False, ""), "anzahl": ("ganz", False, "")}, "lesen", group="Filme & Serien")
+async def _t_st_rec(a, ctx):
+    try:
+        return await st_recommend(str(a.get("stimmung") or ""), str(a.get("typ") or ""), int(a.get("anzahl") or 5))
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return {"fehler": str(exc)[:300]}
+
+
+@_tool("film_starten", "Film oder Serie starten: öffnet den Titel bei dem Dienst, wo er im Abo oder gratis läuft (PC-Browser oder Link). "
+       "dienst: netflix|disney|prime|crunchyroll (leer = selbst finden)", {"titel": ("text", True, ""), "dienst": ("text", False, ""),
+                                                                           "typ": ("text", False, "")}, "normal", group="Filme & Serien")
+async def _t_st_start(a, ctx):
+    try:
+        return await st_start(str(a.get("titel") or ""), str(a.get("dienst") or ""), ctx.get("dev", "?"), str(a.get("typ") or ""))
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return {"fehler": str(exc)[:300]}
+
+
+@_tool("film_wo", "Wo läuft ein Film/eine Serie in Deutschland (Abo, gratis, leihen)?", {"titel": ("text", True, "")}, "lesen", group="Filme & Serien")
+async def _t_st_where(a, ctx):
+    try:
+        it = await st_find(str(a.get("titel") or ""))
+        if not it:
+            return {"fehler": "Nichts gefunden."}
+        w = await st_where(it)
+        return {"titel": it["titel"], "jahr": it["jahr"], "antwort": _st_where_text(it, w), "kurz": it["kurz"]}
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return {"fehler": str(exc)[:300]}
+
+
+@_tool("film_merken", "Film/Serie auf die Merkliste setzen", {"titel": ("text", True, "")}, "normal", group="Filme & Serien")
+async def _t_st_mark(a, ctx):
+    return await st_mark(str(a.get("titel") or ""), "gemerkt")
+
+
+@_tool("film_gesehen", "Notieren, dass der Nutzer einen Film/eine Serie gesehen hat (bewertung 1-10 optional)",
+       {"titel": ("text", True, ""), "bewertung": ("zahl", False, "")}, "normal", group="Filme & Serien")
+async def _t_st_seen(a, ctx):
+    b = a.get("bewertung")
+    return await st_mark(str(a.get("titel") or ""), "gesehen", float(b) if b not in (None, "") else None)
+
+
+@_tool("film_verlauf", "Zuletzt gesehene, gemerkte und gestartete Filme/Serien", {"anzahl": ("ganz", False, "")}, "lesen", group="Filme & Serien")
+async def _t_st_hist(a, ctx):
+    return st_history(int(a.get("anzahl") or 15))
+
+
+@_tool("film_abgleichen", "Seh-Verlauf, Merkliste und Bewertungen von Trakt holen", {}, "normal", group="Filme & Serien")
+async def _t_st_sync(a, ctx):
+    r = await st_sync()
+    if r.get("ok"):
+        asyncio.create_task(st_learn())
+    return r
+
+
+# ---------------- Sprachbefehle (ohne Fenster) ----------------
+_ST_SVC_RX = r"(netflix|disney\s*\+|disney(?:\s*plus)?|(?:amazon\s+)?prime(?:\s*video)?|crunchyroll)"
+_ST_R_REC = _re.compile(r"\b(?:was\s+(?:soll|könnte|koennte|kann)\s+ich\s+(?:heute(?:\s+abend)?\s+|jetzt\s+|noch\s+)*(?:\w+\s+)?"
+                        r"(?:schauen|gucken|anschauen|angucken|sehen|streamen)|(?:empfiehl|schlag)\w*\s+mir\s+(?:\w+\s+){0,3}(?:film|serie|anime)\w*|"
+                        r"(?:film|serien|anime)[- ]?(?:tipp|empfehlung|vorschlag)\w*)\b", _re.I)
+_ST_R_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:starte?|spiel\w*|öffne|oeffne)\s+(?:mir\s+)?(?:bitte\s+)?"
+                          r"(?:(den\s+film|die\s+serie|der\s+serie|film|serie|den\s+anime|anime)\s+)?(.+?)"
+                          r"(?:\s+(?:auf|bei|in|im|über|ueber)\s+" + _ST_SVC_RX + r")?(?:\s+an)?[\s.!]*$", _re.I)
+_ST_R_WHERE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:wo\s+(?:läuft|laeuft|gibt\s+es|kann\s+ich)|auf\s+welche\w*\s+(?:dienst|plattform)\w*\s+(?:läuft|laeuft|gibt\s+es))"
+                          r"\s+(?:der\s+film\s+|die\s+serie\s+|den\s+film\s+|die\s+)?(.+?)(?:\s+(?:schauen|gucken|sehen|streamen))?\s*\??$", _re.I)
+_ST_R_MARK = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:merk\w*\s+(?:dir\s+)?(?:den\s+film|die\s+serie|film|serie|den\s+anime)\s+(.+?)(?:\s+vor)?|"
+                         r"(?:setz|pack|schreib)\w*\s+(.+?)\s+auf\s+(?:meine\s+|die\s+)?merkliste)[\s.!]*$", _re.I)
+_ST_R_SEEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?ich\s+(?:habe|hab)\s+(?:gestern\s+|heute\s+|gerade\s+)?(?:den\s+film|die\s+serie|den\s+anime)\s+(.+?)\s+"
+                         r"(?:gesehen|geschaut|geguckt|angeschaut|durchgeschaut|fertig\s+geschaut)(?:[,\s]+(?:und\s+)?(?:er|sie|es)?\s*(?:war\s+)?(.*))?[\s.!]*$", _re.I)
+
+
+def _st_rating_word(t: str) -> float | None:
+    t = (t or "").lower()
+    m = _re.search(r"(\d+(?:[.,]\d)?)\s*(?:von|/)\s*10", t)
+    if m:
+        return float(m.group(1).replace(",", "."))
+    for w, v in (("mega", 10), ("genial", 10), ("super", 9), ("sehr gut", 9), ("klasse", 8), ("gut", 8), ("okay", 6), ("ok", 6),
+                 ("naja", 5), ("langweilig", 3), ("schlecht", 3), ("mies", 2), ("furchtbar", 1)):
+        if w in t:
+            return float(v)
+    return None
+
+
+_st_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Filme & Serien per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _st_prev_phase2(text, dev)
+    t = (text or "").strip()
+    has_tmdb = bool(str(_secrets_load().get("tmdb_key") or "").strip())
+
+    def say(s, d=None):
+        return {"handled": True, "say": s, "display": d or s}
+    try:
+        if _ST_R_REC.search(t) and not _re.search(r"\b(musik|lied|song|podcast|youtube|spotify)\b", t, _re.I):
+            if not has_tmdb:
+                return say("Dafür richte bitte einmal TMDB ein: Einstellungen → Verbindungen → Filme & Serien.")
+            low = t.lower()
+            typ = "serie" if _re.search(r"\bserie|anime\b", low) else ("film" if _re.search(r"\bfilm", low) else "")
+            r = await st_recommend(low, typ, 5)
+            return say(*_st_rec_say(r))
+        m = _ST_R_START.match(t)
+        if m and (m.group(1) or m.group(3)) and not _re.search(r"\b(spotify|youtube|musik|lied|playlist|song)\b", t, _re.I):
+            titel = _re.sub(r"^(?:den|die|das)\s+", "", m.group(2).strip(), flags=_re.I)
+            typ = "serie" if m.group(1) and _re.search(r"serie|anime", m.group(1), _re.I) else ("film" if m.group(1) else "")
+            if titel and len(titel) < 120:
+                r = await st_start(titel, m.group(3) or "", dev, typ)
+                return say(*_st_start_say(r))
+        m = _ST_R_WHERE.match(t)
+        if m and has_tmdb:
+            it = await st_find(m.group(1))
+            if it:
+                w = await st_where(it)
+                return say(_st_where_text(it, w))
+        m = _ST_R_MARK.match(t)
+        if m:
+            r = await st_mark((m.group(1) or m.group(2) or "").strip(), "gemerkt")
+            return say(r["msg"])
+        m = _ST_R_SEEN.match(t)
+        if m:
+            r = await st_mark(m.group(1).strip(), "gesehen", _st_rating_word(m.group(2) or ""))
+            return say(r["msg"])
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return say(str(exc)[:300])
+    return await _st_prev_phase2(text, dev)
+
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}

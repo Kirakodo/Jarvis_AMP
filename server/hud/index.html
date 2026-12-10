@@ -2530,6 +2530,30 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Ist kein Spotify-Gerät an, öffnet Jarvis Spotify am PC. Handy und Lautsprecher gehen, wenn dort Spotify offen ist.</li></ol></details>
     </div>
 
+    <h3>Filme &amp; Serien (Netflix, Disney+, Prime Video, Crunchyroll)</h3>
+    <div class="conn-sec" id="st-sec">
+      <div class="conn-grid">
+        <div><label>TMDB API-Schlüssel (oder Lesezugriffstoken)</label><input type="password" data-f="tmdb_key" autocomplete="new-password" placeholder="von themoviedb.org"></div>
+        <div><label>Deine Abos (mit Komma; leer = alle vier)</label><input type="text" data-f="st_abos" placeholder="Netflix, Disney+, Prime Video, Crunchyroll"></div>
+        <div><label>Trakt Client ID</label><input type="text" data-f="trakt_client_id" autocomplete="off" placeholder="aus trakt.tv/oauth/applications"></div>
+        <div><label>Trakt Client Secret</label><input type="password" data-f="trakt_client_secret" autocomplete="new-password"></div>
+        <div><label>„Starte …“ öffnet</label><select data-f="st_ziel"><option value="auto">Am PC im Browser, wenn ich am PC frage, sonst Link</option><option value="pc">Immer am PC (wenn der PC an ist)</option><option value="link">Immer als Link im Chat</option></select></div>
+      </div>
+      <div class="row"><label>Jarvis lernt aus Gesehenem, Merkliste und Bewertungen (ins Gehirn)</label><input type="checkbox" class="switch" data-f="st_learn" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="st-test">TMDB testen</button><button class="small-btn" data-act="st-trakt">Mit Trakt verbinden…</button><button class="small-btn" data-act="st-sync">Jetzt abgleichen</button><button class="small-btn" data-act="st-csv">Netflix-Verlauf (CSV) einlesen…</button><button class="small-btn" data-act="st-disconnect">Trakt trennen</button><span class="st" id="st-st"></span></div>
+      <input type="file" id="st-file" accept=".csv,text/csv" hidden>
+      <div id="st-code" class="hint" hidden></div>
+      <div id="st-info" class="hint"></div>
+      <details><summary>So richtest du es ein (einmalig, etwa 10 Minuten)</summary><ol>
+        <li><b>TMDB</b> (sagt Jarvis, wo ein Titel in Deutschland läuft): Konto auf <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> anlegen, dann <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Einstellungen → API</a> → „API-Schlüssel anfordern“ → „Developer“, Nutzung „Persönlich“, Formular ausfüllen. Den „API-Schlüssel“ kopieren, oben einfügen, „Speichern“, „TMDB testen“.</li>
+        <li><b>Abos</b>: Trag ein, welche Dienste du hast. Jarvis startet Titel nur dort oder bei Gratis-Diensten (z. B. ARD, ZDF, Joyn).</li>
+        <li><b>Trakt</b> (dein Verlauf und deine Merkliste): Konto auf <a href="https://trakt.tv/auth/join" target="_blank" rel="noopener">trakt.tv</a> anlegen. Dann <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">trakt.tv/oauth/applications/new</a>: Name „Jarvis“, bei „Redirect uri“ genau <b style="user-select:all">urn:ietf:wg:oauth:2.0:oob</b> eintragen, „Save App“. Client ID und Client Secret kopieren, oben einfügen, „Speichern“.</li>
+        <li>„Mit Trakt verbinden…“ klicken. Jarvis zeigt einen Code. Auf <a href="https://trakt.tv/activate" target="_blank" rel="noopener">trakt.tv/activate</a> eingeben und „Yes“. Geht auch am Handy.</li>
+        <li>Damit Trakt weiß, was du schaust: auf trakt.tv → Einstellungen → „Streaming Scrobbler“ Netflix und Prime Video verbinden (Trakt VIP nötig). Ohne VIP: Netflix-Verlauf als CSV einlesen (netflix.com → Konto → Profil → „Wiedergabeaktivität“ → ganz unten „Alle herunterladen“), oder Jarvis einfach sagen, was du gesehen hast. Disney+ und Crunchyroll geben keinen Verlauf heraus.</li>
+        <li>Sagen: „Was soll ich heute schauen?“, „Ich will was Lustiges schauen, was soll ich gucken?“, „Starte den Film Dune“, „Starte One Piece auf Crunchyroll“, „Wo läuft Arcane?“, „Merk dir die Serie Shogun“, „Ich habe den Film Oppenheimer gesehen, war super“.</li>
+        <li>Die Dienste erlauben keinen Start von außen. Jarvis öffnet den Titel in der Suche des Dienstes, ein Tipp auf den Treffer startet ihn. Am Handy öffnet der Link die App.</li></ol></details>
+    </div>
+
     <h3>GitHub</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -7543,8 +7567,62 @@ const OD = {
     this.load();
   },
 };
+/* ---------- Filme & Serien: TMDB, Trakt (Geraete-Code), Netflix-CSV ---------- */
+const STR = {
+  t: null,
+  async load() {
+    const info = $("#st-info"), st = $("#st-st"), box = $("#st-code");
+    if (!info) return;
+    let j;
+    try { j = await (await fetch("/j/streaming", { cache: "no-store" })).json(); } catch { return; }
+    const lg = j.login || {};
+    if (lg.status === "warte" && lg.until * 1000 > Date.now()) {
+      box.hidden = false;
+      box.innerHTML = `Öffne <a href="${escapeHtml(lg.url)}" target="_blank" rel="noopener">${escapeHtml(lg.url)}</a> und gib diesen Code ein: <b style="font-size:1.4em;letter-spacing:2px;user-select:all">${escapeHtml(lg.code)}</b>`;
+      clearTimeout(this.t); this.t = setTimeout(() => this.load(), 3000);
+    } else {
+      box.hidden = true;
+      if (lg.msg) { st.className = "st " + (lg.status === "ok" ? "ok" : "bad"); st.textContent = lg.msg; }
+    }
+    const c = j.counts || {}, last = j.last || {}, parts = [];
+    parts.push(`TMDB: ${j.tmdb ? "✓ eingerichtet" : "fehlt noch"} · Trakt: ${j.trakt ? "✓ verbunden" : (j.trakt_conf ? "noch nicht angemeldet" : "nicht eingerichtet")} · Abos: ${escapeHtml((j.abos || []).join(", "))}`);
+    parts.push(`Gesehen: <b>${c["gesehen"] || 0}</b> · Merkliste: <b>${c["gemerkt"] || 0}</b> · Bewertet: ${c["bewertet"] || 0} · Gestartet: ${c["gestartet"] || 0}`);
+    if (last.t) parts.push(`Zuletzt abgeglichen: ${new Date(last.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}${last.fehler ? ' · <span style="color:var(--bad)">' + escapeHtml(last.fehler) + "</span>" : ""}`);
+    info.innerHTML = parts.map(p => `<div>${p}</div>`).join("");
+  },
+  async click(btn) {
+    const act = btn.dataset.act, sec = btn.closest(".conn-sec"), st = sec.querySelector(".st");
+    if (act === "st-csv") { const f = $("#st-file"); f.value = ""; f.click(); return; }
+    st.className = "st"; st.textContent = "Arbeite…";
+    try {
+      let j;
+      if (act === "st-test") { await CONN.save(CONN2.body(sec)); j = await (await jpost("/j/streaming/test", {})).json(); }
+      else if (act === "st-trakt") {
+        await CONN.save(CONN2.body(sec));
+        j = await (await jpost("/j/streaming/trakt-connect", {})).json();
+        if (j.ok) { window.open(j.url, "_blank", "noopener"); j.msg = "Code bei Trakt eingeben…"; }
+      } else if (act === "st-sync") j = await (await jpost("/j/streaming/sync", {})).json();
+      else if (act === "st-disconnect") {
+        if (!(await jConfirm("Trakt trennen? Was Jarvis schon gelernt hat, bleibt.", { ok: "Trennen", danger: true }))) { st.textContent = ""; return; }
+        j = await (await jpost("/j/streaming/disconnect", {})).json();
+      }
+      if (j) { st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; }
+    } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+    this.load();
+  },
+  async upload(file) {
+    const st = $("#st-st"); st.className = "st"; st.textContent = "Lese Netflix-Verlauf…";
+    try {
+      const fd = new FormData(); fd.append("file", file);
+      const j = await (await fetch("/j/streaming/netflix-csv", { method: "POST", body: fd })).json();
+      st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg;
+    } catch { st.className = "st bad"; st.textContent = "Hochladen fehlgeschlagen."; }
+    this.load();
+  },
+};
+$("#st-file")?.addEventListener("change", e => { const f = e.target.files && e.target.files[0]; if (f) STR.upload(f); });
 const _connLoad = CONN.load.bind(CONN);
-CONN.load = async function () { await _connLoad(); await CONN2.load(); SYSED.load(); OD.load(); SP.load(); };
+CONN.load = async function () { await _connLoad(); await CONN2.load(); SYSED.load(); OD.load(); SP.load(); STR.load(); };
 
 async function loadStatus() {
   try { P2.status = await (await fetch("/j/status", { cache: "no-store" })).json(); autoShowPanels(P2.status); } catch {}
@@ -7588,6 +7666,7 @@ document.addEventListener("click", e => {
   else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code", "hacal-list", "hacal-new"].includes(act)) CONN2.click(b);
   else if (["od-connect", "od-sync", "od-disconnect"].includes(act)) OD.click(b);
   else if (["sp-auth", "sp-code", "sp-load"].includes(act)) SP.click(b);
+  else if (["st-test", "st-trakt", "st-sync", "st-csv", "st-disconnect"].includes(act)) STR.click(b);
 });
 document.addEventListener("change", e => { if (e.target.id === "nw-topic") loadNews(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { ML_DLG(false); } });
