@@ -252,6 +252,7 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 if (r.isForMainFrame()) {
+                    if (loadOffline()) return;  // Offline-Chat aus der gespeicherten Kopie
                     showError("Jarvis ist gerade nicht erreichbar.\n\n" + base + "\n" + e.getDescription()
                             + "\n\nLäuft die Jarvis-Instanz in AMP?");
                 }
@@ -260,10 +261,11 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView v, String url) {
                 errorShown = false;
-                if (url == null || !Pin.sameHost(url, base) || url.contains("/login")) return;
+                if (url == null || !Pin.sameHost(url, base) || url.contains("/login") || url.contains("offline=1")) return;
                 // Für den Hintergrund-Dienst merken: Geräte-Kennung des HUD und Anmelde-Cookie
                 String ck = CookieManager.getInstance().getCookie(base);
                 if (ck != null) Pin.prefs(MainActivity.this).edit().putString("cookie", ck).apply();
+                saveOffline();
                 v.evaluateJavascript("localStorage.getItem('jarvis.device')", id -> {
                     String d = id == null ? "" : id.replace("\"", "");
                     if (d.matches("[A-Za-z0-9_-]{3,40}")) Pin.prefs(MainActivity.this).edit().putString("device", d).apply();
@@ -608,6 +610,40 @@ public class MainActivity extends Activity {
             startActivity(new Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (ActivityNotFoundException e) {
             Toast.makeText(this, "Keine App für diesen Link", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /* Offline-Chat: Kopie der Oberfläche in der App. Ist der Server nicht erreichbar, startet Jarvis damit
+       (Verlauf, Uhrzeit, Rechnen, Timer, Notizen, Gedächtnis; Rest wartet). Kommt die Verbindung zurück, lädt das HUD selbst neu. */
+    private long offlineSaved;
+
+    private java.io.File offlineFile() { return new java.io.File(getFilesDir(), "offline.html"); }
+
+    private void saveOffline() {
+        if (SystemClock.elapsedRealtime() - offlineSaved < 30 * 60 * 1000 && offlineSaved != 0) return;
+        offlineSaved = SystemClock.elapsedRealtime();
+        final android.content.Context ctx = getApplicationContext();
+        new Thread(() -> {
+            try {
+                Net.Result r = Net.page(ctx, "/");
+                if (r.code != 200 || !r.body.contains("id=\"tpl-chat\"")) return;
+                java.io.File f = offlineFile(), tmp = new java.io.File(getFilesDir(), "offline.tmp");
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(tmp)) { o.write(r.body.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+                if (!tmp.renameTo(f)) tmp.delete();
+            } catch (Exception ignored) {}
+        }).start();
+    }
+
+    private boolean loadOffline() {
+        java.io.File f = offlineFile();
+        if (!f.isFile() || web == null) return false;
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+            String html = new String(b, java.nio.charset.StandardCharsets.UTF_8);
+            ui.post(() -> web.loadDataWithBaseURL(base + "/?app=1&offline=1", html, "text/html", "UTF-8", null));
+            return true;
+        } catch (Exception e) {
+            return false;
         }
     }
 

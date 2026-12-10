@@ -230,7 +230,7 @@ def _client_ip(request: Request) -> str:
 SESSION_COOKIE = "jarvis_session"
 SESSION_DAYS = int(os.environ.get("JARVIS_SESSION_DAYS", "180") or 180)
 # Ohne Anmeldung erreichbar: nur App-Symbole, Manifest, Schriften und die Anmeldeseite selbst (nichts Privates)
-PUBLIC_PATHS = {"/manifest.webmanifest", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.ico",
+PUBLIC_PATHS = {"/manifest.webmanifest", "/sw.js", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.ico",
                 "/login", "/logout", "/assets/favicon.svg", "/assets/logo.svg", "/assets/icon-192.png",
                 "/assets/icon-512.png", "/assets/icon-maskable-512.png", "/assets/apple-touch-icon.png"}
 _session_key: list[bytes] = []
@@ -607,6 +607,50 @@ async def ui_version() -> JSONResponse:
     except OSError:
         pass
     return JSONResponse({"ui": _ui_ver["v"]}, headers={"Cache-Control": "no-store"})
+
+
+# Service Worker: haelt eine Kopie der Oberflaeche auf dem Geraet, damit der Chat auch ohne Verbindung startet
+# (Offline-Chat in index.html). Enthaelt nichts Privates; die Kopie entsteht erst nach einer Anmeldung.
+SW_JS = r"""const C = "jarvis-offline-v1";
+const keepUi = t => t.includes('id="tpl-chat"') ? keep("/", new Response(t, { headers: { "Content-Type": "text/html; charset=utf-8" } })) : 0;
+// Gleich beim Einrichten eine Kopie der Oberflaeche holen (sonst erst beim naechsten Oeffnen)
+self.addEventListener("install", e => { self.skipWaiting();
+  e.waitUntil(fetch("/", { credentials: "same-origin", cache: "no-store" }).then(r => r.ok ? r.text().then(keepUi) : 0).catch(() => {})); });
+self.addEventListener("activate", e => e.waitUntil(caches.keys()
+  .then(ks => Promise.all(ks.filter(k => k.startsWith("jarvis-offline-") && k !== C).map(k => caches.delete(k))))
+  .then(() => self.clients.claim())));
+const keep = (key, res) => caches.open(C).then(c => c.put(key, res)).catch(() => {});
+self.addEventListener("fetch", e => {
+  const r = e.request, u = new URL(r.url);
+  if (r.method !== "GET" || u.origin !== self.location.origin) return;
+  if (r.mode === "navigate" && u.pathname === "/") {
+    // Erst das Netz (immer die neueste Oberflaeche), ohne Verbindung die gespeicherte Kopie
+    e.respondWith(fetch(r).then(res => {
+      if (res.ok && (res.headers.get("content-type") || "").includes("text/html")) {
+        const cp = res.clone();
+        cp.text().then(keepUi);
+      }
+      return res;
+    }).catch(() => caches.match("/").then(m => m || new Response(
+      '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="background:#030b14;color:#cfefff;font:17px system-ui;text-align:center;padding-top:30vh">Jarvis ist gerade nicht erreichbar.<br>Einmal mit Verbindung öffnen, dann geht der Chat auch offline.</body>',
+      { headers: { "Content-Type": "text/html; charset=utf-8" } }))));
+    return;
+  }
+  if (u.pathname.startsWith("/assets/") || u.pathname === "/manifest.webmanifest") {
+    // Bilder/Schriften: sofort aus der Kopie, im Hintergrund auffrischen
+    e.respondWith(caches.match(r).then(m => {
+      const net = fetch(r).then(res => { if (res.ok) keep(r, res.clone()); return res; });
+      if (m) { net.catch(() => {}); return m; }
+      return net;
+    }));
+  }
+});
+"""
+
+
+@app.get("/sw.js")
+async def service_worker() -> Response:
+    return Response(SW_JS, media_type="application/javascript; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
 
 ASSETS = (HERE / "assets").resolve()

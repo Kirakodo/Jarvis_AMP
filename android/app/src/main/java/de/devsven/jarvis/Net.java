@@ -49,7 +49,16 @@ final class Net {
         return send(ctx, path, null, null, 15000);
     }
 
+    /** Ganze Seite holen (z. B. Kopie der Oberfläche für den Offline-Chat), bis 4 MB. */
+    static Result page(Context ctx, String path) throws Exception {
+        return send(ctx, path, null, null, 30000, 4 * 1024 * 1024);
+    }
+
     private static Result send(Context ctx, String path, String type, byte[] body, int timeout) throws Exception {
+        return send(ctx, path, type, body, timeout, 256 * 1024);
+    }
+
+    private static Result send(Context ctx, String path, String type, byte[] body, int timeout, int max) throws Exception {
         SharedPreferences p = Pin.prefs(ctx);
         String base = Pin.base(ctx);
         if (base.isEmpty()) throw new Exception("Nicht eingerichtet");
@@ -80,7 +89,7 @@ final class Net {
                 ByteArrayOutputStream o = new ByteArrayOutputStream();
                 byte[] buf = new byte[8192];
                 int n;
-                while ((n = is.read(buf)) > 0 && o.size() < 256 * 1024) o.write(buf, 0, n);
+                while ((n = is.read(buf)) > 0 && o.size() < max) o.write(buf, 0, n);
                 is.close();
                 r.body = o.toString("UTF-8");
             }

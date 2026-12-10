@@ -1026,6 +1026,16 @@ Technik: `/manifest.webmanifest`, Symbole in `server/hud/assets/` (`icon-192.png
 (HMAC aus zufälligem Schlüssel `jarvis/data/session.key` und Passwort). Ohne Anmeldung erreichbar sind nur Manifest,
 App-Symbole, Schriften und die Anmeldeseite.
 
+### Chat ohne Verbindung (offline)
+
+Ist der Jarvis-Server nicht erreichbar (kein Netz, AMP aus), bleibt der Chat teilweise nutzbar. Unten im Chat steht dann eine rote Leiste **OFFLINE**.
+
+- **Geht sofort, direkt im Gerät:** Uhrzeit und Datum, Rechnen („Was ist 12,5 * 4“, „20 Prozent von 150“), Timer („Timer 10 Minuten“, klingelt nur auf diesem Gerät), im Verlauf suchen („Suche im Verlauf Urlaub“), Notizen und Aufgaben zeigen, im Gedächtnis nachsehen („Was weißt du über meinen Drucker“). Notizen und Gedächtnis sind eine Kopie, die Jarvis online alle 10 Minuten auffrischt.
+- **Wartet:** alles andere (auch „Notiz: …“, „Erinnere mich …“). Die Nachricht bekommt „⏳ wartet auf Verbindung“ und geht automatisch raus, sobald der Server wieder da ist. Offline Beantwortetes kommt danach auch in den Verlauf auf dem Server (Gehirn).
+- **Per Sprache/Chat:** „Was geht offline?“, „Zeig die Warteschlange“, „Lösche die Warteschlange“.
+- **Start ohne Verbindung:** Browser/Handy-App (PWA) und Android-App halten eine Kopie der Oberfläche. Dafür Jarvis einmal mit Verbindung öffnen. Die Android-App braucht dafür einmal ein App-Update.
+- **Nicht offline:** Spracherkennung (läuft auf dem Server, bitte tippen), KI-Antworten, Smart Home, Kalender, Websuche.
+
 ### Spracheingabe (PC)
 
 - Wachwort: „Jarvis, …“ sagen (Ohr-Knopf an). Oder Mikrofon-Knopf bzw. **Strg+Leertaste**: sprechen, nochmal drücken zum Senden.
