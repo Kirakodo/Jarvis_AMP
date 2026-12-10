@@ -20339,7 +20339,8 @@ async def _sp_code_finish(raw: str) -> dict:
     try:
         me = await _sp("GET", "/me")
         who = me.get("display_name") or me.get("id") or ""
-        prem = me.get("product") == "premium"
+        # Seit Feb. 2026 liefert Spotify "product" für Entwickler-Apps oft nicht mehr: dann nicht warnen
+        prem = me.get("product", "premium") in ("premium", None, "")
     except Exception:  # noqa: BLE001
         who, prem = "", True
     msg = f"Spotify ist verbunden{(' als ' + who) if who else ''}."
@@ -20575,7 +20576,7 @@ async def spotify_status():
     if out["connected"]:
         try:
             me = await _sp("GET", "/me")
-            out.update(user=me.get("display_name") or me.get("id"), premium=me.get("product") == "premium")
+            out.update(user=me.get("display_name") or me.get("id"), premium=(me["product"] == "premium") if me.get("product") else None)
             out["devices"] = [{"name": d.get("name"), "type": d.get("type"), "active": d.get("is_active")} for d in await sp_devices()]
             out["now"] = await sp_now()
         except Exception as exc:  # noqa: BLE001
