@@ -17192,7 +17192,155 @@ async def j_chat_stream(request: Request):
             print(f"Chat-Stream: {exc}", flush=True)
             yield sse({"t": "error", "text": str(exc)[:200]})
 
-    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    run = _ChatRun(dev, text)
+    run.start(gen())
+    return StreamingResponse(run.stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+# ---------------- Antwort laeuft weiter, auch wenn das Geraet die Verbindung trennt ----------------
+# Die Antwort wird unabhaengig von der Verbindung erzeugt. Reisst die Verbindung ab (Handy gesperrt, WLAN weg,
+# Seite neu geladen), arbeitet Jarvis als Gedanke weiter. Das fertige Ergebnis kommt in den Verlauf und wird
+# beim naechsten Verbinden auf dem Geraet nachgereicht (/j/chat/late). "Stopp" im HUD beendet wirklich (/j/chat/stop).
+CHAT_DETACH_WAIT = 2.0          # so lange auf ein "Stopp" warten, bevor die Arbeit als Gedanke weiterlaeuft
+_chat_runs: dict[str, "_ChatRun"] = {}
+
+
+class _ChatRun:
+    def __init__(self, dev: str, text: str):
+        self.dev, self.text = dev, text
+        self.q: asyncio.Queue = asyncio.Queue()
+        self.task: asyncio.Task | None = None
+        self.raw, self.fin = "", None
+        self.detached = False
+        self.stopped = False
+        self.job = None
+
+    def start(self, agen) -> None:
+        old = _chat_runs.get(self.dev)
+        if old and old.task and not old.task.done() and not old.detached:
+            old.stop()  # neue Frage vom selben Geraet ersetzt eine noch verbundene alte
+        _chat_runs[self.dev] = self
+
+        async def work():
+            try:
+                async for b in agen:
+                    self._seen(b)
+                    self.q.put_nowait(b)
+            except asyncio.CancelledError:
+                self._ended(cancelled=True)
+                raise
+            except Exception as exc:  # noqa: BLE001
+                print(f"Chat-Lauf: {exc}", flush=True)
+            finally:
+                self.q.put_nowait(None)
+            self._ended()
+        self.task = asyncio.create_task(work())
+
+    def _seen(self, b: bytes) -> None:
+        try:
+            d = _json.loads(b.decode()[5:])
+        except Exception:  # noqa: BLE001
+            return
+        if d.get("t") == "delta":
+            self.raw += d.get("text") or ""
+        elif d.get("t") in ("done", "local", "error"):
+            self.fin = d
+
+    async def stream(self):
+        try:
+            while True:
+                b = await self.q.get()
+                if b is None:
+                    return
+                yield b
+        finally:
+            if self.task and not self.task.done() and not self.stopped:
+                asyncio.get_running_loop().call_later(CHAT_DETACH_WAIT, self._detach)
+
+    def stop(self) -> bool:
+        self.stopped = True
+        if self.task and not self.task.done():
+            self.task.cancel()
+            return True
+        return False
+
+    def _detach(self) -> None:
+        if self.stopped or not self.task or self.task.done():
+            return
+        self.detached = True
+        job = _BgJob(f"Antwort für {_dev_name(self.dev)}: {self.text.replace(chr(10), ' ')[:120]}", ["Antwortet weiter (Gerät getrennt)"])
+        job.task = self.task
+        if job.show():
+            try:
+                _q("UPDATE tasks SET device=? WHERE id=?", (self.dev, job.tid))
+            except Exception:  # noqa: BLE001
+                pass
+            job.note("Das Gerät hat die Verbindung getrennt. Jarvis arbeitet weiter und reicht die Antwort nach.")
+        self.job = job
+        event(f"Gerät {self.dev} getrennt, Antwort läuft als Gedanke weiter: {self.text[:60]}")
+
+    def _ended(self, cancelled: bool = False) -> None:
+        if _chat_runs.get(self.dev) is self:
+            _chat_runs.pop(self.dev, None)
+        if not self.detached:
+            return
+        job = self.job
+        if cancelled:
+            if job:
+                job.finish("abgebrochen", "Beendet.")
+            return
+        fin = self.fin or {}
+        if fin.get("t") == "local":
+            out, ok = "Keine externe KI erreichbar. Bitte frag noch einmal, dann antwortet das lokale Modell.", False
+        elif fin.get("t") == "error" and not self.raw.strip():
+            out, ok = f"Das hat nicht geklappt: {fin.get('text') or 'Fehler'}", False
+        else:
+            out = (fin.get("text") if fin.get("replace") or not self.raw.strip() else self.raw) or fin.get("text") or ""
+            ok = bool(out.strip())
+            out = out or "Keine Antwort erhalten."
+        if job:
+            job.finish("fertig" if ok else "Fehler", out)
+        _chat_late_add(self.dev, {"ts": time.time(), "q": self.text[:300], "text": out, "say": fin.get("say") or "",
+                                  "via": fin.get("via") or "", "confirm": fin.get("confirm"), "client": fin.get("client"), "ok": ok})
+        if ok:
+            try:
+                _q("INSERT INTO messages(ts, device, role, content) VALUES(?, ?, 'assistant', ?)", (time.time(), self.dev, out[:20000]))
+            except Exception:  # noqa: BLE001
+                pass
+        emit("chat-late", {"dev": self.dev})
+        if time.time() - (_devices.get(self.dev) or {}).get("seen", 0) > 30:  # Geraet noch weg: kurz Bescheid geben
+            asyncio.create_task(_chat_late_push(out))
+
+
+async def _chat_late_push(out: str) -> None:
+    try:
+        await push(out[:600], "Jarvis: Antwort fertig")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _chat_late_add(dev: str, item: dict) -> None:
+    lst = (_kv_get("chat_late:" + dev, []) or [])[-19:]
+    lst.append(item)
+    _kv_set("chat_late:" + dev, lst)
+
+
+@app.get("/j/chat/late")
+async def chat_late(request: Request):
+    """Antworten, die fertig wurden, waehrend das Geraet weg war. Abholen leert die Liste."""
+    dev = _device_id(request)
+    lst = _kv_get("chat_late:" + dev, []) or []
+    if lst:
+        _kv_set("chat_late:" + dev, [])
+    run = _chat_runs.get(dev)
+    return JSONResponse({"items": lst, "running": bool(run and run.detached)}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/chat/stop")
+async def chat_stop(request: Request):
+    """Stopp-Knopf im HUD: laufende Antwort fuer dieses Geraet wirklich beenden (nicht als Gedanke weiterlaufen lassen)."""
+    run = _chat_runs.get(_device_id(request))
+    return JSONResponse({"ok": bool(run and run.stop())})
 
 
 # ---------------- Einstellungen, Werkzeugliste, Protokoll, MCP, Routinen ----------------

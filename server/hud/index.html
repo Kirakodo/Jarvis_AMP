@@ -9703,7 +9703,7 @@ const ASSIST = {
     try {
       r = await fetch("/j/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abortCtl.signal,
         body: JSON.stringify({ messages: msgs, vp: this.vp(), hud: typeof VSET !== "undefined" ? VSET.catalog() : undefined }) });
-    } catch (e) { if (e.name === "AbortError") throw e; return null; }
+    } catch (e) { if (e.name === "AbortError") { LATE.stop(); throw e; } return null; }
     if (!r.ok) return null;                                   // alter Server: wie bisher über /j/chat
     if ((r.headers.get("content-type") || "").includes("application/json")) {
       const j = await r.json(); return j.local ? { local: true, system: j.system } : null;
@@ -9729,7 +9729,11 @@ const ASSIST = {
           else if (ev.t === "start" && ev.person) bot.person = ev.person;
         }
       }
-    } catch (e) { SPQ.abort(); if (e.name === "AbortError") { if (raw) { bot.content = cleanReply(raw); } throw e; } if (!raw) return null; }
+    } catch (e) {
+      SPQ.abort(); if (e.name === "AbortError") { LATE.stop(); if (raw) { bot.content = cleanReply(raw); } throw e; }
+      /* Verbindung weg: der Server arbeitet als Gedanke weiter und reicht die Antwort nach (nicht doppelt fragen) */
+      if (!fin) { el.remove(); LATE.waiting(); return { done: true }; }
+    }
     if (!fin && !raw) { SPQ.abort(); return null; }
     fin = fin || { text: raw };
     const streamed = !!raw.trim() && !fin.replace;
@@ -9756,6 +9760,37 @@ const ASSIST = {
   },
 };
 { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "pc-call") ASSIST.pcCall(e.data); }; }
+
+/* ---- Antworten nachreichen: lief die Antwort weiter, während dieses Gerät getrennt war ---- */
+const LATE = {
+  busy: false,
+  stop() { jpost("/j/chat/stop", {}).catch(() => {}); },     // Stopp-Knopf: wirklich beenden, nicht weiterlaufen lassen
+  waiting() {
+    setCore("", "Verbindung weg"); sfx("error");
+    toast("Verbindung weg. Jarvis denkt weiter und reicht die Antwort nach.");
+  },
+  async fetch() {
+    if (this.busy) return; this.busy = true;
+    try {
+      const j = await (await fetch("/j/chat/late", { cache: "no-store" })).json();
+      const items = (j && j.items) || []; if (!items.length) return;
+      for (const it of items) {
+        const t = new Date((it.ts || Date.now() / 1000) * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+        history.push({ role: "assistant", content: cleanReply(it.text || ""), via: it.via || "", time: t, ts: it.ts, late: true, error: !it.ok });
+      }
+      saveHistory(); renderMessages(); sfx("reply");
+      const last = items[items.length - 1];
+      toast(items.length > 1 ? `${items.length} Antworten nachgereicht` : "Antwort nachgereicht");
+      if (last.ok && last.confirm) CONFIRM.show(last.confirm);
+      if (last.ok) ASSIST.client(last.client);
+      if (last.ok && settings.voice && !document.hidden && !isSpeaking() && !abortCtl) speak(last.say || cleanReply(last.text || ""));
+    } catch {} finally { this.busy = false; }
+  },
+};
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "chat-late" && (!e.data || e.data.dev === DEVICE_ID)) LATE.fetch(); }; }
+addEventListener("online", () => setTimeout(() => LATE.fetch(), 1500));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) LATE.fetch(); });
+setTimeout(() => LATE.fetch(), 3000);
 /* Sprachbefehle bekommen das Stimmprofil mit */
 tryIntent = async function (text, full) {
   try {
