@@ -860,6 +860,18 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .th-detail h3 { margin: 0; font-size: 15px; }
   .th-detail .th-res { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(255,255,255,.03); }
   .th-detail .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .th-task small.now { color: var(--text); opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .th-detail .th-info { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 13px; line-height: 1.4; color: var(--text); opacity: .9; }
+  .th-detail .th-info b, .th-detail .th-cur b { display: block; font: 600 10px var(--mono); letter-spacing: .12em; color: var(--muted); margin-bottom: 3px; }
+  .th-detail .th-cur { display: grid; grid-template-columns: 12px 1fr; gap: 10px; align-items: start; border: 1px solid var(--accent); border-radius: 10px; padding: 8px 12px; background: var(--accent-dim); font-size: 13px; line-height: 1.4; }
+  .th-detail .th-cur .dot { width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: thPulse 1s ease-in-out infinite; }
+  .th-log { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+  .th-log > summary { cursor: pointer; font: 600 11px var(--mono); letter-spacing: .12em; color: var(--muted); padding: 2px 0; }
+  .th-log .cnt { letter-spacing: 0; font-weight: 500; }
+  .th-loglist { max-height: 260px; overflow-y: auto; display: grid; gap: 2px; margin-top: 6px; }
+  .th-le { display: grid; grid-template-columns: auto 1fr; gap: 10px; font-size: 12.5px; line-height: 1.35; padding: 2px 0; border-bottom: 1px dashed rgba(255,255,255,.05); }
+  .th-le time { font: 500 11px var(--mono); color: var(--muted); padding-top: 1px; }
+  .th-le.ok span { color: var(--ok); } .th-le.bad span { color: var(--bad); } .th-le.skip span { color: var(--muted); }
   .m-sheet .badge { position: static; margin-left: 4px; }
   body.mobile header .head-right { min-width: 0; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
   body.mobile header .head-right::-webkit-scrollbar { display: none; }
@@ -1142,6 +1154,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .th-list { display: grid; gap: 3px; padding: 0 8px 8px; max-height: 320px; overflow: auto; }
   .th-row { display: grid; grid-template-columns: 14px 1fr auto; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 7px; cursor: pointer; }
   .th-row:hover { background: var(--accent-dim); }
+  .th-now { margin: -2px 0 4px 28px; font-size: 12px; line-height: 1.35; color: var(--muted); }
+  .th-out .th-om { font: 500 11px var(--mono); color: var(--muted); margin-bottom: 6px; }
+  .th-out .th-ol { font: 600 10px var(--mono); letter-spacing: .12em; color: var(--muted); margin: 6px 0 2px; }
+  .th-out .th-op { font-size: 12.5px; white-space: pre-wrap; opacity: .85; }
   .th-row .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); opacity: .45; justify-self: center; }
   .th-row.denkt .dot { background: var(--accent); opacity: 1; box-shadow: 0 0 8px var(--accent); animation: thPulse 1s ease-in-out infinite; }
   .th-row.fertig .dot { background: var(--ok); opacity: 1; }
@@ -7751,7 +7767,7 @@ const THOUGHTS = {
     const head = task.status === "denkt" ? `${task.paused ? "⏸ pausiert · " : running ? running + " denken gerade · " : ""}${done}/${th.length}` : `${th.length} Gedanken · ${task.status === "fertig" ? "fertig" : task.status}`;
     const openRows = new Set([...d.querySelectorAll(".th-out")].map(o => +o.dataset.id));
     d.innerHTML = `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
-      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(x.via) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${openRows.has(x.id) && x.output ? `<div class="th-out" data-id="${x.id}">${renderMarkdown(x.output)}</div>` : ""}`).join("")}</div>`;
+      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(x.via) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`;
     d._data = task;
     d.querySelector(".th-list").onclick = async e => {
       const row = e.target.closest(".th-row"); if (!row) return;
@@ -7759,8 +7775,18 @@ const THOUGHTS = {
       if (nx && nx.classList.contains("th-out")) { nx.remove(); return; }
       let x = (d._data.thoughts || []).find(t => t.id === id);
       try { const full = await (await fetch(`/j/tasks/${d._task}?full=1`, { cache: "no-store" })).json(); x = (full.thoughts || []).find(t => t.id === id) || x; } catch {}
-      row.insertAdjacentHTML("afterend", `<div class="th-out" data-id="${id}">${x && x.output ? renderMarkdown(x.output) : '<span class="hint">' + (x && x.status === "wartet" ? "Wartet noch." : x && x.status === "denkt" ? "Denkt gerade nach…" : "Kein Ergebnis.") + "</span>"}</div>`);
+      if (nx && nx.classList.contains("th-now")) nx.remove();
+      row.insertAdjacentHTML("afterend", this.outHtml(x || { id }));
     };
+  },
+  // Aufgeklappter Gedanke: Zustand, Zeiten, womit gedacht, Auftrag und Ergebnis
+  outHtml(x) {
+    const tm = v => v ? new Date(v * 1000).toLocaleTimeString("de-DE") : "";
+    const st = { wartet: "wartet noch", denkt: "arbeitet gerade", fertig: "fertig", Fehler: "Fehler", abgebrochen: "abgebrochen" }[x.status] || x.status || "";
+    const meta = [st, x.started ? "Start " + tm(x.started) : "", x.ended ? "Ende " + tm(x.ended) : "", x.started ? "Dauer " + this.secs(x) : "",
+      x.via ? "mit " + x.via : "", x.web ? "mit Websuche" : ""].filter(Boolean).map(escapeHtml).join(" · ");
+    const out = x.output ? renderMarkdown(x.output) : '<span class="hint">' + (x.status === "wartet" ? "Wartet noch, bis die Schritte davor fertig sind." : x.status === "denkt" ? "Denkt gerade nach…" : "Kein Ergebnis.") + "</span>";
+    return `<div class="th-out" data-id="${x.id}"><div class="th-om">${meta}</div>${x.prompt ? `<div class="th-ol">AUFTRAG</div><div class="th-op">${escapeHtml(x.prompt.slice(0, 1200))}</div>` : ""}<div class="th-ol">${x.status === "denkt" ? "GERADE" : "ERGEBNIS"}</div>${out}</div>`;
   },
   snap(task) { return { id: task.id, status: task.status, thoughts: (task.thoughts || []).map(x => ({ id: x.id, kind: x.kind, title: x.title, status: x.status, via: x.via, started: x.started, ended: x.ended })) }; },
   // true = erledigt (Antwort steht im Chat), false = lohnt sich nicht, normales Gespräch
@@ -7825,6 +7851,7 @@ const TASKS = {
     const card = t => { const c = t.count || {}, done = (c.fertig || 0) + (c.Fehler || 0) + (c.abgebrochen || 0);
       return `<button class="th-task ${t.status}${t.id === this.sel ? " sel" : ""}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
         <small>${t.device === "jarvis" ? "⚙ von selbst · " : ""}${t.status === "denkt" ? `${t.paused ? "⏸ pausiert" : (c.denkt || 0) + " denken"} · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
+        ${t.status === "denkt" && t.now ? `<small class="now">▸ ${escapeHtml(t.now)}</small>` : ""}
         ${t.status === "denkt" ? `<span class="bar"><i style="width:${t.n ? Math.round(done / t.n * 100) : 0}%"></i></span>` : ""}</button>`; };
     $("#th-tasks").innerHTML = (run.length ? '<div class="th-sec">LÄUFT GERADE</div>' + run.map(card).join("") : "")
       + (j.reading.length ? '<div class="th-sec">WIRD EINGELESEN</div>' + j.reading.map(f => `<div class="th-task denkt"><span class="dot"></span><b>${escapeHtml(f.name)}</b><small>Datei wird gelesen · ${this.ago(f.ts)}</small></div>`).join("") : "")
@@ -7840,17 +7867,44 @@ const TASKS = {
     const box = $("#th-detail");
     if (box._id !== t.id) {
       box._id = t.id; box.innerHTML = "";
-      box.insertAdjacentHTML("beforeend", `<h3>${escapeHtml(t.text)}</h3><span class="hint th-meta"></span>`);
+      box.insertAdjacentHTML("beforeend", `<h3>${escapeHtml(t.text)}</h3><span class="hint th-meta"></span><div class="th-info" hidden></div><div class="th-cur" hidden></div>`);
       const d = THOUGHTS.box(t, true); box.appendChild(d);
-      box.insertAdjacentHTML("beforeend", '<div class="th-res" hidden></div><div class="acts"></div>');
-    } else THOUGHTS.fill(box.querySelector("details"), t);
-    box.querySelector(".th-meta").textContent = `${new Date(t.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}${t.files.length ? " · Dateien: " + t.files.map(f => f.name).join(", ") : ""}`;
+      box.insertAdjacentHTML("beforeend", '<details class="th-log" open><summary>VERLAUF <span class="cnt"></span></summary><div class="th-loglist"></div></details><div class="th-res" hidden></div><div class="acts"></div>');
+    } else THOUGHTS.fill(box.querySelector("details.thoughts"), t);
+    box.querySelector(".th-meta").textContent = this.meta(t);
+    const info = box.querySelector(".th-info");
+    info.hidden = !t.info; if (t.info && info._v !== t.info) { info._v = t.info; info.innerHTML = `<b>WORUM ES GEHT</b>${escapeHtml(t.info)}`; }
+    const cur = box.querySelector(".th-cur");
+    cur.hidden = !(t.status === "denkt" && t.now);
+    if (!cur.hidden) cur.innerHTML = `<span class="dot"></span><span><b>${t.paused ? "PAUSIERT BEI" : "GERADE"}</b>${escapeHtml(t.now)}</span>`;
+    this.logFill(box.querySelector(".th-log"), t.log || []);
     const res = box.querySelector(".th-res");
     if (t.result && res._v !== t.result) { res._v = t.result; res.innerHTML = renderMarkdown(t.result); }
     res.hidden = !t.result;
     box.querySelector(".acts").innerHTML = t.status === "denkt" ? (t.paused ? `<button class="small-btn" data-act="th-resume" data-id="${t.id}">Fortsetzen</button>` : `<button class="small-btn" data-act="th-pause" data-id="${t.id}">Pausieren</button>`)
         + ` <button class="small-btn" data-act="th-stop" data-id="${t.id}">Beenden</button>`
       : `<button class="small-btn" data-act="th-del" data-id="${t.id}">Aus der Liste löschen</button>`;
+  },
+  meta(t) {
+    const d = new Date(t.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" });
+    const secs = Math.max(0, Math.round((t.ended || Date.now() / 1000) - t.ts));
+    const dur = secs < 60 ? secs + " s" : secs < 3600 ? Math.floor(secs / 60) + " Min. " + (secs % 60) + " s" : Math.floor(secs / 3600) + " Std. " + Math.round(secs % 3600 / 60) + " Min.";
+    const th = t.thoughts || [], c = t.count || {}, done = (c.fertig || 0) + (c.Fehler || 0) + (c.abgebrochen || 0);
+    const cur = th.find(x => x.status === "denkt");
+    return [`Gestartet ${d}`, t.device === "jarvis" ? "⚙ von selbst" : t.device ? "von " + t.device : "",
+      t.status === "denkt" ? "läuft seit " + dur : "dauerte " + dur,
+      th.length ? (cur && th.length > 1 ? `Schritt ${cur.n}/${th.length}` : `${done}/${th.length} fertig`) : "",
+      t.programme ? `${t.programme} Programm${t.programme > 1 ? "e" : ""} laufen` : "",
+      t.files.length ? "Dateien: " + t.files.map(f => f.name).join(", ") : ""].filter(Boolean).join(" · ");
+  },
+  logFill(el, log) {
+    el.querySelector(".cnt").textContent = log.length ? `· ${log.length} Einträge` : "";
+    const key = log.length + "|" + (log.length ? log[log.length - 1].ts + log[log.length - 1].t : "");
+    if (el._k === key) return; el._k = key;
+    const tm = v => new Date(v * 1000).toLocaleTimeString("de-DE");
+    el.querySelector(".th-loglist").innerHTML = log.length ? log.slice().reverse().map(e =>
+      `<div class="th-le ${e.k || ""}"><time>${tm(e.ts)}</time><span>${escapeHtml(e.t)}</span></div>`).join("")
+      : '<span class="hint">Noch keine Einträge. (Ältere Gedanken haben keinen Verlauf.)</span>';
   },
   async stop(id) { if (!(await jConfirm("Diesen Gedanken beenden? Es wird nicht mehr daran gearbeitet.", { ok: "Beenden", danger: true }))) return; await jpost(`/j/tasks/${id}/stop`, {}); toast("Gedanke wird beendet"); setTimeout(() => this.load(), 600); },
   async pause(id, on) { await jpost(`/j/tasks/${id}/${on ? "pause" : "resume"}`, {}); toast(on ? "Pausiert. Jarvis hält beim nächsten Schritt an." : "Geht weiter"); setTimeout(() => this.load(), 300); },

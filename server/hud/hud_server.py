@@ -9924,6 +9924,11 @@ def _thoughts_init() -> None:
             via TEXT, started REAL, ended REAL);
         CREATE INDEX IF NOT EXISTS thoughts_task ON thoughts(task);
         """)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(tasks)").fetchall()}
+        if "log" not in cols:  # Verlauf: was genau passiert ist (Zeit, Text)
+            con.execute("ALTER TABLE tasks ADD COLUMN log TEXT")
+        if "info" not in cols:  # kurz erklaert: worum es bei der Arbeit geht
+            con.execute("ALTER TABLE tasks ADD COLUMN info TEXT")
         # Nach einem Neustart laufen alte Aufgaben nicht weiter
         con.execute("UPDATE thoughts SET status='abgebrochen' WHERE status IN ('wartet', 'denkt')")
         con.execute("UPDATE tasks SET status='abgebrochen', ended=? WHERE status='denkt'", (time.time(),))
@@ -9947,13 +9952,23 @@ def _task_view(tid: int, full: bool = True) -> dict | None:
     t = _q("SELECT * FROM tasks WHERE id=?", (tid,), one=True)
     if not t:
         return None
-    th = _q("SELECT id, n, kind, title, deps, file, web, status, output, via, started, ended FROM thoughts WHERE task=? ORDER BY n", (tid,))
+    th = _q(f"SELECT id, n, kind, title, deps, file, web, status, output, via, started, ended{', prompt' if full else ''} FROM thoughts WHERE task=? ORDER BY n", (tid,))
     for x in th:
         x["deps"] = _json.loads(x["deps"] or "[]")
         if not full and x["output"]:
             x["output"] = x["output"][:600]
     t["files"] = _json.loads(t["files"] or "[]")
     t["thoughts"] = th
+    try:
+        t["log"] = _json.loads(t.get("log") or "[]")
+    except ValueError:
+        t["log"] = []
+    if not full:
+        t["log"] = t["log"][-12:]
+    t["now"] = t["log"][-1]["t"] if t["status"] == "denkt" and t["log"] else ""
+    j = globals().get("_bg_jobs", {}).get(tid)
+    if j is not None:
+        t["programme"] = len(j._procs())
     t["count"] = {s: sum(1 for x in th if x["status"] == s) for s in ("wartet", "denkt", "fertig", "Fehler", "abgebrochen")}
     t["paused"] = t["status"] == "denkt" and tid in _task_paused and not _task_paused[tid].is_set()
     return t
@@ -9982,6 +9997,42 @@ def task_pause(tid: int, on: bool) -> bool:
 def _thought_set(thid: int, **kw) -> None:
     keys = list(kw)
     _q(f"UPDATE thoughts SET {', '.join(k + '=?' for k in keys)} WHERE id=?", (*[kw[k] for k in keys], thid))
+    st = kw.get("status")
+    if st in ("denkt", "fertig", "Fehler"):
+        try:
+            r = _q("SELECT task, title, started, ended FROM thoughts WHERE id=?", (thid,), one=True)
+            if r:
+                if st == "denkt":
+                    task_log(r["task"], f"Beginnt: {r['title']}")
+                else:
+                    dur = f" ({round(r['ended'] - r['started'])} s)" if r["ended"] and r["started"] else ""
+                    task_log(r["task"], f"{'Fertig' if st == 'fertig' else 'Fehler'}: {r['title']}{dur}", "ok" if st == "fertig" else "bad")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+TASK_LOG_MAX = 200   # so viele Eintraege behaelt der Verlauf einer Aufgabe
+
+
+def task_log(tid: int | None, text: str, kind: str = "") -> None:
+    """Verlauf einer Aufgabe: was genau gerade passiert (fuer "Gedanken" > Details)."""
+    text = " ".join(str(text or "").split())[:300]
+    if not tid or not text:
+        return
+    try:
+        r = _q("SELECT log FROM tasks WHERE id=?", (tid,), one=True)
+        if r is None:
+            return
+        log = _json.loads(r["log"] or "[]")
+        if log and log[-1].get("t") == text:  # gleiche Meldung nur einmal
+            log[-1]["ts"] = time.time()
+        else:
+            log.append({"ts": time.time(), "t": text, **({"k": kind} if kind else {})})
+        if len(log) > TASK_LOG_MAX:  # Anfang behalten (worum es ging), Mitte kuerzen
+            log = log[:5] + [{"ts": log[5]["ts"], "t": "…", "k": "skip"}] + log[-(TASK_LOG_MAX - 6):] if log[5].get("k") != "skip" else log[:6] + log[-(TASK_LOG_MAX - 6):]
+        _q("UPDATE tasks SET log=? WHERE id=?", (_json.dumps(log, ensure_ascii=False), tid))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def _task_plan(text: str, hist: list[dict]) -> list[dict]:
@@ -10020,6 +10071,9 @@ def _task_create(text: str, files: list[dict], steps: list[dict], device: str) -
         work = ids
     if len(work) > 1 or not files:
         add("zusammenführen", "Alles zusammenführen", text, work)
+    task_log(tid, f"Aufgabe gestellt, aufgeteilt in {n} Gedanken" + (f" ({len(files)} Dateien)" if files else ""))
+    _q("UPDATE tasks SET info=? WHERE id=?", ("Von dir gestellte Aufgabe. Jarvis teilt sie in Gedanken auf, die parallel arbeiten; "
+                                            "am Ende wird alles zu einer Antwort zusammengeführt.", tid))
     return tid
 
 
@@ -10146,11 +10200,13 @@ async def _task_run(tid: int) -> None:
         if ok and last["kind"] == "verarbeiten":  # nur eine Datei: Ergebnis direkt
             result = last["output"]
         _q("UPDATE tasks SET status=?, result=?, ended=? WHERE id=?", ("fertig" if ok else "Fehler", result, time.time(), tid))
+        task_log(tid, "Fertig: Antwort steht" if ok else "Hat nicht geklappt", "ok" if ok else "bad")
         n = len(ths)
         event(f"Aufgabe in {n} Gedanken erledigt: {task['text'][:60]}")
     except asyncio.CancelledError:
         _q("UPDATE thoughts SET status='abgebrochen', ended=? WHERE task=? AND status IN ('wartet', 'denkt')", (time.time(), tid))
         _q("UPDATE tasks SET status='abgebrochen', ended=? WHERE id=?", (time.time(), tid))
+        task_log(tid, "Beendet", "bad")
     finally:
         _task_jobs.pop(tid, None)
         _task_paused.pop(tid, None)
@@ -10202,6 +10258,12 @@ async def tasks_list(limit: int = 30):
         r["count"], r["n"] = cnt, sum(cnt.values())
         r["files"] = _json.loads(r["files"] or "[]")
         r["paused"] = r["status"] == "denkt" and r["id"] in _task_paused and not _task_paused[r["id"]].is_set()
+        if r["status"] == "denkt":  # was gerade passiert (letzte Zeile im Verlauf)
+            try:
+                lg = _json.loads((_q("SELECT log FROM tasks WHERE id=?", (r["id"],), one=True) or {}).get("log") or "[]")
+                r["now"] = lg[-1]["t"] if lg else ""
+            except (ValueError, KeyError, TypeError):
+                r["now"] = ""
     reading = _q("SELECT id, ts, name FROM files WHERE status='verarbeite' ORDER BY ts DESC LIMIT 20")
     reading = [f for f in reading if f["id"] not in globals().get("_bg_files", ())]  # die stehen schon als Gedanke da
     running = (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n", 0)
@@ -17800,8 +17862,10 @@ class _BgStop:
 
 
 class _BgJob:
-    def __init__(self, title: str, steps: list[str] | None = None):
-        self.title, self.steps = title[:300], list(steps or [])
+    def __init__(self, title: str, steps: list[str] | None = None, info: str = ""):
+        self.title, self.steps, self.info = title[:300], list(steps or []), str(info or "")[:600]
+        self.early: list[dict] = []  # Verlauf, bevor der Gedanke sichtbar ist
+        self.stepn = 1
         self.tid: int | None = None
         self.task: asyncio.Task | None = None
         self.user_stop = False
@@ -17816,8 +17880,9 @@ class _BgJob:
         if self.tid or not self.alive:
             return self.tid
         try:
-            self.tid = _q("INSERT INTO tasks(ts, device, text, files, status) VALUES(?, ?, ?, '[]', 'denkt')",
-                          (self.t0, BG_DEVICE, self.title))
+            self.tid = _q("INSERT INTO tasks(ts, device, text, files, status, info, log) VALUES(?, ?, ?, '[]', 'denkt', ?, ?)",
+                          (self.t0, BG_DEVICE, self.title, self.info,
+                           _json.dumps([{"ts": self.t0, "t": "Gestartet"}] + self.early[-50:], ensure_ascii=False)))
             for i, s in enumerate(self.steps or ["Arbeitet"], 1):
                 _q("INSERT INTO thoughts(task, n, kind, title, prompt, deps, web) VALUES(?, ?, 'schritt', ?, '', '[]', 0)",
                    (self.tid, i, s[:60]))
@@ -17827,14 +17892,17 @@ class _BgJob:
             return None
         _bg_jobs[self.tid] = self
         _task_jobs[self.tid] = _BgStop(self)  # type: ignore[assignment]
-        self.step(1)
+        self.step(self.stepn)
         if self.pending:
-            self.note(self.pending)
+            _thought_set(self.cur, output=self.pending[:2000])
         emit("task", {"id": self.tid, "status": "denkt"})
         return self.tid
 
     def step(self, n: int) -> None:
         """Teilschritt n laeuft, alle davor sind fertig."""
+        if n != self.stepn and 0 < n <= len(self.steps):
+            self.log(f"Schritt {n}/{len(self.steps)}: {self.steps[n - 1]}")
+        self.stepn = n
         if not self.tid:
             return
         now = time.time()
@@ -17846,14 +17914,23 @@ class _BgJob:
                 self.cur = t["id"]
         emit("thought", {"task": self.tid, "id": self.cur, "status": "denkt"})
 
-    def note(self, text: str) -> None:
+    def note(self, text: str, log: bool = True) -> None:
         text = str(text or "").strip()
         if not text:
             return
+        if log:
+            self.log(text)
         if not self.tid or not self.cur:
             self.pending = text
             return
         _thought_set(self.cur, output=text[:2000])
+
+    def log(self, text: str, kind: str = "") -> None:
+        """Nur in den Verlauf (Details im Menue "Gedanken")."""
+        if self.tid:
+            task_log(self.tid, text, kind)
+        elif text:
+            self.early.append({"ts": time.time(), "t": " ".join(str(text).split())[:300], **({"k": kind} if kind else {})})
 
     async def nested(self, title: str, factory, summary=None):
         """Teil einer laufenden Arbeit (z. B. Werkzeug in einer Routine): eigener Gedanke in derselben Aufgabe."""
@@ -17865,6 +17942,7 @@ class _BgJob:
             thid = _q("INSERT INTO thoughts(task, n, kind, title, prompt, deps, web, status, started) "
                       "VALUES(?, ?, 'teil', ?, '', '[]', 0, 'denkt', ?)", (self.tid, n, title[:60], time.time()))
             emit("thought", {"task": self.tid, "id": thid, "status": "denkt"})
+            task_log(self.tid, f"Beginnt: {title}")
         try:
             res = await factory()
         except asyncio.CancelledError:
@@ -17878,6 +17956,7 @@ class _BgJob:
         if thid:
             st, txt = _bg_summary(summary, res)
             _thought_set(thid, status=st, output=txt[:2000], ended=time.time())
+            task_log(self.tid, f"{title}: {txt}"[:300], "ok" if st == "fertig" else "bad")
             emit("thought", {"task": self.tid, "id": thid, "status": st})
         return res
 
@@ -17916,6 +17995,8 @@ class _BgJob:
         if not self.tid:
             return
         now = time.time()
+        task_log(self.tid, f"{'Fertig' if status == 'fertig' else status}: {result}"[:300],
+                 "ok" if status == "fertig" else "bad")
         if status == "fertig":
             _q("UPDATE thoughts SET status='fertig', ended=?, started=COALESCE(started, ?) WHERE task=? AND status IN ('wartet', 'denkt')",
                (now, now, self.tid))
@@ -17967,7 +18048,7 @@ def _bg_summary(summary, res) -> tuple[str, str]:
     return "fertig", str(out or "Erledigt.")
 
 
-async def bg_run(title, factory, *, steps=None, keep=True, nest=False, quiet=None, summary=None, on_cancel=None, watch=None):
+async def bg_run(title, factory, *, steps=None, keep=True, nest=False, quiet=None, summary=None, on_cancel=None, watch=None, info=""):
     """Arbeit als Gedanke ausfuehren.
     keep=True: immer zeigen. keep="auto": erst nach BG_SHOW_AFTER s zeigen und wieder entfernen, wenn quiet(Ergebnis) wahr ist.
     nest=True: innerhalb einer anderen Hintergrund-Arbeit nur ein Teil-Gedanke. on_cancel: Rueckgabe nach "Beenden".
@@ -17977,7 +18058,7 @@ async def bg_run(title, factory, *, steps=None, keep=True, nest=False, quiet=Non
     parent = _bg_cur.get()
     if parent is not None and parent.alive and nest:
         return await parent.nested(title, factory, summary)
-    job = _BgJob(title, steps)
+    job = _BgJob(title, steps, info or _bg_info_for(title))
 
     async def body():
         _bg_cur.set(job)
@@ -18022,11 +18103,54 @@ async def bg_run(title, factory, *, steps=None, keep=True, nest=False, quiet=Non
         job.resume_pids()
 
 
+# Kurze Erklaerung je Arbeit (Details im Menue "Gedanken": worum es geht)
+_BG_INFO = (
+    ("OneDrive abgleichen", "Jarvis schaut in deinen gewählten OneDrive-Ordnern nach neuen oder geänderten Dateien, lädt sie herunter, "
+                            "liest sie ein und legt das Gelernte im Gehirn ab (mit Ordner-Pfad). Gelöschte Dateien bleiben als Verlauf."),
+    ("3D-Modell bauen", "Aus deinen Fotos wird ein 3D-Modell gebaut und druckfertig gemacht (STL/3MF)."),
+    ("Link einlesen", "Die Webseite, Datei oder das Video hinter dem Link wird gelesen und ins Gedächtnis aufgenommen."),
+    ("Lernlauf", "Jarvis geht Gespräche, Notizen, Dokumente und verbundene Dienste durch, zieht neue Fakten heraus, "
+                 "beantwortet offene W-Fragen und fasst in der Schlafphase alte Einträge zusammen (nichts wird gelöscht)."),
+    ("Gedächtnis ordnen", "Einträge im Gedächtnis werden Themen zugeordnet und doppelte zusammengelegt."),
+    ("Aus Diensten lernen", "Kalender und Home Assistant werden gelesen: Termine, Gewohnheiten und Räume kommen ins Gehirn."),
+    ("Tagebuch schreiben", "Aus dem Tag (Gespräche, Termine, Ereignisse) schreibt Jarvis einen Tagebuch-Eintrag."),
+    ("Home Assistant: Gewohnheiten", "Jarvis wertet aus, was in Home Assistant regelmäßig passiert, und schlägt Automationen vor."),
+    ("Neue Mails prüfen", "Neue Mails werden gelesen; Wichtiges kommt als Notiz oder Hinweis zu dir."),
+    ("Aufgabenliste mit Home Assistant", "Jarvis' Aufgabenliste wird mit der Liste in Home Assistant abgeglichen."),
+    ("Gespräch zusammenfassen", "Das laufende Gespräch wird kurz zusammengefasst, damit Jarvis es sich merkt."),
+    ("Vorschlag ausführen", "Ein Vorschlag, den du angenommen hast, wird jetzt umgesetzt."),
+    ("Zuhör-Modus auswerten", "Das Mitgeschriebene wird ausgewertet: Notizen, Aufgaben und Termine daraus."),
+    ("Routine", "Die Schritte der Routine werden nacheinander ausgeführt."),
+    ("Werkzeug", "Jarvis benutzt ein Werkzeug (z. B. Licht, Datei, PC-Steuerung)."),
+)
+
+
+def _bg_info_for(title: str) -> str:
+    t = str(title or "")
+    for pre, info in _BG_INFO:
+        if t.startswith(pre) or pre in t[:60]:
+            return info
+    return "„" in t and t.endswith("einlesen") and "Die Datei wird gelesen (Text, Bilder, Tabellen) und kommt ins Gedächtnis." or ""
+
+
 def bg_note(text: str) -> None:
     """Aus einer laufenden Arbeit heraus kurz sagen, was gerade passiert."""
     j = _bg_cur.get()
     if j is not None:
         j.note(text)
+
+
+def _bg_log(text: str, kind: str = "") -> None:
+    """Nur in den Verlauf der laufenden Hintergrund-Arbeit schreiben."""
+    j = globals().get("_bg_cur") and _bg_cur.get()
+    if j is not None:
+        j.log(text, kind)
+
+
+def _bg_step(n: int) -> None:
+    j = globals().get("_bg_cur") and _bg_cur.get()
+    if j is not None:
+        j.step(n)
 
 
 async def bg_gate() -> None:
@@ -18083,12 +18207,46 @@ def _bg_wrap(name: str, title, **opts):
 
 
 # Pausieren greift vor jedem KI-Aufruf, jeder Websuche und jeder Bildbeschreibung
+def _bg_what(name: str, a, kw) -> str:
+    """Kurz sagen, was ein KI-Aufruf, eine Websuche oder ein Bild gerade tut."""
+    try:
+        if name == "web_search":
+            return f"Sucht im Web: „{str(a[0] if a else kw.get('query', ''))[:120]}“"
+        if name == "vision_describe":
+            return "Schaut sich ein Bild an (Bild-Modell)"
+        msgs = a[0] if a else kw.get("messages") or []
+        last = next((m for m in reversed(msgs) if m.get("role") == "user"), None) or {}
+        c = last.get("content")
+        if isinstance(c, list):
+            c = " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict))
+        c = " ".join(str(c or "").split())
+        return f"Fragt die KI: „{c[:140]}{'…' if len(c) > 140 else ''}“" if c else "Fragt die KI"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _bg_gated(name: str) -> None:
     org = globals()[name]
 
     async def gated(*a, **kw):
         await bg_gate()
-        return await org(*a, **kw)
+        j = _bg_cur.get()
+        if j is None or not j.alive:
+            return await org(*a, **kw)
+        j.log(_bg_what(name, a, kw))
+        t0 = time.time()
+        try:
+            res = await org(*a, **kw)
+        except Exception as exc:  # noqa: BLE001
+            j.log(f"Fehlgeschlagen: {exc}"[:200], "bad")
+            raise
+        took = round(time.time() - t0)
+        if name == "ai_chat" and isinstance(res, dict):
+            j.log(f"KI hat geantwortet ({res.get('source') or 'KI'}, {took} s, {len(res.get('text') or '')} Zeichen)")
+        elif name == "web_search":
+            n = len(res.get("sources") or []) if isinstance(res, dict) else 0
+            j.log(f"Websuche fertig ({n} Quellen, {took} s)" if res else f"Websuche ohne Ergebnis ({took} s)")
+        return res
     gated.__wrapped__ = org  # type: ignore[attr-defined]
     globals()[name] = gated
 
@@ -18393,8 +18551,11 @@ _learn_once_v2 = learn_once
 
 
 async def learn_once() -> dict:  # noqa: F811
+    bg_note("Liest Gespräche, Notizen und Dokumente")
     out = await _learn_once_v2()
+    _names = {"wfragen": "Offene W-Fragen beantworten", "erfahrung": "Aus Erfahrungen lernen", "schlaf": "Schlafphase: Altes zusammenfassen"}
     for name, fn in (("wfragen", mem_wpass), ("erfahrung", _learn_experience), ("schlaf", _sleep_phase)):
+        bg_note(_names[name])
         try:
             res = await fn()
             if res:
@@ -19195,6 +19356,7 @@ async def od_sync(force: bool = False) -> dict:
                 _q("DELETE FROM kv WHERE k=?", (k["k"],))
             _kv_set("od_cfg", cfg)
         for folder in _od_folders(s):
+            bg_note(f"Prüft Ordner „{folder or 'OneDrive (alles)'}“ auf Änderungen")
             try:
                 d = await _od_delta(folder, s)
             except RuntimeError as exc:
@@ -19203,17 +19365,24 @@ async def od_sync(force: bool = False) -> dict:
                 raise
             for k, v in d.items():
                 out[k] += v
+            _bg_log(f"Ordner „{folder or 'alles'}“: {d.get('neu', 0)} neu, {d.get('geaendert', 0)} geändert, {d.get('geloescht', 0)} gelöscht")
         per_run = max(1, min(200, int(float(s.get("od_per_run") or 20))))
         todo = [r for r in _q("SELECT * FROM od_items WHERE state='neu' AND folder=0 ORDER BY mtime DESC LIMIT ?", (per_run * 3,))]
+        waiting = (_q("SELECT COUNT(*) AS n FROM od_items WHERE state='neu' AND folder=0", one=True) or {}).get("n", 0)
+        _bg_log(f"{waiting} Dateien warten aufs Lernen, in diesem Lauf bis zu {per_run}" if waiting else "Keine neuen Dateien zum Lernen")
+        _bg_step(2)
         for row in todo:
             if out["gelernt"] >= per_run:
                 break
             if _od_skipped(row["id"], s):
                 _q("UPDATE od_items SET state='übersprungen' WHERE id=?", (row["id"],))
                 continue
+            bg_note(f"Lädt „{row['name']}“ ({out['gelernt'] + 1}/{min(per_run, len(todo))}, {max(1, int(row.get('size') or 0) // 1024)} KB)"
+                    f" aus {_od_path(row['id']) or 'OneDrive'}")
             try:
                 raw = await _od_download(row["id"])
             except Exception as exc:  # noqa: BLE001
+                _bg_log(f"„{row['name']}“ ließ sich nicht laden: {exc}"[:200], "bad")
                 _q("UPDATE od_items SET tries=tries+1, state=CASE WHEN tries>=2 THEN 'fehler' ELSE 'neu' END WHERE id=?", (row["id"],))
                 _od_state["error"] = f"{row['name']}: {exc}"[:200]
                 continue
@@ -19229,9 +19398,14 @@ async def od_sync(force: bool = False) -> dict:
                 fact_add(f"„{name}“ liegt in OneDrive unter {path or name}.", "notiz", name, f"file:{fid}#n", "ok", unique_ref=True)
                 out["gelernt"] += 1
                 _od_state["sent"] += 1
+                bg_note(f"Liest „{name}“ ein und lernt daraus ({out['gelernt']}/{min(per_run, len(todo))})")
                 await _od_wait_file(fid)
+                _bg_log(f"Gelernt: „{name}“", "ok")
+            elif fid:
+                _bg_log(f"Schon bekannt: „{name}“")
     except Exception as exc:  # noqa: BLE001
         _od_state["error"] = str(exc)[:300]
+        _bg_log(f"Fehler: {exc}"[:200], "bad")
         print(f"OneDrive: {exc}", flush=True)
     finally:
         _od_state.update(running=False, last=time.time())
@@ -19341,6 +19515,7 @@ for _r in [r for r in app.router.routes if getattr(r, "path", "").startswith("/j
 
 
 _bg_wrap("od_sync", lambda *a, **kw: "OneDrive abgleichen und lernen", keep="auto",
+         steps=["Ordner auf Änderungen prüfen", "Dateien laden und lernen"],
          quiet=lambda a, kw, r: not (r or {}).get("gelernt") and not (r or {}).get("geloescht"),
          summary=lambda a, kw, r: f"{(r or {}).get('gelernt', 0)} Dateien gelernt, {(r or {}).get('geaendert', 0)} geändert, "
                                   f"{(r or {}).get('geloescht', 0)} gelöscht.",
