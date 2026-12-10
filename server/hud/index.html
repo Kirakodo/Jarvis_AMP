@@ -309,6 +309,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile .panel-head .drag-handle { display: none; }
   body.mobile [data-panel="core"] { order: 1; flex: none !important; display: flex !important; }
   body.mobile [data-panel="core"] .panel-head { display: none; }
+  body.mobile [data-panel="chat"] .panel-head { overflow: hidden; }  /* Knöpfe dürfen die Seite nie breiter machen */
+  body.mobile [data-panel="chat"] .panel-head .title { min-width: 0; white-space: nowrap; }
   body.mobile .core-wrap { min-height: 0; padding: 4px 0; gap: 8px; }
   body.mobile .core { width: min(34vh, 60vw) !important; height: min(34vh, 60vw) !important; }
   body.mobile .core-controls .round-btn { width: 54px; height: 54px; }
@@ -1858,8 +1860,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <section class="panel chat" data-panel="chat">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-chat"/></svg>Unterhaltung</span>
       <button class="small-btn" data-act="clear" title="Neue Unterhaltung beginnen (die alte bleibt unter Unterhaltungen)">Leeren</button>
-      <button class="small-btn" data-act="convs-open" title="Frühere Unterhaltungen">Unterhaltungen</button>
-      <button class="small-btn" data-act="export">Exportieren</button>
+      <button class="small-btn" data-act="convs-open" title="Frühere Unterhaltungen">Liste</button>
+      <button class="small-btn" data-act="export" title="Unterhaltung als Textdatei speichern">Export</button>
       <button class="small-btn co-btn co-list" data-act="convs-open" title="Unterhaltungen"><svg class="i"><use href="#i-hist"/></svg></button>
       <button class="small-btn co-btn co-new" data-act="clear" title="Neue Unterhaltung"><svg class="i"><use href="#i-plus"/></svg></button>
       <button class="small-btn co-btn co-x" data-act="chatonly-off" title="Ganze Ansicht">✕</button>
