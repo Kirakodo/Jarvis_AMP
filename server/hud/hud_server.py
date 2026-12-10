@@ -3259,7 +3259,7 @@ def _ha_ready(s: dict | None = None) -> bool:
     return bool(s.get("ha_url") and s.get("ha_token"))
 
 
-async def push_ha(text: str, title: str = "Jarvis", level: str = "info") -> tuple[bool, str]:
+async def push_ha(text: str, title: str = "Jarvis", level: str = "info", url: str = "") -> tuple[bool, str]:
     s = _secrets_load()
     targets = [t.removeprefix("notify.") for t in _lines(s.get("ha_notify"))]
     if not _ha_ready(s) or not targets:
@@ -3267,6 +3267,8 @@ async def push_ha(text: str, title: str = "Jarvis", level: str = "info") -> tupl
     data = {"message": text[:900], "title": title}
     if level == "rot":
         data["data"] = {"priority": "high", "ttl": 0, "push": {"interruption-level": "time-sensitive"}}
+    if url:  # Tippen auf die Benachrichtigung oeffnet den Link (Android: clickAction, iOS: url)
+        data.setdefault("data", {}).update({"clickAction": url, "url": url})
     ok_all, msgs = True, []
     for t in targets:
         try:
@@ -3278,7 +3280,7 @@ async def push_ha(text: str, title: str = "Jarvis", level: str = "info") -> tupl
     return ok_all, "; ".join(msgs)
 
 
-async def push(text: str, title: str = "Jarvis", level: str = "info", force: bool = False) -> tuple[bool, str]:
+async def push(text: str, title: str = "Jarvis", level: str = "info", force: bool = False, url: str = "") -> tuple[bool, str]:
     s = _secrets_load()
     ch = s.get("push_channel") or "auto"
     ha_ok = _ha_ready(s) and bool(_lines(s.get("ha_notify")))
@@ -3286,9 +3288,9 @@ async def push(text: str, title: str = "Jarvis", level: str = "info", force: boo
     use_wa = ch in ("whatsapp", "beide") or (ch == "auto" and not ha_ok)
     res = []
     if use_ha:
-        res.append(await push_ha(text, title, level))
+        res.append(await push_ha(text, title, level, url))
     if use_wa:
-        res.append(await push_whatsapp(f"{title}: {text}", force))
+        res.append(await push_whatsapp(f"{title}: {text}" + (f"\n{url}" if url else ""), force))
     if not res:
         return False, "Kein Push-Kanal eingerichtet."
     return any(r[0] for r in res), " | ".join(r[1] for r in res)
@@ -25900,6 +25902,385 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android: mehrere H
     if isinstance(r, dict) and r.get("android") is True:
         r["android"] = n   # Fenster gleich mit diesem Handy öffnen
     return r
+
+
+# =====================================================================
+# Amazon per Sprache: „Bestelle Batterien für die Fernbedienung“, „Bestelle Kaffeebohnen bei Amazon“.
+# Amazon hat für Privatkunden keine Bestell-Schnittstelle. Jarvis findet heraus, was gebraucht wird (gemerkt, Gedächtnis,
+# Websuche, KI), sucht den Artikel und baut den offiziellen Warenkorb-Link (cart/add.html?ASIN.1=…&Quantity.1=…).
+# Der Link kommt in den Chat und als Benachrichtigung aufs Handy. Gekauft wird erst, wenn Sven bei Amazon selbst
+# auf „Kaufen“ tippt. Jarvis merkt sich, welches Gerät welche Batterie braucht, welchen Artikel Sven nimmt und
+# jede Bestellung (kv "amazon", nichts wird gelöscht) und schreibt es als Fakten ins Gehirn.
+# =====================================================================
+AMZ_HOST = os.environ.get("JARVIS_AMAZON_HOST", "www.amazon.de")
+_AMZ_ASIN_URL = _re.compile(r"(?:/dp/|/gp/product/|/gp/aw/d/|/exec/obidos/ASIN/|[?&]asin=)([A-Z0-9]{10})(?![A-Z0-9])", _re.I)
+_AMZ_ASIN = _re.compile(r"^(?:B0[A-Z0-9]{8}|\d{9}[\dX])$")
+_BATT_RX = _re.compile(r"(?<![\w-])(aaaa|aaa|aa|micro|mignon|baby|mono|9\s?-?v(?:olt)?|e-?block|(?:cr|br|lr|sr|ag)\s?-?\d{1,5}a?|a23|27a|4lr44|18650|21700|14500"
+                       r"|[cd](?=[\s-]*(?:batterie|zelle|akku|$)))(?![\w-])", _re.I)
+_BATT_NAMES = {"micro": "AAA", "mignon": "AA", "baby": "C", "mono": "D", "eblock": "9V"}
+_BATT_WORD = _re.compile(r"\b(batterie\w*|akku\w*|knopfzelle\w*|knopfbatterie\w*)\b", _re.I)
+_AMZ_NUM = {"ein": 1, "eine": 1, "einen": 1, "eins": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "fuenf": 5, "sechs": 6, "acht": 8, "zehn": 10, "zwölf": 12}
+_AMZ_ART = r"(?:(?:die|der|das|den|dem|meine[nmrs]?|mein|deine[nmrs]?|dein|unsere[nmrs]?|unser)\s+)?"
+_amz_wait: dict[str, dict] = {}   # Gerät -> offene Rückfrage „Welche Batterie braucht …?“
+
+
+def _batt_norm(s: str) -> str:
+    """„micro“ -> AAA, „cr 2032“ -> CR2032, „9 Volt“ -> 9V. Leer, wenn keine Sorte im Text steht."""
+    m = _BATT_RX.search(str(s or ""))
+    if not m:
+        return ""
+    t = _re.sub(r"[\s-]", "", m.group(1).lower())
+    if t.startswith("9v"):
+        return "9V"
+    return _BATT_NAMES.get(t, t.upper())
+
+
+def _amz_count(s: str) -> int | None:
+    m = _re.search(r"(\d{1,2})\s*(?:x|×|stück|stueck|mal)?\s*" + _BATT_RX.pattern, str(s or ""), _re.I) or \
+        _re.search(r"\b(" + "|".join(_AMZ_NUM) + r")\s+" + _BATT_RX.pattern, str(s or ""), _re.I)
+    if not m:
+        return None
+    v = m.group(1).lower()
+    return int(v) if v.isdigit() else _AMZ_NUM.get(v)
+
+
+def _amz_db() -> dict:
+    d = _kv_get("amazon", {}) or {}
+    for k, v in (("geraete", {}), ("artikel", {}), ("bestellungen", []), ("frueher", [])):
+        d.setdefault(k, v)
+    return d
+
+
+def _amz_json(text: str) -> dict:
+    m = _re.search(r"\{[\s\S]*?\}", text or "")
+    try:
+        v = _json.loads(m.group(0)) if m else {}
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _amz_dev_name(fuer: str) -> str:
+    return _re.sub(r"^" + _AMZ_ART, "", str(fuer or "").strip(), flags=_re.I).strip(" .,!?") or str(fuer or "").strip()
+
+
+def _amz_say(fuer: str) -> str:
+    """„meine Uhr“ -> „deine Uhr“, „die Fernbedienung“ bleibt (für Sätze wie „Welche Batterie braucht die Fernbedienung?“)."""
+    t = str(fuer or "").strip(" .,!?")
+    t = _re.sub(r"^mein(e[nmrs]?)?\b", lambda m: "dein" + (m.group(1) or ""), t, flags=_re.I)
+    t = _re.sub(r"^(dein|unser)en\b", r"\1", t, flags=_re.I)  # „für meinen Rauchmelder“ -> „dein Rauchmelder“
+    return _re.sub(r"^den\b", "der", t, flags=_re.I)
+
+
+def _amz_known_dev(fuer: str) -> dict | None:
+    devs = _amz_db()["geraete"]
+    return devs.get(_pc_norm(fuer)) or _pc_best(fuer, [(v.get("name", k), v) for k, v in devs.items()])
+
+
+def amz_learn_dev(fuer: str, typ: str, anzahl: int | None = None, quelle: str = "Sven") -> dict:
+    """Merkt sich, welche Batterie ein Gerät braucht (kv + Fakt im Gehirn). Alte Angabe bleibt als „Früher: …“ erhalten."""
+    name = _amz_dev_name(fuer)
+    key = _pc_norm(name)
+    db = _amz_db()
+    old = db["geraete"].get(key)
+    if old and old.get("typ") and old["typ"] != typ:
+        db["frueher"].append({**old, "bis": time.time()})
+        fact_add(f"Früher: {old.get('name', name)} brauchte {old['typ']}-Batterien (bis {time.strftime('%d.%m.%Y')})", "fakt", "amazon")
+    if anzahl is None and old and old.get("typ") == typ:
+        anzahl = old.get("anzahl")
+    g = {"name": name, "typ": typ, "anzahl": anzahl, "quelle": quelle, "ts": time.time()}
+    db["geraete"][key] = g
+    _kv_set("amazon", db)
+    fact_add(f"{name} braucht {str(anzahl) + '× ' if anzahl else ''}{typ}-Batterien", "fakt", "amazon " + quelle, f"amz:geraet:{key}", unique_ref=True)
+    _graph_cache["t"] = 0.0
+    return g
+
+
+async def _amz_ask_ai(q: str, web: bool) -> dict:
+    fmt = 'Antworte NUR mit JSON: {"typ": "Batteriesorte wie AAA, AA, C, D, 9V, CR2032, LR44 oder leer wenn unklar", "anzahl": Zahl oder null, "sicher": true oder false}'
+    try:
+        if web:
+            r = await web_search(q, fmt=fmt)
+            return _amz_json((r or {}).get("text", ""))
+        r = await ai_chat([{"role": "system", "content": fmt}, {"role": "user", "content": q}], max_tokens=80, temperature=0, json_mode=True, timeout=25)
+        return _amz_json(r.get("text", ""))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Amazon] Batterie-Frage: {exc}", flush=True)
+        return {}
+
+
+async def amz_batt_for(fuer: str) -> dict:
+    """Welche Batterie braucht <Gerät>? Reihenfolge: gemerkt > Gedächtnis > Websuche > KI. {} = weiß ich nicht."""
+    name = _amz_dev_name(fuer)
+    g = _amz_known_dev(name)
+    if g and g.get("typ"):
+        return {**g, "quelle": "gemerkt"}
+    words = [w for w in _pc_norm(name).split() if len(w) > 2]
+    try:
+        for f in await mem_search(f"{name} Batterie", k=8):
+            t = str(f.get("text", ""))
+            if words and all(w in _pc_norm(t) for w in words) and _BATT_WORD.search(t) and _batt_norm(t):
+                return {"name": name, "typ": _batt_norm(t), "anzahl": _amz_count(t), "quelle": "Gedächtnis"}
+    except Exception:  # noqa: BLE001
+        pass
+    if len(words) >= 2 or any(ch.isdigit() for ch in name):  # konkretes Modell -> im Internet nachsehen
+        j = await _amz_ask_ai(f"Welche Batterien braucht {name}? Sorte und Anzahl.", web=True)
+        if _batt_norm(str(j.get("typ") or "")) and j.get("sicher") is not False:
+            return {"name": name, "typ": _batt_norm(str(j["typ"])), "anzahl": j.get("anzahl") if isinstance(j.get("anzahl"), int) else None, "quelle": "Websuche"}
+    j = await _amz_ask_ai(f"Welche Batterien braucht ein Gerät namens „{name}“? Nur sicher=true, wenn das für fast alle solchen Geräte gilt.", web=False)
+    if _batt_norm(str(j.get("typ") or "")) and j.get("sicher") is True:
+        return {"name": name, "typ": _batt_norm(str(j["typ"])), "anzahl": j.get("anzahl") if isinstance(j.get("anzahl"), int) else None, "quelle": "KI"}
+    return {}
+
+
+async def _amz_check(asin: str) -> tuple[bool | None, str]:
+    """Gibt es den Artikel? (True, Titel) / (False, "") bei 404 / (None, "") wenn Amazon nichts verrät."""
+    import html as _html  # noqa: PLC0415
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True, headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                "Accept-Language": "de-DE,de;q=0.9"}) as c:
+            r = await c.get(f"https://{AMZ_HOST}/dp/{asin}")
+        if r.status_code == 404:
+            return False, ""
+        m = _re.search(r'<span id="productTitle"[^>]*>\s*([^<]+?)\s*</span>', r.text) if r.status_code == 200 else None
+        return (True, _html.unescape(m.group(1))[:140]) if m else (None, "")
+    except Exception:  # noqa: BLE001
+        return None, ""
+
+
+async def amz_find(query: str) -> dict:
+    """Artikel zu einer Suche: gemerkter Artikel > Websuche nach einer ASIN (geprüft). {} = nur Suchlink."""
+    db = _amz_db()
+    a = db["artikel"].get(_pc_norm(query))
+    if a and a.get("asin"):
+        return {**a, "quelle": "gemerkt"}
+    r = await web_search(f"Beliebter, gut bewerteter Artikel auf {AMZ_HOST}: {query}. Gängige Packungsgröße, Markenware.",
+                         fmt='Antworte NUR mit JSON: {"asin": "die 10-stellige ASIN des Artikels auf amazon.de", "titel": "Artikelname mit Packungsgröße"}')
+    j = _amz_json((r or {}).get("text", ""))
+    cands = []
+    for x in [str(j.get("asin") or "").strip().upper()] + [m.group(1).upper() for s in (r or {}).get("sources", [])
+                                                           for m in [_AMZ_ASIN_URL.search(s.get("url", ""))] if m]:
+        if _AMZ_ASIN.match(x) and x not in cands:
+            cands.append(x)
+    for asin in cands[:3]:
+        ok, title = await _amz_check(asin)
+        if ok is False:
+            continue
+        return {"asin": asin, "titel": title or str(j.get("titel") or query)[:140], "quelle": "Websuche"}
+    return {}
+
+
+def amz_learn_article(query: str, link_or_asin: str, titel: str = "", wer: str = "Sven") -> dict:
+    m = _AMZ_ASIN_URL.search(link_or_asin or "")
+    asin = (m.group(1) if m else str(link_or_asin or "").strip()).upper()
+    if not _AMZ_ASIN.match(asin):
+        raise ValueError("Ich finde im Link keine Amazon-Artikelnummer (ASIN).")
+    db = _amz_db()
+    key = _pc_norm(query)
+    old = db["artikel"].get(key)
+    if old and old.get("asin") != asin:
+        db["frueher"].append({**old, "suche": query, "bis": time.time()})
+    a = {"asin": asin, "titel": titel or (old or {}).get("titel") or query, "ts": time.time(), "wer": wer}
+    db["artikel"][key] = a
+    _kv_set("amazon", db)
+    if wer == "Sven":
+        fact_add(f"Bei Amazon nimmt Sven für „{query}“ immer {a['titel']} (ASIN {asin})", "vorliebe", "amazon", f"amz:artikel:{key}", unique_ref=True)
+    else:
+        fact_add(f"Für „{query}“ legt Jarvis bei Amazon {a['titel']} in den Warenkorb (ASIN {asin})", "fakt", "amazon", f"amz:artikel:{key}", unique_ref=True)
+    _graph_cache["t"] = 0.0
+    return a
+
+
+def amz_cart_url(asin: str, menge: int = 1) -> str:
+    return f"https://{AMZ_HOST}/gp/aws/cart/add.html?ASIN.1={asin}&Quantity.1={max(1, min(int(menge or 1), 30))}"
+
+
+async def amz_order(was: str, fuer: str = "", menge: int = 1, dev: str = "?", notify: bool = True) -> dict:
+    """Legt den passenden Artikel in den Amazon-Warenkorb (Link). Gibt {"frage"} zurück, wenn etwas fehlt."""
+    said = _amz_say(fuer)
+    was, fuer = str(was or "").strip(), _amz_dev_name(fuer) if fuer else ""
+    typ = _batt_norm(was)
+    batt = bool(typ or _BATT_WORD.search(was))
+    info: dict = {}
+    if batt and not typ:
+        if not fuer:
+            return {"frage": "Für welches Gerät? Oder sag mir die Sorte, zum Beispiel AA, AAA oder CR2032."}
+        info = await amz_batt_for(fuer)
+        typ = info.get("typ", "")
+        if not typ:
+            return {"frage": f"Welche Batterie braucht {said}? Zum Beispiel AA, AAA, 9V oder CR2032. Ich merke es mir.", "fuer": said}
+        if info.get("quelle") not in ("gemerkt", "Gedächtnis"):
+            amz_learn_dev(fuer, typ, info.get("anzahl"), info["quelle"])
+    elif batt and fuer:
+        amz_learn_dev(fuer, typ, _amz_count(was), "Sven")
+    query = f"{typ} Batterien" if batt else was
+    art = await amz_find(query)
+    if art.get("asin"):
+        url, ok = amz_cart_url(art["asin"], menge), True
+        if art.get("quelle") != "gemerkt":
+            amz_learn_article(query, art["asin"], art.get("titel", ""), "Jarvis")
+    else:
+        url, ok = f"https://{AMZ_HOST}/s?k={_urlquote(query)}", False
+    titel = art.get("titel") or query
+    db = _amz_db()
+    db["bestellungen"].append({"ts": time.time(), "suche": query, "fuer": fuer, "fuer_text": said, "typ": typ, "asin": art.get("asin", ""), "titel": titel,
+                               "menge": menge, "url": url, "warenkorb": ok, "geraet": dev})
+    _kv_set("amazon", db)
+    fact_add(f"Amazon {time.strftime('%d.%m.%Y')}: {menge}× {titel}{' für ' + fuer if fuer else ''} "
+             + ("in den Warenkorb gelegt" if ok else "gesucht (Suchlink)"), "notiz", "amazon", f"amz:bestellung:{int(time.time())}")
+    _graph_cache["t"] = 0.0
+    event(f"Amazon: {titel}{' für ' + fuer if fuer else ''}")
+    need = f"{said[:1].upper() + said[1:]} braucht {str(info['anzahl']) + '× ' if info.get('anzahl') else ''}{typ}. " if batt and fuer and info else ""
+    pushed = False
+    if notify:
+        try:
+            pushed, _m = await push(("Tippen legt es in den Warenkorb: " if ok else "Bitte Artikel auswählen: ") + f"{menge}× {titel}",
+                                    "Jarvis: Amazon", url=url)
+        except Exception:  # noqa: BLE001
+            pushed = False
+    where = " Der Link ist auch auf deinem Handy." if pushed else ""
+    if ok:
+        say = f"{need}Ich habe {menge}× „{titel}“ für deinen Warenkorb vorbereitet. Tipp auf den Link und dann auf Kaufen.{where}"
+        btn = "Zum Amazon-Warenkorb"
+    else:
+        say = f"{need}Einen genauen Artikel habe ich nicht gefunden, der Link zeigt die Amazon-Suche nach „{query}“.{where}"
+        btn = "Bei Amazon suchen"
+    return {"ergebnis": say, "link": url, "titel": titel, "typ": typ, "warenkorb": ok,
+            "display": f"{say}\n\n[{btn}]({url})"}
+
+
+# ---------------- Amazon: Werkzeuge ----------------
+@_tool("amazon_bestellen", "Artikel bei Amazon bestellen: legt ihn per Link in Svens Amazon-Warenkorb (Sven tippt selbst auf Kaufen). "
+       "Für Batterien: was='Batterien', fuer='Gerät' -> Jarvis findet die passende Sorte. menge = Anzahl Packungen.",
+       {"was": ("text", True, "z. B. 'Batterien', 'AAA Batterien', 'Kaffeebohnen'"), "fuer": ("text", False, "Gerät, für das es ist"),
+        "menge": ("ganz", False, "Packungen, Standard 1")}, "normal", group="Amazon")
+async def _t_amz_order(a, ctx):
+    r = await amz_order(str(a.get("was") or ""), str(a.get("fuer") or ""), int(a.get("menge") or 1), ctx.get("dev", "?"))
+    return {"frage": r["frage"]} if r.get("frage") else {k: r[k] for k in ("ergebnis", "link", "titel", "warenkorb")}
+
+
+@_tool("amazon_batterie", "Welche Batterie braucht ein Gerät (gemerkt, Gedächtnis, Websuche)", {"geraet": ("text", True, "")}, "lesen", group="Amazon")
+async def _t_amz_batt(a, ctx):
+    r = await amz_batt_for(str(a.get("geraet") or ""))
+    return {"geraet": r.get("name"), "typ": r.get("typ"), "anzahl": r.get("anzahl"), "quelle": r.get("quelle")} if r else {"ergebnis": "Weiß ich nicht."}
+
+
+@_tool("amazon_batterie_merken", "Merken, welche Batterie ein Gerät braucht", {"geraet": ("text", True, ""), "typ": ("text", True, "z. B. AAA, CR2032"),
+       "anzahl": ("ganz", False, "")}, "normal", group="Amazon")
+async def _t_amz_batt_learn(a, ctx):
+    typ = _batt_norm(str(a.get("typ") or ""))
+    if not typ:
+        return {"fehler": "Unbekannte Batteriesorte."}
+    g = amz_learn_dev(str(a.get("geraet") or ""), typ, a.get("anzahl") or None)
+    return {"ergebnis": f"Gemerkt: {g['name']} braucht {typ}."}
+
+
+@_tool("amazon_artikel_merken", "Merken, welchen Amazon-Artikel Sven für etwas immer will (Link oder ASIN)",
+       {"suche": ("text", True, "z. B. 'AAA Batterien'"), "link": ("text", True, "Amazon-Link oder ASIN"), "titel": ("text", False, "")}, "normal", group="Amazon")
+async def _t_amz_art_learn(a, ctx):
+    q = str(a.get("suche") or "")
+    t = _batt_norm(q)
+    q = f"{t} Batterien" if t and (_BATT_WORD.search(q) or t == q.strip().upper()) else q
+    try:
+        art = amz_learn_article(q, str(a.get("link") or ""), str(a.get("titel") or ""))
+    except ValueError as exc:
+        return {"fehler": str(exc)}
+    return {"ergebnis": f"Gemerkt: Für „{q}“ nehme ich ab jetzt {art['titel']}."}
+
+
+@_tool("amazon_bestellungen", "Was Jarvis zuletzt bei Amazon in den Warenkorb gelegt hat", {"anzahl": ("ganz", False, "Standard 5")}, "lesen", group="Amazon")
+async def _t_amz_list(a, ctx):
+    rows = _amz_db()["bestellungen"][-max(1, min(int(a.get("anzahl") or 5), 30)):]
+    return {"bestellungen": [f"{time.strftime('%d.%m.%Y', time.localtime(r['ts']))}: {r.get('menge', 1)}× {r.get('titel')}"
+                             + (f" für {r['fuer']}" if r.get("fuer") else "") for r in reversed(rows)]}
+
+
+# ---------------- Amazon: Sprachbefehle (ohne Fenster) ----------------
+_AMZ_PRE = r"^\s*(?:hey\s+)?(?:jarvis[\s,]*)?(?:kannst du\s+|könntest du\s+|würdest du\s+|bitte\s+)?(?:mir\s+|uns\s+)?(?:bitte\s+|mal\s+)*"
+_AMZ_ORDER = _re.compile(_AMZ_PRE + r"(?:bestell\w*|kauf\w*|order\w*|nachbestell\w*)\s+(?:mir\s+|uns\s+)?(?:bitte\s+|mal\s+|noch\s+)*(.+?)[\s.!?]*$", _re.I)
+_AMZ_NEED = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:ich brauche|wir brauchen)\s+(?:neue\s+)?(.*\b(?:batterie|akku|knopfzelle)\w*.*?)[\s.!?]*$", _re.I)
+_AMZ_WHICH = _re.compile(r"\bwelche\s+(?:batterie\w*|akku\w*|knopfzelle\w*)\s+(?:braucht|nimmt|hat|gehört in|gehoert in)\s+(.+?)[\s.!?]*$", _re.I)
+_AMZ_LEARN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:merk dir[:,]?\s*|nein[,]?\s*|falsch[,]?\s*)*(.+?)\s+(?:braucht|nimmt|läuft mit|laeuft mit)\s+"
+                         r"(?:(?:aber|eigentlich|immer)\s+)*(.*?(?:batterie\w*|akku\w*|knopfzelle\w*|\b(?:aaa|aa|cr\s?\d{4}|lr\s?\d+|9\s?v)\b))[\s.!]*$", _re.I)
+_AMZ_LIST = _re.compile(r"\b(?:was habe ich|was hab ich|was hast du)\b.*\bamazon\b.*\b(?:bestellt|gekauft|in den warenkorb)\b|\bmeine amazon-?bestellungen\b", _re.I)
+
+
+def _amz_split(rest: str) -> tuple[str, str, int, bool]:
+    """„2 Packungen AAA Batterien für die Fernbedienung bei Amazon“ -> (was, fuer, menge, amazon_genannt)."""
+    amazon = bool(_re.search(r"\bamazon\b", rest, _re.I))
+    rest = _re.sub(r"\s+(?:bei|auf|über|ueber|von|via)\s+amazon\b", "", rest, flags=_re.I)
+    rest = _re.sub(r"\s+bitte$", "", rest.strip(), flags=_re.I)
+    parts = _re.split(r"\s+(?:für|fuer)\s+", rest, maxsplit=1)
+    was, fuer = parts[0], (parts[1] if len(parts) > 1 else "")
+    menge = 1
+    m = _re.match(r"^(\d{1,2}|" + "|".join(_AMZ_NUM) + r")\s+(?:packung\w*|pack\w*|stück\w*|mal)\s+(?:mit\s+|von\s+)?(.+)$", was.strip(), _re.I)
+    if m:
+        v = m.group(1).lower()
+        menge, was = (int(v) if v.isdigit() else _AMZ_NUM.get(v, 1)), m.group(2)
+    was = _re.sub(r"^(?:neue|ein\w*|die|passende\w*|richtige\w*)\s+", "", was.strip(), flags=_re.I)
+    was = _re.sub(r"^(?:neue|passende\w*|richtige\w*)\s+", "", was.strip(), flags=_re.I)
+    return was.strip(), fuer.strip(" .,!?"), menge, amazon
+
+
+def _amz_reply(r: dict, dev: str) -> dict:
+    if r.get("frage"):
+        _amz_wait[dev] = {"fuer": r.get("fuer", ""), "ts": time.time()}
+        return {"handled": True, "say": r["frage"]}
+    _amz_wait.pop(dev, None)
+    return {"handled": True, "say": r["ergebnis"], "display": r["display"]}
+
+
+_amz_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Amazon: „Bestelle Batterien für …“
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _amz_prev_phase2(text, dev)
+    t = (text or "").strip()
+    w = _amz_wait.get(dev)
+    if w and time.time() - w["ts"] < 300 and len(t) < 60 and _batt_norm(t):  # Antwort auf „Welche Batterie braucht …?“
+        _amz_wait.pop(dev, None)
+        typ = _batt_norm(t)
+        if not w["fuer"]:
+            return _amz_reply(await amz_order(f"{typ} Batterien", "", 1, dev), dev)
+        g = amz_learn_dev(w["fuer"], typ, _amz_count(t), "Sven")
+        if w.get("nur_merken"):
+            return {"handled": True, "say": f"Gemerkt: {g['name']} braucht {typ}."}
+        return _amz_reply(await amz_order("Batterien", w["fuer"], 1, dev), dev)
+    m = _AMZ_ORDER.match(t) or _AMZ_NEED.match(t)
+    if m:
+        was, fuer, menge, amazon = _amz_split(m.group(1))
+        if was and (amazon or _BATT_WORD.search(was) or (_batt_norm(was) and len(was) < 30)):
+            return _amz_reply(await amz_order(was, fuer, menge, dev), dev)
+    m = _AMZ_WHICH.search(t)
+    if m:
+        r = await amz_batt_for(m.group(1))
+        if not r:
+            _amz_wait[dev] = {"fuer": _amz_dev_name(m.group(1)), "ts": time.time(), "nur_merken": True}
+            return {"handled": True, "say": "Das weiß ich nicht. Sag mir die Sorte, dann merke ich sie mir."}
+        if r.get("quelle") not in ("gemerkt", "Gedächtnis"):
+            amz_learn_dev(r["name"], r["typ"], r.get("anzahl"), r["quelle"])
+        n = f"{r['anzahl']}× " if r.get("anzahl") else ""
+        sn = _amz_say(m.group(1))
+        return {"handled": True, "say": f"{sn[:1].upper() + sn[1:]} braucht {n}{r['typ']}." + ("" if r["quelle"] in ("gemerkt", "Gedächtnis") else f" (laut {r['quelle']})")}
+    m = _AMZ_LEARN.match(t)
+    if m and _batt_norm(m.group(2)):
+        fuer = m.group(1)
+        if _re.fullmatch(r"(?:die|der|das|sie|er|es)", fuer.strip(), _re.I):  # „Nein, die braucht AA“ -> letzte Bestellung
+            last = next((b for b in reversed(_amz_db()["bestellungen"]) if b.get("fuer")), None)
+            if not last or time.time() - last["ts"] > 1800:
+                return await _amz_prev_phase2(text, dev)
+            fuer = last.get("fuer_text") or last["fuer"]
+            amz_learn_dev(fuer, _batt_norm(m.group(2)), _amz_count(m.group(2)), "Sven")
+            r = await amz_order("Batterien", fuer, last.get("menge", 1), dev)
+            return _amz_reply({**r, "ergebnis": "Verstanden. " + r.get("ergebnis", ""), "display": "Verstanden. " + r.get("display", "")}, dev)
+        g = amz_learn_dev(fuer, _batt_norm(m.group(2)), _amz_count(m.group(2)), "Sven")
+        return {"handled": True, "say": f"Gemerkt: {g['name']} braucht {str(g['anzahl']) + '× ' if g.get('anzahl') else ''}{g['typ']}."}
+    if _AMZ_LIST.search(t):
+        r = await _t_amz_list({}, {})
+        return {"handled": True, "say": ("Zuletzt: " + "; ".join(r["bestellungen"]) + ".") if r["bestellungen"] else "Über mich lief noch nichts bei Amazon."}
+    return await _amz_prev_phase2(text, dev)
 
 
 # Alle Seiten, die nach der Weltblick-Auffangseite ("/{path:path}") angelegt wurden (Spotify, Android …), davor einsortieren,

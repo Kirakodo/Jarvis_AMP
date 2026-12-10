@@ -1493,6 +1493,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .sw-busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font: 600 13px var(--mono); background: rgba(var(--dk-rgb),.6); z-index: 2; }
   .sw-web { display: flex; flex-direction: column; height: 100%; }
   .sw-web iframe { flex: 1; border: 0; background: #fff; }
+  .msg .content a.md-link { display: inline-block; margin-top: 4px; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); text-decoration: none; }
 </style>
 </head>
 <body>
@@ -4137,6 +4138,7 @@ function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<":
 function cleanReply(s) { return s.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim(); }
 function renderMarkdown(src) {
   const blocks = []; let s = escapeHtml(src).replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => { blocks.push(c); return `\u0000${blocks.length - 1}\u0000`; });
+  s = s.replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)"<]+)\)/g, '<a class="md-link" href="$2" target="_blank" rel="noopener">$1</a>');  // Links (z. B. Amazon-Warenkorb), nur https
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>").replace(/^#{1,6}\s*(.+)$/gm, "<b>$1</b>");
   const out = []; let list = null;
   for (const line of s.split("\n")) {
