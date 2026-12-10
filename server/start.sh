@@ -208,6 +208,9 @@ if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -qx "$MODEL"; then
 fi
 # Zusaetzliche lokale Modelle (Suche nach Bedeutung, Fotos) im Hintergrund laden
 EXTRA="$(opt JARVIS_EXTRA_MODELS nomic-embed-text)"
+# Lokales Bild-Modell (Fotos, KI-Blick der Kamera): Standard qwen2.5vl:3b, 0 = keins
+export JARVIS_VISION_MODEL="$(opt JARVIS_VISION_MODEL qwen2.5vl:3b)"
+case "$JARVIS_VISION_MODEL" in ""|0|aus) export JARVIS_VISION_MODEL="" ;; *) case ",$EXTRA," in *",$JARVIS_VISION_MODEL,"*) ;; *) EXTRA="$EXTRA,$JARVIS_VISION_MODEL" ;; esac ;; esac
 for m in ${EXTRA//,/ }; do
   if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -q "^${m}\(:latest\)\?$"; then
     echo "Lade Zusatzmodell $m im Hintergrund ..."
