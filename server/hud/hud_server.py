@@ -5720,8 +5720,8 @@ async def _gemini_file_text(raw: bytes, mime: str, prompt: str) -> str:
         return ""
 
 
-async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500) -> tuple[str, str]:
-    """Bild beschreiben: zuerst lokales Bild-Modell (falls eingetragen), sonst externes Modell."""
+async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False) -> tuple[str, str]:
+    """Bild beschreiben: zuerst lokales Bild-Modell (falls eingetragen), sonst externes Modell (nicht bei local_only)."""
     s = _secrets_load()
     b64 = base64.b64encode(raw).decode()
     if s.get("vision_model"):
@@ -5735,6 +5735,8 @@ async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: i
                 return txt, "lokal:" + s["vision_model"]
         except Exception as exc:  # noqa: BLE001
             print(f"Lokales Bild-Modell: {exc}", flush=True)
+    if local_only:
+        return "", ""
     for conf in _ai_confs():
         if not conf["model"]:
             continue
@@ -10207,7 +10209,7 @@ VISION_LIBS = {
     "coco-ssd.min.js": ("@tensorflow-models/coco-ssd", "2.2.3", "package/dist/coco-ssd.min.js"),
     "posenet.min.js": ("@tensorflow-models/posenet", "2.2.2", "package/dist/posenet.min.js"),  # Haltung: Hände, Kopf, Hüfte, Knie
 }
-VISION_MODELS = ("savedmodel/ssdlite_mobilenet_v2/", "tfjs/mobilenet_v1_0.50_224/", "savedmodel/posenet/mobilenet/float/050/")
+VISION_MODELS = ("savedmodel/ssdlite_mobilenet_v2/", "savedmodel/ssd_mobilenet_v2/", "tfjs/mobilenet_v1_0.50_224/", "savedmodel/posenet/mobilenet/float/050/")
 _vision_locks: dict[str, asyncio.Lock] = {}
 
 
@@ -10944,6 +10946,73 @@ async def vision_ask(request: Request):
     return JSONResponse({"ok": True, "how": how, "personen": pers,
                          "bildschirme": [_clean_name(x, 80) for x in (data.get("bildschirme") or [])[:6] if _clean_name(x, 80)],
                          "szene": _clean_name(data.get("szene"), 300)})
+
+
+_VISION_SCAN_PROMPT = (
+    "Du siehst ein Kamerabild (quadratisch, schwarze Ränder sind nur Füllung). Finde ALLE Gegenstände, die man erkennen kann, "
+    "auch kleine und weit entfernte im Hintergrund (z. B. Mülleimer, Laptop, Fernseher, Monitor, Flaschen, Dosen, Getränke, Tasse, "
+    "Stuhl, Tisch, Schrank, Heizung, Lampe, Pflanze, Jacke, Tasche, Kabel, Fenster, Tür, Personen). Namen auf Deutsch, kurz (1 bis 2 Wörter), "
+    "gleiche Dinge einzeln aufzählen. Für jeden Gegenstand einen Rahmen in Koordinaten 0 bis 1000 bezogen auf das ganze Bild: "
+    "[x1, y1, x2, y2] = links, oben, rechts, unten. Erfinde nichts. Höchstens 40 Einträge. "
+    "Antworte NUR mit JSON in genau dieser Form: {\"objekte\":[{\"name\":\"Mülleimer\",\"box\":[620,540,700,690],\"sicher\":0.8}]}"
+)
+
+
+def _vision_scan_parse(txt: str) -> list[dict]:
+    """Antwort des Bild-Modells -> [{name, box:[x1,y1,x2,y2] 0..1000, score}]. Verträgt auch Listen ohne Hülle und bbox_2d (Qwen)."""
+    data = None
+    for pat in (r"\{.*\}", r"\[.*\]"):
+        j = _re.search(pat, txt, _re.S)
+        if j:
+            try:
+                data = _json.loads(j.group(0))
+                break
+            except Exception:  # noqa: BLE001
+                data = None
+    if isinstance(data, dict):
+        data = data.get("objekte") or data.get("objects") or next((v for v in data.values() if isinstance(v, list)), [])
+    out = []
+    for o in (data if isinstance(data, list) else [])[:60]:
+        if not isinstance(o, dict):
+            continue
+        name = _clean_name(o.get("name") or o.get("label") or o.get("objekt"), 40)
+        box = o.get("box") or o.get("bbox_2d") or o.get("bbox") or o.get("rahmen")
+        if not name or not isinstance(box, list) or len(box) != 4:
+            continue
+        try:
+            x1, y1, x2, y2 = (float(v) for v in box)
+            sure = float(o.get("sicher") or o.get("score") or 0.6)
+        except (TypeError, ValueError):
+            continue
+        if max(x1, y1, x2, y2) <= 1.5:  # Bruchteile 0..1
+            x1, y1, x2, y2 = x1 * 1000, y1 * 1000, x2 * 1000, y2 * 1000
+        x1, x2 = sorted((max(0.0, min(1000.0, x1)), max(0.0, min(1000.0, x2))))
+        y1, y2 = sorted((max(0.0, min(1000.0, y1)), max(0.0, min(1000.0, y2))))
+        if x2 - x1 < 4 or y2 - y1 < 4 or (x2 - x1) * (y2 - y1) > 980000:
+            continue
+        out.append({"name": name[:1].upper() + name[1:], "box": [round(x1), round(y1), round(x2), round(y2)], "score": max(0.0, min(1.0, sure))})
+    return out
+
+
+@app.get("/j/vision/scan")
+async def vision_scan_info():
+    """Welches Bild-Modell der KI-Blick nutzen kann: lokal (Ollama) oder nur extern."""
+    return JSONResponse({"local": _secrets_load().get("vision_model") or "", "external": bool(_ai_confs())}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/scan")
+async def vision_scan(request: Request):
+    """KI-Blick: das Bild-Modell sucht alle Gegenstände (auch weit entfernte und solche, die die Live-Erkennung nicht kennt)
+    und liefert Rahmen. {image:'data:image/jpeg;base64,…' (quadratisch), local_only:bool}"""
+    b = await request.json()
+    img = str(b.get("image") or "")
+    m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
+    if not m or len(img) > 6_000_000:
+        return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
+    txt, how = await vision_describe(base64.b64decode(m.group(2)), m.group(1), _VISION_SCAN_PROMPT, max_tokens=1800, local_only=bool(b.get("local_only")))
+    if not txt:
+        return JSONResponse({"detail": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)"}, status_code=502)
+    return JSONResponse({"ok": True, "how": how, "objects": _vision_scan_parse(txt)})
 
 
 # =====================================================================
