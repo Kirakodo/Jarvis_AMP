@@ -1737,6 +1737,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <button class="small-btn" data-act="vis-on" id="vis-on-btn"><svg class="i"><use href="#i-brain"/></svg> Erkennen</button>
         <button class="small-btn" data-act="vis-learn" id="vis-learn-btn"><svg class="i"><use href="#i-bulb"/></svg> Lernen</button>
         <button class="small-btn" data-act="vis-list" id="vis-list-btn">Gelernt</button>
+        <button class="small-btn" data-act="vis-ki" id="vis-ki-btn" title="KI-Blick: das Bild-Modell sucht alle paar Sekunden ALLE Gegenstände, auch weit entfernte und solche, die die Live-Erkennung nicht kennt (z. B. Mülleimer)">KI-Blick</button>
       </div>
       <div class="cam-actions">
         <button class="small-btn" data-act="vis-acts" title="Regeln: was zählt als welche Tätigkeit, melden, Protokoll"><svg class="i"><use href="#i-apps"/></svg> Tätigkeiten</button>
@@ -3247,6 +3248,7 @@ const VISION = {
     const on = this.el("vis-on-btn"); if (on) on.classList.toggle("on", this.on);
     const l = this.el("vis-learn-btn"); if (l) l.classList.toggle("on", this.learnMode);
     const g = this.el("vis-list-btn"); if (g) g.textContent = this.learned.length ? `Gelernt (${this.learned.length})` : "Gelernt";
+    const k = this.el("vis-ki-btn"); if (k) k.classList.toggle("on", this.ki.on);
   },
   script(src) {
     return new Promise((ok, bad) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => bad(new Error("Laden fehlgeschlagen: " + src)); document.head.appendChild(s); });
@@ -3259,10 +3261,14 @@ const VISION = {
       if (!window.cocoSsd) await this.script("/vision/lib/coco-ssd.min.js");
       try { await tf.setBackend("webgl"); } catch { await tf.setBackend("cpu"); }
       await tf.ready();
-      this.coco = await cocoSsd.load({ base: "lite_mobilenet_v2", modelUrl: "/vision/m/savedmodel/ssdlite_mobilenet_v2/model.json" });
+      // Großes SSD-Modell (MobileNet v2, ~65 MB, einmal geladen) findet deutlich mehr; klappt es nicht, das kleine
+      try { this.coco = await cocoSsd.load({ base: "mobilenet_v2", modelUrl: "/vision/m/savedmodel/ssd_mobilenet_v2/model.json" }); this.cocoBig = true; }
+      catch (e) { console.warn("[vision] großes Modell nicht verfügbar, nehme das kleine", e);
+        this.coco = await cocoSsd.load({ base: "lite_mobilenet_v2", modelUrl: "/vision/m/savedmodel/ssdlite_mobilenet_v2/model.json" }); this.cocoBig = false; }
       const mn = await tf.loadLayersModel("/vision/m/tfjs/mobilenet_v1_0.50_224/model.json");
       this.feat = tf.model({ inputs: mn.inputs, outputs: mn.getLayer("global_average_pooling2d_1").output });
       tf.tidy(() => this.feat.predict(tf.zeros([1, 224, 224, 3])));  // aufwärmen
+      this.kiInfo();  // KI-Blick: gibt es ein Bild-Modell? (mit lokalem Modell von selbst an)
       this.loadPose();  // Haltung (Hände, Kopf, Knie) für Tätigkeiten, im Hintergrund; ohne geht es mit Faustregeln
       await this.refresh();
       if (typeof VACT !== "undefined") await VACT.load();
@@ -3357,8 +3363,9 @@ const VISION = {
   /* Ein Bild auswerten: COCO-Rahmen + angelernte Objekte (+ Haltung, wenn Regeln sie brauchen). st = Zustand je Quelle. */
   async analyze(v, st) {
     {
-      const det = await this.coco.detect(v, 20, 0.3);
-      let boxes = det.filter(d => d.score >= 0.5).map(d => ({ bbox: d.bbox, name: this.DE[d.class] || d.class, score: d.score, learned: false }));
+      const det = await this.detectAll(v, st);
+      let boxes = det.map(d => ({ bbox: d.bbox, name: this.DE[d.class] || d.class, score: d.score, learned: false }));
+      this.kiTick(v, st);
       // Angelernte Objekte: Kandidaten = gefundene Rahmen (auch unsichere) + ein Teil des Rasters (reihum)
       // + Varianten um frühere Treffer herum (so bleibt der Rahmen am Objekt dran)
       const now = Date.now();
@@ -3406,8 +3413,97 @@ const VISION = {
         const same = boxes.find(b => !b.learned && this.iou(b.bbox, k.bbox) > .5);
         if (same) Object.assign(same, { name: k.name, learned: true, score: k.score }); else boxes.push({ ...k });
       }
+      // KI-Blick: was das Bild-Modell zusätzlich gefunden hat (Dinge, die COCO nicht kennt, oder zu weit weg sind)
+      for (const k of this.kiBoxes(st)) {
+        const same = boxes.find(b => this.iou(b.bbox, k.bbox) > .35 || (this.iou(b.bbox, k.bbox) > .15 && b.name.toLowerCase() === k.name.toLowerCase()));
+        if (!same) boxes.push(k);
+      }
       return boxes;
     }
+  },
+  /* ---------- Bessere Live-Erkennung ----------
+     1) ganzes Bild, 2) Feinsuche: reihum ein vergrößerter Ausschnitt (kleine/entfernte Dinge werden im ganzen Bild
+     auf 300 px geschrumpft und verschwinden sonst), 3) Verfolgung über mehrere Bilder: unsichere Treffer zählen erst,
+     wenn sie wiederkommen; Rahmen flackern nicht weg, wenn ein Bild mal nichts findet. */
+  tilesFor(W, H) {
+    const t = [], add = (f, n) => { const tw = W * f, th = H * f; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) t.push([i * (W - tw) / Math.max(1, n - 1), j * (H - th) / Math.max(1, n - 1), tw, th]); };
+    add(0.55, 2); add(0.4, 3);
+    return t;
+  },
+  async detectAll(v, st) {
+    const now = Date.now(), [W, H] = this.dims(v), obs = [];
+    for (const d of await this.coco.detect(v, 30, 0.3)) obs.push({ bbox: d.bbox, class: d.class, score: d.score, fine: false });
+    if (W >= 320 && H >= 240) {
+      if (!st.tiles || st.tiles.W !== W || st.tiles.H !== H) st.tiles = { W, H, list: this.tilesFor(W, H), i: 0 };
+      const T = st.tiles, n = this.cocoBig ? 1 : 2;  // je Bild 1–2 Ausschnitte, reihum
+      for (let k = 0; k < n; k++) {
+        const [tx, ty, tw, th] = T.list[T.i]; T.i = (T.i + 1) % T.list.length;
+        const c = document.createElement("canvas"), sc = Math.max(1, 480 / Math.max(tw, th));
+        c.width = Math.round(tw * sc); c.height = Math.round(th * sc); c.getContext("2d").drawImage(v, tx, ty, tw, th, 0, 0, c.width, c.height);
+        for (const d of await this.coco.detect(c, 20, 0.35)) {
+          const [x, y, w, h] = d.bbox.map(q => q / sc);
+          // am Ausschnittrand abgeschnittene Dinge weglassen (außer am Bildrand), die sieht das ganze Bild besser
+          const cut = (x < 3 && tx > 1) || (y < 3 && ty > 1) || (x + w > tw - 3 && tx + tw < W - 1) || (y + h > th - 3 && ty + th < H - 1);
+          if (cut || (d.class === "person" && w * h > tw * th * .5)) continue;
+          obs.push({ bbox: [tx + x, ty + y, w, h], class: d.class, score: d.score, fine: true });
+        }
+      }
+    }
+    // Verfolgung: Beobachtung -> Spur derselben Klasse (überlappend), sonst neue Spur
+    st.tr = st.tr || [];
+    obs.sort((a, b) => b.score - a.score);
+    for (const o of obs) {
+      const t = st.tr.filter(t => t.class === o.class && t.seen !== now).map(t => [t, this.iou(t.bbox, o.bbox)]).sort((a, b) => b[1] - a[1])[0];
+      if (t && t[1] > .3) { const r = t[0], a = o.fine && !r.fine ? .3 : .6;
+        r.bbox = r.bbox.map((q, i) => q * (1 - a) + o.bbox[i] * a); r.score = Math.max(o.score, r.score * .9); r.n++; r.last = now; r.seen = now; r.fine = r.fine && o.fine; }
+      else if (!st.tr.some(r => r.class === o.class && r.seen === now && this.iou(r.bbox, o.bbox) > .3)) st.tr.push({ ...o, n: 1, first: now, last: now, seen: now });
+    }
+    st.tr = st.tr.filter(t => now - t.last < (t.fine ? 4000 : 1200)).slice(-80);
+    // Anzeigen: sicher (ganzes Bild ≥ 50 %) sofort, sonst erst wenn wiedergesehen
+    const out = st.tr.filter(t => t.fine ? (t.n >= 2 && t.score >= 0.5) : (t.score >= 0.5 || (t.n >= 2 && t.score >= 0.38)));
+    const keep = [];
+    for (const t of out.sort((a, b) => b.score - a.score)) if (!keep.some(k => k.class === t.class && this.iou(k.bbox, t.bbox) > .45)) keep.push(t);
+    return keep.map(t => ({ bbox: t.bbox, class: t.class, score: t.score }));
+  },
+  /* ---------- KI-Blick: das Bild-Modell (lokal Ollama, sonst externe KI) sucht ALLE Gegenstände mit Rahmen ----------
+     Langsamer als die Live-Erkennung, kennt aber alles (Mülleimer, Getränkedosen, Monitor …). Läuft reihum alle paar Sekunden. */
+  ki: { on: localStorage.getItem("vis-ki") === "1", info: null },
+  async kiInfo() {
+    if (this.ki.info) return this.ki.info;
+    try { this.ki.info = await (await fetch("/j/vision/scan")).json(); } catch { this.ki.info = { local: "", external: false }; }
+    if (localStorage.getItem("vis-ki") === null && this.ki.info.local) this.ki.on = true;  // mit lokalem Bild-Modell von selbst an
+    this.buttons(); return this.ki.info;
+  },
+  kiSet(on) {
+    this.ki.on = on; localStorage.setItem("vis-ki", on ? "1" : "0"); this.buttons();
+    if (on) this.kiInfo().then(i => { if (!i.local && !i.external) toast("KI-Blick braucht ein Bild-Modell (Einstellungen: lokales Bild-Modell oder externe KI)");
+      else if (!i.local) toast("KI-Blick nutzt die externe KI (alle 30 s). Mit lokalem Bild-Modell geht es öfter und kostenlos."); });
+  },
+  kiTick(v, st, force = false) {
+    if (!(this.ki.on || force) || st.kiBusy || (this._kiRun && !force)) return null;
+    const info = this.ki.info; if (!info) { this.kiInfo(); return null; }
+    if (!info.local && !info.external) return null;
+    const every = info.local ? 4000 : 30000;
+    if (!force && Date.now() - (st.kiT || 0) < every) return null;
+    st.kiBusy = true; st.kiT = Date.now(); this._kiRun = true;  // immer nur eine Anfrage ans Bild-Modell (mehrere Kameras)
+    const [W, H] = this.dims(v), S = Math.max(W, H), Z = Math.min(1024, S), k = Z / S;
+    const c = document.createElement("canvas"); c.width = c.height = Z; const g = c.getContext("2d");
+    g.fillStyle = "#000"; g.fillRect(0, 0, Z, Z); const ox = (Z - W * k) / 2, oy = (Z - H * k) / 2; g.drawImage(v, ox, oy, W * k, H * k);
+    const t0 = Date.now();
+    return fetch("/j/vision/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: c.toDataURL("image/jpeg", .85), local_only: false }) })
+      .then(r => r.json()).then(j => {
+        const objs = (j.objects || []).map(o => { const [x1, y1, x2, y2] = o.box.map(q => q / 1000 * Z);
+          const bx = Math.max(0, (x1 - ox) / k), by = Math.max(0, (y1 - oy) / k);
+          return { bbox: [bx, by, Math.min(W, (x2 - ox) / k) - bx, Math.min(H, (y2 - oy) / k) - by], name: o.name, score: o.score, learned: false, ki: true }; })
+          .filter(o => o.bbox[2] > 2 && o.bbox[3] > 2);
+        st.ki = { t: Date.now(), took: Date.now() - t0, objs };
+        return st.ki;
+      }).catch(e => { console.warn("[vision] KI-Blick", e); return null; }).finally(() => { st.kiBusy = false; this._kiRun = false; });
+  },
+  kiBoxes(st) {
+    const k = st.ki; if (!k || !(this.ki.on || Date.now() - k.t < 15000)) return [];
+    // gilt, bis das nächste Ergebnis kommt (höchstens 2 Runden), bewegt sich die Kamera, stimmen die Rahmen sonst nicht mehr
+    return Date.now() - k.t < Math.max(9000, k.took * 2.5) ? k.objs : [];
   },
   /* Videopixel -> Anzeige (object-fit: cover bzw. contain im Vollbild) */
   map() { return this.mapFor(this.el("vis-layer"), this.video() || this.el("cam-video")); },
@@ -3433,9 +3529,9 @@ const VISION = {
     for (const b of boxes) {
       const [x, y, w, h] = b.bbox; const X = ox + x * s, Y = oy + y * s, Wd = w * s, Hd = h * s;
       const actCol = b.act ? VACT.hex(b.act.rule.color) : b.actColor ? VACT.hex(b.actColor) : "";
-      const col = b === opt.sel ? "#ffb547" : actCol || (b.learned ? "#4be39a" : "#22d3ee");
+      const col = b === opt.sel ? "#ffb547" : actCol || (b.learned ? "#4be39a" : b.ki ? "#f0abfc" : "#22d3ee");
       g.strokeStyle = col; g.lineWidth = b.act ? 3 : 2; g.strokeRect(X, Y, Wd, Hd);
-      const t = (b.act ? b.act.rule.name : b.name + (b.learned || b.actColor ? "" : " " + Math.round(b.score * 100) + "%")).toUpperCase();
+      const t = (b.act ? b.act.rule.name : b.name + (b.ki ? " · KI" : b.learned || b.actColor ? "" : " " + Math.round(b.score * 100) + "%")).toUpperCase();
       label(t, X, Y, col);
       if (b.ai) label(("KI: " + b.ai).toUpperCase(), X, Y + Hd - 16 > Y ? Y + Hd - 16 : Y, "#c4a1ff", true);
     }
@@ -3532,11 +3628,19 @@ const VISION = {
     }
   },
   /* ---------- Sprache: „Was siehst du?“, „Das ist meine Tasse“ ---------- */
+  KI_RE: /^(jarvis[,\s]+)?((ki[- ]?blick|genaues? hinsehen)\s*(an|ein|einschalten|aus|ausschalten|stopp)?|schau (mal )?genau(er)? hin)[.!]?$/i,
   SEE_RE: /^(jarvis[,\s]+)?(was (siehst|erkennst) du|was ist (das|vor (mir|der kamera))|was hab(e)? ich (da|hier)( in der hand)?)\??$/i,
   TEACH_RE: /^(jarvis[,\s]+)?(das ist|merk dir[,:]? das ist|lern[e]?[,:]? das ist)\s+(ein|eine|einen|mein|meine|meinen|der|die|das)?\s*(.{1,40}?)[.!]?$/i,
   async voice(text) {
     if (!this.on || !this.video()) return null;
+    const kv = text.trim().match(this.KI_RE);
+    if (kv) { const on = !/aus|stopp|beend/i.test(kv[0]); this.kiSet(on); return on ? "KI-Blick ist an. Ich schaue jetzt genauer hin, auch auf Dinge weiter weg." : "KI-Blick ist aus."; }
     if (this.SEE_RE.test(text.trim())) {
+      // genauer hinsehen: einmal das Bild-Modell fragen, wenn kein frisches Ergebnis da ist
+      if (this.st && !(this.st.ki && Date.now() - this.st.ki.t < 8000)) {
+        const info = await this.kiInfo(); const v = this.video();
+        if (v && (info.local || info.external)) { const p = this.kiTick(v, this.st, true); if (p) { await p; this.boxes = await this.run(() => this.analyze(v, this.st)); this.draw(); } }
+      }
       if (!this.boxes.length) return "Ich sehe gerade nichts, was ich kenne.";
       const cnt = {}; this.boxes.forEach(b => cnt[b.name] = (cnt[b.name] || 0) + 1);
       const parts = Object.entries(cnt).map(([n, k]) => k > 1 ? `${k}× ${n}` : n);
@@ -3559,6 +3663,7 @@ const VISION = {
     else if (a === "vis-learn") this.learnClick();
     else if (a === "vis-save") this.save();
     else if (a === "vis-cancel") this.setLearn(false);
+    else if (a === "vis-ki") { this.kiSet(!this.ki.on); if (this.ki.on && !this.on) this.toggle(true); }
     else if (a === "vis-list") { const l = this.el("vis-list"); l.hidden = !l.hidden; if (!l.hidden) { this.renderList(); this.refresh(); } }
     else if (a === "vis-full") { const b = this.el("cam-box"); if (document.fullscreenElement) document.exitFullscreen(); else b.requestFullscreen?.().catch(() => toast("Vollbild nicht möglich")); }
   },
