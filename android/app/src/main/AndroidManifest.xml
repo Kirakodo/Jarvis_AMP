@@ -142,5 +142,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Foto aufnehmen: Kamera-App schreibt hierhin (nur mit vergebener Freigabe erreichbar) -->
+        <provider
+            android:name=".Aufnahme"
+            android:authorities="de.devsven.jarvis.aufnahme"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -970,6 +970,25 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   /* Nur Unterhaltung (Widget "Chat"): Vollbild-Chat, ruhig wie ein Assistent – dunkle Fläche, Begrüßung in der Mitte,
      runde Eingabeleiste unten mit +, Mikro und Live. Alles in Jarvis-Farben. */
   .co-btn, .co-in, .co-hero { display: none; }
+  .att-sheet-bg { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.55); }
+  .att-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 81; padding: 8px 16px calc(18px + env(safe-area-inset-bottom));
+    background: #0d1622; border-top: 1px solid rgba(34,211,238,.25); border-radius: 26px 26px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.6);
+    animation: attUp .22s ease-out; max-width: 640px; margin: 0 auto; }
+  @keyframes attUp { from { transform: translateY(100%); } to { transform: none; } }
+  .att-grip { width: 44px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.18); margin: 2px auto 10px; }
+  .att-head { display: flex; align-items: center; justify-content: center; position: relative; margin-bottom: 14px; }
+  .att-head h3 { margin: 0; font: 600 19px var(--sans, inherit); color: var(--text); }
+  .att-x { position: absolute; right: 0; width: 40px; height: 40px; border: none; background: none; color: var(--text); display: flex; align-items: center; justify-content: center; }
+  .att-x .i { width: 22px; height: 22px; }
+  .att-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px; }
+  .att-tile, .att-row { border: 1px solid rgba(34,211,238,.12); background: rgba(255,255,255,.035); color: var(--text); border-radius: 18px; cursor: pointer; font: inherit; }
+  .att-tile { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 6px 14px; font-size: 14.5px; line-height: 1.25; text-align: center; }
+  .att-row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 12px 14px; margin-top: 10px; text-align: left; font-size: 16px; }
+  .att-row b { font-weight: 500; } .att-row small { display: block; color: var(--muted, #8aa); font-size: 12.5px; margin-top: 2px; }
+  .att-tile:active, .att-row:active { background: rgba(34,211,238,.12); }
+  .att-ic { width: 52px; height: 52px; flex: 0 0 auto; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 50% 35%, rgba(34,211,238,.28), rgba(14,60,110,.55)); color: #7DF9FF; }
+  .att-ic .i { width: 24px; height: 24px; }
   #convs { max-width: 560px; }
   .conv-new { display: flex; align-items: center; gap: 8px; width: 100%; justify-content: center; margin: 4px 0 12px; padding: 12px; border-radius: 14px;
     border: 1px solid rgba(34,211,238,.5); background: rgba(34,211,238,.14); color: var(--text); font: inherit; cursor: pointer; outline: none; }
@@ -1530,6 +1549,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
   <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-att-pic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="15.5" cy="9" r="1.8"/><path d="M3 17l5-5 4 4 3-3 6 6"/></symbol>
+  <symbol id="i-att-vpick" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9v6l5-3z"/></symbol>
+  <symbol id="i-att-vcam" viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></symbol>
+  <symbol id="i-att-files" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
   <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-9 8"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
@@ -2754,6 +2777,19 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 </section>
 <input type="file" id="file-pick" multiple hidden>
 <input type="file" id="task-pick" multiple hidden>
+<!-- "+" im Chat: Auswahl wie ein Blatt von unten (Foto/Video aufnehmen oder wählen, Dateien) -->
+<div class="att-sheet-bg" id="att-sheet-bg" hidden data-act="att-close"></div>
+<section class="att-sheet" id="att-sheet" hidden role="dialog" aria-label="Hinzufügen">
+  <div class="att-grip"></div>
+  <div class="att-head"><h3>Hinzufügen</h3><button class="att-x" data-act="att-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="att-grid">
+    <button class="att-tile" data-act="att-pick" data-kind="photo-cam"><span class="att-ic"><svg class="i"><use href="#i-cam"/></svg></span>Foto aufnehmen</button>
+    <button class="att-tile" data-act="att-pick" data-kind="photo"><span class="att-ic"><svg class="i"><use href="#i-att-pic"/></svg></span>Foto auswählen</button>
+    <button class="att-tile" data-act="att-pick" data-kind="video"><span class="att-ic"><svg class="i"><use href="#i-att-vpick"/></svg></span>Video auswählen</button>
+  </div>
+  <button class="att-row" data-act="att-pick" data-kind="video-cam"><span class="att-ic"><svg class="i"><use href="#i-att-vcam"/></svg></span><b>Video aufnehmen</b></button>
+  <button class="att-row" data-act="att-pick" data-kind="files"><span class="att-ic"><svg class="i"><use href="#i-att-files"/></svg></span><span><b>Dateien</b><small>PDF, Dokumente, Tabellen und alles andere</small></span></button>
+</section>
 <input type="file" id="doc-pick" multiple hidden>
 <input type="file" id="cam-pick" accept="image/*" capture="environment" hidden>
 
@@ -5789,7 +5825,9 @@ setMobileTab(START.get("tab") === "tiles" ? "tiles" : START.get("tab") === "chat
    Die bisherige Unterhaltung wandert in die Liste "Unterhaltungen". Antippen des App-Symbols = normaler Jarvis-Modus. */
 if (CHAT_ONLY_START && document.body.classList.contains("mobile")) {
   setMobileTab("chat"); document.body.classList.add("chatonly", "co-wait");
-  Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
+  // CONV steht in einem späteren Skript-Block: erst nach dem Laden aller Skripte (DOMContentLoaded) aufrufen
+  const domReady = new Promise(r => document.readyState === "loading" ? addEventListener("DOMContentLoaded", r, { once: true }) : r());
+  Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
 }
 if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask"].includes(k))) {
   window.history.replaceState(null, "", "/");
@@ -6828,7 +6866,7 @@ document.addEventListener("click", e => {
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
   else if (act === "boot-test") { openDrawer(false); runBoot(true); }
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape") { CONN.open(false); HIST.open(false); CONV.show(false); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { CONN.open(false); HIST.open(false); CONV.show(false); if (typeof ATTSHEET !== "undefined") ATTSHEET.open(false); } });
 document.addEventListener("submit", async e => {
   if (e.target.id !== "tm-add") return; e.preventDefault();
   const t = $("#tm-input").value.trim(); if (!t) return;
@@ -8374,7 +8412,9 @@ document.addEventListener("click", e => {
   else if (act === "mem-ask") MEM.ask();
   else if (act === "mem-do") MEM.action(b.dataset.do);
   else if (act === "file-pick") $("#file-pick").click();
-  else if (act === "task-pick") $("#task-pick").click();
+  else if (act === "task-pick") { if (document.body.classList.contains("mobile")) ATTSHEET.open(true); else $("#task-pick").click(); }
+  else if (act === "att-close") ATTSHEET.open(false);
+  else if (act === "att-pick") ATTSHEET.pick(b.dataset.kind);
   else if (act === "att-del") ATTACH.remove(+b.dataset.id);
   else if (act === "cam-pick") $("#cam-pick").click();
   else if (act === "fl-del") FILES.del(+b.dataset.id);
@@ -8434,6 +8474,22 @@ async function p3Do(b) {
   } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
   if (what === "ha-analyze" || what === "learn-sources") loadSuggest();
 }
+/* "+"-Blatt: je Knopf ein passendes Datei-Feld (accept/capture), die App öffnet dann direkt Kamera, Fotoauswahl oder Dateien */
+const ATTSHEET = {
+  KINDS: { "photo-cam": ["image/*", "environment", false], photo: ["image/*", "", true], video: ["video/*", "", true],
+           "video-cam": ["video/*", "environment", false], files: ["*/*", "", true] },
+  open(on) { $("#att-sheet").hidden = $("#att-sheet-bg").hidden = !on; },
+  pick(kind) {
+    const k = this.KINDS[kind]; if (!k) return;
+    this.open(false);
+    const inp = document.createElement("input"); inp.type = "file"; inp.hidden = true;
+    if (k[0] !== "*/*") inp.accept = k[0];
+    if (k[1]) inp.setAttribute("capture", k[1]);
+    inp.multiple = k[2];
+    inp.onchange = () => { const fl = [...inp.files]; inp.remove(); if (fl.length) ATTACH.upload(fl); };
+    document.body.appendChild(inp); inp.click();
+  },
+};
 document.addEventListener("change", e => {
   if (e.target.id === "doc-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) DOC.drop(fl); return; }
   if (e.target.id === "task-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) ATTACH.upload(fl); return; }
