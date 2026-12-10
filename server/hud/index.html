@@ -6986,7 +6986,7 @@ tryIntent = async function (text, full) {
    je nach Gespräch Notizen und/oder Aufgaben (landen in der Kachel Notizen/Aufgaben). „Zuhören verwerfen“ = nichts speichern. */
 function appBgListen() { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 7); } catch { return false; } }
 const LISTEN = (() => {
-  const S = { on: false, id: 0, ts: 0, words: 0, ownMic: false, timer: 0, busy: false, last: [] };
+  const S = { on: false, id: 0, ts: 0, words: 0, ownMic: false, timer: 0, busy: false, last: [], qa: [], result: null, askUntil: 0 };
   const fmt = sec => { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(x).padStart(2, "0"); };
   function render() {
@@ -7022,10 +7022,11 @@ const LISTEN = (() => {
     try {
       const r = await jpost("/j/listen/start", {}); const v = await r.json();
       if (!r.ok) throw new Error(v.detail || r.status);
-      enter(v); sfx("listen"); toast("Zuhör-Modus an: Jarvis schreibt nur mit");
+      S.qa = []; S.result = null; enter(v); sfx("listen"); toast("Zuhör-Modus an: Jarvis schreibt nur mit");
     } catch (e) { toast("Zuhör-Modus: " + e.message); }
   }
   function finish(j) {
+    S.result = j || null;
     S.busy = false; leave();
     if (j && (j.display || j.say)) { sfx("confirm"); showAnswer(j); }
     else setCore("");
@@ -7042,8 +7043,29 @@ const LISTEN = (() => {
       finish(r.ok ? j : { say: "Auswertung fehlgeschlagen: " + (j.detail || r.status) });
     } catch (e) { finish({ say: "Auswertung fehlgeschlagen: " + e.message }); }
   }
+  /* Zwischenfrage zum bisher Gehörten: Jarvis antwortet, die Mitschrift läuft weiter (Frage wird nicht mitgeschrieben) */
+  async function ask(q, voice) {
+    q = (q || "").trim(); if (!q) return;
+    const it = { q, a: "" }; S.qa.push(it); S.qa = S.qa.slice(-6); S.askUntil = 0;
+    try {
+      const r = await jpost("/j/listen/ask", { q, tz: TZ }); const j = await r.json();
+      it.a = j.text || j.detail || "Keine Antwort.";
+    } catch { it.a = "Server nicht erreichbar."; }
+    if (voice && settings.voice) speak(it.a);
+  }
+  /* "Jarvis, …?" während des Zuhörens = Zwischenfrage statt Mitschrift */
+  function askLike(text) {
+    const m = WAKE_MATCH(text); if (!m || m.index > 6) return "";
+    const rest = text.slice(m.index + m.length).replace(/^[\s,.!?:;-]+/, "").trim();
+    if (rest.split(/\s+/).length < 2 || /zuhören|mitschreiben|verwerf/i.test(rest)) return "";
+    return rest;
+  }
   async function add(text, src) {
     text = (text || "").trim(); if (!text) return;
+    if (src === "voice" || src === "typed") {
+      const q = S.askUntil > Date.now() ? text : src === "voice" ? askLike(text) : "";
+      if (q) return ask(q, src === "voice");
+    }
     if (src === "voice" && document.hidden && appBgListen()) return;  // App im Hintergrund: der App-Dienst schreibt mit (nicht doppelt)
     S.last.push(text); S.last = S.last.slice(-3); S.words += text.split(/\s+/).length; render();
     try {
@@ -7066,7 +7088,8 @@ const LISTEN = (() => {
   }
   setTimeout(sync, 1500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
-  return { get on() { return S.on; }, get state() { return S; }, toggle: () => S.on ? stop() : start(), start, stop, add, noise, fromServer, sync };
+  return { get on() { return S.on; }, get state() { return S; }, toggle: () => S.on ? stop() : start(), start, stop, add, ask, noise, fromServer, sync,
+    askNext(sec = 20) { S.askUntil = Date.now() + sec * 1000; } };
 })();
 
 /* ================= Weltblick: God's Eye View (Open Source, MIT) als Seite im HUD =================
@@ -13187,7 +13210,11 @@ try { renderSheet(); } catch {}
   /* Jarvis-Leiste unten: auf jedem Startbildschirm, auch über den Fenstern */
   #solo-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 95; display: none; align-items: center; gap: 4px;
     padding: 6px 6px 6px 16px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(var(--dk-rgb, 4, 10, 18), .92); backdrop-filter: blur(10px); }
-  body.solo #solo-bar { display: flex; }
+  body.solo[data-solo="listen"] #solo-bar, body.solo[data-solo="doc"] #solo-bar, body.solo[data-solo="think"] #solo-bar { display: flex; }
+  body.solo:not([data-solo="listen"]):not([data-solo="doc"]):not([data-solo="think"]) .so-body { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .so-qa { border: 1px solid var(--line-strong); border-radius: 16px; padding: 10px 14px; background: var(--accent-dim); display: flex; flex-direction: column; gap: 6px; }
+  .so-qa b { font-size: 15px; color: var(--accent); font-weight: 600; } .so-qa span { font-size: 16px; line-height: 1.45; }
+  .so-res { border: 1px solid var(--line-strong); border-radius: 18px; padding: 14px 16px; background: rgba(var(--panel-rgb, 11, 34, 56), .6); font-size: 16px; line-height: 1.5; }
   #solo-bar input { flex: 1; min-width: 0; background: none; border: none; outline: none; color: var(--text); font: 500 17px var(--sans, inherit); padding: 10px 4px; }
   #solo-bar .so-in { width: 44px; height: 44px; border: none; background: none; color: var(--text); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
   #solo-bar .so-in .i { width: 24px; height: 24px; }
@@ -13195,8 +13222,9 @@ try { renderSheet(); } catch {}
   #solo-bar .so-go.on { animation: mpulse2 1.6s infinite; }
   #solo-bar.has-text .so-live, #solo-bar:not(.has-text) .so-send { display: none; }
   /* Fenster-Funktionen (Gedächtnis, Gehirn …) im Vollbild über dem Startbildschirm, unten Platz für die Leiste */
-  body.solo .so-frame { position: fixed !important; inset: 0 0 calc(80px + env(safe-area-inset-bottom)) 0 !important; left: 0 !important; top: 0 !important; width: auto !important; height: auto !important;
+  body.solo .so-frame { position: fixed !important; inset: 0 0 env(safe-area-inset-bottom) 0 !important; left: 0 !important; top: 0 !important; width: auto !important; height: auto !important;
     max-width: none !important; max-height: none !important; transform: none !important; border-radius: 0 !important; border: none !important; box-shadow: none !important; padding-top: env(safe-area-inset-top); }
+  body.solo[data-solo="think"] .so-frame { bottom: calc(80px + env(safe-area-inset-bottom)) !important; }
   body.solo .so-frame.dlg, body.solo .so-frame.lab, body.solo .so-frame.drawer { background: transparent !important; }
   body.solo .dlg-bg, body.solo .lab-bg, body.solo .drawer-bg { background: transparent !important; }
   /* Sprechen (Widget-Mikro / Sprachassistent): Startbildschirm zeigt "Ich höre zu …" */
@@ -13213,7 +13241,7 @@ try { renderSheet(); } catch {}
    Oben ✕ = zurück in den normalen Jarvis-Modus, unten immer die Jarvis-Leiste (Tippen, Mikro, Live), damit alles auch per Sprache geht.
    Fenster-Funktionen (Gedächtnis, Gehirn …) öffnen ihr eigenes Fenster maximiert; schließt man es, endet der Startbildschirm. */
 const SOLO = (() => {
-  const S = { id: "", frame: null, frameOpen: null, timer: 0, cam: null, camHome: null, listenWas: false };
+  const S = { id: "", frame: null, frameOpen: null, timer: 0, cam: null, camHome: null };
   const body = document.body, cls = c => body.classList.contains(c);
   const FRAMES = {
     mem: ["#mem-dlg", () => !$("#mem-dlg").hidden],
@@ -13243,6 +13271,7 @@ const SOLO = (() => {
     body.classList.remove("chatonly", "typing");
     S.id = id; body.classList.add("solo"); body.dataset.solo = id; live();
     $("#so-input").value = ""; $("#solo-bar").classList.remove("has-text");
+    $("#so-input").placeholder = id === "listen" ? "Zwischenfrage zum Gehörten …" : id === "doc" ? "Frag Jarvis zum Dokument …" : id === "think" ? "Neuen Gedanken starten …" : "Frag Jarvis …";
     if (FRAMES[id]) {
       const [sel, isOpen] = FRAMES[id];
       $(".so-head").hidden = true; $("#so-body").innerHTML = "";
@@ -13281,15 +13310,15 @@ const SOLO = (() => {
   $("#solo-bar").addEventListener("submit", e => {
     e.preventDefault(); const t = $("#so-input").value.trim(); if (!t) return;
     $("#so-input").value = ""; $("#solo-bar").classList.remove("has-text"); $("#so-input").blur();
-    const ctx = S.id === "doc" || S.id === "cam" ? S.id : "";
+    if (S.id === "listen" && LISTEN.on) { LISTEN.ask(t); renderListen(); return; }  // Zwischenfrage: Bildschirm bleibt offen
     toChat(); send(t);
-    if (ctx === "cam") toast("Tipp: „Was siehst du?“ fragt Jarvis nach dem Kamerabild");
   });
   $("#so-input").addEventListener("input", e => $("#solo-bar").classList.toggle("has-text", !!e.target.value.trim()));
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-so]"); if (!b) return;
     const a = b.dataset.so;
     if (a === "x") close();
+    else if (a === "mic" && S.id === "listen" && LISTEN.on) { LISTEN.askNext(20); toast("Frag jetzt: der nächste Satz geht als Zwischenfrage an Jarvis"); renderListen(); }
     else if (a === "mic") { toChat(); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); }
     else if (a === "live") setWake(!wake.on).then(live);
     else if (a === "ls-stop") LISTEN.stop();
@@ -13298,7 +13327,7 @@ const SOLO = (() => {
     else if (a === "doc-file") $("#doc-pick").click();
     else if (a === "doc-photo") $("#so-photo").click();
     else if (a === "cam-flip") flipCamera();
-    else if (a === "cam-ask") { toChat(); send("Was siehst du auf dem Kamerabild?"); }
+    else if (a === "ls-chat") toChat();
     else if (a === "scr-go") { close(); runAct("screen"); }
   });
 
@@ -13309,31 +13338,32 @@ const SOLO = (() => {
        <div class="so-sub" id="so-ls-hint"></div>
        <div class="so-wave" id="so-ls-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
        <div class="so-acts" id="so-ls-acts"></div>`);
-    S.listenWas = false;
-    if (!LISTEN.on) LISTEN.start();
+    $("#so-ls-txt").style.cssText = "display:flex;flex-direction:column;gap:10px";
+    if (!LISTEN.on && !(LISTEN.state || {}).busy) { LISTEN.state.result = null; LISTEN.start(); }
     renderListen();
   }
   function renderListen() {
-    const st = LISTEN.state || {}, on = LISTEN.on, busy = !!st.busy;
-    if (on || busy) S.listenWas = true;
-    // Fertig ausgewertet: Ergebnis (Notiz/Aufgaben) steht im Chat
-    if (S.listenWas && !on && !busy) { S.listenWas = false; toChat(); return; }
+    const st = LISTEN.state || {}, on = LISTEN.on, busy = !!st.busy, res = !on && !busy && st.result;
     const sec = Math.max(0, Math.floor(Date.now() / 1000 - (st.ts || Date.now() / 1000))), mm = String(Math.floor(sec / 60)).padStart(2, "0"), ss = String(sec % 60).padStart(2, "0");
-    const t = $("#so-ls-time"); if (t) t.textContent = busy ? "wertet aus …" : on ? `● ${mm}:${ss}` : "aus";
+    const t = $("#so-ls-time"); if (t) { t.textContent = busy ? "wertet aus …" : on ? `● ${mm}:${ss}` : "fertig"; t.classList.toggle("rec", on); }
     const last = (st.last || []);
-    const x = $("#so-ls-txt"); if (x) x.innerHTML = last.length ? last.map(s => `<p>${escapeHtml(s)}</p>`).join("") : `<p class="so-sub">${on ? "Jarvis schreibt mit, sobald gesprochen wird." : "Startet …"}</p>`;
-    const h = $("#so-ls-hint"); if (h) h.textContent = busy ? "Jarvis macht daraus Notizen oder Aufgaben …" : on ? `${st.words || 0} Wörter · Beenden auch per Sprache: „Zuhören beenden“` : "";
+    const qa = (st.qa || []).map(x => `<div class="so-qa"><b>${escapeHtml(x.q)}</b><span>${x.a ? escapeHtml(x.a) : "Jarvis denkt nach …"}</span></div>`).join("");
+    const body = res ? `<div class="so-res">${renderMarkdown(res.display || res.say || "")}</div>`
+      : (last.length ? last.map(s => `<p>${escapeHtml(s)}</p>`).join("") : `<p class="so-sub">${on ? "Jarvis schreibt mit, sobald gesprochen wird." : "Startet …"}</p>`) + qa;
+    const x = $("#so-ls-txt"); if (x && x.dataset.h !== body) { x.dataset.h = body; x.innerHTML = body; }
+    const h = $("#so-ls-hint"); if (h) h.textContent = busy ? "Jarvis macht daraus Notizen oder Aufgaben …" : res ? "Gespeichert. Steht auch im Chat."
+      : on ? (st.askUntil > Date.now() ? "Frag jetzt, Jarvis hört deine Frage …" : `${st.words || 0} Wörter · Zwischenfrage: unten tippen, Mikro oder „Jarvis, …?“ · Ende: „Zuhören beenden“`) : "";
     const w = $("#so-ls-wave"); if (w) w.style.visibility = on ? "visible" : "hidden";
     const a = $("#so-ls-acts");
-    if (a) { const k = busy ? "busy" : on ? "on" : "off"; if (a.dataset.k !== k) { a.dataset.k = k;
+    if (a) { const k = busy ? "busy" : on ? "on" : res ? "res" : "off"; if (a.dataset.k !== k) { a.dataset.k = k;
       a.innerHTML = busy ? "" : on ? `<button class="so-big" data-so="ls-drop">Verwerfen</button><button class="so-big pri" data-so="ls-stop">Beenden → Notizen</button>`
+        : res ? `<button class="so-big" data-so="ls-chat">Im Chat ansehen</button><button class="so-big pri" data-so="ls-start">Neu zuhören</button>`
         : `<button class="so-big pri" data-so="ls-start">Zuhören starten</button>`; } }
   }
 
   /* ---- Kamera: die Kamera-Kachel wandert in den Startbildschirm (Erkennung, KI-Blick, externe Kameras bleiben) ---- */
   function cam() {
-    set("Kamera", `<button class="so-btn" data-so="cam-flip" title="Kamera wechseln">⟲</button>`, `<div class="so-cam" id="so-cam"></div>
-      <div class="so-acts"><button class="so-big" data-so="cam-ask">Was siehst du?</button></div>`);
+    set("Kamera", `<button class="so-btn" data-so="cam-flip" title="Kamera wechseln">⟲</button>`, `<div class="so-cam" id="so-cam"></div>`);
     const p = $("#cam-video")?.closest(".panel");
     if (!p) { $("#so-cam").innerHTML = `<div class="so-hero"><p>Die Kamera-Kachel fehlt im Layout. Im Designer „Kamera &amp; Bildschirm“ hinzufügen.</p></div>`; return; }
     S.camHome = { parent: p.parentNode, next: p.nextSibling }; S.cam = p; $("#so-cam").appendChild(p);
