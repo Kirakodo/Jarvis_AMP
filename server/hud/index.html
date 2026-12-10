@@ -5192,7 +5192,8 @@ const KG = (() => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of vis) { x0 = Math.min(x0, p.x - p.r); y0 = Math.min(y0, p.y - p.r); x1 = Math.max(x1, p.x + p.r + 90); y1 = Math.max(y1, p.y + p.r); }
     if (O.brain) { const R = S.R; x0 = Math.min(x0, -1.2 * R); x1 = Math.max(x1, 1.2 * R); y0 = Math.min(y0, -.92 * R); y1 = Math.max(y1, 1.1 * R); }
-    const k = Math.max(.2, Math.min(2, Math.min((S.w - 60) / (x1 - x0), (S.h - 60) / (y1 - y0))));
+    const k = Math.max(.01, Math.min(2, Math.min((S.w - 60) / (x1 - x0), (S.h - 60) / (y1 - y0))));
+    S.kMin = Math.max(.003, k * .4);  // weiter herauszoomen als „alles zeigen“
     const to = { k, x: S.w / 2 - (x0 + x1) / 2 * k, y: S.h / 2 - (y0 + y1) / 2 * k };
     if (smooth) animate(to); else { S.view = to; S.dirty = true; }
   }
@@ -5211,7 +5212,7 @@ const KG = (() => {
   }
 
   function zoomAt(x, y, f) {
-    const v = S.view, k = Math.max(.15, Math.min(5, v.k * f)); f = k / v.k;
+    const v = S.view, k = Math.max(S.kMin || .05, Math.min(6, v.k * f)); f = k / v.k;
     v.x = x - (x - v.x) * f; v.y = y - (y - v.y) * f; v.k = k; S.dirty = true;
   }
 
