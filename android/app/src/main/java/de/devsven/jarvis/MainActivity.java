@@ -28,6 +28,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -67,7 +68,7 @@ import org.json.JSONObject;
  * Benachrichtigungen und Vibration (über window.JarvisApp).
  */
 public class MainActivity extends Activity {
-    private static final int REQ_PERMS = 1, REQ_FILES = 2, REQ_NOTIFY = 3;
+    private static final int REQ_PERMS = 1, REQ_FILES = 2, REQ_NOTIFY = 3, REQ_CAM = 4;
 
     private WebView web;
     private String base = "";
@@ -76,6 +77,9 @@ public class MainActivity extends Activity {
     private GeolocationPermissions.Callback pendingGeo;
     private String pendingGeoOrigin;
     private ValueCallback<Uri[]> fileCb;
+    /** Foto-Aufnahme: Ziel-Datei (eigener Provider) und Aufnahme, die auf die Kamera-Freigabe wartet */
+    private Uri photoOut;
+    private Intent pendingCapture;
     private boolean errorShown;
     private boolean askedNotify;
     private String pendingHeard, pendingMeta;
@@ -338,17 +342,65 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (fileCb != null) fileCb.onReceiveValue(null);
                 fileCb = cb;
-                Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                try {
-                    startActivityForResult(Intent.createChooser(i, "Datei für Jarvis"), REQ_FILES);
-                } catch (ActivityNotFoundException e) {
-                    fileCb = null;
-                    return false;
+                photoOut = null;
+                Intent i = chooserIntent(p);
+                if (i == null) { fileCb = null; return false; }
+                boolean cam = MediaStore.ACTION_IMAGE_CAPTURE.equals(i.getAction()) || MediaStore.ACTION_VIDEO_CAPTURE.equals(i.getAction());
+                if (cam && !has(Manifest.permission.CAMERA)) {   // Kamera-App starten geht nur mit Freigabe
+                    pendingCapture = i;
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
+                    return true;
                 }
-                return true;
+                return startPick(i);
             }
         });
+    }
+
+    /**
+     * Passende Auswahl je nach Knopf im HUD (accept/capture des Datei-Felds), direkt ohne den langsamen
+     * "Öffnen mit"-Dialog: Kamera (Foto/Video), Fotoauswahl, Videoauswahl oder System-Dateiauswahl.
+     */
+    private Intent chooserIntent(WebChromeClient.FileChooserParams p) {
+        String acc = "";
+        for (String a : p.getAcceptTypes()) if (a != null && !a.trim().isEmpty()) acc += a.trim().toLowerCase() + ",";
+        boolean img = acc.contains("image/") && !acc.contains("video/"), vid = acc.contains("video/") && !acc.contains("image/");
+        boolean multi = p.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+        if (p.isCaptureEnabled() && img) {
+            photoOut = Aufnahme.newPhoto(this);
+            return new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, photoOut)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        if (p.isCaptureEnabled() && vid) return new Intent(MediaStore.ACTION_VIDEO_CAPTURE);
+        if (img || vid) {
+            String type = img ? "image/*" : "video/*";
+            if (Build.VERSION.SDK_INT >= 33) {   // Android-Fotoauswahl: öffnet sofort
+                Intent i = new Intent(MediaStore.ACTION_PICK_IMAGES).setType(type);
+                if (multi) i.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 20);
+                return i;
+            }
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type);
+            if (multi) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            return i;
+        }
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        if (multi) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        return i;
+    }
+
+    private boolean startPick(Intent i) {
+        try {
+            startActivityForResult(i, REQ_FILES);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            try {   // Ersatz: allgemeine Auswahl
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_FILES);
+                return true;
+            } catch (ActivityNotFoundException e2) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = null;
+                return false;
+            }
+        }
     }
 
     // ---------- Freigaben (Mikrofon, Kamera, Standort) ----------
@@ -384,6 +436,12 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == REQ_CAM) {
+            Intent i = pendingCapture; pendingCapture = null;
+            if (i != null && has(Manifest.permission.CAMERA)) startPick(i);
+            else { if (fileCb != null) fileCb.onReceiveValue(null); fileCb = null; Toast.makeText(this, "Ohne Kamera-Freigabe geht keine Aufnahme", Toast.LENGTH_LONG).show(); }
+            return;
+        }
         if (code != REQ_PERMS) return;
         if (pendingWebPerm != null) { grantWeb(pendingWebPerm); pendingWebPerm = null; }
         if (pendingGeo != null) {
@@ -407,6 +465,8 @@ public class MainActivity extends Activity {
                 out = new Uri[]{data.getData()};
             }
         }
+        if (out == null && result == RESULT_OK && photoOut != null) out = new Uri[]{photoOut};   // Foto liegt in der vorbereiteten Datei
+        photoOut = null;
         fileCb.onReceiveValue(out);
         fileCb = null;
     }
