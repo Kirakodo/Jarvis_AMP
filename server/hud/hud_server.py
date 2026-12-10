@@ -5720,9 +5720,32 @@ async def _gemini_file_text(raw: bytes, mime: str, prompt: str) -> str:
         return ""
 
 
+_vision_default: dict = {"t": 0.0, "ok": False}
+
+
+async def _vision_model() -> str:
+    """Lokales Bild-Modell: im HUD eingetragen, sonst der Standard JARVIS_VISION_MODEL (start.sh lädt ihn), sobald er in Ollama ist."""
+    own = str(_secrets_load().get("vision_model") or "").strip()
+    if own:
+        return own
+    dm = os.environ.get("JARVIS_VISION_MODEL", "").strip()
+    if not dm or PREFS_UPSTREAM:
+        return ""
+    if time.time() - _vision_default["t"] > (300 if _vision_default["ok"] else 60):
+        _vision_default["t"] = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as c:
+                r = await c.get(OLLAMA + "/api/tags")
+            names = {m.get("name", "") for m in r.json().get("models", [])}
+            _vision_default["ok"] = dm in names or dm + ":latest" in names
+        except Exception:  # noqa: BLE001
+            _vision_default["ok"] = False
+    return dm if _vision_default["ok"] else ""
+
+
 async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False) -> tuple[str, str]:
     """Bild beschreiben: zuerst lokales Bild-Modell (falls eingetragen), sonst externes Modell (nicht bei local_only)."""
-    s = _secrets_load()
+    s = {"vision_model": await _vision_model()}
     b64 = base64.b64encode(raw).decode()
     if s.get("vision_model"):
         try:
@@ -6437,7 +6460,7 @@ async def files_list(limit: int = 200):
         if r["id"] in _file_steps:
             r["step"] = _file_steps[r["id"]]
     return JSONResponse({"files": rows, "max_mb": MAX_FILE_MB, "ocr": bool(_shutil.which("tesseract")),
-                         "vision": _secrets_load().get("vision_model") or "", "external": bool(_ai_confs())},
+                         "vision": await _vision_model(), "external": bool(_ai_confs())},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -10997,7 +11020,7 @@ def _vision_scan_parse(txt: str) -> list[dict]:
 @app.get("/j/vision/scan")
 async def vision_scan_info():
     """Welches Bild-Modell der KI-Blick nutzen kann: lokal (Ollama) oder nur extern."""
-    return JSONResponse({"local": _secrets_load().get("vision_model") or "", "external": bool(_ai_confs())}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"local": await _vision_model(), "external": bool(_ai_confs())}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/vision/scan")
