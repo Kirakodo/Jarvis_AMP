@@ -956,6 +956,17 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   /* Nur Unterhaltung (Widget "Chat"): Vollbild-Chat, ruhig wie ein Assistent – dunkle Fläche, Begrüßung in der Mitte,
      runde Eingabeleiste unten mit +, Mikro und Live. Alles in Jarvis-Farben. */
   .co-btn, .co-in, .co-hero { display: none; }
+  #convs { max-width: 560px; }
+  .conv-new { display: flex; align-items: center; gap: 8px; width: 100%; justify-content: center; margin: 4px 0 12px; padding: 12px; border-radius: 14px;
+    border: 1px solid rgba(34,211,238,.5); background: rgba(34,211,238,.14); color: var(--text); font: inherit; cursor: pointer; outline: none; }
+  .conv-new .i { width: 20px; height: 20px; }
+  .conv-list { display: flex; flex-direction: column; gap: 8px; }
+  .conv-item { display: flex; align-items: center; gap: 6px; border: 1px solid rgba(34,211,238,.18); border-radius: 14px; background: rgba(255,255,255,.03); }
+  .conv-item.cur { border-color: rgba(34,211,238,.55); background: rgba(34,211,238,.08); }
+  .conv-item > button:first-child { flex: 1; min-width: 0; text-align: left; background: none; border: none; color: var(--text); padding: 11px 12px; cursor: pointer; font: inherit; }
+  .conv-item b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv-item small { color: var(--muted, #8aa); font-size: 12px; }
+  .conv-item .conv-del { flex: 0 0 auto; width: 40px; height: 40px; margin-right: 4px; border-radius: 50%; border: none; background: none; color: var(--muted, #8aa); font-size: 16px; cursor: pointer; }
   body.mobile.chatonly > header, body.mobile.chatonly [data-panel="core"], body.mobile.chatonly .m-nav, body.mobile.chatonly .m-mic,
   body.mobile.chatonly .ticker { display: none !important; }
   body.mobile.chatonly { background: radial-gradient(130% 60% at 50% 110%, rgba(34,211,238,.42), rgba(20,70,140,.35) 40%, transparent 75%), #02050a !important; }
@@ -971,6 +982,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile.chatonly .co-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0;
     border-radius: 50%; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); font-size: 16px; }
   body.mobile.chatonly .co-x { order: -1; margin-right: 6px; }
+  body.mobile.chatonly .co-list { margin-left: auto; }
+  body.mobile.chatonly.co-wait .messages > * { visibility: hidden; }
   body.mobile.chatonly .messages { padding: 10px 16px 18px; }
   body.mobile.chatonly .msg { border: none; font-size: 16.5px; line-height: 1.55; }
   body.mobile.chatonly .msg.bot { background: none; padding-left: 2px; max-width: 100%; }
@@ -1828,8 +1841,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <template id="tpl-chat">
   <section class="panel chat" data-panel="chat">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-chat"/></svg>Unterhaltung</span>
-      <button class="small-btn" data-act="clear">Leeren</button>
+      <button class="small-btn" data-act="clear" title="Neue Unterhaltung beginnen (die alte bleibt unter Unterhaltungen)">Leeren</button>
+      <button class="small-btn" data-act="convs-open" title="Frühere Unterhaltungen">Unterhaltungen</button>
       <button class="small-btn" data-act="export">Exportieren</button>
+      <button class="small-btn co-btn co-list" data-act="convs-open" title="Unterhaltungen"><svg class="i"><use href="#i-hist"/></svg></button>
       <button class="small-btn co-btn co-new" data-act="clear" title="Neue Unterhaltung"><svg class="i"><use href="#i-plus"/></svg></button>
       <button class="small-btn co-btn co-x" data-act="chatonly-off" title="Ganze Ansicht">✕</button>
     </div>
@@ -2632,6 +2647,14 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   </div>
 </section>
 
+<div class="dlg-bg" id="convs-bg" hidden data-act="convs-close"></div>
+<section class="dlg" id="convs" hidden role="dialog" aria-label="Unterhaltungen">
+  <div class="drawer-head"><h2>Unterhaltungen</h2><button class="icon-btn" data-act="convs-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body">
+    <button class="btn conv-new" data-act="conv-new"><svg class="i"><use href="#i-plus"/></svg>Neue Unterhaltung</button>
+    <div class="conv-list" id="conv-list"></div>
+  </div>
+</section>
 <div class="dlg-bg" id="hist-bg" hidden data-act="hist-close"></div>
 <section class="dlg" id="hist" hidden role="dialog" aria-label="Gesprächsverlauf">
   <div class="drawer-head"><h2>Gesprächsverlauf aller Geräte</h2><button class="icon-btn" data-act="hist-close"><svg class="i"><use href="#i-x"/></svg></button></div>
@@ -2802,6 +2825,8 @@ function buildCustomPanel(id) {
 }
 let settings = load("jarvis.settings", DEFAULT_SETTINGS);
 let history = []; try { history = JSON.parse(localStorage.getItem("jarvis.history") || "[]"); } catch {}
+/* Frühere Unterhaltungen (neueste zuerst): [{id, title, ts, msgs}] */
+let convs = []; try { convs = JSON.parse(localStorage.getItem("jarvis.convs") || "[]"); if (!Array.isArray(convs)) convs = []; } catch {}
 /* Einstellungen je Geraet auch auf dem Server speichern (data/devices/<id>.json) */
 const DEVICE_ID = localStorage.getItem("jarvis.device") || (() => {
   const id = (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? "handy-" : "pc-") + Math.random().toString(36).slice(2, 10);
@@ -2833,18 +2858,19 @@ let _prefsTimer = null;
 const pushPrefs = () => {
   clearTimeout(_prefsTimer);
   _prefsTimer = setTimeout(() => fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }).catch(() => {}), 1000);
+    body: JSON.stringify({ layout, settings, history: history.slice(-200), convs }) }).catch(() => {}), 1000);
 };
 const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(layout)); pushPrefs(); };
 const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
 const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200))); pushPrefs(); };
+const saveConvs = () => { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); pushPrefs(); };
 const PREFS_SYNC = (async () => {  // Stand vom Server holen; weicht er ab, einmal neu laden (vor der Start-Sequenz)
   try {
     const r = await fetch("/prefs/" + DEVICE_ID, { cache: "no-store" });
     if (r.status === 404) return pushPrefs();
     if (!r.ok) return;
     const p = await r.json(); let changed = false;
-    for (const k of ["layout", "settings", "history"]) {
+    for (const k of ["layout", "settings", "history", "convs"]) {
       if (p[k] === undefined) continue;
       const v = JSON.stringify(p[k]);
       if (localStorage.getItem("jarvis." + k) !== v) { localStorage.setItem("jarvis." + k, v); changed = true; }
@@ -2855,6 +2881,18 @@ const PREFS_SYNC = (async () => {  // Stand vom Server holen; weicht er ab, einm
 const sessionStart = Date.now();
 // In der App: jeder Start beginnt in der Handy-Ansicht (Neu laden nach Server-Abgleich zählt nicht als Start)
 if (/[?&]app=1/.test(location.search) && !sessionStorage.getItem("jarvis.syncing")) sessionStorage.removeItem("jarvis.pcview");
+/* Start-Aufruf (Widget, Kurzbefehl, Teilen): übersteht das Neuladen nach dem Server-Abgleich.
+   Sonst war nach dem Neuladen z. B. ?act=chatonly weg und es kam die normale Ansicht. */
+const START_QS = (() => {
+  const keys = ["tab", "act", "doc", "text", "shared", "run", "ask"];
+  const q = new URLSearchParams(location.search);
+  if ([...q.keys()].some(k => keys.includes(k))) { sessionStorage.setItem("jarvis.start", location.search); return location.search; }
+  const kept = sessionStorage.getItem("jarvis.syncing") ? sessionStorage.getItem("jarvis.start") : null;
+  sessionStorage.removeItem("jarvis.start");
+  return kept || location.search;
+})();
+/* Chat-Widget: gleich nur die Unterhaltung zeigen, ohne Intro */
+const CHAT_ONLY_START = new URLSearchParams(START_QS).get("act") === "chatonly";
 sessionStorage.removeItem("jarvis.syncing");
 const $ = (s, r = document) => r.querySelector(s);
 
@@ -5279,7 +5317,12 @@ const KG = (() => {
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const act = b.dataset.act;
-  if (act === "clear") jConfirm("Unterhaltung wirklich leeren?", { ok: "Leeren", danger: true }).then(y => { if (y) { history = []; saveHistory(); renderMessages(); } });
+  if (act === "clear") { if (CONV.fresh()) toast("Neue Unterhaltung. Die alte findest du unter Unterhaltungen."); }
+  else if (act === "convs-open") CONV.show(true);
+  else if (act === "convs-close") CONV.show(false);
+  else if (act === "conv-new") { CONV.fresh(); CONV.show(false); }
+  else if (act === "conv-pick") { CONV.pick(+b.dataset.id); CONV.show(false); }
+  else if (act === "conv-del") jConfirm("Diese Unterhaltung aus der Liste löschen? (Im Gesprächsverlauf bleibt sie erhalten.)", { ok: "Löschen", danger: true }).then(y => { if (y) CONV.del(+b.dataset.id); });
   else if (act === "export") {
     const txt = history.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${m.content}`).join("\n\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "text/plain" })); a.download = "jarvis-unterhaltung.txt"; a.click();
@@ -5609,8 +5652,14 @@ new MutationObserver(() => { const s = $("#mem-badge"), d = $("#m-mem-badge"); i
 applyMobileTiles();
 addEventListener("resize", () => applyMobileTiles());
 /* Aufruf über App-Kurzbefehl (lange aufs Symbol drücken) oder "Teilen → Jarvis" */
-const START = new URLSearchParams(location.search);
+const START = new URLSearchParams(START_QS);
 setMobileTab(START.get("tab") === "tiles" ? "tiles" : START.get("tab") === "chat" ? "chat" : sessionStorage.getItem("jarvis.mtab") === "tiles" ? "tiles" : "chat");
+/* Widget "Chat": immer der Startbildschirm (leere Unterhaltung, Begrüßung in der Mitte), ohne Intro.
+   Die bisherige Unterhaltung wandert in die Liste "Unterhaltungen". Antippen des App-Symbols = normaler Jarvis-Modus. */
+if (CHAT_ONLY_START && document.body.classList.contains("mobile")) {
+  setMobileTab("chat"); document.body.classList.add("chatonly", "co-wait");
+  Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
+}
 if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask"].includes(k))) {
   window.history.replaceState(null, "", "/");
   setTimeout(() => {
@@ -5619,7 +5668,7 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
     else if (act === "type") { setMobileTab("chat"); const i = $("#input"); if (i && !i.closest("[hidden]")) i.focus(); }  // Widget "Tippen"
     else if (act === "listen") { if (typeof LISTEN !== "undefined" && LISTEN.toggle) LISTEN.toggle(); }  // Widget "Zuhören"
     else if (act === "cam") { setMobileTab("tiles"); startMedia("cam"); }  // Widget "Kamera"
-    else if (act === "chatonly") { setMobileTab("chat"); document.body.classList.add("chatonly"); coHero(); $("#co-live")?.classList.toggle("on", !!wake.on); }  // Widget "Chat": nur die Unterhaltung
+    else if (act === "chatonly") { $("#co-live")?.classList.toggle("on", !!wake.on); }  // Widget "Chat": schon beim Laden umgeschaltet (s. u.)
     if (START.get("run") && typeof runAct === "function") runAct(START.get("run"));  // Widget-Knopf: Funktion aus ACTS
     if (START.get("ask")) { setMobileTab("chat"); send(START.get("ask")); }  // Widget: Frage direkt stellen
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
@@ -5981,6 +6030,52 @@ async function importHistoryOnce() {
   saveHistory();
   try { const r = await jpost("/j/history", { items: history.filter(m => !m.error && !m.greet) }); if (r.ok) localStorage.setItem("jarvis.histImported", "1"); } catch {}
 }
+/* ---- Mehrere Unterhaltungen: "Leeren"/+ legt die aktuelle in die Liste, nichts geht verloren ---- */
+const CONV = {
+  MAX: 40,
+  real: msgs => (msgs || []).some(m => !m.greet && !m.error),
+  title(msgs) {
+    const u = msgs.find(m => m.role === "user" && m.content) || msgs.find(m => !m.greet && m.content);
+    const t = (u ? u.content : "Unterhaltung").replace(/\s+/g, " ").trim();
+    return t.length > 60 ? t.slice(0, 60) + "…" : t;
+  },
+  archive() {   // aktuelle Unterhaltung in die Liste legen (nur wenn wirklich etwas drin ist)
+    if (!this.real(history)) return false;
+    const msgs = history.slice(-200), js = JSON.stringify(msgs);
+    if (!convs.length || JSON.stringify(convs[0].msgs) !== js) {
+      convs.unshift({ id: Date.now(), title: this.title(msgs), ts: Date.now(), msgs });
+      if (convs.length > this.MAX) convs.length = this.MAX;   // ältere stehen weiter im Gesprächsverlauf (Server)
+    }
+    return true;
+  },
+  fresh() {     // neue, leere Unterhaltung
+    const had = this.archive();
+    history = []; saveHistory(); saveConvs(); renderMessages(); this.render();
+    return had;
+  },
+  pick(id) {
+    const i = convs.findIndex(c => c.id === id); if (i < 0) return;
+    const c = convs.splice(i, 1)[0];
+    this.archive();
+    history = c.msgs || []; saveHistory(); saveConvs(); renderMessages(); this.render();
+  },
+  del(id) { convs = convs.filter(c => c.id !== id); saveConvs(); this.render(); },
+  show(on) {
+    $("#convs").hidden = $("#convs-bg").hidden = !on;
+    if (on) { if (typeof openDrawer === "function") openDrawer(false); this.render(); }
+  },
+  when(ts) {
+    const d = new Date(ts), now = new Date();
+    return d.toDateString() === now.toDateString() ? "Heute " + d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
+      : d.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  },
+  render() {
+    const box = $("#conv-list"); if (!box || $("#convs").hidden) return;
+    const cur = this.real(history) ? `<div class="conv-item cur"><button disabled><b>${escapeHtml(this.title(history))}</b><small>Aktuell · ${history.filter(m => !m.greet).length} Nachrichten</small></button></div>` : "";
+    box.innerHTML = cur + convs.map(c => `<div class="conv-item"><button data-act="conv-pick" data-id="${c.id}"><b>${escapeHtml(c.title || "Unterhaltung")}</b><small>${this.when(c.ts)} · ${(c.msgs || []).filter(m => !m.greet).length} Nachrichten</small></button><button class="conv-del" data-act="conv-del" data-id="${c.id}" title="Aus der Liste löschen">✕</button></div>`).join("")
+      || '<span class="hint">Noch keine früheren Unterhaltungen.</span>';
+  },
+};
 const HIST = {
   timer: null, sel: 0,
   open(on) {
@@ -6473,7 +6568,7 @@ const CORE_FX = (() => {
 /* ================= Start-Sequenz und Begrüßung ================= */
 function bootMode() { const b = settings.boot || "auto"; return b === "auto" ? (isMobileDev() ? "kurz" : "lang") : b; }
 async function runBoot(force) {
-  const mode = force ? "lang" : bootMode();
+  const mode = force ? "lang" : CHAT_ONLY_START ? "aus" : bootMode();
   const el = $("#boot"), log = $("#boot-log");
   let skip = false; const sleep = ms => new Promise(r => setTimeout(r, skip ? 0 : ms));
   const missing = [];
@@ -6535,6 +6630,7 @@ async function startSequence() {
   // (noch dunkler Schirm) statt mitten in der Start-Sequenz, die sonst zweimal läuft.
   if (!sessionStorage.getItem("jarvis.synced")) await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]);
   const missing = await runBoot(false);
+  if (CHAT_ONLY_START) return;   // Chat-Widget: ruhiger Start, nur der Startbildschirm
   const t = TITLE;
   const prefix = bootMode() === "lang" ? (missing.length ? `Systeme bereit, ${t}. Nicht verfügbar: ${missing.join(", ")}.` : "") : "";
   await greet(prefix);
@@ -6586,7 +6682,7 @@ document.addEventListener("click", e => {
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
   else if (act === "boot-test") { openDrawer(false); runBoot(true); }
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape") { CONN.open(false); HIST.open(false); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { CONN.open(false); HIST.open(false); CONV.show(false); } });
 document.addEventListener("submit", async e => {
   if (e.target.id !== "tm-add") return; e.preventDefault();
   const t = $("#tm-input").value.trim(); if (!t) return;
@@ -9594,7 +9690,7 @@ const DS = (() => {
     if (Array.isArray(p.bar)) settings.bar = p.bar.filter(id => ACT(id));
     if (Array.isArray(p.mFav)) settings.mFav = p.mFav.filter(id => ACT(id));
     localStorage.setItem("jarvis.layout", JSON.stringify(layout)); localStorage.setItem("jarvis.settings", JSON.stringify(settings));
-    try { await fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }); } catch {}
+    try { await fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout, settings, history: history.slice(-200), convs }) }); } catch {}
     toast("Vorlage geladen"); setTimeout(() => location.reload(), 400);
   }
   async function renderPresets() {
@@ -9781,7 +9877,9 @@ const SPQ = {
 const HUDCMD = {
   run(a) {
     try {
-      if (a === "chat_leeren") setTimeout(() => { history = []; saveHistory(); renderMessages(); }, 1500);  // Antwort kurz zeigen, dann leer
+      if (a === "chat_leeren") setTimeout(() => CONV.fresh(), 1500);  // Antwort kurz zeigen, dann neue Unterhaltung (alte in der Liste)
+      else if (a === "unterhaltungen") CONV.show(true);
+      else if (a === "unterhaltung_zurueck") setTimeout(() => { if (convs.length) CONV.pick(convs[0].id); }, 1200);
       else if (a === "chat_speichern") document.querySelector('[data-act="export"]')?.click();
       else if (a === "fenster_schliessen") { if (typeof SHOW !== "undefined") SHOW.closeAll(); }
       else if (a === "vollbild_an") enterFullscreen();

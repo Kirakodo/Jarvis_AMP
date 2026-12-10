@@ -25569,7 +25569,10 @@ def _lx_size_from(t: str) -> dict:
 # "Vollbild an", "Lade das HUD neu". Die Antwort traegt {"hud": "<aktion>"}; das Geraet fuehrt sie selbst aus.
 # =====================================================================
 HUD_ACTIONS = {
-    "chat_leeren": ("die Unterhaltung im Chat leeren", "Erledigt, der Chat ist leer."),
+    "chat_leeren": ("die Unterhaltung im Chat leeren bzw. eine neue Unterhaltung beginnen (die alte bleibt in der Liste Unterhaltungen)",
+                    "Erledigt, neue Unterhaltung. Die alte findest du unter Unterhaltungen."),
+    "unterhaltungen": ("die Liste der früheren Unterhaltungen zeigen", "Hier sind deine Unterhaltungen."),
+    "unterhaltung_zurueck": ("zur letzten (vorherigen) Unterhaltung zurückwechseln", "Ich hole die letzte Unterhaltung zurück."),
     "chat_speichern": ("die Unterhaltung als Textdatei speichern", "Die Unterhaltung wird gespeichert."),
     "fenster_schliessen": ("alle offenen Fenster schließen", "Alle Fenster sind zu."),
     "vollbild_an": ("das HUD in den Vollbildmodus schalten", "Vollbild ist an."),
@@ -25586,6 +25589,9 @@ _HUD_RX = [
                                 + r"(?:\s+(?:leer|auf|zurück|frei|sauber|weg))?(?:\s+bitte)?[\s.!]*$", _re.I)),
     ("chat_leeren", _re.compile(_HUD_PRE + _HUD_CHAT + r"\s+(?:leeren|löschen|aufräumen|zurücksetzen|leer machen)(?:\s+bitte)?[\s.!]*$", _re.I)),
     ("chat_leeren", _re.compile(_HUD_PRE + r"(?:fang\w*\s+)?(?:ein\s+)?neues\s+gespräch(?:\s+an|\s+beginnen|\s+starten)?(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("chat_leeren", _re.compile(_HUD_PRE + r"(?:starte?\w*|beginn\w*|mach\w*|öffne\w*)?\s*(?:eine\s+)?neue\s+unterhaltung(?:\s+an|\s+auf|\s+beginnen|\s+starten)?(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("unterhaltungen", _re.compile(_HUD_PRE + r"(?:zeig\w*|öffne\w*|list\w*)\s+(?:mir\s+)?(?:bitte\s+)?(?:meine\s+|die\s+|alle\s+)?(?:alten\s+|früheren\s+|letzten\s+|bisherigen\s+)?(?:unterhaltungen|gespräche|chats)(?:\s+an)?(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("unterhaltung_zurueck", _re.compile(_HUD_PRE + r"(?:(?:hol\w*|bring\w*|öffne\w*|zeig\w*)\s+(?:mir\s+)?(?:die\s+)?(?:letzte|vorherige|alte)\s+(?:unterhaltung|gespräch)(?:\s+zurück|\s+wieder)?|zurück\s+zu(?:r)?\s+(?:der\s+)?(?:letzten|vorherigen|alten)\s+(?:unterhaltung|gespräch))(?:\s+bitte)?[\s.!]*$", _re.I)),
     ("chat_speichern", _re.compile(_HUD_PRE + r"(?:speicher\w*|exportier\w*|sicher\w*)\s+(?:bitte\s+|mal\s+)*" + _HUD_CHAT
                                    + r"(?:\s+(?:als\s+(?:datei|text\w*)|ab))?(?:\s+bitte)?[\s.!]*$", _re.I)),
     ("fenster_schliessen", _re.compile(_HUD_PRE + r"(?:schließ\w*|mach\w*)\s+alle\s+fenster(?:\s+zu)?[\s.!]*$", _re.I)),
