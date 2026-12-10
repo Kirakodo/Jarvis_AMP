@@ -3435,9 +3435,10 @@ const VISION = {
     for (const d of await this.coco.detect(v, 30, 0.3)) obs.push({ bbox: d.bbox, class: d.class, score: d.score, fine: false });
     if (W >= 320 && H >= 240) {
       if (!st.tiles || st.tiles.W !== W || st.tiles.H !== H) st.tiles = { W, H, list: this.tilesFor(W, H), i: 0 };
-      const T = st.tiles, n = this.cocoBig ? 1 : 2;  // je Bild 1–2 Ausschnitte, reihum
+      const T = st.tiles, n = 2;  // je Bild 2 Ausschnitte, reihum
       for (let k = 0; k < n; k++) {
         const [tx, ty, tw, th] = T.list[T.i]; T.i = (T.i + 1) % T.list.length;
+        T.done = (T.done || 0) + 1; if (T.done % T.list.length === 0) { if (T.t0) T.cycle = now - T.t0; T.t0 = now; }  // Dauer eines Durchlaufs
         const c = document.createElement("canvas"), sc = Math.max(1, 480 / Math.max(tw, th));
         c.width = Math.round(tw * sc); c.height = Math.round(th * sc); c.getContext("2d").drawImage(v, tx, ty, tw, th, 0, 0, c.width, c.height);
         for (const d of await this.coco.detect(c, 20, 0.35)) {
@@ -3458,9 +3459,11 @@ const VISION = {
         r.bbox = r.bbox.map((q, i) => q * (1 - a) + o.bbox[i] * a); r.score = Math.max(o.score, r.score * .9); r.n++; r.last = now; r.seen = now; r.fine = r.fine && o.fine; }
       else if (!st.tr.some(r => r.class === o.class && r.seen === now && this.iou(r.bbox, o.bbox) > .3)) st.tr.push({ ...o, n: 1, first: now, last: now, seen: now });
     }
-    st.tr = st.tr.filter(t => now - t.last < (t.fine ? 4000 : 1200)).slice(-80);
-    // Anzeigen: sicher (ganzes Bild ≥ 50 %) sofort, sonst erst wenn wiedergesehen
-    const out = st.tr.filter(t => t.fine ? (t.n >= 2 && t.score >= 0.5) : (t.score >= 0.5 || (t.n >= 2 && t.score >= 0.38)));
+    // Ein Durchlauf aller Ausschnitte dauert je nach Gerät mehrere Sekunden: Feinsuch-Treffer so lange halten
+    const fineTtl = Math.max(4000, ((st.tiles && st.tiles.cycle) || 0) * 1.3);
+    st.tr = st.tr.filter(t => now - t.last < (t.fine ? fineTtl : 1200)).slice(-80);
+    // Anzeigen: sicher sofort (ganzes Bild ≥ 50 %, Ausschnitt ≥ 60 %), sonst erst wenn wiedergesehen
+    const out = st.tr.filter(t => t.fine ? (t.score >= 0.6 || (t.n >= 2 && t.score >= 0.45)) : (t.score >= 0.5 || (t.n >= 2 && t.score >= 0.38)));
     const keep = [];
     for (const t of out.sort((a, b) => b.score - a.score)) if (!keep.some(k => k.class === t.class && this.iou(k.bbox, t.bbox) > .45)) keep.push(t);
     return keep.map(t => ({ bbox: t.bbox, class: t.class, score: t.score }));
@@ -3469,19 +3472,23 @@ const VISION = {
      Langsamer als die Live-Erkennung, kennt aber alles (Mülleimer, Getränkedosen, Monitor …). Läuft reihum alle paar Sekunden. */
   ki: { on: localStorage.getItem("vis-ki") === "1", info: null },
   async kiInfo() {
-    if (this.ki.info) return this.ki.info;
+    // ohne lokales Modell jede Minute neu fragen (es kann gerade geladen werden)
+    if (this.ki.info && (this.ki.info.local || Date.now() - this.ki.infoT < (this.ki.info.pulling != null ? 15000 : 60000))) return this.ki.info;
+    this.ki.infoT = Date.now();
     try { this.ki.info = await (await fetch("/j/vision/scan")).json(); } catch { this.ki.info = { local: "", external: false }; }
+    if (this.ki.info.pulling != null && this.ki.on) this.status(`KI-Blick: Bild-Modell wird geladen (${this.ki.info.pulling} %) …`);
     if (localStorage.getItem("vis-ki") === null && this.ki.info.local) this.ki.on = true;  // mit lokalem Bild-Modell von selbst an
     this.buttons(); return this.ki.info;
   },
   kiSet(on) {
     this.ki.on = on; localStorage.setItem("vis-ki", on ? "1" : "0"); this.buttons();
-    if (on) this.kiInfo().then(i => { if (!i.local && !i.external) toast("KI-Blick braucht ein Bild-Modell (Einstellungen: lokales Bild-Modell oder externe KI)");
+    if (on) this.kiInfo().then(i => { if (!i.local && i.pulling != null) toast(`Das Bild-Modell wird gerade geladen (${i.pulling} %). Danach startet der KI-Blick von selbst.`);
+      else if (!i.local && !i.external) toast("KI-Blick braucht ein Bild-Modell (Einstellungen: lokales Bild-Modell oder externe KI)");
       else if (!i.local) toast("KI-Blick nutzt die externe KI (alle 30 s). Mit lokalem Bild-Modell geht es öfter und kostenlos."); });
   },
   kiTick(v, st, force = false) {
     if (!(this.ki.on || force) || st.kiBusy || (this._kiRun && !force)) return null;
-    const info = this.ki.info; if (!info) { this.kiInfo(); return null; }
+    const info = this.ki.info; if (!info || (!info.local && Date.now() - (this.ki.infoT || 0) > 15000)) this.kiInfo(); if (!info) return null;
     if (!info.local && !info.external) return null;
     const every = info.local ? Math.max(4000, (st.ki?.took || 0) * 1.5) : 30000;  // lokal auf CPU langsam: Pausen dazwischen lassen
     if (!force && Date.now() - (st.kiT || 0) < every) return null;
