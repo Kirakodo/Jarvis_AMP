@@ -1112,6 +1112,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .attach-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; border-top: 1px solid var(--line); }
   .attach-bar[hidden] { display: none; }
   .attach-bar + .composer { border-top: none; }
+  .offline-bar { padding: 6px 12px; font-size: 12px; line-height: 1.4; color: #ffd0d0; background: rgba(255, 77, 77, .08); border-top: 1px solid rgba(255, 77, 77, .35); }
+  .offline-bar b { color: #ff8080; letter-spacing: .06em; }
+  .offline-bar button { font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; padding: 0 2px; }
+  .offline-bar + .composer { border-top: none; }
+  body.mobile.chatonly .offline-bar { margin: 0 12px 6px; border-radius: 10px; border: 1px solid rgba(255, 77, 77, .35); }
+  .msg.queued .meta { color: #ffb547; }
   .att-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 3px 4px 3px 9px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--accent-dim); font-size: 12px; color: var(--text); }
   .att-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .att-chip.busy span::after { content: " …"; color: var(--muted); }
@@ -1834,6 +1840,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     </div>
     <div class="messages" id="messages"></div>
     <div class="attach-bar" id="attach-bar" hidden></div>
+    <div class="offline-bar" id="offline-bar" hidden></div>
     <div class="composer">
       <button class="co-in co-plus" data-act="task-pick" title="Dateien anhängen"><svg class="i"><use href="#i-plus"/></svg></button>
       <textarea id="input" placeholder="Nachricht an Jarvis…" title="Enter senden, Shift+Enter neue Zeile"></textarea>
@@ -3918,8 +3925,8 @@ function renderMarkdown(src) {
   return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${blocks[i]}</code></pre>`);
 }
 function msgEl(m) {
-  const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "") + (m.greet ? " greet" : "");
-  el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${m.via ? " · " + escapeHtml(m.via) : ""}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
+  const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "") + (m.greet ? " greet" : "") + (m.queued ? " queued" : "");
+  el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${m.via ? " · " + escapeHtml(m.via) : ""}${m.queued ? " · ⏳ wartet auf Verbindung" : ""}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
   el.querySelector(".content").innerHTML = m.role === "user" ? escapeHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
   if (m.files && m.files.length) el.querySelector(".content").insertAdjacentHTML("beforeend", `<div class="att-hint">📎 ${m.files.map(f => escapeHtml(f.name)).join(", ")}</div>`);
   if (m.task && typeof THOUGHTS !== "undefined") el.insertBefore(THOUGHTS.box(m.task, false), el.firstChild);
@@ -3972,9 +3979,12 @@ async function send(text, opts = {}) {
   lastVoice = !!opts.voice;
   stopSpeaking(); wake.pause();
   const input = $("#input"); if (input) { input.value = ""; autoGrow(); }
-  const userMsg = { role: "user", content: text, time: nowTime() };
+  const userMsg = opts.queued || { role: "user", content: text, time: nowTime() };  // queued: wartende Nachricht aus dem Offline-Chat
   if (att) userMsg.files = att.map(f => ({ id: f.id, name: f.name }));
-  history.push(userMsg); saveHistory(); renderMessages(); sfx("send");
+  if (!history.includes(userMsg)) history.push(userMsg);
+  saveHistory(); renderMessages(); if (!opts.queued) sfx("send");
+  // Ohne Verbindung: direkt im Gerät antworten oder für später merken
+  if (typeof OFFLINE !== "undefined" && !att && OFFLINE.down()) { OFFLINE.handle(text, userMsg); return; }
   if (typeof mirrorMsg !== "undefined") mirrorMsg(userMsg);
   // Gedanken: Dateien angehängt oder große Aufgabe -> in Teilschritte zerlegen und parallel abarbeiten
   if (typeof THOUGHTS !== "undefined" && (att || (THOUGHTS.likely(text) && !LINKS.find(text).length))) {
@@ -4044,6 +4054,7 @@ async function send(text, opts = {}) {
     if (settings.voice) speak(bot.content); else { miniPush({ text: bot.content }); setCore(""); if (lastVoice) startFollowup(); }
   } catch (e) {
     if (e.name === "AbortError") { if (bot.content) { history.push(bot); saveHistory(); } renderMessages(); setCore("", "Abgebrochen"); }
+    else if (typeof OFFLINE !== "undefined" && await OFFLINE.check()) { el.remove(); OFFLINE.handle(text, userMsg); }  // Verbindung weg: Frage wartet
     else { sfx("error"); const ok = await checkHealth(); history.push({ role: "assistant", error: true, content: ok ? "Fehler: " + e.message : "Ich erreiche den Jarvis-Server gerade nicht. Läuft OpenJarvis?", time: nowTime() }); saveHistory(); renderMessages(); setCore("", "Fehler"); }
   } finally {
     abortCtl = null; setSendState(false);
@@ -4362,7 +4373,10 @@ async function toggleMic() {
       dlog("mic-knopf", { text, bytes: recChunks.reduce((n, c) => n + c.size, 0) });
       if (!text) { setCore("", "Nichts verstanden"); wake.resumeAfterSpeech(); return; }
       if (settings.autosend) send(text, { voice: true }); else { const i = $("#input"); if (i) { i.value = text; i.focus(); autoGrow(); } setCore(""); wake.resumeAfterSpeech(); }
-    } catch (e) { setCore("", "Spracherkennung fehlgeschlagen"); toast("Spracherkennung fehlgeschlagen"); wake.resumeAfterSpeech(); }
+    } catch (e) {
+      const off = typeof OFFLINE !== "undefined" && OFFLINE.down();
+      setCore("", "Spracherkennung fehlgeschlagen"); toast(off ? "Ohne Verbindung keine Spracherkennung. Bitte tippen." : "Spracherkennung fehlgeschlagen"); wake.resumeAfterSpeech();
+    }
   };
   recorder.start(); $("#btn-mic")?.classList.add("rec"); sfx("listen"); setCore("listening", "Hört zu… (nochmal klicken zum Beenden)");
 }
@@ -9980,6 +9994,205 @@ window.addEventListener("offline", () => STATUS.apply());
 window.addEventListener("online", async () => { try { await poll(); checkHealth(); } catch {} STATUS.apply(); });
 setInterval(() => STATUS.apply(), 2000);
 { const _al = applyLook; applyLook = function () { _al(); STATUS.apply(); }; }
+
+/* ================= Offline-Chat =================
+   Ohne Verbindung zum Jarvis-Server bleibt der Chat teilweise nutzbar (Handy, PC, App):
+   - Antworten direkt aus dem Gerät: Uhrzeit, Datum, Rechnen, Timer, Verlauf durchsuchen, Notizen und Gedächtnis
+     (davon liegt eine Kopie auf dem Gerät, die online alle 10 Minuten aufgefrischt wird)
+   - alles andere (auch "Notiz: …", "Erinnere mich …") wartet in einer Warteschlange und geht automatisch raus,
+     sobald die Verbindung wieder da ist. Auch offline Beantwortetes landet danach im Verlauf auf dem Server (Gehirn).
+   - Mit Service Worker (/sw.js) startet die Oberfläche auch ohne Verbindung; die Android-App hat dafür eine eigene Kopie. */
+const OFFLINE = {
+  Q: "jarvis.offlineQueue", MEM: "jarvis.offlineMem", NOTES: "jarvis.offlineNotes",
+  queue: [], flushing: false, cachedAt: 0, page: /[?&]offline=1\b/.test(location.search),
+  init() {
+    try { this.queue = JSON.parse(localStorage.getItem(this.Q) || "[]"); } catch { this.queue = []; }
+    this.cachedAt = +localStorage.getItem("jarvis.offlineAt") || 0;
+    if ("serviceWorker" in navigator && window.isSecureContext && !this.page) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  },
+  saveQ() { try { localStorage.setItem(this.Q, JSON.stringify(this.queue.slice(-60))); } catch {} },
+  down() { return !navigator.onLine || this.page && !J.ok || (J.polled || Date.now() - STATUS.since > 6000) && !J.ok; },
+  async check() { if (navigator.onLine) { try { await poll(); } catch {} } return this.down(); },
+  load(k) { try { return JSON.parse(localStorage.getItem(k) || "[]"); } catch { return []; } },
+
+  /* Kopie von Gedächtnis und Notizen fürs Gerät (nur online) */
+  async cache(force) {
+    if (!J.ok || (!force && Date.now() - this.cachedAt < 10 * 60e3)) return;
+    this.cachedAt = Date.now(); localStorage.setItem("jarvis.offlineAt", String(this.cachedAt));
+    try {
+      const j = await (await fetch("/j/mem?limit=500", { cache: "no-store" })).json();
+      if (Array.isArray(j.facts)) localStorage.setItem(this.MEM, JSON.stringify(j.facts.map(f => ({ t: String(f.text || "").slice(0, 400), k: f.kind || "", ts: f.ts || 0 }))));
+    } catch {}
+    try {
+      const j = await (await fetch("/j/notes", { cache: "no-store" })).json();
+      if (Array.isArray(j.notes)) localStorage.setItem(this.NOTES, JSON.stringify(j.notes.slice(0, 300).map(n => ({ t: String(n.text || "").slice(0, 300), k: n.kind || "note", due: n.due || null }))));
+    } catch {}
+  },
+
+  /* Antwort im Chat zeigen und sprechen (wie showAnswer, aber ohne Server) */
+  reply(text) {
+    const m = { role: "assistant", content: text, time: nowTime(), via: "offline" };
+    history.push(m); saveHistory(); renderMessages(); sfx("reply");
+    if (settings.voice) speak(text); else { miniPush({ text }); setCore(""); wake.resumeAfterSpeech(); if (lastVoice) startFollowup(); }
+    return m;
+  },
+  enqueue(text, m, answer) {
+    m.qid = m.qid || Date.now().toString(36) + Math.random().toString(36).slice(2, 6); m.ts = m.ts || Date.now() / 1000;
+    if (!answer) m.queued = true;
+    if (!this.queue.some(q => q.id === m.qid)) this.queue.push({ id: m.qid, text, ts: m.ts, answer: answer || "" });
+    this.saveQ(); saveHistory(); this.ui();
+  },
+  handle(text, m) {
+    const a = this.local(text);
+    if (a && !a.queue) { const b = this.reply(a); this.enqueue(text, m, b.content); return; }  // nur noch in den Verlauf auf dem Server
+    this.enqueue(text, m); renderMessages();
+    if (a) { this.reply(a.say); return; }
+    const hits = this.recall(text), n = this.queue.filter(q => !q.answer).length;
+    this.reply("Ich bin gerade ohne Verbindung zum Server. Deine Nachricht ist gespeichert und geht automatisch raus, sobald ich wieder verbunden bin" + (n > 1 ? ` (${n} warten)` : "") + "."
+      + (hits.length ? "\n\nAus meinem Gedächtnis passt vielleicht:\n" + hits.map(h => "- " + h).join("\n") : ""));
+  },
+
+  /* Was ohne Server geht */
+  local(raw) {
+    const t = raw.trim().replace(/^(hey\s+|ok\s+)?jarvis[\s,.:!]*/i, "").trim(), l = t.toLowerCase();
+    const d = new Date();
+    if (/(was|welche).*(offline|ohne (internet|verbindung|netz))|offline.*(hilfe|kannst|geht|funktion)/i.test(l))
+      return "Ohne Verbindung kann ich: Uhrzeit und Datum sagen, rechnen (z. B. „12,5 * 4“), Timer stellen („Timer 10 Minuten“), im Chat-Verlauf suchen („Suche im Verlauf Urlaub“), "
+        + "deine Notizen zeigen und in meinem Gedächtnis nachsehen („Was weißt du über …“). Alles andere merke ich mir und schicke es, sobald die Verbindung wieder da ist. "
+        + "„Zeig die Warteschlange“ zeigt, was noch wartet.";
+    if (/\b(warteschlange|wartende\w*|was wartet)\b/.test(l)) {
+      const w = this.queue.filter(q => !q.answer);
+      if (/(lösch|leer|verwirf|vergiss|abbrech)/.test(l)) {
+        w.forEach(q => { const h = history.find(x => x.qid === q.id); if (h) delete h.queued; });
+        this.queue = this.queue.filter(q => q.answer); this.saveQ(); saveHistory(); renderMessages(); this.ui();
+        return w.length ? `Erledigt, ${w.length} wartende Nachricht${w.length > 1 ? "en" : ""} verworfen.` : "Es wartet nichts.";
+      }
+      return w.length ? "Diese Nachrichten warten auf die Verbindung:\n" + w.map(q => "- " + q.text.slice(0, 120)).join("\n") : "Es wartet nichts, alles ist beim Server angekommen.";
+    }
+    const kurz = l.length < 60;  // nur kurze Fragen, "ändere das Datum vom Termin" wartet auf den Server
+    if (kurz && /\b(wie ?spät|uhrzeit|wie viel uhr|wieviel uhr)\b/.test(l)) return `Es ist ${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr.`;
+    if (kurz && /\b(datum|wochentag|der wievielte|welche[rn]? tag|welchen tag)\b/.test(l)) {
+      const o = { weekday: "long", day: "numeric", month: "long", year: "numeric" };
+      if (/morgen/.test(l) && !/heute/.test(l)) { d.setDate(d.getDate() + 1); return `Morgen ist ${d.toLocaleDateString("de-DE", o)}.`; }
+      return `Heute ist ${d.toLocaleDateString("de-DE", o)}.`;
+    }
+    const tm = l.match(/\b(timer|countdown|wecker in|stell\w*\s.*\bin)\b.*?(\d+(?:[.,]\d+)?|eine?n?|zwei|drei|vier|fünf|zehn|fünfzehn|zwanzig|dreißig|halbe?)\s*(sekunden?|sek|s|minuten?|min|stunden?|std|h)\b/);
+    if (tm && /timer|countdown/.test(l)) return this.timer(tm[2], tm[3], t);
+    const calc = this.calc(l);
+    if (calc !== null) return calc;
+    if (/\b(such\w*|find\w*)\b.*\b(verlauf|chat|unterhaltung)\b|\bwas (habe|hab) ich\b.*\b(gesagt|geschrieben|gefragt)\b/.test(l)) {
+      const words = this.words(l.replace(/\b(such\w*|find\w*|im|in|dem|den|verlauf|chat|unterhaltung|was|habe|hab|ich|gesagt|geschrieben|gefragt|über|zu|von|nach)\b/g, " "));
+      if (!words.length) return "Wonach soll ich im Verlauf suchen?";
+      const hits = history.filter(x => !x.greet && !x.error && x.content && this.score(x.content.toLowerCase(), words) >= Math.min(2, words.length)).slice(-6);
+      return hits.length ? "Im Verlauf auf diesem Gerät gefunden:\n" + hits.map(x => `- ${x.time || ""} ${x.role === "user" ? "Du" : "Jarvis"}: ${x.content.replace(/\s+/g, " ").slice(0, 140)}`).join("\n")
+        : "Dazu finde ich im Verlauf auf diesem Gerät nichts.";
+    }
+    if (/\b(zeig\w*|meine|liste|welche|was steht)\b.*\b(notizen|aufgaben|todos?|einkaufsliste)\b/.test(l)) {
+      const ns = this.load(this.NOTES), task = /aufgabe|todo/.test(l);
+      const list = ns.filter(n => !task || n.k === "task").slice(0, 12);
+      return list.length ? (task ? "Deine offenen Aufgaben" : "Deine Notizen") + " (Stand der letzten Verbindung):\n" + list.map(n => "- " + n.t).join("\n")
+        : "Ich habe keine Notizen auf diesem Gerät gespeichert. Sobald ich verbunden bin, hole ich sie.";
+    }
+    if (/^(notiz|notiere|merk dir|merke dir|schreib\w* auf|neue aufgabe|aufgabe|erinner\w*|weck\w*)\b/.test(l)) {
+      if (/^(notiz|notiere|merk|schreib|neue aufgabe|aufgabe)/.test(l)) {
+        const ns = this.load(this.NOTES); ns.unshift({ t: t.replace(/^(notiz|notiere|merke? dir|schreib\w* auf|neue aufgabe|aufgabe)\s*:?\s*/i, ""), k: /aufgabe/.test(l) ? "task" : "note" });
+        try { localStorage.setItem(this.NOTES, JSON.stringify(ns.slice(0, 300))); } catch {}
+        return { queue: true, say: "Notiert. Auf dem Server speichere ich es, sobald die Verbindung wieder da ist." };
+      }
+      return { queue: true, say: "Verstanden. Ich trage das ein, sobald die Verbindung zum Server wieder da ist." };
+    }
+    if (/\b(was weißt du (über|von|zu)|weißt du (noch|was)|erinner\w* dich|wer ist|wo ist|wann ist|was ist mein|wie heißt)\b/.test(l)) {
+      const hits = this.recall(l);
+      if (hits.length) return "Aus meinem Gedächtnis (Stand der letzten Verbindung):\n" + hits.map(h => "- " + h).join("\n");
+    }
+    return null;
+  },
+
+  /* Rechnen ohne eval: + - * / ^ % Klammern, deutsche Wörter */
+  calc(l) {
+    let e = l.replace(/^(was|wie ?viel)\s+(ist|sind|ergibt|macht)\s+|^(rechne|berechne)\s*:?\s*/, "").replace(/[?=!]\s*$/, "").trim();
+    e = e.replace(/(\d+(?:[.,]\d+)?)\s*prozent von\s*/g, "$1/100*").replace(/\bwurzel aus\s*/g, "√")
+      .replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-").replace(/\b(mal|x)\b|×/g, "*").replace(/\b(geteilt durch|durch)\b|÷/g, "/").replace(/\bhoch\b/g, "^")
+      .replace(/(\d)\.(\d{3})(?!\d)/g, "$1$2").replace(/,/g, ".").replace(/\s+/g, "");
+    if (!/^[-+*/^%().\d√]+$/.test(e) || !/\d/.test(e) || !/[-+*/^%√]/.test(e.replace(/^-/, ""))) return null;
+    let i = 0;
+    const num = () => { const m = e.slice(i).match(/^\d+(\.\d+)?|^\.\d+/); if (!m) throw 0; i += m[0].length; return +m[0]; };
+    const atom = () => {
+      if (e[i] === "-") { i++; return -atom(); } if (e[i] === "+") { i++; return atom(); }
+      if (e[i] === "√") { i++; return Math.sqrt(atom()); }
+      if (e[i] === "(") { i++; const v = sum(); if (e[i++] !== ")") throw 0; return v; }
+      let v = num(); if (e[i] === "%") { i++; v /= 100; } return v;
+    };
+    const pow = () => { const b = atom(); if (e[i] === "^") { i++; return Math.pow(b, pow()); } return b; };
+    const prod = () => { let v = pow(); while (e[i] === "*" || e[i] === "/") { const o = e[i++], r = pow(); v = o === "*" ? v * r : v / r; } return v; };
+    const sum = () => { let v = prod(); while (e[i] === "+" || e[i] === "-") { const o = e[i++], r = prod(); v = o === "+" ? v + r : v - r; } return v; };
+    try { const v = sum(); if (i !== e.length || !isFinite(v)) return null;
+      return "Das ergibt " + (+v.toPrecision(12)).toLocaleString("de-DE", { maximumFractionDigits: 10 }) + "."; } catch { return null; }
+  },
+
+  timer(n, unit, text) {
+    const W = { ein: 1, eine: 1, einen: 1, zwei: 2, drei: 3, vier: 4, "fünf": 5, zehn: 10, "fünfzehn": 15, zwanzig: 20, "dreißig": 30, halb: .5, halbe: .5 };
+    const v = W[n] ?? parseFloat(String(n).replace(",", ".")); if (!(v > 0)) return null;
+    const secs = Math.round(v * (/^(s|sek)/.test(unit) ? 1 : /^(h|std|stunde)/.test(unit) ? 3600 : 60));
+    const label = (text.match(/\bfür\s+(.{2,40})$/i) || [])[1] || "";
+    const id = "off-" + Date.now(), due = Date.now() / 1000 + secs;
+    J.items.push({ id, kind: "timer", due, text: label, state: "set" }); renderTimers();
+    setTimeout(() => { J.items = J.items.filter(x => x.id !== id); renderTimers(); RING.start({ id, kind: "timer", due, text: label }); }, secs * 1000);
+    const dauer = secs < 60 ? secs + " Sekunden" : secs % 3600 === 0 ? (secs / 3600) + (secs === 3600 ? " Stunde" : " Stunden") : Math.round(secs / 6) / 10 + (secs === 60 ? " Minute" : " Minuten");
+    return `Timer läuft: ${dauer}${label ? " für " + label : ""}. Ohne Verbindung klingelt er nur auf diesem Gerät, lass Jarvis also offen.`;
+  },
+
+  STOP: new Set("der die das den dem des ein eine einen einem einer und oder aber ist sind war hat habe ich du er sie es wir ihr mir mich dir dich mein meine meinen meinem meiner dein deine deinen welche welcher welchen welches habe hast gibt was wer wie wo wann warum weißt über von zu mit für auf aus bei im in an noch mal bitte jarvis kannst sag mir".split(" ")),
+  words(l) { return [...new Set(l.toLowerCase().split(/[^a-zäöüß0-9]+/).filter(w => w.length >= 3 && !this.STOP.has(w)))].slice(0, 8); },
+  score(txt, words) { return words.reduce((n, w) => n + (txt.includes(w.length > 5 ? w.slice(0, w.length - 1) : w) ? 1 : 0), 0); },
+  recall(q) {
+    const words = this.words(q); if (!words.length) return [];
+    const need = words.length >= 3 ? 2 : 1, all = [...this.load(this.MEM), ...this.load(this.NOTES).map(n => ({ t: n.t }))];
+    return all.map(f => ({ t: f.t, s: this.score(f.t.toLowerCase(), words) })).filter(f => f.s >= need)
+      .sort((a, b) => b.s - a.s).slice(0, 4).map(f => f.t.replace(/\s+/g, " ").slice(0, 220));
+  },
+
+  /* Verbindung wieder da: Wartendes der Reihe nach senden, Offline-Antworten in den Server-Verlauf */
+  async flush() {
+    if (this.flushing || !this.queue.length || this.down() || abortCtl || (typeof LISTEN !== "undefined" && LISTEN.on)) return;
+    this.flushing = true;
+    const n = this.queue.filter(q => !q.answer).length;
+    if (n) toast(`Verbindung wieder da. Ich sende ${n} wartende Nachricht${n > 1 ? "en" : ""}.`);
+    try {
+      while (this.queue.length && !this.down()) {
+        const q = this.queue.shift(); this.saveQ();
+        const m = history.find(x => x.qid === q.id) || { role: "user", content: q.text, time: new Date(q.ts * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }), ts: q.ts };
+        delete m.queued;
+        if (q.answer) {  // offline beantwortet: nur in den gemeinsamen Verlauf (Gehirn) übernehmen
+          jpost("/j/history", { items: [{ role: "user", content: q.text, ts: q.ts }, { role: "assistant", content: q.answer, ts: q.ts + 1 }] }).catch(() => {});
+          saveHistory(); continue;
+        }
+        while (abortCtl || isSpeaking()) await new Promise(r => setTimeout(r, 500));
+        await send(q.text, { queued: m });
+        while (abortCtl || isSpeaking()) await new Promise(r => setTimeout(r, 500));
+      }
+    } finally { this.flushing = false; saveHistory(); renderMessages(); this.ui(); }
+  },
+
+  ui() {
+    const bar = $("#offline-bar"), off = this.down(), w = this.queue.filter(q => !q.answer).length;
+    if (bar) {
+      bar.hidden = !off && !w;
+      const html = off ? `<b>OFFLINE</b> · Uhrzeit, Rechnen, Timer, Verlauf, Notizen und Gedächtnis gehen direkt. Anderes wartet${w ? ` (${w})` : ""} und geht automatisch raus. <button data-off="help">Was geht?</button>`
+        : `Verbindung wieder da · sende ${w} wartende Nachricht${w > 1 ? "en" : ""}…`;
+      if (bar._h !== html) { bar._h = html; bar.innerHTML = html; }
+    }
+    const inp = $("#input"); if (inp) inp.placeholder = off ? "Offline: Nachricht an Jarvis…" : "Nachricht an Jarvis…";
+  },
+  tick() {
+    this.ui();
+    if (this.page && J.ok) { location.replace("/?app=1"); return; }  // App-Kopie: Server wieder da -> echte Oberfläche laden
+    if (!this.down()) { this.flush(); this.cache(); }
+  },
+};
+OFFLINE.init();
+document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-off=help]")) send("Was geht offline?"); });
+{ const _ap = STATUS.apply.bind(STATUS); STATUS.apply = function () { _ap(); OFFLINE.tick(); }; }
 
 /* ---- Designer: Status-Farben ---- */
 function syncStatusUI() {
