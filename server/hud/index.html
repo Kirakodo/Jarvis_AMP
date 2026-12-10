@@ -2465,7 +2465,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
       <div id="g-code-box" hidden style="margin-top:8px">
-        <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/?…) und füge sie hier ein:</label>
+        <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
         <input type="text" id="g-code" placeholder="http://127.0.0.1:53682/?state=…&amp;code=…">
         <div class="conn-actions"><button class="small-btn" data-act="g-code">Übernehmen</button></div>
       </div>
@@ -2516,7 +2516,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="sp-load">Geräte prüfen</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
       <div id="sp-code-box" hidden style="margin-top:8px">
-        <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/callback?…) und füge sie hier ein:</label>
+        <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/callback?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
         <input type="text" id="sp-code" placeholder="http://127.0.0.1:53682/callback?code=…&amp;state=…">
         <div class="conn-actions"><button class="small-btn" data-act="sp-code">Übernehmen</button></div>
       </div>
@@ -2526,7 +2526,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Öffne <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, mit deinem Spotify-Konto anmelden, Nutzungsbedingungen bestätigen.</li>
         <li>„Create app“: Name „Jarvis“, Beschreibung „Jarvis“, bei „Redirect URIs“ genau <b style="user-select:all">http://127.0.0.1:53682/callback</b> eintragen und „Add“ klicken. Bei „Which API/SDKs“ „Web API“ ankreuzen. Speichern.</li>
         <li>In der App auf „Settings“: die „Client ID“ kopieren, oben einfügen, „Speichern“. Den Client Secret brauchst du nicht.</li>
-        <li>„Mit Spotify verbinden…“ klicken, anmelden, „Zustimmen“. Der Browser zeigt danach „Seite nicht erreichbar“: die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“.</li>
+        <li>„Mit Spotify verbinden…“ klicken (oder zu Jarvis sagen „Verbinde Spotify“), anmelden, „Zustimmen“. Der Browser zeigt danach „Seite nicht erreichbar“: die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“. Am Handy: in Chrome ⋮ → Teilen → Jarvis, oder die Adresse in den Jarvis-Chat einfügen.</li>
         <li>Sagen: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Stellst du unter Werkzeuge → Einstellungen „Musik am PC über“ auf Spotify, reicht „Spiel …“.</li>
         <li>Ist kein Spotify-Gerät an, öffnet Jarvis Spotify am PC. Handy und Lautsprecher gehen, wenn dort Spotify offen ist.</li></ol></details>
     </div>
@@ -5869,6 +5869,7 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
     if (START.get("doc")) DOC.open(START.get("doc"));
     const txt = START.get("text");
+    if (txt && /(127\.0\.0\.1|localhost):53682\S*(code|error)=/i.test(txt)) { setMobileTab("chat"); send(txt); return; }  // Spotify/Google-Anmeldung aus Chrome geteilt
     const shLinks = txt && START.get("doc") ? [] : LINKS.find(txt);
     if (shLinks.length) { LINKS.many(shLinks, true, "geteilt"); }
     else if (txt) { setMobileTab("chat"); const i = $("#input"); if (i) { i.value = txt; i.dispatchEvent(new Event("input")); i.focus(); } toast("Geteilter Text steht im Eingabefeld"); }
@@ -8169,7 +8170,8 @@ setTimeout(() => TASKS.load(), 4000);
 /* ---------- Links: Webseite, Datei-Link oder Video wie ein Dokument ---------- */
 const LINK_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/gi;
 const LINKS = {
-  find(text) { return [...new Set(String(text || "").match(LINK_RE) || [])].slice(0, 5); },
+  // Anmelde-Adressen (127.0.0.1:53682, Spotify/Google) nicht einlesen: die löst der Server ein
+  find(text) { return [...new Set(String(text || "").match(LINK_RE) || [])].filter(u => !/^https?:\/\/(127\.0\.0\.1|localhost):53682/i.test(u)).slice(0, 5); },
   async add(url, origin = "link") {
     try {
       const r = await jpost("/j/files/url", { url, origin }); const j = await r.json().catch(() => ({}));

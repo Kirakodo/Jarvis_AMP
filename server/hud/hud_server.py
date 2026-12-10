@@ -4415,14 +4415,20 @@ async def google_code(request: Request):
         raw = str((await request.json()).get("url", "")).strip()
     except Exception:
         raw = ""
+    return JSONResponse(await _google_code_finish(raw))
+
+
+async def _google_code_finish(raw: str) -> dict:
+    """Adresse (oder nur Code) nach der Google-Anmeldung einlösen. Auch aus dem Chat (am Handy eingefügt)."""
+    raw = (raw or "").strip()
     qs = _parse_qs(_urlparse(raw).query) if "code=" in raw else {"code": [raw]}
     code = (qs.get("code") or [""])[0]
     if qs.get("error"):
-        return JSONResponse({"ok": False, "msg": f"Google meldet: {qs['error'][0]}"})
+        return {"ok": False, "msg": f"Google meldet: {qs['error'][0]}"}
     if not code or not _oauth_state or time.time() - _oauth_state.get("t", 0) > 1800:
-        return JSONResponse({"ok": False, "msg": "Kein Code gefunden oder Anmeldung abgelaufen. Bitte neu starten."})
+        return {"ok": False, "msg": "Kein Code gefunden oder Anmeldung abgelaufen. Bitte neu starten."}
     if qs.get("state") and qs["state"][0] != _oauth_state.get("state"):
-        return JSONResponse({"ok": False, "msg": "Die Adresse gehört nicht zu dieser Anmeldung. Bitte neu starten."})
+        return {"ok": False, "msg": "Die Adresse gehört nicht zu dieser Anmeldung. Bitte neu starten."}
     s = _secrets_load()
     async with httpx.AsyncClient(timeout=20.0) as c:
         r = await c.post(GOOGLE_TOKEN, data={"code": code, "client_id": s.get("gcal_client_id"), "client_secret": s.get("gcal_client_secret"),
@@ -4430,13 +4436,13 @@ async def google_code(request: Request):
                                              "code_verifier": _oauth_state.get("verifier", "")})
     j = r.json() if r.content else {}
     if r.status_code != 200 or not j.get("refresh_token"):
-        return JSONResponse({"ok": False, "msg": f"Anmeldung fehlgeschlagen: {j.get('error_description') or j.get('error') or r.status_code}"})
+        return {"ok": False, "msg": f"Anmeldung fehlgeschlagen: {j.get('error_description') or j.get('error') or r.status_code}"}
     s["gcal_refresh_token"] = j["refresh_token"]
     _secrets_save(s)
     _gtok.update(token=j.get("access_token", ""), exp=time.time() + int(j.get("expires_in", 3000)) - 60)
     _oauth_state.clear()
     _gcal_cache["t"] = 0.0
-    return JSONResponse({"ok": True, "msg": "Google Kalender ist verbunden."})
+    return {"ok": True, "msg": "Google Kalender ist verbunden."}
 
 
 async def _google_token() -> str:
@@ -20305,21 +20311,27 @@ async def spotify_code(request: Request):
         raw = str((await request.json()).get("url", "")).strip()
     except Exception:  # noqa: BLE001
         raw = ""
+    return JSONResponse(await _sp_code_finish(raw))
+
+
+async def _sp_code_finish(raw: str) -> dict:
+    """Adresse (oder nur Code) nach der Spotify-Anmeldung einlösen. Auch aus dem Chat (am Handy eingefügt)."""
+    raw = (raw or "").strip()
     qs = _parse_qs(_urlparse(raw).query) if ("code=" in raw or "error=" in raw) else {"code": [raw]}
     if qs.get("error"):
-        return JSONResponse({"ok": False, "msg": f"Spotify meldet: {qs['error'][0]}"})
+        return {"ok": False, "msg": f"Spotify meldet: {qs['error'][0]}"}
     code = (qs.get("code") or [""])[0]
     if not code or not _sp_oauth or time.time() - _sp_oauth.get("t", 0) > 1800:
-        return JSONResponse({"ok": False, "msg": "Kein Code gefunden oder Anmeldung abgelaufen. Bitte neu starten."})
+        return {"ok": False, "msg": "Kein Code gefunden oder Anmeldung abgelaufen. Bitte neu starten."}
     if qs.get("state") and qs["state"][0] != _sp_oauth.get("state"):
-        return JSONResponse({"ok": False, "msg": "Die Adresse gehört nicht zu dieser Anmeldung. Bitte neu starten."})
+        return {"ok": False, "msg": "Die Adresse gehört nicht zu dieser Anmeldung. Bitte neu starten."}
     s = _secrets_load()
     async with httpx.AsyncClient(timeout=20.0) as c:
         r = await c.post(SPOTIFY_TOKEN, data={"grant_type": "authorization_code", "code": code, "redirect_uri": SPOTIFY_REDIRECT,
                                               "client_id": s.get("spotify_client_id", "").strip(), "code_verifier": _sp_oauth.get("verifier", "")})
     j = r.json() if r.content else {}
     if r.status_code != 200 or not j.get("refresh_token"):
-        return JSONResponse({"ok": False, "msg": f"Anmeldung fehlgeschlagen: {j.get('error_description') or j.get('error') or r.status_code}"})
+        return {"ok": False, "msg": f"Anmeldung fehlgeschlagen: {j.get('error_description') or j.get('error') or r.status_code}"}
     s["spotify_refresh_token"] = j["refresh_token"]
     _secrets_save(s)
     _sptok.update(token=j.get("access_token", ""), exp=time.time() + int(j.get("expires_in", 3600)) - 60)
@@ -20333,7 +20345,7 @@ async def spotify_code(request: Request):
     msg = f"Spotify ist verbunden{(' als ' + who) if who else ''}."
     if not prem:
         msg += " Achtung: Abspielen über Jarvis verlangt Spotify Premium."
-    return JSONResponse({"ok": True, "msg": msg})
+    return {"ok": True, "msg": msg}
 
 
 async def _sp_token() -> str:
@@ -27278,6 +27290,71 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Filme & Serien per
         return say(str(exc)[:300])
     return await _st_prev_phase2(text, dev)
 
+
+
+# =====================================================================
+# Anmeldung am Handy (Spotify, Google Kalender): Nach dem Login leitet der Browser auf
+# http://127.0.0.1:53682/… um. Am Handy ist 127.0.0.1 das Handy selbst, darum zeigt Chrome
+# "Website nicht erreichbar". Das ist gewollt: Die Adresse enthält den Code. Sie kann jetzt
+# einfach in den Jarvis-Chat eingefügt oder aus Chrome an Jarvis geteilt werden (Teilen → Jarvis),
+# Jarvis erkennt sie und schließt die Anmeldung ab. Ohne Fenster: "Verbinde Spotify" per Sprache.
+# =====================================================================
+_OAUTH_PASTE_RE = _re.compile(r"(?:https?://)?(?:127\.0\.0\.1|localhost):53682(/[^\s<>\"']*)?", _re.I)
+_SP_CONNECT_RE = _re.compile(r"^\W*(?:jarvis\W+)?(?:verbinde|verbind|koppel\w*|anmelden|melde)\b.*\bspotify\b|^\W*(?:jarvis\W+)?spotify\b.*\b(?:verbinden|koppeln|anmelden)\b", _re.I)
+
+
+async def oauth_paste(raw: str) -> dict:
+    """Erkennt an der Adresse, ob sie zu Spotify (/callback) oder Google (/) gehört, und löst den Code ein."""
+    m = _OAUTH_PASTE_RE.search(raw or "")
+    if not m:
+        return {"ok": False, "msg": "Das ist keine Anmelde-Adresse."}
+    url = m.group(0)
+    if not url.lower().startswith("http"):
+        url = "http://" + url
+    path = _urlparse(url).path or "/"
+    if path.rstrip("/").endswith("callback"):
+        return await _sp_code_finish(url)
+    if _sp_oauth and not _oauth_state:
+        return await _sp_code_finish(url)
+    return await _google_code_finish(url)
+
+
+@app.post("/j/oauth/paste")
+async def oauth_paste_ep(request: Request):
+    try:
+        raw = str((await request.json()).get("url", "")).strip()
+    except Exception:  # noqa: BLE001
+        raw = ""
+    return JSONResponse(await oauth_paste(raw))
+
+
+_oauth_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Anmelde-Adresse im Chat, "Verbinde Spotify"
+    if PREFS_UPSTREAM:
+        return await _oauth_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        if _OAUTH_PASTE_RE.search(t) and ("code=" in t or "error=" in t):
+            r = await oauth_paste(t)
+            msg = r.get("msg") or ("Verbunden." if r.get("ok") else "Das hat nicht geklappt.")
+            return {"handled": True, "say": msg, "display": msg}
+        if len(t) < 80 and _SP_CONNECT_RE.search(t) and not _re.search(r"\b(trenn|abmeld|lös)", t, _re.I):
+            s = _secrets_load()
+            if not str(s.get("spotify_client_id") or "").strip():
+                msg = ("Dafür brauche ich einmal die Client-ID deiner Spotify-App: "
+                       "Einstellungen → Verbindungen → Spotify, dort steht die Anleitung.")
+                return {"handled": True, "say": msg, "display": msg}
+            j = _json.loads((await spotify_auth_url()).body)
+            if not j.get("ok"):
+                return {"handled": True, "say": j.get("msg", ""), "display": j.get("msg", "")}
+            say = ("Tippe auf den Link und melde dich bei Spotify an. Danach zeigt der Browser „nicht erreichbar“. "
+                   "Kopiere dann die Adresse oben und füge sie hier im Chat ein, oder teile sie an Jarvis.")
+            return {"handled": True, "say": say, "display": f"[Bei Spotify anmelden]({j['url']})\n\n{say}"}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anmeldung per Chat: {exc}", flush=True)
+    return await _oauth_prev_phase2(text, dev)
 
 
 if __name__ == "__main__":
