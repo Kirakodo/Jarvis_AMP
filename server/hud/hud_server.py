@@ -1801,7 +1801,11 @@ _HA_LIKELY = _re.compile(
     r"\b(\w*(?<!pf)licht\w*|\w*lampe\w*|\w*leuchte\w*|\w*ventilator\w*|fernseher|tv|radio|garage\w*|klima\w*)\b.*\b(an|aus|ein|auf|zu|heller|dunkler|lauter|leiser|"
     r"prozent|%|schalt\w*|status|brennt|läuft|laeuft)\b|"
     r"\b(schalt\w*|mach\w*|dreh\w*|stell\w*)\b.*\b(\w*(?<!pf)licht\w*|\w*lampe\w*|\w*leuchte\w*|\w*ventilator\w*|fernseher|tv|radio|garage\w*|klima\w*)\b|"
-    r"\bwie (warm|kalt|feucht) ist es (im|in der|drinnen|draußen|draussen)\b|\b(raum)?temperatur im\b", _re.I)
+    r"\bwie (warm|kalt|feucht) ist es (im|in der|drinnen|draußen|draussen)\b|\b(raum)?temperatur im\b|"
+    r"\b(puls\w*|herzfrequenz|herzschlag|ruhepuls|blutdruck|blutsauerstoff|sauerstoffs[äa]ttigung|spo2|schrittz[äa]hl\w*|"
+    r"stromverbrauch|energieverbrauch|wasserverbrauch|gasverbrauch|luftqualit[äa]t|co2|feinstaub|helfer|helper|"
+    r"ger[äa]tenamen?|entit[äa]t\w*|dashboard\w*)\b|\b(wie viele|meine) schritte\b|\bschritte (heute|gestern)\b|"
+    r"\bwer ist (zu ?hause|daheim)\b|\b(akku|batterie)(stand)? (von|vom|meine[sr]?)\b", _re.I)
 
 
 @app.post("/j/chat")
@@ -1850,7 +1854,7 @@ async def j_chat(request: Request):
         # "Erledigt" behauptete, ohne etwas zu schalten)
         conf = next(c for c in _ai_confs() if c["model"])
         a = await ha_agent(text, hist, _device_id(request))
-        return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"),
+        return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"), "show": a.get("show"),
                              "provider": conf["provider"], "model": conf["model"],
                              "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
     msgs = [{"role": "system", "content": system + (HA_CHAT_HINT if ha_on else "")}] + hist
@@ -1863,7 +1867,7 @@ async def j_chat(request: Request):
             if r:
                 if ha_on and "[[HA]]" in r:  # Home Assistant: Jarvis fuehrt es selbst aus (Agent mit Werkzeugen)
                     a = await ha_agent(text, hist, _device_id(request))
-                    return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"),
+                    return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"), "show": a.get("show"),
                                          "provider": conf["provider"], "model": conf["model"],
                                          "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
                 return JSONResponse({"text": r, "provider": conf["provider"], "model": conf["model"],
@@ -8418,39 +8422,210 @@ HA_CHAT_HINT = ("\n\nDu bist mit dem Home Assistant des Nutzers verbunden und ha
                 "und Sensoren lesen, Dienste aufrufen, Automationen, Skripte, Szenen und Kalender anlegen, Integrationen einrichten. "
                 "Behaupte nie, keinen Zugriff auf Home Assistant zu haben. Will der Nutzer etwas in oder aus Home Assistant "
                 "(abfragen, schalten, einrichten, anlegen, ändern, Integrationen, Kalender, Automationen, Sensoren, Geräte, Gesundheit "
-                "oder andere Daten aus HA), antworte NUR mit [[HA]] und nichts sonst. Dann erledigt das Jarvis selbst.")
+                "oder andere Daten aus HA: Puls, Schritte, Schlaf, Strom, Temperaturen, Akku, Anwesenheit, Verläufe), antworte NUR mit [[HA]] "
+                "und nichts sonst. Dann erledigt das Jarvis selbst. Frag nie zurück, wo etwas steht oder welches Gerät gemeint ist: "
+                "Jarvis schaut selbst in Home Assistant nach.")
 
-_AGENT_SYS = """Du bist Jarvis und steuerst den Home Assistant des Nutzers über Werkzeuge. Jetzt: {now} ({tz}).
+_AGENT_SYS = """Du bist Jarvis und hast Administrator-Zugriff auf den Home Assistant des Nutzers. Jetzt: {now} ({tz}).
 Bekannt: {info}
 Antworte in JEDEM Schritt nur mit genau einem JSON-Objekt:
 {{"tool":"NAME","args":{{...}}}}  oder am Ende  {{"answer":"kurze Antwort auf Deutsch, Butler-Ton, Anrede {title}"}}
-Werkzeuge (lesen, ohne Rückfrage):
-- find {{"q":"Suchwörter","domain":"optional, z. B. sensor"}}: Entitäten suchen (id, Name, Zustand, Raum)
+Werkzeuge zum Lesen:
+- find {{"q":"Suchwörter","domain":"optional, z. B. sensor"}}: Entitäten suchen (id, Name, Zustand, Einheit, Raum). Versteht deutsch und englisch (Puls = heart rate)
 - state {{"entity_id":"…"}}: Zustand mit allen Attributen
+- history {{"entity_ids":["…"],"hours":24}}: Verlauf mit aktuell/min/max/Schnitt und Werten
+- zeigen {{"entity_ids":["…"],"hours":24,"titel":"…"}}: Verlauf als Diagramm im Anzeige-Fenster zeigen (bei "zeig mir", "Verlauf", "Diagramm")
 - services {{"domain":"…"}}: Dienste einer Domain mit Feldern
-- template {{"template":"Jinja2"}}: Vorlage rendern (z. B. Räume, Summen, Verlauf von Zuständen)
+- template {{"template":"Jinja2"}}: Vorlage rendern (Räume, Summen, Geräte eines Raums, Attribute)
 - integrations {{}}: eingerichtete Integrationen (domain, Titel, Status)
 - calendar {{"days":7}}: Termine aller Kalender
-- history {{"entity_id":"…","hours":24}}: Verlauf eines Sensors
-Werkzeuge (verändern):
-- call {{"domain":"…","service":"…","data":{{...}}}}: Dienst aufrufen (z. B. light.turn_on, notify.*, calendar.create_event, script.*, todo.add_item)
-- automation {{"config":{{"alias":"Jarvis: …","description":"…","trigger":[…],"condition":[…],"action":[…],"mode":"single"}}}}: Automation anlegen oder ersetzen (id optional)
-- script {{"id":"name","config":{{"alias":"…","sequence":[…]}}}}: Skript anlegen
+- config_get {{"entity_id":"automation.…|script.…|scene.…"}}: Konfiguration einer Automation, eines Skripts oder einer Szene lesen (vor dem Ändern)
+- ws {{"type":"…", …}}: jeder WebSocket-Befehl von Home Assistant, zum Lesen z. B. config/area_registry/list, config/device_registry/list,
+  config/entity_registry/get (entity_id), config/floor_registry/list, config/label_registry/list, input_boolean/list, lovelace/config,
+  todo/item/list (entity_id), recorder/statistics_during_period, search/related
+Werkzeuge zum Ändern (alles, was man in Home Assistant einstellen kann):
+- call {{"domain":"…","service":"…","data":{{...}}}}: Dienst aufrufen (light.turn_on, climate.set_temperature, cover.close_cover, notify.*,
+  calendar.create_event, todo.add_item, todo.update_item, script.*, automation.trigger/turn_off, input_*.set_*, scene.apply …)
+- automation {{"id":"optional (aus config_get zum Ändern)","config":{{"alias":"…","description":"…","triggers":[…],"conditions":[…],"actions":[…],"mode":"single"}}}}: Automation anlegen oder ändern
+- script {{"id":"name","config":{{"alias":"…","sequence":[…]}}}}: Skript anlegen oder ändern
+- scene {{"id":"name","config":{{"name":"…","entities":{{"light.x":{{"state":"on","brightness":120}}}}}}}}: Szene anlegen oder ändern
+- ws {{"type":"…", …}} zum Ändern, z. B. config/entity_registry/update (entity_id, name, area_id, icon, disabled_by, hidden_by, new_entity_id),
+  config/device_registry/update (device_id, name_by_user, area_id), config/area_registry/create|update (name, area_id, floor_id),
+  input_boolean/create, input_number/create, input_select/create, input_text/create, input_datetime/create, counter/create, timer/create,
+  lovelace/config/save (config), config/label_registry/create
+- delete {{"entity_id":"automation.…|script.…|scene.…"}}: Automation, Skript oder Szene löschen
 - integration_add {{"domain":"…"}}: Einrichtung einer Integration starten (Config-Flow); danach flow_step
 - flow_step {{"flow_id":"…","data":{{...}}}}: nächsten Schritt einer Einrichtung abschicken
-Geräte im Haus (entity_id | Name | Raum | Zustand), Ausschnitt:
+Geräte und Werte im Haus (entity_id | Name | Raum | Zustand), Ausschnitt:
 {entities}
 {memory}
-Regeln: Steht das passende Gerät oben, handle sofort (call), sonst erst find/services. Erfinde keine entity_id.
-Gerät nach Name UND Raum wählen; passen mehrere gleich gut, frag in "answer" kurz nach. "Alle Lichter im Raum X" = alle passenden entity_id als Liste.
-Behaupte nie, etwas getan zu haben, ohne das Werkzeug dafür benutzt zu haben, und prüfe bei Zweifel danach mit state. Fehlen Angaben (z. B. Zugangsdaten für eine Integration), frag in "answer" nach.
-Zeig dem Nutzer nie JSON in "answer". Höchstens {steps} Schritte."""
+Regeln:
+- Handle selbst, statt zu fragen. Steht das passende Gerät oder der passende Sensor oben, nimm ihn sofort, sonst erst find (auch englische Wörter).
+  Gesundheit (Puls, Schritte, Schlaf, Blutdruck, Sauerstoff), Akku, Standort und Anwesenheit kommen meist vom Handy oder der Uhr (Companion-App, Health Connect, Fitbit, Garmin …): mit find suchen.
+- Passen mehrere, nimm das wahrscheinlichste (Raum, Name, zuletzt geändert) und sag in der Antwort kurz, welches du genommen hast.
+- Frag nur nach, wenn es ohne Antwort wirklich nicht geht (z. B. Passwort für eine Integration) oder find nichts Passendes findet.
+- Zum Ändern einer Automation, eines Skripts oder einer Szene erst config_get, dann mit derselben id die ganze geänderte Konfiguration speichern.
+- Erfinde keine entity_id. Behaupte nie, etwas getan zu haben, ohne das Werkzeug dafür benutzt zu haben; prüfe bei Zweifel mit state.
+- Zeig dem Nutzer nie JSON in "answer". Zahlen mit Einheit nennen. Höchstens {steps} Schritte."""
 
-_AGENT_READ = {"find", "state", "services", "template", "integrations", "calendar", "history"}
+_AGENT_READ = {"find", "state", "services", "template", "integrations", "calendar", "history", "zeigen", "config_get"}
 _AGENT_SAFE_CALL = {"light", "switch", "fan", "scene", "media_player", "input_boolean", "input_number", "input_select", "input_text",
-                    "input_button", "button", "notify", "todo", "calendar", "persistent_notification", "tts", "humidifier", "vacuum",
-                    "homeassistant", "counter", "timer", "remote", "number", "select"}
-_AGENT_SAFE_SVC_BLOCK = {"homeassistant": {"restart", "stop", "reload_all", "reload_core_config", "set_location"}}
+                    "input_button", "input_datetime", "button", "notify", "todo", "calendar", "persistent_notification", "tts", "humidifier",
+                    "vacuum", "homeassistant", "counter", "timer", "remote", "number", "select", "climate", "cover", "valve", "water_heater",
+                    "automation", "script", "shopping_list", "lawn_mower", "text", "date", "time", "datetime", "update", "logbook",
+                    "conversation", "weather", "siren", "camera", "image"}
+_AGENT_SAFE_SVC_BLOCK = {"homeassistant": {"restart", "stop", "reload_all", "reload_core_config", "set_location"},
+                         "update": {"install"}, "camera": {"disable_motion_detection", "turn_off"}}
+# Nur das hier fragt noch nach: Schlösser, Alarmanlage, Löschen, HA neu starten/stoppen, Updates installieren
+_AGENT_WS_RISKY = _re.compile(r"(delete|remove|restart|stop|uninstall|backup/restore|config_entries/disable|auth/)", _re.I)
+_HA_SYN = {  # deutsch -> Wörter, die in Home Assistant (oft englisch) vorkommen
+    "puls": ["heart", "herz", "puls", "bpm"], "herz": ["heart", "herz", "bpm"], "herzfrequenz": ["heart", "herz", "bpm"],
+    "schritte": ["step", "schritt"], "schritt": ["step", "schritt"], "schlaf": ["sleep", "schlaf"], "blutdruck": ["blood pressure", "blutdruck", "systolic", "diastolic"],
+    "sauerstoff": ["oxygen", "spo2", "sauerstoff"], "gewicht": ["weight", "gewicht"], "kalorien": ["calorie", "kalorie", "kcal"],
+    "akku": ["battery", "akku"], "batterie": ["battery", "batterie"], "strom": ["power", "energy", "strom", "verbrauch", "leistung"],
+    "verbrauch": ["energy", "consumption", "verbrauch"], "temperatur": ["temperature", "temperatur", "temp"],
+    "feuchtigkeit": ["humidity", "feucht"], "luftfeuchtigkeit": ["humidity", "feucht"], "helligkeit": ["illuminance", "lux", "hellig"],
+    "standort": ["location", "geocoded", "device tracker", "person"], "anwesend": ["person", "home", "presence"],
+    "tuer": ["door", "tuer", "contact"], "fenster": ["window", "fenster", "contact"], "bewegung": ["motion", "occupancy", "bewegung"],
+    "licht": ["light", "licht", "lampe"], "heizung": ["climate", "heiz", "thermostat"], "wetter": ["weather", "wetter"],
+    "distanz": ["distance", "strecke"], "stockwerke": ["floors", "stockwerk"], "aktivitaet": ["activity", "aktivitaet"],
+}
+
+
+def _ha_words(q: str) -> list[str]:
+    ws = [w for w in _re.findall(r"[a-z0-9]+", _norm_de(q)) if len(w) > 1]
+    out = []
+    for w in ws:
+        out.append(w)
+        for k, syn in _HA_SYN.items():
+            if w == k or (len(k) >= 4 and (w.startswith(k) or w.endswith(k))):
+                out += syn
+    return list(dict.fromkeys(out))
+
+
+def _ha_hay(st: dict) -> str:
+    a = st.get("attributes") or {}
+    return _norm_de(f"{st['entity_id']} {_ha_name(st)} {_ha_area_of.get(st['entity_id'], '')} {a.get('device_class', '')} "
+                    f"{a.get('unit_of_measurement', '')}")
+
+
+def _ha_score(st: dict, words: list[str]) -> int:
+    hay = _ha_hay(st)
+    return sum(1 for w in words if w in hay)
+
+
+def _ha_num(v):
+    try:
+        f = float(v)
+        return f if f == f and abs(f) != float("inf") else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def ha_history(ids: list[str], hours: float = 24) -> list[dict]:
+    """Verlauf mehrerer Entitäten: je Reihe Name, Einheit, Punkte [ms, Wert] und Kennzahlen (aktuell, min, max, Schnitt)."""
+    ids = [i for i in ids if _re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", str(i))][:8]
+    if not ids:
+        return []
+    hrs = max(0.25, min(float(hours or 24), 24 * 31))
+    start = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=hrs)).isoformat(timespec="seconds")
+    r = await ha_req("GET", f"history/period/{_urlquote(start)}?filter_entity_id={_urlquote(','.join(ids), safe=',')}"
+                            "&minimal_response&no_attributes", timeout=45) or []
+    states = {s["entity_id"]: s for s in await ha_states()}
+    out = []
+    for i, rows in enumerate(r):
+        if not rows:
+            continue
+        eid = rows[0].get("entity_id") or (ids[i] if i < len(ids) else "")
+        st = states.get(eid) or {"entity_id": eid}
+        pts, raw = [], []
+        for p in rows:
+            ts = p.get("last_changed") or p.get("last_updated") or ""
+            try:
+                ms = int(_dt.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
+            except ValueError:
+                continue
+            raw.append([ms, p.get("state")])
+            v = _ha_num(p.get("state"))
+            if v is not None:
+                pts.append([ms, v])
+        vals = [v for _, v in pts]
+        num = len(pts) >= max(1, len(raw) // 2)
+        ser = {"id": eid, "name": _ha_name(st), "unit": (st.get("attributes") or {}).get("unit_of_measurement", ""), "numeric": num,
+               "dc": (st.get("attributes") or {}).get("device_class", "")}
+        if num and vals:
+            ser.update(last=vals[-1], min=min(vals), max=max(vals), avg=round(sum(vals) / len(vals), 2), n=len(vals), pts=pts)
+        else:
+            ser.update(last=raw[-1][1] if raw else st.get("state"), changes=raw[-200:])
+        out.append(ser)
+    return out
+
+
+def _fmt_num(v) -> str:
+    if v is None:
+        return "?"
+    v = round(float(v), 1)
+    return (f"{v:.0f}" if abs(v) >= 100 or v.is_integer() else f"{v:.1f}").replace(".", ",")
+
+
+def _ha_series_say(series: list[dict], hours: float, when: str = "") -> str:
+    parts = []
+    period = when or f"in den letzten {_fmt_hours(hours)}"
+    for s in series[:3]:
+        u = (" " + s["unit"]) if s.get("unit") else ""
+        if s.get("numeric") and s.get("pts"):
+            parts.append(f"{s['name']}: gerade {_fmt_num(s['last'])}{u}, {period} zwischen "
+                         f"{_fmt_num(s['min'])} und {_fmt_num(s['max'])}{u}, im Schnitt {_fmt_num(s['avg'])}{u}")
+        else:
+            parts.append(f"{s['name']}: gerade {s.get('last')}{u}, {len(s.get('changes') or [])} Änderungen")
+    return "; ".join(parts)
+
+
+def _fmt_hours(h: float) -> str:
+    h = float(h)
+    if h >= 48 and h % 24 == 0:
+        return f"{int(h // 24)} Tagen"
+    return "Stunde" if h == 1 else f"{_fmt_num(h)} Stunden"
+
+
+_HA_STATE_DE = {"on": "an", "off": "aus", "home": "zu Hause", "not_home": "unterwegs", "unavailable": "nicht erreichbar",
+                "unknown": "unbekannt", "open": "offen", "closed": "zu", "locked": "abgeschlossen", "unlocked": "aufgeschlossen",
+                "playing": "spielt", "paused": "pausiert", "idle": "bereit", "heat": "heizen", "cool": "kühlen"}
+_HA_STATE_DE_OPEN = {**_HA_STATE_DE, "on": "offen", "off": "zu"}
+
+
+def _ha_chart(series: list[dict], hours: float, title: str, when: str = "") -> dict:
+    """Anzeige-Fenster: Diagramm (Zahlen) oder Liste der Änderungen (Zustände wie an/aus)."""
+    num = [s for s in series if s.get("numeric") and s.get("pts")]
+    if num:
+        ss = []
+        for s in num[:6]:
+            pts = s["pts"]
+            step = max(1, len(pts) // 800)
+            ss.append({k: s.get(k) for k in ("id", "name", "unit", "last", "min", "max", "avg")} | {"pts": pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])})
+        return {"type": "chart", "title": title[:80], "hours": hours, "series": ss, "where": "Home Assistant",
+                "say": _ha_series_say(num, hours, when) + f", {USER_TITLE}."}
+    items = []
+    for s in series:
+        de = _HA_STATE_DE_OPEN if s.get("dc") in ("door", "window", "opening", "garage_door") else _HA_STATE_DE
+        for ms, v in reversed(s.get("changes") or []):
+            t = _dt.datetime.fromtimestamp(ms / 1000, _tz()).strftime("%d.%m. %H:%M")
+            items.append({"title": f"{s['name']}: {de.get(str(v), v)}", "info": t})
+    return {"type": "list", "title": title[:80], "items": items[:300], "where": "Home Assistant",
+            "say": _ha_series_say(series, hours, when) + f", {USER_TITLE}."}
+
+
+async def _ha_cfg_id(eid: str) -> tuple[str, str]:
+    dom = eid.split(".")[0]
+    if dom not in ("automation", "script", "scene"):
+        raise RuntimeError("Nur automation.*, script.* oder scene.*")
+    st = next((x for x in await ha_states(force=True) if x["entity_id"] == eid), None)
+    if not st:
+        raise RuntimeError("Entität nicht gefunden")
+    cid = (st.get("attributes") or {}).get("id") if dom != "script" else eid.split(".", 1)[1]
+    if not cid:
+        raise RuntimeError("Diese hat keine id und steht nicht in der Oberfläche (YAML), ändern geht nur dort")
+    return dom, str(cid)
 
 
 def _agent_brief(st: dict) -> dict:
@@ -8460,20 +8635,23 @@ def _agent_brief(st: dict) -> dict:
         out["unit"] = a["unit_of_measurement"]
     if _ha_area_of.get(st["entity_id"]):
         out["raum"] = _ha_area_of[st["entity_id"]]
+    if a.get("device_class"):
+        out["art"] = a["device_class"]
+    if st.get("last_changed"):
+        out["geaendert"] = str(st["last_changed"])[:16]
     return out
 
 
 async def _agent_tool(tool: str, args: dict):
     if tool == "find":
         states = await ha_states(force=True)
-        q = [w for w in _re.findall(r"[a-z0-9]+", _norm_de(str(args.get("q") or ""))) if len(w) > 1]
+        q = _ha_words(str(args.get("q") or ""))
         dom = str(args.get("domain") or "").strip()
         hits = []
         for st in states:
             if dom and not st["entity_id"].startswith(dom + "."):
                 continue
-            hay = _norm_de(f"{st['entity_id']} {_ha_name(st)} {_ha_area_of.get(st['entity_id'], '')}")
-            sc = sum(1 for w in q if w in hay)
+            sc = _ha_score(st, q)
             if sc or not q:
                 hits.append((sc, st))
         hits.sort(key=lambda x: -x[0])
@@ -8497,13 +8675,51 @@ async def _agent_tool(tool: str, args: dict):
         now = _dt.datetime.now(_tz())
         evs, errs = await calendar_range(now.replace(hour=0, minute=0), now + _dt.timedelta(days=max(1, min(int(args.get("days") or 7), 60))))
         return {"termine": [{k: e.get(k) for k in ("title", "start", "end", "cal", "location")} for e in evs[:80]], "fehler": errs}
-    if tool == "history":
-        hrs = max(1, min(int(args.get("hours") or 24), 24 * 14))
-        start = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=hrs)).isoformat(timespec="seconds")
-        r = await ha_req("GET", f"history/period/{_urlquote(start)}?filter_entity_id={_urlquote(str(args.get('entity_id') or ''))}&minimal_response&no_attributes", timeout=30) or []
-        pts = r[0] if r else []
-        step = max(1, len(pts) // 80)
-        return [{"t": p.get("last_changed", "")[:16], "v": p.get("state")} for p in pts[::step]][:100]
+    if tool in ("history", "zeigen"):
+        ids = args.get("entity_ids") or args.get("entity_id") or []
+        ids = [ids] if isinstance(ids, str) else [str(x) for x in ids if x]
+        hrs = float(args.get("hours") or 24)
+        ser = await ha_history(ids, hrs)
+        if not ser:
+            return {"fehler": "Kein Verlauf für diese Entitäten (falsche entity_id oder nicht aufgezeichnet)"}
+        if tool == "zeigen":
+            show = _ha_chart(ser, hrs, str(args.get("titel") or ser[0]["name"]))
+            return {"ok": True, "angezeigt": show["type"], "zusammenfassung": show.pop("say"), "_show": show}
+        out = []
+        for x in ser:
+            d = {k: x.get(k) for k in ("id", "name", "unit", "last", "min", "max", "avg", "n") if x.get(k) is not None}
+            if x.get("pts"):
+                step = max(1, len(x["pts"]) // 60)
+                d["werte"] = [[_dt.datetime.fromtimestamp(ms / 1000, _tz()).strftime("%d.%m %H:%M"), v] for ms, v in x["pts"][::step]][:70]
+            else:
+                d["aenderungen"] = [[_dt.datetime.fromtimestamp(ms / 1000, _tz()).strftime("%d.%m %H:%M"), v] for ms, v in (x.get("changes") or [])[-60:]]
+            out.append(d)
+        return out
+    if tool == "config_get":
+        dom, cid = await _ha_cfg_id(str(args.get("entity_id") or ""))
+        return {"id": cid, "config": await ha_req("GET", f"config/{dom}/config/{_urlquote(cid, safe='')}")}
+    if tool == "ws":
+        msg = {k: v for k, v in args.items() if k != "id"}
+        if not _re.fullmatch(r"[a-z0-9_/]+", str(msg.get("type") or "")):
+            return {"fehler": "type fehlt oder ungültig"}
+        r = await ha_ws(msg, timeout=30)
+        if _re.search(r"(create|update|delete|remove|save)", msg["type"]):
+            _ha_cache["t"] = 0.0
+        txt = _json.dumps(r, ensure_ascii=False, default=str)
+        return {"ergebnis": _json.loads(txt) if len(txt) < 12000 else txt[:12000] + " … (gekürzt, genauer filtern)"}
+    if tool == "scene":
+        sid = _re.sub(r"[^a-zA-Z0-9_]", "_", str(args.get("id") or "jarvis_" + _secrets.token_hex(4)))[:60]
+        cfg = dict(args.get("config") or {})
+        cfg.setdefault("id", sid)
+        cfg.setdefault("name", sid)
+        await ha_req("POST", f"config/scene/config/{sid}", cfg)
+        _ha_cache["t"] = 0.0
+        return {"ok": True, "id": sid}
+    if tool == "delete":
+        dom, cid = await _ha_cfg_id(str(args.get("entity_id") or ""))
+        await ha_req("DELETE", f"config/{dom}/config/{_urlquote(cid, safe='')}")
+        _ha_cache["t"] = 0.0
+        return {"ok": True, "geloescht": args.get("entity_id")}
     if tool == "call":
         dom, svc = str(args.get("domain") or ""), str(args.get("service") or "")
         if not _re.fullmatch(r"[a-z0-9_]+", dom) or not _re.fullmatch(r"[a-z0-9_]+", svc):
@@ -8518,11 +8734,15 @@ async def _agent_tool(tool: str, args: dict):
         if not (cfg.get("trigger") or cfg.get("triggers")) or not (cfg.get("action") or cfg.get("actions")):
             return {"fehler": "Automation braucht trigger und action"}
         cfg.setdefault("alias", "Jarvis: Automation")
+        if args.get("id") and not cfg.get("id"):
+            cfg["id"] = str(args["id"])
         await ha_auto_create(cfg)
-        return {"ok": True, "alias": cfg["alias"]}
+        _ha_cache["t"] = 0.0
+        return {"ok": True, "alias": cfg["alias"], "id": cfg.get("id", "")}
     if tool == "script":
         sid = _re.sub(r"[^a-z0-9_]", "_", str(args.get("id") or "jarvis_" + _secrets.token_hex(4)).lower())[:60]
         await ha_req("POST", f"config/script/config/{sid}", dict(args.get("config") or {}))
+        _ha_cache["t"] = 0.0
         return {"ok": True, "id": f"script.{sid}"}
     if tool == "integration_add":
         r = await ha_req("POST", "config/config_entries/flow", {"handler": str(args.get("domain") or ""), "show_advanced_options": False}, timeout=30)
@@ -8539,7 +8759,11 @@ def _agent_needs_ok(tool: str, args: dict) -> bool:
     if tool == "call":
         dom, svc = str(args.get("domain") or ""), str(args.get("service") or "")
         return dom not in _AGENT_SAFE_CALL or svc in _AGENT_SAFE_SVC_BLOCK.get(dom, set())
-    return True  # Automationen, Skripte, Integrationen: erst nach "Ja"
+    if tool == "ws":
+        return bool(_AGENT_WS_RISKY.search(str(args.get("type") or "")))
+    # Sven (10.12.): "stellt zu viele Fragen" -> Anlegen/Ändern (Automation, Skript, Szene, Einrichtung) sofort,
+    # nur Löschen fragt noch (Schlösser/Alarmanlage über call, s. o.)
+    return tool == "delete"
 
 
 def _agent_say(tool: str, args: dict) -> str:
@@ -8555,6 +8779,10 @@ def _agent_say(tool: str, args: dict) -> str:
         return f"die Integration „{args.get('domain')}“ einrichten"
     if tool == "flow_step":
         return "den nächsten Einrichtungsschritt abschicken"
+    if tool == "delete":
+        return f"{args.get('entity_id')} löschen"
+    if tool == "ws":
+        return f"in Home Assistant „{args.get('type')}“ ausführen"
     return tool
 
 
@@ -8564,20 +8792,30 @@ _AGENT_CLAIM = _re.compile(r"\b(eingeschaltet|ausgeschaltet|angeschaltet|erledig
                            r"aktiviert|deaktiviert|gedimmt|ist (jetzt )?(an|aus))\b", _re.I)
 
 
-def _agent_entities(states: list[dict], limit: int = 9000) -> str:
-    """Ueberblick fuer den Agenten: vorher kannte er kein einziges Geraet und musste raten/suchen."""
+def _agent_entities(states: list[dict], limit: int = 14000, text: str = "") -> str:
+    """Ueberblick fuer den Agenten: vorher kannte er kein einziges Geraet und musste raten/suchen.
+    Was zur Frage passt (auch über Synonyme wie Puls -> heart rate), steht ganz oben, dann Geräte, dann alle Messwerte."""
     rank = {d: i for i, d in enumerate(_AGENT_DOMS)}
+    words = [w for w in _ha_words(text) if len(w) > 2 and w not in _HA_STOP] if text else []
     rows = []
     for st in states:
         eid = st["entity_id"]
         dom = eid.split(".")[0]
-        if st.get("state") in ("unavailable",) and dom not in rank:
+        sc = _ha_score(st, words) if words else 0
+        if st.get("state") in ("unavailable",) and dom not in rank and not sc:
             continue
-        if dom in rank:
+        a0 = st.get("attributes") or {}
+        if sc:
+            pri = -sc
+        elif dom in rank:
             pri = rank[dom]
-        elif dom in ("sensor", "binary_sensor") and (_ha_area_of.get(eid) or (st.get("attributes") or {}).get("device_class")
+        elif dom in ("sensor", "binary_sensor") and (_ha_area_of.get(eid) or a0.get("device_class")
                                                     in ("temperature", "humidity", "power", "energy", "battery", "door", "window", "motion")):
             pri = 50
+        elif dom in ("person", "device_tracker", "input_number", "input_text", "input_select", "input_datetime", "counter", "weather", "zone"):
+            pri = 55
+        elif dom in ("sensor", "binary_sensor") and (a0.get("unit_of_measurement") or a0.get("device_class")):
+            pri = 60
         else:
             continue
         a = st.get("attributes") or {}
@@ -8625,7 +8863,7 @@ async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 10, resum
     except Exception as exc:  # noqa: BLE001
         return {"say": f"Home Assistant antwortet gerade nicht, {USER_TITLE}: {exc}"}
     try:
-        ents = _agent_entities(await ha_states(force=True))
+        ents = _agent_entities(await ha_states(force=True), text=text)
     except Exception:  # noqa: BLE001
         ents = "(keine geladen, mit find suchen)"
     try:
@@ -8641,7 +8879,7 @@ async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 10, resum
         for m in hist[-6:-1]:
             convo.append({"role": m["role"], "content": m["content"][:1500]})
         convo.append({"role": "user", "content": text})
-    log, nudged = [], False
+    log, nudged, shown = [], False, None
     for _ in range(steps):
         r = await ai_chat(convo, max_tokens=1200, temperature=0.1, json_mode=True, timeout=60)
         raw = r.get("text", "")
@@ -8660,7 +8898,7 @@ async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 10, resum
             ans = ans or f"Das konnte ich nicht ausführen, {USER_TITLE}."
             if log:
                 event("Home Assistant (Jarvis): " + ", ".join(log)[:200])
-            return {"say": ans}
+            return {"say": ans, **({"show": shown} if shown else {})}
         tool, args = str(d["tool"]), d.get("args") if isinstance(d.get("args"), dict) else {}
         convo.append({"role": "assistant", "content": _json.dumps({"tool": tool, "args": args}, ensure_ascii=False)})
         if _agent_needs_ok(tool, args):
@@ -8672,9 +8910,13 @@ async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 10, resum
             log.append(tool)
         except Exception as exc:  # noqa: BLE001
             res = {"fehler": str(exc)[:300]}
+        if isinstance(res, dict) and res.get("_show"):
+            shown = res.pop("_show")
         convo.append({"role": "user", "content": "Ergebnis: " + _json.dumps(res, ensure_ascii=False, default=str)[:8000]})
     if log:
         event("Home Assistant (Jarvis): " + ", ".join(log)[:200])
+    if shown:
+        return {"say": f"Hier ist es, {USER_TITLE}.", "show": shown}
     return {"say": f"Das war mehr, als ich in einem Zug erledigen kann, {USER_TITLE}. Bitte etwas genauer."}
 
 
@@ -16226,8 +16468,10 @@ async def _t_websuche(a, ctx):
     return r or {"fehler": "Websuche nicht möglich (keine KI mit Suche erreichbar)"}
 
 
-@_tool("home_assistant", "Smart Home: Licht, Heizung, Rollläden, Schlösser, Steckdosen, Szenen, Sensoren, Automationen. "
-                         "Den Auftrag als ganzen Satz übergeben; Schlösser und Heizung fragt Jarvis selbst nach.",
+@_tool("home_assistant", "Alles aus und in Home Assistant: Geräte schalten, Sensoren und Messwerte samt Verlauf (auch Puls, Schritte, "
+                         "Schlaf, Akku, Standort vom Handy/der Uhr, Strom, Temperaturen), Automationen, Skripte, Szenen, Helfer, Räume, "
+                         "Gerätenamen, Dashboards, Kalender, Listen, Integrationen lesen, anlegen und ändern; Verläufe als Diagramm zeigen. "
+                         "Den Auftrag als ganzen Satz übergeben. Nutze es, statt den Nutzer zu fragen, wo etwas steht.",
        {"auftrag": ("text", True, "")}, "normal", group="Smart Home")
 async def _t_ha(a, ctx):
     if not _ha_ready():
@@ -16235,6 +16479,8 @@ async def _t_ha(a, ctx):
     r = await ha_agent(a["auftrag"], [], ctx.get("dev", "?"))
     if r.get("confirm"):
         return {"_confirm": {"handled": True, **r}}
+    if r.get("show"):
+        return {"ergebnis": r.get("say", "") + " (wird im Anzeige-Fenster gezeigt)", "_client": {"show": r["show"]}}
     return {"ergebnis": r.get("say", "")}
 
 
@@ -16886,7 +17132,9 @@ So antwortest du:
   Werkzeug (JSON) oder die fertige Antwort als normaler Text (1-3 Sätze, zum Vorlesen, kein JSON, keine Werkzeugnamen).
 - Behaupte nie, etwas getan zu haben, ohne das Werkzeug dafür benutzt zu haben. Erfinde keine Ergebnisse. Höchstens {steps} Werkzeuge.
 - Fragen zu eigenen Daten (Termine, Mails, Notizen, Dokumente, früher Besprochenes): erst gedaechtnis oder termine, nenne die Quelle kurz.
-- Aktuelles (Nachrichten, Preise, Ergebnisse): websuche. Smart Home: home_assistant. {pc}
+- Aktuelles (Nachrichten, Preise, Ergebnisse): websuche. {pc}
+- Smart Home und alle Daten in Home Assistant (Geräte, Sensoren, Gesundheit/Puls/Schritte/Schlaf vom Handy oder der Uhr, Strom,
+  Anwesenheit, Automationen, Helfer, Räume …): home_assistant. Frag den Nutzer nicht, wo etwas steht, schau dort nach.
 - Was wichtig ist und bleiben soll (Entscheidungen, Vorlieben, Pläne), speicherst du mit merken.
 - Der Nutzer will kein Fenster öffnen müssen: Erledige alles selbst mit den Werkzeugen (Kameras, Tätigkeiten, Gedanken, Gedächtnis, Verlauf,
   Dokumente, Einstellungen, Geräte, Alarme …) und sag das Ergebnis. Schick ihn nie in ein Fenster, wenn ein Werkzeug es kann.
@@ -17416,7 +17664,9 @@ async def j_chat_stream(request: Request):
                 if res.get("_needs_ok"):
                     c = _ask_tool(dev, "home_assistant", {"auftrag": text}, ctx)
                 out = c.get("display") or c.get("say") or res.get("ergebnis") or res.get("fehler") or "Erledigt."
-                yield sse({"t": "done", "text": out, "say": c.get("say") or out, "confirm": c.get("confirm"), "via": "Home Assistant"})
+                out = out.replace(" (wird im Anzeige-Fenster gezeigt)", "")
+                yield sse({"t": "done", "text": out, "say": c.get("say") or out, "confirm": c.get("confirm"), "via": "Home Assistant",
+                           "client": res.get("_client") or {}})
                 return
             if not agent_on:
                 conf = next(c for c in _ai_confs() if c["model"])
@@ -17427,7 +17677,7 @@ async def j_chat_stream(request: Request):
                 if _ha_ready() and "[[HA]]" in full:
                     a = await ha_agent(text, msgs, dev)
                     yield sse({"t": "done", "text": a.get("display") or a["say"], "say": a["say"], "confirm": a.get("confirm"), "replace": True,
-                               "via": "Home Assistant"})
+                               "via": "Home Assistant", "client": {"show": a["show"]} if a.get("show") else {}})
                     return
                 yield sse({"t": "done", "text": full, "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
                 return
@@ -18690,6 +18940,10 @@ _SHOW_CAMS = _re.compile(r"\b(kameras?|cameras?|cams|webcams?|livecams?|verkehrs
 _SHOW_LIST = _re.compile(r"\b(liste\w*|übersicht|tabelle|alle|welche)\b", _re.I)
 _SHOW_IMG = _re.compile(r"\b(bild|bilder|foto|fotos|photo|photos)\b|\bzeig\w*\s+(?:mir\s+|uns\s+)?(?:mal\s+)?(?:ein|eine|einen|einem)\s+(?!liste|übersicht|tabelle)", _re.I)
 _SHOW_OWN = _re.compile(r"\b(mein\w*|unser\w*|von mir|hochgeladen\w*)\b", _re.I)
+# Messwerte/Zustände aus Home Assistant ("Zeig mir meinen Pulsverlauf", "Stromverbrauch heute", "Temperatur im Wohnzimmer")
+_SHOW_HA = _re.compile(r"\b(puls\w*|herzfrequenz|herzschlag|schritt\w*|schlaf(?!zimmer)\w*|blutdruck|sauerstoff\w*|spo2|gewicht|kalorien|"
+                       r"temperatur\w*|luftfeucht\w*|feuchtigkeit|strom\w*|energie\w*|\w*verbrauch\w*|akku\w*|batterie\w*|sensor\w*|"
+                       r"messwert\w*|home ?assistant|luftqualit\w*|co2|heizung\w*|thermostat\w*|solar\w*|pv|einspeisung)\b", _re.I)
 # Diese Wünsche haben eigene Fenster oder Kacheln (Globus, Timer, Mails …): erst die bisherigen Befehle fragen
 _SHOW_KNOWN = _re.compile(r"\b(timer|wecker|erinnerung\w*|notiz\w*|aufgabe\w*|termin\w*|kalender|mails?|e-mails?|nachrichten|news|"
                           r"vorschl\w*|funktion\w*|erweiterung\w*|einstellung\w*|routine\w*|gedanken|gedächtnis|verlauf|weltblick|globus)\b", _re.I)
@@ -18775,8 +19029,10 @@ async def _show_images(q: str, q_en: str = "", n: int = 24) -> list[dict]:
 async def _show_plan(text: str) -> dict:
     """KI: was soll gezeigt werden? Liefert art, suche (deutsch), suche_en, titel."""
     prompt = ("Der Nutzer will, dass Jarvis ihm etwas in einem Anzeige-Fenster zeigt. Bestimme, was. Antworte NUR mit JSON: "
-              '{"art": "bilder|datei|liste|text|webseite", "suche": "Suchbegriff deutsch", "suche_en": "search term english", '
+              '{"art": "bilder|datei|liste|text|webseite|hausdaten", "suche": "Suchbegriff deutsch", "suche_en": "search term english", '
               '"titel": "kurzer Fenstertitel", "url": "nur bei webseite, sonst leer"}. '
+              "hausdaten = Messwerte, Zustände oder Verläufe aus dem Smart Home (Home Assistant) oder vom Handy/der Uhr des Nutzers: "
+              "Puls, Schritte, Schlaf, Temperatur, Strom, Akku, Anwesenheit, Geräte (Jarvis baut daraus selbst ein Diagramm oder eine Liste). "
               "bilder = Fotos/Bilder von etwas (Tiere, Orte, Dinge, Personen des öffentlichen Lebens). datei = eine Datei oder ein "
               "Ordner des Nutzers. liste = mehrere Einträge (z. B. Kameras, Restaurants, Termine von Veranstaltungen). "
               "text = Erklärung, Rezept, Anleitung, Fakten. webseite = eine bestimmte Website.")
@@ -18963,14 +19219,30 @@ async def show_make(text: str, dev: str, prev: dict | None = None) -> dict | Non
         if hits:
             return {"type": "images", "title": q[:80], "items": [{"src": f"/j/files/{r['id']}/raw", "thumb": f"/j/files/{r['id']}/raw",
                                                                   "title": r["name"], "credit": "eigenes Foto"} for r in hits[:60]]}
-    # 4. Was genau? KI entscheidet (Bilder, Liste, Text, Webseite)
+    # 4. Messwerte/Verläufe aus Home Assistant: Zahlen als Diagramm, Zustände als Liste
+    ha_tried = False
+    if _ha_ready() and _SHOW_HA.search(low):
+        ha_tried = True
+        r = await _show_ha(text)
+        if r:
+            return r
+    # 5. Was genau? KI entscheidet (Bilder, Liste, Text, Webseite, Hausdaten)
     plan = await _show_plan(text)
+    if _ha_ready() and not ha_tried and str(plan.get("art") or "").lower() == "hausdaten":
+        ha_tried = True
+        r = await _show_ha(text)
+        if r:
+            return r
     art = str(plan.get("art") or ("bilder" if _SHOW_IMG.search(text) else "liste" if _SHOW_LIST.search(text) else "text")).lower()
     title = str(plan.get("titel") or q)[:80]
     if art == "datei":
         r = await _show_file(str(plan.get("suche") or q), dev)
         if r:
             return r
+        if _ha_ready() and not ha_tried:  # vielleicht doch ein Wert aus Home Assistant
+            r = await _show_ha(text)
+            if r:
+                return r
         return {"type": "text", "title": title, "text": f"„{plan.get('suche') or q}“ habe ich weder in deinen Jarvis-Dokumenten "
                                                         "noch am PC gefunden." + ("" if _pc_target(dev) else " Am PC läuft gerade kein Jarvis.")}
     if art == "webseite" and _re.match(r"^https?://", str(plan.get("url") or "")):
@@ -18993,6 +19265,62 @@ async def show_make(text: str, dev: str, prev: dict | None = None) -> dict | Non
     if res.get("text"):
         return {"type": "text", "title": title, "text": res["text"][:12000]}
     return None
+
+
+async def _show_ha(text: str) -> dict:
+    """KI wählt passende Entitäten und Zeitraum; Zahlen -> Diagramm, Zustände -> Liste, nur 'jetzt' -> Text."""
+    try:
+        states = await ha_states(force=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anzeige (HA): {exc}", flush=True)
+        return {}
+    words = [w for w in _ha_words(_show_clean_query(text)) if len(w) > 2 and w not in _HA_STOP]
+    scored = sorted(((_ha_score(st, words), st) for st in states), key=lambda x: -x[0])
+    cand = [st for sc, st in scored if sc][:120]
+    if len(cand) < 40:  # dazu weitere Messwerte, falls die Wörter nicht passen
+        cand += [st for sc, st in scored if not sc and st["entity_id"].split(".")[0] in ("sensor", "binary_sensor", "person", "device_tracker",
+                                                                                         "climate", "weather", "input_number", "counter")][:250]
+    if not cand:
+        return {}
+    lines = []
+    for st in cand:
+        a = st.get("attributes") or {}
+        lines.append(f"{st['entity_id']} | {_ha_name(st)} | {_ha_area_of.get(st['entity_id'], '-')} | {st.get('state')} {a.get('unit_of_measurement', '')}".strip())
+    now = _dt.datetime.now(_tz())
+    sys_p = ("Der Nutzer will Daten aus seinem Home Assistant sehen. Wähle die passenden Entitäten aus der Liste (entity_id | Name | Raum | Zustand) "
+             "und den Zeitraum. Jetzt: " + now.strftime("%A, %d.%m.%Y %H:%M") + ". 'heute' = seit Mitternacht, 'gestern' = 48 Stunden, "
+             "'Woche' = 168. Ohne Angabe 24 Stunden. Antworte NUR mit JSON: "
+             '{"entity_ids": ["…"], "stunden": 24, "titel": "kurzer Fenstertitel", "nur_jetzt": false}. '
+             "nur_jetzt = true, wenn nur der aktuelle Wert gefragt ist (kein Verlauf). Höchstens 6 Entitäten, nur aus der Liste. "
+             'Geht es um einen anderen Ort als das Zuhause des Nutzers oder um Allgemeinwissen, oder passt nichts, antworte {"entity_ids": []}.\n\n' + "\n".join(lines)[:16000])
+    res = await ai_chat([{"role": "system", "content": sys_p}, {"role": "user", "content": text}], max_tokens=300, temperature=0,
+                        json_mode=True, timeout=40)
+    d = _show_json(res.get("text", "")) or {}
+    known = {st["entity_id"]: st for st in states}
+    ids = [i for i in (d.get("entity_ids") or []) if isinstance(i, str) and i in known][:6]
+    if not ids:
+        return {}
+    title = str(d.get("titel") or _show_clean_query(text))[:80]
+    if d.get("nur_jetzt"):
+        rows = []
+        for i in ids:
+            st = known[i]
+            u = (st.get("attributes") or {}).get("unit_of_measurement", "")
+            rows.append(f"- **{_ha_name(st)}**: {st.get('state')}{(' ' + u) if u else ''}")
+        return {"type": "text", "title": title, "text": "\n".join(rows), "where": "Home Assistant",
+                "say": "; ".join(r[2:].replace("**", "") for r in rows) + f", {USER_TITLE}."}
+    hrs, when = _ha_num(d.get("stunden")) or 24, ""
+    if _re.search(r"\bheut(e|igen?|iger)\b", text, _re.I) and "stunden" not in text.lower():
+        hrs, when = max(1.0, round((now - now.replace(hour=0, minute=0, second=0, microsecond=0)).total_seconds() / 3600, 2)), "heute"
+    try:
+        ser = await ha_history(ids, hrs)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anzeige (HA-Verlauf): {exc}", flush=True)
+        ser = []
+    if not ser:
+        return {"type": "text", "title": title, "where": "Home Assistant",
+                "text": "Für " + ", ".join(_ha_name(known[i]) for i in ids) + " gibt es in diesem Zeitraum keinen Verlauf in Home Assistant."}
+    return _ha_chart(ser, hrs, title, when)
 
 
 def _show_say(show: dict) -> str:
@@ -19021,7 +19349,8 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Zeig mir …" -> 
     p = _pending.get(dev)
     if p and time.time() - p["ts"] < 180 and (_YES.search(low) or _NO.search(low)):
         return await _show_prev_phase2(text, dev)
-    direct = (_SHOW_FILE.search(text) or _SHOW_CAMS.search(low) or _SHOW_IMG.search(text)) and not _SHOW_KNOWN.search(low)
+    direct = ((_SHOW_FILE.search(text) or _SHOW_CAMS.search(low) or _SHOW_IMG.search(text)) and not _SHOW_KNOWN.search(low)) or \
+        (_ha_ready() and _SHOW_HA.search(low) and not _SHOW_FILE.search(text) and not _re.search(r"\b(kamera\w*|cam\w*|bild\w*|fotos?)\b", low))
     r = None
     if not direct:
         r = await _show_prev_phase2(text, dev)
