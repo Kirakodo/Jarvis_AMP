@@ -75,7 +75,7 @@
                     android:layout_marginStart="10dp" android:fontFamily="sans-serif-condensed" android:textSize="15sp" android:textStyle="bold"
                     android:textColor="#E6FDFF" android:text="" android:maxLines="1" android:ellipsize="end" />
             </LinearLayout>
-            <View android:id="@+id/w_c5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" />
+            <FrameLayout android:id="@+id/w_c5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" />
         </LinearLayout>
         </LinearLayout>
     </LinearLayout>
