@@ -100,8 +100,8 @@ public class WidgetSetup extends Activity {
                 String[] n = {"2", "3", "4", "5"};
                 chips(n, Math.max(0, Math.min(3, count - 2)), i -> count = i + 2);
             }
-            if (kind.equals(Widgets.KLEIN)) {
-                section("Beim Tippen");
+            if (kind.equals(Widgets.KLEIN) || kind.equals(Widgets.BEFEHLE)) {
+                section(kind.equals(Widgets.BEFEHLE) ? "Jarvis-Kern antippen" : "Beim Tippen");
                 String[] ids = {"mic", "chat", "open", "listen", "type", "tiles", "cam", "cmd1", "cmd2", "cmd3"};
                 String[] names = new String[ids.length];
                 int sel = 0;

@@ -977,6 +977,11 @@ Was die App kann: ganzes HUD wie im Browser, Mikrofon/Kamera/Standort (Android f
 aus jeder App (Dateien, Fotos, Text, Links), Kurzbefehle (lange aufs Symbol drücken: Sprechen, Kacheln, Dokument,
 Verbindung), Display wach halten beim Wachwort. Neues Zertifikat auf dem Server: lange aufs Symbol → **Verbindung**, neu prüfen.
 
+**Widget „Kurzbefehle“**: links der Jarvis-Kern (Farbe = Verbindung, antippen = Sprechen), rechts bis zu 5 frei wählbare
+Knöpfe. Jeder Knopf öffnet einen eigenen Startbildschirm im Vollbild, so wie der Chat: Zuhören, Kamera, Dokument,
+Gedächtnis, Gedanken, Verlauf, Gehirn, Weltblick, 3D-Scan, Stimme, Einstellungen. Unten ist immer die Jarvis-Leiste
+(Tippen, Mikro, Live), oben ✕ führt zurück zu Jarvis. Ist das Widget nur eine Zeile hoch, zeigt es die Knöpfe nebeneinander.
+
 **Als Sprachassistent** (statt Google Assistant/Gemini): in der App **Mehr → Assistent → Handy-Einstellungen öffnen**,
 dann **Standard-App für digitalen Assistenten → Jarvis**. Danach startet Jarvis beim langen Drücken der Seiten- oder
 Home-Taste (oder Wischen aus der unteren Ecke) und hört sofort zu. Auch die Taste am Headset (Sprachbefehl) öffnet Jarvis.

@@ -1002,7 +1002,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .conv-item .conv-del { flex: 0 0 auto; width: 40px; height: 40px; margin-right: 4px; border-radius: 50%; border: none; background: none; color: var(--muted, #8aa); font-size: 16px; cursor: pointer; }
   body.mobile.chatonly > header, body.mobile.chatonly [data-panel="core"], body.mobile.chatonly .m-nav, body.mobile.chatonly .m-mic,
   body.mobile.chatonly .ticker { display: none !important; }
-  body.mobile.chatonly { background: radial-gradient(130% 60% at 50% 110%, rgba(34,211,238,.42), rgba(20,70,140,.35) 40%, transparent 75%), #02050a !important; }
+  body.mobile.chatonly { background: radial-gradient(130% 60% at 50% 110%, rgba(var(--glow-rgb, 34,211,238), .42), rgba(var(--glow-rgb, 20,70,140), .2) 40%, transparent 75%), var(--bg, #02050a) !important; }
   body.mobile.chatonly::before, body.mobile.chatonly::after { display: none !important; }
   body.mobile.chatonly #grid { padding: calc(4px + env(safe-area-inset-top)) 0 0 !important; background: none !important; }
   body.mobile.chatonly [data-panel="chat"] { padding-bottom: 0; background: none !important; border: none !important; box-shadow: none !important; }
@@ -2973,15 +2973,18 @@ if (/[?&]app=1/.test(location.search) && !sessionStorage.getItem("jarvis.syncing
 /* Start-Aufruf (Widget, Kurzbefehl, Teilen): übersteht das Neuladen nach dem Server-Abgleich.
    Sonst war nach dem Neuladen z. B. ?act=chatonly weg und es kam die normale Ansicht. */
 const START_QS = (() => {
-  const keys = ["tab", "act", "doc", "text", "shared", "run", "ask"];
+  const keys = ["tab", "act", "doc", "text", "shared", "run", "ask", "solo"];
   const q = new URLSearchParams(location.search);
   if ([...q.keys()].some(k => keys.includes(k))) { sessionStorage.setItem("jarvis.start", location.search); return location.search; }
   const kept = sessionStorage.getItem("jarvis.syncing") ? sessionStorage.getItem("jarvis.start") : null;
   sessionStorage.removeItem("jarvis.start");
   return kept || location.search;
 })();
-/* Chat-Widget: gleich nur die Unterhaltung zeigen, ohne Intro */
-const CHAT_ONLY_START = new URLSearchParams(START_QS).get("act") === "chatonly";
+/* Chat-Widget (auch Tippen, Sprechen, eigene Befehle): gleich nur die Unterhaltung zeigen, ohne Intro.
+   Widget-Befehle mit eigenem Startbildschirm (?solo=…) ebenfalls ohne Intro. */
+const CHAT_ONLY_START = ["chatonly", "type"].includes(new URLSearchParams(START_QS).get("act"))
+  || (new URLSearchParams(START_QS).get("act") === "mic" && /[?&]app=1/.test(START_QS));
+const SOLO_START = !!new URLSearchParams(START_QS).get("solo");
 sessionStorage.removeItem("jarvis.syncing");
 const $ = (s, r = document) => r.querySelector(s);
 
@@ -4177,7 +4180,7 @@ function coHero(box) {
   const t = typeof TITLE !== "undefined" && TITLE ? TITLE : "Sir";
   h.innerHTML = `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="co-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7DF9FF"/><stop offset=".55" stop-color="#22D3EE"/><stop offset="1" stop-color="#60A5FA"/></linearGradient></defs>
     <circle cx="32" cy="32" r="29" fill="none" stroke="url(#co-g)" stroke-width="3" stroke-dasharray="30 6 12 6"/><circle cx="32" cy="32" r="19" fill="none" stroke="url(#co-g)" stroke-width="1.6" opacity=".8"/><circle cx="32" cy="32" r="8" fill="url(#co-g)"/></svg>
-    <h2>${gruss} ${escapeHtml(t)},<br><span>womit darf ich helfen?</span></h2>`;
+    <h2>${gruss} ${escapeHtml(t)},<br><span>womit darf ich helfen?</span></h2><h2 class="co-rec-t">Ich höre zu …<br><span>sprich einfach los</span></h2>`;
 }
 function renderMessages() {
   const box = $("#messages"); if (!box) return; box.innerHTML = "";
@@ -5860,9 +5863,9 @@ if (CHAT_ONLY_START && document.body.classList.contains("mobile")) {
   setMobileTab("chat"); document.body.classList.add("chatonly", "co-wait");
   // CONV steht in einem späteren Skript-Block: erst nach dem Laden aller Skripte (DOMContentLoaded) aufrufen
   const domReady = new Promise(r => document.readyState === "loading" ? addEventListener("DOMContentLoaded", r, { once: true }) : r());
-  Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
+  window.CO_READY = Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
 }
-if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask"].includes(k))) {
+if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask", "solo"].includes(k))) {
   window.history.replaceState(null, "", "/");
   setTimeout(() => {
     const act = START.get("act");
@@ -5872,7 +5875,8 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
     else if (act === "cam") { setMobileTab("tiles"); startMedia("cam"); }  // Widget "Kamera"
     else if (act === "chatonly") { $("#co-live")?.classList.toggle("on", !!wake.on); }  // Widget "Chat": schon beim Laden umgeschaltet (s. u.)
     if (START.get("run") && typeof runAct === "function") runAct(START.get("run"));  // Widget-Knopf: Funktion aus ACTS
-    if (START.get("ask")) { setMobileTab("chat"); send(START.get("ask")); }  // Widget: Frage direkt stellen
+    if (START.get("ask") && window.CO_READY) window.CO_READY.then(() => send(START.get("ask")));  // eigener Befehl: erst neue Unterhaltung, dann fragen
+    else if (START.get("ask")) { setMobileTab("chat"); send(START.get("ask")); }  // Widget: Frage direkt stellen
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
     if (START.get("doc")) DOC.open(START.get("doc"));
     const txt = START.get("text");
@@ -5941,6 +5945,7 @@ window.jarvisBack = () => {
   if (snap() !== before) return true;
   const ae = document.activeElement;
   if (document.body.classList.contains("typing") && ae && ae.blur) { ae.blur(); return true; }
+  if (typeof SOLO !== "undefined" && SOLO.id) { SOLO.close(); return true; }
   if (document.body.classList.contains("chatonly")) { document.body.classList.remove("chatonly"); return true; }
   if (document.body.classList.contains("mobile") && document.body.classList.contains("m-tiles")) { setMobileTab("chat"); return true; }
   return false;
@@ -5951,16 +5956,30 @@ window.jarvisBack = () => {
    Gibt 0 zurück, wenn die App doch neu laden soll (andere Aufrufe). */
 window.jarvisOpen = qs => {
   const q = new URLSearchParams(String(qs || "").replace(/^[^?]*\?/, "")), act = q.get("act");
-  const known = ["tab", "act", "doc", "text", "shared", "run", "ask"].filter(k => q.has(k));
-  if (act === "chatonly" && known.every(k => k === "tab" || k === "act")) {
+  const known = ["tab", "act", "doc", "text", "shared", "run", "ask", "solo"].filter(k => q.has(k));
+  if (q.get("solo") && typeof SOLO !== "undefined") return SOLO.open(q.get("solo")) ? 1 : 0;  // eigener Startbildschirm (Zuhören, Kamera …)
+  if (["chatonly", "type"].includes(act) && known.every(k => k === "tab" || k === "act" || k === "ask")) {
+    if (typeof SOLO !== "undefined") SOLO.close(true);
     if (typeof CONV !== "undefined" && CONV.show) CONV.show(false);
     setMobileTab("chat"); document.body.classList.add("chatonly"); CONV.fresh();
-    $("#co-live")?.classList.toggle("on", !!wake.on); return 1;
+    $("#co-live")?.classList.toggle("on", !!wake.on);
+    if (q.get("ask")) send(q.get("ask"));  // eigener Befehl aus dem Widget
+    else if (act === "type") setTimeout(() => $("#input")?.focus(), 80);  // Tippen: gleich mit Tastatur
+    return 1;
   }
-  if (!known.length) { document.body.classList.remove("chatonly"); return 1; }
+  if (!known.length) { if (typeof SOLO !== "undefined") SOLO.close(true); document.body.classList.remove("chatonly"); return 1; }
   return 0;
 };
-window.jarvisListen = () => { setMobileTab("chat"); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); };
+/* Sprechen (Widget-Mikro, Sprachassistent): am Handy im Chat-Startbildschirm mit "Ich höre zu …" */
+window.jarvisListen = () => {
+  if (typeof SOLO !== "undefined") SOLO.close(true);
+  setMobileTab("chat");
+  if (document.body.classList.contains("mobile") && window.JarvisApp && !document.body.classList.contains("chatonly")) {
+    if (typeof CONV !== "undefined" && CONV.show) CONV.show(false);
+    document.body.classList.add("chatonly"); CONV.fresh();
+  }
+  if (!$("#btn-mic")?.classList.contains("rec")) toggleMic();
+};
 new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"); $("#m-mic").classList.toggle("rec", r); $("#co-mic")?.classList.toggle("rec", r); })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
@@ -6785,7 +6804,7 @@ const CORE_FX = (() => {
 /* ================= Start-Sequenz und Begrüßung ================= */
 function bootMode() { const b = settings.boot || "auto"; return b === "auto" ? (isMobileDev() ? "kurz" : "lang") : b; }
 async function runBoot(force) {
-  const mode = force ? "lang" : CHAT_ONLY_START && bootMode() !== "aus" ? "kurz" : bootMode();  // Chat-Widget: kurzer Jarvis-Ladebildschirm
+  const mode = force ? "lang" : (CHAT_ONLY_START || SOLO_START) && bootMode() !== "aus" ? "kurz" : bootMode();  // Chat-Widget: kurzer Jarvis-Ladebildschirm
   const el = $("#boot"), log = $("#boot-log");
   let skip = false; const sleep = ms => new Promise(r => setTimeout(r, skip ? 0 : ms));
   const missing = [];
@@ -6847,7 +6866,7 @@ async function startSequence() {
   // (noch dunkler Schirm) statt mitten in der Start-Sequenz, die sonst zweimal läuft.
   if (!sessionStorage.getItem("jarvis.synced")) await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]);
   const missing = await runBoot(false);
-  if (CHAT_ONLY_START) return;   // Chat-Widget: ruhiger Start, nur der Startbildschirm
+  if (CHAT_ONLY_START || SOLO_START) return;   // Chat-Widget/Startbildschirm: ruhiger Start, nur der Startbildschirm
   const t = TITLE;
   const prefix = bootMode() === "lang" ? (missing.length ? `Systeme bereit, ${t}. Nicht verfügbar: ${missing.join(", ")}.` : "") : "";
   await greet(prefix);
@@ -7047,7 +7066,7 @@ const LISTEN = (() => {
   }
   setTimeout(sync, 1500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
-  return { get on() { return S.on; }, toggle: () => S.on ? stop() : start(), start, stop, add, noise, fromServer, sync };
+  return { get on() { return S.on; }, get state() { return S; }, toggle: () => S.on ? stop() : start(), start, stop, add, noise, fromServer, sync };
 })();
 
 /* ================= Weltblick: God's Eye View (Open Source, MIT) als Seite im HUD =================
@@ -13126,6 +13145,232 @@ const LNX = (() => {
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "linux", n: "Linux", i: "i-pc", g: "tools", m: "linux" });
 try { renderSheet(); } catch {}
+</script>
+<style>
+  /* ================= Eigene Startbildschirme (Widget-Befehle, ?solo=<id>) ================= */
+  #solo { position: fixed; inset: 0; z-index: 30; display: none; flex-direction: column; color: var(--text);
+    background: radial-gradient(130% 55% at 50% 112%, rgba(var(--glow-rgb, 34, 211, 238), .45), rgba(var(--glow-rgb, 20, 70, 140), .14) 45%, transparent 75%), var(--bg, #02050a); }
+  body.solo #solo { display: flex; }
+  body.solo > header, body.solo #grid, body.solo .m-nav, body.solo .m-mic, body.solo .ticker, body.solo #listen-bar { display: none !important; }
+  body.solo::before, body.solo::after { display: none !important; }
+  .so-head { display: flex; align-items: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 12px 6px; }
+  .so-head .so-t { flex: 1; font: 600 15px var(--display); letter-spacing: .22em; text-transform: uppercase; }
+  .so-btn { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 50%; flex: 0 0 auto;
+    border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .03); color: var(--text); cursor: pointer; }
+  .so-btn .i { width: 20px; height: 20px; }
+  .so-chip { border: 1px solid var(--line-strong); border-radius: 999px; padding: 6px 12px; font-size: 14px; font-weight: 600; color: var(--text); background: var(--accent-dim); }
+  .so-chip.rec { color: #ff9a9a; border-color: #a33; background: rgba(160, 30, 30, .15); }
+  .so-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 18px calc(92px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+  .so-hero { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; padding: 0 10px; }
+  .so-hero h2 { margin: 0; font: 500 26px/1.25 var(--sans, inherit); }
+  .so-hero p, .so-sub { margin: 0; color: var(--muted); font-size: 15.5px; line-height: 1.4; }
+  .so-hero svg.big { width: 110px; height: 110px; color: var(--accent); filter: drop-shadow(0 0 14px rgba(var(--acc-rgb, 34, 211, 238), .5)); }
+  .so-cap { font-size: 12.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .so-txt { font-size: 17px; line-height: 1.5; color: var(--text); }
+  .so-txt p { margin: 0 0 8px; }
+  .so-acts { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .so-big { border-radius: 999px; padding: 13px 22px; font: 700 16px var(--sans, inherit); cursor: pointer; border: 1px solid rgba(255, 255, 255, .18); background: none; color: var(--text); }
+  .so-big.pri { background: var(--accent); color: var(--on-acc, #031014); border-color: var(--accent); }
+  .so-drop { border: 2px dashed var(--line-strong); border-radius: 22px; padding: 28px 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; background: none; color: var(--text); font: inherit; cursor: pointer; }
+  .so-drop .i { width: 40px; height: 40px; color: var(--accent); }
+  .so-drop b { font-size: 18px; }
+  .so-wave { height: 38px; display: flex; align-items: center; justify-content: center; gap: 5px; }
+  .so-wave i { width: 5px; border-radius: 3px; background: var(--accent); animation: sowave 1.1s ease-in-out infinite; }
+  .so-wave i:nth-child(2) { animation-delay: .15s } .so-wave i:nth-child(3) { animation-delay: .3s } .so-wave i:nth-child(4) { animation-delay: .45s } .so-wave i:nth-child(5) { animation-delay: .6s }
+  @keyframes sowave { 0%, 100% { height: 8px } 50% { height: 34px } }
+  .so-cam { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #solo .so-cam > .panel { display: flex !important; opacity: 1 !important; }
+  .so-cam > .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; background: none !important; border: none !important; box-shadow: none !important; padding: 0; }
+  .so-cam > .panel::before, .so-cam > .panel::after, .so-cam > .panel > .panel-head { display: none !important; }
+  .so-cam .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
+  .so-cam .cam-box { min-height: 52vh; border-radius: 22px; }
+  /* Jarvis-Leiste unten: auf jedem Startbildschirm, auch über den Fenstern */
+  #solo-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 95; display: none; align-items: center; gap: 4px;
+    padding: 6px 6px 6px 16px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(var(--dk-rgb, 4, 10, 18), .92); backdrop-filter: blur(10px); }
+  body.solo #solo-bar { display: flex; }
+  #solo-bar input { flex: 1; min-width: 0; background: none; border: none; outline: none; color: var(--text); font: 500 17px var(--sans, inherit); padding: 10px 4px; }
+  #solo-bar .so-in { width: 44px; height: 44px; border: none; background: none; color: var(--text); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  #solo-bar .so-in .i { width: 24px; height: 24px; }
+  #solo-bar .so-go { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--accent); background: radial-gradient(circle at 50% 35%, rgba(var(--acc-rgb, 34, 211, 238), .6), rgba(var(--dk-rgb, 4, 10, 18), .95)); color: var(--text); }
+  #solo-bar .so-go.on { animation: mpulse2 1.6s infinite; }
+  #solo-bar.has-text .so-live, #solo-bar:not(.has-text) .so-send { display: none; }
+  /* Fenster-Funktionen (Gedächtnis, Gehirn …) im Vollbild über dem Startbildschirm, unten Platz für die Leiste */
+  body.solo .so-frame { position: fixed !important; inset: 0 0 calc(80px + env(safe-area-inset-bottom)) 0 !important; left: 0 !important; top: 0 !important; width: auto !important; height: auto !important;
+    max-width: none !important; max-height: none !important; transform: none !important; border-radius: 0 !important; border: none !important; box-shadow: none !important; padding-top: env(safe-area-inset-top); }
+  body.solo .so-frame.dlg, body.solo .so-frame.lab, body.solo .so-frame.drawer { background: transparent !important; }
+  body.solo .dlg-bg, body.solo .lab-bg, body.solo .drawer-bg { background: transparent !important; }
+  /* Sprechen (Widget-Mikro / Sprachassistent): Startbildschirm zeigt "Ich höre zu …" */
+  .co-hero .co-rec-t { display: none; }
+  body.chatonly.co-rec .co-hero h2:not(.co-rec-t) { display: none; }
+  body.chatonly.co-rec .co-hero .co-rec-t { display: block; }
+  body.chatonly.co-rec .co-hero svg { animation: mpulse2 1.6s infinite; border-radius: 50%; }
+</style>
+<div id="solo" aria-live="polite"><div class="so-head"><button class="so-btn" data-so="x" title="Schließen"><svg class="i"><use href="#i-x"/></svg></button><div class="so-t" id="so-title"></div><div id="so-extra"></div></div><div class="so-body" id="so-body"></div></div>
+<form id="solo-bar" autocomplete="off"><input id="so-input" placeholder="Frag Jarvis …" enterkeyhint="send"><button type="button" class="so-in" data-so="mic" title="Sprechen"><svg class="i"><use href="#i-mic"/></svg></button><button type="button" class="so-in so-go so-live" data-so="live" title="Live: Jarvis hört dauerhaft zu (Wachwort)"><svg class="i"><use href="#i-wave"/></svg></button><button type="submit" class="so-in so-go so-send" title="Senden"><svg class="i"><use href="#i-send"/></svg></button></form>
+<script>
+/* ================= Eigene Startbildschirme für Widget-Befehle =================
+   ?solo=<id> (Widget, Kurzbefehl) oder SOLO.open(id): nur diese Funktion im Vollbild, wie der Chat-Startbildschirm.
+   Oben ✕ = zurück in den normalen Jarvis-Modus, unten immer die Jarvis-Leiste (Tippen, Mikro, Live), damit alles auch per Sprache geht.
+   Fenster-Funktionen (Gedächtnis, Gehirn …) öffnen ihr eigenes Fenster maximiert; schließt man es, endet der Startbildschirm. */
+const SOLO = (() => {
+  const S = { id: "", frame: null, frameOpen: null, timer: 0, cam: null, camHome: null, listenWas: false };
+  const body = document.body, cls = c => body.classList.contains(c);
+  const FRAMES = {
+    mem: ["#mem-dlg", () => !$("#mem-dlg").hidden],
+    think: ["#th-dlg", () => !$("#th-dlg").hidden],
+    hist: ["#hist", () => !$("#hist").hidden],
+    voice: ["#lab", () => cls("lab-open")],
+    settings: [".drawer", () => cls("drawer-open")],
+    kg: ["#kg", () => cls("kg-open")],
+    wb: ["#wb", () => cls("wb-open")],
+    scan3d: ["#s3", () => cls("s3-open")],
+  };
+  const OWN = {
+    listen: { t: "Zuhören", r: listen },
+    cam: { t: "Kamera", r: cam },
+    doc: { t: "Dokument", r: doc },
+    screen: { t: "Bildschirm", r: screen },
+  };
+  const IDS = [...Object.keys(FRAMES), ...Object.keys(OWN)];
+  const ico = id => `<svg class="i"><use href="#${id}"/></svg>`;
+  const set = (title, extra, html) => { $("#so-title").textContent = title; $("#so-extra").innerHTML = extra || ""; $("#so-body").innerHTML = html; };
+  const live = () => document.querySelectorAll("#solo-bar .so-live").forEach(b => b.classList.toggle("on", !!wake.on));
+
+  function open(id) {
+    if (!IDS.includes(id)) return false;
+    if (S.id) close(true);
+    if (typeof mSheet === "function") try { mSheet(false); } catch {}
+    body.classList.remove("chatonly", "typing");
+    S.id = id; body.classList.add("solo"); body.dataset.solo = id; live();
+    $("#so-input").value = ""; $("#solo-bar").classList.remove("has-text");
+    if (FRAMES[id]) {
+      const [sel, isOpen] = FRAMES[id];
+      $(".so-head").hidden = true; $("#so-body").innerHTML = "";
+      runAct(id);
+      setTimeout(() => {
+        const el = $(sel); if (!el || !isOpen()) return close();
+        S.frame = el; S.frameOpen = isOpen; el.classList.add("so-frame");
+      }, 120);
+    } else {
+      $(".so-head").hidden = false;
+      OWN[id].r();
+    }
+    clearInterval(S.timer); S.timer = setInterval(tick, 500);
+    return true;
+  }
+  function tick() {
+    if (!S.id) return;
+    if (S.frame && S.frameOpen && !S.frameOpen()) return close();  // Fenster selbst geschlossen
+    if (S.id === "listen") renderListen();
+    live();
+  }
+  /** home = true: nur aufräumen (ein anderer Bildschirm folgt). */
+  function close(home) {
+    if (!S.id) return;
+    clearInterval(S.timer);
+    if (S.frame) { S.frame.classList.remove("so-frame"); if (S.frameOpen && S.frameOpen()) document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }
+    if (S.cam) { try { stopMedia(); } catch {} if (S.camHome && S.camHome.parent) S.camHome.parent.insertBefore(S.cam, S.camHome.next); S.cam = null; }
+    S.frame = S.frameOpen = null; S.id = ""; delete body.dataset.solo;
+    body.classList.remove("solo"); $("#so-body").innerHTML = "";
+  }
+  /* Leiste unten: Text/Mikro gehen in den Chat-Startbildschirm, dort kommt die Antwort */
+  function toChat() {
+    close(true); setMobileTab("chat"); body.classList.add("chatonly");
+    if (typeof CONV !== "undefined" && CONV.show) CONV.show(false);
+  }
+  $("#solo-bar").addEventListener("submit", e => {
+    e.preventDefault(); const t = $("#so-input").value.trim(); if (!t) return;
+    $("#so-input").value = ""; $("#solo-bar").classList.remove("has-text"); $("#so-input").blur();
+    const ctx = S.id === "doc" || S.id === "cam" ? S.id : "";
+    toChat(); send(t);
+    if (ctx === "cam") toast("Tipp: „Was siehst du?“ fragt Jarvis nach dem Kamerabild");
+  });
+  $("#so-input").addEventListener("input", e => $("#solo-bar").classList.toggle("has-text", !!e.target.value.trim()));
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-so]"); if (!b) return;
+    const a = b.dataset.so;
+    if (a === "x") close();
+    else if (a === "mic") { toChat(); if (!$("#btn-mic")?.classList.contains("rec")) toggleMic(); }
+    else if (a === "live") setWake(!wake.on).then(live);
+    else if (a === "ls-stop") LISTEN.stop();
+    else if (a === "ls-drop") LISTEN.stop(true);
+    else if (a === "ls-start") LISTEN.start();
+    else if (a === "doc-file") $("#doc-pick").click();
+    else if (a === "doc-photo") $("#so-photo").click();
+    else if (a === "cam-flip") flipCamera();
+    else if (a === "cam-ask") { toChat(); send("Was siehst du auf dem Kamerabild?"); }
+    else if (a === "scr-go") { close(); runAct("screen"); }
+  });
+
+  /* ---- Zuhören ---- */
+  function listen() {
+    set("Zuhören", `<span class="so-chip rec" id="so-ls-time">● 00:00</span>`,
+      `<div class="so-cap">Mitschrift</div><div class="so-txt" id="so-ls-txt"></div>
+       <div class="so-sub" id="so-ls-hint"></div>
+       <div class="so-wave" id="so-ls-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+       <div class="so-acts" id="so-ls-acts"></div>`);
+    S.listenWas = false;
+    if (!LISTEN.on) LISTEN.start();
+    renderListen();
+  }
+  function renderListen() {
+    const st = LISTEN.state || {}, on = LISTEN.on, busy = !!st.busy;
+    if (on || busy) S.listenWas = true;
+    // Fertig ausgewertet: Ergebnis (Notiz/Aufgaben) steht im Chat
+    if (S.listenWas && !on && !busy) { S.listenWas = false; toChat(); return; }
+    const sec = Math.max(0, Math.floor(Date.now() / 1000 - (st.ts || Date.now() / 1000))), mm = String(Math.floor(sec / 60)).padStart(2, "0"), ss = String(sec % 60).padStart(2, "0");
+    const t = $("#so-ls-time"); if (t) t.textContent = busy ? "wertet aus …" : on ? `● ${mm}:${ss}` : "aus";
+    const last = (st.last || []);
+    const x = $("#so-ls-txt"); if (x) x.innerHTML = last.length ? last.map(s => `<p>${escapeHtml(s)}</p>`).join("") : `<p class="so-sub">${on ? "Jarvis schreibt mit, sobald gesprochen wird." : "Startet …"}</p>`;
+    const h = $("#so-ls-hint"); if (h) h.textContent = busy ? "Jarvis macht daraus Notizen oder Aufgaben …" : on ? `${st.words || 0} Wörter · Beenden auch per Sprache: „Zuhören beenden“` : "";
+    const w = $("#so-ls-wave"); if (w) w.style.visibility = on ? "visible" : "hidden";
+    const a = $("#so-ls-acts");
+    if (a) { const k = busy ? "busy" : on ? "on" : "off"; if (a.dataset.k !== k) { a.dataset.k = k;
+      a.innerHTML = busy ? "" : on ? `<button class="so-big" data-so="ls-drop">Verwerfen</button><button class="so-big pri" data-so="ls-stop">Beenden → Notizen</button>`
+        : `<button class="so-big pri" data-so="ls-start">Zuhören starten</button>`; } }
+  }
+
+  /* ---- Kamera: die Kamera-Kachel wandert in den Startbildschirm (Erkennung, KI-Blick, externe Kameras bleiben) ---- */
+  function cam() {
+    set("Kamera", `<button class="so-btn" data-so="cam-flip" title="Kamera wechseln">⟲</button>`, `<div class="so-cam" id="so-cam"></div>
+      <div class="so-acts"><button class="so-big" data-so="cam-ask">Was siehst du?</button></div>`);
+    const p = $("#cam-video")?.closest(".panel");
+    if (!p) { $("#so-cam").innerHTML = `<div class="so-hero"><p>Die Kamera-Kachel fehlt im Layout. Im Designer „Kamera &amp; Bildschirm“ hinzufügen.</p></div>`; return; }
+    S.camHome = { parent: p.parentNode, next: p.nextSibling }; S.cam = p; $("#so-cam").appendChild(p);
+    startMedia("cam");
+  }
+
+  /* ---- Dokument ---- */
+  function doc() {
+    set("Dokument", "", `<button class="so-drop" data-so="doc-photo">${ico("i-cam")}<b>Dokument fotografieren</b><span class="so-sub">Jarvis liest es und fasst zusammen</span></button>
+      <button class="so-drop" data-so="doc-file">${ico("i-note")}<b>Datei wählen</b><span class="so-sub">PDF, Bild, Text, Screenshot</span></button>
+      <p class="so-sub" style="text-align:center">Danach unten fragen, z. B. „Was muss ich bis wann zahlen?“</p>`);
+  }
+  /* ---- Bildschirm ---- */
+  function screen() {
+    const app = typeof APPF !== "undefined" && APPF.ok();
+    set("Bildschirm", "", `<div class="so-hero"><svg class="big" viewBox="0 0 120 120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3"><rect x="30" y="12" width="60" height="96" rx="10"/><circle cx="60" cy="60" r="16" opacity=".6"/><circle cx="60" cy="60" r="5" fill="currentColor"/></svg>
+      <h2>Bildschirm zeigen</h2>
+      <p>${app ? "Jarvis schaut auf eine andere App und hilft dir dabei. Dafür den schwebenden Jarvis-Kreis nutzen: in der App auf den Kreis tippen → <b>Bildschirm zeigen</b>." : "Jarvis sieht deinen Bildschirm und beantwortet Fragen dazu, z. B. „Wo stelle ich das hier ein?“"}</p>
+      <div class="so-acts"><button class="so-big pri" data-so="scr-go">${app ? "Kreis einschalten" : "Teilen starten"}</button></div></div>`);
+  }
+
+  // Foto fürs Dokument direkt mit der Kamera
+  const ph = document.createElement("input"); ph.type = "file"; ph.id = "so-photo"; ph.accept = "image/*"; ph.capture = "environment"; ph.hidden = true;
+  ph.addEventListener("change", e => { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) { close(); DOC.drop(fl); } });
+  document.body.appendChild(ph);
+  document.getElementById("doc-pick")?.addEventListener("change", () => { if (S.id === "doc") setTimeout(close, 50); });
+
+  return { open, close, get id() { return S.id; }, IDS };
+})();
+/* Start über Widget: ?solo=<id> (auch nach dem Neuladen durch den Server-Abgleich) */
+{
+  const id = new URLSearchParams(START_QS).get("solo");
+  if (id && SOLO.IDS.includes(id)) setTimeout(() => SOLO.open(id), 1300);
+}
+/* Mikro-Zustand für den Sprechen-Startbildschirm */
+new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mic")?.classList.contains("rec")))
+  .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 </script>
 </body>
 
