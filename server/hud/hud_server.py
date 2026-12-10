@@ -9541,6 +9541,17 @@ bild bilder foto fotos aufnahme aufgenommen bildschirmfoto anlass gerät screens
 farbe farben eine einer einem einen viele mehrere einige diese dieser dieses dort hier daneben darauf darunter davor dahinter
 person personen mann frau menschen ansicht szene bildschirm teil teile rand ecke bereich bereiche oberfläche form linie linien
 """.split())
+_FNAME_RE = _re.compile(r"(?:(?:das|dem|den|ein|im|auf|aus)\s+)?(?:(?:Bild|Foto|Datei|Screenshot|Dokument)\s+)?„?[\w\-. ()]{3,80}\."
+                       r"(?:jpe?g|png|gif|webp|heic|heif|bmp|tiff?|pdf|docx?|xlsx?|pptx?|txt|csv|mp4|mov|mp3|m4a)“?:?\s*", _re.I)
+
+
+def _strip_fname(text: str) -> str:
+    """Dateinamen aus einem gelernten Satz entfernen: „Foto „20250116_110814.jpg“: Ein Schaltschrank …“ -> „Ein Schaltschrank …“."""
+    t = _FNAME_RE.sub(" ", str(text or ""))
+    t = _re.sub(r"\s+", " ", t).strip(" :;,-–")
+    return t[:1].upper() + t[1:] if t else ""
+
+
 _IMG_EXT = _re.compile(r"\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)$", _re.I)
 
 
@@ -9609,8 +9620,10 @@ def _build_graph() -> dict:  # noqa: F811
     def add(nid, label, kind, info="", ts=None, fkind="", mime=""):
         if nid in index:
             return index[nid]
-        nodes.append({"id": nid, "label": _short(label, 60) or nid, "type": kind, "info": _short(info, 400), "imp": 1.0,
-                      "ts": ts, "kind": fkind, "zone": _graph_zone(fkind, kind, ts, str(label or ""), mime)})
+        if not str(nid).startswith(("file:", "img:", "docs:")):
+            label = _strip_fname(label) or label
+        nodes.append({"id": nid, "label": _short(label, 60) or nid, "type": kind,
+                      "info": _short(info, 1500 if str(nid).startswith(("img:", "docs:")) else 400), "imp": 1.0, "ts": ts, "kind": fkind, "zone": _graph_zone(fkind, kind, ts, str(label or ""), mime)})
         index[nid] = len(nodes) - 1
         return index[nid]
 
@@ -9674,6 +9687,8 @@ def _build_graph() -> dict:  # noqa: F811
     except Exception as exc:  # noqa: BLE001
         print(f"[Gehirn] Bilder nicht gebuendelt: {exc}", flush=True)
         img_group, img_info = {}, {}
+
+    img_facts: dict[int, list] = {}  # Bildgruppe -> daraus gelernte Saetze (stehen in den Details)
 
     def img_node(key: str):
         g_ = img_info[key]
@@ -9752,6 +9767,9 @@ def _build_graph() -> dict:  # noqa: F811
                 continue
             fm = _re.match(r"^file:(\d+)#f", ref)
             parent = doc(fm.group(1)) if fm else None
+            if fm and fm.group(1) in img_group and not r["topic"]:  # aus einem Bild gelernt, ohne Thema: in die Bildgruppe
+                img_facts.setdefault(parent, []).append(_strip_fname(r["text"]))
+                continue
             if parent is None:
                 parent = src(r["source"] or FACT_KINDS.get(r["kind"], "Gedächtnis"))
             tname, tdetail = r["topic"], r["detail"]
@@ -9790,9 +9808,36 @@ def _build_graph() -> dict:  # noqa: F811
                     link(anchor, index[pk], 1.0)
         except Exception as exc:  # noqa: BLE001  (ein kaputter Eintrag darf das Gehirn nicht leeren)
             print(f"[Gehirn] Eintrag {r.get('id')} übersprungen: {exc}", flush=True)
-    for fid, f in files.items():  # auch gelernte Dateien ohne eigene Fakten (z. B. OneDrive) gehoeren ins Gehirn
-        if (f.get("status") or "") not in ("Fehler", "verarbeite") and fid not in linked_files:
+    # Dateien ohne eigene Fakten (z. B. OneDrive): nicht je Datei ein Knoten, sondern nach Art gebuendelt ("Arztbrief (5 Dateien)")
+    lonely: dict[str, list] = {}
+    for fid, f in files.items():
+        if (f.get("status") or "") in ("Fehler", "verarbeite") or fid in linked_files:
+            continue
+        if fid in img_group:
             doc(fid)
+            continue
+        lab = str(f.get("label") or "").strip()
+        kind_ = _re.sub(r"\s+\d{1,2}\.\d{1,2}\.\d{2,4}.*$", "", lab).strip() if lab else ""
+        if not kind_:
+            ext = Path(f.get("name") or "").suffix.lower().lstrip(".")
+            kind_ = {"pdf": "PDF-Dokumente", "doc": "Word-Dokumente", "docx": "Word-Dokumente", "xls": "Tabellen", "xlsx": "Tabellen",
+                     "csv": "Tabellen", "ppt": "Präsentationen", "pptx": "Präsentationen", "txt": "Textdateien", "md": "Textdateien",
+                     "mp4": "Videos", "mov": "Videos", "mp3": "Audio", "m4a": "Audio"}.get(ext, (ext.upper() + "-Dateien") if ext else "Dateien")
+        lonely.setdefault(kind_, []).append(f)
+    for kind_, fl in lonely.items():
+        if len(fl) == 1:
+            doc(str(fl[0]["id"]))
+            continue
+        newest = max((float(x.get("ts") or 0) for x in fl), default=0) or None
+        info = f"{len(fl)} Dateien:\n" + "\n".join(f"• {x.get('name')}" + (f": {_short(x.get('summary'), 120)}" if x.get("summary") else "")
+                                                for x in fl[:15]) + ("\n…" if len(fl) > 15 else "")
+        gi = add("docs:" + _tkey(kind_), f"{kind_} ({len(fl)} Dateien)", "ding", info, newest, "datei", "")
+        origins = {x.get("origin") for x in fl}
+        link(src("OneDrive") if "onedrive" in origins else me, gi, 1.5)
+    for gi, facts_ in img_facts.items():  # Gelerntes aus Bildern in die Details der Gruppe
+        if gi is not None and gi < len(nodes):
+            uniq = list(dict.fromkeys(x for x in facts_ if x))
+            nodes[gi]["info"] = _short((nodes[gi]["info"] + "\n\nGelernt:\n" + "\n".join("• " + x for x in uniq[:15])), 1500)
     for ti, items in tdet.items():
         kinds = {x[0]: x[3] for x in items}
         texts = {x[0]: x[2] for x in items}

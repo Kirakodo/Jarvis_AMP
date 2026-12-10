@@ -570,6 +570,10 @@ Oben im HUD auf **Gehirn** tippen. Jarvis zeigt sein Gedächtnis als Netz:
   zwischen den Bereichen. Bereichsnamen lassen sich unter **Ansicht** ausblenden.
 - **Bilder** sind nicht jedes ein eigener Knoten: Jarvis bündelt sie nach Inhalt (z. B. „Schaltschrank (5 Bilder)“), nach Ort
   („Fotos in Köln“), bei Screenshots nach App, sonst nach Monat. Gleichnamige Themen werden verbunden.
+  Was Jarvis aus einem Bild gelernt hat, steht in den Details der Bildgruppe (kein eigener Knoten je Bild).
+- **Dateien ohne Gelerntes** werden nach Art gebündelt (z. B. „Arztbrief (20 Dateien)“, „PDF-Dokumente (12 Dateien)“).
+  Dateinamen (`IMG_1234.jpg`, `Scan_2025.pdf`) tauchen nicht mehr als Namen im Gehirn auf, nur das Gelernte.
+- **Zoomen**: Mausrad bzw. zwei Finger; man kann weit herauszoomen, um das ganze Gehirn zu sehen.
 - **Bild-Metadaten**: Beim Lernen liest Jarvis Aufnahmezeit, GPS-Ort (über OpenStreetMap, abschaltbar mit `geo_lookup=0`) und Gerät
   aus und gibt sie der Bild-KI mit (wann, wo, womit, vermuteter Anlass). Schon gelernte Bilder werden im Hintergrund nachgetragen.
 - **Lernen**: Zu jedem Eintrag merkt sich Jarvis **wer, wo, wann, warum**. Personen und Orte (Entorhinaler Cortex) werden eigene
