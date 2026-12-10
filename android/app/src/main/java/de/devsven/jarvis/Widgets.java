@@ -130,7 +130,7 @@ public final class Widgets {
         return act(id).name;
     }
 
-    static final String DEF_LEISTE = "mic,type,listen,tiles", DEF_BEFEHLE = "mic,type,listen,cam,tiles";
+    static final String DEF_LEISTE = "mic,type,listen,tiles", DEF_BEFEHLE = "chat,listen,cam,scan3d";
 
     private static final int FLAGS = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
 
@@ -145,16 +145,21 @@ public final class Widgets {
                 return PendingIntent.getActivity(c, 2, i, FLAGS);
             }
             case "cmd1": case "cmd2": case "cmd3": {
+                // Eigener Befehl: Chat-Startbildschirm, Jarvis antwortet dort (ohne Satz: wie bisher im Hintergrund)
+                String t = prefs(c).getString(id + "_text", "").trim();
+                if (!t.isEmpty()) return open(c, id, "/?tab=chat&act=chatonly&ask=" + Uri.encode(t));
                 Intent i = new Intent(c, Command.class).setAction("de.devsven.jarvis.CMD").setData(Uri.parse("jarvis-cmd://" + id))
                         .putExtra("cmd", id);
                 return PendingIntent.getBroadcast(c, 30 + id.charAt(3), i, FLAGS);
             }
             case "chat": return open(c, "chat", "/?tab=chat&act=chatonly");  // nur die Unterhaltung als Vollbild, ohne Tastatur
-            case "type": return open(c, "type", "/?tab=chat&act=type");
-            case "listen": return open(c, "listen", "/?tab=chat&act=listen");
+            case "type": return open(c, "type", "/?tab=chat&act=type");     // Chat-Startbildschirm mit Tastatur
             case "tiles": return open(c, "tiles", "/?tab=tiles");
-            case "cam": return open(c, "cam", "/?act=cam");
             case "open": return open(c, "open", "/");
+            // Alle anderen: eigener Vollbild-Startbildschirm wie der Chat (HUD: SOLO)
+            case "listen": case "cam": case "doc": case "mem": case "think": case "hist": case "kg": case "wb": case "scan3d":
+            case "voice": case "settings":
+                return open(c, id, "/?solo=" + id);
             default: return open(c, id, "/?run=" + id);
         }
     }
@@ -409,21 +414,37 @@ public final class Widgets {
                 return v;
             }
             case BEFEHLE: {
-                v = new RemoteViews(pkg, R.layout.widget_befehle);
+                // Design B "Kern + Befehle"; ist das Widget nur eine Zeile hoch, die flache Leiste
+                int h = AppWidgetManager.getInstance(c).getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0);
+                boolean flat = h > 0 && h < 100;
+                v = new RemoteViews(pkg, flat ? R.layout.widget_befehle_flach : R.layout.widget_befehle);
                 frame(v, c, id);
                 String[] b = buttons(c, id, kind);
                 int[][] cells = {{R.id.w_c0, R.id.w_c0i, R.id.w_c0t}, {R.id.w_c1, R.id.w_c1i, R.id.w_c1t}, {R.id.w_c2, R.id.w_c2i, R.id.w_c2t},
                         {R.id.w_c3, R.id.w_c3i, R.id.w_c3t}, {R.id.w_c4, R.id.w_c4i, R.id.w_c4t}};
                 boolean labels = showTitle(c, id);
+                int used = 0;
                 for (int i = 0; i < cells.length; i++) {
                     String a = i < b.length ? b[i].trim() : "";
                     if (a.isEmpty() || "none".equals(a)) { v.setViewVisibility(cells[i][0], View.GONE); continue; }
+                    used = i + 1;
                     v.setViewVisibility(cells[i][0], View.VISIBLE);
                     v.setImageViewResource(cells[i][1], act(a).icon);
                     v.setInt(cells[i][1], "setColorFilter", acc);
                     v.setTextViewText(cells[i][2], actName(c, a));
-                    v.setViewVisibility(cells[i][2], labels ? View.VISIBLE : View.GONE);
+                    v.setViewVisibility(cells[i][2], labels || !flat ? View.VISIBLE : View.GONE);
+                    v.setContentDescription(cells[i][0], actName(c, a));
                     v.setOnClickPendingIntent(cells[i][0], intentFor(c, a));
+                }
+                if (!flat) {
+                    // Kern links: Farbe = Verbindung, Tipp = eingestellte Aktion (Standard: Sprechen)
+                    v.setInt(R.id.w_ring, "setColorFilter", stateColor(st, acc));
+                    v.setViewVisibility(R.id.w_label, labels ? View.VISIBLE : View.GONE);
+                    v.setTextViewText(R.id.w_status, st == 0 ? "● verbunden" : stateText(c, st));
+                    v.setTextColor(R.id.w_status, st < 0 ? MUTED : stateColor(st, acc));
+                    v.setOnClickPendingIntent(R.id.w_core, intentFor(c, tap(c, id)));
+                    v.setViewVisibility(R.id.w_r1, used > 2 ? View.VISIBLE : View.GONE);
+                    v.setViewVisibility(R.id.w_r2, used > 4 ? View.VISIBLE : View.GONE);
                 }
                 return v;
             }

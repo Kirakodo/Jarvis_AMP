@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kurzbefehle flach (Widget nur 1 Zeile hoch): bis zu 5 Knöpfe nebeneinander -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/w_fill" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_fill" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/w_stroke" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_stroke" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:padding="4dp">
+        <LinearLayout android:id="@+id/w_c0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:gravity="center" android:orientation="vertical">
+            <ImageView android:id="@+id/w_c0i" android:layout_width="40dp" android:layout_height="40dp"
+                android:background="@drawable/w_btn" android:padding="9dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+            <TextView android:id="@+id/w_c0t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#E6FDFF" android:text="" android:layout_marginTop="2dp" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_c1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:gravity="center" android:orientation="vertical">
+            <ImageView android:id="@+id/w_c1i" android:layout_width="40dp" android:layout_height="40dp"
+                android:background="@drawable/w_btn" android:padding="9dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+            <TextView android:id="@+id/w_c1t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#E6FDFF" android:text="" android:layout_marginTop="2dp" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_c2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:gravity="center" android:orientation="vertical">
+            <ImageView android:id="@+id/w_c2i" android:layout_width="40dp" android:layout_height="40dp"
+                android:background="@drawable/w_btn" android:padding="9dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+            <TextView android:id="@+id/w_c2t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#E6FDFF" android:text="" android:layout_marginTop="2dp" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_c3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:gravity="center" android:orientation="vertical">
+            <ImageView android:id="@+id/w_c3i" android:layout_width="40dp" android:layout_height="40dp"
+                android:background="@drawable/w_btn" android:padding="9dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+            <TextView android:id="@+id/w_c3t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#E6FDFF" android:text="" android:layout_marginTop="2dp" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_c4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:gravity="center" android:orientation="vertical">
+            <ImageView android:id="@+id/w_c4i" android:layout_width="40dp" android:layout_height="40dp"
+                android:background="@drawable/w_btn" android:padding="9dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+            <TextView android:id="@+id/w_c4t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#E6FDFF" android:text="" android:layout_marginTop="2dp" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
