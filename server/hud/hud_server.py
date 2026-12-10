@@ -5720,27 +5720,67 @@ async def _gemini_file_text(raw: bytes, mime: str, prompt: str) -> str:
         return ""
 
 
-_vision_default: dict = {"t": 0.0, "ok": False}
+_vision_default: dict = {"t": 0.0, "ok": False, "pull": None, "err": ""}
+_VISION_DEFAULT = os.environ.get("JARVIS_VISION_MODEL", "qwen2.5vl:3b").strip()
+if _VISION_DEFAULT.lower() in ("0", "aus", "none"):
+    _VISION_DEFAULT = ""
+
+
+async def _vision_pull(model: str) -> None:
+    """Standard-Bild-Modell einmal im Hintergrund in Ollama laden (Fortschritt in _vision_default['pull'] 0..100)."""
+    _vision_default["pull"], _vision_default["err"] = 0, ""
+    event(f"Bild-Modell {model} wird geladen (einmalig, ca. 3 GB) …")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, read=600.0)) as c:
+            async with c.stream("POST", OLLAMA + "/api/pull", json={"model": model, "stream": True}) as r:
+                r.raise_for_status()
+                async for line in r.aiter_lines():
+                    try:
+                        d = _json.loads(line)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if d.get("error"):
+                        raise RuntimeError(d["error"])
+                    if d.get("total") and d.get("completed") is not None:
+                        _vision_default["pull"] = int(d["completed"] * 100 / d["total"])
+        event(f"Bild-Modell {model} geladen. KI-Blick und Fotos laufen jetzt lokal.")
+        _vision_default["t"] = 0.0
+    except Exception as e:  # noqa: BLE001
+        _vision_default["err"] = str(e)[:200]
+        event(f"Bild-Modell {model} konnte nicht geladen werden ({e})")
+    finally:
+        _vision_default["pull"] = None
 
 
 async def _vision_model() -> str:
-    """Lokales Bild-Modell: im HUD eingetragen, sonst der Standard JARVIS_VISION_MODEL (start.sh lädt ihn), sobald er in Ollama ist."""
+    """Lokales Bild-Modell: im HUD eingetragen, sonst der Standard (JARVIS_VISION_MODEL, Standard qwen2.5vl:3b).
+    Fehlt der Standard in Ollama, wird er einmal im Hintergrund geladen."""
     own = str(_secrets_load().get("vision_model") or "").strip()
     if own:
         return own
-    dm = os.environ.get("JARVIS_VISION_MODEL", "").strip()
+    dm = _VISION_DEFAULT
     if not dm or PREFS_UPSTREAM:
         return ""
-    if time.time() - _vision_default["t"] > (300 if _vision_default["ok"] else 60):
+    if time.time() - _vision_default["t"] > (300 if _vision_default["ok"] else 30):
         _vision_default["t"] = time.time()
         try:
             async with httpx.AsyncClient(timeout=5.0) as c:
                 r = await c.get(OLLAMA + "/api/tags")
             names = {m.get("name", "") for m in r.json().get("models", [])}
             _vision_default["ok"] = dm in names or dm + ":latest" in names
+            if not _vision_default["ok"] and _vision_default["pull"] is None and not _vision_default["err"]:
+                asyncio.create_task(_vision_pull(dm))
         except Exception:  # noqa: BLE001
             _vision_default["ok"] = False
     return dm if _vision_default["ok"] else ""
+
+
+@app.on_event("startup")
+async def _vision_model_check() -> None:
+    async def later() -> None:
+        await asyncio.sleep(90)  # erst Chat-Modell und Rest starten lassen
+        await _vision_model()
+    asyncio.create_task(later())
 
 
 async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False) -> tuple[str, str]:
@@ -11020,7 +11060,8 @@ def _vision_scan_parse(txt: str) -> list[dict]:
 @app.get("/j/vision/scan")
 async def vision_scan_info():
     """Welches Bild-Modell der KI-Blick nutzen kann: lokal (Ollama) oder nur extern."""
-    return JSONResponse({"local": await _vision_model(), "external": bool(_ai_confs())}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"local": await _vision_model(), "external": bool(_ai_confs()), "pulling": _vision_default["pull"],
+                         "pull_model": _VISION_DEFAULT, "pull_error": _vision_default["err"]}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/vision/scan")
