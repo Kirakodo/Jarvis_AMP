@@ -5960,6 +5960,7 @@ window.jarvisOpen = qs => {
   if (q.get("solo") && typeof SOLO !== "undefined") return SOLO.open(q.get("solo")) ? 1 : 0;  // eigener Startbildschirm (Zuhören, Kamera …)
   if (["chatonly", "type"].includes(act) && known.every(k => k === "tab" || k === "act" || k === "ask")) {
     if (typeof SOLO !== "undefined") SOLO.close(true);
+    if (typeof SHOW !== "undefined") SHOW.minAll();  // offene Fenster nicht über dem Startbildschirm
     if (typeof CONV !== "undefined" && CONV.show) CONV.show(false);
     setMobileTab("chat"); document.body.classList.add("chatonly"); CONV.fresh();
     $("#co-live")?.classList.toggle("on", !!wake.on);
@@ -5975,6 +5976,7 @@ window.jarvisListen = () => {
   if (typeof SOLO !== "undefined") SOLO.close(true);
   setMobileTab("chat");
   if (document.body.classList.contains("mobile") && window.JarvisApp && !document.body.classList.contains("chatonly")) {
+    if (typeof SHOW !== "undefined") SHOW.minAll();
     if (typeof CONV !== "undefined" && CONV.show) CONV.show(false);
     document.body.classList.add("chatonly"); CONV.fresh();
   }
@@ -11079,9 +11081,10 @@ const SHOW = (() => {
       try { localStorage.setItem(KEY, JSON.stringify([...S.wins.values()].filter(W => (JSON.stringify(W.data) || "").length < 20000).map(W => ({ id: W.id, t: W.t, data: W.data, g: W.g, dock: W.dock, min: W.min, clear: W.clear, op: W.op })))); } catch {}
     }
   }
-  function load() {
+  /** hidden = true (Start über Widget/Startbildschirm): Fenster nur verkleinert zurückholen, nichts geht verloren */
+  function load(hidden) {
     let arr = []; try { arr = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch {}
-    arr.sort((a, b) => (a.z || 0) - (b.z || 0)).forEach(o => open(o.data, { ...o, quiet: true, restore: true }));
+    arr.sort((a, b) => (a.z || 0) - (b.z || 0)).forEach(o => open(o.data, { ...o, min: o.min || !!hidden, quiet: true, restore: true }));
   }
   return {
     open, close, ask, minimize, restore, load, save, area, mob, focus: id => { const W = S.wins.get(id); if (W) focus(W); },
@@ -11634,7 +11637,7 @@ const ZOOM = (() => {
     .observe(document.body, { attributes: true, attributeFilter: ["class"] });
   return { open, close, goSet, get open_ids() { return [...S.keys()]; } };
 })();
-SHOW.load();
+SHOW.load(CHAT_ONLY_START || SOLO_START);  // Widget-Start: alte Fenster nicht über dem Startbildschirm öffnen
 /* Antworten mit "show" öffnen ein Anzeige-Fenster (Sprachbefehl, Gespräch mit Werkzeugen, Routinen) */
 { const _sa = showAnswer; showAnswer = function (j) { if (j && j.show) SHOW.open(j.show); return _sa(j); }; }
 { const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && c.show) SHOW.open(c.show); }; }
@@ -13268,6 +13271,7 @@ const SOLO = (() => {
     if (!IDS.includes(id)) return false;
     if (S.id) close(true);
     if (typeof mSheet === "function") try { mSheet(false); } catch {}
+    if (typeof SHOW !== "undefined") SHOW.minAll();  // offene Fenster nicht über dem Startbildschirm (bleiben unten in der Leiste)
     body.classList.remove("chatonly", "typing");
     S.id = id; body.classList.add("solo"); body.dataset.solo = id; live();
     $("#so-input").value = ""; $("#solo-bar").classList.remove("has-text");
