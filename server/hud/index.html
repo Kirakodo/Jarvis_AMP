@@ -11493,6 +11493,7 @@ const ZOOM = (() => {
 
   function open(id) {
     if (!ok(id)) return false;
+    if (document.body.classList.contains("chatonly")) return false;   // Chat-Vollbild (Widget): Kachel nie in ein Fenster holen
     const z = S.get(id);
     if (z && SHOW.get(z.W.id)) { SHOW.restore(z.W.id); return true; }
     const big = !SHOW.mob(); const { w, h } = SHOW.area();
@@ -11510,7 +11511,7 @@ const ZOOM = (() => {
     const phx = t.closest(".zt-ph"); if (phx) { close(phx.dataset.ph); return; }
     const p = t.closest(".panel[data-panel]"); if (!p || t.closest("#sw-layer")) return;
     const b = document.body.classList;
-    if (b.contains("editing") || b.contains("m-sort") || b.contains("ds-open")) return;
+    if (b.contains("editing") || b.contains("m-sort") || b.contains("ds-open") || b.contains("chatonly")) return;
     if (open(p.dataset.panel)) e.preventDefault();
   });
 
@@ -11545,6 +11546,9 @@ const ZOOM = (() => {
     }
     return _ti(text, full);
   };
+  /* Chat-Vollbild geht an (Widget, Sprache): eine groß geöffnete Unterhaltung zurück an ihren Platz holen */
+  new MutationObserver(() => { if (document.body.classList.contains("chatonly") && S.has("chat")) close("chat"); })
+    .observe(document.body, { attributes: true, attributeFilter: ["class"] });
   return { open, close, goSet, get open_ids() { return [...S.keys()]; } };
 })();
 SHOW.load();
