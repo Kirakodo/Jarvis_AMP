@@ -488,6 +488,14 @@ direkt ab: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“
 dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Das geht auch ohne PC (auf jedem Spotify-Gerät). Ist keins an, öffnet Jarvis
 Spotify am PC. Spotify verlangt dafür ein **Premium-Konto**.
 
+**Filme & Serien (Netflix, Disney+, Prime Video, Crunchyroll):** Unter **Einstellungen → Verbindungen → Filme & Serien**
+trägst du einen kostenlosen TMDB-Schlüssel ein (sagt Jarvis, wo ein Titel in Deutschland im Abo oder gratis läuft) und deine Abos.
+Optional verbindest du Trakt (Geräte-Code wie bei OneDrive) für Verlauf, Merkliste, Bewertungen und Empfehlungen, oder liest den
+Netflix-Verlauf als CSV ein. Sagen: „Was soll ich heute schauen?“, „Starte den Film Dune“, „Starte One Piece auf Crunchyroll“,
+„Wo läuft Arcane?“, „Merk dir die Serie Shogun“, „Ich habe den Film Oppenheimer gesehen, war super“. Die Dienste erlauben keinen
+Start von außen: Jarvis öffnet den Titel in der Suche des Dienstes (am PC im Browser, sonst als Link, am Handy öffnet er die App).
+Alles Gesehene, Gemerkte und die Lieblingsgenres kommen ins Gehirn.
+
 **FXChainPlayer:** Ist [FXChainPlayer](https://github.com/akustikrausch/FXChainPlayer-Releases) am PC installiert, stellst du
 im HUD unter **Werkzeuge → Einstellungen → Musik am PC über** „YouTube im FXChainPlayer“ ein. Dann holt Jarvis bei „Spiel …“
 (und bei „… auf YouTube“) nur den Ton des ersten YouTube-Treffers (yt-dlp, wird beim ersten Mal selbst installiert, Zwischenspeicher
