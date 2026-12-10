@@ -19350,6 +19350,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Zeig mir …" -> 
     if p and time.time() - p["ts"] < 180 and (_YES.search(low) or _NO.search(low)):
         return await _show_prev_phase2(text, dev)
     direct = ((_SHOW_FILE.search(text) or _SHOW_CAMS.search(low) or _SHOW_IMG.search(text)) and not _SHOW_KNOWN.search(low)) or \
+        bool(_SHOW_BROWSER.search(low)) or \
         (_ha_ready() and _SHOW_HA.search(low) and not _SHOW_FILE.search(text) and not _re.search(r"\b(kamera\w*|cam\w*|bild\w*|fotos?)\b", low))
     r = None
     if not direct:
@@ -19402,6 +19403,181 @@ async def _t_anzeigen(a, ctx):
     say = _show_say(show)
     show.pop("say", None)
     return {"ergebnis": say + " (wird im Anzeige-Fenster gezeigt)", "_client": {"show": show}}
+
+
+
+# =====================================================================
+# Browserverlauf vom PC (Chrome, Edge, Brave, Opera, Vivaldi, Firefox): "Zeig mir meinen Browserverlauf von heute",
+# "Welche Seiten hatte ich gestern zu Amazon offen?". Liest die Verlaufs-Datenbanken als Kopie (Browser darf offen sein),
+# nichts wird geändert. Anzeige als Liste mit Links im Anzeige-Fenster.
+# =====================================================================
+_SHOW_BROWSER = _re.compile(r"\b(browser\w*|chrome|edge|firefox|brave|opera|surf|internet|such|web)[- ]?verlauf\w*\b|"
+                            r"\bverlauf\w* (im|vom|des|meines|in meinem|aus dem) (browser\w*|chrome|edge|firefox|internet)\b|"
+                            r"\b(besuchte[n]? (web)?seiten|zuletzt besuchte\w*|welche (web)?seiten hatte ich)\b", _re.I)
+
+
+def _br_dbs() -> list[tuple[str, Path, str]]:
+    """(Browser, Datei, Art) für alle Profile: Art chromium oder firefox."""
+    home = Path.home()
+    la = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    ra = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    chromium = [("Chrome", la / "Google/Chrome/User Data"), ("Edge", la / "Microsoft/Edge/User Data"),
+                ("Brave", la / "BraveSoftware/Brave-Browser/User Data"), ("Vivaldi", la / "Vivaldi/User Data"),
+                ("Opera", ra / "Opera Software/Opera Stable"), ("Opera GX", ra / "Opera Software/Opera GX Stable"),
+                ("Chrome", home / ".config/google-chrome"), ("Chromium", home / ".config/chromium"), ("Edge", home / ".config/microsoft-edge"),
+                ("Brave", home / ".config/BraveSoftware/Brave-Browser"),
+                ("Chrome", home / "Library/Application Support/Google/Chrome"), ("Edge", home / "Library/Application Support/Microsoft Edge")]
+    out = []
+    for name, base in chromium:
+        if not base.is_dir():
+            continue
+        for h in [base / "History", *base.glob("*/History")]:
+            if h.is_file():
+                prof = h.parent.name if h.parent != base else ""
+                out.append((name + (f" ({prof})" if prof and prof not in ("Default", base.name) else ""), h, "chromium"))
+    for base in (ra / "Mozilla/Firefox/Profiles", home / ".mozilla/firefox", home / "Library/Application Support/Firefox/Profiles"):
+        if base.is_dir():
+            for h in base.glob("*/places.sqlite"):
+                out.append(("Firefox", h, "firefox"))
+    return out
+
+
+def _pc_browser_history(a: dict) -> dict:
+    import shutil
+    import tempfile
+    now = time.time()
+    since = float(a.get("seit") or 0) or now - float(a.get("stunden") or 24) * 3600
+    until = float(a.get("bis") or 0) or now
+    q = str(a.get("suche") or "").strip().lower()
+    limit = max(10, min(int(a.get("max") or 300), 1000))
+    rows, errs, found = [], [], 0
+    for name, db, kind in _br_dbs():
+        found += 1
+        tmp = Path(tempfile.mkdtemp(prefix="jarvis-br-"))
+        try:
+            for suf in ("", "-wal", "-journal"):  # Kopie: der Browser sperrt seine Datei
+                src = Path(str(db) + suf)
+                if src.is_file():
+                    shutil.copy2(src, tmp / (db.name + suf))
+            con = sqlite3.connect(f"file:{tmp / db.name}?mode=ro", uri=True)
+            if kind == "chromium":  # Mikrosekunden seit 1601
+                off = 11644473600
+                sql = ("SELECT u.url, u.title, v.visit_time / 1000000.0 - ? AS ts FROM visits v JOIN urls u ON u.id = v.url "
+                       "WHERE v.visit_time / 1000000.0 - ? BETWEEN ? AND ? ORDER BY v.visit_time DESC LIMIT 3000")
+                cur = con.execute(sql, (off, off, since, until))
+            else:  # Firefox: Mikrosekunden seit 1970
+                sql = ("SELECT p.url, p.title, v.visit_date / 1000000.0 AS ts FROM moz_historyvisits v JOIN moz_places p ON p.id = v.place_id "
+                       "WHERE v.visit_date / 1000000.0 BETWEEN ? AND ? ORDER BY v.visit_date DESC LIMIT 3000")
+                cur = con.execute(sql, (since, until))
+            for url, title, ts in cur.fetchall():
+                if not str(url or "").startswith(("http://", "https://")):
+                    continue
+                if q and q not in (str(url) + " " + str(title or "")).lower():
+                    continue
+                rows.append({"url": url, "titel": title or "", "ts": ts, "browser": name})
+            con.close()
+        except Exception as exc:  # noqa: BLE001
+            errs.append(f"{name}: {str(exc)[:80]}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    if not found:
+        return {"fehler": "Auf diesem PC habe ich keinen Browser-Verlauf gefunden (Chrome, Edge, Brave, Opera, Vivaldi, Firefox)."}
+    rows.sort(key=lambda r: -r["ts"])
+    seen, out = set(), []
+    for r in rows:  # gleiche Seite mehrfach kurz hintereinander nur einmal
+        k = r["url"].split("#")[0]
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(r)
+        if len(out) >= limit:
+            break
+    return {"eintraege": out, "gesamt": len(rows), "fehler_teil": errs}
+
+
+_br_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, a: dict):  # noqa: F811 - am PC: Browserverlauf
+    if action == "browserverlauf":
+        return _pc_browser_history(a)
+    return _br_prev_pc_do(action, a)
+
+
+def _br_range(text: str) -> tuple[float, float, str]:
+    """Zeitraum aus dem Satz: heute, gestern, vorgestern, diese/letzte Woche, N Tage/Stunden. Sonst 24 Stunden."""
+    low = text.lower()
+    now = _dt.datetime.now(_tz())
+    mid = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if _re.search(r"\bvorgestern\b", low):
+        return (mid - _dt.timedelta(days=2)).timestamp(), (mid - _dt.timedelta(days=1)).timestamp(), "vorgestern"
+    if _re.search(r"\bgestern\b", low):
+        return (mid - _dt.timedelta(days=1)).timestamp(), mid.timestamp(), "gestern"
+    if _re.search(r"\bheut\w*\b", low):
+        return mid.timestamp(), now.timestamp(), "heute"
+    m = _re.search(r"\b(\d+|zwei|drei|vier|fünf|sechs|sieben)\s+(tag\w*|stunde\w*|woche\w*)\b", low)
+    if m:
+        n = {"zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7}.get(m.group(1)) or int(m.group(1))
+        h = n * (1 if m.group(2).startswith("stunde") else 168 if m.group(2).startswith("woche") else 24)
+        return (now - _dt.timedelta(hours=h)).timestamp(), now.timestamp(), f"in den letzten {m.group(0)}"
+    if _re.search(r"\bwoche\b", low):
+        return (now - _dt.timedelta(days=7)).timestamp(), now.timestamp(), "in den letzten 7 Tagen"
+    if _re.search(r"\bmonat\b", low):
+        return (now - _dt.timedelta(days=30)).timestamp(), now.timestamp(), "in den letzten 30 Tagen"
+    return (now - _dt.timedelta(hours=24)).timestamp(), now.timestamp(), "in den letzten 24 Stunden"
+
+
+def _br_search(text: str) -> str:
+    t = _re.sub(r"\b(von |vom )?(heute|gestern|vorgestern|dieser woche|letzter woche|der woche|diese[rnm]? woche|letzte[rnm]? woche)\b", " ", text, flags=_re.I)
+    m = _re.search(r"\b(?:nach|zu|zum|zur|mit|über|ueber|bei|auf)\s+[„\"']?([\w.\- ]{2,40}?)[“\"']?\s*[?.!]*$", t.strip(), _re.I)
+    if not m:
+        return ""
+    w = m.group(1).strip()
+    return "" if _re.fullmatch(r"(dem|meinem|im)?\s*(browser|chrome|edge|firefox|internet|pc)", w, _re.I) else w
+
+
+async def _show_browser(text: str, dev: str) -> dict:
+    if not _pc_target(dev):
+        return {"type": "text", "title": "Browserverlauf", "text": "Den Browserverlauf lese ich vom PC, dort läuft gerade kein Jarvis. "
+                                                                   "Bitte Jarvis am PC starten."}
+    since, until, when = _br_range(text)
+    q = _br_search(text)
+    try:
+        r = await pc_call(dev, "browserverlauf", {"seit": since, "bis": until, "suche": q, "max": 400}, timeout=60)
+    except RuntimeError as exc:
+        return {"type": "text", "title": "Browserverlauf", "text": str(exc)}
+    if r.get("fehler"):
+        return {"type": "text", "title": "Browserverlauf", "text": r["fehler"]}
+    items = []
+    for e in r.get("eintraege") or []:
+        host = _urlparse(e["url"]).hostname or ""
+        t = _dt.datetime.fromtimestamp(float(e["ts"]), _tz()).strftime("%d.%m. %H:%M" if when not in ("heute",) else "%H:%M")
+        items.append({"title": (e.get("titel") or host or e["url"])[:200], "info": f"{t} · {host} · {e.get('browser', '')}", "link": e["url"][:800]})
+    title = "Browserverlauf " + when + (f" · {q}" if q else "")
+    say = (f"{len(items)} {'Seite' if len(items) == 1 else 'Seiten'} {when}" + (f" zu „{q}“" if q else "") + f", {USER_TITLE}.") if items \
+        else f"Im Browserverlauf {when}" + (f" zu „{q}“" if q else "") + f" habe ich nichts gefunden, {USER_TITLE}."
+    return {"type": "list", "title": title[:80], "items": items, "where": "Browser am PC", "say": say}
+
+
+_br_prev_show_make = show_make
+
+
+async def show_make(text: str, dev: str, prev: dict | None = None) -> dict | None:  # noqa: F811 - Browserverlauf zuerst
+    if _SHOW_BROWSER.search(text or ""):
+        return await _show_browser(text, dev)
+    return await _br_prev_show_make(text, dev, prev)
+
+
+@_tool("pc_browserverlauf", "Browserverlauf vom PC lesen (Chrome, Edge, Brave, Opera, Firefox): welche Seiten wann besucht wurden. "
+                            "zeitraum z. B. 'heute', 'gestern', '3 Tage', 'Woche'; suche filtert nach Wort/Seite. Zum Zeigen: anzeigen "
+                            "mit 'Browserverlauf …'.", {"zeitraum": ("text", False, ""), "suche": ("text", False, "")}, "lesen", "pc", group="PC")
+async def _t_browser(a, ctx):
+    since, until, when = _br_range(str(a.get("zeitraum") or ""))
+    r = await pc_call(ctx.get("dev", "?"), "browserverlauf", {"seit": since, "bis": until, "suche": a.get("suche") or "", "max": 120}, timeout=60)
+    if r.get("fehler"):
+        return r
+    return {"zeitraum": when, "seiten": [{"zeit": _dt.datetime.fromtimestamp(float(e["ts"]), _tz()).strftime("%d.%m. %H:%M"),
+                                          "titel": e.get("titel", "")[:120], "url": e["url"][:200]} for e in r.get("eintraege", [])]}
 
 
 # =====================================================================
