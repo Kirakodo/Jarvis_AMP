@@ -153,6 +153,7 @@ public class BackgroundService extends Service {
         bubble = new Bubble(this);
         wake = new WakeListener(this);
         foreground(false, false);
+        Push.start(this);  // Benachrichtigungen vom eigenen Server (Long-Poll)
     }
 
     @Override
@@ -201,6 +202,7 @@ public class BackgroundService extends Service {
 
     @Override
     public void onDestroy() {
+        Push.stop();
         h.removeCallbacksAndMessages(null);
         wake.stop();
         bubble.hide();

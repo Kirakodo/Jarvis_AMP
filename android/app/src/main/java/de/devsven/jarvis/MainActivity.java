@@ -569,6 +569,20 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openNotifySettings() {
+        Push.channels(this);
+        if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+            return;
+        }
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } catch (Exception e) {
+            Toast.makeText(this, "Android-Einstellungen gingen nicht auf", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void openAssistantSettings() {
         String[] actions = {android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS,
                 "android.settings.MANAGE_DEFAULT_APPS_SETTINGS", android.provider.Settings.ACTION_SETTINGS};
@@ -722,7 +736,7 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 7; }
+        @JavascriptInterface public int api() { return 8; }
         /** api 7: Zuhör-Modus läuft. Ist die App zu oder das Display aus, schreibt der Hintergrund-Dienst weiter mit. */
         @JavascriptInterface public void listenMode(boolean on) {
             ui.post(() -> {
@@ -745,6 +759,8 @@ public class MainActivity extends Activity {
         /** api 3: Geräte-Werte für die Geräte-Details im HUD (RAM, Speicher, Akku, Netz, CPU-Takt). */
         @JavascriptInterface public String deviceInfo() { return DeviceInfo.get(MainActivity.this); }
         @JavascriptInterface public void openAssistantSettings() { ui.post(MainActivity.this::openAssistantSettings); }
+        /** api 8: Android-Einstellungen der Jarvis-Benachrichtigungen (Ton, Vibration je Art). */
+        @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
         @JavascriptInterface public void openSetup() { ui.post(() -> startActivity(new Intent(MainActivity.this, SetupActivity.class))); }
         @JavascriptInterface public void notify(String title, String text) { ui.post(() -> notifyUser(title, text)); }

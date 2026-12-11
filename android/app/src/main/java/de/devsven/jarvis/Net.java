@@ -49,6 +49,11 @@ final class Net {
         return send(ctx, path, null, null, 15000);
     }
 
+    /** GET mit eigener Wartezeit (Long-Poll für Benachrichtigungen). */
+    static Result get(Context ctx, String path, int timeout) throws Exception {
+        return send(ctx, path, null, null, timeout);
+    }
+
     private static Result send(Context ctx, String path, String type, byte[] body, int timeout) throws Exception {
         SharedPreferences p = Pin.prefs(ctx);
         String base = Pin.base(ctx);

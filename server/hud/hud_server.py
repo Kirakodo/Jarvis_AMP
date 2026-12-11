@@ -1979,7 +1979,7 @@ async def secrets_test(request: Request):
         n = len([u for u in (s.get("ical_urls") or "").split() if u.startswith("http")])
         return JSONResponse({"ok": not errs and n > 0, "msg": f"{n} Kalender, {len(evs)} Termine in 14 Tagen" + (f". Fehler: {'; '.join(errs)}" if errs else "")})
     if what == "push":
-        ok, msg = await push("Test erfolgreich. Benachrichtigungen kommen an.", "Jarvis", force=True)
+        ok, msg = await push("Test erfolgreich. So sehen Jarvis-Benachrichtigungen auf Handy und Uhr aus.", "Jarvis Test", force=True, kind="test")
         return JSONResponse({"ok": ok, "msg": msg})
     if what == "ha":
         try:
@@ -2722,7 +2722,7 @@ async def _items_loop() -> None:
                 online = [d for d in _devices_list() if d["ago"] < 15]
                 push_timers = bool(_secrets_load().get("push_timers"))
                 if it["kind"] == "reminder" or not online or push_timers:
-                    asyncio.create_task(push(it['text'] or label + ' abgelaufen', f"Jarvis {label}"))
+                    asyncio.create_task(push(it['text'] or label + ' abgelaufen', f"Jarvis {label}", kind="erinnerung"))
             # klingelnde Eintraege nach 10 Minuten automatisch beenden
             for it in _q("SELECT id FROM items WHERE state='fired' AND fired<?", (now - 600,)):
                 _q("UPDATE items SET state='done' WHERE id=?", (it["id"],))
@@ -3254,7 +3254,8 @@ def announce(text: str, level: str = "info", push_too: bool = False, source: str
     emit("announce", {"text": text, "level": level, "source": source, "speaker": _speaker_device(), "quiet": _in_quiet()})
     event(f"Ansage: {text}")
     if push_too:
-        asyncio.create_task(push(text, "Jarvis" + (f" {source}" if source else "")))
+        kind = {"Website": "system", "System": "system", "GitHub": "github", "Mail": "mail"}.get(source, "sonstiges")
+        asyncio.create_task(push(text, "Jarvis" + (f" {source}" if source else ""), kind=kind))
 
 
 # ---------------- Push: WhatsApp und/oder Home-Assistant-App ----------------
@@ -3284,13 +3285,211 @@ async def push_ha(text: str, title: str = "Jarvis", level: str = "info", url: st
     return ok_all, "; ".join(msgs)
 
 
-async def push(text: str, title: str = "Jarvis", level: str = "info", force: bool = False, url: str = "") -> tuple[bool, str]:
+# ---------------- Push direkt an die Jarvis-App (ohne fremde Dienste) ----------------
+# Die Android-App holt neue Meldungen per Long-Poll (GET /j/push/wait) und zeigt sie als echte Android-Benachrichtigung.
+# Android spiegelt sie von selbst auf die Uhr (Wear OS); dort kann man per Sprache/Schnellantwort direkt antworten.
+PUSH_KINDS = {
+    "erinnerung": "Erinnerungen, Timer und Wecker",
+    "alarm": "Alarme und Warnungen",
+    "kamera": "Kamera-Meldungen",
+    "mail": "Wichtige Mails",
+    "system": "Websites und Systeme (Ausfall/wieder da)",
+    "github": "GitHub",
+    "antwort": "Fertige Antworten (wenn das Handy weg war)",
+    "einkauf": "Einkauf (Amazon-Links)",
+    "update": "Updates (neue App- oder Server-Version)",
+    "sonstiges": "Sonstiges (Erweiterungen, Routinen)",
+}
+PLAIN_FIELDS |= {"push_watch", "push_quiet"} | {f"push_k_{k}" for k in PUSH_KINDS}
+PUSH_FILE = DATA_DIR / "push_queue.json"
+_push_state: dict = {"seq": 0, "q": [], "loaded": False}
+_push_seen: dict[str, float] = {}   # Geraet -> zuletzt nach Push gefragt
+_push_ev: asyncio.Event | None = None
+
+
+def _push_load() -> None:
+    if _push_state["loaded"]:
+        return
+    _push_state["loaded"] = True
+    try:
+        d = _json.loads(PUSH_FILE.read_text(encoding="utf-8"))
+        _push_state["seq"] = int(d.get("seq", 0))
+        _push_state["q"] = [x for x in d.get("q", []) if isinstance(x, dict)][-60:]
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _push_save() -> None:
+    try:
+        PUSH_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = PUSH_FILE.with_suffix(".tmp")
+        tmp.write_text(_json.dumps({"seq": _push_state["seq"], "q": _push_state["q"][-60:]}, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(PUSH_FILE)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Push speichern: {exc}", flush=True)
+
+
+def _push_kind_on(s: dict, kind: str) -> bool:
+    v = s.get(f"push_k_{kind}")
+    return True if v is None or v == "" else bool(v) and v not in ("0", "false", "aus")
+
+
+def _push_apps(max_age: float = 900) -> list[str]:
+    now = time.time()
+    return [d for d, t in _push_seen.items() if now - t < max_age]
+
+
+def _push_short(text: str, n: int = 110) -> str:
+    """Kurzfassung fuer die Uhr: erster Satz, hoechstens n Zeichen."""
+    t = _re.sub(r"\s+", " ", text or "").strip()
+    m = _re.match(r"(.+?[.!?])(\s|$)", t)
+    t = m.group(1) if m and len(m.group(1)) >= 12 else t
+    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+
+
+def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "", kind: str = "sonstiges", quiet: bool = False) -> tuple[bool, str]:
+    """Meldung in die Warteschlange der Jarvis-App legen (die App holt sie sofort per Long-Poll ab)."""
+    global _push_ev
+    _push_load()
     s = _secrets_load()
+    t = (title or "Jarvis").strip()
+    if t.startswith("Jarvis"):  # „Jarvis Kamera“ -> Titel „Kamera“, Quelle Jarvis (kurz und gut lesbar auf der Uhr)
+        rest = t[6:].lstrip(" :-–")
+        t = rest or "Jarvis"
+    _push_state["seq"] += 1
+    item = {"id": _push_state["seq"], "t": time.time(), "title": t[:80], "text": str(text or "")[:900], "short": _push_short(text),
+            "kind": kind if kind in PUSH_KINDS or kind == "test" else "sonstiges", "level": level, "url": url or "",
+            "quiet": bool(quiet), "watch": s.get("push_watch") is None or s.get("push_watch") == "" or bool(s.get("push_watch"))}
+    _push_state["q"].append(item)
+    _push_state["q"] = [x for x in _push_state["q"] if time.time() - x.get("t", 0) < 86400][-60:]
+    _push_save()
+    if _push_ev is not None:
+        _push_ev.set()
+    _push_ev = asyncio.Event()
+    apps = _push_apps()
+    if apps:
+        return True, f"An die Jarvis-App gesendet ({len(apps)} Gerät{'e' if len(apps) != 1 else ''})."
+    return False, "Keine Jarvis-App verbunden. Die Meldung kommt an, sobald die App wieder online ist (bis 6 Stunden)."
+
+
+@app.get("/j/push/wait")
+async def push_wait(request: Request, since: int = -1, wait: int = 50):
+    """Long-Poll der Android-App: wartet bis zu `wait` Sekunden auf neue Meldungen (id > since)."""
+    global _push_ev
+    _push_load()
+    dev = _device_id(request)
+    _push_seen[dev] = time.time()
+    seq = _push_state["seq"]
+    if since < 0 or since > seq:  # erster Start der App oder Server neu: nichts Altes nachschieben
+        return JSONResponse({"last": seq, "items": []}, headers={"Cache-Control": "no-store"})
+    end = time.time() + max(0, min(int(wait), 55))
+    while True:
+        items = [x for x in _push_state["q"] if x["id"] > since and time.time() - x.get("t", 0) < 6 * 3600]
+        if items or time.time() >= end or await request.is_disconnected():
+            _push_seen[dev] = time.time()
+            return JSONResponse({"last": _push_state["seq"], "items": items[-10:]}, headers={"Cache-Control": "no-store"})
+        if _push_ev is None:
+            _push_ev = asyncio.Event()
+        ev = _push_ev
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=min(10.0, max(0.1, end - time.time())))
+        except asyncio.TimeoutError:
+            pass
+
+
+@app.get("/j/push/list")
+async def push_list():
+    """Letzte Benachrichtigungen (fuer Verlauf und Sprache: „Was kam heute rein?“)."""
+    _push_load()
+    return JSONResponse({"items": _push_state["q"][-30:][::-1], "apps": len(_push_apps()), "kinds": PUSH_KINDS})
+
+
+APP_APK_URL = f"https://github.com/{REPO}/releases/download/android-app/jarvis.apk"
+_app_latest = {"v": "", "t": 0.0}
+
+
+def _ver_tuple(v: str) -> tuple:
+    return tuple(int(x) for x in _re.findall(r"\d+", v or "")[:4])
+
+
+async def _app_latest_version(force: bool = False) -> str:
+    """Neueste Android-App-Version aus dem Release „android-app“ (Text „Jarvis-App 1.0.53 …“)."""
+    if force or time.time() - _app_latest["t"] > 1800 or not _app_latest["v"]:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as c:
+                r = await c.get(f"https://api.github.com/repos/{REPO}/releases/tags/android-app",
+                                headers={"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"})
+            if r.status_code == 200:
+                m = _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", (r.json() or {}).get("body") or "")
+                if m:
+                    _app_latest.update(v=m.group(1), t=time.time())
+        except (httpx.HTTPError, ValueError):
+            pass
+    return _app_latest["v"]
+
+
+@app.get("/j/app/latest")
+async def app_latest(force: int = 0, have: str = ""):
+    """Für die Update-Anzeige in der Android-App: neueste Version + Download-Link."""
+    v = await _app_latest_version(bool(force))
+    return JSONResponse({"version": v, "url": APP_APK_URL, "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have))},
+                        headers={"Cache-Control": "no-store"})
+
+
+async def _update_push_loop() -> None:
+    """Meldet neue Versionen einmal per Push: App (neue APK) und Server (neuer Stand auf GitHub, höchstens alle 12 h)."""
+    await asyncio.sleep(90)
+    while True:
+        try:
+            v = await _app_latest_version()
+            last = _kv_get("push_app_ver", "")
+            if v and not last:
+                _kv_set("push_app_ver", v)  # erster Lauf: nur merken
+            elif v and _ver_tuple(v) > _ver_tuple(last):
+                _kv_set("push_app_ver", v)
+                await push(f"Neue Jarvis-App {v} ist da. Tippen lädt sie herunter.", "Jarvis Update", url=APP_APK_URL, kind="update")
+            if not IS_PC:
+                sha, cur = await _latest_version(), _current_version()
+                if sha and cur and sha != cur and _kv_get("push_srv_sha", "") != sha and time.time() - float(_kv_get("push_srv_t", 0) or 0) > 12 * 3600:
+                    _kv_set("push_srv_sha", sha)
+                    _kv_set("push_srv_t", time.time())
+                    await push(f"Server-Update {sha[:7]} verfügbar. In AMP auf Update und dann Restart tippen.", "Jarvis Update", kind="update")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[push] Update-Prüfung: {exc}", flush=True)
+        await asyncio.sleep(1800)
+
+
+@app.on_event("startup")
+async def _start_update_push() -> None:
+    if not IS_PC:  # nur der Server meldet (die App haengt am Server)
+        asyncio.create_task(_update_push_loop())
+
+
+async def push(text: str, title: str = "Jarvis", level: str = "info", force: bool = False, url: str = "",
+               kind: str = "sonstiges") -> tuple[bool, str]:
+    s = _secrets_load()
+    if level == "rot":
+        kind = "alarm" if kind == "sonstiges" else kind
+    if not force and not _push_kind_on(s, kind):
+        return False, f"Benachrichtigungen für „{PUSH_KINDS.get(kind, kind)}“ sind ausgeschaltet."
+    quiet = not force and kind != "alarm" and level != "rot" and _in_quiet()
+    qmode = s.get("push_quiet") or "leise"
+    if quiet and qmode == "nur_alarme":
+        return False, "Ruhezeit: nur Alarme werden gemeldet."
+    if quiet and qmode == "normal":
+        quiet = False
     ch = s.get("push_channel") or "auto"
     ha_ok = _ha_ready(s) and bool(_lines(s.get("ha_notify")))
-    use_ha = ch in ("ha", "beide") or (ch == "auto" and ha_ok)
-    use_wa = ch in ("whatsapp", "beide") or (ch == "auto" and not ha_ok)
+    wa_ok = bool(s.get("whatsapp_phone") and s.get("whatsapp_key"))
+    app_ok = bool(_push_apps())
+    use_app = ch in ("auto", "app", "alle")
+    use_ha = ch in ("ha", "beide") or (ch == "alle" and ha_ok) or (ch == "auto" and not app_ok and ha_ok)
+    use_wa = ch in ("whatsapp", "beide") or (ch == "alle" and wa_ok) or (ch == "auto" and not app_ok and not ha_ok)
     res = []
+    if use_app:
+        r = push_app(text, title, level, url, kind, quiet)
+        if r[0] or ch == "app" or not (use_ha or use_wa):
+            res.append(r)
     if use_ha:
         res.append(await push_ha(text, title, level, url))
     if use_wa:
@@ -3303,7 +3502,7 @@ async def push(text: str, title: str = "Jarvis", level: str = "info", force: boo
 async def _alarm_side_effects(level: str, text: str) -> None:
     quiet = _in_quiet()
     if level == "rot" or (quiet and level == "orange"):
-        await push(text, "Jarvis ALARM" if level == "rot" else "Jarvis Warnung", level)
+        await push(text, "Jarvis ALARM" if level == "rot" else "Jarvis Warnung", level, kind="alarm")
     s = _secrets_load()
     lights = _lines(s.get("ha_alarm_light"))
     if level in ("orange", "rot") and not quiet and lights and _ha_ready(s):
@@ -11306,7 +11505,7 @@ async def vision_event(request: Request):
         if time.time() - _act_last_push.get(key, 0) >= rule.get("cooldown", 10) * 60:
             _act_last_push[key] = time.time()
             pushed, why = await push(f"{e['cam_name']}: {name}" + (f" ({', '.join(e['objs'])})" if e["objs"] else ""), "Jarvis Kamera",
-                                     "rot" if e["color"] == "rot" else "info")
+                                     "rot" if e["color"] == "rot" else "info", kind="kamera")
         else:
             why = "Sperrzeit läuft noch"
     return JSONResponse({"ok": True, "pushed": pushed, "detail": why})
@@ -16464,6 +16663,24 @@ async def _t_erinnerung(a, ctx):
     return {"ok": True, "id": it["id"]}
 
 
+@_tool("benachrichtigung", "Push-Benachrichtigung aufs Handy (und die Uhr) schicken, z. B. „Schick mir das aufs Handy“ oder eine Test-Benachrichtigung",
+       {"text": ("text", True, "kurz, der erste Satz steht auf der Uhr"), "titel": ("text", False, "z. B. Notiz, Einkauf"), "link": ("text", False, "https-Link zum Öffnen")}, "normal")
+async def _t_benachrichtigung(a, ctx):
+    url = a.get("link", "") if str(a.get("link", "")).startswith("https://") else ""
+    ok, msg = await push(a["text"][:900], "Jarvis " + (a.get("titel") or "")[:40], force=True, url=url, kind="sonstiges")
+    return {"ok": ok, "detail": msg}
+
+
+@_tool("benachrichtigungen", "Letzte Push-Benachrichtigungen lesen („Was kam heute rein?“) und welche Arten an/aus sind (ändern über das Werkzeug einstellung)", {}, "lesen")
+async def _t_benachrichtigungen(a, ctx):
+    _push_load()
+    s = _secrets_load()
+    items = [{"zeit": _dt.datetime.fromtimestamp(x["t"], _tz()).strftime("%d.%m. %H:%M"), "titel": x["title"], "text": x["text"][:300], "art": x["kind"]}
+             for x in _push_state["q"][-15:][::-1]]
+    return {"letzte": items, "kanal": s.get("push_channel") or "auto", "app_verbunden": bool(_push_apps()),
+            "arten": {v: _push_kind_on(s, k) for k, v in PUSH_KINDS.items()}}
+
+
 @_tool("termine", "Termine aus allen Kalendern lesen", {"tage": ("ganz", False, "wie viele Tage ab heute, Standard 7"),
                                                        "ab": ("text", False, "Startdatum ISO, Standard heute")}, "lesen")
 async def _t_termine(a, ctx):
@@ -17844,7 +18061,7 @@ class _ChatRun:
 
 async def _chat_late_push(out: str) -> None:
     try:
-        await push(out[:600], "Jarvis: Antwort fertig")
+        await push(out[:600], "Jarvis: Antwort fertig", kind="antwort")
     except Exception:  # noqa: BLE001
         pass
 
@@ -26686,7 +26903,7 @@ async def amz_order(was: str, fuer: str = "", menge: int = 1, dev: str = "?", no
     if notify:
         try:
             pushed, _m = await push(("Tippen legt es in den Warenkorb: " if ok else "Bitte Artikel auswählen: ") + f"{menge}× {titel}",
-                                    "Jarvis: Amazon", url=url)
+                                    "Jarvis: Amazon", url=url, kind="einkauf")
         except Exception:  # noqa: BLE001
             pushed = False
     where = " Der Link ist auch auf deinem Handy." if pushed else ""
