@@ -13863,7 +13863,16 @@ const APPUPD = (() => {
   /* Fortschritt der Installation oben in der Leiste zeigen (Laden 0–100 %, Installieren, Bestätigen, Fehler) */
   function watch() {
     clearTimeout(watching);
-    const s = st(), box = $("#app-upd"), t = $("#app-upd-t"), b = $("#app-upd-go");
+    let s = st();
+    const box = $("#app-upd"), t = $("#app-upd-t"), b = $("#app-upd-go");
+    /* „App ist aktualisiert“ / „schon aktuell“ nur einmal zeigen, nicht bei jedem Öffnen (die App merkt sich den Zustand,
+       bis Android sie beendet) */
+    if (s.state === "fertig" || s.state === "aktuell") {
+      let have = ""; try { have = JarvisApp.version(); } catch {}
+      const seen = `${s.state}:${have}:${s.msg || ""}`;
+      if (localStorage.getItem("jarvis-app-upd-seen") === seen) s = { ...s, state: "idle" };
+      else localStorage.setItem("jarvis-app-upd-seen", seen);
+    }
     const run = s.state === "laden" || s.state === "installieren";
     if (s.state === "laden") t.textContent = `App-Update wird geladen … ${s.pct || 0} %`;
     else if (s.state === "installieren") t.textContent = "App-Update wird installiert …";
