@@ -9163,6 +9163,18 @@ Regeln:
   Gesundheit (Puls, Schritte, Schlaf, Blutdruck, Sauerstoff), Akku, Standort und Anwesenheit kommen meist vom Handy oder der Uhr (Companion-App, Health Connect, Fitbit, Garmin …): mit find suchen.
 - Passen mehrere, nimm das wahrscheinlichste (Raum, Name, zuletzt geändert) und sag in der Antwort kurz, welches du genommen hast.
 - Frag nur nach, wenn es ohne Antwort wirklich nicht geht (z. B. Passwort für eine Integration) oder find nichts Passendes findet.
+- Etwas eintragen/festhalten (jedes Medikament, z. B. "trage ein, dass ich Melatonin genommen habe", Vitamine, Gewicht, Blutdruck,
+  Trinken, Beschwerden wie Schmerzen mit Ort und Stärke 1-10, Tagebuch): erst find mit dem Begriff und Oberbegriffen
+  (Melatonin -> medikament, tablette, pill, medication; Schmerzen -> pain, schmerz, symptom). Gibt es einen Knopf (button/input_button), Schalter
+  (input_boolean), Zähler (counter), Zahl (input_number), Zeitpunkt (input_datetime), eine Liste (todo) oder einen Kalender dafür,
+  nimm ihn selbst (drücken, setzen, hochzählen, Eintrag anlegen). Gibt es keinen Knopf, schau in den Entitäten nach etwas Passendem
+  (state, template, ws input_*/list, todo-Listen, Kalender) und mach es damit. Gibt es gar nichts, leg einen passenden Helfer an
+  (z. B. input_datetime "Melatonin zuletzt genommen", counter, bei Schmerzen input_number "Schmerzen" 0-10 und input_text "Schmerzen Ort")
+  und trag es dort ein; zusätzlich je Eintrag ein Kalender- oder todo-Eintrag mit allen Angaben (Ort, Stärke, Uhrzeit), damit der Verlauf bleibt. Sag kurz, wo du es eingetragen hast.
+- Vergangene Tage ("seit Montag jeden Tag", "gestern"): rechne die Daten von Jetzt aus. Zustände kann Home Assistant nicht rückdatieren,
+  deshalb je Tag einen Eintrag in einem Kalender (calendar.create_event mit start_date/end_date bzw. Zeit) oder einer todo-Liste
+  (todo.add_item mit due_date, danach todo.update_item status completed); einen Zähler um die Anzahl Tage erhöhen, einen Zeitpunkt
+  (input_datetime) auf den letzten Tag setzen. Mach alle Tage, nicht nur einen.
 - Zum Ändern einer Automation, eines Skripts oder einer Szene erst config_get, dann mit derselben id die ganze geänderte Konfiguration speichern.
 - Erfinde keine entity_id. Behaupte nie, etwas getan zu haben, ohne das Werkzeug dafür benutzt zu haben; prüfe bei Zweifel mit state.
 - Zeig dem Nutzer nie JSON in "answer". Zahlen mit Einheit nennen. Höchstens {steps} Schritte."""
@@ -9187,6 +9199,10 @@ _HA_SYN = {  # deutsch -> Wörter, die in Home Assistant (oft englisch) vorkomme
     "standort": ["location", "geocoded", "device tracker", "person"], "anwesend": ["person", "home", "presence"],
     "tuer": ["door", "tuer", "contact"], "fenster": ["window", "fenster", "contact"], "bewegung": ["motion", "occupancy", "bewegung"],
     "licht": ["light", "licht", "lampe"], "heizung": ["climate", "heiz", "thermostat"], "wetter": ["weather", "wetter"],
+    "medikament": ["medication", "medikament", "medicine", "pill", "tablette", "meds"],
+    "tablette": ["pill", "tablet", "tablette", "medication", "medikament"], "melatonin": ["melatonin", "medication", "medikament", "pill", "tablette"],
+    "einnahme": ["intake", "taken", "einnahme", "genommen"], "schmerz": ["pain", "schmerz", "symptom"],
+    "schmerzen": ["pain", "schmerz", "symptom"], "vitamin": ["vitamin", "supplement", "medication"], "eingenommen": ["taken", "intake", "einnahme"],
     "distanz": ["distance", "strecke"], "stockwerke": ["floors", "stockwerk"], "aktivitaet": ["activity", "aktivitaet"],
 }
 
@@ -17309,7 +17325,8 @@ async def _t_websuche(a, ctx):
 @_tool("home_assistant", "Alles aus und in Home Assistant: Geräte schalten, Sensoren und Messwerte samt Verlauf (auch Puls, Schritte, "
                          "Schlaf, Akku, Standort vom Handy/der Uhr, Strom, Temperaturen), Automationen, Skripte, Szenen, Helfer, Räume, "
                          "Gerätenamen, Dashboards, Kalender, Listen, Integrationen lesen, anlegen und ändern; Verläufe als Diagramm zeigen. "
-                         "Den Auftrag als ganzen Satz übergeben. Nutze es, statt den Nutzer zu fragen, wo etwas steht.",
+                         "Den Auftrag als ganzen Satz mit allem Zusammenhang aus dem Gespräch übergeben (worum es geht, Zeitraum "
+                         "mit Datum). Auch zum Eintragen (z. B. Medikament genommen). Nutze es, statt den Nutzer zu fragen, wo etwas steht.",
        {"auftrag": ("text", True, "")}, "normal", group="Smart Home")
 async def _t_ha(a, ctx):
     if not _ha_ready():
@@ -18015,6 +18032,14 @@ So antwortest du:
 - Aktuelles (Nachrichten, Preise, Ergebnisse): websuche. {pc}
 - Smart Home und alle Daten in Home Assistant (Geräte, Sensoren, Gesundheit/Puls/Schritte/Schlaf vom Handy oder der Uhr, Strom,
   Anwesenheit, Automationen, Helfer, Räume …): home_assistant. Frag den Nutzer nicht, wo etwas steht, schau dort nach.
+  Auch zum Eintragen ("trage ein, dass ich seit Montag jeden Tag Melatonin genommen habe"): home_assistant mit dem ganzen Auftrag samt
+  Zusammenhang aus dem Gespräch und den Daten (z. B. "Melatonin als genommen eintragen für Mo 7.12. bis Fr 11.12."), es sucht selbst.
+  Das gilt für jedes Medikament und alles, was er festhalten will (Tabletten, Vitamine, Gewicht, Blutdruck, Trinken, Stimmung …).
+- Erzählt er von Beschwerden ("ich habe Schmerzen", "mir ist übel", "ich habe Kopfweh"): frag kurz nach, was zum Eintragen fehlt
+  (bei Schmerzen: wo genau und wie stark auf einer Skala von 1 bis 10; sonst z. B. seit wann), eine Frage, kein Werkzeug.
+  Sobald die Angaben da sind, trag es mit home_assistant ein (z. B. "Schmerzen eintragen: Knie links, Stärke 6 von 10, heute 21:20")
+  und sag kurz, wo es steht. Keine Diagnose; bei starken oder ungewöhnlichen Beschwerden rate freundlich zum Arzt.
+- Ein Werkzeug rufst du nur als reines JSON auf, ohne Satz davor; den Satz sagst du erst mit dem Ergebnis.
 - Was wichtig ist und bleiben soll (Entscheidungen, Vorlieben, Pläne), speicherst du mit merken.
 - Der Nutzer will kein Fenster öffnen müssen: Erledige alles selbst mit den Werkzeugen (Kameras, Tätigkeiten, Gedanken, Gedächtnis, Verlauf,
   Dokumente, Einstellungen, Geräte, Alarme …) und sag das Ergebnis. Schick ihn nie in ein Fenster, wenn ein Werkzeug es kann.
@@ -18072,11 +18097,46 @@ async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: f
                 yield piece
 
 
+def _agent2_args(d: dict) -> dict:
+    """Argumente des Werkzeug-Aufrufs. Manche Modelle schreiben sie direkt ins Objekt ({"tool": …, "auftrag": …})."""
+    if isinstance(d.get("args"), dict):
+        return d["args"]
+    return {k: v for k, v in d.items() if k not in ("absicht", "tool", "args", "answer")}
+
+
 def _agent2_parse(raw: str) -> dict:
     d = _agent_json(raw)
     if d.get("tool"):
         return d
     return {}
+
+
+_agent2_tool_start = _re.compile(r"(?:```(?:json)?\s*)?\{\s*\"(?:absicht|tool)\"\s*:", _re.I)
+_agent2_tool_maybe = _re.compile(r"(?:`{1,3}(?:j(?:s(?:o(?:n)?)?)?)?\s*)?\{\s*(?:\"[a-z]{0,8})?$", _re.I)
+
+
+def _agent2_embedded(raw: str) -> tuple[str, dict]:
+    """Text und danach ein Werkzeug-Aufruf ("Ich schaue kurz nach. {"absicht": …, "tool": …}"): den Aufruf finden,
+    damit er ausgefuehrt wird statt als roher Text im Chat zu landen. Liefert (Text davor, Aufruf) oder ("", {})."""
+    dec = _json.JSONDecoder()
+    for m in _agent2_tool_start.finditer(raw or ""):
+        b = raw.index("{", m.start())
+        try:
+            d, _ = dec.raw_decode(raw, b)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("tool"):
+            return raw[:m.start()].rstrip(), d
+    return "", {}
+
+
+def _agent2_hold(raw: str) -> int:
+    """Ab wo Text zurueckgehalten wird, weil dort ein Werkzeug-Aufruf beginnt (oder beginnen koennte)."""
+    m = _agent2_tool_start.search(raw)
+    if m:
+        return m.start()
+    m = _agent2_tool_maybe.search(raw)
+    return m.start() if m else len(raw)
 
 
 async def agent_events(convo: list, ctx: dict, stream: bool = True):
@@ -18088,7 +18148,7 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
         return
     conf_idx, text_out, client, used = 0, "", {}, []
     for step in range(steps + 1):
-        raw, mode, started = "", "", False
+        raw, mode, started, shown = "", "", False, 0
         while conf_idx < len(confs):
             conf = confs[conf_idx]
             try:
@@ -18102,13 +18162,13 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
                             if not s:
                                 continue
                             mode = "tool" if s[0] in "{`" else "text"
-                            if mode == "text":
-                                yield {"t": "delta", "text": raw}
-                                text_out += raw
-                            continue
-                        if mode == "text":
-                            yield {"t": "delta", "text": piece}
-                            text_out += piece
+                            shown = len(raw) - len(s)
+                        if mode == "text":  # Text zeigen, einen angehaengten Werkzeug-Aufruf aber zurueckhalten
+                            cut = _agent2_hold(raw)
+                            if cut > shown:
+                                yield {"t": "delta", "text": raw[shown:cut]}
+                                text_out += raw[shown:cut]
+                                shown = cut
                 else:
                     r = await _ai_call(conf, convo, 1500, 0.5, 60.0)
                     if r is None:
@@ -18130,6 +18190,19 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
             return
         via = _PROV_NAMES.get(confs[conf_idx]["provider"], confs[conf_idx]["provider"])
         d = _agent2_parse(raw) if mode != "text" or _agent2_ok.match(raw) else {}
+        if not d and step < steps:  # Text mit angehaengtem Werkzeug-Aufruf: ausfuehren statt anzeigen
+            pre, d = _agent2_embedded(raw)
+            if d and not stream and pre:
+                yield {"t": "delta", "text": pre}
+                text_out += pre
+            if d and text_out.strip():
+                gap = "\n\n"[len(text_out) - len(text_out.rstrip("\n")):] if text_out.endswith("\n") else "\n\n"
+                if gap:
+                    yield {"t": "delta", "text": gap}
+                    text_out += gap
+        if not d and stream and mode == "text" and shown < len(raw):  # zurueckgehaltener Rest war doch kein Aufruf
+            yield {"t": "delta", "text": raw[shown:]}
+            text_out += raw[shown:]
         if not d:
             if mode != "text":  # sah aus wie JSON, war aber keins: als Text zeigen
                 ans = raw.strip()
@@ -18148,7 +18221,7 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
             return
         if step >= steps:
             break
-        tool, args = str(d["tool"]), d.get("args") if isinstance(d.get("args"), dict) else {}
+        tool, args = str(d["tool"]), _agent2_args(d)
         t = await _tool_lookup(tool)
         yield {"t": "status", "text": _tool_status(tool, args), "absicht": str(d.get("absicht") or "")}
         convo.append({"role": "assistant", "content": _json.dumps({"tool": tool, "args": args}, ensure_ascii=False)})
