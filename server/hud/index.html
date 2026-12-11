@@ -2182,6 +2182,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section class="set-sec" data-scope="dev" data-sec="updates">
     <h3>Updates</h3>
     <div class="upd-box" id="upd-box">Prüfe …</div>
+    <div class="app-upd-line" id="app-upd-line" hidden></div>
     <div class="row" id="row-autoupdate" hidden><label for="opt-autoupdate">Updates am PC automatisch installieren (alle 30 Min geprüft, nur wenn du gerade nichts eingibst)</label><input type="checkbox" class="switch" id="opt-autoupdate"></div>
     <div class="hint">Offene HUDs auf Handy, Tablet und PC laden eine neue Oberfläche von selbst, sobald du gerade nichts tust.</div>
     <button class="wide-btn" id="btn-update" hidden>Jetzt aktualisieren</button>
@@ -13844,11 +13845,9 @@ const APPUPD = (() => {
     $("#app-upd-t").textContent = on ? `App-Update ${info.version} verfügbar` : "";
     box.hidden = !on || localStorage.getItem(KEY) === info.version;
     /* Genau eine App-Zeile unter dem Update-Kasten (früher kam bei jeder Prüfung eine neue dazu, alte blieben stehen) */
-    const ub = $("#upd-box");
-    const lines = [...document.querySelectorAll(".app-upd-line")];
-    lines.slice(1).forEach(x => x.remove());
-    let line = lines[0];
-    if (!line && ub) { line = document.createElement("div"); line.className = "app-upd-line"; ub.after(line); }
+    const line = $("#app-upd-line");
+    document.querySelectorAll(".app-upd-line:not(#app-upd-line)").forEach(x => x.remove());
+    if (line) line.hidden = false;
     const auto = inApp() ? !!st().auto : false;
     const autoBtn = inApp() ? ` <label class="hint" style="white-space:nowrap"><input type="checkbox" data-act="app-upd-auto"${auto ? " checked" : ""}> automatisch installieren</label>` : "";
     const web = on && inApp() ? ` <a class="hint" href="#" data-act="app-upd-web">im Browser laden</a>` : "";
