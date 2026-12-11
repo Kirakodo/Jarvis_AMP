@@ -9161,12 +9161,14 @@ Regeln:
   Gesundheit (Puls, Schritte, Schlaf, Blutdruck, Sauerstoff), Akku, Standort und Anwesenheit kommen meist vom Handy oder der Uhr (Companion-App, Health Connect, Fitbit, Garmin …): mit find suchen.
 - Passen mehrere, nimm das wahrscheinlichste (Raum, Name, zuletzt geändert) und sag in der Antwort kurz, welches du genommen hast.
 - Frag nur nach, wenn es ohne Antwort wirklich nicht geht (z. B. Passwort für eine Integration) oder find nichts Passendes findet.
-- Etwas eintragen/festhalten (z. B. "trage ein, dass ich Melatonin genommen habe", Gewicht, Tabletten, Tagebuch): erst find mit dem
-  Begriff und Oberbegriffen (Melatonin -> medikament, tablette, pill, medication). Gibt es einen Knopf (button/input_button), Schalter
+- Etwas eintragen/festhalten (jedes Medikament, z. B. "trage ein, dass ich Melatonin genommen habe", Vitamine, Gewicht, Blutdruck,
+  Trinken, Beschwerden wie Schmerzen mit Ort und Stärke 1-10, Tagebuch): erst find mit dem Begriff und Oberbegriffen
+  (Melatonin -> medikament, tablette, pill, medication; Schmerzen -> pain, schmerz, symptom). Gibt es einen Knopf (button/input_button), Schalter
   (input_boolean), Zähler (counter), Zahl (input_number), Zeitpunkt (input_datetime), eine Liste (todo) oder einen Kalender dafür,
   nimm ihn selbst (drücken, setzen, hochzählen, Eintrag anlegen). Gibt es keinen Knopf, schau in den Entitäten nach etwas Passendem
   (state, template, ws input_*/list, todo-Listen, Kalender) und mach es damit. Gibt es gar nichts, leg einen passenden Helfer an
-  (z. B. input_datetime "Melatonin zuletzt genommen" oder counter) und trag es dort ein. Sag kurz, wo du es eingetragen hast.
+  (z. B. input_datetime "Melatonin zuletzt genommen", counter, bei Schmerzen input_number "Schmerzen" 0-10 und input_text "Schmerzen Ort")
+  und trag es dort ein; zusätzlich je Eintrag ein Kalender- oder todo-Eintrag mit allen Angaben (Ort, Stärke, Uhrzeit), damit der Verlauf bleibt. Sag kurz, wo du es eingetragen hast.
 - Vergangene Tage ("seit Montag jeden Tag", "gestern"): rechne die Daten von Jetzt aus. Zustände kann Home Assistant nicht rückdatieren,
   deshalb je Tag einen Eintrag in einem Kalender (calendar.create_event mit start_date/end_date bzw. Zeit) oder einer todo-Liste
   (todo.add_item mit due_date, danach todo.update_item status completed); einen Zähler um die Anzahl Tage erhöhen, einen Zeitpunkt
@@ -9197,7 +9199,8 @@ _HA_SYN = {  # deutsch -> Wörter, die in Home Assistant (oft englisch) vorkomme
     "licht": ["light", "licht", "lampe"], "heizung": ["climate", "heiz", "thermostat"], "wetter": ["weather", "wetter"],
     "medikament": ["medication", "medikament", "medicine", "pill", "tablette", "meds"],
     "tablette": ["pill", "tablet", "tablette", "medication", "medikament"], "melatonin": ["melatonin", "medication", "medikament", "pill", "tablette"],
-    "einnahme": ["intake", "taken", "einnahme", "genommen"], "eingenommen": ["taken", "intake", "einnahme"],
+    "einnahme": ["intake", "taken", "einnahme", "genommen"], "schmerz": ["pain", "schmerz", "symptom"],
+    "schmerzen": ["pain", "schmerz", "symptom"], "vitamin": ["vitamin", "supplement", "medication"], "eingenommen": ["taken", "intake", "einnahme"],
     "distanz": ["distance", "strecke"], "stockwerke": ["floors", "stockwerk"], "aktivitaet": ["activity", "aktivitaet"],
 }
 
@@ -18029,6 +18032,11 @@ So antwortest du:
   Anwesenheit, Automationen, Helfer, Räume …): home_assistant. Frag den Nutzer nicht, wo etwas steht, schau dort nach.
   Auch zum Eintragen ("trage ein, dass ich seit Montag jeden Tag Melatonin genommen habe"): home_assistant mit dem ganzen Auftrag samt
   Zusammenhang aus dem Gespräch und den Daten (z. B. "Melatonin als genommen eintragen für Mo 7.12. bis Fr 11.12."), es sucht selbst.
+  Das gilt für jedes Medikament und alles, was er festhalten will (Tabletten, Vitamine, Gewicht, Blutdruck, Trinken, Stimmung …).
+- Erzählt er von Beschwerden ("ich habe Schmerzen", "mir ist übel", "ich habe Kopfweh"): frag kurz nach, was zum Eintragen fehlt
+  (bei Schmerzen: wo genau und wie stark auf einer Skala von 1 bis 10; sonst z. B. seit wann), eine Frage, kein Werkzeug.
+  Sobald die Angaben da sind, trag es mit home_assistant ein (z. B. "Schmerzen eintragen: Knie links, Stärke 6 von 10, heute 21:20")
+  und sag kurz, wo es steht. Keine Diagnose; bei starken oder ungewöhnlichen Beschwerden rate freundlich zum Arzt.
 - Ein Werkzeug rufst du nur als reines JSON auf, ohne Satz davor; den Satz sagst du erst mit dem Ergebnis.
 - Was wichtig ist und bleiben soll (Entscheidungen, Vorlieben, Pläne), speicherst du mit merken.
 - Der Nutzer will kein Fenster öffnen müssen: Erledige alles selbst mit den Werkzeugen (Kameras, Tätigkeiten, Gedanken, Gedächtnis, Verlauf,
