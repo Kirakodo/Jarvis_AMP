@@ -130,6 +130,7 @@
         </receiver>
         <!-- Eigener Befehl aus dem Kurzbefehle-Widget: läuft im Hintergrund -->
         <receiver android:name=".Widgets$Command" android:exported="false" />
+        <receiver android:name=".PushReply" android:exported="false" />
         <!-- Einstellungen eines Widgets (beim Hinzufügen und über "Widget bearbeiten") -->
         <activity android:name=".WidgetSetup" android:exported="true" android:label="Widget einstellen"
             android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize">

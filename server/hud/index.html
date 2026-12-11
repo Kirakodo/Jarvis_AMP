@@ -1999,6 +1999,23 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <p class="hint">KI-Anbieter, Push, Home Assistant, Gmail, Kalender, GitHub, Websites und Nachrichten. Alles wird nur auf dem Server gespeichert.</p>
     <div class="row"><label>Name dieses Geräts</label><input type="text" id="opt-devname" placeholder="z. B. Büro-PC"></div>
 
+    <h3>Benachrichtigungen</h3>
+    <div class="row"><label for="opt-push-ch">Benachrichtigungen schicken über</label><select id="opt-push-ch" data-push="push_channel"><option value="auto">Automatisch (Jarvis-App, sonst Home-Assistant-App, sonst WhatsApp)</option><option value="app">Nur Jarvis-App</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="alle">Alle eingerichteten</option><option value="beide">Home-Assistant-App und WhatsApp</option></select></div>
+    <div class="row"><label for="opt-push-watch">Auch auf der Uhr anzeigen (Wear OS, mit Antworten per Sprache)</label><input type="checkbox" class="switch" id="opt-push-watch" data-push="push_watch"></div>
+    <div class="row"><label for="opt-push-quiet">In der Ruhezeit des Servers</label><select id="opt-push-quiet" data-push="push_quiet"><option value="leise">Lautlos zustellen (Alarme mit Ton)</option><option value="nur_alarme">Nur Alarme melden</option><option value="normal">Normal mit Ton</option></select></div>
+    <div class="row"><label for="opt-push-k-erinnerung">Melden: Erinnerungen, Timer und Wecker</label><input type="checkbox" class="switch" id="opt-push-k-erinnerung" data-push="push_k_erinnerung"></div>
+    <div class="row"><label for="opt-push-k-alarm">Melden: Alarme und Warnungen</label><input type="checkbox" class="switch" id="opt-push-k-alarm" data-push="push_k_alarm"></div>
+    <div class="row"><label for="opt-push-k-kamera">Melden: Kamera-Meldungen</label><input type="checkbox" class="switch" id="opt-push-k-kamera" data-push="push_k_kamera"></div>
+    <div class="row"><label for="opt-push-k-mail">Melden: Wichtige Mails</label><input type="checkbox" class="switch" id="opt-push-k-mail" data-push="push_k_mail"></div>
+    <div class="row"><label for="opt-push-k-system">Melden: Websites und Systeme (Ausfall/wieder da)</label><input type="checkbox" class="switch" id="opt-push-k-system" data-push="push_k_system"></div>
+    <div class="row"><label for="opt-push-k-github">Melden: GitHub</label><input type="checkbox" class="switch" id="opt-push-k-github" data-push="push_k_github"></div>
+    <div class="row"><label for="opt-push-k-antwort">Melden: Fertige Antworten (wenn das Handy weg war)</label><input type="checkbox" class="switch" id="opt-push-k-antwort" data-push="push_k_antwort"></div>
+    <div class="row"><label for="opt-push-k-einkauf">Melden: Einkauf (Amazon-Links)</label><input type="checkbox" class="switch" id="opt-push-k-einkauf" data-push="push_k_einkauf"></div>
+    <div class="row"><label for="opt-push-k-update">Melden: Updates (neue App- oder Server-Version)</label><input type="checkbox" class="switch" id="opt-push-k-update" data-push="push_k_update"></div>
+    <div class="row"><label for="opt-push-k-sonstiges">Melden: Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
+    <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button></span></div>
+    <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste (Schalter „Im Hintergrund“ muss an sein). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
+
     <h3>Gedächtnis</h3>
     <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>
 
@@ -2418,7 +2435,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <li>Der Link ist geheim: Wer ihn kennt, kann deine Termine lesen. Hier liegt er nur auf dem Server.</li></ol></details>
     <h3>Benachrichtigungen aufs Handy</h3>
     <div class="conn-sec">
-      <div class="row"><label>Kanal</label><select data-f="push_channel" style="width:auto"><option value="auto">Automatisch (Home-Assistant-App, sonst WhatsApp)</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="beide">Beide</option></select></div>
+      <div class="row"><label>Kanal</label><select data-f="push_channel" style="width:auto"><option value="auto">Automatisch (Jarvis-App, sonst Home-Assistant-App, sonst WhatsApp)</option><option value="app">Nur Jarvis-App</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="alle">Alle eingerichteten</option><option value="beide">Home-Assistant-App und WhatsApp</option></select></div>
       <div class="conn-grid" style="margin-top:6px">
         <div><label>Ruhezeit des Servers von (nachts nur Push, kein Ton, kein Licht)</label><input type="text" data-f="quiet_from" placeholder="23:00"></div>
         <div><label>bis</label><input type="text" data-f="quiet_to" placeholder="07:00"></div>
@@ -5819,7 +5836,7 @@ document.addEventListener("click", e => {
   const head = sel => { const x = document.querySelector(sel); if (x) x.click(); };
   if (a === "more" && window.JarvisApp) APPF.label();
   if (a === "more" && window.JarvisApp) { const ib = document.querySelector('#m-sheet [data-mact="install"]'); if (ib && ib.lastChild) ib.lastChild.textContent = "Assistent"; }
-  if (a === "more") { $("#m-sheet-info").textContent = `${location.host} · Gerät ${DEVICE_ID}${window.JarvisApp ? " · Android-App " + JarvisApp.version() : isStandalone() ? " · App" : ""}`; mSheet($("#m-sheet").hidden); }
+  if (a === "more") { $("#m-sheet-info").textContent = `${location.host} · Gerät ${DEVICE_ID}${window.JarvisApp ? " · Android-App " + JarvisApp.version() : isStandalone() ? " · App" : ""}${$("#m-sheet-info").dataset.appUpd ? " · ⬆ Update " + $("#m-sheet-info").dataset.appUpd + " verfügbar" : ""}`; mSheet($("#m-sheet").hidden); }
   else if (a === "mem") head('header [data-act="mem-open"]');
   else if (a === "hist") head('header [data-act="hist-open"]');
   else if (a === "kg") head('header [data-act="kg-open"]');
@@ -13405,6 +13422,96 @@ const SOLO = (() => {
 /* Mikro-Zustand für den Sprechen-Startbildschirm */
 new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mic")?.classList.contains("rec")))
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
+</script>
+<style>
+  #app-upd { position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 9000; display: flex; align-items: center; gap: 10px;
+    background: rgba(5,11,20,.94); border: 1px solid var(--accent); border-radius: 999px; padding: 6px 8px 6px 14px; font: 500 13px var(--mono, monospace); color: var(--accent);
+    box-shadow: 0 0 18px rgba(63,212,255,.25); max-width: calc(100vw - 24px); }
+  #app-upd[hidden] { display: none; }
+  #app-upd .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn, #ffb547); box-shadow: 0 0 8px var(--warn, #ffb547); flex: none; }
+  #app-upd span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #app-upd button { border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 999px; padding: 3px 10px; font: inherit; cursor: pointer; }
+  #app-upd button.x { border-color: transparent; color: var(--muted, #7d8ea3); padding: 3px 6px; }
+</style>
+<div id="app-upd" hidden role="status"><i class="dot"></i><span id="app-upd-t">Neue App-Version</span><button id="app-upd-go">Laden</button><button class="x" id="app-upd-x" aria-label="Ausblenden">✕</button></div>
+<script>
+"use strict";
+/* ================= Benachrichtigungen (Push an Jarvis-App, Uhr) + App-Update-Anzeige =================
+   Einstellungen liegen auf dem Server (/j/secrets, Felder push_*). Die Schalter stehen im Einstellungen-Drawer,
+   dadurch gehen sie auch per Sprache („Schalte Kamera-Meldungen aus“). */
+const PUSHSET = (() => {
+  const els = () => [...document.querySelectorAll("[data-push]")];
+  const app = n => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= n); } catch { return false; } };
+  let loaded = false;
+  async function load() {
+    try {
+      const d = await (await fetch("/j/secrets", { cache: "no-store" })).json();
+      for (const el of els()) {
+        const v = d[el.dataset.push];
+        if (el.type === "checkbox") el.checked = v === undefined || v === "" || v === null ? true : !!v && v !== "0";
+        else el.value = v || el.options[0].value;
+      }
+      loaded = true;
+    } catch {}
+    try {
+      const l = await (await fetch("/j/push/list", { cache: "no-store" })).json();
+      const st = $("#push-state"); if (st && !st.dataset.base) st.dataset.base = st.textContent;
+      if (st) st.textContent = (l.apps ? `Jarvis-App verbunden (${l.apps}). ` : "Gerade keine Jarvis-App verbunden. ") + st.dataset.base;
+    } catch {}
+  }
+  async function save(el) {
+    const v = el.type === "checkbox" ? el.checked : el.value;
+    try {
+      const r = await jpost("/j/secrets", { [el.dataset.push]: v }, "PUT"); if (!r.ok) throw 0;
+      if (window.CONN && CONN.data) CONN.data[el.dataset.push] = v;
+    } catch { toast("Benachrichtigungs-Einstellung konnte nicht gespeichert werden"); }
+  }
+  document.addEventListener("change", e => { const el = e.target; if (el && el.dataset && el.dataset.push) save(el); }, true);
+  document.addEventListener("click", async e => {
+    const b = e.target.closest && e.target.closest("[data-act='push-test'],[data-act='push-android']"); if (!b) return;
+    e.stopPropagation();
+    if (b.dataset.act === "push-android") { try { JarvisApp.openNotifySettings(); } catch {} return; }
+    b.disabled = true;
+    try { const j = await (await jpost("/j/secrets/test", { what: "push" })).json(); toast(j.ok ? "Test-Benachrichtigung gesendet" : (j.msg || "Senden fehlgeschlagen")); }
+    catch { toast("Server nicht erreichbar"); }
+    b.disabled = false;
+  }, true);
+  const first = $("#opt-push-ch");
+  if (first && "IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) load(); }).observe(first);
+  setTimeout(() => { if (!loaded) load(); }, 2500);
+  if (app(8)) { const b = $("#push-android"); if (b) b.hidden = false; }
+  return { load, app };
+})();
+
+/* App-Update: in der Android-App oben eine Anzeige „Neue App-Version … · Laden“ (einmal je Version wegklickbar),
+   dazu ein Hinweis im Menü „Mehr“ und im Update-Kasten der Einstellungen. */
+const APPUPD = (() => {
+  const KEY = "jarvis-app-upd-hide";
+  let info = null;
+  async function check(force) {
+    if (!window.JarvisApp || !JarvisApp.version) return;
+    let have = ""; try { have = JarvisApp.version(); } catch {}
+    try { info = await (await fetch(`/j/app/latest?have=${encodeURIComponent(have)}${force ? "&force=1" : ""}`, { cache: "no-store" })).json(); } catch { return; }
+    const box = $("#app-upd"), on = !!(info && info.available);
+    $("#app-upd-t").textContent = on ? `App-Update ${info.version} verfügbar` : "";
+    box.hidden = !on || localStorage.getItem(KEY) === info.version;
+    const ub = $("#upd-box");
+    if (ub && !ub.querySelector(".app-upd-line")) { const d = document.createElement("div"); d.className = "app-upd-line"; ub.after(d); }
+    const line = document.querySelector(".app-upd-line");
+    if (line) line.innerHTML = on ? `<span class="warn">App: neue Version <b>${escapeHtml(info.version)}</b> verfügbar</span> (installiert: <b>${escapeHtml(have)}</b>) <button class="small-btn" data-act="app-upd-load">Laden</button>`
+                                  : `<span class="hint">App: aktuell (<b>${escapeHtml(have)}</b>)</span>`;
+    const inf = $("#m-sheet-info"); if (inf) inf.dataset.appUpd = on ? info.version : "";
+  }
+  function go() { if (!info) return; try { JarvisApp.openExternal(info.url); } catch { location.href = info.url; } }
+  $("#app-upd-go").onclick = go;
+  $("#app-upd-x").onclick = () => { if (info) localStorage.setItem(KEY, info.version); $("#app-upd").hidden = true; };
+  document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-act='app-upd-load']")) { e.stopPropagation(); go(); } }, true);
+  setTimeout(() => check(false), 4000);
+  setInterval(() => check(false), 30 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(false); });
+  const uc = $("#btn-update-check"); if (uc) uc.addEventListener("click", () => check(true));
+  return { check };
+})();
 </script>
 </body>
 
