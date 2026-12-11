@@ -4020,6 +4020,34 @@ _YES = _re.compile(r"^\s*(jarvis[\s,]*)?(ja|jawohl|jep|ok|okay|genau|mach das|ma
 _NO = _re.compile(r"^\s*(jarvis[\s,]*)?(nein|nö|noe|nee|abbrechen|stopp|stop|lieber nicht|doch nicht|vergiss es|cancel)([\s,.!]+" + _NW + r")*[\s,.!]*$", _re.I)
 
 
+# Hat der Nutzer in seiner Nachricht zugestimmt ("Mit Backup ja", "ok mach", "ja bitte")? Fuer bestaetigt beim Werkzeug.
+_R_SAID_YES = _re.compile(r"\b(ja|jawohl|jep|ok|okay|mach (das|es|ruhig|weiter)|einverstanden|leg los|los geht'?s|gerne|klar|passt|tu es|go)\b", _re.I)
+# Fragt der Nutzer ausdruecklich nach Code/JSON? Sonst zeigt der Chat nie welchen (Sven, 11.12.).
+_R_WANTS_CODE = _re.compile(r"\b(code|quellcode|quelltext|json|yaml|skript|script|programm\w*|python|javascript|html|css|sql|"
+                            r"konfiguration|config\w*|befehl\w* (zeigen|anzeigen)|entity_id|entit(ä|ae)ts?-?id)\b", _re.I)
+
+
+def _no_code(text: str) -> str:
+    """Code-Bloecke und rohe JSON-Objekte aus einer Antwort nehmen (nur wenn nicht danach gefragt wurde)."""
+    if not text or ("```" not in text and "{" not in text):
+        return text
+    out = _re.sub(r"```[\s\S]*?(```|$)", "", text)
+    dec = _json.JSONDecoder()
+    i = 0
+    while True:
+        m = _re.compile(r"\{\s*\"").search(out, i)
+        if not m:
+            break
+        try:
+            _, end = dec.raw_decode(out, m.start())
+            out = out[:m.start()] + out[end:]
+            i = m.start()
+        except ValueError:
+            i = m.end()
+    out = _re.sub(r"\n{3,}", "\n\n", out).strip()
+    return out or text
+
+
 def _ask(dev: str, kind: str, data: dict, question: str, display: str = "") -> dict:
     pid = _secrets.token_hex(6)
     _pending[dev] = {"id": pid, "kind": kind, "data": data, "ts": time.time(), "question": question}
@@ -4091,6 +4119,10 @@ async def ha_states(force: bool = False) -> list[dict]:
         except Exception as exc:  # noqa: BLE001
             _ha_cache.update(error=str(exc), t=time.time())
     return _ha_cache["states"]
+
+
+def _ha_state_of(eid: str) -> dict | None:
+    return next((st for st in _ha_cache["states"] if st.get("entity_id") == eid), None)
 
 
 def _ha_name(st: dict) -> str:
@@ -8265,7 +8297,7 @@ async def _auto_intent(text: str, low: str, dev: str) -> dict | None:
         return {"handled": True, "say": "Die Automation war unvollständig. Bitte genauer beschreiben."}
     cfg = {"alias": "Jarvis: " + str(d.get("alias") or "Automation")[:80], "description": str(d.get("beschreibung") or "")[:300], **cfg}
     q = f"Soll ich die Automation „{cfg['alias']}“ anlegen? {cfg['description']}"
-    return _ask(dev, "ha_auto", {"config": cfg}, q, q + "\n\n```json\n" + _json.dumps(cfg, ensure_ascii=False, indent=1)[:2500] + "\n```")
+    return _ask(dev, "ha_auto", {"config": cfg}, q)  # Sven (11.12.): Rueckfragen nur in Klartext, nie JSON
 
 
 # ---------------- GitHub: Merge und Branch aktualisieren (nach OK) ----------------
@@ -9128,7 +9160,7 @@ HA_CHAT_HINT = ("\n\nDu bist mit dem Home Assistant des Nutzers verbunden und ha
 _AGENT_SYS = """Du bist Jarvis und hast Administrator-Zugriff auf den Home Assistant des Nutzers. Jetzt: {now} ({tz}).
 Bekannt: {info}
 Antworte in JEDEM Schritt nur mit genau einem JSON-Objekt:
-{{"tool":"NAME","args":{{...}}}}  oder am Ende  {{"answer":"kurze Antwort auf Deutsch, Butler-Ton, Anrede {title}"}}
+{{"tool":"NAME","args":{{...}},"frage":"…"}}  oder am Ende  {{"answer":"kurze Antwort auf Deutsch, Butler-Ton, Anrede {title}"}}
 Werkzeuge zum Lesen:
 - find {{"q":"Suchwörter","domain":"optional, z. B. sensor"}}: Entitäten suchen (id, Name, Zustand, Einheit, Raum). Versteht deutsch und englisch (Puls = heart rate)
 - state {{"entity_id":"…"}}: Zustand mit allen Attributen
@@ -9177,7 +9209,9 @@ Regeln:
   (input_datetime) auf den letzten Tag setzen. Mach alle Tage, nicht nur einen.
 - Zum Ändern einer Automation, eines Skripts oder einer Szene erst config_get, dann mit derselben id die ganze geänderte Konfiguration speichern.
 - Erfinde keine entity_id. Behaupte nie, etwas getan zu haben, ohne das Werkzeug dafür benutzt zu haben; prüfe bei Zweifel mit state.
-- Zeig dem Nutzer nie JSON in "answer". Zahlen mit Einheit nennen. Höchstens {steps} Schritte."""
+- "frage": ein kurzer Satz in Klartext, was der Schritt tut, falls nachgefragt wird (z. B. "Soll ich jetzt ein Backup
+  „Vor Melatonin“ erstellen, Sir?"), ohne Dienstnamen, Code oder JSON.
+- Zeig dem Nutzer nie JSON, Code, entity_ids oder Dienstnamen in "answer", außer er fragt ausdrücklich danach. Zahlen mit Einheit nennen. Höchstens {steps} Schritte."""
 
 _AGENT_READ = {"find", "state", "services", "template", "integrations", "calendar", "history", "zeigen", "config_get"}
 _AGENT_SAFE_CALL = {"light", "switch", "fan", "scene", "media_player", "input_boolean", "input_number", "input_select", "input_text",
@@ -9485,7 +9519,19 @@ def _agent_say(tool: str, args: dict) -> str:
     if tool == "call":
         d = args.get("data") or {}
         tgt = d.get("entity_id") or (d.get("target") or {}).get("entity_id") or ""
-        return f"Dienst {args.get('domain')}.{args.get('service')}" + (f" für {tgt}" if tgt else "") + " ausführen"
+        dom, svc = str(args.get("domain") or ""), str(args.get("service") or "")
+        if dom == "backup":
+            return "jetzt ein Backup" + (f" „{d.get('name')}“" if d.get("name") else "") + " erstellen"
+        if dom == "lock":
+            return {"lock": "abschließen", "unlock": "aufschließen", "open": "öffnen"}.get(svc, "das Schloss bedienen")
+        if dom == "alarm_control_panel":
+            return "die Alarmanlage " + ("ausschalten" if "disarm" in svc else "scharf schalten")
+        if dom == "homeassistant" and svc in ("restart", "stop"):
+            return "Home Assistant " + ("neu starten" if svc == "restart" else "anhalten")
+        if dom == "update" and svc == "install":
+            return "das Update installieren"
+        name = _ha_name(_ha_state_of(tgt)) if tgt and isinstance(tgt, str) and _ha_state_of(tgt) else ""
+        return f"in Home Assistant „{svc.replace('_', ' ')}“ ausführen" + (f" für {name}" if name else "")
     if tool == "automation":
         return f"die Automation „{(args.get('config') or {}).get('alias', 'Jarvis')}“ anlegen"
     if tool == "script":
@@ -9495,9 +9541,10 @@ def _agent_say(tool: str, args: dict) -> str:
     if tool == "flow_step":
         return "den nächsten Einrichtungsschritt abschicken"
     if tool == "delete":
-        return f"{args.get('entity_id')} löschen"
+        st = _ha_state_of(str(args.get("entity_id") or ""))
+        return f"„{_ha_name(st) if st else args.get('entity_id')}“ löschen"
     if tool == "ws":
-        return f"in Home Assistant „{args.get('type')}“ ausführen"
+        return "diese Änderung in Home Assistant machen"
     return tool
 
 
@@ -9564,7 +9611,8 @@ def _agent_json(raw: str) -> dict:
     return first or {}
 
 
-async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 10, resume: list | None = None) -> dict:
+async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 10, resume: list | None = None,
+                   confirmed: bool = False) -> dict:
     """Mehrere Schritte mit Werkzeugen. Lesen und einfache Schaltungen sofort, Kritisches/Einrichtung nach Rueckfrage."""
     if not _ha_area_of:
         try:
@@ -9616,10 +9664,12 @@ async def ha_agent(text: str, hist: list[dict], dev: str, steps: int = 10, resum
             return {"say": ans, **({"show": shown} if shown else {})}
         tool, args = str(d["tool"]), d.get("args") if isinstance(d.get("args"), dict) else {}
         convo.append({"role": "assistant", "content": _json.dumps({"tool": tool, "args": args}, ensure_ascii=False)})
-        if _agent_needs_ok(tool, args):
-            q = f"Soll ich {_agent_say(tool, args)}, {USER_TITLE}?"
-            return _ask(dev, "ha_agent", {"dev": dev, "text": text, "convo": convo[1:], "tool": tool, "args": args}, q,
-                        q + "\n\n```json\n" + _json.dumps(args, ensure_ascii=False, indent=1)[:2500] + "\n```")
+        if _agent_needs_ok(tool, args) and not confirmed:
+            frage = " ".join(str(d.get("frage") or "").split())[:300]
+            if not frage or "{" in frage or "`" in frage:
+                frage = f"Soll ich {_agent_say(tool, args)}, {USER_TITLE}?"
+            # Sven (11.12.): Rueckfragen nur in Klartext, nie JSON
+            return _ask(dev, "ha_agent", {"dev": dev, "text": text, "convo": convo[1:], "tool": tool, "args": args}, frage)
         try:
             res = await _agent_tool(tool, args)
             log.append(tool)
@@ -17327,11 +17377,14 @@ async def _t_websuche(a, ctx):
                          "Gerätenamen, Dashboards, Kalender, Listen, Integrationen lesen, anlegen und ändern; Verläufe als Diagramm zeigen. "
                          "Den Auftrag als ganzen Satz mit allem Zusammenhang aus dem Gespräch übergeben (worum es geht, Zeitraum "
                          "mit Datum). Auch zum Eintragen (z. B. Medikament genommen). Nutze es, statt den Nutzer zu fragen, wo etwas steht.",
-       {"auftrag": ("text", True, "")}, "normal", group="Smart Home")
+       {"auftrag": ("text", True, ""),
+        "bestaetigt": ("text", False, "ja, wenn der Nutzer genau diesen Schritt in seiner letzten Nachricht schon bestätigt hat "
+                                      "(z. B. \"mit Backup ja\"), dann fragt Home Assistant nicht noch einmal")}, "normal", group="Smart Home")
 async def _t_ha(a, ctx):
     if not _ha_ready():
         return {"fehler": "Home Assistant ist nicht eingerichtet"}
-    r = await ha_agent(a["auftrag"], [], ctx.get("dev", "?"))
+    ok = str(a.get("bestaetigt") or "").strip().lower() in ("ja", "true", "1", "yes") and bool(_R_SAID_YES.search(str(ctx.get("text") or "")))
+    r = await ha_agent(a["auftrag"], [], ctx.get("dev", "?"), confirmed=ok)
     if r.get("confirm"):
         return {"_confirm": {"handled": True, **r}}
     if r.get("show"):
@@ -18040,6 +18093,9 @@ So antwortest du:
   Sobald die Angaben da sind, trag es mit home_assistant ein (z. B. "Schmerzen eintragen: Knie links, Stärke 6 von 10, heute 21:20")
   und sag kurz, wo es steht. Keine Diagnose; bei starken oder ungewöhnlichen Beschwerden rate freundlich zum Arzt.
 - Ein Werkzeug rufst du nur als reines JSON auf, ohne Satz davor; den Satz sagst du erst mit dem Ergebnis.
+- Hat der Nutzer gerade einer Rückfrage zugestimmt ("ja", "mit Backup ja", "mach"), ruf home_assistant mit "bestaetigt": "ja" auf,
+  damit nicht noch einmal gefragt wird.
+- Zeig nie Code, JSON, Dienstnamen oder entity_ids, außer der Nutzer fragt ausdrücklich danach. Rückfragen in einfachem Deutsch.
 - Was wichtig ist und bleiben soll (Entscheidungen, Vorlieben, Pläne), speicherst du mit merken.
 - Der Nutzer will kein Fenster öffnen müssen: Erledige alles selbst mit den Werkzeugen (Kameras, Tätigkeiten, Gedanken, Gedächtnis, Verlauf,
   Dokumente, Einstellungen, Geräte, Alarme …) und sag das Ergebnis. Schick ihn nie in ein Fenster, wenn ein Werkzeug es kann.
@@ -18605,17 +18661,27 @@ async def j_chat_stream(request: Request):
     agent_on = st["agent"]
     convo = [{"role": "system", "content": _agent2_system(system, dev) if agent_on else system + (HA_CHAT_HINT if _ha_ready() else "")}] + msgs
 
+    wants_code = bool(_R_WANTS_CODE.search(text))
+
     async def gen():
         def sse(d: dict) -> bytes:
+            if d.get("t") == "done" and not wants_code:  # Sven (11.12.): nie Code/JSON im Chat, ausser er fragt danach
+                clean = _no_code(str(d.get("text") or ""))
+                if clean != (d.get("text") or ""):
+                    d = {**d, "text": clean, "replace": True}
+                if d.get("say") and _no_code(str(d["say"])) != d["say"]:
+                    d["say"] = _no_code(str(d["say"]))
             return ("data: " + _json.dumps(d, ensure_ascii=False) + "\n\n").encode()
         yield sse({"t": "start", "person": person})
         try:
             if _ha_ready() and _HA_LIKELY.search(text) and _agent_ok():
                 yield sse({"t": "status", "text": "Spricht mit Home Assistant…"})
-                res = await tool_run("home_assistant", {"auftrag": text}, ctx)
+                last_q = next((m.get("content") or "" for m in reversed(msgs[:-1]) if m.get("role") == "assistant"), "")
+                ha_args = {"auftrag": text, **({"bestaetigt": "ja"} if last_q.rstrip().endswith("?") else {})}
+                res = await tool_run("home_assistant", ha_args, ctx)
                 c = res.get("_confirm") or {}
                 if res.get("_needs_ok"):
-                    c = _ask_tool(dev, "home_assistant", {"auftrag": text}, ctx)
+                    c = _ask_tool(dev, "home_assistant", ha_args, ctx)
                 out = c.get("display") or c.get("say") or res.get("ergebnis") or res.get("fehler") or "Erledigt."
                 out = out.replace(" (wird im Anzeige-Fenster gezeigt)", "")
                 yield sse({"t": "done", "text": out, "say": c.get("say") or out, "confirm": c.get("confirm"), "via": "Home Assistant",
