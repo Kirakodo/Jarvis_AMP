@@ -6820,6 +6820,7 @@ const todaysEvents = () => calEvents.filter(e => new Date(e.start).toDateString(
 let lastWx = null, lastPos = null;
 /* WeatherNow-Teil der Wetter-Kachel: Regen-Balken für 2 Std. (je 5 Min), Station, Tageswerte */
 function renderWN(d) {
+  RADAR.wn = !!d;
   const box = $("#wn-box"); if (!box) return;
   box.hidden = !d; if (!d) return;
   const a = d.aktuell || {}, h = d.heute || {}, r = d.regen || {};
@@ -6881,12 +6882,39 @@ async function loadWxWarnings() {
   } catch { box.innerHTML = ""; }
 }
 const RADAR = {
-  frames: [], host: "", idx: 0, timer: null, imgs: new Map(), pos: null, loaded: 0, on: false,
+  frames: [], host: "", idx: 0, timer: null, imgs: new Map(), pos: null, loaded: 0, on: false, wn: false, mode: "", wnKey: "", wnLoaded: 0,
+  /* Mit WeatherNow: DWD-Radar und -Vorhersage vom eigenen Server (1 km, genauer, näher dran), sonst RainViewer */
+  async loadWN(pos) {
+    const key = pos.latitude.toFixed(2) + "," + pos.longitude.toFixed(2);
+    if (this.mode === "wn" && this.wnKey === key && Date.now() - this.wnLoaded < 4 * 60 * 1000) return true;
+    try {
+      const r = await (await fetch(`/j/weathernow/radar?lat=${pos.latitude}&lon=${pos.longitude}`, { cache: "no-store" })).json();
+      const d = r.ok && r.data; if (!d || !d.bilder || !d.bilder.length || !d.breite) return false;
+      const w = d.breite, h = d.hoehe;
+      const col = v => { const mm = v / 10; return mm < 0.2 ? null : mm < 1 ? [108, 199, 255, 150] : mm < 3 ? [58, 140, 255, 190] : mm < 8 ? [143, 91, 255, 215] : mm < 20 ? [255, 77, 141, 230] : [255, 220, 90, 240]; };
+      this.frames = d.bilder.map(b => {
+        const raw = atob(b.daten), cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+        const ctx = cv.getContext("2d"), img = ctx.createImageData(w, h);
+        for (let i = 0; i < w * h && i < raw.length; i++) { const c = col(raw.charCodeAt(i)); if (c) img.data.set(c, i * 4); }
+        ctx.putImageData(img, 0, 0);
+        return { wn: true, time: b.zeit, cv, w, h, mx: d.mitte_x, my: d.mitte_y };
+      });
+      const now = Date.now() / 1000; this.idx = Math.max(0, this.frames.findIndex(f => f.time >= now - 300) - 6);
+      this.mode = "wn"; this.wnKey = key; this.wnLoaded = Date.now(); this.loaded = 0;
+      return true;
+    } catch { return false; }
+  },
   async show(on, pos) {
     this.on = on; const box = $("#wx-radar"); if (!box) return; box.hidden = !on;
     clearTimeout(this.timer); if (!on) return;
     this.pos = pos;
     try {
+      const wn = this.wn && await this.loadWN(pos);
+      const attr = box.querySelector(".r-attr");
+      if (attr) attr.innerHTML = wn ? "Radar: DWD über WeatherNow · Karte © OpenStreetMap, © CARTO"
+        : 'Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> · Karte © OpenStreetMap, © CARTO';
+      if (wn) { this.tick(); return; }
+      if (this.mode === "wn") { this.mode = ""; this.frames = []; this.loaded = 0; }
       if (Date.now() - this.loaded > 10 * 60 * 1000) {
         const j = await (await fetch("https://api.rainviewer.com/public/weather-maps.json")).json();
         this.host = j.host; this.frames = (j.radar?.past || []).concat(j.radar?.nowcast || []); this.loaded = Date.now(); this.idx = 0;
@@ -6903,14 +6931,20 @@ const RADAR = {
     const cv = $("#radar-cv"); if (!cv || !this.pos || cv.offsetParent === null) return;
     const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr;
     const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#04070c"; g.fillRect(0, 0, W, H);
-    const z = 6, n = 256 * 2 ** z, lat = this.pos.latitude * Math.PI / 180;
+    const z = frame && frame.wn ? 8 : 6, n = 256 * 2 ** z, lat = this.pos.latitude * Math.PI / 180;
     const cx = (this.pos.longitude + 180) / 360 * n, cy = (1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * n;
     const x0 = cx - W / 2, y0 = cy - H / 2;
     for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + W) / 256); tx++) for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + H) / 256); ty++) {
       const wx = ((tx % 2 ** z) + 2 ** z) % 2 ** z, sub = "abcd"[(tx + ty) & 3];
       const base = this.img(`https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${wx}/${ty}.png`);
       if (base.complete && base.naturalWidth) g.drawImage(base, tx * 256 - x0, ty * 256 - y0);
-      if (frame) { const r = this.img(`${this.host}${frame.path}/256/${z}/${wx}/${ty}/2/1_1.png`); if (r.complete && r.naturalWidth) { g.globalAlpha = 0.75; g.drawImage(r, tx * 256 - x0, ty * 256 - y0); g.globalAlpha = 1; } }
+      if (frame && !frame.wn) { const r = this.img(`${this.host}${frame.path}/256/${z}/${wx}/${ty}/2/1_1.png`); if (r.complete && r.naturalWidth) { g.globalAlpha = 0.75; g.drawImage(r, tx * 256 - x0, ty * 256 - y0); g.globalAlpha = 1; } }
+    }
+    if (frame && frame.wn) {  // Raster 1 km je Feld, Ort = Feld (mx, my) in der Mitte
+      const kmPx = n / (40075.016686 * Math.cos(lat));
+      g.imageSmoothingEnabled = true; g.globalAlpha = 0.85; g.filter = `blur(${Math.max(0.5, kmPx / 3).toFixed(1)}px)`;
+      g.drawImage(frame.cv, W / 2 - (frame.mx + 0.5) * kmPx, H / 2 - (frame.my + 0.5) * kmPx, frame.w * kmPx, frame.h * kmPx);
+      g.filter = "none"; g.globalAlpha = 1;
     }
     g.fillStyle = getComputedStyle(document.body).getPropertyValue("--accent"); g.beginPath(); g.arc(W / 2, H / 2, 4, 0, 7); g.fill();
     g.strokeStyle = g.fillStyle; g.globalAlpha = .5; g.beginPath(); g.arc(W / 2, H / 2, 10, 0, 7); g.stroke(); g.globalAlpha = 1;

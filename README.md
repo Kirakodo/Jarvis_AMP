@@ -1194,7 +1194,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   (`apitoken neu jarvis`, `status`). Dann nehmen Sprachantworten („Wie ist das Wetter?“, „Regnet es bald?“,
   „Brauche ich einen Schirm?“, „Wetter in Hamburg“), Wetter-Kachel, Handy-Widgets, Uhr und Morgen-Briefing echte
   DWD-Messwerte und die minutengenaue Regen-Vorhersage von WeatherNow. Ist der Server nicht erreichbar, nimmt Jarvis
-  wieder Open-Meteo. Einrichten geht auch ohne Fenster: Adresse und Token in den Chat schreiben
+  wieder Open-Meteo. Die Wetter-Kachel zeigt dann zusätzlich die Regen-Balken für 2 Stunden, Tageswerte, die DWD-Station
+  und das Radar vom WeatherNow-Server (DWD, 1 km, mit Vorhersage; braucht WeatherNow-Server ab 1.4.0, sonst RainViewer). Einrichten geht auch ohne Fenster: Adresse und Token in den Chat schreiben
   („WeatherNow https://…:8780 Token wn_…“).
 
 ## Funktionen im HUD
