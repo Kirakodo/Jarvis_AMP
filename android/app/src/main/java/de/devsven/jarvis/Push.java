@@ -164,6 +164,25 @@ final class Push {
                 .setCategory(category(kind));
         if ("alarm".equals(kind) || "rot".equals(it.optString("level"))) b.setPriority(Notification.PRIORITY_MAX);
 
+        // Knöpfe der Meldung (z. B. „Mergen“, „Erledigt“), auf der Uhr als eigene Knöpfe; danach „Antworten“
+        JSONArray acts = it.optJSONArray("actions");
+        int n = 0;
+        if (acts != null) for (int i = 0; i < acts.length() && n < 2; i++) {
+            JSONObject a = acts.optJSONObject(i);
+            if (a == null || a.optString("l").isEmpty()) continue;
+            String au = a.optString("url", "");
+            PendingIntent pi;
+            if (!au.isEmpty()) {
+                pi = PendingIntent.getActivity(c, id ^ (0x200000 + i), new Intent(Intent.ACTION_VIEW, Uri.parse(au)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            } else {
+                pi = PendingIntent.getBroadcast(c, id ^ (0x300000 + i), new Intent(c, PushAction.class).putExtra("nid", id)
+                                .putExtra("id", it.optLong("id")).putExtra("i", i).putExtra("title", title).putExtra("label", a.optString("l")),
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            }
+            b.addAction(new Notification.Action.Builder(Icon.createWithResource(c, au.isEmpty() ? R.drawable.w_bolt : R.drawable.w_open), a.optString("l"), pi).build());
+            n++;
+        }
         // Antworten (Handy: Textfeld, Uhr: Sprache/Tastatur/Schnellantworten) -> Jarvis
         RemoteInput ri = new RemoteInput.Builder(KEY_REPLY).setLabel("Antwort an Jarvis").setChoices(choices(kind)).build();
         Intent rI = new Intent(c, PushReply.class).putExtra("nid", id).putExtra("title", title).putExtra("text", text).putExtra("kind", kind);
@@ -171,7 +190,7 @@ final class Push {
         PendingIntent reply = PendingIntent.getBroadcast(c, id, rI, fl);
         b.addAction(new Notification.Action.Builder(Icon.createWithResource(c, R.drawable.w_chat), "Antworten", reply)
                 .addRemoteInput(ri).setAllowGeneratedReplies(true).build());
-        if (!url.isEmpty()) {
+        if (!url.isEmpty() && n < 2 && (acts == null || !acts.toString().contains("\"url\""))) {
             b.addAction(new Notification.Action.Builder(Icon.createWithResource(c, R.drawable.w_open),
                     "update".equals(kind) ? "Laden" : "Öffnen", open).build());
         }

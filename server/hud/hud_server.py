@@ -3635,12 +3635,12 @@ def _speaker_device() -> str:
     return sorted(online)[0] if online else ""
 
 
-def announce(text: str, level: str = "info", push_too: bool = False, source: str = "") -> None:
+def announce(text: str, level: str = "info", push_too: bool = False, source: str = "", actions: list | None = None) -> None:
     emit("announce", {"text": text, "level": level, "source": source, "speaker": _speaker_device(), "quiet": _in_quiet()})
     event(f"Ansage: {text}")
     if push_too:
         kind = {"Website": "system", "System": "system", "GitHub": "github", "Mail": "mail"}.get(source, "sonstiges")
-        asyncio.create_task(push(text, "Jarvis" + (f" {source}" if source else ""), kind=kind))
+        asyncio.create_task(push(text, "Jarvis" + (f" {source}" if source else ""), kind=kind, actions=actions))
 
 
 # ---------------- Push: WhatsApp und/oder Home-Assistant-App ----------------
@@ -3732,7 +3732,32 @@ def _push_short(text: str, n: int = 110) -> str:
     return t if len(t) <= n else t[: n - 1].rstrip() + "…"
 
 
-def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "", kind: str = "sonstiges", quiet: bool = False) -> tuple[bool, str]:
+def _push_default_actions(text: str, kind: str, url: str) -> list[dict]:
+    """Passende Knöpfe je Art (Chat, Handy und Uhr). ask = an Jarvis schicken, tool = direkt ausführen, url = öffnen."""
+    t = (text or "")[:300]
+    if kind == "erinnerung":
+        return [{"l": "Erledigt", "ask": f"Die Erinnerung „{t}“ ist erledigt. Hake passende offene Aufgaben ab."},
+                {"l": "In 10 Min nochmal", "tool": "erinnerung", "args": {"_in_min": 10, "text": t[:200]}}]
+    if kind == "alarm":
+        return [{"l": "Was ist los?", "ask": f"Zum Alarm „{t}“: Was ist los und was soll ich tun?"}]
+    if kind == "kamera":
+        return [{"l": "Kamera ansehen", "ask": f"Schau in die Kamera zur Meldung „{t}“ und sag mir, was gerade zu sehen ist."}]
+    if kind == "mail":
+        return [{"l": "Vorlesen", "ask": f"Lies mir die Mail zur Meldung „{t}“ vor und fasse sie kurz zusammen."},
+                {"l": "Antwort entwerfen", "ask": f"Entwirf eine kurze Antwort auf die Mail zur Meldung „{t}“."}]
+    if kind == "system":
+        return [{"l": "Jetzt prüfen", "ask": f"Prüfe jetzt den Stand zu: {t}"}]
+    if kind == "update" and url:
+        return [{"l": "Laden", "url": url}]
+    if kind == "antwort":
+        return [{"l": "Mehr dazu", "ask": "Erzähl mir mehr zu deiner letzten Antwort."}]
+    if url:
+        return [{"l": "Öffnen", "url": url}]
+    return []
+
+
+def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "", kind: str = "sonstiges", quiet: bool = False,
+             actions: list | None = None) -> tuple[bool, str]:
     """Meldung in die Warteschlange der Jarvis-App legen (die App holt sie sofort per Long-Poll ab)."""
     global _push_ev
     _push_load()
@@ -3745,6 +3770,8 @@ def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "
     item = {"id": _push_state["seq"], "t": time.time(), "title": t[:80], "text": str(text or "")[:900], "short": _push_short(text),
             "kind": kind if kind in PUSH_KINDS or kind == "test" else "sonstiges", "level": level, "url": url or "",
             "quiet": bool(quiet), "watch": s.get("push_watch") is None or s.get("push_watch") == "" or bool(s.get("push_watch"))}
+    acts = actions if actions is not None else _push_default_actions(text, item["kind"], url or "")
+    item["actions"] = [{k: v for k, v in a.items() if k in ("l", "ask", "tool", "args", "url")} for a in acts if isinstance(a, dict) and a.get("l")][:3]
     _push_state["q"].append(item)
     _push_state["q"] = [x for x in _push_state["q"] if time.time() - x.get("t", 0) < 86400][-60:]
     _push_save()
@@ -3780,6 +3807,51 @@ async def push_wait(request: Request, since: int = -1, wait: int = 50):
             await asyncio.wait_for(ev.wait(), timeout=min(10.0, max(0.1, end - time.time())))
         except asyncio.TimeoutError:
             pass
+
+
+@app.post("/j/push/act")
+async def push_act(request: Request):
+    """Knopf einer Meldung (Chat, Handy oder Uhr): tool = sofort ausführen (der Knopf ist die Bestätigung),
+    ask = Text, den der Chat an Jarvis schickt, url = öffnen. Jeder Knopf läuft nur einmal (z. B. Mergen)."""
+    _push_load()
+    try:
+        b = await request.json()
+        pid, i = int(b.get("id")), int(b.get("i"))
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "id und i fehlen"}, status_code=400)
+    it = next((x for x in _push_state["q"] if x.get("id") == pid), None)
+    acts = (it or {}).get("actions") or []
+    if not it or not 0 <= i < len(acts):
+        return JSONResponse({"ok": False, "text": "Diese Meldung ist nicht mehr da."})
+    a = acts[i]
+    if a.get("url"):
+        return JSONResponse({"ok": True, "url": a["url"]})
+    if a.get("ask"):
+        return JSONResponse({"ok": True, "ask": a["ask"]})
+    done = it.setdefault("done", {})
+    if str(i) in done:
+        return JSONResponse({"ok": True, "text": f"Schon erledigt: {done[str(i)]}"})
+    t = TOOLS.get(a.get("tool") or "")
+    if not t:
+        return JSONResponse({"ok": False, "text": "Diese Aktion gibt es nicht mehr."})
+    raw = dict(a.get("args") or {})
+    if "_in_min" in raw:  # „In 10 Min nochmal“: Zeit erst beim Drücken ausrechnen
+        raw["zeit"] = (_dt.datetime.now(_tz()) + _dt.timedelta(minutes=int(raw.pop("_in_min") or 10))).isoformat(timespec="seconds")
+    args, err = _tool_check(t, raw)
+    if args is None:
+        return JSONResponse({"ok": False, "text": err})
+    try:
+        res = await asyncio.wait_for(t["fn"](args, {"dev": _device_id(request), "push": pid}), timeout=120)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "text": f"{a['l']} ging nicht: {exc}"[:400]})
+    ok = not (isinstance(res, dict) and res.get("fehler"))
+    txt = (res.get("ergebnis") or res.get("fehler") or res.get("detail")) if isinstance(res, dict) else str(res)
+    txt = str(txt or (f"{a['l']}: erledigt." if ok else f"{a['l']}: fehlgeschlagen."))[:600]
+    if ok:
+        done[str(i)] = txt[:200]
+        _push_save()
+    event(f"Push-Knopf „{a['l']}“: {txt[:120]}")
+    return JSONResponse({"ok": ok, "text": txt})
 
 
 @app.get("/j/push/list")
@@ -3853,7 +3925,7 @@ async def _start_update_push() -> None:
 
 
 async def push(text: str, title: str = "Jarvis", level: str = "info", force: bool = False, url: str = "",
-               kind: str = "sonstiges") -> tuple[bool, str]:
+               kind: str = "sonstiges", actions: list | None = None) -> tuple[bool, str]:
     s = _secrets_load()
     if level == "rot":
         kind = "alarm" if kind == "sonstiges" else kind
@@ -3874,7 +3946,7 @@ async def push(text: str, title: str = "Jarvis", level: str = "info", force: boo
     use_wa = ch in ("whatsapp", "beide") or (ch == "alle" and wa_ok) or (ch == "auto" and not app_ok and not ha_ok)
     res = []
     if use_app:
-        r = push_app(text, title, level, url, kind, quiet)
+        r = push_app(text, title, level, url, kind, quiet, actions)
         if r[0] or ch == "app" or not (use_ha or use_wa):
             res.append(r)
     if use_ha:
@@ -4566,17 +4638,22 @@ async def github_refresh() -> None:
                          "reviews": [{"user": r["user"]["login"], "state": r["state"]} for r in revs if r.get("user")][-5:]}
                     prs.append(p)
                     k = f"{full}#{p['number']}"
+                    pr_acts = [{"l": "Mergen", "tool": "github_pr", "args": {"aktion": "merge", "repo": full, "nummer": p["number"]}},
+                               {"l": "Ansehen", "url": p["url"]},
+                               {"l": "Zusammenfassen", "ask": f"Fasse den Pull Request {p['number']} in {full} („{p['title']}“) kurz zusammen: was ändert er, sind die Prüfungen grün?"}]
                     if k not in seen.get("prs", []):
-                        news_.append(f"Neuer Pull Request in {repo['name']}: {p['title']}, von {p['user']}.")
+                        news_.append((f"Neuer Pull Request in {repo['name']}: {p['title']}, von {p['user']}.", pr_acts))
                     for r in revs:
                         rk = f"{full}#r{r['id']}"
                         if rk not in seen.get("reviews", []) and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED"):
                             word = {"APPROVED": "freigegeben", "CHANGES_REQUESTED": "Änderungen verlangt", "COMMENTED": "kommentiert"}[r["state"]]
-                            news_.append(f"Review in {repo['name']}, Pull Request {p['number']}: {r['user']['login']} hat {word}.")
+                            news_.append((f"Review in {repo['name']}, Pull Request {p['number']}: {r['user']['login']} hat {word}.", pr_acts))
                         seen.setdefault("reviews", []).append(rk)
                     ck = f"{full}@{sha}"
                     if p["checks"] == "failure" and ck not in seen.get("failed", []):
-                        news_.append(f"Prüfung fehlgeschlagen in {repo['name']}, Pull Request {p['number']}.")
+                        news_.append((f"Prüfung fehlgeschlagen in {repo['name']}, Pull Request {p['number']}.",
+                                      [{"l": "Fehler zeigen", "ask": f"Welche Prüfung ist im Pull Request {p['number']} in {full} fehlgeschlagen und warum?"},
+                                       {"l": "Ansehen", "url": p["url"]}]))
                         seen.setdefault("failed", []).append(ck)
                 if main_state == "failure" and f"{full}@{head}" not in seen.get("failed", []):
                     news_.append(f"Prüfung auf {br} in {repo['name']} ist rot.")
@@ -4594,7 +4671,8 @@ async def github_refresh() -> None:
     _gh.update(repos=out, error="", t=time.time())
     if not first:
         for n in news_[:6]:
-            announce(n, "info", push_too=True, source="GitHub")
+            txt, acts = n if isinstance(n, tuple) else (n, None)
+            announce(txt, "info", push_too=True, source="GitHub", actions=acts)
 
 
 async def _github_loop() -> None:
@@ -17101,6 +17179,42 @@ async def _t_erinnerung(a, ctx):
         return {"fehler": "Zeit ungültig oder vorbei"}
     it = _item_new("reminder", ts, a["text"][:200], ctx.get("dev", "?"))
     return {"ok": True, "id": it["id"]}
+
+
+@_tool("github_pr", "GitHub-Pull-Request mergen, schließen oder Stand abfragen. aktion: merge, schliessen, info; repo: owner/name oder nur name",
+       {"aktion": ("text", True, "merge | schliessen | info"), "repo": ("text", True, ""), "nummer": ("ganz", True, "")}, "kritisch", group="GitHub")
+async def _t_github_pr(a, ctx):
+    s = _secrets_load()
+    tok = s.get("github_token")
+    if not tok:
+        return {"fehler": "GitHub ist nicht verbunden (Einstellungen → Verbindungen → GitHub)."}
+    repo = a["repo"].strip().strip("/")
+    if "/" not in repo:
+        full = next((r for r in _lines(s.get("github_repos")) if r.split("/")[-1].lower() == repo.lower()), "")
+        repo = full or repo
+    if not _re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        return {"fehler": f"Repository „{a['repo']}“ unbekannt"}
+    n, akt = int(a["nummer"]), a["aktion"].lower()
+    hdr = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "jarvis-hud"}
+    async with httpx.AsyncClient(timeout=30.0, headers=hdr) as c:
+        r = await c.get(f"https://api.github.com/repos/{repo}/pulls/{n}")
+        if r.status_code != 200:
+            return {"fehler": f"Pull Request {n} in {repo} nicht gefunden ({r.status_code})"}
+        pr = r.json()
+        if akt.startswith("info"):
+            return {"ergebnis": f"PR {n} „{pr['title']}“: {pr['state']}, mergebar: {pr.get('mergeable_state')}", "url": pr["html_url"]}
+        if pr.get("merged"):
+            return {"ergebnis": f"PR {n} ist schon gemergt."}
+        if akt.startswith("merge"):
+            r = await c.put(f"https://api.github.com/repos/{repo}/pulls/{n}/merge", json={"merge_method": "merge"})
+            if r.status_code == 200:
+                _gh["t"] = 0.0
+                return {"ergebnis": f"PR {n} „{pr['title']}“ ist gemergt."}
+            return {"fehler": f"Mergen ging nicht: {(r.json() or {}).get('message', r.status_code)}"}
+        if akt.startswith("schlie"):
+            r = await c.patch(f"https://api.github.com/repos/{repo}/pulls/{n}", json={"state": "closed"})
+            return {"ergebnis": f"PR {n} geschlossen."} if r.status_code == 200 else {"fehler": f"Schließen ging nicht ({r.status_code})"}
+    return {"fehler": "aktion muss merge, schliessen oder info sein"}
 
 
 @_tool("benachrichtigung", "Push-Benachrichtigung aufs Handy (und die Uhr) schicken, z. B. „Schick mir das aufs Handy“ oder eine Test-Benachrichtigung",
