@@ -13864,7 +13864,11 @@ const APPUPD = (() => {
     else if (s.state === "aktuell") t.textContent = s.msg || "App ist aktuell";
     else if (s.state === "fertig") t.textContent = "App ist aktualisiert";
     // „Bestätigen“ holt die Android-Abfrage wieder nach vorn, falls sie weg ist (z. B. weggewischt)
-    b.textContent = s.state === "fehler" ? "Nochmal" : s.state === "bestaetigen" ? "Bestätigen" : "Installieren";
+    // Jarvis darf noch keine Apps installieren: Android zeigt dann oft gar nichts. Direkt zur Einstellung führen.
+    const perm = s.allowed === false && (s.state === "bestaetigen" || s.state === "fehler" || s.state === "idle");
+    if (perm) t.textContent = "Erst erlauben: Jarvis darf Apps installieren";
+    b.dataset.perm = perm ? "1" : "";
+    b.textContent = perm ? "Erlauben" : s.state === "fehler" ? "Nochmal" : s.state === "bestaetigen" ? "Bestätigen" : "Installieren";
     b.hidden = s.state === "aktuell" || s.state === "fertig";
     b.disabled = run;
     if (s.state && s.state !== "idle") box.hidden = false;
@@ -13873,6 +13877,8 @@ const APPUPD = (() => {
     else if (run || s.state === "bestaetigen") watching = setTimeout(watch, 700);
   }
   function go() {
+    const ab = $("#app-upd-go");
+    if (ab && ab.dataset.perm) { try { JarvisApp.openInstallSettings(); } catch {} return; }
     if (!info) return;
     if (inApp()) { try { JarvisApp.installUpdate(info.url, info.version || ""); } catch {} $("#app-upd").hidden = false; setTimeout(watch, 300); return; }
     try { JarvisApp.openExternal(info.url); } catch { location.href = info.url; }

@@ -84,9 +84,12 @@ final class Updater {
         if (busy()) return;
         // Wartet schon auf das Ja: Abfrage wieder zeigen statt alles neu zu laden
         Intent ci = confirm;
+        MainActivity a = MainActivity.current.get();
         if ("bestaetigen".equals(state) && ci != null && !background) {
             try {
-                ctx.startActivity(new Intent(ci).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Intent again = new Intent(ci).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (a != null) a.runOnUiThread(() -> { try { a.startActivity(again); } catch (Exception ignored) {} });
+                else ctx.startActivity(again);
                 confirmAt = System.currentTimeMillis();
                 return;
             } catch (Exception ignored) {
@@ -270,8 +273,11 @@ final class Updater {
         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Updater.confirm = confirm;
         confirmAt = System.currentTimeMillis();
-        if (MainActivity.visible) {
-            try { c.startActivity(confirm); cancel(c); return; } catch (Exception ignored) {}
+        // App offen: Abfrage aus der Activity heraus öffnen. Aus dem Empfänger (Application-Context) verhindert
+        // Android das ab Android 14 oft still (kein Fehler, kein Dialog). Die Benachrichtigung bleibt als Rückfall.
+        MainActivity a = MainActivity.current.get();
+        if (MainActivity.visible && a != null && !a.isFinishing()) {
+            a.runOnUiThread(() -> { try { a.startActivity(confirm); } catch (Exception ignored) {} });
         }
         try {
             PendingIntent pi = PendingIntent.getActivity(c, NID + 3, confirm, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
