@@ -1266,6 +1266,31 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Wer spricht | „Ich bin Anna“, „Lerne meine Stimme“, Vorlieben je Person |
 | Alles ohne Fenster | Fast alles geht per Sprache oder Chat, ohne ein Fenster zu öffnen. Fenster gehen nur auf, wenn etwas zu sehen sein muss. Kameras: „Welche Kameras habe ich?“, „Was siehst du auf der Kamera Garage?“, „Was ist in der Garage los?“ (Bild vom Server oder über das HUD am PC, beschrieben vom Bild-Modell). Tätigkeiten: „Welche Tätigkeiten heute?“, „Was war heute auf den Kameras los?“, „Welche Regeln gibt es?“, „Regel Am Handy aufs Handy melden“, „Regel Spielt aus“, neue Regeln im Gespräch („Leg eine Regel Kocht an: Topf oder Pfanne in der Hand, grün, aufs Handy melden“). Objekte: „Welche Objekte kennst du?“, „Vergiss das Objekt Tasse“, „Benenne das Objekt X in Y um“. Gedanken: „Was denkst du gerade?“, „Stoppe alle Gedanken“, „Pausiere Gedanke 2“, „Setz die Gedanken fort“, „Räum die Gedanken auf“. Gedächtnis: „Räum dein Gedächtnis auf“, „Lern jetzt“, „Wie viel weißt du?“. Verlauf: „Wann haben wir über Pizza gesprochen?“. Dokumente: „Welche Dokumente habe ich?“, Fragen zu einem Dokument im Gespräch. Werkzeuge: „Was hast du zuletzt ausgeführt?“, Freigaben im Gespräch ändern (mit Rückfrage). Geräte: „Welche Geräte sind online?“, „Nenne dieses Gerät Küche“. Alarme: „Gibt es einen Alarm?“, „Alarme quittieren“, „Probealarm orange“. OneDrive: „OneDrive abgleichen“. Designer: „Welche Vorlagen gibt es?“, „Lade die Vorlage Arbeit“, „Nimm das Gehirn in die Leiste“ (Handy: Favoriten). Ein Fenster brauchen weiter: Kamera-Erkennung live (läuft nur, solange eine Kamera im HUD offen ist), Objekte anlernen, Bereiche einzeichnen, 3D-Scan, Weltblick-Karte, Anzeige-Fenster, einmalige Anmeldungen (Google, OneDrive) |
 
+## AMP komplett über Jarvis steuern
+
+Jarvis bedient das ganze AMP-Panel: alle Instanzen starten, stoppen, neu starten, hart beenden, aktualisieren,
+Konsole lesen und Befehle senden, Backups, Dateien, Zeitplan, Einstellungen, Ports, Benutzer, Sitzungen, Protokoll
+und jede andere AMP-API-Methode (die Liste kommt live aus dem Panel). Drei Wege, alle gleichwertig:
+
+1. **Sprache/Chat (ohne Fenster):** „Welche Instanzen laufen?“, „Starte Minecraft“, „Starte Valheim neu“, „Fahre Minecraft runter“,
+   „Läuft Minecraft?“, „Mach ein Backup von Minecraft“, „Sende an die Konsole von Minecraft: say Hallo“,
+   „Stelle bei Minecraft die maximalen Spieler auf 20“, „Spiel das Backup von gestern bei Minecraft ein“ (fragt vorher).
+2. **AMP-Konsole der Jarvis-Instanz:** `amp hilfe`, `amp liste`, `amp status Minecraft`, `amp start|stop|neustart|kill|update Minecraft`,
+   `amp konsole Minecraft say hi`, `amp log Minecraft`, `amp backup Minecraft`, `amp backups Minecraft`, `amp panel`,
+   `amp methoden whitelist`, `amp api Core/GetStatus @Minecraft`, oder frei: `amp wie viele spieler sind auf minecraft`.
+3. **Fenster „AMP“** (Funktionen → AMP, am Handy Mehr → AMP): Instanzen mit CPU/RAM/Spielern, Knöpfe, Live-Konsole mit Eingabe,
+   Backups, Dateien (lesen, bearbeiten, hochladen per Adresse, entpacken), Zeitplan, Einstellungen mit Suche, Panel-Seite und API-Seite.
+
+**Einrichten (einmal):**
+1. In AMP: **Configuration → User Management → Create User**, Name `jarvis`, langes Passwort, Rolle **Super Admins**.
+2. In Jarvis: **Einstellungen → Verbindungen → AMP-Steuerung**: Panel-Adresse (wie im Browser), Benutzer, Passwort.
+   Panel ohne echtes Zertifikat: Schalter „Selbst-signiertes Zertifikat erlauben“. Hat der Benutzer 2FA: den 2FA-Schlüssel eintragen.
+3. „Speichern“, „Testen“. Ohne eigene Angaben nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.
+
+Sicherheit: Jarvis erkennt seine eigene Instanz und stoppt sich nicht ohne Bestätigung. Backup einspielen/löschen,
+Dateien ändern und freie API-Aufrufe sind „kritisch“ (Jarvis fragt vorher, einstellbar unter Werkzeuge).
+Instanzen und Adressen landen im Gehirn (abschaltbar).
+
 ## Apps und Systeme überwachen
 
 Prüft alle 5 Minuten, ob eine eigene App mit allem, was sie braucht, läuft.

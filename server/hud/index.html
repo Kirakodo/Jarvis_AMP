@@ -2775,6 +2775,29 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Danach: „Wie ist das Wetter?“, „Regnet es bald?“, „Brauche ich einen Schirm?“, „Wetter in Hamburg“. Die Wetter-Kachel, die Handy-Widgets, die Uhr und das Morgen-Briefing nehmen dann auch WeatherNow.</li></ol></details>
     </div>
 
+    <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Adresse des AMP-Panels</label><input type="text" data-f="amp_url" autocomplete="off" placeholder="https://panel.example.de:8080 (wie im Browser)"></div>
+        <div><label>AMP-Benutzer</label><input type="text" data-f="amp_user" autocomplete="off" placeholder="jarvis"></div>
+        <div><label>Passwort</label><input type="password" data-f="amp_pass" autocomplete="new-password"></div>
+        <div><label>2FA-Schlüssel (nur wenn der Benutzer Zwei-Faktor hat)</label><input type="password" data-f="amp_totp" autocomplete="new-password" placeholder="Base32, z. B. JBSW Y3DP …"></div>
+        <div><label>Name der Jarvis-Instanz (leer = automatisch)</label><input type="text" data-f="amp_self" autocomplete="off" placeholder="z. B. Jarvis01"></div>
+      </div>
+      <div class="row"><label>Selbst-signiertes Zertifikat des Panels erlauben</label><input type="checkbox" class="switch" data-f="amp_insecure"></div>
+      <div class="row"><label>AMP-Instanzen und Adressen ins Gehirn</label><input type="checkbox" class="switch" data-f="amp_learn" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="amp">Testen</button><button class="small-btn" data-act="amp-open-win">AMP-Fenster öffnen</button><button class="small-btn" data-act="c2-clear" data-fields="amp_url,amp_user,amp_pass,amp_totp,amp_self">löschen</button><span class="st"></span></div>
+      <details><summary>So richtest du die AMP-Steuerung ein (einmalig, 3 Minuten)</summary><ol>
+        <li>AMP im Browser öffnen → oben rechts <b>Configuration</b> → <b>User Management</b>.</li>
+        <li><b>Create User</b>: Name <b style="user-select:all">jarvis</b>, ein langes Passwort. Rolle: <b>Super Admins</b> (für volle Kontrolle). Speichern.</li>
+        <li>Hier oben eintragen: die Adresse, mit der du AMP im Browser öffnest (ohne /#/…), Benutzer und Passwort.</li>
+        <li>Hat das Panel kein echtes Zertifikat (Browser warnt), den Schalter „Selbst-signiertes Zertifikat erlauben“ einschalten.</li>
+        <li>„Speichern“, dann „Testen“. Der Test zeigt alle Instanzen.</li>
+        <li>Danach geht alles per Sprache, z. B. „Welche Instanzen laufen?“, „Starte Minecraft“, „Starte Valheim neu“, „Mach ein Backup von Minecraft“, „Sende an die Konsole von Minecraft: say Hallo“, „Stelle bei Minecraft die maximalen Spieler auf 20“.</li>
+        <li>In der AMP-Konsole der Jarvis-Instanz: <b style="user-select:all">amp hilfe</b> zeigt alle Befehle (z. B. <b>amp liste</b>, <b>amp start Minecraft</b>, <b>amp konsole Minecraft say hi</b>).</li>
+        <li>Steht hier nichts, nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.</li></ol></details>
+    </div>
+
     <h3>3D-Scan (Meshy)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -7279,6 +7302,7 @@ function showAnswer(j) {
   if (j.android && typeof AND !== "undefined") AND.open(true, undefined, typeof j.android === "number" ? j.android : 0);
   if (j.windows && typeof WIN !== "undefined") WIN.open(true, j.windows);
   if (j.linux && typeof LNX !== "undefined") LNX.open(true, j.linux);
+  if (j.amp && typeof AMPW !== "undefined") AMPW.voice(j.amp);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -10597,6 +10621,7 @@ const ASSIST = {
     if (c.voice_enroll) ENROLL.start(c.voice_enroll);
     if (c.android && typeof AND !== "undefined") AND.open(true, undefined, typeof c.android === "number" ? c.android : 0);
     if (c.windows && typeof WIN !== "undefined") WIN.open(true, c.windows);
+    if (c.amp && typeof AMPW !== "undefined") AMPW.voice(c.amp);
     if (c.hud) HUDCMD.run(c.hud);
   },
   async chat(bot, el, box) {
@@ -13495,6 +13520,424 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "linux", n: "Linux", 
 try { renderSheet(); } catch {}
 </script>
 <style>
+  /* ================= AMP-Steuerung (Fenster) ================= */
+  #amp-dlg { width: min(1180px, 97vw); }
+  #amp-dlg .dlg-body { overflow-x: hidden; }
+  #amp-dlg .am-sp { margin-left: auto; }
+  #amp-dlg .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
+  #amp-dlg .drawer-head .icon-btn { flex: none; }
+  #amp-dlg .ok { color: var(--ok, #5fd38d); } #amp-dlg .bad { color: var(--warn); } #amp-dlg .mid { color: #e5c07b; }
+  #amp-dlg .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  #amp-dlg .am-row input[type=text], #amp-dlg .am-row input[type=password], #amp-dlg .am-row input[type=search], #amp-dlg .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
+  #amp-dlg .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  #amp-dlg .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  #amp-dlg .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  #amp-dlg .am-btns .small-btn { font-size: 12.5px; }
+  #amp-dlg .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  #amp-dlg .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  #amp-dlg .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  #amp-dlg .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
+  #amp-dlg .am-bar i { display: block; height: 100%; background: var(--accent); }
+  #amp-dlg .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #amp-dlg .am-con .z { color: var(--muted); margin-right: 6px; } #amp-dlg .am-con .q { color: var(--accent); margin-right: 6px; }
+  #amp-dlg .am-con .me { color: #e5c07b; } #amp-dlg .am-con .er { color: var(--warn); }
+  #amp-dlg .am-cin { display: flex; gap: 6px; margin-top: 6px; }
+  #amp-dlg .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
+  #amp-dlg .am-list { max-height: 56vh; overflow: auto; }
+  #amp-dlg .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  #amp-dlg .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  #amp-dlg .am-it small { color: var(--muted); font-size: 11.5px; }
+  #amp-dlg .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
+  #amp-dlg .am-it .lnk:hover { color: var(--accent); }
+  #amp-dlg .am-path { font: 12px var(--mono); color: var(--muted); }
+  #amp-dlg textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
+  #amp-dlg pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #amp-dlg .am-set input, #amp-dlg .am-set select { width: 170px; }
+  #amp-dlg .hint { color: var(--muted); font-size: 12px; }
+  @media (max-width: 760px) {
+    #amp-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #amp-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    #amp-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    #amp-dlg .am-con { height: 52vh; }
+    #amp-dlg .am-set input, #amp-dlg .am-set select { width: 100%; }
+  }
+</style>
+<script>
+"use strict";
+/* ================= AMP-Steuerung: das ganze AMP-Panel in Jarvis =================
+   Instanzen (Start, Stop, Neustart, Kill, Update, Upgrade), Live-Konsole mit Eingabe, Backups, Dateien (lesen/bearbeiten),
+   Zeitplan, Einstellungen, Ports, Panel (Version, Benutzer, Sitzungen, Protokoll) und jede AMP-API-Methode.
+   Alles geht auch per Sprache ohne dieses Fenster ("Starte Minecraft") und in der AMP-Konsole von Jarvis ("amp hilfe"). */
+const AMPW = (() => {
+  const S = { inst: "", tab: "info", st: null, panel: null, seq: 0, live: 0, dir: "", hist: [], hi: -1, file: "", setQ: "", apiQ: "" };
+  const E = s => escapeHtml(String(s ?? ""));
+  const Q = encodeURIComponent;
+  const get = async u => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch { return { fehler: "Server nicht erreichbar." }; } };
+  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler"); sfx("error"); return false; } if (ok || j.meldung) toast(ok || j.meldung); return true; };
+  const insts = () => (S.st && S.st.instanzen) || [];
+  const cur = () => insts().find(i => i.id === S.inst);
+  const isPanel = () => S.inst === "@panel";
+  const TABS_I = [["info", "Übersicht"], ["con", "Konsole"], ["bak", "Backups"], ["files", "Dateien"], ["sched", "Zeitplan"], ["set", "Einstellungen"], ["api", "API"]];
+  const TABS_P = [["pstatus", "Panel"], ["users", "Benutzer"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
+  const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info" };
+  const dot = i => i.laeuft ? '<i class="ok">●</i>' : i.instanz_an ? '<i class="mid">●</i>' : '<i class="hint">○</i>';
+  function ensure() {
+    if ($("#amp-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "amp-bg"; bg.hidden = true; bg.dataset.act = "am-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "amp-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "AMP-Steuerung");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-cpu"/></svg>AMP</h2><span class="am-sp" id="am-head-st"></span>
+        <button class="icon-btn" data-act="am-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="am-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="dv-dev" id="am-insts"></div><div class="tabs" role="tablist" id="am-tabs"></div><div id="am-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function status(force) {
+    S.st = await get("/j/amp" + (force ? "?force=1" : ""));
+    const box = $("#am-insts");
+    if (!S.st.conf || S.st.fehler) { box.innerHTML = ""; box.hidden = true; }
+    else {
+      if (!S.inst || (S.inst !== "@panel" && !cur())) S.inst = ((insts().find(i => !i.selbst && i.laeuft) || insts()[0] || {}).id) ?? "@panel";
+      box.innerHTML = `<button class="${isPanel() ? "on" : ""}" data-act="am-pick" data-id="@panel"><i>▣</i>Panel</button>` + insts().map(i =>
+        `<button class="${i.id === S.inst ? "on" : ""}" data-act="am-pick" data-id="${E(i.id)}" title="${E(i.zustand)}">${dot(i)}${E(i.name)}<small>${E(i.selbst ? "Jarvis" : i.modul)}</small></button>`).join("");
+      box.hidden = false;
+    }
+    const h = $("#am-head-st");
+    if (h) {
+      const p = S.panel;
+      h.innerHTML = !S.st.conf ? '<span class="dv-pill bad bad">nicht eingerichtet</span>' : S.st.fehler ? '<span class="dv-pill bad bad">keine Verbindung</span>'
+        : `<span class="dv-pill ok ok">${insts().filter(i => i.laeuft).length}/${insts().length} laufen${p && p.amp_version ? " · AMP " + E(p.amp_version) : ""}${p && p.update_da ? " · Update " + E(p.neue_version || "") : ""}</span>`;
+    }
+    return S.st;
+  }
+  async function open(on, inst, tab) {
+    ensure(); $("#amp-dlg").hidden = $("#amp-bg").hidden = !on;
+    if (!on) { stopLive(); return; }
+    openDrawer(false);
+    if (inst !== undefined && inst !== "") S.inst = inst;
+    if (tab) S.tab = TAB_ALIAS[String(tab).toLowerCase()] || tab;
+    $("#am-body").innerHTML = '<span class="hint">Verbinde mit AMP…</span>';
+    await status(true);
+    if (S.st.conf && !S.st.fehler && !S.panel) get("/j/amp/panel?was=status").then(p => { if (!p.fehler) { S.panel = p; status(); } });
+    show(S.tab);
+  }
+  function stopLive() { clearTimeout(S.live); S.live = 0; }
+
+  /* ---------- Reiter ---------- */
+  function tabs() {
+    const list = isPanel() ? TABS_P : TABS_I;
+    if (!list.some(t => t[0] === S.tab)) S.tab = list[0][0];
+    $("#am-tabs").innerHTML = list.map(([k, n]) => `<button data-act="am-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    $("#am-tabs").hidden = !(S.st && S.st.conf && !S.st.fehler);
+  }
+  async function show(t) {
+    stopLive(); S.tab = t; tabs(); t = S.tab;
+    const B = $("#am-body");
+    if (!S.st.conf) return renderSetup(B);
+    if (S.st.fehler) { B.innerHTML = `<div class="dv-empty"><b>Keine Verbindung zum AMP-Panel</b>${E(S.st.fehler)}<div class="am-row" style="justify-content:center;margin-top:12px"><button class="small-btn go" data-act="am-reload">Nochmal</button><button class="small-btn" data-act="am-setup">Zugang ändern</button></div></div>`; return; }
+    const i = cur();
+    if (!isPanel() && !i) { B.innerHTML = '<div class="dv-empty"><b>Keine Instanzen</b>Im Panel gibt es keine Instanzen, oder dem Jarvis-Benutzer fehlen die Rechte.</div>'; return; }
+    if (t === "info") return renderInfo(B, i);
+    if (t === "con") return renderCon(B, i);
+    if (t === "bak") return renderBak(B, i);
+    if (t === "files") return renderFiles(B, i);
+    if (t === "sched") return renderSched(B, i);
+    if (t === "set") return renderSet(B, i);
+    if (t === "api") return renderApi(B, i);
+    return renderPanel(B, t);
+  }
+  function renderSetup(B, msg) {
+    B.innerHTML = `<div class="am-card"><h4>AMP-Steuerung einrichten</h4>
+      <div class="hint" style="margin-bottom:6px">Am besten in AMP einen eigenen Benutzer <b>jarvis</b> anlegen (Configuration → User Management → Create User, Rolle Super Admins für volle Kontrolle).</div>
+      <div class="am-row"><input type="text" id="am-s-url" placeholder="Adresse des Panels, z. B. https://panel.example.de:8080"></div>
+      <div class="am-row"><input type="text" id="am-s-user" placeholder="Benutzer" autocomplete="off"><input type="password" id="am-s-pass" placeholder="Passwort" autocomplete="new-password"></div>
+      <div class="am-row"><label><input type="checkbox" id="am-s-ins"> Selbst-signiertes Zertifikat erlauben</label></div>
+      <div class="am-row"><button class="small-btn go" data-act="am-s-save">Speichern und verbinden</button><span class="hint" id="am-s-st">${E(msg || "")}</span></div></div>`;
+    const c = S.st || {}; if (c.url) $("#am-s-url").value = c.url; if (c.user) $("#am-s-user").value = c.user;
+  }
+  function renderInfo(B, i) {
+    const pct = v => v == null ? "–" : v + " %";
+    const bar = v => v == null ? "" : `<div class="am-bar"><i style="width:${Math.max(0, Math.min(100, +v))}%"></i></div>`;
+    const ramTxt = i.ram_mb ? `${i.ram_mb} MB${i.ram_max ? " / " + i.ram_max + " MB" : ""}` : "–";
+    B.innerHTML = `<div class="am-card"><h4>${E(i.name)} ${i.selbst ? "· das ist Jarvis selbst" : ""}</h4>
+        <div class="am-grid"><div>Zustand<b class="${i.laeuft ? "ok" : i.instanz_an ? "mid" : "bad"}">${E(i.zustand)}</b></div>
+          <div>CPU<b>${pct(i.cpu)}</b>${bar(i.cpu)}</div><div>RAM<b>${ramTxt}</b>${bar(i.ram)}</div>
+          ${i.spieler != null ? `<div>Spieler<b>${i.spieler} / ${i.spieler_max ?? "?"}</b>${bar(i.spieler_max ? i.spieler * 100 / i.spieler_max : 0)}</div>` : ""}
+          <div>Art<b>${E(i.modul)}</b></div><div>Server<b>${E(i.ziel || "–")}</b></div></div>
+        ${i.adressen.length ? `<div class="am-row" style="margin-top:8px">${i.adressen.map(a => `<code style="user-select:all">${E(a)}</code>`).join(" ")}</div>` : ""}
+        ${i.beschreibung ? `<div class="hint">${E(i.beschreibung)}</div>` : ""}</div>
+      <div class="am-card"><h4>Server</h4><div class="am-btns">
+        <button class="small-btn go" data-act="am-do" data-a="start">▶ Start</button><button class="small-btn" data-act="am-do" data-a="stop">■ Stop</button>
+        <button class="small-btn" data-act="am-do" data-a="neustart">⟳ Neustart</button><button class="small-btn warn" data-act="am-do" data-a="kill">✕ Kill</button>
+        <button class="small-btn" data-act="am-do" data-a="update">⬆ Update</button><button class="small-btn" data-act="am-do" data-a="schlafen">☾ Schlafen</button>
+        <button class="small-btn" data-act="am-bak-now">⛁ Backup jetzt</button></div>
+        <div class="hint" style="margin-top:6px">Update = Server-Software aktualisieren (wie der Update-Knopf in AMP).</div></div>
+      <div class="am-card"><h4>AMP-Instanz</h4><div class="am-btns">
+        <button class="small-btn" data-act="am-do" data-a="instanz_starten">Instanz starten</button><button class="small-btn" data-act="am-do" data-a="instanz_stoppen">Instanz stoppen</button>
+        <button class="small-btn" data-act="am-do" data-a="instanz_neustart">Instanz neu starten</button><button class="small-btn" data-act="am-do" data-a="upgrade">AMP-Version aktualisieren</button></div>
+        <div class="hint" style="margin-top:6px">Per Sprache: „Starte ${E(i.name)}“, „Starte ${E(i.name)} neu“, „Läuft ${E(i.name)}?“, „Mach ein Backup von ${E(i.name)}“.</div></div>
+      <div class="am-card"><h4>Ports</h4><div id="am-ports"><span class="hint">Lade…</span></div></div>`;
+    if (!i.instanz_an) { $("#am-ports").innerHTML = '<span class="hint">Instanz ist aus.</span>'; return; }
+    get(`/j/amp/ports?inst=${Q(i.id)}`).then(j => { const b = $("#am-ports"); if (!b) return;
+      b.innerHTML = j.fehler ? `<span class="hint">${E(j.fehler)}</span>` : (j.ports || []).map(p => `<div class="am-it"><div class="nm"><b>${E(p.name)}</b><small>${E(p.protokoll)}</small></div><code>${E(p.port)}</code><span class="${p.offen ? "ok" : "hint"}">${p.offen ? "offen" : "zu"}</span></div>`).join("") || '<span class="hint">Keine Ports.</span>'; });
+  }
+
+  /* ---------- Konsole ---------- */
+  function renderCon(B, i) {
+    S.seq = 0;
+    B.innerHTML = `<div class="am-row"><span class="dv-pill" id="am-c-st">${E(i.zustand)}</span><span class="hint" id="am-c-info"></span>
+        <span class="am-sp"></span><button class="small-btn" data-act="am-do" data-a="start">▶</button><button class="small-btn" data-act="am-do" data-a="stop">■</button><button class="small-btn" data-act="am-do" data-a="neustart">⟳</button><button class="small-btn" data-act="am-c-clear">Leeren</button></div>
+      <div class="am-con" id="am-con"></div>
+      <div class="am-cin"><input type="text" id="am-cin" placeholder="Befehl an ${E(i.name)} (Enter, ↑ = letzter Befehl)" autocomplete="off" spellcheck="false"><button class="small-btn go" data-act="am-c-send">Senden</button></div>`;
+    const inp = $("#am-cin");
+    inp.onkeydown = e => {
+      if (e.key === "Enter") { e.preventDefault(); act("am-c-send"); }
+      else if (e.key === "ArrowUp" && S.hist.length) { e.preventDefault(); S.hi = Math.min(S.hist.length - 1, S.hi + 1); inp.value = S.hist[S.hist.length - 1 - S.hi]; }
+      else if (e.key === "ArrowDown") { e.preventDefault(); S.hi = Math.max(-1, S.hi - 1); inp.value = S.hi < 0 ? "" : S.hist[S.hist.length - 1 - S.hi]; }
+    };
+    if (!i.instanz_an) { $("#am-con").innerHTML = '<span class="hint">Die Instanz ist aus. ▶ startet sie.</span>'; return; }
+    pollCon(i.id);
+  }
+  async function pollCon(id) {
+    stopLive();
+    if ($("#amp-dlg").hidden || S.tab !== "con" || S.inst !== id) return;
+    if (!document.hidden) {
+      const j = await get(`/j/amp/konsole?inst=${Q(id)}&after=${S.seq}`);
+      const box = $("#am-con"); if (!box || S.inst !== id) return;
+      if (j.fehler) { const st = $("#am-c-info"); if (st) st.textContent = j.fehler; }
+      else {
+        const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+        if (S.seq > j.seq) box.innerHTML = "";
+        box.insertAdjacentHTML("beforeend", (j.lines || []).map(x => `<div class="${x.q === "Jarvis" || x.q === (S.st.user || "") ? "me" : /error|exception|fehler|failed/i.test(x.t) ? "er" : ""}">${x.z ? `<span class="z">${E(x.z)}</span>` : ""}${x.q && !/^(Console|System)$/.test(x.q) ? `<span class="q">${E(x.q)}</span>` : ""}${E(x.t)}</div>`).join(""));
+        while (box.childElementCount > 1500) box.firstElementChild.remove();
+        S.seq = j.seq; if (stick) box.scrollTop = box.scrollHeight;
+        const st = $("#am-c-st"); if (st) { st.textContent = j.zustand || ""; st.className = "dv-pill " + (j.app === 20 || j.app === 999 ? "ok ok" : "mid"); }
+        const inf = $("#am-c-info"); if (inf) inf.textContent = [j.uptime ? "läuft seit " + String(j.uptime).replace(/\.\d+$/, "") : "", j.spieler != null ? `Spieler ${j.spieler}/${j.spieler_max ?? "?"}` : ""].filter(Boolean).join(" · ");
+      }
+    }
+    S.live = setTimeout(() => pollCon(id), 1500);
+  }
+
+  /* ---------- Backups ---------- */
+  async function renderBak(B, i) {
+    B.innerHTML = `<div class="am-card"><h4>Neues Backup</h4><div class="am-row"><input type="text" id="am-b-t" placeholder="Titel (optional)"><label><input type="checkbox" id="am-b-f"> nie automatisch löschen</label><button class="small-btn go" data-act="am-bak-now">Backup erstellen</button></div></div>
+      <div class="am-card"><h4>Backups</h4><div class="am-list" id="am-b-list"><span class="hint">Lade…</span></div></div>`;
+    if (!i.instanz_an) { $("#am-b-list").innerHTML = '<span class="hint">Instanz ist aus.</span>'; return; }
+    const j = await get(`/j/amp/backups?inst=${Q(i.id)}`), box = $("#am-b-list"); if (!box) return;
+    box.innerHTML = j.fehler ? `<span class="bad">${E(j.fehler)}</span>` : (j.backups || []).map(b => `<div class="am-it" data-id="${E(b.id)}" data-n="${E(b.name)}"><div class="nm"><b>${E(b.name)}${b.fest ? " 📌" : ""}</b><small>${E(b.zeit)} · ${E(b.groesse)} · ${E(b.von || (b.auto ? "automatisch" : ""))}${b.beschreibung ? " · " + E(b.beschreibung) : ""}</small></div>
+      <button class="small-btn" data-act="am-b-stick" data-v="${b.fest ? "loslassen" : "festhalten"}">${b.fest ? "Loslassen" : "Behalten"}</button><button class="small-btn warn" data-act="am-b-restore">Wiederherstellen</button><button class="small-btn" data-act="am-b-del">Löschen</button></div>`).join("") || '<span class="hint">Noch kein Backup.</span>';
+  }
+
+  /* ---------- Dateien ---------- */
+  async function renderFiles(B, i, dir) {
+    if (dir !== undefined) S.dir = dir;
+    if (S.file) return renderEditor(B, i);
+    const parts = S.dir ? S.dir.split("/") : [];
+    B.innerHTML = `<div class="am-row"><span class="am-path"><button class="small-btn" data-act="am-f-dir" data-d="">/</button>${parts.map((p, k) => ` / <button class="small-btn" data-act="am-f-dir" data-d="${E(parts.slice(0, k + 1).join("/"))}">${E(p)}</button>`).join("")}</span>
+        <span class="am-sp"></span><button class="small-btn" data-act="am-f-new">＋ Datei</button><button class="small-btn" data-act="am-f-mkdir">＋ Ordner</button><button class="small-btn" data-act="am-f-dl">⇩ Von Adresse laden</button></div>
+      <div class="am-card"><div class="am-list" id="am-f-list"><span class="hint">Lade…</span></div></div>`;
+    if (!i.instanz_an) { $("#am-f-list").innerHTML = '<span class="hint">Instanz ist aus.</span>'; return; }
+    const j = await get(`/j/amp/dateien?inst=${Q(i.id)}&dir=${Q(S.dir)}`), box = $("#am-f-list"); if (!box) return;
+    const up = S.dir ? `<div class="am-it"><div class="nm"><button class="lnk" data-act="am-f-dir" data-d="${E(parts.slice(0, -1).join("/"))}">⬑ ..</button></div></div>` : "";
+    box.innerHTML = j.fehler ? `<span class="bad">${E(j.fehler)}</span>` : up + (j.eintraege || []).map(f => `<div class="am-it" data-n="${E(f.name)}" data-dir="${f.ordner ? 1 : 0}"><div class="nm"><button class="lnk" data-act="${f.ordner ? "am-f-dir" : "am-f-open"}" data-d="${E((S.dir ? S.dir + "/" : "") + f.name)}">${f.ordner ? "📁 " : "📄 "}${E(f.name)}</button><small>${E([f.groesse, f.geaendert].filter(Boolean).join(" · "))}</small></div>
+      ${f.archiv ? '<button class="small-btn" data-act="am-f-unzip">Entpacken</button>' : ""}<button class="small-btn" data-act="am-f-ren">Umbenennen</button><button class="small-btn" data-act="am-f-del">Löschen</button></div>`).join("") || (up ? "" : '<span class="hint">Leer.</span>');
+  }
+  async function renderEditor(B, i) {
+    B.innerHTML = `<div class="am-row"><span class="am-path">${E(S.file)}</span><span class="am-sp"></span><button class="small-btn go" data-act="am-f-save">Speichern</button><button class="small-btn" data-act="am-f-back">Schließen</button></div><textarea class="am-ed" id="am-ed" spellcheck="false">Lade…</textarea>`;
+    const j = await get(`/j/amp/datei?inst=${Q(i.id)}&pfad=${Q(S.file)}`), ed = $("#am-ed"); if (!ed) return;
+    if (j.fehler) { ed.value = ""; toast(j.fehler); return; }
+    if (j.binaer) { ed.value = `(Binärdatei, ${j.bytes} Bytes, kann hier nicht bearbeitet werden)`; ed.disabled = true; return; }
+    ed.value = j.inhalt; ed.dataset.orig = j.inhalt; if (j.abgeschnitten) { toast("Datei ist sehr groß: nur der Anfang wird gezeigt, Speichern ist gesperrt."); ed.dataset.cut = "1"; }
+    ed.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); act("am-f-save"); } };
+  }
+
+  /* ---------- Zeitplan ---------- */
+  async function renderSched(B, i) {
+    B.innerHTML = `<div class="am-card"><h4>Zeitplan</h4><div class="am-list" id="am-z-list"><span class="hint">Lade…</span></div><div class="hint" style="margin-top:6px">Neue Einträge legst du in AMP unter „Schedule“ an. Hier: sofort ausführen, an/aus.</div></div>`;
+    if (!i.instanz_an) { $("#am-z-list").innerHTML = '<span class="hint">Instanz ist aus.</span>'; return; }
+    const j = await get(`/j/amp/zeitplan?inst=${Q(i.id)}`), box = $("#am-z-list"); if (!box) return;
+    box.innerHTML = j.fehler ? `<span class="bad">${E(j.fehler)}</span>` : (j.eintraege || []).map(t => `<div class="am-it" data-id="${E(t.id)}"><div class="nm"><b>${E(t.name)}</b><small>${E((t.aufgaben || []).join(", "))}</small></div>
+      <button class="small-btn" data-act="am-z" data-a="${t.an ? "aus" : "an"}">${t.an ? "An ✓" : "Aus"}</button><button class="small-btn go" data-act="am-z" data-a="ausfuehren">Jetzt ausführen</button></div>`).join("") || '<span class="hint">Keine Einträge.</span>';
+  }
+
+  /* ---------- Einstellungen ---------- */
+  async function renderSet(B, i) {
+    B.innerHTML = `<div class="am-row"><input type="search" id="am-s-q" placeholder="Einstellung suchen (z. B. spieler, port, welt, start)" value="${E(S.setQ)}"></div><div class="am-card"><div class="am-list" id="am-s-list"><span class="hint">Lade…</span></div></div>`;
+    let t = 0; $("#am-s-q").oninput = e => { clearTimeout(t); t = setTimeout(() => { S.setQ = e.target.value.trim(); loadSet(i); }, 350); };
+    if (!i.instanz_an) { $("#am-s-list").innerHTML = '<span class="hint">Instanz ist aus.</span>'; return; }
+    loadSet(i);
+  }
+  async function loadSet(i) {
+    const j = await get(`/j/amp/einstellungen?inst=${Q(i.id)}&q=${Q(S.setQ)}`), box = $("#am-s-list"); if (!box) return;
+    if (j.fehler) { box.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+    const field = s => {
+      if (s.nur_lesen) return `<code>${E(s.wert)}</code>`;
+      if (s.werte) return `<select data-node="${E(s.node)}">${Object.entries(s.werte).map(([k, v]) => `<option value="${E(k)}" ${String(k) === String(s.wert) ? "selected" : ""}>${E(v)}</option>`).join("")}</select>`;
+      if (/check|bool/i.test(s.typ) || s.wert === true || s.wert === false || /^(true|false)$/i.test(String(s.wert))) return `<select data-node="${E(s.node)}"><option value="true" ${/^true$/i.test(String(s.wert)) ? "selected" : ""}>an</option><option value="false" ${/^true$/i.test(String(s.wert)) ? "" : "selected"}>aus</option></select>`;
+      return `<input type="${/pass/i.test(s.typ) ? "password" : "text"}" data-node="${E(s.node)}" value="${E(s.wert ?? "")}">`;
+    };
+    box.innerHTML = (j.einstellungen || []).slice(0, 200).map(s => `<div class="am-it am-set"><div class="nm"><b>${E(s.name)}</b><small>${E(s.kategorie)}${s.beschreibung ? " · " + E(s.beschreibung) : ""}</small></div>${field(s)}${s.nur_lesen ? "" : '<button class="small-btn" data-act="am-s-set">Setzen</button>'}</div>`).join("")
+      + (j.anzahl > 200 ? `<div class="hint">${j.anzahl - 200} weitere: genauer suchen.</div>` : "") || '<span class="hint">Nichts gefunden.</span>';
+  }
+
+  /* ---------- API (jede AMP-Methode) ---------- */
+  function renderApi(B, i) {
+    const on = isPanel() || (i && i.instanz_an);
+    B.innerHTML = `<div class="am-card"><h4>Methode suchen (${isPanel() ? "Panel" : E(i.name)})</h4><div class="am-row"><input type="search" id="am-a-q" placeholder="z. B. whitelist, kick, backup, user, create" value="${E(S.apiQ)}"></div><div class="am-list" id="am-a-list" style="max-height:30vh"></div></div>
+      <div class="am-card"><h4>Aufrufen</h4><div class="am-row"><input type="text" id="am-a-m" placeholder="Modul/Methode, z. B. Core/GetStatus"></div>
+        <textarea id="am-a-args" rows="4" style="width:100%;box-sizing:border-box;font-family:var(--mono)" placeholder='Argumente als JSON, z. B. {"message": "say Hallo"}'>{}</textarea>
+        <div class="am-row"><button class="small-btn go" data-act="am-a-run" ${on ? "" : "disabled"}>Ausführen</button><span class="hint">Methoden ohne Get/Read am Anfang ändern etwas: Jarvis fragt vorher.</span></div><pre class="am-out" id="am-a-out" hidden></pre></div>`;
+    let t = 0; $("#am-a-q").oninput = e => { clearTimeout(t); t = setTimeout(() => { S.apiQ = e.target.value.trim(); loadApi(); }, 350); };
+    if (on) loadApi(); else $("#am-a-list").innerHTML = '<span class="hint">Instanz ist aus.</span>';
+  }
+  async function loadApi() {
+    const box = $("#am-a-list"); if (!box) return; box.innerHTML = '<span class="hint">Lade…</span>';
+    const j = await get(`/j/amp/methoden?q=${Q(S.apiQ)}&inst=${isPanel() ? "" : Q(S.inst)}`);
+    box.innerHTML = j.fehler ? `<span class="bad">${E(j.fehler)}</span>` : (j.methoden || []).map(m => `<div class="am-it"><div class="nm"><button class="lnk" data-act="am-a-pick" data-m="${E(m)}"><code>${E(m)}</code></button></div></div>`).join("") + (j.anzahl > 60 ? `<div class="hint">${j.anzahl} Treffer, genauer suchen.</div>` : "") || '<span class="hint">Nichts gefunden.</span>';
+  }
+
+  /* ---------- Panel ---------- */
+  async function renderPanel(B, t) {
+    const was = { pstatus: "status", users: "benutzer", sess: "sitzungen", audit: "protokoll" }[t] || "status";
+    B.innerHTML = '<span class="hint">Lade…</span>';
+    const j = await get(`/j/amp/panel?was=${was}`); if (!$("#am-body")) return;
+    if (j.fehler) { B.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+    if (was === "status") {
+      S.panel = j; status();
+      B.innerHTML = `<div class="am-card"><h4>AMP-Panel</h4><div class="am-grid"><div>AMP-Version<b>${E(j.amp_version || "?")}</b></div><div>Update<b class="${j.update_da ? "mid" : "ok"}">${j.update_da ? "verfügbar: " + E(j.neue_version || "") : "aktuell"}</b></div>
+          <div>Instanzen<b>${j.laufen} / ${j.instanzen} laufen</b></div><div>CPU (Server)<b>${j.cpu ?? "–"} %</b></div><div>RAM (Server)<b>${j.ram_mb ? j.ram_mb + " / " + j.ram_max + " MB" : (j.ram ?? "–") + " %"}</b></div></div></div>
+        <div class="am-card"><h4>Alle Instanzen</h4><div class="am-btns"><button class="small-btn go" data-act="am-all" data-a="start">Alle starten</button><button class="small-btn" data-act="am-all" data-a="stop">Alle stoppen (außer Jarvis)</button><button class="small-btn" data-act="am-all" data-a="upgrade">Alle auf neue AMP-Version</button>
+          ${j.update_da ? '<button class="small-btn warn" data-act="am-upgrade-amp">AMP aktualisieren</button>' : ""}</div></div>`;
+      return;
+    }
+    const rows = j.benutzer || j.sitzungen || j.protokoll || [];
+    B.innerHTML = `<div class="am-card"><div class="am-list">${rows.map(r => `<div class="am-it"><div class="nm">${Object.entries(r).map(([k, v], n) => n === 0 ? `<b>${E(v)}</b>` : "").join("")}<small>${Object.entries(r).slice(1).filter(([, v]) => v !== null && v !== "").map(([k, v]) => `${E(k)}: ${E(v === true ? "ja" : v === false ? "nein" : v)}`).join(" · ")}</small></div></div>`).join("") || '<span class="hint">Nichts.</span>'}</div></div>`;
+  }
+
+  /* ---------- Aktionen ---------- */
+  const reloadSoon = (ms = 1500) => setTimeout(async () => { await status(true); if (S.tab === "info") show("info"); }, ms);
+  async function act(a, b) {
+    const i = cur();
+    if (a === "am-close") return open(false);
+    if (a === "am-reload") { S.panel = null; return open(true); }
+    if (a === "am-setup") { S.st = { ...S.st, conf: false }; tabs(); return renderSetup($("#am-body")); }
+    if (a === "am-tab") return show(b.dataset.tab);
+    if (a === "am-pick") { S.inst = b.dataset.id; S.dir = ""; S.file = ""; await status(); return show(S.tab); }
+    if (a === "am-s-save") {
+      const body = { amp_url: $("#am-s-url").value.trim(), amp_user: $("#am-s-user").value.trim(), amp_insecure: $("#am-s-ins").checked };
+      if ($("#am-s-pass").value) body.amp_pass = $("#am-s-pass").value;
+      const st = $("#am-s-st"); st.textContent = "Verbinde…";
+      try { await jpost("/j/secrets", body, "PUT"); } catch { st.textContent = "Speichern fehlgeschlagen."; return; }
+      const j = await post("/j/secrets/test", { what: "amp" }); st.textContent = j.msg || j.fehler || "";
+      if (j.ok) { toast("AMP verbunden"); S.inst = ""; return open(true); }
+      return;
+    }
+    if (a === "am-do") {
+      const w = b.dataset.a;
+      if (["kill", "instanz_stoppen", "upgrade"].includes(w) || (i.selbst && ["stop", "kill", "schlafen", "instanz_stoppen", "neustart", "instanz_neustart"].includes(w))) {
+        const txt = i.selbst ? `${i.name} ist Jarvis selbst. ${/neustart/.test(w) ? "Jarvis ist dann 1–3 Minuten weg." : "Danach ist Jarvis aus, bis du ihn in AMP wieder startest."}`
+          : { kill: `${i.name} wird hart beendet (ohne Speichern).`, instanz_stoppen: `Die ganze AMP-Instanz ${i.name} wird gestoppt.`, upgrade: `${i.name} bekommt die neueste AMP-Version (Instanz startet neu).` }[w];
+        if (!(await jConfirm(txt, { title: "Wirklich?", ok: "Ja", danger: w === "kill" || i.selbst }))) return;
+      }
+      toast("Wird ausgeführt…");
+      const j = await post("/j/amp/aktion", { inst: i.id, aktion: w, selbst: !!i.selbst });
+      if (res(j)) reloadSoon(); return;
+    }
+    if (a === "am-all") {
+      const w = b.dataset.a;
+      if (!(await jConfirm({ start: "Alle Instanzen starten?", stop: "Alle Instanzen außer Jarvis stoppen?", upgrade: "Alle Instanzen auf die neueste AMP-Version bringen (sie starten neu)?" }[w], { title: "Alle Instanzen", ok: "Ja" }))) return;
+      if (w === "stop") { for (const x of insts().filter(x => !x.selbst && x.instanz_an)) await post("/j/amp/aktion", { inst: x.id, aktion: "stop" }); toast("Alle gestoppt (außer Jarvis)"); }
+      else res(await post("/j/amp/aktion", { inst: "alle", aktion: w }));
+      return reloadSoon(2500);
+    }
+    if (a === "am-upgrade-amp") {
+      if (!(await jConfirm("AMP aktualisiert sich selbst. Das Panel und alle Instanzen sind ein paar Minuten weg (auch Jarvis kann kurz weg sein).", { title: "AMP aktualisieren?", ok: "Aktualisieren", danger: true }))) return;
+      res(await post("/j/amp/api", { methode: "Core/UpgradeAMP", args: {} }), "AMP aktualisiert sich"); return;
+    }
+    if (a === "am-c-send") {
+      const inp = $("#am-cin"), c = inp.value.trim(); if (!c) return;
+      S.hist.push(c); if (S.hist.length > 100) S.hist.shift(); S.hi = -1; inp.value = "";
+      const j = await post("/j/amp/konsole", { inst: i.id, befehl: c }); if (j.fehler) toast(j.fehler);
+      stopLive(); setTimeout(() => pollCon(i.id), 300); return;
+    }
+    if (a === "am-c-clear") { const c = $("#am-con"); if (c) c.innerHTML = ""; return; }
+    if (a === "am-bak-now") {
+      const t = $("#am-b-t"), f = $("#am-b-f");
+      toast("Backup startet…");
+      if (res(await post("/j/amp/backups", { inst: i.id, aktion: "erstellen", titel: t ? t.value.trim() : "", fest: f ? f.checked : false })) && S.tab === "bak") setTimeout(() => show("bak"), 2500);
+      return;
+    }
+    const row = b.closest(".am-it");
+    if (a === "am-b-restore") {
+      if (!(await jConfirm(`„${row.dataset.n}“ wird in ${i.name} eingespielt. Aktuelle Dateien werden überschrieben. Vorher am besten die Instanz stoppen.`, { title: "Backup wiederherstellen?", ok: "Wiederherstellen", danger: true }))) return;
+      res(await post("/j/amp/backups", { inst: i.id, aktion: "wiederherstellen", id: row.dataset.id })); return;
+    }
+    if (a === "am-b-del") {
+      if (!(await jConfirm(`Backup „${row.dataset.n}“ löschen?`, { title: "Backup löschen?", ok: "Löschen", danger: true }))) return;
+      if (res(await post("/j/amp/backups", { inst: i.id, aktion: "loeschen", id: row.dataset.id }))) show("bak"); return;
+    }
+    if (a === "am-b-stick") { if (res(await post("/j/amp/backups", { inst: i.id, aktion: b.dataset.v, id: row.dataset.id }))) show("bak"); return; }
+    if (a === "am-f-dir") { S.file = ""; return renderFiles($("#am-body"), i, b.dataset.d); }
+    if (a === "am-f-open") { S.file = b.dataset.d; return renderEditor($("#am-body"), i); }
+    if (a === "am-f-back") { S.file = ""; return renderFiles($("#am-body"), i); }
+    if (a === "am-f-save") {
+      const ed = $("#am-ed"); if (!ed || ed.disabled) return;
+      if (ed.dataset.cut) { toast("Zu groß zum Speichern hier."); return; }
+      if (ed.value === ed.dataset.orig) { toast("Keine Änderung"); return; }
+      if (!(await jConfirm(`${S.file} in ${i.name} speichern?`, { title: "Speichern?", ok: "Speichern" }))) return;
+      if (res(await post("/j/amp/datei", { inst: i.id, aktion: "schreiben", pfad: S.file, inhalt: ed.value }))) ed.dataset.orig = ed.value; return;
+    }
+    if (a === "am-f-new") {
+      const n = await jPrompt("Name der neuen Datei", "", { title: "Neue Datei", ok: "Anlegen" }); if (!n) return;
+      const p = (S.dir ? S.dir + "/" : "") + n.trim();
+      if (res(await post("/j/amp/datei", { inst: i.id, aktion: "schreiben", pfad: p, inhalt: "" }))) { S.file = p; renderEditor($("#am-body"), i); } return;
+    }
+    if (a === "am-f-mkdir") {
+      const n = await jPrompt("Name des neuen Ordners", "", { title: "Neuer Ordner", ok: "Anlegen" }); if (!n) return;
+      if (res(await post("/j/amp/datei", { inst: i.id, aktion: "ordner", pfad: (S.dir ? S.dir + "/" : "") + n.trim() }))) renderFiles($("#am-body"), i); return;
+    }
+    if (a === "am-f-dl") {
+      const u = await jPrompt(`Adresse (https://…). Die Datei landet in /${S.dir}`, "", { title: "Von Adresse laden", ok: "Laden" }); if (!u) return;
+      if (res(await post("/j/amp/datei", { inst: i.id, aktion: "herunterladen", pfad: S.dir, url: u.trim() }))) setTimeout(() => renderFiles($("#am-body"), i), 3000); return;
+    }
+    if (a === "am-f-ren" || a === "am-f-del" || a === "am-f-unzip") {
+      const p = (S.dir ? S.dir + "/" : "") + row.dataset.n;
+      if (a === "am-f-del") { if (!(await jConfirm(`${p} in den AMP-Papierkorb legen?`, { title: "Löschen?", ok: "Löschen", danger: true }))) return;
+        if (res(await post("/j/amp/datei", { inst: i.id, aktion: "loeschen", pfad: p }))) renderFiles($("#am-body"), i); return; }
+      if (a === "am-f-unzip") { if (res(await post("/j/amp/datei", { inst: i.id, aktion: "entpacken", pfad: p, neu: S.dir }))) setTimeout(() => renderFiles($("#am-body"), i), 2500); return; }
+      const n = await jPrompt("Neuer Name (oder Pfad)", p, { title: "Umbenennen", ok: "Umbenennen" }); if (!n || n === p) return;
+      if (res(await post("/j/amp/datei", { inst: i.id, aktion: "umbenennen", pfad: p, neu: n.trim() }))) renderFiles($("#am-body"), i); return;
+    }
+    if (a === "am-z") { if (res(await post("/j/amp/zeitplan", { inst: i.id, id: row.dataset.id, aktion: b.dataset.a }))) show("sched"); return; }
+    if (a === "am-s-set") {
+      const f = row.querySelector("[data-node]");
+      if (res(await post("/j/amp/einstellungen", { inst: i.id, node: f.dataset.node, wert: f.value }))) sfx("confirm"); return;
+    }
+    if (a === "am-a-pick") { const m = b.dataset.m.split("(")[0]; $("#am-a-m").value = m;
+      const ps = (b.dataset.m.match(/\(([^)]*)\)/) || [])[1] || ""; const o = {}; ps.split(",").map(x => x.trim()).filter(Boolean).forEach(x => { const [k, t] = x.split(":").map(s => s.trim()); o[k.replace(/\?$/, "")] = /Boolean/.test(t) ? false : /Int|Decimal|Double/.test(t) ? 0 : ""; });
+      $("#am-a-args").value = JSON.stringify(o, null, 1); return; }
+    if (a === "am-a-run") {
+      const m = $("#am-a-m").value.trim(); if (!m) return; let args;
+      try { args = JSON.parse($("#am-a-args").value || "{}"); } catch { toast("Argumente sind kein gültiges JSON"); return; }
+      const name = m.split("/")[1] || "";
+      if (!/^(Get|Read|Calculate|Is|Current|Test)[A-Z]/.test(name) && !(await jConfirm(`${m} ändert etwas in AMP. Ausführen?`, { title: "AMP-API", ok: "Ausführen" }))) return;
+      const out = $("#am-a-out"); out.hidden = false; out.textContent = "…";
+      const j = await post("/j/amp/api", { methode: m, args, inst: isPanel() ? "" : i.id });
+      out.textContent = j.fehler ? "Fehler: " + j.fehler : JSON.stringify(j.ergebnis, null, 2); return;
+    }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='am-']"); if (b && b.closest("#amp-dlg, #amp-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-act="amp-open-win"]')) { e.preventDefault(); open(true); return; }
+    if (e.target.closest('[data-mact="amp"]')) open(true);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#amp-dlg") && !$("#amp-dlg").hidden && document.activeElement !== $("#am-ed")) open(false); });
+  return { open, voice(c) { open(true, (c && c.inst) || undefined, c && c.tab); } };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "amp", n: "AMP", i: "i-cpu", g: "tools", m: "amp" });
+try { renderSheet(); } catch {}
+</script>
+<style>
   /* ================= Eigene Startbildschirme (Widget-Befehle, ?solo=<id>) ================= */
   #solo { position: fixed; inset: 0; z-index: 30; display: none; flex-direction: column; color: var(--text);
     background: radial-gradient(130% 55% at 50% 112%, rgba(var(--glow-rgb, 34, 211, 238), .45), rgba(var(--glow-rgb, 20, 70, 140), .14) 45%, transparent 75%), var(--bg, #02050a); }
@@ -14039,7 +14482,7 @@ const SETX = (() => {
     ["Smart Home", ["home assistant"]],
     ["Dateien und Medien", ["onedrive", "spotify", "filme", "3d-scan"]],
     ["Internet und Überwachung", ["nachrichten", "weathernow", "github", "eigene websites", "apps und systeme"]],
-    ["Server", ["server-grenzwerte"]],
+    ["Server", ["server-grenzwerte", "amp-steuerung"]],
   ];
   const groupOf = h => { const t = norm(h); for (let i = 0; i < CONN_GROUPS.length; i++) if (CONN_GROUPS[i][1].some(k => t.startsWith(k))) return i; return CONN_GROUPS.length - 1; };
 
