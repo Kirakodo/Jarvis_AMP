@@ -395,6 +395,42 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .hint { color: var(--muted); font-size: 12px; }
   .wide-btn { width: 100%; padding: 8px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.03); margin-top: 8px; }
   .wide-btn:hover { border-color: var(--line-strong); }
+  /* Einstellungen: Suche, Reiter "Dieses Gerät / Alle Geräte", aufklappbare Abschnitte */
+  .set-tools { padding: 10px 16px 8px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .set-search { display: flex; align-items: center; gap: 8px; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; }
+  .set-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+  .set-search .i { width: 16px; height: 16px; color: var(--muted); flex: none; }
+  .set-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); padding: 8px 0; font: inherit; }
+  .set-search input::-webkit-search-cancel-button { display: none; }
+  .set-q-x { background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; padding: 0 2px; }
+  .set-tabs { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .set-tabs button { flex: 1; background: none; border: 0; color: var(--muted); padding: 6px 8px; font: 600 13px var(--sans); cursor: pointer; display: flex; flex-direction: column; align-items: center; line-height: 1.25; }
+  .set-tabs button small { font: 500 10.5px var(--mono); opacity: .8; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .set-tabs button.on { background: rgba(var(--acc-rgb),.15); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .set-tools.searching .set-tabs { opacity: .45; }
+  .drawer .set-sec { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; padding: 0 12px; background: rgba(255,255,255,.015); }
+  .drawer .set-sec > h3 { margin: 0 -12px; padding: 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; user-select: none; color: var(--text); font-size: 12.5px; }
+  .drawer .set-sec > h3::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; }
+  .drawer .set-sec.open > h3::after { transform: rotate(45deg); }
+  .drawer .set-sec:not(.open) > :not(h3) { display: none !important; }
+  .drawer .set-sec.open { border-color: var(--line-strong); padding-bottom: 10px; }
+  .drawer .set-sec[hidden], .set-scope-hint[hidden] { display: none !important; }
+  .drawer .set-sub { font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 12px 0 2px; }
+  .drawer .set-sec .row.set-hit label, .drawer .set-sec .set-hit { color: var(--accent); }
+  .drawer .set-sec .row.set-miss, .drawer .set-sec .set-miss { display: none !important; }
+  .set-scope-hint { margin: 10px 2px 2px; }
+  body.mobile .drawer { width: 100%; }
+  body.mobile .drawer[aria-label='Einstellungen'] .drawer-head { padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
+  body.mobile .drawer .row { flex-wrap: wrap; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+  body.mobile .drawer .row label { font-size: 15px; min-width: 60%; }
+  body.mobile .drawer .row select, body.mobile .drawer .row input[type=text] { max-width: 100%; font-size: 15px; padding: 8px 10px; }
+  body.mobile .drawer .row:has(select) select { flex: 1 1 100%; }
+  body.mobile .drawer .row input[type=range] { width: 100%; }
+  body.mobile .drawer .switch { width: 44px; height: 26px; border-radius: 13px; } body.mobile .drawer .switch::after { width: 22px; height: 22px; } body.mobile .drawer .switch:checked::after { left: 20px; }
+  body.mobile .drawer .set-sec > h3 { font-size: 14px; padding: 15px 12px; }
+  body.mobile .set-search input { font-size: 16px; padding: 10px 0; }
+  body.mobile .set-tabs button { padding: 8px; font-size: 14px; }
+  body.mobile .drawer .wide-btn { padding: 12px; font-size: 15px; }
   /* ---------- Jarvis-Dialoge (statt Browser-confirm/alert/prompt) ---------- */
   .jd-bg { position: fixed; inset: 0; z-index: 120; background: rgba(var(--dk-rgb),.72); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 16px; animation: jd-in .14s ease-out; }
   .jd { position: relative; width: min(440px, 100%); background: linear-gradient(180deg, rgba(var(--panel-rgb),.97), rgba(var(--dk-rgb),.97)); border: 1px solid var(--line-strong);
@@ -1528,6 +1564,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
   <symbol id="i-mini" viewBox="0 0 24 24"><path d="M20 11V4H4v16h7"/><circle cx="17.5" cy="17.5" r="3.5"/></symbol>
@@ -1993,16 +2030,123 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <div class="drawer-bg" id="drawer-bg"></div>
 <aside class="drawer" aria-label="Einstellungen">
   <div class="drawer-head"><h2>Einstellungen</h2><button class="icon-btn" id="btn-close-settings"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="set-tools">
+    <div class="set-search"><svg class="i"><use href="#i-search"/></svg><input type="search" class="set-q" placeholder="Einstellung suchen …" autocomplete="off" aria-label="Einstellungen durchsuchen"><button class="set-q-x" type="button" aria-label="Suche leeren" hidden>×</button></div>
+    <div class="set-tabs" role="tablist">
+      <button type="button" data-settab="dev" class="on" role="tab">Dieses Gerät<small class="set-devname"></small></button>
+      <button type="button" data-settab="all" role="tab">Alle Geräte<small>Server</small></button>
+    </div>
+  </div>
   <div class="drawer-body">
+    <p class="set-empty hint" hidden>Nichts gefunden. Du kannst Jarvis auch fragen, z. B. „Stell die Lautstärke auf 50 Prozent“.</p>
+    <p class="hint set-scope-hint" data-scope="dev">Gilt nur auf diesem Gerät. Jedes Handy, Tablet und jeder PC hat hier eigene Werte.</p>
+    <p class="hint set-scope-hint" data-scope="all">Gilt für alle Geräte gleich und liegt auf dem Server. Änderst du hier etwas, übernehmen es alle anderen Geräte von selbst.</p>
+
+    <!-- ======== Dieses Gerät ======== -->
+    <section class="set-sec" data-scope="dev" data-sec="geraet">
+    <h3>Gerät</h3>
+    <div class="row"><label for="opt-devname">Name dieses Geräts</label><input type="text" id="opt-devname" placeholder="z. B. Büro-PC"></div>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="stimme">
+    <h3>Stimme und Mikrofon</h3>
+    <div class="row"><label for="opt-voice">Antworten vorlesen</label><input type="checkbox" class="switch" id="opt-voice"></div>
+    <div class="row"><label for="opt-wake">Wachwort „Jarvis“ (Mikrofon hört dauerhaft, Erkennung lokal)</label><input type="checkbox" class="switch" id="opt-wake"></div>
+    <div class="row"><label for="opt-autosend">Gesprochenes sofort senden</label><input type="checkbox" class="switch" id="opt-autosend"></div>
+    <button class="wide-btn" data-act="voice-lab"><svg class="i"><use href="#i-wave"/></svg> Stimme einstellen…</button>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="erkennung">
+    <h3>Wachwort-Erkennung</h3>
+    <div class="row"><label for="opt-wakesens">Empfindlichkeit</label><input type="range" id="opt-wakesens" min="0.5" max="2" step="0.1"></div>
+    <div class="row"><label>Wachwort-Training</label><span><button class="small-btn" id="wt-start" data-act="wt-start">Training starten</button> <button class="small-btn" data-act="wt-reset">Zurücksetzen</button></span></div>
+    <p class="hint" id="wt-state"></p>
+    <p class="hint">Training: Jarvis hört, wie er auf diesem Gerät dein „Jarvis“ versteht, und lernt die Varianten. Reagiert er fälschlich, sag „Fehlalarm“ oder tippe auf „Das war kein Jarvis“ unter dem Kern. Hören mehrere Geräte das Wachwort, antwortet nur das, das dich am lautesten und deutlichsten hört.</p>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="toene">
+    <h3>Töne</h3>
+    <div class="row"><label for="opt-sfx">Soundeffekte</label><input type="checkbox" class="switch" id="opt-sfx"></div>
+    <div class="row"><label for="opt-sfxvol">Lautstärke</label><input type="range" id="opt-sfxvol" min="0" max="1" step="0.05"></div>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="anzeige">
+    <h3>Anzeige</h3>
+    <div class="row"><label for="opt-mobile">Handy-Modus (große Knöpfe, nur Kern und Unterhaltung, Sprechen per Tippen)</label>
+      <select id="opt-mobile"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
+    <div class="row"><label for="opt-boot">Start-Sequenz</label>
+      <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
+    <button class="wide-btn" data-act="boot-test">Start-Sequenz jetzt ansehen</button>
+    <div class="row"><label for="opt-core3d">3D-Kern</label><select id="opt-core3d"><option value="auto">Automatisch (aus auf Handy und langsamen Geräten)</option><option value="an">An</option><option value="aus">Aus</option></select></div>
+    <div class="row"><label for="opt-kiosk">Immer im Vollbild starten (ohne Taskleiste und Fensterknöpfe, Mauszeiger verschwindet nach 3 Sekunden)</label><input type="checkbox" class="switch" id="opt-kiosk"></div>
+    <p class="hint">Am PC wirkt das ab dem nächsten Start über die Verknüpfung. Schließen im Vollbild: Alt+F4.</p>
+    <div class="row" id="row-autostart" hidden><label for="opt-autostart">Mit Windows starten (Autostart)</label><input type="checkbox" class="switch" id="opt-autostart"></div>
+    <button class="wide-btn" data-mact="install"><svg class="i"><use href="#i-phone"/></svg> Als App auf den Startbildschirm…</button>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="aussehen">
+    <h3>Aussehen und Kacheln</h3>
+    <button class="wide-btn" data-act="ds-open"><svg class="i"><use href="#i-brush"/></svg> HUD-Designer öffnen…</button>
+    <p class="hint">Kacheln ein/aus, verschieben, eigene Kacheln hinzufügen, Leiste, Farben und Vorlagen. Kacheln und Leiste gelten je Gerät, das Farbthema für alle Geräte.</p>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="laufband">
+    <h3>Laufband und Briefing</h3>
+    <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
+    <div class="row"><label for="opt-briefing">Morgen-Briefing auf diesem Gerät abspielen</label><input type="checkbox" class="switch" id="opt-briefing"></div>
+    <button class="wide-btn" data-act="briefing-now">Briefing jetzt abspielen</button>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="standort">
+    <h3>Standort</h3>
+    <div class="row"><label for="opt-geo">Standort automatisch (GPS dieses Geräts)</label><input type="checkbox" class="switch" id="opt-geo"></div>
+    <p class="hint">Ist er aus oder nicht erlaubt, nimmt Jarvis die Stadt unter Alle Geräte → Wetter.</p>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="modell">
+    <h3>Modell</h3>
+    <div class="row"><label for="opt-model">Modell</label><select id="opt-model"></select></div>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="updates">
+    <h3>Updates</h3>
+    <div class="upd-box" id="upd-box">Prüfe …</div>
+    <div class="row" id="row-autoupdate" hidden><label for="opt-autoupdate">Updates am PC automatisch installieren (alle 30 Min geprüft, nur wenn du gerade nichts eingibst)</label><input type="checkbox" class="switch" id="opt-autoupdate"></div>
+    <div class="hint">Offene HUDs auf Handy, Tablet und PC laden eine neue Oberfläche von selbst, sobald du gerade nichts tust.</div>
+    <button class="wide-btn" id="btn-update" hidden>Jetzt aktualisieren</button>
+    <button class="wide-btn" id="btn-update-check">Nach Updates suchen</button>
+    </section>
+
+    <!-- ======== Alle Geräte (Server) ======== -->
+    <section class="set-sec" data-scope="all" data-sec="verbindungen">
     <h3>Verbindungen</h3>
     <button class="wide-btn" data-act="conn-open"><svg class="i"><use href="#i-plug"/></svg> Verbindungen und Zugangsdaten…</button>
     <p class="hint">KI-Anbieter, Push, Home Assistant, Gmail, Kalender, GitHub, Websites und Nachrichten. Alles wird nur auf dem Server gespeichert.</p>
-    <div class="row"><label>Name dieses Geräts</label><input type="text" id="opt-devname" placeholder="z. B. Büro-PC"></div>
+    </section>
 
+    <section class="set-sec" data-scope="all" data-sec="gedaechtnis">
+    <h3>Gedächtnis</h3>
+    <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>
+    </section>
+
+    <section class="set-sec" data-scope="all" data-sec="wachwort">
+    <h3>Wachwort und Gespräch</h3>
+    <div class="row"><label for="opt-wakeword">Wort</label><input type="text" id="opt-wakeword" placeholder="Jarvis"></div>
+    <div class="row"><label for="opt-greet">Begrüßung beim Öffnen</label>
+      <select id="opt-greet"><option value="tageszeit">Einmal je Tageszeit</option><option value="immer">Bei jedem Öffnen</option><option value="aus">Aus</option></select></div>
+    <div class="row"><label for="opt-followup">Nachfragen ohne Wachwort (Sekunden, 0 = aus)</label><input type="range" id="opt-followup" min="0" max="20" step="1"></div>
+    <div class="row"><label for="opt-barge">Unterbrechen, während Jarvis spricht</label><input type="checkbox" class="switch" id="opt-barge"></div>
+    <div class="row"><label for="opt-barge-wake">Unterbrechen nur mit Wachwort oder „Stopp“</label><input type="checkbox" class="switch" id="opt-barge-wake"></div>
+    <p class="hint">Jarvis hört weiter zu, während er spricht. Redest du dazwischen, wird er leiser; ist es eine Zwischenfrage oder ein Einwand („Nein, das stimmt nicht …“), hört er auf und geht darauf ein. „Stopp“ oder „Halt“ beendet nur das Sprechen. Seine eigene Stimme erkennt er und ignoriert sie.</p>
+    <div class="row"><label>Ruhezeit von / bis</label><span><input type="text" id="opt-quietfrom" placeholder="23:00" style="width:64px"> <input type="text" id="opt-quietto" placeholder="07:00" style="width:64px"></span></div>
+    </section>
+
+    <section class="set-sec" data-scope="all" data-sec="push">
     <h3>Benachrichtigungen</h3>
     <div class="row"><label for="opt-push-ch">Benachrichtigungen schicken über</label><select id="opt-push-ch" data-push="push_channel"><option value="auto">Automatisch (Jarvis-App, sonst Home-Assistant-App, sonst WhatsApp)</option><option value="app">Nur Jarvis-App</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="alle">Alle eingerichteten</option><option value="beide">Home-Assistant-App und WhatsApp</option></select></div>
     <div class="row"><label for="opt-push-watch">Auch auf der Uhr anzeigen (Wear OS, mit Antworten per Sprache)</label><input type="checkbox" class="switch" id="opt-push-watch" data-push="push_watch"></div>
     <div class="row"><label for="opt-push-quiet">In der Ruhezeit des Servers</label><select id="opt-push-quiet" data-push="push_quiet"><option value="leise">Lautlos zustellen (Alarme mit Ton)</option><option value="nur_alarme">Nur Alarme melden</option><option value="normal">Normal mit Ton</option></select></div>
+    <h4 class="set-sub">Was melden?</h4>
     <div class="row"><label for="opt-push-k-erinnerung">Melden: Erinnerungen, Timer und Wecker</label><input type="checkbox" class="switch" id="opt-push-k-erinnerung" data-push="push_k_erinnerung"></div>
     <div class="row"><label for="opt-push-k-alarm">Melden: Alarme und Warnungen</label><input type="checkbox" class="switch" id="opt-push-k-alarm" data-push="push_k_alarm"></div>
     <div class="row"><label for="opt-push-k-kamera">Melden: Kamera-Meldungen</label><input type="checkbox" class="switch" id="opt-push-k-kamera" data-push="push_k_kamera"></div>
@@ -2015,83 +2159,27 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-push-k-sonstiges">Melden: Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
     <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button></span></div>
     <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
+    </section>
 
-    <h3>Gedächtnis</h3>
-    <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>
-
-    <h3>Begrüßung und Start</h3>
-    <div class="row"><label for="opt-greet">Begrüßung beim Öffnen</label>
-      <select id="opt-greet"><option value="tageszeit">Einmal je Tageszeit</option><option value="immer">Bei jedem Öffnen</option><option value="aus">Aus</option></select></div>
-    <div class="row"><label for="opt-boot">Start-Sequenz</label>
-      <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
-    <button class="wide-btn" data-act="boot-test">Start-Sequenz jetzt ansehen</button>
-
-    <h3>Töne</h3>
-    <div class="row"><label for="opt-sfx">Soundeffekte</label><input type="checkbox" class="switch" id="opt-sfx"></div>
-    <div class="row"><label>Lautstärke</label><input type="range" id="opt-sfxvol" min="0" max="1" step="0.05"></div>
-
-    <h3>Wachwort</h3>
-    <div class="row"><label>Wort</label><input type="text" id="opt-wakeword" placeholder="Jarvis"></div>
-    <div class="row"><label>Empfindlichkeit</label><input type="range" id="opt-wakesens" min="0.5" max="2" step="0.1"></div>
-    <div class="row"><label>Nachfragen ohne Wachwort (Sekunden, 0 = aus)</label><input type="range" id="opt-followup" min="0" max="20" step="1"></div>
-    <div class="row"><label for="opt-barge">Unterbrechen, während Jarvis spricht</label><input type="checkbox" class="switch" id="opt-barge"></div>
-    <div class="row"><label for="opt-barge-wake">Unterbrechen nur mit Wachwort oder „Stopp“</label><input type="checkbox" class="switch" id="opt-barge-wake"></div>
-    <p class="hint">Jarvis hört weiter zu, während er spricht. Redest du dazwischen, wird er leiser; ist es eine Zwischenfrage oder ein Einwand („Nein, das stimmt nicht …“), hört er auf und geht darauf ein. „Stopp“ oder „Halt“ beendet nur das Sprechen. Seine eigene Stimme erkennt er und ignoriert sie.</p>
-    <div class="row"><label>Ruhezeit von / bis</label><span><input type="text" id="opt-quietfrom" placeholder="23:00" style="width:64px"> <input type="text" id="opt-quietto" placeholder="07:00" style="width:64px"></span></div>
-    <p class="hint">Hören mehrere Geräte das Wachwort, antwortet nur das, das dich am lautesten und deutlichsten hört.</p>
-    <div class="row"><label>Wachwort-Training</label><span><button class="small-btn" id="wt-start" data-act="wt-start">Training starten</button> <button class="small-btn" data-act="wt-reset">Zurücksetzen</button></span></div>
-    <p class="hint" id="wt-state"></p>
-    <p class="hint">Training: Jarvis hört, wie er auf diesem Gerät dein „Jarvis“ versteht, und lernt die Varianten. Reagiert er fälschlich, sag „Fehlalarm“ oder tippe auf „Das war kein Jarvis“ unter dem Kern.</p>
-
-    <h3>Kern</h3>
-    <div class="row"><label for="opt-core3d">3D-Kern</label><select id="opt-core3d"><option value="auto">Automatisch (aus auf Handy und langsamen Geräten)</option><option value="an">An</option><option value="aus">Aus</option></select></div>
-
-    <h3>Wetter-Anzeige</h3>
+    <section class="set-sec" data-scope="all" data-sec="wetter">
+    <h3>Wetter</h3>
+    <div class="row"><label for="opt-city">Stadt (wenn kein Standort da ist)</label><input type="text" id="opt-city" placeholder="z. B. Berlin"></div>
     <div class="row"><label for="opt-wx-forecast">Vorhersage (12 Stunden, 7 Tage)</label><input type="checkbox" class="switch" id="opt-wx-forecast"></div>
     <div class="row"><label for="opt-wx-radar">Regen-Radar</label><input type="checkbox" class="switch" id="opt-wx-radar"></div>
     <div class="row"><label for="opt-wx-warn">Unwetterwarnungen (DWD)</label><input type="checkbox" class="switch" id="opt-wx-warn"></div>
+    </section>
 
+    <section class="set-sec" data-scope="all" data-sec="alarm">
     <h3>Alarm-Modus</h3>
     <div class="row"><label>Probealarm</label><span><button class="small-btn" data-act="alarm-test" data-level="gelb">Gelb</button> <button class="small-btn" data-act="alarm-test" data-level="orange">Orange</button> <button class="small-btn" data-act="alarm-test" data-level="rot">Rot</button> <button class="small-btn" data-act="alarm-test-clear">Aus</button></span></div>
+    </section>
 
-    <h3>Laufband und Briefing</h3>
-    <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
-    <div class="row"><label for="opt-briefing">Morgen-Briefing auf diesem Gerät abspielen</label><input type="checkbox" class="switch" id="opt-briefing"></div>
-    <button class="wide-btn" data-act="briefing-now">Briefing jetzt abspielen</button>
-
-    <h3>Aussehen und Kacheln</h3>
-    <button class="wide-btn" data-act="ds-open"><svg class="i"><use href="#i-brush"/></svg> HUD-Designer öffnen…</button>
-    <p class="hint">Kacheln ein/aus, verschieben, eigene Kacheln hinzufügen, Leiste, Farben und Vorlagen.</p>
-
-    <h3>Stimme</h3>
-    <div class="row"><label for="opt-voice">Antworten vorlesen</label><input type="checkbox" class="switch" id="opt-voice"></div>
-    <button class="wide-btn" data-act="voice-lab"><svg class="i"><use href="#i-wave"/></svg> Stimme einstellen…</button>
-    <div class="row"><label for="opt-wake">Wachwort „Jarvis“ (Mikrofon hört dauerhaft, Erkennung lokal)</label><input type="checkbox" class="switch" id="opt-wake"></div>
-    <div class="row"><label for="opt-autosend">Gesprochenes sofort senden</label><input type="checkbox" class="switch" id="opt-autosend"></div>
-
-    <h3>Anzeige</h3>
-    <div class="row"><label for="opt-kiosk">Immer im Vollbild starten (ohne Taskleiste und Fensterknöpfe, Mauszeiger verschwindet nach 3 Sekunden)</label><input type="checkbox" class="switch" id="opt-kiosk"></div>
-    <p class="hint">Am PC wirkt das ab dem nächsten Start über die Verknüpfung. Schließen im Vollbild: Alt+F4.</p>
-    <div class="row"><label for="opt-mobile">Handy-Modus (große Knöpfe, nur Kern und Unterhaltung, Sprechen per Tippen)</label>
-      <select id="opt-mobile"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
-    <button class="wide-btn" data-mact="install"><svg class="i"><use href="#i-phone"/></svg> Als App auf den Startbildschirm…</button>
-    <div class="row" id="row-autostart" hidden><label for="opt-autostart">Mit Windows starten (Autostart)</label><input type="checkbox" class="switch" id="opt-autostart"></div>
-
-    <h3>Updates</h3>
-    <div class="upd-box" id="upd-box">Prüfe …</div>
-    <div class="row" id="row-autoupdate" hidden><label for="opt-autoupdate">Updates am PC automatisch installieren (alle 30 Min geprüft, nur wenn du gerade nichts eingibst)</label><input type="checkbox" class="switch" id="opt-autoupdate"></div>
+    <section class="set-sec" data-scope="all" data-sec="server">
+    <h3>Server</h3>
     <div class="row" id="row-srv-autoupdate" hidden><label for="opt-srv-autoupdate">Server (AMP) aktualisiert sich selbst im Hintergrund (alle 30 Min geprüft, nur wenn Jarvis gerade nicht benutzt wird, danach kurzer Neustart)</label><input type="checkbox" class="switch" id="opt-srv-autoupdate"></div>
-    <div class="hint">Offene HUDs auf Handy, Tablet und PC laden eine neue Oberfläche von selbst, sobald du gerade nichts tust.</div>
-    <button class="wide-btn" id="btn-update" hidden>Jetzt aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update" hidden>Server jetzt aktualisieren</button>
-    <button class="wide-btn" id="btn-update-check">Nach Updates suchen</button>
-
-    <h3>Wetter</h3>
-    <div class="row"><label for="opt-geo">Standort automatisch</label><input type="checkbox" class="switch" id="opt-geo"></div>
-    <div class="row"><label>Stadt (Ersatz)</label><input type="text" id="opt-city" placeholder="z. B. Berlin"></div>
-
-    <h3>Modell</h3>
-    <div class="row"><label>Modell</label><select id="opt-model"></select></div>
+    <p class="hint">Den Update-Stand des Servers siehst du unter Dieses Gerät → Updates.</p>
+    </section>
 
   </div>
 </aside>
@@ -10723,8 +10811,9 @@ const VSET = {
       for (const el of root.querySelectorAll("input[id], select[id]")) {
         if (seen.has(el.id) || ["radio", "button", "file", "hidden"].includes(el.type) || el.id === "lab-text" || el.closest(".row[hidden]")) continue;
         seen.add(el.id);
-        const sec = this.section(el, def), lab = this.label(el), n = (sec && !lab.startsWith(sec) ? sec + ": " : "") + lab;
-        const it = { k: "el:" + el.id, n: n.slice(0, 110) };
+        const sec = this.section(el, def), lab = this.label(el), scope = el.closest(".set-sec[data-scope]"),
+          n = (sec && !lab.startsWith(sec) ? sec + ": " : "") + lab + (scope ? (scope.dataset.scope === "all" ? " (alle Geräte)" : " (nur dieses Gerät)") : "");
+        const it = { k: "el:" + el.id, n: n.slice(0, 140) };
         if (el.type === "checkbox") { it.t = "bool"; it.v = el.checked; }
         else if (el.tagName === "SELECT") { it.t = "sel"; it.v = el.value; it.o = [...el.options].map(o => [o.value, o.textContent.trim()]); }
         else if (el.type === "color") { it.t = "color"; it.v = el.value; }
@@ -11537,13 +11626,14 @@ const ZOOM = (() => {
     setTimeout(() => {
       const root = where === "conn" ? document.getElementById("conn-dlg") : document.querySelector(".drawer");
       const h = root && [...root.querySelectorAll("h3")].find(x => x.textContent.trim().toLowerCase().startsWith(head.toLowerCase()));
+      if (h && where !== "conn" && typeof SETUI !== "undefined" && SETUI) SETUI.reveal(h);
       if (h) { h.scrollIntoView({ block: "start", behavior: "smooth" }); h.classList.add("zt-flash"); setTimeout(() => h.classList.remove("zt-flash"), 2200); }
     }, 260);
   }
   /* Je Kachel: Einstellungen [Name, Ort, Überschrift] und optional mehr Details */
   const SET = {
     system: [["Server-Grenzwerte", "conn", "Server-Grenzwerte"], ["Geräte verwalten", "devd"]],
-    weather: [["Wetter-Anzeige", "drawer", "Wetter-Anzeige"], ["Ort und Wetter", "drawer", "Wetter"]],
+    weather: [["Wetter-Anzeige und Stadt", "drawer", "Wetter"], ["Standort", "drawer", "Standort"]],
     calendar: [["Kalender aus Home Assistant", "conn", "Kalender aus Home Assistant"], ["Google Kalender", "conn", "Google Kalender"], ["iCal-Links", "conn", "Kalender (private"]],
     timers: [["Töne", "drawer", "Töne"]],
     notes: [["Aufgabenliste (Home Assistant)", "conn", "Home Assistant: Aufgabenliste"]],
@@ -13606,6 +13696,110 @@ const APPUPD = (() => {
 })();
 /* Werkzeug app_update (per Sprache) -> hier in der App ausführen */
 { const _cl2 = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl2(c); if (c && c.app_update) APPUPD.voice(c.app_update); }; }
+/* ================= Einstellungen aufgeräumt =================
+   Reiter „Dieses Gerät“ (gilt nur hier, data/devices/<id>.json) und „Alle Geräte“ (Server),
+   aufklappbare Abschnitte und eine Suche über alles. Werte unter „Alle Geräte“, die bisher je Gerät lagen
+   (Wachwort, Begrüßung, Ruhezeit, Wetter …), gleichen sich über /j/hud/shared auf allen Geräten ab. */
+const SETUI = (() => {
+  const dw = document.querySelector(".drawer[aria-label='Einstellungen']"); if (!dw) return null;
+  const body = dw.querySelector(".drawer-body"), q = dw.querySelector(".set-q"), qx = dw.querySelector(".set-q-x"), tools = dw.querySelector(".set-tools");
+  const secs = [...dw.querySelectorAll(".set-sec")];
+  const OPEN_KEY = "jarvis.setOpen", TAB_KEY = "jarvis.setTab";
+  let open = new Set(); try { open = new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || "[]")); } catch {}
+  let tab = localStorage.getItem(TAB_KEY) === "all" ? "all" : "dev";
+  const norm = t => String(t || "").toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/\s+/g, " ");
+  const textOf = el => {
+    let t = el.textContent || "";
+    el.querySelectorAll("input[placeholder]").forEach(i => t += " " + i.placeholder);
+    el.querySelectorAll("option").forEach(o => t += " " + o.textContent);
+    return norm(t);
+  };
+  function setOpen(sec, on, remember = true) {
+    sec.classList.toggle("open", on);
+    if (remember) { on ? open.add(sec.dataset.sec) : open.delete(sec.dataset.sec); localStorage.setItem(OPEN_KEY, JSON.stringify([...open])); }
+  }
+  function render() {
+    const query = norm(q.value.trim()), words = query.split(" ").filter(Boolean);
+    tools.classList.toggle("searching", !!words.length); qx.hidden = !words.length;
+    dw.querySelectorAll("[data-settab]").forEach(b => { b.classList.toggle("on", b.dataset.settab === tab); b.setAttribute("aria-selected", b.dataset.settab === tab); });
+    dw.querySelectorAll(".set-scope-hint").forEach(p => p.hidden = !!words.length || p.dataset.scope !== tab);
+    let hits = 0;
+    for (const sec of secs) {
+      const kids = [...sec.children].filter(c => c.tagName !== "H3");
+      kids.forEach(c => c.classList.remove("set-miss", "set-hit"));
+      if (!words.length) { sec.hidden = sec.dataset.scope !== tab; sec.classList.toggle("open", open.has(sec.dataset.sec)); continue; }
+      const head = norm(sec.querySelector("h3").textContent), all = head + " " + textOf(sec);
+      const ok = words.every(w => all.includes(w));
+      sec.hidden = !ok; if (!ok) continue;
+      hits++; sec.classList.add("open");
+      if (words.every(w => head.includes(w))) continue;   // Überschrift passt: ganzen Abschnitt zeigen
+      const match = kids.filter(c => !c.hidden && words.every(w => textOf(c).includes(w)));
+      if (match.length) kids.forEach(c => { if (match.includes(c)) c.classList.add("set-hit"); else if (!c.classList.contains("upd-box")) c.classList.add("set-miss"); });
+    }
+    dw.querySelector(".set-empty").hidden = !words.length || !!hits;
+    const n = dw.querySelector(".set-devname"); if (n) n.textContent = (typeof settings !== "undefined" && settings.deviceName) || (DEVICE_ID.startsWith("handy-") ? "dieses Handy" : "dieser PC");
+  }
+  dw.addEventListener("click", e => {
+    const t = e.target.closest("[data-settab]");
+    if (t) { tab = t.dataset.settab; localStorage.setItem(TAB_KEY, tab); if (q.value) q.value = ""; render(); body.scrollTop = 0; return; }
+    const h = e.target.closest(".set-sec > h3");
+    if (h && !q.value.trim()) { const sec = h.parentElement; setOpen(sec, !sec.classList.contains("open")); }
+  });
+  q.addEventListener("input", render);
+  q.addEventListener("keydown", e => { if (e.key === "Escape" && q.value) { e.stopPropagation(); q.value = ""; render(); } });
+  qx.onclick = () => { q.value = ""; render(); q.focus(); };
+  /* Zu einer Überschrift springen (Kachel groß → Einstellungen): richtigen Reiter wählen und aufklappen */
+  function reveal(h3) {
+    const sec = h3 && h3.closest(".set-sec"); if (!sec) return;
+    q.value = ""; tab = sec.dataset.scope; setOpen(sec, true); render();
+  }
+  /* Bei jedem Öffnen: Suche leeren, Gerätename aktuell */
+  new MutationObserver(() => { if (document.body.classList.contains("drawer-open")) { q.value = ""; render(); } }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  render();
+  return { render, reveal };
+})();
+
+/* Werte für alle Geräte (Reiter „Alle Geräte“), die im HUD in settings stehen */
+const SHARED = (() => {
+  const KEYS = ["wakeWord", "greet", "followup", "barge", "bargeWake", "quietFrom", "quietTo", "city", "wx"], TS = "jarvis.sharedTs";
+  let ts = +(localStorage.getItem(TS) || 0), timer = null;
+  const pick = () => { const o = {}; for (const k of KEYS) if (settings[k] !== undefined) o[k] = settings[k]; return o; };
+  function push() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const r = await fetch("/j/hud/shared", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vals: pick() }) });
+        if (r.ok) { const j = await r.json(); ts = +j.ts || Date.now(); localStorage.setItem(TS, String(ts)); }
+      } catch {}
+    }, 600);
+  }
+  async function pull() {
+    try {
+      const r = await fetch("/j/hud/shared", { cache: "no-store" }); if (!r.ok) return;
+      const j = await r.json();
+      if (!j || !j.ts) { if (Object.keys(pick()).length) push(); return; }   // noch nichts auf dem Server: Werte dieses Geräts als Start
+      if (!(+j.ts > ts)) return;
+      ts = +j.ts; localStorage.setItem(TS, String(ts));
+      const v = j.vals || {}; let changed = false, wake = false, wx = false;
+      for (const k of KEYS) if (v[k] !== undefined && JSON.stringify(settings[k]) !== JSON.stringify(v[k])) {
+        settings[k] = v[k]; changed = true; if (k === "wakeWord") wake = true; if (k === "city" || k === "wx") wx = true;
+      }
+      if (!changed) return;
+      saveSettings();
+      try { syncP1Settings(); } catch {} const c = $("#opt-city"); if (c) c.value = settings.city || "";
+      try { if (wake) buildWakeMatcher(); } catch {}
+      try { if (wx) loadWeather(); } catch {}
+    } catch {}
+  }
+  /* Änderung im Reiter „Alle Geräte“ (Klick, Tippen oder per Sprache) -> auf den Server */
+  document.addEventListener("change", e => {
+    const el = e.target; if (!el || !el.closest || el.dataset.push !== undefined) return;
+    if (el.closest(".drawer[aria-label='Einstellungen'] .set-sec[data-scope='all']")) push();
+  });
+  setTimeout(pull, 1500); setInterval(pull, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pull(); });
+  return { pull, push, KEYS };
+})();
 </script>
 </body>
 
