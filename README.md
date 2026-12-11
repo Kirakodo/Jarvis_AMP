@@ -1087,7 +1087,17 @@ App-Symbole, Schriften und die Anmeldeseite.
 - **PC automatisch:** Der Schalter **Einstellungen → Updates → Updates am PC automatisch installieren** ist an.
   Das HUD prüft dann alle 30 Minuten und installiert ein Update selbst, aber nur, wenn 5 Minuten lang keine Eingabe kam.
   Ausschalten mit dem Schalter. Abstand ändern: `JARVIS_AUTOUPDATE_MINUTES`.
-- **Server:** Das HUD zeigt nur den Hinweis. Aktualisieren wie immer in AMP mit **Update**, dann **Restart**.
+- **Server automatisch (Standard: an):** Die AMP-Instanz aktualisiert sich im Hintergrund selbst.
+  Das HUD prüft alle 30 Minuten. Gibt es einen neuen Stand und wird Jarvis gerade nicht benutzt
+  (10 Minuten kein Gespräch, keine Gedanken, keine Werkstatt), dann stoppt Jarvis kurz, lädt den neuen Stand,
+  installiert nur Geändertes und startet neu. Die AMP-Konsole zeigt `[Auto-Update 1/3]` bis `[Auto-Update 3/3]`.
+  Danach kommt ein Push ans Handy. Klappt etwas nicht, läuft der alte Stand weiter und dieser Stand wird nicht nochmal automatisch versucht.
+  - Schalter: **Einstellungen → Updates → Server (AMP) aktualisiert sich selbst** oder per Sprache:
+    „Schalte das automatische Server-Update aus“.
+  - Sofort: Knopf **Server jetzt aktualisieren** oder „Jarvis, aktualisiere dich“.
+  - Ruhezeit ändern: `JARVIS_SERVER_UPDATE_IDLE` (Minuten) in `jarvis/data/settings.env`.
+  - Einmalig nötig: Ältere Instanzen können das erst nach einem **Update** + **Restart** in AMP.
+- **Server von Hand:** In AMP mit **Update**, dann **Restart** geht weiterhin.
 - **Alle Geräte:** Offene HUDs (Handy, Tablet, PC) prüfen jede Minute, ob es eine neue Oberfläche gibt,
   und laden dann von selbst neu. Sie warten damit, solange Jarvis zuhört, spricht, du tippst oder ein Fenster offen ist.
 - Geprüft wird `main`. Anderer Zweig: `JARVIS_REPO_BRANCH` in `jarvis/data/settings.env`.

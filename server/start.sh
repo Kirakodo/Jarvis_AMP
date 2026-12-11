@@ -113,8 +113,7 @@ declare -A SVC_NAME SVC_LOG
 svc() { SVC_NAME[$1]=$2; SVC_LOG[$1]=$3; }   # svc <pid> <name> <log>
 running() { [[ -r /proc/$1/status ]] && ! grep -qs '^State:[[:space:]]*Z' "/proc/$1/status"; }   # laeuft und ist kein Zombie
 kids() { local f pp; for f in /proc/[0-9]*/status; do pp=$(awk '$1=="PPid:"{print $2}' "$f" 2>/dev/null); [[ $pp == "$1" ]] && { f=${f#/proc/}; echo "${f%/status}"; }; done; }
-stop_all() {
-  echo "Jarvis wird beendet ..."
+stop_services() {
   touch data/hud.stop
   trap '' TERM INT
   local hud; hud="$(cat data/hud.pid 2>/dev/null)"
@@ -132,10 +131,53 @@ stop_all() {
   kill_tree() { local c; for c in $(kids "$1"); do kill_tree "$c"; done; kill -KILL "$1" 2>/dev/null; }
   for c in $(kids $$); do kill_tree "$c"; done
   [[ -n $hud ]] && kill -KILL "$hud" 2>/dev/null
+  trap stop_all TERM INT
+}
+stop_all() {
+  echo "Jarvis wird beendet ..."
+  stop_services
   echo "Jarvis ist beendet."
   exit 0
 }
 trap stop_all TERM INT
+
+# Selbst-Update im Hintergrund: Das HUD legt data/selfupdate.req an (Zeile 1: Commit, Zeile 2: Grund),
+# wenn ein neuer Stand da ist und gerade niemand Jarvis benutzt. Dann: Dienste stoppen, neuen Stand laden,
+# install.sh (nur Geaendertes), Jarvis neu starten. Klappt etwas nicht, bleibt der alte Stand.
+# Schalter: HUD > Einstellungen > Updates (Standard: an).
+export JARVIS_SELFUPDATE=1
+rm -f data/selfupdate.req
+self_update() {
+  local sha why ok=0 t0=$SECONDS
+  { read -r sha; read -r why; } < data/selfupdate.req 2>/dev/null
+  rm -f data/selfupdate.req
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "[Auto-Update] Ungueltige Anfrage, ignoriert."; return 1; fi
+  echo "[Auto-Update] Neuer Stand ${sha:0:7} (${why:-automatisch}). Jarvis stoppt kurz, aktualisiert sich und startet neu."
+  trap '' TERM INT
+  stop_services
+  trap 'echo "[Auto-Update] Abgebrochen."; exit 0' TERM INT
+  rm -rf app.new app.tgz
+  echo "[Auto-Update 1/3] Jarvis-Dateien laden"
+  if dl "https://codeload.github.com/${JARVIS_REPO:-Kirakodo/Jarvis_AMP}/tar.gz/$sha" app.tgz \
+     && mkdir app.new && tar -xzf app.tgz -C app.new --strip-components=1 && [[ -f app.new/server/start.sh ]]; then
+    rm -rf app.alt && mv app app.alt && mv app.new app
+    echo "[Auto-Update 2/3] Installieren (laedt nur Geaendertes)"
+    if bash app/server/install.sh; then
+      ok=1
+      echo "$sha" > app/VERSION
+      rm -rf app.alt
+    else
+      echo "[Auto-Update] FEHLER bei der Installation. Der alte Stand wird wiederhergestellt."
+      rm -rf app && mv app.alt app
+    fi
+  else
+    echo "[Auto-Update] FEHLER: Neuer Stand konnte nicht geladen werden. Der alte Stand bleibt."
+  fi
+  rm -rf app.new app.tgz
+  echo "$([[ $ok == 1 ]] && echo ok || echo fehler) $sha $(date +%s)" > data/selfupdate.done
+  echo "[Auto-Update 3/3] $([[ $ok == 1 ]] && echo "Fertig in $(_dur $((SECONDS - t0)))." || echo "Nicht installiert.") Jarvis startet neu ..."
+  exec bash "$R/app/server/start.sh"
+}
 
 source app/server/progress.sh   # busy/dl: "laeuft noch"-Meldungen in der Konsole
 START_T=$SECONDS
@@ -272,6 +314,15 @@ rm -f data/hud.pause
 PIDS+=($!); svc $! "HUD" data/logs/hud.log
 if [[ $REAL_CERT == 1 ]]; then acme_renew_loop & PIDS+=($!); svc $! "Zertifikat-Erneuerung" ""; fi
 
+# Waechter fuer das Selbst-Update (endet, sobald das HUD ein Update anfordert)
+upd_watch() {
+  local p keep=()
+  for p in "${PIDS[@]}"; do [[ "$p" == "${UPD_PID:-}" ]] || keep+=("$p"); done
+  ( trap 'exit 0' TERM; while [[ ! -f data/selfupdate.req ]]; do sleep 5; done ) &
+  UPD_PID=$!; PIDS=("${keep[@]}" "$UPD_PID"); svc "$UPD_PID" "Auto-Update" ""
+}
+upd_watch
+
 step 5/5 "Warten, bis alles antwortet"
 wait_url "http://127.0.0.1:8000/health" 180 "Jarvis-Server (OpenJarvis)" || echo "WARNUNG: Jarvis-Server antwortet nicht, siehe data/logs/openjarvis.log"
 wait_url "https://127.0.0.1:$HUD_PORT/" 30 HUD || true
@@ -283,10 +334,15 @@ openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" "$JARVIS
   || echo "Jarvis ist bereit: Port $HUD_PORT (Adressen nicht ermittelbar)"
 
 # Laufen, bis AMP stoppt oder ein Dienst abstuerzt
-wait -n "${PIDS[@]}"; RC=$?
-# AMP-Stopp: Das Signal trifft oft zuerst die Dienste und erst danach dieses Skript.
-# Kurz warten, damit der Stopp (trap stop_all) noch greift, bevor ein Fehler gemeldet wird.
-sleep 3 & wait $!
+while :; do
+  wait -n "${PIDS[@]}"; RC=$?
+  # AMP-Stopp: Das Signal trifft oft zuerst die Dienste und erst danach dieses Skript.
+  # Kurz warten, damit der Stopp (trap stop_all) noch greift, bevor ein Fehler gemeldet wird.
+  sleep 3 & wait $!
+  # Selbst-Update angefordert (startet Jarvis danach neu; nur bei ungueltiger Anfrage geht es hier weiter)
+  if [[ -f data/selfupdate.req ]]; then self_update; upd_watch; continue; fi
+  break
+done
 DEAD=0; for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null || DEAD=$((DEAD+1)); done
 if (( RC == 130 || RC == 143 || DEAD > 1 )); then
   echo "Jarvis wurde von aussen gestoppt."
