@@ -1141,6 +1141,12 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Knopf „Eigenen Jarvis-Kalender anlegen“ legt in Home Assistant einen Lokalen Kalender „Jarvis“ an (Token mit Administrator-Rechten).
 - **Aus verbundenen Diensten lernen:** Jarvis lernt stündlich aus Kalendern und Home Assistant und meldet neue Möglichkeiten (an oder aus).
 - **Server-Grenzwerte:** Warnung ab wie viel Prozent CPU, RAM und Festplatte (Standard 90).
+- **Wetter (eigener WeatherNow-Server):** Adresse, API-Token und Fingerabdruck aus der WeatherNow-Konsole
+  (`apitoken neu jarvis`, `status`). Dann nehmen Sprachantworten („Wie ist das Wetter?“, „Regnet es bald?“,
+  „Brauche ich einen Schirm?“, „Wetter in Hamburg“), Wetter-Kachel, Handy-Widgets, Uhr und Morgen-Briefing echte
+  DWD-Messwerte und die minutengenaue Regen-Vorhersage von WeatherNow. Ist der Server nicht erreichbar, nimmt Jarvis
+  wieder Open-Meteo. Einrichten geht auch ohne Fenster: Adresse und Token in den Chat schreiben
+  („WeatherNow https://…:8780 Token wn_…“).
 
 ## Funktionen im HUD
 
