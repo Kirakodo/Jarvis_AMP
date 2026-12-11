@@ -2014,7 +2014,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-push-k-update">Melden: Updates (neue App- oder Server-Version)</label><input type="checkbox" class="switch" id="opt-push-k-update" data-push="push_k_update"></div>
     <div class="row"><label for="opt-push-k-sonstiges">Melden: Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
     <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button></span></div>
-    <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste (Schalter „Im Hintergrund“ muss an sein). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
+    <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
 
     <h3>Gedächtnis</h3>
     <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>

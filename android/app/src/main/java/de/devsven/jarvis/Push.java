@@ -98,6 +98,11 @@ final class Push {
         loop.start();
     }
 
+    static boolean running() {
+        Thread t = loop;
+        return run && t != null && t.isAlive();
+    }
+
     static synchronized void stop() {
         run = false;
         if (loop != null) loop.interrupt();
@@ -122,6 +127,10 @@ final class Push {
         String shortText = it.optString("short", text);
         String url = it.optString("url", "");
         int id = idOf(it);
+        if ("update".equals(kind)) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("Jarvis-App (\\d+\\.\\d+\\.\\d+)").matcher(text);
+            if (m.find()) Pin.prefs(c).edit().putString("updNotified", m.group(1)).apply();
+        }
 
         Intent openI = url.startsWith("https://") || url.startsWith("http://")
                 ? new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -133,6 +133,7 @@ public class MainActivity extends Activity {
             web.loadUrl(base + "/?app=1");
         }
         if (web != null) web.onResume();
+        PushJob.schedule(this);  // unsichtbare Prüfung auf Benachrichtigungen/Updates, auch wenn die App zu ist
         Widgets.refresh(this); // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung)
         visible = true;
         BackgroundService.refresh(this, true);
