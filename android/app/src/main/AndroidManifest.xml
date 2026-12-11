@@ -131,6 +131,14 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_antwort" />
         </receiver>
+        <receiver android:name=".Widgets$Amp" android:exported="false" android:label="@string/w_amp">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_amp" />
+        </receiver>
+        <receiver android:name=".Widgets$RootServer" android:exported="false" android:label="@string/w_rootsrv">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_rootsrv" />
+        </receiver>
         <!-- Eigener Befehl aus dem Kurzbefehle-Widget: läuft im Hintergrund -->
         <receiver android:name=".Widgets$Command" android:exported="false" />
         <receiver android:name=".PushReply" android:exported="false" />

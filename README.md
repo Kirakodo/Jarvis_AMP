@@ -1291,6 +1291,29 @@ Sicherheit: Jarvis erkennt seine eigene Instanz und stoppt sich nicht ohne Best�
 Dateien ändern und freie API-Aufrufe sind „kritisch“ (Jarvis fragt vorher, einstellbar unter Werkzeuge).
 Instanzen und Adressen landen im Gehirn (abschaltbar).
 
+**Mehr für AMP:**
+- **Alle sichern:** „Sichere alle Instanzen“, Konsole `amp backup alle`, Fenster AMP → Panel → „Alle Instanzen sichern“, Kachel-Knopf ⛁.
+- **Hart beenden, wenn eine Instanz komplett hängt:** „Beende Minecraft hart“, „Das Panel hängt“, Konsole `amp hart Minecraft` / `amp hart panel`.
+  Erst AMP-Kill, reagiert AMP nicht, per SSH auf dem AMP-Server (`docker kill` bzw. `kill -9`), danach Neustart mit `ampinstmgr`.
+  Dafür den AMP-Server einmal unter Root-Server eintragen und „AMP läuft auf diesem Server“ anhaken.
+- **Benutzer, Rollen (Benutzergruppen), Rechte:** Fenster AMP → Panel → Benutzer / Rollen & Rechte. Benutzer anlegen (Jarvis erzeugt ein Passwort),
+  Rollen geben/nehmen, sperren, Passwort neu. Rollen mit Vorlagen (zuschauer, bediener, verwalter) für alle oder eine Instanz,
+  Rechte kopieren, jedes Recht suchen und erlauben/verbieten/zurücksetzen. Per Sprache: „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“.
+- **Kachel „AMP-Instanzen“** (Kacheln) und **Handy-Widget „AMP-Instanzen“**.
+
+## Root-Server per SSH
+
+Eigene Server direkt in Jarvis (nicht über AMP): Fenster **Root-Server** (Funktionen → Root-Server).
+- Server eintragen: Name, Adresse, SSH-Benutzer, Port. Einmal das SSH-Passwort angeben: Jarvis trägt seinen eigenen Schlüssel
+  (`data/ssh/jarvis_ed25519`) in `~/.ssh/authorized_keys` ein. Das Passwort wird nicht gespeichert. Der Host-Schlüssel wird gemerkt und geprüft.
+- Übersicht (CPU, RAM, Platte, System, Laufzeit, offene Updates), Terminal, Programme installieren (apt/dnf/yum/zypper/pacman/apk),
+  Skripte (gespeichert, im Hintergrund mit Log, auf einem oder allen Servern), Dateien lesen/bearbeiten/hochladen, Updates einspielen, Neustart.
+- Sprache: „Wie geht es meinen Servern?“, „Status von Webserver“, „Installiere htop auf Webserver“, „Spiele die Updates auf Webserver ein“,
+  „Füge den Server Webserver mit der Adresse 203.0.113.10 hinzu“, „Öffne die Root-Server“.
+- AMP-Konsole: `server liste`, `server status Webserver`, `server befehl Webserver uptime`, `server installiere Webserver htop`, `server updates Webserver`.
+- Kachel „Root-Server“ und Handy-Widget „Root-Server“.
+- Befehle, Skripte, Datei schreiben und Neustart sind „kritisch“ (Jarvis fragt vorher, wenn sie per Sprache kommen).
+
 ## Apps und Systeme überwachen
 
 Prüft alle 5 Minuten, ob eine eigene App mit allem, was sie braucht, läuft.

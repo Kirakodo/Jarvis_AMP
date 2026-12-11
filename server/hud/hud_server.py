@@ -31517,6 +31517,9 @@ async def amp_hardkill_ep(request: Request):
     return await amp_hardkill(str(d.get("inst") or d.get("instanz") or ""), d.get("neu") is not False)
 
 
+_rs_widget_busy = False
+
+
 async def _widget_more(out: dict) -> None:
     """Zusatz für /j/widget: AMP-Instanzen und Root-Server (Kacheln und Handy-Widgets)."""
     if _amp_conf():
@@ -31528,9 +31531,17 @@ async def _widget_more(out: dict) -> None:
     lst = _rs_list()
     if lst:
         stale = [x for x in lst if time.time() - (_rs_state.get(x["id"]) or {}).get("t", 0) > 240]
-        if stale:
+        if stale and not _rs_widget_busy:
+            async def _bg():
+                global _rs_widget_busy
+                _rs_widget_busy = True
+                try:
+                    await asyncio.gather(*(rs_status(x) for x in stale), return_exceptions=True)
+                finally:
+                    _rs_widget_busy = False
+            t = asyncio.create_task(_bg())
             try:
-                await asyncio.wait_for(asyncio.gather(*(rs_status(x) for x in stale)), 25)
+                await asyncio.wait_for(asyncio.shield(t), 8)  # nicht ewig warten: Rest kommt beim nächsten Abruf
             except asyncio.TimeoutError:
                 pass
         out["rootserver"] = []
@@ -31643,7 +31654,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Root-Server, alle 
 
 # Verständliche Rückfragen bei kritischen Werkzeugen
 _RS_ASK = {
-    "amp_hart_beenden": lambda a: (f"das AMP-Panel hart beenden" if _norm_de(str(a.get("instanz") or "")) in ("panel", "master")
+    "amp_hart_beenden": lambda a: ("das AMP-Panel hart beenden" if _norm_de(str(a.get("instanz") or "")) in ("panel", "master")
                                    else f"{a.get('instanz')} hart beenden") + ("" if str(a.get("neu_starten") or "true").lower() in ("false", "nein", "0") else " und neu starten"),
     "amp_benutzer_loeschen": lambda a: f"den AMP-Benutzer {a['name']} löschen" if a.get("name") else f"die AMP-Rolle {a.get('rolle')} löschen",
     "server_befehl": lambda a: f"auf {a.get('server') or 'dem Server'} „{str(a.get('befehl'))[:80]}“ ausführen",
