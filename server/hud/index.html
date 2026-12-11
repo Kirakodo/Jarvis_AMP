@@ -801,6 +801,17 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .radar .r-time { position: absolute; left: 8px; top: 6px; font: 500 11px var(--mono); color: var(--text); text-shadow: 0 0 4px #000; }
   .radar .r-attr { position: absolute; right: 6px; bottom: 3px; font-size: 9.5px; color: rgba(var(--text-rgb),.65); text-shadow: 0 0 3px #000; }
   .radar .r-attr a { color: inherit; }
+  /* WeatherNow: Regen-Vorhersage (2 Std.), Messwerte der DWD-Station */
+  .wn-box { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: rgba(108,199,255,.04); }
+  .wn-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
+  .wn-head b { font-weight: 600; } .wn-head small { color: var(--muted); font: 500 11px var(--mono); white-space: nowrap; }
+  .wn-bars { display: flex; align-items: flex-end; gap: 2px; height: 46px; margin-top: 6px; border-bottom: 1px solid var(--line); }
+  .wn-bars i { flex: 1; min-height: 1px; border-radius: 2px 2px 0 0; background: rgba(108,199,255,.18); }
+  .wn-bars i.r1 { background: #6cc7ff; } .wn-bars i.r2 { background: #3a8cff; } .wn-bars i.r3 { background: #8f5bff; } .wn-bars i.r4 { background: #ff4d8d; }
+  .wn-axis { display: flex; justify-content: space-between; font: 500 10px var(--mono); color: var(--muted); margin-top: 2px; }
+  .wn-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 8px; margin-top: 8px; font-size: 12px; }
+  .wn-tiles div small { display: block; color: var(--muted); font-size: 10.5px; } .wn-tiles div b { font: 500 12.5px var(--mono); }
+  .wn-src { margin-top: 6px; color: var(--muted); font-size: 11px; }
   .wx-warn { margin-top: 8px; display: grid; gap: 6px; }
   .wx-warn div { border-left: 3px solid var(--warn); background: rgba(255,181,71,.07); padding: 5px 8px; border-radius: 6px; font-size: 12.5px; }
   .wx-warn div.gelb { border-color: #ffd34d; } .wx-warn div.orange { border-color: #ff9a3c; } .wx-warn div.rot { border-color: #ff4d4d; background: rgba(255,77,77,.1); }
@@ -1801,6 +1812,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <div class="tile"><small>Feuchte</small><b id="w-hum">–</b></div>
         <div class="tile"><small>Wind</small><b id="w-wind">–</b></div>
         <div class="tile"><small>Gefühlt</small><b id="w-feel">–</b></div>
+      </div>
+      <div class="wn-box" id="wn-box" hidden>
+        <div class="wn-head"><b id="wn-rain">–</b><small id="wn-conf"></small></div>
+        <div class="wn-bars" id="wn-bars" title="Regen in den nächsten 2 Stunden (DWD-Radar, WeatherNow)"></div>
+        <div class="wn-axis"><span>jetzt</span><span>+30</span><span>+60</span><span>+90</span><span>+120 Min</span></div>
+        <div class="wn-tiles" id="wn-tiles"></div>
+        <div class="wn-src" id="wn-src"></div>
       </div>
       <div class="wx-warn" id="wx-warn"></div>
       <div class="wx-hours" id="wx-hours"></div>
@@ -3340,12 +3358,13 @@ async function loadWeather() {
   try {
     if (!pos) { const g = await geocodeCity(settings.city || "Berlin"); pos = g; label = g.label + (settings.geo ? " (Ortung aus)" : ""); }
     /* Eigener WeatherNow-Server zuerst (echte DWD-Messwerte + Regen-Vorhersage), sonst Open-Meteo */
-    let c = null, desc = "–", icon = "·", nowcast = "";
+    let c = null, desc = "–", icon = "·", nowcast = "", wnData = null;
     try {
       const nm = label.replace(/ \(.*\)$/, "").split(",")[0];
       const r = await (await fetch(`/j/weathernow?lat=${pos.latitude}&lon=${pos.longitude}&name=${encodeURIComponent(nm)}`, { cache: "no-store" })).json();
       const a = r.ok && r.data && r.data.aktuell;
       if (a && a.temp != null) {
+        wnData = r.data;
         c = { temperature_2m: a.temp, relative_humidity_2m: a.feuchte ?? "–", apparent_temperature: a.gefuehlt ?? a.temp, wind_speed_10m: a.wind_kmh ?? 0 };
         desc = a.beschreibung || "–"; icon = a.icon || "·"; nowcast = (r.data.regen || {}).text || "";
       }
@@ -3357,10 +3376,11 @@ async function loadWeather() {
     }
     const t = Math.round(c.temperature_2m) + " °C";
     if ($("#w-temp")) {
-      $("#w-temp").textContent = t; $("#w-place").textContent = label; $("#w-desc").textContent = nowcast ? `${desc} · ${nowcast}` : desc; $("#w-icon").textContent = icon;
+      $("#w-temp").textContent = t; $("#w-place").textContent = label; $("#w-desc").textContent = desc; $("#w-icon").textContent = icon;
       $("#w-hum").textContent = c.relative_humidity_2m + " %"; $("#w-wind").textContent = Math.round(c.wind_speed_10m) + " km/h"; $("#w-feel").textContent = Math.round(c.apparent_temperature) + " °C";
     }
     $("#head-weather").textContent = `${icon} ${t} · ${label.replace(/ \(.*\)$/, "")}`;
+    renderWN(wnData);
     lastWx = { temp: t, desc, place: label.replace(/ \(.*\)$/, ""), feel: Math.round(c.apparent_temperature) + " °C", wind: Math.round(c.wind_speed_10m) + " km/h" };
     loadWeatherExtra(pos, label);
   } catch (e) { if ($("#w-place")) $("#w-place").textContent = "Wetter nicht verfügbar"; }
@@ -6798,6 +6818,37 @@ const todaysEvents = () => calEvents.filter(e => new Date(e.start).toDateString(
 
 /* ================= Wetter: Vorhersage, Radar, Warnungen ================= */
 let lastWx = null, lastPos = null;
+/* WeatherNow-Teil der Wetter-Kachel: Regen-Balken für 2 Std. (je 5 Min), Station, Tageswerte */
+function renderWN(d) {
+  const box = $("#wn-box"); if (!box) return;
+  box.hidden = !d; if (!d) return;
+  const a = d.aktuell || {}, h = d.heute || {}, r = d.regen || {};
+  const n = v => v == null || v === "" ? "–" : Math.round(+v);
+  $("#wn-rain").textContent = r.text ? r.text + (r.beginnt_um && !r.jetzt ? ` (${r.beginnt_um})` : r.jetzt && r.endet_um ? ` (bis ${r.endet_um})` : "") : (r.fehler || "Keine Regen-Vorhersage");
+  $("#wn-conf").textContent = r.sicherheit_prozent != null ? `Sicherheit ${n(r.sicherheit_prozent)} %` : "";
+  const m = Array.isArray(r.minuten_mm_h) ? r.minuten_mm_h : [];
+  const bars = [];
+  for (let i = 0; i < 24; i++) {
+    let p = 0; for (let k = i * 5; k < i * 5 + 5 && k < m.length; k++) p = Math.max(p, +m[k] || 0);
+    const cls = p >= 10 ? "r4" : p >= 4 ? "r3" : p >= 1 ? "r2" : p >= 0.2 ? "r1" : "";
+    const ht = p < 0.2 ? 2 : Math.min(100, 18 + Math.sqrt(p / 15) * 82);
+    const tm = new Date(Date.now() + i * 5 * 60000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    bars.push(`<i class="${cls}" style="height:${ht.toFixed(0)}%" title="${tm}: ${p < 0.2 ? "trocken" : p.toFixed(1) + " mm/h"}"></i>`);
+  }
+  $("#wn-bars").innerHTML = m.length ? bars.join("") : "";
+  $("#wn-bars").hidden = !m.length; box.querySelector(".wn-axis").hidden = !m.length;
+  const tiles = [
+    ["Heute", h.min != null && h.max != null ? `${n(h.min)}° / ${n(h.max)}°` : "–"],
+    ["Regen heute", h.regenrisiko_prozent != null ? `${n(h.regenrisiko_prozent)} %` + (h.regen_mm ? ` ${(+h.regen_mm).toFixed(1).replace(".", ",")}mm` : "") : "–"],
+    ["Böen", a.boeen_kmh != null ? `${n(a.boeen_kmh)} km/h` : "–"],
+    ["Luftdruck", a.druck_hpa != null ? `${n(a.druck_hpa)} hPa` : "–"],
+    ["Bewölkung", a.bewoelkung_prozent != null ? `${n(a.bewoelkung_prozent)} %` : "–"],
+    ["Sonne", h.sonnenaufgang ? `↑${h.sonnenaufgang} ↓${h.sonnenuntergang || "–"}` : "–"],
+  ];
+  $("#wn-tiles").innerHTML = tiles.map(([k, v]) => `<div><small>${k}</small><b>${escapeHtml(String(v))}</b></div>`).join("");
+  let when = ""; try { if (a.gemessen) when = new Date(a.gemessen).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); } catch {}
+  $("#wn-src").textContent = "WeatherNow" + (a.station ? ` · gemessen an der DWD-Station ${a.station}` + (a.station_entfernung_km != null ? ` (${(+a.station_entfernung_km).toFixed(1).replace(".", ",")} km)` : "") : "") + (when ? `, ${when} Uhr` : "");
+}
 async function loadWeatherExtra(pos, label) {
   lastPos = pos;
   const loc = JSON.stringify({ lat: +pos.latitude.toFixed(3), lon: +pos.longitude.toFixed(3) });

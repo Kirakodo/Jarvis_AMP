@@ -461,7 +461,8 @@ public final class Widgets {
                 } else {
                     v.setTextViewText(R.id.w_icon, w.optString("icon", "·"));
                     v.setTextViewText(R.id.w_temp, w.optInt("temp") + "°");
-                    v.setTextViewText(R.id.w_desc, w.optString("desc"));
+                    String nc = w.optString("nowcast", "");  // Regen-Vorhersage vom WeatherNow-Server
+                    v.setTextViewText(R.id.w_desc, w.optString("desc") + (nc.isEmpty() || "null".equals(nc) ? "" : " · " + nc));
                     StringBuilder more = new StringBuilder();
                     if (!w.isNull("min") && !w.isNull("max")) more.append(w.optInt("min")).append("° / ").append(w.optInt("max")).append("°");
                     if (!w.isNull("rain")) more.append(more.length() > 0 ? " · " : "").append("Regen ").append(w.optInt("rain")).append(" %");
