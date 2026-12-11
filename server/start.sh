@@ -131,7 +131,34 @@ stop_services() {
   kill_tree() { local c; for c in $(kids "$1"); do kill_tree "$c"; done; kill -KILL "$1" 2>/dev/null; }
   for c in $(kids $$); do kill_tree "$c"; done
   [[ -n $hud ]] && kill -KILL "$hud" 2>/dev/null
+  kill_console_holders
   trap stop_all TERM INT
+}
+# AMP zeigt "Stopping", bis KEIN Prozess mehr die Konsole (Ausgabe dieses Skripts) offen haelt.
+# Reste, die nicht mehr unter diesem Skript haengen (verwaiste Kinder), werden hier gefunden und beendet.
+console_holders() {
+  local me f p o e anc=" $$ ${BASHPID:-$$} " q=$$
+  me=$(readlink /proc/$$/fd/1 2>/dev/null); [[ $me == pipe:* || $me == socket:* ]] || return 0
+  while [[ -n $q && $q != 0 && $q != 1 ]]; do   # eigene Vorfahren (AMP selbst) nie anfassen
+    q=$(awk '$1=="PPid:"{print $2}' /proc/$q/status 2>/dev/null); anc+="$q "
+  done
+  for f in /proc/[0-9]*; do
+    p=${f#/proc/}; [[ $anc == *" $p "* ]] && continue
+    o=$(readlink "$f/fd/1" 2>/dev/null); e=$(readlink "$f/fd/2" 2>/dev/null)
+    [[ $o == "$me" || $e == "$me" ]] && echo "$p"
+  done
+}
+kill_console_holders() {
+  local p n i
+  for i in 1 2 3; do
+    n=0
+    for p in $(console_holders); do
+      [[ $i == 1 ]] && echo "  Rest beendet: $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-80) (PID $p)"
+      kill -KILL "$p" 2>/dev/null && n=$((n+1))
+    done
+    (( n )) || break
+    sleep 0.3
+  done
 }
 stop_all() {
   echo "Jarvis wird beendet ..."
