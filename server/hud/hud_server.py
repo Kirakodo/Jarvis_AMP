@@ -18668,8 +18668,8 @@ class _ChatRun:
 
     def start(self, agen) -> None:
         old = _chat_runs.get(self.dev)
-        if old and old.task and not old.task.done() and not old.detached:
-            old.stop()  # neue Frage vom selben Geraet ersetzt eine noch verbundene alte
+        if old and old.task and not old.task.done() and not old.detached and not old.stopped:
+            old._detach("neu")  # neue Frage vom selben Geraet: die alte laeuft als Gedanke weiter, die neue wird sofort beantwortet
         _chat_runs[self.dev] = self
 
         async def work():
@@ -18715,20 +18715,28 @@ class _ChatRun:
             return True
         return False
 
-    def _detach(self) -> None:
-        if self.stopped or not self.task or self.task.done():
-            return
+    def _detach(self, why: str = "getrennt") -> bool:
+        """Arbeit als Gedanke weiterlaufen lassen. why: "getrennt" (Verbindung weg) oder "neu" (neue Frage kam dazu)."""
+        if self.detached or self.stopped or not self.task or self.task.done():
+            return False
         self.detached = True
-        job = _BgJob(f"Antwort für {_dev_name(self.dev)}: {self.text.replace(chr(10), ' ')[:120]}", ["Antwortet weiter (Gerät getrennt)"])
+        if why == "neu":
+            step, note = "Arbeitet weiter (neue Frage kam dazu)", "Während Jarvis daran arbeitete, kam eine neue Frage. Die wird sofort beantwortet, das hier läuft als Gedanke weiter und wird nachgereicht."
+        else:
+            step, note = "Antwortet weiter (Gerät getrennt)", "Das Gerät hat die Verbindung getrennt. Jarvis arbeitet weiter und reicht die Antwort nach."
+        job = _BgJob(f"Antwort für {_dev_name(self.dev)}: {self.text.replace(chr(10), ' ')[:120]}", [step])
         job.task = self.task
         if job.show():
             try:
                 _q("UPDATE tasks SET device=? WHERE id=?", (self.dev, job.tid))
             except Exception:  # noqa: BLE001
                 pass
-            job.note("Das Gerät hat die Verbindung getrennt. Jarvis arbeitet weiter und reicht die Antwort nach.")
+            job.note(note)
         self.job = job
-        event(f"Gerät {self.dev} getrennt, Antwort läuft als Gedanke weiter: {self.text[:60]}")
+        # noch verbundenes Geraet: Bescheid geben, dass die Antwort nachgereicht wird (nicht selbst fertig lesen)
+        self.q.put_nowait(("data: " + _json.dumps({"t": "detached", "task": job.tid}, ensure_ascii=False) + "\n\n").encode())
+        event(f"Gerät {self.dev}: {'neue Frage' if why == 'neu' else 'getrennt'}, Antwort läuft als Gedanke weiter: {self.text[:60]}")
+        return True
 
     def _ended(self, cancelled: bool = False) -> None:
         if _chat_runs.get(self.dev) is self:
@@ -18739,6 +18747,8 @@ class _ChatRun:
         if cancelled:
             if job:
                 job.finish("abgebrochen", "Beendet.")
+            _chat_late_add(self.dev, {"ts": time.time(), "q": self.text[:300], "text": "Abgebrochen.", "ok": False, "cancelled": True})
+            emit("chat-late", {"dev": self.dev})
             return
         fin = self.fin or {}
         if fin.get("t") == "local":
@@ -18785,6 +18795,16 @@ async def chat_late(request: Request):
         _kv_set("chat_late:" + dev, [])
     run = _chat_runs.get(dev)
     return JSONResponse({"items": lst, "running": bool(run and run.detached)}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/chat/detach")
+async def chat_detach(request: Request):
+    """Neue Frage, waehrend Jarvis noch arbeitet: laufende Antwort sofort als Gedanke weiterlaufen lassen."""
+    run = _chat_runs.get(_device_id(request))
+    ok = bool(run and run._detach("neu"))
+    if ok:
+        _chat_runs.pop(run.dev, None)
+    return JSONResponse({"ok": ok, "task": run.job.tid if ok and run.job else None})
 
 
 @app.post("/j/chat/stop")
