@@ -1263,6 +1263,8 @@ async def update_status(force: int = 0):
     cur, latest = _current_version(), await _latest_version(bool(force))
     out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7],
            "available": bool(latest) and cur != latest}
+    if not IS_PC:
+        out["auto"] = _srv_status_info()
     if IS_PC:  # Stand des Servers mit abfragen
         headers = {}
         if BACKEND_PASSWORD:
@@ -1399,6 +1401,164 @@ async def autoupdate(request: Request):
             return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
         AUTOUPDATE_FLAG.write_text("1" if on else "0", encoding="ascii")
     return JSONResponse({"supported": True, "on": _autoupdate_on()}, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Server aktualisiert sich selbst (AMP) ----------------
+# Standard: an (Einstellung "Updates: Server aktualisiert sich selbst", auch per Sprache).
+# Ablauf: alle 30 Min neuen Stand auf GitHub suchen. Ist einer da und benutzt gerade niemand Jarvis
+# (kein Gespräch seit 10 Min, keine Gedanken, keine Werkstatt), legt das HUD data/selfupdate.req an.
+# start.sh stoppt dann die Dienste, lädt den Stand, ruft install.sh auf (nur Geändertes) und startet neu.
+SELFUPDATE_REQ = DATA_DIR / "selfupdate.req"
+SELFUPDATE_DONE = DATA_DIR / "selfupdate.done"
+SRV_UPDATE_IDLE = 60 * int(os.environ.get("JARVIS_SERVER_UPDATE_IDLE", "10") or 10)
+SRV_UPDATE_EVERY = 60 * int(os.environ.get("JARVIS_AUTOUPDATE_MINUTES", "30") or 30)
+_SRV_USE_PATHS = ("/j/chat", "/j/android", "/j/assist", "/j/ha/assist", "/api/", "/v1/", "/j/tool", "/j/tasks", "/j/listen")
+_srv_use = {"t": time.time()}
+_srv_upd = {"state": "", "why": "", "t": 0.0}
+
+
+@app.middleware("http")
+async def _track_use(request: Request, call_next):
+    # Nur echte Benutzung zählt (Gespräch, Sprache, Werkzeuge), nicht die regelmäßigen Abfragen der Geräte
+    if request.method == "POST" and request.url.path.startswith(_SRV_USE_PATHS):
+        _srv_use["t"] = time.time()
+    return await call_next(request)
+
+
+def _srv_autoupdate_on() -> bool:
+    return bool(_as_settings().get("server_autoupdate", True))
+
+
+def _srv_supported() -> bool:
+    return not IS_PC and os.environ.get("JARVIS_SELFUPDATE") == "1"
+
+
+def _srv_busy() -> str:
+    """Leer = Jarvis ist gerade frei, sonst der Grund, warum noch gewartet wird."""
+    idle = time.time() - _srv_use["t"]
+    if idle < SRV_UPDATE_IDLE:
+        return f"wird gerade benutzt (wartet, bis {int(SRV_UPDATE_IDLE // 60)} Min Ruhe ist)"
+    try:
+        if (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n"):
+            return "Gedanken laufen noch"
+        if (_q("SELECT COUNT(*) AS n FROM files WHERE status='verarbeite'", one=True) or {}).get("n"):
+            return "Dateien werden noch gelesen"
+    except Exception:  # noqa: BLE001
+        pass
+    if globals().get("_wk_tasks"):
+        return "Werkstatt baut gerade"
+    return ""
+
+
+def _srv_request(sha: str, why: str) -> bool:
+    if not _srv_supported() or not _re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return False
+    try:
+        tmp = SELFUPDATE_REQ.with_name("selfupdate.req.neu")
+        tmp.write_text(f"{sha}\n{why}\n", encoding="ascii", errors="replace")
+        tmp.replace(SELFUPDATE_REQ)
+    except OSError as exc:
+        print(f"[update] Selbst-Update konnte nicht angefordert werden: {exc}", flush=True)
+        return False
+    _srv_upd.update(state="startet", why=why, t=time.time())
+    print(f"[update] Selbst-Update auf {sha[:7]} angefordert ({why}), Jarvis startet gleich neu", flush=True)
+    emit("server_update", {"sha": sha[:7], "why": why})
+    return True
+
+
+def _srv_status_info() -> dict:
+    return {"supported": _srv_supported(), "on": _srv_autoupdate_on(), "state": _srv_upd["state"], "why": _srv_upd["why"],
+            "last": _kv_get("srv_upd_last", None), "idle_min": int(SRV_UPDATE_IDLE // 60), "every_min": int(SRV_UPDATE_EVERY // 60)}
+
+
+async def _srv_autoupdate_loop() -> None:
+    await asyncio.sleep(180)
+    while True:
+        try:
+            if _srv_supported() and _srv_autoupdate_on() and _srv_upd["state"] != "startet":
+                sha, cur = await _latest_version(), _current_version()
+                failed = _kv_get("srv_upd_failed", "")
+                if sha and sha != cur and sha != failed:
+                    busy = _srv_busy()
+                    if busy:
+                        _srv_upd.update(state="wartet", why=busy, t=time.time())
+                    elif _srv_request(sha, "automatisch"):
+                        return
+                else:
+                    _srv_upd.update(state="", why="", t=time.time())
+        except Exception as exc:  # noqa: BLE001
+            print(f"[update] Server-Update-Prüfung fehlgeschlagen: {exc}", flush=True)
+        # Wartet ein Update auf Ruhe, öfter nachsehen (alle 2 Min), sonst im normalen Abstand
+        await asyncio.sleep(120 if _srv_upd["state"] == "wartet" else SRV_UPDATE_EVERY)
+
+
+async def _srv_update_result() -> None:
+    """Nach dem Neustart: Ergebnis des Selbst-Updates melden (Push + Konsole)."""
+    await asyncio.sleep(20)
+    try:
+        parts = SELFUPDATE_DONE.read_text(encoding="ascii").split()
+        SELFUPDATE_DONE.unlink()
+    except (OSError, UnicodeDecodeError):
+        return
+    if len(parts) < 2:
+        return
+    ok, sha = parts[0] == "ok", parts[1]
+    _kv_set("srv_upd_last", {"ok": ok, "sha": sha[:7], "t": time.time()})
+    if ok:
+        _kv_set("srv_upd_failed", "")
+        _kv_set("push_srv_sha", sha)
+        await push(f"Server hat sich selbst aktualisiert (Stand {sha[:7]}).", "Jarvis Update", kind="update")
+    else:
+        _kv_set("srv_upd_failed", sha)  # diesen Stand nicht automatisch nochmal versuchen
+        await push(f"Server-Update {sha[:7]} hat nicht geklappt, der alte Stand läuft weiter. "
+                   "Details in der AMP-Konsole. Neuer Versuch: im HUD 'Server jetzt aktualisieren' oder in AMP Update.",
+                   "Jarvis Update", level="warn", kind="update")
+
+
+@app.on_event("startup")
+async def _start_srv_autoupdate() -> None:
+    if not IS_PC:
+        asyncio.create_task(_srv_autoupdate_loop())
+        asyncio.create_task(_srv_update_result())
+
+
+@app.get("/j/server-update")
+async def srv_update_get():
+    return JSONResponse(_srv_status_info(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/server-update")
+async def srv_update_post(request: Request):
+    """{"on": true/false} schaltet das Selbst-Update, {"now": true} aktualisiert sofort (wenn ein neuer Stand da ist)."""
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    if "on" in body:
+        s = _as_settings()
+        s["server_autoupdate"] = bool(body.get("on"))
+        _kv_set("assist_settings", s)
+    if body.get("now"):
+        r = await _srv_update_now()
+        if r.get("fehler"):
+            return JSONResponse({**_srv_status_info(), "detail": r["fehler"]}, status_code=409)
+        return JSONResponse({**_srv_status_info(), **r})
+    return JSONResponse(_srv_status_info())
+
+
+async def _srv_update_now() -> dict:
+    if IS_PC:
+        return {"fehler": "Das geht nur auf dem Server."}
+    if not _srv_supported():
+        return {"fehler": "Die Instanz ist zu alt dafür. Einmal in AMP auf Update und dann Restart klicken, danach geht es von selbst."}
+    sha, cur = await _latest_version(True), _current_version()
+    if not sha:
+        return {"fehler": "GitHub ist gerade nicht erreichbar."}
+    if sha == cur:
+        return {"ok": True, "aktuell": True, "text": f"Der Server ist schon aktuell ({cur[:7]})."}
+    if not _srv_request(sha, "von Hand"):
+        return {"fehler": "Update konnte nicht angefordert werden."}
+    return {"ok": True, "text": f"Server aktualisiert sich jetzt auf {sha[:7]}. Jarvis ist dafür ein paar Minuten weg und meldet sich danach."}
 
 
 # ---------------- Mini-Modus am PC ----------------
@@ -3450,7 +3610,8 @@ async def _update_push_loop() -> None:
                 await push(f"Neue Jarvis-App {v} ist da. Tippen lädt sie herunter.", "Jarvis Update", url=APP_APK_URL, kind="update")
             if not IS_PC:
                 sha, cur = await _latest_version(), _current_version()
-                if sha and cur and sha != cur and _kv_get("push_srv_sha", "") != sha and time.time() - float(_kv_get("push_srv_t", 0) or 0) > 12 * 3600:
+                auto = _srv_supported() and _srv_autoupdate_on() and _kv_get("srv_upd_failed", "") != sha
+                if not auto and sha and cur and sha != cur and _kv_get("push_srv_sha", "") != sha and time.time() - float(_kv_get("push_srv_t", 0) or 0) > 12 * 3600:
                     _kv_set("push_srv_sha", sha)
                     _kv_set("push_srv_t", time.time())
                     await push(f"Server-Update {sha[:7]} verfügbar. In AMP auf Update und dann Restart tippen.", "Jarvis Update", kind="update")
@@ -15740,7 +15901,8 @@ async def hud_presets_del(name: str):
 # =====================================================================
 import collections as _collections
 
-AS_DEFAULTS = {"agent": True, "tone": "auto", "steps": 6, "music": "spotify", "fx_quality": "beste", "voice_id": True, "summary": True}
+AS_DEFAULTS = {"agent": True, "tone": "auto", "steps": 6, "music": "spotify", "fx_quality": "beste", "voice_id": True, "summary": True,
+               "server_autoupdate": True}
 MUSIC_SERVICES = [["spotify", "Spotify"], ["youtube", "YouTube (Browser)"], ["fxchain", "YouTube im FXChainPlayer"]]
 FX_QUALITIES = [["beste", "Beste"], ["gut", "Gut (bis 160 kbit/s)"], ["spar", "Sparsam (kleinste Datei)"]]
 _FX_WORDS = ("fxchain", "fx chain", "fxchainplayer", "fxchain player", "fx chain player", "dem player", "den player", "player")
@@ -16855,7 +17017,8 @@ def _as_cat() -> list:
             ("as:music", "Werkzeuge: Musik am PC über", "sel", MUSIC_SERVICES),
             ("as:fx_quality", "Werkzeuge: Qualität im FXChainPlayer", "sel", FX_QUALITIES),
             ("as:voice_id", "Werkzeuge: Sprecher an der Stimme erkennen", "bool", None),
-            ("as:summary", "Werkzeuge: Lange Gespräche zusammenfassen", "bool", None)]
+            ("as:summary", "Werkzeuge: Lange Gespräche zusammenfassen", "bool", None),
+            ("as:server_autoupdate", "Updates: Server aktualisiert sich selbst im Hintergrund", "bool", None)]
 
 
 def _client_merge(client: dict, add: dict) -> None:
@@ -17020,6 +17183,28 @@ async def _t_einstellung(a, ctx):
         return {"ok": True, "einstellung": it["n"], "neu": _set_show(it, v)}
     it["v"] = v
     return {"ok": True, "einstellung": it["n"], "neu": _set_show(it, v), "_client": {"set": [{"k": it["k"], "v": v}]}}
+
+
+@_tool("server_update", "Updates des Jarvis-Servers (AMP-Instanz): Stand ansehen, jetzt aktualisieren oder das automatische "
+       "Selbst-Update im Hintergrund an-/ausschalten. aktion = status | jetzt | an | aus. "
+       "'jetzt' startet Jarvis für ein paar Minuten neu (vorher kurz Bescheid sagen).",
+       {"aktion": ("text", True, "status, jetzt, an oder aus")}, "normal")
+async def _t_server_update(a, ctx):
+    act = _pc_norm(a.get("aktion") or "status")
+    if IS_PC:
+        return {"fehler": "Läuft nur auf dem Server."}
+    if act in ("an", "ein", "einschalten", "aktivieren", "aus", "ausschalten", "deaktivieren"):
+        s = _as_settings()
+        s["server_autoupdate"] = act in ("an", "ein", "einschalten", "aktivieren")
+        _kv_set("assist_settings", s)
+        return {"ok": True, "selbst_update": "an" if s["server_autoupdate"] else "aus"}
+    if act in ("jetzt", "update", "aktualisieren", "installieren", "sofort"):
+        return await _srv_update_now()
+    cur, latest = _current_version(), await _latest_version()
+    info = _srv_status_info()
+    return {"installiert": cur[:7] or "unbekannt", "neuester": latest[:7] or "unbekannt",
+            "update_da": bool(latest) and cur != latest, "selbst_update": "an" if info["on"] else "aus",
+            "möglich": info["supported"], "zustand": info["state"] or "bereit", "grund": info["why"], "zuletzt": info["last"]}
 
 
 # ---------------- Routinen ----------------
