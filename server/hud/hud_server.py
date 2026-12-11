@@ -1633,14 +1633,41 @@ def _srv_supported() -> bool:
     return not IS_PC and os.environ.get("JARVIS_SELFUPDATE") == "1"
 
 
+SRV_TASK_STALE = 20 * 60  # Gedanke ohne jede Bewegung so lange: hängt, hält das Update nicht mehr auf
+
+
+def _srv_live_tasks() -> list[int]:
+    """Gedanken, die wirklich noch arbeiten. Hängende (seit 20 Min keine Zeile im Verlauf, kein Schritt) oder
+    pausierte zählen nicht, sonst wartet das Selbst-Update für immer."""
+    now, live = time.time(), []
+    for r in _q("SELECT id, ts, log FROM tasks WHERE status='denkt'") or []:
+        tid = r["id"]
+        p = globals().get("_task_paused", {}).get(tid)
+        if p is not None and not p.is_set():
+            continue
+        last = float(r["ts"] or 0)
+        try:
+            lg = _json.loads(r["log"] or "[]")
+            if lg:
+                last = max(last, float(lg[-1].get("ts") or 0))
+        except (ValueError, TypeError, AttributeError):
+            pass
+        th = _q("SELECT MAX(COALESCE(ended, started, 0)) AS t FROM thoughts WHERE task=?", (tid,), one=True) or {}
+        last = max(last, float(th.get("t") or 0))
+        if now - last < SRV_TASK_STALE:
+            live.append(tid)
+    return live
+
+
 def _srv_busy() -> str:
     """Leer = Jarvis ist gerade frei, sonst der Grund, warum noch gewartet wird."""
     idle = time.time() - _srv_use["t"]
     if idle < SRV_UPDATE_IDLE:
         return f"wird gerade benutzt (wartet, bis {int(SRV_UPDATE_IDLE // 60)} Min Ruhe ist)"
     try:
-        if (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n"):
-            return "Gedanken laufen noch"
+        live = _srv_live_tasks()
+        if live:
+            return f"Gedanken laufen noch ({len(live)})"
         if (_q("SELECT COUNT(*) AS n FROM files WHERE status='verarbeite'", one=True) or {}).get("n"):
             return "Dateien werden noch gelesen"
     except Exception:  # noqa: BLE001
