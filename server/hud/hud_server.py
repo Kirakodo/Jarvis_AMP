@@ -3334,7 +3334,7 @@ def _push_kind_on(s: dict, kind: str) -> bool:
     return True if v is None or v == "" else bool(v) and v not in ("0", "false", "aus")
 
 
-def _push_apps(max_age: float = 900) -> list[str]:
+def _push_apps(max_age: float = 2700) -> list[str]:  # App fragt sofort (Dienst) oder unsichtbar ca. alle 15 Min (Job)
     now = time.time()
     return [d for d, t in _push_seen.items() if now - t < max_age]
 
@@ -3432,7 +3432,8 @@ async def _app_latest_version(force: bool = False) -> str:
 async def app_latest(force: int = 0, have: str = ""):
     """Für die Update-Anzeige in der Android-App: neueste Version + Download-Link."""
     v = await _app_latest_version(bool(force))
-    return JSONResponse({"version": v, "url": APP_APK_URL, "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have))},
+    return JSONResponse({"version": v, "url": APP_APK_URL, "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have)),
+                         "notify": _push_kind_on(_secrets_load(), "update")},
                         headers={"Cache-Control": "no-store"})
 
 

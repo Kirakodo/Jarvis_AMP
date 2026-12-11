@@ -154,6 +154,7 @@ public class BackgroundService extends Service {
         wake = new WakeListener(this);
         foreground(false, false);
         Push.start(this);  // Benachrichtigungen vom eigenen Server (Long-Poll)
+        PushJob.schedule(this);
     }
 
     @Override
