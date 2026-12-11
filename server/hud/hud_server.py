@@ -30608,6 +30608,359 @@ async def _amp_con_gc() -> None:
         asyncio.create_task(loop())
 
 
+# =====================================================================
+# Dauer-Anweisungen (Sven, 11.12.): Was der Nutzer einmal als Regel sagt ("Lass die Quellen immer weg, außer ich frage
+# danach"), gilt ab dann IMMER: im Gespräch, in jedem Anzeige-Fenster, bei der Websuche, auf jedem Gerät.
+# Vorher sagte die KI nur "Verstanden", gespeichert wurde nichts Verlässliches, und das Anzeige-Fenster kannte die
+# Regel ohnehin nicht. Auf "Immer noch Quellen drin" kippte die KI dann den ganzen Inhalt in den Chat.
+# Jetzt:
+#  1. Regel-Sätze erkennt Jarvis selbst (vor allen anderen Befehlen), speichert sie fest (kv standing_rules) und
+#     zusätzlich ins Gehirn (Fakt, Art Vorliebe, Quelle "Anweisung"). Nichts wird gelöscht, Aufheben = Verlauf.
+#  2. Jede Regel steht in jedem System-Prompt (chat_system_prompt) und in jeder Websuche.
+#  3. Was sich prüfen lässt, setzt der Code selbst durch (ohne_quellen: Quellen-Liste im Fenster, "Quellen:"-Abschnitte,
+#     [1]-Verweise, Markdown-Links), damit es nicht von der Laune der KI abhängt.
+#  4. Beschwerde ("immer noch …", "schon wieder …") nach einem Anzeige-Fenster: Regel festhalten und dasselbe Fenster
+#     neu und richtig zeigen. Nie den Inhalt in den Chat schreiben.
+# Per Sprache: "Welche Anweisungen hast du?", "Hebe die Anweisung zu den Quellen auf", "Zeig Quellen wieder an".
+RULES_KEY = "standing_rules"
+RULES_REDO_MIN = 20  # so lange nach einem Anzeige-Fenster bezieht sich eine Beschwerde auf dieses Fenster
+
+# Woran man eine Dauer-Anweisung erkennt: ein Zeitwort für "immer" UND eine Bitte an Jarvis
+_R_RULE_ALWAYS = _re.compile(r"\b(immer|stets|ab (jetzt|sofort|heute|nun)|von (jetzt|nun) an|künftig|kuenftig|zukünftig|zukuenftig|"
+                             r"in zukunft|nie(mals)?|nie wieder|nie mehr|grundsätzlich|grundsaetzlich|generell|jedes mal|"
+                             r"bei (allen|sämtlichen|saemtlichen|jeder|jedem)|standardmäßig|standardmaessig|dauerhaft|überall|ueberall)\b", _re.I)
+_R_RULE_ASK = _re.compile(r"\b(lass\w*|mach\w*|zeig\w*|schreib\w*|nenn\w*|sag\w*|sprich\w*|antworte\w*|benutz\w*|verwend\w*|nimm|"
+                          r"gib|füg\w*|fueg\w*|häng\w*|haeng\w*|setz\w*|keine?n?|ohne|weg|raus|ich (will|möchte|moechte|wünsche|wuensche)|"
+                          r"du sollst|bitte|hör\w* auf|hoer\w* auf|unterlass\w*|vermeide\w*)\b", _re.I)
+# Das sind Routinen, Wecker, Automationen oder Fragen, keine Regeln für Jarvis' Antworten
+_R_RULE_NOT = _re.compile(r"\b(immer wenn|jedes mal wenn|wecker|weck\w*|timer|erinner\w*|um \d|\d+ ?uhr|jeden (morgen|abend|tag|montag|"
+                          r"dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|licht|lampe|heizung|steckdose|rolll?aden|automation)\b", _re.I)
+# Erkannte Regeln, die der Code selbst durchsetzt
+_R_FLAG_SRC = _re.compile(r"\b(quell\w*|fundstell\w*|nachweis\w*|belege?|links?|verweis\w*|sources?)\b", _re.I)
+_R_FLAG_OFF = _re.compile(r"\b(weg|raus|ohne|kein\w*|nicht|lass\w*|entfern\w*|weglass\w*|unterlass\w*|nie\w*)\b", _re.I)
+# Fragt der Nutzer diesmal ausdrücklich nach Quellen? (Ausnahme der Regel)
+_R_ASK_SRC = _re.compile(r"\b(mit (den )?quell\w*|quell\w*\s+(an|bitte|nennen|angeben|dazu|zeigen|anzeigen|mit)|nenn\w* (mir )?(die )?quell\w*|"
+                         r"zeig\w* (mir )?(die )?quell\w*|welche quell\w*|woher (hast|weißt|weisst|stammt|kommt)|mit links|belege? (das|bitte))\b", _re.I)
+# Beschwerde über das gerade Gezeigte
+_R_STILL = _re.compile(r"\b(immer ?noch|noch immer|schon wieder|nach wie vor|hab(e)? (doch|ich doch) gesagt|"
+                       r"sagte (doch|ich doch)|das ist falsch|falsch gemacht)\b", _re.I)
+# ... und worüber: etwas steht (noch) drin oder ist falsch
+_R_STILL_WHAT = _re.compile(r"\b(drin\w*|dabei|da|zu sehen|steh\w*|angezeigt|falsch|gesagt)\b", _re.I)
+_R_RULES_LIST = _re.compile(r"\b(welche|was für|was fuer|zeig\w*|nenn\w*|liste)\b.*\b(anweisung\w*|regeln)\b|\bmeine (anweisungen|regeln)\b", _re.I)
+_R_RULES_OFF = _re.compile(r"\b(heb\w*|vergiss|lösch\w*|loesch\w*|streich\w*|entfern\w*)\b.*\b(anweisung\w*|regel\w*)\b|"
+                           r"\b(anweisung\w*|regel\w*)\b.*\b(auf(heben)?|aufgehoben|weg|vergessen)\b|"
+                           r"\bquell\w*\s+(wieder|ab jetzt wieder|ab sofort wieder)\b|\bwieder (mit )?quell\w*\b", _re.I)
+
+_rules_last_show: dict[str, dict] = {}   # Gerät -> {"text": Bitte, "ts": Zeit} des letzten Anzeige-Fensters
+_rules_last_chat: dict[str, float] = {}  # Gerät -> Zeit der letzten Gesprächsantwort
+
+
+def rules_all(active_only: bool = True) -> list[dict]:
+    rows = _kv_get(RULES_KEY, []) or []
+    rows = [r for r in rows if isinstance(r, dict) and r.get("text")]
+    return [r for r in rows if r.get("active", True)] if active_only else rows
+
+
+def _rules_save(rows: list[dict]) -> None:
+    _kv_set(RULES_KEY, rows[-200:])
+
+
+def rules_flag(flag: str) -> bool:
+    return any(flag in (r.get("flags") or []) for r in rules_all())
+
+
+def _rules_flags_of(text: str) -> list[str]:
+    flags = []
+    if _R_FLAG_SRC.search(text) and _R_FLAG_OFF.search(text) and not _R_RULES_OFF.search(text):
+        flags.append("ohne_quellen")
+    return flags
+
+
+def rules_prompt() -> str:
+    rows = rules_all()
+    if not rows:
+        return ""
+    lines = []
+    for r in rows:
+        t = r["text"] + (f" (Ausnahme: {r['ausnahme']})" if r.get("ausnahme") else "")
+        lines.append("- " + t)
+    return ("Feste Anweisungen des Nutzers. Sie gelten IMMER, für jede Antwort, jedes Anzeige-Fenster und jedes Gerät, bis er sie "
+            "selbst aufhebt. Halte dich ohne Ausnahme daran, auch wenn eine Vorlage oder ein Werkzeug-Ergebnis etwas anderes enthält:\n" +
+            "\n".join(lines) +
+            "\nBeschwert er sich über etwas, das im Anzeige-Fenster stand, zeig es mit dem Werkzeug anzeigen richtig neu an. "
+            "Schreib den Inhalt des Fensters nie in den Chat.")
+
+
+async def _rules_parse(text: str) -> dict | None:
+    """KI prüft: ist das wirklich eine Dauer-Anweisung? Liefert {regel, ausnahme}. Ohne KI: der Satz selbst."""
+    sys_p = ("Der Nutzer spricht mit seinem Assistenten Jarvis. Prüfe, ob der Satz eine DAUERHAFTE Anweisung an Jarvis ist, wie Jarvis "
+             "künftig antworten, anzeigen oder sich verhalten soll (z. B. 'Lass die Quellen immer weg', 'Sprich mich immer mit Vornamen an', "
+             "'Antworte nie länger als drei Sätze'). KEINE Anweisung sind: einmalige Aufträge, Fragen, Routinen ('immer wenn ich heimkomme …'), "
+             "Wecker, Erinnerungen, Smart-Home-Automationen. Antworte NUR mit JSON: "
+             '{"anweisung": true|false, "regel": "die Regel kurz als Befehl an Jarvis, Du-Form, ein Satz", '
+             '"ausnahme": "Ausnahme, die der Nutzer genannt hat, sonst leer"}')
+    try:
+        res = await ai_chat([{"role": "system", "content": sys_p}, {"role": "user", "content": text}], max_tokens=160,
+                            temperature=0, json_mode=True, timeout=20)
+        d = _show_json(res.get("text", "")) or {}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anweisung prüfen: {exc}", flush=True)
+        d = {}
+    if d.get("anweisung") is False:
+        return None
+    if d.get("anweisung") is True and str(d.get("regel") or "").strip():
+        return {"regel": str(d["regel"]).strip()[:300], "ausnahme": str(d.get("ausnahme") or "").strip()[:200]}
+    # KI nicht erreichbar: nur eindeutige Fälle (Regel, die der Code kennt) direkt übernehmen
+    if _rules_flags_of(text):
+        exc_m = _re.search(r"\b(außer|ausser|es sei denn)\b(.+)$", text, _re.I)
+        return {"regel": text.strip(" .!")[:300], "ausnahme": exc_m.group(0).strip(" .!")[:200] if exc_m else ""}
+    return None
+
+
+def rules_add(rule: str, source_text: str, ausnahme: str = "", flags: list[str] | None = None, dev: str = "?") -> dict:
+    flags = flags if flags is not None else _rules_flags_of(source_text + " " + rule)
+    rows = rules_all(active_only=False)
+    now = time.time()
+    hit = next((r for r in rows if r.get("active", True) and (
+        (flags and set(flags) & set(r.get("flags") or [])) or r["text"].lower() == rule.lower())), None)
+    if hit:  # gleiche Regel: neu gefasst, die alte Fassung bleibt im Verlauf
+        hit.setdefault("history", []).append({"text": hit["text"], "ts": hit.get("ts")})
+        hit.update({"text": rule, "ausnahme": ausnahme or hit.get("ausnahme", ""), "said": source_text[:300], "ts": now,
+                    "flags": sorted(set(flags) | set(hit.get("flags") or []))})
+        r = hit
+    else:
+        r = {"id": _secrets.token_hex(4), "text": rule, "ausnahme": ausnahme, "said": source_text[:300], "flags": flags,
+             "ts": now, "active": True, "dev": dev}
+        rows.append(r)
+    _rules_save(rows)
+    try:  # ins Gehirn: alles, was Jarvis lernt, gehört ins Wissens-Netz
+        fact_add(f"Feste Anweisung an Jarvis: {rule}" +
+                 (f" (Ausnahme: {ausnahme})" if ausnahme else ""), "vorliebe", "Anweisung", f"rule:{r['id']}", "ok", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anweisung ins Gedächtnis: {exc}", flush=True)
+    event(f"Feste Anweisung gemerkt: {rule[:80]}")
+    return r
+
+
+def rules_off(text: str) -> list[dict]:
+    """Passende Regel(n) aufheben. Nichts wird gelöscht: active=False, Zeitpunkt bleibt im Verlauf."""
+    rows = rules_all(active_only=False)
+    act = [r for r in rows if r.get("active", True)]
+    low = text.lower()
+    hits = []
+    if _R_FLAG_SRC.search(low):
+        hits = [r for r in act if "ohne_quellen" in (r.get("flags") or [])]
+    if not hits:
+        words = [w for w in _re.findall(r"[a-zäöüß]{4,}", low) if w not in ("anweisung", "anweisungen", "regel", "regeln", "hebe",
+                                                                             "vergiss", "bitte", "wieder", "jarvis", "die", "der")]
+        hits = [r for r in act if any(w in r["text"].lower() for w in words)]
+    if not hits and _re.search(r"\balle\b", low):
+        hits = act
+    for r in hits:
+        r["active"], r["off_ts"] = False, time.time()
+        try:
+            # derselbe Eintrag im Gehirn, als aufgehoben markiert (der Verlauf bleibt in standing_rules)
+            fact_add(f"Frühere Anweisung an Jarvis, am {_dt.datetime.now(_tz()):%d.%m.%Y} aufgehoben: {r['text']}", "vorliebe", "Anweisung",
+                     f"rule:{r['id']}", "ok", unique_ref=True)
+        except Exception:  # noqa: BLE001
+            pass
+    if hits:
+        _rules_save(rows)
+    return hits
+
+
+# ---- Durchsetzen im Code ----
+_R_SRC_HEAD = _re.compile(r"(?im)^[ \t]*(?:#+[ \t]*)?(?:\*\*|__)?[ \t]*(quellen(angaben)?|quellenverzeichnis|sources?|fundstellen|"
+                          r"weiterführende links|weiterfuehrende links|links)[ \t]*:?[ \t]*(?:\*\*|__)?[ \t]*:?[ \t]*$|"
+                          r"^[ \t]*(?:\*\*|__)?(quellen(angaben)?|sources?)(?:\*\*|__)?[ \t]*:")
+
+
+def rules_strip_sources(text: str) -> str:
+    """Quellenangaben aus einem Text nehmen. Code-Blöcke bleiben unberührt (ein Link im HTML-Code ist Inhalt)."""
+    if not text:
+        return text
+    parts = _re.split(r"(```[\s\S]*?(?:```|$))", text)
+    for i in range(0, len(parts), 2):
+        p = parts[i]
+        m = _R_SRC_HEAD.search(p)
+        if m:
+            p = p[:m.start()]
+        p = _re.sub(r"\[([^\]\n]+)\]\(https?://[^)\s]+\)", r"\1", p)       # [Titel](https://…) -> Titel
+        p = _re.sub(r"[ \t]*\[(?:cite:?\s*)?\d+(?:\s*[,–-]\s*\d+)*\]", "", p)  # [1], [2, 3], [cite: 4]
+        p = _re.sub(r"[ \t]*\(\s*(?:quelle|source)\s*:[^)]*\)", "", p, flags=_re.I)
+        parts[i] = p
+    out = "".join(parts)
+    return _re.sub(r"\n{3,}", "\n\n", out).rstrip() or text
+
+
+def _rules_src_off(asked: str) -> bool:
+    return rules_flag("ohne_quellen") and not _R_ASK_SRC.search(asked or "")
+
+
+def rules_apply_show(show: dict | None, asked: str) -> dict | None:
+    if not show or not isinstance(show, dict) or not _rules_src_off(asked):
+        return show
+    show.pop("links", None)
+    for k in ("text", "say"):
+        if isinstance(show.get(k), str):
+            show[k] = rules_strip_sources(show[k])
+    return show
+
+
+def rules_apply_text(text: str, asked: str) -> str:
+    return rules_strip_sources(text) if isinstance(text, str) and _rules_src_off(asked) else text
+
+
+# Jede Antwort im Gespräch: Regeln stehen im System-Prompt
+_rules_prev_chat_system_prompt = chat_system_prompt
+
+
+def chat_system_prompt() -> str:  # noqa: F811
+    base = _rules_prev_chat_system_prompt()
+    rp = rules_prompt()
+    return base + ("\n\n" + rp if rp else "")
+
+
+# Websuche (Gespräch, Anzeige-Fenster, Werkzeug): Regeln in den Auftrag, Quellen raus, wenn so angewiesen
+_rules_prev_web_search = web_search
+
+
+async def web_search(query: str, fmt: str = "") -> dict | None:  # noqa: F811
+    rp = rules_prompt()
+    if rp and fmt:
+        fmt = fmt + "\n\n" + rp
+    elif rp:
+        query = query + "\n\n" + rp
+    r = await _rules_prev_web_search(query, fmt)
+    if r and _rules_src_off(query.split("\n\n")[0]):
+        r = {**r, "text": rules_strip_sources(r.get("text") or ""), "sources": []}
+    return r
+
+
+# Anzeige-Fenster: Regeln durchsetzen, letzte Bitte je Gerät merken (für "immer noch …")
+_rules_prev_show_make = show_make
+
+
+async def show_make(text: str, dev: str, prev: dict | None = None) -> dict | None:  # noqa: F811
+    show = await _rules_prev_show_make(text, dev, prev)
+    if show:
+        _rules_last_show[dev] = {"text": text, "ts": time.time(), "title": str(show.get("title") or "")[:80]}
+    return rules_apply_show(show, text)
+
+
+# Gesprächsantworten (gestreamt, mit Werkzeugen): Regeln am Ende noch einmal durchsetzen
+_rules_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811
+    asked = str(ctx.get("text") or "")
+    async for ev in _rules_prev_agent_events(convo, ctx, stream):
+        if ev.get("t") == "done":
+            _rules_last_chat[ctx.get("dev", "?")] = time.time()
+            for k in ("text", "say"):
+                if isinstance(ev.get(k), str):
+                    new = rules_apply_text(ev[k], asked)
+                    if new != ev[k]:
+                        ev = {**ev, k: new, "replace": True}
+            show = ((ev.get("client") or {}).get("show")) if isinstance(ev.get("client"), dict) else None
+            if show:
+                rules_apply_show(show, asked)
+        yield ev
+
+
+async def _rules_redo_show(dev: str, why: str) -> dict | None:
+    """Letztes Anzeige-Fenster dieses Geräts neu und mit allen Regeln zeigen (statt den Inhalt in den Chat zu schreiben)."""
+    last = _rules_last_show.get(dev)
+    if not last or time.time() - last["ts"] > RULES_REDO_MIN * 60:
+        return None
+    if _rules_last_chat.get(dev, 0) > last["ts"] + 1:  # danach kam schon eine normale Antwort: Beschwerde gilt der
+        return None
+    try:
+        show = await show_make(last["text"], dev)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anzeige neu: {exc}", flush=True)
+        show = None
+    if not show:
+        return None
+    show.pop("say", None)
+    say = f"Verzeihung, {USER_TITLE}. {why} Ich habe es neu angezeigt."
+    event(f"Anzeige neu nach Korrektur: {str(show.get('title'))[:80]}")
+    return {"handled": True, "say": say, "display": say, "show": show}
+
+
+def _rules_say_list() -> str:
+    rows = rules_all()
+    if not rows:
+        return f"Sie haben mir noch keine festen Anweisungen gegeben, {USER_TITLE}."
+    items = "; ".join(r["text"].rstrip(".") + (f" (außer: {r['ausnahme']})" if r.get("ausnahme") else "") for r in rows[:12])
+    return f"Ich halte mich an {len(rows)} feste {'Anweisung' if len(rows) == 1 else 'Anweisungen'}, {USER_TITLE}: {items}."
+
+
+_rules_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - feste Anweisungen gehen allen anderen Befehlen vor
+    low = (text or "").lower().strip()
+    if PREFS_UPSTREAM or not low or _listen_active(dev):
+        return await _rules_prev_phase2(text, dev)
+    p = _pending.get(dev)
+    if p and time.time() - p["ts"] < 180 and (_YES.search(low) or _NO.search(low)):
+        return await _rules_prev_phase2(text, dev)
+    try:
+        # Anweisungen auflisten / aufheben
+        if _R_RULES_LIST.search(low) and not _R_RULE_ALWAYS.search(low.replace("immer noch", "")):
+            s = _rules_say_list()
+            return {"handled": True, "say": s, "display": s}
+        # Beschwerde über das gerade Gezeigte ("Immer noch Quellen drin")
+        if _R_STILL.search(low) and _R_STILL_WHAT.search(low) and not low.endswith("?"):
+            flags = []
+            if _R_FLAG_SRC.search(low):
+                flags = ["ohne_quellen"]
+                if not rules_flag("ohne_quellen"):
+                    rules_add("Nenne keine Quellen und zeig keine Quellen-Links, außer der Nutzer fragt ausdrücklich danach.",
+                              text, "wenn der Nutzer ausdrücklich nach Quellen fragt", flags, dev)
+            if flags or rules_all():
+                why = "Die Quellen sind jetzt weg." if flags else "Ich halte mich jetzt an Ihre Anweisungen."
+                r = await _rules_redo_show(dev, why)
+                if r:
+                    return r
+                if flags:
+                    s = f"Verzeihung, {USER_TITLE}. Ab jetzt ohne Quellen, in jeder Antwort und jedem Fenster, außer Sie fragen danach."
+                    return {"handled": True, "say": s, "display": s}
+        if _R_RULES_OFF.search(low) and (rules_all() and (_re.search(r"\b(anweisung|regel)", low) or _R_FLAG_SRC.search(low))):
+            hits = rules_off(text)
+            if hits:
+                s = f"Erledigt, {USER_TITLE}. Aufgehoben: " + "; ".join(r["text"].rstrip(".") for r in hits) + "."
+            else:
+                s = f"Dazu habe ich keine feste Anweisung gefunden, {USER_TITLE}. " + _rules_say_list()
+            return {"handled": True, "say": s, "display": s}
+        # Neue Dauer-Anweisung
+        if _R_RULE_ALWAYS.search(low) and _R_RULE_ASK.search(low) and not _R_RULE_NOT.search(low) and not low.endswith("?") \
+                and not _re.search(r"\b(immer ?noch|noch immer)\b", low):
+            parsed = await _rules_parse(text)
+            if parsed:
+                r = rules_add(parsed["regel"], text, parsed.get("ausnahme", ""), dev=dev)
+                s = f"Verstanden, {USER_TITLE}. Das gilt ab jetzt immer, auf allen Geräten: {r['text'].rstrip('.')}."
+                if r.get("ausnahme"):
+                    s += f" Ausnahme: {r['ausnahme'].rstrip('.')}."
+                # Gilt die Regel für das Fenster, das gerade offen ist? Dann gleich richtig neu zeigen.
+                if r.get("flags"):
+                    redo = await _rules_redo_show(dev, "")
+                    if redo:
+                        redo["say"] = redo["display"] = s + " Ich habe das Fenster gleich neu angezeigt."
+                        return redo
+                return {"handled": True, "say": s, "display": s}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Feste Anweisungen: {exc}", flush=True)
+    return await _rules_prev_phase2(text, dev)
+
+
+@app.get("/j/rules")
+async def rules_api_get():
+    return {"rules": rules_all(active_only=False)}
+
+
+
 # Seiten, die nach der Weltblick-Auffangseite angelegt wurden (Filme & Serien, WeatherNow …), davor einsortieren,
 # sonst antwortet GET mit 404. Steht am Dateiende, damit es alle späteren Abschnitte erfasst.
 _fb_i = _wk_fallback_index()
