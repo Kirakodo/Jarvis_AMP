@@ -10427,6 +10427,7 @@ tryIntent = async function (text, full) {
     if (Array.isArray(j.set) && typeof VSET !== "undefined") VSET.apply(j.set);
     if (j.hud_preset && window.DS) setTimeout(() => DS.loadPreset(j.hud_preset), 1500);
     if (j.hud) HUDCMD.run(j.hud);
+    if (j.app_update && typeof APPUPD !== "undefined") APPUPD.voice(j.app_update);
     if (j.briefing) { const b = await fetchBriefing(); j.say = b || "Das Briefing ist gerade nicht verfügbar."; j.display = j.say; }
     poll(); if (j.confirm === undefined) CONFIRM.hide();
     return full ? j : (j.say || "Erledigt.");
@@ -13523,20 +13524,55 @@ const APPUPD = (() => {
     const ub = $("#upd-box");
     if (ub && !ub.querySelector(".app-upd-line")) { const d = document.createElement("div"); d.className = "app-upd-line"; ub.after(d); }
     const line = document.querySelector(".app-upd-line");
-    if (line) line.innerHTML = on ? `<span class="warn">App: neue Version <b>${escapeHtml(info.version)}</b> verfügbar</span> (installiert: <b>${escapeHtml(have)}</b>) <button class="small-btn" data-act="app-upd-load">Laden</button>`
-                                  : `<span class="hint">App: aktuell (<b>${escapeHtml(have)}</b>)</span>`;
+    const auto = inApp() ? !!st().auto : false;
+    const autoBtn = inApp() ? ` <label class="hint" style="white-space:nowrap"><input type="checkbox" data-act="app-upd-auto"${auto ? " checked" : ""}> automatisch installieren</label>` : "";
+    if (line) line.innerHTML = (on ? `<span class="warn">App: neue Version <b>${escapeHtml(info.version)}</b> verfügbar</span> (installiert: <b>${escapeHtml(have)}</b>) <button class="small-btn" data-act="app-upd-load">${inApp() ? "Installieren" : "Laden"}</button>`
+                                   : `<span class="hint">App: aktuell (<b>${escapeHtml(have)}</b>)</span>`) + autoBtn;
+    if (on && inApp()) { $("#app-upd-go").textContent = "Installieren"; watch(); }
     const inf = $("#m-sheet-info"); if (inf) inf.dataset.appUpd = on ? info.version : "";
   }
-  function go() { if (!info) return; try { JarvisApp.openExternal(info.url); } catch { location.href = info.url; } }
+  const inApp = () => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 9); } catch { return false; } };
+  const st = () => { try { return JSON.parse(JarvisApp.updateState()); } catch { return {}; } };
+  let watching = 0;
+  /* Fortschritt der Installation oben in der Leiste zeigen (Laden 0–100 %, Installieren, Bestätigen, Fehler) */
+  function watch() {
+    clearTimeout(watching);
+    const s = st(), box = $("#app-upd"), t = $("#app-upd-t"), b = $("#app-upd-go");
+    const run = s.state === "laden" || s.state === "installieren";
+    if (s.state === "laden") t.textContent = `App-Update wird geladen … ${s.pct || 0} %`;
+    else if (s.state === "installieren") t.textContent = "App-Update wird installiert …";
+    else if (s.state === "bestaetigen") t.textContent = "Bitte bei Android auf „Aktualisieren“ tippen";
+    else if (s.state === "fehler") t.textContent = s.msg || "App-Update ging nicht";
+    else if (s.state === "aktuell") t.textContent = s.msg || "App ist aktuell";
+    b.textContent = s.state === "fehler" ? "Nochmal" : "Installieren";
+    b.disabled = run;
+    if (s.state && s.state !== "idle") box.hidden = false;
+    if (run || s.state === "bestaetigen") watching = setTimeout(watch, 700);
+  }
+  function go() {
+    if (!info) return;
+    if (inApp()) { try { JarvisApp.installUpdate(info.url, info.version || ""); } catch {} $("#app-upd").hidden = false; setTimeout(watch, 300); return; }
+    try { JarvisApp.openExternal(info.url); } catch { location.href = info.url; }
+  }
+  /* per Sprache: „Installier das App-Update“, „App-Updates automatisch an/aus“ */
+  function voice(a) {
+    if (!inApp()) return false;
+    if (a === "auto_an" || a === "auto_aus") { try { JarvisApp.setAutoUpdate(a === "auto_an"); } catch {} check(false); return true; }
+    if (info && info.available) go(); else check(true).then(() => { if (info && info.available) go(); });
+    return true;
+  }
   $("#app-upd-go").onclick = go;
   $("#app-upd-x").onclick = () => { if (info) localStorage.setItem(KEY, info.version); $("#app-upd").hidden = true; };
   document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-act='app-upd-load']")) { e.stopPropagation(); go(); } }, true);
+  document.addEventListener("change", e => { if (e.target && e.target.dataset && e.target.dataset.act === "app-upd-auto") { try { JarvisApp.setAutoUpdate(e.target.checked); } catch {} } });
   setTimeout(() => check(false), 4000);
   setInterval(() => check(false), 30 * 60 * 1000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) check(false); });
   const uc = $("#btn-update-check"); if (uc) uc.addEventListener("click", () => check(true));
-  return { check };
+  return { check, voice };
 })();
+/* Werkzeug app_update (per Sprache) -> hier in der App ausführen */
+{ const _cl2 = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl2(c); if (c && c.app_update) APPUPD.voice(c.app_update); }; }
 </script>
 </body>
 

@@ -80,23 +80,32 @@ public class PushJob extends JobService {
         if (u.code != 200) return;
         JSONObject j = new JSONObject(u.body);
         String v = j.optString("version", "");
-        if (!j.optBoolean("available", false) || !j.optBoolean("notify", true) || v.isEmpty()) return;
+        if (!j.optBoolean("available", false) || v.isEmpty()) return;
+        if (!j.optBoolean("notify", true) && !Updater.auto(c)) return;  // Update-Meldungen aus und kein Auto-Update
         if (v.equals(Pin.prefs(c).getString("updNotified", ""))) return;
         Pin.prefs(c).edit().putString("updNotified", v).apply();
-        String url = j.optString("url", "");
+        offer(c, j.optString("url", ""), v, true);
+    }
+
+    /** Neue Version: automatisch laden + installieren (Standard) oder Hinweis „Tippen installiert“. */
+    static void offer(Context c, String url, String v, boolean blocking) {
+        if (Updater.auto(c)) {
+            if (blocking) Updater.run(c, url, v, true);   // im Job: warten, sonst beendet Android den Prozess zu früh
+            else Updater.start(c, url, v, true);
+            return;
+        }
         Push.channels(c);
-        PendingIntent open = PendingIntent.getActivity(c, 4712, new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        c.getSystemService(NotificationManager.class).notify(4712, new Notification.Builder(c, "p_update")
+        PendingIntent inst = Updater.installIntent(c, v);
+        c.getSystemService(NotificationManager.class).notify(Updater.NID, new Notification.Builder(c, "p_update")
                 .setSmallIcon(R.drawable.ic_stat_jarvis)
                 .setColor(Push.ACCENT)
                 .setContentTitle("App-Update " + v)
-                .setContentText("Neue Jarvis-App ist da. Tippen lädt sie herunter.")
+                .setContentText("Neue Jarvis-App ist da. Tippen installiert sie.")
                 .setSubText("Jarvis")
                 .setAutoCancel(true)
-                .setContentIntent(open)
+                .setContentIntent(inst)
                 .setCategory(Notification.CATEGORY_STATUS)
-                .addAction(new Notification.Action.Builder(Icon.createWithResource(c, R.drawable.w_open), "Laden", open).build())
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(c, R.drawable.w_open), "Installieren", inst).build())
                 .build());
     }
 }

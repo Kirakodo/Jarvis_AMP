@@ -129,7 +129,14 @@ final class Push {
         int id = idOf(it);
         if ("update".equals(kind)) {
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("Jarvis-App (\\d+\\.\\d+\\.\\d+)").matcher(text);
-            if (m.find()) Pin.prefs(c).edit().putString("updNotified", m.group(1)).apply();
+            if (m.find()) {
+                String v = m.group(1);
+                boolean newer = !v.equals(BuildConfigLite.version(c)) && !v.equals(Pin.prefs(c).getString("updNotified", ""));
+                Pin.prefs(c).edit().putString("updNotified", v).apply();
+                // App-Update gleich in der App laden + installieren (oder Hinweis „Tippen installiert“)
+                if (newer) PushJob.offer(c, url, v, false);
+                return;
+            }
         }
 
         Intent openI = url.startsWith("https://") || url.startsWith("http://")
