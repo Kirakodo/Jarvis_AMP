@@ -134,6 +134,7 @@
         <!-- Eigener Befehl aus dem Kurzbefehle-Widget: läuft im Hintergrund -->
         <receiver android:name=".Widgets$Command" android:exported="false" />
         <receiver android:name=".PushReply" android:exported="false" />
+        <receiver android:name=".PushAction" android:exported="false" />
         <!-- App-Update: Antwort des Paket-Installers, "Nochmal"/"Installieren" aus Benachrichtigungen -->
         <receiver android:name=".Updater$Status" android:exported="false" />
         <!-- Unsichtbar: holt Benachrichtigungen und prüft auf App-Updates, auch wenn die App zu ist -->

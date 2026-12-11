@@ -4381,6 +4381,7 @@ function msgEl(m) {
   el.querySelector(".content").innerHTML = m.role === "user" ? escapeHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
   if (m.files && m.files.length) el.querySelector(".content").insertAdjacentHTML("beforeend", `<div class="att-hint">📎 ${m.files.map(f => escapeHtml(f.name)).join(", ")}</div>`);
   if (m.task && typeof THOUGHTS !== "undefined") el.insertBefore(THOUGHTS.box(m.task, false), el.firstChild);
+  if (m.pacts && m.pacts.length && window.PUSHACTS) el.querySelector(".content").appendChild(PUSHACTS(m));
   el._msg = m; return el;
 }
 /* Chat-Vollbild: leere Unterhaltung -> Jarvis-Kern und Begrüßung in der Mitte */
@@ -6080,7 +6081,7 @@ if (CHAT_ONLY_START && document.body.classList.contains("mobile")) {
   const domReady = new Promise(r => document.readyState === "loading" ? addEventListener("DOMContentLoaded", r, { once: true }) : r());
   window.CO_READY = Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
 }
-if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask", "solo"].includes(k))) {
+if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask", "solo", "push"].includes(k))) {
   window.history.replaceState(null, "", "/");
   setTimeout(() => {
     const act = START.get("act");
@@ -6090,6 +6091,7 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
     else if (act === "cam") { setMobileTab("tiles"); startMedia("cam"); }  // Widget "Kamera"
     else if (act === "chatonly") { $("#co-live")?.classList.toggle("on", !!wake.on); }  // Widget "Chat": schon beim Laden umgeschaltet (s. u.)
     if (START.get("run") && typeof runAct === "function") runAct(START.get("run"));  // Widget-Knopf: Funktion aus ACTS
+    if (START.get("push") && window.CO_READY) window.CO_READY.then(() => window.PUSHOPEN && PUSHOPEN(START.get("push")));  // Push-Meldung angetippt
     if (START.get("ask") && window.CO_READY) window.CO_READY.then(() => send(START.get("ask")));  // eigener Befehl: erst neue Unterhaltung, dann fragen
     else if (START.get("ask")) { setMobileTab("chat"); send(START.get("ask")); }  // Widget: Frage direkt stellen
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
@@ -6171,14 +6173,15 @@ window.jarvisBack = () => {
    Gibt 0 zurück, wenn die App doch neu laden soll (andere Aufrufe). */
 window.jarvisOpen = qs => {
   const q = new URLSearchParams(String(qs || "").replace(/^[^?]*\?/, "")), act = q.get("act");
-  const known = ["tab", "act", "doc", "text", "shared", "run", "ask", "solo"].filter(k => q.has(k));
+  const known = ["tab", "act", "doc", "text", "shared", "run", "ask", "solo", "push"].filter(k => q.has(k));
   if (q.get("solo") && typeof SOLO !== "undefined") return SOLO.open(q.get("solo")) ? 1 : 0;  // eigener Startbildschirm (Zuhören, Kamera …)
-  if (["chatonly", "type"].includes(act) && known.every(k => k === "tab" || k === "act" || k === "ask")) {
+  if (["chatonly", "type"].includes(act) && known.every(k => k === "tab" || k === "act" || k === "ask" || k === "push")) {
     if (typeof SOLO !== "undefined") SOLO.close(true);
     if (typeof SHOW !== "undefined") SHOW.minAll();  // offene Fenster nicht über dem Startbildschirm
     if (typeof CONV !== "undefined" && CONV.show) CONV.show(false);
     setMobileTab("chat"); document.body.classList.add("chatonly"); CONV.fresh();
     $("#co-live")?.classList.toggle("on", !!wake.on);
+    if (q.get("push") && window.PUSHOPEN) PUSHOPEN(q.get("push"));  // Push-Meldung angetippt: steht im Chat
     if (q.get("ask")) send(q.get("ask"));  // eigener Befehl aus dem Widget
     else if (act === "type") setTimeout(() => $("#input")?.focus(), 80);  // Tippen: gleich mit Tastatur
     return 1;
@@ -13721,6 +13724,12 @@ new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mi
     background: rgba(5,11,20,.94); border: 1px solid var(--accent); border-radius: 999px; padding: 6px 8px 6px 14px; font: 500 13px var(--mono, monospace); color: var(--accent);
     box-shadow: 0 0 18px rgba(63,212,255,.25); max-width: calc(100vw - 24px); }
   #app-upd[hidden] { display: none; }
+  .push-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .push-act { border: 1px solid var(--line, rgba(63,212,255,.35)); background: rgba(63,212,255,.06); color: var(--text, #e6f6ff); border-radius: 999px;
+    padding: 8px 16px; font: 500 14px var(--font, inherit); cursor: pointer; }
+  .push-act.do { border-color: var(--accent, #3FD4FF); color: var(--accent, #3FD4FF); background: rgba(63,212,255,.12); }
+  .push-act.done { opacity: .45; cursor: default; }
+  .push-act.done::before { content: "✓ "; }
   #app-upd .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn, #ffb547); box-shadow: 0 0 8px var(--warn, #ffb547); flex: none; }
   #app-upd span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #app-upd button { border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 999px; padding: 3px 10px; font: inherit; cursor: pointer; }
@@ -13775,6 +13784,41 @@ const PUSHSET = (() => {
   if (app(8)) { const b = $("#push-android"); if (b) b.hidden = false; }
   return { load, app };
 })();
+
+/* Push-Meldung angetippt (?act=chatonly&push=<id>): Chat-Vollbild, die Meldung steht als Jarvis-Nachricht oben,
+   darunter kann man direkt antworten (Jarvis kennt die Meldung dann als Gesprächsverlauf). */
+window.PUSHOPEN = async id => {
+  let it = null;
+  try { it = ((await (await fetch("/j/push/list", { cache: "no-store" })).json()).items || []).find(x => String(x.id) === String(id)); } catch {}
+  if (!it) { toast("Die Meldung ist nicht mehr da"); return; }
+  if (history.some(m => m.push === it.id)) return;
+  const when = new Date(it.t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  history.push({ role: "assistant", push: it.id, time: when, pacts: it.actions || [], pdone: Object.keys(it.done || {}).map(Number),
+                 content: `**${it.title}**\n\n${it.text}` + (it.url && !(it.actions || []).some(a => a.url) ? `\n\n${it.url}` : "") });
+  saveHistory(); renderMessages();
+};
+/* Knöpfe unter einer Meldung im Chat: z. B. „Mergen“ (führt Jarvis sofort aus), „Zusammenfassen“ (fragt Jarvis), „Ansehen“ (Link) */
+window.PUSHACTS = m => {
+  const row = document.createElement("div"); row.className = "push-acts";
+  m.pacts.forEach((a, i) => {
+    const b = document.createElement("button"); b.className = "push-act" + (a.tool ? " do" : ""); b.textContent = a.l;
+    if ((m.pdone || []).includes(i)) { b.disabled = true; b.classList.add("done"); }
+    b.onclick = async e => {
+      e.stopPropagation(); if (b.disabled) return;
+      if (a.ask) { send(a.ask); return; }
+      if (a.url) { try { JarvisApp.openExternal(a.url); } catch { window.open(a.url, "_blank", "noopener"); } return; }
+      b.disabled = true; const old = b.textContent; b.textContent = old + " …";
+      let j = null; try { j = await (await jpost("/j/push/act", { id: m.push, i })).json(); } catch {}
+      if (!j) { b.disabled = false; b.textContent = old; toast("Server nicht erreichbar"); return; }
+      b.textContent = old;
+      if (j.ok) { m.pdone = [...(m.pdone || []), i]; sfx("confirm"); } else b.disabled = false;
+      history.push({ role: "assistant", content: j.text || (j.ok ? "Erledigt." : "Ging nicht."), error: !j.ok, time: nowTime() });
+      saveHistory(); renderMessages();
+    };
+    row.appendChild(b);
+  });
+  return row;
+};
 
 /* App-Update: in der Android-App oben eine Anzeige „Neue App-Version … · Laden“ (einmal je Version wegklickbar),
    dazu ein Hinweis im Menü „Mehr“ und im Update-Kasten der Einstellungen. */
