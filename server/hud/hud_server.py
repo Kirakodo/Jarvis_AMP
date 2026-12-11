@@ -15857,6 +15857,58 @@ async def hud_theme_put(request: Request):
     return JSONResponse({"ok": True, **v})
 
 
+# ---------------- Einstellungen fuer alle Geraete ----------------
+# Der Reiter "Alle Geraete" im Einstellungen-Fenster: diese Werte gelten auf jedem Geraet gleich
+# (Wachwort, Begruessung, Ruhezeit, Wetter-Stadt ...). Alles andere bleibt je Geraet (data/devices/<id>.json).
+_HUD_SHARED_KEY = "hud_shared"
+_HUD_SHARED_TIME = _re.compile(r"(?:[01]?\d|2[0-3]):[0-5]\d")
+
+
+def _hud_shared_clean(vals: dict) -> dict:
+    out: dict = {}
+    if not isinstance(vals, dict):
+        return out
+    if isinstance(vals.get("wakeWord"), str):
+        out["wakeWord"] = vals["wakeWord"].strip()[:30]
+    if vals.get("greet") in ("tageszeit", "immer", "aus"):
+        out["greet"] = vals["greet"]
+    if isinstance(vals.get("followup"), (int, float)) and not isinstance(vals.get("followup"), bool):
+        out["followup"] = max(0, min(20, int(vals["followup"])))
+    for k in ("barge", "bargeWake"):
+        if isinstance(vals.get(k), bool):
+            out[k] = vals[k]
+    for k in ("quietFrom", "quietTo"):
+        v = vals.get(k)
+        if isinstance(v, str) and (v.strip() == "" or _HUD_SHARED_TIME.fullmatch(v.strip())):
+            out[k] = v.strip()
+    if isinstance(vals.get("city"), str):
+        out["city"] = vals["city"].strip()[:60]
+    wx = vals.get("wx")
+    if isinstance(wx, dict):
+        out["wx"] = {k: bool(wx[k]) for k in ("forecast", "radar", "warn") if isinstance(wx.get(k), bool)}
+    return out
+
+
+@app.get("/j/hud/shared")
+async def hud_shared_get():
+    v = _kv_get(_HUD_SHARED_KEY, {}) or {}
+    return JSONResponse(v if isinstance(v, dict) else {})
+
+
+@app.put("/j/hud/shared")
+async def hud_shared_put(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    cur = _kv_get(_HUD_SHARED_KEY, {}) or {}
+    vals = dict(cur.get("vals") or {}) if isinstance(cur, dict) else {}
+    vals.update(_hud_shared_clean((b or {}).get("vals") or {}))
+    v = {"vals": vals, "ts": int(time.time() * 1000), "device": request.headers.get("x-jarvis-device", "")[:60]}
+    _kv_set(_HUD_SHARED_KEY, v)
+    return JSONResponse({"ok": True, **v})
+
+
 # ---------------- HUD-Designer: Vorlagen fuer alle Geraete ----------------
 _HUD_PRESET_KEY = "hud_presets"
 
