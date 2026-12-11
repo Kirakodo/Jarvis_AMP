@@ -969,6 +969,13 @@ Verlauf, das Gerät bekommt sie beim nächsten Verbinden nachgereicht („Antwor
 weg, kommt eine kurze Push-Nachricht. Der Stopp-Knopf beendet die Antwort dagegen wirklich. Technik:
 `/j/chat/late` (abholen), `/j/chat/stop`.
 
+**Weiter fragen, während Jarvis arbeitet.** Jarvis ist noch beschäftigt (z. B. „Spricht mit Home Assistant…“)? Einfach
+die nächste Frage tippen oder sagen. Steht Text im Eingabefeld, wird der Stopp-Knopf wieder zum Senden-Knopf. Die
+laufende Aktion läuft dann als Gedanke weiter (im Chat steht „⏳ … läuft als Gedanke weiter“), die neue Frage wird
+sofort beantwortet. Ist der Gedanke fertig, kommt seine Antwort unten in den Chat, mit der Überschrift
+„Zu „…“:“. Per Sprache geht das mit dem Wachwort („Jarvis, …“), im Sprach-Gespräch auch ohne. Stoppen: Stopp-Knopf bei
+leerem Feld, „Stopp“ tippen oder sagen. Technik: `/j/chat/detach`, Ereignis `detached` im Stream.
+
 **Alles, was Jarvis von selbst tut, steht auch dort** (markiert mit „⚙ von selbst“): 3D-Modell bauen (mit Fortschritt
 Fotos vorbereiten → Modell bauen → druckfertig machen), Dateien und Links einlesen, Lernläufe (Gedächtnis ordnen,
 aus Kalender/Home Assistant lernen), Tagebuch, neue Mails prüfen, Home-Assistant-Gewohnheiten, Zuhör-Auswertung,
