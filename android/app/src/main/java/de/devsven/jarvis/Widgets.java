@@ -39,7 +39,7 @@ public final class Widgets {
 
     // ---------- Arten ----------
     static final String KLEIN = "klein", LEISTE = "leiste", BEFEHLE = "befehle", WETTER = "wetter", TERMINE = "termine",
-            AUFGABEN = "aufgaben", SERVER = "server", ANTWORT = "antwort";
+            AUFGABEN = "aufgaben", SERVER = "server", ANTWORT = "antwort", AMP = "amp", ROOTSRV = "rootserver";
 
     public abstract static class Base extends AppWidgetProvider {
         abstract String kind();
@@ -71,8 +71,10 @@ public final class Widgets {
     public static class Aufgaben extends Base { @Override String kind() { return AUFGABEN; } }
     public static class Server extends Base { @Override String kind() { return SERVER; } }
     public static class Antwort extends Base { @Override String kind() { return ANTWORT; } }
+    public static class Amp extends Base { @Override String kind() { return AMP; } }
+    public static class RootServer extends Base { @Override String kind() { return ROOTSRV; } }
 
-    static final Class<?>[] ALL = {Klein.class, Leiste.class, Befehle.class, Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class};
+    static final Class<?>[] ALL = {Klein.class, Leiste.class, Befehle.class, Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class, Amp.class, RootServer.class};
 
     static String kindOf(Context c, int id) {
         android.appwidget.AppWidgetProviderInfo info = AppWidgetManager.getInstance(c).getAppWidgetInfo(id);
@@ -510,6 +512,38 @@ public final class Widgets {
                     }
                 }
                 v.setOnClickPendingIntent(R.id.w_click, recheck(c));
+                return v;
+            }
+            case AMP:
+            case ROOTSRV: {
+                // AMP-Instanzen bzw. eigene Root-Server: je Zeile Punkt (grün/rot) + Name · Zustand
+                boolean amp = AMP.equals(kind);
+                v = new RemoteViews(pkg, R.layout.widget_aufgaben);
+                frame(v, c, id);
+                JSONArray l = d.optJSONArray(amp ? "amp" : "rootserver");
+                int on = 0;
+                if (l != null) for (int i = 0; i < l.length(); i++) if (l.optJSONObject(i) != null && l.optJSONObject(i).optBoolean("ok")) on++;
+                head(v, c, id, amp ? "AMP" : "ROOT-SERVER", l == null || l.length() == 0 ? "" : on + "/" + l.length() + (amp ? " laufen" : " online"));
+                int n = Math.min(count(c, id), ROWS.length), shown = 0;
+                for (int i = 0; i < ROWS.length; i++) {
+                    JSONObject o = l == null || i >= l.length() || i >= n ? null : l.optJSONObject(i);
+                    if (o == null) { v.setViewVisibility(ROWS[i][0], View.GONE); continue; }
+                    v.setViewVisibility(ROWS[i][0], View.VISIBLE);
+                    boolean ok = o.optBoolean("ok");
+                    v.setTextViewText(ROWS[i][1], "● " + o.optString("name"));
+                    v.setTextColor(ROWS[i][1], ok ? acc : RED);
+                    v.setTextViewText(ROWS[i][2], o.optString("txt"));
+                    shown++;
+                }
+                String empty = "";
+                if (shown == 0) {
+                    if (d.length() == 0) empty = stateText(c, st);
+                    else if (l == null) empty = amp ? "AMP-Steuerung nicht eingerichtet (Einstellungen → Verbindungen)" : "Noch kein Root-Server eingetragen";
+                    else empty = amp ? "Keine Instanzen" : "Noch kein Root-Server eingetragen";
+                }
+                v.setViewVisibility(R.id.w_empty, empty.isEmpty() ? View.GONE : View.VISIBLE);
+                v.setTextViewText(R.id.w_empty, empty);
+                v.setOnClickPendingIntent(R.id.w_click, open(c, amp ? "w_amp" : "w_rootsrv", "/?run=" + (amp ? "amp" : "rootsrv")));
                 return v;
             }
             case ANTWORT: {

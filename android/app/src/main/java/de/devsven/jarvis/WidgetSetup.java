@@ -95,7 +95,7 @@ public class WidgetSetup extends Activity {
             chips(new String[]{"An", "Aus"}, title ? 0 : 1, i -> title = i == 0);
             section("Rand");
             chips(new String[]{"An", "Aus"}, border ? 0 : 1, i -> border = i == 0);
-            if (kind.equals(Widgets.TERMINE) || kind.equals(Widgets.AUFGABEN)) {
+            if (kind.equals(Widgets.TERMINE) || kind.equals(Widgets.AUFGABEN) || kind.equals(Widgets.AMP) || kind.equals(Widgets.ROOTSRV)) {
                 section("Einträge");
                 String[] n = {"2", "3", "4", "5"};
                 chips(n, Math.max(0, Math.min(3, count - 2)), i -> count = i + 2);
@@ -155,7 +155,8 @@ public class WidgetSetup extends Activity {
     }
 
     private static boolean isData(String k) {
-        return k.equals(Widgets.WETTER) || k.equals(Widgets.TERMINE) || k.equals(Widgets.AUFGABEN) || k.equals(Widgets.SERVER) || k.equals(Widgets.ANTWORT);
+        return k.equals(Widgets.WETTER) || k.equals(Widgets.TERMINE) || k.equals(Widgets.AUFGABEN) || k.equals(Widgets.SERVER) || k.equals(Widgets.ANTWORT)
+                || k.equals(Widgets.AMP) || k.equals(Widgets.ROOTSRV);
     }
 
     private static String name(String k) {
@@ -168,6 +169,8 @@ public class WidgetSetup extends Activity {
             case Widgets.AUFGABEN: return "Aufgaben";
             case Widgets.SERVER: return "Server";
             case Widgets.ANTWORT: return "Antwort";
+            case Widgets.AMP: return "AMP-Instanzen";
+            case Widgets.ROOTSRV: return "Root-Server";
             default: return k;
         }
     }

@@ -2680,6 +2680,10 @@ async def widget_data(events: int = 5, tasks: int = 5):
         out["last"] = {"answer": a["content"][:600], "question": (q or {}).get("content", "")[:200], "ts": a["ts"]} if a else None
     except Exception:  # noqa: BLE001
         out["last"] = None
+    try:
+        await _widget_more(out)
+    except Exception:  # noqa: BLE001
+        pass
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
@@ -18334,7 +18338,13 @@ async def _run_pending(p: dict):  # noqa: F811 - Werkzeug-Agent: nach "Ja" ausfu
         res = await tool_run(d["tool"], d["args"], d["ctx"], confirmed=True)
         if res.get("fehler"):
             return f"Das ging nicht, {USER_TITLE}: {res['fehler']}"
-        return d.get("done") or f"Erledigt, {USER_TITLE}."
+        done = d.get("done") or ""
+        if "{" in done:
+            try:
+                done = done.format(**{k: v for k, v in res.items() if isinstance(v, (str, int, float))})
+            except (KeyError, IndexError, ValueError):
+                done = str(res.get("meldung") or "")
+        return done or f"Erledigt, {USER_TITLE}."
     if p["kind"] == "agent2":
         d = p["data"]
         res = await tool_run(d["tool"], d["args"], d["ctx"], confirmed=True)
@@ -30609,6 +30619,1217 @@ async def _amp_con_gc() -> None:
 
 
 # =====================================================================
+# Root-Server in Jarvis (per SSH bespielen) + AMP-Erweiterungen:
+# alle Instanzen sichern, hängende Instanz/Panel per SSH hart beenden, Benutzer/Rollen/Rechte.
+# Root-Server: Einstellungen → Verbindungen → Root-Server, Fenster "Server", Kachel "Root-Server",
+# Handy-Widget, Sprache ("Wie geht es meinen Servern?"), AMP-Konsole ("server …").
+# SSH über asyncssh. Jarvis erzeugt einen eigenen Schlüssel (data/ssh/jarvis_ed25519); der öffentliche Teil
+# kommt einmal in ~/.ssh/authorized_keys (von Hand oder mit Passwort per Knopf). Host-Schlüssel: beim ersten
+# Verbinden gemerkt, danach geprüft (Schutz gegen fremde Server).
+# =====================================================================
+RS_MAX = 30
+_rs_state: dict[str, dict] = {}   # id -> letzter Status
+_rs_jobs: dict[str, dict] = {}    # Hintergrund-Skripte
+
+
+def _rs_list(s: dict | None = None) -> list[dict]:
+    raw = (s if s is not None else _secrets_load()).get("rootservers") or []
+    return [x for x in raw if isinstance(x, dict) and x.get("id") and x.get("host")][:RS_MAX]
+
+
+def _rs_public(x: dict) -> dict:
+    d = {k: v for k, v in x.items() if k != "password"}
+    d["has_password"] = bool(x.get("password"))
+    return d
+
+
+def _rs_clean(x: dict, old: dict | None) -> dict | None:
+    if not isinstance(x, dict) or not str(x.get("host") or "").strip():
+        return None
+    rid = str(x.get("id") or "")
+    if not _re.fullmatch(r"[a-z0-9]{4,16}", rid):
+        rid = _secrets.token_hex(4)
+    host = _re.sub(r"^[a-z]+://", "", str(x.get("host") or "").strip()).split("/")[0]
+    port = 22
+    m = _re.match(r"^(\[[^\]]+\]|[^:]+):(\d+)$", host)
+    if m:
+        host, port = m.group(1).strip("[]"), int(m.group(2))
+    try:
+        port = int(x.get("port") or port)
+    except (TypeError, ValueError):
+        port = 22
+    pw = str(x.get("password") or "")
+    if (not pw or pw.startswith("••")) and old and not x.get("clear_password"):
+        pw = old.get("password", "")
+    return {"id": rid, "name": (str(x.get("name") or "").strip() or host)[:60], "host": host[:200], "port": max(1, min(port, 65535)),
+            "user": (str(x.get("user") or "root").strip() or "root")[:60], "password": "" if pw.startswith("••") else pw[:300],
+            "amp": bool(x.get("amp")), "notiz": str(x.get("notiz") or "").strip()[:300], "tags": str(x.get("tags") or "").strip()[:120]}
+
+
+def _rs_key_path() -> Path:
+    return DATA_DIR / "ssh" / "jarvis_ed25519"
+
+
+def rs_key():
+    """Eigener SSH-Schlüssel von Jarvis (wird beim ersten Mal erzeugt)."""
+    import asyncssh
+    f = _rs_key_path()
+    if f.is_file():
+        return asyncssh.read_private_key(str(f))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    k = asyncssh.generate_private_key("ssh-ed25519", comment="jarvis@" + (_socket.gethostname() or "server"))
+    f.write_bytes(k.export_private_key())
+    os.chmod(f, 0o600)
+    f.with_suffix(".pub").write_bytes(k.export_public_key())
+    return k
+
+
+def rs_pubkey() -> str:
+    try:
+        return rs_key().export_public_key().decode().strip()
+    except ImportError:
+        return ""
+
+
+def _rs_find(name: str, lst: list[dict] | None = None) -> dict:
+    lst = lst if lst is not None else _rs_list()
+    if not lst:
+        raise AmpError("Noch kein Root-Server eingetragen (Einstellungen → Verbindungen → Root-Server oder „Füge Server … hinzu“).")
+    w = str(name or "").strip()
+    if not w and len(lst) == 1:
+        return lst[0]
+    for x in lst:
+        if w.lower() in (x["id"], x["name"].lower(), x["host"].lower()):
+            return x
+    k = _amp_key(w)
+    hit = [x for x in lst if len(k) >= 3 and (k in _amp_key(x["name"]) or k in _amp_key(x["host"]))]
+    if len(hit) == 1:
+        return hit[0]
+    raise AmpError(("Welcher Server? " if hit or not w else f"Kein Root-Server „{w}“. ") + "Vorhanden: " + ", ".join(x["name"] for x in (hit or lst)))
+
+
+async def _rs_connect(x: dict, password: str = ""):
+    try:
+        import asyncssh
+    except ImportError:
+        raise AmpError("SSH-Paket fehlt noch. Einmal in AMP „Update“ drücken (installiert asyncssh).") from None
+    known = _kv_get("rs_hostkeys", {}) or {}
+
+    class _C(asyncssh.SSHClient):
+        def validate_host_public_key(self, host, addr, port, key):
+            fp = key.get_fingerprint("sha256")
+            old = known.get(x["id"])
+            if old and old != fp:
+                raise AmpError(f"Achtung: Der Server {x['name']} hat einen anderen SSH-Schlüssel als beim ersten Mal ({fp}). "
+                               "Wenn du ihn neu installiert hast: in der Server-Liste „Schlüssel neu vertrauen“.")
+            if not old:
+                known[x["id"]] = fp
+                _kv_set("rs_hostkeys", known)
+            return True
+    try:
+        conn, _ = await asyncio.wait_for(asyncssh.create_connection(
+            _C, x["host"], port=int(x.get("port") or 22), username=x.get("user") or "root", known_hosts=([], [], []),
+            client_keys=[rs_key()], password=(password or x.get("password") or None), agent_path=None,
+            keepalive_interval=20, login_timeout=20), 30)
+        return conn
+    except AmpError:
+        raise
+    except asyncssh.PermissionDenied:
+        raise AmpError(f"{x['name']}: Anmeldung abgelehnt. Den Jarvis-Schlüssel auf dem Server eintragen (Fenster Server → Schlüssel) "
+                       "oder einmal das Passwort angeben.") from None
+    except (OSError, asyncio.TimeoutError, asyncssh.Error) as exc:
+        raise AmpError(f"{x['name']} ({x['host']}): keine SSH-Verbindung ({type(exc).__name__}: {str(exc)[:120]}).") from None
+
+
+def _rs_sudo(x: dict) -> str:
+    return "" if (x.get("user") or "root") == "root" else "sudo -n "
+
+
+async def rs_run(name: str, cmd: str, timeout: float = 120, stdin: str | None = None, as_root: bool = False) -> dict:
+    x = _rs_find(name) if not isinstance(name, dict) else name
+    conn = await _rs_connect(x)
+    try:
+        full = (_rs_sudo(x) + "bash -s" if stdin is not None and as_root else cmd if not as_root else _rs_sudo(x) + "bash -c " + _shq(cmd))
+        r = await asyncio.wait_for(conn.run(full, input=stdin, check=False), timeout)
+    except asyncio.TimeoutError:
+        raise AmpError(f"{x['name']}: Befehl läuft länger als {int(timeout)} s (abgebrochen). Lange Skripte im Hintergrund starten.") from None
+    finally:
+        conn.close()
+    out, err = str(r.stdout or ""), str(r.stderr or "")
+    return {"server": x["name"], "code": r.exit_status, "ausgabe": out[-20000:], "fehler": err[-4000:] if r.exit_status else err[-1500:]}
+
+
+def _shq(s: str) -> str:
+    return "'" + str(s).replace("'", "'\"'\"'") + "'"
+
+
+_RS_STATUS_SH = r"""
+. /etc/os-release 2>/dev/null
+echo "os=${PRETTY_NAME:-$(uname -s)}"
+echo "kernel=$(uname -r)"
+echo "host=$(hostname)"
+echo "uptime=$(cut -d. -f1 /proc/uptime 2>/dev/null)"
+echo "load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+echo "cores=$(nproc 2>/dev/null)"
+awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{print "ram_mb="int(t/1024); print "ram_free_mb="int(a/1024)}' /proc/meminfo 2>/dev/null
+df -P / 2>/dev/null | awk 'NR==2{print "disk_gb="int($2/1048576); print "disk_pct="int($5)}'
+head -1 /proc/stat | awk '{print "cpu1="$2+$3+$4+$6+$7+$8" "$5}'; sleep 0.5; head -1 /proc/stat | awk '{print "cpu2="$2+$3+$4+$6+$7+$8" "$5}'
+echo "ip=$(hostname -I 2>/dev/null | cut -d' ' -f1)"
+command -v docker >/dev/null && echo "docker=$(docker ps -q 2>/dev/null | wc -l)"
+command -v ampinstmgr >/dev/null && echo "amp=1"
+[ -f /var/run/reboot-required ] && echo "reboot=1"
+command -v apt-get >/dev/null && echo "updates=$(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -c '^Inst ')"
+"""
+
+
+async def rs_status(name) -> dict:
+    x = _rs_find(name) if not isinstance(name, dict) else name
+    t0 = time.time()
+    try:
+        r = await rs_run(x, "bash -s", 40, stdin=_RS_STATUS_SH)
+    except AmpError as exc:
+        st = {"id": x["id"], "name": x["name"], "host": x["host"], "online": False, "fehler": str(exc), "t": time.time()}
+        _rs_state[x["id"]] = st
+        return st
+    kv = dict(ln.split("=", 1) for ln in r["ausgabe"].splitlines() if "=" in ln)
+    cpu = None
+    try:
+        a, ia = map(int, kv["cpu1"].split())
+        b, ib = map(int, kv["cpu2"].split())
+        cpu = round(100 * (b - a) / max(1, (b - a) + (ib - ia)))
+    except (KeyError, ValueError):
+        pass
+    num = lambda k: int(kv[k]) if str(kv.get(k, "")).strip().isdigit() else None  # noqa: E731
+    ram, free = num("ram_mb"), num("ram_free_mb")
+    st = {"id": x["id"], "name": x["name"], "host": x["host"], "online": True, "ms": int((time.time() - t0) * 1000), "t": time.time(),
+          "os": kv.get("os", ""), "kernel": kv.get("kernel", ""), "hostname": kv.get("host", ""), "uptime_s": num("uptime"),
+          "load": kv.get("load", ""), "cores": num("cores"), "cpu": cpu, "ram_mb": ram,
+          "ram": round(100 * (ram - free) / ram) if ram and free is not None else None, "disk_gb": num("disk_gb"), "disk": num("disk_pct"),
+          "ip": kv.get("ip", ""), "docker": num("docker"), "amp": kv.get("amp") == "1", "neustart_noetig": kv.get("reboot") == "1",
+          "updates": num("updates")}
+    _rs_state[x["id"]] = st
+    return st
+
+
+async def rs_status_all() -> list[dict]:
+    lst = _rs_list()
+    return list(await asyncio.gather(*(rs_status(x) for x in lst))) if lst else []
+
+
+def _rs_say(st: dict) -> str:
+    if not st.get("online"):
+        return f"{st['name']} ist nicht erreichbar."
+    up = st.get("uptime_s") or 0
+    s = (f"{st['name']} läuft seit {up // 86400} Tagen" if up >= 86400 else f"{st['name']} läuft seit {up // 3600} Stunden" if up >= 3600
+         else f"{st['name']} läuft seit {max(1, up // 60)} Minuten")
+    bits = [f"CPU {st['cpu']} %" if st.get("cpu") is not None else "", f"RAM {st['ram']} %" if st.get("ram") is not None else "",
+            f"Platte {st['disk']} %" if st.get("disk") is not None else ""]
+    s += ": " + ", ".join(b for b in bits if b)
+    if st.get("updates"):
+        s += f", {st['updates']} Updates offen"
+    if st.get("neustart_noetig"):
+        s += ", Neustart nötig"
+    return s + "."
+
+
+async def rs_install_key(name: str, password: str) -> dict:
+    x = _rs_find(name)
+    pub = rs_pubkey()
+    if not pub:
+        raise AmpError("SSH-Paket fehlt (AMP-Update).")
+    conn = await _rs_connect(x, password)
+    try:
+        r = await asyncio.wait_for(conn.run("mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && "
+                           f"(grep -qF {_shq(pub.split()[1])} ~/.ssh/authorized_keys || echo {_shq(pub)} >> ~/.ssh/authorized_keys) && echo OK", check=False), 30)
+    except asyncio.TimeoutError:
+        raise AmpError(f"{x['name']}: Schlüssel eintragen dauert zu lange.") from None
+    finally:
+        conn.close()
+    if "OK" not in str(r.stdout):
+        raise AmpError(f"Schlüssel konnte nicht eingetragen werden: {str(r.stderr)[:200]}")
+    return {"ok": True, "server": x["name"], "meldung": f"Jarvis-Schlüssel ist auf {x['name']} eingetragen. Das Passwort wird nicht gespeichert."}
+
+
+_RS_PKG = r"""
+P="$1"; S=""; [ "$(id -u)" = 0 ] || S="sudo -n"
+if command -v apt-get >/dev/null; then $S env DEBIAN_FRONTEND=noninteractive apt-get update -qq && $S env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $P
+elif command -v dnf >/dev/null; then $S dnf install -y -q $P
+elif command -v yum >/dev/null; then $S yum install -y -q $P
+elif command -v zypper >/dev/null; then $S zypper -n -q install $P
+elif command -v pacman >/dev/null; then $S pacman -S --noconfirm --needed $P
+elif command -v apk >/dev/null; then $S apk add $P
+else echo "Keine Paketverwaltung gefunden"; exit 3; fi
+"""
+
+
+async def rs_install(name: str, pakete: str) -> dict:
+    p = " ".join(w for w in _re.split(r"[\s,;]+", str(pakete or "")) if _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+:_@-]{0,80}", w))
+    if not p:
+        raise AmpError("Welches Paket? (z. B. htop, docker.io, nginx)")
+    r = await rs_run(name, f"bash -s -- {_shq(p)}", 900, stdin=_RS_PKG)
+    ok = r["code"] == 0
+    return {"ok": ok, "server": r["server"], "pakete": p, "meldung": f"{p} ist auf {r['server']} installiert." if ok else f"Installation fehlgeschlagen (Code {r['code']}).",
+            "ausgabe": (r["ausgabe"] + "\n" + r["fehler"])[-3000:]}
+
+
+async def rs_updates(name: str) -> dict:
+    sh = ('S=""; [ "$(id -u)" = 0 ] || S="sudo -n"\n'
+          'if command -v apt-get >/dev/null; then $S env DEBIAN_FRONTEND=noninteractive apt-get update -qq && $S env DEBIAN_FRONTEND=noninteractive apt-get -y -qq upgrade\n'
+          'elif command -v dnf >/dev/null; then $S dnf -y -q upgrade\nelif command -v zypper >/dev/null; then $S zypper -n up\n'
+          'elif command -v pacman >/dev/null; then $S pacman -Syu --noconfirm\nfi; [ -f /var/run/reboot-required ] && echo NEUSTART_NOETIG; true')
+    return await rs_script(name, sh, "System-Updates")
+
+
+async def rs_script(name: str, text: str, titel: str = "Skript") -> dict:
+    """Skript im Hintergrund auf dem Server laufen lassen (nohup, Log in /tmp). Stand mit rs_job."""
+    x = _rs_find(name) if not isinstance(name, dict) else name
+    if not str(text or "").strip():
+        raise AmpError("Das Skript ist leer.")
+    jid = _secrets.token_hex(4)
+    base = f"/tmp/jarvis-{jid}"
+    conn = await _rs_connect(x)
+    try:
+        async with conn.start_sftp_client() as sftp:
+            async with sftp.open(base + ".sh", "w") as f:
+                await f.write(str(text).replace("\r\n", "\n"))
+        r = await conn.run(f"chmod 700 {base}.sh; nohup {_rs_sudo(x)}bash {base}.sh > {base}.log 2>&1; echo $? > {base}.done & echo started", check=False)
+    finally:
+        conn.close()
+    _rs_jobs[jid] = {"id": jid, "server": x["id"], "name": x["name"], "titel": titel[:80], "t": time.time(), "base": base, "fertig": False}
+    event(f"Root-Server {x['name']}: {titel} gestartet ({jid})")
+    return {"ok": "started" in str(r.stdout), "job": jid, "server": x["name"], "meldung": f"„{titel}“ läuft auf {x['name']} im Hintergrund. Frag „Wie weit ist das Skript?“."}
+
+
+async def rs_job(jid: str = "") -> dict:
+    jobs = sorted(_rs_jobs.values(), key=lambda j: -j["t"])
+    j = _rs_jobs.get(jid) or (jobs[0] if jobs and not jid else None)
+    if not j:
+        return {"jobs": [{k: v for k, v in x.items() if k != "base"} for x in jobs[:10]], "hinweis": "Kein passender Job."}
+    x = next((s for s in _rs_list() if s["id"] == j["server"]), None)
+    if not x:
+        raise AmpError("Server nicht mehr eingetragen.")
+    r = await rs_run(x, f"cat {j['base']}.done 2>/dev/null; echo ---; tail -c 6000 {j['base']}.log 2>/dev/null", 30)
+    done, _, log = r["ausgabe"].partition("---\n")
+    j["fertig"] = bool(done.strip())
+    j["code"] = int(done.strip()) if done.strip().isdigit() else None
+    return {"job": j["id"], "server": j["name"], "titel": j["titel"], "fertig": j["fertig"], "code": j.get("code"),
+            "seit_s": int(time.time() - j["t"]), "log": log[-6000:]}
+
+
+async def rs_file(name: str, aktion: str, pfad: str, inhalt: str = "") -> dict:
+    x = _rs_find(name)
+    p = str(pfad or "").strip()
+    if not p:
+        raise AmpError("Pfad fehlt.")
+    conn = await _rs_connect(x)
+    try:
+        async with conn.start_sftp_client() as sftp:
+            a = _norm_de(str(aktion or "lesen"))
+            if a in ("lesen", "zeigen", "read"):
+                if await sftp.isdir(p):
+                    names = sorted(await sftp.listdir(p))
+                    return {"server": x["name"], "ordner": p, "eintraege": [n for n in names if n not in (".", "..")][:400]}
+                st = await sftp.stat(p)
+                async with sftp.open(p, "rb") as f:
+                    data = await f.read(400_000)
+                if b"\x00" in data[:4000]:
+                    return {"server": x["name"], "pfad": p, "binaer": True, "bytes": st.size}
+                return {"server": x["name"], "pfad": p, "inhalt": data.decode("utf-8", "replace"), "bytes": st.size,
+                        "abgeschnitten": (st.size or 0) > len(data)}
+            if a in ("schreiben", "speichern", "write"):
+                async with sftp.open(p, "w") as f:
+                    await f.write(str(inhalt or ""))
+                return {"ok": True, "server": x["name"], "meldung": f"{p} auf {x['name']} gespeichert."}
+    finally:
+        conn.close()
+    raise AmpError("aktion = lesen oder schreiben.")
+
+
+async def rs_upload_bytes(name: str, pfad: str, data: bytes) -> dict:
+    x = _rs_find(name)
+    conn = await _rs_connect(x)
+    try:
+        async with conn.start_sftp_client() as sftp:
+            async with sftp.open(pfad, "wb") as f:
+                await f.write(data)
+    finally:
+        conn.close()
+    return {"ok": True, "server": x["name"], "meldung": f"{pfad} hochgeladen ({_amp_size(len(data))})."}
+
+
+def _rs_learn() -> None:
+    s = _secrets_load()
+    lst = _rs_list(s)
+    if not lst or not _flag(s, "amp_learn", True):
+        return
+    parts = []
+    for x in lst:
+        st = _rs_state.get(x["id"]) or {}
+        parts.append(f"{x['name']} ({x['host']}" + (f", {st['os']}" if st.get("os") else "") + (", AMP-Server" if x.get("amp") else "") + ")")
+    fact_add("Svens Root-Server in Jarvis: " + "; ".join(parts) + ". Jarvis verwaltet sie per SSH (Status, Befehle, Programme, Skripte, Dateien).",
+             "fakt", "Root-Server", "rs:liste", "ok", unique_ref=True)
+
+
+# ---------------- AMP: alle sichern, hart beenden, Benutzer und Rechte ----------------
+async def amp_backup_all(mit_jarvis: bool = False) -> dict:
+    lst = await amp_instances(force=True)
+    ok, bad, skip = [], [], []
+    t = f"Jarvis alle {time.strftime('%d.%m.%Y %H:%M')}"
+    for i in lst:
+        if not i["instanz_an"] or (i["selbst"] and not mit_jarvis):
+            skip.append(i["name"])
+            continue
+        try:
+            _amp_ar(await amp_call("LocalFileBackupPlugin/TakeBackup", {"Title": t, "Description": "Von Jarvis (alle Instanzen)", "Sticky": False},
+                                   i["id"], timeout=60), "Backup")
+            ok.append(i["name"])
+        except AmpError as exc:
+            bad.append(f"{i['name']} ({str(exc)[:80]})")
+    msg = (f"Backup läuft für {len(ok)} Instanz(en): {', '.join(ok)}." if ok else "Keine Instanz gesichert.")
+    if skip:
+        msg += " Übersprungen (aus oder Jarvis): " + ", ".join(skip) + "."
+    if bad:
+        msg += " Fehler: " + "; ".join(bad) + "."
+    event("AMP: " + msg)
+    return {"ok": bool(ok), "gesichert": ok, "fehler": bad, "uebersprungen": skip, "meldung": msg}
+
+
+_AMP_KILL_SH = r"""
+N="$1"; k=0
+if command -v docker >/dev/null 2>&1; then
+  for c in $(docker ps --format '{{.Names}}' 2>/dev/null | grep -x "AMP_$N"); do docker kill "$c" >/dev/null 2>&1 && echo "Container $c beendet" && k=1; done
+fi
+P=""
+for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null); case "$c" in */instances/"$N"|*/instances/"$N"/*) P="$P ${p#/proc/}";; esac; done
+P="$P $(pgrep -f "/instances/$N/" 2>/dev/null | tr '\n' ' ')"
+P=$(echo $P | tr ' ' '\n' | grep -v "^$$\$" | sort -u | tr '\n' ' ')
+if [ -n "$(echo $P)" ]; then kill -9 $P 2>/dev/null; echo "Prozesse beendet: $P"; k=1; fi
+[ $k = 0 ] && echo "NICHTS_GEFUNDEN"
+if [ "$2" = "neu" ]; then sleep 2; if [ "$(id -u)" = 0 ]; then su -l amp -c "ampinstmgr --RestartInstance $N" 2>&1 | tail -3; else ampinstmgr --RestartInstance "$N" 2>&1 | tail -3; fi; fi
+true
+"""
+
+
+def _amp_ssh_host() -> dict:
+    lst = _rs_list()
+    x = next((s for s in lst if s.get("amp")), None)
+    if not x:
+        host = _urlparse((_amp_conf() or {}).get("url", "")).hostname or ""
+        x = next((s for s in lst if s["host"].lower() == host.lower()), None)
+    if not x:
+        raise AmpError("Für das harte Beenden brauche ich SSH auf den AMP-Server: unter Root-Server den AMP-Server eintragen "
+                       "und „Das ist der AMP-Server“ anhaken.")
+    return x
+
+
+async def amp_hardkill(name: str, neu_starten: bool = True) -> dict:
+    """Hängende Instanz (oder das Panel selbst) hart beenden: erst über AMP, dann per SSH (kill -9 / docker kill)."""
+    w = _norm_de(str(name or "")).strip()
+    panel = w in ("panel", "master", "ads", "controller", "amp", "amp panel")
+    steps = []
+    if panel:
+        iname = _amp_cache.get("ads_name") or (_amp_conf() or {}).get("ads_name") or "ADS01"
+        i = {"name": "AMP-Panel", "iname": iname, "id": "", "selbst": False}
+    else:
+        i = await amp_find(name)
+        if i["selbst"]:
+            raise AmpError("Das ist Jarvis selbst. Mich selbst kann ich nicht hart beenden.")
+        try:
+            _amp_ar(await amp_call("Core/Kill", {}, i["id"], timeout=10), i["name"])
+            steps.append("AMP-Kill gesendet")
+            await asyncio.sleep(6)
+            j = next((x for x in await amp_instances(force=True) if x["id"] == i["id"]), None)
+            if j and j["app"] in (0, 100):
+                if neu_starten:
+                    try:
+                        _amp_ar(await amp_call("Core/Start", {}, i["id"], timeout=15), i["name"])
+                        steps.append("neu gestartet")
+                    except AmpError:
+                        pass
+                return {"ok": True, "instanz": i["name"], "schritte": steps, "meldung": f"{i['name']} wurde über AMP hart beendet" + (" und startet neu." if neu_starten else ".")}
+        except AmpError as exc:
+            steps.append(f"AMP antwortet nicht ({str(exc)[:60]})")
+    x = _amp_ssh_host()
+    r = await rs_run(x, f"{_rs_sudo(x)}bash -s -- {_shq(i['iname'])} {'neu' if neu_starten else 'nein'}", 90, stdin=_AMP_KILL_SH)
+    out = (r["ausgabe"] + r["fehler"]).strip()
+    if "sudo" in r["fehler"] and "password" in r["fehler"]:
+        raise AmpError(f"Auf {x['name']} fehlen Root-Rechte (sudo ohne Passwort) für den SSH-Benutzer {x['user']}.")
+    found = "NICHTS_GEFUNDEN" not in out
+    steps.append("per SSH beendet" if found else "per SSH nichts Laufendes gefunden")
+    event(f"AMP hart beenden {i['name']} per SSH auf {x['name']}: {out[:300]}")
+    _amp_sess.pop(i.get("id") or "", None)
+    _amp_cache["t"] = 0
+    if panel:
+        _amp_sess.clear()
+    msg = (f"{i['name']} wurde per SSH auf {x['name']} hart beendet" if found else f"Auf {x['name']} lief für {i['name']} nichts mehr")
+    msg += " und wird neu gestartet." if neu_starten else "."
+    return {"ok": True, "instanz": i["name"], "schritte": steps, "ssh_ausgabe": out[-1500:], "meldung": msg}
+
+
+async def amp_roles() -> list[dict]:
+    j = await amp_call("Core/GetRoleData")
+    out = []
+    for r in j if isinstance(j, list) else []:
+        if isinstance(r, dict) and r.get("ID"):
+            out.append({"id": str(r["ID"]), "name": str(r.get("Name") or ""), "standard": bool(r.get("IsDefault")),
+                        "instanz": bool(r.get("IsInstanceSpecific")), "mitglieder": len(r.get("Members") or []) if isinstance(r.get("Members"), list) else None,
+                        "_m": [str(m.get("ID") if isinstance(m, dict) else m) for m in (r.get("Members") or [])] if isinstance(r.get("Members"), list) else []})
+    if not out:
+        ids = await amp_call("Core/GetRoleIds")
+        out = [{"id": k, "name": v} for k, v in (ids.items() if isinstance(ids, dict) else [])]
+    return sorted(out, key=lambda r: r["name"].lower())
+
+
+def _amp_role_pick(lst: list[dict], w: str) -> dict:
+    w = str(w or "").strip()
+    for r in lst:
+        if w.lower() in (r["id"].lower(), r["name"].lower()):
+            return r
+    hit = [r for r in lst if w and _amp_key(w) in _amp_key(r["name"])]
+    if len(hit) == 1:
+        return hit[0]
+    raise AmpError((f"Keine Rolle „{w}“. " if not hit else "Welche Rolle? ") + "Rollen: " + ", ".join(r["name"] for r in (hit or lst)))
+
+
+async def amp_users() -> list[dict]:
+    rl = await amp_roles()
+    roles = {r["id"]: r["name"] for r in rl}
+    j = await amp_call("Core/GetAllAMPUserInfo")
+    out = []
+    for u in j if isinstance(j, list) else []:
+        if isinstance(u, dict) and u.get("Username"):
+            uid = str(u.get("ID") or "")
+            rs = u.get("Roles")
+            if not isinstance(rs, list):  # ältere/andere AMP-Versionen: Mitglieder stehen an der Rolle
+                rs = [r["id"] for r in rl if uid and uid in (r.get("_m") or [])]
+            out.append({"id": uid, "name": u["Username"], "gesperrt": bool(u.get("Disabled")),
+                        "rollen": [roles.get(str(r), str(r)) for r in rs], "email": u.get("EmailAddress") or "",
+                        "2fa": bool(u.get("IsTwoFactorEnabled") or u.get("TwoFactorEnabled")),
+                        "zuletzt": str(u.get("LastLogin") or "")[:16].replace("T", " ")})
+    return sorted(out, key=lambda u: u["name"].lower())
+
+
+def _amp_user_pick(lst: list[dict], w: str) -> dict:
+    for u in lst:
+        if str(w or "").strip().lower() in (u["name"].lower(), u["id"].lower()):
+            return u
+    raise AmpError(f"Kein AMP-Benutzer „{w}“. Benutzer: " + ", ".join(u["name"] for u in lst))
+
+
+async def amp_user_do(aktion: str, name: str = "", passwort: str = "", rollen=None, email: str = "") -> dict:
+    a = _norm_de(str(aktion or "liste")).strip()
+    if a in ("liste", "list", "zeigen", ""):
+        return {"benutzer": await amp_users()}
+    name = str(name or "").strip()
+    if not _re.fullmatch(r"[A-Za-z0-9_.@-]{2,60}", name):
+        raise AmpError("Benutzername: 2–60 Zeichen, Buchstaben, Zahlen, . _ - @.")
+    rl = [r for r in (rollen if isinstance(rollen, list) else _re.split(r"\s*[,;]\s*|\s+und\s+", str(rollen or ""))) if str(r).strip()]
+    if a in ("anlegen", "neu", "erstellen", "create"):
+        neu_pw = str(passwort or "").strip() or _secrets.token_urlsafe(12)
+        res = await amp_call("Core/CreateUser", {"Username": name})
+        _amp_ar(res, "Benutzer anlegen")
+        _amp_ar(await amp_call("Core/ResetUserPassword", {"Username": name, "NewPassword": neu_pw}), "Passwort")
+        uid = str((res or {}).get("Result") or "") if isinstance(res, dict) else ""
+        if not uid:
+            uid = _amp_user_pick(await amp_users(), name)["id"]
+        if email:
+            await amp_call("Core/UpdateUserInfo", {"Username": name, "Disabled": False, "PasswordExpires": False, "CannotChangePassword": False,
+                                                   "MustChangePassword": not passwort, "EmailAddress": email})
+        given = []
+        if rl:
+            roles = await amp_roles()
+            for r in rl:
+                ro = _amp_role_pick(roles, r)
+                _amp_ar(await amp_call("Core/SetAMPUserRoleMembership", {"UserId": uid, "RoleId": ro["id"], "IsMember": True}), "Rolle")
+                given.append(ro["name"])
+        return {"ok": True, "benutzer": name, "passwort": neu_pw if not passwort else "(wie angegeben)", "rollen": given,
+                "meldung": f"AMP-Benutzer {name} angelegt" + (f" mit Rolle {', '.join(given)}" if given else "") + "."
+                           + ("" if passwort else f" Passwort: {neu_pw}")}
+    u = _amp_user_pick(await amp_users(), name)
+    if a in ("rolle_geben", "rolle geben", "hinzufuegen", "rolle", "geben", "rolle_nehmen", "rolle nehmen", "entziehen", "nehmen"):
+        give = a in ("rolle_geben", "rolle geben", "hinzufuegen", "rolle", "geben")
+        roles, done = await amp_roles(), []
+        for r in rl:
+            ro = _amp_role_pick(roles, r)
+            _amp_ar(await amp_call("Core/SetAMPUserRoleMembership", {"UserId": u["id"], "RoleId": ro["id"], "IsMember": give}), "Rolle")
+            done.append(ro["name"])
+        if not done:
+            raise AmpError("Welche Rolle?")
+        return {"ok": True, "meldung": f"{u['name']}: Rolle {', '.join(done)} {'gegeben' if give else 'entzogen'}."}
+    if a in ("passwort", "passwort_setzen", "reset"):
+        neu_pw = str(passwort or "").strip() or _secrets.token_urlsafe(12)
+        _amp_ar(await amp_call("Core/ResetUserPassword", {"Username": u["name"], "NewPassword": neu_pw}), "Passwort")
+        return {"ok": True, "passwort": neu_pw, "meldung": f"Neues Passwort für {u['name']}: {neu_pw}"}
+    if a in ("sperren", "entsperren", "deaktivieren", "aktivieren"):
+        off = a in ("sperren", "deaktivieren")
+        _amp_ar(await amp_call("Core/UpdateUserInfo", {"Username": u["name"], "Disabled": off, "PasswordExpires": False, "CannotChangePassword": False,
+                                                        "MustChangePassword": False, "EmailAddress": email or u.get("email") or ""}), "Benutzer")
+        return {"ok": True, "meldung": f"{u['name']} ist {'gesperrt' if off else 'wieder aktiv'}."}
+    if a in ("loeschen", "entfernen", "delete"):
+        if u["name"].lower() == (_amp_conf() or {}).get("user", "").lower():
+            raise AmpError("Das ist Jarvis' eigener AMP-Benutzer, den lösche ich nicht.")
+        _amp_ar(await amp_call("Core/DeleteUser", {"Username": u["name"]}), "Löschen")
+        return {"ok": True, "meldung": f"AMP-Benutzer {u['name']} gelöscht."}
+    raise AmpError("aktion = liste, anlegen, rolle_geben, rolle_nehmen, passwort, sperren, entsperren, loeschen.")
+
+
+async def amp_perm_spec() -> list[dict]:
+    """Alle Rechte flach: node, name, pfad, beschreibung (aus Core/GetPermissionsSpec)."""
+    hit = _amp_spec.get("@perms")
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    j = await amp_call("Core/GetPermissionsSpec")
+    out: list[dict] = []
+
+    def walk(n, path):
+        if not isinstance(n, dict):
+            return
+        nm = str(n.get("DisplayName") or n.get("Name") or "")
+        node = str(n.get("Node") or "")
+        p = path + [nm] if nm else path
+        kids = n.get("Children") or []
+        if node:
+            out.append({"node": node, "name": nm, "pfad": " › ".join(p[:-1]), "beschreibung": str(n.get("Description") or "")[:200],
+                        "gruppe": bool(kids)})
+        for c in kids if isinstance(kids, list) else []:
+            walk(c, p)
+    for n in j if isinstance(j, list) else []:
+        walk(n, [])
+    _amp_spec["@perms"] = (time.time(), out)
+    return out
+
+
+def _amp_perm_state(node: str, have: set) -> str:
+    if "-" + node in have:
+        return "aus"
+    if node in have:
+        return "an"
+    parts = node.split(".")
+    for k in range(len(parts) - 1, 0, -1):
+        base = ".".join(parts[:k])
+        if "-" + base + ".*" in have:
+            return "aus (geerbt)"
+        if base + ".*" in have:
+            return "an (geerbt)"
+    return "an (geerbt)" if "*" in have else "nicht gesetzt"
+
+
+AMP_PRESETS = {
+    "zuschauer": ("Nur ansehen: Status, Konsole lesen, Dateien ansehen", r"(?i)(view|status|read|list|browse|getupdates|history|metrics)"),
+    "bediener": ("Starten, Stoppen, Neustart, Konsole, Backups erstellen", r"(?i)(view|status|read|list|browse|start|stop|restart|sleep|console|backup\b|takebackup|createbackup|message)"),
+    "verwalter": ("Fast alles für Instanzen (ohne Benutzerverwaltung und AMP-Update)", r"(?i)^(?!.*(user|role|permission|licen|upgradeamp|security|auth)).*"),
+}
+
+
+async def amp_role_do(aktion: str, rolle: str = "", recht: str = "", wert: str = "", vorlage: str = "", instanz: str = "", kopie_von: str = "", neu: str = "") -> dict:
+    a = _norm_de(str(aktion or "liste")).strip()
+    if a in ("liste", "list", ""):
+        return {"rollen": [{k: v for k, v in r.items() if k != "_m"} for r in await amp_roles()], "vorlagen": {k: v[0] for k, v in AMP_PRESETS.items()}}
+    if a in ("anlegen", "neu", "erstellen"):
+        n = str(rolle or "").strip()
+        if not n:
+            raise AmpError("Name der Rolle fehlt.")
+        res = await amp_call("Core/CreateRole", {"Name": n[:60], "AsCommonRole": False})
+        _amp_ar(res, "Rolle anlegen")
+        rid = str((res or {}).get("Result") or "") if isinstance(res, dict) else ""
+        if not rid:
+            rid = _amp_role_pick(await amp_roles(), n)["id"]
+        msg = f"Rolle {n} angelegt."
+        if kopie_von:
+            src = _amp_role_pick(await amp_roles(), kopie_von)
+            perms = await amp_call("Core/GetAMPRolePermissions", {"RoleId": src["id"]})
+            for p in perms if isinstance(perms, list) else []:
+                p = str(p)
+                await amp_call("Core/SetAMPRolePermission", {"RoleId": rid, "PermissionNode": p.lstrip("-"), "Enabled": not p.startswith("-")})
+            msg += f" Rechte von {src['name']} übernommen ({len(perms or [])})."
+        if vorlage or instanz:
+            r2 = await amp_role_do("vorlage", rid, vorlage=vorlage or "bediener", instanz=instanz)
+            msg += " " + r2["meldung"]
+        return {"ok": True, "rolle": n, "id": rid, "meldung": msg}
+    roles = await amp_roles()
+    r = _amp_role_pick(roles, rolle)
+    if a in ("rechte", "zeigen", "anzeigen"):
+        have = {str(p) for p in (await amp_call("Core/GetAMPRolePermissions", {"RoleId": r["id"]}) or [])}
+        spec = await amp_perm_spec()
+        q = _norm_de(str(recht or "")).split()
+        rows = []
+        for p in spec:
+            if q and not all(w in _norm_de(f"{p['node']} {p['name']} {p['pfad']}") for w in q):
+                continue
+            rows.append({**p, "status": _amp_perm_state(p["node"], have)})
+        return {"rolle": r["name"], "id": r["id"], "gesetzt": sorted(have), "rechte": rows[:600], "anzahl": len(rows)}
+    if a in ("recht", "setzen", "recht setzen"):
+        spec = await amp_perm_spec()
+        w = str(recht or "").strip()
+        hit = [p for p in spec if p["node"].lower() == w.lower()] or [p for p in spec if w and all(x in _norm_de(p["node"] + " " + p["name"] + " " + p["pfad"]) for x in _norm_de(w).split())]
+        if len(hit) != 1 and not (hit and hit[0]["node"].lower() == w.lower()):
+            raise AmpError(("Welches Recht? " + "; ".join(f"{p['pfad']} › {p['name']} ({p['node']})" for p in hit[:10])) if hit else f"Kein Recht „{w}“.")
+        v = _norm_de(str(wert or "an")).strip()
+        en = True if v in ("an", "ja", "true", "erlauben", "1") else False if v in ("aus", "nein", "false", "verbieten", "0") else None
+        _amp_ar(await amp_call("Core/SetAMPRolePermission", {"RoleId": r["id"], "PermissionNode": hit[0]["node"], "Enabled": en}), "Recht")
+        return {"ok": True, "meldung": f"{r['name']}: „{hit[0]['name']}“ ist jetzt {'erlaubt' if en else 'verboten' if en is False else 'geerbt'}."}
+    if a in ("vorlage", "preset"):
+        key = _norm_de(str(vorlage or "bediener")).strip()
+        if key not in AMP_PRESETS:
+            raise AmpError("Vorlagen: " + ", ".join(f"{k} ({v[0]})" for k, v in AMP_PRESETS.items()))
+        rx = _re.compile(AMP_PRESETS[key][1])
+        spec = await amp_perm_spec()
+        inst = None
+        if instanz:
+            inst = await amp_find(instanz)
+        n = 0
+        for p in spec:
+            if p["gruppe"]:
+                continue
+            if inst and not (inst["id"].lower() in p["node"].lower() or _amp_key(inst["iname"]) in _amp_key(p["node"])):
+                continue
+            if not inst and _re.search(r"[0-9a-f]{8}-[0-9a-f]{4}", p["node"], _re.I):
+                continue  # Rechte einzelner Instanzen nur, wenn eine Instanz genannt ist
+            if rx.search(p["node"] + " " + p["name"]):
+                await amp_call("Core/SetAMPRolePermission", {"RoleId": r["id"], "PermissionNode": p["node"], "Enabled": True})
+                n += 1
+        return {"ok": True, "meldung": f"Vorlage „{key}“ auf {r['name']}{' für ' + inst['name'] if inst else ''}: {n} Rechte erlaubt. Im Fenster AMP → Panel → Rollen kannst du einzelne Rechte anpassen."}
+    if a in ("umbenennen", "rename"):
+        _amp_ar(await amp_call("Core/RenameRole", {"RoleId": r["id"], "NewName": str(neu or "").strip()[:60]}), "Umbenennen")
+        return {"ok": True, "meldung": f"Rolle {r['name']} heißt jetzt {neu}."}
+    if a in ("loeschen", "entfernen"):
+        _amp_ar(await amp_call("Core/DeleteRole", {"RoleId": r["id"]}), "Löschen")
+        return {"ok": True, "meldung": f"Rolle {r['name']} gelöscht."}
+    raise AmpError("aktion = liste, anlegen, rechte, recht_setzen, vorlage, umbenennen, loeschen.")
+
+
+# ADS-Name fürs harte Beenden des Panels merken
+_amp_prev_instances = amp_instances
+
+
+async def amp_instances(force: bool = False) -> list[dict]:  # noqa: F811
+    out = await _amp_prev_instances(force)
+    if force and _amp_cache.get("ads") and not _amp_cache.get("ads_name"):
+        try:
+            tj = await amp_call("ADSModule/GetInstances", {"ForceIncludeSelf": True})
+            for t in tj if isinstance(tj, list) else []:
+                for i in (t.get("AvailableInstances") or []) if isinstance(t, dict) else []:
+                    if isinstance(i, dict) and i.get("Module") == "ADS" and i.get("InstanceName"):
+                        _amp_cache["ads_name"] = i["InstanceName"]
+        except AmpError:
+            pass
+    return out
+
+
+# ---------------- Werkzeuge ----------------
+_RSG = "Root-Server"
+_RSP = ("text", False, "Name oder Adresse des Servers (leer = der einzige)")
+
+
+@_tool("amp_alle_sichern", "Backup von ALLEN laufenden AMP-Instanzen auf einmal (Jarvis selbst nur mit mit_jarvis=true)",
+       {"mit_jarvis": ("text", False, "true = Jarvis auch sichern")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_alle_sichern(a, ctx):
+    return await amp_backup_all(str(a.get("mit_jarvis") or "").lower() in ("true", "ja", "1"))
+
+
+@_tool("amp_hart_beenden", "Hängende AMP-Instanz hart beenden, wenn Stop/Kill nicht mehr geht: erst über AMP, sonst per SSH auf dem "
+       "AMP-Server (kill -9 bzw. docker kill), danach neu starten. instanz='panel' = das AMP-Panel (Controller/Master) selbst.",
+       {"instanz": _AIP, "neu_starten": ("text", False, "true (Standard) oder false")}, "kritisch", group=_AMPG)
+@_amp_tool
+async def _t_amp_hart_beenden(a, ctx):
+    return await amp_hardkill(a["instanz"], str(a.get("neu_starten") or "true").lower() not in ("false", "nein", "0"))
+
+
+@_tool("amp_benutzer", "AMP-Benutzer verwalten. aktion: liste | anlegen (name, passwort leer = Jarvis erzeugt eins, rollen, email) | "
+       "rolle_geben | rolle_nehmen (rollen) | passwort (neu setzen) | sperren | entsperren",
+       {"aktion": ("text", True, ""), "name": ("text", False, ""), "passwort": ("text", False, ""), "rollen": ("text", False, "mit Komma"),
+        "email": ("text", False, "")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_benutzer(a, ctx):
+    if _norm_de(str(a.get("aktion") or "")).strip() in ("loeschen", "entfernen", "delete"):
+        return {"fehler": "Löschen geht mit amp_benutzer_loeschen."}
+    return await amp_user_do(a["aktion"], a.get("name") or "", a.get("passwort") or "", a.get("rollen") or "", a.get("email") or "")
+
+
+@_tool("amp_benutzer_loeschen", "AMP-Benutzer oder AMP-Rolle löschen", {"name": ("text", False, "Benutzer"), "rolle": ("text", False, "oder Rolle")},
+       "kritisch", group=_AMPG)
+@_amp_tool
+async def _t_amp_benutzer_loeschen(a, ctx):
+    if a.get("rolle"):
+        return await amp_role_do("loeschen", a["rolle"])
+    return await amp_user_do("loeschen", a.get("name") or "")
+
+
+@_tool("amp_rollen", "AMP-Rollen (Benutzergruppen) und Rechte. aktion: liste | anlegen (rolle, optional vorlage, instanz, kopie_von) | "
+       "rechte (rolle, recht = Suchwort) | recht_setzen (rolle, recht, wert an/aus/erben) | vorlage (rolle, vorlage = zuschauer, bediener, "
+       "verwalter; instanz optional = nur Rechte dieser Instanz) | umbenennen (neu)",
+       {"aktion": ("text", True, ""), "rolle": ("text", False, ""), "recht": ("text", False, ""), "wert": ("text", False, ""),
+        "vorlage": ("text", False, ""), "instanz": ("text", False, ""), "kopie_von": ("text", False, ""), "neu": ("text", False, "")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_rollen(a, ctx):
+    if _norm_de(str(a.get("aktion") or "")).strip() in ("loeschen", "entfernen"):
+        return {"fehler": "Löschen geht mit amp_benutzer_loeschen (rolle)."}
+    r = await amp_role_do(a["aktion"], a.get("rolle") or "", a.get("recht") or "", a.get("wert") or "", a.get("vorlage") or "",
+                          a.get("instanz") or "", a.get("kopie_von") or "", a.get("neu") or "")
+    if "rechte" in r:
+        r["rechte"] = [f"{p['pfad']} › {p['name']} [{p['node']}]: {p['status']}" for p in r["rechte"][:80]]
+        r.pop("gesetzt", None)
+    return r
+
+
+@_tool("server_liste", "Svens Root-Server (in Jarvis eingetragen) mit Status: online, CPU, RAM, Platte, Laufzeit, Updates", {}, "lesen", group=_RSG)
+@_amp_tool
+async def _t_server_liste(a, ctx):
+    sts = await rs_status_all()
+    _rs_learn()
+    return {"server": [{k: v for k, v in s.items() if k in ("name", "host", "online", "os", "cpu", "ram", "disk", "uptime_s", "updates", "neustart_noetig", "fehler")} for s in sts],
+            "zusammenfassung": " ".join(_rs_say(s) for s in sts) or "Noch kein Root-Server eingetragen."}
+
+
+@_tool("server_status", "Status eines Root-Servers (CPU, RAM, Platte, Betriebssystem, Laufzeit, offene Updates)", {"server": _RSP}, "lesen", group=_RSG)
+@_amp_tool
+async def _t_server_status(a, ctx):
+    st = await rs_status(_rs_find(a.get("server") or ""))
+    return {**st, "antwort": _rs_say(st)}
+
+
+@_tool("server_befehl", "Shell-Befehl auf einem Root-Server per SSH ausführen und die Ausgabe lesen (root=true: mit sudo). server='alle' = auf allen",
+       {"server": _RSP, "befehl": ("text", True, ""), "root": ("text", False, "true/false")}, "kritisch", group=_RSG)
+@_amp_tool
+async def _t_server_befehl(a, ctx):
+    root = str(a.get("root") or "").lower() in ("true", "ja", "1")
+    if _norm_de(str(a.get("server") or "")) in ("alle", "all"):
+        rs = await asyncio.gather(*(rs_run(x, a["befehl"], 120, as_root=root) for x in _rs_list()), return_exceptions=True)
+        return {"ergebnisse": [r if isinstance(r, dict) else {"fehler": str(r)} for r in rs]}
+    return await rs_run(a.get("server") or "", a["befehl"], 120, as_root=root)
+
+
+@_tool("server_installieren", "Programm/Paket auf einem Root-Server installieren (apt, dnf, zypper, pacman, apk automatisch), z. B. htop, nginx, docker.io",
+       {"server": _RSP, "pakete": ("text", True, "mit Leerzeichen")}, "normal", group=_RSG)
+@_amp_tool
+async def _t_server_installieren(a, ctx):
+    return await rs_install(a.get("server") or "", a["pakete"])
+
+
+@_tool("server_skript", "Skript auf einem Root-Server bespielen (läuft im Hintergrund mit root, Log merkt sich Jarvis). "
+       "Gespeicherte Skripte per name, sonst text. Stand mit server_job. aktion=updates = alle System-Updates einspielen",
+       {"server": _RSP, "text": ("text", False, "Bash-Skript"), "name": ("text", False, "gespeichertes Skript"), "aktion": ("text", False, "updates")},
+       "kritisch", group=_RSG)
+@_amp_tool
+async def _t_server_skript(a, ctx):
+    if _norm_de(str(a.get("aktion") or "")) == "updates":
+        return await rs_updates(a.get("server") or "")
+    text, titel = a.get("text") or "", "Skript"
+    if a.get("name"):
+        sc = next((s for s in (_kv_get("rs_scripts", []) or []) if s.get("name", "").lower() == str(a["name"]).lower()), None)
+        if not sc:
+            return {"fehler": "Gespeicherte Skripte: " + ", ".join(s.get("name", "") for s in (_kv_get("rs_scripts", []) or []))}
+        text, titel = sc.get("text", ""), sc["name"]
+    if _norm_de(str(a.get("server") or "")) in ("alle", "all"):
+        return {"jobs": [await rs_script(x, text, titel) for x in _rs_list()]}
+    return await rs_script(a.get("server") or "", text, titel)
+
+
+@_tool("server_job", "Stand eines Skripts/Updates auf einem Root-Server (Log, fertig, Fehlercode). job leer = letzter", {"job": ("text", False, "")}, "lesen", group=_RSG)
+@_amp_tool
+async def _t_server_job(a, ctx):
+    return await rs_job(a.get("job") or "")
+
+
+@_tool("server_datei", "Datei/Ordner auf einem Root-Server lesen oder (aktion=schreiben) mit inhalt überschreiben",
+       {"server": _RSP, "pfad": ("text", True, ""), "aktion": ("text", False, "lesen oder schreiben"), "inhalt": ("text", False, "")}, "kritisch", group=_RSG)
+@_amp_tool
+async def _t_server_datei(a, ctx):
+    r = await rs_file(a.get("server") or "", a.get("aktion") or "lesen", a["pfad"], a.get("inhalt") or "")
+    if len(r.get("inhalt", "")) > 12000:
+        r["inhalt"] = r["inhalt"][:12000] + "\n… (gekürzt)"
+    return r
+
+
+@_tool("server_neustart", "Root-Server neu starten (reboot)", {"server": _RSP}, "kritisch", group=_RSG)
+@_amp_tool
+async def _t_server_neustart(a, ctx):
+    x = _rs_find(a.get("server") or "")
+    if x.get("amp"):
+        pass  # AMP-Server: Jarvis läuft evtl. selbst dort, Neustart trotzdem erlaubt (fragt ohnehin vorher)
+    await rs_run(x, "nohup sh -c 'sleep 3; reboot' >/dev/null 2>&1 &", 20, as_root=True)
+    return {"ok": True, "meldung": f"{x['name']} startet neu (1–3 Minuten)."}
+
+
+@_tool("server_anlegen", "Root-Server in Jarvis eintragen oder ändern (name, host, user Standard root, port, amp=true wenn AMP darauf läuft). "
+       "Danach den Jarvis-Schlüssel eintragen lassen: passwort einmal angeben (wird nicht gespeichert)",
+       {"name": ("text", True, ""), "host": ("text", True, "IP oder Domain"), "user": ("text", False, "root"), "port": ("ganz", False, "22"),
+        "amp": ("text", False, "true/false"), "passwort": ("text", False, "nur einmal zum Schlüssel-Eintragen")}, "normal", group=_RSG)
+@_amp_tool
+async def _t_server_anlegen(a, ctx):
+    r = rs_save({"name": a["name"], "host": a["host"], "user": a.get("user") or "root", "port": a.get("port") or 22,
+                 "amp": str(a.get("amp") or "").lower() in ("true", "ja", "1")})
+    msg = f"{r['name']} ist eingetragen."
+    if a.get("passwort"):
+        try:
+            msg += " " + (await rs_install_key(r["id"], a["passwort"]))["meldung"]
+        except AmpError as exc:
+            msg += f" Schlüssel eintragen ging nicht: {exc}"
+    else:
+        msg += " Jetzt noch den Jarvis-Schlüssel auf dem Server eintragen (Fenster Server oder Passwort einmal nennen)."
+    return {"ok": True, "server": r["name"], "meldung": msg, "schluessel": rs_pubkey()}
+
+
+@_tool("server_zeigen", "Das Fenster Server öffnen (nur wenn der Nutzer es sehen will)", {"server": _RSP}, "lesen", group=_RSG)
+@_amp_tool
+async def _t_server_zeigen(a, ctx):
+    rid = _rs_find(a["server"])["id"] if a.get("server") else ""
+    return {"ok": True, "_client": {"rootsrv": {"id": rid}}}
+
+
+def rs_save(x: dict) -> dict:
+    s = _secrets_load()
+    lst = _rs_list(s)
+    old = next((o for o in lst if o["id"] == x.get("id")), None) or next(
+        (o for o in lst if not x.get("id") and o["name"].lower() == str(x.get("name") or "").strip().lower()), None)
+    if old and not x.get("id"):
+        x["id"] = old["id"]
+    c = _rs_clean(x, old)
+    if not c:
+        raise AmpError("Adresse (host) fehlt.")
+    if old:
+        lst = [c if o["id"] == old["id"] else o for o in lst]
+    else:
+        if len(lst) >= RS_MAX:
+            raise AmpError(f"Höchstens {RS_MAX} Server.")
+        lst.append(c)
+    s["rootservers"] = lst
+    _secrets_save(s)
+    return c
+
+
+# ---------------- Schnittstellen (Fenster, Kachel, Widget) ----------------
+@app.get("/j/rootserver")
+@_amp_json
+async def rs_get(live: int = 0):
+    lst = _rs_list()
+    sts = await rs_status_all() if live else [_rs_state.get(x["id"]) for x in lst]
+    if live:
+        _rs_learn()
+    return {"server": [{**_rs_public(x), "status": st} for x, st in zip(lst, sts)], "schluessel": rs_pubkey(),
+            "skripte": _kv_get("rs_scripts", []) or [], "jobs": [{k: v for k, v in j.items() if k != "base"} for j in sorted(_rs_jobs.values(), key=lambda j: -j["t"])[:10]]}
+
+
+@app.post("/j/rootserver")
+@_amp_json
+async def rs_post(request: Request):
+    d = await _amp_body(request)
+    a = str(d.get("aktion") or "")
+    if a == "speichern":
+        c = rs_save(d.get("server") or {})
+        msg = f"{c['name']} gespeichert."
+        if d.get("passwort"):
+            msg += " " + (await rs_install_key(c["id"], str(d["passwort"])))["meldung"]
+        return {"ok": True, "id": c["id"], "meldung": msg}
+    if a == "loeschen":
+        s = _secrets_load()
+        s["rootservers"] = [o for o in _rs_list(s) if o["id"] != d.get("id")]
+        _secrets_save(s)
+        return {"ok": True, "meldung": "Gelöscht."}
+    if a == "vertrauen":
+        k = _kv_get("rs_hostkeys", {}) or {}
+        k.pop(str(d.get("id") or ""), None)
+        _kv_set("rs_hostkeys", k)
+        return {"ok": True, "meldung": "Der nächste Schlüssel des Servers wird neu gemerkt."}
+    if a == "schluessel":
+        return await rs_install_key(str(d.get("id") or ""), str(d.get("passwort") or ""))
+    if a == "status":
+        return await rs_status(_rs_find(str(d.get("id") or "")))
+    if a == "befehl":
+        cwd = str(d.get("cwd") or "").strip()
+        cmd = str(d.get("befehl") or "")
+        full = (f"cd {_shq(cwd)} 2>/dev/null; " if cwd else "") + cmd + "\n__rc=$?; printf '\\n__CWD__%s' \"$(pwd)\"; exit $__rc"
+        r = await rs_run(str(d.get("id") or ""), full, float(d.get("timeout") or 120), as_root=bool(d.get("root")))
+        out, _, new_cwd = r["ausgabe"].rpartition("__CWD__")
+        return {**r, "ausgabe": out.rstrip("\n"), "cwd": new_cwd.strip() or cwd}
+    if a == "installieren":
+        return await rs_install(str(d.get("id") or ""), str(d.get("pakete") or ""))
+    if a == "updates":
+        return await rs_updates(str(d.get("id") or ""))
+    if a == "skript":
+        ids = d.get("ids") if isinstance(d.get("ids"), list) else [d.get("id")]
+        return {"ok": True, "jobs": [await rs_script(str(i), str(d.get("text") or ""), str(d.get("titel") or "Skript")) for i in ids if i]}
+    if a == "skripte_speichern":
+        lst = [{"name": str(s.get("name") or "")[:60], "text": str(s.get("text") or "")[:50000]} for s in (d.get("skripte") or []) if isinstance(s, dict) and s.get("name")]
+        _kv_set("rs_scripts", lst[:50])
+        return {"ok": True, "meldung": "Skripte gespeichert."}
+    if a == "job":
+        return await rs_job(str(d.get("job") or ""))
+    if a == "datei":
+        return await rs_file(str(d.get("id") or ""), str(d.get("dateiaktion") or "lesen"), str(d.get("pfad") or ""), str(d.get("inhalt") or ""))
+    if a == "neustart":
+        x = _rs_find(str(d.get("id") or ""))
+        await rs_run(x, "nohup sh -c 'sleep 3; reboot' >/dev/null 2>&1 &", 20, as_root=True)
+        return {"ok": True, "meldung": f"{x['name']} startet neu."}
+    return {"fehler": "Unbekannte Aktion."}
+
+
+@app.post("/j/rootserver/upload")
+@_amp_json
+async def rs_upload_ep(request: Request, id: str, pfad: str):  # noqa: A002
+    data = await request.body()
+    if len(data) > 200 * 1024 * 1024:
+        return {"fehler": "Höchstens 200 MB."}
+    return await rs_upload_bytes(id, pfad, data)
+
+
+@app.post("/j/amp/benutzer")
+@_amp_json
+async def amp_users_post(request: Request):
+    d = await _amp_body(request)
+    return await amp_user_do(str(d.get("aktion") or "liste"), str(d.get("name") or ""), str(d.get("passwort") or ""), d.get("rollen") or "", str(d.get("email") or ""))
+
+
+@app.post("/j/amp/rollen")
+@_amp_json
+async def amp_roles_post(request: Request):
+    d = await _amp_body(request)
+    return await amp_role_do(str(d.get("aktion") or "liste"), str(d.get("rolle") or ""), str(d.get("recht") or ""), str(d.get("wert") or ""),
+                             str(d.get("vorlage") or ""), str(d.get("instanz") or ""), str(d.get("kopie_von") or ""), str(d.get("neu") or ""))
+
+
+@app.post("/j/amp/alle-sichern")
+@_amp_json
+async def amp_backup_all_ep(request: Request):
+    d = await _amp_body(request)
+    return await amp_backup_all(bool(d.get("mit_jarvis")))
+
+
+@app.post("/j/amp/hart-beenden")
+@_amp_json
+async def amp_hardkill_ep(request: Request):
+    d = await _amp_body(request)
+    return await amp_hardkill(str(d.get("inst") or d.get("instanz") or ""), d.get("neu") is not False)
+
+
+_rs_widget_busy = False
+
+
+async def _widget_more(out: dict) -> None:
+    """Zusatz für /j/widget: AMP-Instanzen und Root-Server (Kacheln und Handy-Widgets)."""
+    if _amp_conf():
+        try:
+            out["amp"] = [{"name": i["name"], "ok": i["laeuft"], "an": i["instanz_an"], "txt": i["zustand"] + (f" · {i['spieler']}/{i['spieler_max']}" if i["spieler"] is not None else "")
+                           + (f" · CPU {i['cpu']} %" if i["cpu"] is not None and i["instanz_an"] else ""), "selbst": i["selbst"]} for i in await amp_instances()]
+        except AmpError as exc:
+            out["amp"], out["amp_err"] = [], str(exc)[:120]
+    lst = _rs_list()
+    if lst:
+        stale = [x for x in lst if time.time() - (_rs_state.get(x["id"]) or {}).get("t", 0) > 240]
+        if stale and not _rs_widget_busy:
+            async def _bg():
+                global _rs_widget_busy
+                _rs_widget_busy = True
+                try:
+                    await asyncio.gather(*(rs_status(x) for x in stale), return_exceptions=True)
+                finally:
+                    _rs_widget_busy = False
+            t = asyncio.create_task(_bg())
+            try:
+                await asyncio.wait_for(asyncio.shield(t), 8)  # nicht ewig warten: Rest kommt beim nächsten Abruf
+            except asyncio.TimeoutError:
+                pass
+        out["rootserver"] = []
+        for x in lst:
+            st = _rs_state.get(x["id"]) or {}
+            out["rootserver"].append({"name": x["name"], "ok": bool(st.get("online")), "cpu": st.get("cpu"), "ram": st.get("ram"), "disk": st.get("disk"),
+                                      "txt": (f"CPU {st.get('cpu')} % · RAM {st.get('ram')} % · Platte {st.get('disk')} %" if st.get("online") else "nicht erreichbar")
+                                      + (f" · {st['updates']} Updates" if st.get("updates") else "")})
+
+
+# ---------------- Sprache, Konsole ----------------
+_RS_RX = [
+    ("list", _re.compile(r"^(?:wie\s+geht\s+es\s+(?:meinen|den)\s+(?:root[- ]?)?servern|(?:status|zustand)\s+(?:meiner|der)\s+(?:root[- ]?)?server|"
+                         r"(?:laufen|sind)\s+(?:meine|alle)\s+(?:root[- ]?)?server\s+(?:online|an|erreichbar)|welche\s+(?:root[- ]?)?server\s+habe\s+ich)$", _re.I)),
+    ("status", _re.compile(r"^(?:wie\s+geht\s+es|status\s+(?:von|vom)|zustand\s+(?:von|vom))\s+(?:dem\s+)?(?:root[- ]?)?(?:server\s+)?(.+)$", _re.I)),
+    ("install", _re.compile(r"^installiere\s+(.+?)\s+auf\s+(?:dem\s+)?(?:root[- ]?)?(?:server\s+)?(.+)$", _re.I)),
+    ("open", _re.compile(r"^(?:öffne|oeffne|zeig\w*)\s+(?:mir\s+)?(?:die\s+)?(?:root[- ]?)?server(?:\s*fenster)?$", _re.I)),
+    ("updates", _re.compile(r"^spiel\w*\s+(?:die\s+)?(?:system[- ]?)?updates\s+auf\s+(?:dem\s+)?(?:root[- ]?)?(?:server\s+)?(.+?)\s+ein$|^(?:system[- ]?)?updates\s+auf\s+(?:dem\s+)?(?:root[- ]?)?(?:server\s+)?(.+?)\s+einspielen$", _re.I)),
+    ("add", _re.compile(r"^(?:füge|fuege|trag\w*|leg\w*)\s+(?:den\s+|einen\s+)?(?:neuen\s+)?(?:root[- ]?)?server\s+(\S+)\s+mit\s+(?:der\s+)?(?:adresse|ip)\s+(\S+?)(?:\s+(?:und\s+)?(?:dem\s+)?benutzer\s+(\S+?))?(?:\s+(?:hinzu|ein|an))?$", _re.I)),
+    ("ampall", _re.compile(r"^(?:mach\w*|erstelle)\s+(?:ein(?:en)?\s+)?(?:backup|sicherung)\s+(?:von\s+)?allen?(?:\s+(?:amp[- ]?)?instanzen)?$|"
+                           r"^(?:sichere|backup)\s+alle(?:s)?(?:\s+(?:amp[- ]?)?instanzen)?$", _re.I)),
+    ("hardkill", _re.compile(r"^(?:kill|beende|töte|toete)\s+(.+?)\s+(?:hart|komplett|sofort|mit\s+gewalt)(?:\s+per\s+ssh)?$|^(.+?)\s+hängt(?:\s+komplett)?$|^(.+?)\s+haengt(?:\s+komplett)?$", _re.I)),
+]
+
+
+async def rs_nl(text: str) -> str | dict | None:
+    t = _re.sub(r"^\W*(?:jarvis\W+)?(?:bitte\s+|kannst\s+du\s+|mal\s+)*", "", (text or "").strip(), flags=_re.I).rstrip(" .!?")
+    for kind, rx in _RS_RX:
+        m = rx.match(t)
+        if not m:
+            continue
+        g = [x for x in m.groups() if x]
+        if kind == "ampall":
+            if not _amp_conf():
+                return None
+            return (await amp_backup_all())["meldung"]
+        if kind == "hardkill":
+            if not _amp_conf():
+                return None
+            name = g[0].strip() if g else ""
+            panel = _norm_de(name) in ("panel", "master", "amp", "das amp", "der master", "das panel")
+            try:
+                if not panel:
+                    i = amp_pick(name, await amp_instances(), strict=True)[0]
+                    if not i:
+                        return None
+                    name = i["name"]
+            except AmpError:
+                return None
+            return {"tool": ("amp_hart_beenden", {"instanz": "panel" if panel else name, "neu_starten": "true"})}
+        if kind == "open":
+            return {"say": "Ich öffne die Root-Server.", "rootsrv": {"id": ""}}
+        if kind == "add":
+            c = rs_save({"name": m.group(1), "host": m.group(2), "user": m.group(3) or "root"})
+            return {"say": f"{c['name']} ist eingetragen. Jetzt einmal den Jarvis-Schlüssel einrichten: Im Fenster das SSH-Passwort eingeben.",
+                    "rootsrv": {"id": c["id"], "tab": "edit"}}
+        if not _rs_list():
+            return None
+        if kind == "open":
+            return {"say": "Ich öffne die Root-Server.", "rootsrv": {"id": ""}}
+        if kind == "list":
+            return " ".join(_rs_say(s) for s in await rs_status_all())
+        if kind == "status":
+            try:
+                x = _rs_find(g[0])
+            except AmpError:
+                return None
+            return _rs_say(await rs_status(x))
+        if kind == "updates":
+            try:
+                x = _rs_find(g[0])
+            except AmpError:
+                return None
+            return {"tool": ("server_skript", {"server": x["name"], "aktion": "updates"})}
+        if kind == "install":
+            try:
+                x = _rs_find(g[1])
+            except AmpError:
+                return None
+            return (await rs_install(x["id"], g[0]))["meldung"]
+    return None
+
+
+_rs_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Root-Server, alle sichern, hart beenden per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _rs_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 160:
+        try:
+            r = await rs_nl(t)
+            if r:
+                if isinstance(r, dict) and r.get("tool"):
+                    name, args = r["tool"]
+                    return await _tool_say(dev, name, args, "{meldung}")
+                if isinstance(r, dict):
+                    out = {"handled": True, "say": r.get("say", ""), "display": r.get("display") or r.get("say", "")}
+                    if r.get("rootsrv") is not None:
+                        out["rootsrv"] = r["rootsrv"]
+                    return out
+                return {"handled": True, "say": r, "display": r}
+        except AmpError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Root-Server per Sprache: {exc}", flush=True)
+    return await _rs_prev_phase2(text, dev)
+
+
+# Verständliche Rückfragen bei kritischen Werkzeugen
+_RS_ASK = {
+    "amp_hart_beenden": lambda a: ("das AMP-Panel hart beenden" if _norm_de(str(a.get("instanz") or "")) in ("panel", "master")
+                                   else f"{a.get('instanz')} hart beenden") + ("" if str(a.get("neu_starten") or "true").lower() in ("false", "nein", "0") else " und neu starten"),
+    "amp_benutzer_loeschen": lambda a: f"den AMP-Benutzer {a['name']} löschen" if a.get("name") else f"die AMP-Rolle {a.get('rolle')} löschen",
+    "server_befehl": lambda a: f"auf {a.get('server') or 'dem Server'} „{str(a.get('befehl'))[:80]}“ ausführen",
+    "server_skript": lambda a: f"alle System-Updates auf {a.get('server') or 'dem Server'} einspielen" if str(a.get("aktion") or "").startswith("update") else f"das Skript „{a.get('name') or a.get('titel') or 'Skript'}“ auf {a.get('server') or 'dem Server'} starten",
+    "server_datei": lambda a: f"{a.get('pfad')} auf {a.get('server') or 'dem Server'} überschreiben",
+    "server_neustart": lambda a: f"{a.get('server') or 'den Server'} neu starten",
+}
+for _k, _f in _RS_ASK.items():
+    if _k in TOOLS:
+        TOOLS[_k]["ask"] = _f
+
+
+_rs_prev_amp_console_cmd = amp_console_cmd
+AMP_CONSOLE_HELP += (" | amp backup alle | amp hart <instanz|panel> | amp benutzer [anlegen <name> [rolle]] | amp rollen"
+                     " || server liste | server status <name> | server befehl <name> <befehl> | server installiere <name> <paket> | server updates <name>")
+
+
+async def amp_console_cmd(rest: str) -> str:  # noqa: F811
+    p = rest.strip().split(None, 2)
+    cmd = p[0].lower() if p else ""
+    a1, a2 = (p[1] if len(p) > 1 else ""), (p[2] if len(p) > 2 else "")
+    try:
+        if cmd == "backup" and a1.lower() in ("alle", "all"):
+            return (await amp_backup_all())["meldung"]
+        if cmd in ("hart", "hardkill", "notaus"):
+            return (await amp_hardkill((a1 + " " + a2).strip()))["meldung"]
+        if cmd == "benutzer":
+            if a1.lower() == "anlegen":
+                parts = a2.split()
+                return (await amp_user_do("anlegen", parts[0] if parts else "", "", ",".join(parts[1:])))["meldung"]
+            return "AMP-Benutzer:\n" + "\n".join(f"  {u['name']}{' (gesperrt)' if u['gesperrt'] else ''}: {', '.join(u['rollen']) or '-'}" for u in await amp_users())
+        if cmd == "rollen":
+            return "AMP-Rollen: " + ", ".join(r["name"] for r in await amp_roles())
+    except AmpError as exc:
+        return f"AMP: {exc}"
+    return await _rs_prev_amp_console_cmd(rest)
+
+
+async def rs_console_cmd(rest: str) -> str:
+    p = rest.strip().split(None, 2)
+    cmd = p[0].lower() if p else "liste"
+    a1, a2 = (p[1] if len(p) > 1 else ""), (p[2] if len(p) > 2 else "")
+    try:
+        if cmd in ("liste", "list", "status") and not a1:
+            sts = await rs_status_all()
+            return "Root-Server:\n" + ("\n".join("  " + _rs_say(s) for s in sts) or "  keiner eingetragen")
+        if cmd == "status":
+            return _rs_say(await rs_status(_rs_find((a1 + " " + a2).strip())))
+        if cmd in ("befehl", "cmd", "run"):
+            r = await rs_run(a1, a2, 120)
+            return f"{r['server']} $ {a2}\n{(r['ausgabe'] + r['fehler']).strip()[-3000:]}\n(Code {r['code']})"
+        if cmd in ("installiere", "install"):
+            return (await rs_install(a1, a2))["meldung"]
+        if cmd == "updates":
+            return (await rs_updates(a1))["meldung"]
+        if cmd in ("job", "log"):
+            r = await rs_job(a1)
+            return f"{r.get('titel')} auf {r.get('server')}: {'fertig (Code ' + str(r.get('code')) + ')' if r.get('fertig') else 'läuft noch'}\n{r.get('log', '')[-2000:]}"
+        if cmd in ("schluessel", "schlüssel", "key"):
+            return "Jarvis-SSH-Schlüssel (in ~/.ssh/authorized_keys eintragen):\n" + rs_pubkey()
+    except AmpError as exc:
+        return f"Server: {exc}"
+    return "Server-Befehle: server liste | server status <name> | server befehl <name> <befehl> | server installiere <name> <paket> | server updates <name> | server job | server schluessel"
+
+
+_rs_prev_console_command = console_command
+
+
+def console_command(line: str) -> str:  # noqa: F811 - "server …" in der AMP-Konsole
+    s = line.strip()
+    if _re.match(r"(?i)^/?(?:server|rootserver)\b", s):
+        rest = _re.sub(r"(?i)^/?(?:server|rootserver)\b\s*", "", s)
+
+        async def go():
+            async with _amp_locks.setdefault("console-cmd", asyncio.Lock()):
+                try:
+                    out = await rs_console_cmd(rest)
+                except Exception as exc:  # noqa: BLE001
+                    out = f"Server: Fehler: {exc}"
+                for ln in str(out).splitlines() or [""]:
+                    event(ln)
+        try:
+            asyncio.get_running_loop().create_task(go())
+        except RuntimeError:
+            pass
+        return ""
+    return _rs_prev_console_command(line)
+
+
 # Dauer-Anweisungen (Sven, 11.12.): Was der Nutzer einmal als Regel sagt ("Lass die Quellen immer weg, außer ich frage
 # danach"), gilt ab dann IMMER: im Gespräch, in jedem Anzeige-Fenster, bei der Websuche, auf jedem Gerät.
 # Vorher sagte die KI nur "Verstanden", gespeichert wurde nichts Verlässliches, und das Anzeige-Fenster kannte die
