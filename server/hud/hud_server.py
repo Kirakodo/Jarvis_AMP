@@ -3862,7 +3862,8 @@ async def push_list():
 
 
 APP_APK_URL = f"https://github.com/{REPO}/releases/download/android-app/jarvis.apk"
-_app_latest = {"v": "", "t": 0.0}
+_app_latest = {"v": "", "t": 0.0, "etag": ""}
+APP_CHECK_EVERY = 300  # alle 5 Min auf neue App prüfen (mit ETag: unveränderte Antworten zählen nicht gegen das GitHub-Limit)
 
 
 def _ver_tuple(v: str) -> tuple:
@@ -3871,12 +3872,17 @@ def _ver_tuple(v: str) -> tuple:
 
 async def _app_latest_version(force: bool = False) -> str:
     """Neueste Android-App-Version aus dem Release „android-app“ (Text „Jarvis-App 1.0.53 …“)."""
-    if force or time.time() - _app_latest["t"] > 1800 or not _app_latest["v"]:
+    if force or time.time() - _app_latest["t"] > APP_CHECK_EVERY or not _app_latest["v"]:
         try:
+            h = {"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"}
+            if _app_latest["etag"] and _app_latest["v"]:
+                h["If-None-Match"] = _app_latest["etag"]
             async with httpx.AsyncClient(timeout=10.0) as c:
-                r = await c.get(f"https://api.github.com/repos/{REPO}/releases/tags/android-app",
-                                headers={"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"})
-            if r.status_code == 200:
+                r = await c.get(f"https://api.github.com/repos/{REPO}/releases/tags/android-app", headers=h)
+            if r.status_code == 304:
+                _app_latest["t"] = time.time()
+            elif r.status_code == 200:
+                _app_latest["etag"] = r.headers.get("etag", "")
                 m = _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", (r.json() or {}).get("body") or "")
                 if m:
                     _app_latest.update(v=m.group(1), t=time.time())
@@ -3915,7 +3921,7 @@ async def _update_push_loop() -> None:
                     await push(f"Server-Update {sha[:7]} verfügbar. In AMP auf Update und dann Restart tippen.", "Jarvis Update", kind="update")
         except Exception as exc:  # noqa: BLE001
             print(f"[push] Update-Prüfung: {exc}", flush=True)
-        await asyncio.sleep(1800)
+        await asyncio.sleep(APP_CHECK_EVERY)  # neue App schnell melden; Server-Meldung bleibt bei höchstens alle 12 h
 
 
 @app.on_event("startup")
