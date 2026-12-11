@@ -112,6 +112,19 @@ Kacheln, auch selbst gebaute, am PC, im Handy-Browser und in der Android-App.
 - Per Sprache: „Jarvis, zeig Systeme groß“, „Kachel Wetter vergrößern“, „Termine groß“, „Systeme wieder klein“,
   „Kacheln schließen“.
 
+### Jede Kachel einzeln einstellen
+
+Jede Kachel (auch Jarvis-Kern und eigene Kacheln) hat ein Zahnrad in der Kopfzeile (PC: beim Drüberfahren, Handy: immer).
+Es öffnet „Kachel einstellen“. Dasselbe gibt es im Designer (Zahnrad je Kachel) und in der Großansicht.
+
+- Name, eigene Farbe, Deckkraft, Schriftgröße, Höhe begrenzen, Größe in der Spalte, Leuchten, ohne Rahmen, schlichte Kopfzeile.
+- „Was die Kachel zeigt“: Teile einzeln aus- und einblenden, z. B. beim Wetter Radar, Stunden, Warnungen, bei Systeme den Verlauf.
+- Eigene Optionen: Uhr mit oder ohne Sekunden, Termine für heute bis 30 Tage und wie viele.
+- Gilt für dieses Gerät (wie Platz und Größe der Kacheln). „Diese Kachel zurücksetzen“ nimmt alles zurück.
+- Per Sprache ohne Fenster: „Mach die Wetter-Kachel rot“, „Blende in der Wetter-Kachel das Radar aus“,
+  „Benenne die Kachel Termine in Agenda um“, „Systeme-Kachel durchsichtiger“, „Schrift der Chat-Kachel größer“,
+  „Uhr-Kachel ohne Sekunden“, „Zeig in der Termine-Kachel 14 Tage“, „Setz die Wetter-Kachel zurück“, „Kachel Uhr einstellen“.
+
 ## Kamera: Objekte erkennen und anlernen
 
 Kachel **Kamera & Bildschirm** (am Handy unter Kacheln einblenden):

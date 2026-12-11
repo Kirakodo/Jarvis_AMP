@@ -1364,6 +1364,36 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .panel.sz-s .panel-body { max-height: 190px; overflow-y: auto; }
   .panel.sz-l { flex: 1 1 auto; min-height: 340px; }
   body.mobile.m-tiles .panel.sz-s .panel-body { max-height: 190px; }
+  /* Kachel einzeln einstellen (Modul TC) */
+  .panel-head .tc-gear { opacity: 0; padding: 2px 5px; transition: opacity .15s; }
+  .panel:hover > .panel-head .tc-gear, .panel-head .tc-gear:focus-visible, body.mobile .panel-head .tc-gear, body.editing .panel-head .tc-gear { opacity: .75; }
+  body.chatonly .tc-gear, .zt-ph .tc-gear { display: none; }
+  .panel.tc-glow { box-shadow: 0 0 18px var(--accent-dim), inset 0 0 0 1px var(--accent-dim); }
+  .panel.tc-nob { border-color: transparent !important; } .panel.tc-nob > .panel-head { border-bottom-color: transparent; }
+  .panel.tc-clear { backdrop-filter: none; }
+  .panel.tc-plain > .panel-head > :not(.title):not(.drag-handle):not(.tc-gear):not(.m-sort-ctl):not(.co-btn) { display: none !important; }
+  .panel.tc-maxh { max-height: var(--tc-maxh); } .panel.tc-maxh > .panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  #sw-layer .panel.tc-maxh { max-height: none; }
+  .tc-dlg { width: min(560px, 95vw); z-index: 91; } #tc-bg { z-index: 90; }
+  .tc-dlg .drawer-head h2 { display: flex; align-items: center; gap: 8px; min-width: 0; } .tc-dlg .drawer-head h2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tc-dlg .tc-row { display: flex; align-items: center; gap: 10px; margin: 7px 0; font-size: 13.5px; }
+  .tc-dlg .tc-row > label { flex: 1; min-width: 0; } .tc-dlg .tc-row > input[type=range] { width: 46%; } .tc-dlg .tc-row > b { width: 62px; text-align: right; font-weight: 500; color: var(--muted); font-size: 12.5px; }
+  .tc-dlg .tc-row > select { width: auto; min-width: 130px; } .tc-dlg .tc-row > input[type=text] { flex: 1; }
+  .tc-dlg .tc-sw { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .tc-dlg .tc-sw button { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; padding: 0; }
+  .tc-dlg .tc-sw button.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--surf) inset; }
+  .tc-dlg .tc-sw button.tc-def { width: auto; border-radius: 14px; padding: 0 10px; font-size: 12px; color: var(--muted); border: 1px solid var(--line); background: transparent; }
+  .tc-dlg .tc-sw button.tc-def.on { color: var(--text); border-color: var(--text); }
+  .tc-dlg .tc-sw input[type=color] { width: 34px; height: 28px; padding: 0; border: none; background: none; }
+  .tc-dlg .tc-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 14px; font-size: 13.5px; }
+  .tc-dlg .tc-checks label { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+  .tc-dlg .tc-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tc-dlg .tc-foot { display: flex; gap: 8px; justify-content: space-between; margin-top: 18px; flex-wrap: wrap; }
+  .tc-dlg .tc-say { margin-top: 12px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .tc-dlg .tc-top { display: flex; gap: 8px; align-items: center; margin-top: 8px; } .tc-dlg .tc-top select { flex: 1; }
+  body.mobile .tc-dlg { left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; }
+  body.mobile .tc-dlg .drawer-head { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+  body.mobile .tc-dlg .dlg-body { padding: 4px 14px calc(24px + env(safe-area-inset-bottom, 0px)); }
   /* Darstellung aus dem Designer */
   body.look-glow .panel { box-shadow: 0 0 18px var(--accent-dim), inset 0 0 0 1px var(--accent-dim); }
   body.look-compact:not(.mobile) main { gap: 8px; padding: 8px; } body.look-compact .col { gap: 8px; }
@@ -3063,6 +3093,8 @@ let TITLE = "Sir";
 
 const load = (k, d) => { try { return Object.assign(structuredClone(d), JSON.parse(localStorage.getItem(k) || "{}")); } catch { return structuredClone(d); } };
 let layout = load("jarvis.layout", DEFAULT_LAYOUT);
+/* Einstellung einer einzelnen Kachel (Kachel einstellen, Modul TC am Ende) */
+function tcOpt(id, k, d) { const o = ((layout.tcfg || {})[id] || {}).opt || {}; return o[k] === undefined ? d : o[k]; }
 /* HUD-Designer: eigene Kacheln (layout.custom) sind normale Kacheln mit der Kennung "c-…" */
 const CT_ICON = { web: "i-link", image: "i-img", note: "i-note", cmds: "i-bolt", launch: "i-apps", plugin: "i-tool" };
 function registerCustomPanels() {
@@ -3246,7 +3278,7 @@ function setEditing(on) { document.body.classList.toggle("editing", on); $("#btn
 $("#btn-layout").onclick = () => setEditing(!document.body.classList.contains("editing"));
 $("#btn-layout-done").onclick = () => setEditing(false);
 $("#btn-reset-layout").onclick = () => { jConfirm("Alle Kacheln zurück an ihren Standard-Platz? Eigene Kacheln bleiben erhalten (am Ende rechts).", { ok: "Zurücksetzen" }).then(y => { if (!y) return;
-  const keep = { custom: layout.custom || [], look: layout.look }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
+  const keep = { custom: layout.custom || [], look: layout.look, tcfg: layout.tcfg }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
 
 /* ================= Einstellungen ================= */
 const openDrawer = on => document.body.classList.toggle("drawer-open", on);
@@ -3285,7 +3317,7 @@ function tick() {
   const now = new Date();
   const time = now.toLocaleTimeString("de-DE"), date = now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   $("#head-clock").innerHTML = `${time}<span>|</span>${now.toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })}`;
-  const ct = $("#c-time"); if (ct) { ct.textContent = time; $("#c-date").textContent = date; $("#c-session").textContent = fmtDur((Date.now() - sessionStart) / 1000 | 0); if (uptimeBase) $("#c-uptime").textContent = fmtDur(uptimeBase.s + ((Date.now() - uptimeBase.t) / 1000 | 0)); }
+  const ct = $("#c-time"); if (ct) { ct.textContent = tcOpt("clock", "sec", true) ? time : now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); $("#c-date").textContent = date; $("#c-session").textContent = fmtDur((Date.now() - sessionStart) / 1000 | 0); if (uptimeBase) $("#c-uptime").textContent = fmtDur(uptimeBase.s + ((Date.now() - uptimeBase.t) / 1000 | 0)); }
 }
 setInterval(tick, 1000);
 
@@ -6797,14 +6829,15 @@ let calEvents = [];
 async function loadCalendar() {
   const box = $("#cal-body");
   try {
-    const j = await (await fetch("/j/calendar?days=7", { cache: "no-store" })).json();
+    const days = +tcOpt("calendar", "days", 7) || 7, maxN = +tcOpt("calendar", "max", 30) || 30;
+    const j = await (await fetch("/j/calendar?days=" + days, { cache: "no-store" })).json();
     calEvents = j.events || [];
     if (!box) return;
     if (!j.configured) { box.innerHTML = '<span class="hint">Noch kein Kalender. Einstellungen → Verbindungen → Kalender-Link eintragen.</span>'; return; }
-    if (!calEvents.length) { box.innerHTML = `<span class="hint">Keine Termine in den nächsten 7 Tagen.${j.errors.length ? " Fehler: " + escapeHtml(j.errors.join("; ")) : ""}</span>`; return; }
+    if (!calEvents.length) { box.innerHTML = `<span class="hint">${days === 1 ? "Heute keine Termine." : `Keine Termine in den nächsten ${days} Tagen.`}${j.errors.length ? " Fehler: " + escapeHtml(j.errors.join("; ")) : ""}</span>`; return; }
     const today = new Date().toDateString(), tomorrow = new Date(Date.now() + 864e5).toDateString();
     let html = "", last = "";
-    for (const e of calEvents.slice(0, 30)) {
+    for (const e of calEvents.slice(0, maxN)) {
       const s = new Date(e.start), en = new Date(e.end), key = s.toDateString();
       if (key !== last) { last = key; html += `<div class="cal-day">${key === today ? "Heute" : key === tomorrow ? "Morgen" : s.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</div>`; }
       const now = Date.now() >= s && Date.now() < en;
@@ -10190,6 +10223,7 @@ const DS = (() => {
       <button class="mv" data-t="up" title="Nach oben">▲</button><button class="mv" data-t="down" title="Nach unten">▼</button>
       ${opts.col ? `<select data-t="col" title="Spalte"><option value="left">Links</option><option value="center">Mitte</option><option value="right">Rechts</option></select>` : ""}
       ${id === "core" || id === "chat" ? "" : `<select data-t="size" title="Größe"><option value="">Auto</option><option value="s" ${sz === "s" ? "selected" : ""}>Klein</option><option value="l" ${sz === "l" ? "selected" : ""}>Groß</option></select>`}
+      <button class="mv" data-t="cfg" title="Diese Kachel einstellen (Name, Farbe, Inhalt …)"><svg class="i"><use href="#i-gear"/></svg></button>
       ${custom ? `<button class="mv" data-t="edit" title="Bearbeiten"><svg class="i"><use href="#i-brush"/></svg></button><button class="mv" data-t="del" title="Löschen"><svg class="i"><use href="#i-x"/></svg></button>` : ""}
     </div>`;
   }
@@ -10206,6 +10240,7 @@ const DS = (() => {
     }
   }
   function tileAct(id, t, v) {
+    if (t === "cfg") return TC.open(id);
     if (t === "edit") return showForm(layout.custom.find(c => c.id === id));
     if (t === "del") return delCustom(id);
     if (t === "size") { layout.size = Object.assign({}, layout.size, { [id]: v }); if (!v) delete layout.size[id]; saveLayout(); applyPanels(); return; }
@@ -10351,7 +10386,7 @@ const DS = (() => {
   }
   $("#ds-close").onclick = $("#ds-bg").onclick = () => open(false);
   return {
-    open, applyPanels, fillCustom,
+    open, applyPanels, fillCustom, edit: id => showForm(layout.custom.find(c => c.id === id)),
     /* Vorlage per Sprache laden („Lade die Vorlage Arbeit“), ohne den Designer zu öffnen */
     async loadPreset(name) {
       try { S.presets = (await (await fetch("/j/hud/presets", { cache: "no-store" })).json()).presets || []; } catch { return toast("Server nicht erreichbar"); }
@@ -11771,7 +11806,7 @@ const ZOOM = (() => {
     body.innerHTML = `<div class="zt"><div class="zt-main"></div><div class="zt-side">
       <div class="zt-more"></div>
       ${sets.length ? `<div class="zt-card"><h4>Einstellungen</h4><div class="zt-btns">${sets.map(([n, w, h], i) => `<button class="small-btn" data-zs="${i}">${esc(n)}</button>`).join("")}</div></div>` : ""}
-      <div class="zt-card"><h4>Kachel</h4><div class="zt-btns"><button class="small-btn" data-zk="ds">Größe und Platz im Designer</button><button class="small-btn" data-zk="back">Zurück in die Spalte</button></div></div>
+      <div class="zt-card"><h4>Kachel</h4><div class="zt-btns"><button class="small-btn" data-zk="tc">Diese Kachel einstellen</button><button class="small-btn" data-zk="ds">Größe und Platz im Designer</button><button class="small-btn" data-zk="back">Zurück in die Spalte</button></div></div>
       <div class="zt-say">🎤 „Jarvis, zeig ${esc(d.title)} groß“ · „${esc(d.title)} wieder klein“${SAY[id] ? " · " + SAY[id] : ""}</div>
     </div></div>`;
     body.querySelector(".zt-main").appendChild(panel);
@@ -11787,7 +11822,7 @@ const ZOOM = (() => {
         SHOW.minimize(W.id);
         if (w === "devd") DEVD.open(true); else if (w === "rules") CAMWIN.rules(); else if (w.startsWith("act:")) document.querySelector(`[data-act="${w.slice(4)}"]`)?.click();
         else goSet(w, h);
-      } else if (k) { if (k.dataset.zk === "ds") { SHOW.minimize(W.id); goSet("ds", "tiles"); } else SHOW.close(W.id); }
+      } else if (k) { if (k.dataset.zk === "tc") TC.open(id); else if (k.dataset.zk === "ds") { SHOW.minimize(W.id); goSet("ds", "tiles"); } else SHOW.close(W.id); }
     });
     /* Öffnet ein Knopf in der Kachel einen Dialog (z. B. „Details“), liegt der unter den Fenstern: Fenster kurz verkleinern */
     const dlgOpen = () => document.body.classList.contains("drawer-open") || document.body.classList.contains("ds-open") || !!document.querySelector(".dlg:not([hidden]), #devd:not([hidden])");
@@ -11876,7 +11911,7 @@ const ZOOM = (() => {
   /* Chat-Vollbild geht an (Widget, Sprache): eine groß geöffnete Unterhaltung zurück an ihren Platz holen */
   new MutationObserver(() => { if (document.body.classList.contains("chatonly") && S.has("chat")) close("chat"); })
     .observe(document.body, { attributes: true, attributeFilter: ["class"] });
-  return { open, close, goSet, get open_ids() { return [...S.keys()]; } };
+  return { open, close, goSet, find, SET, get open_ids() { return [...S.keys()]; } };
 })();
 SHOW.load(CHAT_ONLY_START || SOLO_START);  // Widget-Start: alte Fenster nicht über dem Startbildschirm öffnen
 /* Antworten mit "show" öffnen ein Anzeige-Fenster (Sprachbefehl, Gespräch mit Werkzeugen, Routinen) */
@@ -13995,6 +14030,317 @@ const SETX = (() => {
     enhance,
     reveal(h) { const r = h && h.closest(".set-x"); if (r && r._setx) r._setx.reveal(h); },
   };
+})();
+/* ================= Kacheln einzeln einstellen =================
+   Jede Kachel (auch eigene) hat eigene Einstellungen in layout.tcfg[id]:
+   name, color, alpha, font, maxH, glow, nob (ohne Rahmen), plain (schlichte Kopfzeile), hide {Teil: true}, opt {…}.
+   Öffnen: Zahnrad in der Kachel-Kopfzeile, Designer (Zahnrad je Kachel), Großansicht, Sprache.
+   Sprache ohne Fenster: „Mach die Wetter-Kachel rot“, „Benenne die Kachel Termine in Agenda um“, „Blende in der Wetter-Kachel das Radar aus“,
+   „Wetter-Kachel durchsichtiger“, „Schrift der Termine-Kachel größer“, „Setz die Wetter-Kachel zurück“, „Kachel Uhr einstellen“.
+   Alles auch über das Werkzeug "einstellung" (VSET-Katalog: „Kachel „Wetter“: Farbe“ …). */
+const TC = (() => {
+  const REF = '[data-act$="-refresh"]';
+  /* Teile je Kachel: [Schlüssel, Name, CSS-Auswahl, Sprach-Wörter] */
+  const PARTS = {
+    system: [["ring", "Server-Ringe", "#rg-server", "ringe server auslastung"], ["chart", "Verlauf 24 Std.", ".sh-wrap", "verlauf diagramm kurve"], ["local", "Dieses Gerät", "#rg-local", "dieses gerät gerät pc"], ["devs", "Geräte online", ".panel-body > .rg-title, #dev-list", "geräte online liste"]],
+    weather: [["main", "Temperatur und Ort", ".weather-main", "temperatur ort"], ["det", "Feuchte, Wind, Gefühlt", ".panel-body > .tiles", "feuchte wind gefühlt details"], ["rain", "Regen in 2 Std. (WeatherNow)", "#wn-box", "regen weathernow niederschlag"],
+      ["warn", "Warnungen", "#wx-warn", "warnung warnungen unwetter"], ["hours", "Stunden-Vorhersage", "#wx-hours", "stunden stündlich"], ["days", "Tage-Vorhersage", "#wx-days", "tage vorhersage woche"], ["radar", "Regenradar", "#wx-radar", "radar karte"]],
+    clock: [["time", "Uhrzeit", "#c-time", "uhrzeit zeit"], ["date", "Datum", "#c-date", "datum"], ["up", "Laufzeit", ".panel-body > .tiles", "laufzeit sitzung"]],
+    camera: [["pick", "Kamera-Auswahl", ".panel-body > .cam-actions:nth-child(2)", "auswahl kamera wählen"], ["btns", "Kamera- und Bildschirm-Knöpfe", ".panel-body > .cam-actions:nth-child(4)", "knöpfe bildschirm"],
+      ["vis", "Erkennen und Lernen", ".panel-body > .cam-actions:nth-child(5)", "erkennen lernen erkennung"], ["acts", "Tätigkeiten", ".panel-body > .cam-actions:nth-child(6)", "tätigkeiten regeln bereich"], ["wall", "Monitorwand", ".panel-body > .cam-actions:nth-child(7)", "monitorwand fenster"]],
+    core: [["ctl", "Knöpfe unter dem Kreis", ".core-controls", "knöpfe tasten"], ["status", "Status-Anzeige", "#core-status", "status"]],
+    chat: [["head", "Knöpfe oben (Leeren, Liste, Export)", ".panel-head > .small-btn:not(.co-btn)", "knöpfe leeren liste export"], ["clip", "Anhängen-Knopf", ".clip-btn", "anhängen büroklammer dateien"]],
+    timers: [["add", "Eingabezeile", "#tm-add", "eingabe eingabezeile"]],
+    notes: [["tabs", "Reiter", ".panel-body > .tabs", "reiter tabs"], ["add", "Eingabezeile", "#nt-add", "eingabe eingabezeile"]],
+    mail: [["read", "Vorlesen-Knopf", '[data-act="ml-read"]', "vorlesen"]],
+    news: [["topic", "Themen-Auswahl", "#nw-topic", "themen thema auswahl"], ["read", "Vorlesen-Knopf", '[data-act="nw-read"]', "vorlesen"]],
+  };
+  /* Eigene Optionen je Kachel: [Schlüssel, Name, Art, Standard, Auswahl, Sprach-Wörter] */
+  const OPTS = {
+    clock: [["sec", "Sekunden anzeigen", "bool", true, null, "sekunden"]],
+    calendar: [["days", "Termine für", "sel", 7, [[1, "Heute"], [3, "3 Tage"], [7, "7 Tage"], [14, "14 Tage"], [30, "30 Tage"]], "tage"],
+      ["max", "Höchstens", "sel", 30, [[5, "5 Termine"], [10, "10 Termine"], [20, "20 Termine"], [30, "30 Termine"], [50, "50 Termine"]], "termine anzahl"]],
+  };
+  const OPT_DO = { clock: () => { try { tick(); } catch {} }, calendar: () => { try { loadCalendar(); } catch {} } };
+  const COLORS = { rot: "#ff4d4d", hellrot: "#f87171", dunkelrot: "#b91c1c", orange: "#fb923c", gelb: "#facc15", gold: "#fbbf24", gruen: "#4ade80", hellgruen: "#86efac",
+    dunkelgruen: "#16a34a", tuerkis: "#2dd4bf", cyan: "#22d3ee", blau: "#3b82f6", hellblau: "#7dd3fc", dunkelblau: "#1e40af", violett: "#a78bfa", lila: "#a855f7",
+    pink: "#f472b6", magenta: "#e879f9", rosa: "#f9a8d4", weiss: "#e2e8f0", grau: "#94a3b8", silber: "#cbd5e1", braun: "#a16207", mint: "#6ee7b7", eisblau: "#a5f3fc" };
+  const norm = t => String(t || "").toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
+  const esc = s => escapeHtml(String(s ?? ""));
+  const all = () => (layout.tcfg && typeof layout.tcfg === "object") ? layout.tcfg : (layout.tcfg = {});
+  const cfg = id => Object.assign({}, all()[id] || {});
+  const parts = id => [...(PARTS[id] || []), ...(PANELS[id] && PANELS[id].custom ? [["acts", "Knöpfe oben", ".ct-acts", "knöpfe"]] : []),
+    ...(hasRefresh(id) ? [["refresh", "Aktualisieren-Knopf", ".panel-head " + REF, "aktualisieren neu laden"]] : [])];
+  const hasRefresh = id => { const t = document.getElementById("tpl-" + id); return !!(t && t.content.querySelector(".panel-head " + REF)); };
+  const isCustom = id => !!(PANELS[id] && PANELS[id].custom);
+  const origName = id => { if (isCustom(id)) { const d = layout.custom.find(c => c.id === id); return d ? d.name : id; }
+    const t = document.getElementById("tpl-" + id); const tt = t && t.content.querySelector(".panel-head .title"); return (tt && tt.textContent.trim()) || (PANELS[id] && PANELS[id].name) || id; };
+  const dispName = id => id === "core" ? "Jarvis-Kern" : (isCustom(id) ? origName(id) : (cfg(id).name || origName(id)));
+  const ids = () => Object.keys(PANELS);
+
+  /* ---------- Speichern ---------- */
+  function put(id, patch) {
+    const c = Object.assign(cfg(id), patch);
+    for (const k of Object.keys(c)) if (c[k] === undefined || c[k] === null || c[k] === "" || c[k] === false) delete c[k];
+    for (const k of ["hide", "opt"]) if (c[k] && !Object.keys(c[k]).length) delete c[k];
+    if (Object.keys(c).length) all()[id] = c; else delete all()[id];
+    saveLayout(); apply1(id);
+  }
+  function setPart(id, key, show) { const h = Object.assign({}, cfg(id).hide); if (show) delete h[key]; else h[key] = true; put(id, { hide: h }); }
+  function setOpt(id, key, v) {
+    const o = Object.assign({}, cfg(id).opt), def = (OPTS[id] || []).find(x => x[0] === key);
+    if (!def) return; if (def[2] === "sel") v = +v; if (def[2] === "bool") v = !!v;
+    if (v === def[3]) delete o[key]; else o[key] = v; put(id, { opt: o }); (OPT_DO[id] || (() => {}))();
+  }
+  function setName(id, name) {
+    name = String(name || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    if (id === "core") return;
+    if (isCustom(id)) {
+      const d = layout.custom.find(c => c.id === id); if (!d || !name) return;
+      d.name = name; registerCustomPanels(); saveLayout(); const el = panelCache[id]; if (el) { const n = el.querySelector(".ct-name"); if (n) n.textContent = name; }
+      return;
+    }
+    put(id, { name: name && name !== origName(id) ? name : "" });
+  }
+  function reset(id) { delete all()[id]; saveLayout(); apply1(id); (OPT_DO[id] || (() => {}))(); }
+
+  /* ---------- Anwenden ---------- */
+  function apply1(id, el) {
+    el = el || panelCache[id]; if (!el) return;
+    const c = cfg(id), head = el.querySelector(":scope > .panel-head");
+    if (head && !head.querySelector(".tc-gear")) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "small-btn tc-gear"; b.title = "Diese Kachel einstellen";
+      b.innerHTML = '<svg class="i"><use href="#i-gear"/></svg>';
+      b.addEventListener("click", e => { e.stopPropagation(); e.preventDefault(); open(id); });
+      const t = head.querySelector(".title"); if (t) t.after(b); else head.appendChild(b);
+    }
+    /* Name */
+    const t = head && head.querySelector(".title");
+    if (t && !isCustom(id) && id !== "core") {
+      const tn = [...t.childNodes].reverse().find(n => n.nodeType === 3 && n.textContent.trim());
+      if (t.dataset.tcOrig === undefined) t.dataset.tcOrig = tn ? tn.textContent.trim() : "";
+      const want = c.name || t.dataset.tcOrig;
+      if (tn) { if (tn.textContent !== want) tn.textContent = want; } else if (want) t.append(want);
+    }
+    /* Farbe, Deckkraft, Schrift, Höhe */
+    const st = el.style, acc = id !== "core" && c.color && rgba(c.color, 1) ? c.color.toLowerCase() : "";
+    if (acc) { st.setProperty("--accent", acc); st.setProperty("--acc-rgb", jRgb(acc)); st.setProperty("--accent-dim", rgba(acc, .14)); st.setProperty("--line", rgba(acc, .22)); st.setProperty("--line-strong", rgba(acc, .45)); }
+    else for (const k of ["--accent", "--acc-rgb", "--accent-dim", "--line", "--line-strong"]) st.removeProperty(k);
+    const a = c.alpha === undefined ? null : Math.max(0, Math.min(100, +c.alpha));
+    if (a !== null && id !== "core") st.setProperty("--panel", `rgba(var(--panel-rgb), ${a / 100})`); else st.removeProperty("--panel");
+    el.classList.toggle("tc-clear", a !== null && a <= 5);
+    st.zoom = c.font && +c.font !== 100 ? String(Math.max(60, Math.min(180, +c.font)) / 100) : "";
+    const mh = +c.maxH || 0; el.classList.toggle("tc-maxh", mh > 0); if (mh > 0) st.setProperty("--tc-maxh", Math.max(120, mh) + "px"); else st.removeProperty("--tc-maxh");
+    el.classList.toggle("tc-glow", !!c.glow && id !== "core"); el.classList.toggle("tc-nob", !!c.nob); el.classList.toggle("tc-plain", !!c.plain);
+    /* Teile */
+    for (const cl of [...el.classList]) if (cl.startsWith("tch-")) el.classList.remove(cl);
+    for (const k of Object.keys(c.hide || {})) el.classList.add("tch-" + k.replace(/[^a-z0-9]/gi, ""));
+  }
+  const applyAll = () => { for (const id of Object.keys(panelCache)) try { apply1(id); } catch (e) { console.warn("[kachel]", id, e); } };
+  /* CSS für ausgeblendete Teile */
+  { const css = [];
+    for (const [id, list] of Object.entries(PARTS)) for (const [k, , sel] of list) css.push(`.panel[data-panel="${id}"].tch-${k} :is(${sel}) { display: none !important; }`);
+    css.push(`.panel.tch-refresh > .panel-head ${REF} { display: none !important; }`, `.panel.cpanel.tch-acts .ct-acts { display: none !important; }`);
+    const s = document.createElement("style"); s.id = "tc-style"; s.textContent = css.join("\n"); document.head.appendChild(s); }
+  { const _rl = renderLayout; renderLayout = function () { _rl.apply(this, arguments); applyAll(); }; }
+  { const _am = applyMobileTiles; applyMobileTiles = function () { _am.apply(this, arguments); applyAll(); }; }
+  { const _rc = rebuildCustom; rebuildCustom = function (id) { _rc.apply(this, arguments); apply1(id); }; }
+  /* Vorlage geladen oder Layout von außen geändert: beim nächsten Aufbau gilt der neue Stand */
+  applyAll(); setTimeout(applyAll, 1500);
+
+  /* ---------- Fenster ---------- */
+  let dlg, bg, cur = "";
+  function build() {
+    bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "tc-bg"; bg.hidden = true; bg.onclick = () => close();
+    dlg = document.createElement("section"); dlg.className = "dlg tc-dlg"; dlg.id = "tc-dlg"; dlg.hidden = true; dlg.setAttribute("role", "dialog"); dlg.setAttribute("aria-label", "Kachel einstellen");
+    document.body.append(bg, dlg);
+    dlg.addEventListener("input", onInput); dlg.addEventListener("change", onInput); dlg.addEventListener("click", onClick);
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && dlg && !dlg.hidden) close(); });
+  }
+  function rowRange(id, label, min, max, step, val, unit) {
+    return `<div class="tc-row"><label for="${id}">${label}</label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><b id="${id}-v">${val === 0 && id === "tc-maxh" ? "aus" : val + unit}</b></div>`;
+  }
+  function render() {
+    const id = cur, c = cfg(id), L = look(), custom = isCustom(id);
+    const sz = (layout.size || {})[id] || "", col = c.color || "";
+    const tiles = ids().map(x => `<option value="${x}" ${x === id ? "selected" : ""}>${esc(dispName(x))}</option>`).join("");
+    const ps = parts(id), os = OPTS[id] || [], sets = (ZOOM.SET || {})[id] || [];
+    dlg.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-gear"/></svg><span>Kachel einstellen</span></h2><button class="icon-btn" data-tc="close" title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="dlg-body">
+      <div class="tc-top"><select id="tc-pick" title="Andere Kachel wählen">${tiles}</select></div>
+      ${id === "core" ? "" : `<h3>Name</h3><div class="tc-row"><input type="text" id="tc-name" maxlength="40" placeholder="${esc(origName(id))}" value="${esc(custom ? origName(id) : c.name || "")}"></div>`}
+      ${id === "core" ? "" : `<h3>Farbe</h3>
+      <div class="tc-sw"><button class="tc-def ${col ? "" : "on"}" data-col="" title="Farbe vom Farbthema">Wie das HUD</button>${SWATCHES.map(([n, h]) => `<button title="${n}" data-col="${h}" style="background:${h}" class="${col.toLowerCase() === h ? "on" : ""}"></button>`).join("")}<input type="color" id="tc-color" value="${rgba(col, 1) ? col : (rgba(L.accent, 1) ? L.accent : "#22d3ee")}" title="Eigene Farbe"></div>`}
+      <h3>Aussehen</h3>
+      ${id === "core" ? "" : rowRange("tc-alpha", "Deckkraft", 0, 100, 1, c.alpha ?? L.alpha, " %")}
+      ${rowRange("tc-font", "Schriftgröße", 70, 160, 5, c.font || 100, " %")}
+      ${id === "core" ? "" : rowRange("tc-maxh", "Höchstens so hoch (0 = aus)", 0, 1000, 20, +c.maxH || 0, " px")}
+      ${id === "core" || id === "chat" ? "" : `<div class="tc-row"><label for="tc-size">Größe in der Spalte</label><select id="tc-size"><option value="">Automatisch</option><option value="s" ${sz === "s" ? "selected" : ""}>Klein</option><option value="l" ${sz === "l" ? "selected" : ""}>Groß</option></select></div>`}
+      ${id === "core" ? "" : `<div class="tc-checks">
+        <label><input type="checkbox" class="switch" id="tc-glow" ${c.glow ? "checked" : ""}>Leuchten</label>
+        <label><input type="checkbox" class="switch" id="tc-nob" ${c.nob ? "checked" : ""}>Ohne Rahmen</label>
+        <label><input type="checkbox" class="switch" id="tc-plain" ${c.plain ? "checked" : ""}>Schlichte Kopfzeile (nur Name)</label>
+      </div>`}
+      ${ps.length ? `<h3>Was die Kachel zeigt</h3><div class="tc-checks">${ps.map(([k, n]) => `<label><input type="checkbox" class="switch" data-part="${k}" ${(c.hide || {})[k] ? "" : "checked"}>${esc(n)}</label>`).join("")}</div>` : ""}
+      ${os.length ? `<h3>Optionen</h3>${os.map(([k, n, t, d, o]) => { const v = (c.opt || {})[k] ?? d;
+        return t === "bool" ? `<div class="tc-checks"><label><input type="checkbox" class="switch" data-opt="${k}" ${v ? "checked" : ""}>${esc(n)}</label></div>`
+          : `<div class="tc-row"><label>${esc(n)}</label><select data-opt="${k}">${o.map(([ov, on]) => `<option value="${ov}" ${+ov === +v ? "selected" : ""}>${esc(on)}</option>`).join("")}</select></div>`; }).join("")}` : ""}
+      <h3>Mehr</h3>
+      <div class="tc-btns">
+        ${custom ? `<button class="small-btn" data-tc="edit">Inhalt bearbeiten</button>` : ""}
+        ${id === "core" ? `<button class="small-btn" data-tc="look">Farben des Kreises (Designer)</button>` : ""}
+        ${sets.map(([n], i) => `<button class="small-btn" data-tcs="${i}">${esc(n)}</button>`).join("")}
+        ${id === "core" ? "" : `<button class="small-btn" data-tc="big">Groß öffnen</button><button class="small-btn" data-tc="hide">Kachel ausblenden</button>`}
+      </div>
+      <div class="tc-foot"><button class="small-btn bad" data-tc="reset">Diese Kachel zurücksetzen</button><button class="btn" data-tc="close">Fertig</button></div>
+      <div class="tc-say">🎤 Auch per Sprache, ohne dieses Fenster: ${(id === "core"
+        ? [`„Blende beim Kern die ${(ps[0] || [0, "Knöpfe"])[1]} aus“`, "„Schrift der Kern-Kachel größer“"]
+        : [`„Mach die ${dispName(id)}-Kachel rot“`, `„Blende in der ${dispName(id)}-Kachel ${(ps[0] || [0, "…"])[1]} aus“`, `„Benenne die Kachel ${dispName(id)} in … um“`, `„${dispName(id)}-Kachel durchsichtiger“`, `„Schrift der ${dispName(id)}-Kachel größer“`]).map(esc).join(" · ")}</div>
+    </div>`;
+  }
+  function onInput(e) {
+    const el = e.target, id = cur; if (!id) return;
+    if (el.id === "tc-pick") { if (e.type === "change") { cur = el.value; render(); } return; }
+    if (el.id === "tc-name") { if (e.type === "change" || isCustom(id)) setName(id, el.value); else setName(id, el.value); return; }
+    if (el.id === "tc-color") { put(id, { color: el.value }); syncSw(); return; }
+    if (el.id === "tc-alpha") { put(id, { alpha: +el.value === look().alpha ? undefined : +el.value }); }
+    else if (el.id === "tc-font") put(id, { font: +el.value === 100 ? undefined : +el.value });
+    else if (el.id === "tc-maxh") put(id, { maxH: +el.value || undefined });
+    else if (el.id === "tc-size") { if (e.type !== "change") return; layout.size = Object.assign({}, layout.size, { [id]: el.value }); if (!el.value) delete layout.size[id]; saveLayout(); try { DS.applyPanels(); } catch {} }
+    else if (["tc-glow", "tc-nob", "tc-plain"].includes(el.id)) { if (e.type === "change") put(id, { [el.id.slice(3)]: el.checked }); }
+    else if (el.dataset.part) { if (e.type === "change") setPart(id, el.dataset.part, el.checked); }
+    else if (el.dataset.opt) { if (e.type === "change") setOpt(id, el.dataset.opt, el.type === "checkbox" ? el.checked : el.value); }
+    const v = document.getElementById(el.id + "-v"); if (v) v.textContent = el.id === "tc-maxh" && !+el.value ? "aus" : el.value + (el.id === "tc-maxh" ? " px" : " %");
+  }
+  function syncSw() { const col = (cfg(cur).color || "").toLowerCase(); dlg.querySelectorAll(".tc-sw [data-col]").forEach(b => b.classList.toggle("on", b.dataset.col === col)); }
+  function onClick(e) {
+    const b = e.target.closest("[data-col],[data-tc],[data-tcs]"); if (!b) return; const id = cur;
+    if (b.dataset.col !== undefined) { put(id, { color: b.dataset.col }); syncSw(); return; }
+    if (b.dataset.tcs !== undefined) {
+      const [, w, h] = ((ZOOM.SET || {})[id] || [])[+b.dataset.tcs] || []; close();
+      if (w === "devd") DEVD.open(true); else if (w === "rules") CAMWIN.rules(); else if (w && w.startsWith("act:")) document.querySelector(`[data-act="${w.slice(4)}"]`)?.click(); else if (w) ZOOM.goSet(w, h);
+      return;
+    }
+    const a = b.dataset.tc;
+    if (a === "close") close();
+    else if (a === "edit") { close(); DS.open(true, "add"); setTimeout(() => DS.edit(id), 60); }
+    else if (a === "big") { close(); ZOOM.open(id); }
+    else if (a === "look") { close(); DS.open(true, "look"); }
+    else if (a === "hide") { close(); VSET.apply([{ k: "tile:" + id, v: false }]); }
+    else if (a === "reset") jConfirm(`Alle eigenen Einstellungen der Kachel „${dispName(id)}“ zurücksetzen?`, { ok: "Zurücksetzen" }).then(y => { if (y) { reset(id); render(); toast("Kachel zurückgesetzt"); } });
+  }
+  function open(id) {
+    if (!PANELS[id]) return false;
+    if (!dlg) build();
+    cur = id; render(); bg.hidden = dlg.hidden = false;
+    return true;
+  }
+  function close() { if (!dlg) return; dlg.hidden = bg.hidden = true; cur = ""; try { DS.refresh(); } catch {} }
+
+  /* ---------- Sprache / Werkzeug "einstellung" ---------- */
+  const _cat = VSET.catalog.bind(VSET);
+  VSET.catalog = function () {
+    const out = _cat();
+    for (const id of ids()) {
+      const c = cfg(id), n = `Kachel „${dispName(id)}“: `;
+      if (id !== "core" && !isCustom(id)) out.push({ k: `tc:${id}:name`, n: n + "Name", t: "text", v: c.name || origName(id) });
+      if (id !== "core") out.push({ k: `tc:${id}:color`, n: n + "Farbe", t: "color", v: c.color || "" });
+      if (id !== "core") out.push({ k: `tc:${id}:alpha`, n: n + "Deckkraft (Prozent)", t: "num", v: c.alpha ?? look().alpha, min: 0, max: 100 });
+      out.push({ k: `tc:${id}:font`, n: n + "Schriftgröße (Prozent)", t: "num", v: c.font || 100, min: 70, max: 160 });
+      if (id !== "core") out.push({ k: `tc:${id}:maxH`, n: n + "Höhe begrenzen (Pixel, 0 = aus)", t: "num", v: +c.maxH || 0, min: 0, max: 1000 });
+      for (const [k, pn] of parts(id)) out.push({ k: `tcp:${id}:${k}`, n: n + pn + " anzeigen", t: "bool", v: !(c.hide || {})[k] });
+      for (const [k, on, t, d, o] of OPTS[id] || []) out.push(t === "bool" ? { k: `tco:${id}:${k}`, n: n + on, t, v: (c.opt || {})[k] ?? d }
+        : { k: `tco:${id}:${k}`, n: n + on, t: "sel", v: String((c.opt || {})[k] ?? d), o: o.map(([a, b]) => [String(a), b]) });
+    }
+    return out;
+  };
+  const _ap = VSET.apply.bind(VSET);
+  VSET.apply = function (list) {
+    const rest = [], done = [];
+    for (const it of list || []) {
+      const m = /^(tc|tcp|tco):([^:]+):(.+)$/.exec(String(it && it.k || ""));
+      if (!m || !PANELS[m[2]]) { rest.push(it); continue; }
+      const [, kind, id, k] = m, v = it.v;
+      try {
+        if (kind === "tcp") setPart(id, k, !!v);
+        else if (kind === "tco") setOpt(id, k, v);
+        else if (k === "name") setName(id, v);
+        else if (k === "color") put(id, { color: rgba(v, 1) ? v : "" });
+        else if (k === "alpha") put(id, { alpha: Math.max(0, Math.min(100, +v)) });
+        else if (k === "font") put(id, { font: +v === 100 ? undefined : Math.max(70, Math.min(160, +v)) });
+        else if (k === "maxH") put(id, { maxH: +v > 0 ? Math.max(120, Math.min(1000, +v)) : undefined });
+        done.push(dispName(id));
+      } catch (e) { console.warn("[kachel]", it.k, e); }
+    }
+    if (rest.length) _ap(rest);
+    if (done.length) { if (dlg && !dlg.hidden) render(); sfx("confirm"); toast("Kachel eingestellt: " + [...new Set(done)].join(", ")); }
+  };
+
+  /* Feste Sätze direkt im HUD (schnell, auch ohne Server) */
+  const L = s => new RegExp(`(?<!\\p{L})(?:${s})(?!\\p{L})`, "u");
+  const TILE = L("kacheln?|[\\p{L}-]+-kacheln?");
+  function findTile(low) {
+    if (/(?<!\p{L})(kerns?|jarvis-kern|kreis)(?:-kachel)?(?!\p{L})/u.test(low)) return "core";
+    let id = ""; try { id = ZOOM.find(low); } catch {}
+    if (id) return id;
+    /* umbenannte und eigene Kacheln */
+    let best = "", len = 0;
+    for (const x of ids()) { const n = dispName(x).toLowerCase(); if (n.length > len && n.length > 2 && low.includes(n)) { best = x; len = n.length; } }
+    return best;
+  }
+  function colorOf(low, name) {
+    const w = norm(low).replace(/[-\s]/g, "");
+    for (const k of Object.keys(COLORS).sort((a, b) => b.length - a.length)) if (w.includes(k)) return name ? k.replace("ae", "ä").replace("oe", "ö").replace("ue", "ü").replace("ss", "ß") : COLORS[k];
+    return null;
+  }
+  const _ti = tryIntent;
+  tryIntent = async function (text, full) {
+    const raw = String(text || "").replace(/^jarvis[,\s]+/i, "").trim(), low = raw.toLowerCase();
+    if (!TILE.test(low) && !/(?:beim|am|im|des|vom) (?:jarvis-)?kerns?(?!\p{L})/u.test(low)) return _ti(text, full);
+    const r = say => full ? { handled: true, say, display: say } : say;
+    /* Umbenennen: „Benenne die Kachel Termine in Agenda um“, „Nenne die Wetter-Kachel Draußen“ */
+    let m = /(?:benenne|nenne)\s+(.+?)\s+(?:in|zu)\s+[„"']?(.+?)[“"']?\s+um[.!]?$/i.exec(raw) || /^(?:nenne|nenn)\s+(.+?kachel\S*)\s+[„"']?(.+?)[“"']?[.!]?$/i.exec(raw);
+    if (m) { const id = findTile(m[1].toLowerCase()); if (id && id !== "core") { const was = dispName(id); setName(id, m[2]); return r(`Die Kachel „${was}“ heißt jetzt „${dispName(id)}“.`); } }
+    const id = findTile(low.replace(/(?:in|zu)\s+.+\s+um$/, ""));
+    if (!id) return _ti(text, full);
+    const nm = dispName(id);
+    /* Fenster öffnen: „Kachel Wetter einstellen“, „Einstellungen der Wetter-Kachel“ */
+    if (L("einstellen|konfigurier\\p{L}*|anpassen|einstellungen").test(low) && !colorOf(low) && !/\d/.test(low)) { open(id); return r(`Hier sind die Einstellungen der Kachel „${nm}“.`); }
+    /* Zurücksetzen */
+    if (/zurück ?(?:setzen|gesetzt)|setz\p{L}* .* zurück|standard/u.test(low) && !L("farbe").test(low)) { reset(id); return r(`Die Kachel „${nm}“ ist zurückgesetzt.`); }
+    /* Teile ein-/ausblenden: „Blende in der Wetter-Kachel das Radar aus“, „Wetter-Kachel ohne Stunden“ */
+    const nl = norm(low);
+    const pt = parts(id).map(([k, n, , w]) => [k, n, [...new Set([n, ...(w || "").split(" ")].map(x => norm(x).trim()).filter(x => x.length > 3))]])
+      .map(([k, n, ws]) => [k, n, Math.max(0, ...ws.filter(x => nl.includes(x)).map(x => x.length))]).filter(x => x[2] > 0).sort((a, b) => b[2] - a[2])[0];
+    if (pt) {
+      const off = /ausblend|versteck|entfern|(?<!\p{L})(aus|weg|ohne)(?!\p{L})|nicht mehr|nicht anzeigen/u.test(low) && !/wieder ein|einblend/.test(low);
+      const on = off ? false : /einblend|(?<!\p{L})(ein|wieder|zeig\p{L}*|mit|anzeigen)(?!\p{L})/u.test(low);
+      if (off || on) { setPart(id, pt[0], on); return r(`Kachel „${nm}“: ${pt[1]} ${on ? "wieder sichtbar" : "ausgeblendet"}.`); }
+    }
+    /* Uhr: Sekunden, Termine: Tage */
+    if (id === "clock" && /sekunden/.test(low)) { const on = !/ohne|aus|nicht|weg/.test(low); setOpt("clock", "sec", on); return r(on ? "Die Uhr zeigt Sekunden." : "Die Uhr zeigt keine Sekunden mehr."); }
+    if (id === "calendar" && (m = /(\d+)\s*tage?/.exec(low))) { const n = [1, 3, 7, 14, 30].reduce((a, b) => Math.abs(b - m[1]) < Math.abs(a - m[1]) ? b : a); setOpt("calendar", "days", n); return r(`Die Termine-Kachel zeigt jetzt ${n === 1 ? "heute" : n + " Tage"}.`); }
+    /* Schrift */
+    if (/schrift|text/.test(low) && /größer|grösser|kleiner|normal/.test(low)) {
+      const f = cfg(id).font || 100, nf = /normal/.test(low) ? 100 : Math.max(70, Math.min(160, f + (/kleiner/.test(low) ? -10 : 10)));
+      put(id, { font: nf === 100 ? undefined : nf }); return r(`Schrift der Kachel „${nm}“: ${nf} %.`);
+    }
+    /* Durchsichtig */
+    if (/durchsichtig|transparent|deckend|undurchsichtig/.test(low)) {
+      const a = cfg(id).alpha ?? look().alpha, more = /durchsichtiger|transparenter|(?<!un)durchsichtig(?!er)|ganz transparent/.test(low) && !/undurchsichtig|weniger|nicht/.test(low);
+      const na = /ganz (durchsichtig|transparent)/.test(low) ? 0 : /undurchsichtig|ganz deckend/.test(low) ? 100 : Math.max(0, Math.min(100, a + (more ? -15 : 15)));
+      put(id, { alpha: na }); return r(`Deckkraft der Kachel „${nm}“: ${na} %.`);
+    }
+    /* Leuchten, Rahmen */
+    if (/leucht/.test(low) && id !== "core") { const on = !/nicht|aus|ohne/.test(low); put(id, { glow: on }); return r(on ? `Die Kachel „${nm}“ leuchtet.` : `Die Kachel „${nm}“ leuchtet nicht mehr.`); }
+    if (/rahmen/.test(low)) { const off = /ohne|aus|weg|kein/.test(low); put(id, { nob: off }); return r(off ? `Die Kachel „${nm}“ hat keinen Rahmen mehr.` : `Die Kachel „${nm}“ hat wieder einen Rahmen.`); }
+    /* Farbe */
+    const col = colorOf(low);
+    if (col && id !== "core" && /färb|farbe|mach|stell|setz|in /.test(low)) { put(id, { color: col }); return r(`Die Kachel „${nm}“ ist jetzt ${colorOf(low, true)}.`); }
+    if (/farbe/.test(low) && /normal|standard|wie (das|vorher)|zurück/.test(low)) { put(id, { color: "" }); return r(`Die Kachel „${nm}“ hat wieder die normale Farbe.`); }
+    return _ti(text, full);
+  };
+  return { open, close, cfg, put, setPart, setOpt, setName, reset, apply: applyAll, PARTS, OPTS };
 })();
 </script>
 </body>
