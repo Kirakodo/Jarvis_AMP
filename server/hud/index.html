@@ -2596,6 +2596,26 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
     </div>
 
+    <h3>WeatherNow (Wetter vom eigenen Server)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Adresse des WeatherNow-Servers</label><input type="text" data-f="wn_url" autocomplete="off" placeholder="https://…:8780 (steht in der WeatherNow-Konsole)"></div>
+        <div><label>API-Token</label><input type="password" data-f="wn_token" autocomplete="new-password" placeholder="wn_…"></div>
+        <div><label>Fingerabdruck (SHA-256, empfohlen)</label><input type="text" data-f="wn_fp" autocomplete="off" placeholder="AB:CD:… aus der WeatherNow-Konsole"></div>
+      </div>
+      <div class="row"><label>Wetter von WeatherNow nehmen (sonst Open-Meteo)</label><input type="checkbox" class="switch" data-f="wn_use" data-default="1"></div>
+      <div class="row"><label>Wetter-Quelle und Heimat-Station ins Gehirn</label><input type="checkbox" class="switch" data-f="wn_learn" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="weathernow">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="wn_url,wn_token,wn_fp">löschen</button><span class="st"></span></div>
+      <details><summary>So verbindest du WeatherNow (einmalig, 2 Minuten)</summary><ol>
+        <li>In AMP die Instanz <b>WeatherNow</b> öffnen → <b>Console</b>.</li>
+        <li>Eingeben: <b style="user-select:all">apitoken neu jarvis</b> und Enter. Die Konsole zeigt das Token (beginnt mit wn_). Kopieren, oben bei „API-Token“ einfügen.</li>
+        <li>Oben in der Konsole steht „WeatherNow-Server bereit: https://…:8780“. Diese Adresse bei „Adresse“ einfügen.</li>
+        <li>In der Konsole <b style="user-select:all">status</b> eingeben. Den Fingerabdruck (AB:CD:…) kopieren und einfügen.</li>
+        <li>„Speichern“, dann „Testen“.</li>
+        <li>Ohne Fenster geht es auch: Adresse und Token einfach in den Jarvis-Chat schreiben, z. B. „WeatherNow https://…:8780 Token wn_…“.</li>
+        <li>Danach: „Wie ist das Wetter?“, „Regnet es bald?“, „Brauche ich einen Schirm?“, „Wetter in Hamburg“. Die Wetter-Kachel, die Handy-Widgets, die Uhr und das Morgen-Briefing nehmen dann auch WeatherNow.</li></ol></details>
+    </div>
+
     <h3>3D-Scan (Meshy)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -3208,12 +3228,25 @@ async function loadWeather() {
   } catch {}
   try {
     if (!pos) { const g = await geocodeCity(settings.city || "Berlin"); pos = g; label = g.label + (settings.geo ? " (Ortung aus)" : ""); }
-    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.latitude}&longitude=${pos.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&wind_speed_unit=kmh&timezone=auto`;
-    const c = (await (await fetch(u)).json()).current;
-    const [desc, icon] = WMO[c.weather_code] || ["–", "·"];
+    /* Eigener WeatherNow-Server zuerst (echte DWD-Messwerte + Regen-Vorhersage), sonst Open-Meteo */
+    let c = null, desc = "–", icon = "·", nowcast = "";
+    try {
+      const nm = label.replace(/ \(.*\)$/, "").split(",")[0];
+      const r = await (await fetch(`/j/weathernow?lat=${pos.latitude}&lon=${pos.longitude}&name=${encodeURIComponent(nm)}`, { cache: "no-store" })).json();
+      const a = r.ok && r.data && r.data.aktuell;
+      if (a && a.temp != null) {
+        c = { temperature_2m: a.temp, relative_humidity_2m: a.feuchte ?? "–", apparent_temperature: a.gefuehlt ?? a.temp, wind_speed_10m: a.wind_kmh ?? 0 };
+        desc = a.beschreibung || "–"; icon = a.icon || "·"; nowcast = (r.data.regen || {}).text || "";
+      }
+    } catch {}
+    if (!c) {
+      const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.latitude}&longitude=${pos.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&wind_speed_unit=kmh&timezone=auto`;
+      c = (await (await fetch(u)).json()).current;
+      [desc, icon] = WMO[c.weather_code] || ["–", "·"];
+    }
     const t = Math.round(c.temperature_2m) + " °C";
     if ($("#w-temp")) {
-      $("#w-temp").textContent = t; $("#w-place").textContent = label; $("#w-desc").textContent = desc; $("#w-icon").textContent = icon;
+      $("#w-temp").textContent = t; $("#w-place").textContent = label; $("#w-desc").textContent = nowcast ? `${desc} · ${nowcast}` : desc; $("#w-icon").textContent = icon;
       $("#w-hum").textContent = c.relative_humidity_2m + " %"; $("#w-wind").textContent = Math.round(c.wind_speed_10m) + " km/h"; $("#w-feel").textContent = Math.round(c.apparent_temperature) + " °C";
     }
     $("#head-weather").textContent = `${icon} ${t} · ${label.replace(/ \(.*\)$/, "")}`;

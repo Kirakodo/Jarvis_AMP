@@ -2122,6 +2122,8 @@ async def secrets_test(request: Request):
             first = next(iter(errs.items()))
             msg = f"Keine Antwort ({', '.join(tried)}). Fehler bei {first[0]}: {first[1][:200]}"
         return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
+    if what == "weathernow":
+        return JSONResponse(await wn_test())
     if what == "meshy":
         if not s.get("meshy_key"):
             return JSONResponse({"ok": False, "msg": "Kein Schlüssel eingetragen."})
@@ -28316,6 +28318,354 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Anmelde-Adresse im
         print(f"Anmeldung per Chat: {exc}", flush=True)
     return await _oauth_prev_phase2(text, dev)
 
+
+# =====================================================================
+# WeatherNow: eigener Wetter-Server (Kirakodo/WeatherNow, AMP) als Wetterquelle.
+# Echte Messwerte der nächsten DWD-Station, Tageswerte und minutengenaue Regen-Vorhersage.
+# Eingerichtet unter Einstellungen → Verbindungen → WeatherNow (Adresse + API-Token aus der
+# WeatherNow-Konsole "apitoken neu jarvis"), oder per Chat. Ohne Einrichtung bleibt alles wie
+# bisher (Open-Meteo). Fällt der Server aus, nimmt Jarvis automatisch wieder Open-Meteo.
+# =====================================================================
+SECRET_FIELDS |= {"wn_token"}
+PLAIN_FIELDS |= {"wn_url", "wn_fp", "wn_use", "wn_learn"}
+_wn_cache: dict = {}
+_wn_fp_seen: dict = {}  # host:port -> Zeitpunkt der letzten erfolgreichen Fingerabdruck-Prüfung
+_wn_state: dict = {"ok": None, "t": 0.0, "msg": ""}
+
+
+def _wn_conf(s: dict | None = None) -> dict | None:
+    s = s if s is not None else _secrets_load()
+    url = str(s.get("wn_url") or "").strip()
+    tok = str(s.get("wn_token") or "").strip()
+    if not url or not tok or not _flag(s, "wn_use", True):
+        return None
+    if not _re.match(r"^https?://", url, _re.I):
+        url = "https://" + url
+    url = _re.sub(r"/api/v1/(?:weather|wetter).*$", "", url).rstrip("/")
+    fp = _re.sub(r"[^0-9a-f]", "", str(s.get("wn_fp") or "").lower())
+    return {"url": url, "token": tok, "fp": fp if len(fp) == 64 else ""}
+
+
+def _wn_fp_check(url: str, fp: str) -> None:
+    """Zertifikat des WeatherNow-Servers holen und mit dem Fingerabdruck aus der Konsole vergleichen (vor dem Token)."""
+    u = _urlparse(url)
+    pem = _ssl.get_server_certificate((u.hostname, u.port or 443), timeout=10)
+    got = _hashlib.sha256(_ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    if got != fp:
+        raise RuntimeError("WeatherNow: Fingerabdruck passt nicht (anderes Zertifikat). Bitte in der WeatherNow-Konsole "
+                           "„status“ eingeben und den Fingerabdruck neu eintragen.")
+
+
+async def wn_weather(lat: float | None = None, lon: float | None = None, ort: str = "", name: str = "", max_age: float = 120) -> dict:
+    """Wetter vom eigenen WeatherNow-Server (ganze Antwort: ort, aktuell, heute, regen, jarvis)."""
+    c = _wn_conf()
+    if not c:
+        raise RuntimeError("WeatherNow ist nicht eingerichtet (Einstellungen → Verbindungen → WeatherNow).")
+    params: dict = {}
+    if lat is not None and lon is not None:
+        params = {"lat": f"{float(lat):.3f}", "lon": f"{float(lon):.3f}"}
+        if name:
+            params["name"] = name[:60]
+    elif ort:
+        params = {"ort": ort.strip()[:80]}
+    else:
+        raise RuntimeError("Kein Ort angegeben und kein Standort bekannt.")
+    key = c["url"] + "|" + _json.dumps(params, sort_keys=True)
+    hit = _wn_cache.get(key)
+    if hit and time.time() - hit[0] < max_age:
+        return hit[1]
+    https = c["url"].lower().startswith("https")
+    if https and c["fp"]:
+        u = _urlparse(c["url"])
+        hp = f"{u.hostname}:{u.port or 443}"
+        if time.time() - _wn_fp_seen.get(hp, 0) > 600:
+            await asyncio.to_thread(_wn_fp_check, c["url"], c["fp"])
+            _wn_fp_seen[hp] = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=25.0, verify=False if https else True) as cl:
+            async with cl.stream("GET", c["url"] + "/api/v1/weather", params=params,
+                                 headers={"Authorization": f"Bearer {c['token']}", "Accept": "application/json"}) as r:
+                if https and c["fp"]:  # dieselbe Verbindung nochmal prüfen
+                    try:
+                        so = r.extensions["network_stream"].get_extra_info("ssl_object")
+                        der = so.getpeercert(binary_form=True) if so else None
+                    except Exception:  # noqa: BLE001
+                        der = None
+                    if der and _hashlib.sha256(der).hexdigest() != c["fp"]:
+                        raise RuntimeError("WeatherNow: Fingerabdruck passt nicht (anderes Zertifikat).")
+                body = await r.aread()
+                status = r.status_code
+    except httpx.HTTPError as exc:
+        _wn_state.update(ok=False, t=time.time(), msg=f"nicht erreichbar ({type(exc).__name__})")
+        raise RuntimeError(f"WeatherNow-Server nicht erreichbar ({c['url']}).") from exc
+    try:
+        j = _json.loads(body.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        j = {}
+    if status != 200:
+        msg = (j.get("message") if isinstance(j, dict) else "") or f"HTTP {status}"
+        _wn_state.update(ok=False, t=time.time(), msg=msg)
+        raise RuntimeError(f"WeatherNow: {msg}")
+    if not isinstance(j, dict):
+        raise RuntimeError("WeatherNow: unerwartete Antwort.")
+    _wn_state.update(ok=True, t=time.time(), msg="")
+    _wn_cache[key] = (time.time(), j)
+    if len(_wn_cache) > 200:
+        _wn_cache.clear()
+    return j
+
+
+def _wn_num(v) -> str:
+    try:
+        return str(round(float(v)))
+    except (TypeError, ValueError):
+        return ""
+
+
+def wn_say(j: dict, kurz: bool = False) -> str:
+    """Gesprochene Wetter-Antwort aus der WeatherNow-Antwort."""
+    o, a, h, rg = (j.get(k) or {} for k in ("ort", "aktuell", "heute", "regen"))
+    parts = []
+    head = (f"In {o['name']}" if o.get("name") else "Draußen")
+    t = _wn_num(a.get("temp"))
+    if t:
+        s = f"{head} sind es {t} Grad"
+        g = _wn_num(a.get("gefuehlt"))
+        if g and g != t:
+            s += f", gefühlt {g}"
+        if a.get("beschreibung") and a["beschreibung"] != "–":
+            s += f", {a['beschreibung']}"
+        parts.append(s + ".")
+    if rg.get("text"):
+        rt = _re.sub(r"\bStd\.", "Stunden", _re.sub(r"\bMin\b", "Minuten", str(rg["text"])))
+        if rg.get("beginnt_um") and not rg.get("jetzt"):
+            rt += f" (gegen {rg['beginnt_um']} Uhr)"
+        elif rg.get("jetzt") and rg.get("endet_um"):
+            rt += f" (gegen {rg['endet_um']} Uhr)"
+        parts.append(rt + ".")
+    if not kurz:
+        mn, mx = _wn_num(h.get("min")), _wn_num(h.get("max"))
+        if mn and mx:
+            s = f"Heute {mn} bis {mx} Grad"
+            if h.get("regenrisiko_prozent") is not None:
+                s += f", Regenrisiko {_wn_num(h['regenrisiko_prozent'])} Prozent"
+            parts.append(s + ".")
+        w = _wn_num(a.get("wind_kmh"))
+        if w and float(w) >= 20:
+            parts.append(f"Wind {w} km/h" + (f", Böen bis {_wn_num(a['boeen_kmh'])}" if a.get("boeen_kmh") else "") + ".")
+    return " ".join(parts) or "Der WeatherNow-Server hat gerade keine Werte."
+
+
+def _wn_home() -> dict | None:
+    loc = _kv_get("location") or {}
+    return loc if loc.get("lat") is not None and loc.get("lon") is not None else None
+
+
+async def wn_weather_for(ort: str = "") -> dict:
+    """Für einen Ort (Name) oder ohne Ort für den eigenen Standort."""
+    ort = (ort or "").strip()
+    if ort and not _re.fullmatch(r"(?i)(hier|zuhause|zu ?hause|daheim|draußen|draussen)", ort):
+        return await wn_weather(ort=ort)
+    loc = _wn_home()
+    if not loc:
+        raise RuntimeError("Ich kenne deinen Standort noch nicht. Öffne einmal das HUD oder nenne einen Ort.")
+    return await wn_weather(loc["lat"], loc["lon"], name=str(loc.get("label") or "").split(",")[0])
+
+
+# --- Handy-Widgets, Uhr und Begrüßung: WeatherNow zuerst, sonst wie bisher Open-Meteo ---
+_wn_prev_widget_weather = _widget_weather
+
+
+async def _widget_weather():  # noqa: F811
+    if _wn_conf() and _wn_home():
+        try:
+            j = await wn_weather_for("")
+            d = dict(j.get("jarvis") or {})
+            if d.get("temp") is not None:
+                d["src"] = "WeatherNow"
+                return d
+        except Exception as exc:  # noqa: BLE001
+            print(f"Widget-Wetter (WeatherNow): {exc}", flush=True)
+    return await _wn_prev_widget_weather()
+
+
+_wn_prev_wx_brief = _wx_brief
+
+
+async def _wx_brief() -> str:  # noqa: F811 - Briefing/Routinen: echte Messwerte + Regen-Vorhersage
+    if _wn_conf() and _wn_home():
+        try:
+            return wn_say(await wn_weather_for(""))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Briefing-Wetter (WeatherNow): {exc}", flush=True)
+    return await _wn_prev_wx_brief()
+
+
+# --- Werkzeug für den Agenten (Fragen wie "Wird es in Hamburg heute regnen?") ---
+@_tool("wetter", "Aktuelles Wetter vom eigenen WeatherNow-Server: echte Messwerte (nächste DWD-Station), Tageswerte, "
+       "minutengenaue Regen-Vorhersage für die nächsten 2 Stunden (wann beginnt/endet Regen). Für jede Wetterfrage benutzen. "
+       "ort leer = Standort des Nutzers.", {"ort": ("text", False, "Ortsname, z. B. Hamburg; leer = hier")}, "lesen", group="Wetter")
+async def _t_wetter(a, ctx):
+    try:
+        j = await wn_weather_for(str(a.get("ort") or ""))
+    except RuntimeError as exc:
+        if not _wn_conf() and not a.get("ort"):
+            txt = await _wn_prev_wx_brief()
+            if txt:
+                return {"wetter": txt, "quelle": "Open-Meteo (WeatherNow nicht eingerichtet)"}
+        return {"fehler": str(exc)}
+    a2 = dict(j.get("aktuell") or {})
+    rg = {k: v for k, v in (j.get("regen") or {}).items() if k != "minuten_mm_h"}
+    return {"antwort": wn_say(j), "ort": j.get("ort"), "aktuell": a2, "heute": j.get("heute"), "regen": rg,
+            "quelle": "WeatherNow-Server" + (f", Station {a2['station']}" if a2.get("station") else "")}
+
+
+# --- HUD-Kachel, Test, Status ---
+@app.get("/j/weathernow")
+async def weathernow_get(lat: float | None = None, lon: float | None = None, name: str = "", ort: str = ""):
+    if not _wn_conf():
+        return JSONResponse({"ok": False, "conf": False}, headers={"Cache-Control": "no-store"})
+    try:
+        j = await (wn_weather(lat, lon, name=name) if lat is not None and lon is not None else wn_weather_for(ort))
+        return JSONResponse({"ok": True, "conf": True, "data": j}, headers={"Cache-Control": "no-store"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "conf": True, "msg": str(exc)[:300]}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/weathernow/status")
+async def weathernow_status():
+    c = _wn_conf()
+    return JSONResponse({"conf": bool(c), "url": (c or {}).get("url", ""), "pinned": bool((c or {}).get("fp")),
+                         "ok": _wn_state["ok"], "t": _wn_state["t"], "msg": _wn_state["msg"]}, headers={"Cache-Control": "no-store"})
+
+
+def _wn_learn(j: dict) -> None:
+    """Gelerntes ins Gehirn: woher das Wetter kommt und welche Station am Heimatort misst."""
+    s = _secrets_load()
+    if not _flag(s, "wn_learn", True):
+        return
+    c = _wn_conf(s) or {}
+    host = _urlparse(c.get("url", "")).hostname or "eigener Server"
+    a = j.get("aktuell") or {}
+    txt = (f"Jarvis bekommt das Wetter vom eigenen WeatherNow-Server ({host}): echte DWD-Messwerte, Tageswerte und "
+           f"minutengenaue Regen-Vorhersage aus dem DWD-Radar.")
+    if a.get("station"):
+        km = a.get("station_entfernung_km")
+        txt += f" Am Heimatort misst die DWD-Station {a['station']}" + (f" ({km} km entfernt)" if km is not None else "") + "."
+    if fact_add(txt, "fakt", "WeatherNow", "wn:quelle", "ok", unique_ref=True):
+        try:
+            _graph_cache["t"] = 0.0
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def wn_test() -> dict:
+    c = _wn_conf()
+    if not c:
+        s = _secrets_load()
+        if not _flag(s, "wn_use", True):
+            return {"ok": False, "msg": "WeatherNow ist ausgeschaltet."}
+        return {"ok": False, "msg": "Bitte Adresse und API-Token eintragen."}
+    try:
+        j = await (wn_weather_for("") if _wn_home() else wn_weather(ort="Berlin"))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "msg": str(exc)[:300]}
+    _wn_learn(j)
+    a = j.get("aktuell") or {}
+    st = f" Station: {a['station']}." if a.get("station") else ""
+    return {"ok": True, "msg": "Verbunden. " + wn_say(j, kurz=True) + st + ("" if c["fp"] else " (Tipp: Fingerabdruck eintragen.)")}
+
+
+_wn_prev_learn_once = learn_once
+
+
+async def learn_once() -> dict:  # noqa: F811 - WeatherNow-Quelle und Heimat-Station ins Gehirn
+    out = await _wn_prev_learn_once()
+    try:
+        if _wn_conf() and _wn_home():
+            _wn_learn(await wn_weather_for(""))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] WeatherNow: {exc}", flush=True)
+    return out
+
+
+# --- Per Sprache, ohne Fenster: Wetterfragen sofort beantworten, Einrichtung per Chat ---
+_WN_ORT = r"(?:\s+(?:in|für|fuer|bei|um)\s+([\wäöüÄÖÜß .\-]{2,40}?))?"
+_WN_ZEIT = r"(?:\s+(?:heute|jetzt|gerade|grad|gleich|bald|draußen|draussen|noch|denn|eigentlich|momentan|aktuell|hier))*"
+_WN_ASK = _re.compile(r"^\W*(?:jarvis\W+)?(?:" + "|".join([
+    r"(?:wie\s+ist|wie\s+wird|was\s+macht|was\s+sagt|wie\s+sieht)\s+(?:denn\s+)?das\s+wetter" + _WN_ZEIT + r"(?:\s+aus)?" + _WN_ORT + _WN_ZEIT + r"(?:\s+aus)?",
+    r"wetter" + _WN_ORT + _WN_ZEIT,
+    r"(?:regnet|schneit)\s+es" + _WN_ZEIT + _WN_ORT + _WN_ZEIT,
+    r"(?:wird|kommt)(?:\s+(?:es|gleich|bald|heute|noch|jetzt|später|spaeter|da))*\s+(?:regen|regnen|schnee|schneien)" + _WN_ZEIT + _WN_ORT + _WN_ZEIT,
+    r"wann\s+(?:regnet|schneit|hört|hoert)\s+es" + _WN_ZEIT + r"(?:\s+(?:wieder|auf|zu|regnen))*" + _WN_ORT + _WN_ZEIT,
+    r"(?:brauche|brauch)\s+ich" + _WN_ZEIT + r"\s+(?:einen\s+|ne\s+|nen\s+)?(?:regen)?schirm" + _WN_ZEIT + _WN_ORT + _WN_ZEIT,
+    r"wie\s+(?:warm|kalt)\s+ist\s+es" + _WN_ZEIT + _WN_ORT + _WN_ZEIT,
+    r"wie\s*viel\s+grad\s+(?:sind|hat)\s+es" + _WN_ZEIT + _WN_ORT + _WN_ZEIT,
+    r"wetter\s+(?!zeig|bitte|warn|anzeig|fenster|kachel|radar|karte)([\wäöüÄÖÜß.\-]{2,30}(?:\s+(?!heute|jetzt|morgen)[\wäöüÄÖÜß.\-]{2,30})?)" + _WN_ZEIT,
+]) + r")\s*\??\W*$", _re.I)
+_WN_SETUP_TOK = _re.compile(r"\bwn_[0-9a-f]{16,}\b", _re.I)
+_WN_SETUP_URL = _re.compile(r"https?://[^\s<>\"']+", _re.I)
+
+
+async def wn_answer(text: str) -> str | None:
+    m = _WN_ASK.match((text or "").strip())
+    if not m or _re.search(r"\b(?:morgen|übermorgen|uebermorgen|wochenende|woche|nächste\w*|naechste\w*)\b", text, _re.I):
+        return None
+    ort = next((g for g in m.groups() if g), "").strip(" .")
+    j = await wn_weather_for(ort)
+    low = text.lower()
+    rg = j.get("regen") or {}
+    if _re.search(r"schirm|regnet|regnen|regen|schneit|schnee", low) and rg.get("text"):
+        head = wn_say(j, kurz=True)
+        if "schirm" in low:
+            risk = float(_wn_num((j.get("heute") or {}).get("regenrisiko_prozent")) or 0)
+            need = bool(rg.get("jetzt")) or rg.get("beginnt_in_min") is not None or risk >= 50
+            head = ("Ja, nimm lieber einen Schirm mit. " if need else "Nein, eher nicht. ") + head
+        return head
+    return wn_say(j, kurz=bool(_re.search(r"warm|kalt|grad", low)))
+
+
+_wn_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Wetter vom WeatherNow-Server per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _wn_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        tok = _WN_SETUP_TOK.search(t)
+        if tok and len(t) < 400:  # "WeatherNow: https://…:8780 Token wn_…" in den Chat
+            s = _secrets_load()
+            s["wn_token"] = tok.group(0)
+            url = next((u.rstrip(".,;)") for u in _WN_SETUP_URL.findall(t)), "")
+            if url:
+                s["wn_url"] = url
+            fp = _re.search(r"\b(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}\b", t)
+            if fp:
+                s["wn_fp"] = fp.group(0)
+            _secrets_save(s)
+            _wn_cache.clear()
+            r = await wn_test()
+            msg = ("WeatherNow ist eingerichtet. " + r["msg"]) if r["ok"] else \
+                ("Token gespeichert. " + (r["msg"] if s.get("wn_url") else "Schick mir noch die Adresse des WeatherNow-Servers (steht in der WeatherNow-Konsole)."))
+            return {"handled": True, "say": msg, "display": msg}
+        if len(t) < 120 and _wn_conf():
+            ans = await wn_answer(t)
+            if ans:
+                return {"handled": True, "say": ans, "display": ans}
+    except RuntimeError as exc:
+        return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"WeatherNow per Sprache: {exc}", flush=True)
+    return await _wn_prev_phase2(text, dev)
+
+
+# Seiten, die nach der Weltblick-Auffangseite angelegt wurden (Filme & Serien, WeatherNow …), davor einsortieren,
+# sonst antwortet GET mit 404. Steht am Dateiende, damit es alle späteren Abschnitte erfasst.
+_fb_i = _wk_fallback_index()
+for _r in [r for r in app.router.routes[_fb_i + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
 
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
