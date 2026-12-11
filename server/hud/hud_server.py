@@ -3608,7 +3608,7 @@ async def _update_push_loop() -> None:
                 _kv_set("push_app_ver", v)  # erster Lauf: nur merken
             elif v and _ver_tuple(v) > _ver_tuple(last):
                 _kv_set("push_app_ver", v)
-                await push(f"Neue Jarvis-App {v} ist da. Tippen lädt sie herunter.", "Jarvis Update", url=APP_APK_URL, kind="update")
+                await push(f"Neue Jarvis-App {v} ist da. Jarvis installiert sie direkt in der App.", "Jarvis Update", url=APP_APK_URL, kind="update")
             if not IS_PC:
                 sha, cur = await _latest_version(), _current_version()
                 auto = _srv_supported() and _srv_autoupdate_on() and _kv_get("srv_upd_failed", "") != sha
@@ -17206,6 +17206,25 @@ async def _t_server_update(a, ctx):
     return {"installiert": cur[:7] or "unbekannt", "neuester": latest[:7] or "unbekannt",
             "update_da": bool(latest) and cur != latest, "selbst_update": "an" if info["on"] else "aus",
             "möglich": info["supported"], "zustand": info["state"] or "bereit", "grund": info["why"], "zuletzt": info["last"]}
+
+
+@_tool("app_update", "Update der Jarvis-Handy-App (Android): neueste Version nennen, das Update direkt in der App laden und "
+       "installieren (ohne Browser) oder automatische App-Updates an-/ausschalten. aktion = status | jetzt | auto_an | auto_aus. "
+       "Wirkt nur, wenn gerade in der Jarvis-App gesprochen wird.",
+       {"aktion": ("text", True, "status, jetzt, auto_an oder auto_aus")}, "normal")
+async def _t_app_update(a, ctx):
+    act = _pc_norm(a.get("aktion") or "status").replace(" ", "_")
+    v = await _app_latest_version(True)
+    if act in ("auto_an", "an", "ein", "automatisch", "auto_ein"):
+        return {"ok": True, "automatisch": "an", "hinweis": "Neue App-Versionen installiert Jarvis von selbst.", "_client": {"app_update": "auto_an"}}
+    if act in ("auto_aus", "aus", "manuell"):
+        return {"ok": True, "automatisch": "aus", "hinweis": "Bei neuen Versionen kommt nur ein Hinweis zum Antippen.", "_client": {"app_update": "auto_aus"}}
+    if act in ("jetzt", "installieren", "update", "aktualisieren", "laden", "sofort"):
+        return {"ok": True, "neueste": v or "unbekannt",
+                "hinweis": "Die App lädt das Update und installiert es. Android fragt evtl. einmal nach „Aktualisieren“.",
+                "_client": {"app_update": "jetzt"}}
+    return {"neueste": v or "unbekannt", "download": APP_APK_URL,
+            "hinweis": "Die installierte Version zeigt die App selbst (Einstellungen → Updates)."}
 
 
 # ---------------- Routinen ----------------

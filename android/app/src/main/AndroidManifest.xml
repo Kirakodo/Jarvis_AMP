@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- App-Update direkt in der App (neue jarvis.apk über die alte installieren) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -131,6 +134,8 @@
         <!-- Eigener Befehl aus dem Kurzbefehle-Widget: läuft im Hintergrund -->
         <receiver android:name=".Widgets$Command" android:exported="false" />
         <receiver android:name=".PushReply" android:exported="false" />
+        <!-- App-Update: Antwort des Paket-Installers, "Nochmal"/"Installieren" aus Benachrichtigungen -->
+        <receiver android:name=".Updater$Status" android:exported="false" />
         <!-- Unsichtbar: holt Benachrichtigungen und prüft auf App-Updates, auch wenn die App zu ist -->
         <service android:name=".PushJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Einstellungen eines Widgets (beim Hinzufügen und über "Widget bearbeiten") -->

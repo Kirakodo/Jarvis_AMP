@@ -737,7 +737,7 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 8; }
+        @JavascriptInterface public int api() { return 9; }
         /** api 7: Zuhör-Modus läuft. Ist die App zu oder das Display aus, schreibt der Hintergrund-Dienst weiter mit. */
         @JavascriptInterface public void listenMode(boolean on) {
             ui.post(() -> {
@@ -763,6 +763,19 @@ public class MainActivity extends Activity {
         /** api 8: Android-Einstellungen der Jarvis-Benachrichtigungen (Ton, Vibration je Art). */
         @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
+        /** api 9: App-Update direkt in der App laden und installieren (ohne Browser/Downloads). */
+        @JavascriptInterface public void installUpdate(String url, String version) { Updater.start(MainActivity.this, url, version, false); }
+        @JavascriptInterface public String updateState() { return Updater.stateJson(MainActivity.this); }
+        @JavascriptInterface public void setAutoUpdate(boolean on) { Updater.setAuto(MainActivity.this, on); }
+        @JavascriptInterface public void openInstallSettings() {
+            ui.post(() -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Android-Einstellungen gingen nicht auf", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
         @JavascriptInterface public void openSetup() { ui.post(() -> startActivity(new Intent(MainActivity.this, SetupActivity.class))); }
         @JavascriptInterface public void notify(String title, String text) { ui.post(() -> notifyUser(title, text)); }
         @JavascriptInterface public void vibrate(int ms) {
