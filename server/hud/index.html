@@ -2075,6 +2075,20 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   </section>
 </template>
 
+<template id="tpl-amp">
+  <section class="panel" data-panel="amp">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-cpu"/></svg>AMP-Instanzen</span><button class="small-btn" data-act="ampt-bak" title="Alle Instanzen sichern">⛁</button><button class="small-btn" data-act="ampt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div class="row-list" id="ampt-list"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
+<template id="tpl-rootsrv">
+  <section class="panel" data-panel="rootsrv">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-net"/></svg>Root-Server</span><button class="small-btn" data-act="rst-refresh" title="Jetzt prüfen"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div class="row-list" id="rst-list"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
 <template id="tpl-suggest">
   <section class="panel" data-panel="suggest">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-bulb"/></svg>Vorschläge</span><button class="small-btn" data-act="sg-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -2796,7 +2810,22 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>„Speichern“, dann „Testen“. Der Test zeigt alle Instanzen.</li>
         <li>Danach geht alles per Sprache, z. B. „Welche Instanzen laufen?“, „Starte Minecraft“, „Starte Valheim neu“, „Mach ein Backup von Minecraft“, „Sende an die Konsole von Minecraft: say Hallo“, „Stelle bei Minecraft die maximalen Spieler auf 20“.</li>
         <li>In der AMP-Konsole der Jarvis-Instanz: <b style="user-select:all">amp hilfe</b> zeigt alle Befehle (z. B. <b>amp liste</b>, <b>amp start Minecraft</b>, <b>amp konsole Minecraft say hi</b>).</li>
-        <li>Steht hier nichts, nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.</li></ol></details>
+        <li>Steht hier nichts, nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.</li>
+        <li>Mehr per Sprache: „Sichere alle Instanzen“, „Beende Minecraft hart“ (wenn sie komplett hängt, per SSH), „Das Panel hängt“, „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“, „Lege die AMP-Rolle Moderatoren mit der Vorlage Bediener für Minecraft an“. Benutzer, Rollen und Rechte gehen auch im AMP-Fenster unter Panel.</li></ol></details>
+    </div>
+
+    <h3>Root-Server (eigene Server per SSH)</h3>
+    <div class="conn-sec">
+      <div class="hint" id="rs-conn-sum" style="font-size:12.5px">Deine Server trägst du im Fenster Root-Server ein (Name, Adresse, Benutzer). Jarvis verbindet sich per SSH mit einem eigenen Schlüssel.</div>
+      <div class="conn-actions"><button class="small-btn go" data-act="rootsrv-open-win">Root-Server-Fenster öffnen</button><span class="st"></span></div>
+      <details><summary>So trägst du einen Server ein (einmalig, 2 Minuten)</summary><ol>
+        <li>Auf „Root-Server-Fenster öffnen“ tippen → <b>＋ Server hinzufügen</b>.</li>
+        <li>Name (z. B. <b>Webserver</b>), Adresse (IP oder Name des Servers), SSH-Benutzer (meist <b style="user-select:all">root</b>), Port (meist 22).</li>
+        <li>Einmal das SSH-Passwort eingeben. Jarvis trägt damit seinen eigenen Schlüssel auf dem Server ein. Das Passwort wird nicht gespeichert.</li>
+        <li>Läuft AMP auf dem Server, „AMP läuft auf diesem Server“ anhaken. Dann kann Jarvis hängende Instanzen per SSH hart beenden.</li>
+        <li>„Eintragen und verbinden“. Danach zeigt das Fenster CPU, RAM, Platte und Updates.</li>
+        <li>Per Sprache: „Wie geht es meinen Servern?“, „Status von Webserver“, „Installiere htop auf Webserver“, „Öffne die Root-Server“. In der AMP-Konsole: <b style="user-select:all">server liste</b>.</li>
+        <li>Für die Startseite: Kachel „Root-Server“ im Menü Kacheln einschalten. Am Handy: Widget „Server“ auf den Startbildschirm ziehen.</li></ol></details>
     </div>
 
     <h3>3D-Scan (Meshy)</h3>
@@ -3102,6 +3131,8 @@ const PANELS = {
   github:  { name: "GitHub", hide: true },
   news:    { name: "Nachrichten", hide: true },
   suggest: { name: "Vorschläge", hide: true },
+  amp:     { name: "AMP-Instanzen", hide: true },
+  rootsrv: { name: "Root-Server", hide: true },
 };
 const DEFAULT_LAYOUT = {
   left: ["system", "weather", "camera"],
@@ -7304,6 +7335,7 @@ function showAnswer(j) {
   if (j.windows && typeof WIN !== "undefined") WIN.open(true, j.windows);
   if (j.linux && typeof LNX !== "undefined") LNX.open(true, j.linux);
   if (j.amp && typeof AMPW !== "undefined") AMPW.voice(j.amp);
+  if (j.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(j.rootsrv);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -10623,6 +10655,7 @@ const ASSIST = {
     if (c.android && typeof AND !== "undefined") AND.open(true, undefined, typeof c.android === "number" ? c.android : 0);
     if (c.windows && typeof WIN !== "undefined") WIN.open(true, c.windows);
     if (c.amp && typeof AMPW !== "undefined") AMPW.voice(c.amp);
+    if (c.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(c.rootsrv);
     if (c.hud) HUDCMD.run(c.hud);
   },
   async chat(bot, el, box) {
@@ -11826,6 +11859,8 @@ const ZOOM = (() => {
     mail: [["Gmail", "conn", "Gmail"], ["Mail-Wächter", "conn", "Mail-Wächter"]],
     sites: [["Websites überwachen", "conn", "Eigene Websites"]],
     apps: [["Apps und Systeme", "conn", "Apps und Systeme"]],
+    amp: [["AMP-Zugang", "conn", "AMP-Steuerung"], ["AMP-Fenster", "act:amp-open-win"]],
+    rootsrv: [["Root-Server", "act:rootsrv-open-win"]],
     github: [["GitHub-Zugang", "conn", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
     suggest: [["Gedächtnis und Lernen", "conn", "Gedächtnis und Lernen"]],
@@ -11953,7 +11988,8 @@ const ZOOM = (() => {
   const ALIAS = { system: ["systeme", "system", "server", "auslastung"], weather: ["wetter"], clock: ["uhr", "laufzeit"], camera: ["kamera", "bildschirm"],
     chat: ["unterhaltung", "chat"], calendar: ["termine", "kalender"], timers: ["timer", "erinnerungen", "wecker"], notes: ["notizen", "aufgaben"],
     home: ["home assistant", "smart home", "haus"], mail: ["mails", "e-mails", "mail"], sites: ["websites", "webseiten"], apps: ["app-systeme", "app systeme", "apps"],
-    github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"] };
+    github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"],
+    amp: ["amp", "amp-instanzen", "amp instanzen", "instanzen", "gameserver"], rootsrv: ["root-server", "root server", "rootserver", "meine server"] };
   function find(low) {
     const c = [];
     for (const id of Object.keys(PANELS)) {
@@ -13522,45 +13558,45 @@ try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= AMP-Steuerung (Fenster) ================= */
-  #amp-dlg { width: min(1180px, 97vw); }
-  #amp-dlg .dlg-body { overflow-x: hidden; }
-  #amp-dlg .am-sp { margin-left: auto; }
-  #amp-dlg .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
-  #amp-dlg .drawer-head .icon-btn { flex: none; }
-  #amp-dlg .ok { color: var(--ok, #5fd38d); } #amp-dlg .bad { color: var(--warn); } #amp-dlg .mid { color: #e5c07b; }
-  #amp-dlg .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
-  #amp-dlg .am-row input[type=text], #amp-dlg .am-row input[type=password], #amp-dlg .am-row input[type=search], #amp-dlg .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
-  #amp-dlg .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
-  #amp-dlg .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
-  #amp-dlg .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  #amp-dlg .am-btns .small-btn { font-size: 12.5px; }
-  #amp-dlg .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  #amp-dlg .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
-  #amp-dlg .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
-  #amp-dlg .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
-  #amp-dlg .am-bar i { display: block; height: 100%; background: var(--accent); }
-  #amp-dlg .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  #amp-dlg .am-con .z { color: var(--muted); margin-right: 6px; } #amp-dlg .am-con .q { color: var(--accent); margin-right: 6px; }
-  #amp-dlg .am-con .me { color: #e5c07b; } #amp-dlg .am-con .er { color: var(--warn); }
-  #amp-dlg .am-cin { display: flex; gap: 6px; margin-top: 6px; }
-  #amp-dlg .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
-  #amp-dlg .am-list { max-height: 56vh; overflow: auto; }
-  #amp-dlg .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
-  #amp-dlg .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-  #amp-dlg .am-it small { color: var(--muted); font-size: 11.5px; }
-  #amp-dlg .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
-  #amp-dlg .am-it .lnk:hover { color: var(--accent); }
-  #amp-dlg .am-path { font: 12px var(--mono); color: var(--muted); }
-  #amp-dlg textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
-  #amp-dlg pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  #amp-dlg .am-set input, #amp-dlg .am-set select { width: 170px; }
-  #amp-dlg .hint { color: var(--muted); font-size: 12px; }
+  :is(#amp-dlg, #rs-dlg) { width: min(1180px, 97vw); }
+  :is(#amp-dlg, #rs-dlg) .dlg-body { overflow-x: hidden; }
+  :is(#amp-dlg, #rs-dlg) .am-sp { margin-left: auto; }
+  :is(#amp-dlg, #rs-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
+  :is(#amp-dlg, #rs-dlg) .drawer-head .icon-btn { flex: none; }
+  :is(#amp-dlg, #rs-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg) .mid { color: #e5c07b; }
+  :is(#amp-dlg, #rs-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
+  :is(#amp-dlg, #rs-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  :is(#amp-dlg, #rs-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg) .am-btns .small-btn { font-size: 12.5px; }
+  :is(#amp-dlg, #rs-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  :is(#amp-dlg, #rs-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
+  :is(#amp-dlg, #rs-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
+  :is(#amp-dlg, #rs-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg) .am-con .er { color: var(--warn); }
+  :is(#amp-dlg, #rs-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
+  :is(#amp-dlg, #rs-dlg) .am-list { max-height: 56vh; overflow: auto; }
+  :is(#amp-dlg, #rs-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
+  :is(#amp-dlg, #rs-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
+  :is(#amp-dlg, #rs-dlg) .am-it .lnk:hover { color: var(--accent); }
+  :is(#amp-dlg, #rs-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
+  :is(#amp-dlg, #rs-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg) .am-set input, :is(#amp-dlg, #rs-dlg) .am-set select { width: 170px; }
+  :is(#amp-dlg, #rs-dlg) .hint { color: var(--muted); font-size: 12px; }
   @media (max-width: 760px) {
-    #amp-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
-    #amp-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
-    #amp-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
-    #amp-dlg .am-con { height: 52vh; }
-    #amp-dlg .am-set input, #amp-dlg .am-set select { width: 100%; }
+    :is(#amp-dlg, #rs-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    :is(#amp-dlg, #rs-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    :is(#amp-dlg, #rs-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    :is(#amp-dlg, #rs-dlg) .am-con { height: 52vh; }
+    :is(#amp-dlg, #rs-dlg) .am-set input, :is(#amp-dlg, #rs-dlg) .am-set select { width: 100%; }
   }
 </style>
 <script>
@@ -13580,8 +13616,8 @@ const AMPW = (() => {
   const cur = () => insts().find(i => i.id === S.inst);
   const isPanel = () => S.inst === "@panel";
   const TABS_I = [["info", "Übersicht"], ["con", "Konsole"], ["bak", "Backups"], ["files", "Dateien"], ["sched", "Zeitplan"], ["set", "Einstellungen"], ["api", "API"]];
-  const TABS_P = [["pstatus", "Panel"], ["users", "Benutzer"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
-  const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info" };
+  const TABS_P = [["pstatus", "Panel"], ["users", "Benutzer"], ["roles", "Rollen & Rechte"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
+  const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info", benutzer: "users", rollen: "roles", rechte: "roles" };
   const dot = i => i.laeuft ? '<i class="ok">●</i>' : i.instanz_an ? '<i class="mid">●</i>' : '<i class="hint">○</i>';
   function ensure() {
     if ($("#amp-dlg")) return;
@@ -13645,6 +13681,8 @@ const AMPW = (() => {
     if (t === "sched") return renderSched(B, i);
     if (t === "set") return renderSet(B, i);
     if (t === "api") return renderApi(B, i);
+    if (t === "users") return renderUsers(B);
+    if (t === "roles") return renderRoles(B);
     return renderPanel(B, t);
   }
   function renderSetup(B, msg) {
@@ -13671,8 +13709,8 @@ const AMPW = (() => {
         <button class="small-btn go" data-act="am-do" data-a="start">▶ Start</button><button class="small-btn" data-act="am-do" data-a="stop">■ Stop</button>
         <button class="small-btn" data-act="am-do" data-a="neustart">⟳ Neustart</button><button class="small-btn warn" data-act="am-do" data-a="kill">✕ Kill</button>
         <button class="small-btn" data-act="am-do" data-a="update">⬆ Update</button><button class="small-btn" data-act="am-do" data-a="schlafen">☾ Schlafen</button>
-        <button class="small-btn" data-act="am-bak-now">⛁ Backup jetzt</button></div>
-        <div class="hint" style="margin-top:6px">Update = Server-Software aktualisieren (wie der Update-Knopf in AMP).</div></div>
+        <button class="small-btn" data-act="am-bak-now">⛁ Backup jetzt</button>${i.selbst ? "" : '<button class="small-btn warn" data-act="am-hard" title="Wenn nichts mehr reagiert: erst AMP-Kill, sonst per SSH kill -9 / docker kill, dann Neustart">⚡ Hart beenden (SSH)</button>'}</div>
+        <div class="hint" style="margin-top:6px">Update = Server-Software aktualisieren (wie der Update-Knopf in AMP). Hart beenden = wenn sich die Instanz komplett aufgehängt hat.</div></div>
       <div class="am-card"><h4>AMP-Instanz</h4><div class="am-btns">
         <button class="small-btn" data-act="am-do" data-a="instanz_starten">Instanz starten</button><button class="small-btn" data-act="am-do" data-a="instanz_stoppen">Instanz stoppen</button>
         <button class="small-btn" data-act="am-do" data-a="instanz_neustart">Instanz neu starten</button><button class="small-btn" data-act="am-do" data-a="upgrade">AMP-Version aktualisieren</button></div>
@@ -13808,11 +13846,71 @@ const AMPW = (() => {
       B.innerHTML = `<div class="am-card"><h4>AMP-Panel</h4><div class="am-grid"><div>AMP-Version<b>${E(j.amp_version || "?")}</b></div><div>Update<b class="${j.update_da ? "mid" : "ok"}">${j.update_da ? "verfügbar: " + E(j.neue_version || "") : "aktuell"}</b></div>
           <div>Instanzen<b>${j.laufen} / ${j.instanzen} laufen</b></div><div>CPU (Server)<b>${j.cpu ?? "–"} %</b></div><div>RAM (Server)<b>${j.ram_mb ? j.ram_mb + " / " + j.ram_max + " MB" : (j.ram ?? "–") + " %"}</b></div></div></div>
         <div class="am-card"><h4>Alle Instanzen</h4><div class="am-btns"><button class="small-btn go" data-act="am-all" data-a="start">Alle starten</button><button class="small-btn" data-act="am-all" data-a="stop">Alle stoppen (außer Jarvis)</button><button class="small-btn" data-act="am-all" data-a="upgrade">Alle auf neue AMP-Version</button>
-          ${j.update_da ? '<button class="small-btn warn" data-act="am-upgrade-amp">AMP aktualisieren</button>' : ""}</div></div>`;
+          ${j.update_da ? '<button class="small-btn warn" data-act="am-upgrade-amp">AMP aktualisieren</button>' : ""}</div></div>
+        <div class="am-card"><h4>Sichern und Notfall</h4><div class="am-btns"><button class="small-btn go" data-act="am-all-bak">⛁ Alle Instanzen sichern</button><button class="small-btn" data-act="am-all-bak" data-j="1">⛁ Alle sichern (auch Jarvis)</button>
+          <button class="small-btn warn" data-act="am-hard" data-i="panel">⚡ Panel hart neu starten (SSH)</button><button class="small-btn" data-act="am-rs-open">Root-Server…</button></div>
+          <div class="hint" style="margin-top:6px">Hart beenden geht per SSH auf den AMP-Server. Den Server einmal unter Root-Server eintragen und „AMP läuft hier“ anhaken. Per Sprache: „Sichere alle Instanzen“, „Beende Minecraft hart“, „Das Panel hängt“.</div></div>`;
       return;
     }
     const rows = j.benutzer || j.sitzungen || j.protokoll || [];
     B.innerHTML = `<div class="am-card"><div class="am-list">${rows.map(r => `<div class="am-it"><div class="nm">${Object.entries(r).map(([k, v], n) => n === 0 ? `<b>${E(v)}</b>` : "").join("")}<small>${Object.entries(r).slice(1).filter(([, v]) => v !== null && v !== "").map(([k, v]) => `${E(k)}: ${E(v === true ? "ja" : v === false ? "nein" : v)}`).join(" · ")}</small></div></div>`).join("") || '<span class="hint">Nichts.</span>'}</div></div>`;
+  }
+
+  /* ---------- Benutzer ---------- */
+  async function renderUsers(B) {
+    B.innerHTML = '<span class="hint">Lade…</span>';
+    const [u, r] = await Promise.all([post("/j/amp/benutzer", { aktion: "liste" }), post("/j/amp/rollen", { aktion: "liste" })]);
+    if (!$("#am-body") || S.tab !== "users") return;
+    if (u.fehler || r.fehler) { B.innerHTML = `<span class="bad">${E(u.fehler || r.fehler)}</span>`; return; }
+    S.roles = r.rollen || [];
+    const opt = (sel) => S.roles.map(x => `<option value="${E(x.name)}" ${x.name === sel ? "selected" : ""}>${E(x.name)}</option>`).join("");
+    B.innerHTML = `<div class="am-card"><h4>Neuer Benutzer</h4><div class="am-row"><input type="text" id="am-u-n" placeholder="Benutzername" autocomplete="off"><select id="am-u-r"><option value="">ohne Rolle</option>${opt("")}</select>
+        <input type="text" id="am-u-m" placeholder="E-Mail (optional)" autocomplete="off"><button class="small-btn go" data-act="am-u-new">Anlegen</button></div>
+        <div class="hint">Jarvis erzeugt ein sicheres Passwort und zeigt es einmal an. Per Sprache: „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“.</div><div id="am-u-pw"></div></div>
+      <div class="am-card"><h4>Benutzer (${(u.benutzer || []).length})</h4><div class="am-list">${(u.benutzer || []).map(x => `<div class="am-it" data-n="${E(x.name)}"><div class="nm"><b>${E(x.name)}${x.gesperrt ? ' <span class="bad">gesperrt</span>' : ""}${x.name === (S.st.user || "") ? ' <span class="hint">(Jarvis)</span>' : ""}</b>
+          <small>${x.rollen.map(n => `<span class="dv-pill" style="margin-right:4px">${E(n)}${x.name === (S.st.user || "") ? "" : ` <button class="lnk" data-act="am-u-rm" data-r="${E(n)}" title="Rolle wegnehmen">×</button>`}</span>`).join("") || "keine Rolle"}${x["2fa"] ? " · 2FA" : ""}${x.zuletzt ? " · zuletzt " + E(x.zuletzt) : ""}</small></div>
+        ${x.name === (S.st.user || "") ? "" : `<select class="am-u-add"><option value="">+ Rolle</option>${opt("")}</select><button class="small-btn" data-act="am-u-pw">Neues Passwort</button>
+        <button class="small-btn" data-act="am-u-lock" data-v="${x.gesperrt ? "entsperren" : "sperren"}">${x.gesperrt ? "Entsperren" : "Sperren"}</button><button class="small-btn warn" data-act="am-u-del">Löschen</button>`}</div>`).join("") || '<span class="hint">Keine Benutzer.</span>'}</div></div>`;
+    B.querySelectorAll(".am-u-add").forEach(sel => sel.onchange = async () => { if (!sel.value) return; const n = sel.closest(".am-it").dataset.n;
+      if (res(await post("/j/amp/benutzer", { aktion: "rolle_geben", name: n, rollen: [sel.value] }))) renderUsers($("#am-body")); else sel.value = ""; });
+  }
+
+  /* ---------- Rollen & Rechte ---------- */
+  async function renderRoles(B) {
+    B.innerHTML = '<span class="hint">Lade…</span>';
+    const r = await post("/j/amp/rollen", { aktion: "liste" });
+    if (!$("#am-body") || S.tab !== "roles") return;
+    if (r.fehler) { B.innerHTML = `<span class="bad">${E(r.fehler)}</span>`; return; }
+    S.roles = r.rollen || []; S.presets = r.vorlagen || {};
+    if (!S.role || !S.roles.some(x => x.id === S.role)) S.role = (S.roles.find(x => !/super admin/i.test(x.name)) || S.roles[0] || {}).id || "";
+    const pre = Object.entries(S.presets).map(([k, v]) => `<option value="${E(k)}">${E(k)}: ${E(v)}</option>`).join("");
+    const ins = insts().map(x => `<option value="${E(x.id)}">${E(x.name)}</option>`).join("");
+    B.innerHTML = `<div class="am-card"><h4>Neue Rolle (Benutzergruppe)</h4><div class="am-row"><input type="text" id="am-r-n" placeholder="Name, z. B. Spieler-Admins" autocomplete="off">
+        <select id="am-r-v"><option value="">ohne Vorlage</option>${pre}</select><select id="am-r-i"><option value="">für alle Instanzen</option>${ins}</select>
+        <select id="am-r-k"><option value="">Rechte nicht kopieren</option>${S.roles.map(x => `<option value="${E(x.name)}">Rechte kopieren von ${E(x.name)}</option>`).join("")}</select><button class="small-btn go" data-act="am-r-new">Anlegen</button></div>
+        <div class="hint">Vorlagen setzen viele Rechte auf einmal: <b>zuschauer</b> (nur ansehen), <b>bediener</b> (Start/Stop/Konsole/Backup), <b>verwalter</b> (fast alles ohne Benutzerverwaltung).</div></div>
+      <div class="am-card"><h4>Rolle bearbeiten</h4><div class="dv-dev" id="am-r-chips">${S.roles.map(x => `<button class="${x.id === S.role ? "on" : ""}" data-act="am-r-pick" data-id="${E(x.id)}">${E(x.name)}${x.mitglieder != null ? `<small>${x.mitglieder} Mitgl.</small>` : ""}</button>`).join("")}</div>
+        <div class="am-row"><select id="am-r-pv">${pre}</select><select id="am-r-pi"><option value="">alle Instanzen</option>${ins}</select><button class="small-btn" data-act="am-r-preset">Vorlage anwenden</button>
+          <span class="am-sp"></span><button class="small-btn" data-act="am-r-ren">Umbenennen</button><button class="small-btn warn" data-act="am-r-del">Löschen</button></div>
+        <div class="am-row"><input type="search" id="am-r-q" placeholder="Recht suchen (z. B. start, konsole, minecraft, backup, datei)" value="${E(S.permQ || "")}"><label><input type="checkbox" id="am-r-set" ${S.permSet ? "checked" : ""}> nur gesetzte</label></div>
+        <div class="am-list" id="am-r-list"><span class="hint">Lade…</span></div></div>`;
+    let t = 0; $("#am-r-q").oninput = e => { clearTimeout(t); t = setTimeout(() => { S.permQ = e.target.value.trim(); loadPerms(); }, 350); };
+    $("#am-r-set").onchange = e => { S.permSet = e.target.checked; loadPerms(); };
+    loadPerms();
+  }
+  async function loadPerms() {
+    const box = $("#am-r-list"); if (!box || !S.role) { if (box) box.innerHTML = '<span class="hint">Keine Rolle.</span>'; return; }
+    const j = await post("/j/amp/rollen", { aktion: "rechte", rolle: S.role, recht: S.permQ || "" });
+    if (!$("#am-r-list")) return;
+    if (j.fehler) { box.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+    const iname = n => { const m = n.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i); const x = m && insts().find(i => i.id.toLowerCase() === m[0].toLowerCase()); return x ? x.name : ""; };
+    let rows = j.rechte || []; if (S.permSet) rows = rows.filter(p => /^(an|aus)$/.test(p.status));
+    const cls = st => /^an/.test(st) ? "ok" : /^aus/.test(st) ? "bad" : "hint";
+    box.innerHTML = rows.slice(0, 300).map(p => `<div class="am-it" data-node="${E(p.node)}"><div class="nm"><b style="${p.gruppe ? "" : "font-weight:500"}">${p.gruppe ? "▸ " : ""}${E(p.name)}${iname(p.node) ? ` <span class="hint">· ${E(iname(p.node))}</span>` : ""}</b><small>${E(p.pfad)}${p.beschreibung ? " · " + E(p.beschreibung) : ""} · <code>${E(p.node)}</code></small></div>
+      <span class="${cls(p.status)}" style="min-width:90px">${E(p.status)}</span><select class="am-r-val"><option value="">ändern…</option><option value="an">erlauben</option><option value="aus">verbieten</option><option value="geerbt">zurücksetzen</option></select></div>`).join("")
+      + (rows.length > 300 ? `<div class="hint">${rows.length - 300} weitere: genauer suchen.</div>` : "") || '<span class="hint">Nichts gefunden.</span>';
+    box.querySelectorAll(".am-r-val").forEach(sel => sel.onchange = async () => { if (!sel.value) return;
+      if (res(await post("/j/amp/rollen", { aktion: "recht_setzen", rolle: S.role, recht: sel.closest(".am-it").dataset.node, wert: sel.value }))) loadPerms(); else sel.value = ""; });
   }
 
   /* ---------- Aktionen ---------- */
@@ -13867,6 +13965,61 @@ const AMPW = (() => {
       toast("Backup startet…");
       if (res(await post("/j/amp/backups", { inst: i.id, aktion: "erstellen", titel: t ? t.value.trim() : "", fest: f ? f.checked : false })) && S.tab === "bak") setTimeout(() => show("bak"), 2500);
       return;
+    }
+    if (a === "am-hard") {
+      const pan = b.dataset.i === "panel", nm = pan ? "das AMP-Panel" : i.name;
+      if (!(await jConfirm(`${pan ? "Das ganze AMP-Panel (Controller) wird" : nm + " wird"} hart beendet: erst über AMP, wenn das nicht geht per SSH (kill -9 / docker kill). Danach startet es neu. Nicht gespeicherte Spielstände gehen verloren.`, { title: "Hart beenden?", ok: "Hart beenden", danger: true }))) return;
+      toast("Wird hart beendet…");
+      const j = await post("/j/amp/hart-beenden", { inst: pan ? "panel" : i.id, neu: true });
+      if (res(j)) reloadSoon(4000); return;
+    }
+    if (a === "am-all-bak") {
+      toast("Backups starten…");
+      res(await post("/j/amp/alle-sichern", { mit_jarvis: !!b.dataset.j })); return;
+    }
+    if (a === "am-rs-open") { open(false); if (typeof ROOTSRV !== "undefined") ROOTSRV.open(true); return; }
+    if (a === "am-u-new") {
+      const n = $("#am-u-n").value.trim(); if (!n) { toast("Name fehlt"); return; }
+      const j = await post("/j/amp/benutzer", { aktion: "anlegen", name: n, rollen: $("#am-u-r").value ? [$("#am-u-r").value] : [], email: $("#am-u-m").value.trim() });
+      if (!res(j)) return;
+      await renderUsers($("#am-body"));
+      const pw = $("#am-u-pw"); if (pw && j.passwort) pw.innerHTML = `<div class="am-row"><span>Passwort für <b>${E(j.benutzer)}</b>:</span><code style="user-select:all">${E(j.passwort)}</code><span class="hint">jetzt notieren, wird nicht nochmal gezeigt</span></div>`;
+      return;
+    }
+    if (a === "am-u-rm") { const n = b.closest(".am-it").dataset.n; if (res(await post("/j/amp/benutzer", { aktion: "rolle_nehmen", name: n, rollen: [b.dataset.r] }))) renderUsers($("#am-body")); return; }
+    if (a === "am-u-pw") {
+      const n = b.closest(".am-it").dataset.n;
+      const p = await jPrompt(`Neues Passwort für ${n} (leer = Jarvis erzeugt eins)`, "", { title: "Passwort", ok: "Setzen" }); if (p === null || p === undefined) return;
+      const j = await post("/j/amp/benutzer", { aktion: "passwort", name: n, passwort: p });
+      if (res(j, j.passwort ? `Neues Passwort für ${n}: ${j.passwort}` : "")) { const pw = $("#am-u-pw"); if (pw && j.passwort) pw.innerHTML = `<div class="am-row"><span>Passwort für <b>${E(n)}</b>:</span><code style="user-select:all">${E(j.passwort)}</code></div>`; }
+      return;
+    }
+    if (a === "am-u-lock") { const n = b.closest(".am-it").dataset.n; if (res(await post("/j/amp/benutzer", { aktion: b.dataset.v, name: n }))) renderUsers($("#am-body")); return; }
+    if (a === "am-u-del") {
+      const n = b.closest(".am-it").dataset.n;
+      if (!(await jConfirm(`AMP-Benutzer ${n} löschen?`, { title: "Benutzer löschen?", ok: "Löschen", danger: true }))) return;
+      if (res(await post("/j/amp/benutzer", { aktion: "loeschen", name: n }))) renderUsers($("#am-body")); return;
+    }
+    if (a === "am-r-new") {
+      const n = $("#am-r-n").value.trim(); if (!n) { toast("Name fehlt"); return; }
+      const j = await post("/j/amp/rollen", { aktion: "anlegen", rolle: n, vorlage: $("#am-r-v").value, instanz: $("#am-r-i").value, kopie_von: $("#am-r-k").value });
+      if (res(j)) { S.role = j.id || ""; renderRoles($("#am-body")); } return;
+    }
+    if (a === "am-r-pick") { S.role = b.dataset.id; $("#am-r-chips").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); return loadPerms(); }
+    if (a === "am-r-preset") {
+      const ro = (S.roles || []).find(x => x.id === S.role); if (!ro) return;
+      if (!(await jConfirm(`Vorlage „${$("#am-r-pv").value}“ auf ${ro.name} anwenden? Passende Rechte werden erlaubt.`, { title: "Vorlage anwenden", ok: "Anwenden" }))) return;
+      if (res(await post("/j/amp/rollen", { aktion: "vorlage", rolle: S.role, vorlage: $("#am-r-pv").value, instanz: $("#am-r-pi").value }))) loadPerms(); return;
+    }
+    if (a === "am-r-ren") {
+      const ro = (S.roles || []).find(x => x.id === S.role); if (!ro) return;
+      const n = await jPrompt("Neuer Name", ro.name, { title: "Rolle umbenennen", ok: "Umbenennen" }); if (!n || n === ro.name) return;
+      if (res(await post("/j/amp/rollen", { aktion: "umbenennen", rolle: S.role, neu: n.trim() }))) renderRoles($("#am-body")); return;
+    }
+    if (a === "am-r-del") {
+      const ro = (S.roles || []).find(x => x.id === S.role); if (!ro) return;
+      if (!(await jConfirm(`Rolle ${ro.name} löschen? Benutzer verlieren diese Rechte.`, { title: "Rolle löschen?", ok: "Löschen", danger: true }))) return;
+      if (res(await post("/j/amp/rollen", { aktion: "loeschen", rolle: S.role }))) { S.role = ""; renderRoles($("#am-body")); } return;
     }
     const row = b.closest(".am-it");
     if (a === "am-b-restore") {
@@ -13936,6 +14089,347 @@ const AMPW = (() => {
   return { open, voice(c) { open(true, (c && c.inst) || undefined, c && c.tab); } };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "amp", n: "AMP", i: "i-cpu", g: "tools", m: "amp" });
+try { renderSheet(); } catch {}
+</script>
+<style>
+  #amp-dlg .am-it select.am-r-val, #amp-dlg .am-it select.am-u-add { width: auto; flex: none; min-width: 120px; }
+  #rs-dlg .rs-term { height: min(48vh, 480px); }
+  #rs-dlg .rs-term .cmd { color: var(--accent); }
+  #rs-dlg .rs-key { font: 11.5px var(--mono); word-break: break-all; user-select: all; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  #rs-dlg .rs-chip-row button small { opacity: .75; }
+</style>
+<script>
+"use strict";
+/* ================= Root-Server: eigene Server in Jarvis, per SSH bespielen =================
+   Server eintragen (Name, Adresse, Benutzer), Jarvis-Schlüssel einrichten, Status (CPU/RAM/Platte/Updates), Terminal,
+   Programme installieren, Skripte im Hintergrund, Dateien lesen/schreiben/hochladen, Updates, Neustart.
+   Alles geht auch per Sprache ("Wie geht es meinen Servern?", "Installiere htop auf Webserver") und in der AMP-Konsole ("server hilfe"). */
+const ROOTSRV = (() => {
+  const S = { id: "", tab: "info", d: null, cwd: {}, hist: [], hi: -1, path: {}, file: "", script: -1, root: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  const get = async u => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch { return { fehler: "Server nicht erreichbar." }; } };
+  const post = async b => { try { return await (await jpost("/j/rootserver", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler"); sfx("error"); return false; } if (ok || j.meldung) toast(ok || j.meldung); return true; };
+  const list = () => (S.d && S.d.server) || [];
+  const cur = () => list().find(x => x.id === S.id);
+  const TABS = [["info", "Übersicht"], ["term", "Terminal"], ["pkg", "Programme"], ["script", "Skripte"], ["files", "Dateien"], ["edit", "Einstellungen"]];
+  const ALIAS = { terminal: "term", konsole: "term", programme: "pkg", installieren: "pkg", skripte: "script", dateien: "files", einstellungen: "edit", uebersicht: "info" };
+  const PKGS = ["htop", "curl", "git", "unzip", "docker.io", "nginx", "ufw", "fail2ban", "certbot", "screen", "tmux", "rsync", "ncdu", "python3-pip", "nodejs", "openjdk-21-jre-headless"];
+  const dot = x => !x.status ? '<i class="hint">○</i>' : x.status.online ? '<i class="ok">●</i>' : '<i class="bad">●</i>';
+  function ensure() {
+    if ($("#rs-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "rs-bg"; bg.hidden = true; bg.dataset.act = "rs-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "rs-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Root-Server");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-net"/></svg>Root-Server</h2><span class="am-sp" id="rs-head-st"></span>
+        <button class="icon-btn" data-act="rs-reload" aria-label="Neu laden" title="Status neu prüfen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="rs-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="dv-dev rs-chip-row" id="rs-list"></div><div class="tabs" role="tablist" id="rs-tabs"></div><div id="rs-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function load(live) {
+    S.d = await get("/j/rootserver" + (live ? "?live=1" : ""));
+    if (S.d.fehler) S.d = { server: [], schluessel: "", skripte: [], jobs: [], fehler: S.d.fehler };
+    if (S.id !== "@new" && !cur()) S.id = (list()[0] || {}).id || "@new";
+    $("#rs-list").innerHTML = list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="rs-pick" data-id="${E(x.id)}" title="${E(x.host)}">${dot(x)}${E(x.name)}<small>${E(x.status && x.status.online ? `CPU ${x.status.cpu ?? "?"} % · RAM ${x.status.ram ?? "?"} %` : x.host)}</small></button>`).join("")
+      + `<button class="${S.id === "@new" ? "on" : ""}" data-act="rs-pick" data-id="@new"><i>＋</i>Server hinzufügen</button>`;
+    const on = list().filter(x => x.status && x.status.online).length;
+    $("#rs-head-st").innerHTML = list().length ? `<span class="dv-pill ${on === list().length ? "ok ok" : "mid"}">${on}/${list().length} erreichbar</span>` : "";
+  }
+  async function open(on, id, tab) {
+    ensure(); $("#rs-dlg").hidden = $("#rs-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false);
+    if (id) S.id = id;
+    if (tab) S.tab = ALIAS[String(tab).toLowerCase()] || tab;
+    $("#rs-body").innerHTML = '<span class="hint">Prüfe Server…</span>';
+    await load(false); show(S.tab);
+    load(true).then(() => { if (S.tab === "info") show("info"); });
+  }
+  function tabs() {
+    const x = cur();
+    $("#rs-tabs").hidden = !x;
+    if (!x) return;
+    $("#rs-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="rs-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+  }
+  function show(t) {
+    S.tab = t || S.tab; tabs();
+    const B = $("#rs-body"), x = cur();
+    if (!x) return renderEdit(B, null);
+    if (S.tab === "info") return renderInfo(B, x);
+    if (S.tab === "term") return renderTerm(B, x);
+    if (S.tab === "pkg") return renderPkg(B, x);
+    if (S.tab === "script") return renderScript(B, x);
+    if (S.tab === "files") return renderFiles(B, x);
+    return renderEdit(B, x);
+  }
+  function keyCard(x) {
+    const k = (S.d && S.d.schluessel) || "";
+    return `<div class="am-card"><h4>Jarvis-Schlüssel (SSH)</h4>
+      ${k ? `<div class="rs-key" id="rs-key">${E(k)}</div><div class="am-row"><button class="small-btn" data-act="rs-copy">Kopieren</button>
+        ${x ? `<input type="password" id="rs-k-pw" placeholder="Passwort von ${E(x.user)}@${E(x.host)} (nur einmal, wird nicht gespeichert)" autocomplete="new-password"><button class="small-btn go" data-act="rs-key-install">Schlüssel eintragen</button>` : ""}</div>
+      <div class="hint">Einmal einrichten, danach braucht Jarvis kein Passwort mehr. Entweder oben mit dem Passwort eintragen lassen, oder von Hand auf dem Server: den Schlüssel als neue Zeile in <code>~/.ssh/authorized_keys</code> einfügen.</div>`
+      : '<div class="hint">Das SSH-Paket fehlt noch auf dem Jarvis-Server. In AMP bei der Jarvis-Instanz einmal „Update“ drücken.</div>'}</div>`;
+  }
+  function renderInfo(B, x) {
+    const st = x.status;
+    const bar = v => v == null ? "" : `<div class="am-bar"><i style="width:${Math.max(0, Math.min(100, +v))}%"></i></div>`;
+    const up = s => !s ? "–" : s >= 86400 ? Math.floor(s / 86400) + " Tage" : s >= 3600 ? Math.floor(s / 3600) + " Std" : Math.max(1, Math.floor(s / 60)) + " min";
+    B.innerHTML = `<div class="am-card"><h4>${E(x.name)} · ${E(x.user)}@${E(x.host)}${x.port !== 22 ? ":" + x.port : ""}${x.amp ? " · AMP läuft hier" : ""}</h4>
+      ${!st ? '<span class="hint">Prüfe…</span>' : !st.online ? `<div class="bad">${E(st.fehler || "nicht erreichbar")}</div>` : `<div class="am-grid">
+        <div>CPU<b>${st.cpu ?? "–"} %</b>${bar(st.cpu)}<small>${st.cores || "?"} Kerne · Last ${E(st.load || "")}</small></div>
+        <div>RAM<b>${st.ram ?? "–"} %</b>${bar(st.ram)}<small>${st.ram_mb ? Math.round(st.ram_mb / 1024) + " GB" : ""}</small></div>
+        <div>Platte<b>${st.disk ?? "–"} %</b>${bar(st.disk)}<small>${st.disk_gb ? st.disk_gb + " GB" : ""}</small></div>
+        <div>Läuft seit<b>${up(st.uptime_s)}</b></div><div>System<b>${E(st.os || "?")}</b><small>${E(st.kernel || "")}</small></div>
+        <div>Updates<b class="${st.updates ? "mid" : "ok"}">${st.updates ? st.updates + " offen" : "aktuell"}</b>${st.neustart_noetig ? '<small class="mid">Neustart nötig</small>' : ""}</div>
+        <div>Docker<b>${st.docker ? st.docker + " Container" : "–"}</b></div><div>Antwortzeit<b>${st.ms ?? "–"} ms</b></div></div>`}
+      ${x.notiz ? `<div class="hint" style="margin-top:6px">${E(x.notiz)}</div>` : ""}</div>
+      <div class="am-card"><h4>Aktionen</h4><div class="am-btns"><button class="small-btn go" data-act="rs-status">⟳ Status prüfen</button><button class="small-btn" data-act="rs-tab" data-tab="term">› Terminal</button>
+        <button class="small-btn" data-act="rs-updates">⬆ Updates einspielen</button><button class="small-btn warn" data-act="rs-reboot">⏻ Neu starten</button></div>
+        <div class="hint" style="margin-top:6px">Per Sprache: „Wie geht es meinen Servern?“, „Status von ${E(x.name)}“, „Installiere htop auf ${E(x.name)}“, „Spiele die Updates auf ${E(x.name)} ein“.</div></div>
+      ${st && !st.online && /abgelehnt|Anmeldung/i.test(st.fehler || "") ? keyCard(x) : ""}
+      ${st && !st.online && /anderen SSH-Schlüssel/i.test(st.fehler || "") ? '<div class="am-card"><h4>Host-Schlüssel geändert</h4><div class="hint">Nur wenn du den Server neu installiert hast:</div><button class="small-btn warn" data-act="rs-trust">Neuen Schlüssel vertrauen</button></div>' : ""}
+      ${jobsCard(x)}`;
+  }
+  function jobsCard(x) {
+    const js = ((S.d && S.d.jobs) || []).filter(j => !x || j.server === x.id);
+    if (!js.length) return "";
+    return `<div class="am-card"><h4>Letzte Skripte</h4><div class="am-list">${js.map(j => `<div class="am-it" data-job="${E(j.id)}"><div class="nm"><b>${E(j.titel)}</b><small>${E(j.name)} · ${new Date(j.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}${j.fertig ? ` · fertig (Code ${j.code})` : " · läuft"}</small></div><button class="small-btn" data-act="rs-job">Log</button></div>`).join("")}</div><pre class="am-out" id="rs-job-out" hidden></pre></div>`;
+  }
+
+  /* ---------- Terminal ---------- */
+  function renderTerm(B, x) {
+    B.innerHTML = `<div class="am-row"><span class="am-path" id="rs-cwd">${E(S.cwd[x.id] || "~")}</span><span class="am-sp"></span>${x.user !== "root" ? `<label><input type="checkbox" id="rs-root" ${S.root ? "checked" : ""}> als root (sudo)</label>` : ""}<button class="small-btn" data-act="rs-t-clear">Leeren</button></div>
+      <div class="am-con rs-term" id="rs-term"><span class="hint">Befehl eingeben, Enter. Lange Sachen (Installationen, Builds) besser unter Skripte starten: die laufen im Hintergrund weiter.</span></div>
+      <div class="am-cin"><input type="text" id="rs-cin" placeholder="Befehl auf ${E(x.name)} (Enter, ↑ = letzter Befehl)" autocomplete="off" spellcheck="false"><button class="small-btn go" data-act="rs-t-send">Ausführen</button></div>`;
+    const inp = $("#rs-cin");
+    inp.onkeydown = e => {
+      if (e.key === "Enter") { e.preventDefault(); act("rs-t-send"); }
+      else if (e.key === "ArrowUp" && S.hist.length) { e.preventDefault(); S.hi = Math.min(S.hist.length - 1, S.hi + 1); inp.value = S.hist[S.hist.length - 1 - S.hi]; }
+      else if (e.key === "ArrowDown") { e.preventDefault(); S.hi = Math.max(-1, S.hi - 1); inp.value = S.hi < 0 ? "" : S.hist[S.hist.length - 1 - S.hi]; }
+    };
+    const r = $("#rs-root"); if (r) r.onchange = () => { S.root = r.checked; };
+    inp.focus();
+  }
+
+  /* ---------- Programme ---------- */
+  function renderPkg(B, x) {
+    B.innerHTML = `<div class="am-card"><h4>Programm installieren</h4><div class="am-row"><input type="text" id="rs-p-n" placeholder="Paketname(n), z. B. htop nginx"><button class="small-btn go" data-act="rs-p-inst">Installieren</button></div>
+        <div class="am-btns" style="margin-top:6px">${PKGS.map(p => `<button class="small-btn" data-act="rs-p-quick" data-p="${p}">${p}</button>`).join("")}</div>
+        <div class="hint" style="margin-top:6px">Jarvis erkennt die Paketverwaltung selbst (apt, dnf, yum, zypper, pacman, apk).</div><pre class="am-out" id="rs-p-out" hidden></pre></div>
+      <div class="am-card"><h4>System</h4><div class="am-btns"><button class="small-btn" data-act="rs-updates">⬆ Alle Updates einspielen</button></div></div>`;
+    $("#rs-p-n").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("rs-p-inst"); } };
+  }
+
+  /* ---------- Skripte ---------- */
+  function renderScript(B, x) {
+    const sk = (S.d && S.d.skripte) || [];
+    const s = sk[S.script] || { name: "", text: "" };
+    B.innerHTML = `<div class="am-card"><h4>Gespeicherte Skripte</h4><div class="dv-dev">${sk.map((k, n) => `<button class="${n === S.script ? "on" : ""}" data-act="rs-s-pick" data-n="${n}">${E(k.name)}</button>`).join("")}<button class="${S.script < 0 ? "on" : ""}" data-act="rs-s-pick" data-n="-1"><i>＋</i>Neu</button></div>
+        <div class="am-row"><input type="text" id="rs-s-name" placeholder="Name (zum Speichern)" value="${E(s.name)}"></div>
+        <textarea class="am-ed" id="rs-s-text" spellcheck="false" style="min-height:30vh" placeholder="#!/bin/bash&#10;apt-get install -y nginx&#10;systemctl enable --now nginx">${E(s.text)}</textarea>
+        <div class="am-row"><button class="small-btn go" data-act="rs-s-run">▶ Auf ${E(x.name)} ausführen</button>${list().length > 1 ? '<button class="small-btn" data-act="rs-s-runall">▶ Auf allen Servern</button>' : ""}
+          <span class="am-sp"></span><button class="small-btn" data-act="rs-s-save">Speichern</button>${S.script >= 0 ? '<button class="small-btn" data-act="rs-s-del">Entfernen</button>' : ""}</div>
+        <div class="hint">Läuft im Hintergrund mit Root-Rechten weiter, auch wenn du das Fenster schließt. Per Sprache: „Wie weit ist das Skript?“</div></div>${jobsCard(x)}`;
+  }
+
+  /* ---------- Dateien ---------- */
+  async function renderFiles(B, x, p) {
+    if (p !== undefined) S.path[x.id] = p;
+    const path = S.path[x.id] || (x.user === "root" ? "/root" : "/home/" + x.user);
+    if (S.file) return renderEditor(B, x);
+    B.innerHTML = `<div class="am-row"><input type="text" id="rs-f-p" value="${E(path)}" style="font-family:var(--mono)"><button class="small-btn" data-act="rs-f-go">Öffnen</button><button class="small-btn" data-act="rs-f-up">⇧ Hochladen</button><button class="small-btn" data-act="rs-f-new">＋ Datei</button>
+      <input type="file" id="rs-f-file" hidden multiple></div><div class="am-card"><div class="am-list" id="rs-f-list"><span class="hint">Lade…</span></div></div>`;
+    $("#rs-f-p").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("rs-f-go"); } };
+    $("#rs-f-file").onchange = async e => {
+      for (const f of e.target.files) {
+        toast(`Lade ${f.name} hoch…`);
+        try { const r = await fetch(`/j/rootserver/upload?id=${encodeURIComponent(x.id)}&pfad=${encodeURIComponent(path.replace(/\/$/, "") + "/" + f.name)}`, { method: "POST", body: f }); res(await r.json()); } catch (err) { toast(err.message); }
+      }
+      renderFiles($("#rs-body"), x);
+    };
+    const j = await post({ aktion: "datei", id: x.id, dateiaktion: "lesen", pfad: path }), box = $("#rs-f-list"); if (!box) return;
+    if (j.fehler) { box.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+    if (j.inhalt !== undefined || j.binaer) { S.file = path; S.path[x.id] = path.replace(/\/[^/]*$/, "") || "/"; return renderEditor($("#rs-body"), x, j); }
+    const up = path !== "/" ? `<div class="am-it"><div class="nm"><button class="lnk" data-act="rs-f-dir" data-d="${E(path.replace(/\/[^/]*\/?$/, "") || "/")}">⬑ ..</button></div></div>` : "";
+    box.innerHTML = up + (j.eintraege || []).map(n => `<div class="am-it"><div class="nm"><button class="lnk" data-act="rs-f-dir" data-d="${E(path.replace(/\/$/, "") + "/" + n)}">${E(n)}</button></div></div>`).join("") || up || '<span class="hint">Leer.</span>';
+  }
+  async function renderEditor(B, x, j) {
+    B.innerHTML = `<div class="am-row"><span class="am-path">${E(S.file)}</span><span class="am-sp"></span><button class="small-btn go" data-act="rs-f-save">Speichern</button><button class="small-btn" data-act="rs-f-back">Schließen</button></div><textarea class="am-ed" id="rs-ed" spellcheck="false">Lade…</textarea>`;
+    j = j || await post({ aktion: "datei", id: x.id, dateiaktion: "lesen", pfad: S.file });
+    const ed = $("#rs-ed"); if (!ed) return;
+    if (j.fehler) { ed.value = ""; toast(j.fehler); return; }
+    if (j.binaer) { ed.value = `(Binärdatei, ${j.bytes} Bytes)`; ed.disabled = true; return; }
+    ed.value = j.inhalt || ""; ed.dataset.orig = ed.value; if (j.abgeschnitten) { ed.dataset.cut = "1"; toast("Datei ist groß: nur der Anfang, Speichern gesperrt."); }
+    ed.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); act("rs-f-save"); } };
+  }
+
+  /* ---------- Server eintragen / ändern ---------- */
+  function renderEdit(B, x) {
+    const v = x || { name: "", host: "", port: 22, user: "root", amp: false, notiz: "" };
+    B.innerHTML = `<div class="am-card"><h4>${x ? "Server ändern" : "Neuen Root-Server eintragen"}</h4>
+        <div class="am-row"><input type="text" id="rs-e-name" placeholder="Name, z. B. Webserver" value="${E(v.name)}"><input type="text" id="rs-e-host" placeholder="Adresse (IP oder Name), z. B. 203.0.113.10" value="${E(v.host)}"></div>
+        <div class="am-row"><input type="text" id="rs-e-user" placeholder="SSH-Benutzer" value="${E(v.user)}" style="flex:0 1 160px"><input type="text" id="rs-e-port" placeholder="Port" value="${E(v.port)}" style="flex:0 1 90px">
+          <input type="password" id="rs-e-pw" placeholder="${x ? "Passwort (nur nötig, um den Schlüssel einzutragen)" : "Passwort (einmal, um den Jarvis-Schlüssel einzutragen)"}" autocomplete="new-password"></div>
+        <div class="am-row"><label><input type="checkbox" id="rs-e-amp" ${v.amp ? "checked" : ""}> AMP läuft auf diesem Server (für „hart beenden“ per SSH)</label></div>
+        <div class="am-row"><input type="text" id="rs-e-notiz" placeholder="Notiz (optional)" value="${E(v.notiz)}"></div>
+        <div class="am-row"><button class="small-btn go" data-act="rs-e-save">${x ? "Speichern" : "Eintragen und verbinden"}</button>${x ? '<span class="am-sp"></span><button class="small-btn" data-act="rs-trust">Host-Schlüssel neu vertrauen</button><button class="small-btn warn" data-act="rs-e-del">Aus Jarvis entfernen</button>' : ""}<span class="hint" id="rs-e-st"></span></div>
+        <div class="hint">Das Passwort benutzt Jarvis nur einmal, um seinen eigenen SSH-Schlüssel auf dem Server einzutragen. Gespeichert wird es nicht. Per Sprache: „Füge den Server Webserver mit der Adresse 203.0.113.10 hinzu“.</div></div>
+      ${keyCard(null)}`;
+  }
+
+  /* ---------- Aktionen ---------- */
+  async function act(a, b) {
+    const x = cur();
+    if (a === "rs-close") return open(false);
+    if (a === "rs-reload") { $("#rs-body").innerHTML = '<span class="hint">Prüfe Server…</span>'; await load(true); return show(); }
+    if (a === "rs-tab") return show(b.dataset.tab);
+    if (a === "rs-pick") { S.id = b.dataset.id; S.file = ""; S.script = -1; await load(false); return show(S.id === "@new" ? "edit" : S.tab === "edit" ? "info" : S.tab); }
+    if (a === "rs-copy") { try { await navigator.clipboard.writeText(S.d.schluessel); toast("Kopiert"); } catch { toast("Kopieren ging nicht: Text markieren"); } return; }
+    if (a === "rs-e-save") {
+      const body = { name: $("#rs-e-name").value.trim(), host: $("#rs-e-host").value.trim(), user: $("#rs-e-user").value.trim() || "root", port: +$("#rs-e-port").value || 22,
+        amp: $("#rs-e-amp").checked, notiz: $("#rs-e-notiz").value.trim() };
+      if (x) body.id = x.id;
+      if (!body.host) { toast("Adresse fehlt"); return; }
+      const st = $("#rs-e-st"); st.textContent = "Speichere…";
+      const j = await post({ aktion: "speichern", server: body, passwort: $("#rs-e-pw").value });
+      st.textContent = "";
+      if (!res(j)) return;
+      S.id = j.id; S.tab = "info"; await load(true); return show("info");
+    }
+    if (a === "rs-e-del") {
+      if (!(await jConfirm(`${x.name} aus Jarvis entfernen? Am Server selbst ändert sich nichts.`, { title: "Server entfernen?", ok: "Entfernen", danger: true }))) return;
+      if (res(await post({ aktion: "loeschen", id: x.id }))) { S.id = ""; await load(false); show("info"); } return;
+    }
+    if (a === "rs-trust") { if (res(await post({ aktion: "vertrauen", id: x.id }))) { await load(true); show(); } return; }
+    if (a === "rs-key-install") {
+      const pw = $("#rs-k-pw").value; if (!pw) { toast("Passwort eingeben"); return; }
+      if (res(await post({ aktion: "schluessel", id: x.id, passwort: pw }))) { await load(true); show("info"); } return;
+    }
+    if (a === "rs-status") { const j = await post({ aktion: "status", id: x.id }); if (j.fehler) toast(j.fehler); await load(false); return show("info"); }
+    if (a === "rs-updates") {
+      if (!(await jConfirm(`Alle System-Updates auf ${x.name} einspielen? Läuft im Hintergrund.`, { title: "Updates", ok: "Einspielen" }))) return;
+      if (res(await post({ aktion: "updates", id: x.id }))) { await load(false); show(S.tab); } return;
+    }
+    if (a === "rs-reboot") {
+      if (!(await jConfirm(`${x.name} jetzt neu starten? Alles darauf ist 1–3 Minuten weg.`, { title: "Server neu starten?", ok: "Neu starten", danger: true }))) return;
+      res(await post({ aktion: "neustart", id: x.id })); return;
+    }
+    if (a === "rs-job") {
+      const out = $("#rs-job-out"), id = b.closest("[data-job]").dataset.job; out.hidden = false; out.textContent = "…";
+      const j = await post({ aktion: "job", job: id }); out.textContent = j.fehler ? j.fehler : `${j.titel} auf ${j.server}: ${j.fertig ? "fertig, Code " + j.code : "läuft seit " + j.seit_s + " s"}\n\n${j.log || ""}`; return;
+    }
+    if (a === "rs-t-clear") { $("#rs-term").innerHTML = ""; return; }
+    if (a === "rs-t-send") {
+      const inp = $("#rs-cin"), c = inp.value.trim(); if (!c) return;
+      S.hist.push(c); if (S.hist.length > 100) S.hist.shift(); S.hi = -1; inp.value = "";
+      const box = $("#rs-term"); if (box.querySelector(".hint")) box.innerHTML = "";
+      box.insertAdjacentHTML("beforeend", `<div class="cmd">${E(S.cwd[x.id] || "~")} $ ${E(c)}</div>`);
+      const pend = document.createElement("div"); pend.className = "hint"; pend.textContent = "…"; box.append(pend); box.scrollTop = box.scrollHeight;
+      const j = await post({ aktion: "befehl", id: x.id, befehl: c, cwd: S.cwd[x.id] || "", root: S.root });
+      pend.remove();
+      if (j.fehler && j.code === undefined) box.insertAdjacentHTML("beforeend", `<div class="er">${E(j.fehler)}</div>`);
+      else { if (j.ausgabe) box.insertAdjacentHTML("beforeend", `<div>${E(j.ausgabe)}</div>`); if (j.fehler) box.insertAdjacentHTML("beforeend", `<div class="er">${E(j.fehler)}</div>`); if (j.code) box.insertAdjacentHTML("beforeend", `<div class="z">(Code ${j.code})</div>`); }
+      if (j.cwd) { S.cwd[x.id] = j.cwd; const cw = $("#rs-cwd"); if (cw) cw.textContent = j.cwd; }
+      box.scrollTop = box.scrollHeight; return;
+    }
+    if (a === "rs-p-quick") { $("#rs-p-n").value = b.dataset.p; return act("rs-p-inst"); }
+    if (a === "rs-p-inst") {
+      const p = $("#rs-p-n").value.trim(); if (!p) return;
+      const out = $("#rs-p-out"); out.hidden = false; out.textContent = `Installiere ${p} auf ${x.name}… (kann ein paar Minuten dauern)`;
+      const j = await post({ aktion: "installieren", id: x.id, pakete: p }); res(j);
+      out.textContent = (j.meldung || j.fehler || "") + "\n\n" + (j.ausgabe || ""); return;
+    }
+    if (a === "rs-s-pick") { S.script = +b.dataset.n; return show("script"); }
+    if (a === "rs-s-save") {
+      const n = $("#rs-s-name").value.trim(); if (!n) { toast("Name fehlt"); return; }
+      const sk = [...((S.d && S.d.skripte) || [])], item = { name: n, text: $("#rs-s-text").value };
+      if (S.script >= 0) sk[S.script] = item; else { sk.push(item); S.script = sk.length - 1; }
+      if (res(await post({ aktion: "skripte_speichern", skripte: sk }))) { S.d.skripte = sk; show("script"); } return;
+    }
+    if (a === "rs-s-del") {
+      const sk = [...((S.d && S.d.skripte) || [])]; if (!(await jConfirm(`Skript „${sk[S.script].name}“ entfernen?`, { title: "Skript entfernen", ok: "Entfernen" }))) return;
+      sk.splice(S.script, 1); if (res(await post({ aktion: "skripte_speichern", skripte: sk }))) { S.d.skripte = sk; S.script = -1; show("script"); } return;
+    }
+    if (a === "rs-s-run" || a === "rs-s-runall") {
+      const text = $("#rs-s-text").value; if (!text.trim()) { toast("Skript ist leer"); return; }
+      const all = a === "rs-s-runall", ids = all ? list().map(s => s.id) : [x.id];
+      if (!(await jConfirm(`Skript ${all ? "auf allen " + ids.length + " Servern" : "auf " + x.name} mit Root-Rechten ausführen?`, { title: "Skript ausführen", ok: "Ausführen" }))) return;
+      const j = await post({ aktion: "skript", ids, text, titel: $("#rs-s-name").value.trim() || "Skript" });
+      if (res(j, (j.jobs || []).map(k => k.meldung).join(" "))) { await load(false); show("script"); } return;
+    }
+    if (a === "rs-f-go") { S.file = ""; return renderFiles($("#rs-body"), x, $("#rs-f-p").value.trim() || "/"); }
+    if (a === "rs-f-dir") { S.file = ""; return renderFiles($("#rs-body"), x, b.dataset.d); }
+    if (a === "rs-f-back") { S.file = ""; return renderFiles($("#rs-body"), x); }
+    if (a === "rs-f-up") { $("#rs-f-file").click(); return; }
+    if (a === "rs-f-new") {
+      const base = S.path[x.id] || "/root";
+      const n = await jPrompt("Name oder Pfad der neuen Datei", base.replace(/\/$/, "") + "/", { title: "Neue Datei", ok: "Anlegen" }); if (!n) return;
+      if (res(await post({ aktion: "datei", id: x.id, dateiaktion: "schreiben", pfad: n.trim(), inhalt: "" }))) { S.file = n.trim(); renderEditor($("#rs-body"), x); } return;
+    }
+    if (a === "rs-f-save") {
+      const ed = $("#rs-ed"); if (!ed || ed.disabled || ed.dataset.cut) return;
+      if (ed.value === ed.dataset.orig) { toast("Keine Änderung"); return; }
+      if (!(await jConfirm(`${S.file} auf ${x.name} speichern?`, { title: "Speichern?", ok: "Speichern" }))) return;
+      if (res(await post({ aktion: "datei", id: x.id, dateiaktion: "schreiben", pfad: S.file, inhalt: ed.value }))) ed.dataset.orig = ed.value; return;
+    }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='rs-']"); if (b && b.closest("#rs-dlg, #rs-bg, [data-panel='rootsrv']")) {
+      e.preventDefault();
+      if (b.closest("[data-panel='rootsrv']")) { if (b.dataset.act === "rs-open") open(true, b.dataset.id || "", "info"); return; }
+      act(b.dataset.act, b); return;
+    }
+    if (e.target.closest('[data-act="rootsrv-open-win"]')) { e.preventDefault(); open(true); return; }
+    if (e.target.closest('[data-mact="rootsrv"]')) open(true);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#rs-dlg") && !$("#rs-dlg").hidden && !["rs-ed", "rs-s-text"].includes((document.activeElement || {}).id)) open(false); });
+  return { open, voice(c) { open(true, (c && c.id) || undefined, c && c.tab); } };
+})();
+/* ---------- Kacheln „AMP-Instanzen“ und „Root-Server“ ---------- */
+const SRVT = (() => {
+  const E = s => escapeHtml(String(s ?? ""));
+  let lastLive = 0, busy = false;
+  async function amp() {
+    const box = $("#ampt-list"); if (!box) return;
+    let j; try { j = await (await fetch("/j/amp", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    if (!j.conf) { box.innerHTML = '<span class="hint">AMP-Steuerung noch nicht eingerichtet. Einstellungen → Verbindungen → AMP-Steuerung.</span>'; return; }
+    if (j.fehler) { box.innerHTML = `<span class="hint bad">${E(j.fehler)}</span>`; return; }
+    const ins = j.instanzen || [];
+    const sh = tcOpt("amp", "selbst", true) ? ins : ins.filter(i => !i.selbst);
+    box.innerHTML = sh.map(i => `<div class="site-row" data-act="ampt-open" data-id="${E(i.id)}" style="cursor:pointer"><span class="dot ${i.laeuft ? "ok" : i.instanz_an ? "" : "bad"}"></span>
+      <span>${E(i.name)}<small>${E(i.zustand)}${i.spieler != null ? ` · ${i.spieler}/${i.spieler_max ?? "?"} Spieler` : ""}${i.cpu != null ? " · CPU " + i.cpu + " %" : ""}</small></span><small>${i.selbst ? "Jarvis" : E(i.modul || "")}</small></div>`).join("")
+      || '<span class="hint">Keine Instanzen.</span>';
+  }
+  async function rs(live) {
+    const box = $("#rst-list"); if (!box || busy) return;
+    busy = true;
+    let j; try { j = await (await fetch("/j/rootserver" + (live ? "?live=1" : ""), { cache: "no-store" })).json(); } catch { j = { fehler: "Server nicht erreichbar." }; }
+    busy = false; if (live) lastLive = Date.now();
+    if (j.fehler) { box.innerHTML = `<span class="hint">${E(j.fehler)}</span>`; return; }
+    const l = j.server || [];
+    if (!l.length) { box.innerHTML = '<span class="hint">Noch kein Server. <button class="small-btn" data-act="rs-open" data-id="@new">＋ Server eintragen</button></span>'; return; }
+    if (!live && l.some(x => !x.status) && Date.now() - lastLive > 30000) return rs(true);
+    box.innerHTML = l.map(x => { const st = x.status || {};
+      return `<div class="site-row" data-act="rs-open" data-id="${E(x.id)}" style="cursor:pointer"><span class="dot ${!x.status ? "" : st.online ? (st.disk > 90 || st.ram > 95 ? "" : "ok") : "bad"}"></span>
+      <span>${E(x.name)}<small>${!x.status ? "noch nicht geprüft" : !st.online ? E(st.fehler || "nicht erreichbar") : `CPU ${st.cpu ?? "?"} % · RAM ${st.ram ?? "?"} % · Platte ${st.disk ?? "?"} %${st.updates ? " · " + st.updates + " Updates" : ""}${st.neustart_noetig ? " · Neustart nötig" : ""}`}</small></span><small>${st.t ? ago(st.t) : ""}</small></div>`; }).join("");
+  }
+  document.addEventListener("click", async e => {
+    const b = e.target.closest("[data-act^='ampt-'], [data-act='rst-refresh']"); if (!b) return;
+    e.preventDefault();
+    const a = b.dataset.act;
+    if (a === "ampt-refresh") { await fetch("/j/amp?force=1", { cache: "no-store" }).catch(() => {}); return amp(); }
+    if (a === "ampt-open" && typeof AMPW !== "undefined") return AMPW.open(true, b.dataset.id, "info");
+    if (a === "ampt-bak") { if (!(await jConfirm("Von allen laufenden AMP-Instanzen jetzt ein Backup machen?", { title: "Alle sichern", ok: "Sichern" }))) return;
+      try { const j = await (await jpost("/j/amp/alle-sichern", {})).json(); toast(j.meldung || j.fehler || "?"); } catch (err) { toast(err.message); } return; }
+    if (a === "rst-refresh") return rs(true);
+  });
+  setInterval(() => { if (document.hidden) return; if (vis("amp")) amp(); if (vis("rootsrv")) rs(Date.now() - lastLive > 120000); }, 30000);
+  return { amp, rs };
+})();
+{ const _srvPrevRefresh = refreshPanels;
+  refreshPanels = function () { _srvPrevRefresh(); if (vis("amp")) SRVT.amp(); if (vis("rootsrv")) SRVT.rs(false); }; }
+setTimeout(() => { if (vis("amp")) SRVT.amp(); if (vis("rootsrv")) SRVT.rs(false); }, 1500);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "rootsrv", n: "Root-Server", i: "i-net", g: "tools", m: "rootsrv" });
 try { renderSheet(); } catch {}
 </script>
 <style>
@@ -14490,7 +14984,7 @@ const SETX = (() => {
     ["Smart Home", ["home assistant"]],
     ["Dateien und Medien", ["onedrive", "spotify", "filme", "3d-scan"]],
     ["Internet und Überwachung", ["nachrichten", "weathernow", "github", "eigene websites", "apps und systeme"]],
-    ["Server", ["server-grenzwerte", "amp-steuerung"]],
+    ["Server", ["server-grenzwerte", "amp-steuerung", "root-server"]],
   ];
   const groupOf = h => { const t = norm(h); for (let i = 0; i < CONN_GROUPS.length; i++) if (CONN_GROUPS[i][1].some(k => t.startsWith(k))) return i; return CONN_GROUPS.length - 1; };
 

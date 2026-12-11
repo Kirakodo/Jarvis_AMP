@@ -31073,7 +31073,7 @@ async def amp_user_do(aktion: str, name: str = "", passwort: str = "", rollen=No
     if a in ("passwort", "passwort_setzen", "reset"):
         neu_pw = str(passwort or "").strip() or _secrets.token_urlsafe(12)
         _amp_ar(await amp_call("Core/ResetUserPassword", {"Username": u["name"], "NewPassword": neu_pw}), "Passwort")
-        return {"ok": True, "meldung": f"Neues Passwort für {u['name']}: {neu_pw}"}
+        return {"ok": True, "passwort": neu_pw, "meldung": f"Neues Passwort für {u['name']}: {neu_pw}"}
     if a in ("sperren", "entsperren", "deaktivieren", "aktivieren"):
         off = a in ("sperren", "deaktivieren")
         _amp_ar(await amp_call("Core/UpdateUserInfo", {"Username": u["name"], "Disabled": off, "PasswordExpires": False, "CannotChangePassword": False,
@@ -31453,7 +31453,7 @@ async def rs_post(request: Request):
     if a == "befehl":
         cwd = str(d.get("cwd") or "").strip()
         cmd = str(d.get("befehl") or "")
-        full = (f"cd {_shq(cwd)} 2>/dev/null; " if cwd else "") + cmd + "; printf '\\n__CWD__%s' \"$(pwd)\""
+        full = (f"cd {_shq(cwd)} 2>/dev/null; " if cwd else "") + cmd + "\n__rc=$?; printf '\\n__CWD__%s' \"$(pwd)\"; exit $__rc"
         r = await rs_run(str(d.get("id") or ""), full, float(d.get("timeout") or 120), as_root=bool(d.get("root")))
         out, _, new_cwd = r["ausgabe"].rpartition("__CWD__")
         return {**r, "ausgabe": out.rstrip("\n"), "cwd": new_cwd.strip() or cwd}
@@ -31548,6 +31548,8 @@ _RS_RX = [
     ("status", _re.compile(r"^(?:wie\s+geht\s+es|status\s+(?:von|vom)|zustand\s+(?:von|vom))\s+(?:dem\s+)?(?:root[- ]?)?(?:server\s+)?(.+)$", _re.I)),
     ("install", _re.compile(r"^installiere\s+(.+?)\s+auf\s+(?:dem\s+)?(?:root[- ]?)?(?:server\s+)?(.+)$", _re.I)),
     ("open", _re.compile(r"^(?:öffne|oeffne|zeig\w*)\s+(?:mir\s+)?(?:die\s+)?(?:root[- ]?)?server(?:\s*fenster)?$", _re.I)),
+    ("updates", _re.compile(r"^spiel\w*\s+(?:die\s+)?(?:system[- ]?)?updates\s+auf\s+(?:dem\s+)?(?:root[- ]?)?(?:server\s+)?(.+?)\s+ein$|^(?:system[- ]?)?updates\s+auf\s+(?:dem\s+)?(?:root[- ]?)?(?:server\s+)?(.+?)\s+einspielen$", _re.I)),
+    ("add", _re.compile(r"^(?:füge|fuege|trag\w*|leg\w*)\s+(?:den\s+|einen\s+)?(?:neuen\s+)?(?:root[- ]?)?server\s+(\S+)\s+mit\s+(?:der\s+)?(?:adresse|ip)\s+(\S+?)(?:\s+(?:und\s+)?(?:dem\s+)?benutzer\s+(\S+?))?(?:\s+(?:hinzu|ein|an))?$", _re.I)),
     ("ampall", _re.compile(r"^(?:mach\w*|erstelle)\s+(?:ein(?:en)?\s+)?(?:backup|sicherung)\s+(?:von\s+)?allen?(?:\s+(?:amp[- ]?)?instanzen)?$|"
                            r"^(?:sichere|backup)\s+alle(?:s)?(?:\s+(?:amp[- ]?)?instanzen)?$", _re.I)),
     ("hardkill", _re.compile(r"^(?:kill|beende|töte|toete)\s+(.+?)\s+(?:hart|komplett|sofort|mit\s+gewalt)(?:\s+per\s+ssh)?$|^(.+?)\s+hängt(?:\s+komplett)?$|^(.+?)\s+haengt(?:\s+komplett)?$", _re.I)),
@@ -31581,6 +31583,10 @@ async def rs_nl(text: str) -> str | dict | None:
             return {"tool": ("amp_hart_beenden", {"instanz": "panel" if panel else name, "neu_starten": "true"})}
         if kind == "open":
             return {"say": "Ich öffne die Root-Server.", "rootsrv": {"id": ""}}
+        if kind == "add":
+            c = rs_save({"name": m.group(1), "host": m.group(2), "user": m.group(3) or "root"})
+            return {"say": f"{c['name']} ist eingetragen. Jetzt einmal den Jarvis-Schlüssel einrichten: Im Fenster das SSH-Passwort eingeben.",
+                    "rootsrv": {"id": c["id"], "tab": "edit"}}
         if not _rs_list():
             return None
         if kind == "open":
@@ -31593,6 +31599,12 @@ async def rs_nl(text: str) -> str | dict | None:
             except AmpError:
                 return None
             return _rs_say(await rs_status(x))
+        if kind == "updates":
+            try:
+                x = _rs_find(g[0])
+            except AmpError:
+                return None
+            return {"tool": ("server_skript", {"server": x["name"], "aktion": "updates"})}
         if kind == "install":
             try:
                 x = _rs_find(g[1])
@@ -31635,7 +31647,7 @@ _RS_ASK = {
                                    else f"{a.get('instanz')} hart beenden") + ("" if str(a.get("neu_starten") or "true").lower() in ("false", "nein", "0") else " und neu starten"),
     "amp_benutzer_loeschen": lambda a: f"den AMP-Benutzer {a['name']} löschen" if a.get("name") else f"die AMP-Rolle {a.get('rolle')} löschen",
     "server_befehl": lambda a: f"auf {a.get('server') or 'dem Server'} „{str(a.get('befehl'))[:80]}“ ausführen",
-    "server_skript": lambda a: f"das Skript „{a.get('name') or a.get('titel') or 'Skript'}“ auf {a.get('server') or 'dem Server'} starten",
+    "server_skript": lambda a: f"alle System-Updates auf {a.get('server') or 'dem Server'} einspielen" if str(a.get("aktion") or "").startswith("update") else f"das Skript „{a.get('name') or a.get('titel') or 'Skript'}“ auf {a.get('server') or 'dem Server'} starten",
     "server_datei": lambda a: f"{a.get('pfad')} auf {a.get('server') or 'dem Server'} überschreiben",
     "server_neustart": lambda a: f"{a.get('server') or 'den Server'} neu starten",
 }
