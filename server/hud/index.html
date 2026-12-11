@@ -13731,7 +13731,9 @@ new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mi
   .push-act.done { opacity: .45; cursor: default; }
   .push-act.done::before { content: "✓ "; }
   #app-upd .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn, #ffb547); box-shadow: 0 0 8px var(--warn, #ffb547); flex: none; }
-  #app-upd span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #app-upd span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+  #app-upd { border-radius: 18px; width: max-content; min-width: min(360px, calc(100vw - 24px)); }
+  #app-upd span { flex: 1 1 auto; min-width: 0; }
   #app-upd button { border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 999px; padding: 3px 10px; font: inherit; cursor: pointer; }
   #app-upd button.x { border-color: transparent; color: var(--muted, #7d8ea3); padding: 3px 6px; }
 </style>
@@ -13832,14 +13834,19 @@ const APPUPD = (() => {
     const box = $("#app-upd"), on = !!(info && info.available);
     $("#app-upd-t").textContent = on ? `App-Update ${info.version} verfügbar` : "";
     box.hidden = !on || localStorage.getItem(KEY) === info.version;
+    /* Genau eine App-Zeile unter dem Update-Kasten (früher kam bei jeder Prüfung eine neue dazu, alte blieben stehen) */
     const ub = $("#upd-box");
-    if (ub && !ub.querySelector(".app-upd-line")) { const d = document.createElement("div"); d.className = "app-upd-line"; ub.after(d); }
-    const line = document.querySelector(".app-upd-line");
+    const lines = [...document.querySelectorAll(".app-upd-line")];
+    lines.slice(1).forEach(x => x.remove());
+    let line = lines[0];
+    if (!line && ub) { line = document.createElement("div"); line.className = "app-upd-line"; ub.after(line); }
     const auto = inApp() ? !!st().auto : false;
     const autoBtn = inApp() ? ` <label class="hint" style="white-space:nowrap"><input type="checkbox" data-act="app-upd-auto"${auto ? " checked" : ""}> automatisch installieren</label>` : "";
-    if (line) line.innerHTML = (on ? `<span class="warn">App: neue Version <b>${escapeHtml(info.version)}</b> verfügbar</span> (installiert: <b>${escapeHtml(have)}</b>) <button class="small-btn" data-act="app-upd-load">${inApp() ? "Installieren" : "Laden"}</button>`
+    const web = on && inApp() ? ` <a class="hint" href="#" data-act="app-upd-web">im Browser laden</a>` : "";
+    if (line) line.innerHTML = (on ? `<span class="warn">App: neue Version <b>${escapeHtml(info.version)}</b> verfügbar</span> (installiert: <b>${escapeHtml(have)}</b>) <button class="small-btn" data-act="app-upd-load">${inApp() ? "Installieren" : "Laden"}</button>${web}`
                                    : `<span class="hint">App: aktuell (<b>${escapeHtml(have)}</b>)</span>`) + autoBtn;
-    if (on && inApp()) { $("#app-upd-go").textContent = "Installieren"; watch(); }
+    if (on) $("#app-upd-go").hidden = false;
+    if (inApp()) { if (on) $("#app-upd-go").textContent = "Installieren"; watch(); }
     const inf = $("#m-sheet-info"); if (inf) inf.dataset.appUpd = on ? info.version : "";
   }
   const inApp = () => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 9); } catch { return false; } };
@@ -13852,13 +13859,18 @@ const APPUPD = (() => {
     const run = s.state === "laden" || s.state === "installieren";
     if (s.state === "laden") t.textContent = `App-Update wird geladen … ${s.pct || 0} %`;
     else if (s.state === "installieren") t.textContent = "App-Update wird installiert …";
-    else if (s.state === "bestaetigen") t.textContent = "Bitte bei Android auf „Aktualisieren“ tippen";
+    else if (s.state === "bestaetigen") t.textContent = "Bei Android „Aktualisieren“ tippen";
     else if (s.state === "fehler") t.textContent = s.msg || "App-Update ging nicht";
     else if (s.state === "aktuell") t.textContent = s.msg || "App ist aktuell";
-    b.textContent = s.state === "fehler" ? "Nochmal" : "Installieren";
+    else if (s.state === "fertig") t.textContent = "App ist aktualisiert";
+    // „Bestätigen“ holt die Android-Abfrage wieder nach vorn, falls sie weg ist (z. B. weggewischt)
+    b.textContent = s.state === "fehler" ? "Nochmal" : s.state === "bestaetigen" ? "Bestätigen" : "Installieren";
+    b.hidden = s.state === "aktuell" || s.state === "fertig";
     b.disabled = run;
     if (s.state && s.state !== "idle") box.hidden = false;
-    if (run || s.state === "bestaetigen") watching = setTimeout(watch, 700);
+    if (s.state === "idle" && !(info && info.available)) box.hidden = true;
+    if (s.state === "aktuell" || s.state === "fertig") watching = setTimeout(() => { $("#app-upd").hidden = true; }, 6000);
+    else if (run || s.state === "bestaetigen") watching = setTimeout(watch, 700);
   }
   function go() {
     if (!info) return;
@@ -13874,7 +13886,11 @@ const APPUPD = (() => {
   }
   $("#app-upd-go").onclick = go;
   $("#app-upd-x").onclick = () => { if (info) localStorage.setItem(KEY, info.version); $("#app-upd").hidden = true; };
-  document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-act='app-upd-load']")) { e.stopPropagation(); go(); } }, true);
+  document.addEventListener("click", e => {
+    if (!e.target.closest) return;
+    if (e.target.closest("[data-act='app-upd-load']")) { e.stopPropagation(); go(); }
+    else if (e.target.closest("[data-act='app-upd-web']")) { e.preventDefault(); e.stopPropagation(); if (info) { try { JarvisApp.openExternal(info.url); } catch { location.href = info.url; } } }
+  }, true);
   document.addEventListener("change", e => { if (e.target && e.target.dataset && e.target.dataset.act === "app-upd-auto") { try { JarvisApp.setAutoUpdate(e.target.checked); } catch {} } });
   setTimeout(() => check(false), 4000);
   setInterval(() => check(false), 30 * 60 * 1000);

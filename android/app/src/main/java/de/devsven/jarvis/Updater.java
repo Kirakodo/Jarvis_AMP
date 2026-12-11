@@ -46,12 +46,21 @@ final class Updater {
     private static volatile String msg = "";
     private static volatile String ver = "";
     private static volatile Thread worker;
+    // Offene Android-Abfrage „Aktualisieren?“: zum erneuten Zeigen, falls sie weggewischt wurde
+    private static volatile Intent confirm;
+    private static volatile long confirmAt;
+    private static final long CONFIRM_MAX_MS = 10 * 60_000L;
 
     static boolean auto(Context c) { return Pin.prefs(c).getBoolean("autoUpdate", true); }
 
     static void setAuto(Context c, boolean on) { Pin.prefs(c).edit().putBoolean("autoUpdate", on).apply(); }
 
     static String stateJson(Context c) {
+        // Abfrage kam nie zurück (z. B. Handy gesperrt, Dialog verschwunden): nicht ewig „bestätigen“ zeigen
+        if ("bestaetigen".equals(state) && System.currentTimeMillis() - confirmAt > CONFIRM_MAX_MS) {
+            confirm = null;
+            set("idle", 0, "");
+        }
         try {
             return new JSONObject().put("state", state).put("pct", pct).put("msg", msg).put("version", ver)
                     .put("auto", auto(c)).put("allowed", allowed(c)).toString();
@@ -73,6 +82,17 @@ final class Updater {
     /** Im Hintergrund laden und installieren (läuft nur einmal gleichzeitig). */
     static synchronized void start(Context ctx, String url, String version, boolean background) {
         if (busy()) return;
+        // Wartet schon auf das Ja: Abfrage wieder zeigen statt alles neu zu laden
+        Intent ci = confirm;
+        if ("bestaetigen".equals(state) && ci != null && !background) {
+            try {
+                ctx.startActivity(new Intent(ci).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                confirmAt = System.currentTimeMillis();
+                return;
+            } catch (Exception ignored) {
+                confirm = null;  // Abfrage abgelaufen: neu laden + installieren
+            }
+        }
         Context c = ctx.getApplicationContext();
         worker = new Thread(() -> run(c, url, version, background), "jarvis-update");
         worker.start();
@@ -119,7 +139,10 @@ final class Updater {
         return Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode;
     }
 
-    private static void set(String s, int p, String m) { state = s; pct = p; msg = m; }
+    private static void set(String s, int p, String m) {
+        if (!"bestaetigen".equals(s)) confirm = null;
+        state = s; pct = p; msg = m;
+    }
 
     private static void download(Context c, String url, File out, boolean background) throws Exception {
         File dir = out.getParentFile();
@@ -245,6 +268,8 @@ final class Updater {
     private static void askUser(Context c, Intent confirm, String v) {
         set("bestaetigen", 100, "Bitte Installation bestätigen.");
         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Updater.confirm = confirm;
+        confirmAt = System.currentTimeMillis();
         if (MainActivity.visible) {
             try { c.startActivity(confirm); cancel(c); return; } catch (Exception ignored) {}
         }
