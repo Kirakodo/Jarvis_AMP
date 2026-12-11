@@ -6080,7 +6080,7 @@ if (CHAT_ONLY_START && document.body.classList.contains("mobile")) {
   const domReady = new Promise(r => document.readyState === "loading" ? addEventListener("DOMContentLoaded", r, { once: true }) : r());
   window.CO_READY = Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
 }
-if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask", "solo"].includes(k))) {
+if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask", "solo", "push"].includes(k))) {
   window.history.replaceState(null, "", "/");
   setTimeout(() => {
     const act = START.get("act");
@@ -6090,6 +6090,7 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
     else if (act === "cam") { setMobileTab("tiles"); startMedia("cam"); }  // Widget "Kamera"
     else if (act === "chatonly") { $("#co-live")?.classList.toggle("on", !!wake.on); }  // Widget "Chat": schon beim Laden umgeschaltet (s. u.)
     if (START.get("run") && typeof runAct === "function") runAct(START.get("run"));  // Widget-Knopf: Funktion aus ACTS
+    if (START.get("push") && window.CO_READY) window.CO_READY.then(() => window.PUSHOPEN && PUSHOPEN(START.get("push")));  // Push-Meldung angetippt
     if (START.get("ask") && window.CO_READY) window.CO_READY.then(() => send(START.get("ask")));  // eigener Befehl: erst neue Unterhaltung, dann fragen
     else if (START.get("ask")) { setMobileTab("chat"); send(START.get("ask")); }  // Widget: Frage direkt stellen
     else if (act === "doc") alertBox("Dokument öffnen", ["Unten auf <b>Mehr → Dokument</b> tippen.", "Datei, Foto oder Screenshot wählen.", "Jarvis liest sie ein und bietet eine Zusammenfassung an."]);
@@ -6171,14 +6172,15 @@ window.jarvisBack = () => {
    Gibt 0 zurück, wenn die App doch neu laden soll (andere Aufrufe). */
 window.jarvisOpen = qs => {
   const q = new URLSearchParams(String(qs || "").replace(/^[^?]*\?/, "")), act = q.get("act");
-  const known = ["tab", "act", "doc", "text", "shared", "run", "ask", "solo"].filter(k => q.has(k));
+  const known = ["tab", "act", "doc", "text", "shared", "run", "ask", "solo", "push"].filter(k => q.has(k));
   if (q.get("solo") && typeof SOLO !== "undefined") return SOLO.open(q.get("solo")) ? 1 : 0;  // eigener Startbildschirm (Zuhören, Kamera …)
-  if (["chatonly", "type"].includes(act) && known.every(k => k === "tab" || k === "act" || k === "ask")) {
+  if (["chatonly", "type"].includes(act) && known.every(k => k === "tab" || k === "act" || k === "ask" || k === "push")) {
     if (typeof SOLO !== "undefined") SOLO.close(true);
     if (typeof SHOW !== "undefined") SHOW.minAll();  // offene Fenster nicht über dem Startbildschirm
     if (typeof CONV !== "undefined" && CONV.show) CONV.show(false);
     setMobileTab("chat"); document.body.classList.add("chatonly"); CONV.fresh();
     $("#co-live")?.classList.toggle("on", !!wake.on);
+    if (q.get("push") && window.PUSHOPEN) PUSHOPEN(q.get("push"));  // Push-Meldung angetippt: steht im Chat
     if (q.get("ask")) send(q.get("ask"));  // eigener Befehl aus dem Widget
     else if (act === "type") setTimeout(() => $("#input")?.focus(), 80);  // Tippen: gleich mit Tastatur
     return 1;
@@ -13775,6 +13777,18 @@ const PUSHSET = (() => {
   if (app(8)) { const b = $("#push-android"); if (b) b.hidden = false; }
   return { load, app };
 })();
+
+/* Push-Meldung angetippt (?act=chatonly&push=<id>): Chat-Vollbild, die Meldung steht als Jarvis-Nachricht oben,
+   darunter kann man direkt antworten (Jarvis kennt die Meldung dann als Gesprächsverlauf). */
+window.PUSHOPEN = async id => {
+  let it = null;
+  try { it = ((await (await fetch("/j/push/list", { cache: "no-store" })).json()).items || []).find(x => String(x.id) === String(id)); } catch {}
+  if (!it) { toast("Die Meldung ist nicht mehr da"); return; }
+  if (history.some(m => m.push === it.id)) return;
+  const when = new Date(it.t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  history.push({ role: "assistant", push: it.id, time: when, content: `**${it.title}**\n\n${it.text}` + (it.url ? `\n\n${it.url}` : "") });
+  saveHistory(); renderMessages();
+};
 
 /* App-Update: in der Android-App oben eine Anzeige „Neue App-Version … · Laden“ (einmal je Version wegklickbar),
    dazu ein Hinweis im Menü „Mehr“ und im Update-Kasten der Einstellungen. */

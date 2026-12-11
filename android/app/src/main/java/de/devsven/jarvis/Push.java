@@ -139,10 +139,15 @@ final class Push {
             }
         }
 
-        Intent openI = url.startsWith("https://") || url.startsWith("http://")
-                ? new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                : new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent open = PendingIntent.getActivity(c, id, openI, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        // Antippen: App im Chat-Vollbild, die Meldung steht im Chat (dort direkt antworten). Link nur über „Öffnen“.
+        PendingIntent chat = PendingIntent.getActivity(c, id, new Intent(c, MainActivity.class)
+                        .putExtra("path", "/?act=chatonly&push=" + it.optLong("id"))
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent open = url.startsWith("https://") || url.startsWith("http://")
+                ? PendingIntent.getActivity(c, id ^ 0x100000, new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)
+                : chat;
 
         Notification.Builder b = new Notification.Builder(c, "p_" + (quiet ? "leise" : kind))
                 .setSmallIcon(R.drawable.ic_stat_jarvis)
@@ -154,7 +159,7 @@ final class Push {
                 .setWhen((long) (it.optDouble("t", System.currentTimeMillis() / 1000.0) * 1000))
                 .setShowWhen(true)
                 .setAutoCancel(true)
-                .setContentIntent(open)
+                .setContentIntent(chat)
                 .setLocalOnly(!it.optBoolean("watch", true))
                 .setCategory(category(kind));
         if ("alarm".equals(kind) || "rot".equals(it.optString("level"))) b.setPriority(Notification.PRIORITY_MAX);
@@ -207,7 +212,7 @@ final class Push {
                 .setSubText("Jarvis")
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(c, nid, new Intent(c, MainActivity.class)
+                .setContentIntent(PendingIntent.getActivity(c, nid, new Intent(c, MainActivity.class).putExtra("path", "/?act=chatonly")
                         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .build();
