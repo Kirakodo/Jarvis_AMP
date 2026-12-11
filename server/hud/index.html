@@ -6126,12 +6126,21 @@ const APPF = {
     const on = this.ok(); document.querySelectorAll('#m-sheet [data-mact="bubble"], #m-sheet [data-mact="wakebg"]').forEach(b => b.hidden = !on);
     const bg = document.querySelector('#m-sheet [data-mact="bgsvc"]'); if (bg) bg.hidden = !(on && "bg" in this.get());
     if (!on) return; const f = this.get();
-    $("#m-bubble-l").textContent = "Kreis" + (f.bubble ? " ✓" : "");
+    $("#m-bubble-l").textContent = "Kreis" + (this.bubbleBroken(f) ? (f.overlay === false ? " ⚠ Freigabe fehlt" : " ⚠ Hintergrund aus") : f.bubble ? " ✓" : "");
     $("#m-wakebg-l").textContent = "Wachwort im Hintergrund" + (f.wakeBg ? " ✓" : "");
     if ($("#m-bgsvc-l")) $("#m-bgsvc-l").textContent = "Im Hintergrund" + (f.bg ? " ✓" : "");
   },
+  /** Kreis ist an, kann aber nicht erscheinen (Freigabe „Über anderen Apps“ fehlt oder „Im Hintergrund“ ist aus) */
+  bubbleBroken(f) { return !!f.bubble && (f.overlay === false || f.bg === false); },
   toggle(k) {
-    const f = this.get(), on = !f[k]; JarvisApp.setFeature(k, on);
+    const f = this.get();
+    if (k === "bubble" && this.bubbleBroken(f)) {  // nicht ausschalten, sondern reparieren
+      if (f.bg === false) JarvisApp.setFeature("bg", true);
+      JarvisApp.setFeature("bubble", true);
+      toast(f.overlay === false ? "Bitte „Über anderen Apps einblenden“ für Jarvis erlauben, dann erscheint der Kreis" : "Kreis wieder an: Jarvis läuft dafür im Hintergrund weiter");
+      setTimeout(() => this.label(), 400); return;
+    }
+    const on = !f[k]; JarvisApp.setFeature(k, on);
     if (k === "bg") { toast(on ? "Jarvis läuft im Hintergrund weiter (Widgets, Kreis, Wachwort)" : "Im Hintergrund aus: Jarvis läuft nur, solange die App offen ist"); setTimeout(() => this.label(), 400); return; }
     toast(k === "bubble" ? (on ? "Kreis an: erscheint, wenn du Jarvis verlässt" : "Kreis aus")
       : (on ? "Wachwort im Hintergrund an. Kostet etwas Akku." : "Wachwort im Hintergrund aus"));

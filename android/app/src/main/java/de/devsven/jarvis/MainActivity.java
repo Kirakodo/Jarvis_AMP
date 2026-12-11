@@ -136,13 +136,17 @@ public class MainActivity extends Activity {
         PushJob.schedule(this);  // unsichtbare Prüfung auf Benachrichtigungen/Updates, auch wenn die App zu ist
         Widgets.refresh(this); // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung)
         visible = true;
+        BackgroundService.bubbleNow();
         BackgroundService.refresh(this, true);
     }
 
     @Override
     protected void onPause() {
         visible = false;
-        if (!quitting) BackgroundService.refresh(this, false);
+        if (!quitting) {
+            BackgroundService.bubbleNow();  // Kreis direkt zeigen (ohne neuen Dienst-Start, den Android im Hintergrund verbieten kann)
+            BackgroundService.refresh(this, false);
+        }
         if (web != null) web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();
@@ -545,6 +549,11 @@ public class MainActivity extends Activity {
         }
         if (!name.equals("bubble") && !name.equals("wakeBg")) return;
         Pin.prefs(this).edit().putBoolean(name, on).apply();
+        // Kreis und Hintergrund-Wachwort brauchen den Hintergrund-Dienst: "Im Hintergrund" mit einschalten
+        if (on && BackgroundService.off(this)) {
+            Pin.prefs(this).edit().putBoolean("bgOff", false).apply();
+            BackgroundService.start(this);
+        }
         if (on && name.equals("wakeBg") && !has(Manifest.permission.RECORD_AUDIO))
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
         if (on && !Bubble.allowed(this)) {

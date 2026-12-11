@@ -47,6 +47,7 @@ final class Bubble {
     void update(boolean want) {
         if (MainActivity.visible) hiddenUntilOpen = false;
         boolean show = want && allowed(ctx) && !MainActivity.visible && !hiddenUntilOpen;
+        if (show && ball != null && !ball.isAttachedToWindow()) ball = null;  // von Android entfernt: neu anlegen
         if (show && ball == null) show();
         else if (!show && ball != null) hide();
     }
@@ -117,7 +118,8 @@ final class Bubble {
         try {
             wm.addView(ball, lp);
         } catch (Exception e) {
-            ball = null;
+            ball = null;  // nächster Versuch beim nächsten Umschalten bzw. spätestens nach einer Minute
+            android.util.Log.w("JarvisKreis", "Kreis nicht angezeigt", e);
         }
     }
 
