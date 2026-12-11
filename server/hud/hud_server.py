@@ -4142,11 +4142,11 @@ def _ha_view(st: dict) -> dict:
 
 
 @app.get("/j/ha")
-async def ha_panel(all: int = 0):
+async def ha_panel(all: int = 0, refresh: int = 0):
     s = _secrets_load()
     if not _ha_ready(s):
         return JSONResponse({"configured": False})
-    states = await ha_states()
+    states = await ha_states(force=bool(refresh))
     if all:
         return JSONResponse({"configured": True, "error": _ha_cache["error"],
                              "entities": sorted((_ha_view(x) for x in states), key=lambda e: e["id"])})

@@ -987,7 +987,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ha-tile.on b { color: var(--accent); }
   .ha-tile.crit { border-style: dashed; }
   .ha-tile[disabled] { cursor: default; }
-  .row-list { display: grid; gap: 5px; }
+  .row-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+  .row-list > * { min-width: 0; }
+  .panel-body { min-width: 0; }
   .site-row { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
   .site-row small { display: block; color: var(--muted); font: 500 11px var(--mono); }
   .site-row svg { display: block; width: 100%; height: 18px; margin-top: 2px; }
@@ -1007,7 +1009,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .dot.ok, .dot.success { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   .dot.bad, .dot.failure { background: var(--bad); box-shadow: 0 0 6px var(--bad); }
   .dot.pending { background: var(--warn); }
-  .gh-repo { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13px; }
+  .gh-repo { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13px; min-width: 0; overflow: hidden; }
+  .gh-repo > a, .gh-pr, .gh-commit { min-width: 0; }
+  .gh-repo > a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gh-pr a, .gh-commit a { min-width: 0; }
+  .gh-commit > span, .gh-rev, .gh-btn { flex: none; }
+  [data-act="ha-refresh"].busy svg { animation: spin .8s linear infinite; }
   .gh-repo > a { color: var(--text); text-decoration: none; font-weight: 600; display: flex; align-items: center; gap: 6px; }
   .gh-pr, .gh-commit { display: flex; gap: 6px; align-items: center; font-size: 12.5px; padding: 2px 0; }
   .gh-pr a, .gh-commit a { color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
@@ -7660,9 +7667,10 @@ async function loadNotes() {
 
 /* ---------- Home Assistant ---------- */
 const HA_WORD = { on: "an", off: "aus", open: "offen", closed: "zu", locked: "verriegelt", unlocked: "offen", unavailable: "—", playing: "spielt", paused: "Pause", idle: "bereit", home: "zu Hause", not_home: "weg" };
-async function loadHA() {
+async function loadHA(refresh) {
   const box = $("#ha-grid"); if (!box) return;
-  let j; try { j = await (await fetch("/j/ha", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+  let j; try { j = await (await fetch("/j/ha" + (refresh ? "?refresh=1" : ""), { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; if (refresh) toast("Home Assistant: Server nicht erreichbar"); return; }
+  if (refresh) toast(!j.configured ? "Home Assistant ist nicht verbunden" : j.error ? "Home Assistant: " + j.error : `Home Assistant aktualisiert (${j.entities.length} Geräte)`);
   if (!j.configured) { box.innerHTML = '<span class="hint">Nicht verbunden. Einstellungen → Verbindungen → Home Assistant.</span>'; return; }
   if (j.error && !j.entities.length) { box.innerHTML = `<span class="hint">Home Assistant: ${escapeHtml(j.error)}</span>`; return; }
   if (!j.entities.length) { box.innerHTML = '<span class="hint">Noch keine Geräte gewählt. Einstellungen → Verbindungen → Home Assistant → „Geräte auswählen…“.</span>'; return; }
@@ -8137,7 +8145,7 @@ document.addEventListener("click", e => {
     })();
   }
   else if (act === "ha-tap") haTap(b);
-  else if (act === "ha-refresh") loadHA();
+  else if (act === "ha-refresh") { if (b.classList.contains("busy")) return; b.classList.add("busy"); loadHA(true).finally(() => b.classList.remove("busy")); }
   else if (act === "ml-refresh") loadMail(true);
   else if (act === "ml-open") openMail(b.dataset.uid);
   else if (act === "ml-close") ML_DLG(false);
