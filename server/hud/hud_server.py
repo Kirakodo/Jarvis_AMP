@@ -17312,7 +17312,7 @@ def _hud_cat_store(dev: str, cat) -> None:
     if not isinstance(cat, list):
         return
     out = []
-    for it in cat[:400]:
+    for it in cat[:900]:
         if isinstance(it, dict) and isinstance(it.get("k"), str) and isinstance(it.get("n"), str) and it.get("t") in ("bool", "num", "sel", "color", "text"):
             o = it.get("o") if isinstance(it.get("o"), list) else None
             out.append({"k": it["k"][:80], "n": it["n"][:120], "t": it["t"], "v": it.get("v"),
