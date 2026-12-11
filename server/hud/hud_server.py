@@ -49,6 +49,43 @@ OLLAMA = os.environ.get("JARVIS_OLLAMA", "http://127.0.0.1:11434")
 BACKEND_PASSWORD = os.environ.get("JARVIS_BACKEND_PASSWORD", "")
 
 app = FastAPI(title="Jarvis HUD", docs_url=None, redoc_url=None)
+
+
+# Startroutinen duerfen den Server nie beenden: ein Fehler in einer Routine wird als eine Logzeile gemeldet,
+# alle anderen Routinen und der Server laufen weiter (sonst "Application startup failed. Exiting." und das
+# HUD-Fenster zeigt nur "Verbindung verweigert", siehe PC-Ausfall 09./11.12.2026).
+_startup_errors: list[str] = []
+
+
+def _safe_on_event(event_type: str, _orig=app.on_event):
+    register = _orig(event_type)
+    if event_type != "startup":
+        return register
+
+    def deco(fn):
+        import functools
+        import inspect
+        import traceback
+
+        @functools.wraps(fn)
+        async def safe():
+            try:
+                res = fn()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as exc:  # noqa: BLE001
+                tb = traceback.extract_tb(exc.__traceback__)
+                where = f"{Path(tb[-1].filename).name}:{tb[-1].lineno}" if tb else "?"
+                msg = f"[start] Startroutine {fn.__name__} fehlgeschlagen ({where}): {type(exc).__name__}: {exc}"
+                _startup_errors.append(msg[:400])
+                print(msg, flush=True)
+
+        register(safe)
+        return fn
+    return deco
+
+
+app.on_event = _safe_on_event  # type: ignore[method-assign]
 def _backend_verify():
     """PC-Betrieb: eigenes Server-Zertifikat festpinnen (JARVIS_BACKEND_CERT = Pfad zur PEM-Datei)."""
     pem = os.environ.get("JARVIS_BACKEND_CERT", "")
@@ -1026,8 +1063,17 @@ async def stt(file: UploadFile, language: str = Form("de"), hotword: str = Form(
     return JSONResponse(result)
 
 
+def _stt_preload() -> None:
+    # Ohne Internet (oder ohne faster-whisper) darf das Vorladen nur eine Logzeile schreiben, keinen Traceback;
+    # das Modell wird dann beim ersten Sprechen noch einmal versucht.
+    try:
+        _stt_get()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[stt] Spracherkennung noch nicht geladen: {type(exc).__name__}: {str(exc)[:200]}", flush=True)
+
+
 # Modell beim Start im Hintergrund laden
-threading.Thread(target=_stt_get, daemon=True).start()
+threading.Thread(target=_stt_preload, daemon=True).start()
 
 
 
@@ -1263,6 +1309,15 @@ async def update_status(force: int = 0):
     cur, latest = _current_version(), await _latest_version(bool(force))
     out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7],
            "available": bool(latest) and cur != latest}
+    if IS_PC:
+        out["bad"] = latest in _bad_shas() if latest else False  # dieser Stand ist beim letzten Versuch nicht gestartet
+        try:
+            import json as _json
+            rb = _json.loads(UPDATE_ROLLBACK.read_text(encoding="utf-8"))
+            out["rollback"] = {"bad": str(rb.get("bad", ""))[:7], "back_to": str(rb.get("back_to", ""))[:7],
+                               "why": str(rb.get("why", ""))[:200], "t": rb.get("t")}
+        except (OSError, ValueError):
+            pass
     if not IS_PC:
         out["auto"] = _srv_status_info()
     if IS_PC:  # Stand des Servers mit abfragen
@@ -1282,6 +1337,7 @@ async def update_status(force: int = 0):
 # Welche Repo-Dateien am PC wohin gehoeren (relativ zu ~/.openjarvis/hud)
 _PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": "hud_server.py",
              "client/start-jarvis-remote.ps1": "../launcher/start-jarvis-remote.ps1", "client/jarvis.ico": "../launcher/jarvis.ico",
+             "client/install-shortcuts.ps1": "../launcher/install-shortcuts.ps1",
              "server/tts/tts_server.py": "../tts/tts_server.py"}
 
 
@@ -1319,6 +1375,152 @@ def _install_update(sha: str) -> int:
     return n
 
 
+# ---------------- Update am PC ausfallsicher (Sicherung + Waechter + Rollback) ----------------
+# Vor dem Update: betroffene Dateien nach hud/.backup/<alte-sha>/ sichern. Danach startet nicht der neue Server
+# direkt, sondern der Waechter assets/update_guard.py AUS DER SICHERUNG (also alter, bewaehrter Code). Er startet
+# die neue Version und wartet bis 60 s auf die Marke hud/update-ok. Fehlt sie oder stirbt der neue Prozess,
+# spielt er die Sicherung zurueck, merkt die SHA in hud/update-bad.txt und startet die alte Version wieder.
+UPDATE_OK = HERE / "update-ok"
+UPDATE_BAD = HERE / "update-bad.txt"
+UPDATE_ROLLBACK = HERE / "update-rollback.json"
+BACKUP_ROOT = HERE / ".backup"
+UPDATE_CONFIRM_SECS = int(os.environ.get("JARVIS_UPDATE_CONFIRM_SECONDS", "60") or 60)
+
+
+def _update_log(msg: str) -> None:
+    """Zeile ins Launcher-Log (gleiche Datei wie der Starter). Nie Passwoerter oder remote.json-Inhalte."""
+    line = f"{time.strftime('%Y-%m-%dT%H:%M:%S')}  [update] {msg}"
+    print(line, flush=True)
+    launcher = HERE.parent / "launcher"
+    try:
+        with open((launcher / "launcher.log") if launcher.is_dir() else (HERE / "update.log"), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def _bad_shas() -> set[str]:
+    try:
+        return set(UPDATE_BAD.read_text(encoding="ascii").split())
+    except OSError:
+        return set()
+
+
+def _pc_update_targets() -> list[Path]:
+    """Alle Dateien, die ein PC-Update ueberschreibt (wie in _install_update), soweit sie heute existieren."""
+    out = []
+    for dest_rel in _PC_FILES.values():
+        d = (HERE / dest_rel).resolve()
+        if d.is_file():
+            out.append(d)
+    assets = HERE / "assets"
+    if assets.is_dir():
+        out += [f for f in assets.rglob("*") if f.is_file()]
+    if VERSION_FILE.is_file():
+        out.append(VERSION_FILE)
+    return out
+
+
+def _backup_files(old_sha: str) -> Path:
+    """Sichert alle betroffenen Dateien. Ergebnis: Ordner mit files/ und manifest.json (Quelle -> Ziel)."""
+    import json as _json
+    import shutil as _sh
+    name = (old_sha[:12] if _re.fullmatch(r"[0-9a-f]{7,40}", old_sha or "") else "ohne-version") + time.strftime("-%Y%m%d-%H%M%S")
+    bdir = BACKUP_ROOT / name
+    files = []
+    for i, src in enumerate(_pc_update_targets()):
+        rel = f"files/{i:04d}-{src.name}"
+        (bdir / "files").mkdir(parents=True, exist_ok=True)
+        _sh.copy2(src, bdir / rel)
+        files.append({"src": rel, "dest": str(src)})
+        if src.parent == HERE / "assets" and src.name == "update_guard.py":
+            _sh.copy2(src, bdir / "update_guard.py")  # Waechter des alten Stands
+    (bdir / "manifest.json").write_text(_json.dumps({"sha": old_sha, "t": time.time(), "files": files}, indent=1), encoding="utf-8")
+    (BACKUP_ROOT / "latest.txt").write_text(name, encoding="ascii")
+    # Nur die letzten 3 Sicherungen behalten
+    olds = sorted((d for d in BACKUP_ROOT.iterdir() if d.is_dir()), key=lambda d: d.stat().st_mtime, reverse=True)
+    for d in olds[3:]:
+        _sh.rmtree(d, ignore_errors=True)
+    return bdir
+
+
+def _restore_backup(bdir: Path) -> int:
+    import json as _json
+    import shutil as _sh
+    n = 0
+    for item in _json.loads((bdir / "manifest.json").read_text(encoding="utf-8")).get("files", []):
+        src, dest = bdir / item["src"], Path(item["dest"])
+        if src.is_file():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(dest.name + ".zurueck")
+            _sh.copy2(src, tmp)
+            tmp.replace(dest)
+            n += 1
+    return n
+
+
+def _apply_update(sha: str, why: str) -> int:
+    """Sichern, installieren, dann ueber den Waechter neu starten. Gibt die Zahl der Dateien zurueck.
+    Danach beendet sich dieser Prozess (der Waechter uebernimmt)."""
+    old = _current_version()
+    bdir = _backup_files(old)
+    _update_log(f"{why}: Sicherung {bdir.name} angelegt, installiere {sha[:7]} (vorher {old[:7] or '?'})")
+    try:
+        n = _install_update(sha)
+    except Exception as exc:  # noqa: BLE001
+        # Halb installiert? Sofort zurueckspielen, alter Prozess laeuft einfach weiter
+        _restore_backup(bdir)
+        _update_log(f"Installation von {sha[:7]} abgebrochen ({type(exc).__name__}), Sicherung zurueckgespielt")
+        raise
+    guard = bdir / "update_guard.py"
+    if not guard.is_file():
+        # Erstes Update von einem Stand ohne Waechter: Waechter aus dem neuen Stand nehmen (besser als keiner)
+        newguard = HERE / "assets" / "update_guard.py"
+        if newguard.is_file():
+            import shutil as _sh
+            _sh.copy2(newguard, guard)
+    if guard.is_file():
+        _start_guard(guard, bdir, old, sha)
+    else:
+        _update_log("kein Update-Waechter vorhanden, starte ohne Rollback neu")
+        _restart_self()
+    return n
+
+
+def _start_guard(guard: Path, bdir: Path, old: str, new: str) -> None:
+    import json as _json
+    UPDATE_OK.unlink(missing_ok=True)
+    job = bdir / "job.json"
+    job.write_text(_json.dumps({"hud": str(HERE), "backup": str(bdir), "python": _sys.executable, "old": old, "new": new,
+                                "port": PORT, "timeout": UPDATE_CONFIRM_SECS}), encoding="utf-8")
+    flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+    out = open(bdir / "guard.log", "ab")
+    _subprocess.Popen([_sys.executable, "-I", str(guard), str(job)], cwd=str(HERE), stdout=out, stderr=_subprocess.STDOUT,
+                      stdin=_subprocess.DEVNULL, creationflags=flags, start_new_session=(os.name != "nt"))
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+
+
+async def _write_update_ok() -> None:
+    """Startbestaetigung fuer den Waechter/Starter: erst wenn /stats wirklich antwortet, Marke hud/update-ok schreiben."""
+    url = f"{'https' if os.environ.get('JARVIS_HUD_CERT') else 'http'}://127.0.0.1:{PORT}/stats"
+    headers = {"Authorization": "Basic " + base64.b64encode(f"jarvis:{PASSWORD}".encode()).decode()} if PASSWORD else {}
+    for _ in range(120):
+        await asyncio.sleep(1)
+        try:
+            async with httpx.AsyncClient(timeout=3.0, verify=False, trust_env=False) as c:
+                r = await c.get(url, headers=headers)
+            if r.status_code == 200:
+                tmp = UPDATE_OK.with_name("update-ok.neu")
+                tmp.write_text(f"{_current_version() or '-'}\n{len(_startup_errors)} Startfehler\n", encoding="ascii")
+                tmp.replace(UPDATE_OK)
+                if _startup_errors:
+                    _update_log(f"gestartet mit {len(_startup_errors)} Startfehler(n), erster: {_startup_errors[0][:200]}")
+                return
+        except Exception:  # noqa: BLE001
+            pass
+    _update_log("keine Antwort von /stats 2 Min nach dem Start")
+
+
 def _restart_self() -> None:
     """Neue Version des HUD-Servers starten, dieser Prozess beendet sich danach."""
     env = dict(os.environ, JARVIS_HUD_START_DELAY="3")
@@ -1337,10 +1539,9 @@ async def update_install(request: Request):
     if not sha:
         return JSONResponse({"detail": "GitHub nicht erreichbar"}, status_code=502)
     try:
-        n = await asyncio.to_thread(_install_update, sha)
+        n = await asyncio.to_thread(_apply_update, sha, "Update von Hand")
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"detail": f"Update fehlgeschlagen: {e}"}, status_code=500)
-    _restart_self()
     return JSONResponse({"ok": True, "files": n, "version": sha[:7]})
 
 
@@ -1372,10 +1573,9 @@ async def _autoupdate_loop() -> None:
         try:
             if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE:
                 sha = await _latest_version()
-                if sha and sha != _current_version():
-                    n = await asyncio.to_thread(_install_update, sha)
-                    print(f"[update] automatisch installiert: {sha[:7]} ({n} Dateien), starte neu", flush=True)
-                    _restart_self()
+                if sha and sha != _current_version() and sha not in _bad_shas():
+                    n = await asyncio.to_thread(_apply_update, sha, "automatisches Update")
+                    print(f"[update] automatisch installiert: {sha[:7]} ({n} Dateien), Waechter prueft den Neustart", flush=True)
                     return
         except Exception as exc:  # noqa: BLE001
             print(f"[update] automatisches Update fehlgeschlagen: {exc}", flush=True)
@@ -1622,7 +1822,27 @@ def _startup_file() -> Path | None:
     appdata = os.environ.get("APPDATA")
     if os.name != "nt" or not appdata:
         return None
-    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Jarvis HUD.cmd"
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Jarvis HUD.lnk"
+
+
+def _make_launcher_shortcut(lnk: Path) -> None:
+    """Verknuepfung ohne sichtbares Fenster: conhost.exe --headless startet PowerShell ohne Konsole.
+    (Windows Terminal als Standardkonsole ignoriert -WindowStyle Hidden und 'minimiert'.)"""
+    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:JLNK_PATH);"
+          "$s.TargetPath=\"$env:SystemRoot\\System32\\conhost.exe\";"
+          "$s.Arguments='--headless \"'+$env:SystemRoot+'\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile "
+          "-WindowStyle Hidden -ExecutionPolicy Bypass -File \"'+$env:JLNK_SCRIPT+'\"';"
+          "$s.WorkingDirectory=$env:JLNK_DIR;$s.IconLocation=$env:JLNK_ICON;$s.WindowStyle=7;$s.Save()")
+    launcher = (HERE.parent / "launcher" / "start-jarvis-remote.ps1").resolve()
+    icon = (HERE.parent / "launcher" / "jarvis.ico").resolve()
+    lnk.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, JLNK_PATH=str(lnk), JLNK_SCRIPT=str(launcher), JLNK_DIR=str(launcher.parent),
+               JLNK_ICON=str(icon) if icon.is_file() else os.path.expandvars(r"%SystemRoot%\System32\shell32.dll") + ",13")
+    enc = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")  # keine Anfuehrungszeichen-Probleme auf der Kommandozeile
+    r = _subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
+                        capture_output=True, timeout=30, env=env, creationflags=0x08000000)
+    if r.returncode != 0 or not lnk.exists():
+        raise OSError(r.stderr.decode("utf-8", "replace")[-200:] or "Verknuepfung nicht angelegt")
 
 
 @app.api_route("/local/autostart", methods=["GET", "POST"])
@@ -1637,13 +1857,15 @@ async def autostart(request: Request):
             on = bool((await request.json()).get("on"))
         except Exception:
             return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
-        launcher = (HERE.parent / "launcher" / "start-jarvis-remote.ps1").resolve()
+        f.with_suffix(".cmd").unlink(missing_ok=True)  # alter Autostart (.cmd oeffnete ein Konsolenfenster)
         if on:
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(f'@start "" powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{launcher}"\r\n', encoding="utf-8")
+            try:
+                await asyncio.to_thread(_make_launcher_shortcut, f)
+            except (OSError, _subprocess.SubprocessError) as exc:
+                return JSONResponse({"detail": f"Autostart nicht angelegt: {exc}"}, status_code=500)
         else:
             f.unlink(missing_ok=True)
-    return JSONResponse({"supported": True, "on": f.exists()})
+    return JSONResponse({"supported": True, "on": f.exists() or f.with_suffix(".cmd").exists()})
 
 
 # =====================================================================
@@ -28719,6 +28941,13 @@ _fb_i = _wk_fallback_index()
 for _r in [r for r in app.router.routes[_fb_i + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
+
+@app.on_event("startup")
+async def _zz_update_ok_start() -> None:
+    # Bewusst die letzte Startroutine: Marke erst, wenn alle Routinen durch sind UND /stats antwortet
+    if IS_PC:
+        asyncio.create_task(_write_update_ok())
+
 
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
