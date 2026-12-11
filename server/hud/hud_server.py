@@ -28631,7 +28631,8 @@ def _wn_fp_check(url: str, fp: str) -> None:
                            "„status“ eingeben und den Fingerabdruck neu eintragen.")
 
 
-async def wn_weather(lat: float | None = None, lon: float | None = None, ort: str = "", name: str = "", max_age: float = 120) -> dict:
+async def wn_weather(lat: float | None = None, lon: float | None = None, ort: str = "", name: str = "", max_age: float = 120,
+                     path: str = "/api/v1/weather") -> dict:
     """Wetter vom eigenen WeatherNow-Server (ganze Antwort: ort, aktuell, heute, regen, jarvis)."""
     c = _wn_conf()
     if not c:
@@ -28645,7 +28646,7 @@ async def wn_weather(lat: float | None = None, lon: float | None = None, ort: st
         params = {"ort": ort.strip()[:80]}
     else:
         raise RuntimeError("Kein Ort angegeben und kein Standort bekannt.")
-    key = c["url"] + "|" + _json.dumps(params, sort_keys=True)
+    key = c["url"] + path + "|" + _json.dumps(params, sort_keys=True)
     hit = _wn_cache.get(key)
     if hit and time.time() - hit[0] < max_age:
         return hit[1]
@@ -28658,7 +28659,7 @@ async def wn_weather(lat: float | None = None, lon: float | None = None, ort: st
             _wn_fp_seen[hp] = time.time()
     try:
         async with httpx.AsyncClient(timeout=25.0, verify=False if https else True) as cl:
-            async with cl.stream("GET", c["url"] + "/api/v1/weather", params=params,
+            async with cl.stream("GET", c["url"] + path, params=params,
                                  headers={"Authorization": f"Bearer {c['token']}", "Accept": "application/json"}) as r:
                 if https and c["fp"]:  # dieselbe Verbindung nochmal prüfen
                     try:
@@ -28803,6 +28804,18 @@ async def weathernow_get(lat: float | None = None, lon: float | None = None, nam
     try:
         j = await (wn_weather(lat, lon, name=name) if lat is not None and lon is not None else wn_weather_for(ort))
         return JSONResponse({"ok": True, "conf": True, "data": j}, headers={"Cache-Control": "no-store"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "conf": True, "msg": str(exc)[:300]}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/weathernow/radar")
+async def weathernow_radar(lat: float, lon: float):
+    """DWD-Radar und -Vorhersage um den Ort vom WeatherNow-Server (für die Wetter-Kachel)."""
+    if not _wn_conf():
+        return JSONResponse({"ok": False, "conf": False}, headers={"Cache-Control": "no-store"})
+    try:
+        j = await wn_weather(lat, lon, max_age=240, path="/api/v1/radar")
+        return JSONResponse({"ok": True, "data": j}, headers={"Cache-Control": "no-store"})
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "conf": True, "msg": str(exc)[:300]}, headers={"Cache-Control": "no-store"})
 
