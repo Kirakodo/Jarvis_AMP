@@ -408,29 +408,52 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .set-tabs button small { font: 500 10.5px var(--mono); opacity: .8; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .set-tabs button.on { background: rgba(var(--acc-rgb),.15); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
   .set-tools.searching .set-tabs { opacity: .45; }
-  .drawer .set-sec { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; padding: 0 12px; background: rgba(255,255,255,.015); }
-  .drawer .set-sec > h3 { margin: 0 -12px; padding: 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; user-select: none; color: var(--text); font-size: 12.5px; }
-  .drawer .set-sec > h3::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; }
-  .drawer .set-sec.open > h3::after { transform: rotate(45deg); }
-  .drawer .set-sec:not(.open) > :not(h3) { display: none !important; }
-  .drawer .set-sec.open { border-color: var(--line-strong); padding-bottom: 10px; }
-  .drawer .set-sec[hidden], .set-scope-hint[hidden] { display: none !important; }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; padding: 0 12px; background: rgba(255,255,255,.015); }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec > h3 { margin: 0 -12px; padding: 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; user-select: none; color: var(--text); font-size: 12.5px; }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec > h3::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec.open > h3::after { transform: rotate(45deg); }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec:not(.open) > :not(h3) { display: none !important; }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec.open { border-color: var(--line-strong); padding-bottom: 10px; }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec[hidden], .set-scope-hint[hidden] { display: none !important; }
   .drawer .set-sub { font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 12px 0 2px; }
-  .drawer .set-sec .row.set-hit label, .drawer .set-sec .set-hit { color: var(--accent); }
-  .drawer .set-sec .row.set-miss, .drawer .set-sec .set-miss { display: none !important; }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec .row.set-hit label, :is(.drawer,.dlg,.lab,.ds) .set-sec .set-hit { color: var(--accent); }
+  :is(.drawer,.dlg,.lab,.ds) .set-sec .row.set-miss, :is(.drawer,.dlg,.lab,.ds) .set-sec .set-miss { display: none !important; }
   .set-scope-hint { margin: 10px 2px 2px; }
   body.mobile .drawer { width: 100%; }
   body.mobile .drawer[aria-label='Einstellungen'] .drawer-head { padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
-  body.mobile .drawer .row { flex-wrap: wrap; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
-  body.mobile .drawer .row label { font-size: 15px; min-width: 60%; }
-  body.mobile .drawer .row select, body.mobile .drawer .row input[type=text] { max-width: 100%; font-size: 15px; padding: 8px 10px; }
-  body.mobile .drawer .row:has(select) select { flex: 1 1 100%; }
-  body.mobile .drawer .row input[type=range] { width: 100%; }
-  body.mobile .drawer .switch { width: 44px; height: 26px; border-radius: 13px; } body.mobile .drawer .switch::after { width: 22px; height: 22px; } body.mobile .drawer .switch:checked::after { left: 20px; }
-  body.mobile .drawer .set-sec > h3 { font-size: 14px; padding: 15px 12px; }
+  body.mobile :is(.drawer,.set-x) .row { flex-wrap: wrap; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+  body.mobile :is(.drawer,.set-x) .row label { font-size: 15px; min-width: 60%; }
+  body.mobile :is(.drawer,.set-x) .row select, body.mobile :is(.drawer,.set-x) .row input[type=text] { max-width: 100%; font-size: 15px; padding: 8px 10px; }
+  body.mobile :is(.drawer,.set-x) .row:has(select) select { flex: 1 1 100%; }
+  body.mobile :is(.drawer,.set-x) .row input[type=range] { width: 100%; }
+  body.mobile :is(.drawer,.set-x) .switch { width: 44px; height: 26px; border-radius: 13px; } body.mobile :is(.drawer,.set-x) .switch::after { width: 22px; height: 22px; } body.mobile :is(.drawer,.set-x) .switch:checked::after { left: 20px; }
+  body.mobile :is(.drawer,.set-x) .set-sec > h3 { font-size: 14px; padding: 15px 12px; }
   body.mobile .set-search input { font-size: 16px; padding: 10px 0; }
   body.mobile .set-tabs button { padding: 8px; font-size: 14px; }
   body.mobile .drawer .wide-btn { padding: 12px; font-size: 15px; }
+  /* Alle anderen Einstellungsfenster (Verbindungen, Stimme, Werkzeuge, Designer): gleiche Suche und Abschnitte */
+  .set-x > .set-tools { border-bottom: 1px solid var(--line); }
+  .set-x .set-grp { font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin: 18px 2px 4px; opacity: .85; }
+  .set-x .set-grp[hidden] { display: none; }
+  .set-x .set-miss { display: none !important; }
+  .set-x .set-hit, .set-x .set-hit label { color: var(--accent); }
+  .lab .lab-col > .set-sec > h3, .ds .set-sec > h3 { font-size: 12px; }
+  .ds.set-searching [data-dspane] { display: block !important; }
+  .ds.set-searching .ds-tabs { opacity: .45; }
+  body.mobile #conn-dlg, body.mobile #as-dlg { left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; }
+  body.mobile #conn-dlg .drawer-head, body.mobile #as-dlg .drawer-head, body.mobile #lab .drawer-head { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+  body.mobile #conn-dlg .drawer-head h2, body.mobile #as-dlg .drawer-head h2, body.mobile #lab .drawer-head h2 { font-size: 18px; }
+  body.mobile #conn-dlg .dlg-body, body.mobile #as-dlg .dlg-body { padding: 4px 14px calc(24px + env(safe-area-inset-bottom, 0px)); }
+  body.mobile .lab { left: 0; top: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; transform: none !important; }
+  body.mobile .lab .lab-body { padding: 4px 14px calc(24px + env(safe-area-inset-bottom, 0px)); gap: 0; }
+  body.mobile .set-x input[type=text], body.mobile .set-x input[type=password], body.mobile .set-x textarea, body.mobile .set-x select { font-size: 15px; padding: 9px 10px; }
+  body.mobile .set-x .small-btn { padding: 8px 12px; font-size: 14px; }
+  body.mobile #as-dlg .as-tool { grid-template-columns: 1fr 1fr; }
+  .set-x .set-search input[type=search] { background: none; border: 0; border-radius: 0; padding: 8px 0; width: auto; flex: 1; min-width: 0; box-shadow: none; }
+  body.mobile .set-x .set-search input[type=search] { padding: 10px 0; font-size: 16px; }
+  body.mobile .lab .lab-body { grid-template-columns: minmax(0, 1fr); } .lab .lab-col { min-width: 0; }
+  body.mobile .lab select, body.mobile .lab textarea { max-width: 100%; }
+
   /* ---------- Jarvis-Dialoge (statt Browser-confirm/alert/prompt) ---------- */
   .jd-bg { position: fixed; inset: 0; z-index: 120; background: rgba(var(--dk-rgb),.72); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 16px; animation: jd-in .14s ease-out; }
   .jd { position: relative; width: min(440px, 100%); background: linear-gradient(180deg, rgba(var(--panel-rgb),.97), rgba(var(--dk-rgb),.97)); border: 1px solid var(--line-strong);
@@ -11627,6 +11650,7 @@ const ZOOM = (() => {
       const root = where === "conn" ? document.getElementById("conn-dlg") : document.querySelector(".drawer");
       const h = root && [...root.querySelectorAll("h3")].find(x => x.textContent.trim().toLowerCase().startsWith(head.toLowerCase()));
       if (h && where !== "conn" && typeof SETUI !== "undefined" && SETUI) SETUI.reveal(h);
+      if (h && where === "conn" && typeof SETX !== "undefined") SETX.reveal(h);
       if (h) { h.scrollIntoView({ block: "start", behavior: "smooth" }); h.classList.add("zt-flash"); setTimeout(() => h.classList.remove("zt-flash"), 2200); }
     }, 260);
   }
@@ -13799,6 +13823,127 @@ const SHARED = (() => {
   setTimeout(pull, 1500); setInterval(pull, 60000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) pull(); });
   return { pull, push, KEYS };
+})();
+/* ================= Alle Einstellungsfenster aufgeräumt =================
+   Verbindungen, Stimme, Werkzeuge und Designer bekommen dieselbe Suche und aufklappbare Abschnitte wie die Einstellungen.
+   Abschnitte entstehen aus den vorhandenen <h3>-Überschriften (die Elemente werden nur verschoben, IDs und Handler bleiben). */
+const SETX = (() => {
+  const norm = t => String(t || "").toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/\s+/g, " ");
+  const textOf = el => {
+    let t = el.textContent || "";
+    el.querySelectorAll("input[placeholder], textarea[placeholder]").forEach(i => t += " " + i.placeholder);
+    el.querySelectorAll("option").forEach(o => t += " " + o.textContent);
+    return norm(t);
+  };
+  const slug = t => norm(t).replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  /* Verbindungen: Abschnitte nach Themen sortieren */
+  const CONN_GROUPS = [
+    ["KI und Gedächtnis", ["externe ki", "gedaechtnis und lernen", "gedanken", "gedaechtnis aufraeumen", "aus verbundenen diensten"]],
+    ["Benachrichtigungen", ["benachrichtigungen aufs handy", "whatsapp"]],
+    ["Kalender und Mail", ["google kalender", "kalender (private", "kalender aus home assistant", "gmail", "mail-waechter"]],
+    ["Smart Home", ["home assistant"]],
+    ["Dateien und Medien", ["onedrive", "spotify", "filme", "3d-scan"]],
+    ["Internet und Überwachung", ["nachrichten", "weathernow", "github", "eigene websites", "apps und systeme"]],
+    ["Server", ["server-grenzwerte"]],
+  ];
+  const groupOf = h => { const t = norm(h); for (let i = 0; i < CONN_GROUPS.length; i++) if (CONN_GROUPS[i][1].some(k => t.startsWith(k))) return i; return CONN_GROUPS.length - 1; };
+
+  function wrap(box, key, groups) {
+    const kids = [...box.children]; if (!kids.some(k => k.tagName === "H3")) return [];
+    const secs = []; let cur = null;
+    for (const k of kids) {
+      if (k.tagName === "H3") { cur = document.createElement("section"); cur.className = "set-sec"; cur.dataset.sec = key + ":" + slug(k.textContent); k.before(cur); cur.append(k); secs.push(cur); }
+      else if (cur && !k.classList.contains("set-sec") && !k.classList.contains("set-grp")) cur.append(k);
+    }
+    if (groups) {   // nach Themen ordnen, je Thema eine kleine Überschrift
+      const tail = document.createComment("set-end"); box.append(tail);
+      CONN_GROUPS.forEach(([name], gi) => {
+        const mine = secs.filter(s => groupOf(s.querySelector("h3").textContent) === gi); if (!mine.length) return;
+        const g = document.createElement("h4"); g.className = "set-grp"; g.dataset.gi = gi; g.textContent = name; tail.before(g);
+        mine.forEach(s => { s.dataset.grp = gi; tail.before(s); });
+      });
+      tail.remove();
+    }
+    return secs;
+  }
+  /* Ein Fenster einrichten: root = Fenster, boxes = Behälter mit <h3>-Abschnitten, flat = Behälter ohne Abschnitte (nur filtern) */
+  function enhance(root, o) {
+    if (!root || root.dataset.setx) return; root.dataset.setx = "1"; root.classList.add("set-x");
+    const KEY = "jarvis.setOpen." + o.key; let open = null; try { open = JSON.parse(localStorage.getItem(KEY) || "null"); } catch {}
+    const tools = document.createElement("div"); tools.className = "set-tools";
+    tools.innerHTML = `<div class="set-search"><svg class="i"><use href="#i-search"/></svg><input type="search" class="set-q" placeholder="${o.ph || "Einstellung suchen …"}" autocomplete="off" aria-label="Durchsuchen"><button class="set-q-x" type="button" aria-label="Suche leeren" hidden>×</button></div>`;
+    (o.head ? root.querySelector(o.head) : root.firstElementChild).after(tools);
+    const empty = document.createElement("p"); empty.className = "hint set-empty"; empty.hidden = true; empty.textContent = "Nichts gefunden.";
+    const q = tools.querySelector(".set-q"), qx = tools.querySelector(".set-q-x");
+    let secs = [];
+    const boxes = () => (o.boxes || []).flatMap(sel => [...root.querySelectorAll(sel)]);
+    function build() { for (const b of boxes()) secs.push(...wrap(b, o.key, o.groups)); if (open === null) open = o.openAll ? secs.map(s => s.dataset.sec) : []; }
+    build();
+    const firstBox = boxes()[0] || root.querySelector(o.flat || "*:last-child"); if (firstBox) firstBox.prepend(empty);
+    const save = () => localStorage.setItem(KEY, JSON.stringify(open));
+    function filterFlat(box, words) {
+      let any = false;
+      const walk = el => {
+        for (const c of el.children) {
+          if (c.matches(".tabs, .set-empty, script, style")) continue;
+          c.classList.remove("set-miss", "set-hit");
+          const ok = words.every(w => textOf(c).includes(w));
+          if (!ok) { c.classList.add("set-miss"); continue; }
+          any = true;
+          if (c.children.length >= 3 && !c.matches(".row, .as-row, .as-tool, label, .prov, .conn-grid > div, .ds-card, button, select")) walk(c);
+          else c.classList.add("set-hit");
+        }
+      };
+      walk(box); return any;
+    }
+    function render() {
+      const words = norm(q.value.trim()).split(" ").filter(Boolean); qx.hidden = !words.length;
+      tools.classList.toggle("searching", !!words.length); root.classList.toggle("set-searching", !!words.length);
+      let hits = 0;
+      for (const sec of secs) {
+        const kids = [...sec.children].filter(c => c.tagName !== "H3"); kids.forEach(c => c.classList.remove("set-miss", "set-hit"));
+        if (!words.length) { sec.hidden = false; sec.classList.toggle("open", open.includes(sec.dataset.sec)); continue; }
+        const head = norm(sec.querySelector("h3").textContent), ok = words.every(w => (head + " " + textOf(sec)).includes(w));
+        sec.hidden = !ok; if (!ok) continue; hits++; sec.classList.add("open");
+        if (words.every(w => head.includes(w))) continue;
+        const m = kids.filter(c => words.every(w => textOf(c).includes(w)));
+        if (m.length) kids.forEach(c => c.classList.add(m.includes(c) ? "set-hit" : "set-miss"));
+      }
+      root.querySelectorAll(".set-grp").forEach(g => { g.hidden = !!words.length && !secs.some(s => !s.hidden && s.dataset.grp === g.dataset.gi); });
+      if (o.flat) for (const f of root.querySelectorAll(o.flat)) {
+        if (!words.length) f.querySelectorAll(".set-miss, .set-hit").forEach(c => c.classList.remove("set-miss", "set-hit"));
+        else if (filterFlat(f, words)) hits++;
+      }
+      empty.hidden = !words.length || !!hits;
+    }
+    root.addEventListener("click", e => {
+      const h = e.target.closest(".set-sec > h3"); if (!h || !root.contains(h) || q.value.trim()) return;
+      const sec = h.parentElement, id = sec.dataset.sec, on = !sec.classList.contains("open");
+      sec.classList.toggle("open", on); open = open.filter(x => x !== id); if (on) open.push(id); save();
+    });
+    q.addEventListener("input", () => { render(); root.querySelectorAll(".dlg-body, .lab-body, .ds-body").forEach(e => e.scrollTop = 0); });
+    q.addEventListener("keydown", e => { if (e.key === "Escape" && q.value) { e.stopPropagation(); q.value = ""; render(); } });
+    qx.onclick = () => { q.value = ""; render(); q.focus(); };
+    if (o.flat) new MutationObserver(() => { if (q.value.trim()) render(); }).observe(root.querySelector(o.flat) || root, { childList: true });
+    render();
+    root._setx = { render, clear() { if (q.value) { q.value = ""; render(); } }, reveal(h) { const sec = h.closest(".set-sec"); if (!sec) return; q.value = ""; if (!open.includes(sec.dataset.sec)) { open.push(sec.dataset.sec); save(); } render(); } };
+  }
+  function setupAll() {
+    enhance(document.getElementById("conn-dlg"), { key: "conn", head: ".drawer-head", boxes: [".dlg-body"], groups: true, ph: "Dienst oder Einstellung suchen …" });
+    enhance(document.getElementById("lab"), { key: "lab", head: ".drawer-head", boxes: [".lab-col"], openAll: true, ph: "Stimme, Regler oder Klang suchen …" });
+    enhance(document.getElementById("ds"), { key: "ds", head: ".ds-head", boxes: ["[data-dspane='look']", "[data-dspane='presets']", "#ds-add-main"], openAll: true, flat: "#ds-tiles", ph: "Im Designer suchen …" });
+    enhance(document.getElementById("as-dlg"), { key: "as", head: ".drawer-head", flat: "#as-body", ph: "Werkzeug oder Einstellung suchen …" });
+  }
+  setupAll();
+  /* Werkzeuge-Fenster entsteht erst beim ersten Öffnen */
+  new MutationObserver(() => { if (document.getElementById("as-dlg") && !document.getElementById("as-dlg").dataset.setx) setupAll(); }).observe(document.body, { childList: true });
+  /* Beim Schließen eines Fensters die Suche leeren */
+  new MutationObserver(ms => { for (const m of ms) { const t = m.target; if (t._setx && (t.hidden || (t.id === "lab" && !document.body.classList.contains("lab-open")))) t._setx.clear(); } })
+    .observe(document.body, { attributes: true, subtree: true, attributeFilter: ["hidden"] });
+  return {
+    enhance,
+    reveal(h) { const r = h && h.closest(".set-x"); if (r && r._setx) r._setx.reveal(h); },
+  };
 })();
 </script>
 </body>
