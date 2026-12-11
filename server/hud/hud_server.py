@@ -2373,6 +2373,8 @@ async def secrets_test(request: Request):
         return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
     if what == "weathernow":
         return JSONResponse(await wn_test())
+    if what == "amp":
+        return JSONResponse(await amp_test())
     if what == "meshy":
         if not s.get("meshy_key"):
             return JSONResponse({"ok": False, "msg": "Kein Schlüssel eingetragen."})
@@ -29093,6 +29095,1358 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Wetter vom Weather
     except Exception as exc:  # noqa: BLE001
         print(f"WeatherNow per Sprache: {exc}", flush=True)
     return await _wn_prev_phase2(text, dev)
+
+
+# =====================================================================
+# AMP-Steuerung: Jarvis bedient das ganze AMP-Panel (CubeCoders AMP).
+# Instanzen starten, stoppen, neu starten, killen, aktualisieren; Konsole lesen und Befehle senden;
+# Backups, Dateien, Zeitpläne, Einstellungen, Ports, Benutzer, AMP-Update und JEDE andere AMP-API-Methode
+# (die Liste kommt live aus Core/GetAPISpec, passt also immer zur installierten AMP-Version).
+# Drei Wege, alles gleichwertig: Sprache/Chat ohne Fenster, die AMP-Konsole der Jarvis-Instanz
+# ("amp hilfe") und das Fenster "AMP" im HUD/in der App.
+# Zugang: Einstellungen → Verbindungen → AMP-Steuerung (Panel-Adresse, Benutzer, Passwort, optional
+# 2FA-Schlüssel). Ohne eigene Angaben nimmt Jarvis den AMP-Eintrag aus "Apps und Systeme überwachen".
+# API: POST <panel>/API/<Modul>/<Methode> mit SESSIONID. Instanzen über den ADS-Proxy
+# <panel>/API/ADSModule/Servers/<InstanceID>/API/<Modul>/<Methode> mit eigener Anmeldung (gleiche Daten).
+# =====================================================================
+SECRET_FIELDS |= {"amp_pass", "amp_totp"}
+PLAIN_FIELDS |= {"amp_url", "amp_user", "amp_insecure", "amp_self", "amp_learn"}
+AMP_STATES = {-1: "unbekannt", 0: "gestoppt", 5: "bereitet den Start vor", 7: "wird eingerichtet", 10: "startet", 20: "läuft",
+              30: "startet neu", 40: "stoppt", 45: "geht schlafen", 50: "schläft", 60: "wartet", 70: "installiert",
+              75: "aktualisiert", 80: "wartet auf Eingabe", 100: "Fehler", 200: "gesperrt", 250: "Wartung", 999: "läuft"}
+_AMP_READ = _re.compile(r"^(?:Get|Read|Calculate|Is|Current|Test)[A-Z]|^(?:Servers|AsyncTest)$")
+_amp_sess: dict[str, dict] = {}       # "" = Panel, sonst InstanceID -> {"sid", "t", "u"}
+_amp_locks: dict[str, asyncio.Lock] = {}
+_amp_con: dict[str, dict] = {}        # Konsole je Instanz: Zeilen-Puffer
+_amp_cache: dict = {"t": 0.0, "list": [], "ads": True, "u": ""}
+_amp_spec: dict[str, tuple] = {}
+_amp_state: dict = {"ok": None, "t": 0.0, "msg": ""}
+
+
+class AmpError(RuntimeError):
+    pass
+
+
+def _amp_conf(s: dict | None = None) -> dict | None:
+    s = s if s is not None else _secrets_load()
+    url, user, pw = str(s.get("amp_url") or "").strip(), str(s.get("amp_user") or "").strip(), str(s.get("amp_pass") or "")
+    insecure = _flag(s, "amp_insecure", False)
+    if not url or not user:  # Zugang aus der Überwachung ("Apps und Systeme") übernehmen
+        for x in _sys_list(s):
+            if x.get("type") == "amp" and x.get("user"):
+                url, user, pw, insecure = x["url"].strip(), x["user"], x.get("password", ""), bool(x.get("insecure"))
+                break
+    if not url or not user:
+        return None
+    url = _sys_http_url(url)
+    p = _urlparse(url)
+    url = f"{p.scheme}://{p.netloc}{_re.sub(r'/(?:API(?:/.*)?)?$', '', p.path or '')}".rstrip("/")
+    return {"url": url, "user": user, "pw": pw, "insecure": insecure, "totp": str(s.get("amp_totp") or "").strip(),
+            "self": str(s.get("amp_self") or "").strip()}
+
+
+def _amp_totp(secret: str) -> str:
+    """6-stelliger Code (RFC 6238) aus dem 2FA-Schlüssel, falls der Jarvis-Benutzer Zwei-Faktor hat."""
+    import base64 as _b64
+    import struct as _struct
+    key = _b64.b32decode(_re.sub(r"[\s-]", "", secret).upper() + "=" * (-len(_re.sub(r"[\s-]", "", secret)) % 8))
+    h = hmac.new(key, _struct.pack(">Q", int(time.time()) // 30), "sha1").digest()
+    o = h[-1] & 15
+    return f"{(_struct.unpack('>I', h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000:06d}"
+
+
+def _amp_unwrap(j):
+    if isinstance(j, dict) and len(j) == 1 and "result" in j:
+        return j["result"]
+    return j
+
+
+def _amp_prefix(c: dict, iid: str) -> str:
+    return c["url"] + (f"/API/ADSModule/Servers/{iid}/API/" if iid else "/API/")
+
+
+_AMP_LOGIN_WHY = {1: "Token abgelehnt", 2: "volle Anmeldung nötig", 5: "kein Zugriff auf diese Instanz", 6: "Instanz gesperrt",
+                  20: "Passwort muss in AMP geändert werden", 25: "Konto deaktiviert", 40: "Zwei-Faktor-Code nötig (2FA-Schlüssel eintragen)",
+                  45: "Zwei-Faktor muss erst in AMP eingerichtet werden", 50: "Zwei-Faktor-Code falsch (Uhrzeit/Schlüssel prüfen)",
+                  500: "Anmelde-Server nicht erreichbar"}
+
+
+async def _amp_login(cl: httpx.AsyncClient, c: dict, iid: str) -> str:
+    tok = ""
+    if c.get("totp"):
+        try:
+            tok = _amp_totp(c["totp"])
+        except Exception:  # noqa: BLE001
+            raise AmpError("Der 2FA-Schlüssel für AMP ist ungültig (Base32 aus der AMP-2FA-Einrichtung).") from None
+    r = await cl.post(_amp_prefix(c, iid) + "Core/Login", json={"username": c["user"], "password": c["pw"], "token": tok, "rememberMe": False})
+    if r.status_code >= 400:
+        raise AmpError(f"AMP-Anmeldung{' an der Instanz' if iid else ''}: HTTP {r.status_code}")
+    try:
+        j = _amp_unwrap(r.json())
+    except ValueError:
+        raise AmpError("Unter der Adresse antwortet kein AMP-Panel (keine JSON-Antwort).") from None
+    sid = j.get("sessionID") if isinstance(j, dict) else None
+    if not isinstance(j, dict) or not j.get("success") or not sid:
+        why = (j.get("resultReason") if isinstance(j, dict) else "") or _AMP_LOGIN_WHY.get((j or {}).get("result") if isinstance(j, dict) else -1) \
+            or "Benutzer/Passwort prüfen"
+        raise AmpError("AMP lehnt die Anmeldung ab: " + str(why)[:140])
+    return sid
+
+
+async def amp_call(method: str, args: dict | None = None, iid: str = "", timeout: float = 30.0):
+    """Eine AMP-API-Methode aufrufen ("Modul/Methode"). iid = InstanceID (leer = Panel selbst)."""
+    c = _amp_conf()
+    if not c:
+        raise AmpError("Die AMP-Steuerung ist noch nicht eingerichtet: Einstellungen → Verbindungen → AMP-Steuerung "
+                       "(Panel-Adresse, Benutzer, Passwort).")
+    method = _re.sub(r"^/?(?:API/)?", "", str(method or "").strip()).strip("/")
+    if not _re.fullmatch(r"[A-Za-z0-9_]+/[A-Za-z0-9_]+", method):
+        raise AmpError(f"Ungültige AMP-Methode „{method}“ (Form: Modul/Methode, z. B. Core/GetStatus).")
+    if iid and not _re.fullmatch(r"[0-9a-fA-F-]{8,40}", iid):
+        raise AmpError("Ungültige Instanz-ID.")
+    key, ident = iid or "", c["url"] + "|" + c["user"] + "|" + _hashlib.sha256(c["pw"].encode()).hexdigest()[:12]
+    lock = _amp_locks.setdefault("login:" + key, asyncio.Lock())
+    for attempt in (0, 1):
+        try:
+            async with httpx.AsyncClient(timeout=timeout, verify=not c["insecure"], follow_redirects=False,
+                                         headers={"Accept": "application/json", "User-Agent": "Jarvis-AMP/1.0"}) as cl:
+                async with lock:
+                    s = _amp_sess.get(key)
+                    if not s or s.get("u") != ident or time.time() - s["t"] > 200:  # AMP beendet Sitzungen nach ~4 Min Ruhe
+                        s = _amp_sess[key] = {"sid": await _amp_login(cl, c, iid), "t": time.time(), "u": ident}
+                r = await cl.post(_amp_prefix(c, iid) + method, json={**(args or {}), "SESSIONID": s["sid"]},
+                                  headers={"Authorization": f"Bearer {s['sid']}"})
+        except httpx.HTTPError as exc:
+            _amp_state.update(ok=False, t=time.time(), msg=_err_name(exc))
+            raise AmpError(f"AMP-Panel nicht erreichbar ({c['url']}: {_err_name(exc)}).") from exc
+        except AmpError as exc:
+            _amp_state.update(ok=False, t=time.time(), msg=str(exc))
+            raise
+        try:
+            j = r.json() if r.content else None
+        except ValueError:
+            j = None
+        title = str(j.get("Title") or "") if isinstance(j, dict) else ""
+        unauth = r.status_code in (401, 403) or "unauthor" in title.lower() or "session" in title.lower()
+        if unauth and attempt == 0:
+            _amp_sess.pop(key, None)
+            continue
+        if isinstance(j, dict) and title and "Message" in j and (r.status_code >= 400 or "StackTrace" in j or unauth):
+            raise AmpError(f"AMP {method}: {title}: {str(j.get('Message') or '')[:240]}")
+        if r.status_code >= 400:
+            raise AmpError(f"AMP {method}: HTTP {r.status_code}")
+        s["t"] = time.time()
+        _amp_state.update(ok=True, t=time.time(), msg="")
+        return _amp_unwrap(j)
+    raise AmpError("AMP: Anmeldung abgelaufen und erneut abgelehnt.")
+
+
+def _amp_ar(j, what: str = "") -> dict:
+    """ActionResult {Status, Reason} in eine Antwort übersetzen."""
+    if isinstance(j, dict) and "Status" in j and not j.get("Status"):
+        raise AmpError((what + ": " if what else "") + str(j.get("Reason") or "AMP hat abgelehnt")[:240])
+    return {"ok": True}
+
+
+def _amp_metric(m: dict, *keys) -> dict | None:
+    for k in keys:
+        v = (m or {}).get(k)
+        if isinstance(v, dict):
+            return v
+    return None
+
+
+def _amp_self_match(i: dict, conf: dict | None) -> bool:
+    names = {str(i.get(k) or "").lower() for k in ("FriendlyName", "InstanceName", "InstanceID")}
+    want = (conf or {}).get("self", "").lower()
+    if want:
+        return want in names
+    env = {os.environ.get(k, "").lower() for k in ("AMP_INSTANCE_ID", "AMP_INSTANCE_NAME", "INSTANCE_ID", "INSTANCE_NAME")} - {""}
+    if env & names:
+        return True
+    ports = {str(e.get("Endpoint") or "").rsplit(":", 1)[-1] for e in (i.get("ApplicationEndpoints") or []) if isinstance(e, dict)}
+    jarvisish = any("jarvis" in n for n in names)
+    return jarvisish and (str(PORT) in ports or not ports or i.get("Module") == "GenericModule")
+
+
+def _amp_inst(i: dict, target: str, conf: dict | None) -> dict:
+    run, st = bool(i.get("Running")), i.get("AppState")
+    st = st if isinstance(st, int) else (20 if run else 0)
+    met = i.get("Metrics") or {}
+    cpu, ram, us = _amp_metric(met, "CPU Usage"), _amp_metric(met, "Memory Usage"), _amp_metric(met, "Active Users", "Players")
+    zust = "aus (Instanz gestoppt)" if not run else AMP_STATES.get(st, f"Zustand {st}")
+    if i.get("Suspended"):
+        zust = "gesperrt"
+    return {"id": str(i.get("InstanceID") or ""), "name": str(i.get("FriendlyName") or i.get("InstanceName") or "?"),
+            "iname": str(i.get("InstanceName") or ""), "modul": str(i.get("ModuleDisplayName") or i.get("Module") or ""),
+            "instanz_an": run, "app": st, "laeuft": run and st in (20, 999), "zustand": zust, "ziel": target,
+            "cpu": cpu.get("Percent") if cpu else None, "ram_mb": ram.get("RawValue") if ram else None,
+            "ram_max": ram.get("MaxValue") if ram else None, "ram": ram.get("Percent") if ram else None,
+            "spieler": us.get("RawValue") if us else None, "spieler_max": us.get("MaxValue") if us else None,
+            "adressen": [f"{e.get('DisplayName') or 'Port'}: {e.get('Endpoint')}" for e in (i.get("ApplicationEndpoints") or [])
+                         if isinstance(e, dict) and e.get("Endpoint")][:8],
+            "beschreibung": str(i.get("Description") or "")[:200], "version": str(i.get("AMPVersion") or ""),
+            "gesperrt": bool(i.get("Suspended")), "selbst": _amp_self_match(i, conf), "tags": i.get("Tags") or []}
+
+
+async def amp_instances(force: bool = False) -> list[dict]:
+    c = _amp_conf()
+    if not force and _amp_cache["u"] == (c or {}).get("url") and time.time() - _amp_cache["t"] < 8:
+        return _amp_cache["list"]
+    out: list[dict] = []
+    try:
+        tj = await amp_call("ADSModule/GetInstances", {"ForceIncludeSelf": False})
+        for t in tj if isinstance(tj, list) else []:
+            tn = str(t.get("FriendlyName") or "") if isinstance(t, dict) else ""
+            for i in (t.get("AvailableInstances") or []) if isinstance(t, dict) else []:
+                if isinstance(i, dict) and i.get("Module") != "ADS":
+                    out.append(_amp_inst(i, tn, c))
+        _amp_cache["ads"] = True
+    except AmpError as exc:
+        if "nicht erreichbar" in str(exc) or "Anmeldung" in str(exc) or "eingerichtet" in str(exc):
+            raise
+        # Einzelne AMP-Instanz ohne Controller (kein ADS): das Panel ist selbst die Instanz
+        st = await amp_call("Core/GetStatus")
+        mi = await amp_call("Core/GetModuleInfo")
+        st = st if isinstance(st, dict) else {}
+        mi = mi if isinstance(mi, dict) else {}
+        out = [_amp_inst({"InstanceID": "", "FriendlyName": mi.get("AppName") or mi.get("Name") or "AMP", "Running": True,
+                          "AppState": st.get("State"), "Metrics": st.get("Metrics"), "Module": mi.get("Name"),
+                          "AMPVersion": str(mi.get("AMPVersion") or "")}, "", c)]
+        _amp_cache["ads"] = False
+    out.sort(key=lambda x: (not x["laeuft"], x["name"].lower()))
+    _amp_cache.update(t=time.time(), list=out, u=(c or {}).get("url"))
+    return out
+
+
+def _amp_key(s: str) -> str:
+    s = _norm_de(str(s or ""))
+    s = _re.sub(r"\b(?:der|die|das|den|dem|des|amp|instanz|instance|server|servers|von|vom)\b", " ", s)
+    return _re.sub(r"[^a-z0-9]+", "", s)
+
+
+def amp_pick(name: str, lst: list[dict], strict: bool = False) -> tuple[dict | None, list[dict]]:
+    """Instanz zu einem gesprochenen/getippten Namen finden. strict: nur sichere Treffer (für Sprachbefehle)."""
+    raw = str(name or "").strip()
+    if not raw:
+        return (lst[0], []) if len(lst) == 1 and not strict else (None, lst)
+    for i in lst:  # ID oder genauer Name
+        if raw.lower() in (i["id"].lower(), i["name"].lower(), i["iname"].lower()):
+            return i, []
+    k = _amp_key(raw)
+    if not k:
+        return None, lst
+    same = [i for i in lst if k in (_amp_key(i["name"]), _amp_key(i["iname"]))]
+    if len(same) == 1:
+        return same[0], []
+    part = [i for i in lst if len(k) >= 3 and (k in _amp_key(i["name"]) or k in _amp_key(i["iname"])
+                                              or (not strict and len(_amp_key(i["name"])) >= 4 and _amp_key(i["name"]) in k))]
+    if len(part) == 1:
+        return part[0], []
+    if strict:
+        return None, part
+    import difflib as _dl
+    sc = sorted(((max(_dl.SequenceMatcher(None, k, _amp_key(i["name"])).ratio(), _dl.SequenceMatcher(None, k, _amp_key(i["iname"])).ratio()), i)
+                 for i in lst), key=lambda x: -x[0])
+    if sc and sc[0][0] >= 0.72 and (len(sc) == 1 or sc[0][0] - sc[1][0] >= 0.08):
+        return sc[0][1], []
+    return None, part or [i for r, i in sc[:4] if r >= 0.5]
+
+
+async def amp_find(name: str, strict: bool = False) -> dict:
+    lst = await amp_instances()
+    i, cands = amp_pick(name, lst, strict)
+    if not i and not strict:
+        lst = await amp_instances(force=True)
+        i, cands = amp_pick(name, lst, strict)
+    if i:
+        return i
+    if not lst:
+        raise AmpError("Im AMP-Panel gibt es keine Instanzen (oder dem Jarvis-Benutzer fehlen die Rechte).")
+    if cands:
+        raise AmpError("Nicht eindeutig. Meintest du: " + ", ".join(x["name"] for x in cands[:6]) + "?")
+    raise AmpError(f"Keine AMP-Instanz „{name}“. Vorhanden: " + ", ".join(x["name"] for x in lst[:12]))
+
+
+async def _amp_wait_instance(i: dict, secs: int = 60) -> bool:
+    """Nach StartInstance warten, bis die Instanz antwortet."""
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        await asyncio.sleep(3)
+        try:
+            await amp_call("Core/GetStatus", {}, i["id"], timeout=10)
+            return True
+        except AmpError:
+            _amp_sess.pop(i["id"], None)
+    return False
+
+
+_AMP_ACTS = {
+    "start": "start", "starten": "start", "starte": "start", "an": "start", "hochfahren": "start", "ein": "start",
+    "stop": "stop", "stopp": "stop", "stoppen": "stop", "stoppe": "stop", "aus": "stop", "beenden": "stop", "herunterfahren": "stop",
+    "neustart": "restart", "neu starten": "restart", "restart": "restart", "neustarten": "restart", "neu": "restart",
+    "kill": "kill", "killen": "kill", "abschiessen": "kill", "abschießen": "kill", "erzwingen": "kill",
+    "update": "update", "aktualisieren": "update", "updaten": "update", "app update": "update",
+    "upgrade": "upgrade", "amp upgrade": "upgrade", "amp update": "upgrade", "amp aktualisieren": "upgrade",
+    "schlafen": "sleep", "sleep": "sleep", "aufwecken": "resume", "resume": "resume", "fortsetzen": "resume",
+    "instanz stoppen": "inst_stop", "instanz_stoppen": "inst_stop", "instanz aus": "inst_stop",
+    "instanz starten": "inst_start", "instanz_starten": "inst_start", "instanz neustart": "inst_restart", "instanz_neustart": "inst_restart",
+    "sperren": "suspend", "entsperren": "unsuspend",
+}
+_AMP_DONE = {"start": "startet", "stop": "wird gestoppt", "restart": "startet neu", "kill": "wurde hart beendet",
+             "update": "wird aktualisiert", "upgrade": "bekommt die neue AMP-Version", "sleep": "schläft jetzt",
+             "resume": "ist wieder wach", "inst_stop": "Instanz wird gestoppt", "inst_start": "Instanz startet",
+             "inst_restart": "Instanz startet neu", "suspend": "ist gesperrt", "unsuspend": "ist entsperrt"}
+
+
+async def amp_action(name: str, aktion: str, selbst_ok: bool = False) -> dict:
+    raw = str(aktion or "").strip().lower()
+    act = _AMP_ACTS.get(raw) or _AMP_ACTS.get(_norm_de(raw).strip()) or _AMP_ACTS.get(raw.replace("_", " "), "")
+    if not act:
+        raise AmpError("Aktion unbekannt. Möglich: start, stop, neustart, kill, update, upgrade, schlafen, aufwecken, "
+                       "instanz_starten, instanz_stoppen, instanz_neustart, sperren, entsperren.")
+    if _norm_de(str(name or "")).strip() in ("alle", "alles", "all"):
+        if act not in ("start", "stop", "upgrade", "inst_start", "inst_stop"):
+            raise AmpError("Für alle Instanzen geht nur: start, stop, upgrade.")
+        m = {"start": "StartAllInstances", "inst_start": "StartAllInstances", "stop": "StopAllInstances", "inst_stop": "StopAllInstances",
+             "upgrade": "UpgradeAllInstances"}[act]
+        if act in ("stop", "inst_stop") and not selbst_ok and any(i["selbst"] for i in await amp_instances()):
+            raise AmpError("Achtung: Das stoppt auch Jarvis selbst. Nur wenn du das wirklich willst, mit selbst=true wiederholen. "
+                           "Oder die Instanzen einzeln stoppen.")
+        args = {} if m == "UpgradeAllInstances" else {"TargetADSInstance": None}
+        try:
+            _amp_ar(await amp_call(f"ADSModule/{m}", args), "AMP")
+        except AmpError:
+            _amp_ar(await amp_call(f"ADSModule/{m}", {}), "AMP")
+        _amp_cache["t"] = 0
+        return {"ok": True, "instanz": "alle", "meldung": f"Alle Instanzen: {_AMP_DONE.get(act, act)}."}
+    i = await amp_find(name)
+    if i["selbst"] and act in ("stop", "kill", "inst_stop", "suspend", "sleep") and not selbst_ok:
+        raise AmpError(f"„{i['name']}“ ist Jarvis selbst. Danach bin ich offline, bis du mich in AMP wieder startest. "
+                       "Nur wenn du das wirklich willst, mit selbst=true wiederholen.")
+    if i["selbst"] and act in ("update", "upgrade"):
+        return await _srv_update_now() if act == "update" else {"fehler": "Für Jarvis selbst: in AMP „Update“ nutzen oder „Aktualisiere dich“ sagen."}
+    if i["selbst"] and act in ("restart", "inst_restart"):
+        async def _later():
+            await asyncio.sleep(4)
+            try:
+                await amp_call("ADSModule/RestartInstance" if act == "inst_restart" else "Core/Restart",
+                               {"InstanceName": i["iname"]} if act == "inst_restart" else {}, "" if act == "inst_restart" else i["id"])
+            except Exception as exc:  # noqa: BLE001
+                event(f"AMP: Neustart von Jarvis fehlgeschlagen: {exc}")
+        asyncio.create_task(_later())
+        return {"ok": True, "instanz": i["name"], "meldung": "Ich starte mich in ein paar Sekunden neu und bin nach 1–3 Minuten wieder da."}
+    iid, ads = i["id"], _amp_cache.get("ads", True)
+    note = ""
+    if act == "start":
+        if ads and not i["instanz_an"]:
+            _amp_ar(await amp_call("ADSModule/StartInstance", {"InstanceName": i["iname"]}), i["name"])
+            if not await _amp_wait_instance(i):
+                return {"ok": True, "instanz": i["name"], "meldung": f"Die Instanz {i['name']} startet (antwortet noch nicht)."}
+            note = "Instanz gestartet. "
+            await asyncio.sleep(2)
+            try:
+                st = await amp_call("Core/GetStatus", {}, iid)
+                if isinstance(st, dict) and st.get("State") in (10, 20, 999, 5, 7):  # startet schon von selbst
+                    _amp_cache["t"] = 0
+                    return {"ok": True, "instanz": i["name"], "meldung": f"{i['name']} startet."}
+            except AmpError:
+                pass
+        _amp_ar(await amp_call("Core/Start", {}, iid), i["name"])
+    elif act in ("stop", "restart", "kill", "update", "sleep", "resume"):
+        if ads and not i["instanz_an"]:
+            raise AmpError(f"Die Instanz {i['name']} ist aus. Erst starten.")
+        m = {"stop": "Stop", "restart": "Restart", "kill": "Kill", "update": "UpdateApplication", "sleep": "Sleep", "resume": "Resume"}[act]
+        _amp_ar(await amp_call(f"Core/{m}", {}, iid), i["name"])
+    elif act in ("inst_start", "inst_stop", "inst_restart", "upgrade"):
+        m = {"inst_start": "StartInstance", "inst_stop": "StopInstance", "inst_restart": "RestartInstance", "upgrade": "UpgradeInstance"}[act]
+        _amp_ar(await amp_call(f"ADSModule/{m}", {"InstanceName": i["iname"]}), i["name"])
+        _amp_sess.pop(iid, None)
+    elif act in ("suspend", "unsuspend"):
+        _amp_ar(await amp_call("ADSModule/SetInstanceSuspended", {"InstanceName": i["iname"], "Suspended": act == "suspend"}), i["name"])
+    _amp_cache["t"] = 0
+    return {"ok": True, "instanz": i["name"], "meldung": note + f"{i['name']} {_AMP_DONE.get(act, act)}."}
+
+
+# ---------------- Konsole ----------------
+def _amp_ts(v) -> str:
+    m = _re.search(r"(\d{10,13})", str(v or ""))
+    if m:
+        n = int(m.group(1))
+        return time.strftime("%H:%M:%S", time.localtime(n / 1000 if n > 10 ** 11 else n))
+    m = _re.search(r"T(\d\d:\d\d:\d\d)", str(v or ""))
+    return m.group(1) if m else ""
+
+
+async def amp_console_pull(iid: str) -> dict:
+    b = _amp_con.setdefault(iid, {"lines": _collections.deque(maxlen=1000), "seq": 0, "t": 0.0, "status": {}, "used": 0.0})
+    b["used"] = time.time()
+    lock = _amp_locks.setdefault("con:" + iid, asyncio.Lock())
+    async with lock:
+        if time.time() - b["t"] < 0.8:
+            return b
+        j = await amp_call("Core/GetUpdates", {}, iid)
+        b["t"] = time.time()
+        for e in (j or {}).get("ConsoleEntries") or [] if isinstance(j, dict) else []:
+            if not isinstance(e, dict):
+                continue
+            b["seq"] += 1
+            b["lines"].append({"n": b["seq"], "z": _amp_ts(e.get("Timestamp")), "q": str(e.get("Source") or "")[:40],
+                               "typ": str(e.get("Type") or ""), "t": str(e.get("Contents") or "")[:4000]})
+        if isinstance(j, dict) and isinstance(j.get("Status"), dict):
+            b["status"] = j["Status"]
+    return b
+
+
+def _amp_lines_txt(lines: list[dict], n: int = 40) -> str:
+    return "\n".join((f"{x['z']} " if x.get("z") else "") + (f"[{x['q']}] " if x.get("q") and x["q"] not in ("Console", "System") else "") + x["t"]
+                     for x in lines[-n:])
+
+
+async def amp_console(name: str, befehl: str = "", zeilen: int = 30, warten: float = 2.0) -> dict:
+    i = await amp_find(name)
+    if _amp_cache.get("ads", True) and not i["instanz_an"]:
+        raise AmpError(f"Die Instanz {i['name']} ist aus. Erst starten.")
+    b = await amp_console_pull(i["id"])
+    befehl = str(befehl or "").strip()
+    if not befehl:
+        lines = list(b["lines"])[-max(1, min(int(zeilen or 30), 200)):]
+        return {"instanz": i["name"], "zustand": AMP_STATES.get((b["status"] or {}).get("State"), i["zustand"]),
+                "konsole": _amp_lines_txt(lines, len(lines)) or "(noch keine Ausgabe)"}
+    seq = b["seq"]
+    await amp_call("Core/SendConsoleMessage", {"message": befehl[:2000]}, i["id"])
+    event(f"AMP-Konsole {i['name']}: {befehl[:120]}")
+    t0 = time.time()
+    new: list[dict] = []
+    while time.time() - t0 < max(0.5, min(float(warten or 2), 15)):
+        await asyncio.sleep(0.9)
+        b = await amp_console_pull(i["id"])
+        new = [x for x in b["lines"] if x["n"] > seq]
+        if new and time.time() - t0 > 1.2:
+            break
+    return {"ok": True, "instanz": i["name"], "befehl": befehl, "antwort": _amp_lines_txt(new, 40) or "(keine Ausgabe)"}
+
+
+# ---------------- Backups, Dateien, Zeitplan, Einstellungen ----------------
+def _amp_size(n) -> str:
+    try:
+        n = float(n)
+    except (TypeError, ValueError):
+        return ""
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB":
+            return f"{n:.0f} {u}" if u in ("B", "KB") else f"{n:.1f} {u}"
+        n /= 1024
+    return ""
+
+
+async def amp_backups(name: str) -> tuple[dict, list[dict]]:
+    i = await amp_find(name)
+    j = await amp_call("LocalFileBackupPlugin/GetBackups", {}, i["id"])
+    out = []
+    for b in j if isinstance(j, list) else []:
+        if isinstance(b, dict):
+            out.append({"id": str(b.get("Id") or ""), "name": str(b.get("Name") or ""), "beschreibung": str(b.get("Description") or "")[:200],
+                        "zeit": str(b.get("Timestamp") or "")[:19].replace("T", " "), "groesse": _amp_size(b.get("TotalSizeBytes")),
+                        "von": str(b.get("TakenBy") or ""), "fest": bool(b.get("Sticky")), "auto": bool(b.get("CreatedAutomatically"))})
+    out.sort(key=lambda x: x["zeit"], reverse=True)
+    return i, out
+
+
+def _amp_backup_pick(lst: list[dict], wer: str) -> dict:
+    wer = str(wer or "").strip()
+    if not lst:
+        raise AmpError("Es gibt noch kein Backup.")
+    if not wer or _norm_de(wer) in ("letzte", "letztes", "neueste", "neuestes", "latest", "zuletzt"):
+        return lst[0]
+    for b in lst:
+        if wer.lower() in (b["id"].lower(), b["name"].lower()):
+            return b
+    hit = [b for b in lst if wer.lower() in (b["name"] + " " + b["zeit"] + " " + b["beschreibung"]).lower()]
+    if len(hit) == 1:
+        return hit[0]
+    raise AmpError("Welches Backup? " + "; ".join(f"{b['name']} ({b['zeit']})" for b in (hit or lst)[:6]))
+
+
+async def amp_backup_do(name: str, aktion: str, wer: str = "", titel: str = "", fest: bool = False) -> dict:
+    a = _norm_de(str(aktion or "liste")).strip()
+    i, lst = await amp_backups(name)
+    if a in ("liste", "list", "anzeigen", "zeigen", ""):
+        return {"instanz": i["name"], "backups": lst[:30], "anzahl": len(lst)}
+    if a in ("erstellen", "neu", "machen", "anlegen", "backup", "sichern"):
+        t = (titel or "").strip() or f"Jarvis {time.strftime('%d.%m.%Y %H:%M')}"
+        _amp_ar(await amp_call("LocalFileBackupPlugin/TakeBackup", {"Title": t[:80], "Description": "Von Jarvis erstellt", "Sticky": bool(fest)},
+                               i["id"], timeout=60), "Backup")
+        return {"ok": True, "instanz": i["name"], "meldung": f"Backup „{t}“ von {i['name']} läuft (dauert je nach Größe ein paar Minuten)."}
+    b = _amp_backup_pick(lst, wer)
+    if a in ("wiederherstellen", "zurueck", "zurueckspielen", "restore", "einspielen"):
+        _amp_ar(await amp_call("LocalFileBackupPlugin/RestoreBackup", {"BackupId": b["id"], "DeleteExistingData": False}, i["id"], timeout=60),
+                "Wiederherstellen")
+        return {"ok": True, "instanz": i["name"], "meldung": f"Backup „{b['name']}“ ({b['zeit']}) wird in {i['name']} eingespielt."}
+    if a in ("loeschen", "entfernen", "delete"):
+        _amp_ar(await amp_call("LocalFileBackupPlugin/DeleteLocalBackup", {"BackupId": b["id"]}, i["id"]), "Löschen")
+        return {"ok": True, "instanz": i["name"], "meldung": f"Backup „{b['name']}“ ({b['zeit']}) gelöscht."}
+    if a in ("festhalten", "fest", "behalten", "sticky", "loslassen"):
+        _amp_ar(await amp_call("LocalFileBackupPlugin/SetBackupSticky", {"BackupId": b["id"], "Sticky": a != "loslassen"}, i["id"]), "Backup")
+        return {"ok": True, "instanz": i["name"], "meldung": f"Backup „{b['name']}“ wird {'behalten' if a != 'loslassen' else 'normal aufgeräumt'}."}
+    raise AmpError("Aktion: liste, erstellen, wiederherstellen, loeschen, festhalten, loslassen.")
+
+
+def _amp_path(p: str) -> str:
+    p = str(p or "").replace("\\", "/").strip()
+    if ".." in [x for x in p.split("/")]:
+        raise AmpError("Pfad mit .. ist nicht erlaubt.")
+    return p.strip("/")
+
+
+async def amp_files(name: str, ordner: str = "") -> tuple[dict, list[dict]]:
+    i = await amp_find(name)
+    d = _amp_path(ordner)
+    j = await amp_call("FileManagerPlugin/GetDirectoryListing", {"Dir": d}, i["id"])
+    out = []
+    for f in j if isinstance(j, list) else []:
+        if isinstance(f, dict) and f.get("Filename"):
+            out.append({"name": str(f["Filename"]), "ordner": bool(f.get("IsDirectory")), "groesse": _amp_size(f.get("SizeBytes")) if not f.get("IsDirectory") else "",
+                        "bytes": f.get("SizeBytes") or 0, "geaendert": str(f.get("Modified") or "")[:16].replace("T", " "),
+                        "text": bool(f.get("IsEditable")), "archiv": bool(f.get("IsArchive"))})
+    out.sort(key=lambda x: (not x["ordner"], x["name"].lower()))
+    return i, out
+
+
+async def amp_file_read(name: str, pfad: str, max_bytes: int = 400_000) -> dict:
+    import base64 as _b64
+    i = await amp_find(name)
+    p = _amp_path(pfad)
+    data, err = b"", ""
+    try:
+        j = await amp_call("FileManagerPlugin/GetFileChunk", {"Filename": p, "Position": 0, "Length": max_bytes}, i["id"])
+        if isinstance(j, dict) and j.get("Base64Data") is not None:
+            data = _b64.b64decode(j["Base64Data"] or "")
+        elif isinstance(j, dict) and j.get("Status") is False:
+            err = str(j.get("Reason") or "")
+        else:
+            raise AmpError("alt")
+    except AmpError as exc:
+        if err:
+            raise AmpError(f"Datei lesen: {err}") from exc
+        j = await amp_call("FileManagerPlugin/ReadFileChunk", {"Filename": p, "Offset": 0, "ChunkSize": max_bytes}, i["id"])
+        _amp_ar(j, "Datei lesen")
+        raw = (j or {}).get("Result") if isinstance(j, dict) else j
+        try:
+            data = _b64.b64decode(str(raw or ""), validate=True)
+        except Exception:  # noqa: BLE001
+            data = str(raw or "").encode()
+    if b"\x00" in data[:4000]:
+        return {"instanz": i["name"], "pfad": p, "binaer": True, "inhalt": "", "bytes": len(data)}
+    return {"instanz": i["name"], "pfad": p, "binaer": False, "inhalt": data.decode("utf-8", "replace"), "bytes": len(data),
+            "abgeschnitten": len(data) >= max_bytes}
+
+
+async def amp_file_do(name: str, aktion: str, pfad: str, inhalt: str = "", neu: str = "", url: str = "") -> dict:
+    import base64 as _b64
+    i = await amp_find(name)
+    a, p = _norm_de(str(aktion or "")).strip(), _amp_path(pfad)
+    if a in ("schreiben", "speichern", "write", "anlegen"):
+        data = str(inhalt or "").encode("utf-8")
+        step, off = 512 * 1024, 0
+        while True:
+            part = data[off:off + step]
+            last = off + step >= len(data)
+            _amp_ar(await amp_call("FileManagerPlugin/WriteFileChunk", {"Filename": p, "Data": _b64.b64encode(part).decode(), "Offset": off,
+                                                                         "FinalChunk": last}, i["id"], timeout=60), "Speichern")
+            off += step
+            if last:
+                break
+        return {"ok": True, "instanz": i["name"], "meldung": f"{p} gespeichert ({_amp_size(len(data))})."}
+    if not p and a not in ("herunterladen",):
+        raise AmpError("Pfad fehlt.")
+    if a in ("loeschen", "entfernen", "delete", "papierkorb"):
+        _, lst = await amp_files(i["id"], p.rsplit("/", 1)[0] if "/" in p else "")
+        is_dir = any(f["name"] == p.rsplit("/", 1)[-1] and f["ordner"] for f in lst)
+        _amp_ar(await amp_call("FileManagerPlugin/TrashDirectory" if is_dir else "FileManagerPlugin/TrashFile",
+                               {"DirectoryName": p} if is_dir else {"Filename": p}, i["id"]), "Löschen")
+        return {"ok": True, "instanz": i["name"], "meldung": f"{p} liegt jetzt im AMP-Papierkorb (wiederherstellbar)."}
+    if a in ("umbenennen", "verschieben", "rename"):
+        if not neu:
+            raise AmpError("Neuer Name fehlt.")
+        _amp_ar(await amp_call("FileManagerPlugin/RenameFile", {"Filename": p, "NewFilename": str(neu).strip()}, i["id"]), "Umbenennen")
+        return {"ok": True, "instanz": i["name"], "meldung": f"{p} heißt jetzt {neu}."}
+    if a in ("ordner", "ordner_anlegen", "mkdir"):
+        _amp_ar(await amp_call("FileManagerPlugin/CreateDirectory", {"NewPath": p}, i["id"]), "Ordner anlegen")
+        return {"ok": True, "instanz": i["name"], "meldung": f"Ordner {p} angelegt."}
+    if a in ("herunterladen", "download", "laden"):
+        if not _re.match(r"^https?://", str(url or ""), _re.I):
+            raise AmpError("Für herunterladen eine Adresse (https://…) angeben.")
+        _amp_ar(await amp_call("FileManagerPlugin/DownloadFileFromURL", {"Source": url, "TargetDirectory": p}, i["id"], timeout=60), "Herunterladen")
+        return {"ok": True, "instanz": i["name"], "meldung": f"Lädt {url} nach /{p}."}
+    if a in ("entpacken", "extract"):
+        _amp_ar(await amp_call("FileManagerPlugin/ExtractArchive", {"ArchivePath": p, "DestinationPath": _amp_path(neu) if neu else ""},
+                               i["id"], timeout=120), "Entpacken")
+        return {"ok": True, "instanz": i["name"], "meldung": f"{p} wird entpackt."}
+    raise AmpError("Aktion: schreiben, loeschen, umbenennen, ordner, herunterladen, entpacken.")
+
+
+async def amp_schedule(name: str) -> tuple[dict, list[dict]]:
+    i = await amp_find(name)
+    j = await amp_call("Core/GetScheduleData", {}, i["id"])
+    out = []
+    for t in (j or {}).get("PopulatedTriggers") or [] if isinstance(j, dict) else []:
+        if not isinstance(t, dict):
+            continue
+        tasks = [str(x.get("TaskMethodName") or x.get("Name") or x.get("Description") or "").split(".")[-1] for x in (t.get("Tasks") or []) if isinstance(x, dict)]
+        out.append({"id": str(t.get("Id") or ""), "name": str(t.get("Description") or t.get("Name") or "?"),
+                    "an": t.get("EnabledState") in (1, "Enabled", True, None) if not isinstance(t.get("Enabled"), bool) else t["Enabled"],
+                    "aufgaben": [x for x in tasks if x][:8]})
+    return i, out
+
+
+async def amp_schedule_do(name: str, wer: str, aktion: str = "ausfuehren") -> dict:
+    i, lst = await amp_schedule(name)
+    w = str(wer or "").strip().lower()
+    hit = [t for t in lst if w in (t["id"].lower(), t["name"].lower())] or [t for t in lst if w and w in t["name"].lower()]
+    if len(hit) != 1:
+        raise AmpError("Welcher Zeitplan-Eintrag? " + "; ".join(t["name"] for t in (hit or lst)[:10]) if lst else "Es gibt keine Zeitplan-Einträge.")
+    t, a = hit[0], _norm_de(str(aktion or "")).strip()
+    if a in ("an", "ein", "aktivieren", "aus", "deaktivieren"):
+        _amp_ar(await amp_call("Core/SetTriggerEnabled", {"Id": t["id"], "Enabled": a in ("an", "ein", "aktivieren")}, i["id"]), "Zeitplan")
+        return {"ok": True, "instanz": i["name"], "meldung": f"„{t['name']}“ ist jetzt {'an' if a in ('an', 'ein', 'aktivieren') else 'aus'}."}
+    _amp_ar(await amp_call("Core/RunEventTriggerImmediately", {"triggerId": t["id"]}, i["id"]), "Zeitplan")
+    return {"ok": True, "instanz": i["name"], "meldung": f"„{t['name']}“ läuft jetzt."}
+
+
+async def amp_settings(name: str, suche: str = "") -> tuple[dict, list[dict]]:
+    i = await amp_find(name)
+    j = await amp_call("Core/GetSettingsSpec", {}, i["id"])
+    out, q = [], _norm_de(str(suche or "")).strip()
+    for cat, lst in (j.items() if isinstance(j, dict) else []):
+        for s in lst if isinstance(lst, list) else []:
+            if not isinstance(s, dict) or not s.get("Node"):
+                continue
+            e = {"node": s["Node"], "name": str(s.get("Name") or ""), "kategorie": str(s.get("Category") or cat).split(":")[0],
+                 "beschreibung": str(s.get("Description") or "")[:240], "wert": s.get("CurrentValue"), "typ": str(s.get("InputType") or s.get("ValType") or ""),
+                 "werte": s.get("EnumValues") if isinstance(s.get("EnumValues"), dict) and s.get("EnumValues") else None,
+                 "nur_lesen": bool(s.get("ReadOnly"))}
+            if q and not all(w in _norm_de(f"{e['node']} {e['name']} {e['kategorie']} {e['beschreibung']}") for w in q.split()):
+                continue
+            out.append(e)
+    return i, out
+
+
+async def amp_setting_set(name: str, einstellung: str, wert) -> dict:
+    i, lst = await amp_settings(name)
+    w = str(einstellung or "").strip()
+    hit = [s for s in lst if w.lower() in (s["node"].lower(), s["name"].lower())]
+    if not hit:
+        q = _norm_de(w)
+        hit = [s for s in lst if all(x in _norm_de(s["node"] + " " + s["name"]) for x in q.split())]
+    if len(hit) != 1:
+        raise AmpError(("Nicht eindeutig: " + "; ".join(f"{s['name']} ({s['node']})" for s in hit[:8])) if hit else f"Keine Einstellung „{w}“. Erst suchen.")
+    s = hit[0]
+    if s["nur_lesen"]:
+        raise AmpError(f"„{s['name']}“ ist nur lesbar.")
+    v = wert
+    if isinstance(v, bool):
+        v = "true" if v else "false"
+    v = str(v if v is not None else "")
+    if s["werte"]:  # Auswahlfeld: Anzeigename oder Wert akzeptieren
+        for k, lab in s["werte"].items():
+            if v.lower() in (str(k).lower(), str(lab).lower()):
+                v = str(k)
+                break
+    if _norm_de(v) in ("an", "ein", "ja", "aktiv") and "bool" in s["typ"].lower():
+        v = "true"
+    if _norm_de(v) in ("aus", "nein", "inaktiv") and "bool" in s["typ"].lower():
+        v = "false"
+    _amp_ar(await amp_call("Core/SetConfig", {"node": s["node"], "value": v}, i["id"]), s["name"])
+    return {"ok": True, "instanz": i["name"], "einstellung": s["name"], "alt": s["wert"], "neu": v,
+            "meldung": f"{i['name']}: „{s['name']}“ = {v}. Manche Einstellungen wirken erst nach einem Neustart."}
+
+
+async def amp_panel_info(was: str = "") -> dict:
+    w = _norm_de(str(was or "")).strip()
+    out: dict = {}
+    async def safe(k, m, a=None, iid=""):
+        try:
+            out[k] = await amp_call(m, a or {}, iid)
+        except AmpError as exc:
+            out[k] = {"fehler": str(exc)[:160]}
+    if w in ("", "status", "version", "update", "updates"):
+        await safe("module", "Core/GetModuleInfo")
+        await safe("update", "Core/GetUpdateInfo")
+        await safe("status", "Core/GetStatus")
+        mi, up, st = out.pop("module"), out.pop("update"), out.pop("status")
+        met = (st or {}).get("Metrics") if isinstance(st, dict) else {}
+        cpu, ram = _amp_metric(met, "CPU Usage"), _amp_metric(met, "Memory Usage")
+        out = {"amp_version": (mi or {}).get("AMPVersion") if isinstance(mi, dict) else None,
+               "update_da": (up or {}).get("UpdateAvailable") if isinstance(up, dict) else None,
+               "neue_version": (up or {}).get("Version") if isinstance(up, dict) else None,
+               "cpu": cpu.get("Percent") if cpu else None, "ram": ram.get("Percent") if ram else None,
+               "ram_mb": ram.get("RawValue") if ram else None, "ram_max": ram.get("MaxValue") if ram else None,
+               "instanzen": len(await amp_instances()), "laufen": sum(1 for i in await amp_instances() if i["laeuft"])}
+        return out
+    if w in ("benutzer", "user", "users", "konten"):
+        await safe("benutzer", "Core/GetAMPUsersSummary")
+        u = out["benutzer"]
+        return {"benutzer": [{"name": x.get("Username"), "deaktiviert": x.get("Disabled"), "2fa": x.get("TwoFactorEnabled"),
+                              "zuletzt": str(x.get("LastLogin") or "")[:16]} for x in u if isinstance(x, dict)] if isinstance(u, list) else u}
+    if w in ("sitzungen", "sessions", "angemeldet"):
+        await safe("s", "Core/GetActiveAMPSessions")
+        s = out["s"]
+        return {"sitzungen": [{"benutzer": x.get("Username"), "von": x.get("Source"), "seit": str(x.get("StartTime") or "")[:16],
+                               "art": x.get("SessionType")} for x in s if isinstance(x, dict)] if isinstance(s, list) else s}
+    if w in ("protokoll", "audit", "log", "verlauf"):
+        await safe("a", "Core/GetAuditLogEntries", {"Before": None, "Count": 40})
+        a = out["a"]
+        return {"protokoll": [{"zeit": _amp_ts(x.get("Timestamp")) or str(x.get("Timestamp") or "")[:16], "benutzer": x.get("User"),
+                               "was": x.get("Message"), "art": x.get("Category")} for x in a if isinstance(x, dict)] if isinstance(a, list) else a}
+    if w in ("ziele", "server", "targets", "hosts"):
+        await safe("t", "ADSModule/GetInstances", {"ForceIncludeSelf": False})
+        t = out["t"]
+        return {"ziele": [{"name": x.get("FriendlyName"), "instanzen": len(x.get("AvailableInstances") or []),
+                           "plattform": ((x.get("Platform") or {}).get("OS") if isinstance(x.get("Platform"), dict) else None)}
+                          for x in t if isinstance(x, dict)] if isinstance(t, list) else t}
+    if w in ("amp_update", "upgrade", "aktualisieren"):
+        await amp_call("Core/UpgradeAMP")
+        return {"ok": True, "meldung": "AMP aktualisiert sich selbst. Das Panel ist ein paar Minuten weg."}
+    raise AmpError("was = status, benutzer, sitzungen, protokoll, ziele oder amp_update.")
+
+
+async def amp_ports(name: str) -> dict:
+    i = await amp_find(name)
+    j = await amp_call("Core/GetPortSummaries", {}, i["id"])
+    return {"instanz": i["name"], "ports": [{"name": p.get("Name"), "port": p.get("Port"), "protokoll": {0: "TCP", 1: "UDP", 2: "TCP+UDP"}.get(p.get("Protocol"), p.get("Protocol")),
+                                              "offen": p.get("Listening"), "pflicht": p.get("IsFirewallTarget")}
+                                             for p in (j if isinstance(j, list) else []) if isinstance(p, dict)]}
+
+
+async def amp_spec(iid: str = "") -> dict:
+    hit = _amp_spec.get(iid)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    j = await amp_call("Core/GetAPISpec", {}, iid, timeout=60)
+    spec = j if isinstance(j, dict) else {}
+    _amp_spec[iid] = (time.time(), spec)
+    return spec
+
+
+async def amp_methods(suche: str = "", name: str = "") -> dict:
+    iid = (await amp_find(name))["id"] if name else ""
+    spec, q = await amp_spec(iid), _norm_de(str(suche or "")).split()
+    rows = []
+    for mod, meths in spec.items():
+        for m, d in (meths or {}).items() if isinstance(meths, dict) else []:
+            d = d if isinstance(d, dict) else {}
+            ps = ", ".join(f"{p.get('Name')}{'?' if p.get('Optional') else ''}: {p.get('TypeName')}" for p in d.get("Parameters") or [] if isinstance(p, dict))
+            line = f"{mod}/{m}({ps})" + (f" – {d.get('Description')}" if d.get("Description") else "")
+            if all(w in _norm_de(line) for w in q):
+                rows.append(line + ("" if _AMP_READ.search(m) else "  [ändert]"))
+    return {"bereich": "Instanz" if iid else "Panel", "anzahl": len(rows), "methoden": rows[:60],
+            "hinweis": "Aufruf mit amp_abfrage (nur lesen) oder amp_api (ändert)." + (" Mehr Treffer: genauer suchen." if len(rows) > 60 else "")}
+
+
+def _amp_short(j, limit: int = 6000):
+    s = _json.dumps(j, ensure_ascii=False, default=str)
+    return j if len(s) <= limit else {"gekuerzt": True, "auszug": s[:limit]}
+
+
+async def amp_raw(methode: str, argumente: dict | None, name: str = "", nur_lesen: bool = False):
+    m = _re.sub(r"^/?(?:API/)?", "", str(methode or "")).strip("/")
+    if "/" not in m:
+        raise AmpError("Methode als Modul/Methode angeben, z. B. Core/GetStatus. Liste: amp_methoden.")
+    if nur_lesen and not _AMP_READ.search(m.split("/", 1)[1]):
+        raise AmpError(f"{m} ändert etwas. Dafür amp_api benutzen.")
+    if m.lower() in ("core/login", "core/logout"):
+        raise AmpError("Anmelden macht Jarvis selbst.")
+    iid = ""
+    if name:
+        iid = (await amp_find(name))["id"]
+    args = argumente if isinstance(argumente, dict) else {}
+    res = await amp_call(m, args, iid, timeout=90)
+    if not _AMP_READ.search(m.split("/", 1)[1]):
+        event(f"AMP-API {m}{' @ ' + name if name else ''}")
+        _amp_cache["t"] = 0
+    return res
+
+
+# ---------------- Gelerntes ins Gehirn ----------------
+def _amp_learn(lst: list[dict]) -> None:
+    s = _secrets_load()
+    if not _flag(s, "amp_learn", True) or not lst:
+        return
+    host = _urlparse((_amp_conf(s) or {}).get("url", "")).hostname or "AMP"
+    parts = [f"{i['name']} ({i['modul']}{', das ist Jarvis selbst' if i['selbst'] else ''})" for i in lst[:40]]
+    txt = (f"Auf Svens AMP-Panel ({host}) gibt es diese Instanzen: " + "; ".join(parts) + ". Jarvis kann sie per Sprache, "
+           "über die AMP-Konsole (amp …) und im Fenster AMP steuern: starten, stoppen, neu starten, Konsole, Backups, Dateien, "
+           "Zeitpläne, Einstellungen.")
+    if fact_add(txt, "fakt", "AMP", "amp:instanzen", "ok", unique_ref=True):
+        for i in lst[:40]:
+            if i["adressen"]:
+                fact_add(f"AMP-Instanz {i['name']} ({i['modul']}) ist erreichbar unter: " + ", ".join(i["adressen"]) + ".", "fakt", "AMP",
+                         f"amp:adr:{i['id'] or i['name']}", "ok", unique_ref=True)
+        try:
+            _graph_cache["t"] = 0.0
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def amp_test() -> dict:
+    c = _amp_conf()
+    if not c:
+        return {"ok": False, "msg": "Bitte Panel-Adresse, Benutzer und Passwort eintragen."}
+    _amp_sess.clear()
+    try:
+        lst = await amp_instances(force=True)
+    except AmpError as exc:
+        return {"ok": False, "msg": str(exc)}
+    _amp_learn(lst)
+    me = next((i["name"] for i in lst if i["selbst"]), "")
+    return {"ok": True, "msg": f"Verbunden mit {c['url']}. {len(lst)} Instanz(en), {sum(i['laeuft'] for i in lst)} laufen."
+                              + (f" Jarvis selbst: {me}." if me else "")}
+
+
+_amp_prev_learn_once = learn_once
+
+
+async def learn_once() -> dict:  # noqa: F811 - AMP-Instanzen ins Gehirn
+    out = await _amp_prev_learn_once()
+    try:
+        if _amp_conf():
+            _amp_learn(await amp_instances(force=True))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Lernen] AMP: {exc}", flush=True)
+    return out
+
+
+# ---------------- Werkzeuge für den Agenten ----------------
+_AMPG = "AMP"
+_AIP = ("text", True, "Name der AMP-Instanz (wie im Panel, ungefähr reicht)")
+
+
+def _amp_tool(fn):
+    async def run(a, ctx):
+        try:
+            return await fn(a, ctx)
+        except AmpError as exc:
+            return {"fehler": str(exc)}
+    run.__name__ = fn.__name__
+    return run
+
+
+@_tool("amp_instanzen", "AMP-Panel: alle Instanzen (Spiele-/App-Server) mit Zustand (läuft/gestoppt …), CPU, RAM, Spielern, "
+       "Adressen. instanz angeben = nur diese, mit Details", {"instanz": ("text", False, "leer = alle")}, "lesen", group=_AMPG)
+@_amp_tool
+async def _t_amp_instanzen(a, ctx):
+    if a.get("instanz"):
+        i = await amp_find(a["instanz"])
+        return {"instanz": i}
+    lst = await amp_instances(force=True)
+    _amp_learn(lst)
+    return {"instanzen": [{k: v for k, v in i.items() if k in ("name", "modul", "zustand", "cpu", "ram_mb", "spieler", "selbst", "ziel")} for i in lst],
+            "laufen": sum(i["laeuft"] for i in lst), "gesamt": len(lst)}
+
+
+@_tool("amp_steuern", "AMP-Instanz steuern. aktion: start (startet Instanz + Server), stop, neustart, kill (hart beenden), "
+       "update (Server-Software aktualisieren, wie der Update-Knopf), upgrade (neue AMP-Version für die Instanz), schlafen, aufwecken, "
+       "instanz_starten, instanz_stoppen, instanz_neustart, sperren, entsperren. instanz='alle' geht für start/stop/upgrade. "
+       "Bei Jarvis selbst (stop/kill) erst nachfragen und dann selbst=true.",
+       {"instanz": _AIP, "aktion": ("text", True, "start, stop, neustart, kill, update …"), "selbst": ("text", False, "true = auch Jarvis selbst")},
+       "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_steuern(a, ctx):
+    return await amp_action(a["instanz"], a["aktion"], str(a.get("selbst") or "").lower() in ("true", "ja", "1"))
+
+
+@_tool("amp_konsole", "Konsole einer AMP-Instanz: ohne befehl die letzten Zeilen lesen, mit befehl einen Konsolen-Befehl senden "
+       "(z. B. 'say Hallo', 'list', 'save-all', 'whitelist add Name') und die Antwort lesen",
+       {"instanz": _AIP, "befehl": ("text", False, "leer = nur lesen"), "zeilen": ("ganz", False, "Standard 30")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_konsole(a, ctx):
+    return await amp_console(a["instanz"], a.get("befehl") or "", a.get("zeilen") or 30)
+
+
+@_tool("amp_backups", "Backups einer AMP-Instanz auflisten oder ein neues Backup erstellen. aktion: liste | erstellen (titel optional, fest=true: nie automatisch löschen)",
+       {"instanz": _AIP, "aktion": ("text", False, "liste oder erstellen"), "titel": ("text", False, ""), "fest": ("text", False, "true/false")},
+       "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_backups(a, ctx):
+    act = _norm_de(str(a.get("aktion") or "liste"))
+    if act not in ("liste", "list", "anzeigen", "erstellen", "neu", "machen", "anlegen", "sichern", "festhalten", "loslassen"):
+        return {"fehler": "Wiederherstellen/Löschen geht mit amp_backup_zurueck."}
+    return await amp_backup_do(a["instanz"], act, a.get("backup", ""), a.get("titel") or "", str(a.get("fest") or "").lower() in ("true", "ja", "1"))
+
+
+@_tool("amp_backup_zurueck", "Backup einer AMP-Instanz wiederherstellen (überschreibt aktuelle Dateien) oder löschen. "
+       "backup = Name, Zeit oder 'letztes'. aktion: wiederherstellen | loeschen",
+       {"instanz": _AIP, "aktion": ("text", True, "wiederherstellen oder loeschen"), "backup": ("text", False, "leer = letztes")}, "kritisch", group=_AMPG)
+@_amp_tool
+async def _t_amp_backup_zurueck(a, ctx):
+    return await amp_backup_do(a["instanz"], a["aktion"], a.get("backup") or "")
+
+
+@_tool("amp_dateien", "Dateien einer AMP-Instanz: Ordner auflisten (pfad = Ordner) oder eine Textdatei lesen (lesen=true, pfad = Datei, "
+       "z. B. server.properties)", {"instanz": _AIP, "pfad": ("text", False, "leer = Hauptordner"), "lesen": ("text", False, "true = Datei lesen")},
+       "lesen", group=_AMPG)
+@_amp_tool
+async def _t_amp_dateien(a, ctx):
+    if str(a.get("lesen") or "").lower() in ("true", "ja", "1"):
+        r = await amp_file_read(a["instanz"], a.get("pfad") or "", 120_000)
+        if len(r.get("inhalt", "")) > 12000:
+            r["inhalt"] = r["inhalt"][:12000] + "\n… (gekürzt)"
+        return r
+    i, lst = await amp_files(a["instanz"], a.get("pfad") or "")
+    return {"instanz": i["name"], "ordner": "/" + _amp_path(a.get("pfad") or ""),
+            "eintraege": [f"{'[Ordner] ' if f['ordner'] else ''}{f['name']}{(' (' + f['groesse'] + ')') if f['groesse'] else ''}" for f in lst[:200]]}
+
+
+@_tool("amp_datei_aendern", "Datei einer AMP-Instanz ändern. aktion: schreiben (ganzer neuer inhalt), loeschen (in den Papierkorb), umbenennen (neu), "
+       "ordner (anlegen), herunterladen (url in Ordner pfad), entpacken (Archiv pfad, Ziel neu). Zum Ändern einer Zeile: erst mit amp_dateien lesen, "
+       "dann den ganzen Inhalt schreiben.",
+       {"instanz": _AIP, "aktion": ("text", True, ""), "pfad": ("text", True, ""), "inhalt": ("text", False, ""), "neu": ("text", False, ""),
+        "url": ("text", False, "")}, "kritisch", group=_AMPG)
+@_amp_tool
+async def _t_amp_datei_aendern(a, ctx):
+    return await amp_file_do(a["instanz"], a["aktion"], a["pfad"], a.get("inhalt") or "", a.get("neu") or "", a.get("url") or "")
+
+
+@_tool("amp_zeitplan", "Zeitplan einer AMP-Instanz (geplante Neustarts, Backups …): ohne eintrag auflisten; mit eintrag aktion ausfuehren (jetzt laufen lassen), an oder aus",
+       {"instanz": _AIP, "eintrag": ("text", False, ""), "aktion": ("text", False, "ausfuehren, an oder aus")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_zeitplan(a, ctx):
+    if not a.get("eintrag"):
+        i, lst = await amp_schedule(a["instanz"])
+        return {"instanz": i["name"], "eintraege": lst}
+    return await amp_schedule_do(a["instanz"], a["eintrag"], a.get("aktion") or "ausfuehren")
+
+
+@_tool("amp_einstellungen", "Einstellungen einer AMP-Instanz (Spieleranzahl, Port, Weltname, Auto-Start, Speicher …): suche = finden und aktuelle Werte "
+       "lesen; mit einstellung + wert ändern (Name oder Node aus der Suche)",
+       {"instanz": _AIP, "suche": ("text", False, ""), "einstellung": ("text", False, ""), "wert": ("text", False, "")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_einstellungen(a, ctx):
+    if a.get("einstellung") and a.get("wert") is not None and str(a.get("wert")) != "":
+        return await amp_setting_set(a["instanz"], a["einstellung"], a["wert"])
+    i, lst = await amp_settings(a["instanz"], a.get("suche") or a.get("einstellung") or "")
+    return {"instanz": i["name"], "anzahl": len(lst), "einstellungen": [{k: v for k, v in s.items() if v not in (None, "", False)} for s in lst[:40]]}
+
+
+@_tool("amp_panel", "Das AMP-Panel selbst. was: status (AMP-Version, Update verfügbar, CPU/RAM des Servers), benutzer, sitzungen (wer ist angemeldet), "
+       "protokoll (Audit-Log), ziele (Server/Hosts), ports (instanz nötig)",
+       {"was": ("text", False, "Standard status"), "instanz": ("text", False, "nur für ports")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_panel(a, ctx):
+    w = _norm_de(str(a.get("was") or "status")).strip()
+    if w in ("amp update", "amp_update", "upgrade", "aktualisieren"):
+        return {"fehler": "AMP selbst aktualisieren: amp_api mit Core/UpgradeAMP (fragt vorher nach)."}
+    if w == "ports":
+        return await amp_ports(a.get("instanz") or "")
+    return await amp_panel_info(w)
+
+
+@_tool("amp_methoden", "Alle AMP-API-Methoden durchsuchen (live aus dem Panel, z. B. für Spieler kicken, Whitelist, Plugins, Instanz anlegen). "
+       "instanz angeben = Methoden dieser Instanz (z. B. MinecraftModule)", {"suche": ("text", False, "Stichwort, z. B. whitelist, kick, create"),
+                                                                             "instanz": ("text", False, "")}, "lesen", group=_AMPG)
+@_amp_tool
+async def _t_amp_methoden(a, ctx):
+    return await amp_methods(a.get("suche") or "", a.get("instanz") or "")
+
+
+@_tool("amp_abfrage", "Beliebige LESENDE AMP-API-Methode aufrufen (Get…, Read…, Calculate…). methode = Modul/Methode, argumente = Objekt",
+       {"methode": ("text", True, "z. B. Core/GetStatus"), "argumente": ("objekt", False, ""), "instanz": ("text", False, "leer = Panel")}, "lesen", group=_AMPG)
+@_amp_tool
+async def _t_amp_abfrage(a, ctx):
+    return {"ergebnis": _amp_short(await amp_raw(a["methode"], a.get("argumente"), a.get("instanz") or "", nur_lesen=True))}
+
+
+@_tool("amp_api", "Beliebige AMP-API-Methode aufrufen, auch ändernde (Instanz anlegen/löschen, Spieler kicken, Benutzer, Rollen …). "
+       "Erst mit amp_methoden die genaue Methode und Parameter nachsehen. methode = Modul/Methode, argumente = Objekt",
+       {"methode": ("text", True, ""), "argumente": ("objekt", False, ""), "instanz": ("text", False, "leer = Panel")}, "kritisch", group=_AMPG)
+@_amp_tool
+async def _t_amp_api(a, ctx):
+    return {"ok": True, "ergebnis": _amp_short(await amp_raw(a["methode"], a.get("argumente"), a.get("instanz") or ""))}
+
+
+@_tool("amp_zeigen", "Das AMP-Fenster öffnen (nur wenn der Nutzer es sehen will), optional bei einer Instanz und einem Reiter "
+       "(konsole, backups, dateien, zeitplan, einstellungen, panel)", {"instanz": ("text", False, ""), "reiter": ("text", False, "")}, "lesen", group=_AMPG)
+@_amp_tool
+async def _t_amp_zeigen(a, ctx):
+    iid = (await amp_find(a["instanz"]))["id"] if a.get("instanz") else ""
+    return {"ok": True, "_client": {"amp": {"inst": iid, "tab": str(a.get("reiter") or "")}}}
+
+
+# ---------------- Schnittstellen für das Fenster ----------------
+def _amp_json(fn):
+    import functools as _ft
+
+    @_ft.wraps(fn)
+    async def run(*args, **kw):
+        try:
+            return JSONResponse(await fn(*args, **kw), headers={"Cache-Control": "no-store"})
+        except AmpError as exc:
+            return JSONResponse({"fehler": str(exc)}, headers={"Cache-Control": "no-store"})
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"fehler": f"{type(exc).__name__}: {str(exc)[:200]}"}, headers={"Cache-Control": "no-store"})
+    return run
+
+
+async def _amp_body(request: Request) -> dict:
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+@app.get("/j/amp")
+@_amp_json
+async def amp_status_ep(force: int = 0):
+    c = _amp_conf()
+    if not c:
+        return {"conf": False}
+    try:
+        lst = await amp_instances(force=bool(force))
+    except AmpError as exc:
+        return {"conf": True, "fehler": str(exc), "url": c["url"]}
+    return {"conf": True, "url": c["url"], "user": c["user"], "ads": _amp_cache.get("ads", True), "instanzen": lst}
+
+
+@app.get("/j/amp/panel")
+@_amp_json
+async def amp_panel_ep(was: str = "status"):
+    return await amp_panel_info(was)
+
+
+@app.post("/j/amp/aktion")
+@_amp_json
+async def amp_action_ep(request: Request):
+    d = await _amp_body(request)
+    return await amp_action(str(d.get("inst") or ""), str(d.get("aktion") or ""), bool(d.get("selbst")))
+
+
+@app.get("/j/amp/konsole")
+@_amp_json
+async def amp_console_get(inst: str, after: int = 0):
+    i = await amp_find(inst)
+    b = await amp_console_pull(i["id"])
+    st = b.get("status") or {}
+    met = st.get("Metrics") or {}
+    cpu, ram, us = _amp_metric(met, "CPU Usage"), _amp_metric(met, "Memory Usage"), _amp_metric(met, "Active Users", "Players")
+    return {"lines": [x for x in b["lines"] if x["n"] > after][-400:], "seq": b["seq"], "zustand": AMP_STATES.get(st.get("State"), i["zustand"]),
+            "app": st.get("State"), "uptime": st.get("Uptime"), "cpu": (cpu or {}).get("Percent"), "ram_mb": (ram or {}).get("RawValue"),
+            "spieler": (us or {}).get("RawValue"), "spieler_max": (us or {}).get("MaxValue")}
+
+
+@app.post("/j/amp/konsole")
+@_amp_json
+async def amp_console_post(request: Request):
+    d = await _amp_body(request)
+    i = await amp_find(str(d.get("inst") or ""))
+    cmd = str(d.get("befehl") or "").strip()
+    if not cmd:
+        return {"fehler": "Befehl fehlt."}
+    await amp_call("Core/SendConsoleMessage", {"message": cmd[:2000]}, i["id"])
+    event(f"AMP-Konsole {i['name']}: {cmd[:120]}")
+    return {"ok": True}
+
+
+@app.get("/j/amp/backups")
+@_amp_json
+async def amp_backups_get(inst: str):
+    i, lst = await amp_backups(inst)
+    return {"instanz": i["name"], "backups": lst}
+
+
+@app.post("/j/amp/backups")
+@_amp_json
+async def amp_backups_post(request: Request):
+    d = await _amp_body(request)
+    return await amp_backup_do(str(d.get("inst") or ""), str(d.get("aktion") or ""), str(d.get("id") or ""), str(d.get("titel") or ""), bool(d.get("fest")))
+
+
+@app.get("/j/amp/dateien")
+@_amp_json
+async def amp_files_get(inst: str, dir: str = ""):  # noqa: A002
+    i, lst = await amp_files(inst, dir)
+    return {"instanz": i["name"], "dir": _amp_path(dir), "eintraege": lst}
+
+
+@app.get("/j/amp/datei")
+@_amp_json
+async def amp_file_get(inst: str, pfad: str):
+    return await amp_file_read(inst, pfad, 2_000_000)
+
+
+@app.post("/j/amp/datei")
+@_amp_json
+async def amp_file_post(request: Request):
+    d = await _amp_body(request)
+    return await amp_file_do(str(d.get("inst") or ""), str(d.get("aktion") or ""), str(d.get("pfad") or ""), str(d.get("inhalt") or ""),
+                             str(d.get("neu") or ""), str(d.get("url") or ""))
+
+
+@app.get("/j/amp/zeitplan")
+@_amp_json
+async def amp_schedule_get(inst: str):
+    i, lst = await amp_schedule(inst)
+    return {"instanz": i["name"], "eintraege": lst}
+
+
+@app.post("/j/amp/zeitplan")
+@_amp_json
+async def amp_schedule_post(request: Request):
+    d = await _amp_body(request)
+    return await amp_schedule_do(str(d.get("inst") or ""), str(d.get("id") or ""), str(d.get("aktion") or "ausfuehren"))
+
+
+@app.get("/j/amp/einstellungen")
+@_amp_json
+async def amp_settings_get(inst: str, q: str = ""):
+    i, lst = await amp_settings(inst, q)
+    return {"instanz": i["name"], "einstellungen": lst[:400], "anzahl": len(lst)}
+
+
+@app.post("/j/amp/einstellungen")
+@_amp_json
+async def amp_settings_post(request: Request):
+    d = await _amp_body(request)
+    return await amp_setting_set(str(d.get("inst") or ""), str(d.get("node") or ""), d.get("wert"))
+
+
+@app.get("/j/amp/ports")
+@_amp_json
+async def amp_ports_get(inst: str):
+    return await amp_ports(inst)
+
+
+@app.get("/j/amp/methoden")
+@_amp_json
+async def amp_methods_get(q: str = "", inst: str = ""):
+    return await amp_methods(q, inst)
+
+
+@app.post("/j/amp/api")
+@_amp_json
+async def amp_api_post(request: Request):
+    d = await _amp_body(request)
+    args = d.get("args")
+    if isinstance(args, str):
+        try:
+            args = _json.loads(args or "{}")
+        except ValueError:
+            return {"fehler": "Argumente sind kein gültiges JSON."}
+    return {"ok": True, "ergebnis": await amp_raw(str(d.get("methode") or ""), args, str(d.get("inst") or ""))}
+
+
+# ---------------- AMP-Konsole der Jarvis-Instanz: "amp …" ----------------
+AMP_CONSOLE_HELP = ("AMP-Befehle: amp liste | amp status <instanz> | amp start|stop|neustart|kill|update <instanz> | "
+                    "amp konsole <instanz> <befehl> | amp log <instanz> | amp backup <instanz> | amp backups <instanz> | "
+                    "amp panel | amp methoden <suche> | amp api <Modul/Methode> [json] | amp <frei formuliert>")
+
+
+async def amp_console_cmd(rest: str) -> str:
+    p = rest.strip().split(None, 2)
+    if not p or p[0].lower() in ("hilfe", "help", "?"):
+        return AMP_CONSOLE_HELP
+    cmd, a1, a2 = p[0].lower(), (p[1] if len(p) > 1 else ""), (p[2] if len(p) > 2 else "")
+    try:
+        if cmd in ("liste", "list", "instanzen", "ls"):
+            lst = await amp_instances(force=True)
+            return "AMP-Instanzen:\n" + "\n".join(f"  {'●' if i['laeuft'] else '○'} {i['name']} ({i['modul']}): {i['zustand']}"
+                                                  + (f", CPU {i['cpu']} %" if i['cpu'] is not None else "") + (f", {i['ram_mb']} MB" if i['ram_mb'] else "")
+                                                  + (" [Jarvis]" if i['selbst'] else "") for i in lst)
+        if cmd == "status":
+            i = await amp_find((a1 + " " + a2).strip())
+            return (f"{i['name']} ({i['modul']}): {i['zustand']}" + (f", CPU {i['cpu']} %" if i["cpu"] is not None else "")
+                    + (f", RAM {i['ram_mb']} MB" if i["ram_mb"] else "") + (f", Spieler {i['spieler']}/{i['spieler_max']}" if i["spieler"] is not None else "")
+                    + ("\n  " + "\n  ".join(i["adressen"]) if i["adressen"] else ""))
+        if cmd in ("konsole", "console", "cmd", "befehl", "send"):
+            if not a2:
+                return "So: amp konsole <instanz> <befehl>"
+            r = await amp_console(a1, a2)
+            return f"{r['instanz']} > {a2}\n{r['antwort']}"
+        if cmd in ("log", "ausgabe", "tail"):
+            r = await amp_console((a1 + " " + a2).strip() if not a2.isdigit() else a1, "", int(a2) if a2.isdigit() else 25)
+            return f"{r['instanz']}:\n{r['konsole']}"
+        if cmd == "backup":
+            return (await amp_backup_do((a1 + " " + a2).strip(), "erstellen"))["meldung"]
+        if cmd == "backups":
+            r = await amp_backup_do((a1 + " " + a2).strip(), "liste")
+            return f"Backups von {r['instanz']}:\n" + ("\n".join(f"  {b['zeit']}  {b['name']}  {b['groesse']}" for b in r["backups"][:20]) or "  keine")
+        if cmd == "panel":
+            r = await amp_panel_info("status")
+            return (f"AMP {r.get('amp_version') or '?'}" + (f", Update auf {r.get('neue_version')} verfügbar" if r.get("update_da") else "")
+                    + f", {r.get('laufen')}/{r.get('instanzen')} Instanzen laufen" + (f", CPU {r['cpu']} %" if r.get("cpu") is not None else "")
+                    + (f", RAM {r['ram']} %" if r.get("ram") is not None else ""))
+        if cmd in ("methoden", "methods", "spec"):
+            r = await amp_methods((a1 + " " + a2).strip())
+            return f"{r['anzahl']} Methoden:\n  " + "\n  ".join(r["methoden"][:40])
+        if cmd == "api":
+            args: dict = {}
+            inst = ""
+            if a2:
+                m = _re.match(r"^(\{.*\})\s*(?:@\s*(.+))?$", a2.strip(), _re.S)
+                if m:
+                    args, inst = _json.loads(m.group(1)), (m.group(2) or "").strip()
+                elif a2.strip().startswith("@"):
+                    inst = a2.strip()[1:].strip()
+            res = await amp_raw(a1, args, inst)
+            return f"{a1}: " + _json.dumps(res, ensure_ascii=False, default=str)[:3000]
+        act = _AMP_ACTS.get(cmd) or _AMP_ACTS.get(_norm_de(cmd))
+        if act:
+            name = (a1 + " " + a2).strip()
+            selbst = name.endswith(" --selbst")
+            r = await amp_action(name.replace(" --selbst", ""), cmd, selbst)
+            return r.get("meldung") or r.get("fehler") or "ok"
+    except AmpError as exc:
+        return f"AMP: {exc}"
+    except ValueError as exc:
+        return f"AMP: {exc}"
+    r = await amp_nl(rest, force=True)
+    return r or ("Nicht verstanden. " + AMP_CONSOLE_HELP)
+
+
+def _amp_console_run(rest: str) -> None:
+    async def go():
+        async with _amp_locks.setdefault("console-cmd", asyncio.Lock()):  # Befehle der Reihe nach, Ausgaben nicht gemischt
+            try:
+                out = await amp_console_cmd(rest)
+            except Exception as exc:  # noqa: BLE001
+                out = f"AMP: Fehler: {exc}"
+            for ln in str(out).splitlines() or [""]:
+                event(ln)
+    try:
+        asyncio.get_running_loop().create_task(go())
+    except RuntimeError:
+        pass
+
+
+_amp_prev_console_command = console_command
+CONSOLE_HELP = CONSOLE_HELP + " | amp hilfe (AMP-Panel steuern)"
+
+
+def console_command(line: str) -> str:  # noqa: F811 - "amp …" in der AMP-Konsole von Jarvis
+    s = line.strip()
+    if _re.match(r"(?i)^/?amp\b", s):
+        _amp_console_run(_re.sub(r"(?i)^/?amp\b\s*", "", s))
+        return ""
+    return _amp_prev_console_command(line)
+
+
+# ---------------- Sprache/Chat ohne Fenster ----------------
+_AMP_N = r"(?:(?:den|die|das|meinen|meine|mein)\s+)?(?:amp[- ]?)?(?:instanz\s+|server\s+)?([\wäöüÄÖÜß .\-]{2,40}?)(?:[- ]?(?:server|instanz))?"
+_AMP_RX = [
+    ("list", _re.compile(r"^(?:welche|was\s+für|wie\s*viele)\s+(?:amp[- ]?)?(?:instanzen|server|gameserver|spieleserver)\s+(?:laufen|gibt\s+es|sind\s+(?:an|online)|habe\s+ich|hab\s+ich)"
+                         r"|^(?:amp[- ]?)?(?:instanzen|status)\s+(?:im\s+)?amp$|^amp[- ]?(?:status|übersicht|uebersicht|instanzen)$|^wie\s+geht\s+es\s+(?:dem\s+)?amp$", _re.I)),
+    ("restart", _re.compile(r"^(?:starte|start|fahre?)\s+" + _AMP_N + r"\s+neu$|^(?:neustart|restart|neu\s*starten)\s+(?:von\s+)?" + _AMP_N + r"$", _re.I)),
+    ("start", _re.compile(r"^(?:starte|start)\s+" + _AMP_N + r"$|^(?:fahre?|schalte|mach)\s+" + _AMP_N + r"\s+(?:hoch|an|ein)$", _re.I)),
+    ("stop", _re.compile(r"^(?:stoppe|stopp|stop|beende)\s+" + _AMP_N + r"$|^(?:fahre?|schalte|mach)\s+" + _AMP_N + r"\s+(?:runter|herunter|aus|ab)$", _re.I)),
+    ("update", _re.compile(r"^(?:update|aktualisiere|updatee?)\s+" + _AMP_N + r"$", _re.I)),
+    ("kill", _re.compile(r"^(?:kill|kille|töte|toete|schieß|schiess)\s+" + _AMP_N + r"(?:\s+ab)?$", _re.I)),
+    ("backup", _re.compile(r"^(?:mach|mache|erstelle|leg)\s+(?:ein(?:en)?\s+|mal\s+ein(?:en)?\s+)?(?:backup|sicherung)\s+(?:von|vom|für|fuer)\s+" + _AMP_N + r"(?:\s+an)?$"
+                           r"|^(?:sichere|backup)\s+" + _AMP_N + r"$", _re.I)),
+    ("status", _re.compile(r"^(?:läuft|laeuft|lauft)\s+" + _AMP_N + r"(?:\s+(?:noch|gerade|schon))?$|^(?:wie\s+(?:läuft|laeuft|geht\s+es)|status\s+(?:von|vom))\s+" + _AMP_N + r"$"
+                           r"|^wie\s+viele\s+spieler\s+(?:sind|spielen)\s+(?:auf|in)\s+" + _AMP_N + r"(?:\s+(?:online|gerade))?$", _re.I)),
+    ("cmd", _re.compile(r"^(?:schick|schicke|sende|send|gib|schreib|schreibe|tippe?)\s+(?:an|in|auf)\s+(?:die\s+)?(?:konsole|console)\s+(?:von|vom|des|der)?\s*" + _AMP_N + r"\s*[:,]\s*(.+)$"
+                        r"|^(?:konsole|console)\s+(?:von\s+)?" + _AMP_N + r"\s*:\s*(.+)$", _re.I)),
+    ("log", _re.compile(r"^(?:was\s+steht|was\s+sagt|lies|zeig\w*)\s+(?:mir\s+)?(?:in\s+)?(?:der|die)\s+(?:konsole|console|log)\s+(?:von|vom|des)\s+" + _AMP_N + r"$", _re.I)),
+    ("open", _re.compile(r"^(?:öffne|oeffne|zeig\w*)\s+(?:mir\s+)?(?:das\s+)?(?:amp|amp[- ]panel|amp[- ]fenster|amp[- ]steuerung)(?:\s+fenster)?$", _re.I)),
+]
+
+
+async def amp_nl(text: str, force: bool = False) -> str | dict | None:
+    """Sprachbefehl erkennen. force: kam aus 'amp …' (Konsole), dann sind Namen weniger streng."""
+    t = _re.sub(r"^\W*(?:jarvis\W+)?(?:bitte\s+|kannst\s+du\s+|mal\s+)*", "", (text or "").strip(), flags=_re.I).rstrip(" .!?")
+    t = _re.sub(r"\s+(?:bitte|mal|jetzt|sofort)$", "", t, flags=_re.I)
+    for kind, rx in _AMP_RX:
+        m = rx.match(t)
+        if not m:
+            continue
+        g = [x for x in m.groups() if x]
+        name = _re.sub(r"(?i)\s+wirklich$", "", g[0].strip(" .")) if g else ""
+        if kind == "open":
+            return {"say": "Ich öffne die AMP-Steuerung.", "amp": {"inst": ""}}
+        if kind == "list":
+            lst = await amp_instances(force=True)
+            if not lst:
+                return "Im AMP-Panel gibt es keine Instanzen."
+            on = [i for i in lst if i["laeuft"]]
+            off = [i for i in lst if not i["laeuft"]]
+            s = (f"{len(on)} von {len(lst)} AMP-Instanzen laufen" + (": " + ", ".join(i["name"] for i in on) if on else "") + ".")
+            if off:
+                s += " Aus: " + ", ".join(f"{i['name']} ({i['zustand']})" for i in off[:8]) + "."
+            return s
+        explicit = force or bool(_re.search(r"\bamp\b|\binstanz", t, _re.I))
+        try:
+            lst = await amp_instances()
+        except AmpError:
+            if explicit:
+                raise
+            return None
+        i, _c = amp_pick(name, lst, strict=not explicit)
+        if not i:
+            if explicit:
+                await amp_find(name)  # sagt, was es gibt
+            return None  # kein AMP-Name: andere Befehle ("starte Netflix") nicht abfangen
+        if kind in ("start", "stop", "restart", "update", "kill"):
+            if kind in ("stop", "kill") and i["selbst"]:
+                return (f"„{i['name']}“ bin ich selbst. Wenn ich wirklich aus soll, sag „Stoppe {i['name']} wirklich“ "
+                        "oder stoppe mich in AMP.") if "wirklich" not in t.lower() else (await amp_action(i["id"], kind, True))["meldung"]
+            r = await amp_action(i["id"], kind)
+            return r.get("meldung") or r.get("fehler") or "Erledigt."
+        if kind == "backup":
+            return (await amp_backup_do(i["id"], "erstellen"))["meldung"]
+        if kind == "status":
+            if not explicit and any(_amp_key(name) and _amp_key(name) in _amp_key(_sys_label(x)) for x in _sys_list()):
+                return None  # "Läuft ChallengeMe?" bleibt bei der Überwachung (Website, HiDrive, AMP zusammen)
+            s = f"{i['name']}: {i['zustand']}"
+            if i["spieler"] is not None:
+                s += f", {i['spieler']} von {i['spieler_max']} Spielern online"
+            if i["cpu"] is not None and i["instanz_an"]:
+                s += f", CPU {i['cpu']} Prozent"
+            if i["ram_mb"]:
+                s += f", {i['ram_mb']} MB RAM"
+            return s + "."
+        if kind == "cmd":
+            r = await amp_console(i["id"], g[1].strip() if len(g) > 1 else "")
+            return f"An {r['instanz']} gesendet: {r.get('befehl', '')}.\n{r.get('antwort', '')}"
+        if kind == "log":
+            r = await amp_console(i["id"], "", 15)
+            return {"say": f"Die letzten Zeilen von {i['name']} stehen im Chat.", "display": f"**{i['name']}**\n```\n{r['konsole']}\n```"}
+    return None
+
+
+_amp_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - AMP per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _amp_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 160 and _amp_conf():
+        try:
+            r = await amp_nl(t)
+            if r:
+                if isinstance(r, dict):
+                    out = {"handled": True, "say": r.get("say", ""), "display": r.get("display") or r.get("say", "")}
+                    if r.get("amp") is not None:
+                        out["amp"] = r["amp"]
+                    return out
+                return {"handled": True, "say": r, "display": r}
+        except AmpError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"AMP per Sprache: {exc}", flush=True)
+    return await _amp_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _amp_con_gc() -> None:
+    async def loop():
+        while True:
+            await asyncio.sleep(300)
+            for k in [k for k, b in _amp_con.items() if time.time() - b.get("used", 0) > 1800]:
+                _amp_con.pop(k, None)
+    if not IS_PC:
+        asyncio.create_task(loop())
 
 
 # Seiten, die nach der Weltblick-Auffangseite angelegt wurden (Filme & Serien, WeatherNow …), davor einsortieren,
