@@ -1,0 +1,67 @@
+# PC-Client (HUD) muss nach jedem Update starten: am PC (JARVIS_BACKEND gesetzt) und auf dem Server.
+# Hintergrund: am 09./11.12.2026 brach der HUD-Server am PC beim Start ab ("no such table: kv"),
+# das Auto-Update konnte sich danach nicht mehr selbst reparieren.
+name: PC-Client Starttest
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: Start (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pakete wie am PC
+        run: python -m pip install fastapi uvicorn httpx psutil numpy faster-whisper python-multipart
+      - name: HUD startet im PC-Betrieb und im Server-Betrieb
+        run: python tests/hud_start_test.py beide
+      - name: Auto-Update mit Rollback (kaputtes und gutes Update)
+        run: python tests/update_rollback_test.py
+      - name: Starter-Skript ohne Syntaxfehler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($f in 'client/start-jarvis-remote.ps1', 'client/install-shortcuts.ps1', 'server/hud/assets/jarvis-mini.ps1') {
+            $t = $null; $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$t, [ref]$e)
+            if ($e) { $e | ForEach-Object { Write-Host "$f : $_" }; exit 1 }
+            Write-Host "$f OK"
+          }
+
+  gegenprobe:
+    # Beweist, dass der Test den Fehler wirklich findet: der Stand f68d186 (vor der Korrektur) muss durchfallen.
+    name: Gegenprobe (alter Stand f68d186 muss rot sein)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pakete wie am PC
+        run: python -m pip install fastapi uvicorn httpx psutil numpy faster-whisper python-multipart
+      - name: Alter Stand faellt im PC-Betrieb durch
+        run: |
+          git show f68d186:server/hud/hud_server.py > "$RUNNER_TEMP/hud_alt.py"
+          if python tests/hud_start_test.py pc "$RUNNER_TEMP/hud_alt.py"; then
+            echo "::error::Der Test hat den bekannten Fehler (no such table: kv) NICHT gefunden"
+            exit 1
+          fi
+          echo "Erwartet: alter Stand ist rot, der Test erkennt den Fehler."

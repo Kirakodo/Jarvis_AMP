@@ -803,8 +803,15 @@ In `%USERPROFILE%\.openjarvis\`:
 
 - `hud\hud_server.py` durch `server/hud/hud_server.py` aus diesem Repo ersetzen.
 - Ordner `server/hud/assets/` nach `hud\assets\` kopieren und `server/hud/index.html` nach `hud\` (Logo, Schriften, neuer Look, Gehirn).
-- `launcher\start-jarvis-remote.ps1` aus `client/` ablegen.
-- Icon für die Verknüpfung: Rechtsklick auf **Jarvis HUD** → **Eigenschaften** → **Anderes Symbol…** → `client/jarvis.ico` wählen.
+- `launcher\start-jarvis-remote.ps1`, `launcher\install-shortcuts.ps1` und `launcher\jarvis.ico` aus `client/` ablegen.
+- Verknüpfung anlegen (ohne sichtbares Fenster, mit Icon): in PowerShell
+  `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.openjarvis\launcher\install-shortcuts.ps1"`
+  (mit `-Autostart` zusätzlich im Autostart). Die Verknüpfung startet den Starter so:
+  Ziel `%SystemRoot%\System32\conhost.exe`, Argumente
+  `--headless "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%USERPROFILE%\.openjarvis\launcher\start-jarvis-remote.ps1"`.
+  Alte Verknüpfungen (direkt `powershell.exe`) stellt der Starter beim nächsten Start selbst um.
+- Python (die `.venv` in `%USERPROFILE%\OpenJarvis`) gehört nach `%USERPROFILE%\…`, **nicht** nach AppData,
+  siehe [PC-Client: Fehlerbehebung](#pc-client-fehlerbehebung).
 - `remote.json` mit den Werten aus der AMP-Konsole (Adresse und Fingerabdruck kopieren):
   ```
   { "url": "https://jarvis.example.com:8765", "password": "dein HUD-Passwort", "fingerprint": "AB:12:…" }
@@ -1074,10 +1081,50 @@ App-Symbole, Schriften und die Anmeldeseite.
   Ist sie leer, nimmt der Server sein Standard-Modell.
 - Keine Reaktion? Im HUD **F12 → Konsole**: Zeilen mit `[wake]` zeigen Lautstärke, erkannten Text und ob das Wachwort erkannt wurde.
 
+### PC-Client: Fehlerbehebung
+
+Alle Dateien liegen in `%USERPROFILE%\.openjarvis\`.
+
+| Datei | Inhalt |
+|---|---|
+| `launcher\launcher.log` | Ablauf von Starter und Updates: Start, Update, Sicherung, Rollback, Fehlerseite (nie Passwörter) |
+| `hud\hud-err.log` | Fehlerausgabe des HUD-Servers (Start über den Starter). Ein Startfehler steht hier als `Traceback` |
+| `hud\hud-update.log` | Ausgabe der neuen Version beim Start nach einem Update |
+| `hud\hud-out.log` | normale Ausgabe, auch Zeilen `[start] Startroutine … fehlgeschlagen` |
+
+**Rollback nach einem kaputten Update (läuft von selbst):**
+
+1. Vor dem Update sichert das HUD `hud_server.py`, `index.html`, `assets\`, Starter, Icon, `tts_server.py` und `VERSION`
+   nach `hud\.backup\<alter Stand>-<Datum>\` (die letzten 3 bleiben).
+2. Ein Wächter aus der Sicherung (also alter Code) startet die neue Version und wartet bis 60 s auf die Marke `hud\update-ok`.
+   Die schreibt die neue Version erst, wenn `/stats` wirklich antwortet.
+3. Fehlt die Marke oder stürzt die neue Version ab: Sicherung zurück, `VERSION` zurück, alte Version neu starten.
+   Der kaputte Stand steht in `hud\update-bad.txt` und wird nie wieder automatisch installiert, erst ein neuerer.
+4. Zusätzlich prüft der Starter beim Öffnen: Kommt `http://127.0.0.1:8765/stats` nicht hoch und steht ein Startfehler im Log,
+   spielt er die letzte Sicherung zurück und versucht es einmal neu. Klappt auch das nicht, zeigt das Fenster eine
+   Fehlerseite mit den letzten Zeilen aus dem Log statt „Verbindung verweigert“. Fällt der HUD-Dienst später weg,
+   startet der Starter ihn neu (höchstens 3-mal).
+
+**Von Hand zurück:** Jarvis schließen, in `hud\.backup\latest.txt` steht die letzte Sicherung. Deren `manifest.json`
+listet jede Datei (`src` in der Sicherung → `dest`). Einfacher: Jarvis neu starten, der Starter macht das selbst.
+
+**Automatische Updates aus:** Datei `hud\autoupdate.flag` mit Inhalt `0` (oder Schalter **Einstellungen → Updates**).
+`1` oder Datei löschen = wieder an. Ein bestimmter Stand soll doch wieder automatisch kommen: seine Zeile aus `hud\update-bad.txt` löschen.
+
+**„No Python at …“ / Python in AppData:** Wird der Client aus einer MSIX-App heraus installiert (z. B. aus der Claude-Desktop-App),
+leitet Windows Schreibzugriffe auf `%APPDATA%` und `%LOCALAPPDATA%` in einen privaten Ordner dieser App um. Ein dort
+installiertes Python sieht ein normaler Klick auf die Verknüpfung nicht. Python deshalb nach `%USERPROFILE%\…` installieren
+(z. B. `%USERPROFILE%\Python312`), nicht nach AppData, und die `.venv` damit neu anlegen.
+
+**Sichtbares Terminal-Fenster „Jarvis HUD“:** Die Verknüpfung startet noch `powershell.exe` direkt. Einmal über die
+Verknüpfung starten (der Starter stellt sie um) oder `launcher\install-shortcuts.ps1` ausführen.
+
 ### Autostart (PC)
 
-**Einstellungen → Anzeige → Mit Windows starten**: legt `Jarvis HUD.cmd` in den Windows-Autostart-Ordner
-(startet `launcher\start-jarvis-remote.ps1`). Haken raus entfernt die Datei wieder. Nur am PC sichtbar.
+**Einstellungen → Anzeige → Mit Windows starten**: legt die Verknüpfung `Jarvis HUD.lnk` in den Windows-Autostart-Ordner
+(startet `launcher\start-jarvis-remote.ps1` über `conhost.exe --headless`, also ohne Konsolenfenster, auch wenn
+Windows Terminal die Standardkonsole ist). Ein alter Autostart `Jarvis HUD.cmd` wird dabei ersetzt.
+Haken raus entfernt die Verknüpfung wieder. Nur am PC sichtbar.
 
 ### Updates
 
@@ -1087,6 +1134,8 @@ App-Symbole, Schriften und die Anmeldeseite.
 - **PC automatisch:** Der Schalter **Einstellungen → Updates → Updates am PC automatisch installieren** ist an.
   Das HUD prüft dann alle 30 Minuten und installiert ein Update selbst, aber nur, wenn 5 Minuten lang keine Eingabe kam.
   Ausschalten mit dem Schalter. Abstand ändern: `JARVIS_AUTOUPDATE_MINUTES`.
+- **PC ausfallsicher:** Vor jedem Update sichert das HUD die alten Dateien. Startet die neue Version nicht
+  innerhalb von 60 Sekunden, kommt automatisch die alte zurück, siehe [PC-Client: Fehlerbehebung](#pc-client-fehlerbehebung).
 - **Server automatisch (Standard: an):** Die AMP-Instanz aktualisiert sich im Hintergrund selbst.
   Das HUD prüft alle 30 Minuten. Gibt es einen neuen Stand und wird Jarvis gerade nicht benutzt
   (10 Minuten kein Gespräch, keine Gedanken, keine Werkstatt), dann stoppt Jarvis kurz, lädt den neuen Stand,
