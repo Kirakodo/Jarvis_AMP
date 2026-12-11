@@ -48,6 +48,8 @@ public class BackgroundService extends Service {
     static final String STOP = "de.devsven.jarvis.STOP", REFRESH = "de.devsven.jarvis.REFRESH", SHOT = "de.devsven.jarvis.SHOT",
             LISTEN_STOP = "de.devsven.jarvis.LISTEN_STOP";
     private static final long EVERY_MS = 60_000;
+    /** Laufender Dienst (für den Kreis direkt aus der App, ohne neuen Dienst-Start). */
+    private static volatile BackgroundService self;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final ExecutorService ex = Executors.newSingleThreadExecutor();
@@ -61,6 +63,7 @@ public class BackgroundService extends Service {
             ex.execute(BackgroundService.this::sendStats);
             ex.execute(BackgroundService.this::checkListen);
             ex.execute(() -> Widgets.tick(BackgroundService.this));
+            bubble();  // Kreis selbst heilen (z. B. wenn Android ihn entfernt hat)
             h.postDelayed(this, EVERY_MS);
         }
     };
@@ -151,6 +154,7 @@ public class BackgroundService extends Service {
     public void onCreate() {
         super.onCreate();
         bubble = new Bubble(this);
+        self = this;
         wake = new WakeListener(this);
         foreground(false, false);
         Push.start(this);  // Benachrichtigungen vom eigenen Server (Long-Poll)
@@ -183,9 +187,24 @@ public class BackgroundService extends Service {
         return START_STICKY;
     }
 
+    /** Kreis zeigen/verstecken: eingeschaltet, Freigabe da, App nicht im Vordergrund. */
+    private void bubble() {
+        bubble.update(Pin.prefs(this).getBoolean("bubble", false));
+    }
+
+    /** App geht in den Hintergrund oder kommt zurück: Kreis sofort umschalten, auch wenn Android
+     *  gerade keinen neuen Dienst-Start erlaubt. true = der Dienst lief und hat es erledigt. */
+    static boolean bubbleNow() {
+        BackgroundService s = self;
+        if (s == null) return false;
+        s.h.post(s::bubble);
+        s.h.postDelayed(s::bubble, 700);  // nochmal, falls die App noch nicht ganz weg war
+        return true;
+    }
+
     private void apply(boolean fromApp) {
         SharedPreferences p = Pin.prefs(this);
-        bubble.update(p.getBoolean("bubble", false));
+        bubble();
         boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         boolean wantListen = mic && p.getBoolean("listenOn", false);
         boolean wantMic = wantListen || (mic && p.getBoolean("wakeBg", false));
@@ -203,6 +222,7 @@ public class BackgroundService extends Service {
 
     @Override
     public void onDestroy() {
+        if (self == this) self = null;
         Push.stop();
         h.removeCallbacksAndMessages(null);
         wake.stop();
