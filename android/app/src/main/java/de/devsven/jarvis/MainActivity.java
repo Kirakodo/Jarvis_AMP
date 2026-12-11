@@ -87,7 +87,8 @@ public class MainActivity extends Activity {
     static volatile boolean visible;
     /** Gerade beim kompletten Beenden: nichts mehr neu starten. */
     static volatile boolean quitting;
-    private static java.lang.ref.WeakReference<MainActivity> current = new java.lang.ref.WeakReference<>(null);
+    // auch für Android-Abfragen wie „Aktualisieren?“ (aus einem Empfänger blockiert Android das Öffnen still)
+    static volatile java.lang.ref.WeakReference<MainActivity> current = new java.lang.ref.WeakReference<>(null);
 
     /** Offenes App-Fenster schließen und aus "Zuletzt verwendet" entfernen. */
     static void closeAll() {
