@@ -3341,9 +3341,10 @@ async def wake_claim(request: Request):
 
 @app.on_event("startup")
 async def _start_services() -> None:
+    # Tabellen immer anlegen: spaetere Startroutinen (z. B. _and_runs_fix, _win_runs_fix) lesen kv auch am PC
+    _db_init()
     if PREFS_UPSTREAM:
         return  # PC-Betrieb: Dienste laufen auf dem Server
-    _db_init()
     asyncio.create_task(_items_loop())
     asyncio.create_task(_monitor_loop())
     asyncio.create_task(_weather_loop())
