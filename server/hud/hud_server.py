@@ -31066,17 +31066,60 @@ async def amp_hardkill(name: str, neu_starten: bool = True) -> dict:
     return {"ok": True, "instanz": i["name"], "schritte": steps, "ssh_ausgabe": out[-1500:], "meldung": msg}
 
 
+def _amp_g(d, *keys, default=None):
+    """Feld aus einer AMP-Antwort lesen, egal ob ID/Id/id oder Username/UserName/username."""
+    if not isinstance(d, dict):
+        return default
+    for k in keys:
+        if k in d:
+            return d[k]
+    low = {str(k).lower(): v for k, v in d.items()}
+    for k in keys:
+        if k.lower() in low:
+            return low[k.lower()]
+    return default
+
+
+def _amp_items(j) -> list:
+    """AMP-Listen kommen je nach Version als Liste, {result: [...]}, {Users: [...]} oder {id: {...}}."""
+    if isinstance(j, list):
+        return j
+    if isinstance(j, dict):
+        for k in ("result", "Result", "Users", "users", "Data", "data", "Items", "items", "Roles", "roles"):
+            if isinstance(j.get(k), (list, dict)) and k not in ("Status",):
+                return _amp_items(j[k])
+        if j and all(isinstance(v, dict) for v in j.values()):
+            return [{"ID": k, **v} for k, v in j.items()]
+        if j and all(isinstance(v, str) for v in j.values()) and "Status" not in j and "Title" not in j:
+            return [{"ID": k, "Username": v, "Name": v} for k, v in j.items()]
+    return []
+
+
+def _amp_shape(j) -> str:
+    if isinstance(j, list):
+        return f"Liste mit {len(j)} Einträgen" + (f", Felder {', '.join(list(j[0])[:8])}" if j and isinstance(j[0], dict) else "")
+    if isinstance(j, dict):
+        return "Objekt mit Feldern " + ", ".join(list(j)[:8])
+    return type(j).__name__
+
+
 async def amp_roles() -> list[dict]:
     j = await amp_call("Core/GetRoleData")
     out = []
-    for r in j if isinstance(j, list) else []:
-        if isinstance(r, dict) and r.get("ID"):
-            out.append({"id": str(r["ID"]), "name": str(r.get("Name") or ""), "standard": bool(r.get("IsDefault")),
-                        "instanz": bool(r.get("IsInstanceSpecific")), "mitglieder": len(r.get("Members") or []) if isinstance(r.get("Members"), list) else None,
-                        "_m": [str(m.get("ID") if isinstance(m, dict) else m) for m in (r.get("Members") or [])] if isinstance(r.get("Members"), list) else []})
+    for r in _amp_items(j):
+        rid = _amp_g(r, "ID", "Id", "RoleId")
+        if not rid:
+            continue
+        mem = _amp_g(r, "Members")
+        ml = mem if isinstance(mem, list) else list(mem) if isinstance(mem, dict) else None
+        out.append({"id": str(rid), "name": str(_amp_g(r, "Name", default="") or ""), "standard": bool(_amp_g(r, "IsDefault")),
+                    "instanz": bool(_amp_g(r, "IsInstanceSpecific")), "gemeinsam": bool(_amp_g(r, "IsCommonRole")),
+                    "mitglieder": len(ml) if ml is not None else None,
+                    "_m": [str(_amp_g(m, "ID", "Id", "UserId") if isinstance(m, dict) else m) for m in (ml or [])],
+                    "_mn": [str(_amp_g(m, "Username", "Name", default="")) for m in (ml or []) if isinstance(m, dict)]})
     if not out:
         ids = await amp_call("Core/GetRoleIds")
-        out = [{"id": k, "name": v} for k, v in (ids.items() if isinstance(ids, dict) else [])]
+        out = [{"id": str(k), "name": str(v), "_m": [], "_mn": []} for k, v in (ids.items() if isinstance(ids, dict) else [])]
     return sorted(out, key=lambda r: r["name"].lower())
 
 
@@ -31091,22 +31134,67 @@ def _amp_role_pick(lst: list[dict], w: str) -> dict:
     raise AmpError((f"Keine Rolle „{w}“. " if not hit else "Welche Rolle? ") + "Rollen: " + ", ".join(r["name"] for r in (hit or lst)))
 
 
+_amp_users_diag: dict = {}
+
+
+def _amp_user_row(u: dict, rl: list[dict], roles: dict) -> dict | None:
+    name = _amp_g(u, "Username", "UserName", "Name")
+    if not name:
+        return None
+    uid = str(_amp_g(u, "ID", "Id", "UserId", "UID", default="") or "")
+    rs = _amp_g(u, "Roles", "RoleIds")
+    if isinstance(rs, dict):
+        rs = list(rs)
+    if not isinstance(rs, list):  # ältere/andere AMP-Versionen: Mitglieder stehen an der Rolle
+        rs = [r["id"] for r in rl if (uid and uid in (r.get("_m") or [])) or str(name) in (r.get("_mn") or [])]
+    rs = [str(_amp_g(x, "ID", "Id", "Name") if isinstance(x, dict) else x) for x in rs]
+    return {"id": uid, "name": str(name), "gesperrt": bool(_amp_g(u, "Disabled")),
+            "rollen": [roles.get(r, r) for r in rs], "email": str(_amp_g(u, "EmailAddress", "Email", default="") or ""),
+            "2fa": bool(_amp_g(u, "IsTwoFactorEnabled", "TwoFactorEnabled")),
+            "zuletzt": str(_amp_g(u, "LastLogin", default="") or "")[:16].replace("T", " ")}
+
+
 async def amp_users() -> list[dict]:
+    """Alle AMP-Benutzer. Probiert mehrere AMP-Methoden, weil Versionen/Rechte unterschiedlich antworten."""
     rl = await amp_roles()
     roles = {r["id"]: r["name"] for r in rl}
-    j = await amp_call("Core/GetAllAMPUserInfo")
-    out = []
-    for u in j if isinstance(j, list) else []:
-        if isinstance(u, dict) and u.get("Username"):
-            uid = str(u.get("ID") or "")
-            rs = u.get("Roles")
-            if not isinstance(rs, list):  # ältere/andere AMP-Versionen: Mitglieder stehen an der Rolle
-                rs = [r["id"] for r in rl if uid and uid in (r.get("_m") or [])]
-            out.append({"id": uid, "name": u["Username"], "gesperrt": bool(u.get("Disabled")),
-                        "rollen": [roles.get(str(r), str(r)) for r in rs], "email": u.get("EmailAddress") or "",
-                        "2fa": bool(u.get("IsTwoFactorEnabled") or u.get("TwoFactorEnabled")),
-                        "zuletzt": str(u.get("LastLogin") or "")[:16].replace("T", " ")})
-    return sorted(out, key=lambda u: u["name"].lower())
+    diag, out = {}, {}
+    for m in ("Core/GetAllAMPUserInfo", "Core/GetAMPUsersSummary", "Core/GetUserList"):
+        try:
+            j = await amp_call(m)
+            diag[m] = _amp_shape(j)
+        except AmpError as exc:
+            diag[m] = "Fehler: " + str(exc)[:160]
+            continue
+        for u in _amp_items(j):
+            row = _amp_user_row(u, rl, roles)
+            if row and row["name"].lower() not in out:
+                out[row["name"].lower()] = row
+        if out:
+            break
+    if not out:  # letzter Weg: Mitglieder der Rollen
+        for r in rl:
+            for n, mid in zip(r.get("_mn") or [], r.get("_m") or []):
+                if n and n.lower() not in out:
+                    out[n.lower()] = {"id": mid, "name": n, "gesperrt": False, "rollen": [], "email": "", "2fa": False, "zuletzt": ""}
+        for r in rl:
+            for n in r.get("_mn") or []:
+                if n.lower() in out:
+                    out[n.lower()]["rollen"].append(r["name"])
+    if not out and (_amp_conf() or {}).get("user"):  # Jarvis selbst gibt es auf jeden Fall
+        try:
+            me = await amp_call("Core/GetAMPUserInfo", {"Username": _amp_conf()["user"]})
+            diag["Core/GetAMPUserInfo"] = _amp_shape(me)
+            row = _amp_user_row(me if isinstance(me, dict) else {}, rl, roles)
+            if row:
+                out[row["name"].lower()] = row
+        except AmpError as exc:
+            diag["Core/GetAMPUserInfo"] = "Fehler: " + str(exc)[:160]
+    _amp_users_diag.clear()
+    _amp_users_diag.update(diag)
+    if diag:
+        event("AMP Benutzerliste: " + "; ".join(f"{k} = {v}" for k, v in diag.items()))
+    return sorted(out.values(), key=lambda u: u["name"].lower())
 
 
 def _amp_user_pick(lst: list[dict], w: str) -> dict:
@@ -31116,10 +31204,18 @@ def _amp_user_pick(lst: list[dict], w: str) -> dict:
     raise AmpError(f"Kein AMP-Benutzer „{w}“. Benutzer: " + ", ".join(u["name"] for u in lst))
 
 
-async def amp_user_do(aktion: str, name: str = "", passwort: str = "", rollen=None, email: str = "") -> dict:
+async def amp_user_do(aktion: str, name: str = "", passwort: str = "", rollen=None, email: str = "", instanz: str = "", stufe: str = "") -> dict:
     a = _norm_de(str(aktion or "liste")).strip()
     if a in ("liste", "list", "zeigen", ""):
-        return {"benutzer": await amp_users()}
+        us = await amp_users()
+        out = {"benutzer": us}
+        if not us:
+            out["hinweis"] = ("AMP hat keine Benutzer geliefert. Meist fehlt Jarvis' AMP-Benutzer das Recht „Benutzer verwalten“ "
+                              "(in AMP: Konfiguration → Rollen → Jarvis' Rolle → Settings/User Management, am einfachsten Super Admins). "
+                              "Antwort von AMP: " + "; ".join(f"{k.split('/')[-1]}: {v}" for k, v in _amp_users_diag.items()))
+        return out
+    if a in ("zugriff", "stufe", "rechte"):
+        return await amp_user_access(name, instanz, stufe)
     name = str(name or "").strip()
     if not _re.fullmatch(r"[A-Za-z0-9_.@-]{2,60}", name):
         raise AmpError("Benutzername: 2–60 Zeichen, Buchstaben, Zahlen, . _ - @.")
@@ -31142,6 +31238,9 @@ async def amp_user_do(aktion: str, name: str = "", passwort: str = "", rollen=No
                 ro = _amp_role_pick(roles, r)
                 _amp_ar(await amp_call("Core/SetAMPUserRoleMembership", {"UserId": uid, "RoleId": ro["id"], "IsMember": True}), "Rolle")
                 given.append(ro["name"])
+        if stufe:
+            r3 = await amp_user_access(name, instanz, stufe)
+            given.append(r3["rolle"])
         return {"ok": True, "benutzer": name, "passwort": neu_pw if not passwort else "(wie angegeben)", "rollen": given,
                 "meldung": f"AMP-Benutzer {name} angelegt" + (f" mit Rolle {', '.join(given)}" if given else "") + "."
                            + ("" if passwort else f" Passwort: {neu_pw}")}
@@ -31170,32 +31269,32 @@ async def amp_user_do(aktion: str, name: str = "", passwort: str = "", rollen=No
             raise AmpError("Das ist Jarvis' eigener AMP-Benutzer, den lösche ich nicht.")
         _amp_ar(await amp_call("Core/DeleteUser", {"Username": u["name"]}), "Löschen")
         return {"ok": True, "meldung": f"AMP-Benutzer {u['name']} gelöscht."}
-    raise AmpError("aktion = liste, anlegen, rolle_geben, rolle_nehmen, passwort, sperren, entsperren, loeschen.")
+    raise AmpError("aktion = liste, anlegen, zugriff (instanz, stufe), rolle_geben, rolle_nehmen, passwort, sperren, entsperren, loeschen.")
 
 
-async def amp_perm_spec() -> list[dict]:
-    """Alle Rechte flach: node, name, pfad, beschreibung (aus Core/GetPermissionsSpec)."""
-    hit = _amp_spec.get("@perms")
+async def amp_perm_spec(iid: str = "") -> list[dict]:
+    """Alle Rechte flach: node, name, pfad, beschreibung (aus Core/GetPermissionsSpec). iid = Rechte in einer Instanz."""
+    hit = _amp_spec.get("@perms" + iid)
     if hit and time.time() - hit[0] < 600:
         return hit[1]
-    j = await amp_call("Core/GetPermissionsSpec")
+    j = await amp_call("Core/GetPermissionsSpec", None, iid)
     out: list[dict] = []
 
     def walk(n, path):
         if not isinstance(n, dict):
             return
-        nm = str(n.get("DisplayName") or n.get("Name") or "")
-        node = str(n.get("Node") or "")
+        nm = str(_amp_g(n, "DisplayName", "Name", default="") or "")
+        node = str(_amp_g(n, "Node", default="") or "")
         p = path + [nm] if nm else path
-        kids = n.get("Children") or []
+        kids = _amp_g(n, "Children", default=[]) or []
         if node:
             out.append({"node": node, "name": nm, "pfad": " › ".join(p[:-1]), "beschreibung": str(n.get("Description") or "")[:200],
                         "gruppe": bool(kids)})
         for c in kids if isinstance(kids, list) else []:
             walk(c, p)
-    for n in j if isinstance(j, list) else []:
+    for n in _amp_items(j):
         walk(n, [])
-    _amp_spec["@perms"] = (time.time(), out)
+    _amp_spec["@perms" + iid] = (time.time(), out)
     return out
 
 
@@ -31214,10 +31313,15 @@ def _amp_perm_state(node: str, have: set) -> str:
     return "an (geerbt)" if "*" in have else "nicht gesetzt"
 
 
+_AMP_NO_ADMIN = r"(?!.*(user|role|permission|licen|upgradeamp|security|auth))"
 AMP_PRESETS = {
-    "zuschauer": ("Nur ansehen: Status, Konsole lesen, Dateien ansehen", r"(?i)(view|status|read|list|browse|getupdates|history|metrics)"),
-    "bediener": ("Starten, Stoppen, Neustart, Konsole, Backups erstellen", r"(?i)(view|status|read|list|browse|start|stop|restart|sleep|console|backup\b|takebackup|createbackup|message)"),
-    "verwalter": ("Fast alles für Instanzen (ohne Benutzerverwaltung und AMP-Update)", r"(?i)^(?!.*(user|role|permission|licen|upgradeamp|security|auth)).*"),
+    "zuschauer": ("Nur ansehen: Status, Konsole lesen, Dateien ansehen",
+                  r"(?i)^" + _AMP_NO_ADMIN + r"(?!.*(start|stop|restart|kill|sleep|edit|delete|write|create|upload|send|set|install|update|manage|restore|rename|move))"
+                  r".*(view|status|read|list|browse|getupdates|history|metrics)"),
+    "bediener": ("Starten, Stoppen, Neustart, Konsole, Backups erstellen",
+                 r"(?i)^" + _AMP_NO_ADMIN + r"(?!.*(delete|edit|settings|restore|upload|install|rename|move|write))"
+                 r".*(view|status|read|list|browse|start|stop|restart|sleep|console|backup|message|getupdates|history|metrics)"),
+    "verwalter": ("Fast alles für Instanzen (ohne Benutzerverwaltung und AMP-Update)", r"(?i)^" + _AMP_NO_ADMIN + r".*"),
 }
 
 
@@ -31229,7 +31333,7 @@ async def amp_role_do(aktion: str, rolle: str = "", recht: str = "", wert: str =
         n = str(rolle or "").strip()
         if not n:
             raise AmpError("Name der Rolle fehlt.")
-        res = await amp_call("Core/CreateRole", {"Name": n[:60], "AsCommonRole": False})
+        res = await amp_call("Core/CreateRole", {"Name": n[:60], "AsCommonRole": True})
         _amp_ar(res, "Rolle anlegen")
         rid = str((res or {}).get("Result") or "") if isinstance(res, dict) else ""
         if not rid:
@@ -31249,7 +31353,7 @@ async def amp_role_do(aktion: str, rolle: str = "", recht: str = "", wert: str =
     roles = await amp_roles()
     r = _amp_role_pick(roles, rolle)
     if a in ("rechte", "zeigen", "anzeigen"):
-        have = {str(p) for p in (await amp_call("Core/GetAMPRolePermissions", {"RoleId": r["id"]}) or [])}
+        have = {str(p) for p in _amp_items(await amp_call("Core/GetAMPRolePermissions", {"RoleId": r["id"]}))}
         spec = await amp_perm_spec()
         q = _norm_de(str(recht or "")).split()
         rows = []
@@ -31289,13 +31393,166 @@ async def amp_role_do(aktion: str, rolle: str = "", recht: str = "", wert: str =
                 await amp_call("Core/SetAMPRolePermission", {"RoleId": r["id"], "PermissionNode": p["node"], "Enabled": True})
                 n += 1
         return {"ok": True, "meldung": f"Vorlage „{key}“ auf {r['name']}{' für ' + inst['name'] if inst else ''}: {n} Rechte erlaubt. Im Fenster AMP → Panel → Rollen kannst du einzelne Rechte anpassen."}
+    if a in ("zugriff", "uebersicht", "stufen"):
+        return await amp_role_access(r)
+    if a in ("stufe", "zugriff_setzen", "stufe_setzen"):
+        return await amp_role_set_level(r, instanz, wert or vorlage)
     if a in ("umbenennen", "rename"):
         _amp_ar(await amp_call("Core/RenameRole", {"RoleId": r["id"], "NewName": str(neu or "").strip()[:60]}), "Umbenennen")
         return {"ok": True, "meldung": f"Rolle {r['name']} heißt jetzt {neu}."}
     if a in ("loeschen", "entfernen"):
         _amp_ar(await amp_call("Core/DeleteRole", {"RoleId": r["id"]}), "Löschen")
         return {"ok": True, "meldung": f"Rolle {r['name']} gelöscht."}
-    raise AmpError("aktion = liste, anlegen, rechte, recht_setzen, vorlage, umbenennen, loeschen.")
+    raise AmpError("aktion = liste, anlegen, zugriff, stufe (instanz, wert = keine/ansehen/bedienen/verwalten), rechte, recht_setzen, vorlage, umbenennen, loeschen.")
+
+
+# ---------- Einfache Rechte: pro Instanz eine Stufe ----------
+AMP_STUFEN = {  # Stufe: (Anzeige, Erklärung, Vorlagen aus AMP_PRESETS)
+    "keine": ("Kein Zugriff", "sieht die Instanz nicht", ()),
+    "ansehen": ("Ansehen", "Status, Konsole und Dateien nur ansehen", ("zuschauer",)),
+    "bedienen": ("Bedienen", "Starten, Stoppen, Konsole, Backups", ("zuschauer", "bediener")),
+    "verwalten": ("Verwalten", "fast alles, ohne Benutzer und AMP-Update", ("verwalter",)),
+}
+_AMP_STUFE_ALIAS = {"kein": "keine", "nichts": "keine", "aus": "keine", "weg": "keine", "entziehen": "keine", "zuschauen": "ansehen",
+                    "zuschauer": "ansehen", "lesen": "ansehen", "nur ansehen": "ansehen", "bediener": "bedienen", "steuern": "bedienen",
+                    "verwalter": "verwalten", "admin": "verwalten", "alles": "verwalten", "voll": "verwalten"}
+_AMP_GUID = _re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", _re.I)
+
+
+def _amp_stufe(w: str) -> str:
+    k = _norm_de(str(w or "")).strip()
+    k = _AMP_STUFE_ALIAS.get(k, k)
+    if k not in AMP_STUFEN:
+        raise AmpError("Stufen: " + ", ".join(f"{v[0]} ({v[1]})" for v in AMP_STUFEN.values()) + ".")
+    return k
+
+
+def _amp_in_stufe(p: dict, stufe: str) -> bool:
+    return any(_re.search(AMP_PRESETS[k][1], p["node"] + " " + p["name"]) for k in AMP_STUFEN[stufe][2])
+
+
+def _amp_now(node: str, have: set):
+    return True if node in have else False if "-" + node in have else None
+
+
+def _amp_detect(nodes: list[dict], have: set) -> str:
+    """Welche Stufe passt am besten zu den gesetzten Rechten (Ähnlichkeit der Mengen, ab 80 %)."""
+    on = {p["node"] for p in nodes if p["node"] in have}
+    if not on:
+        return "keine"
+    best, score = "individuell", 0.0
+    for k in ("ansehen", "bedienen", "verwalten"):
+        want = {p["node"] for p in nodes if _amp_in_stufe(p, k)}
+        sc = len(want & on) / max(1, len(want | on))
+        if sc > score:
+            best, score = k, sc
+    return best if score >= 0.8 else "individuell"
+
+
+async def _amp_target(r: dict, inst: dict | None) -> dict:
+    """Rechte-Knoten für 'alle Instanzen' (inst=None) oder eine Instanz, mit dem aktuellen Stand der Rolle."""
+    spec = [p for p in await amp_perm_spec() if not p["gruppe"]]
+    have = {str(x) for x in _amp_items(await amp_call("Core/GetAMPRolePermissions", {"RoleId": r["id"]}))}
+    if inst is None:
+        acc = [p for p in spec if _AMP_GUID.search(p["node"]) and "access" in p["node"].lower()]
+        nodes = [p for p in spec if not _AMP_GUID.search(p["node"]) and not p["node"].lower().startswith("ads.")]
+        return {"access": acc, "nodes": nodes, "have": have, "ihave": have, "iid": ""}
+    gid = inst["id"].lower()
+    own = [p for p in spec if gid and gid in p["node"].lower()]
+    acc = [p for p in own if "access" in p["node"].lower()] or own[:1]
+    t = {"access": acc, "nodes": [p for p in own if p not in acc], "have": have, "ihave": have, "iid": ""}
+    if inst.get("instanz_an") or inst.get("laeuft"):
+        try:  # Rechte innerhalb der Instanz (Start/Stop/Konsole …) stehen in der Instanz selbst
+            ispec = [p for p in await amp_perm_spec(inst["id"]) if not p["gruppe"]]
+            ih = {str(x) for x in _amp_items(await amp_call("Core/GetAMPRolePermissions", {"RoleId": r["id"]}, inst["id"]))}
+            if ispec:
+                t.update(nodes=ispec, ihave=ih, iid=inst["id"])
+        except AmpError:
+            pass
+    return t
+
+
+async def _amp_set_perms(rid: str, changes: dict, iid: str = "") -> int:
+    sem = asyncio.Semaphore(8)
+
+    async def one(n, v):
+        async with sem:
+            _amp_ar(await amp_call("Core/SetAMPRolePermission", {"RoleId": rid, "PermissionNode": n, "Enabled": v}, iid), "Recht")
+    await asyncio.gather(*(one(n, v) for n, v in changes.items()))
+    return len(changes)
+
+
+async def amp_role_access(r: dict) -> dict:
+    """Übersicht: welche Stufe hat die Rolle für alle Instanzen und für jede einzelne."""
+    rows = []
+    t = await _amp_target(r, None)
+    rows.append({"ziel": "alle", "name": "Alle Instanzen", "stufe": _amp_detect(t["nodes"], t["have"])})
+    for i in await amp_instances():
+        if not i.get("id"):
+            continue
+        try:
+            t = await _amp_target(r, i)
+            st = "keine" if t["access"] and not any(p["node"] in t["have"] for p in t["access"]) else _amp_detect(t["nodes"], t["ihave"])
+            if st == "keine" and t["access"] and any(p["node"] in t["have"] for p in t["access"]) and not t["iid"]:
+                st = "zugang"
+            rows.append({"ziel": i["id"], "name": i["name"], "stufe": st, "aus": not t["iid"], "selbst": bool(i.get("selbst"))})
+        except AmpError as exc:
+            rows.append({"ziel": i["id"], "name": i["name"], "stufe": "?", "fehler": str(exc)[:120]})
+    roles = await amp_roles()
+    me = next((x for x in roles if x["id"] == r["id"]), r)
+    return {"rolle": r["name"], "id": r["id"], "mitglieder": me.get("_mn") or [], "zugriff": rows,
+            "stufen": {k: {"name": v[0], "info": v[1]} for k, v in AMP_STUFEN.items()}}
+
+
+async def amp_role_set_level(r: dict, instanz: str, stufe: str) -> dict:
+    st = _amp_stufe(stufe)
+    inst = None if _norm_de(str(instanz or "")).strip() in ("", "alle", "alle instanzen", "all") else await amp_find(instanz)
+    t = await _amp_target(r, inst)
+    ch_p, ch_i = {}, {}
+    for p in t["access"]:
+        want = None if st == "keine" else True
+        if _amp_now(p["node"], t["have"]) != want:
+            ch_p[p["node"]] = want
+    for p in t["nodes"]:
+        want = True if st != "keine" and _amp_in_stufe(p, st) else None
+        if _amp_now(p["node"], t["ihave"]) != want:
+            (ch_i if t["iid"] else ch_p)[p["node"]] = want
+    n = await _amp_set_perms(r["id"], ch_p) + await _amp_set_perms(r["id"], ch_i, t["iid"])
+    wo = inst["name"] if inst else "alle Instanzen"
+    msg = f"{r['name']}: {wo} = {AMP_STUFEN[st][0]} ({n} Rechte geändert)."
+    if inst and not t["iid"] and st != "keine":
+        msg += f" {inst['name']} ist aus, deshalb nur der Zugang. Die Feinrechte setze ich, wenn du es bei laufender Instanz nochmal wählst."
+    return {"ok": True, "meldung": msg, "geaendert": n}
+
+
+def _amp_quick_name(inst: dict | None, st: str) -> str:
+    return f"{inst['name'] if inst else 'Alle Instanzen'} · {AMP_STUFEN[st][0]}"
+
+
+async def amp_user_access(name: str, instanz: str, stufe: str) -> dict:
+    """Einem Benutzer Zugriff auf eine Instanz geben: Jarvis legt dafür passende Rollen an (z. B. „Minecraft · Bedienen“)."""
+    st = _amp_stufe(stufe)
+    u = _amp_user_pick(await amp_users(), name)
+    if u["name"].lower() == (_amp_conf() or {}).get("user", "").lower():
+        raise AmpError("Das ist Jarvis' eigener AMP-Benutzer, den ändere ich nicht.")
+    inst = None if _norm_de(str(instanz or "")).strip() in ("", "alle", "alle instanzen", "all") else await amp_find(instanz)
+    roles = await amp_roles()
+    pre = (inst["name"] if inst else "Alle Instanzen") + " · "
+    for r in roles:  # andere Stufen für dasselbe Ziel wegnehmen
+        if r["name"].startswith(pre) and r["name"] in u["rollen"] and (st == "keine" or r["name"] != _amp_quick_name(inst, st)):
+            _amp_ar(await amp_call("Core/SetAMPUserRoleMembership", {"UserId": u["id"], "RoleId": r["id"], "IsMember": False}), "Rolle")
+    if st == "keine":
+        return {"ok": True, "rolle": "", "meldung": f"{u['name']} hat keinen Zugriff mehr auf {inst['name'] if inst else 'alle Instanzen'}."}
+    rn = _amp_quick_name(inst, st)
+    r = next((x for x in roles if x["name"] == rn), None)
+    if not r:
+        res = await amp_call("Core/CreateRole", {"Name": rn[:60], "AsCommonRole": True})
+        _amp_ar(res, "Rolle anlegen")
+        rid = str(_amp_g(res, "Result", default="") or "") if isinstance(res, dict) else ""
+        r = {"id": rid, "name": rn} if rid else _amp_role_pick(await amp_roles(), rn)
+        await amp_role_set_level(r, inst["id"] if inst else "alle", st)
+    _amp_ar(await amp_call("Core/SetAMPUserRoleMembership", {"UserId": u["id"], "RoleId": r["id"], "IsMember": True}), "Rolle")
+    return {"ok": True, "rolle": rn, "meldung": f"{u['name']} darf jetzt {inst['name'] if inst else 'alle Instanzen'}: {AMP_STUFEN[st][0]}."}
 
 
 # ADS-Name fürs harte Beenden des Panels merken
@@ -31336,15 +31593,18 @@ async def _t_amp_hart_beenden(a, ctx):
     return await amp_hardkill(a["instanz"], str(a.get("neu_starten") or "true").lower() not in ("false", "nein", "0"))
 
 
-@_tool("amp_benutzer", "AMP-Benutzer verwalten. aktion: liste | anlegen (name, passwort leer = Jarvis erzeugt eins, rollen, email) | "
+@_tool("amp_benutzer", "AMP-Benutzer verwalten. aktion: liste | anlegen (name, passwort leer = Jarvis erzeugt eins, rollen, email, "
+       "optional instanz + stufe) | zugriff (name, instanz leer = alle, stufe = keine/ansehen/bedienen/verwalten; EINFACHSTER Weg für Rechte) | "
        "rolle_geben | rolle_nehmen (rollen) | passwort (neu setzen) | sperren | entsperren",
        {"aktion": ("text", True, ""), "name": ("text", False, ""), "passwort": ("text", False, ""), "rollen": ("text", False, "mit Komma"),
-        "email": ("text", False, "")}, "normal", group=_AMPG)
+        "email": ("text", False, ""), "instanz": ("text", False, "Instanz für zugriff, leer = alle"),
+        "stufe": ("text", False, "keine, ansehen, bedienen, verwalten")}, "normal", group=_AMPG)
 @_amp_tool
 async def _t_amp_benutzer(a, ctx):
     if _norm_de(str(a.get("aktion") or "")).strip() in ("loeschen", "entfernen", "delete"):
         return {"fehler": "Löschen geht mit amp_benutzer_loeschen."}
-    return await amp_user_do(a["aktion"], a.get("name") or "", a.get("passwort") or "", a.get("rollen") or "", a.get("email") or "")
+    return await amp_user_do(a["aktion"], a.get("name") or "", a.get("passwort") or "", a.get("rollen") or "", a.get("email") or "",
+                             a.get("instanz") or "", a.get("stufe") or "")
 
 
 @_tool("amp_benutzer_loeschen", "AMP-Benutzer oder AMP-Rolle löschen", {"name": ("text", False, "Benutzer"), "rolle": ("text", False, "oder Rolle")},
@@ -31357,6 +31617,7 @@ async def _t_amp_benutzer_loeschen(a, ctx):
 
 
 @_tool("amp_rollen", "AMP-Rollen (Benutzergruppen) und Rechte. aktion: liste | anlegen (rolle, optional vorlage, instanz, kopie_von) | "
+       "zugriff (rolle: Stufe je Instanz) | stufe (rolle, instanz leer = alle, wert = keine/ansehen/bedienen/verwalten) | "
        "rechte (rolle, recht = Suchwort) | recht_setzen (rolle, recht, wert an/aus/erben) | vorlage (rolle, vorlage = zuschauer, bediener, "
        "verwalter; instanz optional = nur Rechte dieser Instanz) | umbenennen (neu)",
        {"aktion": ("text", True, ""), "rolle": ("text", False, ""), "recht": ("text", False, ""), "wert": ("text", False, ""),
@@ -31578,7 +31839,8 @@ async def rs_upload_ep(request: Request, id: str, pfad: str):  # noqa: A002
 @_amp_json
 async def amp_users_post(request: Request):
     d = await _amp_body(request)
-    return await amp_user_do(str(d.get("aktion") or "liste"), str(d.get("name") or ""), str(d.get("passwort") or ""), d.get("rollen") or "", str(d.get("email") or ""))
+    return await amp_user_do(str(d.get("aktion") or "liste"), str(d.get("name") or ""), str(d.get("passwort") or ""), d.get("rollen") or "", str(d.get("email") or ""),
+                             str(d.get("instanz") or ""), str(d.get("stufe") or ""))
 
 
 @app.post("/j/amp/rollen")
