@@ -9719,7 +9719,7 @@ async def mail_watch_now():
     if not _gmail_ready():
         return JSONResponse({"ok": False, "msg": "Noch kein E-Mail-Konto eingerichtet."})
     try:
-        n = await mail_watch_once()
+        n = await mail_watch_once(force=True)
         msg = f"{n} neue Mails geprüft." if n else "Keine neuen Mails seit der letzten Prüfung."
         bad = _mw.get("errors") or {}
         return JSONResponse({"ok": not bad, "msg": msg + ("".join(f" Fehler bei {k}: {v}" for k, v in bad.items()))})
@@ -39323,6 +39323,437 @@ _AGENT2_SYS = _AGENT2_SYS.replace(
     "  Postfach aufräumen, Ordnung machen, ausmisten, alles einsortieren: mail_aufraeumen (läuft als Gedanke, sag nur, dass es läuft).\n"
     "  Viele Mails oder ganze Ordner/Postfächer löschen: immer mail_alles_loeschen (ein Aufruf, eine Rückfrage), nie mail_papierkorb\n"
     "  Mail für Mail. Nach dem „Ja“ des Nutzers nicht noch einmal fragen.\n")
+
+
+# ---------------- Mail-Wächter bis ins Detail (je Konto) ----------------
+# Sven: „Lass mich den Mail-Wächter bis ins Detail konfigurieren. In Gmail habe ich Filter; Mails, die den Posteingang
+# überspringen, hat er gar nicht beachtet.“ Jetzt je Konto einstellbar (HUD, Sprache, Werkzeug mail_waechter):
+#   w_filtered   was mit Mails passiert, die ein Filter am Posteingang vorbei einsortiert (Gmail: ohne Label „Posteingang“;
+#                andere Anbieter: Mails in den zusätzlich beobachteten Ordnern): lesen (melden/lernen, nie verschieben),
+#                ignorieren, sortieren (wie Posteingang)
+#   w_keep_labeled  Mails, die schon ein eigenes Label/einen Ordner haben, nie verschieben oder umbenennen
+#   w_folders    weitere Ordner/Labels beobachten (andere Anbieter; bei Gmail sieht Jarvis über „Alle Nachrichten“ ohnehin alles)
+#   w_skip       Ordner/Labels, die Jarvis nie anfasst (weder lesen noch verschieben)
+#   w_notify_level  melden ab: hoch | normal | alle
+#   w_prio, w_labels, w_termine   Priorität markieren, Labels setzen, Termine vorschlagen
+#   w_werbung    Werbung beim automatischen Einsortieren: archiv | papierkorb | behalten
+#   w_vip        Absender/Domains: immer wichtig und melden
+#   w_ignore     Absender/Domains: nie anfassen, nie melden
+#   w_interval   alle N Minuten prüfen (1–120)
+# Stand je Konto in kv mw_state {konto: {"uid", "v" (Posteingang wie bisher), "f": {Ordner: {"uid", "v"}}, "t", "error"}}.
+MW_FILTERED = ("lesen", "ignorieren", "sortieren")
+MW_LEVELS = ("hoch", "normal", "alle")
+MW_WERBUNG = ("archiv", "papierkorb", "behalten")
+_mail_norm_org_w = _mail_norm
+
+
+def _mw_list(v, mail: bool = False) -> list[str]:
+    items = v if isinstance(v, list) else _re.split(r"[,;\n]+", str(v or ""))
+    out = []
+    for x in items:
+        x = str(x).strip()
+        if mail:
+            x = x.lower().lstrip("@")
+        if x and x not in out:
+            out.append(x[:120])
+    return out[:100]
+
+
+def _mail_norm(a: dict) -> dict:  # noqa: F811 - Wächter-Einstellungen je Konto
+    r = _mail_norm_org_w(a)
+    try:
+        iv = int(a.get("w_interval") or 5)
+    except (TypeError, ValueError):
+        iv = 5
+    r.update({
+        "w_filtered": a.get("w_filtered") if a.get("w_filtered") in MW_FILTERED else _kv_get("mw_filtered_default", "lesen"),
+        "w_keep_labeled": _mail_bool(a.get("w_keep_labeled"), True),
+        "w_folders": _mw_list(a.get("w_folders")), "w_skip": _mw_list(a.get("w_skip")),
+        "w_notify_level": a.get("w_notify_level") if a.get("w_notify_level") in MW_LEVELS else "hoch",
+        "w_prio": _mail_bool(a.get("w_prio"), True), "w_labels": _mail_bool(a.get("w_labels"), True),
+        "w_termine": _mail_bool(a.get("w_termine"), True),
+        "w_werbung": a.get("w_werbung") if a.get("w_werbung") in MW_WERBUNG else "archiv",
+        "w_vip": _mw_list(a.get("w_vip"), True), "w_ignore": _mw_list(a.get("w_ignore"), True),
+        "w_interval": max(1, min(iv, 120)),
+    })
+    return r
+
+
+def _mw_sender_in(addr: str, lst: list[str]) -> bool:
+    addr = str(addr or "").lower()
+    dom = addr.split("@")[-1]
+    return any(x == addr or (("@" not in x) and (dom == x or dom.endswith("." + x))) for x in lst)
+
+
+def _mw_folder_hit(name: str, lst: list[str]) -> bool:
+    n = str(name or "").lower()
+    last = _re.split(r"[/.]", n)[-1]
+    return any(x.lower() in (n, last) for x in lst)
+
+
+_GM_SYS_LABELS = {"\\inbox", "\\sent", "\\draft", "\\drafts", "\\important", "\\starred", "\\trash", "\\spam", "\\junk", "\\all",
+                  "\\flagged", "\\seen", "\\answered", "\\deleted"}
+
+
+def _gm_labels(head: bytes) -> list[str]:
+    """X-GM-LABELS aus einer FETCH-Antwort lesen (z. B. b'1 (X-GM-LABELS ("\\\\Inbox" Rechnungen) UID 5 BODY[] {12}')."""
+    mm = _re.search(rb"X-GM-LABELS \(((?:[^()\"]|\"(?:[^\"\\\\]|\\\\.)*\")*)\)", head or b"")
+    if not mm:
+        return []
+    out = []
+    for q, bare in _re.findall(rb'"((?:[^"\\\\]|\\\\.)*)"|([^\s"]+)', mm.group(1)):
+        v = (q.replace(b'\\\\', b'\\').replace(b'\\"', b'"') if q else bare).decode("utf-8", "replace")
+        out.append(_utf7_dec(v))
+    return out
+
+
+def _gm_user_labels(labels: list[str]) -> list[str]:
+    return [x for x in labels if x.lower() not in _GM_SYS_LABELS and not x.startswith("\\")]
+
+
+def _mw_fetch(m, uids: list[int], gmail: bool) -> list[tuple[str, list[str], bytes]]:
+    out = []
+    for u in uids:
+        data = None
+        if gmail:
+            try:
+                typ, data = m.uid("fetch", str(u).encode(), "(X-GM-LABELS BODY.PEEK[])")
+                if typ != "OK":
+                    data = None
+            except Exception:  # noqa: BLE001
+                data = None
+        if data is None:
+            _, data = m.uid("fetch", str(u).encode(), "(BODY.PEEK[])")
+        for part in data or []:
+            if isinstance(part, tuple):
+                out.append((str(u), _gm_labels(part[0]) if gmail else [], part[1]))
+                break
+    return out
+
+
+def _mw_watch_targets(m, acc: dict) -> list[tuple[str, str, str]]:
+    """(Schlüssel, Rohname, Art) der zu beobachtenden Ordner. Art: inbox | gmail_all | filtered."""
+    gmail = acc["provider"] == "gmail"
+    if gmail and acc["w_filtered"] != "ignorieren":
+        raw = next((f["raw"] for f in _mail_folders_sync(m, acc) if f["special"] == "archive" and f["raw"].startswith("[")), None)
+        if raw:  # [Gmail]/Alle Nachrichten (SPECIAL-USE \All): sieht auch, was Filter am Posteingang vorbei ablegen
+            return [("__all__", raw, "gmail_all")]
+    out = [("INBOX", "INBOX", "inbox")]
+    if acc["w_filtered"] != "ignorieren":
+        fs = _mail_folders_sync(m, acc)
+        for want in acc["w_folders"]:
+            if _mw_folder_hit(want, acc["w_skip"]):
+                continue
+            f = next((f for f in fs if want.lower() in (f["name"].lower(), (f["name"].split(f["delim"])[-1] if f["delim"] else f["name"]).lower())), None)
+            if f and f["raw"].upper() != "INBOX" and not any(t[1] == f["raw"] for t in out):
+                out.append((f["raw"], f["raw"], "filtered"))
+    return out
+
+
+def _mail_new_sync(acc: dict, state: dict | None, limit: int = 10) -> tuple[list[dict], dict]:  # noqa: F811 - mehrere Ordner, Gmail-Filter
+    """Neue Mails seit dem letzten Stand in allen beobachteten Ordnern. Neuer Ordner: erst nur merken, wo wir stehen."""
+    st = dict(state or {})
+    fst = dict(st.get("f") or {})
+    if "INBOX" not in fst and st.get("uid") is not None:  # alter Stand (nur Posteingang)
+        fst["INBOX"] = {"uid": int(st.get("uid") or 0), "v": st.get("v", "")}
+    out = []
+    gmail = acc["provider"] == "gmail"
+    with _imap_s(acc) as m:
+        for key, raw, kind in _mw_watch_targets(m, acc):
+            typ, _ = m.select(_mq(raw), readonly=True)
+            if typ != "OK":
+                continue
+            v = (m.response("UIDVALIDITY")[1] or [b""])[0]
+            v = v.decode() if isinstance(v, bytes) else str(v or "")
+            cur = fst.get(key)
+            if not cur or (cur.get("v") and v and cur["v"] != v):
+                uids = sorted(int(x) for x in _uids(m, "ALL"))
+                fst[key] = {"uid": uids[-1] if uids else 0, "v": v}
+                continue
+            after = int(cur.get("uid") or 0)
+            uids = sorted(int(x) for x in _uids(m, f"UID {after + 1}:*") if int(x) > after)[:limit]
+            shown = "Posteingang" if raw == "INBOX" else _utf7_dec(raw)
+            for uid, labels, body in _mw_fetch(m, uids, gmail and kind == "gmail_all"):
+                x = _mail_parse(body, uid)
+                x["folder"], x["ordner"], x["gm_labels"] = raw, shown, labels
+                if kind == "gmail_all":
+                    low = {lab.lower() for lab in labels}
+                    if low & {"\\sent", "\\draft", "\\drafts", "\\trash", "\\spam"} or x["addr"] in _mail_addrs(acc):
+                        continue  # eigene, Entwürfe, Papierkorb, Spam
+                    x["src"] = "inbox" if "\\inbox" in low else "filtered"
+                    user = _gm_user_labels(labels)
+                    if any(_mw_folder_hit(u, acc["w_skip"]) for u in user):
+                        continue
+                    x["ordner"] = "Posteingang" if x["src"] == "inbox" else (", ".join(user) or "Archiv")
+                else:
+                    x["src"] = kind if kind == "inbox" else "filtered"
+                    if kind == "inbox" and acc["provider"] == "gmail":
+                        x["gm_labels"] = labels
+                out.append(x)
+            fst[key] = {"uid": uids[-1] if uids else after, "v": v or cur.get("v", "")}
+    st["f"] = fst
+    if "INBOX" in fst:
+        st["uid"], st["v"] = fst["INBOX"]["uid"], fst["INBOX"]["v"]
+    return out, st
+
+
+def _mw_notify_wanted(acc: dict, prio: str, wichtig: bool, vip: bool) -> bool:
+    if not acc["notify"]:
+        return False
+    lvl = acc["w_notify_level"]
+    return vip or wichtig or (lvl == "normal" and prio in ("hoch", "normal")) or lvl == "alle"
+
+
+def _mw_is_ad(c: dict, labels: list[str], m: dict) -> bool:
+    words = {x.lower() for x in labels}
+    return bool(words & {"werbung", "newsletter", "angebot", "marketing", "rabatt"}) or (m.get("list") and c.get("prioritaet") == "niedrig")
+
+
+async def _mail_sort_one(acc: dict, m: dict, auto_ok: bool, auto_sort: bool | None = None, announce_it: bool = True) -> dict:  # noqa: F811
+    """Eine Mail einordnen, mit den Wächter-Einstellungen des Kontos (siehe oben)."""
+    auto_sort = acc.get("auto_sort", True) if auto_sort is None else auto_sort
+    to_of = next((x for x in m.get("rcpt", []) if x in _mail_addrs(acc)), acc["address"])
+    who = m["from"] or m["addr"]
+    folder = m.get("folder") or "INBOX"
+    res = {"von": who, "betreff": m["subject"], "konto": acc["address"], "ordner": m.get("ordner", "Posteingang")}
+    if _mw_sender_in(m["addr"], acc.get("w_ignore") or []):
+        return {**res, "ignoriert": "Absender steht auf „nie anfassen“"}
+    filtered = m.get("src") == "filtered"
+    user_labels = _gm_user_labels(m.get("gm_labels") or [])
+    if filtered and acc["w_filtered"] == "ignorieren":
+        return {**res, "ignoriert": "vom Filter einsortiert"}
+    hands_off = (filtered and acc["w_filtered"] == "lesen") or (acc["w_keep_labeled"] and bool(user_labels))
+    vip = _mw_sender_in(m["addr"], acc.get("w_vip") or [])
+    many = len(_mail_accounts()) > 1
+    rules = _mail_rules_for(m["addr"])
+    if rules["move"] and not hands_off:
+        r = rules["move"]
+        try:
+            dest = await asyncio.to_thread(_mail_move_sync, m["uid"], m["message_id"], r["action"], r["label"], acc, folder)
+            event(f"Mail-Regel ({acc['address']}): {m['addr']} -> {dest}")
+            _mail_meta_put(acc, m, "hoch" if vip else (rules["prio"] or "niedrig"), rules["tags"], dest, dest)
+            if rules["tags"] and acc["w_labels"]:
+                await asyncio.to_thread(_mail_tag_sync, acc, "", m["message_id"], rules["tags"], None, None, dest)
+            return {**res, "prioritaet": rules["prio"] or "niedrig", "labels": rules["tags"], "einsortiert": dest, "regel": True}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Mail-Regel: {exc}", flush=True)
+    c = await _mail_classify(m, acc)
+    prio = "hoch" if vip else (rules["prio"] or (c.get("prioritaet") if c.get("prioritaet") in MAIL_PRIOS else ("hoch" if c.get("wichtig") else "normal")))
+    labels = []
+    for lab in [*rules["tags"], *(c.get("labels") or [] if isinstance(c.get("labels"), list) else [])]:
+        lab = _mail_label_clean(lab)
+        if lab and lab.lower() not in [x.lower() for x in labels]:
+            labels.append(lab)
+    labels = labels[:4]
+    wichtig = prio == "hoch" or bool(c.get("wichtig") and rules["prio"] != "niedrig")
+    _mail_meta_put(acc, m, prio, user_labels + [x for x in labels if x not in user_labels] if hands_off else labels,
+                   m.get("ordner") or "Posteingang", "", str(c.get("kurz") or "")[:300])
+    if not hands_off and ((labels and acc["w_labels"]) or (prio == "hoch" and acc["w_prio"])):
+        try:
+            await asyncio.to_thread(_mail_tag_sync, acc, m["uid"], m["message_id"], labels if acc["w_labels"] else [], None,
+                                    "hoch" if prio == "hoch" and acc["w_prio"] else None, folder)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Mail-Labels ({acc['address']}): {exc}", flush=True)
+    res.update(prioritaet=prio, labels=labels, kurz=c.get("kurz", ""), **({"gefiltert": True} if filtered else {}))
+    if _mw_notify_wanted(acc, prio, wichtig, vip) and announce_it:
+        where = f" (von deinem Filter in „{m.get('ordner')}“ abgelegt)" if filtered else ""
+        announce(f"{'Wichtige ' if wichtig else ''}Mail{' an ' + to_of if many else ''} von {who}: {c.get('kurz') or m['subject']}{where}",
+                 "info", push_too=True, source="Mail")
+    if wichtig and acc["learn"]:
+        fact_add(f"Mail an {to_of} von {who} ({_dt.datetime.fromtimestamp(m['ts'], _tz()).strftime('%d.%m.%Y')}), "
+                 f"Betreff „{m['subject']}“: {c.get('kurz', '')}", "mail", f"E-Mail {acc['name']}",
+                 f"mail:{m['message_id'] or acc['id'] + ':' + m['uid']}", "ok" if auto_ok else "neu", m["ts"], unique_ref=True)
+    t = c.get("termin")
+    if acc["w_termine"] and isinstance(t, dict) and t.get("start") and _re.match(r"\d{4}-\d{2}-\d{2}", str(t["start"])):
+        start = str(t["start"])[:16]
+        end = str(t.get("ende") or "")[:16]
+        if not _re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", end):
+            try:
+                end = (_dt.datetime.fromisoformat(start) + _dt.timedelta(hours=1)).isoformat(timespec="minutes")
+            except ValueError:
+                end = start
+        title = str(t.get("titel") or m["subject"])[:150]
+        try:
+            when = _dt.datetime.fromisoformat(start).strftime("%d.%m.%Y" + ("" if t.get("ganztag") else " %H:%M"))
+        except ValueError:
+            when = start
+        _suggest("termin", f"termin:{m['message_id'] or acc['id'] + ':' + m['uid']}", f"Termin eintragen: {title}, {when}",
+                 f"Aus der Mail von {who} an {to_of}, Betreff „{m['subject']}“.",
+                 {"title": title, "start": start + ":00" if len(start) == 16 else start, "end": end + ":00" if len(end) == 16 else end,
+                  "allday": bool(t.get("ganztag")), "location": str(t.get("ort") or "")[:200]})
+        res["termin"] = f"{title}, {when} (als Vorschlag)"
+    if hands_off:
+        return res
+    act = c.get("aktion")
+    ad = _mw_is_ad(c, labels, m)
+    if ad and acc["w_werbung"] == "behalten":
+        return res
+    if (act in ("archivieren", "label") or (ad and acc["w_werbung"] == "papierkorb")) and not wichtig and not vip:
+        label = _mail_label_clean(c.get("label"))[:40]
+        action = "trash" if ad and acc["w_werbung"] == "papierkorb" else ("label" if act == "label" and label else "archive")
+        if auto_sort:
+            try:
+                dest = await asyncio.to_thread(_mail_move_sync, m["uid"], m["message_id"], action, label, acc, folder)
+                _mail_meta_put(acc, m, folder=dest, sorted_to=dest)
+                event(f"Mail einsortiert ({acc['address']}): {who} „{m['subject'][:60]}“ -> {dest}")
+                res["einsortiert"] = dest
+            except Exception as exc:  # noqa: BLE001
+                print(f"Mail einsortieren: {exc}", flush=True)
+        else:
+            verb = {"archive": "archivieren", "trash": "in den Papierkorb legen"}.get(action, f"nach „{label}“ verschieben")
+            _suggest("mail_move", f"move:{m['message_id'] or acc['id'] + ':' + m['uid']}", f"Mail von {who} {verb}?",
+                     f"Konto {acc['name']} ({acc['address']}). Betreff „{m['subject']}“. {c.get('kurz', '')}",
+                     {"uid": m["uid"], "msgid": m["message_id"], "addr": m["addr"], "action": action, "label": label, "konto": acc["id"]})
+            res["vorschlag"] = verb
+    return res
+
+
+async def mail_watch_once(force: bool = False) -> int:  # noqa: F811 - Intervall je Konto
+    s = _secrets_load()
+    states = _kv_get("mw_state", {}) or {}
+    now = time.time()
+    accs = [a for a in _mail_accounts(s) if a["watch"]
+            and (force or now - float((states.get(a["id"]) or {}).get("t") or 0) >= a["w_interval"] * 60 - 20)]
+    if not accs or not _flag(s, "mail_watch", True):
+        return 0
+    legacy = _kv_get("mw_uid")
+    if legacy is not None and "gmail" not in states and any(a["id"] == "gmail" for a in accs):
+        states["gmail"] = {"uid": int(legacy or 0), "v": ""}
+    auto_ok = _flag(s, "mem_auto_accept", False)
+    n = 0
+    for a in accs:
+        try:
+            k, st = await _mail_watch_acc(a, states.get(a["id"]), auto_ok)
+            states[a["id"]] = {**st, "t": time.time(), "error": ""}
+            _mw["errors"].pop(a["id"], None)
+            n += k
+            if k:
+                _mail_acc_cache.pop(a["id"], None)
+        except Exception as exc:  # noqa: BLE001
+            states.setdefault(a["id"], {})
+            states[a["id"]].update(t=time.time(), error=str(exc)[:200])
+            _mw["errors"][a["id"]] = str(exc)[:200]
+            print(f"Mail-Wächter {a['address']}: {exc}", flush=True)
+        _kv_set("mw_state", states)
+    _mw.update(t=time.time(), error="; ".join(f"{k}: {v}" for k, v in _mw["errors"].items())[:300], checked=_mw["checked"] + n)
+    if n:
+        _mail_cache["t"] = 0.0
+    return n
+
+
+_bg_wrap("mail_watch_once", lambda *a, **kw: "Neue Mails prüfen", keep="auto",
+         quiet=lambda a, kw, r: not r, summary=lambda a, kw, r: f"{r} neue Mails angesehen." if r else "Keine neuen Mails.", on_cancel=lambda a, kw: 0)
+
+
+async def _mail_watch_loop() -> None:  # noqa: F811 - jede Minute schauen, welches Konto dran ist
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await mail_watch_once()
+        except Exception as exc:  # noqa: BLE001
+            _mw.update(t=time.time(), error=str(exc)[:200])
+        await asyncio.sleep(60)
+
+
+# Aufräumen: Mails mit eigenem Gmail-Label (z. B. von einem Filter) bleiben unangetastet, „nie anfassen“-Absender auch
+_mail_clean_fetch_org_w = _mail_clean_fetch_sync
+
+
+def _mail_clean_fetch_sync(acc: dict, limit: int):  # noqa: F811
+    mails, own = _mail_clean_fetch_org_w(acc, limit)
+    mails = [x for x in mails if not _mw_sender_in(x["addr"], acc.get("w_ignore") or [])]
+    if acc["provider"] == "gmail" and acc["w_keep_labeled"] and mails:
+        try:
+            with _imap_s(acc) as m:
+                m.select("INBOX", readonly=True)
+                keep = set()
+                for i in range(0, len(mails), 50):
+                    _, data = m.uid("fetch", ",".join(x["uid"] for x in mails[i:i + 50]), "(UID X-GM-LABELS)")
+                    for part in data or []:
+                        head = part[0] if isinstance(part, tuple) else part
+                        mu = _re.search(rb"UID (\d+)", head or b"")
+                        if mu and _gm_user_labels(_gm_labels(head)):
+                            keep.add(mu.group(1).decode())
+            if keep:
+                _bg_log(f"{acc['address']}: {len(keep)} Mails mit eigenem Label bleiben, wie sie sind")
+            mails = [x for x in mails if x["uid"] not in keep]
+        except Exception as exc:  # noqa: BLE001
+            print(f"Aufräumen Gmail-Labels: {exc}", flush=True)
+    return mails, own
+
+
+# --- Einstellen per Sprache/Werkzeug ---
+_MW_NAMES = {"w_filtered": "Gefilterte Mails", "w_keep_labeled": "Mails mit Label nie verschieben", "w_folders": "Weitere Ordner",
+             "w_skip": "Nie anfassen (Ordner)", "w_notify_level": "Melden ab", "w_prio": "Priorität markieren", "w_labels": "Labels setzen",
+             "w_termine": "Termine vorschlagen", "w_werbung": "Werbung", "w_vip": "Immer wichtig", "w_ignore": "Nie anfassen (Absender)",
+             "w_interval": "Alle N Minuten", "watch": "Wächter an", "notify": "Melden", "learn": "Lernen", "auto_sort": "Automatisch einsortieren"}
+
+
+def _mw_summary(a: dict) -> dict:
+    return {_MW_NAMES[k]: a[k] for k in _MW_NAMES}
+
+
+@_tool("mail_waechter", "Mail-Wächter eines oder aller Konten im Detail einstellen oder anzeigen (ohne Angaben = nur anzeigen). "
+       "gefiltert: lesen (Mails, die ein Filter am Posteingang vorbei ablegt, lesen/melden/lernen, nie verschieben) | ignorieren | sortieren. "
+       "Listen mit + davor ergänzen, mit - davor entfernen, sonst ersetzen.",
+       {"konto": ("text", False, "Konto/Gruppe; leer = alle"), "an": ("text", False, "ja/nein: Wächter an"),
+        "gefiltert": ("text", False, "lesen | ignorieren | sortieren"), "label_behalten": ("text", False, "ja = Mails mit eigenem Label nie verschieben"),
+        "ordner": ("text", False, "weitere Ordner beobachten, mit Komma"), "nie_ordner": ("text", False, "Ordner/Labels, die Jarvis nie anfasst"),
+        "melden_ab": ("text", False, "hoch | normal | alle | aus"), "prioritaet": ("text", False, "ja/nein: wichtige markieren"),
+        "labels": ("text", False, "ja/nein: Labels setzen"), "termine": ("text", False, "ja/nein: Termine vorschlagen"),
+        "werbung": ("text", False, "archiv | papierkorb | behalten"), "einsortieren": ("text", False, "ja = selbst, nein = nur vorschlagen"),
+        "lernen": ("text", False, "ja/nein"), "vip": ("text", False, "Absender/Domains immer wichtig"),
+        "ignorieren": ("text", False, "Absender/Domains nie anfassen"), "minuten": ("ganz", False, "alle N Minuten prüfen (1-120)")},
+       "normal", group="E-Mail")
+async def _t_mail_waechter(a, ctx):
+    accs = _mail_accs_arg(a.get("konto"))
+    yes = lambda v: str(v).strip().lower() in ("ja", "an", "true", "1", "ein", "yes")  # noqa: E731
+
+    def lst(cur: list, v: str, mail: bool) -> list:
+        v = str(v).strip()
+        if v.startswith("+"):
+            return cur + [x for x in _mw_list(v[1:], mail) if x not in cur]
+        if v.startswith("-"):
+            rm = set(_mw_list(v[1:], mail))
+            return [x for x in cur if x not in rm]
+        return _mw_list(v, mail)
+    changed = []
+    for acc in accs:
+        d = {"id": acc["id"], "address": acc["address"]}
+        for k, f in (("an", "watch"), ("label_behalten", "w_keep_labeled"), ("prioritaet", "w_prio"), ("labels", "w_labels"),
+                     ("termine", "w_termine"), ("einsortieren", "auto_sort"), ("lernen", "learn")):
+            if str(a.get(k) or "").strip():
+                d[f] = yes(a[k])
+        g = str(a.get("gefiltert") or "").strip().lower()
+        if g:
+            d["w_filtered"] = {"lesen": "lesen", "beachten": "lesen", "ignorieren": "ignorieren", "nein": "ignorieren",
+                               "sortieren": "sortieren", "einsortieren": "sortieren"}.get(g, "lesen")
+        mlv = str(a.get("melden_ab") or "").strip().lower()
+        if mlv:
+            if mlv in ("aus", "nie", "nein"):
+                d["notify"] = False
+            else:
+                d["notify"], d["w_notify_level"] = True, ("alle" if mlv.startswith("all") else "normal" if mlv.startswith("norm") else "hoch")
+        w = str(a.get("werbung") or "").strip().lower()
+        if w:
+            d["w_werbung"] = "papierkorb" if w.startswith(("papier", "lösch", "loesch", "weg")) else "behalten" if w.startswith(("behalt", "lass")) else "archiv"
+        for k, f, mail in (("ordner", "w_folders", False), ("nie_ordner", "w_skip", False), ("vip", "w_vip", True), ("ignorieren", "w_ignore", True)):
+            if str(a.get(k) or "").strip():
+                d[f] = lst(acc[f], a[k], mail)
+        if a.get("minuten"):
+            d["w_interval"] = int(a["minuten"])
+        if len(d) > 2:
+            new = mail_account_upsert(d)
+            changed.append(new["address"])
+            acc = new
+    accs = [x for x in _mail_accounts_all() if x["id"] in {y["id"] for y in accs}]
+    return {"geaendert": changed, "einstellungen": {x["address"]: _mw_summary(x) for x in accs}}
+
+
+_AGENT2_SYS = _AGENT2_SYS.replace(
+    "  Viele Mails oder ganze Ordner/Postfächer löschen:",
+    "  Mail-Wächter einstellen (gefilterte Mails, melden ab, VIP, ignorieren, Ordner, Werbung, Intervall …): mail_waechter.\n"
+    "  Viele Mails oder ganze Ordner/Postfächer löschen:")
 
 
 # =====================================================================

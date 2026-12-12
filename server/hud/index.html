@@ -2990,12 +2990,31 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <div class="mk-switches">
           <div class="row"><label for="mk-on">Konto aktiv</label><input type="checkbox" class="switch" id="mk-on"></div>
           <div class="row"><label for="mk-default">Standardkonto zum Senden</label><input type="checkbox" class="switch" id="mk-default"></div>
-          <div class="row"><label for="mk-watch">Mail-Wächter: neue Mails alle 5 Minuten prüfen</label><input type="checkbox" class="switch" id="mk-watch"></div>
+          <div class="row"><label for="mk-watch">Mail-Wächter: neue Mails prüfen (Feineinstellung unten)</label><input type="checkbox" class="switch" id="mk-watch"></div>
           <div class="row"><label for="mk-notify">Wichtige Mails melden (Push an Handy und Uhr)</label><input type="checkbox" class="switch" id="mk-notify"></div>
           <div class="row"><label for="mk-learn">Wichtiges ins Gedächtnis und Gehirn lernen</label><input type="checkbox" class="switch" id="mk-learn"></div>
           <div class="row"><label for="mk-save_sent">Gesendete Mails im Ordner „Gesendet“ ablegen</label><input type="checkbox" class="switch" id="mk-save_sent"></div>
           <div class="row"><label for="mk-auto_sort">Automatisch einsortieren: Unwichtiges (Werbung, Newsletter, Infos) ohne Rückfrage in Archiv oder Ordner (aus = nur Vorschlag)</label><input type="checkbox" class="switch" id="mk-auto_sort"></div>
         </div>
+        <details id="mk-wd"><summary>Mail-Wächter im Detail</summary>
+          <div class="conn-grid">
+            <div><label for="mk-w_filtered">Mails, die ein Filter am Posteingang vorbei einsortiert (z. B. Gmail-Filter)</label><select id="mk-w_filtered"><option value="lesen">Lesen, melden, lernen – nie verschieben</option><option value="ignorieren">Gar nicht beachten</option><option value="sortieren">Wie Posteingang behandeln (darf verschieben)</option></select></div>
+            <div><label for="mk-w_notify_level">Melden ab Priorität</label><select id="mk-w_notify_level"><option value="hoch">Nur wichtige (hoch)</option><option value="normal">Normal und wichtig</option><option value="alle">Jede neue Mail</option></select></div>
+            <div><label for="mk-w_werbung">Werbung und Newsletter beim Einsortieren</label><select id="mk-w_werbung"><option value="archiv">Ins Archiv</option><option value="papierkorb">In den Papierkorb</option><option value="behalten">Im Posteingang lassen</option></select></div>
+            <div><label for="mk-w_interval">Prüfen alle … Minuten</label><input type="number" id="mk-w_interval" min="1" max="120"></div>
+            <div><label for="mk-w_folders">Weitere Ordner beobachten (mit Komma; bei Gmail sieht Jarvis alle Labels)</label><input type="text" id="mk-w_folders" placeholder="Kunden, Rechnungen" autocomplete="off"></div>
+            <div><label for="mk-w_skip">Ordner/Labels, die Jarvis nie anfasst</label><input type="text" id="mk-w_skip" placeholder="Privat, Steuer" autocomplete="off"></div>
+            <div><label for="mk-w_vip">Immer wichtig und melden (Adressen oder Domains)</label><input type="text" id="mk-w_vip" placeholder="chef@firma.de, strato.de" autocomplete="off"></div>
+            <div><label for="mk-w_ignore">Nie anfassen, nie melden (Adressen oder Domains)</label><input type="text" id="mk-w_ignore" placeholder="newsletter@shop.de" autocomplete="off"></div>
+          </div>
+          <div class="mk-switches">
+            <div class="row"><label for="mk-w_keep_labeled">Mails mit eigenem Label/Ordner nie verschieben (Filter bleiben die Regel)</label><input type="checkbox" class="switch" id="mk-w_keep_labeled"></div>
+            <div class="row"><label for="mk-w_prio">Wichtige Mails im Postfach markieren (Stern/Fahne)</label><input type="checkbox" class="switch" id="mk-w_prio"></div>
+            <div class="row"><label for="mk-w_labels">Labels/Schlagworte ins Postfach schreiben</label><input type="checkbox" class="switch" id="mk-w_labels"></div>
+            <div class="row"><label for="mk-w_termine">Termine aus Mails vorschlagen</label><input type="checkbox" class="switch" id="mk-w_termine"></div>
+          </div>
+          <p class="hint">Alles auch per Sprache, z. B. „Mail-Wächter Gmail: melde ab normal“, „Mails von strato.de immer wichtig“, „Gefilterte Gmail-Mails nur lesen“.</p>
+        </details>
         <details id="mk-adv"><summary>Server und Anmeldung (werden automatisch erkannt)</summary>
           <div class="conn-grid">
             <div><label for="mk-user">Benutzername (meist die volle Adresse)</label><input type="text" id="mk-user" autocomplete="off"></div><div></div>
@@ -18818,8 +18837,9 @@ const TC = (() => {
    Passwörter gehen nur zum Server und kommen nie zurück (nur „gesetzt“). Alles geht auch per Sprache (mail_*-Werkzeuge). */
 const MK = (() => {
   const F = ["address", "provider", "password", "name", "group", "aliases", "sender_name", "color", "signature", "user",
-             "imap_host", "imap_port", "imap_sec", "smtp_host", "smtp_port", "smtp_sec"];
-  const SW = ["on", "default", "watch", "notify", "learn", "save_sent", "auto_sort"];
+             "imap_host", "imap_port", "imap_sec", "smtp_host", "smtp_port", "smtp_sec",
+             "w_filtered", "w_notify_level", "w_werbung", "w_interval", "w_folders", "w_skip", "w_vip", "w_ignore"];
+  const SW = ["on", "default", "watch", "notify", "learn", "save_sent", "auto_sort", "w_keep_labeled", "w_prio", "w_labels", "w_termine"];
   const S = { accounts: [], providers: {}, cur: null, loaded: false, detectT: 0 };
   const el = id => document.getElementById("mk-" + id);
   const st = (t, bad, id = "fst") => { const e = el(id); if (e) { e.className = "st" + (bad ? " bad" : ""); e.textContent = t || ""; } };
@@ -18838,7 +18858,7 @@ const MK = (() => {
         <span class="dot" style="background:${escapeHtml(a.color)}"></span>
         <span class="mk-t"><b>${escapeHtml(a.name)}${a.default ? " · Standard" : ""}</b>
           <small>${escapeHtml(a.address)}${a.aliases.length ? " + " + escapeHtml(a.aliases.join(", ")) : ""}${a.group ? " · Gruppe " + escapeHtml(a.group) : ""} · ${escapeHtml(a.provider_name)}</small>
-          <small>${a.on ? "" : "aus · "}${a.watch ? "Wächter an" : "Wächter aus"}${a.notify ? " · meldet" : ""}${a.learn ? " · lernt" : ""}${a.auto_sort ? " · sortiert selbst" : " · sortiert mit Rückfrage"}${a.unread != null ? " · " + a.unread + " ungelesen" : ""}${a.error ? ` · <span style="color:var(--bad)">${escapeHtml(a.error)}</span>` : ""}${a.password_set ? "" : ' · <span style="color:var(--bad)">Passwort fehlt</span>'}</small></span>
+          <small>${a.on ? "" : "aus · "}${a.watch ? "Wächter an" : "Wächter aus"}${a.notify ? " · meldet" : ""}${a.learn ? " · lernt" : ""}${a.auto_sort ? " · sortiert selbst" : " · sortiert mit Rückfrage"}${a.watch ? " · alle " + a.w_interval + " Min · Gefilterte: " + ({lesen: "nur lesen", ignorieren: "ignoriert", sortieren: "einsortieren"}[a.w_filtered] || a.w_filtered) : ""}${a.unread != null ? " · " + a.unread + " ungelesen" : ""}${a.error ? ` · <span style="color:var(--bad)">${escapeHtml(a.error)}</span>` : ""}${a.password_set ? "" : ' · <span style="color:var(--bad)">Passwort fehlt</span>'}</small></span>
         <button class="small-btn" data-act="mk-test1" data-id="${escapeHtml(a.id)}">Testen</button>
         <button class="small-btn" data-act="mk-edit" data-id="${escapeHtml(a.id)}">Bearbeiten</button></div>`).join("")
       : '<span class="hint">Noch kein Konto. Mit „+ Konto hinzufügen“ beginnen.</span>';
@@ -18846,9 +18866,11 @@ const MK = (() => {
 
   function fill(a) {
     S.cur = a && a.id ? a : null;
-    for (const k of F) { const e = el(k); if (!e) continue; const v = a ? a[k] : ""; e.value = k === "aliases" ? (v || []).join(", ") : (v ?? ""); }
+    for (const k of F) { const e = el(k); if (!e) continue; const v = a ? a[k] : ""; e.value = Array.isArray(v) ? v.join(", ") : (v ?? ""); }
+    if (!(a && a.id)) { el("w_filtered").value = "lesen"; el("w_notify_level").value = "hoch"; el("w_werbung").value = "archiv"; el("w_interval").value = 5; }
     el("password").value = ""; el("password").placeholder = a && a.password_set ? "gespeichert (leer lassen = behalten)" : "Passwort des Postfachs";
-    const def = { on: true, default: !S.accounts.length, watch: true, notify: true, learn: true, save_sent: true, auto_sort: true };
+    const def = { on: true, default: !S.accounts.length, watch: true, notify: true, learn: true, save_sent: true, auto_sort: true,
+                  w_keep_labeled: true, w_prio: true, w_labels: true, w_termine: true };
     for (const k of SW) el(k).checked = a && a.id ? !!a[k] : def[k];
     if (!a || !a.color) el("color").value = ["#4fc3f7", "#ffb74d", "#81c784", "#ba68c8", "#e57373", "#4db6ac"][S.accounts.length % 6];
     el("address").readOnly = !!(a && a.id);
@@ -18889,6 +18911,7 @@ const MK = (() => {
     for (const k of F) { const e = el(k); if (e) d[k] = e.value.trim(); }
     d.aliases = d.aliases ? d.aliases.split(/[,;\s]+/).filter(Boolean) : [];
     d.imap_port = +d.imap_port || 0; d.smtp_port = +d.smtp_port || 0;
+    d.w_interval = +d.w_interval || 5;
     for (const k of SW) d[k] = el(k).checked;
     if (S.cur) d.id = S.cur.id;
     if (!d.password) delete d.password;

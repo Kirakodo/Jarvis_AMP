@@ -1353,6 +1353,11 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 - **Postfächer leeren:** „Lösche alles in den devsven-Postfächern samt Ordnern“ fragt EINMAL nach und leert dann im Hintergrund
   (Gedanke) jeden Ordner mit einem Befehl: alle Mails in den Papierkorb, eigene Ordner gelöscht. „Leere den Papierkorb bei devsven“
   löscht endgültig (eigene Rückfrage). Mit „endgültig“ im ersten Satz geht beides in einem Zug.
+- **Mail-Wächter im Detail (je Konto):** Einstellungen → E-Mail-Konten → Bearbeiten → „Mail-Wächter im Detail“, oder per Sprache
+  (Werkzeug `mail_waechter`). Gefilterte Mails (z. B. Gmail-Filter, die den Posteingang überspringen): nur lesen/melden/lernen,
+  ignorieren oder wie Posteingang einsortieren. Bei Gmail beobachtet Jarvis dafür „Alle Nachrichten“ und erkennt die Labels.
+  Mails mit eigenem Label nie verschieben, weitere Ordner beobachten, Ordner nie anfassen, melden ab hoch/normal/alle,
+  Priorität/Labels/Termine an oder aus, Werbung ins Archiv/Papierkorb/behalten, VIP- und Ignorier-Liste, Prüfintervall 1–120 Minuten.
 - **Home Assistant: Aufgabenliste und Automationen:** To-do-Liste (`todo.…`) zum Abgleich, Automations-Vorschläge an oder aus.
   Zum Anlegen von Automationen braucht das Token Administrator-Rechte.
 - **Kalender aus Home Assistant:** welche HA-Kalender Jarvis liest (leer = alle) und wohin neue Termine gehen (leer = automatisch).
