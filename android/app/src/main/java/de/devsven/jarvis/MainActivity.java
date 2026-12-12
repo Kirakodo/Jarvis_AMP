@@ -747,7 +747,9 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 11; }
+        @JavascriptInterface public int api() { return 12; }
+        /** api 12: Gerätediagnose dieses Handys (gleiches Format wie jarvis_diag.py). */
+        @JavascriptInterface public String diag(String args) { return Diagnose.handle(MainActivity.this, args); }
         /** api 11: Fernsteuerung (Bedienungshilfe): Stand und Android-Einstellungen öffnen. */
         @JavascriptInterface public String fernStatus() { return FernService.status(MainActivity.this); }
         @JavascriptInterface public void fernSetup() {
