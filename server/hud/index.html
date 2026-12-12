@@ -13669,6 +13669,13 @@ try { renderSheet(); } catch {}
   :is(#amp-dlg, #rs-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
   :is(#amp-dlg, #rs-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
   :is(#amp-dlg, #rs-dlg) .am-it .lnk:hover { color: var(--accent); }
+  #amp-dlg .am-lvl { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
+  #amp-dlg .am-lvl button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  #amp-dlg .am-lvl button:last-child { border-right: none; }
+  #amp-dlg .am-lvl button.on { background: rgba(var(--acc-rgb), .18); color: var(--text); box-shadow: 0 0 0 1px var(--accent) inset; }
+  #amp-dlg .am-lvl button.on.l-keine { background: rgba(255, 255, 255, .05); box-shadow: 0 0 0 1px var(--line) inset; }
+  #amp-dlg .am-lvl button:disabled { opacity: .5; cursor: wait; }
+  #amp-dlg details.am-exp > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
   :is(#amp-dlg, #rs-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
   :is(#amp-dlg, #rs-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
   :is(#amp-dlg, #rs-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -13940,22 +13947,33 @@ const AMPW = (() => {
   }
 
   /* ---------- Benutzer ---------- */
+  const LVL = [["ansehen", "Ansehen"], ["bedienen", "Bedienen"], ["verwalten", "Verwalten"]];
+  function accessOpts(first) {  // eine Auswahl für alles: Zugriff je Instanz oder vorhandene Rolle
+    const tg = [["alle", "Alle Instanzen"], ...insts().filter(x => x.id).map(x => [x.id, x.name])];
+    return `<option value="">${first}</option>` + tg.map(([id, nm]) => `<optgroup label="${E(nm)}">${LVL.map(([k, l]) => `<option value="s:${E(id)}:${k}">${E(nm)}: ${l}</option>`).join("")}</optgroup>`).join("")
+      + (S.roles.length ? `<optgroup label="Vorhandene Rolle">${S.roles.map(x => `<option value="r:${E(x.name)}">Rolle ${E(x.name)}</option>`).join("")}</optgroup>` : "");
+  }
+  async function giveAccess(n, v) {
+    if (v.startsWith("s:")) { const [, z, st] = v.split(":"); return res(await post("/j/amp/benutzer", { aktion: "zugriff", name: n, instanz: z, stufe: st })); }
+    return res(await post("/j/amp/benutzer", { aktion: "rolle_geben", name: n, rollen: [v.slice(2)] }));
+  }
   async function renderUsers(B) {
     B.innerHTML = '<span class="hint">Lade…</span>';
     const [u, r] = await Promise.all([post("/j/amp/benutzer", { aktion: "liste" }), post("/j/amp/rollen", { aktion: "liste" })]);
     if (!$("#am-body") || S.tab !== "users") return;
     if (u.fehler || r.fehler) { B.innerHTML = `<span class="bad">${E(u.fehler || r.fehler)}</span>`; return; }
     S.roles = r.rollen || [];
-    const opt = (sel) => S.roles.map(x => `<option value="${E(x.name)}" ${x.name === sel ? "selected" : ""}>${E(x.name)}</option>`).join("");
-    B.innerHTML = `<div class="am-card"><h4>Neuer Benutzer</h4><div class="am-row"><input type="text" id="am-u-n" placeholder="Benutzername" autocomplete="off"><select id="am-u-r"><option value="">ohne Rolle</option>${opt("")}</select>
+    const me = x => x.name.toLowerCase() === (S.st.user || "").toLowerCase();
+    B.innerHTML = `<div class="am-card"><h4>Neuer Benutzer</h4><div class="am-row"><input type="text" id="am-u-n" placeholder="Benutzername" autocomplete="off"><select id="am-u-r">${accessOpts("noch kein Zugriff")}</select>
         <input type="text" id="am-u-m" placeholder="E-Mail (optional)" autocomplete="off"><button class="small-btn go" data-act="am-u-new">Anlegen</button></div>
-        <div class="hint">Jarvis erzeugt ein sicheres Passwort und zeigt es einmal an. Per Sprache: „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“.</div><div id="am-u-pw"></div></div>
-      <div class="am-card"><h4>Benutzer (${(u.benutzer || []).length})</h4><div class="am-list">${(u.benutzer || []).map(x => `<div class="am-it" data-n="${E(x.name)}"><div class="nm"><b>${E(x.name)}${x.gesperrt ? ' <span class="bad">gesperrt</span>' : ""}${x.name === (S.st.user || "") ? ' <span class="hint">(Jarvis)</span>' : ""}</b>
-          <small>${x.rollen.map(n => `<span class="dv-pill" style="margin-right:4px">${E(n)}${x.name === (S.st.user || "") ? "" : ` <button class="lnk" data-act="am-u-rm" data-r="${E(n)}" title="Rolle wegnehmen">×</button>`}</span>`).join("") || "keine Rolle"}${x["2fa"] ? " · 2FA" : ""}${x.zuletzt ? " · zuletzt " + E(x.zuletzt) : ""}</small></div>
-        ${x.name === (S.st.user || "") ? "" : `<select class="am-u-add"><option value="">+ Rolle</option>${opt("")}</select><button class="small-btn" data-act="am-u-pw">Neues Passwort</button>
-        <button class="small-btn" data-act="am-u-lock" data-v="${x.gesperrt ? "entsperren" : "sperren"}">${x.gesperrt ? "Entsperren" : "Sperren"}</button><button class="small-btn warn" data-act="am-u-del">Löschen</button>`}</div>`).join("") || '<span class="hint">Keine Benutzer.</span>'}</div></div>`;
-    B.querySelectorAll(".am-u-add").forEach(sel => sel.onchange = async () => { if (!sel.value) return; const n = sel.closest(".am-it").dataset.n;
-      if (res(await post("/j/amp/benutzer", { aktion: "rolle_geben", name: n, rollen: [sel.value] }))) renderUsers($("#am-body")); else sel.value = ""; });
+        <div class="hint">Wähle einfach, was die Person darf, z. B. „Minecraft: Bedienen“. Jarvis legt die passende Rolle selbst an, erzeugt ein Passwort und zeigt es einmal an. Per Sprache: „Gib Tom Bedienen für Minecraft“.</div><div id="am-u-pw"></div></div>
+      <div class="am-card"><h4>Benutzer (${(u.benutzer || []).length})</h4><div class="am-list">${(u.benutzer || []).map(x => `<div class="am-it" data-n="${E(x.name)}"><div class="nm"><b>${E(x.name)}${x.gesperrt ? ' <span class="bad">gesperrt</span>' : ""}${me(x) ? ' <span class="hint">(Jarvis)</span>' : ""}</b>
+          <small>${x.rollen.map(n => `<span class="dv-pill" style="margin-right:4px">${E(n)}${me(x) ? "" : ` <button class="lnk" data-act="am-u-rm" data-r="${E(n)}" title="Wegnehmen">×</button>`}</span>`).join("") || "kein Zugriff"}${x["2fa"] ? " · 2FA" : ""}${x.zuletzt ? " · zuletzt " + E(x.zuletzt) : ""}</small></div>
+        ${me(x) ? "" : `<select class="am-u-add">${accessOpts("+ Zugriff geben")}</select><button class="small-btn" data-act="am-u-pw">Neues Passwort</button>
+        <button class="small-btn" data-act="am-u-lock" data-v="${x.gesperrt ? "entsperren" : "sperren"}">${x.gesperrt ? "Entsperren" : "Sperren"}</button><button class="small-btn warn" data-act="am-u-del">Löschen</button>`}</div>`).join("")
+        || `<span class="hint">Keine Benutzer.</span>${u.hinweis ? `<div class="bad" style="margin-top:6px;font-size:12.5px">${E(u.hinweis)}</div>` : ""}`}</div></div>`;
+    B.querySelectorAll(".am-u-add").forEach(sel => sel.onchange = async () => { if (!sel.value) return; const n = sel.closest(".am-it").dataset.n; sel.disabled = true;
+      if (await giveAccess(n, sel.value)) renderUsers($("#am-body")); else { sel.value = ""; sel.disabled = false; } });
   }
 
   /* ---------- Rollen & Rechte ---------- */
@@ -13968,18 +13986,36 @@ const AMPW = (() => {
     if (!S.role || !S.roles.some(x => x.id === S.role)) S.role = (S.roles.find(x => !/super admin/i.test(x.name)) || S.roles[0] || {}).id || "";
     const pre = Object.entries(S.presets).map(([k, v]) => `<option value="${E(k)}">${E(k)}: ${E(v)}</option>`).join("");
     const ins = insts().map(x => `<option value="${E(x.id)}">${E(x.name)}</option>`).join("");
-    B.innerHTML = `<div class="am-card"><h4>Neue Rolle (Benutzergruppe)</h4><div class="am-row"><input type="text" id="am-r-n" placeholder="Name, z. B. Spieler-Admins" autocomplete="off">
-        <select id="am-r-v"><option value="">ohne Vorlage</option>${pre}</select><select id="am-r-i"><option value="">für alle Instanzen</option>${ins}</select>
-        <select id="am-r-k"><option value="">Rechte nicht kopieren</option>${S.roles.map(x => `<option value="${E(x.name)}">Rechte kopieren von ${E(x.name)}</option>`).join("")}</select><button class="small-btn go" data-act="am-r-new">Anlegen</button></div>
-        <div class="hint">Vorlagen setzen viele Rechte auf einmal: <b>zuschauer</b> (nur ansehen), <b>bediener</b> (Start/Stop/Konsole/Backup), <b>verwalter</b> (fast alles ohne Benutzerverwaltung).</div></div>
-      <div class="am-card"><h4>Rolle bearbeiten</h4><div class="dv-dev" id="am-r-chips">${S.roles.map(x => `<button class="${x.id === S.role ? "on" : ""}" data-act="am-r-pick" data-id="${E(x.id)}">${E(x.name)}${x.mitglieder != null ? `<small>${x.mitglieder} Mitgl.</small>` : ""}</button>`).join("")}</div>
-        <div class="am-row"><select id="am-r-pv">${pre}</select><select id="am-r-pi"><option value="">alle Instanzen</option>${ins}</select><button class="small-btn" data-act="am-r-preset">Vorlage anwenden</button>
+    B.innerHTML = `<div class="am-card"><h4>Rolle wählen</h4><div class="dv-dev" id="am-r-chips">${S.roles.map(x => `<button class="${x.id === S.role ? "on" : ""}" data-act="am-r-pick" data-id="${E(x.id)}">${E(x.name)}${x.mitglieder != null ? `<small>${x.mitglieder}</small>` : ""}</button>`).join("")}</div>
+        <div class="am-row"><input type="text" id="am-r-n" placeholder="Neue Rolle, z. B. Freunde" autocomplete="off"><button class="small-btn go" data-act="am-r-new">Anlegen</button>
           <span class="am-sp"></span><button class="small-btn" data-act="am-r-ren">Umbenennen</button><button class="small-btn warn" data-act="am-r-del">Löschen</button></div>
+        <div class="hint">Eine Rolle ist eine Gruppe. Für einzelne Personen geht es schneller unter „Benutzer“ → „+ Zugriff geben“.</div></div>
+      <div class="am-card"><h4>Was darf diese Rolle?</h4><div id="am-r-acc"><span class="hint">Lade…</span></div>
+        <div class="hint" style="margin-top:8px"><b>Ansehen</b>: Status, Konsole und Dateien nur lesen · <b>Bedienen</b>: Starten, Stoppen, Konsole, Backups · <b>Verwalten</b>: fast alles, ohne Benutzer und AMP-Update. Per Sprache: „Die Rolle Freunde darf Minecraft bedienen“.</div></div>
+      <div class="am-card"><details class="am-exp" id="am-r-exp" ${S.permOpen ? "open" : ""}><summary>Einzelne Rechte (für Profis)</summary>
+        <div class="am-row"><select id="am-r-pv">${pre}</select><select id="am-r-pi"><option value="">alle Instanzen</option>${ins}</select><button class="small-btn" data-act="am-r-preset">Vorlage anwenden</button></div>
         <div class="am-row"><input type="search" id="am-r-q" placeholder="Recht suchen (z. B. start, konsole, minecraft, backup, datei)" value="${E(S.permQ || "")}"><label><input type="checkbox" id="am-r-set" ${S.permSet ? "checked" : ""}> nur gesetzte</label></div>
-        <div class="am-list" id="am-r-list"><span class="hint">Lade…</span></div></div>`;
+        <div class="am-list" id="am-r-list"><span class="hint">Lade…</span></div></details></div>`;
     let t = 0; $("#am-r-q").oninput = e => { clearTimeout(t); t = setTimeout(() => { S.permQ = e.target.value.trim(); loadPerms(); }, 350); };
     $("#am-r-set").onchange = e => { S.permSet = e.target.checked; loadPerms(); };
-    loadPerms();
+    $("#am-r-exp").ontoggle = e => { S.permOpen = e.target.open; if (S.permOpen) loadPerms(); };
+    loadAccess(); if (S.permOpen) loadPerms();
+  }
+  async function loadAccess() {
+    const box = $("#am-r-acc"); if (!box) return;
+    if (!S.role) { box.innerHTML = '<span class="hint">Keine Rolle. Oben eine anlegen.</span>'; return; }
+    const ro = (S.roles || []).find(x => x.id === S.role) || {};
+    if (/super admin/i.test(ro.name || "")) { box.innerHTML = '<span class="hint">Super Admins dürfen immer alles.</span>'; return; }
+    const want = S.role; box.innerHTML = '<span class="hint">Lade…</span>';
+    const j = await post("/j/amp/rollen", { aktion: "zugriff", rolle: S.role });
+    if (!$("#am-r-acc") || want !== S.role) return;
+    if (j.fehler) { box.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+    const L = [["keine", "Nichts"], ...LVL];
+    const lbl = { individuell: "eigene Auswahl", zugang: "nur Zugang (Instanz aus)", "?": "unbekannt" };
+    box.innerHTML = (j.zugriff || []).map(z => `<div class="am-it" data-z="${E(z.ziel)}"><div class="nm"><b>${E(z.name)}${z.selbst ? ' <span class="hint">(Jarvis)</span>' : ""}</b>
+        <small>${lbl[z.stufe] ? E(lbl[z.stufe]) : ""}${z.fehler ? `<span class="bad">${E(z.fehler)}</span>` : ""}${z.ziel === "alle" ? "gilt für jede Instanz" : ""}</small></div>
+        <div class="am-lvl">${L.map(([k, l]) => `<button class="l-${k} ${z.stufe === k ? "on" : ""}" data-act="am-r-lvl" data-s="${k}">${l}</button>`).join("")}</div></div>`).join("")
+      + `<div class="hint" style="margin-top:6px">Mitglieder: ${(j.mitglieder || []).map(E).join(", ") || "noch keine"}</div>`;
   }
   async function loadPerms() {
     const box = $("#am-r-list"); if (!box || !S.role) { if (box) box.innerHTML = '<span class="hint">Keine Rolle.</span>'; return; }
@@ -14063,7 +14099,8 @@ const AMPW = (() => {
     if (a === "am-rs-open") { open(false); if (typeof ROOTSRV !== "undefined") ROOTSRV.open(true); return; }
     if (a === "am-u-new") {
       const n = $("#am-u-n").value.trim(); if (!n) { toast("Name fehlt"); return; }
-      const j = await post("/j/amp/benutzer", { aktion: "anlegen", name: n, rollen: $("#am-u-r").value ? [$("#am-u-r").value] : [], email: $("#am-u-m").value.trim() });
+      const v = $("#am-u-r").value, [, z, st] = v.startsWith("s:") ? v.split(":") : [];
+      const j = await post("/j/amp/benutzer", { aktion: "anlegen", name: n, rollen: v.startsWith("r:") ? [v.slice(2)] : [], instanz: z || "", stufe: st || "", email: $("#am-u-m").value.trim() });
       if (!res(j)) return;
       await renderUsers($("#am-body"));
       const pw = $("#am-u-pw"); if (pw && j.passwort) pw.innerHTML = `<div class="am-row"><span>Passwort für <b>${E(j.benutzer)}</b>:</span><code style="user-select:all">${E(j.passwort)}</code><span class="hint">jetzt notieren, wird nicht nochmal gezeigt</span></div>`;
@@ -14085,14 +14122,20 @@ const AMPW = (() => {
     }
     if (a === "am-r-new") {
       const n = $("#am-r-n").value.trim(); if (!n) { toast("Name fehlt"); return; }
-      const j = await post("/j/amp/rollen", { aktion: "anlegen", rolle: n, vorlage: $("#am-r-v").value, instanz: $("#am-r-i").value, kopie_von: $("#am-r-k").value });
+      const j = await post("/j/amp/rollen", { aktion: "anlegen", rolle: n });
       if (res(j)) { S.role = j.id || ""; renderRoles($("#am-body")); } return;
     }
-    if (a === "am-r-pick") { S.role = b.dataset.id; $("#am-r-chips").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); return loadPerms(); }
+    if (a === "am-r-pick") { S.role = b.dataset.id; $("#am-r-chips").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); loadAccess(); if (S.permOpen) loadPerms(); return; }
+    if (a === "am-r-lvl") {
+      const row = b.closest(".am-it"), grp = b.parentElement; if (b.classList.contains("on")) return;
+      grp.querySelectorAll("button").forEach(x => x.disabled = true); toast("Rechte werden gesetzt…");
+      const j = await post("/j/amp/rollen", { aktion: "stufe", rolle: S.role, instanz: row.dataset.z, wert: b.dataset.s });
+      res(j); loadAccess(); if (S.permOpen) loadPerms(); return;
+    }
     if (a === "am-r-preset") {
       const ro = (S.roles || []).find(x => x.id === S.role); if (!ro) return;
       if (!(await jConfirm(`Vorlage „${$("#am-r-pv").value}“ auf ${ro.name} anwenden? Passende Rechte werden erlaubt.`, { title: "Vorlage anwenden", ok: "Anwenden" }))) return;
-      if (res(await post("/j/amp/rollen", { aktion: "vorlage", rolle: S.role, vorlage: $("#am-r-pv").value, instanz: $("#am-r-pi").value }))) loadPerms(); return;
+      if (res(await post("/j/amp/rollen", { aktion: "vorlage", rolle: S.role, vorlage: $("#am-r-pv").value, instanz: $("#am-r-pi").value }))) { loadPerms(); loadAccess(); } return;
     }
     if (a === "am-r-ren") {
       const ro = (S.roles || []).find(x => x.id === S.role); if (!ro) return;

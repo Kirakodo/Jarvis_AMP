@@ -1303,9 +1303,12 @@ Instanzen und Adressen landen im Gehirn (abschaltbar).
 - **Hart beenden, wenn eine Instanz komplett hängt:** „Beende Minecraft hart“, „Das Panel hängt“, Konsole `amp hart Minecraft` / `amp hart panel`.
   Erst AMP-Kill, reagiert AMP nicht, per SSH auf dem AMP-Server (`docker kill` bzw. `kill -9`), danach Neustart mit `ampinstmgr`.
   Dafür den AMP-Server einmal unter Root-Server eintragen und „AMP läuft auf diesem Server“ anhaken.
-- **Benutzer, Rollen (Benutzergruppen), Rechte:** Fenster AMP → Panel → Benutzer / Rollen & Rechte. Benutzer anlegen (Jarvis erzeugt ein Passwort),
-  Rollen geben/nehmen, sperren, Passwort neu. Rollen mit Vorlagen (zuschauer, bediener, verwalter) für alle oder eine Instanz,
-  Rechte kopieren, jedes Recht suchen und erlauben/verbieten/zurücksetzen. Per Sprache: „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“.
+- **Benutzer, Rollen (Benutzergruppen), Rechte:** Fenster AMP → Panel → Benutzer / Rollen & Rechte.
+  - Einfach: Bei einem Benutzer „+ Zugriff geben“ wählen, z. B. „Minecraft: Bedienen“. Stufen: Nichts, Ansehen, Bedienen, Verwalten.
+    Jarvis legt dafür selbst eine passende Rolle an (z. B. „Minecraft · Bedienen“). Unter Rollen & Rechte hat jede Rolle eine Zeile je Instanz mit diesen vier Stufen.
+  - Benutzer anlegen (Jarvis erzeugt ein Passwort), sperren, Passwort neu. Für Profis: „Einzelne Rechte“ suchen und erlauben/verbieten/zurücksetzen.
+  - Per Sprache: „Gib Tom Bedienen für Minecraft“, „Die Rolle Freunde darf Minecraft ansehen“.
+  - Bleibt die Benutzerliste leer, fehlt Jarvis' AMP-Benutzer meist das Recht zur Benutzerverwaltung. Das Fenster zeigt dann, was AMP geantwortet hat.
 - **Kachel „AMP-Instanzen“** (Kacheln) und **Handy-Widget „AMP-Instanzen“**.
 
 ## Root-Server per SSH
