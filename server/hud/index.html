@@ -115,6 +115,40 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   select option, select optgroup { background-color: var(--sel); color: var(--text); }
   select option:checked { background-color: var(--sel-on); color: var(--hi); }
   select option:disabled { color: rgba(var(--hi-rgb),.4); }
+  /* Eigene Auswahlliste (JSEL): jedes <select> öffnet eine Liste im Jarvis-Stil statt der grauen System-Liste (Handy + PC) */
+  .jsel-bg { position: fixed; inset: 0; z-index: 9700; background: transparent; }
+  .jsel-bg.sheet { background: rgba(0,0,0,.55); backdrop-filter: blur(2px); animation: jselFade .16s ease-out; }
+  .jsel { position: fixed; z-index: 9701; display: flex; flex-direction: column; min-width: 160px; max-width: min(460px, 96vw);
+    background: linear-gradient(180deg, rgba(var(--panel-rgb), .98), rgba(var(--dk-rgb), .98)); border: 1px solid var(--line-strong); border-radius: 12px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.65), 0 0 0 1px rgba(var(--acc-rgb), .06), 0 0 24px rgba(var(--acc-rgb), .12); overflow: hidden;
+    font: 500 15px/1.3 var(--sans); color: var(--text); animation: jselIn .14s ease-out; }
+  .jsel::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent); opacity: .7; }
+  .jsel.sheet { left: 50% !important; right: auto; top: auto !important; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    width: min(560px, calc(100vw - 20px)); max-width: none; max-height: min(72vh, 620px); border-radius: 18px; animation: jselUp .2s ease-out; }
+  .jsel:focus { outline: none; }
+  .jsel-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+  .jsel-head b { flex: 1; font: 700 12px/1.2 var(--display); letter-spacing: .2em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 10px rgba(var(--acc-rgb), .45);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jsel-head button { background: none; border: 1px solid var(--line); border-radius: 50%; width: 30px; height: 30px; padding: 0; color: var(--muted); font-size: 16px; line-height: 1; }
+  .jsel-q { margin: 8px 10px 4px; padding: 8px 11px; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 9px; color: var(--text); font: inherit; outline: none; }
+  .jsel-q:focus { border-color: var(--accent); }
+  .jsel-list { overflow-y: auto; overscroll-behavior: contain; padding: 5px; scrollbar-width: thin; scrollbar-color: rgba(var(--acc-rgb), .35) transparent; }
+  .jsel-grp { padding: 9px 11px 4px; font: 600 10px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .jsel-opt { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; user-select: none; }
+  .jsel-opt span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .jsel-opt i { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid rgba(var(--acc-rgb), .35); display: grid; place-items: center; font-style: normal; }
+  .jsel-opt.on { background: rgba(var(--acc-rgb), .12); border-color: rgba(var(--acc-rgb), .35); color: var(--hi); }
+  .jsel-opt.on i { border-color: var(--accent); box-shadow: 0 0 8px rgba(var(--acc-rgb), .6); }
+  .jsel-opt.on i::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .jsel-opt.act:not(.dis) { background: rgba(var(--acc-rgb), .08); border-color: var(--line); }
+  .jsel-opt.dis { opacity: .4; cursor: default; }
+  .jsel-opt.in-grp { padding-left: 20px; }
+  .jsel-none { padding: 14px; color: var(--muted); text-align: center; font-size: 13px; }
+  .jsel.sheet .jsel-opt { padding: 13px 14px; font-size: 16.5px; }
+  .jsel.sheet .jsel-opt i { width: 22px; height: 22px; } .jsel.sheet .jsel-opt.on i::after { width: 10px; height: 10px; }
+  @keyframes jselIn { from { opacity: 0; transform: translateY(-4px); } }
+  @keyframes jselUp { from { opacity: 0; transform: translate(-50%, 24px); } }
+  @keyframes jselFade { from { opacity: 0; } }
 
   /* ---------- Kopfzeile ---------- */
   header {
@@ -3451,6 +3485,129 @@ function toast(msg, art) {
 toast.log = [];
 toast.close = el => { clearTimeout(el._t); el.classList.add("out"); setTimeout(() => el.remove(), 220); };
 toast.ok = m => toast(m, "ok"); toast.err = m => toast(m, "err");
+
+/* ================= Eigene Auswahlliste (JSEL) =================
+   Jedes einfache <select> (auch später eingefügte) öffnet statt der grauen System-Liste eine Liste im Jarvis-Stil.
+   Das <select> bleibt im Hintergrund das echte Feld: Wert, "change"/"input"-Ereignisse, Sprache (VSET) laufen unverändert.
+   PC: Liste klappt direkt am Feld auf (Pfeiltasten, Enter, Esc, Tippen sucht). Handy/schmal: Liste kommt von unten (mit Titel).
+   Ausnahme: <select multiple>, size > 1 oder data-native. */
+const JSEL = (() => {
+  let cur = null;
+  const ok = s => s && s.tagName === "SELECT" && !s.multiple && !(s.size > 1) && !s.disabled && !s.hasAttribute("data-native");
+  const sheetMode = () => document.body.classList.contains("mobile") || innerWidth < 600 || matchMedia("(pointer: coarse)").matches && innerWidth < 900;
+  const title = s => {
+    let t = s.getAttribute("aria-label") || s.title || "";
+    if (!t && s.id) { const l = document.querySelector(`label[for="${CSS.escape(s.id)}"]`); if (l) t = l.textContent; }
+    if (!t) { const l = s.closest("label"); if (l) t = [...l.childNodes].filter(n => n !== s && n.nodeType === 3 || n.tagName === "SPAN" || n.tagName === "B").map(n => n.textContent).join(" "); }
+    if (!t) { const p = s.previousElementSibling; if (p && /^(LABEL|SPAN|B|SMALL)$/.test(p.tagName)) t = p.textContent; }
+    if (!t) { const th = s.closest("td") && s.closest("table")?.querySelectorAll("th")[s.closest("td").cellIndex]; if (th) t = th.textContent; }
+    return (t || "Auswählen").replace(/\s+/g, " ").trim().slice(0, 60);
+  };
+  function close(back = true) {
+    if (!cur) return; const { bg, box, sel } = cur; cur = null;
+    bg.remove(); box.remove(); removeEventListener("resize", onResize); removeEventListener("scroll", onScroll, true);
+    if (back && sel.isConnected) try { sel.focus({ preventScroll: true }); } catch {}
+  }
+  const onResize = () => { if (cur && !cur.sheet) place(); };
+  const onScroll = e => { if (cur && !cur.sheet && !cur.box.contains(e.target)) close(false); };
+  function place() {
+    const { sel, box } = cur, r = sel.getBoundingClientRect(), vh = innerHeight, vw = innerWidth;
+    box.style.minWidth = Math.max(160, r.width) + "px";
+    const below = vh - r.bottom - 10, above = r.top - 10, up = below < 220 && above > below;
+    box.style.maxHeight = Math.max(140, Math.min(420, up ? above : below)) + "px";
+    const w = box.offsetWidth;
+    box.style.left = Math.max(6, Math.min(r.left, vw - w - 6)) + "px";
+    box.style.top = up ? "" : (r.bottom + 4) + "px"; box.style.bottom = up ? (vh - r.top + 4) + "px" : "";
+  }
+  function pick(o) {
+    if (!cur || !o || o.disabled) return; const sel = cur.sel;
+    close();
+    if (sel.value === o.value && sel.selectedIndex === o.index) return;
+    sel.selectedIndex = o.index;
+    sel.dispatchEvent(new Event("input", { bubbles: true })); sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function render(q) {
+    const { sel, list } = cur; q = (q || "").toLowerCase().trim(); list.innerHTML = ""; let n = 0, lastG = null;
+    for (const o of sel.options) {
+      if (o.hidden) continue;
+      if (q && !o.text.toLowerCase().includes(q)) continue;
+      const g = o.parentElement.tagName === "OPTGROUP" ? o.parentElement : null;
+      if (g && g !== lastG) { const h = document.createElement("div"); h.className = "jsel-grp"; h.textContent = g.label; list.appendChild(h); }
+      lastG = g;
+      const d = document.createElement("div"); d.className = "jsel-opt" + (o.selected ? " on" : "") + (o.disabled || g?.disabled ? " dis" : "") + (g ? " in-grp" : "");
+      d.setAttribute("role", "option"); d.setAttribute("aria-selected", o.selected ? "true" : "false"); d._o = o;
+      d.innerHTML = "<i></i><span></span>"; d.querySelector("span").textContent = o.text || o.label || " ";
+      d.onclick = e => { e.stopPropagation(); if (!d.classList.contains("dis")) pick(o); };
+      d.onpointermove = () => act(d, false);
+      list.appendChild(d); n++;
+    }
+    if (!n) list.innerHTML = '<div class="jsel-none">Nichts gefunden</div>';
+    act(list.querySelector(".jsel-opt.on") || list.querySelector(".jsel-opt:not(.dis)"), true);
+  }
+  function act(d, scroll) {
+    if (!cur) return; cur.list.querySelectorAll(".act").forEach(x => x.classList.remove("act"));
+    if (d) { d.classList.add("act"); if (scroll) d.scrollIntoView({ block: "nearest" }); }
+  }
+  function move(step) {
+    const all = [...cur.list.querySelectorAll(".jsel-opt:not(.dis)")]; if (!all.length) return;
+    const i = all.indexOf(cur.list.querySelector(".jsel-opt.act"));
+    act(all[Math.max(0, Math.min(all.length - 1, i < 0 ? 0 : i + step))], true);
+  }
+  function open(sel) {
+    if (!ok(sel)) return; if (cur) { const same = cur.sel === sel; close(false); if (same) return; }
+    const sheet = sheetMode(), many = sel.options.length > 9;
+    const bg = document.createElement("div"); bg.className = "jsel-bg" + (sheet ? " sheet" : "");
+    const box = document.createElement("div"); box.className = "jsel" + (sheet ? " sheet" : ""); box.setAttribute("role", "listbox");
+    box.innerHTML = (sheet ? '<div class="jsel-head"><b></b><button type="button" aria-label="Schließen">×</button></div>' : "")
+      + (many ? '<input class="jsel-q" type="search" placeholder="Suchen …" autocomplete="off">' : "") + '<div class="jsel-list"></div>';
+    if (sheet) { box.querySelector(".jsel-head b").textContent = title(sel); box.querySelector(".jsel-head button").onclick = () => close(); }
+    const list = box.querySelector(".jsel-list");
+    cur = { sel, bg, box, list, sheet };
+    bg.addEventListener("pointerdown", e => { e.preventDefault(); close(false); });
+    // Nach dem Schließen per Tipp daneben kein "Durchklicken" auf das darunter liegende Element
+    document.body.append(bg, box);
+    render("");
+    const q = box.querySelector(".jsel-q");
+    if (q) { q.oninput = () => render(q.value); if (!sheet) q.focus({ preventScroll: true }); }
+    if (!sheet) { place(); addEventListener("resize", onResize); addEventListener("scroll", onScroll, true); }
+    box.tabIndex = -1; if (!q || sheet) box.focus({ preventScroll: true });
+  }
+  // Abfangen, bevor die System-Liste aufgeht. Maus: beim Drücken öffnen. Finger: der Browser schickt mousedown/click erst nach dem
+  // Loslassen (Wischen zum Scrollen bleibt also möglich). Tastatur-"click" (detail 0) öffnet ebenfalls.
+  let downAt = 0;
+  addEventListener("mousedown", e => {
+    const s = e.target; if (!ok(s) || e.button !== 0) return;
+    e.preventDefault(); downAt = Date.now();
+    try { s.focus({ preventScroll: true }); } catch {}
+    open(s);
+  }, true);
+  addEventListener("click", e => {
+    const s = e.target; if (!ok(s)) return;
+    e.preventDefault();
+    if (Date.now() - downAt < 700) return;
+    if (!cur) open(s);
+  }, true);
+  addEventListener("keydown", e => {
+    if (cur) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); move(1); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); move(-1); return; }
+      if (e.key === "Home" || e.key === "End") { if (e.target.classList?.contains("jsel-q")) return; e.preventDefault(); move(e.key === "Home" ? -1e4 : 1e4); return; }
+      if (e.key === "Enter" || e.key === " " && !e.target.classList?.contains("jsel-q")) { e.preventDefault(); const a = cur.list.querySelector(".jsel-opt.act"); if (a) pick(a._o); return; }
+      if (e.key === "Tab") { close(false); return; }
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.classList?.contains("jsel-q")) {
+        const q = cur.box.querySelector(".jsel-q");
+        if (q) { q.focus(); return; } // Zeichen landet im Suchfeld
+        const t = (cur.tb = (Date.now() - (cur.tt || 0) < 700 ? cur.tb || "" : "") + e.key.toLowerCase()); cur.tt = Date.now();
+        const hit = [...cur.list.querySelectorAll(".jsel-opt:not(.dis)")].find(d => d.textContent.toLowerCase().startsWith(t)); if (hit) act(hit, true);
+      }
+      return;
+    }
+    const s = e.target; if (!ok(s)) return;
+    if (e.key === " " || e.key === "Enter" || e.key === "F4" || e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); open(s); }
+  }, true);
+  return { open, close, get isOpen() { return !!cur; } };
+})();
 
 /* Automatische Meldung bei Speichern & Co.: Nach einem Klick (oder Enter) schickt die Seite eine Schreib-Anfrage.
    Klappt sie nicht -> rotes Popup mit dem Fehler vom Server. Klappt sie und der Knopf war z. B. "Speichern" -> grünes Popup.
@@ -14705,7 +14862,8 @@ try { renderSheet(); } catch {}
   #amp-dlg .ax-tbl td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
   #amp-dlg .ax-tbl td.n { min-width: 120px; overflow-wrap: anywhere; }
   #amp-dlg .ax-tbl td small { display: block; color: var(--muted); font-size: 11px; }
-  #amp-dlg .ax-tbl input[type=text] { width: 92px; font-family: var(--mono); }
+  #amp-dlg .ax-tbl input[type=text] { width: calc(10.5ch + 22px); min-width: 0; font-family: var(--mono); }
+  #amp-dlg .ax-tbl input[type=text]::placeholder { font-size: .9em; }
   #amp-dlg .ax-tbl input.ax-cpu { width: 64px; }
   #amp-dlg .ax-tbl .ch { color: #e5c07b; }
   #amp-dlg .ax-wrap { overflow-x: auto; }
