@@ -1483,6 +1483,8 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 
 **Modell-Updates:** Unter **Einstellungen → Alle Geräte → KI-Modell → Modell auf Updates prüfen** (oder „Prüfe das Modell auf Updates“) schaut Jarvis in der Ollama-Bibliothek nach einer neuen Version des Modells und nach Nachfolgern in gleicher Größe (z. B. `qwen3.5:4b` → `qwen3.6:4b`, `qwen4:4b`) und ob sie in RAM und Platte passen. „Aktualisieren“ lädt, testet (Antwort, Rechnen, Werkzeuge, Bild, Tempo) und stellt erst dann um (`JARVIS_MODEL` in `jarvis/data/settings.env`). Fällt ein Test durch, bleibt das bisherige Modell. Der Server prüft einmal am Tag selbst und meldet Neues (Push-Art Updates).
 
+**KI-Reihenfolge:** Unter **Einstellungen → Alle Geräte → KI-Reihenfolge** (oder „Stell die KI-Reihenfolge auf Claude, lokal, Gemini“) legst du fest, welche KI Jarvis zuerst fragt. Das lokale Modell ist ein eigener Eintrag; steht es vorne, antwortet es zuerst. Antwortet eine KI nicht, kommt die nächste.
+
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
 ### Geräte rauswerfen oder sperren
