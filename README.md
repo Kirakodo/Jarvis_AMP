@@ -22,6 +22,12 @@ Der Fingerabdruck bleibt gleich, solange `jarvis/data/tls/` nicht gelöscht wird
 Ein echtes Zertifikat ist optional und nur aktiv, wenn du es einträgst, siehe [Optional: echtes Zertifikat](#optional-echtes-zertifikat).
 
 Updates: In der Instanz auf **Update** klicken. Das lädt immer den neuesten Stand von `main`.
+
+**Alles mit einem Klick:** Im HUD oben auf den Chip **Update** tippen (oder Einstellungen → Updates → „Alles aktualisieren“,
+oder sagen „Aktualisiere alles“). Jarvis prüft selbst und aktualisiert nur, was alt ist: zuerst den Server (Selbst-Update,
+ein paar Minuten Pause), danach das Gerät, auf dem du gerade bist (PC-Programm + HUD auf genau den Stand des Servers,
+bzw. die Handy-App). Der Fortschritt steht oben in einer Leiste. PCs mit automatischen Updates ziehen nach einem
+Server-Update innerhalb von etwa 5 Minuten von selbst nach, aber nie vor dem Server.
 Ein erneutes **Fetch** in AMP ist nur nötig, wenn sich die AMP-Einstellungen selbst ändern.
 Daten in `jarvis/data/` (Gedächtnis, Modelle, Zertifikat, Geräte-Einstellungen) bleiben bei Updates erhalten.
 

@@ -2365,6 +2365,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="app-upd-line" id="app-upd-line" hidden></div>
     <div class="row" id="row-autoupdate" hidden><label for="opt-autoupdate">Updates am PC automatisch installieren (alle 30 Min geprüft, nur wenn du gerade nichts eingibst)</label><input type="checkbox" class="switch" id="opt-autoupdate"></div>
     <div class="hint">Offene HUDs auf Handy, Tablet und PC laden eine neue Oberfläche von selbst, sobald du gerade nichts tust.</div>
+    <button class="wide-btn upd-all-btn" id="btn-upd-all" hidden>Alles aktualisieren</button>
     <button class="wide-btn" id="btn-update" hidden>Jetzt aktualisieren</button>
     <button class="wide-btn" id="btn-update-check">Nach Updates suchen</button>
     </section>
@@ -2436,6 +2437,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Server und Updates</h3>
     <div class="upd-box" id="srv-upd-box">Prüfe …</div>
     <div class="row" id="row-srv-autoupdate" hidden><label for="opt-srv-autoupdate">Server (AMP) aktualisiert sich selbst im Hintergrund (alle 30 Min geprüft, nur wenn Jarvis gerade nicht benutzt wird, danach kurzer Neustart)</label><input type="checkbox" class="switch" id="opt-srv-autoupdate"></div>
+    <button class="wide-btn upd-all-btn" id="btn-upd-all2" hidden>Alles aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update" hidden>Server jetzt aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update-check">Nach Updates suchen</button>
     </section>
@@ -16492,6 +16494,16 @@ new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mi
   #app-upd span { flex: 1 1 auto; min-width: 0; }
   #app-upd button { border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 999px; padding: 3px 10px; font: inherit; cursor: pointer; }
   #app-upd button.x { border-color: transparent; color: var(--muted, #7d8ea3); padding: 3px 6px; }
+  #upd-all { position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 9001; display: flex; align-items: center; gap: 10px;
+    background: rgba(5,11,20,.94); border: 1px solid var(--accent); border-radius: 18px; padding: 7px 8px 7px 14px; font: 500 13px var(--mono, monospace); color: var(--accent);
+    box-shadow: 0 0 18px rgba(63,212,255,.25); width: max-content; min-width: min(360px, calc(100vw - 24px)); max-width: calc(100vw - 24px); }
+  #upd-all[hidden] { display: none; }
+  #upd-all .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); flex: none; animation: updAllPulse 1.2s ease-in-out infinite; }
+  #upd-all.done .dot { animation: none; } #upd-all.bad .dot { background: var(--warn, #ffb547); box-shadow: 0 0 8px var(--warn, #ffb547); }
+  #upd-all span { flex: 1 1 auto; min-width: 0; line-height: 1.35; }
+  #upd-all span b { font-weight: 600; letter-spacing: .02em; }
+  #upd-all button { border: none; background: transparent; color: var(--muted, #7d8ea3); padding: 3px 6px; font: inherit; cursor: pointer; }
+  @keyframes updAllPulse { 50% { opacity: .35; } }
 </style>
 <div id="app-upd" hidden role="status"><i class="dot"></i><span id="app-upd-t">Neue App-Version</span><button id="app-upd-go">Laden</button><button class="x" id="app-upd-x" aria-label="Ausblenden">✕</button></div>
 <script>
@@ -16665,10 +16677,185 @@ const APPUPD = (() => {
   setInterval(() => check(false), 30 * 60 * 1000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) check(false); });
   const uc = $("#btn-update-check"); if (uc) uc.addEventListener("click", () => check(true));
-  return { check, voice };
+  return { check, voice, go, info: () => info };
 })();
 /* Werkzeug app_update (per Sprache) -> hier in der App ausführen */
 { const _cl2 = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl2(c); if (c && c.app_update) APPUPD.voice(c.app_update); }; }
+
+/* ================= Alles aktualisieren: ein Knopf / ein Sprachbefehl =================
+   Prüft selbst (kein „Nach Updates suchen“ vorher nötig) und aktualisiert nur, was alt ist, in dieser Reihenfolge:
+   1. Server (Selbst-Update, Jarvis ist ein paar Minuten weg), 2. dieses Gerät: PC-Programm + HUD auf genau den Stand
+   des Servers bzw. die Handy-App. Die Oberfläche am Handy kommt vom Server und lädt danach von selbst neu.
+   Fortschritt oben in einer Leiste. Der Ablauf steht in localStorage und läuft nach einem Neuladen der Seite weiter. */
+const UPDALL = (() => {
+  const KEY = "jarvis.updAll", NAMES = { server: "Server", pc: "PC", app: "App" }, SYM = { ok: "✓", fehler: "✗", "läuft": "…", offen: "○", aus: "–" };
+  const el = document.createElement("div"); el.id = "upd-all"; el.hidden = true; el.setAttribute("role", "status");
+  el.innerHTML = '<i class="dot"></i><span id="upd-all-t"></span><button id="upd-all-x" aria-label="Ausblenden">✕</button>';
+  document.body.appendChild(el);
+  let st = null, timer = 0, hideT = 0;
+  const save = () => { try { st ? localStorage.setItem(KEY, JSON.stringify(st)) : localStorage.removeItem(KEY); } catch {} };
+  const inApp = () => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 9); } catch { return false; } };
+  const appVer = () => { try { return JarvisApp.version(); } catch { return ""; } };
+  const t7 = () => ((st && st.target) || "").slice(0, 7);
+  const srvOf = u => u && (u.mode === "server" ? u : u.server);
+  async function status(force) {
+    try { const r = await fetch("/update/status" + (force ? "?force=1" : ""), { cache: "no-store" }); if (r.ok) return await r.json(); } catch {}
+    return null;
+  }
+  function render(text, cls) {
+    clearTimeout(hideT);
+    const line = st ? st.steps.map(x => `${NAMES[x.k]} ${SYM[x.s] || ""}`).join("  ·  ") : "";
+    $("#upd-all-t").innerHTML = (line ? `<b>${escapeHtml(line)}</b><br>` : "") + escapeHtml(text || "");
+    el.className = cls || ""; el.hidden = false;
+    if (!cls) { const a = $("#app-upd"); if (a && !(st && st.steps[st.i] && st.steps[st.i].k === "app")) a.hidden = true; }
+  }
+  const hideLater = ms => { clearTimeout(hideT); hideT = setTimeout(() => { el.hidden = true; }, ms); };
+  $("#upd-all-x").onclick = () => { el.hidden = true; };
+
+  /* Was ist alt? Nur das kommt in den Ablauf. */
+  async function plan() {
+    const u = await status(true); if (!u) return { err: "Update-Prüfung ging nicht (GitHub nicht erreichbar)." };
+    const srv = srvOf(u);
+    if (u.mode === "pc" && !srv) return { err: "Der Server ist gerade nicht erreichbar. Bitte später nochmal." };
+    const steps = [], notes = [];
+    if (srv && srv.available) {
+      if (srv.auto && srv.auto.supported) steps.push({ k: "server", s: "offen" });
+      else notes.push("Server: einmal in AMP auf Update und dann Restart, danach geht das hier von selbst.");
+    }
+    if (u.mode === "pc" && u.available) steps.push({ k: "pc", s: "offen" });
+    if (inApp() && typeof APPUPD !== "undefined") {
+      await APPUPD.check(true); const i = APPUPD.info();
+      if (i && i.available) steps.push({ k: "app", s: "offen", v: i.version });
+    }
+    return { steps, notes, target: (srv && srv.latest_sha) || u.latest_sha || "", i: 0, t0: Date.now() };
+  }
+
+  async function start() {
+    if (st) { render("Läuft schon …"); return; }
+    render("Suche nach Updates …");
+    const p = await plan();
+    if (p.err) { render(p.err, "bad"); hideLater(10000); return; }
+    if (!p.steps.length) {
+      const t = p.notes.length ? p.notes.join(" ") : "Alles ist schon aktuell.";
+      render(t, p.notes.length ? "bad" : "done"); toast(p.notes.length ? "Server braucht einmal AMP-Update" : "Alles ist aktuell"); hideLater(p.notes.length ? 15000 : 5000); return;
+    }
+    st = p; save(); run();
+  }
+
+  function next(x, s, msg) {
+    x.s = s; x.msg = msg || "";
+    if (s === "fehler" && x.k === "server") st.steps.forEach(y => { if (y.s === "offen" && y.k === "pc") y.s = "aus"; });  // PC folgt dem Server
+    st.i++; save(); run();
+  }
+  async function run() {
+    clearTimeout(timer);
+    if (!st) return;
+    while (st.steps[st.i] && st.steps[st.i].s === "aus") st.i++;
+    const x = st.steps[st.i];
+    if (!x) return finish();
+    try {
+      if (x.k === "server") await stepServer(x);
+      else if (x.k === "pc") await stepPc(x);
+      else if (x.k === "app") await stepApp(x);
+    } catch (e) { console.warn("[updall]", e); timer = setTimeout(run, 5000); }
+  }
+
+  /* 1. Server: Selbst-Update anstoßen, dann warten, bis er mit dem neuen Stand zurück ist */
+  async function stepServer(x) {
+    if (x.s === "offen") {
+      x.s = "läuft"; x.t = Date.now(); save(); render("Server wird aktualisiert, Jarvis ist dafür ein paar Minuten weg …");
+      try {
+        const r = await jpost("/j/server-update", { now: true }); const j = await r.json();
+        if (!r.ok) return next(x, "fehler", j.detail || "Server-Update ging nicht.");
+        if (j.aktuell) return next(x, "ok");
+      } catch { /* Verbindung kann schon weg sein, weil der Server neu startet */ }
+      timer = setTimeout(run, 8000); return;
+    }
+    const srv = srvOf(await status(false)), mins = Math.max(0, Math.round((Date.now() - x.t) / 60000));
+    if (srv && srv.current && srv.current === t7()) return next(x, "ok");
+    const last = srv && srv.auto && srv.auto.last;
+    if (last && !last.ok && last.sha === t7() && last.t * 1000 > x.t) return next(x, "fehler", "Server-Update hat nicht geklappt, der alte Stand läuft weiter (Details in der AMP-Konsole).");
+    if (Date.now() - x.t > 25 * 60000) return next(x, "fehler", "Server meldet sich nicht mit dem neuen Stand zurück.");
+    render(srv && srv.auto && srv.auto.state === "startet" ? `Server installiert das Update … (${mins} Min)`
+      : srv ? `Server prüft den neuen Stand … (${mins} Min)` : `Server startet neu … (${mins} Min, meist 2–5 Min)`);
+    timer = setTimeout(run, 5000);
+  }
+
+  /* 2a. PC: genau den Stand des Servers installieren. Das HUD startet neu, die Seite lädt neu und macht hier weiter. */
+  async function stepPc(x) {
+    if (x.s === "offen") {
+      x.s = "läuft"; x.t = Date.now(); save(); render("PC-Programm und HUD werden aktualisiert, startet gleich neu …");
+      try {
+        const r = await jpost("/update/install", { sha: st.target }); const j = await r.json();
+        if (!r.ok) return next(x, "fehler", j.detail || "PC-Update ging nicht.");
+        if (j.aktuell) return next(x, "ok");
+      } catch {}
+      setTimeout(async function wait() {
+        try { const t = await fetch("/stats", { cache: "no-store" }); if (t.ok) return location.reload(); } catch {}
+        setTimeout(wait, 1500);
+      }, 4000);
+      return;
+    }
+    const u = await status(false);
+    if (u && u.current && u.current === t7()) return next(x, "ok");
+    if (u && u.rollback && u.rollback.bad === t7()) return next(x, "fehler", "Die neue PC-Version ist nicht gestartet, die alte läuft wieder.");
+    if (Date.now() - x.t > 6 * 60000) return next(x, "fehler", "PC-Update hat nicht geklappt.");
+    render("PC-Programm startet neu …"); timer = setTimeout(run, 3000);
+  }
+
+  /* 2b. Handy-App: lädt und installiert sich selbst (Fortschritt in der App-Leiste). Danach startet die App neu. */
+  async function stepApp(x) {
+    if (x.s === "offen") {
+      x.s = "läuft"; x.t = Date.now(); x.have = appVer(); save();
+      el.hidden = true;
+      APPUPD.go(); timer = setTimeout(run, 2000); return;
+    }
+    if (x.have && appVer() && appVer() !== x.have) return next(x, "ok");
+    let s = {}; try { s = JSON.parse(JarvisApp.updateState()); } catch {}
+    if (s.state === "fertig" || s.state === "aktuell") return next(x, "ok");
+    if (s.state === "fehler") return next(x, "fehler", s.msg || "App-Update ging nicht.");
+    if (Date.now() - x.t > 15 * 60000) return next(x, "fehler", "App-Update nicht fertig geworden. Oben „Installieren“ tippen.");
+    timer = setTimeout(run, 2000);
+  }
+
+  function finish() {
+    const bad = st.steps.filter(x => x.s === "fehler");
+    const txt = bad.length ? bad.map(x => `${NAMES[x.k]}: ${x.msg}`).join(" ")
+      : "Alles ist aktualisiert" + (st.steps.some(x => x.k !== "app") && t7() ? ` (Stand ${t7()})` : "") + "." + (st.notes && st.notes.length ? " " + st.notes.join(" ") : "");
+    render(txt, bad.length ? "bad" : "done");
+    toast(bad.length ? "Update: " + txt : txt, bad.length ? "err" : undefined);
+    st = null; save(); hideLater(bad.length ? 20000 : 8000);
+    try { checkUpdates(false); } catch {}
+  }
+
+  /* Knopf in den Einstellungen + „Update“-Chip oben: sagen, was passiert (nur Server, nur PC, Server → PC …) */
+  function label() {
+    const u = typeof updInfo !== "undefined" ? updInfo : null; if (!u) return;
+    const srv = srvOf(u), i = typeof APPUPD !== "undefined" && APPUPD.info ? APPUPD.info() : null, p = [];
+    if (srv && srv.available && srv.auto && srv.auto.supported && srv.auto.state !== "startet") p.push("Server");
+    if (u.mode === "pc" && u.available) p.push("PC");
+    if (inApp() && i && i.available) p.push("App");
+    const txt = p.length > 1 ? `Alles aktualisieren (${p.join(" → ")})` : p.length ? `${p[0]} jetzt aktualisieren` : "";
+    for (const id of ["#btn-upd-all", "#btn-upd-all2"]) { const b = $(id); if (b) { b.hidden = !p.length || !!st; b.textContent = txt; } }
+    // Die alten Einzelknöpfe macht der eine Knopf jetzt mit
+    if (p.length) { $("#btn-update").hidden = true; $("#btn-srv-update").hidden = true; }
+    const h = $("#head-update"); if (h && p.length) h.title = txt + " (ein Klick)";
+  }
+  const _cu = checkUpdates;
+  checkUpdates = async function (manual) { await _cu(manual); label(); };
+  const _ac = APPUPD.check;
+  APPUPD.check = async function (f) { await _ac(f); label(); };
+  for (const id of ["#btn-upd-all", "#btn-upd-all2"]) { const b = $(id); if (b) b.onclick = () => { b.hidden = true; start(); }; }
+  $("#head-update").onclick = () => start();
+
+  /* Nach Neuladen (Server/PC neu gestartet, App neu installiert) weitermachen */
+  try { const o = JSON.parse(localStorage.getItem(KEY) || "null"); if (o && Date.now() - (o.t0 || 0) < 60 * 60000) { st = o; setTimeout(() => { render("Mache mit dem Update weiter …"); run(); }, 1500); } else localStorage.removeItem(KEY); } catch {}
+  setTimeout(label, 6000);
+  return { start, running: () => !!st };
+})();
+/* per Sprache: „Aktualisiere alles“ (fester Satz) oder Werkzeug alles_aktualisieren -> hier auf diesem Gerät ausführen */
+{ const _cl3 = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl3(c); if (c && c.update_all) UPDALL.start(); }; }
+{ const _ti = tryIntent; tryIntent = async function (text, full) { const j = await _ti(text, true); if (j && j.update_all) UPDALL.start(); return full ? j : (j ? (j.say || "Erledigt.") : null); }; }
 /* ================= Einstellungen aufgeräumt =================
    Reiter „Dieses Gerät“ (gilt nur hier, data/devices/<id>.json) und „Alle Geräte“ (Server),
    aufklappbare Abschnitte und eine Suche über alles. Werte unter „Alle Geräte“, die bisher je Gerät lagen
