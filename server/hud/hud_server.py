@@ -6862,31 +6862,65 @@ async def mem_answer(q: str, probe: str = "", hits: list | None = None) -> dict:
     return {"text": clean, "sources": [hits[n - 1] for n in used]}
 
 
+def _mem_statuses(status: str) -> tuple:
+    return ("ok", "neu", "abgelehnt") if status == "alle" else tuple(x for x in str(status).split(",") if x in ("ok", "neu", "abgelehnt")) or ("ok",)
+
+
+def _mem_where(status: str = "ok", kind: str = "", source: str = "", since: str = "", until: str = "",
+               text: str = "", source_like: bool = False) -> tuple[str, list]:
+    """Filter des Gedaechtnis-Fensters als SQL (Art, Quelle, Zeitraum, Stichworte). Gleich fuer Liste, Sammel-Aktion und Sprache."""
+    statuses = _mem_statuses(status)
+    where, args = [f"status IN ({','.join('?' * len(statuses))})"], list(statuses)
+    kinds = [x for x in str(kind).split(",") if x in FACT_KINDS]
+    if kinds:
+        where.append(f"kind IN ({','.join('?' * len(kinds))})")
+        args += kinds
+    if source:
+        if source == "-":
+            where.append("(source IS NULL OR source='')")
+        elif source_like:
+            where.append("LOWER(COALESCE(source,'')) LIKE ?")
+            args.append(f"%{source.lower()}%")
+        else:
+            where.append("source=?")
+            args.append(source)
+    t0, t1 = (_local_ts(since) if since else None), (_local_ts(until, end=True) if until else None)
+    if t0:
+        where.append("ts>=?")
+        args.append(t0)
+    if t1:
+        where.append("ts<?")
+        args.append(t1)
+    for w in [w for w in _re.split(r"\s+", str(text).strip().lower()) if w][:8]:
+        where.append("LOWER(text) LIKE ?")
+        args.append(f"%{w}%")
+    return " AND ".join(where), args
+
+
 @app.get("/j/mem")
-async def mem_list(q: str = "", kind: str = "", status: str = "ok", since: str = "", until: str = "", limit: int = 100, offset: int = 0):
-    statuses = ("ok", "neu", "abgelehnt") if status == "alle" else tuple(x for x in status.split(",") if x in ("ok", "neu", "abgelehnt")) or ("ok",)
+async def mem_list(q: str = "", kind: str = "", status: str = "ok", since: str = "", until: str = "", limit: int = 100, offset: int = 0,
+                   source: str = ""):
+    statuses = _mem_statuses(status)
     kinds = [x for x in kind.split(",") if x in FACT_KINDS] or None
     t0, t1 = (_local_ts(since) if since else None), (_local_ts(until, end=True) if until else None)
     limit = max(1, min(500, limit))
+    total = None
     if q.strip():
         facts = await mem_search(q, k=limit, kinds=kinds, since=t0, until=t1, statuses=statuses)
+        if source:
+            facts = [f for f in facts if (f.get("source") or "") == source or (source == "-" and not f.get("source"))]
     else:
-        where, args = [f"status IN ({','.join('?' * len(statuses))})"], list(statuses)
-        if kinds:
-            where.append(f"kind IN ({','.join('?' * len(kinds))})")
-            args += kinds
-        if t0:
-            where.append("ts>=?")
-            args.append(t0)
-        if t1:
-            where.append("ts<?")
-            args.append(t1)
-        facts = [_fact_view(r) for r in _q(f"SELECT * FROM facts WHERE {' AND '.join(where)} ORDER BY ts DESC LIMIT ? OFFSET ?",
+        where, args = _mem_where(status, kind, source, since, until)
+        facts = [_fact_view(r) for r in _q(f"SELECT * FROM facts WHERE {where} ORDER BY ts DESC LIMIT ? OFFSET ?",
                                             (*args, limit, max(0, offset)))]
+        total = (_q(f"SELECT COUNT(*) AS n FROM facts WHERE {where}", tuple(args), one=True) or {}).get("n", 0)
     counts = {r["status"]: r["n"] for r in _q("SELECT status, COUNT(*) AS n FROM facts GROUP BY status")}
     kinds_n = {r["kind"]: r["n"] for r in _q("SELECT kind, COUNT(*) AS n FROM facts WHERE status!='abgelehnt' GROUP BY kind")}
+    sw, sa = _mem_where(status, kind, "", since, until)
+    sources = [{"source": r["s"] or "-", "n": r["n"]} for r in
+               _q(f"SELECT COALESCE(source,'') AS s, COUNT(*) AS n FROM facts WHERE {sw} GROUP BY s ORDER BY n DESC LIMIT 80", tuple(sa))]
     pending = (_q("SELECT COUNT(*) AS n FROM facts WHERE emb IS NULL", one=True) or {}).get("n", 0)
-    return JSONResponse({"facts": facts, "counts": counts, "kinds": kinds_n, "names": FACT_KINDS,
+    return JSONResponse({"facts": facts, "total": total, "counts": counts, "kinds": kinds_n, "names": FACT_KINDS, "sources": sources,
                          "embed": {"model": _emb["model"], "pending": pending, "error": _emb["error"],
                                    "chain": _emb_chain(_secrets_load())}}, headers={"Cache-Control": "no-store"})
 
@@ -6931,23 +6965,41 @@ async def mem_del(fid: int):
 async def mem_bulk(request: Request):
     try:
         d = await request.json()
-        ids = [int(x) for x in d.get("ids", [])][:500]
+        ids = [int(x) for x in d.get("ids", [])][:5000]
         action = str(d.get("action", ""))
     except Exception:
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
     if d.get("all_new"):
         ids = [r["id"] for r in _q("SELECT id FROM facts WHERE status='neu'")]
+    f = d.get("filter")
+    if isinstance(f, dict):
+        # "Alle Treffer des Filters": gleiche Bedingungen wie die Liste, ohne die 200er-Grenze der Anzeige
+        where, args = _mem_where(str(f.get("status") or "ok"), str(f.get("kind") or ""), str(f.get("source") or ""),
+                                 str(f.get("since") or ""), str(f.get("until") or ""), str(f.get("text") or ""))
+        ids = [r["id"] for r in _q(f"SELECT id FROM facts WHERE {where}", tuple(args))]
+    if action == "count":
+        return JSONResponse({"ok": True, "n": len(ids)})
     if not ids:
         return JSONResponse({"ok": True, "n": 0})
-    ph = ",".join("?" * len(ids))
-    if action in ("ok", "abgelehnt", "neu"):
-        _q(f"UPDATE facts SET status=?, updated=? WHERE id IN ({ph})", (action, time.time(), *ids))
-    elif action == "delete":
-        _q(f"DELETE FROM facts WHERE id IN ({ph})", tuple(ids))
-    else:
+    if action not in ("ok", "abgelehnt", "neu", "delete"):
         return JSONResponse({"detail": "Unbekannte Aktion"}, status_code=400)
+    n = mem_bulk_apply(ids, action)
+    return JSONResponse({"ok": True, "n": n})
+
+
+def mem_bulk_apply(ids: list[int], action: str) -> int:
+    """Sammel-Aktion auf Gedaechtnis-Eintraege; in Bloecken, damit auch tausende Eintraege gehen."""
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        ph = ",".join("?" * len(part))
+        if action == "delete":
+            _q(f"DELETE FROM facts WHERE id IN ({ph})", tuple(part))
+        else:
+            _q(f"UPDATE facts SET status=?, updated=? WHERE id IN ({ph})", (action, time.time(), *part))
     _graph_cache["t"] = 0.0
-    return JSONResponse({"ok": True, "n": len(ids)})
+    if action == "delete" and ids:
+        print(f"Gedächtnis: {len(ids)} Einträge auf Wunsch gelöscht", flush=True)
+    return len(ids)
 
 
 @app.post("/j/mem/merge")
@@ -22695,6 +22747,100 @@ async def nf_memory(aktion: str) -> dict:
        "Notizen, Mails lernen), stand (wie viel gespeichert ist), bestaetigen (neue Einträge übernehmen)", {"aktion": ("text", True, "")}, "normal")
 async def _t_gedaechtnis_pflege(a, ctx):
     return await nf_memory(a["aktion"])
+
+
+_MEM_ST = {"aktiv": "ok,neu", "alle": "alle", "alles": "alle", "uebernommen": "ok", "bestaetigt": "ok", "neu": "neu", "ungeprueft": "neu",
+           "pruefen": "neu", "abgelehnt": "abgelehnt"}
+_MEM_KIND_ALIAS = {"mails": "mail", "e mail": "mail", "e mails": "mail", "email": "mail", "e-mails": "mail", "emails": "mail", "fakten": "fakt",
+                   "vorlieben": "vorliebe", "personen": "person", "projekte": "projekt", "plaene": "plan", "notizen": "notiz",
+                   "websuchen": "websuche", "dateien": "datei", "dokumente": "datei", "dokument": "datei", "fotos": "foto", "bilder": "foto"}
+
+
+def _nf_day(v: str) -> str:
+    """'heute', 'gestern', 'vor 7 tagen', '4.12.2026', '2026-12-04' -> ISO-Datum."""
+    raw = str(v or "").strip().lower()
+    v = _pc_norm(raw)
+    if not v:
+        return ""
+    today = _dt.datetime.now(_tz()).date()
+    if v in ("heute",):
+        return today.isoformat()
+    if v in ("gestern",):
+        return (today - _dt.timedelta(days=1)).isoformat()
+    m = _re.match(r"vor\s+(\d+)\s+(tag|tagen|woche|wochen|monat|monaten)", v)
+    if m:
+        n = int(m.group(1)) * (7 if m.group(2).startswith("woche") else 30 if m.group(2).startswith("monat") else 1)
+        return (today - _dt.timedelta(days=n)).isoformat()
+    m = _re.match(r"(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{2,4})?", raw)
+    if m:
+        y = int(m.group(3) or today.year)
+        y = y + 2000 if y < 100 else y
+        try:
+            return _dt.date(y, int(m.group(2)), int(m.group(1))).isoformat()
+        except ValueError:
+            return ""
+    try:
+        return _dt.date.fromisoformat(raw[:10]).isoformat()
+    except ValueError:
+        return ""
+
+
+def _nf_mem_filter(a: dict) -> tuple[str, list, str]:
+    kind = ",".join(_MEM_KIND_ALIAS.get(k, k) for k in (_pc_norm(x) for x in _re.split(r"[,\s]+und\s+|,", a.get("art") or "")) if k)
+    st = _MEM_ST.get(_pc_norm(a.get("status") or "aktiv"), "ok,neu")
+    since, until = _nf_day(a.get("von") or ""), _nf_day(a.get("bis") or "")
+    where, args = _mem_where(st, kind, (a.get("quelle") or "").strip(), since, until, a.get("text") or "", source_like=True)
+    parts = [x for x in (f"Art {a['art']}" if a.get("art") else "", f"Quelle „{a['quelle']}“" if a.get("quelle") else "",
+                         f"Text „{a['text']}“" if a.get("text") else "", f"ab {since}" if since else "", f"bis {until}" if until else "") if x]
+    return where, args, ", ".join(parts)
+
+
+_MEM_FILTER_PARAMS = {"art": ("text", False, "mail, fakt, vorliebe, person, projekt, plan, notiz, websuche, tagebuch, datei, foto (mehrere mit Komma)"),
+                      "quelle": ("text", False, "Teil der Quelle, z. B. eine Mail-Adresse oder 'Von Hand'"),
+                      "text": ("text", False, "Wörter, die im Eintrag stehen müssen"),
+                      "von": ("text", False, "ab Datum (heute, gestern, vor 7 Tagen, 4.12.2026)"), "bis": ("text", False, "bis Datum"),
+                      "status": ("text", False, "aktiv (Standard), neu/ungeprüft, übernommen, abgelehnt, alle")}
+
+
+@_tool("gedaechtnis_auswahl", "Gedächtnis-Einträge nach Filter zählen und Beispiele zeigen (Art, Quelle, Text, Zeitraum, Status), ohne Fenster. "
+       "Vor gedaechtnis_sammel aufrufen, um zu sagen, wie viele es sind", _MEM_FILTER_PARAMS, "lesen")
+async def _t_gedaechtnis_auswahl(a, ctx):
+    where, args, desc = _nf_mem_filter(a)
+    n = (_q(f"SELECT COUNT(*) AS n FROM facts WHERE {where}", tuple(args), one=True) or {}).get("n", 0)
+    rows = _q(f"SELECT ts, kind, text, source FROM facts WHERE {where} ORDER BY ts DESC LIMIT 5", tuple(args))
+    return {"anzahl": n, "filter": desc or "keiner", "beispiele": [f"{_nf_ago(r['ts'])} [{FACT_KINDS.get(r['kind'], r['kind'])}] {r['text'][:140]}" for r in rows]}
+
+
+@_tool("gedaechtnis_sammel", "Alle Gedächtnis-Einträge, die zu einem Filter passen, auf einmal löschen, übernehmen (bestätigen) oder ablehnen. "
+       "aktion: loeschen, uebernehmen, ablehnen. Mindestens ein Filter (art, quelle, text, von, bis) ist Pflicht",
+       {"aktion": ("text", True, "loeschen, uebernehmen, ablehnen"), **_MEM_FILTER_PARAMS}, "kritisch")
+async def _t_gedaechtnis_sammel(a, ctx):
+    akt = {"loeschen": "delete", "entfernen": "delete", "vergessen": "delete", "uebernehmen": "ok", "bestaetigen": "ok", "annehmen": "ok",
+           "ablehnen": "abgelehnt"}.get(_pc_norm(a["aktion"]))
+    if not akt:
+        return {"fehler": "aktion: loeschen, uebernehmen, ablehnen"}
+    if not any(a.get(k) for k in ("art", "quelle", "text", "von", "bis")) and _pc_norm(a.get("status") or "") not in ("neu", "ungeprueft", "pruefen", "abgelehnt"):
+        return {"fehler": "Ohne Filter würde das alles treffen. Nenne Art, Quelle, Text oder Zeitraum. Für alles gibt es „Alles vergessen“ unter Aufräumen."}
+    where, args, desc = _nf_mem_filter(a)
+    ids = [r["id"] for r in _q(f"SELECT id FROM facts WHERE {where}", tuple(args))]
+    if not ids:
+        return {"ok": True, "anzahl": 0, "text": "Dazu passt kein Eintrag."}
+    n = mem_bulk_apply(ids, akt)
+    verb = {"delete": "gelöscht", "ok": "übernommen", "abgelehnt": "abgelehnt"}[akt]
+    return {"ok": True, "anzahl": n, "text": f"{n} Einträge {verb}" + (f" ({desc})." if desc else ".")}
+
+
+def _ask_mem_sammel(a: dict) -> str:
+    try:
+        where, args, desc = _nf_mem_filter(a)
+        n = (_q(f"SELECT COUNT(*) AS n FROM facts WHERE {where}", tuple(args), one=True) or {}).get("n", 0)
+    except Exception:  # noqa: BLE001
+        n, desc = "?", ""
+    verb = {"loeschen": "endgültig löschen", "uebernehmen": "übernehmen", "ablehnen": "ablehnen"}.get(_pc_norm(a.get("aktion") or ""), a.get("aktion"))
+    return f"{n} Gedächtnis-Einträge {verb}" + (f" ({desc})" if desc else "")
+
+
+TOOLS["gedaechtnis_sammel"]["ask"] = _ask_mem_sammel
 
 
 # ---------------- Verlauf ----------------
