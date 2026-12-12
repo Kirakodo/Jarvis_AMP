@@ -1,0 +1,133 @@
+# Installationsdatei fuer weitere Windows-PCs (jarvis-setup.exe) testen, bauen und bereitstellen.
+# Ergebnis: https://github.com/Kirakodo/Jarvis_AMP/releases/download/pc-client/jarvis-setup.exe
+#
+# Test: install-jarvis.ps1 laeuft auf einem frischen Windows ganz durch (Python, Pakete, Stimme, Verknuepfungen),
+# danach starten HUD (PC-Betrieb) und Stimme mit dem installierten Python, zum Schluss wird alles wieder entfernt.
+# Veroeffentlicht wird nur von main.
+name: PC-Installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - "server/hud/hud_server.py"
+      - "server/tts/tts_server.py"
+      - ".github/workflows/pc-installer.yml"
+  pull_request:
+    paths:
+      - "client/**"
+      - "server/tts/tts_server.py"
+      - ".github/workflows/pc-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    name: Installer (Test + Bau)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Skripte ohne Syntaxfehler (PowerShell 5.1)
+        shell: powershell
+        run: |
+          foreach ($f in 'client/install-jarvis.ps1', 'client/uninstall-jarvis.ps1', 'client/install-shortcuts.ps1', 'client/start-jarvis-remote.ps1') {
+            $t = $null; $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$t, [ref]$e)
+            if ($e) { $e | ForEach-Object { Write-Host "$f : $_" }; exit 1 }
+            Write-Host "$f OK"
+          }
+
+      - name: Installation auf frischem Windows (PowerShell 5.1 wie beim Nutzer)
+        shell: powershell
+        run: |
+          & .\client\install-jarvis.ps1 -Unattended -SkipServerCheck -NoStart -Url 'https://127.0.0.1:9' -Password 'test-passwort-123' -Source $PWD -Autostart
+          if ($LASTEXITCODE -ne 0) { Get-Content "$env:USERPROFILE\.openjarvis\launcher\install.log" -Tail 60; exit 1 }
+          $d = "$env:USERPROFILE\.openjarvis"
+          foreach ($f in 'hud\hud_server.py', 'hud\index.html', 'hud\assets\update_guard.py', 'hud\VERSION', 'launcher\start-jarvis-remote.ps1',
+                         'launcher\uninstall-jarvis.ps1', 'venv\Scripts\python.exe', 'tts\.venv\Scripts\python.exe',
+                         'tts\voices\de_DE-thorsten-high.onnx', 'remote.json') {
+            if (-not (Test-Path (Join-Path $d $f))) { Write-Host "fehlt: $f"; exit 1 }
+          }
+          foreach ($l in "$([Environment]::GetFolderPath('Desktop'))\Jarvis HUD.lnk", "$([Environment]::GetFolderPath('Programs'))\Jarvis HUD.lnk", "$([Environment]::GetFolderPath('Startup'))\Jarvis HUD.lnk") {
+            if (-not (Test-Path $l)) { Write-Host "Verknuepfung fehlt: $l"; exit 1 }
+          }
+          $r = Get-Content "$d\remote.json" -Raw | ConvertFrom-Json
+          if ($r.url -ne 'https://127.0.0.1:9') { Write-Host 'remote.json falsch'; exit 1 }
+          Write-Host 'Installation vollstaendig.'
+
+      - name: HUD startet mit dem installierten Python (PC-Betrieb)
+        shell: powershell
+        run: |
+          & "$env:USERPROFILE\.openjarvis\venv\Scripts\python.exe" tests/hud_start_test.py pc "$env:USERPROFILE\.openjarvis\hud\hud_server.py"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Stimme spricht
+        shell: powershell
+        run: |
+          $t = "$env:USERPROFILE\.openjarvis\tts"
+          $p = Start-Process "$t\.venv\Scripts\python.exe" -ArgumentList '-I', "`"$t\tts_server.py`"" -WorkingDirectory $t -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\tts-out.log" -RedirectStandardError "$env:RUNNER_TEMP\tts-err.log"
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep 2
+            try {
+              $r = Invoke-WebRequest 'http://127.0.0.1:8766/synthesize' -Method Post -ContentType 'application/json' -Body '{"text":"Hallo, ich bin Jarvis."}' -UseBasicParsing -TimeoutSec 60
+              if ($r.StatusCode -eq 200 -and $r.RawContentLength -gt 10000) { $ok = $true }
+            } catch { }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { Get-Content "$env:RUNNER_TEMP\tts-err.log" -Tail 40; exit 1 }
+          Write-Host 'Stimme ok.'
+
+      - name: Zweiter Lauf (Reparatur) behaelt Verbindung
+        shell: powershell
+        run: |
+          & .\client\install-jarvis.ps1 -Unattended -SkipServerCheck -NoStart -NoVoice -Source $PWD
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $r = Get-Content "$env:USERPROFILE\.openjarvis\remote.json" -Raw | ConvertFrom-Json
+          if ($r.url -ne 'https://127.0.0.1:9' -or $r.password -ne 'test-passwort-123') { Write-Host 'Verbindung verloren'; exit 1 }
+
+      - name: Entfernen
+        shell: powershell
+        run: |
+          & "$env:USERPROFILE\.openjarvis\launcher\uninstall-jarvis.ps1" -Unattended
+          foreach ($f in 'hud', 'venv', 'python312', 'tts', 'remote.json') {
+            if (Test-Path "$env:USERPROFILE\.openjarvis\$f") { Write-Host "nicht entfernt: $f"; exit 1 }
+          }
+          if (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Jarvis HUD.lnk") { Write-Host 'Verknuepfung nicht entfernt'; exit 1 }
+          Write-Host 'Entfernen ok.'
+
+      - name: Installationsdatei bauen (Inno Setup)
+        shell: powershell
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          if (-not (Test-Path $iscc)) { Write-Host 'Inno Setup fehlt'; exit 1 }
+          $ver = "1.0.$env:GITHUB_RUN_NUMBER"
+          & $iscc "/DAppVersion=$ver" client\installer\jarvis-setup.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Item dist\jarvis-setup.exe | Format-List Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-setup
+          path: dist/jarvis-setup.exe
+
+      - name: Als Download bereitstellen (Release pc-client)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTE="Jarvis auf einem weiteren Windows-PC installieren: jarvis-setup.exe herunterladen und starten. Stand ${GITHUB_SHA::7}, Bau 1.0.${GITHUB_RUN_NUMBER}."
+          if gh release view pc-client >/dev/null 2>&1; then
+            gh release upload pc-client dist/jarvis-setup.exe --clobber
+            gh release edit pc-client --notes "$NOTE" --prerelease
+          else
+            gh release create pc-client dist/jarvis-setup.exe --title "Jarvis PC-Installer" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
+          fi

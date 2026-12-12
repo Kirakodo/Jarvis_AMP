@@ -840,6 +840,33 @@ Erneuern: beim Anbieter mit derselben CSR (`jarvis.csr`) neu ausstellen lassen, 
 Ein neuer Schlüssel entsteht nur, wenn du den Ordner `jarvis/data/tls/eigenes/` löschst.
 Solange das eigene Zertifikat fehlt, nutzt Jarvis Let's Encrypt (nur wenn `JARVIS_DOMAIN` gesetzt ist) oder das selbst erstellte.
 
+### Jarvis auf einem weiteren PC installieren (Installationsdatei)
+
+Für jeden weiteren Windows-PC (Windows 10/11, auch ARM). Keine Administratorrechte nötig, alles landet in `%USERPROFILE%\.openjarvis`.
+
+1. Am neuen PC herunterladen: [jarvis-setup.exe](https://github.com/Kirakodo/Jarvis_AMP/releases/download/pc-client/jarvis-setup.exe)
+2. Doppelklick. Zeigt Windows „Der Computer wurde durch Windows geschützt“: **Weitere Informationen → Trotzdem ausführen**
+   (die Datei ist nicht kostenpflichtig signiert).
+3. Haken setzen: **Stimme „Thorsten“** (empfohlen) und optional **Mit Windows starten**.
+4. Werte aus der AMP-Konsole eintragen: **Adresse** (Zeile `Jarvis ist bereit: https://…`) und **HUD-Passwort**.
+   Fingerabdruck leer lassen: Das Setup zeigt ihn dir gleich an, du vergleichst ihn mit der Zeile
+   `Zertifikat-Fingerabdruck SHA-256` in der AMP-Konsole und tippst `j`.
+5. Ein Fenster zeigt den Fortschritt (7 Schritte, 5 bis 15 Minuten): Python, Spracherkennung, HUD, Stimme, Verknüpfungen.
+   Am Ende startet Jarvis. Edge fragt nach dem Mikrofon: **Zulassen**.
+
+Danach: Verknüpfung **Jarvis HUD** auf dem Desktop und im Startmenü. Updates kommen von selbst (wie am Haupt-PC).
+Nochmal starten = reparieren (die Verbindung bleibt). Entfernen: **Einstellungen → Apps → Jarvis → Deinstallieren**
+(das Gehirn auf dem Server bleibt).
+
+Ohne .exe, in PowerShell: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/client/install-jarvis.ps1)))`
+(fragt alles im Fenster ab). Protokoll: `%USERPROFILE%\.openjarvis\launcher\install.log`.
+
+Technik: `client/install-jarvis.ps1` (Python 3.12 aus dem offiziellen NuGet-Paket nach `.openjarvis\python312`,
+Pakete in `.openjarvis\venv` bzw. `tts\.venv`, Stand von GitHub mit `VERSION`), `client/uninstall-jarvis.ps1`,
+`client/installer/jarvis-setup.iss` (Inno Setup). Gebaut und auf echtem Windows getestet von
+`.github/workflows/pc-installer.yml`, bei jeder Änderung in `client/`. Handy: [jarvis.apk](https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk).
+Raspberry Pi/Linux (Fernsteuerung): siehe [Fernsteuerung](#fernsteuerung-wie-teamviewer).
+
 ### PC (Spracherkennung lokal, nur Text zum Server)
 
 In `%USERPROFILE%\.openjarvis\`:
