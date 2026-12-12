@@ -35175,6 +35175,417 @@ _AGENT2_SYS = _AGENT2_SYS.replace(
 
 
 
+# ---------------- Postfächer aufräumen (läuft als Gedanke) ----------------
+# „Räum meine devsven-Postfächer auf“: Jarvis geht den ganzen Posteingang jedes passenden Kontos durch (nicht nur neue Mails),
+# legt Themen-Ordner an (vorhandene werden wiederverwendet), sortiert alles ein, was nicht mehr im Posteingang liegen muss,
+# setzt Priorität und Labels (Tabelle mail_meta, hoch = Markierung im Postfach), Werbung je nach Wahl in den Papierkorb
+# (nie endgültig gelöscht), Spam in den Spam-Ordner. Läuft im Hintergrund als Gedanke (ein Schritt je Konto, Fortschritt),
+# meldet am Ende das Ergebnis (auch als Push) und legt es im Gehirn ab.
+MAIL_CLEAN_MAX = 300      # so viele Mails je Konto höchstens pro Lauf
+MAIL_CLEAN_BATCH = 12     # so viele Mails je KI-Aufruf
+MAIL_CLEAN_NEW = 10       # höchstens so viele neue Ordner je Konto
+MAIL_CLEAN_MODES = ("papierkorb", "ordner", "fragen")
+_mail_clean_run: dict = {"task": None, "konten": [], "t": 0.0}
+
+_MAIL_CLEAN_SYS = (
+    "Du räumst das Postfach {addr} auf. Heute ist {today}. Für jede Mail entscheidest du, wohin sie gehört. "
+    "Antworte nur als JSON: {{\"mails\":[{{\"n\":1,\"ziel\":\"posteingang|ordner|archiv|werbung|spam\",\"ordner\":\"\","
+    "\"prioritaet\":\"hoch|normal|niedrig\",\"labels\":[\"…\"],\"kurz\":\"ein kurzer Satz\"}}]}} mit genau einem Eintrag je Mail.\n"
+    "ziel=posteingang nur, wenn die Mail noch eine Antwort oder Handlung braucht (offene Kundenanfragen, Fristen, Rechnungen, "
+    "die noch zu zahlen sind, Sicherheitswarnungen der letzten Tage, persönliche Mails ohne Antwort). Markierte Mails bleiben im Posteingang.\n"
+    "ziel=ordner für alles, was aufbewahrt werden sollte, mit einem kurzen deutschen Themen-Ordner in \"ordner\" "
+    "(z. B. Rechnungen, Bestellungen, Kunden, Support, Konten & Sicherheit, Reisen, Behörden, Bewerbungen, Projekte, Benachrichtigungen, "
+    "Newsletter). Nimm bevorzugt einen vorhandenen Ordner: {folders}. Lege nur wenige neue, allgemeine Ordner an, keine für Einzelfälle.\n"
+    "ziel=archiv für erledigte Einzel-Mails ohne passendes Thema. ziel=werbung für Werbung, Rabatte, Gewinnspiele und Marketing-Newsletter, "
+    "die niemand mehr braucht. ziel=spam nur für eindeutigen Spam, Betrug oder Phishing.\n"
+    "prioritaet: hoch = braucht bald eine Antwort oder Handlung, niedrig = Werbung, Newsletter, automatische Infos, sonst normal. "
+    "labels: 1 bis 3 kurze Schlagworte.")
+
+
+def _mail_clean_mode(v=None) -> str:
+    v = str(v or "").strip().lower()
+    if v in ("ja", "löschen", "loeschen", "weg", "trash", "papierkorb"):
+        return "papierkorb"
+    if v in ("nein", "ordner", "werbung", "behalten"):
+        return "ordner"
+    if v in ("fragen", "nachfragen", "frag"):
+        return "fragen"
+    m = _kv_get("mail_clean_werbung", "papierkorb")
+    return m if m in MAIL_CLEAN_MODES else "papierkorb"
+
+
+def _mail_clean_fetch_sync(acc: dict, limit: int) -> tuple[list[dict], list[str]]:
+    """Posteingang (neueste `limit`) mit Textanfang laden, dazu die eigenen Ordner (ohne Sonderordner)."""
+    with _imap_s(acc) as m:
+        fs = _mail_folders_sync(m, acc, force=True)
+        _mail_select(m, acc, "INBOX")
+        uids = sorted(_uids(m, "ALL"), key=int)[-limit:]
+        flagged = {u.decode() for u in _uids(m, "FLAGGED")}
+        unread = {u.decode() for u in _uids(m, "UNSEEN")}
+        out = []
+        for i in range(0, len(uids), 25):
+            chunk = uids[i:i + 25]
+            _, data = m.uid("fetch", b",".join(chunk), "(UID BODY.PEEK[]<0.24000>)")
+            for part in data or []:
+                if not isinstance(part, tuple):
+                    continue
+                mu = _re.search(rb"UID (\d+)", part[0])
+                if not mu:
+                    continue
+                try:
+                    x = _mail_parse(part[1], mu.group(1).decode())
+                except Exception:  # noqa: BLE001
+                    continue
+                x["flagged"], x["unread"] = x["uid"] in flagged, x["uid"] in unread
+                out.append(x)
+    own = [f["name"] for f in fs if not f["special"] and f["raw"].upper() != "INBOX"]
+    return sorted(out, key=lambda x: -x["ts"]), own
+
+
+async def _mail_clean_classify(acc: dict, mails: list[dict], folders: list[str]) -> list[dict]:
+    today = _dt.datetime.now(_tz()).strftime("%A, %d.%m.%Y")
+    parts = []
+    for i, x in enumerate(mails, 1):
+        when = _dt.datetime.fromtimestamp(x["ts"], _tz()).strftime("%d.%m.%Y")
+        txt = " ".join(str(x.get("text") or "").split())[:450]
+        parts.append(f"[{i}] {when} · Von: {x['from']} <{x['addr']}> · Betreff: {x['subject']}"
+                     f"{' · Verteiler' if x['list'] else ''}{' · markiert' if x.get('flagged') else ''}{' · ungelesen' if x.get('unread') else ''}\n{txt}")
+    sys_ = _MAIL_CLEAN_SYS.format(addr=acc["address"], today=today, folders=", ".join(folders[:60]) or "noch keine")
+    r = await ai_chat([{"role": "system", "content": sys_}, {"role": "user", "content": "\n\n".join(parts)}],
+                      max_tokens=170 * len(mails) + 200, temperature=0.1, json_mode=True, timeout=120)
+    d = _ai_json(r.get("text", "")) or {}
+    got = {}
+    for e in d.get("mails") or []:
+        try:
+            got[int(e.get("n"))] = e
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return [got.get(i, {}) for i in range(1, len(mails) + 1)]
+
+
+def _mail_clean_apply_sync(acc: dict, plan: dict[str, list[dict]], flag_uids: list[str]) -> dict[str, str]:
+    """Verschiebt gesammelt je Ziel. plan: Ziel -> Mails; Ziel ist "@trash", "@junk", "@archive" oder ein Ordnername.
+    Liefert Ziel -> angezeigter Ordnername (fehlgeschlagene Ziele fehlen)."""
+    done: dict[str, str] = {}
+    with _imap_s(acc) as m:
+        _mail_select(m, acc, "INBOX", readonly=False)
+        if flag_uids:
+            m.uid("STORE", ",".join(flag_uids), "+FLAGS", "(\\Flagged)")
+        gmail = acc["provider"] == "gmail"
+        for dest, items in plan.items():
+            uids = ",".join(x["uid"] for x in items)
+            try:
+                if dest.startswith("@"):
+                    raw = _mail_special_sync(m, acc, dest[1:], create=True)
+                    if gmail and dest == "@archive":
+                        m.uid("STORE", uids, "-X-GM-LABELS", "(\\Inbox)")
+                    else:
+                        _mail_uid_move(m, acc, uids, raw)
+                    done[dest] = "Archiv" if gmail and dest == "@archive" else _utf7_dec(raw)
+                elif gmail:
+                    try:
+                        m.create(_mq(_utf7_enc(dest)))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    typ, _ = m.uid("COPY", uids, _mq(_utf7_enc(dest)))
+                    if typ != "OK":
+                        raise RuntimeError(f"Label „{dest}“ ließ sich nicht setzen.")
+                    m.uid("STORE", uids, "-X-GM-LABELS", "(\\Inbox)")
+                    done[dest] = dest
+                else:
+                    raw = _mail_folder_raw(m, acc, dest, create=True)
+                    _mail_uid_move(m, acc, uids, raw)
+                    done[dest] = _utf7_dec(raw)
+            except Exception as exc:  # noqa: BLE001
+                print(f"Aufräumen {acc['address']} -> {dest}: {exc}", flush=True)
+                _bg_log(f"{acc['address']}: nach „{dest}“ ging nicht: {exc}"[:300], "bad")
+    _mail_acc_cache.pop(acc["id"], None)
+    _mail_folder_cache.pop(acc["id"], None)
+    return done
+
+
+async def _mail_clean_acc(acc: dict, limit: int, mode: str) -> dict:
+    bg_note(f"{acc['address']}: lade den Posteingang …")
+    mails, folders = await asyncio.to_thread(_mail_clean_fetch_sync, acc, limit)
+    res = {"konto": acc["address"], "mails": len(mails), "posteingang": 0, "ordner": {}, "neu": [], "werbung": 0, "spam": 0,
+           "hoch": [], "fehler": ""}
+    if not mails:
+        bg_note(f"{acc['address']}: Posteingang ist leer.")
+        return res
+    known = {f.lower(): f for f in folders}
+    # Ordner von Hand (Regeln „Absender -> Ordner“) gelten zuerst
+    plan: dict[str, list[dict]] = {}
+    flag_uids: list[str] = []
+    new_folders: list[str] = []
+    todo = []
+    for x in mails:
+        r = _mail_rules_for(x["addr"])
+        if r["move"]:
+            dest = "@archive" if r["move"]["action"] == "archive" else r["move"]["label"]
+            plan.setdefault(dest, []).append(x)
+            _mail_meta_put(acc, x, r["prio"] or "niedrig", r["tags"], None, dest)
+        else:
+            todo.append(x)
+    for i in range(0, len(todo), MAIL_CLEAN_BATCH):
+        await bg_gate()
+        batch = todo[i:i + MAIL_CLEAN_BATCH]
+        bg_note(f"{acc['address']}: {min(i + len(batch), len(todo))} von {len(todo)} Mails eingeordnet")
+        try:
+            verdicts = await _mail_clean_classify(acc, batch, folders + new_folders)
+        except Exception as exc:  # noqa: BLE001
+            _bg_log(f"KI-Fehler: {exc}"[:200], "bad")
+            verdicts = [{}] * len(batch)
+        for x, v in zip(batch, verdicts):
+            ziel = str(v.get("ziel") or "posteingang").strip().lower()
+            prio = v.get("prioritaet") if v.get("prioritaet") in MAIL_PRIOS else "normal"
+            labels = [y for y in (_mail_label_clean(z) for z in (v.get("labels") or [] if isinstance(v.get("labels"), list) else [])) if y][:3]
+            if x.get("flagged") or prio == "hoch":
+                ziel = "posteingang"  # Markiertes und Dringendes bleibt sichtbar
+            dest = None
+            if ziel == "ordner":
+                name = _mail_label_clean(v.get("ordner"))[:40]
+                if not name:
+                    dest = "@archive"
+                elif name.lower() in known:
+                    dest = known[name.lower()]
+                elif len(new_folders) < MAIL_CLEAN_NEW:
+                    new_folders.append(name)
+                    known[name.lower()] = name
+                    dest = name
+                else:
+                    dest = "@archive"
+            elif ziel == "archiv":
+                dest = "@archive"
+            elif ziel == "werbung":
+                dest = "@trash" if mode == "papierkorb" else known.get("werbung") or "Werbung"
+                if dest == "Werbung" and "werbung" not in known:
+                    known["werbung"] = "Werbung"
+                    new_folders.append("Werbung")
+                prio = "niedrig"
+            elif ziel == "spam":
+                dest = "@junk"
+                prio = "niedrig"
+            _mail_meta_put(acc, x, prio, labels, None, dest or "", str(v.get("kurz") or "")[:300])
+            if dest:
+                plan.setdefault(dest, []).append(x)
+            else:
+                res["posteingang"] += 1
+                if prio == "hoch":
+                    res["hoch"].append(f"{x['from']}: {x['subject']}"[:120])
+                    if not x.get("flagged"):
+                        flag_uids.append(x["uid"])
+    await bg_gate()
+    bg_note(f"{acc['address']}: verschiebe {sum(len(v) for v in plan.values())} Mails …")
+    done = await asyncio.to_thread(_mail_clean_apply_sync, acc, plan, flag_uids)
+    for dest, items in plan.items():
+        if dest not in done:
+            res["posteingang"] += len(items)
+            continue
+        shown = done[dest]
+        for x in items:
+            _mail_meta_put(acc, x, folder=shown, sorted_to=shown)
+        if dest == "@trash":
+            res["werbung"] += len(items)
+        elif dest == "@junk":
+            res["spam"] += len(items)
+        else:
+            res["ordner"][shown] = res["ordner"].get(shown, 0) + len(items)
+    res["neu"] = [f for f in new_folders if f in done]
+    bits = [f"{n}× {f}" for f, n in sorted(res["ordner"].items(), key=lambda z: -z[1])]
+    bg_note(f"{acc['address']}: fertig. Im Posteingang bleiben {res['posteingang']}. " + (", ".join(bits) if bits else ""))
+    return res
+
+
+def _mail_clean_say(out: list[dict], mode: str) -> str:
+    parts = []
+    for r in out:
+        if r.get("fehler"):
+            parts.append(f"{r['konto']}: {r['fehler']}")
+            continue
+        if not r["mails"]:
+            parts.append(f"{r['konto']}: Posteingang war schon leer")
+            continue
+        moved = sum(r["ordner"].values())
+        s = f"{r['konto']}: {r['mails']} Mails durchgesehen, {moved} einsortiert"
+        if r["neu"]:
+            s += f" (neue Ordner: {', '.join(r['neu'])})"
+        if r["werbung"]:
+            s += f", {r['werbung']} Werbung " + ("in den Papierkorb" if mode == "papierkorb" else "in „Werbung“")
+        if r["spam"]:
+            s += f", {r['spam']} Spam"
+        s += f", {r['posteingang']} bleiben im Posteingang"
+        if r["hoch"]:
+            s += f", davon {len(r['hoch'])} wichtig"
+        parts.append(s)
+    return "Postfächer aufgeräumt. " + ". ".join(parts) + "."
+
+
+async def mail_cleanup(konto: str | None = None, limit: int = MAIL_CLEAN_MAX, mode: str | None = None) -> dict:
+    """Ein oder mehrere Postfächer aufräumen (siehe oben). Ein Schritt je Konto im Gedanken."""
+    accs = _mail_accs_arg(konto)
+    mode = _mail_clean_mode(mode)
+    limit = max(1, min(int(limit or MAIL_CLEAN_MAX), 1000))
+    out = []
+    for i, a in enumerate(accs, 1):
+        _bg_step(i)
+        try:
+            out.append(await _mail_clean_acc(a, limit, mode))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            _bg_log(f"{a['address']}: {exc}"[:300], "bad")
+            out.append({"konto": a["address"], "fehler": f"ging nicht ({str(exc)[:150]})", "mails": 0})
+    _bg_step(len(accs) + 1)
+    _mail_cache["t"] = 0.0
+    say = _mail_clean_say(out, mode)
+    day = _dt.datetime.now(_tz()).strftime("%d.%m.%Y")
+    for r in out:
+        if r.get("ordner") or r.get("werbung") or r.get("spam"):
+            fact_add(f"Postfach {r['konto']} am {day} aufgeräumt: " + ", ".join(f"{f} ({n})" for f, n in r["ordner"].items())
+                     + (f"; Werbung {r['werbung']}" if r.get("werbung") else "") + (f"; Spam {r['spam']}" if r.get("spam") else ""),
+                     "mail", "E-Mail aufräumen", f"mailclean:{r['konto']}:{day}", "ok", unique_ref=True)
+    if mode == "fragen" and any(k.split("/")[-1].split(".")[-1] == "Werbung" for r in out for k in (r.get("ordner") or {})):
+        say += " Die Werbung liegt im Ordner „Werbung“. Soll sie in den Papierkorb? Sag: Werbung in den Papierkorb."
+    announce(say[:600], "info", push_too=True, source="Mail")
+    return {"say": say, "konten": out}
+
+
+async def mail_cleanup_start(konto: str | None = None, limit: int = MAIL_CLEAN_MAX, mode: str | None = None) -> dict:
+    """Aufräumen als Gedanken starten und sofort antworten."""
+    accs = _mail_accs_arg(konto)
+    t = _mail_clean_run.get("task")
+    if t and not t.done():
+        return {"ok": False, "laeuft": True, "msg": "Ich räume schon auf (" + ", ".join(_mail_clean_run["konten"]) + "). Fortschritt unter „Gedanken“."}
+    mode = _mail_clean_mode(mode)
+    names = [a["address"] for a in accs]
+    title = "Postfächer aufräumen: " + ", ".join(names)[:200]
+    steps = [f"Aufräumen: {n}"[:60] for n in names] + ["Ergebnis melden"]
+    info = ("Jarvis geht den ganzen Posteingang durch, legt Themen-Ordner an, sortiert Erledigtes ein, setzt Prioritäten und Labels, "
+            + ("legt Werbung in den Papierkorb (nicht endgültig gelöscht) " if mode == "papierkorb" else "legt Werbung in den Ordner „Werbung“ ")
+            + "und Spam in den Spam-Ordner. Wichtiges bleibt im Posteingang und wird markiert.")
+    k = ",".join(a["id"] for a in accs) if konto else None
+
+    async def run():
+        try:
+            return await bg_run(title, lambda: mail_cleanup(k, limit, mode), steps=steps, keep=True, info=info,
+                                summary=lambda r: (r or {}).get("say", ""))
+        except Exception as exc:  # noqa: BLE001
+            announce(f"Aufräumen der Postfächer hat nicht geklappt: {exc}"[:300], "warn", source="Mail")
+    _mail_clean_run.update(task=asyncio.create_task(run()), konten=names, t=time.time())
+    return {"ok": True, "konten": names, "werbung": mode,
+            "msg": f"Ich räume {'das Postfach' if len(names) == 1 else str(len(names)) + ' Postfächer'} auf: {', '.join(names)}. "
+                   "Das läuft als Gedanke, ich melde mich mit dem Ergebnis."}
+
+
+# Mehrere Konten in einer Angabe ("devsven,info") für den Gedanken
+_mail_match_org_clean = _mail_match
+
+
+def _mail_match(sel, accs=None):  # noqa: F811
+    s = str(sel or "")
+    if "," in s:
+        allx = accs if accs is not None else _mail_accounts()
+        ids = [x.strip() for x in s.split(",") if x.strip()]
+        hit = [a for a in allx if a["id"] in ids]
+        if hit:
+            return hit
+    return _mail_match_org_clean(sel, accs)
+
+
+def _mail_accs_in_text(low: str) -> list[dict]:
+    """Konten, die im Satz genannt sind (Adresse, Name, Gruppe, Domain wie devsven). Keins genannt = leer."""
+    hit = []
+    for a in _mail_accounts():
+        keys = {a["name"].lower(), a["group"].lower(), *_mail_addrs(a), *(x.split("@")[0] for x in _mail_addrs(a)),
+                *(x.split("@")[-1].rsplit(".", 1)[0] for x in _mail_addrs(a))} - {""}
+        if any(_re.search(r"(?<![\w@.-])" + _re.escape(k) + r"(?![\w@-])", low) for k in keys
+               if len(k) >= 3 and k not in ("mail", "mails", "info", "konto", "postfach")):
+            hit.append(a)
+    return hit
+
+
+_MAIL_CLEAN_RX = _re.compile(r"\b(aufr(?:ä|ae)um\w*|r(?:ä|ae)um\w*\b.*\bauf\b|(?:mach|schaff|bring)\w*\b.*\bordnung|ausmist\w*|miste\w*\b.*\baus\b|"
+                             r"entr(?:ü|ue)mpel\w*|organisier\w*|komplett\w* (?:sortier|einsortier)\w*|alles (?:sortier|einsortier)\w*)")
+
+
+@app.post("/j/mail/aufraeumen")
+async def mail_cleanup_api(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    try:
+        return JSONResponse(await mail_cleanup_start(d.get("konto") or None, int(d.get("anzahl") or MAIL_CLEAN_MAX), d.get("werbung") or None))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)})
+
+
+_mail_intent_org_clean = _mail_intent
+
+
+async def _mail_intent(text: str, low: str, dev: str) -> dict | None:  # noqa: F811 - „Räum meine Postfächer auf“ startet den Gedanken
+    if _re.search(r"\b(e-?mails?|mails?|posteingang|postf(?:a|ä)ch(?:er)?|mailbox\w*)\b", low) and _MAIL_CLEAN_RX.search(low) \
+            and not _re.search(r"\b(regel\w*|wie|was heißt|was heisst|erklär\w*|soll ich)\b", low):
+        if not _gmail_ready():
+            return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Verbindungen, E-Mail-Konten."}
+        accs = _mail_accs_in_text(low)
+        mode = None
+        if _re.search(r"\b(lösch\w*|loesch\w*|papierkorb|wegwerf\w*|weg)\b", low) and _re.search(r"\b(werbung|newsletter|spam)\b", low):
+            mode = "papierkorb"
+        try:
+            r = await mail_cleanup_start(",".join(a["id"] for a in accs) if accs else None, MAIL_CLEAN_MAX, mode)
+        except Exception as exc:  # noqa: BLE001
+            return {"handled": True, "say": f"Das Aufräumen konnte ich nicht starten: {exc}"}
+        say = r["msg"] if not r.get("ok") else r["msg"].replace("Ich räume", f"Verstanden, {USER_TITLE}. Ich räume", 1)
+        return {"handled": True, "say": say, "display": say + ("" if not r.get("ok") else " (Fortschritt unter „Gedanken“)")}
+    return await _mail_intent_org_clean(text, low, dev)
+
+
+@_tool("mail_aufraeumen", "Postfächer komplett aufräumen (läuft als Gedanke im Hintergrund): ganzen Posteingang durchgehen, "
+       "Themen-Ordner anlegen, alles Erledigte einsortieren, Priorität und Labels setzen, Werbung in den Papierkorb (bzw. Ordner), "
+       "Spam in den Spam-Ordner, Wichtiges bleibt und wird markiert. Für „räum mein Postfach auf“, „mach Ordnung in den Mails“. "
+       "konto leer = alle; Gruppe/Domain wie devsven = alle passenden",
+       {"konto": ("text", False, "Konto/Gruppe; leer = alle"), "anzahl": ("ganz", False, "neueste N Mails je Konto, Standard 300"),
+        "werbung": ("text", False, "papierkorb | ordner | fragen; leer = gespeicherte Wahl (wird gemerkt)")},
+       "normal", group="E-Mail")
+async def _t_mail_aufraeumen(a, ctx):
+    if str(a.get("werbung") or "").strip():
+        _kv_set("mail_clean_werbung", _mail_clean_mode(a.get("werbung")))
+    accs = _mail_accs_arg(a.get("konto"))
+    r = await mail_cleanup_start(",".join(x["id"] for x in accs) if str(a.get("konto") or "").strip() else None,
+                                 int(a.get("anzahl") or MAIL_CLEAN_MAX), None)
+    return {"gestartet": bool(r.get("ok")), "konten": r.get("konten") or _mail_clean_run.get("konten"), "hinweis": r["msg"]}
+
+
+@_tool("mail_werbung_papierkorb", "Den Ordner „Werbung“ (vom Aufräumen) in den Papierkorb leeren. konto leer = alle",
+       {"konto": ("text", False, "Konto/Gruppe; leer = alle")}, "kritisch", group="E-Mail")
+async def _t_mail_werbung_papierkorb(a, ctx):
+    n_all = []
+    for acc in _mail_accs_arg(a.get("konto")):
+        def run(acc=acc):
+            with _imap_s(acc) as m:
+                try:
+                    _mail_select(m, acc, "Werbung", readonly=False)
+                except Exception:  # noqa: BLE001
+                    return 0
+                uids = _uids(m, "ALL")
+                if uids:
+                    _mail_uid_move(m, acc, ",".join(u.decode() for u in uids), _mail_special_sync(m, acc, "trash", create=True))
+                return len(uids)
+        n = await asyncio.to_thread(run)
+        if n:
+            n_all.append(f"{acc['address']}: {n}")
+    _mail_cache["t"] = 0.0
+    return {"ergebnis": ("In den Papierkorb: " + ", ".join(n_all)) if n_all else "Kein Ordner „Werbung“ mit Mails gefunden."}
+
+
+TOOLS["mail_werbung_papierkorb"]["ask"] = lambda a: "die Mails im Ordner „Werbung“ in den Papierkorb legen"
+_AGENT2_SYS = _AGENT2_SYS.replace(
+    "Sortieren/Labels/Prioritäten: mail_sortieren, mail_einordnen, mail_regeln.\n",
+    "Sortieren/Labels/Prioritäten: mail_sortieren (nur neue), mail_einordnen, mail_regeln.\n"
+    "  Postfach aufräumen, Ordnung machen, ausmisten, alles einsortieren: mail_aufraeumen (läuft als Gedanke, sag nur, dass es läuft).\n")
+
+
 # =====================================================================
 # ESP- und ThinkKira-Geräte: alle ESP-Geräte im Heimnetz (Tasmota, WLED, ESPHome, ESPEasy, Meshtastic, sonstige ESP)
 # und Geräte mit Svens eigener Firmware ThinkKira (M5, SX, GAT) finden, verwalten, steuern, konfigurieren, updaten –
