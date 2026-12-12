@@ -32313,6 +32313,8 @@ HUD_ACTIONS = {
     "nur_chat_aus": ("wieder alles zeigen statt nur den Chat", "Alles wieder sichtbar."),
     "neu_laden": ("das HUD bzw. die App neu laden", "Ich lade neu."),
     "still": ("aufhören zu sprechen", "In Ordnung."),
+    "bg_meldung_aus": ("die Dauer-Benachrichtigung „Jarvis ist verbunden“ am Handy ausblenden (öffnet den Android-Schalter dafür)",
+                       "Ich öffne den Schalter. Tippe ihn aus, Jarvis läuft trotzdem weiter."),
 }
 _HUD_PRE = r"^\s*(?:hey\s+)?(?:jarvis[\s,]*)?(?:kannst du\s+|könntest du\s+|bitte\s+)?(?:mir\s+)?(?:mal\s+)?(?:bitte\s+)?"
 _HUD_CHAT = r"(?:den\s+|die\s+|das\s+|unseren?\s+|meinen?\s+)?(?:chat(?:verlauf|fenster)?|unterhaltung|gespräch(?:sverlauf)?|nachrichten im chat)"
@@ -32326,6 +32328,7 @@ _HUD_RX = [
     ("unterhaltung_zurueck", _re.compile(_HUD_PRE + r"(?:(?:hol\w*|bring\w*|öffne\w*|zeig\w*)\s+(?:mir\s+)?(?:die\s+)?(?:letzte|vorherige|alte)\s+(?:unterhaltung|gespräch)(?:\s+zurück|\s+wieder)?|zurück\s+zu(?:r)?\s+(?:der\s+)?(?:letzten|vorherigen|alten)\s+(?:unterhaltung|gespräch))(?:\s+bitte)?[\s.!]*$", _re.I)),
     ("chat_speichern", _re.compile(_HUD_PRE + r"(?:speicher\w*|exportier\w*|sicher\w*)\s+(?:bitte\s+|mal\s+)*" + _HUD_CHAT
                                    + r"(?:\s+(?:als\s+(?:datei|text\w*)|ab))?(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("bg_meldung_aus", _re.compile(_HUD_PRE + r"(?:(?:blend\w*|mach\w*|schalt\w*|nimm\w*|versteck\w*)\s+(?:die\s+)?(?:dauer[-\s]?)?(?:benachrichtigung|meldung|mitteilung)(?:\s+(?:jarvis ist verbunden|vom hintergrund|im hintergrund))?\s+(?:aus|weg|raus|ab)|(?:die\s+)?(?:dauer[-\s]?)?(?:benachrichtigung|meldung)\s+(?:jarvis ist verbunden\s+)?(?:ausblenden|ausschalten|wegmachen|entfernen))(?:\s+bitte)?[\s.!]*$", _re.I)),
     ("fenster_schliessen", _re.compile(_HUD_PRE + r"(?:schließ\w*|mach\w*)\s+alle\s+fenster(?:\s+zu)?[\s.!]*$", _re.I)),
     ("vollbild_an", _re.compile(_HUD_PRE + r"(?:vollbild(?:modus)?\s+(?:an|ein)|(?:mach|schalt\w*|geh\w*)\s+(?:in\s+den\s+|auf\s+)?vollbild(?:modus)?(?:\s+an|\s+ein)?)[\s.!]*$", _re.I)),
     ("vollbild_aus", _re.compile(_HUD_PRE + r"(?:vollbild(?:modus)?\s+(?:aus|beenden)|(?:beende\w*|verlass\w*)\s+(?:den\s+)?vollbild(?:modus)?)[\s.!]*$", _re.I)),

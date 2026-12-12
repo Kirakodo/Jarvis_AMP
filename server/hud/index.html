@@ -2475,7 +2475,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-push-k-claude">Melden: Claude (Kosten, Rückfragen und fertige Aufträge)</label><input type="checkbox" class="switch" id="opt-push-k-claude" data-push="push_k_claude"></div>
     <div class="row"><label for="opt-push-k-update">Melden: Updates (neue App- oder Server-Version)</label><input type="checkbox" class="switch" id="opt-push-k-update" data-push="push_k_update"></div>
     <div class="row"><label for="opt-push-k-sonstiges">Melden: Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
-    <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button></span></div>
+    <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button> <button class="small-btn" data-act="push-bgnote" id="push-bgnote" hidden>„Jarvis ist verbunden“ ausblenden…</button></span></div>
     <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
     </section>
 
@@ -12356,6 +12356,7 @@ const HUDCMD = {
       else if (a === "nur_chat_aus") document.body.classList.remove("chatonly");
       else if (a === "neu_laden") setTimeout(() => location.reload(), 2500);
       else if (a === "still") stopSpeaking();
+      else if (a === "bg_meldung_aus") { try { JarvisApp.hideBgNote(); } catch {} }
     } catch (e) { console.warn("[hud]", a, e); }
   },
 };
@@ -17829,9 +17830,10 @@ const PUSHSET = (() => {
   }
   document.addEventListener("change", e => { const el = e.target; if (el && el.dataset && el.dataset.push) save(el); }, true);
   document.addEventListener("click", async e => {
-    const b = e.target.closest && e.target.closest("[data-act='push-test'],[data-act='push-android']"); if (!b) return;
+    const b = e.target.closest && e.target.closest("[data-act='push-test'],[data-act='push-android'],[data-act='push-bgnote']"); if (!b) return;
     e.stopPropagation();
     if (b.dataset.act === "push-android") { try { JarvisApp.openNotifySettings(); } catch {} return; }
+    if (b.dataset.act === "push-bgnote") { try { JarvisApp.hideBgNote(); } catch {} return; }
     b.disabled = true;
     try { const j = await (await jpost("/j/secrets/test", { what: "push" })).json(); toast(j.ok ? "Test-Benachrichtigung gesendet" : (j.msg || "Senden fehlgeschlagen")); }
     catch { toast("Server nicht erreichbar"); }
@@ -17841,6 +17843,7 @@ const PUSHSET = (() => {
   if (first && "IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) load(); }).observe(first);
   setTimeout(() => { if (!loaded) load(); }, 2500);
   if (app(8)) { const b = $("#push-android"); if (b) b.hidden = false; }
+  if (app(13)) { const b = $("#push-bgnote"); if (b) b.hidden = false; }
   return { load, app };
 })();
 
