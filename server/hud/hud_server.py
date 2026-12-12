@@ -2405,10 +2405,15 @@ async def secrets_test(request: Request):
             return JSONResponse({"ok": False, "msg": f"Keine Verbindung: {exc}"})
     if what == "gmail":
         try:
+            if not _gmail_ready():
+                raise RuntimeError("Noch kein E-Mail-Konto eingerichtet.")
             c = await mail_list(force=True)
             if c["error"]:
                 raise RuntimeError(c["error"])
-            return JSONResponse({"ok": True, "msg": f"Postfach verbunden, {c['unread']} ungelesen."})
+            bad = [i for i in c["accounts"] if i["error"]]
+            ok = len(c["accounts"]) - len(bad)
+            return JSONResponse({"ok": not bad, "msg": f"{ok} von {len(c['accounts'])} Postfächern verbunden, {c['unread']} ungelesen."
+                                 + ("".join(f" {i['address']}: {i['error']}" for i in bad))})
         except Exception as exc:  # noqa: BLE001
             msg = str(exc)
             if "AUTHENTICATIONFAILED" in msg or "Invalid credentials" in msg:
@@ -2578,7 +2583,7 @@ async def status():
         "location": bool(_kv_get("location")),
         "version": _current_version()[:7],
         "title": USER_TITLE,
-        "ha": _ha_ready(s), "gmail": bool(s.get("gmail_user") and s.get("gmail_password")),
+        "ha": _ha_ready(s), "gmail": _gmail_ready(), "mail_accounts": len(_mail_accounts(s)),
         "gcal": bool(s.get("gcal_refresh_token")), "github": bool(s.get("github_token")),
         "sites": len(_lines(s.get("sites"))), "systems": len([x for x in (s.get("systems") or []) if isinstance(x, dict) and not x.get("off")]), "push": s.get("push_channel") or "auto",
     })
@@ -4069,9 +4074,10 @@ async def _run_pending(p: dict) -> str:
         name = await cal_insert(d)
         return f"Eingetragen in „{name}“, {USER_TITLE}."
     if k == "mail_send":
-        await asyncio.to_thread(_mail_send_sync, d["to"], d["subject"], d["body"], d.get("in_reply_to", ""), d.get("references", ""))
+        r = await asyncio.to_thread(_mail_send_sync, d["to"], d["subject"], d["body"], d.get("in_reply_to", ""), d.get("references", ""),
+                                    d.get("konto") or None, d.get("von", ""), d.get("cc", ""), d.get("bcc", ""))
         _mail_cache["t"] = 0.0
-        return f"Die Nachricht ist unterwegs, {USER_TITLE}."
+        return f"Die Nachricht ist unterwegs, {USER_TITLE}" + (f" (von {r['von']})." if len(_mail_accounts()) > 1 else ".")
     return "Erledigt."
 
 
@@ -4893,8 +4899,58 @@ async def knowledge(limit: int = 50):
     return JSONResponse({"items": rows})
 
 
-# ---------------- Gmail (IMAP/SMTP mit App-Passwort) ----------------
-_mail_cache: dict = {"t": 0.0, "list": [], "error": "", "unread": 0}
+# ---------------- E-Mail: mehrere Konten (IMAP/SMTP) ----------------
+# Jedes Konto hat seinen eigenen Server (Gmail, STRATO, IONOS, GMX, eigene Domain wie devsven.de …), eigene
+# Absender-Adressen (Aliase), Signatur, Gruppe (z. B. "devsven") und eigene Schalter für Mail-Wächter, Melden
+# und Lernen. Gespeichert nur auf dem Server (secrets.json, Schlüssel mail_accounts); Passwörter verlassen den
+# Server nie (das HUD sieht nur "gesetzt"). Die frühere Einzel-Verbindung (gmail_user/gmail_password) wird beim
+# Start einmal als Konto „Gmail“ übernommen.
+from contextlib import contextmanager as _contextmanager
+from email.utils import formataddr as _formataddr, formatdate as _formatdate, getaddresses as _getaddresses
+
+MAIL_PROVIDERS: dict[str, dict] = {
+    "gmail": {"name": "Gmail / Google Workspace", "imap": ("imap.gmail.com", 993, "ssl"), "smtp": ("smtp.gmail.com", 465, "ssl"),
+              "domains": ["gmail.com", "googlemail.com"], "mx": ["google.com", "googlemail.com"], "sent_auto": True,
+              "hint": "App-Passwort (16 Zeichen) von myaccount.google.com/apppasswords, braucht die Bestätigung in zwei Schritten."},
+    "strato": {"name": "STRATO", "imap": ("imap.strato.de", 993, "ssl"), "smtp": ("smtp.strato.de", 465, "ssl"),
+               "domains": [], "mx": ["strato.de", "rzone.de", "strato-mailcenter"],
+               "hint": "Benutzername = volle Adresse. Passwort des Postfachs (STRATO-Login → E-Mail → Verwalten → Postfach → Passwort)."},
+    "ionos": {"name": "IONOS (1&1)", "imap": ("imap.ionos.de", 993, "ssl"), "smtp": ("smtp.ionos.de", 465, "ssl"),
+              "domains": ["online.de", "onlinehome.de"], "mx": ["ionos", "1and1", "kundenserver.de", "perfora.net", "schlund.de"],
+              "hint": "Benutzername = volle Adresse, Passwort des Postfachs."},
+    "gmx": {"name": "GMX", "imap": ("imap.gmx.net", 993, "ssl"), "smtp": ("mail.gmx.net", 465, "ssl"),
+            "domains": ["gmx.de", "gmx.net", "gmx.at", "gmx.ch", "gmx.com"], "mx": ["gmx.net"],
+            "hint": "Vorher in GMX unter E-Mail → Einstellungen → POP3 & IMAP „Zugriff erlauben“ einschalten."},
+    "webde": {"name": "WEB.DE", "imap": ("imap.web.de", 993, "ssl"), "smtp": ("smtp.web.de", 587, "starttls"),
+              "domains": ["web.de"], "mx": ["web.de"],
+              "hint": "Vorher in WEB.DE unter Einstellungen → POP3/IMAP Abruf „Zugriff erlauben“ einschalten."},
+    "tonline": {"name": "Telekom (t-online.de)", "imap": ("secureimap.t-online.de", 993, "ssl"), "smtp": ("securesmtp.t-online.de", 465, "ssl"),
+                "domains": ["t-online.de", "magenta.de"], "mx": ["t-online.de"],
+                "hint": "Eigenes E-Mail-Passwort nötig (Telekom E-Mail-Center → Einstellungen → Passwörter), nicht das Login-Passwort."},
+    "outlook": {"name": "Outlook / Hotmail (Microsoft)", "imap": ("outlook.office365.com", 993, "ssl"), "smtp": ("smtp-mail.outlook.com", 587, "starttls"),
+                "domains": ["outlook.com", "outlook.de", "hotmail.com", "hotmail.de", "live.com", "live.de", "msn.com"],
+                "mx": ["outlook.com", "protection.outlook"],
+                "hint": "Microsoft erlaubt für private Konten oft keine Anmeldung mit Passwort mehr. Klappt der Test nicht, das Konto in Outlook an eine Gmail- oder eigene Adresse weiterleiten."},
+    "icloud": {"name": "iCloud Mail", "imap": ("imap.mail.me.com", 993, "ssl"), "smtp": ("smtp.mail.me.com", 587, "starttls"),
+               "domains": ["icloud.com", "me.com", "mac.com"], "mx": ["icloud.com", "me.com"],
+               "hint": "App-spezifisches Passwort von account.apple.com → Anmelden und Sicherheit."},
+    "yahoo": {"name": "Yahoo Mail", "imap": ("imap.mail.yahoo.com", 993, "ssl"), "smtp": ("smtp.mail.yahoo.com", 465, "ssl"),
+              "domains": ["yahoo.com", "yahoo.de", "ymail.com"], "mx": ["yahoodns.net"], "hint": "App-Passwort aus den Yahoo-Kontoeinstellungen."},
+    "mailbox": {"name": "mailbox.org", "imap": ("imap.mailbox.org", 993, "ssl"), "smtp": ("smtp.mailbox.org", 465, "ssl"),
+                "domains": ["mailbox.org"], "mx": ["mailbox.org"], "hint": ""},
+    "posteo": {"name": "Posteo", "imap": ("posteo.de", 993, "ssl"), "smtp": ("posteo.de", 465, "ssl"),
+               "domains": ["posteo.de", "posteo.net"], "mx": ["posteo.de"], "hint": ""},
+    "hostinger": {"name": "Hostinger", "imap": ("imap.hostinger.com", 993, "ssl"), "smtp": ("smtp.hostinger.com", 465, "ssl"),
+                  "domains": [], "mx": ["hostinger"], "hint": ""},
+    "custom": {"name": "Eigener Server", "imap": ("", 993, "ssl"), "smtp": ("", 465, "ssl"), "domains": [], "mx": [],
+               "hint": "Servernamen und Ports stehen in der Anleitung deines Anbieters (meist IMAP 993 SSL, SMTP 465 SSL oder 587 STARTTLS)."},
+}
+MAIL_COLORS = ["#4fc3f7", "#ffb74d", "#81c784", "#ba68c8", "#e57373", "#4db6ac", "#f06292", "#aed581", "#9575cd", "#ffd54f"]
+_MAIL_FLAGS = ("on", "watch", "notify", "learn", "save_sent", "auto_sort")
+_mail_cache: dict = {"t": 0.0, "list": [], "error": "", "unread": 0, "accounts": []}
+_mail_acc_cache: dict[str, dict] = {}   # Konto-ID -> {"t", "list", "unread", "error"}
+_mail_folder_cache: dict[str, dict] = {}  # Konto-ID -> {"t", "folders"}
+_MAIL_EMAIL = _re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[a-z0-9-]{2,}$", _re.I)
 
 
 def _hdr(v) -> str:
@@ -4904,46 +4960,405 @@ def _hdr(v) -> str:
         return str(v or "")
 
 
-def _imap():
-    s = _secrets_load()
-    user, pw = s.get("gmail_user", ""), (s.get("gmail_password") or "").replace(" ", "")
-    if not user or not pw:
-        raise RuntimeError("Gmail ist nicht eingerichtet")
-    m = _imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=25)
-    m.login(user, pw)
+def _addrs(*vals) -> list[str]:
+    """Adressen aus Kopfzeilen (To, Cc …). Jede Zeile einzeln: getaddresses verwirft sonst bei einer leeren Zeile alle."""
+    out = []
+    for v in vals:
+        v = _hdr(v).strip().strip(",;").strip() if v else ""
+        if v:
+            out += [x[1].lower() for x in _getaddresses([v]) if x[1] and "@" in x[1]]
+    return out
+
+
+def _mail_slug(s: str) -> str:
+    return _re.sub(r"[^a-z0-9]+", "-", _norm_de(str(s or "")).lower()).strip("-")[:40] or "konto"
+
+
+def _mail_bool(v, default: bool) -> bool:
+    if v is None or v == "":
+        return default
+    if isinstance(v, str):
+        return v.strip().lower() not in ("0", "aus", "off", "false", "nein")
+    return bool(v)
+
+
+def _mail_norm(a: dict) -> dict:
+    """Ein Konto in feste Form bringen (fehlende Werte aus der Anbieter-Vorlage)."""
+    addr = str(a.get("address") or "").strip().lower()
+    prov = a.get("provider") if a.get("provider") in MAIL_PROVIDERS else "custom"
+    p = MAIL_PROVIDERS[prov]
+
+    def port(v, d):
+        try:
+            v = int(v)
+            return v if 0 < v < 65536 else d
+        except (TypeError, ValueError):
+            return d
+    aliases = []
+    for x in (a.get("aliases") or []):
+        x = str(x).strip().lower()
+        if _MAIL_EMAIL.match(x) and x != addr and x not in aliases:
+            aliases.append(x)
+    color = str(a.get("color") or "").strip()
+    return {
+        "id": str(a.get("id") or _mail_slug(addr)), "name": (str(a.get("name") or "").strip() or addr)[:60], "address": addr,
+        "user": (str(a.get("user") or "").strip() or addr)[:200], "password": str(a.get("password") or ""), "provider": prov,
+        "imap_host": (str(a.get("imap_host") or "").strip() or p["imap"][0])[:200], "imap_port": port(a.get("imap_port"), p["imap"][1]),
+        "imap_sec": a.get("imap_sec") if a.get("imap_sec") in ("ssl", "starttls") else p["imap"][2],
+        "smtp_host": (str(a.get("smtp_host") or "").strip() or p["smtp"][0])[:200], "smtp_port": port(a.get("smtp_port"), p["smtp"][1]),
+        "smtp_sec": a.get("smtp_sec") if a.get("smtp_sec") in ("ssl", "starttls") else p["smtp"][2],
+        "aliases": aliases[:30], "sender_name": str(a.get("sender_name") or "").strip()[:80],
+        "signature": str(a.get("signature") or "").rstrip()[:2000], "group": str(a.get("group") or "").strip()[:40],
+        "color": color if _re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "", "default": bool(a.get("default")),
+        "on": _mail_bool(a.get("on"), True), "watch": _mail_bool(a.get("watch"), True), "notify": _mail_bool(a.get("notify"), True),
+        "learn": _mail_bool(a.get("learn"), True), "save_sent": _mail_bool(a.get("save_sent"), not p.get("sent_auto")),
+        "auto_sort": _mail_bool(a.get("auto_sort"), True),
+        "added": float(a.get("added") or 0) or time.time(),
+    }
+
+
+def _mail_accounts_all(s: dict | None = None) -> list[dict]:
+    s = s if s is not None else _secrets_load()
+    out = [_mail_norm(a) for a in (s.get("mail_accounts") or []) if isinstance(a, dict) and a.get("address")]
+    if not out and s.get("gmail_user") and s.get("gmail_password"):  # alte Einzel-Verbindung (bis zur Übernahme beim Start)
+        out = [_mail_norm({"id": "gmail", "name": "Gmail", "address": s["gmail_user"], "password": s["gmail_password"],
+                           "provider": "gmail", "watch": _flag(s, "mail_watch", True), "default": True})]
+    for i, a in enumerate(out):
+        a["color"] = a["color"] or MAIL_COLORS[i % len(MAIL_COLORS)]
+    return out
+
+
+def _mail_accounts(s: dict | None = None) -> list[dict]:
+    """Eingeschaltete Konten mit Server und Passwort."""
+    return [a for a in _mail_accounts_all(s) if a["on"] and a["imap_host"] and a["password"]]
+
+
+def _gmail_ready() -> bool:  # Name bleibt (viele Stellen fragen so): "irgendein Postfach eingerichtet?"
+    return bool(_mail_accounts())
+
+
+def _mail_addrs(a: dict) -> list[str]:
+    return [a["address"], *a["aliases"]]
+
+
+def _mail_match(sel: str | None, accs: list[dict] | None = None) -> list[dict]:
+    """Konten zu einer Angabe wie "info@devsven.de", "devsven", "DevSven Support", "gmail", "alle". Leer = alle."""
+    accs = accs if accs is not None else _mail_accounts()
+    q = _re.sub(r"\s+", " ", str(sel or "").strip().lower())
+    q = _re.sub(r"^(?:das |dem |mein(?:em|e)? )?(?:konto|postfach|mailkonto|e-?mail-konto|adresse)\s+", "", q).strip()
+    if not q or q in ("alle", "all", "*", "jedes", "alle konten", "überall", "ueberall"):
+        return accs
+    exact = [a for a in accs if q in (a["id"], a["name"].lower()) or q in _mail_addrs(a)]
+    if exact:
+        return exact
+    grp = [a for a in accs if a["group"] and q == a["group"].lower()]
+    if grp:
+        return grp
+    dom = [a for a in accs if any(q in (x.split("@")[-1], x.split("@")[-1].rsplit(".", 1)[0]) for x in _mail_addrs(a))]
+    if dom:
+        return dom
+    local = [a for a in accs if any(q == x.split("@")[0] for x in _mail_addrs(a))]
+    if local:
+        return local
+    toks = [t for t in _re.split(r"[\s@._,-]+", q) if t]
+
+    def score(a: dict) -> float:
+        hay = " ".join([a["id"], a["name"], a["group"], a["provider"], *_mail_addrs(a)]).lower()
+        hit = sum(1 for t in toks if t in hay) / max(1, len(toks))
+        sim = max(_difflib.SequenceMatcher(None, q, a["name"].lower()).ratio(), _difflib.SequenceMatcher(None, q, a["address"]).ratio())
+        return max(hit, sim * 0.9)
+    sc = sorted(((score(a), a) for a in accs), key=lambda x: -x[0])
+    if not sc or sc[0][0] < 0.6:
+        return []
+    return [a for v, a in sc if v >= sc[0][0] - 1e-9]
+
+
+def _mail_acc(sel: str | dict | None = None) -> dict:
+    """Genau ein Konto. Leer = Standardkonto (oder das erste)."""
+    if isinstance(sel, dict):
+        return sel
+    accs = _mail_accounts()
+    if not accs:
+        raise RuntimeError("Es ist noch kein E-Mail-Konto eingerichtet (Einstellungen → Verbindungen → E-Mail-Konten).")
+    if not str(sel or "").strip():
+        return next((a for a in accs if a["default"]), accs[0])
+    hits = _mail_match(str(sel), accs)
+    if not hits:
+        raise RuntimeError(f"Kein E-Mail-Konto passt zu „{sel}“. Eingerichtet: " + ", ".join(f"{a['name']} ({a['address']})" for a in accs))
+    if len(hits) > 1:
+        exact = [a for a in hits if str(sel).strip().lower() in _mail_addrs(a)]
+        if len(exact) == 1:
+            return exact[0]
+        raise RuntimeError(f"Mehrere Konten passen zu „{sel}“: " + ", ".join(a["address"] for a in hits) + ". Bitte die Adresse nennen.")
+    return hits[0]
+
+
+def _mail_acc_for_sender(von: str) -> dict:
+    """Konto zu einer Absender-Adresse (auch Alias) oder einer Konto-Angabe."""
+    v = str(von or "").strip().lower()
+    _, addr = _parseaddr(v)
+    for a in _mail_accounts():
+        if addr and addr in _mail_addrs(a):
+            return a
+    return _mail_acc(v)
+
+
+def _mail_public(a: dict) -> dict:
+    out = {k: v for k, v in a.items() if k != "password"}
+    out["password_set"] = bool(a.get("password"))
+    out["provider_name"] = MAIL_PROVIDERS.get(a["provider"], {}).get("name", a["provider"])
+    return out
+
+
+# --- IMAP: Verbindung, Ordner (modified UTF-7), Kopfzeilen ---
+def _mq(name: str) -> str:
+    return '"' + str(name).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _imap_q(s: str) -> str:  # für Suchbegriffe
+    return _mq(str(s).replace("\r", " ").replace("\n", " "))
+
+
+def _utf7_dec(s: str) -> str:
+    def rep(m):
+        x = m.group(1)
+        if not x:
+            return "&"
+        b = x.replace(",", "/")
+        try:
+            return base64.b64decode(b + "=" * (-len(b) % 4)).decode("utf-16-be")
+        except Exception:  # noqa: BLE001
+            return m.group(0)
+    return _re.sub(r"&([^-]*)-", rep, s)
+
+
+def _utf7_enc(s: str) -> str:
+    out, buf = [], []
+
+    def flush():
+        if buf:
+            out.append("&" + base64.b64encode("".join(buf).encode("utf-16-be")).decode().rstrip("=").replace("/", ",") + "-")
+            buf.clear()
+    for ch in s:
+        if 0x20 <= ord(ch) <= 0x7E:
+            flush()
+            out.append("&-" if ch == "&" else ch)
+        else:
+            buf.append(ch)
+    flush()
+    return "".join(out)
+
+
+def _imap_login(m, user: str, pw: str) -> None:
+    try:
+        m.login(user, pw)
+    except UnicodeEncodeError:  # Umlaute im Passwort: AUTHENTICATE PLAIN mit UTF-8
+        m.authenticate("PLAIN", lambda _c: ("\0" + user + "\0" + pw).encode("utf-8"))
+
+
+def _imap(acc: dict | str | None = None):
+    a = _mail_acc(acc)
+    pw = a["password"].replace(" ", "") if a["provider"] == "gmail" else a["password"]
+    ctx = _ssl.create_default_context()
+    if a["imap_sec"] == "ssl":
+        m = _imaplib.IMAP4_SSL(a["imap_host"], a["imap_port"], ssl_context=ctx, timeout=25)
+    else:
+        m = _imaplib.IMAP4(a["imap_host"], a["imap_port"], timeout=25)
+        m.starttls(ssl_context=ctx)
+    try:
+        _imap_login(m, a["user"], pw)
+    except Exception:
+        try:
+            m.logout()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     return m
 
 
-def _mail_list_sync(limit: int = 20) -> dict:
-    m = _imap()
+@_contextmanager
+def _imap_s(acc):
+    m = _imap(acc)
     try:
-        m.select("INBOX", readonly=True)
-        _, d = m.uid("search", None, "UNSEEN")
-        unread = set(d[0].split()) if d and d[0] else set()
-        _, d = m.uid("search", None, "ALL")
-        uids = (d[0].split() if d and d[0] else [])[-limit:]
-        out = []
-        if uids:
-            _, data = m.uid("fetch", b",".join(uids), "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
-            for part in data:
-                if not isinstance(part, tuple):
-                    continue
-                uid = _re.search(rb"UID (\d+)", part[0]).group(1)
-                msg = _email.message_from_bytes(part[1])
-                name, addr = _parseaddr(_hdr(msg.get("From")))
-                try:
-                    ts = _parsedate(msg.get("Date")).timestamp()
-                except Exception:  # noqa: BLE001
-                    ts = 0
-                out.append({"uid": uid.decode(), "from": name or addr, "addr": addr, "subject": _hdr(msg.get("Subject")) or "(ohne Betreff)",
-                            "ts": ts, "unread": uid in unread})
-        out.sort(key=lambda x: -x["ts"])
-        return {"list": out, "unread": len(unread)}
+        yield m
     finally:
         try:
             m.logout()
         except Exception:  # noqa: BLE001
             pass
+
+
+_LIST_RE = _re.compile(rb'^\((?P<flags>[^)]*)\)\s+(?P<delim>"(?:[^"\\]|\\.)*"|NIL)\s+(?P<name>.+)$')
+_MAIL_SPECIAL_NAMES = {
+    "sent": ["sent", "gesendet", "gesendete objekte", "gesendete elemente", "gesendete nachrichten", "sent items", "sent messages", "sent mail"],
+    "drafts": ["drafts", "entwürfe", "entwuerfe", "entwurf"],
+    "trash": ["trash", "papierkorb", "gelöscht", "gelöschte objekte", "gelöschte elemente", "deleted items", "deleted messages", "bin"],
+    "junk": ["spam", "junk", "junk-e-mail", "unerwünscht", "spamverdacht"],
+    "archive": ["archive", "archiv", "all mail", "alle nachrichten"],
+}
+_MAIL_FOLDER_WORDS = {"posteingang": "INBOX", "inbox": "INBOX", "eingang": "INBOX", "gesendet": "@sent", "gesendete": "@sent",
+                      "entwürfe": "@drafts", "entwuerfe": "@drafts", "entwurf": "@drafts", "papierkorb": "@trash",
+                      "gelöscht": "@trash", "spam": "@junk", "junk": "@junk", "archiv": "@archive", "archive": "@archive"}
+
+
+def _mail_folders_sync(m, acc: dict, force: bool = False) -> list[dict]:
+    c = _mail_folder_cache.get(acc["id"])
+    if c and not force and time.time() - c["t"] < 600:
+        return c["folders"]
+    try:
+        typ, data = m.list()
+    except Exception:  # noqa: BLE001
+        typ, data = "NO", []
+    out = []
+    for raw in data or []:
+        if isinstance(raw, tuple):  # Name als Literal
+            raw = raw[0] + b' "' + raw[1].replace(b'"', b'\\"') + b'"'
+        if not isinstance(raw, bytes):
+            continue
+        mm = _LIST_RE.match(raw.strip())
+        if not mm:
+            continue
+        flags = mm.group("flags").decode("ascii", "replace").split()
+        name = mm.group("name").decode("utf-8", "replace").strip()
+        if name.startswith('"') and name.endswith('"'):
+            name = name[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        delim = mm.group("delim").decode()
+        delim = "" if delim == "NIL" else delim.strip('"').replace("\\\\", "\\")
+        if any(f.lower() in ("\\noselect", "\\nonexistent") for f in flags):
+            continue
+        special = next((f[1:].lower() for f in flags if f.lower() in ("\\sent", "\\drafts", "\\trash", "\\junk", "\\archive", "\\all")), "")
+        out.append({"raw": name, "name": _utf7_dec(name), "special": "archive" if special == "all" else special, "delim": delim})
+    if typ == "OK" and out:
+        _mail_folder_cache[acc["id"]] = {"t": time.time(), "folders": out}
+    return out
+
+
+def _mail_special_sync(m, acc: dict, kind: str, create: bool = False) -> str | None:
+    """Rohname des Sonderordners (sent, drafts, trash, junk, archive) über SPECIAL-USE oder übliche Namen."""
+    fs = _mail_folders_sync(m, acc)
+    hit = next((f for f in fs if f["special"] == kind), None)
+    if not hit:
+        names = _MAIL_SPECIAL_NAMES.get(kind, [])
+        for f in fs:
+            last = f["name"].split(f["delim"])[-1].lower() if f["delim"] else f["name"].lower()
+            if last in names:
+                hit = f
+                break
+    if hit:
+        return hit["raw"]
+    if not create:
+        return None
+    return _mail_create_sync(m, acc, {"archive": "Archiv", "sent": "Gesendet", "drafts": "Entwürfe", "trash": "Papierkorb", "junk": "Spam"}[kind])
+
+
+def _mail_create_sync(m, acc: dict, name: str) -> str:
+    """Ordner anlegen (unter INBOX, wenn der Server alles dort ablegt, wie manche Hoster). Liefert den Rohnamen."""
+    fs = _mail_folders_sync(m, acc)
+    delim = next((f["delim"] for f in fs if f["delim"]), "/")
+    others = [f for f in fs if f["raw"].upper() != "INBOX"]
+    prefix = "INBOX" + delim if others and all(f["raw"].upper().startswith("INBOX" + delim) for f in others) else ""
+    raw = prefix + _utf7_enc(name.replace("/", delim) if delim else name)
+    typ, data = m.create(_mq(raw))
+    if typ != "OK" and not any(f["raw"] == raw for f in fs):
+        msg = (data[0].decode("utf-8", "replace") if data and isinstance(data[0], bytes) else "")
+        if "exist" not in msg.lower():
+            raise RuntimeError(f"Ordner „{name}“ ließ sich nicht anlegen: {msg}")
+    try:
+        m.subscribe(_mq(raw))
+    except Exception:  # noqa: BLE001
+        pass
+    _mail_folder_cache.pop(acc["id"], None)
+    return raw
+
+
+def _mail_folder_raw(m, acc: dict, folder: str | None, create: bool = False) -> str:
+    """Ordnerangabe (Posteingang, Archiv, Gesendet, "Rechnungen", "INBOX/Projekte") -> Rohname für IMAP."""
+    f = str(folder or "").strip()
+    if not f or f.upper() == "INBOX":
+        return "INBOX"
+    w = _MAIL_FOLDER_WORDS.get(f.lower())
+    if w == "INBOX":
+        return "INBOX"
+    if w:
+        raw = _mail_special_sync(m, acc, w[1:], create=create)
+        if raw:
+            return raw
+        raise RuntimeError(f"Das Konto {acc['address']} hat keinen Ordner „{f}“.")
+    fs = _mail_folders_sync(m, acc)
+    low = f.lower()
+    for f2 in fs:
+        if low in (f2["raw"].lower(), f2["name"].lower()):
+            return f2["raw"]
+    for f2 in fs:
+        last = f2["name"].split(f2["delim"])[-1].lower() if f2["delim"] else f2["name"].lower()
+        if last == low:
+            return f2["raw"]
+    if create:
+        return _mail_create_sync(m, acc, f)
+    best = max(fs, key=lambda x: _difflib.SequenceMatcher(None, low, x["name"].lower()).ratio(), default=None)
+    if best and _difflib.SequenceMatcher(None, low, best["name"].lower()).ratio() >= 0.75:
+        return best["raw"]
+    raise RuntimeError(f"Ordner „{f}“ gibt es im Konto {acc['address']} nicht. Vorhanden: " + ", ".join(x["name"] for x in fs[:25]))
+
+
+def _mail_select(m, acc: dict, folder: str | None, readonly: bool = True) -> str:
+    raw = _mail_folder_raw(m, acc, folder)
+    typ, data = m.select(_mq(raw), readonly=readonly)
+    if typ != "OK":
+        raise RuntimeError(f"Ordner „{_utf7_dec(raw)}“ ließ sich nicht öffnen.")
+    return raw
+
+
+def _uids(m, *crit) -> list[bytes]:
+    typ, d = m.uid("search", None, *crit)
+    return (d[0].split() if typ == "OK" and d and d[0] else [])
+
+
+def _mail_ts(v) -> float:
+    try:
+        return _parsedate(v).timestamp()
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _mail_headers_sync(m, acc: dict, uids: list[bytes], folder_name: str = "Posteingang") -> list[dict]:
+    """Kopfzeilen zu UIDs (neueste zuerst). Gelesen/markiert/beantwortet kommen aus eigenen Suchen (robust bei allen Servern)."""
+    if not uids:
+        return []
+    unread = set(_uids(m, "UNSEEN"))
+    flagged = set(_uids(m, "FLAGGED"))
+    answered = set(_uids(m, "ANSWERED"))
+    out = []
+    _, data = m.uid("fetch", b",".join(uids), "(UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID)])")
+    for part in data or []:
+        if not isinstance(part, tuple):
+            continue
+        mu = _re.search(rb"UID (\d+)", part[0])
+        if not mu:
+            continue
+        uid = mu.group(1)
+        size = _re.search(rb"RFC822\.SIZE (\d+)", part[0])
+        msg = _email.message_from_bytes(part[1])
+        name, addr = _parseaddr(_hdr(msg.get("From")))
+        to = _addrs(msg.get("To"), msg.get("Cc"))
+        out.append({"konto": acc["id"], "konto_name": acc["name"], "konto_addr": acc["address"], "farbe": acc["color"],
+                    "uid": uid.decode(), "ordner": folder_name, "from": name or addr, "addr": (addr or "").lower(),
+                    "to": to[:10], "subject": _hdr(msg.get("Subject")) or "(ohne Betreff)", "ts": _mail_ts(msg.get("Date")),
+                    "message_id": (msg.get("Message-ID") or "").strip(), "unread": uid in unread, "flagged": uid in flagged,
+                    "answered": uid in answered, "kb": int(size.group(1)) // 1024 if size else 0})
+    out.sort(key=lambda x: -x["ts"])
+    return out
+
+
+def _mail_list_sync(acc=None, limit: int = 20, folder: str = "INBOX", only_unread: bool = False) -> dict:
+    a = _mail_acc(acc)
+    with _imap_s(a) as m:
+        raw = _mail_select(m, a, folder)
+        unread = _uids(m, "UNSEEN")
+        allu = unread if only_unread else _uids(m, "ALL")
+        uids = sorted(allu, key=int)[-max(1, min(int(limit), 100)):]
+        return {"list": _mail_headers_sync(m, a, uids, "Posteingang" if raw == "INBOX" else _utf7_dec(raw)),
+                "unread": len(unread), "total": len(allu)}
 
 
 def _mail_text(msg) -> str:
@@ -4964,78 +5379,631 @@ def _mail_text(msg) -> str:
     return (plain or html).strip()[:12000]
 
 
-def _mail_get_sync(uid: str) -> dict:
-    m = _imap()
-    try:
-        m.select("INBOX", readonly=True)
+def _mail_attachments(msg) -> list[dict]:
+    out = []
+    for part in msg.walk() if msg.is_multipart() else []:
+        fn = part.get_filename()
+        if part.get_content_disposition() == "attachment" or (fn and not part.get_content_type().startswith("text/")):
+            try:
+                size = len(part.get_payload(decode=True) or b"")
+            except Exception:  # noqa: BLE001
+                size = 0
+            out.append({"name": _hdr(fn) or "Anhang", "typ": part.get_content_type(), "kb": size // 1024})
+    return out[:30]
+
+
+def _mail_find_uid(m, uid: str, msgid: str) -> str:
+    """Mail über die Message-ID finden (UIDs ändern sich, wenn eine Mail verschoben wurde)."""
+    if msgid:
+        found = _uids(m, "HEADER", "Message-ID", _imap_q(msgid))
+        if found:
+            return found[-1].decode()
+        if not uid:
+            raise RuntimeError("Die Mail liegt nicht mehr in diesem Ordner.")
+    return str(uid)
+
+
+def _mail_get_sync(uid: str, konto=None, folder: str = "INBOX", msgid: str = "") -> dict:
+    a = _mail_acc(konto)
+    with _imap_s(a) as m:
+        raw_f = _mail_select(m, a, folder)
+        uid = _mail_find_uid(m, uid, msgid)
         _, data = m.uid("fetch", uid.encode(), "(BODY.PEEK[])")
-        raw = next((p[1] for p in data if isinstance(p, tuple)), None)
+        raw = next((p[1] for p in data or [] if isinstance(p, tuple)), None)
         if not raw:
             raise RuntimeError("Mail nicht gefunden")
-        msg = _email.message_from_bytes(raw)
-        name, addr = _parseaddr(_hdr(msg.get("Reply-To") or msg.get("From")))
-        fname, faddr = _parseaddr(_hdr(msg.get("From")))
-        return {"uid": uid, "from": fname or faddr, "addr": faddr, "reply_to": addr, "subject": _hdr(msg.get("Subject")),
-                "date": msg.get("Date", ""), "message_id": msg.get("Message-ID", ""), "references": msg.get("References", ""),
-                "text": _mail_text(msg)}
+    msg = _email.message_from_bytes(raw)
+    name, addr = _parseaddr(_hdr(msg.get("Reply-To") or msg.get("From")))
+    fname, faddr = _parseaddr(_hdr(msg.get("From")))
+    to, cc = _addrs(msg.get("To")), _addrs(msg.get("Cc"))
+    rcpt = to + cc + _addrs(msg.get("Delivered-To"), msg.get("X-Original-To"))
+    mine = _mail_addrs(a)
+    sent_to = next((x for x in rcpt if x in mine), a["address"])
+    return {"uid": uid, "konto": a["id"], "konto_name": a["name"], "konto_addr": a["address"], "farbe": a["color"],
+            "ordner": "Posteingang" if raw_f == "INBOX" else _utf7_dec(raw_f), "from": fname or faddr, "addr": (faddr or "").lower(),
+            "reply_to": addr, "to": to, "cc": cc, "an_mich": sent_to, "subject": _hdr(msg.get("Subject")),
+            "date": msg.get("Date", ""), "ts": _mail_ts(msg.get("Date")), "message_id": (msg.get("Message-ID") or "").strip(),
+            "references": msg.get("References", ""), "text": _mail_text(msg), "anhaenge": _mail_attachments(msg),
+            "verteiler": bool(msg.get("List-Unsubscribe") or msg.get("List-Id"))}
+
+
+# --- Senden (SMTP) und Ablage im Ordner "Gesendet" ---
+def _mail_rcpts(v) -> list[str]:
+    vals = v if isinstance(v, list) else [v]
+    pairs = []
+    for x in vals:  # einzeln, damit ein Komma am Ende oder eine leere Angabe nicht alles verwirft
+        for part in _re.split(r"[;\n]", str(x or "")):
+            part = part.strip().strip(",").strip()
+            if part:
+                pairs += [p for p in _getaddresses([part]) if p[0] or p[1]]
+    out = []
+    for name, addr in pairs:
+        addr = addr.strip()
+        if not _MAIL_EMAIL.match(addr):
+            raise RuntimeError(f"„{addr or name}“ ist keine gültige E-Mail-Adresse.")
+        out.append(_formataddr((name, addr)) if name else addr)
+    return out
+
+
+def _smtp_login(smtp, user: str, pw: str) -> None:
+    try:
+        smtp.login(user, pw)
+    except UnicodeEncodeError:  # Umlaute im Passwort
+        code, resp = smtp.docmd("AUTH", "PLAIN " + base64.b64encode(("\0" + user + "\0" + pw).encode("utf-8")).decode())
+        if code != 235:
+            raise _smtplib.SMTPAuthenticationError(code, resp)
+
+
+@_contextmanager
+def _smtp_s(a: dict):
+    ctx = _ssl.create_default_context()
+    pw = a["password"].replace(" ", "") if a["provider"] == "gmail" else a["password"]
+    if a["smtp_sec"] == "ssl":
+        smtp = _smtplib.SMTP_SSL(a["smtp_host"], a["smtp_port"], timeout=30, context=ctx)
+    else:
+        smtp = _smtplib.SMTP(a["smtp_host"], a["smtp_port"], timeout=30)
+        smtp.ehlo()
+        smtp.starttls(context=ctx)
+        smtp.ehlo()
+    try:
+        _smtp_login(smtp, a["user"], pw)
+        yield smtp
     finally:
         try:
-            m.logout()
+            smtp.quit()
         except Exception:  # noqa: BLE001
             pass
 
 
-def _mail_send_sync(to: str, subject: str, body: str, in_reply_to: str = "", references: str = "") -> None:
-    s = _secrets_load()
-    user, pw = s.get("gmail_user", ""), (s.get("gmail_password") or "").replace(" ", "")
-    if not user or not pw:
-        raise RuntimeError("Gmail ist nicht eingerichtet")
+def _mail_build(a: dict, von: str, to: list, subject: str, body: str, cc: list | None = None, bcc: list | None = None,
+                in_reply_to: str = "", references: str = "") -> _EmailMessage:
     msg = _EmailMessage()
-    msg["From"], msg["To"], msg["Subject"] = user, to, subject
-    msg["Message-ID"] = _make_msgid(domain=user.split("@")[-1])
+    msg["From"] = _formataddr((a["sender_name"], von)) if a["sender_name"] else von
+    if to:
+        msg["To"] = ", ".join(to)
+    if cc:
+        msg["Cc"] = ", ".join(cc)
+    if bcc:
+        msg["Bcc"] = ", ".join(bcc)
+    msg["Subject"] = subject
+    msg["Date"] = _formatdate(localtime=True)
+    msg["Message-ID"] = _make_msgid(domain=von.split("@")[-1])
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to
-        msg["References"] = (references + " " + in_reply_to).strip()
+        msg["References"] = (str(references or "") + " " + in_reply_to).strip()
+    sig = a["signature"].strip()
+    if sig and sig not in body:
+        body = body.rstrip() + "\n\n-- \n" + sig
     msg.set_content(body)
-    with _smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30, context=_ssl.create_default_context()) as smtp:
-        smtp.login(user, pw)
-        smtp.send_message(msg)
+    return msg
 
 
-async def mail_list(force: bool = False) -> dict:
-    if force or time.time() - _mail_cache["t"] > 90:
+def _mail_send_sync(to, subject: str, body: str, in_reply_to: str = "", references: str = "", konto=None, von: str = "",
+                    cc=None, bcc=None) -> dict:
+    """Senden über das passende Konto. von = Absender-Adresse (auch ein Alias); sonst die Hauptadresse des Kontos."""
+    a = _mail_acc_for_sender(von) if von and not konto else _mail_acc(konto)
+    _, vaddr = _parseaddr(str(von or "").lower())
+    sender = vaddr if vaddr in _mail_addrs(a) else a["address"]
+    to_l, cc_l, bcc_l = _mail_rcpts(to), _mail_rcpts(cc or []), _mail_rcpts(bcc or [])
+    if not (to_l or cc_l or bcc_l):
+        raise RuntimeError("Kein Empfänger angegeben.")
+    if not str(body or "").strip():
+        raise RuntimeError("Die Mail hat keinen Text.")
+    msg = _mail_build(a, sender, to_l, subject, body, cc_l, bcc_l, in_reply_to, references)
+    with _smtp_s(a) as smtp:
+        smtp.send_message(msg, from_addr=sender, to_addrs=[_parseaddr(x)[1] for x in to_l + cc_l + bcc_l])
+    saved = False
+    if a["save_sent"]:
         try:
-            r = await asyncio.to_thread(_mail_list_sync, 25)
-            _mail_cache.update(list=r["list"], unread=r["unread"], error="", t=time.time())
+            with _imap_s(a) as m:
+                raw = _mail_special_sync(m, a, "sent", create=True)
+                typ, _ = m.append(_mq(raw), "(\\Seen)", _imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+                saved = typ == "OK"
         except Exception as exc:  # noqa: BLE001
-            _mail_cache.update(error=str(exc)[:200], t=time.time())
-    return _mail_cache
+            print(f"Mail: Ablage in Gesendet ({a['address']}): {exc}", flush=True)
+    if in_reply_to:
+        try:  # Original als beantwortet markieren
+            with _imap_s(a) as m:
+                m.select("INBOX")
+                for u in _uids(m, "HEADER", "Message-ID", _imap_q(in_reply_to)):
+                    m.uid("STORE", u, "+FLAGS", "(\\Answered)")
+        except Exception:  # noqa: BLE001
+            pass
+    _mail_acc_cache.pop(a["id"], None)
+    _mail_cache["t"] = 0.0
+    event(f"Mail gesendet von {sender} an {', '.join(_parseaddr(x)[1] for x in to_l + cc_l)}: {subject[:80]}")
+    return {"von": sender, "konto": a["name"], "an": to_l, "cc": cc_l, "bcc": bcc_l, "gesendet_abgelegt": saved or not a["save_sent"]}
 
 
-def _gmail_ready() -> bool:
-    s = _secrets_load()
-    return bool(s.get("gmail_user") and s.get("gmail_password"))
+def _mail_save_draft_sync(konto, to, subject: str, body: str, von: str = "", cc=None, in_reply_to: str = "", references: str = "") -> str:
+    a = _mail_acc_for_sender(von) if von and not konto else _mail_acc(konto)
+    _, vaddr = _parseaddr(str(von or "").lower())
+    sender = vaddr if vaddr in _mail_addrs(a) else a["address"]
+    msg = _mail_build(a, sender, _mail_rcpts(to or []), subject, body, _mail_rcpts(cc or []), None, in_reply_to, references)
+    with _imap_s(a) as m:
+        raw = _mail_special_sync(m, a, "drafts", create=True)
+        typ, _ = m.append(_mq(raw), "(\\Draft \\Seen)", _imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        if typ != "OK":
+            raise RuntimeError("Entwurf ließ sich nicht ablegen.")
+        return _utf7_dec(raw)
+
+
+# --- Ordnen: verschieben, archivieren, Papierkorb, markieren ---
+def _mail_uid_move(m, acc: dict, uid: str, target_raw: str) -> None:
+    caps = {c.upper() if isinstance(c, str) else c.decode().upper() for c in (m.capabilities or ())}
+    if "MOVE" in caps:
+        typ, d = m.uid("MOVE", uid, _mq(target_raw))
+        if typ == "OK":
+            return
+    typ, d = m.uid("COPY", uid, _mq(target_raw))
+    if typ != "OK":
+        raise RuntimeError(f"Verschieben nach „{_utf7_dec(target_raw)}“ fehlgeschlagen.")
+    m.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
+    if "UIDPLUS" in caps:
+        m.uid("EXPUNGE", uid)
+    else:
+        m.expunge()
+
+
+def _mail_move_sync(uid: str, msgid: str, action: str, label: str = "", konto=None, folder: str = "INBOX") -> str:
+    """action: archive | label (Ordner/Label = label) | trash | junk | inbox. Liefert den Zielordner (Anzeige)."""
+    a = _mail_acc(konto)
+    with _imap_s(a) as m:
+        _mail_select(m, a, folder, readonly=False)
+        uid = _mail_find_uid(m, uid, msgid)
+        if a["provider"] == "gmail" and action in ("archive", "label"):
+            if action == "label" and label:
+                try:
+                    m.create(_mq(_utf7_enc(label)))
+                except Exception:  # noqa: BLE001
+                    pass
+                typ, _ = m.uid("COPY", uid, _mq(_utf7_enc(label)))
+                if typ != "OK":
+                    raise RuntimeError(f"Label „{label}“ ließ sich nicht setzen.")
+            typ, _ = m.uid("STORE", uid, "-X-GM-LABELS", "(\\Inbox)")
+            if typ != "OK":
+                raise RuntimeError("Mail ließ sich nicht aus dem Posteingang nehmen.")
+            dest = label if action == "label" and label else "Archiv"
+        else:
+            if action == "label" and label:
+                raw = _mail_folder_raw(m, a, label, create=True)
+            elif action == "inbox":
+                raw = "INBOX"
+            else:
+                raw = _mail_special_sync(m, a, {"archive": "archive", "trash": "trash", "junk": "junk"}.get(action, "archive"), create=True)
+            _mail_uid_move(m, a, uid, raw)
+            dest = "Posteingang" if raw == "INBOX" else _utf7_dec(raw)
+    _mail_acc_cache.pop(a["id"], None)
+    _mail_cache["t"] = 0.0
+    return dest
+
+
+def _mail_flag_sync(uid: str, konto=None, folder: str = "INBOX", what: str = "gelesen", msgid: str = "") -> None:
+    flag, op = {"gelesen": ("\\Seen", "+"), "ungelesen": ("\\Seen", "-"), "markieren": ("\\Flagged", "+"),
+                "entmarkieren": ("\\Flagged", "-")}[what]
+    a = _mail_acc(konto)
+    with _imap_s(a) as m:
+        _mail_select(m, a, folder, readonly=False)
+        uid = _mail_find_uid(m, uid, msgid)
+        typ, _ = m.uid("STORE", uid, op + "FLAGS", f"({flag})")
+        if typ != "OK":
+            raise RuntimeError("Markieren fehlgeschlagen.")
+    _mail_acc_cache.pop(a["id"], None)
+    _mail_cache["t"] = 0.0
+
+
+# --- Suchen ---
+def _imap_date(ts: float) -> str:
+    d = _dt.datetime.fromtimestamp(ts)
+    return f"{d.day:02d}-{('Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec')[d.month - 1]}-{d.year}"
+
+
+def _mail_search_sync(konto, von: str = "", an: str = "", betreff: str = "", text: str = "", tage: int = 0,
+                      ungelesen: bool = False, markiert: bool = False, folder: str = "INBOX", limit: int = 15) -> dict:
+    a = _mail_acc(konto)
+    crit, uni, post = [], None, []
+    for key, val in (("FROM", von), ("TO", an), ("SUBJECT", betreff), ("TEXT", text)):
+        val = str(val or "").strip()
+        if not val:
+            continue
+        if val.isascii():
+            crit += [key, _imap_q(val)]
+        elif uni is None:
+            uni = (key, val)
+        else:
+            post.append((key, val.lower()))  # weitere Begriffe mit Umlauten: nachträglich in den Kopfzeilen filtern
+    if tage and int(tage) > 0:
+        crit += ["SINCE", _imap_date(time.time() - int(tage) * 86400)]
+    if ungelesen:
+        crit.append("UNSEEN")
+    if markiert:
+        crit.append("FLAGGED")
+    with _imap_s(a) as m:
+        raw = _mail_select(m, a, folder)
+        if uni:
+            m.literal = uni[1].encode("utf-8")
+            typ, d = m.uid("SEARCH", "CHARSET", "UTF-8", *(crit or ["ALL"]), uni[0])
+        else:
+            typ, d = m.uid("SEARCH", None, *(crit or ["ALL"]))
+        if typ != "OK":
+            raise RuntimeError("Der Mailserver hat die Suche abgelehnt.")
+        found = sorted(d[0].split() if d and d[0] else [], key=int)
+        items = _mail_headers_sync(m, a, found[-max(1, min(int(limit) * (3 if post else 1), 150)):],
+                                   "Posteingang" if raw == "INBOX" else _utf7_dec(raw))
+    for key, val in post:
+        f = {"FROM": lambda x: x["from"] + " " + x["addr"], "TO": lambda x: " ".join(x["to"]),
+             "SUBJECT": lambda x: x["subject"], "TEXT": lambda x: x["subject"] + " " + x["from"]}[key]
+        items = [x for x in items if val in f(x).lower()]
+    return {"treffer": items[:limit], "anzahl": len(found)}
+
+
+# --- Alle Konten zusammen (Posteingang, Zähler) ---
+async def _mail_acc_list(a: dict, force: bool = False) -> dict:
+    c = _mail_acc_cache.get(a["id"])
+    if c and not force and time.time() - c["t"] < 90:
+        return c
+    try:
+        r = await asyncio.to_thread(_mail_list_sync, a, 25)
+        c = {"t": time.time(), "list": r["list"], "unread": r["unread"], "error": ""}
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        if "AUTHENTICATIONFAILED" in msg or "Invalid credentials" in msg or "authentication failed" in msg.lower():
+            msg = "Anmeldung abgelehnt (Benutzername oder Passwort prüfen)."
+        c = {"t": time.time(), "list": (c or {}).get("list", []), "unread": (c or {}).get("unread", 0), "error": msg[:200]}
+    _mail_acc_cache[a["id"]] = c
+    return c
+
+
+async def mail_list(force: bool = False, konto: str | None = None) -> dict:
+    """Posteingang aller (oder der gewählten) Konten. Liefert list, unread, error, accounts."""
+    accs = _mail_match(konto) if konto else _mail_accounts()
+    if not konto and not force and time.time() - _mail_cache["t"] < 90 and _mail_cache["accounts"]:
+        return _mail_cache
+    res = await asyncio.gather(*(_mail_acc_list(a, force) for a in accs))
+    lst = _mail_meta_attach(sorted((x for r in res for x in r["list"]), key=lambda x: -x["ts"]))
+    info = [{"id": a["id"], "name": a["name"], "address": a["address"], "group": a["group"], "color": a["color"],
+             "unread": r["unread"], "error": r["error"]} for a, r in zip(accs, res)]
+    bad = [i for i in info if i["error"]]
+    out = {"t": time.time(), "list": lst, "unread": sum(i["unread"] for i in info if not i["error"]),
+           "error": ("; ".join(f"{i['address']}: {i['error']}" for i in bad) if bad and len(bad) == len(info) else ""),
+           "accounts": info}
+    if not konto:
+        _mail_cache.update(out)
+    return out
 
 
 @app.get("/j/mail")
-async def mail(refresh: int = 0):
+async def mail(refresh: int = 0, konto: str = ""):
     if not _gmail_ready():
-        return JSONResponse({"configured": False})
-    c = await mail_list(bool(refresh))
-    return JSONResponse({"configured": True, "list": c["list"], "unread": c["unread"], "error": c["error"]}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"configured": False, "accounts": []})
+    c = await mail_list(bool(refresh), konto or None)
+    return JSONResponse({"configured": True, "list": c["list"][:80], "unread": c["unread"], "error": c["error"], "accounts": c["accounts"]},
+                        headers={"Cache-Control": "no-store"})
+
+
+# --- Konten verwalten (HUD: Einstellungen → Verbindungen → E-Mail-Konten) ---
+_DOH = ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query")
+
+
+async def _mail_mx(domain: str) -> list[str]:
+    for url in _DOH:
+        try:
+            async with httpx.AsyncClient(timeout=6) as c:
+                r = await c.get(url, params={"name": domain, "type": "MX"}, headers={"Accept": "application/dns-json"})
+                ans = r.json().get("Answer") or []
+                return [str(x.get("data", "")).split()[-1].rstrip(".").lower() for x in ans if x.get("type") == 15]
+        except Exception:  # noqa: BLE001
+            continue
+    return []
+
+
+def _mail_autoconfig_parse(xml: str) -> dict | None:
+    def srv(kind: str):
+        m = _re.search(rf'<{kind}Server type="{"imap" if kind == "incoming" else "smtp"}">(.*?)</{kind}Server>', xml, _re.S)
+        if not m:
+            return None
+        g = lambda t: (_re.search(rf"<{t}>(.*?)</{t}>", m.group(1), _re.S) or [None, ""])[1].strip()  # noqa: E731
+        sock = g("socketType").upper()
+        return (g("hostname"), int(g("port") or 0), "ssl" if sock == "SSL" else "starttls", g("username"))
+    i, o = srv("incoming"), srv("outgoing")
+    if not i or not i[0]:
+        return None
+    return {"imap": i, "smtp": o}
+
+
+async def mail_detect(address: str) -> dict:
+    """Server zu einer Adresse finden: bekannte Anbieter, MX-Eintrag (z. B. devsven.de -> STRATO), Thunderbird-Autoconfig."""
+    addr = str(address or "").strip().lower()
+    if not _MAIL_EMAIL.match(addr):
+        return {"ok": False, "msg": "Bitte eine vollständige E-Mail-Adresse eingeben."}
+    dom = addr.split("@")[-1]
+    for pid, p in MAIL_PROVIDERS.items():
+        if dom in p["domains"]:
+            return {"ok": True, "provider": pid, "how": "Anbieter an der Adresse erkannt", **_mail_public(_mail_norm({"address": addr, "provider": pid}))}
+    mx = await _mail_mx(dom)
+    for pid, p in MAIL_PROVIDERS.items():
+        if any(k in h for h in mx for k in p["mx"]):
+            return {"ok": True, "provider": pid, "how": f"Mailserver der Domain: {mx[0]}",
+                    **_mail_public(_mail_norm({"address": addr, "provider": pid}))}
+    urls = [f"https://autoconfig.thunderbird.net/v1.1/{dom}", f"https://autoconfig.{dom}/mail/config-v1.1.xml?emailaddress={addr}"]
+    if mx:
+        base = ".".join(mx[0].split(".")[-2:])
+        urls.append(f"https://autoconfig.thunderbird.net/v1.1/{base}")
+    for u in urls:
+        try:
+            async with httpx.AsyncClient(timeout=6, follow_redirects=True) as c:
+                r = await c.get(u)
+            if r.status_code == 200:
+                cfg = _mail_autoconfig_parse(r.text)
+                if cfg:
+                    i, o = cfg["imap"], cfg["smtp"] or ("", 465, "ssl", "")
+                    user = addr if (i[3] or "%EMAILADDRESS%") == "%EMAILADDRESS%" else (addr.split("@")[0] if i[3] == "%EMAILLOCALPART%" else addr)
+                    acc = _mail_norm({"address": addr, "provider": "custom", "user": user, "imap_host": i[0], "imap_port": i[1], "imap_sec": i[2],
+                                      "smtp_host": o[0], "smtp_port": o[1], "smtp_sec": o[2]})
+                    return {"ok": True, "provider": "custom", "how": "Einstellungen aus der Autoconfig-Datenbank", **_mail_public(acc)}
+        except Exception:  # noqa: BLE001
+            continue
+    acc = _mail_norm({"address": addr, "provider": "custom", "imap_host": f"imap.{dom}", "smtp_host": f"smtp.{dom}"})
+    return {"ok": True, "provider": "custom", "how": "Nicht sicher erkannt: übliche Namen eingetragen, bitte mit der Anleitung des Anbieters vergleichen",
+            "unsure": True, **_mail_public(acc)}
+
+
+def _mail_test_sync(a: dict) -> dict:
+    out = {"imap": False, "smtp": False, "ordner": 0, "ungelesen": 0, "sonderordner": {}, "fehler": []}
+    try:
+        with _imap_s(a) as m:
+            out["imap"] = True
+            fs = _mail_folders_sync(m, a, force=True)
+            out["ordner"] = len(fs)
+            for k in ("sent", "drafts", "trash", "junk", "archive"):
+                raw = _mail_special_sync(m, a, k)
+                if raw:
+                    out["sonderordner"][k] = _utf7_dec(raw)
+            m.select("INBOX", readonly=True)
+            out["ungelesen"] = len(_uids(m, "UNSEEN"))
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        if "AUTHENTICATIONFAILED" in msg or "Invalid credentials" in msg or "authentication failed" in msg.lower() or "LOGIN failed" in msg:
+            msg = "Anmeldung abgelehnt: Benutzername oder Passwort stimmt nicht" + (" (bei Gmail das App-Passwort nehmen)" if a["provider"] == "gmail" else "") + "."
+        out["fehler"].append(f"Empfangen (IMAP {a['imap_host']}:{a['imap_port']}): {msg[:200]}")
+    try:
+        with _smtp_s(a):
+            out["smtp"] = True
+    except Exception as exc:  # noqa: BLE001
+        out["fehler"].append(f"Senden (SMTP {a['smtp_host']}:{a['smtp_port']}): {str(exc)[:200]}")
+    return out
+
+
+def _mail_test_msg(a: dict, r: dict) -> str:
+    if r["imap"] and r["smtp"]:
+        sf = ", ".join(f"{ {'sent': 'Gesendet', 'drafts': 'Entwürfe', 'trash': 'Papierkorb', 'junk': 'Spam', 'archive': 'Archiv'}[k]}: „{v}“"
+                       for k, v in r["sonderordner"].items())
+        return f"{a['address']}: Empfangen und Senden klappen. {r['ordner']} Ordner, {r['ungelesen']} ungelesen." + (f" Erkannt: {sf}." if sf else "")
+    return " ".join(r["fehler"]) or "Unbekannter Fehler."
+
+
+def _mail_accounts_save(lst: list[dict]) -> None:
+    s = _secrets_load()
+    if lst and not any(a.get("default") for a in lst):
+        lst[0]["default"] = True
+    s["mail_accounts"] = lst
+    _secrets_save(s)
+    _mail_cache.update(t=0.0, accounts=[])
+    for k in list(_mail_acc_cache):
+        if k not in {a["id"] for a in lst}:
+            _mail_acc_cache.pop(k, None)
+    _mail_folder_cache.clear()
+
+
+def _mail_learn_account(a: dict, removed: bool = False) -> None:
+    """Konten gehören ins Gehirn: welche Adresse, wofür (Gruppe), bei welchem Anbieter."""
+    prov = MAIL_PROVIDERS.get(a["provider"], {}).get("name", a["provider"])
+    extra = (f", Absender-Adressen {', '.join(a['aliases'])}" if a["aliases"] else "") + (f", gehört zu {a['group']}" if a["group"] else "")
+    text = f"E-Mail-Konto {a['address']} („{a['name']}“, Anbieter {prov}{extra}) ist in Jarvis eingerichtet."
+    if removed:
+        text = f"Früher: {text[:-1]} (am {_dt.datetime.now(_tz()).strftime('%d.%m.%Y')} aus Jarvis entfernt)."
+    try:
+        fact_add(text, "fakt", "E-Mail-Konten", f"mailacc:{a['id']}", "ok", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Mail-Konto lernen: {exc}", flush=True)
+
+
+def mail_account_upsert(d: dict, keep_password: bool = True) -> dict:
+    """Konto anlegen oder ändern (id gleich = ändern). Passwort leer/maskiert = altes behalten."""
+    s = _secrets_load()
+    lst = [x for x in (s.get("mail_accounts") or []) if isinstance(x, dict)]
+    addr = str(d.get("address") or "").strip().lower()
+    if not _MAIL_EMAIL.match(addr):
+        raise RuntimeError("Bitte eine gültige E-Mail-Adresse angeben.")
+    cur_id = str(d.get("id") or "")
+    old = next((x for x in lst if x.get("id") == cur_id), None) if cur_id else None
+    if not old and any(str(x.get("address", "")).lower() == addr for x in lst):
+        raise RuntimeError(f"Das Konto {addr} ist schon eingerichtet.")
+    merged = {**(old or {}), **{k: v for k, v in d.items() if k not in ("password", "password_set", "provider_name")}}
+    pw = str(d.get("password") or "")
+    merged["password"] = (old or {}).get("password", "") if (keep_password and (not pw or pw.startswith("••"))) else pw
+    if not old:
+        base = _mail_slug(addr)
+        ids = {x.get("id") for x in lst}
+        merged["id"] = base if base not in ids else next(f"{base}-{i}" for i in range(2, 99) if f"{base}-{i}" not in ids)
+        merged["added"] = time.time()
+        if not merged.get("color"):
+            merged["color"] = MAIL_COLORS[len(lst) % len(MAIL_COLORS)]
+    acc = _mail_norm(merged)
+    if not acc["imap_host"] or not acc["smtp_host"]:
+        raise RuntimeError("Server für Empfangen (IMAP) und Senden (SMTP) fehlen.")
+    if acc["default"]:
+        for x in lst:
+            x["default"] = False
+    stored = {k: v for k, v in acc.items()}
+    lst = [stored if x.get("id") == acc["id"] else x for x in lst] if old else [*lst, stored]
+    _mail_accounts_save(lst)
+    _mail_learn_account(acc)
+    return acc
+
+
+def mail_account_remove(sel: str) -> dict:
+    s = _secrets_load()
+    lst = [x for x in (s.get("mail_accounts") or []) if isinstance(x, dict)]
+    accs = _mail_match(sel, _mail_accounts_all(s))
+    if len(accs) != 1:
+        raise RuntimeError("Bitte genau ein Konto nennen.")
+    a = accs[0]
+    _mail_accounts_save([x for x in lst if x.get("id") != a["id"]])
+    st = _kv_get("mw_state", {}) or {}
+    st.pop(a["id"], None)
+    _kv_set("mw_state", st)
+    _mail_learn_account(a, removed=True)
+    return a
+
+
+@app.get("/j/mail/konten")
+async def mail_accounts_get():
+    accs = _mail_accounts_all()
+    st = (_kv_get("mw_state", {}) or {})
+    return JSONResponse({"accounts": [{**_mail_public(a), "watch_t": (st.get(a["id"]) or {}).get("t", 0),
+                                       "error": (_mail_acc_cache.get(a["id"]) or {}).get("error", ""),
+                                       "unread": (_mail_acc_cache.get(a["id"]) or {}).get("unread")} for a in accs],
+                         "providers": {k: {"name": v["name"], "imap": v["imap"], "smtp": v["smtp"], "hint": v["hint"]} for k, v in MAIL_PROVIDERS.items()}},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/mail/konten")
+async def mail_accounts_post(request: Request):
+    try:
+        d = await request.json()
+        assert isinstance(d, dict)
+    except Exception:
+        return JSONResponse({"ok": False, "msg": "Kein gültiges JSON"}, status_code=400)
+    try:
+        a = mail_account_upsert(d)
+    except RuntimeError as exc:
+        return JSONResponse({"ok": False, "msg": str(exc)})
+    return JSONResponse({"ok": True, "id": a["id"], "msg": f"Konto {a['address']} gespeichert."})
+
+
+@app.post("/j/mail/konten/loeschen")
+async def mail_accounts_delete(request: Request):
+    try:
+        a = mail_account_remove(str((await request.json()).get("id", "")))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)})
+    return JSONResponse({"ok": True, "msg": f"Konto {a['address']} entfernt. Was Jarvis daraus gelernt hat, bleibt im Gedächtnis."})
+
+
+@app.post("/j/mail/konten/test")
+async def mail_accounts_test(request: Request):
+    """Mit id: gespeichertes Konto testen. Mit Feldern (Formular, noch nicht gespeichert): diese Werte testen."""
+    try:
+        d = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "msg": "Kein gültiges JSON"}, status_code=400)
+    try:
+        old = next((a for a in _mail_accounts_all() if a["id"] == d.get("id")), None)
+        if d.get("address"):
+            pw = str(d.get("password") or "")
+            a = _mail_norm({**(old or {}), **d, "password": (old or {}).get("password", "") if not pw or pw.startswith("••") else pw})
+        else:
+            a = old
+        if not a:
+            raise RuntimeError("Konto nicht gefunden.")
+        if not a["password"]:
+            raise RuntimeError("Bitte zuerst das Passwort eintragen.")
+        r = await asyncio.to_thread(_mail_test_sync, a)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:300]})
+    if old and r["imap"]:
+        _mail_acc_cache.pop(old["id"], None)
+    return JSONResponse({"ok": r["imap"] and r["smtp"], "msg": _mail_test_msg(a, r), **r})
+
+
+@app.post("/j/mail/konten/erkennen")
+async def mail_accounts_detect(request: Request):
+    try:
+        return JSONResponse(await mail_detect(str((await request.json()).get("address", ""))))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:200]})
+
+
+@app.get("/j/mail/ordner")
+async def mail_folders(konto: str = ""):
+    try:
+        a = _mail_acc(konto)
+
+        def run():
+            with _imap_s(a) as m:
+                return _mail_folders_sync(m, a, force=True)
+        fs = await asyncio.to_thread(run)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:200], "folders": []})
+    return JSONResponse({"ok": True, "konto": a["id"], "folders": [{"name": f["name"], "special": f["special"]} for f in fs]})
+
+
+@app.post("/j/mail/aktion")
+async def mail_action(request: Request):
+    """Aus dem HUD: gelesen/ungelesen/markieren/entmarkieren/archivieren/verschieben (ziel)/papierkorb/spam."""
+    try:
+        d = await request.json()
+        uid, act = str(d["uid"]), str(d["aktion"])
+        konto, folder, msgid = d.get("konto") or None, str(d.get("ordner") or "INBOX"), str(d.get("message_id") or "")
+    except Exception:
+        return JSONResponse({"ok": False, "msg": "uid und aktion nötig"}, status_code=400)
+    folder = "INBOX" if folder == "Posteingang" else folder
+    try:
+        if act in ("prioritaet", "label", "label_weg"):
+            r = await TOOLS["mail_einordnen"]["fn"]({"konto": konto or "", "uid": uid, "ordner": folder,
+                                                    **({"prioritaet": d.get("ziel")} if act == "prioritaet" else {}),
+                                                    **({"label_hinzu": d.get("ziel")} if act == "label" else {}),
+                                                    **({"label_weg": d.get("ziel")} if act == "label_weg" else {})}, {"dev": "hud"})
+            return JSONResponse({"ok": "ergebnis" in r, "msg": r.get("ergebnis") or r.get("fehler", "")})
+        if act in ("gelesen", "ungelesen", "markieren", "entmarkieren"):
+            await asyncio.to_thread(_mail_flag_sync, uid, konto, folder, act, msgid)
+            return JSONResponse({"ok": True, "msg": {"gelesen": "Als gelesen markiert.", "ungelesen": "Als ungelesen markiert.",
+                                                     "markieren": "Markiert.", "entmarkieren": "Markierung entfernt."}[act]})
+        action = {"archivieren": "archive", "papierkorb": "trash", "spam": "junk", "verschieben": "label", "posteingang": "inbox"}.get(act)
+        if not action:
+            return JSONResponse({"ok": False, "msg": "Unbekannte Aktion"})
+        dest = await asyncio.to_thread(_mail_move_sync, uid, msgid, action, str(d.get("ziel") or ""), konto, folder)
+        return JSONResponse({"ok": True, "msg": f"Verschoben nach „{dest}“."})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:300]})
 
 
 @app.get("/j/mail/{uid}")
-async def mail_get(uid: str, summary: int = 0):
+async def mail_get(uid: str, summary: int = 0, konto: str = "", ordner: str = ""):
     if not _re.fullmatch(r"\d{1,12}", uid):
         return JSONResponse({"detail": "uid"}, status_code=400)
     try:
-        m = await asyncio.to_thread(_mail_get_sync, uid)
+        m = await asyncio.to_thread(_mail_get_sync, uid, konto or None, "INBOX" if ordner in ("", "Posteingang") else ordner)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"detail": str(exc)}, status_code=502)
+    m["identitaeten"] = _mail_addrs(_mail_acc(m["konto"]))
+    meta = _mail_meta_get(m["konto"], m["message_id"] or f"uid:{m['uid']}") or {}
+    m["prio"], m["labels"], m["kurz"] = meta.get("prio", "normal"), meta.get("labels", []), meta.get("kurz", "")
     if summary:
         res = await ai_chat([{"role": "system", "content": "Fasse diese E-Mail auf Deutsch in 2 bis 3 Sätzen zusammen. Nenne, ob eine Antwort oder Handlung nötig ist. Kein Markdown."},
-                             {"role": "user", "content": f"Von: {m['from']}\nBetreff: {m['subject']}\n\n{m['text'][:6000]}"}], max_tokens=200, temperature=0.3)
+                             {"role": "user", "content": f"An: {m['an_mich']} (Konto {m['konto_name']})\nVon: {m['from']}\nBetreff: {m['subject']}\n\n{m['text'][:6000]}"}],
+                            max_tokens=200, temperature=0.3)
         m["summary"] = res.get("text", "")
     return JSONResponse(m)
 
@@ -5043,11 +6011,26 @@ async def mail_get(uid: str, summary: int = 0):
 async def _mail_draft(m: dict, instruction: str) -> str:
     res = await ai_chat([
         {"role": "system", "content": "Du schreibst E-Mail-Antworten im Namen des Nutzers (Ich-Form), auf Deutsch, passend zum Ton der Mail "
-                                      "(Du oder Sie wie in der Mail). Nur den Text der Antwort mit Anrede und Gruß, ohne Betreffzeile, ohne Markdown. "
-                                      "Erfinde keine Fakten, die nicht in der Anweisung stehen."},
-        {"role": "user", "content": f"Ursprüngliche Mail von {m['from']}, Betreff „{m['subject']}“:\n{m['text'][:5000]}\n\n"
+                                      "(Du oder Sie wie in der Mail). Nur den Text der Antwort mit Anrede und Gruß, ohne Betreffzeile, ohne Markdown, "
+                                      "ohne Signatur (die hängt Jarvis selbst an). Erfinde keine Fakten, die nicht in der Anweisung stehen. "
+                                      "Beachte, über welche Adresse die Mail kam (z. B. Support- oder Firmenadresse: dann geschäftlich antworten)."},
+        {"role": "user", "content": f"Die Mail ging an meine Adresse {m.get('an_mich') or m.get('konto_addr', '')} (Konto „{m.get('konto_name', '')}“).\n"
+                                    f"Ursprüngliche Mail von {m['from']}, Betreff „{m['subject']}“:\n{m['text'][:5000]}\n\n"
                                     f"Inhalt meiner Antwort: {instruction}"}], max_tokens=600, temperature=0.4, timeout=60)
     return (res.get("text") or "").strip()
+
+
+async def _mail_compose(instruction: str, an: str, von: str) -> tuple[str, str]:
+    res = await ai_chat([
+        {"role": "system", "content": "Du schreibst eine neue E-Mail im Namen des Nutzers (Ich-Form), auf Deutsch, ohne Markdown, ohne Signatur. "
+                                      "Antworte nur als JSON: {\"betreff\": \"…\", \"text\": \"Anrede … Gruß\"}. Erfinde keine Fakten."},
+        {"role": "user", "content": f"Absender: {von}\nEmpfänger: {an}\nInhalt: {instruction}"}], max_tokens=700, temperature=0.4, json_mode=True, timeout=60)
+    j = _ai_json(res.get("text", "")) or {}
+    return str(j.get("betreff") or "").strip(), str(j.get("text") or "").strip()
+
+
+def _re_subject(s: str) -> str:
+    return s if str(s).lower().startswith(("re:", "aw:")) else "Re: " + str(s or "")
 
 
 @app.post("/j/mail/draft")
@@ -5057,10 +6040,33 @@ async def mail_draft(request: Request):
         uid, instr = str(d["uid"]), str(d.get("instruction", ""))
     except Exception:
         return JSONResponse({"detail": "uid noetig"}, status_code=400)
-    m = await asyncio.to_thread(_mail_get_sync, uid)
-    subj = m["subject"] if m["subject"].lower().startswith(("re:", "aw:")) else "Re: " + m["subject"]
-    return JSONResponse({"to": m["reply_to"] or m["addr"], "subject": subj, "body": await _mail_draft(m, instr),
-                         "in_reply_to": m["message_id"], "references": m["references"]})
+    folder = str(d.get("ordner") or "INBOX")
+    try:
+        m = await asyncio.to_thread(_mail_get_sync, uid, d.get("konto") or None, "INBOX" if folder == "Posteingang" else folder)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)}, status_code=502)
+    return JSONResponse({"to": m["reply_to"] or m["addr"], "subject": _re_subject(m["subject"]), "body": await _mail_draft(m, instr),
+                         "in_reply_to": m["message_id"], "references": m["references"], "konto": m["konto"], "von": m["an_mich"],
+                         "identitaeten": _mail_addrs(_mail_acc(m["konto"]))})
+
+
+@app.post("/j/mail/compose")
+async def mail_compose(request: Request):
+    """Neue Mail: Jarvis formuliert Betreff und Text aus Stichworten (gesendet wird erst mit „Senden“)."""
+    try:
+        d = await request.json()
+        instr = str(d.get("instruction") or "").strip()
+        assert instr
+    except Exception:
+        return JSONResponse({"detail": "instruction noetig"}, status_code=400)
+    try:
+        acc = _mail_acc_for_sender(str(d.get("von") or "")) if d.get("von") else _mail_acc(None)
+    except RuntimeError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    _, vaddr = _parseaddr(str(d.get("von") or "").lower())
+    von = vaddr if vaddr in _mail_addrs(acc) else acc["address"]
+    subj, body = await _mail_compose(instr, str(d.get("to") or ""), von)
+    return JSONResponse({"subject": subj, "body": body, "von": von, "konto": acc["id"]})
 
 
 @app.post("/j/mail/send")
@@ -5068,38 +6074,53 @@ async def mail_send(request: Request):
     """Senden nur durch ausdruecklichen Klick auf „Senden“ im HUD (das ist das OK)."""
     try:
         d = await request.json()
-        to, subject, body = str(d["to"]).strip(), str(d.get("subject", "")), str(d["body"])
-        assert "@" in to and body.strip()
+        to, subject, body = str(d.get("to", "")).strip(), str(d.get("subject", "")), str(d["body"])
+        assert (to or d.get("cc") or d.get("bcc")) and body.strip()
     except Exception:
         return JSONResponse({"detail": "to und body noetig"}, status_code=400)
     try:
-        await asyncio.to_thread(_mail_send_sync, to, subject, body, str(d.get("in_reply_to", "")), str(d.get("references", "")))
+        r = await asyncio.to_thread(_mail_send_sync, to, subject, body, str(d.get("in_reply_to", "")), str(d.get("references", "")),
+                                    d.get("konto") or None, str(d.get("von") or ""), str(d.get("cc") or ""), str(d.get("bcc") or ""))
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "msg": str(exc)})
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "msg": f"Gesendet von {r['von']}.", **r})
 
 
-async def mail_overview(limit: int = 10) -> str:
-    c = await mail_list()
+async def mail_overview(limit: int = 10, konto: str | None = None) -> str:
+    accs = _mail_match(konto) if konto else _mail_accounts()
+    if not accs:
+        return f"Kein Konto passt zu „{konto}“, {USER_TITLE}."
+    c = await mail_list(konto=konto) if konto else await mail_list()
+    info = c["accounts"]
     if c["error"]:
         return f"Ich erreiche das Postfach gerade nicht: {c['error']}"
     unread = [x for x in c["list"] if x["unread"]][:limit]
+    bad = [i for i in info if i["error"]]
+    warn = (" Nicht erreichbar: " + ", ".join(i["address"] for i in bad) + ".") if bad else ""
     if not unread:
-        return f"Keine ungelesenen Nachrichten, {USER_TITLE}."
-    lines = "\n".join(f"- {x['from']}: {x['subject']}" for x in unread)
+        where = f" in {accs[0]['address']}" if len(accs) == 1 else (f" in {len(accs)} Konten" if len(accs) > 1 else "")
+        return f"Keine ungelesenen Nachrichten{where}, {USER_TITLE}.{warn}"
+    per = "; ".join(f"{i['name']} ({i['address']}): {i['unread']}" for i in info if i["unread"] and not i["error"])
+    lines = "\n".join(f"- an {x['konto_name']}: {x['from']}: {x['subject']}" for x in unread)
     res = await ai_chat([
         {"role": "system", "content": f"Du bist J.A.R.V.I.S., höflicher Butler, Deutsch, Anrede '{USER_TITLE}'. Fasse die ungelesenen Mails "
-                                      "zum Vorlesen zusammen: zuerst die wichtigen (persönliche Absender, Rechnungen, Termine, Fristen), Werbung nur als Zahl. "
-                                      "Höchstens 5 Sätze, kein Markdown."},
-        {"role": "user", "content": f"{c['unread']} ungelesen. Die neuesten:\n{lines}"}], max_tokens=300, temperature=0.4)
-    return " ".join((res.get("text") or "").split()) or f"{c['unread']} ungelesene Nachrichten, zuletzt von {unread[0]['from']}: {unread[0]['subject']}."
+                                      "zum Vorlesen zusammen: zuerst die wichtigen (persönliche Absender, Kundenanfragen, Rechnungen, Termine, Fristen), "
+                                      "Werbung nur als Zahl. Gibt es mehrere Konten, sag kurz, welches Konto betroffen ist (Kontoname, nicht die ganze Adresse). "
+                                      "Höchstens 6 Sätze, kein Markdown."},
+        {"role": "user", "content": f"{c['unread']} ungelesen. Je Konto: {per}\nDie neuesten:\n{lines}"}], max_tokens=350, temperature=0.4)
+    txt = " ".join((res.get("text") or "").split())
+    return (txt or f"{c['unread']} ungelesene Nachrichten ({per}), zuletzt von {unread[0]['from']}: {unread[0]['subject']}.") + warn
+
+
+_MAIL_DO = _re.compile(r"\b(wichtig\w*|priorit\w*|label\w*|sortier\w*|kategor\w*|schreib\w*|schick\w*|send\w*|weiterleit\w*|leite\w*|verschieb\w*|lösch\w*|loesch\w*|such\w*|find\w*|markier\w*|"
+                       r"archivier\w*|ordner|konto|konten|einricht\w*|regel\w*|entwurf|entwürfe|spam|papierkorb|von wem|wer hat)\b")
 
 
 async def _mail_intent(text: str, low: str, dev: str) -> dict | None:
-    if not _re.search(r"\b(e-?mails?|mails?|posteingang|nachrichten im postfach|postfach)\b", low):
+    if not _re.search(r"\b(e-?mails?|mails?|posteingang|nachrichten im postfach|postf(?:a|ä)ch(?:er)?)\b", low):
         return None
     if not _gmail_ready():
-        return {"handled": True, "say": f"Das Postfach ist noch nicht verbunden, {USER_TITLE}. Einstellungen, Verbindungen, Gmail."}
+        return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Verbindungen, E-Mail-Konten."}
     m = _re.search(r"\bantworte\w*\s+(?:auf\s+)?(?:die\s+)?(?:e-?mail|mail|nachricht)?\s*(?:von\s+)?(.+?)\s*[:,]\s*(.+)$", text, _re.I) or \
         _re.search(r"\bantworte\w*\s+(.+?)\s*[:,]\s*(.+)$", text, _re.I)
     if m:
@@ -5109,17 +6130,27 @@ async def _mail_intent(text: str, low: str, dev: str) -> dict | None:
                                           1.0 if who and (who in x["from"].lower() or who in x["addr"].lower()) else 0), default=None)
         if not cand:
             return {"handled": True, "say": f"Ich finde keine Mail von {who}, {USER_TITLE}."}
-        full = await asyncio.to_thread(_mail_get_sync, cand["uid"])
+        full = await asyncio.to_thread(_mail_get_sync, cand["uid"], cand["konto"], "INBOX", cand.get("message_id", ""))
         body = await _mail_draft(full, instr)
         if not body:
             return {"handled": True, "say": "Den Entwurf konnte ich nicht formulieren."}
-        subj = full["subject"] if full["subject"].lower().startswith(("re:", "aw:")) else "Re: " + full["subject"]
+        subj = _re_subject(full["subject"])
         to = full["reply_to"] or full["addr"]
-        return _ask(dev, "mail_send", {"to": to, "subject": subj, "body": body, "in_reply_to": full["message_id"], "references": full["references"]},
-                    f"Hier ist mein Entwurf an {full['from']}. Soll ich ihn senden, {USER_TITLE}?",
-                    f"**Entwurf an {full['from']}** ({to})\n**Betreff:** {subj}\n\n{body}\n\n_Senden? Sagen Sie „ja“ oder „nein“._")
-    if _re.search(r"\b(lies|vorlesen|neue|ungelesen\w*|habe ich|hab ich|zusammen|was gibt|check|prüf\w*|pruef\w*|zeig)\b", low):
-        return {"handled": True, "say": await mail_overview()}
+        return _ask(dev, "mail_send", {"to": to, "subject": subj, "body": body, "in_reply_to": full["message_id"], "references": full["references"],
+                                       "konto": full["konto"], "von": full["an_mich"]},
+                    f"Hier ist mein Entwurf an {full['from']}, gesendet von {full['an_mich']}. Soll ich ihn senden, {USER_TITLE}?",
+                    f"**Entwurf an {full['from']}** ({to})\n**Von:** {full['an_mich']}\n**Betreff:** {subj}\n\n{body}\n\n_Senden? Sagen Sie „ja“ oder „nein“._")
+    if _MAIL_DO.search(low):
+        return None  # Suchen, Schreiben, Ordnen, Konten: das macht der Werkzeug-Agent mit den mail_*-Werkzeugen
+    if _re.search(r"\b(lies|vorlesen|neue|ungelesen\w*|habe ich|hab ich|zusammen|was gibt|check|prüf\w*|pruef\w*|zeig|wie viele|wieviele)\b", low):
+        konto = None
+        for a in _mail_accounts():
+            keys = {a["name"].lower(), a["address"], a["address"].split("@")[0], a["group"].lower(), *a["aliases"],
+                    a["address"].split("@")[-1].rsplit(".", 1)[0]} - {""}
+            if any(_re.search(r"(?<![\w@.-])" + _re.escape(k) + r"(?![\w@-])", low) for k in keys if len(k) >= 3 and k not in ("mail", "info", "mails")):
+                konto = a["group"] if a["group"] and a["group"].lower() in low else a["id"]
+                break
+        return {"handled": True, "say": await mail_overview(konto=konto)}
     return None
 
 
@@ -5384,7 +6415,10 @@ async def briefing_data(weather: str = "") -> dict:
     if _gmail_ready():
         c = await mail_list()
         if not c["error"]:
-            out["mails"] = {"ungelesen": c["unread"], "neueste": [f"{x['from']}: {x['subject']}" for x in c["list"] if x["unread"]][:8]}
+            multi = len(c["accounts"]) > 1
+            out["mails"] = {"ungelesen": c["unread"],
+                            **({"je_konto": {i["name"]: i["unread"] for i in c["accounts"] if not i["error"]}} if multi else {}),
+                            "neueste": [(f"[{x['konto_name']}] " if multi else "") + f"{x['from']}: {x['subject']}" for x in c["list"] if x["unread"]][:10]}
     try:
         items = await news_items()
         s = _secrets_load()
@@ -5542,6 +6576,8 @@ def _p3_init() -> None:
             path TEXT, status TEXT, how TEXT, summary TEXT, chars INTEGER DEFAULT 0, origin TEXT);
         CREATE TABLE IF NOT EXISTS mail_rules (id INTEGER PRIMARY KEY, addr TEXT, action TEXT, label TEXT, n INTEGER DEFAULT 0,
             active INTEGER DEFAULT 0, UNIQUE(addr, action, label));
+        CREATE TABLE IF NOT EXISTS mail_meta (konto TEXT, msgid TEXT, uid TEXT, folder TEXT, prio TEXT DEFAULT 'normal', labels TEXT DEFAULT '[]',
+            addr TEXT, sender TEXT, subject TEXT, ts REAL, sorted TEXT DEFAULT '', kurz TEXT DEFAULT '', PRIMARY KEY(konto, msgid));
         """)
         top = con.execute("SELECT emb_model, COUNT(*) AS n FROM facts WHERE emb_model IS NOT NULL GROUP BY emb_model ORDER BY n DESC LIMIT 1").fetchone()
         if top and not _emb["model"]:
@@ -7817,7 +8853,7 @@ async def _suggest_run(sg: dict) -> str:
         note_add("task", d.get("title", "Termin"), due)
         return f"Kein beschreibbarer Kalender verbunden, daher als Aufgabe notiert: {d.get('title')}."
     if k == "mail_move":
-        await asyncio.to_thread(_mail_move_sync, d["uid"], d.get("msgid", ""), d["action"], d.get("label", ""))
+        await asyncio.to_thread(_mail_move_sync, d["uid"], d.get("msgid", ""), d["action"], d.get("label", ""), d.get("konto") or None)
         _mail_cache["t"] = 0.0
         _mail_rule_count(d["addr"], d["action"], d.get("label", ""))
         return "Mail " + ("archiviert." if d["action"] == "archive" else f"nach „{d.get('label')}“ verschoben.")
@@ -7862,76 +8898,47 @@ async def suggestion_answer(sid: int, request: Request):
         return JSONResponse({"ok": False, "say": f"Das hat nicht geklappt: {exc}"})
 
 
-# ---------------- Mail-Waechter ----------------
-_mw: dict = {"t": 0.0, "error": "", "checked": 0}
+# ---------------- Mail-Waechter (alle Konten) ----------------
+# Je Konto (Schalter "watch") alle 5 Minuten: neue Mails im Posteingang einordnen, Wichtiges melden (Schalter "notify")
+# und ins Gedächtnis/Gehirn nehmen (Schalter "learn"), Termine und Ablage vorschlagen, aktive Regeln selbst ausführen.
+# Stand je Konto in kv mw_state {konto: {"uid", "v" (UIDVALIDITY), "t", "error"}}.
+_mw: dict = {"t": 0.0, "error": "", "checked": 0, "errors": {}}
 
 
 def _mail_parse(raw: bytes, uid: str) -> dict:
     msg = _email.message_from_bytes(raw)
     fname, faddr = _parseaddr(_hdr(msg.get("From")))
+    rcpt = _addrs(msg.get("To"), msg.get("Cc"), msg.get("Delivered-To"), msg.get("X-Original-To"))
     try:
         ts = _parsedate(msg.get("Date")).timestamp()
     except Exception:  # noqa: BLE001
         ts = time.time()
     return {"uid": uid, "from": fname or faddr, "addr": (faddr or "").lower(), "subject": _hdr(msg.get("Subject")) or "(ohne Betreff)",
-            "ts": ts, "message_id": msg.get("Message-ID", ""), "list": bool(msg.get("List-Unsubscribe") or msg.get("List-Id")),
-            "text": _mail_text(msg)}
+            "ts": ts, "message_id": (msg.get("Message-ID") or "").strip(), "list": bool(msg.get("List-Unsubscribe") or msg.get("List-Id")),
+            "rcpt": rcpt, "text": _mail_text(msg)}
 
 
-def _mail_new_sync(after: int | None, limit: int = 10) -> tuple[list[dict], int]:
-    m = _imap()
-    try:
-        m.select("INBOX", readonly=True)
-        _, d = m.uid("search", None, "ALL" if after is None else f"UID {after + 1}:*")
-        uids = sorted(int(x) for x in (d[0].split() if d and d[0] else []))
-        if after is None:  # erster Lauf: nur merken, wo wir stehen
-            return [], (uids[-1] if uids else 0)
-        uids = [u for u in uids if u > after]
+def _mail_new_sync(acc: dict, state: dict | None, limit: int = 10) -> tuple[list[dict], dict]:
+    """Neue Mails seit dem letzten Stand. Erster Lauf (oder neue UIDVALIDITY): nur merken, wo wir stehen."""
+    with _imap_s(acc) as m:
+        typ, _ = m.select("INBOX", readonly=True)
+        if typ != "OK":
+            raise RuntimeError("Posteingang ließ sich nicht öffnen.")
+        v = (m.response("UIDVALIDITY")[1] or [b""])[0]
+        v = v.decode() if isinstance(v, bytes) else str(v or "")
+        st = dict(state or {})
+        if not st or (st.get("v") and v and st["v"] != v):
+            uids = sorted(int(x) for x in _uids(m, "ALL"))
+            return [], {"uid": uids[-1] if uids else 0, "v": v}
+        after = int(st.get("uid") or 0)
+        uids = sorted(int(x) for x in _uids(m, f"UID {after + 1}:*") if int(x) > after)
         out = []
         for u in uids[:limit]:
             _, data = m.uid("fetch", str(u).encode(), "(BODY.PEEK[])")
-            raw = next((p[1] for p in data if isinstance(p, tuple)), None)
+            raw = next((p[1] for p in data or [] if isinstance(p, tuple)), None)
             if raw:
                 out.append(_mail_parse(raw, str(u)))
-        return out, (uids[min(limit, len(uids)) - 1] if uids else after)
-    finally:
-        try:
-            m.logout()
-        except Exception:  # noqa: BLE001
-            pass
-
-
-def _imap_q(s: str) -> str:
-    return '"' + s.replace("\\", "").replace('"', "") + '"'
-
-
-def _mail_move_sync(uid: str, msgid: str, action: str, label: str = "") -> None:
-    m = _imap()
-    try:
-        m.select("INBOX")
-        if msgid:
-            _, d = m.uid("search", None, "HEADER", "Message-ID", _imap_q(msgid))
-            found = d[0].split() if d and d[0] else []
-            if found:
-                uid = found[0].decode()
-            else:
-                raise RuntimeError("Die Mail liegt nicht mehr im Posteingang.")
-        if action == "label" and label:
-            try:
-                m.create(_imap_q(label))
-            except Exception:  # noqa: BLE001
-                pass
-            typ, _ = m.uid("COPY", uid, _imap_q(label))
-            if typ != "OK":
-                raise RuntimeError(f"Label „{label}“ ließ sich nicht setzen.")
-        typ, _ = m.uid("STORE", uid, "-X-GM-LABELS", "(\\Inbox)")
-        if typ != "OK":
-            raise RuntimeError("Mail ließ sich nicht aus dem Posteingang nehmen.")
-    finally:
-        try:
-            m.logout()
-        except Exception:  # noqa: BLE001
-            pass
+        return out, {"uid": uids[min(limit, len(uids)) - 1] if uids else after, "v": v or st.get("v", "")}
 
 
 def _mail_rule_count(addr: str, action: str, label: str) -> None:
@@ -7941,81 +8948,292 @@ def _mail_rule_count(addr: str, action: str, label: str) -> None:
     if r and r["n"] >= 3 and not r["active"]:
         verb = "archivieren" if action == "archive" else f"nach „{label}“ verschieben"
         _suggest("mail_rule", f"rule:{addr}:{action}:{label}", f"Regel: Mails von {addr} künftig automatisch {verb}?",
-                 f"Du hast {r['n']} Mails dieses Absenders so einsortiert. Die Regel führt Jarvis selbst aus (Mail-Wächter).",
+                 f"Du hast {r['n']} Mails dieses Absenders so einsortiert. Die Regel führt Jarvis selbst aus (Mail-Wächter, in jedem Konto).",
                  {"addr": addr, "action": action, "label": label})
 
 
 _MW_SYS = ("Du sortierst die Mails eines Nutzers. Heute ist {today}. Antworte nur als JSON: "
-           '{{"wichtig":true|false,"kurz":"ein Satz, worum es geht","termin":null|{{"titel":"…","start":"JJJJ-MM-TTTHH:MM",'
-           '"ende":"JJJJ-MM-TTTHH:MM","ganztag":false,"ort":""}},"aktion":"behalten|archivieren|label","label":""}}. '
-           "Wichtig sind: persönliche Mails echter Menschen, die eine Antwort oder Handlung brauchen, Rechnungen und Fristen, "
-           "Sicherheitswarnungen, Ausfälle. Nicht wichtig: Werbung, Newsletter, automatische Benachrichtigungen. "
-           "Termin nur, wenn die Mail einen konkreten Termin nennt oder bestätigt. aktion=archivieren für erledigte Info-Mails, "
-           "Werbung und Newsletter; aktion=label (mit kurzem Label wie Rechnungen, Bestellungen, Reisen) für Mails, die aufbewahrt "
-           "werden sollten; sonst behalten.")
+           '{{"wichtig":true|false,"prioritaet":"hoch|normal|niedrig","labels":["…"],"kurz":"ein Satz, worum es geht",'
+           '"termin":null|{{"titel":"…","start":"JJJJ-MM-TTTHH:MM","ende":"JJJJ-MM-TTTHH:MM","ganztag":false,"ort":""}},'
+           '"aktion":"behalten|archivieren|label","label":""}}. '
+           "Wichtig sind: persönliche Mails echter Menschen, die eine Antwort oder Handlung brauchen, Anfragen von Kunden oder Nutzern "
+           "an Firmen- und Support-Adressen, Rechnungen und Fristen, Sicherheitswarnungen, Ausfälle. Nicht wichtig: Werbung, Newsletter, "
+           "automatische Benachrichtigungen. Termin nur, wenn die Mail einen konkreten Termin nennt oder bestätigt. aktion=archivieren für "
+           "erledigte Info-Mails, Werbung und Newsletter; aktion=label (mit kurzem Label wie Rechnungen, Bestellungen, Reisen, Support) für "
+           "Mails, die aufbewahrt werden sollten; sonst behalten. prioritaet: hoch = braucht bald eine Antwort oder Handlung (Fristen, "
+           "Kunden, Ausfälle, Sicherheit), niedrig = Werbung, Newsletter, automatische Infos, sonst normal. labels: 1 bis 3 kurze Schlagworte "
+           "(z. B. Rechnung, Kunde, Support, Bestellung, Reise, Behörde, Newsletter, Werbung, Termin). {known}")
 
 
-async def _mail_classify(m: dict) -> dict:
+async def _mail_classify(m: dict, acc: dict | None = None) -> dict:
     today = _dt.datetime.now(_tz()).strftime("%A, %d.%m.%Y %H:%M")
-    body = f"Von: {m['from']} <{m['addr']}>\nBetreff: {m['subject']}\nVerteiler: {'ja' if m['list'] else 'nein'}\n\n{m['text'][:3500]}"
-    r = await ai_chat([{"role": "system", "content": _MW_SYS.format(today=today)}, {"role": "user", "content": body}],
-                      max_tokens=300, temperature=0.1, json_mode=True, timeout=60)
+    where = ""
+    if acc:
+        to = next((x for x in m.get("rcpt", []) if x in _mail_addrs(acc)), acc["address"])
+        where = f"Empfangen über: {to} (Konto „{acc['name']}“{', ' + acc['group'] if acc['group'] else ''})\n"
+    body = f"{where}Von: {m['from']} <{m['addr']}>\nBetreff: {m['subject']}\nVerteiler: {'ja' if m['list'] else 'nein'}\n\n{m['text'][:3500]}"
+    known = _mail_labels_known()
+    r = await ai_chat([{"role": "system", "content": _MW_SYS.format(today=today, known=("Schon benutzte Labels (bevorzugt wiederverwenden): "
+                                                                                       + ", ".join(known[:40]) + ".") if known else "")},
+                       {"role": "user", "content": body}], max_tokens=350, temperature=0.1, json_mode=True, timeout=60)
     return _ai_json(r.get("text", "")) or {}
+
+
+# --- Sortieren: Priorität, Labels, automatisch einsortieren ---
+# Priorität (hoch/normal/niedrig) und Labels speichert Jarvis je Mail (Tabelle mail_meta) und schreibt sie ins Postfach:
+# hoch = Markierung (Stern/Fahne in jedem Mailprogramm), Labels bei Gmail als echte Labels, sonst als IMAP-Schlagwort.
+# Je Konto "auto_sort": unwichtige Mails sofort in Archiv/Ordner verschieben (ohne Rückfrage), sonst nur Vorschlag.
+MAIL_PRIOS = ("hoch", "normal", "niedrig")
+
+
+def _mail_label_clean(x) -> str:
+    return _re.sub(r"\s+", " ", _re.sub(r"[^\wäöüÄÖÜß &/-]", "", str(x or ""))).strip()[:30]
+
+
+def _mail_labels_known() -> list[str]:
+    try:
+        rows = _q("SELECT labels FROM mail_meta WHERE labels!='[]' ORDER BY ts DESC LIMIT 400")
+    except Exception:  # noqa: BLE001
+        return []
+    cnt: dict[str, int] = {}
+    for r in rows:
+        for lab in _json.loads(r["labels"] or "[]"):
+            cnt[lab] = cnt.get(lab, 0) + 1
+    return [k for k, _ in sorted(cnt.items(), key=lambda x: -x[1])]
+
+
+def _mail_kw(label: str) -> str:
+    """Label -> IMAP-Schlagwort (nur Buchstaben/Ziffern, wie Thunderbird-Tags)."""
+    t = label.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("Ä", "Ae").replace("Ö", "Oe").replace("Ü", "Ue").replace("ß", "ss")
+    return _re.sub(r"[^A-Za-z0-9_-]", "", t.replace(" ", "_"))[:40]
+
+
+def _mail_meta_get(konto: str, msgid: str) -> dict | None:
+    r = _q("SELECT * FROM mail_meta WHERE konto=? AND msgid=?", (konto, msgid), one=True)
+    if r:
+        r["labels"] = _json.loads(r["labels"] or "[]")
+    return r
+
+
+def _mail_meta_put(acc: dict, m: dict, prio: str | None = None, labels: list | None = None, folder: str | None = None,
+                   sorted_to: str | None = None, kurz: str | None = None) -> dict:
+    mid = m.get("message_id") or f"uid:{m.get('uid')}"
+    old = _mail_meta_get(acc["id"], mid) or {}
+    row = {"prio": prio if prio in MAIL_PRIOS else old.get("prio", "normal"),
+           "labels": labels if labels is not None else old.get("labels", []),
+           "folder": folder if folder is not None else old.get("folder", m.get("ordner", "Posteingang")),
+           "sorted": sorted_to if sorted_to is not None else old.get("sorted", ""),
+           "kurz": kurz if kurz is not None else old.get("kurz", "")}
+    _q("""INSERT INTO mail_meta(konto, msgid, uid, folder, prio, labels, addr, sender, subject, ts, sorted, kurz) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(konto, msgid) DO UPDATE SET uid=excluded.uid, folder=excluded.folder, prio=excluded.prio, labels=excluded.labels,
+          sorted=excluded.sorted, kurz=excluded.kurz""",
+       (acc["id"], mid, str(m.get("uid") or ""), row["folder"], row["prio"], _json.dumps(row["labels"], ensure_ascii=False),
+        m.get("addr", ""), m.get("from", ""), m.get("subject", ""), m.get("ts") or time.time(), row["sorted"], row["kurz"]))
+    return row
+
+
+def _mail_meta_attach(items: list[dict]) -> list[dict]:
+    """Priorität und Labels an Listeneinträge hängen (aus mail_meta)."""
+    for x in items:
+        r = _mail_meta_get(x.get("konto", ""), x.get("message_id") or f"uid:{x.get('uid')}") if x.get("konto") else None
+        x["prio"] = (r or {}).get("prio", "normal")
+        x["labels"] = (r or {}).get("labels", [])
+    return items
+
+
+def _mail_tag_sync(acc: dict, uid: str, msgid: str, add: list[str], remove: list[str] | None = None, prio: str | None = None,
+                   folder: str = "INBOX") -> None:
+    """Labels und Priorität ins Postfach schreiben (Gmail-Labels bzw. IMAP-Schlagworte, hoch = Markierung)."""
+    remove = remove or []
+    with _imap_s(acc) as m:
+        _mail_select(m, acc, folder, readonly=False)
+        uid = _mail_find_uid(m, uid, msgid)
+        if prio == "hoch":
+            m.uid("STORE", uid, "+FLAGS", "(\\Flagged)")
+        elif prio in ("normal", "niedrig"):
+            m.uid("STORE", uid, "-FLAGS", "(\\Flagged)")
+        for lab, op in [(x, "+") for x in add] + [(x, "-") for x in remove]:
+            try:
+                if acc["provider"] == "gmail":
+                    if op == "+":
+                        try:
+                            m.create(_mq(_utf7_enc(lab)))
+                        except Exception:  # noqa: BLE001
+                            pass
+                    m.uid("STORE", uid, op + "X-GM-LABELS", "(" + _mq(_utf7_enc(lab)) + ")")
+                elif _mail_kw(lab):
+                    m.uid("STORE", uid, op + "FLAGS", "(" + _mail_kw(lab) + ")")
+            except Exception as exc:  # noqa: BLE001  (Server ohne eigene Schlagworte: Label bleibt nur in Jarvis)
+                print(f"Mail-Label {lab} ({acc['address']}): {exc}", flush=True)
+    _mail_acc_cache.pop(acc["id"], None)
+
+
+def _mail_rules_for(addr: str) -> dict:
+    """Aktive Regeln eines Absenders: move (action, label), prio, tags."""
+    out = {"move": None, "prio": None, "tags": []}
+    for r in _q("SELECT * FROM mail_rules WHERE addr=? AND active=1", (addr,)):
+        if r["action"] in ("archive", "label") and not out["move"]:
+            out["move"] = r
+        elif r["action"] == "prio" and r["label"] in MAIL_PRIOS:
+            out["prio"] = r["label"]
+        elif r["action"] == "tag" and r["label"]:
+            out["tags"].append(r["label"])
+    return out
+
+
+async def _mail_sort_one(acc: dict, m: dict, auto_ok: bool, auto_sort: bool | None = None, announce_it: bool = True) -> dict:
+    """Eine neue Mail einordnen: Regeln, KI (wichtig, Priorität, Labels, Termin, Ablage), melden, lernen, einsortieren."""
+    auto_sort = acc.get("auto_sort", True) if auto_sort is None else auto_sort
+    to_of = next((x for x in m.get("rcpt", []) if x in _mail_addrs(acc)), acc["address"])
+    who = m["from"] or m["addr"]
+    rules = _mail_rules_for(m["addr"])
+    many = len(_mail_accounts()) > 1
+    res = {"von": who, "betreff": m["subject"], "konto": acc["address"]}
+    if rules["move"]:
+        r = rules["move"]
+        try:
+            dest = await asyncio.to_thread(_mail_move_sync, m["uid"], m["message_id"], r["action"], r["label"], acc)
+            event(f"Mail-Regel ({acc['address']}): {m['addr']} -> {dest}")
+            _mail_meta_put(acc, m, rules["prio"] or "niedrig", rules["tags"], dest, dest)
+            if rules["tags"]:
+                await asyncio.to_thread(_mail_tag_sync, acc, "", m["message_id"], rules["tags"], None, None, dest)
+            return {**res, "prioritaet": rules["prio"] or "niedrig", "labels": rules["tags"], "einsortiert": dest, "regel": True}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Mail-Regel: {exc}", flush=True)
+    c = await _mail_classify(m, acc)
+    prio = rules["prio"] or (c.get("prioritaet") if c.get("prioritaet") in MAIL_PRIOS else ("hoch" if c.get("wichtig") else "normal"))
+    labels = []
+    for lab in [*rules["tags"], *(c.get("labels") or [] if isinstance(c.get("labels"), list) else [])]:
+        lab = _mail_label_clean(lab)
+        if lab and lab.lower() not in [x.lower() for x in labels]:
+            labels.append(lab)
+    labels = labels[:4]
+    wichtig = prio == "hoch" or bool(c.get("wichtig") and rules["prio"] != "niedrig")
+    _mail_meta_put(acc, m, prio, labels, "Posteingang", "", str(c.get("kurz") or "")[:300])
+    if labels or prio == "hoch":
+        try:
+            await asyncio.to_thread(_mail_tag_sync, acc, m["uid"], m["message_id"], labels, None, "hoch" if prio == "hoch" else None)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Mail-Labels ({acc['address']}): {exc}", flush=True)
+    res.update(prioritaet=prio, labels=labels, kurz=c.get("kurz", ""))
+    if wichtig:
+        if acc["notify"] and announce_it:
+            announce(f"Wichtige Mail{' an ' + to_of if many else ''} von {who}: {c.get('kurz') or m['subject']}", "info",
+                     push_too=True, source="Mail")
+        if acc["learn"]:
+            fact_add(f"Mail an {to_of} von {who} ({_dt.datetime.fromtimestamp(m['ts'], _tz()).strftime('%d.%m.%Y')}), "
+                     f"Betreff „{m['subject']}“: {c.get('kurz', '')}", "mail", f"E-Mail {acc['name']}",
+                     f"mail:{m['message_id'] or acc['id'] + ':' + m['uid']}", "ok" if auto_ok else "neu", m["ts"], unique_ref=True)
+    t = c.get("termin")
+    if isinstance(t, dict) and t.get("start") and _re.match(r"\d{4}-\d{2}-\d{2}", str(t["start"])):
+        start = str(t["start"])[:16]
+        end = str(t.get("ende") or "")[:16]
+        if not _re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", end):
+            try:
+                end = (_dt.datetime.fromisoformat(start) + _dt.timedelta(hours=1)).isoformat(timespec="minutes")
+            except ValueError:
+                end = start
+        title = str(t.get("titel") or m["subject"])[:150]
+        try:
+            when = _dt.datetime.fromisoformat(start).strftime("%d.%m.%Y" + ("" if t.get("ganztag") else " %H:%M"))
+        except ValueError:
+            when = start
+        _suggest("termin", f"termin:{m['message_id'] or acc['id'] + ':' + m['uid']}", f"Termin eintragen: {title}, {when}",
+                 f"Aus der Mail von {who} an {to_of}, Betreff „{m['subject']}“.",
+                 {"title": title, "start": start + ":00" if len(start) == 16 else start, "end": end + ":00" if len(end) == 16 else end,
+                  "allday": bool(t.get("ganztag")), "location": str(t.get("ort") or "")[:200]})
+        res["termin"] = f"{title}, {when} (als Vorschlag)"
+    act = c.get("aktion")
+    if act in ("archivieren", "label") and not wichtig:
+        label = _mail_label_clean(c.get("label"))[:40]
+        action = "label" if act == "label" and label else "archive"
+        if auto_sort:
+            try:
+                dest = await asyncio.to_thread(_mail_move_sync, m["uid"], m["message_id"], action, label, acc)
+                _mail_meta_put(acc, m, folder=dest, sorted_to=dest)
+                event(f"Mail einsortiert ({acc['address']}): {who} „{m['subject'][:60]}“ -> {dest}")
+                res["einsortiert"] = dest
+            except Exception as exc:  # noqa: BLE001
+                print(f"Mail einsortieren: {exc}", flush=True)
+        else:
+            verb = "archivieren" if action == "archive" else f"nach „{label}“ verschieben"
+            _suggest("mail_move", f"move:{m['message_id'] or acc['id'] + ':' + m['uid']}", f"Mail von {who} {verb}?",
+                     f"Konto {acc['name']} ({acc['address']}). Betreff „{m['subject']}“. {c.get('kurz', '')}",
+                     {"uid": m["uid"], "msgid": m["message_id"], "addr": m["addr"], "action": action, "label": label, "konto": acc["id"]})
+            res["vorschlag"] = verb
+    return res
+
+
+async def _mail_watch_acc(acc: dict, state: dict, auto_ok: bool) -> tuple[int, dict]:
+    mails, st = await asyncio.to_thread(_mail_new_sync, acc, state, 10)
+    for m in mails:
+        await _mail_sort_one(acc, m, auto_ok)
+    return len(mails), st
+
+
+def _mail_fetch_full_sync(acc: dict, limit: int = 30, only_unread: bool = False) -> list[dict]:
+    """Die neuesten Mails des Posteingangs ganz laden (für „Posteingang jetzt sortieren“)."""
+    with _imap_s(acc) as m:
+        m.select("INBOX", readonly=True)
+        uids = sorted(_uids(m, "UNSEEN" if only_unread else "ALL"), key=int)[-limit:]
+        out = []
+        for u in uids:
+            _, data = m.uid("fetch", u, "(BODY.PEEK[])")
+            raw = next((p[1] for p in data or [] if isinstance(p, tuple)), None)
+            if raw:
+                out.append(_mail_parse(raw, u.decode()))
+        return out
+
+
+async def mail_sort_now(konto: str | None = None, limit: int = 30, auto_sort: bool | None = None, again: bool = False) -> dict:
+    """Posteingang (eines/aller Konten) jetzt einordnen. Schon eingeordnete Mails nur mit again=True erneut."""
+    accs = _mail_match(konto) if konto else _mail_accounts()
+    auto_ok = _flag(_secrets_load(), "mem_auto_accept", False)
+    done, skipped, errs = [], 0, []
+    for a in accs:
+        try:
+            mails = await asyncio.to_thread(_mail_fetch_full_sync, a, max(1, min(limit, 100)))
+        except Exception as exc:  # noqa: BLE001
+            errs.append(f"{a['address']}: {str(exc)[:150]}")
+            continue
+        for m in reversed(mails):
+            if not again and _mail_meta_get(a["id"], m["message_id"] or f"uid:{m['uid']}"):
+                skipped += 1
+                continue
+            done.append(await _mail_sort_one(a, m, auto_ok, auto_sort, announce_it=False))
+    _mail_cache["t"] = 0.0
+    return {"eingeordnet": done, "schon_eingeordnet": skipped, **({"fehler": errs} if errs else {})}
 
 
 async def mail_watch_once() -> int:
     s = _secrets_load()
-    if not _gmail_ready() or not _flag(s, "mail_watch", True):
+    accs = [a for a in _mail_accounts(s) if a["watch"]]
+    if not accs or not _flag(s, "mail_watch", True):
         return 0
-    last = _kv_get("mw_uid")
-    mails, mx = await asyncio.to_thread(_mail_new_sync, last, 10)
+    states = _kv_get("mw_state", {}) or {}
+    legacy = _kv_get("mw_uid")
+    if legacy is not None and "gmail" not in states and any(a["id"] == "gmail" for a in accs):  # Stand der alten Einzel-Verbindung
+        states["gmail"] = {"uid": int(legacy or 0), "v": ""}
     auto_ok = _flag(s, "mem_auto_accept", False)
-    for m in mails:
-        rule = _q("SELECT * FROM mail_rules WHERE addr=? AND active=1", (m["addr"],), one=True)
-        if rule:
-            try:
-                await asyncio.to_thread(_mail_move_sync, m["uid"], m["message_id"], rule["action"], rule["label"])
-                event(f"Mail-Regel: {m['addr']} -> {rule['action']} {rule['label']}")
-            except Exception as exc:  # noqa: BLE001
-                print(f"Mail-Regel: {exc}", flush=True)
-            continue
-        c = await _mail_classify(m)
-        who = m["from"] or m["addr"]
-        if c.get("wichtig"):
-            announce(f"Wichtige Mail von {who}: {c.get('kurz') or m['subject']}", "info", push_too=True, source="Mail")
-            fact_add(f"Mail von {who} ({_dt.datetime.fromtimestamp(m['ts'], _tz()).strftime('%d.%m.%Y')}), Betreff „{m['subject']}“: {c.get('kurz', '')}",
-                     "mail", "Gmail", f"mail:{m['message_id'] or m['uid']}", "ok" if auto_ok else "neu", m["ts"], unique_ref=True)
-        t = c.get("termin")
-        if isinstance(t, dict) and t.get("start") and _re.match(r"\d{4}-\d{2}-\d{2}", str(t["start"])):
-            start = str(t["start"])[:16]
-            end = str(t.get("ende") or "")[:16]
-            if not _re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", end):
-                try:
-                    end = (_dt.datetime.fromisoformat(start) + _dt.timedelta(hours=1)).isoformat(timespec="minutes")
-                except ValueError:
-                    end = start
-            title = str(t.get("titel") or m["subject"])[:150]
-            try:
-                when = _dt.datetime.fromisoformat(start).strftime("%d.%m.%Y" + ("" if t.get("ganztag") else " %H:%M"))
-            except ValueError:
-                when = start
-            _suggest("termin", f"termin:{m['message_id'] or m['uid']}", f"Termin eintragen: {title}, {when}",
-                     f"Aus der Mail von {who}, Betreff „{m['subject']}“.",
-                     {"title": title, "start": start + ":00" if len(start) == 16 else start, "end": end + ":00" if len(end) == 16 else end,
-                      "allday": bool(t.get("ganztag")), "location": str(t.get("ort") or "")[:200]})
-        act = c.get("aktion")
-        if act in ("archivieren", "label") and not c.get("wichtig"):
-            label = _re.sub(r"[^\wäöüÄÖÜß /&-]", "", str(c.get("label") or ""))[:40].strip()
-            action = "label" if act == "label" and label else "archive"
-            verb = "archivieren" if action == "archive" else f"nach „{label}“ verschieben"
-            _suggest("mail_move", f"move:{m['message_id'] or m['uid']}", f"Mail von {who} {verb}?",
-                     f"Betreff „{m['subject']}“. {c.get('kurz', '')}",
-                     {"uid": m["uid"], "msgid": m["message_id"], "addr": m["addr"], "action": action, "label": label})
-    _kv_set("mw_uid", mx)
-    _mw.update(t=time.time(), error="", checked=_mw["checked"] + len(mails))
-    if mails:
+    n = 0
+    for a in accs:
+        try:
+            k, st = await _mail_watch_acc(a, states.get(a["id"]), auto_ok)
+            states[a["id"]] = {**st, "t": time.time(), "error": ""}
+            _mw["errors"].pop(a["id"], None)
+            n += k
+            if k:
+                _mail_acc_cache.pop(a["id"], None)
+        except Exception as exc:  # noqa: BLE001
+            states.setdefault(a["id"], {})
+            states[a["id"]].update(t=time.time(), error=str(exc)[:200])
+            _mw["errors"][a["id"]] = str(exc)[:200]
+            print(f"Mail-Wächter {a['address']}: {exc}", flush=True)
+        _kv_set("mw_state", states)
+    _mw.update(t=time.time(), error="; ".join(f"{k}: {v}" for k, v in _mw["errors"].items())[:300], checked=_mw["checked"] + n)
+    if n:
         _mail_cache["t"] = 0.0
-    return len(mails)
+    return n
 
 
 async def _mail_watch_loop() -> None:
@@ -8252,13 +9470,33 @@ async def ha_todo_now():
         return JSONResponse({"ok": False, "msg": f"Abgleich fehlgeschlagen: {exc}"})
 
 
+@app.post("/j/mail/sortieren")
+async def mail_sort_endpoint(request: Request):
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    if not _gmail_ready():
+        return JSONResponse({"ok": False, "msg": "Noch kein E-Mail-Konto eingerichtet."})
+    try:
+        r = await TOOLS["mail_sortieren"]["fn"]({"konto": d.get("konto") or "", "anzahl": int(d.get("anzahl") or 30)}, {"dev": "hud"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:200]})
+    msg = f"{r['anzahl']} Mails eingeordnet" + (f", {len(r['hoch'])} wichtig" if r["hoch"] else "") + \
+        (f", {len(r['einsortiert'])} einsortiert" if r["einsortiert"] else "") + (f", {r['vorschlaege']} Vorschläge" if r["vorschlaege"] else "") + \
+        (f" ({r['schon_eingeordnet']} waren schon eingeordnet)" if r["schon_eingeordnet"] else "") + "."
+    return JSONResponse({"ok": not r.get("fehler"), "msg": msg + ("".join(" " + e for e in r.get("fehler", [])))})
+
+
 @app.post("/j/mail/watch")
 async def mail_watch_now():
     if not _gmail_ready():
-        return JSONResponse({"ok": False, "msg": "Gmail ist nicht eingerichtet."})
+        return JSONResponse({"ok": False, "msg": "Noch kein E-Mail-Konto eingerichtet."})
     try:
         n = await mail_watch_once()
-        return JSONResponse({"ok": True, "msg": f"{n} neue Mails geprüft." if n else "Keine neuen Mails seit der letzten Prüfung."})
+        msg = f"{n} neue Mails geprüft." if n else "Keine neuen Mails seit der letzten Prüfung."
+        bad = _mw.get("errors") or {}
+        return JSONResponse({"ok": not bad, "msg": msg + ("".join(f" Fehler bei {k}: {v}" for k, v in bad.items()))})
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "msg": str(exc)[:200]})
 
@@ -33298,6 +34536,434 @@ async def amp_console_cmd(rest: str) -> str:  # noqa: F811
     except AmpError as exc:
         return f"AMP: {exc}"
     return await _amp_res_prev_console(rest)
+
+
+# =====================================================================
+# E-Mail-Konten per Sprache ohne Fenster (Werkzeuge mail_*), Übernahme der alten Gmail-Verbindung
+# Alle Postfächer (z. B. mehrere Adressen von devsven.de) lesen, suchen, beantworten, senden, ordnen
+# und die Konten selbst verwalten. Senden, Weiterleiten und Papierkorb nur nach Rückfrage.
+# =====================================================================
+@app.on_event("startup")
+async def _mail_migrate() -> None:
+    """Alte Einzel-Verbindung (gmail_user/gmail_password) einmal als Konto „Gmail“ übernehmen."""
+    s = _secrets_load()
+    if s.get("mail_accounts") is None and s.get("gmail_user") and s.get("gmail_password"):
+        a = _mail_norm({"id": "gmail", "name": "Gmail", "address": s["gmail_user"], "password": s["gmail_password"], "provider": "gmail",
+                        "watch": _flag(s, "mail_watch", True), "default": True, "color": MAIL_COLORS[0]})
+        s["mail_accounts"] = [a]
+        s.pop("gmail_password", None)
+        s.pop("gmail_user", None)
+        _secrets_save(s)
+        st = _kv_get("mw_state", {}) or {}
+        if _kv_get("mw_uid") is not None and "gmail" not in st:
+            st["gmail"] = {"uid": int(_kv_get("mw_uid") or 0), "v": ""}
+            _kv_set("mw_state", st)
+        _mail_learn_account(a)
+        print(f"Mail: Gmail-Verbindung als Konto übernommen ({a['address']})", flush=True)
+
+
+def _mail_short(x: dict, multi: bool) -> dict:
+    d = {"konto": x["konto"], "uid": x["uid"], "ordner": x.get("ordner", "Posteingang"), "von": x["from"], "adresse": x["addr"],
+         "betreff": x["subject"], "datum": _dt.datetime.fromtimestamp(x["ts"], _tz()).strftime("%d.%m.%Y %H:%M") if x.get("ts") else "",
+         "ungelesen": x.get("unread", False)}
+    if x.get("prio") and x["prio"] != "normal":
+        d["prioritaet"] = x["prio"]
+    if x.get("labels"):
+        d["labels"] = x["labels"]
+    if x.get("flagged"):
+        d["markiert"] = True
+    if x.get("answered"):
+        d["beantwortet"] = True
+    if multi:
+        d["an_konto"] = f"{x['konto_name']} ({x['konto_addr']})"
+    return d
+
+
+def _mail_folder_arg(v) -> str:
+    v = str(v or "").strip()
+    return "INBOX" if not v or v.lower() in ("posteingang", "inbox", "eingang") else v
+
+
+def _mail_accs_arg(konto) -> list[dict]:
+    accs = _mail_match(konto) if str(konto or "").strip() else _mail_accounts()
+    if not _mail_accounts():
+        raise RuntimeError("Es ist noch kein E-Mail-Konto eingerichtet (Einstellungen → Verbindungen → E-Mail-Konten).")
+    if not accs:
+        raise RuntimeError(f"Kein Konto passt zu „{konto}“. Eingerichtet: " + ", ".join(f"{a['name']} ({a['address']})" for a in _mail_accounts()))
+    return accs
+
+
+@_tool("mail_konten", "Alle eingerichteten E-Mail-Konten: Adresse, Name, Gruppe (z. B. devsven), weitere Absender-Adressen, Anbieter, "
+       "ungelesene Mails, Fehler, Schalter (Wächter, Melden, Lernen)", {}, "lesen", group="E-Mail")
+async def _t_mail_konten(a, ctx):
+    accs = _mail_accounts_all()
+    if not accs:
+        return {"konten": [], "hinweis": "Noch kein Konto. Einrichten unter Einstellungen → Verbindungen → E-Mail-Konten (Passwort nötig)."}
+    c = await mail_list() if _mail_accounts() else {"accounts": []}
+    by = {i["id"]: i for i in c["accounts"]}
+    return {"konten": [{"konto": x["id"], "name": x["name"], "adresse": x["address"], "weitere_adressen": x["aliases"], "gruppe": x["group"],
+                        "anbieter": MAIL_PROVIDERS.get(x["provider"], {}).get("name"), "an": x["on"], "standard": x["default"],
+                        "waechter": x["watch"], "melden": x["notify"], "lernen": x["learn"], "automatisch_sortieren": x["auto_sort"], "signatur": bool(x["signature"]),
+                        "ungelesen": (by.get(x["id"]) or {}).get("unread"), "fehler": (by.get(x["id"]) or {}).get("error") or None}
+                       for x in accs]}
+
+
+@_tool("mail_posteingang", "Neueste oder ungelesene Mails. konto leer = alle Konten; Adresse, Name, Gruppe oder Domain (devsven) = nur diese. "
+       "ordner z. B. Posteingang, Gesendet, Archiv, Spam oder eigener Ordner",
+       {"konto": ("text", False, "Konto, Gruppe oder Adresse; leer = alle"), "ordner": ("text", False, "Ordner, Standard Posteingang"),
+        "nur_ungelesen": ("text", False, "ja = nur ungelesene"), "anzahl": ("ganz", False, "höchstens so viele, Standard 15"),
+        "prioritaet": ("text", False, "hoch/normal/niedrig = nur diese"), "label": ("text", False, "nur Mails mit diesem Label")}, "lesen", group="E-Mail")
+async def _t_mail_posteingang(a, ctx):
+    accs = _mail_accs_arg(a.get("konto"))
+    if a.get("prioritaet") or a.get("label"):  # aus Jarvis' Einordnung (auch schon einsortierte Mails), letzte 60 Tage
+        ids = [x["id"] for x in accs]
+        rows = _q(f"SELECT * FROM mail_meta WHERE konto IN ({','.join('?' * len(ids))}) AND ts>? ORDER BY ts DESC LIMIT 400",
+                  (*ids, time.time() - 60 * 86400))
+        pr, lab = str(a.get("prioritaet") or "").lower(), str(a.get("label") or "").lower()
+        hits = [r for r in rows if (not pr or r["prio"] == pr) and (not lab or any(lab in x.lower() for x in _json.loads(r["labels"] or "[]")))]
+        byid = {x["id"]: x for x in accs}
+        n = max(1, min(int(a.get("anzahl") or 15), 50))
+        return {"anzahl": len(hits), "mails": [{"konto": r["konto"], "an_konto": byid[r["konto"]]["name"], "uid": r["uid"], "ordner": r["folder"],
+                                                "von": r["sender"], "adresse": r["addr"], "betreff": r["subject"], "prioritaet": r["prio"],
+                                                "labels": _json.loads(r["labels"] or "[]"), "worum": r["kurz"],
+                                                "datum": _dt.datetime.fromtimestamp(r["ts"], _tz()).strftime("%d.%m.%Y %H:%M")} for r in hits[:n]]}
+    folder = _mail_folder_arg(a.get("ordner"))
+    only = str(a.get("nur_ungelesen") or "").lower() in ("ja", "true", "1", "yes")
+    n = max(1, min(int(a.get("anzahl") or 15), 50))
+    res = await asyncio.gather(*(asyncio.to_thread(_mail_list_sync, x, n, folder, only) for x in accs), return_exceptions=True)
+    items, info = [], []
+    for x, r in zip(accs, res):
+        if isinstance(r, Exception):
+            info.append({"konto": x["address"], "fehler": str(r)[:200]})
+            continue
+        items += r["list"]
+        info.append({"konto": x["address"], "name": x["name"], "ungelesen": r["unread"]})
+    items = _mail_meta_attach(sorted(items, key=lambda x: -x["ts"]))
+    multi = len(accs) > 1
+    return {"konten": info, "mails": [_mail_short(x, multi) for x in items[:n]]}
+
+
+@_tool("mail_suchen", "Mails suchen (Absender, Empfänger-Adresse, Betreff, Volltext, letzte Tage). konto leer = in allen Konten",
+       {"konto": ("text", False, "Konto/Gruppe/Adresse; leer = alle"), "von": ("text", False, "Absender (Name oder Adresse)"),
+        "an": ("text", False, "an welche Adresse"), "betreff": ("text", False, "Wort im Betreff"), "text": ("text", False, "Wort im Text"),
+        "tage": ("ganz", False, "nur die letzten N Tage"), "ungelesen": ("text", False, "ja = nur ungelesene"),
+        "ordner": ("text", False, "Ordner, Standard Posteingang"), "anzahl": ("ganz", False, "Standard 15")}, "lesen", group="E-Mail")
+async def _t_mail_suchen(a, ctx):
+    accs = _mail_accs_arg(a.get("konto"))
+    n = max(1, min(int(a.get("anzahl") or 15), 50))
+    unseen = str(a.get("ungelesen") or "").lower() in ("ja", "true", "1", "yes")
+    res = await asyncio.gather(*(asyncio.to_thread(_mail_search_sync, x, a.get("von", ""), a.get("an", ""), a.get("betreff", ""),
+                                                   a.get("text", ""), int(a.get("tage") or 0), unseen, False,
+                                                   _mail_folder_arg(a.get("ordner")), n) for x in accs), return_exceptions=True)
+    items, errs, total = [], [], 0
+    for x, r in zip(accs, res):
+        if isinstance(r, Exception):
+            errs.append(f"{x['address']}: {str(r)[:150]}")
+            continue
+        items += r["treffer"]
+        total += r["anzahl"]
+    items = _mail_meta_attach(sorted(items, key=lambda x: -x["ts"]))
+    out = {"anzahl": total, "treffer": [_mail_short(x, len(accs) > 1) for x in items[:n]]}
+    if errs:
+        out["fehler"] = errs
+    return out
+
+
+@_tool("mail_lesen", "Eine Mail ganz lesen (konto und uid aus mail_posteingang/mail_suchen), auf Wunsch zusammengefasst",
+       {"konto": ("text", True, "Konto der Mail"), "uid": ("text", True, "uid der Mail"), "ordner": ("text", False, "Ordner, Standard Posteingang"),
+        "zusammenfassen": ("text", False, "ja = nur Zusammenfassung")}, "lesen", group="E-Mail")
+async def _t_mail_lesen(a, ctx):
+    m = await asyncio.to_thread(_mail_get_sync, str(a["uid"]), a["konto"], _mail_folder_arg(a.get("ordner")))
+    out = {"konto": m["konto"], "an_meine_adresse": m["an_mich"], "von": f"{m['from']} <{m['addr']}>", "antwort_an": m["reply_to"],
+           "an": m["to"], "cc": m["cc"], "betreff": m["subject"], "datum": m["date"], "anhaenge": m["anhaenge"]}
+    if str(a.get("zusammenfassen") or "").lower() in ("ja", "true", "1", "yes"):
+        res = await ai_chat([{"role": "system", "content": "Fasse diese E-Mail auf Deutsch in 2 bis 3 Sätzen zusammen. Nenne, ob eine Antwort oder Handlung nötig ist."},
+                             {"role": "user", "content": f"Von: {m['from']}\nBetreff: {m['subject']}\n\n{m['text'][:6000]}"}], max_tokens=200, temperature=0.3)
+        out["zusammenfassung"] = res.get("text", "")
+    else:
+        out["text"] = m["text"][:5000]
+    return out
+
+
+@_tool("mail_schreiben", "Entwurf formulieren (sendet NICHT): neue Mail (an + anweisung) oder Antwort (konto + antwort_auf_uid + anweisung). "
+       "Antworten gehen von der Adresse, an die die Mail kam. Danach dem Nutzer zeigen und mit mail_senden senden. ablegen=ja legt den Entwurf "
+       "zusätzlich im Ordner Entwürfe des Kontos ab",
+       {"anweisung": ("text", True, "Was drinstehen soll"), "an": ("text", False, "Empfänger (neue Mail)"),
+        "von": ("text", False, "Absender-Adresse oder Konto (neue Mail); leer = Standardkonto"), "konto": ("text", False, "Konto der Mail, auf die geantwortet wird"),
+        "antwort_auf_uid": ("text", False, "uid der Mail, auf die geantwortet wird"), "ordner": ("text", False, "Ordner der Mail"),
+        "ablegen": ("text", False, "ja = im Ordner Entwürfe ablegen")}, "normal", group="E-Mail")
+async def _t_mail_schreiben(a, ctx):
+    if a.get("antwort_auf_uid"):
+        m = await asyncio.to_thread(_mail_get_sync, str(a["antwort_auf_uid"]), a.get("konto"), _mail_folder_arg(a.get("ordner")))
+        out = {"von": m["an_mich"], "konto": m["konto"], "an": m["reply_to"] or m["addr"], "betreff": _re_subject(m["subject"]),
+               "text": await _mail_draft(m, a["anweisung"]), "antwort_auf_uid": m["uid"], "ordner": m["ordner"]}
+        irt, refs = m["message_id"], m["references"]
+    else:
+        if not a.get("an"):
+            return {"fehler": "Für eine neue Mail fehlt der Empfänger (an)."}
+        acc = _mail_acc_for_sender(a.get("von") or "") if a.get("von") else _mail_acc(None)
+        _, vaddr = _parseaddr(str(a.get("von") or "").lower())
+        von = vaddr if vaddr in _mail_addrs(acc) else acc["address"]
+        betreff, text = await _mail_compose(a["anweisung"], a["an"], von)
+        out = {"von": von, "konto": acc["id"], "an": a["an"], "betreff": betreff, "text": text}
+        irt, refs = "", ""
+    if not out["text"]:
+        return {"fehler": "Den Entwurf konnte ich nicht formulieren."}
+    if str(a.get("ablegen") or "").lower() in ("ja", "true", "1", "yes"):
+        try:
+            out["abgelegt_in"] = await asyncio.to_thread(_mail_save_draft_sync, out["konto"], out["an"], out["betreff"], out["text"],
+                                                         out["von"], None, irt, refs)
+        except Exception as exc:  # noqa: BLE001
+            out["ablegen_fehler"] = str(exc)[:200]
+    out["hinweis"] = "Noch nicht gesendet. Zeig den Entwurf und sende erst mit mail_senden."
+    return out
+
+
+@_tool("mail_senden", "Mail senden (fragt vorher nach). von = Absender-Adresse (auch weitere Adressen eines Kontos) oder Konto. "
+       "Bei Antworten konto + antwort_auf_uid mitgeben (setzt Antwort-Bezug und markiert das Original als beantwortet)",
+       {"an": ("text", True, "Empfänger, mehrere mit Komma"), "betreff": ("text", True, "Betreff"), "text": ("text", True, "Text der Mail"),
+        "von": ("text", False, "Absender-Adresse oder Konto; leer = Standardkonto"), "cc": ("text", False, "Kopie an"), "bcc": ("text", False, "Blindkopie an"),
+        "konto": ("text", False, "Konto (bei Antworten)"), "antwort_auf_uid": ("text", False, "uid der beantworteten Mail"),
+        "ordner": ("text", False, "Ordner der beantworteten Mail")}, "kritisch", group="E-Mail")
+async def _t_mail_senden(a, ctx):
+    irt, refs, konto = "", "", a.get("konto")
+    if a.get("antwort_auf_uid"):
+        m = await asyncio.to_thread(_mail_get_sync, str(a["antwort_auf_uid"]), konto, _mail_folder_arg(a.get("ordner")))
+        irt, refs, konto = m["message_id"], m["references"], m["konto"]
+    von = str(a.get("von") or "")
+    if konto and von and "@" in von:
+        acc = _mail_acc(konto)
+        if _parseaddr(von.lower())[1] not in _mail_addrs(acc):  # Absender gehört zu einem anderen Konto: dann dieses nehmen
+            konto = None
+    r = await asyncio.to_thread(_mail_send_sync, a["an"], a["betreff"], a["text"], irt, refs, konto, von, a.get("cc", ""), a.get("bcc", ""))
+    return {"ergebnis": f"Gesendet von {r['von']} an {', '.join(r['an'] + r['cc'])}.", **r}
+
+
+def _mail_forward_sync(konto, uid: str, folder: str, an: str, notiz: str = "", von: str = "") -> dict:
+    a = _mail_acc(konto)
+    with _imap_s(a) as m:
+        _mail_select(m, a, folder)
+        _, data = m.uid("fetch", str(uid).encode(), "(BODY.PEEK[])")
+        raw = next((p[1] for p in data or [] if isinstance(p, tuple)), None)
+    if not raw:
+        raise RuntimeError("Mail nicht gefunden")
+    orig = _email.message_from_bytes(raw)
+    subj = _hdr(orig.get("Subject"))
+    subj = subj if subj.lower().startswith(("wg:", "fwd:", "fw:")) else "WG: " + subj
+    _, vaddr = _parseaddr(str(von or "").lower())
+    sender = vaddr if vaddr in _mail_addrs(a) else a["address"]
+    body = (notiz.strip() + "\n\n" if notiz.strip() else "") + "---------- Weitergeleitete Nachricht ----------\n" + \
+        f"Von: {_hdr(orig.get('From'))}\nDatum: {orig.get('Date', '')}\nBetreff: {_hdr(orig.get('Subject'))}\nAn: {_hdr(orig.get('To'))}\n\n" + _mail_text(orig)
+    msg = _mail_build(a, sender, _mail_rcpts(an), subj, body)
+    msg.add_attachment(raw, maintype="application", subtype="octet-stream", filename="original.eml")
+    to = [_parseaddr(x)[1] for x in _mail_rcpts(an)]
+    with _smtp_s(a) as smtp:
+        smtp.send_message(msg, from_addr=sender, to_addrs=to)
+    if a["save_sent"]:
+        try:
+            with _imap_s(a) as m:
+                m.append(_mq(_mail_special_sync(m, a, "sent", create=True)), "(\\Seen)", _imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        except Exception as exc:  # noqa: BLE001
+            print(f"Mail: Ablage in Gesendet ({a['address']}): {exc}", flush=True)
+    event(f"Mail weitergeleitet von {sender} an {', '.join(to)}: {subj[:80]}")
+    return {"von": sender, "an": to, "betreff": subj}
+
+
+@_tool("mail_weiterleiten", "Mail weiterleiten (fragt vorher nach), mit Originalmail und allen Anhängen als Anlage",
+       {"konto": ("text", True, "Konto der Mail"), "uid": ("text", True, "uid der Mail"), "an": ("text", True, "Empfänger"),
+        "notiz": ("text", False, "eigener Text darüber"), "von": ("text", False, "Absender-Adresse des Kontos"),
+        "ordner": ("text", False, "Ordner der Mail")}, "kritisch", group="E-Mail")
+async def _t_mail_weiterleiten(a, ctx):
+    r = await asyncio.to_thread(_mail_forward_sync, a["konto"], str(a["uid"]), _mail_folder_arg(a.get("ordner")), a["an"],
+                                a.get("notiz", ""), a.get("von", ""))
+    return {"ergebnis": f"Weitergeleitet von {r['von']} an {', '.join(r['an'])}.", **r}
+
+
+@_tool("mail_ordnen", "Mail ordnen: gelesen, ungelesen, markieren, entmarkieren, archivieren, verschieben (ziel = Ordner, wird bei Bedarf angelegt), "
+       "spam, posteingang (zurückholen)",
+       {"konto": ("text", True, "Konto der Mail"), "uid": ("text", True, "uid der Mail"), "aktion": ("text", True, "siehe oben"),
+        "ziel": ("text", False, "Zielordner bei verschieben"), "ordner": ("text", False, "aktueller Ordner, Standard Posteingang")}, "normal", group="E-Mail")
+async def _t_mail_ordnen(a, ctx):
+    act = str(a["aktion"]).strip().lower()
+    folder = _mail_folder_arg(a.get("ordner"))
+    if act in ("gelesen", "ungelesen", "markieren", "entmarkieren"):
+        await asyncio.to_thread(_mail_flag_sync, str(a["uid"]), a["konto"], folder, act)
+        return {"ergebnis": {"gelesen": "Als gelesen markiert.", "ungelesen": "Als ungelesen markiert.", "markieren": "Markiert.",
+                             "entmarkieren": "Markierung entfernt."}[act]}
+    action = {"archivieren": "archive", "archiv": "archive", "verschieben": "label", "spam": "junk", "posteingang": "inbox"}.get(act)
+    if not action:
+        return {"fehler": "aktion: gelesen, ungelesen, markieren, entmarkieren, archivieren, verschieben, spam oder posteingang."}
+    if action == "label" and not a.get("ziel"):
+        return {"fehler": "Für verschieben fehlt der Zielordner (ziel)."}
+    dest = await asyncio.to_thread(_mail_move_sync, str(a["uid"]), "", action, str(a.get("ziel") or ""), a["konto"], folder)
+    return {"ergebnis": f"Verschoben nach „{dest}“."}
+
+
+@_tool("mail_papierkorb", "Mail in den Papierkorb des Kontos legen (fragt vorher nach; nichts wird endgültig gelöscht)",
+       {"konto": ("text", True, "Konto der Mail"), "uid": ("text", True, "uid der Mail"), "ordner": ("text", False, "Ordner der Mail")},
+       "kritisch", group="E-Mail")
+async def _t_mail_papierkorb(a, ctx):
+    dest = await asyncio.to_thread(_mail_move_sync, str(a["uid"]), "", "trash", "", a["konto"], _mail_folder_arg(a.get("ordner")))
+    return {"ergebnis": f"In „{dest}“ gelegt. Von dort lässt sie sich zurückholen."}
+
+
+@_tool("mail_einordnen", "Priorität und Labels einer Mail setzen oder ändern (hoch = auch im Mailprogramm markiert). "
+       "Labels bei Gmail als echte Labels, sonst als Schlagwort",
+       {"konto": ("text", True, "Konto der Mail"), "uid": ("text", True, "uid der Mail"), "prioritaet": ("text", False, "hoch, normal oder niedrig"),
+        "label_hinzu": ("text", False, "Label(s), mit Komma"), "label_weg": ("text", False, "Label(s) entfernen"),
+        "ordner": ("text", False, "Ordner der Mail")}, "normal", group="E-Mail")
+async def _t_mail_einordnen(a, ctx):
+    acc = _mail_acc(a["konto"])
+    folder = _mail_folder_arg(a.get("ordner"))
+    pr = str(a.get("prioritaet") or "").strip().lower()
+    if pr and pr not in MAIL_PRIOS:
+        return {"fehler": "prioritaet: hoch, normal oder niedrig."}
+    add = [x for x in (_mail_label_clean(y) for y in str(a.get("label_hinzu") or "").split(",")) if x]
+    rem = [x for x in (_mail_label_clean(y) for y in str(a.get("label_weg") or "").split(",")) if x]
+    if not (pr or add or rem):
+        return {"fehler": "Bitte Priorität oder Label angeben."}
+    m = await asyncio.to_thread(_mail_get_sync, str(a["uid"]), acc, folder)
+    old = _mail_meta_get(acc["id"], m["message_id"] or f"uid:{m['uid']}") or {}
+    labels = [x for x in old.get("labels", []) if x.lower() not in [r.lower() for r in rem]]
+    labels += [x for x in add if x.lower() not in [y.lower() for y in labels]]
+    await asyncio.to_thread(_mail_tag_sync, acc, m["uid"], m["message_id"], add, rem, pr or None, folder)
+    row = _mail_meta_put(acc, {**m, "addr": m["addr"]}, pr or None, labels, m["ordner"])
+    _mail_cache["t"] = 0.0
+    return {"ergebnis": f"Priorität {row['prio']}" + (f", Labels: {', '.join(labels)}" if labels else ", keine Labels") + "."}
+
+
+@_tool("mail_sortieren", "Posteingang jetzt einordnen: Priorität, Labels, Termine, Unwichtiges einsortieren (wie der Mail-Wächter). "
+       "konto leer = alle. automatisch=nein: nur vorschlagen statt verschieben. neu=ja: auch schon eingeordnete Mails neu bewerten",
+       {"konto": ("text", False, "Konto/Gruppe; leer = alle"), "anzahl": ("ganz", False, "neueste N Mails je Konto, Standard 30"),
+        "automatisch": ("text", False, "ja/nein; leer = Einstellung des Kontos"), "neu": ("text", False, "ja = alles neu bewerten")},
+       "normal", group="E-Mail")
+async def _t_mail_sortieren(a, ctx):
+    _mail_accs_arg(a.get("konto"))
+    au = str(a.get("automatisch") or "").strip().lower()
+    r = await mail_sort_now(a.get("konto") or None, int(a.get("anzahl") or 30), None if not au else au in ("ja", "true", "1", "an"),
+                            str(a.get("neu") or "").lower() in ("ja", "true", "1"))
+    d = r["eingeordnet"]
+    return {"anzahl": len(d), "hoch": [f"{x['von']}: {x['betreff']}" for x in d if x.get("prioritaet") == "hoch"],
+            "einsortiert": [f"{x['von']}: {x['betreff']} -> {x['einsortiert']}" for x in d if x.get("einsortiert")],
+            "vorschlaege": sum(1 for x in d if x.get("vorschlag")), "schon_eingeordnet": r["schon_eingeordnet"], **({"fehler": r["fehler"]} if r.get("fehler") else {})}
+
+
+@_tool("mail_ordner", "Ordner eines Kontos auflisten (mit Sonderordnern Gesendet, Entwürfe, Papierkorb, Spam, Archiv)",
+       {"konto": ("text", False, "Konto; leer = Standardkonto")}, "lesen", group="E-Mail")
+async def _t_mail_ordner(a, ctx):
+    acc = _mail_acc(a.get("konto"))
+
+    def run():
+        with _imap_s(acc) as m:
+            return _mail_folders_sync(m, acc, force=True)
+    fs = await asyncio.to_thread(run)
+    names = {"sent": "Gesendet", "drafts": "Entwürfe", "trash": "Papierkorb", "junk": "Spam", "archive": "Archiv"}
+    return {"konto": acc["address"], "ordner": [f["name"] + (f" ({names[f['special']]})" if f["special"] in names else "") for f in fs]}
+
+
+@_tool("mail_regeln", "Regeln für Mails eines Absenders (gelten in allen Konten, Mail-Wächter führt sie aus): liste, neu, aus. "
+       "neu mit ziel (archiv oder Ordner) = immer dorthin verschieben, mit prioritaet (hoch/niedrig) = immer so einstufen, "
+       "mit label = immer dieses Label",
+       {"aktion": ("text", True, "liste, neu oder aus"), "absender": ("text", False, "Absender-Adresse"),
+        "ziel": ("text", False, "archiv oder Ordnername"), "prioritaet": ("text", False, "hoch, normal oder niedrig"),
+        "label": ("text", False, "Label")}, "normal", group="E-Mail")
+async def _t_mail_regeln(a, ctx):
+    act = str(a["aktion"]).strip().lower()
+    if act in ("liste", "zeigen", "list"):
+        rows = _q("SELECT addr, action, label, n, active FROM mail_rules WHERE active=1 OR n>0 ORDER BY active DESC, n DESC LIMIT 50")
+        what = lambda r: {"archive": "verschieben nach Archiv", "label": f"verschieben nach {r['label']}",  # noqa: E731
+                          "prio": f"Priorität {r['label']}", "tag": f"Label {r['label']}"}.get(r["action"], r["action"])
+        return {"regeln": [{"absender": r["addr"], "regel": what(r), "aktiv": bool(r["active"]), "schon_so_sortiert": r["n"]} for r in rows]}
+    addr = _parseaddr(str(a.get("absender") or "").lower())[1]
+    if not _MAIL_EMAIL.match(addr or ""):
+        return {"fehler": "Bitte die Absender-Adresse nennen."}
+    if act in ("neu", "an", "anlegen"):
+        done = []
+        pr = str(a.get("prioritaet") or "").strip().lower()
+        if pr in MAIL_PRIOS:
+            _q("UPDATE mail_rules SET active=0 WHERE addr=? AND action='prio'", (addr,))
+            _q("INSERT INTO mail_rules(addr, action, label, n, active) VALUES(?, 'prio', ?, 0, 1) "
+               "ON CONFLICT(addr, action, label) DO UPDATE SET active=1", (addr, pr))
+            done.append(f"Priorität {pr}")
+        if a.get("label"):
+            lab = _mail_label_clean(a["label"])
+            _q("INSERT INTO mail_rules(addr, action, label, n, active) VALUES(?, 'tag', ?, 0, 1) "
+               "ON CONFLICT(addr, action, label) DO UPDATE SET active=1", (addr, lab))
+            done.append(f"Label „{lab}“")
+        if a.get("ziel") or not done:
+            ziel = str(a.get("ziel") or "archiv").strip()
+            action, label = ("archive", "") if ziel.lower() in ("archiv", "archive", "archivieren") else ("label", ziel[:40])
+            _q("UPDATE mail_rules SET active=0 WHERE addr=? AND action IN ('archive', 'label')", (addr,))
+            _q("INSERT INTO mail_rules(addr, action, label, n, active) VALUES(?, ?, ?, 0, 1) "
+               "ON CONFLICT(addr, action, label) DO UPDATE SET active=1", (addr, action, label))
+            done.append(f"verschieben nach „{label or 'Archiv'}“")
+        return {"ergebnis": f"Regel aktiv für Mails von {addr}: " + ", ".join(done) + "."}
+    if act in ("aus", "weg", "loeschen", "löschen", "entfernen"):
+        kinds = {"prioritaet": ("prio",), "label": ("tag",), "ziel": ("archive", "label")}
+        only = [k for k in kinds if a.get(k)]
+        acts = [x for k in only for x in kinds[k]] or ["archive", "label", "prio", "tag"]
+        _q(f"UPDATE mail_rules SET active=0, n=0 WHERE addr=? AND action IN ({','.join('?' * len(acts))})", (addr, *acts))
+        return {"ergebnis": f"Regel für {addr} ist aus."}
+    return {"fehler": "aktion: liste, neu oder aus."}
+
+
+@_tool("mail_konto", "Einstellungen eines E-Mail-Kontos ändern (ohne Passwort): name, gruppe, absendername, signatur, standard, "
+       "an/aus (ganzes Konto), waechter, melden, lernen (je ja/nein), weitere Absender-Adressen hinzu/weg",
+       {"konto": ("text", True, "Konto"), "name": ("text", False, "Anzeigename"), "gruppe": ("text", False, "z. B. devsven"),
+        "absendername": ("text", False, "Name im Absender"), "signatur": ("text", False, "Signatur unter jeder Mail"),
+        "standard": ("text", False, "ja = Standardkonto zum Senden"), "an": ("text", False, "ja/nein"),
+        "waechter": ("text", False, "ja/nein"), "melden": ("text", False, "ja/nein"), "lernen": ("text", False, "ja/nein"),
+        "automatisch_sortieren": ("text", False, "ja = Unwichtiges ohne Rückfrage einsortieren, nein = nur vorschlagen"),
+        "adresse_hinzu": ("text", False, "weitere Absender-Adresse"), "adresse_weg": ("text", False, "Absender-Adresse entfernen")}, "normal", group="E-Mail")
+async def _t_mail_konto(a, ctx):
+    hits = _mail_match(a["konto"], _mail_accounts_all())
+    if len(hits) != 1:
+        return {"fehler": "Bitte genau ein Konto nennen." + (" Passend: " + ", ".join(x["address"] for x in hits) if hits else "")}
+    acc = hits[0]
+    yes = lambda v: str(v).strip().lower() in ("ja", "an", "true", "1", "yes", "ein")  # noqa: E731
+    d = {"id": acc["id"], "address": acc["address"]}
+    for k, f in (("name", "name"), ("gruppe", "group"), ("absendername", "sender_name"), ("signatur", "signature")):
+        if a.get(k) is not None:
+            d[f] = a[k]
+    for k, f in (("an", "on"), ("waechter", "watch"), ("melden", "notify"), ("lernen", "learn"), ("standard", "default"),
+                 ("automatisch_sortieren", "auto_sort")):
+        if a.get(k) is not None:
+            d[f] = yes(a[k])
+    al = list(acc["aliases"])
+    if a.get("adresse_hinzu"):
+        al.append(str(a["adresse_hinzu"]).strip().lower())
+    if a.get("adresse_weg"):
+        al = [x for x in al if x != str(a["adresse_weg"]).strip().lower()]
+    d["aliases"] = al
+    new = mail_account_upsert(d)
+    return {"ergebnis": f"Konto {new['address']} gespeichert.", "konto": {k: new[k] for k in ("name", "group", "aliases", "on", "watch", "notify", "learn", "default", "auto_sort")}}
+
+
+@_tool("mail_konto_testen", "Prüfen, ob Empfangen und Senden bei einem oder allen Konten klappen (meldet genaue Fehler)",
+       {"konto": ("text", False, "Konto; leer = alle")}, "lesen", group="E-Mail")
+async def _t_mail_konto_testen(a, ctx):
+    accs = _mail_accs_arg(a.get("konto"))
+    res = await asyncio.gather(*(asyncio.to_thread(_mail_test_sync, x) for x in accs))
+    return {"ergebnis": [_mail_test_msg(x, r) for x, r in zip(accs, res)]}
+
+
+def _mail_ask_send(a: dict) -> str:
+    who = a.get("von") or (f"Konto {a['konto']}" if a.get("konto") else "dem Standardkonto")
+    cc = f", Kopie an {a['cc']}" if a.get("cc") else ""
+    return f"diese Mail senden? Von {who} an {a.get('an')}{cc}, Betreff „{a.get('betreff')}“:\n{str(a.get('text') or '')[:600]}"
+
+
+TOOLS["mail_senden"]["ask"] = _mail_ask_send
+TOOLS["mail_weiterleiten"]["ask"] = lambda a: f"die Mail {a.get('uid')} aus {a.get('konto')} an {a.get('an')} weiterleiten"
+TOOLS["mail_papierkorb"]["ask"] = lambda a: f"die Mail {a.get('uid')} aus {a.get('konto')} in den Papierkorb legen"
+_AGENT2_SYS = _AGENT2_SYS.replace(
+    "- Was wichtig ist und bleiben soll (Entscheidungen, Vorlieben, Pläne), speicherst du mit merken.",
+    "- E-Mails (mehrere Konten, z. B. alle Adressen von devsven): mail_*-Werkzeuge. konto leer = alle Konten; eine Gruppe oder Domain\n"
+    "  (z. B. devsven) trifft alle passenden Konten. Neue Mail oder Antwort: erst mail_schreiben (Entwurf), dann mail_senden mit genau\n"
+    "  diesem Text (fragt selbst nach). Antworten gehen von der Adresse, an die die Mail ging. Wichtige Mails: mail_posteingang mit\n"
+    "  prioritaet=hoch. Sortieren/Labels/Prioritäten: mail_sortieren, mail_einordnen, mail_regeln.\n"
+    "- Was wichtig ist und bleiben soll (Entscheidungen, Vorlieben, Pläne), speicherst du mit merken.")
+
 
 
 # Seiten, die nach der Weltblick-Auffangseite angelegt wurden (Filme & Serien, WeatherNow …), davor einsortieren,
