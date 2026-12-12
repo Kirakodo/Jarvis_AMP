@@ -11186,7 +11186,31 @@ const ASSIST = {
     try { await jpost("/j/pc/result", { id: d.id, result }); } catch {}
   },
 };
-{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "pc-call") ASSIST.pcCall(e.data); }; }
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "pc-call") { ASSIST.pcCall(e.data); LANB.call(e.data); } }; }
+
+/* ---- Handy als Brücke ins lokale Netz (Hotspot/WLAN) für ESP-Geräte: nur in der Jarvis-App (Brücke api 10) ---- */
+const LANB = {
+  wait: {},
+  ok() { try { return typeof JarvisApp !== "undefined" && JarvisApp.api && JarvisApp.api() >= 10 && !!JarvisApp.lan; } catch { return false; } },
+  async call(d) {
+    if (!d || d.target !== DEVICE_ID || !String(d.action || "").startsWith("lan_") || !this.ok()) return;
+    try { const c = await (await jpost("/j/pc/claim", { id: d.id })).json(); if (!c.ok) return; } catch { return; }
+    const result = await new Promise(res => {
+      const t = setTimeout(() => { delete this.wait[d.id]; res({ fehler: "Handy: keine Antwort" }); }, 280000);
+      this.wait[d.id] = r => { clearTimeout(t); delete this.wait[d.id]; res(r); };
+      try { JarvisApp.lan(d.id, d.action, JSON.stringify(d.args || {})); } catch (e) { this.wait[d.id]({ fehler: "Handy: " + e.message }); }
+    });
+    try { await jpost("/j/pc/result", { id: d.id, result }); } catch {}
+  },
+  hello() {
+    if (!this.ok()) return;
+    let netze = [];
+    try { netze = JSON.parse(JarvisApp.lanNets() || "[]"); } catch {}
+    jpost("/j/esp", { aktion: "bruecke", netze }).catch(() => {});
+  },
+};
+window.__lanDone = (id, json) => { let r; try { r = JSON.parse(json); } catch { r = { fehler: "Handy: ungültige Antwort" }; } const f = LANB.wait[id]; if (f) f(r); };
+setTimeout(() => { LANB.hello(); setInterval(() => { if (!document.hidden) LANB.hello(); }, 20000); }, 3000);
 
 /* ---- Antworten nachreichen: lief die Antwort weiter, während dieses Gerät getrennt war ---- */
 const LATE = {
@@ -15283,7 +15307,7 @@ const ESPDEV = (() => {
     $("#esp-list").innerHTML = list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.update ? " · ⬆" : ""}</small></button>`).join("")
       + `<button class="${S.id === "@new" ? "on" : ""}" data-act="esp-pick" data-id="@new"><i>＋</i>Gerät hinzufügen</button>`;
     const upd = list().filter(x => x.update).length, n = list().length;
-    $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>` : "")
+    $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>${(S.d.handy || []).length ? ` <span class="dv-pill ok" title="Die Jarvis-App am Handy sucht und steuert Geräte im Hotspot/WLAN des Handys">${(S.d.handy[0].netze || []).some(n => n.hotspot) ? "Handy-Hotspot" : "Handy"}</span>` : ""}` : "")
       + (upd ? ` <span class="dv-pill mid">${upd} Update${upd > 1 ? "s" : ""}</span>` : "");
   }
   async function open(on, id, tab) {
@@ -15315,7 +15339,9 @@ const ESPDEV = (() => {
     if (S.tab.startsWith("tk:")) return renderTool(B, x, S.tab.slice(3));
     return renderEdit(B, x);
   }
-  const pcHint = () => S.d && !S.d.pc ? '<div class="am-card"><div class="hint mid">Am PC läuft gerade kein Jarvis-HUD. Der PC ist Jarvis\' Brücke ins Heimnetz, zu USB und Bluetooth: bitte dort Jarvis öffnen.</div></div>' : "";
+  const pcHint = () => !S.d || S.d.pc ? "" : (S.d.handy || []).length
+    ? '<div class="am-card"><div class="hint mid">Brücke ist das Handy: Geräte im Hotspot/WLAN des Handys gehen (suchen, steuern, WLAN-Update). Für USB und Bluetooth am PC das Jarvis-HUD öffnen.</div></div>'
+    : '<div class="am-card"><div class="hint mid">Gerade keine Brücke zu den Geräten. Am PC das Jarvis-HUD öffnen (Heimnetz, USB, Bluetooth) oder am Handy die Jarvis-App (Geräte im Hotspot/WLAN des Handys).</div></div>';
 
   /* ---------- Übersicht ---------- */
   function renderInfo(B, x) {

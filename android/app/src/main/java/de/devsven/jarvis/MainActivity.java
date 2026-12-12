@@ -747,7 +747,15 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 9; }
+        @JavascriptInterface public int api() { return 10; }
+        /** api 10: Handy als Brücke ins lokale Netz (Hotspot/WLAN) für ESP-Geräte. Antwort kommt über window.__lanDone(id, json). */
+        @JavascriptInterface public String lanNets() { return Lan.nets().toString(); }
+        @JavascriptInterface public void lan(String id, String action, String args) {
+            new Thread(() -> {
+                String r = Lan.run(action == null ? "" : action, args);
+                ui.post(() -> { if (web != null) web.evaluateJavascript("window.__lanDone&&window.__lanDone(" + org.json.JSONObject.quote(id) + "," + org.json.JSONObject.quote(r) + ")", null); });
+            }, "jarvis-lan").start();
+        }
         /** api 7: Zuhör-Modus läuft. Ist die App zu oder das Display aus, schreibt der Hintergrund-Dienst weiter mit. */
         @JavascriptInterface public void listenMode(boolean on) {
             ui.post(() -> {

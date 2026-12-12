@@ -17956,8 +17956,8 @@ def _pc_target(dev: str) -> str:
     return max(pcs, key=lambda kv: kv[1].get("seen", 0))[0]
 
 
-async def pc_call(dev: str, action: str, args: dict, timeout: float = 25.0) -> dict:
-    target = _pc_target(dev)
+async def pc_call(dev: str, action: str, args: dict, timeout: float = 25.0, target: str = "") -> dict:
+    target = target or _pc_target(dev)
     if not target:
         raise RuntimeError("Am PC läuft gerade kein Jarvis-HUD")
     cid = _secrets.token_hex(8)
@@ -17967,7 +17967,7 @@ async def pc_call(dev: str, action: str, args: dict, timeout: float = 25.0) -> d
     try:
         return await asyncio.wait_for(fut, timeout)
     except asyncio.TimeoutError:
-        raise RuntimeError("Der PC hat nicht rechtzeitig geantwortet") from None
+        raise RuntimeError("Das Handy hat nicht rechtzeitig geantwortet" if action.startswith("lan_") else "Der PC hat nicht rechtzeitig geantwortet") from None
     finally:
         _pc_waiters.pop(cid, None)
 
@@ -36065,11 +36065,24 @@ def _esp_port_open(ip: str, port: int, timeout: float = 0.4) -> bool:
         return False
 
 
-def _esp_probe(ip: str, hint: dict | None = None) -> dict | None:
-    """Was für ein ESP ist unter dieser Adresse? Tasmota, WLED, ESPEasy, ESPHome, Meshtastic/ThinkKira, sonstige."""
+_ESP_PROBE_PATHS = ("/cm?cmnd=Status%200", "/json/info", "/json/report", "/json", "/")
+
+
+def _esp_probe(ip: str, hint: dict | None = None, get=None) -> dict | None:
+    """Was für ein ESP ist unter dieser Adresse? Tasmota, WLED, ESPEasy, ESPHome, Meshtastic/ThinkKira, sonstige.
+    get(pfad) -> (status, bytes, headers): Abruf über eine andere Brücke (Handy); sonst direkt."""
     hint = hint or {}
-    base = f"http://{ip}"
-    j = _esp_json(base + "/cm?cmnd=Status%200")
+    if get is None:
+        def get(path):
+            return _esp_req(f"http://{ip}{path}", timeout=3)
+
+    def _pj(path):
+        try:
+            st, b, _h = get(path)
+            return _json.loads(b.decode("utf-8", "replace")) if st == 200 and b[:1] in (b"{", b"[") else None
+        except (OSError, ValueError, RuntimeError):
+            return None
+    j = _pj("/cm?cmnd=Status%200")
     if isinstance(j, dict) and ("Status" in j or "StatusFWR" in j):
         st, fw, net = j.get("Status") or {}, j.get("StatusFWR") or {}, j.get("StatusNET") or {}
         nm = st.get("DeviceName") or (st.get("FriendlyName") or [""])[0] or net.get("Hostname") or ip
@@ -36077,25 +36090,25 @@ def _esp_probe(ip: str, hint: dict | None = None) -> dict | None:
                 "hw": fw.get("Hardware", ""), "mac": net.get("Mac", ""),
                 "info": {"hostname": net.get("Hostname", ""), "rssi": (j.get("StatusSTS") or {}).get("Wifi", {}).get("RSSI"),
                          "uptime": (j.get("StatusSTS") or {}).get("Uptime", ""), "power": (j.get("StatusSTS") or {}).get("POWER", "")}}
-    j = _esp_json(base + "/json/info")
+    j = _pj("/json/info")
     if isinstance(j, dict) and "ver" in j and ("leds" in j or "arch" in j):
         return {"typ": "wled", "name": j.get("name") or ip, "adresse": ip, "version": str(j.get("ver", "")), "hw": j.get("arch", ""),
                 "mac": j.get("mac", ""), "info": {"arch": j.get("arch", ""), "leds": (j.get("leds") or {}).get("count"),
                                                     "rssi": (j.get("wifi") or {}).get("rssi"), "uptime": j.get("uptime")}}
-    j = _esp_json(base + "/json/report")
+    j = _pj("/json/report")
     if isinstance(j, dict) and isinstance(j.get("data"), dict) and ("airtime" in j["data"] or "radio" in j["data"] or "device" in j["data"]):
         d = j["data"]
         return {"typ": "meshtastic", "name": hint.get("name") or f"Meshtastic {ip}", "adresse": ip,
                 "info": {"akku": (d.get("power") or {}).get("battery_percent"), "rssi": (d.get("wifi") or {}).get("rssi"),
                          "neustarts": (d.get("device") or {}).get("reboot_counter"), "uptime": (d.get("airtime") or {}).get("seconds_since_boot")}}
-    j = _esp_json(base + "/json")
+    j = _pj("/json")
     if isinstance(j, dict) and isinstance(j.get("System"), dict) and ("Build" in j["System"] or "Unit Name" in j["System"]):
         s = j["System"]
         return {"typ": "espeasy", "name": s.get("Unit Name") or ip, "adresse": ip, "version": str(s.get("Git Build") or s.get("Build") or ""),
                 "hw": s.get("ESP Chip Model", ""), "mac": (j.get("WiFi") or {}).get("STA MAC", ""),
                 "info": {"rssi": (j.get("WiFi") or {}).get("RSSI"), "uptime": s.get("Uptime")}}
     try:
-        st, b, h = _esp_req(base + "/", timeout=3)
+        st, b, h = get("/")
         html = b[:60000].decode("utf-8", "replace")
     except (OSError, RuntimeError):
         st, html, h = 0, "", {}
@@ -36790,15 +36803,276 @@ async def local_esp_upload(request: Request):
 
 
 # ---------------- Server: Logik je Gerätetyp ----------------
-async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> dict:
+# ---------- Handy als Brücke ins lokale Netz (Hotspot/WLAN), wenn Sven unterwegs mit dem Handy arbeitet ----------
+_esp_phones: dict[str, dict] = {}       # Gerät -> {seen, netze: [{name, ip, netz, hotspot}]}
+_esp_ph_jobs: dict[str, dict] = {}       # Update-Aufträge übers Handy (laufen am Server, Upload macht das Handy)
+
+
+def _esp_phone_set(dev: str, netze) -> None:
+    ok = []
+    for n in (netze or [])[:8]:
+        if not isinstance(n, dict):
+            continue
+        try:
+            net = _ipaddress.ip_network(str(n.get("netz") or ""), strict=False)
+        except ValueError:
+            continue
+        if net.is_private and net.prefixlen >= 22:
+            ok.append({"name": str(n.get("name") or "")[:20], "ip": str(n.get("ip") or "")[:40], "netz": str(net), "hotspot": bool(n.get("hotspot"))})
+    _esp_phones[dev] = {"seen": time.time(), "netze": ok}
+
+
+def _esp_phone_list() -> list[str]:
+    """Handys mit offener Jarvis-App, die gerade ein lokales Netz haben (Hotspot zuerst)."""
+    now = time.time()
+    out = [(k, v) for k, v in _esp_phones.items() if now - v["seen"] < 45 and v["netze"]
+           and now - (_devices.get(k) or {}).get("seen", 0) < 20]
+    out.sort(key=lambda kv: (not any(n["hotspot"] for n in kv[1]["netze"]), -(_devices.get(kv[0]) or {}).get("seen", 0)))
+    res, nets = [], set()
+    for k, v in out:  # mehrere Handys im selben Netz: nur das zuletzt aktive
+        key = frozenset(n["netz"] for n in v["netze"])
+        if key not in nets:
+            nets.add(key)
+            res.append(k)
+    return res
+
+
+def _esp_phone_for(addr: str) -> str:
+    """Handy, in dessen Netz (Hotspot/WLAN) diese Adresse liegt."""
+    try:
+        ip = _ipaddress.ip_address(addr)
+    except ValueError:
+        return ""
+    for k in _esp_phone_list():
+        if any(ip in _ipaddress.ip_network(n["netz"]) for n in _esp_phones[k]["netze"]):
+            return k
+    return ""
+
+
+def _esp_addr_of(args: dict) -> str:
+    a = str(args.get("adresse") or "")
+    if not a and args.get("url"):
+        a = _urlparse_mod.urlparse(str(args["url"])).hostname or ""
+    return a
+
+
+async def _ph(phone: str, action: str, args: dict, timeout: float = 40) -> dict:
+    try:
+        r = await pc_call("", action, args, timeout, target=phone)
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from None
+    if not isinstance(r, dict):
+        raise ValueError("Leere Antwort vom Handy")
+    if r.get("fehler"):
+        raise ValueError(str(r["fehler"]))
+    return r
+
+
+def _ph_resp(r: dict) -> tuple[int, bytes, dict]:
+    if r.get("fehler") and not r.get("status"):
+        raise OSError(str(r["fehler"]))
+    return int(r.get("status") or 0), base64.b64decode(r.get("body_b64") or ""), r.get("headers") or {}
+
+
+async def _ph_probe_many(phone: str, ips: list[str], hints: dict | None = None) -> list[dict]:
+    """Alle Prüf-Adressen aller Kandidaten in einem Rutsch übers Handy holen, dann wie am PC auswerten."""
+    if not ips:
+        return []
+    reqs = [{"url": f"http://{ip}{p}", "timeout": 3} for ip in ips for p in _ESP_PROBE_PATHS]
+    r = await _ph(phone, "lan_http", {"anfragen": reqs}, 120)
+    ans = r.get("antworten") or []
+    found = []
+    for i, ip in enumerate(ips):
+        cache = {p: ans[i * len(_ESP_PROBE_PATHS) + k] if i * len(_ESP_PROBE_PATHS) + k < len(ans) else {"status": 0, "fehler": "fehlt"}
+                 for k, p in enumerate(_ESP_PROBE_PATHS)}
+        x = _esp_probe(ip, (hints or {}).get(ip) or {}, get=lambda p, c=cache: _ph_resp(c.get(p) or {"fehler": "fehlt"}))
+        if x:
+            found.append(x)
+    return found
+
+
+async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: list | None = None) -> dict:
+    """ThinkKira-Befehle (Port 287) übers Handy: Meshtastic-HTTP-API, Pakete baut der Server."""
+    mesh_pb2 = (await asyncio.to_thread(_esp_pip, "meshtastic.protobuf.mesh_pb2", "meshtastic"))
+    base = f"http://{host}/api/v1"
+    tr = mesh_pb2.ToRadio()
+    tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
+    r = await _ph(phone, "lan_radio", {"base": base, "put_b64": [base64.b64encode(tr.SerializeToString()).decode()], "drain_s": 8, "stop_leer": True}, 40)
+    my, meta, answers = 0, {}, []
+
+    def eat(frames):
+        nonlocal my
+        for f in frames or []:
+            fr = mesh_pb2.FromRadio()
+            try:
+                fr.ParseFromString(base64.b64decode(f))
+            except Exception:  # noqa: BLE001
+                continue
+            kind = fr.WhichOneof("payload_variant")
+            if kind == "my_info":
+                my = fr.my_info.my_node_num
+            elif kind == "metadata":
+                meta["firmware"] = fr.metadata.firmware_version
+            elif kind == "node_info" and my and fr.node_info.num == my:
+                meta.update(name=fr.node_info.user.long_name, kurz=fr.node_info.user.short_name, hw=_tk_hw_name(mesh_pb2, fr.node_info.user.hw_model))
+            elif kind == "packet" and fr.packet.decoded.portnum == TK_PORT:
+                answers.append(fr.packet.decoded.payload.decode("utf-8", "replace"))
+    eat(r.get("frames"))
+    if not my:
+        raise ValueError("Gerät antwortet nicht über die WLAN-Schnittstelle (übers Handy)")
+    puts = []
+    for port, c in [(TK_PORT, c.encode()) for c in cmds] + list(roh or []):
+        p = mesh_pb2.MeshPacket()
+        setattr(p, "to", my)
+        p.id = int.from_bytes(os.urandom(4), "little") & 0x7FFFFFFF
+        p.decoded.portnum = port
+        p.decoded.payload = c
+        t2 = mesh_pb2.ToRadio()
+        t2.packet.CopyFrom(p)
+        puts.append(base64.b64encode(t2.SerializeToString()).decode())
+    if puts:
+        r = await _ph(phone, "lan_radio", {"base": base, "put_b64": puts, "drain_s": wait, "stop_leer": False}, wait + 40)
+        eat(r.get("frames"))
+    if any(a.startswith("i|") for a in answers):
+        meta["thinkkira"] = True
+    return {"antworten": answers, "geraet": meta, "verbindung": "wlan", "ueber": "Handy"}
+
+
+async def _ph_scan(phone: str, args: dict) -> dict:
+    t0 = time.time()
+    nets = [n["netz"] for n in _esp_phones.get(phone, {}).get("netze", [])]
+    want = [str(n) for n in (args.get("netze") or [])]
+    if want:
+        nets = [n for n in want if any(_ipaddress.ip_network(n, strict=False).overlaps(_ipaddress.ip_network(m)) for m in nets)] or nets
+    k = await _ph(phone, "lan_knock", {"netze": nets, "ports": [80, 4403, 6053], "timeout_ms": 350}, 120)
+    offen = k.get("offen") or {}
+    own = {n["ip"] for n in _esp_phones.get(phone, {}).get("netze", [])}
+    ips = sorted((ip for ip in offen if ip not in own), key=lambda s: tuple(int(p) for p in s.split(".")))[:64]
+    found = await _ph_probe_many(phone, ips)
+    for r in found:
+        if 4403 in (offen.get(r["adresse"]) or []) and r["typ"] in ("esp", "meshtastic"):
+            r["typ"] = "meshtastic"
+        r["ueber"] = "Handy"
+    for r in [x for x in found if x["typ"] == "meshtastic"][:6]:
+        try:
+            _tk_apply_info(r, await _ph_tk_cmd(phone, r["adresse"], ["info"], 4))
+        except Exception:  # noqa: BLE001
+            pass
+    return {"geraete": found, "netze": nets, "ms": int((time.time() - t0) * 1000), "geprueft": k.get("geprueft", 0), "ueber": "Handy"}
+
+
+def _ph_job_start(titel: str, coro) -> dict:
+    jid = "h" + _secrets.token_hex(5)
+    job = {"id": jid, "titel": titel, "t": time.time(), "fertig": False, "ok": None, "prozent": 10, "log": "", "meldung": ""}
+    _esp_ph_jobs[jid] = job
+
+    async def run():
+        try:
+            job["meldung"] = await coro or "fertig"
+            job["ok"], job["prozent"] = True, 100
+        except Exception as exc:  # noqa: BLE001
+            job["ok"], job["meldung"] = False, str(exc)[:400]
+        job["fertig"] = True
+    asyncio.get_running_loop().create_task(run())
+    return {"job": jid, "meldung": f"{titel} läuft (übers Handy) …"}
+
+
+async def _ph_ota(phone: str, args: dict) -> dict:
+    ip, typ = str(args.get("adresse") or ""), str(args.get("typ") or "esp")
+    url = str(args.get("url") or "")
+    if not url.startswith("https://"):
+        raise ValueError("Übers Handy geht ein Update nur mit einer Firmware aus dem Internet (Adresse), nicht mit einer Datei vom PC.")
+    path, field = _ESP_OTA_PATH.get(typ, ("/update", "update"))
+    hd = {}
+    if args.get("benutzer") or args.get("passwort"):
+        hd["Authorization"] = "Basic " + base64.b64encode(f"{args.get('benutzer') or 'admin'}:{args.get('passwort') or ''}".encode()).decode()
+
+    async def work():
+        r = await _ph(phone, "lan_upload", {"quelle": url, "ziel": f"http://{ip}{path}", "feld": field, "dateiname": url.rsplit("/", 1)[-1][:80],
+                                            "headers": hd, "vorher": [f"http://{ip}/up?u2=1"] if typ == "tasmota" else []}, 290)
+        st, txt = int(r.get("status") or 0), str(r.get("text") or "")
+        if st >= 400 or _re.search(r"fail|error|fehler", txt, _re.I) and not _re.search(r"success|erfolg|ok\b", txt, _re.I):
+            raise RuntimeError(f"Das Gerät hat das Update abgelehnt (HTTP {st}). Passt die Datei zum Chip?")
+        return "Update übertragen, das Gerät startet neu."
+    return _ph_job_start(f"Update {args.get('name') or ip}", work())
+
+
+async def _esp_phone_do(phone: str, action: str, args: dict) -> dict:
+    """Dieselben Aufträge wie am PC, aber übers Handy (nur WLAN/Hotspot)."""
+    if action == "esp_scan":
+        return await _ph_scan(phone, args)
+    if action == "esp_probe":
+        ip = str(args.get("adresse") or "").strip()
+        r = (await _ph_probe_many(phone, [ip]) or [None])[0]
+        if r and r["typ"] in ("meshtastic", "esp"):
+            try:
+                _tk_apply_info(r, await _ph_tk_cmd(phone, ip, ["info"], 4))
+            except Exception:  # noqa: BLE001
+                pass
+        return {"geraet": r} if r else {"fehler": "Unter dieser Adresse antwortet kein bekanntes ESP-Gerät (übers Handy geprüft)."}
+    if action == "esp_http":
+        body = args.get("body")
+        data = (_json.dumps(body).encode() if isinstance(body, (dict, list)) else str(body).encode()) if body is not None else None
+        hd = {"Content-Type": "application/json"} if isinstance(body, (dict, list)) else {}
+        if args.get("passwort") or args.get("benutzer"):
+            hd["Authorization"] = "Basic " + base64.b64encode(f"{args.get('benutzer') or 'admin'}:{args.get('passwort') or ''}".encode()).decode()
+        q = {"url": str(args.get("url") or ""), "methode": str(args.get("methode") or ("POST" if data is not None else "GET")),
+             "headers": hd, "timeout": float(args.get("timeout") or 6)}
+        if data is not None:
+            q["body_b64"] = base64.b64encode(data).decode()
+        a = ((await _ph(phone, "lan_http", {"anfragen": [q]}, q["timeout"] + 20)).get("antworten") or [{}])[0]
+        try:
+            st, b, _h = _ph_resp(a)
+        except OSError as exc:
+            raise ValueError(f"Übers Handy nicht erreichbar: {exc}") from None
+        txt = b.decode("utf-8", "replace")
+        out = {"status": st, "text": txt[:20000], "ueber": "Handy"}
+        if txt[:1] in "{[":
+            try:
+                out["json"] = _json.loads(txt)
+            except ValueError:
+                pass
+        return out
+    if action == "esp_ota":
+        return await _ph_ota(phone, args)
+    if action == "tk_cmd":
+        if str(args.get("verbindung") or "wlan") != "wlan":
+            raise ValueError("Über das Handy geht nur WLAN/Hotspot. Für USB oder Bluetooth bitte das Jarvis-HUD am PC öffnen.")
+        cmds = [str(c)[:200] for c in (args.get("befehle") or ([args["befehl"]] if args.get("befehl") else [])) if str(c).strip()]
+        return await _ph_tk_cmd(phone, str(args.get("adresse") or ""), cmds, max(1.0, min(30.0, float(args.get("warten") or 3))))
+    if action == "tk_cfg":
+        sub = str(args.get("aktion") or "lesen")
+        if str(args.get("verbindung") or "wlan") == "wlan" and sub == "neustart":
+            admin_pb2 = await asyncio.to_thread(_esp_pip, "meshtastic.protobuf.admin_pb2", "meshtastic")
+            am = admin_pb2.AdminMessage()
+            am.reboot_seconds = 2
+            r = await _ph_tk_cmd(phone, str(args.get("adresse") or ""), [], 2, roh=[(6, am.SerializeToString())])  # 6 = ADMIN_APP
+            return {**r, "meldung": "Neustart geschickt (übers Handy)."}
+        raise ValueError("Diese Einstellung geht übers Handy nicht. Bitte das Jarvis-HUD am PC öffnen (dort geht alles).")
+    raise ValueError("Das geht nur am PC (USB oder Bluetooth). Bitte das Jarvis-HUD am PC öffnen.")
+
+
+def _esp_merge_scans(rs: list[dict]) -> dict:
+    out = {"geraete": [], "netze": [], "ms": 0, "geprueft": 0, "handy": False, "pc": False}
+    seen = set()
+    for r in rs:
+        out["handy" if r.get("ueber") == "Handy" else "pc"] = True
+        for g in r.get("geraete") or []:
+            if g.get("adresse") in seen:
+                continue
+            seen.add(g.get("adresse"))
+            out["geraete"].append(g)
+        out["netze"] += [n for n in r.get("netze") or [] if n not in out["netze"]]
+        out["ms"] = max(out["ms"], r.get("ms") or 0)
+        out["geprueft"] += r.get("geprueft") or 0
+    return out
+
+
+async def _esp_pc_only(dev: str, action: str, args: dict, timeout: float) -> dict:
     try:
         r = await pc_call(dev, action, args, timeout)
     except RuntimeError as exc:
-        msg = str(exc)
-        if "kein Jarvis-HUD" in msg:
-            msg = ("Für Geräte im Heimnetz, per USB oder Bluetooth brauche ich den PC: Bitte am PC das Jarvis-HUD öffnen "
-                   "(der PC ist meine Brücke ins Heimnetz).")
-        raise ValueError(msg) from None
+        raise ValueError(str(exc)) from None
     if not isinstance(r, dict):
         raise ValueError("Leere Antwort vom PC")
     if r.get("fehler"):
@@ -36806,8 +37080,40 @@ async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> d
     return r
 
 
+async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> dict:
+    """Auftrag an die passende Brücke: PC (Heimnetz, USB, Bluetooth) oder Handy (Hotspot/WLAN, wenn die App offen ist)."""
+    if action == "esp_job" and str(args.get("job") or "").startswith("h"):
+        j = _esp_ph_jobs.get(str(args["job"]))
+        if not j:
+            raise ValueError("Kein solcher Auftrag")
+        return dict(j)
+    pc, phones = bool(_pc_target(dev)), _esp_phone_list()
+    if action == "esp_scan":
+        jobs = ([_esp_pc_only(dev, action, args, timeout)] if pc else []) + [asyncio.wait_for(_esp_phone_do(p, action, args), 150) for p in phones[:3]]
+        if not jobs:
+            raise ValueError("Für die Suche brauche ich den PC oder das Handy: Bitte am PC das Jarvis-HUD öffnen "
+                             "oder am Handy die Jarvis-App (Hotspot oder WLAN mit den Geräten).")
+        rs = await asyncio.gather(*jobs, return_exceptions=True)
+        ok = [r for r in rs if isinstance(r, dict)]
+        if not ok:
+            raise ValueError(str(rs[0]))
+        return _esp_merge_scans(ok)
+    usbbt = action.startswith(("esp_usb", "tk_ble")) or (action in ("tk_cmd", "tk_cfg") and str(args.get("verbindung") or "wlan") != "wlan")
+    phone = "" if usbbt else _esp_phone_for(_esp_addr_of(args))
+    if not phone and not pc and not usbbt and phones:
+        phone = phones[0]
+    if phone:
+        return await asyncio.wait_for(_esp_phone_do(phone, action, args), timeout + 60)
+    if not pc and usbbt:
+        raise ValueError("USB und Bluetooth gehen nur über den PC: Bitte am PC das Jarvis-HUD öffnen.")
+    if not pc:
+        raise ValueError("Für Geräte im Heimnetz, per USB oder Bluetooth brauche ich den PC: Bitte am PC das Jarvis-HUD öffnen "
+                         "(der PC ist meine Brücke ins Heimnetz). Unterwegs geht es auch übers Handy: Jarvis-App öffnen, Hotspot mit den Geräten an.")
+    return await _esp_pc_only(dev, action, args, timeout)
+
+
 def _esp_pc_online() -> bool:
-    return bool(_pc_target(""))
+    return bool(_pc_target("")) or bool(_esp_phone_list())
 
 
 async def _esp_http(dev: str, x: dict, path: str, body=None, methode: str = "", timeout: float = 6) -> dict:
@@ -37138,7 +37444,8 @@ async def esp_scan(dev: str, netze: list | None = None) -> dict:
     _esp_scan_state.update(laeuft=False, t=time.time(), neu=len(neu), netze=r.get("netze") or [])
     _esp_learn()
     names = ", ".join(f"{x['name']} ({TK_MODELS[x['modell']]['name'] if x.get('modell') else ESP_TYPES.get(x['typ'], 'ESP')})" for x in found[:15])
-    msg = (f"Im Heimnetz ({', '.join(r.get('netze') or []) or '?'}) gefunden: {len(found)} Gerät(e)" + (f", davon {len(neu)} neu" if neu else "")
+    wo = "Im Netz" if r.get("handy") and r.get("pc") else "Im Handy-Netz" if r.get("handy") else "Im Heimnetz"
+    msg = (f"{wo} ({', '.join(r.get('netze') or []) or '?'}) gefunden: {len(found)} Gerät(e)" + (f", davon {len(neu)} neu" if neu else "")
            + (f": {names}." if found else ". Keine ESP-Geräte im WLAN entdeckt."))
     return {"meldung": msg, "neu": len(neu), "gefunden": [x["id"] for x in found], "ms": r.get("ms")}
 
@@ -37147,7 +37454,7 @@ async def esp_scan(dev: str, netze: list | None = None) -> dict:
 @app.get("/j/esp")
 async def esp_get():
     lst = _esp_list()
-    return JSONResponse({"geraete": [_esp_public(x) for x in lst], "pc": _esp_pc_online(), "ha": _ha_ready(),
+    return JSONResponse({"geraete": [_esp_public(x) for x in lst], "pc": bool(_pc_target("")), "handy": [{"netze": _esp_phones[k]["netze"], "name": (_devices.get(k) or {}).get("name", "")} for k in _esp_phone_list()], "ha": _ha_ready(),
                          "suche": {k: v for k, v in _esp_scan_state.items()},
                          "modelle": {k: {"name": v["name"], "geraet": v["geraet"], "repo": v["repo"], "seiten": list(v["pages"]),
                                          "neueste": (_tk_latest.get(k) or (0, ""))[1]} for k, v in TK_MODELS.items()},
@@ -37162,6 +37469,9 @@ async def esp_post(request: Request):
         return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
     dev = request.headers.get("x-jarvis-device", "") or "hud"
     a = str(d.get("aktion") or "")
+    if a == "bruecke":  # Jarvis-App am Handy meldet ihre lokalen Netze (Hotspot/WLAN)
+        _esp_phone_set(_device_id(request), d.get("netze"))
+        return JSONResponse({"ok": True})
     try:
         if a == "speichern":
             g = d.get("geraet") or {}
@@ -37366,7 +37676,7 @@ async def esp_nl(text: str, dev: str):
     if _R_ESP_LIST.search(low) and lst:
         if "wie geht" in low:
             if not _esp_pc_online():
-                return ("Für den Live-Stand brauche ich den PC als Brücke ins Heimnetz: bitte dort das Jarvis-HUD öffnen. "
+                return ("Für den Live-Stand brauche ich eine Brücke zu den Geräten: am PC das Jarvis-HUD oder am Handy die Jarvis-App öffnen. "
                         + (await TOOLS["geraete_liste"]["fn"]({}, {"dev": dev}))["meldung"])
             outs = []
             for x in lst[:8]:
