@@ -6291,7 +6291,7 @@ _MAIL_DO = _re.compile(r"\b(wichtig\w*|priorit\w*|label\w*|sortier\w*|kategor\w*
 
 
 async def _mail_intent(text: str, low: str, dev: str) -> dict | None:
-    if not _re.search(r"\b(e-?mails?|mails?|posteingang|nachrichten im postfach|postf(?:a|ä)ch(?:er)?)\b", low):
+    if not _re.search(r"\b(e-?mails?|mails?|posteingang|nachrichten im postfach|postf(?:a|ä)ch(?:er|ern|s)?)\b", low):
         return None
     if not _gmail_ready():
         return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Verbindungen, E-Mail-Konten."}
@@ -39068,7 +39068,7 @@ _mail_intent_org_clean = _mail_intent
 
 
 async def _mail_intent(text: str, low: str, dev: str) -> dict | None:  # noqa: F811 - „Räum meine Postfächer auf“ startet den Gedanken
-    if _re.search(r"\b(e-?mails?|mails?|posteingang|postf(?:a|ä)ch(?:er)?|mailbox\w*)\b", low) and _MAIL_CLEAN_RX.search(low) \
+    if _re.search(r"\b(e-?mails?|mails?|posteingang|postf(?:a|ä)ch(?:er|ern|s)?|mailbox\w*)\b", low) and _MAIL_CLEAN_RX.search(low) \
             and not _re.search(r"\b(regel\w*|wie|was heißt|was heisst|erklär\w*|soll ich)\b", low):
         if not _gmail_ready():
             return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Verbindungen, E-Mail-Konten."}
@@ -39128,6 +39128,201 @@ _AGENT2_SYS = _AGENT2_SYS.replace(
     "Sortieren/Labels/Prioritäten: mail_sortieren, mail_einordnen, mail_regeln.\n",
     "Sortieren/Labels/Prioritäten: mail_sortieren (nur neue), mail_einordnen, mail_regeln.\n"
     "  Postfach aufräumen, Ordnung machen, ausmisten, alles einsortieren: mail_aufraeumen (läuft als Gedanke, sag nur, dass es läuft).\n")
+
+
+# ---------------- Postfächer leeren (ganze Ordner auf einmal, eine Rückfrage, läuft als Gedanke) ----------------
+# „Lösche alles in den devsven-Postfächern samt Ordnern“: EINE Rückfrage für den ganzen Auftrag, dann im Hintergrund je Konto
+# alle Mails jedes Ordners mit einem Befehl (UID 1:*) in den Papierkorb, eigene Ordner löschen, auf Wunsch Papierkorb endgültig leeren.
+# Nie Mail für Mail und nie mit Rückfrage je Mail.
+_mail_wipe_run: dict = {"task": None, "konten": []}
+
+
+def _mail_wipe_pick(fs: list[dict], which: list[str]) -> list[dict]:
+    if not which or any(w in ("alle", "alles", "*", "") for w in which):
+        return fs
+    out = []
+    for f in fs:
+        last = (f["name"].split(f["delim"])[-1] if f["delim"] else f["name"]).lower()
+        for w in which:
+            w = w.lower().strip()
+            sp = _MAIL_FOLDER_WORDS.get(w)
+            if (sp == "INBOX" and f["raw"].upper() == "INBOX") or (sp and sp.startswith("@") and f["special"] == sp[1:]) \
+                    or w in (f["name"].lower(), last):
+                out.append(f)
+                break
+    return out
+
+
+def _mail_wipe_sync(acc: dict, which: list[str], drop_folders: bool, final: bool) -> dict:
+    res = {"konto": acc["address"], "mails": 0, "ordner": [], "geloescht": [], "endgueltig": 0, "probleme": []}
+    with _imap_s(acc) as m:
+        fs = _mail_folders_sync(m, acc, force=True)
+        trash = _mail_special_sync(m, acc, "trash", create=True)
+        gmail = acc["provider"] == "gmail"
+        targets = [f for f in _mail_wipe_pick(fs, which) if f["raw"] != trash
+                   and not (gmail and f["special"] in ("archive", "all"))]  # Gmail „Alle Nachrichten“: geht über die Labels mit
+        if gmail and (not which or "alle" in which):
+            targets += [f for f in fs if f["special"] == "archive"]  # zuletzt, fängt alles ohne Label
+        for f in targets:
+            try:
+                typ, data = m.select(_mq(f["raw"]))
+                if typ != "OK":
+                    continue
+                n = int((data or [b"0"])[0] or 0)
+                if n:
+                    _mail_uid_move(m, acc, "1:*", trash)
+                    res["mails"] += n
+                    res["ordner"].append(f"{f['name']} ({n})")
+                    _bg_log(f"{acc['address']}: {f['name']} – {n} Mails in den Papierkorb")
+            except Exception as exc:  # noqa: BLE001
+                res["probleme"].append(f"{f['name']}: {str(exc)[:120]}")
+        try:
+            m.select("INBOX")
+        except Exception:  # noqa: BLE001
+            pass
+        if drop_folders:
+            own = [f for f in targets if not f["special"] and f["raw"].upper() != "INBOX"]
+            for f in sorted(own, key=lambda x: -x["raw"].count(x["delim"] or "/")):  # Unterordner zuerst
+                try:
+                    typ, data = m.delete(_mq(f["raw"]))
+                    if typ == "OK":
+                        res["geloescht"].append(f["name"])
+                    else:
+                        res["probleme"].append(f"Ordner {f['name']}: {(data[0] or b'').decode('utf-8', 'replace')[:100]}")
+                except Exception as exc:  # noqa: BLE001
+                    res["probleme"].append(f"Ordner {f['name']}: {str(exc)[:100]}")
+        if final:
+            try:
+                typ, data = m.select(_mq(trash))
+                n = int((data or [b"0"])[0] or 0)
+                if n:
+                    m.uid("STORE", "1:*", "+FLAGS", "(\\Deleted)")
+                    m.expunge()
+                res["endgueltig"] = n
+            except Exception as exc:  # noqa: BLE001
+                res["probleme"].append(f"Papierkorb leeren: {str(exc)[:120]}")
+    _mail_folder_cache.pop(acc["id"], None)
+    _mail_acc_cache.pop(acc["id"], None)
+    return res
+
+
+async def mail_wipe(konto, which: list[str], drop_folders: bool, final: bool) -> dict:
+    accs = _mail_accs_arg(konto)
+    out = []
+    for i, a in enumerate(accs, 1):
+        _bg_step(i)
+        bg_note(f"{a['address']}: leere die Ordner …")
+        try:
+            r = await asyncio.to_thread(_mail_wipe_sync, a, which, drop_folders, final)
+        except Exception as exc:  # noqa: BLE001
+            r = {"konto": a["address"], "mails": 0, "ordner": [], "geloescht": [], "endgueltig": 0, "probleme": [str(exc)[:200]]}
+        bg_note(f"{a['address']}: {r['mails']} Mails in den Papierkorb, {len(r['geloescht'])} Ordner gelöscht"
+                + (f", {r['endgueltig']} endgültig gelöscht" if final else ""))
+        out.append(r)
+    _bg_step(len(accs) + 1)
+    _mail_cache["t"] = 0.0
+    parts = []
+    for r in out:
+        s = f"{r['konto']}: {r['mails']} Mails " + ("gelöscht" if final else "in den Papierkorb")
+        if r["geloescht"]:
+            s += f", {len(r['geloescht'])} Ordner gelöscht ({', '.join(r['geloescht'][:8])})"
+        if r["probleme"]:
+            s += ". Nicht geklappt: " + "; ".join(r["probleme"][:3])
+        parts.append(s)
+    say = "Postfächer geleert. " + ". ".join(parts) + "."
+    if not final and any(r["mails"] for r in out):
+        say += " Alles liegt noch im Papierkorb. Endgültig weg: „Leere den Papierkorb bei devsven“."
+    for r in out:
+        if r["mails"] or r["geloescht"]:
+            fact_add(f"Postfach {r['konto']} am {_dt.datetime.now(_tz()).strftime('%d.%m.%Y')} geleert: {r['mails']} Mails "
+                     + ("endgültig gelöscht" if final else "in den Papierkorb") + (f", Ordner gelöscht: {', '.join(r['geloescht'])}" if r["geloescht"] else ""),
+                     "mail", "E-Mail leeren", f"mailwipe:{r['konto']}:{time.time():.0f}", "ok")
+    announce(say[:600], "info", push_too=True, source="Mail")
+    return {"say": say, "konten": out}
+
+
+def _mail_wipe_args(a: dict) -> tuple[list[str], bool, bool]:
+    which = [x.strip() for x in _re.split(r"[,;]", str(a.get("ordner") or "alle")) if x.strip()] or ["alle"]
+    yes = lambda v, d: d if str(v or "").strip() == "" else str(v).strip().lower() in ("ja", "true", "1", "an")  # noqa: E731
+    final = yes(a.get("endgueltig"), False)
+    only_trash = [w.lower() for w in which] in (["papierkorb"], ["trash"], ["gelöscht"], ["geloescht"])
+    return (["__keine__"] if only_trash else which), (False if only_trash else yes(a.get("ordner_loeschen"), True)), (True if only_trash else final)
+
+
+def _mail_wipe_ask(a: dict) -> str:
+    try:
+        names = ", ".join(x["address"] for x in _mail_accs_arg(a.get("konto")))
+    except Exception:  # noqa: BLE001
+        names = str(a.get("konto") or "allen Konten")
+    which, drop, final = _mail_wipe_args(a)
+    if which == ["__keine__"]:
+        return f"den Papierkorb in {names} endgültig leeren (lässt sich nicht rückgängig machen)"
+    what = "alle Mails aller Ordner" if "alle" in [w.lower() for w in which] else "alle Mails in " + ", ".join(which)
+    return (f"{what} in {names} " + ("endgültig löschen" if final else "in den Papierkorb legen")
+            + (" und die eigenen Ordner löschen" if drop else "")
+            + (" (lässt sich nicht rückgängig machen" if final else " (") + ("; " if final else "") + "läuft im Hintergrund, keine weiteren Rückfragen)")
+
+
+@_tool("mail_alles_loeschen", "Ganze Postfächer/Ordner auf einmal leeren (statt Mail für Mail): alle Mails der gewählten Ordner in den "
+       "Papierkorb, eigene Ordner samt Inhalt löschen, auf Wunsch Papierkorb endgültig leeren. EINE Rückfrage für alles, läuft dann "
+       "als Gedanke. Für „lösche alles in …“, „leere das Postfach“, „lösch alle Ordner“, „leere den Papierkorb“ (ordner=papierkorb).",
+       {"konto": ("text", False, "Konto/Gruppe/Domain (z. B. devsven); leer = alle"),
+        "ordner": ("text", False, "alle (Standard) oder Ordnernamen mit Komma, papierkorb = nur Papierkorb endgültig leeren"),
+        "ordner_loeschen": ("text", False, "ja (Standard) = eigene Ordner danach löschen"),
+        "endgueltig": ("text", False, "ja = danach Papierkorb endgültig leeren; Standard nein")},
+       "kritisch", group="E-Mail")
+async def _t_mail_alles_loeschen(a, ctx):
+    accs = _mail_accs_arg(a.get("konto"))
+    t = _mail_wipe_run.get("task")
+    if t and not t.done():
+        return {"hinweis": "Ich leere schon die Postfächer (" + ", ".join(_mail_wipe_run["konten"]) + "). Fortschritt unter „Gedanken“."}
+    which, drop, final = _mail_wipe_args(a)
+    names = [x["address"] for x in accs]
+    k = ",".join(x["id"] for x in accs)
+    title = ("Papierkorb leeren: " if which == ["__keine__"] else "Postfächer leeren: ") + ", ".join(names)[:200]
+
+    async def run():
+        try:
+            return await bg_run(title, lambda: mail_wipe(k, which, drop, final), steps=[f"Leeren: {n}"[:60] for n in names] + ["Ergebnis melden"],
+                                keep=True, info="Alle Mails der gewählten Ordner kommen mit einem Befehl je Ordner in den Papierkorb, "
+                                                "eigene Ordner werden gelöscht. Endgültig gelöscht wird nur auf ausdrücklichen Wunsch.",
+                                summary=lambda r: (r or {}).get("say", ""))
+        except Exception as exc:  # noqa: BLE001
+            announce(f"Postfächer leeren hat nicht geklappt: {exc}"[:300], "warn", source="Mail")
+    _mail_wipe_run.update(task=asyncio.create_task(run()), konten=names)
+    return {"gestartet": True, "konten": names,
+            "hinweis": f"Läuft im Hintergrund als Gedanke ({', '.join(names)}). Ich melde mich mit dem Ergebnis. Keine weiteren Rückfragen nötig."}
+
+
+TOOLS["mail_alles_loeschen"]["ask"] = _mail_wipe_ask
+
+_MAIL_WIPE_RX = _re.compile(r"\b(lösch\w*|loesch\w*|leer\w*|entfern\w*|plattmach\w*|wipe)\b")
+_MAIL_WIPE_ALL = _re.compile(r"\b(alles|alle (?:mails|e-mails|ordner|nachrichten)|komplett\w*|sämtlich\w*|saemtlich\w*|ganz\w*|samt|"
+                             r"inklusive|inkl|papierkorb)\b")
+_mail_intent_org_wipe = _mail_intent
+
+
+async def _mail_intent(text: str, low: str, dev: str) -> dict | None:  # noqa: F811 - „Lösche alles in den devsven-Postfächern“
+    if _re.search(r"\b(e-?mails?|mails?|posteingang|postf(?:a|ä)ch(?:er|ern|s)?|mailbox\w*|papierkorb)\b", low) and _MAIL_WIPE_RX.search(low) \
+            and _MAIL_WIPE_ALL.search(low) and not _re.search(r"\b(wie|warum|kann man|regel\w*|von|vom|älter\w*|aelter\w*|seit|bis)\b", low) \
+            and not _re.search(r"\b(die|diese|der|dem) (?:mail|e-mail|nachricht)\b", low) and _gmail_ready():
+        accs = _mail_accs_in_text(low)
+        only_trash = bool(_re.search(r"\bpapierkorb\b", low)) and not _re.search(r"\b(alles|alle mails|ordner|postf)", low)
+        args = {"konto": ",".join(a["id"] for a in accs) if accs else "",
+                "ordner": "papierkorb" if only_trash else "alle",
+                "ordner_loeschen": "nein" if _re.search(r"\bordner\b.{0,25}\b(behalt|lass|nicht)", low) else "ja",
+                "endgueltig": "ja" if _re.search(r"\b(endgültig|endgueltig|für immer|unwiderruflich|papierkorb (?:auch|gleich|mit))\b", low) else "nein"}
+        ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+        return _ask_tool(dev, "mail_alles_loeschen", args, ctx,
+                         f"Läuft, {USER_TITLE}. Ich leere die Postfächer im Hintergrund und melde mich mit dem Ergebnis (Fortschritt unter „Gedanken“).")
+    return await _mail_intent_org_wipe(text, low, dev)
+
+
+_AGENT2_SYS = _AGENT2_SYS.replace(
+    "  Postfach aufräumen, Ordnung machen, ausmisten, alles einsortieren: mail_aufraeumen (läuft als Gedanke, sag nur, dass es läuft).\n",
+    "  Postfach aufräumen, Ordnung machen, ausmisten, alles einsortieren: mail_aufraeumen (läuft als Gedanke, sag nur, dass es läuft).\n"
+    "  Viele Mails oder ganze Ordner/Postfächer löschen: immer mail_alles_loeschen (ein Aufruf, eine Rückfrage), nie mail_papierkorb\n"
+    "  Mail für Mail. Nach dem „Ja“ des Nutzers nicht noch einmal fragen.\n")
 
 
 # =====================================================================
