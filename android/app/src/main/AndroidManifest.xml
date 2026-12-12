@@ -90,6 +90,18 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Fernsteuerung: dieses Handy von anderen Geräten im Jarvis-Netz steuern (Bedienungshilfe, einmal einschalten) -->
+        <service
+            android:name=".FernService"
+            android:exported="true"
+            android:label="@string/fern_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/fern_accessibility" />
+        </service>
+
         <!-- Wear-OS-Uhr: Fragen von der Uhr an den Jarvis-Server weiterreichen -->
         <service android:name=".UhrDienst" android:exported="true">
             <intent-filter>

@@ -27,4 +27,6 @@
     <string name="w_rootsrv_desc">Deine Root-Server: online, CPU, RAM, Platte</string>
     <string name="w_antwort">Jarvis-Antwort</string>
     <string name="w_antwort_desc">Letzte Antwort, Sprechen und Tippen</string>
+    <string name="fern_name">Jarvis Fernsteuerung</string>
+    <string name="fern_desc">Erlaubt deinen eigenen Geräten im Jarvis-Netz (PC, anderes Handy, Raspberry Pi), dieses Handy fernzusteuern: Bildschirm sehen, tippen, wischen, Text eingeben. Nur über deinen eigenen Jarvis-Server mit deiner Anmeldung. Auf dem Handy erscheint ein Hinweis, solange gesteuert wird.</string>
 </resources>
