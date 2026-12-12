@@ -93,8 +93,8 @@ if [ -n "$need" ]; then
   fi
   python3 -c 'import venv, ensurepip' 2>/dev/null || fail "Python 3 mit venv fehlt. Bitte installieren (z. B. sudo apt install python3-venv) und nochmal starten."
 fi
-PYOK="$(python3 -c 'import sys; print(int((3,10) <= sys.version_info[:2] <= (3,13)))')"
-[ "$PYOK" = 1 ] || fail "Python $(python3 -V 2>&1) wird nicht unterstuetzt (3.10 bis 3.13 noetig)."
+PYOK="$(python3 -c 'import sys; print(int((3,10) <= sys.version_info[:2] <= (3,14)))')"
+[ "$PYOK" = 1 ] || fail "Python $(python3 -V 2>&1) wird nicht unterstuetzt (3.10 bis 3.14 noetig)."
 info "$(python3 -V 2>&1), $(uname -m)"
 
 # ------------------------------------------------------------------ 2) Server
