@@ -1193,7 +1193,13 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   kein Ton und kein Alarm-Licht.
 - **Home Assistant:** Adresse, unter der Home Assistant von außen erreichbar ist (z. B. Home Assistant Cloud), und ein
   langlebiges Zugriffstoken. Dazu wählbar: Geräte für die Kachel, Push-Dienst der Handy-App, Licht, das bei Alarm blinkt.
-- **Gmail:** Adresse und App-Passwort (braucht die Bestätigung in zwei Schritten). Jarvis liest, ohne etwas als gelesen zu markieren.
+- **E-Mail-Konten:** beliebig viele Postfächer (z. B. alle Adressen von devsven.de, Gmail, GMX, WEB.DE, IONOS, Telekom, eigene Server).
+  „+ Konto hinzufügen“, Adresse und Passwort eintragen. Anbieter und Server erkennt Jarvis selbst (bekannte Anbieter, Mailserver der Domain,
+  Thunderbird-Autoconfig; devsven.de liegt bei STRATO: `imap.strato.de` 993 und `smtp.strato.de` 465). Je Konto: Anzeigename, Gruppe
+  (z. B. „devsven“ für alle Adressen der Seite), weitere Absender-Adressen (Aliase), Name im Absender, Signatur, Farbe, Standardkonto und
+  Schalter für Mail-Wächter, Melden, Lernen und Ablage im Ordner „Gesendet“. „Testen“ prüft Empfangen und Senden und findet die Sonderordner.
+  Gmail braucht ein App-Passwort (Bestätigung in zwei Schritten). Eine frühere Gmail-Verbindung übernimmt Jarvis beim Start als Konto „Gmail“.
+  Passwörter liegen nur auf dem Server (`jarvis/data/secrets.json`), das HUD zeigt sie nie an.
 - **Google Kalender:** eigener Zugang über die Google Cloud Console (Client-ID und Clientschlüssel, Typ „Desktop-App“), dann
   „Mit Google verbinden…“. Die App in der Console auf „In Produktion“ stellen, sonst endet die Anmeldung nach 7 Tagen.
 - **GitHub:** Zugriffstoken und die Repositories. Für Merge und Aktualisieren per Sprache braucht das Token Schreibrechte
@@ -1203,7 +1209,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 - **Nachrichten:** RSS-Quellen (leer = Tagesschau und heise), Themen mit Stichwörtern, Websuche an oder aus, Morgen-Briefing.
 - **Gedächtnis und Lernen:** aus Gesprächen lernen (extern, lokal oder aus), Gelerntes sofort übernehmen oder erst prüfen,
   Wissen in Gespräche einbringen, Tagebuch, Suche nach Bedeutung (Gemini, OpenAI oder lokal), lokales Bild-Modell.
-- **Mail-Wächter:** neue Mails alle 5 Minuten prüfen (an oder aus).
+- **Mail-Wächter:** neue Mails aller Konten alle 5 Minuten prüfen (an oder aus, je Konto abschaltbar).
 - **Home Assistant: Aufgabenliste und Automationen:** To-do-Liste (`todo.…`) zum Abgleich, Automations-Vorschläge an oder aus.
   Zum Anlegen von Automationen braucht das Token Administrator-Rechte.
 - **Kalender aus Home Assistant:** welche HA-Kalender Jarvis liest (leer = alle) und wohin neue Termine gehen (leer = automatisch).
@@ -1240,7 +1246,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Rückfragen | Alles, was etwas verändert (Mail senden, Termin eintragen, Schloss, Tor, Heizung), fragt Jarvis vorher. Antwort per Sprache („Ja“, „Nein“) oder mit den Knöpfen unten |
 | Home Assistant | „Schalte das Wohnzimmerlicht an“, „Mach die Kaffeemaschine aus“, „Wie warm ist es im Büro?“, „Schließ die Haustür ab“ (mit Rückfrage). Kachel mit den gewählten Geräten zum Antippen. Bei Alarm Orange oder Rot blinkt das gewählte Licht |
 | Notizen und Aufgaben | „Notiere: …“, „Neue Aufgabe: Steuer machen bis Freitag“, „Welche Aufgaben habe ich?“, „Steuer machen ist erledigt“. Aufgaben mit Fälligkeit erinnern zur fälligen Zeit |
-| Mails | Kachel mit dem Posteingang, Mail öffnen, zusammenfassen, Antwort in Stichworten diktieren, Jarvis formuliert, Senden erst nach Klick. Per Sprache: „Lies meine Mails“, „Antworte Anna: Donnerstag passt mir“ (mit Rückfrage) |
+| Mails | Kachel mit dem Posteingang aller Konten (Knöpfe je Konto mit Zahl der ungelesenen), „+ Neu“, Mail öffnen, zusammenfassen, archivieren, verschieben, markieren, Spam, Papierkorb. Antwort in Stichworten diktieren, Jarvis formuliert, „Von“ wählbar (Antworten gehen von der Adresse, an die die Mail ging), Senden erst nach Klick. Per Sprache ohne Fenster: „Lies meine Mails“, „Habe ich neue Mails bei devsven?“, „Such bei support nach Rechnungen“, „Antworte Anna: Donnerstag passt mir“, „Schreib von info@devsven.de an …“, „Verschieb die Mail von Amazon nach Rechnungen“, „Schalte den Mail-Wächter für support aus“. Senden, Weiterleiten und Papierkorb nur nach Rückfrage |
 | Google Kalender | Termine erscheinen in der Termin-Kachel. „Trag Zahnarzt am Dienstag um 10 ein“ (mit Rückfrage), „Was steht morgen an?“, „Wann ist mein nächster Termin?“ |
 | Kalender in Home Assistant | Jarvis liest alle HA-Kalender mit. „Trag Zahnarzt am Dienstag um 10 ein“, „… in den Familienkalender“, „Lösch den Termin Zahnarzt“, „Welche Kalender kennst du?“, „Leg dir einen eigenen Kalender an“ (alles mit Rückfrage). Ohne Kalendername landet ein Termin im eingestellten Kalender, sonst im Kalender „Jarvis“, sonst in Google |
 | Home Assistant im Gespräch | Alles, was kein fester Befehl ist, erledigt Jarvis über die externe KI selbst in Home Assistant: suchen, Sensoren und Verlauf lesen, schalten, Dienste aufrufen, Automationen und Skripte anlegen, Integrationen einrichten. Lesen und einfache Schaltungen sofort, Schlösser, Heizung, Automationen, Skripte und Integrationen erst nach „Ja“. Die Antwort zeigt dann „· Home Assistant“, feste Befehle zeigen „· Jarvis“ |
