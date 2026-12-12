@@ -23209,21 +23209,79 @@ async def sp_devices() -> list[dict]:
     return [d for d in ((await _sp("GET", "/me/player/devices")) or {}).get("devices", []) if not d.get("is_restricted")]
 
 
+def _sp_here(dev: str) -> tuple[str, str]:
+    """Womit spricht der Nutzer gerade? ("pc"|"phone"|"", Name des Jarvis-Geräts)."""
+    if not dev or dev == "?":
+        return "", ""
+    live = _devices.get(dev) or (_kv_get("devices_known", {}) or {}).get(dev) or {}
+    name = ((_kv_get("device_names", {}) or {}).get(dev) or live.get("name") or "").strip()
+    if live.get("mode") == "pc":
+        return "pc", name
+    ua = str(live.get("ua") or "")
+    if _re.search(r"Android|iPhone|iPad|Mobile|JarvisApp", ua, _re.I):
+        return "phone", name
+    return "", name
+
+
+def _sp_pick_here(kind: str, name: str, devs: list[dict]) -> dict | None:
+    typ = "Computer" if kind == "pc" else "Smartphone"
+    cands = [d for d in devs if d.get("type") == typ]
+    if not cands:
+        return None
+    if name and len(cands) > 1:
+        hit = _pc_best(name, [(d.get("name", ""), d) for d in cands])
+        if hit:
+            return hit
+    return next((d for d in cands if d.get("is_active")), None) or cands[0]
+
+
+async def _sp_wake_here(dev: str, kind: str, name: str) -> dict | None:
+    """Spotify auf dem Gerät öffnen, mit dem der Nutzer spricht, und warten, bis es sich bei Spotify meldet."""
+    try:
+        if kind == "pc" and _pc_target(dev) == dev:
+            await pc_call(dev, "start", {"name": "spotify"}, timeout=20)
+        elif kind == "phone":
+            emit("open-url", {"dev": dev, "url": "https://open.spotify.com/", "why": "spotify"})  # öffnet am Handy die Spotify-App
+        else:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    for _ in range(12):
+        await asyncio.sleep(1.5)
+        try:
+            hit = _sp_pick_here(kind, name, await sp_devices())
+        except Exception:  # noqa: BLE001
+            hit = None
+        if hit:
+            return hit
+    return None
+
+
 async def _sp_pick_device(dev: str, want: str = "") -> dict | None:
-    """Wunschgerät > aktives Gerät > Standardgerät aus den Einstellungen > Computer > erstes. Sonst Spotify am PC starten."""
+    """Wunschgerät > das Gerät, mit dem der Nutzer gerade spricht (Handy/PC) > Standardgerät aus den Einstellungen
+    > aktives Gerät > Computer > erstes. Ein Lautsprecher (Echo & Co.) nur, wenn der Nutzer ihn nennt oder nichts anderes da ist."""
     devs = await sp_devices()
-    pref = want or _secrets_load().get("spotify_device", "")
     if want:
         hit = _sp_match_dev(want, devs)
+        if hit:
+            return hit
+    kind, name = _sp_here(dev)
+    if kind and not want:
+        hit = _sp_pick_here(kind, name, devs)
+        if hit:
+            return hit
+        hit = await _sp_wake_here(dev, kind, name)
+        if hit:
+            return hit
+        devs = await sp_devices()
+    pref = _secrets_load().get("spotify_device", "")
+    if pref:
+        hit = _pc_best(pref, [(d.get("name", ""), d) for d in devs])
         if hit:
             return hit
     act = next((d for d in devs if d.get("is_active")), None)
     if act and not want:
         return act
-    if pref:
-        hit = _pc_best(pref, [(d.get("name", ""), d) for d in devs])
-        if hit:
-            return hit
     comp = next((d for d in devs if d.get("type") == "Computer"), None)
     if comp or devs:
         return comp or devs[0]
@@ -23383,7 +23441,7 @@ async def spotify_status():
 
 # ---------------- Spotify: Werkzeuge ----------------
 @_tool("spotify_abspielen", "Auf Spotify abspielen (Lied, Künstler, Album, Playlist, 'meine Lieblingssongs'). suche leer = weiterspielen. "
-       "geraet: Name des Spotify-Geräts (leer = aktives/Standard)", {"suche": ("text", False, ""), "geraet": ("text", False, "")}, "normal", group="Spotify")
+       "geraet: Name des Spotify-Geräts (leer = das Gerät, mit dem der Nutzer gerade spricht; Echo & Co. nur wenn genannt)", {"suche": ("text", False, ""), "geraet": ("text", False, "")}, "normal", group="Spotify")
 async def _t_sp_play(a, ctx):
     return await _sp_call(sp_play, str(a.get("suche") or ""), ctx.get("dev", "?"), str(a.get("geraet") or ""))
 

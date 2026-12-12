@@ -2795,7 +2795,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="conn-sec" id="sp-sec">
       <div class="conn-grid">
         <div><label>Client-ID deiner Spotify-App</label><input type="text" data-f="spotify_client_id" placeholder="32 Zeichen aus dem Spotify-Dashboard" autocomplete="off"></div>
-        <div><label>Standard-Gerät (Name, leer = gerade aktives Gerät oder PC)</label><input type="text" data-f="spotify_device" placeholder="z. B. Kirakodo_SurPro"></div>
+        <div><label>Standard-Gerät (Name, leer = das Gerät, mit dem du gerade sprichst)</label><input type="text" data-f="spotify_device" placeholder="z. B. Kirakodo_SurPro"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="sp-load">Geräte prüfen</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
       <div id="sp-code-box" hidden style="margin-top:8px">
@@ -11070,6 +11070,10 @@ const LATE = {
   },
 };
 { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "chat-late" && (!e.data || e.data.dev === DEVICE_ID)) LATE.fetch(); }; }
+/* Server bittet genau dieses Gerät, eine App zu öffnen (z. B. Spotify, damit die Musik hier läuft) */
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e);
+  if (e.type !== "open-url" || !e.data || e.data.dev !== DEVICE_ID || !/^https:\/\/open\.spotify\.com\//.test(e.data.url || "")) return;
+  try { JarvisApp.openExternal(e.data.url); } catch { window.open(e.data.url, "_blank", "noopener"); } }; }
 addEventListener("online", () => setTimeout(() => LATE.fetch(), 1500));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) LATE.fetch(); });
 setTimeout(() => LATE.fetch(), 3000);
