@@ -2359,14 +2359,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <p class="hint">Ist er aus oder nicht erlaubt, nimmt Jarvis die Stadt unter Alle Geräte → Wetter.</p>
     </section>
 
-    <section class="set-sec" data-scope="dev" data-sec="modell">
-    <h3>Modell</h3>
-    <div class="row"><label for="opt-model">Modell</label><select id="opt-model"></select></div>
-    <p class="hint">Das Modell läuft immer auf dem Server, nicht auf diesem Gerät. Hier wählst du nur, welches Server-Modell dieses Gerät nimmt, wenn keine externe KI (z. B. Claude) antwortet. „Server-Standard“ folgt automatisch dem Modell, das der Server gerade nutzt.</p>
-    </section>
-
     <section class="set-sec" data-scope="dev" data-sec="updates">
-    <h3>Updates</h3>
+    <h3>Updates dieses Geräts</h3>
     <div class="upd-box" id="upd-box">Prüfe …</div>
     <div class="app-upd-line" id="app-upd-line" hidden></div>
     <div class="row" id="row-autoupdate" hidden><label for="opt-autoupdate">Updates am PC automatisch installieren (alle 30 Min geprüft, nur wenn du gerade nichts eingibst)</label><input type="checkbox" class="switch" id="opt-autoupdate"></div>
@@ -2385,6 +2379,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section class="set-sec" data-scope="all" data-sec="gedaechtnis">
     <h3>Gedächtnis</h3>
     <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>
+    </section>
+
+    <section class="set-sec" data-scope="all" data-sec="modell">
+    <h3>KI-Modell</h3>
+    <div class="row"><label for="opt-model">Lokales Modell (Ersatz, wenn keine externe KI antwortet)</label><select id="opt-model"></select></div>
+    <p class="hint">Läuft auf dem Server, nicht auf deinen Geräten, und gilt für alle Geräte. Normalerweise antwortet die externe KI (z. B. Claude, Reihenfolge unter Verbindungen). „Server-Standard“ folgt dem Modell, mit dem der Server startet.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wachwort">
@@ -2433,10 +2433,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="server">
-    <h3>Server</h3>
+    <h3>Server und Updates</h3>
+    <div class="upd-box" id="srv-upd-box">Prüfe …</div>
     <div class="row" id="row-srv-autoupdate" hidden><label for="opt-srv-autoupdate">Server (AMP) aktualisiert sich selbst im Hintergrund (alle 30 Min geprüft, nur wenn Jarvis gerade nicht benutzt wird, danach kurzer Neustart)</label><input type="checkbox" class="switch" id="opt-srv-autoupdate"></div>
     <button class="wide-btn" id="btn-srv-update" hidden>Server jetzt aktualisieren</button>
-    <p class="hint">Den Update-Stand des Servers siehst du unter Dieses Gerät → Updates.</p>
+    <button class="wide-btn" id="btn-srv-update-check">Nach Updates suchen</button>
     </section>
 
   </div>
@@ -6794,10 +6795,10 @@ async function checkUpdates(manual) {
   try {
     const r = await fetch("/update/status" + (manual ? "?force=1" : ""), { cache: "no-store" }); if (!r.ok) throw 0;
     updInfo = await r.json();
-  } catch { $("#upd-box").textContent = "Update-Prüfung nicht möglich (GitHub nicht erreichbar)."; return; }
+  } catch { $("#upd-box").textContent = $("#srv-upd-box").textContent = "Update-Prüfung nicht möglich (GitHub nicht erreichbar)."; return; }
   const u = updInfo, srv = u.mode === "server" ? u : u.server;
-  const lines = [];
-  if (u.mode === "pc") lines.push(u.available ? `<span class="warn">PC: neue Version <b>${u.latest}</b> verfügbar</span> (installiert: <b>${u.current || "unbekannt"}</b>)` : `PC: aktuell (<b>${u.current}</b>)`);
+  const lines = [], dev = [];
+  if (u.mode === "pc") dev.push(u.available ? `<span class="warn">PC: neue Version <b>${u.latest}</b> verfügbar</span> (installiert: <b>${u.current || "unbekannt"}</b>)` : `PC: aktuell (<b>${u.current}</b>)`);
   const sa = srv && srv.auto;
   if (srv) lines.push(!srv.available ? `Server: aktuell (<b>${srv.current || "?"}</b>)`
     : sa && sa.state === "startet" ? `<span class="warn">Server: aktualisiert sich gerade auf <b>${srv.latest}</b>.</span> Jarvis ist dafür ein paar Minuten weg.`
@@ -6805,8 +6806,10 @@ async function checkUpdates(manual) {
     : sa && sa.supported ? `<span class="warn">Server: neue Version <b>${srv.latest}</b> verfügbar.</span> Mit „Server jetzt aktualisieren“ installieren.`
     : `<span class="warn">Server: neue Version <b>${srv.latest}</b> verfügbar.</span> In AMP in der Instanz auf <b>Update</b> und dann <b>Restart</b> klicken.`);
   if (sa && sa.last) lines.push(`<span style="opacity:.7">Letztes Selbst-Update: ${sa.last.ok ? "erfolgreich" : "fehlgeschlagen"} (${escapeHtml(String(sa.last.sha || ""))}, ${new Date(sa.last.t * 1000).toLocaleString("de-DE")})</span>`);
-  else if (u.mode === "pc") lines.push("Server: Stand nicht abrufbar.");
-  $("#upd-box").innerHTML = lines.join("<br>");
+  else if (u.mode === "pc" && !srv) lines.push("Server: Stand nicht abrufbar.");
+  $("#srv-upd-box").innerHTML = lines.join("<br>") || "Server: Stand nicht abrufbar.";
+  // Handy/Tablet: die Oberflaeche kommt vom Server (App-Updates stehen in der Zeile darunter)
+  $("#upd-box").innerHTML = dev.length ? dev.join("<br>") : "Diese Oberfläche kommt vom Server und ist immer auf dessen Stand.";
   $("#btn-update").hidden = !(u.mode === "pc" && u.available);
   $("#btn-srv-update").hidden = !(srv && srv.available && sa && sa.supported && sa.state !== "startet");
   if (sa && sa.supported) { $("#row-srv-autoupdate").hidden = false; $("#opt-srv-autoupdate").checked = !!sa.on; }
@@ -6816,6 +6819,7 @@ async function checkUpdates(manual) {
 }
 $("#head-update").onclick = () => openDrawer(true);
 $("#btn-update-check").onclick = () => checkUpdates(true);
+$("#btn-srv-update-check").onclick = () => checkUpdates(true);
 $("#btn-update").onclick = async () => {
   const b = $("#btn-update"); b.disabled = true; b.textContent = "Aktualisiere …";
   try {
@@ -16730,7 +16734,7 @@ const SETUI = (() => {
 
 /* Werte für alle Geräte (Reiter „Alle Geräte“), die im HUD in settings stehen */
 const SHARED = (() => {
-  const KEYS = ["wakeWord", "greet", "followup", "barge", "bargeWake", "quietFrom", "quietTo", "city", "wx"], TS = "jarvis.sharedTs";
+  const KEYS = ["wakeWord", "greet", "followup", "barge", "bargeWake", "quietFrom", "quietTo", "city", "wx", "model", "modelPicked"], TS = "jarvis.sharedTs";
   let ts = +(localStorage.getItem(TS) || 0), timer = null;
   const pick = () => { const o = {}; for (const k of KEYS) if (settings[k] !== undefined) o[k] = settings[k]; return o; };
   function push() {
@@ -16756,6 +16760,7 @@ const SHARED = (() => {
       if (!changed) return;
       saveSettings();
       try { syncP1Settings(); } catch {} const c = $("#opt-city"); if (c) c.value = settings.city || "";
+      const om = $("#opt-model"); if (om && [...om.options].some(o => o.value === (settings.model || ""))) om.value = settings.model || "";
       try { if (wake) buildWakeMatcher(); } catch {}
       try { if (wx) loadWeather(); } catch {}
     } catch {}

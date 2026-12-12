@@ -1161,7 +1161,7 @@ Haken raus entfernt die Verknüpfung wieder. Nur am PC sichtbar.
   (10 Minuten kein Gespräch, keine Gedanken, keine Werkstatt), dann stoppt Jarvis kurz, lädt den neuen Stand,
   installiert nur Geändertes und startet neu. Die AMP-Konsole zeigt `[Auto-Update 1/3]` bis `[Auto-Update 3/3]`.
   Danach kommt ein Push ans Handy. Klappt etwas nicht, läuft der alte Stand weiter und dieser Stand wird nicht nochmal automatisch versucht.
-  - Schalter: **Einstellungen → Updates → Server (AMP) aktualisiert sich selbst** oder per Sprache:
+  - Schalter: **Einstellungen → Alle Geräte → Server und Updates → Server (AMP) aktualisiert sich selbst** oder per Sprache:
     „Schalte das automatische Server-Update aus“.
   - Sofort: Knopf **Server jetzt aktualisieren** oder „Jarvis, aktualisiere dich“.
   - Ruhezeit ändern: `JARVIS_SERVER_UPDATE_IDLE` (Minuten) in `jarvis/data/settings.env`.
@@ -1449,7 +1449,7 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | Leistung | Modell im Speicher halten, gleichzeitige Anfragen | 30 Minuten, 1 |
 | System | Verlauf je Gerät speichern, Log-Level, Repo-Zweig | An, Normal, `main` |
 
-**Sprachmodell:** Das Modell läuft immer auf dem Server (Ollama), nie auf dem Handy oder PC. Steht im AMP-Feld noch der alte Standard `qwen3.5:2b`, nimmt Jarvis automatisch `qwen3.5:4b` (behalten: `JARVIS_MODEL_KEEP=1` in `jarvis/data/settings.env`). `qwen3.5` versteht auch Bilder, darum dient es zugleich als Bild-Modell für Fotos und KI-Blick. Im HUD unter Einstellungen → Modell steht „Server-Standard“: jedes Gerät folgt dann dem Modell des Servers.
+**Sprachmodell:** Das Modell läuft immer auf dem Server (Ollama), nie auf dem Handy oder PC. Steht im AMP-Feld noch der alte Standard `qwen3.5:2b`, nimmt Jarvis automatisch `qwen3.5:4b` (behalten: `JARVIS_MODEL_KEEP=1` in `jarvis/data/settings.env`). `qwen3.5` versteht auch Bilder, darum dient es zugleich als Bild-Modell für Fotos und KI-Blick. Im HUD unter **Einstellungen → Alle Geräte → KI-Modell** gilt die Wahl für alle Geräte; „Server-Standard“ folgt dem Modell, mit dem der Server startet.
 
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
