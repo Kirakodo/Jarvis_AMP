@@ -3,6 +3,7 @@
 #
 # Test: install-jarvis.ps1 laeuft auf einem frischen Windows ganz durch (Python, Pakete, Stimme, Verknuepfungen),
 # danach starten HUD (PC-Betrieb) und Stimme mit dem installierten Python, zum Schluss wird alles wieder entfernt.
+# Linux (install-jarvis.sh) wird genauso auf Ubuntu x64 und ARM64 (wie Raspberry Pi) getestet.
 # Veroeffentlicht wird nur von main.
 name: PC-Installer
 
@@ -25,6 +26,55 @@ permissions:
   contents: write
 
 jobs:
+  linux:
+    name: Linux-Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Skripte ohne Syntaxfehler
+        run: bash -n client/install-jarvis.sh && bash -n client/start-jarvis.sh
+      - name: Installation (mit Stimme und Autostart)
+        run: |
+          bash client/install-jarvis.sh --unattended --skip-server-check --no-start --autostart \
+            --url https://127.0.0.1:9 --password test-passwort-123 --source "$PWD" || { tail -60 ~/.openjarvis/launcher/install.log; exit 1; }
+          for f in hud/hud_server.py hud/index.html hud/assets/update_guard.py hud/VERSION launcher/start-jarvis.sh \
+                   venv/bin/python tts/.venv/bin/python tts/voices/de_DE-thorsten-high.onnx remote.json; do
+            [ -e ~/.openjarvis/$f ] || { echo "fehlt: $f"; exit 1; }
+          done
+          [ -f ~/.local/share/applications/jarvis.desktop ] && [ -f ~/.config/autostart/jarvis.desktop ] || { echo 'Verknuepfung fehlt'; exit 1; }
+          [ "$(stat -c %a ~/.openjarvis/remote.json)" = 600 ] || { echo 'remote.json nicht privat'; exit 1; }
+      - name: HUD startet mit dem installierten Python (PC-Betrieb)
+        run: ~/.openjarvis/venv/bin/python tests/hud_start_test.py pc ~/.openjarvis/hud/hud_server.py
+      - name: Starter startet HUD und oeffnet das Fenster
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\necho "$@" > "$RUNNER_TEMP/browser-args"\n' > "$RUNNER_TEMP/bin/chromium"; chmod +x "$RUNNER_TEMP/bin/chromium"
+          PATH="$RUNNER_TEMP/bin:$PATH" HF_HUB_OFFLINE=1 timeout 120 ~/.openjarvis/launcher/start-jarvis.sh
+          grep -q -- '--app=http://127.0.0.1:8765/' "$RUNNER_TEMP/browser-args"
+          curl -fs --noproxy '*' http://127.0.0.1:8765/stats > /dev/null
+          pkill -f hud_server.py || true
+      - name: Stimme spricht
+        run: |
+          cd ~/.openjarvis/tts && (.venv/bin/python -I tts_server.py > "$RUNNER_TEMP/tts.log" 2>&1 &)
+          for i in $(seq 1 60); do
+            n=$(curl -fs --noproxy '*' -X POST -H 'Content-Type: application/json' -d '{"text":"Hallo, ich bin Jarvis."}' \
+                http://127.0.0.1:8766/synthesize 2>/dev/null | wc -c)
+            [ "$n" -gt 10000 ] && { echo "Stimme ok ($n Bytes)"; exit 0; }
+            sleep 2
+          done
+          tail -40 "$RUNNER_TEMP/tts.log"; exit 1
+      - name: Zweiter Lauf (Reparatur) behaelt Verbindung, dann Entfernen
+        run: |
+          bash client/install-jarvis.sh --unattended --skip-server-check --no-start --no-voice --source "$PWD"
+          grep -q test-passwort-123 ~/.openjarvis/remote.json || { echo 'Verbindung verloren'; exit 1; }
+          pkill -f tts_server.py || true
+          ~/.openjarvis/launcher/install-jarvis.sh --uninstall --unattended
+          [ ! -e ~/.openjarvis ] && [ ! -e ~/.local/share/applications/jarvis.desktop ] || { echo 'nicht entfernt'; exit 1; }
+
   installer:
     name: Installer (Test + Bau)
     runs-on: windows-latest

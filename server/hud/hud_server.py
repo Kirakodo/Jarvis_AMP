@@ -1416,6 +1416,7 @@ _PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": 
              "client/install-shortcuts.ps1": "../launcher/install-shortcuts.ps1",
              "client/install-jarvis.ps1": "../launcher/install-jarvis.ps1",
              "client/uninstall-jarvis.ps1": "../launcher/uninstall-jarvis.ps1",
+             "client/install-jarvis.sh": "../launcher/install-jarvis.sh", "client/start-jarvis.sh": "../launcher/start-jarvis.sh",
              "server/tts/tts_server.py": "../tts/tts_server.py"}
 
 
