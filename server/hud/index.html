@@ -1204,6 +1204,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .small-btn.ok { color: var(--ok); border-color: rgba(75,227,154,.4); }
   .mem-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
   .mem-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mem-selbar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 6px; font-size: 13px; }
+  .mem-selbar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .mem-selbar .link-btn { background: none; border: none; color: var(--acc); text-decoration: underline; cursor: pointer; padding: 2px 0; font: inherit; }
+  .mem-selbar .hint { margin: 0; }
+  #mem-src { max-width: 220px; }
   .mem-dates { display: contents; }
   .small-btn.bad { color: var(--bad); border-color: rgba(255,107,107,.35); }
   .small-btn:disabled { opacity: .45; }
@@ -1237,7 +1242,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     .mem-tools input, .mem-tools select, .mem-new input, .mem-new select, #mem-ask-q { padding: 9px 10px; font-size: 15px; width: 100%; }
     .mem-tools input[type=date] { width: 100%; }
     .mem-row { grid-template-columns: 22px 1fr 40px; padding: 10px; font-size: 14.5px; }
-    .mem-row input[type=checkbox] { width: 20px; height: 20px; }
+    .mem-row input[type=checkbox], #mem-selall { width: 20px; height: 20px; }
+    .mem-selbar { font-size: 14.5px; padding: 4px 2px; }
+    #mem-src { max-width: none; }
     .mem-btns { flex-direction: column; gap: 6px; }
     .mem-btns .small-btn, .mem-btns .x-btn { width: 40px; min-height: 34px; justify-content: center; font-size: 15px; }
     .mem-btns .x-btn { border: 1px solid rgba(255,107,107,.35); border-radius: 7px; color: var(--bad); }
@@ -3111,15 +3118,19 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <div class="mem-tools">
         <input type="search" id="mem-q" placeholder="Suchen (nach Bedeutung)…">
         <select id="mem-kind"><option value="">Alle Arten</option></select>
+        <select id="mem-src" title="Quelle"><option value="">Alle Quellen</option></select>
         <select id="mem-status-sel" hidden><option value="ok,neu">Aktiv</option><option value="ok">Übernommen</option><option value="neu">Ungeprüft</option><option value="abgelehnt">Abgelehnt</option><option value="alle">Alles</option></select>
         <div class="mem-dates"><label class="hint">von <input type="date" id="mem-since"></label><label class="hint">bis <input type="date" id="mem-until"></label></div>
       </div>
+      <div class="mem-selbar"><label><input type="checkbox" id="mem-selall" data-act="mem-selall"> Alle markieren</label>
+        <button class="link-btn" id="mem-selfilter" data-act="mem-selfilter" hidden></button><span class="hint" id="mem-filterinfo"></span></div>
       <div class="mem-list" id="mem-list"><span class="hint">Lade…</span></div>
       <div class="mem-foot"><span class="hint" id="mem-info"></span><span class="hint" id="mem-selinfo"></span>
         <div class="mem-acts">
         <button class="small-btn ok" id="mem-allnew" data-act="mem-allnew">Alle neuen übernehmen</button>
         <button class="small-btn" id="mem-bulk-ok" data-act="mem-bulk" data-do="ok" disabled>Übernehmen</button>
         <button class="small-btn" id="mem-merge" data-act="mem-merge" disabled title="Ausgewählte zu einem Eintrag zusammenführen">Zusammenführen</button>
+        <button class="small-btn" id="mem-bulk-no" data-act="mem-bulk" data-do="abgelehnt" disabled title="Ablehnen: Jarvis lernt das nicht noch einmal">Ablehnen</button>
         <button class="small-btn bad" id="mem-bulk-del" data-act="mem-bulk" data-do="delete" disabled>Löschen</button></div></div>
       <div class="mem-new"><input id="mem-new" placeholder="Neuer Eintrag, z. B. „Meine Schwester heißt Anna.“"><select id="mem-new-kind"><option value="fakt">Fakt</option><option value="vorliebe">Vorliebe</option><option value="person">Person</option><option value="projekt">Projekt</option><option value="plan">Plan</option></select><button class="small-btn" data-act="mem-add">Speichern</button></div>
     </div>
@@ -8437,7 +8448,7 @@ document.addEventListener("submit", async e => {
    Fotos, Ordner-Abgleich, Vorschläge, Verlauf löschen und exportieren,
    Server-Verlauf 24 h, GitHub-Aktionen, 3D-Kern, Wachwort-Training
    ===================================================================== */
-const P3 = { mem: { tab: "neu", sel: new Set(), rows: [], names: {} }, pc: false };
+const P3 = { mem: { tab: "neu", sel: new Set(), rows: [], names: {}, total: null, all: false }, pc: false };
 
 /* ---------- Gedächtnis-Fenster ---------- */
 const MEM = {
@@ -8453,13 +8464,24 @@ const MEM = {
     $("#mem-status-sel").hidden = t !== "alle"; $("#mem-allnew").hidden = t !== "neu";
     if (t === "dateien") FILES.load(); else if (t === "fragen") $("#mem-ask-q").focus(); else if (t !== "pflege") this.load();
   },
+  /* Aktueller Filter (gleich fuer Liste und "Alle Treffer"-Aktionen) */
+  filter() {
+    return { status: P3.mem.tab === "neu" ? "neu" : $("#mem-status-sel").value, kind: $("#mem-kind").value, source: $("#mem-src").value,
+             since: $("#mem-since").value, until: $("#mem-until").value };
+  },
   async load() {
-    const p = new URLSearchParams({ limit: "200", status: P3.mem.tab === "neu" ? "neu" : $("#mem-status-sel").value });
-    const q = $("#mem-q").value.trim(), k = $("#mem-kind").value, s = $("#mem-since").value, u = $("#mem-until").value;
-    if (q) p.set("q", q); if (k) p.set("kind", k); if (s) p.set("since", s); if (u) p.set("until", u);
+    const f = this.filter(), p = new URLSearchParams({ limit: "200", status: f.status });
+    const q = $("#mem-q").value.trim();
+    if (q) p.set("q", q); if (f.kind) p.set("kind", f.kind); if (f.source) p.set("source", f.source); if (f.since) p.set("since", f.since); if (f.until) p.set("until", f.until);
     let j; try { j = await (await fetch("/j/mem?" + p, { cache: "no-store" })).json(); } catch { $("#mem-list").innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
-    P3.mem.rows = j.facts || []; P3.mem.names = j.names || {};
+    P3.mem.rows = j.facts || []; P3.mem.names = j.names || {}; P3.mem.total = q ? null : (j.total ?? null); P3.mem.all = false;
     const ks = $("#mem-kind"); if (ks.options.length <= 1) ks.innerHTML = '<option value="">Alle Arten</option>' + Object.entries(P3.mem.names).map(([k2, v]) => `<option value="${k2}">${v}</option>`).join("");
+    const ss = $("#mem-src"), sv = ss.value, src = j.sources || [];
+    ss.innerHTML = '<option value="">Alle Quellen</option>' + src.map(x => `<option value="${escapeHtml(x.source)}">${escapeHtml(x.source === "-" ? "ohne Quelle" : x.source)} (${x.n})</option>`).join("") +
+      (sv && !src.some(x => x.source === sv) ? `<option value="${escapeHtml(sv)}">${escapeHtml(sv)} (0)</option>` : "");
+    ss.value = sv;
+    const anyF = f.kind || f.source || f.since || f.until || q;
+    $("#mem-filterinfo").textContent = P3.mem.total !== null ? `${P3.mem.total} Treffer${anyF ? " im Filter" : ""}${P3.mem.total > P3.mem.rows.length ? `, ${P3.mem.rows.length} angezeigt` : ""}` : (q ? `${P3.mem.rows.length} Treffer der Suche` : "");
     const n = (j.counts || {}).neu || 0; this.badge(n);
     const e = j.embed || {};
     $("#mem-info").textContent = `${((j.counts || {}).ok || 0) + n} Einträge · Suche nach Bedeutung: ${e.model || (e.chain && e.chain.length ? "wird eingerichtet" : "aus, nur Stichworte")}` +
@@ -8469,6 +8491,7 @@ const MEM = {
   render() {
     const box = $("#mem-list"), rows = P3.mem.rows, names = P3.mem.names;
     P3.mem.sel = new Set([...P3.mem.sel].filter(id => rows.some(r => r.id === id)));
+    $("#mem-selall").disabled = !rows.length;
     if (!rows.length) { box.innerHTML = `<span class="hint">${P3.mem.tab === "neu" ? "Nichts zu prüfen. Neues aus Gesprächen und Mails erscheint hier." : "Keine Einträge gefunden."}</span>`; this.selInfo(); return; }
     box.innerHTML = rows.map(r => `<div class="mem-row ${r.status}" data-id="${r.id}">
       <input type="checkbox" data-act="mem-sel" data-id="${r.id}" ${P3.mem.sel.has(r.id) ? "checked" : ""}>
@@ -8478,8 +8501,25 @@ const MEM = {
     this.selInfo();
   },
   selInfo() {
-    const n = P3.mem.sel.size; $("#mem-selinfo").textContent = n ? n + " ausgewählt" : "";
-    $("#mem-merge").disabled = n < 2; $("#mem-bulk-del").disabled = !n; $("#mem-bulk-ok").disabled = !n;
+    const m = P3.mem, rows = m.rows, n = m.all ? m.total : m.sel.size;
+    $("#mem-selinfo").textContent = m.all ? `Alle ${m.total} Treffer des Filters ausgewählt` : n ? n + " ausgewählt" : "";
+    $("#mem-merge").disabled = m.all || n < 2; $("#mem-bulk-del").disabled = !n; $("#mem-bulk-ok").disabled = !n; $("#mem-bulk-no").disabled = !n;
+    const all = rows.length && rows.every(r => m.sel.has(r.id)), sa = $("#mem-selall");
+    sa.checked = !!(m.all || all); sa.indeterminate = !m.all && !all && m.sel.size > 0;
+    const fb = $("#mem-selfilter"), more = m.total !== null && m.total > rows.length;
+    fb.hidden = !(more && (all || m.all));
+    fb.textContent = m.all ? "Nur die angezeigten markieren" : `Alle ${m.total} Treffer des Filters markieren`;
+  },
+  selAll(on) {
+    P3.mem.all = false;
+    P3.mem.sel = on ? new Set(P3.mem.rows.map(r => r.id)) : new Set();
+    document.querySelectorAll('#mem-list input[data-act="mem-sel"]').forEach(c => { c.checked = on; });
+    this.selInfo();
+  },
+  selFilter() {
+    P3.mem.all = !P3.mem.all;
+    if (P3.mem.all) this.selAll(true), P3.mem.all = true;
+    this.selInfo();
   },
   badge(n) { const b = $("#mem-badge"); if (b) { b.hidden = !n; b.textContent = n; } const t = $("#mem-tab-neu"); if (t) t.textContent = "Prüfen" + (n ? ` (${n})` : ""); },
   async count() { try { const j = await (await fetch("/j/mem?status=neu&limit=1", { cache: "no-store" })).json(); this.badge((j.counts || {}).neu || 0); } catch {} },
@@ -8498,8 +8538,17 @@ const MEM = {
   async set(id, st) { await jpost(`/j/mem/${id}`, { status: st }, "PUT"); SFX.play(st === "ok" ? "confirm" : "click"); this.load(); },
   async del(id) { if (!(await jConfirm("Eintrag endgültig löschen?", { ok: "Löschen", danger: true }))) return; await fetch(`/j/mem/${id}`, { method: "DELETE" }); this.load(); },
   async bulk(action, extra = {}) {
-    if (action === "delete" && !(await jConfirm(`${P3.mem.sel.size} Einträge endgültig löschen?`, { ok: "Löschen", danger: true }))) return;
-    await jpost("/j/mem/bulk", { ids: [...P3.mem.sel], action, ...extra }); P3.mem.sel.clear(); SFX.play("confirm"); this.load();
+    const m = P3.mem, body = m.all ? { filter: this.filter(), action, ...extra } : { ids: [...m.sel], action, ...extra };
+    const n = m.all ? m.total : m.sel.size;   // Anzahl aus der Liste (gleicher Filter wie /j/mem), ohne eigene Anfrage: sonst meldet das Auto-Popup zu früh "Gelöscht"
+    if (!n) return;
+    if (action === "delete") {
+      if (!(await jConfirm(`${n} Einträge endgültig löschen? Das lässt sich nicht rückgängig machen.`, { ok: `${n} löschen`, danger: true }))) return;
+      if (n >= 100 && !(await jConfirm(`Wirklich ${n} Einträge aus dem Gedächtnis löschen?`, { ok: "Ja, endgültig löschen", danger: true }))) return;
+    } else if (n >= 100 && !(await jConfirm(`${n} Einträge ${action === "ok" ? "übernehmen" : "ablehnen"}?`, { ok: action === "ok" ? "Übernehmen" : "Ablehnen" }))) return;
+    let j = {}; try { j = await (await jpost("/j/mem/bulk", body)).json(); } catch { toast("Server nicht erreichbar."); return; }
+    m.sel.clear(); m.all = false; SFX.play("confirm");
+    toast(`${j.n ?? n} Einträge ${action === "delete" ? "gelöscht" : action === "ok" ? "übernommen" : "abgelehnt"}.`);
+    this.load();
   },
   async merge() {
     toast("Führe zusammen…");
@@ -9225,7 +9274,9 @@ document.addEventListener("click", e => {
   if (act === "mem-open") MEM.open(true, b.dataset.tab);
   else if (act === "mem-close") MEM.open(false);
   else if (act === "mem-tab") MEM.tab(b.dataset.tab);
-  else if (act === "mem-sel") { b.checked ? P3.mem.sel.add(+b.dataset.id) : P3.mem.sel.delete(+b.dataset.id); MEM.selInfo(); }
+  else if (act === "mem-sel") { P3.mem.all = false; b.checked ? P3.mem.sel.add(+b.dataset.id) : P3.mem.sel.delete(+b.dataset.id); MEM.selInfo(); }
+  else if (act === "mem-selall") MEM.selAll(b.checked);
+  else if (act === "mem-selfilter") MEM.selFilter();
   else if (act === "mem-edit") MEM.edit(+b.dataset.id);
   else if (act === "mem-save") MEM.save(+b.dataset.id);
   else if (act === "mem-cancel") MEM.render();
@@ -9320,7 +9371,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "doc-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) DOC.drop(fl); return; }
   if (e.target.id === "task-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) ATTACH.upload(fl); return; }
   if (e.target.id === "file-pick" || e.target.id === "cam-pick") { const fl = [...e.target.files]; e.target.value = ""; if (fl.length) FILES.upload(fl); }
-  else if (["mem-kind", "mem-since", "mem-until", "mem-status-sel"].includes(e.target.id)) MEM.load();
+  else if (["mem-kind", "mem-src", "mem-since", "mem-until", "mem-status-sel"].includes(e.target.id)) { P3.mem.sel.clear(); MEM.load(); }
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") MEM.open(false);
