@@ -1341,6 +1341,7 @@ Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Mesht
 
 - **Fenster:** Menü → Werkzeuge → „Geräte (ESP)“, oder Kachel „ESP-Geräte“. Reiter Übersicht, Steuern/Befehle, Update, Einstellungen, Bearbeiten. Für ThinkKira zusätzlich Konfigurator, Loader, Designer, Karte, Übersicht (die Web-Werkzeuge der Firmware, über Jarvis geladen).
 - **Verbindung:** Heimnetz, USB und Bluetooth laufen über den **PC-Client** (Jarvis-HUD am PC muss offen sein). Der Server selbst sieht das Heimnetz nicht.
+- **Unterwegs übers Handy:** Ist die Jarvis-App (ab Brücke api 10) offen, meldet sie ihre lokalen Netze (Hotspot/WLAN). Jarvis sucht dann auch dort, und Geräte in diesem Netz werden übers Handy gesteuert, geprüft und per WLAN aktualisiert (Firmware aus dem Internet). PC und Handy zusammen: Suche läuft über beide. USB und Bluetooth gehen nur am PC.
 - **Suchen:** Netz-Scan (Ports, ARP mit Espressif-Kennungen, mDNS), USB-Liste, Bluetooth-Suche oder Adresse eintragen.
 - **Update:**
   - ThinkKira per USB: ESP32 mit esptool, GAT per UF2-Laufwerk. Firmware kommt aus dem neuesten GitHub-Release.
