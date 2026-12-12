@@ -5769,7 +5769,7 @@ async def mail_detect(address: str) -> dict:
 
 
 def _mail_test_sync(a: dict) -> dict:
-    out = {"imap": False, "smtp": False, "ordner": 0, "ungelesen": 0, "sonderordner": {}, "fehler": []}
+    out = {"imap": False, "smtp": False, "ordner": 0, "ungelesen": 0, "sonderordner": {}, "probleme": []}
     try:
         with _imap_s(a) as m:
             out["imap"] = True
@@ -5785,21 +5785,26 @@ def _mail_test_sync(a: dict) -> dict:
         msg = str(exc)
         if "AUTHENTICATIONFAILED" in msg or "Invalid credentials" in msg or "authentication failed" in msg.lower() or "LOGIN failed" in msg:
             msg = "Anmeldung abgelehnt: Benutzername oder Passwort stimmt nicht" + (" (bei Gmail das App-Passwort nehmen)" if a["provider"] == "gmail" else "") + "."
-        out["fehler"].append(f"Empfangen (IMAP {a['imap_host']}:{a['imap_port']}): {msg[:200]}")
+        out["probleme"].append(f"Empfangen (IMAP {a['imap_host']}:{a['imap_port']}): {msg[:200]}")
     try:
         with _smtp_s(a):
             out["smtp"] = True
     except Exception as exc:  # noqa: BLE001
-        out["fehler"].append(f"Senden (SMTP {a['smtp_host']}:{a['smtp_port']}): {str(exc)[:200]}")
+        out["probleme"].append(f"Senden (SMTP {a['smtp_host']}:{a['smtp_port']}): {str(exc)[:200]}")
     return out
 
 
 def _mail_test_msg(a: dict, r: dict) -> str:
+    """Kurze Meldung fürs Popup (Einzelheiten zu den Ordnern stehen in _mail_test_info)."""
     if r["imap"] and r["smtp"]:
-        sf = ", ".join(f"{ {'sent': 'Gesendet', 'drafts': 'Entwürfe', 'trash': 'Papierkorb', 'junk': 'Spam', 'archive': 'Archiv'}[k]}: „{v}“"
-                       for k, v in r["sonderordner"].items())
-        return f"{a['address']}: Empfangen und Senden klappen. {r['ordner']} Ordner, {r['ungelesen']} ungelesen." + (f" Erkannt: {sf}." if sf else "")
-    return " ".join(r["fehler"]) or "Unbekannter Fehler."
+        return f"{a['address']}: verbunden, {r['ungelesen']} ungelesen."
+    return f"{a['address']}: " + (" ".join(r["probleme"]) or "Unbekannter Fehler.")
+
+
+def _mail_test_info(r: dict) -> str:
+    names = {"sent": "Gesendet", "drafts": "Entwürfe", "trash": "Papierkorb", "junk": "Spam", "archive": "Archiv"}
+    found = [names[k] for k in names if k in r["sonderordner"]]
+    return f"{r['ordner']} Ordner" + (f", erkannt: {', '.join(found)}" if found else "") if r["imap"] else ""
 
 
 def _mail_accounts_save(lst: list[dict]) -> None:
@@ -5934,7 +5939,7 @@ async def mail_accounts_test(request: Request):
         return JSONResponse({"ok": False, "msg": str(exc)[:300]})
     if old and r["imap"]:
         _mail_acc_cache.pop(old["id"], None)
-    return JSONResponse({"ok": r["imap"] and r["smtp"], "msg": _mail_test_msg(a, r), **r})
+    return JSONResponse({"ok": r["imap"] and r["smtp"], "msg": _mail_test_msg(a, r), "info": _mail_test_info(r), **r})
 
 
 @app.post("/j/mail/konten/erkennen")
