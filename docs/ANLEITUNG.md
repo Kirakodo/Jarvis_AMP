@@ -191,6 +191,39 @@ Wie es geht: PoseNet findet Hände, Kopf, Hüfte und Knie jeder Person. „In de
 Angelernte kleine Gegenstände sucht Jarvis gezielt an den Händen und am Kopf. Eine Tätigkeit gilt erst, wenn sie in mindestens
 zwei Bildern hintereinander zutrifft (kein Flackern).
 
+### Beliebige Videostreams als Kamera
+
+Als Kamera geht jeder Link: YouTube (auch Livestreams), Twitch, Webcam-Seiten, `.m3u8`, `.mp4`, MJPEG, RTSP, RTMP, SRT.
+Jarvis holt aus dem Link selbst nur den Videostream heraus (yt-dlp, sonst sucht er die Seite nach dem Video ab).
+
+- In der Kachel **+**, Art **Link / Videostream**, Link einfügen, **Testen**, **Speichern**.
+- Oder einfach sagen/schreiben: „Nimm diesen Stream als Kamera: https://…“.
+
+Streams aus dem Internet holt der Server, Streams im Heimnetz das HUD am PC. Videos (nicht live) laufen in Schleife.
+
+### Kamera-Analyse
+
+Gruppe **Analyse** in der Kamera-Kachel, Fenster **Analyse** mit den Reitern Ereignisse, Zählen, Aufnahmen, Kennzeichen,
+Gesichter, Einstellungen.
+
+- **Ereignisse:** Objekt erscheint (Paket, Tier, Fahrzeug), Linie überquert, Bereich betreten/verlassen, Herumlungern,
+  Bewegungsrichtung, Gegenstand zurückgelassen/entfernt, Anzahl (Warteschlange, Menge), Sturz, möglicher Unfall,
+  Helm/Warnweste fehlt, Kennzeichen (Weiß-/Schwarzliste), Gesicht, plötzlich laut. Je Ereignis: Zeitfenster und Wochentage,
+  Melden (HUD/Handy), Warnung sprechen, in Home Assistant schalten (z. B. `light.turn_on` + `light.garten` als Spotlight,
+  `siren.turn_on` als Sirene).
+- **Linie** und **Maske** im Bild einzeichnen (Maske = dort nichts erkennen, gegen Fehlalarme).
+- **Zählen:** je Klasse heute und 7 Tage, rein/raus an Linien, **Heatmap**.
+- **Aufnahmen:** jedes Ereignis speichert ein Bild mit Merkmalen (Farben, Kennzeichen, Person). Suche z. B. „rotes Auto gestern“.
+- **Folgen:** zoomt auf die Person; schwenkbare Kameras (ONVIF oder Home Assistant, in der Kamera einstellen) schwenken mit.
+- **Text lesen** (OCR), Kennzeichen und Merkmale liest das Bild-Modell.
+- **Datenschutz:** Gesichter oder Personen verpixeln (Anzeige und gespeicherte Bilder), „nur lokal auswerten“.
+  Gesichter nur von Personen anlernen, die einverstanden sind.
+
+Sprache: „Wie viele Personen siehst du?“, „Lies das vor“, „Welches Kennzeichen?“, „Was trägt die Person?“, „Folge der Person“,
+„Heatmap an“, „Gesichter verpixeln“, „Merk dir mein Gesicht, ich bin …“, „Wer ist das?“. Ohne Fenster (Werkzeuge):
+„Wie viele Autos kamen heute vorbei?“, „Such in den Aufnahmen nach einem Paket“, „Sperr das Kennzeichen …“,
+„Schwenk die Garagenkamera nach links“, „Melde mir Personen an der Einfahrt nachts aufs Handy“.
+
 ### Monitorwand
 
 Knopf **Monitorwand** (oder „Monitorwand“, „Zeig mir alle Kameras“) öffnet jede Kamera in einem eigenen Anzeige-Fenster:

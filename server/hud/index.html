@@ -1609,6 +1609,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .vr h4 { margin: 6px 0 0; font: 600 12px var(--mono); color: var(--accent); }
   .vr-ev img { width: 96px; border-radius: 6px; cursor: zoom-in; } .vr-ev img.big { width: 100%; max-width: 480px; cursor: zoom-out; }
   .vr-ev li:has(img.big) { flex-wrap: wrap; }
+  .vr { grid-template-columns: minmax(0, 1fr); } .vr-tabs { flex-wrap: wrap; } .vx-cnt { overflow-x: auto; }
+  .vx-days { display: flex; flex-wrap: wrap; gap: 4px 12px; } .vx-days .vr-ck { display: inline-flex; gap: 4px; align-items: center; }
+  .vx-tab { border-collapse: collapse; font: 500 12px var(--mono); width: 100%; } .vx-tab th, .vx-tab td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: right; }
+  .vx-tab th:first-child, .vx-tab td:first-child { text-align: left; } .vx-tab th { color: var(--muted); font-weight: 500; }
+  .vx-heat { display: grid; grid-template-columns: repeat(32, 1fr); aspect-ratio: 16/9; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--deep); max-width: 420px; }
+  .vr .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .vr .row input { min-width: 0; flex: 1; }
   .vr-edit label { display: grid; gap: 3px; font: 500 12px var(--mono); color: var(--muted); }
   .vr-edit input, .vr-edit select { background: rgba(var(--dk-rgb),.6); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; color: var(--text); font-size: 13px; }
   .vr-edit fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: grid; gap: 6px; } .vr-edit legend { font: 600 11.5px var(--mono); color: var(--muted); }
@@ -2058,9 +2064,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       </div>
       <div class="cam-form" id="cam-form" hidden>
         <div class="row"><input id="cf-name" placeholder="Name, z. B. Garten" maxlength="40" style="flex:1">
-          <select id="cf-kind"><option value="rtsp">RTSP</option><option value="http">Bild-/MJPEG-Adresse</option><option value="ha">Home Assistant</option></select></div>
+          <select id="cf-kind"><option value="rtsp">RTSP</option><option value="stream">Link / Videostream</option><option value="http">Bild-/MJPEG-Adresse</option><option value="ha">Home Assistant</option></select></div>
         <input id="cf-url" placeholder="rtsp://benutzer:passwort@192.168.178.50:554/stream1" autocomplete="off">
         <select id="cf-entity" hidden></select>
+        <select id="cf-ptz" title="Kann die Kamera schwenken? (für „Folgen“ und „Schwenke die Kamera nach links“)"><option value="">Kamera schwenkt nicht</option><option value="onvif">Schwenken über ONVIF</option><option value="ha">Schwenken über Home Assistant</option></select>
         <div class="row">
           <button class="small-btn" data-act="cam-scan">Netz durchsuchen</button>
           <button class="small-btn" data-act="cam-probe">Testen</button>
@@ -2085,6 +2092,16 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
           <button class="cam-tool" data-act="vis-zone" title="Bereich im Bild einzeichnen, z. B. Arbeitsplatz"><svg class="i"><use href="#i-brush"/></svg><span>Bereich</span></button>
           <button class="cam-tool" data-act="vis-ai" title="KI prüft genau, was die Personen tun"><svg class="i"><use href="#i-think"/></svg><span>KI prüfen</span></button>
           <button class="cam-tool" data-act="vis-wall" title="Alle Kameras als Fenster nebeneinander (nochmal = schließen)"><svg class="i"><use href="#i-layout"/></svg><span>Monitorwand</span></button>
+        </div>
+      </div>
+      <div class="cam-grp cam-ana"><div class="cam-gh">Analyse</div>
+        <div class="cam-tools">
+          <button class="cam-tool" data-act="vx-win" title="Ereignisse (Paket, Linie, Sturz, Kennzeichen …), Zählen, Aufnahmen durchsuchen, Gesichter, Datenschutz"><svg class="i"><use href="#i-hist"/></svg><span>Analyse</span></button>
+          <button class="cam-tool" data-act="vx-line" title="Zähl-Linie einzeichnen: was sie überquert, wird gezählt (A→B / B→A)"><svg class="i"><use href="#i-brush"/></svg><span>Linie</span></button>
+          <button class="cam-tool" data-act="vx-mask" title="Maske: dort nichts erkennen (gegen Fehlalarme, z. B. Bäume, Straße)"><svg class="i"><use href="#i-layout"/></svg><span>Maske</span></button>
+          <button class="cam-tool" data-act="vx-heat" title="Heatmap: wo sich Personen und Fahrzeuge am meisten aufhalten"><svg class="i"><use href="#i-sun"/></svg><span>Heatmap</span></button>
+          <button class="cam-tool" data-act="vx-follow" title="Folgen: auf die Person heranzoomen oder schwenkbare Kamera nachführen"><svg class="i"><use href="#i-cam"/></svg><span>Folgen</span></button>
+          <button class="cam-tool" data-act="vx-read" title="Text im Bild lesen (Schilder, Verpackungen)"><svg class="i"><use href="#i-note"/></svg><span>Text lesen</span></button>
         </div>
       </div>
       <div class="vis-teach" id="vis-teach" hidden>
@@ -3993,7 +4010,7 @@ const EXTCAM = {
     this.list.forEach((c, i) => sel.options[i + 1].textContent = c.name + (c.kind === "ha" ? " (Home Assistant)" : ""));
     sel.value = this.active && this.list.some(c => c.id === this.active) ? this.active : "";
   },
-  snapUrl(c) { return (c.kind === "ha" ? "/j/cams/" : "/cams/") + c.id + "/snap?t=" + Date.now(); },
+  snapUrl(c) { return (c.kind === "ha" || (c.kind === "stream" && !c.local) ? "/j/cams/" : "/cams/") + c.id + "/snap?t=" + Date.now(); },
   async start(id) {
     const cam = this.list.find(c => c.id === id); if (!cam) return;
     stopMedia(); this.active = id; this.ok = false; this.fails = 0; mediaKind = "ext";
@@ -4010,7 +4027,7 @@ const EXTCAM = {
         cv.getContext("2d").drawImage(bmp, 0, 0); bmp.close?.();
         if (!this.ok) { this.ok = true; cv.hidden = false; hint.hidden = true; VISION.streamStarted(); }
         this.fails = 0;
-        this.timer = setTimeout(tick, cam.kind === "rtsp" ? 200 : 800);
+        this.timer = setTimeout(tick, cam.kind === "rtsp" || cam.kind === "stream" ? 200 : 800);
       } catch (e) {
         this.fails++;
         if (!this.ok || this.fails > 3) { hint.hidden = false; camHint(`„${cam.name}“ antwortet nicht`, `${e.message}. Neuer Versuch …`, true); }
@@ -4032,14 +4049,15 @@ const EXTCAM = {
     const cam = this.list.find(c => c.id === this.el("cam-src").value);
     this.editId = cam ? cam.id : "";
     this.el("cf-name").value = cam ? cam.name : ""; this.el("cf-kind").value = cam ? cam.kind : "rtsp";
-    this.el("cf-url").value = cam ? cam.url : ""; this.el("cf-del").hidden = !cam; this.el("cf-res").innerHTML = "";
+    this.el("cf-url").value = cam ? cam.url : ""; this.el("cf-del").hidden = !cam; this.el("cf-res").innerHTML = ""; this.el("cf-ptz").value = cam ? cam.ptz || "" : "";
     this.info(cam ? "Kamera bearbeiten." : "Neue Kamera. Adresse eintragen oder „Netz durchsuchen“ (nur am PC im Heimnetz).");
     this.kindChanged(cam ? cam.entity : "");
   },
   async kindChanged(entity = "") {
     const k = this.el("cf-kind").value, url = this.el("cf-url"), ent = this.el("cf-entity");
     url.hidden = k === "ha"; ent.hidden = k !== "ha";
-    url.placeholder = k === "rtsp" ? "rtsp://benutzer:passwort@192.168.178.50:554/stream1" : "http://192.168.178.50/snapshot.jpg";
+    url.placeholder = k === "rtsp" ? "rtsp://benutzer:passwort@192.168.178.50:554/stream1" : k === "stream" ? "Beliebiger Link: YouTube, Twitch, Webcam-Seite, .m3u8, .mp4 …" : "http://192.168.178.50/snapshot.jpg";
+    if (k === "stream") this.info("Jarvis holt aus dem Link selbst nur den Videostream (YouTube, Twitch, Webcam-Seiten, .m3u8, .mp4, MJPEG …). „Testen“ prüft ihn.");
     if (k === "ha") {
       ent.innerHTML = "<option>Lade…</option>";
       try { const r = await fetch("/j/cams/ha"); const j = await r.json(); if (!r.ok) throw new Error(j.detail);
@@ -4049,7 +4067,7 @@ const EXTCAM = {
     }
   },
   async save() {
-    const body = { id: this.editId, name: this.el("cf-name").value, kind: this.el("cf-kind").value, url: this.el("cf-url").value, entity: this.el("cf-entity").value };
+    const body = { id: this.editId, name: this.el("cf-name").value, kind: this.el("cf-kind").value, url: this.el("cf-url").value, entity: this.el("cf-entity").value, ptz: this.el("cf-ptz").value };
     const r = await fetch("/j/cams", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json(); if (!r.ok) { this.info(j.detail || "Fehler"); return; }
     await this.load(); this.openForm(false); this.el("cam-src").value = j.cam.id; this.start(j.cam.id); toast(`Kamera „${j.cam.name}“ gespeichert`);
@@ -4063,6 +4081,13 @@ const EXTCAM = {
   },
   async probe() {
     const url = this.el("cf-url").value.trim(); if (!url) { this.info("Erst eine Adresse eintragen"); return; }
+    if (this.el("cf-kind").value === "stream") {
+      this.info("Suche den Videostream im Link… (bis zu 1 Minute)");
+      try { const j = await (await fetch("/cams/resolve", { method: "POST", headers: { "Content-Type": "application/json", "X-Jarvis-Device": DEVICE_ID }, body: JSON.stringify({ url, id: this.editId }) })).json();
+        if (j.ok) { if (!this.el("cf-name").value.trim() && j.title) this.el("cf-name").value = j.title.slice(0, 40); this.info(`Stream gefunden${j.title ? ": „" + j.title + "“" : ""} (${j.how}${j.live ? ", live" : ", Video läuft in Schleife"}). Jetzt Speichern.`); }
+        else this.info(j.detail || "Kein Videostream gefunden"); } catch (e) { this.info("Test fehlgeschlagen: " + e.message); }
+      return;
+    }
     this.info("Teste… (bei RTSP ohne Pfad werden übliche Pfade probiert, bis zu 2 Minuten)");
     try {
       const j = await (await fetch("/cams/probe", { method: "POST", headers: { "Content-Type": "application/json", "X-Jarvis-Device": DEVICE_ID }, body: JSON.stringify({ url, id: this.editId }) })).json();
@@ -4785,10 +4810,10 @@ const VACT = {
    Auf einem Kamerabild einen Rahmen ziehen und benennen. Gilt für genau diese Kamera. */
 const ZDRAW = {
   cur: null,
-  start(layer, getSrc, key, done) {
+  start(layer, getSrc, key, done, mode = "zone") {
     this.cancel(); const v = getSrc(); if (!v) { toast("Erst Kamera starten"); return; }
-    this.cur = { layer, getSrc, key, done, drag: null }; layer.classList.add("zdraw"); layer.hidden = false;
-    toast("Rahmen um den Bereich ziehen (z. B. Arbeitsplatz)");
+    this.cur = { layer, getSrc, key, done, drag: null, mode }; layer.classList.add("zdraw"); layer.hidden = false;
+    toast(mode === "line" ? "Linie ziehen (von Punkt A nach Punkt B), z. B. über den Eingang" : mode === "mask" ? "Rahmen um den Bereich ziehen, in dem nichts erkannt werden soll" : "Rahmen um den Bereich ziehen (z. B. Arbeitsplatz)");
   },
   cancel() { if (!this.cur) return; this.cur.layer.classList.remove("zdraw"); this.cur.form?.remove(); const d = this.cur.done; this.cur = null; d?.(); },
   pos(e) { const r = this.cur.layer.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; },
@@ -4796,19 +4821,24 @@ const ZDRAW = {
   move(e) { if (!this.cur?.drag) return; const p = this.pos(e); Object.assign(this.cur.drag, { x1: p.x, y1: p.y }); },
   up() {
     const C = this.cur; if (!C?.drag || C.form) return; const d = C.drag; C.drag = null;
-    if (Math.abs(d.x1 - d.x0) < 12 || Math.abs(d.y1 - d.y0) < 12) return;
+    const line = C.mode === "line";
+    if (line ? Math.hypot(d.x1 - d.x0, d.y1 - d.y0) < 20 : Math.abs(d.x1 - d.x0) < 12 || Math.abs(d.y1 - d.y0) < 12) return;
     const m = VISION.mapFor(C.layer, C.getSrc()); if (!m) return this.cancel();
     const vx = x => Math.max(0, Math.min(1, (x - m.ox) / m.s / m.W)), vy = y => Math.max(0, Math.min(1, (y - m.oy) / m.s / m.H));
-    const x0 = vx(Math.min(d.x0, d.x1)), x1 = vx(Math.max(d.x0, d.x1)), y0 = vy(Math.min(d.y0, d.y1)), y1 = vy(Math.max(d.y0, d.y1));
-    C.box = [x0, y0, x1 - x0, y1 - y0];
+    if (line) C.line = [vx(d.x0), vy(d.y0), vx(d.x1), vy(d.y1)];
+    else { const x0 = vx(Math.min(d.x0, d.x1)), x1 = vx(Math.max(d.x0, d.x1)), y0 = vy(Math.min(d.y0, d.y1)), y1 = vy(Math.max(d.y0, d.y1)); C.box = [x0, y0, x1 - x0, y1 - y0]; }
+    const what = line ? "der Linie, z. B. Eingang" : C.mode === "mask" ? "der Maske, z. B. Baum" : "des Bereichs, z. B. Arbeitsplatz";
+    const opts = line ? ["Eingang", "Tor", "Einfahrt", "Tür", "Straße"] : C.mode === "mask" ? ["Baum", "Straße", "Fernseher", "Nachbar"] : ["Arbeitsplatz", "Schreibtisch", "Sofa", "Tür", "Maschine", "Küche", "Einfahrt"];
     const f = document.createElement("form"); f.className = "zd-form";
-    f.innerHTML = `<input list="zd-names" maxlength="40" placeholder="Name des Bereichs, z. B. Arbeitsplatz" required><datalist id="zd-names"><option>Arbeitsplatz</option><option>Schreibtisch</option><option>Sofa</option><option>Tür</option><option>Maschine</option><option>Küche</option></datalist><button class="small-btn ok">Speichern</button><button type="button" class="small-btn">Abbrechen</button>`;
+    f.innerHTML = `<input list="zd-names" maxlength="40" placeholder="Name ${what}" required><datalist id="zd-names">${opts.map(o => `<option>${o}</option>`).join("")}</datalist><button class="small-btn ok">Speichern</button><button type="button" class="small-btn">Abbrechen</button>`;
     f.querySelector('button[type="button"]').onclick = () => this.cancel();
     f.onsubmit = async ev => {
       ev.preventDefault(); const name = f.querySelector("input").value.trim(); if (!name) return;
       await VACT.load(true);  // frischer Stand vom Server, damit keine Bereiche verloren gehen
-      const list = (VACT.zones[C.key] || []).filter(z => z.name.toLowerCase() !== name.toLowerCase()).concat([{ name, box: C.box }]);
-      try { await VACT.saveZones(C.key, list); toast(`Bereich „${name}“ gespeichert`); sfx("confirm"); } catch (er) { toast("Bereich: " + er.message); }
+      const item = line ? { name, line: C.line } : C.mode === "mask" ? { name, box: C.box, kind: "maske" } : { name, box: C.box };
+      const same = z => z.name.toLowerCase() === name.toLowerCase() && !!z.line === line && (z.kind === "maske") === (C.mode === "mask");
+      const list = (VACT.zones[C.key] || []).filter(z => !same(z)).concat([item]);
+      try { await VACT.saveZones(C.key, list); toast(`${line ? "Linie" : C.mode === "mask" ? "Maske" : "Bereich"} „${name}“ gespeichert`); sfx("confirm"); } catch (er) { toast("Speichern: " + er.message); }
       this.cancel();
     };
     C.layer.parentElement.appendChild(f); C.form = f; setTimeout(() => f.querySelector("input").focus(), 30);
@@ -4816,7 +4846,11 @@ const ZDRAW = {
   paintOn(c, g, m) {
     const C = this.cur; if (!C || C.layer !== c) return;
     const d = C.drag; g.save(); g.setLineDash([6, 4]); g.strokeStyle = "#ffb547"; g.lineWidth = 2;
-    if (d && !C.form) g.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+    if (C.mode === "line") { g.strokeStyle = "#ff5cf0"; g.lineWidth = 3; g.setLineDash([]);
+      const L = d && !C.form ? [d.x0, d.y0, d.x1, d.y1] : C.line ? [m.ox + C.line[0] * m.W * m.s, m.oy + C.line[1] * m.H * m.s, m.ox + C.line[2] * m.W * m.s, m.oy + C.line[3] * m.H * m.s] : null;
+      if (L) { g.beginPath(); g.moveTo(L[0], L[1]); g.lineTo(L[2], L[3]); g.stroke(); g.fillStyle = "#ff5cf0"; g.font = "700 12px sans-serif"; g.fillText("A", L[0] - 4, L[1] - 16); g.fillText("B", L[2] - 4, L[3] + 4); }
+    }
+    else if (d && !C.form) g.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
     else if (C.box) { const [x, y, w, h] = C.box; g.strokeRect(m.ox + x * m.W * m.s, m.oy + y * m.H * m.s, w * m.W * m.s, h * m.H * m.s); }
     g.restore();
   },
@@ -4865,6 +4899,607 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && ZDRAW.cur)
     return _voice(text);
   };
 }
+
+/* ================= Kamera-Analyse (VX) =================
+   Baut auf der Live-Erkennung (VISION) und den Tätigkeiten (VACT) auf und läuft für jede Quelle (Kachel und Kamera-Fenster):
+   - Verfolgung mit Nummern und Bewegungsrichtung, Zählen (je Klasse, rein/raus an Linien), Heatmap
+   - Ereignis-Regeln: Objekt erscheint (Paket, Tier, Fahrzeug), Linie überquert, Bereich betreten/verlassen, Herumlungern,
+     Richtung, zurückgelassen/entfernt, Anzahl (Warteschlange/Menge), Sturz, Unfall, Schutzausrüstung, Kennzeichen, Gesicht, laut
+   - Merkmale: Farben von Kleidung/Fahrzeug (im Browser), genaue Merkmale/Kennzeichen/Text über das Bild-Modell (Server)
+   - Masken gegen Fehlalarme, Zeitfenster je Regel, Melden (HUD/Handy), Warnung sprechen, Licht/Sirene über Home Assistant
+   - Datenschutz: Gesichter oder Personen verpixeln (Anzeige und gespeicherte Bilder), nur lokal auswerten
+   - Folgen: digital heranzoomen oder schwenkbare Kamera (ONVIF/Home Assistant) nachführen */
+const VX = {
+  opts: { blur: "aus", details: true, anpr: false, faces: false, local_only: false, rec: true },
+  rules: [], kinds: {}, faces: [], loaded: 0, last: {}, heatOn: false, heatSrv: {}, readQ: Promise.resolve(), readBusy: 0,
+  GROUPS: { fahrzeug: ["auto", "lkw", "bus", "motorrad", "fahrrad", "zug", "boot", "transporter"], fahrzeuge: null,
+    tier: ["hund", "katze", "vogel", "pferd", "schaf", "kuh", "elefant", "bär", "zebra", "giraffe", "tier"], tiere: null,
+    paket: ["paket", "karton", "päckchen", "kiste", "pakete"], person: ["person"], personen: ["person"], menschen: ["person"], leute: ["person"] },
+  VEH: /^(auto|lkw|bus|motorrad|transporter)$/i,
+  DIRS: { "": "egal", "a-b": "von A nach B", "b-a": "von B nach A", links: "nach links", rechts: "nach rechts", oben: "nach oben", unten: "nach unten" },
+  async load(force) {
+    if (!force && Date.now() - this.loaded < 30000) return;
+    this.loaded = Date.now();
+    try {
+      const [o, r] = await Promise.all([fetch("/j/vision/opts").then(x => x.json()), fetch("/j/vision/erules").then(x => x.json())]);
+      this.opts = o.opts || this.opts; this.rules = r.rules || []; this.kinds = r.kinds || {};
+      if (this.opts.faces || this.rules.some(x => x.on && x.kind === "gesicht")) this.faces = (await (await fetch("/j/vision/faces")).json()).faces || [];
+    } catch (e) { console.warn("[vx]", e); this.loaded = 0; }
+  },
+  async saveRules(rules) {
+    const r = await jpost("/j/vision/erules", { rules }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+    this.rules = j.rules; return j.rules;
+  },
+  async setOpt(k, v) {
+    const r = await jpost("/j/vision/opts", { [k]: v }); const j = await r.json(); if (r.ok) this.opts = j.opts; return this.opts;
+  },
+  /* ---------- Hilfen ---------- */
+  norm(s) { return String(s || "").toLowerCase().trim(); },
+  match(name, objs) {
+    if (!objs || !objs.length) return true;
+    const n = this.norm(name);
+    return objs.some(o => { const k = this.norm(o), g = this.GROUPS[k] || this.GROUPS[k.replace(/e$/, "")] || (k.endsWith("e") ? this.GROUPS[k.slice(0, -1)] : null);
+      return k === n || (g && g.includes(n)) || (k === "fahrzeuge" && this.GROUPS.fahrzeug.includes(n)) || (k === "tiere" && this.GROUPS.tier.includes(n)); });
+  },
+  timeOk(z) {
+    if (!z || (!z.von && !(z.tage || []).length)) return true;
+    const d = new Date(), wd = (d.getDay() + 6) % 7; if ((z.tage || []).length && !z.tage.includes(wd)) return false;
+    if (!z.von || !z.bis) return true;
+    const t = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    return z.von <= z.bis ? t >= z.von && t < z.bis : t >= z.von || t < z.bis;
+  },
+  active(kind, key) { return this.rules.filter(r => r.on && r.kind === kind && (!r.cams.length || r.cams.includes(key)) && this.timeOk(r.zeit)); },
+  needPose() { return this.opts.blur === "gesichter" || this.opts.faces || this.rules.some(r => r.on && (r.kind === "sturz" || r.kind === "gesicht")); },
+  zones(key, W, H) {
+    const all = (typeof VACT !== "undefined" && VACT.zones[key]) || [];
+    return {
+      rects: all.filter(z => z.box && z.kind !== "maske").map(z => ({ name: z.name, box: [z.box[0] * W, z.box[1] * H, z.box[2] * W, z.box[3] * H] })),
+      masks: all.filter(z => z.box && z.kind === "maske").map(z => ({ name: z.name, box: [z.box[0] * W, z.box[1] * H, z.box[2] * W, z.box[3] * H] })),
+      lines: all.filter(z => z.line).map(z => ({ name: z.name, a: { x: z.line[0] * W, y: z.line[1] * H }, b: { x: z.line[2] * W, y: z.line[3] * H } })),
+    };
+  },
+  foot(b) { const [x, y, w, h] = b.bbox; return b.name === "Person" ? { x: x + w / 2, y: y + h * .95 } : { x: x + w / 2, y: y + h / 2 }; },
+  inBox(p, b) { return p.x >= b[0] && p.x <= b[0] + b[2] && p.y >= b[1] && p.y <= b[1] + b[3]; },
+  side(a, b, p) { return Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)); },
+  cross(p0, p1, a, b) {  // Strecke p0-p1 schneidet Linie a-b?
+    const d = (u, v, w) => (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x);
+    const d1 = d(a, b, p0), d2 = d(a, b, p1), d3 = d(p0, p1, a), d4 = d(p0, p1, b);
+    return d1 * d2 < 0 && d3 * d4 < 0;
+  },
+  /* Farbe eines Bildbereichs (häufigster Farbton, im Browser, ohne KI) */
+  COLN: [["rot", 0], ["orange", 25], ["gelb", 52], ["grün", 120], ["türkis", 175], ["blau", 220], ["lila", 275], ["pink", 320], ["rot", 360]],
+  colorOf(img, W, H, box) {
+    const [x, y, w, h] = box.map(Math.round); if (w < 3 || h < 3) return "";
+    const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(W, x + w), y1 = Math.min(H, y + h); const cnt = {};
+    for (let yy = y0; yy < y1; yy += 2) for (let xx = x0; xx < x1; xx += 2) {
+      const i = (yy * W + xx) * 4, r = img[i] / 255, g = img[i + 1] / 255, b = img[i + 2] / 255;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, s = mx === mn ? 0 : (mx - mn) / (1 - Math.abs(2 * l - 1));
+      let name;
+      if (l < .17) name = "schwarz"; else if (l > .85 && s < .3) name = "weiß"; else if (s < .18) name = l > .6 ? "hellgrau" : "grau";
+      else {
+        let hh = mx === r ? 60 * (((g - b) / (mx - mn)) % 6) : mx === g ? 60 * ((b - r) / (mx - mn) + 2) : 60 * ((r - g) / (mx - mn) + 4); if (hh < 0) hh += 360;
+        name = this.COLN.reduce((a, c) => Math.abs(c[1] - hh) < Math.abs(a[1] - hh) ? c : a)[0];
+        if ((name === "orange" || name === "rot") && l < .35) name = "braun";
+      }
+      cnt[name] = (cnt[name] || 0) + 1;
+    }
+    const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]); if (!top.length) return "";
+    const tot = top.reduce((a, c) => a + c[1], 0); return top[0][1] / tot > .28 ? top[0][0] : "gemischt";
+  },
+  /* Warnweste: viel Leuchtgelb/-orange im Oberkörper (Faustregel; genauer über „KI prüft Schutzausrüstung“) */
+  vestOf(img, W, H, box) {
+    const [x, y, w, h] = box.map(Math.round); let n = 0, k = 0;
+    for (let yy = Math.max(0, y); yy < Math.min(H, y + h); yy += 2) for (let xx = Math.max(0, x); xx < Math.min(W, x + w); xx += 2) {
+      const i = (yy * W + xx) * 4, r = img[i], g = img[i + 1], b = img[i + 2]; n++;
+      if (r > 170 && g > 120 && b < 110 && r - b > 110) k++;
+    }
+    return n ? k / n : 0;
+  },
+  /* Gesichtsrahmen aus den Körperpunkten (Nase, Augen, Ohren), sonst oberer Teil der Person */
+  faceBox(p) {
+    const k = p.kp || {}, pts = [k.nose, k.leftEye, k.rightEye, k.leftEar, k.rightEar].filter(Boolean);
+    if (pts.length >= 2) {
+      const xs = pts.map(t => t.x), ys = pts.map(t => t.y), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const sz = Math.max(Math.max(...xs) - Math.min(...xs), (k.leftEye && k.rightEye ? Math.hypot(k.leftEye.x - k.rightEye.x, k.leftEye.y - k.rightEye.y) * 2.6 : 0), p.bbox[2] * .22) * 1.35;
+      return { box: [cx - sz / 2, cy - sz * .55, sz, sz * 1.15], sure: true };
+    }
+    const [x, y, w, h] = p.bbox; if (h < w * 1.1) return null;  // liegt/sitzt quer: ohne Körperpunkte keine sichere Schätzung
+    return { box: [x + w * .2, y, w * .6, Math.min(h * .2, w * .7)], sure: false };
+  },
+  /* ---------- je Bild: alles auswerten ---------- */
+  apply(boxes, st, v, src) {
+    const now = Date.now(), [W, H] = VISION.dims(v), key = src.key;
+    const S = st.vx = st.vx || { tr: [], nid: 1, t0: now, base: [], heat: new Float32Array(32 * 18), seen: {}, max: {}, lines: {}, flushT: now, cnt: {}, fired: {} };
+    const Z = this.zones(key, W, H);
+    // 1) Verfolgung mit Nummer, Verlauf und Richtung
+    const used = new Set();
+    for (const b of [...boxes].sort((a, c) => c.score - a.score)) {
+      const f = this.foot(b); let best = null, bs = .25;
+      for (const t of S.tr) { if (used.has(t) || t.name !== b.name) continue;
+        const i = VISION.iou(t.bbox, b.bbox), dd = Math.hypot(t.p.x - f.x, t.p.y - f.y) / Math.max(b.bbox[2], b.bbox[3], 1), sc = Math.max(i, dd < .6 ? .6 - dd : 0);
+        if (sc > bs) { bs = sc; best = t; } }
+      if (!best) { best = { id: S.nid++, name: b.name, first: now, hist: [], fired: {}, zin: {} }; S.tr.push(best); }
+      used.add(best); best.prev = best.p; best.p = f; best.bbox = b.bbox; best.t = now; best.hist.push({ x: f.x, y: f.y, t: now });
+      while (best.hist.length > 40 || (best.hist.length > 2 && now - best.hist[0].t > 4000)) best.hist.shift();
+      const old = best.hist.find(h => now - h.t <= 1200) || best.hist[0], dt = Math.max(.001, (now - old.t) / 1000);
+      best.vx = (f.x - old.x) / W / dt; best.vy = (f.y - old.y) / H / dt; best.speed = Math.hypot(best.vx, best.vy);
+      best.dir = best.speed > .05 && now - old.t > 300 ? (Math.abs(best.vx) > Math.abs(best.vy) ? (best.vx > 0 ? "rechts" : "links") : (best.vy > 0 ? "unten" : "oben")) : "";
+      b.vt = best; b.tid = best.id;
+    }
+    S.tr = S.tr.filter(t => now - t.t < 2500);
+    // 2) Zählen (jede Spur einmal, wenn sie mind. 1 s lebt) + Höchstzahl gleichzeitig + Heatmap
+    const nowCnt = {};
+    for (const b of boxes) {
+      nowCnt[b.name] = (nowCnt[b.name] || 0) + 1; const t = b.vt;
+      if (t && !t.counted && now - t.first >= 1000) { t.counted = true; S.seen[b.name] = (S.seen[b.name] || 0) + 1; }
+      if (b.name === "Person" || this.VEH.test(b.name)) {
+        const f = this.foot(b), gx = Math.min(31, Math.max(0, Math.floor(f.x / W * 32))), gy = Math.min(17, Math.max(0, Math.floor(f.y / H * 18)));
+        S.heat[gy * 32 + gx] += 1;
+      }
+    }
+    for (const [n, k] of Object.entries(nowCnt)) S.max[n] = Math.max(S.max[n] || 0, k);
+    st.vxCount = nowCnt;
+    // 3) Farben + Warnweste (alle 2 s je Spur, aus einem kleinen Bild)
+    let img = null; const k = Math.min(1, 320 / W);
+    const pix = () => { if (img) return img; const c = document.createElement("canvas"); c.width = Math.round(W * k); c.height = Math.round(H * k);
+      const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(v, 0, 0, c.width, c.height); img = { d: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }; return img; };
+    for (const b of boxes) {
+      const t = b.vt; if (!t || (t.colT && now - t.colT < 2000) || b.bbox[2] * b.bbox[3] < W * H * .002) continue;
+      const P = pix(), sb = bb => bb.map(q => q * k);
+      try {
+        t.colT = now;
+        if (b.name === "Person") { const [x, y, w, h] = b.bbox;
+          t.meta = { ...(t.meta || {}), oben: this.colorOf(P.d, P.w, P.h, sb([x + w * .25, y + h * .22, w * .5, h * .25])), unten: this.colorOf(P.d, P.w, P.h, sb([x + w * .3, y + h * .55, w * .4, h * .3])) };
+          t.vest = this.vestOf(P.d, P.w, P.h, sb([x + w * .2, y + h * .2, w * .6, h * .3]));
+        } else if (this.VEH.test(b.name)) { const [x, y, w, h] = b.bbox; t.meta = { ...(t.meta || {}), farbe: this.colorOf(P.d, P.w, P.h, sb([x + w * .2, y + h * .25, w * .6, h * .4])) }; }
+      } catch { }
+    }
+    // 4) Körperpunkte für Gesichter/Sturz (VACT hat sie schon an die Personen gehängt)
+    const persons = boxes.filter(b => b.name === "Person" && !b.learned);
+    for (const p of persons) { const fb = this.faceBox(p); p.face = fb ? fb.box : null; p.faceSure = fb ? fb.sure : false; }
+    // 5) Regeln
+    const fire = (r, b, extra = {}) => this.fire(r, b, st, v, src, boxes, extra);
+    for (const r of this.active("objekt", key)) for (const b of boxes) {
+      const t = b.vt; if (!t || t.fired[r.id] || !this.match(b.name, r.objs)) continue;
+      if (r.zone) { const z = Z.rects.find(z => z.name.toLowerCase() === r.zone.toLowerCase()); if (!z || !this.inBox(t.p, z.box)) continue; }
+      if (now - t.first >= Math.max(1, r.sek) * 1000) { t.fired[r.id] = 1; fire(r, b); }
+    }
+    for (const b of boxes) {
+      const t = b.vt; if (!t || !t.prev) continue;
+      for (const L of Z.lines) if (this.cross(t.prev, t.p, L.a, L.b)) {
+        const ab = this.side(L.a, L.b, t.prev) > 0; const dir = ab ? "a-b" : "b-a";
+        const e = S.lines[L.name] = S.lines[L.name] || { ab: 0, ba: 0 }; e[ab ? "ab" : "ba"]++;
+        (S.lineTot = S.lineTot || {})[L.name] = S.lineTot[L.name] || { ab: 0, ba: 0 }; S.lineTot[L.name][ab ? "ab" : "ba"]++;
+        for (const r of this.active("linie", key)) if ((!r.zone || r.zone.toLowerCase() === L.name.toLowerCase()) && (!r.dir || r.dir === dir || !/^(a-b|b-a)$/.test(r.dir)) && this.match(b.name, r.objs))
+          fire(r, b, { linie: L.name, richtung: dir === "a-b" ? "A→B" : "B→A" });
+      }
+      for (const z of Z.rects) {
+        const inside = this.inBox(t.p, z.box), was = t.zin[z.name];
+        if (inside && !was) { t.zin[z.name] = now; for (const r of this.active("betreten", key)) if (r.zone.toLowerCase() === z.name.toLowerCase() && this.match(b.name, r.objs)) fire(r, b, { bereich: z.name }); }
+        if (!inside && was) { delete t.zin[z.name]; delete t.fired["v" + z.name]; for (const r of this.active("verlassen", key)) if (r.zone.toLowerCase() === z.name.toLowerCase() && this.match(b.name, r.objs)) fire(r, b, { bereich: z.name, dauer: Math.round((now - was) / 1000) + " s" }); }
+      }
+    }
+    for (const r of this.active("verweilen", key)) for (const b of boxes) {
+      const t = b.vt; if (!t || t.fired[r.id] || !this.match(b.name, r.objs)) continue;
+      const since = r.zone ? t.zin[Object.keys(t.zin).find(n => n.toLowerCase() === r.zone.toLowerCase())] : t.first;
+      if (since && now - since >= Math.max(5, r.sek) * 1000) { t.fired[r.id] = 1; fire(r, b, { dauer: Math.round((now - since) / 1000) + " s" }); }
+    }
+    for (const r of this.active("richtung", key)) for (const b of boxes) {
+      const t = b.vt; if (!t || t.fired[r.id] || !this.match(b.name, r.objs) || !r.dir || /^(a-b|b-a)$/.test(r.dir)) continue;
+      if (t.dir === r.dir) { t.dirN = (t.dirN || 0) + 1; if (t.dirN >= 3) { t.fired[r.id] = 1; fire(r, b, { richtung: this.DIRS[r.dir] }); } } else t.dirN = 0;
+    }
+    for (const r of this.active("anzahl", key)) {
+      let n = 0, z = null;
+      if (r.zone) z = Z.rects.find(q => q.name.toLowerCase() === r.zone.toLowerCase());
+      for (const b of boxes) if (this.match(b.name, r.objs.length ? r.objs : ["Person"]) && (!z || this.inBox(this.foot(b), z.box))) n++;
+      const c = S.cnt[r.id] = S.cnt[r.id] || {};
+      if (n >= r.anzahl) { c.since = c.since || now; if (!c.done && now - c.since >= r.sek * 1000) { c.done = 1; fire(r, null, { anzahl: n, bereich: r.zone || "Bild" }); } }
+      else if (n < r.anzahl * .7) { c.since = 0; c.done = 0; }
+    }
+    this.staticScene(boxes, S, now, W, H, key, fire);
+    this.falls(persons, boxes, S, now, key, fire);
+    this.crashes(boxes, S, now, key, fire);
+    this.psa(persons, st, v, now, key, fire, Z);
+    this.plates(boxes, st, v, now, key, fire, W, H, src);
+    this.facesRun(persons, boxes, st, v, now, key, fire);
+    this.sound(st, src, now, fire);
+    // 6) Beschriftung (Nummer, Richtung, Farbe, Kennzeichen, Name)
+    const AR = { links: "←", rechts: "→", oben: "↑", unten: "↓" };
+    for (const b of boxes) { const t = b.vt; if (!t) continue;
+      b.vxl = [`#${t.id}`, AR[t.dir] || "", t.who ? t.who + (t.live === false ? " (Foto?)" : "") : "", t.plate || "",
+        t.meta?.oben ? t.meta.oben + "/" + (t.meta.unten || "?") : t.meta?.farbe || ""].filter(Boolean).join(" "); }
+    // 7) Folgen + Statistik senden
+    this.followTick(st, boxes, v, src, now);
+    if (now - S.flushT > 30000) this.flush(S, key, src.name);
+    return boxes;
+  },
+  /* zurückgelassen / entfernt: was eine Weile still steht, gehört zur Szene; Neues, das liegen bleibt, wird gemeldet; Fehlendes auch */
+  staticScene(boxes, S, now, W, H, key, fire) {
+    const rl = this.active("zurueckgelassen", key), rr = this.active("entfernt", key); if (!rl.length && !rr.length) { S.base = []; return; }
+    const lim = Math.max(30, ...rl.map(r => r.sek + 5)) * 1000, still = t => { const h = t.hist; if (h.length < 2) return true;
+      const xs = h.map(q => q.x), ys = h.map(q => q.y); return Math.max(...xs) - Math.min(...xs) < W * .04 && Math.max(...ys) - Math.min(...ys) < H * .04; };
+    const objs = boxes.filter(b => b.name !== "Person" && !this.GROUPS.tier.includes(this.norm(b.name)) && b.vt);
+    for (const b of objs) {
+      const t = b.vt; t.still = still(t) ? (t.still || now) : 0; if (!t.still) continue;
+      const inBase = S.base.find(q => q.name === b.name && VISION.iou(q.bbox, b.bbox) > .3);
+      if (inBase) continue;
+      if (now - S.t0 < 15000) { if (now - t.first > 5000) S.base.push({ name: b.name, bbox: b.bbox, miss: 0 }); continue; }  // Szene lernen
+      for (const r of rl) if (!t.fired[r.id] && this.match(b.name, r.objs) && now - t.still >= Math.max(5, r.sek) * 1000) { t.fired[r.id] = 1; fire(r, b, { liegt_seit: Math.round((now - t.still) / 1000) + " s" }); }
+      if (now - t.still >= lim) S.base.push({ name: b.name, bbox: b.bbox, miss: 0 });
+    }
+    const persons = boxes.filter(b => b.name === "Person");
+    for (const q of [...S.base]) {
+      const seen = boxes.some(b => b.name === q.name && VISION.iou(q.bbox, b.bbox) > .3), hidden = persons.some(p => VACT.inter(p.bbox, q.bbox) > q.bbox[2] * q.bbox[3] * .3);
+      if (seen || hidden) { q.miss = 0; continue; }
+      q.miss = q.miss || now;
+      for (const r of rr) if (this.match(q.name, r.objs) && now - q.miss >= Math.max(5, r.sek) * 1000) { S.base.splice(S.base.indexOf(q), 1); fire(r, { name: q.name, bbox: q.bbox, score: 1 }, { fehlt_seit: Math.round((now - q.miss) / 1000) + " s" }); break; }
+      if (!rr.length && now - q.miss > 60000) S.base.splice(S.base.indexOf(q), 1);
+    }
+    S.base = S.base.slice(-60);
+  },
+  /* Sturz: eben noch aufrecht, kurz darauf liegend (Rahmen quer bzw. Körperpunkte waagrecht) und bleibt liegen */
+  falls(persons, boxes, S, now, key, fire) {
+    const rs = this.active("sturz", key); if (!rs.length) return;
+    const objs = boxes.filter(b => b.name !== "Person");
+    for (const p of persons) {
+      const t = p.vt; if (!t) continue;
+      const post = p.kp ? (p.post || VACT.posture(p, objs)) : null, [, y, w, h] = p.bbox;
+      const up = post ? post.steht || (!post.liegt && h > w * 1.4) : h > w * 1.4, down = post ? post.liegt : w > h * 1.15;
+      if (up) { t.upT = now; t.upY = y; t.upH = h; t.fallT = 0; }
+      else if (down && t.upT && now - t.upT < 2000 && !t.fallT) t.fallT = now;
+      if (!down) t.fallT = 0;
+      for (const r of rs) if (t.fallT && !t.fired[r.id] && now - t.fallT >= Math.max(1, r.sek) * 1000) { t.fired[r.id] = 1; fire(r, p, { liegt_seit: Math.round((now - t.fallT) / 1000) + " s" }); }
+    }
+  },
+  /* möglicher Unfall: zwei Fahrzeuge berühren sich, eins war eben schnell, jetzt stehen beide */
+  crashes(boxes, S, now, key, fire) {
+    const rs = this.active("unfall", key); if (!rs.length) return;
+    const veh = boxes.filter(b => this.VEH.test(b.name) && b.vt);
+    for (const b of veh) if ((b.vt.speed || 0) > .08) b.vt.fastT = now;
+    for (let i = 0; i < veh.length; i++) for (let j = i + 1; j < veh.length; j++) {
+      const a = veh[i], c = veh[j], id = [a.vt.id, c.vt.id].sort().join("-");
+      if (S.fired["u" + id] || VISION.iou(a.bbox, c.bbox) < .12) continue;
+      const fast = Math.max(a.vt.fastT || 0, c.vt.fastT || 0);
+      if (fast && now - fast < 2500 && (a.vt.speed || 0) < .02 && (c.vt.speed || 0) < .02) { S.fired["u" + id] = 1; for (const r of rs) fire(r, a, { fahrzeuge: a.name + " + " + c.name }); }
+    }
+  },
+  /* Schutzausrüstung: Warnweste per Farbe, Helm (und genauer auch die Weste) über das Bild-Modell, einmal je Person */
+  psa(persons, st, v, now, key, fire, Z) {
+    const rs = this.active("psa", key); if (!rs.length) return;
+    for (const p of persons) {
+      const t = p.vt; if (!t || now - t.first < 1500) continue;
+      const rr = rs.filter(r => !t.fired[r.id] && (!r.zone || Object.keys(t.zin).some(n => n.toLowerCase() === r.zone.toLowerCase()))); if (!rr.length) continue;
+      if (!t.attrs && !t.attrAsk && p.bbox[3] > 80) { t.attrAsk = 1; this.read(v, p.bbox, "merkmale", st, .15).then(a => { t.attrs = a || { fail: 1 }; }).catch(() => { t.attrs = { fail: 1 }; }); }
+      const a = t.attrs; if (!a) continue;
+      const vest = a.warnweste ?? (t.vest > .18 ? true : a.fail ? null : false), helm = a.helm;
+      for (const r of rr) {
+        const miss = (r.psa !== "weste" && helm === false ? ["Helm"] : []).concat(r.psa !== "helm" && vest === false ? ["Warnweste"] : []);
+        if (miss.length) { t.fired[r.id] = 1; fire(r, p, { fehlt: miss.join(", ") }); }
+      }
+    }
+  },
+  /* Kennzeichen: große, ruhige Fahrzeuge einmal lesen lassen (Bild-Modell), mit Listen abgleichen */
+  plates(boxes, st, v, now, key, fire, W, H, src) {
+    const rs = this.active("kennzeichen", key); if (!rs.length && !this.opts.anpr) return;
+    for (const b of boxes) {
+      const t = b.vt; if (!t || !this.VEH.test(b.name) || t.plate || (t.plateN || 0) >= 2 || (t.plateT && now - t.plateT < 6000)) continue;
+      if (b.bbox[2] * b.bbox[3] < W * H * .015 || now - t.first < 800 || (t.speed || 0) > .2) continue;
+      t.plateT = now; t.plateN = (t.plateN || 0) + 1;
+      this.read(v, b.bbox, "kennzeichen", st, .05, src.name).then(j => {
+        if (!j || !j.kennzeichen) return;
+        t.plate = j.kennzeichen; t.plist = j.liste; t.pname = j.name;
+        for (const r of this.active("kennzeichen", key)) if (!t.fired[r.id] && (r.liste === "alle" || r.liste === j.liste)) { t.fired[r.id] = 1;
+          fire(r, b, { kennzeichen: j.kennzeichen, liste: { weiss: "erlaubt", schwarz: "gesperrt", unbekannt: "unbekannt" }[j.liste] || "", besitzer: j.name || "" }); }
+      }).catch(() => { });
+    }
+  },
+  /* Gesichter: Merkmals-Vektor des Gesichts mit angelernten Personen vergleichen; Lebend-Prüfung: Kopf bewegt sich leicht
+     und das Gesicht ist nicht auf einem Bildschirm/Handy/Foto */
+  facesRun(persons, boxes, st, v, now, key, fire) {
+    const rs = this.active("gesicht", key); if (!rs.length && !this.opts.faces) return;
+    if (!VISION.feat) return;
+    const screens = boxes.filter(b => /^(fernseher|laptop|handy|monitor|bildschirm|tablet|bild|foto)$/i.test(b.name));
+    for (const p of persons) {
+      const t = p.vt; if (!t || !p.face || !p.faceSure || p.face[2] < 36) continue;
+      (t.fh = t.fh || []).push({ x: p.face[0] + p.face[2] / 2, y: p.face[1] + p.face[3] / 2, w: p.face[2], t: now }); if (t.fh.length > 20) t.fh.shift();
+      if (t.fh.length >= 6) { const xs = t.fh.map(q => q.x / q.w), ys = t.fh.map(q => q.y / q.w), sd = a => { const m = a.reduce((s, x) => s + x, 0) / a.length; return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / a.length); };
+        const mv = sd(xs) + sd(ys), onScreen = screens.some(s => VACT.inter(s.bbox, p.face) > p.face[2] * p.face[3] * .6); t.live = !onScreen && mv > .008; }
+      if (t.faceT && now - t.faceT < 1200) continue;
+      t.faceT = now;
+      const vec = VISION.embed([VISION.crop(v, p.face, .1)])[0]; t.faceVec = vec;
+      let best = null, bs = -1, second = -1;
+      for (const f of this.faces) { let m = -1; for (const q of f.vecs) { let d = 0; for (let i = 0; i < q.length && i < vec.length; i++) d += q[i] * vec[i]; if (d > m) m = d; }
+        if (m > bs) { second = bs; bs = m; best = f.name; } else if (m > second) second = m; }
+      t.votes = t.votes || {}; const hit = best && bs >= .84 && bs - second > .03 ? best : "?"; t.votes[hit] = (t.votes[hit] || 0) + 1;
+      const [top, n] = Object.entries(t.votes).sort((a, b) => b[1] - a[1])[0];
+      if (n >= 2) t.who = top === "?" ? (n >= 3 ? "Unbekannt" : "") : top;
+      if (!t.who) continue;
+      for (const r of rs) if (!t.fired[r.id]) {
+        const want = this.norm(r.person); const ok = want === "alle" ? t.who !== "Unbekannt" : want === "unbekannt" ? t.who === "Unbekannt" : this.norm(t.who) === want;
+        if (ok && t.live !== undefined) { t.fired[r.id] = 1; fire(r, p, { person: t.who, lebend: t.live ? "ja" : "nein (Foto/Bildschirm?)" }); }
+      }
+    }
+  },
+  async learnFace(name, st) {
+    const s = st || VISION.st; const p = (VISION.boxes || []).filter(b => b.name === "Person" && b.face && b.faceSure).sort((a, b) => b.face[2] - a.face[2])[0];
+    const v = VISION.video(); if (!p || !v || !VISION.feat) return "";
+    const vecs = []; for (const pad of [.05, .12, .2]) vecs.push(VISION.embed([VISION.crop(v, p.face, pad)])[0].map(x => Math.round(x * 1e4) / 1e4));
+    const r = await jpost("/j/vision/faces", { name, vecs }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+    this.faces = (await (await fetch("/j/vision/faces")).json()).faces || [];
+    if (!this.opts.faces) await this.setOpt("faces", true);
+    if (p.vt) { p.vt.votes = {}; p.vt.who = ""; }
+    return j.name;
+  },
+  /* Geräuschpegel: Mikrofon dieses Geräts (Kamera dieses Geräts) oder Ton der externen Kamera (alle 8 s über ffmpeg) */
+  sound(st, src, now, fire) {
+    const rs = this.active("laut", src.key); const S = st.vx;
+    if (!rs.length) { if (S.mic && src.key === "dev") this.micStop(S); return; }
+    if (src.key === "dev" || src.key === "screen") {
+      if (!S.mic && !S.micAsk) { S.micAsk = 1; navigator.mediaDevices.getUserMedia({ audio: true }).then(ms => {
+        const ac = new (window.AudioContext || window.webkitAudioContext)(), an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaStreamSource(ms).connect(an);
+        S.mic = { ms, ac, an, buf: new Float32Array(1024) }; }).catch(() => toast("Regel „laut“: Mikrofon nicht freigegeben")); }
+      if (S.mic) { S.mic.an.getFloatTimeDomainData(S.mic.buf); let q = 0; for (const x of S.mic.buf) q += x * x; S.db = 20 * Math.log10(Math.sqrt(q / S.mic.buf.length) + 1e-6); }
+    } else if (!S.lvlT || now - S.lvlT > 8000) {
+      S.lvlT = now; const cam = EXTCAM.list.find(c => c.id === src.key);
+      if (cam) fetch((cam.kind === "ha" || (cam.kind === "stream" && !cam.local) ? "/j/cams/" : "/cams/") + cam.id + "/level").then(r => r.json()).then(j => { if (j.db != null) { S.db = j.db; S.dbT = Date.now(); } }).catch(() => { });
+    }
+    if (S.db == null || S.db === S.dbUsed) return;
+    S.dbUsed = S.db; S.dbBase = S.dbBase == null ? S.db : S.dbBase;
+    for (const r of rs) { const over = S.db - S.dbBase;
+      if (over >= r.db) { S.loudN = (S.loudN || 0) + 1; if (S.loudN >= (src.key === "dev" ? 3 : 1)) { S.loudN = 0; fire(r, null, { pegel: Math.round(S.db) + " dB", lauter_als_sonst: Math.round(over) + " dB" }); } }
+      else S.loudN = 0; }
+    if (S.db - S.dbBase < 6) S.dbBase = S.dbBase * .97 + S.db * .03;  // Grundpegel langsam nachführen (nicht durch Lärm)
+  },
+  micStop(S) { try { S.mic.ms.getTracks().forEach(t => t.stop()); S.mic.ac.close(); } catch { } S.mic = null; S.micAsk = 0; },
+  /* Bild-Modell fragen (immer nur eine Anfrage zur Zeit): Ausschnitt um box (pad = Rand) */
+  read(v, box, mode, st, pad = .1, camName = "") {
+    let c;
+    try {
+      const [W, H] = VISION.dims(v); let [x, y, w, h] = box || [0, 0, W, H];
+      x = Math.max(0, x - w * pad); y = Math.max(0, y - h * pad); w = Math.min(W - x, w * (1 + 2 * pad)); h = Math.min(H - y, h * (1 + 2 * pad));
+      const sc = Math.min(1, 1024 / Math.max(w, h), mode === "text" ? 1 : 2); c = document.createElement("canvas");
+      const up = Math.max(sc, Math.min(3, 480 / Math.max(w, h)));  // kleine Ausschnitte (Kennzeichen) vergrößern
+      c.width = Math.round(w * up); c.height = Math.round(h * up); c.getContext("2d").drawImage(v, x, y, w, h, 0, 0, c.width, c.height);
+    } catch { return Promise.resolve(null); }
+    const img = c.toDataURL("image/jpeg", .88);
+    const p = this.readQ.then(async () => {
+      const r = await jpost("/j/vision/read", { image: img, mode, cam_name: camName }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler"); return j; });
+    this.readQ = p.catch(() => { }); return p;
+  },
+  /* ---------- Melden ---------- */
+  snap(v, boxes, hi, w = 640) {
+    const [W, H] = VISION.dims(v), k = Math.min(1, w / W), c = document.createElement("canvas"); c.width = Math.round(W * k); c.height = Math.round(H * k);
+    const g = c.getContext("2d"); g.drawImage(v, 0, 0, c.width, c.height);
+    this.blurOn(g, v, boxes || [], b => b.map(q => q * k));
+    g.lineWidth = 3; g.font = "600 13px sans-serif"; g.textBaseline = "top";
+    for (const [b, col, t] of hi || []) { if (!b) continue; const [x, y, ww, hh] = b.bbox.map(n => n * k); g.strokeStyle = col; g.strokeRect(x, y, ww, hh);
+      const tw = g.measureText(t).width + 8; g.fillStyle = col; g.fillRect(x, Math.max(0, y - 18), tw, 18); g.fillStyle = "#04121c"; g.fillText(t, x + 4, Math.max(0, y - 18) + 3); }
+    return c;
+  },
+  fire(r, b, st, v, src, boxes, extra = {}) {
+    const key = r.id + "|" + src.key + (r.kind === "linie" || r.kind === "betreten" || r.kind === "verlassen" ? "" : "");
+    if (Date.now() - (this.last[key] || 0) < (r.cooldown || 5) * 60000) return;
+    this.last[key] = Date.now();
+    const t = b && b.vt, meta = { ...(t?.meta || {}), ...extra };
+    if (t) { meta.nr = "#" + t.id; if (t.plate) meta.kennzeichen = t.plate; if (t.who) meta.person = t.who; if (t.dir) meta.bewegung = t.dir; }
+    if (r.alert !== "aus") { toast(`${src.name}: ${r.name}` + (extra.kennzeichen ? " (" + extra.kennzeichen + ")" : extra.person ? " (" + extra.person + ")" : "")); sfx(r.color === "rot" ? "rot" : r.color === "orange" ? "orange" : "gelb"); }
+    if (r.sprache && typeof speak === "function") speak(r.sprache.replace(/\{kamera\}/gi, src.name).replace(/\{name\}/gi, extra.person || b?.name || ""));
+    let image = "", thumb = "";
+    try { const col = (typeof VACT !== "undefined" && VACT.hex(r.color)) || "#ff4d5e", c = this.snap(v, boxes, b ? [[b, col, r.name]] : []);
+      image = c.toDataURL("image/jpeg", .78); const s = document.createElement("canvas"), k = Math.min(1, 320 / c.width); s.width = Math.round(c.width * k); s.height = Math.round(c.height * k);
+      s.getContext("2d").drawImage(c, 0, 0, s.width, s.height); thumb = s.toDataURL("image/jpeg", .65); } catch { }
+    jpost("/j/vision/event", { rule: r.id, name: r.name, color: r.color, cam: src.key, cam_name: src.name, objs: b ? [b.name] : [], thumb, image, kind: r.kind, meta })
+      .then(x => x.json()).then(j => { if (r.alert === "push" && !j.pushed && j.detail && !/Sperrzeit|Zeitfenster/.test(j.detail)) toast("Push: " + j.detail); if (j.aktion && /Home Assistant:/.test(j.aktion)) toast(j.aktion, "err"); }).catch(() => { });
+  },
+  flush(S, key, name) {
+    S.flushT = Date.now(); const heat = Array.from(S.heat, x => Math.round(x * 10) / 10);
+    const any = Object.keys(S.seen).length || Object.keys(S.lines).length || heat.some(x => x > 0); if (!any) return;
+    jpost("/j/vision/stats", { cam: key, cam_name: name, seen: S.seen, max: S.max, lines: S.lines, heat }).catch(() => { });
+    S.seen = {}; S.max = {}; S.lines = {}; S.heat = new Float32Array(32 * 18);
+  },
+  /* ---------- Folgen: digital heranzoomen oder schwenkbare Kamera nachführen ---------- */
+  follow: {},
+  setFollow(key, on) { this.follow[key] = on; if (!on) { for (const st of [VISION.st, ...this.camSts()]) if (st && st.key === key) this.zoomEls(st, null); } },
+  camSts() { return (typeof SHOW !== "undefined" ? SHOW.list() : []).map(W => W.camSt).filter(Boolean); },
+  followTick(st, boxes, v, src, now) {
+    if (!this.follow[src.key]) { if (st.zoomed) this.zoomEls(st, null); return; }
+    const S = st.vx; let tgt = S.ftid && boxes.find(b => b.tid === S.ftid);
+    if (!tgt) { tgt = boxes.filter(b => b.name === "Person").sort((a, b) => b.bbox[2] * b.bbox[3] - a.bbox[2] * a.bbox[3])[0] || boxes.filter(b => this.VEH.test(b.name))[0]; S.ftid = tgt?.tid; }
+    const [W, H] = VISION.dims(v), cam = EXTCAM.list.find(c => c.id === src.key);
+    if (cam && (cam.ptz || cam.kind === "ha" && cam.ptz)) {  // echte Kamera schwenken
+      if (!tgt || (S.ptzT && now - S.ptzT < 1300)) return;
+      const cx = (tgt.bbox[0] + tgt.bbox[2] / 2) / W - .5, cy = (tgt.bbox[1] + tgt.bbox[3] / 2) / H - .5;
+      if (Math.abs(cx) < .15 && Math.abs(cy) < .15) return;
+      S.ptzT = now; fetch((cam.ptz === "ha" ? "/j/cams/" : "/cams/") + cam.id + "/ptz", { method: "POST", headers: { "Content-Type": "application/json", "X-Jarvis-Device": DEVICE_ID },
+        body: JSON.stringify({ pan: Math.abs(cx) >= .15 ? Math.sign(cx) * .5 : 0, tilt: Math.abs(cy) >= .15 ? -Math.sign(cy) * .5 : 0, ms: 300 }) })
+        .then(r => r.ok ? null : r.json().then(j => { toast("Schwenken: " + (j.detail || "Fehler")); this.setFollow(src.key, false); })).catch(() => { });
+      return;
+    }
+    if (!tgt) return this.zoomEls(st, null);
+    const [x, y, w, h] = tgt.bbox; this.zoomEls(st, { cx: x + w / 2, cy: y + h / 2, z: Math.max(1, Math.min(3, Math.min(W / (w * 2.2), H / (h * 1.6)))), W, H, v });
+  },
+  zoomEls(st, f) {
+    const els = st.els || (st === VISION.st ? ["cam-video", "cam-ext", "vis-layer"].map(id => document.getElementById(id)) : []);
+    st.zoomed = !!f;
+    for (const el of els) { if (!el) continue;
+      if (!f) { el.style.transform = ""; continue; }
+      const R = { w: el.offsetWidth, h: el.offsetHeight }, fit = getComputedStyle(f.v).objectFit === "contain" ? Math.min : Math.max;
+      const s = fit(R.w / f.W, R.h / f.H), ox = (R.w - f.W * s) / 2, oy = (R.h - f.H * s) / 2, px = ox + f.cx * s, py = oy + f.cy * s;
+      let tx = R.w / 2 - f.z * px, ty = R.h / 2 - f.z * py; tx = Math.min(0, Math.max(R.w - f.z * R.w, tx)); ty = Math.min(0, Math.max(R.h - f.z * R.h, ty));
+      el.style.transformOrigin = "0 0"; el.style.transition = "transform .6s ease"; el.style.transform = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px) scale(${f.z.toFixed(3)})`; }
+  },
+  /* ---------- Zeichnen ---------- */
+  blurOn(g, v, boxes, map) {
+    const mode = this.opts.blur; if (mode === "aus" || !v) return;
+    const tmp = this._tmp || (this._tmp = document.createElement("canvas")), tg = tmp.getContext("2d");
+    for (const b of boxes) { if (b.name !== "Person") continue;
+      const r = mode === "personen" ? b.bbox : b.face; if (!r) continue;
+      const [x, y, w, h] = r, [X, Y, Wd, Hd] = map(r); if (Wd < 2 || Hd < 2) continue;
+      const n = Math.max(4, Math.round(Math.min(10, w / 8))); tmp.width = n; tmp.height = Math.max(2, Math.round(n * h / w));
+      tg.drawImage(v, x, y, w, h, 0, 0, tmp.width, tmp.height); g.save(); g.imageSmoothingEnabled = false; g.drawImage(tmp, 0, 0, tmp.width, tmp.height, X, Y, Wd, Hd); g.restore(); }
+  },
+  paintUnder(g, m, boxes, key, v) {
+    const { s, ox, oy } = m, map = b => [ox + b[0] * s, oy + b[1] * s, b[2] * s, b[3] * s];
+    this.blurOn(g, v, boxes, map);
+    if (this.heatOn && key) {
+      const st = [VISION.st, ...this.camSts()].find(q => q && q.key === key), loc = st?.vx?.heat, srv = this.heatSrv[key] || [], tot = new Float32Array(576);
+      for (let i = 0; i < 576; i++) tot[i] = (srv[i] || 0) + (loc ? loc[i] * 3 : 0);
+      const mx = Math.max(...tot); if (mx > 0) { const cw = m.W * s / 32, ch = m.H * s / 18; g.save();
+        for (let i = 0; i < 576; i++) { const q = Math.sqrt(tot[i] / mx); if (q < .05) continue; g.fillStyle = `hsla(${Math.round(220 - 220 * q)},95%,55%,${(.18 + q * .42).toFixed(2)})`; g.fillRect(ox + (i % 32) * cw, oy + Math.floor(i / 32) * ch, cw + .5, ch + .5); }
+        g.restore(); }
+    }
+    if (!key) return;
+    const Z = this.zones(key, m.W, m.H); g.save(); g.font = "600 10px JetBrains Mono, monospace"; g.textBaseline = "top";
+    for (const z of Z.masks) { const [X, Y, Wd, Hd] = map(z.box); g.fillStyle = "rgba(120,120,140,.28)"; g.fillRect(X, Y, Wd, Hd); g.strokeStyle = "rgba(160,160,180,.7)"; g.setLineDash([3, 3]); g.strokeRect(X, Y, Wd, Hd); g.setLineDash([]);
+      const t = "MASKE: " + z.name.toUpperCase(), tw = g.measureText(t).width + 8; g.fillStyle = "rgba(160,160,180,.9)"; g.fillRect(X, Y, tw, 14); g.fillStyle = "#04121c"; g.fillText(t, X + 4, Y + 2); }
+    const st = [VISION.st, ...this.camSts()].find(q => q && q.key === key);
+    for (const L of Z.lines) {
+      const ax = ox + L.a.x * s, ay = oy + L.a.y * s, bx = ox + L.b.x * s, by = oy + L.b.y * s;
+      g.strokeStyle = "#ff5cf0"; g.lineWidth = 3; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+      const nx = -(by - ay), ny = bx - ax, nl = Math.hypot(nx, ny) || 1, mx = (ax + bx) / 2, my = (ay + by) / 2;
+      g.fillStyle = "#ff5cf0"; g.font = "700 12px JetBrains Mono, monospace";
+      g.fillText("A", mx + nx / nl * 14 - 4, my + ny / nl * 14 - 6); g.fillText("B", mx - nx / nl * 14 - 4, my - ny / nl * 14 - 6);
+      const c = st?.vx?.lineTot?.[L.name], t = `LINIE ${L.name.toUpperCase()}` + (c ? ` · A→B ${c.ab} · B→A ${c.ba}` : ""), tw = g.measureText(t).width + 8;
+      g.fillStyle = "rgba(255,92,240,.9)"; g.fillRect(Math.min(ax, bx), Math.min(ay, by) - 16, tw, 15); g.fillStyle = "#04121c"; g.fillText(t, Math.min(ax, bx) + 4, Math.min(ay, by) - 14);
+    }
+    g.restore();
+  },
+  paintOver(g, m, boxes) {
+    if (!this.opts.details) return; const { s, ox, oy } = m; g.save(); g.font = "600 10px JetBrains Mono, monospace"; g.textBaseline = "top";
+    for (const b of boxes) { if (!b.vxl) continue; const [x, y, w, h] = b.bbox, X = ox + x * s, Y = oy + (y + h) * s, t = b.vxl.toUpperCase(), tw = g.measureText(t).width + 6;
+      g.fillStyle = "rgba(4,18,28,.78)"; g.fillRect(X, Y + 1, tw, 13); g.fillStyle = "#e6f6ff"; g.fillText(t, X + 3, Y + 2.5); }
+    g.restore();
+  },
+  async heatToggle(key, on = !this.heatOn) {
+    this.heatOn = on;
+    if (on) try { const j = await (await fetch("/j/vision/stats?tage=1" + (key ? "&cam=" + encodeURIComponent(key) : ""))).json(); for (const [k, c] of Object.entries(j.stats || {})) this.heatSrv[k] = c.heat || []; } catch { }
+    return on;
+  },
+  /* ---------- Zählen (Sprache/Fenster) ---------- */
+  countNow(st, what) {
+    const c = (st && st.vxCount) || {}; if (!what) return c;
+    let n = 0; for (const [k, v] of Object.entries(c)) if (this.match(k, [what])) n += v; return n;
+  },
+};
+/* Einbinden: Masken vor den Tätigkeiten, danach die Kamera-Analyse; Zeichnen mit Verpixeln/Heatmap/Linien/Beschriftung */
+{
+  const _apply = VACT.apply.bind(VACT);
+  VACT.apply = function (boxes, st, v, src) {
+    VX.load();
+    const [W, H] = VISION.dims(v), masks = VX.zones(src.key, W, H).masks;
+    if (masks.length) boxes = boxes.filter(b => { const f = VX.foot(b); return !masks.some(m => VX.inBox(f, m.box)); });
+    const out = _apply(boxes, st, v, src);
+    try { return VX.apply(out, st, v, src); } catch (e) { console.warn("[vx]", e); return out; }
+  };
+  const _need = VACT.needPose.bind(VACT);
+  VACT.needPose = function () { return _need() || VX.needPose(); };
+  const _zf = VACT.zonesFor.bind(VACT);
+  VACT.zonesFor = function (key, W, H) { const z = this.zones[key]; if (!z) return []; const keep = this.zones[key]; this.zones[key] = z.filter(q => q.box && q.kind !== "maske"); try { return _zf(key, W, H); } finally { this.zones[key] = keep; } };
+  // Tätigkeiten melden: Zeitfenster der Regel beachten, Bild verpixelt und groß für die Aufnahmen
+  VACT.report = function (r, p, used, src, v) {
+    if (r.alert === "aus" || !VX.timeOk(r.zeit)) return;
+    const key = r.id + "|" + src.key; if (Date.now() - (this.last[key] || 0) < (r.cooldown || 10) * 60000) return;
+    this.last[key] = Date.now();
+    toast(`${src.name}: ${r.name}`); sfx(r.color === "rot" ? "rot" : r.color === "orange" ? "orange" : "gelb");
+    let image = "", thumb = "";
+    try { const all = [p, ...used], c = VX.snap(v, [p], all.map(b => [b, this.hex(r.color), b === p ? r.name : b.name]));
+      image = c.toDataURL("image/jpeg", .78); const s = document.createElement("canvas"), k = Math.min(1, 480 / c.width); s.width = Math.round(c.width * k); s.height = Math.round(c.height * k);
+      s.getContext("2d").drawImage(c, 0, 0, s.width, s.height); thumb = s.toDataURL("image/jpeg", .7); } catch { }
+    jpost("/j/vision/event", { rule: r.id, name: r.name, color: r.color, cam: src.key, cam_name: src.name, objs: used.map(o => o.name), thumb, image, meta: { ...(p.vt?.meta || {}), person: p.vt?.who || "" } })
+      .then(x => x.json()).then(j => { if (r.alert === "push" && !j.pushed && j.detail && !/Sperrzeit/.test(j.detail)) toast("Push: " + j.detail); }).catch(() => { });
+  };
+  const _mapFor = VISION.mapFor.bind(VISION);
+  VISION.mapFor = function (c, v) { const m = _mapFor(c, v); if (m) m.v = v; return m; };
+  VISION.paint = function (m, boxes, opt = {}) {
+    const { c, dpr, s, ox, oy } = m; const g = c.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (opt.frozen) g.drawImage(opt.frozen, ox, oy, m.W * s, m.H * s);
+    try { VX.paintUnder(g, m, boxes, opt.key, opt.frozen ? null : m.v); } catch (e) { console.warn("[vx] zeichnen", e); }
+    if (typeof VACT !== "undefined") VACT.paintZones(g, m, opt.key);
+    g.font = "600 11px JetBrains Mono, monospace"; g.textBaseline = "top";
+    const label = (t, X, Y, col, below) => {
+      const tw = g.measureText(t).width + 8; let ly = below ? Y : (Y >= 16 ? Y - 16 : Y); const lx = Math.max(0, Math.min(X, m.r.width - tw));
+      g.fillStyle = col; g.fillRect(lx, ly, tw, 16); g.fillStyle = "#04121c"; g.fillText(t, lx + 4, ly + 3); return ly;
+    };
+    for (const b of boxes) {
+      const [x, y, w, h] = b.bbox; const X = ox + x * s, Y = oy + y * s, Wd = w * s, Hd = h * s;
+      const actCol = b.act ? VACT.hex(b.act.rule.color) : b.actColor ? VACT.hex(b.actColor) : "";
+      const col = b === opt.sel ? "#ffb547" : actCol || (b.learned ? "#4be39a" : b.ki ? "#f0abfc" : "#22d3ee");
+      g.strokeStyle = col; g.lineWidth = b.act ? 3 : 2; g.strokeRect(X, Y, Wd, Hd);
+      const t = (b.act ? b.act.rule.name : b.name + (b.ki ? " · KI" : b.learned || b.actColor ? "" : " " + Math.round(b.score * 100) + "%")).toUpperCase();
+      label(t, X, Y, col);
+      if (b.ai) label(("KI: " + b.ai).toUpperCase(), X, Y + Hd - 16 > Y ? Y + Hd - 16 : Y, "#c4a1ff", true);
+    }
+    try { VX.paintOver(g, m, boxes); } catch { }
+    if (typeof ZDRAW !== "undefined") ZDRAW.paintOn(c, g, m);
+  };
+  // Kurzinfo unter dem Bild: Anzahl je Art und Geräuschpegel
+  const _sum = VISION.summary.bind(VISION);
+  VISION.summary = function (boxes) {
+    let t = _sum(boxes); if (boxes !== VISION.boxes || !VISION.st) return t;
+    const S = VISION.st.vx; if (S && S.db != null && VX.active("laut", VISION.st.key).length) t += ` · Pegel ${Math.round(S.db)} dB`;
+    if (VX.follow[VISION.st.key]) t += " · Folgen an"; return t;
+  };
+}
+
+/* ---------- Kachel: Knöpfe und Sprache ---------- */
+{
+  const _act = VISION.act.bind(VISION);
+  VISION.act = async function (a, b) {
+    const need = async () => { if (!this.on) await this.toggle(true); return this.on && this.video(); };
+    if (a === "vx-win") return VXWIN.open();
+    if (a === "vx-line" || a === "vx-mask") { if (!(await need())) return; const c = this.el("vis-layer"); this.stopLoop();
+      return ZDRAW.start(c, () => this.video(), this.srcKey(), () => { if (this.on) this.startLoop(); }, a === "vx-line" ? "line" : "mask"); }
+    if (a === "vx-heat") { const on = await VX.heatToggle(this.srcKey()); document.querySelector('[data-act="vx-heat"]')?.classList.toggle("on", on); if (on && !this.on) this.toggle(true); this.draw(); return; }
+    if (a === "vx-follow") { if (!(await need())) return; const k = this.srcKey(), on = !VX.follow[k]; VX.setFollow(k, on); document.querySelector('[data-act="vx-follow"]')?.classList.toggle("on", on);
+      const cam = EXTCAM.list.find(c => c.id === k); toast(on ? (cam?.ptz ? "Folgen an: die Kamera schwenkt mit" : "Folgen an: das Bild zoomt auf die Person") : "Folgen aus"); return; }
+    if (a === "vx-read") { if (!(await need())) return; toast("Lese den Text im Bild…");
+      try { const j = await VX.read(this.video(), null, "text", this.st, 0, this.srcName()); if (!j.text) return toast("Kein lesbarer Text im Bild");
+        if (typeof SHOW !== "undefined") SHOW.open({ type: "text", title: "Text im Bild: " + this.srcName(), text: j.text + (j.wo ? `\n\n_${j.wo}_` : "") }); } catch (e) { toast("Lesen: " + e.message, "err"); } return; }
+    return _act(a, b);
+  };
+  const W = s => s.trim().replace(/^(jarvis[,\s]+)/i, "").replace(/[.!?]+$/, "");
+  const COUNT = /^wie ?viele ([a-zäöüß-]+)(?: (?:siehst du|sind (?:da|hier|im bild|zu sehen|gerade da)|erkennst du|gibt es)| siehst du)?$/i;
+  const READ = /^(lies (?:mir )?(?:das|den text|vor|das vor|den text vor|das schild)(?: vor)?|was steht (?:da|dort|hier|darauf|drauf)(?: drauf)?)$/i;
+  const PLATE = /^(welches kennzeichen(?: hat (?:das|der|die) [a-zäöü]+)?|lies (?:das|mir das) kennzeichen(?: vor)?)$/i;
+  const ATTR = /^(was (?:hat|trägt) (?:die person|der mann|die frau|er|sie) an|beschreib(?:e)? (?:mir )?die person)$/i;
+  const BLUR = /^(?:(gesichter|personen) verpixeln|verpixeln|datenschutz(?:modus)?)(?: (an|ein|aus))?$/i;
+  const HEAT = /^(?:zeig(?:e)? (?:die |mir die )?)?(heatmap|wärmebild)(?: (an|aus|zeigen))?$/i;
+  const FOLLOW = /^((?:folge|verfolge) (?:der person|ihm|ihr|dem auto|dem objekt|ihnen)|folgen (?:an|aus)|nicht mehr folgen|hör auf zu folgen)$/i;
+  const FACE = /^(?:merk dir|lerne?|speicher(?:e)?) (?:mein|dieses|das) gesicht(?:[,:]? (?:ich bin|das ist|von|als))? ?([a-zäöüß-]{2,30})?$|^das bin ich[,:]? ([a-zäöüß-]{2,30})$/i;
+  const WHO = /^wer ist (?:das|da|hier|vor der kamera)$/i;
+  const LINE = /^(?:zähl ?linie|linie) (?:einzeichnen|ziehen|anlegen)$/i;
+  const _voice = VISION.voice.bind(VISION);
+  VISION.voice = async function (text) {
+    const t = W(String(text || "")); let m;
+    if ((m = t.match(BLUR))) { const mode = /aus/i.test(m[2] || "") ? "aus" : /person/i.test(m[1] || "") ? "personen" : "gesichter"; await VX.setOpt("blur", mode); if (this.on) this.draw();
+      return mode === "aus" ? "Verpixeln ist aus." : mode === "personen" ? "Ich verpixle jetzt ganze Personen, auch in den gespeicherten Bildern." : "Ich verpixle jetzt die Gesichter, auch in den gespeicherten Bildern."; }
+    if ((m = t.match(HEAT))) { const on = !/aus/i.test(m[2] || ""); await VX.heatToggle(this.srcKey(), on); if (on && !this.on) await this.toggle(true); this.draw(); return on ? "Die Heatmap zeigt, wo sich Personen und Fahrzeuge am meisten aufhalten." : "Heatmap aus."; }
+    if (!this.on || !this.video()) return _voice(text);
+    const st = this.st || (this.st = { key: this.srcKey() });
+    if ((m = t.match(COUNT))) { const what = m[1].toLowerCase(), n = VX.countNow(st, what);
+      const ONE = { personen: "Person", leute: "Person", menschen: "Mensch", autos: "Auto", fahrzeuge: "Fahrzeug", hunde: "Hund", katzen: "Katze", tiere: "Tier", pakete: "Paket", vögel: "Vogel", fahrräder: "Fahrrad", flaschen: "Flasche", stühle: "Stuhl" };
+      return n ? `Ich sehe gerade ${n === 1 ? "1 " + (ONE[what] || what) : n + " " + what}.` : `Ich sehe gerade keine ${what}.`; }
+    if (READ.test(t)) { try { const j = await VX.read(this.video(), null, "text", st, 0, this.srcName()); return j.text ? "Da steht: " + j.text.replace(/\n+/g, ". ") : "Ich kann im Bild keinen Text lesen."; } catch (e) { return "Lesen ging nicht: " + e.message; } }
+    if (PLATE.test(t)) { const car = this.boxes.filter(b => VX.VEH.test(b.name)).sort((a, b) => b.bbox[2] * b.bbox[3] - a.bbox[2] * a.bbox[3])[0];
+      try { const j = await VX.read(this.video(), car ? car.bbox : null, "kennzeichen", st, .05, this.srcName());
+        if (!j.kennzeichen) return "Ich kann kein Kennzeichen sicher lesen.";
+        if (car?.vt) car.vt.plate = j.kennzeichen;
+        return `Das Kennzeichen ist ${j.kennzeichen}` + (j.liste === "weiss" ? `, bekannt${j.name ? " (" + j.name + ")" : ""}.` : j.liste === "schwarz" ? ", es steht auf der Sperrliste!" : "."); } catch (e) { return "Lesen ging nicht: " + e.message; } }
+    if (ATTR.test(t)) { const p = this.boxes.filter(b => b.name === "Person").sort((a, b) => b.bbox[2] * b.bbox[3] - a.bbox[2] * a.bbox[3])[0]; if (!p) return "Ich sehe gerade keine Person.";
+      try { const j = await VX.read(this.video(), p.bbox, "merkmale", st, .1); if (p.vt) p.vt.attrs = j;
+        return j.beschreibung || [j.oben && "oben " + j.oben, j.unten && "unten " + j.unten, j.helm ? "mit Helm" : "", j.warnweste ? "mit Warnweste" : ""].filter(Boolean).join(", ") || "Das kann ich nicht genau erkennen."; } catch (e) { return "Ging nicht: " + e.message; } }
+    if (FOLLOW.test(t)) { const on = !/aus|nicht mehr|hör auf/i.test(t); VX.setFollow(this.srcKey(), on); document.querySelector('[data-act="vx-follow"]')?.classList.toggle("on", on); return on ? "Ich folge jetzt der Person." : "Ich folge nicht mehr."; }
+    if ((m = t.match(FACE))) { const name = (m[1] || m[2] || (typeof USER_TITLE !== "undefined" ? "" : "")).trim(); if (!name) return "Wie heißt die Person? Sag zum Beispiel „Merk dir mein Gesicht, ich bin Sven“.";
+      try { const n = await VX.learnFace(name.charAt(0).toUpperCase() + name.slice(1)); return n ? `Ich habe mir das Gesicht von ${n} gemerkt. Dreh den Kopf etwas und sag es nochmal, dann erkenne ich es besser.` : "Ich sehe gerade kein Gesicht deutlich genug. Schau bitte in die Kamera."; }
+      catch (e) { return "Das ging nicht: " + e.message; } }
+    if (WHO.test(t)) { await VX.load(true); const ps = this.boxes.filter(b => b.name === "Person"); if (!ps.length) return "Ich sehe gerade niemanden.";
+      const names = ps.map(p => p.vt?.who ? p.vt.who + (p.vt.live === false ? " (vielleicht nur ein Foto)" : "") : "jemand, den ich nicht kenne"); return "Das ist " + names.join(" und ") + "."; }
+    if (LINE.test(t)) { await this.act("vx-line"); return "Zieh die Linie im Kamerabild. Was sie von A nach B überquert, zähle ich."; }
+    return _voice(text);
+  };
+}
+VX.load();
 
 
 /* ================= Kernstatus ================= */
@@ -4986,6 +5621,17 @@ async function send(text, opts = {}) {
   }
   // Link(s) in der Nachricht: Seite einlesen und damit arbeiten (Zusammenfassung oder Antwort auf die Frage)
   const urls = typeof LINKS !== "undefined" ? LINKS.find(text) : [];
+  if (urls.length && /\b(kamera|cam|videostream|livestream|stream|webcam|überwach|erkennung)\b/i.test(text.replace(/https?:\/\/\S+/g, ""))) {
+    setCore("thinking", "Suche den Videostream…");
+    try {
+      const nm = (text.match(/\b(?:namens|name|als)\s+[„"]?([^"“”,.]{2,40}?)[“"]?(?:\s*$|[,.])/i) || [])[1] || "";
+      const r = await jpost("/j/cams/link", { url: urls[0], name: /kamera|stream/i.test(nm) ? "" : nm }); const j = await r.json();
+      if (!r.ok) throw new Error(j.fehler || j.detail || "Fehler");
+      await EXTCAM.load(); if (typeof VISION !== "undefined") { const sel = document.getElementById("cam-src"); if (sel) { sel.value = j.id; EXTCAM.start(j.id); } }
+      sfx("confirm"); showAnswer({ say: `Ich habe den Videostream „${j.kamera}“ als Kamera hinzugefügt (${j.quelle}${j.live ? ", live" : ""}). Die Erkennung kann jetzt darauf laufen.` });
+    } catch (e) { setCore(""); showAnswer({ say: "Aus dem Link konnte ich keinen Videostream holen: " + e.message }); }
+    return;
+  }
   if (urls.length) { try { await LINKS.chat(text, urls); } catch (e) { setCore(""); toast("Link: " + e.message, "err"); } return; }
   // Timer, Notizen, Geräte, Mails, Termine, Websuche usw. erledigt der Server direkt (ohne Sprachmodell)
   setCore("thinking", "Prüft…");
@@ -12298,6 +12944,8 @@ const CAMWIN = (() => {
         <button data-c="set" title="Stream einstellen: Bildrate, Auflösung, Erkennung">Stream</button>
         <button data-c="zone" title="Bereich einzeichnen (z. B. Arbeitsplatz)">Bereich</button>
         <button data-c="ai" title="KI prüft genau, was die Personen tun">KI</button>
+        <button data-c="follow" title="Folgen: heranzoomen oder schwenkbare Kamera nachführen">Folgen</button>
+        <button data-c="line" title="Zähl-Linie einzeichnen">Linie</button>
         ${d.wall ? `<button data-c="main" title="Dieses Fenster groß in die Mitte">Groß</button>` : ""}</div>
       <div class="swc-set" hidden>
         <label>Bildrate <select data-s="fps">${FPS.map(f => `<option value="${f}">${f} Bilder/Sek.</option>`).join("")}</select></label>
@@ -12322,7 +12970,7 @@ const CAMWIN = (() => {
       if (typeof ZDRAW !== "undefined" && ZDRAW.cur?.layer === ov) ZDRAW.cancel();
     }
     async function start() {
-      stop(); const gen = ++C.gen; C.st = { key: d.cam === "" ? "dev" : d.cam }; C.boxes = []; C.frames = [];
+      stop(); const gen = ++C.gen; C.st = { key: d.cam === "" ? "dev" : d.cam, els: [vid, cv, ov] }; W.camSt = C.st; C.boxes = []; C.frames = [];
       hint.hidden = false; hint.textContent = "Verbinde…"; cv.hidden = true; vid.hidden = true;
       if (d.cam === "") {
         try {
@@ -12401,6 +13049,12 @@ const CAMWIN = (() => {
         catch (er) { toast("KI-Prüfung: " + er.message); }
       }
       else if (c === "main") WALL.makeMain(W.id);
+      else if (c === "follow") { const on = !VX.follow[C.st.key]; VX.setFollow(C.st.key, on); b.classList.toggle("on", on); if (!on) VX.zoomEls(C.st, null); }
+      else if (c === "line") {
+        if (!src()) return toast("Erst muss ein Bild da sein");
+        clearInterval(C.zt); C.zt = setInterval(paint, 60);
+        ZDRAW.start(ov, src, C.st.key, () => { clearInterval(C.zt); paint(); }, "line");
+      }
     });
     set.addEventListener("change", e => {
       const k = e.target.dataset.s; if (!k) return; d[k] = +e.target.value;
@@ -12435,7 +13089,7 @@ const CAMWIN = (() => {
     const sum = r => [
       ...r.when.map(c => `${c.objs.join(" oder ")} ${VACT.RELS[c.rel].replace(/ \(.*\)/, "")}`),
       r.zone ? `im Bereich „${r.zone}“` : "", r.pose ? VACT.POSES[r.pose] : "", r.min_s ? `ab ${r.min_s} s` : "",
-      r.alert !== "aus" ? (r.alert === "push" ? "Handy" : "HUD") + " melden" : "", r.cams.length ? "nur " + r.cams.map(camLabel).join(", ") : ""].filter(Boolean).join(" · ");
+      r.alert !== "aus" ? (r.alert === "push" ? "Handy" : "HUD") + " melden" : "", r.zeit?.von ? `${r.zeit.von}–${r.zeit.bis} Uhr` : "", r.cams.length ? "nur " + r.cams.map(camLabel).join(", ") : ""].filter(Boolean).join(" · ");
     async function save(rules) { try { await VACT.saveRules(rules); } catch (e) { toast("Regeln: " + e.message, "err"); } draw(); }
     function tabs() {
       return `<div class="vr-tabs">${[["regeln", "Regeln"], ["protokoll", "Protokoll"], ["bereiche", "Bereiche"]].map(([k, n]) => `<button data-tab="${k}" class="${d.tab === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
@@ -12485,6 +13139,7 @@ const CAMWIN = (() => {
         <label>Mindestdauer in Sekunden <input name="min_s" type="number" min="0" max="3600" value="${r.min_s || 0}"></label>
         <label>Melden <select name="alert">${opt(VACT.ALERTS, r.alert)}</select></label>
         <label>Höchstens alle … Minuten melden <input name="cooldown" type="number" min="1" max="1440" value="${r.cooldown || 10}"></label>
+        <label>Nur zu diesen Zeiten (leer = immer) <span class="row"><input name="zvon" type="time" value="${esc(r.zeit?.von || "")}"> bis <input name="zbis" type="time" value="${esc(r.zeit?.bis || "")}"></span></label>
         <fieldset><legend>Kameras</legend><label class="vr-ck"><input type="checkbox" name="allcams" ${r.cams.length ? "" : "checked"}> Alle Kameras</label>
           ${camKeys().map(([k, n]) => `<label class="vr-ck"><input type="checkbox" name="cam" value="${esc(k)}" ${r.cams.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</fieldset>
         <div class="vr-foot"><button class="ok">Speichern</button><button type="button" data-r="cancel">Abbrechen</button></div></form>`;
@@ -12493,7 +13148,7 @@ const CAMWIN = (() => {
       const f = body.querySelector("form.vr-edit"); if (!f) return;
       const F = n => f.querySelector(`[name="${n}"]`);
       Object.assign(edit, { name: F("name").value.trim(), color: F("color").value, zone: F("zone").value.trim(), pose: F("pose").value,
-        min_s: +F("min_s").value || 0, alert: F("alert").value, cooldown: +F("cooldown").value || 10,
+        min_s: +F("min_s").value || 0, alert: F("alert").value, cooldown: +F("cooldown").value || 10, zeit: { von: F("zvon").value, bis: F("zbis").value },
         cams: F("allcams").checked ? [] : [...f.querySelectorAll('[name="cam"]:checked')].map(x => x.value),
         when: [...f.querySelectorAll(".vr-cond")].map(c => ({ objs: c.querySelector('[name="objs"]').value.split(/\s*(?:,|\boder\b)\s*/i).map(x => x.trim()).filter(Boolean), rel: c.querySelector('[name="rel"]').value })) });
     }
@@ -12539,6 +13194,200 @@ const CAMWIN = (() => {
       const w = SHOW.list().find(W => W.data.type === "vrules");
       if (w) { SHOW.restore(w.id); SHOW.focus(w.id); return; }
       SHOW.open({ type: "vrules", title: "Tätigkeiten" }, { g: (() => { const { w, h } = SHOW.area(); const ww = Math.min(620, w - 20), hh = Math.min(680, h - 40); return { x: (w - ww) / 2, y: 20, w: ww, h: hh }; })() });
+    },
+  };
+})();
+
+/* ================= Fenster „Kamera-Analyse“: Ereignisse, Zählen, Aufnahmen, Kennzeichen, Gesichter, Einstellungen ================= */
+const VXWIN = (() => {
+  const esc = s => escapeHtml(String(s ?? ""));
+  const camKeys = () => [["dev", "Kamera dieses Geräts"], ["screen", "Bildschirm"], ...EXTCAM.list.map(c => [c.id, c.name])];
+  const camLabel = k => (camKeys().find(x => x[0] === k) || [k, k])[1];
+  const ALERTS = { aus: "nicht melden", hud: "im HUD melden", push: "aufs Handy melden" };
+  const TABS = [["regeln", "Ereignisse"], ["zaehlen", "Zählen"], ["suche", "Aufnahmen"], ["kz", "Kennzeichen"], ["gesichter", "Gesichter"], ["opt", "Einstellungen"]];
+  const fmt = t => new Date(t * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const HELP = {
+    objekt: "Meldet, wenn ein passendes Objekt eine Weile im Bild (oder im Bereich) ist. Paket, Tier, Fahrzeug sind Sammelnamen. Pakete findet der KI-Blick oder ein angelerntes Objekt.",
+    linie: "Linie im Kamerabild einzeichnen (Kachel: „Linie“). Was sie überquert, wird gezählt (A→B rein, B→A raus) und kann gemeldet werden.",
+    betreten: "Bereich im Bild einzeichnen (Kachel: „Bereich“) und hier denselben Namen eintragen.", verlassen: "Bereich im Bild einzeichnen und hier denselben Namen eintragen.",
+    verweilen: "Meldet, wenn jemand länger als die Sekunden im Bereich (oder im Bild) bleibt.", richtung: "Meldet Bewegung in eine Richtung, z. B. Falschfahrer.",
+    zurueckgelassen: "Die ersten 15 Sekunden merkt sich Jarvis, was zur Szene gehört. Neues, das danach liegen bleibt, wird gemeldet.",
+    entfernt: "Etwas, das zur Szene gehörte, fehlt so lange (Personen davor zählen nicht).", anzahl: "Warteschlange oder Menschenmenge: ab dieser Anzahl (im Bereich) so lange.",
+    sturz: "Person war eben aufrecht und liegt dann so lange.", unfall: "Zwei Fahrzeuge berühren sich, eins war eben schnell, danach stehen beide.",
+    psa: "Prüft je Person einmal mit dem Bild-Modell, ob Helm/Warnweste fehlen (Warnweste auch an der Farbe).",
+    kennzeichen: "Liest Kennzeichen großer, ruhiger Fahrzeuge mit dem Bild-Modell und gleicht sie mit den Listen ab (Reiter Kennzeichen).",
+    gesicht: "Nur für eigene Personen mit deren Einwilligung (DSGVO). Gesichter im Reiter „Gesichter“ anlernen. Mit Lebend-Prüfung (Foto/Bildschirm wird erkannt).",
+    laut: "Mikrofon dieses Geräts oder Ton der Kamera (RTSP/Stream): meldet, wenn es so viele dB lauter als sonst ist.",
+  };
+  function win(W, body, d) {
+    d.tab = TABS.some(t => t[0] === d.tab) ? d.tab : "regeln";
+    let edit = null;
+    const tabs = () => `<div class="vr-tabs">${TABS.map(([k, n]) => `<button data-tab="${k}" class="${d.tab === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+    const sum = r => [r.objs.join("/"), r.zone ? (r.kind === "linie" ? "Linie " : "Bereich ") + "„" + r.zone + "“" : "", r.dir ? VX.DIRS[r.dir] : "", r.sek && /^(objekt|verweilen|zurueckgelassen|entfernt|anzahl|sturz)$/.test(r.kind) ? `ab ${r.sek} s` : "",
+      r.kind === "anzahl" ? `ab ${r.anzahl}` : "", r.kind === "kennzeichen" ? "Liste: " + r.liste : "", r.kind === "gesicht" ? r.person : "", r.kind === "laut" ? `+${r.db} dB` : "",
+      r.zeit?.von ? `${r.zeit.von}–${r.zeit.bis} Uhr` : "", ALERTS[r.alert], r.sprache ? "spricht" : "", r.ha_service ? "schaltet " + r.ha_entity : "",
+      r.cams.length ? "nur " + r.cams.map(camLabel).join(", ") : ""].filter(Boolean).join(" · ");
+    async function save(rules) { try { await VX.saveRules(rules); } catch (e) { toast("Regeln: " + e.message, "err"); } draw(); }
+    function draw() {
+      if (d.tab === "regeln") return edit ? drawEdit() : drawRules();
+      if (d.tab === "zaehlen") return drawCount();
+      if (d.tab === "suche") return drawSearch();
+      if (d.tab === "kz") return drawPlates();
+      if (d.tab === "gesichter") return drawFaces();
+      return drawOpts();
+    }
+    function drawRules() {
+      body.innerHTML = `<div class="vr">${tabs()}<p class="hint">Ereignisse gelten für alle Kameras (oder nur die gewählten), solange die Erkennung dort läuft (Kachel oder Kamera-Fenster).</p>
+        <ul class="vr-list">${VX.rules.map((r, i) => `<li data-i="${i}" class="${r.on ? "" : "off"}"><input type="checkbox" data-r="on" ${r.on ? "checked" : ""} title="An/Aus">
+          <i class="vr-dot" style="background:${VACT.hex(r.color)}"></i><div class="tx"><b>${esc(r.name)}</b><small>${esc(VX.kinds[r.kind] || r.kind)}${sum(r) ? " · " + esc(sum(r)) : ""}</small></div>
+          <div class="ac"><button data-r="edit">Ändern</button><button data-r="del" title="Löschen">✕</button></div></li>`).join("") || '<li class="hint">Keine Ereignisse.</li>'}</ul>
+        <div class="vr-foot"><button data-r="new" class="ok">+ Neues Ereignis</button><button data-r="reset">Vorgaben wiederherstellen</button></div></div>`;
+    }
+    function drawEdit() {
+      const r = edit, opt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}" ${k === v ? "selected" : ""}>${esc(n)}</option>`).join("");
+      const zones = [...new Set(Object.values(VACT.zones).flat().filter(z => r.kind === "linie" ? z.line : z.box && z.kind !== "maske").map(z => z.name))];
+      const known = [...new Set(["Person", "Fahrzeug", "Tier", "Paket", ...Object.values(VISION.DE), ...VISION.learned.map(o => o.name)])].sort((a, b) => a.localeCompare(b, "de"));
+      const show = k => ({ objs: !/^(laut|kennzeichen|gesicht|unfall)$/.test(r.kind), zone: /^(objekt|linie|betreten|verlassen|verweilen|anzahl|psa)$/.test(r.kind),
+        dir: /^(linie|richtung)$/.test(r.kind), sek: /^(objekt|verweilen|zurueckgelassen|entfernt|anzahl|sturz)$/.test(r.kind), anzahl: r.kind === "anzahl",
+        liste: r.kind === "kennzeichen", person: r.kind === "gesicht", psa: r.kind === "psa", db: r.kind === "laut" })[k];
+      const dirs = r.kind === "linie" ? { "": "beide Richtungen", "a-b": "von A nach B", "b-a": "von B nach A" } : { links: "nach links", rechts: "nach rechts", oben: "nach oben", unten: "nach unten" };
+      const TAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+      body.innerHTML = `<form class="vr vr-edit">${tabs()}
+        <label>Art <select name="kind">${opt(VX.kinds, r.kind)}</select></label><p class="hint">${esc(HELP[r.kind] || "")}</p>
+        <label>Name <input name="name" maxlength="40" required value="${esc(r.name)}"></label>
+        <label>Farbe <select name="color">${opt(VACT.NAMES, r.color)}</select></label>
+        ${show("objs") ? `<label>Was (mehrere mit Komma, leer = alles) <input name="objs" list="vx-known" value="${esc(r.objs.join(", "))}" placeholder="Person, Fahrzeug, Tier, Paket …"><datalist id="vx-known">${known.map(n => `<option value="${esc(n)}">`).join("")}</datalist></label>` : ""}
+        ${show("zone") ? `<label>${r.kind === "linie" ? "Linie (leer = alle Linien)" : "Bereich (leer = ganzes Bild)"} <input name="zone" list="vx-zones" maxlength="40" value="${esc(r.zone)}"><datalist id="vx-zones">${zones.map(n => `<option value="${esc(n)}">`).join("")}</datalist></label>` : ""}
+        ${show("dir") ? `<label>Richtung <select name="dir">${opt(dirs, r.dir)}</select></label>` : ""}
+        ${show("sek") ? `<label>Sekunden <input name="sek" type="number" min="0" max="3600" value="${r.sek}"></label>` : ""}
+        ${show("anzahl") ? `<label>Ab Anzahl <input name="anzahl" type="number" min="1" max="500" value="${r.anzahl}"></label>` : ""}
+        ${show("liste") ? `<label>Melden bei <select name="liste">${opt({ alle: "jedem Kennzeichen", unbekannt: "unbekannten", weiss: "erlaubten (Weißliste)", schwarz: "gesperrten (Schwarzliste)" }, r.liste)}</select></label>` : ""}
+        ${show("person") ? `<label>Person <input name="person" list="vx-faces" value="${esc(r.person)}" placeholder="Name, unbekannt oder alle"><datalist id="vx-faces"><option value="alle"><option value="unbekannt">${VX.faces.map(f => `<option value="${esc(f.name)}">`).join("")}</datalist></label>` : ""}
+        ${show("psa") ? `<label>Fehlt <select name="psa">${opt({ beide: "Helm oder Warnweste", helm: "Helm", weste: "Warnweste" }, r.psa)}</select></label>` : ""}
+        ${show("db") ? `<label>So viel lauter als sonst (dB) <input name="db" type="number" min="3" max="60" value="${r.db}"></label>` : ""}
+        <fieldset><legend>Nur zu diesen Zeiten (leer = immer)</legend><div class="row"><input name="von" type="time" value="${esc(r.zeit?.von || "")}"> bis <input name="bis" type="time" value="${esc(r.zeit?.bis || "")}"></div>
+          <div class="vx-days">${TAGE.map((t, i) => `<label class="vr-ck"><input type="checkbox" name="tag" value="${i}" ${(r.zeit?.tage || []).includes(i) ? "checked" : ""}> ${t}</label>`).join("")}</div></fieldset>
+        <label>Melden <select name="alert">${opt(ALERTS, r.alert)}</select></label>
+        <label>Höchstens alle … Minuten <input name="cooldown" type="number" min="1" max="1440" value="${r.cooldown}"></label>
+        <label>Warnung sprechen (leer = nein, {kamera} = Name der Kamera) <input name="sprache" maxlength="200" value="${esc(r.sprache)}" placeholder="z. B. Achtung, Sie werden gefilmt."></label>
+        <fieldset><legend>Home Assistant schalten (Spotlight, Sirene, Licht …)</legend><div class="row"><input name="ha_service" value="${esc(r.ha_service)}" placeholder="light.turn_on"><input name="ha_entity" value="${esc(r.ha_entity)}" placeholder="light.garten"></div></fieldset>
+        <fieldset><legend>Kameras</legend><label class="vr-ck"><input type="checkbox" name="allcams" ${r.cams.length ? "" : "checked"}> Alle</label>
+          ${camKeys().map(([k, n]) => `<label class="vr-ck"><input type="checkbox" name="cam" value="${esc(k)}" ${r.cams.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</fieldset>
+        <div class="vr-foot"><button class="ok">Speichern</button><button type="button" data-r="cancel">Abbrechen</button></div></form>`;
+    }
+    function readEdit() {
+      const f = body.querySelector("form.vr-edit"); if (!f) return; const F = n => f.querySelector(`[name="${n}"]`), val = (n, dflt) => F(n) ? F(n).value : dflt;
+      Object.assign(edit, { kind: val("kind", edit.kind), name: val("name", "").trim(), color: val("color", edit.color),
+        objs: F("objs") ? F("objs").value.split(/\s*(?:,|\boder\b)\s*/i).map(x => x.trim()).filter(Boolean) : edit.objs,
+        zone: val("zone", edit.zone).trim(), dir: val("dir", edit.dir), sek: +val("sek", edit.sek) || 0, anzahl: +val("anzahl", edit.anzahl) || 1,
+        liste: val("liste", edit.liste), person: val("person", edit.person), psa: val("psa", edit.psa), db: +val("db", edit.db) || 20,
+        zeit: { von: val("von", ""), bis: val("bis", ""), tage: [...f.querySelectorAll('[name="tag"]:checked')].map(x => +x.value) },
+        alert: val("alert", "hud"), cooldown: +val("cooldown", 5) || 5, sprache: val("sprache", ""), ha_service: val("ha_service", "").trim(), ha_entity: val("ha_entity", "").trim(),
+        cams: F("allcams").checked ? [] : [...f.querySelectorAll('[name="cam"]:checked')].map(x => x.value) });
+    }
+    async function drawCount() {
+      body.innerHTML = `<div class="vr">${tabs()}<p class="hint">Jede Spur zählt einmal (Personen, Fahrzeuge, Tiere …). An Linien: A→B = hinein, B→A = hinaus. Läuft, solange die Erkennung an ist.</p><div class="vx-cnt">Lädt…</div>
+        <div class="vr-foot"><button data-r="heat">${VX.heatOn ? "Heatmap aus" : "Heatmap im Bild zeigen"}</button><button data-r="sreset">Zählung zurücksetzen</button></div></div>`;
+      const live = [VISION.st, ...VX.camSts()].filter(q => q && q.vxCount);
+      let j = {}; try { j = (await (await fetch("/j/vision/stats?tage=7")).json()).stats || {}; } catch { }
+      const box = body.querySelector(".vx-cnt"); if (!box) return;
+      const today = new Date().toLocaleDateString("sv-SE");
+      const rows = Object.entries(j).map(([k, c]) => {
+        const days = Object.keys(c.days).sort().reverse();
+        const td = c.days[today] || {}, ln = c.lines[today] || {};
+        const week = {}; for (const dd of days) for (const [n, v] of Object.entries(c.days[dd])) week[n] = (week[n] || 0) + v.n;
+        const heat = c.heat || [], mx = Math.max(1, ...heat);
+        return `<h4>${esc(c.name || camLabel(k))}</h4><table class="vx-tab"><tr><th></th><th>heute</th><th>gleichzeitig max.</th><th>7 Tage</th></tr>
+          ${Object.keys(week).sort().map(n => `<tr><td>${esc(n)}</td><td>${td[n]?.n || 0}</td><td>${td[n]?.max || 0}</td><td>${week[n]}</td></tr>`).join("")}</table>
+          ${Object.keys(ln).length ? `<p>${Object.entries(ln).map(([n, v]) => `Linie <b>${esc(n)}</b>: ${v.ab} hinein, ${v.ba} hinaus`).join(" · ")}</p>` : ""}
+          ${heat.length ? `<div class="vx-heat">${heat.map(x => `<i style="background:hsla(${Math.round(220 - 220 * Math.sqrt(x / mx))},95%,55%,${x ? (.15 + .7 * Math.sqrt(x / mx)).toFixed(2) : 0})"></i>`).join("")}</div>` : ""}`;
+      });
+      const now = live.map(q => `<p><b>Gerade (${esc(camLabel(q.key))}):</b> ${Object.entries(q.vxCount).map(([n, k]) => `${k}× ${esc(n)}`).join(", ") || "nichts"}</p>`).join("");
+      box.innerHTML = now + (rows.join("") || '<p class="hint">Noch nichts gezählt.</p>');
+    }
+    async function drawSearch() {
+      body.innerHTML = `<div class="vr">${tabs()}<form class="row vx-q"><input name="q" value="${esc(d.q || "")}" placeholder="z. B. rotes Auto gestern, Paket, Person mit Helm, M AB 123" style="flex:1"><button class="small-btn ok">Suchen</button></form>
+        <p class="hint">Durchsucht die gespeicherten Ereignisbilder: Name, Kamera, Farben, Kennzeichen, Person und (mit lokalem Bild-Modell) eine kurze KI-Beschreibung jedes Bildes.</p>
+        <ul class="vr-ev vx-hits"><li class="hint">Lädt…</li></ul><div class="vr-foot"><button data-r="recclear">Alle Aufnahmen löschen</button></div></div>`;
+      let j = {}; try { j = await (await fetch("/j/vision/search?limit=80&q=" + encodeURIComponent(d.q || ""))).json(); } catch (e) { j = { hits: [] }; }
+      const ul = body.querySelector(".vx-hits"); if (!ul) return;
+      ul.innerHTML = (j.hits || []).map(h => `<li>${h.img ? `<img src="${esc(h.img)}" alt="" loading="lazy" title="Antippen: groß">` : ""}<div class="tx"><b>${esc(h.name)}</b>
+        <small>${esc(h.cam_name)} · ${fmt(h.t)}${h.objs ? " · " + esc(h.objs) : ""}${Object.keys(h.meta || {}).length ? " · " + esc(Object.entries(h.meta).map(([k, v]) => k + ": " + v).join(", ")) : ""}</small>
+        ${h.descr ? `<small>${esc(h.descr)}</small>` : ""}</div></li>`).join("") || `<li class="hint">${d.q ? "Nichts gefunden." : "Noch keine Aufnahmen. Jedes gemeldete Ereignis speichert ein Bild."}</li>`;
+    }
+    async function drawPlates() {
+      let j = { weiss: [], schwarz: [], log: [] }; try { j = await (await fetch("/j/vision/plates")).json(); } catch { }
+      const li = (e, l) => `<li><i class="vr-dot" style="background:${l === "weiss" ? "#3ee08f" : "#ff4d5e"}"></i><div class="tx"><b>${esc(e.p)}</b><small>${esc(e.name || "")}</small></div><div class="ac"><button data-kz="${esc(e.p)}" title="Entfernen">✕</button></div></li>`;
+      body.innerHTML = `<div class="vr">${tabs()}<p class="hint">Kennzeichen liest das Bild-Modell (lokal oder extern, siehe Einstellungen). Ein falsch gelesenes Zeichen wird toleriert. Nur eigene Zwecke, Datenschutz beachten.</p>
+        <form class="row vx-kz"><input name="p" placeholder="Kennzeichen, z. B. M AB 1234" maxlength="15" required><input name="n" placeholder="Wem gehört es? (optional)"><select name="l"><option value="weiss">erlaubt</option><option value="schwarz">gesperrt</option></select><button class="small-btn ok">+</button></form>
+        <h4>Erlaubt</h4><ul class="vr-list">${j.weiss.map(e => li(e, "weiss")).join("") || '<li class="hint">leer</li>'}</ul>
+        <h4>Gesperrt</h4><ul class="vr-list">${j.schwarz.map(e => li(e, "schwarz")).join("") || '<li class="hint">leer</li>'}</ul>
+        <h4>Zuletzt gelesen</h4><ul class="vr-list">${j.log.slice(-30).reverse().map(e => `<li><div class="tx"><b>${esc(e.p)}</b><small>${fmt(e.t)} · ${esc(e.cam || "")} · ${esc({ weiss: "erlaubt", schwarz: "gesperrt", unbekannt: "unbekannt" }[e.liste] || "")}</small></div></li>`).join("") || '<li class="hint">noch keine</li>'}</ul></div>`;
+    }
+    async function drawFaces() {
+      await VX.load(true); try { VX.faces = (await (await fetch("/j/vision/faces")).json()).faces || []; } catch { }
+      body.innerHTML = `<div class="vr">${tabs()}<p class="hint"><b>Rechtlich:</b> Gesichter nur von Personen anlernen, die einverstanden sind (DSGVO). Die Erkennung ist einfach gehalten und kann sich irren;
+        für Türöffner o. Ä. nicht verwenden. Lebend-Prüfung: ein Foto oder Bildschirm wird als „Foto?“ markiert.</p>
+        <form class="row vx-face"><input name="n" placeholder="Name der Person vor der Kamera" maxlength="40" required style="flex:1"><button class="small-btn ok">Gesicht anlernen</button></form>
+        <p class="hint">Kamera-Kachel mit Erkennung starten, Person schaut in die Kamera. Mehrmals mit leicht gedrehtem Kopf anlernen. Per Sprache: „Merk dir mein Gesicht, ich bin Sven“.</p>
+        <label class="vr-ck"><input type="checkbox" data-o="faces" ${VX.opts.faces ? "checked" : ""}> Gesichter erkennen und Namen anzeigen</label>
+        <ul class="vr-list">${VX.faces.map(f => `<li><i class="vr-dot" style="background:#4db8ff"></i><div class="tx"><b>${esc(f.name)}</b><small>${f.shots} Bilder</small></div><div class="ac"><button data-face="${esc(f.name)}" title="Vergessen">✕</button></div></li>`).join("") || '<li class="hint">Noch keine Gesichter.</li>'}</ul></div>`;
+    }
+    function drawOpts() {
+      const o = VX.opts, ck = (k, t) => `<label class="vr-ck"><input type="checkbox" data-o="${k}" ${o[k] ? "checked" : ""}> ${t}</label>`;
+      body.innerHTML = `<div class="vr">${tabs()}
+        <label>Verpixeln (Anzeige und gespeicherte Bilder) <select data-o="blur">${[["aus", "aus"], ["gesichter", "Gesichter"], ["personen", "ganze Personen"]].map(([k, n]) => `<option value="${k}" ${o.blur === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        ${ck("local_only", "Nur lokal auswerten: Kamerabilder nie an externe KI schicken (KI-Blick, Lesen, Kennzeichen nur mit lokalem Bild-Modell)")}
+        ${ck("rec", "Ereignisbilder speichern (Aufnahmen, auf dem eigenen Server)")}
+        <label>Aufnahmen aufbewahren (Tage) <input type="number" data-o="rec_days" min="1" max="365" value="${o.rec_days}"></label>
+        ${ck("ki_desc", "Aufnahmen mit lokalem Bild-Modell beschreiben (für die Suche)")}
+        ${ck("details", "Im Bild Nummer, Richtung, Farben, Kennzeichen anzeigen")}
+        ${ck("anpr", "Kennzeichen immer lesen (auch ohne Kennzeichen-Ereignis)")}
+        ${ck("faces", "Gesichter erkennen (siehe Reiter Gesichter)")}
+        <h4>Im Bild einzeichnen</h4><p class="hint">In der Kamera-Kachel oder im Kamera-Fenster: „Bereich“ (für Betreten/Verlassen/Verweilen), „Linie“ (Zählen, Überqueren), „Maske“ (dort nichts erkennen, gegen Fehlalarme z. B. durch Bäume oder Straße).</p></div>`;
+    }
+    body.onclick = async e => {
+      const t = e.target.closest("[data-tab]"); if (t) { if (edit) readEdit(); d.tab = t.dataset.tab; edit = null; SHOW.save(); return draw(); }
+      const img = e.target.closest(".vr-ev img"); if (img) return img.classList.toggle("big");
+      const kz = e.target.closest("[data-kz]"); if (kz) { await jpost("/j/vision/plates", { aktion: "entfernen", kennzeichen: kz.dataset.kz }); return draw(); }
+      const fc = e.target.closest("[data-face]"); if (fc) { await jpost("/j/vision/faces", { forget: fc.dataset.face }); return draw(); }
+      const b = e.target.closest("[data-r]"); if (!b) return; const a = b.dataset.r, li = b.closest("li[data-i]"), i = li ? +li.dataset.i : -1, rules = VX.rules.map(r => ({ ...r }));
+      if (a === "del") { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Löschen?"; return; } rules.splice(i, 1); save(rules); }
+      else if (a === "edit") { edit = JSON.parse(JSON.stringify(VX.rules[i])); edit._i = i; draw(); }
+      else if (a === "new") { edit = { name: "Objekt erscheint", kind: "objekt", color: "orange", on: true, objs: ["Person"], zone: "", dir: "", sek: 3, anzahl: 5, liste: "alle", person: "alle", psa: "beide", db: 20, cams: [], zeit: { von: "", bis: "", tage: [] }, alert: "hud", cooldown: 5, sprache: "", ha_service: "", ha_entity: "", _i: -1 }; draw(); }
+      else if (a === "reset") { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Alle eigenen Ereignisse ersetzen?"; return; }
+        try { const r = await jpost("/j/vision/erules", { reset: true }); VX.rules = (await r.json()).rules; } catch (er) { toast(er.message); } draw(); }
+      else if (a === "cancel") { edit = null; draw(); }
+      else if (a === "heat") { await VX.heatToggle("", !VX.heatOn); draw(); }
+      else if (a === "sreset") { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Wirklich zurücksetzen?"; return; } await jpost("/j/vision/stats/reset", {}); draw(); }
+      else if (a === "recclear") { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Wirklich alle löschen?"; return; } await jpost("/j/vision/rec/clear", {}); draw(); }
+    };
+    body.onchange = async e => {
+      const o = e.target.dataset.o; if (o) { await VX.setOpt(o, e.target.type === "checkbox" ? e.target.checked : e.target.type === "number" ? +e.target.value : e.target.value); toast("Gespeichert"); if (VISION.on) VISION.draw(); return; }
+      if (e.target.dataset.r === "on") { const i = +e.target.closest("li").dataset.i, rules = VX.rules.map(r => ({ ...r })); rules[i].on = e.target.checked; return save(rules); }
+      if (e.target.name === "kind" && edit) { readEdit(); if (!edit.name || Object.values(VX.kinds).some(k => k.split(" (")[0] === edit.name)) edit.name = (VX.kinds[edit.kind] || "").split(" (")[0]; drawEdit(); }
+      if (e.target.name === "allcams" && e.target.checked) body.querySelectorAll('[name="cam"]').forEach(x => x.checked = false);
+      if (e.target.name === "cam" && e.target.checked) body.querySelector('[name="allcams"]').checked = false;
+    };
+    body.onsubmit = async e => {
+      e.preventDefault(); const f = e.target;
+      if (f.classList.contains("vx-q")) { d.q = f.q.value.trim(); SHOW.save(); return drawSearch(); }
+      if (f.classList.contains("vx-kz")) { const r = await jpost("/j/vision/plates", { aktion: f.l.value === "weiss" ? "erlauben" : "sperren", kennzeichen: f.p.value, name: f.n.value }); if (!r.ok) toast((await r.json()).fehler || "Fehler"); return drawPlates(); }
+      if (f.classList.contains("vx-face")) { try { const n = await VX.learnFace(f.n.value.trim()); toast(n ? `Gesicht von ${n} gemerkt` : "Kein Gesicht deutlich im Bild (Kamera-Kachel mit Erkennung starten)"); } catch (er) { toast(er.message, "err"); } return drawFaces(); }
+      readEdit(); if (!edit.name) return toast("Bitte einen Namen eingeben");
+      const rules = VX.rules.map(r => ({ ...r })), { _i, ...r } = edit; if (_i >= 0) rules[_i] = r; else rules.push(r);
+      edit = null; await save(rules); toast(`„${r.name}“ gespeichert`);
+    };
+    W.restart = () => { edit = null; draw(); };
+    body.innerHTML = '<div class="vr"><p class="hint">Lädt…</p></div>';
+    Promise.all([VX.load(true), VACT.load(true), EXTCAM.list.length ? 0 : EXTCAM.load(), VISION.learned.length ? 0 : VISION.refresh()]).then(draw, draw);
+  }
+  SHOW.addType("vx", win, "i-brain");
+  return {
+    open(tab) {
+      const w = SHOW.list().find(W => W.data.type === "vx");
+      if (w) { if (tab) { w.data.tab = tab; } SHOW.restore(w.id); SHOW.focus(w.id); if (tab) w.restart?.(); return; }
+      SHOW.open({ type: "vx", title: "Kamera-Analyse", tab: tab || "regeln" }, { g: (() => { const { w, h } = SHOW.area(); const ww = Math.min(680, w - 20), hh = Math.min(720, h - 40); return { x: (w - ww) / 2, y: 20, w: ww, h: hh }; })() });
     },
   };
 })();
@@ -17313,7 +18162,7 @@ const TC = (() => {
       ["warn", "Warnungen", "#wx-warn", "warnung warnungen unwetter"], ["hours", "Stunden-Vorhersage", "#wx-hours", "stunden stündlich"], ["days", "Tage-Vorhersage", "#wx-days", "tage vorhersage woche"], ["radar", "Regenradar", "#wx-radar", "radar karte"]],
     clock: [["time", "Uhrzeit", "#c-time", "uhrzeit zeit"], ["date", "Datum", "#c-date", "datum"], ["up", "Laufzeit", ".panel-body > .tiles", "laufzeit sitzung"]],
     camera: [["pick", "Kamera-Auswahl", ".cam-pick", "auswahl kamera wählen"], ["btns", "Kamera- und Bildschirm-Knöpfe", ".cam-ctl", "knöpfe bildschirm"],
-      ["vis", "Erkennen und Lernen", ".cam-vis", "erkennen lernen erkennung"], ["acts", "Tätigkeiten", '.cam-acts [data-act="vis-acts"], .cam-acts [data-act="vis-zone"], .cam-acts [data-act="vis-ai"]', "tätigkeiten regeln bereich"], ["wall", "Monitorwand", '[data-act="vis-wall"], [data-act="vis-win"]', "monitorwand fenster"]],
+      ["vis", "Erkennen und Lernen", ".cam-vis", "erkennen lernen erkennung"], ["ana", "Analyse (Linie, Heatmap, Folgen …)", ".cam-ana", "analyse linie heatmap folgen zählen maske"], ["acts", "Tätigkeiten", '.cam-acts [data-act="vis-acts"], .cam-acts [data-act="vis-zone"], .cam-acts [data-act="vis-ai"]', "tätigkeiten regeln bereich"], ["wall", "Monitorwand", '[data-act="vis-wall"], [data-act="vis-win"]', "monitorwand fenster"]],
     core: [["status", "Status-Anzeige", "#core-status", "status"]],
     chat: [["head", "Knöpfe oben (Leeren, Liste, Export)", ".panel-head > .small-btn:not(.co-btn)", "knöpfe leeren liste export"], ["clip", "Anhängen-Knopf", ".clip-btn", "anhängen büroklammer dateien"]],
     timers: [["add", "Eingabezeile", "#tm-add", "eingabe eingabezeile"]],
