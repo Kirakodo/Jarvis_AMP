@@ -114,7 +114,7 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Scan-Zusatz installieren" "$UV" pip in
   || echo "Hinweis: 3D-Scan-Zusatz (trimesh, scipy, networkx) nicht installiert"
 # 3D-Designer: Schneiden mit Deckel, Formen anfuegen/abziehen (manifold3d), Vereinfachen (fast-simplification),
 # Flaechen schliessen (mapbox_earcut), 3MF oeffnen (lxml). Fehler hier stoeren nur einzelne Designer-Funktionen.
-BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Designer-Zusatz installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade manifold3d fast-simplification mapbox_earcut shapely lxml \
+BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Designer-Zusatz installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade manifold3d fast-simplification mapbox_earcut shapely lxml svg.path \
   || echo "Hinweis: 3D-Designer-Zusatz (manifold3d, fast-simplification) nicht installiert"
 
 echo "[3/10] Piper-Sprachdienst"

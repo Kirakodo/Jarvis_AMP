@@ -709,8 +709,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .d3p { display: none; width: 390px; flex-direction: column; background: rgba(var(--dk-rgb),.92); border-left: 1px solid var(--line); min-height: 0; }
   body.d3-on .d3p { display: flex; } body.d3-on .s3v-bar { display: none; }
   body.d3-on .s3v-top [data-act="d3-toggle"] { border-color: var(--accent); color: var(--accent); }
-  .d3-tabs { display: flex; gap: 2px; padding: 6px 6px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
-  .d3-tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: 600 11.5px var(--mono); letter-spacing: 0; padding: 8px 4px; cursor: pointer; white-space: nowrap; }
+  .d3-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 2px; padding: 4px 6px 0; border-bottom: 1px solid var(--line); }
+  .d3-tabs button { flex: 1 1 auto; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: 600 11.5px var(--mono); letter-spacing: 0; padding: 8px 4px; cursor: pointer; white-space: nowrap; }
   .d3-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
   .d3-hist { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); align-items: center; }
   .d3-hist .small-btn[disabled] { opacity: .35; cursor: default; }
@@ -740,6 +740,23 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .d3-say ul { margin: 6px 0 2px; padding-left: 16px; } .d3-say li { margin: 2px 0; }
   .d3-row input[type=text] { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 5px 8px; font-size: 14px; flex: 1; min-width: 120px; }
   .d3-meas { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: rgba(var(--dk-rgb),.9); border: 1px solid var(--accent); border-radius: 9px; padding: 6px 12px; font: 600 14px var(--mono); color: var(--accent); }
+  .d3-adv summary { cursor: pointer; color: var(--accent); font: 600 11px var(--mono); letter-spacing: .08em; padding: 4px 0; }
+  .d3-adv[open] { display: flex; flex-direction: column; gap: 6px; }
+  .d3-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 10px; font-size: 13px; }
+  .d3-fields label { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: var(--muted); }
+  .d3-fields input, .d3-fields select { width: 78px; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 5px 7px; font-size: 14px; }
+  .d3-fields select { width: 110px; }
+  .d3-code, .d3-pre { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.4); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font: 12.5px/1.45 var(--mono); padding: 8px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .d3-code { resize: vertical; min-height: 120px; }
+  .d3-pre { max-height: 320px; overflow: auto; }
+  .d3-ly { width: 100%; aspect-ratio: 1; background: #0b0f14; border: 1px solid var(--line); border-radius: 9px; }
+  .d3-lyleg { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--muted); }
+  .d3-lyleg span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; background: var(--c); }
+  .d3-plist { display: flex; flex-direction: column; gap: 3px; max-height: 160px; overflow-y: auto; font-size: 13px; }
+  .d3-plist label { display: flex; gap: 6px; align-items: center; }
+  .d3-mtab { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; }
+  .d3-mtab b { color: var(--accent); } .d3-mtab span { color: var(--muted); }
+  .d3-res ul { margin: 0; padding-left: 18px; }
   .s3-new { display: flex; gap: 6px; align-items: center; }
   .s3-new .cam-src { flex: 0 1 170px; }
   .s3-new input { flex: 1; min-width: 0; height: 36px; box-sizing: border-box; background: rgba(var(--dk-rgb),.55); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; color: var(--text); font-size: 13px; }
@@ -2568,7 +2585,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     </div>
     <div class="s3-box s3-mine">
       <div class="s3-mh"><h3>MEINE MODELLE</h3><button class="small-btn" data-act="d3-import" title="STL, OBJ, 3MF, PLY, GLB öffnen und im 3D-Designer bearbeiten, optimieren und drucken"><svg class="i"><use href="#i-up"/></svg> Datei öffnen</button><input type="file" id="d3-file" accept=".stl,.obj,.3mf,.ply,.off,.glb" hidden></div>
-      <div class="s3-new"><select id="d3-nv" class="cam-src" title="Vorlage für ein neues Modell"><option value="wuerfel">Würfel</option><option value="zylinder">Zylinder</option><option value="kugel">Kugel</option><option value="kegel">Kegel</option><option value="pyramide">Pyramide</option><option value="sechseck">Sechseck</option><option value="ring">Ring</option><option value="rohr">Rohr</option><option value="schild">Schild mit Text</option><option value="anhaenger">Schlüsselanhänger</option><option value="box">Kiste</option><option value="untersetzer">Untersetzer</option></select><input type="text" id="d3-nt" maxlength="40" placeholder="Text (für Schild/Anhänger)"><button class="cam-ic sq" data-act="d3-new" title="Neues Modell aus der Vorlage"><svg class="i"><use href="#i-plus"/></svg></button></div>
+      <div class="s3-new"><select id="d3-nv" class="cam-src" title="Vorlage für ein neues Modell"><option value="wuerfel">Würfel</option><option value="zylinder">Zylinder</option><option value="kugel">Kugel</option><option value="kegel">Kegel</option><option value="pyramide">Pyramide</option><option value="sechseck">Sechseck</option><option value="ring">Ring</option><option value="rohr">Rohr</option><option value="schild">Schild mit Text</option><option value="anhaenger">Schlüsselanhänger</option><option value="box">Kiste</option><option value="untersetzer">Untersetzer</option><option value="zahnrad">Zahnrad</option><option value="gehaeuse">Elektronik-Gehäuse</option><option value="scharnier">Scharnier</option><option value="toleranz">Toleranztest</option><option value="haken">Wandhaken</option><option value="kabelclip">Kabelclip</option></select><input type="text" id="d3-nt" maxlength="40" placeholder="Text (für Schild/Anhänger)"><button class="cam-ic sq" data-act="d3-new" title="Neues Modell aus der Vorlage"><svg class="i"><use href="#i-plus"/></svg></button></div>
       <div class="s3-list" id="s3-list"><p class="s3-tip">Noch keine Scans.</p></div>
     </div>
   </div>
@@ -2583,7 +2600,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <div class="s3v-stage" id="s3v-stage"><canvas id="s3v-c"></canvas><div class="s3v-info" id="s3v-info"></div><div class="s3v-busy" id="s3v-busy" hidden>Lädt …</div><div class="d3-meas" id="d3-meas" hidden></div></div>
   <aside class="d3p" id="d3p" aria-label="3D-Designer">
     <div class="d3-tabs" id="d3-tabs">
-      <button data-act="d3-tab" data-t="form" class="on">Form</button><button data-act="d3-tab" data-t="cut">Schneiden</button><button data-act="d3-tab" data-t="opt">Optimieren</button><button data-act="d3-tab" data-t="add">Hinzufügen</button><button data-act="d3-tab" data-t="print">Drucken</button>
+      <button data-act="d3-tab" data-t="form" class="on">Form</button><button data-act="d3-tab" data-t="cut">Schneiden</button><button data-act="d3-tab" data-t="opt">Optimieren</button><button data-act="d3-tab" data-t="add">Hinzufügen</button><button data-act="d3-tab" data-t="bau">Bauen</button><button data-act="d3-tab" data-t="print">Drucken</button><button data-act="d3-tab" data-t="hilfe">Hilfe</button>
     </div>
     <div class="d3-hist">
       <button class="small-btn" data-act="d3-op" data-op="undo" id="d3-undo" disabled title="Rückgängig">↶ Zurück</button>
@@ -2603,6 +2620,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>„Erstelle den G-Code mit PETG und Stützen“, „Druck es zweimal“, „Rückgängig“</li>
         <li>„Lade den G-Code herunter“, „Nimm ab jetzt PETG“, „Nenn es Halter“, „Bohr ein Loch von vorne“</li>
         <li>Ohne Designer: „Welche Modelle habe ich?“, „Nimm den Anhänger“, „Füg den Haken zum Schild hinzu“</li>
+        <li>„Mach mir ein Zahnrad mit 30 Zähnen“, „Mach 24 Zähne“, „Neues Gehäuse für einen Raspberry Pi“, „Neues Scharnier“, „Toleranztest“</li>
+        <li>„Entwirf mir eine Halterung für ein 20 mm Rohr“, „Fase unten 0,5 mm“, „Schraubloch M3 von vorne“, „Einpressmutter M3“</li>
+        <li>„Schichthöhe 0,16“, „Düse 0,6“, „Baumstützen“, „Bügeln an“, „Muster Gyroid“, „Farbwechsel bei 5 mm“, „Zeig die Schichtvorschau“</li>
+        <li>„Der Druck löst sich vom Bett“, „Welches Filament für draußen?“, „Sind die Wände dick genug?“, „Mach ein Paket für Printables“</li>
       </ul>
       <p class="d3-tip">Mikrofon oben rechts antippen, sprechen, nochmal antippen. Oder einfach „Jarvis, …“ sagen.</p>
     </details>
@@ -2663,6 +2684,18 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
           <div class="d3-row">Wände <input type="number" id="d3-off" value="1" step="0.2" min="0.1" max="10"> mm <button class="small-btn" data-act="d3-offset" data-s="1">dicker</button><button class="small-btn" data-act="d3-offset" data-s="-1">dünner</button></div>
           <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="subdivide" title="Jedes Dreieck wird in 4 geteilt (rundere Flächen beim Glätten)">Feiner unterteilen</button></div>
         </div>
+        <div class="d3-sec"><h4>WANDSTÄRKE</h4>
+          <div class="d3-row"><button class="small-btn" data-act="d3-wand">Wände prüfen</button><span class="d3-tip" id="d3-wandres">Zu dünne Stellen (unter 2 × Düse) drucken schlecht.</span></div>
+        </div>
+        <div class="d3-sec"><h4>DRUCKGERECHT</h4>
+          <div class="d3-row">Fase unten <input type="number" id="d3-fase" value="0.6" step="0.1" min="0.2" max="5"> mm <button class="small-btn" data-act="d3-fase" title="Unterste Kante schräg: kein Elefantenfuß, Teile passen besser">Fase</button></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="festigkeit" title="Flach und lang hinlegen: Schichten laufen längs zur Belastung">Lage für Festigkeit</button><button class="small-btn" data-act="d3-op" data-op="schrumpf" title="Etwas größer skalieren, damit es nach dem Abkühlen passt (je nach Material)">Schrumpfung ausgleichen</button></div>
+          <p class="d3-tip">Beste Lage (wenig Stützen) findest du unter Form. Überhänge über 45° brauchen Stützen, Fasen statt Überhänge drucken ohne.</p>
+        </div>
+        <div class="d3-sec"><h4>VERFORMEN</h4>
+          <div class="d3-row">Verdrehen <input type="number" id="d3-twist" value="90" step="5" min="-720" max="720">° <button class="small-btn" data-act="d3-twist">Los</button></div>
+          <div class="d3-row">Oben <input type="number" id="d3-taper" value="60" step="5" min="5" max="400"> % breit <button class="small-btn" data-act="d3-taper">Verjüngen</button></div>
+        </div>
         <div class="d3-sec"><h4>ANZEIGE</h4>
           <div class="d3-row"><button class="small-btn" data-act="d3-ov" id="d3-ovbtn" title="Stellen, die steiler als 45° überhängen, brauchen beim Druck Stützen">Überhänge rot zeigen</button></div>
         </div>
@@ -2691,12 +2724,22 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
           <div class="d3-row"><button class="small-btn big" data-act="d3-shape">Ausführen</button></div>
           <p class="d3-tip">Ort = Mitte der Form, 0/0 ist die Mitte der Druckplatte, Z ist die Unterkante über der Platte. Der türkise Rahmen im Bild zeigt, wo die Form hinkommt. Tipp für ein Schraubloch: Zylinder, „abziehen“, 3,4 mm breit für M3.</p>
         </div>
+        <div class="d3-sec"><h4>SCHRAUBEN UND MUTTERN</h4>
+          <div class="d3-row"><select id="d3-fx"><option value="schraube">Schraubloch mit Senkung</option><option value="mutter">Mutterfalle (Sechskant)</option><option value="einpress">Einpressmutter (Gewindeeinsatz)</option></select>
+            <select id="d3-fxs"><option>M2</option><option>M2.5</option><option selected>M3</option><option>M4</option><option>M5</option><option>M6</option><option>M8</option></select></div>
+          <div class="d3-row">Spiel <input type="number" id="d3-fxp" value="0" step="0.05" min="0" max="1"> mm <button class="small-btn big" data-act="d3-fxpick" id="d3-fxbtn" title="Danach auf die Stelle am Modell tippen">Stelle antippen …</button><button class="small-btn" data-act="d3-fx">Mittig von oben</button></div>
+          <p class="d3-tip">Einpressmuttern mit dem Lötkolben (ca. 220 °C) eindrücken. Spiel aus dem Toleranztest (Bauen) eintragen.</p>
+        </div>
+        <div class="d3-sec"><h4>REIHE / MUSTER</h4>
+          <div class="d3-row"><input type="number" id="d3-rn" value="3" min="2" max="50"> Stück, Abstand <input type="number" id="d3-rg" value="5" step="0.5" min="-500" max="500"> mm <select id="d3-rax"><option value="x">nebeneinander</option><option value="y">hintereinander</option><option value="z">übereinander</option></select> <button class="small-btn" data-act="d3-row">Los</button></div>
+        </div>
         <div class="d3-sec"><h4>ANDERES MODELL DAZU</h4>
           <div class="d3-row"><select id="d3-other"></select><button class="small-btn" data-act="d3-combine">Dazu (rechts daneben)</button></div>
         </div>
         <div class="d3-sec"><h4>AUSHÖHLEN</h4>
           <div class="d3-row">Wand <input type="number" id="d3-wall" value="2" step="0.2" min="0.8" max="20"> mm <button class="small-btn" data-act="d3-hollow">Aushöhlen</button></div>
           <p class="d3-tip">Für große Deko-Figuren. Beim normalen Druck spart die Füllung im Slicer schon Material, dann ist Aushöhlen nicht nötig.</p>
+          <div class="d3-row"><button class="small-btn" data-act="d3-op" data-op="ablauf" title="Zwei kleine Löcher unten, damit Luft/Harz raus kann">Ablauflöcher</button></div>
         </div>
       </div>
       <div class="d3-pane" data-p="print">
@@ -2709,12 +2752,75 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
           <div class="d3-row">Füllung <input type="range" id="d3-fill" min="0" max="100" step="5"><span id="d3-fillv"></span></div>
           <div class="d3-row">Stützen <select id="d3-sup"><option value="aus">aus</option><option value="auto">automatisch</option><option value="bett">nur vom Druckbett aus</option></select></div>
           <div class="d3-row"><label><input type="checkbox" id="d3-brim"> Haftrand (Brim) gegen Ablösen</label> Kopien <input type="number" id="d3-copies" min="1" max="20" value="1"></div>
+          <details class="d3-adv"><summary>ALLE EINSTELLUNGEN</summary>
+            <div class="d3-row">Schichthöhe <input type="number" id="d3-lh" step="0.02" min="0" max="0.8" placeholder="auto"> mm Düse <select id="d3-noz"><option>0.2</option><option>0.3</option><option>0.4</option><option>0.5</option><option>0.6</option><option>0.8</option><option value="1">1.0</option></select> mm</div>
+            <div class="d3-row">Muster <select id="d3-pat"></select> Wände <input type="number" id="d3-walls" min="0" max="12" placeholder="auto"></div>
+            <div class="d3-row">Düse <input type="number" id="d3-tn" min="0" max="320" placeholder="auto"> °C Bett <input type="number" id="d3-tb" min="0" max="120" placeholder="auto"> °C</div>
+            <div class="d3-row">Tempo <input type="number" id="d3-spd" min="20" max="300" step="5"> % Lüfter <input type="number" id="d3-fan" min="-1" max="100" step="5" placeholder="auto"> %</div>
+            <div class="d3-row">Stützen-Art <select id="d3-supa"><option value="normal">Gitter (normal)</option><option value="baum">Baum (leicht ab)</option><option value="eng">eng anliegend</option></select> Naht <select id="d3-seam"><option value="aligned">in einer Linie</option><option value="rear">hinten</option><option value="nearest">nächste Ecke</option><option value="random">zufällig</option></select></div>
+            <div class="d3-row"><label><input type="checkbox" id="d3-iron"> Bügeln (glatte Oberseite)</label> Elefantenfuß <input type="number" id="d3-ef" min="0" max="1" step="0.05"> mm</div>
+            <div class="d3-row">Farbwechsel bei <input type="text" id="d3-cc" placeholder="z. B. 3 6.5 (mm)"> <select id="d3-ccc"><option value="M600">M600</option><option value="M0">M0 (Pause)</option><option value="M601">M601</option></select></div>
+            <p class="d3-tip">Leer/„auto“ = passend zu Material und Qualität. Farbwechsel: Der Drucker hält an der Höhe an, du legst das nächste Filament ein (M600 braucht Firmware mit Filamentwechsel, sonst M0).</p>
+          </details>
           <div class="d3-chk" id="d3-pchk"></div>
           <div class="d3-row"><button class="small-btn big" data-act="d3-slice" id="d3-slicebtn">G-Code erstellen</button></div>
           <p class="d3-tip" id="d3-noslicer" hidden>Der Slicer ist auf dem Server noch nicht installiert. In AMP: <b>Stop</b>, <b>Update</b>, <b>Start</b>. Bis dahin: 3MF laden und im eigenen Slicer öffnen.</p>
         </div>
         <div class="d3-res" id="d3-res" hidden></div>
-        <div class="d3-sec"><h4>DATEIEN</h4><div class="d3-row" id="d3-files"></div></div>
+        <div class="d3-sec" id="d3-lysec" hidden><h4>SCHICHTVORSCHAU</h4>
+          <canvas id="d3-ly" class="d3-ly" width="600" height="600"></canvas>
+          <div class="d3-row"><button class="small-btn" data-act="d3-ly" data-d="-1">◀</button><input type="range" id="d3-lyr" min="0" max="0" value="0"><button class="small-btn" data-act="d3-ly" data-d="1">▶</button></div>
+          <div class="d3-tip" id="d3-lyinfo"></div>
+          <div class="d3-lyleg"><span style="--c:#ff9a3c">Außenwand</span><span style="--c:#ffd23c">Wand</span><span style="--c:#c34cff">Füllung</span><span style="--c:#ff4c6a">Voll/Oben</span><span style="--c:#3cc8ff">Brücke</span><span style="--c:#5be49b">Stützen</span><span style="--c:#9aa">Rand</span></div>
+        </div>
+        <div class="d3-sec"><h4>DATEIEN</h4><div class="d3-row" id="d3-files"></div>
+          <p class="d3-tip">Projekt-3MF enthält alle Einstellungen für PrusaSlicer, OrcaSlicer oder Bambu Studio. Paket = alles plus Druckanleitung (für Printables, Thingiverse, Etsy).</p></div>
+      </div>
+      <div class="d3-pane" data-p="bau">
+        <div class="d3-sec" id="d3-tplsec" hidden><h4>MASSE DIESER VORLAGE ÄNDERN</h4>
+          <div class="d3-fields" id="d3-tplf"></div>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-param">Neu bauen</button></div>
+          <p class="d3-tip" id="d3-tplnote"></p>
+        </div>
+        <div class="d3-sec"><h4>NEUES TEIL AUS VORLAGE</h4>
+          <div class="d3-row"><select id="d3-bk"><option value="zahnrad">Zahnrad</option><option value="gehaeuse">Elektronik-Gehäuse mit Deckel</option><option value="scharnier">Scharnier (fertig beweglich)</option><option value="toleranz">Toleranztest</option><option value="haken">Wandhaken</option><option value="kabelclip">Kabelclip</option><option value="box">Kiste</option><option value="schild">Schild mit Text</option><option value="anhaenger">Schlüsselanhänger</option><option value="untersetzer">Untersetzer</option></select></div>
+          <div class="d3-fields" id="d3-bkf"></div>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-bk">Erstellen</button></div>
+        </div>
+        <div class="d3-sec"><h4>AUS BILD</h4>
+          <div class="d3-row"><select id="d3-ia"><option value="logo">Logo / Umriss (PNG, JPG, SVG)</option><option value="lithophane">Lithophane (Foto zum Durchleuchten)</option></select></div>
+          <div class="d3-row">Breite <input type="number" id="d3-iw" value="60" min="5" max="400"> mm <span id="d3-ihl">Höhe</span> <input type="number" id="d3-ih" value="3" step="0.2" min="0.4" max="100"> mm</div>
+          <div class="d3-row"><label><input type="checkbox" id="d3-iopt"> <span id="d3-ioptl">mit Grundplatte</span></label><button class="small-btn big" data-act="d3-img">Bild wählen …</button><input type="file" id="d3-imgf" accept=".png,.jpg,.jpeg,.svg,.webp,.bmp" hidden></div>
+        </div>
+        <div class="d3-sec"><h4>KI-ENTWURF</h4>
+          <div class="d3-row"><input type="text" id="d3-ki" maxlength="300" placeholder="z. B. Halterung für ein 20-mm-Rohr mit 2 Schraublöchern"></div>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-ki">Entwerfen</button><span class="d3-tip">Jarvis schreibt einen Bauplan (Code unten), den du ändern kannst.</span></div>
+        </div>
+        <div class="d3-sec"><h4>CODE (BAUPLAN)</h4>
+          <textarea id="d3-code" class="d3-code" rows="8" spellcheck="false"></textarea>
+          <div class="d3-row"><button class="small-btn big" data-act="d3-code" data-new="1">Als neues Modell</button><button class="small-btn" data-act="d3-code">Dieses Modell ersetzen</button></div>
+          <details class="d3-adv"><summary>SO GEHT DER CODE</summary><pre class="d3-pre" id="d3-codehelp"></pre></details>
+        </div>
+        <div class="d3-sec"><h4>DRUCKPLATTE (MEHRERE MODELLE)</h4>
+          <div class="d3-plist" id="d3-plist"></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-plate">Zusammen auf eine Platte</button></div>
+        </div>
+      </div>
+      <div class="d3-pane" data-p="hilfe">
+        <div class="d3-sec"><h4>DRUCKPROBLEM?</h4>
+          <div class="d3-row"><select id="d3-prob"></select></div>
+          <div class="d3-row"><button class="small-btn" data-act="d3-prob">Tipps</button><button class="small-btn big" data-act="d3-prob" data-apply="1">Einstellungen anpassen</button></div>
+          <div class="d3-res" id="d3-probres" hidden></div>
+        </div>
+        <div class="d3-sec"><h4>WELCHES MATERIAL?</h4>
+          <div class="d3-row"><input type="text" id="d3-mq" placeholder="z. B. für draußen, hitzefest, biegsam"><button class="small-btn" data-act="d3-mat">Fragen</button></div>
+          <div class="d3-res" id="d3-matres" hidden></div>
+          <details class="d3-adv"><summary>ALLE MATERIALIEN</summary><div class="d3-mtab" id="d3-mtab"></div></details>
+        </div>
+        <div class="d3-sec"><h4>DRUCKANLEITUNG UND NACHBEARBEITUNG</h4>
+          <div class="d3-row"><button class="small-btn" data-act="d3-guide">Anleitung zeigen</button><a class="small-btn" id="d3-pkg" href="#" download>Paket (ZIP)</a></div>
+          <pre class="d3-pre" id="d3-guide" hidden></pre>
+        </div>
       </div>
     </div>
   </aside>
@@ -10628,13 +10734,22 @@ const D3 = (() => {
     $("#d3-mat").innerHTML = S.cfg.materials.map(m => `<option>${m}</option>`).join("");
     $("#d3-pr").value = s.drucker; $("#d3-mat").value = s.material; $("#d3-q").value = s.qualitaet; $("#d3-fill").value = s.fuellung;
     $("#d3-fillv").textContent = s.fuellung + " %"; $("#d3-sup").value = s.stuetzen; $("#d3-brim").checked = !!s.haftrand; $("#d3-copies").value = s.kopien;
+    if (!$("#d3-pat").options.length) $("#d3-pat").innerHTML = Object.entries(PATS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+    $("#d3-lh").value = s.schicht ? s.schicht : ""; $("#d3-noz").value = String(s.duese ?? 0.4); $("#d3-pat").value = s.muster || "auto";
+    $("#d3-walls").value = s.waende || ""; $("#d3-tn").value = s.temp || ""; $("#d3-tb").value = s.bett || ""; $("#d3-spd").value = s.tempo ?? 100;
+    $("#d3-fan").value = s.luefter >= 0 ? s.luefter : ""; $("#d3-supa").value = s.stuetzen_art || "normal"; $("#d3-iron").checked = !!s.buegeln;
+    $("#d3-seam").value = s.naht || "aligned"; $("#d3-ef").value = s.elefant ?? 0.2; $("#d3-cc").value = s.farbwechsel || ""; $("#d3-ccc").value = s.farbwechsel_cmd || "M600";
     $("#d3-noslicer").hidden = !!S.cfg.slicer; $("#d3-slicebtn").disabled = !S.cfg.slicer;
     S3V.setBed(S.cfg.printers[s.drucker].bed);
     return S.cfg;
   }
   function printSettings() {
     return { drucker: $("#d3-pr").value, material: $("#d3-mat").value, qualitaet: $("#d3-q").value, fuellung: +$("#d3-fill").value,
-      stuetzen: $("#d3-sup").value, haftrand: $("#d3-brim").checked, kopien: Math.max(1, Math.min(20, parseInt($("#d3-copies").value) || 1)) };
+      stuetzen: $("#d3-sup").value, haftrand: $("#d3-brim").checked, kopien: Math.max(1, Math.min(20, parseInt($("#d3-copies").value) || 1)),
+      schicht: num($("#d3-lh").value) || 0, duese: num($("#d3-noz").value) || 0.4, muster: $("#d3-pat").value || "auto", waende: parseInt($("#d3-walls").value) || 0,
+      temp: num($("#d3-tn").value) || 0, bett: num($("#d3-tb").value) || 0, tempo: num($("#d3-spd").value) || 100,
+      luefter: $("#d3-fan").value === "" ? -1 : num($("#d3-fan").value), stuetzen_art: $("#d3-supa").value, buegeln: $("#d3-iron").checked,
+      naht: $("#d3-seam").value, elefant: num($("#d3-ef").value) ?? 0.2, farbwechsel: $("#d3-cc").value.trim(), farbwechsel_cmd: $("#d3-ccc").value };
   }
   async function saveSettings() {
     const r = await jpost("/j/scan3d/drucker", printSettings(), "PUT"); if (r.ok && S.cfg) { S.cfg.settings = (await r.json()).settings; S3V.setBed(S.cfg.printers[S.cfg.settings.drucker].bed); }
@@ -10690,14 +10805,16 @@ const D3 = (() => {
     finally { S.busy = false; }
   }
   function showResult(sl, name) {
-    if (!sl) { $("#d3-res").hidden = true; return; }
+    if (!sl) { $("#d3-res").hidden = true; $("#d3-lysec").hidden = true; return; }
     const fn = escapeHtml((name || "modell").replace(/[^\w\-. äöüÄÖÜß]/g, "_")) + ".gcode";
     $("#d3-res").hidden = false;
     $("#d3-res").innerHTML = `<b>G-Code ist fertig</b>
       <div>Druckzeit <b>${escapeHtml(sl.time || "?")}</b> · ${sl.filament_m != null ? f1(sl.filament_m) + " m" : ""}${sl.gramm ? " · " + f1(sl.gramm) + " g" : ""}${sl.kosten_eur ? " · ca. " + sl.kosten_eur.toLocaleString("de-DE", { minimumFractionDigits: 2 }) + " €" : ""}</div>
       <div class="d3-tip">${escapeHtml(sl.drucker)} · ${escapeHtml(sl.material)} · ${escapeHtml(sl.qualitaet)} · Füllung ${sl.fuellung} % · Stützen ${escapeHtml(sl.stuetzen)}${sl.kopien > 1 ? " · " + sl.kopien + " Stück" : ""} · ${sl.kb} KB</div>
       <div class="d3-row"><button class="small-btn big" data-act="d3-sd">Auf SD-Karte speichern</button><a class="small-btn" href="/j/scan3d/${id()}/file/gcode?v=${Math.round(sl.ts)}" download="${fn}">Herunterladen</a></div>
+      ${sl.farbwechsel && sl.farbwechsel.length ? `<div class="d3-tip">Farbwechsel bei ${sl.farbwechsel.map(f1).join(", ")} mm: Drucker hält an, neues Filament einlegen, weiter.</div>` : ""}
       <ol class="d3-steps"><li>SD-Karte (oder USB-Stick) in den PC stecken.</li><li><b>„Auf SD-Karte speichern“</b> und die Karte als Ort wählen.</li><li>Karte auswerfen, in den Drucker stecken.</li><li>Am Drucker <b>Print / Drucken</b> → Datei <b>${fn}</b> wählen.</li></ol>`;
+    layers();
   }
   async function slice() {
     if (!id() || S.busy) return;
@@ -10723,13 +10840,15 @@ const D3 = (() => {
   }
   function files() {
     const j = S3.scan(id()) || {}, fn = escapeHtml((j.name || "modell").replace(/[^\w\-. äöüÄÖÜß]/g, "_"));
-    $("#d3-files").innerHTML = `<a class="small-btn" href="/j/scan3d/${id()}/file/stl?v=${Date.now()}" download="${fn}.stl">STL</a><a class="small-btn" href="/j/scan3d/${id()}/file/3mf?v=${Date.now()}" download="${fn}.3mf">3MF</a><a class="small-btn" href="/j/scan3d/${id()}/obj" download="${fn}.obj">OBJ</a>`;
+    $("#d3-files").innerHTML = `<a class="small-btn" href="/j/scan3d/${id()}/file/stl?v=${Date.now()}" download="${fn}.stl">STL</a><a class="small-btn" href="/j/scan3d/${id()}/file/3mf?v=${Date.now()}" download="${fn}.3mf">3MF</a><a class="small-btn" href="/j/scan3d/${id()}/obj" download="${fn}.obj">OBJ</a><a class="small-btn" href="/j/scan3d/${id()}/projekt3mf" download="${fn}-projekt.3mf" title="Mit allen Einstellungen für PrusaSlicer, OrcaSlicer, Bambu Studio">Projekt-3MF</a><a class="small-btn" href="/j/scan3d/${id()}/paket?v=${Date.now()}" download="${fn}.zip" title="STL, 3MF, Projekt, G-Code und Druckanleitung">Paket (ZIP)</a>`;
   }
   function tab(t) {
     S.tab = t;
     document.querySelectorAll("#d3-tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
     document.querySelectorAll(".d3-pane").forEach(p => p.classList.toggle("on", p.dataset.p === t));
     if (t === "print") files();
+    if (t === "bau") bauLoad();
+    if (t === "hilfe") helpLoad();
     preview();
   }
   async function split() {
@@ -10758,6 +10877,143 @@ const D3 = (() => {
       await S3.reload(); S3V.open(j.id, true);
     } catch (e) { toast("Öffnen: " + e.message, "err"); }
   }
+  // ---- Ausbau: Bauen, Schichtvorschau, Hilfe ----
+  const PATS = { auto: "automatisch", grid: "Gitter", gyroid: "Gyroid (stabil)", cubic: "Kubisch", honeycomb: "Waben", triangles: "Dreiecke", rectilinear: "Linien", lightning: "Blitz (schnell)", concentric: "Konzentrisch" };
+  const FIELD = { zaehne: ["Zähne", 20], modul: ["Modul", 1.5], sz: ["Höhe mm", ""], sx: ["Breite mm", ""], sy: ["Tiefe mm", ""], bohrung: ["Bohrung mm", 5], spiel: ["Spiel mm", 0.4],
+    dicke: ["Dicke mm", 2.5], glieder: ["Glieder", 5], wand: ["Wand mm", 2], luft: ["Luft mm", 2], platine_x: ["Platine L mm", ""], platine_y: ["Platine B mm", ""],
+    durchmesser: ["Ø mm", 5], tiefe: ["Tiefe mm", 25], text: ["Text", ""], platine: ["Platine", "raspi4"] };
+  const TPLF = { zahnrad: ["zaehne", "modul", "sz", "bohrung"], gehaeuse: ["platine", "sz", "wand", "luft", "spiel"], scharnier: ["sx", "sy", "sz", "spiel", "glieder"],
+    toleranz: ["durchmesser", "sz"], haken: ["sx", "sy", "sz", "tiefe"], kabelclip: ["sx", "sz"], box: ["sx", "sy", "sz", "wand"], schild: ["sx", "sy", "sz", "text"],
+    anhaenger: ["sx", "sy", "sz", "text"], untersetzer: ["sx", "sz"] };
+  const LBL = { scharnier: { sx: "Länge mm", sy: "Breite mm", sz: "Gelenk Ø mm" }, kabelclip: { sx: "Kabel Ø mm", sz: "Wand mm" }, haken: { sx: "Breite mm", sy: "Höhe mm", sz: "Dicke mm", tiefe: "Tiefe mm" }, untersetzer: { sx: "Ø mm" } };
+  const BOARDS = { raspi4: "Raspberry Pi 4/5", raspizero: "Raspberry Pi Zero", arduino: "Arduino Uno", nano: "Arduino Nano", esp32: "ESP32 DevKit", wemos: "Wemos D1 mini", frei: "eigene Größe" };
+  function fieldsHtml(kind, keys, vals) {
+    return keys.map(k => {
+      const [l, dv] = FIELD[k] || [k, ""], lab = (LBL[kind] || {})[k] || l, v = vals && vals[k] != null ? vals[k] : dv;
+      if (k === "platine") return `<label>${lab}<select data-k="platine">${Object.entries(BOARDS).map(([bk, bn]) => `<option value="${bk}"${bk === v ? " selected" : ""}>${bn}</option>`).join("")}</select></label>`;
+      return `<label>${lab}<input data-k="${k}" type="${k === "text" ? "text" : "number"}" step="any" value="${escapeHtml(String(v))}"${k === "text" ? "" : ' inputmode="decimal"'}></label>`;
+    }).join("");
+  }
+  function bkFields() { const k = $("#d3-bk").value; $("#d3-bkf").innerHTML = fieldsHtml(k, TPLF[k] || [], null); }
+  function imgMode() { const l = $("#d3-ia").value === "lithophane"; $("#d3-ihl").textContent = l ? "Dicke" : "Höhe"; $("#d3-ioptl").textContent = l ? "stehend drucken" : "mit Grundplatte"; $("#d3-iw").value = l ? 100 : 60; }
+  async function bauLoad() {
+    if (!$("#d3-bkf").innerHTML) { bkFields(); imgMode(); }
+    if (!$("#d3-codehelp").textContent) fetch("/j/scan3d/code/hilfe").then(r => r.json()).then(j => { $("#d3-codehelp").textContent = j.hilfe; if (!$("#d3-code").value) $("#d3-code").value = j.hilfe.split("Beispiel:\n")[1] || ""; }).catch(() => {});
+    const list = (typeof S3 !== "undefined" && S3.list ? S3.list() : []).filter(j => j.status === "fertig");
+    $("#d3-plist").innerHTML = list.length ? list.map(j => `<label><input type="checkbox" value="${j.id}"${j.id === id() ? " checked" : ""}> ${escapeHtml(j.name || "Modell")} <span class="d3-tip">${(j.dims_mm || []).map(f1).join(" × ")} mm</span></label>`).join("") : '<span class="d3-tip">Keine Modelle.</span>';
+    if (!id()) return;
+    try {
+      const j = await (await fetch(`/j/scan3d/${id()}/vorlage`, { cache: "no-store" })).json();
+      S.tpl = j.tpl; $("#d3-tplsec").hidden = !j.tpl; $("#d3-tplnote").textContent = j.note || "";
+      if (j.tpl) $("#d3-tplf").innerHTML = fieldsHtml(j.tpl.vorlage, Object.keys(j.tpl).filter(k => k !== "vorlage" && FIELD[k]), j.tpl);
+      if (j.code) $("#d3-code").value = j.code;
+    } catch {}
+  }
+  function param() {
+    const body = { op: "param" }; document.querySelectorAll("#d3-tplf [data-k]").forEach(i => { body[i.dataset.k] = i.dataset.k === "platine" || i.dataset.k === "text" ? i.value : num(i.value); });
+    op(body).then(bauLoad);
+  }
+  async function busyCall(txt, fn) {
+    if (S.busy) return; S.busy = true; S3V.busy(txt);
+    try { await fn(); } catch (e) { toast(e.message, "err"); } finally { S3V.busy(""); S.busy = false; }
+  }
+  const postJ = async (u, b) => { const r = await jpost(u, b), j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler"); return j; };
+  async function opened(j, msg) { await S3.reload(); await S3V.open(j.id, true); tab("bau"); if (msg) toast(msg); }
+  function ki() {
+    const t = $("#d3-ki").value.trim(); if (!t) { toast("Erst beschreiben, was du brauchst"); $("#d3-ki").focus(); return; }
+    busyCall("Jarvis entwirft das Modell …", async () => { const j = await postJ("/j/scan3d/ki", { beschreibung: t }); S3V.busy(""); S.busy = false; await opened(j, "Entwurf fertig. Den Bauplan kannst du unten ändern."); });
+  }
+  function code(asNew) {
+    const c = $("#d3-code").value; if (!c.trim()) return;
+    busyCall("Jarvis baut das Modell aus dem Code …", async () => {
+      const j = await postJ("/j/scan3d/code", asNew || !id() ? { code: c, name: "Code-Modell" } : { code: c, id: id() });
+      S3V.busy(""); S.busy = false;
+      if (asNew || !id()) await opened(j, "Neues Modell aus dem Code"); else { await S3V.afterEdit(j); await check(); toast("Modell aus dem Code neu gebaut"); }
+    });
+  }
+  function plate() {
+    const ids = [...document.querySelectorAll("#d3-plist input:checked")].map(i => i.value);
+    if (ids.length < 2) { toast("Mindestens zwei Modelle anhaken"); return; }
+    busyCall("Jarvis legt die Modelle auf eine Platte …", async () => { const j = await postJ("/j/scan3d/platte", { ids }); S3V.busy(""); S.busy = false; await opened(j, "Druckplatte fertig. Jetzt unter Drucken den G-Code erstellen."); });
+  }
+  async function fromImage(f) {
+    if (!f) return;
+    const fd = new FormData(), lit = $("#d3-ia").value === "lithophane";
+    fd.append("datei", f); fd.append("art", $("#d3-ia").value); fd.append("breite", $("#d3-iw").value);
+    fd.append(lit ? "dicke" : "hoehe", $("#d3-ih").value); if ($("#d3-iopt").checked) fd.append(lit ? "stehend" : "platte", "1");
+    busyCall(lit ? "Jarvis macht eine Lithophane …" : "Jarvis zieht das Logo hoch …", async () => {
+      const r = await fetch("/j/scan3d/bild", { method: "POST", body: fd }), j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
+      S3V.busy(""); S.busy = false; await opened(j, lit ? "Lithophane fertig: 100 % Füllung, weißes PLA, gegen Licht halten." : "Logo fertig");
+    });
+  }
+  async function wall() {
+    $("#d3-wandres").textContent = "Messe …";
+    try { const r = await fetch(`/j/scan3d/${id()}/wand`, { cache: "no-store" }), j = await r.json(); if (!r.ok) throw new Error(j.detail);
+      $("#d3-wandres").innerHTML = !j.ok ? '<span class="warn">Nicht messbar (Modell nicht geschlossen? Erst reparieren)</span>'
+        : `Dünnste Stelle ${f1(j.min_mm)} mm, meist ${f1(j.median_mm)} mm. ` + (j.thin_pct > 1 ? `<span class="warn">${f1(j.thin_pct)} % dünner als ${f1(j.limit_mm)} mm${j.thin_z.length ? " (Höhe " + j.thin_z.slice(0, 5).map(f1).join(", ") + " mm)" : ""} → Optimieren „dicker“.</span>` : '<span class="ok">Alle Wände dick genug.</span>');
+    } catch (e) { $("#d3-wandres").textContent = "Ging nicht: " + e.message; }
+  }
+  // Schichtvorschau: 2D-Draufsicht je Schicht, vorige Schicht grau
+  const LYC = { aussen: "#ff9a3c", wand: "#ffd23c", fuell: "#c34cff", voll: "#ff4c6a", oben: "#ff4c6a", bruecke: "#3cc8ff", stuetze: "#5be49b", rand: "#99aaaa" };
+  async function layers() {
+    if (!id()) return;
+    try {
+      const r = await fetch(`/j/scan3d/${id()}/schichten`, { cache: "no-store" }); if (!r.ok) { $("#d3-lysec").hidden = true; return; }
+      S.ly = await r.json(); if (!S.ly.n) { $("#d3-lysec").hidden = true; return; }
+      $("#d3-lysec").hidden = false; const rg = $("#d3-lyr"); rg.max = S.ly.n - 1; if (+rg.value > S.ly.n - 1 || !S.lyId || S.lyId !== id()) rg.value = Math.min(S.ly.n - 1, Math.round(S.ly.n / 3)); S.lyId = id();
+      layer(+rg.value);
+    } catch { $("#d3-lysec").hidden = true; }
+  }
+  async function layer(i) {
+    if (!S.ly) return; const tok = (S.lyTok = (S.lyTok || 0) + 1);
+    let j; try { j = await (await fetch(`/j/scan3d/${id()}/schicht/${i}`, { cache: "no-store" })).json(); } catch { return; }
+    if (tok !== S.lyTok || !j.segs) return;
+    const cv = $("#d3-ly"), g = cv.getContext("2d"), W = cv.width, H = cv.height, [bx, by] = S.ly.bed;
+    const all = Object.values(j.segs).flat(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (let k = 0; k < all.length; k += 2) { const x = all[k], y = all[k + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (!S.lyBox || S.lyBoxId !== id()) { S.lyBox = [x0, y0, x1, y1]; S.lyBoxId = id(); } else S.lyBox = [Math.min(S.lyBox[0], x0), Math.min(S.lyBox[1], y0), Math.max(S.lyBox[2], x1), Math.max(S.lyBox[3], y1)];
+    const [a0, b0, a1, b1] = S.lyBox, span = Math.max(a1 - a0, b1 - b0, 10) * 1.08, cx = (a0 + a1) / 2, cy = (b0 + b1) / 2, k = W / span;
+    const X = x => W / 2 + (x - cx) * k, Y = y => H / 2 - (y - cy) * k;
+    g.fillStyle = "#0b0f14"; g.fillRect(0, 0, W, H);
+    g.strokeStyle = "rgba(120,140,160,.12)"; g.lineWidth = 1;
+    for (let gx = Math.floor((cx - span / 2) / 10) * 10; gx < cx + span / 2; gx += 10) { g.beginPath(); g.moveTo(X(gx), 0); g.lineTo(X(gx), H); g.stroke(); }
+    for (let gy = Math.floor((cy - span / 2) / 10) * 10; gy < cy + span / 2; gy += 10) { g.beginPath(); g.moveTo(0, Y(gy)); g.lineTo(W, Y(gy)); g.stroke(); }
+    const draw = (arr, col, w) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); for (let q = 0; q < arr.length; q += 4) { g.moveTo(X(arr[q]), Y(arr[q + 1])); g.lineTo(X(arr[q + 2]), Y(arr[q + 3])); } g.stroke(); };
+    draw(j.prev || [], "rgba(150,160,170,.22)", Math.max(1, 0.42 * k));
+    for (const [t, arr] of Object.entries(j.segs)) draw(arr, LYC[t] || "#ddd", Math.max(1, 0.42 * k));
+    const cc = (S.ly.farbwechsel || []).some(z => Math.abs(z - j.z) < 1e-3);
+    $("#d3-lyinfo").innerHTML = `Schicht <b>${j.i + 1}</b> von ${S.ly.n} · Höhe <b>${f1(j.z)} mm</b>${cc ? ' · <span class="warn">hier Farbwechsel</span>' : ""} · Bett ${bx} × ${by} mm`;
+  }
+  async function helpLoad() {
+    $("#d3-pkg").href = id() ? `/j/scan3d/${id()}/paket` : "#";
+    if ($("#d3-prob").options.length) return;
+    try {
+      const j = await postJ("/j/scan3d/hilfe", { problem: "" });
+      $("#d3-prob").innerHTML = j.alle.map(p => `<option value="${p.key}">${escapeHtml(p.name)}</option>`).join("");
+      const m = await (await fetch("/j/scan3d/material")).json();
+      $("#d3-mtab").innerHTML = Object.entries(m.tabelle).map(([k, v]) => `<b>${escapeHtml(k)}</b><span>${escapeHtml(v.text)} (Düse ${v.duese} °C, Bett ${v.bett_c} °C, bis ${v.hitze} °C)</span>`).join("");
+    } catch {}
+  }
+  async function problem(apply) {
+    try {
+      const j = await postJ("/j/scan3d/hilfe", { problem: $("#d3-prob").value, anwenden: apply }), p = j.treffer[0]; if (!p) return;
+      $("#d3-probres").hidden = false;
+      $("#d3-probres").innerHTML = `<b>${escapeHtml(p.name)}</b><ul>${p.tipps.map(t => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` + (apply ? `<div class="d3-tip">${j.geaendert.length ? "Für den nächsten G-Code geändert: <b>" + escapeHtml(j.geaendert.join(", ")) + "</b>" : "Keine Einstellung nötig, nur die Tipps."}</div>` : "");
+      if (apply) await cfg(true);
+    } catch (e) { toast(e.message, "err"); }
+  }
+  async function material() {
+    try {
+      const j = await (await fetch("/j/scan3d/material?frage=" + encodeURIComponent($("#d3-mq").value))).json();
+      $("#d3-matres").hidden = false;
+      $("#d3-matres").innerHTML = `<b>${escapeHtml(j.empfehlung)}</b><div>${escapeHtml(j.warum)}</div><div class="d3-tip">Auch gut: ${escapeHtml(j.alternativen.join(", "))}</div><div class="d3-row"><button class="small-btn big" data-act="d3-matset" data-m="${escapeHtml(j.empfehlung)}">${escapeHtml(j.empfehlung)} einstellen</button></div>`;
+    } catch (e) { toast(e.message, "err"); }
+  }
+  async function guide() {
+    if (!id()) return;
+    try { const r = await fetch(`/j/scan3d/${id()}/anleitung`, { cache: "no-store" }), j = await r.json(); if (!r.ok) throw new Error(j.detail);
+      $("#d3-guide").hidden = false; $("#d3-guide").textContent = j.text; } catch (e) { toast(e.message, "err"); }
+  }
   // Eingaben: live Vorschau, Einstellungen merken
   document.addEventListener("input", e => {
     const t = e.target; if (!t.id || !t.id.startsWith("d3-")) return;
@@ -10766,6 +11022,7 @@ const D3 = (() => {
     else if (/^d3-s[hp][xyz]$/.test(t.id)) preview();
     else if (t.id === "d3-simp") $("#d3-simpv").textContent = t.value + " %";
     else if (t.id === "d3-fill") $("#d3-fillv").textContent = t.value + " %";
+    else if (t.id === "d3-lyr") layer(+t.value);
     else if (t.id === "d3-sx" || t.id === "d3-sy" || t.id === "d3-sz") {
       if (!$("#d3-lock").checked || !S.chk) return;
       const i = { "d3-sx": 0, "d3-sy": 1, "d3-sz": 2 }[t.id], v = num(t.value); if (!v) return;
@@ -10775,7 +11032,12 @@ const D3 = (() => {
   document.addEventListener("change", e => {
     const t = e.target; if (!t.id) return;
     if (t.id === "d3-cax") cutRange();
-    else if (["d3-pr", "d3-mat", "d3-q", "d3-fill", "d3-sup", "d3-brim", "d3-copies"].includes(t.id)) saveSettings();
+    else if (["d3-pr", "d3-mat", "d3-q", "d3-fill", "d3-sup", "d3-brim", "d3-copies", "d3-lh", "d3-noz", "d3-pat", "d3-walls", "d3-tn", "d3-tb", "d3-spd",
+      "d3-fan", "d3-supa", "d3-iron", "d3-seam", "d3-ef", "d3-cc", "d3-ccc"].includes(t.id)) saveSettings();
+    else if (t.id === "d3-bk") bkFields();
+    else if (t.id === "d3-ia") imgMode();
+    else if (t.id === "d3-imgf") { fromImage(t.files && t.files[0]); t.value = ""; }
+    else if (t.id === "d3-lyr") layer(+t.value);
     else if (t.id === "d3-file") { importFile(t.files && t.files[0]); t.value = ""; }
   });
   return {
@@ -10788,6 +11050,8 @@ const D3 = (() => {
       else if (c.reload) { const j = S3.scan(c.id); if (j) await S3V.afterEdit(j); await check(); const jj = S3.scan(c.id); showResult(jj && jj.slice, jj && jj.name); }
       if (c.tab) tab(c.tab);
       if (c.ov !== undefined) { S.ov = !!c.ov; $("#d3-ovbtn").classList.toggle("on", S.ov); S3V.setOv(S.ov); }
+      if (c.layers) { tab("print"); layers(); }
+      if (c.guide) { tab("hilfe"); $("#d3-guide").hidden = false; $("#d3-guide").textContent = c.guide; }
       if (say && S3V.isOpen) toast(say);
     },
     async show(on) {
@@ -10842,6 +11106,28 @@ const D3 = (() => {
       else if (act === "d3-split") split();
       else if (act === "d3-new") newModel({ vorlage: $("#d3-nv").value, text: $("#d3-nt").value.trim() });
       else if (act === "d3-sd") saveSD();
+      else if (act === "d3-wand") wall();
+      else if (act === "d3-fase") op({ op: "fase", mm: num($("#d3-fase").value) || 0.6 });
+      else if (act === "d3-twist") op({ op: "verformen", art: "twist", grad: num($("#d3-twist").value) || 90 });
+      else if (act === "d3-taper") op({ op: "verformen", art: "taper", prozent: num($("#d3-taper").value) || 60 });
+      else if (act === "d3-fx") op({ op: "befestigung", typ: $("#d3-fx").value, groesse: $("#d3-fxs").value, spiel: num($("#d3-fxp").value) || 0 });
+      else if (act === "d3-fxpick") {
+        const on = !b.classList.contains("on"); b.classList.toggle("on", on);
+        S3V.setPick(on, (n, p) => { b.classList.remove("on"); op({ op: "befestigung", typ: $("#d3-fx").value, groesse: $("#d3-fxs").value, spiel: num($("#d3-fxp").value) || 0, punkt: p, normal: n }); });
+        if (on) toast("Jetzt auf die Stelle tippen, wo die Schraube hin soll");
+      }
+      else if (act === "d3-row") op({ op: "reihe", anzahl: parseInt($("#d3-rn").value) || 3, abstand: num($("#d3-rg").value) ?? 5, achse: $("#d3-rax").value });
+      else if (act === "d3-param") param();
+      else if (act === "d3-bk") { const body = { vorlage: $("#d3-bk").value }; document.querySelectorAll("#d3-bkf [data-k]").forEach(i => { if (i.value !== "") body[i.dataset.k] = i.dataset.k === "platine" || i.dataset.k === "text" ? i.value : num(i.value); }); newModel(body); }
+      else if (act === "d3-img") $("#d3-imgf").click();
+      else if (act === "d3-ki") ki();
+      else if (act === "d3-code") code(!!d.new);
+      else if (act === "d3-plate") plate();
+      else if (act === "d3-prob") problem(!!d.apply);
+      else if (act === "d3-matset") { $("#d3-mat").value = d.m; saveSettings().then(() => toast(d.m + " ist eingestellt")); }
+      else if (act === "d3-mat") material();
+      else if (act === "d3-guide") guide();
+      else if (act === "d3-ly") { const r = $("#d3-lyr"); r.value = Math.max(0, Math.min(+r.max, +r.value + +d.d)); layer(+r.value); }
     },
   };
 })();

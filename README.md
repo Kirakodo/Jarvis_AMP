@@ -22,7 +22,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 - **Zuhause:** Home Assistant schalten, durchsuchen und ändern, Jarvis als Sprachassistent in HA, ESP-Geräte und ThinkKira.
 - **Server:** das ganze AMP-Panel per Sprache, Instanzen ausbalancieren, Root-Server per SSH, Apps und Websites überwachen.
 - **Geräte:** PC-Steuerung, Fernsteuerung (wie TeamViewer), Gerätediagnose bis ins BIOS, simulierte Android-, Windows- und Linux-PCs.
-- **Kamera:** Objekte und Tätigkeiten erkennen, Handgesten, 3D-Scan und 3D-Designer mit G-Code für den Drucker.
+- **Kamera:** Objekte und Tätigkeiten erkennen, Handgesten, 3D-Scan und 3D-Designer mit vollem Slicer (Vorlagen, KI-Entwurf, Schichtvorschau, Farbwechsel, Druckfehler-Hilfe).
 - **Selbst bauen:** Jarvis baut sich neue Funktionen in der Werkstatt, teilt große Aufgaben in parallele Gedanken auf.
 - **Aussehen:** HUD-Designer mit eigenen Kacheln, Vorlagen und Farbthemen, auf allen Geräten gleich.
 

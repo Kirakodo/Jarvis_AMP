@@ -18814,6 +18814,1862 @@ async def _t_designer3d(a, ctx):
     return {"ergebnis": r.get("say"), "_client": {"d3": r.get("d3")}}
 
 
+
+# =====================================================================
+# 3D-Designer Ausbau (12.12.): vom Bearbeiter zum vollen Slicer.
+# Neue Vorlagen (Zahnrad, Scharnier, Elektronik-Gehäuse, Toleranztest, Haken, Kabelclip), Lithophane und
+# Logo/SVG aus Bildern, Code-Modelle (eigene kleine CSG-Sprache) und KI-Entwürfe daraus, Parameter nachträglich
+# ändern, Fase/Elefantenfuß, Schrauben-/Mutter-/Einpressmutter-Löcher, Ablauflöcher, Schrumpfung, Verformen,
+# Reihe, Lage für Festigkeit, Wandstärke prüfen, Druckplatte mit mehreren Modellen, alle Slicer-Einstellungen
+# (Schicht, Düse, Muster, Wände, Temperaturen, Tempo, Lüfter, Baum-Stützen, Bügeln, Naht, Elefantenfuß),
+# Farbwechsel, Schichtvorschau, Druckfehler-Hilfe, Material-Berater, Nachbearbeitung, Paket + Druckanleitung.
+# Alles auch per Sprache (Werkzeug designer3d) und Gelerntes ins Gedächtnis.
+# =====================================================================
+D3_MATERIALS.update({
+    "PLA+": {"t": 215, "t1": 220, "bed": 60, "rho": 1.24, "fan": 100, "eur": 22},
+    "Silk-PLA": {"t": 215, "t1": 220, "bed": 60, "rho": 1.24, "fan": 100, "eur": 25},
+    "Holz-PLA": {"t": 200, "t1": 205, "bed": 60, "rho": 1.15, "fan": 100, "eur": 30},
+    "ASA": {"t": 250, "t1": 255, "bed": 100, "rho": 1.07, "fan": 0, "eur": 28},
+    "Nylon": {"t": 255, "t1": 260, "bed": 80, "rho": 1.14, "fan": 0, "eur": 40},
+    "PETG-CF": {"t": 245, "t1": 250, "bed": 80, "rho": 1.30, "fan": 30, "eur": 35},
+})
+# Eigenschaften für den Material-Berater: Festigkeit, Zähigkeit, Hitze (°C bis weich), draußen, flexibel,
+# Schwierigkeit (1 leicht - 5 schwer), Schrumpfung %, Gehäuse/Abdeckung nötig, Text
+D3_MATINFO = {
+    "PLA": dict(fest=3, zaeh=2, hitze=55, draussen=1, flex=0, schwer=1, schrumpf=0.3, box=False,
+                text="Leicht zu drucken, steif, riecht nicht. Wird ab ca. 55 °C weich (Auto im Sommer!), nicht für draußen."),
+    "PLA+": dict(fest=3, zaeh=3, hitze=58, draussen=1, flex=0, schwer=1, schrumpf=0.3, box=False,
+                 text="Wie PLA, aber zäher und weniger spröde. Gute Wahl für Alltagsteile drinnen."),
+    "Silk-PLA": dict(fest=2, zaeh=2, hitze=55, draussen=1, flex=0, schwer=2, schrumpf=0.3, box=False,
+                     text="Glänzende Seiden-Optik für Deko und Figuren. Schwächere Schichthaftung, langsam drucken."),
+    "Holz-PLA": dict(fest=2, zaeh=1, hitze=55, draussen=0, flex=0, schwer=2, schrumpf=0.3, box=False,
+                     text="Sieht aus wie Holz, lässt sich schleifen und beizen. 0,4-mm-Düse kann verstopfen, besser 0,6 mm."),
+    "PETG": dict(fest=3, zaeh=4, hitze=75, draussen=3, flex=1, schwer=2, schrumpf=0.4, box=False,
+                 text="Zäh, wasser- und chemikalienfest, für draußen und Funktionsteile. Neigt zu Fäden."),
+    "PETG-CF": dict(fest=4, zaeh=3, hitze=80, draussen=3, flex=0, schwer=3, schrumpf=0.2, box=False,
+                    text="PETG mit Kohlefaser: sehr steif, matte Oberfläche. Braucht gehärtete Düse (Messing nutzt sich ab)."),
+    "ABS": dict(fest=3, zaeh=4, hitze=95, draussen=2, flex=1, schwer=4, schrumpf=0.7, box=True,
+                text="Hitzefest bis ca. 95 °C, schleifbar, mit Aceton glättbar. Verzieht sich stark, braucht Gehäuse, riecht."),
+    "ASA": dict(fest=3, zaeh=4, hitze=95, draussen=5, flex=1, schwer=4, schrumpf=0.6, box=True,
+                text="Wie ABS, aber UV-beständig: beste Wahl für draußen in der Sonne. Gehäuse empfohlen."),
+    "Nylon": dict(fest=4, zaeh=5, hitze=110, draussen=3, flex=2, schwer=5, schrumpf=1.0, box=True,
+                  text="Extrem zäh und verschleißfest (Zahnräder, Scharniere). Zieht Wasser, vor dem Druck trocknen."),
+    "TPU": dict(fest=1, zaeh=5, hitze=80, draussen=3, flex=5, schwer=4, schrumpf=0.3, box=False,
+                text="Gummiartig und biegsam (Hüllen, Puffer, Dichtungen). Sehr langsam drucken, Direktantrieb ideal."),
+}
+# Was nach dem Druck hilft, je Material
+D3_POST = {
+    "*": ["Stützen mit Seitenschneider und Spachtel entfernen, Reste mit Cuttermesser abziehen.",
+          "Schleifen: erst Körnung 120-220, dann 400-800, nass schleifen gibt eine glatte Fläche.",
+          "Schichtlinien füllen: Spachtel oder Füller-Grundierung (Filler-Primer) sprühen, trocknen, schleifen, wiederholen.",
+          "Lackieren: Grundierung, dann Acryl- oder Sprühlack in dünnen Schichten, zum Schluss Klarlack.",
+          "Einpressmuttern mit dem Lötkolben (ca. 220 °C) gerade eindrücken."],
+    "PLA": ["PLA nicht über 50 °C heiß werden lassen (kein Heißwasser, nicht ins Auto im Sommer).",
+            "Glätten: Epoxid-Beschichtung (z. B. XTC-3D) für glänzende Oberflächen."],
+    "PLA+": ["Wie PLA: Epoxid oder Füller-Grundierung zum Glätten."],
+    "ABS": ["Aceton-Dampf-Glätten: Teil kurz in einen geschlossenen Behälter mit etwas Aceton (gut lüften, nicht in die Nähe von Flammen)."],
+    "ASA": ["Lässt sich wie ABS mit Aceton-Dampf glätten."],
+    "PETG": ["PETG ist schwer zu schleifen (wird schmierig): langsam und nass schleifen.", "Fäden mit dem Heißluftfön kurz wegschmelzen."],
+    "TPU": ["Fäden mit Heißluftfön entfernen, nicht schleifen."],
+    "Holz-PLA": ["Schleifen und mit Holzbeize oder Öl behandeln: sieht dann aus wie echtes Holz."],
+    "Nylon": ["Nach dem Druck trocken lagern, kann eingefärbt werden (Textilfarbe im heißen Wasserbad)."],
+}
+
+# ---------- erweiterte Slicer-Einstellungen ----------
+D3_DEFAULT.update({"schicht": 0.0, "duese": 0.4, "muster": "auto", "waende": 0, "temp": 0, "bett": 0, "tempo": 100,
+                   "luefter": -1, "stuetzen_art": "normal", "buegeln": False, "naht": "aligned", "elefant": 0.2,
+                   "farbwechsel": "", "farbwechsel_cmd": "M600"})
+D3_PATTERNS = {"auto": "Automatisch", "grid": "Gitter", "gyroid": "Gyroid (stabil, alle Richtungen)", "cubic": "Kubisch",
+               "honeycomb": "Waben", "triangles": "Dreiecke", "rectilinear": "Linien", "lightning": "Blitz (nur Stütze für oben, schnell)",
+               "concentric": "Konzentrisch (für flexible Teile)"}
+D3_NOZZLES = (0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0)
+_d3_settings_base = _d3_settings
+
+
+def _d3_settings() -> dict:  # noqa: F811 - erweitert um alle Slicer-Einstellungen
+    s = _d3_settings_base()
+    saved = _kv_get("drucker3d", {}) or {}
+    for k in ("schicht", "duese", "muster", "waende", "temp", "bett", "tempo", "luefter", "stuetzen_art", "buegeln", "naht",
+              "elefant", "farbwechsel", "farbwechsel_cmd"):
+        s[k] = saved.get(k, D3_DEFAULT[k]) if isinstance(saved, dict) else D3_DEFAULT[k]
+
+    def fl(k, lo, hi):
+        try:
+            v = float(str(s[k]).replace(",", "."))
+        except (TypeError, ValueError):
+            v = float(D3_DEFAULT[k])
+        s[k] = max(lo, min(hi, v))
+    fl("duese", 0.1, 1.2)
+    s["duese"] = min(D3_NOZZLES, key=lambda n: abs(n - s["duese"]))
+    fl("schicht", 0, round(s["duese"] * 0.8, 2))
+    if 0 < s["schicht"] < 0.04:
+        s["schicht"] = 0.04
+    fl("temp", 0, 320)
+    fl("bett", 0, 120)
+    fl("tempo", 20, 300)
+    fl("luefter", -1, 100)
+    fl("elefant", 0, 1)
+    s["waende"] = int(max(0, min(12, float(s["waende"] or 0))))
+    if s["muster"] not in D3_PATTERNS:
+        s["muster"] = "auto"
+    if s["stuetzen_art"] not in ("normal", "baum", "eng"):
+        s["stuetzen_art"] = "normal"
+    if s["naht"] not in ("aligned", "rear", "random", "nearest"):
+        s["naht"] = "aligned"
+    s["buegeln"] = bool(s["buegeln"])
+    if s["farbwechsel_cmd"] not in ("M600", "M0", "M601"):
+        s["farbwechsel_cmd"] = "M600"
+    hs = []
+    for x in _re.split(r"[;,\s]+", str(s["farbwechsel"] or "")):
+        try:
+            v = float(x.replace(",", "."))
+        except ValueError:
+            continue
+        if 0.1 <= v <= 2000:
+            hs.append(round(v, 2))
+    s["farbwechsel"] = " ".join(f"{v:g}" for v in sorted(set(hs))[:12])
+    return s
+
+
+_d3_slicer_ver: dict = {}
+
+
+def _d3_slicer_version() -> tuple:
+    exe = _d3_slicer()
+    if not exe:
+        return (0, 0)
+    if exe in _d3_slicer_ver:
+        return _d3_slicer_ver[exe]
+    v = (2, 5)
+    try:
+        import subprocess  # noqa: PLC0415
+        out = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=60).stdout[:200]
+        m = _re.search(r"PrusaSlicer-(\d+)\.(\d+)", out)
+        if m:
+            v = (int(m.group(1)), int(m.group(2)))
+    except Exception:  # noqa: BLE001
+        pass
+    _d3_slicer_ver[exe] = v
+    return v
+
+
+_d3_ini_base = _d3_ini
+
+
+def _d3_ini(s: dict) -> str:  # noqa: F811 - Grund-Profil + eigene Einstellungen (jede Taste nur einmal)
+    cfg: dict = {}
+    for line in _d3_ini_base(s).splitlines():
+        k, _, v = line.partition(" = ")
+        if k:
+            cfg[k] = v
+    noz = float(s.get("duese") or 0.4)
+    lh = float(s.get("schicht") or 0) or min(float(cfg["layer_height"]), round(noz * 0.75, 2))
+    lh = min(lh, round(noz * 0.8, 2))
+    cfg.update(nozzle_diameter=noz, layer_height=lh, first_layer_height=max(lh, min(noz * 0.75, 0.3)),
+               top_solid_layers=max(4, round(0.8 / lh)), bottom_solid_layers=max(3, round(0.6 / lh)),
+               elefant_foot_compensation=s.get("elefant", 0.2))
+    if noz != 0.4:
+        cfg.update(extrusion_width=0, perimeter_extrusion_width=0, external_perimeter_extrusion_width=0,
+                   infill_extrusion_width=0, solid_infill_extrusion_width=0, top_infill_extrusion_width=0)
+    if s.get("muster") and s["muster"] != "auto":
+        cfg["fill_pattern"] = s["muster"]
+    if int(s.get("waende") or 0):
+        cfg["perimeters"] = int(s["waende"])
+    if float(s.get("temp") or 0):
+        cfg.update(temperature=int(s["temp"]), first_layer_temperature=int(s["temp"]) + 5)
+    if float(s.get("bett") or 0):
+        cfg.update(bed_temperature=int(s["bett"]), first_layer_bed_temperature=int(s["bett"]))
+    k = float(s.get("tempo") or 100) / 100
+    if abs(k - 1) > 1e-6:
+        for key in ("perimeter_speed", "external_perimeter_speed", "infill_speed", "solid_infill_speed", "top_solid_infill_speed",
+                    "support_material_speed", "bridge_speed", "gap_fill_speed"):
+            cfg[key] = round(float(cfg[key]) * k, 1)
+    fan = float(s.get("luefter", -1))
+    if fan >= 0:
+        cfg.update(min_fan_speed=int(fan), max_fan_speed=int(max(fan, 1)) if fan else 0, fan_always_on=1 if fan else 0,
+                   cooling=1 if fan else 0, bridge_fan_speed=100 if fan else 0)
+    if cfg.get("support_material") == "1" or cfg.get("support_material") == 1:
+        art = s.get("stuetzen_art") or "normal"
+        if art == "baum":
+            cfg["support_material_style"] = "organic" if _d3_slicer_version() >= (2, 6) else "snug"
+        elif art == "eng":
+            cfg["support_material_style"] = "snug"
+    if s.get("buegeln"):
+        cfg.update(ironing=1, ironing_type="top", ironing_flowrate="15%", ironing_spacing=0.1)
+    cfg["seam_position"] = s.get("naht") or "aligned"
+    return "".join(f"{key} = {val}\n" for key, val in cfg.items())
+
+
+def _d3_color_change(path: Path, heights: list, cmd: str) -> list:
+    """Nach dem Slicen: Filamentwechsel (M600) vor der ersten Schicht ab jeder Höhe einfügen. Gibt echte Höhen zurück."""
+    if not heights:
+        return []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    out, todo, done = [], sorted(heights), []
+    first = True
+    for ln in lines:
+        out.append(ln)
+        if ln.startswith(";Z:") and todo:
+            try:
+                z = float(ln[3:].strip())
+            except ValueError:
+                continue
+            if first:   # erste Schicht nie
+                first = False
+                while todo and todo[0] <= z:
+                    todo.pop(0)
+                continue
+            if z >= todo[0] - 1e-6:
+                while todo and todo[0] <= z + 1e-6:
+                    todo.pop(0)
+                out.append(f"; Jarvis: Farbwechsel bei {z:g} mm\n{cmd} ; neues Filament einlegen\n")
+                done.append(z)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(out), encoding="utf-8")
+    tmp.replace(path)
+    return done
+
+
+_d3_slice_base = _d3_slice
+
+
+async def _d3_slice(job: dict, s: dict) -> dict:  # noqa: F811 - plus Farbwechsel, Schicht-Vorschau neu
+    info = await _d3_slice_base(job, s)
+    p = SCAN_DIR / job["id"] / "model.gcode"
+    hs = [float(x) for x in (s.get("farbwechsel") or "").split()]
+    if hs:
+        done = await asyncio.to_thread(_d3_color_change, p, hs, s.get("farbwechsel_cmd") or "M600")
+        info["farbwechsel"] = done
+    _d3_layers_cache.pop(job["id"], None)
+    lh = float(s.get("schicht") or 0) or D3_QUALITY[s["qualitaet"]][0]
+    info.update(schicht=info.get("schicht") or f"{lh:g}", duese=s.get("duese", 0.4), muster=s.get("muster"),
+                stuetzen_art=s.get("stuetzen_art"))
+    return info
+
+
+# ---------- Schichtvorschau (G-Code lesen) ----------
+_d3_layers_cache: dict = {}
+_D3_TYPES = {"external perimeter": "aussen", "perimeter": "wand", "overhang perimeter": "aussen", "internal infill": "fuell",
+             "solid infill": "voll", "top solid infill": "oben", "bridge infill": "bruecke", "support material": "stuetze",
+             "support material interface": "stuetze", "skirt/brim": "rand", "skirt": "rand", "gap fill": "wand",
+             "ironing": "oben", "wipe tower": "rand", "custom": "rand"}
+
+
+def _d3_gcode_layers(path: Path) -> list:
+    """G-Code -> Schichten: [{z, segs: {art: [x0,y0,x1,y1,...]}, n}]. Nur Bewegungen mit Extrusion."""
+    layers: list = []
+    cur: dict | None = None
+    x = y = z = e = 0.0
+    rel_e, rel = False, False
+    typ = "wand"
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for ln in f:
+            if ln[0] == ";":
+                if ln.startswith(";LAYER_CHANGE"):
+                    cur = None
+                elif ln.startswith(";Z:"):
+                    try:
+                        zz = float(ln[3:])
+                    except ValueError:
+                        zz = z
+                    cur = {"z": round(zz, 3), "segs": {}, "n": 0}
+                    layers.append(cur)
+                elif ln.startswith(";TYPE:"):
+                    typ = _D3_TYPES.get(ln[6:].strip().lower(), "wand")
+                continue
+            c = ln.split(";", 1)[0].split()
+            if not c:
+                continue
+            g = c[0]
+            if g in ("G0", "G1"):
+                nx, ny, nz, ne = x, y, z, None
+                for w in c[1:]:
+                    try:
+                        v = float(w[1:])
+                    except ValueError:
+                        continue
+                    a = w[0]
+                    if a == "X":
+                        nx = x + v if rel else v
+                    elif a == "Y":
+                        ny = y + v if rel else v
+                    elif a == "Z":
+                        nz = z + v if rel else v
+                    elif a == "E":
+                        ne = v
+                ext = False
+                if ne is not None:
+                    if rel_e:
+                        ext = ne > 1e-5
+                    else:
+                        ext = ne > e + 1e-5
+                        e = ne
+                if ext and cur is not None and (nx != x or ny != y):
+                    cur["segs"].setdefault(typ, []).extend((round(x, 2), round(y, 2), round(nx, 2), round(ny, 2)))
+                    cur["n"] += 1
+                x, y, z = nx, ny, nz
+            elif g == "G92":
+                for w in c[1:]:
+                    if w[0] == "E":
+                        try:
+                            e = float(w[1:])
+                        except ValueError:
+                            e = 0.0
+            elif g == "M82":
+                rel_e = False
+            elif g == "M83":
+                rel_e = True
+            elif g == "G90":
+                rel = False
+            elif g == "G91":
+                rel = True
+    return [ly for ly in layers if ly["n"]]
+
+
+async def _d3_layers(sid: str) -> list:
+    p = SCAN_DIR / sid / "model.gcode"
+    if not p.exists():
+        raise ValueError("Noch kein G-Code. Erst „G-Code erstellen“.")
+    mt = p.stat().st_mtime
+    hit = _d3_layers_cache.get(sid)
+    if hit and hit[0] == mt:
+        return hit[1]
+    ls = await asyncio.to_thread(_d3_gcode_layers, p)
+    if len(_d3_layers_cache) > 4:
+        _d3_layers_cache.pop(next(iter(_d3_layers_cache)))
+    _d3_layers_cache[sid] = (mt, ls)
+    return ls
+
+
+@app.get("/j/scan3d/{sid}/schichten")
+async def d3_layers_list(sid: str):
+    try:
+        ls = await _d3_layers(sid)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=400)
+    job = _scan_load(sid) or {}
+    return JSONResponse({"z": [ly["z"] for ly in ls], "n": len(ls), "bed": D3_PRINTERS[_d3_settings()["drucker"]]["bed"],
+                         "farbwechsel": (job.get("slice") or {}).get("farbwechsel") or []}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/scan3d/{sid}/schicht/{i}")
+async def d3_layer_get(sid: str, i: int):
+    try:
+        ls = await _d3_layers(sid)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=400)
+    if not ls:
+        return JSONResponse({"detail": "Keine Schichten im G-Code"}, status_code=404)
+    i = max(0, min(len(ls) - 1, i))
+    prev = ls[i - 1]["segs"] if i > 0 else {}
+    flat_prev = [v for arr in prev.values() for v in arr][:40000]
+    return JSONResponse({"i": i, "z": ls[i]["z"], "segs": ls[i]["segs"], "prev": flat_prev}, headers={"Cache-Control": "no-store"})
+
+
+# ---------- neue Vorlagen ----------
+D3_BOARDS = {   # Platine: (Name, Länge, Breite, Löcher [x, y] ab Ecke, Lochdurchmesser)
+    "raspi4": ("Raspberry Pi 4/5", 85, 56, [(3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)], 2.7),
+    "raspizero": ("Raspberry Pi Zero", 65, 30, [(3.5, 3.5), (61.5, 3.5), (3.5, 26.5), (61.5, 26.5)], 2.7),
+    "arduino": ("Arduino Uno", 68.6, 53.4, [(14.0, 2.5), (15.3, 50.7), (66.1, 7.6), (66.1, 35.5)], 3.2),
+    "nano": ("Arduino Nano", 45, 18, [], 0),
+    "esp32": ("ESP32 DevKit", 55, 28, [], 0),
+    "wemos": ("Wemos D1 mini", 34.2, 25.6, [], 0),
+    "frei": ("Eigene Größe", 60, 40, [], 0),
+}
+D3_TEMPLATES.update({
+    "zahnrad": ("Zahnrad", 0, 0, 6), "scharnier": ("Scharnier", 40, 30, 6), "gehaeuse": ("Gehäuse", 0, 0, 25),
+    "toleranz": ("Toleranztest", 0, 0, 6), "haken": ("Wandhaken", 25, 40, 4), "kabelclip": ("Kabelclip", 6, 12, 3),
+})
+_D3_TPLW.update({"zahnrad": "zahnrad", "zahnräder": "zahnrad", "scharnier": "scharnier", "gehäuse": "gehaeuse",
+                 "toleranztest": "toleranz", "passungstest": "toleranz", "wandhaken": "haken", "haken": "haken",
+                 "kabelclip": "kabelclip", "kabelhalter": "kabelclip", "kabelklemme": "kabelclip"})
+_D3_NEWTPL = _re.compile(r"\b(neu\w*|erstell\w*|bau\w*|mach\w* mir|druck\w* mir)\b.*?\b(" + "|".join(_D3_TPLW) + r")\b")
+
+
+def _d3_extrude(poly, h: float):
+    import trimesh  # noqa: PLC0415
+    geoms = list(poly.geoms) if hasattr(poly, "geoms") else [poly]
+    parts = [trimesh.creation.extrude_polygon(g, h) for g in geoms if g.area > 1e-3]
+    if not parts:
+        raise ValueError("Die Fläche ist leer.")
+    return parts[0] if len(parts) == 1 else trimesh.util.concatenate(parts)
+
+
+def _d3_gear_poly(z: int, mod: float, bore: float, pa: float = 20.0):
+    """Evolventen-Zahnrad (Stirnrad) als Fläche: z Zähne, Modul mod, Bohrung bore mm."""
+    from shapely.geometry import Point, Polygon  # noqa: PLC0415
+    a = np.radians(pa)
+    rp = mod * z / 2
+    rb, ra, rf = rp * np.cos(a), rp + mod, max(0.5, rp - 1.25 * mod)
+    inv = lambda x: np.tan(x) - x  # noqa: E731
+    r0 = max(rb, rf)
+    rs = np.linspace(r0, ra, 10)
+    half = np.pi / (2 * z) + inv(a) - np.array([inv(np.arccos(min(1.0, rb / r))) for r in rs])
+    pts = []
+    for k in range(z):
+        c = 2 * np.pi * k / z
+        if rf < rb:
+            pts.append((rf * np.cos(c - half[0]), rf * np.sin(c - half[0])))
+        for r, h in zip(rs, half):
+            pts.append((r * np.cos(c - h), r * np.sin(c - h)))
+        for r, h in zip(rs[::-1], half[::-1]):
+            pts.append((r * np.cos(c + h), r * np.sin(c + h)))
+        if rf < rb:
+            pts.append((rf * np.cos(c + half[0]), rf * np.sin(c + half[0])))
+    poly = Polygon(pts).buffer(0)
+    if bore > 0:
+        if bore >= rf * 1.6:
+            raise ValueError("Die Bohrung ist zu groß für das Zahnrad.")
+        poly = poly.difference(Point(0, 0).buffer(bore / 2, 48))
+    return poly, rp, ra
+
+
+def _d3_gear(d: dict):
+    z = int(_d3_num(d, "zaehne", 6, 200, 20))
+    mod = _d3_num(d, "modul", 0.3, 10, 1.5)
+    if d.get("sx") not in (None, "") and d.get("zaehne") in (None, ""):   # nur Durchmesser gesagt: Zähne passend
+        z = max(8, int(round(float(d["sx"]) / mod - 2)))
+    h = _d3_num(d, "sz", 1, 200, 6)
+    poly, rp, ra = _d3_gear_poly(z, mod, _d3_num(d, "bohrung", 0, 200, 5))
+    m = _d3_extrude(poly, h)
+    params = {"zaehne": z, "modul": mod, "sz": h, "bohrung": _d3_num(d, "bohrung", 0, 200, 5)}
+    return f"Zahnrad {z} Zähne", m, params, f"Teilkreis {rp * 2:g} mm, außen {ra * 2:.1f} mm, Achsabstand zu Zahnrad mit n Zähnen = {mod:g}·({z}+n)/2 mm"
+
+
+def _d3_hinge(d: dict):
+    """Print-in-place-Scharnier: zwei Flügel, Achse fest an Flügel A, Flügel B dreht mit Spiel."""
+    import trimesh  # noqa: PLC0415
+    L = _d3_num(d, "sx", 15, 300, 40)
+    W = _d3_num(d, "sy", 8, 200, 30) / 2   # Breite je Flügel
+    D = _d3_num(d, "sz", 4, 30, 6)   # Gelenk-Durchmesser
+    c = _d3_num(d, "spiel", 0.15, 1.5, 0.4)
+    t = min(D / 2, _d3_num(d, "dicke", 1, 10, 2.5))
+    n = int(_d3_num(d, "glieder", 3, 9, 5))
+    if n % 2 == 0:
+        n += 1
+    seg = L / n
+    R = trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0])
+
+    def cyl(r, x0, x1):
+        q = trimesh.creation.cylinder(radius=r, height=x1 - x0, sections=48)
+        q.apply_transform(R)
+        q.apply_translation([(x0 + x1) / 2, 0, D / 2])
+        return q
+
+    def box(x0, x1, y0, y1, z0, z1):
+        q = trimesh.creation.box(extents=[x1 - x0, y1 - y0, z1 - z0])
+        q.apply_translation([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2])
+        return q
+    a_ranges = [(i * seg, (i + 1) * seg) for i in range(0, n, 2)]
+    b_ranges = [(i * seg + c, (i + 1) * seg - c) for i in range(1, n, 2)]
+    A = box(0, L, -W, 0, 0, t)
+    for x0, x1 in b_ranges:
+        A = _d3_boolean(A, cyl(D / 2 + c, x0 - c, x1 + c), "sub")
+    for x0, x1 in a_ranges:
+        A = _d3_boolean(A, cyl(D / 2, x0, x1), "add")
+    A = _d3_boolean(A, cyl(D / 4, 0, L), "add")   # Achse
+    B = box(0, L, 0, W, 0, t)
+    for x0, x1 in a_ranges:
+        B = _d3_boolean(B, cyl(D / 2 + c, max(0, x0 - c), min(L, x1 + c)), "sub")
+    for x0, x1 in b_ranges:
+        k = _d3_boolean(cyl(D / 2, x0, x1), cyl(D / 4 + c, x0 - 1, x1 + 1), "sub")
+        B = _d3_boolean(B, k, "add")
+    m = trimesh.util.concatenate([A, B])
+    params = {"sx": L, "sy": W * 2, "sz": D, "spiel": c, "dicke": t, "glieder": n}
+    return "Scharnier", m, params, f"Druckt fertig zusammengebaut (Spiel {c:g} mm). Nach dem Druck einmal kräftig knicken, dann bewegt es sich."
+
+
+def _d3_enclosure(d: dict):
+    """Gehäuse für Elektronik: Unterteil mit Abstandshaltern (Platinen-Löcher), USB-Öffnung, Deckel mit Steckrand daneben."""
+    import trimesh  # noqa: PLC0415
+    from shapely.geometry import box as _sbox  # noqa: PLC0415
+    bk = str(d.get("platine") or "raspi4")
+    if bk not in D3_BOARDS:
+        bk = "raspi4"
+    bname, bl, bw, holes, hd = D3_BOARDS[bk]
+    if bk == "frei" or d.get("platine_x"):
+        bl, bw = _d3_num(d, "platine_x", 5, 400, bl), _d3_num(d, "platine_y", 5, 400, bw)
+    w = _d3_num(d, "wand", 1.2, 6, 2)
+    gap = _d3_num(d, "luft", 0.5, 20, 2)
+    H = _d3_num(d, "sz", 8, 300, 25)
+    post = 5.0 if holes else 0.0
+    ix, iy = bl + 2 * gap, bw + 2 * gap
+    ox, oy = ix + 2 * w, iy + 2 * w
+    r = min(3.0, w * 1.5)
+
+    def rbox(x, y, h, rr):
+        p = _sbox(-x / 2 + rr, -y / 2 + rr, x / 2 - rr, y / 2 - rr).buffer(rr, 12) if rr > 0 else _sbox(-x / 2, -y / 2, x / 2, y / 2)
+        return _d3_extrude(p, h)
+    base = rbox(ox, oy, H, r)
+    inner = rbox(ix, iy, H, max(0.0, r - w))
+    inner.apply_translation([0, 0, w])
+    base = _d3_boolean(base, inner, "sub")
+    for hx, hy in holes:   # Abstandshalter mit Loch für Schraube M2.5
+        px, py = -bl / 2 + hx, -bw / 2 + hy
+        pst = trimesh.creation.cylinder(radius=3, height=post, sections=32)
+        pst.apply_translation([px, py, w + post / 2 - 0.01])
+        base = _d3_boolean(base, pst, "add")
+        hole = trimesh.creation.cylinder(radius=hd / 2 * 0.85, height=post + 1, sections=24)
+        hole.apply_translation([px, py, w + post / 2 + 0.5])
+        base = _d3_boolean(base, hole, "sub")
+    if d.get("usb", True) not in (False, 0, "0", "nein"):
+        uw, uh = min(14.0, iy * 0.6), min(8.0, H - w - post - 1)
+        if uh > 3:
+            cut = trimesh.creation.box(extents=[w * 3, uw, uh])
+            cut.apply_translation([-ox / 2, 0, w + post + uh / 2 + 1])
+            base = _d3_boolean(base, cut, "sub")
+    lid = rbox(ox, oy, w, r)
+    c = _d3_num(d, "spiel", 0.1, 1, 0.3)
+    lip = rbox(ix - 2 * c, iy - 2 * c, 3, max(0.0, r - w))
+    lip_in = rbox(ix - 2 * c - 2 * 1.2, iy - 2 * c - 2 * 1.2, 4, 0)
+    lip = _d3_boolean(lip, lip_in, "sub")
+    lip.apply_translation([0, 0, w - 0.01])
+    lid = _d3_boolean(lid, lip, "add")
+    if d.get("lueftung", True) not in (False, 0, "0", "nein"):   # Lüftungsschlitze im Deckel
+        for k in range(-2, 3):
+            sl = trimesh.creation.box(extents=[ox * 0.5, 1.6, w * 3])
+            sl.apply_translation([0, k * 4.5, 0])
+            lid = _d3_boolean(lid, sl, "sub")
+    lid.apply_translation([0, oy + 8, 0])
+    m = trimesh.util.concatenate([base, lid])
+    params = {"platine": bk, "sz": H, "wand": w, "luft": gap, "spiel": c, "platine_x": bl, "platine_y": bw}
+    return f"Gehäuse {bname}", m, params, f"Innen {ix:g} × {iy:g} mm. Deckel liegt daneben, wird eingesteckt (Spiel {c:g} mm). Schrauben M2,5."
+
+
+def _d3_tolerance(d: dict):
+    """Toleranztest: Leiste mit Löchern 5,0 + 0,1 … 0,5 mm und ein Stift 5,0 mm, Zahlen eingraviert."""
+    import trimesh  # noqa: PLC0415
+    dia = _d3_num(d, "durchmesser", 2, 20, 5)
+    h = _d3_num(d, "sz", 3, 20, 6)
+    steps = [0.1, 0.2, 0.3, 0.4, 0.5]
+    pitch = dia + 7
+    L = pitch * len(steps) + 4
+    bar = trimesh.creation.box(extents=[L, dia + 10, h])
+    bar.apply_translation([0, 0, h / 2])
+    for i, s_ in enumerate(steps):
+        x = -L / 2 + 2 + pitch * (i + 0.5)
+        hole = trimesh.creation.cylinder(radius=(dia + s_) / 2, height=h * 3, sections=64)
+        hole.apply_translation([x, -1.5, h / 2])
+        bar = _d3_boolean(bar, hole, "sub")
+        try:
+            tm = _d3_text_mesh(f"{s_:g}".replace("0.", "."), 2.6, 0.6)
+            bar = _d3_on_top(bar, tm, x, (dia + 10) / 2 - 2.6, "sub", 0.6)
+        except Exception:  # noqa: BLE001
+            pass
+    pin = trimesh.creation.cylinder(radius=dia / 2, height=h * 2, sections=64)
+    pin.apply_translation([L / 2 + dia + 4, 0, h])
+    m = trimesh.util.concatenate([bar, pin])
+    return "Toleranztest", m, {"durchmesser": dia, "sz": h}, (f"Stift ({dia:g} mm) in die Löcher stecken: das engste Loch, in das er "
+                                                             "leicht passt, ist dein Spiel für Passungen. Sag mir danach „Mein Spiel ist 0,3“.")
+
+
+def _d3_hook(d: dict):
+    import trimesh  # noqa: PLC0415
+    bw = _d3_num(d, "sx", 10, 150, 25)
+    bh = _d3_num(d, "sy", 15, 200, 40)
+    t = _d3_num(d, "sz", 2, 15, 4)
+    reach = _d3_num(d, "tiefe", 8, 150, 25)
+
+    def box(x, y, z, cx, cy, cz):
+        q = trimesh.creation.box(extents=[x, y, z])
+        q.apply_translation([cx, cy, cz])
+        return q
+    back = box(bw, bh, t, 0, 0, t / 2)                         # Rückwand liegt flach (druckt so am stabilsten)
+    arm = box(bw, t, reach, 0, -bh / 2 + t / 2, t + reach / 2 - 0.01)     # Arm nach oben (= später nach vorne)
+    tip = box(bw, t * 2.2, t, 0, -bh / 2 + t * 1.6, t + reach - t / 2)   # Nase gegen Herunterrutschen
+    m = _d3_boolean(_d3_boolean(back, arm, "add"), tip, "add")
+    for yy in (bh * 0.15, bh * 0.38):   # Senkkopf-Schraublöcher (4 mm)
+        m = _d3_apply_fastener(m, {"typ": "schraube", "groesse": "M4", "punkt": [0, yy, t], "normal": [0, 0, 1]})
+    return "Wandhaken", m, {"sx": bw, "sy": bh, "sz": t, "tiefe": reach}, "Mit zwei Senkkopfschrauben (4 mm) an die Wand."
+
+
+def _d3_clip(d: dict):
+    import trimesh  # noqa: PLC0415
+    cd = _d3_num(d, "sx", 2, 40, 6)   # Kabel-Durchmesser
+    bl = _d3_num(d, "sy", 8, 80, max(12, cd * 2.2))
+    t = _d3_num(d, "sz", 1.5, 6, 2)
+    w = max(4.0, min(12.0, cd))   # Breite (Druckhöhe)
+    ro = cd / 2 + t
+    R = trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
+    ring = _d3_boolean(trimesh.creation.cylinder(radius=ro, height=w, sections=64),
+                       trimesh.creation.cylinder(radius=cd / 2, height=w + 2, sections=64), "sub")
+    ring.apply_transform(R)
+    ring.apply_translation([0, 0, t + cd / 2])
+    gapw = cd * 0.7
+    cut = trimesh.creation.box(extents=[gapw, w + 2, ro])
+    cut.apply_translation([0, 0, t + cd / 2 + ro / 2 + cd * 0.15])
+    ring = _d3_boolean(ring, cut, "sub")
+    base = trimesh.creation.box(extents=[bl + ro * 2, w, t])
+    base.apply_translation([(bl) / 2, 0, t / 2])
+    m = _d3_boolean(ring, base, "add")
+    hole = trimesh.creation.cylinder(radius=1.75, height=t * 4, sections=32)
+    hole.apply_translation([bl + ro - 3.5, 0, 0])
+    m = _d3_boolean(m, hole, "sub")
+    return "Kabelclip", m, {"sx": cd, "sy": bl, "sz": t}, f"Für Kabel bis {cd:g} mm, Kabel oben eindrücken, Schraube 3,5 mm."
+
+
+_D3_BUILDERS = {"zahnrad": _d3_gear, "scharnier": _d3_hinge, "gehaeuse": _d3_enclosure, "toleranz": _d3_tolerance,
+                "haken": _d3_hook, "kabelclip": _d3_clip}
+_d3_template_base = _d3_template
+
+
+def _d3_template(kind: str, d: dict):  # noqa: F811 - neue Vorlagen + Parameter fürs spätere Ändern merken
+    if kind in _D3_BUILDERS:
+        name, m, params, hint = _D3_BUILDERS[kind](d)
+        _d3_place(m)
+        m.metadata["d3tpl"] = {"vorlage": kind, **params}
+        m.metadata["d3hint"] = hint
+        if d.get("name"):
+            name = str(d["name"])[:60]
+        return name, m
+    name, m = _d3_template_base(kind, d)
+    pr = {"vorlage": kind}
+    for k in ("sx", "sy", "sz", "wand", "text"):
+        if d.get(k) not in (None, ""):
+            pr[k] = d[k]
+    m.metadata["d3tpl"] = pr
+    return name, m
+
+
+_d3_new_job_base = _d3_new_job
+
+
+def _d3_new_job(m, name: str, engine: str = "datei", msg: str = "Geöffnet") -> dict:  # noqa: F811
+    tpl, code, hint = (m.metadata or {}).get("d3tpl"), (m.metadata or {}).get("d3code"), (m.metadata or {}).get("d3hint")
+    job = _d3_new_job_base(m, name, engine, msg)
+    if tpl or code or hint:
+        if tpl:
+            job["tpl"] = tpl
+        if code:
+            job["code"] = code
+        if hint:
+            job["note"] = hint
+        _scan_save(job)
+    try:   # ins Gedächtnis: was gebaut wurde
+        dm = job.get("dims_mm") or [0, 0, 0]
+        fact_add(f"3D-Modell „{job['name']}“ erstellt ({engine}), {dm[0]:g} × {dm[1]:g} × {dm[2]:g} mm"
+                 + (f": {hint}" if hint else ""), "projekt", "3D-Designer", f"d3:{job['id']}", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return job
+
+
+def _d3_rebuild_tpl(job: dict, d: dict) -> str:
+    """Parametrisch: Modell aus der Vorlage mit neuen Werten neu bauen (Rückgängig bleibt)."""
+    tpl = dict(job.get("tpl") or {})
+    if not tpl:
+        raise ValueError("Dieses Modell kommt nicht aus einer Vorlage. Maße änderst du unter Form → Größe.")
+    for k, v in d.items():
+        if k not in ("op", "vorlage") and v not in (None, ""):
+            tpl[k] = v
+    name, m = _d3_template(tpl["vorlage"], tpl)
+    base_name = D3_TEMPLATES.get(tpl["vorlage"], ("",))[0]
+    if base_name and str(job.get("name") or "").startswith(base_name):   # automatischer Name: mitändern
+        job["name"] = name
+    job["tpl"] = (m.metadata or {}).get("d3tpl") or tpl
+    if (m.metadata or {}).get("d3hint"):
+        job["note"] = m.metadata["d3hint"]
+    _d3_commit(job, _d3_cleanup(m), "Vorlage neu gebaut")
+    nm = {"zaehne": "Zähne", "modul": "Modul", "sz": "Höhe", "sx": "Breite", "sy": "Tiefe", "bohrung": "Bohrung", "spiel": "Spiel",
+          "wand": "Wand", "platine": "Platine", "dicke": "Dicke", "glieder": "Glieder", "durchmesser": "Durchmesser", "tiefe": "Tiefe",
+          "luft": "Luft", "text": "Text"}
+    ch = [f"{nm.get(k, k)} {v:g}" if isinstance(v, (int, float)) else f"{nm.get(k, k)} {v}"
+          for k, v in d.items() if k not in ("op", "vorlage") and v not in (None, "")]
+    return f"{D3_TEMPLATES.get(tpl['vorlage'], ('Vorlage',))[0]} neu gebaut" + (": " + ", ".join(ch) if ch else "")
+
+
+# ---------- neue Bearbeitungen ----------
+D3_SCREWS = {   # M-Größe: Durchgang, Kopf-Ø (Senkkopf), Mutter Schlüsselweite, Mutter-Höhe, Einpressmutter Loch-Ø, Länge
+    "M2": (2.4, 4.0, 4.0, 1.6, 3.2, 3.5), "M2.5": (2.9, 5.0, 5.0, 2.0, 3.6, 4.0), "M3": (3.4, 6.0, 5.5, 2.4, 4.0, 5.7),
+    "M4": (4.5, 8.0, 7.0, 3.2, 5.6, 8.1), "M5": (5.5, 10.0, 8.0, 4.0, 6.4, 9.5), "M6": (6.6, 12.0, 10.0, 5.0, 8.0, 12.7),
+    "M8": (8.8, 16.0, 13.0, 6.5, 9.6, 12.7),
+}
+
+
+def _d3_aim(m, d: dict):
+    """Ansatzpunkt + Richtung (nach außen) aus punkt/normal, seite oder mittig oben."""
+    lo, hi = m.bounds
+    c = (lo + hi) / 2
+    pt, nv = d.get("punkt"), d.get("normal")
+    if isinstance(pt, list) and len(pt) == 3 and isinstance(nv, list) and len(nv) == 3:
+        p0, n0 = np.asarray(pt, dtype=float), np.asarray(nv, dtype=float)
+    elif str(d.get("seite") or "oben") in ("vorne", "hinten", "links", "rechts", "unten"):
+        n0 = np.round(_d3_side_rot(str(d["seite"]))[:3, :3] @ np.array([0, 0, 1.0]), 6)
+        ax = int(np.argmax(np.abs(n0)))
+        p0 = c.copy()
+        p0[ax] = hi[ax] if n0[ax] > 0 else lo[ax]
+    else:
+        p0, n0 = np.array([c[0] + _d3_num(d, "px", -2000, 2000, 0), c[1] + _d3_num(d, "py", -2000, 2000, 0), hi[2]]), np.array([0, 0, 1.0])
+    n0 = n0 / (np.linalg.norm(n0) or 1)
+    return p0, n0
+
+
+def _d3_apply_fastener(m, d: dict):
+    """Schraubloch mit Senkung, Mutterfalle (Sechskant) oder Loch für Einpressmutter an einer Stelle."""
+    import trimesh  # noqa: PLC0415
+    size = str(d.get("groesse") or "M3").upper().replace(",", ".")
+    if size not in D3_SCREWS:
+        raise ValueError("Größe: " + ", ".join(D3_SCREWS))
+    thr, head, nut_w, nut_h, ins_d, ins_l = D3_SCREWS[size]
+    spiel = _d3_num(d, "spiel", 0, 1, 0.0)
+    typ = str(d.get("typ") or "schraube")
+    p0, n0 = _d3_aim(m, d)
+    L = float(np.linalg.norm(m.extents)) * 2 + 2
+    T = trimesh.geometry.align_vectors([0, 0, 1], n0)
+
+    def place(q, z_from):   # q liegt entlang +z; z_from = wie weit es nach außen übersteht
+        q.apply_translation([0, 0, -q.bounds[1][2] + z_from])
+        q.apply_transform(T)
+        q.apply_translation(p0)
+        return q
+    if typ == "einpress":
+        dep = _d3_num(d, "tiefe", 1, 100, ins_l + 0.5)
+        cut = place(trimesh.creation.cylinder(radius=ins_d / 2 + spiel / 2, height=dep + 1, sections=48), 1)
+    elif typ == "mutter":
+        dep = _d3_num(d, "tiefe", 0.5, 100, nut_h + 0.4)
+        r = (nut_w + 0.3 + spiel) / np.sqrt(3)   # Sechskant über Eck
+        nut = place(trimesh.creation.cylinder(radius=r, height=dep + 1, sections=6), 1)
+        bolt = place(trimesh.creation.cylinder(radius=thr / 2 + spiel / 2, height=L, sections=40), 1)
+        cut = _d3_boolean(nut, bolt, "add")
+    else:   # schraube: Durchgang + Senkkopf (90°)
+        bolt = place(trimesh.creation.cylinder(radius=thr / 2 + spiel / 2, height=L, sections=40), 1)
+        hr = head / 2 + 0.2
+        cone = trimesh.creation.cone(radius=hr, height=hr, sections=48)   # Spitze nach +z
+        cone.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))   # Spitze nach innen
+        cone.apply_translation([0, 0, hr])
+        cone = place(cone, 0.01)
+        cap = place(trimesh.creation.cylinder(radius=hr, height=2, sections=48), 2)
+        cut = _d3_boolean(_d3_boolean(bolt, cone, "add"), cap, "add")
+    return _d3_boolean(m, cut, "sub")
+
+
+def _d3_chamfer_bottom(m, c: float):
+    """Fase unten (gegen Elefantenfuß): unterste c mm schräg nach innen, in feinen Stufen."""
+    from shapely.ops import unary_union  # noqa: PLC0415
+    lo, hi = m.bounds
+    if hi[2] - lo[2] < c * 2:
+        raise ValueError("Das Modell ist zu flach für diese Fase.")
+    mm = _d3_to_mf(m, close=True)
+    if mm is None:
+        raise ValueError("Fase geht nur bei geschlossenen Modellen. Erst „Reparieren“.")
+    top = mm.split_by_plane([0, 0, 1], float(lo[2] + c))[0]
+    secs = m.section_multiplane(plane_origin=[0, 0, 0], plane_normal=[0, 0, 1], heights=[float(lo[2] + c + 0.01)])
+    sec = secs[0] if secs else None
+    if sec is None or not len(sec.polygons_full):
+        raise ValueError("Unten keine Fläche gefunden.")
+    from shapely import affinity  # noqa: PLC0415
+    T3 = np.asarray(sec.metadata.get("to_3D", np.eye(4)))
+    polys = affinity.affine_transform(unary_union([pg.buffer(0) for pg in sec.polygons_full]),
+                                      [T3[0, 0], T3[0, 1], T3[1, 0], T3[1, 1], T3[0, 3], T3[1, 3]])
+    steps = max(2, int(np.ceil(c / 0.1)))
+    out = top
+    for i in range(steps):
+        z0 = lo[2] + c * i / steps
+        inset = c * (1 - (i + 0.5) / steps)
+        pg = polys.buffer(-inset, 8) if inset > 1e-3 else polys
+        if pg.is_empty:
+            continue
+        sl = _d3_extrude(pg, c / steps + 0.01)
+        sl.apply_translation([0, 0, z0])
+        ms = _d3_to_mf(sl)
+        if ms is not None:
+            out = out + ms
+    return _d3_from_mf(out)
+
+
+def _d3_deform(m, art: str, amount: float):
+    """Verdrehen (Grad über die Höhe) oder verjüngen (Prozent Breite oben)."""
+    while len(m.faces) < 20000:
+        m = m.subdivide()
+        if len(m.faces) > 400000:
+            break
+    v = np.asarray(m.vertices).copy()
+    lo, hi = m.bounds
+    c = (lo + hi) / 2
+    tz = (v[:, 2] - lo[2]) / max(1e-6, hi[2] - lo[2])
+    x, y = v[:, 0] - c[0], v[:, 1] - c[1]
+    if art == "twist":
+        a = np.radians(amount) * tz
+        v[:, 0], v[:, 1] = c[0] + x * np.cos(a) - y * np.sin(a), c[1] + x * np.sin(a) + y * np.cos(a)
+    else:
+        k = 1 + (amount / 100 - 1) * tz
+        v[:, 0], v[:, 1] = c[0] + x * k, c[1] + y * k
+    m.vertices = v
+    return m
+
+
+def _d3_wall_check(m, nozzle: float = 0.4) -> dict:
+    """Wandstärke: von Flächen-Mitten nach innen messen (Strahl), dünne Stellen zählen."""
+    n = len(m.faces)
+    if n == 0:
+        return {}
+    rng = np.random.default_rng(1)
+    pick = rng.choice(n, size=min(n, 3000), replace=False, p=m.area_faces / m.area_faces.sum())
+    org = m.triangles_center[pick] - m.face_normals[pick] * 1e-3
+    dirs = -m.face_normals[pick]
+    try:
+        loc, idx, _ = m.ray.intersects_location(org, dirs, multiple_hits=False)
+    except Exception:  # noqa: BLE001
+        return {"ok": False}
+    if not len(idx):
+        return {"ok": False}
+    dist = np.linalg.norm(loc - org[idx], axis=1)
+    dist = dist[dist > 0.02]
+    if not len(dist):
+        return {"ok": False}
+    lim = nozzle * 2
+    thin = dist < lim
+    pts = (m.triangles_center[pick][idx][:len(dist)])[thin[:len(idx)]] if thin.any() else np.zeros((0, 3))
+    return {"ok": True, "min_mm": round(float(dist.min()), 2), "median_mm": round(float(np.median(dist)), 2),
+            "thin_pct": round(float(thin.mean() * 100), 1), "limit_mm": round(lim, 2),
+            "thin_z": sorted({round(float(z), 0) for z in pts[:, 2]})[:12] if len(pts) else []}
+
+
+_d3_apply_base = _d3_apply
+_D3_NEW_OPS = ("fase", "befestigung", "ablauf", "schrumpf", "verformen", "reihe", "festigkeit", "param")
+
+
+def _d3_apply(job: dict, d: dict) -> str:  # noqa: F811 - neue Bearbeitungen dazu
+    import trimesh  # noqa: PLC0415
+    op = str(d.get("op") or "")
+    if op not in _D3_NEW_OPS:
+        return _d3_apply_base(job, d)
+    if op == "param":
+        return _d3_rebuild_tpl(job, d)
+    m = _d3_load(job)
+    lo, hi = m.bounds
+    if op == "fase":
+        c = _d3_num(d, "mm", 0.2, 5, 0.6)
+        m = _d3_chamfer_bottom(m, c)
+        lab = f"Fase unten {c:g} mm (gegen Elefantenfuß)"
+    elif op == "befestigung":
+        m = _d3_apply_fastener(m, d)
+        typ = {"mutter": "Mutterfalle", "einpress": "Loch für Einpressmutter"}.get(str(d.get("typ")), "Schraubloch mit Senkung")
+        lab = f"{typ} {str(d.get('groesse') or 'M3').upper()}"
+    elif op == "ablauf":
+        dia = _d3_num(d, "durchmesser", 1, 10, 3)
+        for side in ("links", "rechts"):
+            dd = {"seite": side}
+            p0, n0 = _d3_aim(m, dd)
+            p0[2] = lo[2] + min(dia, (hi[2] - lo[2]) / 3) + dia / 2
+            cyl = trimesh.creation.cylinder(radius=dia / 2, height=float(np.linalg.norm(m.extents)), sections=32)
+            cyl.apply_transform(trimesh.geometry.align_vectors([0, 0, 1], n0))
+            cyl.apply_translation(p0)
+            m = _d3_boolean(m, cyl, "sub")
+        lab = f"2 Ablauflöcher {dia:g} mm"
+    elif op == "schrumpf":
+        mat = str(d.get("material") or _d3_settings()["material"])
+        pct = float(d.get("prozent") or D3_MATINFO.get(mat, {}).get("schrumpf", 0.3))
+        k = 1 + pct / 100
+        m.apply_scale(k)
+        lab = f"Schrumpfung {mat} ausgeglichen (+{pct:g} %)"
+    elif op == "verformen":
+        art = "twist" if str(d.get("art") or "twist") in ("twist", "verdrehen", "drehen") else "taper"
+        amount = _d3_num(d, "grad", -720, 720, 90) if art == "twist" else _d3_num(d, "prozent", 5, 400, 50)
+        m = _d3_deform(m, art, amount)
+        lab = f"Verdreht um {amount:g}°" if art == "twist" else f"Verjüngt auf {amount:g} % oben"
+    elif op == "reihe":
+        n = int(_d3_num(d, "anzahl", 2, 50, 3))
+        ax = _d3_axis(d if d.get("achse") else {"achse": "x"})
+        gap = _d3_num(d, "abstand", -500, 500, 5)
+        parts = []
+        for i in range(n):
+            q = m.copy()
+            sh = [0.0, 0.0, 0.0]
+            sh[ax] = i * (float(m.extents[ax]) + gap)
+            q.apply_translation(sh)
+            parts.append(q)
+        if gap < 0 and _d3_mf() is not None:   # überlappend: verschmelzen
+            out = parts[0]
+            for q in parts[1:]:
+                out = _d3_boolean(out, q, "add")
+            m = out
+        else:
+            m = trimesh.util.concatenate(parts)
+        lab = f"{n}× in einer Reihe ({'XYZ'[ax]}, Abstand {gap:g} mm)"
+    else:   # festigkeit: flach und lang liegen = Schichten längs zur Belastung, wenig Höhe
+        R = trimesh.transformations.rotation_matrix
+        cands = [np.eye(4), R(np.pi / 2, [1, 0, 0]), R(np.pi / 2, [0, 1, 0])]
+        best = min(cands, key=lambda T: float(np.ptp((np.asarray(m.vertices) @ T[:3, :3].T)[:, 2])))
+        m.apply_transform(best)
+        lab = "Lage für Festigkeit (flach, Schichten längs)"
+    _d3_commit(job, _d3_cleanup(m), lab)
+    return lab
+
+
+@app.get("/j/scan3d/{sid}/wand")
+async def d3_wall(sid: str):
+    try:
+        job = _d3_job(sid)
+        m = await asyncio.to_thread(_d3_load, job)
+        r = await asyncio.to_thread(_d3_wall_check, m, float(_d3_settings().get("duese") or 0.4))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=400)
+    return JSONResponse(r, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/scan3d/{sid}/vorlage")
+async def d3_tpl_get(sid: str):
+    job = _scan_load(sid) or {}
+    return JSONResponse({"tpl": job.get("tpl"), "code": job.get("code"), "note": job.get("note"),
+                         "boards": {k: v[0] for k, v in D3_BOARDS.items()}}, headers={"Cache-Control": "no-store"})
+
+
+# ---------- Druckplatte: mehrere Modelle zusammen drucken ----------
+def _d3_plate(ids: list, gap: float = 6.0) -> dict:
+    import trimesh  # noqa: PLC0415
+    bed = D3_PRINTERS[_d3_settings()["drucker"]]["bed"]
+    parts, names = [], []
+    for sid in ids[:30]:
+        j = _scan_load(str(sid))
+        if not j or not (SCAN_DIR / j["id"] / "model.stl").exists():
+            continue
+        q = _d3_load(j)
+        _d3_place(q)
+        parts.append(q)
+        names.append(j.get("name") or "Modell")
+    if len(parts) < 2:
+        raise ValueError("Für eine Druckplatte bitte mindestens zwei fertige Modelle wählen.")
+    parts.sort(key=lambda q: -q.extents[1])
+    x = y = row_h = 0.0
+    placed = []
+    for q in parts:
+        w, h = float(q.extents[0]), float(q.extents[1])
+        if x > 0 and x + w > bed[0] - 10:
+            x, y, row_h = 0.0, y + row_h + gap, 0.0
+        lo = q.bounds[0]
+        q.apply_translation([x - lo[0], y - lo[1], -lo[2]])
+        placed.append(q)
+        x += w + gap
+        row_h = max(row_h, h)
+    m = trimesh.util.concatenate(placed)
+    job = _d3_new_job(m, f"Druckplatte ({len(parts)} Modelle)", "datei", "Druckplatte")
+    job["note"] = "Enthält: " + ", ".join(names)
+    _scan_save(job)
+    return job
+
+
+@app.post("/j/scan3d/platte")
+async def d3_plate(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    try:
+        job = await asyncio.to_thread(_d3_plate, list(d.get("ids") or []))
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Ging nicht: {str(exc)[:240]}"}, status_code=500)
+    emit("scan3d", _scan_public(job))
+    return JSONResponse(_d3_public(job))
+
+
+# ---------- aus Bildern: Lithophane, Logo (Umriss), SVG ----------
+def _d3_lithophane(raw: bytes, d: dict):
+    import trimesh  # noqa: PLC0415
+    from PIL import Image, ImageOps  # noqa: PLC0415
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("L")
+    W = _d3_num(d, "breite", 20, 300, 100)
+    tmax, tmin = _d3_num(d, "dicke", 1, 10, 3), _d3_num(d, "min", 0.3, 3, 0.6)
+    frame = _d3_num(d, "rahmen", 0, 15, 3)
+    res = min(0.25, W / 120)
+    nx = int(min(420, W / res))
+    ny = max(2, int(nx * im.height / im.width))
+    im = im.resize((nx, ny))
+    a = np.asarray(im, dtype=np.float32) / 255.0
+    a = a[::-1, :]   # Bildzeile 0 = oben
+    h = tmin + (1 - a) * (tmax - tmin)   # dunkel = dick
+    if frame > 0:
+        fpx = max(1, int(frame / (W / nx)))
+        h[:fpx, :] = h[-fpx:, :] = h[:, :fpx] = h[:, -fpx:] = tmax
+    sx = W / (nx - 1)
+    xs, ys = np.meshgrid(np.arange(nx) * sx, np.arange(ny) * sx)
+    top = np.column_stack([xs.ravel(), ys.ravel(), h.ravel()])
+    bot = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(nx * ny)])
+    V = np.vstack([top, bot])
+    idx = np.arange(nx * ny).reshape(ny, nx)
+    a0, b0, c0, d0 = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
+    F = [np.column_stack([a0, b0, c0]), np.column_stack([a0, c0, d0])]
+    off = nx * ny
+    F += [np.column_stack([a0 + off, c0 + off, b0 + off]), np.column_stack([a0 + off, d0 + off, c0 + off])]
+    ring = np.concatenate([idx[0, :], idx[1:, -1], idx[-1, -2::-1], idx[-2:0:-1, 0]])
+    nxt = np.roll(ring, -1)
+    F += [np.column_stack([ring, ring + off, nxt]), np.column_stack([nxt, ring + off, nxt + off])]
+    m = trimesh.Trimesh(V, np.vstack(F), process=True)
+    trimesh.repair.fix_normals(m)
+    if d.get("stehend"):
+        m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+    return m
+
+
+def _d3_logo(raw: bytes, ext: str, d: dict):
+    """Logo/Umriss: SVG (Pfade) oder Bild (dunkle Fläche) -> flacher Körper."""
+    from shapely.geometry import box as _sbox  # noqa: PLC0415
+    from shapely.ops import unary_union  # noqa: PLC0415
+    W = _d3_num(d, "breite", 5, 400, 60)
+    H = _d3_num(d, "hoehe", 0.4, 100, 3)
+    poly = None
+    if ext == "svg":
+        try:
+            import trimesh  # noqa: PLC0415
+            path = trimesh.load_path(io.BytesIO(raw), file_type="svg")
+            polys = [p for p in path.polygons_full if p is not None and p.area > 0]
+            if polys:
+                from shapely.affinity import scale as _sc  # noqa: PLC0415
+                poly = _sc(unary_union(polys), 1, -1, origin=(0, 0))   # SVG: y nach unten
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"SVG nicht lesbar ({str(exc)[:80]}). Tipp: als PNG speichern und das nehmen.") from exc
+    else:
+        from PIL import Image, ImageOps  # noqa: PLC0415
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
+        if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+            al = np.asarray(im.convert("RGBA"))[:, :, 3] > 127
+            g = np.asarray(im.convert("L")) < 160
+            mask = al & (g | (al.mean() < 0.9))
+        else:
+            mask = np.asarray(im.convert("L")) < 128
+        if d.get("umkehren"):
+            mask = ~mask
+        k = 300 / max(mask.shape)
+        if k < 1:
+            im2 = Image.fromarray((mask * 255).astype(np.uint8)).resize((int(mask.shape[1] * k), int(mask.shape[0] * k)))
+            mask = np.asarray(im2) > 127
+        rows = []
+        for y in range(mask.shape[0]):
+            row = mask[y]
+            if not row.any():
+                continue
+            dd = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
+            for x0, x1 in zip(np.where(dd == 1)[0], np.where(dd == -1)[0]):
+                rows.append(_sbox(x0, -y - 1, x1, -y))
+        if rows:
+            poly = unary_union(rows).simplify(0.6)
+    if poly is None or poly.is_empty:
+        raise ValueError("Im Bild habe ich keine Form gefunden (dunkle Fläche auf hellem Grund).")
+    x0, y0, x1, y1 = poly.bounds
+    from shapely.affinity import scale as _sc, translate as _tr  # noqa: PLC0415
+    k = W / max(1e-6, x1 - x0)
+    poly = _sc(_tr(poly, -(x0 + x1) / 2, -(y0 + y1) / 2), k, k, origin=(0, 0)).buffer(0)
+    m = _d3_extrude(poly, H)
+    if d.get("platte"):   # mit Grundplatte (Schild)
+        import trimesh  # noqa: PLC0415
+        b = poly.bounds
+        r = max(2.0, W * 0.06)
+        pl = _d3_extrude(_sbox(b[0] - r, b[1] - r, b[2] + r, b[3] + r).buffer(r * 0.5), float(d.get("platte_h") or 2))
+        m.apply_translation([0, 0, float(d.get("platte_h") or 2) - 0.01])
+        m = _d3_boolean(pl, m, "add")
+    return m
+
+
+@app.post("/j/scan3d/bild")
+async def d3_from_image(request: Request):
+    """Bild -> Modell: art = lithophane (Foto zum Durchleuchten) oder logo (Umriss/SVG hochziehen)."""
+    try:
+        form = await request.form()
+        f = form.get("datei")
+        raw = await f.read()
+        fname = str(getattr(f, "filename", "") or "bild.png")
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
+    if len(raw) > 40 * 1024 * 1024:
+        return JSONResponse({"detail": "Bild größer als 40 MB"}, status_code=400)
+    d = {k: form.get(k) for k in ("art", "breite", "dicke", "min", "rahmen", "hoehe", "stehend", "umkehren", "platte", "name")}
+    d = {k: v for k, v in d.items() if v not in (None, "", "0", "false")}
+    ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else "png"
+    art = "lithophane" if str(d.get("art") or "") == "lithophane" else "logo"
+    try:
+        m = await asyncio.to_thread(_d3_lithophane if art == "lithophane" else (lambda r, dd: _d3_logo(r, ext, dd)), raw, d)
+        name = str(d.get("name") or ("Lithophane " if art == "lithophane" else "Logo ") + fname.rsplit(".", 1)[0])[:60]
+        if art == "lithophane":
+            m.metadata["d3hint"] = "Stehend drucken (beste Qualität), 100 % Füllung, weißes PLA. Gegen Licht halten."
+        job = await asyncio.to_thread(_d3_new_job, m, name, "neu", "Neu")
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Bild ging nicht: {str(exc)[:240]}"}, status_code=500)
+    emit("scan3d", _scan_public(job))
+    return JSONResponse(_d3_public(job))
+
+
+# ---------- Code-Modelle: kleine Bau-Sprache (wie OpenSCAD, aber Deutsch und sicher) ----------
+D3_CODE_HELP = """Eine Zeile = ein Teil. Maße in mm. Teile werden zusammengefügt.
+Vorne „minus“ = abziehen (Loch), „schnitt“ = nur Überlappung behalten.
+Formen: wuerfel X Y Z | zylinder d=10 h=20 [d2=5] | kugel d=20 | kegel d=20 h=20 | rohr d=20 innen=16 h=30
+        sechseck d=10 h=5 | ring d=30 dicke=4 | text "Sven" h=8 tiefe=1 | polygon 0,0 30,0 15,20 h=5
+        zahnrad zaehne=20 modul=1.5 h=6 bohrung=5
+Zusätze: at X Y Z (Position, Boden bei Z) | dreh X Y Z (Grad) | kopie N DX DY DZ (N Stück mit Versatz)
+Beispiel:
+wuerfel 60 40 5
+minus zylinder d=4 h=10 at -25 -15 0 kopie 2 50 0 0
+zylinder d=12 h=25 at 0 0 5
+minus zylinder d=6 h=30 at 0 0 0"""
+_D3_CODE_SHAPES = {"wuerfel": "wuerfel", "würfel": "wuerfel", "quader": "wuerfel", "box": "wuerfel", "zylinder": "zylinder",
+                   "kugel": "kugel", "kegel": "kegel", "rohr": "rohr", "sechseck": "sechseck", "ring": "ring", "text": "text",
+                   "polygon": "polygon", "zahnrad": "zahnrad"}
+
+
+def _d3_code_build(code: str):
+    import shlex  # noqa: PLC0415
+    import trimesh  # noqa: PLC0415
+    from shapely.geometry import Polygon  # noqa: PLC0415
+    lines = [ln.split("#", 1)[0].strip() for ln in str(code or "").splitlines()]
+    lines = [ln for ln in lines if ln][:200]
+    if not lines:
+        raise ValueError("Der Code ist leer.")
+    model = None
+    for no, ln in enumerate(lines, 1):
+        try:
+            tok = shlex.split(ln)
+        except ValueError:
+            tok = ln.split()
+        how = "add"
+        if tok and tok[0].lower() in ("minus", "ab", "loch", "-"):
+            how, tok = "sub", tok[1:]
+        elif tok and tok[0].lower() in ("schnitt", "und_nur", "&"):
+            how, tok = "and", tok[1:]
+        elif tok and tok[0].lower() in ("plus", "+"):
+            tok = tok[1:]
+        if not tok or tok[0].lower() not in _D3_CODE_SHAPES:
+            raise ValueError(f"Zeile {no}: unbekannte Form „{tok[0] if tok else ''}“.")
+        kind = _D3_CODE_SHAPES[tok[0].lower()]
+        pos, kv, mods = [], {}, {"at": [0, 0, 0], "dreh": [0, 0, 0], "kopie": None}
+        txt, pts = "", []
+        i = 1
+        while i < len(tok):
+            t = tok[i]
+            tl = t.lower()
+            if tl in ("at", "bei", "dreh", "kopie"):
+                n = 4 if tl == "kopie" else 3
+                vals = [float(x.replace(",", ".")) for x in tok[i + 1:i + 1 + n]]
+                if len(vals) < n:
+                    raise ValueError(f"Zeile {no}: „{t}“ braucht {n} Zahlen.")
+                mods["at" if tl == "bei" else tl] = vals
+                i += n + 1
+                continue
+            if "=" in t:
+                k, _, v = t.partition("=")
+                try:
+                    kv[k.lower()] = float(v.replace(",", "."))
+                except ValueError:
+                    raise ValueError(f"Zeile {no}: „{t}“ ist keine Zahl.") from None
+            elif kind == "polygon" and "," in t and t.count(",") == 1:
+                a, b = t.split(",")
+                pts.append((float(a), float(b)))
+            else:
+                try:
+                    pos.append(float(t.replace(",", ".")))
+                except ValueError:
+                    txt = t if kind == "text" else txt
+            i += 1
+        g = lambda k, dflt=None, *alts: next((kv[a] for a in (k, *alts) if a in kv), dflt)  # noqa: E731
+        if kind == "wuerfel":
+            x, y, z = (pos + [g("x", 10), g("y", 10), g("z", 10)])[:3] if pos else (g("x", 10), g("y", 10), g("z", 10))
+            if len(pos) == 1:
+                x = y = z = pos[0]
+            s = trimesh.creation.box(extents=[x, y, z])
+            s.apply_translation([0, 0, z / 2])
+        elif kind in ("zylinder", "kegel"):
+            dd, h = g("d", pos[0] if pos else 10), g("h", pos[1] if len(pos) > 1 else 10)
+            d2 = g("d2", 0 if kind == "kegel" else dd)
+            mf = _d3_mf()
+            if mf is not None and abs(d2 - dd) > 1e-6:
+                s = _d3_from_mf(mf.Manifold.cylinder(h, dd / 2, max(0.0, d2 / 2), 64))
+            elif kind == "kegel":
+                s = trimesh.creation.cone(radius=dd / 2, height=h, sections=64)
+            else:
+                s = trimesh.creation.cylinder(radius=dd / 2, height=h, sections=64)
+                s.apply_translation([0, 0, h / 2])
+        elif kind == "kugel":
+            dd = g("d", pos[0] if pos else 10)
+            s = trimesh.creation.icosphere(subdivisions=4, radius=dd / 2)
+            s.apply_translation([0, 0, dd / 2])
+        elif kind == "rohr":
+            dd, di, h = g("d", 20), g("innen", 16, "di"), g("h", 20)
+            if di >= dd:
+                raise ValueError(f"Zeile {no}: innen muss kleiner als d sein.")
+            s = _d3_shape("rohr", [dd, dd, h], [0, 0, 0], (dd - di) / 2)
+        elif kind == "sechseck":
+            dd, h = g("d", 10), g("h", 5)
+            s = trimesh.creation.cylinder(radius=dd / 2, height=h, sections=6)
+            s.apply_translation([0, 0, h / 2])
+        elif kind == "ring":
+            dd, th = g("d", 30), g("dicke", 4)
+            s = _d3_shape("ring", [dd, dd, th], [0, 0, 0])
+        elif kind == "text":
+            s = _d3_text_mesh(txt or "Text", g("h", 8), g("tiefe", 1))
+        elif kind == "zahnrad":
+            pl, _, _ = _d3_gear_poly(int(g("zaehne", 20)), g("modul", 1.5), g("bohrung", 0))
+            s = _d3_extrude(pl, g("h", 6))
+        else:
+            if len(pts) < 3:
+                raise ValueError(f"Zeile {no}: polygon braucht mindestens 3 Punkte (x,y).")
+            s = _d3_extrude(Polygon(pts).buffer(0), g("h", 5))
+        rx, ry, rz = mods["dreh"]
+        for ang, ax in ((rx, [1, 0, 0]), (ry, [0, 1, 0]), (rz, [0, 0, 1])):
+            if ang:
+                s.apply_transform(trimesh.transformations.rotation_matrix(np.radians(ang), ax))
+        s.apply_translation(mods["at"])
+        if mods["kopie"]:
+            n, dx, dy, dz = mods["kopie"]
+            cps = []
+            for k in range(max(1, min(100, int(n)))):
+                q = s.copy()
+                q.apply_translation([dx * k, dy * k, dz * k])
+                cps.append(q)
+            s = cps[0]
+            for q in cps[1:]:
+                s = _d3_boolean(s, q, "add")
+        if model is None:
+            if how != "add":
+                raise ValueError(f"Zeile {no}: die erste Zeile muss etwas hinzufügen.")
+            model = s
+        elif how == "and":
+            a, b = _d3_to_mf(model), _d3_to_mf(s)
+            if a is None or b is None:
+                raise ValueError(f"Zeile {no}: Schnitt ging nicht.")
+            model = _d3_from_mf(a ^ b)
+        else:
+            model = _d3_boolean(model, s, how)
+    if model is None or len(model.faces) == 0:
+        raise ValueError("Am Ende ist nichts übrig.")
+    model.metadata["d3code"] = str(code)[:20000]
+    return model
+
+
+@app.get("/j/scan3d/code/hilfe")
+async def d3_code_help():
+    return JSONResponse({"hilfe": D3_CODE_HELP})
+
+
+@app.post("/j/scan3d/code")
+async def d3_code(request: Request):
+    """Code -> Modell. Mit id: dieses Modell ersetzen (Rückgängig bleibt), sonst neues Modell."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    code, sid = str(d.get("code") or ""), str(d.get("id") or "")
+    try:
+        m = await asyncio.to_thread(_d3_code_build, code)
+        if sid:
+            async with _d3_locks.setdefault(sid, asyncio.Lock()):
+                job = _d3_job(sid)
+                job["code"] = code
+                job.pop("tpl", None)
+                await asyncio.to_thread(_d3_commit, job, _d3_cleanup(m), "Code neu gebaut")
+                _scan_save(job)
+        else:
+            job = await asyncio.to_thread(_d3_new_job, m, str(d.get("name") or "Code-Modell")[:60], "neu", "Neu")
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Ging nicht: {str(exc)[:240]}"}, status_code=500)
+    emit("scan3d", _scan_public(job))
+    return JSONResponse(_d3_public(job))
+
+
+_D3_KI_SYS = ("Du bist ein Konstrukteur für 3D-Druck (FDM, 0,4-mm-Düse). Schreibe für die Beschreibung des Nutzers ein Modell in "
+              "dieser Bau-Sprache. Antworte NUR mit dem Code, ohne Erklärung, ohne ```.\n" + D3_CODE_HELP +
+              "\nRegeln: Boden liegt auf z = 0, druckbar ohne Stützen (Überhänge unter 45°, flache Unterseite), Wände mindestens 1,6 mm, "
+              "Löcher für Schrauben 0,2-0,4 mm größer, realistische Maße in mm. Höchstens 40 Zeilen.")
+
+
+async def _d3_ki(beschreibung: str) -> dict:
+    desc = " ".join(str(beschreibung or "").split())[:600]
+    if len(desc) < 3:
+        raise ValueError("Was soll ich entwerfen?")
+    last = ""
+    for _ in range(2):   # bei Fehler einmal mit Fehlermeldung nachbessern
+        msgs = [{"role": "system", "content": _D3_KI_SYS}, {"role": "user", "content": desc}]
+        if last:
+            msgs += [{"role": "user", "content": f"Dein Code hatte einen Fehler: {last}. Schreib ihn korrigiert neu."}]
+        r = await ai_chat(msgs, max_tokens=900, temperature=0.3, timeout=90)
+        code = _re.sub(r"^```\w*|```$", "", (r.get("text") or "").strip(), flags=_re.M).strip()
+        if not code:
+            raise ValueError("Keine KI erreichbar.")
+        try:
+            m = await asyncio.to_thread(_d3_code_build, code)
+        except ValueError as exc:
+            last = str(exc)
+            continue
+        name = desc[:1].upper() + desc[1:40]
+        m.metadata["d3hint"] = f"KI-Entwurf: {desc[:200]}"
+        job = await asyncio.to_thread(_d3_new_job, m, name, "neu", "KI-Entwurf")
+        return job
+    raise ValueError(f"Der Entwurf ging nicht ({last}). Beschreib es etwas genauer.")
+
+
+@app.post("/j/scan3d/ki")
+async def d3_ki(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    try:
+        job = await _d3_ki(str(d.get("beschreibung") or ""))
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+    emit("scan3d", _scan_public(job))
+    return JSONResponse(_d3_public(job))
+
+
+# ---------- Druckfehler-Hilfe ----------
+D3_PROBLEMS = [
+    {"key": "haftung", "name": "Löst sich vom Bett / Ecken heben sich (Warping)",
+     "words": r"lös\w* sich|haftet nicht|hält nicht|ecken (heben|biegen|wölben)|warp|verzieh|abgelöst|bett.*(los|ab)",
+     "tipps": ["Druckbett mit Spülmittel oder Isopropanol reinigen (Fingerfett!).", "Bett neu leveln: Papier knapp unter der Düse.",
+               "Haftrand (Brim) an, Bett 5 °C wärmer, erste Schicht langsamer.", "Bei ABS/ASA: Gehäuse, kein Luftzug."],
+     "set": {"haftrand": True, "bett": "+5"}},
+    {"key": "faeden", "name": "Fäden / Spinnweben (Stringing)", "words": r"fäden|faden|spinnweb|string|haare",
+     "tipps": ["Düse 5-10 °C kälter.", "Filament trocknen (PETG/TPU ziehen Wasser).", "Rückzug (Retraction) etwas länger."],
+     "set": {"temp": "-10"}},
+    {"key": "elefant", "name": "Unterste Schichten stehen über (Elefantenfuß)", "words": r"elefant|unten breiter|erste schicht.*breit|wulst unten",
+     "tipps": ["Bett etwas kälter und Düse minimal höher leveln.", "Elefantenfuß-Ausgleich 0,3 mm.", "Oder am Modell unten eine Fase (Optimieren → Fase)."],
+     "set": {"elefant": 0.3, "bett": "-5"}},
+    {"key": "unter", "name": "Lücken, dünne Wände (Unterextrusion)", "words": r"lücken|unterextru|zu wenig material|löchrig|dünne wände|bricht leicht",
+     "tipps": ["Düse auf Verstopfung prüfen (Cold Pull).", "Langsamer drucken, Düse 5 °C heißer.", "Filament-Durchmesser 1,75 mm prüfen, Spule hakt nicht?"],
+     "set": {"tempo": 80, "temp": "+5"}},
+    {"key": "ueber", "name": "Kleckse / zu viel Material (Überextrusion)", "words": r"klecks|überextru|zu viel material|blob|pickel",
+     "tipps": ["Düse 5 °C kälter.", "Extruder-Schritte (E-Steps) kalibrieren.", "Naht nach hinten legen."],
+     "set": {"temp": "-5", "naht": "rear"}},
+    {"key": "verschoben", "name": "Schichten verschoben (Layer Shift)", "words": r"verschoben|versetzt|layer shift|treppe seitlich",
+     "tipps": ["Riemen spannen, Riemenrad-Schrauben festziehen.", "Langsamer drucken.", "Nichts darf am Kopf/Kabel hängen bleiben."],
+     "set": {"tempo": 70}},
+    {"key": "trennen", "name": "Schichten halten nicht / brechen auseinander", "words": r"schichten (trennen|brechen|halten nicht)|bricht (an|zwischen) (den )?schicht|delamin",
+     "tipps": ["Düse 10 °C heißer, Lüfter weniger.", "Teil so hinlegen, dass die Last längs der Schichten geht (Form → Lage für Festigkeit).", "Mehr Wände (4)."],
+     "set": {"temp": "+10", "luefter": 50, "waende": 4}},
+    {"key": "ueberhang", "name": "Überhänge hängen durch / unsaubere Unterseite", "words": r"überh[aä]ng\w* (hängt|hängen|sieht|unsauber|hässlich)|durchhäng|unterseite (unsauber|hässlich)|brücke",
+     "tipps": ["Stützen an (Baum-Stützen sind leicht zu entfernen).", "Mehr Kühlung, langsamer.", "Beste Lage wählen oder Fasen statt Überhänge."],
+     "set": {"stuetzen": "auto", "stuetzen_art": "baum", "luefter": 100}},
+    {"key": "stuetzen", "name": "Stützen gehen schwer ab", "words": r"stützen (gehen|lassen sich) (schwer|nicht)|stütz\w* (kleben|fest)",
+     "tipps": ["Baum-Stützen nehmen.", "Stützen nur vom Druckbett aus.", "Spalt Stütze-Modell 0,2 mm lassen."],
+     "set": {"stuetzen_art": "baum"}},
+    {"key": "passt", "name": "Löcher zu klein / Teile passen nicht", "words": r"(loch|löcher) (zu klein|zu eng)|passt nicht (zusammen|rein)|zu eng|toleranz",
+     "tipps": ["Toleranztest drucken (Neu → Toleranztest), dann Spiel angeben.", "Löcher 0,2-0,4 mm größer zeichnen.",
+               "Elefantenfuß-Ausgleich an, Schrumpfung ausgleichen (ABS/ASA)."], "set": {"elefant": 0.2}},
+    {"key": "oben", "name": "Löcher/Lücken in der Oberseite (Pillowing)", "words": r"oberseite (löcher|lücken|offen)|deckel (löcher|offen)|pillow",
+     "tipps": ["Mehr obere Schichten, mehr Füllung.", "Kühlung voll an.", "Bügeln (Ironing) für glatte Oberseite."],
+     "set": {"fuellung": "+10", "luefter": 100, "buegeln": True}},
+    {"key": "wellen", "name": "Wellen/Echos an Kanten (Ghosting)", "words": r"wellen|ghost|echo|ringing|rippel",
+     "tipps": ["Langsamer drucken.", "Drucker fest auf stabilen Tisch, Riemen prüfen."], "set": {"tempo": 70}},
+    {"key": "verstopft", "name": "Düse verstopft / kommt nichts raus", "words": r"verstopf|kommt nichts|kein filament|klick\w* (am )?extruder",
+     "tipps": ["Cold Pull: Filament heiß rein, auf 90 °C abkühlen, ruckartig herausziehen.", "Düse wechseln (Ersatz kostet wenig).",
+               "Bei Holz-/CF-Filament größere Düse (0,6 mm)."], "set": {}},
+    {"key": "erste", "name": "Erste Schicht kratzt / zu dünn / Linien getrennt", "words": r"erste schicht|kratzt|linien (getrennt|einzeln)|düse zu (nah|tief|hoch)",
+     "tipps": ["Neu leveln (Papiertest an allen Ecken).", "Erste Schicht langsamer (20 mm/s), Bett sauber."], "set": {}},
+    {"key": "langsam", "name": "Druck dauert zu lange", "words": r"dauert zu lange|zu langsam|schneller drucken",
+     "tipps": ["Qualität „schnell“ (0,28 mm Schichten).", "Füllung 10 %, Muster Blitz.", "Größere Düse (0,6 mm)."],
+     "set": {"qualitaet": "schnell", "fuellung": 10, "muster": "lightning"}},
+]
+
+
+def _d3_problem_find(text: str) -> list[dict]:
+    t = (text or "").lower()
+    hits = [p for p in D3_PROBLEMS if _re.search(p["words"], t)]
+    if not hits:
+        hits = [p for p in D3_PROBLEMS if p["key"] == t.strip()]
+    return hits
+
+
+def _d3_problem_apply(p: dict) -> list[str]:
+    """Einstellungen für das Problem ändern (relativ +/-). Gibt lesbare Änderungen zurück."""
+    cur = _d3_settings()
+    mat = D3_MATERIALS[cur["material"]]
+    base = {"temp": cur["temp"] or mat["t"], "bett": cur["bett"] or mat["bed"], "fuellung": cur["fuellung"]}
+    changed = []
+    for k, v in (p.get("set") or {}).items():
+        if isinstance(v, str) and v[:1] in "+-" and v[1:].replace(".", "").isdigit():
+            nv = float(base.get(k, cur.get(k) or 0)) + float(v)
+            lim = {"temp": (mat["t"] - 20, mat["t"] + 20), "bett": (max(0, mat["bed"] - 15), mat["bed"] + 15), "fuellung": (0, 100)}.get(k)
+            cur[k] = int(max(lim[0], min(lim[1], nv)) if lim else nv)
+        else:
+            cur[k] = v
+        names = {"temp": "Düse", "bett": "Bett", "haftrand": "Haftrand", "elefant": "Elefantenfuß-Ausgleich", "tempo": "Tempo",
+                 "naht": "Naht", "luefter": "Lüfter", "waende": "Wände", "stuetzen": "Stützen", "stuetzen_art": "Stützen-Art",
+                 "fuellung": "Füllung", "buegeln": "Bügeln", "qualitaet": "Qualität", "muster": "Muster"}
+        unit = {"temp": " °C", "bett": " °C", "tempo": " %", "luefter": " %", "fuellung": " %", "elefant": " mm"}.get(k, "")
+        val = "an" if cur[k] is True else "aus" if cur[k] is False else f"{cur[k]}{unit}"
+        changed.append(f"{names.get(k, k)} {val}")
+    _kv_set("drucker3d", cur)
+    return changed
+
+
+@app.post("/j/scan3d/hilfe")
+async def d3_help(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    hits = _d3_problem_find(str(d.get("problem") or ""))
+    changed = []
+    if hits and d.get("anwenden"):
+        changed = _d3_problem_apply(hits[0])
+        try:
+            fact_add(f"3D-Druck-Problem „{hits[0]['name']}“ mit {_d3_settings()['material']}: Jarvis hat geändert: "
+                     + (", ".join(changed) or "nur Tipps"), "notiz", "3D-Designer", f"d3prob:{hits[0]['key']}", "ok", unique_ref=True)
+        except Exception:  # noqa: BLE001
+            pass
+    return JSONResponse({"treffer": [{k: p[k] for k in ("key", "name", "tipps")} for p in hits], "geaendert": changed,
+                         "alle": [{"key": p["key"], "name": p["name"]} for p in D3_PROBLEMS], "settings": _d3_settings()})
+
+
+# ---------- Material-Berater ----------
+_D3_NEEDS = {"draussen": r"draußen|aussen|außen|sonne|uv|wetter|garten|balkon", "hitze": r"hitze|heiß|warm|auto|motor|kochend|spülmaschine",
+             "flex": r"flexibel|biegsam|weich|gummi|elastisch|dicht", "fest": r"fest|stabil|steif|belast|stark|tragen",
+             "zaeh": r"zäh|bruch|schlag|fallen|robust|zahnrad|scharnier|clip", "leicht": r"einfach|leicht zu|anfänger|ohne gehäuse",
+             "schoen": r"schön|glanz|glänz|deko|figur|seide|optik", "holz": r"holz"}
+
+
+def _d3_material_advice(text: str) -> dict:
+    t = (text or "").lower()
+    need = [k for k, rx in _D3_NEEDS.items() if _re.search(rx, t)]
+    score = {}
+    for mat, i in D3_MATINFO.items():
+        s = 0.0
+        s += 3 * (i["draussen"] / 5) if "draussen" in need else 0
+        s += 3 * min(1, i["hitze"] / 95) if "hitze" in need else 0
+        s += 3 * (i["flex"] / 5) if "flex" in need else -i["flex"] * 0.3
+        s += 2 * (i["fest"] / 4) if "fest" in need else 0
+        s += 2 * (i["zaeh"] / 5) if "zaeh" in need else 0
+        s += 2 * (1 - i["schwer"] / 5) if "leicht" in need else (1 - i["schwer"] / 5) * 0.8
+        s += 2.5 if "schoen" in need and mat == "Silk-PLA" else 0
+        s += 3 if "holz" in need and mat == "Holz-PLA" else 0
+        score[mat] = s
+    order = sorted(score, key=lambda m: -score[m])
+    best = order[0] if need else "PLA+"
+    return {"bedarf": need, "empfehlung": best, "warum": D3_MATINFO[best]["text"], "alternativen": order[1:3] if need else ["PLA", "PETG"],
+            "tabelle": {m: {**{k: v for k, v in i.items() if k != "text"}, "text": i["text"], "duese": D3_MATERIALS[m]["t"],
+                            "bett_c": D3_MATERIALS[m]["bed"]} for m, i in D3_MATINFO.items()}}
+
+
+@app.get("/j/scan3d/material")
+async def d3_material(frage: str = ""):
+    return JSONResponse(_d3_material_advice(frage))
+
+
+# ---------- Druckanleitung, Nachbearbeitung, Paket ----------
+def _d3_guide(job: dict) -> str:
+    s = _d3_settings()
+    try:
+        c = _d3_check(job)
+    except Exception:  # noqa: BLE001
+        c = {}
+    sl = job.get("slice") or {}
+    mat = sl.get("material") or s["material"]
+    dm = c.get("dims") or job.get("dims_mm") or [0, 0, 0]
+    ov = c.get("overhang_pct", 0)
+    lh = float(s.get("schicht") or 0) or D3_QUALITY[s["qualitaet"]][0]
+    lines = [f"# {job.get('name') or 'Modell'}", "", f"Erstellt mit Jarvis 3D-Designer am {time.strftime('%d.%m.%Y')}.", ""]
+    if job.get("note"):
+        lines += [str(job["note"]), ""]
+    lines += ["## Maße", f"- {dm[0]:g} × {dm[1]:g} × {dm[2]:g} mm (B × T × H)"]
+    if c.get("volume_cm3"):
+        lines.append(f"- Volumen {c['volume_cm3']:g} cm³, voll gedruckt ca. {c.get('weight_full_g', 0):g} g")
+    lines += ["", "## Empfohlene Druck-Einstellungen",
+              f"- Material: **{mat}** (Düse {D3_MATERIALS[mat]['t']} °C, Bett {D3_MATERIALS[mat]['bed']} °C)",
+              f"- Schichthöhe: {lh:g} mm, Düse {s.get('duese', 0.4):g} mm",
+              f"- Füllung: {s['fuellung']} %" + (f" ({D3_PATTERNS.get(s.get('muster'), '')})" if s.get("muster") not in (None, "auto") else ""),
+              f"- Stützen: {'ja' if ov > 5 else 'nicht nötig'}" + (f" ({ov:g} % Überhang)" if ov > 5 else ""),
+              f"- Haftrand (Brim): {'empfohlen' if dm[2] > 2.5 * max(1, min(dm[0], dm[1])) or mat in ('ABS', 'ASA', 'Nylon') else 'nicht nötig'}",
+              "- Lage: so drucken, wie die Datei liegt (Unterseite flach auf dem Bett)."]
+    if sl:
+        lines += ["", "## Ergebnis Slicer", f"- Druckzeit {sl.get('time', '?')}, ca. {sl.get('gramm', '?')} g, ca. {sl.get('kosten_eur', '?')} €",
+                  f"- Drucker {sl.get('drucker', '')}"]
+        if sl.get("farbwechsel"):
+            lines.append("- Farbwechsel bei " + ", ".join(f"{z:g} mm" for z in sl["farbwechsel"]))
+    lines += ["", "## Nachbearbeitung"] + [f"- {t}" for t in D3_POST.get(mat, [])[:3] + D3_POST["*"][:3]]
+    lines += ["", "## Dateien", "- model.stl / model.3mf / model.obj: für jeden Slicer",
+              "- projekt.3mf: mit Einstellungen (PrusaSlicer, OrcaSlicer, Bambu Studio)", "- model.gcode: direkt für den Drucker (falls dabei)",
+              "", "## Für Printables / Thingiverse", f"Titel: {job.get('name') or 'Modell'}",
+              f"Beschreibung: {job.get('note') or 'Eigenes Modell.'} Gedruckt in {mat}, {lh:g} mm Schichten, {s['fuellung']} % Füllung"
+              + (", mit Stützen" if ov > 5 else ", ohne Stützen") + ".",
+              "Lizenz: bitte selbst wählen (z. B. CC BY 4.0)."]
+    return "\n".join(lines) + "\n"
+
+
+async def _d3_project3mf(job: dict) -> Path | None:
+    exe = _d3_slicer()
+    if not exe:
+        return None
+    p = SCAN_DIR / job["id"]
+    ini = p / "slice.ini"
+    ini.write_text(_d3_ini(_d3_settings()), encoding="utf-8")
+    out = p / "projekt.3mf"
+    pr = await asyncio.create_subprocess_exec(exe, "--export-3mf", "--load", str(ini), "--output", str(out), str(p / "model.stl"),
+                                              stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, cwd=str(p),
+                                              env={**os.environ, "HOME": str(p)})
+    try:
+        await asyncio.wait_for(pr.wait(), 300)
+    except asyncio.TimeoutError:
+        pr.kill()
+        return None
+    return out if out.exists() and out.stat().st_size > 100 else None
+
+
+@app.get("/j/scan3d/{sid}/anleitung")
+async def d3_guide(sid: str):
+    try:
+        job = _d3_job(sid)
+        txt = await asyncio.to_thread(_d3_guide, job)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=400)
+    return JSONResponse({"text": txt, "nachbearbeitung": D3_POST.get(_d3_settings()["material"], []) + D3_POST["*"]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/scan3d/{sid}/projekt3mf")
+async def d3_project(sid: str):
+    try:
+        job = _d3_job(sid)
+        out = await _d3_project3mf(job)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=400)
+    if not out:
+        return JSONResponse({"detail": "Slicer fehlt oder Export ging nicht. Nimm die normale 3MF."}, status_code=400)
+    safe = _re.sub(r"[^\w\-. ]", "_", job.get("name") or "modell").strip() or "modell"
+    return FileResponse(out, media_type="model/3mf", filename=f"{safe}-projekt.3mf")
+
+
+@app.get("/j/scan3d/{sid}/paket")
+async def d3_package(sid: str):
+    """ZIP mit STL, 3MF, OBJ, Projekt-3MF (mit Einstellungen), G-Code (falls da), Bild und LIESMICH.md."""
+    import zipfile  # noqa: PLC0415
+    try:
+        job = _d3_job(sid)
+        guide = await asyncio.to_thread(_d3_guide, job)
+        proj = await _d3_project3mf(job)
+        m = await asyncio.to_thread(_d3_load, job)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:200]}, status_code=400)
+    p = SCAN_DIR / sid
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("LIESMICH.md", guide)
+        for f in ("stl", "3mf", "gcode", "png"):
+            if (p / f"model.{f}").exists():
+                z.write(p / f"model.{f}", f"model.{f}")
+        z.writestr("model.obj", m.export(file_type="obj"))
+        if proj:
+            z.write(proj, "projekt.3mf")
+        if job.get("code"):
+            z.writestr("bauplan.txt", str(job["code"]))
+    safe = _re.sub(r"[^\w\-. ]", "_", job.get("name") or "modell").strip() or "modell"
+    asc = safe.encode("ascii", "replace").decode().replace("?", "_")
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f"attachment; filename=\"{asc}.zip\"; filename*=UTF-8''{_quote(safe)}.zip"})
+
+
+# ---------- per Sprache ----------
+_D3_CMD = _re.compile(_D3_CMD.pattern[:-1] + r"|fase|elefant|schraub|senk|mutter|einpress|ablauf|schrumpf|verdreh|verjüng|reihe|"
+                      r"festigkeit|zähne|zahnrad|scharnier|gehäuse|haken|clip|toleranz|lithophan|logo|wand|schicht|düse|bügel|"
+                      r"naht|lüfter|tempo|temperatur|farbwechsel|stütz|muster|paket|anleitung|platte)", _re.I)
+_D3_STRONG = _re.compile(_D3_STRONG.pattern + r"|\bzahnr[aä]d|\bscharnier|\belektronik-?gehäuse|\blithophan\w*|\btoleranztest|"
+                         r"\bkabelclip|\bwandhaken|\beinpressmutter|\bmutterfalle|\bsenkloch|\bschraubloch|\belefantenfuß|"
+                         r"\bschichtvorschau|\bdruckplatte|\bfarbwechsel|\bbaumstütz|\bbügeln\b|\bschichthöhe|\bdruckfehler|"
+                         r"\bwandstärke|\bnachbearbeit|\bdruckanleitung")
+_D3_EXTRA = {   # neue Sprach-Arten, die nicht über die alte Logik laufen
+    "ki": r"\b(entwirf|entwerf\w*|konstruier\w*|modellier\w*|designe)\b",
+    "material": r"\bwelche\w* (material|filament)|\bwas für (ein )?(material|filament)|\b(material|filament)\w* (für|empfiehl|empfehl)|"
+                r"\bempfiehl\w* .*\b(material|filament)",
+    "paket": r"\bpaket\b|\bzip\b|\b(printables|thingiverse|etsy)\b|\bzum hochladen\b",
+    "anleitung": r"\bdruckanleitung|\banleitung\b.*\b(druck|modell)|\bdokumentation\b|\bnachbearbeit\w*|\bschleifen\b.*\blackier",
+    "wand": r"\bwand(stärke|dicke)\w*|\bwände .*dick genug|\bdünne stellen|\bzu dünn\b",
+    "platte": r"\bdruckplatte\b|\b(alle|mehrere) modelle .*\b(platte|zusammen|gleichzeitig)",
+    "schichten": r"\bschichtvorschau|\bzeig\w* .*\bschichten\b|\bschicht für schicht\b",
+    "bild": r"\blithophan\w*|\blogo\b.*\b(3d|modell|druck|hochzieh|extrudier)|\bsvg\b|\baus (einem |dem )?(bild|foto)\b.*\b(modell|3d|druck)",
+}
+
+
+def _d3_set_parse(t: str) -> dict:
+    d: dict = {}
+    m = _re.search(r"schicht\w*\s*(?:höhe)?\s*(?:auf\s*|von\s*)?(0?\.\d+)", t) or _re.search(r"(0?\.\d+)\s*(?:mm|millimeter)?\s*schicht", t)
+    if m:
+        d["schicht"] = float(m.group(1))
+    m = _re.search(r"düse\w*\s*(?:auf\s*|ist\s*|von\s*)?(0?\.\d+|1\.0|1)\b", t) or _re.search(r"(0?\.\d+)\s*(?:mm|millimeter)?(?:er)?\s*düse", t)
+    if m:
+        d["duese"] = float(m.group(1))
+    m = _re.search(r"(?:düse|drucktemperatur|temperatur)\w*\s*(?:auf\s*)?(\d{3})\s*grad|(\d{3})\s*grad\s*(?:düse|drucken)", t)
+    if m:
+        d["temp"] = int(m.group(1) or m.group(2))
+    m = _re.search(r"bett\w*\s*(?:auf\s*)?(\d{2,3})\s*grad|(\d{2,3})\s*grad\s*bett", t)
+    if m:
+        d["bett"] = int(m.group(1) or m.group(2))
+    m = _re.search(r"(?:tempo|geschwindigkeit)\s*(?:auf\s*)?(\d+)\s*prozent|(\d+)\s*prozent\s*(?:tempo|geschwindigkeit)", t)
+    if m:
+        d["tempo"] = int(m.group(1) or m.group(2))
+    m = _re.search(r"lüfter\w*\s*(?:auf\s*)?(\d+)\s*prozent|(\d+)\s*prozent\s*lüfter", t)
+    if m:
+        d["luefter"] = int(m.group(1) or m.group(2))
+    elif _re.search(r"lüfter\w* (aus|ab)\b", t):
+        d["luefter"] = 0
+    m = _re.search(r"(\d+)\s*wände|wände\s*(?:auf\s*)?(\d+)", t)
+    if m:
+        d["waende"] = int(m.group(1) or m.group(2))
+    if _re.search(r"baum\s*-?stütz|organisch\w* stütz", t):
+        d.update(stuetzen="auto", stuetzen_art="baum")
+    if _re.search(r"\bbügel", t):
+        d["buegeln"] = not _re.search(r"bügel\w* (aus|nicht)|ohne bügeln|kein bügeln", t)
+    for k, rx in (("rear", r"naht\w* (nach )?hinten"), ("random", r"naht\w* zufällig"), ("nearest", r"naht\w* (am )?nächst"),
+                  ("aligned", r"naht\w* (in einer linie|ausgerichtet)")):
+        if _re.search(rx, t):
+            d["naht"] = k
+    for k, words in {"gyroid": "gyroid", "grid": "gitter", "cubic": "kubisch", "honeycomb": "wabe", "triangles": "dreieck",
+                     "lightning": "blitz", "rectilinear": "linien", "concentric": "konzentrisch"}.items():
+        if _re.search(rf"\b{words}\w*", t) and _re.search(r"muster|füllung|infill", t):
+            d["muster"] = k
+    m = _re.search(r"elefant\w*[- ]?(?:fuß)?\w*\s*(?:ausgleich\w*)?\s*(?:auf\s*)?(0?\.\d+)", t)
+    if m:
+        d["elefant"] = float(m.group(1))
+    if _re.search(r"farbwechsel|farbe wechseln|filament wechseln|andere farbe", t):
+        hs = [float(x) for x, _ in _re.findall(r"(\d+(?:\.\d+)?)\s*(mm|millimeter)", t)]
+        hs += [float(x) * 10 for x, _ in _re.findall(r"(\d+(?:\.\d+)?)\s*(cm|zentimeter)", t)]
+        d["farbwechsel"] = " ".join(f"{h:g}" for h in hs) if not _re.search(r"kein\w* farbwechsel|farbwechsel (aus|weg)", t) else ""
+    return d
+
+
+_d3_voice_parse_base = _d3_voice_parse
+
+
+def _d3_mm_near(t: str, words: str) -> float | None:
+    """Länge direkt vor oder nach einem Wort: „40 mm hoch“ oder „Höhe 40 mm“."""
+    m = _re.search(r"(\d+(?:\.\d+)?)\s*(mm|millimeter|cm|zentimeter)\s+(?:\w+\s+)?(?:" + words + r")", t) or \
+        _re.search(r"(?:" + words + r")\w*\s+(?:von\s+|auf\s+)?(\d+(?:\.\d+)?)\s*(mm|millimeter|cm|zentimeter)", t)
+    if not m:
+        return None
+    return float(m.group(1)) * (10 if m.group(2) in ("cm", "zentimeter") else 1)
+
+
+def _d3_voice_parse(raw: str, job: dict | None) -> tuple[str, dict]:  # noqa: F811 - neue Bearbeitungen zuerst
+    t0 = " ".join(str(raw or "").split())
+    t = _d3_nums(t0.lower())
+    has = lambda p: _re.search(p, t) is not None  # noqa: E731
+    side = next((s for s in ("vorne", "hinten", "links", "rechts", "unten") if has(rf"\b{s}\b|von {s}")), "")
+    if has(r"\bfase\b|\babschräg|elefantenfuß .*\b(modell|weg|unten)\b|\bkante\w* unten .*\bschräg"):
+        return "op", {"op": "fase", "mm": _d3_mm(t) or 0.6}
+    mm = _re.search(r"\bm\s?(2\.5|2|3|4|5|6|8)\b", t)
+    if has(r"einpressmutter|gewindeeinsatz|heat.?set|mutterfalle|mutter (rein|einsetz|versenk)|senkloch|schraubloch|loch für (eine )?schraube|senkkopf"):
+        typ = "einpress" if has(r"einpress|gewindeeinsatz|heat") else "mutter" if has(r"mutter") else "schraube"
+        d = {"op": "befestigung", "typ": typ, "groesse": "M" + (mm.group(1) if mm else "3")}
+        if side:
+            d["seite"] = side
+        return "op", d
+    if has(r"ablauf|abfluss\w*loch|entlüftungsloch"):
+        return "op", {"op": "ablauf", "durchmesser": _d3_mm(t) or 3}
+    if has(r"schrumpf"):
+        mat = next((m_ for m_ in D3_MATERIALS if has(rf"\b{_re.escape(m_.lower())}\b")), None)
+        return "op", {"op": "schrumpf", **({"material": mat} if mat else {})}
+    if has(r"\bverdreh\w*|\bverdrill\w*|\btwist"):
+        g = _re.search(r"(-?\d+(?:\.\d+)?)\s*grad", t)
+        return "op", {"op": "verformen", "art": "twist", "grad": float(g.group(1)) if g else 90}
+    if has(r"\bverjüng\w*|\boben (schmaler|spitzer|dünner)"):
+        pc = _re.search(r"(\d+)\s*prozent", t)
+        return "op", {"op": "verformen", "art": "taper", "prozent": float(pc.group(1)) if pc else 50}
+    if has(r"\breihe\b|\bnebeneinander\b") and has(r"\d+\s*(mal|stück|kopien)|\breihe\b"):
+        n = _re.search(r"(\d+)\s*(mal|stück|kopien|x)", t)
+        return "op", {"op": "reihe", "anzahl": int(n.group(1)) if n else 3, "abstand": _d3_mm(t, r"abstand") or 5,
+                      "achse": "y" if has(r"nach hinten|tiefe") else "z" if has(r"übereinander|stapel") else "x"}
+    if has(r"festigkeit|\bstabil\w* (hin)?leg|\bbelastbar"):
+        return "op", {"op": "festigkeit"}
+    tpl = (job or {}).get("tpl") or {}
+    if tpl and not _D3_NEWTPL.search(t):   # Vorlage nachträglich ändern: "mach 30 Zähne", "Spiel 0,3", "Gehäuse 40 mm hoch"
+        d: dict = {}
+        z = _re.search(r"(\d+)\s*zähne", t)
+        if z and tpl.get("vorlage") == "zahnrad":
+            d["zaehne"] = int(z.group(1))
+        mo = _re.search(r"modul\s*(\d+(?:\.\d+)?)", t)
+        if mo and tpl.get("vorlage") == "zahnrad":
+            d["modul"] = float(mo.group(1))
+        sp = _re.search(r"spiel\s*(?:von\s*|auf\s*)?(0?\.\d+)", t)
+        if sp and "spiel" in tpl:
+            d["spiel"] = float(sp.group(1))
+        bo = _re.search(r"(?:bohrung|achs\w*loch|loch)\s*(?:von\s*|auf\s*)?(\d+(?:\.\d+)?)\s*(?:mm|millimeter)?", t)
+        if bo and "bohrung" in tpl:
+            d["bohrung"] = float(bo.group(1))
+        if d:
+            return "op", {"op": "param", **d}
+    k, d = _d3_voice_parse_base(raw, job)
+    if k == "neu":   # neue Vorlagen: Zähne, Modul, Platine aus dem Satz
+        z = _re.search(r"(\d+)\s*zähne|zähne\w*\s*(\d+)", t)
+        if z:
+            d["zaehne"] = int(z.group(1) or z.group(2))
+        mo = _re.search(r"modul\s*(\d+(?:\.\d+)?)", t)
+        if mo:
+            d["modul"] = float(mo.group(1))
+        for key, words in (("raspizero", r"pi zero|raspberry zero"), ("raspi4", r"raspberry|raspi|\bpi\b"), ("arduino", r"arduino uno|\buno\b|arduino"),
+                           ("nano", r"\bnano\b"), ("esp32", r"esp32|esp 32|\besp\b"), ("wemos", r"wemos|d1 mini")):
+            if has(words):
+                d["platine"] = key
+                break
+        if d.get("vorlage") in _D3_BUILDERS:   # Maße für die neuen Vorlagen selbst lesen
+            for key in ("sx", "sy", "sz"):
+                d.pop(key, None)
+            v = d["vorlage"]
+            if v == "zahnrad":
+                h = _d3_mm_near(t, r"dick|hoch|stark|höhe")
+                dm = _d3_mm_near(t, r"durchmesser|groß|breit") or (None if z or h else _d3_mm(t))
+                if dm:
+                    d["sx"] = dm
+                if h:
+                    d["sz"] = h
+                b = _re.search(r"(?:bohrung|loch|achse)\D{0,12}(\d+(?:\.\d+)?)", t)
+                if b:
+                    d["bohrung"] = float(b.group(1))
+            elif v == "gehaeuse":
+                h = _d3_mm_near(t, r"hoch|höhe")
+                if h:
+                    d["sz"] = h
+            elif v == "scharnier":
+                ln = _d3_mm_near(t, r"lang|länge") or _d3_mm(t)
+                if ln:
+                    d["sx"] = ln
+            elif v == "kabelclip":
+                c = _d3_mm(t)
+                if c:
+                    d["sx"] = c
+            elif v == "toleranz":
+                c = _d3_mm(t)
+                if c:
+                    d["durchmesser"] = c
+            sp = _re.search(r"spiel\s*(?:von\s*)?(0?\.\d+)", t)
+            if sp:
+                d["spiel"] = float(sp.group(1))
+    return k, d
+
+
+_d3_voice_base = _d3_voice
+
+
+async def _d3_voice(text: str, dev: str) -> dict | None:  # noqa: F811 - neue Sprach-Arten zuerst
+    t = _d3_nums(" ".join(str(text or "").split()).lower())
+    now = time.time()
+    designer_open = bool(_d3_active.get("open")) and now - float(_d3_active.get("ts") or 0) < 6 * 3600
+    recent = now - float(_d3_active.get("vts") or 0) < 20 * 60
+    ctx3d = bool(_re.search(r"modell|3\s?d|designer|g[- ]?code|gcode|slice|drucker|druck\w*|filament", t)) or designer_open or recent
+    kind = next((k for k, rx in _D3_EXTRA.items() if _re.search(rx, t)), "")
+    if kind == "ki" and not _re.search(r"\b(mir|ein|eine|einen)\b", t):
+        kind = ""
+    if kind in ("material", "anleitung", "wand", "platte", "paket", "schichten") and not ctx3d:
+        kind = ""
+    prob = _d3_problem_find(t) if (ctx3d and _re.search(r"druck|filament|schicht|düse|bett|stütz|fäden|elefant|überh|verzieh|warp", t)) else []
+    if not kind and prob and not _re.search(r"\b(mach|erstell|schneid|dreh|bohr)\w*\b", t):
+        kind = "hilfe"
+    sets = _d3_set_parse(t) if (ctx3d or _re.search(r"schichthöhe|düse|bügeln|baumstütz|farbwechsel|lüfter|elefantenfuß", t)) else {}
+    if not kind and sets and not _re.search(r"g[- ]?code|slice|slicen|\b(erstell|mach)\w* .*\bdruck", t):
+        kind = "set2"
+    if not kind:
+        return await _d3_voice_base(text, dev)
+    _d3_active["vts"] = now
+    show_it = designer_open or kind in ("schichten", "bild")
+    job = _d3_voice_target()
+
+    def out(say, **cl):
+        if cl.get("id"):
+            _d3_active["id"] = cl["id"]
+        if not show_it:
+            cl["open"] = False
+            cl.pop("tab", None)
+        return {"handled": True, "say": say, "display": say, "d3": cl}
+    if kind == "ki":
+        t0 = " ".join(str(text).split())
+        desc = _re.sub(r"^.*?\b(entwirf|entwerf\w*|konstruier\w*|modellier\w*|designe)\b\s*(mir\s*)?", "", t0, flags=_re.I)
+        try:
+            nj = await _d3_ki(desc or t0)
+        except ValueError as exc:
+            return out(f"Das ging nicht: {exc}")
+        emit("scan3d", _scan_public(nj))
+        dm = nj["dims_mm"]
+        return out(f"Entwurf „{nj['name']}“ ist fertig, {dm[0]:g} mal {dm[1]:g} mal {dm[2]:g} Millimeter. Den Bauplan kannst du im Designer "
+                   "unter Bauen → Code ändern.", id=nj["id"], open=True, reload=True, tab="bau")
+    if kind == "hilfe":
+        p = prob[0]
+        changed = _d3_problem_apply(p)
+        try:
+            fact_add(f"3D-Druck-Problem „{p['name']}“ mit {_d3_settings()['material']}: Jarvis hat geändert: "
+                     + (", ".join(changed) or "nur Tipps"), "notiz", "3D-Designer", f"d3prob:{p['key']}", "ok", unique_ref=True)
+        except Exception:  # noqa: BLE001
+            pass
+        say = f"Das klingt nach: {p['name']}. " + " ".join(p["tipps"][:2])
+        say += (" Ich habe für den nächsten G-Code geändert: " + ", ".join(changed) + ".") if changed else ""
+        return out(say, id=job and job["id"], tab="hilfe")
+    if kind == "material":
+        a = _d3_material_advice(t)
+        return out(f"Ich empfehle {a['empfehlung']}: {a['warum']} Alternativen: {', '.join(a['alternativen'])}. "
+                   f"Sag „Nimm ab jetzt {a['empfehlung']}“, dann stelle ich es ein.", id=job and job["id"], tab="hilfe")
+    if kind == "set2":
+        cur = _d3_settings()
+        cur.update(sets)
+        _kv_set("drucker3d", cur)
+        s = _d3_settings()
+        names = {"schicht": ("Schichthöhe", " mm"), "duese": ("Düse", " mm"), "temp": ("Düse", " Grad"), "bett": ("Bett", " Grad"),
+                 "tempo": ("Tempo", " Prozent"), "luefter": ("Lüfter", " Prozent"), "waende": ("Wände", ""), "muster": ("Muster", ""),
+                 "buegeln": ("Bügeln", ""), "naht": ("Naht", ""), "elefant": ("Elefantenfuß-Ausgleich", " mm"),
+                 "farbwechsel": ("Farbwechsel bei", " mm"), "stuetzen_art": ("Stützen", ""), "stuetzen": ("Stützen", "")}
+        parts = []
+        for k in [k for k in sets if not (k == "stuetzen" and "stuetzen_art" in sets)]:
+            n_, u = names.get(k, (k, ""))
+            v = s.get(k)
+            v = "an" if v is True else "aus" if v is False else ("Baum" if v == "baum" else D3_PATTERNS.get(v, v) if k == "muster" else v)
+            v = f"{v:g}".replace(".", ",") if isinstance(v, float) else v
+            if k == "farbwechsel" and not v:
+                parts.append("kein Farbwechsel")
+                continue
+            parts.append(f"{n_} {v}{u}")
+        return out("Gemerkt für den G-Code: " + ", ".join(dict.fromkeys(parts)) + ".", id=job and job["id"], tab="print")
+    if kind == "bild":
+        return out("Dafür brauche ich das Bild: Im 3D-Designer unter „Bauen“ → „Aus Bild“ das Foto oder Logo wählen.",
+                   id=job and job["id"], open=True, tab="bau")
+    if kind == "platte":
+        js = _d3_jobs()
+        ids = [j["id"] for j in js if not str(j.get("name") or "").startswith("Druckplatte")][:6]
+        try:
+            pj = await asyncio.to_thread(_d3_plate, ids)
+        except ValueError as exc:
+            return out(str(exc))
+        emit("scan3d", _scan_public(pj))
+        return out(f"Druckplatte mit {len(ids)} Modellen ist fertig: {pj.get('note', '')}. Sag „Mach den G-Code“.", id=pj["id"], open=True, reload=True)
+    if not job:
+        return out(f"Es gibt noch kein fertiges 3D-Modell, {USER_TITLE}.")
+    sid = job["id"]
+    if kind == "wand":
+        m = await asyncio.to_thread(_d3_load, job)
+        r = await asyncio.to_thread(_d3_wall_check, m, float(_d3_settings().get("duese") or 0.4))
+        if not r.get("ok"):
+            return out("Die Wandstärke konnte ich nicht messen (Modell nicht geschlossen? Sag „Reparieren“).", id=sid)
+        say = (f"Dünnste Stelle {r['min_mm']:g} Millimeter, meist {r['median_mm']:g}. "
+               + (f"{r['thin_pct']:g} Prozent sind dünner als {r['limit_mm']:g} Millimeter, das druckt schlecht. Sag „Mach es 1 mm dicker“."
+                  if r["thin_pct"] > 1 else "Alle Wände sind dick genug."))
+        return out(say, id=sid, tab="opt")
+    if kind == "anleitung":
+        txt = await asyncio.to_thread(_d3_guide, job)
+        post = D3_POST.get(_d3_settings()["material"], [])[:1] + D3_POST["*"][:2]
+        return out("Die Druckanleitung ist im Designer unter Hilfe. Kurz: " + " ".join(post), id=sid, tab="hilfe",
+                   guide=txt[:6000])
+    if kind == "paket":
+        nm = _re.sub(r"[^\w\-. äöüÄÖÜß]", "_", job.get("name") or "modell")
+        return out(f"Ich lade das Paket für „{job.get('name') or 'Modell'}“ herunter: STL, 3MF, Projekt mit Einstellungen, G-Code und Anleitung.",
+                   id=sid, dl={"url": f"/j/scan3d/{sid}/paket?v={int(now)}", "name": f"{nm}.zip"})
+    if kind == "schichten":
+        if not (SCAN_DIR / sid / "model.gcode").exists():
+            return out("Erst den G-Code erstellen, dann zeige ich die Schichten. Sag „Mach den G-Code“.", id=sid)
+        return out("Hier ist die Schichtvorschau. Mit dem Regler gehst du Schicht für Schicht.", id=sid, open=True, tab="print", layers=True)
+    return None
+
+
+_t_designer3d_desc = ("3D-Designer und Slicer: 3D-Modelle entwerfen, bearbeiten und drucken, auch ohne geöffneten Designer. aktion ist ein "
+                      "deutscher Befehl, z. B. 'welche modelle habe ich', 'neues zahnrad mit 30 zähnen', 'neues gehäuse für raspberry pi', "
+                      "'neues scharnier', 'neuer toleranztest', 'entwirf mir eine halterung für ein 20 mm rohr', 'mach 24 zähne', "
+                      "'fase unten 0.5 mm', 'schraubloch m3 von vorne', 'einpressmutter m3', 'ablauflöcher', 'schrumpfung ausgleichen', "
+                      "'verdreh es um 90 grad', '3 mal in einer reihe', 'lage für festigkeit', 'sind die wände dick genug', "
+                      "'schichthöhe 0.16', 'düse 0.6', 'baumstützen', 'bügeln an', 'muster gyroid', 'temperatur 215 grad', "
+                      "'farbwechsel bei 5 mm', 'zeig die schichtvorschau', 'der druck löst sich vom bett', 'welches material für draußen', "
+                      "'druckplatte mit allen modellen', 'mach ein paket für printables', 'druckanleitung', "
+                      "'dreh es um 90 grad', 'schneide es in der mitte mit zapfen', 'schreib Sven drauf', 'bohr ein 5 mm loch', "
+                      "'reparieren', 'zerlegen', 'prüfen', 'erstelle den g-code mit petg und stützen', 'lade den g-code herunter', 'rückgängig'.")
+if "designer3d" in TOOLS:
+    TOOLS["designer3d"]["desc"] = _t_designer3d_desc
+
+
 def _iso_ts(s: str) -> float | None:
     try:
         d = _dt.datetime.fromisoformat(str(s).strip().replace("Z", "+00:00"))
