@@ -842,7 +842,7 @@ Solange das eigene Zertifikat fehlt, nutzt Jarvis Let's Encrypt (nur wenn `JARVI
 
 ### Jarvis auf einem weiteren PC installieren (Installationsdatei)
 
-Für jeden weiteren Windows-PC (Windows 10/11, auch ARM). Keine Administratorrechte nötig, alles landet in `%USERPROFILE%\.openjarvis`.
+**Windows-PC:** Für jeden weiteren Windows-PC (Windows 10/11, auch ARM). Keine Administratorrechte nötig, alles landet in `%USERPROFILE%\.openjarvis`.
 
 1. Am neuen PC herunterladen: [jarvis-setup.exe](https://github.com/Kirakodo/Jarvis_AMP/releases/download/pc-client/jarvis-setup.exe)
 2. Doppelklick. Zeigt Windows „Der Computer wurde durch Windows geschützt“: **Weitere Informationen → Trotzdem ausführen**
@@ -865,7 +865,19 @@ Technik: `client/install-jarvis.ps1` (Python 3.12 aus dem offiziellen NuGet-Pake
 Pakete in `.openjarvis\venv` bzw. `tts\.venv`, Stand von GitHub mit `VERSION`), `client/uninstall-jarvis.ps1`,
 `client/installer/jarvis-setup.iss` (Inno Setup). Gebaut und auf echtem Windows getestet von
 `.github/workflows/pc-installer.yml`, bei jeder Änderung in `client/`. Handy: [jarvis.apk](https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk).
-Raspberry Pi/Linux (Fernsteuerung): siehe [Fernsteuerung](#fernsteuerung-wie-teamviewer).
+
+**Linux-PC** (Ubuntu, Debian, Mint, Raspberry Pi OS 64 Bit, Fedora, Arch; x64 und ARM):
+
+1. Terminal öffnen (Strg+Alt+T) und einfügen:
+   `curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/client/install-jarvis.sh | bash`
+2. Fehlen Python-Pakete, fragt es einmal nach deinem Linux-Passwort (sudo).
+3. Adresse und HUD-Passwort aus der AMP-Konsole eingeben, Fingerabdruck vergleichen, `j`.
+4. 7 Schritte wie unter Windows. Danach **Jarvis HUD** im Anwendungsmenü und auf dem Desktop.
+   Mit `… | bash -s -- --autostart` startet Jarvis zusätzlich mit dem Desktop.
+
+Das HUD öffnet sich als eigenes Fenster in Chromium, Chrome, Edge oder Brave (sonst im Standardbrowser).
+Entfernen: `~/.openjarvis/launcher/install-jarvis.sh --uninstall`. Technik: `client/install-jarvis.sh`, Starter `client/start-jarvis.sh`
+(startet HUD + Stimme, spielt bei kaputtem Update die Sicherung zurück). Nur Fernsteuerung eines Raspberry Pi: siehe [Fernsteuerung](#fernsteuerung-wie-teamviewer).
 
 ### PC (Spracherkennung lokal, nur Text zum Server)
 
