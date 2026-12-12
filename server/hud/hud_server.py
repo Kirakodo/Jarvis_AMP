@@ -17586,6 +17586,11 @@ def _hud_shared_clean(vals: dict) -> dict:
     wx = vals.get("wx")
     if isinstance(wx, dict):
         out["wx"] = {k: bool(wx[k]) for k in ("forecast", "radar", "warn") if isinstance(wx.get(k), bool)}
+    m = vals.get("model")
+    if isinstance(m, str) and (m == "" or _re.fullmatch(r"[\w.:/\-]{1,80}", m)):
+        out["model"] = m  # lokales Ollama-Modell fuer alle Geraete, "" = Server-Standard
+    if isinstance(vals.get("modelPicked"), bool):
+        out["modelPicked"] = vals["modelPicked"]
     return out
 
 
