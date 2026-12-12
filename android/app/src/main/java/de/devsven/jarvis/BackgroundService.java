@@ -109,14 +109,20 @@ public class BackgroundService extends Service {
 
     private Notification note() {
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("jarvis_bg", "Jarvis im Hintergrund", NotificationManager.IMPORTANCE_MIN));
+        // Nur verbunden = keine sichtbare Meldung (Kanal ab Werk stumm/aus, Dienst läuft trotzdem).
+        // Wachwort/Zuhören = sichtbare, leise Meldung mit „Zuhören beenden“.
+        try { nm.deleteNotificationChannel("jarvis_bg"); } catch (Exception ignored) {}
+        NotificationChannel still = new NotificationChannel("jarvis_still", "Jarvis verbunden (ausgeblendet)", NotificationManager.IMPORTANCE_NONE);
+        still.setShowBadge(false);
+        nm.createNotificationChannel(still);
+        nm.createNotificationChannel(new NotificationChannel("jarvis_aktiv", "Jarvis hört zu", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 1,
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 2,
                 new Intent(this, BackgroundService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         boolean listening = wake != null && wake.running();
         boolean notes = listening && wake.listening();
-        Notification.Builder b = new Notification.Builder(this, "jarvis_bg")
+        Notification.Builder b = new Notification.Builder(this, listening ? "jarvis_aktiv" : "jarvis_still")
                 .setSmallIcon(R.drawable.ic_stat_jarvis)
                 .setContentTitle(notes ? "Jarvis hört zu und schreibt mit" : listening ? "Jarvis hört auf das Wachwort" : "Jarvis ist verbunden")
                 .setContentText(notes ? "Display darf aus sein. Beenden: „Zuhören beenden“ sagen oder hier tippen"
