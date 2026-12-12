@@ -1543,6 +1543,12 @@ In der Konsole steht z. B. `OpenJarvis ist aktuell (a1b2c3d), nichts zu laden.` 
 Das erste Update nach dieser Änderung lädt OpenJarvis und Ollama noch einmal, weil noch kein Stand gemerkt ist.
 Antwortet GitHub nicht, lädt das Update sicherheitshalber wie früher alles.
 
+Mit jedem Update halten sich auch die Bausteine selbst aktuell: uv, Ollama, OpenJarvis, Piper, faster-whisper und
+die übrigen Python-Pakete, Node (neueste Version der Reihe 24, fest mit `JARVIS_NODE_VERSION`). Welche Versionen
+laufen, steht im HUD unter **Einstellungen → Updates → Bausteine**, oder per Sprache: „Welche Versionen laufen auf dem Server?“.
+Bewusst fest bleiben: lego v4 (v5 hat eine andere Befehlszeile), scrcpy (muss zum HUD passen), der Weltblick-Stand
+(`JARVIS_WELTBLICK_REF`) und TripoSR mit `transformers<4.50`.
+
 Alles einmal neu laden (z. B. wenn etwas kaputt ist):
 
 1. In AMP **File Manager** öffnen, `jarvis/data/settings.env` bearbeiten.

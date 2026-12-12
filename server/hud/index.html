@@ -6807,6 +6807,13 @@ async function checkUpdates(manual) {
     : `<span class="warn">Server: neue Version <b>${srv.latest}</b> verfügbar.</span> In AMP in der Instanz auf <b>Update</b> und dann <b>Restart</b> klicken.`);
   if (sa && sa.last) lines.push(`<span style="opacity:.7">Letztes Selbst-Update: ${sa.last.ok ? "erfolgreich" : "fehlgeschlagen"} (${escapeHtml(String(sa.last.sha || ""))}, ${new Date(sa.last.t * 1000).toLocaleString("de-DE")})</span>`);
   else if (u.mode === "pc" && !srv) lines.push("Server: Stand nicht abrufbar.");
+  const bs = sa && sa.bausteine;  // Versionen der Server-Bausteine (install.sh -> data/bausteine.json)
+  if (bs && Array.isArray(bs.bausteine) && bs.bausteine.length) {
+    const neu = (bs.neu || []).length ? `<div style="opacity:.8">Beim letzten Update neu: ${bs.neu.map(x => escapeHtml(String(x))).join(", ")}</div>` : "";
+    lines.push(`<details class="srv-bausteine"><summary>Bausteine (${bs.bausteine.length})</summary>${neu}`
+      + bs.bausteine.map(b => `<div>${escapeHtml(String(b.name))}: <b>${escapeHtml(String(b.version))}</b></div>`).join("")
+      + (bs.t ? `<div style="opacity:.6">Stand: ${new Date(bs.t * 1000).toLocaleString("de-DE")}</div>` : "") + `</details>`);
+  }
   $("#srv-upd-box").innerHTML = lines.join("<br>") || "Server: Stand nicht abrufbar.";
   // Handy/Tablet: die Oberflaeche kommt vom Server (App-Updates stehen in der Zeile darunter)
   $("#upd-box").innerHTML = dev.length ? dev.join("<br>") : "Diese Oberfläche kommt vom Server und ist immer auf dessen Stand.";

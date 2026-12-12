@@ -1693,9 +1693,19 @@ def _srv_request(sha: str, why: str) -> bool:
     return True
 
 
+def _bausteine() -> dict:
+    """Versionen der Server-Bausteine (Ollama, Piper, Node ...), schreibt install.sh bei jedem Update nach data/bausteine.json."""
+    try:
+        d = json.loads((DATA_DIR / "bausteine.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _srv_status_info() -> dict:
     return {"supported": _srv_supported(), "on": _srv_autoupdate_on(), "state": _srv_upd["state"], "why": _srv_upd["why"],
-            "last": _kv_get("srv_upd_last", None), "idle_min": int(SRV_UPDATE_IDLE // 60), "every_min": int(SRV_UPDATE_EVERY // 60)}
+            "last": _kv_get("srv_upd_last", None), "idle_min": int(SRV_UPDATE_IDLE // 60), "every_min": int(SRV_UPDATE_EVERY // 60),
+            "bausteine": _bausteine()}
 
 
 async def _srv_autoupdate_loop() -> None:
@@ -18988,6 +18998,7 @@ async def _t_einstellung(a, ctx):
 
 @_tool("server_update", "Updates des Jarvis-Servers (AMP-Instanz): Stand ansehen, jetzt aktualisieren oder das automatische "
        "Selbst-Update im Hintergrund an-/ausschalten. aktion = status | jetzt | an | aus. "
+       "'status' nennt auch die Versionen aller Bausteine (Ollama, Piper, Node, PyTorch, PrusaSlicer …) und was beim letzten Update neu kam. "
        "'jetzt' startet Jarvis für ein paar Minuten neu (vorher kurz Bescheid sagen).",
        {"aktion": ("text", True, "status, jetzt, an oder aus")}, "normal")
 async def _t_server_update(a, ctx):
@@ -19003,9 +19014,12 @@ async def _t_server_update(a, ctx):
         return await _srv_update_now()
     cur, latest = _current_version(), await _latest_version()
     info = _srv_status_info()
+    b = info.get("bausteine") or {}
     return {"installiert": cur[:7] or "unbekannt", "neuester": latest[:7] or "unbekannt",
             "update_da": bool(latest) and cur != latest, "selbst_update": "an" if info["on"] else "aus",
-            "möglich": info["supported"], "zustand": info["state"] or "bereit", "grund": info["why"], "zuletzt": info["last"]}
+            "möglich": info["supported"], "zustand": info["state"] or "bereit", "grund": info["why"], "zuletzt": info["last"],
+            "bausteine": {x.get("name"): x.get("version") for x in b.get("bausteine", [])} or "unbekannt (erst nach dem nächsten Update)",
+            "beim_letzten_update_neu": b.get("neu") or []}
 
 
 @_tool("app_update", "Update der Jarvis-Handy-App (Android): neueste Version nennen, das Update direkt in der App laden und "
@@ -35981,8 +35995,8 @@ async def _tk_weather(request: Request):
 
 _TK_PAGE = """<!doctype html><html lang="de" data-bs-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
 {css}<style>body{{background:#0b1220;padding:12px}} .jv-note{{font:13px system-ui;color:#9fb3c8;margin:0 0 10px}}
 .jv-note b{{color:#e6f1ff}} .jv-warn{{color:#ffcf70}}</style></head><body>
 <p class="jv-note"><b>{title}</b> · ThinkKira {ver} aus GitHub ({repo}) <span id="jv-env"></span></p>
