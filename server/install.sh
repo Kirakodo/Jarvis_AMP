@@ -67,6 +67,23 @@ aktuell() {  # aktuell <merk-datei> <neuer-stand>: 0 wenn schon installiert (und
   [[ "$ALLES_NEU" != "1" && -n "$2" && "$(cat "$1" 2>/dev/null)" == "$2" ]]
 }
 
+# uv selbst aktuell halten (bisher nur beim ersten Mal geladen). Neue uv-Versionen kennen neuere Python-Pakete
+# und Python-Versionen. Klappt der Download nicht, bleibt die alte Version.
+UV_TAG="$(gh_latest astral-sh/uv)"; UV_TAG="${UV_TAG#v}"
+UV_HAVE="$("$UV" --version 2>/dev/null | awk '{print $2}')"
+if [[ -n "$UV_TAG" && "$UV_TAG" != "$UV_HAVE" ]]; then
+  echo "  Neue uv-Version: $UV_TAG (bisher: ${UV_HAVE:-keine})"
+  rm -rf tools/uv.new && mkdir -p tools/uv.new
+  if dl "https://github.com/astral-sh/uv/releases/download/${UV_TAG}/uv-${UVARCH}-unknown-linux-gnu.tar.gz" uv.tgz \
+     && tar -xzf uv.tgz -C tools/uv.new --strip-components=1 && tools/uv.new/uv --version >/dev/null 2>&1; then
+    mv -f tools/uv.new/uv tools/uv.new/uvx tools/bin/ 2>/dev/null || mv -f tools/uv.new/uv tools/bin/
+    GELADEN+=("uv $UV_TAG")
+  else
+    echo "  Hinweis: uv $UV_TAG nicht geladen, die bisherige Version bleibt."
+  fi
+  rm -rf tools/uv.new uv.tgz
+fi
+
 echo "[2/10] OpenJarvis"
 OJ_SHA="$(gh_sha open-jarvis/OpenJarvis main)"
 if [[ -x openjarvis/.venv/bin/python ]] && aktuell openjarvis/.jarvis-ref "$OJ_SHA"; then
@@ -188,7 +205,12 @@ echo "[7/10] Weltblick (God's Eye View, Open Source)"
 # Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Stand fest (JARVIS_WELTBLICK_REF), damit ein Update nichts kaputt macht.
 WB_ON="$(setting JARVIS_WELTBLICK)"
 WB_REF="$(setting JARVIS_WELTBLICK_REF)"; WB_REF="${WB_REF:-8363bdbc68e56af8ea4197e8f1ba6c631b95dab5}"
-NODE_VER="v24.22.2"
+# Node: immer die neueste Version der Reihe 24 (Langzeit-Version, passt zum Weltblick). Fest: JARVIS_NODE_VERSION.
+NODE_VER="$(setting JARVIS_NODE_VERSION)"
+if [[ -z "$NODE_VER" ]]; then
+  NODE_VER="$(PY -c "import json,urllib.request; d=json.load(urllib.request.urlopen('https://nodejs.org/dist/index.json', timeout=20)); print(next(x['version'] for x in d if x['version'].startswith('v24.')))" 2>/dev/null || true)"
+fi
+NODE_VER="${NODE_VER:-v24.24.0}"
 wb_install() {
   local narch=x64; [[ $ARCH == arm64 ]] && narch=arm64
   if [[ "$(cat tools/node/version 2>/dev/null)" != "$NODE_VER" ]]; then
@@ -314,6 +336,36 @@ elif ! BUSY_WATCH="$R/slicer" busy "PrusaSlicer laden" bash "$R/app/server/slice
   rm -f slicer/ready
   echo "WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis laeuft trotzdem, im 3D-Designer gehen dann STL/3MF fuer den eigenen Slicer. Spaeter erneut 'Update' klicken."
 fi
+
+# Uebersicht der Bausteine fuer das HUD (Einstellungen > Updates, Werkzeug server_update)
+bv() { "$UV" pip show --python "$1" "$2" 2>/dev/null | awk '/^Version:/ {print $2}'; }
+B_UV="$("$UV" --version 2>/dev/null | awk '{print $2}')" \
+B_OJ="$(cut -c1-7 openjarvis/.jarvis-ref 2>/dev/null)" \
+B_OL="$(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1)" \
+B_PIPER="$(bv tts/.venv/bin/python piper-tts)" \
+B_FW="$(bv openjarvis/.venv/bin/python faster-whisper)" \
+B_TRIMESH="$(bv openjarvis/.venv/bin/python trimesh)" \
+B_MANIFOLD="$(bv openjarvis/.venv/bin/python manifold3d)" \
+B_TORCH="$( [[ -x scan3d/.venv/bin/python ]] && bv scan3d/.venv/bin/python torch)" \
+B_NODE="$(cat tools/node/version 2>/dev/null)" \
+B_LEGO="$(cat tools/lego/version 2>/dev/null)" \
+B_SCRCPY="$SCRCPY_VER" \
+B_COLMAP="$( [[ -f scan3d/pgm/ready ]] && ls scan3d/pgm/conda-meta 2>/dev/null | grep -oE '^colmap-[0-9.]+' | head -1 | cut -d- -f2)" \
+B_SLICER="$( [[ -f slicer/ready ]] && slicer/prusa-slicer --help 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" \
+B_NEU="$(IFS=,; echo "${GELADEN[*]:-}")" \
+PY - <<'PYEOF' || true
+import json, os, time
+names = [("UV", "uv (Python-Werkzeug)"), ("OJ", "OpenJarvis"), ("OL", "Ollama"), ("PIPER", "Piper (Stimme)"),
+         ("FW", "faster-whisper (Spracherkennung)"), ("NODE", "Node (Weltblick)"), ("TORCH", "PyTorch (3D-Scan)"),
+         ("TRIMESH", "trimesh (3D)"), ("MANIFOLD", "manifold3d (3D-Designer)"), ("COLMAP", "COLMAP (Photogrammetrie)"),
+         ("SLICER", "PrusaSlicer"), ("LEGO", "lego (Zertifikate)"), ("SCRCPY", "scrcpy (Android-Bildschirm)")]
+rows = [{"name": n, "version": os.environ.get("B_" + k, "").strip()} for k, n in names if os.environ.get("B_" + k, "").strip()]
+neu = [x.strip() for x in os.environ.get("B_NEU", "").split(",") if x.strip()]
+os.makedirs("data", exist_ok=True)
+with open("data/bausteine.json.neu", "w", encoding="utf-8") as f:
+    json.dump({"t": int(time.time()), "bausteine": rows, "neu": neu}, f, ensure_ascii=False)
+os.replace("data/bausteine.json.neu", "data/bausteine.json")
+PYEOF
 
 if (( ${#GELADEN[@]} )); then
   echo "Neu geladen: $(IFS=,; echo "${GELADEN[*]}" | sed 's/,/, /g'). Alles andere war schon aktuell."

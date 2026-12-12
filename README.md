@@ -204,6 +204,30 @@ andocken und maximieren. Oben im Fenster (Maus drüber):
 Einzelne Kamera im Fenster: **+ Fenster** in der Kachel oder „Zeig mir die Kamera Garten“. Alle Fenster teilen sich die
 Erkennung (immer eine Auswertung zur Zeit), bei vielen Kameras also „Sparsam“ wählen.
 
+## Handgesten vor der Kamera
+
+Jarvis erkennt Handgesten, wenn die Kamera des Geräts läuft (Google MediaPipe, Apache 2.0, läuft nur im Browser, es
+geht kein Bild raus). Anschalten: **Einstellungen → Dieses Gerät → Kamera → Handgesten erkennen**, oder per Sprache
+„Schalte Handgesten an“. Geste etwa eine knappe Sekunde halten.
+
+| Geste | Standard |
+|---|---|
+| ✋ Offene Hand | Stopp (Jarvis hört auf zu sprechen) |
+| 👍 / 👎 Daumen hoch/runter | offene Rückfrage mit Ja/Nein beantworten |
+| ☝️ Zeigefinger hoch | Zuhören (wie Mikrofon-Knopf) |
+| ✊ Faust, ✌️ Victory, 🤟 Rock-Hand | frei belegbar |
+
+Eigene Befehle: **Einstellungen → Alle Geräte → Handgesten** (Text, den Jarvis dann ausführt) oder per Sprache:
+„Wenn ich Victory zeige, mach das Licht im Wohnzimmer an“. Bibliothek und Modell (ca. 23 MB) lädt das HUD beim
+ersten Mal und behält sie.
+
+## Spracherkennung genauer machen
+
+**Einstellungen → Stimme und Mikrofon → Spracherkennung: Genauigkeit**: base (schnell, Standard), small, medium oder
+large-v3-turbo (am genauesten, braucht einen kräftigen Rechner). Das neue Modell lädt im Hintergrund, bis es fertig
+ist, erkennt das alte weiter. Gilt für das HUD, an das das Gerät spricht (am PC der PC, am Handy der Server).
+Per Sprache: „Stell die Spracherkennung auf genauer“.
+
 ## 3D-Scan (Objekt fotografieren, 3D-Modell für den Drucker)
 
 Knopf **3D-Scan** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Scanne dieses Objekt“ (startet gleich die Kamera).
@@ -1447,7 +1471,7 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | Zugang | Fehlversuche bis Sperre, Sperrdauer | 10, 15 Minuten |
 | Gehirn | Sprachmodell (Ollama, lädt beim Start automatisch) | `qwen3.5:4b` |
 | Gehirn | Agent | `orchestrator` |
-| Gehirn | Kontextlänge | 4096 |
+| Gehirn | Kontextlänge | 8192 (alter Wert 4096 wird automatisch angehoben) |
 | Gehirn | Spracherkennung am Handy | `base` |
 | Persönlichkeit | Name, Anrede, Sprache, Ton | J.A.R.V.I.S., Sir, Deutsch, britischer Butler |
 | Persönlichkeit | Eigener Systemprompt (ersetzt die vier oben) | leer |
@@ -1456,6 +1480,8 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | System | Verlauf je Gerät speichern, Log-Level, Repo-Zweig | An, Normal, `main` |
 
 **Sprachmodell:** Das Modell läuft immer auf dem Server (Ollama), nie auf dem Handy oder PC. Steht im AMP-Feld noch der alte Standard `qwen3.5:2b`, nimmt Jarvis automatisch `qwen3.5:4b` (behalten: `JARVIS_MODEL_KEEP=1` in `jarvis/data/settings.env`). `qwen3.5` versteht auch Bilder, darum dient es zugleich als Bild-Modell für Fotos und KI-Blick. Im HUD unter **Einstellungen → Alle Geräte → KI-Modell** gilt die Wahl für alle Geräte; „Server-Standard“ folgt dem Modell, mit dem der Server startet.
+
+**Modell-Updates:** Unter **Einstellungen → Alle Geräte → KI-Modell → Modell auf Updates prüfen** (oder „Prüfe das Modell auf Updates“) schaut Jarvis in der Ollama-Bibliothek nach einer neuen Version des Modells und nach Nachfolgern in gleicher Größe (z. B. `qwen3.5:4b` → `qwen3.6:4b`, `qwen4:4b`) und ob sie in RAM und Platte passen. „Aktualisieren“ lädt, testet (Antwort, Rechnen, Werkzeuge, Bild, Tempo) und stellt erst dann um (`JARVIS_MODEL` in `jarvis/data/settings.env`). Fällt ein Test durch, bleibt das bisherige Modell. Der Server prüft einmal am Tag selbst und meldet Neues (Push-Art Updates).
 
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
@@ -1548,6 +1574,12 @@ In der Konsole steht z. B. `OpenJarvis ist aktuell (a1b2c3d), nichts zu laden.` 
 
 Das erste Update nach dieser Änderung lädt OpenJarvis und Ollama noch einmal, weil noch kein Stand gemerkt ist.
 Antwortet GitHub nicht, lädt das Update sicherheitshalber wie früher alles.
+
+Mit jedem Update halten sich auch die Bausteine selbst aktuell: uv, Ollama, OpenJarvis, Piper, faster-whisper und
+die übrigen Python-Pakete, Node (neueste Version der Reihe 24, fest mit `JARVIS_NODE_VERSION`). Welche Versionen
+laufen, steht im HUD unter **Einstellungen → Updates → Bausteine**, oder per Sprache: „Welche Versionen laufen auf dem Server?“.
+Bewusst fest bleiben: lego v4 (v5 hat eine andere Befehlszeile), scrcpy (muss zum HUD passen), der Weltblick-Stand
+(`JARVIS_WELTBLICK_REF`) und TripoSR mit `transformers<4.50`.
 
 Alles einmal neu laden (z. B. wenn etwas kaputt ist):
 

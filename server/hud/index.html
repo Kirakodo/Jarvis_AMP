@@ -290,6 +290,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .cam-n { position: absolute; top: 4px; right: 5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-acc); font: 700 10px/16px var(--mono); }
   .cam-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   .cam-box canvas.vis-layer { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .gest-badge { position: absolute; right: 8px; bottom: 52px; z-index: 3; pointer-events: none; font: 600 12px var(--mono); color: var(--hi); background: rgba(var(--dk-rgb),.7); border: 1px solid rgba(var(--acc-rgb),.5); border-radius: 10px; padding: 5px 10px; transition: opacity .3s; }
+  .gest-badge.fire { border-color: var(--accent); box-shadow: 0 0 14px rgba(var(--acc-rgb),.55); }
+  .gest-list .row input { flex: 1; min-width: 0; }
   .cam-box.learning canvas.vis-layer { cursor: crosshair; }
   .cam-box:fullscreen { aspect-ratio: auto; border-radius: 0; border: none; }
   .cam-box:fullscreen video { object-fit: contain; }
@@ -2309,6 +2312,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-voice">Antworten vorlesen</label><input type="checkbox" class="switch" id="opt-voice"></div>
     <div class="row"><label for="opt-wake">Wachwort „Jarvis“ (Mikrofon hört dauerhaft, Erkennung lokal)</label><input type="checkbox" class="switch" id="opt-wake"></div>
     <div class="row"><label for="opt-autosend">Gesprochenes sofort senden</label><input type="checkbox" class="switch" id="opt-autosend"></div>
+    <div class="row" id="row-sttmodel" hidden><label for="opt-sttmodel">Spracherkennung: Genauigkeit</label><select id="opt-sttmodel"></select></div>
+    <p class="hint" id="stt-state" hidden></p>
     <button class="wide-btn" data-act="voice-lab"><svg class="i"><use href="#i-wave"/></svg> Stimme einstellen…</button>
     </section>
 
@@ -2359,6 +2364,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <p class="hint">Ist er aus oder nicht erlaubt, nimmt Jarvis die Stadt unter Alle Geräte → Wetter.</p>
     </section>
 
+    <section class="set-sec" data-scope="dev" data-sec="kamera">
+    <h3>Kamera</h3>
+    <div class="row"><label for="opt-gestures">Handgesten erkennen (wenn die Kamera dieses Geräts läuft)</label><input type="checkbox" class="switch" id="opt-gestures"></div>
+    <p class="hint">Offene Hand = Stopp, Daumen hoch/runter = Rückfrage Ja/Nein, Zeigefinger hoch = Zuhören. Geste kurz halten. Eigene Befehle für jede Geste unter Alle Geräte → Handgesten oder per Sprache, z. B. „Wenn ich Victory zeige, mach das Licht an“. Die Erkennung läuft nur auf diesem Gerät, es geht kein Bild raus.</p>
+    </section>
+
     <section class="set-sec" data-scope="dev" data-sec="updates">
     <h3>Updates dieses Geräts</h3>
     <div class="upd-box" id="upd-box">Prüfe …</div>
@@ -2386,6 +2397,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>KI-Modell</h3>
     <div class="row"><label for="opt-model">Lokales Modell (Ersatz, wenn keine externe KI antwortet)</label><select id="opt-model"></select></div>
     <p class="hint">Läuft auf dem Server, nicht auf deinen Geräten, und gilt für alle Geräte. Normalerweise antwortet die externe KI (z. B. Claude, Reihenfolge unter Verbindungen). „Server-Standard“ folgt dem Modell, mit dem der Server startet.</p>
+    <div class="row"><label for="opt-local-tools">Ohne externe KI arbeitet das lokale Modell mit Werkzeugen weiter (Home Assistant, Gedächtnis, Termine, Suche …)</label><input type="checkbox" class="switch" id="opt-local-tools"></div>
+    <div class="upd-box" id="mdl-box">Prüfe …</div>
+    <div id="mdl-acts"></div>
+    <button class="wide-btn" id="btn-mdl-check">Modell auf Updates prüfen</button>
+    <p class="hint">Vor jedem Umstellen testet Jarvis das neue Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Fällt ein Test durch, bleibt das bisherige. Einmal am Tag prüft der Server selbst und meldet Neues. Per Sprache: „Prüfe das Modell auf Updates“, „Aktualisiere das Modell“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wachwort">
@@ -2418,6 +2434,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-push-k-sonstiges">Melden: Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
     <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button></span></div>
     <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
+    </section>
+
+    <section class="set-sec" data-scope="all" data-sec="gesten">
+    <h3>Handgesten</h3>
+    <div class="gest-list" id="gest-list"><p class="hint">Lädt …</p></div>
+    <p class="hint">Leer = Standard. Der Text wird wie gesprochen an Jarvis geschickt, z. B. „Licht im Wohnzimmer an“ oder „Spiel meine Musik“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wetter">
@@ -3771,7 +3793,7 @@ $("#btn-reset-layout").onclick = () => { jConfirm("Alle Kacheln zurück an ihren
   const keep = { custom: layout.custom || [], look: layout.look, tcfg: layout.tcfg }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
 
 /* ================= Einstellungen ================= */
-const openDrawer = on => document.body.classList.toggle("drawer-open", on);
+const openDrawer = on => { document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") MDL.load(); };
 $("#btn-settings").onclick = () => openDrawer(true);
 $("#btn-close-settings").onclick = $("#drawer-bg").onclick = () => openDrawer(false);
 document.addEventListener("keydown", e => { if (e.key === "Escape") { openDrawer(false); setEditing(false); if (document.body.classList.contains("lab-open")) openLab(false); } });
@@ -3836,6 +3858,7 @@ async function checkHealth() {
 }
 setInterval(checkHealth, 8000);
 
+let serverMain = "";
 async function loadModels() {
   const sel = $("#opt-model");
   try {
@@ -3845,7 +3868,7 @@ async function loadModels() {
     // Nicht selbst gewaehlt (alte Geraete hatten automatisch das erste Modell gespeichert) -> Server-Standard,
     // damit ein neues Standard-Modell des Servers ueberall von selbst greift.
     if (settings.model && (!settings.modelPicked || !list.includes(settings.model))) { settings.model = ""; settings.modelPicked = false; saveSettings(); }
-    const main = j.main || list[0];
+    const main = j.main || list[0]; serverMain = main;
     sel.innerHTML = `<option value="">Server-Standard (${escapeHtml(main)})</option>` + list.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join(""); sel.value = settings.model || "";
   } catch { sel.innerHTML = `<option>${settings.model || "–"}</option>`; }
 }
@@ -5001,7 +5024,7 @@ async function send(text, opts = {}) {
     if (sys) msgs.unshift({ role: "system", content: sys });
     if (!settings.model && !$("#opt-model").options.length) await loadModels();  // leer = der Jarvis-Server nimmt sein Standard-Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
-      body: JSON.stringify({ model: (settings.model && !/(embed|bge-|minilm|rerank|whisper)/i.test(settings.model)) ? settings.model : undefined, stream: true, messages: msgs }) });
+      body: JSON.stringify({ model: (settings.model && !/(embed|bge-|minilm|rerank|whisper)/i.test(settings.model)) ? settings.model : (serverMain || undefined), stream: true, messages: msgs }) });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300) || ("HTTP " + res.status));
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "", raw = "";
     for (;;) {
@@ -6793,6 +6816,60 @@ new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"
 
 /* ================= Updates ================= */
 let updInfo = null;
+/* Sprachmodell: auf Updates prüfen und aktualisieren (Server testet vor dem Umstellen) */
+const MDL = (() => {
+  const gb = b => (b / 1e9).toFixed(1) + " GB";
+  let timer = null;
+  function show(j) {
+    const box = $("#mdl-box"), acts = $("#mdl-acts"); if (!box || !j) return;
+    const L = [`Aktiv: <b>${escapeHtml(j.modell || "?")}</b>` + (j.bild_modell === j.modell ? " (auch für Bilder)" : "")];
+    const p = j.pruefung, btns = [];
+    if (j.laeuft) L.push(`<span class="warn">${escapeHtml(j.schritt || "läuft")}${j.prozent != null ? " – " + j.prozent + " %" : ""}</span>`);
+    else if (p) {
+      if (p.fehler) L.push(`<span class="warn">${escapeHtml(p.fehler)}</span>`);
+      if (p.update) {
+        L.push(p.update.da ? `<span class="warn">Neue Version von ${escapeHtml(p.modell)} (${gb(p.update.groesse)})</span>` : `${escapeHtml(p.modell)} ist aktuell.`);
+        if (p.update.da) btns.push(`<button class="wide-btn" data-mdl-up="">${escapeHtml(p.modell)} aktualisieren</button>`);
+      }
+      for (const n of p.nachfolger || []) {
+        L.push(`<span class="${n.passt ? "warn" : ""}">Nachfolger <b>${escapeHtml(n.name)}</b>: ${escapeHtml(n.info)}</span>`);
+        if (n.passt) btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(n.name)}">Auf ${escapeHtml(n.name)} umsteigen (mit Test)</button>`);
+      }
+      if (!p.nachfolger?.length && !p.fehler) L.push("Kein neueres Modell in gleicher Größe gefunden.");
+      L.push(`<span style="opacity:.7">Geprüft: ${new Date(p.t * 1000).toLocaleString("de-DE")}</span>`);
+    }
+    const z = j.zuletzt;
+    if (z && !j.laeuft) L.push(`<span style="opacity:.7">Zuletzt: ${escapeHtml(z.meldung || "")}</span>` +
+      (z.test ? "<br>" + z.test.tests.map(t => `${t.ok ? "✓" : "✗"} ${escapeHtml(t.test)} (${escapeHtml(String(t.info || ""))})`).join(" · ") : ""));
+    box.innerHTML = L.join("<br>"); acts.innerHTML = j.laeuft ? "" : btns.join("");
+    clearTimeout(timer); if (j.laeuft) timer = setTimeout(load, 3000);
+  }
+  async function loadLocal() {
+    try { const j = await (await fetch("/j/assist", { cache: "no-store" })).json(); const c = $("#opt-local-tools"); if (c) c.checked = (j.settings || {}).local_tools !== false; } catch {}
+  }
+  document.addEventListener("change", async e => {
+    if (e.target.id !== "opt-local-tools") return;
+    try { const r = await jpost("/j/assist/settings", { local_tools: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "Lokales Modell nutzt Werkzeuge" : "Lokales Modell nur ohne Werkzeuge"); }
+    catch { toast("Konnte nicht speichern"); }
+  });
+  async function load() { loadLocal(); try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-box").textContent = "Nur mit Verbindung zum Server."; } catch {} }
+  async function check() {
+    $("#mdl-box").textContent = "Prüfe die Ollama-Bibliothek …";
+    try { const r = await fetch("/j/model/check", { method: "POST" }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); show(j); }
+    catch (e) { $("#mdl-box").textContent = "Prüfung ging nicht: " + e.message; }
+  }
+  async function up(ziel) {
+    try { const r = await fetch("/j/model/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ziel }) });
+      const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); toast("Modell: läuft im Hintergrund"); show(j); }
+    catch (e) { toast("Modell: " + e.message); }
+  }
+  document.addEventListener("click", e => {
+    if (e.target.closest("#btn-mdl-check")) check();
+    const b = e.target.closest("[data-mdl-up]"); if (b) up(b.dataset.mdlUp);
+  });
+  setTimeout(load, 2500);
+  return { load, check };
+})();
 async function checkUpdates(manual) {
   try {
     const r = await fetch("/update/status" + (manual ? "?force=1" : ""), { cache: "no-store" }); if (!r.ok) throw 0;
@@ -6809,6 +6886,13 @@ async function checkUpdates(manual) {
     : `<span class="warn">Server: neue Version <b>${srv.latest}</b> verfügbar.</span> In AMP in der Instanz auf <b>Update</b> und dann <b>Restart</b> klicken.`);
   if (sa && sa.last) lines.push(`<span style="opacity:.7">Letztes Selbst-Update: ${sa.last.ok ? "erfolgreich" : "fehlgeschlagen"} (${escapeHtml(String(sa.last.sha || ""))}, ${new Date(sa.last.t * 1000).toLocaleString("de-DE")})</span>`);
   else if (u.mode === "pc" && !srv) lines.push("Server: Stand nicht abrufbar.");
+  const bs = sa && sa.bausteine;  // Versionen der Server-Bausteine (install.sh -> data/bausteine.json)
+  if (bs && Array.isArray(bs.bausteine) && bs.bausteine.length) {
+    const neu = (bs.neu || []).length ? `<div style="opacity:.8">Beim letzten Update neu: ${bs.neu.map(x => escapeHtml(String(x))).join(", ")}</div>` : "";
+    lines.push(`<details class="srv-bausteine"><summary>Bausteine (${bs.bausteine.length})</summary>${neu}`
+      + bs.bausteine.map(b => `<div>${escapeHtml(String(b.name))}: <b>${escapeHtml(String(b.version))}</b></div>`).join("")
+      + (bs.t ? `<div style="opacity:.6">Stand: ${new Date(bs.t * 1000).toLocaleString("de-DE")}</div>` : "") + `</details>`);
+  }
   $("#srv-upd-box").innerHTML = lines.join("<br>") || "Server: Stand nicht abrufbar.";
   // Handy/Tablet: die Oberflaeche kommt vom Server (App-Updates stehen in der Zeile darunter)
   $("#upd-box").innerHTML = dev.length ? dev.join("<br>") : "Diese Oberfläche kommt vom Server und ist immer auf dessen Stand.";
@@ -16679,6 +16763,101 @@ const APPUPD = (() => {
   const uc = $("#btn-update-check"); if (uc) uc.addEventListener("click", () => check(true));
   return { check, voice, go, info: () => info };
 })();
+/* ================= Handgesten (MediaPipe Gesture Recognizer, läuft nur im Browser) =================
+   Geste ~0,7 s halten -> Aktion. Standard: offene Hand = Stopp, Daumen hoch/runter = Rückfrage Ja/Nein,
+   Zeigefinger hoch = Zuhören. Eigene Befehle (Text an Jarvis) je Geste liegen auf dem Server (/j/gesten). */
+const GEST = {
+  N: { Thumb_Up: "👍 Daumen hoch", Thumb_Down: "👎 Daumen runter", Open_Palm: "✋ Offene Hand", Closed_Fist: "✊ Faust",
+    Pointing_Up: "☝️ Zeigefinger hoch", Victory: "✌️ Victory", ILoveYou: "🤟 Rock-Hand" },
+  rec: null, loading: null, timer: 0, cur: "", since: 0, done: "", until: 0, cmds: {}, std: {}, names: {}, failed: 0,
+  video() { const v = document.getElementById("cam-video"); return v && !v.hidden && v.videoWidth && mediaKind !== "screen" ? v : null; },
+  async load() {
+    if (this.rec) return true;
+    if (!this.loading) this.loading = (async () => {
+      const mp = await import("/vision/mp/vision_bundle.mjs");
+      const fs = await mp.FilesetResolver.forVisionTasks("/vision/mp/wasm");
+      const opt = d => ({ baseOptions: { modelAssetPath: "/vision/mpm/gesture_recognizer.task", delegate: d }, runningMode: "VIDEO", numHands: 2 });
+      try { this.rec = await mp.GestureRecognizer.createFromOptions(fs, opt("GPU")); }
+      catch (e) { console.warn("[gesten] GPU geht nicht, nehme CPU", e); this.rec = await mp.GestureRecognizer.createFromOptions(fs, opt("CPU")); }
+    })().catch(e => { this.loading = null; throw e; });
+    try { await this.loading; return true; } catch (e) { console.warn("[gesten]", e); return false; }
+  },
+  async refresh() {
+    try { const j = await (await fetch("/j/gesten", { cache: "no-store" })).json(); this.cmds = j.befehle || {}; this.std = j.standard || {}; this.names = j.gesten || {}; this.renderSettings(); } catch {}
+  },
+  renderSettings() {
+    const box = document.getElementById("gest-list"); if (!box || !Object.keys(this.names).length) return;
+    box.innerHTML = Object.entries(this.names).map(([k, n]) => `<div class="row"><label for="opt-gest-${k}">${escapeHtml(this.N[k] || n)}</label>`
+      + `<input type="text" id="opt-gest-${k}" data-gest="${k}" maxlength="200" placeholder="${escapeHtml(this.std[k] || "nichts")}" value="${escapeHtml(this.cmds[k] || "")}"></div>`).join("");
+    box.querySelectorAll("input[data-gest]").forEach(el => el.onchange = async () => {
+      try { const x = await (await jpost("/j/gesten", { geste: el.dataset.gest, befehl: el.value.trim() })).json(); if (x.befehle) this.cmds = x.befehle; toast("Geste gespeichert"); }
+      catch { toast("Geste nicht gespeichert", "err"); }
+    });
+  },
+  badge(text, fire) {
+    const box = document.getElementById("cam-box"); if (!box) return;
+    let b = box.querySelector(".gest-badge");
+    if (!text) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement("div"); b.className = "gest-badge"; box.appendChild(b); }
+    b.textContent = text; b.classList.toggle("fire", !!fire);
+  },
+  start() { if (!this.timer && settings.gestures) this.tick(); },
+  stop() { clearTimeout(this.timer); this.timer = 0; this.cur = ""; this.badge(""); },
+  async tick() {
+    this.timer = 0;
+    if (!settings.gestures) return this.badge("");
+    const v = this.video();
+    if (v && !document.hidden) {
+      if (!this.rec && this.failed < 3 && !(await this.load())) { this.failed++; if (this.failed === 3) toast("Handgesten konnten nicht geladen werden"); }
+      if (this.rec) try { this.see(this.rec.recognizeForVideo(v, performance.now())); } catch (e) { console.warn("[gesten]", e); }
+    } else this.badge("");
+    this.timer = setTimeout(() => this.tick(), v && !document.hidden ? 150 : 1500);
+  },
+  see(r) {
+    let best = null;
+    for (const hand of r.gestures || []) { const g = hand[0]; if (g && g.categoryName !== "None" && g.score >= .65 && (!best || g.score > best.score)) best = g; }
+    const now = Date.now(), name = best ? best.categoryName : "";
+    if (name !== this.cur) { this.cur = name; this.since = now; if (!name) this.done = ""; }
+    if (!name) return this.badge("");
+    const held = now - this.since, ready = held >= 700 && name !== this.done && now > this.until;
+    this.badge(this.N[name] || name, false);
+    if (ready) { this.done = name; this.until = now + 2500; this.badge((this.N[name] || name) + " ✓", true); this.fire(name); }
+  },
+  fire(g) {
+    const cmd = (this.cmds[g] || "").trim(); sfx("confirm");
+    if (cmd) { toast(`${this.N[g] || g}: ${cmd}`); send(cmd); return; }
+    if (g === "Open_Palm") { if (isSpeaking() || abortCtl) { stopSpeaking(); if (abortCtl) CHATBG.stop(); toast("Gestoppt (Geste)"); } }
+    else if (g === "Thumb_Up" || g === "Thumb_Down") { if (CONFIRM.cur) CONFIRM.answer(g === "Thumb_Up"); }
+    else if (g === "Pointing_Up") { if (!(recorder && recorder.state === "recording")) toggleMic(); }
+  },
+};
+$("#opt-gestures").checked = !!settings.gestures;
+$("#opt-gestures").onchange = e => { settings.gestures = e.target.checked; saveSettings(); if (settings.gestures) { GEST.start(); if (!mediaStream) toast("Handgesten an. Sie wirken, sobald die Kamera dieses Geräts läuft."); } else GEST.stop(); };
+GEST.refresh(); GEST.start();
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "gesten") GEST.refresh(); }; }
+{ const _st = VISION.streamStarted.bind(VISION); VISION.streamStarted = function () { _st(); GEST.start(); }; }
+
+/* ================= Spracherkennung: Genauigkeit (faster-whisper-Modell des HUDs, an das dieses Gerät spricht) ================= */
+const STTM = {
+  async load(sel) {
+    try {
+      const j = await (await fetch("/stt/model", { cache: "no-store" })).json(); const s = $("#opt-sttmodel");
+      if (!s || !j.models) return;
+      if (!s.options.length) s.innerHTML = j.models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
+      if (!sel) s.value = j.loading || j.wanted || j.model; $("#row-sttmodel").hidden = false;
+      const h = $("#stt-state"), st = j.loading ? `Lädt ${j.loading} … (bis dahin erkennt ${j.model} weiter)` : j.error ? "Fehler: " + j.error : "";
+      h.hidden = !st; h.textContent = st;
+      if (j.loading) setTimeout(() => this.load(), 5000); else if (this.wasLoading) toast("Spracherkennung nutzt jetzt " + j.model);
+      this.wasLoading = !!j.loading;
+    } catch {}
+  },
+};
+$("#opt-sttmodel").onchange = async e => {
+  try { const r = await jpost("/stt/model", { model: e.target.value }); if (!r.ok) throw 0; toast("Spracherkennung wird umgestellt …"); STTM.load(true); }
+  catch { toast("Spracherkennung konnte nicht umgestellt werden", "err"); }
+};
+STTM.load();
+
 /* Werkzeug app_update (per Sprache) -> hier in der App ausführen */
 { const _cl2 = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl2(c); if (c && c.app_update) APPUPD.voice(c.app_update); }; }
 
