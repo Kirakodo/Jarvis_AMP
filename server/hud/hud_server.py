@@ -738,8 +738,8 @@ async def models() -> Response:
     except Exception:
         names = []
     main = os.environ.get("JARVIS_MODEL", "")
-    names.sort(key=lambda n: (n.split(":")[0] != main.split(":")[0], n))  # Hauptmodell zuerst
-    return JSONResponse({"models": names})
+    names.sort(key=lambda n: (n != main, n.split(":")[0] != main.split(":")[0], n))  # Hauptmodell zuerst
+    return JSONResponse({"models": names, "main": main})
 
 
 _NO_CHAT_RE = _re_mod.compile(r"(embed|bge-|minilm|e5-|gte-|arctic-embed|rerank|whisper)", _re_mod.I)
@@ -1918,7 +1918,7 @@ def _env(name: str, default: str) -> str:
 
 TIMEZONE = _env("JARVIS_TIMEZONE", "Europe/Berlin")
 USER_TITLE = _env("JARVIS_USER_TITLE", "Sir")
-LOCAL_MODEL = _env("JARVIS_MODEL", "qwen3.5:2b")
+LOCAL_MODEL = _env("JARVIS_MODEL", "qwen3.5:4b")
 
 
 def _tz(name: str = ""):
@@ -7561,7 +7561,7 @@ async def _gemini_file_text(raw: bytes, mime: str, prompt: str) -> str:
 
 
 _vision_default: dict = {"t": 0.0, "ok": False, "pull": None, "err": ""}
-_VISION_DEFAULT = os.environ.get("JARVIS_VISION_MODEL", "qwen2.5vl:3b").strip()
+_VISION_DEFAULT = os.environ.get("JARVIS_VISION_MODEL", LOCAL_MODEL).strip()
 if _VISION_DEFAULT.lower() in ("0", "aus", "none"):
     _VISION_DEFAULT = ""
 
@@ -7569,7 +7569,7 @@ if _VISION_DEFAULT.lower() in ("0", "aus", "none"):
 async def _vision_pull(model: str) -> None:
     """Standard-Bild-Modell einmal im Hintergrund in Ollama laden (Fortschritt in _vision_default['pull'] 0..100)."""
     _vision_default["pull"], _vision_default["err"] = 0, ""
-    event(f"Bild-Modell {model} wird geladen (einmalig, ca. 3 GB) …")
+    event(f"Bild-Modell {model} wird geladen (einmalig, kann dauern) …")
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, read=600.0)) as c:
             async with c.stream("POST", OLLAMA + "/api/pull", json={"model": model, "stream": True}) as r:
@@ -7593,7 +7593,7 @@ async def _vision_pull(model: str) -> None:
 
 
 async def _vision_model() -> str:
-    """Lokales Bild-Modell: im HUD eingetragen, sonst der Standard (JARVIS_VISION_MODEL, Standard qwen2.5vl:3b).
+    """Lokales Bild-Modell: im HUD eingetragen, sonst der Standard (JARVIS_VISION_MODEL, Standard: das Sprachmodell).
     Fehlt der Standard in Ollama, wird er einmal im Hintergrund geladen."""
     own = str(_secrets_load().get("vision_model") or "").strip()
     if own:

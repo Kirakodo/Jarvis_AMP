@@ -26,7 +26,13 @@ done < "$SETTINGS"
 
 # AMP-Einstellungen (leer oder nicht ersetzt -> Standardwert)
 opt() { local v="${!1:-}"; [[ -z "$v" || "$v" == "{{"* ]] && v="$2"; printf '%s' "$v"; }
-MODEL="$(opt JARVIS_MODEL qwen3.5:2b)"
+MODEL="$(opt JARVIS_MODEL qwen3.5:4b)"
+# Alter Standard (qwen3.5:2b, steht als Vorgabe im AMP-Feld) -> neuer Standard. Wer bewusst beim alten bleiben
+# will, setzt JARVIS_MODEL_KEEP=1 in jarvis/data/settings.env.
+if [[ "$MODEL" == "qwen3.5:2b" && "$(opt JARVIS_MODEL_KEEP 0)" != "1" ]]; then
+  echo "Sprachmodell: alter Standard qwen3.5:2b -> neuer Standard qwen3.5:4b (behalten: JARVIS_MODEL_KEEP=1)."
+  MODEL="qwen3.5:4b"
+fi
 AGENT="$(opt JARVIS_AGENT orchestrator)"
 HUD_PORT="$(opt JARVIS_HUD_PORT 8765)"
 export OLLAMA_CONTEXT_LENGTH="$(opt OLLAMA_CONTEXT_LENGTH 4096)"
@@ -277,8 +283,10 @@ if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -qx "$MODEL"; then
 fi
 # Zusaetzliche lokale Modelle (Suche nach Bedeutung, Fotos) im Hintergrund laden
 EXTRA="$(opt JARVIS_EXTRA_MODELS nomic-embed-text)"
-# Lokales Bild-Modell (Fotos, KI-Blick der Kamera): Standard qwen2.5vl:3b, 0 = keins
-export JARVIS_VISION_MODEL="$(opt JARVIS_VISION_MODEL qwen2.5vl:3b)"
+# Lokales Bild-Modell (Fotos, KI-Blick der Kamera), 0 = keins. Standard: das Sprachmodell selbst, wenn es
+# Bilder versteht (qwen3.5/3.6, gemma3/4) - spart ein zweites Modell. Sonst qwen2.5vl:3b.
+case "$MODEL" in qwen3.5*|qwen3.6*|gemma3:*|gemma4*) VDEF="$MODEL" ;; *) VDEF="qwen2.5vl:3b" ;; esac
+export JARVIS_VISION_MODEL="$(opt JARVIS_VISION_MODEL "$VDEF")"
 case "$JARVIS_VISION_MODEL" in ""|0|aus) export JARVIS_VISION_MODEL="" ;; *) case ",$EXTRA," in *",$JARVIS_VISION_MODEL,"*) ;; *) EXTRA="$EXTRA,$JARVIS_VISION_MODEL" ;; esac ;; esac
 for m in ${EXTRA//,/ }; do
   if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -q "^${m}\(:latest\)\?$"; then
