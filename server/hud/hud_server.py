@@ -39701,6 +39701,459 @@ async def _zz_update_ok_start() -> None:
         asyncio.create_task(_write_update_ok())
 
 
+
+# ---------------- Gerätediagnose (wie CCleaner, nur tiefer: bis BIOS/Firmware) ----------------
+# Sven (12.12.): Gerät, auf dem Jarvis läuft, tief prüfen (Hardware, BIOS/Firmware, Software, System), Fenster mit Diagnose,
+# jeden Punkt einzeln beheben. Die Prüfung selbst steckt in assets/jarvis_diag.py (läuft gleich auf Server, PC-Client und Pi).
+# Wege: Server -> direkt | PC -> pc_call("diag") bzw. am PC selbst /local/diag | Pi/Linux -> fern_host.py holt Aufträge ab
+# (/j/diag/host/poll, /j/diag/host/result) | Android -> die App prüft selbst (Brücke JarvisApp.diag*, api 12).
+# Jede Reparatur nennt vorher Gefahren/Risiken und Sicherung, ausgeführt wird erst nach Klick oder "Ja".
+import platform as _platform  # noqa: E402
+_DIAG_PATH = HERE / "assets" / "jarvis_diag.py"
+_diag_mod_c: list = [None, 0.0]
+_diag_cache: dict[str, dict] = {}        # geraet -> letzte Diagnose (für Sprache: "Behebe Punkt 3")
+_diag_hosts: dict[str, dict] = {}        # Pi/Linux-Geräte (fern_host.py): {name, art, os, seen}
+_diag_hjobs: dict[str, list] = {}        # hid -> [{jid, args}]
+_diag_hwait: dict[str, asyncio.Future] = {}
+_diag_hkick: dict[str, asyncio.Event] = {}
+DIAG_SELF = "hier" if IS_PC else "server"
+
+
+def _diag():
+    mt = _DIAG_PATH.stat().st_mtime
+    if _diag_mod_c[0] is None or mt != _diag_mod_c[1]:
+        import importlib.util as _iu  # noqa: PLC0415
+        spec = _iu.spec_from_file_location("jarvis_diag", _DIAG_PATH)
+        m = _iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m.PROGRESS = lambda t, p: emit("diag-prog", {"geraet": DIAG_SELF, "schritt": t, "p": p})
+        m.PLAN_EVENT = lambda plan: emit("diag-plan", {"geraet": DIAG_SELF, "plan": plan})
+        _diag_mod_c[:] = [m, mt]
+    return _diag_mod_c[0]
+
+
+def _diag_remember(geraet: str, r: dict) -> dict:
+    if isinstance(r, dict) and r.get("punkte"):
+        new = _diag_cache.get(geraet, {}).get("zeit") != r.get("zeit")
+        _diag_cache[geraet] = r
+        if new:
+            try:  # Gelerntes ins Gehirn: Zustand des Geräts (ersetzt den alten Stand, Verlauf bleibt über die Reparatur-Einträge)
+                bad = [p for p in r["punkte"] if p.get("status") in ("fehler", "warn")]
+                fact_add(f"Gerätediagnose von {r.get('titel') or geraet} ({r.get('os', '')}) am {time.strftime('%d.%m.%Y')}: {r.get('punktzahl')} von 100 Punkten. "
+                         + ("Probleme: " + "; ".join(f"{p['titel']}: {p.get('wert', '')}" for p in bad[:8]) if bad else "Keine Probleme.")
+                         + " Hardware: " + "; ".join(f"{p['titel']}: {p.get('wert', '')}" for p in r["punkte"] if p.get("bereich") in ("hardware", "firmware"))[:900],
+                         "fakt", "Gerätediagnose", f"diag:{geraet}:stand", "ok", unique_ref=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[diag] lernen: {exc}", flush=True)
+    elif isinstance(r, dict) and r.get("punkt") and geraet in _diag_cache:
+        pts = _diag_cache[geraet].get("punkte") or []
+        for i, p in enumerate(pts):
+            if p.get("id") == r["punkt"].get("id"):
+                pts[i] = r["punkt"]
+    return r
+
+
+def diag_geraete(dev: str = "") -> list[dict]:
+    """Geräte, die Jarvis prüfen kann: dieser Server, PCs mit offenem HUD, Pi/Linux mit Fernsteuerungs-Dienst."""
+    now = time.time()
+    names = _kv_get("device_names", {}) or {}
+    out = [] if IS_PC else [{"id": "server", "name": "Server" + (f" ({_platform.node()})" if _platform.node() else ""), "art": "server",
+                              "os": f"{_platform.system()} {_platform.release().split('-')[0]}", "online": True}]
+    for k, v in sorted(_devices.items(), key=lambda kv: -kv[1].get("seen", 0)):
+        if v.get("mode") == "pc" and now - v.get("seen", 0) < 30:
+            out.append({"id": f"pc:{k}", "name": names.get(k) or v.get("name") or "PC", "art": "pc", "os": "", "online": True, "hier": k == dev})
+    for hid, h in _diag_hosts.items():
+        if now - h.get("seen", 0) < 60:
+            out.append({"id": f"pi:{hid}", "name": h.get("name") or hid, "art": "pi" if h.get("art") == "pi" else "linux", "os": h.get("os", ""), "online": True})
+    return out
+
+
+async def diag_call(geraet: str, args: dict, dev: str = "?", timeout: float = 240) -> dict:
+    """Diagnose-Aktion auf einem Gerät ausführen (args wie jarvis_diag.handle)."""
+    geraet = geraet or "server"
+    if geraet in ("server", "hier"):
+        if IS_PC and geraet == "server":
+            raise ValueError("Den Server prüft Jarvis am Server selbst.")
+        r = await asyncio.to_thread(_diag().handle, args)
+    elif geraet.startswith("pc:"):
+        r = await pc_call(dev, "diag", args, timeout=timeout, target=geraet[3:])
+    elif geraet.startswith("pi:"):
+        hid = geraet[3:]
+        h = _diag_hosts.get(hid)
+        if not h or time.time() - h.get("seen", 0) > 60:
+            raise ValueError("Das Gerät ist gerade nicht erreichbar (Jarvis-Fernsteuerungs-Dienst läuft dort nicht).")
+        jid = _secrets.token_hex(8)
+        fut = asyncio.get_running_loop().create_future()
+        _diag_hwait[jid] = fut
+        _diag_hjobs.setdefault(hid, []).append({"jid": jid, "args": args})
+        _diag_hkick.setdefault(hid, asyncio.Event()).set()
+        try:
+            r = await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            raise ValueError("Das Gerät hat nicht rechtzeitig geantwortet.") from None
+        finally:
+            _diag_hwait.pop(jid, None)
+    else:
+        raise ValueError("Unbekanntes Gerät")
+    return _diag_remember(geraet, r if isinstance(r, dict) else {"fehler": "leere Antwort"})
+
+
+@app.get("/j/diag/geraete")
+async def diag_geraete_ep(request: Request):
+    return JSONResponse({"geraete": diag_geraete(_device_id(request))})
+
+
+@app.get("/j/diag")
+async def diag_get(request: Request, geraet: str = "server", scan: int = 0, tief: int = 0):
+    try:
+        r = await diag_call(geraet, {"aktion": "scan" if scan else "letzte", "tief": bool(tief)}, _device_id(request))
+    except (ValueError, RuntimeError) as exc:
+        r = {"fehler": str(exc)[:300]}
+    return JSONResponse(r)
+
+
+@app.post("/j/diag")
+async def diag_post(request: Request):
+    try:
+        a = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if not isinstance(a, dict):
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    geraet = str(a.pop("geraet", "") or "server")
+    a["lokal_oeffnen"] = False  # Links öffnet das Fenster selbst (am richtigen Gerät)
+    try:
+        r = await diag_call(geraet, a, _device_id(request))
+    except (ValueError, RuntimeError) as exc:
+        r = {"fehler": str(exc)[:300]}
+    if a.get("aktion") in ("beheben", "plan", "weiter"):
+        _diag_log(geraet, a, r)
+    return JSONResponse(r)
+
+
+def _diag_log(geraet: str, a: dict, r: dict) -> None:
+    """Jede Reparatur ins Gedächtnis (Verlauf): was, wo, Ergebnis."""
+    try:
+        if r.get("laeuft") or r.get("frage_endgueltig"):
+            return
+        name = a.get("fix") or a.get("aktion")
+        g = next((x["name"] for x in diag_geraete() if x["id"] == geraet), geraet)
+        fact_add(f"Gerätediagnose {time.strftime('%d.%m.%Y %H:%M')}: auf {g} „{a.get('punkt', '')}/{name}“ ausgeführt: "
+                 f"{(r.get('fehler') or r.get('meldung') or 'erledigt')[:300]}", "fakt", "Gerätediagnose", f"diag:{geraet}:{time.time():.0f}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[diag] merken: {exc}", flush=True)
+
+
+@app.post("/j/diag/suche")
+async def diag_suche(request: Request):
+    """Inoffizielle BIOS-Versionen suchen (nur Links + Warnung, nichts wird eingespielt)."""
+    try:
+        q = str((await request.json()).get("q") or "")[:200]
+    except Exception:  # noqa: BLE001
+        q = ""
+    if not q:
+        return JSONResponse({"fehler": "Suchbegriff fehlt"})
+    r = await web_search(f"Inoffizielle bzw. Community-modifizierte BIOS/UEFI-Versionen für: {q}. Welche Projekte/Foren bieten sie an "
+                         f"(z. B. Win-Raid-Forum, GitHub), was ändern sie, und wie vertrauenswürdig sind die Quellen?",
+                         "Antworte auf Deutsch in höchstens 6 kurzen Sätzen. Nenne die Quellen. Keine Anleitung zum Einspielen.")
+    if not r:
+        return JSONResponse({"fehler": "Websuche geht gerade nicht (keine KI mit Websuche eingerichtet)."})
+    return JSONResponse({"text": r.get("text", ""), "quellen": (r.get("sources") or [])[:8],
+                         "warnung": "Inoffizielle BIOS-Versionen sind nicht vom Hersteller geprüft. Das Gerät kann unbrauchbar werden, "
+                                    "Schadsoftware kann sich im BIOS einnisten (überlebt jede Neuinstallation), die Garantie erlischt. "
+                                    "Nur aus bekannten Quellen, Prüfsumme vergleichen, Notfall-Weg (BIOS-Flashback/Programmer) bereithalten."})
+
+
+@app.get("/j/diag/engine")
+async def diag_engine():
+    """Prüf-Modul für Pi/Linux-Geräte (fern_host.py lädt es, wenn die Version neuer ist)."""
+    return Response(_DIAG_PATH.read_bytes(), media_type="text/x-python")
+
+
+@app.get("/j/diag/host/poll")
+async def diag_host_poll(request: Request, id: str = "", name: str = "", art: str = "", os: str = ""):  # noqa: A002
+    if not _FERN_ID.match(id or ""):
+        return JSONResponse({"detail": "ID fehlt"}, status_code=400)
+    _diag_hosts[id] = {"name": name[:60] or id, "art": art[:20], "os": os[:40], "seen": time.time()}
+    end = time.time() + 25
+    while time.time() < end:
+        q = _diag_hjobs.get(id) or []
+        if q:
+            return JSONResponse(q.pop(0))
+        ev = _diag_hkick.setdefault(id, asyncio.Event())
+        ev.clear()
+        try:
+            await asyncio.wait_for(ev.wait(), max(0.5, end - time.time()))
+        except asyncio.TimeoutError:
+            break
+        if await request.is_disconnected():
+            break
+    _diag_hosts[id]["seen"] = time.time()
+    return JSONResponse({})
+
+
+@app.post("/j/diag/host/result")
+async def diag_host_result(request: Request):
+    body = await request.body()
+    if len(body) > 4_000_000:
+        return JSONResponse({"detail": "zu gross"}, status_code=413)
+    try:
+        d = _json.loads(body or b"{}")
+    except ValueError:
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    fut = _diag_hwait.get(str(d.get("jid", "")))
+    if fut and not fut.done():
+        fut.set_result(d.get("result") if isinstance(d.get("result"), dict) else {"fehler": "leere Antwort"})
+    return JSONResponse({"ok": True})
+
+
+@app.post("/local/diag")
+async def local_diag(request: Request):
+    """Am PC: Diagnose dieses PCs direkt (ohne Umweg über den Server)."""
+    if (err := _local_only(request)):
+        return err
+    try:
+        a = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    a.pop("geraet", None)
+    a["lokal_oeffnen"] = True
+    try:
+        r = await asyncio.to_thread(_diag().handle, a if isinstance(a, dict) else {})
+    except Exception as exc:  # noqa: BLE001
+        r = {"fehler": str(exc)[:300]}
+    return JSONResponse(r)
+
+
+_diag_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Gerätediagnose dieses PCs (vom Server/Handy aus)
+    if action == "diag":
+        try:
+            return _diag().handle({**(args or {}), "lokal_oeffnen": False})
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": str(exc)[:300]}
+    return _diag_prev_pc_do(action, args)
+
+
+@app.on_event("startup")
+async def _diag_startup():
+    """Nach einem Neustart: Reparatur-Plan an derselben Stelle fortsetzen (am PC und am Server)."""
+    async def later():
+        await asyncio.sleep(25)
+        try:
+            r = await asyncio.to_thread(_diag().resume_after_boot)
+            if r:
+                say = "Gerätediagnose: Ich habe nach dem Neustart weitergemacht. " + (r.get("meldung") or (r.get("plan") or {}).get("wartet") or "")
+                emit("diag-plan", {"geraet": DIAG_SELF, "plan": r.get("plan"), "meldung": say[:300]})
+                print(f"[diag] {say}", flush=True)
+                if not IS_PC:
+                    fact_add(say[:500], "fakt", "Gerätediagnose", f"diag:resume:{time.time():.0f}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[diag] Fortsetzen nach Neustart: {exc}", flush=True)
+    asyncio.create_task(later())
+
+
+# ---- per Sprache / ohne Fenster
+_DIAGG = "Gerätediagnose"
+
+
+def _diag_target(name: str, dev: str) -> str:
+    n = _pc_norm(name or "")
+    lst = diag_geraete(dev)
+    if not n or n in ("hier", "dieses gerat", "dieses geraet", "mein gerat", "mein geraet"):
+        me = next((x for x in lst if x.get("hier")), None)
+        return me["id"] if me else "server"
+    if _re.search(r"\b(server|amp)\b", n):
+        return "server"
+    if _re.search(r"\b(pi|raspberry|linux)\b", n):
+        x = next((x for x in lst if x["id"].startswith("pi:")), None)
+        if not x:
+            raise ValueError("Kein Raspberry Pi/Linux-Gerät mit Jarvis-Dienst erreichbar.")
+        return x["id"]
+    if _re.search(r"\b(handy|telefon|smartphone|tablet)\b", n):
+        raise ValueError("Das Handy prüft die Jarvis-App selbst: sag es am Handy, dann öffnet sich die Diagnose dort.")
+    for x in lst:
+        if _pc_norm(x["name"]) in n or n in _pc_norm(x["name"]):
+            return x["id"]
+    pcs = [x for x in lst if x["art"] == "pc"]
+    if _re.search(r"\b(pc|rechner|computer|laptop|notebook)\b", n):
+        if not pcs:
+            raise ValueError("Gerade ist kein PC mit Jarvis online.")
+        return next((x["id"] for x in pcs if x.get("hier")), pcs[0]["id"])
+    raise ValueError(f"„{name}“ finde ich nicht. Prüfen kann ich: " + ", ".join(x["name"] for x in lst) + ".")
+
+
+def _diag_summary(d: dict, name: str) -> str:
+    pts = d.get("punkte") or []
+    bad = [(i + 1, p) for i, p in enumerate(pts) if p.get("status") in ("fehler", "warn")]
+    c = d.get("zaehler") or {}
+    s = f"{name}: {d.get('punktzahl', '?')} von 100 Punkten. {c.get('fehler', 0)} Fehler, {c.get('warn', 0)} Warnungen."
+    if bad:
+        s += " Wichtig: " + "; ".join(f"Punkt {i}: {p['titel']} – {p.get('wert', '')}" for i, p in sorted(bad, key=lambda x: x[1]["status"] != "fehler")[:4]) + "."
+        s += " Sag zum Beispiel „Behebe Punkt " + str(bad[0][0]) + "“, dann sage ich dir vorher die Risiken."
+    else:
+        s += " Alles in Ordnung."
+    return s
+
+
+@_tool("diagnose", "Tiefe Gerätediagnose (Hardware, SMART, RAM, Temperaturen, Akku, Treiber, BIOS/Firmware, Updates, Autostart, Speicher, "
+                   "Datenmüll, Fehlerprotokolle, Dienste) für ein Gerät: PC, Server, Raspberry Pi. Ohne Fenster: liefert eine Zusammenfassung mit Punkt-Nummern.",
+       {"geraet": ("text", False, "z. B. 'PC', 'Server', 'Pi', leer = dieses Gerät"), "tief": ("text", False, "ja für Tiefenscan"),
+        "neu": ("text", False, "ja = neu prüfen statt letzter Diagnose")}, "lesen", group=_DIAGG)
+async def _t_diagnose(a, ctx):
+    g = _diag_target(a.get("geraet") or "", ctx.get("dev", "?"))
+    neu = str(a.get("neu") or "ja").lower() not in ("nein", "false", "0") or g not in _diag_cache
+    r = await diag_call(g, {"aktion": "scan" if neu else "letzte", "tief": str(a.get("tief") or "").lower() in ("ja", "true", "1")}, ctx.get("dev", "?"))
+    if r.get("fehler"):
+        raise ValueError(r["fehler"])
+    if r.get("laeuft"):
+        return {"meldung": "Die Prüfung läuft noch. Frag mich gleich nochmal nach dem Ergebnis."}
+    name = next((x["name"] for x in diag_geraete(ctx.get("dev", "")) if x["id"] == g), g)
+    return {"meldung": _diag_summary(r, name), "geraet": g}
+
+
+def _diag_pick(g: str, punkt: str, rep: str) -> tuple[dict, dict]:
+    d = _diag_cache.get(g)
+    if not d:
+        raise ValueError("Ich habe dieses Gerät noch nicht geprüft. Sag zuerst „Diagnose“.")
+    pts = d.get("punkte") or []
+    p = None
+    n = _pc_norm(str(punkt or ""))
+    m = _re.search(r"\d+", n)
+    if m and 1 <= int(m.group(0)) <= len(pts):
+        p = pts[int(m.group(0)) - 1]
+    if not p:
+        p = next((x for x in pts if n and (n in _pc_norm(x["titel"]) or n == x["id"])), None)
+    if not p:
+        raise ValueError(f"Punkt „{punkt}“ finde ich in der Diagnose nicht.")
+    fx = p.get("fixes") or []
+    if not fx:
+        raise ValueError(f"Für „{p['titel']}“ gibt es keine automatische Reparatur. {p.get('rat') or ''}".strip())
+    rn = _pc_norm(str(rep or ""))
+    f = None
+    if rn:
+        mm = _re.search(r"\d+", rn)
+        f = fx[int(mm.group(0)) - 1] if mm and 1 <= int(mm.group(0)) <= len(fx) else next((x for x in fx if rn in _pc_norm(x["name"])), None)
+    if not f:
+        order = {"gering": 0, "mittel": 1, "hoch": 2}
+        f = sorted(fx, key=lambda x: order.get(x.get("gefahr"), 1))[0]
+    return p, f
+
+
+def _diag_ask(a: dict) -> str:
+    try:
+        g = a.get("_g") or "server"
+        p, f = _diag_pick(g, a.get("punkt"), a.get("reparatur"))
+        gef = {"gering": "geringes", "mittel": "mittleres", "hoch": "HOHES"}.get(f.get("gefahr"), "mittleres")
+        return (f"„{f['name']}“ ({p['titel']}) ausführen? Das hat {gef} Risiko. Was passiert: {f.get('was')} Gefahren: {f.get('risiko')} "
+                f"Sicherung: {f.get('sicherung') or 'nicht nötig'}" + (" Das Gerät startet dafür neu, danach mache ich weiter." if f.get("neustart") else "")).rstrip(".")
+    except ValueError as exc:
+        return f"die Diagnose-Reparatur ausführen ({exc})"
+
+
+@_tool("diagnose_beheben", "Einen Punkt der Gerätediagnose beheben (nach Rückfrage mit Risiken). punkt = Nummer oder Name (z. B. 3, 'Datenmüll'), "
+                           "reparatur = optional Name/Nummer der Reparatur, sonst die mit dem geringsten Risiko. endgueltig = ja, wenn der Nutzer "
+                           "endgültiges Löschen bestätigt hat (passt nicht in den Papierkorb).",
+       {"punkt": ("text", True, ""), "reparatur": ("text", False, ""), "geraet": ("text", False, ""), "endgueltig": ("text", False, "")}, "kritisch", group=_DIAGG)
+async def _t_diagnose_beheben(a, ctx):
+    g = a.get("_g") or _diag_target(a.get("geraet") or "", ctx.get("dev", "?"))
+    p, f = _diag_pick(g, a.get("punkt"), a.get("reparatur"))
+    r = await diag_call(g, {"aktion": "beheben", "punkt": p["id"], "fix": f["id"], "bestaetigt": True,
+                            "endgueltig": str(a.get("endgueltig") or "").lower() in ("ja", "true", "1"), "lokal_oeffnen": False}, ctx.get("dev", "?"))
+    _diag_log(g, {"punkt": p["id"], "fix": f["id"]}, r)
+    if r.get("frage_endgueltig"):
+        return {"meldung": f"{r.get('grund')} Soll ich endgültig löschen? Dann sag „Ja, endgültig löschen“ für Punkt {a.get('punkt')}."}
+    if r.get("fehler"):
+        raise ValueError(r["fehler"])
+    if r.get("laeuft"):
+        return {"meldung": f"„{f['name']}“ läuft im Hintergrund. Ich sage Bescheid, wenn es fertig ist."}
+    if r.get("suche"):
+        return {"meldung": "Öffne die Diagnose, dort zeige ich die inoffiziellen Versionen mit Quellen und Warnungen.", "_client": {"diag": {"geraet": g, "punkt": p["id"]}}}
+    return {"meldung": (r.get("meldung") or "Erledigt.") + (" " + "; ".join(r.get("details") or [])[:400] if r.get("details") else "")}
+
+
+@_tool("diagnose_weiter", "Einen angefangenen Reparatur-Plan der Gerätediagnose fortsetzen (z. B. nach einem Neustart).",
+       {"geraet": ("text", False, "")}, "kritisch", group=_DIAGG)
+async def _t_diagnose_weiter(a, ctx):
+    g = _diag_target(a.get("geraet") or "", ctx.get("dev", "?"))
+    r = await diag_call(g, {"aktion": "weiter", "bestaetigt": True, "lokal_oeffnen": False}, ctx.get("dev", "?"))
+    if r.get("fehler"):
+        raise ValueError(r["fehler"])
+    return {"meldung": r.get("meldung") or (r.get("plan") or {}).get("wartet") or ("Läuft im Hintergrund weiter." if r.get("laeuft") else "Kein Plan offen.")}
+
+
+@_tool("diagnose_admin", "Admin-Helfer der Gerätediagnose am PC einrichten oder entfernen (einmal Windows-Abfrage, danach Admin-Reparaturen ohne Nachfrage).",
+       {"aktion": ("text", False, "einrichten oder entfernen")}, "kritisch", group=_DIAGG)
+async def _t_diagnose_admin(a, ctx):
+    g = _diag_target("pc", ctx.get("dev", "?"))
+    r = await diag_call(g, {"aktion": "admin_setup", "entfernen": "entfern" in str(a.get("aktion") or "")}, ctx.get("dev", "?"), timeout=180)
+    if r.get("fehler"):
+        raise ValueError(r["fehler"])
+    return {"meldung": r.get("meldung") or "Erledigt."}
+
+
+TOOLS["diagnose_beheben"]["ask"] = _diag_ask
+TOOLS["diagnose_weiter"]["ask"] = lambda a: "den angefangenen Reparatur-Plan der Gerätediagnose fortsetzen (kann einen Neustart auslösen)"
+TOOLS["diagnose_admin"]["ask"] = lambda a: ("den Admin-Helfer entfernen" if "entfern" in str(a.get("aktion") or "") else
+                                            "den Admin-Helfer am PC einrichten (einmal die Windows-Abfrage mit Ja bestätigen). Danach laufen Admin-Reparaturen der "
+                                            "Diagnose ohne Nachfrage. Risiko: Programme mit deinen Rechten können dann diese festen Reparaturen auslösen")
+_CLIENT_KEYS = (*_CLIENT_KEYS, "diag")
+
+_R_DIAG = _re.compile(r"\b(?:geräte?diagnose|systemdiagnose|diagnose|systemcheck|system-check|gerätecheck|tiefenscan|tiefen-scan)\b"
+                      r"|\b(?:prüf|scan|check|untersuch|durchsuch|analysier)\w*\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|pi|raspberry|bios|hardware)\b.*\b(?:fehler|probleme?|tief|gründlich|komplett|durch)\b"
+                      r"|\b(?:such|find)\w*\b.*\b(?:fehler|probleme?)\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|bios|hardware)\b", _re.I)
+_R_DIAG_FIX = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:behebe?|reparier\w*|repariere|fix\w*|räum\w*)\s+(?:bitte\s+)?(?:den\s+|die\s+|das\s+)?(?:punkt\s+)?(.+?)(?:\s+(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(pc|server|pi|rechner|laptop))?[\s.!?]*$", _re.I)
+_R_DIAG_GO = _re.compile(r"\b(?:mach|setz|führ)\w*\b.*\b(?:diagnose|reparatur\w*|plan)\b.*\b(?:weiter|fort)\w*\b|\bdiagnose\s+(?:weiter|fortsetzen)\b", _re.I)
+_R_DIAG_ADMIN = _re.compile(r"\badmin[- ]?helfer\b", _re.I)
+_R_DIAG_NOWIN = _re.compile(r"\bohne fenster\b|\bnur sagen\b|\bsag (?:mir )?nur\b|\bkurz zusammen\b", _re.I)
+
+_diag_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Gerätediagnose per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _diag_prev_phase2(text, dev)
+    t = (text or "").strip()
+    low = t.lower()
+    try:
+        if len(t) < 200 and _R_DIAG_ADMIN.search(low):
+            return await _tool_say(dev, "diagnose_admin", {"aktion": "entfernen" if "entfern" in low else "einrichten"}, "{meldung}")
+        if len(t) < 160 and _R_DIAG_GO.search(low):
+            return await _tool_say(dev, "diagnose_weiter", {}, "{meldung}")
+        m = _R_DIAG_FIX.match(t)
+        if m and len(t) < 160 and _diag_cache and (_re.search(r"\bpunkt\b|\b\d+\b", low) or any(
+                _pc_norm(m.group(1)) and _pc_norm(m.group(1)) in _pc_norm(p["titel"]) for d in _diag_cache.values() for p in d.get("punkte") or [])):
+            g = _diag_target(m.group(2) or "", dev)
+            args = {"punkt": m.group(1), "_g": g, "endgueltig": "ja" if "endgültig" in low else ""}
+            return await _tool_say(dev, "diagnose_beheben", args, "{meldung}")
+        if len(t) < 200 and _R_DIAG.search(low):
+            tm = _re.search(r"\b(server|pi|raspberry|linux|handy|telefon|tablet|laptop|rechner|computer|pc)\b", low)
+            tief = bool(_re.search(r"\btief|gründlich|komplett|bios|firmware", low))
+            if _R_DIAG_NOWIN.search(low):
+                return await _tool_say(dev, "diagnose", {"geraet": tm.group(1) if tm else "", "tief": "ja" if tief else ""}, "{meldung}")
+            g = ""
+            if tm and tm.group(1) not in ("handy", "telefon", "tablet"):
+                try:
+                    g = _diag_target(tm.group(1), dev)
+                except ValueError as exc:
+                    return {"handled": True, "say": str(exc), "display": str(exc)}
+            say = "Ich prüfe " + ({"server": "den Server"}.get(g, "das Gerät") if g else "dieses Gerät") + " gründlich. Das Ergebnis siehst du gleich im Fenster."
+            return {"handled": True, "say": say, "display": say, "diag": {"geraet": g, "scan": True, "tief": tief}}
+    except ValueError as exc:
+        return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[diag] Sprache: {exc}", flush=True)
+    return await _diag_prev_phase2(text, dev)
+
+
+# GET-Seiten der Diagnose vor die Weltblick-Auffangseite einsortieren (sonst 404)
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}

@@ -92,6 +92,11 @@ class Api:
         with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as r:
             return json.loads(r.read() or b"{}")
 
+    def raw(self, path: str, timeout: float = 60) -> bytes:
+        req = urllib.request.Request(self.base + path, headers=self.h)
+        with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as r:
+            return r.read()
+
 
 # ---------- Bildschirm ----------
 WAYLAND = bool(os.environ.get("WAYLAND_DISPLAY"))
@@ -376,11 +381,71 @@ def session(api: Api, sid: str, mon: int, want_w: int, q: int) -> None:
         st["stop"] = True
 
 
+# ---------- Gerätediagnose: Jarvis prüft dieses Gerät (SMART, Temperatur/Unterspannung, Bootloader, Updates …) ----------
+DIAG_DIR = CONF.parent / "jarvis-diag"
+_diag = {"mod": None, "t": 0.0}
+
+
+def diag_module(api: Api):
+    """Prüf-Modul vom Jarvis-Server holen (stündlich neu) und laden."""
+    f = DIAG_DIR / "jarvis_diag.py"
+    if _diag["mod"] is None or time.time() - _diag["t"] > 3600:
+        try:
+            code = api.raw("/j/diag/engine")
+            if code and b"def handle(" in code:
+                DIAG_DIR.mkdir(parents=True, exist_ok=True)
+                if not f.exists() or f.read_bytes() != code:
+                    f.write_bytes(code)
+                    _diag["mod"] = None
+        except Exception as exc:  # noqa: BLE001
+            log(f"Diagnose-Modul nicht geladen: {exc}")
+        _diag["t"] = time.time()
+    if _diag["mod"] is None and f.exists():
+        import importlib.util  # noqa: PLC0415
+        spec = importlib.util.spec_from_file_location("jarvis_diag", f)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _diag["mod"] = m
+    return _diag["mod"]
+
+
+def diag_loop(c: dict, name: str, art: str) -> None:
+    """Holt Diagnose-Aufträge vom Server ab (Long-Poll) und schickt die Ergebnisse zurück."""
+    api = Api(c)
+    time.sleep(5)
+    try:
+        m = diag_module(api)
+        if m:
+            r = m.resume_after_boot()  # Reparatur-Plan nach einem Neustart fortsetzen
+            if r:
+                log(f"Diagnose nach Neustart fortgesetzt: {r.get('meldung') or ''}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"Diagnose fortsetzen: {exc}")
+    while True:
+        try:
+            job = api.call("GET", "/j/diag/host/poll", {"id": c["id"], "name": name, "art": art, "os": f"{platform.system()} {platform.release()}"}, timeout=40)
+            if not job.get("jid"):
+                continue
+            m = diag_module(api)
+            if not m:
+                res = {"fehler": "Diagnose-Modul fehlt auf diesem Gerät"}
+            else:
+                args = dict(job.get("args") or {}, lokal_oeffnen=False)
+                res = m.handle(args)
+            api.call("POST", "/j/diag/host/result", body=json.dumps({"jid": job["jid"], "result": res}).encode(), timeout=60)
+        except urllib.error.HTTPError as exc:
+            time.sleep(300 if exc.code == 404 else 30)  # Server ohne Diagnose: selten fragen
+        except Exception as exc:  # noqa: BLE001
+            log(f"Diagnose: {exc}")
+            time.sleep(15)
+
+
 def main() -> None:
     c = load_conf()
     api = Api(c)
     pi = "raspberry" in model().lower()
     name = c.get("name") or (model() or socket.gethostname())
+    threading.Thread(target=diag_loop, args=(c, name, "pi" if pi else "linux"), daemon=True).start()
     log(f"Jarvis-Fernsteuerung für {name} ({'Wayland' if WAYLAND else 'X11'}) an {api.base}")
     while True:
         try:

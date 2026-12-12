@@ -1,0 +1,2414 @@
+"""Jarvis Gerätediagnose: prüft das Gerät, auf dem Jarvis läuft, bis hinunter zu BIOS/Firmware und behebt Punkt für Punkt.
+
+Läuft eigenständig (nur Standardbibliothek, psutil wenn da) auf:
+  * Windows-PC (PC-Client)   * Linux (AMP-Server, Linux-PC)   * Raspberry Pi (über server/fern/fern_host.py)
+Das Android-Handy prüft die App selbst (DeviceInfo/Diagnose.java), das Fenster sieht dasselbe Format.
+
+Regeln (Sven, 12.12.2026):
+  * Jede Reparatur nennt vorher: was passiert, Gefahren/Risiken, Sicherung, Rechte, Neustart. Ausgeführt wird erst nach Klick.
+  * Gelöscht wird in den Papierkorb. Passt etwas nicht hinein (zu groß), wird vorher gefragt, ob endgültig gelöscht wird.
+  * Registry/Einstellungen werden vor jeder Änderung gesichert (Reiter Sicherungen, rückgängig machen).
+  * Admin-Rechte: einmal "Admin-Helfer" einrichten (geplante Aufgabe mit höchsten Rechten), danach ohne Nachfrage.
+    Der Helfer führt nur die festen Reparaturen dieses Moduls aus (Liste ADMIN_OK), keine beliebigen Befehle.
+  * BIOS/UEFI-Updates nur über offizielle Wege (Windows Update, Dell/HP-Werkzeuge, fwupd/LVFS, rpi-eeprom).
+  * Reparaturen mit Neustart laufen über einen Plan, der nach dem Neustart an derselben Stelle weitermacht.
+
+Aufruf von außen: scan(tief), fix(punkt, fix, opts), plan_*(), backups(), restore(id), job(id), resume_after_boot().
+Kommandozeile: python jarvis_diag.py scan [--tief] | fix <punkt> <fix> | --admin-job <ordner>
+"""
+from __future__ import annotations
+
+import base64
+import datetime as _dt
+import glob
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+VERSION = 1
+IS_WIN = os.name == "nt"
+HOME = Path.home()
+BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
+PLAN_FILE = BASE / "plan.json"
+LAST_FILE = BASE / "letzte.json"
+BACKUP_DIR = BASE / "sicherungen"
+NOWIN = 0x08000000 if IS_WIN else 0
+ADMIN_TASK = "Jarvis Diagnose Admin"
+ADMIN_DIR = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "JarvisDiagnose" if IS_WIN else Path("/var/lib/jarvis-diagnose")
+
+try:
+    import psutil  # type: ignore
+except Exception:  # noqa: BLE001
+    psutil = None
+
+_lock = threading.RLock()
+_jobs: dict[str, dict] = {}
+PROGRESS = None  # optional: Funktion(schritt: str, prozent: int)
+
+
+# ====================================================================== Hilfen
+def _prog(text: str, p: int) -> None:
+    if PROGRESS:
+        try:
+            PROGRESS(text, p)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _run(cmd, timeout: float = 30, shell: bool = False, inp: str | None = None) -> tuple[int, str]:
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, shell=shell, input=inp.encode() if inp else None,
+                           creationflags=NOWIN)
+        out = (r.stdout or b"") + (b"\n" + r.stderr if r.stderr else b"")
+        for enc in ("utf-8", "cp850", "cp1252"):
+            try:
+                return r.returncode, out.decode(enc).strip()
+            except UnicodeDecodeError:
+                continue
+        return r.returncode, out.decode("utf-8", "replace").strip()
+    except FileNotFoundError:
+        return 127, "nicht installiert"
+    except subprocess.TimeoutExpired:
+        return 124, "Zeitüberschreitung"
+    except Exception as exc:  # noqa: BLE001
+        return 1, str(exc)
+
+
+def _ps(script: str, timeout: float = 60) -> tuple[int, str]:
+    """PowerShell-Skript ausführen (UTF-8-Ausgabe)."""
+    pre = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ProgressPreference='SilentlyContinue';$ErrorActionPreference='SilentlyContinue';"
+    enc = base64.b64encode((pre + script).encode("utf-16-le")).decode()
+    return _run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc], timeout)
+
+
+def _psj(script: str, timeout: float = 60):
+    code, out = _ps(script, timeout)
+    m = re.search(r"[\[{].*[\]}]", out, re.S)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(0))
+    except ValueError:
+        return None
+
+
+def _which(name: str) -> str:
+    return shutil.which(name) or ""
+
+
+def _is_admin() -> bool:
+    if IS_WIN:
+        try:
+            import ctypes  # noqa: PLC0415
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:  # noqa: BLE001
+            return False
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _sudo(cmd: list[str], timeout: float = 600) -> tuple[int, str]:
+    """Linux: als root ausführen (direkt, sonst sudo ohne Passwort)."""
+    if _is_admin():
+        return _run(cmd, timeout)
+    if _which("sudo"):
+        code, out = _run(["sudo", "-n", *cmd], timeout)
+        if code == 1 and "password" in out.lower():
+            return 126, "Braucht root-Rechte (sudo ohne Passwort ist hier nicht eingerichtet)."
+        return code, out
+    return 126, "Braucht root-Rechte."
+
+
+def _gb(n: float) -> str:
+    n = float(n or 0)
+    if n >= 1024 ** 3:
+        return f"{n / 1024 ** 3:.1f} GB".replace(".", ",")
+    if n >= 1024 ** 2:
+        return f"{n / 1024 ** 2:.0f} MB"
+    return f"{n / 1024:.0f} KB"
+
+
+def _date(s) -> _dt.datetime | None:
+    if not s:
+        return None
+    s = str(s)
+    m = re.search(r"/Date\((\d+)", s)
+    if m:
+        return _dt.datetime.fromtimestamp(int(m.group(1)) / 1000)
+    for f in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d", "%m/%d/%Y", "%d.%m.%Y", "%Y%m%d"):
+        try:
+            return _dt.datetime.strptime(s[:len(_dt.datetime.now().strftime(f))], f)
+        except ValueError:
+            continue
+    return None
+
+
+def _de(d: _dt.datetime | None) -> str:
+    return d.strftime("%d.%m.%Y") if d else "?"
+
+
+def _lst(x) -> list:
+    if x is None:
+        return []
+    return x if isinstance(x, list) else [x]
+
+
+def _dir_size(paths, limit_s: float = 6.0, older_days: float = 0) -> tuple[int, int]:
+    """Größe und Anzahl Dateien (bricht nach limit_s Sekunden ab)."""
+    total = cnt = 0
+    t0 = time.time()
+    cut = time.time() - older_days * 86400
+    for p in paths:
+        p = Path(p)
+        if not p.exists():
+            continue
+        if p.is_file():
+            try:
+                st = p.stat()
+                if not older_days or st.st_mtime < cut:
+                    total += st.st_size
+                    cnt += 1
+            except OSError:
+                pass
+            continue
+        for root, dirs, files in os.walk(p, onerror=lambda e: None):
+            for f in files:
+                try:
+                    st = os.lstat(os.path.join(root, f))
+                    if not older_days or st.st_mtime < cut:
+                        total += st.st_size
+                        cnt += 1
+                except OSError:
+                    pass
+            if time.time() - t0 > limit_s:
+                return total, cnt
+    return total, cnt
+
+
+def F(fid: str, name: str, gefahr: str, was: str, risiko: str, sicherung: str = "", **kw) -> dict:
+    """Eine Reparatur. gefahr: gering | mittel | hoch. kw: admin, neustart, dauer, endgueltig."""
+    return {"id": fid, "name": name, "gefahr": gefahr, "was": was, "risiko": risiko, "sicherung": sicherung, **kw}
+
+
+def P(pid: str, bereich: str, titel: str, status: str, wert: str = "", text: str = "", details=None, fixes=None, rat: str = "") -> dict:
+    """Ein Prüfpunkt. bereich: hardware | firmware | software | system. status: ok | info | warn | fehler."""
+    return {"id": pid, "bereich": bereich, "titel": titel, "status": status, "wert": wert, "text": text,
+            "details": [str(d) for d in (details or []) if d][:40], "fixes": fixes or [], "rat": rat}
+
+
+def _save(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _load(path: Path, default=None):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def _boot_time() -> float:
+    if psutil:
+        try:
+            return float(psutil.boot_time())
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        with open("/proc/uptime", encoding="ascii") as f:
+            return time.time() - float(f.read().split()[0])
+    except OSError:
+        return 0.0
+
+
+# ====================================================================== Papierkorb
+def _trash_capacity_win(drive: str) -> tuple[int, int, bool]:
+    """(Platz im Papierkorb gesamt, schon belegt, löscht sofort?) für ein Laufwerk, in Bytes."""
+    used = 0
+    try:
+        used = _dir_size([Path(drive + "\\$Recycle.Bin")], 4)[0]
+    except Exception:  # noqa: BLE001
+        pass
+    total = shutil.disk_usage(drive + "\\").total
+    cap, nuke = int(total * 0.05), False
+    try:
+        import winreg  # noqa: PLC0415
+        k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume")
+        caps = []
+        i = 0
+        while True:
+            try:
+                sub = winreg.EnumKey(k, i)
+            except OSError:
+                break
+            i += 1
+            try:
+                s = winreg.OpenKey(k, sub)
+                try:
+                    caps.append(int(winreg.QueryValueEx(s, "MaxCapacity")[0]) * 1024 * 1024)
+                except OSError:
+                    pass
+                try:
+                    nuke = nuke or bool(winreg.QueryValueEx(s, "NukeOnDelete")[0])
+                except OSError:
+                    pass
+            except OSError:
+                pass
+        if caps:
+            cap = min(caps)  # vorsichtig: kleinster Papierkorb zählt
+    except Exception:  # noqa: BLE001
+        pass
+    return cap, used, nuke
+
+
+def trash_check(paths: list[str]) -> dict:
+    """Passt das in den Papierkorb? {passt, groesse, platz, grund}"""
+    size = _dir_size(paths, 8)[0]
+    if IS_WIN:
+        drives = {os.path.splitdrive(os.path.abspath(p))[0].upper() for p in paths} or {"C:"}
+        for d in drives:
+            cap, used, nuke = _trash_capacity_win(d)
+            if nuke:
+                return {"passt": False, "groesse": size, "platz": 0, "grund": f"Der Papierkorb von {d} ist so eingestellt, dass er sofort löscht."}
+            free = max(0, cap - used)
+            if size > free:
+                return {"passt": False, "groesse": size, "platz": free,
+                        "grund": f"{_gb(size)} passen nicht in den Papierkorb von {d} (frei darin: {_gb(free)}). Windows würde sonst endgültig löschen."}
+        return {"passt": True, "groesse": size, "platz": None, "grund": ""}
+    try:
+        st = shutil.disk_usage(paths[0] if paths else str(HOME))
+        if size > st.total * 0.10:
+            return {"passt": False, "groesse": size, "platz": int(st.total * 0.10),
+                    "grund": f"{_gb(size)} sind mehr als 10 % des Laufwerks. Im Papierkorb wird dabei kein Platz frei."}
+    except OSError:
+        pass
+    return {"passt": True, "groesse": size, "platz": None, "grund": ""}
+
+
+def _win_recycle(paths: list[str]) -> tuple[int, list[str]]:
+    """In den Windows-Papierkorb (SHFileOperation mit FOF_ALLOWUNDO). Rückgabe: (Anzahl, Fehler)."""
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                    ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL), ("hNameMappings", ctypes.c_void_p),
+                    ("lpszProgressTitle", wintypes.LPCWSTR)]
+    flags = 0x0040 | 0x0010 | 0x0004 | 0x0400  # ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI
+    done, errs = 0, []
+
+    def one(batch):
+        op = SHFILEOPSTRUCTW(None, 3, "\0".join(batch) + "\0\0", None, flags, False, None, None)
+        return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    for i in range(0, len(paths), 150):
+        batch = [os.path.abspath(p) for p in paths[i:i + 150] if os.path.exists(p)]
+        if not batch:
+            continue
+        if one(batch) == 0:
+            done += len(batch)
+            continue
+        for p in batch:  # einzeln, damit gesperrte Dateien den Rest nicht aufhalten
+            if not os.path.exists(p):
+                done += 1
+            elif one([p]) == 0:
+                done += 1
+            else:
+                errs.append(p)
+    return done, errs
+
+
+def _lx_trash_dir(path: str) -> Path:
+    home_trash = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "Trash"
+    try:
+        if os.stat(path).st_dev == os.stat(HOME).st_dev:
+            return home_trash
+    except OSError:
+        return home_trash
+    top = path
+    while os.path.dirname(top) != top and os.stat(os.path.dirname(top)).st_dev == os.stat(path).st_dev:
+        top = os.path.dirname(top)
+    return Path(top) / f".Trash-{os.getuid()}"
+
+
+def _lx_recycle(paths: list[str]) -> tuple[int, list[str]]:
+    """Freedesktop-Papierkorb (wie Dateimanager): files/ + info/*.trashinfo, zurückholbar."""
+    from urllib.parse import quote  # noqa: PLC0415
+    done, errs = 0, []
+    for p in paths:
+        try:
+            if not os.path.lexists(p):
+                done += 1
+                continue
+            t = _lx_trash_dir(p)
+            (t / "files").mkdir(parents=True, exist_ok=True)
+            (t / "info").mkdir(parents=True, exist_ok=True)
+            base = os.path.basename(p.rstrip("/")) or "datei"
+            name, n = base, 1
+            while (t / "files" / name).exists() or (t / "info" / (name + ".trashinfo")).exists():
+                n += 1
+                name = f"{base}.{n}"
+            (t / "info" / (name + ".trashinfo")).write_text(
+                f"[Trash Info]\nPath={quote(os.path.abspath(p))}\nDeletionDate={_dt.datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}\n", encoding="utf-8")
+            shutil.move(p, t / "files" / name)
+            done += 1
+        except Exception:  # noqa: BLE001
+            errs.append(p)
+    return done, errs
+
+
+def recycle(paths: list[str], endgueltig: bool = False) -> dict:
+    """Löschen: Papierkorb. Passt es nicht hinein, nur mit endgueltig=True (vorher gefragt)."""
+    paths = [p for p in paths if p and os.path.lexists(p)]
+    if not paths:
+        return {"ok": True, "anzahl": 0, "groesse": 0}
+    chk = trash_check(paths)
+    if not chk["passt"] and not endgueltig:
+        return {"frage_endgueltig": True, "groesse": chk["groesse"], "grund": chk["grund"]}
+    sizes = {p: _dir_size([p], 1)[0] for p in paths} if len(paths) < 5000 else {}
+    if chk["passt"]:
+        done, errs = _win_recycle(paths) if IS_WIN else _lx_recycle(paths)
+    else:
+        done, errs = 0, []
+        for p in paths:
+            try:
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p)
+                else:
+                    os.remove(p)
+                done += 1
+            except OSError:
+                errs.append(p)
+    size = sum(v for k, v in sizes.items() if k not in errs) if sizes else chk["groesse"]
+    return {"ok": True, "anzahl": done, "fehler_dateien": errs[:20], "groesse": size, "papierkorb": chk["passt"]}
+
+
+# ====================================================================== Sicherungen (Registry, Einstellungen)
+def _backup_new(name: str, art: str, daten: dict) -> str:
+    bid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+    d = BACKUP_DIR / bid
+    d.mkdir(parents=True, exist_ok=True)
+    _save(d / "info.json", {"id": bid, "name": name, "art": art, "t": time.time(), "daten": daten, "zurueck": False})
+    return bid
+
+
+def _reg_export(key: str, bid_dir: Path, nr: int) -> str:
+    f = bid_dir / f"reg{nr}.reg"
+    code, out = _run(["reg", "export", key, str(f), "/y"], 30)
+    return str(f) if code == 0 and f.exists() else ""
+
+
+def backups() -> list[dict]:
+    out = []
+    if BACKUP_DIR.is_dir():
+        for d in sorted(BACKUP_DIR.iterdir(), reverse=True):
+            i = _load(d / "info.json")
+            if not i:
+                continue
+            size = _dir_size([d], 2)[0]
+            out.append({"id": i["id"], "name": i["name"], "art": i["art"], "wann": i["t"],
+                        "wann_text": _dt.datetime.fromtimestamp(i["t"]).strftime("%d.%m. %H:%M"), "groesse": _gb(size), "zurueck": i.get("zurueck", False)})
+    return out[:100]
+
+
+def restore(bid: str) -> dict:
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", bid or ""):
+        return {"fehler": "Unbekannte Sicherung"}
+    d = BACKUP_DIR / bid
+    i = _load(d / "info.json")
+    if not i:
+        return {"fehler": "Sicherung nicht gefunden"}
+    art, dat = i["art"], i.get("daten") or {}
+    if art == "registry":
+        bad = []
+        for f in sorted(d.glob("reg*.reg")):
+            hk = f.read_text(encoding="utf-16", errors="ignore")
+            if "HKEY_LOCAL_MACHINE" in hk and not _is_admin():
+                r = admin_call("reg_import", {"datei": str(f)})
+                if r.get("fehler"):
+                    bad.append(r["fehler"])
+                continue
+            code, out = _run(["reg", "import", str(f)], 30)
+            if code:
+                bad.append(out[:200])
+        if bad:
+            return {"fehler": "Zurückholen teilweise fehlgeschlagen: " + "; ".join(bad)[:300]}
+    elif art == "powerplan" and dat.get("guid"):
+        code, out = _run(["powercfg", "/setactive", dat["guid"]], 20)
+        if code:
+            return {"fehler": out[:200]}
+    elif art == "datei" and dat.get("ziel"):
+        src = d / "datei"
+        if src.exists():
+            shutil.copy2(src, dat["ziel"])
+    else:
+        return {"fehler": "Diese Sicherung lässt sich nicht automatisch zurückholen."}
+    i["zurueck"] = True
+    _save(d / "info.json", i)
+    return {"ok": True, "meldung": f"Zurückgeholt: {i['name']}"}
+
+
+# ====================================================================== Admin-Rechte (Windows): einmal einrichten, dann ohne Nachfrage
+# Feste Admin-Aktionen. Nur diese führt der Helper mit höchsten Rechten aus (Argumente werden geprüft).
+_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,80}$")
+
+
+def _arg_drive(a) -> str:
+    lw = str(a.get("lw", "C")).strip(":\\ ").upper()[:1]
+    if not re.fullmatch(r"[A-Z]", lw):
+        raise ValueError("Ungültiges Laufwerk")
+    return lw
+
+
+def _adm_svc_start(a):
+    out = []
+    for n in _lst(a.get("namen"))[:10]:
+        if not _NAME_RE.match(str(n)):
+            continue
+        code, o = _run(["sc.exe", "start", str(n)], 60)
+        out.append(f"{n}: {'gestartet' if code == 0 or 'RUNNING' in o or 'START_PENDING' in o or code == 1056 else o[-160:]}")
+    return {"ok": True, "meldung": "; ".join(out)}
+
+
+def _adm_chkdsk_scan(a):
+    lw = _arg_drive(a)
+    code, out = _run(["chkdsk", f"{lw}:", "/scan"], 3 * 3600)
+    ok = code == 0
+    return {"ok": ok, "meldung": ("Keine Fehler gefunden." if ok else "chkdsk meldet Probleme (Code %d)." % code), "ausgabe": out[-1500:]}
+
+
+def _adm_chkdsk_fix(a):
+    lw = _arg_drive(a)
+    # Antwort "J"/"Y" auf "beim nächsten Neustart prüfen?"
+    code, out = _run(f"echo J| chkdsk {lw}: /f /r /x", 120, shell=True)
+    if "Y/N" in out or "(Y" in out:
+        code, out = _run(f"echo Y| chkdsk {lw}: /f /r /x", 120, shell=True)
+    return {"ok": True, "meldung": "Die Prüfung läuft beim nächsten Neustart vor Windows.", "ausgabe": out[-800:]}
+
+
+def _adm_sfc(a):
+    c1, o1 = _run(["DISM.exe", "/Online", "/Cleanup-Image", "/RestoreHealth"], 3600)
+    c2, o2 = _run(["sfc.exe", "/scannow"], 3600)
+    o2 = o2.replace("\x00", "")
+    if re.search(r"keine Integrit|did not find any integrity", o2, re.I):
+        msg = "Systemdateien sind in Ordnung."
+    elif re.search(r"erfolgreich repariert|successfully repaired", o2, re.I):
+        msg = "Beschädigte Systemdateien wurden repariert."
+    elif re.search(r"konnte.*nicht|unable to fix", o2, re.I):
+        msg = "Einige Dateien ließen sich nicht reparieren (Details in C:\\Windows\\Logs\\CBS\\CBS.log)."
+    else:
+        msg = f"Fertig (DISM {c1}, SFC {c2})."
+    return {"ok": c2 == 0, "meldung": msg, "ausgabe": (o1[-500:] + "\n" + o2[-800:])}
+
+
+def _adm_pnp(a):
+    dev = str(a.get("id", ""))
+    if not re.fullmatch(r"[A-Za-z0-9\\&_.\-{}#]{3,250}", dev):
+        raise ValueError("Ungültige Geräte-ID")
+    c1, o1 = _run(["pnputil", "/restart-device", dev], 90)
+    if c1:
+        _run(["pnputil", "/disable-device", dev], 60)
+        c1, o1 = _run(["pnputil", "/enable-device", dev], 60)
+    _run(["pnputil", "/scan-devices"], 90)
+    return {"ok": c1 == 0, "meldung": "Gerät neu gestartet." if c1 == 0 else o1[-200:]}
+
+
+_WU_PS = r"""
+$s=New-Object -ComObject Microsoft.Update.Session;$q=$s.CreateUpdateSearcher()
+$r=$q.Search("IsInstalled=0 and IsHidden=0 and Type='%TYPE%'");$c=New-Object -ComObject Microsoft.Update.UpdateColl
+foreach($u in $r.Updates){ if(%FILTER%){ if(-not $u.EulaAccepted){$u.AcceptEula()}; [void]$c.Add($u)} }
+if($c.Count -eq 0){ @{n=0}|ConvertTo-Json; exit }
+$d=$s.CreateUpdateDownloader();$d.Updates=$c;[void]$d.Download()
+$i=$s.CreateUpdateInstaller();$i.Updates=$c;$res=$i.Install()
+@{n=$c.Count;code=$res.ResultCode;reboot=$res.RebootRequired;titel=@($c|%{$_.Title})}|ConvertTo-Json -Compress
+"""
+
+
+def _adm_wu_install(a):
+    art = a.get("art", "software")
+    if art == "firmware":
+        ps = _WU_PS.replace("%TYPE%", "Driver").replace("%FILTER%", "$u.DriverClass -match 'Firmware' -or $u.Title -match 'BIOS|UEFI|Firmware'")
+    elif art == "treiber":
+        ps = _WU_PS.replace("%TYPE%", "Driver").replace("%FILTER%", "$true")
+    else:
+        ps = _WU_PS.replace("%TYPE%", "Software").replace("%FILTER%", "$true")
+    j = _psj(ps, 3 * 3600) or {}
+    n = int(j.get("n") or 0)
+    if not n:
+        return {"ok": True, "meldung": "Keine passenden Updates gefunden."}
+    ok = int(j.get("code") or 0) in (2, 3)
+    return {"ok": ok, "neustart_noetig": bool(j.get("reboot")),
+            "meldung": (f"{n} Update(s) installiert" if ok else f"Installation mit Fehlern (Code {j.get('code')})") + (", Neustart nötig." if j.get("reboot") else "."),
+            "details": _lst(j.get("titel"))}
+
+
+def _adm_restore_point(a):
+    name = re.sub(r"[^\w .\-äöüÄÖÜß]", "", str(a.get("name", "Jarvis Diagnose")))[:60] or "Jarvis Diagnose"
+    code, out = _ps(f"Enable-ComputerRestore -Drive 'C:\\';Checkpoint-Computer -Description '{name}' -RestorePointType MODIFY_SETTINGS", 300)
+    return {"ok": code == 0, "meldung": "Wiederherstellungspunkt angelegt." if code == 0 else "Wiederherstellungspunkt ging nicht: " + out[-200:]}
+
+
+def _adm_win_temp(a):
+    paths = [str(p) for p in Path(os.environ.get("SystemRoot", r"C:\Windows"), "Temp").glob("*")]
+    return recycle(paths, bool(a.get("endgueltig")))
+
+
+def _adm_wu_cache(a):
+    _run(["net", "stop", "wuauserv"], 60)
+    _run(["net", "stop", "bits"], 60)
+    try:
+        paths = [str(p) for p in Path(os.environ.get("SystemRoot", r"C:\Windows"), "SoftwareDistribution", "Download").glob("*")]
+        r = recycle(paths, bool(a.get("endgueltig")))
+    finally:
+        _run(["net", "start", "bits"], 60)
+        _run(["net", "start", "wuauserv"], 60)
+    return r
+
+
+def _adm_cleanmgr(a):
+    # Komponentenspeicher aufräumen (alte Update-Stände). Endgültig: wurde vorher gefragt.
+    code, out = _run(["DISM.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup"], 3600)
+    return {"ok": code == 0, "meldung": "Alte Update-Stände aufgeräumt." if code == 0 else out[-200:]}
+
+
+def _adm_memtest(a):
+    code, out = _run(["bcdedit", "/bootsequence", "{memdiag}"], 30)
+    if code:
+        return {"ok": False, "meldung": "Speichertest ließ sich nicht planen: " + out[-200:]}
+    return {"ok": True, "meldung": "Speichertest ist für den nächsten Start geplant.", "neustart": True}
+
+
+def _adm_uefi(a):
+    return {"ok": True, "neustart": True, "meldung": "Neustart ins BIOS-Setup.", "_reboot": ["shutdown", "/r", "/fw", "/t", "20", "/c", "Jarvis: Neustart ins BIOS-Setup"]}
+
+
+def _adm_defender(a):
+    code, out = _ps("Update-MpSignature", 600)
+    return {"ok": code == 0, "meldung": "Virensignaturen aktualisiert." if code == 0 else out[-200:]}
+
+
+def _adm_reg_import(a):
+    f = Path(str(a.get("datei", ""))).resolve()
+    if BACKUP_DIR.resolve() not in f.parents or f.suffix != ".reg":
+        raise ValueError("Nur Jarvis-Sicherungen")
+    code, out = _run(["reg", "import", str(f)], 30)
+    return {"ok": code == 0, "meldung": out[-200:]}
+
+
+def _adm_reg_delete(a):
+    key, val = str(a.get("key", "")), str(a.get("value", ""))
+    if not re.fullmatch(r"HKLM\\SOFTWARE\\(WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Run(Once)?", key, re.I):
+        raise ValueError("Nur Autostart-Schlüssel")
+    code, out = _run(["reg", "delete", key, "/v", val, "/f"], 30)
+    return {"ok": code == 0, "meldung": out[-200:]}
+
+
+def _adm_startup_off(a):
+    key, val = str(a.get("key", "")), str(a.get("value", ""))
+    if not re.fullmatch(r"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\(Run|Run32|StartupFolder)", key, re.I):
+        raise ValueError("Nur StartupApproved")
+    data = "03000000000000000000000000" if not a.get("an") else "02000000000000000000000000"
+    code, out = _run(["reg", "add", key, "/v", val, "/t", "REG_BINARY", "/d", data, "/f"], 30)
+    return {"ok": code == 0, "meldung": out[-200:]}
+
+
+def _adm_bitlocker(a):
+    code, out = _ps("Suspend-BitLocker -MountPoint 'C:' -RebootCount 1 | Out-Null; (Get-BitLockerVolume -MountPoint 'C:').ProtectionStatus", 120)
+    return {"ok": code == 0, "meldung": "BitLocker für einen Neustart pausiert." if code == 0 else out[-200:]}
+
+
+def _vendor_tool() -> tuple[str, str]:
+    """Offizielles Hersteller-Werkzeug für BIOS-Updates: (art, pfad)."""
+    pf = [os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")]
+    for b in pf:
+        for rel in (r"Dell\CommandUpdate\dcu-cli.exe",):
+            p = Path(b) / rel
+            if p.exists():
+                return "dell", str(p)
+        for p in glob.glob(os.path.join(b, "HP", "HPIA*", "HPImageAssistant.exe")) + glob.glob(r"C:\SWSetup\HPIA*\HPImageAssistant.exe"):
+            return "hp", p
+        for p in glob.glob(os.path.join(b, "Lenovo", "ThinInstaller", "ThinInstaller.exe")):
+            return "lenovo", p
+    return "", ""
+
+
+def _adm_bios_vendor(a):
+    art, exe = _vendor_tool()
+    if art == "dell":
+        code, out = _run([exe, "/applyUpdates", "-updateType=bios", "-autoSuspendBitLocker=enable", "-reboot=disable", "-silent"], 3600)
+        ok = code in (0, 1, 5)  # 1/5 = Neustart nötig
+        return {"ok": ok, "neustart_noetig": code in (1, 5), "meldung": "BIOS-Update vorbereitet, es wird beim Neustart eingespielt." if ok else f"Dell Command Update meldet Code {code}.", "ausgabe": out[-800:]}
+    if art == "hp":
+        rep = Path(tempfile.gettempdir()) / "jarvis-hpia"
+        code, out = _run([exe, "/Operation:Analyze", "/Category:BIOS", "/Selection:All", "/Action:Install", "/Silent", f"/ReportFolder:{rep}", f"/SoftpaqDownloadFolder:{rep}"], 3600)
+        ok = code in (0, 256, 3010)
+        return {"ok": ok, "neustart_noetig": True, "meldung": "HP-BIOS-Update vorbereitet, es wird beim Neustart eingespielt." if ok else f"HP Image Assistant meldet Code {code}.", "ausgabe": out[-800:]}
+    if art == "lenovo":
+        code, out = _run([exe, "/CM", "-search", "A", "-action", "INSTALL", "-includerebootpackages", "1,3,4", "-noicon", "-noreboot"], 3600)
+        return {"ok": code == 0, "neustart_noetig": True, "meldung": "Lenovo-BIOS-Update vorbereitet." if code == 0 else f"Thin Installer meldet Code {code}.", "ausgabe": out[-800:]}
+    return {"ok": False, "meldung": "Kein offizielles Hersteller-Werkzeug installiert."}
+
+
+def _adm_reboot(a):
+    return {"ok": True, "neustart": True, "meldung": "Neustart in 20 Sekunden.", "_reboot": ["shutdown", "/r", "/t", "20", "/c", "Jarvis: Neustart für die Diagnose"]}
+
+
+ADMIN_OK = {
+    "svc_start": _adm_svc_start, "chkdsk_scan": _adm_chkdsk_scan, "chkdsk_fix": _adm_chkdsk_fix, "sfc": _adm_sfc, "pnp": _adm_pnp,
+    "wu_install": _adm_wu_install, "restore_point": _adm_restore_point, "win_temp": _adm_win_temp, "wu_cache": _adm_wu_cache,
+    "cleanmgr": _adm_cleanmgr, "memtest": _adm_memtest, "uefi": _adm_uefi, "defender": _adm_defender, "reg_import": _adm_reg_import,
+    "reg_delete": _adm_reg_delete, "startup_off": _adm_startup_off, "bitlocker": _adm_bitlocker, "bios_vendor": _adm_bios_vendor,
+    "reboot": _adm_reboot,
+}
+
+
+def _admin_exec(action: str, args: dict) -> dict:
+    fn = ADMIN_OK.get(action)
+    if not fn:
+        return {"fehler": f"Unbekannte Admin-Aktion {action}"}
+    try:
+        r = fn(args or {})
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+    if r.get("_reboot"):
+        _run(r.pop("_reboot"), 30)
+    return r
+
+
+def admin_status() -> dict:
+    if not IS_WIN:
+        return {"admin": _is_admin(), "helfer": False, "sudo": bool(_which("sudo")), "noetig": not _is_admin()}
+    have = (ADMIN_DIR / "jarvis_diag.py").exists()
+    ver = 0
+    if have:
+        m = re.search(r"^VERSION = (\d+)", (ADMIN_DIR / "jarvis_diag.py").read_text(encoding="utf-8", errors="ignore"), re.M)
+        ver = int(m.group(1)) if m else 0
+    code, _ = _run(["schtasks", "/query", "/tn", ADMIN_TASK], 20)
+    return {"admin": _is_admin(), "helfer": have and code == 0, "aktuell": ver == VERSION, "version": ver}
+
+
+def _uac_run(argv: list[str], wait: bool = True, timeout: float = 600) -> int:
+    """Einmalig mit Windows-Abfrage als Administrator starten. Rückgabe: Exitcode (1223 = abgelehnt)."""
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    class SEI(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
+                    ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR), ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int),
+                    ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
+                    ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+    params = subprocess.list2cmdline(argv[1:])
+    sei = SEI(ctypes.sizeof(SEI), 0x40, None, "runas", argv[0], params, None, 0, None, None, None, None, 0, None, None)
+    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):
+        return ctypes.GetLastError() or 1223
+    if not wait:
+        return 0
+    ctypes.windll.kernel32.WaitForSingleObject(sei.hProcess, int(timeout * 1000))
+    code = wintypes.DWORD()
+    ctypes.windll.kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
+    ctypes.windll.kernel32.CloseHandle(sei.hProcess)
+    return int(code.value)
+
+
+def _py_exe() -> str:
+    exe = sys.executable
+    if IS_WIN and exe.lower().endswith("python.exe") and Path(exe[:-10] + "pythonw.exe").exists():
+        exe = exe[:-10] + "pythonw.exe"
+    return exe
+
+
+def admin_setup(entfernen: bool = False) -> dict:
+    """Admin-Helfer einrichten (eine Windows-Abfrage). Danach laufen Admin-Reparaturen ohne Nachfrage."""
+    if not IS_WIN:
+        return {"fehler": "Unter Linux nutzt Jarvis root oder sudo. Für ohne Nachfrage: Jarvis als root laufen lassen oder sudo ohne Passwort für den Jarvis-Benutzer."}
+    if not _is_admin():
+        rc = _uac_run([_py_exe(), os.path.abspath(__file__), "--setup-admin" if not entfernen else "--remove-admin", os.environ.get("USERNAME", "")], True, 120)
+        if rc == 1223:
+            return {"fehler": "Die Windows-Abfrage wurde abgelehnt."}
+        st = admin_status()
+        if entfernen:
+            return {"ok": True, "meldung": "Admin-Helfer entfernt. Admin-Reparaturen fragen wieder jedes Mal nach."} if not st["helfer"] else {"fehler": "Entfernen ging nicht."}
+        return {"ok": True, "meldung": "Admin-Helfer eingerichtet. Ab jetzt reicht ein Klick."} if st["helfer"] else {"fehler": "Einrichten ging nicht (Code %d)." % rc}
+    return _setup_admin_elevated(os.environ.get("USERNAME", ""), entfernen)
+
+
+def _setup_admin_elevated(user: str, entfernen: bool = False) -> dict:
+    if entfernen:
+        _run(["schtasks", "/delete", "/tn", ADMIN_TASK, "/f"], 30)
+        shutil.rmtree(ADMIN_DIR, ignore_errors=True)
+        return {"ok": True}
+    jobs = ADMIN_DIR / "auftraege"
+    jobs.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(os.path.abspath(__file__), ADMIN_DIR / "jarvis_diag.py")
+    # Code nur für Administratoren änderbar, Auftragsordner für den Benutzer beschreibbar
+    _run(["icacls", str(ADMIN_DIR), "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"], 30)
+    if user and _NAME_RE.match(user):
+        _run(["icacls", str(jobs), "/grant", f"{user}:(OI)(CI)M"], 30)
+    xml = f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Jarvis Gerätediagnose: führt die festen Reparaturen mit Administrator-Rechten aus, ohne jedes Mal zu fragen.</Description></RegistrationInfo>
+  <Principals><Principal id="Author"><UserId>{os.environ.get('USERDOMAIN', '')}\\{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings><MultipleInstancesPolicy>Queue</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowStartOnDemand>true</AllowStartOnDemand><ExecutionTimeLimit>PT4H</ExecutionTimeLimit><Hidden>true</Hidden></Settings>
+  <Actions Context="Author"><Exec><Command>{_py_exe()}</Command><Arguments>"{ADMIN_DIR / 'jarvis_diag.py'}" --admin-job "{jobs}"</Arguments></Exec></Actions>
+</Task>"""
+    xf = Path(tempfile.gettempdir()) / "jarvis-diag-task.xml"
+    xf.write_text(xml, encoding="utf-16")
+    code, out = _run(["schtasks", "/create", "/tn", ADMIN_TASK, "/xml", str(xf), "/f"], 30)
+    xf.unlink(missing_ok=True)
+    return {"ok": code == 0, "meldung": out[-200:]}
+
+
+def _run_job_dir(folder: Path) -> None:
+    """Im Admin-Kontext: alle Aufträge im Ordner abarbeiten (nur ADMIN_OK)."""
+    for f in sorted(folder.glob("*.auftrag.json")):
+        try:
+            job = json.loads(f.read_text(encoding="utf-8"))
+            f.unlink()
+        except Exception:  # noqa: BLE001
+            continue
+        res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
+        jid = re.sub(r"[^a-f0-9]", "", str(job.get("id", "")))[:32] or uuid.uuid4().hex
+        (folder / f"{jid}.ergebnis.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+
+
+def admin_call(action: str, args: dict, timeout: float = 4 * 3600) -> dict:
+    """Admin-Aktion ausführen: direkt (schon Admin/root), über den Helfer (ohne Nachfrage) oder einmalig mit Windows-Abfrage."""
+    if action not in ADMIN_OK:
+        return {"fehler": "Unbekannte Admin-Aktion"}
+    if _is_admin():
+        return _admin_exec(action, args)
+    if not IS_WIN:
+        return {"fehler": "Braucht root-Rechte. Jarvis läuft hier als normaler Benutzer."}
+    jid = uuid.uuid4().hex
+    st = admin_status()
+    if st["helfer"] and st["aktuell"]:
+        folder = ADMIN_DIR / "auftraege"
+        (folder / f"{jid}.auftrag.json").write_text(json.dumps({"id": jid, "aktion": action, "args": args}), encoding="utf-8")
+        code, out = _run(["schtasks", "/run", "/tn", ADMIN_TASK], 30)
+        if code:
+            return {"fehler": "Admin-Helfer ließ sich nicht starten: " + out[-200:]}
+    else:
+        folder = Path(tempfile.mkdtemp(prefix="jarvis-diag-"))
+        (folder / f"{jid}.auftrag.json").write_text(json.dumps({"id": jid, "aktion": action, "args": args}), encoding="utf-8")
+        rc = _uac_run([_py_exe(), os.path.abspath(__file__), "--admin-job", str(folder)], False)
+        if rc == 1223:
+            return {"fehler": "Die Windows-Abfrage wurde abgelehnt. Tipp: einmal „Admin-Helfer einrichten“, dann fragt Windows nicht mehr."}
+    res_f = folder / f"{jid}.ergebnis.json"
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if res_f.exists():
+            time.sleep(0.2)
+            try:
+                r = json.loads(res_f.read_text(encoding="utf-8"))
+                res_f.unlink()
+                return r
+            except Exception:  # noqa: BLE001
+                pass
+        time.sleep(1)
+    return {"fehler": "Die Admin-Aktion hat nicht rechtzeitig geantwortet."}
+
+
+# ====================================================================== Windows: Daten sammeln
+_WIN_PS = r"""
+$o=@{}
+function D($x){ if($x){ try{ return ([datetime]$x).ToString('yyyy-MM-ddTHH:mm:ss') }catch{ return "$x" } } }
+$os=Get-CimInstance Win32_OperatingSystem
+$o.os=@{cap=$os.Caption;ver=$os.Version;build=$os.BuildNumber;boot=(D $os.LastBootUpTime);ram=$os.TotalVisibleMemorySize;free=$os.FreePhysicalMemory;arch=$os.OSArchitecture}
+$o.ubr=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+$o.disp=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+$o.cpu=@(Get-CimInstance Win32_Processor | %{@{name=$_.Name.Trim();cores=$_.NumberOfCores;threads=$_.NumberOfLogicalProcessors;load=$_.LoadPercentage;virt=$_.VirtualizationFirmwareEnabled}})
+$cs=Get-CimInstance Win32_ComputerSystem
+$o.cs=@{herst=$cs.Manufacturer;modell=$cs.Model;typ=$cs.PCSystemType;hyper=$cs.HypervisorPresent}
+$b=Get-CimInstance Win32_BIOS
+$o.bios=@{herst=$b.Manufacturer;ver=$b.SMBIOSBIOSVersion;datum=(D $b.ReleaseDate);name=$b.Name}
+$bb=Get-CimInstance Win32_BaseBoard
+$o.board=@{herst=$bb.Manufacturer;prod=$bb.Product}
+$o.ramsticks=@(Get-CimInstance Win32_PhysicalMemory | %{@{cap=$_.Capacity;speed=$_.ConfiguredClockSpeed;herst=$_.Manufacturer;teil="$($_.PartNumber)".Trim()}})
+$o.disks=@(Get-PhysicalDisk | %{@{id=$_.DeviceId;name=$_.FriendlyName;media="$($_.MediaType)";bus="$($_.BusType)";health="$($_.HealthStatus)";op="$($_.OperationalStatus)";size=$_.Size}})
+$o.rel=@(Get-PhysicalDisk | %{ $r=$_ | Get-StorageReliabilityCounter; if($r){@{id=$_.DeviceId;temp=$r.Temperature;tmax=$r.TemperatureMax;wear=$r.Wear;rerr=$r.ReadErrorsUncorrected;rtot=$r.ReadErrorsTotal;werr=$r.WriteErrorsUncorrected;hours=$r.PowerOnHours}} })
+$o.smart=@(Get-CimInstance -Namespace root\wmi MSStorageDriver_FailurePredictStatus | %{@{inst=$_.InstanceName;fail=$_.PredictFailure;grund=$_.Reason}})
+$o.vols=@(Get-Volume | ?{$_.DriveLetter} | %{@{lw="$($_.DriveLetter)";label=$_.FileSystemLabel;fs=$_.FileSystem;size=$_.Size;frei=$_.SizeRemaining;health="$($_.HealthStatus)";typ="$($_.DriveType)"}})
+$o.dirty=@(Get-Volume | ?{$_.DriveLetter -and $_.FileSystem -eq 'NTFS'} | %{ $q=(fsutil dirty query "$($_.DriveLetter):" 2>$null) -join ' '; @{lw="$($_.DriveLetter)";d=$q} })
+$o.pnp=@(Get-CimInstance Win32_PnPEntity | ?{ $_.ConfigManagerErrorCode -ne 0 -and $_.ConfigManagerErrorCode -ne 22 } | %{@{name=$_.Name;id=$_.PNPDeviceID;code=$_.ConfigManagerErrorCode;klasse=$_.PNPClass}})
+$o.drv=@(Get-CimInstance Win32_PnPSignedDriver | ?{$_.DeviceName -and $_.DriverDate} | Sort-Object DriverDate | Select-Object -First 400 | %{@{name=$_.DeviceName;ver=$_.DriverVersion;datum=(D $_.DriverDate);herst=$_.DriverProviderName;klasse=$_.DeviceClass}})
+$o.bat=@(Get-CimInstance Win32_Battery | %{@{name=$_.Name;proz=$_.EstimatedChargeRemaining;st=$_.BatteryStatus}})
+$o.batfull=@(Get-CimInstance -Namespace root\wmi BatteryFullChargedCapacity | %{$_.FullChargedCapacity})
+$o.batdesign=@(Get-CimInstance -Namespace root\wmi BatteryStaticData | %{$_.DesignedCapacity})
+$o.batcycle=@(Get-CimInstance -Namespace root\wmi BatteryCycleCount | %{$_.CycleCount})
+$o.ac=@(Get-CimInstance -Namespace root\wmi BatteryStatus | %{$_.PowerOnline})
+$o.temp=@(Get-CimInstance -Namespace root\wmi MSAcpi_ThermalZoneTemperature | %{@{name=$_.InstanceName;c=[math]::Round($_.CurrentTemperature/10-273.15,1)}})
+$o.fw=$env:firmware_type
+try{ $o.sb = Confirm-SecureBootUEFI }catch{ $o.sb = "$($_.Exception.Message)" }
+$t=Get-CimInstance -Namespace root\cimv2\security\microsofttpm -ClassName Win32_Tpm
+if($t){ $o.tpm=@{an=$t.IsEnabled_InitialValue;aktiv=$t.IsActivated_InitialValue;ver=$t.SpecVersion} }
+$o.bl=@(Get-CimInstance -Namespace root\cimv2\Security\MicrosoftVolumeEncryption Win32_EncryptableVolume | %{@{lw=$_.DriveLetter;schutz=$_.ProtectionStatus}})
+$imp='Spooler','WSearch','Winmgmt','EventLog','Dnscache','Dhcp','Audiosrv','AudioEndpointBuilder','WinDefend','mpssvc','BFE','Schedule','LanmanWorkstation','nsi','CryptSvc','wscsvc','Themes','ProfSvc','SamSs','PlugPlay','RpcSs','Power','UserManager','Wcmsvc','WlanSvc','SecurityHealthService'
+$o.svc=@(Get-CimInstance Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" | %{ $tr=Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$($_.Name)\TriggerInfo"; @{name=$_.Name;anz=$_.DisplayName;exit=$_.ExitCode;trig=$tr;wichtig=($imp -contains $_.Name)} })
+$o.startup=@(Get-CimInstance Win32_StartupCommand | %{@{name=$_.Name;cmd=$_.Command;ort=$_.Location;user=$_.User}})
+$appr=@{}
+foreach($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run','HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32'){ $p=Get-ItemProperty $k; if($p){ $p.PSObject.Properties | ?{$_.Name -notlike 'PS*'} | %{ $appr[$_.Name]=[int]($_.Value[0]) } } }
+$o.appr=$appr
+$st=(Get-Date).AddDays(-7)
+$o.ev=@(Get-WinEvent -FilterHashtable @{LogName='System','Application';Level=1,2;StartTime=$st} -MaxEvents 600 | %{@{p=$_.ProviderName;id=$_.Id;lv=$_.Level;t=(D $_.TimeCreated);log=$_.LogName;m=("$($_.Message)" -split "`n")[0].Trim()}})
+$o.whea=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-WHEA-Logger';StartTime=(Get-Date).AddDays(-30)} -MaxEvents 50 | %{@{id=$_.Id;lv=$_.Level;t=(D $_.TimeCreated);m=("$($_.Message)" -split "`n")[0].Trim()}})
+$o.memres=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} -MaxEvents 1 | %{@{id=$_.Id;t=(D $_.TimeCreated);m=("$($_.Message)" -split "`n")[0].Trim()}})
+$o.chk=@(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Wininit','Chkdsk'} -MaxEvents 1 | %{@{id=$_.Id;t=(D $_.TimeCreated);m="$($_.Message)".Substring(0,[math]::Min(900,"$($_.Message)".Length))}})
+$rb=@()
+if(Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'){ $rb+='Windows-Komponenten' }
+if(Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'){ $rb+='Windows Update' }
+if((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PendingFileRenameOperations){ $rb+='Dateien warten auf Neustart' }
+$o.reboot=$rb
+$m=Get-MpComputerStatus
+if($m){ $o.def=@{an=$m.AntivirusEnabled;rt=$m.RealTimeProtectionEnabled;alt=$m.AntivirusSignatureAge;scan=$m.QuickScanAge;dienst=$m.AMServiceEnabled} }
+$o.av=@(Get-CimInstance -Namespace root\SecurityCenter2 AntiVirusProduct | %{@{name=$_.displayName;st=$_.productState}})
+$o.fwp=@(Get-NetFirewallProfile | %{@{name="$($_.Name)";an="$($_.Enabled)"}})
+$o.power=(powercfg /getactivescheme) -join ' '
+$o.sr=@(Get-CimInstance -Namespace root\default SystemRestore | Sort-Object SequenceNumber -Descending | Select-Object -First 3 | %{@{n=$_.Description;t=$_.CreationTime}})
+$o.admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$o.act=@(Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL AND Name LIKE 'Windows%'" | %{$_.LicenseStatus})
+$o | ConvertTo-Json -Depth 5 -Compress
+"""
+
+_WU_SEARCH = r"""
+$s=New-Object -ComObject Microsoft.Update.Session;$q=$s.CreateUpdateSearcher();$out=@()
+foreach($typ in 'Software','Driver'){ try{ $r=$q.Search("IsInstalled=0 and IsHidden=0 and Type='$typ'")
+ foreach($u in $r.Updates){ $sec=@($u.Categories | ?{ $_.Name -match 'Security|Sicherheit|Critical|Kritisch' }).Count -gt 0
+  $out+=@{t=$u.Title;typ=$typ;sec=$sec;fw=("$($u.DriverClass)" -match 'Firmware' -or $u.Title -match 'BIOS|UEFI|Firmware');mb=[math]::Round($u.MaxDownloadSize/1MB);neu=$u.RebootRequired} } }catch{} }
+$h=$q.QueryHistory(0,1)|%{ ([datetime]$_.Date).ToString('yyyy-MM-ddTHH:mm:ss') }
+@{u=$out;last=$h}|ConvertTo-Json -Depth 4 -Compress
+"""
+
+
+def _win_junk_sets() -> dict:
+    """Datenmüll-Orte unter Windows: {schluessel: (name, [pfade], admin, nur_aelter_als_tage)}"""
+    la = Path(os.environ.get("LOCALAPPDATA", HOME / "AppData" / "Local"))
+    sr = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    tmp = Path(os.environ.get("TEMP", la / "Temp"))
+    br = []
+    for b in ("Google/Chrome", "Microsoft/Edge", "BraveSoftware/Brave-Browser", "Vivaldi", "Opera Software/Opera Stable"):
+        for prof in glob.glob(str(la / b / "User Data" / "*")) + [str(la / b)]:
+            for c in ("Cache", "Code Cache", "GPUCache", "Service Worker/CacheStorage"):
+                p = Path(prof) / c
+                if p.is_dir():
+                    br.append(p)
+    br += [Path(p) for p in glob.glob(str(la / "Mozilla" / "Firefox" / "Profiles" / "*" / "cache2"))]
+    return {
+        "temp": ("Temporäre Dateien (Benutzer)", [tmp], False, 2),
+        "browser": ("Browser-Cache", br, False, 0),
+        "crash": ("Absturzberichte und Speicherabbilder", [la / "CrashDumps", Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft/Windows/WER/ReportArchive",
+                                                         Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft/Windows/WER/ReportQueue", sr / "Minidump"], False, 0),
+        "thumbs": ("Miniaturansichten-Cache", [Path(p) for p in glob.glob(str(la / "Microsoft/Windows/Explorer/thumbcache_*.db"))], False, 0),
+        "shader": ("Grafik-Shader-Cache", [la / "D3DSCache", la / "NVIDIA/DXCache", la / "AMD/DxCache"], False, 0),
+        "wintemp": ("Temporäre Dateien (Windows)", [sr / "Temp"], True, 2),
+        "wucache": ("Windows-Update-Downloads", [sr / "SoftwareDistribution/Download"], True, 0),
+    }
+
+
+def _junk_entries(paths, older_days: float) -> list[str]:
+    """Einträge eines Müll-Ordners (Ordnerinhalt, nicht der Ordner selbst)."""
+    out = []
+    cut = time.time() - older_days * 86400
+    for p in paths:
+        p = Path(p)
+        if p.is_file():
+            out.append(str(p))
+            continue
+        if not p.is_dir():
+            continue
+        try:
+            for e in p.iterdir():
+                try:
+                    if older_days and e.stat().st_mtime > cut:
+                        continue
+                except OSError:
+                    continue
+                out.append(str(e))
+        except OSError:
+            pass
+    return out
+
+
+def _recycle_bin_size() -> int:
+    if IS_WIN:
+        tot = 0
+        for v in "CDEFGH":
+            if os.path.exists(f"{v}:\\$Recycle.Bin"):
+                tot += _dir_size([f"{v}:\\$Recycle.Bin"], 3)[0]
+        return tot
+    return _dir_size([Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "Trash"], 3)[0]
+
+
+def _win_vendor_url(herst: str, board: str, modell: str) -> str:
+    h = (herst or "").lower()
+    q = f"{board or modell} BIOS".strip()
+    if "asus" in h:
+        return f"https://www.asus.com/de/supportonly/{board}/helpdesk_bios/" if board else "https://www.asus.com/de/support/"
+    if "micro-star" in h or "msi" in h:
+        return f"https://de.msi.com/search/{board}"
+    if "gigabyte" in h:
+        return f"https://www.gigabyte.com/de/Search?kw={board}"
+    if "asrock" in h:
+        return "https://www.asrock.com/support/index.de.asp"
+    if "dell" in h:
+        return "https://www.dell.com/support/home/de-de"
+    if "hp" in h or "hewlett" in h:
+        return "https://support.hp.com/de-de/drivers"
+    if "lenovo" in h:
+        return "https://pcsupport.lenovo.com/de/de/"
+    if "acer" in h:
+        return "https://www.acer.com/de-de/support"
+    if "microsoft" in h:
+        return "https://support.microsoft.com/de-de/surface/download-drivers-and-firmware-for-surface"
+    from urllib.parse import quote_plus  # noqa: PLC0415
+    return "https://www.google.com/search?q=" + quote_plus(f"{herst} {q} download")
+
+
+# ====================================================================== Windows: Prüfpunkte
+_PNP_CODES = {1: "nicht richtig eingerichtet", 3: "Treiber beschädigt oder zu wenig Speicher", 10: "Gerät kann nicht starten", 12: "keine freien Ressourcen",
+              18: "Treiber muss neu installiert werden", 19: "Registry-Eintrag beschädigt", 21: "wird entfernt", 24: "nicht vorhanden oder nicht erkannt",
+              28: "kein Treiber installiert", 31: "Treiber lässt sich nicht laden", 32: "Treiberdienst deaktiviert", 37: "Treiber meldet Fehler",
+              39: "Treiber beschädigt oder fehlt", 41: "Treiber geladen, Gerät nicht gefunden", 43: "Windows hat das Gerät angehalten (meldet Probleme)",
+              45: "Gerät nicht angeschlossen", 48: "Treiber gesperrt (Kompatibilität)", 52: "Treiber-Signatur ungültig"}
+_EV_NAMES = {("Microsoft-Windows-Kernel-Power", 41): "PC war plötzlich aus (Strom, Netzteil oder Absturz)",
+             ("EventLog", 6008): "Unerwartet heruntergefahren", ("Microsoft-Windows-WER-SystemErrorReporting", 1001): "Bluescreen (Absturz)",
+             ("BugCheck", 1001): "Bluescreen (Absturz)", ("disk", 7): "Defekter Block auf einer Festplatte", ("disk", 51): "Fehler beim Schreiben auf Festplatte",
+             ("disk", 11): "Controller-Fehler an einer Festplatte", ("Ntfs", 55): "Dateisystem beschädigt", ("Ntfs", 98): "Dateisystem muss geprüft werden",
+             ("Microsoft-Windows-Ntfs", 55): "Dateisystem beschädigt", ("Microsoft-Windows-Ntfs", 98): "Dateisystem muss geprüft werden",
+             ("volmgr", 161): "Speicherabbild konnte nicht geschrieben werden", ("Display", 4101): "Grafiktreiber reagierte nicht mehr und wurde neu gestartet",
+             ("nvlddmkm", 13): "NVIDIA-Grafiktreiber-Fehler", ("Microsoft-Windows-WHEA-Logger", 18): "Schwerer Hardware-Fehler (CPU/RAM)",
+             ("Microsoft-Windows-WHEA-Logger", 17): "Korrigierter Hardware-Fehler (PCIe)", ("Microsoft-Windows-WHEA-Logger", 19): "Korrigierter Hardware-Fehler",
+             ("Application Error", 1000): "Programm abgestürzt", ("Application Hang", 1002): "Programm reagierte nicht mehr",
+             ("Service Control Manager", 7031): "Dienst unerwartet beendet", ("Service Control Manager", 7000): "Dienst startete nicht",
+             ("Service Control Manager", 7023): "Dienst mit Fehler beendet", ("Service Control Manager", 7034): "Dienst unerwartet beendet",
+             ("Microsoft-Windows-DistributedCOM", 10016): None, ("Microsoft-Windows-DistributedCOM", 10010): None}
+
+
+def _win_collect(tief: bool) -> tuple[dict, dict, dict]:
+    res: dict = {}
+
+    def wu():
+        res["wu"] = _psj(_WU_SEARCH, 150 if tief else 75) or {}
+
+    t = threading.Thread(target=wu, daemon=True)
+    t.start()
+    _prog("Lese Hardware, BIOS, Treiber und Ereignisse…", 10)
+    d = _psj(_WIN_PS, 150) or {}
+    _prog("Messe Datenmüll…", 55)
+    junk = {}
+    for k, (name, paths, adm, older) in _win_junk_sets().items():
+        junk[k] = _dir_size(paths, 4, older)
+    junk["bin"] = (_recycle_bin_size(), 0)
+    _prog("Suche Windows-Updates…", 75)
+    t.join(160 if tief else 80)
+    return d, res.get("wu") or {"fehlt": True}, junk
+
+
+def _orphans(startup: list) -> list[dict]:
+    out = []
+    for s in startup:
+        cmd = str(s.get("cmd") or "")
+        m = re.match(r'^\s*"([^"]+)"', cmd) or re.match(r"^\s*(\S+\.(?:exe|bat|cmd|lnk|vbs))", cmd, re.I)
+        if not m:
+            continue
+        exe = os.path.expandvars(m.group(1))
+        if not re.match(r"^[A-Za-z]:\\", exe) or os.path.exists(exe):
+            continue
+        out.append({"name": s.get("name"), "cmd": cmd, "ort": s.get("ort"), "exe": exe})
+    return out
+
+
+def _win_scan(tief: bool) -> dict:
+    d, wu, junk = _win_collect(tief)
+    _prog("Werte aus…", 90)
+    pts: list[dict] = []
+    admin = bool(d.get("admin"))
+    os_ = d.get("os") or {}
+    cs, bios, board = d.get("cs") or {}, d.get("bios") or {}, d.get("board") or {}
+    cpu = (_lst(d.get("cpu")) or [{}])[0]
+    ram_gb = round(float(os_.get("ram") or 0) / 1024 / 1024)
+    is_lap = cs.get("typ") == 2 or bool(_lst(d.get("bat")))
+
+    # --- Laufwerke
+    rel = {str(r.get("id")): r for r in _lst(d.get("rel"))}
+    smart_fail = any(s.get("fail") for s in _lst(d.get("smart")))
+    for dk in _lst(d.get("disks")):
+        r = rel.get(str(dk.get("id"))) or {}
+        size = _gb(dk.get("size") or 0)
+        kind = "SSD" if "SSD" in str(dk.get("media")) or "NVMe" in str(dk.get("bus")) else "Festplatte" if "HDD" in str(dk.get("media")) else str(dk.get("bus") or "Laufwerk")
+        bad = str(dk.get("health")) not in ("Healthy", "0", "") or (smart_fail and len(_lst(d.get("disks"))) == 1)
+        warn = str(dk.get("health")) == "Warning" or (r.get("wear") or 0) >= 80 or (r.get("rerr") or 0) > 0 or (r.get("werr") or 0) > 0
+        vals = [f"Zustand: {'gut' if not bad and not warn else dk.get('health')}"]
+        if r.get("wear") is not None:
+            vals.append(f"Verschleiß {r['wear']} %")
+        if r.get("temp"):
+            vals.append(f"{r['temp']} °C")
+        if r.get("rerr") or r.get("werr"):
+            vals.append(f"{(r.get('rerr') or 0) + (r.get('werr') or 0)} nicht behebbare Fehler")
+        det = [f"Bus: {dk.get('bus')} · Typ: {kind} · Größe: {size}", f"Betriebszustand: {dk.get('op')}"]
+        if r.get("hours"):
+            det.append(f"Betriebsstunden: {r['hours']:,} h (≈ {r['hours'] / 8760:.1f} Jahre)".replace(",", "."))
+        if r.get("tmax"):
+            det.append(f"Höchsttemperatur bisher: {r['tmax']} °C")
+        if not r and not admin:
+            det.append("SMART-Details (Fehler, Verschleiß, Temperatur) gibt Windows nur mit Administrator-Rechten heraus.")
+        pts.append(P(f"disk:{dk.get('id')}", "hardware", f"Laufwerk: {dk.get('name')} ({kind}, {size})", "fehler" if bad else "warn" if warn else "ok", " · ".join(vals),
+                     "Das Laufwerk meldet Probleme. Daten darauf können verloren gehen: wichtige Dateien jetzt sichern." if bad or warn else "",
+                     det, [], "Daten sichern und das Laufwerk bald ersetzen." if bad else ""))
+    for v in _lst(d.get("dirty")):
+        q = str(v.get("d") or "")
+        if re.search(r"dirty|fehlerhaft", q, re.I) and not re.search(r"\bnot\b|nicht", q, re.I):
+            pts.append(P(f"dirty:{v['lw']}", "hardware", f"Dateisystem {v['lw']}: als fehlerhaft markiert", "fehler", "Windows will das Laufwerk prüfen",
+                         "Windows hat Fehler im Dateisystem bemerkt.", [], [
+                             F("scan", "Laufwerk prüfen (nur lesen)", "gering", f"Startet „chkdsk {v['lw']}: /scan“: prüft das Dateisystem, ohne etwas zu ändern.",
+                               "Kein Datenrisiko. Das Laufwerk ist während der Prüfung stark beschäftigt.", "", admin=True, dauer="5–40 Minuten"),
+                             F("fix", "Dateisystem reparieren", "hoch", f"Plant „chkdsk {v['lw']}: /f /r“ für den nächsten Neustart: repariert das Dateisystem und sucht defekte Sektoren.",
+                               "Bei einem beschädigten Laufwerk kann die Reparatur Dateien verschieben (Ordner found.000) oder unlesbar machen. Bricht der Strom ab, kann das Laufwerk unbrauchbar werden. Vorher wichtige Daten sichern!",
+                               "Windows legt vorher einen Wiederherstellungspunkt an. Eine Kopie der Daten macht Jarvis nicht.", admin=True, neustart=True, dauer="30 Minuten bis 3 Stunden")]))
+    # chkdsk für jedes feste Laufwerk anbieten (an den Laufwerk-Punkten)
+    fixed = [v for v in _lst(d.get("vols")) if str(v.get("typ")) == "Fixed" and v.get("fs") in ("NTFS", "ReFS")]
+    if fixed:
+        lws = ", ".join(f"{v['lw']}:" for v in fixed)
+        for p in [p for p in pts if p["id"].startswith("disk:")][:1]:
+            p["fixes"] = [F(f"scan-{v['lw']}", f"Laufwerk {v['lw']}: prüfen (nur lesen)", "gering", f"Startet „chkdsk {v['lw']}: /scan“: prüft das Dateisystem online, ohne etwas zu ändern.",
+                            "Kein Datenrisiko. Das Laufwerk ist während der Prüfung stark beschäftigt, der PC kann langsamer sein.", "", admin=True, dauer="5–40 Minuten") for v in fixed[:4]]
+            p["details"].append(f"Feste Laufwerke: {lws}")
+
+    # --- RAM
+    sticks = _lst(d.get("ramsticks"))
+    whea = _lst(d.get("whea"))
+    whea_bad = [w for w in whea if int(w.get("lv") or 4) <= 2]
+    memres = (_lst(d.get("memres")) or [None])[0]
+    free_gb = float(os_.get("free") or 0) / 1024 / 1024
+    used = 100 - round(100 * float(os_.get("free") or 0) / max(1.0, float(os_.get("ram") or 1)))
+    st = "fehler" if whea_bad else "warn" if used >= 90 else "ok"
+    det = [f"{len(sticks)} Riegel: " + ", ".join(f"{round(int(s.get('cap') or 0) / 1024 ** 3)} GB {s.get('speed') or '?'} MHz {s.get('teil') or ''}".strip() for s in sticks)] if sticks else []
+    if memres:
+        det.append(f"Letzter Speichertest {_de(_date(memres.get('t')))}: {memres.get('m')}")
+    det += [f"Hardware-Fehler {_de(_date(w.get('t')))}: {w.get('m')}" for w in whea_bad[:5]]
+    pts.append(P("ram", "hardware", f"Arbeitsspeicher {ram_gb} GB", st, f"{used} % belegt · {free_gb:.1f} GB frei · {'%d schwere Hardware-Fehler' % len(whea_bad) if whea_bad else 'keine Speicherfehler'} in 30 Tagen",
+                 "Windows hat schwere Hardware-Fehler gemeldet. Das kann am RAM, am Prozessor oder an Übertaktung (XMP/EXPO) liegen." if whea_bad else "",
+                 det, [F("memtest", "Speichertest beim nächsten Neustart", "mittel", "Plant die Windows-Speicherdiagnose und startet den PC neu. Der Test läuft vor Windows, etwa 15–30 Minuten. Danach zeigt Jarvis das Ergebnis.",
+                         "Offene Programme werden geschlossen, Ungespeichertes geht verloren. Während des Tests ist der PC nicht nutzbar.", "", admin=True, neustart=True, dauer="15–30 Minuten")],
+                 "Bei Fehlern: Übertaktung (XMP/EXPO) im BIOS testweise ausschalten, Riegel einzeln testen."))
+
+    # --- Temperaturen
+    temps = [t for t in _lst(d.get("temp")) if -20 < float(t.get("c") or -99) < 130]
+    if temps:
+        mx = max(float(t["c"]) for t in temps)
+        pts.append(P("temp", "hardware", "Temperaturen", "fehler" if mx >= 95 else "warn" if mx >= 85 else "ok", " · ".join(f"Zone {i + 1}: {t['c']:.0f} °C" for i, t in enumerate(temps[:4])),
+                     "Das Gerät wird sehr warm. Häufige Ursache: Staub in Kühler und Lüftern oder alte Wärmeleitpaste." if mx >= 85 else "",
+                     [f"{t['name']}: {t['c']} °C" for t in temps], [], "Lüfter und Kühler entstauben, Luftstrom prüfen." if mx >= 85 else ""))
+    else:
+        pts.append(P("temp", "hardware", "Temperaturen", "info", "Windows gibt hier keine Temperaturen heraus" + ("" if admin else " (ohne Administrator-Rechte)"),
+                     "Viele Mainboards melden Temperaturen nur an Hersteller-Programme (z. B. Armoury Crate, MSI Center) oder an HWiNFO.", []))
+
+    # --- Akku
+    if _lst(d.get("bat")):
+        full = sum(int(x or 0) for x in _lst(d.get("batfull")))
+        des = sum(int(x or 0) for x in _lst(d.get("batdesign")))
+        health = round(100 * full / des) if full and des else None
+        cyc = (_lst(d.get("batcycle")) or [None])[0]
+        b0 = _lst(d.get("bat"))[0]
+        pts.append(P("bat", "hardware", f"Akku {b0.get('name') or ''}".strip(), "fehler" if health is not None and health < 50 else "warn" if health is not None and health < 75 else "ok",
+                     f"{b0.get('proz')} % geladen" + (f" · Gesundheit {health} %" if health is not None else "") + (f" · {cyc} Ladezyklen" if cyc else ""),
+                     "Der Akku hat deutlich an Kapazität verloren." if health is not None and health < 75 else "",
+                     [f"Volle Ladung heute: {full} mWh · neu: {des} mWh"] if full and des else [], [], "Akku tauschen lassen, wenn die Laufzeit nicht mehr reicht." if health is not None and health < 60 else ""))
+    else:
+        pts.append(P("bat", "hardware", "Akku", "ok", "Kein Akku (Desktop-PC)"))
+
+    # --- Treiber
+    pnp = _lst(d.get("pnp"))
+    drv = _lst(d.get("drv"))
+    old = [x for x in drv if (_date(x.get("datum")) or _dt.datetime.now()) < _dt.datetime.now() - _dt.timedelta(days=365 * 6)
+           and str(x.get("klasse") or "").upper() in ("DISPLAY", "NET", "MEDIA", "BLUETOOTH", "HDC", "SCSIADAPTER", "USB")]
+    fx = []
+    for x in pnp[:6]:
+        fx.append(F(f"pnp:{x.get('id')}", f"„{(x.get('name') or 'Gerät')[:40]}“ neu starten", "gering", "Startet das Gerät neu (deaktivieren und wieder aktivieren) und sucht nach Hardware-Änderungen.",
+                    "Verbindungen über dieses Gerät (z. B. Bluetooth-Maus, Netzwerk) brechen kurz ab.", "", admin=True))
+    if pnp or old:
+        fx.append(F("wu", "Neuere Treiber über Windows Update installieren", "mittel", "Sucht über Windows Update nach neueren Treibern und installiert sie.",
+                    "Ein neuer Treiber kann sich anders verhalten oder in seltenen Fällen Probleme machen (z. B. Grafik, Netzwerk).",
+                    "Jarvis legt vorher einen Wiederherstellungspunkt an. Im Geräte-Manager lässt sich jeder Treiber zurücksetzen.", admin=True, dauer="5–20 Minuten"))
+    pts.append(P("drv", "hardware", "Treiber und Geräte", "fehler" if pnp else "info" if old else "ok",
+                 (f"{len(pnp)} Gerät(e) mit Problem: " + ", ".join(f"{x.get('name')} (Code {x.get('code')})" for x in pnp[:2])) if pnp else
+                 (f"{len(old)} wichtige Treiber älter als 6 Jahre" if old else f"Alle {len(drv)} Treiber laufen"),
+                 "", [f"{x.get('name')} – Code {x.get('code')}: {_PNP_CODES.get(int(x.get('code') or 0), 'Fehler')}" for x in pnp]
+                 + [f"Alt: {x.get('name')} – {x.get('ver')} vom {_de(_date(x.get('datum')))}" for x in old[:8]], fx))
+
+    # --- BIOS / Firmware
+    bd = _date(bios.get("datum"))
+    age = (_dt.datetime.now() - bd).days / 365 if bd else 0
+    fw_upd = [u for u in _lst(wu.get("u")) if u.get("fw")]
+    vend, _ = _vendor_tool()
+    herst = board.get("herst") or cs.get("herst") or bios.get("herst") or ""
+    url = _win_vendor_url(herst, board.get("prod") or "", cs.get("modell") or "")
+    fx = []
+    if fw_upd or vend:
+        fx.append(F("update", "BIOS/UEFI aktualisieren", "hoch",
+                    ("Installiert das offizielle Firmware-Update über Windows Update: " + ", ".join(u["t"] for u in fw_upd[:2]) if fw_upd else
+                     f"Installiert das neueste BIOS mit dem offiziellen Hersteller-Werkzeug ({ {'dell': 'Dell Command Update', 'hp': 'HP Image Assistant', 'lenovo': 'Lenovo Thin Installer'}[vend] })")
+                    + ". Vorher pausiert Jarvis BitLocker für einen Neustart, danach startet der PC neu und spielt das Update ein.",
+                    "Fällt während des Updates der Strom aus oder wird der PC ausgeschaltet, kann das Mainboard unbrauchbar werden (startet nicht mehr). "
+                    "Nur am Netzteil, Laptop-Akku über 50 %. BIOS-Einstellungen (z. B. XMP, Lüfterkurven, Boot-Reihenfolge) können auf Standard zurückgesetzt werden. "
+                    "Ein Zurück auf die alte Version ist oft nicht möglich.",
+                    "Windows-Wiederherstellungspunkt und BitLocker-Pause. Die alte Firmware selbst lässt sich nicht sichern.", admin=True, neustart=True, dauer="5–15 Minuten, nicht ausschalten"))
+    fx.append(F("site", "Herstellerseite öffnen", "gering", f"Öffnet die Support-Seite für {board.get('prod') or cs.get('modell') or 'das Gerät'} im Browser.", "Keins.", "", url=url))
+    if age >= 4:
+        fx.append(F("inoffiziell", "Inoffizielle BIOS-Versionen suchen", "gering",
+                    "Sucht im Netz nach inoffiziellen/Community-BIOS-Versionen für dieses Mainboard und zeigt sie mit Quelle. Jarvis spielt davon nichts ein.",
+                    "Nur die Suche ist ungefährlich. Inoffizielle BIOS-Versionen sind NICHT vom Hersteller geprüft: Das Gerät kann unbrauchbar werden, "
+                    "Schadsoftware kann im BIOS landen (überlebt jede Neuinstallation), Garantie erlischt. Nur aus bekannten Quellen und mit Prüfsumme.", "",
+                    suche=f"{herst} {board.get('prod') or cs.get('modell')} modded BIOS unofficial {bios.get('ver')}"))
+    fx.append(F("uefi", "Neustart ins BIOS-Setup", "mittel", "Startet den PC direkt in das UEFI/BIOS-Setup neu.",
+                "Offene Programme werden geschlossen, Ungespeichertes geht verloren. Falsch gesetzte BIOS-Werte können den Start verhindern.", "", admin=True, neustart=True))
+    pts.append(P("bios", "firmware", f"BIOS/UEFI: {herst} {board.get('prod') or cs.get('modell') or ''}".strip(),
+                 "warn" if fw_upd or age >= 5 else "info" if age >= 3 else "ok",
+                 f"Version {bios.get('ver')} vom {_de(bd)}" + (f" · über {int(age)} Jahre alt" if age >= 3 else "") + (f" · {len(fw_upd)} Firmware-Update bereit" if fw_upd else ""),
+                 ("Für dein Gerät liegt ein offizielles Firmware-Update bereit." if fw_upd else
+                  "Das BIOS ist alt. Neuere Versionen bringen meist Sicherheits- und Stabilitätskorrekturen." if age >= 3 else ""),
+                 [f"Hersteller-Werkzeug: {vend or 'keins gefunden'}", f"Firmware-Modus: {d.get('fw') or '?'}"]
+                 + ([] if fw_upd or vend else ["Automatisches BIOS-Update geht nur mit Windows-Update-Firmware oder Dell/HP/Lenovo-Werkzeug. "
+                                               "Bei ASUS/MSI/Gigabyte/ASRock-Boards: BIOS-Datei von der Herstellerseite auf einen USB-Stick, dann im BIOS mit EZ Flash/M-Flash/Q-Flash einspielen."]),
+                 fx))
+    sb = d.get("sb")
+    tpm = d.get("tpm") or {}
+    virt = cpu.get("virt")
+    sb_txt = "an" if sb is True else "aus" if sb is False else "unbekannt (braucht Admin)" if "verweigert" in str(sb).lower() or "denied" in str(sb).lower() else "nicht unterstützt (Legacy-BIOS)"
+    pts.append(P("sb", "firmware", "Sicherheit der Firmware (Secure Boot, TPM)", "warn" if sb is False or (tpm and not tpm.get("an")) else "ok",
+                 f"Secure Boot {sb_txt} · TPM {('%s aktiv' % str(tpm.get('ver') or '').split(',')[0]) if tpm.get('an') else 'unbekannt' if not tpm else 'aus'} · Virtualisierung {'an' if virt else 'aus' if virt is False else '?'}",
+                 "Secure Boot schützt vor Schadsoftware, die sich vor Windows lädt. Einschalten geht nur im BIOS-Setup." if sb is False else "",
+                 [f"Firmware-Modus: {d.get('fw')}"] + (["Achtung: Windows startet im Legacy-Modus. Secure Boot einschalten würde den Start verhindern."] if str(d.get("fw")).lower() == "legacy" else []),
+                 [F("uefi", "Neustart ins BIOS-Setup", "mittel", "Startet den PC ins UEFI-Setup, dort lässt sich Secure Boot einschalten.",
+                    "Offene Programme werden geschlossen. Ist Windows im Legacy-Modus installiert, startet es mit Secure Boot nicht mehr.", "", admin=True, neustart=True)] if sb is False else []))
+
+    # --- Windows-Updates
+    upd = [u for u in _lst(wu.get("u")) if not u.get("fw")]
+    sw = [u for u in upd if u.get("typ") == "Software"]
+    sec = [u for u in sw if u.get("sec")]
+    last = _date(wu.get("last"))
+    if wu.get("fehlt"):
+        pts.append(P("upd", "software", "Windows-Updates", "info", "Suche dauerte zu lange", "Beim Tiefenscan sucht Jarvis länger.", []))
+    else:
+        pts.append(P("upd", "software", "Windows-Updates", "fehler" if sec else "warn" if sw else "ok",
+                     (f"{len(sw)} ausstehend" + (f", davon {len(sec)} Sicherheitsupdate(s)" if sec else "")) if sw else "Alles aktuell" + (f" · zuletzt {_de(last)}" if last else ""),
+                     "", [f"{u['t']} ({u.get('mb') or '?'} MB)" for u in sw[:12]] + [f"Treiber: {u['t']}" for u in upd if u.get("typ") == "Driver"][:6],
+                     [F("install", f"Updates installieren ({len(sw)})", "mittel", "Lädt die Updates und installiert sie. Braucht ein Update einen Neustart, startet der PC neu und Jarvis macht danach weiter.",
+                        "Ein Update kann selten Probleme machen (Treiber, Programme). Während der Installation den PC nicht ausschalten.",
+                        "Jarvis legt vorher einen Wiederherstellungspunkt an. Updates lassen sich in den Einstellungen wieder deinstallieren.", admin=True, neustart=True, dauer="10–40 Minuten")] if sw else []))
+    rb = _lst(d.get("reboot"))
+    boot = _date(os_.get("boot"))
+    up_days = (_dt.datetime.now() - boot).days if boot else 0
+
+    # --- Autostart
+    sts = _lst(d.get("startup"))
+    appr = d.get("appr") or {}
+    orph = _orphans(sts)
+    active = [s for s in sts if appr.get(s.get("name"), 2) % 2 == 0]
+    fx = []
+    if orph:
+        fx.append(F("orphans", f"Verwaiste Einträge entfernen ({len(orph)})", "gering", "Entfernt die Autostart-Einträge, deren Programm es nicht mehr gibt.",
+                    "Sehr gering: die Programme existieren nicht mehr.", "Die Registry-Schlüssel werden vorher als .reg-Datei gesichert (Reiter Sicherungen, rückgängig machen).",
+                    admin=any("HKLM" in str(o.get("ort")) for o in orph)))
+    for s in active[:14]:
+        if "jarvis" in str(s.get("name")).lower() or "securityhealth" in str(s.get("name")).lower():
+            continue
+        fx.append(F(f"off:{s.get('name')}", f"„{str(s.get('name'))[:30]}“ nicht mehr mit Windows starten", "mittel" if re.search(r"onedrive|defender|audio|realtek|nvidia|amd|intel|synaptics|logi", str(s.get("name")), re.I) else "gering",
+                    "Schaltet den Autostart ab, so wie im Task-Manager. Das Programm bleibt installiert und lässt sich weiter von Hand starten.",
+                    "Das Programm läuft dann erst, wenn du es selbst startest (z. B. kein automatischer Cloud-Abgleich, keine Treiber-Hilfe im Hintergrund).",
+                    "Der Autostart-Schalter wird vorher gesichert und lässt sich zurückholen.", admin="HKLM" in str(s.get("ort")) or "Common" in str(s.get("ort"))))
+    pts.append(P("auto", "software", "Autostart", "warn" if orph or len(active) > 15 else "info" if len(active) > 8 else "ok",
+                 f"{len(active)} Programme starten mit Windows" + (f" · {len(orph)} Einträge verwaist" if orph else ""),
+                 "Viele Autostart-Programme machen den Start langsamer und kosten Arbeitsspeicher." if len(active) > 8 else "",
+                 [f"Verwaist: „{o['name']}“ → {o['exe']} (gibt es nicht mehr)" for o in orph] + [f"{s.get('name')} ({s.get('ort')})" for s in active[:20]], fx))
+
+    # --- Speicherplatz
+    vols = [v for v in _lst(d.get("vols")) if str(v.get("typ")) == "Fixed" and v.get("size")]
+    low = [v for v in vols if float(v.get("frei") or 0) / float(v["size"]) < 0.10]
+    crit = [v for v in vols if float(v.get("frei") or 0) / float(v["size"]) < 0.05 or float(v.get("frei") or 0) < 5 * 1024 ** 3]
+    pts.append(P("space", "software", "Speicherplatz", "fehler" if crit else "warn" if low else "ok",
+                 " · ".join(f"{v['lw']}: {_gb(v.get('frei'))} frei von {_gb(v['size'])} ({round(100 * float(v.get('frei') or 0) / float(v['size']))} %)" for v in vols[:4]),
+                 "Unter 10 % freiem Platz wird Windows langsamer und Updates können scheitern." if low else "",
+                 [f"{v['lw']}: {v.get('label') or ''} {v.get('fs')} · Zustand {v.get('health')}" for v in vols],
+                 [F("big", "Größte Ordner zeigen", "gering", "Listet die größten Ordner in deinem Benutzerordner (nur lesen).", "Keins.", "")], "Datenmüll aufräumen, große Dateien verschieben." if low else ""))
+
+    # --- Datenmüll
+    sets = _win_junk_sets()
+    total = sum(v[0] for k, v in junk.items() if k != "bin")
+    det = [f"{sets[k][0]}: {_gb(v[0])}" for k, v in junk.items() if k in sets and v[0] > 1024 * 1024]
+    fx = []
+    user_keys = [k for k in ("temp", "browser", "crash", "thumbs", "shader") if junk.get(k, (0,))[0] > 5 * 1024 * 1024]
+    if user_keys:
+        sz = sum(junk[k][0] for k in user_keys)
+        fx.append(F("user", f"Temp, Caches und Absturzberichte aufräumen ({_gb(sz)})", "gering",
+                    "Verschiebt temporäre Dateien (älter als 2 Tage), Browser-Caches, Absturzberichte und Grafik-Caches in den Papierkorb. Dateien, die gerade benutzt werden, bleiben liegen.",
+                    "Browser laden Seiten beim ersten Besuch etwas langsamer. Offene Browser-Tabs sind nicht betroffen. Platz wird erst frei, wenn der Papierkorb geleert wird.",
+                    "Alles landet im Papierkorb und lässt sich dort wiederherstellen. Passt es nicht hinein, fragt Jarvis vorher, ob endgültig gelöscht werden soll.", keys=user_keys))
+    for k in ("wintemp", "wucache"):
+        if junk.get(k, (0,))[0] > 20 * 1024 * 1024:
+            fx.append(F(k, f"{sets[k][0]} aufräumen ({_gb(junk[k][0])})", "gering" if k == "wintemp" else "mittel",
+                        "Verschiebt " + ("Windows-Temp-Dateien (älter als 2 Tage)" if k == "wintemp" else "bereits installierte Update-Downloads (Windows Update wird dafür kurz angehalten)") + " in den Papierkorb.",
+                        "Gering: Windows legt diese Dateien bei Bedarf neu an." if k == "wintemp" else "Ein gerade laufendes Update muss neu heruntergeladen werden.",
+                        "Landet im Papierkorb. Passt es nicht hinein, fragt Jarvis vorher.", admin=True))
+    if tief or total > 2 * 1024 ** 3:
+        fx.append(F("component", "Alte Windows-Update-Stände entfernen", "mittel", "Startet die Windows-Bereinigung des Komponentenspeichers (DISM /StartComponentCleanup).",
+                    "Endgültig: Danach lassen sich bereits installierte Updates nicht mehr deinstallieren. Geht nicht über den Papierkorb.",
+                    "Jarvis legt vorher einen Wiederherstellungspunkt an.", admin=True, endgueltig=True, dauer="5–20 Minuten"))
+    pts.append(P("junk", "software", "Datenmüll", "warn" if total > 2 * 1024 ** 3 else "info" if total > 300 * 1024 ** 2 else "ok",
+                 f"{_gb(total)} lassen sich aufräumen", "", det, fx))
+    binsz = junk.get("bin", (0,))[0]
+    pts.append(P("bin", "software", "Papierkorb", "info" if binsz > 1024 ** 3 else "ok", f"{_gb(binsz)} im Papierkorb", "Dateien im Papierkorb belegen weiter Platz.", [],
+                 [F("empty", f"Papierkorb leeren ({_gb(binsz)})", "hoch", "Leert den Papierkorb auf allen Laufwerken.",
+                    "Endgültig: Alles im Papierkorb ist danach weg und lässt sich nicht zurückholen. Schau vorher hinein, ob noch etwas Wichtiges drin ist.", "Keine Sicherung möglich.", endgueltig=True)] if binsz > 0 else []))
+
+    # --- Fehlerprotokolle
+    ev = _lst(d.get("ev"))
+    groups: dict = {}
+    for e in ev:
+        key = (e.get("p"), int(e.get("id") or 0))
+        if key in _EV_NAMES and _EV_NAMES[key] is None:
+            continue
+        groups.setdefault(key, []).append(e)
+    crit_keys = {k for k in groups if k in _EV_NAMES and _EV_NAMES[k] and k[0] in ("Microsoft-Windows-Kernel-Power", "EventLog", "BugCheck", "disk", "Ntfs", "Microsoft-Windows-Ntfs",
+                                                                                     "Microsoft-Windows-WHEA-Logger", "Microsoft-Windows-WER-SystemErrorReporting")}
+    ordered = sorted(groups.items(), key=lambda kv: (kv[0] not in crit_keys, -len(kv[1])))
+    det = [f"{len(v)}× {_EV_NAMES.get(k) or k[0]} ({k[0]} {k[1]})" + (f": {v[0].get('m')[:140]}" if not _EV_NAMES.get(k) and v[0].get("m") else "") for k, v in ordered[:14]]
+    pts.append(P("ev", "system", "Fehlerprotokolle (7 Tage)", "fehler" if crit_keys else "warn" if len(ev) > 50 else "info" if ev else "ok",
+                 (" · ".join(f"{len(groups[k])}× {_EV_NAMES[k]}" for k in list(crit_keys)[:2]) if crit_keys else f"{len(ev)} Fehler-Einträge" if ev else "Keine Fehler"),
+                 "Diese Einträge deuten auf Hardware- oder Stromprobleme hin." if crit_keys else "", det,
+                 [F("viewer", "Ereignisanzeige öffnen", "gering", "Öffnet die Windows-Ereignisanzeige.", "Keins.", "")]))
+
+    # --- Dienste
+    svc = [s for s in _lst(d.get("svc")) if s.get("wichtig") or (not s.get("trig") and int(s.get("exit") or 0) not in (0, 1077))]
+    imp = [s for s in svc if s.get("wichtig")]
+    pts.append(P("svc", "system", "Dienste", "warn" if imp else "info" if svc else "ok",
+                 (f"{len(svc)} automatische Dienste laufen nicht: " + ", ".join(s.get("anz") or s.get("name") for s in svc[:3])) if svc else "Alle wichtigen Dienste laufen",
+                 "", [f"{s.get('anz')} ({s.get('name')}) – Code {s.get('exit')}" for s in svc[:15]],
+                 [F("start", f"Dienste starten ({len(svc[:10])})", "gering", "Startet: " + ", ".join(s.get("anz") or s.get("name") for s in svc[:10]) + ".",
+                    "Gering: ein Dienst, der absichtlich aus war, läuft dann wieder (bis zum nächsten Neustart oder bis er sich selbst beendet).", "", admin=True, namen=[s["name"] for s in svc[:10]])] if svc else []))
+
+    # --- Systemdateien
+    pts.append(P("sfc", "system", "Systemdateien", "info", "Prüfung auf Wunsch (dauert 10–25 Minuten)",
+                 "Beschädigte Windows-Dateien können Abstürze und seltsame Fehler machen.", [],
+                 [F("sfc", "Systemdateien prüfen und reparieren", "mittel", "Startet „DISM /RestoreHealth“ und danach „sfc /scannow“: findet und ersetzt beschädigte Windows-Dateien.",
+                    "Selten werden absichtlich angepasste Systemdateien zurückgesetzt. Der PC ist in der Zeit langsamer.", "Jarvis legt vorher einen Wiederherstellungspunkt an.", admin=True, dauer="10–25 Minuten")]))
+
+    # --- Virenschutz / Firewall
+    df = d.get("def") or {}
+    fwp = _lst(d.get("fwp"))
+    fw_off = [f["name"] for f in fwp if str(f.get("an")).lower() not in ("true", "1")]
+    others = [a.get("name") for a in _lst(d.get("av")) if "defender" not in str(a.get("name")).lower()]
+    av_ok = df.get("an") or others
+    sig_old = (df.get("alt") or 0) > 3
+    pts.append(P("av", "system", "Virenschutz und Firewall", "fehler" if not av_ok or fw_off else "warn" if sig_old and not others else "ok",
+                 (f"Defender {'aktiv' if df.get('an') else 'aus'}" if df else "Defender ?") + (f" · {', '.join(others)}" if others else "")
+                 + (f" · Signaturen {df.get('alt')} Tage alt" if df.get("alt") is not None else "") + f" · Firewall {'aus: ' + ', '.join(fw_off) if fw_off else 'an'}",
+                 "", [f"Echtzeitschutz: {'an' if df.get('rt') else 'aus'}", f"Letzter Schnellscan vor {df.get('scan')} Tagen"] if df else [],
+                 ([F("sig", "Signaturen aktualisieren", "gering", "Lädt die neuesten Virensignaturen für Microsoft Defender.", "Keins.", "", admin=True)] if df.get("an") else [])))
+
+    # --- Laufzeit / Neustart
+    pts.append(P("up", "system", "Laufzeit und Neustart", "warn" if rb else "info" if up_days > 14 else "ok",
+                 f"{up_days} Tage ohne Neustart" + (f" · Neustart ausstehend ({', '.join(rb)})" if rb else ""),
+                 "Ein ausstehender Neustart blockiert oft weitere Updates." if rb else "", [],
+                 [F("reboot", "PC neu starten", "mittel", "Startet den PC in 20 Sekunden neu. Jarvis startet danach von selbst wieder.",
+                    "Offene Programme werden geschlossen, Ungespeichertes geht verloren.", "", neustart=True)] if rb or up_days > 7 else []))
+
+    # --- Windows selbst
+    act = _lst(d.get("act"))
+    sr = _lst(d.get("sr"))
+    pts.append(P("os", "system", f"{os_.get('cap', 'Windows')} {d.get('disp') or ''} (Build {os_.get('build')}.{d.get('ubr') or 0})".replace("  ", " "),
+                 "warn" if act and 1 not in act else "ok", ("Aktiviert" if 1 in act else "Nicht aktiviert" if act else "Aktivierung ?") + f" · {os_.get('arch')}"
+                 + (f" · letzter Wiederherstellungspunkt: {sr[0].get('n')}" if sr else " · keine Wiederherstellungspunkte gefunden"),
+                 "", [f"Prozessor: {cpu.get('name')} ({cpu.get('cores')} Kerne / {cpu.get('threads')} Threads)", f"Gerät: {cs.get('herst')} {cs.get('modell')}"]))
+    return {"titel": socket.gethostname(), "os": f"{os_.get('cap', 'Windows')} · {cpu.get('name', '')} · {ram_gb} GB".replace("Microsoft ", ""),
+            "admin": admin, "punkte": pts, "laptop": is_lap, "_raw": {"pnp": pnp, "orph": orph, "startup": sts, "fixed": [v["lw"] for v in fixed], "svc": [s["name"] for s in svc[:10]],
+                                                                         "url": url, "fw_upd": bool(fw_upd), "vend": vend, "bios": f"{herst} {board.get('prod') or cs.get('modell')} {bios.get('ver')}",
+                                                                         "ac": _lst(d.get("ac")), "bat": [b.get("proz") for b in _lst(d.get("bat"))]}}
+
+
+# ====================================================================== Linux (Server, Linux-PC, Raspberry Pi): Prüfpunkte
+def _rd(path: str, default: str = "") -> str:
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            return f.read().strip().strip("\x00")
+    except OSError:
+        return default
+
+
+def _is_pi() -> bool:
+    return "raspberry pi" in _rd("/proc/device-tree/model").lower()
+
+
+def _in_container() -> bool:
+    return os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv") or "docker" in _rd("/proc/1/cgroup") or "kubepods" in _rd("/proc/1/cgroup")
+
+
+def _os_release() -> dict:
+    out = {}
+    for line in _rd("/etc/os-release").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            out[k] = v.strip('"')
+    return out
+
+
+def _journal(args: list[str], timeout: float = 20) -> list[dict]:
+    if not _which("journalctl"):
+        return []
+    code, out = _run(["journalctl", "--no-pager", "-o", "json", *args], timeout)
+    res = []
+    for line in out.splitlines()[-2000:]:
+        try:
+            res.append(json.loads(line))
+        except ValueError:
+            continue
+    return res
+
+
+def _pkg_mgr() -> str:
+    for m in ("apt-get", "dnf", "pacman", "zypper", "apk"):
+        if _which(m):
+            return m
+    return ""
+
+
+def _lx_scan(tief: bool) -> dict:
+    pts: list[dict] = []
+    pi = _is_pi()
+    cont = _in_container()
+    osr = _os_release()
+    root = _is_admin()
+    pm = _pkg_mgr()
+    raw: dict = {}
+    _prog("Lese Laufwerke…", 10)
+
+    # --- Laufwerke + SMART
+    code, out = _run(["lsblk", "-J", "-b", "-d", "-o", "NAME,SIZE,TYPE,ROTA,MODEL,TRAN"], 15)
+    try:
+        disks = [b for b in json.loads(out).get("blockdevices", []) if b.get("type") == "disk" and not str(b.get("name")).startswith(("loop", "zram", "ram"))]
+    except ValueError:
+        disks = []
+    smart_ok = bool(_which("smartctl"))
+    for b in [b for b in disks if int(b.get("size") or 0) >= 2 * 1024 ** 3][:8]:
+        name = b["name"]
+        kind = "SD-Karte" if name.startswith("mmcblk") else "SSD" if not b.get("rota") else "Festplatte"
+        st, vals, det = "ok", [], [f"/dev/{name} · {b.get('tran') or '?'} · {_gb(b.get('size') or 0)}"]
+        if smart_ok and not name.startswith("mmcblk"):
+            c, o = (_run(["smartctl", "-j", "-a", f"/dev/{name}"], 30) if root else _sudo(["smartctl", "-j", "-a", f"/dev/{name}"], 30))
+            try:
+                sj = json.loads(o[o.index("{"):])
+            except ValueError:
+                sj = {}
+            if sj.get("smart_status"):
+                passed = sj["smart_status"].get("passed")
+                if passed is False:
+                    st = "fehler"
+                vals.append("SMART " + ("gut" if passed else "FEHLER"))
+            elif c == 126:
+                det.append("SMART braucht root-Rechte.")
+            attrs = {a.get("name"): a.get("raw", {}).get("value") for a in (sj.get("ata_smart_attributes") or {}).get("table", [])}
+            nv = sj.get("nvme_smart_health_information_log") or {}
+            realloc = attrs.get("Reallocated_Sector_Ct") or 0
+            pend = attrs.get("Current_Pending_Sector") or 0
+            unc = attrs.get("Offline_Uncorrectable") or 0
+            if realloc or pend or unc or nv.get("media_errors"):
+                st = "fehler" if (pend or unc or (realloc or 0) > 50 or nv.get("media_errors")) else "warn" if st == "ok" else st
+                vals.append(f"{realloc} umgelagerte · {pend} wartende Sektoren" if attrs else f"{nv.get('media_errors')} Medienfehler")
+            if nv.get("percentage_used") is not None:
+                vals.append(f"Verschleiß {nv['percentage_used']} %")
+                if nv["percentage_used"] >= 90:
+                    st = "warn" if st == "ok" else st
+            t = (sj.get("temperature") or {}).get("current")
+            if t:
+                vals.append(f"{t} °C")
+            hrs = (sj.get("power_on_time") or {}).get("hours")
+            if hrs:
+                det.append(f"Betriebsstunden: {hrs} h (≈ {hrs / 8760:.1f} Jahre)")
+            if sj.get("model_name"):
+                b["model"] = sj["model_name"]
+        elif name.startswith("mmcblk"):
+            vals.append("SD-Karten haben kein SMART")
+            det.append("SD-Karten nutzen sich durch viele Schreibzugriffe ab. Fehler zeigen sich als Lese-/Schreibfehler im Kernel-Protokoll.")
+        fx = []
+        if not smart_ok and pm and not name.startswith("mmcblk"):
+            fx.append(F("smartmontools", "SMART-Werkzeug installieren", "gering", f"Installiert das Paket smartmontools ({pm}), damit Jarvis den Zustand der Laufwerke lesen kann.",
+                        "Gering: ein kleines Standard-Paket wird installiert.", "Lässt sich mit dem Paketmanager wieder entfernen.", admin=True))
+        if st == "ok" and not vals:
+            st = "info"
+        pts.append(P(f"disk:{name}", "hardware", f"Laufwerk: {(b.get('model') or name).strip()} ({kind}, {_gb(b.get('size') or 0)})", st,
+                     " · ".join(vals) or ("SMART-Werkzeug fehlt" if not smart_ok else "keine Werte"),
+                     "Das Laufwerk meldet Probleme: Daten sichern!" if st in ("fehler", "warn") else "", det, fx, "Daten sichern und das Laufwerk ersetzen." if st == "fehler" else ""))
+    kerr = _journal(["-k", "-p", "3", "--since", "-7d"], 25) if not cont else []
+    io_err = [e for e in kerr if re.search(r"I/O error|blk_update_request|medium error|UNC|ata\d+.*(failed|error)|mmc\d+.*(error|timeout)", str(e.get("MESSAGE")), re.I)]
+    if io_err:
+        pts.append(P("ioerr", "hardware", "Lese-/Schreibfehler im Kernel", "fehler", f"{len(io_err)} Fehler in 7 Tagen",
+                     "Der Kernel meldet Fehler beim Zugriff auf ein Laufwerk. Das ist oft ein früher Hinweis auf einen Defekt (oder ein loses Kabel/schlechte SD-Karte).",
+                     [str(e.get("MESSAGE"))[:160] for e in io_err[:8]], [], "Daten sichern, Kabel/Karte prüfen."))
+
+    # --- RAM
+    _prog("Prüfe Speicher und Temperaturen…", 30)
+    mi = {}
+    for line in _rd("/proc/meminfo").splitlines():
+        k, _, v = line.partition(":")
+        try:
+            mi[k] = int(v.split()[0]) * 1024
+        except (ValueError, IndexError):
+            pass
+    tot, av = mi.get("MemTotal", 0), mi.get("MemAvailable", 0)
+    sw_t, sw_f = mi.get("SwapTotal", 0), mi.get("SwapFree", 0)
+    used = round(100 * (tot - av) / tot) if tot else 0
+    oom = [e for e in kerr if re.search(r"out of memory|oom-kill|Killed process", str(e.get("MESSAGE")), re.I)]
+    edac_ue = sum(int(_rd(f, "0") or 0) for f in glob.glob("/sys/devices/system/edac/mc/mc*/ue_count"))
+    edac_ce = sum(int(_rd(f, "0") or 0) for f in glob.glob("/sys/devices/system/edac/mc/mc*/ce_count"))
+    st = "fehler" if edac_ue else "warn" if oom or used >= 92 or edac_ce > 100 else "ok"
+    pts.append(P("ram", "hardware", f"Arbeitsspeicher {_gb(tot)}", st,
+                 f"{used} % belegt · {_gb(av)} frei · Swap {_gb(sw_t - sw_f)} von {_gb(sw_t)}" + (f" · {len(oom)}× Speicher voll (Prozess beendet)" if oom else ""),
+                 "Der Speicher lief voll und der Kernel hat Programme beendet." if oom else "", [str(e.get("MESSAGE"))[:160] for e in oom[:5]]
+                 + ([f"ECC: {edac_ce} korrigierte, {edac_ue} nicht korrigierbare Fehler"] if edac_ce or edac_ue else []), []))
+
+    # --- Temperaturen + Pi-Spannung
+    temps = []
+    if psutil and hasattr(psutil, "sensors_temperatures"):
+        try:
+            for k, arr in (psutil.sensors_temperatures() or {}).items():
+                for t in arr[:4]:
+                    if t.current and 0 < t.current < 130:
+                        temps.append((f"{k} {t.label}".strip(), float(t.current)))
+        except Exception:  # noqa: BLE001
+            pass
+    if not temps:
+        for z in glob.glob("/sys/class/thermal/thermal_zone*/temp"):
+            v = _rd(z)
+            if v.lstrip("-").isdigit() and 0 < int(v) / 1000 < 130:
+                temps.append((_rd(os.path.join(os.path.dirname(z), "type")) or "Zone", int(v) / 1000))
+    thr = ""
+    if pi and _which("vcgencmd"):
+        c, o = _run(["vcgencmd", "get_throttled"], 10)
+        m = re.search(r"0x([0-9a-f]+)", o)
+        if m:
+            v = int(m.group(1), 16)
+            bits = {0: "Unterspannung JETZT", 1: "Takt gedrosselt JETZT", 2: "gebremst JETZT", 3: "Temperaturgrenze JETZT",
+                    16: "Unterspannung seit dem Start", 17: "Takt gedrosselt seit dem Start", 18: "gebremst seit dem Start", 19: "Temperaturgrenze seit dem Start"}
+            thr = ", ".join(t for b_, t in bits.items() if v & (1 << b_))
+    if temps or thr:
+        mx = max((t for _, t in temps), default=0)
+        st = "fehler" if mx >= 90 or "JETZT" in thr else "warn" if mx >= 80 or thr else "ok"
+        pts.append(P("temp", "hardware", "Temperaturen" + (" und Stromversorgung" if pi else ""), st,
+                     " · ".join(f"{n}: {t:.0f} °C" for n, t in temps[:3]) + (f" · {thr}" if thr else ""),
+                     ("Der Pi bekommt zu wenig Strom (Unterspannung). Das macht ihn langsam und kann SD-Karten beschädigen." if "Unterspannung" in thr else
+                      "Das Gerät wird sehr warm." if mx >= 80 else ""), [f"{n}: {t:.1f} °C" for n, t in temps[:10]], [],
+                     "Offizielles Netzteil (Pi 5: 5 V/5 A) und kurzes, dickes Kabel nutzen." if "Unterspannung" in thr else "Kühlung prüfen." if mx >= 80 else ""))
+    elif not cont:
+        pts.append(P("temp", "hardware", "Temperaturen", "info", "Keine Sensoren lesbar", "Tipp: Paket lm-sensors installieren und „sensors-detect“ ausführen."))
+
+    # --- Akku
+    for bat in glob.glob("/sys/class/power_supply/BAT*")[:2]:
+        full = int(_rd(bat + "/energy_full", "0") or _rd(bat + "/charge_full", "0") or 0)
+        des = int(_rd(bat + "/energy_full_design", "0") or _rd(bat + "/charge_full_design", "0") or 0)
+        h = round(100 * full / des) if full and des else None
+        cyc = _rd(bat + "/cycle_count")
+        pts.append(P(f"bat:{os.path.basename(bat)}", "hardware", "Akku", "fehler" if h and h < 50 else "warn" if h and h < 75 else "ok",
+                     f"{_rd(bat + '/capacity')} % geladen" + (f" · Gesundheit {h} %" if h else "") + (f" · {cyc} Ladezyklen" if cyc and cyc != "0" else ""), "", [], []))
+
+    # --- Treiber / Firmware-Dateien
+    fwfail = [e for e in kerr if re.search(r"firmware.*(failed|error)|Direct firmware load.*failed", str(e.get("MESSAGE")), re.I)]
+    if not cont:
+        pts.append(P("drv", "hardware", "Treiber und Geräte-Firmware", "warn" if fwfail else "ok",
+                     f"{len(fwfail)} Geräte-Firmware ließ sich nicht laden" if fwfail else "Keine Treiberfehler im Kernel-Protokoll",
+                     "Manchen Geräten fehlt eine Firmware-Datei (oft WLAN, Bluetooth, Grafik)." if fwfail else "", [str(e.get("MESSAGE"))[:160] for e in fwfail[:8]],
+                     [F("firmware_pkg", "Firmware-Pakete installieren", "gering", "Installiert die Firmware-Pakete der Distribution (linux-firmware bzw. firmware-misc-nonfree).",
+                        "Gering. Wirkt nach einem Neustart.", "", admin=True)] if fwfail and pm == "apt-get" else []))
+
+    # --- BIOS / Firmware
+    _prog("Prüfe BIOS und Firmware…", 45)
+    if pi:
+        model = _rd("/proc/device-tree/model")
+        bl = ""
+        if _which("vcgencmd"):
+            bl = _run(["vcgencmd", "bootloader_version"], 10)[1].splitlines()[0:1]
+            bl = bl[0] if bl else ""
+        upd = ""
+        if _which("rpi-eeprom-update"):
+            c, upd = _sudo(["rpi-eeprom-update"], 60)
+        avail = "UPDATE AVAILABLE" in upd.upper()
+        raw["pi_eeprom"] = avail
+        pts.append(P("bios", "firmware", f"Bootloader/Firmware: {model}", "warn" if avail else "ok", (bl or "Bootloader") + (" · Update verfügbar" if avail else " · aktuell" if upd else ""),
+                     "Für den Bootloader (EEPROM) gibt es ein offizielles Update der Raspberry Pi Foundation." if avail else "", upd.splitlines()[:6],
+                     [F("update", "Bootloader aktualisieren", "hoch", "Spielt das offizielle Bootloader-Update ein (rpi-eeprom-update -a) und startet den Pi neu.",
+                        "Strom während des Neustarts nicht trennen, sonst startet der Pi evtl. nicht mehr (Rettung: Recovery-Image auf SD-Karte). Einstellungen im EEPROM bleiben erhalten.",
+                        "rpi-eeprom legt das alte Image selbst ab; zurück geht es mit „rpi-eeprom-update -r“.", admin=True, neustart=True, dauer="2–5 Minuten")] if avail else []))
+    else:
+        dmi = {k: _rd(f"/sys/class/dmi/id/{k}") for k in ("bios_vendor", "bios_version", "bios_date", "board_vendor", "board_name", "sys_vendor", "product_name")}
+        if any(dmi.values()):
+            bd = _date(dmi.get("bios_date"))
+            age = (_dt.datetime.now() - bd).days / 365 if bd else 0
+            fwu = []
+            if _which("fwupdmgr") and not cont:
+                c, o = _run(["fwupdmgr", "get-updates", "--json"], 60)
+                try:
+                    for dv in json.loads(o[o.index("{"):]).get("Devices", []):
+                        for r in dv.get("Releases", [])[:1]:
+                            fwu.append(f"{dv.get('Name')}: {dv.get('Version')} → {r.get('Version')}")
+                except ValueError:
+                    pass
+            raw["fwupd"] = fwu
+            herst = dmi.get("board_vendor") or dmi.get("sys_vendor")
+            board = dmi.get("board_name") or dmi.get("product_name")
+            raw["url"] = _win_vendor_url(herst, board, dmi.get("product_name"))
+            fx = []
+            if fwu:
+                fx.append(F("update", "Firmware/BIOS aktualisieren (fwupd)", "hoch", "Spielt die offiziellen Firmware-Updates aus dem LVFS ein (fwupdmgr update). Das BIOS-Update wird beim Neustart eingespielt.",
+                            "Fällt während des Updates der Strom aus, kann das Gerät unbrauchbar werden. Nur am Netzteil, Laptop-Akku über 50 %. BIOS-Einstellungen können zurückgesetzt werden.",
+                            "fwupd prüft Signatur und Prüfsumme. Die alte Firmware lässt sich nicht sichern.", admin=True, neustart=True, dauer="5–15 Minuten, nicht ausschalten"))
+            fx.append(F("site", "Herstellerseite öffnen", "gering", "Öffnet die Support-Seite des Herstellers.", "Keins.", "", url=raw["url"]))
+            if age >= 4:
+                fx.append(F("inoffiziell", "Inoffizielle BIOS-Versionen suchen", "gering", "Sucht im Netz nach inoffiziellen/Community-BIOS-Versionen und zeigt sie mit Quelle. Jarvis spielt davon nichts ein.",
+                            "Inoffizielle BIOS-Versionen sind nicht vom Hersteller geprüft: Gerät kann unbrauchbar werden, Schadsoftware im BIOS möglich, Garantie erlischt.", "",
+                            suche=f"{herst} {board} modded BIOS unofficial {dmi.get('bios_version')}"))
+            pts.append(P("bios", "firmware", f"BIOS/UEFI: {herst} {board}".strip(), "warn" if fwu or age >= 5 else "info" if age >= 3 else "ok",
+                         f"Version {dmi.get('bios_version')} vom {_de(bd)}" + (f" · über {int(age)} Jahre alt" if age >= 3 else "") + (f" · {len(fwu)} Update(s) bereit" if fwu else ""),
+                         "", fwu + ([] if _which("fwupdmgr") else ["fwupd ist nicht installiert (automatische Firmware-Updates)."]), fx))
+        efi = os.path.isdir("/sys/firmware/efi")
+        sb = ""
+        if efi and _which("mokutil"):
+            sb = _run(["mokutil", "--sb-state"], 10)[1]
+        if not cont and (efi or dmi.get("bios_vendor")):
+            pts.append(P("sb", "firmware", "Sicherheit der Firmware (Secure Boot)", "info" if "disabled" in sb.lower() else "ok",
+                         ("UEFI" if efi else "Legacy-BIOS") + (f" · {sb.strip()}" if sb else ""), "", []))
+
+    # --- Updates
+    _prog("Suche Updates…", 60)
+    ups, secu = [], []
+    if pm == "apt-get":
+        c, o = _run(["apt", "list", "--upgradable"], 60)
+        ups = [ln.split("/")[0] for ln in o.splitlines() if "/" in ln and ("upgradable" in ln.lower() or "aktualisierbar" in ln.lower())]
+        secu = [ln.split("/")[0] for ln in o.splitlines() if "-security" in ln]
+        lists_age = 0
+        try:
+            lists_age = (time.time() - max(os.path.getmtime(f) for f in glob.glob("/var/lib/apt/lists/*_Packages*") or ["/var/lib/apt/lists"])) / 86400
+        except (OSError, ValueError):
+            pass
+    elif pm == "dnf":
+        c, o = _run(["dnf", "-q", "check-update"], 120)
+        ups = [ln.split()[0] for ln in o.splitlines() if ln and not ln.startswith(" ") and len(ln.split()) >= 3]
+        lists_age = 0
+    else:
+        lists_age = 0
+    rb = os.path.exists("/var/run/reboot-required")
+    if pm:
+        pts.append(P("upd", "software", "System-Updates", "fehler" if secu else "warn" if ups else "info" if lists_age > 7 else "ok",
+                     (f"{len(ups)} Pakete aktualisierbar" + (f", davon {len(secu)} Sicherheitsupdates" if secu else "")) if ups else "Alles aktuell"
+                     + (f" (Paketlisten {int(lists_age)} Tage alt)" if lists_age > 2 else ""),
+                     "", ups[:20], [F("install", f"Updates installieren{f' ({len(ups)})' if ups else ''}", "mittel",
+                                      f"Aktualisiert die Paketlisten und installiert alle Updates ({pm} upgrade). Dienste werden dabei ggf. neu gestartet.",
+                                      "Ein Update kann selten Konfigurationen ändern oder Dienste kurz unterbrechen" + (" (z. B. Docker → die simulierten PCs/Handys starten neu)" if _which("docker") else "") + ".",
+                                      "Geänderte Konfigurationsdateien behält der Paketmanager (neue Version als .dpkg-dist).", admin=True, dauer="2–20 Minuten")] if ups or lists_age > 2 else []))
+
+    # --- Speicher
+    _prog("Messe Speicher und Datenmüll…", 72)
+    parts = []
+    seen = set()
+    if psutil:
+        try:
+            for pp in psutil.disk_partitions(all=False):
+                if "ro" in (pp.opts or "").split(",") or pp.mountpoint in seen or pp.fstype in ("squashfs", "tmpfs", "devtmpfs", "overlay") or pp.mountpoint.startswith(("/snap", "/boot/efi")):
+                    continue
+                seen.add(pp.mountpoint)
+                u = psutil.disk_usage(pp.mountpoint)
+                if u.total < 2 * 1024 ** 3:
+                    continue
+                parts.append((pp.mountpoint, u.total, u.free))
+        except Exception:  # noqa: BLE001
+            pass
+    if not parts:
+        for mp in ("/", str(HOME)):
+            try:
+                u = shutil.disk_usage(mp)
+                if (u.total, u.free) not in [(a[1], a[2]) for a in parts]:
+                    parts.append((mp, u.total, u.free))
+            except OSError:
+                pass
+    low = [p for p in parts if p[2] / max(1, p[1]) < 0.10]
+    crit = [p for p in parts if p[2] / max(1, p[1]) < 0.05 or p[2] < 3 * 1024 ** 3]
+    inode = []
+    for mp, _, _ in parts:
+        try:
+            s = os.statvfs(mp)
+            if s.f_files and s.f_ffree / s.f_files < 0.05:
+                inode.append(mp)
+        except OSError:
+            pass
+    pts.append(P("space", "software", "Speicherplatz", "fehler" if crit or inode else "warn" if low else "ok",
+                 " · ".join(f"{mp}: {_gb(fr)} frei von {_gb(t)} ({round(100 * fr / max(1, t))} %)" for mp, t, fr in parts[:4]),
+                 "Unter 10 % freiem Platz können Updates, Datenbanken und Docker scheitern." if low else "", [f"Kaum freie Inodes auf {m}" for m in inode],
+                 [F("big", "Größte Ordner zeigen", "gering", "Listet die größten Ordner (nur lesen).", "Keins.", "")]))
+
+    # --- Datenmüll
+    cache = HOME / ".cache"
+    j_user = _dir_size([cache], 4, 14)
+    j_tmp = _dir_size([Path(tempfile.gettempdir())], 3, 7)
+    j_apt = _dir_size(glob.glob("/var/cache/apt/archives/*.deb"), 3)
+    jd = 0
+    if _which("journalctl"):
+        m = re.search(r"([\d.]+)([KMGT])", _run(["journalctl", "--disk-usage"], 15)[1])
+        if m:
+            jd = int(float(m.group(1)) * 1024 ** "KMGT".index(m.group(2)) * 1024)
+    dk = 0
+    if _which("docker"):
+        c, o = _run(["docker", "system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"], 30)
+        for ln in o.splitlines():
+            m = re.search(r"([\d.]+)\s*([kMGT]?B)", ln)
+            if m and ln.startswith(("Images", "Build")):
+                dk += int(float(m.group(1)) * {"B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}[m.group(2)])
+    total = j_user[0] + j_tmp[0] + j_apt[0]
+    fx = []
+    if j_user[0] + j_tmp[0] > 5 * 1024 ** 2:
+        fx.append(F("user", f"Alte Cache- und Temp-Dateien aufräumen ({_gb(j_user[0] + j_tmp[0])})", "gering",
+                    "Verschiebt Dateien aus ~/.cache (älter als 14 Tage) und dem Temp-Ordner (älter als 7 Tage) in den Papierkorb.",
+                    "Programme legen ihren Cache bei Bedarf neu an (erster Start etwas langsamer). Im Papierkorb wird erst Platz frei, wenn er geleert wird.",
+                    "Alles landet im Papierkorb (~/.local/share/Trash) und lässt sich zurückholen. Passt es nicht hinein, fragt Jarvis vorher."))
+    if j_apt[0] > 50 * 1024 ** 2:
+        fx.append(F("apt", f"Paket-Downloads aufräumen ({_gb(j_apt[0])})", "gering", "Verschiebt alte Paket-Downloads (/var/cache/apt/archives) in den Papierkorb.",
+                    "Keins: Pakete werden bei Bedarf neu geladen.", "Landet im Papierkorb von root.", admin=True))
+    if jd > 1024 ** 3:
+        fx.append(F("journal", f"System-Protokoll auf 500 MB kürzen (jetzt {_gb(jd)})", "hoch", "Löscht die ältesten Einträge des System-Protokolls (journalctl --vacuum-size=500M).",
+                    "Endgültig: alte Protokolle sind danach weg, Fehlersuche in der Vergangenheit geht nicht mehr. Geht nicht über den Papierkorb.", "Keine Sicherung (zu groß).", admin=True, endgueltig=True))
+    if dk > 1024 ** 3:
+        fx.append(F("docker", f"Ungenutzte Docker-Images entfernen ({_gb(dk)})", "hoch", "Entfernt Docker-Images und Build-Reste, die kein Container benutzt (docker image prune -a, builder prune).",
+                    "Endgültig: Images werden beim nächsten Start eines Containers neu geladen (z. B. simulierte Windows/Linux-PCs, Android) – das kann lange dauern und viel Datenvolumen kosten.",
+                    "Keine Sicherung (Images lassen sich neu laden).", endgueltig=True))
+    pts.append(P("junk", "software", "Datenmüll", "warn" if total + max(0, jd - 1024 ** 3) + dk > 3 * 1024 ** 3 else "info" if total > 300 * 1024 ** 2 else "ok",
+                 f"{_gb(total + dk + max(0, jd - 500 * 1024 ** 2))} lassen sich aufräumen", "",
+                 [f"Cache (~/.cache, älter als 14 Tage): {_gb(j_user[0])}", f"Temp (älter als 7 Tage): {_gb(j_tmp[0])}", f"Paket-Downloads: {_gb(j_apt[0])}",
+                  f"System-Protokoll: {_gb(jd)}" if jd else "", f"Docker (ungenutzt): {_gb(dk)}" if dk else ""], fx))
+    tsz = _recycle_bin_size()
+    if tsz:
+        pts.append(P("bin", "software", "Papierkorb", "info" if tsz > 1024 ** 3 else "ok", f"{_gb(tsz)} im Papierkorb", "", [],
+                     [F("empty", f"Papierkorb leeren ({_gb(tsz)})", "hoch", "Leert den Papierkorb dieses Benutzers.", "Endgültig: Alles darin ist danach weg.", "Keine Sicherung möglich.", endgueltig=True)]))
+
+    # --- Fehlerprotokolle
+    _prog("Lese Fehlerprotokolle…", 82)
+    errs = _journal(["-p", "3", "--since", "-7d"], 30)
+    groups: dict = {}
+    for e in errs:
+        k = e.get("_SYSTEMD_UNIT") or e.get("SYSLOG_IDENTIFIER") or "kernel"
+        groups.setdefault(k, []).append(e)
+    crit_n = len(io_err) + len(oom)
+    pts.append(P("ev", "system", "Fehlerprotokolle (7 Tage)", "fehler" if crit_n else "warn" if len(errs) > 100 else "info" if errs else "ok",
+                 f"{len(errs)} Fehler-Einträge in {len(groups)} Quellen" if errs else ("Kein System-Protokoll lesbar" if not _which("journalctl") else "Keine Fehler"), "",
+                 [f"{len(v)}× {k}: {str(v[-1].get('MESSAGE'))[:120]}" for k, v in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:12]], []))
+
+    # --- Dienste
+    failed = []
+    if _which("systemctl") and not cont:
+        c, o = _run(["systemctl", "--failed", "--no-legend", "--plain"], 15)
+        failed = [ln.split()[0] for ln in o.splitlines() if ln.strip() and ".service" in ln]
+    raw["failed"] = failed
+    if _which("systemctl") and not cont:
+        pts.append(P("svc", "system", "Dienste", "warn" if failed else "ok", (f"{len(failed)} Dienst(e) fehlgeschlagen: " + ", ".join(failed[:3])) if failed else "Kein Dienst fehlgeschlagen", "",
+                     failed[:15], [F("start", f"Dienste neu starten ({len(failed)})", "gering", "Startet die fehlgeschlagenen Dienste neu: " + ", ".join(failed[:8]) + ".",
+                                     "Gering: der Dienst kann sofort wieder abbrechen, wenn die Ursache (z. B. Konfiguration) bleibt.", "", admin=True)] if failed else []))
+    else:
+        pts.append(P("svc", "system", "Dienste", "info", "Jarvis läuft in einem Container: Dienste des Servers sind von hier nicht sichtbar." if cont else "systemd nicht vorhanden"))
+
+    # --- Laufzeit / Neustart / System
+    up = (time.time() - _boot_time()) / 86400 if _boot_time() else 0
+    pts.append(P("up", "system", "Laufzeit und Neustart", "warn" if rb else "info" if up > 60 else "ok", f"{int(up)} Tage ohne Neustart" + (" · Neustart nötig (neuer Kernel/Bibliotheken)" if rb else ""),
+                 "", _rd("/var/run/reboot-required.pkgs").splitlines()[:10],
+                 [F("reboot", "Neu starten", "mittel", "Startet das Gerät neu. Jarvis startet danach von selbst wieder.",
+                    "Alles auf dem Gerät ist kurz nicht erreichbar" + (" (AMP-Instanzen, Spieleserver, simulierte Geräte)" if _which("docker") or os.path.isdir("/AMP") else "") + ".", "", admin=True, neustart=True)]
+                 if (rb or up > 60) and not cont else []))
+    kern = platform.release()
+    pts.append(P("os", "system", f"{osr.get('PRETTY_NAME') or platform.system()}", "info" if cont else "ok",
+                 f"Kernel {kern} · {platform.machine()}" + (" · läuft in einem Container" if cont else ""),
+                 "Jarvis läuft hier in einem Container (z. B. AMP). Hardware, Dienste und Updates des eigentlichen Servers sieht Jarvis nur teilweise." if cont else "",
+                 [f"Prozessor: {_rd('/proc/cpuinfo').split('model name')[-1].split(chr(10))[0].strip(': ') if 'model name' in _rd('/proc/cpuinfo') else platform.processor() or '?'}",
+                  f"Rechte: {'root' if root else 'normaler Benutzer' + (' (sudo vorhanden)' if _which('sudo') else '')}"]))
+    model = _rd("/proc/device-tree/model") if pi else (_rd("/sys/class/dmi/id/sys_vendor") + " " + _rd("/sys/class/dmi/id/product_name")).strip()
+    return {"titel": socket.gethostname(), "os": f"{osr.get('PRETTY_NAME') or 'Linux'} · {model or platform.machine()} · {_gb(tot)}", "admin": root,
+            "punkte": pts, "container": cont, "pi": pi, "_raw": raw}
+
+
+# ====================================================================== Reparaturen
+class Frage(Exception):
+    """Vor dem Weitermachen muss der Nutzer etwas bestätigen (z. B. endgültig löschen)."""
+
+    def __init__(self, grund: str, groesse: int = 0):
+        super().__init__(grund)
+        self.grund, self.groesse = grund, groesse
+
+
+def _open_local(target: str) -> None:
+    try:
+        if IS_WIN:
+            os.startfile(target)  # type: ignore[attr-defined]  # noqa: S606
+        elif _which("xdg-open") and os.environ.get("DISPLAY"):
+            subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
+    except OSError:
+        pass
+
+
+def _need(r: dict) -> dict:
+    """Ergebnis einer Unteraktion prüfen: Frage weiterreichen, Fehler als Ausnahme."""
+    if r.get("frage_endgueltig"):
+        raise Frage(r.get("grund") or "Passt nicht in den Papierkorb.", int(r.get("groesse") or 0))
+    if r.get("fehler"):
+        raise RuntimeError(r["fehler"])
+    return r
+
+
+def _restore_point(name: str) -> str:
+    if not IS_WIN:
+        return ""
+    r = admin_call("restore_point", {"name": f"Jarvis: {name}"}, 600)
+    return "" if r.get("ok") else " (Hinweis: Wiederherstellungspunkt ging nicht, Windows erlaubt nur einen pro Tag.)"
+
+
+def _recycled_msg(r: dict) -> str:
+    n = r.get("anzahl", 0)
+    where = "in den Papierkorb verschoben" if r.get("papierkorb", True) else "endgültig gelöscht"
+    rest = f" {len(r['fehler_dateien'])} Dateien waren in Benutzung und blieben liegen." if r.get("fehler_dateien") else ""
+    return f"{_gb(r.get('groesse') or 0)} ({n} Einträge) {where}.{rest}"
+
+
+def _recycle_any(paths: list[str], endgueltig: bool, as_root: bool = False) -> dict:
+    if as_root and not IS_WIN and not _is_admin():
+        code, out = _sudo([sys.executable, os.path.abspath(__file__), "recycle", *(["--endgueltig"] if endgueltig else []), "--", *paths], 600)
+        try:
+            return json.loads(out[out.index("{"):])
+        except ValueError:
+            return {"fehler": out[-200:] or "Ging nicht"}
+    return recycle(paths, endgueltig)
+
+
+def _largest(base: Path, n: int = 20) -> list[str]:
+    sizes = []
+    t0 = time.time()
+    try:
+        for d1 in base.iterdir():
+            if time.time() - t0 > 40:
+                break
+            if d1.is_symlink():
+                continue
+            if d1.is_dir():
+                sizes.append((d1, _dir_size([d1], 6)[0]))
+            else:
+                try:
+                    sizes.append((d1, d1.stat().st_size))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    sizes.sort(key=lambda x: -x[1])
+    return [f"{_gb(s)}  {p}" for p, s in sizes[:n]]
+
+
+def _power_ok(raw: dict) -> str:
+    """Leerer Text = Strom in Ordnung für ein Firmware-Update, sonst Grund."""
+    if IS_WIN:
+        bats = [b for b in raw.get("bat") or [] if b is not None]
+        ac = raw.get("ac") or []
+        if bats and ac and not any(ac):
+            return "Der Laptop läuft auf Akku. Für ein BIOS-Update bitte das Netzteil anschließen."
+        if bats and min(int(b) for b in bats) < 50:
+            return f"Der Akku hat nur {min(int(b) for b in bats)} %. Für ein BIOS-Update mindestens 50 % und Netzteil."
+        return ""
+    on = [_rd(p) for p in glob.glob("/sys/class/power_supply/*/online")]
+    caps = [int(_rd(p) or 100) for p in glob.glob("/sys/class/power_supply/BAT*/capacity")]
+    if caps and on and "1" not in on:
+        return "Das Gerät läuft auf Akku. Bitte Netzteil anschließen."
+    if caps and min(caps) < 50:
+        return f"Der Akku hat nur {min(caps)} %. Mindestens 50 % und Netzteil."
+    return ""
+
+
+def _reboot_soon(delay: float = 4.0) -> None:
+    def go():
+        if IS_WIN:
+            _run(["shutdown", "/r", "/t", "15", "/c", "Jarvis: Neustart für die Diagnose. Jarvis macht danach weiter."], 20)
+        elif _is_admin() or _which("sudo"):
+            _sudo(["systemctl", "reboot"], 30) if _which("systemctl") else _sudo(["shutdown", "-r", "now"], 30)
+    threading.Timer(delay, go).start()
+
+
+def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
+    """Führt eine Reparatur aus. Rückgabe {ok, meldung, details?, url?, suche?, neustart?}."""
+    base = pt["id"].split(":", 1)[0]
+    fid = fx["id"]
+    fb = fid.split(":", 1)[0].split("-", 1)[0]
+    end = bool(opts.get("endgueltig"))
+    key = f"{base}.{fb}"
+    # --- überall gleich
+    if key in ("bios.site",):
+        if opts.get("lokal_oeffnen", True):
+            _open_local(fx.get("url") or raw.get("url") or "")
+        return {"ok": True, "meldung": "Herstellerseite geöffnet.", "url": fx.get("url") or raw.get("url")}
+    if key == "bios.inoffiziell":
+        return {"ok": True, "suche": fx.get("suche") or raw.get("bios", ""), "meldung": "Suche inoffizielle BIOS-Versionen…"}
+    if key == "space.big":
+        return {"ok": True, "meldung": "Die größten Ordner:", "details": _largest(HOME)}
+    if key == "bin.empty":
+        if not end:
+            raise Frage("Papierkorb leeren löscht endgültig.")
+        if IS_WIN:
+            import ctypes  # noqa: PLC0415
+            ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x1 | 0x2 | 0x4)
+        else:
+            t = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "Trash"
+            for sub in ("files", "info"):
+                shutil.rmtree(t / sub, ignore_errors=True)
+                (t / sub).mkdir(parents=True, exist_ok=True)
+        return {"ok": True, "meldung": "Papierkorb geleert."}
+    if IS_WIN:
+        return _do_fix_win(key, pt, fx, opts, raw, end)
+    return _do_fix_lx(key, pt, fx, opts, raw, end)
+
+
+def _do_fix_win(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -> dict:
+    fid = fx["id"]
+    if key in ("disk.scan", "dirty.scan"):
+        lw = fid.split("-", 1)[1] if "-" in fid else pt["id"].split(":", 1)[1]
+        return _need(admin_call("chkdsk_scan", {"lw": lw}))
+    if key == "dirty.fix":
+        rp = _restore_point("Dateisystem reparieren")
+        r = _need(admin_call("chkdsk_fix", {"lw": pt["id"].split(":", 1)[1]}))
+        return {**r, "neustart": True, "meldung": r.get("meldung", "") + rp}
+    if key == "ram.memtest":
+        return {**_need(admin_call("memtest", {})), "neustart": True}
+    if key == "drv.pnp":
+        dev = fid.split(":", 1)[1]
+        if dev not in [p.get("id") for p in raw.get("pnp") or []]:
+            raise RuntimeError("Das Gerät ist nicht mehr in der Problemliste. Bitte neu prüfen.")
+        return _need(admin_call("pnp", {"id": dev}))
+    if key == "drv.wu":
+        rp = _restore_point("Treiber-Updates")
+        r = _need(admin_call("wu_install", {"art": "treiber"}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if key == "bios.update":
+        why = _power_ok(raw)
+        if why:
+            raise RuntimeError(why)
+        rp = _restore_point("BIOS-Update")
+        _need(admin_call("bitlocker", {}))
+        r = _need(admin_call("wu_install", {"art": "firmware"}) if raw.get("fw_upd") else admin_call("bios_vendor", {}))
+        if not r.get("ok"):
+            raise RuntimeError(r.get("meldung") or "BIOS-Update ging nicht.")
+        return {**r, "neustart": True, "alt": raw.get("bios"), "meldung": r.get("meldung", "") + rp}
+    if key in ("bios.uefi", "sb.uefi"):
+        r = _need(admin_call("uefi", {}))
+        return {**r, "neustart": True, "_rebooting": True}
+    if key == "upd.install":
+        rp = _restore_point("Windows-Updates")
+        r = _need(admin_call("wu_install", {"art": "software"}))
+        return {**r, "neustart": bool(r.get("neustart_noetig")), "meldung": r.get("meldung", "") + rp}
+    if key == "auto.orphans":
+        orph = _orphans(raw.get("startup") or [])
+        if not orph:
+            return {"ok": True, "meldung": "Keine verwaisten Einträge mehr."}
+        bid = _backup_new(f"Autostart: {len(orph)} verwaiste Einträge (.reg)", "registry", {"eintraege": orph})
+        bdir = BACKUP_DIR / bid
+        n, nr = 0, 0
+        for o in orph:
+            ort = str(o.get("ort") or "")
+            if ort.startswith(("HKU", "HKCU", "HKLM")):
+                k = ort.replace("HKU\\" + ort.split("\\")[1], "HKCU") if ort.startswith("HKU\\") else ort
+                k = k.replace("HKEY_LOCAL_MACHINE", "HKLM").replace("HKEY_CURRENT_USER", "HKCU")
+                nr += 1
+                _reg_export(k, bdir, nr)
+                if k.upper().startswith("HKLM"):
+                    r = admin_call("reg_delete", {"key": k, "value": o["name"]}, 120)
+                    n += 1 if r.get("ok") else 0
+                else:
+                    code, _ = _run(["reg", "delete", k, "/v", o["name"], "/f"], 20)
+                    n += 1 if code == 0 else 0
+            elif "Startup" in ort:
+                for folder in (Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup",
+                               Path(os.environ.get("ProgramData", "")) / "Microsoft/Windows/Start Menu/Programs/StartUp"):
+                    for f in folder.glob(f"{o['name']}*"):
+                        if recycle([str(f)]).get("ok"):
+                            n += 1
+        return {"ok": n > 0, "meldung": f"{n} von {len(orph)} verwaisten Einträgen entfernt. Sicherung liegt unter „Sicherungen“."}
+    if key == "auto.off":
+        name = fid.split(":", 1)[1]
+        s = next((x for x in raw.get("startup") or [] if x.get("name") == name), None)
+        if not s:
+            raise RuntimeError("Den Eintrag gibt es nicht mehr. Bitte neu prüfen.")
+        ort = str(s.get("ort") or "")
+        hive = "HKLM" if ort.startswith("HKLM") or "Common" in ort else "HKCU"
+        sub = "StartupFolder" if "Startup" in ort else ("Run32" if "WOW6432" in ort else "Run")
+        k = f"{hive}\\{'SOFTWARE' if hive == 'HKLM' else 'Software'}\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\{sub}"
+        val = name + (".lnk" if sub == "StartupFolder" and not name.lower().endswith(".lnk") else "")
+        bid = _backup_new(f"Autostart „{name}“ abgeschaltet", "registry", {"key": k, "value": val})
+        if not _reg_export(k, BACKUP_DIR / bid, 1):
+            # Schlüssel gab es noch nicht: Rückweg = Wert wieder auf "an" setzen
+            (BACKUP_DIR / bid / "reg1.reg").write_text(
+                f"Windows Registry Editor Version 5.00\r\n\r\n[{k.replace('HKLM', 'HKEY_LOCAL_MACHINE').replace('HKCU', 'HKEY_CURRENT_USER')}]\r\n"
+                f"\"{val}\"=hex:02,00,00,00,00,00,00,00,00,00,00,00\r\n", encoding="utf-16")
+        if hive == "HKLM":
+            _need(admin_call("startup_off", {"key": k, "value": val}, 120))
+        else:
+            code, out = _run(["reg", "add", k, "/v", val, "/t", "REG_BINARY", "/d", "030000000000000000000000", "/f"], 20)
+            if code:
+                raise RuntimeError(out[-200:])
+        return {"ok": True, "meldung": f"„{name}“ startet nicht mehr mit Windows. Rückgängig unter „Sicherungen“."}
+    if key == "junk.user":
+        sets = _win_junk_sets()
+        paths = []
+        for k in fx.get("keys") or ["temp", "browser"]:
+            if k in sets and not sets[k][2]:
+                paths += _junk_entries(sets[k][1], sets[k][3])
+        r = _need(recycle(paths, end))
+        return {"ok": True, "meldung": _recycled_msg(r)}
+    if key == "junk.wintemp":
+        return {"ok": True, "meldung": _recycled_msg(_need(admin_call("win_temp", {"endgueltig": end})))}
+    if key == "junk.wucache":
+        return {"ok": True, "meldung": _recycled_msg(_need(admin_call("wu_cache", {"endgueltig": end})))}
+    if key == "junk.component":
+        if not end:
+            raise Frage("Alte Update-Stände lassen sich nicht in den Papierkorb legen, sie werden endgültig entfernt.")
+        rp = _restore_point("Update-Reste aufräumen")
+        r = _need(admin_call("cleanmgr", {}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if key == "ev.viewer":
+        _open_local("eventvwr.msc")
+        return {"ok": True, "meldung": "Ereignisanzeige geöffnet (am PC)."}
+    if key == "svc.start":
+        return _need(admin_call("svc_start", {"namen": fx.get("namen") or raw.get("svc") or []}))
+    if key == "sfc.sfc":
+        rp = _restore_point("Systemdateien reparieren")
+        r = _need(admin_call("sfc", {}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if key == "av.sig":
+        return _need(admin_call("defender", {}))
+    if key == "up.reboot":
+        return {"ok": True, "neustart": True, "meldung": "Der PC startet neu. Jarvis macht danach weiter."}
+    raise RuntimeError(f"Für „{fx.get('name')}“ gibt es auf diesem Gerät keine Reparatur.")
+
+
+def _do_fix_lx(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -> dict:
+    pm = _pkg_mgr()
+    env_apt = ["env", "DEBIAN_FRONTEND=noninteractive"]
+
+    def inst(*pkgs):
+        if pm == "apt-get":
+            _sudo([*env_apt, "apt-get", "update"], 600)
+            code, out = _sudo([*env_apt, "apt-get", "install", "-y", *pkgs], 900)
+        elif pm == "dnf":
+            code, out = _sudo(["dnf", "install", "-y", *pkgs], 900)
+        elif pm == "pacman":
+            code, out = _sudo(["pacman", "-S", "--noconfirm", *pkgs], 900)
+        else:
+            return 1, "Kein bekannter Paketmanager"
+        return code, out
+    if key == "disk.smartmontools":
+        code, out = inst("smartmontools")
+        if code:
+            raise RuntimeError(out[-300:])
+        return {"ok": True, "meldung": "smartmontools installiert. Beim nächsten Prüfen sieht Jarvis die SMART-Werte."}
+    if key == "drv.firmware_pkg":
+        code, out = inst("linux-firmware") if "ubuntu" in _rd("/etc/os-release").lower() else inst("firmware-linux-nonfree", "firmware-misc-nonfree")
+        if code:
+            raise RuntimeError(out[-300:])
+        return {"ok": True, "meldung": "Firmware-Pakete installiert. Wirkt nach einem Neustart."}
+    if key == "bios.update":
+        why = _power_ok(raw)
+        if why:
+            raise RuntimeError(why)
+        if raw.get("pi_eeprom") or _is_pi():
+            code, out = _sudo(["rpi-eeprom-update", "-a"], 300)
+        else:
+            code, out = _sudo(["fwupdmgr", "update", "-y", "--no-reboot-check"], 1800)
+        if code:
+            raise RuntimeError(out[-300:])
+        return {"ok": True, "neustart": True, "alt": raw.get("bios"), "meldung": "Firmware-Update vorbereitet, es wird beim Neustart eingespielt.", "ausgabe": out[-600:]}
+    if key == "upd.install":
+        if pm == "apt-get":
+            c1, o1 = _sudo([*env_apt, "apt-get", "update"], 600)
+            code, out = _sudo([*env_apt, "apt-get", "-y", "-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--force-confdef", "upgrade"], 3600)
+        elif pm == "dnf":
+            code, out = _sudo(["dnf", "-y", "upgrade"], 3600)
+        elif pm == "pacman":
+            code, out = _sudo(["pacman", "-Syu", "--noconfirm"], 3600)
+        else:
+            raise RuntimeError("Kein bekannter Paketmanager")
+        if code:
+            raise RuntimeError(out[-300:])
+        m = re.search(r"(\d+) (?:aktualisiert|upgraded)", out)
+        return {"ok": True, "meldung": f"{m.group(1) if m else 'Alle'} Pakete aktualisiert." + (" Ein Neustart ist nötig." if os.path.exists("/var/run/reboot-required") else "")}
+    if key == "junk.user":
+        paths = _junk_entries([HOME / ".cache"], 14) + [p for p in _junk_entries([Path(tempfile.gettempdir())], 7)
+                                                       if os.path.exists(p) and os.lstat(p).st_uid == os.getuid() and "jarvis" not in p.lower()]
+        r = _need(recycle(paths, end))
+        return {"ok": True, "meldung": _recycled_msg(r)}
+    if key == "junk.apt":
+        r = _need(_recycle_any(glob.glob("/var/cache/apt/archives/*.deb"), end, as_root=True))
+        return {"ok": True, "meldung": _recycled_msg(r)}
+    if key == "junk.journal":
+        if not end:
+            raise Frage("Alte Protokolle werden endgültig gelöscht (zu groß für den Papierkorb).")
+        code, out = _sudo(["journalctl", "--vacuum-size=500M"], 300)
+        if code:
+            raise RuntimeError(out[-300:])
+        return {"ok": True, "meldung": out.splitlines()[-1] if out else "Protokoll gekürzt."}
+    if key == "junk.docker":
+        if not end:
+            raise Frage("Docker-Images werden endgültig entfernt (kein Papierkorb möglich).")
+        c1, o1 = _run(["docker", "image", "prune", "-af"], 900)
+        c2, o2 = _run(["docker", "builder", "prune", "-af"], 900)
+        if c1:
+            raise RuntimeError(o1[-300:])
+        m = re.search(r"Total reclaimed space:\s*(\S+)", o1)
+        return {"ok": True, "meldung": f"Ungenutzte Docker-Images entfernt ({m.group(1) if m else '?'} frei)."}
+    if key == "svc.start":
+        res = []
+        for n in raw.get("failed") or []:
+            if re.fullmatch(r"[\w@.\-]+\.service", n):
+                code, out = _sudo(["systemctl", "restart", n], 120)
+                res.append(f"{n}: {'läuft' if code == 0 else out[-120:]}")
+        return {"ok": True, "meldung": "; ".join(res) or "Nichts zu tun."}
+    if key == "up.reboot":
+        if not _is_admin() and _sudo(["true"], 10)[0]:
+            raise RuntimeError("Neustart braucht root-Rechte.")
+        return {"ok": True, "neustart": True, "meldung": "Das Gerät startet neu. Jarvis macht danach weiter."}
+    raise RuntimeError(f"Für „{fx.get('name')}“ gibt es auf diesem Gerät keine Reparatur.")
+
+
+# ====================================================================== Diagnose, Plan, Aufträge
+def scan(tief: bool = False) -> dict:
+    t0 = time.time()
+    _prog("Starte Prüfung…", 3)
+    d = _win_scan(tief) if IS_WIN else _lx_scan(tief)
+    pts = d["punkte"]
+    c = {k: sum(1 for p in pts if p["status"] == k) for k in ("fehler", "warn", "info", "ok")}
+    d.update(zeit=time.time(), dauer=round(time.time() - t0), tief=tief, version=VERSION, plattform="windows" if IS_WIN else "linux",
+             punktzahl=max(5, 100 - c["fehler"] * 8 - c["warn"] * 3 - c["info"]), zaehler=c, adminhelfer=admin_status())
+    with _lock:
+        _save(LAST_FILE, d)
+    _prog("Fertig", 100)
+    out = {k: v for k, v in d.items() if not k.startswith("_")}
+    out["plan"] = plan_get()
+    return out
+
+
+def last() -> dict | None:
+    d = _load(LAST_FILE)
+    if not d:
+        return None
+    out = {k: v for k, v in d.items() if not k.startswith("_")}
+    out["plan"] = plan_get()
+    return out
+
+
+def _find(punkt: str, fid: str) -> tuple[dict, dict, dict]:
+    d = _load(LAST_FILE) or {}
+    pt = next((p for p in d.get("punkte", []) if p["id"] == punkt), None)
+    if not pt:
+        raise RuntimeError("Diesen Punkt gibt es nicht (mehr). Bitte neu prüfen.")
+    fx = next((f for f in pt.get("fixes", []) if f["id"] == fid), None)
+    if not fx:
+        raise RuntimeError("Diese Reparatur gibt es für den Punkt nicht (mehr). Bitte neu prüfen.")
+    return pt, fx, d.get("_raw") or {}
+
+
+def _mark_done(punkt: str, meldung: str, details=None) -> dict | None:
+    with _lock:
+        d = _load(LAST_FILE) or {}
+        for p in d.get("punkte", []):
+            if p["id"] == punkt:
+                p["status"], p["wert"], p["fixes"] = "ok", "Behoben: " + meldung[:200], []
+                if details:
+                    p["details"] = [str(x) for x in details][:40]
+                _save(LAST_FILE, d)
+                return p
+    return None
+
+
+def fix(punkt: str, fid: str, opts: dict | None = None) -> dict:
+    """Eine Reparatur ausführen (der Nutzer hat bestätigt). Neustart-Reparaturen laufen als Plan weiter."""
+    opts = opts or {}
+    try:
+        pt, fx, raw = _find(punkt, fid)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    if fx.get("gefahr") == "hoch" and not opts.get("bestaetigt"):
+        return {"fehler": "Hohes Risiko: bitte im Fenster bestätigen."}
+    if fx.get("neustart") and not opts.get("_im_plan"):
+        plan_set([{"punkt": punkt, "fix": fid}])
+        return plan_run(opts)
+    try:
+        r = _do_fix(pt, fx, opts, raw)
+    except Frage as q:
+        return {"frage_endgueltig": True, "grund": q.grund, "groesse": q.groesse,
+                "meldung": q.grund.rstrip(".") + ". Endgültig löschen?"}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+    if r.get("ok") and not r.get("neustart") and not r.get("suche") and not r.get("url") and punkt.split(":")[0] not in ("space", "ev", "sfc"):
+        r["punkt"] = _mark_done(punkt, r.get("meldung") or "erledigt", r.get("details"))
+    elif r.get("ok") and punkt.split(":")[0] == "sfc":
+        r["punkt"] = _mark_done(punkt, r.get("meldung") or "geprüft")
+    return r
+
+
+def fix_async(punkt: str, fid: str, opts: dict | None = None, wait: float = 20) -> dict:
+    """Wie fix(), aber lange Reparaturen laufen im Hintergrund weiter (Rückgabe {laeuft, job})."""
+    jid = uuid.uuid4().hex[:12]
+    job = {"id": jid, "punkt": punkt, "fix": fid, "start": time.time(), "fertig": False, "ergebnis": None}
+    _jobs[jid] = job
+
+    def run():
+        try:
+            job["ergebnis"] = fix(punkt, fid, opts)
+        except Exception as exc:  # noqa: BLE001
+            job["ergebnis"] = {"fehler": str(exc)[:300]}
+        job["fertig"] = True
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    th.join(wait)
+    if job["fertig"]:
+        _jobs.pop(jid, None)
+        return job["ergebnis"]
+    return {"laeuft": True, "job": jid, "meldung": "Läuft noch im Hintergrund…"}
+
+
+def job(jid: str) -> dict:
+    j = _jobs.get(jid)
+    if not j:
+        return {"fehler": "Unbekannter Auftrag"}
+    if j["fertig"]:
+        _jobs.pop(jid, None)
+        return j["ergebnis"] or {"ok": True}
+    return {"laeuft": True, "job": jid, "sekunden": round(time.time() - j["start"])}
+
+
+# ---- Plan: mehrere Reparaturen nacheinander, übersteht Neustarts
+def plan_get() -> dict | None:
+    p = _load(PLAN_FILE)
+    return p if p and p.get("schritte") else None
+
+
+def plan_set(schritte: list[dict]) -> dict:
+    d = _load(LAST_FILE) or {}
+    out = []
+    for s in schritte[:30]:
+        pt = next((p for p in d.get("punkte", []) if p["id"] == s.get("punkt")), None)
+        fx = next((f for f in (pt or {}).get("fixes", []) if f["id"] == s.get("fix")), None)
+        if pt and fx:
+            out.append({"punkt": pt["id"], "fix": fx["id"], "name": fx["name"], "titel": pt["titel"], "neustart": bool(fx.get("neustart")),
+                        "gefahr": fx.get("gefahr"), "status": "offen", "ergebnis": ""})
+    # Neustart-Schritte ans Ende, damit möglichst viel vorher erledigt ist
+    out.sort(key=lambda s: s["neustart"])
+    plan = {"id": uuid.uuid4().hex[:8], "t": time.time(), "schritte": out, "wartet": ""}
+    _save(PLAN_FILE, plan)
+    return plan
+
+
+def plan_stop() -> None:
+    try:
+        PLAN_FILE.unlink()
+    except OSError:
+        pass
+
+
+PLAN_EVENT = None  # optional: Funktion(plan) bei jeder Änderung
+
+
+def _plan_save(plan: dict) -> None:
+    _save(PLAN_FILE, plan)
+    if PLAN_EVENT:
+        try:
+            PLAN_EVENT(plan)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def plan_run(opts: dict | None = None, auto: bool = False) -> dict:
+    """Nächste offene Schritte ausführen. Bei einem Neustart-Schritt: Plan merken, Neustart auslösen, Ende.
+    auto=True (nach dem Neustart von selbst): hält vor dem nächsten Neustart-Schritt an und wartet auf den Nutzer."""
+    opts = dict(opts or {})
+    with _lock:
+        plan = plan_get()
+        if not plan:
+            return {"plan": None, "meldung": "Kein Plan offen."}
+        msgs = []
+        for s in plan["schritte"]:
+            if s["status"] in ("fertig", "fehler", "uebersprungen"):
+                continue
+            if s["status"] == "frage":
+                if opts.get("ueberspringen"):
+                    s["status"], s["ergebnis"] = "uebersprungen", "Übersprungen"
+                    opts.pop("ueberspringen", None)
+                    continue
+                if not opts.get("endgueltig"):
+                    plan["wartet"] = s["ergebnis"]
+                    _plan_save(plan)
+                    return {"plan": plan, "frage_endgueltig": True, "grund": s["ergebnis"]}
+            if s["neustart"] and auto:
+                plan["wartet"] = f"Nächster Schritt „{s['name']}“ braucht einen Neustart. Tippe auf „Jetzt fortsetzen“, wenn es passt."
+                _plan_save(plan)
+                return {"plan": plan}
+            s["status"], s["t"] = "laeuft", time.time()
+            plan["wartet"] = ""
+            _plan_save(plan)
+            r = fix(s["punkt"], s["fix"], {**opts, "_im_plan": True, "bestaetigt": True})
+            opts.pop("endgueltig", None)
+            if r.get("frage_endgueltig"):
+                s["status"], s["ergebnis"] = "frage", r.get("grund", "")
+                plan["wartet"] = r.get("grund", "")
+                _plan_save(plan)
+                return {"plan": plan, "frage_endgueltig": True, "grund": r.get("grund")}
+            if r.get("fehler") or not r.get("ok", True):
+                s["status"], s["ergebnis"] = "fehler", (r.get("fehler") or r.get("meldung") or "Fehler")[:300]
+                _plan_save(plan)
+                msgs.append(f"{s['name']}: {s['ergebnis']}")
+                continue
+            if r.get("neustart"):
+                s["boot"] = _boot_time()
+                s["alt"] = r.get("alt", "")
+                s["ergebnis"] = (r.get("meldung") or "")[:300]
+                plan["wartet"] = f"Neustart für „{s['name']}“. Jarvis macht danach an dieser Stelle weiter."
+                _plan_save(plan)
+                if not r.get("_rebooting"):
+                    _reboot_soon()
+                return {"plan": plan, "neustart": True, "meldung": plan["wartet"]}
+            s["status"], s["ergebnis"] = "fertig", (r.get("meldung") or "Erledigt")[:300]
+            _plan_save(plan)
+            msgs.append(f"{s['name']}: {s['ergebnis']}")
+        plan["wartet"] = ""
+        plan["fertig"] = True
+        _plan_save(plan)
+        return {"plan": plan, "meldung": "Plan abgeschlossen. " + " · ".join(msgs)[:600]}
+
+
+def _after_boot_result(s: dict) -> str:
+    base = s["punkt"].split(":")[0] + "." + s["fix"].split(":")[0].split("-")[0]
+    if IS_WIN and base == "ram.memtest":
+        j = _psj("Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} -MaxEvents 1 | "
+                 "%{@{id=$_.Id;m=(\"$($_.Message)\" -split \"`n\")[0]}} | ConvertTo-Json", 60) or {}
+        return "Keine Speicherfehler gefunden." if str(j.get("id")) == "1201" else (j.get("m") or "Ergebnis noch nicht im Protokoll.")
+    if IS_WIN and base == "dirty.fix":
+        j = _psj("Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Wininit'} -MaxEvents 1 | %{@{m=\"$($_.Message)\"}} | ConvertTo-Json", 60) or {}
+        m = str(j.get("m") or "")
+        return "Dateisystem geprüft: keine Probleme." if re.search(r"keine Probleme|no problems", m, re.I) else ("Dateisystem geprüft und repariert." if m else "Prüfung lief beim Start.")
+    if base == "bios.update":
+        new = (_psj("(Get-CimInstance Win32_BIOS) | %{@{v=$_.SMBIOSBIOSVersion}} | ConvertTo-Json", 30) or {}).get("v") if IS_WIN else \
+            (_run(["vcgencmd", "bootloader_version"], 10)[1].splitlines() or [""])[0] if _is_pi() else _rd("/sys/class/dmi/id/bios_version")
+        return f"Firmware jetzt: {new}" if new else "Neustart erledigt."
+    return "Nach dem Neustart erledigt."
+
+
+def resume_after_boot() -> dict | None:
+    """Beim Start von Jarvis aufrufen: einen über den Neustart gelaufenen Schritt abschließen und den Plan fortsetzen."""
+    plan = plan_get()
+    if not plan or plan.get("fertig"):
+        return None
+    changed = False
+    for s in plan["schritte"]:
+        if s["status"] == "laeuft" and s.get("neustart") and s.get("boot") and _boot_time() > float(s["boot"]) + 30:
+            s["status"] = "fertig"
+            s["ergebnis"] = _after_boot_result(s)
+            changed = True
+        elif s["status"] == "laeuft" and not s.get("neustart"):
+            s["status"], s["ergebnis"] = "offen", "Wurde unterbrochen, läuft erneut"  # z. B. Jarvis wurde beendet
+            changed = True
+    if not changed:
+        return None
+    plan["wartet"] = ""
+    _plan_save(plan)
+    return plan_run(auto=True)
+
+
+# ====================================================================== Eine Schnittstelle für Server, PC-Client, Pi und Kommandozeile
+def _bg(fn, wait: float = 20.0) -> dict:
+    """Funktion im Hintergrund starten, bis zu wait Sekunden auf das Ergebnis warten, sonst {laeuft, job}."""
+    jid = uuid.uuid4().hex[:12]
+    j = {"id": jid, "start": time.time(), "fertig": False, "ergebnis": None}
+    _jobs[jid] = j
+
+    def run():
+        try:
+            j["ergebnis"] = fn()
+        except Exception as exc:  # noqa: BLE001
+            j["ergebnis"] = {"fehler": str(exc)[:300]}
+        j["fertig"] = True
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    th.join(wait)
+    if j["fertig"]:
+        _jobs.pop(jid, None)
+        return j["ergebnis"]
+    return {"laeuft": True, "job": jid, "plan": plan_get()}
+
+
+def handle(a: dict) -> dict:
+    """aktion: letzte | scan | beheben | job | plan | weiter | plan_stop | sicherungen | zurueck | admin | admin_setup"""
+    akt = str(a.get("aktion") or "letzte")
+    opts = {"bestaetigt": bool(a.get("bestaetigt")), "endgueltig": bool(a.get("endgueltig")), "ueberspringen": bool(a.get("ueberspringen")),
+            "lokal_oeffnen": a.get("lokal_oeffnen", True)}
+    if akt == "letzte":
+        return last() or {"leer": True, "plan": plan_get(), "plattform": "windows" if IS_WIN else "linux"}
+    if akt == "scan":
+        return _bg(lambda: scan(bool(a.get("tief"))), float(a.get("warten") or 170))
+    if akt == "beheben":
+        return _bg(lambda: fix(str(a.get("punkt", "")), str(a.get("fix", "")), opts), float(a.get("warten") or 20))
+    if akt == "job":
+        return job(str(a.get("id", "")))
+    if akt == "plan":
+        plan_set([s for s in a.get("schritte") or [] if isinstance(s, dict)])
+        return _bg(lambda: plan_run(opts), float(a.get("warten") or 20))
+    if akt == "weiter":
+        return _bg(lambda: plan_run(opts), float(a.get("warten") or 20))
+    if akt == "plan_stop":
+        plan_stop()
+        return {"ok": True, "plan": None}
+    if akt == "sicherungen":
+        return {"sicherungen": backups(), "hinweis": "Gelöschte Dateien liegen im Papierkorb des Geräts."}
+    if akt == "zurueck":
+        return restore(str(a.get("id", "")))
+    if akt == "admin":
+        return admin_status()
+    if akt == "admin_setup":
+        return admin_setup(bool(a.get("entfernen")))
+    return {"fehler": f"Unbekannte Aktion {akt}"}
+
+
+
+# ====================================================================== Kommandozeile
+def _main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__)
+        return 0
+    if argv[0] == "--admin-job" and len(argv) > 1:
+        _run_job_dir(Path(argv[1]))
+        return 0
+    if argv[0] in ("--setup-admin", "--remove-admin"):
+        r = _setup_admin_elevated(argv[1] if len(argv) > 1 else os.environ.get("USERNAME", ""), argv[0] == "--remove-admin")
+        return 0 if r.get("ok") else 1
+    if argv[0] == "scan":
+        print(json.dumps(scan("--tief" in argv), ensure_ascii=False, indent=1))
+        return 0
+    if argv[0] == "fix" and len(argv) >= 3:
+        print(json.dumps(fix(argv[1], argv[2], {"bestaetigt": True, "endgueltig": "--endgueltig" in argv}), ensure_ascii=False, indent=1))
+        return 0
+    if argv[0] == "recycle":
+        paths = argv[argv.index("--") + 1:] if "--" in argv else argv[1:]
+        print(json.dumps(recycle([p for p in paths if p != "--endgueltig"], "--endgueltig" in argv), ensure_ascii=False))
+        return 0
+    if argv[0] == "resume":
+        print(json.dumps(resume_after_boot(), ensure_ascii=False))
+        return 0
+    print("Unbekannter Befehl")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))
