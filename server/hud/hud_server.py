@@ -32444,6 +32444,803 @@ async def rules_api_get():
 
 
 
+# =====================================================================
+# AMP-Instanzen verwalten (Sven, 12.12.): RAM, CPU, Swap, Speicher und alle Eigenschaften einer Instanz einfach
+# vergeben und ausbalancieren, wie unter "Edit Instance" im AMP-Panel, nur bequemer.
+#  - Übersicht: Server-RAM/Kerne, je Instanz Grenze, Verbrauch, Platte, Datenspeicher (/j/amp/ressourcen)
+#  - Instanz einstellen: Name, Beschreibung, RAM, Swap, CPU-Kerne, CPU-Set, RAM-Regel, Autostart, Sperre, Firewall,
+#    Container-Image, Willkommensnachricht, Anzeigegruppe, Host-Netz, Multi-IP (ADSModule/UpdateInstanceInfo).
+#    AMP setzt fehlende Felder auf Standard zurück, darum schickt Jarvis IMMER alle bekannten aktuellen Werte mit
+#    und ändert nur, was gewünscht ist. Was die installierte AMP-Version nicht kennt (GetAPISpec), fällt weg.
+#  - Ausbalancieren: RAM (und auf Wunsch CPU) nach Bedarf oder gleich verteilen, mit Reserve für das System;
+#    Speicher: Instanzen zwischen Datenspeichern verschieben, wenn einer voller ist. Erst Vorschau, dann Übernehmen.
+#  - Per Sprache ("Gib Minecraft 8 GB RAM", "Verteile den RAM", "Übernimm die Verteilung"), Konsole ("amp ram …")
+#    und im Fenster AMP (Panel → Ressourcen, Instanz → Instanz).
+# Neue RAM-/CPU-Grenzen wirken in Docker erst nach einem Neustart der Instanz (Schalter "neu starten").
+# =====================================================================
+AMP_POLICY = {0: "nicht festgelegt", 100: "reservieren", 200: "begrenzen"}
+_AMP_POLICY_IN = {"": 0, "nicht": 0, "keine": 0, "standard": 0, "reservieren": 100, "reserve": 100, "reserviert": 100,
+                  "begrenzen": 200, "begrenzt": 200, "limit": 200, "restrict": 200, "hart": 200, "nicht festgelegt": 0}
+# (UpdateInstanceInfo-Parameter, mögliche Felder in GetInstance/GetInstances, eigener Name, Art)
+AMP_INFO_FIELDS = [
+    ("FriendlyName", ("FriendlyName",), "name", "text"),
+    ("Description", ("Description",), "beschreibung", "text"),
+    ("Suspended", ("Suspended",), "gesperrt", "bool"),
+    ("ExcludeFromFirewall", ("ExcludeFromFirewall",), "firewall_ausnahme", "bool"),
+    ("RunInContainer", ("IsContainerInstance", "RunInContainer"), "container", "bool"),
+    ("ContainerMemory", ("ContainerMemoryMB", "ContainerMemory"), "ram_mb", "mb"),
+    ("MemoryPolicy", ("ContainerMemoryPolicy", "MemoryPolicy"), "ram_regel", "policy"),
+    ("ContainerSwap", ("ContainerSwapMB", "ContainerSwap"), "swap_mb", "mb"),
+    ("ContainerMaxCPU", ("ContainerCPUs", "ContainerMaxCPU"), "cpu_kerne", "cpu"),
+    ("ContainerCPUSet", ("ContainerCPUSet", "CPUSet"), "cpu_set", "text"),
+    ("ContainerImage", ("ContainerImage", "DockerImage"), "image", "text"),
+    ("StartOnBoot", ("DaemonAutostart", "StartOnBoot"), "autostart", "bool"),
+    ("WelcomeMessage", ("WelcomeMessage",), "willkommen", "text"),
+    ("DisplayGroup", ("DisplayGroup",), "gruppe", "text"),
+    ("UseHostModeNetwork", ("UseHostModeNetwork", "HostModeNetwork"), "host_netz", "bool"),
+    ("IsMultiIPAware", ("IsMultiIPAware",), "multi_ip", "bool"),
+    ("CustomMountBindings", ("CustomMountBindings",), "", "raw"),
+    ("ExtraContainerPackages", ("ExtraContainerPackages",), "", "raw"),
+]
+AMP_INFO_LABEL = {"name": "Name", "beschreibung": "Beschreibung", "gesperrt": "Gesperrt", "firewall_ausnahme": "Firewall-Ausnahme",
+                  "container": "Im Container", "ram_mb": "RAM-Grenze", "ram_regel": "RAM-Regel", "swap_mb": "Swap",
+                  "cpu_kerne": "CPU-Kerne", "cpu_set": "CPU-Set", "image": "Container-Image", "autostart": "Autostart",
+                  "willkommen": "Willkommensnachricht", "gruppe": "Anzeigegruppe", "host_netz": "Host-Netzwerk", "multi_ip": "Mehrere IPs"}
+_amp_res_raw: dict[str, dict] = {}     # InstanceID -> zuletzt gesehene AMP-Rohdaten (für vollständiges UpdateInstanceInfo)
+_amp_res_cache: dict = {"t": 0.0, "d": None}
+_amp_plan: dict = {"t": 0.0, "plan": None}
+
+
+def amp_parse_mb(v, feld: str = "RAM") -> int:
+    """'8 GB', '8g', '4096', '4096 MB', '1,5 GB', 'unbegrenzt' -> MB (0 = unbegrenzt)."""
+    if isinstance(v, bool):
+        raise AmpError(f"{feld}: Zahl erwartet.")
+    if isinstance(v, (int, float)):
+        return max(0, int(v))
+    s = _norm_de(str(v or "")).replace(",", ".").strip()
+    if s in ("", "0", "unbegrenzt", "keine", "kein", "ohne", "ohne grenze", "unlimited", "frei", "aus"):
+        return 0
+    m = _re.fullmatch(r"(\d+(?:\.\d+)?)\s*(gb|g|gib|gigabyte|mb|m|mib|megabyte|tb|t|tib|terabyte)?", s)
+    if not m:
+        raise AmpError(f"{feld}: „{v}“ verstehe ich nicht (z. B. 8 GB, 4096 MB, unbegrenzt).")
+    n, u = float(m.group(1)), (m.group(2) or "")
+    if u.startswith("t"):
+        n *= 1024 * 1024
+    elif u.startswith("g") or (not u and n <= 256):  # "8" heißt 8 GB, "4096" heißt MB
+        n *= 1024
+    return int(round(n))
+
+
+def amp_fmt_mb(mb) -> str:
+    if mb is None:
+        return "–"
+    mb = int(mb)
+    if mb <= 0:
+        return "unbegrenzt"
+    if mb >= 1024:
+        g = mb / 1024
+        return (f"{g:.0f}" if abs(g - round(g)) < 0.05 else f"{g:.1f}".replace(".", ",")) + " GB"
+    return f"{mb} MB"
+
+
+def _amp_parse_cpu(v) -> float:
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return max(0.0, float(v))
+    s = _norm_de(str(v or "")).replace(",", ".").strip()
+    if s in ("", "0", "unbegrenzt", "alle", "keine", "ohne", "frei"):
+        return 0.0
+    m = _re.search(r"\d+(?:\.\d+)?", s)
+    if not m:
+        raise AmpError(f"CPU: „{v}“ verstehe ich nicht (z. B. 2, 1,5 oder unbegrenzt).")
+    return float(m.group(0))
+
+
+def _amp_bool(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return _norm_de(str(v or "")).strip() in ("1", "true", "ja", "an", "ein", "yes", "on", "wahr")
+
+
+def _amp_rawget(raw: dict, keys) -> object:
+    for k in keys:
+        if k in raw:
+            return raw[k]
+    return None
+
+
+def _amp_res_inst(i: dict, conf: dict | None, ds_of: dict) -> dict:
+    base = _amp_inst(i, "", conf)
+    met = i.get("Metrics") or {}
+    ram = _amp_metric(met, "Memory Usage")
+    out = {k: base[k] for k in ("id", "name", "iname", "modul", "instanz_an", "laeuft", "zustand", "selbst", "cpu")}
+    for _p, keys, nm, art in AMP_INFO_FIELDS:
+        if not nm:
+            continue
+        v = _amp_rawget(i, keys)
+        if art == "policy":
+            v = AMP_POLICY.get(v if isinstance(v, int) else -1, str(v) if v is not None else None)
+        out[nm] = v
+    out["ram_jetzt"] = ram.get("RawValue") if ram else None
+    out["platte_mb"] = i.get("DiskUsageMB")
+    out["datenspeicher"] = ds_of.get(out["id"])
+    out["felder"] = [nm for _p, keys, nm, _a in AMP_INFO_FIELDS if nm and _amp_rawget(i, keys) is not None]
+    return out
+
+
+async def amp_res(force: bool = False) -> dict:
+    """Server, Instanzen mit Grenzen/Verbrauch/Platte und Datenspeicher."""
+    if not force and _amp_res_cache["d"] and time.time() - _amp_res_cache["t"] < 8:
+        return _amp_res_cache["d"]
+    conf = _amp_conf()
+    tj = await amp_call("ADSModule/GetInstances", {"ForceIncludeSelf": True})
+    if not isinstance(tj, list):
+        raise AmpError("Dieses AMP-Panel hat keinen Instanz-Manager (ADS). Grenzen kann man nur im Instanz-Manager vergeben.")
+    stores, ds_of = [], {}
+    try:
+        dj = await amp_call("ADSModule/GetDatastores")
+        for d in dj if isinstance(dj, list) else []:
+            if not isinstance(d, dict):
+                continue
+            st = {"id": d.get("Id"), "name": str(d.get("FriendlyName") or d.get("Id")), "ordner": str(d.get("Directory") or ""),
+                  "grenze_mb": d.get("SoftLimitMB") or 0, "belegt_mb": d.get("CurrentUsageMB"), "max_instanzen": d.get("InstanceLimit") or 0,
+                  "aktiv": d.get("Active", True), "instanzen": [], "_raw": d}
+            try:
+                ij = await amp_call("ADSModule/GetDatastoreInstances", {"datastoreId": d.get("Id")})
+                for x in ij if isinstance(ij, list) else []:
+                    xid = str((x or {}).get("InstanceID") or (x or {}).get("InstanceId") or (x or {}).get("Id") or "") if isinstance(x, dict) else str(x)
+                    if xid:
+                        ds_of[xid] = st["name"]
+                        st["instanzen"].append(xid)
+            except AmpError:
+                pass
+            stores.append(st)
+    except AmpError:
+        pass
+    targets = []
+    for t in tj:
+        if not isinstance(t, dict):
+            continue
+        pf = t.get("Platform") or {}
+        ci = pf.get("CPUInfo") or {}
+        insts = []
+        for i in t.get("AvailableInstances") or []:
+            if not isinstance(i, dict) or i.get("Module") == "ADS":
+                continue
+            _amp_res_raw[str(i.get("InstanceID") or "")] = i
+            insts.append(_amp_res_inst(i, conf, ds_of))
+        insts.sort(key=lambda x: x["name"].lower())
+        targets.append({"id": str(t.get("InstanceId") or t.get("Id") or ""), "name": str(t.get("FriendlyName") or "AMP-Server"),
+                        "ram_mb": pf.get("InstalledRAMMB"), "kerne": ci.get("TotalThreads") or ci.get("Threads") or ci.get("TotalCores") or ci.get("Cores"),
+                        "cpu_name": str(ci.get("ModelName") or ""), "swap_max": pf.get("MaxSwapMB"), "ram_grenzen_gehen": pf.get("HasMemoryLimit", True),
+                        "instanzen": insts})
+    try:
+        fj = await amp_call("ADSModule/GetProvisionFitness")
+        if isinstance(fj, dict) and targets:
+            targets[0]["ram_frei"] = fj.get("FreeRAMMB")
+            targets[0]["platte_frei"] = fj.get("FreeDiskMB")
+    except AmpError:
+        pass
+    for tg in targets:
+        lim = [x["ram_mb"] or 0 for x in tg["instanzen"] if x.get("container")]
+        tg["vergeben_mb"] = sum(lim)
+        tg["unbegrenzt"] = [x["name"] for x in tg["instanzen"] if x.get("container") and not x["ram_mb"]]
+        tg["ohne_container"] = [x["name"] for x in tg["instanzen"] if not x.get("container")]
+        tg["platte_mb"] = sum(x["platte_mb"] or 0 for x in tg["instanzen"])
+    d = {"server": targets, "datenspeicher": [{k: v for k, v in s.items() if k != "_raw"} for s in stores]}
+    _amp_res_cache.update(t=time.time(), d=d, stores=stores)
+    return d
+
+
+async def _amp_raw_of(iid: str) -> dict:
+    try:
+        j = await amp_call("ADSModule/GetInstance", {"InstanceId": iid})
+        if isinstance(j, dict) and (j.get("InstanceID") or j.get("FriendlyName")):
+            _amp_res_raw[iid] = {**_amp_res_raw.get(iid, {}), **j}
+    except AmpError:
+        pass
+    if iid not in _amp_res_raw:
+        await amp_res(force=True)
+    raw = _amp_res_raw.get(iid)
+    if not raw:
+        raise AmpError("Die Instanz-Daten bekomme ich nicht von AMP (Rechte des Jarvis-Benutzers im Instanz-Manager prüfen).")
+    return raw
+
+
+async def _amp_spec_params(method: str) -> set | None:
+    try:
+        spec = await amp_spec("")
+    except AmpError:
+        return None
+    mod, m = method.split("/", 1)
+    d = ((spec.get(mod) or {}).get(m)) if isinstance(spec.get(mod), dict) else None
+    if not isinstance(d, dict):
+        return None
+    return {str(p.get("Name")) for p in d.get("Parameters") or [] if isinstance(p, dict)}
+
+
+def _amp_conv(nm: str, art: str, v):
+    if art == "bool":
+        return _amp_bool(v)
+    if art == "mb":
+        return amp_parse_mb(v, AMP_INFO_LABEL.get(nm, nm))
+    if art == "cpu":
+        return _amp_parse_cpu(v)
+    if art == "policy":
+        if isinstance(v, int):
+            return v
+        k = _norm_de(str(v or "")).strip()
+        if k.isdigit():
+            return int(k)
+        if k not in _AMP_POLICY_IN:
+            raise AmpError("RAM-Regel: reservieren, begrenzen oder nicht festgelegt.")
+        return _AMP_POLICY_IN[k]
+    return str(v if v is not None else "")[:500]
+
+
+async def amp_instance_set(name: str, felder: dict, neustart: bool = False, selbst_ok: bool = False) -> dict:
+    """Eigenschaften einer Instanz ändern. Alle anderen Werte bleiben wie sie sind."""
+    i = await amp_find(name)
+    raw = await _amp_raw_of(i["id"])
+    args: dict = {"InstanceId": i["id"]}
+    for p, keys, _nm, _art in AMP_INFO_FIELDS:
+        v = _amp_rawget(raw, keys)
+        if v is not None:
+            args[p] = v
+    names = {nm: (p, art) for p, _k, nm, art in AMP_INFO_FIELDS if nm}
+    changes = []
+    unknown = [k for k in (felder or {}) if k not in names]
+    if unknown:
+        raise AmpError("Unbekannt: " + ", ".join(unknown) + ". Möglich: " + ", ".join(names) + ".")
+    for k, v in (felder or {}).items():
+        if v is None or (isinstance(v, str) and v == "" and names[k][1] != "text"):
+            continue
+        p, art = names[k]
+        nv = _amp_conv(k, art, v)
+        if k == "name" and not str(nv).strip():
+            raise AmpError("Der Name darf nicht leer sein.")
+        if args.get(p) != nv:
+            changes.append((k, args.get(p), nv))
+        args[p] = nv
+    if not changes:
+        return {"ok": True, "instanz": i["name"], "geaendert": [], "meldung": f"Bei {i['name']} war schon alles so eingestellt."}
+    if i["selbst"] and any(k in ("gesperrt",) for k, _o, _n in changes) and not selbst_ok:
+        raise AmpError("Das ist Jarvis selbst. Mich selbst sperre ich nur mit selbst=true.")
+    known = await _amp_spec_params("ADSModule/UpdateInstanceInfo")
+    if known:
+        miss = [AMP_INFO_LABEL.get(k, k) for k, _o, _n in changes if names[k][0] not in known]
+        if miss:
+            raise AmpError("Diese AMP-Version kann das nicht einstellen: " + ", ".join(miss) + ".")
+        args = {k: v for k, v in args.items() if k in known}
+    r = await amp_call("ADSModule/UpdateInstanceInfo", args, timeout=90)
+    _amp_ar(r, i["name"])
+    _amp_res_raw.pop(i["id"], None)
+    _amp_res_cache["t"] = 0
+    _amp_cache["t"] = 0
+
+    def show(k, v):
+        art = names[k][1]
+        if art == "mb":
+            return amp_fmt_mb(v)
+        if art == "cpu":
+            return "unbegrenzt" if not v else (f"{v:g}".replace(".", ",") + (" Kern" if v == 1 else " Kerne"))
+        if art == "policy":
+            return AMP_POLICY.get(v, str(v))
+        if art == "bool":
+            return "an" if v else "aus"
+        return f"„{v}“"
+    txt = ", ".join(f"{'CPU' if k == 'cpu_kerne' else AMP_INFO_LABEL.get(k, k)} {show(k, n)}" for k, _o, n in changes)
+    event(f"AMP-Instanz {i['name']} geändert: {txt}")
+    res_change = any(names[k][1] in ("mb", "cpu", "policy") or k in ("cpu_set", "image", "host_netz") for k, _o, _n in changes)
+    msg = f"{i['name']}: {txt}."
+    if res_change and i["instanz_an"]:
+        if neustart and (not i["selbst"] or selbst_ok):
+            try:
+                _amp_ar(await amp_call("ADSModule/RestartInstance", {"InstanceName": i["iname"]}, timeout=60), i["name"])
+                msg += " Die Instanz startet neu, danach gilt es."
+            except AmpError as exc:
+                msg += f" Neustart ging nicht ({str(exc)[:80]}), es gilt nach dem nächsten Instanz-Neustart."
+        else:
+            msg += " Gilt nach dem nächsten Neustart der Instanz" + (" (bei mir selbst sage „Starte Jarvis neu“)." if i["selbst"] else ".")
+    try:
+        if any(names[k][1] in ("mb", "cpu") for k, _o, _n in changes):
+            fact_add(f"AMP-Instanz {i['name']} hat seit {time.strftime('%d.%m.%Y')}: {txt}.", "fakt", "AMP", f"amp:res:{i['id']}:{int(time.time())}")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "instanz": i["name"], "geaendert": [{"feld": k, "alt": o, "neu": n} for k, o, n in changes], "meldung": msg}
+
+
+def _r256(mb: float) -> int:
+    return max(256, int(mb // 256) * 256)
+
+
+def _amp_hit(names, x: dict) -> bool:
+    for n in names or []:
+        k = _amp_key(n)
+        if k and (k == _amp_key(x["name"]) or k == _amp_key(x["iname"]) or n == x["id"] or (len(k) >= 3 and k in _amp_key(x["name"]))):
+            return True
+    return False
+
+
+async def amp_balance(art: str = "bedarf", reserve: str | int | None = None, minimum: str | int | None = None,
+                      fest=None, nur=None, cpu: bool = False, speicher: bool = True, puffer: float = 1.3) -> dict:
+    """Vorschlag: RAM (und CPU) auf die Instanzen verteilen, Speicher zwischen Datenspeichern ausgleichen."""
+    d = await amp_res(force=True)
+    art = "gleich" if _norm_de(str(art or "")).startswith(("gleich", "fair", "equal")) else "bedarf"
+    fest = [s for s in (fest if isinstance(fest, list) else str(fest or "").split(",")) if str(s).strip()]
+    nur = [s for s in (nur if isinstance(nur, list) else str(nur or "").split(",")) if str(s).strip()]
+    min_mb = amp_parse_mb(minimum, "Minimum") if minimum not in (None, "") else 1024
+    plan, notes = [], []
+    for tg in d["server"]:
+        total = tg.get("ram_mb") or 0
+        if not total:
+            notes.append(f"{tg['name']}: AMP meldet keinen Gesamt-RAM, dort verteile ich nichts.")
+            continue
+        res_mb = amp_parse_mb(reserve, "Reserve") if reserve not in (None, "") else max(2048, int(total * 0.1))
+        cands = [x for x in tg["instanzen"] if x.get("container") and not x.get("gesperrt") and (not nur or _amp_hit(nur, x))]
+        nonc = [x for x in tg["instanzen"] if not x.get("container")]
+        pinned = [x for x in cands if _amp_hit(fest, x)]
+        free = [x for x in cands if x not in pinned]
+        if not free:
+            notes.append(f"{tg['name']}: keine Instanz zum Verteilen (nur Container-Instanzen bekommen Grenzen).")
+            continue
+        used_fix = sum((x["ram_mb"] or min_mb) for x in pinned) + sum((x["ram_jetzt"] or 0) for x in nonc)
+        avail = total - res_mb - used_fix
+        mins = {x["id"]: (max(min_mb, 4096) if x["selbst"] else min_mb) for x in free}
+
+        def need(x):
+            if art == "gleich":
+                return 1.0
+            if x["laeuft"] and x.get("ram_jetzt"):
+                return max(mins[x["id"]], x["ram_jetzt"] * puffer)
+            return max(mins[x["id"]], x["ram_mb"] or 0) if (x["ram_mb"] or 0) < total else mins[x["id"]]
+        w = {x["id"]: need(x) for x in free}
+        alloc: dict[str, float] = {}
+        rest, todo = float(avail), list(free)
+        if art == "bedarf" and sum(w.values()) <= avail:
+            # Jede bekommt ihren Bedarf, der Überschuss geht anteilig an die laufenden (gestoppte brauchen gerade nichts)
+            run = [x for x in free if x["laeuft"]] or free
+            extra, sr = avail - sum(w.values()), sum(w[x["id"]] for x in run) or 1.0
+            for x in free:
+                alloc[x["id"]] = w[x["id"]] + (extra * w[x["id"]] / sr if x in run else 0)
+            todo = []
+        while todo:  # Minimum einhalten, Rest anteilig
+            sw = sum(w[x["id"]] for x in todo) or 1.0
+            low = [x for x in todo if rest * w[x["id"]] / sw < mins[x["id"]]]
+            if not low:
+                for x in todo:
+                    alloc[x["id"]] = rest * w[x["id"]] / sw
+                break
+            for x in low:
+                alloc[x["id"]] = mins[x["id"]]
+                rest -= mins[x["id"]]
+                todo.remove(x)
+        if avail < sum(mins.values()):
+            notes.append(f"{tg['name']}: Zu wenig RAM für alle Minima ({amp_fmt_mb(avail)} frei nach Reserve). Ich gebe jeder Instanz ihr Minimum, "
+                         "das ist dann mehr als vorhanden (Docker teilt es sich).")
+        threads = float(tg.get("kerne") or 0)
+        sa = sum(alloc.values()) or 1.0
+        for x in free:
+            new = _r256(alloc[x["id"]])
+            row = {"server": tg["name"], "id": x["id"], "name": x["name"], "selbst": x["selbst"], "laeuft": x["laeuft"],
+                   "ram_alt": x["ram_mb"] or 0, "ram_neu": new, "ram_jetzt": x["ram_jetzt"], "cpu_alt": x.get("cpu_kerne") or 0}
+            if cpu and threads:
+                c = threads / len(free) if art == "gleich" else threads * alloc[x["id"]] / sa
+                row["cpu_neu"] = max(1.0, round(c * 2) / 2)
+            plan.append(row)
+        for x in pinned:
+            plan.append({"server": tg["name"], "id": x["id"], "name": x["name"], "selbst": x["selbst"], "laeuft": x["laeuft"], "fest": True,
+                         "ram_alt": x["ram_mb"] or 0, "ram_neu": x["ram_mb"] or 0, "ram_jetzt": x["ram_jetzt"], "cpu_alt": x.get("cpu_kerne") or 0})
+        if nonc:
+            notes.append("Ohne Container (keine Grenze möglich, Verbrauch zählt zur Reserve): " + ", ".join(x["name"] for x in nonc) + ".")
+        tg["_reserve"] = res_mb
+    moves = []
+    stores = [s for s in (_amp_res_cache.get("stores") or []) if s.get("aktiv", True)]
+    if speicher and len(stores) >= 2:
+        allx = {x["id"]: x for tg in d["server"] for x in tg["instanzen"]}
+        use = {s["name"]: max(sum((allx.get(i) or {}).get("platte_mb") or 0 for i in s["instanzen"]), s.get("belegt_mb") or 0) for s in stores}
+        cap = {s["name"]: s["grenze_mb"] or 0 for s in stores}
+        members = {s["name"]: [allx[i] for i in s["instanzen"] if i in allx] for s in stores}
+        if all(cap.values()):
+            for _n in range(3):
+                fill = {k: use[k] / cap[k] for k in use}
+                hi, lo = max(fill, key=fill.get), min(fill, key=fill.get)
+                if fill[hi] - fill[lo] < 0.2 and fill[hi] < 0.9:
+                    break
+                cand = sorted([x for x in members[hi] if not x["selbst"] and (x["platte_mb"] or 0) > 0], key=lambda x: x["platte_mb"])
+                pick = next((x for x in cand if (use[lo] + x["platte_mb"]) / cap[lo] < fill[hi] - 0.05
+                             and (use[hi] - x["platte_mb"]) / cap[hi] >= (use[lo] + x["platte_mb"]) / cap[lo] - 0.15), None)
+                if not pick:
+                    break
+                moves.append({"id": pick["id"], "name": pick["name"], "von": hi, "nach": lo, "mb": pick["platte_mb"], "laeuft": pick["laeuft"]})
+                use[hi] -= pick["platte_mb"]
+                use[lo] += pick["platte_mb"]
+                members[hi].remove(pick)
+                members[lo].append(pick)
+        else:
+            notes.append("Speicher: Für den Ausgleich braucht jeder Datenspeicher eine Grenze (Fenster AMP → Panel → Ressourcen).")
+    elif speicher and stores:
+        notes.append("Speicher: Es gibt nur einen Datenspeicher, da gibt es nichts zu verschieben. Platz je Instanz siehst du in der Übersicht.")
+    changed = [p for p in plan if not p.get("fest") and (p["ram_neu"] != p["ram_alt"] or ("cpu_neu" in p and p["cpu_neu"] != p["cpu_alt"]))]
+    out = {"art": art, "minimum_mb": min_mb, "plan": plan, "verschieben": moves, "hinweise": notes, "aenderungen": len(changed) + len(moves),
+           "server": [{"name": t["name"], "ram_mb": t.get("ram_mb"), "reserve_mb": t.get("_reserve"), "kerne": t.get("kerne")} for t in d["server"]]}
+    _amp_plan.update(t=time.time(), plan=out)
+    return out
+
+
+def amp_balance_say(p: dict) -> str:
+    rows = [r for r in p["plan"] if not r.get("fest")]
+    if not rows and not p["verschieben"]:
+        return " ".join(p["hinweise"]) or "Es gibt nichts zu verteilen."
+    s = []
+    for sv in p["server"]:
+        if sv.get("reserve_mb") is not None:
+            s.append(f"{sv['name']}: {amp_fmt_mb(sv['ram_mb'])} RAM, {amp_fmt_mb(sv['reserve_mb'])} bleiben fürs System.")
+    s.append("Vorschlag (" + ("gleich verteilt" if p["art"] == "gleich" else "nach Bedarf") + "): " + "; ".join(
+        f"{r['name']} {amp_fmt_mb(r['ram_alt'])} → {amp_fmt_mb(r['ram_neu'])}" + (f", {r['cpu_neu']:g} {'Kern' if r['cpu_neu'] == 1 else 'Kerne'}".replace(".", ",") if "cpu_neu" in r else "")
+        for r in rows) + ".")
+    for m in p["verschieben"]:
+        s.append(f"{m['name']} ({amp_fmt_mb(m['mb'])}) von Datenspeicher {m['von']} nach {m['nach']} verschieben.")
+    s += p["hinweise"]
+    return " ".join(s)
+
+
+async def amp_balance_apply(plan: dict | None = None, neustart: bool = False) -> dict:
+    p = plan or (_amp_plan["plan"] if time.time() - _amp_plan["t"] < 1800 else None)
+    if not p:
+        raise AmpError("Es gibt keinen aktuellen Vorschlag. Sag zuerst „Verteile den RAM“.")
+    done, errs = [], []
+    for r in p.get("plan") or []:
+        if r.get("fest"):
+            continue
+        f = {}
+        if r.get("ram_neu") != r.get("ram_alt"):
+            f["ram_mb"] = int(r["ram_neu"])
+        if "cpu_neu" in r and r["cpu_neu"] != r.get("cpu_alt"):
+            f["cpu_kerne"] = float(r["cpu_neu"])
+        if not f:
+            continue
+        try:
+            x = await amp_instance_set(r["id"], f, neustart=neustart and not r.get("selbst"))
+            done.append(x["meldung"])
+        except AmpError as exc:
+            errs.append(f"{r['name']}: {exc}")
+    for m in p.get("verschieben") or []:
+        try:
+            x = await amp_datastore_do("verschieben", m["nach"], m["id"])
+            done.append(x["meldung"])
+        except AmpError as exc:
+            errs.append(f"{m['name']}: {exc}")
+    _amp_plan.update(t=0.0, plan=None)
+    if done:
+        try:
+            fact_add("AMP-Ressourcen am " + time.strftime("%d.%m.%Y %H:%M") + " neu verteilt: " + "; ".join(
+                f"{r['name']} {amp_fmt_mb(r['ram_neu'])}" for r in p.get("plan") or []) + ".", "fakt", "AMP", f"amp:balance:{int(time.time())}")
+        except Exception:  # noqa: BLE001
+            pass
+    msg = (f"Verteilt: {len(done)} Änderungen." if done else "Nichts geändert.") + (" Fehler: " + "; ".join(errs) if errs else "")
+    if done and not neustart:
+        msg += " Die neuen Grenzen gelten nach dem nächsten Neustart der Instanzen."
+    return {"ok": not errs or bool(done), "erledigt": done, "fehler_liste": errs, "meldung": msg}
+
+
+def _amp_ds_find(name) -> dict:
+    stores = _amp_res_cache.get("stores") or []
+    k = _amp_key(str(name))
+    for s in stores:
+        if str(s["id"]) == str(name).strip() or _amp_key(s["name"]) == k:
+            return s
+    hits = [s for s in stores if k and k in _amp_key(s["name"])]
+    if len(hits) == 1:
+        return hits[0]
+    raise AmpError(f"Keinen Datenspeicher „{name}“. Vorhanden: " + (", ".join(s["name"] for s in stores) or "keiner"))
+
+
+async def amp_datastore_do(aktion: str, datenspeicher: str = "", instanz: str = "", grenze=None) -> dict:
+    a = _norm_de(str(aktion or "liste")).strip()
+    d = await amp_res(force=a in ("liste", "list", ""))
+    if a in ("liste", "list", ""):
+        return {"datenspeicher": d["datenspeicher"]}
+    if a in ("neu_berechnen", "berechnen", "neu berechnen", "groesse", "größe"):
+        ss = [_amp_ds_find(datenspeicher)] if datenspeicher else (_amp_res_cache.get("stores") or [])
+        for s in ss:
+            await amp_call("ADSModule/RequestDatastoreSizeCalculation", {"datastoreId": s["id"]})
+        _amp_res_cache["t"] = 0
+        return {"ok": True, "meldung": "AMP rechnet die Belegung neu aus (" + ", ".join(s["name"] for s in ss) + "). In ein, zwei Minuten aktuell."}
+    s = _amp_ds_find(datenspeicher)
+    if a in ("grenze", "limit"):
+        mb = amp_parse_mb(grenze, "Grenze")
+        raw = dict(s["_raw"])
+        upd = {"Id": raw.get("Id"), "FriendlyName": raw.get("FriendlyName"), "Description": raw.get("Description") or "",
+               "Directory": raw.get("Directory"), "SoftLimitMB": mb, "InstanceLimit": raw.get("InstanceLimit") or 0,
+               "Priority": raw.get("Priority") or 0, "Active": raw.get("Active", True), "Tags": raw.get("Tags") or [],
+               "IsInternal": raw.get("IsInternal", False)}
+        _amp_ar(await amp_call("ADSModule/UpdateDatastore", {"updatedDatastore": upd}), s["name"])
+        _amp_res_cache["t"] = 0
+        return {"ok": True, "meldung": f"Datenspeicher {s['name']}: Grenze {amp_fmt_mb(mb)}."}
+    if a in ("verschieben", "move"):
+        i = await amp_find(instanz)
+        if i["selbst"]:
+            raise AmpError("Mich selbst verschiebe ich nicht, ich wäre dabei weg. Das geht nur im AMP-Panel.")
+        if str(s["id"]) in {str(x["id"]) for x in (_amp_res_cache.get("stores") or []) if i["id"] in x["instanzen"]}:
+            return {"ok": True, "meldung": f"{i['name']} liegt schon auf {s['name']}."}
+        was_on = i["instanz_an"]
+        if was_on:
+            _amp_ar(await amp_call("ADSModule/StopInstance", {"InstanceName": i["iname"]}, timeout=60), i["name"])
+            await asyncio.sleep(5)
+        r = await amp_call("ADSModule/MoveInstanceDatastore", {"instanceId": i["id"], "datastoreId": s["id"]}, timeout=120)
+        _amp_ar(r, i["name"])
+        _amp_res_cache["t"] = 0
+        event(f"AMP-Instanz {i['name']} wird auf Datenspeicher {s['name']} verschoben")
+        return {"ok": True, "meldung": f"{i['name']} wird auf {s['name']} verschoben" + (" (dafür gestoppt, danach in AMP wieder starten oder „Starte " + i["name"] + "“)." if was_on else ".")}
+    raise AmpError("aktion = liste, grenze, verschieben, neu_berechnen.")
+
+
+def amp_res_say(d: dict, name: str = "") -> str:
+    out = []
+    for tg in d["server"]:
+        insts = tg["instanzen"]
+        if name:
+            insts = [x for x in insts if _amp_hit([name], x)]
+            if not insts:
+                continue
+        else:
+            out.append(f"{tg['name']}: {amp_fmt_mb(tg.get('ram_mb'))} RAM, {tg.get('kerne') or '?'} Kerne, vergeben {amp_fmt_mb(tg['vergeben_mb'])}"
+                       + (f", frei {amp_fmt_mb(tg['ram_frei'])}" if tg.get("ram_frei") else "") + (f", Platte frei {amp_fmt_mb(tg['platte_frei'])}" if tg.get("platte_frei") else "") + ".")
+        for x in insts:
+            s = f"{x['name']}: RAM-Grenze {amp_fmt_mb(x['ram_mb']) if x.get('container') else 'keine (ohne Container)'}"
+            if x.get("ram_jetzt"):
+                s += f", braucht gerade {amp_fmt_mb(x['ram_jetzt'])}"
+            if x.get("cpu_kerne"):
+                s += f", {x['cpu_kerne']:g} Kerne".replace(".", ",")
+            if x.get("platte_mb") is not None:
+                s += f", Platte {amp_fmt_mb(x['platte_mb'])}"
+            out.append(s + ".")
+    return " ".join(out) or "Keine passende Instanz."
+
+
+# ---------------- Werkzeuge ----------------
+@_tool("amp_ressourcen", "AMP: RAM/CPU/Speicher-Übersicht: Server-RAM und Kerne, je Instanz RAM-Grenze, Verbrauch, CPU-Kerne, Platte, "
+       "Datenspeicher. instanz = nur diese", {"instanz": ("text", False, "leer = alle")}, "lesen", group=_AMPG)
+@_amp_tool
+async def _t_amp_ressourcen(a, ctx):
+    d = await amp_res(force=True)
+    return {"text": amp_res_say(d, str(a.get("instanz") or "")), "daten": d}
+
+
+@_tool("amp_instanz_einstellen", "AMP-Instanz einstellen wie 'Edit Instance' im Panel: ram (z. B. '8 GB', 'unbegrenzt'), swap, cpu_kerne "
+       "(z. B. 2 oder 1.5, 0 = unbegrenzt), cpu_set ('0-3'), ram_regel (reservieren|begrenzen|nicht), name, beschreibung, autostart, "
+       "gesperrt, firewall_ausnahme, image, willkommen, gruppe, host_netz, multi_ip. Nur angegebene Felder ändern sich. "
+       "neustart=true startet die Instanz neu, damit RAM/CPU sofort gelten.",
+       {"instanz": _AIP, "ram": ("text", False, "z. B. 8 GB"), "swap": ("text", False, ""), "cpu_kerne": ("text", False, ""),
+        "cpu_set": ("text", False, ""), "ram_regel": ("text", False, ""), "name": ("text", False, "neuer Name"), "beschreibung": ("text", False, ""),
+        "autostart": ("text", False, "true/false"), "gesperrt": ("text", False, "true/false"), "firewall_ausnahme": ("text", False, ""),
+        "image": ("text", False, "Container-Image"), "willkommen": ("text", False, ""), "gruppe": ("text", False, ""),
+        "host_netz": ("text", False, ""), "multi_ip": ("text", False, ""), "neustart": ("text", False, "true = gleich neu starten"),
+        "selbst": ("text", False, "true = auch Jarvis selbst")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_instanz_einstellen(a, ctx):
+    f = {k: a[k] for k in ("swap", "cpu_kerne", "cpu_set", "ram_regel", "name", "beschreibung", "autostart", "gesperrt", "firewall_ausnahme",
+                            "image", "willkommen", "gruppe", "host_netz", "multi_ip") if a.get(k) not in (None, "")}
+    if a.get("ram") not in (None, ""):
+        f["ram_mb"] = a["ram"]
+    if a.get("swap") not in (None, ""):
+        f["swap_mb"] = f.pop("swap")
+    if not f:
+        return {"fehler": "Was soll ich ändern? z. B. ram='8 GB' oder cpu_kerne=2."}
+    return await amp_instance_set(a["instanz"], f, _amp_bool(a.get("neustart")), _amp_bool(a.get("selbst")))
+
+
+@_tool("amp_ausbalancieren", "AMP: RAM (und auf Wunsch CPU) auf alle Instanzen verteilen und Speicher zwischen Datenspeichern ausgleichen. "
+       "Ohne anwenden=true nur Vorschlag (immer zuerst zeigen). art: bedarf (nach Verbrauch, Standard) | gleich. reserve: RAM fürs System "
+       "(Standard 10 %, mind. 2 GB). minimum je Instanz (Standard 1 GB). fest: Instanzen, die bleiben wie sie sind. nur: nur diese. "
+       "anwenden=true übernimmt den letzten Vorschlag, neustart=true startet geänderte Instanzen neu (nie Jarvis selbst).",
+       {"art": ("text", False, "bedarf | gleich"), "reserve": ("text", False, "z. B. 4 GB"), "minimum": ("text", False, "z. B. 1 GB"),
+        "fest": ("text", False, "Namen, mit Komma"), "nur": ("text", False, "Namen, mit Komma"), "cpu": ("text", False, "true = CPU-Kerne auch verteilen"),
+        "speicher": ("text", False, "false = Datenspeicher nicht ausgleichen"), "anwenden": ("text", False, "true = übernehmen"),
+        "neustart": ("text", False, "true = neu starten")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_ausbalancieren(a, ctx):
+    if _amp_bool(a.get("anwenden")):
+        if not _amp_plan["plan"] or time.time() - _amp_plan["t"] > 1800:
+            await amp_balance(a.get("art") or "bedarf", a.get("reserve"), a.get("minimum"), a.get("fest"), a.get("nur"), _amp_bool(a.get("cpu")),
+                              str(a.get("speicher") or "true").lower() not in ("false", "nein", "0"))
+        return await amp_balance_apply(None, _amp_bool(a.get("neustart")))
+    p = await amp_balance(a.get("art") or "bedarf", a.get("reserve"), a.get("minimum"), a.get("fest"), a.get("nur"), _amp_bool(a.get("cpu")),
+                          str(a.get("speicher") or "true").lower() not in ("false", "nein", "0"))
+    return {"vorschlag": amp_balance_say(p), "plan": p["plan"], "verschieben": p["verschieben"],
+            "hinweis": "Erst zeigen. Übernehmen mit anwenden=true (oder der Nutzer sagt „Übernimm die Verteilung“)."}
+
+
+@_tool("amp_datenspeicher", "AMP-Datenspeicher (wo die Instanz-Dateien liegen): aktion liste | grenze (datenspeicher, grenze z. B. '200 GB') | "
+       "verschieben (instanz auf datenspeicher, stoppt die Instanz dafür) | neu_berechnen (Belegung neu ausrechnen)",
+       {"aktion": ("text", True, "liste, grenze, verschieben, neu_berechnen"), "datenspeicher": ("text", False, ""),
+        "instanz": ("text", False, ""), "grenze": ("text", False, "")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_datenspeicher(a, ctx):
+    return await amp_datastore_do(a["aktion"], str(a.get("datenspeicher") or ""), str(a.get("instanz") or ""), a.get("grenze"))
+
+
+TOOLS["amp_datenspeicher"]["ask"] = lambda a: (f"{a.get('instanz')} auf den Datenspeicher {a.get('datenspeicher')} verschieben (die Instanz wird dafür gestoppt)"
+                                               if _norm_de(str(a.get("aktion") or "")).startswith("versch") else "")
+
+
+# ---------------- Schnittstellen für das Fenster ----------------
+@app.get("/j/amp/ressourcen")
+@_amp_json
+async def amp_res_get(force: int = 0):
+    d = await amp_res(bool(force))
+    return {**d, "plan": _amp_plan["plan"] if time.time() - _amp_plan["t"] < 1800 else None,
+            "felder": [{"feld": nm, "name": AMP_INFO_LABEL.get(nm, nm), "art": art} for _p, _k, nm, art in AMP_INFO_FIELDS if nm]}
+
+
+@app.post("/j/amp/instanz-einstellen")
+@_amp_json
+async def amp_instance_set_ep(request: Request):
+    d = await _amp_body(request)
+    return await amp_instance_set(str(d.get("inst") or ""), d.get("felder") or {}, bool(d.get("neustart")), bool(d.get("selbst")))
+
+
+@app.post("/j/amp/ausbalancieren")
+@_amp_json
+async def amp_balance_ep(request: Request):
+    d = await _amp_body(request)
+    if d.get("anwenden"):
+        plan = d.get("plan") if isinstance(d.get("plan"), dict) else None
+        if plan:  # im Fenster angepasster Vorschlag: Werte prüfen
+            for r in plan.get("plan") or []:
+                r["ram_neu"] = amp_parse_mb(r.get("ram_neu"), r.get("name", "RAM"))
+                if "cpu_neu" in r:
+                    r["cpu_neu"] = _amp_parse_cpu(r["cpu_neu"])
+        return await amp_balance_apply(plan, bool(d.get("neustart")))
+    p = await amp_balance(d.get("art") or "bedarf", d.get("reserve"), d.get("minimum"), d.get("fest"), d.get("nur"), bool(d.get("cpu")),
+                          d.get("speicher") is not False)
+    return {**p, "text": amp_balance_say(p)}
+
+
+@app.post("/j/amp/datenspeicher")
+@_amp_json
+async def amp_datastore_ep(request: Request):
+    d = await _amp_body(request)
+    return await amp_datastore_do(str(d.get("aktion") or "liste"), str(d.get("datenspeicher") or ""), str(d.get("inst") or d.get("instanz") or ""), d.get("grenze"))
+
+
+# ---------------- Sprache und Konsole ----------------
+_AMP_GB = r"(\d+(?:[.,]\d+)?\s*(?:gb|g|gigabyte|mb|megabyte|tb)?|unbegrenzt|unendlich)"
+_AMP_RES_RX = [
+    ("apply", _re.compile(r"^(?:ja[, ]+)?(?:übernimm|uebernimm|übernehme|wende|mach|setz\w*)\s+(?:die\s+|den\s+)?(?:neue\s+)?(?:ram[- ]?|ressourcen[- ]?|speicher[- ]?)?"
+                          r"(?:verteilung|vorschlag|aufteilung)(?:\s+an|\s+so)?(?:\s+und\s+starte\s+(?:sie\s+)?neu)?$|^(?:ja[, ]+)?verteil\w*\s+(?:es\s+)?so$", _re.I)),
+    ("balance", _re.compile(r"^(?:verteile|verteil|balanciere|gleiche|teile)\s+(?:den\s+|die\s+|das\s+)?(?:ram|arbeitsspeicher|speicher|ressourcen|"
+                            r"amp[- ]?instanzen|instanzen|amp)(?:\s+(?:der|auf\s+die|zwischen\s+den|unter\s+den|für\s+die|fuer\s+die)\s+(?:amp[- ]?)?instanzen)?"
+                            r"(?:\s+(gleich(?:mäßig|maessig)?|fair|nach\s+bedarf|neu))?(?:\s+(?:aus|auf|neu))?(?:\s+(gleich(?:mäßig|maessig)?|nach\s+bedarf))?$", _re.I)),
+    ("ram", _re.compile(r"^(?:gib|weise|teile)\s+" + _AMP_N + r"\s+" + _AMP_GB + r"\s*(?:ram|arbeitsspeicher|speicher)(?:\s+zu)?$"
+                        r"|^(?:setze?|stell\w*|begrenze?)\s+(?:den\s+)?(?:ram|arbeitsspeicher)\s+(?:von|vom|für|fuer)\s+" + _AMP_N + r"\s+auf\s+" + _AMP_GB + r"$"
+                        r"|^(?:begrenze?)\s+" + _AMP_N + r"\s+auf\s+" + _AMP_GB + r"\s*(?:ram|arbeitsspeicher)?$", _re.I)),
+    ("cpu", _re.compile(r"^(?:gib|weise)\s+" + _AMP_N + r"\s+(\d+(?:[.,]\d+)?)\s*(?:cpu[- ]?)?(?:kerne?|cpus?|cores?)(?:\s+zu)?$"
+                        r"|^(?:begrenze?|setze?)\s+(?:die\s+cpu\s+(?:von|vom)\s+)?" + _AMP_N + r"\s+auf\s+(\d+(?:[.,]\d+)?)\s*(?:cpu[- ]?)?(?:kerne?|cpus?|cores?)$", _re.I)),
+    ("auto", _re.compile(r"^(?:starte|start)\s+" + _AMP_N + r"\s+(?:automatisch|immer|beim\s+(?:booten|systemstart|hochfahren))(?:\s+mit)?$"
+                         r"|^(nicht\s+mehr|kein)\s*(?:automatisch|autostart)\s+(?:für|fuer|bei)\s+" + _AMP_N + r"$", _re.I)),
+    ("rename", _re.compile(r"^(?:benenne)\s+" + _AMP_N + r"\s+(?:in|zu)\s+(.{2,40}?)\s+um$", _re.I)),
+    ("move", _re.compile(r"^(?:verschiebe|schieb\w*|leg\w*)\s+" + _AMP_N + r"\s+(?:auf|nach|in)\s+(?:den\s+)?(?:datenspeicher|datastore|speicher)\s+(.{1,40})$", _re.I)),
+    ("show", _re.compile(r"^(?:wie\s+viel|wieviel)\s+(?:ram|arbeitsspeicher|speicher|platz)\s+(?:hat|bekommt|braucht|belegt|nutzt)\s+" + _AMP_N + r"$", _re.I)),
+    ("overview", _re.compile(r"^(?:wie\s+ist\s+(?:der|die)\s+(?:ram|arbeitsspeicher|speicher|ressourcen)\s+(?:verteilt|aufgeteilt)|(?:zeig\w*\s+(?:mir\s+)?)?(?:die\s+)?"
+                             r"(?:ram|ressourcen|speicher)[- ]?(?:verteilung|übersicht|uebersicht)(?:\s+(?:der|von)\s+(?:amp[- ]?)?instanzen)?|amp\s+ressourcen"
+                             r"|wie\s+viel\s+(?:ram|arbeitsspeicher)\s+(?:ist\s+)?(?:noch\s+)?frei(?:\s+(?:im|auf\s+dem)\s+amp)?)$", _re.I)),
+]
+
+
+async def amp_res_nl(text: str, force: bool = False) -> str | dict | None:
+    t = _re.sub(r"^\W*(?:jarvis\W+)?(?:bitte\s+|kannst\s+du\s+|mal\s+)*", "", (text or "").strip(), flags=_re.I).rstrip(" .!?")
+    t = _re.sub(r"\s+(?:bitte|mal|jetzt|sofort)$", "", t, flags=_re.I)
+    for kind, rx in _AMP_RES_RX:
+        m = rx.match(t)
+        if not m:
+            continue
+        g = [x for x in m.groups() if x]
+        if kind == "overview":
+            return amp_res_say(await amp_res(force=True))
+        if kind == "balance":
+            art = "gleich" if any(_re.match(r"(?i)gleich|fair", x) for x in g) else "bedarf"
+            p = await amp_balance(art)
+            s = amp_balance_say(p)
+            if p["aenderungen"]:
+                s += " Sag „Übernimm die Verteilung“, dann stelle ich es so ein."
+            return {"say": s, "display": s}
+        if kind == "apply":
+            r = await amp_balance_apply(None, bool(_re.search(r"(?i)neu$", t)))
+            return r["meldung"]
+        # ab hier mit Instanz: nur sichere Namen, sonst anderen Befehlen nicht im Weg stehen
+        explicit = force or bool(_re.search(r"\bamp\b|\binstanz|\bram\b|arbeitsspeicher|kerne?\b|datenspeicher", t, _re.I))
+        lst = await amp_instances()
+        name = g[0] if kind != "auto" or not m.group(0).lower().startswith(("nicht", "kein")) else g[-1]
+        i, _c = amp_pick(name.strip(" ."), lst, strict=not explicit)
+        if not i:
+            if explicit:
+                await amp_find(name)
+            return None
+        if kind == "ram":
+            return (await amp_instance_set(i["id"], {"ram_mb": g[1]}))["meldung"]
+        if kind == "cpu":
+            return (await amp_instance_set(i["id"], {"cpu_kerne": g[1].replace(",", ".")}))["meldung"]
+        if kind == "auto":
+            off = m.group(0).lower().startswith(("nicht", "kein"))
+            return (await amp_instance_set(i["id"], {"autostart": not off}))["meldung"]
+        if kind == "rename":
+            return (await amp_instance_set(i["id"], {"name": g[1].strip(" .\"„“")}))["meldung"]
+        if kind == "move":
+            await amp_res(force=True)
+            return (await amp_datastore_do("verschieben", g[1].strip(" ."), i["id"]))["meldung"]
+        if kind == "show":
+            return amp_res_say(await amp_res(force=True), i["id"])
+    return None
+
+
+_amp_res_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - RAM/Speicher per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _amp_res_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 160 and _amp_conf():
+        try:
+            r = await amp_res_nl(t)
+            if r:
+                if isinstance(r, dict):
+                    out = {"handled": True, "say": r.get("say", ""), "display": r.get("display") or r.get("say", "")}
+                    if r.get("amp") is not None:
+                        out["amp"] = r["amp"]
+                    return out
+                return {"handled": True, "say": r, "display": r}
+        except AmpError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"AMP-Ressourcen per Sprache: {exc}", flush=True)
+    return await _amp_res_prev_phase2(text, dev)
+
+
+_amp_res_prev_console = amp_console_cmd
+AMP_CONSOLE_HELP += (" | amp ram [instanz [8gb]] | amp cpu <instanz> <kerne> | amp verteilen [gleich] | amp verteilen anwenden [neu]"
+                     " | amp speicher | amp verschiebe <instanz> <datenspeicher> | amp setze <instanz> <feld>=<wert>")
+
+
+async def amp_console_cmd(rest: str) -> str:  # noqa: F811
+    p = rest.strip().split(None, 2)
+    cmd = p[0].lower() if p else ""
+    a1, a2 = (p[1] if len(p) > 1 else ""), (p[2] if len(p) > 2 else "")
+    try:
+        if cmd in ("ram", "ressourcen") and not a1:
+            return amp_res_say(await amp_res(force=True))
+        if cmd == "ram":
+            m = _re.match(r"^(.*?)\s+" + _AMP_GB + r"$", (a1 + " " + a2).strip(), _re.I)
+            if m:
+                return (await amp_instance_set(m.group(1), {"ram_mb": m.group(2)}))["meldung"]
+            return amp_res_say(await amp_res(force=True), (await amp_find((a1 + " " + a2).strip()))["id"])
+        if cmd == "cpu":
+            m = _re.match(r"^(.*?)\s+(\S+)$", (a1 + " " + a2).strip())
+            if not m:
+                return "amp cpu <instanz> <kerne>"
+            return (await amp_instance_set(m.group(1), {"cpu_kerne": m.group(2)}))["meldung"]
+        if cmd in ("verteilen", "balance", "ausbalancieren"):
+            if a1.lower() in ("anwenden", "uebernehmen", "übernehmen", "ok"):
+                return (await amp_balance_apply(None, a2.lower().startswith("neu")))["meldung"]
+            pl = await amp_balance("gleich" if a1.lower().startswith("gleich") else "bedarf")
+            return amp_balance_say(pl) + ("\nÜbernehmen: amp verteilen anwenden [neu]" if pl["aenderungen"] else "")
+        if cmd in ("speicher", "datenspeicher"):
+            ds = (await amp_datastore_do("liste"))["datenspeicher"]
+            return "Datenspeicher:\n" + ("\n".join(f"  {s['name']}: {amp_fmt_mb(s['belegt_mb'])} belegt, Grenze {amp_fmt_mb(s['grenze_mb'])}, "
+                                                   f"{len(s['instanzen'])} Instanzen ({s['ordner']})" for s in ds) or "  keine")
+        if cmd in ("verschiebe", "verschieben"):
+            return (await amp_datastore_do("verschieben", a2, a1))["meldung"]
+        if cmd in ("setze", "set", "einstellen"):
+            m = _re.match(r"^(.*?)\s+(\w+)\s*=\s*(.*)$", (a1 + " " + a2).strip())
+            if not m:
+                return "amp setze <instanz> <feld>=<wert>  (Felder: " + ", ".join(nm for _p, _k, nm, _a in AMP_INFO_FIELDS if nm) + ")"
+            return (await amp_instance_set(m.group(1), {m.group(2).lower(): m.group(3)}))["meldung"]
+    except AmpError as exc:
+        return f"AMP: {exc}"
+    return await _amp_res_prev_console(rest)
+
+
 # Seiten, die nach der Weltblick-Auffangseite angelegt wurden (Filme & Serien, WeatherNow …), davor einsortieren,
 # sonst antwortet GET mit 404. Steht am Dateiende, damit es alle späteren Abschnitte erfasst.
 _fb_i = _wk_fallback_index()

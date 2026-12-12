@@ -1310,6 +1310,16 @@ Instanzen und Adressen landen im Gehirn (abschaltbar).
   - Per Sprache: „Gib Tom Bedienen für Minecraft“, „Die Rolle Freunde darf Minecraft ansehen“.
   - Bleibt die Benutzerliste leer, fehlt Jarvis' AMP-Benutzer meist das Recht zur Benutzerverwaltung. Das Fenster zeigt dann, was AMP geantwortet hat.
 - **Kachel „AMP-Instanzen“** (Kacheln) und **Handy-Widget „AMP-Instanzen“**.
+- **Instanzen verwalten (RAM, CPU, Speicher, alle Eigenschaften):** Fenster AMP → Panel → **Ressourcen** zeigt Server-RAM, Kerne,
+  vergebene Grenzen je Instanz, Verbrauch, Platte und Datenspeicher. Grenzen direkt eintragen (z. B. `8 GB`, leer = unbegrenzt).
+  **Ausbalancieren:** nach Bedarf (Verbrauch + 30 % Luft) oder gleich, Reserve fürs System (Standard 10 %, mind. 2 GB), Minimum je Instanz,
+  „fest“ angehakte bleiben, auf Wunsch auch CPU-Kerne und Speicher (Instanzen zwischen Datenspeichern verschieben). Erst Vorschlag, dann Übernehmen.
+  Fenster AMP → Instanz → **Instanz**: alle Eigenschaften wie „Edit Instance“ (Name, Beschreibung, RAM, RAM-Regel, Swap, CPU, CPU-Set, Autostart,
+  Sperre, Firewall, Image, Willkommensnachricht, Gruppe, Netzwerk). Neue RAM-/CPU-Grenzen gelten nach einem Neustart der Instanz (Haken „neu starten“).
+  Per Sprache: „Gib Minecraft 8 GB RAM“, „Gib Valheim 2 Kerne“, „Verteile den RAM“, „Verteile den RAM gleichmäßig“, „Übernimm die Verteilung“,
+  „Wie ist der RAM verteilt?“, „Starte Minecraft automatisch“, „Benenne Valheim in Valheim Welt um“, „Verschiebe Minecraft auf Datenspeicher Platte2“.
+  Konsole: `amp ram`, `amp ram Minecraft 8gb`, `amp cpu Minecraft 2`, `amp verteilen [gleich]`, `amp verteilen anwenden [neu]`, `amp speicher`,
+  `amp verschiebe Minecraft Platte2`, `amp setze Minecraft autostart=ja`.
 
 ## Root-Server per SSH
 

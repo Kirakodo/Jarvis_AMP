@@ -13705,9 +13705,9 @@ const AMPW = (() => {
   const insts = () => (S.st && S.st.instanzen) || [];
   const cur = () => insts().find(i => i.id === S.inst);
   const isPanel = () => S.inst === "@panel";
-  const TABS_I = [["info", "Übersicht"], ["con", "Konsole"], ["bak", "Backups"], ["files", "Dateien"], ["sched", "Zeitplan"], ["set", "Einstellungen"], ["api", "API"]];
-  const TABS_P = [["pstatus", "Panel"], ["users", "Benutzer"], ["roles", "Rollen & Rechte"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
-  const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info", benutzer: "users", rollen: "roles", rechte: "roles" };
+  const TABS_I = [["info", "Übersicht"], ["inst", "Instanz"], ["con", "Konsole"], ["bak", "Backups"], ["files", "Dateien"], ["sched", "Zeitplan"], ["set", "Einstellungen"], ["api", "API"]];
+  const TABS_P = [["pstatus", "Panel"], ["res", "Ressourcen"], ["users", "Benutzer"], ["roles", "Rollen & Rechte"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
+  const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info", benutzer: "users", rollen: "roles", rechte: "roles", ressourcen: "res", ram: "res", speicher: "res", verteilen: "res", instanz: "inst", eigenschaften: "inst" };
   const dot = i => i.laeuft ? '<i class="ok">●</i>' : i.instanz_an ? '<i class="mid">●</i>' : '<i class="hint">○</i>';
   function ensure() {
     if ($("#amp-dlg")) return;
@@ -13773,6 +13773,7 @@ const AMPW = (() => {
     if (t === "api") return renderApi(B, i);
     if (t === "users") return renderUsers(B);
     if (t === "roles") return renderRoles(B);
+    if (typeof AMPX !== "undefined" && AMPX[t]) return AMPX[t](B, i);
     return renderPanel(B, t);
   }
   function renderSetup(B, msg) {
@@ -14036,6 +14037,7 @@ const AMPW = (() => {
   const reloadSoon = (ms = 1500) => setTimeout(async () => { await status(true); if (S.tab === "info") show("info"); }, ms);
   async function act(a, b) {
     const i = cur();
+    if (a.startsWith("am-x-") && typeof AMPX !== "undefined") return AMPX.act(a, b, i);
     if (a === "am-close") return open(false);
     if (a === "am-reload") { S.panel = null; return open(true); }
     if (a === "am-setup") { S.st = { ...S.st, conf: false }; tabs(); return renderSetup($("#am-body")); }
@@ -14212,10 +14214,238 @@ const AMPW = (() => {
     if (e.target.closest('[data-mact="amp"]')) open(true);
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#amp-dlg") && !$("#amp-dlg").hidden && document.activeElement !== $("#am-ed")) open(false); });
-  return { open, voice(c) { open(true, (c && c.inst) || undefined, c && c.tab); } };
+  return { open, voice(c) { open(true, (c && c.inst) || undefined, c && c.tab); }, S, status, show, get, post, res, insts, cur };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "amp", n: "AMP", i: "i-cpu", g: "tools", m: "amp" });
 try { renderSheet(); } catch {}
+</script>
+<style>
+  #amp-dlg .ax-stack { display: flex; height: 16px; border-radius: 6px; overflow: hidden; background: rgba(255,255,255,.06); margin: 8px 0 4px; border: 1px solid var(--line); }
+  #amp-dlg .ax-stack i { display: block; height: 100%; min-width: 2px; border-right: 1px solid rgba(0,0,0,.45); }
+  #amp-dlg .ax-stack i.rs { background: repeating-linear-gradient(45deg, rgba(255,255,255,.14) 0 4px, transparent 4px 8px); }
+  #amp-dlg .ax-leg { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); }
+  #amp-dlg .ax-leg b { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  #amp-dlg .ax-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  #amp-dlg .ax-tbl th { text-align: left; font: 600 10px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  #amp-dlg .ax-tbl td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  #amp-dlg .ax-tbl td.n { min-width: 120px; overflow-wrap: anywhere; }
+  #amp-dlg .ax-tbl td small { display: block; color: var(--muted); font-size: 11px; }
+  #amp-dlg .ax-tbl input[type=text] { width: 92px; font-family: var(--mono); }
+  #amp-dlg .ax-tbl input.ax-cpu { width: 64px; }
+  #amp-dlg .ax-tbl .ch { color: #e5c07b; }
+  #amp-dlg .ax-wrap { overflow-x: auto; }
+  #amp-dlg .ax-form { display: grid; grid-template-columns: minmax(130px, 200px) 1fr; gap: 6px 12px; align-items: center; font-size: 13px; }
+  #amp-dlg .ax-form input[type=text], #amp-dlg .ax-form select { width: 100%; box-sizing: border-box; }
+  #amp-dlg .ax-form small { grid-column: 2; color: var(--muted); font-size: 11.5px; margin-top: -4px; }
+  #amp-dlg .ax-num { display: flex; gap: 8px; flex-wrap: wrap; }
+  #amp-dlg .ax-num label { display: flex; flex-direction: column; font-size: 11.5px; color: var(--muted); gap: 2px; }
+  #amp-dlg .ax-num input, #amp-dlg .ax-num select { width: 130px; }
+  @media (max-width: 720px) {
+    #amp-dlg .ax-tbl .hm { display: none; }
+    #amp-dlg .ax-form { grid-template-columns: 1fr; }
+    #amp-dlg .ax-form small { grid-column: 1; }
+    #amp-dlg .ax-num input, #amp-dlg .ax-num select { width: 110px; }
+  }
+</style>
+<script>
+"use strict";
+/* ================= AMP: Instanzen verwalten (RAM, CPU, Speicher, alle Eigenschaften) =================
+   Reiter "Ressourcen" (Panel): Verteilung sehen, Grenzen direkt eintragen, Ausbalancieren mit Vorschau, Datenspeicher.
+   Reiter "Instanz" (je Instanz): alle Eigenschaften wie "Edit Instance" im AMP-Panel.
+   Per Sprache: "Gib Minecraft 8 GB RAM", "Verteile den RAM", "Übernimm die Verteilung", "Wie ist der RAM verteilt?". */
+const AMPX = (() => {
+  const W = () => AMPW;
+  const E = s => escapeHtml(String(s ?? ""));
+  const X = { d: null, plan: null, fest: new Set(), opt: { art: "bedarf", reserve: "", minimum: "", cpu: false, speicher: true, neu: false } };
+  const HUES = [195, 140, 35, 280, 0, 95, 320, 225, 55, 165];
+  const col = n => `hsl(${HUES[n % HUES.length]} 62% 55%)`;
+  const mb = v => { if (v === null || v === undefined || v === "") return "–"; v = +v; if (v <= 0) return "unbegrenzt"; if (v >= 1024) { const g = v / 1024; return (Math.abs(g - Math.round(g)) < .05 ? g.toFixed(0) : g.toFixed(1).replace(".", ",")) + " GB"; } return v + " MB"; };
+  const mbIn = v => !v || +v <= 0 ? "" : +v < 1024 ? v + " MB" : String(Math.round(+v / 1024 * 100) / 100).replace(".", ",") + " GB";
+  const cpu = v => !v ? "" : String(v).replace(".", ",");
+  async function load(force) {
+    const j = await W().get("/j/amp/ressourcen" + (force ? "?force=1" : ""));
+    if (!j.fehler) { X.d = j; if (j.plan && !X.plan) X.plan = j.plan; }
+    return j;
+  }
+  const allInst = () => ((X.d && X.d.server) || []).flatMap(s => s.instanzen);
+
+  /* ---------- Ressourcen (Panel) ---------- */
+  async function res(B) {
+    B.innerHTML = '<span class="hint">Lade RAM, CPU und Speicher…</span>';
+    const j = await load(true);
+    if (!$("#am-body") || W().S.tab !== "res") return;
+    if (j.fehler) { B.innerHTML = `<div class="dv-empty"><b>Ressourcen nicht lesbar</b>${E(j.fehler)}</div>`; return; }
+    draw(B);
+  }
+  function draw(B) {
+    const d = X.d, o = X.opt;
+    let html = "";
+    d.server.forEach(sv => {
+      const total = sv.ram_mb || 0, cont = sv.instanzen.filter(i => i.container);
+      let n = 0;
+      const seg = cont.filter(i => i.ram_mb > 0).map(i => `<i style="width:${total ? Math.min(100, i.ram_mb * 100 / total) : 0}%;background:${col(n++)}" title="${E(i.name)}: ${mb(i.ram_mb)}"></i>`).join("");
+      n = 0;
+      const leg = cont.filter(i => i.ram_mb > 0).map(i => `<span><b style="background:${col(n++)}"></b>${E(i.name)} ${mb(i.ram_mb)}</span>`).join("");
+      const over = total && sv.vergeben_mb > total;
+      html += `<div class="am-card"><h4>${E(sv.name)}${sv.cpu_name ? " · " + E(sv.cpu_name) : ""}</h4>
+        <div class="am-grid"><div>RAM gesamt<b>${mb(total)}</b></div><div>Vergeben (Grenzen)<b class="${over ? "bad" : ""}">${mb(sv.vergeben_mb)}</b></div>
+          <div>RAM frei<b>${sv.ram_frei != null ? mb(sv.ram_frei) : "–"}</b></div><div>CPU-Kerne<b>${sv.kerne ?? "–"}</b></div>
+          <div>Platte (Instanzen)<b>${mb(sv.platte_mb)}</b></div><div>Platte frei<b>${sv.platte_frei != null ? mb(sv.platte_frei) : "–"}</b></div></div>
+        ${total ? `<div class="ax-stack" title="Verteilung der RAM-Grenzen">${seg}</div><div class="ax-leg">${leg}${total > sv.vergeben_mb ? `<span><b style="background:rgba(255,255,255,.12)"></b>nicht vergeben ${mb(total - sv.vergeben_mb)}</span>` : ""}</div>` : ""}
+        ${over ? `<div class="hint bad" style="margin-top:6px">Es ist mehr RAM vergeben, als der Server hat. Das geht, solange nicht alle gleichzeitig voll laufen. „Ausbalancieren“ rückt das gerade.</div>` : ""}
+        ${sv.unbegrenzt.length ? `<div class="hint" style="margin-top:6px">Ohne Grenze (nehmen sich, was frei ist): ${E(sv.unbegrenzt.join(", "))}</div>` : ""}
+        ${sv.ohne_container.length ? `<div class="hint">Ohne Container (keine Grenze möglich): ${E(sv.ohne_container.join(", "))}</div>` : ""}
+        <div class="ax-wrap"><table class="ax-tbl"><thead><tr><th>Instanz</th><th>RAM jetzt</th><th>RAM-Grenze</th><th>CPU-Kerne</th><th class="hm">Platte</th><th class="hm">Datenspeicher</th><th title="Beim Ausbalancieren nicht ändern">fest</th><th></th></tr></thead><tbody>
+        ${sv.instanzen.map(i => `<tr data-id="${E(i.id)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${i.laeuft ? '<i class="ok">●</i>' : i.instanz_an ? '<i class="mid">●</i>' : '<i class="hint">○</i>'} <b>${E(i.name)}</b></button><small>${E(i.selbst ? "Jarvis selbst" : i.modul)}${i.ram_regel ? " · " + E(i.ram_regel) : ""}</small></td>
+          <td>${i.ram_jetzt ? mb(i.ram_jetzt) : "–"}</td>
+          <td>${i.container ? `<input type="text" class="ax-ram" value="${E(mbIn(i.ram_mb))}" placeholder="unbegrenzt" data-o="${E(mbIn(i.ram_mb))}">` : '<span class="hint">–</span>'}</td>
+          <td>${i.container ? `<input type="text" class="ax-cpu" value="${E(cpu(i.cpu_kerne))}" placeholder="alle" data-o="${E(cpu(i.cpu_kerne))}">` : '<span class="hint">–</span>'}</td>
+          <td class="hm">${mb(i.platte_mb)}</td><td class="hm">${E(i.datenspeicher || "–")}</td>
+          <td>${i.container ? `<input type="checkbox" class="ax-fest" ${X.fest.has(i.id) ? "checked" : ""}>` : ""}</td>
+          <td>${i.container ? '<button class="small-btn" data-act="am-x-save" hidden>Speichern</button>' : ""}</td></tr>`).join("")}</tbody></table></div>
+        <div class="am-row"><label><input type="checkbox" class="ax-neu" ${o.neu ? "checked" : ""}> nach dem Speichern laufende Instanzen neu starten (sonst gilt es beim nächsten Neustart)</label></div></div>`;
+    });
+    html += `<div class="am-card"><h4>Ausbalancieren</h4>
+      <div class="ax-num"><label>Verteilen<select id="am-x-art"><option value="bedarf" ${o.art === "bedarf" ? "selected" : ""}>nach Bedarf</option><option value="gleich" ${o.art === "gleich" ? "selected" : ""}>gleich</option></select></label>
+        <label>Reserve fürs System<input type="text" id="am-x-res" value="${E(o.reserve)}" placeholder="10 %, mind. 2 GB"></label>
+        <label>Minimum je Instanz<input type="text" id="am-x-min" value="${E(o.minimum)}" placeholder="1 GB"></label></div>
+      <div class="am-row"><label><input type="checkbox" id="am-x-cpu" ${o.cpu ? "checked" : ""}> CPU-Kerne auch verteilen</label><label><input type="checkbox" id="am-x-sp" ${o.speicher ? "checked" : ""}> Speicher zwischen Datenspeichern ausgleichen</label></div>
+      <div class="am-row"><button class="small-btn go" data-act="am-x-plan">Vorschlag berechnen</button><span class="hint">„fest“ angehakte Instanzen bleiben, wie sie sind. Nach Bedarf = aktueller Verbrauch + 30 % Luft, der Rest anteilig.</span></div>
+      <div id="am-x-planbox"></div></div>`;
+    const stores = d.datenspeicher || [];
+    html += `<div class="am-card"><h4>Datenspeicher (Platten)</h4>${stores.length ? stores.map(s => {
+        const pct = s.grenze_mb ? Math.min(100, (s.belegt_mb || 0) * 100 / s.grenze_mb) : 0;
+        return `<div class="am-it" data-ds="${E(s.name)}"><div class="nm"><b>${E(s.name)}${s.aktiv === false ? ' <span class="hint">(aus)</span>' : ""}</b><small>${E(s.ordner)} · ${s.instanzen.length} Instanzen · belegt ${mb(s.belegt_mb)}${s.grenze_mb ? " von " + mb(s.grenze_mb) : ""}</small>
+          ${s.grenze_mb ? `<div class="am-bar"><i style="width:${pct}%;${pct > 90 ? "background:var(--warn)" : ""}"></i></div>` : ""}</div>
+          <input type="text" class="ax-dsg" value="${E(mbIn(s.grenze_mb))}" placeholder="keine Grenze" style="width:110px"><button class="small-btn" data-act="am-x-dsg">Grenze setzen</button></div>`; }).join("")
+      + `<div class="am-row"><select id="am-x-mv-i">${allInst().filter(i => !i.selbst).map(i => `<option value="${E(i.id)}">${E(i.name)}${i.datenspeicher ? " (" + E(i.datenspeicher) + ")" : ""}</option>`).join("")}</select>
+          <span>→</span><select id="am-x-mv-d">${stores.map(s => `<option>${E(s.name)}</option>`).join("")}</select><button class="small-btn" data-act="am-x-move">Verschieben</button><button class="small-btn" data-act="am-x-calc">Belegung neu berechnen</button></div>
+        <div class="hint">Verschieben stoppt die Instanz dafür. AMP kann Platz nur je Datenspeicher begrenzen, nicht je Instanz.</div>`
+      : '<span class="hint">AMP meldet keine Datenspeicher (Rechte des Jarvis-Benutzers?).</span>'}</div>
+      <div class="hint">Per Sprache: „Gib Minecraft 8 GB RAM“, „Gib Valheim 2 Kerne“, „Verteile den RAM“, „Verteile den RAM gleichmäßig“, „Übernimm die Verteilung“, „Wie ist der RAM verteilt?“, „Verschiebe Minecraft auf Datenspeicher Platte2“. Konsole: amp ram, amp verteilen, amp speicher.</div>`;
+    B.innerHTML = html;
+    B.querySelectorAll(".ax-ram, .ax-cpu").forEach(inp => inp.oninput = () => {
+      const tr = inp.closest("tr"), ch = [...tr.querySelectorAll(".ax-ram, .ax-cpu")].some(x => x.value.trim() !== x.dataset.o);
+      tr.querySelector("[data-act='am-x-save']").hidden = !ch; inp.classList.toggle("ch", inp.value.trim() !== inp.dataset.o); });
+    B.querySelectorAll(".ax-ram, .ax-cpu").forEach(inp => inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("am-x-save", inp); } });
+    B.querySelectorAll(".ax-fest").forEach(c => c.onchange = () => { const id = c.closest("tr").dataset.id; c.checked ? X.fest.add(id) : X.fest.delete(id); });
+    B.querySelectorAll(".ax-neu").forEach(c => c.onchange = () => { X.opt.neu = c.checked; B.querySelectorAll(".ax-neu").forEach(x => x.checked = c.checked); });
+    if (X.plan) drawPlan();
+  }
+  function readOpt() {
+    const o = X.opt; o.art = $("#am-x-art").value; o.reserve = $("#am-x-res").value.trim(); o.minimum = $("#am-x-min").value.trim();
+    o.cpu = $("#am-x-cpu").checked; o.speicher = $("#am-x-sp").checked;
+  }
+  function drawPlan() {
+    const box = $("#am-x-planbox"), p = X.plan; if (!box || !p) return;
+    const rows = p.plan || [];
+    const hasCpu = rows.some(r => "cpu_neu" in r);
+    box.innerHTML = `<div class="ax-wrap" style="margin-top:8px"><table class="ax-tbl"><thead><tr><th>Instanz</th><th>RAM jetzt</th><th>Grenze bisher</th><th>neu</th>${hasCpu ? "<th>Kerne bisher</th><th>neu</th>" : ""}</tr></thead><tbody>
+      ${rows.map((r, n) => `<tr data-n="${n}"><td class="n"><b>${E(r.name)}</b>${r.fest ? "<small>fest</small>" : r.selbst ? "<small>Jarvis selbst (wird nicht neu gestartet)</small>" : ""}</td><td>${r.ram_jetzt ? mb(r.ram_jetzt) : "–"}</td><td>${mb(r.ram_alt)}</td>
+        <td>${r.fest ? mb(r.ram_neu) : `<input type="text" class="ax-pr ${r.ram_neu !== r.ram_alt ? "ch" : ""}" value="${E(mbIn(r.ram_neu))}">`}</td>
+        ${hasCpu ? `<td>${cpu(r.cpu_alt) || "alle"}</td><td>${"cpu_neu" in r ? `<input type="text" class="ax-cpu ax-pc ${r.cpu_neu !== r.cpu_alt ? "ch" : ""}" value="${E(cpu(r.cpu_neu))}">` : "–"}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+      ${(p.verschieben || []).map(m => `<div class="am-row">⇄ <b>${E(m.name)}</b> (${mb(m.mb)}) von ${E(m.von)} nach ${E(m.nach)}${m.laeuft ? ' <span class="hint">(wird dafür gestoppt)</span>' : ""}</div>`).join("")}
+      ${(p.hinweise || []).map(h => `<div class="hint">${E(h)}</div>`).join("")}
+      ${p.aenderungen ? `<div class="am-row"><label><input type="checkbox" id="am-x-pneu" ${X.opt.neu ? "checked" : ""}> geänderte Instanzen gleich neu starten (außer Jarvis)</label><button class="small-btn go" data-act="am-x-apply">Übernehmen</button><button class="small-btn" data-act="am-x-pclear">Verwerfen</button></div>`
+        : '<div class="am-row"><span class="ok">Passt schon so, nichts zu ändern.</span></div>'}`;
+  }
+
+  /* ---------- Instanz (alle Eigenschaften) ---------- */
+  const F = [
+    ["name", "Name", "text"], ["beschreibung", "Beschreibung", "text"], ["ram_mb", "RAM-Grenze", "mb", "z. B. 8 GB, leer = unbegrenzt"],
+    ["ram_regel", "RAM-Regel", "policy", "begrenzen = harte Grenze, reservieren = Docker hält den RAM frei"], ["swap_mb", "Swap", "mb", "zusätzlicher Auslagerungsspeicher, leer = keiner/Standard"],
+    ["cpu_kerne", "CPU-Kerne", "cpu", "z. B. 2 oder 1,5, leer = alle"], ["cpu_set", "CPU-Set", "text", "feste Kerne, z. B. 0-3 oder 2,3"],
+    ["autostart", "Beim Systemstart starten", "bool"], ["gesperrt", "Gesperrt (Suspended)", "bool"], ["firewall_ausnahme", "Von der Firewall ausnehmen", "bool"],
+    ["host_netz", "Host-Netzwerk benutzen", "bool"], ["multi_ip", "Mehrere IPs", "bool"], ["image", "Container-Image", "text"],
+    ["willkommen", "Willkommensnachricht", "text"], ["gruppe", "Anzeigegruppe", "text"]];
+  async function inst(B, i) {
+    B.innerHTML = '<span class="hint">Lade…</span>';
+    const j = await load(true);
+    if (!$("#am-body") || W().S.tab !== "inst") return;
+    if (j.fehler) { B.innerHTML = `<div class="dv-empty"><b>Instanz-Daten nicht lesbar</b>${E(j.fehler)}</div>`; return; }
+    const x = allInst().find(z => z.id === i.id);
+    if (!x) { B.innerHTML = '<div class="dv-empty"><b>Diese Instanz kennt der Instanz-Manager nicht</b>Bei einem Panel ohne Instanz-Manager gibt es keine Instanz-Eigenschaften.</div>'; return; }
+    const val = (k, t) => { const v = x[k]; if (t === "mb") return mbIn(v); if (t === "cpu") return cpu(v); return v ?? ""; };
+    const row = ([k, n, t, h]) => {
+      const known = (x.felder || []).includes(k), v = val(k, t), dis = !x.container && ["ram_mb", "ram_regel", "swap_mb", "cpu_kerne", "cpu_set", "image", "host_netz"].includes(k);
+      let inp;
+      if (t === "bool") inp = `<select data-f="${k}" data-o="${known ? (x[k] ? "1" : "0") : ""}" ${dis ? "disabled" : ""}>${known ? "" : '<option value="">(unbekannt)</option>'}<option value="1" ${known && x[k] ? "selected" : ""}>ja</option><option value="0" ${known && !x[k] ? "selected" : ""}>nein</option></select>`;
+      else if (t === "policy") inp = `<select data-f="${k}" data-o="${E(v)}" ${dis ? "disabled" : ""}>${["", "nicht festgelegt", "reservieren", "begrenzen"].map(p => p || known ? `<option value="${p}" ${p === v ? "selected" : ""}>${p || "(unbekannt)"}</option>` : "").join("")}</select>`;
+      else inp = `<input type="text" data-f="${k}" value="${E(v)}" data-o="${E(v)}" ${dis ? "disabled" : ""} ${t === "mb" ? 'placeholder="unbegrenzt"' : t === "cpu" ? 'placeholder="alle"' : ""}>`;
+      return `<label>${E(n)}${known ? "" : ' <span class="hint" title="AMP meldet hierfür keinen aktuellen Wert">?</span>'}</label>${inp}${h ? `<small>${E(h)}</small>` : ""}`;
+    };
+    B.innerHTML = `<div class="am-card"><h4>${E(x.name)} · Instanz-Eigenschaften</h4>
+      <div class="am-grid" style="margin-bottom:10px"><div>RAM jetzt<b>${x.ram_jetzt ? mb(x.ram_jetzt) : "–"}</b></div><div>Platte<b>${mb(x.platte_mb)}</b></div><div>Datenspeicher<b>${E(x.datenspeicher || "–")}</b></div><div>Container<b>${x.container ? "ja" : "nein"}</b></div></div>
+      <div class="ax-form" id="am-x-form">${F.map(row).join("")}</div>
+      <div class="am-row" style="margin-top:10px"><label><input type="checkbox" id="am-x-ineu"> danach neu starten, damit RAM/CPU sofort gelten${x.selbst ? " (das ist Jarvis: 1–3 Minuten weg)" : ""}</label>
+        <span class="am-sp"></span><button class="small-btn go" data-act="am-x-isave">Speichern</button></div>
+      <div class="hint">Nur Geändertes wird geschickt, alles andere bleibt. Spiel-/App-Einstellungen (Spieler, Karte, Port …) stehen im Reiter <button class="lnk" data-act="am-tab" data-tab="set" style="background:none;border:none;color:var(--accent);padding:0;cursor:pointer">Einstellungen</button>.
+        Per Sprache: „Gib ${E(x.name)} 8 GB RAM“, „Starte ${E(x.name)} automatisch“, „Benenne ${E(x.name)} in … um“.</div></div>`;
+    B.querySelectorAll("[data-f]").forEach(el => el.addEventListener("input", () => el.classList.toggle("ch", el.value !== el.dataset.o)));
+  }
+
+  /* ---------- Aktionen ---------- */
+  async function act(a, b, i) {
+    const w = W();
+    if (a === "am-x-inst") { const id = b.closest("tr").dataset.id; w.S.inst = id; await w.status(); return w.show("inst"); }
+    if (a === "am-x-save") {
+      const tr = b.closest("tr"), x = allInst().find(z => z.id === tr.dataset.id), f = {};
+      const r = tr.querySelector(".ax-ram"), c = tr.querySelector(".ax-cpu");
+      if (r && r.value.trim() !== r.dataset.o) f.ram_mb = r.value.trim() || "unbegrenzt";
+      if (c && c.value.trim() !== c.dataset.o) f.cpu_kerne = c.value.trim() || "0";
+      if (!Object.keys(f).length) return;
+      let neu = X.opt.neu;
+      if (neu && x && x.selbst && !(await jConfirm("Das ist Jarvis selbst. Neu starten heißt: Jarvis ist 1–3 Minuten weg.", { title: "Jarvis neu starten?", ok: "Neu starten", cancel: "Nur speichern" }))) neu = false;
+      const j = await w.post("/j/amp/instanz-einstellen", { inst: tr.dataset.id, felder: f, neustart: neu, selbst: !!(x && x.selbst) });
+      if (w.res(j)) { X.plan = null; res($("#am-body")); }
+      return;
+    }
+    if (a === "am-x-plan") {
+      readOpt(); const box = $("#am-x-planbox"); box.innerHTML = '<span class="hint">Rechne…</span>';
+      const o = X.opt;
+      const j = await w.post("/j/amp/ausbalancieren", { art: o.art, reserve: o.reserve, minimum: o.minimum, cpu: o.cpu, speicher: o.speicher, fest: [...X.fest] });
+      if (j.fehler) { box.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+      X.plan = j; drawPlan(); return;
+    }
+    if (a === "am-x-pclear") { X.plan = null; const box = $("#am-x-planbox"); if (box) box.innerHTML = ""; return; }
+    if (a === "am-x-apply") {
+      const p = JSON.parse(JSON.stringify(X.plan));
+      document.querySelectorAll("#am-x-planbox tr[data-n]").forEach(tr => { const r = p.plan[+tr.dataset.n];
+        const x = tr.querySelector(".ax-pr"); if (x) r.ram_neu = x.value.trim() || "0";
+        const c = tr.querySelector(".ax-pc"); if (c) r.cpu_neu = c.value.trim() || "0"; });
+      const neu = $("#am-x-pneu").checked; X.opt.neu = neu;
+      if (!(await jConfirm(`RAM${p.plan.some(r => "cpu_neu" in r) ? "/CPU" : ""}-Grenzen so übernehmen${(p.verschieben || []).length ? " und Instanzen verschieben" : ""}?${neu ? " Geänderte Instanzen starten neu (Jarvis nicht)." : " Gilt nach dem nächsten Neustart der Instanzen."}`, { title: "Verteilung übernehmen?", ok: "Übernehmen" }))) return;
+      toast("Wird eingestellt…");
+      const j = await w.post("/j/amp/ausbalancieren", { anwenden: true, plan: p, neustart: neu });
+      if (w.res(j)) { X.plan = null; res($("#am-body")); }
+      return;
+    }
+    if (a === "am-x-dsg") {
+      const it = b.closest(".am-it"), v = it.querySelector(".ax-dsg").value.trim() || "0";
+      if (w.res(await w.post("/j/amp/datenspeicher", { aktion: "grenze", datenspeicher: it.dataset.ds, grenze: v }))) res($("#am-body"));
+      return;
+    }
+    if (a === "am-x-move") {
+      const id = $("#am-x-mv-i").value, ds = $("#am-x-mv-d").value, x = allInst().find(z => z.id === id);
+      if (!x || !(await jConfirm(`${x.name} auf den Datenspeicher ${ds} verschieben?${x.instanz_an ? " Die Instanz wird dafür gestoppt." : ""}`, { title: "Verschieben?", ok: "Verschieben" }))) return;
+      if (w.res(await w.post("/j/amp/datenspeicher", { aktion: "verschieben", datenspeicher: ds, inst: id }))) setTimeout(() => res($("#am-body")), 3000);
+      return;
+    }
+    if (a === "am-x-calc") { w.res(await w.post("/j/amp/datenspeicher", { aktion: "neu_berechnen" })); return; }
+    if (a === "am-x-isave") {
+      const f = {};
+      document.querySelectorAll("#am-x-form [data-f]").forEach(el => { if (el.value !== el.dataset.o && !el.disabled && !(el.tagName === "SELECT" && el.value === "")) {
+        const k = el.dataset.f; f[k] = el.tagName === "SELECT" && el.value.match(/^[01]$/) ? el.value === "1" : (el.value.trim() || (["ram_mb", "swap_mb"].includes(k) ? "unbegrenzt" : k === "cpu_kerne" ? "0" : "")); } });
+      if (!Object.keys(f).length) { toast("Keine Änderung"); return; }
+      const neu = $("#am-x-ineu").checked;
+      if (i.selbst && (f.gesperrt === true || neu) && !(await jConfirm(`Das ist Jarvis selbst. ${f.gesperrt ? "Gesperrt ist Jarvis aus." : "Jarvis ist 1–3 Minuten weg."}`, { title: "Wirklich?", ok: "Ja", danger: !!f.gesperrt }))) return;
+      const j = await w.post("/j/amp/instanz-einstellen", { inst: i.id, felder: f, neustart: neu, selbst: !!i.selbst });
+      if (w.res(j)) { await w.status(true); w.show("inst"); }
+      return;
+    }
+  }
+  return { res, inst, act };
+})();
 </script>
 <style>
   #amp-dlg .am-it select.am-r-val, #amp-dlg .am-it select.am-u-add { width: auto; flex: none; min-width: 120px; }
