@@ -2455,6 +2455,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-push-k-github">Melden: GitHub</label><input type="checkbox" class="switch" id="opt-push-k-github" data-push="push_k_github"></div>
     <div class="row"><label for="opt-push-k-antwort">Melden: Fertige Antworten (wenn das Handy weg war)</label><input type="checkbox" class="switch" id="opt-push-k-antwort" data-push="push_k_antwort"></div>
     <div class="row"><label for="opt-push-k-einkauf">Melden: Einkauf (Amazon-Links)</label><input type="checkbox" class="switch" id="opt-push-k-einkauf" data-push="push_k_einkauf"></div>
+    <div class="row"><label for="opt-push-k-claude">Melden: Claude-Kosten (API-Grenzen)</label><input type="checkbox" class="switch" id="opt-push-k-claude" data-push="push_k_claude"></div>
     <div class="row"><label for="opt-push-k-update">Melden: Updates (neue App- oder Server-Version)</label><input type="checkbox" class="switch" id="opt-push-k-update" data-push="push_k_update"></div>
     <div class="row"><label for="opt-push-k-sonstiges">Melden: Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
     <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button></span></div>
@@ -3113,6 +3114,23 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Unter „Permissions“: Contents und Pull requests auf „Read and write“ (nötig für Merge und Aktualisieren per Sprache, Jarvis fragt immer vorher), Checks und Commit statuses auf „Read-only“. Metadata ist automatisch dabei.</li>
         <li>Nur lesen reicht auch: Dann gehen Kachel und Ansagen, aber kein Merge.</li>
         <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
+    </div>
+
+    <h3>Claude-Kosten (Anthropic Admin-Key)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Admin-Key der Claude Console</label><input type="password" data-f="claude_admin_key" autocomplete="new-password" placeholder="sk-ant-admin…"></div>
+        <div><label>Monatsgrenze in US-Dollar (leer = keine)</label><input type="text" inputmode="decimal" data-f="claude_limit_month" autocomplete="off" placeholder="z. B. 50"></div>
+        <div><label>Tagesgrenze in US-Dollar (leer = keine)</label><input type="text" inputmode="decimal" data-f="claude_limit_day" autocomplete="off" placeholder="z. B. 5"></div>
+      </div>
+      <div class="row"><label>Bei Erreichen der Grenze per Push warnen (bei 80 % und 100 %)</label><input type="checkbox" class="switch" data-f="claude_watch" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="claude">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="claude_admin_key,claude_limit_month,claude_limit_day">löschen</button><span class="st"></span></div>
+      <details><summary>So bekommst du den Admin-Key (einmalig)</summary><ol>
+        <li>Öffne <a href="https://platform.claude.com/settings/admin-keys" target="_blank" rel="noopener">platform.claude.com → Settings → Admin keys</a> (nur als Admin der Organisation).</li>
+        <li>„Create admin key“, Name „Jarvis“, Key kopieren (beginnt mit sk-ant-admin).</li>
+        <li>Hier einfügen, Grenzen eintragen, „Speichern“, dann „Testen“. Oder den Key einfach in den Chat schicken.</li>
+        <li>Fragen per Sprache: „Was hat Claude diesen Monat gekostet?“ oder „Setze die Claude-Grenze auf 50 Dollar“.</li>
+        <li>Hinweis: Nur API-Kosten der Claude Console. Ein claude.ai-Abo zeigt Anthropic darüber nicht an. Die Zahlen kommen mit 4 bis 24 Stunden Verzögerung.</li></ol></details>
     </div>
 
     <h3>WeatherNow (Wetter vom eigenen Server)</h3>
@@ -17476,7 +17494,7 @@ const SETX = (() => {
   const slug = t => norm(t).replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   /* Verbindungen: Abschnitte nach Themen sortieren */
   const CONN_GROUPS = [
-    ["KI und Gedächtnis", ["externe ki", "gedaechtnis und lernen", "gedanken", "gedaechtnis aufraeumen", "aus verbundenen diensten"]],
+    ["KI und Gedächtnis", ["externe ki", "claude-kosten", "gedaechtnis und lernen", "gedanken", "gedaechtnis aufraeumen", "aus verbundenen diensten"]],
     ["Benachrichtigungen", ["benachrichtigungen aufs handy", "whatsapp"]],
     ["Kalender und Mail", ["google kalender", "kalender (private", "kalender aus home assistant", "e-mail-konten", "mail-waechter"]],
     ["Smart Home", ["home assistant"]],

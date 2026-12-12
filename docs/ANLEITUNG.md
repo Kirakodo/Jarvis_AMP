@@ -1330,6 +1330,12 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   wieder Open-Meteo. Die Wetter-Kachel zeigt dann zusätzlich die Regen-Balken für 2 Stunden, Tageswerte, die DWD-Station
   und das Radar vom WeatherNow-Server (DWD, 1 km, mit Vorhersage; braucht WeatherNow-Server ab 1.4.0, sonst RainViewer). Einrichten geht auch ohne Fenster: Adresse und Token in den Chat schreiben
   („WeatherNow https://…:8780 Token wn_…“).
+- **Claude-Kosten (Admin-Key):** Admin-Key aus der Claude Console (platform.claude.com → Settings → Admin keys,
+  beginnt mit `sk-ant-admin`), dazu Monats- und Tagesgrenze in US-Dollar. Jarvis prüft stündlich die API-Kosten und
+  schickt einen Push bei 80 % und 100 % der Monatsgrenze und wenn ein Tag über der Tagesgrenze liegt (Art
+  „Claude-Kosten“ in den Benachrichtigungen). Ohne Fenster: Key in den Chat schicken, „Was hat Claude diesen Monat
+  gekostet?“, „Setze die Claude-Grenze auf 50 Dollar“, „Setze die tägliche Claude-Grenze auf 5 Dollar“. Nur API-Kosten
+  der Claude Console; ein claude.ai-Abo zeigt Anthropic darüber nicht. Die Zahlen kommen mit 4 bis 24 Stunden Verzögerung.
 
 ## Funktionen im HUD
 

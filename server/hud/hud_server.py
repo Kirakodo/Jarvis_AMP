@@ -2538,6 +2538,8 @@ async def secrets_test(request: Request):
         return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
     if what == "weathernow":
         return JSONResponse(await wn_test())
+    if what == "claude":
+        return JSONResponse(await claude_test())
     if what == "amp":
         return JSONResponse(await amp_test())
     if what == "meshy":
@@ -42011,6 +42013,318 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Gerätediagnose pe
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+# =====================================================================
+# Claude-Kosten: Jarvis liest die API-Kosten der Claude Console (Anthropic Admin API, Usage and Cost Analytics)
+# und warnt per Push, wenn eine Tages- oder Monatsgrenze erreicht ist. Braucht einen Admin-Key (sk-ant-admin…),
+# den nur Konten der Claude Console (platform.claude.com) haben. Ein claude.ai-Abo (Pro/Max) ist darüber
+# nicht abrufbar. Eingerichtet unter Einstellungen → Verbindungen → Claude-Kosten oder per Chat (Key schicken).
+# Daten kommen bei Anthropic mit 4 bis 24 Stunden Verzögerung an.
+# =====================================================================
+import calendar
+SECRET_FIELDS |= {"claude_admin_key"}
+PLAIN_FIELDS |= {"claude_limit_day", "claude_limit_month", "claude_watch", "push_k_claude"}
+PUSH_KINDS["claude"] = "Claude-Kosten (API-Grenzen)"
+_CL_API = "https://api.anthropic.com/v1/organizations"
+_CL_HDR = {"anthropic-version": "2026-10-21", "anthropic-beta": "analytics-usage-cost-2026-08-24",
+           "user-agent": "Jarvis-HUD/1.0"}
+_CL_KEY_RX = _re.compile(r"\bsk-ant-admin[0-9A-Za-z_\-]{10,}\b")
+_cl_cache: dict = {"t": 0.0, "data": None}
+CLAUDE_CHECK_EVERY = 3600  # Anthropic aktualisiert die Daten höchstens alle paar Stunden
+
+
+def _cl_key(s: dict | None = None) -> str:
+    s = s if s is not None else _secrets_load()
+    return str(s.get("claude_admin_key") or "").strip()
+
+
+def _cl_num(v) -> float:
+    try:
+        return float(str(v).replace(",", ".").strip())
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _cl_iso(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def _cl_usd(cents: float) -> str:
+    d = cents / 100.0
+    return f"{d:,.2f} $".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+class ClaudeCostError(RuntimeError):
+    pass
+
+
+async def _cl_get(path: str, params: list, key: str) -> dict:
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        r = await c.get(f"{_CL_API}/{path}", params=params, headers=dict(_CL_HDR, **{"x-api-key": key}))
+    if r.status_code in (401, 403):
+        raise ClaudeCostError("Anthropic lehnt den Schlüssel ab. Es muss ein Admin-Key aus der Claude Console sein "
+                              "(beginnt mit sk-ant-admin), kein normaler API-Key.")
+    if r.status_code == 404:
+        raise ClaudeCostError("Die Kosten-Abfrage gibt es für dieses Konto nicht (HTTP 404).")
+    if r.status_code >= 400:
+        try:
+            msg = (r.json().get("error") or {}).get("message") or r.text
+        except Exception:  # noqa: BLE001
+            msg = r.text
+        raise ClaudeCostError(f"Anthropic meldet HTTP {r.status_code}: {str(msg)[:200]}")
+    return r.json()
+
+
+async def _cl_cost_rows(start: float, end: float, key: str, bucket: str = "") -> tuple[list, str | None]:
+    """Alle Zeilen von /analytics/cost (nach Modell), mit Seiten. Zeitraum höchstens 31 Tage."""
+    params = [("starting_at", _cl_iso(start)), ("ending_at", _cl_iso(end)), ("group_by[]", "model"), ("limit", "1000")]
+    if bucket:
+        params += [("time_bucket_width", bucket), ("order_by", "time")]
+    rows, page, refreshed = [], None, None
+    for _ in range(20):
+        j = await _cl_get("analytics/cost", params + ([("page", page)] if page else []), key)
+        rows += j.get("data") or []
+        refreshed = j.get("data_refreshed_at") or refreshed
+        page = j.get("next_page")
+        if not j.get("has_more") or not page:
+            break
+    return rows, refreshed
+
+
+async def claude_costs(force: bool = False) -> dict:
+    """Kosten heute, gestern, letzte 7 Tage und dieser Monat (UTC), in Cent, plus Aufteilung nach Modell."""
+    key = _cl_key()
+    if not key:
+        raise ClaudeCostError("Claude-Kosten sind nicht eingerichtet. Trag den Admin-Key unter Einstellungen → "
+                              "Verbindungen → Claude-Kosten ein oder schick ihn mir in den Chat.")
+    if not force and _cl_cache["data"] and time.time() - _cl_cache["t"] < 600:
+        return _cl_cache["data"]
+    now = time.time()
+    g = time.gmtime(now)
+    today = calendar.timegm((g.tm_year, g.tm_mon, g.tm_mday, 0, 0, 0))
+    month = calendar.timegm((g.tm_year, g.tm_mon, 1, 0, 0, 0))
+    start = min(month, today - 7 * 86400)
+    end = today + 86400
+    rows, refreshed = await _cl_cost_rows(start, end, key, "1d")
+    days: dict[str, float] = {}
+    models: dict[str, float] = {}
+    for r in rows:
+        cents = _cl_num((r.get("cost") or {}).get("amount"))
+        day = str(r.get("starting_at") or "")[:10]
+        days[day] = days.get(day, 0.0) + cents
+        if day >= _cl_iso(month)[:10]:
+            m = (r.get("group") or {}).get("model") or "sonstiges"
+            models[m] = models.get(m, 0.0) + cents
+    d = lambda t: _cl_iso(t)[:10]  # noqa: E731
+    out = {
+        "heute": days.get(d(today), 0.0),
+        "gestern": days.get(d(today - 86400), 0.0),
+        "woche": sum(v for k, v in days.items() if k >= d(today - 6 * 86400)),
+        "monat": sum(v for k, v in days.items() if k >= d(month)),
+        "modelle": dict(sorted(models.items(), key=lambda x: -x[1])),
+        "tage": dict(sorted(days.items())),
+        "stand": refreshed,
+        "t": now,
+    }
+    _cl_cache.update(t=now, data=out)
+    _cl_learn(out)
+    return out
+
+
+def _cl_limits(s: dict | None = None) -> tuple[float, float]:
+    s = s if s is not None else _secrets_load()
+    return _cl_num(s.get("claude_limit_day")), _cl_num(s.get("claude_limit_month"))
+
+
+def claude_say(c: dict, kurz: bool = False) -> str:
+    lim_d, lim_m = _cl_limits()
+    txt = f"Claude-API-Kosten diesen Monat: {_cl_usd(c['monat'])}"
+    if lim_m:
+        txt += f" von {_cl_usd(lim_m * 100)} Grenze ({round(c['monat'] / (lim_m * 100) * 100)} %)"
+    txt += f". Heute bisher {_cl_usd(c['heute'])}, gestern {_cl_usd(c['gestern'])}"
+    if lim_d:
+        txt += f" (Tagesgrenze {_cl_usd(lim_d * 100)})"
+    txt += "."
+    if not kurz:
+        txt += f" Letzte 7 Tage: {_cl_usd(c['woche'])}."
+        top = [f"{m} {_cl_usd(v)}" for m, v in list(c["modelle"].items())[:3] if v > 0]
+        if top:
+            txt += " Am meisten: " + ", ".join(top) + "."
+        if c.get("stand"):
+            try:
+                st = time.strftime("%d.%m. %H:%M", time.localtime(calendar.timegm(time.strptime(c["stand"][:19], "%Y-%m-%dT%H:%M:%S"))))
+                txt += f" Daten von Anthropic bis {st} Uhr (kommen mit einigen Stunden Verzögerung)."
+            except Exception:  # noqa: BLE001
+                pass
+    return txt
+
+
+def _cl_learn(c: dict) -> None:
+    """Ins Gehirn: dass Sven Claude über die API nutzt und was es diesen Monat kostet."""
+    try:
+        mon = time.strftime("%m/%Y", time.gmtime(c["t"]))
+        top = next(iter(c["modelle"]), "")
+        txt = (f"Claude-API-Kosten (Claude Console) im Monat {mon}: {_cl_usd(c['monat'])}"
+               + (f", meistgenutztes Modell {top}" if top else "") + ".")
+        fact_add(txt, "fakt", "Claude-Kosten", f"claude:kosten:{mon}", "ok", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[claude] Gehirn: {exc}", flush=True)
+
+
+async def claude_test() -> dict:
+    try:
+        c = await claude_costs(force=True)
+        return {"ok": True, "msg": "Verbunden. " + claude_say(c, kurz=True)}
+    except ClaudeCostError as exc:
+        return {"ok": False, "msg": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "msg": f"Anthropic antwortet nicht: {exc}"[:200]}
+
+
+async def _cl_check_limits() -> None:
+    s = _secrets_load()
+    if not _cl_key(s) or not _flag(s, "claude_watch", True):
+        return
+    lim_d, lim_m = _cl_limits(s)
+    if not lim_d and not lim_m:
+        return
+    c = await claude_costs(force=True)
+    mon = time.strftime("%Y-%m", time.gmtime(c["t"]))
+    day = time.strftime("%Y-%m-%d", time.gmtime(c["t"]))
+    sent = _kv_get("claude_warned", {}) or {}
+    sent = {k: v for k, v in sent.items() if str(v).startswith(mon)}  # Alte Monate vergessen (nur Merker, kein Wissen)
+    msgs = []
+    if lim_m:
+        pct = c["monat"] / (lim_m * 100) * 100
+        for stufe in (100, 80):
+            if pct >= stufe and sent.get(f"m{stufe}") != mon:
+                sent[f"m{stufe}"] = mon
+                if stufe == 100:
+                    sent["m80"] = mon
+                msgs.append(("rot" if stufe == 100 else "orange",
+                             f"Claude-API-Kosten diesen Monat: {_cl_usd(c['monat'])}. "
+                             + ("Die Monatsgrenze" if stufe == 100 else "80 % der Monatsgrenze")
+                             + f" von {_cl_usd(lim_m * 100)} ist erreicht."))
+                break
+    if lim_d:
+        for key, cents, wann in (("d_heute", c["heute"], "heute"), ("d_gestern", c["gestern"], "gestern")):
+            tag = day if wann == "heute" else time.strftime("%Y-%m-%d", time.gmtime(c["t"] - 86400))
+            if cents >= lim_d * 100 and sent.get(f"d:{tag}") != mon + tag:
+                sent[f"d:{tag}"] = mon + tag
+                msgs.append(("orange", f"Claude-API-Kosten {wann}: {_cl_usd(cents)}, mehr als deine Tagesgrenze von {_cl_usd(lim_d * 100)}."))
+    _kv_set("claude_warned", sent)
+    for level, text in msgs:
+        await push(text, "Claude-Kosten", level, kind="claude",
+                   url="https://platform.claude.com/settings/cost",
+                   actions=[{"l": "Kosten zeigen", "ask": "Was hat Claude diesen Monat gekostet?"}])
+
+
+async def _cl_watch_loop() -> None:
+    await asyncio.sleep(120)
+    while True:
+        try:
+            await _cl_check_limits()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[claude] Kosten-Prüfung: {exc}", flush=True)
+        await asyncio.sleep(CLAUDE_CHECK_EVERY)
+
+
+@app.on_event("startup")
+async def _start_claude_watch() -> None:
+    if not IS_PC:  # nur der Server prüft (Push geht von dort an App und Uhr)
+        asyncio.create_task(_cl_watch_loop())
+
+
+@app.get("/j/claude/kosten")
+async def claude_cost_get(force: int = 0):
+    if not _cl_key():
+        return JSONResponse({"ok": False, "conf": False}, headers={"Cache-Control": "no-store"})
+    try:
+        c = await claude_costs(bool(force))
+        lim_d, lim_m = _cl_limits()
+        return JSONResponse({"ok": True, "conf": True, "say": claude_say(c), "limit_tag": lim_d, "limit_monat": lim_m, **c},
+                            headers={"Cache-Control": "no-store"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "conf": True, "msg": str(exc)[:300]}, headers={"Cache-Control": "no-store"})
+
+
+@_tool("claude_kosten", "Kosten der Claude-API (Claude Console) abfragen: heute, gestern, 7 Tage, dieser Monat, nach Modell, "
+       "und die eingestellten Grenzen. Für Fragen wie „Was hat Claude gekostet?“. Optional neue Grenzen in Dollar setzen "
+       "(grenze_monat, grenze_tag; 0 = keine Grenze).",
+       {"grenze_monat": ("zahl", False, "Neue Monatsgrenze in US-Dollar"), "grenze_tag": ("zahl", False, "Neue Tagesgrenze in US-Dollar")},
+       "lesen", group="Claude")
+async def _t_claude_kosten(a, ctx):
+    s = _secrets_load()
+    changed = []
+    for arg, fld, name in (("grenze_monat", "claude_limit_month", "Monatsgrenze"), ("grenze_tag", "claude_limit_day", "Tagesgrenze")):
+        if a.get(arg) not in (None, ""):
+            v = max(0.0, _cl_num(a.get(arg)))
+            s[fld] = f"{v:g}" if v else ""
+            changed.append(f"{name} {_cl_usd(v * 100)}" if v else f"{name} aus")
+    if changed:
+        _secrets_save(s)
+    try:
+        c = await claude_costs()
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300], **({"geaendert": changed} if changed else {})}
+    return {"antwort": claude_say(c), "monat_usd": round(c["monat"] / 100, 2), "heute_usd": round(c["heute"] / 100, 2),
+            "modelle_usd": {m: round(v / 100, 2) for m, v in c["modelle"].items()}, **({"geaendert": changed} if changed else {})}
+
+
+_CL_W = r"(?:ge)?kost\w*|ausgabe\w*|ausgegeben|verbrauch\w*|rechnung|geld|budget|dollar"
+_R_CL_ASK = _re.compile(r"\b(claude|anthropic)\b.*\b(" + _CL_W + r")\b|\b(" + _CL_W + r")\b.*\b(claude|anthropic)\b", _re.I)
+_R_CL_LIMIT = _re.compile(r"\b(claude|anthropic)\b.*\b(grenze|limit|budget)\b.*?(\d+(?:[.,]\d+)?)\s*(\$|dollar|usd)?|"
+                          r"\b(grenze|limit|budget)\b.*\b(claude|anthropic)\b.*?(\d+(?:[.,]\d+)?)", _re.I)
+
+_cl_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Claude-Kosten per Sprache/Chat
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _cl_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        m = _CL_KEY_RX.search(t)
+        if m and len(t) < 600:  # Admin-Key in den Chat geschickt
+            s = _secrets_load()
+            s["claude_admin_key"] = m.group(0)
+            _secrets_save(s)
+            _cl_cache.update(t=0.0, data=None)
+            r = await claude_test()
+            msg = ("Claude-Kosten sind eingerichtet. " + r["msg"] + " Sag z. B. „Setze die Claude-Grenze auf 50 Dollar“, "
+                   "dann warne ich dich per Push.") if r["ok"] else ("Schlüssel gespeichert, aber: " + r["msg"])
+            return {"handled": True, "say": msg, "display": msg}
+        if len(t) < 160:
+            lm = _R_CL_LIMIT.search(t)
+            if lm and _re.search(r"\b(setz|stell|änder|aender|mach|leg)\w*", t, _re.I):
+                v = _cl_num(lm.group(3) or lm.group(7))
+                tag = bool(_re.search(r"\btag\w*|täglich|taeglich", t, _re.I))
+                s = _secrets_load()
+                s["claude_limit_day" if tag else "claude_limit_month"] = f"{v:g}" if v else ""
+                _secrets_save(s)
+                msg = (f"Erledigt. {'Tages' if tag else 'Monats'}grenze für Claude: {_cl_usd(v * 100)}. "
+                       "Ich melde mich per Push, wenn sie erreicht ist." if v else
+                       f"{'Tages' if tag else 'Monats'}grenze für Claude ist aus.")
+                if not _cl_key(s):
+                    msg += " Dafür brauche ich noch den Admin-Key aus der Claude Console."
+                return {"handled": True, "say": msg, "display": msg}
+            if _R_CL_ASK.search(t):
+                c = await claude_costs()
+                txt = claude_say(c)
+                return {"handled": True, "say": claude_say(c, kurz=True), "display": txt}
+    except ClaudeCostError as exc:
+        return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[claude] Sprache: {exc}", flush=True)
+    return await _cl_prev_phase2(text, dev)
+
+
+# GET-Seiten der Claude-Kosten vor die Weltblick-Auffangseite einsortieren (sonst 404)
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
 
 
 if __name__ == "__main__":
