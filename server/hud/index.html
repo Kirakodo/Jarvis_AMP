@@ -3079,7 +3079,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Mail-Wächter</h3>
     <div class="conn-sec">
       <div class="row"><label>Neue Mails alle 5 Minuten prüfen: Wichtiges melden, Termine und Ablage vorschlagen</label><input type="checkbox" class="switch" data-f="mail_watch" data-default="1"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="mail-watch">Jetzt prüfen</button><button class="small-btn" data-act="mk-sort">Posteingang jetzt sortieren</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="mail-watch">Jetzt prüfen</button><button class="small-btn" data-act="mk-sort">Posteingang jetzt sortieren</button><button class="small-btn" data-act="mk-clean" title="Ganzen Posteingang aller Konten durchgehen: Ordner anlegen, einsortieren, Werbung weg. Läuft als Gedanke.">Postfächer aufräumen</button><span class="st"></span></div>
       <p class="hint">Gilt für alle E-Mail-Konten oben (je Konto abschaltbar). Jede neue Mail bekommt eine Priorität (hoch, normal, niedrig) und Labels (z. B. Rechnung, Kunde, Support); „hoch“ ist auch in jedem Mailprogramm markiert, Labels sind bei Gmail echte Labels. Mit „Automatisch einsortieren“ (je Konto) verschiebt Jarvis Unwichtiges selbst, sonst nur nach deinem „Ja“ in der Kachel „Vorschläge“. Termine werden immer erst vorgeschlagen. Regeln per Sprache: „Mails von rechnung@… immer nach Rechnungen“, „… immer wichtig“, „… immer mit Label Kunde“. Sortierst du drei Mails eines Absenders gleich ein, schlägt Jarvis eine Regel vor, die er dann selbst ausführt.</p>
     </div>
 
@@ -16664,6 +16664,12 @@ const MK = (() => {
     catch { toast("Server nicht erreichbar", "err"); }
     b.disabled = false;
   }
+  async function cleanNow(b) {
+    b.disabled = true;
+    try { const j = await (await jpost("/j/mail/aufraeumen", {})).json(); toast(j.msg, j.ok ? "ok" : "err"); SFX.play(j.ok ? "confirm" : "error"); }
+    catch { toast("Server nicht erreichbar", "err"); }
+    b.disabled = false;
+  }
   async function del() {
     if (!S.cur || !(await jConfirm(`Konto ${S.cur.address} aus Jarvis entfernen? Das Postfach selbst bleibt unverändert, Gelerntes bleibt im Gedächtnis.`, { ok: "Entfernen", danger: true }))) return;
     try {
@@ -16685,6 +16691,7 @@ const MK = (() => {
     else if (act === "mk-testall") testAll();
     else if (act === "mk-del") del();
     else if (act === "mk-sort") sortNow(b);
+    else if (act === "mk-clean") cleanNow(b);
   }, true);
   document.addEventListener("change", e => {
     if (e.target && e.target.id === "mk-provider") applyProvider(e.target.value, true);

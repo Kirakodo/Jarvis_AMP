@@ -1214,6 +1214,10 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Mailprogramm markiert, Labels sind bei Gmail echte Labels, sonst IMAP-Schlagworte. Je Konto „Automatisch einsortieren“: Unwichtiges
   (Werbung, Newsletter, Infos) kommt ohne Rückfrage ins Archiv oder einen Ordner, sonst als Vorschlag. „Posteingang jetzt sortieren“
   ordnet auch ältere Mails ein. Regeln je Absender (Ordner, Priorität, Label), auch per Sprache: „Mails von … immer wichtig“.
+- **Postfächer aufräumen:** „Räum meine devsven-Postfächer auf“ (oder Knopf „Postfächer aufräumen“) startet einen Gedanken mit einem
+  Schritt je Konto: ganzer Posteingang (bis 300 Mails je Konto), Themen-Ordner anlegen (vorhandene zuerst), Erledigtes einsortieren,
+  Priorität und Labels setzen, Wichtiges bleibt im Posteingang und wird markiert, Spam in den Spam-Ordner. Werbung nach Wahl in den
+  Papierkorb (nicht endgültig gelöscht), in den Ordner „Werbung“ oder erst nachfragen. Ergebnis per Ansage und Push, kommt ins Gehirn.
 - **Home Assistant: Aufgabenliste und Automationen:** To-do-Liste (`todo.…`) zum Abgleich, Automations-Vorschläge an oder aus.
   Zum Anlegen von Automationen braucht das Token Administrator-Rechte.
 - **Kalender aus Home Assistant:** welche HA-Kalender Jarvis liest (leer = alle) und wohin neue Termine gehen (leer = automatisch).
