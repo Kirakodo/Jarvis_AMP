@@ -31148,16 +31148,49 @@ def _amp_user_row(u: dict, rl: list[dict], roles: dict) -> dict | None:
     if not isinstance(rs, list):  # ältere/andere AMP-Versionen: Mitglieder stehen an der Rolle
         rs = [r["id"] for r in rl if (uid and uid in (r.get("_m") or [])) or str(name) in (r.get("_mn") or [])]
     rs = [str(_amp_g(x, "ID", "Id", "Name") if isinstance(x, dict) else x) for x in rs]
+    known = [roles[r] for r in rs if r in roles]
     return {"id": uid, "name": str(name), "gesperrt": bool(_amp_g(u, "Disabled")),
-            "rollen": [roles.get(r, r) for r in rs], "email": str(_amp_g(u, "EmailAddress", "Email", default="") or ""),
+            "rollen": list(dict.fromkeys(known)), "intern": len([r for r in rs if r not in roles]), "email": str(_amp_g(u, "EmailAddress", "Email", default="") or ""),
             "2fa": bool(_amp_g(u, "IsTwoFactorEnabled", "TwoFactorEnabled")),
             "zuletzt": str(_amp_g(u, "LastLogin", default="") or "")[:16].replace("T", " ")}
+
+
+_amp_rn_cache: dict = {}
+
+
+async def _amp_role_names() -> dict:
+    """Rollen-ID → lesbarer Name, auch für Rollen, die nur in einer Instanz existieren („Minecraft: Admin“)."""
+    hit = _amp_rn_cache.get("x")
+    if hit and time.time() - hit[0] < 120:
+        return hit[1]
+    out: dict = {}
+    try:
+        j = await amp_call("Core/GetRoleIds")
+        out.update({str(k): str(v) for k, v in (j.items() if isinstance(j, dict) else [])})
+    except AmpError:
+        pass
+    try:
+        lst = [i for i in await amp_instances() if i.get("id") and (i.get("instanz_an") or i.get("laeuft"))]
+    except AmpError:
+        lst = []
+
+    async def one(i):
+        try:
+            j = await amp_call("Core/GetRoleIds", None, i["id"], timeout=8)
+        except AmpError:
+            return
+        for k, v in (j.items() if isinstance(j, dict) else []):
+            out.setdefault(str(k), f"{i['name']}: {v}")
+    await asyncio.gather(*(one(i) for i in lst[:20]))
+    _amp_rn_cache["x"] = (time.time(), out)
+    return out
 
 
 async def amp_users() -> list[dict]:
     """Alle AMP-Benutzer. Probiert mehrere AMP-Methoden, weil Versionen/Rechte unterschiedlich antworten."""
     rl = await amp_roles()
     roles = {r["id"]: r["name"] for r in rl}
+    roles.update(await _amp_role_names())
     diag, out = {}, {}
     for m in ("Core/GetAllAMPUserInfo", "Core/GetAMPUsersSummary", "Core/GetUserList"):
         try:
@@ -31176,7 +31209,7 @@ async def amp_users() -> list[dict]:
         for r in rl:
             for n, mid in zip(r.get("_mn") or [], r.get("_m") or []):
                 if n and n.lower() not in out:
-                    out[n.lower()] = {"id": mid, "name": n, "gesperrt": False, "rollen": [], "email": "", "2fa": False, "zuletzt": ""}
+                    out[n.lower()] = {"id": mid, "name": n, "gesperrt": False, "rollen": [], "intern": 0, "email": "", "2fa": False, "zuletzt": ""}
         for r in rl:
             for n in r.get("_mn") or []:
                 if n.lower() in out:
