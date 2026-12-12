@@ -13043,7 +13043,8 @@ def _cam_public(c: dict) -> dict:
     url = str(c.get("url") or "")
     m = _re.match(r"^(\w+://)([^@/]*@)?(.*)$", url)
     shown = (m.group(1) + ("***@" if m.group(2) else "") + m.group(3)) if m else url
-    return {"id": c["id"], "name": c.get("name", ""), "kind": c.get("kind", "http"), "url": shown, "entity": c.get("entity", "")}
+    return {"id": c["id"], "name": c.get("name", ""), "kind": c.get("kind", "http"), "url": shown, "entity": c.get("entity", ""),
+            "ptz": c.get("ptz", ""), "local": _vx_is_local(url) if c.get("kind") == "stream" else c.get("kind") != "ha"}
 
 
 async def _cams_all(fresh: bool = False) -> list[dict]:
@@ -13072,7 +13073,7 @@ async def cams_list(request: Request, raw: int = 0):
 async def cams_save(request: Request):
     b = await request.json()
     cams = _kv_get("cams", []) or []
-    kind = b.get("kind") if b.get("kind") in ("rtsp", "http", "ha") else "http"
+    kind = b.get("kind") if b.get("kind") in ("rtsp", "http", "ha", "stream") else "http"
     name = " ".join(str(b.get("name") or "").split())[:40] or "Kamera"
     url, entity = str(b.get("url") or "").strip()[:500], str(b.get("entity") or "").strip()[:120]
     if kind == "ha" and not entity.startswith("camera."):
@@ -13081,10 +13082,15 @@ async def cams_save(request: Request):
         return JSONResponse({"detail": "Adresse muss mit rtsp:// beginnen"}, status_code=400)
     if kind == "http" and not url.lower().startswith(("http://", "https://")):
         return JSONResponse({"detail": "Adresse muss mit http:// beginnen"}, status_code=400)
+    if kind == "stream" and not url.lower().startswith(VX_STREAM_SCHEMES):
+        return JSONResponse({"detail": "Link muss mit http(s)://, rtmp://, rtsp:// oder srt:// beginnen"}, status_code=400)
+    ptz = b.get("ptz") if b.get("ptz") in ("", "ha", "onvif") else ""
     old = next((c for c in cams if c.get("id") == b.get("id")), None)
     if old and "***@" in url:  # Passwort nicht geändert
         url = old.get("url", "")
-    item = {"id": old["id"] if old else _secrets.token_hex(4), "name": name, "kind": kind, "url": url, "entity": entity}
+    item = {"id": old["id"] if old else _secrets.token_hex(4), "name": name, "kind": kind, "url": url, "entity": entity, "ptz": ptz}
+    if kind == "stream":
+        _vx_stream_cache.pop(url, None)
     cams = [item if c is old else c for c in cams] if old else [*cams, item][:20]
     _kv_set("cams", cams)
     return JSONResponse({"ok": True, "cam": _cam_public(item)})
@@ -13130,7 +13136,7 @@ def _jpeg_frames(buf: bytearray) -> tuple[bytes | None, bytearray]:
         last, buf = bytes(buf[s:e + 2]), buf[e + 2:]
 
 
-async def _rtsp_run(cid: str, url: str, fps: int = 5, width: int = 1280) -> None:
+async def _rtsp_run(cid: str, url: str, fps: int = 5, width: int = 1280, pre: list | None = None) -> None:
     st = _rtsp[cid]
     exe = _ffmpeg()
     if not exe:
@@ -13138,8 +13144,11 @@ async def _rtsp_run(cid: str, url: str, fps: int = 5, width: int = 1280) -> None
         return
     args = [exe, "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url, "-an", "-vf", f"fps={fps},scale='min({width},iw)':-2",
             "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "6", "pipe:1"]
-    if url.lower().startswith(("http://", "https://")):
+    if not url.lower().startswith(("rtsp://", "rtsps://")):
         args[3:5] = []
+    if pre:  # z. B. -re, -headers für Videostreams aus Links
+        i = args.index("-i")
+        args[i:i] = pre
     try:
         proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     except Exception as exc:  # noqa: BLE001
@@ -13168,7 +13177,7 @@ async def _rtsp_run(cid: str, url: str, fps: int = 5, width: int = 1280) -> None
         st["proc"] = None
 
 
-async def _rtsp_frame(cid: str, url: str, wait: float = 12.0, fps: int = 5, width: int = 1280) -> tuple[bytes | None, str]:
+async def _rtsp_frame(cid: str, url: str, wait: float = 12.0, fps: int = 5, width: int = 1280, pre: list | None = None) -> tuple[bytes | None, str]:
     # Je Kamera und Einstellung (Bildrate, Breite) eine eigene ffmpeg-Verbindung: zwei Fenster mit
     # unterschiedlicher Einstellung stören sich nicht. Unbenutzte enden nach 20 s von selbst.
     cid = f"{cid}|{fps}|{width}"
@@ -13180,7 +13189,7 @@ async def _rtsp_frame(cid: str, url: str, wait: float = 12.0, fps: int = 5, widt
         if st.get("error") and time.time() - st.get("err_t", 0) < 5:
             return None, st["error"]
         st["error"], st["frame"] = "", None
-        st["task"] = asyncio.create_task(_rtsp_run(cid, url, fps, width))
+        st["task"] = asyncio.create_task(_rtsp_run(cid, url, fps, width, pre))
     end = time.time() + wait
     while time.time() < end and not st.get("frame") and not (st["task"].done() and st.get("error")):
         await asyncio.sleep(0.1)
@@ -13264,6 +13273,8 @@ async def _cam_snap(cid: str, fps=None, w=None) -> Response:
             return JSONResponse({"detail": f"Home Assistant: {exc}"}, status_code=502)
     if cam["kind"] == "rtsp":
         frame, err = await _rtsp_frame(cid, cam["url"], fps=fps, width=width)
+    elif cam["kind"] == "stream":
+        frame, err = await _vx_stream_frame(cid, cam["url"], fps, width)
     else:
         frame, err = await _http_frame(cam["url"])
         if frame:
@@ -13521,8 +13532,10 @@ def _act_rule_clean(r: dict) -> dict | None:
     rid = str(r.get("id") or "")
     if not _re.fullmatch(r"[a-z0-9]{4,16}", rid):
         rid = _secrets.token_hex(4)
+    z = r.get("zeit") if isinstance(r.get("zeit"), dict) else {}
+    zeit = {"von": _vx_hhmm(z.get("von")), "bis": _vx_hhmm(z.get("bis")), "tage": []}
     return {"id": rid, "name": name, "color": r.get("color") if r.get("color") in ACT_COLORS else "rot", "on": r.get("on") is not False,
-            "when": when, "zone": zone, "pose": pose, "cams": cams, "min_s": min_s,
+            "when": when, "zone": zone, "pose": pose, "cams": cams, "min_s": min_s, "zeit": zeit if zeit["von"] and zeit["bis"] else {},
             "alert": r.get("alert") if r.get("alert") in ACT_ALERTS else "aus", "cooldown": cool}
 
 
@@ -13572,20 +13585,31 @@ async def vision_zones_get():
 
 @app.post("/j/vision/zones")
 async def vision_zones_set(request: Request):
-    """Bereiche einer Kamera setzen: {cam, zones:[{name, box:[x,y,w,h] in 0..1]}}."""
+    """Bereiche einer Kamera setzen: {cam, zones:[{name, box:[x,y,w,h] in 0..1}]}. Linien: {name, line:[x1,y1,x2,y2]},
+    Masken (dort nichts erkennen, gegen Fehlalarme): {name, box, kind:'maske'}."""
     body = await request.json()
     cam = _clean_name(body.get("cam"), 64)
     if not cam:
         return JSONResponse({"detail": "Kamera fehlt"}, status_code=400)
     out = []
-    for z in (body.get("zones") or [])[:12]:
+    for z in (body.get("zones") or [])[:24]:
+        if isinstance(z, dict) and isinstance(z.get("line"), list):
+            try:
+                name = _clean_name(z.get("name"))
+                x1, y1, x2, y2 = (max(0.0, min(1.0, float(v))) for v in z["line"])
+            except Exception:  # noqa: BLE001
+                continue
+            if name and abs(x2 - x1) + abs(y2 - y1) > 0.02:
+                out.append({"name": name, "line": [round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)], "kind": "linie"})
+            continue
         try:
             name = _clean_name(z.get("name"))
             x, y, w, h = (max(0.0, min(1.0, float(v))) for v in z.get("box"))
         except Exception:  # noqa: BLE001
             continue
         if name and w > 0.01 and h > 0.01:
-            out.append({"name": name, "box": [round(x, 4), round(y, 4), round(min(w, 1 - x), 4), round(min(h, 1 - y), 4)]})
+            out.append({"name": name, "box": [round(x, 4), round(y, 4), round(min(w, 1 - x), 4), round(min(h, 1 - y), 4)],
+                        **({"kind": "maske"} if z.get("kind") == "maske" else {})})
     zones = _act_zones()
     if out:
         zones[cam] = out
@@ -13619,10 +13643,12 @@ async def vision_event(request: Request):
     thumb = str(b.get("thumb") or "")
     if not thumb.startswith("data:image/") or len(thumb) > 120000:
         thumb = ""
-    rule = next((r for r in _act_rules() if r["id"] == b.get("rule")), None)
+    rule = next((r for r in _act_rules() if r["id"] == b.get("rule")), None) or next((r for r in _vx_rules() if r["id"] == b.get("rule")), None)
     e = {"t": time.time(), "name": name, "rule": str(b.get("rule") or "")[:16], "color": b.get("color") if b.get("color") in ACT_COLORS else "rot",
          "cam": _clean_name(b.get("cam"), 64), "cam_name": _clean_name(b.get("cam_name")) or "Kamera", "objs": [_clean_name(o) for o in (b.get("objs") or [])[:6]],
-         "thumb": thumb}
+         "thumb": thumb, "kind": b.get("kind") if b.get("kind") in VX_KINDS else "taetigkeit", "meta": _vx_meta_clean(b.get("meta"))}
+    if rule and rule.get("zeit") and not _vx_time_ok(rule["zeit"]):
+        return JSONResponse({"ok": False, "detail": "Regel gilt gerade nicht (Zeitfenster)"})
     ev = _kv_get("vision_events", [])
     ev = (ev if isinstance(ev, list) else []) + [e]
     # Bilder nur bei den letzten 60 Einträgen behalten, damit die Datenbank klein bleibt
@@ -13630,6 +13656,11 @@ async def vision_event(request: Request):
         old.pop("thumb", None)
     _kv_set("vision_events", ev[-ACT_MAX_EVENTS:])
     event(f"Kamera: {e['cam_name']}: {name}")
+    try:
+        e["rec"] = vx_rec_save(e, str(b.get("image") or thumb))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Aufnahme speichern: {exc}", flush=True)
+    did = await vx_rule_action(rule, e["cam"]) if rule else ""
     pushed, why = False, ""
     if rule and rule.get("alert") == "push":
         key = rule["id"] + "|" + e["cam"]
@@ -13639,7 +13670,7 @@ async def vision_event(request: Request):
                                      "rot" if e["color"] == "rot" else "info", kind="kamera")
         else:
             why = "Sperrzeit läuft noch"
-    return JSONResponse({"ok": True, "pushed": pushed, "detail": why})
+    return JSONResponse({"ok": True, "pushed": pushed, "detail": why, "aktion": did})
 
 
 _ACT_ASK_PROMPT = (
@@ -13666,7 +13697,7 @@ async def vision_ask(request: Request):
     except (TypeError, ValueError):
         n = 0
     raw = base64.b64decode(m.group(2))
-    txt, how = await vision_describe(raw, m.group(1), _ACT_ASK_PROMPT.format(n=n), max_tokens=900)
+    txt, how = await vision_describe(raw, m.group(1), _ACT_ASK_PROMPT.format(n=n), max_tokens=900, local_only=_vx_local())
     if not txt:
         return JSONResponse({"detail": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)"}, status_code=502)
     data = None
@@ -13701,7 +13732,7 @@ async def vision_ask(request: Request):
 _VISION_SCAN_PROMPT = (
     "Du siehst ein Kamerabild (quadratisch, schwarze Ränder sind nur Füllung). Finde ALLE Gegenstände, die man erkennen kann, "
     "auch kleine und weit entfernte im Hintergrund (z. B. Mülleimer, Laptop, Fernseher, Monitor, Flaschen, Dosen, Getränke, Tasse, "
-    "Stuhl, Tisch, Schrank, Heizung, Lampe, Pflanze, Jacke, Tasche, Kabel, Fenster, Tür, Personen). Namen auf Deutsch, kurz (1 bis 2 Wörter), "
+    "Stuhl, Tisch, Schrank, Heizung, Lampe, Pflanze, Jacke, Tasche, Kabel, Fenster, Tür, Paket, Karton, Personen, Tiere, Fahrzeuge). Namen auf Deutsch, kurz (1 bis 2 Wörter), "
     "gleiche Dinge einzeln aufzählen. Für jeden Gegenstand einen Rahmen in Koordinaten 0 bis 1000 bezogen auf das ganze Bild: "
     "[x1, y1, x2, y2] = links, oben, rechts, unten. Erfinde nichts. Höchstens 40 Einträge. "
     "Antworte NUR mit JSON in genau dieser Form: {\"objekte\":[{\"name\":\"Mülleimer\",\"box\":[620,540,700,690],\"sicher\":0.8}]}"
@@ -13760,10 +13791,1024 @@ async def vision_scan(request: Request):
     m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
     if not m or len(img) > 6_000_000:
         return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
-    txt, how = await vision_describe(base64.b64decode(m.group(2)), m.group(1), _VISION_SCAN_PROMPT, max_tokens=1800, local_only=bool(b.get("local_only")))
+    txt, how = await vision_describe(base64.b64decode(m.group(2)), m.group(1), _VISION_SCAN_PROMPT, max_tokens=1800, local_only=bool(b.get("local_only")) or _vx_local())
     if not txt:
         return JSONResponse({"detail": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)"}, status_code=502)
     return JSONResponse({"ok": True, "how": how, "objects": _vision_scan_parse(txt)})
+
+
+# =====================================================================
+# Kamera-Analyse (VX): Videostreams aus beliebigen Links, Ereignis-Regeln (Linie, Bereich betreten/verlassen,
+# Herumlungern, zurückgelassen/entfernt, Anzahl, Sturz, Unfall, Schutzausrüstung, Kennzeichen, Gesicht, Geräusch),
+# Zählen + Heatmap, Aufnahmen mit Suche, Texte/Kennzeichen/Merkmale lesen, Gesichter, Schwenken (PTZ), Datenschutz.
+# Die Live-Auswertung läuft im Browser (VX in index.html). Hier liegen Regeln, Listen, Statistik, Aufnahmen
+# und alles, wofür das Bild-Modell gebraucht wird.
+# =====================================================================
+from urllib.parse import unquote as _urlunquote  # noqa: E402
+
+VX_STREAM_SCHEMES = ("http://", "https://", "rtmp://", "rtmps://", "rtsp://", "rtsps://", "srt://", "udp://")
+VX_MEDIA_EXT = (".m3u8", ".mpd", ".mp4", ".webm", ".mkv", ".flv", ".ts", ".mov", ".m4v")
+VX_FILE_EXT = (".mp4", ".webm", ".mkv", ".flv", ".mov", ".m4v")
+VX_IMG_EXT = (".jpg", ".jpeg", ".png", ".mjpg", ".mjpeg", ".cgi")
+VX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+_vx_stream_cache: dict[str, dict] = {}
+_vx_resolving: dict[str, asyncio.Future] = {}
+
+
+def _vx_is_local(url: str) -> bool:
+    """Liegt die Adresse im Heimnetz? Dann holt das PC-HUD den Stream, sonst der Server."""
+    try:
+        host = (_urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith((".local", ".lan", ".fritz.box", ".home", ".internal")):
+        return True
+    try:
+        import ipaddress  # noqa: PLC0415
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def _vx_ytdlp_info(url: str) -> dict | None:
+    """yt-dlp kennt über 1000 Seiten (YouTube, Twitch, Vimeo, Nachrichten-Seiten, Webcams …): nur die Video-Adresse holen."""
+    yt_dlp = _fx_ytdlp()
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True, "socket_timeout": 20, "noprogress": True,
+            "format": "bestvideo[height<=720][protocol^=http]/best[height<=720]/bestvideo/best"}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if info and info.get("entries"):
+        info = next((e for e in info["entries"] if e), None)
+    if not info:
+        return None
+    u = info.get("url") or ""
+    if not u and info.get("requested_formats"):
+        u = next((f.get("url") for f in info["requested_formats"] if f.get("vcodec") not in (None, "none")), "") or info["requested_formats"][0].get("url", "")
+    if not u:
+        return None
+    hdr = info.get("http_headers") or {}
+    if info.get("requested_formats"):
+        hdr = info["requested_formats"][0].get("http_headers") or hdr
+    proto = str(info.get("protocol") or "")
+    return {"url": u, "headers": hdr, "title": str(info.get("title") or "")[:120], "live": bool(info.get("is_live")) or "m3u8" in proto,
+            "how": str(info.get("extractor_key") or "yt-dlp"), "seek": not info.get("is_live") and "m3u8" not in proto}
+
+
+_VX_HTML_PATS = [r'(?:https?:)?//[^\s"\'<>\\]+?\.m3u8(?:\?[^\s"\'<>\\]*)?', r'rtsps?://[^\s"\'<>\\]+', r'rtmps?://[^\s"\'<>\\]+',
+                 r'(?:https?:)?//[^\s"\'<>\\]+?\.(?:mp4|webm|mpd|flv)(?:\?[^\s"\'<>\\]*)?',
+                 r'(?:https?:)?//[^\s"\'<>\\]+?\.(?:mjpg|mjpeg)(?:\?[^\s"\'<>\\]*)?',
+                 r'["\']((?:\.{0,2}/)?[\w\-./%]+?\.(?:m3u8|mp4|webm|mpd|mjpe?g)(?:\?[^"\'\s<>]*)?)["\']']
+
+
+def _vx_from_html(html: str, base: str) -> list[str]:
+    """Video-Adressen in einer Webseite: <video>/<source>, og:video, Player-Konfiguration (.m3u8/.mp4 …), eingebettete Player."""
+    from urllib.parse import urljoin  # noqa: PLC0415
+    out: list[str] = []
+    h = html.replace("\\/", "/")
+    for pat in (r'<(?:video|source)[^>]+src=["\']([^"\']+)', r'<meta[^>]+(?:property|name)=["\']og:video(?::url|:secure_url)?["\'][^>]+content=["\']([^"\']+)',
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']og:video'):
+        out += _re.findall(pat, h, _re.I)
+    for pat in _VX_HTML_PATS:
+        out += _re.findall(pat, h, _re.I)
+    frames = _re.findall(r'<iframe[^>]+src=["\']([^"\']+)', h, _re.I)
+    out += [f for f in frames if _re.search(r"youtube|youtu\.be|twitch|vimeo|dailymotion|player|embed|stream|webcam|cam", f, _re.I)]
+    seen, res = set(), []
+    for u in out:
+        u = _html.unescape(u.strip())
+        if u.startswith("blob:") or u.startswith("data:"):
+            continue
+        u = urljoin(base, u if not u.startswith("//") else "https:" + u)
+        if u not in seen:
+            seen.add(u)
+            res.append(u)
+    # echte Streams vor eingebetteten Playern
+    return sorted(res, key=lambda u: (0 if ".m3u8" in u else 1 if u.lower().startswith(("rtsp", "rtmp")) else 2 if _re.search(r"\.(mp4|webm|mpd|flv|mjpe?g)", u, _re.I) else 3))[:8]
+
+
+async def _vx_probe_type(url: str) -> tuple[str, str]:
+    """(Art, HTML) einer http-Adresse: image, mjpeg, media, html oder ''."""
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True, verify=False, headers={"User-Agent": VX_UA}) as cl:
+            async with cl.stream("GET", url) as r:
+                ct = r.headers.get("content-type", "").lower()
+                if r.status_code >= 400:
+                    return f"http{r.status_code}", ""
+                if "multipart" in ct:
+                    return "mjpeg", ""
+                if ct.startswith("image/"):
+                    return "image", ""
+                if "mpegurl" in ct or ct.startswith("video/") or "dash+xml" in ct or "octet-stream" in ct:
+                    return "media", ""
+                if "html" in ct or "text" in ct or "json" in ct:
+                    buf = bytearray()
+                    async for chunk in r.aiter_bytes():
+                        buf += chunk
+                        if len(buf) > 2_000_000:
+                            break
+                    return "html", buf.decode("utf-8", "replace")
+                return "", ""
+    except Exception as exc:  # noqa: BLE001
+        return "err:" + exc.__class__.__name__, ""
+
+
+async def _vx_resolve(url: str, fresh: bool = False, depth: int = 0) -> dict:
+    """Aus irgendeinem Link den reinen Videostream holen. Ergebnis: {url, headers, title, live, how, image?, direct?}.
+    Reihenfolge: Datei-Endung/Schema -> Inhaltstyp -> yt-dlp (YouTube, Twitch …) -> Webseite nach Video-Adressen durchsuchen."""
+    c = _vx_stream_cache.get(url)
+    if c and not fresh and time.time() - c["t"] < (86400 if c.get("direct") else 1800):
+        return c
+    if url in _vx_resolving and not fresh:
+        return await asyncio.shield(_vx_resolving[url])
+    fut = asyncio.get_running_loop().create_future()
+    _vx_resolving[url] = fut
+    try:
+        res = await _vx_resolve_now(url, depth)
+        res["t"] = time.time()
+        _vx_stream_cache[url] = res
+        if len(_vx_stream_cache) > 60:
+            for k in sorted(_vx_stream_cache, key=lambda k: _vx_stream_cache[k]["t"])[:20]:
+                _vx_stream_cache.pop(k, None)
+        fut.set_result(res)
+        return res
+    except Exception as exc:  # noqa: BLE001
+        fut.set_exception(exc)
+        fut.exception()  # nicht "never retrieved" melden
+        raise
+    finally:
+        _vx_resolving.pop(url, None)
+
+
+async def _vx_resolve_now(url: str, depth: int) -> dict:
+    low = url.lower().split("?")[0].split("#")[0]
+    if not low.startswith(("http://", "https://")):
+        return {"url": url, "headers": {}, "title": "", "live": True, "how": "direkt", "direct": True}
+    if low.endswith(VX_MEDIA_EXT):
+        return {"url": url, "headers": {"User-Agent": VX_UA}, "title": "", "live": low.endswith((".m3u8", ".mpd")), "how": "direkt", "direct": True,
+                "seek": low.endswith(VX_FILE_EXT)}
+    kind, html = await _vx_probe_type(url)
+    if kind in ("image", "mjpeg"):
+        return {"url": url, "headers": {}, "title": "", "live": True, "how": "Kamerabild" if kind == "image" else "MJPEG", "image": True, "direct": True}
+    if kind == "media":
+        return {"url": url, "headers": {"User-Agent": VX_UA}, "title": "", "live": True, "how": "direkt", "direct": True}
+    yerr = ""
+    try:
+        info = await asyncio.wait_for(asyncio.to_thread(_vx_ytdlp_info, url), timeout=75)
+        if info:
+            if info["how"].lower() == "generic" and info["url"] == url:
+                info = None
+        if info:
+            return info
+    except Exception as exc:  # noqa: BLE001
+        yerr = _re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).replace("ERROR: ", "")[:200]
+    if kind == "html" and html and depth < 2:
+        for cand in _vx_from_html(html, url):
+            try:
+                r = await _vx_resolve_now(cand, depth + 1)
+                r.setdefault("headers", {})["Referer"] = url
+                r["how"] = (r.get("how") or "") + " (aus Webseite)"
+                if not r.get("title"):
+                    m = _re.search(r"<title[^>]*>([^<]{1,120})", html, _re.I)
+                    r["title"] = _html.unescape(m.group(1).strip()) if m else ""
+                return r
+            except Exception:  # noqa: BLE001
+                continue
+    if kind.startswith("http"):
+        raise RuntimeError(f"Die Seite antwortet mit Fehler {kind[4:]}")
+    if kind.startswith("err:"):
+        raise RuntimeError(f"Link nicht erreichbar ({kind[4:]})")
+    raise RuntimeError("In diesem Link habe ich keinen Videostream gefunden" + (f" ({yerr})" if yerr else ""))
+
+
+async def _vx_stream_frame(cid: str, url: str, fps: int = 5, width: int = 1280) -> tuple[bytes | None, str]:
+    try:
+        r = await _vx_resolve(url)
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Stream: {exc}"
+    if r.get("image"):
+        return await _http_frame(r["url"])
+    real = r["url"]
+    pre: list[str] = []
+    if not r.get("live"):
+        pre += ["-re"]  # Videos in Echtzeit abspielen, nicht so schnell wie möglich
+        if r.get("seek"):
+            pre += ["-stream_loop", "-1"]  # am Ende von vorn
+    if real.lower().startswith(("http://", "https://")):
+        hdr = "".join(f"{k}: {v}\r\n" for k, v in (r.get("headers") or {}).items()
+                      if k.lower() in ("user-agent", "referer", "cookie", "origin", "accept", "accept-language"))
+        if hdr:
+            pre += ["-headers", hdr]
+        pre += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+    frame, err = await _rtsp_frame("s:" + cid, real, wait=25.0, fps=fps, width=width, pre=pre)
+    if not frame and err and not r.get("direct"):
+        _vx_stream_cache.pop(url, None)  # Adressen von YouTube & Co. gelten nur Stunden: beim nächsten Mal neu holen
+    return frame, err
+
+
+@app.post("/j/cams/link")
+async def cams_link(request: Request):
+    """Sprache/Chat: „Nimm diesen Stream als Kamera: https://…“ -> Kamera anlegen."""
+    b = await request.json()
+    r = await vx_cam_add_link(str(b.get("url") or ""), str(b.get("name") or ""))
+    return JSONResponse(r, status_code=400 if r.get("fehler") else 200)
+
+
+@app.post("/j/cams/resolve")
+@app.post("/cams/resolve")
+async def cams_resolve(request: Request):
+    """Link prüfen: Videostream herausholen und ein Probebild holen. {url, id?} -> {ok, title, live, how, detail}"""
+    b = await request.json()
+    url = str(b.get("url") or "").strip()[:2000]
+    if "***@" in url:
+        old = next((c for c in await _cams_all(True) if c.get("id") == b.get("id")), None)
+        url = old.get("url", url) if old else url
+    if not url.lower().startswith(VX_STREAM_SCHEMES):
+        return JSONResponse({"ok": False, "detail": "Link muss mit http(s)://, rtmp://, rtsp:// oder srt:// beginnen"})
+    try:
+        r = await _vx_resolve(url, fresh=True)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "detail": str(exc)[:300]})
+    frame, err = await _vx_stream_frame("probe" + _hashlib.sha1(url.encode()).hexdigest()[:8], url, 2, 640)
+    return JSONResponse({"ok": bool(frame), "title": r.get("title", ""), "live": r.get("live", False), "how": r.get("how", ""),
+                         "local": _vx_is_local(url), "detail": err if not frame else ""})
+
+
+async def vx_cam_add_link(link: str, name: str = "") -> dict:
+    """Stream-Kamera aus einem Link anlegen (Sprache/Werkzeug): Stream suchen, Probebild, speichern."""
+    link = link.strip().strip("<>\"'")
+    if not link.lower().startswith(VX_STREAM_SCHEMES):
+        return {"fehler": "Bitte einen vollständigen Link (https://…) nennen."}
+    try:
+        r = await _vx_resolve(link, fresh=True)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+    name = " ".join((name or r.get("title") or "Stream").split())[:40]
+    cams = _kv_get("cams", []) or []
+    old = next((c for c in cams if c.get("url") == link), None)
+    item = {"id": old["id"] if old else _secrets.token_hex(4), "name": name, "kind": "stream", "url": link, "entity": "", "ptz": ""}
+    cams = [item if c is old else c for c in cams] if old else [*cams, item][:20]
+    _kv_set("cams", cams)
+    emit("cams", {})
+    return {"ok": True, "kamera": name, "id": item["id"], "quelle": r.get("how", ""), "live": r.get("live", False),
+            "hinweis": "Jarvis holt den Videostream selbst aus dem Link. In der Kamera-Kachel oder per „Zeig Kamera " + name + "“ ansehen."}
+
+
+# ---------------- Schwenken / Neigen / Zoomen (PTZ) ----------------
+_vx_onvif: dict[str, dict] = {}
+
+
+def _onvif_env(body: str, user: str, pw: str) -> bytes:
+    hdr = ""
+    if user:
+        nonce = _secrets.token_bytes(16)
+        created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        dig = base64.b64encode(_hashlib.sha1(nonce + created.encode() + pw.encode()).digest()).decode()
+        hdr = ('<s:Header><Security s:mustUnderstand="1" xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">'
+               f'<UsernameToken><Username>{_html.escape(user)}</Username><Password Type="http://docs.oasis-open.org/wss/2004/01/'
+               f'oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{dig}</Password><Nonce EncodingType="http://docs.oasis-open.org/wss/'
+               f'2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">{base64.b64encode(nonce).decode()}</Nonce>'
+               f'<Created xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">{created}</Created>'
+               '</UsernameToken></Security></s:Header>')
+    return (f'<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">{hdr}'
+            f'<s:Body>{body}</s:Body></s:Envelope>').encode()
+
+
+async def _onvif_call(url: str, body: str, user: str, pw: str) -> str:
+    async with httpx.AsyncClient(timeout=6.0, verify=False) as c:
+        r = await c.post(url, content=_onvif_env(body, user, pw), headers={"Content-Type": "application/soap+xml; charset=utf-8"})
+    if r.status_code == 401 or (r.status_code == 400 and "NotAuthorized" in r.text):
+        raise RuntimeError("ONVIF: Benutzer/Passwort falsch (in die Kamera-Adresse: rtsp://benutzer:passwort@…)")
+    if r.status_code >= 400:
+        raise RuntimeError(f"ONVIF: HTTP {r.status_code}")
+    return r.text
+
+
+async def _onvif_setup(cam: dict) -> dict:
+    o = _vx_onvif.get(cam["id"])
+    if o and o.get("url") == cam.get("url"):
+        return o
+    u = _urlparse(cam.get("url") or "")
+    host, user, pw = u.hostname or "", _urlunquote(u.username or ""), _urlunquote(u.password or "")
+    if not host:
+        raise RuntimeError("Kamera-Adresse ohne Rechner")
+    last = "keine Antwort"
+    for port in (80, 8000, 8080, 2020, 8899, 5000):
+        dev = f"http://{host}:{port}/onvif/device_service"
+        try:
+            caps = await _onvif_call(dev, '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl"><Category>All</Category></GetCapabilities>', user, pw)
+        except RuntimeError as exc:
+            if "Passwort" in str(exc):
+                raise
+            last = str(exc)
+            continue
+        except Exception as exc:  # noqa: BLE001
+            last = exc.__class__.__name__
+            continue
+        media = _re.search(r"<[^>]*Media>\s*<[^>]*XAddr>([^<]+)<", caps)
+        ptz = _re.search(r"<[^>]*PTZ>\s*<[^>]*XAddr>([^<]+)<", caps)
+        if not ptz:
+            raise RuntimeError("Diese Kamera kann nicht schwenken (kein PTZ über ONVIF)")
+        prof = await _onvif_call(media.group(1) if media else dev, '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>', user, pw)
+        tok = _re.search(r'<[^>]*Profiles[^>]*token="([^"]+)"', prof)
+        if not tok:
+            raise RuntimeError("ONVIF: kein Profil gefunden")
+        o = _vx_onvif[cam["id"]] = {"url": cam.get("url"), "ptz": ptz.group(1).strip(), "tok": tok.group(1), "user": user, "pw": pw}
+        return o
+    raise RuntimeError(f"ONVIF nicht erreichbar ({last})")
+
+
+async def vx_ptz(cam: dict, pan: float = 0, tilt: float = 0, zoom: float = 0, ms: int = 400) -> dict:
+    pan, tilt, zoom = (max(-1.0, min(1.0, float(v or 0))) for v in (pan, tilt, zoom))
+    ms = max(100, min(3000, int(ms or 400)))
+    mode = cam.get("ptz") or ("ha" if cam.get("kind") == "ha" else "")
+    if mode == "ha":
+        body = {"entity_id": cam.get("entity"), "move_mode": "ContinuousMove", "continuous_duration": ms / 1000, "speed": max(abs(pan), abs(tilt), abs(zoom), .3)}
+        if pan:
+            body["pan"] = "RIGHT" if pan > 0 else "LEFT"
+        if tilt:
+            body["tilt"] = "UP" if tilt > 0 else "DOWN"
+        if zoom:
+            body["zoom"] = "ZOOM_IN" if zoom > 0 else "ZOOM_OUT"
+        await ha_req("POST", "services/onvif/ptz", body)
+        return {"ok": True, "how": "Home Assistant (onvif.ptz)"}
+    if mode == "onvif" or cam.get("kind") == "rtsp":
+        o = await _onvif_setup(cam)
+        await _onvif_call(o["ptz"], f'<ContinuousMove xmlns="http://www.onvif.org/ver20/ptz/wsdl"><ProfileToken>{o["tok"]}</ProfileToken><Velocity>'
+                                    f'<PanTilt x="{pan:.2f}" y="{tilt:.2f}" xmlns="http://www.onvif.org/ver10/schema"/>'
+                                    f'<Zoom x="{zoom:.2f}" xmlns="http://www.onvif.org/ver10/schema"/></Velocity></ContinuousMove>', o["user"], o["pw"])
+        await asyncio.sleep(ms / 1000)
+        await _onvif_call(o["ptz"], f'<Stop xmlns="http://www.onvif.org/ver20/ptz/wsdl"><ProfileToken>{o["tok"]}</ProfileToken>'
+                                    '<PanTilt>true</PanTilt><Zoom>true</Zoom></Stop>', o["user"], o["pw"])
+        return {"ok": True, "how": "ONVIF"}
+    raise RuntimeError("Für diese Kamera ist kein Schwenken eingerichtet (Kamera bearbeiten: Schwenken über ONVIF oder Home Assistant)")
+
+
+@app.post("/j/cams/{cid}/ptz")
+@app.post("/cams/{cid}/ptz")
+async def cams_ptz(cid: str, request: Request):
+    """Kamera bewegen: {pan, tilt, zoom} je -1..1 (rechts/oben/heran positiv), ms = Dauer."""
+    b = await request.json()
+    cam = next((c for c in await _cams_all(True) if c.get("id") == cid), None)
+    if not cam:
+        return JSONResponse({"detail": "Kamera unbekannt"}, status_code=404)
+    try:
+        return JSONResponse(await vx_ptz(cam, b.get("pan"), b.get("tilt"), b.get("zoom"), b.get("ms")))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+
+
+# ---------------- Geräuschpegel externer Kameras ----------------
+async def vx_level(cam: dict) -> tuple[float | None, str]:
+    exe = _ffmpeg()
+    if not exe:
+        return None, "ffmpeg fehlt"
+    url = cam.get("url") or ""
+    pre: list[str] = []
+    if cam.get("kind") == "stream":
+        try:
+            r = await _vx_resolve(url)
+        except Exception as exc:  # noqa: BLE001
+            return None, str(exc)[:200]
+        if r.get("image"):
+            return None, "Dieser Stream hat keinen Ton"
+        url = r["url"]
+    elif cam.get("kind") != "rtsp":
+        return None, "Nur RTSP-Kameras und Streams liefern Ton"
+    if url.lower().startswith("rtsp"):
+        pre = ["-rtsp_transport", "tcp"]
+    try:
+        proc = await asyncio.create_subprocess_exec(exe, "-hide_banner", "-nostats", *pre, "-t", "3", "-i", url, "-vn", "-af", "volumedetect", "-f", "null", "-",
+                                                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _o, err = await asyncio.wait_for(proc.communicate(), timeout=20)
+    except Exception as exc:  # noqa: BLE001
+        return None, exc.__class__.__name__
+    m = _re.search(r"mean_volume:\s*(-?[\d.]+) dB", err.decode("utf-8", "replace"))
+    if not m:
+        return None, "Kein Ton im Stream"
+    return float(m.group(1)), ""
+
+
+@app.get("/j/cams/{cid}/level")
+@app.get("/cams/{cid}/level")
+async def cams_level(cid: str):
+    cam = next((c for c in await _cams_all() if c.get("id") == cid), None)
+    if not cam:
+        return JSONResponse({"detail": "Kamera unbekannt"}, status_code=404)
+    db, err = await vx_level(cam)
+    return JSONResponse({"db": db, "detail": err}, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Einstellungen der Kamera-Analyse ----------------
+VX_OPTS_DEFAULT = {"local_only": False, "blur": "aus", "rec": True, "rec_days": 14, "ki_desc": True, "details": True, "anpr": False, "faces": False}
+
+
+def _vx_opts() -> dict:
+    v = _kv_get("vision_opts", {}) or {}
+    return {**VX_OPTS_DEFAULT, **{k: v[k] for k in VX_OPTS_DEFAULT if k in v}}
+
+
+def _vx_local() -> bool:
+    """Kamerabilder nur lokal auswerten (nie an externe KI)?"""
+    return bool(_vx_opts().get("local_only"))
+
+
+@app.get("/j/vision/opts")
+async def vision_opts_get():
+    return JSONResponse({"opts": _vx_opts()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/opts")
+async def vision_opts_set(request: Request):
+    b = await request.json()
+    o = _vx_opts()
+    for k in ("local_only", "rec", "ki_desc", "details", "anpr", "faces"):
+        if k in b:
+            o[k] = bool(b[k])
+    if b.get("blur") in ("aus", "gesichter", "personen"):
+        o["blur"] = b["blur"]
+    if "rec_days" in b:
+        try:
+            o["rec_days"] = max(1, min(365, int(b["rec_days"])))
+        except (TypeError, ValueError):
+            pass
+    _kv_set("vision_opts", o)
+    emit("vision-opts", {})
+    return JSONResponse({"ok": True, "opts": o})
+
+
+# ---------------- Ereignis-Regeln ----------------
+VX_KINDS = {
+    "objekt": "Objekt erscheint (Paket, Tier, Fahrzeug …)", "linie": "Linie überquert", "betreten": "Bereich betreten",
+    "verlassen": "Bereich verlassen", "verweilen": "Verweilt / lungert herum", "richtung": "Bewegt sich in Richtung",
+    "zurueckgelassen": "Gegenstand zurückgelassen", "entfernt": "Gegenstand entfernt", "anzahl": "Anzahl erreicht (Warteschlange, Menge)",
+    "sturz": "Sturz einer Person", "unfall": "Möglicher Unfall (Fahrzeuge)", "psa": "Schutzausrüstung fehlt (Helm, Warnweste)",
+    "kennzeichen": "Kennzeichen erkannt", "gesicht": "Gesicht erkannt", "laut": "Geräusch / plötzlich laut",
+}
+VX_DIRS = ("", "a-b", "b-a", "links", "rechts", "oben", "unten")
+VX_MAX_RULES = 60
+VX_DEFAULT_RULES = [
+    {"name": "Paket abgelegt", "kind": "objekt", "objs": ["Paket"], "sek": 5, "alert": "push", "color": "gelb", "on": False},
+    {"name": "Person an der Einfahrt (nachts)", "kind": "betreten", "objs": ["Person"], "zone": "Einfahrt", "alert": "push", "color": "rot",
+     "zeit": {"von": "22:00", "bis": "06:00", "tage": []}, "on": False},
+    {"name": "Herumlungern", "kind": "verweilen", "objs": ["Person"], "sek": 60, "alert": "hud", "color": "orange", "on": False},
+    {"name": "Gegenstand zurückgelassen", "kind": "zurueckgelassen", "objs": [], "sek": 60, "alert": "hud", "color": "orange", "on": False},
+    {"name": "Gegenstand entfernt", "kind": "entfernt", "objs": [], "sek": 20, "alert": "hud", "color": "orange", "on": False},
+    {"name": "Sturz", "kind": "sturz", "objs": ["Person"], "sek": 3, "alert": "push", "color": "rot", "on": True},
+    {"name": "Warteschlange", "kind": "anzahl", "objs": ["Person"], "anzahl": 5, "sek": 20, "alert": "hud", "color": "gelb", "on": False},
+    {"name": "Fremdes Kennzeichen", "kind": "kennzeichen", "liste": "unbekannt", "alert": "hud", "color": "orange", "on": False},
+    {"name": "Gesperrtes Kennzeichen", "kind": "kennzeichen", "liste": "schwarz", "alert": "push", "color": "rot", "on": False},
+    {"name": "Ohne Helm oder Warnweste", "kind": "psa", "objs": ["Person"], "psa": "beide", "zone": "", "alert": "hud", "color": "rot", "on": False},
+    {"name": "Unbekanntes Gesicht", "kind": "gesicht", "person": "unbekannt", "alert": "hud", "color": "orange", "on": False},
+    {"name": "Plötzlich laut", "kind": "laut", "db": 20, "alert": "hud", "color": "orange", "on": False},
+]
+
+
+def _vx_hhmm(v) -> str:
+    m = _re.fullmatch(r"(\d{1,2})(?::(\d{2}))?", str(v or "").strip())
+    if not m or int(m.group(1)) > 23 or int(m.group(2) or 0) > 59:
+        return ""
+    return f"{int(m.group(1)):02d}:{int(m.group(2) or 0):02d}"
+
+
+def _vx_rule_clean(r: dict) -> dict | None:
+    if not isinstance(r, dict) or r.get("kind") not in VX_KINDS:
+        return None
+    name = _clean_name(r.get("name")) or VX_KINDS[r["kind"]].split(" (")[0]
+    objs = [o for o in (_clean_name(x) for x in (r.get("objs") or [])[:12]) if o]
+
+    def num(k, lo, hi, d):
+        try:
+            return max(lo, min(hi, int(float(r.get(k) if r.get(k) not in (None, "") else d))))
+        except (TypeError, ValueError):
+            return d
+    z = r.get("zeit") if isinstance(r.get("zeit"), dict) else {}
+    zeit = {"von": _vx_hhmm(z.get("von")), "bis": _vx_hhmm(z.get("bis")), "tage": sorted({int(t) for t in (z.get("tage") or []) if str(t).isdigit() and 0 <= int(t) <= 6})}
+    svc, ent = str(r.get("ha_service") or "").strip(), str(r.get("ha_entity") or "").strip()
+    rid = str(r.get("id") or "")
+    if not _re.fullmatch(r"[a-z0-9]{4,16}", rid):
+        rid = _secrets.token_hex(4)
+    return {"id": rid, "name": name, "kind": r["kind"], "on": r.get("on") is not False, "objs": objs, "zone": _clean_name(r.get("zone")),
+            "dir": r.get("dir") if r.get("dir") in VX_DIRS else "", "sek": num("sek", 0, 3600, 0), "anzahl": num("anzahl", 1, 500, 3),
+            "liste": r.get("liste") if r.get("liste") in ("alle", "weiss", "schwarz", "unbekannt") else "alle",
+            "person": _clean_name(r.get("person")) or "alle", "psa": r.get("psa") if r.get("psa") in ("helm", "weste", "beide") else "beide",
+            "db": num("db", 3, 60, 20), "cams": [_clean_name(c, 64) for c in (r.get("cams") or [])[:32] if _clean_name(c, 64)],
+            "zeit": zeit if zeit["von"] and zeit["bis"] or zeit["tage"] else {"von": "", "bis": "", "tage": []},
+            "alert": r.get("alert") if r.get("alert") in ACT_ALERTS else "hud", "cooldown": num("cooldown", 1, 1440, 5),
+            "color": r.get("color") if r.get("color") in ACT_COLORS else "orange", "sprache": " ".join(str(r.get("sprache") or "").split())[:200],
+            "ha_service": svc if _re.fullmatch(r"[a-z_]+\.[a-z_]+", svc) else "", "ha_entity": ent if _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", ent) else ""}
+
+
+def _vx_rules() -> list[dict]:
+    v = _kv_get("vision_erules", None)
+    if not isinstance(v, list):
+        v = [x for x in (_vx_rule_clean(r) for r in VX_DEFAULT_RULES) if x]
+        _kv_set("vision_erules", v)
+    return v
+
+
+def _vx_time_ok(zeit: dict | None, now: _dt.datetime | None = None) -> bool:
+    """Gilt die Regel jetzt? zeit = {von, bis, tage:[0=Mo..6=So]}; über Mitternacht (22:00-06:00) geht auch."""
+    if not zeit:
+        return True
+    now = now or _dt.datetime.now(_tz())
+    if zeit.get("tage") and now.weekday() not in zeit["tage"]:
+        return False
+    a, b = zeit.get("von") or "", zeit.get("bis") or ""
+    if not a or not b:
+        return True
+    t = now.strftime("%H:%M")
+    return a <= t < b if a <= b else (t >= a or t < b)
+
+
+@app.get("/j/vision/erules")
+async def vision_erules_get():
+    return JSONResponse({"rules": _vx_rules(), "kinds": VX_KINDS}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/erules")
+async def vision_erules_set(request: Request):
+    body = await request.json()
+    if body.get("reset"):
+        _kv_set("vision_erules", None)
+        return JSONResponse({"ok": True, "rules": _vx_rules()})
+    raw = body.get("rules")
+    if not isinstance(raw, list):
+        return JSONResponse({"detail": "Regeln fehlen"}, status_code=400)
+    rules, seen = [], set()
+    for r in raw[:VX_MAX_RULES]:
+        c = _vx_rule_clean(r)
+        if c and c["id"] not in seen:
+            seen.add(c["id"])
+            rules.append(c)
+    _kv_set("vision_erules", rules)
+    emit("vision-rules", {})
+    return JSONResponse({"ok": True, "rules": rules})
+
+
+_vx_last_ha: dict[str, float] = {}
+
+
+async def vx_rule_action(rule: dict, cam_key: str) -> str:
+    """Spotlight, Sirene, Licht … über Home Assistant schalten (z. B. light.turn_on + light.garten)."""
+    if not rule or not rule.get("ha_service") or not rule.get("ha_entity"):
+        return ""
+    key = rule["id"] + "|" + cam_key
+    if time.time() - _vx_last_ha.get(key, 0) < max(30, rule.get("cooldown", 5) * 60 / 4):
+        return ""
+    _vx_last_ha[key] = time.time()
+    dom, svc = rule["ha_service"].split(".", 1)
+    try:
+        await ha_req("POST", f"services/{dom}/{svc}", {"entity_id": rule["ha_entity"]})
+        return f"{rule['ha_service']} {rule['ha_entity']}"
+    except Exception as exc:  # noqa: BLE001
+        return f"Home Assistant: {exc}"[:200]
+
+
+# ---------------- Aufnahmen (Bild + Merkmale je Ereignis) und Suche ----------------
+VX_REC_DIR = DATA_DIR / "vision" / "rec"
+_vx_rec_ready = False
+_vx_desc_sem: asyncio.Semaphore | None = None
+_vx_desc_pending = 0
+
+
+def _vx_rec_db() -> None:
+    global _vx_rec_ready
+    if not _vx_rec_ready:
+        _q("CREATE TABLE IF NOT EXISTS vision_rec (id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, cam TEXT, cam_name TEXT, name TEXT, kind TEXT, "
+           "objs TEXT, meta TEXT, descr TEXT, file TEXT)")
+        _vx_rec_ready = True
+
+
+def _vx_meta_clean(m) -> dict:
+    out = {}
+    if isinstance(m, dict):
+        for k, v in list(m.items())[:16]:
+            k = _re.sub(r"[^a-z_]", "", str(k).lower())[:20]
+            if not k:
+                continue
+            if isinstance(v, (list, tuple)):
+                v = ", ".join(_clean_name(x, 40) for x in v[:8])
+            elif isinstance(v, bool):
+                v = "ja" if v else "nein"
+            out[k] = _clean_name(v, 120)
+    return out
+
+
+def vx_rec_save(e: dict, image: str) -> int | None:
+    """Ereignisbild speichern (wenn Aufnahmen an sind). image = data:image/jpeg;base64,…"""
+    o = _vx_opts()
+    if not o.get("rec"):
+        return None
+    m = _re.match(r"^data:image/(?:jpeg|png|webp);base64,(.+)$", image or "", _re.S)
+    raw = base64.b64decode(m.group(1)) if m and len(image) < 1_500_000 else b""
+    _vx_rec_db()
+    fname = ""
+    if raw:
+        VX_REC_DIR.mkdir(parents=True, exist_ok=True)
+        fname = f"{int(e['t'] * 1000)}_{_re.sub(r'[^a-zA-Z0-9]', '', e.get('cam', ''))[:16] or 'cam'}.jpg"
+        (VX_REC_DIR / fname).write_bytes(raw)
+    rid = _q("INSERT INTO vision_rec(t, cam, cam_name, name, kind, objs, meta, descr, file) VALUES(?,?,?,?,?,?,?,?,?)",
+             (e["t"], e.get("cam", ""), e.get("cam_name", ""), e.get("name", ""), e.get("kind", "taetigkeit"),
+              ", ".join(e.get("objs") or []), _json.dumps(e.get("meta") or {}, ensure_ascii=False), "", fname))
+    # Alte Aufnahmen aufräumen (Aufbewahrung in Tagen, höchstens 5000)
+    try:
+        cut = time.time() - o.get("rec_days", 14) * 86400
+        old = _q("SELECT id, file FROM vision_rec WHERE t < ? OR id <= (SELECT MAX(id) FROM vision_rec) - 5000", (cut,))
+        for r in old:
+            if r["file"]:
+                (VX_REC_DIR / r["file"]).unlink(missing_ok=True)
+        if old:
+            _q("DELETE FROM vision_rec WHERE t < ? OR id <= (SELECT MAX(id) FROM vision_rec) - 5000", (cut,))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Aufnahmen aufräumen: {exc}", flush=True)
+    if raw and o.get("ki_desc") and rid:
+        global _vx_desc_pending
+        if _vx_desc_pending < 30:
+            _vx_desc_pending += 1
+            asyncio.get_running_loop().create_task(_vx_describe(rid, raw))
+    return rid
+
+
+_VX_DESC_PROMPT = ("Beschreibe dieses Überwachungsbild in EINEM kurzen deutschen Satz für eine spätere Suche: Personen (Kleidung, Farben, "
+                   "was sie tun), Fahrzeuge (Art, Farbe, Marke), Tiere, Pakete, lesbarer Text. Nur was sicher zu sehen ist. Keine Einleitung.")
+
+
+async def _vx_describe(rid: int, raw: bytes) -> None:
+    """Im Hintergrund: Bild-Modell (nur lokal, kostet nichts) schreibt eine Beschreibung für die Suche."""
+    global _vx_desc_sem, _vx_desc_pending
+    if _vx_desc_sem is None:
+        _vx_desc_sem = asyncio.Semaphore(1)
+    try:
+        async with _vx_desc_sem:
+            if not await _vision_model():
+                return
+            txt, _how = await vision_describe(raw, "image/jpeg", _VX_DESC_PROMPT, max_tokens=200, local_only=True)
+            if txt:
+                _q("UPDATE vision_rec SET descr=? WHERE id=?", (" ".join(_strip_think(txt).split())[:400], rid))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Aufnahme beschreiben: {exc}", flush=True)
+    finally:
+        _vx_desc_pending -= 1
+
+
+_VX_STOP = set("ein eine einen einem einer der die das den dem des mit und oder am im in an auf zu zum zur zeig zeige mir mich alle alles wo wann war "
+               "ist sind wurde suche such finde nach aufnahme aufnahmen bild bilder kamera kameras von vom bei hat haben gibt es was wer welche welcher "
+               "welches irgendwo jemand etwas mal bitte jarvis da dort".split())
+_VX_COLORS = {"rot", "blau", "gruen", "gelb", "schwarz", "weiss", "grau", "orange", "lila", "violett", "rosa", "pink", "braun", "beige", "silber", "gold", "tuerkis"}
+
+
+def _vx_stem(w: str) -> str:
+    w = _norm_de(w.lower())
+    for suf in ("ern", "en", "er", "es", "em", "e", "s", "n"):
+        if len(w) > 4 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
+def vx_search(q: str, hours: float = 0, cam: str = "", limit: int = 60) -> list[dict]:
+    """Aufnahmen durchsuchen: Wörter (rotes Auto, Paket, Kennzeichen, Person mit Helm …) + Zeitwörter (heute, gestern)."""
+    _vx_rec_db()
+    words = _re.findall(r"[\wäöüß]+", (q or "").lower())
+    now = _dt.datetime.now(_tz())
+    t0, t1 = 0.0, time.time() + 60
+    day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if "heute" in words:
+        t0 = day0.timestamp()
+    elif "vorgestern" in words:
+        t0, t1 = (day0 - _dt.timedelta(days=2)).timestamp(), (day0 - _dt.timedelta(days=1)).timestamp()
+    elif "gestern" in words:
+        t0, t1 = (day0 - _dt.timedelta(days=1)).timestamp(), day0.timestamp()
+    elif "woche" in words:
+        t0 = time.time() - 7 * 86400
+    if hours:
+        t0 = max(t0, time.time() - hours * 3600)
+    toks = [_vx_stem(w) for w in words if w not in _VX_STOP and w not in ("heute", "gestern", "vorgestern", "woche", "letzte", "letzten", "diese")]
+    sql, args = "SELECT * FROM vision_rec WHERE t >= ? AND t < ?", [t0, t1]
+    if cam:
+        sql += " AND (cam = ? OR cam_name LIKE ?)"
+        args += [cam, f"%{cam}%"]
+    rows = _q(sql + " ORDER BY t DESC LIMIT 3000", tuple(args))
+    out = []
+    for r in rows:
+        meta = {}
+        try:
+            meta = _json.loads(r["meta"] or "{}")
+        except Exception:  # noqa: BLE001
+            pass
+        extra = (" oberteil jacke pullover shirt hemd kleidung" if meta.get("oben") else "") + (" hose rock kleidung" if meta.get("unten") else "")
+        hay_words = {_vx_stem(w) for w in _re.findall(r"[\wäöüß]+", " ".join([r["name"] or "", VX_KINDS.get(r["kind"] or "", r["kind"] or ""), r["cam_name"] or "",
+                                                                           r["objs"] or "", " ".join(map(str, meta.values())), r["descr"] or "", extra]).lower())}
+        hay_txt = " ".join(hay_words)
+        ok = all(t in hay_words or any(h.startswith(t) or (len(h) > 3 and t.startswith(h)) for h in hay_words) or (len(t) > 5 and t in hay_txt) for t in toks)
+        if ok:
+            out.append({"id": r["id"], "t": r["t"], "cam": r["cam"], "cam_name": r["cam_name"], "name": r["name"], "kind": r["kind"], "objs": r["objs"],
+                        "meta": meta, "descr": r["descr"], "img": f"/j/vision/rec/{r['file']}" if r["file"] else ""})
+            if len(out) >= limit:
+                break
+    return out
+
+
+@app.get("/j/vision/search")
+async def vision_search(q: str = "", stunden: float = 0, kamera: str = "", limit: int = 60):
+    return JSONResponse({"hits": vx_search(q, stunden, kamera, max(1, min(200, limit)))}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/vision/rec/{fname}")
+async def vision_rec_file(fname: str):
+    if not _re.fullmatch(r"\d+_[A-Za-z0-9]{1,16}\.jpg", fname) or not (VX_REC_DIR / fname).exists():
+        return JSONResponse({"detail": "nicht gefunden"}, status_code=404)
+    return FileResponse(VX_REC_DIR / fname, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.post("/j/vision/rec/clear")
+async def vision_rec_clear():
+    _vx_rec_db()
+    for r in _q("SELECT file FROM vision_rec"):
+        if r["file"]:
+            (VX_REC_DIR / r["file"]).unlink(missing_ok=True)
+    _q("DELETE FROM vision_rec")
+    return JSONResponse({"ok": True})
+
+
+# ---------------- Zählen + Heatmap ----------------
+VX_HEAT_W, VX_HEAT_H = 32, 18
+
+
+def _vx_stats() -> dict:
+    v = _kv_get("vision_stats", {})
+    return v if isinstance(v, dict) else {}
+
+
+@app.post("/j/vision/stats")
+async def vision_stats_add(request: Request):
+    """Zuwachs einer Quelle: {cam, cam_name, seen:{Klasse:n}, max:{Klasse:n}, lines:{Linie:{ab,ba}}, heat:[32*18]}"""
+    b = await request.json()
+    cam = _clean_name(b.get("cam"), 64)
+    if not cam:
+        return JSONResponse({"detail": "Kamera fehlt"}, status_code=400)
+    day = _dt.datetime.now(_tz()).strftime("%Y-%m-%d")
+    st = _vx_stats()
+    c = st.setdefault(cam, {"days": {}, "lines": {}, "heat": [0.0] * (VX_HEAT_W * VX_HEAT_H)})
+    c["name"] = _clean_name(b.get("cam_name")) or c.get("name") or cam
+    d = c["days"].setdefault(day, {})
+    for k, n in list((b.get("seen") or {}).items())[:40]:
+        k = _clean_name(k)
+        if k and isinstance(n, (int, float)) and 0 < n < 10000:
+            d.setdefault(k, {"n": 0, "max": 0})["n"] += int(n)
+    for k, n in list((b.get("max") or {}).items())[:40]:
+        k = _clean_name(k)
+        if k and isinstance(n, (int, float)) and 0 < n < 10000:
+            e = d.setdefault(k, {"n": 0, "max": 0})
+            e["max"] = max(e["max"], int(n))
+    ld = c["lines"].setdefault(day, {})
+    for ln, v in list((b.get("lines") or {}).items())[:20]:
+        ln = _clean_name(ln)
+        if ln and isinstance(v, dict):
+            e = ld.setdefault(ln, {"ab": 0, "ba": 0})
+            for k in ("ab", "ba"):
+                if isinstance(v.get(k), (int, float)) and 0 <= v[k] < 10000:
+                    e[k] += int(v[k])
+    heat = b.get("heat")
+    if isinstance(heat, list) and len(heat) == VX_HEAT_W * VX_HEAT_H:
+        h = c.get("heat") or [0.0] * len(heat)
+        c["heat"] = [round(a * 0.998 + (float(x) if isinstance(x, (int, float)) and 0 <= x < 1e6 else 0), 2) for a, x in zip(h, heat)]
+    for key in ("days", "lines"):
+        for old in sorted(c[key])[:-90]:
+            c[key].pop(old, None)
+    _kv_set("vision_stats", st)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/vision/stats")
+async def vision_stats_get(cam: str = "", tage: int = 7):
+    st = _vx_stats()
+    keys = [cam] if cam else list(st)
+    out = {}
+    for k in keys:
+        c = st.get(k)
+        if not c:
+            continue
+        days = sorted(c.get("days", {}))[-max(1, min(90, tage)):]
+        out[k] = {"name": c.get("name", k), "days": {d: c["days"][d] for d in days},
+                  "lines": {d: c.get("lines", {}).get(d, {}) for d in days if c.get("lines", {}).get(d)},
+                  "heat": c.get("heat") or [], "hw": [VX_HEAT_W, VX_HEAT_H]}
+    return JSONResponse({"stats": out}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/stats/reset")
+async def vision_stats_reset(request: Request):
+    cam = _clean_name((await request.json()).get("cam"), 64)
+    st = _vx_stats()
+    if cam:
+        st.pop(cam, None)
+    else:
+        st = {}
+    _kv_set("vision_stats", st)
+    return JSONResponse({"ok": True})
+
+
+def vx_counts_say(cam: str = "", obj: str = "", day: str = "") -> dict:
+    """Zählung für Sprache: wie viele Personen/Autos heute (je Kamera, je Linie rein/raus)."""
+    st = _vx_stats()
+    day = day or _dt.datetime.now(_tz()).strftime("%Y-%m-%d")
+    res, lines = {}, {}
+    cn = _pc_norm(cam)
+    for k, c in st.items():
+        if cn and cn not in _pc_norm(c.get("name", k)):
+            continue
+        for cls, v in (c.get("days", {}).get(day) or {}).items():
+            if obj and _pc_norm(obj)[:4] not in _pc_norm(cls):
+                continue
+            res[cls] = res.get(cls, 0) + v.get("n", 0)
+        for ln, v in (c.get("lines", {}).get(day) or {}).items():
+            lines[f"{c.get('name', k)}: {ln}"] = v
+    return {"tag": day, "gezaehlt": res, "linien": {k: f"{v.get('ab', 0)} hinein (A→B), {v.get('ba', 0)} hinaus (B→A)" for k, v in lines.items()}}
+
+
+# ---------------- Kennzeichen-Listen ----------------
+def _vx_plate_norm(p: str) -> str:
+    return _re.sub(r"[^A-Z0-9ÄÖÜ]", "", str(p or "").upper())
+
+
+def _vx_plates() -> dict:
+    v = _kv_get("vision_plates", {}) or {}
+    return {"weiss": v.get("weiss") or [], "schwarz": v.get("schwarz") or [], "log": v.get("log") or []}
+
+
+def _vx_lev(a: str, b: str) -> int:
+    if abs(len(a) - len(b)) > 1:
+        return 9
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def vx_plate_check(plate: str) -> dict:
+    """In welcher Liste steht das Kennzeichen? Ein falsch gelesenes Zeichen ist erlaubt."""
+    n = _vx_plate_norm(plate)
+    pl = _vx_plates()
+    for lst in ("schwarz", "weiss"):
+        for e in pl[lst]:
+            en = _vx_plate_norm(e.get("p"))
+            if n and en and (n == en or (len(n) >= 5 and _vx_lev(n, en) <= 1)):
+                return {"liste": lst, "name": e.get("name", ""), "eintrag": e.get("p")}
+    return {"liste": "unbekannt" if n else "", "name": ""}
+
+
+@app.get("/j/vision/plates")
+async def vision_plates_get():
+    return JSONResponse(_vx_plates(), headers={"Cache-Control": "no-store"})
+
+
+def vx_plates_edit(aktion: str, kennzeichen: str = "", liste: str = "", name: str = "") -> dict:
+    pl = _vx_plates()
+    akt = _pc_norm(aktion)
+    p = " ".join(str(kennzeichen or "").upper().split())[:15]
+    if akt in ("liste", "zeigen", ""):
+        return {"erlaubt": [f"{e['p']}" + (f" ({e['name']})" if e.get("name") else "") for e in pl["weiss"]],
+                "gesperrt": [f"{e['p']}" + (f" ({e['name']})" if e.get("name") else "") for e in pl["schwarz"]],
+                "zuletzt": [f"{_nf_ago(e['t'])} {e['p']} ({e.get('cam', '')})" for e in pl["log"][-10:]]}
+    if not _vx_plate_norm(p):
+        return {"fehler": "Kennzeichen fehlt"}
+    for k in ("weiss", "schwarz"):
+        pl[k] = [e for e in pl[k] if _vx_plate_norm(e.get("p")) != _vx_plate_norm(p)]
+    if akt.startswith(("erlaub", "weiss", "bekannt", "freigeb")) or liste == "weiss":
+        pl["weiss"].append({"p": p, "name": _clean_name(name)})
+    elif akt.startswith(("sperr", "schwarz", "verbiet", "warn")) or liste == "schwarz":
+        pl["schwarz"].append({"p": p, "name": _clean_name(name)})
+    elif not akt.startswith(("entfern", "losch", "weg")):
+        return {"fehler": "aktion: liste, erlauben, sperren, entfernen"}
+    pl["weiss"], pl["schwarz"] = pl["weiss"][:300], pl["schwarz"][:300]
+    _kv_set("vision_plates", pl)
+    if name and not akt.startswith(("entfern", "losch", "weg")):
+        try:
+            fact_add(f"Das Auto mit dem Kennzeichen {p} gehört {name}.", "fakt", source="Kamera")
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True, "kennzeichen": p, "aktion": aktion}
+
+
+@app.post("/j/vision/plates")
+async def vision_plates_set(request: Request):
+    b = await request.json()
+    r = vx_plates_edit(str(b.get("aktion") or ""), str(b.get("kennzeichen") or ""), str(b.get("liste") or ""), str(b.get("name") or ""))
+    return JSONResponse(r, status_code=400 if r.get("fehler") else 200)
+
+
+# ---------------- Lesen: Text (OCR), Kennzeichen, Merkmale ----------------
+_VX_READ_PROMPTS = {
+    "text": ("Lies ALLEN gut lesbaren Text in diesem Bild (Schilder, Verpackungen, Bildschirme, Zettel, Aufschriften). Gib den Text genau so wieder, "
+             "wie er dasteht, Zeile für Zeile. Erfinde nichts. Antworte NUR mit JSON: {\"text\":\"…\",\"wo\":\"kurz, wo der Text steht\"}. "
+             "Ist kein Text lesbar: {\"text\":\"\"}"),
+    "kennzeichen": ("Das Bild zeigt ein Fahrzeug. Lies das Kfz-Kennzeichen genau ab (z. B. \"M AB 1234\" oder \"B XY 99E\"). Erfinde nichts; "
+                    "ist es nicht sicher lesbar, gib einen leeren Text. Antworte NUR mit JSON: {\"kennzeichen\":\"…\",\"land\":\"D\",\"sicher\":0.0,"
+                    "\"fahrzeug\":\"Art, Farbe, Marke\"}"),
+    "merkmale": ("Beschreibe die Person oder das Fahrzeug in der Bildmitte für eine Überwachungs-Suche. Antworte NUR mit JSON: "
+                 "{\"art\":\"person|fahrzeug|tier|sonstiges\",\"oben\":\"Farbe und Art der Oberbekleidung\",\"unten\":\"Farbe und Art der Hose/des Rocks\","
+                 "\"farben\":[\"…\"],\"kleidung\":\"kurz\",\"helm\":true|false|null,\"warnweste\":true|false|null,\"maske\":true|false|null,"
+                 "\"tasche\":\"…\",\"marke\":\"Logo/Marke falls lesbar\",\"fahrzeugtyp\":\"…\",\"beschreibung\":\"ein kurzer Satz\"}. "
+                 "Unsicheres = null oder leer. Erfinde nichts."),
+}
+
+
+def _vx_json(txt: str) -> dict:
+    j = _re.search(r"\{.*\}", txt or "", _re.S)
+    if j:
+        try:
+            d = _json.loads(j.group(0))
+            return d if isinstance(d, dict) else {}
+        except Exception:  # noqa: BLE001
+            return {}
+    return {}
+
+
+async def vx_read(raw: bytes, mime: str, mode: str, cam_name: str = "") -> dict:
+    mode = mode if mode in _VX_READ_PROMPTS else "text"
+    txt, how = await vision_describe(raw, mime, _VX_READ_PROMPTS[mode], max_tokens=700, local_only=_vx_local())
+    if not txt:
+        return {"fehler": "Kein Bild-Modell erreichbar" + (" (nur lokal erlaubt)" if _vx_local() else "")}
+    d = _vx_json(txt)
+    if mode == "text":
+        return {"ok": True, "how": how, "text": str(d.get("text") if d else _strip_think(txt))[:2000].strip(), "wo": _clean_name(d.get("wo"), 120) if d else ""}
+    if mode == "kennzeichen":
+        p = " ".join(str(d.get("kennzeichen") or "").upper().split())[:15]
+        try:
+            sure = max(0.0, min(1.0, float(d.get("sicher") or 0.6)))
+        except (TypeError, ValueError):
+            sure = 0.6
+        res = {"ok": True, "how": how, "kennzeichen": p if len(_vx_plate_norm(p)) >= 3 else "", "sicher": sure,
+               "fahrzeug": _clean_name(d.get("fahrzeug"), 80)}
+        if res["kennzeichen"]:
+            res.update(vx_plate_check(p))
+            pl = _vx_plates()
+            pl["log"] = (pl["log"] + [{"t": time.time(), "p": p, "cam": cam_name, "liste": res.get("liste", "")}])[-200:]
+            _kv_set("vision_plates", pl)
+        return res
+    out = {"ok": True, "how": how}
+    for k in ("art", "oben", "unten", "kleidung", "tasche", "marke", "fahrzeugtyp", "beschreibung"):
+        if d.get(k):
+            out[k] = _clean_name(d.get(k), 120)
+    out["farben"] = [_clean_name(x, 20) for x in (d.get("farben") or [])[:5] if _clean_name(x, 20)] if isinstance(d.get("farben"), list) else []
+    for k in ("helm", "warnweste", "maske"):
+        out[k] = d.get(k) if isinstance(d.get(k), bool) else None
+    return out
+
+
+@app.post("/j/vision/read")
+async def vision_read(request: Request):
+    """{image:'data:image/jpeg;base64,…', mode:'text'|'kennzeichen'|'merkmale', cam_name}"""
+    b = await request.json()
+    img = str(b.get("image") or "")
+    m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
+    if not m or len(img) > 6_000_000:
+        return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
+    r = await vx_read(base64.b64decode(m.group(2)), m.group(1), str(b.get("mode") or "text"), _clean_name(b.get("cam_name")))
+    if r.get("fehler"):
+        return JSONResponse({"detail": r["fehler"]}, status_code=502)
+    return JSONResponse(r)
+
+
+# ---------------- Gesichter (nur eigene Personen, mit Einwilligung) ----------------
+def _vx_faces() -> list[dict]:
+    v = _kv_get("vision_faces", [])
+    return v if isinstance(v, list) else []
+
+
+@app.get("/j/vision/faces")
+async def vision_faces_get():
+    return JSONResponse({"faces": [{"name": f.get("name"), "shots": len(f.get("vecs") or []), "vecs": f.get("vecs") or []} for f in _vx_faces()]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/faces")
+async def vision_faces_learn(request: Request):
+    """Gesicht anlernen: {name, vecs:[[…]]} (Merkmals-Vektoren aus dem Browser) oder {forget:name}."""
+    b = await request.json()
+    faces = _vx_faces()
+    if b.get("forget"):
+        n = _pc_norm(b["forget"])
+        _kv_set("vision_faces", [f for f in faces if _pc_norm(f.get("name")) != n])
+        return JSONResponse({"ok": True})
+    name, vecs = _clean_name(b.get("name")), _vision_vecs(b.get("vecs"))
+    if not name or not vecs:
+        return JSONResponse({"detail": "Name oder Bild fehlt"}, status_code=400)
+    f = next((x for x in faces if _pc_norm(x.get("name")) == _pc_norm(name)), None)
+    if f:
+        f["vecs"] = (f.get("vecs") or [])[-(16 - len(vecs)):] + vecs if len(vecs) < 16 else vecs[:16]
+    else:
+        if len(faces) >= 30:
+            return JSONResponse({"detail": "Höchstens 30 Personen"}, status_code=400)
+        faces.append({"name": name, "vecs": vecs})
+        try:
+            fact_add(f"Jarvis erkennt {name} an der Kamera am Gesicht.", "fakt", source="Kamera")
+        except Exception:  # noqa: BLE001
+            pass
+    _kv_set("vision_faces", faces)
+    return JSONResponse({"ok": True, "name": name, "shots": len((f or faces[-1]).get("vecs") or [])})
 
 
 # =====================================================================
@@ -24768,7 +25813,7 @@ async def nf_cam_look(name: str, frage: str, dev: str) -> dict:
     if not raw:
         return {"fehler": f"Kamera „{cam.get('name')}“: {err}"}
     txt, how = await vision_describe(raw, mime, _NF_CAM_PROMPT.format(name=cam.get("name", ""), frage=f" Achte besonders auf: {frage}" if frage else ""),
-                                     max_tokens=400)
+                                     max_tokens=400, local_only=_vx_local())
     if not txt:
         return {"fehler": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)."}
     return {"kamera": cam.get("name"), "beschreibung": _strip_think(txt).strip()[:800], "modell": how}
@@ -24901,7 +25946,7 @@ def nf_objects(aktion: str, name: str = "", neu: str = "") -> dict:
 @_tool("kameras", "Eigene Kameras auflisten, dazu angelernte Objekte und Tätigkeits-Regeln (ohne Fenster)", {}, "lesen", group="Kamera")
 async def _t_kameras(a, ctx):
     cams = await _cams_all()
-    kinds = {"ha": "Home Assistant", "rtsp": "RTSP"}
+    kinds = {"ha": "Home Assistant", "rtsp": "RTSP", "stream": "Videostream aus Link"}
     return {"kameras": [f"{c.get('name')} ({kinds.get(c.get('kind'), 'Bild-Adresse')})" for c in cams],
             "objekte": [o.get("name") for o in _vision_objects()], "regeln": [r["name"] for r in _act_rules() if r.get("on", True)]}
 
@@ -24946,6 +25991,213 @@ TOOLS["taetigkeiten_leeren"]["ask"] = lambda a: "das Protokoll der erkannten Tä
        {"aktion": ("text", True, ""), "name": ("text", False, ""), "neu": ("text", False, "")}, "normal", group="Kamera")
 async def _t_kamera_objekte(a, ctx):
     return nf_objects(a["aktion"], a.get("name", ""), a.get("neu", ""))
+
+
+
+# ---------------- Kamera-Analyse per Sprache (ohne Fenster) ----------------
+def _vx_rule_say(r: dict) -> str:
+    bits = [VX_KINDS.get(r["kind"], r["kind"])]
+    if r.get("objs"):
+        bits.append("/".join(r["objs"]))
+    if r.get("zone"):
+        bits.append(("Linie " if r["kind"] == "linie" else "Bereich ") + r["zone"])
+    if r.get("sek"):
+        bits.append(f"ab {r['sek']} s")
+    if r["kind"] == "anzahl":
+        bits.append(f"ab {r['anzahl']}")
+    z = r.get("zeit") or {}
+    if z.get("von"):
+        bits.append(f"{z['von']}–{z['bis']} Uhr")
+    if r.get("ha_service"):
+        bits.append(f"schaltet {r['ha_entity']}")
+    if r.get("sprache"):
+        bits.append("spricht eine Warnung")
+    return f"{r['name']} ({'an' if r.get('on', True) else 'aus'}, " + {"push": "meldet aufs Handy", "hud": "meldet im HUD", "aus": "meldet nicht"}.get(r.get("alert"), "") + "): " + ", ".join(bits)
+
+
+def vx_rule_edit(aktion: str, name: str = "", a: dict | None = None) -> dict:
+    a = a or {}
+    rules = _vx_rules()
+    akt = _pc_norm(aktion)
+    if akt in ("liste", "zeigen", "welche", "alle", ""):
+        return {"regeln": [_vx_rule_say(r) for r in rules], "arten": VX_KINDS}
+    if akt in ("neu", "anlegen", "hinzufugen", "erstellen", "aendern", "andern"):
+        if not name:
+            return {"fehler": "Die Regel braucht einen Namen."}
+        old = next((r for r in rules if _pc_norm(r["name"]) == _pc_norm(name)), None)
+        art = _pc_norm(a.get("art") or "").replace(" ", "")
+        kind = next((k for k in VX_KINDS if art and (art.startswith(k[:4]) or k.startswith(art[:4]))), None) or (old or {}).get("kind")
+        if not kind:
+            return {"fehler": "art fehlt: " + ", ".join(VX_KINDS)}
+        new = dict(old or {}, name=name[:40], kind=kind)
+        objs = a.get("objekte")
+        if isinstance(objs, str):
+            objs = [x.strip() for x in _re.split(r",|\bund\b|\boder\b", objs) if x.strip()]
+        if objs:
+            new["objs"] = objs
+        for k_in, k_out in (("bereich", "zone"), ("sekunden", "sek"), ("anzahl", "anzahl"), ("richtung", "dir"), ("liste", "liste"),
+                            ("person", "person"), ("schutz", "psa"), ("dezibel", "db"), ("sprache", "sprache"), ("ha_dienst", "ha_service"),
+                            ("ha_geraet", "ha_entity"), ("farbe", "color"), ("sperrzeit_min", "cooldown")):
+            if a.get(k_in) not in (None, ""):
+                new[k_out] = a[k_in]
+        if a.get("von") or a.get("bis") or a.get("tage"):
+            new["zeit"] = {"von": a.get("von", ""), "bis": a.get("bis", ""), "tage": a.get("tage") or []}
+        mel = _pc_norm(a.get("melden") or "")
+        if mel:
+            new["alert"] = "push" if mel.startswith(("handy", "push", "ja", "an")) else "hud" if mel.startswith("hud") else "aus"
+        if a.get("kameras"):
+            new["cams"] = a["kameras"] if isinstance(a["kameras"], list) else [str(a["kameras"])]
+        new["on"] = True
+        c = _vx_rule_clean(new)
+        if not c:
+            return {"fehler": "Regel unvollständig"}
+        rules = [c if r is old else r for r in rules] if old else rules + [c]
+        _kv_set("vision_erules", rules[:VX_MAX_RULES])
+        emit("vision-rules", {})
+        return {"ok": True, "regel": _vx_rule_say(c), "neu": not old,
+                "hinweis": "Linien und Bereiche werden im Kamerabild eingezeichnet (Kamera-Kachel: Linie / Bereich)." if kind in ("linie", "betreten", "verlassen") and not c["zone"] else ""}
+    r = _nf_pick(name, rules) if name else None
+    if not r:
+        return {"fehler": f"Eine Regel „{name}“ gibt es nicht. Vorhanden: " + ", ".join(x["name"] for x in rules)}
+    if akt in ("loeschen", "losch", "entfernen", "weg"):
+        rules = [x for x in rules if x["id"] != r["id"]]
+    elif akt in ("an", "ein", "einschalten", "aktivieren", "aus", "ausschalten", "deaktivieren"):
+        r["on"] = akt in ("an", "ein", "einschalten", "aktivieren")
+    elif akt in ("melden", "handy", "push"):
+        r["alert"] = "push"
+    elif akt in ("hud", "anzeigen"):
+        r["alert"] = "hud"
+    elif akt in ("nicht melden", "stumm", "ruhig"):
+        r["alert"] = "aus"
+    else:
+        return {"fehler": "aktion: liste, neu, loeschen, an, aus, melden, hud, nicht melden"}
+    _kv_set("vision_erules", rules)
+    emit("vision-rules", {})
+    return {"ok": True, "regel": r["name"], "aktion": aktion}
+
+
+@_tool("kamera_hinzufuegen", "Beliebigen Videostream als Kamera hinzufügen: Jarvis holt aus einem Link (YouTube, Twitch, Webcam-Seite, "
+       ".m3u8, .mp4, MJPEG, RTSP …) selbst nur den Videostream heraus. Danach läuft die Erkennung darauf wie bei jeder Kamera.",
+       {"link": ("text", True, "Der Link"), "name": ("text", False, "Name, sonst der Titel des Videos")}, "normal", group="Kamera")
+async def _t_kamera_hinzufuegen(a, ctx):
+    return await vx_cam_add_link(a["link"], a.get("name", ""))
+
+
+@_tool("kamera_zaehlen", "Wie viele Personen, Autos, Tiere … die Kameras heute (oder an einem Tag) gezählt haben, auch rein/raus an Linien",
+       {"kamera": ("text", False, ""), "objekt": ("text", False, "z. B. Person, Auto"), "tag": ("text", False, "JJJJ-MM-TT, Standard heute")},
+       "lesen", group="Kamera")
+async def _t_kamera_zaehlen(a, ctx):
+    return vx_counts_say(a.get("kamera", ""), a.get("objekt", ""), a.get("tag", ""))
+
+
+@_tool("kamera_suche", "Gespeicherte Kamera-Aufnahmen durchsuchen (Ereignisbilder mit Merkmalen): z. B. 'rotes Auto gestern', 'Paket', "
+       "'Person mit Helm', 'Kennzeichen M AB 123'", {"text": ("text", True, "Suchbegriffe"), "stunden": ("zahl", False, "nur die letzten Stunden"),
+                                                    "kamera": ("text", False, "")}, "lesen", group="Kamera")
+async def _t_kamera_suche(a, ctx):
+    hits = vx_search(a["text"], float(a.get("stunden") or 0), a.get("kamera", ""), 15)
+    return {"treffer": len(hits), "liste": [f"{_nf_ago(h['t'])} {h['cam_name']}: {h['name']}" + (f" – {h['descr']}" if h.get("descr") else "")
+                                             + (f" ({', '.join(f'{k} {v}' for k, v in list(h['meta'].items())[:4])})" if h.get("meta") else "") for h in hits]}
+
+
+@_tool("kamera_regel", "Ereignis-Regeln der Kameras verwalten (ohne Fenster). aktion: liste, neu (auch ändern), loeschen, an, aus, melden, hud, "
+       "nicht melden. art: objekt (Paket/Tier/Fahrzeug erscheint), linie, betreten, verlassen, verweilen (herumlungern), richtung, zurueckgelassen, "
+       "entfernt, anzahl (Warteschlange/Menge), sturz, unfall, psa (Helm/Warnweste fehlt), kennzeichen, gesicht, laut. "
+       "Mit von/bis (Uhrzeit) nur zu bestimmten Zeiten, sprache = Warnung, die Jarvis laut sagt, ha_dienst + ha_geraet = in Home Assistant "
+       "schalten (z. B. light.turn_on + light.garten als Spotlight, siren.turn_on + siren.alarm als Sirene).",
+       {"aktion": ("text", True, ""), "name": ("text", False, ""), "art": ("text", False, ""), "objekte": ("liste", False, "z. B. ['Person'] oder ['Paket']"),
+        "bereich": ("text", False, "Bereich oder Linie (eingezeichnet)"), "sekunden": ("ganz", False, ""), "anzahl": ("ganz", False, ""),
+        "richtung": ("text", False, "a-b, b-a, links, rechts, oben, unten"), "liste": ("text", False, "kennzeichen: alle, weiss, schwarz, unbekannt"),
+        "person": ("text", False, "gesicht: Name, unbekannt oder alle"), "schutz": ("text", False, "psa: helm, weste, beide"),
+        "dezibel": ("ganz", False, "laut: so viel lauter als sonst"), "von": ("text", False, "HH:MM"), "bis": ("text", False, "HH:MM"),
+        "tage": ("liste", False, "0=Mo … 6=So"), "melden": ("text", False, "handy, hud, aus"), "sprache": ("text", False, ""),
+        "ha_dienst": ("text", False, ""), "ha_geraet": ("text", False, ""), "kameras": ("liste", False, ""), "farbe": ("text", False, "")},
+       "normal", group="Kamera")
+async def _t_kamera_regel(a, ctx):
+    return vx_rule_edit(a["aktion"], a.get("name", ""), a)
+
+
+@_tool("kennzeichen", "Kennzeichen-Listen der Kameras (Weiß-/Schwarzliste): aktion liste, erlauben, sperren, entfernen; zeigt auch zuletzt gelesene",
+       {"aktion": ("text", True, ""), "kennzeichen": ("text", False, ""), "name": ("text", False, "wem das Auto gehört")}, "normal", group="Kamera")
+async def _t_kennzeichen(a, ctx):
+    return vx_plates_edit(a["aktion"], a.get("kennzeichen", ""), "", a.get("name", ""))
+
+
+@_tool("kamera_einstellungen", "Einstellungen der Kamera-Analyse: verpixeln (aus, gesichter, personen), nur_lokal (Bilder nie an externe KI), "
+       "aufnehmen (Ereignisbilder speichern), tage (Aufbewahrung), kennzeichen_lesen, gesichter_erkennen. Ohne Angaben: aktuelle Werte.",
+       {"verpixeln": ("text", False, ""), "nur_lokal": ("text", False, "ja/nein"), "aufnehmen": ("text", False, "ja/nein"), "tage": ("ganz", False, ""),
+        "kennzeichen_lesen": ("text", False, "ja/nein"), "gesichter_erkennen": ("text", False, "ja/nein")}, "normal", group="Kamera")
+async def _t_kamera_einstellungen(a, ctx):
+    o = _vx_opts()
+    yes = lambda v: _pc_norm(v).startswith(("ja", "an", "ein", "true", "1"))  # noqa: E731
+    for k_in, k in (("nur_lokal", "local_only"), ("aufnehmen", "rec"), ("kennzeichen_lesen", "anpr"), ("gesichter_erkennen", "faces")):
+        if a.get(k_in) not in (None, ""):
+            o[k] = yes(a[k_in])
+    v = _pc_norm(a.get("verpixeln") or "")
+    if v:
+        o["blur"] = "personen" if v.startswith("person") else "gesichter" if v.startswith(("gesicht", "ja", "an")) else "aus"
+    if a.get("tage"):
+        o["rec_days"] = max(1, min(365, int(a["tage"])))
+    _kv_set("vision_opts", o)
+    emit("vision-opts", {})
+    return {"ok": True, "verpixeln": o["blur"], "nur_lokal": o["local_only"], "aufnehmen": o["rec"], "tage": o["rec_days"],
+            "kennzeichen_lesen": o["anpr"], "gesichter_erkennen": o["faces"]}
+
+
+@_tool("kamera_schwenken", "Schwenkbare Kamera bewegen (ONVIF oder Home Assistant): richtung links, rechts, hoch, runter, heran (zoom), weg",
+       {"kamera": ("text", True, ""), "richtung": ("text", True, ""), "dauer_ms": ("ganz", False, "Standard 500")}, "normal", group="Kamera")
+async def _t_kamera_schwenken(a, ctx):
+    cam = await _nf_cam_find(a["kamera"])
+    if not cam:
+        return {"fehler": f"Eine Kamera „{a['kamera']}“ kenne ich nicht."}
+    d = _pc_norm(a["richtung"])
+    pan = 1 if d.startswith("rech") else -1 if d.startswith("lin") else 0
+    tilt = 1 if d.startswith(("hoch", "oben", "auf")) else -1 if d.startswith(("runt", "unten", "ab")) else 0
+    zoom = 1 if d.startswith(("ran", "her", "zoom", "nah", "gros")) else -1 if d.startswith(("weg", "raus", "klein", "weit")) else 0
+    if not (pan or tilt or zoom):
+        return {"fehler": "richtung: links, rechts, hoch, runter, heran, weg"}
+    if cam.get("ptz") == "onvif" or (cam.get("kind") == "rtsp" and cam.get("ptz") != "ha"):
+        if IS_PC or not _pc_target(ctx.get("dev", "?")):
+            try:
+                return await vx_ptz(cam, pan * .6, tilt * .6, zoom * .6, a.get("dauer_ms") or 500)
+            except Exception as exc:  # noqa: BLE001
+                return {"fehler": str(exc)[:300]}
+        return await pc_call(ctx.get("dev", "?"), "camptz", {"id": cam["id"], "pan": pan * .6, "tilt": tilt * .6, "zoom": zoom * .6, "ms": a.get("dauer_ms") or 500}, timeout=20)
+    try:
+        return await vx_ptz(cam, pan * .6, tilt * .6, zoom * .6, a.get("dauer_ms") or 500)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+
+
+@_tool("kamera_lesen", "Text oder Kennzeichen in einer Kamera lesen (OCR): was = text oder kennzeichen",
+       {"kamera": ("text", True, ""), "was": ("text", False, "text oder kennzeichen")}, "lesen", group="Kamera")
+async def _t_kamera_lesen(a, ctx):
+    cam = await _nf_cam_find(a["kamera"])
+    if not cam:
+        return {"fehler": f"Eine Kamera „{a['kamera']}“ kenne ich nicht."}
+    raw, mime, err = await _nf_cam_image(cam, ctx.get("dev", "?"))
+    if not raw:
+        return {"fehler": f"Kamera „{cam.get('name')}“: {err}"}
+    return await vx_read(raw, mime, "kennzeichen" if _pc_norm(a.get("was") or "").startswith("kenn") else "text", cam.get("name", ""))
+
+
+_vx_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, a: dict):  # noqa: F811 - am PC: Kamera im Heimnetz schwenken
+    if action == "camptz":
+        if _nf_loop is None:
+            return {"fehler": "Jarvis am PC startet noch"}
+
+        async def go():
+            cam = next((c for c in await _cams_all(True) if c.get("id") == a.get("id")), None)
+            if not cam:
+                return {"fehler": "Kamera unbekannt"}
+            try:
+                return await vx_ptz(cam, a.get("pan"), a.get("tilt"), a.get("zoom"), a.get("ms"))
+            except Exception as exc:  # noqa: BLE001
+                return {"fehler": str(exc)[:300]}
+        return asyncio.run_coroutine_threadsafe(go(), _nf_loop).result(20)
+    return _vx_prev_pc_do(action, a)
 
 
 # ---------------- Gedanken (laufende Arbeiten) ----------------
