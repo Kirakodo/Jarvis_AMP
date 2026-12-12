@@ -2385,6 +2385,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>KI-Modell</h3>
     <div class="row"><label for="opt-model">Lokales Modell (Ersatz, wenn keine externe KI antwortet)</label><select id="opt-model"></select></div>
     <p class="hint">Läuft auf dem Server, nicht auf deinen Geräten, und gilt für alle Geräte. Normalerweise antwortet die externe KI (z. B. Claude, Reihenfolge unter Verbindungen). „Server-Standard“ folgt dem Modell, mit dem der Server startet.</p>
+    <div class="upd-box" id="mdl-box">Prüfe …</div>
+    <div id="mdl-acts"></div>
+    <button class="wide-btn" id="btn-mdl-check">Modell auf Updates prüfen</button>
+    <p class="hint">Vor jedem Umstellen testet Jarvis das neue Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Fällt ein Test durch, bleibt das bisherige. Einmal am Tag prüft der Server selbst und meldet Neues. Per Sprache: „Prüfe das Modell auf Updates“, „Aktualisiere das Modell“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wachwort">
@@ -3769,7 +3773,7 @@ $("#btn-reset-layout").onclick = () => { jConfirm("Alle Kacheln zurück an ihren
   const keep = { custom: layout.custom || [], look: layout.look, tcfg: layout.tcfg }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
 
 /* ================= Einstellungen ================= */
-const openDrawer = on => document.body.classList.toggle("drawer-open", on);
+const openDrawer = on => { document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") MDL.load(); };
 $("#btn-settings").onclick = () => openDrawer(true);
 $("#btn-close-settings").onclick = $("#drawer-bg").onclick = () => openDrawer(false);
 document.addEventListener("keydown", e => { if (e.key === "Escape") { openDrawer(false); setEditing(false); if (document.body.classList.contains("lab-open")) openLab(false); } });
@@ -3834,6 +3838,7 @@ async function checkHealth() {
 }
 setInterval(checkHealth, 8000);
 
+let serverMain = "";
 async function loadModels() {
   const sel = $("#opt-model");
   try {
@@ -3843,7 +3848,7 @@ async function loadModels() {
     // Nicht selbst gewaehlt (alte Geraete hatten automatisch das erste Modell gespeichert) -> Server-Standard,
     // damit ein neues Standard-Modell des Servers ueberall von selbst greift.
     if (settings.model && (!settings.modelPicked || !list.includes(settings.model))) { settings.model = ""; settings.modelPicked = false; saveSettings(); }
-    const main = j.main || list[0];
+    const main = j.main || list[0]; serverMain = main;
     sel.innerHTML = `<option value="">Server-Standard (${escapeHtml(main)})</option>` + list.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join(""); sel.value = settings.model || "";
   } catch { sel.innerHTML = `<option>${settings.model || "–"}</option>`; }
 }
@@ -4999,7 +5004,7 @@ async function send(text, opts = {}) {
     if (sys) msgs.unshift({ role: "system", content: sys });
     if (!settings.model && !$("#opt-model").options.length) await loadModels();  // leer = der Jarvis-Server nimmt sein Standard-Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
-      body: JSON.stringify({ model: (settings.model && !/(embed|bge-|minilm|rerank|whisper)/i.test(settings.model)) ? settings.model : undefined, stream: true, messages: msgs }) });
+      body: JSON.stringify({ model: (settings.model && !/(embed|bge-|minilm|rerank|whisper)/i.test(settings.model)) ? settings.model : (serverMain || undefined), stream: true, messages: msgs }) });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300) || ("HTTP " + res.status));
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "", raw = "";
     for (;;) {
@@ -6791,6 +6796,52 @@ new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"
 
 /* ================= Updates ================= */
 let updInfo = null;
+/* Sprachmodell: auf Updates prüfen und aktualisieren (Server testet vor dem Umstellen) */
+const MDL = (() => {
+  const gb = b => (b / 1e9).toFixed(1) + " GB";
+  let timer = null;
+  function show(j) {
+    const box = $("#mdl-box"), acts = $("#mdl-acts"); if (!box || !j) return;
+    const L = [`Aktiv: <b>${escapeHtml(j.modell || "?")}</b>` + (j.bild_modell === j.modell ? " (auch für Bilder)" : "")];
+    const p = j.pruefung, btns = [];
+    if (j.laeuft) L.push(`<span class="warn">${escapeHtml(j.schritt || "läuft")}${j.prozent != null ? " – " + j.prozent + " %" : ""}</span>`);
+    else if (p) {
+      if (p.fehler) L.push(`<span class="warn">${escapeHtml(p.fehler)}</span>`);
+      if (p.update) {
+        L.push(p.update.da ? `<span class="warn">Neue Version von ${escapeHtml(p.modell)} (${gb(p.update.groesse)})</span>` : `${escapeHtml(p.modell)} ist aktuell.`);
+        if (p.update.da) btns.push(`<button class="wide-btn" data-mdl-up="">${escapeHtml(p.modell)} aktualisieren</button>`);
+      }
+      for (const n of p.nachfolger || []) {
+        L.push(`<span class="${n.passt ? "warn" : ""}">Nachfolger <b>${escapeHtml(n.name)}</b>: ${escapeHtml(n.info)}</span>`);
+        if (n.passt) btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(n.name)}">Auf ${escapeHtml(n.name)} umsteigen (mit Test)</button>`);
+      }
+      if (!p.nachfolger?.length && !p.fehler) L.push("Kein neueres Modell in gleicher Größe gefunden.");
+      L.push(`<span style="opacity:.7">Geprüft: ${new Date(p.t * 1000).toLocaleString("de-DE")}</span>`);
+    }
+    const z = j.zuletzt;
+    if (z && !j.laeuft) L.push(`<span style="opacity:.7">Zuletzt: ${escapeHtml(z.meldung || "")}</span>` +
+      (z.test ? "<br>" + z.test.tests.map(t => `${t.ok ? "✓" : "✗"} ${escapeHtml(t.test)} (${escapeHtml(String(t.info || ""))})`).join(" · ") : ""));
+    box.innerHTML = L.join("<br>"); acts.innerHTML = j.laeuft ? "" : btns.join("");
+    clearTimeout(timer); if (j.laeuft) timer = setTimeout(load, 3000);
+  }
+  async function load() { try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-box").textContent = "Nur mit Verbindung zum Server."; } catch {} }
+  async function check() {
+    $("#mdl-box").textContent = "Prüfe die Ollama-Bibliothek …";
+    try { const r = await fetch("/j/model/check", { method: "POST" }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); show(j); }
+    catch (e) { $("#mdl-box").textContent = "Prüfung ging nicht: " + e.message; }
+  }
+  async function up(ziel) {
+    try { const r = await fetch("/j/model/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ziel }) });
+      const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); toast("Modell: läuft im Hintergrund"); show(j); }
+    catch (e) { toast("Modell: " + e.message); }
+  }
+  document.addEventListener("click", e => {
+    if (e.target.closest("#btn-mdl-check")) check();
+    const b = e.target.closest("[data-mdl-up]"); if (b) up(b.dataset.mdlUp);
+  });
+  setTimeout(load, 2500);
+  return { load, check };
+})();
 async function checkUpdates(manual) {
   try {
     const r = await fetch("/update/status" + (manual ? "?force=1" : ""), { cache: "no-store" }); if (!r.ok) throw 0;

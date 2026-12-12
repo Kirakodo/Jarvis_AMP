@@ -1451,6 +1451,8 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 
 **Sprachmodell:** Das Modell läuft immer auf dem Server (Ollama), nie auf dem Handy oder PC. Steht im AMP-Feld noch der alte Standard `qwen3.5:2b`, nimmt Jarvis automatisch `qwen3.5:4b` (behalten: `JARVIS_MODEL_KEEP=1` in `jarvis/data/settings.env`). `qwen3.5` versteht auch Bilder, darum dient es zugleich als Bild-Modell für Fotos und KI-Blick. Im HUD unter **Einstellungen → Alle Geräte → KI-Modell** gilt die Wahl für alle Geräte; „Server-Standard“ folgt dem Modell, mit dem der Server startet.
 
+**Modell-Updates:** Unter **Einstellungen → Alle Geräte → KI-Modell → Modell auf Updates prüfen** (oder „Prüfe das Modell auf Updates“) schaut Jarvis in der Ollama-Bibliothek nach einer neuen Version des Modells und nach Nachfolgern in gleicher Größe (z. B. `qwen3.5:4b` → `qwen3.6:4b`, `qwen4:4b`) und ob sie in RAM und Platte passen. „Aktualisieren“ lädt, testet (Antwort, Rechnen, Werkzeuge, Bild, Tempo) und stellt erst dann um (`JARVIS_MODEL` in `jarvis/data/settings.env`). Fällt ein Test durch, bleibt das bisherige Modell. Der Server prüft einmal am Tag selbst und meldet Neues (Push-Art Updates).
+
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
 ### Geräte rauswerfen oder sperren

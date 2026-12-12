@@ -38825,6 +38825,389 @@ def _fern_learn() -> None:
         print(f"Fernsteuerung lernen: {exc}", flush=True)
 
 
+# ---------------- Sprachmodell: auf Updates pruefen und aktualisieren ----------------
+# Prueft das lokale Ollama-Modell gegen die Ollama-Bibliothek: gleiches Modell neuer (anderer Digest) und
+# Nachfolger in gleicher Groesse (qwen3.5:4b -> qwen3.6:4b, qwen4:4b ...). Aktualisieren = laden, Selbsttest
+# (Chat, Rechnen, Werkzeuge, Bild, Tempo), erst dann umstellen. Faellt ein Test durch, bleibt alles beim Alten.
+import hashlib
+OLLAMA_REG = os.environ.get("JARVIS_OLLAMA_REGISTRY", "https://registry.ollama.ai").rstrip("/")
+_MDL_BACKUP = "-jarvis-vorher"
+_mdl = {"state": "", "step": "", "pct": None, "ziel": "", "t": 0.0}
+_mdl_lock = asyncio.Lock()
+
+
+def _mdl_split(name: str) -> tuple[str, str, str]:
+    n, _, tag = (name or "").strip().partition(":")
+    ns, _, repo = n.rpartition("/")
+    return (ns or "library"), repo, (tag or "latest")
+
+
+def _mdl_main() -> str:
+    return LOCAL_MODEL
+
+
+def _mdl_successors(name: str) -> list[str]:
+    """Mögliche Nachfolger in derselben Größe: qwen3.5:4b -> qwen3.6:4b, qwen3.7:4b, qwen3.8:4b, qwen4:4b."""
+    ns, repo, tag = _mdl_split(name)
+    m = _re.fullmatch(r"([a-z][a-z\-]*?)(\d+)(?:\.(\d+))?([a-z\-]*)", repo)
+    if not m:
+        return []
+    base, maj, mi, rest = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+    out = [f"{base}{maj}.{int(mi) + i}{rest}" for i in (1, 2, 3)] if mi is not None else []
+    out += [f"{base}{maj + 1}{rest}", f"{base}{maj + 1}.5{rest}"]
+    pre = "" if ns == "library" else ns + "/"
+    return [f"{pre}{r}:{tag}" for r in out]
+
+
+async def _mdl_remote(c, name: str) -> dict | None:
+    """Manifest aus der Ollama-Bibliothek: Digest + Größe. None = gibt es nicht."""
+    ns, repo, tag = _mdl_split(name)
+    try:
+        r = await c.get(f"{OLLAMA_REG}/v2/{ns}/{repo}/manifests/{tag}",
+                        headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
+    except httpx.HTTPError:
+        return {"fehler": "Ollama-Bibliothek nicht erreichbar"}
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200:
+        return {"fehler": f"Ollama-Bibliothek: HTTP {r.status_code}"}
+    try:
+        j = r.json()
+    except ValueError:
+        return {"fehler": "Antwort der Ollama-Bibliothek unlesbar"}
+    size = sum(int(x.get("size") or 0) for x in (j.get("layers") or []) + [j.get("config") or {}])
+    dg = (r.headers.get("docker-content-digest") or "").removeprefix("sha256:") or hashlib.sha256(r.content).hexdigest()
+    return {"digest": dg, "size": size}
+
+
+async def _mdl_local() -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as c:
+            r = await c.get(OLLAMA + "/api/tags")
+        return {m["name"]: m for m in r.json().get("models", [])}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _mdl_fit(size: int) -> tuple[bool, str]:
+    """Passt das Modell in RAM und Platte? Ollama braucht grob Dateigröße + 25 % im Arbeitsspeicher."""
+    try:
+        ram = psutil.virtual_memory().total
+        disk = psutil.disk_usage(str(Path(os.environ.get("OLLAMA_MODELS") or DATA_DIR))).free
+    except Exception:  # noqa: BLE001
+        return True, ""
+    gb = lambda b: f"{b / 1e9:.1f} GB"  # noqa: E731
+    if size * 1.25 > ram * 0.8:
+        return False, f"zu groß für den Arbeitsspeicher ({gb(size)}, Server hat {gb(ram)})"
+    if size * 1.1 > disk:
+        return False, f"zu wenig Platz ({gb(size)} nötig, frei {gb(disk)})"
+    return True, f"passt ({gb(size)}, RAM {gb(ram)})"
+
+
+async def model_check(notify: bool = False) -> dict:
+    main, local = _mdl_main(), await _mdl_local()
+    res: dict = {"modell": main, "t": int(time.time()), "update": None, "nachfolger": [], "fehler": ""}
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+        cur = await _mdl_remote(c, main)
+        if cur and cur.get("fehler"):
+            res["fehler"] = cur["fehler"]
+        elif cur:
+            ld = str((local.get(main) or local.get(main + ":latest") or {}).get("digest") or "")
+            fit, why = _mdl_fit(cur["size"])
+            res["update"] = {"da": bool(ld) and ld != cur["digest"], "groesse": cur["size"], "passt": fit, "info": why}
+        cands = _mdl_successors(main)
+        found = await asyncio.gather(*[_mdl_remote(c, n) for n in cands])
+    for n, f in zip(cands, found):
+        if f and not f.get("fehler"):
+            fit, why = _mdl_fit(f["size"])
+            res["nachfolger"].append({"name": n, "groesse": f["size"], "passt": fit, "info": why, "installiert": n in local})
+    _kv_set("model_check", res)
+    if notify:
+        seen = set(_kv_get("model_check_seen", []) or [])
+        neu = [x["name"] for x in res["nachfolger"] if x["passt"] and x["name"] not in seen]
+        if res["update"] and res["update"]["da"] and ("upd:" + main) not in seen:
+            neu.append("upd:" + main)
+        if neu:
+            _kv_set("model_check_seen", sorted(seen | set(neu))[-50:])
+            txt = ", ".join(n.replace("upd:", "neue Version von ") for n in neu)
+            event(f"Sprachmodell: {txt} verfügbar")
+            try:
+                await push(f"Neues Sprachmodell verfügbar: {txt}. Sag „Aktualisiere das Modell“ oder tippe in den Einstellungen unter KI-Modell.",
+                           "Jarvis Modell", kind="update")
+            except Exception:  # noqa: BLE001
+                pass
+    return res
+
+
+def _mdl_png_red() -> bytes:
+    """Kleines rotes Bild (32x32) für den Bild-Test, ohne Zusatzpakete."""
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + b"\xdc\x14\x14" * 32 for _ in range(32))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)  # noqa: E731
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 32, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+async def model_selftest(model: str, vision: bool) -> dict:
+    """Prüft ein Modell, bevor Jarvis es nimmt. Pflicht: Antwort, Rechnen, Werkzeuge (und Bild, wenn es Bild-Modell ist)."""
+    tests: list[dict] = []
+
+    async def chat(msgs, **kw) -> dict:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=300.0)) as c:
+            r = await c.post(OLLAMA + "/api/chat", json={"model": model, "messages": msgs, "stream": False, "think": False,
+                                                          "options": {"temperature": 0, "num_predict": 64}, **kw})
+        j = r.json()
+        if r.status_code != 200 or j.get("error"):
+            raise RuntimeError(str(j.get("error") or f"HTTP {r.status_code}")[:200])
+        return j
+
+    async def run(name: str, pflicht: bool, fn) -> None:
+        t0 = time.time()
+        try:
+            ok, info = await fn()
+        except Exception as e:  # noqa: BLE001
+            ok, info = False, str(e)[:200]
+        tests.append({"test": name, "ok": bool(ok), "pflicht": pflicht, "info": info, "s": round(time.time() - t0, 1)})
+
+    speed = {"tps": 0.0}
+
+    async def t_answer():
+        j = await chat([{"role": "user", "content": "Antworte nur mit dem Wort OK."}])
+        n, d = j.get("eval_count") or 0, j.get("eval_duration") or 0
+        speed["tps"] = round(n / (d / 1e9), 1) if d else 0.0
+        t = _strip_think(j.get("message", {}).get("content", ""))
+        return "ok" in t.lower(), t[:60]
+
+    async def t_math():
+        j = await chat([{"role": "user", "content": "Was ist 17 plus 25? Antworte nur mit der Zahl."}])
+        t = _strip_think(j.get("message", {}).get("content", ""))
+        return "42" in t, t[:60]
+
+    async def t_tools():
+        tool = {"type": "function", "function": {"name": "uhrzeit", "description": "Gibt die aktuelle Uhrzeit zurück",
+                                                 "parameters": {"type": "object", "properties": {}}}}
+        j = await chat([{"role": "user", "content": "Wie spät ist es? Nutze das Werkzeug."}], tools=[tool])
+        calls = (j.get("message") or {}).get("tool_calls") or []
+        return bool(calls), (calls[0].get("function", {}).get("name") if calls else "kein Werkzeugaufruf")
+
+    async def t_vision():
+        img = base64.b64encode(_mdl_png_red()).decode()
+        j = await chat([{"role": "user", "content": "Welche Farbe hat dieses Bild? Ein Wort auf Deutsch.", "images": [img]}])
+        t = _strip_think(j.get("message", {}).get("content", "")).lower()
+        return ("rot" in t or "red" in t), t[:60]
+
+    await run("Antwort", True, t_answer)
+    await run("Rechnen", True, t_math)
+    await run("Werkzeuge", True, t_tools)
+    if vision:
+        await run("Bild", True, t_vision)
+
+    async def t_speed():
+        return speed["tps"] >= 2.0 or speed["tps"] == 0.0, f"{speed['tps']} Wörter/s"
+    await run("Tempo", False, t_speed)
+    ok = all(t["ok"] for t in tests if t["pflicht"])
+    return {"ok": ok, "tests": tests, "tempo": speed["tps"]}
+
+
+async def _mdl_pull(name: str) -> None:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, read=900.0)) as c:
+        async with c.stream("POST", OLLAMA + "/api/pull", json={"model": name, "stream": True}) as r:
+            r.raise_for_status()
+            async for line in r.aiter_lines():
+                try:
+                    d = _json.loads(line)
+                except ValueError:
+                    continue
+                if d.get("error"):
+                    raise RuntimeError(d["error"])
+                if d.get("total") and d.get("completed") is not None:
+                    _mdl["pct"] = int(d["completed"] * 100 / d["total"])
+
+
+async def _mdl_ollama(path: str, body: dict) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as c:
+            r = await c.request("DELETE" if path == "delete" else "POST", OLLAMA + "/api/" + path, json=body)
+        return r.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def _mdl_set_env(name: str) -> None:
+    """Neues Standard-Modell merken: data/settings.env (gilt vor dem AMP-Feld) und sofort im laufenden Server."""
+    global LOCAL_MODEL, _VISION_DEFAULT
+    p = DATA_DIR / "settings.env"
+    try:
+        lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+        hit = False
+        for i, ln in enumerate(lines):
+            if _re.match(r"^#?JARVIS_MODEL=", ln):
+                if not hit:
+                    lines[i], hit = f"JARVIS_MODEL={name}", True
+        if not hit:
+            lines.append(f"JARVIS_MODEL={name}")
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as e:
+        event(f"Sprachmodell: settings.env nicht geschrieben ({e})")
+    old = LOCAL_MODEL
+    LOCAL_MODEL = name
+    os.environ["JARVIS_MODEL"] = name
+    if _VISION_DEFAULT == old:
+        _VISION_DEFAULT = name
+        os.environ["JARVIS_VISION_MODEL"] = name
+        _vision_default.update(t=0.0, ok=False, err="")
+
+
+def _mdl_is_vision(name: str) -> bool:
+    return bool(_re.match(r"(qwen3\.[5-9]|qwen[4-9]|gemma[3-9]|llava|.*vl)", _mdl_split(name)[1]))
+
+
+async def model_update(ziel: str = "") -> dict:
+    """Aktualisieren: ziel leer = gleiches Modell neu laden, sonst auf ziel umsteigen. Mit Selbsttest und Rückfall."""
+    if IS_PC:
+        return {"fehler": "Läuft nur auf dem Server."}
+    if _mdl_lock.locked():
+        return {"fehler": f"Läuft schon: {_mdl['step']}"}
+    main = _mdl_main()
+    ziel = (ziel or main).strip()
+    if not _re.fullmatch(r"[\w.\-/]{1,60}(:[\w.\-]{1,40})?", ziel):
+        return {"fehler": "Ungültiger Modellname"}
+    async with _mdl_lock:
+        _mdl.update(state="läuft", ziel=ziel, pct=None, t=time.time())
+        same = ziel == main
+        backup = f"{_mdl_split(main)[1]}:{_mdl_split(main)[2]}{_MDL_BACKUP}"
+        try:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+                rem = await _mdl_remote(c, ziel)
+            if rem and rem.get("fehler"):
+                raise RuntimeError(rem["fehler"])
+            if rem is None:
+                raise RuntimeError(f"{ziel} gibt es in der Ollama-Bibliothek nicht")
+            fit, why = _mdl_fit(rem["size"])
+            if not fit:
+                raise RuntimeError(f"{ziel} ist {why}")
+            if same:
+                _mdl["step"] = "Sicherung des bisherigen Stands"
+                await _mdl_ollama("copy", {"source": main, "destination": backup})
+            _mdl["step"] = f"{ziel} laden"
+            event(f"Sprachmodell: {ziel} wird geladen …")
+            await _mdl_pull(ziel)
+            _mdl.update(step=f"{ziel} prüfen (Antwort, Rechnen, Werkzeuge, Bild, Tempo)", pct=None)
+            vis = (_VISION_DEFAULT == main) and _mdl_is_vision(ziel)
+            test = await model_selftest(ziel, vis)
+            if not test["ok"]:
+                bad = ", ".join(t["test"] for t in test["tests"] if t["pflicht"] and not t["ok"])
+                if same:
+                    await _mdl_ollama("copy", {"source": backup, "destination": main})  # alten Stand zurück
+                msg = f"Sprachmodell {ziel} nicht übernommen: Test „{bad}“ fehlgeschlagen. Jarvis bleibt bei {main}."
+                event(msg)
+                out = {"ok": False, "modell": main, "ziel": ziel, "test": test, "meldung": msg}
+            else:
+                _mdl["step"] = "umstellen"
+                if not same:
+                    _mdl_set_env(ziel)
+                    await _mdl_ollama("generate", {"model": main, "keep_alive": 0})  # altes Modell aus dem RAM
+                    await _mdl_ollama("generate", {"model": ziel, "prompt": "", "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m")})
+                await _mdl_ollama("delete", {"model": backup})
+                msg = (f"Sprachmodell {ziel} ist aktuell und geprüft." if same else
+                       f"Jarvis nutzt jetzt {ziel} (vorher {main}), alle Tests bestanden. {main} bleibt installiert.")
+                event(msg)
+                out = {"ok": True, "modell": ziel, "vorher": main, "test": test, "meldung": msg}
+        except Exception as e:  # noqa: BLE001
+            if same:
+                await _mdl_ollama("delete", {"model": backup})
+            msg = f"Sprachmodell-Update ging nicht: {str(e)[:200]}"
+            event(msg)
+            out = {"ok": False, "modell": main, "ziel": ziel, "meldung": msg}
+        _mdl.update(state="", step="", pct=None)
+        out["t"] = int(time.time())
+        _kv_set("model_update_last", out)
+        try:
+            await push(out["meldung"], "Jarvis Modell", level="info" if out["ok"] else "warn", kind="update")
+        except Exception:  # noqa: BLE001
+            pass
+        if out["ok"]:
+            asyncio.create_task(model_check())
+        return out
+
+
+def _mdl_status() -> dict:
+    return {"modell": _mdl_main(), "bild_modell": _VISION_DEFAULT, "laeuft": _mdl_lock.locked(), "schritt": _mdl["step"],
+            "prozent": _mdl["pct"], "ziel": _mdl["ziel"], "pruefung": _kv_get("model_check", None),
+            "zuletzt": _kv_get("model_update_last", None)}
+
+
+@app.get("/j/model/status")
+async def j_model_status():
+    return JSONResponse(_mdl_status())
+
+
+@app.post("/j/model/check")
+async def j_model_check():
+    if IS_PC:
+        return JSONResponse({"detail": "Läuft nur auf dem Server."}, status_code=400)
+    await model_check()
+    return JSONResponse(_mdl_status())
+
+
+@app.post("/j/model/update")
+async def j_model_update(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = {}
+    ziel = str((b or {}).get("ziel") or "")
+    if _mdl_lock.locked():
+        return JSONResponse({"detail": f"Läuft schon: {_mdl['step']}"}, status_code=409)
+    asyncio.create_task(model_update(ziel))
+    await asyncio.sleep(0.2)
+    return JSONResponse(_mdl_status())
+
+
+@_tool("modell_update", "Lokales Sprachmodell (Ollama auf dem Server): auf Updates prüfen, aktualisieren oder auf einen Nachfolger "
+       "umsteigen. aktion = status | pruefen | aktualisieren. ziel (optional) = Modellname zum Umsteigen, z. B. qwen3.6:4b; "
+       "leer = aktuelles Modell neu laden. Vor dem Umstellen testet Jarvis das Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo), "
+       "fällt ein Test durch, bleibt das alte. Dauert je nach Größe einige Minuten.",
+       {"aktion": ("text", True, "status, pruefen oder aktualisieren"), "ziel": ("text", False, "Modellname zum Umsteigen")}, "normal")
+async def _t_modell_update(a, ctx):
+    act = _pc_norm(a.get("aktion") or "status")
+    if IS_PC:
+        return {"fehler": "Läuft nur auf dem Server."}
+    if act.startswith("pr") or act in ("check", "suchen"):
+        r = await model_check()
+        return {"modell": r["modell"], "update_da": bool(r["update"] and r["update"]["da"]),
+                "nachfolger": [f"{x['name']} ({x['info']})" for x in r["nachfolger"]], "fehler": r["fehler"] or None}
+    if act.startswith("akt") or act in ("update", "umsteigen", "installieren", "jetzt"):
+        ziel = str(a.get("ziel") or "").strip()
+        if not ziel:
+            chk = _kv_get("model_check", None) or await model_check()
+            best = [x for x in chk.get("nachfolger", []) if x["passt"]]
+            if best and not (chk.get("update") or {}).get("da"):
+                ziel = best[0]["name"]
+        if _mdl_lock.locked():
+            return {"fehler": f"Läuft schon: {_mdl['step']}"}
+        asyncio.create_task(model_update(ziel))
+        return {"ok": True, "gestartet": ziel or _mdl_main(),
+                "hinweis": "Läuft im Hintergrund. Jarvis meldet sich, wenn Laden und Prüfung fertig sind."}
+    return _mdl_status()
+
+
+async def _mdl_loop() -> None:
+    await asyncio.sleep(600)
+    while True:
+        try:
+            await model_check(notify=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"[modell] Prüfung: {e}", flush=True)
+        await asyncio.sleep(24 * 3600)
+
+
+@app.on_event("startup")
+async def _mdl_start() -> None:
+    if not IS_PC:
+        asyncio.create_task(_mdl_loop())
+
+
 # Seiten, die nach der Weltblick-Auffangseite angelegt wurden (Filme & Serien, WeatherNow …), davor einsortieren,
 # sonst antwortet GET mit 404. Steht am Dateiende, damit es alle späteren Abschnitte erfasst.
 _fb_i = _wk_fallback_index()
