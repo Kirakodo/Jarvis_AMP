@@ -1383,7 +1383,7 @@ def _local_only(request: Request) -> JSONResponse | None:
 @app.get("/update/status")
 async def update_status(force: int = 0):
     cur, latest = _current_version(), await _latest_version(bool(force))
-    out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7],
+    out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7], "latest_sha": latest,
            "available": bool(latest) and cur != latest}
     if IS_PC:
         out["bad"] = latest in _bad_shas() if latest else False  # dieser Stand ist beim letzten Versuch nicht gestartet
@@ -1611,9 +1611,17 @@ def _restart_self() -> None:
 async def update_install(request: Request):
     if (err := _local_only(request)):
         return err
-    sha = await _latest_version()
+    # "Alles aktualisieren" gibt den Stand vor, auf den der Server gerade gekommen ist (gleicher Stand auf allen Geräten)
+    want = ""
+    try:
+        want = str((await request.json()).get("sha") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    sha = want if _re.fullmatch(r"[0-9a-f]{40}", want) else await _latest_version()
     if not sha:
         return JSONResponse({"detail": "GitHub nicht erreichbar"}, status_code=502)
+    if sha == _current_version():
+        return JSONResponse({"ok": True, "files": 0, "version": sha[:7], "aktuell": True})
     try:
         n = await asyncio.to_thread(_apply_update, sha, "Update von Hand")
     except Exception as e:  # noqa: BLE001
@@ -1625,6 +1633,7 @@ async def update_install(request: Request):
 # Standard: an. Aus = Datei hud/autoupdate.flag mit Inhalt "0" (Schalter im HUD).
 AUTOUPDATE_FLAG = HERE / "autoupdate.flag"
 AUTOUPDATE_EVERY = 60 * int(os.environ.get("JARVIS_AUTOUPDATE_MINUTES", "30") or 30)
+AUTOUPDATE_FOLLOW = 300  # so oft schaut der PC, ob der Server schon neuer ist
 AUTOUPDATE_IDLE = 300  # erst installieren, wenn 5 Min keine Eingabe (POST/PUT) kam
 _last_activity = {"t": time.time()}
 
@@ -1643,19 +1652,52 @@ async def _track_activity(request: Request, call_next):
     return await call_next(request)
 
 
+async def _server_update_status() -> dict | None:
+    """Update-Stand des Servers (vom PC aus gefragt). None = Server gerade nicht erreichbar."""
+    headers = {}
+    if BACKEND_PASSWORD:
+        headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
+    try:
+        async with httpx.AsyncClient(timeout=10.0, verify=_backend_verify()) as c:
+            r = await c.get(f"{PREFS_UPSTREAM}/update/status", headers=headers)
+        return r.json() if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+async def _pc_follow_target() -> str:
+    """Welchen Stand soll der PC automatisch holen? Server zuerst: erst wenn der Server auf dem neuesten Stand ist,
+    zieht der PC nach. Kann der Server sich nicht selbst aktualisieren (alte Instanz), wie früher den neuesten Stand."""
+    srv = await _server_update_status()
+    if srv is None:
+        return ""                                         # Server weg (z. B. startet gerade neu): später nochmal
+    latest = await _latest_version()
+    if srv.get("current") and latest and not latest.startswith(srv["current"]):
+        latest = await _latest_version(True)              # Server ist schon weiter als unser Zwischenspeicher?
+    if not latest:
+        return ""
+    if latest.startswith(srv.get("current") or "-"):
+        return latest                                     # Server ist da, PC folgt
+    if not ((srv.get("auto") or {}).get("supported")):
+        return latest                                     # Server aktualisiert sich nie selbst: nicht ewig warten
+    return ""                                             # Server holt das Update noch, erst danach der PC
+
+
 async def _autoupdate_loop() -> None:
     await asyncio.sleep(120)
     while True:
         try:
             if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE:
-                sha = await _latest_version()
+                sha = await _pc_follow_target()
                 if sha and sha != _current_version() and sha not in _bad_shas():
                     n = await asyncio.to_thread(_apply_update, sha, "automatisches Update")
                     print(f"[update] automatisch installiert: {sha[:7]} ({n} Dateien), Waechter prueft den Neustart", flush=True)
                     return
         except Exception as exc:  # noqa: BLE001
             print(f"[update] automatisches Update fehlgeschlagen: {exc}", flush=True)
-        await asyncio.sleep(AUTOUPDATE_EVERY)
+        # Alle 5 Min auf den Server schauen (ohne GitHub-Abfrage, solange sich dort nichts tut), damit der PC kurz
+        # nach dem Server nachzieht
+        await asyncio.sleep(min(AUTOUPDATE_EVERY, AUTOUPDATE_FOLLOW))
 
 
 @app.on_event("startup")
@@ -1820,7 +1862,8 @@ async def _srv_update_result() -> None:
     if ok:
         _kv_set("srv_upd_failed", "")
         _kv_set("push_srv_sha", sha)
-        await push(f"Server hat sich selbst aktualisiert (Stand {sha[:7]}).", "Jarvis Update", kind="update")
+        await push(f"Server hat sich selbst aktualisiert (Stand {sha[:7]}). PCs ziehen in den nächsten Minuten von selbst nach.",
+                   "Jarvis Update", kind="update")
     else:
         _kv_set("srv_upd_failed", sha)  # diesen Stand nicht automatisch nochmal versuchen
         await push(f"Server-Update {sha[:7]} hat nicht geklappt, der alte Stand läuft weiter. "
@@ -3906,6 +3949,8 @@ def _push_default_actions(text: str, kind: str, url: str) -> list[dict]:
         return [{"l": "Jetzt prüfen", "ask": f"Prüfe jetzt den Stand zu: {t}"}]
     if kind == "update" and url:
         return [{"l": "Laden", "url": url}]
+    if kind == "update":
+        return [{"l": "Alles aktualisieren", "ask": "Aktualisiere alles"}]
     if kind == "antwort":
         return [{"l": "Mehr dazu", "ask": "Erzähl mir mehr zu deiner letzten Antwort."}]
     if url:
@@ -19279,6 +19324,22 @@ async def _t_app_update(a, ctx):
                 "_client": {"app_update": "jetzt"}}
     return {"neueste": v or "unbekannt", "download": APP_APK_URL,
             "hinweis": "Die installierte Version zeigt die App selbst (Einstellungen → Updates)."}
+
+
+@_tool("alles_aktualisieren", "Alles auf einmal aktualisieren, in der richtigen Reihenfolge: zuerst den Jarvis-Server (AMP), "
+       "danach das Gerät, auf dem gerade gesprochen wird (PC-Programm/HUD oder Handy-App). Was schon aktuell ist, wird "
+       "übersprungen. aktion = jetzt | status. Fortschritt zeigt das Gerät oben in einer Leiste, kein Fenster nötig.",
+       {"aktion": ("text", False, "jetzt oder status")}, "normal")
+async def _t_alles_aktualisieren(a, ctx):
+    act = _pc_norm(a.get("aktion") or "jetzt")
+    if act in ("status", "stand", "prüfen", "pruefen"):
+        cur, latest = _current_version(), await _latest_version(True)
+        v = await _app_latest_version()
+        return {"server_installiert": cur[:7] or "unbekannt", "neuester_stand": latest[:7] or "unbekannt",
+                "server_update_da": bool(latest) and cur != latest, "neueste_app": v or "unbekannt",
+                "hinweis": "Den Stand von PC und App prüft das Gerät selbst (Einstellungen → Updates)."}
+    return {"ok": True, "text": "Ich prüfe alles und aktualisiere der Reihe nach: erst den Server, dann dieses Gerät. "
+                                "Den Fortschritt siehst du oben.", "_client": {"update_all": "start"}}
 
 
 # ---------------- Routinen ----------------
@@ -39104,7 +39165,7 @@ async def _t_fern_beenden(a, ctx):
     return {"meldung": "Fernsteuerung beendet." if n else "Es lief keine Fernsteuerung."}
 
 
-_CLIENT_KEYS = (*_CLIENT_KEYS, "fern")
+_CLIENT_KEYS = (*_CLIENT_KEYS, "fern", "update_all")
 
 _R_FERN_OPEN = _re.compile(r"\b(?:fernsteuer\w*|fernwartung|fernzugriff|teamviewer|remote ?desktop)\b"
                            r"|\b(?:steuer\w*|bedien\w*|übernimm|zeig\w*)\b.*\b(?:pc|rechner|computer|laptop|handy|tablet|bildschirm)\b.*\b(?:fern|vom handy|von hier|aus der ferne)\b"
@@ -39185,6 +39246,27 @@ def _fern_learn() -> None:
                  + ". Jedes Gerät kann jedes andere steuern (PC, Handy, Raspberry Pi).", "fakt", "Fernsteuerung", "fern:liste", "ok", unique_ref=True)
     except Exception as exc:  # noqa: BLE001
         print(f"Fernsteuerung lernen: {exc}", flush=True)
+
+
+# ---------------- Alles aktualisieren per Sprache (ohne Fenster) ----------------
+# "Aktualisiere alles", "Update alles", "Mach alle Updates", "Bring alles auf den neuesten Stand", "Aktualisiere dich".
+# Den Ablauf (Server zuerst, dann dieses Gerät) steuert das Gerät, das gefragt hat (index.html, UPDALL).
+_R_UPD_ALL = _re.compile(
+    r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:"
+    r"(?:aktualisier\w*|update|updaten?|updatee)\s+(?:bitte\s+)?(?:alles|alle\s+geräte|dich(?:\s+selbst)?|jarvis|komplett|überall)(?:\s+bitte)?"
+    r"|(?:alles|alle\s+geräte|dich)\s+(?:bitte\s+)?(?:aktualisieren|updaten|auf\s+den\s+neuesten\s+stand\s+bringen)"
+    r"|(?:mach|mache|installier\w*|spiel\w*|hol\w*)\s+(?:bitte\s+)?(?:alle\s+|die\s+)?updates(?:\s+(?:ein|rein|überall))?"
+    r"|bring\w*\s+(?:bitte\s+)?(?:alles|dich)\s+auf\s+den\s+neuesten\s+stand"
+    r")[\s.!?]*$", _re.I)
+
+_updall_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Aktualisiere alles": Server zuerst, dann dieses Gerät
+    if not PREFS_UPSTREAM and not _listen_active(dev) and _R_UPD_ALL.match(text or ""):
+        say = "Ich aktualisiere alles der Reihe nach: erst den Server, dann dieses Gerät. Den Fortschritt siehst du oben."
+        return {"handled": True, "say": say, "display": say, "update_all": "start"}
+    return await _updall_prev_phase2(text, dev)
 
 
 # ---------------- KI-Reihenfolge (Einstellungen > Alle Geraete und per Sprache) ----------------
