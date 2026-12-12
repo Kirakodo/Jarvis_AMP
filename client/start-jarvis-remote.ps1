@@ -23,6 +23,8 @@ $hudDir  = Join-Path $cfgDir 'hud'
 $ttsDir  = Join-Path $cfgDir 'tts'
 $repo    = Join-Path $env:USERPROFILE 'OpenJarvis'
 $venvPy  = Join-Path $repo '.venv\Scripts\python.exe'
+# Mit jarvis-setup.exe / install-jarvis.ps1 installierte PCs haben ihr Python in .openjarvis\venv
+if (-not (Test-Path $venvPy)) { $venvPy = Join-Path $cfgDir 'venv\Scripts\python.exe' }
 $logFile = Join-Path $cfgDir 'launcher\launcher.log'
 $hudUrl  = 'http://127.0.0.1:8765/'
 $hudProfile = Join-Path $hudDir 'edge-profile'

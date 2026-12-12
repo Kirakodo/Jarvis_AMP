@@ -1414,6 +1414,8 @@ async def update_status(force: int = 0):
 _PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": "hud_server.py",
              "client/start-jarvis-remote.ps1": "../launcher/start-jarvis-remote.ps1", "client/jarvis.ico": "../launcher/jarvis.ico",
              "client/install-shortcuts.ps1": "../launcher/install-shortcuts.ps1",
+             "client/install-jarvis.ps1": "../launcher/install-jarvis.ps1",
+             "client/uninstall-jarvis.ps1": "../launcher/uninstall-jarvis.ps1",
              "server/tts/tts_server.py": "../tts/tts_server.py"}
 
 

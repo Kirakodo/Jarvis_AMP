@@ -7,7 +7,8 @@
 # Aufruf (einmal, in einer normalen PowerShell, nicht aus einer App heraus):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.openjarvis\launcher\install-shortcuts.ps1"
 #   ... -Autostart   legt zusaetzlich den Autostart an
-param([switch]$Autostart)
+#   ... -StartMenu   legt zusaetzlich einen Eintrag im Startmenue an
+param([switch]$Autostart, [switch]$StartMenu)
 
 $launcherDir = Join-Path $env:USERPROFILE '.openjarvis\launcher'
 $starter = Join-Path $launcherDir 'start-jarvis-remote.ps1'
@@ -31,6 +32,7 @@ function New-JarvisShortcut($path) {
 }
 
 New-JarvisShortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Jarvis HUD.lnk')
+if ($StartMenu) { New-JarvisShortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Jarvis HUD.lnk') }
 if ($Autostart) {
     $startup = [Environment]::GetFolderPath('Startup')
     Remove-Item (Join-Path $startup 'Jarvis HUD.cmd') -ErrorAction SilentlyContinue  # alter Autostart mit Konsolenfenster
