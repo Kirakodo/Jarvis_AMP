@@ -3574,7 +3574,17 @@ const JSEL = (() => {
   }
   // Abfangen, bevor die System-Liste aufgeht. Maus: beim Drücken öffnen. Finger: der Browser schickt mousedown/click erst nach dem
   // Loslassen (Wischen zum Scrollen bleibt also möglich). Tastatur-"click" (detail 0) öffnet ebenfalls.
-  let downAt = 0;
+  let downAt = 0, tch = null;
+  // Finger (Android/WebView): Die System-Liste geht dort schon beim "Tippen" (GestureTap) auf, noch vor mousedown.
+  // Deshalb das Loslassen (touchend) abbrechen und selbst öffnen. Wer wischt (> 10 px), scrollt normal weiter.
+  addEventListener("touchstart", e => { const s = e.target; tch = ok(s) && e.touches.length === 1 ? { s, x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { capture: true, passive: true });
+  addEventListener("touchmove", e => { if (tch && Math.hypot(e.touches[0].clientX - tch.x, e.touches[0].clientY - tch.y) > 10) tch = null; }, { capture: true, passive: true });
+  addEventListener("touchend", e => {
+    const t = tch; tch = null; if (!t || !ok(t.s)) return;
+    if (e.cancelable) e.preventDefault();
+    downAt = Date.now(); try { t.s.focus({ preventScroll: true }); } catch {}
+    open(t.s);
+  }, { capture: true, passive: false });
   addEventListener("mousedown", e => {
     const s = e.target; if (!ok(s) || e.button !== 0) return;
     e.preventDefault(); downAt = Date.now();
