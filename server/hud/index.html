@@ -3388,7 +3388,8 @@ window.AUTO_MSG = (() => {
       const r = await p;
       let j = null; const ct = r.headers.get("content-type") || "";
       if (ct.includes("json")) { try { j = await r.clone().json(); } catch {} }
-      const bad = !r.ok || (j && (j.fehler || j.ok === false || (j.error && !j.ok)));
+      const has = v => Array.isArray(v) ? v.length > 0 : !!v;   // leere Fehlerliste [] ist kein Fehler
+      const bad = !r.ok || (j && (j.ok === false || (j.ok !== true && (has(j.fehler) || has(j.error)))));
       if (bad) {
         if (r.status === 401 || r.status === 403) return after(() => toast("Kein Zugriff (" + r.status + "). Bitte neu anmelden.", "err"), true);
         const d = detail(j) || (r.ok ? "" : `Fehler ${r.status}${r.statusText ? " " + r.statusText : ""}`) || "Hat nicht geklappt";
@@ -16090,7 +16091,7 @@ const MK = (() => {
     try {
       const body = id ? { id } : data();
       const j = await (await jpost("/j/mail/konten/test", body)).json();
-      st(j.msg, !j.ok, out); toast(j.msg, j.ok ? "ok" : "err"); SFX.play(j.ok ? "confirm" : "error");
+      st(j.msg + (j.ok && j.info ? " " + j.info + "." : ""), !j.ok, out); toast(j.msg, j.ok ? "ok" : "err"); SFX.play(j.ok ? "confirm" : "error");
       load();
     } catch { st("Server nicht erreichbar.", true, out); }
   }
