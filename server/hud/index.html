@@ -1655,6 +1655,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <body>
 
 <svg width="0" height="0" style="position:absolute">
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></symbol>
   <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6 11a3.5 3.5 0 0 0 1 7z"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.5"/></symbol>
@@ -13879,6 +13880,37 @@ try { renderSheet(); } catch {}
   :is(#amp-dlg, #rs-dlg) { width: min(1180px, 97vw); }
   :is(#amp-dlg, #rs-dlg) .dlg-body { overflow-x: hidden; }
   :is(#amp-dlg, #rs-dlg) .am-sp { margin-left: auto; }
+  #amp-dlg .am-ibar { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; margin: 0 0 12px; padding: 2px; max-height: 236px; overflow-y: auto; scrollbar-width: thin; }
+  #amp-dlg .am-ic { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: left; padding: 8px 11px 8px 13px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--line); background: rgba(var(--acc-rgb), .035); color: var(--text); font: 500 12.5px var(--mono); overflow: hidden; transition: border-color .15s, background .15s; }
+  #amp-dlg .am-ic::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--st, var(--line)); box-shadow: 0 0 8px var(--st, transparent); }
+  #amp-dlg .am-ic:hover { border-color: rgba(var(--acc-rgb), .5); background: rgba(var(--acc-rgb), .07); }
+  #amp-dlg .am-ic.on { border-color: var(--accent); background: rgba(var(--acc-rgb), .13); box-shadow: 0 0 0 1px var(--accent) inset, 0 0 16px rgba(var(--acc-rgb), .22); }
+  #amp-dlg .am-ic.st-ok { --st: #5fd38d; } #amp-dlg .am-ic.st-mid { --st: #ffb547; } #amp-dlg .am-ic.st-bad { --st: #ff6b6b; } #amp-dlg .am-ic.st-off { --st: rgba(160,170,190,.35); }
+  #amp-dlg .am-ic.st-off { opacity: .72; } #amp-dlg .am-ic.st-off.on, #amp-dlg .am-ic.st-off:hover { opacity: 1; }
+  #amp-dlg .am-ic-p { --st: var(--accent); background: linear-gradient(135deg, rgba(var(--acc-rgb), .12), rgba(var(--acc-rgb), .03)); }
+  #amp-dlg .am-ic-t { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  #amp-dlg .am-ic-t b { font: 600 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #amp-dlg .am-ic-t svg { width: 15px; height: 15px; flex: none; color: var(--accent); }
+  #amp-dlg .am-led { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--st); box-shadow: 0 0 7px var(--st); }
+  #amp-dlg .am-ic.st-ok .am-led { animation: am-led 2.4s ease-in-out infinite; }
+  @keyframes am-led { 50% { box-shadow: 0 0 2px var(--st); } }
+  #amp-dlg .am-tag { flex: none; margin-left: auto; font: 600 9.5px var(--display); letter-spacing: .08em; text-transform: uppercase; font-style: normal; color: var(--accent);
+    border: 1px solid rgba(var(--acc-rgb), .45); border-radius: 999px; padding: 1px 6px; }
+  #amp-dlg .am-tag.up { color: #ffb547; border-color: rgba(255,181,71,.5); }
+  #amp-dlg .am-ic-s { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #amp-dlg .am-ic-m { display: flex; align-items: center; gap: 8px; overflow: hidden; color: var(--muted); font-size: 10.5px; min-height: 14px; }
+  #amp-dlg .am-m { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  #amp-dlg .am-m em { font-style: normal; letter-spacing: .04em; } #amp-dlg .am-m b { color: var(--text); font-weight: 500; }
+  #amp-dlg .am-m svg { width: 11px; height: 11px; }
+  #amp-dlg .am-mb { width: 26px; height: 4px; border-radius: 2px; background: rgba(var(--acc-rgb), .15); overflow: hidden; }
+  #amp-dlg .am-mb i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+  @media (max-width: 700px) {
+    #amp-dlg .am-ibar { display: flex; overflow-x: auto; overflow-y: hidden; max-height: none; scroll-snap-type: x proximity; scrollbar-width: none; padding-right: 24px;
+      -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+    #amp-dlg .am-ibar::-webkit-scrollbar { display: none; }
+    #amp-dlg .am-ic { flex: none; width: 164px; scroll-snap-align: start; }
+  }
   :is(#amp-dlg, #rs-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
   :is(#amp-dlg, #rs-dlg) .drawer-head .icon-btn { flex: none; }
   :is(#amp-dlg, #rs-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg) .mid { color: #e5c07b; }
@@ -13944,6 +13976,32 @@ const AMPW = (() => {
   const TABS_P = [["pstatus", "Panel"], ["res", "Ressourcen"], ["users", "Benutzer"], ["roles", "Rollen & Rechte"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
   const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info", benutzer: "users", rollen: "roles", rechte: "roles", ressourcen: "res", ram: "res", speicher: "res", verteilen: "res", instanz: "inst", eigenschaften: "inst" };
   const dot = i => i.laeuft ? '<i class="ok">●</i>' : i.instanz_an ? '<i class="mid">●</i>' : '<i class="hint">○</i>';
+  /* Instanzleiste: Karten mit Zustand, CPU/RAM/Spieler; PC umbrechend, Handy wischbar */
+  const gbTxt = mb => mb == null ? "" : mb >= 1024 ? (mb / 1024).toFixed(mb >= 10240 ? 0 : 1).replace(".", ",") + " GB" : Math.round(mb) + " MB";
+  const pct = v => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+  const stCls = i => i.gesperrt ? "st-bad" : i.laeuft ? "st-ok" : i.instanz_an ? "st-mid" : "st-off";
+  const stTxt = i => i.gesperrt ? "gesperrt" : i.laeuft ? "läuft" : i.instanz_an ? (String(i.zustand || "startet").replace(/\s*\(.*\)$/, "")) : "aus";
+  function icard(i) {
+    const mod = i.modul && i.modul.toLowerCase() !== String(i.name).toLowerCase() ? i.modul : "";
+    const sub = i.laeuft ? [mod || "läuft"] : [stTxt(i), mod].filter(Boolean);
+    const m = [];
+    if (i.laeuft || i.instanz_an) {
+      if (i.cpu != null) m.push(`<span class="am-m" title="CPU ${pct(i.cpu)} %"><em>CPU</em><span class="am-mb"><i style="width:${pct(i.cpu)}%"></i></span></span>`);
+      if (i.ram_mb != null) m.push(`<span class="am-m" title="RAM ${E(gbTxt(i.ram_mb))}${i.ram_max ? " von " + E(gbTxt(i.ram_max)) : ""}"><em>RAM</em>${i.ram != null && i.ram_max ? `<span class="am-mb"><i style="width:${pct(i.ram)}%"></i></span>` : `<b>${E(gbTxt(i.ram_mb))}</b>`}</span>`);
+      if (i.spieler != null && (i.spieler_max || i.spieler)) m.push(`<span class="am-m" title="Spieler/Benutzer online"><svg class="i"><use href="#i-user"/></svg><b>${E(i.spieler)}${i.spieler_max ? "/" + E(i.spieler_max) : ""}</b></span>`);
+    }
+    return `<button class="am-ic ${stCls(i)}${i.id === S.inst ? " on" : ""}" data-act="am-pick" data-id="${E(i.id)}" title="${E(i.name + " · " + (i.zustand || ""))}" aria-pressed="${i.id === S.inst}">
+      <span class="am-ic-t"><i class="am-led"></i><b>${E(i.name)}</b>${i.selbst ? '<em class="am-tag" title="Auf dieser Instanz läuft Jarvis selbst">selbst</em>' : ""}</span>
+      <span class="am-ic-s">${sub.map(E).join(" · ")}</span>${m.length ? `<span class="am-ic-m">${m.join("")}</span>` : ""}</button>`;
+  }
+  function ibar() {
+    const L = insts(), n = L.filter(i => i.laeuft).length, p = S.panel;
+    const panel = `<button class="am-ic am-ic-p${isPanel() ? " on" : ""}" data-act="am-pick" data-id="@panel" aria-pressed="${isPanel()}">
+      <span class="am-ic-t"><svg class="i"><use href="#i-cpu"/></svg><b>Panel</b>${p && p.update_da ? '<em class="am-tag up">Update</em>' : ""}</span>
+      <span class="am-ic-s">${p && p.amp_version ? "AMP " + E(p.amp_version) : "Benutzer, Ressourcen …"}</span>
+      <span class="am-ic-m"><span class="am-m"><b>${n}/${L.length}</b><em>laufen</em></span></span></button>`;
+    return panel + L.map(icard).join("");
+  }
   function ensure() {
     if ($("#amp-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "amp-bg"; bg.hidden = true; bg.dataset.act = "am-close";
@@ -13951,7 +14009,7 @@ const AMPW = (() => {
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-cpu"/></svg>AMP</h2><span class="am-sp" id="am-head-st"></span>
         <button class="icon-btn" data-act="am-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="am-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
-      <div class="dlg-body"><div class="dv-dev" id="am-insts"></div><div class="tabs" role="tablist" id="am-tabs"></div><div id="am-body"></div></div>`;
+      <div class="dlg-body"><div class="am-ibar" id="am-insts" role="toolbar" aria-label="Instanzen"></div><div class="tabs" role="tablist" id="am-tabs"></div><div id="am-body"></div></div>`;
     document.body.append(bg, d);
   }
   async function status(force) {
@@ -13960,9 +14018,9 @@ const AMPW = (() => {
     if (!S.st.conf || S.st.fehler) { box.innerHTML = ""; box.hidden = true; }
     else {
       if (!S.inst || (S.inst !== "@panel" && !cur())) S.inst = ((insts().find(i => !i.selbst && i.laeuft) || insts()[0] || {}).id) ?? "@panel";
-      box.innerHTML = `<button class="${isPanel() ? "on" : ""}" data-act="am-pick" data-id="@panel"><i>▣</i>Panel</button>` + insts().map(i =>
-        `<button class="${i.id === S.inst ? "on" : ""}" data-act="am-pick" data-id="${E(i.id)}" title="${E(i.zustand)}">${dot(i)}${E(i.name)}<small>${E(i.selbst ? "Jarvis" : i.modul)}</small></button>`).join("");
+      box.innerHTML = ibar();
       box.hidden = false;
+      const on = box.querySelector(".on"); if (on && on.scrollIntoView && box.scrollWidth > box.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     const h = $("#am-head-st");
     if (h) {
