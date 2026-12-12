@@ -97,7 +97,7 @@ if [[ -n "${JARVIS_CERT_DOMAIN:-}" ]]; then
     read -r _ OWN_UNTIL OWN_DAYS < <(grep '^OK ' <<<"$OWN_OUT")
     export JARVIS_HUD_CERT="$R/data/tls/eigenes/fullchain.pem" JARVIS_HUD_KEY="$R/data/tls/eigenes/key.pem" JARVIS_OWN_UNTIL="$OWN_UNTIL"
     REAL_CERT=2
-    (( OWN_DAYS < 30 )) && echo "WARNUNG: Eigenes Zertifikat laeuft in $OWN_DAYS Tagen ab ($OWN_UNTIL). Beim Anbieter erneuern, siehe README."
+    (( OWN_DAYS < 30 )) && echo "WARNUNG: Eigenes Zertifikat laeuft in $OWN_DAYS Tagen ab ($OWN_UNTIL). Beim Anbieter erneuern, siehe docs/ANLEITUNG.md."
   fi
 fi
 if [[ $REAL_CERT == 2 ]]; then
