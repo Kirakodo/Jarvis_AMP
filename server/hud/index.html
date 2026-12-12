@@ -16218,6 +16218,103 @@ const MK = (() => {
   return { load };
 })();
 </script>
+<script>
+/* ================= Fenster-Vorrang: das zuletzt geöffnete Fenster ist immer vorne =================
+   Sven (12.12.): Gedächtnis war offen, Kamera geöffnet -> Gedächtnis blieb oben. Regel für alle Fenster:
+   - Öffnet sich ein Fenster (Menü, Sprache, Kachel, Widget, Push), schließen alle anderen großen Fenster.
+     Ausnahme: das neue wurde IN einem offenen Fenster angetippt (z. B. Datei im Gedächtnis) -> das bleibt
+     darunter offen, das neue liegt darüber.
+   - Das neue Fenster liegt auch über Anzeige-Fenstern (Kachel groß, „Zeig mir …“).
+   - Wechselt die Ansicht (Kamera, Bildschirm, Kacheln/Jarvis-Reiter, Widget-Startbildschirm, neues
+     Anzeige-Fenster), schließen alle großen Fenster.
+   Rückfragen (jDialog), Hinweise, Menüs und der Alarm bleiben unberührt.
+   Neue Fenster: jedes <section class="dlg"> mit passendem *-bg zählt automatisch mit. */
+const FRONT = (() => {
+  const body = document.body, cls = c => body.classList.contains(c), $q = s => document.querySelector(s);
+  const FIXED = [
+    { k: "drawer", el: ".drawer", bg: "#drawer-bg", open: () => cls("drawer-open"), close: () => openDrawer(false) },
+    { k: "lab", el: "#lab", bg: "#lab-bg", open: () => cls("lab-open"), close: () => openLab(false) },
+    { k: "kg", el: "#kg", open: () => cls("kg-open"), close: () => KG.open(false) },
+    { k: "wb", el: "#wb", open: () => cls("wb-open"), close: () => WB.open(false) },
+    { k: "s3", el: "#s3", open: () => cls("s3-open"), close: () => S3.open(false) },
+    { k: "s3v", el: "#s3v", open: () => cls("s3v-open"), close: () => S3V.close() },
+    { k: "s3l", el: "#s3l", open: () => cls("s3l-open"), close: () => S3L.cancel() },
+    { k: "ds", el: "#ds", bg: "#ds-bg", open: () => cls("ds-open"), close: () => DS.open(false) },
+    { k: "doc", el: "#doc-dlg", bg: "#doc-bg", open: () => !$q("#doc-dlg").hidden, close: () => DOC.close() },
+  ];
+  /* Fenster, die zusammengehören (das zweite öffnet sich aus dem ersten, auch zeitversetzt) */
+  const FAMILY = { s3v: ["s3"], s3l: ["s3"] };
+  const bgOf = d => document.getElementById(d.id.replace(/-dlg$/, "") + "-bg");
+  function all() {
+    const list = FIXED.map(o => ({ ...o, el: $q(o.el), bg: o.bg ? $q(o.bg) : null })).filter(o => o.el);
+    document.querySelectorAll("section.dlg[id]").forEach(d => list.push({
+      k: d.id, el: d, bg: bgOf(d), open: () => !d.hidden,
+      close: () => { const b = bgOf(d); if (b && (b.dataset.act || b.onclick)) b.click(); else { const x = d.querySelector('.drawer-head [data-act$="close"]'); if (x) x.click(); } if (!d.hidden) { d.hidden = true; if (b) b.hidden = true; } },
+    }));
+    return list;
+  }
+  const isOpen = o => { try { return !!o.open(); } catch { return false; } };
+  const S = { prev: new Set(), last: { k: "", t: 0 }, busy: false };
+  const keyOf = el => { if (!el || !el.closest) return ""; for (const o of all()) if (o.el.contains(el) && isOpen(o)) return o.k; return ""; };
+  /* Wo hat Sven zuletzt getippt? (Fenster im Fenster erlauben) */
+  for (const ev of ["pointerdown", "click", "keydown"]) document.addEventListener(ev, e => { S.last = { k: keyOf(e.target), t: Date.now() }; }, true);
+  const parentKey = (k, list) => {
+    const fam = (FAMILY[k] || []).find(p => list.some(o => o.k === p && isOpen(o)));
+    if (fam) return fam;
+    return S.last.k && S.last.k !== k && Date.now() - S.last.t < 1500 && list.some(o => o.k === S.last.k && isOpen(o)) ? S.last.k : "";
+  };
+  const zOf = el => +getComputedStyle(el).zIndex || 0;
+  function lift(o, parent) {
+    o.el.style.zIndex = ""; if (o.bg) o.bg.style.zIndex = "";
+    const base = zOf(o.el), z = Math.max(base, parent ? zOf(parent.el) + 2 : 76);   // 76: über Anzeige-Fenstern (74) und ihrer Leiste (75)
+    if (z !== base) { o.el.style.zIndex = z; if (o.bg) o.bg.style.zIndex = z - 1; }
+  }
+  /** Alle großen Fenster schließen (außer keep). Gibt die Anzahl zurück. */
+  function clear(keep = []) {
+    let n = 0; S.busy = true;
+    try { for (const o of all()) if (!keep.includes(o.k) && isOpen(o)) { try { o.close(); n++; } catch (e) { console.warn("FRONT close", o.k, e); } o.el.style.zIndex = ""; if (o.bg) o.bg.style.zIndex = ""; } }
+    finally { S.busy = false; }
+    S.prev = new Set(all().filter(isOpen).map(o => o.k));
+    return n;
+  }
+  /** Ansicht wechselt (kein großes Fenster): alles schließen, außer dem Fenster, in dem gerade getippt wurde. */
+  function view() {
+    const list = all(), p = S.last.k && Date.now() - S.last.t < 1500 && list.some(o => o.k === S.last.k && isOpen(o)) ? S.last.k : "";
+    clear(p ? [p] : []);
+    if (p) { const o = all().find(x => x.k === p); if (o) { o.el.style.zIndex = ""; if (o.bg) o.bg.style.zIndex = ""; } }   // Anzeige-Fenster darf darüber
+  }
+  function check() {
+    if (S.busy) return;
+    const list = all(), now = new Set(), fresh = [];
+    for (const o of list) if (isOpen(o)) { now.add(o.k); if (!S.prev.has(o.k)) fresh.push(o); }
+      else if (S.prev.has(o.k)) { o.el.style.zIndex = ""; if (o.bg) o.bg.style.zIndex = ""; }
+    S.prev = now;
+    if (!fresh.length) return;
+    const o = fresh[fresh.length - 1], pk = parentKey(o.k, list), parent = pk ? list.find(x => x.k === pk) : null;
+    const keep = [o.k, ...fresh.map(f => f.k)];
+    if (parent) { keep.push(parent.k); let p = parent; for (let i = 0; i < 4; i++) { const pp = parentKey(p.k, list); if (!pp || keep.includes(pp)) break; keep.push(pp); p = list.find(x => x.k === pp); } }
+    clear(keep);
+    lift(o, parent);
+  }
+  let queued = false;
+  const queue = () => { if (queued) return; queued = true; Promise.resolve().then(() => { queued = false; check(); }); };
+  new MutationObserver(queue).observe(body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
+  S.prev = new Set(all().filter(isOpen).map(o => o.k));
+
+  /* Ansicht-Wechsel einhängen */
+  const wrap = (obj, name, when = () => true) => {
+    const f = obj[name]; if (typeof f !== "function" || f._front) return;
+    const w = function (...a) { if (when(...a)) view(); return f.apply(this, a); }; w._front = true; obj[name] = w;
+  };
+  wrap(window, "startMedia");
+  wrap(window, "setMobileTab", tab => cls("mobile") && !body.dataset.solo && tab !== (cls("m-tiles") ? "tiles" : "chat"));
+  wrap(window, "jarvisOpen", qs => /[?&](solo|act|run|ask|push|doc|text|shared|tab)=/.test("?" + String(qs || "").replace(/^[^?]*\?/, "")));
+  wrap(window, "jarvisListen");
+  if (typeof SOLO !== "undefined") wrap(SOLO, "open");
+  if (typeof SHOW !== "undefined") { wrap(SHOW, "open"); wrap(SHOW, "restore"); }
+  return { clear, view, check, get open() { return [...S.prev]; } };
+})();
+</script>
 </body>
 
 </html>
