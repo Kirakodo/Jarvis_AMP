@@ -104,6 +104,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     display: flex; flex-direction: column;
   }
   button { font: inherit; color: inherit; cursor: pointer; }
+  /* Absicherung: Knöpfe ohne eigene Klasse sehen nie grau/Standard aus, sondern im HUD-Stil */
+  button:not([class]), input[type=button]:not([class]), input[type=submit]:not([class]) { background: rgba(var(--panel-rgb), .7); color: var(--text);
+    border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 12px; font: 600 14px/1.2 var(--sans); max-width: 100%; }
+  button:not([class]):hover, input[type=button]:not([class]):hover, input[type=submit]:not([class]):hover { border-color: var(--accent); color: var(--hi); }
   input, select { font: inherit; color: var(--text); }
   /* Auswahllisten: dunkles Aufklappmenü im HUD-Stil statt grauem System-Look */
   :root { color-scheme: dark; }
@@ -324,7 +328,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile .m-mic svg.i { width: 32px; height: 32px; }
   body.mobile .m-mic.rec { border-color: var(--bad); box-shadow: 0 0 30px rgba(255,107,107,.55); animation: mpulse 1.2s infinite; }
   @keyframes mpulse { 50% { transform: translateX(-50%) scale(1.08); } }
-  body.mobile .toast { left: 12px; right: 12px; bottom: calc(100px + env(safe-area-inset-bottom)); text-align: center; }
+  body.mobile .toast { left: 10px; right: 10px; width: auto; transform: none; top: calc(env(safe-area-inset-top, 0px) + 10px); }
   /* Untere Leiste: Jarvis | Kacheln | (Mikrofon) | Gedächtnis | Mehr */
   .m-nav, .m-sheet, .m-sheet-bg { display: none; }
   body.mobile { padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
@@ -950,8 +954,23 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile .alarm-banner { flex-wrap: wrap; gap: 6px 10px; top: 58px; }
   body.mobile .ring-box { min-width: 0; width: 90vw; padding: 22px 16px; }
   html, body { max-width: 100vw; }
-  .toast { position: fixed; bottom: 20px; right: 20px; background: #10283a; border: 1px solid var(--line-strong); padding: 8px 14px; border-radius: 10px; z-index: 50; opacity: 0; transition: opacity .2s; pointer-events: none; }
-  .toast.show { opacity: 1; }
+  /* Meldungs-Popups (Speichern, Fehler, Hinweise): oben mittig, gestapelt, Fehler bleiben länger und lassen sich wegtippen */
+  .toast { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); width: min(440px, calc(100vw - 20px)); z-index: 9600;
+    display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .toast .tp { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px 11px 14px; border-radius: 12px;
+    background: rgba(var(--panel-rgb), .97); border: 1px solid var(--line-strong); border-left: 4px solid var(--accent); color: var(--text);
+    box-shadow: 0 10px 32px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.25); backdrop-filter: blur(8px); font: 600 15px/1.35 var(--sans);
+    animation: tp-in .18s ease-out; cursor: pointer; }
+  .toast .tp.out { opacity: 0; transform: translateY(-8px); transition: opacity .2s, transform .2s; }
+  .toast .tp i { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 700 13px/1 var(--sans); font-style: normal;
+    background: var(--accent-dim); color: var(--accent); margin-top: -1px; }
+  .toast .tp span { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  .toast .tp b { flex: none; opacity: .55; font-weight: 400; font-size: 18px; line-height: 18px; padding: 0 2px; }
+  .toast .tp.ok { border-left-color: var(--ok); } .toast .tp.ok i { background: rgba(75,227,154,.16); color: var(--ok); }
+  .toast .tp.err { border-left-color: var(--bad); background: color-mix(in srgb, rgba(var(--panel-rgb), .97) 82%, #ff6b6b); }
+  .toast .tp.err i { background: rgba(255,107,107,.2); color: var(--bad); }
+  .toast .tp.warn { border-left-color: var(--warn); } .toast .tp.warn i { background: rgba(255,181,71,.16); color: var(--warn); }
+  @keyframes tp-in { from { opacity: 0; transform: translateY(-10px); } }
   /* Hochladen + Verarbeitung: Fortschritt je Datei */
   .up-box { position: fixed; right: 20px; bottom: 64px; width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 6px; z-index: 51; }
   .up-box[hidden] { display: none; }
@@ -3203,7 +3222,9 @@ if (!DEVICE_ID.startsWith("handy-") && !window.JarvisApp && navigator.locks) {
 const _fetch = window.fetch.bind(window);
 window.fetch = (u, o = {}) => {
   if (typeof u === "string" && u.startsWith("/")) { o = { ...o, headers: new Headers(o.headers || {}) }; o.headers.set("X-Jarvis-Device", DEVICE_ID); }
-  return _fetch(u, o);
+  const p = _fetch(u, o);
+  if (window.AUTO_MSG) window.AUTO_MSG.check(u, o, p);   // Popup bei Erfolg/Fehler nach Speichern & Co.
+  return p;
 };
 let _prefsTimer = null;
 const pushPrefs = () => {
@@ -3250,7 +3271,88 @@ const SOLO_START = !!new URLSearchParams(START_QS).get("solo");
 sessionStorage.removeItem("jarvis.syncing");
 const $ = (s, r = document) => r.querySelector(s);
 
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600); }
+/* ================= Meldungs-Popups =================
+   toast(text, art) zeigt ein Popup oben mittig. art: "ok" (grün), "err" (rot), "warn", "info"; ohne art wird sie am Text erkannt.
+   Fehler bleiben 9 s, Erfolg 3,5 s; Antippen schließt. Gleiche Meldung kurz hintereinander erscheint nur einmal. */
+const TOAST_ERR = /fehl|fehler|error|failed|ungültig|unbekannt|nicht (möglich|erlaubt|verfügbar|gefunden|erreichbar|geklappt|gespeichert|verbunden|geladen|gesetzt)|keine verbindung|kein zugriff|abgelehnt|verweigert|zeitüberschreitung|timeout|abgebrochen|falsch|zu groß|zu klein|nicht genug/i;
+const TOAST_OK = /gespeichert|erledigt|gelernt|installiert|übernommen|gelöscht|entfernt|bereit|kopiert|geändert|angelegt|hinzugefügt|eingetragen|gesendet|verschoben|aktualisiert|gesetzt|zurückgesetzt|verbunden|erstellt|hochgeladen|fertig|✓/i;
+function toast(msg, art) {
+  msg = String(msg == null ? "" : msg).trim(); if (!msg) return;
+  const box = $("#toast"); if (!box) return;
+  if (!art) art = TOAST_ERR.test(msg) ? "err" : /…$|\.\.\.$/.test(msg) ? "info" : TOAST_OK.test(msg) ? "ok" : "info";
+  toast.log.push({ t: Date.now(), art }); if (toast.log.length > 20) toast.log.shift();
+  const same = [...box.children].find(x => x._msg === msg && !x.classList.contains("out"));
+  if (same) { clearTimeout(same._t); same._t = setTimeout(() => toast.close(same), same._ms); return; }
+  const el = document.createElement("div"); el.className = "tp " + art; el._msg = msg; el.setAttribute("role", art === "err" ? "alert" : "status");
+  el.innerHTML = `<i>${{ ok: "✓", err: "!", warn: "!", info: "i" }[art] || "i"}</i><span></span><b aria-label="Schließen">×</b>`;
+  el.querySelector("span").textContent = msg;
+  el.onclick = () => toast.close(el);
+  // Laufende Hinweise ("Wird gespeichert…") macht die nächste Meldung überflüssig
+  [...box.children].filter(x => x.classList.contains("info") && /…$/.test(x._msg)).forEach(x => toast.close(x));
+  box.appendChild(el);
+  while (box.children.length > 4) box.firstChild.remove();
+  el._ms = art === "err" ? 9000 : art === "warn" ? 6000 : art === "ok" ? 3500 : Math.min(7000, 3000 + msg.length * 40);
+  el._t = setTimeout(() => toast.close(el), el._ms);
+}
+toast.log = [];
+toast.close = el => { clearTimeout(el._t); el.classList.add("out"); setTimeout(() => el.remove(), 220); };
+toast.ok = m => toast(m, "ok"); toast.err = m => toast(m, "err");
+
+/* Automatische Meldung bei Speichern & Co.: Nach einem Klick (oder Enter) schickt die Seite eine Schreib-Anfrage.
+   Klappt sie nicht -> rotes Popup mit dem Fehler vom Server. Klappt sie und der Knopf war z. B. "Speichern" -> grünes Popup.
+   Hat der Code selbst schon eine Meldung gezeigt, kommt keine zweite. */
+window.AUTO_MSG = (() => {
+  let lastAct = 0, lastBtn = null;
+  const mark = e => { lastAct = Date.now(); const b = e.target && e.target.closest && e.target.closest("button, [data-act], input[type=submit], input[type=checkbox], select, a");
+    lastBtn = b || (e.key === "Enter" && e.target) || null; };
+  addEventListener("pointerdown", mark, true); addEventListener("click", mark, true);
+  addEventListener("keydown", e => { if (e.key === "Enter") mark(e); }, true);
+  addEventListener("change", mark, true);
+  // Anfragen, die nebenbei laufen oder eigene Anzeigen haben (Chat, Sprache, Live-Bilder …), bekommen kein Popup
+  const SKIP = /^\/(api\/|v1\/|prefs\/|local\/(mini|log|pc)|stt|tts|speak|voice\/(say|test)|j\/(chat|stt|tts|log|dlog|hud\/(ping|shared|log)|pc\/(claim|result)|gedanken|thoughts|vision\/(detect|ki)|vact|cam\/frame|android\/(input|frame|screen)|windows\/\d+\/(input|frame|screen)|linux\/\d+\/(input|frame|screen)|listen|zuhoeren|stream|events|ha\/assist|amp\/(console|konsole)|rs\/\w+\/term|beat|heartbeat))/i;
+  const SAVE_BTN = /speicher|übernehm|sichern|hinzufüg|anleg|eintrag|lösch|entfern|setz|änder|ändern|aktualisier|verbind|trenn|anwend|erstell|hochlad|umbenenn|verschieb|zurücksetz|installier|import|export|merk|lern|aktivier|deaktivier|einricht|senden|bestätig|^ok$|^ja$|^fertig$/i;
+  const PAST = [[/speicher/i, "Gespeichert"], [/übernehm|anwend/i, "Übernommen"], [/lösch/i, "Gelöscht"], [/entfern/i, "Entfernt"], [/hinzufüg/i, "Hinzugefügt"],
+    [/anleg|erstell/i, "Angelegt"], [/eintrag/i, "Eingetragen"], [/verschieb/i, "Verschoben"], [/umbenenn/i, "Umbenannt"], [/zurücksetz/i, "Zurückgesetzt"],
+    [/installier/i, "Installiert"], [/hochlad/i, "Hochgeladen"], [/trenn/i, "Getrennt"], [/verbind/i, "Verbunden"], [/senden/i, "Gesendet"], [/lern/i, "Gelernt"]];
+  const label = b => { if (!b) return ""; if (b.tagName === "INPUT" && b.type === "checkbox") return "setz";
+    return ((b.dataset && (b.dataset.toast || "")) || b.textContent || b.value || b.title || b.getAttribute("aria-label") || "").trim().slice(0, 60); };
+  const detail = j => { if (!j || typeof j !== "object") return "";
+    const d = j.fehler || j.error || j.detail || j.message || j.msg; if (typeof d === "string") return d;
+    if (Array.isArray(d)) return d.map(x => (x && (x.msg || x.message)) || String(x)).join(", "); if (d && typeof d === "object") return d.message || d.msg || JSON.stringify(d); return ""; };
+  async function watch(p, u, method) {
+    const t0 = Date.now(), btn = lastBtn, lbl = label(btn);
+    if (btn && btn.dataset && btn.dataset.toast === "aus") return;
+    // nur, wenn der Code nicht selbst schon gemeldet hat (Fehler: rote/gelbe Meldung, Erfolg: jede andere seit dem Klick)
+    const after = (fn, err) => setTimeout(() => { if (!toast.log.some(x => x.t >= t0 && (err ? x.art === "err" || x.art === "warn" : x.art !== "err"))) fn(); }, 500);
+    try {
+      const r = await p;
+      let j = null; const ct = r.headers.get("content-type") || "";
+      if (ct.includes("json")) { try { j = await r.clone().json(); } catch {} }
+      const bad = !r.ok || (j && (j.fehler || j.ok === false || (j.error && !j.ok)));
+      if (bad) {
+        if (r.status === 401 || r.status === 403) return after(() => toast("Kein Zugriff (" + r.status + "). Bitte neu anmelden.", "err"), true);
+        const d = detail(j) || (r.ok ? "" : `Fehler ${r.status}${r.statusText ? " " + r.statusText : ""}`) || "Hat nicht geklappt";
+        return after(() => { toast(/^(fehler|hat nicht)/i.test(d) ? d : (lbl && !/^[^\wÀ-ɏ]*$/.test(lbl) ? `${lbl}: ${d}` : d), "err"); if (typeof sfx === "function") sfx("error"); }, true);
+      }
+      if (SAVE_BTN.test(lbl)) after(() => { const m = (j && (j.meldung || j.info)) || (PAST.find(([re]) => re.test(lbl)) || [, "Erledigt"])[1]; toast(typeof m === "string" ? m : "Erledigt", "ok"); });
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+      after(() => toast("Keine Verbindung zum Server – nicht gespeichert", "err"), true);
+    }
+  }
+  return {
+    check(u, o, p) {
+      try {
+        const method = String((o && o.method) || "GET").toUpperCase();
+        if (method === "GET" || method === "HEAD") return;
+        const path = typeof u === "string" ? u.replace(/^https?:\/\/[^/]+/, "") : "";
+        if (!path.startsWith("/") || SKIP.test(path)) return;
+        if (Date.now() - lastAct > 2500) return;   // nur Anfragen direkt nach einer Bedienung
+        watch(p, path, method);
+      } catch {}
+    },
+  };
+})();
 
 /* ================= Layout ================= */
 function normalizeLayout() {
@@ -4018,7 +4120,7 @@ const VISION = {
       const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
       toast(j.shots > 1 ? `„${j.name}“ ergänzt (${j.shots}× gelernt)` : `„${j.name}“ gelernt. Noch 2–3× aus anderen Winkeln anlernen macht es sicherer.`);
       sfx("confirm"); await this.refresh(); if (!boxArg) this.setLearn(false); return j.name;
-    } catch (e) { toast("Lernen fehlgeschlagen: " + e.message); return false; }
+    } catch (e) { toast("Lernen fehlgeschlagen: " + e.message, "err"); return false; }
   },
   /* ---------- Liste ---------- */
   renderList() {
@@ -4035,7 +4137,7 @@ const VISION = {
       d.querySelector('[data-vis="ren"]').onclick = () => {
         const nm = d.querySelector(".nm"); const inp = document.createElement("input"); inp.value = o.name; inp.maxLength = 40; inp.className = "nm";
         inp.style.cssText = "background:rgba(4,7,12,.6);border:1px solid var(--line-strong);border-radius:6px;padding:2px 6px"; nm.replaceWith(inp); inp.focus();
-        const done = async () => { const nv = inp.value.trim(); if (nv && nv !== o.name) { const r = await fetch("/j/vision/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: o.name, new: nv }) }); if (!r.ok) toast((await r.json()).detail || "Fehler"); } this.refresh(); };
+        const done = async () => { const nv = inp.value.trim(); if (nv && nv !== o.name) { const r = await fetch("/j/vision/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: o.name, new: nv }) }); if (!r.ok) toast((await r.json()).detail || "Fehler", "err"); } this.refresh(); };
         inp.onkeydown = e => { if (e.key === "Enter") done(); if (e.key === "Escape") this.refresh(); }; inp.onblur = done;
       };
       box.appendChild(d);
@@ -4365,7 +4467,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && ZDRAW.cur)
     if (a === "vis-ai") {
       if (!this.on) await this.toggle(true); const v = this.video(); if (!v) return;
       this.st = this.st || { key: this.srcKey() };
-      try { await VACT.ask(v, this.boxes, this.st, this.srcName()); } catch (e) { toast("KI-Prüfung: " + e.message); }
+      try { await VACT.ask(v, this.boxes, this.st, this.srcName()); } catch (e) { toast("KI-Prüfung: " + e.message, "err"); }
       return;
     }
     return _act(a, b);
@@ -4511,7 +4613,7 @@ async function send(text, opts = {}) {
   }
   // Link(s) in der Nachricht: Seite einlesen und damit arbeiten (Zusammenfassung oder Antwort auf die Frage)
   const urls = typeof LINKS !== "undefined" ? LINKS.find(text) : [];
-  if (urls.length) { try { await LINKS.chat(text, urls); } catch (e) { setCore(""); toast("Link: " + e.message); } return; }
+  if (urls.length) { try { await LINKS.chat(text, urls); } catch (e) { setCore(""); toast("Link: " + e.message, "err"); } return; }
   // Timer, Notizen, Geräte, Mails, Termine, Websuche usw. erledigt der Server direkt (ohne Sprachmodell)
   setCore("thinking", "Prüft…");
   const seen = typeof VISION !== "undefined" ? await VISION.voice(text) : null;
@@ -4898,7 +5000,7 @@ async function ensureVoice(id) {
   try {
     const r = await fetch("/voice/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
-  } catch (e) { toast("Stimme konnte nicht geladen werden: " + e.message); return false; }
+  } catch (e) { toast("Stimme konnte nicht geladen werden: " + e.message, "err"); return false; }
   for (let i = 0; i < 150; i++) {          // max. ~5 Minuten
     await loadVoiceCatalog(); v = voiceCat.voices.find(x => x.id === id);
     if (!v) return false;
@@ -5953,7 +6055,7 @@ async function enterMini() {
     const r = await fetch("/local/mini", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: true, core: coreState }) });
     if (!r.ok) throw new Error((await r.json()).detail || r.status);
     MINI.core = coreState;
-  } catch (e) { toast("Mini-Modus geht nicht: " + e.message); }
+  } catch (e) { toast("Mini-Modus geht nicht: " + e.message, "err"); }
 }
 $("#btn-mini").onclick = enterMini;
 fetch("/local/mini", { cache: "no-store" }).then(r => r.ok ? r.json() : {}).then(j => { MINI.supported = !!j.supported; $("#btn-mini").hidden = !MINI.supported; }).catch(() => {});
@@ -6382,7 +6484,7 @@ $("#btn-update").onclick = async () => {
     if (!r.ok) throw new Error(x.detail || r.status);
     toast(`Update ${x.version} installiert, HUD startet neu …`);
     setTimeout(async function retry() { try { const t = await fetch("/stats", { cache: "no-store" }); if (t.ok) return location.reload(); } catch {} setTimeout(retry, 1000); }, 4000);
-  } catch (e) { toast("Update fehlgeschlagen: " + e.message); b.disabled = false; b.textContent = "Jetzt aktualisieren"; }
+  } catch (e) { toast("Update fehlgeschlagen: " + e.message, "err"); b.disabled = false; b.textContent = "Jetzt aktualisieren"; }
 };
 $("#opt-srv-autoupdate").onchange = async e => {  // Selbst-Update des Servers (Einstellung liegt auf dem Server)
   try {
@@ -6396,7 +6498,7 @@ $("#btn-srv-update").onclick = async () => {
     const r = await fetch("/j/server-update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ now: true }) });
     const x = await r.json(); if (!r.ok) throw new Error(x.detail || r.status);
     toast(x.text || "Server aktualisiert sich"); checkUpdates(false);
-  } catch (e) { toast("Server-Update: " + e.message); }
+  } catch (e) { toast("Server-Update: " + e.message, "err"); }
   b.disabled = false;
 };
 checkUpdates(false); setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
@@ -7463,7 +7565,7 @@ const LISTEN = (() => {
       const r = await jpost("/j/listen/start", {}); const v = await r.json();
       if (!r.ok) throw new Error(v.detail || r.status);
       S.qa = []; S.result = null; enter(v); sfx("listen"); toast("Zuhör-Modus an: Jarvis schreibt nur mit");
-    } catch (e) { toast("Zuhör-Modus: " + e.message); }
+    } catch (e) { toast("Zuhör-Modus: " + e.message, "err"); }
   }
   function finish(j) {
     S.result = j || null;
@@ -9282,18 +9384,18 @@ const S3 = (() => {
         S.lastId = j.id; S.scans = [j, ...S.scans.filter(x => x.id !== j.id)];
         S.shots.forEach(sh => URL.revokeObjectURL(sh.url)); S.shots = []; S.sym = false; $("#s3-name").value = "";
         renderShots(); toast(S.engine === "auto" ? "Jarvis baut jetzt das 3D-Modell (einige Minuten, mit vielen Fotos bis 30 Min). Er meldet sich, wenn es fertig ist." : S.engine === "foto" ? "Photogrammetrie läuft auf dem Server (10 bis 30 Minuten). Jarvis meldet sich, wenn er fertig ist." : S.engine === "lokal" ? "Scan läuft auf dem Server (einige Minuten). Jarvis meldet sich, wenn er fertig ist." : "Scan läuft. Jarvis meldet sich, wenn das Modell fertig ist."); stopCam();
-      } catch (e) { toast("3D-Scan: " + e.message); }
+      } catch (e) { toast("3D-Scan: " + e.message, "err"); }
       S.busy = false; guide(); load();
     },
     async resize(id) {
       const j = S.scans.find(x => x.id === id); if (!j) return;
       const v = await jPrompt("Größte Seite in mm:", String(j.size_mm || 100)); if (v === null) return;
       const r = await jpost(`/j/scan3d/${id}/size`, { size_mm: v.replace(",", ".") }); const k = await r.json();
-      toast(r.ok ? k.msg : "Größe: " + (k.detail || "Fehler")); load();
+      toast(r.ok ? k.msg : "Größe: " + (k.detail || "Fehler"), r.ok ? "ok" : "err"); load();
     },
     async round(id, on) {
       const r = await jpost(`/j/scan3d/${id}/round`, { on }); const k = await r.json();
-      toast(r.ok ? k.msg : "Fehler: " + (k.detail || "")); load();
+      toast(r.ok ? k.msg : "Fehler: " + (k.detail || ""), r.ok ? "ok" : "err"); load();
     },
     async retry(id) { await jpost(`/j/scan3d/${id}/retry`, {}); load(); },
     async del(id) {
@@ -9896,14 +9998,14 @@ const S3V = (() => {
       try {
         const r = await jpost(`/j/scan3d/${S.id}/fix`, body); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
         ui(j); await loadModel(); S3.reload();
-      } catch (e) { $("#s3v-busy").hidden = true; toast("Nachbessern: " + e.message); }
+      } catch (e) { $("#s3v-busy").hidden = true; toast("Nachbessern: " + e.message, "err"); }
     },
     async rebuild(engine, quality) {
       if (!S.id) return;
       const what = quality === "high" ? "in höherer Qualität (dauert länger, mit vielen Fotos bis zu einer Stunde)" : { auto: "nochmal genauso", foto: "aus allen Fotos (10 bis 30 Minuten)", lokal: "aus dem besten Foto" }[engine] || "";
       if (!(await jConfirm(`Modell ${what} neu bauen? Das jetzige wird ersetzt.`))) return;
       const r = await jpost(`/j/scan3d/${S.id}/rebuild`, { engine, quality: quality || "" }); const j = await r.json();
-      if (!r.ok) { toast("Neu bauen: " + (j.detail || "Fehler")); return; }
+      if (!r.ok) { toast("Neu bauen: " + (j.detail || "Fehler"), "err"); return; }
       this.close(); S3.reload(); toast("Jarvis baut das Modell neu. Er meldet sich, wenn es fertig ist.");
     },
     get isOpen() { return !!S.id; },
@@ -10005,7 +10107,7 @@ const D3 = (() => {
       if (!r.ok) throw new Error(j.detail || "Fehler");
       await S3V.afterEdit(j); toast(j.done || "Erledigt"); $("#d3-res").hidden = true;
       await check();
-    } catch (e) { S3V.busy(""); toast(e.message); }
+    } catch (e) { S3V.busy(""); toast(e.message, "err"); }
     finally { S.busy = false; }
   }
   function showResult(sl, name) {
@@ -10025,7 +10127,7 @@ const D3 = (() => {
       const r = await jpost(`/j/scan3d/${id()}/slice`, printSettings()), j = await r.json();
       if (!r.ok) throw new Error(j.detail || "Fehler");
       S3V.busy(""); showResult(j.slice, j.name); S3.reload(); toast("G-Code fertig");
-    } catch (e) { S3V.busy(""); toast(e.message); }
+    } catch (e) { S3V.busy(""); toast(e.message, "err"); }
     finally { S.busy = false; }
   }
   async function saveSD() {
@@ -10058,14 +10160,14 @@ const D3 = (() => {
       const r = await jpost(`/j/scan3d/${id()}/zerlegen`, {}), j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
       S3V.busy(""); await S3.reload(); toast(`${j.parts.length} Teile, jedes ist ein eigenes Modell. Das erste ist offen.`);
       if (j.parts[0]) S3V.open(j.parts[0].id, true);
-    } catch (e) { S3V.busy(""); toast(e.message); }
+    } catch (e) { S3V.busy(""); toast(e.message, "err"); }
     finally { S.busy = false; }
   }
   async function newModel(body) {
     try {
       const r = await jpost("/j/scan3d/neu", body), j = await r.json(); if (!r.ok) throw new Error(j.detail || "Fehler");
       await S3.reload(); S3V.open(j.id, true);
-    } catch (e) { toast("Neues Modell: " + e.message); }
+    } catch (e) { toast("Neues Modell: " + e.message, "err"); }
   }
   async function importFile(f) {
     if (!f) return;
@@ -10075,7 +10177,7 @@ const D3 = (() => {
       const r = await fetch("/j/scan3d/import", { method: "POST", body: fd }), j = await r.json();
       if (!r.ok) throw new Error(j.detail || "Fehler");
       await S3.reload(); S3V.open(j.id, true);
-    } catch (e) { toast("Öffnen: " + e.message); }
+    } catch (e) { toast("Öffnen: " + e.message, "err"); }
   }
   // Eingaben: live Vorschau, Einstellungen merken
   document.addEventListener("input", e => {
@@ -10878,7 +10980,7 @@ const ENROLL = {
     this.on = false;
     if (this.own && !settings.wake) wake.stop(); this.own = false; syncWakeUI();
     try { const r = await jpost("/j/speaker/enroll", { name: this.name, vps: this.vps }); const j = await r.json(); showAnswer({ say: j.say || j.detail || "Fertig." }); }
-    catch (e) { toast("Stimme lernen: " + e.message); setCore(""); }
+    catch (e) { toast("Stimme lernen: " + e.message, "err"); setCore(""); }
   },
 };
 { const _ht = wake.handleText.bind(wake);
@@ -11513,7 +11615,7 @@ const SHOW = (() => {
       const r = await jpost("/j/show", { text: q }); const j = await r.json();
       if (j.show) { W.data = j.show; W.idx = -1; W.el.querySelector(".sw-head use").setAttribute("href", "#" + (ICON[j.show.type] || "i-img")); render(W); save(); }
       else { busy.remove(); toast(j.say || j.detail || "Nichts gefunden"); }
-    } catch (e) { busy.remove(); toast("Anzeige: " + e.message); }
+    } catch (e) { busy.remove(); toast("Anzeige: " + e.message, "err"); }
   }
   /* PC: Fenster herauslösen = eigenes Browserfenster, frei auf dem Bildschirm verschiebbar */
   function popOut(W) {
@@ -11724,7 +11826,7 @@ const CAMWIN = (() => {
       ...r.when.map(c => `${c.objs.join(" oder ")} ${VACT.RELS[c.rel].replace(/ \(.*\)/, "")}`),
       r.zone ? `im Bereich „${r.zone}“` : "", r.pose ? VACT.POSES[r.pose] : "", r.min_s ? `ab ${r.min_s} s` : "",
       r.alert !== "aus" ? (r.alert === "push" ? "Handy" : "HUD") + " melden" : "", r.cams.length ? "nur " + r.cams.map(camLabel).join(", ") : ""].filter(Boolean).join(" · ");
-    async function save(rules) { try { await VACT.saveRules(rules); } catch (e) { toast("Regeln: " + e.message); } draw(); }
+    async function save(rules) { try { await VACT.saveRules(rules); } catch (e) { toast("Regeln: " + e.message, "err"); } draw(); }
     function tabs() {
       return `<div class="vr-tabs">${[["regeln", "Regeln"], ["protokoll", "Protokoll"], ["bereiche", "Bereiche"]].map(([k, n]) => `<button data-tab="${k}" class="${d.tab === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
     }
@@ -12232,7 +12334,7 @@ const AND = (() => {
     await status(); show(tab || (S.st.verbunden ? S.tab : (S.st.handys || []).length || S.st.multi === false ? "setup" : "handys"));
   }
   const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
-  const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler); sfx("error"); return false; } if (ok) toast(ok); return true; };
+  const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler, "err"); sfx("error"); return false; } if (ok) toast(ok, /…$/.test(ok) ? "info" : "ok"); return true; };
   function stopAll() { stopLive(); clearTimeout(S.testTimer); clearTimeout(S.sysTimer); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 
   /* ---------- Live-Video ---------- */
@@ -12770,7 +12872,7 @@ const WIN = (() => {
               testTimer: 0, sysTimer: 0, openRun: "", tests: [], newPc: false, hits: [] };
   const E = s => escapeHtml(String(s ?? ""));
   const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
-  const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler); sfx("error"); return false; } if (ok) toast(ok); return true; };
+  const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler, "err"); sfx("error"); return false; } if (ok) toast(ok, /…$/.test(ok) ? "info" : "ok"); return true; };
   const pcInfo = () => ((S.st || {}).pcs || []).find(p => p.pc === S.pc);
   function ensure() {
     if ($("#win-dlg")) return;
@@ -12836,7 +12938,7 @@ const WIN = (() => {
   function send(ev) { S.q.push(ev); if (!S.busy) flush(); }
   async function flush() {
     if (!S.q.length) return; S.busy = true; const ev = S.q.splice(0, S.q.length);
-    const j = await post(`/j/windows/${S.pc}/input`, { ev }); if (j.fehler) toast(j.fehler);
+    const j = await post(`/j/windows/${S.pc}/input`, { ev }); if (j.fehler) toast(j.fehler, "err");
     S.busy = false; if (S.q.length) flush();
   }
   function bindScreen() {
@@ -13233,7 +13335,7 @@ const LNX = (() => {
               testTimer: 0, sysTimer: 0, openRun: "", tests: [], newPc: false, hits: [] };
   const E = s => escapeHtml(String(s ?? ""));
   const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
-  const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler); sfx("error"); return false; } if (ok) toast(ok); return true; };
+  const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler, "err"); sfx("error"); return false; } if (ok) toast(ok, /…$/.test(ok) ? "info" : "ok"); return true; };
   const pcInfo = () => ((S.st || {}).pcs || []).find(p => p.pc === S.pc);
   function ensure() {
     if ($("#lnx-dlg")) return;
@@ -13299,7 +13401,7 @@ const LNX = (() => {
   function send(ev) { S.q.push(ev); if (!S.busy) flush(); }
   async function flush() {
     if (!S.q.length) return; S.busy = true; const ev = S.q.splice(0, S.q.length);
-    const j = await post(`/j/linux/${S.pc}/input`, { ev }); if (j.fehler) toast(j.fehler);
+    const j = await post(`/j/linux/${S.pc}/input`, { ev }); if (j.fehler) toast(j.fehler, "err");
     S.busy = false; if (S.q.length) flush();
   }
   function bindScreen() {
@@ -13701,7 +13803,7 @@ const AMPW = (() => {
   const Q = encodeURIComponent;
   const get = async u => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch { return { fehler: "Server nicht erreichbar." }; } };
   const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
-  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler"); sfx("error"); return false; } if (ok || j.meldung) toast(ok || j.meldung); return true; };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } if (ok || j.meldung) { const m = ok || j.meldung; toast(m, /…$/.test(m) ? "info" : "ok"); } return true; };
   const insts = () => (S.st && S.st.instanzen) || [];
   const cur = () => insts().find(i => i.id === S.inst);
   const isPanel = () => S.inst === "@panel";
@@ -13877,7 +13979,7 @@ const AMPW = (() => {
   async function renderEditor(B, i) {
     B.innerHTML = `<div class="am-row"><span class="am-path">${E(S.file)}</span><span class="am-sp"></span><button class="small-btn go" data-act="am-f-save">Speichern</button><button class="small-btn" data-act="am-f-back">Schließen</button></div><textarea class="am-ed" id="am-ed" spellcheck="false">Lade…</textarea>`;
     const j = await get(`/j/amp/datei?inst=${Q(i.id)}&pfad=${Q(S.file)}`), ed = $("#am-ed"); if (!ed) return;
-    if (j.fehler) { ed.value = ""; toast(j.fehler); return; }
+    if (j.fehler) { ed.value = ""; toast(j.fehler, "err"); return; }
     if (j.binaer) { ed.value = `(Binärdatei, ${j.bytes} Bytes, kann hier nicht bearbeitet werden)`; ed.disabled = true; return; }
     ed.value = j.inhalt; ed.dataset.orig = j.inhalt; if (j.abgeschnitten) { toast("Datei ist sehr groß: nur der Anfang wird gezeigt, Speichern ist gesperrt."); ed.dataset.cut = "1"; }
     ed.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); act("am-f-save"); } };
@@ -14079,7 +14181,7 @@ const AMPW = (() => {
     if (a === "am-c-send") {
       const inp = $("#am-cin"), c = inp.value.trim(); if (!c) return;
       S.hist.push(c); if (S.hist.length > 100) S.hist.shift(); S.hi = -1; inp.value = "";
-      const j = await post("/j/amp/konsole", { inst: i.id, befehl: c }); if (j.fehler) toast(j.fehler);
+      const j = await post("/j/amp/konsole", { inst: i.id, befehl: c }); if (j.fehler) toast(j.fehler, "err");
       stopLive(); setTimeout(() => pollCon(i.id), 300); return;
     }
     if (a === "am-c-clear") { const c = $("#am-con"); if (c) c.innerHTML = ""; return; }
@@ -14467,7 +14569,7 @@ const ROOTSRV = (() => {
   const E = s => escapeHtml(String(s ?? ""));
   const get = async u => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch { return { fehler: "Server nicht erreichbar." }; } };
   const post = async b => { try { return await (await jpost("/j/rootserver", b)).json(); } catch (e) { return { fehler: e.message }; } };
-  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler"); sfx("error"); return false; } if (ok || j.meldung) toast(ok || j.meldung); return true; };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } if (ok || j.meldung) { const m = ok || j.meldung; toast(m, /…$/.test(m) ? "info" : "ok"); } return true; };
   const list = () => (S.d && S.d.server) || [];
   const cur = () => list().find(x => x.id === S.id);
   const TABS = [["info", "Übersicht"], ["term", "Terminal"], ["pkg", "Programme"], ["script", "Skripte"], ["files", "Dateien"], ["edit", "Einstellungen"]];
@@ -14615,7 +14717,7 @@ const ROOTSRV = (() => {
     B.innerHTML = `<div class="am-row"><span class="am-path">${E(S.file)}</span><span class="am-sp"></span><button class="small-btn go" data-act="rs-f-save">Speichern</button><button class="small-btn" data-act="rs-f-back">Schließen</button></div><textarea class="am-ed" id="rs-ed" spellcheck="false">Lade…</textarea>`;
     j = j || await post({ aktion: "datei", id: x.id, dateiaktion: "lesen", pfad: S.file });
     const ed = $("#rs-ed"); if (!ed) return;
-    if (j.fehler) { ed.value = ""; toast(j.fehler); return; }
+    if (j.fehler) { ed.value = ""; toast(j.fehler, "err"); return; }
     if (j.binaer) { ed.value = `(Binärdatei, ${j.bytes} Bytes)`; ed.disabled = true; return; }
     ed.value = j.inhalt || ""; ed.dataset.orig = ed.value; if (j.abgeschnitten) { ed.dataset.cut = "1"; toast("Datei ist groß: nur der Anfang, Speichern gesperrt."); }
     ed.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); act("rs-f-save"); } };
@@ -14663,7 +14765,7 @@ const ROOTSRV = (() => {
       const pw = $("#rs-k-pw").value; if (!pw) { toast("Passwort eingeben"); return; }
       if (res(await post({ aktion: "schluessel", id: x.id, passwort: pw }))) { await load(true); show("info"); } return;
     }
-    if (a === "rs-status") { const j = await post({ aktion: "status", id: x.id }); if (j.fehler) toast(j.fehler); await load(false); return show("info"); }
+    if (a === "rs-status") { const j = await post({ aktion: "status", id: x.id }); if (j.fehler) toast(j.fehler, "err"); await load(false); return show("info"); }
     if (a === "rs-updates") {
       if (!(await jConfirm(`Alle System-Updates auf ${x.name} einspielen? Läuft im Hintergrund.`, { title: "Updates", ok: "Einspielen" }))) return;
       if (res(await post({ aktion: "updates", id: x.id }))) { await load(false); show(S.tab); } return;
@@ -14778,7 +14880,7 @@ const SRVT = (() => {
     if (a === "ampt-refresh") { await fetch("/j/amp?force=1", { cache: "no-store" }).catch(() => {}); return amp(); }
     if (a === "ampt-open" && typeof AMPW !== "undefined") return AMPW.open(true, b.dataset.id, "info");
     if (a === "ampt-bak") { if (!(await jConfirm("Von allen laufenden AMP-Instanzen jetzt ein Backup machen?", { title: "Alle sichern", ok: "Sichern" }))) return;
-      try { const j = await (await jpost("/j/amp/alle-sichern", {})).json(); toast(j.meldung || j.fehler || "?"); } catch (err) { toast(err.message); } return; }
+      try { const j = await (await jpost("/j/amp/alle-sichern", {})).json(); toast(j.meldung || j.fehler || "?", j.fehler ? "err" : "ok"); } catch (err) { toast(err.message); } return; }
     if (a === "rst-refresh") return rs(true);
   });
   setInterval(() => { if (document.hidden) return; if (vis("amp")) amp(); if (vis("rootsrv")) rs(Date.now() - lastLive > 120000); }, 30000);
