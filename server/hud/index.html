@@ -2219,6 +2219,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   </section>
 </template>
 
+<template id="tpl-esp">
+  <section class="panel" data-panel="esp">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-plug"/></svg>ESP-Geräte</span><button class="small-btn" data-act="espt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div class="row-list" id="espt-list"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
 <template id="tpl-suggest">
   <section class="panel" data-panel="suggest">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-bulb"/></svg>Vorschläge</span><button class="small-btn" data-act="sg-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -3305,6 +3312,7 @@ const PANELS = {
   suggest: { name: "Vorschläge", hide: true },
   amp:     { name: "AMP-Instanzen", hide: true },
   rootsrv: { name: "Root-Server", hide: true },
+  esp:     { name: "ESP-Geräte", hide: true },
 };
 const DEFAULT_LAYOUT = {
   left: ["system", "weather", "camera"],
@@ -7662,6 +7670,7 @@ function showAnswer(j) {
   if (j.linux && typeof LNX !== "undefined") LNX.open(true, j.linux);
   if (j.amp && typeof AMPW !== "undefined") AMPW.voice(j.amp);
   if (j.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(j.rootsrv);
+  if (j.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(j.espdev);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
@@ -11102,6 +11111,7 @@ const ASSIST = {
     if (c.windows && typeof WIN !== "undefined") WIN.open(true, c.windows);
     if (c.amp && typeof AMPW !== "undefined") AMPW.voice(c.amp);
     if (c.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(c.rootsrv);
+    if (c.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(c.espdev);
     if (c.hud) HUDCMD.run(c.hud);
   },
   async chat(bot, el, box, ctl) {
@@ -12322,6 +12332,7 @@ const ZOOM = (() => {
     apps: [["Apps und Systeme", "conn", "Apps und Systeme"]],
     amp: [["AMP-Zugang", "conn", "AMP-Steuerung"], ["AMP-Fenster", "act:amp-open-win"]],
     rootsrv: [["Root-Server", "act:rootsrv-open-win"]],
+    esp: [["Geräte-Fenster", "act:espdev-open-win"]],
     github: [["GitHub-Zugang", "conn", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
     suggest: [["Gedächtnis und Lernen", "conn", "Gedächtnis und Lernen"]],
@@ -12450,7 +12461,8 @@ const ZOOM = (() => {
     chat: ["unterhaltung", "chat"], calendar: ["termine", "kalender"], timers: ["timer", "erinnerungen", "wecker"], notes: ["notizen", "aufgaben"],
     home: ["home assistant", "smart home", "haus"], mail: ["mails", "e-mails", "mail"], sites: ["websites", "webseiten"], apps: ["app-systeme", "app systeme", "apps"],
     github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"],
-    amp: ["amp", "amp-instanzen", "amp instanzen", "instanzen", "gameserver"], rootsrv: ["root-server", "root server", "rootserver", "meine server"] };
+    amp: ["amp", "amp-instanzen", "amp instanzen", "instanzen", "gameserver"], rootsrv: ["root-server", "root server", "rootserver", "meine server"],
+    esp: ["esp-geräte", "esp geräte", "esp", "thinkkira", "tasmota", "wled"] };
   function find(low) {
     const c = [];
     for (const id of Object.keys(PANELS)) {
@@ -14019,9 +14031,9 @@ try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= AMP-Steuerung (Fenster) ================= */
-  :is(#amp-dlg, #rs-dlg) { width: min(1180px, 97vw); }
-  :is(#amp-dlg, #rs-dlg) .dlg-body { overflow-x: hidden; }
-  :is(#amp-dlg, #rs-dlg) .am-sp { margin-left: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) { width: min(1180px, 97vw); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .dlg-body { overflow-x: hidden; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-sp { margin-left: auto; }
   #amp-dlg .am-ibar { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; margin: 0 0 12px; padding: 2px; max-height: 236px; overflow-y: auto; scrollbar-width: thin; }
   #amp-dlg .am-ic { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: left; padding: 8px 11px 8px 13px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--line); background: rgba(var(--acc-rgb), .035); color: var(--text); font: 500 12.5px var(--mono); overflow: hidden; transition: border-color .15s, background .15s; }
@@ -14053,31 +14065,31 @@ try { renderSheet(); } catch {}
     #amp-dlg .am-ibar::-webkit-scrollbar { display: none; }
     #amp-dlg .am-ic { flex: none; width: 164px; scroll-snap-align: start; }
   }
-  :is(#amp-dlg, #rs-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
-  :is(#amp-dlg, #rs-dlg) .drawer-head .icon-btn { flex: none; }
-  :is(#amp-dlg, #rs-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg) .mid { color: #e5c07b; }
-  :is(#amp-dlg, #rs-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
-  :is(#amp-dlg, #rs-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
-  :is(#amp-dlg, #rs-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg) .am-btns .small-btn { font-size: 12.5px; }
-  :is(#amp-dlg, #rs-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  :is(#amp-dlg, #rs-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
-  :is(#amp-dlg, #rs-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
-  :is(#amp-dlg, #rs-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg) .am-con .er { color: var(--warn); }
-  :is(#amp-dlg, #rs-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
-  :is(#amp-dlg, #rs-dlg) .am-list { max-height: 56vh; overflow: auto; }
-  :is(#amp-dlg, #rs-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
-  :is(#amp-dlg, #rs-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
-  :is(#amp-dlg, #rs-dlg) .am-it .lnk:hover { color: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .drawer-head .icon-btn { flex: none; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg) .mid { color: #e5c07b; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-btns .small-btn { font-size: 12.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con .er { color: var(--warn); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-list { max-height: 56vh; overflow: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it .lnk:hover { color: var(--accent); }
   #amp-dlg .am-lvl { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
   #amp-dlg .am-lvl button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
   #amp-dlg .am-lvl button:last-child { border-right: none; }
@@ -14085,17 +14097,17 @@ try { renderSheet(); } catch {}
   #amp-dlg .am-lvl button.on.l-keine { background: rgba(255, 255, 255, .05); box-shadow: 0 0 0 1px var(--line) inset; }
   #amp-dlg .am-lvl button:disabled { opacity: .5; cursor: wait; }
   #amp-dlg details.am-exp > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
-  :is(#amp-dlg, #rs-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
-  :is(#amp-dlg, #rs-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg) .am-set input, :is(#amp-dlg, #rs-dlg) .am-set select { width: 170px; }
-  :is(#amp-dlg, #rs-dlg) .hint { color: var(--muted); font-size: 12px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-set select { width: 170px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg) .hint { color: var(--muted); font-size: 12px; }
   @media (max-width: 760px) {
-    :is(#amp-dlg, #rs-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
-    :is(#amp-dlg, #rs-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
-    :is(#amp-dlg, #rs-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
-    :is(#amp-dlg, #rs-dlg) .am-con { height: 52vh; }
-    :is(#amp-dlg, #rs-dlg) .am-set input, :is(#amp-dlg, #rs-dlg) .am-set select { width: 100%; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con { height: 52vh; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-set select { width: 100%; }
   }
 </style>
 <script>
@@ -14890,6 +14902,13 @@ const AMPX = (() => {
   #rs-dlg .rs-term .cmd { color: var(--accent); }
   #rs-dlg .rs-key { font: 11.5px var(--mono); word-break: break-all; user-select: all; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   #rs-dlg .rs-chip-row button small { opacity: .75; }
+  #esp-dlg .esp-frame { width: 100%; height: min(72vh, 860px); border: 1px solid var(--line); border-radius: 12px; background: #0b1220; }
+  #esp-dlg .esp-mdl { flex: 0 1 150px; }
+  #esp-dlg .drawer-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 640px) { #esp-dlg .esp-sub, #esp-dlg #esp-head-st { display: none; } }
+  #esp-dlg .am-it { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #esp-dlg .am-it .nm { flex: 1 1 160px; min-width: 0; }
+  #esp-dlg .am-it .nm small { display: block; color: var(--muted); overflow-wrap: anywhere; }
 </style>
 <script>
 "use strict";
@@ -15223,6 +15242,339 @@ const SRVT = (() => {
   refreshPanels = function () { _srvPrevRefresh(); if (vis("amp")) SRVT.amp(); if (vis("rootsrv")) SRVT.rs(false); }; }
 setTimeout(() => { if (vis("amp")) SRVT.amp(); if (vis("rootsrv")) SRVT.rs(false); }, 1500);
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "rootsrv", n: "Root-Server", i: "i-net", g: "tools", m: "rootsrv" });
+try { renderSheet(); } catch {}
+/* ================= Geräte: ESP (Tasmota, WLED, ESPHome, ESPEasy, Meshtastic) und ThinkKira ================= */
+const ESPDEV = (() => {
+  const S = { id: "", tab: "info", d: null, st: {}, cfg: {}, con: {}, ports: null, ble: null, job: null };
+  const E = s => escapeHtml(String(s ?? ""));
+  const get = async () => { try { return await (await fetch("/j/esp", { cache: "no-store" })).json(); } catch { return { geraete: [], fehler: "Server nicht erreichbar." }; } };
+  const post = async b => { try { return await (await jpost("/j/esp", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, /…$/.test(m) ? "info" : "ok"); return true; };
+  const list = () => (S.d && S.d.geraete) || [];
+  const cur = () => list().find(x => x.id === S.id);
+  const tk = x => x && (x.typ === "thinkkira" || x.modell);
+  const VIA = { wlan: "WLAN", usb: "USB", ble: "Bluetooth" };
+  const TOOLPAGES = { konfigurator: "Konfigurator", loader: "Loader", designer: "Designer", karte: "Karten", uebersicht: "Übersicht" };
+  const ALIAS = { uebersicht: "info", übersicht: "info", steuern: "ctl", befehle: "ctl", befehl: "ctl", update: "upd", einstellungen: "cfg", bearbeiten: "edit" };
+  const canSerial = () => "serial" in navigator, canBle = () => "bluetooth" in navigator;
+  const dot = x => x.online === false ? '<i class="bad">●</i>' : x.seen ? '<i class="ok">●</i>' : '<i class="hint">○</i>';
+  function tabsFor(x) {
+    if (!x) return [];
+    const t = [["info", "Übersicht"], ["ctl", tk(x) ? "Befehle" : "Steuern"], ["upd", "Update"]];
+    if (x.typ === "thinkkira" || x.typ === "meshtastic") t.push(["cfg", "Einstellungen"]);
+    if (x.modell) for (const p of ((S.d.modelle || {})[x.modell] || {}).seiten || []) t.push(["tk:" + p, TOOLPAGES[p] || p]);
+    t.push(["edit", "Bearbeiten"]);
+    return t;
+  }
+  function ensure() {
+    if ($("#esp-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "esp-bg"; bg.hidden = true; bg.dataset.act = "esp-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "esp-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Geräte");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-plug"/></svg>Geräte<span class="esp-sub"> · ESP &amp; ThinkKira</span></h2><span class="am-sp" id="esp-head-st"></span>
+        <button class="icon-btn" data-act="esp-scan" aria-label="Heimnetz durchsuchen" title="Heimnetz nach ESP-Geräten durchsuchen"><svg class="i"><use href="#i-search"/></svg></button>
+        <button class="icon-btn" data-act="esp-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="esp-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="dv-dev rs-chip-row" id="esp-list"></div><div class="tabs" role="tablist" id="esp-tabs"></div><div id="esp-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function load() {
+    S.d = await get();
+    if (S.id !== "@new" && !cur()) S.id = (list()[0] || {}).id || "@new";
+    $("#esp-list").innerHTML = list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.update ? " · ⬆" : ""}</small></button>`).join("")
+      + `<button class="${S.id === "@new" ? "on" : ""}" data-act="esp-pick" data-id="@new"><i>＋</i>Gerät hinzufügen</button>`;
+    const upd = list().filter(x => x.update).length, n = list().length;
+    $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>` : "")
+      + (upd ? ` <span class="dv-pill mid">${upd} Update${upd > 1 ? "s" : ""}</span>` : "");
+  }
+  async function open(on, id, tab) {
+    ensure(); $("#esp-dlg").hidden = $("#esp-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false);
+    if (id) S.id = id;
+    if (tab) { const t = String(tab).toLowerCase(); S.tab = ALIAS[t] || (TOOLPAGES[t] ? "tk:" + t : t); }
+    $("#esp-body").innerHTML = '<span class="hint">Lade…</span>';
+    await load();
+    if (S.tab.startsWith("tk:") && S.id === "@new") return renderTool($("#esp-body"), null, S.tab.slice(3));
+    show(S.tab);
+  }
+  function tabs() {
+    const x = cur(), t = tabsFor(x);
+    $("#esp-tabs").hidden = !x;
+    if (!x) return;
+    if (!t.some(([k]) => k === S.tab)) S.tab = "info";
+    $("#esp-tabs").innerHTML = t.map(([k, n]) => `<button data-act="esp-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+  }
+  function show(t) {
+    if (t) S.tab = t; tabs();
+    const B = $("#esp-body"), x = cur();
+    if (!x) return renderNew(B);
+    if (S.tab === "info") return renderInfo(B, x);
+    if (S.tab === "ctl") return renderCtl(B, x);
+    if (S.tab === "upd") return renderUpd(B, x);
+    if (S.tab === "cfg") return renderCfg(B, x);
+    if (S.tab.startsWith("tk:")) return renderTool(B, x, S.tab.slice(3));
+    return renderEdit(B, x);
+  }
+  const pcHint = () => S.d && !S.d.pc ? '<div class="am-card"><div class="hint mid">Am PC läuft gerade kein Jarvis-HUD. Der PC ist Jarvis\' Brücke ins Heimnetz, zu USB und Bluetooth: bitte dort Jarvis öffnen.</div></div>' : "";
+
+  /* ---------- Übersicht ---------- */
+  function renderInfo(B, x) {
+    const st = S.st[x.id] || x.status || null, i = x.info || {};
+    const wo = x.verbindung === "usb" ? `USB ${x.port || "?"}` : x.verbindung === "ble" ? `Bluetooth ${x.ble || ""}` : x.adresse;
+    const web = x.verbindung === "wlan" && x.adresse && x.typ !== "thinkkira" && x.typ !== "meshtastic";
+    B.innerHTML = `${pcHint()}<div class="am-card"><h4>${E(x.name)} · ${E(x.typ_name)} · ${E(wo)}</h4>
+      <div class="am-grid">
+        <div>Zustand<b class="${!st ? "" : st.online ? "ok" : "bad"}">${!st ? "noch nicht geprüft" : st.online ? "online" : "nicht erreichbar"}</b>${st && st.fehler ? `<small class="bad">${E(st.fehler)}</small>` : ""}</div>
+        <div>Firmware<b>${E(x.version || "?")}</b><small>${x.neueste ? (x.update ? `<span class="mid">neu: ${E(x.neueste)}</span>` : "aktuell") : ""}</small></div>
+        ${x.hw ? `<div>Hardware<b>${E(x.hw)}</b></div>` : ""}${x.mac ? `<div>MAC<b style="font-size:12px">${E(x.mac)}</b></div>` : ""}
+        ${(st && st.akku != null) || i.akku != null ? `<div>Akku<b>${E(st && st.akku != null ? st.akku : i.akku)} %</b></div>` : ""}
+        ${(st && st.rssi != null) || i.rssi != null ? `<div>WLAN<b>${E(st && st.rssi != null ? st.rssi : i.rssi)}</b></div>` : ""}
+        ${i.leds ? `<div>LEDs<b>${E(i.leds)}</b></div>` : ""}${i.power ? `<div>Schalter<b>${E(i.power)}</b></div>` : ""}
+        <div>Zuletzt gesehen<b>${x.seen ? ago(x.seen) : "–"}</b></div></div>
+      ${x.notiz ? `<div class="hint" style="margin-top:6px">${E(x.notiz)}</div>` : ""}
+      ${st && st.antworten && st.antworten.length ? `<pre class="am-out">${E(st.antworten.join("\n"))}</pre>` : ""}</div>
+      <div class="am-card"><h4>Aktionen</h4><div class="am-btns"><button class="small-btn go" data-act="esp-status">⟳ Status prüfen</button>
+        <button class="small-btn" data-act="esp-tab" data-tab="upd">⬆ Update</button><button class="small-btn warn" data-act="esp-restart">⏻ Neu starten</button>
+        ${web ? `<a class="small-btn" href="http://${E(x.adresse)}/" target="_blank" rel="noopener">↗ Weboberfläche</a>` : ""}
+        ${x.modell ? `<button class="small-btn" data-act="esp-tab" data-tab="tk:konfigurator">⚙ Konfigurator</button><button class="small-btn" data-act="esp-tab" data-tab="tk:loader">⇩ Loader</button>` : ""}</div>
+        <div class="hint" style="margin-top:6px">Per Sprache: „Status von ${E(x.name)}“, „Update ${E(x.name)}“${x.verbindung !== "usb" && tk(x) ? `, „Update ${E(x.name)} per USB“` : ""}, „Starte ${E(x.name)} neu“${["tasmota", "wled", "esphome", "espeasy"].includes(x.typ) ? `, „Schalte ${E(x.name)} an“` : ""}.</div></div>
+      ${jobCard()}`;
+    if (!st) act("esp-status");
+  }
+  function jobCard() {
+    const j = S.job; if (!j) return "";
+    return `<div class="am-card" id="esp-job"><h4>${E(j.name || "Auftrag")}</h4><div class="am-bar"><i style="width:${+j.prozent || 0}%"></i></div>
+      <div class="hint ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" style="margin-top:6px">${j.fertig ? E(j.meldung || "fertig") : `${+j.prozent || 0} % · läuft …`}</div>
+      <button class="small-btn" data-act="esp-joblog" style="margin-top:6px">Log</button><pre class="am-out" id="esp-joblog" hidden></pre></div>`;
+  }
+
+  /* ---------- Steuern / Befehle ---------- */
+  const COLORS = [["rot", "#ff3030"], ["orange", "#ff7a00"], ["gelb", "#ffd000"], ["grün", "#20d060"], ["türkis", "#00dcc8"], ["blau", "#2060ff"], ["lila", "#a000ff"], ["pink", "#ff0078"], ["weiß", "#ffffff"], ["warmweiß", "#ffb050"]];
+  const TKCMDS = [["info", "Geräte-Infos"], ["stats", "Funk-Statistik"], ["get", "Modus"], ["upd", "Update-Stand"], ["upd|check", "Update suchen"], ["wifil", "Gemerkte WLANs"], ["ping", "Ping an Nachbarn"], ["lang|de", "Sprache Deutsch"]];
+  async function renderCtl(B, x) {
+    const quick = { tasmota: ["Power ON", "Power OFF", "Power TOGGLE", "Status 0", "Status 8", "Status 11"], espeasy: ["reboot"], esphome: [], esp: ["/", "/json"] };
+    let extra = "";
+    if (x.typ === "wled") extra = `<div class="am-card"><h4>Licht</h4><div class="am-btns"><button class="small-btn go" data-act="esp-cmd" data-c="an">An</button><button class="small-btn" data-act="esp-cmd" data-c="aus">Aus</button><button class="small-btn" data-act="esp-cmd" data-c="umschalten">Umschalten</button></div>
+        <div class="am-row"><span>Helligkeit</span><input type="range" min="1" max="100" value="60" id="esp-bri" style="flex:1"></div>
+        <div class="am-btns">${COLORS.map(([n, c]) => `<button class="small-btn" data-act="esp-cmd" data-c="farbe ${n}" title="${n}" style="background:${c};color:#000;min-width:34px">&nbsp;</button>`).join("")}</div>
+        <div class="am-row"><input type="text" id="esp-fx" placeholder="Effekt-Nr. oder Preset (z. B. effekt 9, preset 2)"><button class="small-btn" data-act="esp-fx">Setzen</button></div></div>`;
+    else if (["tasmota", "espeasy"].includes(x.typ)) extra = `<div class="am-card"><h4>Schalten</h4><div class="am-btns"><button class="small-btn go" data-act="esp-cmd" data-c="an">An</button><button class="small-btn" data-act="esp-cmd" data-c="aus">Aus</button><button class="small-btn" data-act="esp-cmd" data-c="umschalten">Umschalten</button></div></div>`;
+    else if (x.typ === "esphome") extra = `<div class="am-card"><h4>Schalter (über Home Assistant)</h4><div class="am-btns" id="esp-ha-sw"><span class="hint">Lade…</span></div></div>`;
+    const qs = tk(x) || x.typ === "meshtastic" ? TKCMDS : (quick[x.typ] || []).map(c => [c, c]);
+    const ph = { tasmota: "Tasmota-Befehl, z. B. Dimmer 40 oder Backlog Power ON; Delay 50; Power OFF", espeasy: "ESPEasy-Befehl, z. B. GPIO,12,1", wled: "WLED-JSON, z. B. {\"on\":true,\"bri\":128}",
+      esphome: "Schalter-Name + an/aus, oder switch/relais/turn_on", esp: "Pfad, z. B. /status" }[x.typ] || "ThinkKira-Befehl (Port 287), z. B. info";
+    B.innerHTML = `${pcHint()}${extra}<div class="am-card"><h4>${tk(x) || x.typ === "meshtastic" ? "ThinkKira-Befehle (Port 287)" : "Befehl"}</h4>
+      ${qs.length ? `<div class="am-btns">${qs.map(([c, n]) => `<button class="small-btn" data-act="esp-cmd" data-c="${E(c)}">${E(n)}</button>`).join("")}</div>` : ""}
+      <div class="am-con rs-term" id="esp-con" style="height:min(36vh,360px);margin-top:8px">${E((S.con[x.id] || []).join("\n")) || '<span class="hint">Antworten erscheinen hier.</span>'}</div>
+      <div class="am-cin"><input type="text" id="esp-cin" placeholder="${E(ph)}" autocomplete="off" spellcheck="false"><button class="small-btn go" data-act="esp-send">Senden</button></div></div>`;
+    const inp = $("#esp-cin"); inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("esp-send"); } };
+    const br = $("#esp-bri"); if (br) br.onchange = () => sendCmd(x, "helligkeit " + br.value);
+    if (x.typ === "esphome") {
+      const j = await post({ aktion: "ha", id: x.id }), box = $("#esp-ha-sw"); if (!box) return;
+      box.innerHTML = j.fehler ? `<span class="hint">${E(j.fehler)} Ohne HA geht es direkt über den ESPHome-Webserver, z. B. „switch/relais/turn_on“.</span>`
+        : (j.schalter || []).map(e => `<button class="small-btn" data-act="esp-cmd" data-c="${E(e.split(".")[1].replace(/_/g, " "))} umschalten" title="${E(e)}">${E(e.split(".")[1].replace(/_/g, " "))}</button>`).join("") || '<span class="hint">Keine Schalter.</span>';
+    }
+  }
+  async function sendCmd(x, c) {
+    const log = S.con[x.id] = S.con[x.id] || [];
+    log.push("› " + c); const box = $("#esp-con"); if (box) box.textContent = log.join("\n") + "\n…";
+    const j = await post({ aktion: "befehl", id: x.id, befehl: c });
+    log.push(j.fehler ? "✗ " + j.fehler : (j.antworten && j.antworten.length ? j.antworten.join("\n") : (j.meldung || "ok")));
+    if (log.length > 200) log.splice(0, log.length - 200);
+    const b2 = $("#esp-con"); if (b2) { b2.textContent = log.join("\n"); b2.scrollTop = b2.scrollHeight; }
+    if (j.fehler) sfx("error");
+  }
+
+  /* ---------- Update ---------- */
+  function renderUpd(B, x) {
+    const how = x.typ === "thinkkira" || x.modell
+      ? (x.verbindung === "usb" ? "Jarvis spielt die neueste ThinkKira-Firmware über USB auf (esptool bzw. UF2 beim GAT). Einstellungen bleiben, außer du löschst vorher alles."
+        : x.modell === "gat" ? "Der GAT hat kein WLAN: per USB anstecken (unten USB wählen) oder den Loader öffnen."
+          : "Das Gerät lädt die neueste Version selbst über WLAN aus GitHub und startet neu (ab ThinkKira mit Befehl „upd“). Ältere Versionen: einmal per USB oder am Gerät.")
+      : { tasmota: "Tasmota lädt das Update selbst vom Tasmota-Server (Upgrade 1). Eigene Datei oder Adresse geht auch.", wled: "Jarvis holt die passende WLED-Datei aus GitHub und schickt sie per WLAN ans Gerät.",
+        esphome: "ESPHome-Updates baut Home Assistant (ESPHome Builder). Alternativ eine fertige .bin-Datei.", espeasy: "Eigene .bin-Datei wählen oder Adresse angeben, Jarvis schickt sie per WLAN.",
+        meshtastic: "Original-Meshtastic: Update am besten per USB im Loader oder mit der Meshtastic-App.", esp: "Eigene .bin-Datei; Jarvis schickt sie an /update (ElegantOTA, Arduino-HTTP-Update)." }[x.typ] || "";
+    B.innerHTML = `${pcHint()}<div class="am-card"><h4>Firmware</h4><div class="am-grid"><div>Installiert<b>${E(x.version || "?")}</b></div><div>Neueste<b class="${x.update ? "mid" : ""}">${E(x.neueste || "?")}</b></div><div>Verbindung<b>${E(VIA[x.verbindung] || "")}</b><small>${E(x.port || x.adresse || "")}</small></div></div>
+      <div class="hint" style="margin:8px 0">${E(how)}</div>
+      <div class="am-btns"><button class="small-btn go" data-act="esp-update">⬆ Neueste installieren</button>
+        ${x.verbindung === "usb" ? '<label><input type="checkbox" id="esp-erase"> vorher alles löschen</label>' : ""}
+        ${x.modell ? '<button class="small-btn" data-act="esp-tab" data-tab="tk:loader">Loader öffnen</button>' : ""}</div></div>
+      <div class="am-card"><h4>Eigene Firmware</h4><div class="am-row"><input type="text" id="esp-u-url" placeholder="Adresse der Firmware (https://…/firmware.bin)"><button class="small-btn" data-act="esp-update-url">Installieren</button></div>
+        <div class="am-row">${MODE === "pc" ? '<input type="file" id="esp-u-file" accept=".bin,.uf2"><button class="small-btn" data-act="esp-update-file">Datei installieren</button>' : '<span class="hint">Eigene Datei vom Rechner geht im Jarvis-HUD am PC.</span>'}</div></div>
+      ${jobCard()}`;
+  }
+
+  /* ---------- Einstellungen (ThinkKira/Meshtastic) ---------- */
+  function flat(o, p = "", out = []) { for (const [k, v] of Object.entries(o || {})) { if (v && typeof v === "object" && !Array.isArray(v)) flat(v, p + k + ".", out); else out.push([p + k, v]); } return out; }
+  const snake = s => s.replace(/[A-Z]/g, m => "_" + m.toLowerCase());
+  async function renderCfg(B, x, reload) {
+    const c = S.cfg[x.id];
+    if (!c || reload) {
+      B.innerHTML = `${pcHint()}<span class="hint">Lese Einstellungen über ${E(VIA[x.verbindung])} … (Bluetooth/USB kann 20–40 s dauern)</span>`;
+      const j = await post({ aktion: "konfig", id: x.id, aktion2: "lesen" });
+      if (!res(j, " ")) { B.innerHTML = `<div class="am-card"><div class="bad">${E(j.fehler || "Fehler")}</div><button class="small-btn" data-act="esp-cfg-reload">Nochmal</button></div>`; return; }
+      S.cfg[x.id] = j;
+      if (S.tab !== "cfg" || cur() !== x) return;
+      return renderCfg(B, x);
+    }
+    const g = c.geraet || {}, rows = [...flat(c.localConfig || {}).map(r => r), ...flat(c.moduleConfig || {})];
+    B.innerHTML = `${pcHint()}<div class="am-card"><h4>${E(g.name || x.name)} ${g.kurz ? "(" + E(g.kurz) + ")" : ""} · ${E(g.hw || "")} · Firmware ${E(g.firmware || "?")}</h4>
+        <div class="am-row"><input type="text" id="esp-c-name" placeholder="Langer Name" value="${E(g.name || "")}"><input type="text" id="esp-c-kurz" placeholder="Kurz (4)" maxlength="4" style="flex:0 1 90px" value="${E(g.kurz || "")}"><button class="small-btn" data-act="esp-c-owner">Name speichern</button></div>
+        <div class="am-btns"><button class="small-btn" data-act="esp-cfg-reload">⟳ Neu lesen</button><button class="small-btn warn" data-act="esp-c-do" data-a="neustart">⏻ Neustart</button><button class="small-btn warn" data-act="esp-c-do" data-a="aus">Ausschalten</button><button class="small-btn warn" data-act="esp-c-do" data-a="werkseinstellungen">Werkseinstellungen</button></div>
+        ${(c.kanaele || []).length ? `<div class="hint" style="margin-top:6px">Kanäle: ${c.kanaele.map(k => E(`${k.nr}: ${k.name || "?"}`)).join(" · ")}</div>` : ""}</div>
+      <div class="am-card"><h4>Einstellung ändern</h4><div class="am-row"><input type="text" id="esp-c-f" list="esp-c-fl" placeholder="Feld, z. B. lora.region"><input type="text" id="esp-c-v" placeholder="Wert, z. B. EU_868"><button class="small-btn go" data-act="esp-c-set">Speichern</button></div>
+        <datalist id="esp-c-fl">${rows.map(([k]) => `<option value="${E(snake(k))}">`).join("")}</datalist>
+        <div class="hint">Alles, was der Konfigurator kann, geht auch dort (Tab Konfigurator). Per Sprache: „Setze bei ${E(x.name)} lora.region auf EU_868“.</div></div>
+      <div class="am-card"><h4>Alle Werte</h4><input type="search" id="esp-c-q" placeholder="Filtern …" style="width:100%;margin-bottom:6px"><div class="am-list" id="esp-c-list" style="max-height:40vh;overflow:auto">${rows.map(([k, v]) => `<div class="am-it" data-k="${E(snake(k))}"><div class="nm"><b style="font:12px var(--mono)">${E(snake(k))}</b><small>${E(/psk|key|password/i.test(k) ? "***" : JSON.stringify(v))}</small></div><button class="small-btn" data-act="esp-c-edit" data-k="${E(snake(k))}" data-v="${E(/psk|key|password/i.test(k) ? "" : (typeof v === "string" ? v : JSON.stringify(v)))}">Ändern</button></div>`).join("")}</div></div>`;
+    $("#esp-c-q").oninput = e => { const q = e.target.value.toLowerCase(); B.querySelectorAll("#esp-c-list .am-it").forEach(r => r.hidden = q && !r.dataset.k.includes(q)); };
+  }
+
+  /* ---------- ThinkKira-Werkzeuge (Konfigurator, Loader, Designer, Karte) ---------- */
+  function renderTool(B, x, page, model) {
+    model = model || (x && x.modell) || S.toolModel || "m5";
+    const url = `/j/tk/${model}/${page}`;
+    const app = !!window.JarvisApp;
+    B.innerHTML = `<div class="am-row"><span class="hint">${E(((S.d.modelle || {})[model] || {}).name || "ThinkKira")} · ${E(TOOLPAGES[page] || page)} – direkt aus dem neuesten GitHub-Release.
+        ${!canSerial() ? " USB geht hier nicht (Chrome/Edge am PC)." : ""}${!canBle() ? " Bluetooth geht hier nicht." : ""}</span><span class="am-sp"></span>
+        <button class="small-btn" data-act="esp-tk-ext" data-u="${E(url)}">↗ ${app ? "Im Browser öffnen" : "Eigenes Fenster"}</button></div>
+      <iframe class="esp-frame" src="${E(url)}" allow="serial; bluetooth; usb; clipboard-write" title="ThinkKira ${E(page)}"></iframe>`;
+  }
+
+  /* ---------- Gerät hinzufügen ---------- */
+  function renderNew(B) {
+    const ms = Object.entries((S.d && S.d.modelle) || {});
+    B.innerHTML = `${pcHint()}<div class="am-card"><h4>Automatisch finden</h4><div class="am-btns"><button class="small-btn go" data-act="esp-scan">⌕ Heimnetz durchsuchen</button><button class="small-btn" data-act="esp-usb">USB-Geräte am PC</button><button class="small-btn" data-act="esp-ble">Bluetooth (ThinkKira/Meshtastic)</button></div>
+        <div class="hint" style="margin-top:6px">Findet Tasmota, WLED, ESPHome, ESPEasy, Meshtastic/ThinkKira und andere ESPs im WLAN (über den PC). Per Sprache: „Suche meine ESP-Geräte“.</div>
+        <div id="esp-found"></div></div>
+      <div class="am-card"><h4>Adresse prüfen</h4><div class="am-row"><input type="text" id="esp-n-ip" placeholder="IP-Adresse, z. B. 192.168.178.40"><button class="small-btn" data-act="esp-addr">Prüfen und eintragen</button></div></div>
+      ${renderEditForm(null)}
+      <div class="am-card"><h4>ThinkKira-Werkzeuge (auch ohne eingetragenes Gerät)</h4>${ms.map(([k, m]) => `<div class="am-row"><b style="min-width:120px">${E(m.name)}</b><small class="hint">${E(m.geraet)}${m.neueste ? " · " + E(m.neueste) : ""}</small><span class="am-sp"></span>${m.seiten.map(p => `<button class="small-btn" data-act="esp-tk-open" data-m="${k}" data-p="${p}">${E(TOOLPAGES[p] || p)}</button>`).join("")}</div>`).join("")}</div>`;
+    renderFound();
+  }
+  function renderFound() {
+    const box = $("#esp-found"); if (!box) return;
+    let h = "";
+    if (S.ports) h += `<h4 style="margin-top:10px">USB am PC</h4>` + (S.ports.length ? S.ports.map(p => `<div class="am-it"><div class="nm"><b>${E(p.port)}</b><small>${E(p.chip || p.beschreibung)} · ${E(p.vid)}:${E(p.pid)}</small></div>
+        <select data-port="${E(p.port)}" class="esp-mdl"><option value="">ESP (sonstige)</option><option value="m5">ThinkKira M5</option><option value="sx">ThinkKira SX</option><option value="gat"${p.nrf ? " selected" : ""}>ThinkKira GAT</option></select>
+        <button class="small-btn" data-act="esp-usb-add" data-port="${E(p.port)}">Eintragen</button>${p.esp ? `<button class="small-btn" data-act="esp-usb-info" data-port="${E(p.port)}">Chip lesen</button>` : ""}</div>`).join("") : '<span class="hint">Kein USB-Gerät gefunden.</span>');
+    if (S.ble) h += `<h4 style="margin-top:10px">Bluetooth</h4>` + (S.ble.length ? S.ble.map(b => `<div class="am-it"><div class="nm"><b>${E(b.name || "?")}</b><small>${E(b.adresse)}</small></div>
+        <select data-ble="${E(b.adresse)}" class="esp-mdl"><option value="m5">ThinkKira M5</option><option value="sx">ThinkKira SX</option><option value="gat">ThinkKira GAT</option><option value="">Meshtastic</option></select>
+        <button class="small-btn" data-act="esp-ble-add" data-ble="${E(b.adresse)}" data-n="${E(b.name)}">Eintragen</button></div>`).join("") : '<span class="hint">Nichts gefunden. Bluetooth am Gerät an? (Bei ThinkKira: WLAN an = Bluetooth aus.)</span>');
+    box.innerHTML = h ? `<div class="am-list">${h}</div>` : "";
+  }
+
+  /* ---------- Bearbeiten ---------- */
+  function renderEditForm(x) {
+    const v = x || { name: "", typ: "thinkkira", modell: "m5", verbindung: "wlan", adresse: "", port: "", ble: "", notiz: "" };
+    const ty = (S.d && S.d.typen) || {};
+    return `<div class="am-card"><h4>${x ? "Gerät bearbeiten" : "Von Hand eintragen"}</h4>
+      <div class="am-row"><input type="text" id="esp-e-name" placeholder="Name, z. B. Kira-Handgerät" value="${E(v.name)}">
+        <select id="esp-e-typ">${Object.entries(ty).map(([k, n]) => `<option value="${k}" ${k === v.typ ? "selected" : ""}>${E(n)}</option>`).join("")}</select>
+        <select id="esp-e-mdl"><option value="">– kein ThinkKira –</option>${Object.entries((S.d && S.d.modelle) || {}).map(([k, m]) => `<option value="${k}" ${k === v.modell ? "selected" : ""}>${E(m.name)}</option>`).join("")}</select></div>
+      <div class="am-row"><select id="esp-e-via" style="flex:0 1 140px">${Object.entries(VIA).map(([k, n]) => `<option value="${k}" ${k === v.verbindung ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <input type="text" id="esp-e-adr" placeholder="IP-Adresse (WLAN)" value="${E(v.adresse || "")}"><input type="text" id="esp-e-port" placeholder="USB-Anschluss, z. B. COM5" value="${E(v.port || "")}" style="flex:0 1 150px"><input type="text" id="esp-e-ble" placeholder="Bluetooth-Name/Adresse" value="${E(v.ble || "")}"></div>
+      <div class="am-row"><input type="text" id="esp-e-user" placeholder="Web-Benutzer (falls Passwort-Schutz)" value="${E((v.zugang || {}).benutzer || "")}"><input type="password" id="esp-e-pw" placeholder="Web-Passwort" autocomplete="new-password"></div>
+      <div class="am-row"><input type="text" id="esp-e-notiz" placeholder="Notiz (optional)" value="${E(v.notiz || "")}"></div>
+      <div class="am-row"><button class="small-btn go" data-act="esp-e-save">${x ? "Speichern" : "Eintragen"}</button>${x ? '<span class="am-sp"></span><button class="small-btn warn" data-act="esp-e-del">Aus Jarvis entfernen</button>' : ""}</div></div>`;
+  }
+  function renderEdit(B, x) { B.innerHTML = renderEditForm(x); }
+
+  /* ---------- Aktionen ---------- */
+  async function act(a, b) {
+    const x = cur();
+    if (a === "esp-close") return open(false);
+    if (a === "esp-reload") { S.st = {}; await load(); return show(); }
+    if (a === "esp-tab") return show(b.dataset.tab);
+    if (a === "esp-pick") { S.id = b.dataset.id; await load(); return show(S.id === "@new" ? "info" : S.tab === "edit" ? "info" : S.tab); }
+    if (a === "esp-scan") {
+      toast("Suche im Heimnetz … (ca. 30 s)", "info");
+      const j = await post({ aktion: "suchen" }); if (!res(j)) return;
+      await load(); if (S.id === "@new" && j.gefunden && j.gefunden.length) S.id = j.gefunden[0]; return show("info");
+    }
+    if (a === "esp-addr") { const ip = $("#esp-n-ip").value.trim(); if (!ip) return; const j = await post({ aktion: "adresse", adresse: ip }); if (res(j)) { S.id = j.id; await load(); show("info"); } return; }
+    if (a === "esp-usb") { toast("Frage den PC nach USB-Geräten …", "info"); const j = await post({ aktion: "usb_liste" }); if (res(j, " ")) { S.ports = j.ports || []; renderFound(); } return; }
+    if (a === "esp-ble") { toast("Bluetooth-Suche am PC (ca. 10 s) …", "info"); const j = await post({ aktion: "ble_suche" }); if (res(j, " ")) { S.ble = j.geraete || []; renderFound(); } return; }
+    if (a === "esp-usb-info") { const j = await post({ aktion: "usb_info", port: b.dataset.port }); if (res(j, " ")) jAlert(`${j.chip || "?"}\nMAC ${j.mac || "?"}\nFlash ${j.flash || "?"}\n${j.features || ""}`, { title: b.dataset.port }); return; }
+    if (a === "esp-usb-add" || a === "esp-ble-add") {
+      const usb = a === "esp-usb-add", sel = b.parentElement.querySelector(".esp-mdl"), m = sel ? sel.value : "";
+      const g = usb ? { verbindung: "usb", port: b.dataset.port, modell: m, typ: m ? "thinkkira" : "esp", name: (m ? ({ m5: "ThinkKira M5", sx: "ThinkKira SX", gat: "ThinkKira GAT" })[m] : "ESP") + " USB" }
+        : { verbindung: "ble", ble: b.dataset.ble, modell: m, typ: m ? "thinkkira" : "meshtastic", name: b.dataset.n || "Bluetooth-Gerät" };
+      const j = await post({ aktion: "speichern", geraet: g }); if (res(j)) { S.id = j.id; await load(); show("info"); } return;
+    }
+    if (a === "esp-tk-open") { S.toolModel = b.dataset.m; return renderTool($("#esp-body"), null, b.dataset.p, b.dataset.m); }
+    if (a === "esp-tk-ext") { const u = new URL(b.dataset.u, location.href).href; if (window.JarvisApp && JarvisApp.openExternal) JarvisApp.openExternal(u); else window.open(u, "_blank", "noopener"); return; }
+    if (a === "esp-e-save") {
+      const g = { name: $("#esp-e-name").value.trim(), typ: $("#esp-e-typ").value, modell: $("#esp-e-mdl").value, verbindung: $("#esp-e-via").value, adresse: $("#esp-e-adr").value.trim(),
+        port: $("#esp-e-port").value.trim(), ble: $("#esp-e-ble").value.trim(), notiz: $("#esp-e-notiz").value.trim() };
+      if ($("#esp-e-user").value.trim() || $("#esp-e-pw").value) g.zugang = { benutzer: $("#esp-e-user").value.trim(), passwort: $("#esp-e-pw").value };
+      if (x) g.id = x.id;
+      if (!g.adresse && !g.port && !g.ble) { toast("Adresse, USB-Anschluss oder Bluetooth fehlt"); return; }
+      const j = await post({ aktion: "speichern", geraet: g }); if (res(j)) { S.id = j.id; await load(); show("info"); } return;
+    }
+    if (!x) return;
+    if (a === "esp-e-del") { if (!(await jConfirm(`${x.name} aus Jarvis entfernen? Am Gerät selbst ändert sich nichts.`, { title: "Gerät entfernen?", ok: "Entfernen", danger: true }))) return; if (res(await post({ aktion: "loeschen", id: x.id }))) { S.id = ""; await load(); show("info"); } return; }
+    if (a === "esp-status") {
+      const j = await post({ aktion: "status", id: x.id });
+      if (j.status) S.st[x.id] = j.status; else S.st[x.id] = { online: false, fehler: j.fehler };
+      await load(); if (S.tab === "info" && cur() && cur().id === x.id) renderInfo($("#esp-body"), cur()); return;
+    }
+    if (a === "esp-restart") { if (!(await jConfirm(`${x.name} neu starten?`, { title: "Neustart", ok: "Neu starten" }))) return; res(await post({ aktion: "neustart", id: x.id })); return; }
+    if (a === "esp-cmd") return sendCmd(x, b.dataset.c);
+    if (a === "esp-fx") { const v = $("#esp-fx").value.trim(); if (v) sendCmd(x, /^\d+$/.test(v) ? "effekt " + v : v); return; }
+    if (a === "esp-send") { const inp = $("#esp-cin"), c = inp.value.trim(); if (!c) return; inp.value = ""; return sendCmd(x, c); }
+    if (a === "esp-update" || a === "esp-update-url" || a === "esp-update-file") {
+      const body = { aktion: "update", id: x.id, loeschen: !!($("#esp-erase") && $("#esp-erase").checked) };
+      if (a === "esp-update-url") { body.url = $("#esp-u-url").value.trim(); if (!/^https:\/\//.test(body.url)) { toast("Adresse muss mit https:// beginnen"); return; } }
+      if (a === "esp-update-file") {
+        const f = $("#esp-u-file").files[0]; if (!f) { toast("Datei wählen"); return; }
+        try { const r = await fetch(`/local/esp/upload?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "X-Jarvis-Device": DEVICE_ID }, body: f }); const u = await r.json(); if (!u.datei) { toast(u.fehler || u.detail || "Hochladen ging nicht", "err"); return; } body.datei = u.datei; }
+        catch (e) { toast(e.message, "err"); return; }
+      }
+      if (!(await jConfirm(`Firmware von ${x.name} jetzt updaten${body.loeschen ? " und vorher ALLES löschen" : ""}? Das Gerät startet dabei neu.`, { title: "Update", ok: "Updaten", danger: body.loeschen }))) return;
+      const j = await post(body); if (!res(j)) return;
+      if (j.job) { S.job = { job: j.job, name: x.name, prozent: 0, fertig: false }; show(S.tab); }
+      return;
+    }
+    if (a === "esp-joblog") { const o = $("#esp-joblog"); o.hidden = false; o.textContent = "…"; const j = await post({ aktion: "job", job: S.job && S.job.job }); o.textContent = j.fehler || j.log || "(leer)"; return; }
+    if (a === "esp-cfg-reload") return renderCfg($("#esp-body"), x, true);
+    if (a === "esp-c-edit") { $("#esp-c-f").value = b.dataset.k; $("#esp-c-v").value = b.dataset.v; $("#esp-c-v").focus(); return; }
+    if (a === "esp-c-set") {
+      const f = $("#esp-c-f").value.trim(), v = $("#esp-c-v").value; if (!f) return;
+      const j = await post({ aktion: "konfig", id: x.id, aktion2: "setzen", feld: f, wert: v }); if (res(j)) renderCfg($("#esp-body"), x, true); return;
+    }
+    if (a === "esp-c-owner") { res(await post({ aktion: "konfig", id: x.id, aktion2: "name", name: $("#esp-c-name").value.trim(), kurz: $("#esp-c-kurz").value.trim() })); return; }
+    if (a === "esp-c-do") {
+      const w = b.dataset.a, txt = { neustart: "neu starten", aus: "ausschalten", werkseinstellungen: "auf Werkseinstellungen zurücksetzen (alle Einstellungen weg)" }[w];
+      if (!(await jConfirm(`${x.name} ${txt}?`, { title: "Sicher?", ok: "Ja", danger: w === "werkseinstellungen" }))) return;
+      res(await post({ aktion: "konfig", id: x.id, aktion2: w })); return;
+    }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='esp-']"); if (b && b.closest("#esp-dlg, #esp-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    const t = e.target.closest("[data-act^='espt-']"); if (t) { e.preventDefault(); if (t.dataset.act === "espt-open") open(true, t.dataset.id || "", "info"); else if (t.dataset.act === "espt-refresh") tile(); return; }
+    if (e.target.closest('[data-act="espdev-open-win"], [data-mact="espdev"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#esp-dlg") && !$("#esp-dlg").hidden && !["esp-cin", "esp-c-v", "esp-c-f"].includes((document.activeElement || {}).id)) open(false); });
+  { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "esp-job" && e.data) {
+      S.job = { ...(S.job || {}), ...e.data }; const c = $("#esp-job"); if (c && $("#esp-dlg") && !$("#esp-dlg").hidden) c.outerHTML = jobCard();
+      if (e.data.fertig) { if (vis("esp")) tile(); } } }; }
+
+  /* ---------- Kachel ---------- */
+  async function tile() {
+    const box = $("#espt-list"); if (!box) return;
+    const j = await get();
+    if (j.fehler) { box.innerHTML = `<span class="hint">${E(j.fehler)}</span>`; return; }
+    const l = j.geraete || [];
+    if (!l.length) { box.innerHTML = '<span class="hint">Noch keine Geräte. <button class="small-btn" data-act="espt-open" data-id="@new">＋ Suchen / eintragen</button></span>'; return; }
+    box.innerHTML = l.slice(0, tcOpt("esp", "max", 12)).map(x => `<div class="site-row" data-act="espt-open" data-id="${E(x.id)}" style="cursor:pointer"><span class="dot ${x.online === false ? "bad" : x.seen ? "ok" : ""}"></span>
+      <span>${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.version ? " · " + E(x.version) : ""}${x.update ? ` · <b class="mid">Update ${E(x.neueste)}</b>` : ""}</small></span><small>${x.seen ? ago(x.seen) : ""}</small></div>`).join("");
+  }
+  return { open, tile, voice(c) { open(true, (c && c.id) || undefined, c && c.tab); } };
+})();
+{ const _espPrevRefresh = refreshPanels; refreshPanels = function () { _espPrevRefresh(); if (vis("esp")) ESPDEV.tile(); }; }
+setTimeout(() => { if (vis("esp")) ESPDEV.tile(); }, 1700);
+setInterval(() => { if (!document.hidden && vis("esp")) ESPDEV.tile(); }, 60000);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "espdev", n: "Geräte (ESP)", i: "i-plug", g: "tools", m: "espdev" });
 try { renderSheet(); } catch {}
 </script>
 <style>
