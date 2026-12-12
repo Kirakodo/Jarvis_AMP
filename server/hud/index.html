@@ -265,7 +265,15 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   @keyframes breatheRing { 0%,100% { opacity: .35 } 50% { opacity: .9 } }
   .core-name { font: 600 22px var(--mono); letter-spacing: .4em; margin-right: -.4em; }
   .core-status { font-size: 12px; }
-  .core-controls { display: flex; gap: 12px; }
+  /* Sven 12.12.: keine Knöpfe (Jarvis, Zuhören, Tippen, Vorlesen) mehr unter dem Kreis. Bleiben unsichtbar im DOM,
+     weil z. B. #btn-mic den Aufnahme-Zustand für andere Knöpfe trägt. Alles geht per Sprache, Chat-Mikro und Menü. */
+  .core-controls { display: none !important; }
+  /* Kreis + Unterhaltung in derselben Spalte: Kreis passt sich der Höhe an, nichts liegt mehr unter dem Chat */
+  .col:has(> [data-panel="chat"]:not([hidden])) > [data-panel="core"] { flex: none; min-height: 0; }
+  .col:has(> [data-panel="chat"]:not([hidden])) > [data-panel="core"] .panel-head { display: none; }
+  .col:has(> [data-panel="chat"]:not([hidden])) > [data-panel="core"] .core-wrap { min-height: 0; padding: 6px 12px 2px; gap: 8px; }
+  .col:has(> [data-panel="chat"]:not([hidden])) > [data-panel="core"] .core { width: min(380px, 88%, 38vh); }
+  .col:has(> [data-panel="core"]:not([hidden])) > [data-panel="chat"] { flex: 1 1 auto; min-height: 280px; }
   .round-btn { width: 46px; height: 46px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; }
   .round-btn:hover { border-color: var(--line-strong); }
   .round-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
@@ -317,8 +325,6 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile [data-panel="chat"] .panel-head .title { min-width: 0; white-space: nowrap; }
   body.mobile .core-wrap { min-height: 0; padding: 4px 0; gap: 8px; }
   body.mobile .core { width: min(34vh, 60vw) !important; height: min(34vh, 60vw) !important; }
-  body.mobile .core-controls .round-btn { width: 54px; height: 54px; }
-  body.mobile .core-controls #btn-mic { display: none; }
   body.mobile [data-panel="chat"] { order: 2; flex: 1 1 auto; min-height: 0; display: flex !important; padding-bottom: 92px; }
   body.mobile .composer textarea { font-size: 17px; }
   body.mobile .m-mic { display: flex; position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%);
@@ -1089,6 +1095,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   /* Nur Unterhaltung (Widget "Chat"): Vollbild-Chat, ruhig wie ein Assistent – dunkle Fläche, Begrüßung in der Mitte,
      runde Eingabeleiste unten mit +, Mikro und Live. Alles in Jarvis-Farben. */
   .co-btn, .co-in, .co-hero { display: none; }
+  body:not(.mobile) .composer .co-mic { display: inline-flex; align-items: center; justify-content: center; width: 42px; border-radius: 10px;
+    background: transparent; border: 1px solid var(--line); color: var(--muted); padding: 0; }
+  body:not(.mobile) .composer .co-mic:hover { color: var(--text); border-color: var(--line-strong); }
+  body:not(.mobile) .composer .co-mic.rec { color: var(--bad); border-color: var(--bad); background: rgba(255,107,107,.12); }
   .att-sheet-bg { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.55); }
   .att-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 81; padding: 8px 16px calc(18px + env(safe-area-inset-bottom));
     background: #0d1622; border-top: 1px solid rgba(34,211,238,.25); border-radius: 26px 26px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.6);
@@ -15754,7 +15764,7 @@ const TC = (() => {
     clock: [["time", "Uhrzeit", "#c-time", "uhrzeit zeit"], ["date", "Datum", "#c-date", "datum"], ["up", "Laufzeit", ".panel-body > .tiles", "laufzeit sitzung"]],
     camera: [["pick", "Kamera-Auswahl", ".panel-body > .cam-actions:nth-child(2)", "auswahl kamera wählen"], ["btns", "Kamera- und Bildschirm-Knöpfe", ".panel-body > .cam-actions:nth-child(4)", "knöpfe bildschirm"],
       ["vis", "Erkennen und Lernen", ".panel-body > .cam-actions:nth-child(5)", "erkennen lernen erkennung"], ["acts", "Tätigkeiten", ".panel-body > .cam-actions:nth-child(6)", "tätigkeiten regeln bereich"], ["wall", "Monitorwand", ".panel-body > .cam-actions:nth-child(7)", "monitorwand fenster"]],
-    core: [["ctl", "Knöpfe unter dem Kreis", ".core-controls", "knöpfe tasten"], ["status", "Status-Anzeige", "#core-status", "status"]],
+    core: [["status", "Status-Anzeige", "#core-status", "status"]],
     chat: [["head", "Knöpfe oben (Leeren, Liste, Export)", ".panel-head > .small-btn:not(.co-btn)", "knöpfe leeren liste export"], ["clip", "Anhängen-Knopf", ".clip-btn", "anhängen büroklammer dateien"]],
     timers: [["add", "Eingabezeile", "#tm-add", "eingabe eingabezeile"]],
     notes: [["tabs", "Reiter", ".panel-body > .tabs", "reiter tabs"], ["add", "Eingabezeile", "#nt-add", "eingabe eingabezeile"]],
