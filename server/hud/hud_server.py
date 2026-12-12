@@ -1973,7 +1973,7 @@ async def _forward_services(request: Request, call_next):
             r = await c.request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
                                 content=await request.body(), headers=headers)
         return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"),
-                        headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h")})  # Windows-Bildschirm
+                        headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h", "x-mon", "x-mons")})  # Windows-Bildschirm
     except httpx.HTTPError:
         return JSONResponse({"detail": "Server nicht erreichbar"}, status_code=502)
 
@@ -37760,6 +37760,1064 @@ async def _esp_start() -> None:
                 print(f"ESP-Versionen: {exc}", flush=True)
             await asyncio.sleep(6 * 3600)
     asyncio.create_task(loop())
+
+
+# ---------------- Fernsteuerung (wie TeamViewer): Bildschirm sehen, Maus/Tastatur, Bildschirme wechseln ----------------
+# Jedes Gerät im Jarvis-Netz kann "Gastgeber" sein: der PC-Client (Windows, Linux mit X11) und die Android-App
+# (Bedienungshilfe "Jarvis Fernsteuerung"). Der Gastgeber meldet sich per Long-Poll am Server (/j/fern/host/hello),
+# schickt Bilder (/j/fern/host/frame) und holt Eingaben (/j/fern/host/input). Das steuernde Gerät (Handy, PC) nutzt
+# /j/fern/s/<sid>/frame|input|ctl|stop. Es gibt KEINEN Extra-Code pro Sitzung: Wer im Jarvis-HUD angemeldet ist, darf
+# steuern. Alles läuft nur über den Jarvis-Server (Anmeldung wie das HUD), nie offen im Internet.
+# Simulierte Windows-/Linux-PCs (eigene VNC-Bilder) erscheinen in derselben Liste und nutzen ihre eigenen Schnittstellen.
+FERN_TTL = 45            # Gastgeber gilt als online, wenn er sich in den letzten 45 s gemeldet hat
+FERN_IDLE = 40           # Sitzung endet, wenn das steuernde Gerät 40 s nichts mehr abgeholt hat
+_FERN_ID = _re.compile(r"^[A-Za-z0-9_.:-]{4,60}$")
+_fern_hosts: dict[str, dict] = {}
+_fern_kick: dict[str, asyncio.Event] = {}
+_fern_sess: dict[str, dict] = {}
+
+
+def _fern_save_hosts() -> None:
+    _kv_set("fern_hosts", {k: {kk: v.get(kk) for kk in ("name", "art", "os", "mons", "seen")} for k, v in _fern_hosts.items()})
+
+
+def _fern_load_hosts() -> None:
+    if _fern_hosts or IS_PC:
+        return
+    for k, v in (_kv_get("fern_hosts", {}) or {}).items():
+        if isinstance(v, dict) and _FERN_ID.match(k):
+            _fern_hosts.setdefault(k, {**v, "seen": float(v.get("seen") or 0)})
+
+
+def _fern_conf() -> dict:
+    c = _kv_get("fern", {}) or {}
+    return {"namen": c.get("namen") or {}, "aus": c.get("aus") or []}
+
+
+def _fern_name(hid: str) -> str:
+    h = _fern_hosts.get(hid) or {}
+    return _fern_conf()["namen"].get(hid) or h.get("name") or hid
+
+
+def _fern_gc() -> None:
+    now = time.time()
+    for sid, s in list(_fern_sess.items()):
+        if not s["stop"] and now - s["vseen"] > FERN_IDLE:
+            _fern_end(s, "Niemand schaut mehr zu")
+        if s["stop"] and now - s["vseen"] > 300:
+            _fern_sess.pop(sid, None)
+
+
+def _fern_poke(s: dict, key: str) -> None:
+    ev = s[key]
+    s[key] = asyncio.Event()
+    ev.set()
+
+
+def _fern_end(s: dict, why: str) -> None:
+    if s["stop"]:
+        return
+    s["stop"] = why
+    for k in ("fev", "iev", "want"):
+        _fern_poke(s, k)
+    emit("fern", {"host": s["host"], "aktiv": False, "grund": why})
+
+
+def _fern_active(hid: str) -> dict | None:
+    return next((s for s in _fern_sess.values() if s["host"] == hid and not s["stop"]), None)
+
+
+def _fern_sims() -> list[dict]:
+    out = []
+    for kind, fn in (("windows", "win_pcs"), ("linux", "lx_pcs")):
+        f = globals().get(fn)
+        if not f:
+            continue
+        try:
+            for p in f():
+                out.append({"id": f"sim-{kind}-{p['pc']}", "name": p.get("name") or f"{kind.title()}-PC {p['pc']}", "art": f"sim-{kind}",
+                            "pc": p["pc"], "online": bool(p.get("laeuft")), "sim": True})
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def fern_list() -> list[dict]:
+    _fern_load_hosts()
+    _fern_gc()
+    now, conf = time.time(), _fern_conf()
+    out = []
+    for hid, h in sorted(_fern_hosts.items(), key=lambda kv: -kv[1].get("seen", 0)):
+        on = now - h.get("seen", 0) < FERN_TTL
+        if not on and now - h.get("seen", 0) > 7 * 86400:
+            continue
+        s = _fern_active(hid)
+        out.append({"id": hid, "name": _fern_name(hid), "art": h.get("art", "pc"), "os": h.get("os", ""), "mons": h.get("mons") or [],
+                    "online": on, "seen": h.get("seen", 0), "aktiv": bool(s), "von": (s or {}).get("vname", ""),
+                    "aus": hid in conf["aus"], "geraet": h.get("dev", ""), "hinweis": h.get("hinweis", "")})
+    return out + _fern_sims()
+
+
+def fern_find(name: str) -> dict:
+    """Gerät nach Name/ID/Art finden ("PC", "Handy", "Laptop", "Windows-PC 2")."""
+    lst = [x for x in fern_list() if x["online"]]
+    if not lst:
+        raise ValueError("Gerade ist kein Gerät zur Fernsteuerung bereit. Am PC muss Jarvis laufen, am Handy die Bedienungshilfe "
+                         "„Jarvis Fernsteuerung“ an sein.")
+    n = _pc_norm(name)
+    if not n:
+        real = [x for x in lst if not x.get("sim")]
+        pcs = [x for x in real if x["art"] == "pc"]
+        return (pcs or real or lst)[0]
+    for x in lst:
+        if _pc_norm(x["name"]) == n or x["id"] == name:
+            return x
+    for x in lst:
+        xn = _pc_norm(x["name"])
+        if n in xn or (xn and xn in n):
+            return x
+    want = "android" if _re.search(r"\b(handy|telefon|smartphone|tablet|android)\b", n) else \
+        "sim-windows" if _re.search(r"\b(windows pc|simul|virtuell)", n) else "pc" if _re.search(r"\b(pc|rechner|computer|laptop|notebook)\b", n) else ""
+    m = _re.search(r"\b(\d)\b", n)
+    hits = [x for x in lst if want and x["art"] == want]
+    if m and hits:
+        hits = [x for x in hits if str(x.get("pc", "")) == m.group(1)] or hits
+    if hits:
+        return hits[0]
+    raise ValueError(f"„{name}“ finde ich nicht. Bereit sind: " + ", ".join(x["name"] for x in lst) + ".")
+
+
+def fern_start(hid: str, dev: str, mon: int | None = None) -> dict:
+    h = _fern_hosts.get(hid)
+    if not h or time.time() - h.get("seen", 0) > FERN_TTL:
+        raise ValueError("Das Gerät ist gerade nicht erreichbar.")
+    if hid in _fern_conf()["aus"]:
+        raise ValueError(f"Fernsteuerung für {_fern_name(hid)} ist ausgeschaltet.")
+    old = _fern_active(hid)
+    if old:
+        _fern_end(old, "Ein anderes Gerät hat die Steuerung übernommen")
+    sid = _secrets.token_urlsafe(18)
+    names = _kv_get("device_names", {}) or {}
+    mons = h.get("mons") or []
+    if mon is None:
+        mon = next((m["i"] for m in mons if m.get("primary")), mons[0]["i"] if mons else 0)
+    s = {"sid": sid, "host": hid, "dev": dev, "vname": names.get(dev) or (_devices.get(dev) or {}).get("name") or dev, "ts": time.time(),
+         "vseen": time.time(), "hseen": 0.0, "stop": "", "taken": False, "frame": b"", "seq": 0, "w": 0, "h": 0, "mon": int(mon),
+         "mons": mons, "rw": 1600, "rq": 60, "ev": [], "fev": asyncio.Event(), "iev": asyncio.Event(), "want": asyncio.Event(), "frames": 0, "bytes": 0}
+    _fern_sess[sid] = s
+    ev = _fern_kick.get(hid)
+    if ev:
+        ev.set()
+    emit("fern", {"host": hid, "aktiv": True, "von": s["vname"]})
+    return {"sid": sid, "id": hid, "name": _fern_name(hid), "art": h.get("art", "pc"), "mons": mons, "mon": s["mon"]}
+
+
+def _fern_sess_or(sid: str) -> dict:
+    s = _fern_sess.get(sid)
+    if not s:
+        raise KeyError("Sitzung unbekannt")
+    return s
+
+
+# ----- Gastgeber -----
+@app.post("/j/fern/host/hello")
+async def fern_host_hello(request: Request):
+    """Gastgeber meldet sich (Long-Poll bis 25 s). Antwort {sid, mon, w, q}, sobald jemand steuern will."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    hid = str(d.get("id") or "")
+    if not _FERN_ID.match(hid):
+        return JSONResponse({"detail": "ID fehlt"}, status_code=400)
+    mons = []
+    for m in (d.get("mons") or [])[:16]:
+        try:
+            mons.append({"i": int(m.get("i", len(mons))), "w": int(m.get("w", 0)), "h": int(m.get("h", 0)), "x": int(m.get("x", 0)),
+                         "y": int(m.get("y", 0)), "primary": bool(m.get("primary")), "name": str(m.get("name") or "")[:40]})
+        except (TypeError, ValueError, AttributeError):
+            continue
+    known = _fern_hosts.get(hid)
+    _fern_hosts[hid] = {"name": str(d.get("name") or hid)[:60], "art": str(d.get("art") or "pc")[:20], "os": str(d.get("os") or "")[:40],
+                        "mons": mons, "ver": str(d.get("ver") or "")[:20], "seen": time.time(), "dev": _device_id(request),
+                        "ip": _client_ip(request), "hinweis": str(d.get("hinweis") or "")[:200]}
+    _fern_gc()
+    if not known or len(known.get("mons") or []) != len(mons) or known.get("name") != _fern_hosts[hid]["name"]:
+        _fern_save_hosts()
+        try:
+            _fern_learn()
+        except Exception:  # noqa: BLE001
+            pass
+    wait = max(0.0, min(25.0, float(d.get("warten", 25) or 0)))
+    end = time.time() + wait
+    while True:
+        s = next((s for s in _fern_sess.values() if s["host"] == hid and not s["stop"] and not s["taken"]), None)
+        if s:
+            s["taken"], s["hseen"] = True, time.time()
+            if mons:
+                s["mons"] = mons
+            return JSONResponse({"sid": s["sid"], "mon": s["mon"], "w": s["rw"], "q": s["rq"], "von": s["vname"]})
+        left = end - time.time()
+        if left <= 0 or await request.is_disconnected():
+            break
+        ev = _fern_kick.setdefault(hid, asyncio.Event())
+        try:
+            await asyncio.wait_for(ev.wait(), min(left, 5.0))
+        except asyncio.TimeoutError:
+            pass
+        if ev.is_set():
+            _fern_kick[hid] = asyncio.Event()
+        _fern_hosts[hid]["seen"] = time.time()
+    return JSONResponse({"sid": ""})
+
+
+@app.post("/j/fern/host/frame")
+async def fern_host_frame(request: Request, sid: str = "", w: int = 0, h: int = 0, mon: int = 0, same: int = 0, mons: str = ""):
+    """Ein Bild vom Gastgeber (JPEG im Body). Antwort: was das steuernde Gerät gerade will (Bildschirm, Breite, Qualität)."""
+    s = _fern_sess.get(sid)
+    if not s or s["stop"]:
+        return JSONResponse({"stop": True, "grund": (s or {}).get("stop") or "beendet"})
+    body = await request.body()
+    if len(body) > 8_000_000:
+        return JSONResponse({"detail": "zu gross"}, status_code=413)
+    s["hseen"] = time.time()
+    hh = _fern_hosts.get(s["host"])
+    if hh:
+        hh["seen"] = time.time()
+    if mons:
+        try:
+            s["mons"] = [{k: m.get(k) for k in ("i", "w", "h", "x", "y", "primary", "name")} for m in _json.loads(mons)[:16]]
+            if hh:
+                hh["mons"] = s["mons"]
+        except (ValueError, TypeError, AttributeError):
+            pass
+    if body and not same:
+        s.update(frame=body, w=int(w), h=int(h), cur=int(mon), seq=s["seq"] + 1, frames=s["frames"] + 1, bytes=s["bytes"] + len(body))
+        s["want"].clear()
+        _fern_poke(s, "fev")
+        # Gegendruck: erst das nächste Bild, wenn das steuernde Gerät dieses abgeholt hat (max. 2 s)
+        want = s["want"]
+        try:
+            await asyncio.wait_for(want.wait(), 2.0)
+        except asyncio.TimeoutError:
+            pass
+    else:
+        await asyncio.sleep(0.12)
+    _fern_gc()
+    return JSONResponse({"stop": bool(s["stop"]), "grund": s["stop"], "mon": s["mon"], "w": s["rw"], "q": s["rq"]})
+
+
+@app.get("/j/fern/host/input")
+async def fern_host_input(sid: str = ""):
+    """Eingaben fürs Gerät (Long-Poll bis 20 s)."""
+    s = _fern_sess.get(sid)
+    if not s or s["stop"]:
+        return JSONResponse({"stop": True, "ev": []})
+    s["hseen"] = time.time()
+    if not s["ev"]:
+        ev = s["iev"]
+        try:
+            await asyncio.wait_for(ev.wait(), 20.0)
+        except asyncio.TimeoutError:
+            pass
+    out, s["ev"] = s["ev"][:300], s["ev"][300:]
+    return JSONResponse({"stop": bool(s["stop"]), "ev": out, "mon": s["mon"]})
+
+
+# ----- Steuerndes Gerät -----
+@app.get("/j/fern")
+async def fern_status():
+    return JSONResponse({"geraete": fern_list(), "erlaubt": True}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/fern")
+async def fern_action(request: Request):
+    """aktion: start (id, mon) | name (id, name) | aus (id, aus=true/false) | vergessen (id)"""
+    d = await request.json()
+    a, hid = str(d.get("aktion") or ""), str(d.get("id") or "")
+    try:
+        if a == "start":
+            return JSONResponse(fern_start(hid, _device_id(request), d.get("mon") if isinstance(d.get("mon"), int) else None))
+        c = _kv_get("fern", {}) or {}
+        if a == "name":
+            n = c.setdefault("namen", {})
+            if str(d.get("name") or "").strip():
+                n[hid] = str(d["name"]).strip()[:40]
+            else:
+                n.pop(hid, None)
+        elif a == "aus":
+            lst = [x for x in (c.get("aus") or []) if x != hid]
+            if d.get("aus"):
+                lst.append(hid)
+                if (s := _fern_active(hid)):
+                    _fern_end(s, "Fernsteuerung ausgeschaltet")
+            c["aus"] = lst
+        elif a == "vergessen":
+            _fern_hosts.pop(hid, None)
+            _fern_save_hosts()
+            (c.get("namen") or {}).pop(hid, None)
+        else:
+            return JSONResponse({"fehler": "Unbekannte Aktion"})
+        _kv_set("fern", c)
+        return JSONResponse({"ok": True})
+    except ValueError as exc:
+        return JSONResponse({"fehler": str(exc)})
+
+
+@app.get("/j/fern/s/{sid}/frame")
+async def fern_frame(sid: str, after: int = 0, w: int = 0, q: int = 0):
+    """Nächstes Bild (wartet bis 8 s). Kopfzeilen X-Seq, X-W, X-H (echte Pixel), X-Mon, X-Mons (JSON)."""
+    s = _fern_sess.get(sid)
+    if not s:
+        return JSONResponse({"detail": "Sitzung beendet"}, status_code=410)
+    s["vseen"] = time.time()
+    if w:
+        s["rw"] = max(320, min(3840, int(w)))
+    if q:
+        s["rq"] = max(25, min(92, int(q)))
+    end = time.time() + 8
+    while not s["stop"] and s["seq"] <= after:
+        s["want"].set()
+        left = end - time.time()
+        if left <= 0:
+            break
+        ev = s["fev"]
+        try:
+            await asyncio.wait_for(ev.wait(), min(left, 4.0))
+        except asyncio.TimeoutError:
+            pass
+        s["vseen"] = time.time()
+    if s["stop"]:
+        return JSONResponse({"detail": s["stop"]}, status_code=410)
+    if s["seq"] <= after or not s["frame"]:
+        warn = "" if s["hseen"] else ("Warte auf das Gerät …" if time.time() - s["ts"] < 20 else "Das Gerät antwortet nicht.")
+        return JSONResponse({"warten": True, "hinweis": warn}, status_code=202)
+    if s["seq"] > after:
+        s["want"].set()
+    return Response(s["frame"], media_type="image/jpeg", headers={
+        "Cache-Control": "no-store", "X-Seq": str(s["seq"]), "X-W": str(s["w"]), "X-H": str(s["h"]), "X-Mon": str(s.get("cur", s["mon"])),
+        "X-Mons": _json.dumps([{k: m.get(k) for k in ("i", "w", "h", "primary")} for m in s["mons"]])})
+
+
+@app.post("/j/fern/s/{sid}/input")
+async def fern_input(sid: str, request: Request):
+    """Eingaben, gesammelt: [{t:"m",x,y,b}, {t:"w",x,y,v,h}, {t:"key",key,code,c,a,s,m}, {t:"text",s}, {t:"combo",k},
+    Android: {t:"tap",x,y}, {t:"long",x,y}, {t:"swipe",x,y,x2,y2,ms}, {t:"nav",a}]  (x/y in echten Pixeln des Bildschirms)"""
+    s = _fern_sess.get(sid)
+    if not s or s["stop"]:
+        return JSONResponse({"fehler": (s or {}).get("stop") or "Sitzung beendet", "stop": True})
+    d = await request.json()
+    s["vseen"] = time.time()
+    evs = [e for e in (d.get("ev") or [])[:300] if isinstance(e, dict)]
+    for e in evs:
+        if e.get("t") == "text":
+            e["s"] = str(e.get("s", ""))[:5000]
+    s["ev"] = (s["ev"] + evs)[-1000:]
+    _fern_poke(s, "iev")
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/fern/s/{sid}/ctl")
+async def fern_ctl(sid: str, request: Request):
+    """Bildschirm wechseln (mon: Nummer, -1 = alle), Breite/Qualität ändern."""
+    s = _fern_sess.get(sid)
+    if not s or s["stop"]:
+        return JSONResponse({"fehler": "Sitzung beendet", "stop": True})
+    d = await request.json()
+    s["vseen"] = time.time()
+    if "mon" in d:
+        s["mon"] = int(d.get("mon") or 0)
+        s["ev"].append({"t": "mon", "mon": s["mon"]})   # Gastgeber wechselt sofort (nicht erst mit dem nächsten Bild)
+        _fern_poke(s, "iev")
+    if d.get("w"):
+        s["rw"] = max(320, min(3840, int(d["w"])))
+    if d.get("q"):
+        s["rq"] = max(25, min(92, int(d["q"])))
+    return JSONResponse({"ok": True, "mon": s["mon"]})
+
+
+@app.post("/j/fern/s/{sid}/stop")
+async def fern_stop(sid: str):
+    s = _fern_sess.get(sid)
+    if s:
+        _fern_end(s, "Vom steuernden Gerät beendet")
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/fern/s/{sid}")
+async def fern_info(sid: str):
+    s = _fern_sess.get(sid)
+    if not s:
+        return JSONResponse({"stop": True, "grund": "Sitzung beendet"})
+    return JSONResponse({"stop": bool(s["stop"]), "grund": s["stop"], "host": s["host"], "name": _fern_name(s["host"]),
+                         "mons": s["mons"], "mon": s["mon"], "bilder": s["frames"], "verbunden": bool(s["hseen"])})
+
+
+@app.get("/j/fern/setup")
+async def fern_setup():
+    """Für den Raspberry-Pi-Befehl: Fingerabdruck des eigenen Zertifikats (für Aufrufe per IP) und Namen des echten Zertifikats."""
+    import ssl as _ssl  # noqa: PLC0415
+    own = os.environ.get("JARVIS_HUD_FALLBACK_CERT") or ("" if os.environ.get("JARVIS_HUD_CERT_NAMES") else os.environ.get("JARVIS_HUD_CERT", ""))
+    fp = ""
+    try:
+        if own and Path(own).is_file():
+            pem = Path(own).read_text(encoding="ascii", errors="ignore")
+            m = _re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem, _re.S)
+            if m:
+                fp = _hashlib.sha256(_ssl.PEM_cert_to_DER_cert(m.group(0))).hexdigest()
+    except (OSError, ValueError):
+        fp = ""
+    names = [n.strip().lower() for n in os.environ.get("JARVIS_HUD_CERT_NAMES", "").split(",") if n.strip()]
+    return JSONResponse({"fingerprint": fp, "echte_namen": names,
+                         "skript": "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/fern/install-pi.sh"})
+
+
+# ----- Gastgeber am PC: läuft im HUD-Server am PC (Windows, Linux mit X11) -----
+FERN_PC_DIR = Path.home() / ".openjarvis"
+_fern_pc_state = {"on": False, "sid": "", "von": "", "fehler": ""}
+
+
+def _fern_pc_id() -> str:
+    f = FERN_PC_DIR / "fern-id"
+    try:
+        v = f.read_text(encoding="utf-8").strip()
+        if _FERN_ID.match(v):
+            return v
+    except OSError:
+        pass
+    v = "pc-" + _secrets.token_hex(6)
+    try:
+        FERN_PC_DIR.mkdir(parents=True, exist_ok=True)
+        f.write_text(v, encoding="utf-8")
+    except OSError:
+        pass
+    return v
+
+
+def _fern_pc_allowed() -> bool:
+    return not (FERN_PC_DIR / "fern.off").exists()
+
+
+def _fern_dpi() -> None:
+    if os.name != "nt":
+        return
+    import ctypes  # noqa: PLC0415
+    for f in (lambda: ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)),
+              lambda: ctypes.windll.shcore.SetProcessDpiAwareness(2), lambda: ctypes.windll.user32.SetProcessDPIAware()):
+        try:
+            if f():
+                return
+        except Exception:  # noqa: BLE001
+            continue
+
+
+def _fern_monitors() -> list[dict]:
+    """Bildschirme in echten Pixeln (Windows: alle Monitore, sonst einer)."""
+    if os.name == "nt":
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+
+        class MI(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD),
+                        ("szDevice", wintypes.WCHAR * 32)]
+        res = []
+        proto = ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+        def cb(hm, _hdc, _rc, _lp):
+            mi = MI()
+            mi.cbSize = ctypes.sizeof(MI)
+            if ctypes.windll.user32.GetMonitorInfoW(hm, ctypes.byref(mi)):
+                r = mi.rcMonitor
+                res.append({"x": r.left, "y": r.top, "w": r.right - r.left, "h": r.bottom - r.top, "primary": bool(mi.dwFlags & 1),
+                            "name": mi.szDevice.replace("\\\\.\\", "")})
+            return 1
+        try:
+            ctypes.windll.user32.EnumDisplayMonitors(None, None, proto(cb), 0)
+        except Exception:  # noqa: BLE001
+            res = []
+        res.sort(key=lambda m: (not m["primary"], m["x"], m["y"]))
+        for i, m in enumerate(res):
+            m["i"] = i
+        if res:
+            return res
+    try:
+        from PIL import ImageGrab  # noqa: PLC0415
+        im = ImageGrab.grab()
+        return [{"i": 0, "x": 0, "y": 0, "w": im.width, "h": im.height, "primary": True, "name": ""}]
+    except Exception:  # noqa: BLE001
+        return [{"i": 0, "x": 0, "y": 0, "w": 1920, "h": 1080, "primary": True, "name": ""}]
+
+
+def _fern_rect(mons: list[dict], mon: int) -> tuple[int, int, int, int]:
+    if mon < 0 or len(mons) == 1 and mon != 0:
+        x0, y0 = min(m["x"] for m in mons), min(m["y"] for m in mons)
+        x1, y1 = max(m["x"] + m["w"] for m in mons), max(m["y"] + m["h"] for m in mons)
+        return x0, y0, x1 - x0, y1 - y0
+    m = next((m for m in mons if m["i"] == mon), mons[0])
+    return m["x"], m["y"], m["w"], m["h"]
+
+
+def _fern_cursor() -> tuple[int, int] | None:
+    if os.name != "nt":
+        return None
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+    p = wintypes.POINT()
+    return (p.x, p.y) if ctypes.windll.user32.GetCursorPos(ctypes.byref(p)) else None
+
+
+def _fern_grab(rect, want_w: int, q: int, last_hash: list) -> tuple[bytes, bool]:
+    """(JPEG, gleich wie vorher?)"""
+    from PIL import Image, ImageDraw, ImageGrab  # noqa: PLC0415
+    x, y, w, h = rect
+    im = ImageGrab.grab(bbox=(x, y, x + w, y + h), all_screens=True) if os.name == "nt" else ImageGrab.grab(bbox=(x, y, x + w, y + h))
+    if im.mode != "RGB":
+        im = im.convert("RGB")
+    cur = _fern_cursor()
+    if cur and x <= cur[0] < x + w and y <= cur[1] < y + h:   # Mauszeiger einzeichnen (fehlt sonst im Bildschirmfoto)
+        cx, cy, k = cur[0] - x, cur[1] - y, max(1, round(w / 1600))
+        pts = [(cx, cy), (cx, cy + 17 * k), (cx + 4 * k, cy + 13 * k), (cx + 7 * k, cy + 20 * k), (cx + 10 * k, cy + 19 * k),
+               (cx + 7 * k, cy + 12 * k), (cx + 12 * k, cy + 12 * k)]
+        ImageDraw.Draw(im).polygon(pts, fill=(255, 255, 255), outline=(0, 0, 0))
+    if im.width > want_w:
+        im = im.resize((want_w, max(1, round(im.height * want_w / im.width))), Image.BILINEAR)
+    hsh = _hashlib.md5(im.tobytes()).digest()
+    if last_hash and last_hash[0] == hsh:
+        return b"", True
+    last_hash[:] = [hsh]
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=q, optimize=False)
+    return buf.getvalue(), False
+
+
+# Windows: Tasten
+_FERN_VK = {
+    "Enter": 0x0D, "Tab": 0x09, "Escape": 0x1B, "Backspace": 0x08, "Delete": 0x2E, "Insert": 0x2D, "Home": 0x24, "End": 0x23,
+    "PageUp": 0x21, "PageDown": 0x22, "ArrowLeft": 0x25, "ArrowUp": 0x26, "ArrowRight": 0x27, "ArrowDown": 0x28, " ": 0x20,
+    "Space": 0x20, "Meta": 0x5B, "OS": 0x5B, "ContextMenu": 0x5D, "PrintScreen": 0x2C, "Pause": 0x13, "CapsLock": 0x14,
+    "Control": 0x11, "Alt": 0x12, "Shift": 0x10, "AudioVolumeUp": 0xAF, "AudioVolumeDown": 0xAE, "AudioVolumeMute": 0xAD,
+    "MediaPlayPause": 0xB3, "MediaTrackNext": 0xB0, "MediaTrackPrevious": 0xB1, "NumLock": 0x90, "ScrollLock": 0x91,
+}
+_FERN_EXT = {0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B, 0x5C, 0x5D, 0x2C, 0x90}
+_FERN_NAMES = {  # gesprochene/geschriebene Namen -> KeyboardEvent.key
+    "strg": "Control", "ctrl": "Control", "steuerung": "Control", "alt": "Alt", "shift": "Shift", "umschalt": "Shift", "win": "Meta",
+    "windows": "Meta", "start": "Meta", "enter": "Enter", "eingabe": "Enter", "return": "Enter", "esc": "Escape", "escape": "Escape",
+    "tab": "Tab", "entf": "Delete", "delete": "Delete", "del": "Delete", "rueck": "Backspace", "ruecktaste": "Backspace",
+    "backspace": "Backspace", "leer": " ", "leertaste": "Space", "space": "Space", "pos1": "Home", "home": "Home", "ende": "End",
+    "end": "End", "hoch": "ArrowUp", "oben": "ArrowUp", "runter": "ArrowDown", "unten": "ArrowDown", "links": "ArrowLeft",
+    "rechts": "ArrowRight", "bildauf": "PageUp", "bildab": "PageDown", "einfg": "Insert", "druck": "PrintScreen", "menue": "ContextMenu",
+}
+
+
+class _FernWin:
+    """Maus und Tastatur unter Windows (SendInput). Geht nicht in Fenster mit Admin-Rechten und nicht auf dem Sperrbildschirm."""
+
+    def __init__(self):
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+        self.c, self.u = ctypes, ctypes.windll.user32
+        ulp = ctypes.c_size_t
+
+        class KI(ctypes.Structure):
+            _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ulp)]
+
+        class MI(ctypes.Structure):
+            _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ulp)]
+
+        class HI(ctypes.Structure):
+            _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
+
+        class U(ctypes.Union):
+            _fields_ = [("ki", KI), ("mi", MI), ("hi", HI)]
+
+        class INP(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("u", U)]
+        self.KI, self.MI, self.INP = KI, MI, INP
+        self.u.VkKeyScanW.restype = ctypes.c_short
+        self.u.VkKeyScanW.argtypes = [wintypes.WCHAR]
+        self.btn = 0
+
+    def _send(self, items):
+        arr = (self.INP * len(items))(*items)
+        self.u.SendInput(len(items), arr, self.c.sizeof(self.INP))
+
+    def _k(self, vk=0, scan=0, flags=0):
+        i = self.INP()
+        i.type = 1
+        i.u.ki = self.KI(vk, scan, flags, 0, 0)
+        return i
+
+    def _m(self, flags, data=0):
+        i = self.INP()
+        i.type = 0
+        i.u.mi = self.MI(0, 0, data & 0xFFFFFFFF, flags, 0, 0)
+        return i
+
+    def move(self, x, y):
+        self.u.SetCursorPos(int(x), int(y))
+
+    def buttons(self, b):
+        flags = [(1, 0x02, 0x04), (2, 0x08, 0x10), (4, 0x20, 0x40)]  # links, rechts, mitte
+        items = [self._m(dn if b & bit else up) for bit, dn, up in flags if (b & bit) != (self.btn & bit)]
+        self.btn = b
+        if items:
+            self._send(items)
+
+    def wheel(self, v, horiz=False):
+        self._send([self._m(0x1000 if horiz else 0x0800, int(v) * 120)])
+
+    def vk(self, vk, down=True):
+        f = (0 if down else 2) | (1 if vk in _FERN_EXT else 0)
+        self._send([self._k(vk, 0, f)])
+
+    def tap(self, vk):
+        self.vk(vk, True)
+        self.vk(vk, False)
+
+    def text(self, s):
+        items = []
+        for ch in s.replace("\r\n", "\n"):
+            if ch == "\n":
+                items += [self._k(0x0D, 0, 0), self._k(0x0D, 0, 2)]
+                continue
+            data = ch.encode("utf-16-le")
+            for j in range(0, len(data), 2):
+                code = data[j] | (data[j + 1] << 8)
+                items += [self._k(0, code, 4), self._k(0, code, 4 | 2)]
+        for j in range(0, len(items), 200):
+            self._send(items[j:j + 200])
+
+    def key_vk(self, key: str, code: str = "") -> int:
+        if key in _FERN_VK:
+            return _FERN_VK[key]
+        m = _re.fullmatch(r"F([1-9]|1\d|2[0-4])", key)
+        if m:
+            return 0x6F + int(m.group(1))
+        if len(key) == 1:
+            r = self.u.VkKeyScanW(key)
+            if r != -1 and (r & 0xFF) != 0xFF:
+                return r & 0xFF
+        if code.startswith("Key") and len(code) == 4:
+            return ord(code[3])
+        if code.startswith("Digit") and len(code) == 6:
+            return ord(code[5])
+        return 0
+
+    def key(self, e: dict):
+        key, code = str(e.get("key", "")), str(e.get("code", ""))
+        c, a, s, m = bool(e.get("c")), bool(e.get("a")), bool(e.get("s")), bool(e.get("m"))
+        if len(key) == 1 and (not (c or a or m) or (c and a)):   # normales Zeichen (auch AltGr wie @ €)
+            self.text(key)
+            return
+        vk = self.key_vk(key, code)
+        if not vk or key in ("Control", "Alt", "Shift", "Meta") and (c or a or s):
+            if key == "Meta":
+                self.tap(0x5B)
+            return
+        mods = [v for on, v in ((c, 0x11), (a, 0x12), (s, 0x10), (m, 0x5B)) if on and v != vk]
+        for v in mods:
+            self.vk(v, True)
+        self.tap(vk)
+        for v in reversed(mods):
+            self.vk(v, False)
+
+    def combo(self, txt: str) -> str:
+        parts = [p for p in _re.split(r"\s*\+\s*|\s+", _pc_norm(txt.replace("+", " + "))) if p and p != "+"]
+        if parts and set(parts) >= {"strg", "alt"} and ({"entf", "del", "delete"} & set(parts)):
+            return "sas"
+        vks = []
+        for p in parts:
+            k = _FERN_NAMES.get(p) or (p.upper() if _re.fullmatch(r"f([1-9]|1\d|2[0-4])", p) else p)
+            vk = self.key_vk(k)
+            if not vk:
+                return f"Taste {p} unbekannt"
+            vks.append(vk)
+        for v in vks:
+            self.vk(v, True)
+        for v in reversed(vks):
+            self.vk(v, False)
+        return ""
+
+
+class _FernX11:
+    """Linux mit X11: xdotool (falls installiert)."""
+
+    def __init__(self):
+        import shutil  # noqa: PLC0415
+        self.x = shutil.which("xdotool")
+        self.btn = 0
+
+    def _run(self, *a):
+        if self.x:
+            _subprocess.run([self.x, *map(str, a)], capture_output=True, timeout=10)
+
+    def move(self, x, y):
+        self._run("mousemove", int(x), int(y))
+
+    def buttons(self, b):
+        for bit, n in ((1, 1), (2, 3), (4, 2)):
+            if (b & bit) != (self.btn & bit):
+                self._run("mousedown" if b & bit else "mouseup", n)
+        self.btn = b
+
+    def wheel(self, v, horiz=False):
+        n = (6 if v > 0 else 7) if horiz else (4 if v > 0 else 5)
+        self._run("click", "--repeat", min(10, abs(int(v)) or 1), n)
+
+    def text(self, s):
+        self._run("type", "--delay", "8", "--", s)
+
+    def key(self, e: dict):
+        key = str(e.get("key", ""))
+        xk = {"Enter": "Return", "Escape": "Escape", "Backspace": "BackSpace", "Delete": "Delete", "Tab": "Tab", "ArrowLeft": "Left",
+              "ArrowRight": "Right", "ArrowUp": "Up", "ArrowDown": "Down", "Home": "Home", "End": "End", "PageUp": "Prior",
+              "PageDown": "Next", "Meta": "super", " ": "space"}.get(key, key if _re.fullmatch(r"F\d{1,2}", key) else "")
+        mods = [n for on, n in ((e.get("c"), "ctrl"), (e.get("a"), "alt"), (e.get("s"), "shift"), (e.get("m"), "super")) if on]
+        if len(key) == 1 and not (set(mods) - {"shift"}):
+            self.text(key)
+            return
+        if len(key) == 1:
+            xk = key.lower()
+        if xk:
+            self._run("key", "+".join([*mods, xk]))
+
+    def combo(self, txt: str) -> str:
+        m = {"strg": "ctrl", "ctrl": "ctrl", "alt": "alt", "shift": "shift", "win": "super", "entf": "Delete", "esc": "Escape", "tab": "Tab",
+             "enter": "Return"}
+        parts = [m.get(p, p) for p in _re.split(r"\s*\+\s*|\s+", _pc_norm(txt.replace("+", " + "))) if p and p != "+"]
+        self._run("key", "+".join(parts))
+        return ""
+
+
+def _fern_session(cl, base_headers: dict, sid: str, mon: int, want_w: int, q: int) -> None:
+    """Eine Fernsteuer-Sitzung am PC: Bilder schicken (dieser Thread) + Eingaben ausführen (zweiter Thread)."""
+    st = {"mon": mon, "w": want_w, "q": q, "stop": False, "kick": threading.Event()}
+    mons = _fern_monitors()
+    inp = _FernWin() if os.name == "nt" else _FernX11()
+
+    def rect():
+        return _fern_rect(mons, st["mon"])
+
+    def do(e: dict):
+        t = e.get("t")
+        if t == "mon":
+            st["mon"] = int(e.get("mon", 0))
+            st["kick"].set()
+            return
+        x0, y0, _w, _h = rect()
+        if t in ("m", "w") and "x" in e:
+            inp.move(x0 + int(e.get("x", 0)), y0 + int(e.get("y", 0)))
+        if t == "m":
+            inp.buttons(int(e.get("b", 0)))
+        elif t == "w":
+            if e.get("v"):
+                inp.wheel(int(e["v"]))
+            if e.get("h"):
+                inp.wheel(int(e["h"]), True)
+        elif t == "key":
+            inp.key(e)
+        elif t == "text":
+            inp.text(str(e.get("s", "")))
+        elif t == "combo":
+            inp.combo(str(e.get("k", "")))
+        elif t == "lock" and os.name == "nt":
+            import ctypes  # noqa: PLC0415
+            ctypes.windll.user32.LockWorkStation()
+        st["kick"].set()
+
+    def inputs():
+        fails = 0
+        while not st["stop"]:
+            try:
+                r = cl.get("/j/fern/host/input", params={"sid": sid}, headers=base_headers, timeout=30)
+                d = r.json()
+                fails = 0
+            except Exception:  # noqa: BLE001
+                fails += 1
+                if fails > 5:
+                    st["stop"] = True
+                time.sleep(1)
+                continue
+            for e in d.get("ev") or []:
+                try:
+                    do(e)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[fern] Eingabe {e.get('t')}: {exc}", flush=True)
+            if d.get("stop"):
+                st["stop"] = True
+    th = threading.Thread(target=inputs, daemon=True, name="fern-input")
+    th.start()
+    last: list = []
+    fails, sent_mons, t_mons = 0, "", 0.0
+    try:
+        while not st["stop"]:
+            t0 = time.time()
+            if t0 - t_mons > 10:
+                mons, t_mons = _fern_monitors(), t0
+            r_ = rect()
+            try:
+                raw, same = _fern_grab(r_, st["w"], st["q"], last)
+            except Exception as exc:  # noqa: BLE001  z. B. Sperrbildschirm/UAC: kein Bild möglich
+                raw, same = b"", True
+                print(f"[fern] Bild: {exc}", flush=True)
+                time.sleep(0.5)
+            mj = _json.dumps(mons)
+            params = {"sid": sid, "w": r_[2], "h": r_[3], "mon": st["mon"], "same": int(same)}
+            if mj != sent_mons:
+                params["mons"], sent_mons = mj, mj
+            try:
+                r = cl.post("/j/fern/host/frame", params=params, content=raw, timeout=30,
+                            headers={**base_headers, "Content-Type": "image/jpeg"})
+                d = r.json()
+                fails = 0
+            except Exception:  # noqa: BLE001
+                fails += 1
+                if fails > 5:
+                    break
+                time.sleep(1)
+                continue
+            if d.get("stop"):
+                break
+            if int(d.get("mon", st["mon"])) != st["mon"]:
+                st["mon"] = int(d["mon"])
+                last.clear()
+            if d.get("w"):
+                if int(d["w"]) != st["w"]:
+                    last.clear()
+                st["w"] = int(d["w"])
+            if d.get("q"):
+                st["q"] = int(d["q"])
+            if same:   # nichts geändert: kurz warten, bei Eingaben sofort neu
+                st["kick"].wait(0.25)
+                st["kick"].clear()
+            else:
+                el = time.time() - t0
+                if el < 0.06:
+                    time.sleep(0.06 - el)
+    finally:
+        st["stop"] = True
+
+
+def _fern_pc_loop() -> None:
+    """Am PC: beim Server als Gastgeber melden und auf Fernsteuer-Anfragen warten."""
+    time.sleep(8)
+    _fern_dpi()
+    hid = _fern_pc_id()
+    import socket as _so  # noqa: PLC0415
+    import platform as _pf  # noqa: PLC0415
+    name = _so.gethostname() or "PC"
+    os_name = f"{_pf.system()} {_pf.release()}".strip()
+    cl = httpx.Client(base_url=PREFS_UPSTREAM, timeout=40.0, verify=_backend_verify())
+    hdr = {**_auth_headers(), "User-Agent": "Jarvis-Fernsteuerung"}
+    pil_ok = None
+    while True:
+        try:
+            if not _fern_pc_allowed():
+                time.sleep(15)
+                continue
+            if pil_ok is None:
+                try:
+                    _esp_pip("PIL.ImageGrab", "pillow")
+                    pil_ok = True
+                except Exception as exc:  # noqa: BLE001
+                    _fern_pc_state["fehler"] = f"Pillow fehlt: {exc}"[:200]
+                    pil_ok = False
+            mons = _fern_monitors()
+            hint = "" if pil_ok else "Pillow fehlt am PC"
+            if os.name != "nt" and not _FernX11().x:
+                hint = "xdotool fehlt (nur Bild, keine Eingaben)"
+            r = cl.post("/j/fern/host/hello", json={"id": hid, "name": name, "art": "pc", "os": os_name, "mons": mons, "ver": "1",
+                                                    "hinweis": hint}, headers=hdr, timeout=40)
+            d = r.json() if r.status_code == 200 else {}
+            if r.status_code in (404, 405):   # Server noch ohne Fernsteuerung: selten fragen
+                time.sleep(300)
+                continue
+            if d.get("sid") and pil_ok:
+                _fern_pc_state.update(on=True, sid=d["sid"], von=d.get("von", ""), fehler="")
+                print(f"[fern] Fernsteuerung aktiv (von {d.get('von', '?')})", flush=True)
+                try:
+                    _fern_session(cl, hdr, d["sid"], int(d.get("mon", 0)), int(d.get("w", 1600)), int(d.get("q", 60)))
+                finally:
+                    _fern_pc_state.update(on=False, sid="", von="")
+                    print("[fern] Fernsteuerung beendet", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            _fern_pc_state["fehler"] = str(exc)[:200]
+            time.sleep(10)
+
+
+@app.on_event("startup")
+async def _fern_pc_start() -> None:
+    if IS_PC and os.environ.get("JARVIS_FERN", "1") != "0":
+        threading.Thread(target=_fern_pc_loop, daemon=True, name="fern-host").start()
+
+
+@app.get("/local/fern")
+async def local_fern_get(request: Request):
+    if (err := _local_only(request)):
+        return err
+    return JSONResponse({"erlaubt": _fern_pc_allowed(), "id": _fern_pc_id(), **_fern_pc_state})
+
+
+@app.post("/local/fern")
+async def local_fern_set(request: Request):
+    if (err := _local_only(request)):
+        return err
+    d = await request.json()
+    f = FERN_PC_DIR / "fern.off"
+    try:
+        if d.get("erlaubt"):
+            f.unlink(missing_ok=True)
+        else:
+            FERN_PC_DIR.mkdir(parents=True, exist_ok=True)
+            f.write_text("aus", encoding="utf-8")
+    except OSError as exc:
+        return JSONResponse({"fehler": str(exc)})
+    return JSONResponse({"ok": True, "erlaubt": _fern_pc_allowed()})
+
+
+# ----- Werkzeuge + Sprache -----
+_FERNG = "Fernsteuerung"
+
+
+@_tool("fern_geraete", "Welche Geräte im Jarvis-Netz lassen sich fernsteuern (PCs, Handys, simulierte PCs)? Mit Bildschirmen.", {}, "lesen", group=_FERNG)
+async def _t_fern_geraete(a, ctx):
+    lst = fern_list()
+    if not lst:
+        return {"meldung": "Noch kein Gerät hat sich zur Fernsteuerung gemeldet."}
+    parts = []
+    for x in lst:
+        mons = len(x.get("mons") or [])
+        parts.append(f"{x['name']} ({'bereit' if x['online'] else 'offline'}{f', {mons} Bildschirme' if mons > 1 else ''}"
+                     f"{', wird gerade gesteuert' if x.get('aktiv') else ''})")
+    return {"meldung": "Fernsteuerung: " + "; ".join(parts) + "."}
+
+
+@_tool("fern_oeffnen", "Fernsteuerung öffnen: Bildschirm eines Geräts im Jarvis-Netz sehen und mit Maus/Tastatur/Touch steuern "
+                       "(wie TeamViewer). geraet: Name, 'PC', 'Handy' oder leer; bildschirm: 1, 2 … oder 'alle'.",
+       {"geraet": ("text", False, ""), "bildschirm": ("text", False, "")}, "normal", group=_FERNG)
+async def _t_fern_oeffnen(a, ctx):
+    x = fern_find(a.get("geraet") or "")
+    b = str(a.get("bildschirm") or "").strip().lower()
+    mon = -1 if b in ("alle", "all", "0") else (int(b) - 1 if b.isdigit() else None)
+    return {"meldung": f"Ich öffne die Fernsteuerung für {x['name']}.", "_client": {"fern": {"id": x["id"], "mon": mon}}}
+
+
+@_tool("fern_bildschirm", "In der laufenden Fernsteuerung auf einen anderen Bildschirm wechseln (1, 2 … oder 'alle', 'nächster')",
+       {"bildschirm": ("text", True, "")}, "normal", group=_FERNG)
+async def _t_fern_bildschirm(a, ctx):
+    s = next((s for s in sorted(_fern_sess.values(), key=lambda s: -s["ts"]) if not s["stop"] and s["dev"] == ctx.get("dev")), None) \
+        or next((s for s in sorted(_fern_sess.values(), key=lambda s: -s["ts"]) if not s["stop"]), None)
+    if not s:
+        raise ValueError("Gerade läuft keine Fernsteuerung.")
+    b = _pc_norm(a.get("bildschirm") or "")
+    n = len(s["mons"]) or 1
+    if b in ("alle", "all"):
+        mon = -1
+    elif b in ("naechster", "naechsten", "weiter", "next"):
+        mon = (s["mon"] + 1) % n if s["mon"] >= 0 else 0
+    elif b.isdigit() and 1 <= int(b) <= n:
+        mon = int(b) - 1
+    else:
+        raise ValueError(f"{_fern_name(s['host'])} hat {n} Bildschirm{'e' if n > 1 else ''}.")
+    s["mon"] = mon
+    s["ev"].append({"t": "mon", "mon": mon})
+    _fern_poke(s, "iev")
+    emit("fern-ctl", {"sid": s["sid"], "mon": mon})
+    return {"meldung": "Alle Bildschirme." if mon < 0 else f"Bildschirm {mon + 1}."}
+
+
+@_tool("fern_beenden", "Laufende Fernsteuerung beenden", {}, "normal", group=_FERNG)
+async def _t_fern_beenden(a, ctx):
+    n = 0
+    for s in list(_fern_sess.values()):
+        if not s["stop"]:
+            _fern_end(s, "Per Sprache beendet")
+            n += 1
+    return {"meldung": "Fernsteuerung beendet." if n else "Es lief keine Fernsteuerung."}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "fern")
+
+_R_FERN_OPEN = _re.compile(r"\b(?:fernsteuer\w*|fernwartung|fernzugriff|teamviewer|remote ?desktop)\b"
+                           r"|\b(?:steuer\w*|bedien\w*|übernimm|zeig\w*)\b.*\b(?:pc|rechner|computer|laptop|handy|tablet|bildschirm)\b.*\b(?:fern|vom handy|von hier|aus der ferne)\b"
+                           r"|^\s*(?:jarvis[\s,]*)?(?:steuer\w*|übernimm)\s+(?:mir\s+)?(?:den|das|meinen|mein)\s+(.+?)[\s.!]*$", _re.I)
+_R_FERN_MON = _re.compile(r"\b(?:wechsel\w*|zeig\w*|geh\w*|schalt\w*)\b.*\b(?:auf|zu|zum)?\s*(?:den\s+)?(?:bildschirm|monitor|screen)\s*(\d|eins|zwei|drei|vier)\b"
+                          r"|\b(?:nächste[nr]?|anderen?)\s+(?:bildschirm|monitor)\b|\balle\s+(?:bildschirme|monitore)\b", _re.I)
+_R_FERN_END = _re.compile(r"\b(?:beende|stopp?|schließ\w*)\b.*\bfern(?:steuer\w*|wartung|zugriff)\b|\bfernsteuerung\s+(?:aus|beenden|stopp?)\b", _re.I)
+_R_FERN_LIST = _re.compile(r"\bwelche\s+geräte\b.*\b(?:fern\w*|steuern)\b", _re.I)
+_FERN_NUM = {"eins": "1", "zwei": "2", "drei": "3", "vier": "4"}
+
+
+async def fern_nl(text: str, dev: str):
+    t = text.strip()
+    low = t.lower()
+    if _R_FERN_END.search(low):
+        return {"tool": ("fern_beenden", {})}
+    if _R_FERN_LIST.search(low):
+        return {"tool": ("fern_geraete", {})}
+    m = _R_FERN_MON.search(low)
+    if m and any(not s["stop"] for s in _fern_sess.values()):
+        b = "alle" if "alle" in low else ("weiter" if _re.search(r"nächste|andere", low) else _FERN_NUM.get(m.group(1) or "", m.group(1) or ""))
+        return {"tool": ("fern_bildschirm", {"bildschirm": b})}
+    m = _R_FERN_OPEN.search(low)
+    if m:
+        if m.group(1) is not None and not _re.search(r"\b(pc|rechner|computer|laptop|handy|tablet|bildschirm|telefon)\b", m.group(1)) \
+                and not any(_pc_norm(x["name"]) in _pc_norm(m.group(1)) for x in fern_list() if x["online"]):
+            return None
+        target = ""
+        mm = _re.search(r"\b(?:den|das|meinen|mein|vom|von|auf)\s+([\w\- ]{2,40}?)(?:\s+(?:fern\w*|vom handy|aus der ferne|von hier)|[\s.!?]*$)", low)
+        if mm and not _re.search(r"\b(handy aus|fernsteuer)", mm.group(1)):
+            target = mm.group(1)
+        mon = ""
+        mb = _re.search(r"\b(?:bildschirm|monitor)\s*(\d|eins|zwei|drei|vier)\b", low)
+        if mb:
+            mon = _FERN_NUM.get(mb.group(1), mb.group(1))
+        try:
+            x = fern_find(target)
+        except ValueError:
+            x = fern_find("")
+        return {"say": f"Ich öffne die Fernsteuerung für {x['name']}.",
+                "fern": {"id": x["id"], "mon": (int(mon) - 1) if mon.isdigit() else None}}
+    return None
+
+
+_fern_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Fernsteuerung per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _fern_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 160 and _re.search(r"fern|teamviewer|remote|steuer|übernimm|bildschirm|monitor", t, _re.I):
+        try:
+            r = await fern_nl(t, dev)
+            if r:
+                if r.get("tool"):
+                    name, args = r["tool"]
+                    return await _tool_say(dev, name, args, "{meldung}")
+                return {"handled": True, "say": r["say"], "display": r["say"], "fern": r["fern"]}
+        except ValueError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Fernsteuerung per Sprache: {exc}", flush=True)
+    return await _fern_prev_phase2(text, dev)
+
+
+def _fern_learn() -> None:
+    """Gelerntes ins Gehirn: welche Geräte fernsteuerbar sind (Name, Art, Bildschirme)."""
+    try:
+        lst = [x for x in fern_list() if not x.get("sim")]
+        if not lst:
+            return
+        art = {"android": "Handy", "pi": "Raspberry Pi", "linux": "Linux-Gerät"}
+        fact_add("Fernsteuerbare Geräte im Jarvis-Netz (wie TeamViewer, über das Fenster Fernsteuerung oder per Sprache "
+                 "„Steuere meinen PC“): " + "; ".join(
+                     f"{x['name']} ({art.get(x['art'], 'PC')}{', ' + x['os'] if x.get('os') else ''}, "
+                     f"{len(x.get('mons') or []) or 1} Bildschirm{'e' if len(x.get('mons') or []) > 1 else ''})" for x in lst)
+                 + ". Jedes Gerät kann jedes andere steuern (PC, Handy, Raspberry Pi).", "fakt", "Fernsteuerung", "fern:liste", "ok", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Fernsteuerung lernen: {exc}", flush=True)
 
 
 # Seiten, die nach der Weltblick-Auffangseite angelegt wurden (Filme & Serien, WeatherNow …), davor einsortieren,

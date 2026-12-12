@@ -1287,6 +1287,26 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Wer spricht | „Ich bin Anna“, „Lerne meine Stimme“, Vorlieben je Person |
 | Alles ohne Fenster | Fast alles geht per Sprache oder Chat, ohne ein Fenster zu öffnen. Fenster gehen nur auf, wenn etwas zu sehen sein muss. Kameras: „Welche Kameras habe ich?“, „Was siehst du auf der Kamera Garage?“, „Was ist in der Garage los?“ (Bild vom Server oder über das HUD am PC, beschrieben vom Bild-Modell). Tätigkeiten: „Welche Tätigkeiten heute?“, „Was war heute auf den Kameras los?“, „Welche Regeln gibt es?“, „Regel Am Handy aufs Handy melden“, „Regel Spielt aus“, neue Regeln im Gespräch („Leg eine Regel Kocht an: Topf oder Pfanne in der Hand, grün, aufs Handy melden“). Objekte: „Welche Objekte kennst du?“, „Vergiss das Objekt Tasse“, „Benenne das Objekt X in Y um“. Gedanken: „Was denkst du gerade?“, „Stoppe alle Gedanken“, „Pausiere Gedanke 2“, „Setz die Gedanken fort“, „Räum die Gedanken auf“. Gedächtnis: „Räum dein Gedächtnis auf“, „Lern jetzt“, „Wie viel weißt du?“. Verlauf: „Wann haben wir über Pizza gesprochen?“. Dokumente: „Welche Dokumente habe ich?“, Fragen zu einem Dokument im Gespräch. Werkzeuge: „Was hast du zuletzt ausgeführt?“, Freigaben im Gespräch ändern (mit Rückfrage). Geräte: „Welche Geräte sind online?“, „Nenne dieses Gerät Küche“. Alarme: „Gibt es einen Alarm?“, „Alarme quittieren“, „Probealarm orange“. OneDrive: „OneDrive abgleichen“. Designer: „Welche Vorlagen gibt es?“, „Lade die Vorlage Arbeit“, „Nimm das Gehirn in die Leiste“ (Handy: Favoriten). Ein Fenster brauchen weiter: Kamera-Erkennung live (läuft nur, solange eine Kamera im HUD offen ist), Objekte anlernen, Bereiche einzeichnen, 3D-Scan, Weltblick-Karte, Anzeige-Fenster, einmalige Anmeldungen (Google, OneDrive) |
 
+## Fernsteuerung (wie TeamViewer)
+
+Jedes Gerät im Jarvis-Netz kann jedes andere steuern: vom Handy den PC, vom PC einen anderen PC, das Handy oder einen Raspberry Pi.
+Bildschirm sehen, Maus, Tastatur, Touch, bei mehreren Monitoren oben zwischen **1**, **2** … und **Alle** wechseln.
+
+- **Öffnen:** HUD → Funktionen (Handy: Mehr) → **Fernsteuerung**, Gerät wählen → **Steuern**. Per Sprache: „Steuere meinen PC“, „Fernsteuerung für das Handy“, „Wechsel auf Bildschirm 2“, „Beende die Fernsteuerung“.
+- **Bedienen am Handy:** Tippen = Klick, lang drücken = Rechtsklick, mit einem Finger ziehen = Maus ziehen, zwei Finger auseinander = Zoom, zwei Finger hoch/runter = scrollen. 🖱 schaltet den Touchpad-Modus an (Finger bewegt den Zeiger). ⌨ öffnet die Tastatur, ⌥ zeigt Sondertasten (Strg+C, Alt+Tab, Win, Task-Manager …).
+- **Zugang:** Kein extra Code pro Sitzung. Alles läuft nur über deinen Jarvis-Server mit deiner Jarvis-Anmeldung (wie das HUD), nie offen im Internet. Das gesteuerte Gerät zeigt einen Hinweis. Einzelne Geräte lassen sich im Fenster sperren (⋯ → Sperren), am PC auch mit „Dieser PC darf ferngesteuert werden“.
+
+Welche Geräte gehen:
+
+| Gerät | Einrichtung |
+|---|---|
+| Windows-PC | Nichts. Der PC-Client meldet sich von selbst (mit allen Monitoren). Braucht Pillow, das Jarvis bei Bedarf selbst installiert. |
+| Android-Handy/Tablet (ab Android 11) | Jarvis-App, dann Einstellungen → Bedienungshilfen → Installierte Apps → **Jarvis Fernsteuerung** → an. Ist der Schalter grau: App-Info von Jarvis → ⋮ → „Eingeschränkte Einstellungen zulassen“. |
+| Raspberry Pi / Linux mit Bildschirm | Im Fenster unter „Gerät hinzufügen“ den fertigen Befehl kopieren und am Gerät im Terminal einfügen (fragt nur nach dem Jarvis-Passwort). Startet danach mit dem Desktop. |
+| Simulierte Windows-/Linux-PCs | Erscheinen automatisch, solange sie laufen. |
+
+Grenzen: Windows erlaubt keine Eingaben in Fenster mit Administratorrechten (z. B. Task-Manager als Admin) und zeigt den Sperrbildschirm/UAC nicht. Strg+Alt+Entf geht an echten PCs nicht (dafür „Sperren“). Android schickt höchstens etwa 3 Bilder pro Sekunde. Am Raspberry Pi mit Wayland besser auf X11 umstellen (`sudo raspi-config` → Advanced Options → Wayland → X11).
+
 ## AMP komplett über Jarvis steuern
 
 Jarvis bedient das ganze AMP-Panel: alle Instanzen starten, stoppen, neu starten, hart beenden, aktualisieren,

@@ -747,7 +747,18 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 10; }
+        @JavascriptInterface public int api() { return 11; }
+        /** api 11: Fernsteuerung (Bedienungshilfe): Stand und Android-Einstellungen öffnen. */
+        @JavascriptInterface public String fernStatus() { return FernService.status(MainActivity.this); }
+        @JavascriptInterface public void fernSetup() {
+            ui.post(() -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Bedienungshilfen ließen sich nicht öffnen", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
         /** api 10: Handy als Brücke ins lokale Netz (Hotspot/WLAN) für ESP-Geräte. Antwort kommt über window.__lanDone(id, json). */
         @JavascriptInterface public String lanNets() { return Lan.nets().toString(); }
         @JavascriptInterface public void lan(String id, String action, String args) {

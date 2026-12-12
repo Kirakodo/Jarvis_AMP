@@ -54,6 +54,11 @@ final class Net {
         return send(ctx, path, null, null, timeout);
     }
 
+    /** Beliebiger Inhalt (z. B. JPEG für die Fernsteuerung), eigene Wartezeit. */
+    static Result bytes(Context ctx, String path, String type, byte[] body, int timeout) throws Exception {
+        return send(ctx, path, type, body, timeout);
+    }
+
     private static Result send(Context ctx, String path, String type, byte[] body, int timeout) throws Exception {
         SharedPreferences p = Pin.prefs(ctx);
         String base = Pin.base(ctx);
@@ -61,6 +66,7 @@ final class Net {
         HttpsURLConnection c = Pin.open(ctx, base + path);
         try {
             c.setRequestMethod(body == null ? "GET" : "POST");
+            c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeout);
