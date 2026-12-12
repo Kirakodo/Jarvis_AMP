@@ -2362,6 +2362,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section class="set-sec" data-scope="dev" data-sec="modell">
     <h3>Modell</h3>
     <div class="row"><label for="opt-model">Modell</label><select id="opt-model"></select></div>
+    <p class="hint">Das Modell läuft immer auf dem Server, nicht auf diesem Gerät. Hier wählst du nur, welches Server-Modell dieses Gerät nimmt, wenn keine externe KI (z. B. Claude) antwortet. „Server-Standard“ folgt automatisch dem Modell, das der Server gerade nutzt.</p>
     </section>
 
     <section class="set-sec" data-scope="dev" data-sec="updates">
@@ -3088,7 +3089,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <div class="row"><label>Suche nach Bedeutung über</label><select data-f="mem_embed" style="width:auto"><option value="auto">Automatisch (Gemini, OpenAI, lokal)</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="lokal">Nur lokal</option><option value="aus">Aus (nur Stichworte)</option></select></div>
       <div class="conn-grid">
         <div><label>Lokales Modell für die Suche (Ollama)</label><input type="text" data-f="mem_embed_model" placeholder="nomic-embed-text"></div>
-        <div><label>Lokales Bild-Modell für Fotos (leer = extern)</label><input type="text" data-f="vision_model" placeholder="z. B. qwen2.5vl:3b"></div>
+        <div><label>Lokales Bild-Modell für Fotos (leer = extern)</label><input type="text" data-f="vision_model" placeholder="leer = Sprachmodell des Servers"></div>
         <div><label>Dein Name (Mitte im Gehirn)</label><input type="text" data-f="user_name" placeholder="z. B. Alex"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn">Jetzt lernen</button><button class="small-btn" data-act="p3-do" data-do="organize">Jetzt ordnen</button><button class="small-btn" data-act="p3-do" data-do="diary">Tagebuch jetzt schreiben</button><span class="st"></span></div>
@@ -3107,7 +3108,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Fragen: „Jarvis, was weißt du über …?“ Die Antwort nennt die Quellen. „Vergiss, dass …“ löscht nach Rückfrage.</li>
         <li>Jarvis ordnet jeden Eintrag einem Thema zu (z. B. ein Medikament) und legt gleiche Angaben zusammen. Im Gehirn: Du → Dokument → Thema → Details, Themen sind untereinander verlinkt. „Jetzt ordnen“ ordnet ältere Einträge sofort, „Neu ordnen“ sortiert alles neu (nichts geht verloren), „Alles vergessen“ leert das Gedächtnis (Dateien, Notizen und Verlauf bleiben).</li>
         <li>Die Suche nach Bedeutung findet auch Einträge mit anderen Worten. Mit Gemini- oder OpenAI-Schlüssel geht das sofort, sonst lokal mit dem Modell nomic-embed-text (lädt der Server beim Start selbst).</li>
-        <li>Fotos: Ohne lokales Bild-Modell beschreibt die externe KI das Bild. Standard ist das lokale Bild-Modell <code>qwen2.5vl:3b</code>: es wird beim Start einmal geladen und gilt, solange hier kein anderes eingetragen ist (ein anderes: <code>JARVIS_VISION_MODEL</code> in <code>jarvis/data/settings.env</code>, <code>0</code> = keins). Auf CPU braucht es 10 bis 60 Sekunden pro Bild.</li></ol></details>
+        <li>Fotos: Ohne lokales Bild-Modell beschreibt die externe KI das Bild. Standard ist das Sprachmodell des Servers (<code>qwen3.5:4b</code> versteht Bilder selbst): es gilt, solange hier kein anderes eingetragen ist (ein anderes: <code>JARVIS_VISION_MODEL</code> in <code>jarvis/data/settings.env</code>, <code>0</code> = keins). Auf CPU braucht es 10 bis 60 Sekunden pro Bild.</li></ol></details>
     </div>
 
     <h3>Mail-Wächter</h3>
@@ -3784,7 +3785,7 @@ $("#opt-kiosk").onchange = e => { settings.kiosk = e.target.checked; saveSetting
 $("#opt-geo").onchange = e => { settings.geo = e.target.checked; saveSettings(); loadWeather(); };
 $("#opt-city").onchange = e => { settings.city = e.target.value.trim(); saveSettings(); loadWeather(); };
 $("#opt-voice-name").onchange = e => { settings.voiceName = e.target.value; saveSettings(); speak("So klinge ich jetzt, Sir."); };
-$("#opt-model").onchange = e => { settings.model = e.target.value; saveSettings(); toast("Modell: " + settings.model); };
+$("#opt-model").onchange = e => { settings.model = e.target.value; settings.modelPicked = !!settings.model; saveSettings(); toast("Modell: " + (settings.model || "Server-Standard")); };
 
 /* ================= Uhr ================= */
 const fmtDur = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + (d ? "" : ":" + String(s % 60 | 0).padStart(2, "0")); };
@@ -3825,10 +3826,14 @@ setInterval(checkHealth, 8000);
 async function loadModels() {
   const sel = $("#opt-model");
   try {
-    const list = ((await (await fetch("/models")).json()).models || []).filter(m => !/(embed|bge-|minilm|rerank|whisper)/i.test(m)); // Embedding-Modelle koennen nicht chatten
-    if (!list.length) { sel.innerHTML = `<option>${settings.model || "Standard des Servers"}</option>`; return; } // Liste leer: Auswahl nicht loeschen
-    if (!settings.model || !list.includes(settings.model)) { settings.model = list[0]; saveSettings(); }
-    sel.innerHTML = list.map(m => `<option>${m}</option>`).join(""); sel.value = settings.model;
+    const j = await (await fetch("/models")).json();
+    const list = (j.models || []).filter(m => !/(embed|bge-|minilm|rerank|whisper)/i.test(m)); // Embedding-Modelle koennen nicht chatten
+    if (!list.length) { sel.innerHTML = `<option value="${escapeHtml(settings.model || "")}">${escapeHtml(settings.model || "Server-Standard")}</option>`; return; } // Liste leer: Auswahl nicht loeschen
+    // Nicht selbst gewaehlt (alte Geraete hatten automatisch das erste Modell gespeichert) -> Server-Standard,
+    // damit ein neues Standard-Modell des Servers ueberall von selbst greift.
+    if (settings.model && (!settings.modelPicked || !list.includes(settings.model))) { settings.model = ""; settings.modelPicked = false; saveSettings(); }
+    const main = j.main || list[0];
+    sel.innerHTML = `<option value="">Server-Standard (${escapeHtml(main)})</option>` + list.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join(""); sel.value = settings.model || "";
   } catch { sel.innerHTML = `<option>${settings.model || "–"}</option>`; }
 }
 
@@ -4981,7 +4986,7 @@ async function send(text, opts = {}) {
     bot.via = "lokal";
     if (!sys && typeof memContext !== "undefined") sys = await memContext(text);
     if (sys) msgs.unshift({ role: "system", content: sys });
-    if (!settings.model) await loadModels();  // ohne Modell nimmt der Jarvis-Server sein Standard-Modell
+    if (!settings.model && !$("#opt-model").options.length) await loadModels();  // leer = der Jarvis-Server nimmt sein Standard-Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
       body: JSON.stringify({ model: (settings.model && !/(embed|bge-|minilm|rerank|whisper)/i.test(settings.model)) ? settings.model : undefined, stream: true, messages: msgs }) });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300) || ("HTTP " + res.status));

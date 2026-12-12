@@ -13,7 +13,7 @@ Werkzeuge mit Freigaben und Protokoll, PC-Steuerung, Routinen, Stimmerkennung, H
 
 | Wo | Was |
 | --- | --- |
-| Server (AMP-Instanz) | OpenJarvis-Server, Ollama (`qwen3.5:2b`), Gedächtnis, Piper-Stimme, HUD für das Handy |
+| Server (AMP-Instanz) | OpenJarvis-Server, Ollama (`qwen3.5:4b`), Gedächtnis, Piper-Stimme, HUD für das Handy |
 | PC | HUD mit Spracherkennung (faster-whisper), Piper-Stimme, Mikrofon, Lautsprecher |
 
 Zugang per HTTPS über den AMP-Port. Die fertigen Adressen stehen nach dem Start in der AMP-Konsole. Kein VPN nötig.
@@ -1439,7 +1439,7 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | Zugang | HUD-Passwort (mind. 12 Zeichen) | – |
 | Zugang | Eigene Adressen (Domains/IPs, mehrere mit Komma, nur für die Anzeige in der Konsole) | leer |
 | Zugang | Fehlversuche bis Sperre, Sperrdauer | 10, 15 Minuten |
-| Gehirn | Sprachmodell (Ollama, lädt beim Start automatisch) | `qwen3.5:2b` |
+| Gehirn | Sprachmodell (Ollama, lädt beim Start automatisch) | `qwen3.5:4b` |
 | Gehirn | Agent | `orchestrator` |
 | Gehirn | Kontextlänge | 4096 |
 | Gehirn | Spracherkennung am Handy | `base` |
@@ -1448,6 +1448,8 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | Stimme | Piper-Stimme (lädt beim Start automatisch), Sprechtempo | Thorsten (hoch), 1.0 |
 | Leistung | Modell im Speicher halten, gleichzeitige Anfragen | 30 Minuten, 1 |
 | System | Verlauf je Gerät speichern, Log-Level, Repo-Zweig | An, Normal, `main` |
+
+**Sprachmodell:** Das Modell läuft immer auf dem Server (Ollama), nie auf dem Handy oder PC. Steht im AMP-Feld noch der alte Standard `qwen3.5:2b`, nimmt Jarvis automatisch `qwen3.5:4b` (behalten: `JARVIS_MODEL_KEEP=1` in `jarvis/data/settings.env`). `qwen3.5` versteht auch Bilder, darum dient es zugleich als Bild-Modell für Fotos und KI-Blick. Im HUD unter Einstellungen → Modell steht „Server-Standard“: jedes Gerät folgt dann dem Modell des Servers.
 
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
@@ -1517,8 +1519,8 @@ Lange Schritte melden sich regelmäßig in der Konsole, damit man sieht, dass ni
   Download ollama-linux-amd64.tar.zst (1.6 GB) ...
   ... ollama-linux-amd64.tar.zst: 420 MB von 1.6 GB (26 %), 0:40 min
   ... Python-Pakete fuer OpenJarvis installieren laeuft noch (1:20 min, bisher 310 MB geladen)
-[Start 2/5] Modell qwen3.5:2b in den Arbeitsspeicher laden (0:12 min seit Start)
-  ... qwen3.5:2b: 1.1 GB von 2.7 GB (40 %), 95 s
+[Start 2/5] Modell qwen3.5:4b in den Arbeitsspeicher laden (0:12 min seit Start)
+  ... qwen3.5:4b: 1.4 GB von 3.4 GB (40 %), 95 s
   ... warte auf Jarvis-Server (OpenJarvis) (0:30 min von max. 3:00 min)
 Start dauerte 1:45 min.
 ```
