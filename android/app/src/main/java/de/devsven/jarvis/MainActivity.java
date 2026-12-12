@@ -139,6 +139,34 @@ public class MainActivity extends Activity {
         visible = true;
         BackgroundService.bubbleNow();
         BackgroundService.refresh(this, true);
+        ui.postDelayed(this::askHideBgNote, 2500);
+    }
+
+    /**
+     * Die Dauer-Meldung „Jarvis ist verbunden“ kann die App nicht selbst ausblenden: Android hebt einen vom
+     * App-Code abgeschalteten Kanal eines Vordergrund-Dienstes wieder auf sichtbar. Nur der Nutzer kann ihn
+     * dauerhaft ausschalten (der Dienst läuft trotzdem weiter). Deshalb einmal fragen und direkt zum Schalter führen.
+     */
+    private void askHideBgNote() {
+        if (!visible || isFinishing() || Build.VERSION.SDK_INT < 26) return;
+        if (Pin.prefs(this).getBoolean("bgNoteAsked", false) || BackgroundService.off(this)) return;
+        android.app.NotificationChannel ch = getSystemService(android.app.NotificationManager.class).getNotificationChannel("jarvis_still");
+        if (ch == null || ch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) return;
+        Pin.prefs(this).edit().putBoolean("bgNoteAsked", true).apply();
+        HudDialog.show(this, "J.A.R.V.I.S · HINWEIS", "Meldung ausblenden?",
+                "Die Meldung „Jarvis ist verbunden“ kann nur Android selbst ausschalten. "
+                        + "Tippe gleich auf den Schalter, damit sie verschwindet. Jarvis läuft im Hintergrund trotzdem weiter.",
+                null, "Zum Schalter", "Später", false, (ok, x) -> { if (ok) openBgNoteSettings(); });
+    }
+
+    private void openBgNoteSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "jarvis_still"));
+        } catch (Exception e) {
+            openNotifySettings();
+        }
     }
 
     @Override
@@ -747,7 +775,9 @@ public class MainActivity extends Activity {
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 12; }
+        @JavascriptInterface public int api() { return 13; }
+        /** api 13: Android-Schalter der Dauer-Meldung „Jarvis ist verbunden“ öffnen (zum Ausblenden). */
+        @JavascriptInterface public void hideBgNote() { ui.post(MainActivity.this::openBgNoteSettings); }
         /** api 12: Gerätediagnose dieses Handys (gleiches Format wie jarvis_diag.py). */
         @JavascriptInterface public String diag(String args) { return Diagnose.handle(MainActivity.this, args); }
         /** api 11: Fernsteuerung (Bedienungshilfe): Stand und Android-Einstellungen öffnen. */
