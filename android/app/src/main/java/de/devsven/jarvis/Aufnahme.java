@@ -28,6 +28,17 @@ public class Aufnahme extends ContentProvider {
         return Uri.parse("content://" + AUTH + "/" + name);
     }
 
+    /** Text-Datei (z. B. exportierte Unterhaltung) zum Teilen ablegen, gibt die content://-Adresse zurück. */
+    static Uri writeText(Context c, String name, String text) throws java.io.IOException {
+        File dir = new File(c.getCacheDir(), "aufnahmen");
+        if (!dir.exists()) dir.mkdirs();
+        String n = name.replaceAll("[^\\w\\-. ]", "_");
+        try (java.io.FileOutputStream o = new java.io.FileOutputStream(new File(dir, n))) {
+            o.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return Uri.parse("content://" + AUTH + "/" + Uri.encode(n));
+    }
+
     private File file(Uri u) throws FileNotFoundException {
         String n = u.getLastPathSegment();
         if (n == null || n.contains("/") || n.contains("..")) throw new FileNotFoundException();
@@ -54,7 +65,12 @@ public class Aufnahme extends ContentProvider {
         return c;
     }
 
-    @Override public String getType(Uri uri) { return "image/jpeg"; }
+    @Override public String getType(Uri uri) {
+        String n = uri.getLastPathSegment();
+        if (n != null && (n.endsWith(".txt") || n.endsWith(".md"))) return "text/plain";
+        if (n != null && n.endsWith(".json")) return "application/json";
+        return "image/jpeg";
+    }
     @Override public Uri insert(Uri uri, ContentValues v) { return null; }
     @Override public int delete(Uri uri, String s, String[] a) { return 0; }
     @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }

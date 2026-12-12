@@ -7123,10 +7123,7 @@ document.addEventListener("click", e => {
   else if (act === "conv-new") { CONV.fresh(); CONV.show(false); }
   else if (act === "conv-pick") { CONV.pick(+b.dataset.id); CONV.show(false); }
   else if (act === "conv-del") jConfirm("Diese Unterhaltung aus der Liste löschen? (Im Gesprächsverlauf bleibt sie erhalten.)", { ok: "Löschen", danger: true }).then(y => { if (y) CONV.del(+b.dataset.id); });
-  else if (act === "export") {
-    const txt = history.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${m.content}`).join("\n\n");
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "text/plain" })); a.download = "jarvis-unterhaltung.txt"; a.click();
-  }
+  else if (act === "export") exportChat();
   else if (act === "copy") { navigator.clipboard.writeText(b.closest(".msg")._msg.content); toast("Kopiert"); }
   else if (act === "say") speak(b.closest(".msg")._msg.content);
   else if (act === "mic") toggleMic();
@@ -7399,6 +7396,39 @@ function jDialog({ text = "", html = "", title = "", tag = "J.A.R.V.I.S · RÜCK
     setTimeout(() => (inp || bg.querySelector(".jd-ok")).focus(), 30);
     if (inp) inp.select();
   });
+}
+/* Unterhaltung exportieren: App -> Downloads/Jarvis + Teilen-Menü (api 14), Handy-Browser -> Teilen, PC -> Download. */
+async function exportChat() {
+  const msgs = (history || []).filter(m => m && m.content);
+  if (!msgs.length) { toast("Die Unterhaltung ist leer, nichts zu exportieren."); return; }
+  const txtOf = c => typeof c === "string" ? c : (Array.isArray(c) ? c.map(x => x && (x.text || x.content) || "").join(" ") : JSON.stringify(c));
+  const d = new Date(), pad = n => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
+  const name = `jarvis-unterhaltung-${stamp}.txt`;
+  const txt = `Jarvis-Unterhaltung vom ${d.toLocaleString("de-DE")}\n\n` +
+    msgs.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${txtOf(m.content)}`).join("\n\n") + "\n";
+  try {
+    if (window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 14 && JarvisApp.exportText) {
+      const r = JarvisApp.exportText(name, txt) || "";
+      if (r.startsWith("Fehler")) toast(r, "err");
+      else toast(r ? `Gespeichert in ${r}. Teilen-Menü ist offen.` : "Teilen-Menü ist offen.");
+      return;
+    }
+  } catch (e) { /* weiter mit Browser-Weg */ }
+  const file = new File([txt], name, { type: "text/plain" });
+  const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  if (mobile && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: "Jarvis-Unterhaltung" }); return; }
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  if (window.JarvisApp) {   // alte App ohne Teilen: Text kopieren, Download geht im App-Fenster nicht
+    try { await navigator.clipboard.writeText(txt); toast("Unterhaltung kopiert. Für Datei + Teilen bitte die App aktualisieren."); } catch { toast("Export braucht ein App-Update.", "err"); }
+    return;
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  toast(`Gespeichert: ${name} (Downloads)`);
 }
 const jConfirm = (text, o = {}) => jDialog({ text, ok: "Ja", cancel: "Abbrechen", ...o });
 const jAlert = (text, o = {}) => jDialog({ text, tag: "J.A.R.V.I.S · HINWEIS", cancel: "", ...o });

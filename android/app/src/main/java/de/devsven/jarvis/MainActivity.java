@@ -769,13 +769,47 @@ public class MainActivity extends Activity {
         nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
     }
 
+    /** Speichert Text in Downloads/Jarvis (Android 10+) und öffnet das Teilen-Menü mit Datei + Text. */
+    String exportText(String name, String text) {
+        if (name == null || name.isEmpty()) name = "jarvis.txt";
+        if (text == null) text = "";
+        String saved = "";
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Jarvis");
+                Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (u != null) try (java.io.OutputStream o = getContentResolver().openOutputStream(u)) {
+                    if (o != null) { o.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)); saved = "Download/Jarvis/" + name; }
+                }
+            } catch (Exception ignored) { }
+        }
+        try {
+            Uri share = Aufnahme.writeText(this, name, text);
+            String extra = text.length() > 90_000 ? text.substring(0, 90_000) + "\n…" : text;   // Binder-Grenze
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, name).putExtra(Intent.EXTRA_TEXT, extra)
+                    .putExtra(Intent.EXTRA_STREAM, share).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(android.content.ClipData.newRawUri(name, share));
+            Intent ch = Intent.createChooser(send, "Unterhaltung teilen").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ui.post(() -> { try { startActivity(ch); } catch (Exception ignored) { } });
+        } catch (Exception e) {
+            return saved.isEmpty() ? "Fehler: " + e.getMessage() : saved;
+        }
+        return saved;
+    }
+
     /**
      * Schnittstelle für das HUD: window.JarvisApp.
      * Das HUD prüft mit `window.JarvisApp`, ob es in der App läuft, und nutzt nur, was da ist.
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
     final class Bridge {
-        @JavascriptInterface public int api() { return 13; }
+        @JavascriptInterface public int api() { return 14; }
+        /** api 14: Text (z. B. Unterhaltung) in Downloads speichern und Teilen-Menü öffnen. Gibt Fehlertext oder "" zurück. */
+        @JavascriptInterface public String exportText(String name, String text) { return MainActivity.this.exportText(name, text); }
         /** api 13: Android-Schalter der Dauer-Meldung „Jarvis ist verbunden“ öffnen (zum Ausblenden). */
         @JavascriptInterface public void hideBgNote() { ui.post(MainActivity.this::openBgNoteSettings); }
         /** api 12: Gerätediagnose dieses Handys (gleiches Format wie jarvis_diag.py). */
