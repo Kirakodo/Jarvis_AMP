@@ -1350,6 +1350,9 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Schritt je Konto: ganzer Posteingang (bis 300 Mails je Konto), Themen-Ordner anlegen (vorhandene zuerst), Erledigtes einsortieren,
   Priorität und Labels setzen, Wichtiges bleibt im Posteingang und wird markiert, Spam in den Spam-Ordner. Werbung nach Wahl in den
   Papierkorb (nicht endgültig gelöscht), in den Ordner „Werbung“ oder erst nachfragen. Ergebnis per Ansage und Push, kommt ins Gehirn.
+- **Postfächer leeren:** „Lösche alles in den devsven-Postfächern samt Ordnern“ fragt EINMAL nach und leert dann im Hintergrund
+  (Gedanke) jeden Ordner mit einem Befehl: alle Mails in den Papierkorb, eigene Ordner gelöscht. „Leere den Papierkorb bei devsven“
+  löscht endgültig (eigene Rückfrage). Mit „endgültig“ im ersten Satz geht beides in einem Zug.
 - **Home Assistant: Aufgabenliste und Automationen:** To-do-Liste (`todo.…`) zum Abgleich, Automations-Vorschläge an oder aus.
   Zum Anlegen von Automationen braucht das Token Administrator-Rechte.
 - **Kalender aus Home Assistant:** welche HA-Kalender Jarvis liest (leer = alle) und wohin neue Termine gehen (leer = automatisch).
