@@ -376,6 +376,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .upd-box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.5; }
   .upd-box b { color: var(--accent); font-family: var(--mono); font-weight: 500; }
   .upd-box .warn { color: var(--warn); }
+  .ai-order .ao { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; }
+  .ai-order .ao b { flex: 1; font-weight: 500; } .ai-order .ao.off b { opacity: .5; } .ai-order .ao .pos { font-family: var(--mono); opacity: .7; width: 1.6em; }
   /* ---------- Handy-Modus ---------- */
   .m-mic { display: none; }
   body.mobile header { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 6px; }
@@ -2381,6 +2383,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>
     </section>
 
+    <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
+    <h3>KI-Reihenfolge</h3>
+    <div id="ai-order-list" class="ai-order"></div>
+    <p class="hint">Jarvis fragt die KIs in dieser Reihenfolge. Antwortet eine nicht, kommt die nächste. Grau = noch nicht eingerichtet (Schlüssel unter Verbindungen). Per Sprache: „Stell die KI-Reihenfolge auf Claude, lokal, Gemini“.</p>
+    </section>
+
     <section class="set-sec" data-scope="all" data-sec="modell">
     <h3>KI-Modell</h3>
     <div class="row"><label for="opt-model">Lokales Modell (Ersatz, wenn keine externe KI antwortet)</label><select id="opt-model"></select></div>
@@ -3774,7 +3782,7 @@ $("#btn-reset-layout").onclick = () => { jConfirm("Alle Kacheln zurück an ihren
   const keep = { custom: layout.custom || [], look: layout.look, tcfg: layout.tcfg }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
 
 /* ================= Einstellungen ================= */
-const openDrawer = on => { document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") MDL.load(); };
+const openDrawer = on => { document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") { MDL.load(); AIORD.load(); } };
 $("#btn-settings").onclick = () => openDrawer(true);
 $("#btn-close-settings").onclick = $("#drawer-bg").onclick = () => openDrawer(false);
 document.addEventListener("keydown", e => { if (e.key === "Escape") { openDrawer(false); setEditing(false); if (document.body.classList.contains("lab-open")) openLab(false); } });
@@ -6797,6 +6805,29 @@ new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"
 
 /* ================= Updates ================= */
 let updInfo = null;
+/* KI-Reihenfolge (Alle Geräte): Claude, Gemini, …, lokales Modell nach oben/unten schieben */
+const AIORD = (() => {
+  let d = null;
+  const NAMES = { anthropic: "Claude", gemini: "Gemini", openai: "ChatGPT", openrouter: "OpenRouter", custom: "Eigene KI", lokal: "Lokales Modell (Server)" };
+  async function load() {
+    const box = $("#ai-order-list"); if (!box) return;
+    try { d = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { box.textContent = "Nur mit Verbindung zum Server."; return; }
+    const order = String(d.ai_order || "").split(",").filter(Boolean);
+    box.innerHTML = order.map((p, i) => { const on = p === "lokal" || !!(d.set || {})["ai_" + p + "_key"];
+      return `<div class="ao ${on ? "" : "off"}" data-ao="${p}"><span class="pos">${i + 1}.</span><b>${escapeHtml(NAMES[p] || p)}</b>` +
+        `<button class="x-btn" data-ao-dir="-1" title="Nach oben"><svg class="i"><use href="#i-up"/></svg></button><button class="x-btn" data-ao-dir="1" title="Nach unten"><svg class="i"><use href="#i-down"/></svg></button></div>`; }).join("");
+  }
+  document.addEventListener("click", async e => {
+    const b = e.target.closest("[data-ao-dir]"); if (!b || !d) return;
+    const order = String(d.ai_order).split(","), p = b.closest("[data-ao]").dataset.ao, i = order.indexOf(p), j = i + +b.dataset.aoDir;
+    if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]];
+    try { const r = await jpost("/j/secrets", { ai_order: order.join(",") }, "PUT"); if (!r.ok) throw 0; toast("KI-Reihenfolge: " + order.map(x => NAMES[x] || x).slice(0, 3).join(", ") + " …"); }
+    catch { toast("Konnte nicht speichern"); }
+    load();
+  });
+  setTimeout(load, 2600);
+  return { load };
+})();
 /* Sprachmodell: auf Updates prüfen und aktualisieren (Server testet vor dem Umstellen) */
 const MDL = (() => {
   const gb = b => (b / 1e9).toFixed(1) + " GB";
@@ -7647,6 +7678,9 @@ const CONN = {
     try { this.data = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { toast("Server nicht erreichbar"); return; }
     const d = this.data, order = d.ai_order.split(",");
     $("#prov-list").innerHTML = order.map((p, i) => {
+      if (p === "lokal") return `<div class="prov" data-prov="lokal"><div class="prov-head"><span class="pos">${i + 1}.</span><b><span class="set-dot on"></span>Lokales Modell (Server)</b>
+        <button class="x-btn" data-act="prov-move" data-dir="-1" title="Nach oben"><svg class="i"><use href="#i-up"/></svg></button><button class="x-btn" data-act="prov-move" data-dir="1" title="Nach unten"><svg class="i"><use href="#i-down"/></svg></button></div>
+        <p class="hint">Läuft auf dem Server, kein Schlüssel nötig. Einstellungen → Alle Geräte → KI-Modell.</p></div>`;
       const pr = d.presets[p]; if (!pr) return "";
       return `<div class="prov" data-prov="${p}"><div class="prov-head"><span class="pos">${i + 1}.</span><b><span class="set-dot ${d.set["ai_" + p + "_key"] ? "on" : ""}"></span>${pr.name}</b>
         <button class="x-btn" data-act="prov-move" data-dir="-1" title="Nach oben"><svg class="i"><use href="#i-up"/></svg></button><button class="x-btn" data-act="prov-move" data-dir="1" title="Nach unten"><svg class="i"><use href="#i-down"/></svg></button></div>
