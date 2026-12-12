@@ -104,6 +104,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     display: flex; flex-direction: column;
   }
   button { font: inherit; color: inherit; cursor: pointer; }
+  /* Absicherung: Knöpfe ohne eigene Klasse sehen nie grau/Standard aus, sondern im HUD-Stil */
+  button:not([class]), input[type=button]:not([class]), input[type=submit]:not([class]) { background: rgba(var(--panel-rgb), .7); color: var(--text);
+    border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 12px; font: 600 14px/1.2 var(--sans); max-width: 100%; }
+  button:not([class]):hover, input[type=button]:not([class]):hover, input[type=submit]:not([class]):hover { border-color: var(--accent); color: var(--hi); }
   input, select { font: inherit; color: var(--text); }
   /* Auswahllisten: dunkles Aufklappmenü im HUD-Stil statt grauem System-Look */
   :root { color-scheme: dark; }
