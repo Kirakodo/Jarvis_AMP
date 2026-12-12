@@ -210,22 +210,55 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .clock-date { color: var(--muted); }
 
   /* ---------- Kamera ---------- */
-  .cam-box { position: relative; aspect-ratio: 16/10; background: var(--deep); border-radius: 8px; overflow: hidden; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; text-align: center; }
+  .cam-box { position: relative; aspect-ratio: 16/10; width: 100%; background: radial-gradient(ellipse at 50% 42%, rgba(var(--acc-rgb),.08), var(--deep) 72%); border-radius: 14px; overflow: hidden; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; text-align: center; }
   .cam-box video, .cam-box #cam-ext { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .cam-box:fullscreen #cam-ext { object-fit: contain; }
-  .cam-src { flex: 1; min-width: 0; }
-  .cam-form { display: grid; gap: 6px; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
-  .cam-form input, .cam-form select { background: rgba(var(--dk-rgb),.6); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 8px; min-width: 0; }
+  #cam-hint { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0 18px 46px; line-height: 1.35; }
+  #cam-hint[hidden] { display: none; }
+  #cam-hint .i { width: 30px; height: 30px; color: var(--accent); opacity: .55; margin-bottom: 4px; }
+  #cam-hint b { color: var(--text); font-weight: 600; font-size: 13.5px; }
+  #cam-hint.warn .i { color: var(--warn, #f5b14c); opacity: .9; }
+  /* runde Glas-Knöpfe im Bild */
+  .cam-ic { width: 36px; height: 36px; flex: none; border-radius: 50%; display: inline-grid; place-items: center; padding: 0; border: 1px solid rgba(255,255,255,.14); background: rgba(var(--dk-rgb),.55); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); color: var(--text); transition: color .15s, border-color .15s, background .15s, box-shadow .15s; }
+  .cam-ic .i { width: 17px; height: 17px; }
+  .cam-ic:hover { border-color: var(--accent); color: var(--accent); }
+  .cam-ic.on { background: var(--accent); border-color: var(--accent); color: var(--on-acc); box-shadow: 0 0 14px rgba(var(--acc-rgb),.55); }
+  .cam-ic.off:hover { border-color: #ff6b6b; color: #ff8a8a; }
+  .cam-top { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; z-index: 3; }
+  .cam-ctl { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(var(--dk-rgb),.5); border: 1px solid rgba(255,255,255,.1); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); z-index: 3; }
+  .cam-ctl .cam-ic { background: transparent; border-color: transparent; }
+  .cam-ctl .cam-ic.on { background: var(--accent); }
+  .cam-box:not(.live) .cam-ctl [data-act="media-off"], .cam-box:not([data-src="cam"]) .cam-ctl [data-act="cam-flip"] { display: none; }
+  .vis-status { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 100px); font: 500 11px var(--mono); color: var(--hi); background: rgba(var(--dk-rgb),.6); border: 1px solid rgba(255,255,255,.1); border-radius: 8px; padding: 4px 8px; pointer-events: none; text-align: left; z-index: 2; }
+  .vis-status:empty { display: none; }
+  /* Auswahl der Kamera */
+  .cam-pick { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  .cam-src { flex: 1; min-width: 0; height: 36px; -webkit-appearance: none; appearance: none; padding: 0 34px 0 12px; border-radius: 10px; border: 1px solid var(--line); color: var(--text); font-size: 13px;
+    background: rgba(var(--dk-rgb),.55) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2394a3b8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center / 12px 8px; }
+  .cam-src:hover, .cam-src:focus { outline: none; border-color: var(--accent); }
+  .cam-src option { background: var(--sel); color: var(--text); }
+  .cam-ic.sq { border-radius: 10px; border-color: var(--line); }
+  .cam-form { display: grid; gap: 6px; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--acc-rgb),.03); }
+  .cam-form input, .cam-form select { background: rgba(var(--dk-rgb),.6); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 9px; min-width: 0; }
   .cam-form .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .cam-scan-res { display: grid; gap: 4px; font-size: 12px; }
   .cam-scan-res button { text-align: left; }
+  /* Funktionen als gleich große Kacheln in zwei Gruppen */
+  .cam-grp { margin-top: 12px; }
+  .cam-gh { font: 600 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 0 2px 6px; }
+  .cam-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .cam-tool { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 4px 8px; border-radius: 12px; border: 1px solid var(--line); background: rgba(var(--acc-rgb),.04); color: var(--muted); font-size: 11.5px; line-height: 1.1; transition: color .15s, border-color .15s, background .15s; }
+  .cam-tool span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cam-tool .i { width: 19px; height: 19px; color: var(--text); }
+  .cam-tool:hover { border-color: var(--line-strong); color: var(--text); background: rgba(var(--acc-rgb),.08); }
+  .cam-tool.on { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); box-shadow: inset 0 0 14px rgba(var(--acc-rgb),.15); }
+  .cam-tool.on .i { color: var(--accent); }
+  .cam-n { position: absolute; top: 4px; right: 5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-acc); font: 700 10px/16px var(--mono); }
   .cam-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   .cam-box canvas.vis-layer { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .cam-box.learning canvas.vis-layer { cursor: crosshair; }
   .cam-box:fullscreen { aspect-ratio: auto; border-radius: 0; border: none; }
   .cam-box:fullscreen video { object-fit: contain; }
-  .vis-status { position: absolute; left: 6px; bottom: 6px; right: 6px; font: 500 11px var(--mono); color: var(--hi); text-shadow: 0 1px 3px #000; pointer-events: none; text-align: left; }
-  .vis-full { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 4px 6px !important; background: rgba(var(--dk-rgb),.6) !important; }
   .small-btn.on { color: var(--accent); border-color: var(--line-strong); background: var(--accent-dim); }
   .vis-teach { display: flex; gap: 6px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
   .vis-teach input { flex: 1; min-width: 120px; background: rgba(var(--dk-rgb),.6); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 8px; }
@@ -551,10 +584,33 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   /* ---------- 3D-Scan: Fotos -> 3D-Modell für den 3D-Drucker ---------- */
   .s3 { position: fixed; inset: 0; z-index: 73; display: none; flex-direction: column; background: linear-gradient(180deg, var(--bg2), var(--bg)); }
   body.s3-open .s3 { display: flex; }
-  .s3-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 90px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-content: start; }
-  .s3-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .s3-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 90px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-template-areas: "scan make" "scan mine"; grid-template-rows: auto 1fr; gap: 16px; align-content: start; max-width: 1500px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+  .s3-scan { grid-area: scan; align-self: start; } .s3-make { grid-area: make; } .s3-mine { grid-area: mine; align-self: start; }
+  .s3-box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .s3-box h3 { margin: 0; font: 700 12px var(--display); letter-spacing: .2em; color: var(--accent); }
-  .s3-cam { position: relative; aspect-ratio: 4 / 3; background: #000; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: grid; place-items: center; color: var(--muted); text-align: center; }
+  .s3-cam { position: relative; aspect-ratio: 4 / 3; background: radial-gradient(ellipse at 50% 42%, rgba(var(--acc-rgb),.08), var(--deep) 72%); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: grid; place-items: center; color: var(--muted); text-align: center; }
+  .s3-empty { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0 18px; font-size: 12.5px; line-height: 1.35; }
+  .s3-empty[hidden] { display: none; }
+  .s3-empty .i { width: 34px; height: 34px; color: var(--accent); opacity: .55; margin-bottom: 4px; }
+  .s3-empty b { color: var(--text); font-weight: 600; font-size: 14px; }
+  .s3-flipbtn { position: absolute; right: 10px; bottom: 10px; z-index: 2; }
+  .s3-cta { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 13px 16px; border-radius: 14px; border: 1px solid var(--accent); background: linear-gradient(180deg, rgba(var(--acc-rgb),.28), rgba(var(--acc-rgb),.12)); color: var(--text); font-size: 15.5px; font-weight: 600; letter-spacing: .02em; box-shadow: 0 0 18px rgba(var(--acc-rgb),.18); transition: box-shadow .15s, background .15s; }
+  .s3-cta .i { width: 19px; height: 19px; color: var(--accent); }
+  .s3-cta:hover:not([disabled]) { box-shadow: 0 0 24px rgba(var(--acc-rgb),.4); }
+  .s3-cta[disabled] { opacity: .4; cursor: default; box-shadow: none; }
+  .s3-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .s3-tools .cam-tool[disabled] { opacity: .4; cursor: default; }
+  .s3-go { display: flex; flex-direction: column; gap: 6px; }
+  .s3-go .s3-tip:empty { display: none; }
+  .s3-shots:empty { display: none; }
+  .s3-how summary, .s3-adv summary { cursor: pointer; color: var(--muted); font-size: 13px; list-style: none; display: flex; align-items: center; gap: 6px; }
+  .s3-how summary::-webkit-details-marker, .s3-adv summary::-webkit-details-marker { display: none; }
+  .s3-how summary::before, .s3-adv summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s; margin-right: 2px; }
+  .s3-how[open] summary::before, .s3-adv[open] summary::before { transform: rotate(45deg); }
+  .s3-how summary:hover, .s3-adv summary:hover { color: var(--text); }
+  .s3-how .s3-tip { margin-top: 8px; line-height: 1.5; }
+  .s3-mh { display: flex; align-items: center; gap: 8px; } .s3-mh h3 { flex: 1; }
+  .s3-mh .small-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 9px; }
   .s3-cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .s3-cam .s3-guide { position: absolute; left: 8px; top: 8px; background: rgba(var(--dk-rgb),.85); border: 1px solid var(--line-strong); border-radius: 8px; padding: 4px 9px; font: 600 13px var(--mono); color: var(--text); }
   .s3-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -569,11 +625,14 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .s3-building { grid-column: 1 / -1; display: grid; gap: 6px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: rgba(0,0,0,.25); font-size: 13px; color: var(--muted); }
   .s3-building b { color: var(--text); font-size: 14px; } .s3-building.err { border-color: var(--bad, #e55); } .s3-building.ok b { color: var(--accent); }
   .s3-warn { color: var(--warn, #f5b14c); border-left: 3px solid var(--warn, #f5b14c); padding-left: 8px; }
-  .s3-adv { margin: 4px 0 10px; } .s3-adv summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+  .s3-adv { margin: 0; } .s3-adv[open] { display: flex; flex-direction: column; gap: 10px; }
   .s3-shots.many .s3-shot button { width: 18px; height: 18px; font-size: 11px; }
   .s3-shot button { position: absolute; top: 3px; right: 3px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; line-height: 1; }
-  .s3-eng { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
-  .s3-eng b { color: var(--text); }
+  .s3-eng { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .s3-eng label { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--line); border-radius: 11px; cursor: pointer; line-height: 1.35; }
+  .s3-eng label:has(input:checked) { border-color: var(--accent); background: var(--accent-dim); }
+  .s3-eng input { margin-top: 2px; accent-color: var(--accent); }
+  .s3-eng b { display: block; color: var(--text); font-size: 13.5px; }
   .s3-form { display: grid; grid-template-columns: 1fr 140px; gap: 8px; }
   .s3-form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
   .s3-form input[type=text], .s3-form input[type=number] { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: 15px; }
@@ -589,7 +648,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .s3-bar i { display: block; height: 100%; background: var(--accent); box-shadow: 0 0 8px var(--accent); transition: width .5s; }
   .s3-item .s3-row { margin-top: 6px; gap: 6px; }
   .s3-item .s3-row a, .s3-item .s3-row button { font-size: 12px; padding: 4px 10px; text-decoration: none; }
-  @media (max-width: 760px) { .s3-body { grid-template-columns: 1fr; padding: 10px 10px 90px; } .s3-form { grid-template-columns: 1fr 110px; } }
+  @media (max-width: 760px) { .s3-body { grid-template-columns: 1fr; grid-template-areas: "scan" "make" "mine"; grid-template-rows: none; padding: 10px 10px 90px; gap: 12px; } .s3-form { grid-template-columns: 1fr 110px; } .s3-box { padding: 12px; } }
 
   /* Geführter Live-Scan */
   .s3v { position: fixed; inset: 0; z-index: 86; display: none; flex-direction: column; background: radial-gradient(ellipse at 50% 40%, var(--bg2), var(--deep) 75%); }
@@ -642,9 +701,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .d3-say ul { margin: 6px 0 2px; padding-left: 16px; } .d3-say li { margin: 2px 0; }
   .d3-row input[type=text] { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 5px 8px; font-size: 14px; flex: 1; min-width: 120px; }
   .d3-meas { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: rgba(var(--dk-rgb),.9); border: 1px solid var(--accent); border-radius: 9px; padding: 6px 12px; font: 600 14px var(--mono); color: var(--accent); }
-  .s3-new { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .s3-new select, .s3-new input { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; color: var(--text); font-size: 14px; }
-  .s3-new input { flex: 1; min-width: 120px; }
+  .s3-new { display: flex; gap: 6px; align-items: center; }
+  .s3-new .cam-src { flex: 0 1 170px; }
+  .s3-new input { flex: 1; min-width: 0; height: 36px; box-sizing: border-box; background: rgba(var(--dk-rgb),.55); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; color: var(--text); font-size: 13px; }
+  .s3-new input:focus { outline: none; border-color: var(--accent); }
   @media (max-width: 760px) {
     .s3v-mid { flex-direction: column; }
     .d3p { width: auto; border-left: 0; border-top: 1px solid var(--line); max-height: 52%; }
@@ -1944,10 +2004,18 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <section class="panel" data-panel="camera">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-cam"/></svg>Kamera &amp; Bildschirm</span></div>
     <div class="panel-body">
-      <div class="cam-box" id="cam-box"><span id="cam-hint">Aus. Starte Kamera oder Bildschirmfreigabe.</span><video id="cam-video" autoplay muted playsinline hidden></video><canvas id="cam-ext" hidden></canvas><canvas class="vis-layer" id="vis-layer" hidden></canvas><div class="vis-status" id="vis-status"></div><button class="small-btn vis-full" data-act="vis-full" title="Vollbild"><svg class="i"><use href="#i-expand"/></svg></button></div>
-      <div class="cam-actions">
+      <div class="cam-box" id="cam-box"><span id="cam-hint"><svg class="i"><use href="#i-cam"/></svg><b>Kamera ist aus</b><small>Unten Kamera oder Bildschirm starten</small></span><video id="cam-video" autoplay muted playsinline hidden></video><canvas id="cam-ext" hidden></canvas><canvas class="vis-layer" id="vis-layer" hidden></canvas><div class="vis-status" id="vis-status"></div>
+        <div class="cam-top"><button class="cam-ic" data-act="vis-win" title="Diese Kamera in einem eigenen Fenster"><svg class="i"><use href="#i-mini"/></svg></button><button class="cam-ic vis-full" data-act="vis-full" title="Vollbild"><svg class="i"><use href="#i-expand"/></svg></button></div>
+        <div class="cam-ctl">
+          <button class="cam-ic" data-act="cam" data-k="cam" title="Kamera starten"><svg class="i"><use href="#i-cam"/></svg></button>
+          <button class="cam-ic" data-act="cam-flip" title="Vorder-/Rückkamera wechseln"><svg class="i"><use href="#i-refresh"/></svg></button>
+          <button class="cam-ic" data-act="screen" data-k="screen" title="Bildschirm teilen"><svg class="i"><use href="#i-screen"/></svg></button>
+          <button class="cam-ic off" data-act="media-off" title="Aus"><svg class="i"><use href="#i-power"/></svg></button>
+        </div>
+      </div>
+      <div class="cam-pick">
         <select class="cam-src" id="cam-src" title="Kamera wählen"><option value="">Kamera dieses Geräts</option></select>
-        <button class="small-btn" data-act="cam-add" title="Externe Kamera hinzufügen oder bearbeiten">+ Kamera</button>
+        <button class="cam-ic sq" data-act="cam-add" title="Externe Kamera hinzufügen oder bearbeiten"><svg class="i"><use href="#i-plus"/></svg></button>
       </div>
       <div class="cam-form" id="cam-form" hidden>
         <div class="row"><input id="cf-name" placeholder="Name, z. B. Garten" maxlength="40" style="flex:1">
@@ -1964,26 +2032,21 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <span class="hint" id="cf-info"></span>
         <div class="cam-scan-res" id="cf-res"></div>
       </div>
-      <div class="cam-actions">
-        <button class="small-btn" data-act="cam"><svg class="i"><use href="#i-cam"/></svg> Kamera</button>
-        <button class="small-btn" data-act="cam-flip" title="Vorder-/Rückkamera"><svg class="i"><use href="#i-refresh"/></svg></button>
-        <button class="small-btn" data-act="screen"><svg class="i"><use href="#i-screen"/></svg> Bildschirm</button>
-        <button class="small-btn" data-act="media-off"><svg class="i"><use href="#i-power"/></svg> Aus</button>
+      <div class="cam-grp cam-vis"><div class="cam-gh">Erkennen</div>
+        <div class="cam-tools">
+          <button class="cam-tool" data-act="vis-on" id="vis-on-btn" title="Objekte im Bild mit Rahmen und Namen zeigen"><svg class="i"><use href="#i-brain"/></svg><span>Erkennen</span></button>
+          <button class="cam-tool" data-act="vis-ki" id="vis-ki-btn" title="KI-Blick: das Bild-Modell sucht alle paar Sekunden ALLE Gegenstände, auch weit entfernte und solche, die die Live-Erkennung nicht kennt (z. B. Mülleimer)"><svg class="i"><use href="#i-search"/></svg><span>KI-Blick</span></button>
+          <button class="cam-tool" data-act="vis-learn" id="vis-learn-btn" title="Neues Objekt anlernen"><svg class="i"><use href="#i-bulb"/></svg><span>Lernen</span></button>
+          <button class="cam-tool" data-act="vis-list" id="vis-list-btn" title="Gelernte Objekte"><svg class="i"><use href="#i-star"/></svg><span>Gelernt</span><b class="cam-n" hidden></b></button>
+        </div>
       </div>
-      <div class="cam-actions">
-        <button class="small-btn" data-act="vis-on" id="vis-on-btn"><svg class="i"><use href="#i-brain"/></svg> Erkennen</button>
-        <button class="small-btn" data-act="vis-learn" id="vis-learn-btn"><svg class="i"><use href="#i-bulb"/></svg> Lernen</button>
-        <button class="small-btn" data-act="vis-list" id="vis-list-btn">Gelernt</button>
-        <button class="small-btn" data-act="vis-ki" id="vis-ki-btn" title="KI-Blick: das Bild-Modell sucht alle paar Sekunden ALLE Gegenstände, auch weit entfernte und solche, die die Live-Erkennung nicht kennt (z. B. Mülleimer)">KI-Blick</button>
-      </div>
-      <div class="cam-actions">
-        <button class="small-btn" data-act="vis-acts" title="Regeln: was zählt als welche Tätigkeit, melden, Protokoll"><svg class="i"><use href="#i-apps"/></svg> Tätigkeiten</button>
-        <button class="small-btn" data-act="vis-zone" title="Bereich im Bild einzeichnen, z. B. Arbeitsplatz">Bereich</button>
-        <button class="small-btn" data-act="vis-ai" title="KI prüft genau, was die Personen tun">KI prüfen</button>
-      </div>
-      <div class="cam-actions">
-        <button class="small-btn" data-act="vis-wall" title="Alle Kameras als Fenster nebeneinander (nochmal = schließen)"><svg class="i"><use href="#i-screen"/></svg> Monitorwand</button>
-        <button class="small-btn" data-act="vis-win" title="Diese Kamera in einem eigenen Fenster">+ Fenster</button>
+      <div class="cam-grp cam-acts"><div class="cam-gh">Überwachen</div>
+        <div class="cam-tools">
+          <button class="cam-tool" data-act="vis-acts" title="Regeln: was zählt als welche Tätigkeit, melden, Protokoll"><svg class="i"><use href="#i-apps"/></svg><span>Tätigkeiten</span></button>
+          <button class="cam-tool" data-act="vis-zone" title="Bereich im Bild einzeichnen, z. B. Arbeitsplatz"><svg class="i"><use href="#i-brush"/></svg><span>Bereich</span></button>
+          <button class="cam-tool" data-act="vis-ai" title="KI prüft genau, was die Personen tun"><svg class="i"><use href="#i-think"/></svg><span>KI prüfen</span></button>
+          <button class="cam-tool" data-act="vis-wall" title="Alle Kameras als Fenster nebeneinander (nochmal = schließen)"><svg class="i"><use href="#i-layout"/></svg><span>Monitorwand</span></button>
+        </div>
       </div>
       <div class="vis-teach" id="vis-teach" hidden>
         <span class="hint" id="vis-teach-hint">Tippe auf einen Rahmen oder zieh einen Rahmen um das Objekt.</span>
@@ -2394,42 +2457,43 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <button class="icon-btn" data-act="s3-close" title="Schließen (Esc)"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
   <div class="s3-body">
-    <div class="s3-box">
+    <div class="s3-box s3-scan">
       <h3 id="s3-h1">1 · FOTOS RUNDUM</h3>
-      <div class="s3-cam" id="s3-cam"><span id="s3-camhint">Kamera aus.<br>„Kamera starten“ oder „Fotos wählen“.</span><video id="s3-video" autoplay muted playsinline hidden></video><span class="s3-guide" id="s3-guide" hidden></span></div>
-      <div class="s3-row">
-        <button class="small-btn big" data-act="s3-live" title="Geführt: Live-Kamera mit Rahmen und Hinweisen, Fotos macht Jarvis selbst"><svg class="i"><use href="#i-cube"/></svg> Objekt scannen</button>
-        <button class="small-btn" data-act="s3-cam"><svg class="i"><use href="#i-cam"/></svg> <span id="s3-camlabel">Kamera starten</span></button>
-        <button class="small-btn big" data-act="s3-snap" id="s3-snap" disabled>Foto aufnehmen</button>
-        <button class="small-btn" data-act="s3-pick">Fotos wählen</button>
-        <button class="small-btn" data-act="s3-flip" id="s3-flip" hidden title="Vorder-/Rückkamera">Kamera wechseln</button>
+      <div class="s3-cam" id="s3-cam"><span id="s3-camhint" class="s3-empty"><svg class="i"><use href="#i-cube"/></svg><b>Kamera ist aus</b><small>„Objekt scannen“ tippen, Jarvis führt dich</small></span><video id="s3-video" autoplay muted playsinline hidden></video><span class="s3-guide" id="s3-guide" hidden></span>
+        <button class="cam-ic s3-flipbtn" data-act="s3-flip" id="s3-flip" hidden title="Vorder-/Rückkamera wechseln"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+      <button class="s3-cta" data-act="s3-live" title="Geführt: Live-Kamera mit Rahmen und Hinweisen, Fotos macht Jarvis selbst"><svg class="i"><use href="#i-cube"/></svg> Objekt scannen</button>
+      <div class="s3-tools">
+        <button class="cam-tool" data-act="s3-cam"><svg class="i"><use href="#i-cam"/></svg><span id="s3-camlabel">Kamera starten</span></button>
+        <button class="cam-tool" data-act="s3-snap" id="s3-snap" disabled><svg class="i"><use href="#i-att-pic"/></svg><span>Foto aufnehmen</span></button>
+        <button class="cam-tool" data-act="s3-pick"><svg class="i"><use href="#i-img"/></svg><span>Fotos wählen</span></button>
         <input type="file" id="s3-files" accept="image/*" multiple hidden>
       </div>
       <div class="s3-shots" id="s3-shots"></div>
-      <p class="s3-tip" id="s3-tipshot"></p>
+      <details class="s3-how"><summary>Anleitung</summary><p class="s3-tip" id="s3-tipshot"></p></details>
     </div>
-    <div class="s3-box">
+    <div class="s3-box s3-make">
       <h3>2 · MODELL ERSTELLEN</h3>
       <p class="s3-tip" id="s3-autotip">Jarvis wählt selbst, wie er das Modell baut: aus vielen Fotos rundum (genau) oder aus dem besten Foto. Nach „Objekt scannen“ startet er von allein.</p>
       <p class="s3-tip s3-warn" id="s3-photowhy" hidden></p>
+      <div class="s3-go"><button class="s3-cta" data-act="s3-go" id="s3-go" disabled><svg class="i"><use href="#i-cube"/></svg> 3D-Modell erstellen</button><span class="s3-tip" id="s3-gohint"></span></div>
       <details class="s3-adv"><summary>Selbst einstellen (Weg, Name, Größe)</summary>
       <div class="s3-eng" role="radiogroup" aria-label="Wer baut das Modell">
-        <label><input type="radio" name="s3-eng" value="auto" checked> <b>Automatisch</b> · Jarvis entscheidet (empfohlen)</label>
-        <label><input type="radio" name="s3-eng" value="lokal"> <b>Lokal</b> · kostenlos, auf deinem Server, 1 Foto</label>
-        <label><input type="radio" name="s3-eng" value="foto"> <b>Viele Fotos</b> · kostenlos, auf deinem Server, 12–60 Fotos rundum, genau, 10–30 Min</label>
-        <label><input type="radio" name="s3-eng" value="meshy"> <b>Meshy</b> · Cloud, bis 4 Fotos, kostet Guthaben</label>
+        <label><input type="radio" name="s3-eng" value="auto" checked> <span><b>Automatisch</b> Jarvis entscheidet (empfohlen)</span></label>
+        <label><input type="radio" name="s3-eng" value="lokal"> <span><b>Lokal</b> kostenlos, auf deinem Server, 1 Foto</span></label>
+        <label><input type="radio" name="s3-eng" value="foto"> <span><b>Viele Fotos</b> kostenlos, auf deinem Server, 12–60 Fotos rundum, genau, 10–30 Min</span></label>
+        <label><input type="radio" name="s3-eng" value="meshy"> <span><b>Meshy</b> Cloud, bis 4 Fotos, kostet Guthaben</span></label>
       </div>
       <div class="s3-form">
         <div><label for="s3-name">Name</label><input type="text" id="s3-name" maxlength="60" placeholder="z. B. Halterung"></div>
         <div><label for="s3-size">Größte Seite (mm)</label><input type="number" id="s3-size" min="1" max="2000" step="0.5" value="100"></div>
       </div>
       <label class="s3-tip" id="s3-texl"><input type="checkbox" id="s3-tex"> Mit Farben (nur für Ansicht/Mehrfarbdruck, dauert länger)</label>
-      </details>
-      <div class="s3-row"><button class="small-btn big" data-act="s3-go" id="s3-go" disabled><svg class="i"><use href="#i-cube"/></svg> 3D-Modell erstellen</button><span class="s3-tip" id="s3-gohint"></span></div>
       <p class="s3-tip">Die echte Größe kann Jarvis auf Fotos nicht messen: Er nimmt die zuletzt benutzte (Start 100 mm). Ändern geht jederzeit mit „Größe“ am fertigen Modell. Jarvis stellt das Modell auf die Druckplatte und skaliert es genau darauf. Danach STL oder 3MF laden und im Slicer (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura) öffnen.</p>
-      <h3>MEINE MODELLE</h3>
-      <div class="s3-row"><button class="small-btn" data-act="d3-import" title="STL, OBJ, 3MF, PLY, GLB öffnen und im 3D-Designer bearbeiten, optimieren und drucken">Eigenes Modell öffnen</button><input type="file" id="d3-file" accept=".stl,.obj,.3mf,.ply,.off,.glb" hidden></div>
-      <div class="s3-new"><select id="d3-nv"><option value="wuerfel">Würfel</option><option value="zylinder">Zylinder</option><option value="kugel">Kugel</option><option value="kegel">Kegel</option><option value="pyramide">Pyramide</option><option value="sechseck">Sechseck</option><option value="ring">Ring</option><option value="rohr">Rohr</option><option value="schild">Schild mit Text</option><option value="anhaenger">Schlüsselanhänger</option><option value="box">Kiste</option><option value="untersetzer">Untersetzer</option></select><input type="text" id="d3-nt" maxlength="40" placeholder="Text (für Schild/Anhänger)"><button class="small-btn" data-act="d3-new">Neues Modell</button></div>
+      </details>
+    </div>
+    <div class="s3-box s3-mine">
+      <div class="s3-mh"><h3>MEINE MODELLE</h3><button class="small-btn" data-act="d3-import" title="STL, OBJ, 3MF, PLY, GLB öffnen und im 3D-Designer bearbeiten, optimieren und drucken"><svg class="i"><use href="#i-up"/></svg> Datei öffnen</button><input type="file" id="d3-file" accept=".stl,.obj,.3mf,.ply,.off,.glb" hidden></div>
+      <div class="s3-new"><select id="d3-nv" class="cam-src" title="Vorlage für ein neues Modell"><option value="wuerfel">Würfel</option><option value="zylinder">Zylinder</option><option value="kugel">Kugel</option><option value="kegel">Kegel</option><option value="pyramide">Pyramide</option><option value="sechseck">Sechseck</option><option value="ring">Ring</option><option value="rohr">Rohr</option><option value="schild">Schild mit Text</option><option value="anhaenger">Schlüsselanhänger</option><option value="box">Kiste</option><option value="untersetzer">Untersetzer</option></select><input type="text" id="d3-nt" maxlength="40" placeholder="Text (für Schild/Anhänger)"><button class="cam-ic sq" data-act="d3-new" title="Neues Modell aus der Vorlage"><svg class="i"><use href="#i-plus"/></svg></button></div>
       <div class="s3-list" id="s3-list"><p class="s3-tip">Noch keine Scans.</p></div>
     </div>
   </div>
@@ -3674,7 +3738,7 @@ async function startMedia(kind) {
     mediaStream = kind === "screen" ? await navigator.mediaDevices.getDisplayMedia({ video: true })
       : await navigator.mediaDevices.getUserMedia({ video: { facingMode: camFacing, width: { ideal: 1280 }, height: { ideal: 720 } } });
     const v = $("#cam-video"); v.srcObject = mediaStream; v.hidden = false; $("#cam-hint").hidden = true;
-    mediaKind = kind;
+    mediaKind = kind; camState();
     mediaStream.getVideoTracks()[0].onended = stopMedia;
     if (typeof VISION !== "undefined") VISION.streamStarted();
     return true;
@@ -3685,7 +3749,19 @@ function stopMedia() {
   if (typeof EXTCAM !== "undefined" && EXTCAM.active) EXTCAM.stop();
   if (mediaStream) mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; mediaKind = "";
   const v = $("#cam-video"); if (v) { v.srcObject = null; v.hidden = true; $("#cam-hint").hidden = false; }
+  camState();
   if (typeof VISION !== "undefined") VISION.streamStopped();
+}
+/* Kamera-Kachel: Hinweis im leeren Bild und welche Quelle gerade läuft (Knöpfe leuchten) */
+function camHint(title, sub, warn) {
+  const h = document.getElementById("cam-hint"); if (!h) return;
+  h.classList.toggle("warn", !!warn);
+  h.innerHTML = `<svg class="i"><use href="#${warn ? "i-warn" : "i-cam"}"/></svg><b>${escapeHtml(title || "Kamera ist aus")}</b><small>${escapeHtml(sub == null ? "Unten Kamera oder Bildschirm starten" : sub)}</small>`;
+}
+function camState() {
+  const k = mediaKind, box = document.getElementById("cam-box");
+  if (box) { box.classList.toggle("live", !!k); box.dataset.src = k || ""; }
+  document.querySelectorAll('.cam-ctl [data-k]').forEach(b => b.classList.toggle("on", b.dataset.k === k));
 }
 function flipCamera() {
   camFacing = camFacing === "user" ? "environment" : "user"; localStorage.setItem("jarvis.camFacing", camFacing);
@@ -3708,7 +3784,7 @@ const EXTCAM = {
     const cam = this.list.find(c => c.id === id); if (!cam) return;
     stopMedia(); this.active = id; this.ok = false; this.fails = 0; mediaKind = "ext";
     const gen = ++this.gen, cv = this.el("cam-ext"), hint = this.el("cam-hint");
-    hint.textContent = `Verbinde mit „${cam.name}“…`; hint.hidden = false;
+    camHint(`Verbinde mit „${cam.name}“ …`, ""); hint.hidden = false; camState();
     const tick = async () => {
       if (gen !== this.gen) return;
       try {
@@ -3723,7 +3799,7 @@ const EXTCAM = {
         this.timer = setTimeout(tick, cam.kind === "rtsp" ? 200 : 800);
       } catch (e) {
         this.fails++;
-        if (!this.ok || this.fails > 3) { hint.hidden = false; hint.textContent = `„${cam.name}“: ${e.message}. Neuer Versuch…`; }
+        if (!this.ok || this.fails > 3) { hint.hidden = false; camHint(`„${cam.name}“ antwortet nicht`, `${e.message}. Neuer Versuch …`, true); }
         this.timer = setTimeout(tick, 3000);
       }
     };
@@ -3732,7 +3808,7 @@ const EXTCAM = {
   stop() {
     this.gen++; clearTimeout(this.timer); this.active = ""; this.ok = false;
     const cv = this.el("cam-ext"); if (cv) cv.hidden = true;
-    const h = this.el("cam-hint"); if (h) h.textContent = "Aus. Starte Kamera oder Bildschirmfreigabe.";
+    camHint();
     const sel = this.el("cam-src"); if (sel) sel.value = "";
   },
   /* ---------- Formular ---------- */
@@ -3839,7 +3915,7 @@ const VISION = {
   buttons() {
     const on = this.el("vis-on-btn"); if (on) on.classList.toggle("on", this.on);
     const l = this.el("vis-learn-btn"); if (l) l.classList.toggle("on", this.learnMode);
-    const g = this.el("vis-list-btn"); if (g) g.textContent = this.learned.length ? `Gelernt (${this.learned.length})` : "Gelernt";
+    const g = this.el("vis-list-btn"), gn = g && g.querySelector(".cam-n"); if (gn) { gn.textContent = this.learned.length; gn.hidden = !this.learned.length; } else if (g) g.textContent = this.learned.length ? `Gelernt (${this.learned.length})` : "Gelernt";
     const k = this.el("vis-ki-btn"); if (k) k.classList.toggle("on", this.ki.on);
   },
   script(src) {
@@ -9452,7 +9528,7 @@ const S3 = (() => {
     }
     if (many) {
       $("#s3-shots").innerHTML = S.shots.map((sh, i) => `<div class="s3-shot on"><img src="${sh.url}" alt="Foto ${i + 1}"><button data-act="s3-del-shot" data-i="${i}" aria-label="Foto ${i + 1} löschen">×</button></div>`).join("")
-        + (S.shots.length < S.max ? `<div class="s3-shot">${S.shots.length ? "+" : "0"}</div>` : "");
+        + (S.shots.length && S.shots.length < S.max ? `<div class="s3-shot">+</div>` : "");
       guide(); return;
     }
     $("#s3-shots").innerHTML = SIDES.slice(0, S.max).map((side, i) => {
@@ -15185,8 +15261,10 @@ try { renderSheet(); } catch {}
   #solo .so-cam > .panel { display: flex !important; opacity: 1 !important; }
   .so-cam > .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; background: none !important; border: none !important; box-shadow: none !important; padding: 0; }
   .so-cam > .panel::before, .so-cam > .panel::after, .so-cam > .panel > .panel-head { display: none !important; }
-  .so-cam .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
-  .so-cam .cam-box { min-height: 52vh; border-radius: 22px; }
+  .so-cam .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 !important; }
+  .so-cam .cam-box { aspect-ratio: auto; height: min(56vh, 133vw); border-radius: 22px; }
+  .so-cam .cam-ic { width: 44px; height: 44px; } .so-cam .cam-ic .i { width: 20px; height: 20px; }
+  .so-cam .cam-tool { padding: 12px 4px 10px; font-size: 12px; } .so-cam .cam-tool .i { width: 22px; height: 22px; }
   /* Jarvis-Leiste unten: auf jedem Startbildschirm, auch über den Fenstern */
   #solo-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 95; display: none; align-items: center; gap: 4px;
     padding: 6px 6px 6px 16px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(var(--dk-rgb, 4, 10, 18), .92); backdrop-filter: blur(10px); }
@@ -15344,7 +15422,7 @@ const SOLO = (() => {
 
   /* ---- Kamera: die Kamera-Kachel wandert in den Startbildschirm (Erkennung, KI-Blick, externe Kameras bleiben) ---- */
   function cam() {
-    set("Kamera", `<button class="so-btn" data-so="cam-flip" title="Kamera wechseln">⟲</button>`, `<div class="so-cam" id="so-cam"></div>`);
+    set("Kamera", "", `<div class="so-cam" id="so-cam"></div>`);
     const p = $("#cam-video")?.closest(".panel");
     if (!p) { $("#so-cam").innerHTML = `<div class="so-hero"><p>Die Kamera-Kachel fehlt im Layout. Im Designer „Kamera &amp; Bildschirm“ hinzufügen.</p></div>`; return; }
     S.camHome = { parent: p.parentNode, next: p.nextSibling }; S.cam = p; $("#so-cam").appendChild(p);
@@ -15817,8 +15895,8 @@ const TC = (() => {
     weather: [["main", "Temperatur und Ort", ".weather-main", "temperatur ort"], ["det", "Feuchte, Wind, Gefühlt", ".panel-body > .tiles", "feuchte wind gefühlt details"], ["rain", "Regen in 2 Std. (WeatherNow)", "#wn-box", "regen weathernow niederschlag"],
       ["warn", "Warnungen", "#wx-warn", "warnung warnungen unwetter"], ["hours", "Stunden-Vorhersage", "#wx-hours", "stunden stündlich"], ["days", "Tage-Vorhersage", "#wx-days", "tage vorhersage woche"], ["radar", "Regenradar", "#wx-radar", "radar karte"]],
     clock: [["time", "Uhrzeit", "#c-time", "uhrzeit zeit"], ["date", "Datum", "#c-date", "datum"], ["up", "Laufzeit", ".panel-body > .tiles", "laufzeit sitzung"]],
-    camera: [["pick", "Kamera-Auswahl", ".panel-body > .cam-actions:nth-child(2)", "auswahl kamera wählen"], ["btns", "Kamera- und Bildschirm-Knöpfe", ".panel-body > .cam-actions:nth-child(4)", "knöpfe bildschirm"],
-      ["vis", "Erkennen und Lernen", ".panel-body > .cam-actions:nth-child(5)", "erkennen lernen erkennung"], ["acts", "Tätigkeiten", ".panel-body > .cam-actions:nth-child(6)", "tätigkeiten regeln bereich"], ["wall", "Monitorwand", ".panel-body > .cam-actions:nth-child(7)", "monitorwand fenster"]],
+    camera: [["pick", "Kamera-Auswahl", ".cam-pick", "auswahl kamera wählen"], ["btns", "Kamera- und Bildschirm-Knöpfe", ".cam-ctl", "knöpfe bildschirm"],
+      ["vis", "Erkennen und Lernen", ".cam-vis", "erkennen lernen erkennung"], ["acts", "Tätigkeiten", '.cam-acts [data-act="vis-acts"], .cam-acts [data-act="vis-zone"], .cam-acts [data-act="vis-ai"]', "tätigkeiten regeln bereich"], ["wall", "Monitorwand", '[data-act="vis-wall"], [data-act="vis-win"]', "monitorwand fenster"]],
     core: [["status", "Status-Anzeige", "#core-status", "status"]],
     chat: [["head", "Knöpfe oben (Leeren, Liste, Export)", ".panel-head > .small-btn:not(.co-btn)", "knöpfe leeren liste export"], ["clip", "Anhängen-Knopf", ".clip-btn", "anhängen büroklammer dateien"]],
     timers: [["add", "Eingabezeile", "#tm-add", "eingabe eingabezeile"]],
