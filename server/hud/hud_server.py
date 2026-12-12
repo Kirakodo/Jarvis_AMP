@@ -35175,6 +35175,1872 @@ _AGENT2_SYS = _AGENT2_SYS.replace(
 
 
 
+# =====================================================================
+# ESP- und ThinkKira-Geräte: alle ESP-Geräte im Heimnetz (Tasmota, WLED, ESPHome, ESPEasy, Meshtastic, sonstige ESP)
+# und Geräte mit Svens eigener Firmware ThinkKira (M5, SX, GAT) finden, verwalten, steuern, konfigurieren, updaten –
+# per WLAN, Bluetooth oder USB.
+# - Der AMP-Server steht nicht im Heimnetz: Suche, Steuern, OTA, USB und Bluetooth laufen über die PC-Brücke
+#   (Aktionen esp_* / tk_* in _pc_do am PC). ESPHome geht zusätzlich über Home Assistant (Update, Neustart, Schalter).
+# - ThinkKira: Konfigurator, Loader, Designer, Karte unverändert aus dem neuesten GitHub-Release (wie firmware.php auf
+#   devsven.de), eingebettet unter /j/tk/<modell>/<seite>. Befehle auf Port 287 und Meshtastic-Einstellungen per Python.
+# Fenster "Geräte" (ACTS id espdev), Kachel "ESP-Geräte", Werkzeuge geraet_* (Gruppe ESP & ThinkKira), Sprache ohne Fenster.
+# =====================================================================
+import ipaddress as _ipaddress
+import concurrent.futures as _cf
+import tempfile as _tempfile
+import urllib.request as _urlreq
+import urllib.parse as _urlparse_mod
+import urllib.error as _urlerr
+
+ESP_TYPES = {"tasmota": "Tasmota", "wled": "WLED", "esphome": "ESPHome", "espeasy": "ESPEasy", "meshtastic": "Meshtastic",
+             "thinkkira": "ThinkKira", "esp": "ESP"}
+ESP_MAX = 200
+TK_MODELS = {
+    "m5": {"repo": "Kirakodo/ThinkKiraM5", "name": "ThinkKira M5", "geraet": "Elecrow ThinkNode M5", "chip": "esp32s3",
+           "factory": "thinkkira-m5.factory.bin", "app": "thinkkira-m5.bin",
+           "pages": {"konfigurator": ("tk-config", "thinkkira-config", True), "loader": ("tk-loader", "thinkkira-loader", True),
+                     "designer": ("tk-designer", "thinkkira-designer", False), "karte": ("tk-map", "thinkkira-map", False),
+                     "uebersicht": ("tk-overview", "thinkkira-overview", False)}},
+    "sx": {"repo": "Kirakodo/ThinkKiraSX", "name": "ThinkKira SX", "geraet": "Heltec LoRa V4 Kit", "chip": "esp32s3",
+           "factory": "thinkkira-sx.factory.bin", "app": "thinkkira-sx.bin",
+           "pages": {"konfigurator": ("tk-config", "thinkkira-config", True), "loader": ("tk-loader", "thinkkira-loader", True),
+                     "designer": ("tk-designer", "thinkkira-designer", True)}},
+    "gat": {"repo": "Kirakodo/ThinkKiraGAT", "name": "ThinkKira GAT", "geraet": "GAT562 30S T9", "chip": "nrf52840",
+            "uf2": "thinkkira-gat.uf2", "ota": "thinkkira-gat-ota.zip",
+            "pages": {"konfigurator": ("tk-gat-config", "thinkkira-gat-config", True), "loader": ("tk-gat-loader", "thinkkira-gat-loader", True),
+                      "designer": ("tk-gat-designer", "thinkkira-gat-designer", False), "karte": ("tk-gat-map", "thinkkira-gat-map", False)}},
+}
+TK_PAGE_NAMES = {"konfigurator": "Konfigurator", "loader": "Loader (Firmware aufspielen)", "designer": "Designer", "karte": "Offline-Karten",
+                 "uebersicht": "Übersicht"}
+_TK_ASSET_RE = _re.compile(r"^(manifest\.json|karten\.json|thinkkira[a-z0-9._-]{0,60}|meshtastic[a-z0-9._-]{0,60})$")
+_TK_TAG_RE = _re.compile(r"^v\d+\.\d+\.\d+$")
+_TK_FW_DIR = DATA_DIR / "tk-fw"
+_tk_latest: dict[str, tuple[float, str]] = {}
+_esp_ver_cache: dict[str, tuple[float, dict]] = {}
+_esp_scan_state = {"t": 0.0, "laeuft": False, "fehler": "", "neu": 0, "netze": []}
+
+
+# ---------------- Geräteliste ----------------
+def _esp_list() -> list[dict]:
+    return [x for x in (_kv_get("esp_devices", []) or []) if isinstance(x, dict) and x.get("id")][:ESP_MAX]
+
+
+def _esp_store(lst: list[dict]) -> None:
+    _kv_set("esp_devices", lst[:ESP_MAX])
+
+
+def _esp_norm(s: str) -> str:
+    return _re.sub(r"[^a-z0-9äöüß]+", " ", str(s or "").lower()).strip()
+
+
+def _esp_find(name: str, lst: list[dict] | None = None) -> dict:
+    lst = _esp_list() if lst is None else lst
+    if not lst:
+        raise ValueError("Noch keine ESP- oder ThinkKira-Geräte eingetragen. Sag „Suche meine ESP-Geräte“ oder trag eins im Fenster Geräte ein.")
+    w = _esp_norm(name)
+    if not w:
+        if len(lst) == 1:
+            return lst[0]
+        raise ValueError("Welches Gerät? " + ", ".join(x["name"] for x in lst[:12]))
+    for x in lst:
+        if w in (_esp_norm(x["id"]), _esp_norm(x.get("name")), _esp_norm(x.get("adresse")), _esp_norm(x.get("mac"))):
+            return x
+    hits = [x for x in lst if w in _esp_norm(x.get("name")) or _esp_norm(x.get("name")) in w and len(_esp_norm(x.get("name"))) > 2]
+    if not hits:
+        hits = [x for x in lst if w in _esp_norm(f"{x.get('typ')} {x.get('modell')} {ESP_TYPES.get(x.get('typ'), '')} "
+                                                  f"{(TK_MODELS.get(x.get('modell')) or {}).get('name', '')} {x.get('adresse')}")]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        raise ValueError("Mehrere passen: " + ", ".join(x["name"] for x in hits[:10]) + ". Welches meinst du?")
+    m = _difflib.get_close_matches(w, [_esp_norm(x.get("name")) for x in lst], n=1, cutoff=0.72)
+    if m:
+        return next(x for x in lst if _esp_norm(x.get("name")) == m[0])
+    raise ValueError(f"Kein Gerät „{name}“ gefunden. Ich kenne: " + ", ".join(x["name"] for x in lst[:12]))
+
+
+def _esp_clean(d: dict, old: dict | None = None) -> dict:
+    o = dict(old or {})
+    for k in ("name", "adresse", "port", "notiz", "mac", "version", "hw", "ha_device", "quelle", "ble"):
+        if k in d and d[k] is not None:
+            o[k] = str(d[k]).strip()[:200]
+    if d.get("typ"):
+        t = str(d["typ"]).lower().strip()
+        o["typ"] = t if t in ESP_TYPES else "esp"
+    if "modell" in d:
+        m = str(d.get("modell") or "").lower().strip()
+        o["modell"] = m if m in TK_MODELS else ""
+    if d.get("verbindung"):
+        v = str(d["verbindung"]).lower()
+        o["verbindung"] = "usb" if "usb" in v or "seriell" in v else "ble" if "blu" in v or v == "ble" or "bt" == v else "wlan"
+    if isinstance(d.get("info"), dict):
+        o["info"] = {**(o.get("info") or {}), **{k: v for k, v in d["info"].items() if isinstance(v, (str, int, float, bool)) or v is None}}
+    o["adresse"] = _re.sub(r"^https?://", "", o.get("adresse") or "").rstrip("/")
+    o.setdefault("typ", "esp")
+    o.setdefault("verbindung", "wlan")
+    o.setdefault("modell", "")
+    if o.get("modell"):
+        o["typ"] = "thinkkira"
+    if not o.get("name"):
+        o["name"] = (TK_MODELS[o["modell"]]["name"] if o.get("modell") else ESP_TYPES.get(o["typ"], "ESP")) + \
+            (" " + o["adresse"].split(".")[-1] if o.get("adresse") else "")
+    if not o.get("id"):
+        o["id"] = _secrets.token_hex(5)
+        o["neu_t"] = time.time()
+    return o
+
+
+def esp_upsert(d: dict, from_scan: bool = False) -> dict:
+    lst = _esp_list()
+    old = None
+    if d.get("id"):
+        old = next((x for x in lst if x["id"] == d["id"]), None)
+    mac = _esp_norm(d.get("mac")).replace(" ", "")
+    if not old and mac:
+        old = next((x for x in lst if _esp_norm(x.get("mac")).replace(" ", "") == mac), None)
+    if not old and d.get("adresse") and (d.get("verbindung") or "wlan") == "wlan":
+        old = next((x for x in lst if x.get("adresse") == d["adresse"] and x.get("verbindung", "wlan") == "wlan"), None)
+    if not old and d.get("verbindung") == "usb" and d.get("port"):
+        old = next((x for x in lst if x.get("verbindung") == "usb" and x.get("port") == d["port"]), None)
+    if old and from_scan:
+        # Suche überschreibt nie selbst vergebene Namen/Notizen, nur Technik
+        d = {k: v for k, v in d.items() if k not in ("name", "notiz") or not old.get(k)}
+        if old.get("typ") not in ("esp", "", None) and d.get("typ") == "esp":
+            d.pop("typ")
+    x = _esp_clean(d, old)
+    if from_scan:
+        x["seen"] = time.time()
+        x["online"] = True
+    lst = [y for y in lst if y["id"] != x["id"]] + [x]
+    lst.sort(key=lambda y: (y.get("typ") != "thinkkira", _esp_norm(y.get("name"))))
+    _esp_store(lst)
+    return x
+
+
+def esp_delete(name: str) -> str:
+    x = _esp_find(name)
+    _esp_store([y for y in _esp_list() if y["id"] != x["id"]])
+    _esp_learn()
+    return f"{x['name']} ist aus Jarvis entfernt. Am Gerät selbst ändert sich nichts."
+
+
+def _esp_public(x: dict) -> dict:
+    out = dict(x)
+    out["typ_name"] = TK_MODELS[x["modell"]]["name"] if x.get("modell") else ESP_TYPES.get(x.get("typ"), "ESP")
+    lat = _esp_latest_cached(x)
+    if lat:
+        out["neueste"] = lat
+        out["update"] = bool(x.get("version") and _esp_ver_newer(lat, x["version"]))
+    return out
+
+
+def _esp_learn() -> None:
+    lst = _esp_list()
+    if not lst:
+        return
+    parts = []
+    for x in lst[:60]:
+        t = TK_MODELS[x["modell"]]["name"] if x.get("modell") else ESP_TYPES.get(x.get("typ"), "ESP")
+        wo = {"usb": "USB" + (f" {x['port']}" if x.get("port") else ""), "ble": "Bluetooth"}.get(x.get("verbindung"), x.get("adresse") or "WLAN")
+        parts.append(f"{x['name']} ({t}, {wo}" + (f", Firmware {x['version']}" if x.get("version") else "") + ")")
+    fact_add("Svens ESP- und ThinkKira-Geräte in Jarvis: " + "; ".join(parts) + ". Jarvis findet, steuert, konfiguriert und "
+             "updatet sie per WLAN, Bluetooth oder USB (über den PC).", "fakt", "ESP-Geräte", "esp:liste", "ok", unique_ref=True)
+    tk = [x for x in lst if x.get("modell")]
+    if tk:
+        fact_add("ThinkKira ist Svens eigene Firmware (Meshtastic-Fork) für LoRa-Geräte: M5 = Elecrow ThinkNode M5, SX = Heltec LoRa V4, "
+                 "GAT = GAT562 T9-Handheld. Seine ThinkKira-Geräte: " + ", ".join(f"{x['name']} ({TK_MODELS[x['modell']]['name']})" for x in tk)
+                 + ".", "fakt", "ESP-Geräte", "esp:thinkkira", "ok", unique_ref=True)
+
+
+# ---------------- Versionen ----------------
+def _esp_ver_tuple(v: str) -> tuple:
+    return tuple(int(n) for n in _re.findall(r"\d+", str(v or ""))[:4])
+
+
+def _esp_ver_newer(a: str, b: str) -> bool:
+    try:
+        return _esp_ver_tuple(a) > _esp_ver_tuple(b)
+    except ValueError:
+        return False
+
+
+def _esp_latest_cached(x: dict) -> str:
+    key = x.get("modell") or x.get("typ")
+    c = _esp_ver_cache.get(key)
+    return (c[1] or {}).get("version", "") if c else ""
+
+
+async def tk_latest_tag(model: str, force: bool = False) -> str:
+    m = TK_MODELS[model]
+    c = _tk_latest.get(model)
+    if c and not force and time.time() - c[0] < 300:
+        return c[1]
+    tag = ""
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as cl:
+            r = await cl.head(f"https://github.com/{m['repo']}/releases/latest", headers={"User-Agent": "Jarvis-ThinkKira"})
+        mm = _re.search(r"/releases/tag/(v\d+\.\d+\.\d+)$", r.headers.get("location", ""))
+        tag = mm.group(1) if mm else ""
+    except httpx.HTTPError:
+        pass
+    if not tag:
+        tok = _secrets_load().get("github_token")
+        if tok:
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as cl:
+                    r = await cl.get(f"https://api.github.com/repos/{m['repo']}/releases/latest",
+                                     headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"})
+                if r.status_code == 200 and _TK_TAG_RE.match(r.json().get("tag_name", "")):
+                    tag = r.json()["tag_name"]
+            except (httpx.HTTPError, ValueError):
+                pass
+    if tag:
+        _tk_latest[model] = (time.time(), tag)
+        _esp_ver_cache[model] = (time.time(), {"version": tag.lstrip("v")})
+    return tag or (c[1] if c else "")
+
+
+async def _gh_latest_release(repo: str) -> dict:
+    """Öffentliches Release (Tasmota, WLED …): Tag + Dateien, 6 h gemerkt."""
+    c = _esp_ver_cache.get("gh:" + repo)
+    if c and time.time() - c[0] < 6 * 3600:
+        return c[1]
+    hd = {"Accept": "application/vnd.github+json", "User-Agent": "Jarvis"}
+    tok = _secrets_load().get("github_token")
+    if tok:
+        hd["Authorization"] = f"Bearer {tok}"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as cl:
+            r = await cl.get(f"https://api.github.com/repos/{repo}/releases/latest", headers=hd)
+        j = r.json() if r.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        j = {}
+    out = {"version": str(j.get("tag_name") or "").lstrip("vV"),
+           "dateien": {a["name"]: a["browser_download_url"] for a in j.get("assets") or [] if isinstance(a, dict) and a.get("name")}}
+    if out["version"]:
+        _esp_ver_cache["gh:" + repo] = (time.time(), out)
+    return out
+
+
+async def esp_latest(x: dict) -> dict:
+    """Neueste Firmware-Version für ein Gerät (und woher), soweit bekannt."""
+    if x.get("modell"):
+        tag = await tk_latest_tag(x["modell"])
+        return {"version": tag.lstrip("v"), "quelle": f"GitHub {TK_MODELS[x['modell']]['repo']}"} if tag else {}
+    if x.get("typ") == "tasmota":
+        j = await _gh_latest_release("arendst/Tasmota")
+        if j.get("version"):
+            _esp_ver_cache["tasmota"] = (time.time(), j)
+        return {"version": j.get("version", ""), "quelle": "Tasmota (ota.tasmota.com)"}
+    if x.get("typ") == "wled":
+        j = await _gh_latest_release("wled/WLED")
+        if j.get("version"):
+            _esp_ver_cache["wled"] = (time.time(), j)
+        return {"version": j.get("version", ""), "quelle": "GitHub wled/WLED", "dateien": j.get("dateien", {})}
+    return {}
+
+
+# ---------------- ThinkKira: Firmware-Proxy und eingebettete Web-Werkzeuge ----------------
+async def _tk_fetch(model: str, release: str, asset: str, cache_key: str, ttl: int, transform=None, url: str = "") -> tuple[bytes, int]:
+    _TK_FW_DIR.mkdir(parents=True, exist_ok=True)
+    f = _TK_FW_DIR / f"{model}-{_re.sub(r'[^A-Za-z0-9._-]', '_', cache_key)}"
+    if f.is_file() and f.stat().st_mtime > time.time() - ttl:
+        return f.read_bytes(), 200
+    repo = TK_MODELS[model]["repo"]
+    data, st = None, 0
+    try:
+        async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as cl:
+            r = await cl.get(url or f"https://github.com/{repo}/releases/{release}/{_urlparse_mod.quote(asset)}",
+                             headers={"User-Agent": "Jarvis-ThinkKira"})
+            st = r.status_code
+            if st == 200:
+                data = r.content
+            elif not url:
+                # privates Repo: über die GitHub-API mit Svens Token
+                tok = _secrets_load().get("github_token")
+                if tok:
+                    tag = release.split("/", 1)[1] if release.startswith("download/") else ""
+                    api = f"https://api.github.com/repos/{repo}/releases/" + (f"tags/{tag}" if tag and tag != "latest" else "latest")
+                    hd = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}
+                    rr = await cl.get(api, headers=hd)
+                    if rr.status_code == 200:
+                        a = next((a for a in rr.json().get("assets") or [] if a.get("name") == asset), None)
+                        if a:
+                            ra = await cl.get(a["url"], headers={**hd, "Accept": "application/octet-stream"})
+                            st = ra.status_code
+                            if st == 200:
+                                data = ra.content
+    except httpx.HTTPError:
+        pass
+    if data is None:
+        if f.is_file():
+            return f.read_bytes(), 200
+        return b"GitHub-Release nicht erreichbar", 502 if not st or st >= 500 else 404
+    if transform:
+        data = transform(data)
+    tmp = f.with_suffix(f.suffix + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(f)
+    return data, 200
+
+
+def _tk_atom_releases(data: bytes) -> bytes:
+    out = []
+    for m in _re.finditer(rb"<entry>.*?</entry>", data, _re.S):
+        e = m.group(0)
+        h = _re.search(rb'href="[^"]*/releases/tag/(v\d+\.\d+\.\d+)"', e)
+        u = _re.search(rb"<updated>([^<]{10})", e)
+        if h:
+            out.append({"tag": h.group(1).decode(), "date": u.group(1).decode() if u else ""})
+    return _json.dumps(out).encode()
+
+
+def _tk_mime(asset: str) -> str:
+    return ("application/json" if asset.endswith(".json") else "text/javascript; charset=utf-8" if asset.endswith(".js")
+            else "text/css; charset=utf-8" if asset.endswith(".css") else "text/html; charset=utf-8" if asset.endswith(".html")
+            else "application/zip" if asset.endswith(".zip") else "application/octet-stream")
+
+
+@app.api_route("/j/tk/{model}/fw", methods=["GET", "POST"])
+@app.api_route("/j/tk/{model}/firmware.php", methods=["GET", "POST"])  # relative Pfade im manifest.json
+async def tk_fw(model: str, request: Request):
+    """Wie firmware.php der ThinkKira-Repos: ?asset= ?tag=&asset= ?releases ?maps ?map= ?mt= ?weather (POST)."""
+    if model not in TK_MODELS:
+        return Response("unbekanntes Modell", status_code=404)
+    q = request.query_params
+    if "weather" in q:
+        return await _tk_weather(request)
+    asset, release, ttl, key, transform, url = q.get("asset", ""), "latest/download", 600, "", None, ""
+    if "releases" in q:
+        asset, key, ttl, transform = "releases.json", "releases.json", 120, _tk_atom_releases
+        url = f"https://github.com/{TK_MODELS[model]['repo']}/releases.atom"
+    elif q.get("mt"):
+        if not _re.fullmatch(r"[a-z0-9-]{1,20}", q["mt"]):
+            return Response("unbekannte Datei", status_code=404)
+        asset = "meshtastic.json" if q["mt"] == "info" else f"meshtastic-{q['mt']}.factory.bin"
+        release, key = "download/meshtastic", "mt-" + asset
+    elif q.get("tag"):
+        if not _TK_TAG_RE.match(q["tag"]) or not _TK_ASSET_RE.match(asset):
+            return Response("unbekannte Version", status_code=404)
+        release, key, ttl = "download/" + q["tag"], q["tag"] + "-" + asset, 7 * 86400
+    elif "maps" in q:
+        asset, release, key = "karten.json", "download/karten", "karten.json"
+    elif q.get("map"):
+        if not _re.fullmatch(r"[a-z0-9-]{1,40}", q["map"]):
+            return Response("unbekannte Karte", status_code=404)
+        asset = q["map"] + ".tkm"
+        release, key = ("download/karten-voll" if q["map"].startswith("voll-") else "download/karten"), "map-" + asset
+    elif _TK_ASSET_RE.match(asset):
+        tag = await tk_latest_tag(model)
+        if tag:
+            release, key, ttl = "download/" + tag, tag + "-" + asset, 7 * 86400
+    else:
+        return Response("unbekannte Datei", status_code=404)
+    data, st = await _tk_fetch(model, release, asset, key or asset, ttl, transform, url)
+    return Response(data, status_code=st, media_type=_tk_mime(asset) if st == 200 else "text/plain; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
+
+
+async def _tk_weather(request: Request):
+    """Wetter-Seite des Konfigurators: eigener WeatherNow-Server (format=kira), nur die Kurzzeile W1|…"""
+    try:
+        d = await request.json()
+        server, token = str(d.get("server") or "").rstrip("/"), str(d.get("token") or "")
+        lat, lon = float(d.get("lat") or 0), float(d.get("lon") or 0)
+    except (ValueError, TypeError):
+        return Response("Server-Adresse, Token oder Position fehlt", status_code=400)
+    if not _re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d{1,5})?", server) or not _re.fullmatch(r"[A-Za-z0-9_\-]{8,100}", token) \
+            or abs(lat) > 90 or abs(lon) > 180 or (lat == 0 and lon == 0):
+        return Response("Server-Adresse, Token oder Position fehlt", status_code=400)
+    try:
+        async with httpx.AsyncClient(timeout=30.0, verify=False) as cl:
+            r = await cl.get(f"{server}/api/v1/weather", params={"format": "kira", "lat": round(lat, 4), "lon": round(lon, 4)},
+                             headers={"Authorization": f"Bearer {token}"})
+    except httpx.HTTPError:
+        return Response("WeatherNow-Server nicht erreichbar", status_code=502)
+    if r.status_code in (401, 429):
+        return Response("API-Token falsch" if r.status_code == 401 else "Zu viele Fehlversuche, später nochmal", status_code=403)
+    return Response(r.text, status_code=r.status_code, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+_TK_PAGE = """<!doctype html><html lang="de" data-bs-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+{css}<style>body{{background:#0b1220;padding:12px}} .jv-note{{font:13px system-ui;color:#9fb3c8;margin:0 0 10px}}
+.jv-note b{{color:#e6f1ff}} .jv-warn{{color:#ffcf70}}</style></head><body>
+<p class="jv-note"><b>{title}</b> · ThinkKira {ver} aus GitHub ({repo}) <span id="jv-env"></span></p>
+<div id="{root}" data-firmware="{fw}"></div>
+<script>window.TK_FIRMWARE_PHP={fw_js};
+(function(){{var n=[];if(!("serial" in navigator))n.push("USB geht hier nicht (Chrome oder Edge am PC nötig)");
+if(!("bluetooth" in navigator))n.push("Bluetooth geht hier nicht (Chrome/Edge, am Handy Chrome)");
+if(n.length)document.getElementById("jv-env").innerHTML='<br><span class="jv-warn">'+n.join(" · ")+'. Per WLAN verbinden geht trotzdem.</span>';}})();</script>
+<script type="module" src="{fw}?asset={js}.js"></script></body></html>"""
+
+
+@app.get("/j/tk/{model}/{page}")
+async def tk_page(model: str, page: str):
+    m = TK_MODELS.get(model)
+    if not m or page not in m["pages"]:
+        return Response("Diese Seite gibt es für dieses Modell nicht.", status_code=404)
+    root, js, css = m["pages"][page]
+    fw = f"/j/tk/{model}/fw"
+    tag = await tk_latest_tag(model)
+    html = _TK_PAGE.format(title=f"{m['name']} · {TK_PAGE_NAMES.get(page, page)}", ver=_html_esc(tag or "(neueste)"), repo=m["repo"], root=root,
+                           fw=fw, fw_js=_json.dumps(fw), js=js, css=f'<link rel="stylesheet" href="{fw}?asset={js}.css">' if css else "")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+def _html_esc(s: str) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+# ---------------- PC-Seite: Heimnetz, USB, Bluetooth (läuft im HUD-Server am PC) ----------------
+# Espressif-Herstellerkennungen (Anfang der MAC-Adresse), um ESPs ohne Webseite zu erkennen
+_ESP_OUI = set("""18fe34 240ac4 246f28 24a160 24b2de 24dcc3 2462ab 2c3ae8 2cf432 30aea4 3c6105 3c71bf 3ce90e 4022d8 404cca 409151
+48e729 483fda 485519 4c11ae 4c7525 4cebd6 500291 5443b2 58bf25 5ccf7f 600194 6055f9 64b708 64e833 683e34 70039f 70b8f6 782184 7c87ce
+7c9ebd 7cdfa1 807d3a 840d8e 84cca8 84f3eb 84f703 8caab5 8cce4e 90380c 9097d5 94b555 94b97e 94e686 98cdac 98f4ab a020a6 a0764e a0b765
+a47b9d a4cf12 a4e57c a842e3 a848fa ac0bfb ac67b2 acd074 b0a732 b4e62d b8d61a bcddc2 bcff4d c049ef c44f33 c45bbe c4dd57 c4dee2 c82b96
+c8c9a3 c8f09e cc50e3 cc7b5c ccdba7 d48afc d4d4da d4f98d d8a01d d8bc38 d8bfc0 dc4f22 dc5475 e05a1b e09806 e0e2e6 e465b8 e831cd e868e7
+e89f6d e8db84 ec6260 ec94cb ecc9ff ecda3b ecfabc f008d1 f412fa f4cfa2 fcf5c4 08b61f 08d1f9 08f9e0 0c8b95 0cb815 0cdc7e 10521c 10973d
+1097bd 1c9dc2 209745 244cab 2cbcbb 30c6f7 30c922 348518 34865d 34ab95 34b472 3c8427 40f520 441793 4827e2 48ca43 543204 5c013b 68b6b3
+68c63a 7c2c67 80646f 806599 84fce6 8813bf 943cc6 9c9c1f a0a3b3 a0dd6c b48a0a b8f009 c04e30 c4d8d5 d0ef76 dcda0c f09e9e f4650b fc012c""".split())
+_esp_pc_jobs: dict[str, dict] = {}
+_ESP_NOPROXY = _urlreq.build_opener(_urlreq.ProxyHandler({}))
+_ESP_UPLOADS = Path(_tempfile.gettempdir()) / "jarvis-esp"
+
+
+def _esp_is_local(host: str) -> bool:
+    host = _re.sub(r"^https?://", "", str(host or "")).split("/")[0].split(":")[0].strip("[]")
+    if not host:
+        return False
+    if host.endswith((".local", ".lan", ".fritz.box", ".home", ".internal")) or "." not in host:
+        return True
+    try:
+        ip = _ipaddress.ip_address(_socket.gethostbyname(host))
+    except (OSError, ValueError):
+        return False
+    return ip.is_private or ip.is_link_local
+
+
+def _esp_req(url: str, method: str = "GET", data: bytes | None = None, headers: dict | None = None, timeout: float = 4.0) -> tuple[int, bytes, dict]:
+    if not _esp_is_local(url):
+        raise RuntimeError("Nur Geräte im Heimnetz (private Adressen) sind erlaubt")
+    req = _urlreq.Request(url, data=data, method=method, headers={"User-Agent": "Jarvis", **(headers or {})})
+    try:
+        with _ESP_NOPROXY.open(req, timeout=timeout) as r:
+            return r.status, r.read(2_000_000), dict(r.headers)
+    except _urlerr.HTTPError as e:
+        try:
+            body = e.read(200_000)
+        except OSError:
+            body = b""
+        return e.code, body, dict(e.headers or {})
+
+
+def _esp_json(url: str, timeout: float = 3.0):
+    try:
+        st, b, _h = _esp_req(url, timeout=timeout)
+        return _json.loads(b.decode("utf-8", "replace")) if st == 200 and b[:1] in (b"{", b"[") else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _esp_port_open(ip: str, port: int, timeout: float = 0.4) -> bool:
+    try:
+        with _socket.create_connection((ip, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _esp_probe(ip: str, hint: dict | None = None) -> dict | None:
+    """Was für ein ESP ist unter dieser Adresse? Tasmota, WLED, ESPEasy, ESPHome, Meshtastic/ThinkKira, sonstige."""
+    hint = hint or {}
+    base = f"http://{ip}"
+    j = _esp_json(base + "/cm?cmnd=Status%200")
+    if isinstance(j, dict) and ("Status" in j or "StatusFWR" in j):
+        st, fw, net = j.get("Status") or {}, j.get("StatusFWR") or {}, j.get("StatusNET") or {}
+        nm = st.get("DeviceName") or (st.get("FriendlyName") or [""])[0] or net.get("Hostname") or ip
+        return {"typ": "tasmota", "name": nm, "adresse": ip, "version": str(fw.get("Version", "")).split("(")[0],
+                "hw": fw.get("Hardware", ""), "mac": net.get("Mac", ""),
+                "info": {"hostname": net.get("Hostname", ""), "rssi": (j.get("StatusSTS") or {}).get("Wifi", {}).get("RSSI"),
+                         "uptime": (j.get("StatusSTS") or {}).get("Uptime", ""), "power": (j.get("StatusSTS") or {}).get("POWER", "")}}
+    j = _esp_json(base + "/json/info")
+    if isinstance(j, dict) and "ver" in j and ("leds" in j or "arch" in j):
+        return {"typ": "wled", "name": j.get("name") or ip, "adresse": ip, "version": str(j.get("ver", "")), "hw": j.get("arch", ""),
+                "mac": j.get("mac", ""), "info": {"arch": j.get("arch", ""), "leds": (j.get("leds") or {}).get("count"),
+                                                    "rssi": (j.get("wifi") or {}).get("rssi"), "uptime": j.get("uptime")}}
+    j = _esp_json(base + "/json/report")
+    if isinstance(j, dict) and isinstance(j.get("data"), dict) and ("airtime" in j["data"] or "radio" in j["data"] or "device" in j["data"]):
+        d = j["data"]
+        return {"typ": "meshtastic", "name": hint.get("name") or f"Meshtastic {ip}", "adresse": ip,
+                "info": {"akku": (d.get("power") or {}).get("battery_percent"), "rssi": (d.get("wifi") or {}).get("rssi"),
+                         "neustarts": (d.get("device") or {}).get("reboot_counter"), "uptime": (d.get("airtime") or {}).get("seconds_since_boot")}}
+    j = _esp_json(base + "/json")
+    if isinstance(j, dict) and isinstance(j.get("System"), dict) and ("Build" in j["System"] or "Unit Name" in j["System"]):
+        s = j["System"]
+        return {"typ": "espeasy", "name": s.get("Unit Name") or ip, "adresse": ip, "version": str(s.get("Git Build") or s.get("Build") or ""),
+                "hw": s.get("ESP Chip Model", ""), "mac": (j.get("WiFi") or {}).get("STA MAC", ""),
+                "info": {"rssi": (j.get("WiFi") or {}).get("RSSI"), "uptime": s.get("Uptime")}}
+    try:
+        st, b, h = _esp_req(base + "/", timeout=3)
+        html = b[:60000].decode("utf-8", "replace")
+    except (OSError, RuntimeError):
+        st, html, h = 0, "", {}
+    low = html.lower()
+    title = (_re.search(r"<title>([^<]{1,80})</title>", html, _re.I) or [None, ""])[1].strip()
+    if "esphome" in low or "esp-app" in low or hint.get("service") == "_esphomelib._tcp.local.":
+        return {"typ": "esphome", "name": hint.get("name") or title or ip, "adresse": ip, "version": hint.get("version", ""),
+                "mac": hint.get("mac", ""), "info": {"webserver": bool(st)}}
+    if "meshtastic" in low or hint.get("service") == "_meshtastic._tcp.local.":
+        return {"typ": "meshtastic", "name": hint.get("name") or title or f"Meshtastic {ip}", "adresse": ip}
+    srv = str(h.get("Server") or h.get("server") or "").lower()
+    if hint.get("esp") or "esp" in srv or "arduino" in srv or hint.get("service") in ("_arduino._tcp.local.", "_wled._tcp.local."):
+        return {"typ": "esp", "name": hint.get("name") or title or f"ESP {ip}", "adresse": ip, "mac": hint.get("mac", ""),
+                "info": {"webseite": bool(st), "titel": title}}
+    return None
+
+
+def _esp_local_nets() -> list:
+    nets = []
+    try:
+        for _n, addrs in psutil.net_if_addrs().items():
+            for a in addrs:
+                if a.family != _socket.AF_INET or not a.address:
+                    continue
+                ip = _ipaddress.ip_address(a.address)
+                if not ip.is_private or ip.is_loopback or ip.is_link_local or a.address.startswith(("172.17.", "172.18.", "192.168.56.")):
+                    continue
+                net = _ipaddress.ip_network(f"{a.address}/24", strict=False)
+                if net not in nets:
+                    nets.append(net)
+    except Exception:  # noqa: BLE001
+        pass
+    return nets[:3]
+
+
+def _esp_arp() -> dict:
+    out = {}
+    try:
+        if os.name == "nt":
+            txt = _subprocess.run(["arp", "-a"], capture_output=True, timeout=10, creationflags=0x08000000).stdout.decode("cp850", "replace")
+        else:
+            txt = Path("/proc/net/arp").read_text()
+        for m in _re.finditer(r"(\d+\.\d+\.\d+\.\d+)\s+(?:0x\w+\s+0x\w+\s+)?([0-9a-fA-F]{2}[:-][0-9a-fA-F]{2}[:-][0-9a-fA-F]{2}[:-][0-9a-fA-F]{2}[:-][0-9a-fA-F]{2}[:-][0-9a-fA-F]{2})", txt):
+            out[m.group(1)] = m.group(2).replace("-", ":").upper()
+    except (OSError, _subprocess.SubprocessError):
+        pass
+    return out
+
+
+def _esp_pip(mod: str, pkg: str):
+    import importlib  # noqa: PLC0415
+    try:
+        return importlib.import_module(mod)
+    except ImportError:
+        pass
+    r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", pkg], capture_output=True, timeout=240,
+                        creationflags=0x08000000 if os.name == "nt" else 0)
+    if r.returncode != 0:
+        raise RuntimeError(f"{pkg} ließ sich am PC nicht installieren: " + r.stderr.decode("utf-8", "replace")[-200:])
+    importlib.invalidate_caches()
+    return importlib.import_module(mod)
+
+
+def _esp_mdns(seconds: float = 3.0) -> dict:
+    """mDNS im Heimnetz: ESPHome, WLED, Arduino-OTA, Meshtastic, HTTP. ip -> {name, service, version}"""
+    try:
+        zc = _esp_pip("zeroconf", "zeroconf")
+    except Exception:  # noqa: BLE001
+        return {}
+    types = ["_esphomelib._tcp.local.", "_wled._tcp.local.", "_arduino._tcp.local.", "_meshtastic._tcp.local.", "_http._tcp.local."]
+    found: dict = {}
+    z = zc.Zeroconf()
+
+    def on(zeroconf, service_type, name, state_change):  # noqa: ARG001
+        if str(state_change) not in ("ServiceStateChange.Added", "ServiceStateChange.Updated"):
+            return
+        try:
+            info = zeroconf.get_service_info(service_type, name, 1500)
+        except Exception:  # noqa: BLE001
+            return
+        if not info:
+            return
+        props = {(k.decode() if isinstance(k, bytes) else str(k)): (v.decode("utf-8", "replace") if isinstance(v, bytes) else v)
+                 for k, v in (info.properties or {}).items()}
+        for ip in info.parsed_addresses():
+            if ":" in ip:
+                continue
+            cur = found.get(ip) or {}
+            if cur.get("service") and service_type == "_http._tcp.local.":
+                continue  # spezieller Dienst schlägt "http"
+            found[ip] = {"name": props.get("friendly_name") or name.split(".")[0], "service": service_type,
+                         "version": props.get("version") or "", "mac": props.get("mac") or "",
+                         "esp": service_type != "_http._tcp.local." or "esp" in name.lower() or bool(props.get("board"))}
+    browsers = [zc.ServiceBrowser(z, t, handlers=[on]) for t in types]
+    time.sleep(seconds)
+    for b in browsers:
+        try:
+            b.cancel()
+        except Exception:  # noqa: BLE001
+            pass
+    z.close()
+    return found
+
+
+def _esp_scan(args: dict) -> dict:
+    t0 = time.time()
+    nets = []
+    for n in (args.get("netze") or []):
+        try:
+            nets.append(_ipaddress.ip_network(str(n), strict=False))
+        except ValueError:
+            pass
+    nets = [n for n in nets if n.is_private and n.num_addresses <= 1024] or _esp_local_nets()
+    mdns = {}
+    with _cf.ThreadPoolExecutor(1) as ex:
+        fm = ex.submit(_esp_mdns, 3.5)
+        hosts = [str(h) for n in nets for h in n.hosts()]
+        live: set[str] = set()
+
+        def knock(ip):
+            for p in (80, 4403, 6053):
+                if _esp_port_open(ip, p, 0.35):
+                    return ip
+            return None
+        with _cf.ThreadPoolExecutor(96) as pool:
+            for r in pool.map(knock, hosts):
+                if r:
+                    live.add(r)
+        mdns = fm.result()
+    arp = _esp_arp()
+    cand = set(live) | set(mdns)
+    for ip, mac in arp.items():
+        if mac.replace(":", "").lower()[:6] in _ESP_OUI and any(_ipaddress.ip_address(ip) in n for n in nets):
+            cand.add(ip)
+    found = []
+
+    def probe(ip):
+        h = dict(mdns.get(ip) or {})
+        mac = arp.get(ip, "")
+        if mac and mac.replace(":", "").lower()[:6] in _ESP_OUI:
+            h["esp"] = True
+            h.setdefault("mac", mac)
+        r = _esp_probe(ip, h)
+        if r is None and h.get("esp"):
+            r = {"typ": "esp", "name": h.get("name") or f"ESP {ip}", "adresse": ip, "mac": mac, "info": {"webseite": False}}
+        if r and _esp_port_open(ip, 4403, 0.5) and r["typ"] in ("esp", "meshtastic"):
+            r["typ"] = "meshtastic"
+        if r and not r.get("mac"):
+            r["mac"] = mac
+        return r
+    with _cf.ThreadPoolExecutor(24) as pool:
+        for r in pool.map(probe, sorted(cand, key=lambda s: tuple(int(p) for p in s.split(".")))):
+            if r:
+                found.append(r)
+    # Meshtastic im WLAN: ThinkKira oder Original? (Befehl "info" auf Port 287)
+    for r in found:
+        if r["typ"] == "meshtastic":
+            try:
+                rr = _tk_cmd({"verbindung": "wlan", "adresse": r["adresse"], "befehle": ["info"], "warten": 4})
+                _tk_apply_info(r, rr)
+            except Exception:  # noqa: BLE001
+                pass
+    return {"geraete": found, "netze": [str(n) for n in nets], "ms": int((time.time() - t0) * 1000),
+            "geprueft": len(hosts) if nets else 0}
+
+
+def _tk_apply_info(r: dict, rr: dict) -> None:
+    """Antwort "i|0.9.2|…" auf "info" = ThinkKira mit Version."""
+    for ln in rr.get("antworten") or []:
+        if ln.startswith("i|"):
+            p = ln.split("|")
+            r["typ"] = "thinkkira"
+            r["version"] = p[1] if len(p) > 1 else ""
+            if len(p) > 11 and p[11] not in ("-1", ""):
+                r.setdefault("info", {})["akku"] = int(p[11]) if p[11].lstrip("-").isdigit() else p[11]
+    md = rr.get("geraet") or {}
+    if md.get("hw"):
+        hw = md["hw"].upper()
+        r["hw"] = md["hw"]
+        if r.get("typ") == "thinkkira" or md.get("thinkkira"):
+            r["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else "gat" if "GAT" in hw or "NRF" in hw else r.get("modell", "")
+    if md.get("name"):
+        r["name"] = r.get("name") if r.get("name") and not r["name"].startswith(("Meshtastic", "ESP ")) else md["name"]
+    if md.get("firmware") and r.get("typ") != "thinkkira":
+        r["version"] = md["firmware"]
+
+
+def _esp_download(url: str) -> Path:
+    if not _re.match(r"^https://", url or ""):
+        raise RuntimeError("Firmware-Adresse muss mit https:// beginnen")
+    _ESP_UPLOADS.mkdir(parents=True, exist_ok=True)
+    name = _re.sub(r"[^A-Za-z0-9._-]", "_", url.rsplit("/", 1)[-1].split("?")[0]) or "firmware.bin"
+    f = _ESP_UPLOADS / f"{int(time.time())}-{name}"
+    req = _urlreq.Request(url, headers={"User-Agent": "Jarvis"})
+    with _urlreq.urlopen(req, timeout=120) as r, open(f, "wb") as o:  # noqa: S310 - nur https
+        while chunk := r.read(65536):
+            o.write(chunk)
+    return f
+
+
+def _esp_fw_file(args: dict) -> Path:
+    if args.get("datei"):
+        f = _ESP_UPLOADS / _re.sub(r"[^A-Za-z0-9._-]", "_", str(args["datei"]))
+        if not f.is_file():
+            raise RuntimeError("Die hochgeladene Firmware-Datei ist am PC nicht mehr da. Bitte nochmal wählen.")
+        return f
+    if args.get("url"):
+        return _esp_download(str(args["url"]))
+    raise RuntimeError("Keine Firmware angegeben (Datei oder Adresse)")
+
+
+def _esp_job(titel: str, fn) -> dict:
+    jid = _secrets.token_hex(5)
+    job = {"id": jid, "titel": titel, "t": time.time(), "fertig": False, "ok": None, "prozent": 0, "log": "", "meldung": ""}
+    _esp_pc_jobs[jid] = job
+    for k in [k for k, v in _esp_pc_jobs.items() if v["fertig"] and time.time() - v["t"] > 86400]:
+        _esp_pc_jobs.pop(k, None)
+
+    def run():
+        def log(s, pct=None):
+            job["log"] = (job["log"] + str(s).rstrip() + "\n")[-12000:]
+            if pct is not None:
+                job["prozent"] = max(0, min(100, int(pct)))
+        try:
+            job["meldung"] = fn(log) or "fertig"
+            job["ok"] = True
+            job["prozent"] = 100
+        except Exception as exc:  # noqa: BLE001
+            job["ok"] = False
+            job["meldung"] = str(exc)[:400]
+            log("Fehler: " + str(exc)[:400])
+        job["fertig"] = True
+    threading.Thread(target=run, daemon=True).start()
+    return {"job": jid, "meldung": f"{titel} läuft …"}
+
+
+def _esp_multipart(field: str, f: Path) -> tuple[bytes, str]:
+    b = "----jarvis" + _secrets.token_hex(8)
+    head = (f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{f.name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n").encode()
+    return head + f.read_bytes() + f"\r\n--{b}--\r\n".encode(), f"multipart/form-data; boundary={b}"
+
+
+# Wo jede Firmware ihr Update per Datei annimmt
+_ESP_OTA_PATH = {"tasmota": ("/u2", "u2"), "wled": ("/update", "update"), "espeasy": ("/update", "update"),
+                 "esphome": ("/update", "update"), "esp": ("/update", "update")}
+
+
+def _esp_ota(args: dict) -> dict:
+    ip, typ = str(args.get("adresse") or ""), str(args.get("typ") or "esp")
+    if not _esp_is_local(ip):
+        raise RuntimeError("Adresse fehlt oder liegt nicht im Heimnetz")
+    path, field = _ESP_OTA_PATH.get(typ, ("/update", "update"))
+    auth = {}
+    if args.get("benutzer") or args.get("passwort"):
+        auth["Authorization"] = "Basic " + base64.b64encode(f"{args.get('benutzer') or 'admin'}:{args.get('passwort') or ''}".encode()).decode()
+
+    def work(log):
+        f = _esp_fw_file(args)
+        log(f"Firmware {f.name} ({f.stat().st_size // 1024} KB) wird an {ip} geschickt …", 10)
+        if typ == "tasmota":  # Tasmota will erst den Upload-Modus
+            try:
+                _esp_req(f"http://{ip}/up?u2=1", headers=auth, timeout=8)
+            except (OSError, RuntimeError):
+                pass
+        body, ct = _esp_multipart(field, f)
+        st, b, _h = _esp_req(f"http://{ip}{path}", "POST", body, {"Content-Type": ct, **auth}, timeout=240)
+        txt = b.decode("utf-8", "replace")
+        log(f"Antwort {st}: " + _re.sub(r"<[^>]+>", " ", txt)[:300], 90)
+        if st >= 400 or _re.search(r"fail|error|fehler", txt, _re.I) and not _re.search(r"success|erfolg|ok\b", txt, _re.I):
+            raise RuntimeError(f"Das Gerät hat das Update abgelehnt (HTTP {st}). Passt die Datei zum Chip?")
+        return "Update übertragen, das Gerät startet neu."
+    return _esp_job(f"Update {args.get('name') or ip}", work)
+
+
+def _esp_usb_ports() -> list[dict]:
+    lp = _esp_pip("serial.tools.list_ports", "pyserial")
+    known = {0x303A: "Espressif (USB direkt)", 0x10C4: "CP210x", 0x1A86: "CH340/CH9102", 0x0403: "FTDI", 0x239A: "nRF52 (Adafruit-Bootloader)",
+             0x2886: "Seeed nRF52", 0x1915: "Nordic nRF52"}
+    out = []
+    for p in lp.comports():
+        if p.vid is None:
+            continue
+        out.append({"port": p.device, "beschreibung": p.description or "", "vid": f"{p.vid:04X}", "pid": f"{p.pid or 0:04X}",
+                    "chip": known.get(p.vid, ""), "seriennr": p.serial_number or "",
+                    "esp": p.vid in (0x303A, 0x10C4, 0x1A86, 0x0403), "nrf": p.vid in (0x239A, 0x2886, 0x1915)})
+    return out
+
+
+def _esp_esptool_cmd() -> list[str]:
+    try:
+        import esptool  # noqa: F401,PLC0415
+    except ImportError:
+        _esp_pip("esptool", "esptool>=4.7,<5")
+    return [_sys.executable, "-m", "esptool"]
+
+
+def _esp_usb_info(args: dict) -> dict:
+    port = str(args.get("port") or "")
+    if not port:
+        raise RuntimeError("USB-Anschluss fehlt")
+    r = _subprocess.run(_esp_esptool_cmd() + ["--port", port, "flash_id"], capture_output=True, timeout=60,
+                        creationflags=0x08000000 if os.name == "nt" else 0)
+    txt = (r.stdout + r.stderr).decode("utf-8", "replace")
+    g = lambda rx: (_re.search(rx, txt) or [None, ""])[1].strip()  # noqa: E731
+    if r.returncode != 0:
+        raise RuntimeError("Kein ESP im Bootmodus erreichbar: " + txt.strip().splitlines()[-1][:200] if txt.strip() else "esptool-Fehler")
+    return {"chip": g(r"Chip is ([^\n]+)") or g(r"Detecting chip type\.*\s*([^\n]+)"), "mac": g(r"MAC: ([0-9a-f:]{17})"),
+            "flash": g(r"Detected flash size: ([^\n]+)"), "features": g(r"Features: ([^\n]+)"), "ausgabe": txt[-1500:]}
+
+
+def _esp_uf2_drive() -> Path | None:
+    cands = []
+    if os.name == "nt":
+        cands = [Path(f"{c}:/") for c in "DEFGHIJKLMNOPQRSTUVWXYZ"]
+    else:
+        for base in ("/media", "/run/media", "/Volumes"):
+            p = Path(base)
+            if p.is_dir():
+                cands += [q for q in p.glob("*/*")] + [q for q in p.glob("*")]
+    for d in cands:
+        try:
+            if (d / "INFO_UF2.TXT").is_file():
+                return d
+        except OSError:
+            continue
+    return None
+
+
+def _esp_usb_flash(args: dict) -> dict:
+    port = str(args.get("port") or "")
+    uf2 = str(args.get("format") or "") == "uf2" or str(args.get("url") or args.get("datei") or "").lower().endswith(".uf2")
+
+    def work_uf2(log):
+        f = _esp_fw_file(args)
+        drv = _esp_uf2_drive()
+        if not drv and port:
+            log("Schicke das Gerät in den Update-Modus (1200-Baud) …", 15)
+            try:
+                ser = _esp_pip("serial", "pyserial")
+                s = ser.Serial(port, 1200)
+                s.close()
+            except Exception as exc:  # noqa: BLE001
+                log(f"Update-Modus per USB ging nicht ({exc}).")
+            for _ in range(20):
+                time.sleep(1)
+                if (drv := _esp_uf2_drive()):
+                    break
+        if not drv:
+            raise RuntimeError("Kein Update-Laufwerk gefunden. Gerät per USB anstecken und zweimal kurz Reset drücken, bis ein Laufwerk erscheint, dann nochmal.")
+        log(f"Kopiere {f.name} auf {drv} …", 50)
+        _shutil.copyfile(f, drv / "firmware.uf2")
+        return "Firmware kopiert. Das Gerät startet gleich neu."
+
+    def work_esp(log):
+        f = _esp_fw_file(args)
+        data = f.read_bytes()[:0x8010]
+        if not data or data[0] != 0xE9:
+            raise RuntimeError("Die Datei ist keine ESP-Firmware (.bin)")
+        addr = str(args.get("adresse_flash") or "")
+        if not addr:
+            addr = "0x0" if len(data) > 0x8002 and data[0x8000] == 0xAA and data[0x8001] == 0x50 else ("0x10000" if str(args.get("chip", "")).startswith("esp32") else "0x0")
+        cmd = _esp_esptool_cmd() + ["--port", port, "-b", str(int(args.get("baud") or 460800))]
+        if str(args.get("chip") or "").startswith("esp32s3"):
+            cmd += ["--chip", "esp32s3", "--after", "watchdog_reset"]
+        cmd += ["write_flash"] + (["--erase-all"] if args.get("loeschen") and addr == "0x0" else []) + [addr, str(f)]
+        log("Starte: esptool " + " ".join(cmd[3:]), 5)
+        p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, creationflags=0x08000000 if os.name == "nt" else 0)
+        buf = b""
+        while True:
+            ch = p.stdout.read(64)
+            if not ch:
+                break
+            buf += ch
+            *lines, buf = _re.split(rb"[\r\n]", buf)
+            for ln in lines:
+                s = ln.decode("utf-8", "replace").strip()
+                if not s:
+                    continue
+                m = _re.search(r"\((\d{1,3}) ?%\)|(\d{1,3})(?:\.\d)? ?%", s)
+                if m:
+                    job_pct = int(m.group(1) or m.group(2))
+                    log(s, 8 + job_pct * 0.9) if job_pct % 10 == 0 else None
+                else:
+                    log(s)
+        rc = p.wait(timeout=30)
+        if rc != 0:
+            raise RuntimeError("esptool meldet einen Fehler (USB-Kabel, Anschluss belegt? Konfigurator/Loader schließen). Details im Log.")
+        return "Firmware aufgespielt, das Gerät startet neu."
+    if not uf2 and not port:
+        raise RuntimeError("USB-Anschluss fehlt")
+    return _esp_job(f"USB-Update {args.get('name') or port}", work_uf2 if uf2 else work_esp)
+
+
+# ---------- ThinkKira/Meshtastic: Befehle (Port 287) und Einstellungen per WLAN, USB oder Bluetooth ----------
+TK_PORT = 287
+
+
+def _tk_iface(args: dict):
+    mt = _esp_pip("meshtastic", "meshtastic")  # noqa: F841 - bringt pyserial/bleak/protobuf mit
+    v = str(args.get("verbindung") or "wlan")
+    if v == "usb":
+        from meshtastic.serial_interface import SerialInterface  # noqa: PLC0415
+        return SerialInterface(devPath=args.get("port") or None, noNodes=True, timeout=40)
+    if v == "ble":
+        from meshtastic.ble_interface import BLEInterface  # noqa: PLC0415
+        return BLEInterface(address=args.get("ble") or args.get("adresse") or None, noNodes=True, timeout=40)
+    from meshtastic.tcp_interface import TCPInterface  # noqa: PLC0415
+    host = str(args.get("adresse") or "")
+    if not _esp_is_local(host):
+        raise RuntimeError("Adresse fehlt oder liegt nicht im Heimnetz")
+    if not _esp_port_open(host, 4403, 2):
+        raise ConnectionError("TCP 4403 zu")
+    return TCPInterface(hostname=host, noNodes=True, timeout=40)
+
+
+def _tk_meta(iface) -> dict:
+    out = {}
+    try:
+        mi = iface.getMyNodeInfo() or {}
+        u = mi.get("user") or {}
+        out.update(name=u.get("longName", ""), kurz=u.get("shortName", ""), hw=str(u.get("hwModel", "")), id=u.get("id", ""))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        md = getattr(iface, "metadata", None) or getattr(iface.localNode, "metadata", None)
+        if md is not None and getattr(md, "firmware_version", ""):
+            out["firmware"] = md.firmware_version
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _tk_hw_name(mesh_pb2, v: int) -> str:
+    try:
+        return mesh_pb2.HardwareModel.Name(v)
+    except ValueError:
+        return str(v)
+
+
+def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
+    """ThinkKira per WLAN ohne TCP-Port: Meshtastic-HTTP-API (/api/v1/toradio, /fromradio), wie der Konfigurator."""
+    _esp_pip("meshtastic", "meshtastic")
+    from meshtastic.protobuf import mesh_pb2  # noqa: PLC0415
+    base = f"http://{host}/api/v1"
+    put = lambda tr: _esp_req(base + "/toradio", "PUT", tr.SerializeToString(), {"Content-Type": "application/x-protobuf"}, timeout=6)  # noqa: E731
+    tr = mesh_pb2.ToRadio()
+    tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
+    put(tr)
+    my, meta, answers = 0, {}, []
+
+    def drain(until: float):
+        nonlocal my
+        while time.time() < until:
+            st, b, _h = _esp_req(base + "/fromradio?all=false", headers={"Accept": "application/x-protobuf"}, timeout=6)
+            if st != 200 or not b:
+                time.sleep(0.25)
+                continue
+            fr = mesh_pb2.FromRadio()
+            fr.ParseFromString(b)
+            kind = fr.WhichOneof("payload_variant")
+            if kind == "my_info":
+                my = fr.my_info.my_node_num
+            elif kind == "metadata":
+                meta["firmware"] = fr.metadata.firmware_version
+            elif kind == "node_info" and my and fr.node_info.num == my:
+                meta.update(name=fr.node_info.user.long_name, kurz=fr.node_info.user.short_name, hw=_tk_hw_name(mesh_pb2, fr.node_info.user.hw_model))
+            elif kind == "packet" and fr.packet.decoded.portnum == TK_PORT:
+                answers.append(fr.packet.decoded.payload.decode("utf-8", "replace"))
+            elif kind == "config_complete_id" and not cmds_sent[0]:
+                return
+    cmds_sent = [False]
+    drain(time.time() + 8)
+    if not my:
+        raise RuntimeError("Gerät antwortet nicht über die WLAN-Schnittstelle")
+    for c in cmds:
+        p = mesh_pb2.MeshPacket()
+        setattr(p, "to", my)
+        p.id = int.from_bytes(os.urandom(4), "little") & 0x7FFFFFFF
+        p.decoded.portnum = TK_PORT
+        p.decoded.payload = c.encode()
+        tr = mesh_pb2.ToRadio()
+        tr.packet.CopyFrom(p)
+        put(tr)
+    cmds_sent[0] = True
+    drain(time.time() + wait)
+    return {"antworten": answers, "geraet": meta}
+
+
+def _tk_cmd(args: dict) -> dict:
+    cmds = [str(c)[:200] for c in (args.get("befehle") or ([args["befehl"]] if args.get("befehl") else [])) if str(c).strip()]
+    wait = max(1.0, min(30.0, float(args.get("warten") or 3)))
+    v = str(args.get("verbindung") or "wlan")
+    try:
+        iface = _tk_iface(args)
+    except ConnectionError:
+        return _tk_http_cmd(str(args.get("adresse")), cmds, wait)
+    answers = []
+    try:
+        from pubsub import pub  # noqa: PLC0415
+
+        def on_rx(packet, interface):
+            if interface is not iface:
+                return
+            d = packet.get("decoded") or {}
+            if str(d.get("portnum")) in (str(TK_PORT), "287") and isinstance(d.get("payload"), (bytes, bytearray)):
+                answers.append(d["payload"].decode("utf-8", "replace"))
+        pub.subscribe(on_rx, "meshtastic.receive")
+        my = iface.myInfo.my_node_num if iface.myInfo else None
+        for c in cmds:
+            iface.sendData(c.encode(), destinationId=my, portNum=TK_PORT, wantAck=False)
+            time.sleep(0.2)
+        time.sleep(wait)
+        try:
+            pub.unsubscribe(on_rx, "meshtastic.receive")
+        except Exception:  # noqa: BLE001
+            pass
+        meta = _tk_meta(iface)
+        if any(a.startswith("i|") for a in answers):
+            meta["thinkkira"] = True
+        return {"antworten": answers, "geraet": meta, "verbindung": v}
+    finally:
+        try:
+            iface.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _tk_set_field(msg, path: list[str], val: str):
+    from google.protobuf.descriptor import FieldDescriptor as FD  # noqa: PLC0415
+    for k in path[:-1]:
+        msg = getattr(msg, k)
+    f = msg.DESCRIPTOR.fields_by_name.get(path[-1])
+    if f is None:
+        raise RuntimeError(f"Unbekanntes Feld {'.'.join(path)}")
+    s = str(val).strip()
+    if f.type == FD.TYPE_BOOL:
+        v = s.lower() in ("1", "true", "an", "ja", "ein", "on", "wahr")
+    elif f.type == FD.TYPE_ENUM:
+        names = {n.upper(): ev.number for n, ev in f.enum_type.values_by_name.items()}
+        v = names.get(s.upper().replace(" ", "_").replace("-", "_"))
+        if v is None:
+            v = int(s) if s.lstrip("-").isdigit() else None
+        if v is None:
+            raise RuntimeError(f"{path[-1]}: erlaubt sind " + ", ".join(sorted(names))[:300])
+    elif f.type in (FD.TYPE_FLOAT, FD.TYPE_DOUBLE):
+        v = float(s.replace(",", "."))
+    elif f.type in (FD.TYPE_STRING,):
+        v = s
+    elif f.type == FD.TYPE_BYTES:
+        v = base64.b64decode(s)
+    else:
+        v = int(float(s.replace(",", ".")))
+    setattr(msg, path[-1], v)
+    return v
+
+
+def _tk_cfg(args: dict) -> dict:
+    """Meshtastic-Einstellungen eines ThinkKira/Meshtastic-Geräts: lesen | setzen | name | neustart | aus | werkseinstellungen"""
+    a = str(args.get("aktion") or "lesen")
+    iface = _tk_iface(args)
+    try:
+        from google.protobuf.json_format import MessageToDict  # noqa: PLC0415
+        node = iface.localNode
+        if a == "lesen":
+            out = {"geraet": _tk_meta(iface)}
+            for k in ("localConfig", "moduleConfig"):
+                try:
+                    out[k] = MessageToDict(getattr(node, k))
+                except Exception:  # noqa: BLE001
+                    out[k] = {}
+            out["kanaele"] = [{"nr": c.index, "name": c.settings.name or ("Primär" if c.role == 1 else ""), "rolle": int(c.role)}
+                              for c in (node.channels or []) if c.role]
+            return out
+        if a == "setzen":
+            key = str(args.get("feld") or "")
+            parts = [p for p in _re.split(r"[./ ]", key) if p]
+            if len(parts) < 2:
+                raise RuntimeError("feld wie lora.region, device.role, network.wifi_ssid, display.screen_on_secs")
+            sec = parts[0]
+            tgt = "localConfig" if sec in node.localConfig.DESCRIPTOR.fields_by_name else "moduleConfig" \
+                if sec in node.moduleConfig.DESCRIPTOR.fields_by_name else ""
+            if not tgt:
+                raise RuntimeError(f"Abschnitt {sec} gibt es nicht. Geräte-Abschnitte: " + ", ".join(node.localConfig.DESCRIPTOR.fields_by_name)
+                                   + "; Module: " + ", ".join(node.moduleConfig.DESCRIPTOR.fields_by_name))
+            v = _tk_set_field(getattr(node, tgt), parts, args.get("wert", ""))
+            node.writeConfig(sec)
+            time.sleep(1.5)
+            return {"meldung": f"{'.'.join(parts)} = {v} gespeichert. Manche Einstellungen gelten erst nach einem Neustart."}
+        if a == "name":
+            node.setOwner(long_name=str(args.get("name") or "")[:39] or None, short_name=str(args.get("kurz") or "")[:4] or None)
+            time.sleep(1)
+            return {"meldung": "Name gespeichert."}
+        if a == "neustart":
+            node.reboot(3)
+            return {"meldung": "Gerät startet neu."}
+        if a == "aus":
+            node.shutdown(3)
+            return {"meldung": "Gerät schaltet sich aus."}
+        if a == "werkseinstellungen":
+            node.factoryReset(full=bool(args.get("komplett")))
+            return {"meldung": "Werkseinstellungen werden geladen, das Gerät startet neu."}
+        raise RuntimeError("aktion: lesen | setzen | name | neustart | aus | werkseinstellungen")
+    finally:
+        try:
+            iface.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _tk_ble_scan(_args: dict) -> dict:
+    _esp_pip("meshtastic", "meshtastic")
+    from meshtastic.ble_interface import BLEInterface  # noqa: PLC0415
+    out = []
+    for d in BLEInterface.scan() or []:
+        out.append({"name": getattr(d, "name", "") or "", "adresse": getattr(d, "address", "") or ""})
+    return {"geraete": out}
+
+
+def _esp_pc_do(action: str, args: dict) -> dict:
+    if action == "esp_scan":
+        return _esp_scan(args)
+    if action == "esp_probe":
+        r = _esp_probe(str(args.get("adresse") or ""), {"esp": True})
+        if r and r["typ"] in ("meshtastic", "esp") and (_esp_port_open(r["adresse"], 4403, 1) or r["typ"] == "meshtastic"):
+            try:
+                _tk_apply_info(r, _tk_cmd({"verbindung": "wlan", "adresse": r["adresse"], "befehle": ["info"], "warten": 4}))
+            except Exception:  # noqa: BLE001
+                pass
+        return {"geraet": r} if r else {"fehler": "Unter dieser Adresse antwortet kein bekanntes ESP-Gerät."}
+    if action == "esp_http":
+        url = str(args.get("url") or "")
+        body = args.get("body")
+        data = (_json.dumps(body).encode() if isinstance(body, (dict, list)) else str(body).encode()) if body is not None else None
+        hd = {"Content-Type": "application/json"} if isinstance(body, (dict, list)) else {}
+        if args.get("passwort") or args.get("benutzer"):
+            hd["Authorization"] = "Basic " + base64.b64encode(f"{args.get('benutzer') or 'admin'}:{args.get('passwort') or ''}".encode()).decode()
+        st, b, _h = _esp_req(url, str(args.get("methode") or ("POST" if data is not None else "GET")), data, hd, float(args.get("timeout") or 6))
+        txt = b.decode("utf-8", "replace")
+        out = {"status": st, "text": txt[:20000]}
+        if txt[:1] in "{[":
+            try:
+                out["json"] = _json.loads(txt)
+            except ValueError:
+                pass
+        return out
+    if action == "esp_ota":
+        return _esp_ota(args)
+    if action == "esp_usb_list":
+        return {"ports": _esp_usb_ports()}
+    if action == "esp_usb_info":
+        return _esp_usb_info(args)
+    if action == "esp_usb_flash":
+        return _esp_usb_flash(args)
+    if action == "esp_job":
+        j = _esp_pc_jobs.get(str(args.get("job") or "")) or (max(_esp_pc_jobs.values(), key=lambda v: v["t"]) if _esp_pc_jobs and not args.get("job") else None)
+        return dict(j) if j else {"fehler": "Kein solcher Auftrag am PC"}
+    if action == "tk_cmd":
+        return _tk_cmd(args)
+    if action == "tk_cfg":
+        return _tk_cfg(args)
+    if action == "tk_ble_scan":
+        return _tk_ble_scan(args)
+    return {"fehler": f"Unbekannte Geräte-Aktion {action}"}
+
+
+_esp_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - ESP/ThinkKira-Aktionen am PC
+    if action.startswith(("esp_", "tk_")):
+        try:
+            return _esp_pc_do(action, args)
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": str(exc)[:400]}
+    return _esp_prev_pc_do(action, args)
+
+
+@app.post("/local/esp/upload")
+async def local_esp_upload(request: Request):
+    """Eigene Firmware-Datei aus dem Fenster am PC: landet im Temp-Ordner, Rückgabe = Name für datei=…"""
+    if (err := _local_only(request)):
+        return err
+    body = await request.body()
+    if not body or len(body) > 16_000_000:
+        return JSONResponse({"fehler": "Datei leer oder größer als 16 MB"}, status_code=400)
+    name = _re.sub(r"[^A-Za-z0-9._-]", "_", request.query_params.get("name") or "firmware.bin")[-80:]
+    _ESP_UPLOADS.mkdir(parents=True, exist_ok=True)
+    tok = f"{int(time.time())}-{_secrets.token_hex(3)}-{name}"
+    (_ESP_UPLOADS / tok).write_bytes(body)
+    return JSONResponse({"datei": tok, "bytes": len(body)})
+
+
+# ---------------- Server: Logik je Gerätetyp ----------------
+async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> dict:
+    try:
+        r = await pc_call(dev, action, args, timeout)
+    except RuntimeError as exc:
+        msg = str(exc)
+        if "kein Jarvis-HUD" in msg:
+            msg = ("Für Geräte im Heimnetz, per USB oder Bluetooth brauche ich den PC: Bitte am PC das Jarvis-HUD öffnen "
+                   "(der PC ist meine Brücke ins Heimnetz).")
+        raise ValueError(msg) from None
+    if not isinstance(r, dict):
+        raise ValueError("Leere Antwort vom PC")
+    if r.get("fehler"):
+        raise ValueError(str(r["fehler"]))
+    return r
+
+
+def _esp_pc_online() -> bool:
+    return bool(_pc_target(""))
+
+
+async def _esp_http(dev: str, x: dict, path: str, body=None, methode: str = "", timeout: float = 6) -> dict:
+    if x.get("verbindung", "wlan") != "wlan" or not x.get("adresse"):
+        raise ValueError(f"{x['name']} hat keine WLAN-Adresse.")
+    a = {"url": f"http://{x['adresse']}{path}", "timeout": timeout}
+    if body is not None:
+        a["body"] = body
+    if methode:
+        a["methode"] = methode
+    for k in ("benutzer", "passwort"):
+        if (x.get("zugang") or {}).get(k):
+            a[k] = x["zugang"][k]
+    r = await _esp_pc(dev, "esp_http", a, timeout + 10)
+    if r.get("status", 0) >= 400:
+        raise ValueError(f"{x['name']} antwortet mit Fehler {r['status']}")
+    return r
+
+
+def _tk_args(x: dict) -> dict:
+    return {"verbindung": x.get("verbindung", "wlan"), "adresse": x.get("adresse", ""), "port": x.get("port", ""), "ble": x.get("ble", "")}
+
+
+async def _ha_esphome(x: dict) -> dict:
+    """ESPHome-Gerät in Home Assistant: Update-, Neustart- und Schalter-Entitäten (über Name/MAC gefunden)."""
+    if not _ha_ready():
+        return {}
+    try:
+        devs = await ha_ws({"type": "config/device_registry/list"}) or []
+        ents = await ha_ws({"type": "config/entity_registry/list"}) or []
+    except Exception:  # noqa: BLE001
+        return {}
+    mac = _esp_norm(x.get("mac")).replace(" ", "")
+    nm = _esp_norm(x.get("name"))
+    best = None
+    for d in devs:
+        if not any(str(i[0]) == "esphome" for i in d.get("identifiers") or [] if isinstance(i, (list, tuple)) and i):
+            if not any(c[0] == "mac" for c in d.get("connections") or []):
+                continue
+        dm = " ".join(_esp_norm(c[1]).replace(" ", "") for c in d.get("connections") or [] if c and c[0] == "mac")
+        if (x.get("ha_device") and d.get("id") == x["ha_device"]) or (mac and mac in dm) or \
+                (nm and nm in (_esp_norm(d.get("name_by_user")), _esp_norm(d.get("name")))):
+            best = d
+            break
+    if not best:
+        return {}
+    my = [e for e in ents if e.get("device_id") == best["id"] and not e.get("disabled_by")]
+    pick = lambda pred: [e["entity_id"] for e in my if pred(e)]  # noqa: E731
+    return {"device": best["id"], "name": best.get("name_by_user") or best.get("name"), "sw": best.get("sw_version") or "",
+            "update": pick(lambda e: e["entity_id"].startswith("update.")),
+            "neustart": pick(lambda e: e["entity_id"].startswith("button.") and ("restart" in e["entity_id"] or "neustart" in e["entity_id"])),
+            "schalter": pick(lambda e: e["entity_id"].split(".")[0] in ("switch", "light", "fan", "cover", "button", "number", "select")),
+            "sensoren": pick(lambda e: e["entity_id"].split(".")[0] in ("sensor", "binary_sensor"))}
+
+
+async def esp_status(dev: str, x: dict) -> dict:
+    typ, st = x.get("typ"), {"online": False, "t": time.time()}
+    try:
+        if typ in ("thinkkira", "meshtastic"):
+            r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["info", "get"], "warten": 4}, 90)
+            info = {"name": x.get("name")}
+            _tk_apply_info(info, r)
+            st.update(online=True, antworten=(r.get("antworten") or [])[:10], geraet=r.get("geraet") or {})
+            upd = {k: info[k] for k in ("version", "hw", "modell") if info.get(k)}
+            if info.get("typ") == "thinkkira":
+                upd["typ"] = "thinkkira"
+            if (info.get("info") or {}).get("akku") is not None:
+                st["akku"] = info["info"]["akku"]
+            if upd:
+                x = esp_upsert({"id": x["id"], **upd})
+        elif x.get("verbindung") == "wlan" and x.get("adresse"):
+            r = await _esp_pc(dev, "esp_probe", {"adresse": x["adresse"]}, 40)
+            g = r.get("geraet") or {}
+            st.update(online=True, **{k: v for k, v in (g.get("info") or {}).items()})
+            x = esp_upsert({"id": x["id"], **{k: g[k] for k in ("version", "hw", "mac") if g.get(k)},
+                            **({"typ": g["typ"]} if x.get("typ") == "esp" and g.get("typ") else {})})
+        elif x.get("verbindung") == "usb":
+            ports = (await _esp_pc(dev, "esp_usb_list", {}, 60)).get("ports") or []
+            st["online"] = any(p["port"] == x.get("port") for p in ports)
+            st["ports"] = ports
+        if typ == "esphome":
+            h = await _ha_esphome(x)
+            if h:
+                st["ha"] = h
+                if h.get("sw"):
+                    x = esp_upsert({"id": x["id"], "version": h["sw"], "ha_device": h["device"]})
+    except ValueError as exc:
+        st["fehler"] = str(exc)[:300]
+    lat = await esp_latest(x)
+    if lat.get("version"):
+        st["neueste"] = lat["version"]
+        st["update"] = bool(x.get("version") and _esp_ver_newer(lat["version"], x["version"]))
+    lst = _esp_list()
+    for y in lst:
+        if y["id"] == x["id"]:
+            y["status"] = {k: v for k, v in st.items() if k != "ports"}
+            y["online"] = st["online"]
+            if st["online"]:
+                y["seen"] = time.time()
+    _esp_store(lst)
+    return st
+
+
+def _esp_say(x: dict, st: dict) -> str:
+    if st.get("fehler") and not st.get("online"):
+        return f"{x['name']}: {st['fehler']}"
+    if not st.get("online"):
+        return f"{x['name']} ist gerade nicht erreichbar."
+    s = f"{x['name']} ist online"
+    if x.get("version"):
+        s += f", Firmware {x['version']}"
+    if st.get("update"):
+        s += f", Update auf {st['neueste']} verfügbar"
+    elif st.get("neueste") and x.get("version"):
+        s += ", aktuell"
+    if st.get("akku") is not None:
+        s += f", Akku {st['akku']} %"
+    if st.get("rssi") is not None:
+        s += f", WLAN {st['rssi']} dBm" if isinstance(st["rssi"], (int, float)) and st["rssi"] < 0 else f", WLAN {st['rssi']} %"
+    return s + "."
+
+
+_ESP_ONOFF = {"an": "ON", "ein": "ON", "einschalten": "ON", "anschalten": "ON", "on": "ON", "aus": "OFF", "ausschalten": "OFF", "off": "OFF",
+              "um": "TOGGLE", "umschalten": "TOGGLE", "toggle": "TOGGLE", "wechseln": "TOGGLE"}
+
+
+async def esp_control(dev: str, x: dict, befehl: str) -> dict:
+    """Ein Gerät steuern. befehl: 'an', 'aus', 'umschalten', 'helligkeit 50', 'farbe rot', 'effekt 9', oder ein roher
+    Befehl der Firmware (Tasmota-Befehl, WLED-JSON, ESPEasy-Befehl, ThinkKira-Befehl auf Port 287, ESPHome 'switch/relais/turn_on')."""
+    b = str(befehl or "").strip()
+    low = b.lower()
+    word = _ESP_ONOFF.get(low.split()[-1] if low else "", "")
+    typ = x.get("typ")
+    if typ == "tasmota":
+        cmd = f"Power {word}" if word and len(low.split()) <= 2 else b
+        r = await _esp_http(dev, x, "/cm?cmnd=" + _urlparse_mod.quote(cmd))
+        return {"meldung": f"{x['name']}: " + _json.dumps(r.get("json") or r.get("text"), ensure_ascii=False)[:300], "antwort": r.get("json")}
+    if typ == "wled":
+        body: dict | None = None
+        if word:
+            body = {"on": {"ON": True, "OFF": False, "TOGGLE": "t"}[word]}
+        elif (m := _re.search(r"helligkeit\s*(\d{1,3})", low)):
+            body = {"on": True, "bri": max(1, min(255, round(int(m.group(1)) * 2.55) if int(m.group(1)) <= 100 else int(m.group(1))))}
+        elif (m := _re.search(r"effekt\s*(\d{1,3})", low)):
+            body = {"on": True, "seg": [{"fx": int(m.group(1))}]}
+        elif (m := _re.search(r"preset\s*(\d{1,3})", low)):
+            body = {"ps": int(m.group(1))}
+        elif (m := _re.search(r"farbe\s*(\w+)", low)):
+            cols = {"rot": [255, 0, 0], "grün": [0, 255, 0], "gruen": [0, 255, 0], "blau": [0, 0, 255], "weiß": [255, 255, 255], "weiss": [255, 255, 255],
+                    "gelb": [255, 200, 0], "orange": [255, 100, 0], "lila": [160, 0, 255], "pink": [255, 0, 120], "türkis": [0, 220, 200], "warmweiß": [255, 170, 80]}
+            c = cols.get(m.group(1)) or ([int(m.group(1)[i:i + 2], 16) for i in (0, 2, 4)] if _re.fullmatch(r"[0-9a-f]{6}", m.group(1)) else None)
+            if not c:
+                raise ValueError("Farbe kenne ich nicht: rot, grün, blau, weiß, gelb, orange, lila, pink, türkis, warmweiß oder RRGGBB")
+            body = {"on": True, "seg": [{"col": [c]}]}
+        elif b.startswith("{"):
+            body = _json.loads(b)
+        if body is None:
+            raise ValueError("WLED versteht: an, aus, umschalten, helligkeit 0–100, farbe rot, effekt 9, preset 2 oder JSON")
+        r = await _esp_http(dev, x, "/json/state", body)
+        return {"meldung": f"{x['name']}: erledigt.", "antwort": r.get("json")}
+    if typ == "espeasy":
+        r = await _esp_http(dev, x, "/control?cmd=" + _urlparse_mod.quote(b))
+        return {"meldung": f"{x['name']}: {r.get('text', '')[:200] or 'erledigt'}"}
+    if typ == "esphome":
+        h = await _ha_esphome(x)
+        if h and h.get("schalter"):
+            eid = None
+            words = [w for w in _esp_norm(b).split() if w not in _ESP_ONOFF and len(w) > 2]
+            for e in h["schalter"]:
+                if not words or all(w in _esp_norm(e) for w in words):
+                    eid = e
+                    break
+            if eid:
+                dom = eid.split(".")[0]
+                svc = "press" if dom == "button" else {"ON": "turn_on", "OFF": "turn_off", "TOGGLE": "toggle"}.get(word or "TOGGLE")
+                await ha_req("POST", f"services/{dom}/{svc}", {"entity_id": eid})
+                return {"meldung": f"{x['name']}: {eid} {('gedrückt' if svc == 'press' else svc.replace('turn_', '').replace('on', 'an').replace('off', 'aus'))}."}
+        # ohne HA: ESPHome-Webserver (REST), z. B. "switch/relais/turn_on"
+        m = _re.match(r"^(switch|light|fan|button|cover|lock|number|select)/([\w-]+)/(\w+)", b)
+        if not m:
+            raise ValueError("ESPHome: Ich finde den Schalter nicht. Über Home Assistant oder direkt, z. B. „switch/relais/turn_on“.")
+        await _esp_http(dev, x, "/" + b, body="", methode="POST")
+        return {"meldung": f"{x['name']}: erledigt."}
+    if typ in ("thinkkira", "meshtastic"):
+        r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": [b], "warten": 4}, 90)
+        ans = r.get("antworten") or []
+        return {"meldung": f"{x['name']}: " + ("; ".join(ans[:12]) if ans else "Befehl gesendet, keine Antwort."), "antworten": ans}
+    if typ == "esp":
+        path = b if b.startswith("/") else "/" + b
+        r = await _esp_http(dev, x, path)
+        return {"meldung": f"{x['name']}: {_re.sub(r'<[^>]+>', ' ', r.get('text', ''))[:300]}"}
+    raise ValueError("Dieses Gerät kann ich nicht steuern.")
+
+
+async def esp_restart(dev: str, x: dict) -> str:
+    typ = x.get("typ")
+    if typ == "tasmota":
+        await _esp_http(dev, x, "/cm?cmnd=Restart%201")
+    elif typ == "wled":
+        await _esp_http(dev, x, "/json/state", {"rb": True})
+    elif typ == "espeasy":
+        await _esp_http(dev, x, "/control?cmd=reboot")
+    elif typ == "esphome":
+        h = await _ha_esphome(x)
+        if h.get("neustart"):
+            await ha_req("POST", "services/button/press", {"entity_id": h["neustart"][0]})
+        else:
+            await _esp_http(dev, x, "/button/restart/press", body="", methode="POST")
+    elif typ in ("thinkkira", "meshtastic"):
+        await _esp_pc(dev, "tk_cfg", {**_tk_args(x), "aktion": "neustart"}, 90)
+    else:
+        raise ValueError(f"{x['name']}: Neustart kenne ich für dieses Gerät nicht.")
+    return f"{x['name']} startet neu."
+
+
+async def esp_update(dev: str, x: dict, url: str = "", datei: str = "", loeschen: bool = False) -> dict:
+    """Firmware-Update. Ohne url/datei: die neueste passende Firmware (ThinkKira/WLED aus GitHub, Tasmota vom Tasmota-Server,
+    ESPHome über Home Assistant)."""
+    typ, v = x.get("typ"), x.get("verbindung", "wlan")
+    if typ == "thinkkira" or x.get("modell"):
+        model = x.get("modell") or "m5"
+        m = TK_MODELS[model]
+        tag = await tk_latest_tag(model, force=True)
+        if v == "usb":
+            if not x.get("port"):
+                raise ValueError(f"Für {x['name']} ist kein USB-Anschluss eingetragen.")
+            if url or datei:
+                a = {"url": url, "datei": datei}
+            elif model == "gat":
+                a = {"url": f"https://github.com/{m['repo']}/releases/download/{tag}/{m['uf2']}", "format": "uf2"}
+            else:
+                a = {"url": f"https://github.com/{m['repo']}/releases/download/{tag}/{m['factory']}", "chip": m["chip"]}
+            r = await _esp_pc(dev, "esp_usb_flash", {**a, "port": x["port"], "loeschen": loeschen, "name": x["name"], "chip": m.get("chip", "")}, 60)
+            return {"meldung": f"Update von {x['name']} auf ThinkKira {tag or 'neueste'} per USB läuft. Ich sage Bescheid, wenn es fertig ist.",
+                    "job": r.get("job")}
+        # WLAN/Bluetooth: Update startet das Gerät selbst (Updater aus GitHub). Befehl "upd" ab der Firmware, die ihn kennt.
+        r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["upd|go"], "warten": 15}, 120)
+        us = [a.split("|") + ["", "", "", ""] for a in (r.get("antworten") or []) if a.startswith("u|")]
+        if us:
+            last = next((u for u in us if u[1] == "start"), None) or us[-1]
+            st, cur, new, err = last[1], last[2], last[3] or tag.lstrip("v"), last[4]
+            if st == "start":
+                return {"meldung": f"{x['name']} lädt jetzt ThinkKira {new} selbst über WLAN aus GitHub und startet danach neu "
+                                   "(2–4 Minuten, nicht ausschalten)."}
+            if st == "none":
+                return {"meldung": f"{x['name']} hat schon die neueste ThinkKira-Version ({cur})."}
+            if st == "checking":
+                return {"meldung": f"{x['name']} sucht gerade nach dem Update und installiert es von selbst, wenn es neuer ist."}
+            return {"meldung": f"Update von {x['name']} geht gerade nicht: {err or st}."}
+        if model == "gat":
+            return {"meldung": f"{x['name']} (GAT) hat kein WLAN. Per USB anstecken und „Update {x['name']} per USB“ sagen, oder im Fenster Geräte den Loader öffnen."}
+        return {"meldung": f"Diese ThinkKira-Version auf {x['name']} kann das WLAN-Update noch nicht aus der Ferne starten. Am Gerät: Menü → "
+                           f"System → Update → Installieren. Oder per USB: Gerät anstecken und „Update {x['name']} per USB“ sagen."}
+    if typ == "tasmota":
+        if url:
+            await _esp_http(dev, x, "/cm?cmnd=" + _urlparse_mod.quote(f"Backlog OtaUrl {url}; Upgrade 1"))
+        elif datei:
+            r = await _esp_pc(dev, "esp_ota", {"adresse": x["adresse"], "typ": "tasmota", "datei": datei, "name": x["name"]}, 40)
+            return {"meldung": r.get("meldung", "Update läuft …"), "job": r.get("job")}
+        else:
+            await _esp_http(dev, x, "/cm?cmnd=Upgrade%201")
+        return {"meldung": f"{x['name']} (Tasmota) lädt das Update selbst und startet danach neu. Das dauert 1–2 Minuten."}
+    if typ == "esphome" and not (url or datei):
+        h = await _ha_esphome(x)
+        if h.get("update"):
+            await ha_req("POST", "services/update/install", {"entity_id": h["update"][0]}, timeout=30)
+            return {"meldung": f"Home Assistant baut und spielt das ESPHome-Update auf {x['name']} auf. Das kann ein paar Minuten dauern."}
+        raise ValueError(f"Für {x['name']} finde ich in Home Assistant kein ESPHome-Update. Mit ESPHome Builder in HA geht es automatisch, "
+                         "sonst eine fertige Firmware-Datei (.bin) angeben.")
+    if typ == "wled" and not (url or datei):
+        lat = await esp_latest(x)
+        arch = str((x.get("info") or {}).get("arch") or x.get("hw") or "esp32").upper().replace("_", "-")
+        files = lat.get("dateien") or {}
+        cand = [n for n in files if n.endswith(".bin") and n.upper().endswith(f"_{arch}.BIN")]
+        if not cand:
+            raise ValueError(f"Keine eindeutige WLED-Datei für {arch} gefunden. Bitte im Fenster die passende Datei wählen: "
+                             + ", ".join(n for n in files if n.endswith('.bin'))[:400])
+        url = files[cand[0]]
+    if not (url or datei):
+        raise ValueError(f"Für {x['name']} brauche ich eine Firmware-Datei (.bin) oder eine Adresse dazu.")
+    if v == "usb":
+        r = await _esp_pc(dev, "esp_usb_flash", {"url": url, "datei": datei, "port": x.get("port"), "loeschen": loeschen, "name": x["name"]}, 60)
+    else:
+        r = await _esp_pc(dev, "esp_ota", {"url": url, "datei": datei, "adresse": x.get("adresse"), "typ": typ, "name": x["name"],
+                                            **{k: (x.get("zugang") or {}).get(k) for k in ("benutzer", "passwort") if (x.get("zugang") or {}).get(k)}}, 40)
+    return {"meldung": r.get("meldung") or "Update läuft …", "job": r.get("job")}
+
+
+_esp_watch: dict[str, dict] = {}
+
+
+async def _esp_job_watch(dev: str, jid: str, name: str) -> None:
+    """Fortschritt eines PC-Auftrags verfolgen und am Ende Bescheid geben."""
+    for _ in range(240):
+        await asyncio.sleep(5)
+        try:
+            j = await _esp_pc(dev, "esp_job", {"job": jid}, 20)
+        except ValueError:
+            continue
+        _esp_watch[jid] = {**j, "name": name}
+        emit("esp-job", {"job": jid, "prozent": j.get("prozent"), "fertig": j.get("fertig"), "ok": j.get("ok"), "meldung": j.get("meldung"), "name": name})
+        if j.get("fertig"):
+            msg = f"{name}: {j.get('meldung')}" if j.get("ok") else f"{name}: Update fehlgeschlagen – {j.get('meldung')}"
+            try:
+                announce(msg, "info" if j.get("ok") else "warn", push_too=True, source="Geräte")
+            except Exception:  # noqa: BLE001
+                pass
+            return
+
+
+def _esp_start_watch(dev: str, r: dict, name: str) -> None:
+    if r.get("job"):
+        asyncio.get_running_loop().create_task(_esp_job_watch(dev, r["job"], name))
+
+
+async def esp_scan(dev: str, netze: list | None = None) -> dict:
+    if _esp_scan_state["laeuft"]:
+        return {"meldung": "Die Suche läuft schon.", "neu": 0}
+    _esp_scan_state.update(laeuft=True, fehler="")
+    try:
+        r = await _esp_pc(dev, "esp_scan", {"netze": netze or []}, 150)
+    except ValueError as exc:
+        _esp_scan_state.update(laeuft=False, fehler=str(exc))
+        raise
+    before = {x["id"] for x in _esp_list()}
+    found = [esp_upsert(g, from_scan=True) for g in r.get("geraete") or []]
+    neu = [x for x in found if x["id"] not in before]
+    _esp_scan_state.update(laeuft=False, t=time.time(), neu=len(neu), netze=r.get("netze") or [])
+    _esp_learn()
+    names = ", ".join(f"{x['name']} ({TK_MODELS[x['modell']]['name'] if x.get('modell') else ESP_TYPES.get(x['typ'], 'ESP')})" for x in found[:15])
+    msg = (f"Im Heimnetz ({', '.join(r.get('netze') or []) or '?'}) gefunden: {len(found)} Gerät(e)" + (f", davon {len(neu)} neu" if neu else "")
+           + (f": {names}." if found else ". Keine ESP-Geräte im WLAN entdeckt."))
+    return {"meldung": msg, "neu": len(neu), "gefunden": [x["id"] for x in found], "ms": r.get("ms")}
+
+
+# ---------------- Endpunkte für Fenster, Kachel, Widget ----------------
+@app.get("/j/esp")
+async def esp_get():
+    lst = _esp_list()
+    return JSONResponse({"geraete": [_esp_public(x) for x in lst], "pc": _esp_pc_online(), "ha": _ha_ready(),
+                         "suche": {k: v for k, v in _esp_scan_state.items()},
+                         "modelle": {k: {"name": v["name"], "geraet": v["geraet"], "repo": v["repo"], "seiten": list(v["pages"]),
+                                         "neueste": (_tk_latest.get(k) or (0, ""))[1]} for k, v in TK_MODELS.items()},
+                         "typen": ESP_TYPES, "jobs": list(_esp_watch.values())[-10:]})
+
+
+@app.post("/j/esp")
+async def esp_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    dev = request.headers.get("x-jarvis-device", "") or "hud"
+    a = str(d.get("aktion") or "")
+    try:
+        if a == "speichern":
+            g = d.get("geraet") or {}
+            if not isinstance(g, dict):
+                raise ValueError("geraet fehlt")
+            x = esp_upsert(g)
+            if isinstance(g.get("zugang"), dict):
+                lst = _esp_list()
+                for y in lst:
+                    if y["id"] == x["id"]:
+                        y["zugang"] = {k: str(v)[:100] for k, v in g["zugang"].items() if k in ("benutzer", "passwort") and v}
+                _esp_store(lst)
+            _esp_learn()
+            return JSONResponse({"ok": True, "id": x["id"], "meldung": f"{x['name']} gespeichert."})
+        if a == "loeschen":
+            return JSONResponse({"ok": True, "meldung": esp_delete(str(d.get("id") or ""))})
+        if a == "suchen":
+            return JSONResponse(await esp_scan(dev, d.get("netze")))
+        if a == "adresse":  # eine Adresse direkt prüfen und eintragen
+            r = await _esp_pc(dev, "esp_probe", {"adresse": str(d.get("adresse") or "").strip()}, 40)
+            x = esp_upsert(r["geraet"], from_scan=True)
+            _esp_learn()
+            return JSONResponse({"ok": True, "id": x["id"], "meldung": f"{x['name']} ({ESP_TYPES.get(x['typ'])}) eingetragen."})
+        if a == "usb_liste":
+            return JSONResponse(await _esp_pc(dev, "esp_usb_list", {}, 90))
+        if a == "usb_info":
+            return JSONResponse(await _esp_pc(dev, "esp_usb_info", {"port": d.get("port")}, 90))
+        if a == "ble_suche":
+            return JSONResponse(await _esp_pc(dev, "tk_ble_scan", {}, 90))
+        if a == "job":
+            return JSONResponse(await _esp_pc(dev, "esp_job", {"job": d.get("job") or ""}, 20))
+        x = _esp_find(str(d.get("id") or d.get("name") or ""))
+        if a == "status":
+            st = await esp_status(dev, x)
+            return JSONResponse({"status": st, "meldung": _esp_say(_esp_find(x["id"]), st)})
+        if a == "befehl":
+            return JSONResponse(await esp_control(dev, x, str(d.get("befehl") or "")))
+        if a == "neustart":
+            return JSONResponse({"meldung": await esp_restart(dev, x)})
+        if a == "update":
+            r = await esp_update(dev, x, str(d.get("url") or ""), str(d.get("datei") or ""), bool(d.get("loeschen")))
+            _esp_start_watch(dev, r, x["name"])
+            return JSONResponse(r)
+        if a == "konfig":
+            if x.get("typ") not in ("thinkkira", "meshtastic"):
+                raise ValueError("Einstellungen lesen/setzen geht hier für ThinkKira- und Meshtastic-Geräte. Andere über „Befehl“.")
+            r = await _esp_pc(dev, "tk_cfg", {**_tk_args(x), **{k: d[k] for k in ("aktion2", "feld", "wert", "name", "kurz", "komplett") if k in d},
+                                              "aktion": d.get("aktion2") or "lesen"}, 120)
+            return JSONResponse(r)
+        if a == "ha":
+            return JSONResponse(await _ha_esphome(x) or {"fehler": "Nicht in Home Assistant gefunden."})
+        if a == "neueste":
+            return JSONResponse(await esp_latest(x))
+        return JSONResponse({"fehler": f"Unbekannte Aktion {a}"}, status_code=400)
+    except ValueError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": f"{type(exc).__name__}: {str(exc)[:300]}"})
+
+
+# ---------------- Werkzeuge (Sprache/KI) ----------------
+_ESPG = "ESP & ThinkKira"
+_ESPP = ("text", False, "Gerätename, Adresse oder Typ (leer = das einzige)")
+
+
+def _esp_dev(ctx: dict) -> str:
+    return ctx.get("dev", "?")
+
+
+@_tool("geraete_liste", "Svens ESP-Geräte (Tasmota, WLED, ESPHome, ESPEasy, Meshtastic) und ThinkKira-Geräte (eigene Firmware: M5, SX, GAT) "
+                        "mit Typ, Verbindung (WLAN/USB/Bluetooth), Firmware-Version, Update verfügbar", {}, "lesen", group=_ESPG)
+async def _t_geraete_liste(a, ctx):
+    lst = _esp_list()
+    if not lst:
+        return {"meldung": "Noch keine Geräte eingetragen. Sag „Suche meine ESP-Geräte“."}
+    rows = []
+    for x in lst:
+        p = _esp_public(x)
+        rows.append(f"{x['name']}: {p['typ_name']}, " + ({"usb": f"USB {x.get('port', '')}", "ble": "Bluetooth"}.get(x.get('verbindung')) or x.get("adresse") or "WLAN")
+                    + (f", Firmware {x['version']}" if x.get("version") else "") + (", Update verfügbar" if p.get("update") else "")
+                    + ("" if x.get("online", True) else ", zuletzt offline"))
+    return {"meldung": f"{len(lst)} Geräte: " + "; ".join(rows)}
+
+
+@_tool("geraete_suchen", "Heimnetz (WLAN) nach ESP-Geräten und ThinkKira/Meshtastic-Geräten durchsuchen und neue eintragen (über den PC, dauert ~30 s)",
+       {}, "normal", group=_ESPG)
+async def _t_geraete_suchen(a, ctx):
+    return await esp_scan(_esp_dev(ctx))
+
+
+@_tool("geraet_status", "Status eines ESP- oder ThinkKira-Geräts live abfragen (online, Firmware, Update, Akku, WLAN)", {"geraet": _ESPP}, "lesen", group=_ESPG)
+async def _t_geraet_status(a, ctx):
+    x = _esp_find(a.get("geraet", ""))
+    st = await esp_status(_esp_dev(ctx), x)
+    return {"meldung": _esp_say(_esp_find(x["id"]), st)}
+
+
+@_tool("geraet_steuern", "ESP-Gerät steuern: befehl 'an' | 'aus' | 'umschalten' | 'helligkeit 50' | 'farbe rot' | 'effekt 9' | 'preset 2' "
+                         "oder roher Befehl der Firmware: Tasmota-Befehl (z. B. 'Dimmer 40', 'Status 8'), WLED-JSON, ESPEasy-Befehl "
+                         "('GPIO,12,1'), ESPHome-Schaltername oder ThinkKira-Befehl auf Port 287 ('info', 'stats', 'lang|de', 'led|1')",
+       {"geraet": _ESPP, "befehl": ("text", True, "")}, "normal", group=_ESPG)
+async def _t_geraet_steuern(a, ctx):
+    return await esp_control(_esp_dev(ctx), _esp_find(a.get("geraet", "")), a["befehl"])
+
+
+@_tool("geraet_update", "Firmware eines ESP- oder ThinkKira-Geräts updaten: ohne url die neueste (ThinkKira/WLED aus GitHub, Tasmota-Server, "
+                        "ESPHome über Home Assistant). Per WLAN (OTA), USB (esptool/UF2) oder Bluetooth. loeschen=true löscht vorher alles (nur USB).",
+       {"geraet": _ESPP, "url": ("text", False, "eigene Firmware-Adresse (https)"), "loeschen": ("text", False, "true = komplett löschen")},
+       "kritisch", group=_ESPG)
+async def _t_geraet_update(a, ctx):
+    x = _esp_find(a.get("geraet", ""))
+    r = await esp_update(_esp_dev(ctx), x, a.get("url", ""), "", str(a.get("loeschen") or "").lower() in ("true", "ja", "1"))
+    _esp_start_watch(_esp_dev(ctx), r, x["name"])
+    return r
+
+
+@_tool("geraet_neustart", "ESP- oder ThinkKira-Gerät neu starten", {"geraet": _ESPP}, "normal", group=_ESPG)
+async def _t_geraet_neustart(a, ctx):
+    return {"meldung": await esp_restart(_esp_dev(ctx), _esp_find(a.get("geraet", "")))}
+
+
+@_tool("geraet_einstellung", "Einstellungen eines ThinkKira- oder Meshtastic-Geräts lesen oder ändern (per WLAN, USB oder Bluetooth). "
+                             "aktion: lesen | setzen (feld wie lora.region, device.role, network.wifi_ssid, network.wifi_psk, bluetooth.enabled, "
+                             "display.screen_on_secs, position.gps_mode, power.is_power_saving; wert) | name (name, kurz) | aus | werkseinstellungen",
+       {"geraet": _ESPP, "aktion": ("text", False, "lesen"), "feld": ("text", False, ""), "wert": ("text", False, ""),
+        "name": ("text", False, ""), "kurz": ("text", False, "")}, "normal", group=_ESPG)
+async def _t_geraet_einstellung(a, ctx):
+    x = _esp_find(a.get("geraet", ""))
+    if x.get("typ") not in ("thinkkira", "meshtastic"):
+        raise ValueError("Einstellungen lesen/setzen geht für ThinkKira/Meshtastic. Für Tasmota & Co. geraet_steuern mit dem Befehl der Firmware.")
+    r = await _esp_pc(_esp_dev(ctx), "tk_cfg", {**_tk_args(x), "aktion": a.get("aktion") or "lesen",
+                                                **{k: a[k] for k in ("feld", "wert", "name", "kurz") if a.get(k)}}, 120)
+    if (a.get("aktion") or "lesen") == "lesen":
+        g = r.get("geraet") or {}
+        lc = r.get("localConfig") or {}
+        short = {k: lc.get(k) for k in ("device", "lora", "network", "bluetooth", "display", "position", "power") if lc.get(k)}
+        if (short.get("network") or {}).get("wifiPsk"):
+            short["network"]["wifiPsk"] = "***"
+        return {"meldung": f"{x['name']}: {g.get('name', '')} ({g.get('hw', '')}, Firmware {g.get('firmware', '?')}). "
+                           + _json.dumps(short, ensure_ascii=False)[:1500], "kanaele": r.get("kanaele")}
+    return r
+
+
+@_tool("geraet_anlegen", "ESP- oder ThinkKira-Gerät in Jarvis eintragen oder ändern. typ: tasmota|wled|esphome|espeasy|meshtastic|thinkkira|esp; "
+                         "modell (ThinkKira): m5|sx|gat; verbindung: wlan|usb|ble; adresse (IP), port (USB, z. B. COM5), ble (Bluetooth-Name/Adresse)",
+       {"name": ("text", True, ""), "typ": ("text", False, ""), "modell": ("text", False, ""), "verbindung": ("text", False, "wlan"),
+        "adresse": ("text", False, ""), "port": ("text", False, ""), "ble": ("text", False, ""), "notiz": ("text", False, "")}, "normal", group=_ESPG)
+async def _t_geraet_anlegen(a, ctx):
+    try:
+        old = _esp_find(a["name"])
+    except ValueError:
+        old = None
+    x = esp_upsert({**a, **({"id": old["id"]} if old else {})})
+    _esp_learn()
+    return {"meldung": f"{x['name']} ist {'geändert' if old else 'eingetragen'}."}
+
+
+@_tool("geraet_entfernen", "ESP- oder ThinkKira-Gerät aus Jarvis entfernen (am Gerät ändert sich nichts)", {"geraet": ("text", True, "")}, "kritisch", group=_ESPG)
+async def _t_geraet_entfernen(a, ctx):
+    return {"meldung": esp_delete(a["geraet"])}
+
+
+@_tool("geraete_zeigen", "Das Fenster Geräte (ESP & ThinkKira) öffnen; seite: uebersicht|steuern|update|einstellungen|konfigurator|loader|designer|karte",
+       {"geraet": ("text", False, ""), "seite": ("text", False, "")}, "lesen", group=_ESPG)
+async def _t_geraete_zeigen(a, ctx):
+    gid = ""
+    if a.get("geraet"):
+        gid = _esp_find(a["geraet"])["id"]
+    return {"meldung": "Ich öffne die Geräte.", "_client": {"espdev": {"id": gid, "tab": a.get("seite") or ""}}}
+
+
+for _k, _f in {
+    "geraet_update": lambda a: f"die Firmware von {a.get('geraet') or 'dem Gerät'} updaten" + (" und es vorher komplett löschen" if str(a.get("loeschen")).lower() in ("true", "ja", "1") else ""),
+    "geraet_entfernen": lambda a: f"{a.get('geraet')} aus Jarvis entfernen",
+}.items():
+    TOOLS[_k]["ask"] = _f
+_CLIENT_KEYS = (*_CLIENT_KEYS, "espdev")
+
+
+# ---------------- Feste Sätze (gehen ohne externe KI, ohne Fenster) ----------------
+_R_ESP_DEV = r"(?:esp(?:-|\s)?(?:geräte?|gerät|module?|s)?|esp32|esp8266|tasmota|wled|esphome|espeasy|thinkkira|think kira|meshtastic|lora-?geräte?)"
+_R_ESP_SCAN = _re.compile(r"\b(such\w*|scann\w*|find\w*)\b.*" + _R_ESP_DEV, _re.I)
+_R_ESP_LIST = _re.compile(r"\b(welche|meine|liste|zeig mir (?:alle )?)\b.*" + _R_ESP_DEV + r"|\bwie geht es meinen\s+" + _R_ESP_DEV, _re.I)
+_R_ESP_OPEN = _re.compile(r"\b(öffne|zeig\w*)\b.*\b(geräte-?fenster|fenster geräte|esp-?fenster|thinkkira-?(?:konfigurator|loader|designer))\b"
+                          r"|\böffne\s+(?:die\s+)?(?:esp-?geräte|geräte)\b", _re.I)
+_R_ESP_UPD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:mach\w*\s+|spiel\w*\s+|installier\w*\s+)?(?:ein\s+|das\s+)?(?:firmware-?)?update\s+(?:für\s+|von\s+|auf\s+)?(.+?)"
+                         r"(?:\s+per\s+(usb|wlan|bluetooth))?(?:\s+(?:auf|ein|durch))?[\s.!?]*$|^\s*(?:jarvis[\s,]*)?(?:update|aktualisier\w*)\s+(.+?)(?:\s+per\s+(usb|wlan|bluetooth))?[\s.!?]*$", _re.I)
+_R_ESP_RST = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:starte?|start)\s+(.+?)\s+neu[\s.!]*$", _re.I)
+_R_ESP_ST = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:status\s+(?:von|vom)\s+|wie geht es\s+(?:dem|der)?\s*|ist\s+)(.+?)(?:\s+online|\s+erreichbar)?[\s.!?]*$", _re.I)
+_R_ESP_SW = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:schalte?|mach)\s+(?:den |die |das )?(.+?)\s+(an|aus|ein|um)[\s.!]*$", _re.I)
+
+
+async def esp_nl(text: str, dev: str):
+    t = text.strip()
+    low = t.lower()
+    if _R_ESP_OPEN.search(low):
+        m = _re.search(r"thinkkira-?(konfigurator|loader|designer)", low)
+        return {"say": "Ich öffne die Geräte.", "espdev": {"id": "", "tab": m.group(1) if m else ""}}
+    if _R_ESP_SCAN.search(low) and not _re.search(r"\b(netflix|film|serie|mail|datei)\b", low):
+        return (await esp_scan(dev))["meldung"]
+    lst = _esp_list()
+    if _R_ESP_LIST.search(low) and lst:
+        if "wie geht" in low:
+            if not _esp_pc_online():
+                return ("Für den Live-Stand brauche ich den PC als Brücke ins Heimnetz: bitte dort das Jarvis-HUD öffnen. "
+                        + (await TOOLS["geraete_liste"]["fn"]({}, {"dev": dev}))["meldung"])
+            outs = []
+            for x in lst[:8]:
+                outs.append(_esp_say(_esp_find(x["id"]), await esp_status(dev, x)))
+            return " ".join(outs)
+        return (await TOOLS["geraete_liste"]["fn"]({}, {"dev": dev}))["meldung"]
+    if not lst:
+        return None
+
+    def pick(name: str):
+        try:
+            return _esp_find(name, lst)
+        except ValueError:
+            return None
+    m = _R_ESP_UPD.match(t)
+    if m:
+        name, via = (m.group(1) or m.group(3) or "").strip(), (m.group(2) or m.group(4) or "").lower()
+        x = pick(name)
+        if x:
+            if via == "usb" and x.get("verbindung") != "usb":
+                ports = (await _esp_pc(dev, "esp_usb_list", {}, 60)).get("ports") or []
+                p = next((p for p in ports if p.get("esp") or p.get("nrf")), None)
+                if not p:
+                    return f"Ich sehe kein Gerät am USB. Bitte {x['name']} per USB an den PC stecken."
+                x = esp_upsert({"id": x["id"], "verbindung": "usb", "port": p["port"]})
+            return {"tool": ("geraet_update", {"geraet": x["name"]})}
+    m = _R_ESP_RST.match(t)
+    if m and (x := pick(m.group(1))):
+        return await esp_restart(dev, x)
+    m = _R_ESP_SW.match(t)
+    if m and (x := pick(m.group(1))) and x.get("typ") in ("tasmota", "wled", "esphome", "espeasy"):
+        return (await esp_control(dev, x, {"ein": "an"}.get(m.group(2).lower(), m.group(2).lower())))["meldung"]
+    m = _R_ESP_ST.match(t)
+    if m and (x := pick(m.group(1))):
+        return _esp_say(_esp_find(x["id"]), await esp_status(dev, x))
+    return None
+
+
+_esp_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - ESP- und ThinkKira-Geräte per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _esp_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 160:
+        try:
+            r = await esp_nl(t, dev)
+            if r:
+                if isinstance(r, dict) and r.get("tool"):
+                    name, args = r["tool"]
+                    return await _tool_say(dev, name, args, "{meldung}")
+                if isinstance(r, dict):
+                    out = {"handled": True, "say": r.get("say", ""), "display": r.get("display") or r.get("say", "")}
+                    if r.get("espdev") is not None:
+                        out["espdev"] = r["espdev"]
+                    return out
+                return {"handled": True, "say": r, "display": r}
+        except ValueError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"ESP-Geräte per Sprache: {exc}", flush=True)
+    return await _esp_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _esp_start() -> None:
+    if IS_PC:
+        return
+
+    async def loop():
+        await asyncio.sleep(90)
+        while True:
+            try:
+                for mdl in TK_MODELS:
+                    await tk_latest_tag(mdl, force=True)
+                for typ in {x.get("typ") for x in _esp_list()} & {"tasmota", "wled"}:
+                    await esp_latest({"typ": typ})
+                _esp_learn()
+            except Exception as exc:  # noqa: BLE001
+                print(f"ESP-Versionen: {exc}", flush=True)
+            await asyncio.sleep(6 * 3600)
+    asyncio.create_task(loop())
+
+
 # Seiten, die nach der Weltblick-Auffangseite angelegt wurden (Filme & Serien, WeatherNow …), davor einsortieren,
 # sonst antwortet GET mit 404. Steht am Dateiende, damit es alle späteren Abschnitte erfasst.
 _fb_i = _wk_fallback_index()
