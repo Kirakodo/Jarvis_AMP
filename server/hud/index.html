@@ -2385,6 +2385,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>KI-Modell</h3>
     <div class="row"><label for="opt-model">Lokales Modell (Ersatz, wenn keine externe KI antwortet)</label><select id="opt-model"></select></div>
     <p class="hint">Läuft auf dem Server, nicht auf deinen Geräten, und gilt für alle Geräte. Normalerweise antwortet die externe KI (z. B. Claude, Reihenfolge unter Verbindungen). „Server-Standard“ folgt dem Modell, mit dem der Server startet.</p>
+    <div class="row"><label for="opt-local-tools">Ohne externe KI arbeitet das lokale Modell mit Werkzeugen weiter (Home Assistant, Gedächtnis, Termine, Suche …)</label><input type="checkbox" class="switch" id="opt-local-tools"></div>
     <div class="upd-box" id="mdl-box">Prüfe …</div>
     <div id="mdl-acts"></div>
     <button class="wide-btn" id="btn-mdl-check">Modell auf Updates prüfen</button>
@@ -6824,7 +6825,15 @@ const MDL = (() => {
     box.innerHTML = L.join("<br>"); acts.innerHTML = j.laeuft ? "" : btns.join("");
     clearTimeout(timer); if (j.laeuft) timer = setTimeout(load, 3000);
   }
-  async function load() { try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-box").textContent = "Nur mit Verbindung zum Server."; } catch {} }
+  async function loadLocal() {
+    try { const j = await (await fetch("/j/assist", { cache: "no-store" })).json(); const c = $("#opt-local-tools"); if (c) c.checked = (j.settings || {}).local_tools !== false; } catch {}
+  }
+  document.addEventListener("change", async e => {
+    if (e.target.id !== "opt-local-tools") return;
+    try { const r = await jpost("/j/assist/settings", { local_tools: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "Lokales Modell nutzt Werkzeuge" : "Lokales Modell nur ohne Werkzeuge"); }
+    catch { toast("Konnte nicht speichern"); }
+  });
+  async function load() { loadLocal(); try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-box").textContent = "Nur mit Verbindung zum Server."; } catch {} }
   async function check() {
     $("#mdl-box").textContent = "Prüfe die Ollama-Bibliothek …";
     try { const r = await fetch("/j/model/check", { method: "POST" }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); show(j); }

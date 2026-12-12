@@ -1441,7 +1441,7 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | Zugang | Fehlversuche bis Sperre, Sperrdauer | 10, 15 Minuten |
 | Gehirn | Sprachmodell (Ollama, lädt beim Start automatisch) | `qwen3.5:4b` |
 | Gehirn | Agent | `orchestrator` |
-| Gehirn | Kontextlänge | 4096 |
+| Gehirn | Kontextlänge | 8192 (alter Wert 4096 wird automatisch angehoben) |
 | Gehirn | Spracherkennung am Handy | `base` |
 | Persönlichkeit | Name, Anrede, Sprache, Ton | J.A.R.V.I.S., Sir, Deutsch, britischer Butler |
 | Persönlichkeit | Eigener Systemprompt (ersetzt die vier oben) | leer |

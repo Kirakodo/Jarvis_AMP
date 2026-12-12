@@ -2131,6 +2131,12 @@ _ai_last_error: dict[str, str] = {}
 
 
 async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float) -> str | None:
+    if conf.get("provider") == "ollama":
+        try:
+            return "".join([p async for p in _ai_stream(conf, messages, max_tokens, temperature, timeout)])
+        except Exception as exc:  # noqa: BLE001
+            _ai_last_error["ollama"] = str(exc)[:300]
+            return None
     body = {"model": conf["model"], "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
     _ai_last_error[conf["provider"]] = ""
     try:
@@ -2157,7 +2163,8 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
 
 
 _WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
-_PROV_NAMES = {"anthropic": "Claude", "gemini": "Gemini", "openai": "ChatGPT", "openrouter": "OpenRouter", "custom": "Externe KI"}
+_PROV_NAMES = {"anthropic": "Claude", "gemini": "Gemini", "openai": "ChatGPT", "openrouter": "OpenRouter", "custom": "Externe KI",
+               "ollama": "lokal"}
 
 
 def chat_system_prompt() -> str:
@@ -17663,7 +17670,7 @@ async def hud_presets_del(name: str):
 import collections as _collections
 
 AS_DEFAULTS = {"agent": True, "tone": "auto", "steps": 6, "music": "spotify", "fx_quality": "beste", "voice_id": True, "summary": True,
-               "server_autoupdate": True}
+               "server_autoupdate": True, "local_tools": True}
 MUSIC_SERVICES = [["spotify", "Spotify"], ["youtube", "YouTube (Browser)"], ["fxchain", "YouTube im FXChainPlayer"]]
 FX_QUALITIES = [["beste", "Beste"], ["gut", "Gut (bis 160 kbit/s)"], ["spar", "Sparsam (kleinste Datei)"]]
 _FX_WORDS = ("fxchain", "fx chain", "fxchainplayer", "fxchain player", "fx chain player", "dem player", "den player", "player")
@@ -19408,6 +19415,69 @@ Jetzt: {now} ({tz})."""
 
 _agent2_ok = _re.compile(r"^\s*(```(json)?\s*)?\{", _re.I)
 
+# ---- Lokales Modell als voller Ersatz (qwen3.5:4b kann Werkzeuge) ----
+# Antwortet keine externe KI, arbeitet das lokale Modell mit Werkzeugen weiter. Es bekommt einen kurzen Prompt und nur die
+# Werkzeuge, die zur Frage passen (alle ~180 sprengen Kontext und Tempo eines kleinen Modells auf der CPU).
+_AGENT2_LOCAL = """Du hast Werkzeuge:
+{tools}
+Regeln:
+- Ohne Werkzeug (Smalltalk, Wissen, Erklären): antworte direkt, kurz, auf Deutsch.
+- Mit Werkzeug: antworte NUR mit JSON, ohne Text davor: {{"tool": "name", "args": {{...}}}}
+- Danach kommt "Ergebnis: …". Dann das nächste Werkzeug (JSON) oder die Antwort in 1-3 Sätzen, ohne JSON und Werkzeugnamen.
+- Erfinde nichts. Behaupte nichts getan zu haben ohne Werkzeug. Eigene Daten (Termine, Notizen, früher Besprochenes): erst gedaechtnis
+  oder termine. Aktuelles: websuche. Smart Home, Gesundheit, Eintragen: home_assistant mit dem ganzen Auftrag. Wichtiges: merken.
+- Zeig nie Code, JSON oder technische Namen. Höchstens {steps} Werkzeuge.
+Jetzt: {now} ({tz})."""
+_LOCAL_CORE = ("gedaechtnis", "merken", "termine", "websuche", "home_assistant", "wetter", "timer", "erinnerung", "einstellung", "anzeigen")
+_PICK_STOP = set("wird werden wurde dass eine einen einem einer mein meine meinen bitte kannst koenntest mir mich auch noch schon jetzt "
+                 "habe haben hast sind bist welche welcher welches sollst soll sollte mach machen sage sagen bitte doch dann denn oder "
+                 "aber nicht kein keine etwas alles diese dieser dieses gibt geht gerade einmal immer "
+                 "der die das den dem des ich du er sie wir ihr ist was wie wer wo mit und aus auf fuer von vom zum zur ein "
+                 "neu neue neues hab bei bis nach vor ueber unter hat war mal ja nein bin".split())
+LOCAL_TOOLS_MAX = int(os.environ.get("JARVIS_LOCAL_TOOLS", "14") or 14)
+
+
+def _local_agent_conf() -> dict | None:
+    if IS_PC or not _as_settings().get("local_tools", True) or not LOCAL_MODEL:
+        return None
+    return {"provider": "ollama", "url": OLLAMA + "/v1", "key": "ollama", "model": LOCAL_MODEL}
+
+
+def _tool_pick(text: str, pc_on: bool, n: int = LOCAL_TOOLS_MAX) -> list[dict]:
+    """Werkzeuge, die zur Frage passen: Kern-Werkzeuge + die mit den meisten gleichen Wortstämmen in Name/Beschreibung."""
+    words = {w[:5] for w in _re.findall(r"[a-z0-9]{3,}", _norm_de(text or "").lower()) if w not in _PICK_STOP}
+    scored = []
+    for t in TOOLS.values():
+        if (t["where"] == "pc" and not pc_on) or _tool_policy(t["name"], t["risk"]) == "aus":
+            continue
+        name, desc = _norm_de(t["name"]).lower(), _norm_de(t["desc"]).lower()
+        sc = sum(3 if w in name else 1 for w in words if w in name or w in desc)
+        if t["name"] in _LOCAL_CORE:
+            sc += 2
+        if sc:
+            scored.append((sc, t["name"]))
+    scored.sort(key=lambda x: -x[0])
+    return [TOOLS[nm] for _sc, nm in scored[:n]]
+
+
+def _agent2_system_local(base: str, dev: str, text: str) -> str:
+    rows = []
+    for t in _tool_pick(text, bool(_pc_target(dev))):
+        ps = ", ".join(f"{k}{'' if req else '?'}: {typ}" for k, (typ, req, _d) in t["params"].items())
+        rows.append(f"- {t['name']}({ps}): {t['desc'][:220]}")
+    now = _dt.datetime.now(_tz())
+    return (base or "Du bist Jarvis, ein hilfreicher Assistent.")[:2500] + "\n\n" + _AGENT2_LOCAL.format(
+        tools="\n".join(rows), steps=min(4, int(_as_settings()["steps"])), now=now.strftime("%A, %Y-%m-%d %H:%M"), tz=TIMEZONE)
+
+
+def _local_convo(convo: list, ctx: dict) -> list:
+    """Gesprächsverlauf für das kleine Modell: eigener kurzer Prompt, letzte Nachrichten, lange Ergebnisse gekürzt."""
+    if "_local_sys" not in ctx:
+        ctx["_local_sys"] = _agent2_system_local(ctx.get("base_system") or "", ctx.get("dev", "?"), ctx.get("text") or "")
+    rest = [{"role": m["role"], "content": (m["content"][:2500] if isinstance(m.get("content"), str) else m.get("content"))}
+            for m in convo[1:]][-10:]
+    return [{"role": "system", "content": ctx["_local_sys"]}] + rest
+
 
 def _agent2_system(base: str, dev: str) -> str:
     pc = _pc_target(dev)
@@ -19420,8 +19490,43 @@ def _agent2_system(base: str, dev: str) -> str:
                                               tz=TIMEZONE)
 
 
+async def _ollama_stream(model: str, messages: list, max_tokens: int, temperature: float, timeout: float):
+    """Lokales Modell Stück für Stück über Ollamas eigene Schnittstelle (dort lässt sich das lange Nachdenken abschalten)."""
+    body = {"model": model, "messages": messages, "stream": True, "think": _env("JARVIS_THINK", "0") == "1",
+            "options": {"temperature": temperature, "num_predict": max_tokens}}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, read=timeout)) as c:
+        async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
+            if r.status_code != 200:
+                txt = (await r.aread()).decode("utf-8", "replace")[:300]
+                _ai_last_error["ollama"] = f"HTTP {r.status_code}: {txt}"
+                raise RuntimeError(f"HTTP {r.status_code}")
+            async for line in r.aiter_lines():
+                try:
+                    d = _json.loads(line)
+                except ValueError:
+                    continue
+                if d.get("error"):
+                    _ai_last_error["ollama"] = str(d["error"])[:300]
+                    raise RuntimeError(str(d["error"])[:200])
+                piece = (d.get("message") or {}).get("content") or ""
+                if piece:
+                    yield piece
+
+
 async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float):
     """Antwort der externen KI Stueck fuer Stueck (OpenAI-kompatibles Streaming, gilt fuer alle Anbieter hier)."""
+    if conf.get("provider") == "ollama":
+        raw, think = "", False
+        async for piece in _ollama_stream(conf["model"], messages, max_tokens, temperature, timeout):
+            if "<think>" in piece:
+                think = True
+            if think:
+                if "</think>" not in piece:
+                    continue
+                think, piece = False, piece.split("</think>", 1)[1]
+            if piece:
+                yield piece
+        return
     body = {"model": conf["model"], "messages": messages, "max_tokens": max_tokens, "temperature": temperature, "stream": True}
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, read=timeout)) as c:
         async with c.stream("POST", conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf)) as r:
@@ -19502,7 +19607,10 @@ def _agent2_hold(raw: str) -> int:
 async def agent_events(convo: list, ctx: dict, stream: bool = True):
     """Werkzeug-Schleife. Liefert Ereignisse: delta (Text), status, tool, done (text, client, confirm), local (keine KI)."""
     steps = max(1, min(int(_as_settings()["steps"]), 12))
-    confs = [c for c in _ai_confs() if c["model"]]
+    confs = [] if ctx.get("no_external") else [c for c in _ai_confs() if c["model"]]
+    lc = _local_agent_conf()
+    if lc:
+        confs.append(lc)
     if not confs:
         yield {"t": "local"}
         return
@@ -19512,8 +19620,12 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
         while conf_idx < len(confs):
             conf = confs[conf_idx]
             try:
+                loc = conf["provider"] == "ollama"
+                if loc:
+                    yield {"t": "status", "text": "Antwortet lokal…"}
+                cv, tmo = (_local_convo(convo, ctx), 180.0) if loc else (convo, 60.0)
                 if stream:
-                    gen = _ai_stream(conf, convo, 1500, 0.5, 60.0)
+                    gen = _ai_stream(conf, cv, 900 if loc else 1500, 0.4 if loc else 0.5, tmo)
                     async for piece in gen:
                         started = True
                         raw += piece
@@ -19530,7 +19642,7 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
                                 text_out += raw[shown:cut]
                                 shown = cut
                 else:
-                    r = await _ai_call(conf, convo, 1500, 0.5, 60.0)
+                    r = await _ai_call(conf, cv, 900 if loc else 1500, 0.4 if loc else 0.5, tmo)
                     if r is None:
                         raise RuntimeError(_ai_last_error.get(conf["provider"], "keine Antwort"))
                     raw = r
@@ -19960,9 +20072,12 @@ async def j_chat_stream(request: Request):
             if summ.get("text"):
                 system += "\n\nZusammenfassung des Gesprächs davor:\n" + summ["text"]
     msgs = [{"role": m["role"], "content": m["content"]} for m in recent]
-    ctx = {"dev": dev, "person": person, "origin": "gespräch", "text": text}
-    if not _flag(_secrets_load(), "chat_external", True) or not [c for c in _ai_confs() if c["model"]]:
-        return JSONResponse({"local": True, "system": system, "via": "lokal"})
+    ctx = {"dev": dev, "person": person, "origin": "gespräch", "text": text, "base_system": system}
+    no_ext = not _flag(_secrets_load(), "chat_external", True) or not [c for c in _ai_confs() if c["model"]]
+    if no_ext:
+        ctx["no_external"] = True
+        if not (st["agent"] and _local_agent_conf()):
+            return JSONResponse({"local": True, "system": system, "via": "lokal"})
     if _mcp_servers():
         try:
             await asyncio.wait_for(_mcp_tools(), 8)
@@ -20215,7 +20330,7 @@ async def assist_settings_put(request: Request):
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
     s = _as_settings()
     for k, v in (d or {}).items():
-        if k in ("agent", "voice_id", "summary"):
+        if k in ("agent", "voice_id", "summary", "local_tools"):
             s[k] = bool(v)
         elif k == "tone" and v in ("auto", *TONES):
             s[k] = v
