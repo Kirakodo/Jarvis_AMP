@@ -1048,6 +1048,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ml-item .ml-acc { float: right; font: 500 10.5px var(--mono); color: var(--muted); margin-left: 6px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ml-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
   .ml-chip { border: 1px solid var(--line); background: rgba(255,255,255,.02); border-radius: 999px; padding: 2px 9px; font-size: 12px; color: var(--text); display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+  .ml-prio { color: var(--bad); font-weight: 700; margin-right: 4px; }
+  .ml-lab { display: inline-block; border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 5px; font-size: 10.5px; margin-left: 3px; color: var(--accent); }
   .ml-chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
   .ml-chip b { color: var(--accent); font: 600 11px var(--mono); }
   .ml-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -2711,6 +2713,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
           <div class="row"><label for="mk-notify">Wichtige Mails melden (Push an Handy und Uhr)</label><input type="checkbox" class="switch" id="mk-notify"></div>
           <div class="row"><label for="mk-learn">Wichtiges ins Gedächtnis und Gehirn lernen</label><input type="checkbox" class="switch" id="mk-learn"></div>
           <div class="row"><label for="mk-save_sent">Gesendete Mails im Ordner „Gesendet“ ablegen</label><input type="checkbox" class="switch" id="mk-save_sent"></div>
+          <div class="row"><label for="mk-auto_sort">Automatisch einsortieren: Unwichtiges (Werbung, Newsletter, Infos) ohne Rückfrage in Archiv oder Ordner (aus = nur Vorschlag)</label><input type="checkbox" class="switch" id="mk-auto_sort"></div>
         </div>
         <details id="mk-adv"><summary>Server und Anmeldung (werden automatisch erkannt)</summary>
           <div class="conn-grid">
@@ -2987,8 +2990,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Mail-Wächter</h3>
     <div class="conn-sec">
       <div class="row"><label>Neue Mails alle 5 Minuten prüfen: Wichtiges melden, Termine und Ablage vorschlagen</label><input type="checkbox" class="switch" data-f="mail_watch" data-default="1"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="mail-watch">Jetzt prüfen</button><span class="st"></span></div>
-      <p class="hint">Gilt für alle E-Mail-Konten oben (je Konto abschaltbar). Verschoben oder eingetragen wird nur nach deinem „Ja“ in der Kachel „Vorschläge“. Sortierst du drei Mails eines Absenders gleich ein, schlägt Jarvis eine Regel vor, die er dann selbst ausführt.</p>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="mail-watch">Jetzt prüfen</button><button class="small-btn" data-act="mk-sort">Posteingang jetzt sortieren</button><span class="st"></span></div>
+      <p class="hint">Gilt für alle E-Mail-Konten oben (je Konto abschaltbar). Jede neue Mail bekommt eine Priorität (hoch, normal, niedrig) und Labels (z. B. Rechnung, Kunde, Support); „hoch“ ist auch in jedem Mailprogramm markiert, Labels sind bei Gmail echte Labels. Mit „Automatisch einsortieren“ (je Konto) verschiebt Jarvis Unwichtiges selbst, sonst nur nach deinem „Ja“ in der Kachel „Vorschläge“. Termine werden immer erst vorgeschlagen. Regeln per Sprache: „Mails von rechnung@… immer nach Rechnungen“, „… immer wichtig“, „… immer mit Label Kunde“. Sortierst du drei Mails eines Absenders gleich ein, schlägt Jarvis eine Regel vor, die er dann selbst ausführt.</p>
     </div>
 
     <h3>Home Assistant: Aufgabenliste und Automationen</h3>
@@ -3166,7 +3169,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="ml-sum" id="ml-sum" hidden></div>
     <div class="ml-body" id="ml-body"></div>
     <div class="hint" id="ml-att" hidden></div>
-    <div class="conn-actions" id="ml-acts"><button class="small-btn" data-act="ml-sum">Zusammenfassen</button><button class="small-btn" data-act="ml-reply-open">Antworten</button><button class="small-btn" data-act="ml-do" data-do="archivieren">Archivieren</button><button class="small-btn" data-act="ml-do" data-do="verschieben">Verschieben…</button><button class="small-btn" data-act="ml-do" data-do="ungelesen">Ungelesen</button><button class="small-btn" data-act="ml-do" data-do="markieren">Markieren</button><button class="small-btn" data-act="ml-do" data-do="spam">Spam</button><button class="small-btn" data-act="ml-do" data-do="papierkorb">Papierkorb…</button></div>
+    <div class="conn-actions" id="ml-acts"><button class="small-btn" data-act="ml-sum">Zusammenfassen</button><button class="small-btn" data-act="ml-reply-open">Antworten</button><button class="small-btn" data-act="ml-do" data-do="archivieren">Archivieren</button><button class="small-btn" data-act="ml-do" data-do="verschieben">Verschieben…</button><button class="small-btn" data-act="ml-do" data-do="ungelesen">Ungelesen</button><button class="small-btn" data-act="ml-do" data-do="prioritaet">Priorität…</button><button class="small-btn" data-act="ml-do" data-do="label">Label…</button><button class="small-btn" data-act="ml-do" data-do="spam">Spam</button><button class="small-btn" data-act="ml-do" data-do="papierkorb">Papierkorb…</button></div>
     <div class="ml-reply" id="ml-reply" hidden>
       <label class="hint" id="ml-instr-l">Was soll in der Antwort stehen? (Stichworte genügen, Jarvis formuliert)</label>
       <textarea id="ml-instr" rows="2" placeholder="z. B. Danke, Donnerstag passt mir, ich bringe die Unterlagen mit"></textarea>
@@ -7860,11 +7863,12 @@ async function loadMail(refresh) {
     ML.accounts.map(a => `<button class="ml-chip ${ML.konto === a.id ? "on" : ""} ${a.error ? "bad" : ""}" data-act="ml-konto" data-k="${escapeHtml(a.id)}" title="${escapeHtml(a.address + (a.error ? " · " + a.error : ""))}"><i style="background:${escapeHtml(a.color)}"></i>${escapeHtml(a.name)} <b>${a.error ? "!" : a.unread}</b></button>`).join("") + "</div>" : "";
   const bad = ML.accounts.filter(a => a.error && (!ML.konto || a.id === ML.konto));
   const src = ML.konto ? j.list.filter(m => m.konto === ML.konto) : j.list;
-  const list = [...src.filter(m => m.unread), ...src.filter(m => !m.unread)].slice(0, 30);
+  const rank = m => (m.unread ? 0 : 3) + (m.prio === "hoch" ? 0 : m.prio === "niedrig" ? 2 : 1);
+  const list = [...src].sort((a, b) => rank(a) - rank(b) || b.ts - a.ts).slice(0, 30);
   const sel = ML.accounts.find(a => a.id === ML.konto);
   const head = `<div class="hint" style="margin-bottom:6px">${sel ? sel.unread : j.unread} ungelesen${sel ? " · " + escapeHtml(sel.address) : multi ? ` · ${ML.accounts.length} Konten` : ""}</div>`;
   box.innerHTML = chips + head + bad.map(a => `<div class="hint" style="color:var(--bad)">${escapeHtml(a.address)}: ${escapeHtml(a.error)}</div>`).join("") +
-    (list.map(m => `<button class="ml-item ${m.unread ? "unread" : ""} ${m.flagged ? "flag" : ""}" data-act="ml-open" data-uid="${m.uid}" data-konto="${escapeHtml(m.konto || "")}"${multi ? ` style="border-left:3px solid ${escapeHtml(m.farbe || "var(--line)")}"` : ""}>${multi && !ML.konto ? `<span class="ml-acc">${escapeHtml(m.konto_name || "")}</span>` : ""}<b>${escapeHtml(m.from)}</b> ${escapeHtml(m.subject)}<small>${m.ts ? fmtWhen(m.ts) : ""}${m.answered ? " · beantwortet" : ""}</small></button>`).join("") || '<span class="hint">Posteingang leer.</span>');
+    (list.map(m => `<button class="ml-item ${m.unread ? "unread" : ""} ${m.flagged ? "flag" : ""}" data-act="ml-open" data-uid="${m.uid}" data-konto="${escapeHtml(m.konto || "")}"${multi ? ` style="border-left:3px solid ${escapeHtml(m.farbe || "var(--line)")}"` : ""}>${multi && !ML.konto ? `<span class="ml-acc">${escapeHtml(m.konto_name || "")}</span>` : ""}${m.prio === "hoch" ? '<span class="ml-prio">!</span>' : ""}<b>${escapeHtml(m.from)}</b> ${escapeHtml(m.subject)}<small>${m.ts ? fmtWhen(m.ts) : ""}${m.answered ? " · beantwortet" : ""}${m.prio === "niedrig" ? " · unwichtig" : ""}${(m.labels || []).map(l => ` <span class="ml-lab">${escapeHtml(l)}</span>`).join("")}</small></button>`).join("") || '<span class="hint">Posteingang leer.</span>');
 }
 async function mailIds() {   // alle Absender-Adressen aller Konten (für „Von“)
   try {
@@ -7887,7 +7891,7 @@ async function openMail(uid, konto) {
   try {
     const r = await fetch(`/j/mail/${uid}?konto=${encodeURIComponent(konto || "")}`, { cache: "no-store" }); const m = await r.json(); if (!r.ok) throw new Error(m.detail);
     ML.cur = m; $("#ml-subj").textContent = m.subject || "(ohne Betreff)"; $("#ml-from").textContent = `${m.from} <${m.addr}> · ${m.date}`; $("#ml-body").textContent = m.text;
-    $("#ml-acc").textContent = `An ${m.an_mich} · Konto ${m.konto_name}${m.ordner && m.ordner !== "Posteingang" ? " · Ordner " + m.ordner : ""}${m.cc && m.cc.length ? " · Cc " + m.cc.join(", ") : ""}`;
+    $("#ml-acc").textContent = `Priorität ${m.prio || "normal"}${m.labels && m.labels.length ? " · Labels " + m.labels.join(", ") : ""} · An ${m.an_mich} · Konto ${m.konto_name}${m.ordner && m.ordner !== "Posteingang" ? " · Ordner " + m.ordner : ""}${m.cc && m.cc.length ? " · Cc " + m.cc.join(", ") : ""}`;
     if (m.anhaenge && m.anhaenge.length) { $("#ml-att").hidden = false; $("#ml-att").textContent = "Anhänge: " + m.anhaenge.map(a => `${a.name} (${a.kb} KB)`).join(", "); }
   } catch (e) { $("#ml-subj").textContent = "Fehler"; $("#ml-body").textContent = String(e.message || e); }
 }
@@ -7905,11 +7909,21 @@ async function mailDo(what) {
     let names = []; try { names = (await (await fetch("/j/mail/ordner?konto=" + encodeURIComponent(m.konto), { cache: "no-store" })).json()).folders.map(f => f.name); } catch {}
     const v = await jPrompt("In welchen Ordner? (neuer Name legt ihn an)" + (names.length ? "\nVorhanden: " + names.slice(0, 20).join(", ") : ""), "", { ok: "Verschieben" }); if (v === null || !v.trim()) return; ziel = v.trim();
   }
+  if (what === "prioritaet") {
+    const v = await jPrompt("Priorität: hoch, normal oder niedrig", m.prio || "normal", { ok: "Setzen" }); if (v === null) return;
+    ziel = v.trim().toLowerCase(); if (!["hoch", "normal", "niedrig"].includes(ziel)) return toast("Bitte hoch, normal oder niedrig", "err");
+  }
+  if (what === "label") {
+    const v = await jPrompt("Label hinzufügen (mehrere mit Komma). Zum Entfernen ein Minus davor, z. B. -Werbung" + (m.labels && m.labels.length ? "\nJetzt: " + m.labels.join(", ") : ""), "", { ok: "Setzen" });
+    if (v === null || !v.trim()) return;
+    if (v.trim().startsWith("-")) { what = "label_weg"; ziel = v.trim().slice(1).trim(); } else ziel = v.trim();
+  }
   if (what === "papierkorb" && !(await jConfirm("Diese Mail in den Papierkorb legen?", { ok: "Papierkorb", danger: true }))) return;
   try {
     const j = await (await jpost("/j/mail/aktion", { konto: m.konto, uid: m.uid, ordner: m.ordner, message_id: m.message_id, aktion: what, ziel })).json();
     SFX.play(j.ok ? "confirm" : "error"); toast(j.msg || (j.ok ? "Erledigt" : "Fehler"), j.ok ? "ok" : "err");
     if (j.ok && ["archivieren", "verschieben", "papierkorb", "spam"].includes(what)) ML_DLG(false);
+    else if (j.ok && ["prioritaet", "label", "label_weg"].includes(what)) openMail(m.uid, m.konto);
     loadMail(true);
   } catch { SFX.play("error"); toast("Server nicht erreichbar", "err"); }
 }
@@ -15984,7 +15998,7 @@ const TC = (() => {
 const MK = (() => {
   const F = ["address", "provider", "password", "name", "group", "aliases", "sender_name", "color", "signature", "user",
              "imap_host", "imap_port", "imap_sec", "smtp_host", "smtp_port", "smtp_sec"];
-  const SW = ["on", "default", "watch", "notify", "learn", "save_sent"];
+  const SW = ["on", "default", "watch", "notify", "learn", "save_sent", "auto_sort"];
   const S = { accounts: [], providers: {}, cur: null, loaded: false, detectT: 0 };
   const el = id => document.getElementById("mk-" + id);
   const st = (t, bad, id = "fst") => { const e = el(id); if (e) { e.className = "st" + (bad ? " bad" : ""); e.textContent = t || ""; } };
@@ -16003,7 +16017,7 @@ const MK = (() => {
         <span class="dot" style="background:${escapeHtml(a.color)}"></span>
         <span class="mk-t"><b>${escapeHtml(a.name)}${a.default ? " · Standard" : ""}</b>
           <small>${escapeHtml(a.address)}${a.aliases.length ? " + " + escapeHtml(a.aliases.join(", ")) : ""}${a.group ? " · Gruppe " + escapeHtml(a.group) : ""} · ${escapeHtml(a.provider_name)}</small>
-          <small>${a.on ? "" : "aus · "}${a.watch ? "Wächter an" : "Wächter aus"}${a.notify ? " · meldet" : ""}${a.learn ? " · lernt" : ""}${a.unread != null ? " · " + a.unread + " ungelesen" : ""}${a.error ? ` · <span style="color:var(--bad)">${escapeHtml(a.error)}</span>` : ""}${a.password_set ? "" : ' · <span style="color:var(--bad)">Passwort fehlt</span>'}</small></span>
+          <small>${a.on ? "" : "aus · "}${a.watch ? "Wächter an" : "Wächter aus"}${a.notify ? " · meldet" : ""}${a.learn ? " · lernt" : ""}${a.auto_sort ? " · sortiert selbst" : " · sortiert mit Rückfrage"}${a.unread != null ? " · " + a.unread + " ungelesen" : ""}${a.error ? ` · <span style="color:var(--bad)">${escapeHtml(a.error)}</span>` : ""}${a.password_set ? "" : ' · <span style="color:var(--bad)">Passwort fehlt</span>'}</small></span>
         <button class="small-btn" data-act="mk-test1" data-id="${escapeHtml(a.id)}">Testen</button>
         <button class="small-btn" data-act="mk-edit" data-id="${escapeHtml(a.id)}">Bearbeiten</button></div>`).join("")
       : '<span class="hint">Noch kein Konto. Mit „+ Konto hinzufügen“ beginnen.</span>';
@@ -16013,7 +16027,7 @@ const MK = (() => {
     S.cur = a && a.id ? a : null;
     for (const k of F) { const e = el(k); if (!e) continue; const v = a ? a[k] : ""; e.value = k === "aliases" ? (v || []).join(", ") : (v ?? ""); }
     el("password").value = ""; el("password").placeholder = a && a.password_set ? "gespeichert (leer lassen = behalten)" : "Passwort des Postfachs";
-    const def = { on: true, default: !S.accounts.length, watch: true, notify: true, learn: true, save_sent: true };
+    const def = { on: true, default: !S.accounts.length, watch: true, notify: true, learn: true, save_sent: true, auto_sort: true };
     for (const k of SW) el(k).checked = a && a.id ? !!a[k] : def[k];
     if (!a || !a.color) el("color").value = ["#4fc3f7", "#ffb74d", "#81c784", "#ba68c8", "#e57373", "#4db6ac"][S.accounts.length % 6];
     el("address").readOnly = !!(a && a.id);
@@ -16090,6 +16104,12 @@ const MK = (() => {
     const bad = res.some(r => r.startsWith("✗"));
     st(res.join(" "), bad, "st"); toast(bad ? "Mindestens ein Konto hat einen Fehler" : "Alle Konten funktionieren", bad ? "err" : "ok"); load();
   }
+  async function sortNow(b) {
+    b.disabled = true; toast("Sortiere den Posteingang…", "info");
+    try { const j = await (await jpost("/j/mail/sortieren", {})).json(); toast(j.msg, j.ok ? "ok" : "err"); SFX.play(j.ok ? "confirm" : "error"); if (typeof loadMail === "function") loadMail(true); }
+    catch { toast("Server nicht erreichbar", "err"); }
+    b.disabled = false;
+  }
   async function del() {
     if (!S.cur || !(await jConfirm(`Konto ${S.cur.address} aus Jarvis entfernen? Das Postfach selbst bleibt unverändert, Gelerntes bleibt im Gedächtnis.`, { ok: "Entfernen", danger: true }))) return;
     try {
@@ -16110,6 +16130,7 @@ const MK = (() => {
     else if (act === "mk-test1") test(b.dataset.id, "st");
     else if (act === "mk-testall") testAll();
     else if (act === "mk-del") del();
+    else if (act === "mk-sort") sortNow(b);
   }, true);
   document.addEventListener("change", e => {
     if (e.target && e.target.id === "mk-provider") applyProvider(e.target.value, true);

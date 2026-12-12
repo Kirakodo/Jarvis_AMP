@@ -1210,6 +1210,10 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 - **Gedächtnis und Lernen:** aus Gesprächen lernen (extern, lokal oder aus), Gelerntes sofort übernehmen oder erst prüfen,
   Wissen in Gespräche einbringen, Tagebuch, Suche nach Bedeutung (Gemini, OpenAI oder lokal), lokales Bild-Modell.
 - **Mail-Wächter:** neue Mails aller Konten alle 5 Minuten prüfen (an oder aus, je Konto abschaltbar).
+  Jede neue Mail bekommt eine Priorität (hoch, normal, niedrig) und Labels (z. B. Rechnung, Kunde, Support). „Hoch“ ist in jedem
+  Mailprogramm markiert, Labels sind bei Gmail echte Labels, sonst IMAP-Schlagworte. Je Konto „Automatisch einsortieren“: Unwichtiges
+  (Werbung, Newsletter, Infos) kommt ohne Rückfrage ins Archiv oder einen Ordner, sonst als Vorschlag. „Posteingang jetzt sortieren“
+  ordnet auch ältere Mails ein. Regeln je Absender (Ordner, Priorität, Label), auch per Sprache: „Mails von … immer wichtig“.
 - **Home Assistant: Aufgabenliste und Automationen:** To-do-Liste (`todo.…`) zum Abgleich, Automations-Vorschläge an oder aus.
   Zum Anlegen von Automationen braucht das Token Administrator-Rechte.
 - **Kalender aus Home Assistant:** welche HA-Kalender Jarvis liest (leer = alle) und wohin neue Termine gehen (leer = automatisch).
