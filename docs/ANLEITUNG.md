@@ -279,7 +279,7 @@ Photogrammetrie beim Update nicht, schreibt `install.sh` den Fehler nach `jarvis
 
 **3D-Designer (bearbeiten, optimieren, drucken):** Bei jedem fertigen Modell **Bearbeiten** (oder in der 3D-Ansicht oben
 **Bearbeiten**). Eigene Dateien (STL, OBJ, 3MF, PLY, GLB) öffnet **Eigenes Modell öffnen** unter „Meine Modelle“.
-Rechts (am Handy unten) gibt es fünf Reiter:
+Rechts (am Handy unten) gibt es sieben Reiter (die ersten fünf):
 
 - **Form:** drehen (±90°, 45°, freier Winkel), **Flach hinlegen** (größte Fläche nach unten) oder **Fläche wählen**
   und aufs Modell tippen, Größe in mm je Achse (gleichmäßig oder frei), Prozent, Zoll → mm, **Aufs Druckbett einpassen**,
@@ -297,6 +297,34 @@ Rechts (am Handy unten) gibt es fünf Reiter:
   SD-Karte wählen) oder **Herunterladen**. Karte in den Drucker, am Drucker **Print** → Datei wählen.
 
 Jeder Schritt lässt sich mit **Zurück** / **Vor** rückgängig machen (30 Schritte), **Original** holt den Anfang zurück.
+
+**Ausbau zum vollen Slicer (Reiter Bauen, Hilfe und mehr):**
+
+- **Bauen:** neue Teile aus Vorlagen mit Maßen: **Zahnrad** (Zähne, Modul, Bohrung), **Elektronik-Gehäuse** mit Deckel,
+  Abstandshaltern und USB-Öffnung (Raspberry Pi, Pi Zero, Arduino Uno/Nano, ESP32, Wemos D1 mini, eigene Größe),
+  **Scharnier** (druckt fertig beweglich), **Toleranztest**, **Wandhaken**, **Kabelclip**. Bei Vorlagen-Modellen lassen
+  sich die Maße später ändern (**Neu bauen**, parametrisch). **Aus Bild:** Logo/Umriss (PNG, JPG, SVG) hochziehen oder
+  **Lithophane** aus einem Foto. **KI-Entwurf:** Beschreibung eingeben, Jarvis schreibt einen **Bauplan (Code)** in einer
+  einfachen Sprache (wuerfel, zylinder, kugel, kegel, rohr, sechseck, ring, text, polygon, zahnrad, minus, schnitt, at,
+  dreh, kopie), den du ändern kannst. **Druckplatte:** mehrere Modelle anhaken und zusammen auf eine Platte legen.
+- **Optimieren** zusätzlich: **Wände prüfen** (zu dünne Stellen), **Fase unten** (gegen Elefantenfuß), **Lage für
+  Festigkeit**, **Schrumpfung ausgleichen** (je Material), **Verdrehen** und **Verjüngen**.
+- **Hinzufügen** zusätzlich: **Schraubloch mit Senkung**, **Mutterfalle**, **Einpressmutter** (M2 bis M8, mit Spiel,
+  Stelle antippen), **Reihe** (mehrere Kopien), **Ablauflöcher**.
+- **Drucken → Alle Einstellungen:** Schichthöhe, Düse (0,2 bis 1,0 mm), Füllmuster, Wände, Düsen- und Betttemperatur,
+  Tempo, Lüfter, Stützen-Art (Gitter, **Baum**, eng), **Bügeln**, Naht, Elefantenfuß-Ausgleich und **Farbwechsel** bei
+  Höhen (M600 oder Pause). Mehr Materialien (PLA+, Silk-PLA, Holz-PLA, PETG-CF, ASA, Nylon). Nach dem Slicen zeigt die
+  **Schichtvorschau** jede Schicht farbig (Wände, Füllung, Stützen). Dateien zusätzlich: **Projekt-3MF** (mit allen
+  Einstellungen für PrusaSlicer, OrcaSlicer, Bambu Studio) und **Paket (ZIP)** mit Druckanleitung für Printables & Co.
+- **Hilfe:** **Druckproblem** wählen (löst sich, Fäden, Elefantenfuß, Lücken, Schichten verschoben, Überhänge …), Tipps
+  lesen oder **Einstellungen anpassen** lassen. **Material-Berater** („für draußen“, „hitzefest“, „biegsam“).
+  **Druckanleitung und Nachbearbeitung** (Schleifen, Spachteln, Lackieren, Glätten je Material).
+
+Alles geht auch per Sprache ohne Fenster, z. B. „Mach mir ein Zahnrad mit 30 Zähnen“, „Mach 24 Zähne“, „Neues Gehäuse
+für einen Raspberry Pi“, „Entwirf mir eine Halterung für ein 20-mm-Rohr“, „Schraubloch M3 von vorne“, „Fase unten 0,5 mm“,
+„Schichthöhe 0,16“, „Baumstützen“, „Farbwechsel bei 5 mm“, „Der Druck löst sich vom Bett“, „Welches Filament für
+draußen?“, „Sind die Wände dick genug?“, „Mach ein Paket für Printables“. Erstellte Modelle und gelöste Druckprobleme
+landen im Gedächtnis.
 Der Slicer kommt mit dem Update (Schritt 10/10, ca. 150 bis 250 MB, ohne root: das Paket `prusa-slicer` samt fehlender
 Bibliotheken wird mit apt in `jarvis/slicer` geladen). Aus mit `JARVIS_SLICER=0` in `data/settings.env`. Ohne Slicer
 gehen STL/3MF für den eigenen Slicer weiter. Booleans und Schnitte nutzen `manifold3d`, Vereinfachen `fast-simplification`.
