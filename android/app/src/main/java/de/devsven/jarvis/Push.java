@@ -43,6 +43,7 @@ final class Push {
             {"antwort", "Fertige Antworten", NotificationManager.IMPORTANCE_DEFAULT},
             {"einkauf", "Einkauf", NotificationManager.IMPORTANCE_DEFAULT},
             {"update", "Updates", NotificationManager.IMPORTANCE_DEFAULT},
+            {"claude", "Claude-Kosten", NotificationManager.IMPORTANCE_DEFAULT},
             {"sonstiges", "Sonstiges", NotificationManager.IMPORTANCE_DEFAULT},
             {"test", "Test", NotificationManager.IMPORTANCE_HIGH},
             {"leise", "Ruhezeit (lautlos)", NotificationManager.IMPORTANCE_LOW},
@@ -149,7 +150,9 @@ final class Push {
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)
                 : chat;
 
-        Notification.Builder b = new Notification.Builder(c, "p_" + (quiet ? "leise" : kind))
+        String chId = "p_" + (quiet ? "leise" : kind);
+        if (c.getSystemService(NotificationManager.class).getNotificationChannel(chId) == null) chId = "p_sonstiges";  // neue Art vom Server
+        Notification.Builder b = new Notification.Builder(c, chId)
                 .setSmallIcon(R.drawable.ic_stat_jarvis)
                 .setColor(ACCENT)
                 .setContentTitle(title)
