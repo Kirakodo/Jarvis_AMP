@@ -2120,7 +2120,7 @@ async def secrets_get():
     out.update({k: _mask(s.get(k, "")) for k in SECRET_FIELDS})
     out["set"] = {k: bool(s.get(k)) for k in SECRET_FIELDS}
     out["presets"] = AI_PRESETS
-    out["ai_order"] = ",".join(_ai_order(s))
+    out["ai_order"] = ",".join(_ai_order_full(s))
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
@@ -2156,6 +2156,16 @@ async def secrets_put(request: Request):
 def _ai_order(s: dict) -> list[str]:
     order = [p for p in str(s.get("ai_order") or "").split(",") if p in AI_PRESETS]
     return order + [p for p in AI_PRESETS if p not in order]
+
+
+def _ai_order_full(s: dict) -> list[str]:
+    """Reihenfolge samt lokalem Modell ("lokal", Standard: ganz hinten), so wie Sven sie in den Einstellungen festlegt."""
+    raw = [p for p in str(s.get("ai_order") or "").split(",") if p in AI_PRESETS or p == "lokal"]
+    seen: list[str] = []
+    for p in raw:
+        if p not in seen:
+            seen.append(p)
+    return seen + [p for p in [*AI_PRESETS, "lokal"] if p not in seen]
 
 
 def _ai_one(s: dict, prov: str) -> dict | None:
@@ -2194,12 +2204,28 @@ def _strip_think(t: str) -> str:
 async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.8, external: bool = True,
                   timeout: float = 45.0, json_mode: bool = False) -> dict:
     """Antwort von der externen KI (Anbieter der Reihe nach), sonst vom lokalen Modell. Gibt {"text", "source"} zurueck."""
-    for conf in (_ai_confs() if external else []):
-        if not conf["model"]:
+    order = _ai_order_full(_secrets_load()) if external else ["lokal"]
+    ext = {c["provider"]: c for c in (_ai_confs() if external else []) if c["model"]}
+    tried = False
+    for prov in order:
+        if prov == "lokal":
+            if [p for p in order[order.index("lokal") + 1:] if p in ext]:  # lokal steht vor externen: zuerst lokal probieren
+                loc, tried = await _ai_local_once(messages, max_tokens, temperature, json_mode), True
+                if loc.get("text"):
+                    return loc
+            continue
+        conf = ext.get(prov)
+        if not conf:
             continue
         r = await _ai_call(conf, messages, max_tokens, temperature, timeout)
         if r is not None:
             return {"text": r, "source": "extern", "provider": conf["provider"], "model": conf["model"]}
+    if tried:
+        return {"text": "", "source": "", "error": "keine KI erreichbar"}
+    return await _ai_local_once(messages, max_tokens, temperature, json_mode)
+
+
+async def _ai_local_once(messages: list, max_tokens: int, temperature: float, json_mode: bool = False) -> dict:
     body = {"model": LOCAL_MODEL, "messages": messages, "stream": False,
             "options": {"temperature": temperature, "num_predict": max_tokens}, "think": False}
     if json_mode:
@@ -19828,10 +19854,10 @@ def _agent2_hold(raw: str) -> int:
 async def agent_events(convo: list, ctx: dict, stream: bool = True):
     """Werkzeug-Schleife. Liefert Ereignisse: delta (Text), status, tool, done (text, client, confirm), local (keine KI)."""
     steps = max(1, min(int(_as_settings()["steps"]), 12))
-    confs = [] if ctx.get("no_external") else [c for c in _ai_confs() if c["model"]]
+    ext = {} if ctx.get("no_external") else {c["provider"]: c for c in _ai_confs() if c["model"]}
     lc = _local_agent_conf()
-    if lc:
-        confs.append(lc)
+    confs = [lc if p == "lokal" else ext.get(p) for p in _ai_order_full(_secrets_load())]
+    confs = [c for c in confs if c]
     if not confs:
         yield {"t": "local"}
         return
@@ -39159,6 +39185,41 @@ def _fern_learn() -> None:
                  + ". Jedes Gerät kann jedes andere steuern (PC, Handy, Raspberry Pi).", "fakt", "Fernsteuerung", "fern:liste", "ok", unique_ref=True)
     except Exception as exc:  # noqa: BLE001
         print(f"Fernsteuerung lernen: {exc}", flush=True)
+
+
+# ---------------- KI-Reihenfolge (Einstellungen > Alle Geraete und per Sprache) ----------------
+_AI_ALIAS = {"claude": "anthropic", "anthropic": "anthropic", "gemini": "gemini", "google": "gemini", "chatgpt": "openai", "openai": "openai",
+             "gpt": "openai", "openrouter": "openrouter", "eigene": "custom", "eigen": "custom", "custom": "custom", "lokal": "lokal",
+             "lokale": "lokal", "lokales": "lokal", "qwen": "lokal", "ollama": "lokal", "server": "lokal"}
+
+
+def _ai_order_names(s: dict) -> list[dict]:
+    ext = {c["provider"] for c in _ai_confs() if c["model"]} if s is not None else set()
+    out = []
+    for p in _ai_order_full(s):
+        if p == "lokal":
+            out.append({"id": p, "name": f"Lokales Modell ({LOCAL_MODEL})", "bereit": bool(_local_agent_conf()) or bool(LOCAL_MODEL)})
+        else:
+            out.append({"id": p, "name": _PROV_NAMES.get(p, AI_PRESETS[p]["name"]), "bereit": p in ext})
+    return out
+
+
+@_tool("ki_reihenfolge", "Reihenfolge der KIs (Claude, Gemini, ChatGPT, OpenRouter, eigene, lokales Modell) ansehen oder ändern. "
+       "aktion = zeigen | setzen. reihenfolge = Namen mit Komma, z. B. 'claude, lokal, gemini' (fehlende kommen dahinter).",
+       {"aktion": ("text", True, "zeigen oder setzen"), "reihenfolge": ("text", False, "z. B. claude, lokal, gemini")}, "normal")
+async def _t_ki_reihenfolge(a, ctx):
+    s = _secrets_load()
+    if _pc_norm(a.get("aktion") or "zeigen").startswith("setz") or a.get("reihenfolge"):
+        want = []
+        for w in _re.split(r"[,;/]|\bdann\b|\bund\b", _norm_de(str(a.get("reihenfolge") or "")).lower()):
+            k = _AI_ALIAS.get(w.strip().split(" ")[0] if w.strip() else "")
+            if k and k not in want:
+                want.append(k)
+        if not want:
+            return {"fehler": "Keine KI erkannt. Möglich: Claude, Gemini, ChatGPT, OpenRouter, eigene, lokal."}
+        s["ai_order"] = ",".join(want + [p for p in _ai_order_full(s) if p not in want])
+        _secrets_save(s)
+    return {"reihenfolge": [f"{i + 1}. {x['name']}" + ("" if x["bereit"] else " (nicht eingerichtet)") for i, x in enumerate(_ai_order_names(s))]}
 
 
 # ---------------- Sprachmodell: auf Updates pruefen und aktualisieren ----------------
