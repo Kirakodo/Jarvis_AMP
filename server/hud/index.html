@@ -290,6 +290,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .cam-n { position: absolute; top: 4px; right: 5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-acc); font: 700 10px/16px var(--mono); }
   .cam-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   .cam-box canvas.vis-layer { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .gest-badge { position: absolute; right: 8px; bottom: 52px; z-index: 3; pointer-events: none; font: 600 12px var(--mono); color: var(--hi); background: rgba(var(--dk-rgb),.7); border: 1px solid rgba(var(--acc-rgb),.5); border-radius: 10px; padding: 5px 10px; transition: opacity .3s; }
+  .gest-badge.fire { border-color: var(--accent); box-shadow: 0 0 14px rgba(var(--acc-rgb),.55); }
+  .gest-list .row input { flex: 1; min-width: 0; }
   .cam-box.learning canvas.vis-layer { cursor: crosshair; }
   .cam-box:fullscreen { aspect-ratio: auto; border-radius: 0; border: none; }
   .cam-box:fullscreen video { object-fit: contain; }
@@ -2309,6 +2312,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-voice">Antworten vorlesen</label><input type="checkbox" class="switch" id="opt-voice"></div>
     <div class="row"><label for="opt-wake">Wachwort „Jarvis“ (Mikrofon hört dauerhaft, Erkennung lokal)</label><input type="checkbox" class="switch" id="opt-wake"></div>
     <div class="row"><label for="opt-autosend">Gesprochenes sofort senden</label><input type="checkbox" class="switch" id="opt-autosend"></div>
+    <div class="row" id="row-sttmodel" hidden><label for="opt-sttmodel">Spracherkennung: Genauigkeit</label><select id="opt-sttmodel"></select></div>
+    <p class="hint" id="stt-state" hidden></p>
     <button class="wide-btn" data-act="voice-lab"><svg class="i"><use href="#i-wave"/></svg> Stimme einstellen…</button>
     </section>
 
@@ -2357,6 +2362,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Standort</h3>
     <div class="row"><label for="opt-geo">Standort automatisch (GPS dieses Geräts)</label><input type="checkbox" class="switch" id="opt-geo"></div>
     <p class="hint">Ist er aus oder nicht erlaubt, nimmt Jarvis die Stadt unter Alle Geräte → Wetter.</p>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="kamera">
+    <h3>Kamera</h3>
+    <div class="row"><label for="opt-gestures">Handgesten erkennen (wenn die Kamera dieses Geräts läuft)</label><input type="checkbox" class="switch" id="opt-gestures"></div>
+    <p class="hint">Offene Hand = Stopp, Daumen hoch/runter = Rückfrage Ja/Nein, Zeigefinger hoch = Zuhören. Geste kurz halten. Eigene Befehle für jede Geste unter Alle Geräte → Handgesten oder per Sprache, z. B. „Wenn ich Victory zeige, mach das Licht an“. Die Erkennung läuft nur auf diesem Gerät, es geht kein Bild raus.</p>
     </section>
 
     <section class="set-sec" data-scope="dev" data-sec="updates">
@@ -2417,6 +2428,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-push-k-sonstiges">Melden: Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
     <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button></span></div>
     <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
+    </section>
+
+    <section class="set-sec" data-scope="all" data-sec="gesten">
+    <h3>Handgesten</h3>
+    <div class="gest-list" id="gest-list"><p class="hint">Lädt …</p></div>
+    <p class="hint">Leer = Standard. Der Text wird wie gesprochen an Jarvis geschickt, z. B. „Licht im Wohnzimmer an“ oder „Spiel meine Musik“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wetter">
@@ -16674,6 +16691,101 @@ const APPUPD = (() => {
   const uc = $("#btn-update-check"); if (uc) uc.addEventListener("click", () => check(true));
   return { check, voice };
 })();
+/* ================= Handgesten (MediaPipe Gesture Recognizer, läuft nur im Browser) =================
+   Geste ~0,7 s halten -> Aktion. Standard: offene Hand = Stopp, Daumen hoch/runter = Rückfrage Ja/Nein,
+   Zeigefinger hoch = Zuhören. Eigene Befehle (Text an Jarvis) je Geste liegen auf dem Server (/j/gesten). */
+const GEST = {
+  N: { Thumb_Up: "👍 Daumen hoch", Thumb_Down: "👎 Daumen runter", Open_Palm: "✋ Offene Hand", Closed_Fist: "✊ Faust",
+    Pointing_Up: "☝️ Zeigefinger hoch", Victory: "✌️ Victory", ILoveYou: "🤟 Rock-Hand" },
+  rec: null, loading: null, timer: 0, cur: "", since: 0, done: "", until: 0, cmds: {}, std: {}, names: {}, failed: 0,
+  video() { const v = document.getElementById("cam-video"); return v && !v.hidden && v.videoWidth && mediaKind !== "screen" ? v : null; },
+  async load() {
+    if (this.rec) return true;
+    if (!this.loading) this.loading = (async () => {
+      const mp = await import("/vision/mp/vision_bundle.mjs");
+      const fs = await mp.FilesetResolver.forVisionTasks("/vision/mp/wasm");
+      const opt = d => ({ baseOptions: { modelAssetPath: "/vision/mpm/gesture_recognizer.task", delegate: d }, runningMode: "VIDEO", numHands: 2 });
+      try { this.rec = await mp.GestureRecognizer.createFromOptions(fs, opt("GPU")); }
+      catch (e) { console.warn("[gesten] GPU geht nicht, nehme CPU", e); this.rec = await mp.GestureRecognizer.createFromOptions(fs, opt("CPU")); }
+    })().catch(e => { this.loading = null; throw e; });
+    try { await this.loading; return true; } catch (e) { console.warn("[gesten]", e); return false; }
+  },
+  async refresh() {
+    try { const j = await (await fetch("/j/gesten", { cache: "no-store" })).json(); this.cmds = j.befehle || {}; this.std = j.standard || {}; this.names = j.gesten || {}; this.renderSettings(); } catch {}
+  },
+  renderSettings() {
+    const box = document.getElementById("gest-list"); if (!box || !Object.keys(this.names).length) return;
+    box.innerHTML = Object.entries(this.names).map(([k, n]) => `<div class="row"><label for="opt-gest-${k}">${escapeHtml(this.N[k] || n)}</label>`
+      + `<input type="text" id="opt-gest-${k}" data-gest="${k}" maxlength="200" placeholder="${escapeHtml(this.std[k] || "nichts")}" value="${escapeHtml(this.cmds[k] || "")}"></div>`).join("");
+    box.querySelectorAll("input[data-gest]").forEach(el => el.onchange = async () => {
+      try { const x = await (await jpost("/j/gesten", { geste: el.dataset.gest, befehl: el.value.trim() })).json(); if (x.befehle) this.cmds = x.befehle; toast("Geste gespeichert"); }
+      catch { toast("Geste nicht gespeichert", "err"); }
+    });
+  },
+  badge(text, fire) {
+    const box = document.getElementById("cam-box"); if (!box) return;
+    let b = box.querySelector(".gest-badge");
+    if (!text) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement("div"); b.className = "gest-badge"; box.appendChild(b); }
+    b.textContent = text; b.classList.toggle("fire", !!fire);
+  },
+  start() { if (!this.timer && settings.gestures) this.tick(); },
+  stop() { clearTimeout(this.timer); this.timer = 0; this.cur = ""; this.badge(""); },
+  async tick() {
+    this.timer = 0;
+    if (!settings.gestures) return this.badge("");
+    const v = this.video();
+    if (v && !document.hidden) {
+      if (!this.rec && this.failed < 3 && !(await this.load())) { this.failed++; if (this.failed === 3) toast("Handgesten konnten nicht geladen werden"); }
+      if (this.rec) try { this.see(this.rec.recognizeForVideo(v, performance.now())); } catch (e) { console.warn("[gesten]", e); }
+    } else this.badge("");
+    this.timer = setTimeout(() => this.tick(), v && !document.hidden ? 150 : 1500);
+  },
+  see(r) {
+    let best = null;
+    for (const hand of r.gestures || []) { const g = hand[0]; if (g && g.categoryName !== "None" && g.score >= .65 && (!best || g.score > best.score)) best = g; }
+    const now = Date.now(), name = best ? best.categoryName : "";
+    if (name !== this.cur) { this.cur = name; this.since = now; if (!name) this.done = ""; }
+    if (!name) return this.badge("");
+    const held = now - this.since, ready = held >= 700 && name !== this.done && now > this.until;
+    this.badge(this.N[name] || name, false);
+    if (ready) { this.done = name; this.until = now + 2500; this.badge((this.N[name] || name) + " ✓", true); this.fire(name); }
+  },
+  fire(g) {
+    const cmd = (this.cmds[g] || "").trim(); sfx("confirm");
+    if (cmd) { toast(`${this.N[g] || g}: ${cmd}`); send(cmd); return; }
+    if (g === "Open_Palm") { if (isSpeaking() || abortCtl) { stopSpeaking(); if (abortCtl) CHATBG.stop(); toast("Gestoppt (Geste)"); } }
+    else if (g === "Thumb_Up" || g === "Thumb_Down") { if (CONFIRM.cur) CONFIRM.answer(g === "Thumb_Up"); }
+    else if (g === "Pointing_Up") { if (!(recorder && recorder.state === "recording")) toggleMic(); }
+  },
+};
+$("#opt-gestures").checked = !!settings.gestures;
+$("#opt-gestures").onchange = e => { settings.gestures = e.target.checked; saveSettings(); if (settings.gestures) { GEST.start(); if (!mediaStream) toast("Handgesten an. Sie wirken, sobald die Kamera dieses Geräts läuft."); } else GEST.stop(); };
+GEST.refresh(); GEST.start();
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "gesten") GEST.refresh(); }; }
+{ const _st = VISION.streamStarted.bind(VISION); VISION.streamStarted = function () { _st(); GEST.start(); }; }
+
+/* ================= Spracherkennung: Genauigkeit (faster-whisper-Modell des HUDs, an das dieses Gerät spricht) ================= */
+const STTM = {
+  async load(sel) {
+    try {
+      const j = await (await fetch("/stt/model", { cache: "no-store" })).json(); const s = $("#opt-sttmodel");
+      if (!s || !j.models) return;
+      if (!s.options.length) s.innerHTML = j.models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
+      if (!sel) s.value = j.loading || j.wanted || j.model; $("#row-sttmodel").hidden = false;
+      const h = $("#stt-state"), st = j.loading ? `Lädt ${j.loading} … (bis dahin erkennt ${j.model} weiter)` : j.error ? "Fehler: " + j.error : "";
+      h.hidden = !st; h.textContent = st;
+      if (j.loading) setTimeout(() => this.load(), 5000); else if (this.wasLoading) toast("Spracherkennung nutzt jetzt " + j.model);
+      this.wasLoading = !!j.loading;
+    } catch {}
+  },
+};
+$("#opt-sttmodel").onchange = async e => {
+  try { const r = await jpost("/stt/model", { model: e.target.value }); if (!r.ok) throw 0; toast("Spracherkennung wird umgestellt …"); STTM.load(true); }
+  catch { toast("Spracherkennung konnte nicht umgestellt werden", "err"); }
+};
+STTM.load();
+
 /* Werkzeug app_update (per Sprache) -> hier in der App ausführen */
 { const _cl2 = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl2(c); if (c && c.app_update) APPUPD.voice(c.app_update); }; }
 /* ================= Einstellungen aufgeräumt =================

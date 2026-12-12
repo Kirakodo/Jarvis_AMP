@@ -198,6 +198,30 @@ andocken und maximieren. Oben im Fenster (Maus drüber):
 Einzelne Kamera im Fenster: **+ Fenster** in der Kachel oder „Zeig mir die Kamera Garten“. Alle Fenster teilen sich die
 Erkennung (immer eine Auswertung zur Zeit), bei vielen Kameras also „Sparsam“ wählen.
 
+## Handgesten vor der Kamera
+
+Jarvis erkennt Handgesten, wenn die Kamera des Geräts läuft (Google MediaPipe, Apache 2.0, läuft nur im Browser, es
+geht kein Bild raus). Anschalten: **Einstellungen → Dieses Gerät → Kamera → Handgesten erkennen**, oder per Sprache
+„Schalte Handgesten an“. Geste etwa eine knappe Sekunde halten.
+
+| Geste | Standard |
+|---|---|
+| ✋ Offene Hand | Stopp (Jarvis hört auf zu sprechen) |
+| 👍 / 👎 Daumen hoch/runter | offene Rückfrage mit Ja/Nein beantworten |
+| ☝️ Zeigefinger hoch | Zuhören (wie Mikrofon-Knopf) |
+| ✊ Faust, ✌️ Victory, 🤟 Rock-Hand | frei belegbar |
+
+Eigene Befehle: **Einstellungen → Alle Geräte → Handgesten** (Text, den Jarvis dann ausführt) oder per Sprache:
+„Wenn ich Victory zeige, mach das Licht im Wohnzimmer an“. Bibliothek und Modell (ca. 23 MB) lädt das HUD beim
+ersten Mal und behält sie.
+
+## Spracherkennung genauer machen
+
+**Einstellungen → Stimme und Mikrofon → Spracherkennung: Genauigkeit**: base (schnell, Standard), small, medium oder
+large-v3-turbo (am genauesten, braucht einen kräftigen Rechner). Das neue Modell lädt im Hintergrund, bis es fertig
+ist, erkennt das alte weiter. Gilt für das HUD, an das das Gerät spricht (am PC der PC, am Handy der Server).
+Per Sprache: „Stell die Spracherkennung auf genauer“.
+
 ## 3D-Scan (Objekt fotografieren, 3D-Modell für den Drucker)
 
 Knopf **3D-Scan** oben im HUD bzw. am Handy unter **Mehr**, oder sag „Scanne dieses Objekt“ (startet gleich die Kamera).

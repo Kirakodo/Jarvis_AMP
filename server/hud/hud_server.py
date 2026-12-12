@@ -1020,12 +1020,88 @@ _stt_lock = threading.Lock()
 STT_PROMPT = "Jarvis, wie spät ist es? Jarvis, öffne bitte den Kalender. Hallo Jarvis."
 
 
+# Genauigkeit der Spracherkennung (faster-whisper-Modell), je HUD einstellbar (Einstellungen > Stimme, oder per Sprache).
+# Das neue Modell laedt im Hintergrund, bis es fertig ist, erkennt das bisherige weiter.
+STT_MODELS = {
+    "base": "Schnell (base, ca. 150 MB)",
+    "small": "Genauer (small, ca. 500 MB)",
+    "medium": "Sehr genau (medium, ca. 1,5 GB, langsamer)",
+    "large-v3-turbo": "Am genauesten (large-v3-turbo, ca. 1,6 GB, braucht einen kräftigen Rechner)",
+}
+STT_MODEL_FILE = DATA_DIR / "stt_model.txt"
+_stt_state = {"name": "", "loading": "", "error": ""}
+
+
+def _stt_wanted() -> str:
+    try:
+        n = STT_MODEL_FILE.read_text(encoding="utf-8").strip()
+        if n in STT_MODELS:
+            return n
+    except OSError:
+        pass
+    return os.environ.get("JARVIS_STT_MODEL", "base")
+
+
+def _stt_load(name: str):
+    from faster_whisper import WhisperModel
+    return WhisperModel(name, device="cpu", compute_type="int8")
+
+
 def _stt_get():
     global _stt_model
     if _stt_model is None:
-        from faster_whisper import WhisperModel
-        _stt_model = WhisperModel(os.environ.get("JARVIS_STT_MODEL", "base"), device="cpu", compute_type="int8")
+        name = _stt_wanted()
+        try:
+            _stt_model = _stt_load(name)
+        except Exception:
+            if name == "base":
+                raise
+            name = "base"   # z. B. altes faster-whisper ohne large-v3-turbo
+            _stt_model = _stt_load(name)
+        _stt_state["name"] = name
     return _stt_model
+
+
+def _stt_switch(name: str) -> None:
+    """Laedt ein anderes Erkennungs-Modell im Hintergrund und tauscht es danach aus."""
+    global _stt_model
+    _stt_state.update(loading=name, error="")
+    try:
+        m = _stt_load(name)
+    except Exception as exc:  # noqa: BLE001
+        _stt_state.update(loading="", error=f"{name}: {type(exc).__name__}: {str(exc)[:200]}")
+        print(f"[stt] Modell {name} nicht geladen: {exc}", flush=True)
+        return
+    with _stt_lock:
+        _stt_model = m
+    _stt_state.update(name=name, loading="")
+    print(f"[stt] Spracherkennung nutzt jetzt {name}", flush=True)
+
+
+def _stt_info() -> dict:
+    return {"model": _stt_state["name"] or "(noch nicht geladen)", "wanted": _stt_wanted(), "loading": _stt_state["loading"],
+            "error": _stt_state["error"], "models": [{"id": k, "name": v} for k, v in STT_MODELS.items()]}
+
+
+@app.get("/stt/model")
+async def stt_model_get():
+    return JSONResponse(_stt_info(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/stt/model")
+async def stt_model_set(request: Request):
+    """{"model": "small"} stellt die Spracherkennung dieses HUDs um (laedt im Hintergrund)."""
+    try:
+        name = str((await request.json()).get("model", "")).strip()
+    except Exception:  # noqa: BLE001
+        name = ""
+    if name not in STT_MODELS:
+        return JSONResponse({"detail": "Unbekanntes Modell", **_stt_info()}, status_code=400)
+    STT_MODEL_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STT_MODEL_FILE.write_text(name, encoding="utf-8")
+    if name != _stt_state["name"] and name != _stt_state["loading"]:
+        threading.Thread(target=_stt_switch, args=(name,), daemon=True).start()
+    return JSONResponse(_stt_info())
 
 
 def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
@@ -12772,6 +12848,103 @@ async def vision_model(rel: str) -> Response:
     return FileResponse(path, media_type=mt, headers={"Cache-Control": "max-age=604800"})
 
 
+# ---------------- Handgesten (MediaPipe Gesture Recognizer, Apache 2.0) ----------------
+# Erkennt im Browser 7 Gesten (Daumen hoch/runter, offene Hand, Faust, Zeigefinger hoch, Victory, Rock-Hand).
+# Bibliothek (npm @mediapipe/tasks-vision) und Modell (Google-Speicher) laedt das HUD einmal und legt sie unter
+# DATA_DIR/vision ab. Welche Geste was tut (Befehle) liegt auf dem Server (kv gesten), gilt fuer alle Geraete.
+MP_VER = "1.4.0"
+MP_FILES = {"vision_bundle.mjs": "text/javascript", "wasm/vision_wasm_internal.js": "text/javascript",
+            "wasm/vision_wasm_internal.wasm": "application/wasm"}
+MP_GESTURE_MODEL = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task"
+GESTEN = {"Thumb_Up": "Daumen hoch", "Thumb_Down": "Daumen runter", "Open_Palm": "Offene Hand", "Closed_Fist": "Faust",
+          "Pointing_Up": "Zeigefinger hoch", "Victory": "Victory (Peace)", "ILoveYou": "Rock-Hand (I love you)"}
+GESTEN_STANDARD = {"Open_Palm": "Stopp (Jarvis hört auf zu sprechen)", "Thumb_Up": "Rückfrage mit Ja beantworten",
+                   "Thumb_Down": "Rückfrage mit Nein beantworten", "Pointing_Up": "Zuhören (wie Mikrofon-Knopf)"}
+
+
+@app.get("/vision/mp/{rel:path}")
+async def vision_mp(rel: str) -> Response:
+    if rel not in MP_FILES:
+        return Response("Nicht gefunden", status_code=404)
+
+    async def fetch() -> bytes:
+        url = f"https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-{MP_VER}.tgz"
+        async with httpx.AsyncClient(timeout=300.0, follow_redirects=True) as c:
+            r = await c.get(url)
+            r.raise_for_status()
+        with _tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as t:
+            f = t.extractfile("package/" + rel)
+            if f is None:
+                raise RuntimeError("Datei fehlt im Paket")
+            return f.read()
+
+    path = await _vision_cached(f"mp/{MP_VER}/{rel}", fetch)
+    if not path:
+        return Response("Gesten-Bibliothek konnte nicht geladen werden", status_code=502)
+    return FileResponse(path, media_type=MP_FILES[rel], headers={"Cache-Control": "max-age=604800"})
+
+
+@app.get("/vision/mpm/gesture_recognizer.task")
+async def vision_mp_model() -> Response:
+    async def fetch() -> bytes:
+        async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as c:
+            r = await c.get(MP_GESTURE_MODEL)
+            r.raise_for_status()
+            return r.content
+
+    path = await _vision_cached("mpm/gesture_recognizer.task", fetch)
+    if not path:
+        return Response("Gesten-Modell konnte nicht geladen werden", status_code=502)
+    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "max-age=604800"})
+
+
+def _gesten_cmds() -> dict:
+    d = _kv_get("gesten", {}) or {}
+    return {k: str(v)[:200] for k, v in d.items() if k in GESTEN and str(v).strip()}
+
+
+def _gesten_find(name: str) -> str:
+    t = _pc_norm(name or "")
+    if not t:
+        return ""
+    for k, n in GESTEN.items():
+        if t == _pc_norm(k) or t == _pc_norm(n) or _pc_norm(n).startswith(t):
+            return k
+    words = {"daumen hoch": "Thumb_Up", "like": "Thumb_Up", "daumen runter": "Thumb_Down", "hand": "Open_Palm", "offene": "Open_Palm",
+             "faust": "Closed_Fist", "zeigefinger": "Pointing_Up", "finger": "Pointing_Up", "peace": "Victory", "victory": "Victory",
+             "rock": "ILoveYou", "love": "ILoveYou"}
+    for w, k in words.items():
+        if w in t:
+            return k
+    return ""
+
+
+@app.get("/j/gesten")
+async def gesten_get():
+    return JSONResponse({"gesten": GESTEN, "standard": GESTEN_STANDARD, "befehle": _gesten_cmds()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/gesten")
+async def gesten_set(request: Request):
+    """{"geste": "Victory", "befehl": "Licht im Wohnzimmer an"}; leerer Befehl = wieder Standard/keiner."""
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    k = _gesten_find(str(body.get("geste", "")))
+    if not k:
+        return JSONResponse({"detail": "Diese Geste kenne ich nicht"}, status_code=400)
+    d = _gesten_cmds()
+    cmd = str(body.get("befehl", "")).strip()[:200]
+    if cmd:
+        d[k] = cmd
+    else:
+        d.pop(k, None)
+    _kv_set("gesten", d)
+    emit("gesten", {})
+    return JSONResponse({"ok": True, "gesten": GESTEN, "standard": GESTEN_STANDARD, "befehle": d})
+
+
 # ---------------- Externe Kameras (RTSP, Bild-/MJPEG-Adresse, Home Assistant) ----------------
 # Liste liegt auf dem Server (kv cams). Bilder holt das HUD, das die Kamera erreicht:
 # RTSP/HTTP-Kameras im Heimnetz holt das PC-HUD selbst (/cams/{id}/snap), Home-Assistant-Kameras der Server (/j/cams/{id}/snap).
@@ -19020,6 +19193,40 @@ async def _t_server_update(a, ctx):
             "möglich": info["supported"], "zustand": info["state"] or "bereit", "grund": info["why"], "zuletzt": info["last"],
             "bausteine": {x.get("name"): x.get("version") for x in b.get("bausteine", [])} or "unbekannt (erst nach dem nächsten Update)",
             "beim_letzten_update_neu": b.get("neu") or []}
+
+
+@_tool("handgesten", "Handgesten vor der Kamera dieses Geräts: an-/ausschalten, Befehle auf Gesten legen oder anzeigen. "
+       "Gesten: Daumen hoch, Daumen runter, offene Hand, Faust, Zeigefinger hoch, Victory, Rock-Hand. "
+       "Standard: offene Hand = Stopp, Daumen hoch/runter = Rückfrage Ja/Nein, Zeigefinger hoch = Zuhören. "
+       "aktion = status | an | aus | zuweisen | entfernen; bei zuweisen: geste + befehl (Satz, den Jarvis dann ausführt, "
+       "z. B. 'Licht im Wohnzimmer an').",
+       {"aktion": ("text", True, "status, an, aus, zuweisen oder entfernen"), "geste": ("text", False, "z. B. Victory, Faust"),
+        "befehl": ("text", False, "was Jarvis bei der Geste tun soll")}, "normal")
+async def _t_handgesten(a, ctx):
+    act = _pc_norm(a.get("aktion") or "status")
+    if act in ("an", "ein", "einschalten", "aktivieren", "aus", "ausschalten", "deaktivieren"):
+        on = act in ("an", "ein", "einschalten", "aktivieren")
+        return {"ok": True, "handgesten": "an" if on else "aus",
+                "hinweis": "Gilt für dieses Gerät, wenn seine Kamera läuft." if on else "",
+                "_client": {"set": [{"k": "el:opt-gestures", "v": on}]}}
+    if act in ("zuweisen", "setzen", "belegen", "entfernen", "loeschen", "löschen", "zuruecksetzen", "zurücksetzen"):
+        k = _gesten_find(a.get("geste", ""))
+        if not k:
+            return {"fehler": "Welche Geste? Möglich: " + ", ".join(GESTEN.values())}
+        d = _gesten_cmds()
+        cmd = "" if act not in ("zuweisen", "setzen", "belegen") else str(a.get("befehl") or "").strip()[:200]
+        if act in ("zuweisen", "setzen", "belegen") and not cmd:
+            return {"fehler": "Was soll Jarvis bei dieser Geste tun? (befehl fehlt)"}
+        if cmd:
+            d[k] = cmd
+        else:
+            d.pop(k, None)
+        _kv_set("gesten", d)
+        emit("gesten", {})
+        return {"ok": True, "geste": GESTEN[k], "befehl": cmd or GESTEN_STANDARD.get(k, "keiner")}
+    d = _gesten_cmds()
+    return {"gesten": {n: d.get(k) or GESTEN_STANDARD.get(k, "nichts") for k, n in GESTEN.items()},
+            "hinweis": "Anschalten unter Einstellungen > Kamera oder per Sprache: 'Schalte Handgesten an'."}
 
 
 @_tool("app_update", "Update der Jarvis-Handy-App (Android): neueste Version nennen, das Update direkt in der App laden und "
