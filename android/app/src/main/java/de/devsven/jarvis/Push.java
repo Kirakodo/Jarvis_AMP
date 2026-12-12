@@ -43,7 +43,7 @@ final class Push {
             {"antwort", "Fertige Antworten", NotificationManager.IMPORTANCE_DEFAULT},
             {"einkauf", "Einkauf", NotificationManager.IMPORTANCE_DEFAULT},
             {"update", "Updates", NotificationManager.IMPORTANCE_DEFAULT},
-            {"claude", "Claude-Kosten", NotificationManager.IMPORTANCE_DEFAULT},
+            {"claude", "Claude (Kosten und Aufträge)", NotificationManager.IMPORTANCE_HIGH},
             {"sonstiges", "Sonstiges", NotificationManager.IMPORTANCE_DEFAULT},
             {"test", "Test", NotificationManager.IMPORTANCE_HIGH},
             {"leise", "Ruhezeit (lautlos)", NotificationManager.IMPORTANCE_LOW},

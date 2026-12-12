@@ -1363,12 +1363,20 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   wieder Open-Meteo. Die Wetter-Kachel zeigt dann zusätzlich die Regen-Balken für 2 Stunden, Tageswerte, die DWD-Station
   und das Radar vom WeatherNow-Server (DWD, 1 km, mit Vorhersage; braucht WeatherNow-Server ab 1.4.0, sonst RainViewer). Einrichten geht auch ohne Fenster: Adresse und Token in den Chat schreiben
   („WeatherNow https://…:8780 Token wn_…“).
-- **Claude-Kosten (Admin-Key):** Admin-Key aus der Claude Console (platform.claude.com → Settings → Admin keys,
+- **Claude (Admin-Key):** Admin-Key aus der Claude Console (platform.claude.com → Settings → Admin keys,
   beginnt mit `sk-ant-admin`), dazu Monats- und Tagesgrenze in US-Dollar. Jarvis prüft stündlich die API-Kosten und
   schickt einen Push bei 80 % und 100 % der Monatsgrenze und wenn ein Tag über der Tagesgrenze liegt (Art
   „Claude-Kosten“ in den Benachrichtigungen). Ohne Fenster: Key in den Chat schicken, „Was hat Claude diesen Monat
   gekostet?“, „Setze die Claude-Grenze auf 50 Dollar“, „Setze die tägliche Claude-Grenze auf 5 Dollar“. Nur API-Kosten
   der Claude Console; ein claude.ai-Abo zeigt Anthropic darüber nicht. Die Zahlen kommen mit 4 bis 24 Stunden Verzögerung.
+- **Claude-Aufträge:** Claude (Anthropic Managed Agents) erledigt Aufträge selbstständig in einem eigenen Container:
+  recherchieren, Code schreiben, Dateien erstellen, an einem GitHub-Repository arbeiten. Nutzt den Claude-Schlüssel aus
+  „Externe KI“ (normaler API-Key, nicht der Admin-Key). Jeder Auftrag hat eine feste Kostengrenze (Standard 5 $).
+  Braucht Claude eine Freigabe für einen Schritt, hat eine Rückfrage oder ist fertig, kommt ein Push mit Knöpfen
+  (Erlauben, Ablehnen, Ansehen). Per Sprache: „Gib Claude den Auftrag: …“, „Lass Claude im Repo besitzer/name …“,
+  „Was macht Claude?“, „Antworte Claude: …“, „Erlaube Claude das“, „Stopp Claude“, „Erhöhe die Grenze für den
+  Claude-Auftrag auf 10 Dollar“, „Zeig mir die Claude-Aufträge“ (Fenster mit Verlauf, Freigaben und Dateien).
+  Fertige Ergebnisse landen im Gehirn. Internet-Suche für Claude ist standardmäßig aus (Schalter in den Verbindungen).
 
 ## Funktionen im HUD
 

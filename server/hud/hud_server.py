@@ -43271,13 +43271,13 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # Claude-Kosten: Jarvis liest die API-Kosten der Claude Console (Anthropic Admin API, Usage and Cost Analytics)
 # und warnt per Push, wenn eine Tages- oder Monatsgrenze erreicht ist. Braucht einen Admin-Key (sk-ant-admin…),
 # den nur Konten der Claude Console (platform.claude.com) haben. Ein claude.ai-Abo (Pro/Max) ist darüber
-# nicht abrufbar. Eingerichtet unter Einstellungen → Verbindungen → Claude-Kosten oder per Chat (Key schicken).
+# nicht abrufbar. Eingerichtet unter Einstellungen → Verbindungen → Claude (Admin-Key) oder per Chat (Key schicken).
 # Daten kommen bei Anthropic mit 4 bis 24 Stunden Verzögerung an.
 # =====================================================================
 import calendar
 SECRET_FIELDS |= {"claude_admin_key"}
 PLAIN_FIELDS |= {"claude_limit_day", "claude_limit_month", "claude_watch", "push_k_claude"}
-PUSH_KINDS["claude"] = "Claude-Kosten (API-Grenzen)"
+PUSH_KINDS["claude"] = "Claude (Kosten und Aufträge)"
 _CL_API = "https://api.anthropic.com/v1/organizations"
 _CL_HDR = {"anthropic-version": "2026-10-21", "anthropic-beta": "analytics-usage-cost-2026-08-24",
            "user-agent": "Jarvis-HUD/1.0"}
@@ -43348,8 +43348,8 @@ async def claude_costs(force: bool = False) -> dict:
     """Kosten heute, gestern, letzte 7 Tage und dieser Monat (UTC), in Cent, plus Aufteilung nach Modell."""
     key = _cl_key()
     if not key:
-        raise ClaudeCostError("Claude-Kosten sind nicht eingerichtet. Trag den Admin-Key unter Einstellungen → "
-                              "Verbindungen → Claude-Kosten ein oder schick ihn mir in den Chat.")
+        raise ClaudeCostError("Der Claude-Admin-Key ist nicht eingerichtet. Trag den Admin-Key unter Einstellungen → "
+                              "Verbindungen → Claude (Admin-Key) ein oder schick ihn mir in den Chat.")
     if not force and _cl_cache["data"] and time.time() - _cl_cache["t"] < 600:
         return _cl_cache["data"]
     now = time.time()
@@ -43544,7 +43544,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Claude-Kosten per 
             _secrets_save(s)
             _cl_cache.update(t=0.0, data=None)
             r = await claude_test()
-            msg = ("Claude-Kosten sind eingerichtet. " + r["msg"] + " Sag z. B. „Setze die Claude-Grenze auf 50 Dollar“, "
+            msg = ("Der Claude-Admin-Key ist eingerichtet. " + r["msg"] + " Sag z. B. „Setze die Claude-Grenze auf 50 Dollar“, "
                    "dann warne ich dich per Push.") if r["ok"] else ("Schlüssel gespeichert, aber: " + r["msg"])
             return {"handled": True, "say": msg, "display": msg}
         if len(t) < 160:
@@ -43573,6 +43573,757 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Claude-Kosten per 
 
 
 # GET-Seiten der Claude-Kosten vor die Weltblick-Auffangseite einsortieren (sonst 404)
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+
+# =====================================================================
+# Claude-Aufträge: Jarvis gibt Claude (Anthropic Managed Agents) Aufträge, zeigt Fortschritt, Rückfragen und
+# Ergebnisse im Jarvis-Fenster und meldet per Push, wenn Claude dich braucht (Freigabe, Rückfrage, fertig).
+# Nutzt den Anthropic-API-Schlüssel aus Einstellungen → Verbindungen → Externe KI (Claude). Claude arbeitet in einem
+# eigenen Container bei Anthropic (Befehle, Dateien, Code), auf Wunsch mit einem GitHub-Repository.
+# Jeder Auftrag hat eine feste Kostengrenze (Standard 5 $). Kosten laufen über die API-Abrechnung.
+# Das Agent-Objekt und die Umgebung legt Jarvis einmal an und merkt sich die IDs (kv claude_ma).
+# =====================================================================
+_MA_API = "https://api.anthropic.com/v1"
+_MA_HDR = {"anthropic-version": "2026-10-21", "anthropic-beta": "managed-agents-2026-04-01", "content-type": "application/json",
+           "user-agent": "Jarvis-HUD/1.0"}
+_MA_MODEL = "claude-opus-5-5"
+_MA_SYS = ("Du arbeitest im Auftrag von Sven, der dich über seinen Assistenten Jarvis steuert. Antworte immer auf Deutsch, "
+           "kurz und klar. Lege fertige Ergebnisse (Dokumente, Bilder, Code-Dateien) in /mnt/session/outputs/ ab, damit "
+           "Sven sie in Jarvis öffnen kann. Ist ein GitHub-Repository eingebunden, liegt es unter /workspace/repo. "
+           "Wenn dir etwas Wichtiges fehlt oder eine Entscheidung bei Sven liegt, stelle genau eine klare Rückfrage am Ende "
+           "deiner Nachricht und warte auf die Antwort. Am Ende einer Aufgabe: eine kurze Zusammenfassung, was du getan hast.")
+PLAIN_FIELDS |= {"claude_job_budget", "claude_job_web", "claude_job_push"}
+PUSH_KINDS["claude"] = "Claude (Kosten und Aufträge)"
+_MA_TERM = ("terminated",)
+_cj_ev_cache: dict = {}  # sid -> (t, events)
+_cj_lock = asyncio.Lock()
+CLAUDE_JOB_POLL = 15
+
+
+class ClaudeJobError(RuntimeError):
+    pass
+
+
+def _cj_key(s: dict | None = None) -> str:
+    s = s if s is not None else _secrets_load()
+    return str(s.get("ai_anthropic_key") or "").strip()
+
+
+async def _ma(method: str, path: str, body: dict | None = None, params: list | dict | None = None, key: str = "",
+              raw: bool = False):
+    key = key or _cj_key()
+    if not key:
+        raise ClaudeJobError("Für Claude-Aufträge brauche ich den Anthropic-API-Schlüssel (Einstellungen → Verbindungen → "
+                             "Externe KI → Claude). Den Schlüssel gibt es auf platform.claude.com unter API keys.")
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as c:
+        r = await asyncio.wait_for(c.request(method, f"{_MA_API}/{path}", json=body, params=params,
+                                             headers=dict(_MA_HDR, **{"x-api-key": key})), timeout=90)
+    if raw:
+        return r
+    if r.status_code in (401, 403):
+        raise ClaudeJobError("Anthropic lehnt den API-Schlüssel ab (HTTP %d)." % r.status_code)
+    if r.status_code >= 400:
+        try:
+            err = r.json().get("error") or {}
+        except Exception:  # noqa: BLE001
+            err = {"message": r.text}
+        e = ClaudeJobError(f"Anthropic meldet HTTP {r.status_code}: {str(err.get('message') or '')[:240]}")
+        e.code = (err.get("details") or {}).get("error_code") or ""  # type: ignore[attr-defined]
+        e.status = r.status_code  # type: ignore[attr-defined]
+        raise e
+    return r.json() if r.content else {}
+
+
+async def _cj_setup() -> dict:
+    """Agent und Umgebung einmal anlegen, IDs merken. Wird bei jedem Auftrag geprüft (billig, aus kv)."""
+    async with _cj_lock:
+        st = _kv_get("claude_ma", {}) or {}
+        if st.get("agent") and st.get("env") and st.get("cfg") == 1:
+            return st
+        if not st.get("env"):
+            env = await _ma("POST", "environments", {
+                "name": "jarvis-claude-auftraege",
+                "config": {"type": "cloud", "networking": {"type": "limited", "allow_package_managers": True,
+                                                           "allow_mcp_servers": True,
+                                                           "allowed_hosts": ["github.com", "api.github.com", "codeload.github.com",
+                                                                             "raw.githubusercontent.com", "objects.githubusercontent.com"]}}})
+            st["env"] = env["id"]
+            _kv_set("claude_ma", st)
+        agent_body = {"name": "Jarvis Claude-Aufträge", "model": _MA_MODEL, "system": _MA_SYS, "tools": _cj_tools(False)}
+        if st.get("agent"):
+            a = await _ma("POST", f"agents/{st['agent']}", agent_body)
+        else:
+            a = await _ma("POST", "agents", agent_body)
+        st.update(agent=a["id"], version=a.get("version"), cfg=1)
+        _kv_set("claude_ma", st)
+        return st
+
+
+def _cj_tools(web: bool) -> list:
+    return [{"type": "agent_toolset_20260401", "default_config": {"permission_policy": {"type": "auto"}},
+             "configs": [{"name": "web_fetch", "enabled": web}, {"name": "web_search", "enabled": web}]}]
+
+
+def _cj_jobs() -> dict:
+    return _kv_get("claude_jobs", {}) or {}
+
+
+def _cj_save(jobs: dict) -> None:
+    _kv_set("claude_jobs", jobs)
+
+
+def _cj_find(ref: str = "") -> tuple[str, dict] | tuple[None, None]:
+    """Auftrag finden: ID, Nummer (1 = neuester), Teil des Titels; leer = neuester offener."""
+    jobs = _cj_jobs()
+    order = sorted(jobs.items(), key=lambda x: -x[1].get("ts", 0))
+    ref = str(ref or "").strip()
+    if not order:
+        return None, None
+    if not ref:
+        for sid, j in order:
+            if j.get("status") != "beendet":
+                return sid, j
+        return order[0]
+    if ref in jobs:
+        return ref, jobs[ref]
+    if ref.isdigit() and 1 <= int(ref) <= len(order):
+        return order[int(ref) - 1]
+    low = ref.lower()
+    for sid, j in order:
+        if low in (j.get("titel") or "").lower() or low in (j.get("auftrag") or "").lower():
+            return sid, j
+    return None, None
+
+
+def _cj_title(text: str) -> str:
+    t = _re.sub(r"\s+", " ", text).strip()
+    return (t[:60] + "…") if len(t) > 61 else t
+
+
+async def claude_job_start(auftrag: str, repo: str = "", titel: str = "", dev: str = "") -> dict:
+    auftrag = str(auftrag or "").strip()
+    if len(auftrag) < 3:
+        raise ClaudeJobError("Was soll Claude tun? Sag mir den Auftrag.")
+    s = _secrets_load()
+    st = await _cj_setup()
+    budget = _cl_num(s.get("claude_job_budget")) or 5.0
+    web = _flag(s, "claude_job_web", False)
+    body: dict = {"agent": ({"type": "agent_with_overrides", "id": st["agent"], "tools": _cj_tools(True)} if web
+                            else {"type": "agent", "id": st["agent"]}),
+                  "environment_id": st["env"], "title": titel or _cj_title(auftrag),
+                  "async_tools": {"type": "enabled"},
+                  "budget": {"type": "limit", "max_list_cost": {"amount": str(int(round(budget * 100))), "currency": "USD"}}}
+    repo = str(repo or "").strip().removeprefix("https://github.com/").strip("/")
+    if repo:
+        if not _re.match(r"^[\w.-]+/[\w.-]+$", repo):
+            raise ClaudeJobError("Repository bitte als besitzer/name angeben, z. B. Kirakodo/Jarvis_AMP.")
+        tok = s.get("github_token")
+        if not tok:
+            raise ClaudeJobError("Für ein Repository brauche ich das GitHub-Token (Einstellungen → Verbindungen → GitHub).")
+        body["resources"] = [{"type": "github_repository", "url": f"https://github.com/{repo}", "mount_path": "/workspace/repo",
+                              "authorization_token": tok}]
+    try:
+        sess = await _ma("POST", "sessions", body)
+    except ClaudeJobError as exc:
+        if getattr(exc, "code", "") != "async_tools_unsupported":
+            raise
+        body.pop("async_tools")
+        sess = await _ma("POST", "sessions", body)
+    sid = sess["id"]
+    await _ma("POST", f"sessions/{sid}/events", {"events": [{"type": "user.message", "content": [{"type": "text", "text": auftrag}]}]})
+    jobs = _cj_jobs()
+    jobs[sid] = {"titel": body["title"], "auftrag": auftrag, "ts": time.time(), "status": "läuft", "repo": repo,
+                 "budget": budget, "web": web, "dev": dev, "gemeldet": [], "letzte": ""}
+    _cj_save(jobs)
+    _cj_wake.set()
+    event(f"Claude-Auftrag gestartet: {body['title']}")
+    return {"id": sid, "titel": body["title"], "budget": budget}
+
+
+async def _cj_events(sid: str, max_age: float = 4.0) -> list:
+    c = _cj_ev_cache.get(sid)
+    if c and time.time() - c[0] < max_age:
+        return c[1]
+    out, page = [], None
+    for _ in range(30):
+        p = {"limit": 1000, **({"page": page} if page else {})}
+        j = await _ma("GET", f"sessions/{sid}/events", params=p)
+        out += j.get("data") or []
+        page = j.get("next_page")
+        if not page:
+            break
+    _cj_ev_cache[sid] = (time.time(), out)
+    return out
+
+
+def _cj_text(ev: dict) -> str:
+    return "\n".join(b.get("text", "") for b in (ev.get("content") or []) if isinstance(b, dict) and b.get("type") == "text").strip()
+
+
+def _cj_tool_desc(ev: dict) -> str:
+    name = ev.get("name") or ev.get("tool_name") or "Werkzeug"
+    inp = ev.get("input") or {}
+    if isinstance(inp, dict):
+        det = inp.get("command") or inp.get("path") or inp.get("file_path") or inp.get("url") or inp.get("query") or ""
+        if not det and inp:
+            det = _json.dumps(inp, ensure_ascii=False)
+    else:
+        det = str(inp)
+    return f"{name}: {str(det)[:300]}".strip()
+
+
+def _cj_digest(events: list) -> dict:
+    """Ereignisse in eine lesbare Verlaufsliste + offene Freigaben + Zustand verwandeln."""
+    items, asks, answered = [], {}, set()
+    status, stop, cost = "läuft", "", None
+    for ev in events:
+        t = ev.get("type", "")
+        if t == "user.message":
+            items.append({"wer": "du", "text": _cj_text(ev), "t": ev.get("processed_at")})
+        elif t == "agent.message":
+            txt = _cj_text(ev)
+            if txt:
+                items.append({"wer": "claude", "text": txt, "t": ev.get("processed_at")})
+        elif t in ("agent.tool_use", "agent.mcp_tool_use", "agent.custom_tool_use"):
+            items.append({"wer": "werkzeug", "text": _cj_tool_desc(ev), "t": ev.get("processed_at")})
+            if ev.get("evaluated_permission") == "ask":
+                asks[ev["id"]] = _cj_tool_desc(ev)
+        elif t == "user.tool_confirmation":
+            answered.add(ev.get("tool_use_id"))
+            items.append({"wer": "du", "text": "Freigabe: " + ("erlaubt" if ev.get("result") == "allow" else "abgelehnt"),
+                          "t": ev.get("processed_at")})
+        elif t == "session.status_running":
+            status, stop = "läuft", ""
+        elif t == "session.status_idle":
+            sr = ev.get("stop_reason") or {}
+            stop = sr.get("type", "")
+            status = {"requires_action": "wartet", "budget_reached": "Grenze erreicht"}.get(stop, "fertig")
+        elif t == "session.status_terminated":
+            status = "beendet"
+        elif t == "session.error":
+            items.append({"wer": "fehler", "text": str((ev.get("error") or {}).get("message") or ev.get("message") or "Fehler")[:300],
+                          "t": ev.get("processed_at")})
+        elif t == "session.usage":
+            lc = ev.get("list_cost") or (ev.get("usage") or {}).get("list_cost")
+            if isinstance(lc, dict):
+                cost = _cl_num(lc.get("amount"))
+    open_asks = {k: v for k, v in asks.items() if k not in answered}
+    if open_asks and status not in ("beendet",):
+        status = "wartet"
+    last = next((i["text"] for i in reversed(items) if i["wer"] == "claude"), "")
+    return {"verlauf": items, "freigaben": open_asks, "status": status, "stop": stop, "letzte": last,
+            "kosten_cent": cost}
+
+
+async def claude_job_view(sid: str) -> dict:
+    jobs = _cj_jobs()
+    if sid not in jobs:
+        raise ClaudeJobError("Diesen Claude-Auftrag kenne ich nicht.")
+    d = _cj_digest(await _cj_events(sid))
+    files = []
+    try:
+        r = await _ma("GET", "files", params={"scope_id": sid, "limit": 100})
+        files = [{"id": f.get("id"), "name": f.get("filename") or f.get("id"), "groesse": f.get("size_bytes")}
+                 for f in (r.get("data") or [])]
+    except Exception as exc:  # noqa: BLE001
+        print(f"[claude-job] Dateien: {exc}", flush=True)
+    return {"id": sid, **{k: jobs[sid].get(k) for k in ("titel", "auftrag", "ts", "repo", "budget", "web")}, **d, "dateien": files}
+
+
+def _cj_check_mine(sid: str) -> dict:
+    j = _cj_jobs().get(sid)
+    if not j:
+        raise ClaudeJobError("Diesen Claude-Auftrag kenne ich nicht.")
+    return j
+
+
+async def claude_job_send(sid: str, text: str) -> dict:
+    _cj_check_mine(sid)
+    text = str(text or "").strip()
+    if not text:
+        raise ClaudeJobError("Was soll ich Claude sagen?")
+    try:
+        await _ma("POST", f"sessions/{sid}/events", {"events": [{"type": "user.message", "content": [{"type": "text", "text": text}]}]})
+    except ClaudeJobError as exc:
+        if getattr(exc, "status", 0) == 400:
+            raise ClaudeJobError("Claude wartet gerade auf eine Freigabe oder die Kostengrenze ist erreicht. Erst das klären, "
+                                 "dann geht die Nachricht.") from exc
+        raise
+    _cj_ev_cache.pop(sid, None)
+    _cj_mark(sid, status="läuft")
+    _cj_wake.set()
+    return {"ok": True}
+
+
+async def claude_job_confirm(sid: str, allow: bool, tool_use_id: str = "") -> dict:
+    _cj_check_mine(sid)
+    d = _cj_digest(await _cj_events(sid, 0))
+    ids = [tool_use_id] if tool_use_id else list(d["freigaben"])
+    ids = [i for i in ids if i in d["freigaben"]]
+    if not ids:
+        return {"ok": True, "text": "Es wartet keine Freigabe mehr."}
+    await _ma("POST", f"sessions/{sid}/events", {"events": [
+        {"type": "user.tool_confirmation", "tool_use_id": i, "result": "allow" if allow else "deny"} for i in ids]})
+    _cj_ev_cache.pop(sid, None)
+    _cj_wake.set()
+    return {"ok": True, "text": f"{len(ids)} Schritt{'e' if len(ids) > 1 else ''} {'erlaubt' if allow else 'abgelehnt'}."}
+
+
+async def claude_job_stop(sid: str) -> dict:
+    _cj_check_mine(sid)
+    await _ma("POST", f"sessions/{sid}/events", {"events": [{"type": "user.interrupt"}]})
+    _cj_ev_cache.pop(sid, None)
+    _cj_mark(sid, status="angehalten")
+    return {"ok": True}
+
+
+async def claude_job_budget(sid: str, dollar: float) -> dict:
+    _cj_check_mine(sid)
+    await _ma("POST", f"sessions/{sid}", {"budget": {"type": "limit", "max_list_cost": {"amount": str(int(round(dollar * 100))), "currency": "USD"}}})
+    _cj_mark(sid, budget=dollar, status="läuft")
+    _cj_wake.set()
+    return {"ok": True}
+
+
+def _cj_mark(sid: str, **kw) -> None:
+    jobs = _cj_jobs()
+    if sid in jobs:
+        jobs[sid].update(kw)
+        _cj_save(jobs)
+
+
+# --- Wächter: meldet Freigaben, Rückfragen, fertige Aufträge, Grenze, Fehler per Push ---
+_cj_wake = asyncio.Event()
+
+
+async def _cj_check_once() -> None:
+    jobs = _cj_jobs()
+    if not jobs or not _cj_key():
+        return
+    s = _secrets_load()
+    do_push = _flag(s, "claude_job_push", True)
+    for sid, j in list(jobs.items()):
+        if j.get("status") in ("beendet",) or time.time() - j.get("ts", 0) > 14 * 86400:
+            continue
+        try:
+            d = _cj_digest(await _cj_events(sid, 0))
+        except ClaudeJobError as exc:
+            if getattr(exc, "status", 0) == 404:
+                _cj_mark(sid, status="beendet")
+            continue
+        sent = set(j.get("gemeldet") or [])
+        new_msgs = []
+        titel = j.get("titel") or "Auftrag"
+        nr_ask = "Zeig mir den Claude-Auftrag " + titel
+        for tid, desc in d["freigaben"].items():
+            if f"ask:{tid}" not in sent:
+                sent.add(f"ask:{tid}")
+                new_msgs.append(("orange", f"Claude braucht deine Freigabe für „{titel}“: {desc}",
+                                 [{"l": "Erlauben", "tool": "claude_freigabe", "args": {"auftrag": sid, "erlauben": True, "schritt": tid}},
+                                  {"l": "Ablehnen", "tool": "claude_freigabe", "args": {"auftrag": sid, "erlauben": False, "schritt": tid}},
+                                  {"l": "Ansehen", "ask": nr_ask}]))
+        n_claude = sum(1 for i in d["verlauf"] if i["wer"] == "claude")
+        if d["status"] == "fertig" and d["stop"] == "end_turn" and f"fertig:{n_claude}" not in sent:
+            sent.add(f"fertig:{n_claude}")
+            last = d["letzte"] or "Claude hat geantwortet."
+            frage = last.rstrip().endswith("?")
+            new_msgs.append(("info", (f"Claude fragt bei „{titel}“: " if frage else f"Claude ist fertig mit „{titel}“: ") + last[:600],
+                             [{"l": "Ansehen", "ask": nr_ask}]))
+            if not frage:
+                try:
+                    fact_add(f"Claude-Auftrag „{titel}“ ({time.strftime('%d.%m.%Y')}): {j.get('auftrag', '')[:300]} Ergebnis: {last[:900]}",
+                             "fakt", "Claude-Aufträge", f"claude:auftrag:{sid}", "ok", unique_ref=True)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[claude-job] Gehirn: {exc}", flush=True)
+        if d["status"] == "Grenze erreicht" and "budget" not in sent:
+            sent.add("budget")
+            new_msgs.append(("orange", f"Claude hat bei „{titel}“ die Kostengrenze von {j.get('budget', 5):g} $ erreicht und pausiert. "
+                                       "Sag z. B. „Erhöhe die Grenze für den Claude-Auftrag auf 10 Dollar“.", [{"l": "Ansehen", "ask": nr_ask}]))
+        if d["status"] == "beendet" and "beendet" not in sent:
+            sent.add("beendet")
+        for it in d["verlauf"]:
+            if it["wer"] == "fehler" and f"err:{it['t']}" not in sent:
+                sent.add(f"err:{it['t']}")
+                new_msgs.append(("orange", f"Fehler bei Claude-Auftrag „{titel}“: {it['text']}", [{"l": "Ansehen", "ask": nr_ask}]))
+        _cj_mark(sid, status=d["status"], letzte=d["letzte"][:400], gemeldet=sorted(sent)[-200:],
+                 kosten_cent=d.get("kosten_cent"))
+        if do_push:
+            for level, text, acts in new_msgs:
+                await push(text, "Claude", level, kind="claude", actions=acts)
+
+
+async def _cj_loop() -> None:
+    await asyncio.sleep(20)
+    while True:
+        try:
+            await _cj_check_once()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[claude-job] Prüfung: {exc}", flush=True)
+        active = any(j.get("status") in ("läuft", "wartet") for j in _cj_jobs().values())
+        _cj_wake.clear()
+        try:
+            await asyncio.wait_for(_cj_wake.wait(), timeout=CLAUDE_JOB_POLL if active else 300)
+            await asyncio.sleep(3)
+        except asyncio.TimeoutError:
+            pass
+
+
+@app.on_event("startup")
+async def _start_cj_loop() -> None:
+    if not IS_PC:
+        asyncio.create_task(_cj_loop())
+
+
+# --- Seiten für das Jarvis-Fenster ---
+def _cj_list() -> list:
+    return [{"id": sid, **{k: j.get(k) for k in ("titel", "status", "ts", "repo", "letzte", "budget")}}
+            for sid, j in sorted(_cj_jobs().items(), key=lambda x: -x[1].get("ts", 0))]
+
+
+@app.get("/j/claude/auftraege")
+async def cj_list_get():
+    return JSONResponse({"ok": True, "key": bool(_cj_key()), "items": _cj_list()}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/claude/auftrag/{sid}")
+async def cj_get(sid: str):
+    try:
+        return JSONResponse({"ok": True, **(await claude_job_view(sid))}, headers={"Cache-Control": "no-store"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:300]}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/claude/auftrag")
+async def cj_post(request: Request):
+    try:
+        b = await request.json()
+        r = await claude_job_start(str(b.get("auftrag") or ""), str(b.get("repo") or ""), dev=_device_id(request))
+        return JSONResponse({"ok": True, **r})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:300]})
+
+
+@app.post("/j/claude/auftrag/{sid}/{act}")
+async def cj_act(sid: str, act: str, request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = {}
+    try:
+        if act == "nachricht":
+            r = await claude_job_send(sid, str(b.get("text") or ""))
+        elif act == "freigabe":
+            r = await claude_job_confirm(sid, bool(b.get("erlauben")), str(b.get("schritt") or ""))
+        elif act == "stopp":
+            r = await claude_job_stop(sid)
+        elif act == "grenze":
+            r = await claude_job_budget(sid, max(0.5, _cl_num(b.get("dollar"))))
+        else:
+            return JSONResponse({"ok": False, "msg": "Unbekannte Aktion."}, status_code=404)
+        return JSONResponse({"ok": True, **r})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(exc)[:300]})
+
+
+@app.get("/j/claude/datei/{fid}")
+async def cj_file(fid: str, name: str = ""):
+    if not _re.match(r"^[\w-]+$", fid):
+        return JSONResponse({"detail": "ungültig"}, status_code=400)
+    r = await _ma("GET", f"files/{fid}/content", raw=True)
+    if r.status_code >= 400:
+        return JSONResponse({"detail": f"Datei nicht abrufbar (HTTP {r.status_code})"}, status_code=502)
+    fn = _re.sub(r'[^\w. -]', "_", name or fid)[:120]
+    return Response(r.content, media_type=r.headers.get("content-type", "application/octet-stream"),
+                    headers={"Content-Disposition": f'inline; filename="{fn}"', "Cache-Control": "no-store"})
+
+
+_CJ_HTML = r"""<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claude-Aufträge</title>
+<style>
+:root{--bg:#050b14;--panel:rgba(13,24,38,.82);--line:rgba(34,211,238,.16);--ls:rgba(34,211,238,.4);--acc:#22d3ee;--text:#cfeff7;--muted:#7fa9b8;--ok:#4be39a;--warn:#ffb547;--bad:#ff6b6b;--hi:#e6fdff}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:transparent;color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{display:flex;height:100%;gap:8px;padding:8px}
+.side{width:260px;flex:none;display:flex;flex-direction:column;gap:8px;min-height:0}
+.main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px}
+h2{margin:0 0 6px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--acc);font-weight:600}
+textarea,input{width:100%;background:rgba(5,11,20,.7);color:var(--hi);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;resize:vertical}
+textarea:focus,input:focus{outline:none;border-color:var(--ls)}
+button{background:rgba(34,211,238,.14);color:var(--hi);border:1px solid var(--ls);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{background:rgba(34,211,238,.26)}button.ok{border-color:var(--ok);background:rgba(75,227,154,.15)}button.no{border-color:var(--bad);background:rgba(255,107,107,.12)}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:6px;margin-top:6px;align-items:center}.row>*{flex:none}.row input{flex:1}
+.list{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:6px}
+.job{padding:8px 10px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:rgba(5,11,20,.45)}
+.job.sel{border-color:var(--acc);background:rgba(34,211,238,.1)}.job b{display:block;color:var(--hi);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st{font-size:12px;color:var(--muted)}.st.wartet{color:var(--warn)}.st.fertig{color:var(--ok)}.st.läuft{color:var(--acc)}.st.Grenze{color:var(--bad)}
+.head{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center}.head .t{flex:1;min-width:0}.head .t b{display:block;color:var(--hi);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-height:0}
+.m{max-width:92%;padding:8px 10px;border-radius:10px;white-space:pre-wrap;word-wrap:break-word}
+.m.du{align-self:flex-end;background:rgba(34,211,238,.16);border:1px solid var(--ls)}
+.m.claude{align-self:flex-start;background:rgba(5,11,20,.6);border:1px solid var(--line)}
+.m.werkzeug{align-self:flex-start;font:12px/1.4 ui-monospace,Consolas,monospace;color:var(--muted);padding:2px 10px;border-left:2px solid var(--line);border-radius:0}
+.m.fehler{align-self:flex-start;color:var(--bad)}
+.ask{margin:0 12px 8px;padding:10px;border:1px solid var(--warn);border-radius:10px;background:rgba(255,181,71,.08)}
+.ask code{display:block;margin:6px 0;white-space:pre-wrap;font:12px ui-monospace,Consolas,monospace;color:var(--hi)}
+.files{padding:0 12px 8px;display:flex;flex-wrap:wrap;gap:6px}.files a{color:var(--acc);font-size:13px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;text-decoration:none}
+.foot{padding:8px 12px;border-top:1px solid var(--line)}
+.empty{color:var(--muted);padding:20px;text-align:center}
+.hint{font-size:12px;color:var(--muted);margin-top:6px}
+.back{display:none}
+@media (max-width:640px){.wrap{flex-direction:column}.side{width:auto;flex:1}.main{display:none}.wrap.detail .side{display:none}.wrap.detail .main{display:flex}.back{display:inline-block}}
+</style></head><body>
+<div class="wrap" id="wrap">
+  <div class="side">
+    <div class="card"><h2>Neuer Auftrag</h2>
+      <textarea id="neu" rows="3" placeholder="Was soll Claude tun? Zum Beispiel: Recherchiere die besten Mini-PCs unter 300 € und schreib eine Tabelle."></textarea>
+      <div class="row"><input id="repo" placeholder="GitHub-Repo (optional), z. B. Kirakodo/Jarvis_AMP"><button id="start">Start</button></div>
+      <div class="hint" id="nkey"></div></div>
+    <div class="list" id="list"></div>
+  </div>
+  <div class="main" id="main"><div class="empty">Wähle links einen Auftrag oder starte einen neuen.</div></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let cur = (location.hash || "").slice(1), busy = false, lastSig = "";
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  return r.json();
+}
+function note(t, bad) { try { (parent.toast || (() => {}))(t, bad ? "err" : "ok"); } catch (e) {} if (bad) alertBox(t); }
+function alertBox(t) { const m = $("#main"); const d = document.createElement("div"); d.className = "m fehler"; d.textContent = t; (m.querySelector(".log") || m).appendChild(d); }
+async function loadList() {
+  const j = await api("/j/claude/auftraege");
+  $("#nkey").textContent = j.key ? "Jeder Auftrag hat eine feste Kostengrenze (Einstellungen → Verbindungen → Claude-Aufträge)." :
+    "Erst den Anthropic-API-Schlüssel eintragen: Einstellungen → Verbindungen → Externe KI → Claude.";
+  const L = $("#list");
+  if (!j.items || !j.items.length) { L.innerHTML = '<div class="empty">Noch keine Aufträge.</div>'; return; }
+  L.innerHTML = j.items.map(x => `<div class="job${x.id === cur ? " sel" : ""}" data-id="${esc(x.id)}"><b>${esc(x.titel)}</b>
+    <span class="st ${esc((x.status || "").split(" ")[0])}">${esc(x.status)}</span> <span class="st">· ${new Date(x.ts * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span></div>`).join("");
+  L.querySelectorAll(".job").forEach(el => el.onclick = () => open(el.dataset.id));
+}
+async function open(id) { cur = id; location.hash = id; lastSig = ""; $("#wrap").classList.add("detail"); await loadList(); await loadJob(true); }
+async function loadJob(scroll) {
+  if (!cur) return;
+  const j = await api("/j/claude/auftrag/" + encodeURIComponent(cur));
+  const M = $("#main");
+  if (!j.ok) { M.innerHTML = `<div class="empty">${esc(j.msg)}</div>`; return; }
+  const sig = JSON.stringify([j.verlauf.length, j.status, Object.keys(j.freigaben), j.dateien.length]);
+  if (sig === lastSig) return; lastSig = sig;
+  const log = M.querySelector(".log"), atEnd = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  const asks = Object.entries(j.freigaben || {});
+  const kosten = j.kosten_cent != null ? ` · ${(j.kosten_cent / 100).toFixed(2).replace(".", ",")} $ von ${j.budget} $` : ` · Grenze ${j.budget} $`;
+  M.innerHTML = `<div class="head"><button class="back" id="back">‹</button><div class="t"><b>${esc(j.titel)}</b><span class="st ${esc(j.status.split(" ")[0])}">${esc(j.status)}${esc(kosten)}${j.repo ? " · " + esc(j.repo) : ""}</span></div>
+      ${["läuft", "wartet"].includes(j.status) ? '<button id="stop" class="no">Anhalten</button>' : ""}
+      ${j.status === "Grenze erreicht" ? '<button id="more">Grenze erhöhen</button>' : ""}</div>
+    <div class="log">${j.verlauf.map(i => `<div class="m ${esc(i.wer)}">${esc(i.text)}</div>`).join("") || '<div class="empty">Claude startet …</div>'}</div>
+    ${asks.map(([id, d]) => `<div class="ask"><b>Claude möchte das tun und braucht deine Freigabe:</b><code>${esc(d)}</code>
+      <div class="row"><button class="ok" data-ok="1" data-id="${esc(id)}">Erlauben</button><button class="no" data-ok="0" data-id="${esc(id)}">Ablehnen</button></div></div>`).join("")}
+    ${j.dateien.length ? `<div class="files">${j.dateien.map(f => `<a href="/j/claude/datei/${encodeURIComponent(f.id)}?name=${encodeURIComponent(f.name)}" target="_blank" rel="noopener">📄 ${esc(f.name)}</a>`).join("")}</div>` : ""}
+    <div class="foot"><div class="row"><input id="msg" placeholder="${j.status === "fertig" ? "Weitere Anweisung oder Antwort an Claude …" : "Nachricht an Claude …"}"><button id="send">Senden</button></div></div>`;
+  const nl = M.querySelector(".log"); if (scroll || atEnd) nl.scrollTop = nl.scrollHeight;
+  $("#back").onclick = () => { $("#wrap").classList.remove("detail"); cur = ""; location.hash = ""; loadList(); };
+  M.querySelectorAll(".ask button").forEach(b => b.onclick = async () => { b.disabled = true;
+    const r = await api(`/j/claude/auftrag/${cur}/freigabe`, { erlauben: b.dataset.ok === "1", schritt: b.dataset.id });
+    note(r.ok ? (r.text || "Erledigt.") : r.msg, !r.ok); lastSig = ""; setTimeout(loadJob, 800); });
+  const stop = $("#stop"); if (stop) stop.onclick = async () => { const r = await api(`/j/claude/auftrag/${cur}/stopp`, {}); note(r.ok ? "Angehalten." : r.msg, !r.ok); lastSig = ""; loadJob(); };
+  const more = $("#more"); if (more) more.onclick = () => { const f = M.querySelector(".foot");
+    f.innerHTML = `<div class="row"><input id="lim" inputmode="decimal" value="${(+j.budget || 5) * 2}"><span class="st">$ neue Grenze</span><button id="limok">Übernehmen</button></div>`;
+    $("#limok").onclick = async () => { const r = await api(`/j/claude/auftrag/${cur}/grenze`, { dollar: $("#lim").value });
+      note(r.ok ? "Grenze erhöht, Claude macht weiter." : r.msg, !r.ok); lastSig = ""; loadJob(); }; };
+  const send = async () => { const inp = $("#msg"), t = inp.value.trim(); if (!t || busy) return; busy = true;
+    const r = await api(`/j/claude/auftrag/${cur}/nachricht`, { text: t }); busy = false;
+    if (r.ok) { inp.value = ""; lastSig = ""; setTimeout(() => loadJob(true), 600); } else note(r.msg, true); };
+  $("#send").onclick = send; $("#msg").onkeydown = e => { if (e.key === "Enter") send(); };
+}
+$("#start").onclick = async () => {
+  const t = $("#neu").value.trim(); if (!t || busy) return; busy = true; $("#start").disabled = true;
+  const r = await api("/j/claude/auftrag", { auftrag: t, repo: $("#repo").value.trim() }); busy = false; $("#start").disabled = false;
+  if (!r.ok) return note(r.msg, true);
+  $("#neu").value = ""; note("Claude arbeitet daran."); open(r.id);
+};
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && h !== cur) open(h); });
+loadList().then(() => cur && open(cur));
+setInterval(() => { if (!document.hidden) { loadList(); loadJob(); } }, 5000);
+</script></body></html>
+"""
+
+
+@app.get("/j/claude/fenster")
+async def cj_page():
+    return HTMLResponse(_CJ_HTML, headers={"Cache-Control": "no-store"})
+
+
+def _cj_show(sid: str = "") -> dict:
+    return {"type": "web", "title": "Claude-Aufträge", "url": "/j/claude/fenster" + (f"#{sid}" if sid else "")}
+
+
+# --- Werkzeuge für den Agenten (alles auch ohne Fenster) ---
+@_tool("claude_auftrag", "Claude (KI-Agent von Anthropic) einen Auftrag geben, der selbstständig in einem eigenen Container "
+       "arbeitet: recherchieren, Code schreiben, Dateien erstellen, an einem GitHub-Repository arbeiten. Läuft im Hintergrund, "
+       "Jarvis meldet Rückfragen, Freigaben und das Ergebnis per Push. Kostet API-Geld (feste Grenze je Auftrag).",
+       {"auftrag": ("text", True, "Was Claude tun soll, vollständig formuliert"),
+        "repo": ("text", False, "GitHub-Repository besitzer/name, falls Claude daran arbeiten soll")}, "normal", group="Claude")
+async def _t_claude_auftrag(a, ctx):
+    try:
+        r = await claude_job_start(str(a.get("auftrag") or ""), str(a.get("repo") or ""), dev=(ctx or {}).get("dev", ""))
+        return {"ergebnis": f"Claude arbeitet am Auftrag „{r['titel']}“ (Grenze {r['budget']:g} $). Ich melde mich, wenn Claude dich braucht oder fertig ist."}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+
+
+@_tool("claude_auftraege", "Stand der Claude-Aufträge: welche laufen, warten auf Freigabe oder Antwort, sind fertig; "
+       "mit auftrag (Nummer oder Titel) den Verlauf und das Ergebnis eines Auftrags.",
+       {"auftrag": ("text", False, "Nummer (1 = neuester) oder Teil des Titels; leer = Übersicht")}, "lesen", group="Claude")
+async def _t_claude_auftraege(a, ctx):
+    if not a.get("auftrag"):
+        items = _cj_list()[:10]
+        if not items:
+            return {"ergebnis": "Es gibt noch keine Claude-Aufträge."}
+        return {"auftraege": [{"nr": i + 1, "titel": x["titel"], "status": x["status"], "letzte_antwort": (x.get("letzte") or "")[:300]}
+                              for i, x in enumerate(items)]}
+    sid, j = _cj_find(str(a["auftrag"]))
+    if not sid:
+        return {"fehler": "Diesen Claude-Auftrag finde ich nicht."}
+    try:
+        v = await claude_job_view(sid)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+    return {"titel": v["titel"], "status": v["status"], "wartet_auf_freigabe": list(v["freigaben"].values()),
+            "letzte_antwort": v["letzte"][:1500], "dateien": [f["name"] for f in v["dateien"]],
+            "verlauf": [f"{i['wer']}: {i['text'][:200]}" for i in v["verlauf"][-8:]]}
+
+
+@_tool("claude_antworten", "Claude bei einem laufenden Auftrag antworten oder eine weitere Anweisung geben.",
+       {"text": ("text", True, "Die Antwort/Anweisung an Claude"), "auftrag": ("text", False, "Nummer oder Titel; leer = neuester offener")},
+       "normal", group="Claude")
+async def _t_claude_antworten(a, ctx):
+    sid, _j = _cj_find(str(a.get("auftrag") or ""))
+    if not sid:
+        return {"fehler": "Es gibt keinen offenen Claude-Auftrag."}
+    try:
+        await claude_job_send(sid, str(a.get("text") or ""))
+        return {"ergebnis": f"An Claude weitergegeben ({_j.get('titel')})."}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+
+
+@_tool("claude_freigabe", "Einen Schritt erlauben oder ablehnen, auf den Claude bei einem Auftrag wartet.",
+       {"erlauben": ("text", True, "ja/true = erlauben, nein/false = ablehnen"), "auftrag": ("text", False, "Nummer, Titel oder ID"),
+        "schritt": ("text", False, "ID des Schritts; leer = alle wartenden")}, "normal", group="Claude")
+async def _t_claude_freigabe(a, ctx):
+    sid, _j = _cj_find(str(a.get("auftrag") or ""))
+    if not sid:
+        return {"fehler": "Diesen Claude-Auftrag finde ich nicht."}
+    allow = str(a.get("erlauben")).strip().lower() in ("1", "true", "ja", "yes", "erlauben", "allow")
+    try:
+        r = await claude_job_confirm(sid, allow, str(a.get("schritt") or ""))
+        return {"ergebnis": r["text"]}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+
+
+@_tool("claude_stoppen", "Einen laufenden Claude-Auftrag anhalten.", {"auftrag": ("text", False, "Nummer oder Titel; leer = neuester offener")},
+       "normal", group="Claude")
+async def _t_claude_stoppen(a, ctx):
+    sid, _j = _cj_find(str(a.get("auftrag") or ""))
+    if not sid:
+        return {"fehler": "Es gibt keinen offenen Claude-Auftrag."}
+    try:
+        await claude_job_stop(sid)
+        return {"ergebnis": f"Claude-Auftrag „{_j.get('titel')}“ angehalten."}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+
+
+# --- Sprache ---
+_R_CJ_START = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:gib|schick|sag)\s+claude\s+(?:den\s+|einen\s+|folgenden\s+)?(?:auftrag|aufgabe)[\s:,]*(.+)$|"
+                          r"^\s*(?:jarvis[\s,]*)?(?:claude[\s,:]+)?(?:neuer\s+)?claude-?auftrag[\s:,]+(.+)$|"
+                          r"^\s*(?:jarvis[\s,]*)?lass\s+claude\s+(.+)$", _re.I | _re.S)
+_R_CJ_SHOW = _re.compile(r"\b(zeig|öffne|oeffne)\w*\b.*\bclaude\b.*\b(auftr|aufgab|fenster|arbeit)|\bclaude-?auftr\w*\b.*\b(zeig|öffne|oeffne)", _re.I)
+_R_CJ_STATUS = _re.compile(r"\b(was|wie)\b.*\bclaude\b.*\b(macht|stand|weit|fertig|status|auftr)|\bclaude-?auftr\w*\b.*\b(stand|status|fertig)\b|"
+                           r"\b(braucht|macht|arbeitet) claude\b|\bist claude (fertig|dran|noch)\b", _re.I)
+_R_CJ_ALLOW = _re.compile(r"^\s*(?:jarvis[\s,]*)?(erlaub|genehmig|gib frei|freigeben)\w*\b.*\bclaude\b|\bclaude\b.*\b(erlauben|freigeben|darf)\b", _re.I)
+_R_CJ_DENY = _re.compile(r"\b(lehn|verbiet)\w*\b.*\bclaude\b|\bclaude\b.*\b(ablehnen|verbieten|darf nicht)\b", _re.I)
+_R_CJ_ANSWER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:antworte|sag|schreib)\s+claude[\s,:]+(.+)$", _re.I | _re.S)
+_R_CJ_STOP = _re.compile(r"\b(stopp|stoppe|halt|beende|brich)\w*\b.*\bclaude\b|\bclaude\b.*\b(stopp|anhalten|abbrechen)\b", _re.I)
+_R_CJ_BUDGET = _re.compile(r"\bgrenze\b.*\bclaude-?auftrag\w*\b.*?(\d+(?:[.,]\d+)?)|\bclaude-?auftrag\w*\b.*\bgrenze\b.*?(\d+(?:[.,]\d+)?)", _re.I)
+
+_cj_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Claude-Aufträge per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _cj_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        if _R_CJ_SHOW.search(t) and len(t) < 160:
+            m = _re.search(r"auftrag\s+(.+)$", t, _re.I)
+            sid, _j = _cj_find(m.group(1).strip(" .!?„“\"")) if m else (None, None)
+            say = "Hier sind deine Claude-Aufträge." if not sid else f"Hier ist der Claude-Auftrag „{_j['titel']}“."
+            return {"handled": True, "say": say, "display": say, "show": _cj_show(sid or "")}
+        m = _R_CJ_BUDGET.search(t)
+        if m and len(t) < 160:
+            sid, _j = _cj_find("")
+            if not sid:
+                return {"handled": True, "say": "Es gibt keinen offenen Claude-Auftrag.", "display": "Es gibt keinen offenen Claude-Auftrag."}
+            v = _cl_num(m.group(1) or m.group(2))
+            await claude_job_budget(sid, v)
+            say = f"Die Grenze für „{_j['titel']}“ ist jetzt {v:g} Dollar. Claude macht weiter."
+            return {"handled": True, "say": say, "display": say}
+        m = _R_CJ_START.search(t)
+        if m:
+            auftrag = next(g for g in m.groups() if g).strip()
+            if m.group(3) and (len(auftrag) < 14 or _re.match(r"(weiter|stopp|anhalten|aufhören|aufhoeren|in ruhe)", auftrag, _re.I)):
+                return await _cj_prev_phase2(text, dev)
+            repo = ""
+            rm = _re.search(r"\b(?:im|in|am)\s+(?:repo(?:sitory)?\s+)?([\w.-]+/[\w.-]+)\b", auftrag)
+            if rm:
+                repo = rm.group(1)
+            r = await claude_job_start(auftrag, repo, dev=dev)
+            say = f"Claude arbeitet jetzt daran. Grenze {r['budget']:g} Dollar. Ich melde mich, wenn Claude dich braucht oder fertig ist."
+            return {"handled": True, "say": say, "display": say + f"\n\nAuftrag: {auftrag}"}
+        m = _R_CJ_ANSWER.search(t)
+        if m and _cj_jobs():
+            sid, _j = _cj_find("")
+            await claude_job_send(sid, m.group(1).strip())
+            say = f"Weitergegeben an Claude ({_j['titel']})."
+            return {"handled": True, "say": say, "display": say}
+        if len(t) < 120 and _cj_jobs():
+            if _R_CJ_DENY.search(t) or _R_CJ_ALLOW.search(t):
+                sid, _j = _cj_find("")
+                r = await claude_job_confirm(sid, not _R_CJ_DENY.search(t))
+                return {"handled": True, "say": r["text"], "display": r["text"]}
+            if _R_CJ_STOP.search(t):
+                sid, _j = _cj_find("")
+                await claude_job_stop(sid)
+                say = f"Claude-Auftrag „{_j['titel']}“ ist angehalten."
+                return {"handled": True, "say": say, "display": say}
+            if _R_CJ_STATUS.search(t):
+                await _cj_check_once()
+                items = _cj_list()[:5]
+                lines = [f"{i + 1}. {x['titel']}: {x['status']}" for i, x in enumerate(items)]
+                wart = [x for x in items if x["status"] == "wartet"]
+                say = (f"{len(wart)} Claude-Auftrag wartet auf dich." if len(wart) == 1 else
+                       f"{len(wart)} Claude-Aufträge warten auf dich." if wart else
+                       f"Claude: {items[0]['titel']} ist {items[0]['status']}.")
+                if items and items[0]["status"] == "fertig" and items[0].get("letzte"):
+                    say += " " + items[0]["letzte"][:300]
+                return {"handled": True, "say": say, "display": "\n".join(lines) or say}
+    except ClaudeJobError as exc:
+        return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[claude-job] Sprache: {exc}", flush=True)
+    return await _cj_prev_phase2(text, dev)
+
+
+# GET-Seiten der Claude-Aufträge vor die Weltblick-Auffangseite einsortieren (sonst 404)
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
