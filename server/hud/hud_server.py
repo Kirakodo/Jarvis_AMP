@@ -29438,6 +29438,33 @@ def _amp_self_match(i: dict, conf: dict | None) -> bool:
     return jarvisish and (str(PORT) in ports or not ports or i.get("Module") == "GenericModule")
 
 
+_AMP_EP_NAMES = {"application address": "Spiel-Adresse", "application": "Spiel-Adresse", "sftp server": "SFTP (Dateien)",
+                 "sftp": "SFTP (Dateien)", "query port": "Abfrage-Port", "rcon": "RCON", "web": "Web", "unknown endpoint": ""}
+
+
+def _amp_addrs(i: dict, conf: dict | None) -> list[str]:
+    """Adressen verständlich: deutsche Namen, 0.0.0.0 durch die Panel-Adresse ersetzt, doppelte zusammengefasst.
+    AMP meldet zusätzliche Ports eines Spiels oft als "Unknown Endpoint", meist mit demselben Port wie die Spiel-Adresse."""
+    host = _urlparse((conf or {}).get("url", "")).hostname or ""
+    out, seen = [], {}
+    for e in i.get("ApplicationEndpoints") or []:
+        if not isinstance(e, dict) or not e.get("Endpoint"):
+            continue
+        ep = str(e["Endpoint"]).strip()
+        m = _re.match(r"^\[?(0\.0\.0\.0|::|\*)\]?:(\d+)$", ep)
+        if m and host:
+            ep = f"{host}:{m.group(2)}"
+        raw = str(e.get("DisplayName") or "").strip()
+        name = _AMP_EP_NAMES.get(raw.lower(), raw)
+        if ep in seen:
+            if name and not out[seen[ep]].split(": ", 1)[0]:
+                out[seen[ep]] = f"{name}: {ep}"
+            continue
+        seen[ep] = len(out)
+        out.append(f"{name}: {ep}" if name else f": {ep}")
+    return [("Weiterer Port" + a) if a.startswith(": ") else a for a in out][:8]
+
+
 def _amp_inst(i: dict, target: str, conf: dict | None) -> dict:
     run, st = bool(i.get("Running")), i.get("AppState")
     st = st if isinstance(st, int) else (20 if run else 0)
@@ -29452,8 +29479,7 @@ def _amp_inst(i: dict, target: str, conf: dict | None) -> dict:
             "cpu": cpu.get("Percent") if cpu else None, "ram_mb": ram.get("RawValue") if ram else None,
             "ram_max": ram.get("MaxValue") if ram else None, "ram": ram.get("Percent") if ram else None,
             "spieler": us.get("RawValue") if us else None, "spieler_max": us.get("MaxValue") if us else None,
-            "adressen": [f"{e.get('DisplayName') or 'Port'}: {e.get('Endpoint')}" for e in (i.get("ApplicationEndpoints") or [])
-                         if isinstance(e, dict) and e.get("Endpoint")][:8],
+            "adressen": _amp_addrs(i, conf), "ram_grenze": i.get("ContainerMemoryMB") if i.get("IsContainerInstance", True) else None,
             "beschreibung": str(i.get("Description") or "")[:200], "version": str(i.get("AMPVersion") or ""),
             "gesperrt": bool(i.get("Suspended")), "selbst": _amp_self_match(i, conf), "tags": i.get("Tags") or []}
 

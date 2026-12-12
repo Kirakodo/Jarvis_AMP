@@ -13788,7 +13788,9 @@ const AMPW = (() => {
   function renderInfo(B, i) {
     const pct = v => v == null ? "–" : v + " %";
     const bar = v => v == null ? "" : `<div class="am-bar"><i style="width:${Math.max(0, Math.min(100, +v))}%"></i></div>`;
-    const ramTxt = i.ram_mb ? `${i.ram_mb} MB${i.ram_max ? " / " + i.ram_max + " MB" : ""}` : "–";
+    const gb = v => v >= 1024 ? String(Math.round(v / 1024 * 10) / 10).replace(".", ",") + " GB" : v + " MB";
+    const ramTxt = i.ram_mb ? `${gb(i.ram_mb)}${i.ram_max ? " / " + gb(i.ram_max) : i.ram_grenze ? " / " + gb(i.ram_grenze) : ""}`
+      : `–<small class="hint" style="display:block;font:11px var(--sans, inherit)">${i.laeuft ? "AMP meldet keinen Wert" : "nur wenn der Server läuft"}${i.ram_grenze ? " · Grenze " + gb(i.ram_grenze) : i.ram_grenze === 0 ? " · ohne Grenze" : ""}</small>`;
     B.innerHTML = `<div class="am-card"><h4>${E(i.name)} ${i.selbst ? "· das ist Jarvis selbst" : ""}</h4>
         <div class="am-grid"><div>Zustand<b class="${i.laeuft ? "ok" : i.instanz_an ? "mid" : "bad"}">${E(i.zustand)}</b></div>
           <div>CPU<b>${pct(i.cpu)}</b>${bar(i.cpu)}</div><div>RAM<b>${ramTxt}</b>${bar(i.ram)}</div>
