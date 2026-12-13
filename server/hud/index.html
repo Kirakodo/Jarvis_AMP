@@ -2473,7 +2473,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="upd-box" id="mdl-box">Prüfe …</div>
     <div id="mdl-acts"></div>
     <button class="wide-btn" id="btn-mdl-check">Modell auf Updates prüfen</button>
-    <p class="hint">Vor jedem Umstellen testet Jarvis das neue Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Fällt ein Test durch, bleibt das bisherige. Einmal am Tag prüft der Server selbst und meldet Neues. Per Sprache: „Prüfe das Modell auf Updates“, „Aktualisiere das Modell“.</p>
+    <p class="hint">Vor jedem Umstellen testet Jarvis das neue Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Fällt ein Test durch, bleibt das bisherige. Einmal am Tag prüft der Server selbst und meldet Neues. Per Sprache: „Prüfe das Modell auf Updates“, „Aktualisiere das Modell“. NVIDIA Nemotron 3.5: „Richte Nemotron ein“ (läuft dann vor Claude, wenn es schnell genug ist; antwortet es nicht, übernimmt Claude), „Zurück zum Standard-Modell“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wachwort">
@@ -7876,7 +7876,14 @@ const MDL = (() => {
         if (n.passt) btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(n.name)}">Auf ${escapeHtml(n.name)} umsteigen (mit Test)</button>`);
       }
       if (!p.nachfolger?.length && !p.fehler) L.push("Kein neueres Modell in gleicher Größe gefunden.");
+      for (const a of p.alternativen || []) L.push(`<span class="${a.passt ? "warn" : ""}"><b>${escapeHtml(a.titel)}</b> (${escapeHtml(a.name)}): ${escapeHtml(a.platz || "")}${a.installiert ? ", schon geladen" : ""}</span>`);
       L.push(`<span style="opacity:.7">Geprüft: ${new Date(p.t * 1000).toLocaleString("de-DE")}</span>`);
+    }
+    if (!j.laeuft) {  // Weitere Modelle (z. B. NVIDIA Nemotron 3.5): umsteigen und vor Claude stellen, immer mit Test
+      const fit = Object.fromEntries(((p && p.alternativen) || []).map(a => [a.name, a.passt]));
+      for (const a of j.alternativen || []) if (a.name !== j.modell && fit[a.name] !== false)
+        btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(a.name)}" data-mdl-vorne="1" title="${escapeHtml(a.info)}">${escapeHtml(a.titel)} einrichten (vor Claude, mit Test)</button>`);
+      if (j.standard && j.modell !== j.standard) btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(j.standard)}">Zurück zu ${escapeHtml(j.standard)}</button>`);
     }
     const z = j.zuletzt;
     if (z && !j.laeuft) L.push(`<span style="opacity:.7">Zuletzt: ${escapeHtml(z.meldung || "")}</span>` +
@@ -7898,14 +7905,14 @@ const MDL = (() => {
     try { const r = await fetch("/j/model/check", { method: "POST" }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); show(j); }
     catch (e) { $("#mdl-box").textContent = "Prüfung ging nicht: " + e.message; }
   }
-  async function up(ziel) {
-    try { const r = await fetch("/j/model/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ziel }) });
+  async function up(ziel, vorne) {
+    try { const r = await fetch("/j/model/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ziel, vorne: !!vorne }) });
       const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); toast("Modell: läuft im Hintergrund"); show(j); }
     catch (e) { toast("Modell: " + e.message); }
   }
   document.addEventListener("click", e => {
     if (e.target.closest("#btn-mdl-check")) check();
-    const b = e.target.closest("[data-mdl-up]"); if (b) up(b.dataset.mdlUp);
+    const b = e.target.closest("[data-mdl-up]"); if (b) up(b.dataset.mdlUp, b.dataset.mdlVorne);
   });
   setTimeout(load, 2500);
   return { load, check };
