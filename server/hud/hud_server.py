@@ -44959,6 +44959,418 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 
 
 
+# =====================================================================
+# Meeting-Modus: wie der Zuhör-Modus (mitschreiben, am Ende Notizen/Aufgaben), dazu erkennt Jarvis laufend,
+# worüber gerade geredet wird, und zeigt im Meeting-Fenster passende Infos (z. B. „Erster Weltkrieg“ -> Überblick,
+# „Fußball-Weltmeister“ -> Liste). Start: „Meeting-Modus“, „Starte ein Meeting“, Knopf. Ende: „Meeting beenden“.
+# Technik: gleiche Tabelle listen (Spalten mode='meeting' + infos). Nach jedem neuen Stück Mitschrift prüft
+# _meet_kick, ob genug Neues da ist, und startet im Hintergrund _meet_think (Thema erkennen -> Wikipedia/Websuche -> Karte).
+# =====================================================================
+MEET_MIN_WORDS = 18      # so viele neue Wörter, bevor wieder nach Themen geschaut wird
+MEET_MIN_GAP = 15.0      # Sekunden zwischen zwei Prüfungen
+MEET_MAX_INFOS = 40
+_meet_busy: dict[int, bool] = {}
+_meet_last: dict[int, tuple[float, int]] = {}  # id -> (Zeit, Wortzahl) der letzten Prüfung
+
+_MEET_WORD = r"(meeting|besprechung|meeting-?\s?modus|besprechungs-?\s?modus)"
+_MEET_START = _re.compile(
+    r"\b(meeting|besprechungs)-?\s?modus\b"
+    r"|\b(starte|start|beginne|begin|mach)\s+(jetzt\s+)?(das\s+|ein\s+|den\s+|eine\s+|die\s+)?(meeting|besprechung)\b"
+    r"|\b(meeting|besprechung)\s+(starten|beginnen|an)\b"
+    r"|\bwir\s+(haben|machen)\s+(jetzt\s+)?(ein\s+|eine\s+)?(meeting|besprechung)\b", _re.I)
+
+# Beenden/Verwerfen auch mit „Meeting …“ (gilt für beide Modi)
+_LISTEN_STOP_CORE = (_LISTEN_STOP_CORE
+                     + r"|" + _MEET_WORD + r"\s+(beenden|beende|stoppen|stopp|stop|aus|fertig|ende|vorbei)"
+                     + r"|(beende|beenden|stopp|stop|stoppe)\s+(das\s+|den\s+|die\s+)?" + _MEET_WORD
+                     + r"|(das\s+)?meeting\s+ist\s+(jetzt\s+)?(vorbei|zu\s+ende|beendet)")
+_LISTEN_STOP = _re.compile(r"^\s*(hey\s+|ok(ay)?\s+)?(jarvis[\s,.!]*)?(bitte\s+)?(" + _LISTEN_STOP_CORE
+                           + r")[\s.!]*(bitte|danke|jarvis)?[\s.!]*$", _re.I)
+_LISTEN_STOP_TAIL = _re.compile(r"\bjarvis[\s,.!]*(bitte\s+)?(" + _LISTEN_STOP_CORE + r")[\s.!]*(bitte|danke)?[\s.!]*$", _re.I)
+_MEET_DROP = _re.compile(r"^\s*(jarvis[\s,.!]*)?" + _MEET_WORD + r"\s+(verwerfen|abbrechen|löschen|loeschen)", _re.I)
+_listen_prev_drop = _LISTEN_DROP
+
+
+class _MeetDrop:  # _LISTEN_DROP.search(...) wird in den vorhandenen Stellen per Name aufgerufen
+    @staticmethod
+    def search(text):
+        return _listen_prev_drop.search(text or "") or _MEET_DROP.search(text or "")
+
+
+_LISTEN_DROP = _MeetDrop()
+
+
+def _meet_init() -> None:
+    for col in ("mode TEXT DEFAULT 'listen'", "infos TEXT DEFAULT '[]'"):
+        try:
+            _q(f"ALTER TABLE listen ADD COLUMN {col}")
+        except Exception:  # noqa: BLE001 - Spalte gibt es schon
+            pass
+
+
+def _meet_is(row: dict | None) -> bool:
+    return bool(row) and (row.get("mode") or "listen") == "meeting"
+
+
+def _meet_infos(row: dict | None) -> list[dict]:
+    try:
+        v = _json.loads((row or {}).get("infos") or "[]")
+        return v if isinstance(v, list) else []
+    except ValueError:
+        return []
+
+
+def _meet_start(dev: str) -> dict:
+    row = _listen_active(dev)
+    if row and not _meet_is(row):  # läuft schon ein normales Zuhören: einfach zum Meeting machen
+        _q("UPDATE listen SET mode='meeting' WHERE id=?", (row["id"],))
+    elif not row:
+        row = _listen_start(dev)
+        _q("UPDATE listen SET mode='meeting', infos='[]' WHERE id=?", (row["id"],))
+    emit("meeting", {"id": row["id"], "device": dev, "state": "start"})
+    return _q("SELECT * FROM listen WHERE id=?", (row["id"],), one=True)
+
+
+_meet_prev_view = _listen_view
+
+
+def _listen_view(row: dict | None, full: bool = False) -> dict:  # noqa: F811
+    out = _meet_prev_view(row, full)
+    if row:
+        out["mode"] = row.get("mode") or "listen"
+        if _meet_is(row):
+            infos = _meet_infos(row)
+            out["infos"] = infos if full else infos[-MEET_MAX_INFOS:]
+            out["busy"] = bool(_meet_busy.get(row["id"]))
+    return out
+
+
+_meet_prev_add = _listen_add
+
+
+def _listen_add(dev: str, text: str, src: str = "") -> dict | None:  # noqa: F811
+    row = _meet_prev_add(dev, text, src)
+    if _meet_is(row):
+        _meet_kick(row)
+    return row
+
+
+def _meet_words(parts: list[dict]) -> int:
+    return sum(len(str(p.get("text", "")).split()) for p in parts)
+
+
+def _meet_kick(row: dict, force: bool = False) -> None:
+    lid = row["id"]
+    if _meet_busy.get(lid):
+        return
+    words = _meet_words(_listen_parts(row))
+    t0, w0 = _meet_last.get(lid, (0.0, 0))
+    if not force and (words - w0 < MEET_MIN_WORDS or time.time() - t0 < MEET_MIN_GAP):
+        return
+    _meet_last[lid] = (time.time(), words)
+    _meet_busy[lid] = True
+    try:
+        asyncio.get_running_loop().create_task(_meet_think(lid))
+    except RuntimeError:  # kein laufender Loop (z. B. Test ohne Server)
+        _meet_busy.pop(lid, None)
+
+
+_MEET_TOPIC_PROMPT = (
+    "Du hörst in einem Meeting/Gespräch mit (Spracherkennung, kann Fehler enthalten). Erkenne, über welches SACHTHEMA "
+    "gerade geredet wird, zu dem es nützlich wäre, nebenbei Infos zu sehen: Geschichte, Personen, Orte, Firmen, Technik, "
+    "Wissenschaft, Sport, Filme, Begriffe, Zahlen und Ranglisten usw. Nur Themen aus den LETZTEN Sätzen. "
+    "KEINE Themen bei Smalltalk, Organisatorischem (Termine, wer macht was), Privatem oder wenn schon eine Karte dazu existiert. "
+    "Antworte NUR mit JSON: {\"themen\": [{\"thema\": \"kurzer Titel\", \"suche\": \"Suchbegriff für Wikipedia\", "
+    "\"art\": \"wissen|liste|aktuell\"}]}. art=liste, wenn eine Aufzählung/Rangliste passt (z. B. alle Fußball-Weltmeister), "
+    "art=aktuell, wenn es um Neuigkeiten, Preise, Ergebnisse oder Dinge der letzten Monate geht, sonst wissen. "
+    "Höchstens 2 Themen, meistens 0 oder 1. Deutsch.")
+
+_MEET_CARD_PROMPT = (
+    "Erstelle eine kompakte Info-Karte für ein laufendes Meeting zum Thema unten. Nutze den QUELLTEXT (falls vorhanden) und "
+    "dein Wissen, erfinde nichts. Antworte NUR mit JSON: {\"titel\": \"...\", \"kurz\": \"2-3 Sätze, das Wichtigste\", "
+    "\"punkte\": [\"kurze Fakten, max 6\"], \"tabelle\": {\"spalten\": [\"...\"], \"zeilen\": [[\"...\"]]} oder null}. "
+    "Bei art=liste IMMER eine vollständige Tabelle (z. B. Jahr | Weltmeister | Finalgegner), max 40 Zeilen, neueste zuerst. "
+    "Sonst Tabelle nur, wenn sie wirklich hilft (z. B. Eckdaten). Deutsch, sachlich.")
+
+
+def _meet_json(text: str) -> dict | None:
+    m = _re.search(r"\{[\s\S]*\}", text or "")
+    if not m:
+        return None
+    try:
+        d = _json.loads(m.group(0))
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+async def _meet_wiki(term: str) -> dict | None:
+    """Kurzfassung + Bild + Link aus der deutschen Wikipedia (ohne Schlüssel)."""
+    term = (term or "").strip()
+    if not term:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True, headers={"User-Agent": "JarvisHUD/1.0 (Meeting-Modus)"}) as c:
+            r = await c.get("https://de.wikipedia.org/w/api.php", params={
+                "action": "query", "list": "search", "srsearch": term, "srlimit": 1, "format": "json", "utf8": 1})
+            hits = ((r.json().get("query") or {}).get("search") or []) if r.status_code == 200 else []
+            if not hits:
+                return None
+            title = hits[0]["title"]
+            r = await c.get("https://de.wikipedia.org/api/rest_v1/page/summary/" + _urlquote(title.replace(" ", "_"), safe=""))
+            if r.status_code != 200:
+                return None
+            d = r.json()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[meeting] Wikipedia: {exc}", flush=True)
+        return None
+    return {"title": d.get("title") or title, "extract": (d.get("extract") or "")[:2500],
+            "image": ((d.get("thumbnail") or {}).get("source") or ""),
+            "link": (((d.get("content_urls") or {}).get("desktop") or {}).get("page") or "")}
+
+
+def _urlquote(s: str, safe: str = "") -> str:
+    from urllib.parse import quote
+    return quote(s, safe=safe)
+
+
+async def _meet_topics(transcript: str, known: list[str], question: str = "") -> list[dict]:
+    if question:
+        sys_p = (_MEET_TOPIC_PROMPT + " AUSNAHME: Es gibt eine direkte FRAGE. Liefere genau 1 Thema, das die Frage beantwortet, "
+                 "auch wenn es schon eine Karte gibt.")
+        user = f"FRAGE: {question}\n\nGESPRÄCH (Kontext):\n{transcript[-1500:]}"
+    else:
+        sys_p = _MEET_TOPIC_PROMPT
+        user = f"SCHON GEZEIGT: {', '.join(known[-25:]) or '-'}\n\nLETZTE SÄTZE:\n{transcript[-1800:]}"
+    res = await ai_chat([{"role": "system", "content": sys_p}, {"role": "user", "content": user}],
+                        max_tokens=300, temperature=0.1, json_mode=True, timeout=30)
+    d = _meet_json(res.get("text", "")) or {}
+    out, seen = [], {k.lower() for k in known}
+    for t in d.get("themen") or []:
+        if not isinstance(t, dict) or not str(t.get("thema", "")).strip():
+            continue
+        name = str(t["thema"]).strip()[:80]
+        if not question and name.lower() in seen:
+            continue
+        art = str(t.get("art") or "wissen").lower()
+        out.append({"thema": name, "suche": str(t.get("suche") or name).strip()[:120],
+                    "art": art if art in ("wissen", "liste", "aktuell") else "wissen"})
+    return out[:1 if question else 2]
+
+
+async def _meet_card(topic: dict, transcript: str = "") -> dict | None:
+    art, thema = topic["art"], topic["thema"]
+    wiki = await _meet_wiki(topic["suche"]) if art != "aktuell" else None
+    d, src = None, ""
+    if art == "aktuell":
+        try:
+            ws = await web_search(f"{thema} ({topic['suche']})", fmt=_MEET_CARD_PROMPT + f" art={art}. Thema: {thema}.")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[meeting] Websuche: {exc}", flush=True)
+            ws = None
+        if ws and ws.get("text"):
+            d, src = _meet_json(ws["text"]), "Websuche"
+            links = [s for s in (ws.get("sources") or []) if isinstance(s, dict) and (s.get("url") or s.get("link"))]
+            if d is not None and links:
+                d["_link"] = links[0].get("url") or links[0].get("link")
+    if d is None:
+        ctx = f"QUELLTEXT (Wikipedia „{wiki['title']}“):\n{wiki['extract']}" if wiki and wiki.get("extract") else "QUELLTEXT: -"
+        res = await ai_chat([{"role": "system", "content": _MEET_CARD_PROMPT},
+                             {"role": "user", "content": f"Thema: {thema}\nart={art}\nIm Gespräch: {transcript[-500:]}\n\n{ctx}"}],
+                            max_tokens=1800 if art == "liste" else 700, temperature=0.2, json_mode=True, timeout=60)
+        d = _meet_json(res.get("text", ""))
+        src = "Wikipedia + KI" if wiki else "KI"
+    if not d:
+        if not wiki:
+            return None
+        d = {"titel": wiki["title"], "kurz": wiki["extract"][:500]}
+        src = "Wikipedia"
+    tab = d.get("tabelle") if isinstance(d.get("tabelle"), dict) else None
+    if tab:
+        cols = [str(c)[:40] for c in (tab.get("spalten") or [])][:6]
+        rows = [[str(x)[:80] for x in r][:6] for r in (tab.get("zeilen") or []) if isinstance(r, list)][:40]
+        tab = {"spalten": cols, "zeilen": rows} if rows else None
+    card = {"id": int(time.time() * 1000) % 10**10, "t": time.time(), "thema": thema, "art": art,
+            "titel": str(d.get("titel") or thema).strip()[:100], "kurz": str(d.get("kurz") or "").strip()[:700],
+            "punkte": [str(x).strip()[:200] for x in (d.get("punkte") or []) if str(x).strip()][:6],
+            "tabelle": tab, "bild": (wiki or {}).get("image", ""), "quelle": src,
+            "link": d.get("_link") or (wiki or {}).get("link", "")}
+    try:
+        if _rules_src_off(""):  # feste Anweisung „keine Quellen“
+            card["link"], card["quelle"] = "", ""
+    except Exception:  # noqa: BLE001
+        pass
+    return card
+
+
+def _meet_transcript(parts: list[dict], last: int = 0) -> str:
+    sel = parts[-last:] if last else parts
+    return "\n".join(str(p.get("text", "")) for p in sel)
+
+
+def _meet_save_card(lid: int, card: dict) -> None:
+    row = _q("SELECT * FROM listen WHERE id=?", (lid,), one=True)
+    infos = _meet_infos(row)
+    infos.append(card)
+    _q("UPDATE listen SET infos=? WHERE id=?", (_json.dumps(infos[-MEET_MAX_INFOS:], ensure_ascii=False), lid))
+    emit("meeting", {"id": lid, "state": "info", "titel": card["titel"]})
+
+
+async def _meet_think(lid: int) -> None:
+    try:
+        row = _q("SELECT * FROM listen WHERE id=?", (lid,), one=True)
+        if not row or row.get("status") != "läuft":
+            return
+        parts = _listen_parts(row)
+        known = [str(c.get("thema", "")) for c in _meet_infos(row)] + [str(c.get("titel", "")) for c in _meet_infos(row)]
+        recent = _meet_transcript(parts, 12)
+        if not recent.strip():
+            return
+        for topic in await _meet_topics(recent, known):
+            card = await _meet_card(topic, recent)
+            if card:
+                _meet_save_card(lid, card)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[meeting] Themen: {exc}", flush=True)
+    finally:
+        _meet_busy.pop(lid, None)
+
+
+async def _meet_ask(dev: str, q: str) -> dict:
+    """Frage im Meeting („Jarvis, wer war Bismarck?“): Karte im Fenster + kurze Antwort, Mitschrift läuft weiter."""
+    row = _listen_active(dev)
+    parts = _listen_parts(row) if row else []
+    try:
+        topics = await _meet_topics(_meet_transcript(parts, 12), [], question=q)
+        card = await _meet_card(topics[0], q) if topics else None
+    except Exception as exc:  # noqa: BLE001
+        print(f"[meeting] Frage: {exc}", flush=True)
+        card = None
+    if card and row:
+        _meet_save_card(row["id"], card)
+    text = (card or {}).get("kurz") or f"Dazu habe ich gerade nichts gefunden, {USER_TITLE}."
+    return {"text": text, "info": card}
+
+
+_meet_prev_stop = _listen_stop
+
+
+async def _listen_stop(dev: str, tz: str = "", drop: bool = False) -> dict:  # noqa: F811
+    row = _listen_active(dev)
+    meet = _meet_is(row)
+    out = await _meet_prev_stop(dev, tz, drop)
+    if not meet or not isinstance(out, dict):
+        return out
+    out["meeting"] = True
+    for k in ("say", "display"):
+        if isinstance(out.get(k), str):
+            out[k] = out[k].replace("Zuhör-Modus beendet", "Meeting beendet").replace("im Zuhör-Modus", "im Meeting")
+    if drop:
+        return out
+    row = _q("SELECT * FROM listen WHERE id=?", (row["id"],), one=True)
+    infos = _meet_infos(row)
+    if infos:
+        topics = list(dict.fromkeys(c.get("titel", "") for c in infos if c.get("titel")))
+        line = "**Besprochene Themen** (Infos im Meeting-Fenster)\n" + "\n".join("- " + t for t in topics)
+        disp = out.get("display") or ""
+        out["display"] = (disp.rsplit("\n\n", 1)[0] + "\n\n" + line + "\n\n" + disp.rsplit("\n\n", 1)[-1]) if "\n\n" in disp else (disp + "\n\n" + line)
+        # Themen auch an die Meeting-Notiz hängen (Gedächtnis/Notizen-Kachel)
+        res = out.get("result") or {}
+        for nid in res.get("note_ids") or []:
+            try:
+                n = _q("SELECT text FROM notes WHERE id=?", (nid,), one=True)
+                if n:
+                    _q("UPDATE notes SET text=? WHERE id=?", ((n["text"] + "\nThemen: " + ", ".join(topics))[:2400], nid))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[meeting] Notiz: {exc}", flush=True)
+        if isinstance(res, dict):
+            res["themen"] = topics
+            _q("UPDATE listen SET result=? WHERE id=?", (_json.dumps(res, ensure_ascii=False), row["id"]))
+    _meet_busy.pop(row["id"], None)
+    _meet_last.pop(row["id"], None)
+    return out
+
+
+@app.get("/j/meeting")
+async def meeting_state(request: Request, id: int = 0):
+    """Aktuelles Meeting dieses Geräts (oder ein bestimmtes per id, oder das letzte) mit allen Info-Karten."""
+    if id:
+        row = _q("SELECT * FROM listen WHERE id=?", (id,), one=True)
+    else:
+        row = _listen_active(_device_id(request))
+        if not _meet_is(row):
+            row = _q("SELECT * FROM listen WHERE mode='meeting' ORDER BY id DESC LIMIT 1", one=True)
+    if not row:
+        return JSONResponse({"active": False, "mode": "meeting", "infos": []})
+    return JSONResponse(_listen_view(row, full=True) | {"parts": _listen_parts(row)[-6:]})
+
+
+@app.post("/j/meeting/start")
+async def meeting_start(request: Request):
+    return JSONResponse(_listen_view(_meet_start(_device_id(request))))
+
+
+@app.post("/j/meeting/ask")
+async def meeting_ask(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    q = str(d.get("q", "")).strip()[:500]
+    if not q:
+        return JSONResponse({"detail": "Keine Frage"}, status_code=400)
+    return JSONResponse(await _meet_ask(_device_id(request), q))
+
+
+@app.post("/j/meeting/refresh")
+async def meeting_refresh(request: Request):
+    """Jetzt sofort nach Themen schauen (Knopf im Fenster)."""
+    row = _listen_active(_device_id(request))
+    if not _meet_is(row):
+        return JSONResponse({"detail": "Kein Meeting aktiv"}, status_code=409)
+    _meet_kick(row, force=True)
+    return JSONResponse({"ok": True, "busy": bool(_meet_busy.get(row["id"]))})
+
+
+_meet_prev_phase2 = phase2_intent
+_MEET_FENSTER = {"type": "meeting", "title": "Meeting"}
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Zuhören/Meeting gehen allen anderen Befehlen vor
+    if not PREFS_UPSTREAM:
+        row = _listen_active(dev)
+        if row:  # läuft Zuhören oder Meeting: alles nur mitschreiben (auch vor später eingehängten Befehlen)
+            if _LISTEN_DROP.search(text or ""):
+                return await _listen_stop(dev, drop=True)
+            stop, rest = _listen_is_stop(text or "")
+            if stop:
+                if rest:
+                    _listen_add(dev, rest, "typed")
+                return await _listen_stop(dev)
+            _listen_add(dev, text, "typed")
+            return {"handled": True, "say": "", "listen": "add", "silent": True}
+        if _MEET_START.search(text or ""):
+            _meet_start(dev)
+            say = (f"Meeting-Modus an, {USER_TITLE}. Ich schreibe mit und zeige im Fenster Infos zu den Themen, "
+                   "über die gesprochen wird. Sagen Sie „Meeting beenden“, wenn Sie fertig sind.")
+            return {"handled": True, "say": say, "listen": "start", "meeting": True, "show": dict(_MEET_FENSTER)}
+    return await _meet_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _start_meeting() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _listen_init()
+    _meet_init()
+
+
+# Neue GET-Seiten vor die Weltblick-Auffangseite einsortieren (sonst 404)
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}
