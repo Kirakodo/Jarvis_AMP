@@ -2300,6 +2300,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   </section>
 </template>
 
+<template id="tpl-sim">
+  <section class="panel" data-panel="sim">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="simt-open"><svg class="i"><use href="#i-think"/></svg>Simulationen</span><button class="small-btn" data-act="simt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="simt-box"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
 <template id="tpl-ruview">
   <section class="panel" data-panel="ruview">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-net"/></svg>WLAN-Sensor</span><button class="small-btn" data-act="rvt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -3632,6 +3639,7 @@ const PANELS = {
   esp:     { name: "ESP-Geräte", hide: true },
   ruview:  { name: "WLAN-Sensor (RuView)", hide: true },
   daten:   { name: "Daten-Labor", hide: true },
+  sim:     { name: "Simulationen", hide: true },
 };
 const DEFAULT_LAYOUT = {
   left: ["system", "weather", "camera"],
@@ -8946,6 +8954,7 @@ function showAnswer(j) {
   if (j.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(j.espdev);
   if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview);
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
+  if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
@@ -12590,6 +12599,7 @@ const ASSIST = {
     if (c.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(c.espdev);
     if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview);
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
+    if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
@@ -13065,7 +13075,7 @@ const VSET = {
    (Hälfte, Viertel, oben = maximiert), Knöpfe: durchsichtig (nur der Inhalt, z. B. PNG über ein anderes Fenster legen),
    andocken, eigenes Fenster (PC), verkleinern, maximieren, schließen. Offene Fenster bleiben nach dem Neuladen erhalten. */
 const SHOW = (() => {
-  const KEY = "jarvis-show-v1", MAX_WIN = 16, GAP = 8, SNAP = 14;
+  const KEY = "jarvis-show-v1", MAX_WIN = 40, GAP = 8, SNAP = 14;
   const S = { wins: new Map(), z: 10, seq: 0, drag: null };
   const ICON = { images: "i-img", file: "i-note", list: "i-apps", text: "i-note", web: "i-globe", ask: "i-plus", cam: "i-cam", vrules: "i-brain", chart: "i-note" };
   const svg = d => `<svg viewBox="0 0 24 24">${d}</svg>`;
@@ -14102,6 +14112,7 @@ const ZOOM = (() => {
     esp: [["Geräte-Fenster", "act:espdev-open-win"]],
     ruview: [["WLAN-Sensor-Fenster", "act:ruview-open-win"], ["RuView-Verbindung", "conn", "RuView"]],
     daten: [["Daten-Labor öffnen", "act:daten-open-win"], ["Einstellungen", "conn", "Daten-Labor"]],
+    sim: [["Simulationen öffnen", "act:simt-open"]],
     github: [["GitHub-Zugang", "conn", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
     suggest: [["Gedächtnis und Lernen", "conn", "Gedächtnis und Lernen"]],
@@ -14233,7 +14244,8 @@ const ZOOM = (() => {
     amp: ["amp", "amp-instanzen", "amp instanzen", "instanzen", "gameserver"], rootsrv: ["root-server", "root server", "rootserver", "meine server"],
     esp: ["esp-geräte", "esp geräte", "esp", "thinkkira", "tasmota", "wled"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"],
-    daten: ["daten-labor", "datenlabor", "daten", "datenanalyse", "datensätze"] };
+    daten: ["daten-labor", "datenlabor", "daten", "datenanalyse", "datensätze"],
+    sim: ["simulationen", "simulation", "sim-kis"] };
   function find(low) {
     const c = [];
     for (const id of Object.keys(PANELS)) {
@@ -20601,6 +20613,601 @@ try { renderSheet(); } catch {}
 <script>
 async function smsHook(){const o=document.getElementById('sms-sim-out');try{const d=await (await fetch('/j/sms')).json();o.textContent='Webhook-Adresse für Twilio (nur Weg „Webhook“): '+(d.webhook_adresse||'?')+(d.fehlt?' · Noch offen: '+d.fehlt:'')}catch(e){o.textContent='Fehler: '+e}}
 async function smsSim(){const i=document.getElementById('sms-sim-text'),o=document.getElementById('sms-sim-out');const t=(i.value||'').trim();if(!t){o.textContent='Bitte zuerst einen SMS-Text eingeben.';return}o.textContent='Jarvis antwortet …';try{const r=await fetch('/j/sms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({aktion:'simulieren',text:t})});const d=await r.json();o.textContent=d.msg||d.detail||'Keine Antwort.'}catch(e){o.textContent='Fehler: '+e}}
+</script>
+<script>
+/* ================= Simulationen: kleine abgeschlossene KIs beobachten =================
+   Fenster „Simulationen“ (Menü Werkzeuge): Neu (Anzahl, Welt, Gehirn, Gefühlswerte, Charakter, Tempo, Dauer, Befehle für alle
+   oder je Simulation, Zeitplan), Läuft (alle Simulationen je Versuch), Auswertung (wann wurde wem langweilig, wer hat sich selbst
+   beschäftigt, Anteile). Jede Simulation hat ein eigenes Anzeige-Fenster (Typ „sim“) mit 2D, 3D (drehbar) oder Text,
+   live oder im Zeitraffer (Zeitleiste zum Spulen, Geschwindigkeit wählbar). Die Fenster laufen in der Monitorwand mit.
+   Sprache (Server): „Starte 4 Simulationen ohne Aufgabe“, „Gib Simulation 2 den Befehl: …“, „Zeig mir den Zeitraffer von Simulation 1 in 3D“. */
+const SIMS = (() => {
+  const E = s => escapeHtml(String(s ?? ""));
+  const KAT = { aufgabe: ["#338ced", "Aufgabe"], selbst: ["#00a888", "Selbst beschäftigt"], warten: ["#8a94a6", "Wartet"], beduerfnis: ["#d28e05", "Bedürfnis"] };
+  const RATE = { echtzeit: 1 / 60, langsam: .25, normal: 1, schnell: 10, sehr_schnell: 60, max: 0 };
+  const SPEEDS = [[1, "1 Sim-Min./Sek."], [10, "10 Min./Sek."], [60, "1 Std./Sek."], [360, "6 Std./Sek."], [1440, "1 Tag/Sek."]];
+  const EV_ART = { selbst: ["Selbstbeschäftigung", "#00a888"], langeweile: ["Langeweile", "#d28e05"], erledigt: ["Erledigt", "#338ced"], leerlauf: ["Ohne Aufgabe", "#8a94a6"], abgelenkt: ["Abgelenkt", "#e24d8b"] };
+  const S = { d: null, tab: "neu", form: null, ausw: "", timer: 0 };
+  const get = async () => { try { return await (await fetch("/j/sim", { cache: "no-store" })).json(); } catch { return { sims: [], versuche: [], fehler: "Server nicht erreichbar." }; } };
+  const post = async b => { try { return await (await jpost("/j/sim", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const clock = t => { const m = Math.floor(480 + (t || 0)); return `Tag ${Math.floor(m / 1440) + 1} · ${String(Math.floor(m % 1440 / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+  const dauer = m => { m = Math.round(m || 0); return m < 60 ? `${m} Min.` : m < 1440 ? `${Math.floor(m / 60)} Std.${m % 60 ? " " + (m % 60) + " Min." : ""}` : `${Math.floor(m / 1440)} Tg. ${Math.floor(m % 1440 / 60)} Std.`; };
+  const stTxt = c => c.status === "fertig" ? "beendet" : c.status === "pause" ? "pausiert" : c.denkt ? "denkt …" : "läuft";
+  const opts = (o, sel) => Object.entries(o).map(([k, v]) => `<option value="${E(k)}"${k === sel ? " selected" : ""}>${E(v)}</option>`).join("");
+  const running = () => ((S.d || {}).sims || []).filter(s => s.status !== "fertig");
+
+  /* ---------- Ablauf aus dem Protokoll: Zustand zu jeder Sim-Minute (für live und Zeitraffer gleich) ---------- */
+  function stateAt(L, T) {
+    const A = L.akt; let lo = 0, hi = A.length - 1, k = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (A[m].t <= T) { k = m; lo = m + 1; } else hi = m - 1; }
+    const e = k >= 0 ? A[k] : null;
+    let pos = e ? e.pos : (L.start || [10, 7]), walk = false;
+    if (e && e.geh > 0 && T < e.t + e.geh && e.von) { const f = Math.max(0, (T - e.t) / e.geh); pos = [e.von[0] + (e.pos[0] - e.von[0]) * f, e.von[1] + (e.pos[1] - e.von[1]) * f]; walk = true; }
+    let note = null;
+    for (let i = L.note.length - 1; i >= 0; i--) { const n = L.note[i]; if (n.t <= T) { if (T - n.t <= 40) note = n; break; } }
+    return { e, pos, walk, note, T };
+  }
+  function addEvents(L, evs) {
+    for (const e of evs) {
+      if (e.i < L.n) continue;
+      L.all.push(e); L.n = e.i + 1;
+      if (e.typ === "aktion") L.akt.push(e);
+      else if (e.typ === "befehl" || (e.typ === "ereignis" && e.art !== "leerlauf")) L.note.push(e);
+      if (e.typ === "system" && e.pos && !L.start) L.start = e.pos;
+      L.tEnd = Math.max(L.tEnd, e.t + (e.typ === "aktion" ? (e.geh || 0) + (e.dauer || 0) : 0));
+    }
+  }
+
+  /* ---------- Zeichnen: 2D (von oben) ---------- */
+  function wrap(ctx, text, maxW, maxL) {
+    const words = String(text || "").split(/\s+/), lines = []; let cur = "";
+    for (const w of words) { const t = cur ? cur + " " + w : w; if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; if (lines.length >= maxL) break; } else cur = t; }
+    if (cur && lines.length < maxL) lines.push(cur);
+    if (lines.length === maxL && words.join(" ").length > lines.join(" ").length + 1) lines[maxL - 1] = lines[maxL - 1].replace(/\s*\S*$/, "") + " …";
+    return lines;
+  }
+  function bubble(ctx, x, y, text, cw, small, top = 4) {
+    if (!text) return;
+    ctx.font = `${small ? 10.5 : 12}px system-ui, sans-serif`;
+    const lines = wrap(ctx, "„" + text + "“", Math.min(cw * .62, 300), small ? 2 : 3), lh = small ? 13 : 15;
+    const w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 14, h = lines.length * lh + 10;
+    let bx = Math.max(4, Math.min(cw - w - 4, x - w / 2)), by = Math.max(top, y - h - 14);
+    ctx.fillStyle = "rgba(10,16,24,.88)"; ctx.strokeStyle = "rgba(255,255,255,.28)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(bx, by, w, h, 8); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, by + h + 5, 3, 0, 7); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(x + 2, by + h + 11, 1.8, 0, 7); ctx.fill();
+    ctx.fillStyle = "#e9eef5"; ctx.textBaseline = "top"; lines.forEach((l, i) => ctx.fillText(l, bx + 7, by + 5 + i * lh));
+  }
+  function banner(ctx, cw, st) {
+    const n = st.note; if (!n) return;
+    const col = n.typ === "befehl" ? "#338ced" : (EV_ART[n.art] || [, "#8a94a6"])[1];
+    const txt = (n.typ === "befehl" ? "Befehl: " : (EV_ART[n.art] || ["Ereignis"])[0] + ": ") + n.text;
+    ctx.font = "600 11.5px system-ui, sans-serif"; const w = Math.min(cw - 16, ctx.measureText(txt).width + 18);
+    ctx.globalAlpha = Math.max(.25, 1 - (st.T - n.t) / 45);
+    ctx.fillStyle = "rgba(0,0,0,.72)"; ctx.beginPath(); ctx.roundRect((cw - w) / 2, 8, w, 22, 11); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke(); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
+    ctx.save(); ctx.beginPath(); ctx.rect((cw - w) / 2 + 6, 8, w - 12, 22); ctx.clip(); ctx.fillText(txt, (cw - w) / 2 + 9, 19.5); ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function draw2d(cv, L, st, o) {
+    const r = devicePixelRatio || 1, cw = cv.clientWidth, ch = cv.clientHeight; if (!cw || !ch || !L.welt) return;
+    if (cv.width !== Math.round(cw * r) || cv.height !== Math.round(ch * r)) { cv.width = Math.round(cw * r); cv.height = Math.round(ch * r); }
+    const ctx = cv.getContext("2d"); ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch);
+    const Wd = L.welt, k = Math.min((cw - 16) / Wd.w, (ch - 16) / Wd.h), ox = (cw - Wd.w * k) / 2, oy = (ch - Wd.h * k) / 2, small = cw < 360;
+    const X = x => ox + x * k, Y = y => oy + y * k;
+    ctx.fillStyle = Wd.boden; ctx.fillRect(ox, oy, Wd.w * k, Wd.h * k);
+    ctx.strokeStyle = "rgba(255,255,255,.05)"; ctx.lineWidth = 1;
+    for (let x = 1; x < Wd.w; x++) { ctx.beginPath(); ctx.moveTo(X(x), oy); ctx.lineTo(X(x), oy + Wd.h * k); ctx.stroke(); }
+    for (let y = 1; y < Wd.h; y++) { ctx.beginPath(); ctx.moveTo(ox, Y(y)); ctx.lineTo(ox + Wd.w * k, Y(y)); ctx.stroke(); }
+    ctx.strokeStyle = Wd.wand; ctx.lineWidth = Math.max(3, k * .3); ctx.strokeRect(ox, oy, Wd.w * k, Wd.h * k);
+    const e = st.e;
+    for (const d of Wd.dinge) {
+      const on = e && e.objekt === d.id;
+      ctx.fillStyle = d.farbe; ctx.globalAlpha = on ? 1 : .78;
+      ctx.beginPath(); ctx.roundRect(X(d.x) + 1, Y(d.y) + 1, d.b * k - 2, d.t * k - 2, Math.min(6, k * .3)); ctx.fill(); ctx.globalAlpha = 1;
+      if (on) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(); }
+      if (k > 13) { ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.font = `${small ? 9.5 : 11}px system-ui, sans-serif`; ctx.textBaseline = "middle";
+        const t = d.n, tw = ctx.measureText(t).width; if (tw < d.b * k + 30) ctx.fillText(t, X(d.x + d.b / 2) - tw / 2, Y(d.y + d.t / 2)); }
+    }
+    const kat = (KAT[(e || {}).kat] || KAT.warten)[0], [px, py] = st.pos;
+    if (st.walk && e) { ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(px), Y(py)); ctx.lineTo(X(e.pos[0]), Y(e.pos[1])); ctx.stroke(); ctx.setLineDash([]); }
+    const rr = Math.max(6, k * .45);
+    ctx.shadowColor = kat; ctx.shadowBlur = 14; ctx.fillStyle = kat; ctx.beginPath(); ctx.arc(X(px), Y(py), rr, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+    if (e && (e.kat === "warten" || e.aktion === "schlafen")) { ctx.fillStyle = "#fff"; ctx.font = `600 ${Math.round(rr)}px system-ui`; ctx.textBaseline = "middle"; ctx.fillText(e.aktion === "schlafen" ? "z" : "…", X(px) - rr * .3, Y(py)); }
+    if (o.bubble !== false && e && e.gedanke && !st.walk) bubble(ctx, X(px), Y(py) - rr, e.gedanke, cw, small, st.note ? 36 : 4);
+    banner(ctx, cw, st);
+  }
+
+  /* ---------- Zeichnen: 3D (isometrisch, drehbar, zoombar) ---------- */
+  function shade(hex, f) { const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.max(0, Math.min(255, Math.round(v * f)))); return `rgb(${c[0]},${c[1]},${c[2]})`; }
+  function draw3d(cv, L, st, o) {
+    const r = devicePixelRatio || 1, cw = cv.clientWidth, ch = cv.clientHeight; if (!cw || !ch || !L.welt) return;
+    if (cv.width !== Math.round(cw * r) || cv.height !== Math.round(ch * r)) { cv.width = Math.round(cw * r); cv.height = Math.round(ch * r); }
+    const ctx = cv.getContext("2d"); ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch);
+    const Wd = L.welt, a = o.rot || 0, ca = Math.cos(a), sa = Math.sin(a), Z = o.zoom || 1, small = cw < 360;
+    const span = Wd.w + Wd.h, k = Math.min(cw / (span * .9), ch / (span * .5 + 4)) * Z, ox = cw / 2, oy = ch / 2 + k * 1.2;
+    const P = (x, y, z = 0) => { const cx = x - Wd.w / 2, cy = y - Wd.h / 2, rx = cx * ca - cy * sa, ry = cx * sa + cy * ca; return [ox + (rx - ry) * k * .866, oy + (rx + ry) * k * .5 - z * k, rx + ry]; };
+    const poly = (pts, fill, stroke) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); } };
+    const C = [[0, 0], [Wd.w, 0], [Wd.w, Wd.h], [0, Wd.h]];
+    const edges = C.map((c, i) => [c, C[(i + 1) % 4]]).map(([p, q]) => ({ p, q, d: P((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)[2] })).sort((x, y) => x.d - y.d);
+    for (const ed of edges.slice(0, 2)) poly([P(...ed.p, 0), P(...ed.q, 0), P(...ed.q, 2.6), P(...ed.p, 2.6)], shade(Wd.wand, .9), "rgba(255,255,255,.08)");
+    poly(C.map(c => P(c[0], c[1], 0)), Wd.boden, "rgba(255,255,255,.12)");
+    ctx.strokeStyle = "rgba(255,255,255,.05)";
+    for (let x = 2; x < Wd.w; x += 2) { const p = P(x, 0), q = P(x, Wd.h); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); }
+    for (let y = 2; y < Wd.h; y += 2) { const p = P(0, y), q = P(Wd.w, y); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); }
+    const e = st.e, [px, py] = st.pos, items = [];
+    for (const d of Wd.dinge) items.push({ d: P(d.x + d.b / 2, d.y + d.t / 2)[2], box: d });
+    items.push({ d: P(px, py)[2] + .01, fig: true });
+    items.sort((x, y) => x.d - y.d);
+    let head = null;
+    for (const it of items) {
+      if (it.box) {
+        const d = it.box, h = Math.max(.08, d.hoehe), on = e && e.objekt === d.id, cx = d.x + d.b / 2, cy = d.y + d.t / 2;
+        const q = [[d.x, d.y], [d.x + d.b, d.y], [d.x + d.b, d.y + d.t], [d.x, d.y + d.t]];
+        const sides = q.map((c, i) => [c, q[(i + 1) % 4]]).map(([p, n]) => ({ p, n, d: P((p[0] + n[0]) / 2, (p[1] + n[1]) / 2)[2], c: P(cx, cy)[2] }))
+          .filter(s => s.d > s.c).sort((x, y) => x.d - y.d);
+        sides.forEach((s, i) => poly([P(...s.p, 0), P(...s.n, 0), P(...s.n, h), P(...s.p, h)], shade(d.farbe, .55 + i * .15), "rgba(0,0,0,.25)"));
+        poly(q.map(c => P(c[0], c[1], h)), shade(d.farbe, on ? 1.2 : 1), on ? "#fff" : "rgba(0,0,0,.25)");
+        if (k > 11 && !small) { const t = P(cx, cy, h); ctx.font = "10.5px system-ui, sans-serif"; ctx.fillStyle = "rgba(255,255,255,.82)"; ctx.textBaseline = "bottom"; const tw = ctx.measureText(d.n).width; ctx.fillText(d.n, t[0] - tw / 2, t[1] - 3); }
+      } else {
+        const kat = (KAT[(e || {}).kat] || KAT.warten)[0], lie = e && e.aktion === "schlafen" && !st.walk, g = P(px, py, 0);
+        ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.beginPath(); ctx.ellipse(g[0], g[1], k * .42, k * .22, 0, 0, 7); ctx.fill();
+        const hgt = lie ? .35 : 1.25, top = P(px, py, hgt), bw = k * .36;
+        ctx.fillStyle = kat; ctx.shadowColor = kat; ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.roundRect(g[0] - bw / 2, top[1], bw, g[1] - top[1], bw / 2); ctx.fill(); ctx.shadowBlur = 0;
+        const hd = P(px, py, hgt + .32); ctx.fillStyle = "#e9eef5"; ctx.beginPath(); ctx.arc(hd[0], hd[1], k * .24, 0, 7); ctx.fill();
+        ctx.strokeStyle = kat; ctx.lineWidth = 2; ctx.stroke(); head = hd;
+        if (lie || (e && e.kat === "warten")) { ctx.fillStyle = "#fff"; ctx.font = `600 ${Math.round(k * .3 + 6)}px system-ui`; ctx.textBaseline = "bottom"; ctx.fillText(lie ? "z z" : "…", hd[0] + k * .25, hd[1] - k * .2); }
+      }
+    }
+    if (o.bubble !== false && e && e.gedanke && !st.walk && head) bubble(ctx, head[0], head[1] - k * .25, e.gedanke, cw, small, st.note ? 36 : 4);
+    banner(ctx, cw, st);
+  }
+
+  /* ---------- Zeitleiste (Farben je Kategorie, Marken für Befehle/Ereignisse) ---------- */
+  function drawStrip(cv, L, T, t0, t1) {
+    const r = devicePixelRatio || 1, cw = cv.clientWidth, ch = cv.clientHeight; if (!cw) return;
+    if (cv.width !== Math.round(cw * r)) { cv.width = Math.round(cw * r); cv.height = Math.round(ch * r); }
+    const ctx = cv.getContext("2d"); ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch);
+    const span = Math.max(1, t1 - t0), X = t => (t - t0) / span * cw;
+    ctx.fillStyle = "rgba(255,255,255,.05)"; ctx.fillRect(0, 4, cw, ch - 8);
+    const A = L.akt;
+    for (let i = 0; i < A.length; i++) { const a = A[i], b = A[i + 1] ? A[i + 1].t : Math.max(a.t + (a.geh || 0) + (a.dauer || 0), a.t); const x0 = X(a.t), x1 = X(b); if (x1 < 0 || x0 > cw) continue; ctx.fillStyle = (KAT[a.kat] || KAT.warten)[0]; ctx.fillRect(x0, 6, Math.max(1, x1 - x0), ch - 12); }
+    for (const n of L.note) { const x = X(n.t); ctx.fillStyle = n.typ === "befehl" ? "#fff" : (EV_ART[n.art] || [, "#fff"])[1]; ctx.fillRect(x - 1, 0, 2, ch); }
+    const x = X(T); ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(x - 5, 0); ctx.lineTo(x + 5, 0); ctx.lineTo(x, 6); ctx.fill(); ctx.fillRect(x - .75, 0, 1.5, ch);
+  }
+
+  /* ---------- Fenster je Simulation ---------- */
+  function win(W, body, d) {
+    d.ansicht = d.ansicht || "2d"; d.speed = d.speed || 60;
+    body.innerHTML = `<div class="smw">
+      <div class="smw-bar"><span class="smw-seg" data-g="ansicht"><button data-v="2d">2D</button><button data-v="3d">3D</button><button data-v="text">Text</button></span>
+        <span class="smw-seg" data-g="modus"><button data-v="live">Live</button><button data-v="zr">Zeitraffer</button></span>
+        <span class="smw-st"></span><span class="sp"></span>
+        <button class="smw-b" data-s="pause" title="Pausieren / weiter">⏸</button><button class="smw-b" data-s="main" title="In der Monitorwand groß in die Mitte">Groß</button>
+        <button class="smw-b" data-s="list" title="Alle Simulationen">☰</button></div>
+      <div class="smw-stage"><canvas class="smw-cv"></canvas><div class="smw-log" hidden></div><div class="smw-wait">Lädt Protokoll …</div></div>
+      <div class="smw-info"></div>
+      <div class="smw-zr" hidden><button class="smw-b" data-s="play" title="Abspielen / anhalten">▶</button>
+        <select class="smw-speed" title="Geschwindigkeit">${SPEEDS.map(([v, n]) => `<option value="${v}"${v === d.speed ? " selected" : ""}>${n}</option>`).join("")}</select>
+        <div class="smw-tl"><canvas class="smw-strip"></canvas><input type="range" class="smw-scrub" min="0" max="1" step="0.1" value="0" aria-label="Zeitleiste"></div>
+        <span class="smw-tt"></span></div>
+      <form class="smw-cmd"><input type="text" placeholder="Befehl an diese KI, z. B. „Gieß die Pflanze“" aria-label="Befehl"><button>Senden</button></form></div>`;
+    const $b = q => body.querySelector(q), cv = $b(".smw-cv"), log = $b(".smw-log"), strip = $b(".smw-strip"), scrub = $b(".smw-scrub");
+    const L = { all: [], akt: [], note: [], n: 0, tEnd: 0, welt: null, start: null }, V = { card: null, ct: 0, T: 0, play: false, raf: 0, last: 0, logKey: "", stick: true, drag: null };
+    let alive = true, busy = false;
+    async function loadLog() {
+      if (busy) return; busy = true;
+      try {
+        for (let i = 0; i < 40; i++) {
+          const j = await (await fetch(`/j/sim/${d.sid}/log?ab=${L.n}&n=5000`, { cache: "no-store" })).json();
+          if (j.fehler) { $b(".smw-wait").textContent = j.fehler; $b(".smw-wait").hidden = false; return; }
+          L.welt = j.welt_def; addEvents(L, j.ereignisse || []);
+          if ((j.ereignisse || []).length < 5000) break;
+        }
+        $b(".smw-wait").hidden = true;
+      } catch { $b(".smw-wait").textContent = "Server nicht erreichbar"; } finally { busy = false; }
+    }
+    async function loadCard() {
+      try { const c = await (await fetch(`/j/sim/${d.sid}`, { cache: "no-store" })).json(); if (c.fehler) return; V.card = c; V.ct = performance.now(); if (!L.welt) L.welt = c.welt_def;
+        if (d.title !== c.name) { d.title = c.name; SHOW.retitle(W.id); } } catch { }
+    }
+    const liveT = () => { const c = V.card; if (!c) return L.tEnd; let t = c.t; if (c.status === "laeuft" && !c.denkt) { t += (performance.now() - V.ct) / 1000 * (RATE[c.tempo] ?? 1); t = Math.min(t, (c.figur || {}).bis ?? t); } return Math.max(0, t); };
+    const tMax = () => Math.max(L.tEnd, V.card ? V.card.t : 0, 1);
+    function seg() {
+      body.querySelectorAll('[data-g="ansicht"] button').forEach(b => b.classList.toggle("on", b.dataset.v === d.ansicht));
+      body.querySelectorAll('[data-g="modus"] button').forEach(b => b.classList.toggle("on", (b.dataset.v === "zr") === !!d.zr));
+      cv.hidden = d.ansicht === "text"; log.hidden = d.ansicht !== "text";
+      $b(".smw-zr").hidden = !d.zr; $b(".smw-cmd").hidden = !!d.zr || (V.card && V.card.status === "fertig");
+      $b('[data-s="main"]').hidden = !d.wall; $b('[data-s="play"]').textContent = V.play ? "⏸" : "▶";
+      const c = V.card; $b('[data-s="pause"]').hidden = !c || c.status === "fertig"; if (c) $b('[data-s="pause"]').textContent = c.status === "pause" ? "▶" : "⏸";
+    }
+    function info(st) {
+      const c = V.card || {}, e = st.e, w = (e && e.werte) || c.werte || {}, kat = KAT[(e || {}).kat] || KAT.warten;
+      $b(".smw-st").innerHTML = `<i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i>${E(clock(st.T))}${d.zr ? "" : ` · ${E(stTxt(c))}`}`;
+      const bars = c.gefuehle !== undefined ? `<span class="smw-vals${c.gefuehle ? "" : " off"}" title="${c.gefuehle ? "Gefühlswerte (die KI sieht sie)" : "Nur gemessen, die KI sieht diese Werte nicht"}">${[["energie", "E"], ["langeweile", "L"], ["neugier", "N"], ["stimmung", "S"]].map(([k, n]) => `<span title="${k}: ${w[k] ?? "–"}"><b>${n}</b><i style="--v:${(w[k] ?? 0)}%"></i></span>`).join("")}</span>` : "";
+      $b(".smw-info").innerHTML = `<span class="smw-kat" style="--k:${kat[0]}">${E(kat[1])}</span><span class="smw-now">${E(e ? (st.walk ? "geht zu: " : "") + e.text : "startet …")}${e && e.aufgabe ? ` <small>für „${E(e.aufgabe)}“</small>` : ""}</span>${bars}
+        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.gehirn === "regeln" ? "Regel-KI" : (c.modell || "Sprachmodell")].filter(Boolean).join(" · "))}</small>`;
+    }
+    function text(T) {
+      const f = d.filter || "alle", key = `${L.n}|${d.zr ? Math.floor(T) : "L"}|${f}`; if (key === V.logKey) return; V.logKey = key;
+      const evs = L.all.filter(e => (!d.zr || e.t <= T) && (f === "alle" || (f === "wichtig" ? e.typ !== "aktion" : f === "gedanken" ? e.gedanke : true))).slice(-400);
+      const row = e => {
+        const k = e.typ === "aktion" ? (KAT[e.kat] || KAT.warten) : e.typ === "befehl" ? ["#338ced", "Befehl"] : e.typ === "ereignis" ? [(EV_ART[e.art] || [, "#8a94a6"])[1], (EV_ART[e.art] || ["Ereignis"])[0]] : ["#5b6575", "System"];
+        return `<div class="smw-row${e.typ === "ereignis" ? " ev" : ""}" style="--k:${k[0]}"><time>${E(clock(e.t))}</time><b>${E(k[1])}</b><span>${E(e.text)}${e.dauer ? ` <small>${E(dauer(e.dauer))}</small>` : ""}${e.gedanke ? `<em>„${E(e.gedanke)}“</em>` : ""}</span></div>`;
+      };
+      log.innerHTML = `<div class="smw-f">${[["alle", "Alles"], ["wichtig", "Befehle + Ereignisse"], ["gedanken", "Gedanken"]].map(([v, n]) => `<button data-f="${v}" class="${v === f ? "on" : ""}">${n}</button>`).join("")}<span class="sp"></span><small>${L.n} Einträge</small></div>`
+        + (evs.length ? evs.map(row).join("") : '<div class="sw-empty">Noch nichts passiert.</div>');
+      if (V.stick) log.scrollTop = log.scrollHeight;
+    }
+    function frame(now) {
+      if (!alive) return;
+      V.raf = requestAnimationFrame(frame);
+      if (W.min || document.hidden || W.el.hidden) return;
+      const fps = SHOW.list().filter(o => o.data.type === "sim").length > 4 ? 12 : 30;
+      if (now - V.last < 1000 / fps) return;
+      const dt = Math.min(.5, (now - (V.last || now)) / 1000); V.last = now;
+      if (d.zr) { if (V.play) { V.T += dt * d.speed; if (V.T >= tMax()) { V.T = tMax(); if (!V.card || V.card.status === "fertig") { V.play = false; seg(); } } } }
+      else V.T = liveT();
+      const st = stateAt(L, V.T);
+      if (d.ansicht === "text") text(V.T); else (d.ansicht === "3d" ? draw3d : draw2d)(cv, L, st, d);
+      if (d.zr) { const t1 = tMax(); scrub.max = t1; if (document.activeElement !== scrub) scrub.value = V.T; drawStrip(strip, L, V.T, 0, t1); $b(".smw-tt").textContent = `${clock(V.T)} / ${dauer(t1)}`; }
+      if (!V.infoT || now - V.infoT > (d.zr && V.play ? 60 : 250)) { V.infoT = now; info(st); }
+    }
+    body.addEventListener("click", async e => {
+      const g = e.target.closest(".smw-seg button");
+      if (g) { const k = g.parentElement.dataset.g; if (k === "ansicht") d.ansicht = g.dataset.v; else { d.zr = g.dataset.v === "zr"; if (d.zr) { V.T = 0; V.play = true; } } V.logKey = ""; seg(); SHOW.save(); return; }
+      const fb = e.target.closest(".smw-f [data-f]"); if (fb) { d.filter = fb.dataset.f; V.logKey = ""; SHOW.save(); return; }
+      const b = e.target.closest("[data-s]"); if (!b) return; const s = b.dataset.s;
+      if (s === "play") { if (!V.play && V.T >= tMax() - .01) V.T = 0; V.play = !V.play; seg(); }
+      else if (s === "main") WALL.makeMain(W.id);
+      else if (s === "list") open(true, { tab: "laeuft" });
+      else if (s === "pause" && V.card) { res(await post({ aktion: V.card.status === "pause" ? "weiter" : "pause", id: d.sid })); await loadCard(); seg(); }
+    });
+    log.addEventListener("scroll", () => { V.stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30; });
+    $b(".smw-speed").addEventListener("change", e => { d.speed = +e.target.value; SHOW.save(); });
+    scrub.addEventListener("input", () => { V.T = +scrub.value; V.logKey = ""; });
+    $b(".smw-tl").addEventListener("pointerdown", e => { if (e.target === scrub) return; const r = strip.getBoundingClientRect(); V.T = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * tMax(); });
+    $b(".smw-cmd").addEventListener("submit", async e => { e.preventDefault(); const i = $b(".smw-cmd input"), t = i.value.trim(); if (!t) return; i.value = ""; if (res(await post({ aktion: "befehl", id: d.sid, text: t }))) { await loadCard(); loadLog(); } });
+    cv.addEventListener("pointerdown", e => { if (d.ansicht !== "3d") return; V.drag = { x: e.clientX, r: d.rot || 0 }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener("pointermove", e => { if (V.drag) d.rot = V.drag.r + (e.clientX - V.drag.x) * .01; });
+    cv.addEventListener("pointerup", () => { if (V.drag) { V.drag = null; SHOW.save(); } });
+    cv.addEventListener("wheel", e => { if (d.ansicht !== "3d") return; e.preventDefault(); d.zoom = Math.max(.5, Math.min(3, (d.zoom || 1) * (e.deltaY < 0 ? 1.1 : .9))); }, { passive: false });
+    cv.addEventListener("dblclick", () => { if (d.ansicht === "3d") { d.rot = 0; d.zoom = 1; SHOW.save(); } });
+    const tick = async () => { if (W.min || document.hidden) return; await loadCard(); if (!d.zr || V.card?.status !== "fertig") await loadLog(); seg(); };
+    (async () => { await loadCard(); await loadLog(); if (d.zr) { V.T = 0; V.play = true; } seg(); V.raf = requestAnimationFrame(frame); })();
+    W.live = setInterval(tick, 2000);
+    /* Kleine Fenster (z. B. 32 in der Monitorwand): nur Bild + Uhr, Doppelklick öffnet die Simulation groß */
+    const box = $b(".smw"), fit = () => { const r = body.getBoundingClientRect(); box.classList.toggle("tiny", r.height < 300 || r.width < 330); };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null; ro?.observe(body); fit();
+    $b(".smw-stage").addEventListener("dblclick", () => { if (box.classList.contains("tiny") && d.ansicht !== "3d") openWin(d.sid, { ansicht: d.ansicht }); });
+    W.stop = () => { alive = false; cancelAnimationFrame(V.raf); ro?.disconnect(); };
+    seg();
+  }
+  SHOW.addType("sim", win, "i-think");
+  function openWin(sid, extra = {}, opt = {}) {
+    const c = ((S.d || {}).sims || []).find(s => s.id === sid);
+    const ex = extra.wall ? null : SHOW.list().find(o => o.data.type === "sim" && o.data.sid === sid && !o.data.wall);
+    if (ex) { const dd = { ...ex.data, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined && v !== "")) }, g = ex.el.getBoundingClientRect(); SHOW.close(ex.id, true); return SHOW.open(dd, { g: { x: g.left, y: g.top, w: g.width, h: g.height }, dock: "" }); }
+    const d = { type: "sim", sid, title: c ? c.name : "Simulation", ansicht: "2d", speed: 60 };
+    for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") d[k] = v;
+    return SHOW.open(d, opt);
+  }
+
+  /* ---------- Monitorwand: Kameras und Simulationen zusammen ---------- */
+  WALL.wins = function () { return SHOW.list().filter(W => (W.data.type === "cam" || W.data.type === "sim") && W.data.wall); };
+  const _wallOpen = WALL.open.bind(WALL);
+  WALL.open = async function (layout, o = {}) {
+    if (!o.sims) { S.d = await get(); o.sims = running().map(s => s.id); }
+    if (!o.sims.length) return _wallOpen(layout);
+    await EXTCAM.load(); this.close();
+    layout = layout === "raster" || layout === "fokus" ? layout : o.nurSims ? "raster" : localStorage.getItem(this.KEY) || "fokus";
+    const cams = o.nurSims ? [] : EXTCAM.list.map(c => c.id).slice(0, Math.max(0, 15 - o.sims.length));
+    const items = [...cams.map(id => ({ cam: id })), ...o.sims.slice(0, 32).map(id => ({ sim: id }))].slice(0, Math.max(15, Math.min(32, o.sims.length)));
+    if (items.length > 13) layout = "raster";
+    const rects = this.rects(items.length, layout);
+    items.forEach((it, i) => it.sim ? openWin(it.sim, { wall: 1, main: i === 0, ansicht: o.ansicht, zr: o.zr }, { g: rects[i], dock: "", quiet: true })
+      : CAMWIN.open(it.cam, { wall: 1, main: i === 0 }, { g: rects[i], dock: "", quiet: true }));
+    sfx("open");
+    toast(`Monitorwand: ${o.sims.length} ${o.sims.length === 1 ? "Simulation" : "Simulationen"}${cams.length ? ` und ${cams.length} ${cams.length === 1 ? "Kamera" : "Kameras"}` : ""}.`);
+  };
+
+  /* ---------- Fenster „Simulationen“: Neu, Läuft, Auswertung ---------- */
+  const DEF = () => ({ vorlage: "langeweile", anzahl: 4, welt: "zimmer", dinge: "", gehirn: "ki", modell: "", ki_quelle: "lokal", gefuehle: "an", charakter: "neutral", tempo: "normal", dauer: 0,
+    modus: "alle", befehle: "", einzeln: [], plan: [], name: "" });
+  function ensure() {
+    if ($("#sim-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "sim-bg"; bg.hidden = true; bg.dataset.act = "sim-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "sim-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Simulationen");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-think"/></svg>Simulationen<span class="esp-sub" id="sim-sub"></span></h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="sim-wall" title="Alle laufenden in der Monitorwand" aria-label="Monitorwand"><svg class="i"><use href="#i-layout"/></svg></button>
+        <button class="icon-btn" data-act="sim-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="sim-tabs"></div><div id="sim-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#sim-dlg").hidden = $("#sim-bg").hidden = !on; clearInterval(S.timer);
+    if (!on) return;
+    openDrawer(false);
+    if (!S.form) S.form = DEF();
+    $("#sim-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get();
+    S.tab = o.tab || (running().length && !o.neu ? "laeuft" : "neu");
+    if (o.versuch) S.ausw = o.versuch;
+    show();
+    S.timer = setInterval(async () => { if ($("#sim-dlg").hidden || document.hidden || S.tab === "neu") return; S.d = await get(); show(); }, 3000);
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    const n = running().length;
+    $("#sim-sub").textContent = n ? ` · ${n} ${n === 1 ? "läuft" : "laufen"}` : "";
+    $("#sim-tabs").innerHTML = [["neu", "Neu"], ["laeuft", `Läuft (${n})`], ["auswertung", "Auswertung"]].map(([k, v]) => `<button data-act="sim-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${v}</button>`).join("");
+    ({ neu: rNeu, laeuft: rLaeuft, auswertung: rAusw }[S.tab] || rNeu)($("#sim-body"));
+  }
+  const CHAR = () => Object.keys((S.d || {}).charaktere || { neutral: 1 });
+  const fromCommon = i => { const f = S.form, ch = CHAR();
+    return { name: "", welt: f.welt, dinge: f.dinge, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, tempo: f.tempo, befehle: f.befehle,
+      gefuehle: f.gefuehle === "haelfte" ? (i % 2 === 0 ? "an" : "aus") : f.gefuehle, charakter: f.charakter === "gemischt" ? ch[i % ch.length] : f.charakter }; };
+  /* Felder einer Simulation (oben: für alle; unten: je Simulation einzeln) */
+  function fields(o, at, einzeln) {
+    const D = S.d || {};
+    return `<label>Welt<select ${at("welt")}>${opts(D.welten || {}, o.welt)}</select></label>
+      <label class="sim-wide">Was ist in der Welt? <small>(du sagst es, Jarvis stellt es auf)</small><input type="text" ${at("dinge")} value="${E(o.dinge || "")}" placeholder="${o.welt === "leer" ? "z. B. Bett, Hund, Fernseher, Gitarre" : "optional zusätzlich, z. B. Hund, Gitarre"}"></label>
+      <label>Gehirn der KI<select ${at("gehirn")}>${opts({ ki: "Sprachmodell (echte KI)", regeln: "Regel-KI (ohne Modell)" }, o.gehirn)}</select></label>
+      ${o.gehirn === "ki" ? `<label>Modell<input type="text" list="sim-models" ${at("modell")} value="${E(o.modell || "")}" placeholder="Standard: ${E(D.standard_modell || "")}"></label>
+      <label>Woher<select ${at("ki_quelle")}>${opts({ lokal: "Lokal auf dem Server (kostenlos)", alle: "Wie Jarvis (auch externe KI, kann kosten)" }, o.ki_quelle)}</select></label>` : ""}
+      <label>Gefühlswerte<select ${at("gefuehle")}>${opts(einzeln ? { an: "An", aus: "Aus (KI sieht nur Uhr, Welt, Aufgaben)" } : { an: "An (Energie, Langeweile, Neugier, Stimmung)", aus: "Aus (KI sieht nur Uhr, Welt, Aufgaben)", haelfte: "Hälfte mit, Hälfte ohne" }, o.gefuehle)}</select></label>
+      <label>Charakter<select ${at("charakter")}>${opts(einzeln ? (D.charaktere || {}) : { ...(D.charaktere || {}), gemischt: "Gemischt (jede anders)" }, o.charakter)}</select></label>
+      <label>Tempo<select ${at("tempo")}>${opts(D.tempi || {}, o.tempo)}</select></label>`;
+  }
+  function rNeu(B) {
+    const f = S.form, D = S.d || {}, frei = Math.max(0, (D.max || 32) - running().length);
+    f.anzahl = Math.max(1, Math.min(frei || 1, f.anzahl));
+    if (f.modus === "einzeln") while (f.einzeln.length < f.anzahl) f.einzeln.push(fromCommon(f.einzeln.length));
+    const V = D.vorlagen || {}, atF = k => `data-f="${k}"`;
+    B.innerHTML = `${frei ? "" : `<div class="sim-warn">Es laufen schon ${running().length} Simulationen (höchstens ${D.max}). Bitte erst welche beenden.</div>`}
+      <datalist id="sim-models">${(D.modelle || []).map(m => `<option value="${E(m)}">`).join("")}</datalist>
+      <h3>Vorlage</h3><div class="sim-chips">${Object.entries(V).map(([k, v]) => `<button data-act="sim-vorlage" data-k="${k}" class="${f.vorlage === k ? "on" : ""}" title="${E(v.txt)}">${E(v.n)}</button>`).join("")}<button data-act="sim-vorlage" data-k="" class="${f.vorlage ? "" : "on"}">Eigener Versuch</button></div>
+      ${f.vorlage && V[f.vorlage] ? `<p class="hint">${E(V[f.vorlage].txt)}</p>` : ""}
+      <div class="sim-grid">
+        <label>Anzahl Simulationen <span class="sim-range"><input type="range" data-f="anzahl" min="1" max="${Math.max(1, frei)}" value="${f.anzahl}"><b>${f.anzahl}</b></span></label>
+        <label>Dauer (Sim-Zeit)<select data-f="dauer">${opts({ 0: "Unbegrenzt (bis ich stoppe)", 1: "1 Stunde", 6: "6 Stunden", 24: "1 Tag", 72: "3 Tage", 168: "1 Woche", 720: "30 Tage" }, String(f.dauer))}</select></label>
+        <label>Name des Versuchs<input type="text" data-f="name" value="${E(f.name)}" placeholder="z. B. Langeweile-Test 1"></label>
+      </div>
+      <h3>Einstellungen der Simulationen</h3>
+      <div class="dx-seg sim-seg"><button data-act="sim-modus" data-k="alle" class="${f.modus === "alle" ? "on" : ""}">Alle gleich</button><button data-act="sim-modus" data-k="einzeln" class="${f.modus === "einzeln" ? "on" : ""}">Jede einzeln (so wie ich es ihr sage)</button></div>
+      ${f.modus === "alle" ? `<div class="sim-grid">${fields(f, atF, false)}</div>
+        <h3>Befehle zum Start</h3><textarea data-f="befehle" rows="3" placeholder="Eine Zeile = ein Befehl. Leer lassen = keine Aufgabe (Langeweile-Test).">${E(f.befehle)}</textarea>`
+      : `<div class="sim-ehead"><span class="hint">Jede Simulation hat ihre eigenen Einstellungen, ihr eigenes Modell und ihre eigene Welt.</span><button class="small-btn" data-act="sim-ereset">Alle wie Sim 1</button></div>
+        <div class="sim-each">${f.einzeln.slice(0, f.anzahl).map((o, i) => { const at = k => `data-e="${i}" data-k="${k}"`;
+          return `<div class="sim-ecard"><div class="sim-eh"><b>Sim ${i + 1}</b><input type="text" ${at("name")} value="${E(o.name)}" placeholder="Name (optional)"></div>
+            <div class="sim-grid sm">${fields(o, at, true)}</div>
+            <label class="sim-wide">Befehle <small>(eine Zeile = ein Befehl, leer = keine Aufgabe)</small><textarea ${at("befehle")} rows="2">${E(o.befehle || "")}</textarea></label></div>`; }).join("")}</div>`}
+      <h3>Zeitplan <small class="hint">(Befehle, die später kommen; gilt für alle)</small></h3>
+      <div class="sim-plan">${f.plan.map((p, i) => `<div class="sim-prow">nach <input type="number" min="0" step="1" data-p="${i}" data-k="wert" value="${p.wert}"><select data-p="${i}" data-k="einheit">${opts({ min: "Min.", std: "Std.", tag: "Tagen" }, p.einheit)}</select>
+          <input type="text" data-p="${i}" data-k="befehl" value="${E(p.befehl)}" placeholder="Befehl"><button class="small-btn" data-act="sim-pdel" data-i="${i}" title="Entfernen">✕</button></div>`).join("")}
+        <button class="small-btn" data-act="sim-padd">+ Befehl einplanen</button></div>
+      <div class="sim-go"><button class="small-btn go" data-act="sim-start"${frei ? "" : " disabled"}>${f.anzahl} Simulation${f.anzahl === 1 ? "" : "en"} starten</button><span class="hint">Danach laufen sie in der Monitorwand. Jede KI denkt für sich, keine wartet auf eine andere.</span></div>
+      <details class="sim-set"><summary>Einstellungen</summary>
+        <label class="chk"><input type="checkbox" data-set="lernen"${D.lernen !== false ? " checked" : ""}> Ergebnisse ins Gehirn (Quelle „Simulation“)</label>
+        <p class="hint">Während eine KI auf ihr Modell wartet, steht ihre eigene Uhr. So bleiben die Simulationen vergleichbar.</p></details>`;
+  }
+  function vorlage(k) {
+    const f = S.form, v = ((S.d || {}).vorlagen || {})[k]; f.vorlage = k;
+    if (!v) return;
+    f.befehle = v.befehl || ""; f.plan = (v.plan || []).map(p => ({ wert: p.nach_min % 60 ? p.nach_min : p.nach_min / 60, einheit: p.nach_min % 60 ? "min" : "std", befehl: p.befehl }));
+    f.charakter = v.charakter || "neutral"; f.gefuehle = v.gefuehle || "an"; f.einzeln = [];
+  }
+  function card(c) {
+    const kat = KAT[(c.figur || {}).kat] || KAT.warten, z = c.zusammenfassung || {}, an = z.anteil || {};
+    return `<div class="sim-card" style="--k:${kat[0]}"><div class="sim-ch"><i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i><b>${E(c.name)}</b><small>${E(c.uhr)} · ${E(stTxt(c))}</small></div>
+      <div class="sim-now">${E(c.figur.text)}</div>${c.figur.gedanke ? `<div class="sim-ged">„${E(c.figur.gedanke)}“</div>` : ""}
+      <div class="sim-bar">${Object.entries(an).map(([k, v]) => `<i style="width:${v}%;background:${(KAT[k] || KAT.warten)[0]}" title="${E((KAT[k] || [, k])[1])}: ${v} %"></i>`).join("")}</div>
+      <div class="sim-tags"><span>${E(c.charakter_n)}</span><span>${c.gefuehle ? "mit Gefühlswerten" : "ohne Gefühlswerte"}</span><span>${c.gehirn === "regeln" ? "Regel-KI" : E(c.modell || "Sprachmodell")}</span><span>${E(c.welt_n)}</span>${(z.selbst_nach || [])[0] ? `<span class="ok">selbst aktiv nach ${E(dauer(z.selbst_nach[0].min))}</span>` : ""}</div>
+      <div class="sim-btns"><button class="small-btn" data-act="sim-win" data-id="${c.id}">Fenster</button><button class="small-btn" data-act="sim-zr" data-id="${c.id}">Zeitraffer</button>
+        ${c.status !== "fertig" ? `<button class="small-btn" data-act="sim-cmd" data-id="${c.id}">Befehl</button><button class="small-btn" data-act="sim-ctl" data-w="${c.status === "pause" ? "weiter" : "pause"}" data-id="${c.id}">${c.status === "pause" ? "Weiter" : "Pause"}</button><button class="small-btn" data-act="sim-ctl" data-w="stopp" data-id="${c.id}">Beenden</button>` : ""}
+        <button class="small-btn" data-act="sim-dx" data-id="${c.id}" title="Protokoll als Datensatz ins Daten-Labor">Daten-Labor</button><button class="small-btn" data-act="sim-del" data-id="${c.id}">Löschen</button></div></div>`;
+  }
+  function rLaeuft(B) {
+    const D = S.d || {}, vs = D.versuche || [], by = Object.fromEntries((D.sims || []).map(s => [s.id, s]));
+    if (!vs.length) { B.innerHTML = '<div class="sw-empty">Noch keine Simulationen. Lege unter „Neu“ welche an.</div>'; return; }
+    B.innerHTML = vs.map(v => { const ss = v.sims.map(id => by[id]).filter(Boolean).sort((a, b) => a.nr - b.nr), on = ss.some(s => s.status !== "fertig");
+      return `<section class="sim-v"><div class="sim-vh"><b>${E(v.name)}</b><small>${ss.length} Simulation${ss.length === 1 ? "" : "en"}${on ? "" : " · beendet"}</small><span class="sp"></span>
+        <button class="small-btn" data-act="sim-vwall" data-v="${v.id}">Monitorwand</button>${on ? `<button class="small-btn" data-act="sim-vcmd" data-v="${v.id}">Befehl an alle</button><button class="small-btn" data-act="sim-vctl" data-w="pause" data-v="${v.id}">Alle pausieren</button><button class="small-btn" data-act="sim-vctl" data-w="weiter" data-v="${v.id}">Alle weiter</button><button class="small-btn" data-act="sim-vctl" data-w="stopp" data-v="${v.id}">Alle beenden</button>` : ""}
+        <button class="small-btn" data-act="sim-ausw" data-v="${v.id}">Auswertung</button></div><div class="sim-cards">${ss.map(card).join("")}</div></section>`; }).join("");
+  }
+  function rAusw(B) {
+    const D = S.d || {}, vs = D.versuche || [];
+    if (!vs.length) { B.innerHTML = '<div class="sw-empty">Noch nichts auszuwerten.</div>'; return; }
+    const v = vs.find(x => x.id === S.ausw) || vs[0], by = Object.fromEntries((D.sims || []).map(s => [s.id, s])), ss = v.sims.map(id => by[id]).filter(Boolean).sort((a, b) => a.nr - b.nr);
+    const sn = ss.map(s => ((s.zusammenfassung || {}).selbst_nach || [])[0]).filter(Boolean).map(x => x.min);
+    const lw = ss.map(s => ((s.zusammenfassung || {}).langweilig_nach || [])[0]).filter(Boolean).map(x => x.min);
+    const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+    B.innerHTML = `<div class="sim-ah"><select data-act-ch="sim-av">${vs.map(x => `<option value="${x.id}"${x.id === v.id ? " selected" : ""}>${E(x.name)}</option>`).join("")}</select>
+        <button class="small-btn" data-act="sim-vwall" data-v="${v.id}" data-zr="1">Alle als Zeitraffer in der Monitorwand</button></div>
+      <div class="sim-kpis"><div><b>${sn.length} / ${ss.length}</b><small>haben sich ohne Aufgabe selbst beschäftigt</small></div>
+        <div><b>${sn.length ? E(dauer(avg(sn))) : "–"}</b><small>im Schnitt bis zur Selbstbeschäftigung${sn.length > 1 ? ` (${E(dauer(Math.min(...sn)))} – ${E(dauer(Math.max(...sn)))})` : ""}</small></div>
+        <div><b>${lw.length ? E(dauer(avg(lw))) : "–"}</b><small>im Schnitt bis „mir ist langweilig“ (${lw.length} von ${ss.length})</small></div></div>
+      <div class="sim-legend">${Object.values(KAT).map(([c, n]) => `<span><i style="background:${c}"></i>${E(n)}</span>`).join("")}</div>
+      <table class="sim-tab"><thead><tr><th>Simulation</th><th>Charakter</th><th>Gefühle</th><th>Modell / Welt</th><th>Sim-Zeit</th><th>Selbst aktiv nach</th><th>„Langweilig“ nach</th><th>Zeitanteile</th><th>Erledigt</th><th>Abgelenkt</th><th>Häufigstes</th></tr></thead><tbody>
+      ${ss.map(s => { const z = s.zusammenfassung || {}, a = (z.selbst_nach || [])[0], l = (z.langweilig_nach || [])[0];
+        return `<tr><td><button class="link" data-act="sim-win" data-id="${s.id}">${E(s.name)}</button></td><td>${E(s.charakter_n)}</td><td>${s.gefuehle ? "mit" : "ohne"}</td><td>${s.gehirn === "regeln" ? "Regeln" : E(s.modell || "Standard")}<small>${E(s.welt_n)}</small></td>
+          <td>${E(dauer(s.t))}</td><td>${a ? `<b>${E(dauer(a.min))}</b><small>${E(a.was)}</small>` : '<span class="hint">noch nicht</span>'}</td><td>${l ? E(dauer(l.min)) : "–"}</td>
+          <td><div class="sim-bar">${Object.entries(z.anteil || {}).map(([k, x]) => `<i style="width:${x}%;background:${(KAT[k] || KAT.warten)[0]}" title="${E((KAT[k] || [, k])[1])}: ${x} %"></i>`).join("")}</div></td>
+          <td>${z.erledigt || 0}</td><td>${z.abgelenkt || 0}</td><td>${(z.top || []).slice(0, 3).map(([k, n]) => E(((D.aktionen || {})[k] || {}).text || k) + " " + n + "×").join(", ")}</td></tr>`; }).join("")}</tbody></table>
+      <h3>Was Jarvis daraus gelernt hat</h3><ul class="sim-sum">${ss.map(s => `<li>${E((s.zusammenfassung || {}).text || "")}</li>`).join("")}</ul>`;
+  }
+  async function start() {
+    const f = S.form, lines = t => String(t || "").split(/\n+/).map(x => x.trim()).filter(Boolean);
+    const cfg = { welt: f.welt, dinge: f.dinge, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an",
+      charakter: f.charakter, tempo: f.tempo, dauer_min: (+f.dauer || 0) * 60, befehle: f.modus === "alle" ? lines(f.befehle) : [],
+      plan: f.plan.filter(p => p.befehl.trim()).map(p => ({ nach_min: (+p.wert || 0) * (p.einheit === "std" ? 60 : p.einheit === "tag" ? 1440 : 1), befehl: p.befehl })) };
+    const einzeln = f.modus === "einzeln" ? f.einzeln.slice(0, f.anzahl).map(o => ({ name: o.name || "", welt: o.welt, dinge: o.dinge || "", gehirn: o.gehirn, modell: o.modell || "",
+      ki_quelle: o.ki_quelle, gefuehle: o.gefuehle === "an", charakter: o.charakter, tempo: o.tempo, befehle: lines(o.befehle) })) : null;
+    const j = await post({ aktion: "start", anzahl: f.anzahl, einstellungen: cfg, einzeln, versuch_name: f.name || ((S.d.vorlagen || {})[f.vorlage] || {}).n || "" });
+    if (!res(j)) return;
+    S.d = await get(); open(false);
+    WALL.open(undefined, { sims: j.sims.map(s => s.id), nurSims: true });
+  }
+  async function act(a, b) {
+    if (a === "sim-close") return open(false);
+    if (a === "sim-tab") return show(b.dataset.tab);
+    if (a === "sim-wall") { open(false); return WALL.open(undefined, { nurSims: true }); }
+    if (a === "sim-vorlage") { vorlage(b.dataset.k); return show(); }
+    if (a === "sim-modus") { S.form.modus = b.dataset.k; if (b.dataset.k === "einzeln" && !S.form.einzeln.length) S.form.einzeln = []; return show(); }
+    if (a === "sim-ereset") { const f = S.form, o = f.einzeln[0] || fromCommon(0); f.einzeln = f.einzeln.map((x, i) => ({ ...o, name: x.name })); return show(); }
+    if (a === "sim-padd") { S.form.plan.push({ wert: 2, einheit: "std", befehl: "" }); return show(); }
+    if (a === "sim-pdel") { S.form.plan.splice(+b.dataset.i, 1); return show(); }
+    if (a === "sim-start") { b.disabled = true; await start(); b.disabled = false; return; }
+    const id = b.dataset.id, v = b.dataset.v;
+    if (a === "sim-win") { open(false); return openWin(id, { zr: false }); }
+    if (a === "sim-zr") { open(false); return openWin(id, { zr: true }); }
+    if (a === "sim-cmd" || a === "sim-vcmd") { const t = await jPrompt(a === "sim-vcmd" ? "Befehl an alle Simulationen dieses Versuchs:" : "Befehl an diese KI:", "", { title: "Befehl geben", ok: "Senden" }); if (!t) return; res(await post({ aktion: "befehl", ...(v ? { versuch: v } : { id }), text: t })); S.d = await get(); return show(); }
+    if (a === "sim-ctl" || a === "sim-vctl") { if (b.dataset.w === "stopp" && !(await jConfirm(v ? "Alle Simulationen dieses Versuchs beenden?" : "Simulation beenden? Das Protokoll bleibt.", { title: "Simulationen", ok: "Beenden" }))) return; res(await post({ aktion: b.dataset.w, ...(v ? { versuch: v } : { id }) })); S.d = await get(); return show(); }
+    if (a === "sim-vwall") { open(false); const vs = ((S.d || {}).versuche || []).find(x => x.id === v); return WALL.open(undefined, { sims: vs ? vs.sims : [], nurSims: true, zr: !!b.dataset.zr }); }
+    if (a === "sim-ausw") { S.ausw = v; return show("auswertung"); }
+    if (a === "sim-dx") { const j = await post({ aktion: "daten", id }); if (res(j) && typeof DXL !== "undefined" && j.datensatz) { open(false); DXL.open(true, { id: j.datensatz, tab: "tabelle" }); } return; }
+    if (a === "sim-del") { if (!(await jConfirm("Simulation mit Protokoll löschen? Das geht nicht rückgängig (Gelerntes im Gehirn bleibt).", { title: "Simulationen", ok: "Löschen" }))) return; res(await post({ aktion: "loeschen", id })); SHOW.list().filter(o => o.data.type === "sim" && o.data.sid === id).forEach(o => SHOW.close(o.id, true)); S.d = await get(); return show(); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='sim-']"); if (b && b.closest("#sim-dlg, #sim-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    const t = e.target.closest("[data-act^='simt-']"); if (t) { e.preventDefault(); if (t.dataset.act === "simt-win") openWin(t.dataset.id); else if (t.dataset.act === "simt-open") open(true); else tile(); return; }
+    if (e.target.closest('[data-act="sim-open-win"], [data-mact="sim"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("input", e => {
+    const el = e.target; if (!el.closest || !el.closest("#sim-dlg")) return; const f = S.form;
+    if (el.dataset.f) { f[el.dataset.f] = el.type === "range" ? +el.value : el.value; if (el.type === "range") { el.nextElementSibling.textContent = el.value; const g = $("[data-act='sim-start']"); if (g) g.textContent = `${el.value} Simulation${+el.value === 1 ? "" : "en"} starten`; } if (el.tagName === "SELECT" && (el.dataset.f === "gehirn" || el.dataset.f === "welt")) show(); if (f.modus === "alle") f.einzeln = []; }
+    if (el.dataset.e) { const o = f.einzeln[+el.dataset.e]; if (o) { o[el.dataset.k] = el.value; if (el.dataset.k === "welt" || el.dataset.k === "gehirn") show(); } }
+    if (el.dataset.p) f.plan[+el.dataset.p][el.dataset.k] = el.value;
+  });
+  document.addEventListener("change", async e => {
+    const el = e.target; if (!el.closest || !el.closest("#sim-dlg")) return;
+    if (el.dataset.f === "anzahl") show();
+    if (el.dataset.set) res(await post({ aktion: "einstellung", [el.dataset.set]: el.type === "checkbox" ? el.checked : +el.value }));
+    if (el.dataset.actCh === "sim-av") { S.ausw = el.value; show(); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#sim-dlg") && !$("#sim-dlg").hidden && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+
+  /* ---------- Kachel ---------- */
+  async function tile() {
+    const box = $("#simt-box"); if (!box) return;
+    const j = await get(), ss = (j.sims || []).filter(s => s.status !== "fertig");
+    if (!ss.length) { box.innerHTML = '<span class="hint">Keine Simulation läuft. Antippen für einen neuen Versuch.</span>'; return; }
+    box.innerHTML = ss.slice(0, 5).map(s => `<div class="site-row" data-act="simt-win" data-id="${s.id}"><span class="dot ${s.status === "laeuft" ? "ok" : ""}"></span><span>${E(s.name)}<small>${E(s.figur.text)}</small></span><small>${E(s.uhr)}</small></div>`).join("")
+      + (ss.length > 5 ? `<div class="hint" style="font-size:11.5px;margin-top:4px">+ ${ss.length - 5} weitere</div>` : "");
+  }
+  /* Antwort vom Server (Sprache/Werkzeug): {wand, ids, versuch, ansicht, zeitraffer, auswertung, fenster} */
+  async function voice(c) {
+    c = c || {};
+    if (c.fenster) return open(true, { neu: true, tab: "neu" });
+    if (c.auswertung) return open(true, { tab: "auswertung", versuch: c.versuch || "" });
+    S.d = await get();
+    let ids = (c.ids || []).length ? c.ids : c.versuch ? (((S.d.versuche || []).find(v => v.id === c.versuch) || {}).sims || []) : running().map(s => s.id);
+    if (!ids.length) ids = (((S.d.versuche || [])[0] || {}).sims || []);
+    if (!ids.length) return open(true, { neu: true });
+    if (c.wand || ids.length > 1) return WALL.open(undefined, { sims: ids, nurSims: true, ansicht: c.ansicht || undefined, zr: !!c.zeitraffer });
+    openWin(ids[0], { ansicht: c.ansicht || undefined, zr: !!c.zeitraffer });
+  }
+  return { open, openWin, tile, voice };
+})();
+{ const _simPrevRefresh = refreshPanels; refreshPanels = function () { _simPrevRefresh(); if (vis("sim")) SIMS.tile(); }; }
+setTimeout(() => { if (vis("sim")) SIMS.tile(); }, 2300);
+setInterval(() => { if (!document.hidden && vis("sim")) SIMS.tile(); }, 10000);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "sim", n: "Simulationen", i: "i-think", g: "tools", m: "sim" });
+try { renderSheet(); } catch {}
+{ const st = document.createElement("style"); st.textContent = `
+  .smw { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .smw-bar { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 12px; }
+  .smw-bar .sp, .smw-f .sp { flex: 1; }
+  .smw-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .smw-seg button { border: none; background: transparent; color: var(--muted); padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+  .smw-seg button + button { border-left: 1px solid var(--line); } .smw-seg button.on { color: var(--accent); background: rgba(var(--acc-rgb), .14); }
+  .smw-b { background: transparent; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); padding: 2px 8px; font-size: 12px; cursor: pointer; min-width: 28px; }
+  .smw-b:hover { color: var(--text); }
+  .smw-st { font: 12px var(--mono); color: var(--text); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .smw-dot { width: 8px; height: 8px; border-radius: 50%; background: #5b6575; display: inline-block; flex: none; }
+  .smw-dot.on { background: #5fd38d; box-shadow: 0 0 8px #5fd38d; } .smw-dot.think { background: #ffb547; box-shadow: 0 0 8px #ffb547; animation: smwp 1s infinite alternate; }
+  @keyframes smwp { to { opacity: .35; } }
+  .smw.tiny .smw-seg, .smw.tiny .smw-b, .smw.tiny .smw-info, .smw.tiny .smw-cmd, .smw.tiny .smw-zr { display: none !important; }
+  .smw.tiny .smw-bar { padding: 2px 6px; border: none; } .smw.tiny .smw-st { font-size: 11px; } .smw.tiny .smw-stage { min-height: 40px; cursor: zoom-in; }
+  .smw-stage { flex: 1 1 auto; min-height: 120px; position: relative; background: radial-gradient(circle at 50% 40%, rgba(var(--acc-rgb), .06), rgba(0,0,0,.3)); }
+  .smw-cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .smw-wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+  .smw-log { position: absolute; inset: 0; overflow-y: auto; padding: 0 8px 8px; font-size: 12.5px; }
+  .smw-f { position: sticky; top: 0; display: flex; gap: 5px; align-items: center; padding: 6px 0; background: rgba(var(--dk-rgb, 8,12,18), .96); z-index: 1; }
+  .smw-f button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 1px 9px; font-size: 11.5px; cursor: pointer; }
+  .smw-f button.on { color: var(--accent); border-color: var(--accent); } .smw-f small { color: var(--muted); }
+  .smw-row { display: grid; grid-template-columns: 92px 112px 1fr; gap: 8px; padding: 4px 0 4px 8px; border-left: 3px solid var(--k); border-bottom: 1px solid rgba(255,255,255,.04); }
+  .smw-row time { font: 11.5px var(--mono); color: var(--muted); } .smw-row b { color: var(--k); font-weight: 600; font-size: 11.5px; }
+  .smw-row em { display: block; color: var(--muted); font-size: 12px; } .smw-row small { color: var(--muted); }
+  .smw-row.ev { background: color-mix(in srgb, var(--k) 12%, transparent); }
+  .smw-info { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-top: 1px solid var(--line); font-size: 12.5px; flex-wrap: wrap; min-height: 30px; }
+  .smw-kat { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--k); color: var(--k); white-space: nowrap; }
+  .smw-now { flex: 1 1 160px; min-width: 0; } .smw-now small { color: var(--muted); }
+  .smw-meta { color: var(--muted); font-size: 11px; }
+  .smw-vals { display: inline-flex; gap: 6px; } .smw-vals.off { opacity: .45; }
+  .smw-vals > span { display: inline-flex; align-items: center; gap: 3px; font: 10.5px var(--mono); color: var(--muted); }
+  .smw-vals i { width: 34px; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--v), rgba(255,255,255,.1) var(--v)); }
+  .smw-zr { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--line); }
+  .smw-speed { background: rgba(0,0,0,.3); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; padding: 2px 4px; }
+  .smw-tl { position: relative; flex: 1; height: 26px; cursor: pointer; }
+  .smw-strip { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .smw-scrub { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
+  .smw-tt { font: 11.5px var(--mono); color: var(--muted); white-space: nowrap; }
+  .smw-cmd { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--line); }
+  .smw-cmd input { flex: 1; min-width: 0; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  .smw-cmd button { background: transparent; border: 1px solid var(--line-strong); border-radius: 7px; color: var(--accent); padding: 4px 12px; font-size: 12.5px; cursor: pointer; }
+  @container (max-width: 380px) { .smw-meta, .smw-vals { display: none; } }
+  #sim-dlg { width: min(1180px, 98vw); }
+  #sim-dlg .sim-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  #sim-dlg .sim-chips button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; cursor: pointer; }
+  #sim-dlg .sim-chips button.on { color: var(--accent); border-color: var(--accent); background: rgba(var(--acc-rgb), .12); }
+  #sim-dlg .sim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px 14px; margin-top: 12px; }
+  #sim-dlg .sim-grid.one { grid-template-columns: 1fr; }
+  #sim-dlg .sim-grid label, #sim-dlg .sim-each label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  #sim-dlg .sim-range { display: flex; align-items: center; gap: 10px; } #sim-dlg .sim-range input { flex: 1; } #sim-dlg .sim-range b { font: 600 18px var(--display); color: var(--accent); min-width: 28px; text-align: right; }
+  #sim-dlg .sim-seg { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  #sim-dlg .dx-seg button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  #sim-dlg .dx-seg button:last-child { border-right: none; } #sim-dlg .dx-seg button.on { color: var(--accent); background: rgba(var(--acc-rgb), .12); }
+  #sim-dlg textarea { width: 100%; box-sizing: border-box; }
+  #sim-dlg .sim-each { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 10px; }
+  #sim-dlg .sim-ecard { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: rgba(0,0,0,.18); display: flex; flex-direction: column; gap: 8px; }
+  #sim-dlg .sim-eh { display: flex; align-items: center; gap: 10px; } #sim-dlg .sim-eh b { font: 600 14px var(--display); color: var(--accent); white-space: nowrap; } #sim-dlg .sim-eh input { flex: 1; }
+  #sim-dlg .sim-ehead { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; } #sim-dlg .sim-ehead .hint { flex: 1; }
+  #sim-dlg .sim-grid.sm { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin-top: 0; gap: 8px 10px; }
+  #sim-dlg .sim-grid .sim-wide, #sim-dlg .sim-ecard > .sim-wide { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  #sim-dlg label small { color: var(--muted); font-size: 11.5px; }
+  #sim-dlg .sim-plan { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  #sim-dlg .sim-prow { display: flex; align-items: center; gap: 6px; width: 100%; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
+  #sim-dlg .sim-prow input[type=number] { width: 80px; flex: none; } #sim-dlg .sim-prow select { width: auto; flex: none; } #sim-dlg .sim-prow input[type=text] { flex: 1; width: auto; min-width: 180px; }
+  #sim-dlg .sim-go { display: flex; align-items: center; gap: 12px; margin: 16px 0 6px; flex-wrap: wrap; }
+  #sim-dlg .sim-go .small-btn { font-size: 14px; padding: 8px 18px; color: var(--accent); border-color: var(--accent); }
+  #sim-dlg .sim-set { margin-top: 10px; } #sim-dlg .sim-set label { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 12.5px; }
+  #sim-dlg .sim-warn { border: 1px solid rgba(255,181,71,.5); color: #ffb547; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+  #sim-dlg .sim-v { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-bottom: 12px; }
+  #sim-dlg .sim-vh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; } #sim-dlg .sim-vh .sp { flex: 1; } #sim-dlg .sim-vh small { color: var(--muted); }
+  #sim-dlg .sim-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  #sim-dlg .sim-card { border: 1px solid var(--line); border-left: 3px solid var(--k); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; background: rgba(0,0,0,.2); font-size: 12.5px; }
+  #sim-dlg .sim-ch { display: flex; align-items: center; gap: 7px; } #sim-dlg .sim-ch small { margin-left: auto; color: var(--muted); font: 11.5px var(--mono); }
+  #sim-dlg .sim-ged { color: var(--muted); font-style: italic; }
+  .sim-bar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; background: rgba(255,255,255,.07); min-width: 90px; } .sim-bar i { display: block; height: 100%; }
+  #sim-dlg .sim-tags { display: flex; flex-wrap: wrap; gap: 4px; } #sim-dlg .sim-tags span { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; }
+  #sim-dlg .sim-tags span.ok { color: #5fd38d; border-color: rgba(95,211,141,.5); }
+  #sim-dlg .sim-btns { display: flex; flex-wrap: wrap; gap: 4px; }
+  #sim-dlg .sim-ah { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  #sim-dlg .sim-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+  #sim-dlg .sim-kpis div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+  #sim-dlg .sim-kpis b { font: 600 22px var(--display); color: var(--accent); } #sim-dlg .sim-kpis small { color: var(--muted); font-size: 12px; }
+  #sim-dlg .sim-legend { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0 6px; font-size: 12px; color: var(--muted); }
+  #sim-dlg .sim-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  #sim-dlg .sim-tab { width: 100%; border-collapse: collapse; font-size: 12.5px; display: block; overflow-x: auto; }
+  #sim-dlg .sim-tab th { text-align: left; color: var(--muted); font-weight: 500; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  #sim-dlg .sim-tab td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.05); vertical-align: top; } #sim-dlg .sim-tab td small { display: block; color: var(--muted); }
+  #sim-dlg .sim-tab .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
+  #sim-dlg .sim-sum { font-size: 12.5px; color: var(--muted); padding-left: 18px; } #sim-dlg .sim-sum li { margin: 4px 0; }
+  body.mobile .smw-row { grid-template-columns: 70px 1fr; } body.mobile .smw-row b { display: none; }
+  body.mobile #sim-dlg .sim-tab { font-size: 12px; }
+  .sw-body:has(.smw) { container-type: inline-size; overflow: hidden; }`; document.head.append(st); }
 </script>
 </body>
 
