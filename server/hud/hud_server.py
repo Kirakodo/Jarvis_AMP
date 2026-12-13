@@ -2540,6 +2540,8 @@ async def secrets_test(request: Request):
         return JSONResponse(await wn_test())
     if what == "ruview":
         return JSONResponse(await rv_test())
+    if what == "sms":
+        return JSONResponse(await sms_test())
     if what == "claude":
         return JSONResponse(await claude_test())
     if what == "amp":
@@ -23678,9 +23680,10 @@ def _speech_text(t: str) -> str:
     return _re.sub(r"[ \t]+", " ", _re.sub(r"\n{2,}", "\n", t)).strip()
 
 
-async def _ha_assist_run(text: str, hist: list[dict]) -> dict:
-    """Ein Satz aus Home Assistant -> Antwort. Geht intern ueber /j/intent und /j/chat/stream (wie das HUD)."""
-    headers = {"X-Jarvis-Device": HA_ASSIST_DEV, "User-Agent": "Home Assistant (Jarvis-Integration)"}
+async def _ha_assist_run(text: str, hist: list[dict], dev: str = HA_ASSIST_DEV,
+                         ua: str = "Home Assistant (Jarvis-Integration)") -> dict:
+    """Ein Satz aus Home Assistant (oder per SMS) -> Antwort. Geht intern ueber /j/intent und /j/chat/stream (wie das HUD)."""
+    headers = {"X-Jarvis-Device": dev, "User-Agent": ua}
     if PASSWORD:
         headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{PASSWORD}".encode()).decode()
     tr = httpx.ASGITransport(app=app, client=("127.0.0.1", 0))
@@ -46177,6 +46180,605 @@ async def _rv_start() -> None:
                 _rv_learn(snap)
 
     asyncio.create_task(loop())
+
+
+# =====================================================================
+# SMS-Anbindung (auch über Satellit): Jarvis bekommt eine eigene Handynummer bei einem SMS-Anbieter (Twilio).
+# Wer ohne Internet ist (z. B. Samsung/Google Messages im Satelliten-Modus, nur SMS), schreibt Jarvis eine SMS
+# und bekommt die Antwort per SMS zurück. Nur erlaubte Nummern (sms_erlaubt) werden beantwortet, alles andere
+# wird still ignoriert. Standardmäßig AUS.
+# Zwei Wege, eingehende SMS zu bekommen:
+#  - "abholen" (Standard): Jarvis fragt Twilio alle sms_takt Sekunden nach neuen SMS (REST-API). Braucht keine
+#    öffentliche Adresse und kein echtes Zertifikat (Twilio lehnt selbstsignierte Zertifikate bei Webhooks ab).
+#  - "webhook": Twilio ruft /j/sms/eingang auf (ohne Passwort, aber mit Twilio-Signatur X-Twilio-Signature).
+#    Nur mit echtem Zertifikat (Let's Encrypt, JARVIS_DOMAIN).
+# Anbieter "attrappe": nichts geht raus, gesendete SMS landen in kv sms_attrappe. Zum Testen ohne Nummer:
+# „Simuliere eine SMS: Wie wird das Wetter?“ läuft den ganzen Weg (Nummer prüfen -> Jarvis -> kürzen -> senden).
+# Antworten gehen intern denselben Weg wie Home Assistant Assist (/j/intent, dann /j/chat/stream), Gerät "sms".
+# Optional (sms_push): wichtige Meldungen zusätzlich per SMS, z. B. wenn die Jarvis-App länger offline ist.
+# =====================================================================
+SECRET_FIELDS |= {"sms_token"}
+PLAIN_FIELDS |= {"sms_use", "sms_anbieter", "sms_sid", "sms_nummer", "sms_erlaubt", "sms_weg", "sms_url",
+                 "sms_laenge", "sms_limit", "sms_takt", "sms_push"}
+PUBLIC_PATHS.add("/j/sms/eingang")
+SMS_DEV = "sms"
+SMS_TWILIO_API = os.environ.get("JARVIS_TWILIO_API", "https://api.twilio.com").rstrip("/")
+SMS_CONV_TTL = 60 * 60
+_SMSG = "SMS (Satellit)"
+_sms_conv: dict[str, dict] = {}
+_sms_sent: list[float] = []
+_sms_state: dict = {"poll_ok": None, "poll_msg": "", "poll_t": 0.0, "learned": "", "busy": set()}
+
+
+def _sms_norm(n: str) -> str:
+    """Telefonnummer vereinheitlichen: +491701234567. Führende 0 = Deutschland (+49), 00 = +."""
+    n = _re.sub(r"[\s\-/().]", "", str(n or ""))
+    if n.startswith("00"):
+        n = "+" + n[2:]
+    elif n.startswith("0"):
+        n = "+49" + n[1:]
+    return n if _re.fullmatch(r"\+\d{6,16}", n) else ""
+
+
+def _sms_mask(n: str) -> str:
+    return n[:-6] + "…" + n[-3:] if len(n) > 8 else n
+
+
+def _sms_conf(s: dict | None = None) -> dict:
+    s = s if s is not None else _secrets_load()
+
+    def num(k, d, lo, hi):
+        try:
+            return max(lo, min(hi, int(str(s.get(k) or d))))
+        except ValueError:
+            return d
+    anb = str(s.get("sms_anbieter") or "attrappe").strip().lower()
+    return {"an": _flag(s, "sms_use", False), "anbieter": anb if anb in ("twilio", "attrappe") else "attrappe",
+            "sid": str(s.get("sms_sid") or "").strip(), "token": str(s.get("sms_token") or "").strip(),
+            "nummer": _sms_norm(s.get("sms_nummer") or ""),
+            "erlaubt": [x for x in (_sms_norm(p) for p in _re.split(r"[,;\n]+", str(s.get("sms_erlaubt") or ""))) if x],
+            "weg": "webhook" if str(s.get("sms_weg") or "").strip().lower() == "webhook" else "abholen",
+            "url": str(s.get("sms_url") or "").strip(), "laenge": num("sms_laenge", 300, 60, 1600),
+            "limit": num("sms_limit", 30, 1, 500), "takt": num("sms_takt", 20, 10, 600),
+            "push": str(s.get("sms_push") or "aus").strip().lower()}
+
+
+def sms_problem(c: dict | None = None) -> str:
+    """Was für die SMS-Anbindung noch fehlt ('' = alles da)."""
+    c = c or _sms_conf()
+    if not c["erlaubt"]:
+        return "Deine eigene Handynummer fehlt (Feld „Meine Nummer“)."
+    if c["anbieter"] == "twilio":
+        if not _re.fullmatch(r"AC[0-9a-fA-F]{32}", c["sid"]):
+            return "Die Twilio Account SID fehlt oder stimmt nicht (beginnt mit AC, 34 Zeichen)."
+        if len(c["token"]) < 16:
+            return "Das Twilio Auth Token fehlt."
+        if not c["nummer"]:
+            return "Die Jarvis-Nummer (bei Twilio gekauft) fehlt."
+    return ""
+
+
+def _sms_fit(text: str, n: int) -> str:
+    """Antwort SMS-tauglich: ohne Markdown/Emojis, Links bleiben, höchstens n Zeichen."""
+    t = _re.sub(r"```[\s\S]*?```", "", text or "")
+    t = _re.sub(r"!?\[([^\]]*)\]\(([^)]*)\)", r"\1 \2", t)
+    t = _re.sub(r"[*_`#>|]+", "", t)
+    t = _re.sub(r"[\U0001F000-\U0001FAFF☀-➿️]", "", t)
+    t = _re.sub(r"^\s*[-•]\s+", "- ", t, flags=_re.M)
+    t = _re.sub(r"[ \t]+", " ", _re.sub(r"\n{2,}", "\n", t)).strip()
+    if len(t) <= n:
+        return t
+    cut = t[: n - 1]
+    m = _re.search(r"^(.*[.!?])\s", cut, _re.S)
+    return (m.group(1) if m and len(m.group(1)) > n * 0.6 else cut.rstrip()) + ("" if m and len(m.group(1)) > n * 0.6 else "…")
+
+
+async def _sms_short(text: str, n: int) -> str:
+    t = _sms_fit(text, 100000)
+    if len(t) <= n:
+        return t
+    try:
+        a = await ai_chat([{"role": "system", "content": f"Kürze die Antwort für eine SMS auf höchstens {n - 20} Zeichen. "
+                                                         "Deutsch, nur Klartext, das Wichtigste zuerst, keine Einleitung."},
+                           {"role": "user", "content": t[:6000]}], max_tokens=300, temperature=0.2, timeout=30.0)
+        k = _sms_fit(a.get("text") or "", n)
+        if k:
+            return k
+    except Exception as exc:  # noqa: BLE001
+        print(f"[SMS] Kürzen: {exc}", flush=True)
+    return _sms_fit(t, n)
+
+
+def _sms_log(richtung: str, nummer: str, text: str, ok: bool = True, info: str = "") -> None:
+    log = _kv_get("sms_log", []) or []
+    log.append({"t": time.time(), "r": richtung, "n": _sms_mask(nummer), "text": text[:400], "ok": ok, "info": info[:200]})
+    _kv_set("sms_log", log[-100:])
+
+
+async def _twilio(method: str, path: str, c: dict, data: dict | None = None, params: dict | None = None) -> dict:
+    url = f"{SMS_TWILIO_API}/2010-04-01/Accounts/{c['sid']}{path}"
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as cl:
+            r = await cl.request(method, url, auth=(c["sid"], c["token"]), data=data, params=params)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Twilio nicht erreichbar: {exc}") from exc
+    try:
+        d = r.json()
+    except ValueError:
+        d = {}
+    if r.status_code >= 400:
+        msg = d.get("message") or r.text[:200]
+        if r.status_code == 401:
+            msg = "Twilio lehnt die Anmeldung ab (Account SID oder Auth Token falsch)."
+        raise RuntimeError(f"Twilio: {msg} (HTTP {r.status_code})")
+    return d
+
+
+async def sms_send(to: str, text: str, force: bool = False) -> tuple[bool, str]:
+    """SMS an eine erlaubte Nummer. Attrappe: nur merken. force: auch wenn die Anbindung aus ist (Test)."""
+    c = _sms_conf()
+    to = _sms_norm(to) or (c["erlaubt"][0] if c["erlaubt"] else "")
+    if not c["an"] and not force:
+        return False, "Die SMS-Anbindung ist aus."
+    p = sms_problem(c)
+    if p:
+        return False, p
+    if to not in c["erlaubt"]:
+        return False, "An diese Nummer schickt Jarvis keine SMS (nur an deine eingetragenen Nummern)."
+    now = time.time()
+    _sms_sent[:] = [t for t in _sms_sent if now - t < 3600]
+    if len(_sms_sent) >= c["limit"]:
+        return False, f"Grenze erreicht: höchstens {c['limit']} SMS pro Stunde (Einstellung „SMS pro Stunde“)."
+    body = _sms_fit(text, c["laenge"])
+    if not body:
+        return False, "Kein Text."
+    if c["anbieter"] == "attrappe":
+        box = _kv_get("sms_attrappe", []) or []
+        box.append({"t": now, "an": to, "text": body})
+        _kv_set("sms_attrappe", box[-50:])
+        _sms_sent.append(now)
+        _sms_log("aus", to, body, True, "Attrappe")
+        return True, f"Attrappe: SMS an {_sms_mask(to)} „gesendet“ (nichts ging wirklich raus)."
+    try:
+        d = await _twilio("POST", "/Messages.json", c, data={"From": c["nummer"], "To": to, "Body": body})
+    except RuntimeError as exc:
+        _sms_log("aus", to, body, False, str(exc))
+        return False, str(exc)
+    _sms_sent.append(now)
+    _sms_log("aus", to, body, True, d.get("status") or "")
+    return True, f"SMS an {_sms_mask(to)} gesendet."
+
+
+def _sms_hist(nummer: str) -> list[dict]:
+    now = time.time()
+    for k in [k for k, v in _sms_conv.items() if now - v["t"] > SMS_CONV_TTL]:
+        _sms_conv.pop(k, None)
+    c = _sms_conv.setdefault(nummer, {"t": now, "msgs": []})
+    c["t"] = now
+    return c["msgs"]
+
+
+_SMS_HILFE = _re.compile(r"^\s*(?:hilfe|help|\?|befehle)\s*[.!?]?\s*$", _re.I)
+
+
+async def sms_answer(von: str, text: str, senden: bool = True) -> dict:
+    """Eingehende SMS -> Jarvis-Antwort (per SMS zurück). Gibt {"ok", "antwort", "meldung"} zurück.
+    senden=False: Antwort nur zurückgeben (Simulation mit echtem Anbieter)."""
+    c = _sms_conf()
+    von = _sms_norm(von)
+    text = str(text or "").strip()[:1600]
+    if not von or von not in c["erlaubt"]:
+        _sms_log("ein", von or "?", "(ignoriert: Nummer nicht erlaubt)", False)
+        event(f"SMS von unbekannter Nummer {_sms_mask(von) or '?'} ignoriert")
+        return {"ok": False, "meldung": "Nummer nicht erlaubt, SMS ignoriert."}
+    if not text:
+        return {"ok": False, "meldung": "Leere SMS."}
+    _sms_log("ein", von, text)
+    event(f"SMS von {_sms_mask(von)}: {text[:80]}")
+    if _SMS_HILFE.match(text):
+        antwort = ("Jarvis per SMS: Schreib einfach deine Frage oder einen Befehl, z. B. „Wetter morgen?“, "
+                   "„Termine heute?“, „Licht aus“. Rückfragen mit Ja/Nein beantworten. Kurze Antworten, max. "
+                   f"{c['laenge']} Zeichen.")
+    else:
+        hist = _sms_hist(von)
+        hist.append({"role": "user", "content": text, "ts": time.time()})
+        del hist[:-20]
+        try:
+            res = await _ha_assist_run(text, [{"role": m["role"], "content": m["content"]} for m in hist], dev=SMS_DEV,
+                                       ua="SMS (Jarvis-SMS-Anbindung)")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[SMS] Antwort: {exc}", flush=True)
+            res = {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}.", "error": True}
+        antwort = res.get("text") or "Erledigt."
+        if not res.get("error"):
+            hist.append({"role": "assistant", "content": antwort, "ts": time.time()})
+        if res.get("confirm"):
+            antwort = antwort.rstrip() + " (Antworte Ja oder Nein.)"
+    kurz = await _sms_short(antwort, c["laenge"])
+    if not senden:
+        _sms_log("aus", von, kurz, True, "nur simuliert, nicht gesendet")
+        return {"ok": True, "antwort": kurz, "meldung": "Simuliert, nicht gesendet."}
+    ok, msg = await sms_send(von, kurz, force=not c["an"] and c["anbieter"] == "attrappe")
+    return {"ok": ok, "antwort": kurz, "meldung": msg}
+
+
+def _sms_spawn(von: str, text: str, key: str = "") -> None:
+    async def run():
+        try:
+            await sms_answer(von, text)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[SMS] {exc}", flush=True)
+        finally:
+            _sms_state["busy"].discard(key)
+    if key:
+        _sms_state["busy"].add(key)
+    asyncio.get_running_loop().create_task(run())
+
+
+# --- Twilio-Webhook (nur Weg "webhook"): ohne Passwort, aber mit Signatur ---
+def _twilio_sig(url: str, params: dict, token: str) -> str:
+    data = url + "".join(k + params[k] for k in sorted(params))
+    return base64.b64encode(hmac.new(token.encode(), data.encode("utf-8"), "sha1").digest()).decode()
+
+
+def _sms_sig_ok(request: Request, params: dict, token: str, eigene: str) -> bool:
+    sig = request.headers.get("x-twilio-signature", "")
+    if not sig or not token:
+        return False
+    urls = []
+    if eigene:
+        urls.append(eigene)
+    u = request.url
+    proto = (request.headers.get("x-forwarded-proto") or u.scheme).split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or u.netloc).split(",")[0].strip()
+    urls.append(f"{proto}://{host}{u.path}" + (f"?{u.query}" if u.query else ""))
+    out = []
+    for x in urls:  # Twilio signiert mal mit, mal ohne Standard-Port
+        p = _urlparse(x)
+        out.append(x)
+        if p.port in (443, 80):
+            out.append(x.replace(f":{p.port}", "", 1))
+        elif p.port is None and p.hostname:
+            out.append(x.replace(p.hostname, f"{p.hostname}:{443 if p.scheme == 'https' else 80}", 1))
+    return any(hmac.compare_digest(_twilio_sig(x, params, token), sig) for x in dict.fromkeys(out))
+
+
+_TWIML_LEER = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
+
+
+@app.post("/j/sms/eingang")
+async def sms_eingang(request: Request):
+    c = _sms_conf()
+    if not c["an"] or c["anbieter"] != "twilio" or c["weg"] != "webhook" or sms_problem(c):
+        return Response("Not Found", status_code=404)
+    raw = (await request.body()).decode("utf-8", "replace")
+    params = {k: v[0] for k, v in _parse_qs(raw, keep_blank_values=True).items()}
+    if not _sms_sig_ok(request, params, c["token"], c["url"]):
+        event(f"SMS-Webhook mit falscher Signatur von {_client_ip(request)} abgelehnt")
+        return Response("Forbidden", status_code=403)
+    if params.get("AccountSid") != c["sid"] or _sms_norm(params.get("To", "")) != c["nummer"]:
+        return Response(_TWIML_LEER, media_type="text/xml")
+    seen = _kv_get("sms_seen", []) or []
+    sid = params.get("MessageSid") or params.get("SmsSid") or ""
+    if sid and sid in seen:
+        return Response(_TWIML_LEER, media_type="text/xml")
+    _kv_set("sms_seen", (seen + [sid])[-300:] if sid else seen)
+    _sms_spawn(params.get("From", ""), params.get("Body", ""), sid)  # Antwort per REST, Twilio wartet nur 15 s
+    return Response(_TWIML_LEER, media_type="text/xml")
+
+
+# --- Weg "abholen": Jarvis fragt Twilio selbst nach neuen SMS ---
+async def sms_poll_once() -> int:
+    """Neue eingehende SMS bei Twilio abholen und beantworten. Gibt die Zahl neuer SMS zurück."""
+    c = _sms_conf()
+    if not c["an"] or c["anbieter"] != "twilio" or sms_problem(c):
+        return 0
+    try:
+        d = await _twilio("GET", "/Messages.json", c, params={"To": c["nummer"], "PageSize": 30})
+    except RuntimeError as exc:
+        _sms_state.update(poll_ok=False, poll_msg=str(exc)[:200], poll_t=time.time())
+        return 0
+    _sms_state.update(poll_ok=True, poll_msg="", poll_t=time.time())
+    msgs = [m for m in (d.get("messages") or []) if str(m.get("direction", "")).startswith("inbound")]
+    seen = _kv_get("sms_seen", None)
+    if seen is None:  # erster Abruf: was schon da war, nicht mehr beantworten
+        _kv_set("sms_seen", [m.get("sid") for m in msgs if m.get("sid")][-300:])
+        return 0
+    neu = [m for m in reversed(msgs) if m.get("sid") and m["sid"] not in seen and m["sid"] not in _sms_state["busy"]]
+    if neu:
+        _kv_set("sms_seen", (seen + [m["sid"] for m in neu])[-300:])
+    for m in neu:
+        _sms_spawn(m.get("from", ""), m.get("body", ""), m["sid"])
+    return len(neu)
+
+
+@app.on_event("startup")
+async def _sms_start() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    async def loop():
+        last = 0.0
+        while True:
+            await asyncio.sleep(5)
+            try:
+                c = _sms_conf()
+                if c["an"] and c["anbieter"] == "twilio" and c["weg"] == "abholen" and time.time() - last >= c["takt"]:
+                    last = time.time()
+                    await sms_poll_once()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[SMS] Abholen: {exc}", flush=True)
+
+    asyncio.create_task(loop())
+
+
+def _sms_learn() -> None:
+    """Ins Gehirn: dass und wie Jarvis per SMS erreichbar ist."""
+    c = _sms_conf()
+    if c["an"] and not sms_problem(c):
+        txt = (f"Jarvis ist per SMS erreichbar (auch per Satelliten-SMS ohne Internet): Anbieter "
+               f"{'Twilio' if c['anbieter'] == 'twilio' else 'Attrappe (Test)'}, Jarvis-Nummer {c['nummer'] or '-'}, "
+               f"antwortet nur {', '.join(c['erlaubt'])}. Antworten höchstens {c['laenge']} Zeichen.")
+    else:
+        txt = "Jarvis hat eine SMS-Anbindung (für Satelliten-SMS ohne Internet), sie ist aber aus oder nicht fertig eingerichtet."
+    if txt == _sms_state.get("learned"):
+        return
+    try:
+        if fact_add(txt, "fakt", "SMS", "sms:anbindung", "ok", unique_ref=True):
+            _sms_state["learned"] = txt
+            _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[SMS] Gehirn: {exc}", flush=True)
+
+
+def sms_status() -> dict:
+    c = _sms_conf()
+    p = sms_problem(c)
+    st = {"an": c["an"], "anbieter": c["anbieter"], "weg": c["weg"], "jarvis_nummer": c["nummer"],
+          "erlaubte_nummern": c["erlaubt"], "max_zeichen": c["laenge"], "sms_pro_stunde": c["limit"],
+          "push_per_sms": c["push"], "fehlt": p, "letzte": (_kv_get("sms_log", []) or [])[-8:]}
+    if c["anbieter"] == "twilio" and c["weg"] == "abholen" and _sms_state["poll_t"]:
+        st["abholen"] = "ok" if _sms_state["poll_ok"] else _sms_state["poll_msg"]
+    if c["anbieter"] == "attrappe":
+        st["attrappe_gesendet"] = (_kv_get("sms_attrappe", []) or [])[-5:]
+    if not c["an"]:
+        st["antwort"] = "Die SMS-Anbindung ist aus." + (f" Noch offen: {p}" if p else " Eingerichtet, sag „Schalte SMS an“.")
+    elif p:
+        st["antwort"] = f"SMS ist an, aber es fehlt noch etwas: {p}"
+    elif c["anbieter"] == "attrappe":
+        st["antwort"] = "SMS läuft als Attrappe (Test ohne echte Nummer). Nichts geht wirklich raus."
+    else:
+        st["antwort"] = f"SMS ist an. Schreib an {c['nummer']}, ich antworte nur {', '.join(_sms_mask(x) for x in c['erlaubt'])}."
+    return st
+
+
+async def sms_test() -> dict:
+    c = _sms_conf()
+    p = sms_problem(c)
+    if p:
+        return {"ok": False, "msg": p}
+    if c["anbieter"] == "twilio":
+        try:
+            acc = await _twilio("GET", ".json", c)
+            nums = await _twilio("GET", "/IncomingPhoneNumbers.json", c, params={"PhoneNumber": c["nummer"]})
+        except RuntimeError as exc:
+            return {"ok": False, "msg": str(exc)[:300]}
+        hits = nums.get("incoming_phone_numbers") or []
+        if not hits:
+            return {"ok": False, "msg": f"Konto „{acc.get('friendly_name', '?')}“ ok, aber die Nummer {c['nummer']} gehört nicht zu diesem Konto."}
+        if hits[0].get("capabilities", {}).get("sms") is False:
+            return {"ok": False, "msg": f"Die Nummer {c['nummer']} kann keine SMS."}
+    ok, msg = await sms_send(c["erlaubt"][0], "Jarvis: Test erfolgreich. Antworte mit einer Frage, um es auszuprobieren.", force=True)
+    _sms_learn()
+    if ok and not c["an"]:
+        msg += " Die Anbindung ist noch aus: „SMS benutzen“ einschalten oder sag „Schalte SMS an“."
+    return {"ok": ok, "msg": msg}
+
+
+def sms_setup(a: dict) -> dict:
+    """Einstellungen setzen (per Sprache/Werkzeug). Nur, was angegeben ist."""
+    s = _secrets_load()
+    geaendert = []
+    if a.get("anbieter"):
+        v = "twilio" if "twilio" in str(a["anbieter"]).lower() else "attrappe"
+        s["sms_anbieter"] = v
+        geaendert.append(f"Anbieter {v}")
+    if a.get("sid"):
+        if not _re.fullmatch(r"AC[0-9a-fA-F]{32}", str(a["sid"]).strip()):
+            return {"fehler": "Die Account SID beginnt mit AC und hat 34 Zeichen."}
+        s["sms_sid"] = str(a["sid"]).strip()
+        geaendert.append("Account SID")
+    if a.get("token"):
+        s["sms_token"] = str(a["token"]).strip()
+        geaendert.append("Auth Token")
+    if a.get("jarvis_nummer"):
+        n = _sms_norm(a["jarvis_nummer"])
+        if not n:
+            return {"fehler": "Die Jarvis-Nummer verstehe ich nicht (Beispiel +4915112345678)."}
+        s["sms_nummer"] = n
+        geaendert.append(f"Jarvis-Nummer {n}")
+    if a.get("meine_nummer"):
+        nums = [x for x in (_sms_norm(p) for p in _re.split(r"[,;]+", str(a["meine_nummer"]))) if x]
+        if not nums:
+            return {"fehler": "Deine Nummer verstehe ich nicht (Beispiel +4917012345678 oder 0170 1234567)."}
+        s["sms_erlaubt"] = ", ".join(nums)
+        geaendert.append("erlaubte Nummer " + ", ".join(nums))
+    if a.get("weg"):
+        s["sms_weg"] = "webhook" if "web" in str(a["weg"]).lower() else "abholen"
+        geaendert.append(f"Weg {s['sms_weg']}")
+    if a.get("an") not in (None, ""):
+        on = str(a["an"]).strip().lower() not in ("0", "aus", "nein", "false", "off")
+        s["sms_use"] = on
+        geaendert.append("eingeschaltet" if on else "ausgeschaltet")
+    if not geaendert:
+        return {"fehler": "Nichts angegeben. Möglich: anbieter, sid, token, jarvis_nummer, meine_nummer, weg, an."}
+    _secrets_save(s)
+    _sms_learn()
+    p = sms_problem()
+    return {"ok": True, "meldung": "Gespeichert: " + ", ".join(geaendert) + "." + (f" Noch offen: {p}" if p else ""),
+            "status": sms_status()["antwort"]}
+
+
+@app.get("/j/sms")
+async def sms_get(request: Request):
+    c = _sms_conf()
+    base = c["url"] or f"https://{request.headers.get('host') or 'jarvis'}/j/sms/eingang"
+    return JSONResponse({**sms_status(), "webhook_adresse": base, "log": (_kv_get("sms_log", []) or [])[-30:]})
+
+
+@app.post("/j/sms")
+async def sms_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    w = str(d.get("aktion") or "")
+    if w == "test":
+        return JSONResponse(await sms_test())
+    if w == "simulieren":
+        return JSONResponse(await sms_simulate(str(d.get("text") or "")))
+    if w == "senden":
+        ok, msg = await sms_send(str(d.get("an") or ""), str(d.get("text") or ""))
+        return JSONResponse({"ok": ok, "msg": msg})
+    if w == "abholen":
+        n = await sms_poll_once()
+        return JSONResponse({"ok": _sms_state["poll_ok"] is not False, "neu": n, "msg": _sms_state["poll_msg"] or f"{n} neue SMS."})
+    return JSONResponse({"detail": "aktion: test|simulieren|senden|abholen"}, status_code=400)
+
+
+async def sms_simulate(text: str) -> dict:
+    """Test ohne Nummer: tut so, als käme die SMS von deiner Nummer. Mit Twilio wird die Antwort NICHT gesendet."""
+    c = _sms_conf()
+    if not c["erlaubt"]:
+        return {"ok": False, "msg": "Trag zuerst deine eigene Nummer ein (Feld „Meine Nummer“)."}
+    if not text.strip():
+        return {"ok": False, "msg": "Welche SMS soll ich simulieren?"}
+    r = await sms_answer(c["erlaubt"][0], text, senden=c["anbieter"] == "attrappe")
+    return {"ok": bool(r.get("antwort")), "antwort": r.get("antwort", ""),
+            "msg": f"Antwort per SMS ({len(r.get('antwort', ''))} Zeichen): {r.get('antwort', '')}" if r.get("antwort") else r.get("meldung", "")}
+
+
+# --- Wichtige Meldungen zusätzlich per SMS (sms_push: aus | alarme | ohne_app | alle) ---
+_sms_prev_push_app = push_app
+
+
+def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "", kind: str = "sonstiges", quiet: bool = False,  # noqa: F811
+             actions: list | None = None) -> tuple[bool, str]:
+    r = _sms_prev_push_app(text, title, level, url, kind, quiet, actions)
+    try:
+        c = _sms_conf()
+        mode = c["push"]
+        if c["an"] and mode != "aus" and not quiet and kind not in ("test", "update") and not sms_problem(c):
+            wichtig = kind in ("alarm", "raum", "kamera") or level in ("warn", "error", "alarm")
+            if mode == "alle" or (mode == "alarme" and wichtig) or (mode == "ohne_app" and not _push_apps()):
+                t = (title or "Jarvis").strip()
+                asyncio.get_running_loop().create_task(sms_send(c["erlaubt"][0], f"{t}: {text}"))
+    except RuntimeError:
+        pass  # kein laufender Event-Loop
+    except Exception as exc:  # noqa: BLE001
+        print(f"[SMS] Push per SMS: {exc}", flush=True)
+    return r
+
+
+# --- Werkzeuge ---
+@_tool("sms_status", "SMS-Anbindung (Jarvis per SMS/Satelliten-SMS ohne Internet erreichen): an/aus, Anbieter, Nummern, "
+       "was noch fehlt, letzte SMS", {}, "lesen", group=_SMSG)
+async def _t_sms_status(a, ctx):
+    return sms_status()
+
+
+@_tool("sms_einrichten", "SMS-Anbindung einrichten oder an-/ausschalten. Nur angeben, was sich ändert. anbieter: twilio|attrappe "
+       "(Attrappe = Test ohne echte Nummer). sid/token: Twilio Account SID (AC…) und Auth Token. jarvis_nummer: bei Twilio "
+       "gekaufte Nummer. meine_nummer: eigene Handynummer(n), nur diese bekommen Antworten. weg: abholen|webhook. an: an|aus.",
+       {"anbieter": ("text", False, ""), "sid": ("text", False, ""), "token": ("text", False, ""), "jarvis_nummer": ("text", False, ""),
+        "meine_nummer": ("text", False, ""), "weg": ("text", False, ""), "an": ("text", False, "an|aus")}, "normal", group=_SMSG)
+async def _t_sms_einrichten(a, ctx):
+    return sms_setup(a)
+
+
+@_tool("sms_senden", "Eine SMS an die eigene Handynummer schicken (nur an eingetragene Nummern), z. B. „Schick mir das per SMS“.",
+       {"text": ("text", True, ""), "an": ("text", False, "nur nötig bei mehreren eigenen Nummern")}, "normal", group=_SMSG)
+async def _t_sms_senden(a, ctx):
+    ok, msg = await sms_send(str(a.get("an") or ""), str(a.get("text") or ""))
+    return {"ok": True, "meldung": msg} if ok else {"fehler": msg}
+
+
+@_tool("sms_test", "SMS-Anbindung testen: Zugang prüfen und eine Test-SMS an die eigene Nummer schicken", {}, "normal", group=_SMSG)
+async def _t_sms_test(a, ctx):
+    r = await sms_test()
+    return {"ok": True, "meldung": r["msg"]} if r["ok"] else {"fehler": r["msg"]}
+
+
+@_tool("sms_simulieren", "So tun, als käme eine SMS von der eigenen Nummer (Test ohne echte Nummer). Zeigt die Antwort, die Jarvis per "
+       "SMS schicken würde.", {"text": ("text", True, "Inhalt der SMS")}, "lesen", group=_SMSG)
+async def _t_sms_sim(a, ctx):
+    r = await sms_simulate(str(a.get("text") or ""))
+    return {"ok": True, "meldung": r["msg"]} if r["ok"] else {"fehler": r["msg"]}
+
+
+# --- Per Sprache ohne Fenster ---
+_SMS_W = r"(?:sms|satelliten-?\s*sms|sms-?\s*anbindung|textnachricht(?:en)?)"
+_SMS_STATUS = _re.compile(rf"\b(?:ist|sind)\b.*\b{_SMS_W}\b.*\b(?:eingerichtet|an|aktiv|bereit)\b|\b{_SMS_W}-?\s*status\b"
+                          rf"|\bwie\s+(?:ist|steht)\b.*\b{_SMS_W}\b", _re.I)
+_SMS_ONOFF = _re.compile(rf"\b(?:schalte?|mach\w*|stell\w*)\b.*\b{_SMS_W}\b.*\b(an|ein|aus|ab)\b|\b{_SMS_W}\s+(an|ein|aus)(?:schalten)?\b", _re.I)
+_SMS_TEST = _re.compile(r"\b(?:schick\w*|sende\w*|test\w*)\b.*\btest-?\s*sms\b|\bteste\b.*\bsms\b", _re.I)
+_SMS_SIM = _re.compile(r"\bsimulier\w*\s+(?:eine\s+)?sms\b[\s:,]*(.+)$", _re.I)
+_SMS_SEND = _re.compile(r"\b(?:schick|sende)\w*\s+mir\s+(?:eine\s+sms|per\s+sms)\b[\s:,]*(.+)$", _re.I)
+_SMS_MEINE = _re.compile(r"\bmeine\s+(?:handy-?)?nummer\s+(?:für\s+(?:die\s+)?sms\s+)?ist\s+([+\d][\d\s/\-]{5,20}\d)", _re.I)
+_SMS_HOW = _re.compile(rf"\bwie\b.*\b(?:richte|einricht\w*|funktioniert|geht)\b.*\b{_SMS_W}\b|\b{_SMS_W}\b.*\beinrichten\b", _re.I)
+_SMS_CRED = _re.compile(r"\b(AC[0-9a-fA-F]{32})\b")
+
+
+async def sms_nl(text: str, dev: str):
+    t = text.strip()
+    m = _SMS_SIM.search(t)
+    if m:
+        return {"tool": ("sms_simulieren", {"text": m.group(1).strip()})}
+    m = _SMS_CRED.search(t)
+    if m and _re.search(r"\b(?:sms|twilio)\b", t, _re.I):
+        tok = _re.search(r"\btoken\s*[:=]?\s*([0-9a-fA-F]{32})\b", t, _re.I)
+        nums = _re.findall(r"\+\d{8,16}", t)
+        a = {"anbieter": "twilio", "sid": m.group(1), **({"token": tok.group(1)} if tok else {}), **({"jarvis_nummer": nums[0]} if nums else {})}
+        return {"tool": ("sms_einrichten", a)}
+    m = _SMS_MEINE.search(t)
+    if m:
+        return {"tool": ("sms_einrichten", {"meine_nummer": m.group(1)})}
+    if _SMS_TEST.search(t):
+        return {"tool": ("sms_test", {})}
+    m = _SMS_SEND.search(t)
+    if m:
+        return {"tool": ("sms_senden", {"text": m.group(1).strip()})}
+    m = _SMS_ONOFF.search(t)
+    if m:
+        w = (m.group(1) or m.group(2) or "").lower()
+        return {"tool": ("sms_einrichten", {"an": "aus" if w in ("aus", "ab") else "an"})}
+    if _SMS_HOW.search(t):
+        return ("So geht es: 1. Bei Twilio ein Konto anlegen und eine Nummer mit SMS kaufen. 2. Einstellungen → Verbindungen → SMS: "
+                "Account SID, Auth Token, Jarvis-Nummer und deine Handynummer eintragen. 3. „Testen“, dann „SMS benutzen“ an. "
+                "Ohne Nummer kannst du es mit „Simuliere eine SMS: …“ ausprobieren. Details stehen in der Anleitung.")
+    if _SMS_STATUS.search(t):
+        return sms_status()["antwort"]
+    return None
+
+
+_sms_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - SMS-Anbindung per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _sms_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 400 and _re.search(r"sms|twilio|textnachricht", t, _re.I):
+        try:
+            r = await sms_nl(t, dev)
+            if r:
+                if isinstance(r, dict) and r.get("tool"):
+                    name, args = r["tool"]
+                    return await _tool_say(dev, name, args, "{meldung}")
+                return {"handled": True, "say": r, "display": r}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[SMS] Sprache: {exc}", flush=True)
+    return await _sms_prev_phase2(text, dev)
 
 
 # =====================================================================
