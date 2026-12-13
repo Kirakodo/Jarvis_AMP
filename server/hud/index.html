@@ -20715,6 +20715,10 @@ const DIAG = (() => {
     pollPlan();
   }
   const pts = () => (S.d && S.d.punkte) || [];
+  /* Anzeige-Reihenfolge: Fehler, Achtung, Hinweise, in Ordnung. Die Nummern 1, 2, 3 … folgen ihr (wie per Sprache „Behebe Punkt 2“). */
+  const ORD = { fehler: 0, warn: 1, info: 2, ok: 3 };
+  const ordered = () => pts().map((p, i) => [p, i]).sort((a, b) => (ORD[a[0].status] ?? 2) - (ORD[b[0].status] ?? 2) || a[1] - b[1]).map(([p]) => p);
+  const nrOf = p => ordered().indexOf(p) + 1;
   const counts = () => { const c = { fehler: 0, warn: 0, info: 0, ok: 0 }; pts().forEach(p => c[p.status] = (c[p.status] || 0) + 1); return c; };
   const curDev = () => ((S.devs && S.devs.geraete) || []).find(x => x.id === S.dev) || {};
   const curName = () => curDev().name || "Gerät";
@@ -20764,9 +20768,9 @@ const DIAG = (() => {
     if (x.quellen && x.quellen.length) h += `<ul class="dg-src">${x.quellen.map(q => `<li><a href="${E(q.url)}" target="_blank" rel="noopener noreferrer">${E(q.title || q.url)}</a></li>`).join("")}</ul>`;
     return h + "</div>";
   }
-  function item(p, i) {
+  function item(p) {
     const [sn, sc] = ST[p.status] || ST.info, isOpen = S.open === p.id;
-    return `<div class="dg-it ${sc} ${isOpen ? "open" : ""}" data-id="${E(p.id)}"><button class="dg-row" data-act="dg-open" data-id="${E(p.id)}"><i class="dg-dot"></i><span class="dg-nr">${i + 1}</span>
+    return `<div class="dg-it ${sc} ${isOpen ? "open" : ""}" data-id="${E(p.id)}"><button class="dg-row" data-act="dg-open" data-id="${E(p.id)}"><i class="dg-dot"></i><span class="dg-nr">${nrOf(p)}</span>
         <span class="dg-t"><b>${E(p.titel)}</b><small>${E(p.wert || "")}</small></span><span class="dg-st ${sc}">${sn}</span><span class="dg-chev">›</span></button>
       ${isOpen ? `<div class="dg-more">${p.text ? `<p>${E(p.text)}</p>` : ""}${(p.details || []).length ? `<ul class="dg-det">${p.details.map(x => `<li>${E(x)}</li>`).join("")}</ul>` : ""}
         ${p.rat && p.status !== "ok" ? `<p class="hint">Tipp: ${E(p.rat)}</p>` : ""}
@@ -20803,15 +20807,17 @@ const DIAG = (() => {
     const B = $("#dg-body");
     if (S.tab === "sicherung") return backups(B);
     if (S.busy === "scan" || S.busy === "load") { B.innerHTML = ""; return; }
-    const order = { fehler: 0, warn: 1, info: 2, ok: 3 };
-    const l = pts().map((p, i) => [p, i]).filter(([p]) => S.tab === "alle" || p.bereich === S.tab).sort((a, b) => order[a[0].status] - order[b[0].status] || a[1] - b[1]);
-    const bad = l.filter(([p]) => p.status !== "ok"), good = l.filter(([p]) => p.status === "ok");
-    B.innerHTML = (bad.length ? `<div class="dg-list">${bad.map(([p, i]) => item(p, i)).join("")}</div>` : pts().length ? `<div class="dv-empty"><b>Alles in Ordnung</b>In diesem Bereich hat Jarvis nichts gefunden.</div>` : "")
-      + (good.length ? `<details class="dg-good" ${S.tab !== "alle" || good.some(([p]) => p.id === S.open) ? "open" : ""}><summary>In Ordnung (${good.length})</summary><div class="dg-list">${good.map(([p, i]) => item(p, i)).join("")}</div></details>` : "");
+    const l = ordered().filter(p => S.tab === "alle" || p.bereich === S.tab);
+    const bad = l.filter(p => p.status !== "ok"), good = l.filter(p => p.status === "ok");
+    B.innerHTML = (bad.length ? `<div class="dg-list">${bad.map(item).join("")}</div>` : pts().length ? `<div class="dv-empty"><b>Alles in Ordnung</b>In diesem Bereich hat Jarvis nichts gefunden.</div>` : "")
+      + (good.length ? `<details class="dg-good" ${S.tab !== "alle" || good.some(p => p.id === S.open) ? "open" : ""}><summary>In Ordnung (${good.length})</summary><div class="dg-list">${good.map(item).join("")}</div></details>` : "");
     const sure = $("#dg-sure"); if (sure) sure.onchange = () => { $('[data-act="dg-do"]').disabled = !sure.checked; };
   }
   const find = id => pts().find(p => p.id === id);
-  const safeList = () => pts().filter(p => p.status !== "ok").map(p => [p, (p.fixes || []).find(f => f.gefahr === "gering" && !f.neustart && !f.endgueltig && !f.url && !f.suche && !/zeigen|öffnen/i.test(f.name))]).filter(x => x[1]);
+  /* Sichere Reparaturen in Anzeige-Reihenfolge; dieselbe Reparatur (z. B. „Nach System-Updates suchen“ an zwei Punkten) nur einmal. */
+  const safeList = () => { const seen = new Set();
+    return ordered().filter(p => p.status !== "ok").map(p => [p, (p.fixes || []).find(f => f.gefahr === "gering" && !f.neustart && !f.endgueltig && !f.url && !f.suche && !/zeigen|öffnen/i.test(f.name))])
+      .filter(([, f]) => f && !seen.has(f.id + "|" + f.name) && seen.add(f.id + "|" + f.name)); };
 
   async function result(pid, j, dev, opts) {
     if (!j) j = { fehler: "Keine Antwort" };
@@ -20830,6 +20836,7 @@ const DIAG = (() => {
     if (j.plan !== undefined) S.plan = j.plan;
     if (j.punkt) { const k = pts().findIndex(x => x.id === pid); if (k >= 0) S.d.punkte[k] = j.punkt; }
     S.extra[pid] = { text: j.meldung || "Erledigt.", details: j.details };
+    if (dev === "app") S.recheck = true;
     toast(j.neustart ? (j.meldung || "Das Gerät startet neu. Jarvis macht danach weiter.") : (j.meldung || "Erledigt"), j.neustart ? "info" : "ok");
     S.ask = null; render(); pollPlan(); return true;
   }
@@ -20844,7 +20851,10 @@ const DIAG = (() => {
   }
   async function safeAll() {
     const l = safeList(); if (!l.length) return;
-    const txt = "Jarvis behebt nacheinander (nur Reparaturen mit geringem Risiko, ohne Neustart):\n\n" + l.map(([p, f], i) => `${i + 1}. ${f.name}\n   Risiko: ${f.risiko}`).join("\n") + "\n\nGelöschtes landet im Papierkorb, Einstellungen werden vorher gesichert. Weiter?";
+    const andr = S.d && S.d.plattform === "android";
+    const txt = "Jarvis behebt nacheinander (nur Reparaturen mit geringem Risiko, ohne Neustart):\n\n" + l.map(([p, f]) => `Punkt ${nrOf(p)} · ${p.titel}: ${f.name}\n   Risiko: ${f.risiko}`).join("\n")
+      + (andr ? "\n\nAndroid zeigt dafür die passenden Einstellungen nacheinander: dort bestätigen, mit „Zurück“ geht es zum nächsten Schritt. Danach prüft Jarvis neu. Weiter?"
+        : "\n\nGelöschtes landet im Papierkorb, Einstellungen werden vorher gesichert. Weiter?");
     if (!(await jConfirm(txt, { ok: "Alle beheben" }))) return;
     S.busy = "plan"; render();
     let j = await call({ aktion: "plan", schritte: l.map(([p, f]) => ({ punkt: p.id, fix: f.id })), bestaetigt: true });
@@ -20854,6 +20864,7 @@ const DIAG = (() => {
   }
   async function planDone(j) {
     if (j && j.plan !== undefined) S.plan = j.plan;
+    if (S.dev === "app" && j && j.plan && j.plan.fertig) { S.recheck = true; toast(j.meldung || "Erledigt", "ok"); render(); return; }
     if (j && j.frage_endgueltig) toast(j.grund || "Rückfrage im Plan", "info");
     else if (j && (j.fehler || j.meldung)) toast(j.fehler || j.meldung, j.fehler ? "err" : "ok");
     if (j && j.plan && j.plan.fertig) await load(false);
@@ -20904,12 +20915,33 @@ const DIAG = (() => {
     if (e.target.closest('[data-mact="diag"]')) { e.preventDefault(); open(true); }
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#dg-dlg") && !$("#dg-dlg").hidden) open(false); });
+  /* Handy: Reparaturen öffnen Android-Einstellungen. Kommt Sven zurück zu Jarvis, prüft die Diagnose neu (Punkt wird grün). */
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !S.recheck || S.dev !== "app" || S.busy || !$("#dg-dlg") || $("#dg-dlg").hidden) return;
+    S.recheck = false; setTimeout(async () => { await load(true); render(); }, 400);
+  });
+  /* Per Sprache: „Behebe Punkt 2“ (Nummer oder Name) zeigt die Reparatur mit Risiken, „Behebe alle sicheren Punkte“ startet den Plan. */
+  function voiceFix(q) {
+    const n = String(q || "").toLowerCase().replace(/\bpunkt\b/g, "").trim(), m = n.match(/\d+/), l = ordered();
+    const words = n.replace(/^(?:den|die|das)\s+/, "").split(/[\s-]+/).filter(w => w.length > 2);
+    const hit = x => words.length && words.every(w => [x.titel, x.wert, ...(x.fixes || []).map(f => f.name)].join(" ").toLowerCase().includes(w));
+    const p = m && +m[0] >= 1 && +m[0] <= l.length ? l[+m[0] - 1] : l.find(x => x.status !== "ok" && (x.fixes || []).length && hit(x)) || l.find(hit);
+    if (!p) { toast(`Punkt „${q}“ finde ich in der Diagnose nicht.`, "err"); return; }
+    S.open = p.id; S.ask = null;
+    const g = { gering: 0, mittel: 1, hoch: 2 }, byName = !m && (p.fixes || []).find(f => words.every(w => f.name.toLowerCase().includes(w)));
+    const f = byName || [...(p.fixes || [])].sort((a, b) => (g[a.gefahr] ?? 1) - (g[b.gefahr] ?? 1))[0];
+    if (!f) { toast(`Für „${p.titel}“ gibt es keine automatische Reparatur.`, "info"); return render(); }
+    S.ask = { p: p.id, f: f.id }; render();
+    const c = $(".dg-ask"); if (c) c.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
   { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e);
       if (e.type === "diag-prog" && e.data && S.busy === "scan" && (e.data.geraet === S.dev || (e.data.geraet === "server" && S.dev === "server"))) { S.prog = { ...e.data, echt: true }; top(); }
       if (e.type === "diag-plan" && e.data) { if (e.data.meldung) toast(e.data.meldung, "info"); if (e.data.geraet === S.dev || (e.data.geraet === "hier" && S.dev === "lokal")) { S.plan = e.data.plan; top(); } }
   }; }
   return { open, render, demo(fn) { S.demo = fn; }, state: S,
-    async voice(c) { c = c || {}; if (c.punkt) S.open = c.punkt; await open(true, c.geraet || "", c.bereich); if (c.scan && !S.busy) { await load(true, !!c.tief); render(); } } };
+    async voice(c) { c = c || {}; if (c.punkt) S.open = c.punkt; await open(true, c.geraet || "", c.bereich); if (c.scan && !S.busy) { await load(true, !!c.tief); render(); }
+      if (c.fix) voiceFix(c.fix);
+      if (c.sicher && !S.busy) { if (safeList().length) await safeAll(); else toast("Es gibt keine sicheren Punkte zum Beheben.", "info"); } } };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "diag", n: "Diagnose", i: "i-cpu", g: "tools", m: "diag" });
 try { renderSheet(); } catch {}
