@@ -3215,6 +3215,21 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>„Was macht Claude?“ sagt den Stand. „Zeig mir die Claude-Aufträge“ öffnet das Fenster mit Verlauf und Dateien.</li></ol></details>
     </div>
 
+    <h3>Regalblick (Wo gibt es was in der Nähe?)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>API-Token</label><input type="password" data-f="rb_token" autocomplete="new-password" placeholder="rbk_…"></div>
+        <div><label>Adresse (leer = regalblick.devsven.de)</label><input type="text" data-f="rb_url" autocomplete="off" placeholder="https://regalblick.devsven.de"></div>
+      </div>
+      <div class="row"><label>Regalblick benutzen</label><input type="checkbox" class="switch" data-f="rb_use" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="regalblick">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rb_token,rb_url">löschen</button><span class="st"></span></div>
+      <details><summary>So verbindest du Regalblick (einmalig, 1 Minute)</summary><ol>
+        <li>regalblick.devsven.de öffnen → Menü → <b>Mein Konto</b> (anmelden).</li>
+        <li>Bei „API-Tokens“ als Name <b>Jarvis</b> eingeben → „Token erstellen“. Das Token (beginnt mit rbk_) kopieren.</li>
+        <li>Oben bei „API-Token“ einfügen, „Speichern“, dann „Testen“. Oder das Token einfach in den Jarvis-Chat schicken.</li>
+        <li>Danach: „Wo gibt es Grillkohle?“, „Setz Batterien auf die Einkaufsliste“, „Was steht auf meiner Einkaufsliste?“, „Streich Batterien von der Einkaufsliste“. Die Liste ist dieselbe wie in der Regalblick-App.</li></ol></details>
+    </div>
+
     <h3>WeatherNow (Wetter vom eigenen Server)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
