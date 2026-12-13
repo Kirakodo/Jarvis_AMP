@@ -2292,6 +2292,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   </section>
 </template>
 
+<template id="tpl-ruview">
+  <section class="panel" data-panel="ruview">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-net"/></svg>WLAN-Sensor</span><button class="small-btn" data-act="rvt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="rvt-box" style="cursor:pointer" data-act="rvt-open"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
 <template id="tpl-esp">
   <section class="panel" data-panel="esp">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-plug"/></svg>ESP-Geräte</span><button class="small-btn" data-act="espt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -3205,6 +3212,25 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Danach: „Wie ist das Wetter?“, „Regnet es bald?“, „Brauche ich einen Schirm?“, „Wetter in Hamburg“. Die Wetter-Kachel, die Handy-Widgets, die Uhr und das Morgen-Briefing nehmen dann auch WeatherNow.</li></ol></details>
     </div>
 
+    <h3>RuView (WLAN-Sensor: Anwesenheit, Bewegung, Sturz)</h3>
+    <div class="conn-sec">
+      <div class="hint" style="margin-bottom:6px">Leer lassen, wenn RuView auf dem Jarvis-Server läuft (Fenster WLAN-Sensor → Einrichten). Nur für einen eigenen RuView-Server (PC, Raspberry Pi) ausfüllen.</div>
+      <div class="conn-grid">
+        <div><label>Adresse des RuView-Servers</label><input type="text" data-f="rv_url" autocomplete="off" placeholder="http://192.168.1.20:3000"></div>
+        <div><label>API-Token (RUVIEW_API_TOKEN)</label><input type="password" data-f="rv_token" autocomplete="new-password"></div>
+      </div>
+      <div class="row"><label>WLAN-Sensor benutzen</label><input type="checkbox" class="switch" data-f="rv_use" data-default="1"></div>
+      <div class="row"><label>Push bei möglichem Sturz</label><input type="checkbox" class="switch" data-f="rv_push" data-default="1"></div>
+      <div class="row"><label>Anwesenheit merken (24 Stunden, für „Wann war zuletzt jemand da?“)</label><input type="checkbox" class="switch" data-f="rv_hist" data-default="1"></div>
+      <div class="row"><label>Sensor und Knoten ins Gehirn</label><input type="checkbox" class="switch" data-f="rv_learn" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ruview">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rv_url,rv_token">löschen</button><button class="small-btn" type="button" data-toast="aus" onclick="RVW.open(true)">Fenster WLAN-Sensor</button><span class="st"></span></div>
+      <details><summary>Was ist RuView?</summary><ol>
+        <li>RuView (github.com/ruvnet/RuView) macht aus WLAN-Funkwellen einen Raumsensor: Anwesenheit, Personenzahl, Bewegung, Sturz, mit Kalibrierung auch Atmung und Puls. Ohne Kamera.</li>
+        <li>Echte Werte brauchen kleine ESP32-S3-Boards (ca. 9 €) mit RuView-Firmware im Raum. Ohne sie läuft RuView im Demo-Modus mit simulierten Daten.</li>
+        <li>Eigener Server zu Hause: Jarvis fragt ihn über den PC (Jarvis-HUD am PC offen), weil der Jarvis-Server dein Heimnetz nicht sieht.</li>
+        <li>Per Sprache: „Ist jemand zuhause?“, „Wie viele Leute sind im Raum?“, „Wann war zuletzt jemand da?“, „Puls laut WLAN-Sensor“, „Öffne den WLAN-Sensor“.</li></ol></details>
+    </div>
+
     <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -3557,6 +3583,7 @@ const PANELS = {
   amp:     { name: "AMP-Instanzen", hide: true },
   rootsrv: { name: "Root-Server", hide: true },
   esp:     { name: "ESP-Geräte", hide: true },
+  ruview:  { name: "WLAN-Sensor (RuView)", hide: true },
 };
 const DEFAULT_LAYOUT = {
   left: ["system", "weather", "camera"],
@@ -8804,6 +8831,7 @@ function showAnswer(j) {
   if (j.amp && typeof AMPW !== "undefined") AMPW.voice(j.amp);
   if (j.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(j.rootsrv);
   if (j.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(j.espdev);
+  if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
@@ -12446,6 +12474,7 @@ const ASSIST = {
     if (c.amp && typeof AMPW !== "undefined") AMPW.voice(c.amp);
     if (c.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(c.rootsrv);
     if (c.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(c.espdev);
+    if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
@@ -13956,6 +13985,7 @@ const ZOOM = (() => {
     amp: [["AMP-Zugang", "conn", "AMP-Steuerung"], ["AMP-Fenster", "act:amp-open-win"]],
     rootsrv: [["Root-Server", "act:rootsrv-open-win"]],
     esp: [["Geräte-Fenster", "act:espdev-open-win"]],
+    ruview: [["WLAN-Sensor-Fenster", "act:ruview-open-win"], ["RuView-Verbindung", "conn", "RuView"]],
     github: [["GitHub-Zugang", "conn", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
     suggest: [["Gedächtnis und Lernen", "conn", "Gedächtnis und Lernen"]],
@@ -14085,7 +14115,8 @@ const ZOOM = (() => {
     home: ["home assistant", "smart home", "haus"], mail: ["mails", "e-mails", "mail"], sites: ["websites", "webseiten"], apps: ["app-systeme", "app systeme", "apps"],
     github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"],
     amp: ["amp", "amp-instanzen", "amp instanzen", "instanzen", "gameserver"], rootsrv: ["root-server", "root server", "rootserver", "meine server"],
-    esp: ["esp-geräte", "esp geräte", "esp", "thinkkira", "tasmota", "wled"] };
+    esp: ["esp-geräte", "esp geräte", "esp", "thinkkira", "tasmota", "wled"],
+    ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"] };
   function find(low) {
     const c = [];
     for (const id of Object.keys(PANELS)) {
@@ -15654,9 +15685,9 @@ try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= AMP-Steuerung (Fenster) ================= */
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) { width: min(1180px, 97vw); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .dlg-body { overflow-x: hidden; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-sp { margin-left: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) { width: min(1180px, 97vw); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .dlg-body { overflow-x: hidden; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-sp { margin-left: auto; }
   #amp-dlg .am-ibar { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; margin: 0 0 12px; padding: 2px; max-height: 236px; overflow-y: auto; scrollbar-width: thin; }
   #amp-dlg .am-ic { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: left; padding: 8px 11px 8px 13px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--line); background: rgba(var(--acc-rgb), .035); color: var(--text); font: 500 12.5px var(--mono); overflow: hidden; transition: border-color .15s, background .15s; }
@@ -15688,31 +15719,31 @@ try { renderSheet(); } catch {}
     #amp-dlg .am-ibar::-webkit-scrollbar { display: none; }
     #amp-dlg .am-ic { flex: none; width: 164px; scroll-snap-align: start; }
   }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .drawer-head .icon-btn { flex: none; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg) .mid { color: #e5c07b; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-btns .small-btn { font-size: 12.5px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con .er { color: var(--warn); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-list { max-height: 56vh; overflow: auto; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-it .lnk:hover { color: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .drawer-head .icon-btn { flex: none; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .mid { color: #e5c07b; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-btns .small-btn { font-size: 12.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con .er { color: var(--warn); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-list { max-height: 56vh; overflow: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it .lnk:hover { color: var(--accent); }
   #amp-dlg .am-lvl { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
   #amp-dlg .am-lvl button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
   #amp-dlg .am-lvl button:last-child { border-right: none; }
@@ -15720,17 +15751,17 @@ try { renderSheet(); } catch {}
   #amp-dlg .am-lvl button.on.l-keine { background: rgba(255, 255, 255, .05); box-shadow: 0 0 0 1px var(--line) inset; }
   #amp-dlg .am-lvl button:disabled { opacity: .5; cursor: wait; }
   #amp-dlg details.am-exp > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-set select { width: 170px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg) .hint { color: var(--muted); font-size: 12px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-set select { width: 170px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .hint { color: var(--muted); font-size: 12px; }
   @media (max-width: 760px) {
-    :is(#amp-dlg, #rs-dlg, #esp-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-con { height: 52vh; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg) .am-set select { width: 100%; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con { height: 52vh; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-set select { width: 100%; }
   }
 </style>
 <script>
@@ -17201,6 +17232,220 @@ const ESPDEV = (() => {
 setTimeout(() => { if (vis("esp")) ESPDEV.tile(); }, 1700);
 setInterval(() => { if (!document.hidden && vis("esp")) ESPDEV.tile(); }, 60000);
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "espdev", n: "Geräte (ESP)", i: "i-plug", g: "tools", m: "espdev" });
+try { renderSheet(); } catch {}
+
+/* ================= WLAN-Sensor (RuView): Anwesenheit, Personen, Bewegung, Sturz, Atmung/Puls über WLAN-Funkwellen ================= */
+const RVW = (() => {
+  const S = { tab: "live", d: null, tm: 0, busy: false, ip: "" };
+  const E = s => escapeHtml(String(s ?? ""));
+  const get = async (voll) => { try { return await (await fetch("/j/ruview" + (voll ? "?voll=1" : ""), { cache: "no-store" })).json(); } catch { return { conf: false, fehler: "Server nicht erreichbar." }; } };
+  const post = async b => { try { return await (await jpost("/j/ruview", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung || j.msg; if (m) toast(m, /…$/.test(m) ? "info" : "ok"); return true; };
+  const TABS = [["live", "Live"], ["setup", "Einrichten"], ["hilfe", "Hilfe"]];
+  const ALIAS = { einrichten: "setup", einrichtung: "setup", server: "setup", live: "live", hilfe: "hilfe" };
+  const cmd = st => `curl -fsSL ${(st && st.setup_url) || "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/ruview/ruview-setup.sh"} | bash`;
+  function ensure() {
+    if ($("#rv-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "rv-bg"; bg.hidden = true; bg.dataset.act = "rv-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "rv-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "WLAN-Sensor");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-net"/></svg>WLAN-Sensor<span class="esp-sub"> · RuView</span></h2><span class="am-sp" id="rv-head-st"></span>
+        <button class="icon-btn" data-act="rv-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="rv-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="rv-tabs"></div><div id="rv-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, tab) {
+    ensure(); $("#rv-dlg").hidden = $("#rv-bg").hidden = !on;
+    clearInterval(S.tm);
+    if (!on) return;
+    openDrawer(false);
+    if (tab) S.tab = ALIAS[String(tab).toLowerCase()] || S.tab;
+    $("#rv-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get(true);
+    if (!S.d.conf && S.tab === "live" && !tab) S.tab = "setup";
+    show();
+    S.tm = setInterval(async () => {
+      if ($("#rv-dlg").hidden || document.hidden || S.busy) return;
+      if (S.tab === "live" || (S.tab === "setup" && S.d && S.d.server && S.d.server.zustand === "working")) { S.d = await get(); show(); }
+    }, 2500);
+  }
+  function head() {
+    const d = S.d || {}, r = d.raum || {}, sv = d.server || {};
+    $("#rv-head-st").innerHTML = !d.conf ? '<span class="dv-pill bad">nicht eingerichtet</span>'
+      : d.ok === false ? '<span class="dv-pill bad">nicht erreichbar</span>'
+      : `<span class="dv-pill ${r.demo ? "bad" : "ok"}" title="${E(r.quelle)}">${r.demo ? "Demo-Daten" : "echte Messung"}</span>${d.art === "server" ? ` <span class="dv-pill ok">Server${sv.modus ? " · " + E(sv.modus) : ""}</span>` : ' <span class="dv-pill ok">eigener RuView</span>'}`;
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    head();
+    $("#rv-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="rv-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    const B = $("#rv-body");
+    if (S.tab === "setup") return renderSetup(B);
+    if (S.tab === "hilfe") return renderHelp(B);
+    return renderLive(B);
+  }
+
+  /* ---------- Live ---------- */
+  function renderLive(B) {
+    const d = S.d || {};
+    if (!d.conf) { B.innerHTML = `<div class="am-card"><h4>Noch nicht eingerichtet</h4><div class="hint">RuView macht aus WLAN einen Raumsensor (ohne Kamera). Zum Start einmal einrichten: auf dem Jarvis-Server oder mit eigenem RuView-Server.</div>
+      <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="rv-tab" data-tab="setup">Einrichten</button><button class="small-btn" data-act="rv-tab" data-tab="hilfe">Was brauche ich?</button></div></div>`; return; }
+    if (d.ok === false) { B.innerHTML = `<div class="am-card"><h4>Nicht erreichbar</h4><div class="bad">${E(d.msg)}</div><div class="am-btns" style="margin-top:8px"><button class="small-btn" data-act="rv-reload">Nochmal</button><button class="small-btn" data-act="rv-tab" data-tab="setup">Einrichten</button></div></div>`; return; }
+    const r = d.raum || {};
+    if (!r.frisch) { B.innerHTML = `<div class="am-card"><h4>Keine frischen Messwerte</h4><div class="hint">${E({ stale: "Die Knoten senden gerade nichts (aus, kein WLAN oder Adresse falsch).", "no data yet": "Noch keine Messwerte angekommen." }[r.status_text] || r.status_text || "")}</div></div>${nodes(r)}`; return; }
+    const an = r.anwesend, n = r.personen || 0;
+    const big = r.sturz ? ["bad", "Möglicher Sturz!"] : an ? ["ok", n > 1 ? `${n} Personen` : "1 Person"] : ["hint", "Niemand da"];
+    const vit = r.atmung != null || r.puls != null
+      ? `<div>Atmung<b>${r.atmung != null ? E(r.atmung) + " /min" : "–"}</b></div><div>Puls<b>${r.puls != null ? E(r.puls) : "–"}</b><small class="hint">Schätzung</small></div>`
+      : `<div style="grid-column:span 2">Atmung &amp; Puls<b class="hint" style="font-size:12px">noch nicht freigegeben</b><small class="hint">${E(r.vital_grund ? "RuView braucht eine Kalibrierung mit genau einer Person (echte Knoten)." : "")}</small></div>`;
+    B.innerHTML = `${r.demo ? '<div class="am-card"><div class="hint mid">Demo-Modus: Das sind simulierte Werte. Echte Messung braucht ESP32-S3-Knoten (siehe Hilfe).</div></div>' : ""}
+      <div class="am-card rv-live"><canvas id="rv-room" width="320" height="200" aria-label="Raum von oben"></canvas>
+        <div class="rv-big"><b class="${big[0]}">${big[1]}</b><span>${E(r.bewegung_text || "")}</span>${d.zuletzt && !an ? `<small class="hint">zuletzt jemand da: ${E(d.zuletzt)}</small>` : ""}</div></div>
+      <div class="am-card"><h4>Messwerte</h4><div class="am-grid">
+        <div>Anwesend<b class="${an ? "ok" : ""}">${an ? "ja" : "nein"}</b><small class="hint">${r.sicherheit != null ? `Sicherheit ${E(r.sicherheit)} %` : ""}</small></div>
+        <div>Personen<b>${E(n)}</b></div><div>Bewegung<b>${E(r.bewegung_kraft ?? "–")}</b><div class="am-bar"><i style="width:${Math.min(100, +r.bewegung_kraft || 0)}%"></i></div></div>
+        <div>WLAN-Signal<b>${r.rssi != null ? E(r.rssi) + " dBm" : "–"}</b></div>${vit}
+        <div>Sturz<b class="${r.sturz ? "bad" : ""}">${r.sturz ? "erkannt!" : "nein"}</b></div>
+        <div>Messung<b style="font-size:12px">${E(r.quelle || "?")}</b><small class="hint">${r.alter_ms != null ? `vor ${E(r.alter_ms)} ms` : ""}</small></div></div></div>
+      ${strip(d.hist || [])}${nodes(r)}
+      <div class="am-card"><h4>Aktionen</h4><div class="am-btns"><button class="small-btn" data-act="rv-test">⟳ Verbindung testen</button>
+        <button class="small-btn" data-act="rv-rec" data-a="aufnahme_start">● Aufnahme starten</button><button class="small-btn" data-act="rv-rec" data-a="aufnahme_stop">■ Aufnahme stoppen</button></div>
+        <div class="hint" style="margin-top:6px">Per Sprache: „Ist jemand zuhause?“, „Wie viele Leute sind im Raum?“, „Wann war zuletzt jemand da?“, „Puls laut WLAN-Sensor“.</div></div>`;
+    draw(r);
+  }
+  function nodes(r) {
+    const k = r.knoten || [];
+    return `<div class="am-card"><h4>Knoten (ESP32)</h4>${k.length ? `<div class="am-grid">${k.map(x => `<div>Knoten ${E(x.id)}<b class="${x.alt ? "bad" : "ok"}">${x.rssi != null ? E(Math.round(x.rssi)) + " dBm" : "?"}</b><small class="hint">${x.hz ? E(x.hz) + " Hz" : ""}${x.alt ? " · keine Daten" : ""}</small></div>`).join("")}</div>`
+      : '<div class="hint">Keine echten Knoten verbunden.</div>'}</div>`;
+  }
+  function strip(h) {
+    if (!h.length) return "";
+    const now = Date.now() / 60000 | 0, from = now - 180, cells = [];
+    const m = new Map(h.map(x => [x[0], x]));
+    for (let i = from; i <= now; i += 3) { const x = m.get(i) || m.get(i + 1) || m.get(i + 2); cells.push(`<i class="${!x ? "" : x[1] ? "on" : "off"}" title="${new Date(i * 60000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}${x ? (x[1] ? ` · ${x[2] || 1} Person(en)` : " · niemand") : " · keine Messung"}"></i>`); }
+    return `<div class="am-card"><h4>Anwesenheit, letzte 3 Stunden</h4><div class="rv-strip">${cells.join("")}</div><div class="rv-ax"><span>vor 3 h</span><span>jetzt</span></div></div>`;
+  }
+  const BONES = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [0, 5], [0, 6]];
+  function draw(r) {
+    const c = $("#rv-room"); if (!c) return;
+    const g = c.getContext("2d"), W = c.width, H = c.height, acc = getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#4cc9f0";
+    g.clearRect(0, 0, W, H);
+    g.strokeStyle = "rgba(255,255,255,.12)"; g.lineWidth = 1;
+    for (let x = 0; x <= W; x += W / 6) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+    for (let y = 0; y <= H; y += H / 4) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+    g.strokeStyle = "rgba(255,255,255,.35)"; g.strokeRect(1, 1, W - 2, H - 2);
+    (r.knoten || []).forEach((k, i) => { g.fillStyle = "#e5c07b"; g.beginPath(); g.arc(12 + i * 16, H - 12, 4, 0, 7); g.fill(); });
+    const kp = (r.keypoints || []).filter(k => k[0] != null), real = kp.some(k => +k[2] > 0.2);
+    if (r.anwesend && real && kp.length >= 13) {   // Skelett nur, wenn RuView echte Punkte liefert
+      const xs = kp.map(k => +k[0]), ys = kp.map(k => +k[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const s = Math.min((W * .5) / Math.max(1, x1 - x0), (H * .8) / Math.max(1, y1 - y0)), ox = W / 2 - (x0 + x1) / 2 * s, oy = H / 2 - (y0 + y1) / 2 * s;
+      g.strokeStyle = acc; g.lineWidth = 2;
+      BONES.forEach(([a, b]) => { if (kp[a] && kp[b]) { g.beginPath(); g.moveTo(kp[a][0] * s + ox, kp[a][1] * s + oy); g.lineTo(kp[b][0] * s + ox, kp[b][1] * s + oy); g.stroke(); } });
+      return;
+    }
+    if (!r.anwesend) return;
+    const pl = (r.plaetze || []).slice(0, Math.max(1, r.personen || 1));
+    (pl.length ? pl : [[0, 0, 0]]).forEach((p, i) => {   // Raum von oben: x/z in Metern (etwa -3..3)
+      const x = W / 2 + (+p[0] || 0) / 3.2 * (W / 2), y = H / 2 + (+p[2] || 0) / 2.2 * (H / 2);
+      const rr = 9 + (i === 0 ? Math.min(8, (+r.bewegung_kraft || 0) / 4) : 0);
+      g.fillStyle = r.sturz ? "rgba(255,90,90,.9)" : acc; g.globalAlpha = i === 0 ? 1 : .55;
+      g.beginPath(); g.arc(x, y, rr, 0, 7); g.fill();
+      g.globalAlpha = .18; g.beginPath(); g.arc(x, y, rr * 2.4, 0, 7); g.fill(); g.globalAlpha = 1;
+    });
+  }
+
+  /* ---------- Einrichten ---------- */
+  function renderSetup(B) {
+    const d = S.d || {}, sv = d.server || {}, ok = !!sv.eingerichtet, dg = sv.diag || {};
+    const step = (cls, n, body) => `<li class="${cls}"><i>${cls === "done" ? "✓" : cls === "bad" ? "!" : n}</i><div>${body}</div></li>`;
+    const eigen = d.art === "eigen";
+    B.innerHTML = `<div class="dv-setup">
+      <div class="dv-hero${d.conf && d.ok !== false ? " ok" : ""}"><div class="dv-ring">${d.conf && d.ok !== false ? "✓" : "1×"}</div><div><b>${d.conf ? (eigen ? "Eigener RuView-Server" : "RuView auf dem Jarvis-Server") : "WLAN-Sensor einrichten"}</b>
+        <span>${d.conf ? (d.ok === false ? E(d.msg) : (d.raum && d.raum.demo ? "Läuft im Demo-Modus (simulierte Daten)." : "Läuft mit echten Messwerten.")) : "Zwei Wege: RuView als Container auf dem Jarvis-Server (empfohlen) oder ein eigener RuView-Server zu Hause."}</span></div></div>
+      <div class="am-card"><h4>Weg 1: Auf dem Jarvis-Server (Docker)</h4>
+      <ol class="dv-steps">
+        ${step("done", 1, "<b>Jarvis läuft</b><div class='hint'>Die AMP-Instanz muss gestartet sein, während das Skript läuft.</div>")}
+        ${step(ok ? "done" : "now", 2, `<b>Skript einmal als root ausführen</b>${ok ? "<div class='hint'>Erledigt. Nochmal ausführen ist harmlos.</div>" : `
+          <div class="hint">Per SSH als <b>root</b> auf den Server (oder Konsole deines Hosters), diese Zeile einfügen, Enter. Warten bis „Fertig.“ kommt.</div>`}
+          <div class="dv-cmd"><code>${E(cmd(sv))}</code><button class="small-btn${ok ? "" : " go"}" data-act="rv-copy">Kopieren</button></div>
+          ${!ok && dg.text ? `<div class="hint" style="font-size:12.5px">Stand: ${E(dg.text)}</div>` : ""}`)}
+        ${step(ok && sv.laeuft ? "done" : ok ? "now" : "", 3, `<b>RuView starten</b>${ok ? `<div class="hint">Zustand: <b class="${sv.laeuft ? "ok" : sv.zustand === "error" ? "bad" : ""}">${E(sv.meldung || sv.zustand || "?")}</b>${sv.udp && sv.udp !== "zu" ? ` · ${E(sv.udp.replace("fuer", "für"))}` : ""}</div>
+          <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="rv-srv" data-a="start" data-m="demo">▶ Demo-Modus</button>
+            <button class="small-btn" data-act="rv-srv" data-a="update">⬆ Aktualisieren</button><button class="small-btn warn" data-act="rv-srv" data-a="stop">■ Stoppen</button></div>
+          <div class="am-row" style="margin-top:8px"><span>Echte Knoten (ESP32), erlaubte Heim-IP:</span><input type="text" id="rv-allow" value="${E(sv.erlaubt || S.ip || "")}" placeholder="öffentliche IP deines Heimnetzes"><button class="small-btn" data-act="rv-myip">Meine IP</button><button class="small-btn go" data-act="rv-srv" data-a="start" data-m="esp32">▶ Echte Knoten</button></div>
+          <div class="hint">Mit „Echte Knoten“ öffnet der Server UDP 5005 nur für diese Adresse. Die ESP32-Knoten schicken ihre Messwerte dann an die öffentliche Adresse des Servers.</div>`
+          : "<div class='hint'>Geht, sobald Schritt 2 fertig ist. Dieses Fenster prüft selbst.</div>"}`)}
+      </ol></div>
+      <div class="am-card"><h4>Weg 2: Eigener RuView-Server (PC, Raspberry Pi)</h4>
+        <div class="hint">RuView zu Hause starten (z. B. <code>docker run -e RUVIEW_API_TOKEN=… -e CSI_SOURCE=esp32 -e RUVIEW_UDP_ALLOW=192.168.1.0/24 -p 3000:3000 -p 5005:5005/udp ruvnet/wifi-densepose</code>), dann Adresse und Token in den Einstellungen eintragen. Jarvis fragt über den PC (Jarvis-HUD offen), weil der Server dein Heimnetz nicht sieht.${d.pc ? "" : " <b class='mid'>PC-HUD ist gerade aus.</b>"}</div>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="rv-conn">Einstellungen → RuView</button><button class="small-btn" data-act="rv-test">Testen</button></div>
+        ${eigen ? `<div class="hint ok" style="margin-top:6px">Eingetragen: ${E(d.url)}</div>` : ""}</div></div>`;
+  }
+
+  /* ---------- Hilfe ---------- */
+  function renderHelp(B) {
+    B.innerHTML = `<div class="am-card"><h4>So funktioniert es</h4><div class="hint" style="line-height:1.55">
+      RuView (Open Source, MIT, <a href="${E((S.d || {}).repo || "https://github.com/ruvnet/RuView")}" target="_blank" rel="noopener">github.com/ruvnet/RuView</a>) misst, wie Menschen die WLAN-Funkwellen im Raum stören.
+      Daraus erkennt es Anwesenheit, Personenzahl, Bewegung und Stürze, durch Wände und im Dunkeln, ohne Kamera. Atmung und Puls gehen nach einer Kalibrierung mit genau einer Person im Raum.</div></div>
+      <div class="am-card"><h4>Was du für echte Werte brauchst</h4><ol class="hint" style="line-height:1.6;margin:0;padding-left:18px">
+        <li>1 bis 3 <b>ESP32-S3</b>-Boards (je ca. 9 €, z. B. ESP32-S3-DevKitC mit 8 MB Flash). Deine ThinkKira-Boards bleiben, wie sie sind.</li>
+        <li>RuView-Firmware aufspielen (am PC per USB): <code>python -m esptool --chip esp32s3 --port COM9 write_flash …</code>, Dateien aus den RuView-Releases.</li>
+        <li>WLAN und Ziel eintragen: <code>python provision.py --port COM9 --ssid "DeinWLAN" --password "…" --target-ip &lt;Ziel&gt;</code>. Ziel = öffentliche Adresse des Jarvis-Servers (Weg 1) oder dein RuView-PC (Weg 2).</li>
+        <li>Hier unter „Einrichten“ auf „Echte Knoten“ umstellen. Nach ca. 30 Sekunden Lernzeit kommen echte Werte.</li></ol></div>
+      <div class="am-card"><h4>Ehrlich gesagt</h4><div class="hint">Anwesenheit und Bewegung sind das Zuverlässigste. Personenzahl und Sturz sind gut, aber nicht perfekt. Das Körper-Skelett aus WLAN ist bei RuView noch im Aufbau. Atmung und Puls sind Schätzungen, kein Medizingerät.</div></div>`;
+  }
+
+  async function act(a, b) {
+    if (a === "rv-close") return open(false);
+    if (a === "rv-tab") { S.tab = b.dataset.tab; if (S.tab === "setup" || S.tab === "live") S.d = await get(true); return show(); }
+    if (a === "rv-reload") { S.d = await get(true); return show(); }
+    if (a === "rv-copy") { const t = (b.parentElement.querySelector("code") || {}).textContent || ""; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
+    if (a === "rv-conn") { open(false); CONN.open(true); setTimeout(() => { const h = [...document.querySelectorAll("#conn-dlg h3")].find(x => x.textContent.trim().startsWith("RuView")); if (h) { if (typeof SETX !== "undefined") SETX.reveal(h); h.scrollIntoView({ block: "start", behavior: "smooth" }); } }, 260); return; }
+    if (a === "rv-test") { S.busy = true; const j = await post({ aktion: "test" }); S.busy = false; toast(j.msg || j.fehler || "?", j.ok ? "ok" : "err"); S.d = await get(true); return show(); }
+    if (a === "rv-myip") { const j = await post({ aktion: "meine_ip" }); S.ip = j.ip || ""; if ($("#rv-allow")) $("#rv-allow").value = S.ip; if (!S.ip) toast("Keine öffentliche IP erkannt (bist du gerade zu Hause im WLAN?)", "err"); return; }
+    if (a === "rv-srv") {
+      const body = { aktion: b.dataset.a };
+      if (b.dataset.m) body.modus = b.dataset.m;
+      if (b.dataset.m === "esp32") { body.erlaubt = ($("#rv-allow").value || "").trim(); if (!body.erlaubt) { toast("Bitte die öffentliche IP deines Heimnetzes eintragen (Knopf „Meine IP“, wenn du zu Hause bist)."); return; } }
+      if (b.dataset.a === "stop" && !(await jConfirm("RuView auf dem Server stoppen?", { title: "WLAN-Sensor", ok: "Stoppen" }))) return;
+      if (res(await post(body))) { S.d = await get(true); if (S.d.server) S.d.server.zustand = "working"; show(); }
+      return;
+    }
+    if (a === "rv-rec") { res(await post({ aktion: b.dataset.a })); return; }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='rv-']"); if (b && b.closest("#rv-dlg, #rv-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    const t = e.target.closest("[data-act^='rvt-']"); if (t) { e.preventDefault(); if (t.dataset.act === "rvt-open") open(true, "live"); else tile(); return; }
+    if (e.target.closest('[data-act="ruview-open-win"], [data-mact="ruview"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#rv-dlg") && !$("#rv-dlg").hidden && (document.activeElement || {}).id !== "rv-allow") open(false); });
+
+  /* ---------- Kachel ---------- */
+  async function tile() {
+    const box = $("#rvt-box"); if (!box) return;
+    const j = await get(), r = j.raum || {};
+    if (!j.conf) { box.innerHTML = '<span class="hint">Nicht eingerichtet. Antippen zum Einrichten.</span>'; return; }
+    if (j.ok === false) { box.innerHTML = `<span class="hint bad">${E(j.msg)}</span>`; return; }
+    if (!r.frisch) { box.innerHTML = '<span class="hint">Keine frischen Messwerte.</span>'; return; }
+    const n = r.personen || 0;
+    box.innerHTML = `<div class="site-row"><span class="dot ${r.sturz ? "bad" : r.anwesend ? "ok" : ""}"></span><span>${r.sturz ? "Möglicher Sturz!" : r.anwesend ? (n > 1 ? `${n} Personen im Raum` : "1 Person im Raum") : "Niemand da"}<small>${E(r.bewegung_text || "")}${r.demo ? " · Demo-Daten" : ""}</small></span>
+      <small>${r.puls != null ? `♥ ${E(r.puls)}` : ""}${r.atmung != null ? ` · ${E(r.atmung)}/min` : ""}</small></div>${!r.anwesend && j.zuletzt ? `<div class="hint" style="font-size:11.5px;margin-top:4px">zuletzt jemand da: ${E(j.zuletzt)}</div>` : ""}`;
+  }
+  return { open, tile, voice(c) { open(true, c && c.tab); } };
+})();
+{ const _rvPrevRefresh = refreshPanels; refreshPanels = function () { _rvPrevRefresh(); if (vis("ruview")) RVW.tile(); }; }
+setTimeout(() => { if (vis("ruview")) RVW.tile(); }, 1900);
+setInterval(() => { if (!document.hidden && vis("ruview")) RVW.tile(); }, 15000);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "ruview", n: "WLAN-Sensor", i: "i-net", g: "tools", m: "ruview" });
+{ const st = document.createElement("style"); st.textContent = `
+  #rv-dlg .rv-live { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  #rv-dlg #rv-room { flex: 1 1 260px; max-width: 420px; width: 100%; aspect-ratio: 16/10; height: auto; border-radius: 10px; background: radial-gradient(circle at 50% 50%, rgba(var(--acc-rgb), .08), rgba(0,0,0,.35)); }
+  #rv-dlg .rv-big { flex: 1 1 160px; display: flex; flex-direction: column; gap: 4px; }
+  #rv-dlg .rv-big b { font: 600 24px var(--display); letter-spacing: .04em; } #rv-dlg .rv-big b.hint { color: var(--muted); }
+  #rv-dlg .rv-strip { display: flex; gap: 2px; height: 22px; } #rv-dlg .rv-strip i { flex: 1; border-radius: 2px; background: rgba(255,255,255,.06); }
+  #rv-dlg .rv-strip i.on { background: var(--accent); } #rv-dlg .rv-strip i.off { background: rgba(255,255,255,.16); }
+  #rv-dlg .rv-ax { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 3px; }
+  #rv-dlg code { font: 11.5px var(--mono); overflow-wrap: anywhere; }`; document.head.append(st); }
 try { renderSheet(); } catch {}
 
 /* ================= Fernsteuerung (wie TeamViewer): jedes Gerät im Jarvis-Netz steuert jedes andere ================= */
