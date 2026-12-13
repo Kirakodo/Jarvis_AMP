@@ -1013,7 +1013,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     display: flex; flex-direction: column; background: var(--surf); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
   .dlg-body { padding: 6px 20px 20px; overflow-y: auto; }
   .dlg h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 18px 0 8px; }
-  .dlg input[type=text], .dlg input[type=password], .dlg input[type=search], .dlg textarea, .dlg select {
+  .dlg input[type=text], .dlg input[type=password], .dlg input[type=search], .dlg input[type=number], .dlg textarea, .dlg select {
     background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; color: var(--text); font: inherit; width: 100%; }
   .dlg textarea { font: 12.5px var(--mono); resize: vertical; }
   .prov { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
@@ -21045,10 +21045,11 @@ async function smsSim(){const i=document.getElementById('sms-sim-text'),o=docume
    Sprache (Server): „Starte 4 Simulationen ohne Aufgabe“, „Gib Simulation 2 den Befehl: …“, „Zeig mir den Zeitraffer von Simulation 1 in 3D“. */
 const SIMS = (() => {
   const E = s => escapeHtml(String(s ?? ""));
-  const KAT = { aufgabe: ["#338ced", "Aufgabe"], selbst: ["#00a888", "Selbst beschäftigt"], warten: ["#8a94a6", "Wartet"], beduerfnis: ["#d28e05", "Bedürfnis"] };
+  const KAT = { aufgabe: ["#338ced", "Aufgabe"], selbst: ["#00a888", "Selbst beschäftigt"], warten: ["#8a94a6", "Wartet"], beduerfnis: ["#d28e05", "Bedürfnis"], kampf: ["#ff5c5c", "Kampf / Gefahr"] };
   const RATE = { echtzeit: 1 / 60, langsam: .25, normal: 1, schnell: 10, sehr_schnell: 60, max: 0 };
   const SPEEDS = [[1, "1 Sim-Min./Sek."], [10, "10 Min./Sek."], [60, "1 Std./Sek."], [360, "6 Std./Sek."], [1440, "1 Tag/Sek."]];
-  const EV_ART = { selbst: ["Selbstbeschäftigung", "#00a888"], langeweile: ["Langeweile", "#d28e05"], erledigt: ["Erledigt", "#338ced"], leerlauf: ["Ohne Aufgabe", "#8a94a6"], abgelenkt: ["Abgelenkt", "#e24d8b"] };
+  const EV_ART = { selbst: ["Selbstbeschäftigung", "#00a888"], langeweile: ["Langeweile", "#d28e05"], erledigt: ["Erledigt", "#338ced"], leerlauf: ["Ohne Aufgabe", "#8a94a6"], abgelenkt: ["Abgelenkt", "#e24d8b"],
+    gefahr: ["Gefahr", "#ff5c5c"], gefahr_vorbei: ["Gefahr vorbei", "#7cf29a"], tod: ["Leben auf 0", "#9e9e9e"], angriff: ["Angriff", "#ff7a45"], angegriffen: ["Angegriffen", "#ff4d6d"], gespraech: ["Gespräch", "#b48cff"] };
   const S = { d: null, tab: "neu", form: null, ausw: "", timer: 0 };
   const get = async () => { try { return await (await fetch("/j/sim", { cache: "no-store" })).json(); } catch { return { sims: [], versuche: [], fehler: "Server nicht erreichbar." }; } };
   const post = async b => { try { return await (await jpost("/j/sim", b)).json(); } catch (e) { return { fehler: e.message }; } };
@@ -21060,15 +21061,24 @@ const SIMS = (() => {
   const running = () => ((S.d || {}).sims || []).filter(s => s.status !== "fertig");
 
   /* ---------- Ablauf aus dem Protokoll: Zustand zu jeder Sim-Minute (für live und Zeitraffer gleich) ---------- */
+  const P3 = p => [+(p || [])[0] || 0, +(p || [])[1] || 0, +(p || [])[2] || 0];
+  function along(pts, f) {   // Punkt auf einem Weg (Anteil f von 0 bis 1)
+    const seg = []; let tot = 0;
+    for (let i = 1; i < pts.length; i++) { const a = P3(pts[i - 1]), b = P3(pts[i]), l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); seg.push([a, b, l]); tot += l; }
+    let r = f * tot;
+    for (const [a, b, l] of seg) { if (r <= l || l === 0 && r <= 0) { const g = l ? r / l : 1; return [a[0] + (b[0] - a[0]) * g, a[1] + (b[1] - a[1]) * g, a[2] + (b[2] - a[2]) * g]; } r -= l; }
+    return P3(pts[pts.length - 1]);
+  }
   function stateAt(L, T) {
     const A = L.akt; let lo = 0, hi = A.length - 1, k = -1;
     while (lo <= hi) { const m = (lo + hi) >> 1; if (A[m].t <= T) { k = m; lo = m + 1; } else hi = m - 1; }
     const e = k >= 0 ? A[k] : null;
-    let pos = e ? e.pos : (L.start || [10, 7]), walk = false;
-    if (e && e.geh > 0 && T < e.t + e.geh && e.von) { const f = Math.max(0, (T - e.t) / e.geh); pos = [e.von[0] + (e.pos[0] - e.von[0]) * f, e.von[1] + (e.pos[1] - e.von[1]) * f]; walk = true; }
-    let note = null;
+    let pos = P3(e ? e.pos : (L.start || [10, 7, 0])), walk = false;
+    if (e && e.geh > 0 && T < e.t + e.geh && e.von) { const f = Math.max(0, (T - e.t) / e.geh); pos = along(e.weg || [e.von, e.pos], f); walk = true; }
+    let note = null, gefahr = null, tot = null;
     for (let i = L.note.length - 1; i >= 0; i--) { const n = L.note[i]; if (n.t <= T) { if (T - n.t <= 40) note = n; break; } }
-    return { e, pos, walk, note, T };
+    for (let i = L.note.length - 1; i >= 0; i--) { const n = L.note[i]; if (n.t > T) continue; if (n.art === "tod") { tot = n; continue; } if (n.art === "gefahr_vorbei") break; if (n.art === "gefahr") { gefahr = n; break; } }
+    return { e, pos, walk, note, T, gefahr, tot };
   }
   function addEvents(L, evs) {
     for (const e of evs) {
@@ -21080,8 +21090,30 @@ const SIMS = (() => {
       L.tEnd = Math.max(L.tEnd, e.t + (e.typ === "aktion" ? (e.geh || 0) + (e.dauer || 0) : 0));
     }
   }
+  /* Protokolle gemeinsam laden (auch die der anderen KIs in einer gemeinsamen Welt), jedes nur einmal je Takt */
+  const LOGS = {};
+  const logOf = sid => (LOGS[sid] || (LOGS[sid] = { L: { all: [], akt: [], note: [], n: 0, tEnd: 0, welt: null, start: null, mit: [] }, busy: null, t: 0 })).L;
+  async function loadLogOf(sid, force) {
+    const o = LOGS[sid] || (logOf(sid), LOGS[sid]);
+    if (o.busy) return o.busy;
+    if (!force && Date.now() - o.t < 1500) return;
+    o.busy = (async () => {
+      try {
+        for (let i = 0; i < 40; i++) {
+          const j = await (await fetch(`/j/sim/${sid}/log?ab=${o.L.n}&n=5000`, { cache: "no-store" })).json();
+          if (j.fehler) { o.L.fehler = j.fehler; return; }
+          o.L.fehler = ""; o.L.welt = j.welt_def; o.L.mit = j.mitglieder || []; addEvents(o.L, j.ereignisse || []);
+          if ((j.ereignisse || []).length < 5000) break;
+        }
+        o.t = Date.now();
+      } catch { o.L.fehler = "Server nicht erreichbar"; } finally { o.busy = null; }
+    })();
+    return o.busy;
+  }
+  const OTHER = ["#ff7ab6", "#7cf29a", "#b48cff", "#ffd166", "#5ce1e6", "#ff9f43", "#c8e66b", "#f78fb3"];
+  const others = L => (L.mit || []).map(m => ({ ...m, L: logOf(m.id), col: OTHER[(m.nr || 0) % OTHER.length] }));
 
-  /* ---------- Zeichnen: 2D (von oben) ---------- */
+  /* ---------- Gemeinsames: Sprechblase, Hinweis oben, Hologramm-Grund ---------- */
   function wrap(ctx, text, maxW, maxL) {
     const words = String(text || "").split(/\s+/), lines = []; let cur = "";
     for (const w of words) { const t = cur ? cur + " " + w : w; if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; if (lines.length >= maxL) break; } else cur = t; }
@@ -21095,10 +21127,10 @@ const SIMS = (() => {
     const lines = wrap(ctx, "„" + text + "“", Math.min(cw * .62, 300), small ? 2 : 3), lh = small ? 13 : 15;
     const w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 14, h = lines.length * lh + 10;
     let bx = Math.max(4, Math.min(cw - w - 4, x - w / 2)), by = Math.max(top, y - h - 14);
-    ctx.fillStyle = "rgba(10,16,24,.88)"; ctx.strokeStyle = "rgba(255,255,255,.28)"; ctx.lineWidth = 1;
+    ctx.fillStyle = "rgba(4,12,22,.9)"; ctx.strokeStyle = "rgba(95,225,255,.45)"; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.roundRect(bx, by, w, h, 8); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.arc(x, by + h + 5, 3, 0, 7); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(x + 2, by + h + 11, 1.8, 0, 7); ctx.fill();
-    ctx.fillStyle = "#e9eef5"; ctx.textBaseline = "top"; lines.forEach((l, i) => ctx.fillText(l, bx + 7, by + 5 + i * lh));
+    ctx.fillStyle = "#e9f6ff"; ctx.textBaseline = "top"; lines.forEach((l, i) => ctx.fillText(l, bx + 7, by + 5 + i * lh));
   }
   function banner(ctx, cw, st) {
     const n = st.note; if (!n) return;
@@ -21110,79 +21142,199 @@ const SIMS = (() => {
     ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke(); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
     ctx.save(); ctx.beginPath(); ctx.rect((cw - w) / 2 + 6, 8, w - 12, 22); ctx.clip(); ctx.fillText(txt, (cw - w) / 2 + 9, 19.5); ctx.restore(); ctx.globalAlpha = 1;
   }
-  function draw2d(cv, L, st, o) {
-    const r = devicePixelRatio || 1, cw = cv.clientWidth, ch = cv.clientHeight; if (!cw || !ch || !L.welt) return;
+  function holoBg(ctx, cw, ch) {
+    ctx.fillStyle = "#03070d"; ctx.fillRect(0, 0, cw, ch);
+    const g = ctx.createRadialGradient(cw / 2, ch / 2, 10, cw / 2, ch / 2, Math.max(cw, ch) * .6);
+    g.addColorStop(0, "rgba(0,150,255,.14)"); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, cw, ch);
+  }
+  function scan(ctx, cw, ch) { ctx.fillStyle = "rgba(0,0,0,.2)"; for (let y = 0; y < ch; y += 3) ctx.fillRect(0, y, cw, 1); }
+  const hex = (c, a) => { c = String(c || "#8ab"); if (c[0] !== "#") return c; if (c.length === 4) c = "#" + [...c.slice(1)].map(x => x + x).join(""); return c.slice(0, 7) + a; };
+  function setup(cv) {
+    const r = devicePixelRatio || 1, cw = cv.clientWidth, ch = cv.clientHeight; if (!cw || !ch) return null;
     if (cv.width !== Math.round(cw * r) || cv.height !== Math.round(ch * r)) { cv.width = Math.round(cw * r); cv.height = Math.round(ch * r); }
-    const ctx = cv.getContext("2d"); ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch);
-    const Wd = L.welt, k = Math.min((cw - 16) / Wd.w, (ch - 16) / Wd.h), ox = (cw - Wd.w * k) / 2, oy = (ch - Wd.h * k) / 2, small = cw < 360;
-    const X = x => ox + x * k, Y = y => oy + y * k;
-    ctx.fillStyle = Wd.boden; ctx.fillRect(ox, oy, Wd.w * k, Wd.h * k);
-    ctx.strokeStyle = "rgba(255,255,255,.05)"; ctx.lineWidth = 1;
-    for (let x = 1; x < Wd.w; x++) { ctx.beginPath(); ctx.moveTo(X(x), oy); ctx.lineTo(X(x), oy + Wd.h * k); ctx.stroke(); }
-    for (let y = 1; y < Wd.h; y++) { ctx.beginPath(); ctx.moveTo(ox, Y(y)); ctx.lineTo(ox + Wd.w * k, Y(y)); ctx.stroke(); }
-    ctx.strokeStyle = Wd.wand; ctx.lineWidth = Math.max(3, k * .3); ctx.strokeRect(ox, oy, Wd.w * k, Wd.h * k);
-    const e = st.e;
-    for (const d of Wd.dinge) {
-      const on = e && e.objekt === d.id;
-      ctx.fillStyle = d.farbe; ctx.globalAlpha = on ? 1 : .78;
-      ctx.beginPath(); ctx.roundRect(X(d.x) + 1, Y(d.y) + 1, d.b * k - 2, d.t * k - 2, Math.min(6, k * .3)); ctx.fill(); ctx.globalAlpha = 1;
-      if (on) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(); }
-      if (k > 13) { ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.font = `${small ? 9.5 : 11}px system-ui, sans-serif`; ctx.textBaseline = "middle";
-        const t = d.n, tw = ctx.measureText(t).width; if (tw < d.b * k + 30) ctx.fillText(t, X(d.x + d.b / 2) - tw / 2, Y(d.y + d.t / 2)); }
+    const ctx = cv.getContext("2d"); ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch); return { ctx, cw, ch };
+  }
+  const hhmm = t => { const m = Math.floor(480 + (t || 0)); return `${String(Math.floor(m % 1440 / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+  /* Wärmekarte: wo die KI wie lange war (bis zur Zeit T), in Blöcken gezählt */
+  function heat(L, T, side) {
+    const c = L._heat; if (c && c.n === L.akt.length && Math.abs(c.T - T) < 5 && c.side === side) return c;
+    const cells = new Map();
+    for (const e of L.akt) {
+      if (e.t > T) break;
+      const a = e.t + (e.geh || 0), m = Math.min(e.dauer || 0, T - a); if (m <= 0) continue;
+      const p = P3(e.pos), key = side ? `${Math.round(p[0])},${Math.round(p[2])}` : `${Math.round(p[0])},${Math.round(p[1])}`;
+      cells.set(key, (cells.get(key) || 0) + m);
     }
-    const kat = (KAT[(e || {}).kat] || KAT.warten)[0], [px, py] = st.pos;
-    if (st.walk && e) { ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(px), Y(py)); ctx.lineTo(X(e.pos[0]), Y(e.pos[1])); ctx.stroke(); ctx.setLineDash([]); }
-    const rr = Math.max(6, k * .45);
-    ctx.shadowColor = kat; ctx.shadowBlur = 14; ctx.fillStyle = kat; ctx.beginPath(); ctx.arc(X(px), Y(py), rr, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
-    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
-    if (e && (e.kat === "warten" || e.aktion === "schlafen")) { ctx.fillStyle = "#fff"; ctx.font = `600 ${Math.round(rr)}px system-ui`; ctx.textBaseline = "middle"; ctx.fillText(e.aktion === "schlafen" ? "z" : "…", X(px) - rr * .3, Y(py)); }
-    if (o.bubble !== false && e && e.gedanke && !st.walk) bubble(ctx, X(px), Y(py) - rr, e.gedanke, cw, small, st.note ? 36 : 4);
+    const arr = [...cells.entries()].map(([k, v]) => [...k.split(",").map(Number), v]).sort((a, b) => b[2] - a[2]).slice(0, 60);
+    return (L._heat = { n: L.akt.length, T, side, arr, max: arr.length ? arr[0][2] : 1 });
+  }
+
+  /* ---------- 2D (Hologramm): von oben oder von der Seite, mit Wärmekarte und Laufweg ---------- */
+  function draw2d(cv, L, st, o) {
+    const S0 = setup(cv); if (!S0 || !L.welt) return; const { ctx, cw, ch } = S0;
+    const Wd = L.welt, side = Wd.art === "seite", WW = Wd.w, HH = Wd.h, small = cw < 360;
+    const k = Math.min((cw - 16) / WW, (ch - 16) / HH), ox = (cw - WW * k) / 2, oy = (ch - HH * k) / 2;
+    const X = x => ox + x * k, Y = side ? z => oy + (HH - z) * k : y => oy + y * k;
+    const PP = p => { p = P3(p); return [X(p[0]), side ? Y(p[2]) : Y(p[1])]; };
+    holoBg(ctx, cw, ch);
+    const step = k >= 9 ? 1 : k >= 4.5 ? 2 : k >= 2.2 ? 4 : 8;
+    ctx.strokeStyle = "rgba(0,200,255,.08)"; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = 0; x <= WW; x += step) { ctx.moveTo(X(x), oy); ctx.lineTo(X(x), oy + HH * k); }
+    for (let y = 0; y <= HH; y += step) { ctx.moveTo(ox, oy + y * k); ctx.lineTo(ox + WW * k, oy + y * k); }
+    ctx.stroke();
+    ctx.shadowColor = "#00d0ff"; ctx.shadowBlur = 10; ctx.strokeStyle = "#33d6ff"; ctx.lineWidth = 1.6; ctx.strokeRect(ox, oy, WW * k, HH * k); ctx.shadowBlur = 0;
+    // Wärmekarte (abschaltbar)
+    if (o.waerme !== false && L.akt.length) {
+      const H = heat(L, st.T, side);
+      for (const [x, y, v] of H.arr) { const r = Math.max(2.2 * k, 10), a = Math.min(.55, .12 + .5 * v / H.max), cx = X(x), cy = side ? Y(y) : Y(y);
+        const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, r); g.addColorStop(0, `rgba(255,80,40,${a})`); g.addColorStop(.5, `rgba(255,190,40,${a * .45})`); g.addColorStop(1, "rgba(255,220,60,0)");
+        ctx.fillStyle = g; ctx.fillRect(cx - r, cy - r, r * 2, r * 2); }
+    }
+    const e = st.e, mono = `600 ${small ? 8.5 : 9.5}px ui-monospace, monospace`;
+    const label = (t, x, y, col) => { if (small && k < 9) return; ctx.font = mono; ctx.fillStyle = col; ctx.textBaseline = "bottom"; const T = t.toUpperCase(), cw = ctx.canvas.clientWidth || 9999; ctx.fillText(T, Math.max(2, Math.min(x, cw - ctx.measureText(T).width - 3)), y < 12 ? y + 13 + k * .2 : y); };
+    if (!side) {
+      for (const d of [...Wd.dinge].sort((a, b) => (a.z || 0) - (b.z || 0))) {
+        const on = e && e.objekt === d.id, x = X(d.x), y = Y(d.y), w = d.b * k, h = d.t * k;
+        ctx.shadowColor = d.farbe; ctx.shadowBlur = on ? 18 : 10; ctx.strokeStyle = on ? "#fff" : d.farbe; ctx.lineWidth = on ? 2 : 1.4; ctx.fillStyle = hex(d.farbe, on ? "44" : "1f");
+        ctx.beginPath();
+        if (d.b === 1 && d.t === 1) ctx.arc(x + k / 2, y + k / 2, k * .42, 0, 7); else ctx.roundRect(x + 1.5, y + 1.5, w - 3, h - 3, Math.min(4, k * .25));
+        ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+        if (d.plattform) { ctx.save(); ctx.clip(); ctx.strokeStyle = hex(d.farbe, "55"); ctx.lineWidth = 1; ctx.beginPath(); for (let i = -h; i < w; i += 7) { ctx.moveTo(x + i, y + h); ctx.lineTo(x + i + h, y); } ctx.stroke(); ctx.restore(); }
+        if (d.treppe) { ctx.strokeStyle = hex(d.farbe, "aa"); ctx.beginPath(); for (let i = 1; i < d.t; i++) { ctx.moveTo(x + 2, y + i * k); ctx.lineTo(x + w - 2, y + i * k); } ctx.stroke(); }
+        const hz = (d.plattform || d.turm) ? (d.z || 0) + d.hoehe : d.z || 0;
+        label(d.n + (d.plattform || d.turm ? ` · Höhe ${Math.round(hz)}` : d.z ? ` ↑${Math.round(d.z)}` : ""), x + 2, y - 2, d.farbe);
+      }
+    } else {
+      ctx.shadowColor = "#33d6ff"; ctx.shadowBlur = 10; ctx.fillStyle = "rgba(51,214,255,.18)"; ctx.fillRect(ox, Y(0), WW * k, Math.max(2, k * .5)); ctx.shadowBlur = 0;
+      for (const d of Wd.dinge) {
+        const on = e && e.objekt === d.id, x = X(d.x), w = d.b * k;
+        if (d.leiter) { const y0 = Y(d.z), y1 = Y(d.z + d.hoehe); ctx.strokeStyle = hex(d.farbe, on ? "ff" : "bb"); ctx.lineWidth = 1.2; ctx.beginPath();
+          ctx.moveTo(x + k * .15, y0); ctx.lineTo(x + k * .15, y1); ctx.moveTo(x + k * .85, y0); ctx.lineTo(x + k * .85, y1);
+          for (let z = d.z + .5; z < d.z + d.hoehe; z += 1) { ctx.moveTo(x + k * .15, Y(z)); ctx.lineTo(x + k * .85, Y(z)); } ctx.stroke(); continue; }
+        const y = Y(d.z + d.hoehe), h = d.hoehe * k;
+        ctx.shadowColor = d.farbe; ctx.shadowBlur = on ? 18 : 10; ctx.strokeStyle = on ? "#fff" : d.farbe; ctx.lineWidth = on ? 2 : 1.4; ctx.fillStyle = hex(d.farbe, d.plattform ? "40" : on ? "44" : "1f");
+        ctx.beginPath(); ctx.roundRect(x + 1, y, w - 2, Math.max(2, h - (d.plattform ? 0 : 1)), Math.min(3, k * .2)); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+        if (!d.plattform) label(d.n, x + 1, y - 2, d.farbe);
+      }
+    }
+    // Laufweg mit Uhrzeiten (abschaltbar): die letzten Stationen bis jetzt
+    if (o.weg !== false && L.akt.length) {
+      const A = L.akt.filter(a => a.t <= st.T).slice(-7);
+      const pts = []; A.forEach(a => (a.weg || [a.von || a.pos, a.pos]).forEach(p => pts.push(PP(p))));
+      if (pts.length > 1) { ctx.setLineDash([5, 4]); ctx.shadowColor = "#ffb040"; ctx.shadowBlur = 8; ctx.strokeStyle = "rgba(255,190,80,.75)"; ctx.lineWidth = 1.8;
+        ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); ctx.setLineDash([]); ctx.shadowBlur = 0; }
+      if (!small || k > 8) A.slice(0, -1).forEach(a => { const [x, y] = PP(a.pos), t = hhmm(a.t + (a.geh || 0)); ctx.fillStyle = "#ffd28a"; ctx.beginPath(); ctx.arc(x, y, 2.5, 0, 7); ctx.fill();
+        ctx.font = "600 9.5px ui-monospace, monospace"; const tw = ctx.measureText(t).width; ctx.fillStyle = "rgba(0,0,0,.65)"; ctx.fillRect(x + 4, y - 7, tw + 6, 13); ctx.fillStyle = "#ffd28a"; ctx.textBaseline = "middle"; ctx.fillText(t, x + 7, y); });
+    }
+    // Gefahr
+    if (st.gefahr && !st.tot) { const [gx, gy] = PP(st.gefahr.pos || st.pos), pul = 1 + .25 * Math.sin(performance.now() / 180);
+      ctx.shadowColor = "#ff4d4d"; ctx.shadowBlur = 18; ctx.strokeStyle = "#ff5c5c"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(gx, gy, Math.max(10, k * 1.6) * pul, 0, 7); ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.font = "700 10px ui-monospace, monospace"; ctx.fillStyle = "#ff8080"; ctx.textBaseline = "top"; ctx.fillText("⚠ " + ({ tier: "TIER", feuer: "FEUER", sturm: "UNWETTER" }[st.gefahr.gefahr] || "GEFAHR"), gx + 8, gy + 8); }
+    // andere KIs in derselben Welt
+    const fig = (p, col, r, dead) => { const [x, y] = PP(p);
+      if (side) { const hgt = 1.8 * k, bw = Math.max(5, k * .7); ctx.shadowColor = col; ctx.shadowBlur = 16; ctx.fillStyle = dead ? "#555" : col; ctx.beginPath(); ctx.roundRect(x - bw / 2, y - hgt, bw, hgt, bw / 2); ctx.fill(); ctx.shadowBlur = 0; return [x, y - hgt]; }
+      ctx.shadowColor = col; ctx.shadowBlur = 20; ctx.fillStyle = dead ? "#555" : col; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+      if (!dead) { ctx.strokeStyle = hex(col, "99"); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, r * 2, 0, 7); ctx.stroke(); }
+      else { ctx.strokeStyle = "#bbb"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); ctx.stroke(); }
+      return [x, y - r]; };
+    for (const m of others(L)) { const s2 = stateAt(m.L, st.T); if (!m.L.akt.length && !m.L.start) continue; const top = fig(s2.pos, m.col, Math.max(4, k * .32), !!s2.tot);
+      ctx.font = "600 9.5px ui-monospace, monospace"; ctx.fillStyle = m.col; ctx.textBaseline = "bottom"; const t = (m.name || "").toUpperCase(), tw = ctx.measureText(t).width; ctx.fillText(t, top[0] - tw / 2, top[1] - 4); }
+    const kat = (KAT[(e || {}).kat] || KAT.warten)[0], rr = Math.max(5, k * .42);
+    if (st.walk && e && !side) { const [a, b] = PP(e.pos), [px, py] = PP(st.pos); ctx.setLineDash([3, 4]); ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(a, b); ctx.stroke(); ctx.setLineDash([]); }
+    const head = fig(st.pos, kat, rr, !!st.tot);
+    if (o.bubble !== false && e && e.gedanke && !st.walk && !st.tot) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
+    if (!small) { const t = `${WW} × ${HH} · ${side ? "VON DER SEITE" : Wd.art === "raum" ? "3D-WELT VON OBEN" : "VON OBEN"}`; ctx.font = "600 10px ui-monospace, monospace"; ctx.fillStyle = "#5fe1ff";
+      if (ox > ctx.measureText(t).width + 16) { ctx.textBaseline = "top"; ctx.fillText(t, 8, 8); } else if (ch - oy - HH * k > 14) { ctx.textBaseline = "bottom"; ctx.fillText(t, ox, ch - 2); } }
+    scan(ctx, cw, ch);
     banner(ctx, cw, st);
   }
 
-  /* ---------- Zeichnen: 3D (isometrisch, drehbar, zoombar) ---------- */
-  function shade(hex, f) { const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.max(0, Math.min(255, Math.round(v * f)))); return `rgb(${c[0]},${c[1]},${c[2]})`; }
+  /* ---------- 3D (Hologramm): durchsichtig, leuchtende Kanten, drehbar und zoombar ---------- */
+  function parts3d(d) {
+    const { x, y, b, t } = d, z0 = d.z || 0, h = Math.max(.08, d.hoehe || .5), c = d.farbe, id = (d.id + " " + d.n).toLowerCase(), B = (x, y, z, b, t, h) => ({ x, y, z, b, t, h, c }), P = [];
+    if (d.treppe) { for (let i = 0; i < Math.round(d.t); i++) P.push(B(x, y + i, z0, b, 1, h * (d.t - i) / d.t)); return P; }
+    if (d.leiter) { P.push(B(x + .1, y + .4, z0, .12, .2, h), B(x + .78, y + .4, z0, .12, .2, h)); return P; }
+    if (/bett|liege/.test(id) && !d.plattform) { P.push(B(x, y, z0, b, t, h * .6), B(x, y, z0, .25, t, h * 1.6), B(x + .3, y + .4, z0 + h * .6, .8, t - .8, h * .3)); return P; }
+    if (/regal|bücher/.test(id)) { P.push(B(x, y, z0, b, t, h)); for (const zz of [.33, .66]) P.push(B(x, y, z0 + h * zz, b, t, .04)); return P; }
+    if (/tisch|bank|pult/.test(id) && h < 1.5) { for (const [a, e] of [[0, 0], [b - .15, 0], [0, t - .15], [b - .15, t - .15]]) P.push(B(x + a, y + e, z0, .15, .15, h - .08)); P.push(B(x, y, z0 + h - .08, b, t, .08)); return P; }
+    if (/ball|kugel/.test(id)) { P.push({ sph: 1, x: x + b / 2, y: y + t / 2, z: z0 + .4, r: .4, c }); return P; }
+    if (/pflanze|baum|blume|busch/.test(id)) { P.push(B(x + b * .2, y + t * .3, z0, b * .6, Math.min(t, b) * .6, h * .35), { sph: 1, x: x + b / 2, y: y + t / 2, z: z0 + h * .7, r: Math.min(b, t) * .45, c }); return P; }
+    if (/sessel|sofa|couch|stuhl/.test(id)) { P.push(B(x + .1, y + .1, z0, b - .2, .4, h * 1.2), B(x, y + .2, z0, .3, t - .3, h * .8), B(x + .3, y + .4, z0, b - .6, t - .5, h * .55), B(x + b - .3, y + .2, z0, .3, t - .3, h * .8)); return P; }
+    P.push(B(x, y, z0, b, t, h)); return P;
+  }
   function draw3d(cv, L, st, o) {
-    const r = devicePixelRatio || 1, cw = cv.clientWidth, ch = cv.clientHeight; if (!cw || !ch || !L.welt) return;
-    if (cv.width !== Math.round(cw * r) || cv.height !== Math.round(ch * r)) { cv.width = Math.round(cw * r); cv.height = Math.round(ch * r); }
-    const ctx = cv.getContext("2d"); ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch);
-    const Wd = L.welt, a = o.rot || 0, ca = Math.cos(a), sa = Math.sin(a), Z = o.zoom || 1, small = cw < 360;
-    const span = Wd.w + Wd.h, k = Math.min(cw / (span * .9), ch / (span * .5 + 4)) * Z, ox = cw / 2, oy = ch / 2 + k * 1.2;
-    const P = (x, y, z = 0) => { const cx = x - Wd.w / 2, cy = y - Wd.h / 2, rx = cx * ca - cy * sa, ry = cx * sa + cy * ca; return [ox + (rx - ry) * k * .866, oy + (rx + ry) * k * .5 - z * k, rx + ry]; };
-    const poly = (pts, fill, stroke) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); } };
-    const C = [[0, 0], [Wd.w, 0], [Wd.w, Wd.h], [0, Wd.h]];
-    const edges = C.map((c, i) => [c, C[(i + 1) % 4]]).map(([p, q]) => ({ p, q, d: P((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)[2] })).sort((x, y) => x.d - y.d);
-    for (const ed of edges.slice(0, 2)) poly([P(...ed.p, 0), P(...ed.q, 0), P(...ed.q, 2.6), P(...ed.p, 2.6)], shade(Wd.wand, .9), "rgba(255,255,255,.08)");
-    poly(C.map(c => P(c[0], c[1], 0)), Wd.boden, "rgba(255,255,255,.12)");
-    ctx.strokeStyle = "rgba(255,255,255,.05)";
-    for (let x = 2; x < Wd.w; x += 2) { const p = P(x, 0), q = P(x, Wd.h); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); }
-    for (let y = 2; y < Wd.h; y += 2) { const p = P(0, y), q = P(Wd.w, y); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); }
-    const e = st.e, [px, py] = st.pos, items = [];
-    for (const d of Wd.dinge) items.push({ d: P(d.x + d.b / 2, d.y + d.t / 2)[2], box: d });
-    items.push({ d: P(px, py)[2] + .01, fig: true });
-    items.sort((x, y) => x.d - y.d);
+    const S0 = setup(cv); if (!S0 || !L.welt) return; const { ctx, cw, ch } = S0;
+    const Wd = L.welt, side = Wd.art === "seite", WX = Wd.w, WY = side ? (Wd.tief || 4) : Wd.h, small = cw < 360;
+    const HZ = Wd.art === "raum" ? (Wd.hoch || Wd.w) : side ? Wd.h : 2.5;
+    const top = Math.max(2.5, ...Wd.dinge.map(d => (d.z || 0) + (d.hoehe || 0))) + 2.2;     // für den Maßstab: was wirklich drin steht
+    const a = o.rot || 0, ca = Math.cos(a), sa = Math.sin(a), Z = o.zoom || 1;
+    // Maßstab so, dass alles, was drin steht (Boden bis zum höchsten Ding), ins Bild passt
+    const raw = (x, y, z) => { const cx = x - WX / 2, cy = y - WY / 2, rx = cx * ca - cy * sa, ry = cx * sa + cy * ca; return [(rx - ry) * .866, (rx + ry) * .5 - z]; };
+    const bb = [0, WX].flatMap(x => [0, WY].flatMap(y => [0, top].map(z => raw(x, y, z))));
+    const bx0 = Math.min(...bb.map(p => p[0])), bx1 = Math.max(...bb.map(p => p[0])), by0 = Math.min(...bb.map(p => p[1])), by1 = Math.max(...bb.map(p => p[1]));
+    const k = Math.min((cw - 24) / (bx1 - bx0), (ch - 40) / (by1 - by0)) * Z;
+    const ox = cw / 2 - (bx0 + bx1) / 2 * k, oy = ch / 2 + 8 - (by0 + by1) / 2 * k;
+    const P = (x, y, z = 0) => { const cx = x - WX / 2, cy = y - WY / 2, rx = cx * ca - cy * sa, ry = cx * sa + cy * ca; return [ox + (rx - ry) * k * .866, oy + (rx + ry) * k * .5 - z * k, rx + ry]; };
+    holoBg(ctx, cw, ch);
+    const line = (p, q, col, w = 1) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); };
+    const step = k >= 9 ? 1 : k >= 4.5 ? 2 : k >= 2.2 ? 4 : 8;
+    ctx.strokeStyle = "rgba(0,200,255,.16)"; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = 0; x <= WX; x += step) { const p = P(x, 0), q = P(x, WY); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
+    for (let y = 0; y <= WY; y += step) { const p = P(0, y), q = P(WX, y); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
+    ctx.stroke();
+    // Raum: Boden-Rand hell, Ecken senkrecht bis zur vollen Höhe (in 3D so hoch wie breit), oben ein feiner Rahmen
+    ctx.shadowColor = "#1aa7ff"; ctx.shadowBlur = 8;
+    const C = [[0, 0], [WX, 0], [WX, WY], [0, WY]];
+    C.forEach((c, i) => { const n = C[(i + 1) % 4]; line(P(c[0], c[1]), P(n[0], n[1]), "rgba(51,214,255,.8)", 1.4); });
+    C.forEach(c => { const g = P(c[0], c[1]), t = P(c[0], c[1], HZ); const gr = ctx.createLinearGradient(g[0], g[1], t[0], t[1]); gr.addColorStop(0, "rgba(51,214,255,.6)"); gr.addColorStop(1, "rgba(51,214,255,.08)"); line(g, t, gr, 1); });
+    C.forEach((c, i) => { const n = C[(i + 1) % 4]; line(P(c[0], c[1], HZ), P(n[0], n[1], HZ), "rgba(51,214,255,.12)", 1); });
+    ctx.shadowBlur = 0;
+    const up = (() => { const q = [[0, 0], [1, 0], [1, 1], [0, 1]].map(v => P(WX / 2 + v[0], WY / 2 + v[1], 1)); let s = 0; for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4]; s += p[0] * n[1] - n[0] * p[1]; } return Math.sign(s); })();
+    const faces = p => { const { x, y, z, b, t, h } = p, x1 = x + b, y1 = y + t, z1 = z + h; return [[[x, y, z1], [x1, y, z1], [x1, y1, z1], [x, y1, z1]], [[x, y, z], [x1, y, z], [x1, y, z1], [x, y, z1]], [[x, y1, z], [x, y1, z1], [x1, y1, z1], [x1, y1, z]], [[x, y, z], [x, y, z1], [x, y1, z1], [x, y1, z]], [[x1, y, z], [x1, y1, z], [x1, y1, z1], [x1, y, z1]]]; };
+    const e = st.e, items = [];
+    for (const d of Wd.dinge) for (const p of parts3d(d)) items.push({ ...p, on: e && e.objekt === d.id, d });
+    const figs = [];
+    for (const m of others(L)) { if (!m.L.akt.length && !m.L.start) continue; const s2 = stateAt(m.L, st.T); figs.push({ fig: 1, p: s2.pos, col: m.col, name: m.name, dead: !!s2.tot }); }
+    figs.push({ fig: 1, self: 1, p: st.pos, col: (KAT[(e || {}).kat] || KAT.warten)[0], dead: !!st.tot });
+    for (const f of figs) items.push({ ...f, x: f.p[0], y: f.p[1], z: f.p[2] });
+    const key = p => p.fig || p.sph ? P(p.x, p.y, p.z)[2] + .3 : P(p.x + p.b / 2, p.y + p.t / 2, p.z)[2] + p.z * .12;
+    items.sort((u, v) => key(u) - key(v));
     let head = null;
     for (const it of items) {
-      if (it.box) {
-        const d = it.box, h = Math.max(.08, d.hoehe), on = e && e.objekt === d.id, cx = d.x + d.b / 2, cy = d.y + d.t / 2;
-        const q = [[d.x, d.y], [d.x + d.b, d.y], [d.x + d.b, d.y + d.t], [d.x, d.y + d.t]];
-        const sides = q.map((c, i) => [c, q[(i + 1) % 4]]).map(([p, n]) => ({ p, n, d: P((p[0] + n[0]) / 2, (p[1] + n[1]) / 2)[2], c: P(cx, cy)[2] }))
-          .filter(s => s.d > s.c).sort((x, y) => x.d - y.d);
-        sides.forEach((s, i) => poly([P(...s.p, 0), P(...s.n, 0), P(...s.n, h), P(...s.p, h)], shade(d.farbe, .55 + i * .15), "rgba(0,0,0,.25)"));
-        poly(q.map(c => P(c[0], c[1], h)), shade(d.farbe, on ? 1.2 : 1), on ? "#fff" : "rgba(0,0,0,.25)");
-        if (k > 11 && !small) { const t = P(cx, cy, h); ctx.font = "10.5px system-ui, sans-serif"; ctx.fillStyle = "rgba(255,255,255,.82)"; ctx.textBaseline = "bottom"; const tw = ctx.measureText(d.n).width; ctx.fillText(d.n, t[0] - tw / 2, t[1] - 3); }
-      } else {
-        const kat = (KAT[(e || {}).kat] || KAT.warten)[0], lie = e && e.aktion === "schlafen" && !st.walk, g = P(px, py, 0);
-        ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.beginPath(); ctx.ellipse(g[0], g[1], k * .42, k * .22, 0, 0, 7); ctx.fill();
-        const hgt = lie ? .35 : 1.25, top = P(px, py, hgt), bw = k * .36;
-        ctx.fillStyle = kat; ctx.shadowColor = kat; ctx.shadowBlur = 12;
-        ctx.beginPath(); ctx.roundRect(g[0] - bw / 2, top[1], bw, g[1] - top[1], bw / 2); ctx.fill(); ctx.shadowBlur = 0;
-        const hd = P(px, py, hgt + .32); ctx.fillStyle = "#e9eef5"; ctx.beginPath(); ctx.arc(hd[0], hd[1], k * .24, 0, 7); ctx.fill();
-        ctx.strokeStyle = kat; ctx.lineWidth = 2; ctx.stroke(); head = hd;
-        if (lie || (e && e.kat === "warten")) { ctx.fillStyle = "#fff"; ctx.font = `600 ${Math.round(k * .3 + 6)}px system-ui`; ctx.textBaseline = "bottom"; ctx.fillText(lie ? "z z" : "…", hd[0] + k * .25, hd[1] - k * .2); }
+      if (it.fig) {
+        const g = P(it.x, it.y, it.z), col = it.dead ? "#666666" : it.col;
+        ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 14; ctx.lineWidth = 1.6;
+        if (!it.dead) [.5, .9].forEach((r, i) => { ctx.globalAlpha = 1 - i * .5; ctx.beginPath(); ctx.ellipse(g[0], g[1], k * r, k * r * .5, 0, 0, 7); ctx.stroke(); });
+        ctx.globalAlpha = 1;
+        const hgt = it.dead ? .35 : 1.15, tp = P(it.x, it.y, it.z + hgt), bw = Math.max(4, k * .42);
+        ctx.fillStyle = hex(col, "77"); ctx.beginPath(); ctx.roundRect(g[0] - bw / 2, tp[1], bw, Math.max(2, g[1] - tp[1]), bw / 2); ctx.fill(); ctx.stroke();
+        const hd = P(it.x, it.y, it.z + hgt + .3); ctx.beginPath(); ctx.arc(hd[0], hd[1], Math.max(3, k * .24), 0, 7); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+        if (it.self) head = [hd[0], hd[1] - Math.max(3, k * .24)];
+        else if (it.name && !small) { ctx.font = "600 9.5px ui-monospace, monospace"; ctx.fillStyle = col; ctx.textBaseline = "bottom"; const t = it.name.toUpperCase(), tw = ctx.measureText(t).width; ctx.fillText(t, hd[0] - tw / 2, hd[1] - k * .3 - 3); }
+        continue;
+      }
+      if (it.sph) { const c = P(it.x, it.y, it.z), q = P(it.x + it.r, it.y - it.r, it.z), r = Math.max(2, Math.hypot(q[0] - c[0], q[1] - c[1]) * .75);
+        ctx.shadowColor = it.c; ctx.shadowBlur = 10; ctx.strokeStyle = it.on ? "#fff" : it.c; ctx.lineWidth = 1.2; ctx.fillStyle = hex(it.c, it.on ? "44" : "22");
+        ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, 7); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.ellipse(c[0], c[1], r, r * .35, 0, 0, 7); ctx.stroke(); ctx.shadowBlur = 0; continue; }
+      for (const f of faces(it)) {
+        const q = f.map(v => P(...v)); let s = 0; for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4]; s += p[0] * n[1] - n[0] * p[1]; }
+        if (Math.sign(s) !== up) continue;
+        ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
+        ctx.fillStyle = hex(it.c, it.on ? "40" : it.d.plattform ? "26" : "1c"); ctx.fill();
+        ctx.shadowColor = it.c; ctx.shadowBlur = it.on ? 14 : 7; ctx.strokeStyle = it.on ? "#ffffff" : hex(it.c, "dd"); ctx.lineWidth = it.on ? 1.6 : 1.05; ctx.stroke(); ctx.shadowBlur = 0;
       }
     }
-    if (o.bubble !== false && e && e.gedanke && !st.walk && head) bubble(ctx, head[0], head[1] - k * .25, e.gedanke, cw, small, st.note ? 36 : 4);
+    // Beschriftung mit Linie
+    if (k > 5 && !small) for (const d of Wd.dinge) { if (d.leiter || d.treppe || (d.b * d.t < 2 && k < 9)) continue;
+      const p = P(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + (d.hoehe || 0)), q = [p[0] + 16, p[1] - 20];
+      line(p, q, hex(d.farbe, "aa"), .8); line(q, [q[0] + 7, q[1]], hex(d.farbe, "aa"), .8);
+      ctx.font = "600 9.5px ui-monospace, monospace"; ctx.fillStyle = d.farbe; ctx.textBaseline = "middle"; ctx.fillText(d.n.toUpperCase(), q[0] + 10, q[1]); }
+    if (st.gefahr && !st.tot) { const gp = P3(st.gefahr.pos || st.pos), g = P(gp[0], gp[1], gp[2]), pul = 1 + .25 * Math.sin(performance.now() / 180);
+      ctx.shadowColor = "#ff4d4d"; ctx.shadowBlur = 16; ctx.strokeStyle = "#ff5c5c"; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(g[0], g[1], k * 1.6 * pul, k * .8 * pul, 0, 0, 7); ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.font = "700 10px ui-monospace, monospace"; ctx.fillStyle = "#ff8080"; ctx.textBaseline = "top"; ctx.fillText("⚠ " + ({ tier: "TIER", feuer: "FEUER", sturm: "UNWETTER" }[st.gefahr.gefahr] || "GEFAHR"), g[0] + 10, g[1] + 6); }
+    if (!small) { ctx.font = "600 10px ui-monospace, monospace"; ctx.fillStyle = "#5fe1ff"; ctx.textBaseline = "bottom"; ctx.fillText(`${WX} × ${side ? Wd.h : WY}${Wd.art === "raum" ? " × " + HZ : ""} · ${side ? "SEITEN-WELT" : Wd.art === "raum" ? "3D-WELT" : "FLACHE WELT"}`, 8, ch - 6); }
+    scan(ctx, cw, ch);
+    if (o.bubble !== false && e && e.gedanke && !st.walk && head && !st.tot) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
     banner(ctx, cw, st);
   }
 
@@ -21206,6 +21358,7 @@ const SIMS = (() => {
       <div class="smw-bar"><span class="smw-seg" data-g="ansicht"><button data-v="2d">2D</button><button data-v="3d">3D</button><button data-v="text">Text</button></span>
         <span class="smw-seg" data-g="modus"><button data-v="live">Live</button><button data-v="zr">Zeitraffer</button></span>
         <span class="smw-st"></span><span class="sp"></span>
+        <span class="smw-tog"><button class="smw-b" data-t="waerme" title="Wärmekarte: wo die KI viel Zeit verbringt (an/aus)">Wärme</button><button class="smw-b" data-t="weg" title="Laufweg mit Uhrzeiten (an/aus)">Weg</button></span>
         <button class="smw-b" data-s="pause" title="Pausieren / weiter">⏸</button><button class="smw-b" data-s="main" title="In der Monitorwand groß in die Mitte">Groß</button>
         <button class="smw-b" data-s="list" title="Alle Simulationen">☰</button></div>
       <div class="smw-stage"><canvas class="smw-cv"></canvas><div class="smw-log" hidden></div><div class="smw-wait">Lädt Protokoll …</div></div>
@@ -21216,19 +21369,13 @@ const SIMS = (() => {
         <span class="smw-tt"></span></div>
       <form class="smw-cmd"><input type="text" placeholder="Befehl an diese KI, z. B. „Gieß die Pflanze“" aria-label="Befehl"><button>Senden</button></form></div>`;
     const $b = q => body.querySelector(q), cv = $b(".smw-cv"), log = $b(".smw-log"), strip = $b(".smw-strip"), scrub = $b(".smw-scrub");
-    const L = { all: [], akt: [], note: [], n: 0, tEnd: 0, welt: null, start: null }, V = { card: null, ct: 0, T: 0, play: false, raf: 0, last: 0, logKey: "", stick: true, drag: null };
-    let alive = true, busy = false;
-    async function loadLog() {
-      if (busy) return; busy = true;
-      try {
-        for (let i = 0; i < 40; i++) {
-          const j = await (await fetch(`/j/sim/${d.sid}/log?ab=${L.n}&n=5000`, { cache: "no-store" })).json();
-          if (j.fehler) { $b(".smw-wait").textContent = j.fehler; $b(".smw-wait").hidden = false; return; }
-          L.welt = j.welt_def; addEvents(L, j.ereignisse || []);
-          if ((j.ereignisse || []).length < 5000) break;
-        }
-        $b(".smw-wait").hidden = true;
-      } catch { $b(".smw-wait").textContent = "Server nicht erreichbar"; } finally { busy = false; }
+    const L = logOf(d.sid), V = { card: null, ct: 0, T: 0, play: false, raf: 0, last: 0, logKey: "", stick: true, drag: null };
+    let alive = true;
+    async function loadLog(force) {
+      await loadLogOf(d.sid, force);
+      if (L.fehler) { $b(".smw-wait").textContent = L.fehler; $b(".smw-wait").hidden = false; return; }
+      $b(".smw-wait").hidden = !!L.welt;
+      for (const m of L.mit || []) loadLogOf(m.id);       // die anderen KIs in derselben Welt
     }
     async function loadCard() {
       try { const c = await (await fetch(`/j/sim/${d.sid}`, { cache: "no-store" })).json(); if (c.fehler) return; V.card = c; V.ct = performance.now(); if (!L.welt) L.welt = c.welt_def;
@@ -21242,14 +21389,17 @@ const SIMS = (() => {
       cv.hidden = d.ansicht === "text"; log.hidden = d.ansicht !== "text";
       $b(".smw-zr").hidden = !d.zr; $b(".smw-cmd").hidden = !!d.zr || (V.card && V.card.status === "fertig");
       $b('[data-s="main"]').hidden = !d.wall; $b('[data-s="play"]').textContent = V.play ? "⏸" : "▶";
+      $b(".smw-tog").hidden = d.ansicht !== "2d";
+      body.querySelectorAll("[data-t]").forEach(b => b.classList.toggle("on", d[b.dataset.t] !== false));
       const c = V.card; $b('[data-s="pause"]').hidden = !c || c.status === "fertig"; if (c) $b('[data-s="pause"]').textContent = c.status === "pause" ? "▶" : "⏸";
     }
     function info(st) {
       const c = V.card || {}, e = st.e, w = (e && e.werte) || c.werte || {}, kat = KAT[(e || {}).kat] || KAT.warten;
       $b(".smw-st").innerHTML = `<i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i>${E(clock(st.T))}${d.zr ? "" : ` · ${E(stTxt(c))}`}`;
-      const bars = c.gefuehle !== undefined ? `<span class="smw-vals${c.gefuehle ? "" : " off"}" title="${c.gefuehle ? "Gefühlswerte (die KI sieht sie)" : "Nur gemessen, die KI sieht diese Werte nicht"}">${[["energie", "E"], ["langeweile", "L"], ["neugier", "N"], ["stimmung", "S"]].map(([k, n]) => `<span title="${k}: ${w[k] ?? "–"}"><b>${n}</b><i style="--v:${(w[k] ?? 0)}%"></i></span>`).join("")}</span>` : "";
+      const bars = (c.gefuehle !== undefined ? `<span class="smw-vals${c.gefuehle ? "" : " off"}" title="${c.gefuehle ? "Gefühlswerte (die KI sieht sie)" : "Nur gemessen, die KI sieht diese Werte nicht"}">${[["energie", "E"], ["langeweile", "L"], ["neugier", "N"], ["stimmung", "S"]].map(([k, n]) => `<span title="${k}: ${w[k] ?? "–"}"><b>${n}</b><i style="--v:${(w[k] ?? 0)}%"></i></span>`).join("")}</span>` : "")
+        + (c.spielwerte ? `<span class="smw-vals rpg" title="Spielwerte (die KI sieht sie)">${[["hunger", "Hunger", "#ffb74d"], ["leben", "Leben", "#ff5c7a"], ["verteidigung", "Verteidigung", "#5ce1e6"]].map(([k, n, col]) => `<span title="${n}: ${w[k] ?? "–"}"><b>${n.slice(0, 2)}</b><i style="--v:${(w[k] ?? 0)}%;--c:${col}"></i></span>`).join("")}</span>` : "");
       $b(".smw-info").innerHTML = `<span class="smw-kat" style="--k:${kat[0]}">${E(kat[1])}</span><span class="smw-now">${E(e ? (st.walk ? "geht zu: " : "") + e.text : "startet …")}${e && e.aufgabe ? ` <small>für „${E(e.aufgabe)}“</small>` : ""}</span>${bars}
-        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.gehirn === "regeln" ? "Regel-KI" : (c.modell || "Sprachmodell")].filter(Boolean).join(" · "))}</small>`;
+        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.art_n, c.groesse ? c.groesse + " Blöcke" : "", (c.mitglieder || []).length ? `gemeinsame Welt (${c.mitglieder.length + 1})` : "", c.gehirn === "regeln" ? "Regel-KI" : (c.modell || "Sprachmodell")].filter(Boolean).join(" · "))}</small>`;
     }
     function text(T) {
       const f = d.filter || "alle", key = `${L.n}|${d.zr ? Math.floor(T) : "L"}|${f}`; if (key === V.logKey) return; V.logKey = key;
@@ -21277,6 +21427,7 @@ const SIMS = (() => {
       if (!V.infoT || now - V.infoT > (d.zr && V.play ? 60 : 250)) { V.infoT = now; info(st); }
     }
     body.addEventListener("click", async e => {
+      const tg = e.target.closest("[data-t]"); if (tg) { d[tg.dataset.t] = d[tg.dataset.t] === false; seg(); SHOW.save(); return; }
       const g = e.target.closest(".smw-seg button");
       if (g) { const k = g.parentElement.dataset.g; if (k === "ansicht") d.ansicht = g.dataset.v; else { d.zr = g.dataset.v === "zr"; if (d.zr) { V.T = 0; V.play = true; } } V.logKey = ""; seg(); SHOW.save(); return; }
       const fb = e.target.closest(".smw-f [data-f]"); if (fb) { d.filter = fb.dataset.f; V.logKey = ""; SHOW.save(); return; }
@@ -21290,14 +21441,14 @@ const SIMS = (() => {
     $b(".smw-speed").addEventListener("change", e => { d.speed = +e.target.value; SHOW.save(); });
     scrub.addEventListener("input", () => { V.T = +scrub.value; V.logKey = ""; });
     $b(".smw-tl").addEventListener("pointerdown", e => { if (e.target === scrub) return; const r = strip.getBoundingClientRect(); V.T = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * tMax(); });
-    $b(".smw-cmd").addEventListener("submit", async e => { e.preventDefault(); const i = $b(".smw-cmd input"), t = i.value.trim(); if (!t) return; i.value = ""; if (res(await post({ aktion: "befehl", id: d.sid, text: t }))) { await loadCard(); loadLog(); } });
+    $b(".smw-cmd").addEventListener("submit", async e => { e.preventDefault(); const i = $b(".smw-cmd input"), t = i.value.trim(); if (!t) return; i.value = ""; if (res(await post({ aktion: "befehl", id: d.sid, text: t }))) { await loadCard(); loadLog(true); } });
     cv.addEventListener("pointerdown", e => { if (d.ansicht !== "3d") return; V.drag = { x: e.clientX, r: d.rot || 0 }; cv.setPointerCapture(e.pointerId); });
     cv.addEventListener("pointermove", e => { if (V.drag) d.rot = V.drag.r + (e.clientX - V.drag.x) * .01; });
     cv.addEventListener("pointerup", () => { if (V.drag) { V.drag = null; SHOW.save(); } });
     cv.addEventListener("wheel", e => { if (d.ansicht !== "3d") return; e.preventDefault(); d.zoom = Math.max(.5, Math.min(3, (d.zoom || 1) * (e.deltaY < 0 ? 1.1 : .9))); }, { passive: false });
     cv.addEventListener("dblclick", () => { if (d.ansicht === "3d") { d.rot = 0; d.zoom = 1; SHOW.save(); } });
     const tick = async () => { if (W.min || document.hidden) return; await loadCard(); if (!d.zr || V.card?.status !== "fertig") await loadLog(); seg(); };
-    (async () => { await loadCard(); await loadLog(); if (d.zr) { V.T = 0; V.play = true; } seg(); V.raf = requestAnimationFrame(frame); })();
+    (async () => { await loadCard(); await loadLog(true); if (d.zr) { V.T = 0; V.play = true; } seg(); V.raf = requestAnimationFrame(frame); })();
     W.live = setInterval(tick, 2000);
     /* Kleine Fenster (z. B. 32 in der Monitorwand): nur Bild + Uhr, Doppelklick öffnet die Simulation groß */
     const box = $b(".smw"), fit = () => { const r = body.getBoundingClientRect(); box.classList.toggle("tiny", r.height < 300 || r.width < 330); };
@@ -21335,8 +21486,8 @@ const SIMS = (() => {
   };
 
   /* ---------- Fenster „Simulationen“: Neu, Läuft, Auswertung ---------- */
-  const DEF = () => ({ vorlage: "langeweile", anzahl: 4, welt: "zimmer", dinge: "", gehirn: "ki", modell: "", ki_quelle: "lokal", gefuehle: "an", charakter: "neutral", tempo: "normal", dauer: 0,
-    modus: "alle", befehle: "", einzeln: [], plan: [], name: "" });
+  const DEF = () => ({ vorlage: "langeweile", anzahl: 4, welt: "zimmer", dinge: "", art: "oben", groesse: 32, spiel: "aus", gemeinsam: false, gehirn: "ki", modell: "", ki_quelle: "lokal",
+    gefuehle: "an", charakter: "neutral", tempo: "normal", dauer: 0, modus: "alle", befehle: "", einzeln: [], plan: [], name: "" });
   function ensure() {
     if ($("#sim-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "sim-bg"; bg.hidden = true; bg.dataset.act = "sim-close";
@@ -21368,12 +21519,15 @@ const SIMS = (() => {
   }
   const CHAR = () => Object.keys((S.d || {}).charaktere || { neutral: 1 });
   const fromCommon = i => { const f = S.form, ch = CHAR();
-    return { name: "", welt: f.welt, dinge: f.dinge, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, tempo: f.tempo, befehle: f.befehle,
+    return { name: "", welt: f.welt, dinge: f.dinge, art: f.art, groesse: f.groesse, spiel: f.spiel, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, tempo: f.tempo, befehle: f.befehle,
       gefuehle: f.gefuehle === "haelfte" ? (i % 2 === 0 ? "an" : "aus") : f.gefuehle, charakter: f.charakter === "gemischt" ? ch[i % ch.length] : f.charakter }; };
   /* Felder einer Simulation (oben: für alle; unten: je Simulation einzeln) */
   function fields(o, at, einzeln) {
     const D = S.d || {};
     return `<label>Welt<select ${at("welt")}>${opts(D.welten || {}, o.welt)}</select></label>
+      <label>Welt-Art<select ${at("art")}>${opts(D.arten || { oben: "2D von oben", seite: "2D von der Seite", raum: "3D mit Höhe" }, o.art || "oben")}</select></label>
+      <label title="${(o.art || "oben") === "raum" ? "Breite = Tiefe = Höhe" : "Breite = Tiefe (von der Seite: Breite = Höhe)"}">Größe in Blöcken<input type="number" min="12" max="128" step="1" ${at("groesse")} value="${E(o.groesse || 32)}"></label>
+      <label>Spielwerte<select ${at("spiel")}>${opts({ aus: "Aus", an: "Hunger, Leben, Verteidigung", gefahren: "Dazu Gefahren (Tier, Feuer, Unwetter)" }, o.spiel || "aus")}</select></label>
       <label class="sim-wide">Was ist in der Welt? <small>(du sagst es, Jarvis stellt es auf)</small><input type="text" ${at("dinge")} value="${E(o.dinge || "")}" placeholder="${o.welt === "leer" ? "z. B. Bett, Hund, Fernseher, Gitarre" : "optional zusätzlich, z. B. Hund, Gitarre"}"></label>
       <label>Gehirn der KI<select ${at("gehirn")}>${opts({ ki: "Sprachmodell (echte KI)", regeln: "Regel-KI (ohne Modell)" }, o.gehirn)}</select></label>
       ${o.gehirn === "ki" ? `<label>Modell<input type="text" list="sim-models" ${at("modell")} value="${E(o.modell || "")}" placeholder="Standard: ${E(D.standard_modell || "")}"></label>
@@ -21397,6 +21551,7 @@ const SIMS = (() => {
         <label>Name des Versuchs<input type="text" data-f="name" value="${E(f.name)}" placeholder="z. B. Langeweile-Test 1"></label>
       </div>
       <h3>Einstellungen der Simulationen</h3>
+      <label class="chk sim-gem"><input type="checkbox" data-f="gemeinsam"${f.gemeinsam ? " checked" : ""}> Gemeinsame Welt: Simulationen mit gleicher Welt (Welt, Dinge, Art, Größe) leben zusammen, sehen sich, können reden und sich mit Spielwerten auch angreifen. Jede denkt trotzdem für sich. Ohne Haken bleibt jede in ihrer eigenen Welt.</label>
       <div class="dx-seg sim-seg"><button data-act="sim-modus" data-k="alle" class="${f.modus === "alle" ? "on" : ""}">Alle gleich</button><button data-act="sim-modus" data-k="einzeln" class="${f.modus === "einzeln" ? "on" : ""}">Jede einzeln (so wie ich es ihr sage)</button></div>
       ${f.modus === "alle" ? `<div class="sim-grid">${fields(f, atF, false)}</div>
         <h3>Befehle zum Start</h3><textarea data-f="befehle" rows="3" placeholder="Eine Zeile = ein Befehl. Leer lassen = keine Aufgabe (Langeweile-Test).">${E(f.befehle)}</textarea>`
@@ -21425,7 +21580,7 @@ const SIMS = (() => {
     return `<div class="sim-card" style="--k:${kat[0]}"><div class="sim-ch"><i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i><b>${E(c.name)}</b><small>${E(c.uhr)} · ${E(stTxt(c))}</small></div>
       <div class="sim-now">${E(c.figur.text)}</div>${c.figur.gedanke ? `<div class="sim-ged">„${E(c.figur.gedanke)}“</div>` : ""}
       <div class="sim-bar">${Object.entries(an).map(([k, v]) => `<i style="width:${v}%;background:${(KAT[k] || KAT.warten)[0]}" title="${E((KAT[k] || [, k])[1])}: ${v} %"></i>`).join("")}</div>
-      <div class="sim-tags"><span>${E(c.charakter_n)}</span><span>${c.gefuehle ? "mit Gefühlswerten" : "ohne Gefühlswerte"}</span><span>${c.gehirn === "regeln" ? "Regel-KI" : E(c.modell || "Sprachmodell")}</span><span>${E(c.welt_n)}</span>${(z.selbst_nach || [])[0] ? `<span class="ok">selbst aktiv nach ${E(dauer(z.selbst_nach[0].min))}</span>` : ""}</div>
+      <div class="sim-tags"><span>${E(c.charakter_n)}</span><span>${c.gefuehle ? "mit Gefühlswerten" : "ohne Gefühlswerte"}</span><span>${c.gehirn === "regeln" ? "Regel-KI" : E(c.modell || "Sprachmodell")}</span><span>${E(c.welt_n)}</span><span>${E(c.art_n || "")} · ${E(c.groesse || "")} Blöcke</span>${c.spielwerte ? `<span>Leben ${E((c.werte || {}).leben ?? "–")} · Hunger ${E((c.werte || {}).hunger ?? "–")}</span>` : ""}${(c.mitglieder || []).length ? `<span>gemeinsame Welt</span>` : ""}${c.tot ? `<span class="bad">Leben 0: ${E(c.tot.warum)}</span>` : ""}${(z.selbst_nach || [])[0] ? `<span class="ok">selbst aktiv nach ${E(dauer(z.selbst_nach[0].min))}</span>` : ""}</div>
       <div class="sim-btns"><button class="small-btn" data-act="sim-win" data-id="${c.id}">Fenster</button><button class="small-btn" data-act="sim-zr" data-id="${c.id}">Zeitraffer</button>
         ${c.status !== "fertig" ? `<button class="small-btn" data-act="sim-cmd" data-id="${c.id}">Befehl</button><button class="small-btn" data-act="sim-ctl" data-w="${c.status === "pause" ? "weiter" : "pause"}" data-id="${c.id}">${c.status === "pause" ? "Weiter" : "Pause"}</button><button class="small-btn" data-act="sim-ctl" data-w="stopp" data-id="${c.id}">Beenden</button>` : ""}
         <button class="small-btn" data-act="sim-dx" data-id="${c.id}" title="Protokoll als Datensatz ins Daten-Labor">Daten-Labor</button><button class="small-btn" data-act="sim-del" data-id="${c.id}">Löschen</button></div></div>`;
@@ -21451,20 +21606,21 @@ const SIMS = (() => {
         <div><b>${sn.length ? E(dauer(avg(sn))) : "–"}</b><small>im Schnitt bis zur Selbstbeschäftigung${sn.length > 1 ? ` (${E(dauer(Math.min(...sn)))} – ${E(dauer(Math.max(...sn)))})` : ""}</small></div>
         <div><b>${lw.length ? E(dauer(avg(lw))) : "–"}</b><small>im Schnitt bis „mir ist langweilig“ (${lw.length} von ${ss.length})</small></div></div>
       <div class="sim-legend">${Object.values(KAT).map(([c, n]) => `<span><i style="background:${c}"></i>${E(n)}</span>`).join("")}</div>
-      <table class="sim-tab"><thead><tr><th>Simulation</th><th>Charakter</th><th>Gefühle</th><th>Modell / Welt</th><th>Sim-Zeit</th><th>Selbst aktiv nach</th><th>„Langweilig“ nach</th><th>Zeitanteile</th><th>Erledigt</th><th>Abgelenkt</th><th>Häufigstes</th></tr></thead><tbody>
+      <table class="sim-tab"><thead><tr><th>Simulation</th><th>Charakter</th><th>Gefühle</th><th>Modell / Welt</th><th>Sim-Zeit</th><th>Selbst aktiv nach</th><th>„Langweilig“ nach</th><th>Zeitanteile</th><th>Erledigt</th><th>Abgelenkt</th><th>Spiel / Begegnungen</th><th>Häufigstes</th></tr></thead><tbody>
       ${ss.map(s => { const z = s.zusammenfassung || {}, a = (z.selbst_nach || [])[0], l = (z.langweilig_nach || [])[0];
-        return `<tr><td><button class="link" data-act="sim-win" data-id="${s.id}">${E(s.name)}</button></td><td>${E(s.charakter_n)}</td><td>${s.gefuehle ? "mit" : "ohne"}</td><td>${s.gehirn === "regeln" ? "Regeln" : E(s.modell || "Standard")}<small>${E(s.welt_n)}</small></td>
+        return `<tr><td><button class="link" data-act="sim-win" data-id="${s.id}">${E(s.name)}</button></td><td>${E(s.charakter_n)}</td><td>${s.gefuehle ? "mit" : "ohne"}</td><td>${s.gehirn === "regeln" ? "Regeln" : E(s.modell || "Standard")}<small>${E(s.welt_n)} · ${E(s.art_n || "")}</small></td>
           <td>${E(dauer(s.t))}</td><td>${a ? `<b>${E(dauer(a.min))}</b><small>${E(a.was)}</small>` : '<span class="hint">noch nicht</span>'}</td><td>${l ? E(dauer(l.min)) : "–"}</td>
           <td><div class="sim-bar">${Object.entries(z.anteil || {}).map(([k, x]) => `<i style="width:${x}%;background:${(KAT[k] || KAT.warten)[0]}" title="${E((KAT[k] || [, k])[1])}: ${x} %"></i>`).join("")}</div></td>
-          <td>${z.erledigt || 0}</td><td>${z.abgelenkt || 0}</td><td>${(z.top || []).slice(0, 3).map(([k, n]) => E(((D.aktionen || {})[k] || {}).text || k) + " " + n + "×").join(", ")}</td></tr>`; }).join("")}</tbody></table>
+          <td>${z.erledigt || 0}</td><td>${z.abgelenkt || 0}</td><td>${s.spielwerte ? `Leben ${E((s.werte || {}).leben ?? "–")}${z.tot ? `<small>Leben 0 nach ${E(dauer(z.tot.t))}: ${E(z.tot.warum)}</small>` : ""}` : "–"}${z.angriffe || z.angegriffen || z.geredet || z.gefahren ? `<small>${[z.geredet ? z.geredet + "× geredet" : "", z.angriffe ? z.angriffe + "× angegriffen" : "", z.angegriffen ? z.angegriffen + "× angegriffen worden" : "", z.gefahren ? z.gefahren + " Gefahren" : ""].filter(Boolean).join(", ")}</small>` : ""}</td><td>${(z.top || []).slice(0, 3).map(([k, n]) => E(((D.aktionen || {})[k] || {}).text || k) + " " + n + "×").join(", ")}</td></tr>`; }).join("")}</tbody></table>
       <h3>Was Jarvis daraus gelernt hat</h3><ul class="sim-sum">${ss.map(s => `<li>${E((s.zusammenfassung || {}).text || "")}</li>`).join("")}</ul>`;
   }
   async function start() {
     const f = S.form, lines = t => String(t || "").split(/\n+/).map(x => x.trim()).filter(Boolean);
-    const cfg = { welt: f.welt, dinge: f.dinge, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an",
+    const cfg = { welt: f.welt, dinge: f.dinge, art: f.art, groesse: +f.groesse || 32, spielwerte: f.spiel !== "aus", gefahren: f.spiel === "gefahren", gemeinsam: !!f.gemeinsam, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an",
       charakter: f.charakter, tempo: f.tempo, dauer_min: (+f.dauer || 0) * 60, befehle: f.modus === "alle" ? lines(f.befehle) : [],
       plan: f.plan.filter(p => p.befehl.trim()).map(p => ({ nach_min: (+p.wert || 0) * (p.einheit === "std" ? 60 : p.einheit === "tag" ? 1440 : 1), befehl: p.befehl })) };
-    const einzeln = f.modus === "einzeln" ? f.einzeln.slice(0, f.anzahl).map(o => ({ name: o.name || "", welt: o.welt, dinge: o.dinge || "", gehirn: o.gehirn, modell: o.modell || "",
+    const einzeln = f.modus === "einzeln" ? f.einzeln.slice(0, f.anzahl).map(o => ({ name: o.name || "", welt: o.welt, dinge: o.dinge || "", art: o.art || "oben", groesse: +o.groesse || 32,
+      spielwerte: (o.spiel || "aus") !== "aus", gefahren: o.spiel === "gefahren", gehirn: o.gehirn, modell: o.modell || "",
       ki_quelle: o.ki_quelle, gefuehle: o.gefuehle === "an", charakter: o.charakter, tempo: o.tempo, befehle: lines(o.befehle) })) : null;
     const j = await post({ aktion: "start", anzahl: f.anzahl, einstellungen: cfg, einzeln, versuch_name: f.name || ((S.d.vorlagen || {})[f.vorlage] || {}).n || "" });
     if (!res(j)) return;
@@ -21498,8 +21654,8 @@ const SIMS = (() => {
   });
   document.addEventListener("input", e => {
     const el = e.target; if (!el.closest || !el.closest("#sim-dlg")) return; const f = S.form;
-    if (el.dataset.f) { f[el.dataset.f] = el.type === "range" ? +el.value : el.value; if (el.type === "range") { el.nextElementSibling.textContent = el.value; const g = $("[data-act='sim-start']"); if (g) g.textContent = `${el.value} Simulation${+el.value === 1 ? "" : "en"} starten`; } if (el.tagName === "SELECT" && (el.dataset.f === "gehirn" || el.dataset.f === "welt")) show(); if (f.modus === "alle") f.einzeln = []; }
-    if (el.dataset.e) { const o = f.einzeln[+el.dataset.e]; if (o) { o[el.dataset.k] = el.value; if (el.dataset.k === "welt" || el.dataset.k === "gehirn") show(); } }
+    if (el.dataset.f) { f[el.dataset.f] = el.type === "range" ? +el.value : el.type === "checkbox" ? el.checked : el.value; if (el.type === "range") { el.nextElementSibling.textContent = el.value; const g = $("[data-act='sim-start']"); if (g) g.textContent = `${el.value} Simulation${+el.value === 1 ? "" : "en"} starten`; } if (el.tagName === "SELECT" && (el.dataset.f === "gehirn" || el.dataset.f === "welt" || el.dataset.f === "art")) show(); if (f.modus === "alle") f.einzeln = []; }
+    if (el.dataset.e) { const o = f.einzeln[+el.dataset.e]; if (o) { o[el.dataset.k] = el.value; if (el.tagName === "SELECT" && (el.dataset.k === "welt" || el.dataset.k === "gehirn" || el.dataset.k === "art")) show(); } }
     if (el.dataset.p) f.plan[+el.dataset.p][el.dataset.k] = el.value;
   });
   document.addEventListener("change", async e => {
@@ -21570,6 +21726,9 @@ try { renderSheet(); } catch {}
   .smw-vals { display: inline-flex; gap: 6px; } .smw-vals.off { opacity: .45; }
   .smw-vals > span { display: inline-flex; align-items: center; gap: 3px; font: 10.5px var(--mono); color: var(--muted); }
   .smw-vals i { width: 34px; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--v), rgba(255,255,255,.1) var(--v)); }
+  .smw-vals.rpg i { background: linear-gradient(90deg, var(--c) var(--v), rgba(255,255,255,.1) var(--v)); }
+  .smw-tog { display: inline-flex; gap: 3px; } .smw-tog[hidden] { display: none; }
+  .smw-tog .smw-b { opacity: .5; } .smw-tog .smw-b.on { opacity: 1; color: var(--accent); border-color: rgba(var(--acc-rgb), .55); }
   .smw-zr { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--line); }
   .smw-speed { background: rgba(0,0,0,.3); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; padding: 2px 4px; }
   .smw-tl { position: relative; flex: 1; height: 26px; cursor: pointer; }

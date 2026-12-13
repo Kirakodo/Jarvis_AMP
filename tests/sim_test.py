@@ -230,7 +230,7 @@ async def main():
     ov = [(a, b) for a in w1["dinge"] for b in w1["dinge"] if a is not b and not (a["x"] + a["b"] <= b["x"] or b["x"] + b["b"] <= a["x"] or a["y"] + a["t"] <= b["y"] or b["y"] + b["t"] <= a["y"])]
     check(not ov and all(0 <= d["x"] and d["x"] + d["b"] <= w1["w"] and d["y"] + d["t"] <= w1["h"] for d in w1["dinge"]), "Dinge überlappen nicht, alle im Raum")
     check(e1["name"] == "Hundewelt" and e1["modell"] == "llama3.2:3b" and e1["gefuehle"] is False and e1["charakter"] == "verspielt" and e2["gehirn"] == "regeln"
-          and e2["welt"] == "zimmer" and not h.sim_get(e2["id"]).get("welt_def"), "Jede Simulation mit eigenen Einstellungen")
+          and e2["welt"] == "zimmer" and h.sim_get(e2["id"])["welt_def"]["dinge"][0]["id"] == "bett", "Jede Simulation mit eigenen Einstellungen")
     ok = await until(lambda: h.sim_get(e2["id"])["status"] == "fertig", 5)
     await until(lambda: seen_models, 5)
     check(ok and seen_models and seen_models[0] == "llama3.2:3b", f"Regel-Sim wartet nicht auf das langsame Modell der anderen; Modell je Sim: {seen_models[:1]}")
@@ -250,6 +250,112 @@ async def main():
     ab = events(s_x["id"], "ereignis", "abgelenkt")
     check(ab and "Räum auf" in ab[0]["text"] and h.sim_summary(s_x)["abgelenkt"] == 1, f"Abgelenkt erkannt: {ab and ab[0]['text']}")
     h.sim_finish(s_x)
+
+    # Welt-Art (2D von oben, 2D von der Seite, 3D mit Höhe) und Größe in Blöcken
+    def ueberlapp(W):
+        ds = [d for d in W["dinge"] if not d.get("treppe")]
+        return [(a["id"], b["id"]) for a in ds for b in ds if a is not b and (a.get("z") or 0) == (b.get("z") or 0) and not d_frei(a, b)]
+
+    def d_frei(a, b):
+        return a["x"] + a["b"] <= b["x"] or b["x"] + b["b"] <= a["x"] or a["y"] + a["t"] <= b["y"] or b["y"] + b["t"] <= a["y"]
+    Wo = h.sim_build_world("zimmer", "Hund", "", "oben", 32)
+    check(Wo["w"] == Wo["h"] == 32 and Wo["art"] == "oben" and not ueberlapp(Wo) and all(d["x"] + d["b"] <= 32 and d["y"] + d["t"] <= 32 for d in Wo["dinge"]),
+          f"2D von oben, 32 × 32 Blöcke: {len(Wo['dinge'])} Dinge, keine Überlappung")
+    Wr = h.sim_build_world("zimmer", "Hund, Gitarre", "", "raum", 32)
+    ids = {d["id"] for d in Wr["dinge"]}
+    oben = [d["id"] for d in Wr["dinge"] if (d.get("z") or 0) > 0]
+    check(Wr["hoch"] == 32 and {"empore", "treppe", "kletterturm"} <= ids and not [x for x in ueberlapp(Wr) if "treppe" not in x],
+          f"3D mit Höhe: 32 × 32 × 32, Empore + Treppe + Kletterturm, auf der Empore: {oben}")
+    Ws = h.sim_build_world("zimmer", "", "", "seite", 32)
+    lv = [e["z"] for e in Ws["ebenen"]]
+    on_level = all(any(abs((d.get("z") or 0) - z) < .01 and e["x0"] <= d["x"] and d["x"] + d["b"] <= e["x1"] for e in Ws["ebenen"] for z in [e["z"]])
+                   for d in Ws["dinge"] if not d.get("plattform") and not d.get("leiter"))
+    check(lv == [0, 8, 16, 24] and len(Ws["leitern"]) == 3 and on_level, f"2D von der Seite: Ebenen {lv}, Leitern {len(Ws['leitern'])}, Dinge stehen auf Ebenen")
+    s_r = h.sim_start(1, {"art": "raum", "groesse": 40, "gehirn": "regeln", "tempo": "echtzeit"})[0]
+    W_r = h._sim_world(s_r)
+    emp = next(d for d in W_r["dinge"] if d["id"] == "empore")
+    sp = h._sim_spot(s_r, emp)
+    route = h._sim_route(W_r, s_r["figur"]["pos"], sp)
+    check(W_r["w"] == 40 and W_r["hoch"] == 40 and sp[2] == emp["hoehe"] and len(route) == 4 and route[1][2] == 0 and route[2][2] == emp["hoehe"],
+          f"3D: Weg auf die Empore über die Treppe: {route}")
+    h._sim_apply(s_r, {"aktion": "klettern", "objekt": "kletterturm", "minuten": 10})
+    ev = events(s_r["id"], "aktion")[-1]
+    check(ev["pos"][2] > 0 and ev.get("weg") and len(ev["weg"]) >= 3, f"Klettert auf den Turm: Höhe {ev['pos'][2]}, Weg {len(ev.get('weg') or [])} Punkte")
+    h.sim_finish(s_r)
+    s_s = h.sim_start(1, {"art": "seite", "gehirn": "regeln", "tempo": "echtzeit"})[0]
+    W_s = h._sim_world(s_s)
+    hoch = next(d for d in W_s["dinge"] if (d.get("z") or 0) == 16 and not d.get("plattform") and not d.get("leiter"))
+    h._sim_apply(s_s, {"aktion": hoch["akt"][0], "objekt": hoch["id"], "minuten": 10})
+    ev = events(s_s["id"], "aktion")[-1]
+    check(ev["pos"][2] == 16 and len(ev.get("weg") or []) >= 6, f"Seite: geht über 2 Leitern auf Ebene 16 ({len(ev.get('weg') or [])} Punkte)")
+    h.sim_finish(s_s)
+
+    # Spielwerte: Hunger, Leben, Verteidigung, Gefahren, Leben 0
+    s_p = h.sim_start(1, {"spielwerte": True, "gefahren": True, "gehirn": "regeln", "tempo": "echtzeit"})[0]
+    check({"hunger", "leben", "verteidigung"} <= set(s_p["werte"]) and "Spielwerte" in h._sim_prompt(s_p)[1]["content"], "Spielwerte an: Werte + die KI sieht sie")
+    s_p["werte"]["hunger"] = 75
+    r_ = h._sim_rules(s_p)
+    check(r_["aktion"] == "essen", f"Regel-KI isst bei Hunger: {r_['aktion']}")
+    h._sim_apply(s_p, r_)
+    h._sim_advance(s_p, s_p["t"] + 30)
+    check(s_p["werte"]["hunger"] < 75, f"Essen senkt den Hunger: {s_p['werte']['hunger']:.0f}")
+    real_rnd = h._random.random
+    h._random.random = lambda: 0.0
+    h._sim_advance(s_p, s_p["t"] + 5)
+    h._random.random = real_rnd
+    g = s_p.get("gefahr")
+    check(g and events(s_p["id"], "ereignis", "gefahr"), f"Gefahr taucht auf: {g and g['text']}")
+    r_ = h._sim_rules(s_p)
+    check(r_["aktion"] in g["hilft"], f"Regel-KI reagiert auf die Gefahr: {r_['aktion']}")
+    h._sim_apply(s_p, r_)
+    h._sim_advance(s_p, s_p["t"] + 20)
+    check(not s_p.get("gefahr") and events(s_p["id"], "ereignis", "gefahr_vorbei"), "Gefahr überstanden")
+    s_p["werte"].update({"hunger": 100, "leben": 2})
+    h._sim_apply(s_p, {"aktion": "warten", "minuten": 60})
+    h._sim_advance(s_p, s_p["t"] + 60)
+    check(s_p["status"] == "fertig" and s_p.get("tot") and events(s_p["id"], "ereignis", "tod") and "Leben auf 0" in h.sim_summary(s_p)["text"],
+          f"Leben 0 (verhungert) beendet die Simulation: {(s_p.get('tot') or {}).get('warum')}")
+
+    # Gemeinsame Welt: eine Welt, eine Uhr, reden und angreifen; getrennte Welten bleiben isoliert
+    r = (await c.post("/j/sim", json={"aktion": "start", "anzahl": 3, "einstellungen": {"gemeinsam": True, "spielwerte": True, "gefahren": False, "gehirn": "regeln",
+                                                                                         "tempo": "max", "dauer_min": 600}})).json()
+    g1, g2, g3 = [h.sim_get(x["id"]) for x in r["sims"]]
+    check(g1["gruppe"] and g1["gruppe"] == g2["gruppe"] == g3["gruppe"] and g1["welt_def"] == g2["welt_def"] and {o["id"] for o in h.sim_members(g1)} == {g2["id"], g3["id"]},
+          "Gemeinsame Welt: alle drei in einer Welt")
+    allein = h.sim_start(1, {"spielwerte": True, "gehirn": "regeln", "tempo": "echtzeit"})[0]
+    check(not h.sim_members(allein) and allein["id"] not in {o["id"] for o in h.sim_members(g1)} and "niemand" in h._sim_prompt(allein)[0]["content"],
+          "Eigene Welt bleibt isoliert")
+    h.sim_finish(allein)
+    p = h._sim_prompt(g1)[0]["content"]
+    check(g2["name"] in p and g3["name"] in p and "angreifen" in p, "Die KI sieht die anderen in ihrer Welt")
+    for x in (g1, g2, g3):
+        x["status"] = "pause"
+    l0 = g2["werte"]["leben"]
+    h._sim_apply(g1, {"aktion": "angreifen", "objekt": g2["name"], "minuten": 5, "gedanke": "Angriff!"})
+    check(g2["werte"]["leben"] < l0 and events(g1["id"], "ereignis", "angriff") and events(g2["id"], "ereignis", "angegriffen") and g2.get("angriff_von"),
+          f"Angriff: Leben {l0:.0f} -> {g2['werte']['leben']:.0f}")
+    h._sim_apply(g3, {"aktion": "reden", "objekt": g1["name"], "frei": "Hör auf damit!", "minuten": 5})
+    check(any("Hör auf damit" in m["txt"] for m in g1["gedaechtnis"]) and events(g1["id"], "ereignis", "gespraech"), "Reden: die andere hört es")
+    r_ = h._sim_rules(g2)
+    check(r_["aktion"] in ("verteidigen", "fliehen", "angreifen"), f"Regel-KI reagiert auf den Angriff: {r_['aktion']}")
+    for x in (g1, g2, g3):
+        x["status"] = "laeuft"
+    t0 = g1["t"]
+    check(await until(lambda: min(x["t"] for x in (g1, g2, g3) if x["status"] == "laeuft") > t0 + 60 or all(x["status"] == "fertig" for x in (g1, g2, g3)), 10),
+          "Gemeinsame Welt läuft")
+    lauf = [x for x in (g1, g2, g3) if x["status"] == "laeuft"]
+    check(len({round(x["t"], 3) for x in lauf}) <= 1, f"Eine Uhr für alle: {[round(x['t'], 1) for x in (g1, g2, g3)]}")
+    lg = (await c.get(f"/j/sim/{g1['id']}/log?n=5")).json()
+    check({m["id"] for m in lg.get("mitglieder") or []} == {g2["id"], g3["id"]}, "Protokoll nennt die anderen (für die Anzeige)")
+    for x in (g1, g2, g3):
+        h.sim_finish(x)
+    for t_, want in [("Starte 4 Simulationen in einer gemeinsamen Welt mit Spielwerten", {"gemeinsam": "ja", "spielwerte": "ja"}),
+                     ("Starte 2 Simulationen von der Seite mit Größe 48", {"art": "seite", "groesse": 48}),
+                     ("Starte 3 Simulationen in 3D mit Gefahren", {"art": "raum", "gefahren": "ja", "spielwerte": "ja"})]:
+        r_ = h.sim_nl(t_)
+        check(r_ and all(r_[1].get(k) == v for k, v in want.items()) and not r_[1].get("dinge"), f"Sprache: {t_} -> {r_ and r_[1]}")
+    cfg = h._sim_cfg_from({"art": "raum", "groesse": 64, "spielwerte": "ja", "gemeinsam": "ja"})
+    check(cfg["art"] == "raum" and cfg["groesse"] == 64 and cfg["spielwerte"] and cfg["gefahren"] and cfg["gemeinsam"], f"Werkzeug-Einstellungen: {cfg}")
 
     # Löschen
     r = (await c.post("/j/sim", json={"aktion": "loeschen", "id": rid})).json()

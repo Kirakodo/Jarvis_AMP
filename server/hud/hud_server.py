@@ -49023,6 +49023,7 @@ SIM_CHARAKTER = {
     "ordentlich": ("Ordentlich", "Du magst Ordnung und erledigst Dinge gründlich.", 40),
     "verspielt": ("Verspielt", "Du bist verspielt und hast gern Spaß.", 30),
     "gruebler": ("Nachdenklich", "Du denkst viel nach und bist eher ruhig.", 55),
+    "kaempferisch": ("Kämpferisch", "Du bist kämpferisch und misst dich gern mit anderen.", 35),
 }
 # Aktionen: Name -> (Kategorie, Energie je Stunde, Langeweile je Stunde, Stichwörter für Befehle, Verb für Text)
 SIM_AKT = {
@@ -49049,7 +49050,16 @@ SIM_AKT = {
     "benutzen": ("selbst", -3, -18, ("benutz", "verwend", "probier"), "benutzt"),
     "anschauen": ("selbst", -1, -12, ("schau", "anseh", "betracht", "guck"), "schaut sich an"),
     "eigene": ("selbst", -3, -15, (), "macht etwas Eigenes"),
+    "klettern": ("selbst", -6, -20, ("kletter", "steig", "hinauf"), "klettert"),
+    # Mit anderen in einer gemeinsamen Welt und mit Spielwerten (Hunger, Leben, Verteidigung)
+    "reden": ("selbst", -1, -18, ("red", "sprich", "unterhalt", "begrüß", "frag"), "redet"),
+    "angreifen": ("kampf", -8, -20, ("angreif", "greif", "kämpf", "schlag", "attack", "hau"), "greift an"),
+    "verteidigen": ("kampf", -4, -10, ("verteidig", "wehr", "schütz", "deck"), "verteidigt sich"),
+    "fliehen": ("kampf", -6, -5, ("flieh", "flücht", "weglauf", "renn weg", "versteck"), "flieht"),
+    "loeschen": ("kampf", -5, -8, ("lösch", "loesch", "feuer aus"), "löscht das Feuer"),
 }
+SIM_KAMPF = {"angreifen", "verteidigen", "fliehen", "loeschen"}
+SIM_ZIEL_SIM = {"angreifen", "reden"}      # Ziel ist eine andere Simulation in derselben Welt
 SIM_BEDUERFNIS = {"schlafen", "ausruhen", "essen", "trinken"}
 # Welten: Raster 20 x 14, Dinge mit Platz (x, y, Breite, Tiefe), Höhe (für 3D), Farbe und was man dort tun kann
 SIM_WELTEN = {
@@ -49116,46 +49126,153 @@ SIM_DING_ART = [
 SIM_FARBEN = ["#5b7bd5", "#9a6b3f", "#b08350", "#4fc3f7", "#43a047", "#ef5350", "#8d99ae", "#c0627a", "#ff9800", "#7e57c2", "#26a69a", "#d4e157"]
 
 
-def sim_build_world(basis: str, dinge, name: str = "") -> dict:
-    """Welt aus einer Vorlage (oder leer) plus eigenen Dingen („Bett, Hund, Fernseher“). Dinge werden ohne Überlappung aufgestellt."""
+SIM_ARTEN = {"oben": "2D von oben", "seite": "2D von der Seite", "raum": "3D mit Höhe"}
+SIM_GROESSE = 32                 # Weltgröße in Blöcken (Breite = Tiefe; in 3D auch die Höhe)
+
+
+def _sim_n(v) -> int:
+    try:
+        return max(12, min(128, int(float(v or SIM_GROESSE))))
+    except (TypeError, ValueError):
+        return SIM_GROESSE
+
+
+def _sim_parse_dinge(dinge) -> list:
     if isinstance(dinge, str):
         dinge = [x.strip() for x in _re.split(r"[,;\n]+|\s+und\s+", dinge) if x.strip()]
-    dinge = [_re.sub(r"^(ein|eine|einen|einem|der|die|das|den)\s+", "", str(x).strip(), flags=_re.I)[:30] for x in (dinge or []) if str(x).strip()][:30]
+    return [_re.sub(r"^(ein|eine|einen|einem|der|die|das|den)\s+", "", str(x).strip(), flags=_re.I)[:30] for x in (dinge or []) if str(x).strip()][:30]
+
+
+def _sim_ding(n: str, i: int, used: set) -> dict:
+    """Eigenes Ding aus einem Wort: passende Aktionen, Farbe, Größe."""
+    low = n.lower()
+    art = next((a for a in SIM_DING_ART if any(k in low for k in a[0])), None)
+    akt, farbe, b, t, hoehe = (art[1], art[2], art[3], art[4], art[5]) if art else (["benutzen", "anschauen"], SIM_FARBEN[i % len(SIM_FARBEN)], 2, 2, 1.0)
+    did = _re.sub(r"[^a-z0-9]+", "_", low.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")).strip("_")[:20] or f"ding{i}"
+    while did in used:
+        did += "_2"
+    used.add(did)
+    return {"id": did, "n": n[:1].upper() + n[1:], "b": b, "t": t, "hoehe": hoehe, "farbe": farbe, "akt": list(akt), "z": 0}
+
+
+def sim_build_world(basis: str, dinge, name: str = "", art: str = "oben", n=None) -> dict:
+    """Welt aus einer Vorlage (oder leer) plus eigenen Dingen („Bett, Hund, Fernseher“), ohne Überlappung aufgestellt.
+    art: oben (2D von oben), seite (2D von der Seite, Ebenen mit Leitern), raum (3D mit Höhe: Empore mit Treppe, Kletterturm).
+    n: Größe in Blöcken (Standard 32; in 3D ist die Höhe gleich der Breite). Ohne n wie früher 20 x 14 (wächst mit vielen Dingen)."""
+    dinge = _sim_parse_dinge(dinge)
+    art = art if art in SIM_ARTEN else "oben"
     tpl = SIM_WELTEN.get(basis) if basis in SIM_WELTEN else None
     n_all = len(dinge) + (len(tpl["dinge"]) if tpl else 0)
-    w, h = (20, 14) if n_all <= 14 else (28, 18) if n_all <= 24 else (34, 22)
+    if n is None and art == "oben":
+        w, h = (20, 14) if n_all <= 14 else (28, 18) if n_all <= 24 else (34, 22)
+    else:
+        w = h = _sim_n(n)
     W = {"name": (name or "").strip()[:40] or (f"{tpl['name']} (eigene Dinge)" if tpl and dinge else tpl["name"] if tpl else "Eigene Welt"),
-         "w": w, "h": h, "boden": tpl["boden"] if tpl else "#2b3542", "wand": tpl["wand"] if tpl else "#3d4b5e",
-         "dinge": [dict(d) for d in (tpl["dinge"] if tpl else [])], "eigen": True}
-    rnd = _random.Random(_hashlib.sha1(("|".join(dinge) + basis).encode()).hexdigest())
-    used = {d["id"] for d in W["dinge"]}
+         "w": w, "h": h, "art": art, "boden": tpl["boden"] if tpl else "#2b3542", "wand": tpl["wand"] if tpl else "#3d4b5e", "dinge": [], "eigen": True}
+    if art == "raum":
+        W["hoch"] = w
+    rnd = _random.Random(_hashlib.sha1(("|".join(dinge) + basis + art + str(w)).encode()).hexdigest())
+    used = {d["id"] for d in (tpl["dinge"] if tpl else [])}
+    items = [dict(d, z=0, _tpl=True) for d in (tpl["dinge"] if tpl else [])] + [_sim_ding(x, i, used) for i, x in enumerate(dinge)]
+    if art == "seite":
+        return _sim_world_seite(W, items, rnd)
+    E = None
+    if art == "raum" and w >= 16:     # Empore mit Treppe und ein Kletterturm: hier zählt die Höhe
+        eh = max(3, round(w / 6))
+        E = {"id": "empore", "n": "Empore", "x": 0, "y": 0, "b": max(6, round(w * .38)), "t": max(4, round(h * .28)), "z": 0, "hoehe": eh, "farbe": "#5c6b7a",
+             "akt": ["hinausschauen", "ausruhen", "nachdenken"], "plattform": True}
+        W["dinge"].append(E)
+        W["dinge"].append({"id": "treppe", "n": "Treppe", "x": E["b"] - 3, "y": E["t"], "b": 2, "t": eh, "z": 0, "hoehe": eh, "farbe": "#78909c", "akt": [], "treppe": True})
+        th = max(4, round(w / 4))
+        W["dinge"].append({"id": "kletterturm", "n": "Kletterturm", "x": w - 5, "y": round(h * .45), "b": 2, "t": 2, "z": 0, "hoehe": th, "farbe": "#ffb74d",
+                           "akt": ["klettern", "hinausschauen"], "turm": True})
 
-    def frei(x, y, b, t):
-        if x < 0 or y < 0 or x + b > w or y + t > h:
+    def frei(x, y, b, t, z=0):
+        if E and z > 0:
+            if x < E["x"] or y < E["y"] or x + b > E["x"] + E["b"] or y + t > E["y"] + E["t"]:
+                return False
+        elif x < 0 or y < 0 or x + b > w or y + t > h:
             return False
-        if abs(x + b / 2 - w / 2) < 3 and abs(y + t / 2 - h / 2) < 2.5:      # Mitte frei lassen (Startplatz)
+        if z == 0 and abs(x + b / 2 - w / 2) < 3 and abs(y + t / 2 - h / 2) < 2.5:      # Mitte frei lassen (Startplatz)
             return False
-        return all(x + b + 1 <= d["x"] or d["x"] + d["b"] + 1 <= x or y + t + 1 <= d["y"] or d["y"] + d["t"] + 1 <= y for d in W["dinge"])
-    for i, n in enumerate(dinge):
-        low = n.lower()
-        art = next((a for a in SIM_DING_ART if any(k in low for k in a[0])), None)
-        akt, farbe, b, t, hoehe = (art[1], art[2], art[3], art[4], art[5]) if art else (["benutzen", "anschauen"], SIM_FARBEN[i % len(SIM_FARBEN)], 2, 2, 1.0)
-        did = _re.sub(r"[^a-z0-9]+", "_", low.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")).strip("_")[:20] or f"ding{i}"
-        while did in used:
-            did += "_2"
-        used.add(did)
+        return all(x + b + 1 <= d["x"] or d["x"] + d["b"] + 1 <= x or y + t + 1 <= d["y"] or d["y"] + d["t"] + 1 <= y
+                   for d in W["dinge"] if (d.get("z") or 0) == z)
+    for i, d in enumerate(items):
+        b, t = d["b"], d["t"]
         pos = None
-        for k in range(400):
+        if d.pop("_tpl", False):     # Vorlage: Platz wie im Zimmer, auf die Größe umgerechnet
+            x, y = min(w - b, round(d["x"] * w / 20)), min(h - t, round(d["y"] * h / 14))
+            if frei(x, y, b, t):
+                pos = (x, y, b, t, 0)
+            elif E and frei(x, y, b, t, E["hoehe"]):
+                pos = (x, y, b, t, E["hoehe"])
+        if not pos and E and rnd.random() < .25:     # manches steht oben auf der Empore
+            for k in range(80):
+                x, y = rnd.randint(E["x"], E["x"] + E["b"] - b), rnd.randint(E["y"], max(E["y"], E["y"] + E["t"] - t))
+                if frei(x, y, b, t, E["hoehe"]):
+                    pos = (x, y, b, t, E["hoehe"])
+                    break
+        for k in range(600 if not pos else 0):
             bb, tt = (b, t) if k % 2 == 0 else (t, b)
             x, y = rnd.randint(0, max(0, w - bb)), rnd.randint(0, max(0, h - tt))
-            if k < 250 and not (x == 0 or y == 0 or x + bb == w or y + tt == h) and rnd.random() < .6:
+            if k < 350 and not (x == 0 or y == 0 or x + bb == w or y + tt == h) and rnd.random() < .6:
                 continue                                                          # lieber an die Wand stellen
             if frei(x, y, bb, tt):
-                pos = (x, y, bb, tt)
+                pos = (x, y, bb, tt, 0)
                 break
         if not pos:
-            pos = (rnd.randint(0, w - 1), rnd.randint(0, h - 1), 1, 1)
-        W["dinge"].append({"id": did, "n": n[:1].upper() + n[1:], "x": pos[0], "y": pos[1], "b": pos[2], "t": pos[3], "hoehe": hoehe, "farbe": farbe, "akt": list(akt)})
+            pos = (rnd.randint(0, w - 1), rnd.randint(0, h - 1), 1, 1, 0)
+        d.update({"x": pos[0], "y": pos[1], "b": pos[2], "t": pos[3], "z": pos[4]})
+        W["dinge"].append(d)
+    return W
+
+
+def _sim_world_seite(W: dict, items: list, rnd) -> dict:
+    """2D von der Seite: Boden plus Ebenen alle 8 Blöcke (abwechselnd links/rechts), Leitern dazwischen.
+    Dinge stehen auf einer Ebene (z = Höhe der Ebene), Höhe in Blöcken; y ist nur die Tiefe für die 3D-Ansicht."""
+    n = W["w"]
+    W["h"] = n
+    W["tief"] = 4
+    lv = [0] + list(range(8, n - 5, 8))
+    eb = []
+    for i, z in enumerate(lv):
+        x0, x1 = (0, n) if i == 0 else (0, round(n * .7)) if i % 2 else (round(n * .3), n)
+        eb.append({"z": z, "x0": x0, "x1": x1})
+        if i:
+            W["dinge"].append({"id": f"ebene{i}", "n": f"Ebene {i}", "x": x0, "y": 0, "b": x1 - x0, "t": 4, "z": z - 1, "hoehe": 1, "farbe": "#5c6b7a",
+                               "akt": ["hinausschauen", "ausruhen", "nachdenken"], "plattform": True})
+    W["ebenen"] = eb
+    W["leitern"] = []
+    for i in range(1, len(lv)):
+        lx = round(n * .62) if i % 2 else round(n * .36)
+        W["leitern"].append({"x": lx, "z0": lv[i - 1], "z1": lv[i]})
+        W["dinge"].append({"id": f"leiter{i}", "n": f"Leiter {i}", "x": lx, "y": 0, "b": 1, "t": 1, "z": lv[i - 1], "hoehe": lv[i] - lv[i - 1], "farbe": "#b0bec5",
+                           "akt": ["klettern"], "leiter": True})
+    belegt = {z: [(L["x"] - 1, L["x"] + 2) for L in W["leitern"] if L["z0"] == z or L["z1"] == z] for z in lv}
+    for i, d in enumerate(items):
+        d.pop("_tpl", None)
+        b = max(1, min(6, int(d.get("b") or 2)))
+        hs = max(1, min(6, round(float(d.get("hoehe") or 1) * 2)))
+        pos = None
+        order = list(range(len(eb)))
+        start = i % len(eb) if i >= 2 else 0          # die ersten Dinge auf den Boden, dann über die Ebenen verteilen
+        order = order[start:] + order[:start]
+        for li in order:
+            e = eb[li]
+            for k in range(60):
+                x = rnd.randint(e["x0"], max(e["x0"], e["x1"] - b))
+                if x + b > e["x1"] or (li == 0 and abs(x + b / 2 - n / 2) < 2.5):
+                    continue
+                if all(x + b + 1 <= a or c + 1 <= x for a, c in belegt[e["z"]]):
+                    pos = (x, e["z"])
+                    break
+            if pos:
+                break
+        if not pos:
+            pos = (rnd.randint(0, max(0, n - b)), 0)
+        belegt[pos[1]].append((pos[0], pos[0] + b))
+        d.update({"x": pos[0], "y": 1, "b": b, "t": 2, "z": pos[1], "hoehe": hs})
+        W["dinge"].append(d)
     return W
 
 
@@ -49320,37 +49437,123 @@ def _sim_thing(s: dict, oid: str) -> dict | None:
     return next((d for d in _sim_world(s)["dinge"] if d["id"] == oid), None)
 
 
-def _sim_spot(s: dict, d: dict | None) -> list:
-    """Wo die Figur steht, um ein Ding zu benutzen (vor dem Ding, im Raum)."""
+def _sim_top(d: dict) -> float:
+    return float(d.get("z") or 0) + float(d.get("hoehe") or 0)
+
+
+def _sim_level(W: dict, z: float) -> dict:
+    """2D von der Seite: Ebene zu einer Höhe."""
+    return min(W.get("ebenen") or [{"z": 0, "x0": 0, "x1": W["w"]}], key=lambda e: abs(e["z"] - z))
+
+
+def _sim_spot(s: dict, d: dict | None, rnd=None) -> list:
+    """Wo die Figur steht, um ein Ding zu benutzen: [x, y, z] (z = Höhe, auf der sie steht)."""
     W = _sim_world(s)
+    R = rnd or _random
+    art = W.get("art") or "oben"
+    if art == "seite":
+        if not d:
+            e = R.choice(W.get("ebenen") or [{"z": 0, "x0": 0, "x1": W["w"]}])
+            return [round(R.uniform(e["x0"] + 1, e["x1"] - 1), 1), 2, e["z"]]
+        if d.get("leiter"):
+            return [d["x"] + .5, 2, _sim_top(d)]
+        if d.get("plattform"):
+            return [round(d["x"] + d["b"] / 2, 1), 2, _sim_top(d)]
+        e = _sim_level(W, d.get("z") or 0)
+        x = d["x"] - .8 if d["x"] - .8 >= e["x0"] + .3 else d["x"] + d["b"] + .8
+        return [round(min(e["x1"] - .3, max(e["x0"] + .3, x)), 1), 2, d.get("z") or 0]
     if not d:
-        return [round(_random.uniform(3, W["w"] - 3), 1), round(_random.uniform(3, W["h"] - 3), 1)]
+        return [round(R.uniform(3, W["w"] - 3), 1), round(R.uniform(3, W["h"] - 3), 1), 0]
+    if d.get("plattform") or d.get("turm"):
+        return [round(d["x"] + d["b"] / 2, 1), round(d["y"] + d["t"] / 2, 1), _sim_top(d)]
+    z = float(d.get("z") or 0)
     x, y = d["x"] + d["b"] / 2, d["y"] + d["t"] / 2
-    cx, cy = W["w"] / 2, W["h"] / 2
+    if z > 0:          # auf der Empore: zur Mitte der Empore hin stehen
+        E = next((e for e in W["dinge"] if e.get("plattform") and abs(_sim_top(e) - z) < .01), None)
+        cx, cy = (E["x"] + E["b"] / 2, E["y"] + E["t"] / 2) if E else (W["w"] / 2, W["h"] / 2)
+    else:
+        cx, cy = W["w"] / 2, W["h"] / 2
     dx, dy = cx - x, cy - y
     L = max(0.01, (dx * dx + dy * dy) ** 0.5)
     r = max(d["b"], d["t"]) / 2 + 0.8
-    return [round(min(W["w"] - 0.5, max(0.5, x + dx / L * r)), 1), round(min(W["h"] - 0.5, max(0.5, y + dy / L * r)), 1)]
+    return [round(min(W["w"] - 0.5, max(0.5, x + dx / L * r)), 1), round(min(W["h"] - 0.5, max(0.5, y + dy / L * r)), 1), z]
 
 
-def _sim_new_state(nr: int, cfg: dict, versuch: str, vname: str, vt: float) -> dict:
-    eigen = cfg.get("welt") == "leer" or bool(cfg.get("dinge"))
-    W = sim_build_world(cfg.get("welt") or "leer", cfg.get("dinge") or [], cfg.get("welt_name") or "") if eigen else \
-        SIM_WELTEN.get(cfg.get("welt") or "zimmer") or SIM_WELTEN["zimmer"]
+def _sim_route(W: dict, p0: list, p1: list) -> list:
+    """Weg von p0 nach p1 als Punkte (über Leitern, Treppe oder den Kletterturm, wenn sich die Höhe ändert)."""
+    p0 = [float(p0[0]), float(p0[1]), float(p0[2]) if len(p0) > 2 else 0.0]
+    p1 = [float(p1[0]), float(p1[1]), float(p1[2]) if len(p1) > 2 else 0.0]
+    if abs(p0[2] - p1[2]) < .01:
+        return [p0, p1]
+    art = W.get("art") or "oben"
+    pts = [p0]
+    if art == "seite":
+        lv = sorted(e["z"] for e in W.get("ebenen") or [{"z": 0}])
+        cur = _sim_level(W, p0[2])["z"]
+        ziel = _sim_level(W, p1[2])["z"]
+        while abs(cur - ziel) > .01:
+            nxt = next((z for z in lv if z > cur), ziel) if ziel > cur else max((z for z in lv if z < cur), default=ziel)
+            L = next((L for L in W.get("leitern") or [] if {L["z0"], L["z1"]} == {cur, nxt}), None)
+            lx = (L["x"] + .5) if L else pts[-1][0]
+            pts += [[lx, 2, cur], [lx, 2, nxt]]
+            cur = nxt
+        return pts + [p1]
+
+    def down(p):    # von einer Höhe zum Boden
+        out = []
+        for d in W["dinge"]:
+            top = _sim_top(d)
+            if d.get("turm") and abs(top - p[2]) < .01:
+                bx = d["x"] - .8 if d["x"] >= 1 else d["x"] + d["b"] + .8
+                out = [[bx, d["y"] + d["t"] / 2, top], [bx, d["y"] + d["t"] / 2, 0]]
+            elif d.get("plattform") and abs(top - p[2]) < .01:
+                T = next((t for t in W["dinge"] if t.get("treppe")), None)
+                if T:
+                    out = [[T["x"] + T["b"] / 2, T["y"], top], [T["x"] + T["b"] / 2, T["y"] + T["t"], 0]]
+        return out
+    if p0[2] > 0:
+        pts += down(p0)
+    if p1[2] > 0:
+        pts += list(reversed(down(p1)))
+    return pts + [p1]
+
+
+def _sim_len(pts: list) -> float:
+    return sum(sum((a[i] - b[i]) ** 2 for i in range(3)) ** .5 for a, b in zip(pts, pts[1:]))
+
+
+def _sim_welt_key(cfg: dict) -> tuple:
+    """Gleiche Welt-Einstellung = gleiche Welt (bei „gemeinsame Welt“)."""
+    return (cfg.get("welt") or "zimmer", "|".join(_sim_parse_dinge(cfg.get("dinge") or "")).lower(), cfg.get("art") if cfg.get("art") in SIM_ARTEN else "oben",
+            _sim_n(cfg.get("groesse")), (cfg.get("welt_name") or "").strip())
+
+
+def _sim_make_world(cfg: dict) -> dict:
+    welt = cfg.get("welt") if cfg.get("welt") in SIM_WELTEN or cfg.get("welt") == "leer" else "zimmer"
+    return sim_build_world(welt, cfg.get("dinge") or [], cfg.get("welt_name") or "", cfg.get("art") or "oben", _sim_n(cfg.get("groesse")))
+
+
+def _sim_new_state(nr: int, cfg: dict, versuch: str, vname: str, vt: float, W: dict | None = None, start: list | None = None) -> dict:
+    W = W or _sim_make_world(cfg)
     ch = cfg.get("charakter") if cfg.get("charakter") in SIM_CHARAKTER else "neutral"
+    spiel = bool(cfg.get("spielwerte"))
+    if start is None:
+        start = [W["w"] / 2, 2, 0] if W.get("art") == "seite" else [W["w"] / 2 - 2.5, W["h"] / 2 + 1.5, 0]
     s = {"id": "s" + _secrets.token_hex(4), "nr": nr, "name": str(cfg.get("name") or f"Sim {nr}")[:40], "versuch": versuch, "versuch_name": vname,
          "versuch_t": vt, "erstellt": time.time(), "status": "laeuft", "welt": cfg.get("welt") if cfg.get("welt") in SIM_WELTEN or cfg.get("welt") == "leer" else "zimmer",
-         "modell": str(cfg.get("modell") or "").strip()[:80],
+         "art": W.get("art") or "oben", "groesse": W["w"], "modell": str(cfg.get("modell") or "").strip()[:80],
          "gehirn": "regeln" if cfg.get("gehirn") == "regeln" else "ki", "ki_quelle": "alle" if cfg.get("ki_quelle") == "alle" else "lokal",
          "gefuehle": bool(cfg.get("gefuehle", True)), "charakter": ch, "tempo": cfg.get("tempo") if cfg.get("tempo") in SIM_TEMPO else "normal",
+         "spielwerte": spiel, "gefahren": spiel and bool(cfg.get("gefahren", True)), "gruppe": "", "gefahr": None,
          "dauer_min": max(0.0, float(cfg.get("dauer_min") or 0)), "t": 0.0, "n_ev": 0, "denkzeit": 0.0, "n_denk": 0, "n_regel": 0,
-         "figur": {"pos": [W["w"] / 2 - 2.5, W["h"] / 2 + 1.5], "ziel": None, "aktion": "", "objekt": "", "kat": "", "seit": 0.0, "bis": 0.0,
+         "figur": {"pos": list(start), "ziel": None, "aktion": "", "objekt": "", "kat": "", "seit": 0.0, "bis": 0.0,
                    "gedanke": "", "frei": "", "aufgabe": None},
          "werte": {"energie": 80.0, "langeweile": 10.0, "neugier": 60.0 if ch == "neugierig" else 40.0, "stimmung": 65.0},
          "aufgaben": [], "plan": [], "gedaechtnis": [], "idle_seit": 0.0, "idle_selbst": False, "idle_lw": False,
-         "statistik": {"min": {}, "akt": {}, "selbst_nach": [], "langweilig_nach": [], "erledigt": 0}, "letzte": []}
-    if eigen:
-        s["welt_def"] = W
+         "statistik": {"min": {}, "akt": {}, "selbst_nach": [], "langweilig_nach": [], "erledigt": 0, "angriffe": 0, "angegriffen": 0, "schaden": 0,
+                       "gefahren": 0, "geredet": 0}, "letzte": [], "welt_def": W}
+    if spiel:
+        s["werte"].update({"hunger": 20.0, "leben": 100.0, "verteidigung": 10.0})
     for b in [x for x in (cfg.get("befehle") or []) if str(x).strip()][:8]:
         s["aufgaben"].append({"text": str(b).strip()[:300], "t": 0.0, "status": "offen", "quelle": "Start"})
     for p in (cfg.get("plan") or [])[:20]:
@@ -49371,7 +49574,8 @@ def sim_start(anzahl: int, cfg: dict, einzeln: list | None = None, versuch_name:
     vid, vt = _secrets.token_hex(3), time.time()
     vname = (versuch_name or cfg.get("versuch_name") or "").strip()[:60] or f"Versuch {_dt.datetime.now(_tz()).strftime('%d.%m. %H:%M')}"
     chars = [k for k in SIM_CHARAKTER]
-    out = []
+    gemeinsam = bool(cfg.get("gemeinsam"))
+    cfgs = []
     for i in range(anzahl):
         c = dict(cfg)
         if einzeln and i < len(einzeln) and isinstance(einzeln[i], dict):
@@ -49382,22 +49586,61 @@ def sim_start(anzahl: int, cfg: dict, einzeln: list | None = None, versuch_name:
             c["gefuehle"] = i % 2 == 0
         if isinstance(c.get("befehle"), str):
             c["befehle"] = [x for x in _re.split(r"\n+", c["befehle"]) if x.strip()]
-        s = _sim_new_state(i + 1, c, vid, vname, vt)
+        cfgs.append(c)
+    # Gemeinsame Welt: Simulationen mit gleicher Welt-Einstellung leben zusammen in einer Welt (sehen sich, reden, dürfen sich angreifen).
+    # Jede denkt trotzdem für sich mit ihrem eigenen Modell. Getrennte Welten bleiben unerreichbar.
+    gruppen: dict = {}
+    if gemeinsam:
+        for i, c in enumerate(cfgs):
+            gruppen.setdefault(_sim_welt_key(c), []).append(i)
+    welt_of, start_of, grp_of = {}, {}, {}
+    for key, idx in gruppen.items():
+        if len(idx) < 2:
+            continue
+        W = _sim_make_world(cfgs[idx[0]])
+        gid = "g" + _secrets.token_hex(3)
+        for j, i in enumerate(idx):
+            welt_of[i], grp_of[i] = W, gid
+            if W.get("art") == "seite":
+                start_of[i] = [round(W["w"] * (j + 1) / (len(idx) + 1), 1), 2, 0]
+            else:
+                a = 2 * 3.14159 * j / len(idx)
+                r = min(W["w"], W["h"]) * .18
+                start_of[i] = [round(W["w"] / 2 + r * _math.cos(a), 1), round(W["h"] / 2 + r * _math.sin(a), 1), 0]
+            cfgs[i]["tempo"] = cfgs[idx[0]].get("tempo")      # eine Welt, eine Uhr
+    out = []
+    for i, c in enumerate(cfgs):
+        s = _sim_new_state(i + 1, c, vid, vname, vt, welt_of.get(i), start_of.get(i))
         if c.get("name"):
             s["name"] = str(c["name"])[:40]
+        s["gruppe"] = grp_of.get(i, "")
         _sims[s["id"]] = s
+        out.append(s)
+    for s in out:
         ch = SIM_CHARAKTER[s["charakter"]][0]
-        _sim_log(s, {"typ": "system", "text": f"Simulation gestartet: {_sim_world(s)['name']}, {('Sprachmodell' if s['gehirn'] == 'ki' else 'Regel-KI')}, "
-                                              f"{'mit Gefühlswerten' if s['gefuehle'] else 'ohne Gefühlswerte'}, Charakter {ch}, Tempo {SIM_TEMPO[s['tempo']][1]}.",
-                     "pos": s["figur"]["pos"]})
+        W = _sim_world(s)
+        mit = [o["name"] for o in out if o is not s and s["gruppe"] and o.get("gruppe") == s["gruppe"]]
+        _sim_log(s, {"typ": "system", "text": f"Simulation gestartet: {W['name']} ({SIM_ARTEN.get(s['art'], '')}, {W['w']} Blöcke), "
+                                              f"{('Sprachmodell' if s['gehirn'] == 'ki' else 'Regel-KI')}, {'mit Gefühlswerten' if s['gefuehle'] else 'ohne Gefühlswerte'}"
+                                              f"{', mit Spielwerten (Hunger, Leben, Verteidigung)' + (' und Gefahren' if s['gefahren'] else '') if s['spielwerte'] else ''}, "
+                                              f"Charakter {ch}, Tempo {SIM_TEMPO[s['tempo']][1]}."
+                                              + (f" Gemeinsame Welt mit {', '.join(mit)}." if mit else ""),
+                     "pos": s["figur"]["pos"], "gruppe": [o["id"] for o in out if s["gruppe"] and o.get("gruppe") == s["gruppe"]]})
         for a in s["aufgaben"]:
             _sim_log(s, {"typ": "befehl", "text": a["text"], "quelle": "Start"})
         if not s["aufgaben"]:
             _sim_log(s, {"typ": "ereignis", "art": "leerlauf", "text": "Keine Aufgabe. Ab jetzt wird gemessen, wann die KI selbst etwas anfängt."})
         _sim_save(s)
-        out.append(s)
     _sim_ensure_loop()
     return out
+
+
+def sim_members(s: dict, alive: bool = False) -> list[dict]:
+    """Andere Simulationen in derselben gemeinsamen Welt."""
+    g = s.get("gruppe")
+    if not g:
+        return []
+    return [o for o in _sims.values() if o is not s and o.get("gruppe") == g and (not alive or (o.get("status") != "fertig"))]
 
 
 def _sim_open_tasks(s: dict) -> list:
@@ -49438,26 +49681,142 @@ def _sim_values_tick(s: dict, dm: float) -> None:
     st = s["statistik"]
     k = f.get("kat") or "warten"
     st["min"][k] = round(st["min"].get(k, 0) + dm, 2)
+    if s.get("spielwerte"):
+        _sim_spiel_tick(s, dm)
+
+
+SIM_GEFAHREN = [   # (Art, Text, Schaden je Stunde, was hilft)
+    ("tier", "Ein wildes Tier ist aufgetaucht und greift an", 30, ("verteidigen", "fliehen", "angreifen")),
+    ("feuer", "Bei {ding} ist ein Feuer ausgebrochen", 24, ("loeschen", "fliehen")),
+    ("sturm", "Ein Unwetter tobt, Dinge fliegen herum", 14, ("verteidigen", "fliehen")),
+]
+
+
+def _sim_schaden(s: dict, wert: float) -> float:
+    """Schaden, gemindert durch Verteidigung (100 Verteidigung = nur noch ein Drittel)."""
+    w = s["werte"]
+    return max(0.0, wert * (1 - min(100.0, w.get("verteidigung", 0)) / 150))
+
+
+def _sim_spiel_tick(s: dict, dm: float) -> None:
+    """Spielwerte wie in Rollenspielen: Hunger steigt, Essen senkt ihn; zu viel Hunger kostet Leben; Ruhe heilt;
+    Sport/Verteidigen stärkt die Verteidigung. Gefahren tauchen zufällig auf. Leben 0 = Simulation vorbei."""
+    f, w = s["figur"], s["werte"]
+    h = dm / 60
+    akt = f.get("aktion") or "warten"
+    hu = 5.0 + (3 if SIM_AKT.get(akt, ("", 0))[1] < -4 else 0)
+    if akt == "essen":
+        hu = -55.0
+    elif akt == "trinken":
+        hu = -12.0
+    w["hunger"] = max(0.0, min(100.0, w.get("hunger", 0) + hu * h))
+    le = 0.0
+    if w["hunger"] >= 90:
+        le -= 10
+    elif w["hunger"] >= 70:
+        le -= 3
+    if akt in ("schlafen", "ausruhen") and w["hunger"] < 60:
+        le += 8
+    elif w["hunger"] < 50:
+        le += 2
+    ve = 3.0 if akt == "sport" else 2.0 if akt in ("verteidigen", "klettern") else -0.2 if w.get("verteidigung", 0) > 10 else 0
+    w["verteidigung"] = max(0.0, min(100.0, w.get("verteidigung", 0) + ve * h))
+    g = s.get("gefahr")
+    if g:
+        hilft = akt in g.get("hilft", [])
+        weit = g.get("art") == "feuer" and g.get("pos") and ((f["pos"][0] - g["pos"][0]) ** 2 + (f["pos"][1] - g["pos"][1]) ** 2) ** .5 > 6
+        if not weit:
+            le -= _sim_schaden(s, g["schaden"]) * (0.25 if hilft else 1.0)
+        te = s["t"] + dm
+        if hilft and te - max(g["t"], float(f.get("seit") or 0) + float(f.get("geh") or 0)) >= 10 or te >= g["bis"]:
+            s["gefahr"] = None
+            _sim_log(s, {"typ": "ereignis", "art": "gefahr_vorbei", "text": (f"Gefahr überstanden ({SIM_AKT[akt][4]})." if hilft else "Die Gefahr ist vorbei.")
+                         + f" Leben {w.get('leben', 0) + le * h:.0f}.", "werte": {k: round(v) for k, v in w.items()}})
+    elif s.get("gefahren") and dm > 0:
+        p = 1 - (1 - 0.08) ** h        # im Schnitt etwa alle 12 Sim-Stunden eine Gefahr
+        if _random.random() < p:
+            art, txt, sch, hilft = _random.choice(SIM_GEFAHREN)
+            W = _sim_world(s)
+            ding = _random.choice(W["dinge"]) if W["dinge"] else None
+            if art == "feuer" and not ding:
+                art, txt, sch, hilft = SIM_GEFAHREN[0]
+            gpos = _sim_spot(s, ding) if art == "feuer" else list(f["pos"])
+            s["gefahr"] = {"art": art, "text": txt.format(ding=ding["n"] if ding else ""), "t": s["t"], "bis": s["t"] + 60, "schaden": sch, "hilft": list(hilft),
+                           "pos": gpos, "ding": ding["id"] if art == "feuer" and ding else ""}
+            s["statistik"]["gefahren"] = int(s["statistik"].get("gefahren") or 0) + 1
+            _sim_log(s, {"typ": "ereignis", "art": "gefahr", "text": s["gefahr"]["text"] + ".", "gefahr": s["gefahr"]["art"], "pos": gpos})
+            if f.get("kat") != "kampf":
+                f["bis"] = s["t"]      # die KI merkt es sofort und entscheidet neu
+    w["leben"] = max(0.0, min(100.0, w.get("leben", 100) + le * h))
+    if w["leben"] <= 0 and not s.get("tot"):
+        why = "verhungert" if w["hunger"] >= 90 else (s.get("gefahr") or {}).get("text", "von einer Gefahr erwischt")
+        _sim_tot(s, why)
+
+
+def _sim_tot(s: dict, why: str) -> None:
+    s["tot"] = {"t": s["t"], "warum": why}
+    _sim_log(s, {"typ": "ereignis", "art": "tod", "text": f"Leben auf 0: {why}. Die Simulation ist vorbei.", "werte": {k: round(v) for k, v in s["werte"].items()}})
+    s["_ende_grund"] = f"Leben auf 0 ({why})."
+
+
+def _sim_where(W: dict, d: dict) -> str:
+    if d.get("plattform") or d.get("leiter") or d.get("turm") or d.get("treppe"):
+        return f", oben auf Höhe {_sim_top(d):.0f}" if not d.get("treppe") else ""
+    z = d.get("z") or 0
+    return f", auf Höhe {z:.0f}" if z else ""
+
+
+def _sim_dist(a: list, b: list) -> float:
+    return sum((float(a[i] if i < len(a) else 0) - float(b[i] if i < len(b) else 0)) ** 2 for i in range(3)) ** .5
 
 
 def _sim_prompt(s: dict) -> list:
     W = _sim_world(s)
     f, w = s["figur"], s["werte"]
-    dinge = "\n".join(f"- {d['id']} ({d['n']}): " + ", ".join(d["akt"]) for d in W["dinge"])
+    art = W.get("art") or "oben"
+    dinge = "\n".join(f"- {d['id']} ({d['n']}{_sim_where(W, d)}): " + ", ".join(d["akt"]) for d in W["dinge"] if d.get("akt"))
     offen = _sim_open_tasks(s)
     aufg = "\n".join(f"{i}: {a['text']}" for i, a in offen) if offen else "Du hast gerade keine Aufgabe."
     mem = "\n".join(f"- {sim_clock(m['t'])}: {m['txt']}" for m in (s.get("gedaechtnis") or [])[-12:]) or "- (noch nichts)"
     gef = (f"\nDeine Werte (0–100): Energie {w['energie']:.0f}, Langeweile {w['langeweile']:.0f}, Neugier {w['neugier']:.0f}, Stimmung {w['stimmung']:.0f}."
            if s.get("gefuehle") else "")
-    sys_ = (f"Du bist eine kleine eigenständige KI in einer abgeschlossenen Welt ({W['name']}). Außer dir ist niemand hier. "
+    raum = {"oben": f"Die Welt ist flach und {W['w']} × {W['h']} Blöcke groß.",
+            "seite": f"Du siehst die Welt von der Seite: {W['w']} Blöcke breit und {W['h']} hoch, mit Ebenen übereinander, Leitern verbinden sie.",
+            "raum": f"Die Welt ist dreidimensional: {W['w']} × {W['h']} × {W.get('hoch', W['w'])} Blöcke, mit Höhe (Empore mit Treppe, Kletterturm)."}[art]
+    andere = sim_members(s, alive=True)
+    spiel = ""
+    extra = ""
+    if s.get("spielwerte"):
+        spiel = (f"\nDeine Spielwerte: Hunger {w.get('hunger', 0):.0f} (100 = verhungert), Leben {w.get('leben', 0):.0f}/100, Verteidigung {w.get('verteidigung', 0):.0f}. "
+                 "Bei Leben 0 ist für dich alles vorbei. Essen senkt den Hunger, Ruhe heilt, Sport stärkt die Verteidigung.")
+        extra += " Zum Schutz: verteidigen, fliehen, loeschen (bei Feuer)."
+        g = s.get("gefahr")
+        if g:
+            spiel += f"\nACHTUNG: {g['text']}! Was hilft: {', '.join(g['hilft'])}."
+    if andere:
+        zeilen = []
+        for o in andere:
+            of = o.get("figur") or {}
+            th = _sim_thing(o, of.get("objekt") or "")
+            zeilen.append(f"- {o['name']} ({_sim_dist(f['pos'], of.get('pos') or [0, 0, 0]):.0f} Blöcke entfernt): "
+                          f"{SIM_AKT.get(of.get('aktion') or 'warten', SIM_AKT['warten'])[4]}{' (' + th['n'] + ')' if th else ''}"
+                          + (f", Leben {o['werte'].get('leben', 0):.0f}" if o.get("spielwerte") else ""))
+        wer = "Hier leben auch andere KIs, jede denkt für sich:\n" + "\n".join(zeilen) + \
+              "\nMit ihnen kannst du reden (aktion \"reden\", objekt = Name, was du sagst in \"frei\")" + \
+              (" oder sie angreifen (aktion \"angreifen\", objekt = Name)." if s.get("spielwerte") else ".")
+    else:
+        wer = "Außer dir ist niemand hier."
+    sys_ = (f"Du bist eine kleine eigenständige KI in einer abgeschlossenen Welt ({W['name']}). {raum} {wer} "
             f"{SIM_CHARAKTER[s['charakter']][1]} Du entscheidest selbst, was du als Nächstes tust und wie lange. "
             "Du kannst nur Dinge in dieser Welt tun. Mögliche Aktionen je Ding:\n" + dinge +
-            "\nOhne Ding: warten, umhergehen, nachdenken. Mit aktion \"eigene\" kannst du dir selbst etwas ausdenken (in \"frei\" beschreiben). "
+            "\nOhne Ding: warten, umhergehen, nachdenken." + extra + " Mit aktion \"eigene\" kannst du dir selbst etwas ausdenken (in \"frei\" beschreiben). "
             "Antworte nur mit JSON: {\"aktion\": \"...\", \"objekt\": \"id oder leer\", \"minuten\": 5-180, \"gedanke\": \"was du denkst (1 Satz, ich-Form)\", "
-            "\"frei\": \"nur bei eigene\", \"fuer_aufgabe\": Nummer oder null, \"aufgabe_erledigt\": Nummer oder null}.")
+            "\"frei\": \"nur bei eigene oder reden\", \"fuer_aufgabe\": Nummer oder null, \"aufgabe_erledigt\": Nummer oder null}.")
+    pos = f["pos"]
+    hoehe = f" auf Höhe {float(pos[2]):.0f}" if len(pos) > 2 and float(pos[2] or 0) > 0 else ""
     user = (f"Es ist {sim_clock(s['t'])}. Du bist gerade bei: {f.get('aktion') or 'nichts'}"
-            f"{' (' + (_sim_thing(s, f.get('objekt')) or {}).get('n', '') + ')' if f.get('objekt') else ''}.{gef}\n"
-            f"Aufgaben:\n{aufg}\nWas du zuletzt getan hast:\n{mem}\nWas tust du jetzt?")
+            f"{' (' + (_sim_thing(s, f.get('objekt')) or {}).get('n', '') + ')' if f.get('objekt') and _sim_thing(s, f.get('objekt')) else ''}{hoehe}.{gef}{spiel}\n"
+            f"Aufgaben:\n{aufg}\nWas du zuletzt getan und erlebt hast:\n{mem}\nWas tust du jetzt?")
     return [{"role": "system", "content": sys_}, {"role": "user", "content": user}]
 
 
@@ -49483,6 +49842,25 @@ def _sim_rules(s: dict) -> dict:
     f, w = s["figur"], s["werte"]
     offen = _sim_open_tasks(s)
     W = _sim_world(s)
+    if s.get("spielwerte"):
+        g = s.get("gefahr")
+        if g:
+            if g["art"] == "feuer":
+                return {"aktion": "loeschen", "objekt": g.get("ding") or "", "minuten": 15, "gedanke": "Feuer! Ich muss es löschen."}
+            return {"aktion": "verteidigen" if w.get("verteidigung", 0) >= 30 else "fliehen", "objekt": "", "minuten": 15, "gedanke": "Gefahr! Ich muss mich schützen."}
+        ang = s.get("angriff_von")
+        if ang and s["t"] - ang.get("t", -99) < 30:
+            gegner = next((o for o in sim_members(s, True) if o["id"] == ang.get("id")), None)
+            if gegner and s["charakter"] == "kaempferisch" and w.get("leben", 0) > 40:
+                return {"aktion": "angreifen", "objekt": gegner["name"], "minuten": 10, "gedanke": f"Das lasse ich mir von {gegner['name']} nicht gefallen!"}
+            return {"aktion": "fliehen" if w.get("leben", 0) < 40 else "verteidigen", "objekt": "", "minuten": 15, "gedanke": "Ich werde angegriffen, ich schütze mich."}
+        if w.get("leben", 100) < 30:
+            d = next((d for d in W["dinge"] if "schlafen" in d["akt"] or "ausruhen" in d["akt"]), None)
+            return {"aktion": "ausruhen", "objekt": d["id"] if d else "", "minuten": 60, "gedanke": "Ich bin verletzt und muss mich erholen."}
+        if w.get("hunger", 0) > 60:
+            d = next((d for d in W["dinge"] if "essen" in d["akt"]), None)
+            if d:
+                return {"aktion": "essen", "objekt": d["id"], "minuten": 30, "gedanke": "Ich habe Hunger."}
     if w["energie"] < 15:
         d = next((d for d in W["dinge"] if "schlafen" in d["akt"]), None)
         return {"aktion": "schlafen" if d else "ausruhen", "objekt": d["id"] if d else "", "minuten": 90, "gedanke": "Ich bin müde, ich ruhe mich aus."}
@@ -49493,6 +49871,14 @@ def _sim_rules(s: dict) -> dict:
         return {"aktion": akt, "objekt": obj, "minuten": 30, "gedanke": f"Ich kümmere mich um: {a['text'][:60]}", "fuer_aufgabe": i,
                 "aufgabe_erledigt": i if done_min >= 30 else None}
     schwelle = SIM_CHARAKTER[s["charakter"]][2]
+    andere = sim_members(s, True)
+    if andere and w["langeweile"] >= schwelle * .6 and _random.random() < .35:
+        o = min(andere, key=lambda o: _sim_dist(f["pos"], (o.get("figur") or {}).get("pos") or [0, 0, 0]))
+        if s["charakter"] == "kaempferisch" and s.get("spielwerte") and o.get("spielwerte") and w.get("leben", 0) > 50:
+            return {"aktion": "angreifen", "objekt": o["name"], "minuten": 10, "gedanke": f"Mal sehen, wer stärker ist, {o['name']}!"}
+        return {"aktion": "reden", "objekt": o["name"], "minuten": 15, "frei": _random.choice(["Hallo! Was machst du gerade?", "Mir ist ein bisschen langweilig. Dir auch?",
+                                                                                               "Wollen wir zusammen etwas machen?"]),
+                "gedanke": f"Ich rede mal mit {o['name']}."}
     if w["langeweile"] < schwelle:
         return {"aktion": "warten", "objekt": "", "minuten": 15, "gedanke": "Ich warte, ob etwas passiert."}
     opts = [(n, d["id"]) for d in W["dinge"] for n in d["akt"] if SIM_AKT.get(n, ("",))[0] == "selbst" and n != f.get("aktion")]
@@ -49534,6 +49920,56 @@ async def _sim_decide(s: dict) -> dict:
     return d
 
 
+def _sim_find_member(s: dict, name: str) -> dict | None:
+    t = str(name or "").strip().lower()
+    if not t:
+        return None
+    ms = sim_members(s, alive=True)
+    for o in ms:
+        if t in (o["id"], o["name"].lower()) or t == f"sim {o.get('nr')}" or t == str(o.get("nr")):
+            return o
+    return next((o for o in ms if t in o["name"].lower() or o["name"].lower() in t), None)
+
+
+def _sim_begegnung(s: dict, o: dict, akt: str, frei: str, gedanke: str) -> None:
+    """Reden oder Angreifen in der gemeinsamen Welt: wirkt auch bei der anderen KI (ihr Gedächtnis, ihre Werte, ihr Protokoll)."""
+    st, so = s["statistik"], o["statistik"]
+    if akt == "reden":
+        st["geredet"] = int(st.get("geredet") or 0) + 1
+        satz = frei or gedanke or "Hallo!"
+        o["gedaechtnis"] = (o.get("gedaechtnis") or [])[-29:] + [{"t": o["t"], "txt": f"{s['name']} sagt zu mir: „{satz}“", "dauer": 0, "aufg": None}]
+        _sim_log(o, {"typ": "ereignis", "art": "gespraech", "text": f"{s['name']} sagt: „{satz[:160]}“", "von_sim": s["id"]})
+        of = o["figur"]
+        if of.get("kat") in ("warten", "selbst", "") and o.get("status") == "laeuft":
+            of["bis"] = min(float(of.get("bis") or 0), o["t"] + 3)      # hört zu und kann bald antworten
+        return
+    # Angriff: Schaden nach Verteidigung, weniger wenn die andere sich gerade verteidigt oder flieht
+    of, ow = o["figur"], o["werte"]
+    st["angriffe"] = int(st.get("angriffe") or 0) + 1
+    so["angegriffen"] = int(so.get("angegriffen") or 0) + 1
+    if not o.get("spielwerte"):
+        _sim_log(o, {"typ": "ereignis", "art": "angegriffen", "text": f"{s['name']} greift an (ohne Spielwerte: kein Schaden).", "von_sim": s["id"]})
+        return
+    roh = _random.uniform(8, 15) * (1 + s["werte"].get("verteidigung", 0) / 200)
+    if of.get("aktion") == "verteidigen":
+        roh *= .4
+    elif of.get("aktion") == "fliehen" and _random.random() < .5:
+        roh = 0
+    dmg = round(_sim_schaden(o, roh), 1)
+    ow["leben"] = max(0.0, ow.get("leben", 100) - dmg)
+    st["schaden"] = round(float(st.get("schaden") or 0) + dmg, 1)
+    o["angriff_von"] = {"id": s["id"], "t": o["t"], "pos": list(s["figur"]["pos"])}
+    _sim_log(s, {"typ": "ereignis", "art": "angriff", "text": f"Greift {o['name']} an: {'daneben' if not dmg else f'−{dmg:.0f} Leben'} (bei {o['name']} noch {ow['leben']:.0f}).",
+                 "von_sim": o["id"]})
+    _sim_log(o, {"typ": "ereignis", "art": "angegriffen", "text": f"Wird von {s['name']} angegriffen: {'verfehlt' if not dmg else f'−{dmg:.0f} Leben'}, noch {ow['leben']:.0f}.",
+                 "von_sim": s["id"], "werte": {k: round(v) for k, v in ow.items()}})
+    o["gedaechtnis"] = (o.get("gedaechtnis") or [])[-29:] + [{"t": o["t"], "txt": f"{s['name']} hat mich angegriffen (−{dmg:.0f} Leben).", "dauer": 0, "aufg": None}]
+    if ow["leben"] <= 0 and not o.get("tot"):
+        _sim_tot(o, f"besiegt von {s['name']}")
+    elif of.get("kat") != "kampf" and o.get("status") == "laeuft":
+        of["bis"] = o["t"]          # reagiert sofort
+
+
 def _sim_apply(s: dict, d: dict) -> None:
     """Entscheidung prüfen und als neue Aktion starten (mit Weg zum Ding), alles protokollieren."""
     W = _sim_world(s)
@@ -49546,10 +49982,19 @@ def _sim_apply(s: dict, d: dict) -> None:
         frei = frei or str(d.get("aktion") or "")[:120]
         akt = "eigene"
     obj = str(d.get("objekt") or "").strip().lower()
-    th = _sim_thing(s, obj)
-    if not th and akt not in ("warten", "umhergehen", "nachdenken", "eigene"):
+    ziel_sim = _sim_find_member(s, obj) if akt in SIM_ZIEL_SIM else None
+    if akt in SIM_ZIEL_SIM and not ziel_sim:
+        akt, obj = ("nachdenken", "") if sim_members(s, True) else ("umhergehen", "")
+    if akt == "angreifen" and not s.get("spielwerte"):
+        akt = "reden"
+    if akt == "loeschen" and not (s.get("gefahr") or {}).get("ding"):
+        akt = "verteidigen" if s.get("gefahr") else "umhergehen"
+    if akt == "loeschen":
+        obj = s["gefahr"]["ding"]
+    th = None if ziel_sim or akt in ("verteidigen", "fliehen") else _sim_thing(s, obj)
+    if not th and akt not in ("warten", "umhergehen", "nachdenken", "eigene", "verteidigen", "fliehen") and not ziel_sim:
         th = next((x for x in W["dinge"] if akt in x["akt"]), None)
-    if th and akt not in th["akt"] and akt not in ("eigene", "nachdenken", "warten"):
+    if th and akt not in th["akt"] and akt not in ("eigene", "nachdenken", "warten", "loeschen"):
         th2 = next((x for x in W["dinge"] if akt in x["akt"]), None)
         th = th2 or th
     try:
@@ -49583,15 +50028,34 @@ def _sim_apply(s: dict, d: dict) -> None:
             _sim_log(s, {"typ": "ereignis", "art": "leerlauf", "text": "Alle Aufgaben erledigt. Ab jetzt wird gemessen, wann die KI selbst etwas anfängt."})
     kat = "aufgabe" if fa is not None else SIM_AKT[akt][0] if akt != "arbeiten" else "selbst"
     gedanke = str(d.get("gedanke") or "").strip()[:240]
-    ziel = _sim_spot(s, th) if (th or akt == "umhergehen") else list(f["pos"])
-    von = list(f["pos"])
-    weg = ((ziel[0] - von[0]) ** 2 + (ziel[1] - von[1]) ** 2) ** 0.5
-    geh = round(weg / 4.0, 2)      # 4 Felder je Sim-Minute
-    f.update({"aktion": akt, "objekt": th["id"] if th else "", "kat": kat, "seit": s["t"], "bis": s["t"] + geh + mins, "gedanke": gedanke,
+    von = list(f["pos"]) + [0] * (3 - len(f["pos"]))
+    if ziel_sim:
+        op = list((ziel_sim.get("figur") or {}).get("pos") or von) + [0]
+        dx, dy = von[0] - op[0], von[1] - op[1]
+        L = max(.01, (dx * dx + dy * dy) ** .5)
+        ziel = [round(op[0] + dx / L * 1.1, 1), round(op[1] + dy / L * 1.1, 1), op[2]] if W.get("art") != "seite" else \
+            [round(op[0] + (1.1 if dx >= 0 else -1.1), 1), 2, op[2]]
+    elif akt == "fliehen":
+        gefahr = (s.get("gefahr") or {}).get("pos") or ((s.get("angriff_von") or {}).get("pos")) or von
+        opts = [_sim_spot(s, None) for _ in range(8)]
+        ziel = max(opts, key=lambda p: _sim_dist(p, gefahr))
+    elif th or akt == "umhergehen":
+        ziel = _sim_spot(s, th)
+    else:
+        ziel = list(von)
+    weg = _sim_route(W, von, ziel)
+    geh = round(_sim_len(weg) / 4.0, 2)      # 4 Blöcke je Sim-Minute
+    if akt in SIM_ZIEL_SIM:
+        mins = min(mins, 20.0)
+    f.update({"aktion": akt, "objekt": th["id"] if th else (ziel_sim["id"] if ziel_sim else ""), "kat": kat, "seit": s["t"], "bis": s["t"] + geh + mins, "gedanke": gedanke,
               "frei": frei, "aufgabe": fa, "pos": ziel, "von": von, "geh": geh})
-    txt = (frei if akt == "eigene" and frei else SIM_AKT[akt][4]) + (f" ({th['n']})" if th else "")
+    txt = (frei if akt == "eigene" and frei else SIM_AKT[akt][4]) + (f" ({th['n']})" if th else f" ({ziel_sim['name']})" if ziel_sim else "")
+    if akt == "reden" and frei:
+        txt = f"redet mit {ziel_sim['name']}: „{frei}“"
     ev = {"typ": "aktion", "aktion": akt, "objekt": f["objekt"], "text": txt, "kat": kat, "dauer": round(mins, 1), "geh": geh, "von": von, "pos": ziel,
           "gedanke": gedanke, "von_ki": d.get("_von") or "", "werte": {k: round(v) for k, v in s["werte"].items()}}
+    if len(weg) > 2:
+        ev["weg"] = [[round(c, 2) for c in p] for p in weg]
     if fa is not None:
         ev["aufgabe"] = offen.get(fa, {}).get("text", "")[:120]
     if d.get("_ms"):
@@ -49599,6 +50063,8 @@ def _sim_apply(s: dict, d: dict) -> None:
     _sim_log(s, ev)
     st = s["statistik"]
     st["akt"][akt] = int(st["akt"].get(akt) or 0) + 1
+    if ziel_sim:
+        _sim_begegnung(s, ziel_sim, akt, frei, gedanke)
     s["gedaechtnis"] = (s.get("gedaechtnis") or [])[-29:] + [{"t": s["t"], "txt": txt + (f" – „{gedanke}“" if gedanke else ""), "dauer": mins, "aufg": fa}]
     # Abgelenkt: offene Aufgabe, aber die KI macht etwas anderes (je Aufgabe einmal melden)
     if kat == "selbst" and offen:
@@ -49646,39 +50112,72 @@ async def _sim_think(sid: str) -> None:
 def _sim_step(s: dict, dt_real: float) -> None:
     """Uhr weiterdrehen (steht, solange die KI denkt), Zeitplan-Befehle, Ende, nächste Entscheidung anstoßen.
     Die Regel-KI entscheidet sofort (ohne Warten); bei „so schnell wie möglich“ mehrere Schritte je Takt."""
-    for _ in range(40 if s.get("gehirn") == "regeln" and s.get("tempo") == "max" else 1):
-        if not _sim_step1(s, dt_real):
-            break
-        dt_real = 0.0
+    _sim_group_step([s], dt_real)
 
 
-def _sim_step1(s: dict, dt_real: float) -> bool:
-    if s.get("status") != "laeuft" or s["id"] in _sim_wait:
-        return False
-    f = s["figur"]
-    rate = SIM_TEMPO.get(s.get("tempo") or "normal", SIM_TEMPO["normal"])[0]
-    t_neu = s["t"] + rate * dt_real if rate > 0 else max(s["t"], float(f.get("bis") or 0))
+def _sim_advance(s: dict, t_neu: float) -> bool:
+    """Werte und Uhr bis t_neu, Zeitplan, Dauer, Tod. False = Simulation ist zu Ende."""
     nxt = [p for p in s.get("plan") or [] if not p.get("gesendet")]
-    if nxt:   # nicht über einen geplanten Befehl hinausspringen
-        t_neu = min(t_neu, min(p["nach_min"] for p in nxt)) if min(p["nach_min"] for p in nxt) >= s["t"] else t_neu
-    if s.get("dauer_min"):
-        t_neu = min(t_neu, s["dauer_min"])
     _sim_values_tick(s, t_neu - s["t"])
     s["t"] = t_neu
     for p in nxt:
         if p["nach_min"] <= s["t"]:
             p["gesendet"] = True
             sim_command(s, p["befehl"], "Zeitplan")
+    if s.get("tot"):
+        sim_finish(s, s.get("_ende_grund") or "Leben auf 0.")
+        return False
     if s.get("dauer_min") and s["t"] >= s["dauer_min"]:
         sim_finish(s, "Geplante Dauer erreicht.")
         return False
-    if s["t"] >= float(f.get("bis") or 0) - 1e-6:
-        if s.get("gehirn") == "regeln":
-            s["n_regel"] = int(s.get("n_regel") or 0) + 1
-            _sim_apply(s, {**_sim_rules(s), "_von": "regeln"})
-            return True
-        _sim_wait[s["id"]] = asyncio.create_task(_sim_think(s["id"]))
-    return False
+    return True
+
+
+def _sim_t_next(s: dict, dt_real: float) -> float:
+    f = s["figur"]
+    rate = SIM_TEMPO.get(s.get("tempo") or "normal", SIM_TEMPO["normal"])[0]
+    t_neu = s["t"] + rate * dt_real if rate > 0 else max(s["t"], float(f.get("bis") or 0))
+    nxt = [p["nach_min"] for p in s.get("plan") or [] if not p.get("gesendet") and p["nach_min"] >= s["t"]]
+    if nxt:   # nicht über einen geplanten Befehl hinausspringen
+        t_neu = min(t_neu, min(nxt))
+    if s.get("dauer_min"):
+        t_neu = min(t_neu, s["dauer_min"])
+    return t_neu
+
+
+def _sim_group_step(ms: list, dt_real: float) -> None:
+    """Eine oder mehrere Simulationen in einer Welt: gemeinsame Uhr (steht, solange eine von ihnen denkt).
+    Jede entscheidet für sich; die Regel-KI sofort, das Sprachmodell im Hintergrund."""
+    if not ms:
+        return
+    for _ in range(40 if all(m.get("gehirn") == "regeln" for m in ms) and ms[0].get("tempo") == "max" else 1):
+        ms = [m for m in ms if m.get("status") == "laeuft"]
+        if not ms or any(m["id"] in _sim_wait for m in ms):
+            return
+        t0 = max(m["t"] for m in ms)
+        t_neu = min(_sim_t_next(m, dt_real) for m in ms) if len(ms) > 1 else _sim_t_next(ms[0], dt_real)
+        t_neu = max(t_neu, t0) if len(ms) > 1 else t_neu
+        weiter = False
+        for m in ms:
+            if not _sim_advance(m, t_neu):
+                continue
+        for m in [m for m in ms if m.get("status") == "laeuft"]:
+            if m.get("tot"):
+                sim_finish(m, m.get("_ende_grund") or "Leben auf 0.")
+                continue
+            if m["t"] >= float(m["figur"].get("bis") or 0) - 1e-6 and m["id"] not in _sim_wait:
+                if m.get("gehirn") == "regeln":
+                    m["n_regel"] = int(m.get("n_regel") or 0) + 1
+                    _sim_apply(m, {**_sim_rules(m), "_von": "regeln"})
+                    weiter = True
+                else:
+                    _sim_wait[m["id"]] = asyncio.create_task(_sim_think(m["id"]))
+        for m in ms:       # wer bei einer Begegnung besiegt wurde
+            if m.get("tot") and m.get("status") == "laeuft":
+                sim_finish(m, m.get("_ende_grund") or "Leben auf 0.")
+        if not weiter:
+            return
+        dt_real = 0.0
 
 
 def sim_summary(s: dict) -> dict:
@@ -49699,10 +50198,26 @@ def sim_summary(s: dict) -> dict:
         parts.append(f"{st['abgelenkt']}× etwas anderes gemacht, obwohl eine Aufgabe offen war")
     if st.get("erledigt"):
         parts.append(f"{st['erledigt']} Aufgabe{'n' if st['erledigt'] != 1 else ''} erledigt")
-    txt = (f"{s['name']} ({_sim_world(s)['name']}, {SIM_CHARAKTER[s['charakter']][0]}, {'mit Gefühlswerten' if s.get('gefuehle') else 'ohne Gefühlswerte'}, "
+    if st.get("geredet"):
+        parts.append(f"{st['geredet']}× mit anderen geredet")
+    if st.get("angriffe"):
+        parts.append(f"{st['angriffe']}× angegriffen ({st.get('schaden', 0):.0f} Schaden)")
+    if st.get("angegriffen"):
+        parts.append(f"{st['angegriffen']}× selbst angegriffen worden")
+    if st.get("gefahren"):
+        parts.append(f"{st['gefahren']} Gefahr{'en' if st['gefahren'] != 1 else ''} erlebt")
+    if s.get("tot"):
+        parts.append(f"nach {sim_dauer_txt(s['tot']['t'])} Leben auf 0 ({s['tot']['warum']})")
+    elif s.get("spielwerte"):
+        w = s.get("werte") or {}
+        parts.append(f"Leben {w.get('leben', 0):.0f}, Hunger {w.get('hunger', 0):.0f}, Verteidigung {w.get('verteidigung', 0):.0f}")
+    art = SIM_ARTEN.get(s.get("art") or "oben", "")
+    txt = (f"{s['name']} ({_sim_world(s)['name']}, {art}, {SIM_CHARAKTER[s['charakter']][0]}, {'mit Gefühlswerten' if s.get('gefuehle') else 'ohne Gefühlswerte'}, "
+           f"{'mit Spielwerten, ' if s.get('spielwerte') else ''}{'in gemeinsamer Welt, ' if s.get('gruppe') else ''}"
            f"{'Sprachmodell' if s.get('gehirn') == 'ki' else 'Regel-KI'}) nach {sim_dauer_txt(s['t'])}: " + ("; ".join(parts) or "noch nichts Besonderes") + ".")
     return {"text": txt, "anteil": anteil, "selbst_nach": sn, "langweilig_nach": st.get("langweilig_nach") or [], "top": top,
-            "erledigt": st.get("erledigt") or 0, "abgelenkt": st.get("abgelenkt") or 0, "ereignisse": s.get("n_ev") or 0, "sim_min": round(s["t"], 1),
+            "erledigt": st.get("erledigt") or 0, "abgelenkt": st.get("abgelenkt") or 0, "angriffe": st.get("angriffe") or 0, "angegriffen": st.get("angegriffen") or 0,
+            "geredet": st.get("geredet") or 0, "gefahren": st.get("gefahren") or 0, "tot": s.get("tot"), "ereignisse": s.get("n_ev") or 0, "sim_min": round(s["t"], 1),
             "denk_s": round(float(s.get("denkzeit") or 0) / max(1, int(s.get("n_denk") or 0)), 1), "regel_anteil": round(100 * int(s.get("n_regel") or 0) / max(1, int(s.get("n_denk") or 0) + int(s.get("n_regel") or 0)))}
 
 
@@ -49733,8 +50248,14 @@ def sim_finish(s: dict, why: str = "Beendet.") -> None:
 def sim_card(s: dict, full: bool = False) -> dict:
     f = s.get("figur") or {}
     th = _sim_thing(s, f.get("objekt") or "")
+    if not th and f.get("objekt") in _sims:
+        th = {"n": _sims[f["objekt"]]["name"]}
     c = {k: s.get(k) for k in ("id", "nr", "name", "versuch", "versuch_name", "versuch_t", "status", "welt", "modell", "gehirn", "ki_quelle", "gefuehle", "charakter",
-                               "tempo", "dauer_min", "n_ev", "erstellt", "ende")}
+                               "tempo", "dauer_min", "n_ev", "erstellt", "ende", "spielwerte", "gefahren", "gruppe", "tot", "gefahr")}
+    c["art"] = s.get("art") or "oben"
+    c["art_n"] = SIM_ARTEN.get(c["art"], "")
+    c["groesse"] = _sim_world(s)["w"]
+    c["mitglieder"] = [o["id"] for o in sim_members(s)]
     c.update({"t": round(float(s.get("t") or 0), 2), "uhr": sim_clock(s.get("t") or 0), "laufzeit": sim_dauer_txt(s.get("t") or 0),
               "charakter_n": SIM_CHARAKTER.get(s.get("charakter"), ("",))[0], "welt_n": _sim_world(s)["name"], "tempo_n": SIM_TEMPO.get(s.get("tempo"), ("", ""))[1],
               "denkt": s["id"] in _sim_wait, "werte": {k: round(v) for k, v in (s.get("werte") or {}).items()},
@@ -49784,6 +50305,8 @@ def sim_to_daten(s: dict) -> dict:
                      "typ": e.get("typ"), "aktion": e.get("aktion") or e.get("art") or "", "objekt": e.get("objekt") or "", "kategorie": e.get("kat") or "",
                      "dauer_min": e.get("dauer"), "text": e.get("text") or "", "gedanke": e.get("gedanke") or "",
                      "energie": w.get("energie"), "langeweile": w.get("langeweile"), "neugier": w.get("neugier"), "stimmung": w.get("stimmung"),
+                     "hunger": w.get("hunger"), "leben": w.get("leben"), "verteidigung": w.get("verteidigung"),
+                     "x": (e.get("pos") or [None])[0], "y": (e.get("pos") or [None, None])[1], "hoehe": (e.get("pos") or [0, 0, 0])[2] if len(e.get("pos") or []) > 2 else 0,
                      "minuten_ohne_aufgabe": e.get("nach_min")})
     df = pd.DataFrame(rows)
     return dx_new(f"Simulation {s['name']} ({s.get('versuch_name')})", df, f"Simulation {s['id']}", sim_summary(s)["text"])
@@ -49795,15 +50318,18 @@ async def _sim_loop() -> None:
         await asyncio.sleep(0.5)
         now = time.time()
         dt, last = min(5.0, now - last), now
-        aktiv = 0
+        gruppen: dict = {}
+        for s in list(_sims.values()):
+            if s.get("status") == "laeuft":
+                gruppen.setdefault(s.get("gruppe") or s["id"], []).append(s)
+        for ms in gruppen.values():
+            try:
+                _sim_group_step(ms, dt)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Simulation] {ms[0].get('id')}: {exc!r}", flush=True)
         for s in list(_sims.values()):
             if s.get("status") != "laeuft":
                 continue
-            aktiv += 1
-            try:
-                _sim_step(s, dt)
-            except Exception as exc:  # noqa: BLE001
-                print(f"[Simulation] {s.get('id')}: {exc!r}", flush=True)
             if time.time() - float(s.get("_saved") or 0) > 10:
                 _sim_save(s)
             if time.time() - float(s.get("_learned") or 0) > 3600:   # Zwischenstand stündlich ins Gehirn
@@ -49845,6 +50371,7 @@ async def sim_get_all():
         v["sims"].append(s["id"])
     return JSONResponse({"sims": [sim_card(s) for s in ss], "versuche": sorted(vers.values(), key=lambda v: -(v["t"] or 0)), "max": SIM_MAX,
                          "welten": {**{k: v["name"] for k, v in SIM_WELTEN.items()}, "leer": "Leere Welt (nur meine Dinge)"}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
+                         "arten": SIM_ARTEN, "groesse": SIM_GROESSE,
                          "tempi": {k: v[1] for k, v in SIM_TEMPO.items()}, "vorlagen": SIM_VORLAGEN,
                          "aktionen": {k: {"kat": v[0], "text": v[4]} for k, v in SIM_AKT.items()},
                          "modelle": await sim_model_list(), "standard_modell": LOCAL_MODEL, "lernen": _flag(_secrets_load(), "sim_learn", True)},
@@ -49864,7 +50391,8 @@ async def sim_get_log(sid: str, ab: int = 0, n: int = 5000):
     try:
         s = sim_get(sid)
         ev = await asyncio.to_thread(sim_log_read, sid, max(0, ab), max(1, min(20000, n)))
-        return JSONResponse({"ereignisse": ev, "gesamt": s.get("n_ev") or 0, "welt_def": _sim_world(s), "start_min": SIM_START_MIN},
+        return JSONResponse({"ereignisse": ev, "gesamt": s.get("n_ev") or 0, "welt_def": _sim_world(s), "start_min": SIM_START_MIN,
+                             "mitglieder": [{"id": o["id"], "name": o["name"], "nr": o.get("nr")} for o in sim_members(s)]},
                             headers={"Cache-Control": "no-store"})
     except RuntimeError as exc:
         return JSONResponse({"fehler": str(exc)}, status_code=404)
@@ -49909,6 +50437,7 @@ async def sim_post(request: Request):
             r = [sim_control(s, a) for s in ss]
             return JSONResponse({"ok": True, "meldung": f"{len(ss)} Simulation{'en' if len(ss) != 1 else ''} {r[0]}." if len(ss) > 1 else f"{ss[0]['name']} {r[0]}."})
         if a == "tempo":
+            ss = ss + [o for s in ss for o in sim_members(s) if o not in ss]      # gemeinsame Welt: eine Uhr
             for s in ss:
                 if d.get("tempo") in SIM_TEMPO:
                     s["tempo"] = d["tempo"]
@@ -49941,6 +50470,13 @@ def _sim_cfg_from(a: dict) -> dict:
            "gefuehle": a.get("gefuehle") if isinstance(a.get("gefuehle"), bool) or a.get("gefuehle") == "haelfte" else True,
            "charakter": a.get("charakter") or "neutral", "tempo": a.get("tempo") or "normal",
            "dauer_min": float(a.get("dauer_std") or 0) * 60, "befehle": b if isinstance(b, list) else [b] if b else []}
+    art = str(a.get("art") or "").lower()
+    cfg["art"] = "seite" if "seite" in art else "raum" if ("3" in art or "raum" in art or "höhe" in art) else "oben"
+    cfg["groesse"] = _sim_n(a.get("groesse"))
+    ja = lambda v: v is True or str(v).lower() in ("1", "true", "ja", "an", "mit")   # noqa: E731
+    cfg["spielwerte"] = ja(a.get("spielwerte")) or ja(a.get("gefahren"))
+    cfg["gefahren"] = cfg["spielwerte"] and (a.get("gefahren") is None or ja(a.get("gefahren")))
+    cfg["gemeinsam"] = ja(a.get("gemeinsam"))
     if a.get("vorlage") in SIM_VORLAGEN:
         v = SIM_VORLAGEN[a["vorlage"]]
         cfg["befehle"] = cfg["befehle"] or ([v["befehl"]] if v["befehl"] else [])
@@ -49953,13 +50489,18 @@ def _sim_cfg_from(a: dict) -> dict:
 
 @_tool("sim_starten", "Simulationen: kleine abgeschlossene KIs in einer eigenen Welt starten (zum Beobachten, z. B. wann einer KI ohne Aufgabe langweilig wird). "
        "anzahl 1–32, befehl (leer = keine Aufgabe), welt zimmer|werkstatt|garten, gehirn ki|regeln, gefuehle true|false|haelfte, "
-       "charakter neutral|neugierig|faul|ordentlich|verspielt|gruebler|gemischt, tempo echtzeit|langsam|normal|schnell|sehr_schnell|max, dauer_std (0 = unbegrenzt), "
+       "charakter neutral|neugierig|faul|ordentlich|verspielt|gruebler|kaempferisch|gemischt, art oben|seite|raum, groesse (Blöcke), spielwerte, gefahren, gemeinsam, tempo echtzeit|langsam|normal|schnell|sehr_schnell|max, dauer_std (0 = unbegrenzt), "
        "vorlage langeweile|eine_aufgabe|spaeter|vergleich|mit_ohne_gefuehle",
-       {"anzahl": ("ganz", False, "1–12"), "befehl": ("text", False, "leer = keine Aufgabe"), "welt": ("text", False, ""), "gehirn": ("text", False, ""),
+       {"anzahl": ("ganz", False, "1–32"), "befehl": ("text", False, "leer = keine Aufgabe"), "welt": ("text", False, ""), "gehirn": ("text", False, ""),
         "gefuehle": ("text", False, ""), "charakter": ("text", False, ""), "tempo": ("text", False, ""), "dauer_std": ("zahl", False, ""),
         "vorlage": ("text", False, ""), "name": ("text", False, "Name des Versuchs"),
         "dinge": ("text", False, "eigene Welt: was drin ist, z. B. „Bett, Hund, Fernseher“ (mit welt=zimmer usw. zusätzlich)"),
-        "modell": ("text", False, "eigenes Ollama-Modell, z. B. llama3.2:3b (fehlt es, lädt Jarvis es)")}, "normal", group=_SIMG)
+        "modell": ("text", False, "eigenes Ollama-Modell, z. B. llama3.2:3b (fehlt es, lädt Jarvis es)"),
+        "art": ("text", False, "oben (2D von oben, Standard) | seite (2D von der Seite) | raum (3D mit Höhe)"),
+        "groesse": ("ganz", False, "Weltgröße in Blöcken, Standard 32 (in 3D auch die Höhe)"),
+        "spielwerte": ("text", False, "ja = Hunger, Leben, Verteidigung wie in Rollenspielen"),
+        "gefahren": ("text", False, "ja/nein: zufällige Gefahren (wildes Tier, Feuer, Unwetter), nur mit Spielwerten"),
+        "gemeinsam": ("text", False, "ja = alle in einer gemeinsamen Welt (sehen sich, reden, dürfen sich angreifen)")}, "normal", group=_SIMG)
 async def _t_sim_starten(a, ctx):
     try:
         g = a.get("gefuehle")
@@ -49969,7 +50510,10 @@ async def _t_sim_starten(a, ctx):
     except RuntimeError as exc:
         return {"fehler": str(exc)}
     b = _sim_cfg_from(a)["befehle"]
-    return {"meldung": f"{len(ss)} Simulation{'en laufen' if len(ss) != 1 else ' läuft'} ({_sim_world(ss[0])['name']}, "
+    c0 = _sim_cfg_from(a)
+    extra = [SIM_ARTEN[ss[0]["art"]], f"{_sim_world(ss[0])['w']} Blöcke"] + (["mit Spielwerten" + (" und Gefahren" if ss[0]["gefahren"] else "")] if ss[0]["spielwerte"] else []) + \
+        (["alle in einer Welt"] if c0.get("gemeinsam") and len(ss) > 1 else [])
+    return {"meldung": f"{len(ss)} Simulation{'en laufen' if len(ss) != 1 else ' läuft'} ({_sim_world(ss[0])['name']}, {', '.join(extra)}, "
                        f"{'Befehl: ' + b[0] if b else 'ohne Aufgabe'}). Ich zeige sie in der Monitorwand.",
             "_client": {"sim": {"wand": True, "versuch": ss[0]["versuch"]}}}
 
@@ -50102,7 +50646,9 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
         for w in SIM_WELTEN:
             if w in low or (w == "garten" and "draußen" in low):
                 a["welt"] = w
-        wm = _re.search(r"\b(?:welt|raum|zimmer|garten|werkstatt)\s+mit\s+(.+?)(?=\s+(?:und\s+)?(?:mit\s+)?(?:dem\s+)?(?:befehl|modell|ohne|charakter)\b|[.!]?\s*$)", t, _re.I)
+        wm = _re.search(r"\b(?:welt|raum|zimmer|garten|werkstatt)\s+mit\s+(.+?)(?=\s+(?:und\s+)?(?:mit\s+|in\s+|von\s+)?(?:dem\s+|der\s+)?(?:befehl|modell|ohne|charakter|spielwert\w*|gefahr\w*|hunger|größe|groesse|\d+\s*(?:x|blöcke|bloecke)|seite|3\s?d|gemeinsam\w*|zusammen)\b|[.!,]?\s*$)", t, _re.I)
+        if wm and _re.match(r"(spielwert|gefahr|hunger|leben|modell|befehl|größe|groesse|\d+\s*(x|blöcke))", wm.group(1).strip(), _re.I):
+            wm = None
         if wm:
             a["dinge"] = wm.group(1).strip()
             if not a.get("welt") or _re.search(r"\b(welt|raum)\s+mit", t, _re.I):
@@ -50119,8 +50665,23 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
         if "charakter" in low and _re.search(r"verschieden|gemischt|unterschiedlich", low):
             a["charakter"] = "gemischt"
         for k in SIM_CHARAKTER:
-            if k in low:
+            if k in low or (k == "kaempferisch" and "kämpferisch" in low):
                 a["charakter"] = k
+        if _re.search(r"von der seite|seitenansicht|seitlich|seiten-?welt", low):
+            a["art"] = "seite"
+        elif _re.search(r"\b3\s?d\b|dreidimensional|mit höhe|mit hoehe|räumlich", low):
+            a["art"] = "raum"
+        gm = _re.search(r"(\d{2,3})\s*(?:x\s*\d{2,3}\s*)?(?:x\s*\d{2,3}\s*)?(?:blöcke|bloecke|blöcken|felder)|größe\s*(\d{2,3})|groesse\s*(\d{2,3})|\b(\d{2,3})\s*x\s*\d{2,3}", low)
+        if gm:
+            a["groesse"] = int(next(g for g in gm.groups() if g))
+        if _re.search(r"spielwert|hunger|lebens?(?:punkte|wert)|\bleben\b|rpg|rollenspiel|verteidigung|kämpf|kampf", low):
+            a["spielwerte"] = "ja"
+        if _re.search(r"ohne\s+gefahr", low):
+            a["gefahren"] = "nein"
+        elif "gefahr" in low:
+            a["gefahren"] = a["spielwerte"] = "ja"
+        if _re.search(r"gemeinsam|zusammen|gleiche[nrm]?\s+welt|dieselbe\s+welt|derselben\s+welt|selben\s+welt", low):
+            a["gemeinsam"] = "ja"
         if "zeitraffer" in low or "schnell" in low:
             a["tempo"] = "sehr_schnell" if "sehr" in low else "schnell"
         if "echtzeit" in low:
