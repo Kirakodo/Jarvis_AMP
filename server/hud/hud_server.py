@@ -49275,6 +49275,7 @@ SIM_AKT = {
     "anschauen": ("selbst", -1, -12, ("schau", "anseh", "betracht", "guck"), "schaut sich an"),
     "eigene": ("selbst", -3, -15, (), "macht etwas Eigenes"),
     "klettern": ("selbst", -6, -20, ("kletter", "steig", "hinauf"), "klettert"),
+    "schwimmen": ("selbst", -8, -24, ("schwimm", "bade", "plansch", "tauch"), "schwimmt"),
     # Mit anderen in einer gemeinsamen Welt und mit Spielwerten (Hunger, Leben, Verteidigung)
     "reden": ("selbst", -1, -18, ("red", "sprich", "unterhalt", "begrüß", "frag"), "redet"),
     "angreifen": ("kampf", -8, -20, ("angreif", "greif", "kämpf", "schlag", "attack", "hau"), "greift an"),
@@ -49665,9 +49666,12 @@ def _sim_top(d: dict) -> float:
     return float(d.get("z") or 0) + float(d.get("hoehe") or 0)
 
 
-def _sim_level(W: dict, z: float) -> dict:
-    """2D von der Seite: Ebene zu einer Höhe."""
-    return min(W.get("ebenen") or [{"z": 0, "x0": 0, "x1": W["w"]}], key=lambda e: abs(e["z"] - z))
+def _sim_level(W: dict, z: float, x: float | None = None) -> dict:
+    """2D von der Seite: Ebene zu einer Höhe (bei mehreren auf gleicher Höhe die, über der x liegt)."""
+    def d(e):
+        out = 0.0 if x is None else max(0.0, e["x0"] - x, x - e["x1"])
+        return abs(e["z"] - z) * 100 + out
+    return min(W.get("ebenen") or [{"z": 0, "x0": 0, "x1": W["w"]}], key=d)
 
 
 def _sim_spot(s: dict, d: dict | None, rnd=None) -> list:
@@ -49683,11 +49687,18 @@ def _sim_spot(s: dict, d: dict | None, rnd=None) -> list:
             return [d["x"] + .5, 2, _sim_top(d)]
         if d.get("plattform"):
             return [round(d["x"] + d["b"] / 2, 1), 2, _sim_top(d)]
-        e = _sim_level(W, d.get("z") or 0)
+        if d.get("wasser"):
+            e = _sim_level(W, d.get("z") or 0, d["x"] - 1) if d["x"] > 0 else _sim_level(W, d.get("z") or 0, d["x"] + d["b"])
+            return [round(min(e["x1"] - .3, max(e["x0"] + .3, d["x"] - .6 if d["x"] > 0 else d["x"] + d["b"] + .6)), 1), 2, e["z"]]
+        e = _sim_level(W, d.get("z") or 0, d["x"] + d["b"] / 2)
         x = d["x"] - .8 if d["x"] - .8 >= e["x0"] + .3 else d["x"] + d["b"] + .8
         return [round(min(e["x1"] - .3, max(e["x0"] + .3, x)), 1), 2, d.get("z") or 0]
     if not d:
-        return [round(R.uniform(3, W["w"] - 3), 1), round(R.uniform(3, W["h"] - 3), 1), 0]
+        fx, fy = _sim_free_cell(W, R.uniform(3, W["w"] - 3), R.uniform(3, W["h"] - 3))
+        return [round(fx, 1), round(fy, 1), 0]
+    if d.get("wasser"):      # am Ufer stehen
+        fx, fy = _sim_free_cell(W, d["x"] + d["b"] / 2, d["y"] + d["t"] / 2)
+        return [round(fx, 1), round(fy, 1), 0]
     if d.get("plattform") or d.get("turm"):
         return [round(d["x"] + d["b"] / 2, 1), round(d["y"] + d["t"] / 2, 1), _sim_top(d)]
     z = float(d.get("z") or 0)
@@ -49700,28 +49711,80 @@ def _sim_spot(s: dict, d: dict | None, rnd=None) -> list:
     dx, dy = cx - x, cy - y
     L = max(0.01, (dx * dx + dy * dy) ** 0.5)
     r = max(d["b"], d["t"]) / 2 + 0.8
-    return [round(min(W["w"] - 0.5, max(0.5, x + dx / L * r)), 1), round(min(W["h"] - 0.5, max(0.5, y + dy / L * r)), 1), z]
+    px, py = min(W["w"] - 0.5, max(0.5, x + dx / L * r)), min(W["h"] - 0.5, max(0.5, y + dy / L * r))
+    if z == 0:
+        px, py = _sim_free_cell(W, px, py)
+    return [round(px, 1), round(py, 1), z]
 
 
 def _sim_route(W: dict, p0: list, p1: list) -> list:
     """Weg von p0 nach p1 als Punkte (über Leitern, Treppe oder den Kletterturm, wenn sich die Höhe ändert)."""
     p0 = [float(p0[0]), float(p0[1]), float(p0[2]) if len(p0) > 2 else 0.0]
     p1 = [float(p1[0]), float(p1[1]), float(p1[2]) if len(p1) > 2 else 0.0]
+    art = W.get("art") or "oben"
+    if art == "seite":
+        return _sim_route_seite(W, p0, p1)
+    pts = _sim_route_hoehe(W, p0, p1)
+    if not _sim_blocked(W):
+        return pts
+    out = [pts[0]]
+    for a, b in zip(pts, pts[1:]):     # auf dem Boden um Wände und Wasser herum
+        out += _sim_astar(W, a, b)[1:] if abs(a[2]) < .01 and abs(b[2]) < .01 else [b]
+    return out
+
+
+def _sim_route_seite(W: dict, p0: list, p1: list) -> list:
+    """Von der Seite: über Leitern von Ebene zu Ebene (kürzeste Folge von Leitern)."""
+    eb = W.get("ebenen") or [{"z": 0, "x0": 0, "x1": W["w"]}]
+    a, b = _sim_level(W, p0[2], p0[0]), _sim_level(W, p1[2], p1[0])
+    if a is b or (a["z"] == b["z"] and a["x0"] == b["x0"]):
+        return [p0, p1]
+    ia, ib = eb.index(a), eb.index(b)
+
+    def on(e, x, z):
+        return abs(e["z"] - z) < .01 and e["x0"] - .01 <= x <= e["x1"] + .01
+    kanten: dict = {}
+    for L in W.get("leitern") or []:
+        lx = L["x"] + .5
+        unten = [i for i, e in enumerate(eb) if on(e, lx, L["z0"])]
+        oben = [i for i, e in enumerate(eb) if on(e, lx, L["z1"])]
+        for u in unten:
+            for o in oben:
+                kanten.setdefault(u, []).append((o, lx, L["z0"], L["z1"]))
+                kanten.setdefault(o, []).append((u, lx, L["z1"], L["z0"]))
+    for i, e in enumerate(eb):       # kleine Lücke auf gleicher Höhe: hinüberspringen
+        for j, f in enumerate(eb):
+            if i != j and abs(e["z"] - f["z"]) < .01 and 0 <= f["x0"] - e["x1"] <= 3:
+                kanten.setdefault(i, []).append((j, e["x1"] - .5, e["z"], f["z"]))
+                kanten.setdefault(j, []).append((i, f["x0"] + .5, f["z"], e["z"]))
+    prev = {ia: None}
+    q = [ia]
+    while q:
+        c = q.pop(0)
+        if c == ib:
+            break
+        for (o, lx, z0, z1) in kanten.get(c, []):
+            if o not in prev:
+                prev[o] = (c, lx, z0, z1)
+                q.append(o)
+    if ib not in prev:      # kein Weg über Leitern: direkt (wie früher)
+        return [p0, [p0[0], 2, p0[2]], [p1[0], 2, p1[2]], p1] if abs(p0[2] - p1[2]) > .01 else [p0, p1]
+    steps = []
+    c = ib
+    while prev[c]:
+        pc, lx, z0, z1 = prev[c]
+        steps.append((lx, z0, z1))
+        c = pc
+    pts = [p0]
+    for lx, z0, z1 in reversed(steps):
+        pts += [[lx, 2, z0], [lx, 2, z1]]
+    return pts + [p1]
+
+
+def _sim_route_hoehe(W: dict, p0: list, p1: list) -> list:
     if abs(p0[2] - p1[2]) < .01:
         return [p0, p1]
-    art = W.get("art") or "oben"
     pts = [p0]
-    if art == "seite":
-        lv = sorted(e["z"] for e in W.get("ebenen") or [{"z": 0}])
-        cur = _sim_level(W, p0[2])["z"]
-        ziel = _sim_level(W, p1[2])["z"]
-        while abs(cur - ziel) > .01:
-            nxt = next((z for z in lv if z > cur), ziel) if ziel > cur else max((z for z in lv if z < cur), default=ziel)
-            L = next((L for L in W.get("leitern") or [] if {L["z0"], L["z1"]} == {cur, nxt}), None)
-            lx = (L["x"] + .5) if L else pts[-1][0]
-            pts += [[lx, 2, cur], [lx, 2, nxt]]
-            cur = nxt
-        return pts + [p1]
 
     def down(p):    # von einer Höhe zum Boden
         out = []
@@ -49746,6 +49809,589 @@ def _sim_len(pts: list) -> float:
     return sum(sum((a[i] - b[i]) ** 2 for i in range(3)) ** .5 for a, b in zip(pts, pts[1:]))
 
 
+# --- Welt-Designer (Sven, 13.12.): eigene Welten für die Simulationen, selbst bauen (Block-Editor) oder von Jarvis bauen lassen ---
+# Eine gespeicherte Welt ist eine normale Sim-Welt (name, art, w, h, dinge …) plus "bloecke": [[x, y, typ, höhe], …].
+#  - von oben / 3D: x, y = Feld. Wand und Wasser sind Hindernisse (die KI geht außen herum), Böden (Gras, Holz …) nur Farbe.
+#    In 3D hat eine Wand eine Höhe (Blöcke).
+#  - von der Seite: x = Spalte, y = Höhe (0 = unten). Feste Blöcke (Wand/Stein/Erde/Gras/Holz/Sand) tragen: oben drauf kann man
+#    stehen. Leiter-Blöcke verbinden Ebenen. Wasser ist nur Wasser.
+# Gespeichert in data/sims/welten/<id>.json, alte Stände in <id>.verlauf.jsonl. Nichts wird endgültig gelöscht (Archiv).
+SIM_WELT_DIR = SIM_DIR / "welten"
+SIM_BLOECKE = {   # typ: (Name, Farbe, Hindernis von oben, trägt von der Seite)
+    "wand": ("Wand", "#8fb4d9", True, True), "wasser": ("Wasser", "#3fa9f5", True, False), "gras": ("Gras", "#4caf50", False, True),
+    "erde": ("Erde", "#8d6e63", False, True), "stein": ("Stein", "#9e9e9e", False, True), "holz": ("Holzboden", "#b08350", False, True),
+    "sand": ("Sand", "#e0c068", False, True), "weg": ("Weg", "#cfd8dc", False, True), "leiter": ("Leiter", "#b0bec5", False, False),
+}
+SIM_DING_SPEZIAL = {   # besondere Dinge im Designer (3D: Höhe begehbar)
+    "empore": {"n": "Empore", "b": 6, "t": 4, "hoehe": 4, "farbe": "#5c6b7a", "akt": ["hinausschauen", "ausruhen", "nachdenken"], "plattform": True},
+    "treppe": {"n": "Treppe", "b": 2, "t": 4, "hoehe": 4, "farbe": "#78909c", "akt": [], "treppe": True},
+    "kletterturm": {"n": "Kletterturm", "b": 2, "t": 2, "hoehe": 8, "farbe": "#ffb74d", "akt": ["klettern", "hinausschauen"], "turm": True},
+}
+_sim_blk_cache: dict = {}
+
+
+def _sim_wid() -> str:
+    return "w" + _secrets.token_hex(4)
+
+
+def _sim_welt_path(wid: str) -> Path:
+    if not _re.fullmatch(r"w[0-9a-f]{6,12}", str(wid or "")):
+        raise RuntimeError("Unbekannte Welt.")
+    return SIM_WELT_DIR / f"{wid}.json"
+
+
+def _sim_clean_ding(d: dict, i: int, used: set, W: dict) -> dict | None:
+    if not isinstance(d, dict):
+        return None
+    n = str(d.get("n") or d.get("name") or "").strip()[:30]
+    if not n:
+        return None
+    sp = SIM_DING_SPEZIAL.get(str(d.get("spezial") or "").lower()) or (SIM_DING_SPEZIAL["empore"] if d.get("plattform") else SIM_DING_SPEZIAL["treppe"]
+                                                                     if d.get("treppe") else SIM_DING_SPEZIAL["kletterturm"] if d.get("turm") else None)
+    base = _sim_ding(n, i, set())
+    did = _re.sub(r"[^a-z0-9_]+", "_", str(d.get("id") or base["id"]).lower())[:24] or f"ding{i}"
+    while did in used:
+        did += "_2"
+    used.add(did)
+
+    def num(k, lo, hi, dflt):
+        try:
+            return max(lo, min(hi, float(d.get(k)) if d.get(k) is not None else dflt))
+        except (TypeError, ValueError):
+            return dflt
+    w, h = W["w"], W["h"]
+    out = {"id": did, "n": n[:1].upper() + n[1:], "b": int(num("b", 1, w, (sp or base)["b"])), "t": int(num("t", 1, h, (sp or base)["t"])),
+           "hoehe": round(num("hoehe", .05, max(8, W.get("hoch") or h), (sp or base)["hoehe"]), 2),
+           "farbe": d.get("farbe") if _re.fullmatch(r"#[0-9a-fA-F]{6}", str(d.get("farbe") or "")) else (sp or base)["farbe"],
+           "akt": [a for a in (d.get("akt") if isinstance(d.get("akt"), list) else (sp or base)["akt"]) if a in SIM_AKT][:8], "z": round(num("z", 0, max(w, h), 0), 2)}
+    if d.get("x") is not None and d.get("y") is not None:
+        out["x"], out["y"] = int(num("x", 0, w - 1, 0)), int(num("y", 0, h - 1, 0))
+        out["b"], out["t"] = min(out["b"], w - out["x"]), min(out["t"], h - out["y"])
+    for k in ("plattform", "treppe", "turm"):
+        if d.get(k) or (sp and sp.get(k)):
+            out[k] = True
+    return out
+
+
+def sim_welt_clean(d: dict) -> dict:
+    """Welt aus dem Designer/der KI prüfen und in Grenzen bringen."""
+    art = d.get("art") if d.get("art") in SIM_ARTEN else "oben"
+    n = _sim_n(d.get("w") or d.get("groesse"))
+    W = {"id": d.get("id") if _re.fullmatch(r"w[0-9a-f]{6,12}", str(d.get("id") or "")) else _sim_wid(),
+         "name": str(d.get("name") or "Meine Welt").strip()[:40], "beschreibung": str(d.get("beschreibung") or "").strip()[:400],
+         "art": art, "w": n, "h": n, "boden": d.get("boden") if _re.fullmatch(r"#[0-9a-fA-F]{6}", str(d.get("boden") or "")) else "#2b3542",
+         "wand": "#3d4b5e", "dinge": [], "bloecke": [], "eigen": True, "designer": True}
+    if art == "raum":
+        W["hoch"] = n
+    if art == "seite":
+        W["tief"] = 4
+    seen = {}
+    for b in (d.get("bloecke") or [])[:n * n]:
+        try:
+            x, y, typ = int(b[0]), int(b[1]), str(b[2])
+            hh = int(b[3]) if len(b) > 3 and b[3] is not None else 0
+        except (TypeError, ValueError, IndexError):
+            continue
+        if typ in SIM_BLOECKE and 0 <= x < n and 0 <= y < n:
+            seen[(x, y)] = [x, y, typ, max(1, min(n, hh or (3 if art == "raum" and typ == "wand" else 1)))]
+    W["bloecke"] = list(seen.values())
+    used: set = set()
+    for i, it in enumerate((d.get("dinge") or [])[:200]):
+        if isinstance(it, dict) and it.get("virtuell"):
+            continue
+        c = _sim_clean_ding(it, i, used, W)
+        if c:
+            W["dinge"].append(c)
+    _sim_place_free(W, [x for x in W["dinge"] if "x" not in x])
+    return W
+
+
+def _sim_blocked(W: dict) -> frozenset:
+    """Felder, die man von oben/in 3D nicht betreten kann (Wand, Wasser)."""
+    bl = W.get("bloecke") or []
+    if not bl or W.get("art") == "seite":
+        return frozenset()
+    key = (W.get("id") or W.get("name"), len(bl), _hashlib.sha1(_json.dumps(bl[:4000]).encode()).hexdigest()[:12])
+    if key not in _sim_blk_cache:
+        if len(_sim_blk_cache) > 64:
+            _sim_blk_cache.clear()
+        _sim_blk_cache[key] = frozenset((b[0], b[1]) for b in bl if SIM_BLOECKE.get(b[2], ("", "", False))[2])
+    return _sim_blk_cache[key]
+
+
+def _sim_free_cell(W: dict, x: float, y: float) -> tuple:
+    """Nächstes freies Feld (Mitte) zu x, y."""
+    B = _sim_blocked(W)
+    cx, cy = int(min(W["w"] - 1, max(0, x))), int(min(W["h"] - 1, max(0, y)))
+    if (cx, cy) not in B:
+        return x, y
+    for r in range(1, max(W["w"], W["h"])):
+        best = None
+        for dx in range(-r, r + 1):
+            for dy in (-r, r) if abs(dx) != r else range(-r, r + 1):
+                q = (cx + dx, cy + dy)
+                if 0 <= q[0] < W["w"] and 0 <= q[1] < W["h"] and q not in B:
+                    dd = (q[0] + .5 - x) ** 2 + (q[1] + .5 - y) ** 2
+                    if best is None or dd < best[0]:
+                        best = (dd, q)
+        if best:
+            return best[1][0] + .5, best[1][1] + .5
+    return x, y
+
+
+def _sim_astar(W: dict, a: list, b: list) -> list:
+    """Weg um Wände und Wasser herum (8 Richtungen), danach geglättet. Ohne Weg: gerade Linie."""
+    B = _sim_blocked(W)
+    if not B:
+        return [a, b]
+    w, h = W["w"], W["h"]
+    s = (int(min(w - 1, max(0, a[0]))), int(min(h - 1, max(0, a[1]))))
+    g = (int(min(w - 1, max(0, b[0]))), int(min(h - 1, max(0, b[1]))))
+    if s == g:
+        return [a, b]
+
+    def clear(p, q):     # Sichtlinie ohne Hindernis (für die Glättung)
+        n = int(max(abs(q[0] - p[0]), abs(q[1] - p[1])) * 3) + 1
+        return all((int(p[0] + (q[0] - p[0]) * i / n), int(p[1] + (q[1] - p[1]) * i / n)) not in B for i in range(n + 1))
+    if clear(a, b):
+        return [a, b]
+    import heapq as _hq
+    openl = [(0.0, s)]
+    came = {s: None}
+    cost = {s: 0.0}
+    found = False
+    while openl:
+        _, c = _hq.heappop(openl)
+        if c == g:
+            found = True
+            break
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            q = (c[0] + dx, c[1] + dy)
+            if not (0 <= q[0] < w and 0 <= q[1] < h) or (q in B and q != g):
+                continue
+            if dx and dy and ((c[0] + dx, c[1]) in B or (c[0], c[1] + dy) in B):
+                continue
+            nc = cost[c] + (1.414 if dx and dy else 1.0)
+            if nc < cost.get(q, 1e9):
+                cost[q], came[q] = nc, c
+                _hq.heappush(openl, (nc + ((q[0] - g[0]) ** 2 + (q[1] - g[1]) ** 2) ** .5, q))
+    if not found:
+        return [a, b]
+    cells = []
+    c = g
+    while c:
+        cells.append(c)
+        c = came[c]
+    pts = [a] + [[c[0] + .5, c[1] + .5, a[2]] for c in reversed(cells[1:-1])] + [b]
+    out = [pts[0]]
+    i = 0
+    while i < len(pts) - 1:
+        j = len(pts) - 1
+        while j > i + 1 and not clear(pts[i], pts[j]):
+            j -= 1
+        out.append(pts[j])
+        i = j
+    return [[round(p[0], 2), round(p[1], 2), p[2]] for p in out]
+
+
+def _sim_place_free(W: dict, items: list) -> None:
+    """Dinge ohne Platz frei aufstellen (nicht auf Wand/Wasser, nicht übereinander)."""
+    rnd = _random.Random(len(W["dinge"]) * 7 + W["w"])
+    B = _sim_blocked(W)
+    side = W.get("art") == "seite"
+    if side:
+        _sim_seite_prepare(W)
+    for d in items:
+        for k in range(800):
+            b, t = d["b"], d["t"]
+            if side:
+                e = rnd.choice(W.get("ebenen") or [{"z": 0, "x0": 0, "x1": W["w"]}])
+                if e["x1"] - e["x0"] < b:
+                    continue
+                x = rnd.randint(e["x0"], e["x1"] - b)
+                if all(o is d or "x" not in o or (o.get("z") or 0) != e["z"] or x + b <= o["x"] or o["x"] + o["b"] <= x for o in W["dinge"]):
+                    d.update({"x": x, "y": 1, "t": 2, "z": e["z"]})
+                    break
+                continue
+            x, y = rnd.randint(0, max(0, W["w"] - b)), rnd.randint(0, max(0, W["h"] - t))
+            if any((x + i, y + j) in B for i in range(b) for j in range(t)):
+                continue
+            if all(o is d or "x" not in o or x + b + 1 <= o["x"] or o["x"] + o["b"] + 1 <= x or y + t + 1 <= o["y"] or o["y"] + o["t"] + 1 <= y for o in W["dinge"]):
+                d.update({"x": x, "y": y})
+                break
+        if "x" not in d:
+            d.update({"x": rnd.randint(0, W["w"] - 1), "y": rnd.randint(0, W["h"] - 1) if not side else 1})
+
+
+def _sim_seite_prepare(W: dict) -> None:
+    """Seiten-Welt aus Blöcken: Ebenen = Oberseiten fester Blöcke (und der Boden), Leitern = senkrechte Leiter-Blöcke."""
+    n = W["w"]
+    solid = {(b[0], b[1]) for b in W.get("bloecke") or [] if SIM_BLOECKE.get(b[2], ("", "", False, False))[3]}
+    lad = sorted((b[0], b[1]) for b in W.get("bloecke") or [] if b[2] == "leiter")
+    lset = set(lad)
+    solid |= {(x, z) for x, z in lad if (x, z + 1) not in lset}     # oben auf der Leiter kann man aussteigen
+    solid_or_water = solid | {(b[0], b[1]) for b in W.get("bloecke") or [] if b[2] == "wasser"}
+    eb = []
+    for z in range(0, n + 1):            # Ebene auf Höhe z: Feld (x, z) frei, darunter fest (z = 0: der Boden)
+        x = 0
+        while x < n:
+            if (x, z) not in solid_or_water and (z == 0 or (x, z - 1) in solid):
+                x0 = x
+                while x < n and (x, z) not in solid_or_water and (z == 0 or (x, z - 1) in solid):
+                    x += 1
+                eb.append({"z": z, "x0": x0, "x1": x})
+            else:
+                x += 1
+    W["ebenen"] = eb or [{"z": 0, "x0": 0, "x1": n}]
+    W["leitern"] = []
+    W["dinge"] = [d for d in W["dinge"] if not d.get("_auto")]
+    cols: dict = {}
+    for x, z in lad:
+        cols.setdefault(x, []).append(z)
+    i = 0
+    for x, zs in cols.items():
+        zs.sort()
+        start = prev = zs[0]
+        for z in zs[1:] + [None]:
+            if z is not None and z == prev + 1:
+                prev = z
+                continue
+            i += 1
+            W["leitern"].append({"x": x, "z0": start, "z1": prev + 1})
+            W["dinge"].append({"id": f"leiter{i}", "n": f"Leiter {i}", "x": x, "y": 0, "b": 1, "t": 1, "z": start, "hoehe": prev + 1 - start,
+                               "farbe": "#b0bec5", "akt": ["klettern"], "leiter": True, "_auto": True})
+            if z is not None:
+                start = prev = z
+
+
+def _sim_wasser_dinge(W: dict) -> None:
+    """Wasserflächen werden für die KI zu Dingen (See: schwimmen, trinken, hinausschauen)."""
+    W["dinge"] = [d for d in W["dinge"] if not d.get("virtuell")]
+    cells = {(b[0], b[1]) for b in W.get("bloecke") or [] if b[2] == "wasser"}
+    k = 0
+    while cells and k < 4:
+        st = [cells.pop()]
+        comp = set(st)
+        while st:
+            c = st.pop()
+            for q in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+                if q in cells:
+                    cells.discard(q)
+                    comp.add(q)
+                    st.append(q)
+        if len(comp) < 3:
+            continue
+        k += 1
+        xs, ys = [c[0] for c in comp], [c[1] for c in comp]
+        nm = "Meer" if len(comp) > W["w"] * W["h"] * .25 else "See" if len(comp) > 12 else "Teich"
+        W["dinge"].append({"id": f"wasser{k}", "n": nm if k == 1 else f"{nm} {k}", "x": min(xs), "y": min(ys), "b": max(xs) - min(xs) + 1, "t": max(ys) - min(ys) + 1,
+                           "z": 0 if W.get("art") != "seite" else min(ys), "hoehe": .05, "farbe": "#3fa9f5",
+                           "akt": ["schwimmen", "trinken", "hinausschauen"], "wasser": True, "virtuell": True})
+
+
+def sim_welt_prepare(W: dict) -> dict:
+    """Gespeicherte Welt für eine Simulation fertig machen (Ebenen/Leitern, Wasser als Ding)."""
+    W = _json.loads(_json.dumps(W))
+    W["eigen"] = True
+    if W.get("art") == "seite":
+        _sim_seite_prepare(W)
+    _sim_wasser_dinge(W)
+    return W
+
+
+def sim_welten_list(archiv: bool = False) -> list[dict]:
+    out = []
+    if SIM_WELT_DIR.exists():
+        for p in SIM_WELT_DIR.glob("w*.json"):
+            try:
+                W = _json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if bool(W.get("archiv")) == archiv:
+                out.append(W)
+    return sorted(out, key=lambda W: -(W.get("geaendert") or 0))
+
+
+def sim_welt_get(wid: str) -> dict:
+    p = _sim_welt_path(wid)
+    if not p.exists():
+        raise RuntimeError("Diese Welt gibt es nicht.")
+    return _json.loads(p.read_text(encoding="utf-8"))
+
+
+def sim_welt_find(q: str) -> dict | None:
+    q = str(q or "").strip().lower().removeprefix("w:").strip(" „“\"")
+    if not q:
+        return None
+    ws = sim_welten_list()
+    return (next((W for W in ws if W["id"] == q or W["name"].lower() == q), None)
+            or next((W for W in ws if q in W["name"].lower() or W["name"].lower() in q), None))
+
+
+def sim_welt_save(d: dict, quelle: str = "Designer") -> dict:
+    W = sim_welt_clean(d)
+    SIM_WELT_DIR.mkdir(parents=True, exist_ok=True)
+    p = SIM_WELT_DIR / f"{W['id']}.json"
+    neu = not p.exists()
+    if not neu:     # alten Stand behalten (nichts endgültig löschen)
+        try:
+            alt = p.read_text(encoding="utf-8")
+            with open(SIM_WELT_DIR / f"{W['id']}.verlauf.jsonl", "a", encoding="utf-8") as fh:
+                fh.write(alt.replace("\n", " ") + "\n")
+            W["erstellt"] = _json.loads(alt).get("erstellt") or time.time()
+        except (OSError, ValueError):
+            pass
+    W.setdefault("erstellt", time.time())
+    W["geaendert"], W["quelle"] = time.time(), quelle
+    p.write_text(_json.dumps(W, ensure_ascii=False), encoding="utf-8")
+    if neu:
+        try:   # alles, was Jarvis lernt, gehört ins Gehirn
+            n_dinge = ", ".join(x["n"] for x in W["dinge"][:8])
+            fact_add(f"Sven hat eine Simulationswelt „{W['name']}“ ({SIM_ARTEN[W['art']]}, {W['w']} Blöcke"
+                     + (f", {W['beschreibung'][:120]}" if W["beschreibung"] else "") + (f"; mit {n_dinge}" if n_dinge else "") + ").",
+                     "vorliebe", "Simulation", f"simwelt:{W['id']}", "ok", unique_ref=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Simulationswelt ins Gedächtnis: {exc}", flush=True)
+    return W
+
+
+def sim_welt_archiv(wid: str, an: bool = True) -> dict:
+    W = sim_welt_get(wid)
+    W["archiv"] = bool(an)
+    W["geaendert"] = time.time()
+    _sim_welt_path(wid).write_text(_json.dumps(W, ensure_ascii=False), encoding="utf-8")
+    return W
+
+
+def sim_welt_info(W: dict) -> dict:
+    zz: dict = {}
+    for b in W.get("bloecke") or []:
+        zz[b[2]] = zz.get(b[2], 0) + 1
+    return {"id": W["id"], "name": W["name"], "art": W["art"], "art_n": SIM_ARTEN[W["art"]], "w": W["w"], "beschreibung": W.get("beschreibung") or "",
+            "dinge": len(W.get("dinge") or []), "bloecke": zz, "geaendert": W.get("geaendert"), "quelle": W.get("quelle") or "", "archiv": bool(W.get("archiv"))}
+
+
+# --- Jarvis baut eine Welt aus einer Beschreibung ---
+_SIM_THEMEN = [   # Stichwort -> (Boden, Dinge)
+    (("bauernhof", "hof", "farm"), "gras", ["Scheune", "Traktor", "Kuh", "Huhn", "Heuballen", "Brunnen", "Gemüsebeet", "Zaun"]),
+    (("wald", "forst", "dschungel"), "gras", ["Baum", "Baum", "Baum", "Baum", "Pilz", "Baumstumpf", "Hütte", "Busch"]),
+    (("strand", "küste", "insel"), "sand", ["Liege", "Sonnenschirm", "Muschel", "Ball", "Palme", "Strandbar"]),
+    (("park", "wiese", "garten"), "gras", ["Bank", "Baum", "Blumenbeet", "Brunnen", "Spielplatz", "Teich"]),
+    (("büro", "buero", "office"), "holz", ["Schreibtisch", "Computer", "Kaffeemaschine", "Drucker", "Pflanze", "Besprechungstisch"]),
+    (("werkstatt", "garage", "labor"), "stein", ["Werkbank", "Werkzeug", "3D-Drucker", "Regal", "Lötstation"]),
+    (("schule", "klasse"), "holz", ["Tafel", "Pult", "Tisch", "Bücherregal", "Globus"]),
+    (("haus", "wohnung", "zimmer", "räume", "raeume"), "holz", ["Bett", "Sofa", "Küche", "Tisch", "Bücherregal", "Fernseher", "Pflanze"]),
+    (("burg", "schloss", "festung"), "stein", ["Thron", "Turm", "Tisch", "Fackel", "Truhe", "Brunnen"]),
+    (("spielplatz",), "sand", ["Rutsche", "Schaukel", "Sandkasten", "Klettergerüst", "Bank"]),
+    (("wüste", "wueste"), "sand", ["Kaktus", "Oase", "Zelt", "Stein"]),
+    (("stadt", "dorf"), "weg", ["Haus", "Laden", "Brunnen", "Bank", "Laterne", "Baum"]),
+]
+_SIM_WORTZAHL = {"zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10}
+
+
+def _sim_welt_auto(beschreibung: str, art: str, n: int, name: str = "") -> dict:
+    """Ohne KI: Welt aus Stichworten bauen (Räume mit Wänden und Türen, See/Fluss, Labyrinth, Wald …)."""
+    low = (beschreibung or "").lower()
+    rnd = _random.Random(_hashlib.sha1((low + art + str(n)).encode()).hexdigest())
+    thema = next((t for t in _SIM_THEMEN if any(k in low for k in t[0])), None)
+    boden = (next((k for k in ("gras", "sand", "holz", "stein", "erde") if k in low), None) or (thema[1] if thema else "stein"))
+    bl: dict = {}
+
+    def put(x, y, typ, h=1):
+        if 0 <= x < n and 0 <= y < n:
+            bl[(x, y)] = [x, y, typ, h]
+    wh = max(3, round(n / 8)) if art == "raum" else 1
+    dinge = []
+    m = _re.search(r"mit\s+(.+?)(?:[.!]|$)", beschreibung or "", _re.I)
+    if m:
+        dinge = [x for x in _sim_parse_dinge(_re.sub(r"\b(\d+|zwei|drei|vier|fünf|sechs)\s+(zimmern?|räumen?|raeumen?)\b|\b(einem?|einer)\s+(see|teich|fluss|bach|meer)\b|\b(see|teich|fluss|bach|meer|wänden|wand|mauern?|leitern?|wasser|ebenen?|plattformen?|türen?)\b", "", m.group(1), flags=_re.I))
+                 if len(x) > 2]
+    if thema and len(dinge) < 4:
+        dinge += [x for x in thema[2] if x.lower() not in " ".join(dinge).lower()][:max(0, 7 - len(dinge))]
+    if art == "seite":
+        for x in range(n):        # Boden: zwei Reihen Erde, oben Gras/Sand
+            put(x, 0, "erde")
+            put(x, 1, boden if boden in ("gras", "sand", "stein") else "gras")
+        lv, i = 2, 0
+        while lv + 7 < n - 3:     # Plattformen alle 7 Blöcke, abwechselnd links/rechts, Leiter dazu
+            lv += 7
+            i += 1
+            x0, x1 = (0, round(n * .65)) if i % 2 else (round(n * .35), n)
+            for x in range(x0, x1):
+                put(x, lv - 1, "stein" if "burg" in low or "höhle" in low else "holz")
+            lx = x1 - 3 if i % 2 else x0 + 2
+            for z in range(lv - 7, lv - 1):
+                if (lx, z) not in bl or bl[(lx, z)][2] == "leiter":
+                    put(lx, z, "leiter")
+            bl.pop((lx, lv - 1), None)
+            put(lx, lv - 1, "leiter")
+        if _re.search(r"see|teich|wasser|meer|fluss", low):
+            for x in range(round(n * .1), round(n * .3)):
+                put(x, 1, "wasser")
+    else:
+        for y in range(n):
+            for x in range(n):
+                if boden != "stein":
+                    put(x, y, boden)
+        if _re.search(r"meer|insel|strand|küste", low):
+            for y in range(n):
+                for x in range(n):
+                    d = ((x - n / 2) ** 2 + (y - n / 2) ** 2) ** .5
+                    if ("insel" in low and d > n * .38) or ("insel" not in low and y > n * .72 + rnd.random() * 1.5):
+                        put(x, y, "wasser")
+        elif _re.search(r"\bsee\b|teich|weiher", low):
+            cx, cy, rx, ry = n * .7, n * .3, n * .16, n * .11
+            for y in range(n):
+                for x in range(n):
+                    if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1:
+                        put(x, y, "wasser")
+        if _re.search(r"fluss|bach", low):
+            y0 = n * .55
+            for x in range(n):
+                yc = y0 + _math.sin(x / n * 6.28) * n * .08
+                for y in range(int(yc - 1), int(yc + 2)):
+                    if not (n * .45 < x < n * .55):        # Brücke in der Mitte
+                        put(x, y, "wasser")
+                    else:
+                        put(x, y, "weg")
+        if "labyrinth" in low or "irrgarten" in low:
+            c = 4                                          # Zellen 4 Blöcke groß, Wände dazwischen
+            cw = max(2, (n - 1) // c)
+            seen = {(0, 0)}
+            st = [(0, 0)]
+            walls = {(x, y) for x in range(cw * c + 1) for y in range(cw * c + 1) if x % c == 0 or y % c == 0}
+            while st:
+                cx, cy = st[-1]
+                nb = [(cx + dx, cy + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= cx + dx < cw and 0 <= cy + dy < cw and (cx + dx, cy + dy) not in seen]
+                if not nb:
+                    st.pop()
+                    continue
+                nx, ny = rnd.choice(nb)
+                for i in range(1, c):          # Wand dazwischen öffnen
+                    if nx != cx:
+                        walls.discard((max(cx, nx) * c, cy * c + i))
+                    else:
+                        walls.discard((cx * c + i, max(cy, ny) * c))
+                seen.add((nx, ny))
+                st.append((nx, ny))
+            for i in range(1, c):
+                walls.discard((0, i))
+                walls.discard((cw * c, (cw - 1) * c + i))
+            for x, y in walls:
+                put(x, y, "wand", wh)
+        rm = _re.search(r"(\d+|zwei|drei|vier|fünf|sechs|sieben|acht)\s+(?:zimmern?|räumen?|raeumen?)", low)
+        rooms = int(rm.group(1)) if rm and rm.group(1).isdigit() else _SIM_WORTZAHL.get(rm.group(1), 0) if rm else (4 if _re.search(r"\bhaus\b|wohnung", low) else 0)
+        if rooms and "labyrinth" not in low:
+            rooms = max(1, min(9, rooms))
+            cols = 1 if rooms == 1 else 2 if rooms <= 4 else 3
+            rows = -(-rooms // cols)
+            x0, y0, x1, y1 = 1, 1, n - 2, n - 2
+            for x in range(x0, x1 + 1):
+                put(x, y0, "wand", wh)
+                put(x, y1, "wand", wh)
+            for y in range(y0, y1 + 1):
+                put(x0, y, "wand", wh)
+                put(x1, y, "wand", wh)
+            for i in range(1, cols):
+                x = x0 + round((x1 - x0) * i / cols)
+                for y in range(y0, y1 + 1):
+                    put(x, y, "wand", wh)
+                for r in range(rows):      # Tür in jedem Raum
+                    yy = y0 + round((y1 - y0) * (r + .5) / rows)
+                    for d in (-1, 0, 1):
+                        bl.pop((x, yy + d), None)
+                        put(x, yy + d, "holz")
+            for r in range(1, rows):
+                y = y0 + round((y1 - y0) * r / rows)
+                for x in range(x0, x1 + 1):
+                    put(x, y, "wand", wh)
+                for c in range(cols):
+                    xx = x0 + round((x1 - x0) * (c + .5) / cols)
+                    for d in (-1, 0, 1):
+                        put(xx + d, y, "holz")
+            for d in (-1, 0, 1):          # Haustür
+                put(round(n / 2) + d, y1, "weg")
+        if "wald" in low or "dschungel" in low:
+            dinge += ["Baum"] * max(0, round(n / 3) - dinge.count("Baum"))
+    W = {"name": name or (beschreibung or "Neue Welt").strip()[:40], "beschreibung": beschreibung, "art": art, "w": n,
+         "boden": {"gras": "#1f3a24", "sand": "#4a3f22", "holz": "#3a2e22", "erde": "#3a2c24", "weg": "#33393e"}.get(boden, "#2b3542"),
+         "bloecke": list(bl.values()), "dinge": [{"n": x} for x in dinge[:40]]}
+    if art == "raum" and n >= 16 and not _re.search(r"ohne\s+(empore|turm|höhe)", low) and _re.search(r"empore|turm|höhe|treppe|klettern", low):
+        W["dinge"] += [dict(SIM_DING_SPEZIAL["empore"], x=n - 8, y=n - 6), dict(SIM_DING_SPEZIAL["treppe"], x=n - 10, y=n - 6),
+                       dict(SIM_DING_SPEZIAL["kletterturm"], x=3, y=n - 5)]
+    return W
+
+
+async def sim_welt_bauen(beschreibung: str, art: str = "oben", n=None, name: str = "", basis: str = "", dev: str = "") -> dict:
+    """Jarvis baut eine Welt: erst mit der KI (Bereiche + Dinge als JSON), sonst aus Stichworten. Ändern: basis = Welt-ID."""
+    alt = sim_welt_get(basis) if basis else None
+    art = (alt or {}).get("art") or (art if art in SIM_ARTEN else "oben")
+    n = (alt or {}).get("w") or _sim_n(n)
+    W = None
+    quelle = "Jarvis"
+    try:
+        sys_ = ("Du baust Welten für eine Simulation. Antworte nur mit JSON. Das Raster ist "
+                + (f"{n} Blöcke breit und {n} hoch, von der Seite gesehen (y = Höhe, 0 = unten; feste Blöcke tragen, auf ihnen kann man stehen; "
+                   "Leiter-Blöcke senkrecht übereinander verbinden Ebenen)" if art == "seite" else f"{n} × {n} Blöcke, von oben gesehen (x nach rechts, y nach unten)"
+                   + ("; 3D: Wände haben eine Höhe h" if art == "raum" else ""))
+                + ". Blocktypen: " + ", ".join(f"{k} ({v[0]})" for k, v in SIM_BLOECKE.items() if art == "seite" or k != "leiter")
+                + ". Wand und Wasser kann man nicht betreten. Format: {\"name\": \"…\", \"boden\": \"gras|holz|stein|sand|erde|weg\", "
+                "\"bereiche\": [{\"typ\": \"wand\", \"x\": 0, \"y\": 0, \"b\": 10, \"t\": 1, \"h\": 3}], "
+                "\"dinge\": [{\"n\": \"Bett\", \"x\": 2, \"y\": 3, \"b\": 3, \"t\": 2, \"hoehe\": 0.6, \"akt\": [\"schlafen\"]}]}. "
+                "Bereiche sind Rechtecke (Wände meist 1 Block dick, Türen als Lücken). Mögliche akt: " + ", ".join(k for k in SIM_AKT if k not in SIM_KAMPF and k != "eigene")
+                + ". Höchstens 30 Dinge, alles innerhalb des Rasters.")
+        user = (f"Bisherige Welt „{alt['name']}“: Dinge {', '.join(d['n'] + f' bei {d['x']},{d['y']}' for d in alt['dinge'][:40])}. "
+                f"Blöcke: {_json.dumps(sim_welt_info(alt)['bloecke'], ensure_ascii=False)}. Ändere sie so: {beschreibung}. "
+                "Gib nur zurück, was dazukommt (bereiche, dinge), und in \"weg\" die Namen der Dinge, die verschwinden sollen, "
+                "in \"leeren\" Rechtecke, deren Blöcke weg sollen.") if alt else f"Baue diese Welt: {beschreibung}"
+        r = await ai_chat([{"role": "system", "content": sys_}, {"role": "user", "content": user}], max_tokens=1800, temperature=.6,
+                          external=True, timeout=120, json_mode=True)
+        j = _json.loads(_re.search(r"\{.*\}", r.get("text") or "", _re.S).group(0))
+        if isinstance(j, dict) and (j.get("bereiche") or j.get("dinge") or j.get("weg") or j.get("leeren")):
+            bl = {(b[0], b[1]): b for b in (alt or {}).get("bloecke") or []}
+            if not alt and j.get("boden") in SIM_BLOECKE and art != "seite" and j["boden"] != "stein":
+                for y in range(n):
+                    for x in range(n):
+                        bl[(x, y)] = [x, y, j["boden"], 1]
+            for q in j.get("leeren") or []:
+                for x in range(int(q.get("x", 0)), int(q.get("x", 0)) + int(q.get("b", 1))):
+                    for y in range(int(q.get("y", 0)), int(q.get("y", 0)) + int(q.get("t", 1))):
+                        bl.pop((x, y), None)
+            for q in (j.get("bereiche") or [])[:400]:
+                if not isinstance(q, dict) or q.get("typ") not in SIM_BLOECKE:
+                    continue
+                x0, y0 = int(q.get("x", 0)), int(q.get("y", 0))
+                for x in range(x0, x0 + max(1, min(n, int(q.get("b", 1))))):
+                    for y in range(y0, y0 + max(1, min(n, int(q.get("t", 1))))):
+                        bl[(x, y)] = [x, y, q["typ"], int(q.get("h") or (3 if art == "raum" and q["typ"] == "wand" else 1))]
+            weg = {str(x).lower() for x in j.get("weg") or []}
+            dinge = [d for d in (alt or {}).get("dinge") or [] if d["n"].lower() not in weg and not d.get("virtuell") and not d.get("_auto")] + \
+                    [d for d in j.get("dinge") or [] if isinstance(d, dict)]
+            W = {"id": (alt or {}).get("id"), "name": name or (alt or {}).get("name") or j.get("name") or beschreibung[:40], "art": art, "w": n,
+                 "beschreibung": ((alt or {}).get("beschreibung", "") + " / " if alt else "") + beschreibung,
+                 "boden": (alt or {}).get("boden") or {"gras": "#1f3a24", "sand": "#4a3f22", "holz": "#3a2e22", "erde": "#3a2c24"}.get(j.get("boden"), "#2b3542"),
+                 "bloecke": list(bl.values()), "dinge": dinge}
+            quelle = "Jarvis (KI)"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Simulation] Welt bauen mit KI: {exc!r}", flush=True)
+    if not W:
+        if alt:      # ohne KI: was sich aus Stichworten ändern lässt (neue Dinge, See, Fluss, Räume …)
+            neu = _sim_welt_auto(beschreibung, art, n)
+            bl = {(b[0], b[1]): b for b in alt.get("bloecke") or []}
+            for b in neu["bloecke"]:
+                if b[2] in ("wand", "wasser", "leiter") or (b[0], b[1]) not in bl:
+                    bl[(b[0], b[1])] = b
+            weg = {x.lower() for x in _re.findall(r"(?:ohne|entfern\w*|weg mit)\s+(?:den|die|das)?\s*([\wäöüß]+)", beschreibung, _re.I)}
+            W = dict(alt, bloecke=list(bl.values()), beschreibung=alt.get("beschreibung", "") + " / " + beschreibung,
+                     dinge=[d for d in alt["dinge"] if d["n"].lower() not in weg and not d.get("virtuell") and not d.get("_auto")]
+                     + [d for d in neu["dinge"] if not _re.search(r"\b(ohne|entfern|weg)\b", beschreibung, _re.I)
+                        and d["n"].lower() not in {x["n"].lower() for x in alt["dinge"]}])
+        else:
+            W = _sim_welt_auto(beschreibung, art, n, name)
+        quelle = "Jarvis"
+    return sim_welt_save(W, quelle)
+
+
 def _sim_welt_key(cfg: dict) -> tuple:
     """Gleiche Welt-Einstellung = gleiche Welt (bei „gemeinsame Welt“)."""
     return (cfg.get("welt") or "zimmer", "|".join(_sim_parse_dinge(cfg.get("dinge") or "")).lower(), cfg.get("art") if cfg.get("art") in SIM_ARTEN else "oben",
@@ -49753,6 +50399,15 @@ def _sim_welt_key(cfg: dict) -> tuple:
 
 
 def _sim_make_world(cfg: dict) -> dict:
+    if str(cfg.get("welt") or "").startswith("w:"):      # eigene Welt aus dem Designer
+        W = sim_welt_prepare(sim_welt_get(cfg["welt"][2:]))
+        extra = _sim_parse_dinge(cfg.get("dinge") or "")
+        if extra:
+            used = {d["id"] for d in W["dinge"]}
+            neu = [_sim_ding(x, i, used) for i, x in enumerate(extra)]
+            W["dinge"] += neu
+            _sim_place_free(W, neu)
+        return W
     welt = cfg.get("welt") if cfg.get("welt") in SIM_WELTEN or cfg.get("welt") == "leer" else "zimmer"
     return sim_build_world(welt, cfg.get("dinge") or [], cfg.get("welt_name") or "", cfg.get("art") or "oben", _sim_n(cfg.get("groesse")))
 
@@ -49763,8 +50418,14 @@ def _sim_new_state(nr: int, cfg: dict, versuch: str, vname: str, vt: float, W: d
     spiel = bool(cfg.get("spielwerte"))
     if start is None:
         start = [W["w"] / 2, 2, 0] if W.get("art") == "seite" else [W["w"] / 2 - 2.5, W["h"] / 2 + 1.5, 0]
+    if W.get("art") == "seite" and W.get("designer"):      # eigene Seiten-Welt: auf dem untersten Boden stehen
+        e = _sim_level(W, 0, start[0])
+        start = [min(e["x1"] - .5, max(e["x0"] + .5, start[0])), 2, e["z"]]
+    elif W.get("designer"):
+        start = list(_sim_free_cell(W, start[0], start[1])) + [0]
     s = {"id": "s" + _secrets.token_hex(4), "nr": nr, "name": str(cfg.get("name") or f"Sim {nr}")[:40], "versuch": versuch, "versuch_name": vname,
-         "versuch_t": vt, "erstellt": time.time(), "status": "laeuft", "welt": cfg.get("welt") if cfg.get("welt") in SIM_WELTEN or cfg.get("welt") == "leer" else "zimmer",
+         "versuch_t": vt, "erstellt": time.time(), "status": "laeuft",
+         "welt": cfg.get("welt") if cfg.get("welt") in SIM_WELTEN or cfg.get("welt") == "leer" or str(cfg.get("welt") or "").startswith("w:") else "zimmer",
          "art": W.get("art") or "oben", "groesse": W["w"], "modell": str(cfg.get("modell") or "").strip()[:80],
          "gehirn": "regeln" if cfg.get("gehirn") == "regeln" else "ki", "ki_quelle": "alle" if cfg.get("ki_quelle") == "alle" else "lokal",
          "gefuehle": bool(cfg.get("gefuehle", True)), "charakter": ch, "tempo": cfg.get("tempo") if cfg.get("tempo") in SIM_TEMPO else "normal",
@@ -50006,7 +50667,12 @@ def _sim_prompt(s: dict) -> list:
            if s.get("gefuehle") else "")
     raum = {"oben": f"Die Welt ist flach und {W['w']} × {W['h']} Blöcke groß.",
             "seite": f"Du siehst die Welt von der Seite: {W['w']} Blöcke breit und {W['h']} hoch, mit Ebenen übereinander, Leitern verbinden sie.",
-            "raum": f"Die Welt ist dreidimensional: {W['w']} × {W['h']} × {W.get('hoch', W['w'])} Blöcke, mit Höhe (Empore mit Treppe, Kletterturm)."}[art]
+            "raum": f"Die Welt ist dreidimensional: {W['w']} × {W['h']} × {W.get('hoch', W['w'])} Blöcke, mit Höhe"
+                    + (" (Empore mit Treppe, Kletterturm)." if any(d.get("plattform") or d.get("turm") for d in W["dinge"]) else ".")}[art]
+    if W.get("designer"):
+        zz = sim_welt_info(W)["bloecke"]
+        teile = [f"{v} Felder {SIM_BLOECKE[k][0]}" for k, v in sorted(zz.items(), key=lambda kv: -kv[1]) if k in ("wand", "wasser", "leiter") and v]
+        raum += (f" {W['beschreibung'][:200]}." if W.get("beschreibung") else "") + (" In der Welt gibt es " + ", ".join(teile) + "; durch Wände und Wasser kannst du nicht gehen." if teile else "")
     andere = sim_members(s, alive=True)
     spiel = ""
     extra = ""
@@ -50594,12 +51260,64 @@ async def sim_get_all():
         v = vers.setdefault(s["versuch"], {"id": s["versuch"], "name": s.get("versuch_name"), "t": s.get("versuch_t"), "sims": []})
         v["sims"].append(s["id"])
     return JSONResponse({"sims": [sim_card(s) for s in ss], "versuche": sorted(vers.values(), key=lambda v: -(v["t"] or 0)), "max": SIM_MAX,
-                         "welten": {**{k: v["name"] for k, v in SIM_WELTEN.items()}, "leer": "Leere Welt (nur meine Dinge)"}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
+                         "welten": {**{k: v["name"] for k, v in SIM_WELTEN.items()}, "leer": "Leere Welt (nur meine Dinge)",
+                                    **{"w:" + W["id"]: f"★ {W['name']} ({SIM_ARTEN[W['art']]}, {W['w']})" for W in sim_welten_list()}},
+                         "eigene_welten": {"w:" + W["id"]: {"art": W["art"], "w": W["w"]} for W in sim_welten_list()}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
                          "arten": SIM_ARTEN, "groesse": SIM_GROESSE,
                          "tempi": {k: v[1] for k, v in SIM_TEMPO.items()}, "vorlagen": SIM_VORLAGEN,
                          "aktionen": {k: {"kat": v[0], "text": v[4]} for k, v in SIM_AKT.items()},
                          "modelle": await sim_model_list(), "standard_modell": LOCAL_MODEL, "lernen": _flag(_secrets_load(), "sim_learn", True)},
                         headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/sim/welten")
+async def sim_welten_get(archiv: int = 0):
+    return JSONResponse({"welten": [sim_welt_info(W) for W in sim_welten_list(bool(archiv))], "arten": SIM_ARTEN, "groesse": SIM_GROESSE,
+                         "bloecke": {k: {"n": v[0], "farbe": v[1], "hindernis": v[2], "traegt": v[3]} for k, v in SIM_BLOECKE.items()},
+                         "spezial": SIM_DING_SPEZIAL, "aktionen": {k: v[4] for k, v in SIM_AKT.items() if k not in SIM_KAMPF and k != "eigene"},
+                         "vorlagen": [{"n": a[0][0][:1].upper() + a[0][0][1:], "akt": a[1], "farbe": a[2], "b": a[3], "t": a[4], "hoehe": a[5]} for a in SIM_DING_ART]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/sim/welten/{wid}")
+async def sim_welt_get_one(wid: str):
+    try:
+        return JSONResponse(sim_welt_get(wid), headers={"Cache-Control": "no-store"})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)}, status_code=404)
+
+
+@app.post("/j/sim/welten")
+async def sim_welten_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    a = str(d.get("aktion") or "")
+    dev = request.headers.get("X-Jarvis-Device", "")[:64]
+    try:
+        if a == "speichern":
+            W = sim_welt_save(d.get("welt") or {})
+            return JSONResponse({"ok": True, "welt": W, "meldung": f"Welt „{W['name']}“ gespeichert."})
+        if a == "bauen":
+            if not str(d.get("beschreibung") or "").strip():
+                raise RuntimeError("Beschreib kurz, wie die Welt aussehen soll.")
+            W = await sim_welt_bauen(str(d["beschreibung"]), str(d.get("art") or "oben"), d.get("groesse"), str(d.get("name") or ""), str(d.get("basis") or ""), dev)
+            return JSONResponse({"ok": True, "welt": W, "meldung": f"Welt „{W['name']}“ gebaut."})
+        if a == "archiv":
+            W = sim_welt_archiv(str(d.get("id") or ""), bool(d.get("an", True)))
+            return JSONResponse({"ok": True, "meldung": f"„{W['name']}“ " + ("ist im Archiv (nichts gelöscht)." if W["archiv"] else "ist wieder da.")})
+        if a == "kopie":
+            W = dict(sim_welt_get(str(d.get("id") or "")), id="", name=str(d.get("name") or "") or None)
+            W["name"] = W["name"] or (sim_welt_get(str(d.get("id")))["name"] + " (Kopie)")[:40]
+            W = sim_welt_save(W)
+            return JSONResponse({"ok": True, "welt": W, "meldung": f"Kopie „{W['name']}“ angelegt."})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Simulation] Welt {a}: {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Das ging schief: {str(exc)[:200]}"})
+    return JSONResponse({"fehler": "Unbekannte Aktion"})
 
 
 @app.get("/j/sim/{sid}")
@@ -50688,8 +51406,75 @@ async def sim_post(request: Request):
 
 
 # --- Werkzeuge (Sprache ohne Fenster) ---
+def _sim_dauer_min(n, einheit: str) -> float:
+    e = str(einheit or "").lower()
+    return float(n) * (1440 if e.startswith("tag") else 60 if e.startswith(("st", "h")) else 1)
+
+
+def _sim_plan_from(v) -> list:
+    """Zeitplan aus Liste [{nach_min, befehl}] oder Text „nach 2 Stunden: Lies ein Buch; nach 30 Min.: Räum auf“ / „120: …“."""
+    if isinstance(v, list):
+        out = []
+        for p in v:
+            try:
+                if isinstance(p, dict) and str(p.get("befehl") or "").strip():
+                    out.append({"nach_min": max(0.0, float(p.get("nach_min") or 0)), "befehl": str(p["befehl"]).strip()[:300]})
+            except (TypeError, ValueError):
+                pass
+        return out
+    out = []
+    for teil in _re.split(r"\s*[;\n]\s*", str(v or "")):
+        m = _re.match(r"^(?:nach\s+)?(\d+(?:[.,]\d+)?)\s*(min\w*|minuten|stunden?|std\.?|h|tagen?|tage?)?\.?\s*:?\s*(?:den\s+befehl\s*:?\s*)?(.+)$", teil.strip(), _re.I)
+        if m and m.group(3).strip():
+            out.append({"nach_min": _sim_dauer_min(float(m.group(1).replace(",", ".")), m.group(2) or "min"), "befehl": m.group(3).strip(" .!\"„“")[:300]})
+    return out
+
+
+def _sim_einzeln_from(v) -> list | None:
+    """Einstellungen je Simulation (Liste von Dicts wie beim Start, z. B. [{"charakter": "neugierig", "modell": "llama3.2:3b"}, …])."""
+    if isinstance(v, str):
+        try:
+            v = _json.loads(v)
+        except ValueError:
+            return None
+    if not isinstance(v, list):
+        return None
+    out = []
+    for e in v[:SIM_MAX]:
+        if isinstance(e, str):        # Werkzeug-Listen kommen als Text an (JSON oder Python-Schreibweise)
+            try:
+                e = _json.loads(e)
+            except ValueError:
+                try:
+                    import ast as _ast
+                    e = _ast.literal_eval(e)
+                except (ValueError, SyntaxError):
+                    e = {}
+        e = e if isinstance(e, dict) else {}
+        c = {}
+        for k in ("name", "welt", "dinge", "modell", "charakter", "tempo"):
+            if e.get(k):
+                c[k] = str(e[k])[:200]
+        if e.get("gehirn"):
+            c["gehirn"] = "regeln" if str(e["gehirn"]).startswith("regel") else "ki"
+        if e.get("gefuehle") is not None:
+            g = e["gefuehle"]
+            c["gefuehle"] = g if isinstance(g, bool) else str(g).lower() not in ("false", "nein", "aus", "ohne", "0")
+        b = e.get("befehl") or e.get("befehle")
+        if b:
+            c["befehle"] = b if isinstance(b, list) else [b]
+        if e.get("plan"):
+            c["plan"] = _sim_plan_from(e["plan"])
+        out.append(c)
+    return out
+
+
 def _sim_cfg_from(a: dict) -> dict:
     b = a.get("befehl") or a.get("befehle") or ""
+    wl = str(a.get("welt") or "").strip()
+    if wl and wl not in SIM_WELTEN and wl != "leer" and not wl.startswith("w:"):
+        ww = sim_welt_find(wl)          # eigene Welt aus dem Designer, beim Namen genannt
+        a["welt"] = "w:" + ww["id"] if ww else ""
     cfg = {"welt": a.get("welt") or ("leer" if a.get("dinge") else "zimmer"), "dinge": a.get("dinge") or "", "modell": a.get("modell") or "", "gehirn": "regeln" if str(a.get("gehirn") or "").startswith("regel") else "ki",
            "gefuehle": a.get("gefuehle") if isinstance(a.get("gefuehle"), bool) or a.get("gefuehle") == "haelfte" else True,
            "charakter": a.get("charakter") or "neutral", "tempo": a.get("tempo") or "normal",
@@ -50701,6 +51486,9 @@ def _sim_cfg_from(a: dict) -> dict:
     cfg["spielwerte"] = ja(a.get("spielwerte")) or ja(a.get("gefahren"))
     cfg["gefahren"] = cfg["spielwerte"] and (a.get("gefahren") is None or ja(a.get("gefahren")))
     cfg["gemeinsam"] = ja(a.get("gemeinsam"))
+    pl = _sim_plan_from(a.get("plan"))
+    if pl:
+        cfg["plan"] = pl
     if a.get("vorlage") in SIM_VORLAGEN:
         v = SIM_VORLAGEN[a["vorlage"]]
         cfg["befehle"] = cfg["befehle"] or ([v["befehl"]] if v["befehl"] else [])
@@ -50712,7 +51500,7 @@ def _sim_cfg_from(a: dict) -> dict:
 
 
 @_tool("sim_starten", "Simulationen: kleine abgeschlossene KIs in einer eigenen Welt starten (zum Beobachten, z. B. wann einer KI ohne Aufgabe langweilig wird). "
-       "anzahl 1–32, befehl (leer = keine Aufgabe), welt zimmer|werkstatt|garten, gehirn ki|regeln, gefuehle true|false|haelfte, "
+       "anzahl 1–32, befehl (leer = keine Aufgabe), welt zimmer|werkstatt|garten oder Name einer eigenen Welt aus dem Welt-Designer, gehirn ki|regeln, gefuehle true|false|haelfte, "
        "charakter neutral|neugierig|faul|ordentlich|verspielt|gruebler|kaempferisch|gemischt, art oben|seite|raum, groesse (Blöcke), spielwerte, gefahren, gemeinsam, tempo echtzeit|langsam|normal|schnell|sehr_schnell|max, dauer_std (0 = unbegrenzt), "
        "vorlage langeweile|eine_aufgabe|spaeter|vergleich|mit_ohne_gefuehle",
        {"anzahl": ("ganz", False, "1–32"), "befehl": ("text", False, "leer = keine Aufgabe"), "welt": ("text", False, ""), "gehirn": ("text", False, ""),
@@ -50724,19 +51512,28 @@ def _sim_cfg_from(a: dict) -> dict:
         "groesse": ("ganz", False, "Weltgröße in Blöcken, Standard 32 (in 3D auch die Höhe)"),
         "spielwerte": ("text", False, "ja = Hunger, Leben, Verteidigung wie in Rollenspielen"),
         "gefahren": ("text", False, "ja/nein: zufällige Gefahren (wildes Tier, Feuer, Unwetter), nur mit Spielwerten"),
-        "gemeinsam": ("text", False, "ja = alle in einer gemeinsamen Welt (sehen sich, reden, dürfen sich angreifen)")}, "normal", group=_SIMG)
+        "gemeinsam": ("text", False, "ja = alle in einer gemeinsamen Welt (sehen sich, reden, dürfen sich angreifen)"),
+        "plan": ("text", False, "Zeitplan: „nach 2 Stunden: Lies ein Buch; nach 30 Min.: Räum auf“"),
+        "einzeln": ("liste", False, "je Simulation eigene Einstellungen, z. B. [{\"charakter\": \"neugierig\", \"modell\": \"llama3.2:3b\"}, {\"charakter\": \"faul\", \"befehl\": \"Räum auf\"}]")},
+       "normal", group=_SIMG)
 async def _t_sim_starten(a, ctx):
     try:
         g = a.get("gefuehle")
         if isinstance(g, str):
             a["gefuehle"] = "haelfte" if g.startswith("hälf") or g.startswith("haelf") else g.lower() not in ("false", "nein", "aus", "ohne", "0")
-        ss = sim_start(int(a.get("anzahl") or 1), _sim_cfg_from(a), None, str(a.get("name") or ""))
+        ez = _sim_einzeln_from(a.get("einzeln"))
+        n = max(int(a.get("anzahl") or 1), len(ez or []))
+        ss = sim_start(n, _sim_cfg_from(a), ez, str(a.get("name") or ""))
     except RuntimeError as exc:
         return {"fehler": str(exc)}
     b = _sim_cfg_from(a)["befehle"]
     c0 = _sim_cfg_from(a)
     extra = [SIM_ARTEN[ss[0]["art"]], f"{_sim_world(ss[0])['w']} Blöcke"] + (["mit Spielwerten" + (" und Gefahren" if ss[0]["gefahren"] else "")] if ss[0]["spielwerte"] else []) + \
         (["alle in einer Welt"] if c0.get("gemeinsam") and len(ss) > 1 else [])
+    if ez:
+        extra.append("je Simulation eigene Einstellungen")
+    if c0.get("plan"):
+        extra.append(f"{len(c0['plan'])} Befehl{'e' if len(c0['plan']) != 1 else ''} im Zeitplan")
     return {"meldung": f"{len(ss)} Simulation{'en laufen' if len(ss) != 1 else ' läuft'} ({_sim_world(ss[0])['name']}, {', '.join(extra)}, "
                        f"{'Befehl: ' + b[0] if b else 'ohne Aufgabe'}). Ich zeige sie in der Monitorwand.",
             "_client": {"sim": {"wand": True, "versuch": ss[0]["versuch"]}}}
@@ -50822,6 +51619,237 @@ async def _t_sim_auswerten(a, ctx):
             "_client": {"sim": {"ids": [s["id"] for s, _ in sums], "auswertung": True}}}
 
 
+@_tool("sim_welt_bauen", "Welt-Designer: Jarvis baut eine eigene Welt für die Simulationen aus einer Beschreibung (z. B. „Bauernhof mit See und Scheune“, "
+       "„Haus mit 4 Zimmern“, „Labyrinth“, „Insel“) oder ändert eine vorhandene (welt = Name, beschreibung = was anders werden soll). "
+       "art oben|seite|raum, groesse in Blöcken (Standard 32). Danach steht sie im Designer und beim Start der Simulationen zur Wahl.",
+       {"beschreibung": ("text", True, "wie die Welt aussehen soll / was sich ändern soll"), "welt": ("text", False, "Name einer vorhandenen Welt zum Ändern"),
+        "art": ("text", False, "oben | seite | raum"), "groesse": ("ganz", False, "Blöcke, Standard 32"), "name": ("text", False, "")}, "normal", group=_SIMG)
+async def _t_sim_welt_bauen(a, ctx):
+    basis = ""
+    if a.get("welt"):
+        W0 = sim_welt_find(str(a["welt"]))
+        if not W0:
+            return {"fehler": f"Eine Welt „{a['welt']}“ finde ich nicht."}
+        basis = W0["id"]
+    art = str(a.get("art") or "").lower()
+    art = "seite" if "seite" in art else "raum" if ("3" in art or "raum" in art or "höhe" in art) else "oben"
+    try:
+        W = await sim_welt_bauen(str(a.get("beschreibung") or ""), art, a.get("groesse"), str(a.get("name") or ""), basis, str((ctx or {}).get("dev") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    i = sim_welt_info(W)
+    teile = [f"{v} {SIM_BLOECKE[k][0]}" for k, v in i["bloecke"].items() if k in ("wand", "wasser", "leiter")]
+    return {"meldung": f"Welt „{W['name']}“ {'geändert' if basis else 'gebaut'} ({i['art_n']}, {W['w']} Blöcke, {i['dinge']} Dinge"
+                       + (", " + ", ".join(teile) + " Felder" if teile else "") + "). Ich zeige sie im Welt-Designer. Starten mit „Starte Simulationen in der Welt "
+                       + W["name"] + "“.", "_client": {"sim": {"welt": W["id"]}}}
+
+
+@_tool("sim_welten", "Welt-Designer: eigene Simulationswelten auflisten (Name, Art, Größe, Dinge)", {"archiv": ("text", False, "ja = archivierte zeigen")}, "lesen", group=_SIMG)
+async def _t_sim_welten(a, ctx):
+    ws = sim_welten_list(str(a.get("archiv") or "").lower() in ("1", "ja", "true"))
+    if not ws:
+        return {"meldung": "Du hast noch keine eigenen Welten. Sag zum Beispiel „Bau mir eine Welt: Bauernhof mit See“ oder öffne den Welt-Designer."}
+    return {"meldung": f"{len(ws)} eigene Welt{'en' if len(ws) != 1 else ''}: " + "; ".join(f"{W['name']} ({SIM_ARTEN[W['art']]}, {W['w']} Blöcke, {len(W['dinge'])} Dinge)" for W in ws[:12]) + ".",
+            "welten": [sim_welt_info(W) for W in ws[:30]]}
+
+
+@_tool("sim_welt_zeigen", "Welt-Designer öffnen (Block-Editor für eigene Simulationswelten), optional gleich mit einer Welt (Name)",
+       {"welt": ("text", False, "Name, leer = Übersicht / neue Welt")}, "lesen", group=_SIMG)
+async def _t_sim_welt_zeigen(a, ctx):
+    W = sim_welt_find(str(a.get("welt") or "")) if a.get("welt") else None
+    if a.get("welt") and not W:
+        return {"fehler": f"Eine Welt „{a['welt']}“ finde ich nicht."}
+    return {"meldung": f"Ich öffne „{W['name']}“ im Welt-Designer." if W else "Ich öffne den Welt-Designer.", "_client": {"sim": {"welt": W["id"] if W else "neu"}}}
+
+
+@_tool("sim_welt_verwalten", "Welt-Designer: eigene Welt archivieren (nichts wird gelöscht), aus dem Archiv zurückholen, kopieren oder umbenennen. "
+       "was: archiv|zurueck|kopie|umbenennen",
+       {"welt": ("text", True, "Name"), "was": ("text", True, "archiv|zurueck|kopie|umbenennen"), "name": ("text", False, "neuer Name")}, "normal", group=_SIMG)
+async def _t_sim_welt_verwalten(a, ctx):
+    w = str(a.get("was") or "").lower()
+    q = str(a.get("welt") or "")
+    W = sim_welt_find(q) or next((x for x in sim_welten_list(True) if q.lower().strip(" „“\"") in x["name"].lower()), None)
+    if not W:
+        return {"fehler": f"Eine Welt „{q}“ finde ich nicht."}
+    if w.startswith(("arch", "lösch", "loesch", "weg", "entfern")):
+        sim_welt_archiv(W["id"], True)
+        return {"meldung": f"„{W['name']}“ ist im Archiv. Gelöscht wird nichts, „Hol die Welt {W['name']} zurück“ bringt sie wieder."}
+    if w.startswith(("zur", "wieder", "hol")):
+        sim_welt_archiv(W["id"], False)
+        return {"meldung": f"„{W['name']}“ ist wieder da."}
+    if w.startswith(("kopi", "dupl")):
+        K = sim_welt_save(dict(W, id="", archiv=False, name=str(a.get("name") or "") or (W["name"] + " (Kopie)")[:40]))
+        return {"meldung": f"Kopie „{K['name']}“ angelegt.", "_client": {"sim": {"welt": K["id"]}}}
+    if w.startswith(("umben", "nenn", "name")) and a.get("name"):
+        W = sim_welt_save(dict(W, name=str(a["name"])))
+        return {"meldung": f"Die Welt heißt jetzt „{W['name']}“."}
+    return {"fehler": "Was soll ich mit der Welt machen? Archivieren, zurückholen, kopieren oder umbenennen."}
+
+
+_SIM_TEMPO_ORDER = ["echtzeit", "langsam", "normal", "schnell", "sehr_schnell", "max"]
+
+
+def _sim_tempo_key(w: str, cur: str = "normal") -> str:
+    w = str(w or "").lower().replace(" ", "_")
+    if w in SIM_TEMPO:
+        return w
+    i = _SIM_TEMPO_ORDER.index(cur) if cur in _SIM_TEMPO_ORDER else 2
+    if "schneller" in w:
+        return _SIM_TEMPO_ORDER[min(i + 1, 5)]
+    if "langsamer" in w:
+        return _SIM_TEMPO_ORDER[max(i - 1, 0)]
+    if "echt" in w:
+        return "echtzeit"
+    if "max" in w or "möglich" in w or "vollgas" in w or "schnellst" in w:
+        return "max"
+    if "sehr" in w or "stunde" in w:
+        return "sehr_schnell"
+    if "schnell" in w or "zeitraffer" in w:
+        return "schnell"
+    if "langsam" in w:
+        return "langsam"
+    return "normal" if "normal" in w else ""
+
+
+def _sim_pick(a: dict, laufend: bool = True) -> list[dict]:
+    ss = sim_find(str(a.get("sim") or ""))
+    if laufend:
+        ss = [s for s in ss if s.get("status") != "fertig"]
+    return ss
+
+
+@_tool("sim_tempo", "Simulationen schneller/langsamer stellen. tempo: echtzeit|langsam|normal|schnell|sehr_schnell|max oder schneller|langsamer. "
+       "In einer gemeinsamen Welt gilt das Tempo für alle darin (eine Uhr).",
+       {"sim": ("text", False, "Nummer/Name, leer = alle laufenden"), "tempo": ("text", True, "")}, "normal", group=_SIMG)
+async def _t_sim_tempo(a, ctx):
+    ss = _sim_pick(a)
+    if not ss:
+        return {"fehler": "Keine laufende Simulation gefunden."}
+    ss = ss + [o for s in ss for o in sim_members(s) if o not in ss]
+    k = ""
+    for s in ss:
+        k = _sim_tempo_key(a.get("tempo"), s.get("tempo"))
+        if not k:
+            return {"fehler": "Welches Tempo? Echtzeit, langsam, normal, schnell, sehr schnell oder so schnell wie möglich."}
+        if s.get("tempo") != k:
+            s["tempo"] = k
+            _sim_log(s, {"typ": "system", "text": f"Tempo: {SIM_TEMPO[k][1]}."})
+            _sim_save(s)
+    wer = ss[0]["name"] if len(ss) == 1 else f"{len(ss)} Simulationen"
+    return {"meldung": f"{wer}: Tempo {SIM_TEMPO[k][1]}."}
+
+
+@_tool("sim_aendern", "Eine laufende Simulation (oder alle) umstellen: charakter, modell (Ollama), gehirn ki|regeln, gefuehle ja|nein, "
+       "spielwerte ja|nein, gefahren ja|nein, dauer_std (0 = unbegrenzt), name. Die KI merkt die Änderung ab sofort.",
+       {"sim": ("text", False, "Nummer/Name, leer = alle laufenden"), "charakter": ("text", False, ""), "modell": ("text", False, ""),
+        "gehirn": ("text", False, ""), "gefuehle": ("text", False, ""), "spielwerte": ("text", False, ""), "gefahren": ("text", False, ""),
+        "dauer_std": ("zahl", False, ""), "name": ("text", False, "neuer Name")}, "normal", group=_SIMG)
+async def _t_sim_aendern(a, ctx):
+    ss = _sim_pick(a)
+    if a.get("name") and len(ss) > 1:
+        ss = ss[:1] if a.get("sim") else []
+    if not ss:
+        return {"fehler": "Keine passende laufende Simulation gefunden."}
+    ja = lambda v: v is True or str(v).lower() in ("1", "true", "ja", "an", "mit", "ein")   # noqa: E731
+    gemacht = []
+    for s in ss:
+        neu = []
+        ch = str(a.get("charakter") or "").lower().replace("ä", "ae").replace("ü", "ue")
+        ch = {"gemuetlich": "faul", "nachdenklich": "gruebler", "gruebelnd": "gruebler", "kaempfer": "kaempferisch"}.get(ch, ch)
+        if ch in SIM_CHARAKTER and s["charakter"] != ch:
+            s["charakter"] = ch
+            neu.append(f"Charakter {SIM_CHARAKTER[ch][0]}")
+        if a.get("modell"):
+            s["modell"] = str(a["modell"]).strip()[:80]
+            s["gehirn"] = "ki"
+            neu.append(f"Modell {s['modell']}")
+        if a.get("gehirn"):
+            g = "regeln" if str(a["gehirn"]).lower().startswith("regel") else "ki"
+            if g != s["gehirn"]:
+                s["gehirn"] = g
+                neu.append("Regel-KI" if g == "regeln" else "Sprachmodell")
+        if a.get("gefuehle") not in (None, ""):
+            s["gefuehle"] = ja(a["gefuehle"])
+            neu.append("mit Gefühlswerten" if s["gefuehle"] else "ohne Gefühlswerte")
+        if a.get("spielwerte") not in (None, "") or ja(a.get("gefahren")):
+            on = ja(a.get("spielwerte")) or ja(a.get("gefahren"))
+            s["spielwerte"] = on
+            if on:
+                for k, v in (("hunger", 20.0), ("leben", 100.0), ("verteidigung", 10.0)):
+                    s["werte"].setdefault(k, v)
+            neu.append("mit Spielwerten" if on else "ohne Spielwerte")
+        if a.get("gefahren") not in (None, ""):
+            s["gefahren"] = s["spielwerte"] and ja(a["gefahren"])
+            neu.append("mit Gefahren" if s["gefahren"] else "ohne Gefahren")
+        if a.get("dauer_std") not in (None, ""):
+            s["dauer_min"] = max(0.0, float(a["dauer_std"]) * 60)
+            neu.append(f"Dauer {sim_dauer_txt(s['dauer_min'])}" if s["dauer_min"] else "Dauer unbegrenzt")
+        if a.get("name"):
+            alt = s["name"]
+            s["name"] = str(a["name"]).strip(" .„“\"")[:40]
+            neu.append(f"Name {s['name']} (vorher {alt})")
+        if neu:
+            _sim_log(s, {"typ": "system", "text": "Geändert: " + ", ".join(neu) + "."})
+            _sim_save(s)
+            gemacht.append(neu)
+    if not gemacht:
+        return {"fehler": "Was soll ich ändern? Zum Beispiel Charakter, Modell, Gefühlswerte, Spielwerte, Dauer oder Name."}
+    wer = ss[0]["name"] if len(ss) == 1 else f"{len(ss)} Simulationen"
+    return {"meldung": f"{wer}: " + ", ".join(gemacht[0]) + "."}
+
+
+@_tool("sim_loeschen", "Simulationen mit Protokoll löschen (was Jarvis daraus gelernt hat, bleibt im Gehirn). sim: Nummer/Name, „beendete“ oder „alle“",
+       {"sim": ("text", True, "Nummer/Name | beendete | alle")}, "kritisch", group=_SIMG)
+async def _t_sim_loeschen(a, ctx):
+    q = str(a.get("sim") or "").strip().lower()
+    ss = [s for s in sim_list() if s.get("status") == "fertig"] if q.startswith("beendet") or q.startswith("fertig") else sim_find(q)
+    if not q or not ss:
+        return {"fehler": "Welche Simulation soll ich löschen?"}
+    for s in ss:
+        await asyncio.to_thread(sim_delete, s)
+    return {"meldung": (f"{ss[0]['name']} ist gelöscht." if len(ss) == 1 else f"{len(ss)} Simulationen gelöscht.") + " Was ich daraus gelernt habe, bleibt im Gehirn.",
+            "_client": {"sim": {"neu_laden": True}}}
+
+
+@_tool("sim_daten", "Protokoll einer Simulation als Datensatz ins Daten-Labor schicken (für Diagramme/Analysen)",
+       {"sim": ("text", False, "Nummer/Name, leer = neueste")}, "normal", group=_SIMG)
+async def _t_sim_daten(a, ctx):
+    ss = sim_find(str(a.get("sim") or ""))
+    if not ss:
+        return {"fehler": "Diese Simulation finde ich nicht."}
+    if not a.get("sim"):
+        ss = ss[:1]
+    out = []
+    for s in ss[:8]:
+        m = await asyncio.to_thread(sim_to_daten, s)
+        out.append(f"„{m['name']}“ ({m.get('zeilen')} Zeilen)")
+    return {"meldung": "Im Daten-Labor: " + ", ".join(out) + "."}
+
+
+@_tool("sim_einstellungen", "Einstellungen der Simulationen: lernen ja|nein (Ergebnisse ins Gehirn), waerme an|aus (Wärmekarte in 2D), "
+       "weg an|aus (Laufweg mit Uhrzeiten in 2D), ansicht 2d|3d|text (für offene Fenster)",
+       {"lernen": ("text", False, ""), "waerme": ("text", False, ""), "weg": ("text", False, ""), "ansicht": ("text", False, "")}, "normal", group=_SIMG)
+async def _t_sim_einstellungen(a, ctx):
+    ja = lambda v: str(v).lower() in ("1", "true", "ja", "an", "ein", "mit")   # noqa: E731
+    msg, anz = [], {}
+    if a.get("lernen") not in (None, ""):
+        sec = _secrets_load()
+        sec["sim_learn"] = ja(a["lernen"])
+        _secrets_save(sec)
+        msg.append("Ich lerne aus den Simulationen." if sec["sim_learn"] else "Ich lerne nicht mehr aus den Simulationen (Bisheriges bleibt im Gehirn).")
+    for k, n in (("waerme", "Wärmekarte"), ("weg", "Laufweg mit Uhrzeiten")):
+        if a.get(k) not in (None, ""):
+            anz[k] = ja(a[k])
+            msg.append(f"{n} {'an' if anz[k] else 'aus'}.")
+    ans = str(a.get("ansicht") or "").lower().replace(" ", "")
+    if ans:
+        anz["ansicht"] = "3d" if "3" in ans else "text" if "text" in ans or "protokoll" in ans else "2d"
+        msg.append(f"Ansicht {anz['ansicht'].upper() if anz['ansicht'] != 'text' else 'Text'}.")
+    if not msg:
+        return {"fehler": "Was soll ich einstellen? Lernen, Wärmekarte, Laufweg oder Ansicht."}
+    return {"meldung": " ".join(msg), **({"_client": {"sim": {"anzeige": anz}}} if anz else {})}
+
+
 _SIM_W = r"(?:simulation(?:en)?|sims?\b|sim-?kis?)"
 _SIM_START = _re.compile(r"\b(?:start(?:e)?|beginne|mach|lass)\b.{0,30}?(?:(\d{1,2}|eine?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwanzig|dreißig|zweiunddreißig)\s+)?"
                          + _SIM_W + r"(?:\s+(?:laufen|an|starten))?(.*)$", _re.I)
@@ -50833,16 +51861,206 @@ _SIM_SHOW = _re.compile(r"\b(zeig|öffne|oeffne)\b.{0,20}?(zeitraffer|" + _SIM_W
 _SIM_STATUS = _re.compile(r"\b(wie\s+(läuft|laufen|geht)|was\s+(macht|machen|tut|tun))\b.{0,25}?" + _SIM_W + r"|" + _SIM_W + r".{0,15}\b(status|stand)\b", _re.I)
 _SIM_AUSW = _re.compile(r"\b(werte?|auswert\w*|vergleich\w*|ergebnis\w*)\b.{0,25}?" + _SIM_W, _re.I)
 _SIM_WIN = _re.compile(r"\bneue[nr]?\s+simulation|\bsimulation(?:en)?\s+(?:einrichten|anlegen|planen|vorbereiten|verwalten)|\bsimulations-?(?:fenster|modus)\b", _re.I)
+_SIM_ZEIT = r"(?:in|nach)\s+(\d+(?:[.,]\d+)?)\s*(min\w*|stunden?|std\.?|tagen?|tage?)\b"
+_SIM_TEMPO_RE = _re.compile(r"\b(schneller|langsamer|echtzeit|tempo|so\s+schnell\s+wie\s+möglich|vollgas|maximal\w*\s+tempo|normal(?:es)?\s+tempo|"
+                            r"(?:auf|in)\s+(?:sehr\s+)?(?:schnell|langsam)\b)", _re.I)
+_SIM_DEL = _re.compile(r"\b(lösch\w*|loesch\w*|entfern\w*|wirf\s+weg)\b", _re.I)
+_SIM_REN = _re.compile(r"\b(?:nenne|benenne|taufe)\s+(?:die\s+)?" + r"(?:simulation|sim)\s*(\d{1,2})\s+(?:um\s+)?(?:in\s+|zu\s+)?[„\"]?([^„“\"]+?)[“\"]?\s*(?:um)?\s*[.!]?$|"
+                     r"(?:simulation|sim)\s*(\d{1,2})\s+(?:soll|heißt|heisst)\s+(?:jetzt\s+|ab\s+jetzt\s+)?[„\"]?([^„“\"]+?)[“\"]?\s*(?:heißen|heissen)?\s*[.!]?$", _re.I)
+_SIM_DATEN = _re.compile(r"daten-?labor|als\s+datensatz|exportier", _re.I)
+_SIM_EIN = _re.compile(r"wärme-?karte|waerme-?karte|heatmap|\bwärme\b|lauf-?weg|\bweg\b.{0,15}\b(an|aus|ein)\b|"
+                       r"(?:lern\w*|gehirn).{0,40}" + r"(?:simulation|sims?\b)|(?:simulation\w*|sims?).{0,30}\b(?:lernen|gehirn)\b", _re.I)
+_SIM_AEND = _re.compile(r"\b(?:mach|stell|setz|änder\w*|aender\w*|schalt\w*|gib|wechsel\w*)\b\s+(?:die\s+|der\s+|bei\s+)?(?:simulation(?:en)?|sims?)\s*(\d{1,2}|alle[n]?)?\b(.*)$", _re.I)
+_SIM_AEND_WAS = _re.compile(r"charakter|neugierig|gemütlich|faul|ordentlich|verspielt|nachdenklich|grübl|kämpferisch|kaempferisch|neutral|"
+                            r"\bmodell\b|regel-?ki|sprachmodell|gefühl|gefuehl|spielwert|gefahr|dauer|unbegrenzt", _re.I)
 _SIM_CMD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:gib|sag)\s+(?:der\s+|den\s+)?" + _SIM_W + r"\s*(\d{1,2}|alle[n]?)?\s+(?:den\s+befehl\s*:?\s*|:\s*)?(.+)$", _re.I)
+
+
+_SIM_ORD = {"erste": 1, "zweite": 2, "dritte": 3, "vierte": 4, "fünfte": 5, "sechste": 6, "siebte": 7, "achte": 8, "neunte": 9, "zehnte": 10}
+_SIM_CHAR_WORT = {"neugierig": "neugierig", "gemütlich": "faul", "gemuetlich": "faul", "faul": "faul", "ordentlich": "ordentlich", "verspielt": "verspielt",
+                  "nachdenklich": "gruebler", "grübler": "gruebler", "kämpferisch": "kaempferisch", "kaempferisch": "kaempferisch", "neutral": "neutral"}
+
+
+def _sim_nl_attrs(low: str, orig: str = "") -> dict:
+    """Charakter, Modell, Gehirn, Gefühle aus einem Satzteil."""
+    a: dict = {}
+    mm = _re.search(r"\bmodell\s+([a-z0-9][\w.:/-]+)", orig or low, _re.I)
+    if mm:
+        a["modell"] = mm.group(1)
+    if _re.search(r"regel", low):
+        a["gehirn"] = "regeln"
+    elif _re.search(r"sprachmodell|echte\s+ki", low):
+        a["gehirn"] = "ki"
+    if _re.search(r"ohne\s+gefühl|ohne\s+gefuehl", low):
+        a["gefuehle"] = False
+    elif _re.search(r"mit\s+gefühl|mit\s+gefuehl", low):
+        a["gefuehle"] = True
+    for w, k in _SIM_CHAR_WORT.items():
+        if _re.search(r"\b" + w, low):
+            a["charakter"] = k
+    for k in SIM_CHARAKTER:
+        if _re.search(r"\b" + k + r"\b", low):
+            a["charakter"] = k
+    return a
+
+
+def _sim_nl_einzeln(t: str) -> list | None:
+    """„…: Sim 1 neugierig mit Modell llama3.2:3b, Sim 2 gemütlich mit dem Befehl Räum auf“ -> Einstellungen je Simulation."""
+    teile = list(_re.finditer(r"\b(?:(?:simulation|sim)\s*(\d{1,2})|die\s+(erste|zweite|dritte|vierte|fünfte|sechste|siebte|achte|neunte|zehnte))\b\s*:?\s*(.*?)"
+                              r"(?=[,;]?\s*(?:und\s+)?\b(?:(?:simulation|sim)\s*\d{1,2}|die\s+(?:erste|zweite|dritte|vierte|fünfte|sechste|siebte|achte|neunte|zehnte))\b|[.!]?\s*$)", t, _re.I))
+    if len(teile) < 2:
+        return None
+    out: dict[int, dict] = {}
+    for m in teile:
+        nr = int(m.group(1)) if m.group(1) else _SIM_ORD.get(m.group(2).lower(), 0)
+        seg = m.group(3).strip(" ,;.")
+        if not nr or nr > SIM_MAX:
+            continue
+        e = _sim_nl_attrs(seg.lower(), seg)
+        bm = _re.search(r"(?:mit\s+(?:dem\s+)?befehl|befehl|aufgabe)\s*:?\s*[„\"]?(.+?)[“\"]?\s*$", seg, _re.I)
+        if bm:
+            e["befehl"] = bm.group(1).strip(" .!")
+        elif _re.search(r"ohne\s+(aufgabe|befehl)", seg, _re.I):
+            e["befehl"] = ""
+        nm = _re.search(r"\b(?:heißt|heisst|namens|name)\s+[„\"]?([\wäöüÄÖÜß-]+)", seg, _re.I)
+        if nm:
+            e["name"] = nm.group(1)
+        out[nr] = e
+    if len(out) < 2:
+        return None
+    return [out.get(i + 1, {}) for i in range(max(out))]
+
+
+def _sim_is_start(t: str):
+    """Start-Satz? „Mach/Lass …“ nur mit Anzahl („Mach 3 Simulationen“), sonst ist „Mach Simulation 2 neugierig“ eine Änderung."""
+    m = _SIM_START.search(t)
+    if m and m.group(1) is None and _re.match(r"\s*(?:jarvis[\s,]*)?(?:mach|lass)", t[m.start():], _re.I):
+        return None
+    return m
+
+
+_SIM_WELT_W = r"(?:simulations-?welt(?:en)?|welt-?designer|\bwelt(?:en)?\b)"
+_SIM_WELT_BAU = _re.compile(r"\b(?:bau\w*|erstell\w*|mach\w*|entwirf|entwerfe|generier\w*|erschaff\w*|leg\w*\s+an)\b.{0,25}?\b(?:eine?n?\s+)?(?:neue\s+)?(?:simulations-?)?welt\b"
+                           r"(?:\s+(?:für|fuer)\s+(?:die\s+)?(?:simulation(?:en)?|sims?))?\s*(?:an\b)?\s*[:,]?\s*(.*)$", _re.I)
+_SIM_WELT_AEND = _re.compile(r"\b(?:änder\w*|aender\w*|erweiter\w*|bau\w*\s+um|füg\w*|fueg\w*|setz\w*|pack\w*|stell\w*)\b.{0,20}?\bwelt\s+[„\"]?([\wäöüÄÖÜß-]+(?:\s+[\wäöüÄÖÜß-]+)?)[“\"]?\s*[:,]?\s*(.+)$", _re.I)
+
+
+def _sim_nl_welt(t: str) -> tuple[str, dict] | None:
+    """Welt-Designer per Sprache: bauen, ändern, zeigen, auflisten, archivieren."""
+    low = t.lower()
+    m = _re.search(r"\b(archivier\w*|lösch\w*|loesch\w*|entfern\w*)\b.{0,12}?\bwelt\s+[„\"]?(.+?)[“\"]?\s*[.!]?$", t, _re.I)
+    if m:
+        return "sim_welt_verwalten", {"welt": m.group(2), "was": "archiv"}
+    m = _re.search(r"\bhol\w*\b.{0,12}?\bwelt\s+[„\"]?(.+?)[“\"]?\s+(?:wieder\s+)?zurück\s*[.!]?$", t, _re.I)
+    if m:
+        return "sim_welt_verwalten", {"welt": m.group(1), "was": "zurueck"}
+    m = _re.search(r"\b(kopier\w*|dupliz\w*)\b.{0,12}?\bwelt\s+[„\"]?(.+?)[“\"]?\s*[.!]?$", t, _re.I)
+    if m:
+        return "sim_welt_verwalten", {"welt": m.group(2), "was": "kopie"}
+    m = _re.search(r"\b(?:nenne|benenne)\s+(?:die\s+)?welt\s+[„\"]?(.+?)[“\"]?\s+(?:um\s+)?(?:in|zu)\s+[„\"]?(.+?)[“\"]?\s*(?:um)?\s*[.!]?$", t, _re.I)
+    if m:
+        return "sim_welt_verwalten", {"welt": m.group(1), "was": "umbenennen", "name": m.group(2)}
+    if _re.search(r"welt-?designer|welten-?designer", low) or _re.search(r"\b(zeig|öffne|oeffne)\w*\b.{0,15}\b(meine|die|alle)\s+(eigenen\s+)?welten\b", low):
+        return "sim_welt_zeigen", {}
+    if _re.search(r"\b(welche|liste|wie\s+viele)\b.{0,25}\bwelten\b", low):
+        return "sim_welten", {}
+    m = _re.search(r"\b(zeig|öffne|oeffne)\w*\b.{0,10}?\b(?:die\s+)?welt\s+[„\"]?(.+?)[“\"]?\s*[.!]?$", t, _re.I)
+    if m and sim_welt_find(m.group(2)):
+        return "sim_welt_zeigen", {"welt": m.group(2)}
+    m = _SIM_WELT_AEND.search(t)
+    if m and not _SIM_WELT_BAU.search(t):
+        W = sim_welt_find(m.group(1)) or sim_welt_find(m.group(1).split()[0])
+        if W:
+            rest = t[m.start():]
+            return "sim_welt_bauen", {"welt": W["name"], "beschreibung": rest}
+    m = _SIM_WELT_BAU.search(t)
+    if m:
+        desc = (m.group(1) or "").strip(" .!„“\"") or t
+        a = {"beschreibung": desc}
+        if _re.search(r"von der seite|seitenansicht|seitlich", low):
+            a["art"] = "seite"
+        elif _re.search(r"\b3\s?d\b|dreidimensional|mit höhe|mit hoehe|räumlich", low):
+            a["art"] = "raum"
+        gm = _re.search(r"(\d{2,3})\s*(?:x\s*\d{2,3}\s*)?(?:blöcke|bloecke|blöcken|felder)|größe\s*(\d{2,3})|groesse\s*(\d{2,3})|\b(\d{2,3})\s*x\s*\d{2,3}", low)
+        if gm:
+            a["groesse"] = int(next(g for g in gm.groups() if g))
+        nm = _re.search(r"\b(?:namens|name|heißt|heisst|nenn\s+sie)\s+[„\"]?([\wäöüÄÖÜß-]+(?:\s+[\wäöüÄÖÜß-]+)?)[“\"]?", t, _re.I)
+        if nm:
+            a["name"] = nm.group(1)
+        return "sim_welt_bauen", a
+    return None
 
 
 def sim_nl(text: str) -> tuple[str, dict] | None:
     t = (text or "").strip()
+    if _re.search(_SIM_WELT_W, t, _re.I) and not _sim_is_start(t):
+        r = _sim_nl_welt(t)
+        if r:
+            return r
     if not _re.search(_SIM_W, t, _re.I) and "zeitraffer" not in t.lower():
         return None
+    low0 = t.lower()
+    # Umbenennen
+    m = _SIM_REN.search(t)
+    if m:
+        return "sim_aendern", {"sim": m.group(1) or m.group(3), "name": (m.group(2) or m.group(4) or "").strip()}
+    # Löschen (fragt vorher nach)
+    if _SIM_DEL.search(t) and not _sim_is_start(t):
+        mm = _re.search(r"(?:simulation|sim)\s*(\d{1,2})", t, _re.I)
+        q = mm.group(1) if mm else "beendete" if _re.search(r"beendet|fertig|alt", low0) else "alle" if "alle" in low0 else ""
+        if q:
+            return "sim_loeschen", {"sim": q}
+    # Einstellungen: Wärmekarte, Laufweg, Lernen, Ansicht
+    if _SIM_EIN.search(t) and not _sim_is_start(t):
+        aus = bool(_re.search(r"\b(aus|ab|weg|nicht|kein\w*|ausblend\w*|verstecken)\b", low0.replace("laufweg", "")))
+        a: dict = {}
+        if _re.search(r"wärme|waerme|heatmap", low0):
+            a["waerme"] = "aus" if aus else "an"
+        if _re.search(r"lauf-?weg|\bweg\b|uhrzeiten", low0):
+            a["weg"] = "aus" if _re.search(r"\b(aus|nicht|kein\w*|ausblend\w*|verstecken)\b", low0.replace("laufweg", "")) else "an"
+        if _re.search(r"lern|gehirn", low0):
+            a["lernen"] = "nein" if _re.search(r"nicht|kein|aus|hör|stopp", low0) else "ja"
+        if a:
+            return "sim_einstellungen", a
+    # Tempo
+    if _SIM_TEMPO_RE.search(t) and not _sim_is_start(t) and not _SIM_SHOW.search(t):
+        mm = _re.search(r"(?:simulation|sim)\s*(\d{1,2})", t, _re.I)
+        return "sim_tempo", {"sim": mm.group(1) if mm else "", "tempo": _SIM_TEMPO_RE.search(t).group(0) if "auf" not in low0 or "schneller" in low0 or "langsamer" in low0
+                             else low0.split("auf", 1)[1]}
+    # Ins Daten-Labor
+    if _SIM_DATEN.search(t):
+        mm = _re.search(r"(?:simulation|sim)\s*(\d{1,2})", t, _re.I)
+        return "sim_daten", {"sim": mm.group(1) if mm else ("alle" if "alle" in low0 else "")}
+    # Laufende Simulation umstellen (Charakter, Modell, Gefühle, Spielwerte, Dauer)
+    m = _SIM_AEND.search(t)
+    if m and _SIM_AEND_WAS.search(m.group(2) or "") and not _re.search(r"\bbefehl\b|aufgabe", low0) and not _sim_is_start(t):
+        rest = (m.group(2) or "").lower()
+        a = {"sim": (m.group(1) or "").replace("allen", "alle")}
+        a.update(_sim_nl_attrs(rest))
+        if _re.search(r"spielwert", rest):
+            a["spielwerte"] = "nein" if _re.search(r"ohne|aus|weg|kein", rest) else "ja"
+        if "gefahr" in rest:
+            a["gefahren"] = "nein" if _re.search(r"ohne|aus|weg|kein", rest) else "ja"
+        if _re.search(r"gefühl|gefuehl", rest):
+            a["gefuehle"] = "nein" if _re.search(r"ohne|aus|weg|kein", rest) else "ja"
+        dm = _re.search(r"(\d+)\s*(stunden?|std|tage?)", rest)
+        if dm:
+            a["dauer_std"] = int(dm.group(1)) * (24 if dm.group(2).startswith("tag") else 1)
+        elif "unbegrenzt" in rest:
+            a["dauer_std"] = 0
+        if len(a) > 1:
+            return "sim_aendern", a
     m = _SIM_CMD.search(t)
     if m:
-        return "sim_befehl", {"sim": (m.group(1) or "").replace("allen", "alle"), "befehl": m.group(2).strip(" .!\"„“")}
+        bef = m.group(2).strip(" .!\"„“")
+        zm = _re.search(r"\s*" + _SIM_ZEIT + r"\s*", bef, _re.I)
+        a = {"sim": (m.group(1) or "").replace("allen", "alle")}
+        if zm:
+            a["in_min"] = _sim_dauer_min(float(zm.group(1).replace(",", ".")), zm.group(2))
+            bef = (bef[:zm.start()] + " " + bef[zm.end():]).strip()
+            bef = _re.sub(r"^(?:den\s+befehl\s*:?\s*|:\s*)", "", bef, flags=_re.I).strip(" .!\"„“:")
+        a["befehl"] = bef
+        return "sim_befehl", a
     m = _SIM_STOP.search(t)
     if m:
         low = t.lower()
@@ -50855,13 +52073,36 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
         return "sim_status", {"sim": mm.group(1) if mm else ""}
     if _SIM_WIN.search(t) and not _re.search(r"\b(start|starte|beginne)\b", t, _re.I):
         return "sim_zeigen", {"fenster": "ja"}
-    m = _SIM_START.search(t)
+    m = _sim_is_start(t)
     if m and not _re.search(r"\b(zeig|öffne)\b", t, _re.I):
         n = m.group(1) or "1"
         n = int(n) if n.isdigit() else _SIM_ZAHL.get(n.lower(), 1)
         rest = (m.group(2) or "").strip()
         a = {"anzahl": n}
         low = t.lower()
+        pm = list(_re.finditer(r"\bnach\s+(\d+(?:[.,]\d+)?)\s*(min\w*|stunden?|std\.?|tagen?|tage?)\s*:?\s*(?:den\s+befehl\s*:?\s*|befehl\s*:?\s*)?(.+?)(?=\s*(?:;|,?\s+(?:und\s+)?nach\s+\d)|$)", t, _re.I))
+        if pm:
+            a["plan"] = "; ".join(f"{p.group(1)} {p.group(2)}: {p.group(3).strip(' .!')}" for p in pm)
+            cut = pm[0].start() - (m.start(2) if m.start(2) >= 0 else 0)
+            rest = rest[:max(0, cut)].rstrip(" ,;")
+            t = t[:pm[0].start()].rstrip(" ,;")
+            low = t.lower()
+        ez = _sim_nl_einzeln(t)
+        if ez:
+            a["einzeln"] = ez
+            n = max(n, len(ez))
+            a["anzahl"] = n
+            t = _re.split(r"[:,;]?\s*\b(?:simulation|sim)\s*1\b|[:,;]?\s*\bdie\s+erste\b", t, maxsplit=1, flags=_re.I)[0]
+            low = t.lower()
+            rest = rest if len(rest) < len(t) else t
+        mods = _re.search(r"(?:verschiedenen|unterschiedlichen)\s+modellen?\s*:?\s*(.+?)(?=\s+(?:und\s+)?(?:mit|in|von|ohne)\s|[.!]?$)|\bmodellen\s+(.+?)(?=\s+(?:mit|in|von|ohne)\s|[.!]?$)", t, _re.I)
+        if mods and not ez:
+            ml = [x.strip() for x in _re.split(r",|\bund\b|\boder\b", mods.group(1) or mods.group(2)) if _re.match(r"^[a-z0-9][\w.:/-]+$", x.strip(), _re.I)]
+            if len(ml) > 1:
+                a["einzeln"] = [{"modell": ml[i % len(ml)]} for i in range(max(n, len(ml)))]
+                a["anzahl"] = n = max(n, len(ml))
+                t = t[:mods.start()]
+                low = t.lower()
         if _re.search(r"ohne\s+(aufgabe|befehl)|langeweile", low):
             a["befehl"] = ""
         bm = _re.search(r"(?:mit\s+(?:dem\s+)?befehl|befehl|aufgabe)\s*:?\s*[„\"]?(.+?)[“\"]?\s*$", rest, _re.I)
@@ -50870,27 +52111,26 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
         for w in SIM_WELTEN:
             if w in low or (w == "garten" and "draußen" in low):
                 a["welt"] = w
+        em = _re.search(r"\b(?:in\s+(?:der|meiner|die|meine)\s+(?:eigenen?\s+)?welt|welt)\s+[„\"]?([\wäöüÄÖÜß-]+(?:\s+[\wäöüÄÖÜß-]+)?)[“\"]?", t, _re.I)
+        eigene = None
+        if em and em.group(1).split()[0].lower() not in ("mit", "von", "in", "und", "ohne"):
+            eigene = sim_welt_find(em.group(1)) or sim_welt_find(em.group(1).split()[0])
+        if eigene:
+            a["welt"] = "w:" + eigene["id"]
         wm = _re.search(r"\b(?:welt|raum|zimmer|garten|werkstatt)\s+mit\s+(.+?)(?=\s+(?:und\s+)?(?:mit\s+|in\s+|von\s+)?(?:dem\s+|der\s+)?(?:befehl|modell|ohne|charakter|spielwert\w*|gefahr\w*|hunger|größe|groesse|\d+\s*(?:x|blöcke|bloecke)|seite|3\s?d|gemeinsam\w*|zusammen)\b|[.!,]?\s*$)", t, _re.I)
         if wm and _re.match(r"(spielwert|gefahr|hunger|leben|modell|befehl|größe|groesse|\d+\s*(x|blöcke))", wm.group(1).strip(), _re.I):
             wm = None
-        if wm:
+        if wm and eigene:
+            a["dinge"] = wm.group(1).strip()
+        elif wm:
             a["dinge"] = wm.group(1).strip()
             if not a.get("welt") or _re.search(r"\b(welt|raum)\s+mit", t, _re.I):
                 a["welt"] = a.get("welt") if a.get("welt") and not _re.search(r"\b(welt|raum)\s+mit", t, _re.I) else "leer"
-        mm = _re.search(r"\bmodell\s+([a-z0-9][\w.:/-]+)", t, _re.I)
-        if mm:
-            a["modell"] = mm.group(1)
-        if "regel" in low:
-            a["gehirn"] = "regeln"
-        if _re.search(r"ohne\s+gefühl", low):
-            a["gefuehle"] = False
-        elif _re.search(r"hälfte|haelfte|halb mit", low):
+        a.update({k: v for k, v in _sim_nl_attrs(low, t).items() if k != "gefuehle" or v is False})
+        if _re.search(r"hälfte|haelfte|halb mit", low):
             a["gefuehle"] = "haelfte"
         if "charakter" in low and _re.search(r"verschieden|gemischt|unterschiedlich", low):
             a["charakter"] = "gemischt"
-        for k in SIM_CHARAKTER:
-            if k in low or (k == "kaempferisch" and "kämpferisch" in low):
-                a["charakter"] = k
         if _re.search(r"von der seite|seitenansicht|seitlich|seiten-?welt", low):
             a["art"] = "seite"
         elif _re.search(r"\b3\s?d\b|dreidimensional|mit höhe|mit hoehe|räumlich", low):

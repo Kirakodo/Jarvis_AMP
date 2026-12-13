@@ -357,6 +357,115 @@ async def main():
     cfg = h._sim_cfg_from({"art": "raum", "groesse": 64, "spielwerte": "ja", "gemeinsam": "ja"})
     check(cfg["art"] == "raum" and cfg["groesse"] == 64 and cfg["spielwerte"] and cfg["gefahren"] and cfg["gemeinsam"], f"Werkzeug-Einstellungen: {cfg}")
 
+    # Alles per Sprache: Tempo, Ändern, Umbenennen, Einstellungen, Zeitplan, je Simulation einzeln, Export, Löschen
+    for t_, tool, want in [
+            ("Mach die Simulationen schneller", "sim_tempo", {"tempo": "schneller"}),
+            ("Stell Simulation 2 auf Echtzeit", "sim_tempo", {"sim": "2"}),
+            ("Mach Simulation 2 neugierig", "sim_aendern", {"sim": "2", "charakter": "neugierig"}),
+            ("Stell Simulation 3 auf Modell llama3.2:3b", "sim_aendern", {"modell": "llama3.2:3b"}),
+            ("Schalte bei Simulation 1 die Spielwerte ein", "sim_aendern", {"spielwerte": "ja"}),
+            ("Nenne Simulation 2 Bob", "sim_aendern", {"name": "Bob"}),
+            ("Schalte die Wärmekarte bei den Simulationen aus", "sim_einstellungen", {"waerme": "aus"}),
+            ("Lerne nicht mehr aus den Simulationen", "sim_einstellungen", {"lernen": "nein"}),
+            ("Schick Simulation 1 ins Daten-Labor", "sim_daten", {"sim": "1"}),
+            ("Lösche alle beendeten Simulationen", "sim_loeschen", {"sim": "beendete"}),
+            ("Gib Simulation 2 in 2 Stunden den Befehl: Lies ein Buch", "sim_befehl", {"in_min": 120.0, "befehl": "Lies ein Buch"}),
+            ("Starte 2 Simulationen ohne Aufgabe, nach 2 Stunden: Lies ein Buch", "sim_starten", {"anzahl": 2})]:
+        r_ = h.sim_nl(t_)
+        check(r_ and r_[0] == tool and all(r_[1].get(k) == v for k, v in want.items()), f"Sprache: {t_} -> {r_}")
+    r_ = h.sim_nl("Starte 3 Simulationen: Sim 1 neugierig mit Modell llama3.2:3b, Sim 2 gemütlich mit dem Befehl Räum auf, Sim 3 kämpferisch")
+    ez = (r_ or ("", {}))[1].get("einzeln") or []
+    check(len(ez) == 3 and ez[0].get("modell") == "llama3.2:3b" and ez[1].get("charakter") == "faul" and ez[1].get("befehl") == "Räum auf"
+          and ez[2].get("charakter") == "kaempferisch", f"Je Simulation einzeln per Sprache: {ez}")
+    r_ = h.sim_nl("Starte 3 Simulationen mit verschiedenen Modellen qwen3.5:4b, llama3.2:3b und gemma3:1b")
+    check(r_ and [e.get("modell") for e in r_[1].get("einzeln") or []] == ["qwen3.5:4b", "llama3.2:3b", "gemma3:1b"], f"Verschiedene Modelle: {r_}")
+    res = await h.tool_run("sim_starten", {"anzahl": 2, "gehirn": "regeln", "plan": "nach 2 Stunden: Lies ein Buch",
+                                           "einzeln": [{"charakter": "neugierig", "name": "Anna"}, {"charakter": "faul", "befehl": "Räum auf"}]}, {"dev": dev})
+    vz = h.sim_list()[0]["versuch"]
+    zz = sorted([s for s in h.sim_list() if s["versuch"] == vz], key=lambda s: s["nr"])
+    check(not res.get("fehler") and zz[0]["name"] == "Anna" and zz[0]["charakter"] == "neugierig" and zz[1]["charakter"] == "faul"
+          and zz[1]["aufgaben"] and zz[0]["plan"] and zz[0]["plan"][0]["nach_min"] == 120, f"Start mit Einzeln + Zeitplan: {res.get('meldung')}")
+    for x in zz:
+        x["status"] = "pause"
+    res = await h.tool_run("sim_aendern", {"sim": "Anna", "charakter": "kämpferisch", "spielwerte": "ja", "name": "Berta"}, {"dev": dev})
+    check(zz[0]["charakter"] == "kaempferisch" and zz[0]["spielwerte"] and "leben" in zz[0]["werte"] and zz[0]["name"] == "Berta", f"Laufende Sim ändern: {res}")
+    res = await h.tool_run("sim_tempo", {"sim": "Berta", "tempo": "schneller"}, {"dev": dev})
+    check(zz[0]["tempo"] == "schnell", f"Tempo per Werkzeug: {res}")
+    res = await h.tool_run("sim_einstellungen", {"waerme": "aus", "lernen": "ja"}, {"dev": dev})
+    check(res.get("_client", {}).get("sim", {}).get("anzeige") == {"waerme": False}, f"Anzeige per Sprache: {res}")
+    for x in zz:
+        h.sim_finish(x)
+
+    # Welt-Designer: Jarvis baut (ohne KI aus Stichworten), Hindernisse, Wege, Seiten-Welt, eigene Welt in der Simulation, Sprache
+    W1 = await h.sim_welt_bauen("Haus mit 4 Zimmern", "oben", 32)
+    wand = {(b[0], b[1]) for b in W1["bloecke"] if b[2] == "wand"}
+    check(W1["id"] and len(wand) > 60 and len(W1["dinge"]) >= 5 and (h.SIM_WELT_DIR / f"{W1['id']}.json").exists(), f"Haus mit 4 Zimmern: {h.sim_welt_info(W1)}")
+    check(all((int(d["x"]), int(d["y"])) not in wand for d in W1["dinge"]), "Dinge stehen nicht in Wänden")
+    P = h.sim_welt_prepare(W1)
+    weg = h._sim_route(P, [4.5, 4.5, 0], [27.5, 27.5, 0])
+    durch = any((int(p0[0] + (p1[0] - p0[0]) * i / 40), int(p0[1] + (p1[1] - p0[1]) * i / 40)) in wand for p0, p1 in zip(weg, weg[1:]) for i in range(41))
+    check(len(weg) > 2 and not durch, f"Weg geht um die Wände herum ({len(weg)} Punkte)")
+    W2 = await h.sim_welt_bauen("Bauernhof mit See", "oben", 32)
+    P2 = h.sim_welt_prepare(W2)
+    see = next((d for d in P2["dinge"] if d.get("wasser")), None)
+    check(see and "schwimmen" in see["akt"], f"See wird zum Ding (schwimmen, trinken): {see and see['n']}")
+    W3 = await h.sim_welt_bauen("Höhle mit Leitern", "seite", 32)
+    P3 = h.sim_welt_prepare(W3)
+    top = max(P3["ebenen"], key=lambda e: e["z"])
+    unten = min(P3["ebenen"], key=lambda e: e["z"])
+    w3 = h._sim_route(P3, [unten["x0"] + 1, 2, unten["z"]], [top["x0"] + 1, 2, top["z"]])
+    check(len(P3["leitern"]) >= 2 and len(w3) >= 6 and not any(d["n"].lower().startswith("leiter") and not d.get("leiter") for d in P3["dinge"]),
+          f"Seiten-Welt: {len(P3['ebenen'])} Ebenen, {len(P3['leitern'])} Leitern, Weg {len(w3)} Punkte")
+    # mit der KI: Bereiche + Dinge als JSON
+    alt_ai = h.ai_chat
+
+    async def welt_ai(messages, **kw):
+        return {"text": json.dumps({"name": "Teststadt", "boden": "gras", "bereiche": [{"typ": "wand", "x": 10, "y": 0, "b": 1, "t": 20, "h": 4},
+                                                                                     {"typ": "wasser", "x": 15, "y": 15, "b": 5, "t": 5}],
+                                    "dinge": [{"n": "Brunnen", "x": 3, "y": 3, "b": 2, "t": 2, "hoehe": 1, "akt": ["trinken"]}, {"n": "Laden"}]}), "source": "lokal"}
+    h.ai_chat = welt_ai
+    W4 = await h.sim_welt_bauen("Eine kleine Stadt", "raum", 24)
+    h.ai_chat = alt_ai
+    i4 = h.sim_welt_info(W4)
+    check(W4["name"] == "Teststadt" and W4["quelle"] == "Jarvis (KI)" and i4["bloecke"].get("wand") == 20 and i4["bloecke"].get("wasser") == 25
+          and W4["w"] == 24 and W4.get("hoch") == 24 and any(d["n"] == "Laden" and "x" in d for d in W4["dinge"]), f"Welt mit KI gebaut: {i4}")
+    # speichern über die Seite (Designer), Verlauf, Archiv (nichts gelöscht)
+    W4["dinge"].append({"n": "Bank", "x": 1, "y": 20, "b": 2, "t": 1})
+    r = (await c.post("/j/sim/welten", json={"aktion": "speichern", "welt": W4})).json()
+    check(r.get("ok") and len(r["welt"]["dinge"]) == 3 and (h.SIM_WELT_DIR / f"{W4['id']}.verlauf.jsonl").exists(), "Designer speichert, alter Stand bleibt im Verlauf")
+    lst = (await c.get("/j/sim/welten")).json()
+    check(len(lst["welten"]) == 4 and "wand" in lst["bloecke"] and lst["vorlagen"], "Liste der Welten + Bausteine für den Designer")
+    r = (await c.post("/j/sim/welten", json={"aktion": "archiv", "id": W2["id"]})).json()
+    check(r.get("ok") and (h.SIM_WELT_DIR / f"{W2['id']}.json").exists() and len((await c.get("/j/sim/welten")).json()["welten"]) == 3, "Archiv statt Löschen")
+    d_ = (await c.get("/j/sim")).json()
+    check(f"w:{W1['id']}" in d_["welten"] and f"w:{W2['id']}" not in d_["welten"], "Eigene Welten stehen beim Start zur Wahl")
+    # Simulation in eigener Welt
+    gs = h.sim_start(2, h._sim_cfg_from({"welt": "Haus mit 4", "gehirn": "regeln", "gemeinsam": "ja"}))
+    check(gs[0]["welt"] == f"w:{W1['id']}" and gs[0]["gruppe"] and gs[0]["welt_def"].get("designer") and gs[0]["welt_def"]["w"] == 32,
+          f"Simulation läuft in eigener Welt: {gs[0]['welt_def']['name']}")
+    check((int(gs[0]["figur"]["pos"][0]), int(gs[0]["figur"]["pos"][1])) not in wand, "Start nicht in einer Wand")
+    pr = h._sim_prompt(gs[0])[0]["content"]
+    check("Wand" in pr and "nicht gehen" in pr, "Die KI weiß von Wänden")
+    for x in gs:
+        h.sim_finish(x)
+    # Sprache
+    for t_, tool, want in [("Bau mir eine Welt: Bauernhof mit See", "sim_welt_bauen", {"beschreibung": "Bauernhof mit See"}),
+                           ("Erstelle eine Simulationswelt von der Seite mit Leitern namens Turmbau", "sim_welt_bauen", {"art": "seite", "name": "Turmbau"}),
+                           ("Ändere die Welt Teststadt: füge einen Teich hinzu", "sim_welt_bauen", {"welt": "Teststadt"}),
+                           ("Starte 3 Simulationen in der Welt Teststadt mit Spielwerten", "sim_starten", {"welt": f"w:{W4['id']}", "spielwerte": "ja"}),
+                           ("Öffne den Welt-Designer", "sim_welt_zeigen", {}),
+                           ("Welche Welten habe ich?", "sim_welten", {}),
+                           ("Archiviere die Welt Teststadt", "sim_welt_verwalten", {"was": "archiv"}),
+                           ("Kopiere die Welt Teststadt", "sim_welt_verwalten", {"was": "kopie"})]:
+        r_ = h.sim_nl(t_)
+        check(r_ and r_[0] == tool and all(r_[1].get(k) == v for k, v in want.items()), f"Sprache: {t_} -> {r_}")
+    check(h.sim_nl("Wie wird das Wetter in der Welt?") is None, "Andere Sätze mit „Welt“ bleiben unberührt")
+    r = await h.phase2_intent("Bau mir eine Welt: Insel mit Palmen", dev)
+    check(r and r.get("handled") and "Insel" in r["say"] and (r.get("sim") or {}).get("welt"), f"Welt bauen per Sprache ohne Fenster: {r and r.get('say')}")
+    r = await h.phase2_intent("Welche Welten habe ich?", dev)
+    check(r and "Insel" in r["say"], f"Welten auflisten: {r and r.get('say', '')[:120]}")
+
+
     # Löschen
     r = (await c.post("/j/sim", json={"aktion": "loeschen", "id": rid})).json()
     check(r.get("ok") and not (h.SIM_DIR / rid).exists() and h._q("SELECT 1 FROM facts WHERE ref=?", (f"sim:{rid}",)), "Löschen (Gehirn behält es)")
