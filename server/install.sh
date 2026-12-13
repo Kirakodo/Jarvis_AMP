@@ -122,6 +122,12 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "Daten-Labor (Pandas) installieren" "$UV" 
   || echo "Hinweis: Daten-Labor-Zusatz (pandas, openpyxl, pyarrow) nicht installiert"
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade tableauhyperapi >/dev/null 2>&1 || echo "Hinweis: Tableau-Export (.hyper) auf diesem Server nicht moeglich, Excel/CSV gehen"
 
+# RE-Labor (Reverse Engineering): Disassembler Capstone 6 (kann Xtensa = ESP32/S2/S3, RISC-V, ARM, x86).
+# Capstone 6 ist noch als Vorabversion markiert; klappt das nicht, Capstone 5 (ohne Xtensa). Fehler stoeren nur das RE-Labor.
+"$UV" pip install --python openjarvis/.venv/bin/python --upgrade --prerelease=allow "capstone>=6.0.0a5" \
+  || "$UV" pip install --python openjarvis/.venv/bin/python --upgrade capstone \
+  || echo "Hinweis: Disassembler (capstone) fuer das RE-Labor nicht installiert"
+
 echo "[3/10] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts

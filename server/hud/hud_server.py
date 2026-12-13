@@ -50361,6 +50361,2603 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811
     return await _anpass_prev_phase2(text, dev)
 
 
+# =====================================================================
+# RE-Labor (Reverse Engineering): Jarvis zerlegt Dateien, um zu verstehen, wie sie gebaut sind, und um eigene,
+# passende Dinge nachzubauen. Vier Bereiche: Programme/Apps (EXE, DLL, ELF, APK, DEX), Firmware (ESP32-Images,
+# ganze Flash-Abzüge mit Partitionen und NVS), Netzwerk-Protokolle (PCAP/PCAPNG: Verbindungen, DNS, HTTP, TLS-Namen,
+# MQTT, Feldkarte unbekannter Protokolle) und 3D-Objekte (STL, OBJ, 3MF: Maße, Volumen, Löcher, Schnitte, OpenSCAD-Nachbau).
+# Methode (RE_METHODE): Ziel und Erlaubnis klären -> Triage (Art, Hashes, Entropie) -> Struktur -> Strings -> Verweise
+# -> Code (Capstone) -> Hypothese -> prüfen -> aufschreiben -> nachbauen. Alles nur STATISCH: hochgeladene Programme werden
+# nie ausgeführt. Kein Umgehen von Kopierschutz/Lizenzen, keine Cheats, keine Schadsoftware (_re_verboten).
+# Ablage: data/relabor/<id>/datei.bin + meta.json + bericht.json. Werkzeuge re_*, Sprache ohne Fenster, Gelerntes ins Gehirn.
+# Optional: jadx (APK -> Java-Quelltext) mit eigener Java-Laufzeit in data/relabor/_werkzeuge (re_werkzeuge_installieren).
+# =====================================================================
+import binascii as _binascii
+import ipaddress as _ipaddr
+import math as _math
+import struct as _struct
+
+PLAIN_FIELDS |= {"re_learn"}
+RE_DIR = DATA_DIR / "relabor"
+RE_TOOLS_DIR = RE_DIR / "_werkzeuge"
+RE_MAX_BYTES = 300 * 1024 * 1024
+RE_MAX_STRINGS = 20000
+_REG = "RE-Labor"
+_re_lock = threading.Lock()
+_re_cache: dict = {}            # id -> (mtime, bericht)
+_re_jobs: dict = {}             # "jadx" -> {"status", "text"}
+
+RE_ARTEN = {
+    "pe": "Windows-Programm (PE: EXE/DLL)", "elf": "Linux/Embedded-Programm (ELF)", "macho": "Apple-Programm (Mach-O)",
+    "apk": "Android-App (APK)", "dex": "Android-Code (DEX)", "jar": "Java-Archiv (JAR)", "class": "Java-Klasse",
+    "esp_app": "ESP32-Firmware (App-Image)", "esp_flash": "ESP32-Flash-Abzug (Bootloader + Partitionen)",
+    "pcap": "Netzwerk-Mitschnitt (PCAP)", "pcapng": "Netzwerk-Mitschnitt (PCAPNG)",
+    "stl": "3D-Modell (STL)", "obj": "3D-Modell (OBJ)", "3mf": "3D-Modell (3MF)",
+    "zip": "ZIP-Archiv", "bin": "Unbekannte Binärdatei",
+}
+RE_BEREICH = {"pe": "programm", "elf": "programm", "macho": "programm", "apk": "programm", "dex": "programm", "jar": "programm", "class": "programm",
+              "esp_app": "firmware", "esp_flash": "firmware", "bin": "firmware", "zip": "programm",
+              "pcap": "netzwerk", "pcapng": "netzwerk", "stl": "3d", "obj": "3d", "3mf": "3d"}
+
+# --- Das Wissen: genaue Methode je Bereich (geht als Fakten ins Gehirn und in jede KI-Frage) ---
+RE_REGELN = (
+    "Regeln für Reverse Engineering: 1) Nur eigene Dateien/Geräte oder solche, für die eine Erlaubnis besteht "
+    "(in Deutschland erlaubt u. a. §69d Abs. 3 UrhG Beobachten/Untersuchen/Testen, §69e UrhG Dekompilieren für Interoperabilität, "
+    "§3 Abs. 1 Nr. 2 GeschGehG Rückbau frei erhältlicher Produkte). 2) Statisch arbeiten: fremde Programme nie auf dem Server ausführen; "
+    "dynamisch nur in einer abgeschotteten Sandbox (simulierter Windows-/Linux-PC oder Android-Handy in Jarvis) ohne echte Zugangsdaten. "
+    "3) Kein Umgehen von Kopierschutz, DRM, Lizenzprüfungen oder Anti-Cheat, keine Schlüsselgeneratoren, keine Schadsoftware, kein Zugriff "
+    "auf fremde Geräte/Konten. 4) Jede Aussage mit Beleg (Offset/Adresse, String, Bytes); Vermutungen als Vermutung kennzeichnen. "
+    "5) Ergebnisse aufschreiben (Notizen im RE-Labor) und daraus das eigene Ziel umsetzen (Schnittstelle, Parser, Nachbau).")
+RE_METHODE = {
+    "allgemein": [
+        "Ziel festlegen: Was genau will ich wissen oder nachbauen (z. B. Befehlsformat, Dateiformat, Maße)? Erlaubnis prüfen (eigenes Gerät, Interoperabilität).",
+        "Triage: Dateiart an den ersten Bytes (Magic) erkennen, Größe, SHA-256 notieren. Nie der Dateiendung trauen.",
+        "Entropie ansehen: unter 6 Bit/Byte = Klartext/Code, 7,2–8 = komprimiert oder verschlüsselt. Hohe Blöcke zuerst entpacken (eingebettete ZIP/GZIP/LZMA suchen).",
+        "Struktur lesen: Kopf, Abschnitte/Segmente, Importe/Exporte, Partitionen. Daraus Architektur, Einstiegspunkt und Adressraum ableiten.",
+        "Strings auswerten: URLs, Hosts, Befehle, Fehlermeldungen, Formatstrings (%s, %d), Schlüsselwörter. Sie sind die schnellsten Wegweiser in den Code.",
+        "Verweise finden: Wo wird ein interessanter String benutzt? Adresse des Strings berechnen und im Code/Literal-Pool suchen (re_verweise).",
+        "Code lesen: an der Verweis-Stelle disassemblieren (re_code), Funktionsanfang suchen (Prolog wie entry/push/addi sp), Aufrufe und Vergleiche notieren.",
+        "Hypothese aufstellen (z. B. „Byte 0 ist der Befehl, Byte 1 die Länge“) und an weiteren Stellen/Beispielen prüfen. Widerspruch = Hypothese ändern.",
+        "Dokumentieren: jede Erkenntnis mit Beleg als Notiz speichern (re_notiz). Unsicheres als Vermutung markieren.",
+        "Umsetzen: Parser/Client/Nachbau schreiben, gegen die Originaldaten testen (gleiche Eingabe -> gleiche Ausgabe).",
+    ],
+    "programm": [
+        "PE (Windows): Machine-Typ (0x14c=x86, 0x8664=x64, 0xaa64=ARM64), Zeitstempel, Abschnitte (.text Code, .rdata Konstanten, .data, .rsrc Ressourcen). .NET erkennt man am CLR-Verzeichnis: dann mit ILSpy/dnSpy zu C# dekompilieren statt disassemblieren.",
+        "Packer erkennen: Abschnitte UPX0/UPX1, .aspack, sehr hohe Entropie in .text, kaum Importe (nur LoadLibrary/GetProcAddress). Erst entpacken (z. B. upx -d bei eigenen Programmen), sonst ist der Code unlesbar.",
+        "Importe verraten die Fähigkeiten: ws2_32/winhttp/wininet = Netzwerk, advapi32 Reg* = Registry, crypt32/bcrypt = Verschlüsselung, CreateProcess = startet Programme, SetupDi/hid = USB-Geräte.",
+        "ELF (Linux/Embedded): e_machine (3=x86, 62=x86-64, 40=ARM, 183=ARM64, 243=RISC-V, 94=Xtensa). Symboltabelle nutzen, wenn vorhanden (nicht gestrippt): Funktionsnamen = Landkarte.",
+        "APK (Android): AndroidManifest (Paketname, Berechtigungen, Activities, Services, Receiver = Einstiegspunkte), classes*.dex (Java/Kotlin-Code), lib/<abi>/*.so (nativer Code), assets/. Framework erkennen: libflutter.so+libapp.so = Flutter (Dart), index.android.bundle = React Native, libil2cpp.so = Unity, Xamarin = assemblies/*.dll.",
+        "APK-Code lesen: mit jadx zu Java dekompilieren (re_dekompilieren). Nach Netzwerk-Klassen (OkHttp, Retrofit-Interfaces mit @GET/@POST), Endpunkten und Konstanten suchen. Retrofit-Interfaces beschreiben die API vollständig.",
+        "Netzwerk-Schnittstelle einer App nachbauen: Endpunkte + Header + Körper aus dem Code, dann mit eigenem Mitschnitt (PCAPdroid am Handy, Wireshark am PC) vergleichen und im eigenen Client nachbilden.",
+        "Funktionsanalyse: Aufrufkette vom Einstiegspunkt oder vom String-Verweis rückwärts verfolgen; Vergleichswerte (cmp/beq) zeigen Befehlscodes, Konstanten zeigen Ports/Größen.",
+    ],
+    "firmware": [
+        "ESP32-App-Image: erstes Byte 0xE9, dann Segmentanzahl, Flash-Modus/-Größe/-Takt, Einstiegsadresse. Erweiterter Kopf: chip_id (0=ESP32, 2=S2, 5=C3, 9=S3, 12=C2, 13=C6, 16=H2, 18=P4). ESP32/S2/S3 = Xtensa, alle anderen = RISC-V.",
+        "Segmente auf Speicherbereiche abbilden: DROM (Konstanten/Strings, ESP32 0x3F400000, S3 0x3C000000, C3 0x3C000000), IROM (Code aus Flash, ESP32 0x400D0000, S3/C3 0x42000000), IRAM, DRAM, RTC.",
+        "App-Beschreibung (esp_app_desc_t, Magic 0xABCD5432) am Anfang des ersten DROM-Segments: Version, Projektname, Kompilierzeit, IDF-Version, ELF-SHA256. Damit lässt sich die passende Quelltext-Version finden.",
+        "Flash-Abzug: Bootloader bei 0x0 (S3/C3/C6) oder 0x1000 (ESP32), Partitionstabelle bei 0x8000 (Einträge mit 0xAA 0x50: Name, Typ, Untertyp, Offset, Größe). App-Partitionen (ota_0, factory) sind wieder App-Images.",
+        "NVS-Partition (Einstellungen): Seiten zu 4096 Byte, 126 Einträge zu 32 Byte, Namensräume + Schlüssel (WLAN-Daten, Geräte-Einstellungen). Bei eigenen Geräten nützlich zum Verstehen der Einstellungen; Passwörter nie weitergeben.",
+        "Code: Xtensa-Funktionen beginnen meist mit „entry a1, N“, enden mit retw/retw.n. RISC-V mit „addi sp, sp, -N“, enden mit ret. Strings werden bei Xtensa über L32R aus Literal-Pools geladen: die 4-Byte-Adresse des Strings steht im Pool (re_verweise findet sie).",
+        "Eigene Firmware (ThinkKira) mit dem Quelltext vergleichen: Projektname/Version aus der App-Beschreibung, dann Funktionen über Strings (LOG-Meldungen) zuordnen.",
+        "Unbekannte Binärdatei: eingebettete Signaturen suchen (gzip, lzma, squashfs, ELF, Zertifikate), Entropiekarte lesen, Zeigertabellen (viele 4-Byte-Werte im gleichen Adressbereich) zeigen die Ladeadresse.",
+    ],
+    "netzwerk": [
+        "Mitschnitt besorgen: Wireshark/tcpdump am PC, PCAPdroid am Handy (exportiert PCAP), am Router. Nur eigener Verkehr bzw. eigene Geräte. Als .pcap/.pcapng ins RE-Labor laden.",
+        "Überblick: Verbindungen (Flows) nach Bytes sortieren, Gegenstellen über DNS-Anfragen und TLS-Servernamen (SNI) benennen, Klartext-Protokolle (HTTP, MQTT, mDNS, SSDP) zuerst lesen.",
+        "Verschlüsseltes (TLS) ist ohne Schlüssel nicht lesbar: dann den Client (App/Firmware) statisch analysieren oder bei eigenen Geräten TLS-Schlüssel exportieren (SSLKEYLOGFILE).",
+        "Unbekanntes Binärprotokoll: Nachrichten einer Richtung untereinander legen (re_protokoll). Je Byte-Position: konstant = Kennung/Magic, zählt hoch = Sequenznummer, entspricht Länge = Längenfeld, wenige Werte = Befehls-/Typfeld, zufällig = Prüfsumme/Nutzdaten/verschlüsselt.",
+        "Prüfsummen prüfen: letzte 1–4 Bytes gegen Summe, XOR, CRC8/CRC16-Modbus/CRC32 der übrigen Bytes testen.",
+        "Hypothese mit gezielten Aktionen prüfen: eine Aktion am Gerät auslösen (z. B. Licht an), genau diese Nachricht vergleichen; nur ein Feld ändert sich = Befehlsfeld gefunden.",
+        "Nachbauen: Feldkarte als Parser/Sender schreiben (re_protokoll erzeugt ein Python-Gerüst mit struct), gegen die mitgeschnittenen Nachrichten testen, dann eigene Befehle senden.",
+    ],
+    "3d": [
+        "Modell laden (STL/OBJ/3MF), Einheit prüfen (meist mm). Maße (Breite × Tiefe × Höhe), Volumen, Oberfläche, Dreiecke notieren.",
+        "Qualität prüfen: geschlossen (jede Kante gehört zu genau 2 Dreiecken)? Teile zählen. Nicht geschlossene Modelle erst reparieren, sonst stimmen Volumen und Löcher nicht.",
+        "Topologie: Euler-Charakteristik χ = Ecken − Kanten + Flächen; je geschlossenem Teil Anzahl Durchgangslöcher (Geschlecht) g = (2 − χ) / 2.",
+        "Grundform schätzen: Volumen / Hüllquader ≈ 1 Quader, ≈ 0,785 Zylinder, ≈ 0,524 Kugel; Schnittflächen über die Höhe zeigen Extrusion (gleich), Kegel/Fase (linear), Kuppel (gekrümmt).",
+        "Schnitte in festen Höhen legen: Umriss und Fläche je Höhe. Gleichbleibender Umriss = gerades Prisma -> als linear_extrude nachbauen; Wandstärke = Abstand innerer zu äußerer Kontur.",
+        "Nachbau parametrisch (OpenSCAD) erzeugen (re_3d_nachbau), mit dem Original vergleichen (Volumen-Abweichung < 2 %), dann Maße als Parameter ändern und drucken (3D-Designer/Slicer in Jarvis).",
+    ],
+}
+_RE_VERBOTEN = _re.compile(
+    r"\b(crack\w*|keygen|key-?gen\w*|seriennummer\w* (?:erzeug|generier)\w*|lizenz\w*(?:prüfung|check|schlüssel)? (?:umgeh|aushebel|knack|entfern|patch)\w*|"
+    r"(?:umgeh|aushebel|knack|entfern)\w* (?:der |die |den )?(?:lizenz|kopierschutz|drm|aktivierung|anti-?cheat)\w*|kopierschutz|\bdrm\b|"
+    r"cheat\w*|aimbot|wallhack|anti-?cheat\w*|ransomware|trojaner|keylogger|malware (?:bau|schreib|erstell)\w*|"
+    r"(?:fremde|anderer?|nachbars?) \w*\s*(?:wlan|konto|konten|gerät|router)\w* (?:knack|hack)\w*|passw\w+ (?:knack|crack)\w*)", _re.I)
+
+
+def _re_verboten(text: str) -> str:
+    """Leer = erlaubt, sonst ein freundlicher Grund, warum Jarvis das nicht macht."""
+    m = _RE_VERBOTEN.search(text or "")
+    if not m:
+        return ""
+    return (f"Dabei helfe ich nicht, {USER_TITLE}: „{m.group(0).strip()}“ hieße Kopierschutz, Lizenzprüfung oder Schutzmaßnahmen umgehen "
+            "bzw. Schadsoftware oder fremde Zugänge. Reverse Engineering mache ich für eigene Geräte und Dateien, für Kompatibilität "
+            "(eigene Schnittstelle, eigener Client, Ersatzteil) und zum Lernen.")
+
+
+def re_methode_text(bereich: str = "") -> str:
+    b = (bereich or "").lower()
+    b = {"app": "programm", "apk": "programm", "exe": "programm", "programme": "programm", "esp": "firmware", "esp32": "firmware",
+         "protokoll": "netzwerk", "pcap": "netzwerk", "netz": "netzwerk", "3d-objekt": "3d", "stl": "3d", "objekt": "3d"}.get(b, b)
+    teile = ["allgemein"] + ([b] if b in RE_METHODE and b != "allgemein" else [])
+    out = []
+    for t in teile:
+        out.append(("Grundmethode" if t == "allgemein" else f"Methode {t}") + ":\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(RE_METHODE[t], 1)))
+    return "\n\n".join(out)
+
+
+def _re_teach_brain() -> None:
+    """Die Methode einmal ins Gehirn schreiben (fest per ref, wird bei Änderungen aktualisiert, nie doppelt)."""
+    try:
+        fact_add("Reverse Engineering: " + RE_REGELN, "fakt", "RE-Labor", "re:regeln", "ok", unique_ref=True)
+        for k, schritte in RE_METHODE.items():
+            for i, s in enumerate(schritte, 1):
+                fact_add(f"Reverse Engineering ({'Grundmethode' if k == 'allgemein' else k}), Schritt {i}: {s}", "fakt", "RE-Labor",
+                         f"re:methode:{k}:{i}", "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[RE-Labor] Gehirn: {exc}", flush=True)
+
+
+# --- Grundwerkzeuge: Hashes, Entropie, Strings, Signaturen ---
+def _re_entropy(b: bytes) -> float:
+    if not b:
+        return 0.0
+    c = np.bincount(np.frombuffer(b, dtype=np.uint8), minlength=256).astype(np.float64)
+    p = c[c > 0] / len(b)
+    return float(-(p * np.log2(p)).sum())
+
+
+def re_entropy_map(raw: bytes, n: int = 256) -> list[float]:
+    if not raw:
+        return []
+    step = max(1, _math.ceil(len(raw) / n))
+    return [round(_re_entropy(raw[i:i + step]), 2) for i in range(0, len(raw), step)][:n]
+
+
+_RE_STR_A = _re.compile(rb"[\x20-\x7e\t]{5,}")
+_RE_STR_W = _re.compile(rb"(?:[\x20-\x7e]\x00){5,}")
+_RE_KAT = [
+    ("url", _re.compile(r"\b(?:https?|wss?|mqtts?|ftp|coap)://[^\s\"'<>]{3,}", _re.I)),
+    ("email", _re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]{2,}\b")),
+    ("ip", _re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{2,5})?\b")),
+    ("schluessel", _re.compile(r"-----BEGIN [A-Z ]+-----|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{10,}\.[\w-]{10,}|\b(?:api[_-]?key|secret|token|passw(?:or)?d|pwd)\b", _re.I)),
+    ("pfad", _re.compile(r"(?:[A-Za-z]:\\|/(?:usr|etc|var|home|data|sdcard|system|spiffs|littlefs)/)[\w\\/. -]{2,}")),
+    ("format", _re.compile(r"%(?:\d+)?(?:l|ll|h)?[sdxuifpc]")),
+    ("domain", _re.compile(r"\b(?:[a-z0-9-]+\.)+(?:com|net|org|de|io|cloud|app|dev|info|eu|cn|ru|co|me|tv|local)\b", _re.I)),
+]
+
+
+def _re_kat(s: str) -> str:
+    for k, rx in _RE_KAT:
+        if rx.search(s):
+            return k
+    return ""
+
+
+def re_strings(raw: bytes, limit: int = RE_MAX_STRINGS) -> list[dict]:
+    out = []
+    for m in _RE_STR_A.finditer(raw):
+        s = m.group().decode("ascii", "replace").strip()
+        if len(s) >= 5 and sum(ch.isalnum() for ch in s) >= len(s) * 0.5:
+            out.append({"o": m.start(), "t": s[:400], "e": "a", "k": _re_kat(s)})
+            if len(out) >= limit:
+                break
+    if len(out) < limit:
+        for m in _RE_STR_W.finditer(raw):
+            s = m.group().decode("utf-16le", "replace").strip()
+            if sum(ch.isalnum() for ch in s) >= len(s) * 0.5:
+                out.append({"o": m.start(), "t": s[:400], "e": "w", "k": _re_kat(s)})
+                if len(out) >= limit:
+                    break
+    out.sort(key=lambda x: x["o"])
+    return out
+
+
+RE_SIGS = [   # (Bytes, Name, Mindest-Offset) – eingebettete Dateien wie bei binwalk
+    (b"PK\x03\x04", "ZIP", 0), (b"\x1f\x8b\x08", "GZIP", 0), (b"\xfd7zXZ\x00", "XZ", 0), (b"BZh91AY&SY", "BZIP2", 0),
+    (b"]\x00\x00\x80\x00", "LZMA", 0), (b"\x89PNG\r\n\x1a\n", "PNG", 0), (b"\xff\xd8\xff\xe0", "JPEG", 0), (b"GIF89a", "GIF", 0),
+    (b"\x7fELF", "ELF", 1), (b"hsqs", "SquashFS", 0), (b"-----BEGIN CERTIFICATE-----", "Zertifikat (PEM)", 0),
+    (b"-----BEGIN RSA PRIVATE KEY-----", "Privater RSA-Schlüssel", 0), (b"-----BEGIN PRIVATE KEY-----", "Privater Schlüssel", 0),
+    (b"\x30\x82", "", 0), (b"dex\n03", "DEX", 1), (b"\xaa\x50\x00\x00", "ESP-Partitionstabelle", 1), (b"\x32\x54\xcd\xab", "ESP-App-Beschreibung", 1),
+    (b"SQLite format 3\x00", "SQLite-Datenbank", 0), (b"<?xml", "XML", 1), (b"{\"", "", 0), (b"MZ", "", 0),
+]
+
+
+def re_signatures(raw: bytes, limit: int = 200) -> list[dict]:
+    out = []
+    for sig, name, mino in RE_SIGS:
+        if not name:
+            continue
+        i = raw.find(sig, mino)
+        n = 0
+        while i >= 0 and n < 40:
+            out.append({"o": i, "typ": name})
+            n += 1
+            i = raw.find(sig, i + 1)
+    # PE in der Mitte (MZ + gültiger PE-Kopf)
+    for m in _re.finditer(rb"MZ", raw[1:min(len(raw), 64 << 20)]):
+        o = m.start() + 1
+        if o + 0x40 <= len(raw):
+            pe = int.from_bytes(raw[o + 0x3C:o + 0x40], "little")
+            if 0 < pe < 0x1000 and raw[o + pe:o + pe + 4] == b"PE\x00\x00":
+                out.append({"o": o, "typ": "PE (Windows-Programm)"})
+        if len(out) > limit:
+            break
+    out.sort(key=lambda x: x["o"])
+    return out[:limit]
+
+
+def re_detect(raw: bytes, name: str = "") -> str:
+    n = (name or "").lower()
+    h = raw[:16]
+    if h[:2] == b"MZ":
+        return "pe"
+    if h[:4] == b"\x7fELF":
+        return "elf"
+    if h[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe") and not n.endswith(".class"):
+        return "macho"
+    if h[:4] == b"\xca\xfe\xba\xbe":
+        return "class"
+    if h[:4] == b"dex\n":
+        return "dex"
+    if h[:4] in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d"):
+        return "pcap"
+    if h[:4] == b"\x0a\x0d\x0d\x0a":
+        return "pcapng"
+    if h[:4] == b"PK\x03\x04":
+        try:
+            with _zipfile.ZipFile(io.BytesIO(raw)) as z:
+                names = set(z.namelist())
+        except Exception:  # noqa: BLE001
+            return "zip"
+        if "AndroidManifest.xml" in names or n.endswith((".apk", ".xapk", ".aab")):
+            return "apk"
+        if "3D/3dmodel.model" in names or any(x.lower().endswith(".model") for x in names):
+            return "3mf"
+        if "META-INF/MANIFEST.MF" in names or n.endswith(".jar"):
+            return "jar"
+        return "zip"
+    if len(raw) > 0x8000 + 32 and raw[0x8000:0x8002] == b"\xaa\x50":
+        return "esp_flash"
+    if h[:1] == b"\xe9" and 1 <= h[1] <= 16:
+        return "esp_app"
+    if n.endswith(".stl") or (len(raw) >= 84 and len(raw) == 84 + 50 * int.from_bytes(raw[80:84], "little")) or h[:6].lower() == b"solid " and b"facet" in raw[:2000]:
+        return "stl"
+    if n.endswith(".obj") or (_re.search(rb"^v\s+-?\d", raw[:4000], _re.M) and _re.search(rb"^f\s+\d", raw[:200000], _re.M)):
+        return "obj"
+    return "bin"
+
+
+# --- Code-Bereiche (virtuelle Adressen -> Datei) ---
+def _re_bereich(name: str, va: int, size: int, off: int, code: bool) -> dict:
+    return {"name": name, "va": int(va), "size": int(size), "off": int(off), "code": bool(code)}
+
+
+def re_va2off(code: dict, va: int) -> tuple[int, dict] | tuple[None, None]:
+    for b in code.get("bereiche") or []:
+        if b["va"] <= va < b["va"] + b["size"] and b["off"] >= 0:
+            return b["off"] + (va - b["va"]), b
+    return None, None
+
+
+def re_off2va(code: dict, off: int) -> int | None:
+    for b in code.get("bereiche") or []:
+        if b["off"] >= 0 and b["off"] <= off < b["off"] + b["size"]:
+            return b["va"] + (off - b["off"])
+    return None
+
+
+def _tab(tid: str, titel: str, spalten: list, zeilen: list, hinweis: str = "") -> dict:
+    return {"id": tid, "titel": titel, "spalten": spalten, "zeilen": zeilen[:5000], "mehr": max(0, len(zeilen) - 5000), "hinweis": hinweis}
+
+
+def _hx(v: int, w: int = 8) -> str:
+    return f"0x{int(v):0{w}X}"
+
+
+# --- Programme: PE (Windows) ---
+RE_PE_MACHINE = {0x14C: ("x86", "x86"), 0x8664: ("x64", "x64"), 0x1C0: ("ARM", "arm"), 0x1C4: ("ARM Thumb-2", "thumb"), 0xAA64: ("ARM64", "arm64"),
+                 0x200: ("Itanium", ""), 0x5032: ("RISC-V 32", "riscv32"), 0x5064: ("RISC-V 64", "riscv64")}
+RE_PE_SUBSYS = {1: "Treiber (native)", 2: "Windows-Oberfläche (GUI)", 3: "Konsole", 9: "Windows CE", 10: "EFI-Anwendung", 16: "Windows-Bootprogramm"}
+RE_IMPORT_HINT = [
+    (_re.compile(r"^(ws2_32|wsock32|winhttp|wininet|iphlpapi|dnsapi|urlmon)\.dll$", _re.I), "Netzwerk"),
+    (_re.compile(r"^(crypt32|bcrypt|ncrypt|advapi32)\.dll$", _re.I), "Verschlüsselung/Registry/Dienste"),
+    (_re.compile(r"^(hid|setupapi|winusb|cfgmgr32)\.dll$", _re.I), "USB-/HID-Geräte"),
+    (_re.compile(r"^(user32|gdi32|comctl32|d3d\d+|dxgi|opengl32)\.dll$", _re.I), "Oberfläche/Grafik"),
+    (_re.compile(r"^(mscoree)\.dll$", _re.I), ".NET-Laufzeit"),
+    (_re.compile(r"^(bthprops\.cpl|bluetoothapis\.dll)$", _re.I), "Bluetooth"),
+]
+RE_IMPORT_FN = [("CreateProcess", "startet andere Programme"), ("ShellExecute", "öffnet Dateien/Programme"), ("RegSetValue", "schreibt in die Registry"),
+                ("InternetOpen", "Internetzugriff (WinINet)"), ("WinHttpOpen", "Internetzugriff (WinHTTP)"), ("connect", "Netzwerk-Verbindungen (Sockets)"),
+                ("CryptEncrypt", "verschlüsselt"), ("BCryptEncrypt", "verschlüsselt"), ("CreateFile", "liest/schreibt Dateien"),
+                ("VirtualAlloc", "reserviert Speicher (bei Packern üblich)"), ("LoadLibrary", "lädt DLLs zur Laufzeit"), ("GetProcAddress", "sucht Funktionen zur Laufzeit"),
+                ("SetWindowsHookEx", "hängt sich in Eingaben/Fenster ein"), ("DeviceIoControl", "spricht mit Treibern/Geräten"), ("CreateService", "legt Windows-Dienste an")]
+
+
+def re_pe(raw: bytes) -> dict:
+    u16 = lambda o: _struct.unpack_from("<H", raw, o)[0]   # noqa: E731
+    u32 = lambda o: _struct.unpack_from("<I", raw, o)[0]   # noqa: E731
+    pe = u32(0x3C)
+    if raw[pe:pe + 4] != b"PE\x00\x00":
+        return {"fakten": [["Hinweis", "MZ-Kopf ohne PE-Teil (altes DOS-Programm?)"]], "befunde": [], "tabellen": [], "code": {}}
+    coff = pe + 4
+    mach, nsec, tstamp, sopt, chars = u16(coff), u16(coff + 2), u32(coff + 4), u16(coff + 16), u16(coff + 18)
+    opt = coff + 20
+    magic = u16(opt)
+    p64 = magic == 0x20B
+    entry = u32(opt + 16)
+    base = _struct.unpack_from("<Q", raw, opt + 24)[0] if p64 else u32(opt + 28)
+    subsys = u16(opt + 68)
+    ndir = u32(opt + (108 if p64 else 92))
+    ddir = opt + (112 if p64 else 96)
+    dirs = [(u32(ddir + i * 8), u32(ddir + i * 8 + 4)) for i in range(min(ndir, 16))]
+    secs = []
+    so = opt + sopt
+    for i in range(min(nsec, 96)):
+        o = so + i * 40
+        name = raw[o:o + 8].rstrip(b"\x00").decode("latin-1", "replace")
+        vsz, va, rsz, roff, ch = u32(o + 8), u32(o + 12), u32(o + 16), u32(o + 20), u32(o + 36)
+        secs.append({"name": name, "va": va, "vsz": vsz, "rsz": rsz, "roff": roff, "ch": ch,
+                     "ent": round(_re_entropy(raw[roff:roff + rsz]), 2) if rsz else 0.0})
+
+    def rva2off(rva: int) -> int | None:
+        for s in secs:
+            if s["va"] <= rva < s["va"] + max(s["vsz"], s["rsz"]):
+                o = s["roff"] + (rva - s["va"])
+                return o if o < len(raw) else None
+        return rva if rva < (secs[0]["roff"] if secs else 0x400) else None
+
+    def cstr(rva: int, n: int = 256) -> str:
+        o = rva2off(rva)
+        if o is None:
+            return ""
+        e = raw.find(b"\x00", o, o + n)
+        return raw[o:e if e >= 0 else o + n].decode("latin-1", "replace")
+
+    imports, iat = [], {}
+    if len(dirs) > 1 and dirs[1][0]:
+        o = rva2off(dirs[1][0])
+        tsz = 8 if p64 else 4
+        hib = 1 << (63 if p64 else 31)
+        for _ in range(2048):
+            if o is None or o + 20 > len(raw):
+                break
+            oft, _t, _f, nrva, ft = _struct.unpack_from("<5I", raw, o)
+            if not (oft or nrva or ft):
+                break
+            dll = cstr(nrva)
+            fns = []
+            to = rva2off(oft or ft)
+            k = 0
+            while to is not None and to + tsz <= len(raw) and k < 4000:
+                v = _struct.unpack_from("<Q" if p64 else "<I", raw, to)[0]
+                if not v:
+                    break
+                fn = f"#{v & 0xFFFF}" if v & hib else cstr((v & 0x7FFFFFFF) + 2)
+                fns.append(fn)
+                iat[base + ft + k * tsz] = f"{dll}!{fn}"
+                k += 1
+                to += tsz
+            imports.append({"dll": dll, "fns": fns})
+            o += 20
+    exports = []
+    if dirs and dirs[0][0]:
+        o = rva2off(dirs[0][0])
+        if o is not None and o + 40 <= len(raw):
+            nf, nn, af, an, ao = u32(o + 20), u32(o + 24), u32(o + 28), u32(o + 32), u32(o + 36)
+            fo, no, oo = rva2off(af), rva2off(an), rva2off(ao)
+            if None not in (fo, no, oo):
+                for i in range(min(nn, 20000)):
+                    nm = cstr(u32(no + i * 4))
+                    ordi = u16(oo + i * 2)
+                    if ordi < nf:
+                        exports.append({"name": nm, "va": base + u32(fo + ordi * 4)})
+    dotnet = len(dirs) > 14 and dirs[14][0] != 0
+    pdb = ""
+    m = _re.search(rb"RSDS.{20}([\x20-\x7e]{4,260}?\.pdb)\x00", raw)
+    if m:
+        pdb = m.group(1).decode("latin-1")
+    arch_n, arch = RE_PE_MACHINE.get(mach, (f"unbekannt ({_hx(mach, 4)})", ""))
+    befunde = []
+    names = {s["name"].lower() for s in secs}
+    if names & {"upx0", "upx1", "upx2"}:
+        befunde.append("Mit UPX gepackt (Abschnitte UPX0/UPX1). Erst entpacken (upx -d), sonst ist der Code unlesbar.")
+    if any(n in names for n in (".aspack", ".adata", ".petite", ".nsp0", ".mpress1", ".themida", ".vmp0", ".vmp1", ".enigma1")):
+        befunde.append("Abschnittsnamen eines Packers/Schutzprogramms gefunden. Analyse nur eingeschränkt sinnvoll.")
+    hot = [s for s in secs if s["ent"] > 7.2 and s["rsz"] > 4096]
+    if hot:
+        befunde.append("Sehr hohe Entropie in " + ", ".join(s["name"] for s in hot[:5]) + ": komprimiert oder verschlüsselt.")
+    allfn = {f for i in imports for f in i["fns"]}
+    if imports and len(allfn) <= 6 and {"LoadLibraryA", "GetProcAddress"} & allfn:
+        befunde.append("Kaum Importe außer LoadLibrary/GetProcAddress: typisch für gepackte Programme.")
+    if dotnet:
+        befunde.append(".NET-Programm (CLR-Kopf): mit ILSpy/dnSpy zu C# dekompilieren, das ist viel lesbarer als Maschinencode.")
+    caps = sorted({h for rx, h in RE_IMPORT_HINT for i in imports if rx.search(i["dll"] or "")})
+    if caps:
+        befunde.append("Fähigkeiten laut Importen: " + ", ".join(caps) + ".")
+    fnh = sorted({t for k, t in RE_IMPORT_FN if any(f.startswith(k) for f in allfn)})
+    if fnh:
+        befunde.append("Auffällige Funktionen: " + "; ".join(fnh) + ".")
+    if dirs and len(dirs) > 4 and dirs[4][0]:
+        befunde.append("Digital signiert (Sicherheitsverzeichnis vorhanden).")
+    fakten = [["Architektur", arch_n], ["Format", "PE32+ (64 Bit)" if p64 else "PE32 (32 Bit)"],
+              ["Art", "DLL" if chars & 0x2000 else "Programm (EXE)"], ["Oberfläche", RE_PE_SUBSYS.get(subsys, str(subsys))],
+              ["Erstellt (Zeitstempel)", _dt.datetime.fromtimestamp(tstamp, _dt.timezone.utc).strftime("%d.%m.%Y %H:%M UTC") if 0 < tstamp < 4102444800 else _hx(tstamp)],
+              ["Ladeadresse", _hx(base, 16 if p64 else 8)], ["Einstiegspunkt", _hx(base + entry, 16 if p64 else 8)],
+              ["Abschnitte", str(len(secs))], ["Importierte DLLs", str(len(imports))], ["Exporte", str(len(exports))]]
+    if pdb:
+        fakten.append(["PDB-Pfad (Entwicklerrechner)", pdb])
+    bereiche = [_re_bereich(s["name"], base + s["va"], min(s["rsz"], max(s["vsz"], 1)) if s["vsz"] else s["rsz"], s["roff"],
+                            bool(s["ch"] & 0x20000020)) for s in secs if s["rsz"]]
+    syms = [{"name": e["name"], "va": e["va"]} for e in exports] + [{"name": "einstieg", "va": base + entry}]
+    tab = [
+        _tab("abschnitte", "Abschnitte", ["Name", "Adresse", "Größe", "Datei-Offset", "Entropie", "Rechte"],
+             [[s["name"], _hx(base + s["va"]), s["vsz"], _hx(s["roff"]), s["ent"],
+               ("R" if s["ch"] & 0x40000000 else "") + ("W" if s["ch"] & 0x80000000 else "") + ("X" if s["ch"] & 0x20000000 else "")] for s in secs]),
+        _tab("importe", "Importe", ["DLL", "Funktion"], [[i["dll"], f] for i in imports for f in i["fns"]]),
+    ]
+    if exports:
+        tab.append(_tab("exporte", "Exporte", ["Name", "Adresse"], [[e["name"], _hx(e["va"])] for e in exports]))
+    return {"fakten": fakten, "befunde": befunde, "tabellen": tab,
+            "code": {"arch": arch, "bereiche": bereiche, "einstieg": base + entry, "symbole": syms, "importe": {str(k): v for k, v in iat.items()}}}
+
+
+# --- Programme: ELF (Linux, Embedded, ESP-IDF-ELF) ---
+RE_ELF_MACHINE = {3: ("x86", "x86"), 62: ("x86-64", "x64"), 40: ("ARM", "arm"), 183: ("ARM64", "arm64"), 243: ("RISC-V", "riscv"),
+                  94: ("Xtensa (ESP32/ESP8266)", "xtensa"), 8: ("MIPS", "mips"), 20: ("PowerPC", ""), 21: ("PowerPC64", "")}
+
+
+def re_elf(raw: bytes) -> dict:
+    cls, dat = raw[4], raw[5]
+    e = "<" if dat == 1 else ">"
+    b64 = cls == 2
+    if b64:
+        etype, mach, _v, entry, phoff, shoff, _fl, _eh, phes, phn, shes, shn, shstr = _struct.unpack_from(e + "HHIQQQIHHHHHH", raw, 16)
+    else:
+        etype, mach, _v, entry, phoff, shoff, _fl, _eh, phes, phn, shes, shn, shstr = _struct.unpack_from(e + "HHIIIIIHHHHHH", raw, 16)
+    arch_n, arch = RE_ELF_MACHINE.get(mach, (f"unbekannt ({mach})", ""))
+    if arch == "riscv":
+        arch = "riscv64" if b64 else "riscv32"
+    secs = []
+    for i in range(min(shn, 4096)):
+        o = shoff + i * shes
+        if o + shes > len(raw) or shes == 0:
+            break
+        if b64:
+            nm, ty, fl, ad, of, sz, lk, inf, _al, es = _struct.unpack_from(e + "IIQQQQIIQQ", raw, o)
+        else:
+            nm, ty, fl, ad, of, sz, lk, inf, _al, es = _struct.unpack_from(e + "IIIIIIIIII", raw, o)
+        secs.append({"nm": nm, "ty": ty, "fl": fl, "va": ad, "off": of, "sz": sz, "lk": lk, "es": es})
+    strtab = secs[shstr] if 0 <= shstr < len(secs) else None
+
+    def sname(tab, idx):
+        if not tab:
+            return ""
+        o = tab["off"] + idx
+        z = raw.find(b"\x00", o, o + 512)
+        return raw[o:z if z >= 0 else o].decode("latin-1", "replace")
+    for s in secs:
+        s["name"] = sname(strtab, s["nm"])
+    segs = []
+    for i in range(min(phn, 256)):
+        o = phoff + i * phes
+        if o + phes > len(raw) or phes == 0:
+            break
+        if b64:
+            pt, pf, pof, pva, _pa, pfs, pms, _al = _struct.unpack_from(e + "IIQQQQQQ", raw, o)
+        else:
+            pt, pof, pva, _pa, pfs, pms, pf, _al = _struct.unpack_from(e + "IIIIIIII", raw, o)
+        segs.append({"t": pt, "f": pf, "off": pof, "va": pva, "fs": pfs, "ms": pms})
+    syms = []
+    for s in secs:
+        if s["ty"] in (2, 11) and s["es"]:   # SYMTAB, DYNSYM
+            st = secs[s["lk"]] if s["lk"] < len(secs) else None
+            for k in range(min(s["sz"] // s["es"], 200000)):
+                o = s["off"] + k * s["es"]
+                if b64:
+                    n, info, _ot, shx, val, size = _struct.unpack_from(e + "IBBHQQ", raw, o)
+                else:
+                    n, val, size, info, _ot, shx = _struct.unpack_from(e + "IIIBBH", raw, o)
+                if info & 0xF in (1, 2) and val and n:   # OBJECT, FUNC
+                    syms.append({"name": sname(st, n), "va": val, "size": size, "fn": info & 0xF == 2})
+    seen, us = set(), []
+    for x in sorted(syms, key=lambda x: x["va"]):
+        if (x["name"], x["va"]) not in seen and x["name"]:
+            seen.add((x["name"], x["va"]))
+            us.append(x)
+    bereiche = [_re_bereich(s["name"] or "?", s["va"], s["sz"], s["off"], bool(s["fl"] & 4)) for s in secs
+                if s["va"] and s["sz"] and s["ty"] != 8 and s["fl"] & 2]
+    if not bereiche:
+        bereiche = [_re_bereich(f"LOAD{i}", g["va"], g["fs"], g["off"], bool(g["f"] & 1)) for i, g in enumerate(segs) if g["t"] == 1 and g["fs"]]
+    interp = next((raw[g["off"]:g["off"] + g["fs"]].rstrip(b"\x00").decode("latin-1") for g in segs if g["t"] == 3), "")
+    libs = []
+    dyn = next((s for s in secs if s["ty"] == 6), None)
+    dstr = next((s for s in secs if s["name"] == ".dynstr"), None)
+    if dyn and dstr:
+        es = 16 if b64 else 8
+        for k in range(min(dyn["sz"] // es, 4096)):
+            tag, val = _struct.unpack_from(e + ("qQ" if b64 else "iI"), raw, dyn["off"] + k * es)
+            if tag == 0:
+                break
+            if tag == 1:
+                libs.append(sname(dstr, val))
+    fns = [x for x in us if x["fn"]]
+    befunde = []
+    if not any(s["ty"] == 2 for s in secs):
+        befunde.append("Gestrippt (keine Symboltabelle): Funktionsnamen fehlen, Strings und Verweise sind dann die Wegweiser.")
+    else:
+        befunde.append(f"Nicht gestrippt: {len(fns)} Funktionsnamen vorhanden (Landkarte des Programms).")
+    if any(s["name"].startswith(".debug_") for s in secs):
+        befunde.append("Debug-Informationen (DWARF) enthalten: Quelldateien und Typen sind rekonstruierbar.")
+    if any(s["name"] in (".flash.text", ".iram0.text", ".dram0.data", ".flash.rodata") for s in secs):
+        befunde.append("ESP-IDF/Arduino-ESP32-ELF: Sektionen .flash.text/.iram0.text = Code, .flash.rodata = Strings/Konstanten.")
+    if libs:
+        befunde.append("Benötigte Bibliotheken: " + ", ".join(libs[:15]) + ".")
+    fakten = [["Architektur", arch_n], ["Format", ("ELF64" if b64 else "ELF32") + (", Little Endian" if dat == 1 else ", Big Endian")],
+              ["Art", {1: "Objektdatei", 2: "Programm", 3: "Bibliothek/PIE", 4: "Core-Dump"}.get(etype, str(etype))],
+              ["Einstiegspunkt", _hx(entry, 16 if b64 else 8)], ["Sektionen", str(len(secs))], ["Funktionen (Symbole)", str(len(fns))]]
+    if interp:
+        fakten.append(["Lader", interp])
+    tab = [_tab("sektionen", "Sektionen", ["Name", "Adresse", "Größe", "Datei-Offset", "Code", "Entropie"],
+                [[s["name"], _hx(s["va"]), s["sz"], _hx(s["off"]), "ja" if s["fl"] & 4 else "", round(_re_entropy(raw[s["off"]:s["off"] + min(s["sz"], 1 << 22)]), 2) if s["ty"] != 8 else ""]
+                 for s in secs if s["name"]]),
+           _tab("symbole", "Symbole (Funktionen und Daten)", ["Name", "Adresse", "Größe", "Art"], [[x["name"], _hx(x["va"]), x["size"], "Funktion" if x["fn"] else "Daten"] for x in us])]
+    if libs:
+        tab.append(_tab("bibliotheken", "Bibliotheken", ["Name"], [[x] for x in libs]))
+    return {"fakten": fakten, "befunde": befunde, "tabellen": tab,
+            "code": {"arch": arch, "bereiche": bereiche, "einstieg": entry, "symbole": [{"name": "einstieg", "va": entry}] + [{"name": x["name"], "va": x["va"]} for x in fns[:50000]]}}
+
+
+# --- Programme: Android (APK, AndroidManifest als Binär-XML, DEX) ---
+RE_AXML_RES = {0x01010003: "name", 0x0101021B: "versionCode", 0x0101021C: "versionName", 0x0101020C: "minSdkVersion",
+               0x01010270: "targetSdkVersion", 0x01010010: "exported", 0x01010024: "value", 0x0101000F: "debuggable", 0x01010018: "permission"}
+RE_GEF_PERM = {"ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "CAMERA", "RECORD_AUDIO", "READ_CONTACTS", "WRITE_CONTACTS",
+               "READ_SMS", "SEND_SMS", "RECEIVE_SMS", "READ_CALL_LOG", "CALL_PHONE", "READ_PHONE_STATE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+               "READ_MEDIA_IMAGES", "BODY_SENSORS", "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT", "NEARBY_WIFI_DEVICES", "POST_NOTIFICATIONS",
+               "SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES", "BIND_ACCESSIBILITY_SERVICE", "QUERY_ALL_PACKAGES", "READ_CALENDAR"}
+
+
+def re_axml(b: bytes) -> list[tuple[int, str, dict]]:
+    """Android-Binär-XML (AndroidManifest.xml in der APK) -> [(Tiefe, Tag, Attribute)]."""
+    if len(b) < 8 or _struct.unpack_from("<H", b, 0)[0] != 0x0003:
+        return []
+    strings, resmap, out = [], [], []
+    depth = 0
+    o = 8
+    while o + 8 <= len(b):
+        ty, hs, sz = _struct.unpack_from("<HHI", b, o)
+        if sz < 8:
+            break
+        if ty == 0x0001:   # String-Pool
+            cnt, _sty, flags, sstart = _struct.unpack_from("<IIII", b, o + 8)
+            utf8 = bool(flags & 0x100)
+            offs = _struct.unpack_from(f"<{cnt}I", b, o + hs)
+            base = o + sstart
+            for so in offs:
+                p = base + so
+                try:
+                    if utf8:
+                        n = b[p]
+                        p += 2 if n & 0x80 else 1
+                        n2 = b[p]
+                        if n2 & 0x80:
+                            n2 = ((n2 & 0x7F) << 8) | b[p + 1]
+                            p += 2
+                        else:
+                            p += 1
+                        strings.append(b[p:p + n2].decode("utf-8", "replace"))
+                    else:
+                        n = _struct.unpack_from("<H", b, p)[0]
+                        p += 2
+                        if n & 0x8000:
+                            n = ((n & 0x7FFF) << 16) | _struct.unpack_from("<H", b, p)[0]
+                            p += 2
+                        strings.append(b[p:p + n * 2].decode("utf-16le", "replace"))
+                except (IndexError, _struct.error):
+                    strings.append("")
+        elif ty == 0x0180:
+            resmap = list(_struct.unpack_from(f"<{(sz - hs) // 4}I", b, o + hs))
+        elif ty == 0x0102:   # Element-Anfang
+            _ns, name, astart, asize, acount = _struct.unpack_from("<IIHHH", b, o + 16)
+            tag = strings[name] if name < len(strings) else "?"
+            attrs = {}
+            for k in range(acount):
+                ao = o + 16 + astart + k * asize
+                _ans, an, raws, _vs, _r0, dt, data = _struct.unpack_from("<IIIHBBI", b, ao)
+                key = strings[an] if an < len(strings) and strings[an] else ""
+                if (not key or key.isdigit()) and an < len(resmap):
+                    key = RE_AXML_RES.get(resmap[an], _hx(resmap[an]))
+                if dt == 0x03:
+                    val = strings[data] if data < len(strings) else ""
+                elif dt == 0x12:
+                    val = data != 0
+                elif dt in (0x10, 0x11):
+                    val = data if data < 0x80000000 else data - (1 << 32)
+                elif dt == 0x01:
+                    val = f"@{_hx(data)}"
+                else:
+                    val = strings[raws] if raws != 0xFFFFFFFF and raws < len(strings) else data
+                attrs[key] = val
+            out.append((depth, tag, attrs))
+            depth += 1
+        elif ty == 0x0103:
+            depth = max(0, depth - 1)
+        o += sz
+    return out
+
+
+def re_dex(b: bytes) -> dict:
+    """DEX: Strings, Klassen, Methoden (Anzahl). Grundlage für „wo steht was“ in Android-Apps."""
+    def uleb(p):
+        r = s = 0
+        while True:
+            x = b[p]
+            p += 1
+            r |= (x & 0x7F) << s
+            if not x & 0x80:
+                return r, p
+            s += 7
+    sn, so, tn, to, _pn, _po, _fn, _fo, mn, _mo, cn, co = _struct.unpack_from("<12I", b, 0x38)
+    strs = []
+    for i in range(min(sn, 400000)):
+        p = _struct.unpack_from("<I", b, so + i * 4)[0]
+        try:
+            _n, p = uleb(p)
+            e = b.index(b"\x00", p)
+            strs.append(b[p:e].decode("utf-8", "replace"))
+        except (ValueError, IndexError):
+            strs.append("")
+    types = [strs[_struct.unpack_from("<I", b, to + i * 4)[0]] if _struct.unpack_from("<I", b, to + i * 4)[0] < len(strs) else "" for i in range(min(tn, 200000))]
+    classes = []
+    for i in range(min(cn, 100000)):
+        ci = _struct.unpack_from("<I", b, co + i * 32)[0]
+        if ci < len(types):
+            classes.append(types[ci][1:-1].replace("/", ".") if types[ci].startswith("L") else types[ci])
+    return {"strings": strs, "klassen": classes, "methoden": mn}
+
+
+def re_apk(raw: bytes) -> dict:
+    z = _zipfile.ZipFile(io.BytesIO(raw))
+    names = z.namelist()
+    man = re_axml(z.read("AndroidManifest.xml")) if "AndroidManifest.xml" in names else []
+    pkg = next((a for _d, t, a in man if t == "manifest"), {})
+    sdk = next((a for _d, t, a in man if t == "uses-sdk"), {})
+    perms = [str(a.get("name", "")) for _d, t, a in man if t in ("uses-permission", "uses-permission-sdk-23")]
+    comps, cur = [], None
+    for d, t, a in man:
+        if t in ("activity", "activity-alias", "service", "receiver", "provider"):
+            cur = {"art": t, "name": str(a.get("name", "")), "exportiert": a.get("exported", ""), "aktionen": []}
+            comps.append(cur)
+        elif t == "action" and cur is not None:
+            cur["aktionen"].append(str(a.get("name", "")).replace("android.intent.action.", ""))
+    dexs = sorted(n for n in names if _re.fullmatch(r"classes\d*\.dex", n))
+    klassen, dstr, methoden = [], [], 0
+    for n in dexs[:12]:
+        try:
+            r = re_dex(z.read(n))
+            klassen += r["klassen"]
+            dstr += r["strings"]
+            methoden += r["methoden"]
+        except Exception as exc:  # noqa: BLE001
+            print(f"[RE-Labor] DEX {n}: {exc!r}", flush=True)
+    libs = sorted(n for n in names if n.startswith("lib/") and n.endswith(".so"))
+    abis = sorted({n.split("/")[1] for n in libs if n.count("/") >= 2})
+    fw = []
+    if any(n.endswith("libflutter.so") for n in libs):
+        fw.append("Flutter (Dart-Code in libapp.so, mit blutter/reFlutter lesbar)")
+    if "assets/index.android.bundle" in names:
+        fw.append("React Native (JavaScript in assets/index.android.bundle, oft Hermes-Bytecode)")
+    if any(n.endswith("libil2cpp.so") for n in libs):
+        fw.append("Unity IL2CPP (Metadaten in assets/bin/Data/Managed/Metadata/global-metadata.dat)")
+    if any(n.startswith("assemblies/") or n.endswith("libmonodroid.so") for n in names):
+        fw.append("Xamarin/.NET MAUI (C#-DLLs in assemblies/)")
+    if any(k.startswith("kotlin.") or k.startswith("kotlinx.") for k in klassen[:5000]) or any(n.startswith("kotlin/") for n in names):
+        fw.append("Kotlin")
+    if any("cordova" in k.lower() or "capacitor" in k.lower() for k in klassen[:20000]):
+        fw.append("Cordova/Capacitor (Web-App in assets/www bzw. assets/public)")
+    if not fw and klassen:
+        fw.append("Java/Kotlin (klassische Android-App)")
+    netz = sorted({k.split("$")[0] for k in klassen if _re.match(r"(okhttp3|retrofit2|com\.android\.volley|io\.ktor|org\.eclipse\.paho|com\.hivemq|io\.socket|org\.java_websocket)\.", k)})[:20]
+    gef = [p for p in perms if p.split(".")[-1] in RE_GEF_PERM]
+    launcher = next((c["name"] for c in comps if c["art"].startswith("activity") and "MAIN" in c["aktionen"]), "")
+    befunde = []
+    if fw:
+        befunde.append("Gebaut mit: " + "; ".join(fw) + ".")
+    if gef:
+        befunde.append(f"{len(gef)} sensible Berechtigungen: " + ", ".join(p.split(".")[-1] for p in gef[:12]) + ".")
+    exp = [c for c in comps if c["exportiert"] is True and c["art"] != "activity"]
+    if exp:
+        befunde.append(f"{len(exp)} exportierte Dienste/Empfänger/Provider (von anderen Apps aufrufbar): " + ", ".join(c["name"].split(".")[-1] for c in exp[:8]) + ".")
+    if netz:
+        befunde.append("Netzwerk-Bibliotheken: " + ", ".join(sorted({n.split(".")[0] for n in netz})) + ". Endpunkte stehen in Retrofit-Interfaces (@GET/@POST) bzw. URL-Strings.")
+    if next((a.get("debuggable") for _d, t, a in man if t == "application"), False) is True:
+        befunde.append("android:debuggable ist an (Entwicklerversion).")
+    if libs:
+        befunde.append(f"Nativer Code für {', '.join(abis)} ({len(libs)} .so-Dateien): mit re_code bzw. Ghidra lesbar.")
+    fakten = [["Paket", str(pkg.get("package", ""))], ["Version", f"{pkg.get('versionName', '')} ({pkg.get('versionCode', '')})"],
+              ["Android min/Ziel", f"{sdk.get('minSdkVersion', '?')} / {sdk.get('targetSdkVersion', '?')}"], ["Start-Activity", launcher],
+              ["DEX-Dateien", str(len(dexs))], ["Klassen", str(len(klassen))], ["Methoden", str(methoden)], ["Berechtigungen", str(len(perms))],
+              ["Native Bibliotheken", str(len(libs))]]
+    pakete = Counter(".".join(k.split(".")[:3]) for k in klassen if "." in k)
+    tab = [_tab("berechtigungen", "Berechtigungen", ["Name", "Sensibel"], [[p, "ja" if p in gef else ""] for p in perms]),
+           _tab("komponenten", "Komponenten (Einstiegspunkte)", ["Art", "Name", "Exportiert", "Aktionen"],
+                [[c["art"], c["name"], "ja" if c["exportiert"] is True else ("nein" if c["exportiert"] is False else ""), ", ".join(c["aktionen"])] for c in comps]),
+           _tab("pakete", "Code-Pakete (Klassen je Paket)", ["Paket", "Klassen"], [[p, n] for p, n in pakete.most_common(400)]),
+           _tab("klassen", "Klassen", ["Klasse"], [[k] for k in klassen]),
+           _tab("dateien", "Dateien in der APK", ["Pfad", "Größe"], [[i.filename, i.file_size] for i in z.infolist()])]
+    if libs:
+        tab.append(_tab("native", "Native Bibliotheken", ["Pfad", "Größe"], [[n, z.getinfo(n).file_size] for n in libs]))
+    return {"fakten": fakten, "befunde": befunde, "tabellen": tab, "code": {}, "_dex_strings": dstr,
+            "apk": {"paket": pkg.get("package", ""), "libs": libs, "dex": dexs}}
+
+
+def re_zipinfo(raw: bytes, art: str) -> dict:
+    z = _zipfile.ZipFile(io.BytesIO(raw))
+    inf = z.infolist()
+    endungen = Counter(Path(i.filename).suffix.lower() or "(ohne)" for i in inf if not i.is_dir())
+    return {"fakten": [["Einträge", str(len(inf))], ["Entpackt", f"{sum(i.file_size for i in inf) / 1048576:.1f} MB"]],
+            "befunde": ["Dateiarten: " + ", ".join(f"{k} ×{n}" for k, n in endungen.most_common(8)) + "."],
+            "tabellen": [_tab("dateien", "Inhalt", ["Pfad", "Größe", "Gepackt"], [[i.filename, i.file_size, i.compress_size] for i in inf])], "code": {}}
+
+
+# --- Firmware: ESP32 (App-Image, Flash-Abzug, Partitionen, NVS) ---
+RE_ESP_CHIP = {0: "ESP32", 2: "ESP32-S2", 5: "ESP32-C3", 9: "ESP32-S3", 12: "ESP32-C2", 13: "ESP32-C6", 16: "ESP32-H2", 18: "ESP32-P4", 20: "ESP32-C61", 23: "ESP32-C5"}
+RE_ESP_ARCH = {"ESP32": "xtensa-esp32", "ESP32-S2": "xtensa-esp32s2", "ESP32-S3": "xtensa-esp32s3", "ESP8266": "xtensa-esp8266"}
+RE_ESP_MAP = {   # Chip -> [(von, bis, Bereich, Code?)]
+    "ESP32": [(0x3F400000, 0x3F800000, "DROM (Konstanten/Strings aus Flash)", False), (0x400D0000, 0x40400000, "IROM (Code aus Flash)", True),
+              (0x40070000, 0x400C0000, "IRAM (Code im RAM)", True), (0x3FFAE000, 0x40000000, "DRAM (Daten im RAM)", False),
+              (0x400C0000, 0x400C2000, "RTC-FAST (Code)", True), (0x3FF80000, 0x3FF82000, "RTC-FAST (Daten)", False), (0x50000000, 0x50002000, "RTC-SLOW", False)],
+    "ESP32-S2": [(0x3F000000, 0x3FF80000, "DROM (Konstanten/Strings aus Flash)", False), (0x40080000, 0x40800000, "IROM (Code aus Flash)", True),
+                 (0x40020000, 0x40070000, "IRAM (Code im RAM)", True), (0x3FFB0000, 0x40000000, "DRAM (Daten im RAM)", False), (0x40070000, 0x40072000, "RTC-FAST", True),
+                 (0x50000000, 0x50002000, "RTC-SLOW", False)],
+    "ESP32-S3": [(0x3C000000, 0x3E000000, "DROM (Konstanten/Strings aus Flash)", False), (0x42000000, 0x44000000, "IROM (Code aus Flash)", True),
+                 (0x40370000, 0x403E0000, "IRAM (Code im RAM)", True), (0x3FC88000, 0x3FD00000, "DRAM (Daten im RAM)", False),
+                 (0x600FE000, 0x60100000, "RTC-FAST", True), (0x50000000, 0x50002000, "RTC-SLOW", False)],
+    "ESP32-C3": [(0x3C000000, 0x3C800000, "DROM (Konstanten/Strings aus Flash)", False), (0x42000000, 0x42800000, "IROM (Code aus Flash)", True),
+                 (0x4037C000, 0x403E0000, "IRAM (Code im RAM)", True), (0x3FC80000, 0x3FCE0000, "DRAM (Daten im RAM)", False), (0x50000000, 0x50002000, "RTC-FAST", True)],
+    "_RV6": [(0x42000000, 0x43000000, "Flash (Code und Konstanten)", True), (0x40800000, 0x40880000, "HP-SRAM (Code/Daten)", True), (0x50000000, 0x50004000, "LP-SRAM", True)],
+}
+RE_FLASH_MB = {0: "1 MB", 1: "2 MB", 2: "4 MB", 3: "8 MB", 4: "16 MB", 5: "32 MB", 6: "64 MB", 7: "128 MB"}
+RE_SPI_MODE = {0: "QIO", 1: "QOUT", 2: "DIO", 3: "DOUT", 4: "FAST_READ", 5: "SLOW_READ"}
+RE_PART_TYP = {0: "app", 1: "data"}
+RE_PART_SUB = {(0, 0x00): "factory", (0, 0x20): "test", (1, 0x00): "ota", (1, 0x01): "phy", (1, 0x02): "nvs", (1, 0x03): "coredump",
+               (1, 0x04): "nvs_keys", (1, 0x05): "efuse", (1, 0x06): "undefined", (1, 0x80): "esphttpd", (1, 0x81): "fat", (1, 0x82): "spiffs", (1, 0x83): "littlefs"}
+
+
+def _re_esp_region(chip: str, va: int) -> tuple[str, bool]:
+    for lo, hi, n, c in RE_ESP_MAP.get(chip if chip in RE_ESP_MAP else "_RV6" if chip.startswith("ESP32-") else "ESP32", []):
+        if lo <= va < hi:
+            return n, c
+    return "unbekannter Bereich", False
+
+
+def re_esp_image(raw: bytes, off: int = 0) -> dict | None:
+    """ESP-App-/Bootloader-Image ab off. Gibt Kopf, Chip, Segmente und (falls da) die App-Beschreibung."""
+    if len(raw) < off + 24 or raw[off] != 0xE9 or not 1 <= raw[off + 1] <= 16:
+        return None
+    nseg, spi, szfr = raw[off + 1], raw[off + 2], raw[off + 3]
+    entry = _struct.unpack_from("<I", raw, off + 4)[0]
+    chip_id = _struct.unpack_from("<H", raw, off + 12)[0]
+    hashed = raw[off + 23] == 1
+    chip = RE_ESP_CHIP.get(chip_id, f"unbekannt ({chip_id})")
+    if 0x40100000 <= entry < 0x40110000 and chip_id not in RE_ESP_CHIP:
+        chip = "ESP8266"
+    p = off + 24
+    segs = []
+    for i in range(nseg):
+        if p + 8 > len(raw):
+            break
+        va, ln = _struct.unpack_from("<II", raw, p)
+        if ln > 64 << 20:
+            break
+        reg, code = _re_esp_region(chip, va)
+        segs.append({"nr": i, "va": va, "size": ln, "off": p + 8, "bereich": reg, "code": code})
+        p += 8 + ln
+    desc = {}
+    for s in segs:
+        o = s["off"]
+        if raw[o:o + 4] == b"\x32\x54\xcd\xab":
+            cs = lambda a, n: raw[o + a:o + a + n].split(b"\x00")[0].decode("latin-1", "replace")   # noqa: E731
+            desc = {"version": cs(16, 32), "projekt": cs(48, 32), "zeit": cs(80, 16), "datum": cs(96, 16), "idf": cs(112, 32),
+                    "elf_sha256": raw[o + 144:o + 176].hex(), "secure_version": _struct.unpack_from("<I", raw, o + 4)[0]}
+            break
+    end = p + (15 - (p - off) % 16) + 1 + (32 if hashed else 0)
+    return {"chip": chip, "chip_id": chip_id, "einstieg": entry, "segmente": segs, "spi": RE_SPI_MODE.get(spi, str(spi)),
+            "flash": RE_FLASH_MB.get(szfr >> 4, "?"), "takt": szfr & 0xF, "sha256_angehaengt": hashed, "app": desc, "ende": end}
+
+
+def re_esp_partitions(raw: bytes, off: int = 0x8000) -> list[dict]:
+    out = []
+    for i in range(96):
+        o = off + i * 32
+        if o + 32 > len(raw) or raw[o:o + 2] != b"\xaa\x50":
+            break
+        ty, st, po, ps = raw[o + 2], raw[o + 3], *_struct.unpack_from("<II", raw, o + 4)
+        lab = raw[o + 12:o + 28].split(b"\x00")[0].decode("latin-1", "replace")
+        flags = _struct.unpack_from("<I", raw, o + 28)[0]
+        sub = RE_PART_SUB.get((ty, st)) or (f"ota_{st - 0x10}" if ty == 0 and 0x10 <= st < 0x20 else _hx(st, 2))
+        out.append({"name": lab, "typ": RE_PART_TYP.get(ty, _hx(ty, 2)), "untertyp": sub, "off": po, "size": ps, "verschluesselt": bool(flags & 1)})
+    return out
+
+
+_RE_NVS_T = {0x01: ("u8", "<B"), 0x02: ("u16", "<H"), 0x04: ("u32", "<I"), 0x08: ("u64", "<Q"), 0x11: ("i8", "<b"), 0x12: ("i16", "<h"),
+             0x14: ("i32", "<i"), 0x18: ("i64", "<q"), 0x21: ("str", None), 0x41: ("blob", None), 0x42: ("blob", None), 0x48: ("blob_index", None)}
+_RE_GEHEIM = _re.compile(r"pass|psk|pwd|key|token|secret|cred|pin", _re.I)
+_re_geheim_tls: list = []   # beim Zerlegen gefundene Passwörter (NVS), werden auch in den Strings verborgen
+
+
+def re_nvs(raw: bytes, off: int, size: int) -> list[dict]:
+    """ESP-IDF NVS lesen: Namensraum, Schlüssel, Typ, Wert (Geheimnisse maskiert)."""
+    ent, ns = [], {0: ""}
+    geheim = []
+    for pg in range(off, off + size, 4096):
+        if pg + 4096 > len(raw) or _struct.unpack_from("<I", raw, pg)[0] not in (0xFFFFFFFE, 0xFFFFFFFC, 0xFFFFFFF8):
+            continue
+        bm = raw[pg + 32:pg + 64]
+        i = 0
+        while i < 126:
+            st = (bm[i // 4] >> ((i % 4) * 2)) & 3
+            if st != 2:
+                i += 1
+                continue
+            e = pg + 64 + i * 32
+            nsi, ty, span = raw[e], raw[e + 1], max(1, raw[e + 2])
+            key = raw[e + 8:e + 24].split(b"\x00")[0].decode("latin-1", "replace")
+            data = raw[e + 24:e + 32]
+            if nsi == 0 and ty == 0x01:
+                ns[data[0]] = key
+            elif ty in _RE_NVS_T:
+                tn, fmt = _RE_NVS_T[ty]
+                if fmt:
+                    val = _struct.unpack_from(fmt, data, 0)[0]
+                elif ty == 0x21:
+                    ln = _struct.unpack_from("<H", data, 0)[0]
+                    val = raw[e + 32:e + 32 + max(0, ln - 1)].decode("utf-8", "replace")
+                elif ty == 0x48:
+                    val = f"{_struct.unpack_from('<I', data, 0)[0]} Byte in {data[4]} Teilen"
+                else:
+                    ln = _struct.unpack_from("<H", data, 0)[0]
+                    val = raw[e + 32:e + 32 + min(ln, 48)].hex(" ") + (" …" if ln > 48 else "")
+                ent.append({"ns": nsi, "key": key, "typ": tn, "wert": val})
+            i += span
+    for x in ent:
+        x["ns"] = ns.get(x["ns"], str(x["ns"]))
+        if _RE_GEHEIM.search(x["key"]) and x["typ"] in ("str", "blob"):
+            if x["typ"] == "str" and len(str(x["wert"])) >= 3:
+                geheim.append(str(x["wert"]))
+            x["wert"] = f"••• ({len(str(x['wert']))} Zeichen, verborgen)"
+    _re_geheim_tls.extend(geheim)
+    return ent
+
+
+def re_esp(raw: bytes, art: str) -> dict:
+    fakten, befunde, tab = [], [], []
+    parts, img, boot = [], None, None
+    if art == "esp_flash":
+        parts = re_esp_partitions(raw, 0x8000)
+        for bo in (0x0, 0x1000):
+            boot = re_esp_image(raw, bo)
+            if boot:
+                fakten.append(["Bootloader", f"bei {_hx(bo, 5)}, {boot['chip']}"])
+                break
+        apps = [p for p in parts if p["typ"] == "app"]
+        for p in sorted(apps, key=lambda p: (p["untertyp"] != "factory", p["untertyp"])):
+            img = re_esp_image(raw, p["off"])
+            if img:
+                fakten.append(["Analysierte App-Partition", f"{p['name']} ({p['untertyp']}) bei {_hx(p['off'], 6)}"])
+                break
+        tab.append(_tab("partitionen", "Partitionstabelle (bei 0x8000)", ["Name", "Typ", "Untertyp", "Offset", "Größe", "Verschlüsselt", "Inhalt"],
+                        [[p["name"], p["typ"], p["untertyp"], _hx(p["off"], 6), f"{p['size'] // 1024} KB", "ja" if p["verschluesselt"] else "",
+                          ("leer" if raw[p["off"]:p["off"] + 64] in (b"", b"\xff" * 64) else "App-Image" if raw[p["off"]:p["off"] + 1] == b"\xe9" else "Daten")
+                          if p["off"] < len(raw) else "nicht im Abzug"] for p in parts]))
+        befunde.append(f"Flash-Abzug mit {len(parts)} Partitionen: " + ", ".join(f"{p['name']} ({p['untertyp']})" for p in parts[:10]) + ".")
+        nvs = [x for p in parts if p["untertyp"] == "nvs" and p["off"] < len(raw) for x in re_nvs(raw, p["off"], p["size"])]
+        if nvs:
+            tab.append(_tab("nvs", "NVS (gespeicherte Einstellungen)", ["Namensraum", "Schlüssel", "Typ", "Wert"], [[x["ns"], x["key"], x["typ"], str(x["wert"])] for x in nvs]))
+            befunde.append(f"NVS enthält {len(nvs)} Einstellungen in den Namensräumen " + ", ".join(sorted({x['ns'] for x in nvs})[:10]) + " (Passwörter verborgen).")
+        if any(p["verschluesselt"] for p in parts):
+            befunde.append("Flash-Verschlüsselung ist für Partitionen an: deren Inhalt ist ohne Geräteschlüssel nicht lesbar.")
+    else:
+        img = re_esp_image(raw, 0)
+    if not img:
+        return {"fakten": fakten or [["Hinweis", "Kein gültiges ESP-App-Image gefunden."]], "befunde": befunde, "tabellen": tab, "code": {}}
+    a = img["app"]
+    fakten += [["Chip", img["chip"]], ["Architektur", "Xtensa LX6/LX7" if img["chip"] in ("ESP32", "ESP32-S2", "ESP32-S3", "ESP8266") else "RISC-V (RV32IMC)"],
+               ["Einstiegspunkt", _hx(img["einstieg"])], ["Flash", f"{img['flash']}, {img['spi']}"], ["Segmente", str(len(img["segmente"]))],
+               ["SHA-256 angehängt", "ja" if img["sha256_angehaengt"] else "nein"]]
+    if a:
+        fakten += [["Projekt", a["projekt"]], ["Version", a["version"]], ["Gebaut", f"{a['datum']} {a['zeit']}"], ["ESP-IDF", a["idf"]],
+                   ["ELF-SHA256", a["elf_sha256"][:16] + "…"]]
+        befunde.append(f"App „{a['projekt']}“ Version {a['version']}, gebaut {a['datum']} {a['zeit']} mit ESP-IDF {a['idf']}.")
+        if "arduino" in (a["projekt"] + a["idf"]).lower() or b"arduino" in raw[:4 << 20].lower():
+            befunde.append("Arduino-ESP32-Kern erkannt: Funktionen wie setup()/loop(), Serial, WiFi sind über ihre Log-Strings auffindbar.")
+    if b"Meshtastic" in raw or b"meshtastic" in raw:
+        befunde.append("Meshtastic-Firmware erkannt (wie ThinkKira): Protobuf-Nachrichten (meshtastic.*) und LoRa-Funk.")
+    tab.append(_tab("segmente", "Segmente (Speicherbereiche)", ["Nr", "Ladeadresse", "Größe", "Datei-Offset", "Bereich", "Entropie"],
+                    [[s["nr"], _hx(s["va"]), s["size"], _hx(s["off"]), s["bereich"],
+                      round(_re_entropy(raw[s["off"]:s["off"] + s["size"]]), 2)] for s in img["segmente"]]))
+    bereiche = [_re_bereich(f"Seg{s['nr']} {s['bereich'].split(' ')[0]}", s["va"], s["size"], s["off"], s["code"]) for s in img["segmente"]]
+    arch = RE_ESP_ARCH.get(img["chip"], "riscv32")
+    return {"fakten": fakten, "befunde": befunde, "tabellen": tab,
+            "code": {"arch": arch, "bereiche": bereiche, "einstieg": img["einstieg"], "symbole": [{"name": "einstieg", "va": img["einstieg"]}]},
+            "esp": {"chip": img["chip"], "app": a, "partitionen": parts}}
+
+
+# --- Netzwerk: PCAP/PCAPNG lesen, Verbindungen, DNS/HTTP/TLS/MQTT, Feldkarte unbekannter Protokolle ---
+RE_PORTS = {53: "DNS", 5353: "mDNS", 67: "DHCP", 68: "DHCP", 80: "HTTP", 8080: "HTTP", 443: "HTTPS/TLS", 8443: "HTTPS/TLS", 1883: "MQTT", 8883: "MQTT/TLS",
+            123: "NTP", 1900: "SSDP/UPnP", 5683: "CoAP", 502: "Modbus/TCP", 22: "SSH", 21: "FTP", 23: "Telnet", 554: "RTSP", 3478: "STUN",
+            6053: "ESPHome-API", 8123: "Home Assistant", 4403: "Meshtastic-TCP", 5060: "SIP", 137: "NetBIOS", 5355: "LLMNR", 3389: "RDP",
+            9999: "TP-Link Smart Home", 6668: "Tuya", 6667: "Tuya", 55443: "Yeelight", 38899: "WiZ", 4387: "Govee", 56700: "LIFX"}
+
+
+def _re_pcap_frames(raw: bytes):
+    """Liefert (Zeit, Linktyp, Bytes) aus PCAP oder PCAPNG."""
+    m = raw[:4]
+    if m in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\xa1\xb2\x3c\x4d"):
+        e = "<" if m in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+        nano = m in (b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d")
+        link = _struct.unpack_from(e + "I", raw, 20)[0] & 0xFFFF
+        o = 24
+        while o + 16 <= len(raw):
+            ts, tu, inc, _orig = _struct.unpack_from(e + "IIII", raw, o)
+            o += 16
+            if inc > 262144 or o + inc > len(raw):
+                break
+            yield ts + tu / (1e9 if nano else 1e6), link, raw[o:o + inc]
+            o += inc
+        return
+    o, e, ifs = 0, "<", []
+    while o + 12 <= len(raw):
+        bt = _struct.unpack_from(e + "I", raw, o)[0]
+        if bt == 0x0A0D0D0A:
+            e = "<" if raw[o + 8:o + 12] == b"\x4d\x3c\x2b\x1a" else ">"
+            ifs = []
+        bl = _struct.unpack_from(e + "I", raw, o + 4)[0]
+        if bl < 12 or o + bl > len(raw):
+            break
+        if bt == 1:
+            link = _struct.unpack_from(e + "H", raw, o + 8)[0]
+            res = 1e6
+            p = o + 16
+            while p + 4 <= o + bl - 4:   # Optionen: if_tsresol (9)
+                oc, ol = _struct.unpack_from(e + "HH", raw, p)
+                if oc == 0:
+                    break
+                if oc == 9 and ol >= 1:
+                    v = raw[p + 4]
+                    res = 2 ** (v & 0x7F) if v & 0x80 else 10 ** v
+                p += 4 + ((ol + 3) & ~3)
+            ifs.append((link, res))
+        elif bt == 6 and ifs:
+            iid, th, tl, cap, _orig = _struct.unpack_from(e + "IIIII", raw, o + 8)
+            link, res = ifs[iid] if iid < len(ifs) else ifs[0]
+            yield ((th << 32) | tl) / res, link, raw[o + 28:o + 28 + cap]
+        elif bt == 3 and ifs:
+            ol = _struct.unpack_from(e + "I", raw, o + 8)[0]
+            yield 0.0, ifs[0][0], raw[o + 12:o + 12 + min(ol, bl - 16)]
+        o += bl
+
+
+def _re_ip(link: int, f: bytes):
+    """-> (proto, src, sport, dst, dport, payload) oder None."""
+    et, p = None, 0
+    if link == 1:
+        et, p = int.from_bytes(f[12:14], "big"), 14
+        while et in (0x8100, 0x88A8) and len(f) >= p + 4:
+            et, p = int.from_bytes(f[p + 2:p + 4], "big"), p + 4
+    elif link in (101, 12, 14):
+        et, p = (0x0800 if f[:1] and f[0] >> 4 == 4 else 0x86DD), 0
+    elif link == 228:
+        et, p = 0x0800, 0
+    elif link == 229:
+        et, p = 0x86DD, 0
+    elif link == 113:
+        et, p = int.from_bytes(f[14:16], "big"), 16
+    elif link == 276:
+        et, p = int.from_bytes(f[0:2], "big"), 20
+    elif link == 0:
+        fam = int.from_bytes(f[0:4], "little")
+        et, p = (0x0800 if fam == 2 else 0x86DD), 4
+    if et == 0x0800 and len(f) >= p + 20:
+        ihl = (f[p] & 0xF) * 4
+        tot = int.from_bytes(f[p + 2:p + 4], "big")
+        proto = f[p + 9]
+        src, dst = ".".join(map(str, f[p + 12:p + 16])), ".".join(map(str, f[p + 16:p + 20]))
+        end = p + tot if tot else len(f)
+        q = p + ihl
+    elif et == 0x86DD and len(f) >= p + 40:
+        proto = f[p + 6]
+        src, dst = str(_ipaddr.IPv6Address(f[p + 8:p + 24])), str(_ipaddr.IPv6Address(f[p + 24:p + 40]))
+        end = p + 40 + int.from_bytes(f[p + 4:p + 6], "big")
+        q = p + 40
+        if proto == 0 and len(f) > q + 2:
+            proto, q = f[q], q + 8 * (f[q + 1] + 1)
+    else:
+        return None
+    if proto == 6 and len(f) >= q + 20:
+        sp, dp = int.from_bytes(f[q:q + 2], "big"), int.from_bytes(f[q + 2:q + 4], "big")
+        return "TCP", src, sp, dst, dp, f[q + (f[q + 12] >> 4) * 4:end]
+    if proto == 17 and len(f) >= q + 8:
+        sp, dp = int.from_bytes(f[q:q + 2], "big"), int.from_bytes(f[q + 2:q + 4], "big")
+        return "UDP", src, sp, dst, dp, f[q + 8:end]
+    return ({1: "ICMP", 58: "ICMPv6", 2: "IGMP"}.get(proto, f"IP-{proto}"), src, 0, dst, 0, b"")
+
+
+def _re_dns_name(b: bytes, p: int, depth: int = 0) -> tuple[str, int]:
+    parts = []
+    while p < len(b) and depth < 20:
+        n = b[p]
+        if n == 0:
+            return ".".join(parts), p + 1
+        if n & 0xC0 == 0xC0:
+            if p + 1 >= len(b):
+                break
+            nm, _ = _re_dns_name(b, ((n & 0x3F) << 8) | b[p + 1], depth + 1)
+            return ".".join(parts + ([nm] if nm else [])), p + 2
+        parts.append(b[p + 1:p + 1 + n].decode("latin-1", "replace"))
+        p += 1 + n
+    return ".".join(parts), p
+
+
+def _re_sni(pl: bytes) -> str:
+    try:
+        if len(pl) < 44 or pl[0] != 0x16 or pl[5] != 0x01:
+            return ""
+        p = 9 + 2 + 32
+        p += 1 + pl[p]
+        p += 2 + int.from_bytes(pl[p:p + 2], "big")
+        p += 1 + pl[p]
+        end = p + 2 + int.from_bytes(pl[p:p + 2], "big")
+        p += 2
+        while p + 4 <= min(end, len(pl)):
+            t, ln = int.from_bytes(pl[p:p + 2], "big"), int.from_bytes(pl[p + 2:p + 4], "big")
+            if t == 0:
+                return pl[p + 9:p + 9 + int.from_bytes(pl[p + 7:p + 9], "big")].decode("latin-1", "replace")
+            p += 4 + ln
+    except IndexError:
+        pass
+    return ""
+
+
+def _re_guess(proto: str, sp: int, dp: int, pl: bytes) -> str:
+    if pl[:4] in (b"GET ", b"POST", b"PUT ", b"HEAD", b"HTTP", b"DELE", b"PATC", b"OPTI"):
+        return "HTTP"
+    if len(pl) > 5 and pl[0] in (0x16, 0x17, 0x15) and pl[1] == 3 and pl[2] <= 4:
+        return "TLS"
+    if pl[:4] == b"SSH-":
+        return "SSH"
+    if pl[:9] == b"M-SEARCH " or pl[:7] == b"NOTIFY ":
+        return "SSDP/UPnP"
+    if proto == "TCP" and pl[:1] == b"\x10" and b"MQTT" in pl[:16]:
+        return "MQTT"
+    for port in (min(sp, dp), max(sp, dp), dp, sp):
+        if port in RE_PORTS:
+            return RE_PORTS[port]
+    return ""
+
+
+def re_pcap(raw: bytes) -> dict:
+    flows, dns, http, sni, mqtt, n_pk, t0, t1 = {}, Counter(), [], Counter(), Counter(), 0, None, None
+    links = Counter()
+    for ts, link, f in _re_pcap_frames(raw):
+        n_pk += 1
+        links[link] += 1
+        t0 = ts if t0 is None else min(t0, ts)
+        t1 = ts if t1 is None else max(t1, ts)
+        try:
+            r = _re_ip(link, f)
+        except (IndexError, ValueError):
+            r = None
+        if not r:
+            continue
+        proto, s, sp, d, dp, pl = r
+        a, b = (s, sp), (d, dp)
+        key = (proto, *sorted([a, b]))
+        fl = flows.get(key)
+        if fl is None:
+            fl = flows[key] = {"proto": proto, "a": a, "b": b, "pk": 0, "bytes": 0, "t0": ts, "t1": ts, "art": "", "msgs": [], "ab": 0, "ba": 0}
+        fl["pk"] += 1
+        fl["bytes"] += len(pl)
+        fl["t1"] = ts
+        if pl:
+            dirn = "ab" if (s, sp) == fl["a"] else "ba"
+            fl[dirn] += 1
+            if len(fl["msgs"]) < 400:
+                fl["msgs"].append((dirn, round(ts - fl["t0"], 4), pl[:1024]))
+            if not fl["art"]:
+                fl["art"] = _re_guess(proto, sp, dp, pl)
+            try:
+                if proto == "UDP" and {sp, dp} & {53, 5353} and len(pl) > 12 and int.from_bytes(pl[4:6], "big"):
+                    nm, _ = _re_dns_name(pl, 12)
+                    if nm:
+                        dns[nm] += 1
+                if pl[:4] in (b"GET ", b"POST", b"PUT ", b"HEAD", b"DELE", b"PATC") and len(http) < 500:
+                    head = pl[:2048].split(b"\r\n\r\n")[0].decode("latin-1", "replace").split("\r\n")
+                    host = next((x.split(":", 1)[1].strip() for x in head[1:] if x.lower().startswith("host:")), d)
+                    http.append({"zeile": head[0][:300], "host": host, "kopf": "\n".join(head[1:12])[:800]})
+                h = _re_sni(pl)
+                if h:
+                    sni[h] += 1
+                if fl["art"] == "MQTT" and pl[0] >> 4 == 3 and len(pl) > 4:
+                    q = 1
+                    while pl[q] & 0x80 and q < 5:
+                        q += 1
+                    q += 1
+                    tl = int.from_bytes(pl[q:q + 2], "big")
+                    mqtt[pl[q + 2:q + 2 + tl].decode("utf-8", "replace")] += 1
+            except (IndexError, ValueError):
+                pass
+    fl_list = sorted(flows.values(), key=lambda x: -x["bytes"])
+    for i, f in enumerate(fl_list):
+        f["nr"] = i + 1
+    ip_names = {}
+    befunde = []
+    if dns:
+        befunde.append(f"{len(dns)} verschiedene DNS-Namen angefragt, am häufigsten: " + ", ".join(n for n, _ in dns.most_common(6)) + ".")
+    if sni:
+        befunde.append("Verschlüsselte Verbindungen (TLS) zu: " + ", ".join(n for n, _ in sni.most_common(8)) + ". Inhalt ohne Schlüssel nicht lesbar.")
+    if http:
+        befunde.append(f"{len(http)} Klartext-HTTP-Anfragen (lesbar), z. B. {http[0]['zeile'][:80]}.")
+    if mqtt:
+        befunde.append("MQTT-Themen: " + ", ".join(t for t, _ in mqtt.most_common(8)) + ".")
+    unk = [f for f in fl_list if not f["art"] and f["msgs"]]
+    if unk:
+        befunde.append(f"{len(unk)} Verbindungen mit unbekanntem Protokoll (z. B. Nr. {unk[0]['nr']}): mit re_protokoll die Feldkarte erstellen.")
+    fakten = [["Pakete", str(n_pk)], ["Zeitraum", f"{(t1 or 0) - (t0 or 0):.1f} s"], ["Verbindungen", str(len(fl_list))],
+              ["Linktyp", ", ".join({1: "Ethernet", 101: "Raw IP", 113: "Linux SLL", 276: "Linux SLL2", 0: "Loopback", 127: "WLAN (Radiotap)", 228: "IPv4", 229: "IPv6"}.get(k, str(k)) for k in links)]]
+    if 127 in links or 105 in links:
+        befunde.append("WLAN-Rohmitschnitt (802.11): Verschlüsselte WLAN-Frames sind ohne WLAN-Schlüssel nicht auswertbar; am besten am Rechner/Router mitschneiden.")
+    tab = [_tab("verbindungen", "Verbindungen (nach Datenmenge)", ["Nr", "Protokoll", "A", "B", "Pakete", "Nutzdaten", "A→B", "B→A", "Dauer", "Erkannt"],
+                [[f["nr"], f["proto"], f"{f['a'][0]}:{f['a'][1]}", f"{f['b'][0]}:{f['b'][1]}", f["pk"], f["bytes"], f["ab"], f["ba"], round(f["t1"] - f["t0"], 2), f["art"] or "?"] for f in fl_list]),
+           _tab("dns", "DNS-Anfragen", ["Name", "Anzahl"], [[n, c] for n, c in dns.most_common()]),
+           _tab("tls", "TLS-Servernamen (SNI)", ["Name", "Anzahl"], [[n, c] for n, c in sni.most_common()]),
+           _tab("http", "HTTP-Anfragen", ["Anfrage", "Host", "Kopfzeilen"], [[h["zeile"], h["host"], h["kopf"]] for h in http])]
+    if mqtt:
+        tab.append(_tab("mqtt", "MQTT-Themen", ["Thema", "Nachrichten"], [[t, c] for t, c in mqtt.most_common()]))
+    netz = [{"nr": f["nr"], "proto": f["proto"], "a": list(f["a"]), "b": list(f["b"]), "art": f["art"],
+             "msgs": [[d, t, base64.b64encode(p).decode()] for d, t, p in f["msgs"]]} for f in fl_list[:300]]
+    return {"fakten": fakten, "befunde": befunde, "tabellen": tab, "code": {}, "netz": netz, "_ipnames": ip_names}
+
+
+def _re_crc16_modbus(b: bytes) -> int:
+    c = 0xFFFF
+    for x in b:
+        c ^= x
+        for _ in range(8):
+            c = (c >> 1) ^ 0xA001 if c & 1 else c >> 1
+    return c
+
+
+def _re_crc16_ccitt(b: bytes) -> int:
+    c = 0xFFFF
+    for x in b:
+        c ^= x << 8
+        for _ in range(8):
+            c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
+    return c
+
+
+def _re_crc8(b: bytes, poly: int = 0x07) -> int:
+    c = 0
+    for x in b:
+        c ^= x
+        for _ in range(8):
+            c = ((c << 1) ^ poly) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+    return c
+
+
+def re_feldkarte(msgs: list[bytes]) -> dict:
+    """Byte-für-Byte-Vergleich gleichartiger Nachrichten: Feldarten, Prüfsumme, Text oder Binär, Python-Gerüst."""
+    msgs = [m for m in msgs if m][:400]
+    if not msgs:
+        raise RuntimeError("Keine Nutzdaten in dieser Richtung.")
+    if len(msgs) < 3:
+        raise RuntimeError(f"Nur {len(msgs)} Nachricht(en) in dieser Richtung. Für eine Feldkarte braucht es mindestens 3 gleichartige "
+                           "Nachrichten: länger mitschneiden oder die Aktion am Gerät mehrmals auslösen.")
+    lens = Counter(len(m) for m in msgs)
+    druck = sum(sum(32 <= c < 127 or c in (9, 10, 13) for c in m) / len(m) for m in msgs) / len(msgs)
+    if druck > 0.9:
+        zeilen = Counter()
+        tok = Counter()
+        for m in msgs:
+            t = m.decode("utf-8", "replace")
+            zeilen[t.split("\n")[0][:120]] += 1
+            tok.update(w for w in _re.findall(r"[A-Za-z_][\w.-]{2,}", t))
+        return {"art": "text", "nachrichten": len(msgs), "laengen": lens.most_common(8), "anteil_druckbar": round(druck, 3),
+                "erste_zeilen": zeilen.most_common(20), "woerter": tok.most_common(30),
+                "fazit": "Textprotokoll: Befehle/Felder als Wörter lesbar. Erste Zeilen zeigen das Befehlsformat; Trennzeichen und Zeilenenden beachten."}
+    n = min(min(lens), 64)   # nur Positionen, die jede Nachricht hat (dahinter verschieben sich Felder je nach Länge)
+    felder = []
+    for i in range(n):
+        col = [m[i] for m in msgs if len(m) > i]
+        dist = len(set(col))
+        diffs = [(b - a) & 0xFF for a, b in zip(col, col[1:])]
+        ent = _re_entropy(bytes(col))
+        art = "variabel"
+        if dist == 1:
+            art = "konstant"
+        elif diffs and sum(d == 1 for d in diffs) >= 0.8 * len(diffs):
+            art = "zähler"
+        else:
+            ks = {len(m) - m[i] for m in msgs if len(m) > i}
+            if len(ks) == 1 and len(lens) > 1:
+                art = f"länge (Gesamtlänge − {ks.pop()})"
+            elif dist <= 8 and len(col) >= 4:
+                art = "typ/befehl"
+            elif ent > 6.5:
+                art = "zufällig (Prüfsumme/verschlüsselt)"
+        felder.append({"off": i, "art": art, "werte": dist, "beispiele": [f"{v:02X}" for v, _ in Counter(col).most_common(4)], "entropie": round(ent, 2)})
+    # 16-Bit-Längenfelder (BE/LE)
+    for i in range(min(n - 1, 16)):
+        for e, nm in (("big", "BE"), ("little", "LE")):
+            ks = {len(m) - int.from_bytes(m[i:i + 2], e) for m in msgs if len(m) > i + 1}
+            if len(ks) == 1 and len(lens) > 1 and felder[i]["art"] != "konstant":
+                k = ks.pop()
+                felder[i]["art"] = f"länge 16 Bit {nm} (Gesamtlänge − {k})"
+                if i + 1 < len(felder):
+                    felder[i + 1]["art"] = "(gehört zum Längenfeld)"
+    pruef = ""
+    tests = [("Summe (letztes Byte)", lambda m: sum(m[:-1]) & 0xFF == m[-1]), ("XOR (letztes Byte)", lambda m: _re_xor(m[:-1]) == m[-1]),
+             ("CRC8 (letztes Byte)", lambda m: _re_crc8(m[:-1]) == m[-1]),
+             ("CRC16-Modbus (letzte 2 Byte, LE)", lambda m: len(m) > 2 and _re_crc16_modbus(m[:-2]) == int.from_bytes(m[-2:], "little")),
+             ("CRC16-CCITT (letzte 2 Byte, BE)", lambda m: len(m) > 2 and _re_crc16_ccitt(m[:-2]) == int.from_bytes(m[-2:], "big")),
+             ("CRC32 (letzte 4 Byte, LE)", lambda m: len(m) > 4 and _binascii.crc32(m[:-4]) == int.from_bytes(m[-4:], "little")),
+             ("CRC32 (letzte 4 Byte, BE)", lambda m: len(m) > 4 and _binascii.crc32(m[:-4]) == int.from_bytes(m[-4:], "big"))]
+    for nm, fn in tests:
+        if len(msgs) >= 2 and all(len(m) > 1 and fn(m) for m in msgs):
+            pruef = nm
+            break
+    code = ["import struct", "", "", "def lese_nachricht(b: bytes) -> dict:", '    """Aus der Feldkarte des RE-Labors erzeugt. Feldnamen sind Vermutungen: prüfen!"""', "    d = {}"]
+    for f in felder:
+        if f["art"].startswith("(gehört"):
+            continue
+        nm = {"konstant": "kennung", "zähler": "sequenz", "typ/befehl": "befehl"}.get(f["art"].split(" ")[0], "feld")
+        if f["art"].startswith("länge 16"):
+            code.append(f"    d['laenge'] = struct.unpack_from('{'>' if 'BE' in f['art'] else '<'}H', b, {f['off']})[0]   # {f['art']}")
+        elif f["art"].startswith("länge"):
+            code.append(f"    d['laenge'] = b[{f['off']}]   # {f['art']}")
+        else:
+            code.append(f"    d['{nm}_{f['off']}'] = b[{f['off']}]   # {f['art']}, Beispiele {', '.join(f['beispiele'])}")
+    code.append(f"    d['rest'] = b[{len(felder)}:]")
+    if pruef:
+        code.append(f"    # Prüfsumme: {pruef}")
+    code.append("    return d")
+    kurz = ", ".join(f"Byte {f['off']}: {f['art']}" for f in felder[:12] if f["art"] != "variabel")
+    return {"art": "binaer", "nachrichten": len(msgs), "laengen": lens.most_common(8), "felder": felder, "pruefsumme": pruef,
+            "hex": [m[:48].hex(" ") for m in msgs[:16]], "python": "\n".join(code),
+            "fazit": (f"Binärprotokoll, {len(msgs)} Nachrichten. " + (kurz + ". " if kurz else "") + (f"Prüfsumme passt: {pruef}." if pruef else "Keine einfache Prüfsumme erkannt."))}
+
+
+def _re_xor(b: bytes) -> int:
+    x = 0
+    for c in b:
+        x ^= c
+    return x
+
+
+# --- 3D-Objekte: STL, OBJ, 3MF -> Maße, Volumen, Topologie, Schnitte, OpenSCAD-Nachbau ---
+def re_3d_mesh(raw: bytes, art: str):
+    """-> (Ecken Nx3 float64, Dreiecke Mx3 int) mit zusammengeführten Ecken."""
+    tri = None
+    if art == "stl":
+        n = int.from_bytes(raw[80:84], "little") if len(raw) >= 84 else 0
+        if len(raw) == 84 + 50 * n and n:
+            a = np.frombuffer(raw, dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]), count=n, offset=84)
+            tri = a["v"].astype(np.float64)
+        else:
+            v = np.array(_re.findall(rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)", raw), dtype=np.float64)
+            tri = v[: len(v) // 3 * 3].reshape(-1, 3, 3)
+    elif art == "obj":
+        vs, fs = [], []
+        for ln in raw.decode("utf-8", "replace").splitlines():
+            p = ln.split()
+            if not p:
+                continue
+            if p[0] == "v" and len(p) >= 4:
+                vs.append([float(p[1]), float(p[2]), float(p[3])])
+            elif p[0] == "f" and len(p) >= 4:
+                ids = [int(x.split("/")[0]) for x in p[1:]]
+                ids = [i - 1 if i > 0 else len(vs) + i for i in ids]
+                fs += [[ids[0], ids[k], ids[k + 1]] for k in range(1, len(ids) - 1)]
+        V = np.array(vs, dtype=np.float64)
+        tri = V[np.array(fs, dtype=np.int64)] if fs else np.zeros((0, 3, 3))
+    elif art == "3mf":
+        z = _zipfile.ZipFile(io.BytesIO(raw))
+        mp = next((n for n in z.namelist() if n.lower().endswith(".model")), None)
+        root = _ET.fromstring(z.read(mp))
+        unit = root.get("unit", "millimeter")
+        fak = {"micron": 0.001, "millimeter": 1, "centimeter": 10, "inch": 25.4, "foot": 304.8, "meter": 1000}.get(unit, 1)
+        parts = []
+        for mesh in root.iter():
+            if not mesh.tag.endswith("}mesh") and mesh.tag != "mesh":
+                continue
+            V = np.array([[float(v.get("x")), float(v.get("y")), float(v.get("z"))] for v in mesh.iter() if v.tag.endswith("vertex")], dtype=np.float64) * fak
+            T = np.array([[int(t.get("v1")), int(t.get("v2")), int(t.get("v3"))] for t in mesh.iter() if t.tag.endswith("triangle")], dtype=np.int64)
+            if len(V) and len(T):
+                parts.append(V[T])
+        tri = np.concatenate(parts) if parts else np.zeros((0, 3, 3))
+    if tri is None or not len(tri):
+        raise RuntimeError("Keine Dreiecke im Modell gefunden.")
+    flat = tri.reshape(-1, 3)
+    q = np.round(flat / 1e-5).astype(np.int64)
+    _u, idx, inv = np.unique(q, axis=0, return_index=True, return_inverse=True)
+    V = flat[idx]
+    F = inv.reshape(-1, 3)
+    F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]
+    return V, F
+
+
+def _re_components(nv: int, F) -> np.ndarray:
+    par = np.arange(nv)
+
+    def find(x):
+        r = x
+        while par[r] != r:
+            r = par[r]
+        while par[x] != r:
+            par[x], x = r, par[x]
+        return r
+    for a, b, c in F:
+        ra, rb, rc = find(a), find(b), find(c)
+        par[rb] = ra
+        par[find(rc)] = ra
+    return np.array([find(i) for i in range(nv)])
+
+
+def re_3d_section(V, F, z: float):
+    """Schnitt bei Höhe z: orientierte Strecken (Material links), Fläche (Löcher negativ) und Konturen."""
+    tri = V[F]
+    zz = tri[:, :, 2] - z
+    zz = np.where(np.abs(zz) < 1e-9, 1e-9, zz)
+    s = np.sign(zz)
+    cut = ~((s[:, 0] == s[:, 1]) & (s[:, 1] == s[:, 2]))
+    segs = []
+    for t, d in zip(tri[cut], zz[cut]):
+        pts = []
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            if (d[i] > 0) != (d[j] > 0):
+                k = d[i] / (d[i] - d[j])
+                pts.append(t[i] + k * (t[j] - t[i]))
+        if len(pts) != 2:
+            continue
+        n = np.cross(t[1] - t[0], t[2] - t[0])
+        p, q = pts[0][:2], pts[1][:2]
+        if (q - p) @ np.array([-n[1], n[0]]) < 0:
+            p, q = q, p
+        segs.append((p, q))
+    area = 0.5 * sum(p[0] * q[1] - q[0] * p[1] for p, q in segs)
+    # Konturen verketten
+    key = lambda p: (round(p[0], 3), round(p[1], 3))   # noqa: E731
+    nxt = {}
+    for p, q in segs:
+        nxt.setdefault(key(p), []).append(q)
+    loops, used = [], set()
+    for p, q in segs:
+        if (key(p), key(q)) in used:
+            continue
+        loop, cur, start = [p], q, key(p)
+        used.add((key(p), key(q)))
+        for _ in range(len(segs) + 1):
+            if key(cur) == start:
+                break
+            loop.append(cur)
+            cand = [c for c in nxt.get(key(cur), []) if (key(cur), key(c)) not in used]
+            if not cand:
+                break
+            used.add((key(cur), key(cand[0])))
+            cur = cand[0]
+        if len(loop) >= 3:
+            L = np.array(loop)
+            a = 0.5 * float(np.sum(L[:, 0] * np.roll(L[:, 1], -1) - np.roll(L[:, 0], -1) * L[:, 1]))
+            loops.append({"punkte": L, "flaeche": a})
+    return float(area), loops
+
+
+def re_3d(raw: bytes, art: str) -> dict:
+    V, F = re_3d_mesh(raw, art)
+    tri = V[F]
+    lo, hi = V.min(0), V.max(0)
+    size = hi - lo
+    cr = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area = float(0.5 * np.linalg.norm(cr, axis=1).sum())
+    vol = float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum() / 6.0)
+    E = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
+    eu, ec = np.unique(E, axis=0, return_counts=True)
+    dicht = bool(np.all(ec == 2))
+    comp = _re_components(len(V), F)
+    teile = len(set(comp[F[:, 0]]))
+    chi = len(V) - len(eu) + len(F)
+    loecher = (2 * teile - chi) // 2 if dicht else None
+    box = float(np.prod(size)) or 1.0
+    ratio = abs(vol) / box
+    form = ("Quader/Platte" if ratio > 0.93 else "Zylinder/rund" if 0.72 < ratio < 0.83 else "Kugel/Kuppel" if 0.47 < ratio < 0.58
+            else "Kegel/Pyramide" if 0.28 < ratio < 0.36 else "Hohlkörper oder freie Form" if ratio < 0.25 else "zusammengesetzte Form")
+    levels = np.linspace(lo[2] + size[2] * 0.02, hi[2] - size[2] * 0.02, 25) if size[2] > 0 else np.array([lo[2]])
+    schnitte = []
+    for z in levels:
+        a, loops = re_3d_section(V, F, float(z))
+        holes = [L for L in loops if L["flaeche"] < 0]
+        schnitte.append({"z": round(float(z), 3), "flaeche": round(a, 2), "konturen": len(loops), "loecher": len(holes),
+                         "loch_d": [round(2 * _math.sqrt(-L["flaeche"] / _math.pi), 2) for L in holes][:12]})
+    areas = np.array([s["flaeche"] for s in schnitte])
+    konst = bool(len(areas) and areas.mean() > 0 and areas.std() / areas.mean() < 0.03)
+    befunde = [f"Maße {size[0]:.2f} × {size[1]:.2f} × {size[2]:.2f} mm (B × T × H), Volumen {abs(vol) / 1000:.2f} cm³, Oberfläche {area / 100:.1f} cm²."]
+    befunde.append("Geschlossen (wasserdicht), gut druckbar." if dicht else f"Nicht geschlossen: {int(np.sum(ec == 1))} offene Kanten, {int(np.sum(ec > 2))} mehrfach benutzte Kanten. Volumen/Löcher daher unsicher; erst reparieren.")
+    if loecher is not None:
+        befunde.append(f"{teile} Teil(e), {loecher} Durchgangsloch/-löcher (aus der Euler-Charakteristik).")
+    befunde.append(f"Grundform geschätzt: {form} (Volumen/Hüllquader = {ratio:.3f}).")
+    if konst:
+        befunde.append("Querschnitt bleibt über die Höhe gleich: gerades Prisma, als linear_extrude exakt nachbaubar.")
+    hl = [s for s in schnitte if s["loecher"]]
+    if hl:
+        d = Counter(x for s in hl for x in s["loch_d"]).most_common(4)
+        befunde.append("Innere Konturen (Löcher/Bohrungen) gefunden, Durchmesser ca. " + ", ".join(f"{x:g} mm" for x, _ in d) + ".")
+    if dicht and vol < 0:
+        befunde.append("Dreiecke zeigen nach innen (Volumen negativ): Normalen umdrehen.")
+    fakten = [["Dreiecke", str(len(F))], ["Ecken", str(len(V))], ["Breite (X)", f"{size[0]:.3f} mm"], ["Tiefe (Y)", f"{size[1]:.3f} mm"],
+              ["Höhe (Z)", f"{size[2]:.3f} mm"], ["Volumen", f"{abs(vol) / 1000:.3f} cm³"], ["Oberfläche", f"{area / 100:.2f} cm²"],
+              ["Geschlossen", "ja" if dicht else "nein"], ["Teile", str(teile)], ["Durchgangslöcher", "?" if loecher is None else str(loecher)],
+              ["Gewicht PLA (100 % Füllung)", f"{abs(vol) / 1000 * 1.24:.1f} g"]]
+    tab = [_tab("schnitte", "Schnitte über die Höhe", ["Höhe z (mm)", "Fläche (mm²)", "Konturen", "Löcher", "Loch-Ø (mm)"],
+                [[s["z"], s["flaeche"], s["konturen"], s["loecher"], ", ".join(f"{x:g}" for x in s["loch_d"])] for s in schnitte])]
+    return {"fakten": fakten, "befunde": befunde, "tabellen": tab, "code": {},
+            "d3": {"min": lo.round(4).tolist(), "max": hi.round(4).tolist(), "volumen": vol, "dicht": dicht, "schnitte": schnitte, "prisma": konst, "form": form}}
+
+
+def re_3d_scad(raw: bytes, art: str, name: str, schichten: int = 24) -> tuple[str, dict]:
+    """Parametrischer OpenSCAD-Nachbau: Prisma -> linear_extrude eines Schnitts, sonst gestapelte Schnitte."""
+    V, F = re_3d_mesh(raw, art)
+    lo, hi = V.min(0), V.max(0)
+    h = float(hi[2] - lo[2])
+    tri = V[F]
+    vol = abs(float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum() / 6.0))
+
+    def poly(z):
+        _a, loops = re_3d_section(V, F, z)
+        pts, paths, k = [], [], 0
+        for L in loops:
+            P = L["punkte"] - lo[:2]
+            if len(P) > 400:
+                P = P[:: _math.ceil(len(P) / 400)]
+            pts += [f"[{x:.3f},{y:.3f}]" for x, y in P]
+            paths.append("[" + ",".join(str(i) for i in range(k, k + len(P))) + "]")
+            k += len(P)
+        return pts, paths
+    areas = [re_3d_section(V, F, float(z))[0] for z in np.linspace(lo[2] + h * 0.02, hi[2] - h * 0.02, 9)]
+    prisma = bool(np.mean(areas) > 0 and np.std(areas) / np.mean(areas) < 0.03)
+    sx, sy = (hi[:2] - lo[:2]).tolist()
+    head = [f"// Nachbau von „{name}“ aus dem Jarvis RE-Labor", f"// Original: {sx:.2f} x {sy:.2f} x {h:.2f} mm, Volumen {vol / 1000:.3f} cm³",
+            "// Maße als Parameter: skalieren oder Höhe ändern, dann rendern (F6) und als STL exportieren.",
+            f"breite = {sx:.3f};", f"tiefe = {sy:.3f};", f"hoehe = {h:.3f};", "", f"module form() {{ resize([breite, tiefe, hoehe]) koerper(); }}", ""]
+    if prisma:
+        pts, paths = poly(float(lo[2] + h / 2))
+        body = ["module koerper() {", f"  linear_extrude(height = {h:.3f})", f"    polygon(points = [{','.join(pts)}],", f"            paths = [{','.join(paths)}]);", "}"]
+        approx = float(np.mean(areas)) * h
+        art_n = "Prisma (linear_extrude, exakt)"
+    else:
+        n = max(4, min(int(schichten), 80))
+        dz = h / n
+        body = ["module koerper() {", "  union() {"]
+        approx = 0.0
+        for i in range(n):
+            z = float(lo[2] + (i + 0.5) * dz)
+            a, _ = re_3d_section(V, F, z)
+            approx += a * dz
+            pts, paths = poly(z)
+            if pts:
+                body.append(f"    translate([0, 0, {i * dz:.3f}]) linear_extrude(height = {dz + 0.001:.3f}) polygon(points = [{','.join(pts)}], paths = [{','.join(paths)}]);")
+        body += ["  }", "}"]
+        art_n = f"Stufen-Nachbau aus {n} Schichten (Näherung)"
+    abw = abs(approx - vol) / vol * 100 if vol else 0.0
+    return "\n".join(head + body + ["", "form();", ""]), {"art": art_n, "abweichung_prozent": round(abw, 2), "volumen_original": round(vol, 2), "volumen_nachbau": round(approx, 2)}
+
+
+# --- Disassembler (Capstone) ---
+def _re_cs(arch: str):
+    try:
+        import capstone as cs
+    except ImportError:
+        raise RuntimeError("Der Disassembler (Capstone) fehlt auf dem Server. Bitte die Jarvis-Instanz in AMP einmal aktualisieren (Update).")
+    a64 = getattr(cs, "CS_ARCH_AARCH64", None) or getattr(cs, "CS_ARCH_ARM64", None)
+    tab = {"x86": (cs.CS_ARCH_X86, cs.CS_MODE_32), "x64": (cs.CS_ARCH_X86, cs.CS_MODE_64), "arm": (cs.CS_ARCH_ARM, cs.CS_MODE_ARM),
+           "thumb": (cs.CS_ARCH_ARM, cs.CS_MODE_THUMB), "arm64": (a64, cs.CS_MODE_ARM),
+           "riscv32": (getattr(cs, "CS_ARCH_RISCV", None), getattr(cs, "CS_MODE_RISCV32", 0) | getattr(cs, "CS_MODE_RISCV_C", getattr(cs, "CS_MODE_RISCVC", 0))),
+           "riscv64": (getattr(cs, "CS_ARCH_RISCV", None), getattr(cs, "CS_MODE_RISCV64", 0) | getattr(cs, "CS_MODE_RISCV_C", getattr(cs, "CS_MODE_RISCVC", 0))),
+           "mips": (cs.CS_ARCH_MIPS, cs.CS_MODE_MIPS32 + cs.CS_MODE_LITTLE_ENDIAN)}
+    if arch.startswith("xtensa"):
+        if not hasattr(cs, "CS_ARCH_XTENSA"):
+            raise RuntimeError("Für Xtensa (ESP32/S2/S3) braucht der Disassembler Capstone 6. Bitte die Jarvis-Instanz in AMP einmal aktualisieren (Update).")
+        mode = getattr(cs, {"xtensa-esp32s3": "CS_MODE_XTENSA_ESP32S3", "xtensa-esp32s2": "CS_MODE_XTENSA_ESP32S2",
+                            "xtensa-esp8266": "CS_MODE_XTENSA_ESP8266"}.get(arch, "CS_MODE_XTENSA_ESP32"), 0)
+        md = cs.Cs(cs.CS_ARCH_XTENSA, mode)
+    else:
+        if arch not in tab or tab[arch][0] is None:
+            raise RuntimeError(f"Für die Architektur „{arch or 'unbekannt'}“ habe ich keinen Disassembler.")
+        md = cs.Cs(*tab[arch])
+    md.skipdata = True
+    return md
+
+
+_RE_HEX = _re.compile(r"0x[0-9a-fA-F]+")
+
+
+def re_disasm(raw: bytes, ber: dict, ziel: str = "", n: int = 80) -> dict:
+    code = ber.get("code") or {}
+    if not code.get("arch") or not code.get("bereiche"):
+        raise RuntimeError("Für diese Datei gibt es keinen Maschinencode zum Disassemblieren (z. B. APK: re_dekompilieren nutzen, 3D/PCAP: kein Code).")
+    syms = {s["name"]: int(s["va"]) for s in code.get("symbole") or []}
+    z = (ziel or "").strip()
+    if not z or z.lower() in ("einstieg", "entry", "start"):
+        va = int(code.get("einstieg") or 0)
+    elif z.lower().startswith(("datei:", "offset:", "off:")):
+        off = int(z.split(":", 1)[1].strip(), 0)
+        va = re_off2va(code, off)
+        if va is None:
+            raise RuntimeError(f"Datei-Offset {z} liegt in keinem geladenen Bereich.")
+    elif _re.fullmatch(r"(0x)?[0-9a-fA-F]+", z):
+        va = int(z, 16)
+    elif z in syms:
+        va = syms[z]
+    else:
+        cand = [k for k in syms if z.lower() in k.lower()]
+        if not cand:
+            raise RuntimeError(f"„{z}“ ist weder Adresse noch bekannte Funktion. Beispiel: 0x400D1234, einstieg, setup.")
+        va = syms[sorted(cand, key=len)[0]]
+    arch = code["arch"]
+    if arch == "arm" and va & 1:
+        arch, va = "thumb", va & ~1
+    off, b = re_va2off(code, va)
+    if off is None:
+        raise RuntimeError(f"Adresse {_hx(va)} liegt in keinem Bereich der Datei (nur im RAM zur Laufzeit?).")
+    md = _re_cs(arch)
+    chunk = raw[off:min(off + n * 8, b["off"] + b["size"])]
+    names = {v: k for k, v in syms.items()}
+    imps = {int(k): v for k, v in (code.get("importe") or {}).items()}
+    strs = ber.get("_str_va") or {}
+    zeilen = []
+    for ins in md.disasm(chunk, va):
+        nota = ""
+        cand = _RE_HEX.findall(ins.op_str)[-1:]
+        mr = _re.search(r"\brip\s*([+-])\s*(0x[0-9a-fA-F]+|\d+)", ins.op_str)
+        if mr:   # x64: RIP-relativ -> echte Zieladresse
+            cand = [hex(ins.address + ins.size + (1 if mr.group(1) == "+" else -1) * int(mr.group(2), 0))]
+        for h in cand:
+            t = int(h, 16)
+            if t in names and t != ins.address:
+                nota = f"→ {names[t]}"
+            elif t in imps:
+                nota = f"→ {imps[t]}"
+            elif t in strs:
+                nota = f"„{strs[t][:60]}“"
+            else:
+                o2, _b2 = re_va2off(code, t)
+                if o2 is not None and o2 + 4 <= len(raw) and ins.mnemonic in ("l32r", "ldr", "lw", "mov", "lea"):
+                    ptr = int.from_bytes(raw[o2:o2 + 4], "little")
+                    if ptr in strs:
+                        nota = f"[{_hx(t)}] = „{strs[ptr][:60]}“"
+                    elif ptr in names:
+                        nota = f"[{_hx(t)}] = {names[ptr]}"
+        if ins.address in names:
+            zeilen.append({"label": names[ins.address]})
+        zeilen.append({"a": _hx(ins.address), "b": ins.bytes.hex(" "), "m": ins.mnemonic, "o": ins.op_str, "n": nota})
+        if len([x for x in zeilen if "a" in x]) >= n:
+            break
+    return {"adresse": _hx(va), "arch": arch, "bereich": b["name"], "zeilen": zeilen}
+
+
+def re_verweise(raw: bytes, ber: dict, text: str, limit: int = 40) -> dict:
+    """Wo wird ein String benutzt? 1) als 4/8-Byte-Zeiger (Literal-Pools, Tabellen, x86-32), 2) RIP-relativ (x64),
+    3) ADRP+ADD (ARM64), AUIPC+ADDI (RISC-V), 4) L32R auf den Zeiger (Xtensa)."""
+    code = ber.get("code") or {}
+    strs = ber.get("strings") or []
+    t = (text or "").strip()
+    if t.lower().startswith(("0x", "datei:")):
+        o = int(t.split(":", 1)[-1], 0)
+        treffer = [s for s in strs if s["o"] == o] or [{"o": o, "t": t, "e": "a"}]
+    else:
+        treffer = [s for s in strs if t.lower() in s["t"].lower()][:5]
+    if not treffer:
+        raise RuntimeError(f"Kein String mit „{t}“ gefunden.")
+    out = []
+    for s in treffer:
+        va = re_off2va(code, s["o"]) if code else None
+        e = {"string": s["t"][:200], "offset": _hx(s["o"]), "adresse": _hx(va) if va is not None else "", "verweise": []}
+        targets = {va} if va is not None else set()
+        if va is None:
+            targets.add(s["o"])
+        for tv in list(targets):
+            for w in (4, 8) if tv > 0xFFFFFFFF or code.get("arch") in ("x64", "arm64", "riscv64") else (4,):
+                if tv >= 1 << (8 * w):
+                    continue
+                pat = tv.to_bytes(w, "little")
+                i = raw.find(pat)
+                k = 0
+                while i >= 0 and k < limit:
+                    pva = re_off2va(code, i) if code else None
+                    e["verweise"].append({"art": f"Zeiger ({w} Byte)", "offset": _hx(i), "adresse": _hx(pva) if pva is not None else ""})
+                    if code.get("arch", "").startswith("xtensa") and pva is not None:
+                        targets_l = pva
+                        e["_l32r"] = e.get("_l32r", []) + [targets_l]
+                    k += 1
+                    i = raw.find(pat, i + 1)
+        out.append(e)
+    # Code-Scan (nur wenn Code da ist; begrenzt, damit es schnell bleibt)
+    if code.get("arch") and code.get("bereiche"):
+        try:
+            md = _re_cs(code["arch"])
+            md.detail = code["arch"] in ("x64", "arm64", "riscv32", "riscv64")
+        except RuntimeError:
+            md = None
+        if md is not None:
+            want = {}
+            for e in out:
+                if e["adresse"]:
+                    want[int(e["adresse"], 16)] = e
+                for lv in e.pop("_l32r", []):
+                    want[lv] = e
+            budget = 12 << 20
+            for b in [x for x in code["bereiche"] if x["code"]]:
+                data = raw[b["off"]:b["off"] + min(b["size"], budget)]
+                budget -= len(data)
+                if code["arch"].startswith("xtensa") and len(data) > 3:
+                    # L32R direkt in den Bytes suchen (robust, auch wenn Literal-Pools die lineare Disassemblierung stören):
+                    # op0 = 1 (unteres Halbbyte), Ziel = ((pc + 3) & ~3) + (imm16 - 0x10000) * 4
+                    a8 = np.frombuffer(data, dtype=np.uint8)
+                    idx = np.nonzero((a8[:-2] & 0x0F) == 1)[0]
+                    pcs = b["va"] + idx.astype(np.int64)
+                    tgt = ((pcs + 3) & ~3) + ((a8[idx + 1].astype(np.int64) | (a8[idx + 2].astype(np.int64) << 8)) - 0x10000) * 4
+                    for k in np.nonzero(np.isin(tgt, np.array(list(want), dtype=np.int64)))[0][:limit * 2]:
+                        t_ = int(tgt[k])
+                        if len(want[t_]["verweise"]) < limit * 2:
+                            want[t_]["verweise"].append({"art": f"Code: l32r a{(int(a8[idx[k]]) >> 4)}, [{_hx(t_)}]", "offset": _hx(b["off"] + int(idx[k])), "adresse": _hx(int(pcs[k]))})
+                    continue
+                prev = None
+                for ins in md.disasm(data, b["va"]):
+                    hit = None
+                    m = ins.mnemonic
+                    if m == "l32r" or (code["arch"] == "x86" and (m.startswith(("push", "mov", "lea")))):
+                        hx = _RE_HEX.findall(ins.op_str)
+                        if hx and int(hx[-1], 16) in want:
+                            hit = int(hx[-1], 16)
+                    elif code["arch"] == "x64" and ("rip" in ins.op_str):
+                        for op in ins.operands:
+                            if op.type == 3 or op.type == 128:   # MEM (Capstone 5: 3, Capstone 6: 128)
+                                try:
+                                    tv = ins.address + ins.size + op.mem.disp
+                                except AttributeError:
+                                    continue
+                                if tv in want:
+                                    hit = tv
+                    elif prev is not None and m in ("add", "addi") and prev.mnemonic in ("adrp", "auipc"):
+                        try:
+                            if prev.mnemonic == "adrp":
+                                base_ = prev.operands[1].imm
+                            else:   # AUIPC: 20-Bit-Wert mit Vorzeichen, mal 4096, plus PC
+                                hi20 = prev.operands[1].imm & 0xFFFFF
+                                base_ = prev.address + ((hi20 - (1 << 20) if hi20 & 0x80000 else hi20) << 12)
+                            tv = (base_ + ins.operands[2].imm) & (0xFFFFFFFF if code["arch"] == "riscv32" else 0xFFFFFFFFFFFFFFFF)
+                            if tv in want:
+                                hit = tv
+                        except (IndexError, AttributeError):
+                            pass
+                    if hit is not None and len(want[hit]["verweise"]) < limit * 2:
+                        want[hit]["verweise"].append({"art": f"Code: {m} {ins.op_str}"[:80], "offset": _hx(b["off"] + ins.address - b["va"]), "adresse": _hx(ins.address)})
+                    prev = ins
+                if budget <= 0:
+                    break
+    for e in out:
+        e.pop("_l32r", None)
+    return {"treffer": out}
+
+
+# --- Ablage ---
+def _re_dir(rid: str) -> Path:
+    if not _re.fullmatch(r"[a-z0-9-]{3,48}", rid or ""):
+        raise RuntimeError("Unbekannte Datei im RE-Labor.")
+    return RE_DIR / rid
+
+
+def re_meta(rid: str) -> dict:
+    p = _re_dir(rid) / "meta.json"
+    if not p.is_file():
+        raise RuntimeError("Diese Datei gibt es im RE-Labor nicht (mehr).")
+    return _json.loads(p.read_text("utf-8"))
+
+
+def _re_meta_save(m: dict) -> None:
+    p = _re_dir(m["id"]) / "meta.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(_json.dumps(m, ensure_ascii=False, indent=1), "utf-8")
+    tmp.replace(p)
+
+
+def re_list() -> list[dict]:
+    out = []
+    if RE_DIR.is_dir():
+        for p in RE_DIR.glob("*/meta.json"):
+            try:
+                out.append(_json.loads(p.read_text("utf-8")))
+            except Exception:  # noqa: BLE001
+                pass
+    return sorted(out, key=lambda m: -float(m.get("created") or 0))
+
+
+def re_find(name: str) -> dict | None:
+    n = (name or "").strip().strip("„“\"'").lower()
+    if not n:
+        return None
+    ms = re_list()
+    for k in ("id", "name", "datei"):
+        for m in ms:
+            if str(m.get(k, "")).lower() == n:
+                return m
+    for m in ms:
+        if n in str(m.get("name", "")).lower() or n in str(m.get("datei", "")).lower() or str(m.get("name", "")).lower() in n:
+            return m
+    return None
+
+
+def _re_pick(name: str) -> dict:
+    if not name:
+        ms = re_list()
+        if not ms:
+            raise RuntimeError("Im RE-Labor liegt noch keine Datei. Lade eine im Fenster hoch oder gib mir einen Link.")
+        return ms[0]
+    m = re_find(name)
+    if not m:
+        raise RuntimeError(f"„{name}“ finde ich im RE-Labor nicht. Da sind: " + ", ".join(x["name"] for x in re_list()[:8]) + ".")
+    return m
+
+
+def re_raw(rid: str) -> bytes:
+    return (_re_dir(rid) / "datei.bin").read_bytes()
+
+
+def re_bericht(rid: str) -> dict:
+    p = _re_dir(rid) / "bericht.json"
+    mt = p.stat().st_mtime
+    c = _re_cache.get(rid)
+    if c and c[0] == mt:
+        return c[1]
+    b = _json.loads(p.read_text("utf-8"))
+    code = b.get("code") or {}
+    sva = {}
+    if code.get("bereiche"):
+        for s in b.get("strings") or []:
+            v = re_off2va(code, s["o"])
+            if v is not None:
+                sva[v] = s["t"]
+    b["_str_va"] = sva
+    _re_cache[rid] = (mt, b)
+    if len(_re_cache) > 6:
+        _re_cache.pop(next(iter(_re_cache)))
+    return b
+
+
+def re_analyse(raw: bytes, name: str) -> dict:
+    with _re_lock:
+        return _re_analyse(raw, name)
+
+
+def _re_analyse(raw: bytes, name: str) -> dict:
+    _re_geheim_tls.clear()
+    art = re_detect(raw, name)
+    if art in ("pe",):
+        r = re_pe(raw)
+    elif art == "elf":
+        r = re_elf(raw)
+    elif art == "apk":
+        r = re_apk(raw)
+    elif art in ("jar", "zip"):
+        r = re_zipinfo(raw, art)
+    elif art == "dex":
+        d = re_dex(raw)
+        r = {"fakten": [["Klassen", str(len(d["klassen"]))], ["Methoden", str(d["methoden"])]], "befunde": [], "tabellen": [_tab("klassen", "Klassen", ["Klasse"], [[k] for k in d["klassen"]])],
+             "code": {}, "_dex_strings": d["strings"]}
+    elif art in ("esp_app", "esp_flash"):
+        r = re_esp(raw, art)
+    elif art in ("pcap", "pcapng"):
+        r = re_pcap(raw)
+    elif art in ("stl", "obj", "3mf"):
+        r = re_3d(raw, art)
+    else:
+        r = {"fakten": [], "befunde": [], "tabellen": [], "code": {}}
+        img = re_esp_image(raw, 0)
+        if img:
+            art, r = "esp_app", re_esp(raw, "esp_app")
+    ent = _re_entropy(raw[:64 << 20])
+    sigs = re_signatures(raw) if art not in ("pcap", "pcapng", "stl", "obj", "3mf") else []
+    strs = re_strings(raw) if art not in ("stl", "obj", "3mf") else []
+    if r.get("_dex_strings"):
+        seen = {s["t"] for s in strs}
+        strs += [{"o": -1, "t": s[:400], "e": "dex", "k": _re_kat(s)} for s in r.pop("_dex_strings") if len(s) >= 4 and s not in seen][:RE_MAX_STRINGS]
+    for g in set(_re_geheim_tls):
+        for s in strs:
+            if g in s["t"]:
+                s["t"], s["k"] = s["t"].replace(g, "•••"), "schluessel"
+    kat = Counter(s["k"] for s in strs if s["k"])
+    befunde = list(r.get("befunde") or [])
+    if ent > 7.5 and art == "bin":
+        befunde.append(f"Gesamte Entropie {ent:.2f} Bit/Byte: fast sicher komprimiert oder verschlüsselt.")
+    eingebettet = [s for s in sigs if s["o"] > 0 and s["typ"] not in ("XML",)]
+    if eingebettet and art in ("bin", "esp_flash", "esp_app", "pe", "elf"):
+        c = Counter(s["typ"] for s in eingebettet)
+        befunde.append("Eingebettet: " + ", ".join(f"{k} ×{n}" for k, n in c.most_common(6)) + " (Offsets unter Überblick).")
+    if kat.get("schluessel"):
+        befunde.append(f"{kat['schluessel']} Strings sehen nach Schlüsseln/Passwörtern aus (Kategorie „schluessel“). Bei eigenen Programmen: nie fest einbauen.")
+    if kat.get("url"):
+        befunde.append(f"{kat['url']} Adressen (URLs) im Inhalt, z. B. " + ", ".join(s["t"][:60] for s in strs if s["k"] == "url")[:200] + ".")
+    fakten = [["Dateiart", RE_ARTEN.get(art, art)], ["Größe", f"{len(raw):,} Byte".replace(",", ".")], ["SHA-256", _hashlib.sha256(raw).hexdigest()],
+              ["MD5", _hashlib.md5(raw).hexdigest()], ["Entropie", f"{ent:.2f} Bit/Byte"]] + list(r.get("fakten") or [])
+    tabellen = list(r.get("tabellen") or [])
+    if sigs:
+        tabellen.append(_tab("signaturen", "Eingebettete Dateien/Signaturen", ["Offset", "Typ"], [[_hx(s["o"]), s["typ"]] for s in sigs]))
+    out = {"art": art, "bereich": RE_BEREICH.get(art, "firmware"), "fakten": fakten, "befunde": befunde, "tabellen": tabellen,
+           "strings": strs, "kategorien": dict(kat), "entropie": re_entropy_map(raw), "code": r.get("code") or {}}
+    for k in ("netz", "d3", "esp", "apk"):
+        if r.get(k) is not None:
+            out[k] = r[k]
+    return out
+
+
+def re_new(name: str, raw: bytes, quelle: str = "") -> dict:
+    if not raw:
+        raise RuntimeError("Die Datei ist leer.")
+    if len(raw) > RE_MAX_BYTES:
+        raise RuntimeError(f"Die Datei ist zu groß (höchstens {RE_MAX_BYTES >> 20} MB).")
+    rep = re_analyse(raw, name)
+    stem = _re.sub(r"[^a-z0-9]+", "-", Path(name or "datei").stem.lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")).strip("-")
+    rid = (stem[:30] or "datei") + "-" + _secrets.token_hex(3)
+    d = _re_dir(rid)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "datei.bin").write_bytes(raw)
+    (d / "bericht.json").write_text(_json.dumps(rep, ensure_ascii=False), "utf-8")
+    m = {"id": rid, "name": Path(name or "Datei").name[:80], "datei": Path(name or "datei").name[:120], "art": rep["art"], "bereich": rep["bereich"],
+         "groesse": len(raw), "sha256": _hashlib.sha256(raw).hexdigest(), "created": time.time(), "quelle": quelle[:300], "notizen": [],
+         "befunde": rep["befunde"][:12]}
+    _re_meta_save(m)
+    _re_learn(m)
+    return m
+
+
+def re_delete(rid: str) -> None:
+    _shutil.rmtree(_re_dir(rid), ignore_errors=True)
+    _re_cache.pop(rid, None)
+
+
+def re_note(rid: str, text: str, beleg: str = "", vermutung: bool = False) -> dict:
+    with _re_lock:
+        m = re_meta(rid)
+        m.setdefault("notizen", []).append({"t": time.time(), "text": str(text)[:2000], "beleg": str(beleg)[:300], "vermutung": bool(vermutung)})
+        _re_meta_save(m)
+    if _flag(_secrets_load(), "re_learn", True):
+        try:
+            fact_add(f"RE-Labor „{m['name']}“ ({RE_ARTEN.get(m['art'], m['art'])}): {'Vermutung: ' if vermutung else ''}{text}" + (f" (Beleg: {beleg})" if beleg else ""),
+                     "fakt", "RE-Labor", f"re:{rid}:n:{len(m['notizen'])}", "ok", unique_ref=True)
+            _graph_cache["t"] = 0.0
+        except Exception:  # noqa: BLE001
+            pass
+    return m
+
+
+def _re_learn(m: dict) -> None:
+    if not _flag(_secrets_load(), "re_learn", True):
+        return
+    try:
+        fact_add(f"Im Jarvis RE-Labor liegt „{m['name']}“: {RE_ARTEN.get(m['art'], m['art'])}, {m['groesse']:,} Byte. ".replace(",", ".")
+                 + " ".join(m.get("befunde") or [])[:1500], "fakt", "RE-Labor", f"re:{m['id']}", "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[RE-Labor] Gehirn: {exc}", flush=True)
+
+
+async def re_from_url(url: str, name: str = "") -> dict:
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        raise RuntimeError("Bitte einen vollständigen Link (https://…) angeben.")
+    async with httpx.AsyncClient(timeout=120, follow_redirects=True) as c:
+        async with c.stream("GET", u, headers={"User-Agent": "Jarvis-RE-Labor"}) as r:
+            if r.status_code >= 400:
+                raise RuntimeError(f"Der Link antwortet mit Fehler {r.status_code}.")
+            buf = bytearray()
+            async for ch in r.aiter_bytes():
+                buf += ch
+                if len(buf) > RE_MAX_BYTES:
+                    raise RuntimeError(f"Die Datei ist zu groß (höchstens {RE_MAX_BYTES >> 20} MB).")
+            cd = r.headers.get("content-disposition", "")
+    mm = _re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", cd)
+    fn = name or (_urlunquote(mm.group(1)) if mm else Path(_urlparse(u).path).name or "download.bin")
+    return await asyncio.to_thread(re_new, fn, bytes(buf), u)
+
+
+# --- Optionale Profi-Werkzeuge: jadx (APK -> Java) mit eigener Java-Laufzeit, ohne root ---
+def _re_java() -> str:
+    for p in sorted((RE_TOOLS_DIR / "jre").glob("*/bin/java")):
+        return str(p)
+    return _shutil.which("java") or ""
+
+
+def _re_jadx() -> str:
+    p = RE_TOOLS_DIR / "jadx" / "bin" / "jadx"
+    if p.is_file():
+        return str(p)
+    return _shutil.which("jadx") or ""
+
+
+def re_tools_status() -> dict:
+    try:
+        import capstone as _cs
+        csv = getattr(_cs, "__version__", "da")
+        xt = hasattr(_cs, "CS_ARCH_XTENSA")
+    except ImportError:
+        csv, xt = "", False
+    return {"capstone": csv, "xtensa": xt, "java": bool(_re_java()), "jadx": bool(_re_jadx() and _re_java()),
+            "tshark": bool(_shutil.which("tshark")), "job": _re_jobs.get("install") or {}}
+
+
+async def re_tools_install() -> dict:
+    """jadx + Temurin-JRE 21 aus den GitHub-Releases nach data/relabor/_werkzeuge laden (einmalig, ~60 MB)."""
+    if (_re_jobs.get("install") or {}).get("status") == "läuft":
+        return {"meldung": "Die Werkzeuge werden schon geladen."}
+    _re_jobs["install"] = {"status": "läuft", "text": "Suche die neuesten Versionen …"}
+    arch = "aarch64" if os.uname().machine in ("aarch64", "arm64") else "x64"
+
+    async def run():
+        try:
+            RE_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+            async with httpx.AsyncClient(timeout=600, follow_redirects=True) as c:
+                gh = {"Accept": "application/vnd.github+json", "User-Agent": "Jarvis-RE-Labor"}
+                if not _re_java():
+                    # Eclipse Temurin JRE 21: die Adoptium-API leitet direkt auf die passende Datei (GitHub-Release) weiter
+                    _re_jobs["install"]["text"] = "Lade Java-Laufzeit (Temurin 21, etwa 50 MB) …"
+                    r = await c.get(f"https://api.adoptium.net/v3/binary/latest/21/ga/linux/{arch}/jre/hotspot/normal/eclipse")
+                    r.raise_for_status()
+                    (RE_TOOLS_DIR / "jre").mkdir(exist_ok=True)
+                    with _tarfile.open(fileobj=io.BytesIO(r.content)) as t:
+                        if hasattr(_tarfile, "data_filter"):
+                            t.extractall(RE_TOOLS_DIR / "jre", filter="data")
+                        else:
+                            t.extractall(RE_TOOLS_DIR / "jre")
+                if not (RE_TOOLS_DIR / "jadx" / "bin" / "jadx").is_file():
+                    tag, url = "", ""
+                    try:
+                        rel = (await c.get("https://api.github.com/repos/skylot/jadx/releases/latest", headers=gh)).json()
+                        a = next(x for x in rel.get("assets", []) if _re.fullmatch(r"jadx-[\d.]+\.zip", x["name"]))
+                        tag, url = rel.get("tag_name", ""), a["browser_download_url"]
+                    except Exception:  # noqa: BLE001 - API gesperrt/Limit: über die Weiterleitung von „latest“ gehen
+                        r = await c.get("https://github.com/skylot/jadx/releases/latest", follow_redirects=False)
+                        tag = r.headers.get("location", "").rstrip("/").rsplit("/", 1)[-1]
+                        if not _re.fullmatch(r"v[\d.]+", tag):
+                            raise RuntimeError("Neueste jadx-Version nicht gefunden.")
+                        url = f"https://github.com/skylot/jadx/releases/download/{tag}/jadx-{tag[1:]}.zip"
+                    _re_jobs["install"]["text"] = f"Lade jadx {tag} …"
+                    r = await c.get(url)
+                    r.raise_for_status()
+                    with _zipfile.ZipFile(io.BytesIO(r.content)) as z:
+                        z.extractall(RE_TOOLS_DIR / "jadx")
+                    for f in (RE_TOOLS_DIR / "jadx" / "bin").glob("*"):
+                        f.chmod(0o755)
+            for f in (RE_TOOLS_DIR / "jre").glob("*/bin/*"):
+                f.chmod(0o755)
+            _re_jobs["install"] = {"status": "fertig", "text": "jadx und Java sind installiert."}
+        except Exception as exc:  # noqa: BLE001
+            _re_jobs["install"] = {"status": "fehler", "text": f"Installation fehlgeschlagen: {(str(exc) or repr(exc))[:200]}"}
+    asyncio.create_task(run())
+    return {"meldung": "Ich lade jadx und eine Java-Laufzeit aus den GitHub-Releases (etwa 60 MB). Das dauert ein bis zwei Minuten."}
+
+
+def _re_jadx_dir(rid: str) -> Path:
+    return _re_dir(rid) / "jadx"
+
+
+async def re_decompile(rid: str) -> dict:
+    m = re_meta(rid)
+    if m["art"] not in ("apk", "dex", "jar", "class"):
+        raise RuntimeError("Dekompilieren zu Java geht für APK, DEX, JAR und .class. Für Maschinencode: re_code (Disassembler).")
+    out = _re_jadx_dir(rid)
+    if (out / "fertig").is_file():
+        return {"status": "fertig", "meldung": "Der Java-Quelltext ist schon da."}
+    job = _re_jobs.get(f"jadx:{rid}")
+    if job and job.get("status") == "läuft":
+        return {"status": "läuft", "meldung": "jadx dekompiliert noch."}
+    jadx, java = _re_jadx(), _re_java()
+    if not (jadx and java):
+        raise RuntimeError("jadx ist noch nicht installiert. Sag „Installiere die Reverse-Engineering-Werkzeuge“ oder tippe im RE-Labor auf „Werkzeuge laden“.")
+    _re_jobs[f"jadx:{rid}"] = {"status": "läuft", "t": time.time()}
+    src = _re_dir(rid) / ("datei." + {"apk": "apk", "dex": "dex", "jar": "jar", "class": "class"}[m["art"]])
+    if not src.exists():
+        try:
+            src.symlink_to(_re_dir(rid) / "datei.bin")
+        except OSError:
+            _shutil.copy2(_re_dir(rid) / "datei.bin", src)
+
+    async def run():
+        env = {**os.environ, "JAVA_HOME": str(Path(java).parent.parent), "JAVA_OPTS": "-Xmx2g"}
+        env["PATH"] = str(Path(java).parent) + os.pathsep + env.get("PATH", "")
+        p = await asyncio.create_subprocess_exec(jadx, "--no-res", "--show-bad-code", "-j", "2", "-d", str(out), str(src),
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
+        try:
+            txt, _ = await asyncio.wait_for(p.communicate(), 1800)
+        except asyncio.TimeoutError:
+            p.kill()
+            txt = b"Zeitlimit 30 Minuten"
+        n = len(list((out / "sources").rglob("*.java"))) if (out / "sources").is_dir() else 0
+        if n:
+            (out / "fertig").write_text(str(n), "utf-8")
+            _re_jobs[f"jadx:{rid}"] = {"status": "fertig", "klassen": n}
+            re_note(rid, f"Mit jadx zu Java dekompiliert: {n} Quelldateien.", "jadx")
+        else:
+            _re_jobs[f"jadx:{rid}"] = {"status": "fehler", "text": txt.decode("utf-8", "replace")[-600:]}
+    asyncio.create_task(run())
+    return {"status": "läuft", "meldung": "jadx dekompiliert die App zu Java. Bei großen Apps dauert das ein paar Minuten."}
+
+
+def re_source(rid: str, klasse: str = "", suche: str = "", limit: int = 60) -> dict:
+    root = _re_jadx_dir(rid) / "sources"
+    if not root.is_dir():
+        raise RuntimeError("Noch kein Java-Quelltext. Erst dekompilieren (re_dekompilieren).")
+    if klasse:
+        rel = klasse.strip().replace(".", "/").removesuffix("/java") + ".java"
+        p = root / rel
+        if not p.is_file():
+            c = [x for x in root.rglob("*.java") if klasse.split(".")[-1].lower() in x.stem.lower()][:20]
+            if len(c) == 1:
+                p = c[0]
+            else:
+                return {"kandidaten": [str(x.relative_to(root))[:-5].replace("/", ".") for x in c]}
+        return {"klasse": str(p.relative_to(root))[:-5].replace("/", "."), "quelltext": p.read_text("utf-8", "replace")[:120000]}
+    rx = _re.compile(_re.escape(suche), _re.I) if suche else None
+    hits = []
+    for p in root.rglob("*.java"):
+        if not rx:
+            hits.append({"klasse": str(p.relative_to(root))[:-5].replace("/", ".")})
+        else:
+            for i, ln in enumerate(p.read_text("utf-8", "replace").splitlines(), 1):
+                if rx.search(ln):
+                    hits.append({"klasse": str(p.relative_to(root))[:-5].replace("/", "."), "zeile": i, "text": ln.strip()[:200]})
+                    break
+        if len(hits) >= limit:
+            break
+    return {"treffer": hits}
+
+
+# --- KI: Fragen zur Datei, Untersuchung nach Methode ---
+def re_context(m: dict, ber: dict, max_chars: int = 14000) -> str:
+    """Kompakter Steckbrief für die KI: Fakten, Befunde, Tabellen-Auszüge, interessante Strings, Notizen."""
+    t = [f"Datei: {m['name']} ({RE_ARTEN.get(ber['art'], ber['art'])})"]
+    t += [f"- {k}: {v}" for k, v in ber.get("fakten") or []]
+    if ber.get("befunde"):
+        t.append("Befunde:\n" + "\n".join(f"- {b}" for b in ber["befunde"]))
+    for tb in ber.get("tabellen") or []:
+        if tb["id"] in ("klassen", "dateien", "signaturen") or not tb["zeilen"]:
+            continue
+        t.append(f"{tb['titel']} ({len(tb['zeilen']) + tb.get('mehr', 0)} Zeilen, Auszug): " + " | ".join(tb["spalten"]))
+        t += ["  " + " | ".join(str(c)[:60] for c in z) for z in tb["zeilen"][:25]]
+    strs = ber.get("strings") or []
+    kat = [s for s in strs if s.get("k")][:120]
+    if kat:
+        t.append("Interessante Strings (Kategorie: Text @Offset):")
+        t += [f"  {s['k']}: {s['t'][:120]} @{_hx(s['o']) if s['o'] >= 0 else 'dex'}" for s in kat]
+    rest = [s for s in strs if not s.get("k") and len(s["t"]) >= 8][:80]
+    if rest:
+        t.append("Weitere Strings: " + " ‖ ".join(s["t"][:70] for s in rest))
+    if m.get("notizen"):
+        t.append("Bisherige Notizen:\n" + "\n".join(f"- {'(Vermutung) ' if n.get('vermutung') else ''}{n['text']}" for n in m["notizen"][-20:]))
+    s = "\n".join(t)
+    return s[:max_chars]
+
+
+async def re_ask(rid: str, frage: str) -> dict:
+    nein = _re_verboten(frage)
+    if nein:
+        return {"antwort": nein, "verweigert": True}
+    m = re_meta(rid)
+    ber = await asyncio.to_thread(re_bericht, rid)
+    sys_p = (f"Du bist Jarvis, ein präziser Reverse Engineer. Antworte auf Deutsch, Anrede {USER_TITLE}, sachlich und konkret. "
+             "Stütze jede Aussage auf die Daten unten (Offset, Adresse, String, Tabellenzeile) und nenne den Beleg in Klammern. "
+             "Was nicht belegt ist, kennzeichne als Vermutung. Wenn etwas fehlt, nenne den nächsten konkreten Schritt mit dem passenden "
+             "Werkzeug (re_strings, re_verweise, re_code, re_protokoll, re_dekompilieren, re_3d_nachbau). Kein Markdown-Tabellen, höchstens kurze Listen.\n\n"
+             + RE_REGELN + "\n\n" + re_methode_text(ber.get("bereich", "")))
+    r = await ai_chat([{"role": "system", "content": sys_p},
+                       {"role": "user", "content": re_context(m, ber) + f"\n\nFrage: {frage or 'Was ist das, was macht es, und wie gehe ich beim Reverse Engineering am besten weiter vor?'}"}],
+                      max_tokens=1100, temperature=0.2, timeout=90)
+    ant = (r.get("text") or "").strip()
+    if not ant:
+        ant = "Die KI ist gerade nicht erreichbar. Das weiß ich ohne KI: " + " ".join((ber.get("befunde") or [])[:5])
+    elif _flag(_secrets_load(), "re_learn", True):
+        try:
+            fact_add(f"RE-Labor „{m['name']}“, Frage: {frage[:200]} – Antwort: {ant[:1500]}", "fakt", "RE-Labor",
+                     f"re:{rid}:q:{_hashlib.sha1((frage or '').lower().encode()).hexdigest()[:10]}", "ok", unique_ref=True)
+            _graph_cache["t"] = 0.0
+        except Exception:  # noqa: BLE001
+            pass
+    return {"antwort": ant}
+
+
+async def re_auto(rid: str, ziel: str = "") -> dict:
+    """Die Methode Schritt für Schritt selbst anwenden: Triage -> interessante Strings -> Verweise -> Code an den Fundstellen
+    -> KI-Auswertung mit Belegen -> Notizen. Gibt das Protokoll der Schritte zurück."""
+    nein = _re_verboten(ziel)
+    if nein:
+        return {"antwort": nein, "schritte": [], "verweigert": True}
+    m = re_meta(rid)
+    raw = await asyncio.to_thread(re_raw, rid)
+    ber = await asyncio.to_thread(re_bericht, rid)
+    schritte = [{"schritt": "Triage", "ergebnis": f"{RE_ARTEN.get(ber['art'], ber['art'])}; " + "; ".join(f"{k} {v}" for k, v in (ber.get("fakten") or [])[4:9])}]
+    if ber.get("befunde"):
+        schritte.append({"schritt": "Struktur", "ergebnis": " ".join(ber["befunde"][:6])})
+    strs = ber.get("strings") or []
+    wichtig = [s for s in strs if s.get("k") in ("url", "ip", "domain", "format", "schluessel")]
+    if ziel:
+        ws = [w for w in _re.findall(r"[\wäöüß]{4,}", ziel.lower()) if w not in ("finde", "heraus", "welche", "warum", "diese", "dieser", "datei", "funktion")]
+        wichtig = [s for s in strs if any(w in s["t"].lower() for w in ws)][:20] + wichtig
+    wichtig = wichtig[:30]
+    if wichtig:
+        schritte.append({"schritt": "Strings", "ergebnis": f"{len(wichtig)} Wegweiser, z. B. " + " ‖ ".join(s["t"][:60] for s in wichtig[:8])})
+    code = ber.get("code") or {}
+    funde = []
+    if code.get("arch") and wichtig:
+        for s in [x for x in wichtig if x["o"] >= 0][:5]:
+            try:
+                v = await asyncio.to_thread(re_verweise, raw, ber, _hx(s["o"]), 10)
+            except RuntimeError:
+                continue
+            for e in v["treffer"]:
+                cv = [x for x in e["verweise"] if x["art"].startswith("Code") and x["adresse"]]
+                if cv:
+                    try:
+                        d = await asyncio.to_thread(re_disasm, raw, ber, cv[0]["adresse"], 24)
+                        funde.append({"string": e["string"][:80], "stelle": cv[0]["adresse"],
+                                      "code": "\n".join(f"{z['a']} {z['m']} {z['o']} {z.get('n', '')}" for z in d["zeilen"] if "a" in z)[:1600]})
+                    except RuntimeError:
+                        pass
+        schritte.append({"schritt": "Verweise + Code", "ergebnis": (f"{len(funde)} Fundstellen im Code: " + ", ".join(f"„{f['string'][:30]}“ bei {f['stelle']}" for f in funde))
+                         if funde else "Keine direkten Code-Verweise gefunden (z. B. indirekte Zeiger oder nur Daten)."})
+    if ber["art"] in ("pcap", "pcapng"):
+        unk = [f for f in ber.get("netz") or [] if not f.get("art") and f.get("msgs")][:3]
+        for f in unk:
+            try:
+                fk = re_feldkarte([base64.b64decode(x[2]) for x in f["msgs"] if x[0] == "ab"] or [base64.b64decode(x[2]) for x in f["msgs"]])
+                funde.append({"verbindung": f["nr"], "feldkarte": fk["fazit"]})
+            except RuntimeError:
+                pass
+        schritte.append({"schritt": "Protokoll", "ergebnis": " ".join(f"Nr. {f['verbindung']}: {f['feldkarte']}" for f in funde if "verbindung" in f) or "Alle Verbindungen haben bekannte Protokolle."})
+    if ber["art"] in ("stl", "obj", "3mf"):
+        try:
+            _scad, info = await asyncio.to_thread(re_3d_scad, raw, ber["art"], m["name"])
+            schritte.append({"schritt": "Nachbau", "ergebnis": f"OpenSCAD-Nachbau: {info['art']}, Abweichung im Volumen {info['abweichung_prozent']} %."})
+        except RuntimeError as exc:
+            schritte.append({"schritt": "Nachbau", "ergebnis": str(exc)})
+    frage = (f"Ziel: {ziel}\n" if ziel else "") + "Werte die Schritte aus. Gib: 1) Was ist die Datei und was tut sie (mit Belegen), " \
+        "2) die wichtigsten Erkenntnisse als nummerierte Liste mit Beleg, 3) die nächsten 3 konkreten Schritte zum Ziel." \
+        + "\n\nSchritte:\n" + "\n".join(f"- {s['schritt']}: {s['ergebnis']}" for s in schritte) \
+        + ("\n\nCode an den Fundstellen:\n" + "\n\n".join(f"[{f.get('string', '')}] @ {f.get('stelle', '')}\n{f.get('code', '')}" for f in funde if f.get("code")))[:6000]
+    r = await re_ask(rid, frage)
+    schritte.append({"schritt": "Auswertung", "ergebnis": r["antwort"]})
+    re_note(rid, "Untersuchung" + (f" ({ziel[:80]})" if ziel else "") + ": " + r["antwort"][:1500], "re_auto", vermutung=False)
+    return {"antwort": r["antwort"], "schritte": schritte, "funde": funde}
+
+
+# --- HUD: Liste, Hochladen, Aktionen ---
+def _re_card(m: dict) -> dict:
+    return {k: m.get(k) for k in ("id", "name", "datei", "art", "bereich", "groesse", "sha256", "created", "quelle", "befunde")} | \
+        {"art_text": RE_ARTEN.get(m.get("art"), m.get("art")), "notizen": len(m.get("notizen") or []),
+         "jadx": (_re_dir(m["id"]) / "jadx" / "fertig").is_file(), "jadx_job": (_re_jobs.get(f"jadx:{m['id']}") or {}).get("status", "")}
+
+
+@app.get("/j/re")
+async def re_get_list():
+    return JSONResponse({"dateien": [_re_card(m) for m in re_list()], "werkzeuge": re_tools_status(), "arten": RE_ARTEN,
+                         "methode": RE_METHODE, "regeln": RE_REGELN}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/re/{rid}")
+async def re_get_one(rid: str, strings: int = 0, q: str = "", kat: str = ""):
+    try:
+        m = re_meta(rid)
+        b = await asyncio.to_thread(re_bericht, rid)
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)})
+    out = {k: v for k, v in b.items() if not k.startswith("_") and k not in ("strings", "netz")}
+    out["netz"] = [{k: v for k, v in f.items() if k != "msgs"} | {"n": len(f.get("msgs") or [])} for f in b.get("netz") or []] if b.get("netz") else None
+    ss = b.get("strings") or []
+    if q:
+        ql = q.lower()
+        ss = [s for s in ss if ql in s["t"].lower()]
+    if kat:
+        ss = [s for s in ss if s.get("k") == kat]
+    out["strings_anzahl"] = len(b.get("strings") or [])
+    out["strings"] = ss[:3000] if strings or q or kat else ss[:300]
+    out["strings_treffer"] = len(ss)
+    out["meta"] = m
+    out["code"] = {k: v for k, v in (b.get("code") or {}).items() if k != "importe"} | {"symbole": (b.get("code") or {}).get("symbole", [])[:3000]}
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/re/upload")
+async def re_upload(file: UploadFile, name: str = Form("")):
+    try:
+        raw = await file.read()
+        m = await asyncio.to_thread(re_new, name or file.filename or "datei.bin", raw, f"Datei {file.filename}")
+        return JSONResponse({"ok": True, "datei": _re_card(m), "meldung": f"„{m['name']}“ zerlegt: {RE_ARTEN.get(m['art'], m['art'])}."})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[RE-Labor] Hochladen: {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Die Datei konnte ich nicht zerlegen: {str(exc)[:200]}"})
+
+
+@app.get("/j/re/{rid}/scad")
+async def re_scad_dl(rid: str):
+    try:
+        m = re_meta(rid)
+        scad, _info = await asyncio.to_thread(re_3d_scad, re_raw(rid), m["art"], m["name"])
+    except RuntimeError as exc:
+        return Response(str(exc), status_code=400, media_type="text/plain; charset=utf-8")
+    fn = Path(m["name"]).stem + "-nachbau.scad"
+    return Response(scad, media_type="text/plain; charset=utf-8", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_urlquote(fn)}", "X-Dateiname": _urlquote(fn)})
+
+
+@app.post("/j/re")
+async def re_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    a = str(d.get("aktion") or "")
+    rid = str(d.get("id") or "")
+    try:
+        if a == "url":
+            m = await re_from_url(str(d.get("url") or ""), str(d.get("name") or ""))
+            return JSONResponse({"ok": True, "datei": _re_card(m), "meldung": f"„{m['name']}“ geladen und zerlegt."})
+        if a == "loeschen":
+            await asyncio.to_thread(re_delete, rid)
+            return JSONResponse({"ok": True, "meldung": "Gelöscht (Gelerntes im Gehirn bleibt)."})
+        if a == "umbenennen":
+            with _re_lock:
+                m = re_meta(rid)
+                m["name"] = str(d.get("name") or m["name"]).strip()[:80]
+                _re_meta_save(m)
+            return JSONResponse({"ok": True})
+        if a == "neu_analysieren":
+            m = re_meta(rid)
+            raw = re_raw(rid)
+            rep = await asyncio.to_thread(re_analyse, raw, m["datei"])
+            (_re_dir(rid) / "bericht.json").write_text(_json.dumps(rep, ensure_ascii=False), "utf-8")
+            m.update(art=rep["art"], bereich=rep["bereich"], befunde=rep["befunde"][:12])
+            _re_meta_save(m)
+            return JSONResponse({"ok": True, "meldung": "Neu zerlegt."})
+        if a == "code":
+            r = await asyncio.to_thread(re_disasm, re_raw(rid), re_bericht(rid), str(d.get("ziel") or ""), int(d.get("n") or 120))
+            return JSONResponse({"ok": True, **r})
+        if a == "verweise":
+            r = await asyncio.to_thread(re_verweise, re_raw(rid), re_bericht(rid), str(d.get("text") or ""))
+            return JSONResponse({"ok": True, **r})
+        if a == "hex":
+            raw = re_raw(rid)
+            o = max(0, int(str(d.get("offset") or "0"), 0))
+            n = min(4096, int(d.get("n") or 512))
+            return JSONResponse({"ok": True, "offset": o, "hex": raw[o:o + n].hex(), "groesse": len(raw)})
+        if a == "protokoll":
+            b = re_bericht(rid)
+            f = next((x for x in b.get("netz") or [] if x["nr"] == int(d.get("nr") or 0)), None)
+            if not f:
+                raise RuntimeError("Diese Verbindung gibt es nicht.")
+            rich = str(d.get("richtung") or "ab")
+            msgs = [base64.b64decode(x[2]) for x in f["msgs"] if rich == "beide" or x[0] == rich]
+            r = await asyncio.to_thread(re_feldkarte, msgs)
+            return JSONResponse({"ok": True, "verbindung": {k: v for k, v in f.items() if k != "msgs"}, **r})
+        if a == "nachbau":
+            m = re_meta(rid)
+            scad, info = await asyncio.to_thread(re_3d_scad, re_raw(rid), m["art"], m["name"], int(d.get("schichten") or 24))
+            return JSONResponse({"ok": True, "scad": scad[:200000], **info})
+        if a == "frage":
+            r = await re_ask(rid, str(d.get("frage") or ""))
+            return JSONResponse({"ok": True, **r})
+        if a == "auto":
+            r = await re_auto(rid, str(d.get("ziel") or ""))
+            return JSONResponse({"ok": True, **r})
+        if a == "notiz":
+            m = re_note(rid, str(d.get("text") or ""), str(d.get("beleg") or ""), bool(d.get("vermutung")))
+            return JSONResponse({"ok": True, "notizen": m["notizen"], "meldung": "Notiz gespeichert."})
+        if a == "notiz_loeschen":
+            with _re_lock:
+                m = re_meta(rid)
+                i = int(d.get("i") or 0)
+                if 0 <= i < len(m.get("notizen") or []):
+                    m["notizen"].pop(i)
+                _re_meta_save(m)
+            return JSONResponse({"ok": True, "notizen": m["notizen"]})
+        if a == "werkzeuge":
+            return JSONResponse({"ok": True, **(await re_tools_install())})
+        if a == "dekompilieren":
+            return JSONResponse({"ok": True, **(await re_decompile(rid))})
+        if a == "quelltext":
+            r = await asyncio.to_thread(re_source, rid, str(d.get("klasse") or ""), str(d.get("suche") or ""))
+            return JSONResponse({"ok": True, **r})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    except (ValueError, KeyError) as exc:
+        return JSONResponse({"fehler": f"Ungültige Angabe: {str(exc)[:200]}"})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[RE-Labor] {a}: {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Das ging schief: {str(exc)[:200]}"})
+    return JSONResponse({"fehler": "Unbekannte Aktion"})
+
+
+# --- Werkzeuge für den Agenten (in Methoden-Reihenfolge benutzen) ---
+_RE_TOOL_HINT = " Reihenfolge der Methode: re_analysieren -> re_strings -> re_verweise -> re_code -> re_notiz; Netzwerk: re_protokoll; 3D: re_3d_nachbau; Android: re_dekompilieren."
+
+
+@_tool("re_methode", "Reverse Engineering: die genaue Methode (Schritte) und Regeln abrufen, bevor du eine Datei untersuchst. bereich: allgemein|programm|firmware|netzwerk|3d",
+       {"bereich": ("text", False, "")}, "lesen", group=_REG)
+async def _t_re_methode(a, ctx):
+    t = re_methode_text(str(a.get("bereich") or ""))
+    return {"methode": t, "regeln": RE_REGELN, "meldung": t[:900]}
+
+
+@_tool("re_liste", "RE-Labor: alle Dateien zum Reverse Engineering (Name, Art, Befunde)", {}, "lesen", group=_REG)
+async def _t_re_liste(a, ctx):
+    ms = re_list()
+    return {"dateien": [{"name": m["name"], "art": RE_ARTEN.get(m["art"], m["art"]), "befunde": (m.get("befunde") or [])[:3], "notizen": len(m.get("notizen") or [])} for m in ms[:40]],
+            "meldung": (f"{len(ms)} Dateien im RE-Labor: " + ", ".join(m["name"] for m in ms[:10]) + ".") if ms else "Das RE-Labor ist noch leer."}
+
+
+@_tool("re_laden", "RE-Labor: Datei von einem Link laden und zerlegen (Programm, APK, Firmware .bin, PCAP, STL/OBJ/3MF)." + _RE_TOOL_HINT,
+       {"url": ("text", True, "https://…"), "name": ("text", False, "")}, "normal", group=_REG)
+async def _t_re_laden(a, ctx):
+    try:
+        m = await re_from_url(str(a.get("url") or ""), str(a.get("name") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": f"„{m['name']}“ geladen: {RE_ARTEN.get(m['art'], m['art'])}. " + " ".join(m["befunde"][:3]), "datei": m["name"],
+            "_client": {"re": {"id": m["id"], "tab": "ueberblick"}}}
+
+
+@_tool("re_analysieren", "RE-Labor: Steckbrief einer Datei (Art, Hashes, Entropie, Struktur, Befunde, wichtigste Strings)." + _RE_TOOL_HINT,
+       {"datei": ("text", False, "Name")}, "lesen", group=_REG)
+async def _t_re_analysieren(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        b = await asyncio.to_thread(re_bericht, m["id"])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    kat = [f"{s['k']}: {s['t'][:100]}" for s in (b.get("strings") or []) if s.get("k")][:40]
+    return {"datei": m["name"], "fakten": b.get("fakten"), "befunde": b.get("befunde"), "strings_wichtig": kat,
+            "tabellen": [{"titel": t["titel"], "zeilen": len(t["zeilen"])} for t in b.get("tabellen") or []],
+            "meldung": f"{m['name']}: {RE_ARTEN.get(b['art'], b['art'])}. " + " ".join((b.get("befunde") or [])[:4]),
+            "_client": {"re": {"id": m["id"], "tab": "ueberblick"}}}
+
+
+@_tool("re_strings", "RE-Labor: Strings einer Datei durchsuchen (Text) oder nach Kategorie filtern: url|ip|email|domain|pfad|format|schluessel.",
+       {"datei": ("text", False, ""), "suche": ("text", False, ""), "kategorie": ("text", False, "")}, "lesen", group=_REG)
+async def _t_re_strings(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        b = await asyncio.to_thread(re_bericht, m["id"])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    q, k = str(a.get("suche") or "").lower(), str(a.get("kategorie") or "").lower()
+    ss = [s for s in b.get("strings") or [] if (not q or q in s["t"].lower()) and (not k or s.get("k") == k)]
+    return {"anzahl": len(ss), "strings": [{"offset": _hx(s["o"]) if s["o"] >= 0 else "dex", "text": s["t"][:200], "kategorie": s.get("k", "")} for s in ss[:80]],
+            "meldung": f"{len(ss)} Strings gefunden" + (f", z. B. „{ss[0]['t'][:60]}“." if ss else "."), "_client": {"re": {"id": m["id"], "tab": "strings", "q": q, "kat": k}}}
+
+
+@_tool("re_verweise", "RE-Labor: wo im Code wird ein String/eine Adresse benutzt (Zeiger, Literal-Pools, RIP-relativ, ADRP/AUIPC, L32R). text = Teil des Strings oder 0x-Datei-Offset.",
+       {"datei": ("text", False, ""), "text": ("text", True, "")}, "lesen", group=_REG)
+async def _t_re_verweise(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        r = await asyncio.to_thread(re_verweise, re_raw(m["id"]), re_bericht(m["id"]), str(a.get("text") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    n = sum(len(e["verweise"]) for e in r["treffer"])
+    return {**r, "meldung": f"{n} Verweise auf {len(r['treffer'])} passende Strings." + (" Code-Stellen: " + ", ".join(v["adresse"] for e in r["treffer"] for v in e["verweise"] if v["art"].startswith("Code"))[:200] if n else ""),
+            "_client": {"re": {"id": m["id"], "tab": "strings", "verweise": str(a.get("text") or "")}}}
+
+
+@_tool("re_code", "RE-Labor: Maschinencode disassemblieren (x86, x64, ARM, ARM64, RISC-V, Xtensa/ESP32, MIPS). ziel: einstieg | 0xAdresse | Funktionsname | datei:0xOffset.",
+       {"datei": ("text", False, ""), "ziel": ("text", False, "einstieg"), "anzahl": ("ganz", False, "60")}, "lesen", group=_REG)
+async def _t_re_code(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        r = await asyncio.to_thread(re_disasm, re_raw(m["id"]), re_bericht(m["id"]), str(a.get("ziel") or ""), int(a.get("anzahl") or 60))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    txt = "\n".join((f"{z['label']}:" if "label" in z else f"{z['a']}  {z['m']} {z['o']}" + (f"   ; {z['n']}" if z.get("n") else "")) for z in r["zeilen"])
+    return {"adresse": r["adresse"], "arch": r["arch"], "code": txt[:8000], "meldung": f"{len(r['zeilen'])} Befehle ab {r['adresse']} ({r['arch']}).",
+            "_client": {"re": {"id": m["id"], "tab": "code", "ziel": r["adresse"]}}}
+
+
+@_tool("re_protokoll", "RE-Labor (Netzwerk-Mitschnitt): Feldkarte eines unbekannten Protokolls einer Verbindung (konstant, Zähler, Länge, Befehl, Prüfsumme) + Python-Parser-Gerüst. "
+       "verbindung = Nr aus der Verbindungsliste, richtung ab|ba|beide.",
+       {"datei": ("text", False, ""), "verbindung": ("ganz", False, "1"), "richtung": ("text", False, "ab")}, "lesen", group=_REG)
+async def _t_re_protokoll(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        b = re_bericht(m["id"])
+        nr = int(a.get("verbindung") or 0)
+        fl = b.get("netz") or []
+        f = next((x for x in fl if x["nr"] == nr), None) if nr else next((x for x in fl if not x.get("art") and x.get("msgs")), fl[0] if fl else None)
+        if not f:
+            raise RuntimeError("Keine passende Verbindung (ist das ein Netzwerk-Mitschnitt?).")
+        rich = str(a.get("richtung") or "ab")
+        r = await asyncio.to_thread(re_feldkarte, [base64.b64decode(x[2]) for x in f["msgs"] if rich == "beide" or x[0] == rich])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {**{k: v for k, v in r.items() if k != "hex"}, "verbindung": f["nr"], "meldung": r["fazit"],
+            "_client": {"re": {"id": m["id"], "tab": "protokoll", "nr": f["nr"], "richtung": rich}}}
+
+
+@_tool("re_3d_nachbau", "RE-Labor (3D-Objekt): parametrischen OpenSCAD-Nachbau erzeugen (Prisma exakt, sonst Schichten) und mit dem Original vergleichen.",
+       {"datei": ("text", False, ""), "schichten": ("ganz", False, "24")}, "lesen", group=_REG)
+async def _t_re_3d_nachbau(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        _scad, info = await asyncio.to_thread(re_3d_scad, re_raw(m["id"]), m["art"], m["name"], int(a.get("schichten") or 24))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**info, "download": f"/j/re/{m['id']}/scad", "meldung": f"Nachbau fertig: {info['art']}, Volumen weicht {info['abweichung_prozent']} % ab.",
+            "_client": {"re": {"id": m["id"], "tab": "3d"}}}
+
+
+@_tool("re_frage", "RE-Labor: eine Frage zu einer Datei beantworten (die KI bekommt Steckbrief, Strings, Tabellen, Notizen und die Methode; Antwort mit Belegen).",
+       {"datei": ("text", False, ""), "frage": ("text", True, "")}, "lesen", group=_REG)
+async def _t_re_frage(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        r = await re_ask(m["id"], str(a.get("frage") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"antwort": r["antwort"], "meldung": r["antwort"], "_client": {"re": {"id": m["id"], "tab": "frage", "antwort": r["antwort"], "frage": str(a.get("frage") or "")}}}
+
+
+@_tool("re_untersuchen", "RE-Labor: eine Datei selbstständig nach der Methode untersuchen (Triage, Strings, Verweise, Code an den Fundstellen, Protokoll/3D, Auswertung mit Belegen, Notiz). "
+       "ziel = was herausgefunden werden soll.", {"datei": ("text", False, ""), "ziel": ("text", False, "")}, "lesen", group=_REG)
+async def _t_re_untersuchen(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        r = await re_auto(m["id"], str(a.get("ziel") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"antwort": r["antwort"], "schritte": r["schritte"], "meldung": r["antwort"], "_client": {"re": {"id": m["id"], "tab": "frage", "antwort": r["antwort"], "schritte": r["schritte"]}}}
+
+
+@_tool("re_notiz", "RE-Labor: eine Erkenntnis mit Beleg (Offset/Adresse/String) zu einer Datei festhalten; geht auch ins Gehirn. vermutung=true, wenn unbelegt.",
+       {"datei": ("text", False, ""), "text": ("text", True, ""), "beleg": ("text", False, ""), "vermutung": ("text", False, "nein")}, "normal", group=_REG)
+async def _t_re_notiz(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        re_note(m["id"], str(a.get("text") or ""), str(a.get("beleg") or ""), str(a.get("vermutung") or "").lower() in ("ja", "true", "1"))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": f"Notiert zu „{m['name']}“."}
+
+
+@_tool("re_dekompilieren", "RE-Labor (Android/Java): APK/DEX/JAR mit jadx zu Java-Quelltext dekompilieren; danach mit klasse eine Klasse lesen oder mit suche im Quelltext suchen.",
+       {"datei": ("text", False, ""), "klasse": ("text", False, ""), "suche": ("text", False, "")}, "lesen", group=_REG)
+async def _t_re_dekompilieren(a, ctx):
+    try:
+        m = _re_pick(str(a.get("datei") or ""))
+        if (_re_jadx_dir(m["id"]) / "fertig").is_file() and (a.get("klasse") or a.get("suche")):
+            r = await asyncio.to_thread(re_source, m["id"], str(a.get("klasse") or ""), str(a.get("suche") or ""))
+            if r.get("quelltext"):
+                return {"klasse": r["klasse"], "quelltext": r["quelltext"][:12000], "meldung": f"Quelltext von {r['klasse']}."}
+            hits = r.get("treffer") or r.get("kandidaten") or []
+            return {**r, "meldung": f"{len(hits)} Treffer im Java-Quelltext."}
+        r = await re_decompile(m["id"])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"re": {"id": m["id"], "tab": "code"}}}
+
+
+@_tool("re_werkzeuge_installieren", "RE-Labor: Profi-Werkzeuge nachladen (jadx + Java-Laufzeit aus GitHub-Releases, ~60 MB, ohne root).", {}, "normal", group=_REG)
+async def _t_re_werkzeuge(a, ctx):
+    return await re_tools_install()
+
+
+@_tool("re_zeigen", "Das Fenster RE-Labor (Reverse Engineering) öffnen. tab: dateien|ueberblick|strings|struktur|code|protokoll|3d|frage|notizen|methode",
+       {"datei": ("text", False, ""), "tab": ("text", False, "")}, "lesen", group=_REG)
+async def _t_re_zeigen(a, ctx):
+    rid = ""
+    if a.get("datei"):
+        try:
+            rid = _re_pick(str(a["datei"]))["id"]
+        except RuntimeError as exc:
+            return {"fehler": str(exc)}
+    return {"meldung": "Ich öffne das RE-Labor.", "_client": {"re": {"id": rid, "tab": a.get("tab") or ""}}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "re")
+
+
+# --- Per Sprache ohne Fenster ---
+_RE_WORT = r"(?:re-?\s*labor|reverse[\s-]*engineering|reverse[\s-]*engineer\w*|rückwärts\w*)"
+_RE_OPEN = _re.compile(rf"\b(?:öffne|zeig\w*|starte?)\b.*\b{_RE_WORT}|^\s*(?:jarvis[\s,]*)?{_RE_WORT}\s*$", _re.I)
+_RE_METH = _re.compile(rf"\bwie\s+(?:geht|funktioniert|mache\s+ich|macht\s+man)\s+(?:das\s+)?{_RE_WORT}(?:\s+(?:bei|für|von)\s+(\w+))?", _re.I)
+_RE_LIST = _re.compile(r"\bwelche\s+dateien\s+(?:liegen\s+)?im\s+re-?\s*labor\b|\bwas\s+liegt\s+im\s+re-?\s*labor\b", _re.I)
+_RE_TOOLS = _re.compile(r"\binstallier\w*\s+(?:die\s+)?(?:reverse[\s-]*engineering|re)[\s-]*werkzeuge\b|\bjadx\s+installieren\b", _re.I)
+_RE_UNTERS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:untersuche|zerlege|analysiere|reverse[\s-]*engineere?)\s+(?:die\s+datei\s+|die\s+firmware\s+|die\s+app\s+|das\s+programm\s+|den\s+mitschnitt\s+|das\s+modell\s+)?"
+                         r"[„\"']?([^„“\"':,]+?)[“\"']?(?:(?:\s*[:,]|\s+[–-])\s*(.+))?\s*[.?!]?\s*$", _re.I)
+_RE_STRSUCH = _re.compile(r"\b(?:welche|zeig\w*)\s+(urls?|adressen|ip-?adressen|domains?|passw\w+|schlüssel|strings?)\s+(?:hat|in|stehen\s+in|von)\s+[„\"']?(.+?)[“\"']?\s*[?.!]?\s*$", _re.I)
+_RE_KAT_W = {"url": "url", "urls": "url", "adressen": "url", "ip-adressen": "ip", "ipadressen": "ip", "domain": "domain", "domains": "domain", "schlüssel": "schluessel"}
+
+
+async def re_nl(text: str, dev: str):
+    t = text.strip()
+    nein = _re_verboten(t) if _re.search(rf"{_RE_WORT}|\b(?:apk|exe|firmware|dll|crack|keygen|lizenz|kopierschutz|cheat)\b", t, _re.I) else ""
+    if nein:
+        return {"say": nein}
+    if _RE_TOOLS.search(t):
+        return {"tool": ("re_werkzeuge_installieren", {})}
+    m = _RE_METH.search(t)
+    if m:
+        return {"tool": ("re_methode", {"bereich": m.group(1) or ""})}
+    if _RE_LIST.search(t):
+        return {"tool": ("re_liste", {})}
+    if _RE_OPEN.search(t):
+        return {"say": "Ich öffne das RE-Labor.", "re": {}}
+    m = _RE_STRSUCH.search(t)
+    if m and re_find(m.group(2)):
+        w = m.group(1).lower()
+        return {"tool": ("re_strings", {"datei": m.group(2), "kategorie": _RE_KAT_W.get(w, "schluessel" if w.startswith("passw") else "")})}
+    m = _RE_UNTERS.search(t)
+    if m:
+        name = m.group(1).strip()
+        if name.startswith(("http://", "https://")):
+            return {"tool": ("re_laden", {"url": name})}
+        if re_find(name):
+            return {"tool": ("re_untersuchen", {"datei": name, "ziel": (m.group(2) or "").strip()})}
+    return None
+
+
+_re_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - RE-Labor per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _re_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 300:
+        try:
+            r = await re_nl(t, dev)
+            if r:
+                if r.get("tool"):
+                    name, args = r["tool"]
+                    ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+                    res = await tool_run(name, args, ctx)
+                    if res.get("_needs_ok"):
+                        return _ask_tool(dev, name, args, ctx, "{meldung}")
+                    if res.get("fehler"):
+                        return {"handled": True, "say": str(res["fehler"]), "display": str(res["fehler"])}
+                    say = str(res.get("meldung") or res.get("antwort") or "Erledigt.")
+                    out = {"handled": True, "say": say, "display": say}
+                    cl = res.get("_client") or {}
+                    if cl.get("re") is not None:
+                        out["re"] = cl["re"]
+                    return out
+                out = {"handled": True, "say": r.get("say", ""), "display": r.get("say", "")}
+                if r.get("re") is not None:
+                    out["re"] = r["re"]
+                return out
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"RE-Labor per Sprache: {exc!r}", flush=True)
+    return await _re_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _re_start() -> None:
+    if IS_PC:
+        return
+    RE_DIR.mkdir(parents=True, exist_ok=True)
+    if _flag(_secrets_load(), "re_learn", True):
+        await asyncio.to_thread(_re_teach_brain)
+
+
 # Neue GET-Seiten vor die Weltblick-Auffangseite einsortieren (sonst 404)
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)

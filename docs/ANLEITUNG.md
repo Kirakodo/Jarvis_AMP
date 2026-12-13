@@ -1617,6 +1617,36 @@ Jarvis startet bis zu **32** kleine KIs, jede in ihrer eigenen kleinen Welt (Zim
 - **Sprache (ohne Fenster):** „Starte 4 Simulationen ohne Aufgabe“, „Starte 3 Simulationen im Garten mit verschiedenen Charakteren“, „Starte 2 Simulationen mit dem Befehl: Räum auf“, „Starte 2 Simulationen in einer Welt mit Sofa, Katze und Gitarre mit Modell llama3.2:3b“, „Gib Simulation 2 den Befehl: Lies ein Buch“, „Wie laufen die Simulationen?“, „Werte die Simulationen aus“, „Zeig mir die Simulationen“, „Zeig mir den Zeitraffer von Simulation 1 in 3D“, „Pausiere / Beende alle Simulationen“, „Öffne den Simulationsmodus“.
 - **Werkzeuge:** Gruppe „Simulationen“ (`sim_starten`, `sim_status`, `sim_befehl`, `sim_steuern`, `sim_zeigen`, `sim_auswerten`).
 
+## RE-Labor (Reverse Engineering)
+
+Jarvis zerlegt Dateien, um zu verstehen, wie sie gebaut sind, und um passende eigene Dinge zu bauen (eigener Client, Parser, Ersatzteil). Er arbeitet nur **statisch**: hochgeladene Programme werden nie ausgeführt.
+
+- **Fenster:** Menü → Werkzeuge → „RE-Labor“, oder Kachel „RE-Labor (Reverse Engineering)“. Reiter Dateien, Überblick, Strings, Struktur, Code, Protokoll (nur Mitschnitte), 3D (nur Modelle), Fragen, Notizen, Methode.
+- **Dateien:** hochladen (bis 300 MB) oder per Link laden.
+
+| Bereich | Dateien | Was Jarvis herausliest |
+|---|---|---|
+| Programme | EXE/DLL (PE), ELF, Mach-O | Architektur, Abschnitte mit Entropie, Importe/Exporte, Fähigkeiten aus Importen, Packer, .NET, PDB-Pfad, Symbole, Bibliotheken |
+| Android | APK, DEX, JAR | Paket, Version, Berechtigungen (sensible markiert), Komponenten mit Export-Status, Klassen, Framework (Flutter, React Native, Unity, Xamarin, Kotlin), Netzwerk-Bibliotheken |
+| Firmware | ESP32-App-Image, Flash-Abzug | Chip (ESP32, S2, S3, C3, C6, H2, P4), Segmente → Speicherbereiche, App-Beschreibung (Projekt, Version, IDF), Bootloader, Partitionstabelle, NVS-Einstellungen (Passwörter verborgen) |
+| Netzwerk | PCAP, PCAPNG | Verbindungen, DNS-Namen, HTTP-Anfragen, TLS-Servernamen, MQTT-Themen, Feldkarte unbekannter Protokolle |
+| 3D | STL, OBJ, 3MF | Maße, Volumen, Oberfläche, Gewicht (PLA), dicht ja/nein, Teile, Durchgangslöcher, Schnitte mit Loch-Ø, Grundform |
+
+- **Für alle:** SHA-256/MD5, Entropie-Karte, Strings (ASCII, UTF-16, DEX) mit Kategorien (URL, IP, Domain, E-Mail, Pfad, Formatstring, Schlüssel), eingebettete Dateien (ZIP, GZIP, ELF, PE, Zertifikate, SQLite …).
+- **Code:** Disassembler (Capstone) für x86, x64, ARM/Thumb, ARM64, RISC-V, Xtensa (ESP32/S2/S3), MIPS. Ziel: `einstieg`, `0xAdresse`, Funktionsname oder `datei:0xOffset`. Strings und Importe stehen als Kommentar daneben. Hex-Ansicht ab jedem Offset.
+- **Verweise:** zu jedem String die Stellen, die ihn benutzen: Zeiger (Literal-Pools, Tabellen), x64 RIP-relativ, ARM64 ADRP+ADD, RISC-V AUIPC+ADDI, Xtensa L32R.
+- **Protokoll:** Nachrichten einer Verbindung Byte für Byte vergleichen (mindestens 3): konstant, Zähler, Längenfeld (8/16 Bit), Befehl/Typ, zufällig. Prüfsummen: Summe, XOR, CRC8, CRC16-Modbus, CRC16-CCITT, CRC32. Ergebnis als Python-Gerüst (`struct`).
+- **3D-Nachbau:** OpenSCAD-Datei mit Parametern (breite, tiefe, hoehe). Gleichbleibender Querschnitt → exaktes `linear_extrude`, sonst Schichten. Abweichung im Volumen wird angezeigt. Download als `.scad`.
+- **Java-Quelltext (optional):** „Werkzeuge laden“ holt jadx und eine Java-Laufzeit (etwa 60 MB, aus GitHub/Adoptium, ohne root) nach `data/relabor/_werkzeuge`. Danach APK/DEX/JAR zu Java dekompilieren, Klassen öffnen, im Quelltext suchen.
+- **Fragen:** Die KI bekommt Steckbrief, Tabellen, Strings, Notizen und die Methode und antwortet mit Belegen (Offset, Adresse, String). „Selbst untersuchen“ arbeitet die Methode Schritt für Schritt ab (Triage → Struktur → Strings → Verweise → Code an den Fundstellen → Protokoll/3D → Auswertung) und speichert das Ergebnis als Notiz.
+- **Methode:** feste Schritte je Bereich (Reiter „Methode“). Jarvis lernt sie beim Start ins Gehirn und hält sich bei jeder Frage daran.
+- **Regeln:** nur eigene Dateien/Geräte oder mit Erlaubnis (§69d/§69e UrhG, §3 GeschGehG). Kein Umgehen von Kopierschutz, DRM, Lizenzprüfungen oder Anti-Cheat, keine Keygens, keine Schadsoftware: solche Bitten lehnt Jarvis ab.
+- **Sprache (ohne Fenster):** „Zerlege thinkkira.bin: welche Server ruft sie auf?“, „Untersuche lampe.pcap“, „Analysiere https://…/firmware.bin“, „Welche URLs hat lampe.apk?“, „Wie geht Reverse Engineering bei Firmware?“, „Was liegt im RE-Labor?“, „Installiere die Reverse-Engineering-Werkzeuge“, „Öffne das RE-Labor“.
+- **Gehirn:** Methode, jede Datei (Art, Befunde), jede Antwort und jede Notiz werden als Fakt gelernt.
+- **Werkzeuge:** Gruppe „RE-Labor“ (`re_methode`, `re_liste`, `re_laden`, `re_analysieren`, `re_strings`, `re_verweise`, `re_code`, `re_protokoll`, `re_3d_nachbau`, `re_frage`, `re_untersuchen`, `re_notiz`, `re_dekompilieren`, `re_werkzeuge_installieren`, `re_zeigen`).
+- **Ablage:** `data/relabor/<id>/` (datei.bin, bericht.json, meta.json; jadx-Ausgabe in `jadx/`). Der Disassembler kommt mit dem AMP-Update (`capstone` 6, sonst 5 ohne Xtensa).
+- **Endpunkte:** `/j/re` (GET Liste, POST `aktion=url|loeschen|umbenennen|neu_analysieren|code|verweise|hex|protokoll|nachbau|frage|auto|notiz|notiz_loeschen|werkzeuge|dekompilieren|quelltext`), `/j/re/{id}` (Bericht, `?q=` / `?kat=` für Strings), `/j/re/upload`, `/j/re/{id}/scad`.
+
 ## SMS (auch über Satellit)
 
 Jarvis ohne Internet erreichen: Jarvis bekommt eine eigene Handynummer bei einem SMS-Anbieter (Twilio). Du schreibst ihm eine SMS und bekommst die Antwort per SMS zurück. Das geht auch im **Satelliten-Modus** neuerer Handys (z. B. Samsung Galaxy mit Google Messages), wenn kein Mobilfunknetz da ist. Apps wie Jarvis dürfen den Satelliten nicht selbst nutzen, SMS aber schon.
