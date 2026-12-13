@@ -1596,11 +1596,14 @@ Jarvis sammelt Daten und analysiert sie mit dem PyData-Stack (Pandas, NumPy, Sci
 
 ## Simulationen (kleine abgeschlossene KIs beobachten)
 
-Jarvis startet kleine KIs, jede in ihrer eigenen kleinen Welt (Zimmer, Werkstatt oder Garten). Du schaust zu, was jede einzelne KI wann macht, z. B. wann einer KI ohne Aufgabe langweilig wird und sie sich selbst beschäftigt.
+Jarvis startet bis zu **32** kleine KIs, jede in ihrer eigenen kleinen Welt (Zimmer, Werkstatt, Garten oder eine Welt, die du selbst beschreibst). Du schaust zu, was jede einzelne KI wann macht, z. B. wann einer KI ohne Aufgabe langweilig wird und sie sich selbst beschäftigt.
 
 - **Fenster:** Menü → Werkzeuge → „Simulationen“ (oder Kachel „Simulationen“). Reiter **Neu**, **Läuft**, **Auswertung**.
 - **Neu:** Vorlage wählen (Langeweile-Test, Eine Aufgabe dann nichts, Aufgabe kommt später, Charaktere vergleichen, Mit/ohne Gefühlswerte) oder selbst einstellen:
-  - Anzahl 1–12, Welt, Gehirn (**Sprachmodell** = echte KI, Standard nur das lokale Modell und damit kostenlos; oder **Regel-KI**, schnell ohne Modell)
+  - **Alle gleich** oder **Jede einzeln (so wie ich es ihr sage)**: Bei „Jede einzeln“ bekommt jede Simulation eine eigene Karte mit Name, Welt, Gehirn, Modell, Gefühlswerten, Charakter, Tempo und Befehlen. „Alle wie Sim 1“ kopiert die Einstellungen.
+  - Anzahl 1–32, Welt, Gehirn (**Sprachmodell** = echte KI, Standard das lokale Modell und damit kostenlos; oder **Regel-KI**, schnell ohne Modell)
+  - **Modell:** je Simulation ein eigenes Ollama-Modell (z. B. `qwen3.5:4b`, `llama3.2:3b`). Fehlt es auf dem Server, lädt Jarvis es selbst herunter.
+  - **Was ist in der Welt?** Schreib einfach eine Liste („Sofa, Katze, Gitarre, Kühlschrank“). Jarvis baut daraus die Welt. Mit „Leere Welt“ gibt es nur das, was du einträgst.
   - **Gefühlswerte** an/aus/Hälfte: Energie, Langeweile, Neugier, Stimmung. Ohne Werte sieht die KI nur Uhrzeit, Welt und Aufgaben. So siehst du, ob sie *von sich aus* etwas anfängt.
   - Charakter (neutral, neugierig, gemütlich, ordentlich, verspielt, nachdenklich oder gemischt), Tempo (Echtzeit bis „so schnell wie möglich“), Dauer (unbegrenzt bis 30 Tage)
   - **Befehle** für alle gleich oder je Simulation einzeln, dazu ein **Zeitplan** („nach 2 Std.: Lies ein Buch“)
@@ -1608,9 +1611,10 @@ Jarvis startet kleine KIs, jede in ihrer eigenen kleinen Welt (Zimmer, Werkstatt
 - **Protokoll:** Jede Aktion wird mit Sim-Zeit und echter Zeit gespeichert (`data/sims/<id>/log.jsonl`), auch über Tage und Server-Neustarts. „Daten-Labor“ macht daraus einen Datensatz für Diagramme.
 - **Was gemessen wird:** Zeit ohne Aufgabe bis zur ersten selbst gewählten Beschäftigung, wann die KI sagt, dass ihr langweilig ist, wann sie abgelenkt ist (Aufgabe offen, macht aber etwas anderes), Zeitanteile (Aufgabe, selbst beschäftigt, wartet, Bedürfnis), erledigte Aufgaben.
 - **Isoliert:** Die Sim-KIs sehen nichts von Jarvis (kein Gedächtnis, keine Werkzeuge, kein Internet) und nichts voneinander.
-- **Fair:** Während eine KI auf das Sprachmodell wartet, steht ihre Uhr. Standard: immer nur 1 Anfrage gleichzeitig ans Modell (Neu → Einstellungen), damit der Server flott bleibt.
+- **Jede denkt für sich:** Keine Warteschlange, jede Simulation fragt ihr Modell selbst und gleichzeitig. Während eine KI auf ihr Modell wartet, steht nur ihre eigene Uhr. Viele Simulationen mit Sprachmodell gleichzeitig brauchen entsprechend Rechenleistung auf dem Server.
+- **Viele Fenster:** Bei vielen Simulationen werden die Fenster in der Monitorwand klein und zeigen nur Uhrzeit, Welt und Gedanke. Doppelklick auf die Welt öffnet die Simulation groß.
 - **Gehirn:** Das Ergebnis jeder Simulation lernt Jarvis als Fakt (Quelle „Simulation“), stündlich aktualisiert. Abschaltbar unter Neu → Einstellungen.
-- **Sprache (ohne Fenster):** „Starte 4 Simulationen ohne Aufgabe“, „Starte 3 Simulationen im Garten mit verschiedenen Charakteren“, „Starte 2 Simulationen mit dem Befehl: Räum auf“, „Gib Simulation 2 den Befehl: Lies ein Buch“, „Wie laufen die Simulationen?“, „Werte die Simulationen aus“, „Zeig mir die Simulationen“, „Zeig mir den Zeitraffer von Simulation 1 in 3D“, „Pausiere / Beende alle Simulationen“, „Öffne den Simulationsmodus“.
+- **Sprache (ohne Fenster):** „Starte 4 Simulationen ohne Aufgabe“, „Starte 3 Simulationen im Garten mit verschiedenen Charakteren“, „Starte 2 Simulationen mit dem Befehl: Räum auf“, „Starte 2 Simulationen in einer Welt mit Sofa, Katze und Gitarre mit Modell llama3.2:3b“, „Gib Simulation 2 den Befehl: Lies ein Buch“, „Wie laufen die Simulationen?“, „Werte die Simulationen aus“, „Zeig mir die Simulationen“, „Zeig mir den Zeitraffer von Simulation 1 in 3D“, „Pausiere / Beende alle Simulationen“, „Öffne den Simulationsmodus“.
 - **Werkzeuge:** Gruppe „Simulationen“ (`sim_starten`, `sim_status`, `sim_befehl`, `sim_steuern`, `sim_zeigen`, `sim_auswerten`).
 
 ## SMS (auch über Satellit)

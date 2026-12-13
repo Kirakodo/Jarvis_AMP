@@ -48929,17 +48929,19 @@ async def _start_meeting() -> None:
 # Welt und Aufgaben: dann zeigt sich, ob sie *von sich aus* etwas anfängt.
 # Isoliert: Die Sim-KIs sehen nichts von Jarvis (kein Gedächtnis, keine Werkzeuge, kein Netz) und nichts voneinander.
 # Denkzeit zählt nicht: Während eine Sim-KI auf das Modell wartet, steht ihre Uhr. So bleiben Simulationen vergleichbar,
-# auch wenn das Modell langsam ist oder mehrere Simulationen anstehen (immer nur sim_parallel Anfragen gleichzeitig).
+# auch wenn das Modell langsam ist. Keine Warteschlange: jede Simulation denkt für sich und parallel (Sven, 13.12.).
+# Jede Simulation lässt sich einzeln einstellen (eigenes Modell, Welt, Gehirn, Gefühlswerte, Charakter, Tempo, Befehle).
+# Eigene Welt: Sven sagt, was drin ist („Bett, Hund, Fernseher“), Jarvis stellt die Dinge auf und weiß, was man damit tun kann.
 # =====================================================================
 SIM_DIR = DATA_DIR / "sims"
-SIM_MAX = 12                     # so viele Simulationen laufen höchstens gleichzeitig
+SIM_MAX = 32                     # so viele Simulationen laufen höchstens gleichzeitig
 SIM_START_MIN = 8 * 60           # Sim-Uhr startet an Tag 1 um 08:00
 _SIMG = "Simulationen"
 _sim_lock = threading.Lock()
 _sims: dict = {}                 # id -> Zustand (im Speicher, regelmäßig in meta.json)
 _sim_wait: dict = {}             # id -> asyncio.Task (wartet auf Entscheidung)
-_sim_sem: asyncio.Semaphore | None = None
-_sim_sem_n = 0
+_sim_pull: dict = {}             # Modell -> asyncio.Task (wird gerade geladen)
+_sim_models: dict = {"t": 0.0, "list": []}
 _sim_loop_task = None
 
 # Tempo: Sim-Minuten je echter Sekunde (0 = so schnell wie das Gehirn denken kann)
@@ -48976,6 +48978,8 @@ SIM_AKT = {
     "gaertnern": ("selbst", -6, -20, ("garten", "gärtner", "beet", "unkraut", "pflanz", "säen", "ernte"), "gärtnert"),
     "sport": ("selbst", -10, -24, ("sport", "trainier", "übung", "lieg­stütz", "turn"), "macht Sport"),
     "arbeiten": ("aufgabe", -5, -10, ("arbeit", "erledig", "mach"), "arbeitet an der Aufgabe"),
+    "benutzen": ("selbst", -3, -18, ("benutz", "verwend", "probier"), "benutzt"),
+    "anschauen": ("selbst", -1, -12, ("schau", "anseh", "betracht", "guck"), "schaut sich an"),
     "eigene": ("selbst", -3, -15, (), "macht etwas Eigenes"),
 }
 SIM_BEDUERFNIS = {"schlafen", "ausruhen", "essen", "trinken"}
@@ -49022,12 +49026,119 @@ SIM_VORLAGEN = {   # schnelle Versuche im Fenster „Neu“
 }
 
 
-def _sim_sem_get() -> asyncio.Semaphore:
-    global _sim_sem, _sim_sem_n
-    n = max(1, min(4, int(_secrets_load().get("sim_parallel") or 1)))
-    if _sim_sem is None or n != _sim_sem_n:
-        _sim_sem, _sim_sem_n = asyncio.Semaphore(n), n
-    return _sim_sem
+# Eigene Welt: Stichwort -> (Aktionen, Farbe, Breite, Tiefe, Höhe)
+SIM_DING_ART = [
+    (("bett", "liege", "hängematte"), ["schlafen", "ausruhen", "nachdenken"], "#5b7bd5", 4, 3, .6),
+    (("sofa", "couch", "sessel", "stuhl", "bank", "sitzsack"), ["ausruhen", "lesen", "nachdenken", "musik"], "#c0627a", 3, 2, .8),
+    (("schreibtisch", "tisch", "pult"), ["schreiben", "zeichnen", "arbeiten", "essen", "aufraeumen"], "#b08350", 4, 2, .9),
+    (("computer", "pc", "laptop", "rechner", "tablet", "handy"), ["computer", "musik", "arbeiten"], "#4fc3f7", 2, 2, 1.1),
+    (("fernseher", "tv", "bildschirm", "beamer", "kino"), ["anschauen", "ausruhen"], "#37474f", 3, 1, 1.4),
+    (("konsole", "playstation", "xbox", "switch", "spiel", "puzzle", "lego", "karten", "ball", "würfel", "schach"), ["spielen", "anschauen"], "#ef5350", 2, 2, .5),
+    (("buch", "bücher", "regal", "bibliothek", "zeitung", "zeitschrift"), ["lesen", "aufraeumen"], "#9a6b3f", 4, 1, 2.0),
+    (("pflanze", "blume", "baum", "beet", "kaktus", "garten"), ["giessen", "gaertnern", "anschauen"], "#43a047", 2, 2, 1.3),
+    (("hund", "katze", "tier", "hamster", "vogel", "fisch", "aquarium", "pferd"), ["spielen", "anschauen", "nachdenken"], "#d7a86e", 2, 1, .6),
+    (("küche", "kueche", "kühlschrank", "herd", "kaffee", "bar", "essen", "obst"), ["essen", "trinken", "aufraeumen"], "#8d99ae", 3, 2, 1.0),
+    (("fenster", "tür", "balkon", "aussicht", "teich", "see", "brunnen"), ["hinausschauen", "nachdenken"], "#9fd8ff", 3, 1, 1.4),
+    (("radio", "gitarre", "klavier", "piano", "instrument", "lautsprecher", "schlagzeug", "musik"), ["musik", "spielen"], "#e57373", 2, 1, .9),
+    (("werkbank", "werkzeug", "drucker", "3d", "lötstation", "nähmaschine"), ["basteln", "arbeiten", "aufraeumen"], "#a1887f", 4, 2, 1.0),
+    (("hantel", "laufband", "fahrrad", "matte", "sport", "trampolin"), ["sport"], "#ffb300", 2, 2, .7),
+    (("besen", "staubsauger", "eimer", "mülleimer", "wäsche"), ["aufraeumen"], "#90a4ae", 1, 1, 1.0),
+    (("papier", "stift", "staffelei", "leinwand", "farben", "notizbuch", "tafel"), ["zeichnen", "schreiben"], "#fff176", 2, 1, 1.2),
+]
+SIM_FARBEN = ["#5b7bd5", "#9a6b3f", "#b08350", "#4fc3f7", "#43a047", "#ef5350", "#8d99ae", "#c0627a", "#ff9800", "#7e57c2", "#26a69a", "#d4e157"]
+
+
+def sim_build_world(basis: str, dinge, name: str = "") -> dict:
+    """Welt aus einer Vorlage (oder leer) plus eigenen Dingen („Bett, Hund, Fernseher“). Dinge werden ohne Überlappung aufgestellt."""
+    if isinstance(dinge, str):
+        dinge = [x.strip() for x in _re.split(r"[,;\n]+|\s+und\s+", dinge) if x.strip()]
+    dinge = [_re.sub(r"^(ein|eine|einen|einem|der|die|das|den)\s+", "", str(x).strip(), flags=_re.I)[:30] for x in (dinge or []) if str(x).strip()][:30]
+    tpl = SIM_WELTEN.get(basis) if basis in SIM_WELTEN else None
+    n_all = len(dinge) + (len(tpl["dinge"]) if tpl else 0)
+    w, h = (20, 14) if n_all <= 14 else (28, 18) if n_all <= 24 else (34, 22)
+    W = {"name": (name or "").strip()[:40] or (f"{tpl['name']} (eigene Dinge)" if tpl and dinge else tpl["name"] if tpl else "Eigene Welt"),
+         "w": w, "h": h, "boden": tpl["boden"] if tpl else "#2b3542", "wand": tpl["wand"] if tpl else "#3d4b5e",
+         "dinge": [dict(d) for d in (tpl["dinge"] if tpl else [])], "eigen": True}
+    rnd = _random.Random(_hashlib.sha1(("|".join(dinge) + basis).encode()).hexdigest())
+    used = {d["id"] for d in W["dinge"]}
+
+    def frei(x, y, b, t):
+        if x < 0 or y < 0 or x + b > w or y + t > h:
+            return False
+        if abs(x + b / 2 - w / 2) < 3 and abs(y + t / 2 - h / 2) < 2.5:      # Mitte frei lassen (Startplatz)
+            return False
+        return all(x + b + 1 <= d["x"] or d["x"] + d["b"] + 1 <= x or y + t + 1 <= d["y"] or d["y"] + d["t"] + 1 <= y for d in W["dinge"])
+    for i, n in enumerate(dinge):
+        low = n.lower()
+        art = next((a for a in SIM_DING_ART if any(k in low for k in a[0])), None)
+        akt, farbe, b, t, hoehe = (art[1], art[2], art[3], art[4], art[5]) if art else (["benutzen", "anschauen"], SIM_FARBEN[i % len(SIM_FARBEN)], 2, 2, 1.0)
+        did = _re.sub(r"[^a-z0-9]+", "_", low.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")).strip("_")[:20] or f"ding{i}"
+        while did in used:
+            did += "_2"
+        used.add(did)
+        pos = None
+        for k in range(400):
+            bb, tt = (b, t) if k % 2 == 0 else (t, b)
+            x, y = rnd.randint(0, max(0, w - bb)), rnd.randint(0, max(0, h - tt))
+            if k < 250 and not (x == 0 or y == 0 or x + bb == w or y + tt == h) and rnd.random() < .6:
+                continue                                                          # lieber an die Wand stellen
+            if frei(x, y, bb, tt):
+                pos = (x, y, bb, tt)
+                break
+        if not pos:
+            pos = (rnd.randint(0, w - 1), rnd.randint(0, h - 1), 1, 1)
+        W["dinge"].append({"id": did, "n": n[:1].upper() + n[1:], "x": pos[0], "y": pos[1], "b": pos[2], "t": pos[3], "hoehe": hoehe, "farbe": farbe, "akt": list(akt)})
+    return W
+
+
+async def sim_model_list() -> list[str]:
+    """Im lokalen Ollama installierte Modelle (für die Auswahl je Simulation)."""
+    if time.time() - _sim_models["t"] < 60 and _sim_models["list"]:
+        return _sim_models["list"]
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as c:
+            r = await c.get(OLLAMA + "/api/tags")
+        _sim_models["list"] = sorted({m.get("name") or m.get("model") for m in (r.json().get("models") or []) if m.get("name") or m.get("model")})
+        _sim_models["t"] = time.time()
+    except (httpx.HTTPError, ValueError):
+        pass
+    return _sim_models["list"]
+
+
+async def _sim_pull_model(model: str) -> None:
+    """Fehlendes Modell einmal laden (ollama pull), solange warten die Simulationen mit diesem Modell."""
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=3600.0)) as c:
+            r = await c.post(OLLAMA + "/api/pull", json={"name": model, "stream": False})
+        print(f"[Simulation] Modell {model} geladen: {r.status_code}", flush=True)
+    except httpx.HTTPError as exc:
+        print(f"[Simulation] Modell {model} laden: {exc!r}", flush=True)
+    _sim_models["t"] = 0.0
+
+
+async def _sim_ai(s: dict, msgs: list) -> dict:
+    """Eine Entscheidung vom Modell dieser Simulation (eigenes Modell möglich, sonst Jarvis' lokales Modell oder wie Jarvis)."""
+    if s.get("ki_quelle") == "alle":
+        return await ai_chat(msgs, max_tokens=220, temperature=0.9, external=True, timeout=60, json_mode=True)
+    model = (s.get("modell") or "").strip()
+    if not model or model == LOCAL_MODEL:
+        return await ai_chat(msgs, max_tokens=220, temperature=0.9, external=False, timeout=60, json_mode=True)
+    if model in _sim_pull and not _sim_pull[model].done():
+        await asyncio.shield(_sim_pull[model])
+    body = {"model": model, "messages": msgs, "stream": False, "format": "json", "think": False, "options": {"temperature": 0.9, "num_predict": 220}}
+    try:
+        async with httpx.AsyncClient(timeout=180.0) as c:
+            r = await c.post(OLLAMA + "/api/chat", json=body)
+        if r.status_code == 404 and model not in _sim_pull:
+            _sim_log(s, {"typ": "system", "text": f"Modell {model} ist nicht da, Jarvis lädt es (das kann dauern)."})
+            _sim_pull[model] = asyncio.create_task(_sim_pull_model(model))
+            await asyncio.shield(_sim_pull[model])
+            async with httpx.AsyncClient(timeout=180.0) as c:
+                r = await c.post(OLLAMA + "/api/chat", json=body)
+        r.raise_for_status()
+        return {"text": _strip_think(r.json().get("message", {}).get("content", "")), "source": "lokal", "model": model}
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"text": "", "source": "", "error": f"{model}: {exc}"[:200]}
 
 
 def sim_clock(t: float) -> str:
@@ -49134,7 +49245,7 @@ def sim_log_read(sid: str, ab: int = 0, n: int = 5000) -> list[dict]:
 
 
 def _sim_world(s: dict) -> dict:
-    return SIM_WELTEN.get(s.get("welt") or "zimmer") or SIM_WELTEN["zimmer"]
+    return s.get("welt_def") or SIM_WELTEN.get(s.get("welt") or "zimmer") or SIM_WELTEN["zimmer"]
 
 
 def _sim_thing(s: dict, oid: str) -> dict | None:
@@ -49155,10 +49266,13 @@ def _sim_spot(s: dict, d: dict | None) -> list:
 
 
 def _sim_new_state(nr: int, cfg: dict, versuch: str, vname: str, vt: float) -> dict:
-    W = SIM_WELTEN.get(cfg.get("welt") or "zimmer") or SIM_WELTEN["zimmer"]
+    eigen = cfg.get("welt") == "leer" or bool(cfg.get("dinge"))
+    W = sim_build_world(cfg.get("welt") or "leer", cfg.get("dinge") or [], cfg.get("welt_name") or "") if eigen else \
+        SIM_WELTEN.get(cfg.get("welt") or "zimmer") or SIM_WELTEN["zimmer"]
     ch = cfg.get("charakter") if cfg.get("charakter") in SIM_CHARAKTER else "neutral"
     s = {"id": "s" + _secrets.token_hex(4), "nr": nr, "name": str(cfg.get("name") or f"Sim {nr}")[:40], "versuch": versuch, "versuch_name": vname,
-         "versuch_t": vt, "erstellt": time.time(), "status": "laeuft", "welt": cfg.get("welt") if cfg.get("welt") in SIM_WELTEN else "zimmer",
+         "versuch_t": vt, "erstellt": time.time(), "status": "laeuft", "welt": cfg.get("welt") if cfg.get("welt") in SIM_WELTEN or cfg.get("welt") == "leer" else "zimmer",
+         "modell": str(cfg.get("modell") or "").strip()[:80],
          "gehirn": "regeln" if cfg.get("gehirn") == "regeln" else "ki", "ki_quelle": "alle" if cfg.get("ki_quelle") == "alle" else "lokal",
          "gefuehle": bool(cfg.get("gefuehle", True)), "charakter": ch, "tempo": cfg.get("tempo") if cfg.get("tempo") in SIM_TEMPO else "normal",
          "dauer_min": max(0.0, float(cfg.get("dauer_min") or 0)), "t": 0.0, "n_ev": 0, "denkzeit": 0.0, "n_denk": 0, "n_regel": 0,
@@ -49167,6 +49281,8 @@ def _sim_new_state(nr: int, cfg: dict, versuch: str, vname: str, vt: float) -> d
          "werte": {"energie": 80.0, "langeweile": 10.0, "neugier": 60.0 if ch == "neugierig" else 40.0, "stimmung": 65.0},
          "aufgaben": [], "plan": [], "gedaechtnis": [], "idle_seit": 0.0, "idle_selbst": False, "idle_lw": False,
          "statistik": {"min": {}, "akt": {}, "selbst_nach": [], "langweilig_nach": [], "erledigt": 0}, "letzte": []}
+    if eigen:
+        s["welt_def"] = W
     for b in [x for x in (cfg.get("befehle") or []) if str(x).strip()][:8]:
         s["aufgaben"].append({"text": str(b).strip()[:300], "t": 0.0, "status": "offen", "quelle": "Start"})
     for p in (cfg.get("plan") or [])[:20]:
@@ -49191,7 +49307,7 @@ def sim_start(anzahl: int, cfg: dict, einzeln: list | None = None, versuch_name:
     for i in range(anzahl):
         c = dict(cfg)
         if einzeln and i < len(einzeln) and isinstance(einzeln[i], dict):
-            c.update({k: v for k, v in einzeln[i].items() if v not in (None, "")})
+            c.update({k: v for k, v in einzeln[i].items() if v is not None})   # je Simulation genau so, wie Sven es einstellt
         if c.get("charakter") == "gemischt":
             c["charakter"] = chars[i % len(chars)]
         if c.get("gefuehle") == "haelfte":
@@ -49324,13 +49440,12 @@ async def _sim_decide(s: dict) -> dict:
     if s.get("gehirn") == "regeln":
         s["n_regel"] = int(s.get("n_regel") or 0) + 1
         return {**_sim_rules(s), "_von": "regeln"}
-    async with _sim_sem_get():
-        t0 = time.time()
-        try:
-            r = await ai_chat(_sim_prompt(s), max_tokens=220, temperature=0.9, external=s.get("ki_quelle") == "alle", timeout=60, json_mode=True)
-        except Exception as exc:  # noqa: BLE001
-            r = {"text": "", "error": str(exc)}
-        dt = time.time() - t0
+    t0 = time.time()      # keine Warteschlange: jede Simulation denkt für sich
+    try:
+        r = await _sim_ai(s, _sim_prompt(s))
+    except Exception as exc:  # noqa: BLE001
+        r = {"text": "", "error": str(exc)}
+    dt = time.time() - t0
     s["denkzeit"] = float(s.get("denkzeit") or 0) + dt
     s["n_denk"] = int(s.get("n_denk") or 0) + 1
     txt = (r.get("text") or "").strip()
@@ -49550,7 +49665,7 @@ def sim_finish(s: dict, why: str = "Beendet.") -> None:
 def sim_card(s: dict, full: bool = False) -> dict:
     f = s.get("figur") or {}
     th = _sim_thing(s, f.get("objekt") or "")
-    c = {k: s.get(k) for k in ("id", "nr", "name", "versuch", "versuch_name", "versuch_t", "status", "welt", "gehirn", "ki_quelle", "gefuehle", "charakter",
+    c = {k: s.get(k) for k in ("id", "nr", "name", "versuch", "versuch_name", "versuch_t", "status", "welt", "modell", "gehirn", "ki_quelle", "gefuehle", "charakter",
                                "tempo", "dauer_min", "n_ev", "erstellt", "ende")}
     c.update({"t": round(float(s.get("t") or 0), 2), "uhr": sim_clock(s.get("t") or 0), "laufzeit": sim_dauer_txt(s.get("t") or 0),
               "charakter_n": SIM_CHARAKTER.get(s.get("charakter"), ("",))[0], "welt_n": _sim_world(s)["name"], "tempo_n": SIM_TEMPO.get(s.get("tempo"), ("", ""))[1],
@@ -49661,10 +49776,10 @@ async def sim_get_all():
         v = vers.setdefault(s["versuch"], {"id": s["versuch"], "name": s.get("versuch_name"), "t": s.get("versuch_t"), "sims": []})
         v["sims"].append(s["id"])
     return JSONResponse({"sims": [sim_card(s) for s in ss], "versuche": sorted(vers.values(), key=lambda v: -(v["t"] or 0)), "max": SIM_MAX,
-                         "welten": {k: v["name"] for k, v in SIM_WELTEN.items()}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
+                         "welten": {**{k: v["name"] for k, v in SIM_WELTEN.items()}, "leer": "Leere Welt (nur meine Dinge)"}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
                          "tempi": {k: v[1] for k, v in SIM_TEMPO.items()}, "vorlagen": SIM_VORLAGEN,
                          "aktionen": {k: {"kat": v[0], "text": v[4]} for k, v in SIM_AKT.items()},
-                         "parallel": int(_secrets_load().get("sim_parallel") or 1), "lernen": _flag(_secrets_load(), "sim_learn", True)},
+                         "modelle": await sim_model_list(), "standard_modell": LOCAL_MODEL, "lernen": _flag(_secrets_load(), "sim_learn", True)},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -49701,8 +49816,6 @@ async def sim_post(request: Request):
                                  "meldung": f"{len(ss)} Simulation{'en' if len(ss) != 1 else ''} gestartet ({ss[0]['versuch_name']})."})
         if a == "einstellung":
             sec = _secrets_load()
-            if "parallel" in d:
-                sec["sim_parallel"] = max(1, min(4, int(d.get("parallel") or 1)))
             if "lernen" in d:
                 sec["sim_learn"] = bool(d.get("lernen"))
             _secrets_save(sec)
@@ -49756,7 +49869,7 @@ async def sim_post(request: Request):
 # --- Werkzeuge (Sprache ohne Fenster) ---
 def _sim_cfg_from(a: dict) -> dict:
     b = a.get("befehl") or a.get("befehle") or ""
-    cfg = {"welt": a.get("welt") or "zimmer", "gehirn": "regeln" if str(a.get("gehirn") or "").startswith("regel") else "ki",
+    cfg = {"welt": a.get("welt") or ("leer" if a.get("dinge") else "zimmer"), "dinge": a.get("dinge") or "", "modell": a.get("modell") or "", "gehirn": "regeln" if str(a.get("gehirn") or "").startswith("regel") else "ki",
            "gefuehle": a.get("gefuehle") if isinstance(a.get("gefuehle"), bool) or a.get("gefuehle") == "haelfte" else True,
            "charakter": a.get("charakter") or "neutral", "tempo": a.get("tempo") or "normal",
            "dauer_min": float(a.get("dauer_std") or 0) * 60, "befehle": b if isinstance(b, list) else [b] if b else []}
@@ -49771,12 +49884,14 @@ def _sim_cfg_from(a: dict) -> dict:
 
 
 @_tool("sim_starten", "Simulationen: kleine abgeschlossene KIs in einer eigenen Welt starten (zum Beobachten, z. B. wann einer KI ohne Aufgabe langweilig wird). "
-       "anzahl 1–12, befehl (leer = keine Aufgabe), welt zimmer|werkstatt|garten, gehirn ki|regeln, gefuehle true|false|haelfte, "
+       "anzahl 1–32, befehl (leer = keine Aufgabe), welt zimmer|werkstatt|garten, gehirn ki|regeln, gefuehle true|false|haelfte, "
        "charakter neutral|neugierig|faul|ordentlich|verspielt|gruebler|gemischt, tempo echtzeit|langsam|normal|schnell|sehr_schnell|max, dauer_std (0 = unbegrenzt), "
        "vorlage langeweile|eine_aufgabe|spaeter|vergleich|mit_ohne_gefuehle",
        {"anzahl": ("ganz", False, "1–12"), "befehl": ("text", False, "leer = keine Aufgabe"), "welt": ("text", False, ""), "gehirn": ("text", False, ""),
         "gefuehle": ("text", False, ""), "charakter": ("text", False, ""), "tempo": ("text", False, ""), "dauer_std": ("zahl", False, ""),
-        "vorlage": ("text", False, ""), "name": ("text", False, "Name des Versuchs")}, "normal", group=_SIMG)
+        "vorlage": ("text", False, ""), "name": ("text", False, "Name des Versuchs"),
+        "dinge": ("text", False, "eigene Welt: was drin ist, z. B. „Bett, Hund, Fernseher“ (mit welt=zimmer usw. zusätzlich)"),
+        "modell": ("text", False, "eigenes Ollama-Modell, z. B. llama3.2:3b (fehlt es, lädt Jarvis es)")}, "normal", group=_SIMG)
 async def _t_sim_starten(a, ctx):
     try:
         g = a.get("gefuehle")
@@ -49872,9 +49987,10 @@ async def _t_sim_auswerten(a, ctx):
 
 
 _SIM_W = r"(?:simulation(?:en)?|sims?\b|sim-?kis?)"
-_SIM_START = _re.compile(r"\b(?:start(?:e)?|beginne|mach|lass)\b.{0,30}?(?:(\d{1,2}|eine?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\s+)?"
+_SIM_START = _re.compile(r"\b(?:start(?:e)?|beginne|mach|lass)\b.{0,30}?(?:(\d{1,2}|eine?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwanzig|dreißig|zweiunddreißig)\s+)?"
                          + _SIM_W + r"(?:\s+(?:laufen|an|starten))?(.*)$", _re.I)
-_SIM_ZAHL = {"ein": 1, "eine": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12}
+_SIM_ZAHL = {"ein": 1, "eine": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12,
+            "zwanzig": 20, "dreißig": 30, "zweiunddreißig": 32}
 _SIM_STOP = _re.compile(r"\b(stopp?e?|beende|halte?\s+an|pausiere|setze?\s+fort|fortsetzen)\b.{0,20}?" + _SIM_W + r"\s*(\d{1,2}|alle)?|" + _SIM_W
                         + r"\s*(\d{1,2})?\s+(stoppen|beenden|pausieren|anhalten|fortsetzen|weiter)", _re.I)
 _SIM_SHOW = _re.compile(r"\b(zeig|öffne|oeffne)\b.{0,20}?(zeitraffer|" + _SIM_W + r")", _re.I)
@@ -49918,6 +50034,14 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
         for w in SIM_WELTEN:
             if w in low or (w == "garten" and "draußen" in low):
                 a["welt"] = w
+        wm = _re.search(r"\b(?:welt|raum|zimmer|garten|werkstatt)\s+mit\s+(.+?)(?=\s+(?:und\s+)?(?:mit\s+)?(?:dem\s+)?(?:befehl|modell|ohne|charakter)\b|[.!]?\s*$)", t, _re.I)
+        if wm:
+            a["dinge"] = wm.group(1).strip()
+            if not a.get("welt") or _re.search(r"\b(welt|raum)\s+mit", t, _re.I):
+                a["welt"] = a.get("welt") if a.get("welt") and not _re.search(r"\b(welt|raum)\s+mit", t, _re.I) else "leer"
+        mm = _re.search(r"\bmodell\s+([a-z0-9][\w.:/-]+)", t, _re.I)
+        if mm:
+            a["modell"] = mm.group(1)
         if "regel" in low:
             a["gehirn"] = "regeln"
         if _re.search(r"ohne\s+gefühl", low):

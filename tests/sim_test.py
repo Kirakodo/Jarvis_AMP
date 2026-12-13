@@ -81,7 +81,7 @@ async def main():
     c = httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://test")
 
     r = (await c.get("/j/sim")).json()
-    check(r["max"] == 12 and "zimmer" in r["welten"] and "langeweile" in r["vorlagen"], f"Übersicht: {list(r)}")
+    check(r["max"] == 32 and "leer" in r["welten"] and "zimmer" in r["welten"] and "langeweile" in r["vorlagen"], f"Übersicht: {list(r)}")
 
     # 1) Langeweile-Test: 2 Simulationen ohne Aufgabe, so schnell wie möglich, Sprachmodell
     r = (await c.post("/j/sim", json={"aktion": "start", "anzahl": 2, "versuch_name": "Langeweile",
@@ -167,9 +167,9 @@ async def main():
     ok = await until(lambda: h.sim_get(a)["t"] > t2)
     check(ok, "Nach Neustart läuft die Simulation weiter")
 
-    # 12er-Grenze
-    r = (await c.post("/j/sim", json={"aktion": "start", "anzahl": 12, "einstellungen": {"tempo": "langsam"}})).json()
-    check("Höchstens 12" in (r.get("fehler") or ""), f"Grenze 12: {r.get('fehler') or r.get('meldung')}")
+    # 32er-Grenze
+    r = (await c.post("/j/sim", json={"aktion": "start", "anzahl": 32, "einstellungen": {"tempo": "langsam"}})).json()
+    check("Höchstens 32" in (r.get("fehler") or ""), f"Grenze 32: {r.get('fehler') or r.get('meldung')}")
 
     # Daten-Labor
     try:
@@ -205,6 +205,44 @@ async def main():
     r = await h.phase2_intent("Beende alle Simulationen", dev)
     check(r and all(s["status"] == "fertig" for s in h.sim_list()), f"Beenden per Sprache -> {r and r.get('say')}")
     check(h.sim_nl("Wie wird das Wetter morgen?") is None and h.sim_nl("Starte den Zuhör-Modus") is None, "Andere Befehle bleiben unberührt")
+
+    # Jede Simulation einzeln: eigene Welt, eigenes Modell, eigene Einstellungen
+    seen_models = []
+
+    async def fake_ollama_chat(s, msgs):
+        seen_models.append(s.get("modell"))
+        await asyncio.sleep(0.4)          # langsames Modell: die anderen dürfen nicht warten
+        return {"text": json.dumps({"aktion": "anschauen", "objekt": "hund", "minuten": 30, "gedanke": "Der Hund ist süß."}), "source": "lokal"}
+    real_ai = h._sim_ai
+
+    async def sim_ai(s, msgs):
+        return await (fake_ollama_chat(s, msgs) if s.get("modell") else real_ai(s, msgs))
+    h._sim_ai = sim_ai
+    r = (await c.post("/j/sim", json={"aktion": "start", "anzahl": 2, "einstellungen": {"tempo": "max", "dauer_min": 60},
+                                      "einzeln": [{"name": "Hundewelt", "welt": "leer", "dinge": "Bett, Hund und ein Fernseher, Zauberwürfel", "modell": "llama3.2:3b",
+                                                   "gefuehle": False, "charakter": "verspielt"},
+                                                  {"name": "Zimmer normal", "welt": "zimmer", "gehirn": "regeln", "befehle": ["Gieß die Pflanze."]}]})).json()
+    e1, e2 = r["sims"][0], r["sims"][1]
+    w1 = h.sim_get(e1["id"])["welt_def"]
+    names = [d["n"] for d in w1["dinge"]]
+    check(names == ["Bett", "Hund", "Fernseher", "Zauberwürfel"] and next(d for d in w1["dinge"] if d["id"] == "hund")["akt"][0] == "spielen",
+          f"Eigene Welt aus Text: {names}")
+    ov = [(a, b) for a in w1["dinge"] for b in w1["dinge"] if a is not b and not (a["x"] + a["b"] <= b["x"] or b["x"] + b["b"] <= a["x"] or a["y"] + a["t"] <= b["y"] or b["y"] + b["t"] <= a["y"])]
+    check(not ov and all(0 <= d["x"] and d["x"] + d["b"] <= w1["w"] and d["y"] + d["t"] <= w1["h"] for d in w1["dinge"]), "Dinge überlappen nicht, alle im Raum")
+    check(e1["name"] == "Hundewelt" and e1["modell"] == "llama3.2:3b" and e1["gefuehle"] is False and e1["charakter"] == "verspielt" and e2["gehirn"] == "regeln"
+          and e2["welt"] == "zimmer" and not h.sim_get(e2["id"]).get("welt_def"), "Jede Simulation mit eigenen Einstellungen")
+    ok = await until(lambda: h.sim_get(e2["id"])["status"] == "fertig", 5)
+    await until(lambda: seen_models, 5)
+    check(ok and seen_models and seen_models[0] == "llama3.2:3b", f"Regel-Sim wartet nicht auf das langsame Modell der anderen; Modell je Sim: {seen_models[:1]}")
+    check(await until(lambda: any(x.get("objekt") == "hund" for x in events(e1["id"], "aktion")), 5), "Eigenes Ding wird benutzt (eigenes Modell)")
+    p = h._sim_prompt(h.sim_get(e1["id"]))[0]["content"]
+    check("hund (Hund)" in p and "Fernseher" in p, "Eigene Dinge stehen im Auftrag an die KI")
+    h._sim_ai = real_ai
+    for x in (e1, e2):
+        h.sim_finish(h.sim_get(x["id"]))
+    a_nl = h.sim_nl("Starte 2 Simulationen in einer Welt mit Sofa, Katze und Gitarre mit Modell llama3.2:3b")
+    check(a_nl and a_nl[1].get("dinge") == "Sofa, Katze und Gitarre" and a_nl[1].get("welt") == "leer" and a_nl[1].get("modell") == "llama3.2:3b",
+          f"Eigene Welt + Modell per Sprache: {a_nl}")
 
     # Abgelenkt: Aufgabe offen, KI macht etwas anderes
     s_x = h.sim_start(1, {"tempo": "echtzeit", "befehle": ["Räum auf."]})[0]

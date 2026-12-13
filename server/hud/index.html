@@ -13010,7 +13010,7 @@ const VSET = {
    (Hälfte, Viertel, oben = maximiert), Knöpfe: durchsichtig (nur der Inhalt, z. B. PNG über ein anderes Fenster legen),
    andocken, eigenes Fenster (PC), verkleinern, maximieren, schließen. Offene Fenster bleiben nach dem Neuladen erhalten. */
 const SHOW = (() => {
-  const KEY = "jarvis-show-v1", MAX_WIN = 16, GAP = 8, SNAP = 14;
+  const KEY = "jarvis-show-v1", MAX_WIN = 40, GAP = 8, SNAP = 14;
   const S = { wins: new Map(), z: 10, seq: 0, drag: null };
   const ICON = { images: "i-img", file: "i-note", list: "i-apps", text: "i-note", web: "i-globe", ask: "i-plus", cam: "i-cam", vrules: "i-brain", chart: "i-note" };
   const svg = d => `<svg viewBox="0 0 24 24">${d}</svg>`;
@@ -20760,7 +20760,7 @@ const SIMS = (() => {
       $b(".smw-st").innerHTML = `<i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i>${E(clock(st.T))}${d.zr ? "" : ` · ${E(stTxt(c))}`}`;
       const bars = c.gefuehle !== undefined ? `<span class="smw-vals${c.gefuehle ? "" : " off"}" title="${c.gefuehle ? "Gefühlswerte (die KI sieht sie)" : "Nur gemessen, die KI sieht diese Werte nicht"}">${[["energie", "E"], ["langeweile", "L"], ["neugier", "N"], ["stimmung", "S"]].map(([k, n]) => `<span title="${k}: ${w[k] ?? "–"}"><b>${n}</b><i style="--v:${(w[k] ?? 0)}%"></i></span>`).join("")}</span>` : "";
       $b(".smw-info").innerHTML = `<span class="smw-kat" style="--k:${kat[0]}">${E(kat[1])}</span><span class="smw-now">${E(e ? (st.walk ? "geht zu: " : "") + e.text : "startet …")}${e && e.aufgabe ? ` <small>für „${E(e.aufgabe)}“</small>` : ""}</span>${bars}
-        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.gehirn === "regeln" ? "Regel-KI" : "Sprachmodell"].filter(Boolean).join(" · "))}</small>`;
+        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.gehirn === "regeln" ? "Regel-KI" : (c.modell || "Sprachmodell")].filter(Boolean).join(" · "))}</small>`;
     }
     function text(T) {
       const f = d.filter || "alle", key = `${L.n}|${d.zr ? Math.floor(T) : "L"}|${f}`; if (key === V.logKey) return; V.logKey = key;
@@ -20810,13 +20810,17 @@ const SIMS = (() => {
     const tick = async () => { if (W.min || document.hidden) return; await loadCard(); if (!d.zr || V.card?.status !== "fertig") await loadLog(); seg(); };
     (async () => { await loadCard(); await loadLog(); if (d.zr) { V.T = 0; V.play = true; } seg(); V.raf = requestAnimationFrame(frame); })();
     W.live = setInterval(tick, 2000);
-    W.stop = () => { alive = false; cancelAnimationFrame(V.raf); };
+    /* Kleine Fenster (z. B. 32 in der Monitorwand): nur Bild + Uhr, Doppelklick öffnet die Simulation groß */
+    const box = $b(".smw"), fit = () => { const r = body.getBoundingClientRect(); box.classList.toggle("tiny", r.height < 300 || r.width < 330); };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null; ro?.observe(body); fit();
+    $b(".smw-stage").addEventListener("dblclick", () => { if (box.classList.contains("tiny") && d.ansicht !== "3d") openWin(d.sid, { ansicht: d.ansicht }); });
+    W.stop = () => { alive = false; cancelAnimationFrame(V.raf); ro?.disconnect(); };
     seg();
   }
   SHOW.addType("sim", win, "i-think");
   function openWin(sid, extra = {}, opt = {}) {
     const c = ((S.d || {}).sims || []).find(s => s.id === sid);
-    const ex = SHOW.list().find(o => o.data.type === "sim" && o.data.sid === sid && !extra.wall);
+    const ex = extra.wall ? null : SHOW.list().find(o => o.data.type === "sim" && o.data.sid === sid && !o.data.wall);
     if (ex) { const dd = { ...ex.data, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined && v !== "")) }, g = ex.el.getBoundingClientRect(); SHOW.close(ex.id, true); return SHOW.open(dd, { g: { x: g.left, y: g.top, w: g.width, h: g.height }, dock: "" }); }
     const d = { type: "sim", sid, title: c ? c.name : "Simulation", ansicht: "2d", speed: 60 };
     for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") d[k] = v;
@@ -20832,7 +20836,9 @@ const SIMS = (() => {
     await EXTCAM.load(); this.close();
     layout = layout === "raster" || layout === "fokus" ? layout : o.nurSims ? "raster" : localStorage.getItem(this.KEY) || "fokus";
     const cams = o.nurSims ? [] : EXTCAM.list.map(c => c.id).slice(0, Math.max(0, 15 - o.sims.length));
-    const items = [...cams.map(id => ({ cam: id })), ...o.sims.slice(0, 15).map(id => ({ sim: id }))].slice(0, 15), rects = this.rects(items.length, layout);
+    const items = [...cams.map(id => ({ cam: id })), ...o.sims.slice(0, 32).map(id => ({ sim: id }))].slice(0, Math.max(15, Math.min(32, o.sims.length)));
+    if (items.length > 13) layout = "raster";
+    const rects = this.rects(items.length, layout);
     items.forEach((it, i) => it.sim ? openWin(it.sim, { wall: 1, main: i === 0, ansicht: o.ansicht, zr: o.zr }, { g: rects[i], dock: "", quiet: true })
       : CAMWIN.open(it.cam, { wall: 1, main: i === 0 }, { g: rects[i], dock: "", quiet: true }));
     sfx("open");
@@ -20840,7 +20846,7 @@ const SIMS = (() => {
   };
 
   /* ---------- Fenster „Simulationen“: Neu, Läuft, Auswertung ---------- */
-  const DEF = () => ({ vorlage: "langeweile", anzahl: 4, welt: "zimmer", gehirn: "ki", ki_quelle: "lokal", gefuehle: "an", charakter: "neutral", tempo: "normal", dauer: 0,
+  const DEF = () => ({ vorlage: "langeweile", anzahl: 4, welt: "zimmer", dinge: "", gehirn: "ki", modell: "", ki_quelle: "lokal", gefuehle: "an", charakter: "neutral", tempo: "normal", dauer: 0,
     modus: "alle", befehle: "", einzeln: [], plan: [], name: "" });
   function ensure() {
     if ($("#sim-dlg")) return;
@@ -20871,51 +20877,66 @@ const SIMS = (() => {
     $("#sim-tabs").innerHTML = [["neu", "Neu"], ["laeuft", `Läuft (${n})`], ["auswertung", "Auswertung"]].map(([k, v]) => `<button data-act="sim-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${v}</button>`).join("");
     ({ neu: rNeu, laeuft: rLaeuft, auswertung: rAusw }[S.tab] || rNeu)($("#sim-body"));
   }
+  const CHAR = () => Object.keys((S.d || {}).charaktere || { neutral: 1 });
+  const fromCommon = i => { const f = S.form, ch = CHAR();
+    return { name: "", welt: f.welt, dinge: f.dinge, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, tempo: f.tempo, befehle: f.befehle,
+      gefuehle: f.gefuehle === "haelfte" ? (i % 2 === 0 ? "an" : "aus") : f.gefuehle, charakter: f.charakter === "gemischt" ? ch[i % ch.length] : f.charakter }; };
+  /* Felder einer Simulation (oben: für alle; unten: je Simulation einzeln) */
+  function fields(o, at, einzeln) {
+    const D = S.d || {};
+    return `<label>Welt<select ${at("welt")}>${opts(D.welten || {}, o.welt)}</select></label>
+      <label class="sim-wide">Was ist in der Welt? <small>(du sagst es, Jarvis stellt es auf)</small><input type="text" ${at("dinge")} value="${E(o.dinge || "")}" placeholder="${o.welt === "leer" ? "z. B. Bett, Hund, Fernseher, Gitarre" : "optional zusätzlich, z. B. Hund, Gitarre"}"></label>
+      <label>Gehirn der KI<select ${at("gehirn")}>${opts({ ki: "Sprachmodell (echte KI)", regeln: "Regel-KI (ohne Modell)" }, o.gehirn)}</select></label>
+      ${o.gehirn === "ki" ? `<label>Modell<input type="text" list="sim-models" ${at("modell")} value="${E(o.modell || "")}" placeholder="Standard: ${E(D.standard_modell || "")}"></label>
+      <label>Woher<select ${at("ki_quelle")}>${opts({ lokal: "Lokal auf dem Server (kostenlos)", alle: "Wie Jarvis (auch externe KI, kann kosten)" }, o.ki_quelle)}</select></label>` : ""}
+      <label>Gefühlswerte<select ${at("gefuehle")}>${opts(einzeln ? { an: "An", aus: "Aus (KI sieht nur Uhr, Welt, Aufgaben)" } : { an: "An (Energie, Langeweile, Neugier, Stimmung)", aus: "Aus (KI sieht nur Uhr, Welt, Aufgaben)", haelfte: "Hälfte mit, Hälfte ohne" }, o.gefuehle)}</select></label>
+      <label>Charakter<select ${at("charakter")}>${opts(einzeln ? (D.charaktere || {}) : { ...(D.charaktere || {}), gemischt: "Gemischt (jede anders)" }, o.charakter)}</select></label>
+      <label>Tempo<select ${at("tempo")}>${opts(D.tempi || {}, o.tempo)}</select></label>`;
+  }
   function rNeu(B) {
-    const f = S.form, D = S.d || {}, frei = Math.max(0, (D.max || 12) - running().length);
+    const f = S.form, D = S.d || {}, frei = Math.max(0, (D.max || 32) - running().length);
     f.anzahl = Math.max(1, Math.min(frei || 1, f.anzahl));
-    while (f.einzeln.length < f.anzahl) f.einzeln.push("");
-    const V = D.vorlagen || {};
+    if (f.modus === "einzeln") while (f.einzeln.length < f.anzahl) f.einzeln.push(fromCommon(f.einzeln.length));
+    const V = D.vorlagen || {}, atF = k => `data-f="${k}"`;
     B.innerHTML = `${frei ? "" : `<div class="sim-warn">Es laufen schon ${running().length} Simulationen (höchstens ${D.max}). Bitte erst welche beenden.</div>`}
+      <datalist id="sim-models">${(D.modelle || []).map(m => `<option value="${E(m)}">`).join("")}</datalist>
       <h3>Vorlage</h3><div class="sim-chips">${Object.entries(V).map(([k, v]) => `<button data-act="sim-vorlage" data-k="${k}" class="${f.vorlage === k ? "on" : ""}" title="${E(v.txt)}">${E(v.n)}</button>`).join("")}<button data-act="sim-vorlage" data-k="" class="${f.vorlage ? "" : "on"}">Eigener Versuch</button></div>
       ${f.vorlage && V[f.vorlage] ? `<p class="hint">${E(V[f.vorlage].txt)}</p>` : ""}
       <div class="sim-grid">
         <label>Anzahl Simulationen <span class="sim-range"><input type="range" data-f="anzahl" min="1" max="${Math.max(1, frei)}" value="${f.anzahl}"><b>${f.anzahl}</b></span></label>
-        <label>Welt<select data-f="welt">${opts(D.welten || {}, f.welt)}</select></label>
-        <label>Gehirn der KI<select data-f="gehirn">${opts({ ki: "Sprachmodell (echte KI)", regeln: "Regel-KI (schnell, ohne Modell)" }, f.gehirn)}</select></label>
-        <label${f.gehirn === "ki" ? "" : " hidden"}>Welches Sprachmodell<select data-f="ki_quelle">${opts({ lokal: "Nur lokales Modell (kostenlos)", alle: "Wie Jarvis (auch externe KI, kann kosten)" }, f.ki_quelle)}</select></label>
-        <label>Gefühlswerte<select data-f="gefuehle">${opts({ an: "An (Energie, Langeweile, Neugier, Stimmung)", aus: "Aus (KI sieht nur Uhr, Welt, Aufgaben)", haelfte: "Hälfte mit, Hälfte ohne (Vergleich)" }, f.gefuehle)}</select></label>
-        <label>Charakter<select data-f="charakter">${opts({ ...(D.charaktere || {}), gemischt: "Gemischt (jede anders)" }, f.charakter)}</select></label>
-        <label>Tempo<select data-f="tempo">${opts(D.tempi || {}, f.tempo)}</select></label>
         <label>Dauer (Sim-Zeit)<select data-f="dauer">${opts({ 0: "Unbegrenzt (bis ich stoppe)", 1: "1 Stunde", 6: "6 Stunden", 24: "1 Tag", 72: "3 Tage", 168: "1 Woche", 720: "30 Tage" }, String(f.dauer))}</select></label>
+        <label>Name des Versuchs<input type="text" data-f="name" value="${E(f.name)}" placeholder="z. B. Langeweile-Test 1"></label>
       </div>
-      <h3>Befehle zum Start</h3>
-      <div class="dx-seg sim-seg"><button data-act="sim-modus" data-k="alle" class="${f.modus === "alle" ? "on" : ""}">Für alle gleich</button><button data-act="sim-modus" data-k="einzeln" class="${f.modus === "einzeln" ? "on" : ""}">Je Simulation einzeln</button></div>
-      ${f.modus === "alle" ? `<textarea data-f="befehle" rows="3" placeholder="Eine Zeile = ein Befehl. Leer lassen = keine Aufgabe (Langeweile-Test).">${E(f.befehle)}</textarea>`
-        : `<div class="sim-each">${Array.from({ length: f.anzahl }, (_, i) => `<label>Sim ${i + 1}<textarea data-e="${i}" rows="2" placeholder="leer = keine Aufgabe">${E(f.einzeln[i] || "")}</textarea></label>`).join("")}</div>`}
+      <h3>Einstellungen der Simulationen</h3>
+      <div class="dx-seg sim-seg"><button data-act="sim-modus" data-k="alle" class="${f.modus === "alle" ? "on" : ""}">Alle gleich</button><button data-act="sim-modus" data-k="einzeln" class="${f.modus === "einzeln" ? "on" : ""}">Jede einzeln (so wie ich es ihr sage)</button></div>
+      ${f.modus === "alle" ? `<div class="sim-grid">${fields(f, atF, false)}</div>
+        <h3>Befehle zum Start</h3><textarea data-f="befehle" rows="3" placeholder="Eine Zeile = ein Befehl. Leer lassen = keine Aufgabe (Langeweile-Test).">${E(f.befehle)}</textarea>`
+      : `<div class="sim-ehead"><span class="hint">Jede Simulation hat ihre eigenen Einstellungen, ihr eigenes Modell und ihre eigene Welt.</span><button class="small-btn" data-act="sim-ereset">Alle wie Sim 1</button></div>
+        <div class="sim-each">${f.einzeln.slice(0, f.anzahl).map((o, i) => { const at = k => `data-e="${i}" data-k="${k}"`;
+          return `<div class="sim-ecard"><div class="sim-eh"><b>Sim ${i + 1}</b><input type="text" ${at("name")} value="${E(o.name)}" placeholder="Name (optional)"></div>
+            <div class="sim-grid sm">${fields(o, at, true)}</div>
+            <label class="sim-wide">Befehle <small>(eine Zeile = ein Befehl, leer = keine Aufgabe)</small><textarea ${at("befehle")} rows="2">${E(o.befehle || "")}</textarea></label></div>`; }).join("")}</div>`}
       <h3>Zeitplan <small class="hint">(Befehle, die später kommen; gilt für alle)</small></h3>
       <div class="sim-plan">${f.plan.map((p, i) => `<div class="sim-prow">nach <input type="number" min="0" step="1" data-p="${i}" data-k="wert" value="${p.wert}"><select data-p="${i}" data-k="einheit">${opts({ min: "Min.", std: "Std.", tag: "Tagen" }, p.einheit)}</select>
           <input type="text" data-p="${i}" data-k="befehl" value="${E(p.befehl)}" placeholder="Befehl"><button class="small-btn" data-act="sim-pdel" data-i="${i}" title="Entfernen">✕</button></div>`).join("")}
         <button class="small-btn" data-act="sim-padd">+ Befehl einplanen</button></div>
-      <div class="sim-grid one"><label>Name des Versuchs<input type="text" data-f="name" value="${E(f.name)}" placeholder="z. B. Langeweile-Test 1"></label></div>
-      <div class="sim-go"><button class="small-btn go" data-act="sim-start"${frei ? "" : " disabled"}>${f.anzahl} Simulation${f.anzahl === 1 ? "" : "en"} starten</button><span class="hint">Danach laufen sie in der Monitorwand.</span></div>
+      <div class="sim-go"><button class="small-btn go" data-act="sim-start"${frei ? "" : " disabled"}>${f.anzahl} Simulation${f.anzahl === 1 ? "" : "en"} starten</button><span class="hint">Danach laufen sie in der Monitorwand. Jede KI denkt für sich, keine wartet auf eine andere.</span></div>
       <details class="sim-set"><summary>Einstellungen</summary>
-        <label>Gleichzeitige Anfragen ans Sprachmodell <select data-set="parallel">${opts({ 1: "1 (schont den Server)", 2: "2", 3: "3", 4: "4" }, String(D.parallel || 1))}</select></label>
         <label class="chk"><input type="checkbox" data-set="lernen"${D.lernen !== false ? " checked" : ""}> Ergebnisse ins Gehirn (Quelle „Simulation“)</label>
-        <p class="hint">Während eine KI auf das Modell wartet, steht ihre Uhr. So bleiben die Simulationen vergleichbar, auch wenn viele gleichzeitig laufen.</p></details>`;
+        <p class="hint">Während eine KI auf ihr Modell wartet, steht ihre eigene Uhr. So bleiben die Simulationen vergleichbar.</p></details>`;
   }
   function vorlage(k) {
     const f = S.form, v = ((S.d || {}).vorlagen || {})[k]; f.vorlage = k;
     if (!v) return;
-    f.befehle = v.befehl || ""; f.modus = "alle"; f.plan = (v.plan || []).map(p => ({ wert: p.nach_min % 60 ? p.nach_min : p.nach_min / 60, einheit: p.nach_min % 60 ? "min" : "std", befehl: p.befehl }));
-    f.charakter = v.charakter || "neutral"; f.gefuehle = v.gefuehle || "an"; if (!f.name) f.name = "";
+    f.befehle = v.befehl || ""; f.plan = (v.plan || []).map(p => ({ wert: p.nach_min % 60 ? p.nach_min : p.nach_min / 60, einheit: p.nach_min % 60 ? "min" : "std", befehl: p.befehl }));
+    f.charakter = v.charakter || "neutral"; f.gefuehle = v.gefuehle || "an"; f.einzeln = [];
   }
   function card(c) {
     const kat = KAT[(c.figur || {}).kat] || KAT.warten, z = c.zusammenfassung || {}, an = z.anteil || {};
     return `<div class="sim-card" style="--k:${kat[0]}"><div class="sim-ch"><i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i><b>${E(c.name)}</b><small>${E(c.uhr)} · ${E(stTxt(c))}</small></div>
       <div class="sim-now">${E(c.figur.text)}</div>${c.figur.gedanke ? `<div class="sim-ged">„${E(c.figur.gedanke)}“</div>` : ""}
       <div class="sim-bar">${Object.entries(an).map(([k, v]) => `<i style="width:${v}%;background:${(KAT[k] || KAT.warten)[0]}" title="${E((KAT[k] || [, k])[1])}: ${v} %"></i>`).join("")}</div>
-      <div class="sim-tags"><span>${E(c.charakter_n)}</span><span>${c.gefuehle ? "mit Gefühlswerten" : "ohne Gefühlswerte"}</span><span>${c.gehirn === "regeln" ? "Regel-KI" : "Sprachmodell"}</span>${(z.selbst_nach || [])[0] ? `<span class="ok">selbst aktiv nach ${E(dauer(z.selbst_nach[0].min))}</span>` : ""}</div>
+      <div class="sim-tags"><span>${E(c.charakter_n)}</span><span>${c.gefuehle ? "mit Gefühlswerten" : "ohne Gefühlswerte"}</span><span>${c.gehirn === "regeln" ? "Regel-KI" : E(c.modell || "Sprachmodell")}</span><span>${E(c.welt_n)}</span>${(z.selbst_nach || [])[0] ? `<span class="ok">selbst aktiv nach ${E(dauer(z.selbst_nach[0].min))}</span>` : ""}</div>
       <div class="sim-btns"><button class="small-btn" data-act="sim-win" data-id="${c.id}">Fenster</button><button class="small-btn" data-act="sim-zr" data-id="${c.id}">Zeitraffer</button>
         ${c.status !== "fertig" ? `<button class="small-btn" data-act="sim-cmd" data-id="${c.id}">Befehl</button><button class="small-btn" data-act="sim-ctl" data-w="${c.status === "pause" ? "weiter" : "pause"}" data-id="${c.id}">${c.status === "pause" ? "Weiter" : "Pause"}</button><button class="small-btn" data-act="sim-ctl" data-w="stopp" data-id="${c.id}">Beenden</button>` : ""}
         <button class="small-btn" data-act="sim-dx" data-id="${c.id}" title="Protokoll als Datensatz ins Daten-Labor">Daten-Labor</button><button class="small-btn" data-act="sim-del" data-id="${c.id}">Löschen</button></div></div>`;
@@ -20941,19 +20962,21 @@ const SIMS = (() => {
         <div><b>${sn.length ? E(dauer(avg(sn))) : "–"}</b><small>im Schnitt bis zur Selbstbeschäftigung${sn.length > 1 ? ` (${E(dauer(Math.min(...sn)))} – ${E(dauer(Math.max(...sn)))})` : ""}</small></div>
         <div><b>${lw.length ? E(dauer(avg(lw))) : "–"}</b><small>im Schnitt bis „mir ist langweilig“ (${lw.length} von ${ss.length})</small></div></div>
       <div class="sim-legend">${Object.values(KAT).map(([c, n]) => `<span><i style="background:${c}"></i>${E(n)}</span>`).join("")}</div>
-      <table class="sim-tab"><thead><tr><th>Simulation</th><th>Charakter</th><th>Gefühle</th><th>Gehirn</th><th>Sim-Zeit</th><th>Selbst aktiv nach</th><th>„Langweilig“ nach</th><th>Zeitanteile</th><th>Erledigt</th><th>Abgelenkt</th><th>Häufigstes</th></tr></thead><tbody>
+      <table class="sim-tab"><thead><tr><th>Simulation</th><th>Charakter</th><th>Gefühle</th><th>Modell / Welt</th><th>Sim-Zeit</th><th>Selbst aktiv nach</th><th>„Langweilig“ nach</th><th>Zeitanteile</th><th>Erledigt</th><th>Abgelenkt</th><th>Häufigstes</th></tr></thead><tbody>
       ${ss.map(s => { const z = s.zusammenfassung || {}, a = (z.selbst_nach || [])[0], l = (z.langweilig_nach || [])[0];
-        return `<tr><td><button class="link" data-act="sim-win" data-id="${s.id}">${E(s.name)}</button></td><td>${E(s.charakter_n)}</td><td>${s.gefuehle ? "mit" : "ohne"}</td><td>${s.gehirn === "regeln" ? "Regeln" : "Modell"}</td>
+        return `<tr><td><button class="link" data-act="sim-win" data-id="${s.id}">${E(s.name)}</button></td><td>${E(s.charakter_n)}</td><td>${s.gefuehle ? "mit" : "ohne"}</td><td>${s.gehirn === "regeln" ? "Regeln" : E(s.modell || "Standard")}<small>${E(s.welt_n)}</small></td>
           <td>${E(dauer(s.t))}</td><td>${a ? `<b>${E(dauer(a.min))}</b><small>${E(a.was)}</small>` : '<span class="hint">noch nicht</span>'}</td><td>${l ? E(dauer(l.min)) : "–"}</td>
           <td><div class="sim-bar">${Object.entries(z.anteil || {}).map(([k, x]) => `<i style="width:${x}%;background:${(KAT[k] || KAT.warten)[0]}" title="${E((KAT[k] || [, k])[1])}: ${x} %"></i>`).join("")}</div></td>
           <td>${z.erledigt || 0}</td><td>${z.abgelenkt || 0}</td><td>${(z.top || []).slice(0, 3).map(([k, n]) => E(((D.aktionen || {})[k] || {}).text || k) + " " + n + "×").join(", ")}</td></tr>`; }).join("")}</tbody></table>
       <h3>Was Jarvis daraus gelernt hat</h3><ul class="sim-sum">${ss.map(s => `<li>${E((s.zusammenfassung || {}).text || "")}</li>`).join("")}</ul>`;
   }
   async function start() {
-    const f = S.form, cfg = { welt: f.welt, gehirn: f.gehirn, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an", charakter: f.charakter, tempo: f.tempo,
-      dauer_min: (+f.dauer || 0) * 60, befehle: f.modus === "alle" ? f.befehle.split(/\n+/).map(x => x.trim()).filter(Boolean) : [],
+    const f = S.form, lines = t => String(t || "").split(/\n+/).map(x => x.trim()).filter(Boolean);
+    const cfg = { welt: f.welt, dinge: f.dinge, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an",
+      charakter: f.charakter, tempo: f.tempo, dauer_min: (+f.dauer || 0) * 60, befehle: f.modus === "alle" ? lines(f.befehle) : [],
       plan: f.plan.filter(p => p.befehl.trim()).map(p => ({ nach_min: (+p.wert || 0) * (p.einheit === "std" ? 60 : p.einheit === "tag" ? 1440 : 1), befehl: p.befehl })) };
-    const einzeln = f.modus === "einzeln" ? f.einzeln.slice(0, f.anzahl).map(t => ({ befehle: String(t || "").split(/\n+/).map(x => x.trim()).filter(Boolean) })) : null;
+    const einzeln = f.modus === "einzeln" ? f.einzeln.slice(0, f.anzahl).map(o => ({ name: o.name || "", welt: o.welt, dinge: o.dinge || "", gehirn: o.gehirn, modell: o.modell || "",
+      ki_quelle: o.ki_quelle, gefuehle: o.gefuehle === "an", charakter: o.charakter, tempo: o.tempo, befehle: lines(o.befehle) })) : null;
     const j = await post({ aktion: "start", anzahl: f.anzahl, einstellungen: cfg, einzeln, versuch_name: f.name || ((S.d.vorlagen || {})[f.vorlage] || {}).n || "" });
     if (!res(j)) return;
     S.d = await get(); open(false);
@@ -20964,7 +20987,8 @@ const SIMS = (() => {
     if (a === "sim-tab") return show(b.dataset.tab);
     if (a === "sim-wall") { open(false); return WALL.open(undefined, { nurSims: true }); }
     if (a === "sim-vorlage") { vorlage(b.dataset.k); return show(); }
-    if (a === "sim-modus") { S.form.modus = b.dataset.k; return show(); }
+    if (a === "sim-modus") { S.form.modus = b.dataset.k; if (b.dataset.k === "einzeln" && !S.form.einzeln.length) S.form.einzeln = []; return show(); }
+    if (a === "sim-ereset") { const f = S.form, o = f.einzeln[0] || fromCommon(0); f.einzeln = f.einzeln.map((x, i) => ({ ...o, name: x.name })); return show(); }
     if (a === "sim-padd") { S.form.plan.push({ wert: 2, einheit: "std", befehl: "" }); return show(); }
     if (a === "sim-pdel") { S.form.plan.splice(+b.dataset.i, 1); return show(); }
     if (a === "sim-start") { b.disabled = true; await start(); b.disabled = false; return; }
@@ -20985,8 +21009,8 @@ const SIMS = (() => {
   });
   document.addEventListener("input", e => {
     const el = e.target; if (!el.closest || !el.closest("#sim-dlg")) return; const f = S.form;
-    if (el.dataset.f) { f[el.dataset.f] = el.type === "range" ? +el.value : el.value; if (el.type === "range") { el.nextElementSibling.textContent = el.value; const g = $("[data-act='sim-start']"); if (g) g.textContent = `${el.value} Simulation${+el.value === 1 ? "" : "en"} starten`; } if (el.tagName === "SELECT" && el.dataset.f === "gehirn") show(); }
-    if (el.dataset.e) f.einzeln[+el.dataset.e] = el.value;
+    if (el.dataset.f) { f[el.dataset.f] = el.type === "range" ? +el.value : el.value; if (el.type === "range") { el.nextElementSibling.textContent = el.value; const g = $("[data-act='sim-start']"); if (g) g.textContent = `${el.value} Simulation${+el.value === 1 ? "" : "en"} starten`; } if (el.tagName === "SELECT" && (el.dataset.f === "gehirn" || el.dataset.f === "welt")) show(); if (f.modus === "alle") f.einzeln = []; }
+    if (el.dataset.e) { const o = f.einzeln[+el.dataset.e]; if (o) { o[el.dataset.k] = el.value; if (el.dataset.k === "welt" || el.dataset.k === "gehirn") show(); } }
     if (el.dataset.p) f.plan[+el.dataset.p][el.dataset.k] = el.value;
   });
   document.addEventListener("change", async e => {
@@ -21037,6 +21061,8 @@ try { renderSheet(); } catch {}
   .smw-dot { width: 8px; height: 8px; border-radius: 50%; background: #5b6575; display: inline-block; flex: none; }
   .smw-dot.on { background: #5fd38d; box-shadow: 0 0 8px #5fd38d; } .smw-dot.think { background: #ffb547; box-shadow: 0 0 8px #ffb547; animation: smwp 1s infinite alternate; }
   @keyframes smwp { to { opacity: .35; } }
+  .smw.tiny .smw-seg, .smw.tiny .smw-b, .smw.tiny .smw-info, .smw.tiny .smw-cmd, .smw.tiny .smw-zr { display: none !important; }
+  .smw.tiny .smw-bar { padding: 2px 6px; border: none; } .smw.tiny .smw-st { font-size: 11px; } .smw.tiny .smw-stage { min-height: 40px; cursor: zoom-in; }
   .smw-stage { flex: 1 1 auto; min-height: 120px; position: relative; background: radial-gradient(circle at 50% 40%, rgba(var(--acc-rgb), .06), rgba(0,0,0,.3)); }
   .smw-cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .smw-wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
@@ -21077,7 +21103,13 @@ try { renderSheet(); } catch {}
   #sim-dlg .dx-seg button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
   #sim-dlg .dx-seg button:last-child { border-right: none; } #sim-dlg .dx-seg button.on { color: var(--accent); background: rgba(var(--acc-rgb), .12); }
   #sim-dlg textarea { width: 100%; box-sizing: border-box; }
-  #sim-dlg .sim-each { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+  #sim-dlg .sim-each { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 10px; }
+  #sim-dlg .sim-ecard { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: rgba(0,0,0,.18); display: flex; flex-direction: column; gap: 8px; }
+  #sim-dlg .sim-eh { display: flex; align-items: center; gap: 10px; } #sim-dlg .sim-eh b { font: 600 14px var(--display); color: var(--accent); white-space: nowrap; } #sim-dlg .sim-eh input { flex: 1; }
+  #sim-dlg .sim-ehead { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; } #sim-dlg .sim-ehead .hint { flex: 1; }
+  #sim-dlg .sim-grid.sm { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin-top: 0; gap: 8px 10px; }
+  #sim-dlg .sim-grid .sim-wide, #sim-dlg .sim-ecard > .sim-wide { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  #sim-dlg label small { color: var(--muted); font-size: 11.5px; }
   #sim-dlg .sim-plan { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
   #sim-dlg .sim-prow { display: flex; align-items: center; gap: 6px; width: 100%; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
   #sim-dlg .sim-prow input[type=number] { width: 80px; flex: none; } #sim-dlg .sim-prow select { width: auto; flex: none; } #sim-dlg .sim-prow input[type=text] { flex: 1; width: auto; min-width: 180px; }
