@@ -55051,6 +55051,96 @@ async def _re_start() -> None:
         await asyncio.to_thread(_re_teach_brain)
 
 
+# ---------------- Monitorwand: gespeicherte Wand-Ansichten (gelten auf allen Geraeten) ----------------
+# Eine Wand-Ansicht = Name + alle Fenster der Monitorwand: Fenster-Daten (Typ, Kamera, Simulation, Zeitraffer, Funktion,
+# Reiter ...), Platz relativ zur Bildschirmgroesse (x, y, Breite, Hoehe als Anteil 0..1), Sichtbarkeit.
+# Nichts geht verloren: Ueberschreiben legt die alte Fassung in den Verlauf, Loeschen verschiebt ins Archiv.
+_WALL_KEY, _WALL_ARCH_KEY = "wall_views", "wall_views_archiv"
+_WALL_MAX, _WALL_ITEMS, _WALL_BYTES, _WALL_HIST = 80, 48, 600_000, 10
+
+
+def _wall_norm(n: str) -> str:
+    return " ".join(str(n or "").replace("\u201e", "").replace("\u201c", "").replace('"', "").split()).strip()[:60]
+
+
+def _wall_list() -> list:
+    v = _kv_get(_WALL_KEY, []) or []
+    return [x for x in v if isinstance(x, dict) and x.get("name")] if isinstance(v, list) else []
+
+
+def _wall_clean(b: dict) -> dict | None:
+    name = _wall_norm((b or {}).get("name"))
+    items = (b or {}).get("items")
+    if not name or not isinstance(items, list) or not items:
+        return None
+    out = []
+    for it in items[:_WALL_ITEMS]:
+        if not isinstance(it, dict) or not isinstance(it.get("data"), dict) or not it["data"].get("type"):
+            continue
+        r = it.get("r") if isinstance(it.get("r"), list) and len(it.get("r")) == 4 else [0, 0, 0.5, 0.5]
+        try:
+            r = [max(-1.0, min(2.0, float(x))) for x in r]
+        except (TypeError, ValueError):
+            r = [0, 0, 0.5, 0.5]
+        op = it.get("op") if isinstance(it.get("op"), (int, float)) else 100
+        out.append({"data": it["data"], "r": r, "op": max(15, min(100, int(op))), "clear": bool(it.get("clear")), "min": bool(it.get("min"))})
+    if not out:
+        return None
+    lay = str((b or {}).get("layout") or "frei")
+    scr = (b or {}).get("screen") if isinstance((b or {}).get("screen"), dict) else {}
+    return {"name": name, "layout": lay if lay in ("fokus", "raster", "frei") else "frei", "items": out,
+            "screen": {"w": int(scr.get("w") or 0), "h": int(scr.get("h") or 0)}, "mobile": bool((b or {}).get("mobile"))}
+
+
+@app.get("/j/wall/views")
+async def wall_views_get():
+    vs = sorted(_wall_list(), key=lambda v: -float(v.get("ts") or 0))
+    return JSONResponse({"views": [{k: v.get(k) for k in ("name", "layout", "items", "screen", "mobile", "ts", "device")} for v in vs]})
+
+
+@app.put("/j/wall/views")
+async def wall_views_put(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    v = _wall_clean(b if isinstance(b, dict) else {})
+    if not v:
+        return JSONResponse({"detail": "Name oder Fenster fehlen"}, status_code=400)
+    if len(_json.dumps(v, ensure_ascii=False)) > _WALL_BYTES:
+        return JSONResponse({"detail": "Wand-Ansicht zu gross (zu viele Inhalte in den Fenstern)"}, status_code=413)
+    dev = request.headers.get("x-jarvis-device", "")[:60]
+    v.update(ts=int(time.time() * 1000), device=(_devices.get(dev) or {}).get("name") or dev)
+    vs, old = _wall_list(), None
+    for x in vs:
+        if x["name"].lower() == v["name"].lower():
+            old = x
+    if old:
+        hist = (old.get("verlauf") or [])[-(_WALL_HIST - 1):] + [{k: old.get(k) for k in ("layout", "items", "screen", "ts", "device")}]
+        v["verlauf"] = hist
+        v["name"] = old["name"]  # Schreibweise des ersten Speicherns bleibt
+        vs = [x for x in vs if x is not old]
+    elif len(vs) >= _WALL_MAX:
+        return JSONResponse({"detail": f"Hoechstens {_WALL_MAX} Wand-Ansichten. Bitte eine loeschen."}, status_code=400)
+    vs.append(v)
+    _kv_set(_WALL_KEY, vs)
+    return JSONResponse({"ok": True, "name": v["name"], "items": len(v["items"]), "updated": bool(old)})
+
+
+@app.delete("/j/wall/views")
+async def wall_views_delete(name: str = ""):
+    n = _wall_norm(name).lower()
+    vs = _wall_list()
+    hit = next((x for x in vs if x["name"].lower() == n), None)
+    if not hit:
+        return JSONResponse({"ok": False, "detail": "Wand-Ansicht nicht gefunden"}, status_code=404)
+    arch = _kv_get(_WALL_ARCH_KEY, []) or []
+    arch = (arch if isinstance(arch, list) else [])[-199:] + [{**hit, "geloescht": int(time.time() * 1000)}]
+    _kv_set(_WALL_ARCH_KEY, arch)
+    _kv_set(_WALL_KEY, [x for x in vs if x is not hit])
+    return JSONResponse({"ok": True, "name": hit["name"]})
+
+
 # Neue GET-Seiten vor die Weltblick-Auffangseite einsortieren (sonst 404)
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)

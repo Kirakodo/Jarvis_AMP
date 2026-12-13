@@ -239,6 +239,30 @@ andocken und maximieren. Oben im Fenster (Maus drüber):
 Einzelne Kamera im Fenster: **+ Fenster** in der Kachel oder „Zeig mir die Kamera Garten“. Alle Fenster teilen sich die
 Erkennung (immer eine Auswertung zur Zeit), bei vielen Kameras also „Sparsam“ wählen.
 
+**Alles an die Wand:** Jedes Anzeige-Fenster hat oben den Knopf **An die Monitorwand** (vier Kästchen). Über die Leiste der Wand
+(oben in der Mitte) → **Hinzufügen** kommen dazu: Kameras, Simulationen live, Zeitraffer einzelner Simulationen oder ganzer
+Versuche, Auswertung der Simulationen, Zusammenfassung von Zuhören/Meeting, Meeting-Karten, Gesprächsverlauf, jede Funktion
+(AMP, Gedanken, Gehirn, Daten-Labor …), jede Kachel und „Zeig mir …“. **Fokus / Raster / Frei** ordnen die Fenster
+(Frei = sie bleiben, wo du sie hinziehst). Menü: **Monitorwand** unter Werkzeuge.
+
+**Wand-Ansichten speichern:** **Speichern** in der Wand-Leiste, Name eingeben. Gespeichert werden alle Fenster, ihre Plätze
+(passen sich der Bildschirmgröße an) und Einstellungen (Kamera, Stream, 2D/3D, Tempo, Zeitraffer, Reiter der Funktionen).
+Gilt auf allen Geräten. **Ansichten** → **Aufbauen**. Beim Überschreiben bleibt die alte Fassung im Verlauf, Löschen legt sie ins Archiv.
+
+Per Sprache: „Speichere die Wand als Überwachung“, „Baue die Wand Überwachung wieder auf“, „Welche Wand-Ansichten gibt es?“,
+„Lösche die Wand-Ansicht Test“, „Leg AMP an die Wand“, „Leg den Zeitraffer von Langeweile 1 an die Wand“,
+„Leg die letzte Zusammenfassung an die Wand“, „Leg die Kamera Garten an die Wand“, „Nimm AMP von der Wand“, „Monitorwand frei“.
+
+### Funktionen als Fenster und Ansichten am Handy
+
+- **PC:** Jede große Funktion (AMP, Simulationen, Gedanken, Gehirn, Einstellungen …) hat oben den Knopf **Als Fenster**.
+  Dann ist sie ein freies Fenster: verschieben, andocken, mehrere gleichzeitig offen, an die Monitorwand legen.
+  Per Sprache: „Öffne AMP als Fenster“.
+- **Handy:** Große Funktionen öffnen als eigene Ansicht wie der Chat. Die untere Leiste bleibt, oben führt der Pfeil zurück,
+  die Zurück-Taste geht eine Ansicht zurück. Tippen auf **Jarvis** oder **Kacheln** legt die Ansicht ab: **Mehr** →
+  **Zuletzt offen** holt sie mit ihrem Stand zurück (auch die Monitorwand).
+- Jede Funktion merkt sich auf jedem Gerät ihren letzten Stand (Reiter, Bildlauf) und öffnet beim nächsten Mal so wieder.
+
 ## Handgesten vor der Kamera
 
 Jarvis erkennt Handgesten, wenn die Kamera des Geräts läuft (Google MediaPipe, Apache 2.0, läuft nur im Browser, es
