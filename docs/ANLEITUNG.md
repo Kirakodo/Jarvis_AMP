@@ -1619,7 +1619,21 @@ Jarvis startet bis zu **32** kleine KIs, jede in ihrer eigenen kleinen Welt (Zim
 - **Viele Fenster:** Bei vielen Simulationen werden die Fenster in der Monitorwand klein und zeigen nur Uhrzeit, Welt und Gedanke. Doppelklick auf die Welt öffnet die Simulation groß.
 - **Gehirn:** Das Ergebnis jeder Simulation lernt Jarvis als Fakt (Quelle „Simulation“), stündlich aktualisiert. Abschaltbar unter Neu → Einstellungen.
 - **Sprache (ohne Fenster):** „Starte 4 Simulationen ohne Aufgabe“, „Starte 3 Simulationen im Garten mit verschiedenen Charakteren“, „Starte 2 Simulationen mit dem Befehl: Räum auf“, „Starte 2 Simulationen in einer Welt mit Sofa, Katze und Gitarre mit Modell llama3.2:3b“, „Starte 4 Simulationen in einer gemeinsamen Welt mit Spielwerten“, „Starte 2 Simulationen von der Seite mit Größe 48“, „Starte 3 Simulationen in 3D mit Gefahren“, „Gib Simulation 2 den Befehl: Lies ein Buch“, „Wie laufen die Simulationen?“, „Werte die Simulationen aus“, „Zeig mir die Simulationen“, „Zeig mir den Zeitraffer von Simulation 1 in 3D“, „Pausiere / Beende alle Simulationen“, „Öffne den Simulationsmodus“.
-- **Werkzeuge:** Gruppe „Simulationen“ (`sim_starten`, `sim_status`, `sim_befehl`, `sim_steuern`, `sim_zeigen`, `sim_auswerten`).
+- **Alles per Sprache:** „Mach die Simulationen schneller“ / „Stell Simulation 2 auf Echtzeit“, „Mach Simulation 2 neugierig“, „Stell Simulation 3 auf Modell llama3.2:3b“, „Schalte bei Simulation 1 die Spielwerte ein“, „Nenne Simulation 2 Bob“, „Gib Simulation 2 in 2 Stunden den Befehl: Lies ein Buch“, „Starte 2 Simulationen ohne Aufgabe, nach 2 Stunden: Lies ein Buch“, „Starte 3 Simulationen: Sim 1 neugierig mit Modell llama3.2:3b, Sim 2 gemütlich mit dem Befehl Räum auf, Sim 3 kämpferisch“, „Starte 3 Simulationen mit verschiedenen Modellen qwen3.5:4b, llama3.2:3b und gemma3:1b“, „Schalte die Wärmekarte / den Laufweg aus“, „Lerne nicht mehr aus den Simulationen“, „Schick Simulation 1 ins Daten-Labor“, „Lösche alle beendeten Simulationen“ (fragt vorher).
+- **Werkzeuge:** Gruppe „Simulationen“ (`sim_starten`, `sim_status`, `sim_befehl`, `sim_steuern`, `sim_tempo`, `sim_aendern`, `sim_einstellungen`, `sim_daten`, `sim_loeschen`, `sim_zeigen`, `sim_auswerten`, `sim_welt_bauen`, `sim_welten`, `sim_welt_zeigen`, `sim_welt_verwalten`).
+
+### Welt-Designer (eigene Welten bauen)
+
+Im Fenster „Simulationen“ gibt es den Reiter **Welt-Designer**.
+
+- **Selbst bauen:** „+ Leere Welt selbst bauen“, dann Name, Welt-Art (2D von oben, 2D von der Seite, 3D mit Höhe) und Größe in Blöcken wählen.
+  - **Malen / Rechteck / Radierer:** Blöcke setzen: **Wand** und **Wasser** sind Hindernisse (die KIs gehen außen herum), **Gras, Erde, Stein, Holzboden, Sand, Weg** sind Böden. In 3D haben Wände eine **Wandhöhe**. Von der Seite tragen feste Blöcke (darauf kann man stehen), **Leitern** verbinden die Ebenen.
+  - **Ding setzen:** aus der Liste (Bett, Baum, Computer …; in 3D auch Empore, Treppe, Kletterturm) oder mit eigenem Namen. **Auswählen:** Ding antippen, ziehen verschiebt es; darunter Name, Größe, Höhe, Farbe und was die KI dort tun kann.
+  - **2D bearbeiten / 3D ansehen** (ziehen = drehen, Mausrad = Zoom), **Zurück/Vor** (Strg+Z), **Speichern**.
+- **Jarvis baut:** Links beschreiben („Bauernhof mit See und Scheune“, „Haus mit 4 Zimmern“, „Labyrinth“, „Insel mit Palmen“, „Wald mit Fluss“) und „Neu bauen lassen“. „Offene Welt ändern“ ändert die gerade offene Welt nach deiner Beschreibung. Jarvis nutzt dafür die KI; ohne KI baut er die Welt aus Stichworten.
+- **Starten:** „Simulationen hier starten“ oder im Reiter Neu bei „Welt“ (eigene Welten mit ★). Welt-Art und Größe kommen dann aus der Welt. Wasser wird für die KI zu einem See/Teich (schwimmen, trinken).
+- **Nichts geht verloren:** Jeder alte Stand bleibt im Verlauf, „Ins Archiv“ statt Löschen („Archiv zeigen“ holt sie zurück). Neue Welten lernt Jarvis ins Gehirn.
+- **Sprache:** „Bau mir eine Welt: Bauernhof mit See“, „Erstelle eine Simulationswelt von der Seite mit Leitern namens Turmbau“, „Ändere die Welt Bauernhof: füge einen Teich hinzu“, „Starte 3 Simulationen in der Welt Bauernhof mit Spielwerten“, „Welche Welten habe ich?“, „Öffne den Welt-Designer“, „Zeig mir die Welt Bauernhof“, „Kopiere / Archiviere die Welt Bauernhof“, „Hol die Welt Bauernhof zurück“.
 
 ## RE-Labor (Reverse Engineering)
 

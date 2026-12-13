@@ -21169,6 +21169,40 @@ const SIMS = (() => {
     return (L._heat = { n: L.akt.length, T, side, arr, max: arr.length ? arr[0][2] : 1 });
   }
 
+  /* ---------- Blöcke aus dem Welt-Designer (Wand, Wasser, Böden, Leiter) ---------- */
+  const BLK = { wand: "#8fb4d9", wasser: "#3fa9f5", gras: "#4caf50", erde: "#8d6e63", stein: "#9e9e9e", holz: "#b08350", sand: "#e0c068", weg: "#cfd8dc", leiter: "#b0bec5" };
+  function runs(Wd) {   // gleiche Blöcke in einer Reihe zusammenfassen (schneller zu zeichnen)
+    const bl = Wd.bloecke || [], key = (Wd._ver || 0) + ":" + bl.length + ":" + (bl.length ? bl[0].join() + bl[bl.length - 1].join() : "");
+    if (Wd._runs && Wd._runsKey === key) return Wd._runs;
+    const m = new Map(); for (const b of bl) m.set(b[0] + "," + b[1], b);
+    const out = [], done = new Set();
+    for (const b of [...bl].sort((p, q) => p[1] - q[1] || p[0] - q[0])) {
+      const k0 = b[0] + "," + b[1]; if (done.has(k0)) continue;
+      let n = 1; while (true) { const q = m.get((b[0] + n) + "," + b[1]); if (!q || q[2] !== b[2] || (q[3] || 1) !== (b[3] || 1)) break; done.add((b[0] + n) + "," + b[1]); n++; }
+      done.add(k0); out.push([b[0], b[1], n, b[2], b[3] || 1, 1]);
+    }
+    // gleiche Reihen untereinander zu Rechtecken zusammenfassen (weniger Kanten, ruhigeres Bild)
+    const at = new Map(out.map(r => [r[0] + "," + r[1] + "," + r[2] + "," + r[3] + "," + r[4], r])), gone = new Set();
+    for (const r of out) { if (gone.has(r)) continue; let q; while ((q = at.get(r[0] + "," + (r[1] + r[5]) + "," + r[2] + "," + r[3] + "," + r[4])) && !gone.has(q)) { gone.add(q); r[5]++; } }
+    const merged = out.filter(r => !gone.has(r));
+    Object.defineProperty(Wd, "_runs", { value: merged, writable: true, enumerable: false, configurable: true });
+    Object.defineProperty(Wd, "_runsKey", { value: key, writable: true, enumerable: false, configurable: true });
+    return merged;
+  }
+  function blocks2d(ctx, Wd, X, Y, k, side, editor) {
+    const R = runs(Wd); if (!R.length) return;
+    const t = performance.now() / 900;
+    for (const [x, y, n, typ, , m] of R) {
+      if (typ === "leiter" && side && !editor) continue;
+      const c = BLK[typ] || "#888", px = X(x), w = n * k, hh = m * k, py = side ? Y(y + m) : Y(y);
+      if (typ === "wand") { ctx.fillStyle = hex(c, "55"); ctx.fillRect(px, py, w, hh); ctx.shadowColor = c; ctx.shadowBlur = 6; ctx.strokeStyle = hex(c, "cc"); ctx.lineWidth = 1; ctx.strokeRect(px + .5, py + .5, w - 1, hh - 1); ctx.shadowBlur = 0; }
+      else if (typ === "wasser") { ctx.fillStyle = hex(c, "44"); ctx.fillRect(px, py, w, hh); if (k > 5) { ctx.strokeStyle = hex(c, "88"); ctx.lineWidth = 1; ctx.beginPath(); for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { const yy = py + j * k + k * (.5 + .18 * Math.sin(t + x + i + y + j)); ctx.moveTo(px + i * k + k * .2, yy); ctx.lineTo(px + i * k + k * .8, yy); } ctx.stroke(); } }
+      else if (typ === "leiter") { ctx.strokeStyle = hex(c, "cc"); ctx.lineWidth = 1.2; ctx.beginPath(); for (let i = 0; i < n; i++) { const xx = px + i * k; ctx.moveTo(xx + k * .2, py); ctx.lineTo(xx + k * .2, py + hh); ctx.moveTo(xx + k * .8, py); ctx.lineTo(xx + k * .8, py + hh); for (let j = 0; j < m; j++) { ctx.moveTo(xx + k * .2, py + j * k + k * .5); ctx.lineTo(xx + k * .8, py + j * k + k * .5); } } ctx.stroke(); }
+      else if (side) { ctx.fillStyle = hex(c, "40"); ctx.fillRect(px, py, w, hh); ctx.strokeStyle = hex(c, "88"); ctx.lineWidth = .8; ctx.strokeRect(px + .5, py + .5, w - 1, hh - 1); }
+      else { ctx.fillStyle = hex(c, "24"); ctx.fillRect(px, py, w, hh); }
+    }
+  }
+
   /* ---------- 2D (Hologramm): von oben oder von der Seite, mit Wärmekarte und Laufweg ---------- */
   function draw2d(cv, L, st, o) {
     const S0 = setup(cv); if (!S0 || !L.welt) return; const { ctx, cw, ch } = S0;
@@ -21177,12 +21211,13 @@ const SIMS = (() => {
     const X = x => ox + x * k, Y = side ? z => oy + (HH - z) * k : y => oy + y * k;
     const PP = p => { p = P3(p); return [X(p[0]), side ? Y(p[2]) : Y(p[1])]; };
     holoBg(ctx, cw, ch);
-    const step = k >= 9 ? 1 : k >= 4.5 ? 2 : k >= 2.2 ? 4 : 8;
-    ctx.strokeStyle = "rgba(0,200,255,.08)"; ctx.lineWidth = 1; ctx.beginPath();
+    const step = o.editor && k >= 5 ? 1 : k >= 9 ? 1 : k >= 4.5 ? 2 : k >= 2.2 ? 4 : 8;
+    ctx.strokeStyle = o.editor ? "rgba(0,200,255,.13)" : "rgba(0,200,255,.08)"; ctx.lineWidth = 1; ctx.beginPath();
     for (let x = 0; x <= WW; x += step) { ctx.moveTo(X(x), oy); ctx.lineTo(X(x), oy + HH * k); }
     for (let y = 0; y <= HH; y += step) { ctx.moveTo(ox, oy + y * k); ctx.lineTo(ox + WW * k, oy + y * k); }
     ctx.stroke();
     ctx.shadowColor = "#00d0ff"; ctx.shadowBlur = 10; ctx.strokeStyle = "#33d6ff"; ctx.lineWidth = 1.6; ctx.strokeRect(ox, oy, WW * k, HH * k); ctx.shadowBlur = 0;
+    blocks2d(ctx, Wd, X, Y, k, side, o.editor);
     // Wärmekarte (abschaltbar)
     if (o.waerme !== false && L.akt.length) {
       const H = heat(L, st.T, side);
@@ -21195,6 +21230,7 @@ const SIMS = (() => {
     if (!side) {
       for (const d of [...Wd.dinge].sort((a, b) => (a.z || 0) - (b.z || 0))) {
         const on = e && e.objekt === d.id, x = X(d.x), y = Y(d.y), w = d.b * k, h = d.t * k;
+        if (d.virtuell) { label(d.n, x + w / 2 - 12, y + h / 2, d.farbe); continue; }
         ctx.shadowColor = d.farbe; ctx.shadowBlur = on ? 18 : 10; ctx.strokeStyle = on ? "#fff" : d.farbe; ctx.lineWidth = on ? 2 : 1.4; ctx.fillStyle = hex(d.farbe, on ? "44" : "1f");
         ctx.beginPath();
         if (d.b === 1 && d.t === 1) ctx.arc(x + k / 2, y + k / 2, k * .42, 0, 7); else ctx.roundRect(x + 1.5, y + 1.5, w - 3, h - 3, Math.min(4, k * .25));
@@ -21208,6 +21244,7 @@ const SIMS = (() => {
       ctx.shadowColor = "#33d6ff"; ctx.shadowBlur = 10; ctx.fillStyle = "rgba(51,214,255,.18)"; ctx.fillRect(ox, Y(0), WW * k, Math.max(2, k * .5)); ctx.shadowBlur = 0;
       for (const d of Wd.dinge) {
         const on = e && e.objekt === d.id, x = X(d.x), w = d.b * k;
+        if (d.virtuell) { label(d.n, x + 2, Y((d.z || 0) + 1) - 2, d.farbe); continue; }
         if (d.leiter) { const y0 = Y(d.z), y1 = Y(d.z + d.hoehe); ctx.strokeStyle = hex(d.farbe, on ? "ff" : "bb"); ctx.lineWidth = 1.2; ctx.beginPath();
           ctx.moveTo(x + k * .15, y0); ctx.lineTo(x + k * .15, y1); ctx.moveTo(x + k * .85, y0); ctx.lineTo(x + k * .85, y1);
           for (let z = d.z + .5; z < d.z + d.hoehe; z += 1) { ctx.moveTo(x + k * .15, Y(z)); ctx.lineTo(x + k * .85, Y(z)); } ctx.stroke(); continue; }
@@ -21240,9 +21277,9 @@ const SIMS = (() => {
     for (const m of others(L)) { const s2 = stateAt(m.L, st.T); if (!m.L.akt.length && !m.L.start) continue; const top = fig(s2.pos, m.col, Math.max(4, k * .32), !!s2.tot);
       ctx.font = "600 9.5px ui-monospace, monospace"; ctx.fillStyle = m.col; ctx.textBaseline = "bottom"; const t = (m.name || "").toUpperCase(), tw = ctx.measureText(t).width; ctx.fillText(t, top[0] - tw / 2, top[1] - 4); }
     const kat = (KAT[(e || {}).kat] || KAT.warten)[0], rr = Math.max(5, k * .42);
-    if (st.walk && e && !side) { const [a, b] = PP(e.pos), [px, py] = PP(st.pos); ctx.setLineDash([3, 4]); ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(a, b); ctx.stroke(); ctx.setLineDash([]); }
-    const head = fig(st.pos, kat, rr, !!st.tot);
-    if (o.bubble !== false && e && e.gedanke && !st.walk && !st.tot) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
+    if (st.walk && e && !side && !o.nofig) { const [a, b] = PP(e.pos), [px, py] = PP(st.pos); ctx.setLineDash([3, 4]); ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(a, b); ctx.stroke(); ctx.setLineDash([]); }
+    const head = o.nofig ? [0, 0] : fig(st.pos, kat, rr, !!st.tot);
+    if (!o.nofig && o.bubble !== false && e && e.gedanke && !st.walk && !st.tot) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
     if (!small) { const t = `${WW} × ${HH} · ${side ? "VON DER SEITE" : Wd.art === "raum" ? "3D-WELT VON OBEN" : "VON OBEN"}`; ctx.font = "600 10px ui-monospace, monospace"; ctx.fillStyle = "#5fe1ff";
       if (ox > ctx.measureText(t).width + 16) { ctx.textBaseline = "top"; ctx.fillText(t, 8, 8); } else if (ch - oy - HH * k > 14) { ctx.textBaseline = "bottom"; ctx.fillText(t, ox, ch - 2); } }
     scan(ctx, cw, ch);
@@ -21251,6 +21288,7 @@ const SIMS = (() => {
 
   /* ---------- 3D (Hologramm): durchsichtig, leuchtende Kanten, drehbar und zoombar ---------- */
   function parts3d(d) {
+    if (d.virtuell) return [];
     const { x, y, b, t } = d, z0 = d.z || 0, h = Math.max(.08, d.hoehe || .5), c = d.farbe, id = (d.id + " " + d.n).toLowerCase(), B = (x, y, z, b, t, h) => ({ x, y, z, b, t, h, c }), P = [];
     if (d.treppe) { for (let i = 0; i < Math.round(d.t); i++) P.push(B(x, y + i, z0, b, 1, h * (d.t - i) / d.t)); return P; }
     if (d.leiter) { P.push(B(x + .1, y + .4, z0, .12, .2, h), B(x + .78, y + .4, z0, .12, .2, h)); return P; }
@@ -21266,7 +21304,7 @@ const SIMS = (() => {
     const S0 = setup(cv); if (!S0 || !L.welt) return; const { ctx, cw, ch } = S0;
     const Wd = L.welt, side = Wd.art === "seite", WX = Wd.w, WY = side ? (Wd.tief || 4) : Wd.h, small = cw < 360;
     const HZ = Wd.art === "raum" ? (Wd.hoch || Wd.w) : side ? Wd.h : 2.5;
-    const top = Math.max(2.5, ...Wd.dinge.map(d => (d.z || 0) + (d.hoehe || 0))) + 2.2;     // für den Maßstab: was wirklich drin steht
+    const top = Math.max(2.5, ...Wd.dinge.map(d => (d.z || 0) + (d.hoehe || 0)), ...(Wd.bloecke || []).map(b => side ? b[1] + 1 : b[2] === "wand" && Wd.art === "raum" ? (b[3] || 1) : 0)) + 2.2;     // für den Maßstab: was wirklich drin steht
     const a = o.rot || 0, ca = Math.cos(a), sa = Math.sin(a), Z = o.zoom || 1;
     // Maßstab so, dass alles, was drin steht (Boden bis zum höchsten Ding), ins Bild passt
     const raw = (x, y, z) => { const cx = x - WX / 2, cy = y - WY / 2, rx = cx * ca - cy * sa, ry = cx * sa + cy * ca; return [(rx - ry) * .866, (rx + ry) * .5 - z]; };
@@ -21293,9 +21331,20 @@ const SIMS = (() => {
     const faces = p => { const { x, y, z, b, t, h } = p, x1 = x + b, y1 = y + t, z1 = z + h; return [[[x, y, z1], [x1, y, z1], [x1, y1, z1], [x, y1, z1]], [[x, y, z], [x1, y, z], [x1, y, z1], [x, y, z1]], [[x, y1, z], [x, y1, z1], [x1, y1, z1], [x1, y1, z]], [[x, y, z], [x, y, z1], [x, y1, z1], [x, y1, z]], [[x1, y, z], [x1, y1, z], [x1, y1, z1], [x1, y, z1]]]; };
     const e = st.e, items = [];
     for (const d of Wd.dinge) for (const p of parts3d(d)) items.push({ ...p, on: e && e.objekt === d.id, d });
+    // Blöcke aus dem Welt-Designer: Böden/Wasser flach, Wände (und von der Seite alle festen Blöcke) als Kästen
+    const flat = (x, y, b, t, z, col, a) => { const q = [[x, y], [x + b, y], [x + b, y + t], [x, y + t]].map(v => P(v[0], v[1], z)); ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = hex(col, a); ctx.fill(); };
+    const BD = { n: "", plattform: false };
+    for (const [x, y, n, typ, hh, m] of runs(Wd)) {
+      const c = BLK[typ] || "#888";
+      if (side) { if (typ === "leiter") { if (o.editor) items.push({ x, y: WY / 2 - .1, z: y, b: n, t: .2, h: m, c, d: BD }); continue; }
+        items.push({ x, y: 0, z: y, b: n, t: WY, h: m, c, d: BD, glas: typ === "wasser" }); continue; }
+      if (typ === "wand") items.push({ x, y, z: 0, b: n, t: m, h: Wd.art === "raum" ? hh : 1.2, c, d: BD });
+      else if (typ === "wasser") flat(x, y, n, m, .03, c, "55");
+      else flat(x, y, n, m, 0, c, "22");
+    }
     const figs = [];
     for (const m of others(L)) { if (!m.L.akt.length && !m.L.start) continue; const s2 = stateAt(m.L, st.T); figs.push({ fig: 1, p: s2.pos, col: m.col, name: m.name, dead: !!s2.tot }); }
-    figs.push({ fig: 1, self: 1, p: st.pos, col: (KAT[(e || {}).kat] || KAT.warten)[0], dead: !!st.tot });
+    if (!o.nofig) figs.push({ fig: 1, self: 1, p: st.pos, col: (KAT[(e || {}).kat] || KAT.warten)[0], dead: !!st.tot });
     for (const f of figs) items.push({ ...f, x: f.p[0], y: f.p[1], z: f.p[2] });
     const key = p => p.fig || p.sph ? P(p.x, p.y, p.z)[2] + .3 : P(p.x + p.b / 2, p.y + p.t / 2, p.z)[2] + p.z * .12;
     items.sort((u, v) => key(u) - key(v));
@@ -21320,12 +21369,12 @@ const SIMS = (() => {
         const q = f.map(v => P(...v)); let s = 0; for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4]; s += p[0] * n[1] - n[0] * p[1]; }
         if (Math.sign(s) !== up) continue;
         ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
-        ctx.fillStyle = hex(it.c, it.on ? "40" : it.d.plattform ? "26" : "1c"); ctx.fill();
+        ctx.fillStyle = hex(it.c, it.on ? "40" : it.glas ? "30" : it.d.plattform ? "26" : "1c"); ctx.fill();
         ctx.shadowColor = it.c; ctx.shadowBlur = it.on ? 14 : 7; ctx.strokeStyle = it.on ? "#ffffff" : hex(it.c, "dd"); ctx.lineWidth = it.on ? 1.6 : 1.05; ctx.stroke(); ctx.shadowBlur = 0;
       }
     }
     // Beschriftung mit Linie
-    if (k > 5 && !small) for (const d of Wd.dinge) { if (d.leiter || d.treppe || (d.b * d.t < 2 && k < 9)) continue;
+    if (k > 5 && !small) for (const d of Wd.dinge) { if (d.leiter || d.treppe || (d.b * d.t < 2 && k < 9) || (d.virtuell && side)) continue;
       const p = P(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + (d.hoehe || 0)), q = [p[0] + 16, p[1] - 20];
       line(p, q, hex(d.farbe, "aa"), .8); line(q, [q[0] + 7, q[1]], hex(d.farbe, "aa"), .8);
       ctx.font = "600 9.5px ui-monospace, monospace"; ctx.fillStyle = d.farbe; ctx.textBaseline = "middle"; ctx.fillText(d.n.toUpperCase(), q[0] + 10, q[1]); }
@@ -21458,11 +21507,12 @@ const SIMS = (() => {
     seg();
   }
   SHOW.addType("sim", win, "i-think");
+  const simAnz = () => { try { return JSON.parse(localStorage.getItem("jarvis_sim_anzeige") || "{}") || {}; } catch { return {}; } };
   function openWin(sid, extra = {}, opt = {}) {
     const c = ((S.d || {}).sims || []).find(s => s.id === sid);
     const ex = extra.wall ? null : SHOW.list().find(o => o.data.type === "sim" && o.data.sid === sid && !o.data.wall);
     if (ex) { const dd = { ...ex.data, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined && v !== "")) }, g = ex.el.getBoundingClientRect(); SHOW.close(ex.id, true); return SHOW.open(dd, { g: { x: g.left, y: g.top, w: g.width, h: g.height }, dock: "" }); }
-    const d = { type: "sim", sid, title: c ? c.name : "Simulation", ansicht: "2d", speed: 60 };
+    const d = { type: "sim", sid, title: c ? c.name : "Simulation", ansicht: "2d", speed: 60, ...simAnz() };
     for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") d[k] = v;
     return SHOW.open(d, opt);
   }
@@ -21507,15 +21557,17 @@ const SIMS = (() => {
     S.d = await get();
     S.tab = o.tab || (running().length && !o.neu ? "laeuft" : "neu");
     if (o.versuch) S.ausw = o.versuch;
+    if (S.tab === "welten" || o.welt) { await wdLoadList(); if (o.welt && !(WD.dirty && WD.W && WD.W.id === o.welt)) await wdOpen(o.welt); }
     show();
-    S.timer = setInterval(async () => { if ($("#sim-dlg").hidden || document.hidden || S.tab === "neu") return; S.d = await get(); show(); }, 3000);
+    S.timer = setInterval(async () => { if ($("#sim-dlg").hidden || document.hidden || S.tab === "neu" || S.tab === "welten") return; S.d = await get(); show(); }, 3000);
   }
   function show(t) {
     if (t) S.tab = t;
     const n = running().length;
     $("#sim-sub").textContent = n ? ` · ${n} ${n === 1 ? "läuft" : "laufen"}` : "";
-    $("#sim-tabs").innerHTML = [["neu", "Neu"], ["laeuft", `Läuft (${n})`], ["auswertung", "Auswertung"]].map(([k, v]) => `<button data-act="sim-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${v}</button>`).join("");
-    ({ neu: rNeu, laeuft: rLaeuft, auswertung: rAusw }[S.tab] || rNeu)($("#sim-body"));
+    $("#sim-tabs").innerHTML = [["neu", "Neu"], ["laeuft", `Läuft (${n})`], ["auswertung", "Auswertung"], ["welten", "Welt-Designer"]].map(([k, v]) => `<button data-act="sim-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${v}</button>`).join("");
+    if (S.tab === "welten" && !WD.meta) { wdLoadList().then(() => S.tab === "welten" && show()); }
+    ({ neu: rNeu, laeuft: rLaeuft, auswertung: rAusw, welten: rWelten }[S.tab] || rNeu)($("#sim-body"));
   }
   const CHAR = () => Object.keys((S.d || {}).charaktere || { neutral: 1 });
   const fromCommon = i => { const f = S.form, ch = CHAR();
@@ -21523,10 +21575,11 @@ const SIMS = (() => {
       gefuehle: f.gefuehle === "haelfte" ? (i % 2 === 0 ? "an" : "aus") : f.gefuehle, charakter: f.charakter === "gemischt" ? ch[i % ch.length] : f.charakter }; };
   /* Felder einer Simulation (oben: für alle; unten: je Simulation einzeln) */
   function fields(o, at, einzeln) {
-    const D = S.d || {};
+    const D = S.d || {}, ew = (D.eigene_welten || {})[o.welt], lock = ew ? ` disabled title="kommt aus deiner Welt im Welt-Designer"` : "";
+    if (ew) { o.art = ew.art; o.groesse = ew.w; }
     return `<label>Welt<select ${at("welt")}>${opts(D.welten || {}, o.welt)}</select></label>
-      <label>Welt-Art<select ${at("art")}>${opts(D.arten || { oben: "2D von oben", seite: "2D von der Seite", raum: "3D mit Höhe" }, o.art || "oben")}</select></label>
-      <label title="${(o.art || "oben") === "raum" ? "Breite = Tiefe = Höhe" : "Breite = Tiefe (von der Seite: Breite = Höhe)"}">Größe in Blöcken<input type="number" min="12" max="128" step="1" ${at("groesse")} value="${E(o.groesse || 32)}"></label>
+      <label>Welt-Art<select ${at("art")}${lock}>${opts(D.arten || { oben: "2D von oben", seite: "2D von der Seite", raum: "3D mit Höhe" }, o.art || "oben")}</select></label>
+      <label title="${(o.art || "oben") === "raum" ? "Breite = Tiefe = Höhe" : "Breite = Tiefe (von der Seite: Breite = Höhe)"}">Größe in Blöcken<input type="number" min="12" max="128" step="1" ${at("groesse")} value="${E(o.groesse || 32)}"${lock}></label>
       <label>Spielwerte<select ${at("spiel")}>${opts({ aus: "Aus", an: "Hunger, Leben, Verteidigung", gefahren: "Dazu Gefahren (Tier, Feuer, Unwetter)" }, o.spiel || "aus")}</select></label>
       <label class="sim-wide">Was ist in der Welt? <small>(du sagst es, Jarvis stellt es auf)</small><input type="text" ${at("dinge")} value="${E(o.dinge || "")}" placeholder="${o.welt === "leer" ? "z. B. Bett, Hund, Fernseher, Gitarre" : "optional zusätzlich, z. B. Hund, Gitarre"}"></label>
       <label>Gehirn der KI<select ${at("gehirn")}>${opts({ ki: "Sprachmodell (echte KI)", regeln: "Regel-KI (ohne Modell)" }, o.gehirn)}</select></label>
@@ -21674,9 +21727,201 @@ const SIMS = (() => {
     box.innerHTML = ss.slice(0, 5).map(s => `<div class="site-row" data-act="simt-win" data-id="${s.id}"><span class="dot ${s.status === "laeuft" ? "ok" : ""}"></span><span>${E(s.name)}<small>${E(s.figur.text)}</small></span><small>${E(s.uhr)}</small></div>`).join("")
       + (ss.length > 5 ? `<div class="hint" style="font-size:11.5px;margin-top:4px">+ ${ss.length - 5} weitere</div>` : "");
   }
-  /* Antwort vom Server (Sprache/Werkzeug): {wand, ids, versuch, ansicht, zeitraffer, auswertung, fenster} */
+  /* ---------- Welt-Designer: eigene Welten mit Blöcken (Wand, Wasser, Böden, Leiter) und Dingen, oder von Jarvis bauen lassen ---------- */
+  const WD = { list: [], meta: null, W: null, bm: null, sel: null, tool: "pinsel", typ: "wand", hgt: 3, view: "2d", rot: .6, zoom: 1, undo: [], redo: [], dirty: false,
+    pal: "", palName: "", archiv: false, busy: false, drag: null, hover: null, desc: "", bart: "oben", bgr: 32 };
+  const wget = async (u) => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch { return { fehler: "Server nicht erreichbar." }; } };
+  const wpost = async b => { try { return await (await jpost("/j/sim/welten", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  async function wdLoadList() { const j = await wget("/j/sim/welten" + (WD.archiv ? "?archiv=1" : "")); if (!j.fehler) { WD.list = j.welten || []; WD.meta = j; } }
+  function wdSet(W, keepUndo) {
+    WD.W = W; WD.bm = new Map((W.bloecke || []).map(b => [b[0] + "," + b[1], b])); WD.sel = null; WD.dirty = false;
+    W.dinge = (W.dinge || []).filter(d => !d.virtuell && !d._auto); if (!keepUndo) { WD.undo = []; WD.redo = []; }
+  }
+  async function wdOpen(id) {
+    if (id === "neu" || !id) { wdSet({ id: "", name: "Neue Welt", art: "oben", w: 32, h: 32, boden: "#2b3542", bloecke: [], dinge: [] }); return; }
+    const W = await wget("/j/sim/welten/" + encodeURIComponent(id)); if (W.fehler) { toast(W.fehler, "err"); return; } wdSet(W);
+  }
+  const wdSnap = () => JSON.stringify({ b: WD.W.bloecke, d: WD.W.dinge, n: WD.W.name, a: WD.W.art, w: WD.W.w });
+  function wdPush() { WD.undo.push(wdSnap()); if (WD.undo.length > 60) WD.undo.shift(); WD.redo = []; WD.dirty = true; }
+  function wdRestore(snap) { const o = JSON.parse(snap), W = WD.W; W.bloecke = o.b; W.dinge = o.d; W.name = o.n; W.art = o.a; W.w = W.h = o.w; WD.bm = new Map(W.bloecke.map(b => [b[0] + "," + b[1], b])); WD.sel = null; WD.dirty = true; W._ver = (W._ver || 0) + 1; }
+  function wdSync() { WD.W.bloecke = [...WD.bm.values()]; WD.W._ver = (WD.W._ver || 0) + 1; }
+  const wdSide = () => WD.W && WD.W.art === "seite";
+  function wdGeo(cv) { const W = WD.W, cw = cv.clientWidth, ch = cv.clientHeight, k = Math.min((cw - 16) / W.w, (ch - 16) / W.w), ox = (cw - W.w * k) / 2, oy = (ch - W.w * k) / 2; return { k, ox, oy }; }
+  function wdCell(cv, ev) { const r = cv.getBoundingClientRect(), { k, ox, oy } = wdGeo(cv), px = ev.clientX - r.left, py = ev.clientY - r.top, n = WD.W.w;
+    const x = Math.floor((px - ox) / k), y = wdSide() ? Math.floor(n - (py - oy) / k) : Math.floor((py - oy) / k); return { x, y, ok: x >= 0 && y >= 0 && x < n && y < n }; }
+  function wdHit(x, y) { const side = wdSide(); return [...WD.W.dinge].reverse().find(d => side ? (x >= d.x && x < d.x + d.b && y >= (d.z || 0) && y < (d.z || 0) + Math.max(1, d.hoehe)) : (x >= d.x && x < d.x + d.b && y >= d.y && y < d.y + d.t)); }
+  function wdPaint(x, y, typ) {
+    const n = WD.W.w; if (x < 0 || y < 0 || x >= n || y >= n) return;
+    const k = x + "," + y; if (!typ) { WD.bm.delete(k); return; }
+    WD.bm.set(k, [x, y, typ, typ === "wand" && WD.W.art === "raum" ? Math.max(1, Math.min(n, +WD.hgt || 3)) : 1]);
+  }
+  function wdNewDing(x, y) {
+    const M = WD.meta || {}, side = wdSide();
+    let t = null; if (WD.pal.startsWith("sp:")) t = { ...(M.spezial || {})[WD.pal.slice(3)] }; else if (WD.pal.startsWith("v:")) t = { ...(M.vorlagen || [])[+WD.pal.slice(2)] };
+    const name = (WD.palName || "").trim() || (t && t.n) || "Ding";
+    const d = { id: "", n: name, b: (t && t.b) || 2, t: (t && t.t) || 2, hoehe: (t && t.hoehe) || 1, farbe: (t && t.farbe) || "#4fc3f7", akt: (t && t.akt) || ["benutzen", "anschauen"] };
+    for (const f of ["plattform", "treppe", "turm"]) if (t && t[f]) d[f] = true;
+    if (side) Object.assign(d, { x: Math.min(x, WD.W.w - d.b), y: 1, t: 2, z: y, hoehe: Math.max(1, Math.round(d.hoehe * 2)) });
+    else Object.assign(d, { x: Math.min(x, WD.W.w - d.b), y: Math.min(y, WD.W.w - d.t), z: 0 });
+    d.id = (name.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 18) || "ding") + "_" + Math.random().toString(16).slice(2, 6);
+    WD.W.dinge.push(d); WD.sel = d.id;
+  }
+  function wdDraw() {
+    const cv = $("#swd-cv"); if (!cv || !WD.W) return; const W = WD.W;
+    W.h = W.w; if (W.art === "raum") W.hoch = W.w; if (W.art === "seite") W.tief = 4;
+    const L = { welt: W, akt: [], note: [], mit: [], all: [] }, st = { e: WD.sel ? { objekt: WD.sel } : null, pos: [-50, -50, 0], T: 0 };
+    if (WD.view === "3d") { draw3d(cv, L, st, { nofig: true, bubble: false, rot: WD.rotSet ? WD.rot : W.art === "seite" ? 0 : .6, zoom: WD.zoom, editor: true }); return; }
+    draw2d(cv, L, st, { nofig: true, bubble: false, waerme: false, weg: false, editor: true });
+    const S0 = cv.getContext("2d"), { k, ox, oy } = wdGeo(cv), n = W.w, side = wdSide();
+    const RX = x => ox + x * k, RY = y => side ? oy + (n - y - 1) * k : oy + y * k;
+    if (WD.drag && WD.drag.rect) { const a = WD.drag.a, b = WD.drag.b, x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      S0.strokeStyle = "#fff"; S0.setLineDash([4, 3]); S0.lineWidth = 1.5; S0.strokeRect(RX(x0), side ? RY(y1) : RY(y0), (x1 - x0 + 1) * k, (y1 - y0 + 1) * k); S0.setLineDash([]); }
+    if (WD.hover && WD.hover.ok && !WD.drag) { S0.strokeStyle = "rgba(255,255,255,.7)"; S0.lineWidth = 1; S0.strokeRect(RX(WD.hover.x) + .5, RY(WD.hover.y) + .5, k - 1, k - 1); }
+    const d = WD.sel && W.dinge.find(x => x.id === WD.sel);
+    if (d) { S0.strokeStyle = "#fff"; S0.setLineDash([5, 3]); S0.lineWidth = 1.6; if (side) S0.strokeRect(RX(d.x) - 2, RY((d.z || 0) + Math.max(1, d.hoehe) - 1) - 2, d.b * k + 4, Math.max(1, d.hoehe) * k + 4); else S0.strokeRect(RX(d.x) - 2, RY(d.y) - 2, d.b * k + 4, d.t * k + 4); S0.setLineDash([]); }
+  }
+  let wdRaf = 0; const wdRedraw = () => { if (!wdRaf) wdRaf = requestAnimationFrame(() => { wdRaf = 0; wdDraw(); }); };
+  function wdProps() {
+    const box = $("#swd-props"); if (!box || !WD.W) return; const d = WD.sel && WD.W.dinge.find(x => x.id === WD.sel), side = wdSide(), M = WD.meta || {};
+    if (!d) { box.innerHTML = `<span class="hint">${WD.tool === "ding" ? "Tippe in die Welt, um das Ding hinzustellen." : WD.tool === "wahl" ? "Tippe ein Ding an, um es zu bearbeiten. Ziehen verschiebt es." : "Malen: tippen oder ziehen. Rechteck: ziehen. Mit „Ding setzen“ stellst du Dinge hin."}</span>`; return; }
+    const ak = M.aktionen || {};
+    box.innerHTML = `<div class="swd-pgrid"><label>Name<input data-wp="n" value="${E(d.n)}"></label>
+      <label>Breite<input type="number" min="1" max="${WD.W.w}" data-wp="b" value="${d.b}"></label>
+      ${side ? "" : `<label>Tiefe<input type="number" min="1" max="${WD.W.w}" data-wp="t" value="${d.t}"></label>`}
+      <label>Höhe<input type="number" min="0.1" step="0.1" max="${WD.W.w}" data-wp="hoehe" value="${d.hoehe}"></label>
+      ${WD.W.art === "raum" ? `<label title="steht auf einer Empore o. Ä.">Über dem Boden<input type="number" min="0" step="0.5" max="${WD.W.w}" data-wp="z" value="${d.z || 0}"></label>` : ""}
+      <label>Farbe<input type="color" data-wp="farbe" value="${E(d.farbe || "#4fc3f7")}"></label></div>
+      <div class="swd-akt"><small>Was die KI hier tun kann:</small>${Object.entries(ak).map(([k, v]) => `<button data-wa="${k}" class="${(d.akt || []).includes(k) ? "on" : ""}" title="${E(v)}">${E(k)}</button>`).join("")}</div>
+      <div class="swd-row"><button class="small-btn" data-wact="ding-weg">Ding entfernen</button><button class="small-btn" data-wact="ding-kopie">Ding kopieren</button></div>`;
+  }
+  function wdInfo() { const i = $("#swd-dirty"); if (i) i.textContent = WD.dirty ? "● nicht gespeichert" : WD.W && WD.W.id ? "gespeichert" : ""; }
+  function rWelten(B) {
+    const M = WD.meta || {}, W = WD.W, A = M.arten || { oben: "2D von oben", seite: "2D von der Seite", raum: "3D mit Höhe" };
+    const list = WD.list.map(w => `<button class="swd-item ${W && W.id === w.id ? "on" : ""}" data-wact="open" data-id="${w.id}"><b>${E(w.name)}</b><small>${E(w.art_n)} · ${w.w} Blöcke · ${w.dinge} Dinge${w.quelle ? " · " + E(w.quelle) : ""}</small></button>`).join("")
+      || `<span class="hint">${WD.archiv ? "Archiv ist leer." : "Noch keine eigenen Welten."}</span>`;
+    const typs = Object.entries(M.bloecke || {}).filter(([k]) => k !== "leiter" || (W && W.art === "seite"));
+    const pal = [...(M.vorlagen || []).map((v, i) => [`v:${i}`, v.n]), ...(W && W.art === "raum" ? Object.entries(M.spezial || {}).map(([k, v]) => [`sp:${k}`, "★ " + v.n]) : [])];
+    B.innerHTML = `<div class="swd">
+      <aside class="swd-side">
+        <div class="swd-build"><b>Jarvis baut eine Welt</b>
+          <textarea data-wd="desc" rows="3" placeholder="z. B. Bauernhof mit See und Scheune, Haus mit 4 Zimmern, Labyrinth, Insel mit Palmen …">${E(WD.desc)}</textarea>
+          <div class="swd-row"><select data-wd="bart">${opts(A, WD.bart)}</select><input type="number" min="12" max="128" data-wd="bgr" value="${WD.bgr}" title="Größe in Blöcken"></div>
+          <div class="swd-row"><button class="small-btn go" data-wact="bauen" ${WD.busy ? "disabled" : ""}>${WD.busy ? "Jarvis baut …" : "Neu bauen lassen"}</button>${W && W.id ? `<button class="small-btn" data-wact="aendern" ${WD.busy ? "disabled" : ""} title="Die offene Welt nach deiner Beschreibung ändern">Offene Welt ändern</button>` : ""}</div>
+        </div>
+        <button class="small-btn" data-wact="neu">+ Leere Welt selbst bauen</button>
+        <div class="swd-list">${list}</div>
+        <label class="chk"><input type="checkbox" data-wd="archiv" ${WD.archiv ? "checked" : ""}> Archiv zeigen</label>
+      </aside>
+      <section class="swd-main">${!W ? `<div class="hint swd-empty">Wähle links eine Welt, bau eine leere selbst oder lass Jarvis eine bauen. Du kannst auch sagen: „Bau mir eine Welt: Bauernhof mit See“.</div>` : `
+        <div class="swd-head"><input class="swd-name" data-wd="name" value="${E(W.name)}" aria-label="Name der Welt">
+          <select data-wd="art" title="Welt-Art">${opts(A, W.art)}</select>
+          <label class="swd-sz" title="${W.art === "raum" ? "Breite = Tiefe = Höhe" : "Breite = Tiefe"}">Größe<input type="number" min="12" max="128" data-wd="w" value="${W.w}"></label>
+          <span class="dx-seg swd-seg"><button data-wv="2d" class="${WD.view === "2d" ? "on" : ""}">2D bearbeiten</button><button data-wv="3d" class="${WD.view === "3d" ? "on" : ""}">3D ansehen</button></span>
+          <span id="swd-dirty" class="swd-dirty"></span>
+        </div>
+        <div class="swd-head swd-acts"><button class="small-btn" data-wact="undo" title="Rückgängig (Strg+Z)">↶ Zurück</button><button class="small-btn" data-wact="redo">↷ Vor</button>
+          <button class="small-btn go" data-wact="save">Speichern</button><button class="small-btn" data-wact="start" ${W.id ? "" : "disabled title='Erst speichern'"}>Simulationen hier starten</button>
+          <button class="small-btn" data-wact="kopie" ${W.id ? "" : "disabled"}>Kopie</button><button class="small-btn" data-wact="archiv" ${W.id ? "" : "disabled"}>${W.archiv ? "Aus dem Archiv holen" : "Ins Archiv"}</button></div>
+        <div class="swd-tools" ${WD.view === "3d" ? "hidden" : ""}>
+          <span class="sim-chips">${[["pinsel", "✎ Malen"], ["rechteck", "▭ Rechteck"], ["radierer", "⌫ Radierer"], ["ding", "＋ Ding setzen"], ["wahl", "↖ Auswählen"]].map(([k, v]) => `<button data-wt="${k}" class="${WD.tool === k ? "on" : ""}">${v}</button>`).join("")}</span>
+          ${WD.tool === "ding" ? `<span class="swd-row"><select data-wd="pal"><option value="">Eigenes Ding …</option>${pal.map(([k, v]) => `<option value="${k}" ${WD.pal === k ? "selected" : ""}>${E(v)}</option>`).join("")}</select><input data-wd="palName" value="${E(WD.palName)}" placeholder="Name, z. B. Kühlschrank"></span>`
+            : WD.tool === "wahl" ? "" : `<span class="swd-blk">${typs.map(([k, v]) => `<button data-wb="${k}" class="${WD.typ === k ? "on" : ""}" title="${E(v.n)}${v.hindernis ? " (Hindernis)" : ""}"><i style="--c:${v.farbe}"></i>${E(v.n)}</button>`).join("")}</span>
+            ${W.art === "raum" ? `<label class="swd-sz">Wandhöhe<input type="number" min="1" max="${W.w}" data-wd="hgt" value="${WD.hgt}"></label>` : ""}`}
+        </div>
+        <div class="swd-cvbox"><canvas id="swd-cv"></canvas><span class="swd-tip">${WD.view === "3d" ? "Ziehen = drehen · Mausrad = Zoom" : wdSide() ? "Von der Seite: unten ist der Boden. Feste Blöcke tragen, Leitern verbinden Ebenen." : "Von oben. Wand und Wasser sind Hindernisse, Böden nur Farbe."}</span></div>
+        <div id="swd-props" class="swd-props"></div>`}
+      </section></div>`;
+    wdProps(); wdInfo(); wdRedraw();
+  }
+  async function wdAct(a, b) {
+    const W = WD.W;
+    if (a === "open") { if (WD.dirty && !(await jConfirm("Änderungen an der offenen Welt verwerfen?", { title: "Welt-Designer", ok: "Verwerfen" }))) return; await wdOpen(b.dataset.id); return show(); }
+    if (a === "neu") { if (WD.dirty && !(await jConfirm("Änderungen an der offenen Welt verwerfen?", { title: "Welt-Designer", ok: "Verwerfen" }))) return; await wdOpen("neu"); return show(); }
+    if (a === "bauen" || a === "aendern") {
+      if (!WD.desc.trim()) { toast("Beschreib kurz, wie die Welt aussehen soll.", "err"); return; }
+      WD.busy = true; show(); sfx && sfx("tap");
+      const j = await wpost({ aktion: "bauen", beschreibung: WD.desc, art: WD.bart, groesse: WD.bgr, basis: a === "aendern" && W ? W.id : "" });
+      WD.busy = false; if (res(j)) { wdSet(j.welt); WD.desc = ""; await wdLoadList(); } return show();
+    }
+    if (!W) return;
+    if (a === "undo" && WD.undo.length) { WD.redo.push(wdSnap()); wdRestore(WD.undo.pop()); return show(); }
+    if (a === "redo" && WD.redo.length) { WD.undo.push(wdSnap()); wdRestore(WD.redo.pop()); return show(); }
+    if (a === "save") { wdSync(); const j = await wpost({ aktion: "speichern", welt: W }); if (res(j)) { wdSet(j.welt, true); await wdLoadList(); } return show(); }
+    if (a === "kopie") { const j = await wpost({ aktion: "kopie", id: W.id }); if (res(j)) { wdSet(j.welt); await wdLoadList(); } return show(); }
+    if (a === "archiv") { const j = await wpost({ aktion: "archiv", id: W.id, an: !W.archiv }); if (res(j)) { WD.W = null; await wdLoadList(); } return show(); }
+    if (a === "start") { if (WD.dirty) { await wdAct("save"); } if (!S.form) S.form = DEF(); S.d = await get(); Object.assign(S.form, { welt: "w:" + W.id, art: W.art, groesse: W.w }); return show("neu"); }
+    if (a === "ding-weg") { wdPush(); W.dinge = W.dinge.filter(d => d.id !== WD.sel); WD.sel = null; wdProps(); wdInfo(); return wdRedraw(); }
+    if (a === "ding-kopie") { const d = W.dinge.find(x => x.id === WD.sel); if (!d) return; wdPush(); const c = { ...d, akt: [...(d.akt || [])], id: d.id.replace(/_[0-9a-f]{4}$/, "") + "_" + Math.random().toString(16).slice(2, 6), x: Math.min(W.w - d.b, d.x + 1) }; W.dinge.push(c); WD.sel = c.id; wdProps(); wdInfo(); return wdRedraw(); }
+  }
+  // Bedienung im Designer (eigene Handler, damit sie nicht mit dem Formular „Neu“ kollidieren)
+  document.addEventListener("click", e => {
+    if (!e.target.closest || !e.target.closest("#sim-dlg .swd")) return;
+    const b = e.target.closest("[data-wact],[data-wt],[data-wb],[data-wv],[data-wa]"); if (!b) return; e.preventDefault();
+    if (b.dataset.wact) return wdAct(b.dataset.wact, b);
+    if (b.dataset.wt) { WD.tool = b.dataset.wt; if (WD.tool !== "wahl" && WD.tool !== "ding") WD.sel = null; return show(); }
+    if (b.dataset.wb) { WD.typ = b.dataset.wb; if (WD.tool === "radierer" || WD.tool === "ding" || WD.tool === "wahl") WD.tool = "pinsel"; return show(); }
+    if (b.dataset.wv) { WD.view = b.dataset.wv; return show(); }
+    if (b.dataset.wa) { const d = WD.W.dinge.find(x => x.id === WD.sel); if (!d) return; wdPush(); d.akt = d.akt || []; const i = d.akt.indexOf(b.dataset.wa); if (i >= 0) d.akt.splice(i, 1); else d.akt.push(b.dataset.wa); b.classList.toggle("on", i < 0); wdInfo(); }
+  });
+  document.addEventListener("input", e => {
+    const el = e.target; if (!el.closest || !el.closest("#sim-dlg .swd")) return; const W = WD.W;
+    if (el.dataset.wd) { const k = el.dataset.wd;
+      if (["desc", "bart", "bgr", "pal", "palName", "hgt"].includes(k)) { WD[k] = el.type === "number" ? +el.value : el.value; if (k === "pal") { const M = WD.meta || {}; WD.palName = ""; show(); } return; }
+      if (k === "archiv") { WD.archiv = el.checked; WD.W = null; wdLoadList().then(show); return; }
+      if (!W) return;
+      if (k === "name") { if (!WD._nameEdit) { wdPush(); WD._nameEdit = true; } W.name = el.value; WD.dirty = true; return wdInfo(); }
+      if (k === "art") { wdPush(); W.art = el.value; W.dinge.forEach(d => { if (W.art === "seite") { d.y = 1; d.t = 2; } }); W._ver = (W._ver || 0) + 1; return show(); }
+      if (k === "w") { const n = Math.max(12, Math.min(128, +el.value || 32)); if (n === W.w) return; wdPush(); W.w = W.h = n; for (const [kk, b] of [...WD.bm]) if (b[0] >= n || b[1] >= n) WD.bm.delete(kk); wdSync(); W.dinge.forEach(d => { d.x = Math.min(d.x, n - d.b); d.y = Math.min(d.y, n - d.t); }); return wdRedraw(); }
+    }
+    if (el.dataset.wp) { const d = W && W.dinge.find(x => x.id === WD.sel); if (!d) return; if (!WD._propEdit) { wdPush(); WD._propEdit = true; setTimeout(() => WD._propEdit = false, 1200); }
+      const k = el.dataset.wp; d[k] = el.type === "number" ? Math.max(0, +el.value || 0) : el.value; if (k === "b") d.b = Math.max(1, Math.min(W.w - d.x, Math.round(d.b))); if (k === "t") d.t = Math.max(1, Math.min(W.w - d.y, Math.round(d.t))); wdInfo(); wdRedraw(); }
+  });
+  document.addEventListener("change", e => { if (e.target.dataset && e.target.dataset.wd === "name") WD._nameEdit = false; });
+  document.addEventListener("pointerdown", e => {
+    const cv = e.target.closest && e.target.closest("#swd-cv"); if (!cv || !WD.W) return; e.preventDefault(); cv.setPointerCapture(e.pointerId);
+    if (WD.view === "3d") { if (!WD.rotSet) { WD.rot = WD.W.art === "seite" ? 0 : .6; WD.rotSet = true; } WD.drag = { rot: 1, x: e.clientX, r0: WD.rot }; return; }
+    const c = wdCell(cv, e); if (!c.ok) return;
+    if (WD.tool === "pinsel" || WD.tool === "radierer") { wdPush(); wdPaint(c.x, c.y, WD.tool === "radierer" ? null : WD.typ); wdSync(); WD.drag = { paint: 1, last: c }; }
+    else if (WD.tool === "rechteck") { WD.drag = { rect: 1, a: c, b: c }; }
+    else if (WD.tool === "ding") { wdPush(); wdNewDing(c.x, c.y); WD.tool = "wahl"; show(); return; }
+    else if (WD.tool === "wahl") { const d = wdHit(c.x, c.y); WD.sel = d ? d.id : null; if (d) { wdPush(); WD.drag = { move: 1, d, dx: c.x - d.x, dy: c.y - (wdSide() ? (d.z || 0) : d.y) }; } wdProps(); }
+    wdInfo(); wdRedraw();
+  });
+  document.addEventListener("pointermove", e => {
+    const cv = $("#swd-cv"); if (!cv || !WD.W || (e.target !== cv && !WD.drag)) return;
+    if (WD.view === "3d") { if (WD.drag && WD.drag.rot) { WD.rot = WD.drag.r0 + (e.clientX - WD.drag.x) / 120; wdRedraw(); } return; }
+    const c = wdCell(cv, e); WD.hover = c;
+    const D = WD.drag;
+    if (D && D.paint && c.ok) { const a = D.last, n = Math.max(Math.abs(c.x - a.x), Math.abs(c.y - a.y)); for (let i = 1; i <= n; i++) wdPaint(Math.round(a.x + (c.x - a.x) * i / n), Math.round(a.y + (c.y - a.y) * i / n), WD.tool === "radierer" ? null : WD.typ); D.last = c; wdSync(); }
+    if (D && D.rect) D.b = { x: Math.max(0, Math.min(WD.W.w - 1, c.x)), y: Math.max(0, Math.min(WD.W.w - 1, c.y)) };
+    if (D && D.move) { const d = D.d, n = WD.W.w; d.x = Math.max(0, Math.min(n - d.b, c.x - D.dx)); if (wdSide()) d.z = Math.max(0, Math.min(n - 1, c.y - D.dy)); else d.y = Math.max(0, Math.min(n - d.t, c.y - D.dy)); }
+    wdRedraw();
+  });
+  document.addEventListener("pointerup", () => {
+    const D = WD.drag; if (!D) return; WD.drag = null;
+    if (D.rect) { wdPush(); const x0 = Math.min(D.a.x, D.b.x), x1 = Math.max(D.a.x, D.b.x), y0 = Math.min(D.a.y, D.b.y), y1 = Math.max(D.a.y, D.b.y); for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) wdPaint(x, y, WD.typ); wdSync(); }
+    if (D.move) wdProps();
+    wdInfo(); wdRedraw();
+  });
+  document.addEventListener("wheel", e => { if (!e.target.closest || !e.target.closest("#swd-cv") || WD.view !== "3d") return; e.preventDefault(); WD.zoom = Math.max(.4, Math.min(4, WD.zoom * (e.deltaY < 0 ? 1.12 : .89))); wdRedraw(); }, { passive: false });
+  document.addEventListener("keydown", e => {
+    if (!WD.W || !$("#swd-cv") || $("#sim-dlg").hidden || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); wdAct(e.shiftKey ? "redo" : "undo"); }
+    if ((e.key === "Delete" || e.key === "Backspace") && WD.sel) { e.preventDefault(); wdAct("ding-weg"); }
+  });
+  window.addEventListener("resize", () => { if ($("#swd-cv")) wdRedraw(); });
+
+  /* Antwort vom Server (Sprache/Werkzeug): {wand, ids, versuch, ansicht, zeitraffer, auswertung, fenster, welt} */
   async function voice(c) {
     c = c || {};
+    if (c.anzeige) {   // „Schalte die Wärmekarte aus“: gilt für offene Sim-Fenster und als Standard für neue
+      const def = { ...simAnz(), ...c.anzeige }; try { localStorage.setItem("jarvis_sim_anzeige", JSON.stringify(def)); } catch { }
+      SHOW.list().filter(o => o.data.type === "sim").forEach(o => { Object.assign(o.data, c.anzeige); o.el.querySelectorAll("[data-t]").forEach(b => b.classList.toggle("on", o.data[b.dataset.t] !== false));
+        if (c.anzeige.ansicht) { const bb = o.el.querySelector(`.smw-seg[data-g="ansicht"] button[data-v="${c.anzeige.ansicht}"]`); if (bb) bb.click(); } });
+      SHOW.save(); return;
+    }
+    if (c.neu_laden) { SHOW.list().filter(o => o.data.type === "sim").forEach(o => fetch(`/j/sim/${o.data.sid}`).then(r => r.json()).then(j => { if (j.fehler) SHOW.close(o.id, true); }).catch(() => { })); if ($("#sim-dlg")) { S.d = await get(); show(); } return; }
+    if (c.welt) return open(true, { tab: "welten", welt: c.welt });
     if (c.fenster) return open(true, { neu: true, tab: "neu" });
     if (c.auswertung) return open(true, { tab: "auswertung", versuch: c.versuch || "" });
     S.d = await get();
@@ -21740,6 +21985,40 @@ try { renderSheet(); } catch {}
   .smw-cmd button { background: transparent; border: 1px solid var(--line-strong); border-radius: 7px; color: var(--accent); padding: 4px 12px; font-size: 12.5px; cursor: pointer; }
   @container (max-width: 380px) { .smw-meta, .smw-vals { display: none; } }
   #sim-dlg { width: min(1180px, 98vw); }
+  #sim-dlg .swd { display: grid; grid-template-columns: 250px 1fr; gap: 14px; min-height: 0; }
+  #sim-dlg .swd-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  #sim-dlg .swd-build { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: rgba(var(--acc-rgb), .04); }
+  #sim-dlg .swd-build b { font-size: 12.5px; color: var(--accent); letter-spacing: .04em; }
+  #sim-dlg .swd textarea, #sim-dlg .swd input:not([type=checkbox]):not([type=color]), #sim-dlg .swd select { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 6px 8px; font: inherit; font-size: 12.5px; min-width: 0; }
+  #sim-dlg .swd textarea { resize: vertical; }
+  #sim-dlg .swd-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; } #sim-dlg .swd-row > * { flex: 1 1 auto; }
+  #sim-dlg .swd-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; }
+  #sim-dlg .swd-item { text-align: left; border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 9px; padding: 7px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+  #sim-dlg .swd-item small { color: var(--muted); font-size: 11.5px; } #sim-dlg .swd-item.on { border-color: var(--accent); background: rgba(var(--acc-rgb), .1); }
+  #sim-dlg .swd-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  #sim-dlg .swd-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #sim-dlg .swd-name { flex: 1 1 180px; font-weight: 600 !important; }
+  #sim-dlg .swd-sz { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); } #sim-dlg .swd-sz input { width: 64px; }
+  #sim-dlg .swd-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  #sim-dlg .swd-dirty { font-size: 11.5px; color: var(--muted); margin-left: auto; }
+  #sim-dlg .swd-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } #sim-dlg .swd-tools[hidden] { display: none; }
+  #sim-dlg .swd-blk { display: flex; flex-wrap: wrap; gap: 4px; }
+  #sim-dlg .swd-blk button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+  #sim-dlg .swd-blk button i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); box-shadow: 0 0 6px var(--c); }
+  #sim-dlg .swd-blk button.on { color: var(--text); border-color: var(--accent); background: rgba(var(--acc-rgb), .12); }
+  #sim-dlg .swd-cvbox { position: relative; height: min(62vh, 640px); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #03070d; }
+  #sim-dlg #swd-cv { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+  #sim-dlg .swd-head input, #sim-dlg .swd-head select { width: auto !important; }
+  #sim-dlg .swd-tip { position: absolute; right: 8px; bottom: 6px; text-align: right; max-width: 60%; font: 11px var(--mono); color: rgba(150,220,255,.7); pointer-events: none; }
+  #sim-dlg .swd-empty { padding: 40px 10px; text-align: center; }
+  #sim-dlg .swd-props { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  #sim-dlg .swd-pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px 10px; }
+  #sim-dlg .swd-pgrid label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  #sim-dlg .swd-pgrid input[type=color] { width: 100%; height: 30px; background: transparent; border: 1px solid var(--line); border-radius: 7px; }
+  #sim-dlg .swd-akt { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; align-items: center; } #sim-dlg .swd-akt small { color: var(--muted); margin-right: 4px; }
+  #sim-dlg .swd-akt button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 2px 8px; font-size: 11.5px; cursor: pointer; }
+  #sim-dlg .swd-akt button.on { color: var(--accent); border-color: var(--accent); background: rgba(var(--acc-rgb), .12); }
+  @media (max-width: 760px) { #sim-dlg .swd { grid-template-columns: 1fr; } #sim-dlg .swd-list { max-height: 26vh; } #sim-dlg .swd-cvbox { height: auto; aspect-ratio: 1; } #sim-dlg .swd-tip { display: none; } }
   #sim-dlg .sim-chips { display: flex; flex-wrap: wrap; gap: 6px; }
   #sim-dlg .sim-chips button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; cursor: pointer; }
   #sim-dlg .sim-chips button.on { color: var(--accent); border-color: var(--accent); background: rgba(var(--acc-rgb), .12); }
