@@ -1577,6 +1577,23 @@ Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Mesht
 - **Werkzeuge:** Gruppe „WLAN-Sensor (RuView)“ (`raum_status`, `raum_vitalwerte`, `raum_sensor_zeigen`, `raum_sensor_server`, `raum_aufnahme`, `raum_knoten_einrichten` (kritisch), `raum_knoten_liste`, `raum_sensor_einrichten`).
 - **Endpunkte:** `/j/ruview` (GET Raumbild + Server-Stand, POST `aktion=start|stop|update|test|aufnahme_start|aufnahme_stop|auto|knoten_pruefen|knoten_einrichten|knoten_vergessen`).
 
+## Daten-Labor (sammeln, Pandas, Tableau, Gephi)
+
+Jarvis sammelt Daten und analysiert sie mit dem PyData-Stack (Pandas, NumPy, SciPy, NetworkX) auf dem Server. Tableau und Gephi sind eigene Desktop-Programme: Jarvis baut ihre Kernfunktionen im Fenster nach und exportiert Dateien, die beide direkt öffnen.
+
+- **Fenster:** Menü → Werkzeuge → „Daten-Labor“, oder Kachel „Daten-Labor“. Reiter Datensätze, Tabelle, Analyse, Diagramm, Netz, Sammeln, Export.
+- **Sammeln:** Datei (CSV/TSV mit deutschem Zahlenformat, Excel, JSON/JSONL, Parquet, GEXF/GraphML), Link (CSV/JSON/Excel), eingefügte Tabelle (auch Markdown), Home-Assistant-Verlauf, Jarvis selbst (Gedächtnis, Werkzeug-Protokoll, WLAN-Sensor), von Hand. **Sammler** holen Daten im Hintergrund (Link oder HA-Entitäten, Abstand in Minuten, anhängen oder ersetzen). Jarvis erkennt Zahlen, Datum und Ja/Nein selbst.
+- **Tabelle (Pandas-Bausteine):** Filter, Gruppieren, Zeitraster (Stunde bis Jahr), Sortieren, Erste N, Kreuztabelle (Pivot), Datumsteil, Rechnen, Doppelte/Leere weg. Spaltenkopf antippen sortiert. Ergebnis als neuen Datensatz speichern.
+- **Analyse:** „Frag deine Daten“ (die KI wählt nur Bausteine, Pandas rechnet; ohne KI: Auffälligkeiten), Auffälligkeiten (Lücken, Trends, Zusammenhänge, Ausreißer), Steckbrief je Spalte (wie `describe()`), Korrelations-Matrix.
+- **Diagramm (wie Tableau):** Spalten auf X, Y und Farbe ziehen (oder antippen/auswählen), Rechnung wählen. Balken, Linie, Fläche, Punkte (mit Trendlinie und R²), Verteilung, Heatmap, Kennzahl. Ansichten speichern, Dashboard aus allen Ansichten, PNG/SVG.
+- **Netz (wie Gephi):** Von/Nach-Spalte (jede Zeile eine Verbindung) oder „verbinden, wenn sie dasselbe teilen“. Knoten, Kanten, Dichte, Gruppen (Louvain, Modularität), PageRank, Grad, Betweenness, Kräfte-Layout zum Zoomen und Antippen.
+- **Export:** Tableau `.hyper` (braucht `tableauhyperapi`, nur x86-Server), Excel (Daten, Steckbrief, Auffälligkeiten), CSV, CSV für deutsches Excel, JSON, Parquet, Gephi `.gexf` (mit Layout, Farben je Gruppe, Größe nach PageRank), GraphML, Gephi-Tabellen (knoten.csv/kanten.csv), Jupyter-Notebook mit Pandas-Code, ZIP-Paket. Optional nur das Analyse-Ergebnis. In der Handy-App öffnet der Download im Browser über einen Link, der 15 Minuten gilt.
+- **Sprache (ohne Fenster):** „Analysiere Ausgaben: wofür gebe ich am meisten aus?“, „Analysiere Gewicht pro Monat“, „Exportiere Ausgaben für Tableau / für Gephi / als Notebook“, „Trag 80,5 in den Datensatz Gewicht ein“, „Sammle jede Stunde sensor.strom_verbrauch in Strom“, „Welche Datensätze habe ich?“, „Öffne das Daten-Labor“.
+- **Gehirn:** jeder Datensatz (Spalten, Quelle, Auffälligkeiten) und jede beantwortete Frage wird als Fakt gelernt (abschaltbar: Einstellungen → Verbindungen → Daten-Labor).
+- **Werkzeuge:** Gruppe „Daten-Labor“ (`daten_liste`, `daten_analysieren`, `daten_zeigen`, `daten_eintragen`, `daten_sammeln`, `daten_export`).
+- **Ablage:** `data/datenlabor/<id>/` (data.pkl + meta.json). Pakete kommen mit dem AMP-Update (`pandas numpy openpyxl pyarrow networkx scipy`, optional `tableauhyperapi`).
+- **Endpunkte:** `/j/daten` (GET Liste, POST `aktion=quelle|neu_leer|zeilen|profil|diagramm|netz|frage|ansicht_speichern|ansicht_loeschen|als_neu|umbenennen|loeschen|zeile|sammler|sammeln_jetzt|link`), `/j/daten/upload`, `/j/daten/{id}/export?fmt=…`, `/j/daten/dl/{token}`.
+
 ## Root-Server per SSH
 
 Eigene Server direkt in Jarvis (nicht über AMP): Fenster **Root-Server** (Funktionen → Root-Server).

@@ -1856,6 +1856,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
   <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8.5 8.5a3 3 0 0 1-2 .9L5 20l.6-4.5a3 3 0 0 1 .9-2z"/><path d="m12 6 6 6"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M6.5 17v-5M11 17V7M15.5 17v-7M20 17V4"/></symbol>
 </svg>
 
 <header>
@@ -2289,6 +2290,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <section class="panel" data-panel="rootsrv">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-net"/></svg>Root-Server</span><button class="small-btn" data-act="rst-refresh" title="Jetzt prüfen"><svg class="i"><use href="#i-refresh"/></svg></button></div>
     <div class="panel-body"><div class="row-list" id="rst-list"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
+<template id="tpl-daten">
+  <section class="panel" data-panel="daten">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="dxt-open"><svg class="i"><use href="#i-chart"/></svg>Daten-Labor</span><button class="small-btn" data-act="dxt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="dxt-box"><span class="hint">Lade…</span></div></div>
   </section>
 </template>
 
@@ -3231,6 +3239,17 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Per Sprache: „Ist jemand zuhause?“, „Wie viele Leute sind im Raum?“, „Wann war zuletzt jemand da?“, „Puls laut WLAN-Sensor“, „Öffne den WLAN-Sensor“.</li></ol></details>
     </div>
 
+    <h3>Daten-Labor (Daten sammeln, Pandas, Tableau, Gephi)</h3>
+    <div class="conn-sec">
+      <div class="row"><label>Datensätze und Erkenntnisse ins Gehirn</label><input type="checkbox" class="switch" data-f="dx_learn" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" type="button" data-toast="aus" onclick="DXL.open(true)">Fenster Daten-Labor</button><span class="st"></span></div>
+      <details><summary>Was kann das Daten-Labor?</summary><ol>
+        <li>Sammeln: Datei (CSV, Excel, JSON, Parquet), Link, eingefügte Tabelle, Home-Assistant-Verlauf, Jarvis selbst. Sammler holen Daten regelmäßig im Hintergrund.</li>
+        <li>Analysieren mit Pandas: Filter, Gruppieren, Zeitraster, Kreuztabelle, Steckbrief, Zusammenhänge. Oder einfach fragen, die KI wählt die Rechenschritte.</li>
+        <li>Diagramme wie in Tableau (Spalten auf X, Y, Farbe ziehen), Netze wie in Gephi (Grad, PageRank, Gruppen).</li>
+        <li>Export: Tableau (.hyper), Gephi (.gexf, .graphml, Tabellen), Excel, CSV, Parquet, JSON, Jupyter-Notebook.</li></ol></details>
+    </div>
+
     <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -3584,6 +3603,7 @@ const PANELS = {
   rootsrv: { name: "Root-Server", hide: true },
   esp:     { name: "ESP-Geräte", hide: true },
   ruview:  { name: "WLAN-Sensor (RuView)", hide: true },
+  daten:   { name: "Daten-Labor", hide: true },
 };
 const DEFAULT_LAYOUT = {
   left: ["system", "weather", "camera"],
@@ -8832,6 +8852,7 @@ function showAnswer(j) {
   if (j.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(j.rootsrv);
   if (j.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(j.espdev);
   if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview);
+  if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
@@ -12475,6 +12496,7 @@ const ASSIST = {
     if (c.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(c.rootsrv);
     if (c.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(c.espdev);
     if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview);
+    if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
@@ -13986,6 +14008,7 @@ const ZOOM = (() => {
     rootsrv: [["Root-Server", "act:rootsrv-open-win"]],
     esp: [["Geräte-Fenster", "act:espdev-open-win"]],
     ruview: [["WLAN-Sensor-Fenster", "act:ruview-open-win"], ["RuView-Verbindung", "conn", "RuView"]],
+    daten: [["Daten-Labor öffnen", "act:daten-open-win"], ["Einstellungen", "conn", "Daten-Labor"]],
     github: [["GitHub-Zugang", "conn", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
     suggest: [["Gedächtnis und Lernen", "conn", "Gedächtnis und Lernen"]],
@@ -14116,7 +14139,8 @@ const ZOOM = (() => {
     github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"],
     amp: ["amp", "amp-instanzen", "amp instanzen", "instanzen", "gameserver"], rootsrv: ["root-server", "root server", "rootserver", "meine server"],
     esp: ["esp-geräte", "esp geräte", "esp", "thinkkira", "tasmota", "wled"],
-    ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"] };
+    ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"],
+    daten: ["daten-labor", "datenlabor", "daten", "datenanalyse", "datensätze"] };
   function find(low) {
     const c = [];
     for (const id of Object.keys(PANELS)) {
@@ -15685,9 +15709,9 @@ try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= AMP-Steuerung (Fenster) ================= */
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) { width: min(1180px, 97vw); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .dlg-body { overflow-x: hidden; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-sp { margin-left: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) { width: min(1180px, 97vw); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .dlg-body { overflow-x: hidden; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-sp { margin-left: auto; }
   #amp-dlg .am-ibar { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; margin: 0 0 12px; padding: 2px; max-height: 236px; overflow-y: auto; scrollbar-width: thin; }
   #amp-dlg .am-ic { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: left; padding: 8px 11px 8px 13px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--line); background: rgba(var(--acc-rgb), .035); color: var(--text); font: 500 12.5px var(--mono); overflow: hidden; transition: border-color .15s, background .15s; }
@@ -15719,31 +15743,31 @@ try { renderSheet(); } catch {}
     #amp-dlg .am-ibar::-webkit-scrollbar { display: none; }
     #amp-dlg .am-ic { flex: none; width: 164px; scroll-snap-align: start; }
   }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .drawer-head .icon-btn { flex: none; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .mid { color: #e5c07b; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-btns .small-btn { font-size: 12.5px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con .er { color: var(--warn); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-list { max-height: 56vh; overflow: auto; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-it .lnk:hover { color: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .drawer-head .icon-btn { flex: none; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .mid { color: #e5c07b; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-btns .small-btn { font-size: 12.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con .er { color: var(--warn); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-list { max-height: 56vh; overflow: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it .lnk:hover { color: var(--accent); }
   #amp-dlg .am-lvl { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
   #amp-dlg .am-lvl button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
   #amp-dlg .am-lvl button:last-child { border-right: none; }
@@ -15751,17 +15775,17 @@ try { renderSheet(); } catch {}
   #amp-dlg .am-lvl button.on.l-keine { background: rgba(255, 255, 255, .05); box-shadow: 0 0 0 1px var(--line) inset; }
   #amp-dlg .am-lvl button:disabled { opacity: .5; cursor: wait; }
   #amp-dlg details.am-exp > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-set select { width: 170px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .hint { color: var(--muted); font-size: 12px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-set select { width: 170px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .hint { color: var(--muted); font-size: 12px; }
   @media (max-width: 760px) {
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-con { height: 52vh; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg) .am-set select { width: 100%; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con { height: 52vh; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-set select { width: 100%; }
   }
 </style>
 <script>
@@ -17512,6 +17536,595 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "ruview", n: "WLAN-Se
   #rv-dlg .rv-strip i.on { background: var(--accent); } #rv-dlg .rv-strip i.off { background: rgba(255,255,255,.16); }
   #rv-dlg .rv-ax { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 3px; }
   #rv-dlg code { font: 11.5px var(--mono); overflow-wrap: anywhere; }`; document.head.append(st); }
+try { renderSheet(); } catch {}
+
+/* ================= Daten-Labor: sammeln, Pandas-Analyse, Diagramme wie Tableau, Netze wie Gephi, Export ================= */
+const DXL = (() => {
+  const S = { d: null, id: "", tab: "daten", ops: [], rows: null, prof: null, spec: { typ: "balken", x: "", y: "", fn: "summe", farbe: "" }, chart: null,
+    netz: null, nspec: { quelle: "", ziel: "", gewicht: "", modus: "kanten", gerichtet: false }, nsize: "pr", ask: null, busy: false, dash: false, neu: "datei" };
+  const E = s => escapeHtml(String(s ?? ""));
+  const PAL = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];   // geprüft für dunklen Grund (CVD-sicher in fester Reihenfolge)
+  const TABS = [["daten", "Datensätze"], ["tabelle", "Tabelle"], ["analyse", "Analyse"], ["diagramm", "Diagramm"], ["netz", "Netz"], ["sammeln", "Sammeln"], ["export", "Export"]];
+  const FN = [["summe", "Summe"], ["mittel", "Mittelwert"], ["median", "Median"], ["anzahl", "Anzahl"], ["min", "Minimum"], ["max", "Maximum"], ["eindeutig", "Verschiedene"], ["std", "Streuung"]];
+  const TYP = [["balken", "▮ Balken"], ["linie", "⟋ Linie"], ["flaeche", "◢ Fläche"], ["punkte", "⁘ Punkte"], ["histogramm", "▥ Verteilung"], ["heatmap", "▦ Heatmap"], ["kpi", "# Kennzahl"]];
+  const get = async () => { try { return await (await fetch("/j/daten", { cache: "no-store" })).json(); } catch { return { datensaetze: [], fehler: "Server nicht erreichbar." }; } };
+  const post = async b => { try { return await (await jpost("/j/daten", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const cur = () => ((S.d || {}).datensaetze || []).find(x => x.id === S.id) || null;
+  const cols = () => (cur() || {}).spalten || [];
+  const kind = c => ((cur() || {}).arten || {})[c] || "text";
+  const opts = (list, sel, leer) => (leer != null ? `<option value="">${E(leer)}</option>` : "") + list.map(c => { const [v, n] = Array.isArray(c) ? c : [c, c]; return `<option value="${E(v)}"${v === sel ? " selected" : ""}>${E(n)}</option>`; }).join("");
+  const num = v => v == null ? "–" : typeof v === "number" ? v.toLocaleString("de-DE", { maximumFractionDigits: Math.abs(v) < 10 ? 3 : 1 }) : E(v);
+  const ago = t => { if (!t) return "nie"; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
+  function ensure() {
+    if ($("#dx-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "dx-bg"; bg.hidden = true; bg.dataset.act = "dx-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "dx-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Daten-Labor");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-chart"/></svg>Daten-Labor<span class="esp-sub" id="dx-sub"></span></h2><span class="am-sp" id="dx-head-st"></span>
+        <button class="icon-btn" data-act="dx-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="dx-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="dx-tabs"></div><div id="dx-body"></div></div><div id="dx-tip" hidden></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#dx-dlg").hidden = $("#dx-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false);
+    $("#dx-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get();
+    if (o.id && o.id !== S.id) pick(o.id);
+    if (!S.id && S.d.datensaetze && S.d.datensaetze.length) pick(S.d.datensaetze[0].id);
+    const t = String(o.tab || "").toLowerCase();
+    if (t && TABS.some(x => x[0] === t)) S.tab = t;
+    else if (!o.tab && !S.id) S.tab = "daten";
+    if (o.ergebnis) { S.ask = { frage: o.frage || "", ...o.ergebnis }; S.tab = "analyse"; }
+    show();
+    if (o.download && o.download.url) download(o.download.fmt, o.download.url);
+  }
+  function pick(id) {
+    if (S.id === id) return;
+    S.id = id; S.ops = []; S.rows = null; S.prof = null; S.chart = null; S.netz = null; S.ask = null;
+    const c = cur() || {}, cs = c.spalten || [], ar = c.arten || {};
+    const dim = cs.find(x => ar[x] === "datum") || cs.find(x => ar[x] === "text") || cs[0] || "", mea = cs.find(x => ar[x] === "zahl") || "";
+    S.spec = { typ: ar[dim] === "datum" ? "linie" : "balken", x: dim, y: mea, fn: mea ? "summe" : "anzahl", farbe: "" };
+    const tx = cs.filter(x => ar[x] === "text");
+    S.nspec = { quelle: (c.netz || {}).quelle || tx[0] || "", ziel: (c.netz || {}).ziel || tx[1] || "", gewicht: (c.netz || {}).gewicht || "", modus: (c.netz || {}).modus || "kanten", gerichtet: !!(c.netz || {}).gerichtet };
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    const c = cur();
+    $("#dx-sub").textContent = c ? ` · ${c.name}` : "";
+    $("#dx-head-st").innerHTML = S.d && S.d.pandas === false ? '<span class="dv-pill bad">Pandas fehlt (AMP-Update)</span>'
+      : c ? `<span class="dv-pill ok">${num(c.zeilen)} Zeilen · ${(c.spalten || []).length} Spalten</span>${c.sammler && c.sammler.an ? ' <span class="dv-pill ok">sammelt</span>' : ""}` : "";
+    $("#dx-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="dx-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}"${k !== "daten" && !c ? " disabled" : ""}>${n}</button>`).join("");
+    const B = $("#dx-body");
+    if (!c && S.tab !== "daten") S.tab = "daten";
+    ({ daten: rDaten, tabelle: rTabelle, analyse: rAnalyse, diagramm: rDiagramm, netz: rNetz, sammeln: rSammeln, export: rExport }[S.tab] || rDaten)(B);
+  }
+
+  /* ---------- Datensätze + neue Daten ---------- */
+  function rDaten(B) {
+    const ds = (S.d || {}).datensaetze || [];
+    const st = (S.d || {}).stack || {};
+    const neu = { datei: "Datei", url: "Link", text: "Einfügen", ha: "Home Assistant", jarvis: "Aus Jarvis", leer: "Von Hand" };
+    const form = {
+      datei: `<div class="dx-drop" id="dx-drop"><b>Datei hierher ziehen</b><span class="hint">CSV, Excel, JSON, Parquet, GEXF/GraphML · bis 200 MB</span>
+        <label class="small-btn go">Datei wählen<input type="file" id="dx-file" hidden accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods,.json,.jsonl,.ndjson,.parquet,.gexf,.graphml"></label></div>`,
+      url: `<div class="am-row"><input type="text" id="dx-url" placeholder="https://… (CSV, JSON oder Excel)"></div>
+        <div class="am-row"><label><input type="checkbox" id="dx-url-s"> regelmäßig sammeln, alle</label><input type="text" id="dx-url-m" value="60" style="flex:0 0 70px"> Minuten
+        <label><input type="checkbox" id="dx-url-r"> jedes Mal ersetzen statt anhängen</label></div>`,
+      text: `<textarea id="dx-text" class="am-ed" style="min-height:140px" placeholder="Tabelle einfügen (aus Excel, einer Webseite, einem Chat …). Trennzeichen erkennt Jarvis selbst."></textarea>`,
+      ha: `<div class="am-row"><input type="text" id="dx-ha" placeholder="sensor.wohnzimmer_temperatur, sensor.strom_verbrauch"></div>
+        <div class="am-row"><span>Verlauf der letzten</span><input type="text" id="dx-ha-h" value="168" style="flex:0 0 70px"><span>Stunden</span>
+        <label><input type="checkbox" id="dx-ha-s"> danach weiter sammeln, alle</label><input type="text" id="dx-ha-m" value="15" style="flex:0 0 60px"> Min.</div>`,
+      jarvis: `<div class="am-row"><select id="dx-jv">${opts([["gedaechtnis", "Gedächtnis (alles, was Jarvis gelernt hat)"], ["werkzeuge", "Werkzeug-Protokoll (was Jarvis getan hat)"], ["raum", "WLAN-Sensor: Anwesenheit (24 h)"]], "gedaechtnis")}</select></div>`,
+      leer: `<div class="am-row"><input type="text" id="dx-cols" placeholder="Spalten, z. B. gewicht, puls, notiz"></div><div class="hint">Die Spalte „zeit“ kommt automatisch dazu. Danach per Sprache: „Trag 80,5 in den Datensatz Gewicht ein“.</div>`,
+    }[S.neu];
+    B.innerHTML = `<div class="am-card"><h4>Neue Daten sammeln</h4>
+        <div class="am-lvl dx-seg">${Object.entries(neu).map(([k, n]) => `<button data-act="dx-neu" data-k="${k}" class="${k === S.neu ? "on" : ""}">${n}</button>`).join("")}</div>
+        <div style="margin-top:8px">${form}</div>
+        <div class="am-row"><input type="text" id="dx-name" placeholder="Name (optional)" maxlength="80">${S.neu !== "datei" ? '<button class="small-btn go" data-act="dx-add">Laden</button>' : ""}</div></div>
+      <div class="am-card"><h4>Deine Datensätze</h4>${ds.length ? `<div class="dx-list">${ds.map(m => `<div class="dx-ds${m.id === S.id ? " on" : ""}" data-act="dx-pick" data-id="${E(m.id)}">
+          <b>${E(m.name)}</b><small>${num(m.zeilen)} Zeilen · ${(m.spalten || []).length} Spalten · ${ago(m.updated)}</small>
+          <small class="hint">${E(m.quelle || "")}${m.sammler ? ` · <span class="${m.sammler.an ? "ok" : "mid"}">${m.sammler.an ? "sammelt " + E(m.sammler.text) : "Sammler pausiert"}</span>` : ""}</small>
+          <span class="dx-ds-b"><button class="small-btn" data-act="dx-open" data-id="${E(m.id)}" data-tab="tabelle">Tabelle</button><button class="small-btn" data-act="dx-open" data-id="${E(m.id)}" data-tab="diagramm">Diagramm</button>
+          <button class="small-btn" data-act="dx-ren" data-id="${E(m.id)}" title="Umbenennen">✎</button><button class="small-btn warn" data-act="dx-del" data-id="${E(m.id)}" title="Löschen">✕</button></span></div>`).join("")}</div>`
+        : '<div class="hint">Noch keine. Lade oben eine Datei, einen Link oder Daten aus Home Assistant.</div>'}</div>
+      <div class="am-card"><h4>PyData-Stack auf dem Server</h4><div class="dx-stack">${Object.values(st).map(x => `<span class="dv-pill ${x.version ? "ok" : "bad"}">${E(x.name)} ${E(x.version || "fehlt")}</span>`).join(" ")}</div>
+        <div class="hint" style="margin-top:6px">Fehlt etwas: Jarvis-Instanz in AMP einmal „Update“, dann „Restart“. Per Sprache: „Analysiere Ausgaben: wofür gebe ich am meisten aus?“, „Exportiere Ausgaben für Tableau“, „Sammle jede Stunde sensor.strom in Strom“, „Welche Datensätze habe ich?“.</div></div>`;
+    const dz = $("#dx-drop");
+    if (dz) {
+      dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
+      dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+      dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) upload(f); });
+      $("#dx-file").addEventListener("change", e => { const f = e.target.files[0]; if (f) upload(f); });
+    }
+  }
+  async function upload(f) {
+    const fd = new FormData(); fd.append("file", f); fd.append("name", ($("#dx-name") || {}).value || "");
+    $("#dx-drop").innerHTML = `<b>Lade ${E(f.name)} …</b><span class="hint">Pandas liest und erkennt Zahlen, Daten und Texte.</span>`;
+    let j; try { j = await (await fetch("/j/daten/upload", { method: "POST", body: fd })).json(); } catch (e) { j = { fehler: e.message }; }
+    if (res(j)) { S.d = await get(); pick(j.datensatz.id); return show("tabelle"); }
+    show();
+  }
+
+  /* ---------- Tabelle + Bausteine (Pandas) ---------- */
+  const OPN = { filter: "Filter", gruppiere: "Gruppieren", zeit: "Zeitraster", sortiere: "Sortieren", top: "Erste N", pivot: "Kreuztabelle", datumteil: "Datumsteil", rechnen: "Rechnen", duplikate: "Doppelte weg", leere_weg: "Leere weg" };
+  function opText(o) {
+    const w = o.werte && o.werte.length ? o.werte.map(x => `${(FN.find(f => f[0] === x.fn) || [0, x.fn])[1]} ${x.spalte}`).join(", ") : "Anzahl";
+    return { filter: `${o.spalte} ${o.vergleich} ${o.wert ?? ""}`, gruppiere: `je ${[].concat(o.nach).join(", ")}: ${w}`, zeit: `je ${o.intervall}: ${w}`, sortiere: `${o.spalte} ${o.absteigend ? "↓" : "↑"}`,
+      top: `erste ${o.n}`, pivot: `${o.zeilen} × ${o.spalten}${o.wert ? ` (${o.fn} ${o.wert})` : ""}`, datumteil: `${o.spalte} → ${o.teil}`, rechnen: `${o.name} = ${o.a} ${o.rechnung} ${o.b}`,
+      duplikate: "doppelte Zeilen weg", leere_weg: `leere ${o.spalte || "Zeilen"} weg` }[o.op] || o.op;
+  }
+  function opsBar() {
+    return `<div class="dx-ops">${S.ops.map((o, i) => `<span class="dx-op"><i>${E(OPN[o.op] || o.op)}</i>${E(opText(o))}<button data-act="dx-opdel" data-i="${i}" aria-label="Weg">×</button></span>`).join("")}
+      ${S.ops.length ? '<button class="small-btn" data-act="dx-opclr">Alle weg</button>' : '<span class="hint">Keine Bausteine: alle Zeilen.</span>'}</div>`;
+  }
+  function opForm(op) {
+    const cs = cols(), dc = cs.filter(c => kind(c) === "datum"), nc = cs.filter(c => kind(c) === "zahl");
+    const f = {
+      filter: `<select id="dx-o1">${opts(cs)}</select><select id="dx-o2">${opts([["=", "="], ["!=", "≠"], [">", ">"], [">=", "≥"], ["<", "<"], ["<=", "≤"], ["enthaelt", "enthält"], ["beginnt", "beginnt mit"], ["leer", "ist leer"], ["nicht_leer", "ist nicht leer"]], "=")}</select><input type="text" id="dx-o3" placeholder="Wert">`,
+      gruppiere: `<span>je</span><select id="dx-o1">${opts(cs)}</select><select id="dx-o2">${opts(FN, "summe")}</select><select id="dx-o3">${opts(nc.length ? nc : cs, "", "(nur Anzahl)")}</select>`,
+      zeit: dc.length ? `<select id="dx-o1">${opts(dc)}</select><select id="dx-o2">${opts([["stunde", "je Stunde"], ["tag", "je Tag"], ["woche", "je Woche"], ["monat", "je Monat"], ["quartal", "je Quartal"], ["jahr", "je Jahr"]], "monat")}</select><select id="dx-o3">${opts(FN, "summe")}</select><select id="dx-o4">${opts(nc, "", "(nur Anzahl)")}</select>` : '<span class="hint">Keine Datums-Spalte.</span>',
+      sortiere: `<select id="dx-o1">${opts(cs)}</select><select id="dx-o2">${opts([["1", "absteigend"], ["", "aufsteigend"]], "1")}</select>`,
+      top: `<input type="text" id="dx-o1" value="10" style="flex:0 0 80px">`,
+      pivot: `<span>Zeilen</span><select id="dx-o1">${opts(cs)}</select><span>Spalten</span><select id="dx-o2">${opts(cs, cs[1])}</select><select id="dx-o3">${opts(FN, "summe")}</select><select id="dx-o4">${opts(nc, "", "(Anzahl)")}</select>`,
+      datumteil: dc.length ? `<select id="dx-o1">${opts(dc)}</select><select id="dx-o2">${opts([["jahr", "Jahr"], ["monat", "Monat"], ["wochentag", "Wochentag"], ["stunde", "Stunde"], ["kw", "Kalenderwoche"], ["datum", "nur Datum"]], "wochentag")}</select>` : '<span class="hint">Keine Datums-Spalte.</span>',
+      rechnen: `<input type="text" id="dx-o1" placeholder="neue Spalte" style="flex:0 0 120px"><span>=</span><select id="dx-o2">${opts(nc)}</select><select id="dx-o3">${opts([["plus", "+"], ["minus", "−"], ["mal", "×"], ["geteilt", "÷"], ["prozent", "% von"]], "minus")}</select><input type="text" id="dx-o4" placeholder="Spalte oder Zahl" list="dx-cl" style="flex:0 0 130px"><datalist id="dx-cl">${opts(nc)}</datalist>`,
+      duplikate: '<span class="hint">Entfernt doppelte Zeilen.</span>', leere_weg: `<select id="dx-o1">${opts(cs, "", "(ganz leere Zeilen)")}</select>`,
+    }[op];
+    return `<div class="am-row dx-opf">${f}<button class="small-btn go" data-act="dx-opadd" data-op="${op}">Hinzufügen</button></div>`;
+  }
+  function readOp(op) {
+    const v = id => (($("#" + id) || {}).value || "").trim();
+    const W = (fn, sp) => sp ? [{ spalte: sp, fn }] : [];
+    return { filter: () => ({ op, spalte: v("dx-o1"), vergleich: v("dx-o2"), wert: v("dx-o3") }), gruppiere: () => ({ op, nach: [v("dx-o1")], werte: W(v("dx-o2"), v("dx-o3")) }),
+      zeit: () => ({ op, spalte: v("dx-o1"), intervall: v("dx-o2"), werte: W(v("dx-o3"), v("dx-o4")) }), sortiere: () => ({ op, spalte: v("dx-o1"), absteigend: !!v("dx-o2") }),
+      top: () => ({ op, n: +v("dx-o1") || 10 }), pivot: () => ({ op, zeilen: v("dx-o1"), spalten: v("dx-o2"), fn: v("dx-o3"), wert: v("dx-o4") }),
+      datumteil: () => ({ op, spalte: v("dx-o1"), teil: v("dx-o2"), name: `${v("dx-o1")} ${v("dx-o2")}` }),
+      rechnen: () => ({ op, name: v("dx-o1") || "Ergebnis", a: v("dx-o2"), rechnung: v("dx-o3"), b: v("dx-o4") }), duplikate: () => ({ op }), leere_weg: () => ({ op, spalte: v("dx-o1") }) }[op]();
+  }
+  async function loadRows(more) {
+    const j = await post({ aktion: "zeilen", id: S.id, ops: S.ops, start: more ? S.rows.zeilen.length : 0, n: 200 });
+    if (j.fehler) { res(j); S.ops.pop(); return false; }
+    if (more && S.rows) { S.rows.zeilen.push(...j.zeilen); } else S.rows = j;
+    return true;
+  }
+  async function rTabelle(B) {
+    if (!S.rows) { B.innerHTML = '<span class="hint">Lade Tabelle…</span>'; if (!(await loadRows())) await loadRows(); }
+    const r = S.rows || { spalten: [], zeilen: [], gesamt: 0 };
+    const sorted = S.ops.length && S.ops[S.ops.length - 1].op === "sortiere" ? S.ops[S.ops.length - 1] : null;
+    B.innerHTML = `<div class="am-card"><h4>Bausteine (Pandas)</h4>${opsBar()}
+        <div class="am-row"><select id="dx-optype">${opts(Object.entries(OPN), S.opType || "filter")}</select><span class="hint">wählen, dann Felder ausfüllen:</span></div>${opForm(S.opType || "filter")}
+        <div class="am-btns" style="margin-top:6px">${S.ops.length ? '<button class="small-btn" data-act="dx-asnew">Ergebnis als neuen Datensatz</button><button class="small-btn" data-act="dx-tab" data-tab="diagramm">Als Diagramm</button><button class="small-btn" data-act="dx-tab" data-tab="export">Ergebnis exportieren</button>' : ""}</div></div>
+      <div class="am-card"><h4>${num(r.gesamt)} Zeilen${S.ops.length ? " (nach Bausteinen)" : ""}</h4><div class="dx-grid-w"><table class="dx-grid"><thead><tr>${r.spalten.map((c, i) => `<th data-act="dx-sort" data-c="${E(c)}" class="k-${r.arten[i] === "ja/nein" ? "bool" : r.arten[i]}" title="${E(r.arten[i])} · klicken zum Sortieren">${E(c)}${sorted && sorted.spalte === c ? (sorted.absteigend ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
+        <tbody>${r.zeilen.map(z => `<tr>${z.map((v, i) => `<td class="k-${r.arten[i] === "ja/nein" ? "bool" : r.arten[i]}">${v == null ? '<i class="hint">–</i>' : typeof v === "number" ? num(v) : v === true ? "ja" : v === false ? "nein" : E(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+        ${r.zeilen.length < r.gesamt ? `<div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="dx-more">Weitere 200 laden (${num(r.zeilen.length)} von ${num(r.gesamt)})</button></div>` : ""}</div>`;
+    $("#dx-optype").addEventListener("change", e => { S.opType = e.target.value; show(); });
+  }
+
+  /* ---------- Analyse: KI-Frage, Auffälligkeiten, Steckbrief, Zusammenhänge ---------- */
+  async function rAnalyse(B) {
+    if (!S.prof) { B.innerHTML = '<span class="hint">Pandas rechnet…</span>'; S.prof = await post({ aktion: "profil", id: S.id }); if (S.prof.fehler) { res(S.prof); S.prof = { profil: [], auffaelligkeiten: [], korrelation: {} }; } }
+    const p = S.prof, a = S.ask;
+    B.innerHTML = `<div class="am-card"><h4>Frag deine Daten</h4><div class="am-row"><input type="search" id="dx-q" placeholder="z. B. Wofür gebe ich pro Monat am meisten aus?" value="${E(a && a.frage || "")}"><button class="small-btn go" data-act="dx-ask">Fragen</button></div>
+        <div class="hint">Die KI wählt nur die Rechen-Bausteine, Pandas rechnet. Ergebnis und Erkenntnis kommen ins Gehirn.</div>
+        ${a ? `<div class="dx-ans">${E(a.antwort || "")}</div>${a.ops_text && a.ops_text.length ? `<div class="hint">Gerechnet: ${a.ops_text.map(E).join(" → ")}</div>` : ""}
+          ${a.diagramm ? `<div class="dx-chart" id="dx-ask-ch"></div>` : ""}${a.ergebnis ? miniTable(a.ergebnis) : ""}
+          ${a.ops && a.ops.length ? '<div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="dx-askuse">In Tabelle übernehmen</button></div>' : ""}` : ""}</div>
+      <div class="am-card"><h4>Auffälligkeiten</h4><ul class="dx-ins">${(p.auffaelligkeiten || []).map(x => `<li>${E(x)}</li>`).join("")}</ul></div>
+      <div class="am-card"><h4>Steckbrief je Spalte (describe)</h4><div class="am-grid dx-prof">${(p.profil || []).map(c => `<div><span class="dx-k k-${c.art === "ja/nein" ? "bool" : c.art}">${E(c.art)}</span> ${E(c.name)}
+        ${c.art === "zahl" ? `<b>Ø ${num(c.mittel)}</b><small class="hint">min ${num(c.min)} · Median ${num(c.median)} · max ${num(c.max)}<br>Summe ${num(c.summe)} · σ ${num(c.std)}${c.ausreisser ? ` · <span class="mid">${c.ausreisser} Ausreißer</span>` : ""}</small>`
+          : c.art === "datum" ? `<b style="font-size:12.5px">${E(c.min)} –</b><small class="hint">${E(c.max)}</small>`
+          : `<b style="font-size:12.5px">${num(c.eindeutig)} verschiedene</b><small class="hint">${(c.top || []).slice(0, 3).map(t => `${E(t[0])} (${t[1]})`).join(", ")}</small>`}
+        ${c.leer ? `<small class="mid">${num(c.leer)} leer</small>` : ""}</div>`).join("")}</div></div>
+      ${(p.korrelation || {}).spalten && p.korrelation.spalten.length ? `<div class="am-card"><h4>Zusammenhänge (Korrelation)</h4><div class="dx-chart" id="dx-corr"></div><div class="hint">Blau = steigen gemeinsam, Rot = gegenläufig, Grau = kein Zusammenhang.</div></div>` : ""}`;
+    if (a && a.diagramm) draw($("#dx-ask-ch"), a.diagramm);
+    if ($("#dx-corr")) $("#dx-corr").innerHTML = corrSVG(p.korrelation);
+    $("#dx-q").addEventListener("keydown", e => { if (e.key === "Enter") act("dx-ask", e.target); });
+  }
+  function miniTable(r) {
+    return `<div class="dx-grid-w" style="max-height:260px;margin-top:8px"><table class="dx-grid"><thead><tr>${r.spalten.map(c => `<th>${E(c)}</th>`).join("")}</tr></thead><tbody>${r.zeilen.slice(0, 50).map(z => `<tr>${z.map(v => `<td>${typeof v === "number" ? num(v) : E(v ?? "–")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }
+
+  /* ---------- Diagramm (wie Tableau): Spalten auf X, Y, Farbe ziehen ---------- */
+  function rDiagramm(B) {
+    const cs = cols(), c = cur() || {}, sp = S.spec;
+    const pill = col => `<span class="dx-pill k-${kind(col) === "ja/nein" ? "bool" : kind(col)}" draggable="true" data-col="${E(col)}" title="Auf X, Y oder Farbe ziehen (oder antippen)">${E(col)}</span>`;
+    const dims = cs.filter(x => kind(x) !== "zahl"), meas = cs.filter(x => kind(x) === "zahl");
+    const shelf = (k, n) => `<div class="dx-shelf" data-shelf="${k}"><span>${n}</span>${sp[k] ? `<span class="dx-pill k-${kind(sp[k]) === "ja/nein" ? "bool" : kind(sp[k])}">${E(sp[k])}<button data-act="dx-unshelf" data-k="${k}" aria-label="Weg">×</button></span>` : '<i class="hint">hierher ziehen</i>'}
+      <select data-shelfsel="${k}" aria-label="${n}">${opts(cs, sp[k], "–")}</select></div>`;
+    const views = c.ansichten || [];
+    B.innerHTML = `<div class="dx-viz"><aside class="dx-side"><h5>Dimensionen</h5>${dims.map(pill).join("") || '<i class="hint">keine</i>'}<h5>Kennzahlen</h5>${meas.map(pill).join("") || '<i class="hint">keine</i>'}
+        <h5>Ansichten</h5>${views.length ? views.map(v => `<div class="dx-view"><button class="lnk" data-act="dx-vload" data-n="${E(v.name)}">${E(v.name)}</button><button data-act="dx-vdel" data-n="${E(v.name)}" aria-label="Löschen">×</button></div>`).join("") : '<i class="hint">noch keine</i>'}
+        ${views.length ? `<button class="small-btn" data-act="dx-dash" style="margin-top:6px">${S.dash ? "◂ Ein Diagramm" : "▦ Dashboard"}</button>` : ""}</aside>
+      <div class="dx-main">${S.dash ? '<div class="dx-dash" id="dx-dash"></div>' : `
+        <div class="am-lvl dx-seg">${TYP.map(([k, n]) => `<button data-act="dx-typ" data-k="${k}" class="${sp.typ === k ? "on" : ""}">${n}</button>`).join("")}</div>
+        <div class="dx-shelves">${shelf("x", "X / Spalten")}${shelf("y", "Y / Wert")}${shelf("farbe", sp.typ === "heatmap" ? "Zeilen" : "Farbe")}
+          <div class="dx-shelf"><span>Rechnung</span><select id="dx-fn">${opts(FN, sp.fn)}</select></div></div>
+        ${S.ops.length ? `<div class="hint">Mit Bausteinen aus der Tabelle: ${S.ops.map(o => E(opText(o))).join(" → ")}</div>` : ""}
+        <div class="dx-chart big" id="dx-ch"><span class="hint">Zeichne…</span></div>
+        <div class="am-btns"><button class="small-btn" data-act="dx-vsave">☆ Als Ansicht speichern</button><button class="small-btn" data-act="dx-png">PNG</button><button class="small-btn" data-act="dx-svg">SVG</button>
+          <button class="small-btn" data-act="dx-exp" data-fmt="hyper">Für Tableau (.hyper)</button></div>`}</div></div>`;
+    B.querySelectorAll(".dx-pill[draggable]").forEach(p => {
+      p.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", p.dataset.col); });
+      p.addEventListener("click", () => { const k = !sp.x ? "x" : !sp.y && kind(p.dataset.col) === "zahl" ? "y" : !sp.farbe && kind(p.dataset.col) !== "zahl" ? "farbe" : kind(p.dataset.col) === "zahl" ? "y" : "x"; sp[k] = p.dataset.col; show(); });
+    });
+    B.querySelectorAll(".dx-shelf[data-shelf]").forEach(s => {
+      s.addEventListener("dragover", e => { e.preventDefault(); s.classList.add("over"); });
+      s.addEventListener("dragleave", () => s.classList.remove("over"));
+      s.addEventListener("drop", e => { e.preventDefault(); sp[s.dataset.shelf] = e.dataTransfer.getData("text/plain"); show(); });
+    });
+    B.querySelectorAll("[data-shelfsel]").forEach(s => s.addEventListener("change", () => { sp[s.dataset.shelfsel] = s.value; show(); }));
+    const fn = $("#dx-fn"); if (fn) fn.addEventListener("change", () => { sp.fn = fn.value; show(); });
+    if (S.dash) return dash(views);
+    chart();
+  }
+  async function chart() {
+    const box = $("#dx-ch"); if (!box) return;
+    const j = await post({ aktion: "diagramm", id: S.id, ops: S.ops, spec: S.spec });
+    if (j.fehler) { box.innerHTML = `<div class="dv-empty"><b>Noch kein Diagramm</b>${E(j.fehler)}</div>`; return; }
+    S.chart = j.diagramm; draw(box, j.diagramm);
+  }
+  async function dash(views) {
+    const box = $("#dx-dash");
+    box.innerHTML = views.map((v, i) => `<div class="am-card"><h4>${E(v.name)}</h4><div class="dx-chart" id="dx-dv${i}"><span class="hint">…</span></div></div>`).join("");
+    views.forEach(async (v, i) => { const j = await post({ aktion: "diagramm", id: S.id, ops: v.ops, spec: v.diagramm }); const el = $("#dx-dv" + i); if (!el) return; if (j.fehler) el.innerHTML = `<span class="hint bad">${E(j.fehler)}</span>`; else draw(el, j.diagramm, 260); });
+  }
+
+  /* ---------- SVG-Diagramme: dünne Marken, eine Achse, Legende ab 2 Reihen, Hover-Tooltip ---------- */
+  const fmtX = (v, art) => art === "datum" && typeof v === "string" ? new Date(v.replace(" ", "T")).toLocaleDateString("de-DE", v.length > 10 ? { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit", year: "2-digit" }) : typeof v === "number" ? num(v) : String(v ?? "");
+  function ticks(lo, hi, n = 5) {
+    if (lo === hi) { hi = lo + 1; lo = Math.min(0, lo); }
+    const step0 = (hi - lo) / n, p = Math.pow(10, Math.floor(Math.log10(step0))), st = [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= step0) || step0;
+    const out = []; for (let v = Math.floor(lo / st) * st; v <= hi + st * 1e-9; v += st) out.push(+v.toFixed(10)); return out;
+  }
+  const short = (s, n = 14) => { s = String(s); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+  function draw(box, c, H) {
+    if (!box) return;
+    const W = Math.max(320, box.clientWidth || 640); H = H || Math.max(260, Math.min(440, W * .55));
+    box.innerHTML = svgOf(c, W, H) + legend(c);
+  }
+  function legend(c) {
+    const s = c.serien || []; if (s.length < 2 || c.typ === "heatmap") return "";
+    return `<div class="dx-leg">${s.map((x, i) => `<span><i style="background:${PAL[i % 8]}"></i>${E(x.name)}</span>`).join("")}</div>`;
+  }
+  function svgOf(c, W, H) {
+    const tip = t => ` data-tip="${E(t)}"`;
+    if (c.typ === "kpi") return `<svg class="dx-svg" viewBox="0 0 ${W} 160" width="100%"><text x="${W / 2}" y="86" text-anchor="middle" class="dx-kpi">${num(c.wert)}</text><text x="${W / 2}" y="120" text-anchor="middle" class="dx-ax">${E(c.titel || c.y_name)}</text></svg>`;
+    if (c.typ === "heatmap") {
+      const xs = c.x || [], ys = c.zeilen || [], m = c.matrix || [], L = 110, T = 10, B = 70, cw = (W - L - 10) / Math.max(1, xs.length), ch = Math.min(34, (H - T - B) / Math.max(1, ys.length));
+      const flat = m.flat().filter(v => v != null), mx = Math.max(1e-9, ...flat);
+      let g = "";
+      ys.forEach((y, i) => { g += `<text x="${L - 6}" y="${T + i * ch + ch / 2 + 4}" text-anchor="end" class="dx-ax">${E(short(y))}</text>`;
+        xs.forEach((x, k) => { const v = (m[i] || [])[k]; g += `<rect x="${L + k * cw + 1}" y="${T + i * ch + 1}" width="${Math.max(1, cw - 2)}" height="${Math.max(1, ch - 2)}" rx="3" fill="var(--accent)" fill-opacity="${v == null ? .03 : .12 + .88 * v / mx}"${tip(`${y} · ${x}: ${num(v)}`)}/>`; }); });
+      xs.forEach((x, k) => { g += `<text transform="translate(${L + k * cw + cw / 2},${T + ys.length * ch + 12}) rotate(${cw < 46 ? 40 : 0})" text-anchor="${cw < 46 ? "start" : "middle"}" class="dx-ax">${E(short(x, 12))}</text>`; });
+      return `<svg class="dx-svg" viewBox="0 0 ${W} ${T + ys.length * ch + B}" width="100%">${g}</svg>`;
+    }
+    const L = 58, R = 14, T = 12, xs = c.x || [], ser = c.serien || [];
+    const longLab = c.xart === "text" && xs.some(x => String(x).length > 8);
+    const B = longLab ? 78 : 34, pw = W - L - R, ph = H - T - B;
+    let lo, hi, X, g = "";
+    if (c.typ === "punkte") {
+      const P = c.punkte || [], xn = P.map(p => typeof p[0] === "number" ? p[0] : Date.parse(String(p[0]).replace(" ", "T"))), yn = P.map(p => +p[1]);
+      const xlo = Math.min(...xn), xhi = Math.max(...xn); lo = Math.min(0, ...yn); hi = Math.max(...yn);
+      const yt = ticks(lo, hi); lo = yt[0]; hi = yt[yt.length - 1];
+      const sx = v => L + (xhi === xlo ? pw / 2 : (v - xlo) / (xhi - xlo) * pw), sy = v => T + ph - (v - lo) / (hi - lo || 1) * ph;
+      g += grid(yt, sy, L, W - R);
+      ticks(xlo, xhi, 6).filter(v => v >= xlo && v <= xhi).forEach(v => { g += `<text x="${sx(v)}" y="${H - B + 16}" text-anchor="middle" class="dx-ax">${c.xart === "datum" ? new Date(v).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) : num(v)}</text>`; });
+      P.forEach((p, i) => { g += `<circle cx="${sx(xn[i]).toFixed(1)}" cy="${sy(yn[i]).toFixed(1)}" r="4" fill="${PAL[(p[2] || 0) % 8]}" fill-opacity=".75" stroke="var(--panel, #0b1520)" stroke-width="1"${tip(`${c.x_name}: ${fmtX(p[0], c.xart)} · ${c.y_name}: ${num(p[1])}${ser.length > 1 ? " · " + ser[p[2]].name : ""}`)}/>`; });
+      if (c.trend && c.xart === "zahl") { const t = c.trend; g += `<line x1="${sx(xlo)}" y1="${sy(t.k * xlo + t.d)}" x2="${sx(xhi)}" y2="${sy(t.k * xhi + t.d)}" stroke="var(--text)" stroke-opacity=".55" stroke-width="2" stroke-dasharray="6 4"${tip(`Trend: y = ${num(t.k)}·x + ${num(t.d)} · r = ${num(t.r)} · R² = ${num(t.r2)}`)}/>`; }
+      return `<svg class="dx-svg" viewBox="0 0 ${W} ${H}" width="100%">${g}${axisNames(c, W, H, L, T, ph)}</svg>${c.trend ? `<div class="hint">Trend: r = ${num(c.trend.r)}, R² = ${num(c.trend.r2)}${c.hinweis ? " · " + E(c.hinweis) : ""}</div>` : c.hinweis ? `<div class="hint">${E(c.hinweis)}</div>` : ""}`;
+    }
+    const vals = ser.flatMap(s => s.werte).filter(v => v != null);
+    const stack = c.typ === "flaeche" || (c.typ === "balken" && ser.length > 1);
+    const sums = xs.map((_, i) => ser.reduce((a, s) => a + (+s.werte[i] || 0), 0));
+    lo = Math.min(0, ...vals); hi = Math.max(0, ...(stack ? sums : vals));
+    const yt = ticks(lo, hi); lo = yt[0]; hi = yt[yt.length - 1];
+    const sy = v => T + ph - (v - lo) / (hi - lo || 1) * ph;
+    g += grid(yt, sy, L, W - R);
+    const n = xs.length, bw = pw / Math.max(1, n);
+    X = i => c.typ === "linie" || c.typ === "flaeche" ? L + (n === 1 ? pw / 2 : i / (n - 1) * pw) : L + i * bw + bw / 2;
+    const every = Math.max(1, Math.ceil(n / Math.floor(pw / (longLab ? 22 : 70))));
+    xs.forEach((x, i) => { if (i % every) return; g += longLab ? `<text transform="translate(${X(i)},${H - B + 12}) rotate(40)" class="dx-ax">${E(short(fmtX(x, c.xart), 16))}</text>` : `<text x="${X(i)}" y="${H - B + 16}" text-anchor="middle" class="dx-ax">${E(short(fmtX(x, c.xart)))}</text>`; });
+    if (c.typ === "balken" || c.typ === "histogramm") {
+      const gap = Math.min(6, bw * .2), w = Math.max(1, bw - gap);
+      const base = xs.map(() => 0);
+      ser.forEach((s, si) => s.werte.forEach((v, i) => {
+        if (v == null) return;
+        const y0 = stack ? base[i] : 0, y1 = y0 + v; if (stack) base[i] = y1;
+        const top = sy(Math.max(y0, y1)), h = Math.max(1, Math.abs(sy(y0) - sy(y1)));
+        g += `<rect x="${(X(i) - w / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${w.toFixed(1)}" height="${(stack && si < ser.length - 1 ? Math.max(1, h - 2) : h).toFixed(1)}" rx="${Math.min(4, w / 3)}" fill="${PAL[si % 8]}"${tip(`${fmtX(xs[i], c.xart)}${ser.length > 1 ? " · " + s.name : ""}: ${num(v)}`)}/>`;
+      }));
+    } else {
+      const base = xs.map(() => 0);
+      ser.forEach((s, si) => {
+        const pts = s.werte.map((v, i) => { if (v == null) return null; const y = c.typ === "flaeche" ? (base[i] += +v) : +v; return [X(i), sy(y), v, i]; });
+        const segs = []; let curS = [];
+        pts.forEach(p => { if (p) curS.push(p); else if (curS.length) { segs.push(curS); curS = []; } }); if (curS.length) segs.push(curS);
+        segs.forEach(sg => {
+          const d = sg.map((p, k) => `${k ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("");
+          if (c.typ === "flaeche") { const prev = si ? ser.slice(0, si) : []; const bot = sg.slice().reverse().map(p => `L${p[0].toFixed(1)},${sy(prev.reduce((a, q) => a + (+q.werte[p[3]] || 0), 0)).toFixed(1)}`).join(""); g += `<path d="${d}${bot}Z" fill="${PAL[si % 8]}" fill-opacity=".35"/>`; }
+          g += `<path d="${d}" fill="none" stroke="${PAL[si % 8]}" stroke-width="2" stroke-linejoin="round"/>`;
+        });
+        if (n <= 24) pts.forEach(p => { if (p) g += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4" fill="${PAL[si % 8]}" stroke="var(--panel, #0b1520)" stroke-width="2"${tip(`${fmtX(xs[p[3]], c.xart)}${ser.length > 1 ? " · " + s.name : ""}: ${num(p[2])}`)}/>`; });
+      });
+      if (n > 24) xs.forEach((x, i) => { g += `<rect x="${(X(i) - pw / n / 2).toFixed(1)}" y="${T}" width="${(pw / n).toFixed(2)}" height="${ph}" fill="transparent"${tip(`${fmtX(x, c.xart)}: ${ser.map(s => (ser.length > 1 ? s.name + " " : "") + num(s.werte[i])).join(" · ")}`)}/>`; });
+    }
+    return `<svg class="dx-svg" viewBox="0 0 ${W} ${H}" width="100%">${g}${axisNames(c, W, H, L, T, ph)}</svg>${c.hinweis ? `<div class="hint">${E(c.hinweis)}</div>` : ""}`;
+  }
+  const grid = (yt, sy, x0, x1) => yt.map(v => `<line x1="${x0}" x2="${x1}" y1="${sy(v).toFixed(1)}" y2="${sy(v).toFixed(1)}" class="dx-gl${v === 0 ? " z" : ""}"/><text x="${x0 - 6}" y="${(sy(v) + 4).toFixed(1)}" text-anchor="end" class="dx-ax">${num(v)}</text>`).join("");
+  const axisNames = (c, W, H, L, T, ph) => `<text x="${W - 14}" y="${H - 2}" text-anchor="end" class="dx-an">${E(c.x_name || "")}${c.intervall ? " (je " + E(c.intervall) + ")" : ""}</text><text transform="translate(12,${T + ph / 2}) rotate(-90)" text-anchor="middle" class="dx-an">${E(c.y_name || "")}</text>`;
+  function corrSVG(k) {
+    const cs = k.spalten, n = cs.length, L = 120, cell = Math.max(26, Math.min(48, 520 / n)), W = L + n * cell + 10, H = n * cell + 90;
+    const col = v => v == null ? "rgba(255,255,255,.04)" : v >= 0 ? `rgba(51,140,237,${.08 + .9 * v})` : `rgba(235,98,99,${.08 + .9 * -v})`;
+    let g = "";
+    cs.forEach((a, i) => { g += `<text x="${L - 6}" y="${i * cell + cell / 2 + 4}" text-anchor="end" class="dx-ax">${E(short(a, 16))}</text>`;
+      cs.forEach((b, j) => { const v = k.matrix[i][j]; g += `<rect x="${L + j * cell + 1}" y="${i * cell + 1}" width="${cell - 2}" height="${cell - 2}" rx="3" fill="${col(v)}" data-tip="${E(`${a} ↔ ${b}: r = ${num(v)}`)}"/>${cell >= 34 ? `<text x="${L + j * cell + cell / 2}" y="${i * cell + cell / 2 + 4}" text-anchor="middle" class="dx-cv">${v == null ? "" : v.toFixed(2)}</text>` : ""}`; }); });
+    cs.forEach((b, j) => { g += `<text transform="translate(${L + j * cell + cell / 2},${n * cell + 10}) rotate(40)" class="dx-ax">${E(short(b, 14))}</text>`; });
+    return `<svg class="dx-svg" viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px">${g}</svg>`;
+  }
+
+  /* ---------- Netz (wie Gephi): Knoten, Kanten, Grad, PageRank, Gruppen, Layout ---------- */
+  function rNetz(B) {
+    const cs = cols(), ns = S.nspec, g = S.netz;
+    B.innerHTML = `<div class="am-card"><h4>Welche Spalten sind verbunden?</h4>
+        <div class="am-row"><span>Von</span><select id="dx-nq">${opts(cs, ns.quelle)}</select><span>nach</span><select id="dx-nz">${opts(cs, ns.ziel)}</select><span>Gewicht</span><select id="dx-nw">${opts(cs.filter(c => kind(c) === "zahl"), ns.gewicht, "(Anzahl)")}</select></div>
+        <div class="am-row"><select id="dx-nm">${opts([["kanten", "Jede Zeile ist eine Verbindung (Von → Nach)"], ["gemeinsam", "„Von“ verbinden, wenn sie dasselbe „Nach“ teilen"]], ns.modus)}</select>
+          <label><input type="checkbox" id="dx-nd"${ns.gerichtet ? " checked" : ""}> gerichtet</label><button class="small-btn go" data-act="dx-netz">Netz berechnen</button></div></div>
+      ${g ? `<div class="am-card"><h4>Netz</h4><div class="am-grid dx-nk"><div>Knoten<b>${num(g.info.knoten)}</b></div><div>Kanten<b>${num(g.info.kanten)}</b></div><div>Dichte<b>${num(g.info.dichte)}</b></div>
+          <div>Gruppen<b>${num(g.info.gruppen)}</b><small class="hint">Louvain${g.info.modularitaet != null ? ", Modularität " + num(g.info.modularitaet) : ""}</small></div><div>Ø Grad<b>${num(g.info.mittlerer_grad)}</b></div><div>Teilnetze<b>${num(g.info.komponenten)}</b></div></div>
+        <div class="am-row" style="margin-top:8px"><span>Größe nach</span><div class="am-lvl dx-seg">${[["pr", "PageRank"], ["grad", "Grad"], ["bc", "Brücken (Betweenness)"]].map(([k, n]) => `<button data-act="dx-nsize" data-k="${k}" class="${S.nsize === k ? "on" : ""}">${n}</button>`).join("")}</div>
+          <span class="hint">${g.gezeigt < g.info.knoten ? `zeigt die ${g.gezeigt} wichtigsten von ${num(g.info.knoten)}` : ""} · Mausrad/Ziehen: zoomen/verschieben, Knoten antippen</span></div>
+        <div class="dx-net-w"><canvas id="dx-net"></canvas></div>
+        <div class="dx-grid-w" style="max-height:260px;margin-top:8px"><table class="dx-grid"><thead><tr><th>Wichtigste Knoten</th><th>PageRank</th><th>Grad</th><th>Brücke</th><th>Gruppe</th></tr></thead><tbody>
+          ${g.top.map(t => `<tr><td><i class="dx-dot" style="background:${PAL[t.g % 8]}"></i>${E(t.id)}</td><td>${num(t.pr)}</td><td>${num(t.grad)}</td><td>${num(t.bc)}</td><td>${t.g + 1}</td></tr>`).join("")}</tbody></table></div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dx-exp" data-fmt="gexf">Für Gephi (.gexf)</button><button class="small-btn" data-act="dx-exp" data-fmt="graphml">GraphML</button><button class="small-btn" data-act="dx-exp" data-fmt="gephi_csv">Gephi-Tabellen (CSV)</button></div></div>` : ""}`;
+    ["#dx-nq", "#dx-nz", "#dx-nw", "#dx-nm", "#dx-nd"].forEach(s => $(s).addEventListener("change", () => { Object.assign(S.nspec, { quelle: $("#dx-nq").value, ziel: $("#dx-nz").value, gewicht: $("#dx-nw").value, modus: $("#dx-nm").value, gerichtet: $("#dx-nd").checked }); }));
+    if (g) netDraw();
+  }
+  function netDraw() {
+    const cv = $("#dx-net"), g = S.netz; if (!cv || !g) return;
+    const W = cv.parentElement.clientWidth || 640, H = Math.max(320, Math.min(560, W * .62)), dpr = window.devicePixelRatio || 1;
+    cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
+    const ctx = cv.getContext("2d"), N = g.knoten, K = g.kanten;
+    const xs = N.map(n => n.x), ys = N.map(n => n.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const v = cv._v || (cv._v = { s: 1, ox: 0, oy: 0, sel: -1 });
+    const base = Math.min((W - 40) / ((x1 - x0) || 1), (H - 40) / ((y1 - y0) || 1));
+    const P = i => [((N[i].x - (x0 + x1) / 2) * base) * v.s + W / 2 + v.ox, ((N[i].y - (y0 + y1) / 2) * base) * v.s + H / 2 + v.oy];
+    const key = S.nsize, mx = Math.max(1e-9, ...N.map(n => +n[key] || 0)), rad = i => 3 + 15 * Math.sqrt((+N[i][key] || 0) / mx);
+    const nb = new Set(); if (v.sel >= 0) K.forEach(([a, b]) => { if (a === v.sel) nb.add(b); if (b === v.sel) nb.add(a); });
+    const wmx = Math.max(1, ...K.map(k => +k[2] || 1));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    K.forEach(([a, b, w]) => { const [ax, ay] = P(a), [bx, by] = P(b), on = v.sel < 0 || a === v.sel || b === v.sel;
+      ctx.strokeStyle = on ? (v.sel >= 0 ? PAL[N[v.sel].g % 8] : "rgba(160,190,220,.28)") : "rgba(160,190,220,.05)"; ctx.lineWidth = .6 + 2.4 * (+w || 1) / wmx;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); });
+    const lab = [];
+    N.forEach((n, i) => { const [x, y] = P(i), r = rad(i), on = v.sel < 0 || i === v.sel || nb.has(i);
+      ctx.globalAlpha = on ? 1 : .18; ctx.fillStyle = PAL[n.g % 8]; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+      ctx.strokeStyle = "rgba(5,11,20,.9)"; ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = 1;
+      if (on && (r > 9 || i === v.sel || nb.has(i) || N.length < 40)) lab.push([x, y + r + 12, n.id, i === v.sel]); });
+    ctx.font = "11px var(--mono, monospace)"; ctx.textAlign = "center";
+    lab.forEach(([x, y, t, b]) => { ctx.fillStyle = b ? "#fff" : "rgba(225,235,245,.85)"; ctx.fillText(short(t, 22), x, y); });
+    if (!cv._wired) {
+      cv._wired = true; let drag = null, moved = false;
+      const hit = (ex, ey) => { const r = cv.getBoundingClientRect(), x = ex - r.left, y = ey - r.top; let best = -1, bd = 1e9; S.netz.knoten.forEach((n, i) => { const [px, py] = P(i), d = Math.hypot(px - x, py - y); if (d < Math.max(8, rad(i) + 3) && d < bd) { bd = d; best = i; } }); return best; };
+      cv.addEventListener("wheel", e => { e.preventDefault(); const f = e.deltaY < 0 ? 1.15 : 1 / 1.15; v.s = Math.max(.3, Math.min(12, v.s * f)); netDraw(); }, { passive: false });
+      cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, v.ox, v.oy]; moved = false; cv.setPointerCapture(e.pointerId); });
+      cv.addEventListener("pointermove", e => {
+        if (drag) { const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; if (Math.abs(dx) + Math.abs(dy) > 4) moved = true; v.ox = drag[2] + dx; v.oy = drag[3] + dy; if (moved) netDraw(); return; }
+        const i = hit(e.clientX, e.clientY); const n = S.netz.knoten[i];
+        tipShow(e, n ? `${n.id} · Grad ${n.grad} · PageRank ${num(n.pr)} · Gruppe ${n.g + 1}` : "");
+      });
+      cv.addEventListener("pointerup", e => { if (!moved) { const i = hit(e.clientX, e.clientY); v.sel = i === v.sel ? -1 : i; netDraw(); } drag = null; });
+      cv.addEventListener("pointerleave", () => tipShow(null, ""));
+    }
+  }
+
+  /* ---------- Sammeln + von Hand eintragen ---------- */
+  function rSammeln(B) {
+    const c = cur() || {}, s = c.sammler, cs = cols().filter(x => x !== "zeit");
+    B.innerHTML = `<div class="am-card"><h4>Sammler (läuft im Hintergrund auf dem Server)</h4>
+        ${s ? `<div class="am-grid"><div>Quelle<b style="font-size:12px">${E(s.art === "ha" ? "Home Assistant" : "Link")}</b><small class="hint" style="overflow-wrap:anywhere">${E(s.quelle)}</small></div>
+          <div>Abstand<b>${E(s.text)}</b><small class="hint">${s.modus === "ersetzen" ? "ersetzt jedes Mal" : "hängt Zeilen an"}</small></div>
+          <div>Zuletzt<b>${E(ago(s.last))}</b><small class="hint">${num(s.n)}× gesammelt</small></div><div>Zustand<b class="${!s.an ? "mid" : s.fehler ? "bad" : "ok"}">${!s.an ? "pausiert" : s.fehler ? "Fehler" : "läuft"}</b><small class="hint">${E(s.fehler || "")}</small></div></div>
+          <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dx-col-now">⟳ Jetzt sammeln</button>${s.an ? '<button class="small-btn warn" data-act="dx-col-off">❚❚ Pausieren</button>' : '<button class="small-btn" data-act="dx-col-on">▶ Weiter sammeln</button>'}</div>`
+        : '<div class="hint">Dieser Datensatz sammelt noch nicht automatisch.</div>'}
+        <div class="am-row" style="margin-top:10px"><select id="dx-ca">${opts([["url", "Link (JSON/CSV)"], ["ha", "Home Assistant"]], (s || {}).art || "url")}</select><input type="text" id="dx-cq" placeholder="https://… oder sensor.xyz, sensor.abc" value="${E((s || {}).quelle || "")}"></div>
+        <div class="am-row"><span>alle</span><input type="text" id="dx-cm" value="${E((s || {}).minuten || 60)}" style="flex:0 0 70px"><span>Minuten</span><select id="dx-cmod">${opts([["anhaengen", "Zeilen anhängen"], ["ersetzen", "Datensatz ersetzen"]], (s || {}).modus || "anhaengen")}</select><button class="small-btn go" data-act="dx-col-set">Sammler ${s ? "ändern" : "starten"}</button></div>
+        <div class="hint">Per Sprache: „Sammle jede Stunde sensor.strom_verbrauch in Strom“.</div></div>
+      <div class="am-card"><h4>Von Hand eintragen</h4><div class="am-grid">${(cs.length ? cs : ["wert"]).slice(0, 12).map(col => `<div>${E(col)}<input type="text" data-row="${E(col)}" placeholder="${E(kind(col))}"></div>`).join("")}</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dx-row">+ Eintragen</button></div><div class="hint">Die Zeit kommt automatisch dazu. Per Sprache: „Trag 80,5 in ${E(c.name || "Gewicht")} ein“.</div></div>`;
+  }
+
+  /* ---------- Export ---------- */
+  function rExport(B) {
+    const f = (S.d || {}).formate || {}, st = (S.d || {}).stack || {};
+    const card = (k, t, why, need) => `<button class="dx-exp" data-act="dx-exp" data-fmt="${k}"${need && !(st[need] || {}).version ? ' disabled title="Paket fehlt auf dem Server (AMP-Update)"' : ""}><b>${E(t || f[k] || k)}</b><small>${why}</small></button>`;
+    B.innerHTML = `<div class="am-card"><h4>Export</h4>
+        <label class="am-row"><input type="checkbox" id="dx-ex-ops"${S.ops.length ? " checked" : " disabled"}> nur das Analyse-Ergebnis (${S.ops.length ? S.ops.map(o => E(opText(o))).join(" → ") : "keine Bausteine in der Tabelle"})</label>
+        <h5 class="dx-h5">Tableau</h5><div class="dx-exps">${card("hyper", "Tableau (.hyper)", "Tableau-Extrakt, öffnet direkt mit Spaltenarten.", "tableauhyperapi")}${card("xlsx", "Excel", "Tableau: Verbinden → Microsoft Excel. Mit Steckbrief + Auffälligkeiten.", "openpyxl")}${card("csv", "CSV", "Tableau: Verbinden → Textdatei.")}</div>
+        <h5 class="dx-h5">Gephi</h5><div class="dx-exps">${card("gexf", "", "Mit Layout, Farben je Gruppe, Größe nach PageRank.")}${card("graphml", "", "Auch für yEd, Cytoscape.")}${card("gephi_csv", "", "knoten.csv + kanten.csv für den Tabellen-Import.")}</div>
+        <div class="hint">Welche Spalten verbunden sind, stellst du im Reiter „Netz“ ein (sonst rät Jarvis).</div>
+        <h5 class="dx-h5">Python / PyData</h5><div class="dx-exps">${card("ipynb", "", "Pandas-Code mit deinen Bausteinen und Diagrammen, für Jupyter/VS Code.")}${card("parquet", "", "Schnell und klein, für Pandas/Spark.", "pyarrow")}${card("json", "", "Für Programme und APIs.")}${card("csv_de", "", "Öffnet im deutschen Excel richtig.")}${card("zip", "", "Alles auf einmal: CSV, Excel, Notebook, Gephi.")}</div>
+        <div class="hint" style="margin-top:6px">Per Sprache: „Exportiere ${E((cur() || {}).name || "Ausgaben")} für Tableau“, „… für Gephi“, „… als Notebook“.</div></div>`;
+  }
+  async function download(fmt, url) {
+    const c = cur() || {}, withOps = $("#dx-ex-ops") ? $("#dx-ex-ops").checked : S.tab !== "export" && S.ops.length > 0;
+    const ops = withOps ? S.ops : [], netz = S.nspec.quelle ? S.nspec : null;
+    if (window.JarvisApp && JarvisApp.openExternal) {   // App: Download im Browser über kurzen Link (15 Min.)
+      if (!url) { const j = await post({ aktion: "link", id: S.id, fmt, ops, netz }); if (!res(j)) return; url = j.url; }
+      JarvisApp.openExternal(new URL(url, location.href).href); toast("Download startet im Browser."); return;
+    }
+    toast("Exportiere …", "info");
+    try {
+      const u = url || `/j/daten/${encodeURIComponent(S.id)}/export?fmt=${fmt}&ops=${encodeURIComponent(JSON.stringify(ops))}${netz ? "&netz=" + encodeURIComponent(JSON.stringify(netz)) : ""}`;
+      const r = await fetch(u, { cache: "no-store" });
+      if (!r.ok) { toast(await r.text(), "err"); sfx("error"); return; }
+      const cd = r.headers.get("content-disposition") || "", m = /filename\*=UTF-8''([^;]+)/.exec(cd), xn = r.headers.get("x-dateiname");
+      const name = m ? decodeURIComponent(m[1]) : xn ? decodeURIComponent(xn) : `${c.name || "daten"}.${fmt === "csv_de" ? "csv" : fmt === "gephi_csv" ? "zip" : fmt}`;
+      const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = name; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); toast(`Gespeichert: ${name}`, "ok");
+    } catch (e) { toast(e.message, "err"); }
+  }
+  function saveImg(fmt) {
+    const svg = $("#dx-ch svg"); if (!svg) return toast("Erst ein Diagramm zeichnen.", "err");
+    const cs = getComputedStyle(document.body), cl = svg.cloneNode(true), W = svg.viewBox.baseVal.width, H = svg.viewBox.baseVal.height;
+    cl.setAttribute("xmlns", "http://www.w3.org/2000/svg"); cl.setAttribute("width", W); cl.setAttribute("height", H);
+    cl.querySelectorAll("[fill^='var('],[stroke^='var(']").forEach(e => ["fill", "stroke"].forEach(k => { const v = e.getAttribute(k); if (v && v.startsWith("var(")) e.setAttribute(k, cs.getPropertyValue(v.slice(4, -1).split(",")[0]).trim() || "#4cc9f0"); }));
+    cl.insertAdjacentHTML("afterbegin", `<rect width="100%" height="100%" fill="#0b1520"/><style>text{font:11px sans-serif;fill:#a9bacb}.dx-gl{stroke:rgba(255,255,255,.08)}.dx-gl.z{stroke:rgba(255,255,255,.3)}.dx-an{fill:#dbe6f0;font-size:12px}.dx-kpi{font-size:56px;fill:#fff}</style>`);
+    const txt = new XMLSerializer().serializeToString(cl), name = `${(cur() || {}).name || "diagramm"}-${S.spec.typ}`;
+    const save = (blob, n) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = n; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); };
+    if (fmt === "svg") return save(new Blob([txt], { type: "image/svg+xml" }), name + ".svg");
+    const img = new Image(); img.onload = () => { const c = document.createElement("canvas"); c.width = W * 2; c.height = H * 2; const g = c.getContext("2d"); g.scale(2, 2); g.drawImage(img, 0, 0); c.toBlob(b => save(b, name + ".png")); };
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(txt);
+  }
+
+  /* ---------- Hover-Tooltip ---------- */
+  function tipShow(e, t) {
+    const tp = $("#dx-tip"); if (!tp) return;
+    if (!t || !e) { tp.hidden = true; return; }
+    tp.textContent = t; tp.hidden = false;
+    const x = Math.min(window.innerWidth - tp.offsetWidth - 8, e.clientX + 14), y = Math.max(8, e.clientY - tp.offsetHeight - 10);
+    tp.style.left = x + "px"; tp.style.top = y + "px";
+  }
+  document.addEventListener("pointermove", e => { if (!$("#dx-dlg") || $("#dx-dlg").hidden || e.target.id === "dx-net") return; const t = e.target.closest && e.target.closest("#dx-dlg [data-tip]"); tipShow(t ? e : null, t ? t.dataset.tip : ""); });
+
+  async function act(a, b) {
+    if (a === "dx-close") return open(false);
+    if (a === "dx-reload") { S.d = await get(); S.rows = S.prof = S.chart = null; return show(); }
+    if (a === "dx-tab") { S.dash = false; return show(b.dataset.tab); }
+    if (a === "dx-neu") { S.neu = b.dataset.k; return show(); }
+    if (a === "dx-pick") { if (b.closest("button")) return; pick(b.dataset.id); return show(); }
+    if (a === "dx-open") { pick(b.dataset.id); return show(b.dataset.tab); }
+    if (a === "dx-add") {
+      const nm = ($("#dx-name").value || "").trim(), v = id => (($("#" + id) || {}).value || "").trim(), ck = id => !!($("#" + id) || {}).checked;
+      let body;
+      if (S.neu === "url") body = { aktion: "quelle", art: "url", url: v("dx-url"), sammeln: ck("dx-url-s"), minuten: +v("dx-url-m") || 60, ersetzen: ck("dx-url-r") };
+      else if (S.neu === "text") body = { aktion: "quelle", art: "text", text: $("#dx-text").value };
+      else if (S.neu === "ha") body = { aktion: "quelle", art: "ha", entitaeten: v("dx-ha"), stunden: +v("dx-ha-h") || 168, sammeln: ck("dx-ha-s"), minuten: +v("dx-ha-m") || 15 };
+      else if (S.neu === "jarvis") body = { aktion: "quelle", art: "jarvis", was: v("dx-jv") };
+      else body = { aktion: "neu_leer", spalten: v("dx-cols") || "wert" };
+      body.name = nm; b.disabled = true; b.textContent = "Lade …";
+      const j = await post(body); b.disabled = false; b.textContent = "Laden";
+      if (res(j)) { S.d = await get(); pick(j.datensatz.id); show(S.neu === "leer" ? "sammeln" : "tabelle"); }
+      return;
+    }
+    if (a === "dx-ren") { const m = ((S.d || {}).datensaetze || []).find(x => x.id === b.dataset.id) || {}; const n = await jPrompt("Neuer Name:", m.name || "", { title: "Datensatz umbenennen" }); if (!n) return; res(await post({ aktion: "umbenennen", id: b.dataset.id, name: n })); S.d = await get(); return show(); }
+    if (a === "dx-del") { if (!(await jConfirm("Datensatz löschen? Das geht nicht rückgängig (Gelerntes im Gehirn bleibt).", { title: "Daten-Labor", ok: "Löschen" }))) return; res(await post({ aktion: "loeschen", id: b.dataset.id })); if (S.id === b.dataset.id) S.id = ""; S.d = await get(); return show(); }
+    if (a === "dx-opadd") { const o = readOp(b.dataset.op); S.ops.push(o); S.rows = null; return show(); }
+    if (a === "dx-opdel") { S.ops.splice(+b.dataset.i, 1); S.rows = null; return show(); }
+    if (a === "dx-opclr") { S.ops = []; S.rows = null; return show(); }
+    if (a === "dx-sort") { const last = S.ops[S.ops.length - 1]; if (last && last.op === "sortiere" && last.spalte === b.dataset.c) last.absteigend = !last.absteigend; else { if (last && last.op === "sortiere") S.ops.pop(); S.ops.push({ op: "sortiere", spalte: b.dataset.c, absteigend: true }); } S.rows = null; return show(); }
+    if (a === "dx-more") { await loadRows(true); return show(); }
+    if (a === "dx-asnew") { const n = await jPrompt("Name für das Ergebnis:", `${(cur() || {}).name || ""} (Analyse)`, { title: "Als neuen Datensatz" }); if (!n) return; const j = await post({ aktion: "als_neu", id: S.id, ops: S.ops, name: n }); if (res(j)) { S.d = await get(); pick(j.datensatz.id); show("tabelle"); } return; }
+    if (a === "dx-ask") { const q = ($("#dx-q").value || "").trim(); if (!q) return; b.disabled = true; $(".dx-ans") && ($(".dx-ans").textContent = "Rechne …"); const j = await post({ aktion: "frage", id: S.id, frage: q }); b.disabled = false; if (res(j, " ")) { S.ask = { frage: q, ...j }; S.prof = null; } return show(); }
+    if (a === "dx-askuse") { S.ops = (S.ask && S.ask.ops) || []; S.rows = null; if (S.ask && S.ask.diagramm && S.ask.diagramm.spec) Object.assign(S.spec, S.ask.diagramm.spec); return show("tabelle"); }
+    if (a === "dx-typ") { S.spec.typ = b.dataset.k; if (b.dataset.k === "punkte" && kind(S.spec.x) !== "zahl") { const n = cols().filter(c => kind(c) === "zahl"); S.spec.x = n[0] || S.spec.x; S.spec.y = n[1] || S.spec.y; } return show(); }
+    if (a === "dx-unshelf") { S.spec[b.dataset.k] = ""; return show(); }
+    if (a === "dx-vsave") { const n = await jPrompt("Name der Ansicht:", `${S.spec.typ} ${S.spec.x}${S.spec.y ? " / " + S.spec.y : ""}`, { title: "Ansicht speichern" }); if (!n) return; const j = await post({ aktion: "ansicht_speichern", id: S.id, name: n, ops: S.ops, spec: S.spec }); if (res(j)) { S.d = await get(); show(); } return; }
+    if (a === "dx-vload") { const v = ((cur() || {}).ansichten || []).find(x => x.name === b.dataset.n); if (v) { S.ops = v.ops || []; S.spec = { ...S.spec, ...v.diagramm }; S.rows = null; S.dash = false; } return show(); }
+    if (a === "dx-vdel") { res(await post({ aktion: "ansicht_loeschen", id: S.id, name: b.dataset.n })); S.d = await get(); return show(); }
+    if (a === "dx-dash") { S.dash = !S.dash; return show(); }
+    if (a === "dx-png" || a === "dx-svg") return saveImg(a.slice(3));
+    if (a === "dx-exp") return download(b.dataset.fmt);
+    if (a === "dx-netz") { b.disabled = true; b.textContent = "NetworkX rechnet …"; const j = await post({ aktion: "netz", id: S.id, ops: S.ops, spec: S.nspec }); b.disabled = false; if (res(j)) { S.netz = j.netz; const cv = $("#dx-net"); if (cv) cv._v = null; S.d = await get(); } return show(); }
+    if (a === "dx-nsize") { S.nsize = b.dataset.k; return show(); }
+    if (a === "dx-col-set") { const j = await post({ aktion: "sammler", id: S.id, art: $("#dx-ca").value, quelle: $("#dx-cq").value.trim(), minuten: +$("#dx-cm").value || 60, modus: $("#dx-cmod").value }); res(j); S.d = await get(); S.rows = null; return show(); }
+    if (a === "dx-col-now") { b.disabled = true; res(await post({ aktion: "sammeln_jetzt", id: S.id })); S.d = await get(); S.rows = null; return show(); }
+    if (a === "dx-col-off" || a === "dx-col-on") { res(await post({ aktion: "sammler", id: S.id, [a === "dx-col-off" ? "aus" : "an"]: true })); S.d = await get(); return show(); }
+    if (a === "dx-row") { const w = {}; document.querySelectorAll("#dx-dlg [data-row]").forEach(i => { if (i.value.trim()) w[i.dataset.row] = i.value.trim(); }); if (!Object.keys(w).length) return toast("Bitte mindestens einen Wert eintragen.", "err"); if (res(await post({ aktion: "zeile", id: S.id, werte: w }))) { S.d = await get(); S.rows = null; show(); } return; }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='dx-']"); if (b && b.closest("#dx-dlg, #dx-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    const t = e.target.closest("[data-act^='dxt-']"); if (t) { e.preventDefault(); if (t.dataset.act === "dxt-open") open(true, { id: t.dataset.id || "", tab: t.dataset.id ? "diagramm" : "" }); else tile(); return; }
+    if (e.target.closest('[data-act="daten-open-win"], [data-mact="daten"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#dx-dlg") && !$("#dx-dlg").hidden && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  window.addEventListener("resize", () => { if ($("#dx-dlg") && !$("#dx-dlg").hidden) { if (S.tab === "diagramm" && S.chart && !S.dash) draw($("#dx-ch"), S.chart); if (S.tab === "netz") netDraw(); } });
+
+  /* ---------- Kachel ---------- */
+  async function tile() {
+    const box = $("#dxt-box"); if (!box) return;
+    const j = await get(), ds = j.datensaetze || [];
+    if (j.pandas === false) { box.innerHTML = '<span class="hint">Pandas fehlt auf dem Server (AMP-Update).</span>'; return; }
+    if (!ds.length) { box.innerHTML = '<span class="hint">Noch keine Daten. Antippen zum Sammeln.</span>'; return; }
+    box.innerHTML = ds.slice(0, 4).map(m => `<div class="site-row" data-act="dxt-open" data-id="${E(m.id)}"><span class="dot ${m.sammler && m.sammler.an ? (m.sammler.fehler ? "bad" : "ok") : ""}"></span><span>${E(m.name)}<small>${num(m.zeilen)} Zeilen${m.sammler && m.sammler.an ? " · sammelt " + E(m.sammler.text) : ""}</small></span><small>${E(ago(m.updated))}</small></div>`).join("")
+      + (ds.length > 4 ? `<div class="hint" style="font-size:11.5px;margin-top:4px">+ ${ds.length - 4} weitere</div>` : "");
+  }
+  return { open, tile, voice(c) { open(true, c || {}); } };
+})();
+{ const _dxPrevRefresh = refreshPanels; refreshPanels = function () { _dxPrevRefresh(); if (vis("daten")) DXL.tile(); }; }
+setTimeout(() => { if (vis("daten")) DXL.tile(); }, 2100);
+setInterval(() => { if (!document.hidden && vis("daten")) DXL.tile(); }, 60000);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "daten", n: "Daten-Labor", i: "i-chart", g: "tools", m: "daten" });
+{ const st = document.createElement("style"); st.textContent = `
+  #dx-dlg { width: min(1240px, 98vw); }
+  #dx-dlg .dlg-body { overflow-x: hidden; }
+  #dx-dlg .tabs { flex-wrap: wrap; } #dx-dlg .tabs button:disabled { opacity: .4; cursor: not-allowed; }
+  #dx-dlg .dx-seg { display: inline-flex; flex-wrap: wrap; }
+  #dx-dlg .dx-seg button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  #dx-dlg .dx-seg button:last-child { border-right: none; } #dx-dlg .dx-seg button.on { color: var(--accent); background: rgba(var(--acc-rgb), .12); }
+  #dx-dlg .dx-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px; border: 1.5px dashed var(--line); border-radius: 12px; text-align: center; }
+  #dx-dlg .dx-drop.over { border-color: var(--accent); background: rgba(var(--acc-rgb), .06); }
+  #dx-dlg .dx-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  #dx-dlg .dx-ds { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: rgba(0,0,0,.14); min-width: 0; }
+  #dx-dlg .dx-ds.on { border-color: var(--accent); } #dx-dlg .dx-ds b { overflow-wrap: anywhere; } #dx-dlg .dx-ds small { font-size: 11.5px; overflow-wrap: anywhere; }
+  #dx-dlg .dx-ds-b { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; } #dx-dlg .dx-ds-b .small-btn { font-size: 11.5px; padding: 2px 8px; }
+  #dx-dlg .dx-ops { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+  #dx-dlg .dx-op { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 8px; border: 1px solid rgba(var(--acc-rgb), .5); border-radius: 999px; font-size: 12px; background: rgba(var(--acc-rgb), .08); }
+  #dx-dlg .dx-op i { font-style: normal; color: var(--accent); font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; }
+  #dx-dlg .dx-op button, #dx-dlg .dx-view button:last-child, #dx-dlg .dx-pill button { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 0 4px; }
+  #dx-dlg .dx-opf select, #dx-dlg .dx-opf input { flex: 1 1 120px; min-width: 0; }
+  #dx-dlg .dx-grid-w { max-height: 56vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  #dx-dlg table.dx-grid { border-collapse: collapse; width: 100%; font: 12px var(--mono); }
+  #dx-dlg .dx-grid th { position: sticky; top: 0; background: #0a1520; color: var(--accent); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; white-space: nowrap; font-weight: 600; }
+  #dx-dlg .dx-grid td { padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,.05); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+  #dx-dlg .dx-grid tr:hover td { background: rgba(var(--acc-rgb), .05); }
+  #dx-dlg .dx-grid .k-zahl { text-align: right; font-variant-numeric: tabular-nums; }
+  #dx-dlg .dx-k, #dx-dlg .dx-pill { display: inline-flex; align-items: center; gap: 2px; font: 11px var(--mono); padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); }
+  #dx-dlg .dx-pill { padding: 4px 8px; margin: 2px; cursor: grab; background: rgba(0,0,0,.2); font-size: 12px; max-width: 100%; overflow-wrap: anywhere; }
+  #dx-dlg .k-zahl.dx-pill, #dx-dlg .dx-k.k-zahl { border-color: rgba(0,168,136,.6); color: #5fd3b6; }
+  #dx-dlg .k-datum.dx-pill, #dx-dlg .dx-k.k-datum { border-color: rgba(210,142,5,.6); color: #e5c07b; }
+  #dx-dlg .k-text.dx-pill, #dx-dlg .dx-k.k-text, #dx-dlg .k-bool.dx-pill { border-color: rgba(51,140,237,.6); color: #8ec3ff; }
+  #dx-dlg .dx-viz { display: grid; grid-template-columns: 210px 1fr; gap: 12px; }
+  #dx-dlg .dx-side { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: rgba(0,0,0,.14); max-height: 72vh; overflow: auto; }
+  #dx-dlg .dx-side h5, #dx-dlg .dx-h5 { margin: 10px 0 4px; font: 600 10px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  #dx-dlg .dx-view { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; }
+  #dx-dlg .dx-view .lnk { background: none; border: none; color: var(--text); cursor: pointer; text-align: left; padding: 3px 0; font: inherit; } #dx-dlg .dx-view .lnk:hover { color: var(--accent); }
+  #dx-dlg .dx-main { min-width: 0; }
+  #dx-dlg .dx-shelves { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; margin: 8px 0; }
+  #dx-dlg .dx-shelf { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border: 1px dashed var(--line); border-radius: 10px; padding: 6px 8px; min-height: 38px; font-size: 12px; color: var(--muted); }
+  #dx-dlg .dx-shelf.over { border-color: var(--accent); background: rgba(var(--acc-rgb), .07); }
+  #dx-dlg .dx-shelf > span:first-child { font: 600 10px var(--display); letter-spacing: .12em; text-transform: uppercase; }
+  #dx-dlg .dx-shelf select { margin-left: auto; max-width: 140px; font-size: 12px; }
+  #dx-dlg .dx-chart { margin: 8px 0; min-height: 120px; } #dx-dlg .dx-chart.big { min-height: 280px; }
+  #dx-dlg .dx-svg { display: block; overflow: visible; }
+  #dx-dlg .dx-svg .dx-ax { fill: var(--muted); font: 11px var(--mono); } #dx-dlg .dx-svg .dx-an { fill: var(--text); font: 600 11.5px var(--mono); opacity: .8; }
+  #dx-dlg .dx-svg .dx-cv { fill: #fff; font: 10.5px var(--mono); pointer-events: none; } #dx-dlg .dx-svg .dx-kpi { fill: var(--text); font: 600 56px var(--display); }
+  #dx-dlg .dx-svg .dx-gl { stroke: rgba(255,255,255,.07); } #dx-dlg .dx-svg .dx-gl.z { stroke: rgba(255,255,255,.28); }
+  #dx-dlg .dx-svg [data-tip]:hover { stroke: #fff; stroke-width: 2; }
+  #dx-dlg .dx-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text); margin-top: 4px; }
+  #dx-dlg .dx-leg i, #dx-dlg .dx-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  #dx-dlg .dx-dash { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 8px; }
+  #dx-dlg .dx-ans { margin: 10px 0 4px; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(var(--acc-rgb), .06); border-radius: 6px; font-size: 14px; line-height: 1.5; }
+  #dx-dlg .dx-ins { margin: 0; padding-left: 18px; line-height: 1.6; font-size: 13px; }
+  #dx-dlg .dx-prof > div { display: flex; flex-direction: column; gap: 2px; } #dx-dlg .dx-prof .dx-k { align-self: flex-start; }
+  #dx-dlg .dx-net-w { position: relative; border: 1px solid var(--line); border-radius: 10px; background: radial-gradient(circle at 50% 50%, rgba(var(--acc-rgb), .05), rgba(0,0,0,.35)); margin-top: 8px; }
+  #dx-dlg #dx-net { display: block; width: 100%; touch-action: none; cursor: grab; }
+  #dx-dlg .dx-exps { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  #dx-dlg button.dx-exp { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.16); color: var(--text); cursor: pointer; font: inherit; }
+  #dx-dlg button.dx-exp:hover { border-color: var(--accent); } #dx-dlg button.dx-exp:disabled { opacity: .45; cursor: not-allowed; }
+  #dx-dlg button.dx-exp small { color: var(--muted); font-size: 11.5px; }
+  #dx-dlg .dx-stack { display: flex; flex-wrap: wrap; gap: 4px; }
+  #dx-tip { position: fixed; z-index: 200; pointer-events: none; background: #0a1520; border: 1px solid var(--line); color: var(--text); font: 12px var(--mono); padding: 5px 8px; border-radius: 7px; max-width: 320px; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+  @media (max-width: 760px) {
+    #dx-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #dx-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    #dx-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    #dx-dlg .dx-viz { grid-template-columns: 1fr; } #dx-dlg .dx-side { max-height: 180px; order: 2; }
+    #dx-dlg .dx-dash { grid-template-columns: 1fr; } #dx-dlg .dx-shelf select { max-width: none; flex: 1 1 100%; margin-left: 0; }
+  }`; document.head.append(st); }
 try { renderSheet(); } catch {}
 
 /* ================= Fernsteuerung (wie TeamViewer): jedes Gerät im Jarvis-Netz steuert jedes andere ================= */

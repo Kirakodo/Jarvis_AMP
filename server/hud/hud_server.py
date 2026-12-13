@@ -46180,6 +46180,1733 @@ async def _rv_start() -> None:
 
 
 # =====================================================================
+# Daten-Labor: Jarvis sammelt Daten (Datei, Link, Text, Home Assistant, Jarvis selbst, Sammler im Hintergrund),
+# analysiert sie mit dem PyData-Stack (Pandas, NumPy, SciPy, NetworkX), zeigt Diagramme wie in Tableau
+# (Spalten auf X/Y/Farbe ziehen) und Netzwerke wie in Gephi (Grad, PageRank, Gruppen, Kräfte-Layout).
+# Export: CSV, Excel, JSON, Parquet, Tableau (.hyper), Gephi (.gexf/.graphml/Tabellen), Jupyter-Notebook, ZIP-Paket.
+# Tableau und Gephi selbst sind eigene Desktop-Programme: Jarvis baut ihre Kernfunktionen nach und liefert Dateien,
+# die beide direkt öffnen. Alles läuft auf dem Server (am PC leitet das HUD /j/daten weiter).
+# Sicher: Analysen sind feste Bausteine (ops), es wird nie Code aus Text ausgeführt.
+# =====================================================================
+PLAIN_FIELDS |= {"dx_learn"}
+DX_DIR = DATA_DIR / "datenlabor"
+DX_MAX_ROWS = 2_000_000
+DX_MAX_BYTES = 200 * 1024 * 1024
+_DXG = "Daten-Labor"
+_dx_cache: dict = {}                 # id -> (mtime, DataFrame)
+_dx_links: dict = {}                 # Token -> {t, id, fmt, ops, netz}
+_dx_lock = threading.Lock()
+DX_FN = {"summe": "sum", "mittel": "mean", "median": "median", "min": "min", "max": "max", "anzahl": "count",
+         "eindeutig": "nunique", "std": "std", "erste": "first", "letzte": "last"}
+DX_FN_TXT = {"summe": "Summe", "mittel": "Mittelwert", "median": "Median", "min": "Minimum", "max": "Maximum", "anzahl": "Anzahl",
+             "eindeutig": "verschiedene", "std": "Streuung", "erste": "erster Wert", "letzte": "letzter Wert"}
+DX_FREQ = {"minute": "min", "stunde": "h", "tag": "D", "woche": "W-MON", "monat": "MS", "quartal": "QS", "jahr": "YS"}
+DX_FORMATE = {   # Format -> (Endung, MIME, Name im HUD)
+    "csv": ("csv", "text/csv", "CSV (Tableau, Gephi, Python)"),
+    "csv_de": ("csv", "text/csv", "CSV für deutsches Excel (;)"),
+    "xlsx": ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel"),
+    "json": ("json", "application/json", "JSON"),
+    "parquet": ("parquet", "application/octet-stream", "Parquet (Pandas, Spark)"),
+    "hyper": ("hyper", "application/octet-stream", "Tableau (.hyper)"),
+    "gexf": ("gexf", "application/xml", "Gephi (.gexf, mit Layout und Farben)"),
+    "graphml": ("graphml", "application/xml", "GraphML (Gephi, yEd, Cytoscape)"),
+    "gephi_csv": ("zip", "application/zip", "Gephi-Tabellen (Knoten + Kanten)"),
+    "ipynb": ("ipynb", "application/x-ipynb+json", "Jupyter-Notebook (Pandas-Code)"),
+    "zip": ("zip", "application/zip", "Paket: CSV + Excel + Notebook (+ Gephi)"),
+}
+
+
+def _dx_pd():
+    try:
+        import pandas as pd
+        return pd
+    except ImportError:
+        raise RuntimeError("Pandas fehlt auf dem Server. Bitte die Jarvis-Instanz in AMP einmal aktualisieren (Update), "
+                           "dann ist der PyData-Stack (Pandas, NetworkX …) da.")
+
+
+def _dx_has(mod: str) -> bool:
+    return _ilu.find_spec(mod) is not None
+
+
+def dx_stack() -> dict:
+    """Welche Bausteine des PyData-Stacks sind auf dem Server da (für Fenster + Hilfe)."""
+    out = {}
+    for m, n in (("pandas", "Pandas"), ("numpy", "NumPy"), ("scipy", "SciPy"), ("networkx", "NetworkX"), ("openpyxl", "openpyxl (Excel)"),
+                 ("pyarrow", "PyArrow (Parquet)"), ("tableauhyperapi", "Tableau Hyper API")):
+        v = ""
+        if _dx_has(m):
+            try:
+                v = getattr(__import__(m), "__version__", "") or "da"
+            except Exception:  # noqa: BLE001
+                v = "da"
+        out[m] = {"name": n, "version": v}
+    return out
+
+
+# --- Ablage: data/datenlabor/<id>/data.pkl + meta.json ---
+def _dx_slug(name: str) -> str:
+    s = _re.sub(r"[^a-z0-9]+", "-", (name or "daten").lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")).strip("-")
+    return (s[:30] or "daten") + "-" + _secrets.token_hex(3)
+
+
+def _dx_dir(did: str) -> Path:
+    if not _re.fullmatch(r"[a-z0-9-]{3,40}", did or ""):
+        raise RuntimeError("Unbekannter Datensatz.")
+    return DX_DIR / did
+
+
+def dx_meta(did: str) -> dict:
+    p = _dx_dir(did) / "meta.json"
+    try:
+        return _json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise RuntimeError("Diesen Datensatz gibt es nicht (mehr).")
+
+
+def _dx_meta_save(m: dict) -> None:
+    d = _dx_dir(m["id"])
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / "meta.json.tmp"
+    tmp.write_text(_json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, d / "meta.json")
+
+
+def dx_list() -> list[dict]:
+    out = []
+    if DX_DIR.is_dir():
+        for p in DX_DIR.glob("*/meta.json"):
+            try:
+                out.append(_json.loads(p.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+    return sorted(out, key=lambda m: -(m.get("updated") or 0))
+
+
+def dx_load(did: str):
+    p = _dx_dir(did) / "data.pkl"
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        raise RuntimeError("Diesen Datensatz gibt es nicht (mehr).")
+    c = _dx_cache.get(did)
+    if c and c[0] == mt:
+        return c[1]
+    df = _dx_pd().read_pickle(p)
+    _dx_cache[did] = (mt, df)
+    if len(_dx_cache) > 6:
+        _dx_cache.pop(next(iter(_dx_cache)))
+    return df
+
+
+def dx_save(did: str, df, meta: dict | None = None) -> dict:
+    with _dx_lock:
+        m = meta or dx_meta(did)
+        if len(df) > DX_MAX_ROWS:
+            df = df.iloc[-DX_MAX_ROWS:]
+        d = _dx_dir(did)
+        d.mkdir(parents=True, exist_ok=True)
+        df = df.reset_index(drop=True)
+        df.to_pickle(d / "data.pkl.tmp")
+        os.replace(d / "data.pkl.tmp", d / "data.pkl")
+        _dx_cache.pop(did, None)
+        m.update(zeilen=int(len(df)), spalten=[str(c) for c in df.columns], arten={str(c): _dx_kind(df[c]) for c in df.columns},
+                 updated=time.time())
+        _dx_meta_save(m)
+    return m
+
+
+def dx_new(name: str, df, quelle: str = "", beschreibung: str = "") -> dict:
+    name = (name or "Daten").strip()[:80] or "Daten"
+    m = {"id": _dx_slug(name), "name": name, "quelle": quelle[:300], "beschreibung": beschreibung[:500], "created": time.time(),
+         "ansichten": [], "sammler": None, "netz": None}
+    m = dx_save(m["id"], df, m)
+    _dx_learn(m, df)
+    return m
+
+
+def dx_delete(did: str) -> None:
+    d = _dx_dir(did)
+    if d.is_dir():
+        _shutil.rmtree(d, ignore_errors=True)
+    _dx_cache.pop(did, None)
+
+
+def dx_find(name: str) -> dict | None:
+    """Datensatz per Name finden (genau, Anfang, enthält, ähnlich)."""
+    n = (name or "").strip().strip("„“\"'").lower()
+    n = _re.sub(r"^(?:den|die|das|dem|der|meinen?|meine[mr]?)\s+(?:datensatz\s+|daten\s+|tabelle\s+)?", "", n).strip()
+    ms = dx_list()
+    if not n or not ms:
+        return None
+    for test in (lambda m: m["name"].lower() == n, lambda m: m["id"] == n, lambda m: m["name"].lower().startswith(n),
+                 lambda m: n in m["name"].lower()):
+        hit = [m for m in ms if test(m)]
+        if hit:
+            return hit[0]
+    best = _difflib.get_close_matches(n, [m["name"].lower() for m in ms], n=1, cutoff=0.6)
+    return next((m for m in ms if best and m["name"].lower() == best[0]), None)
+
+
+def _dx_pick(name_or_id: str) -> dict:
+    s = (name_or_id or "").strip()
+    if not s:
+        ms = dx_list()
+        if len(ms) == 1:
+            return ms[0]
+        raise RuntimeError("Welcher Datensatz? " + (("Es gibt: " + ", ".join(m["name"] for m in ms[:8]) + ".") if ms else "Es gibt noch keinen."))
+    if _re.fullmatch(r"[a-z0-9-]{3,40}", s) and (DX_DIR / s / "meta.json").is_file():
+        return dx_meta(s)
+    m = dx_find(s)
+    if not m:
+        raise RuntimeError(f"Einen Datensatz „{s}“ finde ich nicht." + (" Es gibt: " + ", ".join(x["name"] for x in dx_list()[:8]) + "." if dx_list() else ""))
+    return m
+
+
+# --- Einlesen + Aufräumen ---
+def _dx_kind(s) -> str:
+    pd = _dx_pd()
+    t = pd.api.types
+    if t.is_bool_dtype(s):
+        return "ja/nein"
+    if t.is_numeric_dtype(s):
+        return "zahl"
+    if t.is_datetime64_any_dtype(s):
+        return "datum"
+    return "text"
+
+
+_DX_DE_NUM = _re.compile(r"^[-+]?\d{1,3}(?:\.\d{3})*(?:,\d+)?$|^[-+]?\d+,\d+$")
+_DX_DATE = _re.compile(r"^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$")
+
+
+def _dx_clean(df):
+    pd = _dx_pd()
+    cols, seen = [], set()
+    for i, c in enumerate(df.columns):
+        c = _re.sub(r"\s+", " ", str(c)).strip() or f"Spalte {i + 1}"
+        if c.startswith("Unnamed:"):
+            c = f"Spalte {i + 1}"
+        base, k = c, 2
+        while c in seen:
+            c, k = f"{base} {k}", k + 1
+        seen.add(c)
+        cols.append(c)
+    df = df.copy()
+    df.columns = cols
+    df = df.dropna(how="all")
+    for c in df.columns:
+        s = df[c]
+        if s.dtype != object and not str(s.dtype).startswith(("string", "str")):
+            if isinstance(s.dtype, pd.DatetimeTZDtype):
+                df[c] = s.dt.tz_convert(TIMEZONE).dt.tz_localize(None)
+            continue
+        v = s.dropna().astype(str).str.strip()
+        v = v[v != ""]
+        if v.empty:
+            continue
+        smp = v.sample(min(len(v), 4000), random_state=1) if len(v) > 4000 else v
+        low = smp.str.lower()
+        if low.isin(["ja", "nein", "true", "false", "wahr", "falsch"]).mean() > 0.97:
+            df[c] = s.astype(str).str.strip().str.lower().map({"ja": True, "true": True, "wahr": True, "nein": False, "false": False, "falsch": False})
+            continue
+        clean = smp.str.replace(r"[\s\u00a0€$%]", "", regex=True)
+        en = pd.to_numeric(clean, errors="coerce").notna().mean()
+        de = clean.str.match(_DX_DE_NUM).mean()
+        if max(en, de) >= 0.9:
+            full = s.astype(str).str.replace(r"[\s\u00a0€$%]", "", regex=True)
+            if de > en or (de == en and clean.str.contains(",").any()):
+                full = full.str.replace(".", "", regex=False).str.replace(",", ".", regex=False)
+            df[c] = pd.to_numeric(full.replace({"nan": None, "None": None, "": None}), errors="coerce")
+            continue
+        if smp.str.match(_DX_DATE).mean() >= 0.9:
+            first = smp.iloc[0]
+            kw = {"dayfirst": bool(_re.match(r"^\d{1,2}[./]", first))}
+            try:
+                d = pd.to_datetime(s, errors="coerce", format="mixed", **kw)
+            except (TypeError, ValueError):
+                d = pd.to_datetime(s, errors="coerce", **kw)
+            if d.notna().mean() >= 0.85 * s.notna().mean():
+                if getattr(d.dt, "tz", None) is not None:
+                    d = d.dt.tz_convert(TIMEZONE).dt.tz_localize(None)
+                df[c] = d
+    return df.reset_index(drop=True)
+
+
+def _dx_from_json(obj):
+    pd = _dx_pd()
+
+    def find(o, depth=0):
+        if isinstance(o, list) and o and isinstance(o[0], dict):
+            return o
+        if isinstance(o, dict) and depth < 3:
+            best = None
+            for v in o.values():
+                r = find(v, depth + 1)
+                if r and (best is None or len(r) > len(best)):
+                    best = r
+            return best
+        return None
+    while isinstance(obj, dict) and len(obj) == 1 and isinstance(next(iter(obj.values())), (dict, list)):
+        obj = next(iter(obj.values()))   # {"data": {...}} -> {...}
+    rows = find(obj)
+    if rows is None:
+        if isinstance(obj, list):
+            return pd.DataFrame({"wert": obj})
+        rows = [obj] if isinstance(obj, dict) else [{"wert": obj}]
+    return pd.json_normalize(rows[:DX_MAX_ROWS], max_level=2, sep=".")
+
+
+def _dx_from_text(text: str):
+    pd = _dx_pd()
+    import csv as _csv
+    text = text.lstrip("\ufeff")
+    t = text.strip()
+    if t[:1] in "[{":
+        try:
+            return _dx_from_json(_json.loads(t))
+        except ValueError:
+            try:
+                return _dx_from_json([_json.loads(x) for x in t.splitlines() if x.strip()])
+            except ValueError:
+                pass
+    head = "\n".join(text.splitlines()[:30])
+    md = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if md and sum(ln.startswith("|") for ln in md) >= 0.8 * len(md):   # Markdown-Tabelle (z. B. aus einem Chat kopiert)
+        rows = [[x.strip() for x in ln.strip("|").split("|")] for ln in md if ln.startswith("|") and not _re.fullmatch(r"\|?[\s:\-|]+", ln)]
+        if len(rows) > 1:
+            return pd.DataFrame(rows[1:], columns=rows[0])
+    try:
+        sep = _csv.Sniffer().sniff(head, delimiters=";,\t|").delimiter
+    except _csv.Error:
+        sep = max(";,\t|", key=lambda ch: head.count(ch))
+        if not head.count(sep):
+            sep = r"\s{2,}" if _re.search(r"\S\s{2,}\S", head) else ","
+    return pd.read_csv(io.StringIO(text), sep=sep, dtype=str, engine="python", skipinitialspace=True, on_bad_lines="skip")
+
+
+def _dx_graph_table(G):
+    pd = _dx_pd()
+    rows = []
+    for a, b, d in G.edges(data=True):
+        rows.append({"quelle": str(G.nodes[a].get("label", a)), "ziel": str(G.nodes[b].get("label", b)),
+                     **{k: v for k, v in d.items() if isinstance(v, (int, float, str, bool)) and k not in ("id",)}})
+    return pd.DataFrame(rows or [{"quelle": None, "ziel": None}])
+
+
+def dx_read(name: str, raw: bytes):
+    """Datei -> DataFrame (+ Hinweis). CSV/TSV/TXT, Excel, JSON/JSONL, Parquet, GEXF/GraphML (als Kantenliste)."""
+    pd = _dx_pd()
+    if len(raw) > DX_MAX_BYTES:
+        raise RuntimeError(f"Die Datei ist zu groß (max. {DX_MAX_BYTES // 1024 // 1024} MB).")
+    ext = Path(name or "").suffix.lower()
+    note = ""
+    try:
+        if ext in (".xlsx", ".xlsm", ".xls", ".ods"):
+            sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None, dtype=object)
+            full = [(k, v) for k, v in sheets.items() if not v.dropna(how="all").empty]
+            if not full:
+                raise RuntimeError("Die Excel-Datei ist leer.")
+            k, df = max(full, key=lambda kv: kv[1].size)
+            if len(full) > 1:
+                note = f"Blatt „{k}“ genommen (von {len(full)} Blättern)."
+            df = df.astype(object).where(df.notna(), None)
+            df = df.apply(lambda s: s.map(lambda v: v if v is None or isinstance(v, (_dt.datetime, _dt.date)) else str(v)))
+        elif ext == ".parquet":
+            df = pd.read_parquet(io.BytesIO(raw))
+        elif ext in (".gexf", ".graphml"):
+            import networkx as nx
+            G = (nx.read_gexf if ext == ".gexf" else nx.read_graphml)(io.BytesIO(raw))
+            df, note = _dx_graph_table(G), f"Netzwerk mit {G.number_of_nodes()} Knoten als Kantenliste (quelle → ziel)."
+        elif ext in (".json", ".geojson"):
+            df = _dx_from_json(_json.loads(raw.decode("utf-8-sig")))
+        elif ext in (".jsonl", ".ndjson"):
+            df = _dx_from_json([_json.loads(x) for x in raw.decode("utf-8-sig").splitlines() if x.strip()])
+        else:
+            for enc in ("utf-8-sig", "cp1252", "latin-1"):
+                try:
+                    txt = raw.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            df = _dx_from_text(txt)
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"Die Datei konnte ich nicht lesen: {str(exc)[:200]}")
+    if df is None or df.empty:
+        raise RuntimeError("In der Datei stehen keine Daten.")
+    return _dx_clean(df), note
+
+
+# --- Werte für das HUD (JSON-tauglich) ---
+def _dx_val(v):
+    pd = _dx_pd()
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(v, (pd.Timestamp, _dt.datetime)):
+        return v.strftime("%Y-%m-%d %H:%M") if (v.hour or v.minute) else v.strftime("%Y-%m-%d")
+    if isinstance(v, (np.bool_, bool)):
+        return bool(v)
+    if isinstance(v, (np.integer,)):
+        return int(v)
+    if isinstance(v, (np.floating, float)):
+        f = float(v)
+        return int(f) if f.is_integer() and abs(f) < 1e15 else round(f, 6)
+    if isinstance(v, (list, dict)):
+        return _json.dumps(v, ensure_ascii=False)[:300]
+    return str(v)[:500]
+
+
+def dx_rows(df, start: int = 0, n: int = 200) -> dict:
+    part = df.iloc[max(0, start):max(0, start) + max(1, min(n, 2000))]
+    return {"spalten": [str(c) for c in df.columns], "arten": [_dx_kind(df[c]) for c in df.columns],
+            "zeilen": [[_dx_val(v) for v in r] for r in part.itertuples(index=False, name=None)], "gesamt": int(len(df)), "start": start}
+
+
+def dx_profile(df) -> list[dict]:
+    """Steckbrief je Spalte (wie df.describe() + info(), aber für Menschen)."""
+    out = []
+    n = len(df)
+    for c in df.columns[:200]:
+        s = df[c]
+        k = _dx_kind(s)
+        p = {"name": str(c), "art": k, "leer": int(s.isna().sum()), "eindeutig": int(s.nunique(dropna=True)) if n < 500000 else None}
+        if k == "zahl":
+            d = s.describe()
+            p.update({x: _dx_val(d.get(y)) for x, y in (("mittel", "mean"), ("std", "std"), ("min", "min"), ("q25", "25%"),
+                                                        ("median", "50%"), ("q75", "75%"), ("max", "max"))})
+            p["summe"] = _dx_val(s.sum())
+            q1, q3 = d.get("25%"), d.get("75%")
+            if q1 is not None and q3 is not None and q3 > q1:
+                iqr = q3 - q1
+                p["ausreisser"] = int(((s < q1 - 1.5 * iqr) | (s > q3 + 1.5 * iqr)).sum())
+        elif k == "datum":
+            p.update(min=_dx_val(s.min()), max=_dx_val(s.max()))
+        else:
+            vc = s.astype(str).where(s.notna()).value_counts().head(5)
+            p["top"] = [[str(i)[:60], int(v)] for i, v in vc.items()]
+        out.append(p)
+    return out
+
+
+# --- Analyse-Bausteine (ops), sicher: kein Code aus Text ---
+def _dx_col(df, c, what="Spalte") -> str:
+    c = str(c or "")
+    if c in df.columns:
+        return c
+    low = {str(x).lower(): x for x in df.columns}
+    if c.lower() in low:
+        return low[c.lower()]
+    m = _difflib.get_close_matches(c.lower(), list(low), n=1, cutoff=0.75)
+    if m:
+        return low[m[0]]
+    raise RuntimeError(f"{what} „{c}“ gibt es nicht. Spalten: {', '.join(map(str, list(df.columns)[:15]))}")
+
+
+def _dx_cast(s, v):
+    pd = _dx_pd()
+    k = _dx_kind(s)
+    if v is None:
+        return None
+    if k == "zahl":
+        try:
+            return float(str(v).replace(",", ".")) if isinstance(v, str) else float(v)
+        except ValueError:
+            raise RuntimeError(f"„{v}“ ist keine Zahl.")
+    if k == "datum":
+        d = pd.to_datetime(str(v), dayfirst=bool(_re.match(r"^\d{1,2}\.", str(v))), errors="coerce")
+        if pd.isna(d):
+            raise RuntimeError(f"„{v}“ ist kein Datum.")
+        return d
+    if k == "ja/nein":
+        return str(v).lower() in ("1", "ja", "true", "wahr")
+    return str(v)
+
+
+def _dx_aggs(df, werte, fn_default="anzahl") -> dict:
+    out = {}
+    for w in (werte or []):
+        fn = str(w.get("fn") or "summe").lower()
+        if fn not in DX_FN:
+            raise RuntimeError(f"Rechenart „{fn}“ kenne ich nicht (geht: {', '.join(DX_FN)}).")
+        col = _dx_col(df, w.get("spalte"))
+        out[f"{col} ({DX_FN_TXT[fn]})" if fn != "anzahl" else f"Anzahl {col}"] = (col, DX_FN[fn])
+    return out
+
+
+def dx_apply(df, ops: list | None):
+    """Bausteine nacheinander anwenden: filter, waehle, entferne, sortiere, gruppiere, zeit, pivot, top, rechnen, datumteil …"""
+    pd = _dx_pd()
+    for i, o in enumerate(ops or []):
+        if not isinstance(o, dict):
+            continue
+        op = str(o.get("op") or "").lower()
+        try:
+            if op == "filter":
+                c = _dx_col(df, o.get("spalte"))
+                cmp, s = str(o.get("vergleich") or o.get("cmp") or "=").lower(), df[c]
+                if cmp in ("leer", "nicht_leer"):
+                    m = s.isna() if cmp == "leer" else s.notna()
+                elif cmp in ("enthaelt", "enthält", "nicht_enthaelt", "beginnt", "endet"):
+                    t = s.astype(str).str.lower()
+                    v = str(o.get("wert") or "").lower()
+                    m = t.str.contains(v, regex=False, na=False) if cmp.startswith("enth") else t.str.startswith(v, na=False) if cmp == "beginnt" else \
+                        t.str.endswith(v, na=False) if cmp == "endet" else ~t.str.contains(v, regex=False, na=False)
+                elif cmp == "in":
+                    vals = o.get("wert") if isinstance(o.get("wert"), list) else str(o.get("wert") or "").split(",")
+                    m = s.isin([_dx_cast(s, str(x).strip()) for x in vals])
+                else:
+                    v = _dx_cast(s, o.get("wert"))
+                    m = {"=": s == v, "==": s == v, "!=": s != v, ">": s > v, ">=": s >= v, "<": s < v, "<=": s <= v}.get(cmp)
+                    if m is None:
+                        raise RuntimeError(f"Vergleich „{cmp}“ kenne ich nicht.")
+                df = df[m.fillna(False) if hasattr(m, "fillna") else m]
+            elif op in ("waehle", "wähle"):
+                df = df[[_dx_col(df, c) for c in (o.get("spalten") or [])] or list(df.columns)]
+            elif op == "entferne":
+                df = df.drop(columns=[_dx_col(df, c) for c in (o.get("spalten") or [])])
+            elif op == "umbenennen":
+                df = df.rename(columns={_dx_col(df, o.get("von")): str(o.get("nach") or o.get("von"))[:80]})
+            elif op == "sortiere":
+                df = df.sort_values(_dx_col(df, o.get("spalte")), ascending=not o.get("absteigend"), na_position="last")
+            elif op in ("top", "kopf"):
+                df = df.head(max(1, min(int(o.get("n") or 10), 100000)))
+            elif op == "stichprobe":
+                df = df.sample(min(len(df), max(1, int(o.get("n") or 1000))), random_state=1)
+            elif op == "duplikate":
+                df = df.drop_duplicates()
+            elif op == "leere_weg":
+                df = df.dropna(subset=[_dx_col(df, o["spalte"])] if o.get("spalte") else None, how="any" if o.get("spalte") else "all")
+            elif op == "fuellen":
+                c = _dx_col(df, o.get("spalte"))
+                v = o.get("wert")
+                if v in ("mittel", "median") and _dx_kind(df[c]) == "zahl":
+                    v = getattr(df[c], "mean" if v == "mittel" else "median")()
+                elif v == "vorher":
+                    df = df.assign(**{c: df[c].ffill()})
+                    continue
+                df = df.assign(**{c: df[c].fillna(_dx_cast(df[c], v))})
+            elif op == "gruppiere":
+                by = [_dx_col(df, c) for c in (o.get("nach") or [])] if isinstance(o.get("nach"), list) else [_dx_col(df, o.get("nach"))]
+                ag = _dx_aggs(df, o.get("werte"))
+                g = df.groupby(by, dropna=False, sort=False)
+                df = (g.agg(**ag) if ag else g.size().to_frame("Anzahl")).reset_index()
+                first = list(df.columns)[len(by)]
+                df = df.sort_values(first, ascending=False) if not any(_dx_kind(df[b]) == "datum" for b in by) else df.sort_values(by)
+            elif op == "zeit":
+                c = _dx_col(df, o.get("spalte"))
+                if _dx_kind(df[c]) != "datum":
+                    raise RuntimeError(f"„{c}“ ist keine Datums-Spalte.")
+                f = DX_FREQ.get(str(o.get("intervall") or "tag").lower())
+                if not f:
+                    raise RuntimeError(f"Intervall „{o.get('intervall')}“ kenne ich nicht (geht: {', '.join(DX_FREQ)}).")
+                extra = [_dx_col(df, x) for x in (o.get("nach") or [])]
+                ag = _dx_aggs(df, o.get("werte"))
+                g = df.groupby([pd.Grouper(key=c, freq=f), *extra])
+                df = (g.agg(**ag) if ag else g.size().to_frame("Anzahl")).reset_index()
+            elif op == "pivot":
+                fn = str(o.get("fn") or "summe").lower()
+                wert = _dx_col(df, o.get("wert")) if o.get("wert") else None
+                zei, spa = _dx_col(df, o.get("zeilen")), _dx_col(df, o.get("spalten"))
+                if not wert:
+                    df = pd.crosstab(df[zei], df[spa]).reset_index()
+                else:
+                    df = pd.pivot_table(df, index=zei, columns=spa, values=wert, aggfunc=DX_FN.get(fn, "sum")).reset_index()
+                df.columns = [str(x) if not isinstance(x, tuple) else " ".join(map(str, x)).strip() for x in df.columns]
+            elif op == "rechnen":
+                a = df[_dx_col(df, o.get("a"))]
+                b = o.get("b")
+                bv = df[_dx_col(df, b)] if isinstance(b, str) and not _re.fullmatch(r"-?[\d.,]+", b) else float(str(b).replace(",", "."))
+                r = str(o.get("rechnung") or "plus").lower()
+                val = {"plus": lambda: a + bv, "minus": lambda: a - bv, "mal": lambda: a * bv, "geteilt": lambda: a / bv,
+                       "prozent": lambda: a / bv * 100}.get(r)
+                if not val:
+                    raise RuntimeError(f"Rechnung „{r}“ kenne ich nicht (plus, minus, mal, geteilt, prozent).")
+                df = df.assign(**{str(o.get("name") or f"{o.get('a')} {r} {b}")[:80]: val()})
+            elif op == "datumteil":
+                c = _dx_col(df, o.get("spalte"))
+                t = str(o.get("teil") or "monat").lower()
+                d = df[c].dt
+                f = {"jahr": lambda: d.year, "monat": lambda: d.month, "tag": lambda: d.day, "stunde": lambda: d.hour,
+                     "wochentag": lambda: d.dayofweek.map(dict(enumerate(["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]))),
+                     "kw": lambda: d.isocalendar().week.astype("Int64"), "datum": lambda: d.normalize()}.get(t)
+                if not f:
+                    raise RuntimeError(f"Datumsteil „{t}“ kenne ich nicht.")
+                df = df.assign(**{str(o.get("name") or f"{c} {t}")[:80]: f()})
+            elif op:
+                raise RuntimeError(f"Baustein „{op}“ kenne ich nicht.")
+        except RuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"Schritt {i + 1} ({op}) ging nicht: {str(exc)[:200]}")
+    return df
+
+
+def dx_ops_text(ops: list | None) -> list[str]:
+    """Bausteine in Worten (für Fenster und Notebook-Kommentare)."""
+    out = []
+    for o in ops or []:
+        op = o.get("op")
+        if op == "filter":
+            out.append(f"nur {o.get('spalte')} {o.get('vergleich') or '='} {o.get('wert', '')}".strip())
+        elif op == "gruppiere":
+            nach = o.get("nach") if isinstance(o.get("nach"), list) else [o.get("nach")]
+            out.append(f"je {', '.join(map(str, nach))}: " + (", ".join(f"{DX_FN_TXT.get(w.get('fn'), w.get('fn'))} {w.get('spalte')}" for w in o.get("werte") or []) or "Anzahl"))
+        elif op == "zeit":
+            out.append(f"je {o.get('intervall')} ({o.get('spalte')}): " + (", ".join(f"{DX_FN_TXT.get(w.get('fn'), w.get('fn'))} {w.get('spalte')}" for w in o.get("werte") or []) or "Anzahl"))
+        elif op == "sortiere":
+            out.append(f"sortiert nach {o.get('spalte')}{' absteigend' if o.get('absteigend') else ''}")
+        elif op in ("top", "kopf"):
+            out.append(f"erste {o.get('n')}")
+        elif op == "pivot":
+            out.append(f"Kreuztabelle {o.get('zeilen')} × {o.get('spalten')}" + (f" ({o.get('fn') or 'summe'} {o.get('wert')})" if o.get("wert") else ""))
+        else:
+            out.append(str(op))
+    return out
+
+
+def _dx_py(v) -> str:
+    return repr(v)
+
+
+def dx_ops_code(ops: list | None) -> list[str]:
+    """Dieselben Bausteine als Pandas-Code (für das Jupyter-Notebook)."""
+    L = []
+    for o in ops or []:
+        op = o.get("op")
+        c = _dx_py(o.get("spalte"))
+        if op == "filter":
+            cmp, v = str(o.get("vergleich") or "="), o.get("wert")
+            if cmp in ("leer", "nicht_leer"):
+                L.append(f"df = df[df[{c}].{'isna' if cmp == 'leer' else 'notna'}()]")
+            elif cmp.startswith("enth"):
+                L.append(f"df = df[df[{c}].astype(str).str.contains({_dx_py(str(v))}, case=False, na=False)]")
+            elif cmp == "nicht_enthaelt":
+                L.append(f"df = df[~df[{c}].astype(str).str.contains({_dx_py(str(v))}, case=False, na=False)]")
+            elif cmp in ("beginnt", "endet"):
+                L.append(f"df = df[df[{c}].astype(str).str.lower().str.{'startswith' if cmp == 'beginnt' else 'endswith'}({_dx_py(str(v).lower())}, na=False)]")
+            elif cmp == "in":
+                L.append(f"df = df[df[{c}].isin({_dx_py(v if isinstance(v, list) else str(v).split(','))})]")
+            else:
+                L.append(f"df = df[df[{c}] {'==' if cmp in ('=', '==') else cmp} {_dx_py(v)}]")
+        elif op in ("waehle", "wähle"):
+            L.append(f"df = df[{_dx_py(o.get('spalten'))}]")
+        elif op == "entferne":
+            L.append(f"df = df.drop(columns={_dx_py(o.get('spalten'))})")
+        elif op == "umbenennen":
+            L.append(f"df = df.rename(columns={{{_dx_py(o.get('von'))}: {_dx_py(o.get('nach'))}}})")
+        elif op == "sortiere":
+            L.append(f"df = df.sort_values({c}, ascending={not o.get('absteigend')})")
+        elif op in ("top", "kopf"):
+            L.append(f"df = df.head({int(o.get('n') or 10)})")
+        elif op == "stichprobe":
+            L.append(f"df = df.sample(min(len(df), {int(o.get('n') or 1000)}), random_state=1)")
+        elif op == "duplikate":
+            L.append("df = df.drop_duplicates()")
+        elif op == "leere_weg":
+            L.append(f"df = df.dropna(subset=[{c}])" if o.get("spalte") else "df = df.dropna(how='all')")
+        elif op in ("gruppiere", "zeit"):
+            werte = o.get("werte") or []
+            ag = ", ".join(f"{_dx_py((w['spalte'] + ' (' + DX_FN_TXT.get(w.get('fn'), '') + ')') if w.get('fn') != 'anzahl' else 'Anzahl ' + w['spalte'])}"
+                           f": ({_dx_py(w['spalte'])}, {_dx_py(DX_FN.get(w.get('fn'), 'sum'))})" for w in werte if w.get("spalte"))
+            if op == "gruppiere":
+                by = o.get("nach") if isinstance(o.get("nach"), list) else [o.get("nach")]
+                g = f"df.groupby({_dx_py(by)}, dropna=False)"
+            else:
+                g = f"df.groupby([pd.Grouper(key={c}, freq={_dx_py(DX_FREQ.get(o.get('intervall'), 'D'))}), *{_dx_py(o.get('nach') or [])}])"
+            L.append(f"df = {g}.agg(**{{{ag}}}).reset_index()" if ag else f"df = {g}.size().to_frame('Anzahl').reset_index()")
+        elif op == "pivot":
+            if o.get("wert"):
+                L.append(f"df = pd.pivot_table(df, index={_dx_py(o.get('zeilen'))}, columns={_dx_py(o.get('spalten'))}, values={_dx_py(o.get('wert'))}, "
+                         f"aggfunc={_dx_py(DX_FN.get(o.get('fn') or 'summe', 'sum'))}).reset_index()")
+            else:
+                L.append(f"df = pd.crosstab(df[{_dx_py(o.get('zeilen'))}], df[{_dx_py(o.get('spalten'))}]).reset_index()")
+        elif op == "rechnen":
+            r = {"plus": "+", "minus": "-", "mal": "*", "geteilt": "/", "prozent": "/"}.get(o.get("rechnung"), "+")
+            b = o.get("b")
+            bb = f"df[{_dx_py(b)}]" if isinstance(b, str) and not _re.fullmatch(r"-?[\d.,]+", b) else str(b).replace(",", ".")
+            L.append(f"df[{_dx_py(o.get('name'))}] = df[{_dx_py(o.get('a'))}] {r} {bb}" + (" * 100" if o.get("rechnung") == "prozent" else ""))
+        elif op == "datumteil":
+            t = {"jahr": ".dt.year", "monat": ".dt.month", "tag": ".dt.day", "stunde": ".dt.hour", "wochentag": ".dt.day_name()",
+                 "kw": ".dt.isocalendar().week", "datum": ".dt.normalize()"}.get(o.get("teil"), ".dt.month")
+            L.append(f"df[{_dx_py(o.get('name') or (str(o.get('spalte')) + ' ' + str(o.get('teil'))))}] = df[{c}]{t}")
+    return L
+
+
+# --- Diagramme (wie Tableau: Spalten auf X, Y, Farbe) ---
+def dx_chart(df, spec: dict) -> dict:
+    pd = _dx_pd()
+    typ = str(spec.get("typ") or "balken").lower()
+    fn = str(spec.get("fn") or ("anzahl" if not spec.get("y") else "summe")).lower()
+    if fn not in DX_FN:
+        fn = "summe"
+    x = _dx_col(df, spec["x"], "X-Spalte") if spec.get("x") else None
+    y = _dx_col(df, spec["y"], "Y-Spalte") if spec.get("y") else None
+    fa = _dx_col(df, spec["farbe"], "Farb-Spalte") if spec.get("farbe") else None
+    out = {"typ": typ, "x_name": x or "", "y_name": (f"{DX_FN_TXT[fn]} {y}" if y and fn != "anzahl" else "Anzahl") if typ not in ("punkte", "histogramm") else (y or "Anzahl"),
+           "hinweis": ""}
+    if typ == "kpi":
+        if not y:
+            out.update(wert=int(len(df)), titel="Anzahl Zeilen")
+        else:
+            out.update(wert=_dx_val(getattr(df[y], DX_FN[fn])() if fn != "anzahl" else df[y].count()), titel=out["y_name"])
+        return out
+    if not x:
+        raise RuntimeError("Bitte eine Spalte für X wählen.")
+    if typ == "histogramm":
+        s = pd.to_numeric(df[x], errors="coerce").dropna()
+        if s.empty:
+            raise RuntimeError(f"„{x}“ hat keine Zahlen.")
+        cnt, edges = np.histogram(s, bins=min(40, max(5, int(np.sqrt(len(s))))))
+        out.update(x=[_dx_val(round((edges[i] + edges[i + 1]) / 2, 4)) for i in range(len(cnt))], serien=[{"name": "Anzahl", "werte": [int(c) for c in cnt]}],
+                   xart="zahl", y_name="Anzahl", breite=_dx_val(edges[1] - edges[0]))
+        return out
+    if typ == "punkte":
+        if not y:
+            raise RuntimeError("Für Punkte bitte X und Y wählen (beides Zahlen).")
+        d = df[[x, y] + ([fa] if fa else [])].dropna(subset=[x, y])
+        if len(d) > 4000:
+            d = d.sample(4000, random_state=1)
+            out["hinweis"] = f"4000 von {len(df)} Punkten gezeigt (Stichprobe)."
+        groups = []
+        if fa:
+            top = d[fa].astype(str).value_counts().index[:7].tolist()
+            d = d.assign(_g=d[fa].astype(str).where(d[fa].astype(str).isin(top), "Andere"))
+            groups = top + (["Andere"] if (d["_g"] == "Andere").any() else [])
+        xs, ys = d[x], d[y]
+        out.update(xart=_dx_kind(df[x]), serien=[{"name": g} for g in (groups or [y])],
+                   punkte=[[_dx_val(a), _dx_val(b), (groups.index(g) if groups else 0)] for a, b, g in
+                           zip(xs, ys, d["_g"] if fa else [None] * len(d))])
+        if _dx_kind(df[x]) == "zahl" and _dx_kind(df[y]) == "zahl" and len(d) > 2 and xs.nunique() > 1:
+            k, c0 = np.polyfit(xs.astype(float), ys.astype(float), 1)
+            r = float(np.corrcoef(xs.astype(float), ys.astype(float))[0, 1])
+            out["trend"] = {"k": round(float(k), 6), "d": round(float(c0), 6), "r": round(r, 3), "r2": round(r * r, 3)}
+        return out
+    # Balken, Linie, Fläche, Heatmap: gruppieren
+    xk = _dx_kind(df[x])
+    d = df.dropna(subset=[x]) if typ != "heatmap" else df
+    xs = d[x]
+    if xk == "datum" and typ in ("linie", "flaeche", "balken"):
+        span = (xs.max() - xs.min()).total_seconds() if len(xs) else 0
+        iv = spec.get("intervall") or ("stunde" if span <= 3 * 86400 else "tag" if span <= 200 * 86400 else "woche" if span <= 3 * 365 * 86400 else "monat")
+        xs = xs.dt.to_period({"minute": "min", "stunde": "h", "tag": "D", "woche": "W", "monat": "M", "quartal": "Q", "jahr": "Y"}.get(iv, "D")).dt.start_time
+        out["intervall"] = iv
+    elif xk == "zahl" and xs.nunique() > 60 and typ in ("balken",):
+        xs = pd.cut(xs, 20).astype(str)
+        out["hinweis"] = "X in 20 Bereiche eingeteilt."
+    if typ == "heatmap":
+        if not fa:
+            raise RuntimeError("Für die Heatmap bitte X und eine zweite Spalte unter „Farbe/Zeilen“ wählen.")
+    keys = [xs.rename("_x")] + ([d[fa].astype(str).rename("_f")] if fa else [])
+    g = (d[y] if y else d[x]).groupby(keys, dropna=False, sort=True)
+    agg = g.count() if fn == "anzahl" or not y else getattr(g, DX_FN[fn])()
+    agg = agg.reset_index(name="_v")
+    if typ == "heatmap":
+        xl = agg["_x"].astype(str).value_counts().index[:40].tolist()
+        fl = agg.groupby("_f")["_v"].sum().sort_values(ascending=False).index[:30].tolist()
+        piv = agg.assign(_x=agg["_x"].astype(str)).pivot_table(index="_f", columns="_x", values="_v", aggfunc="sum").reindex(index=fl, columns=sorted(xl, key=str))
+        out.update(x=list(piv.columns), zeilen=list(piv.index), matrix=[[_dx_val(v) for v in r] for r in piv.values.tolist()], xart="text", fa_name=fa)
+        return out
+    if fa:
+        order = agg.groupby("_f")["_v"].sum().sort_values(ascending=False).index.tolist()
+        keep = order[:7]
+        if len(order) > 8:
+            if fn in ("summe", "anzahl"):
+                agg["_f"] = agg["_f"].where(agg["_f"].isin(keep), "Andere")
+                agg = agg.groupby(["_x", "_f"], dropna=False, sort=True)["_v"].sum().reset_index()
+                keep = keep + ["Andere"]
+            else:
+                agg = agg[agg["_f"].isin(keep)]
+                out["hinweis"] = f"Nur die 7 größten von {len(order)} Gruppen."
+        else:
+            keep = order
+    xvals = agg["_x"].drop_duplicates()
+    if xk not in ("datum", "zahl") and typ == "balken" and not spec.get("sort_x"):
+        tot = agg.groupby("_x", dropna=False)["_v"].sum().sort_values(ascending=False)
+        if len(tot) > 40:
+            out["hinweis"] = (out["hinweis"] + " " if out["hinweis"] else "") + f"Die 40 größten von {len(tot)} Werten."
+        xvals = tot.index[:40].to_series()
+    else:
+        xvals = xvals.sort_values()
+        if len(xvals) > 600:
+            out["hinweis"] = (out["hinweis"] + " " if out["hinweis"] else "") + f"{len(xvals)} Punkte, gröberes Intervall wählen."
+            xvals = xvals.iloc[-600:]
+    xl = list(xvals)
+    if fa:
+        piv = agg.pivot_table(index="_x", columns="_f", values="_v", aggfunc="sum").reindex(xl)
+        if fn in ("summe", "anzahl"):
+            piv = piv.fillna(0)   # keine Lücken im Stapel: fehlender Zeitraum = 0
+        serien = [{"name": str(f), "werte": [_dx_val(v) for v in piv[f].tolist()]} for f in keep if f in piv.columns]
+    else:
+        s = agg.set_index("_x")["_v"]
+        s = s[~s.index.duplicated()].reindex(xl)
+        serien = [{"name": out["y_name"], "werte": [_dx_val(v) for v in s.tolist()]}]
+    out.update(x=[_dx_val(v) if v is not None else "(leer)" for v in xl], serien=serien, xart=xk if xk in ("datum", "zahl") else "text", fa_name=fa or "")
+    return out
+
+
+def dx_corr(df) -> dict:
+    num = df.select_dtypes("number")
+    num = num.loc[:, num.nunique() > 1].iloc[:, :15]
+    if num.shape[1] < 2:
+        return {"spalten": [], "matrix": []}
+    c = num.corr()
+    return {"spalten": [str(x) for x in c.columns], "matrix": [[_dx_val(round(v, 3)) if v == v else None for v in r] for r in c.values.tolist()]}
+
+
+def dx_insights(df, name: str = "") -> list[str]:
+    """Auffälligkeiten ohne KI: Größe, Lücken, Trends über die Zeit, starke Zusammenhänge, Ausreißer."""
+    pd = _dx_pd()
+    out = [f"{len(df):,} Zeilen und {df.shape[1]} Spalten.".replace(",", ".")]
+    miss = df.isna().mean()
+    bad = miss[miss > 0.2].sort_values(ascending=False)
+    if len(bad):
+        out.append("Viele Lücken in: " + ", ".join(f"{c} ({round(v * 100)} %)" for c, v in bad.head(4).items()) + ".")
+    dcols = [c for c in df.columns if _dx_kind(df[c]) == "datum"]
+    ncols = [c for c in df.columns if _dx_kind(df[c]) == "zahl"][:12]
+    if dcols:
+        dc = dcols[0]
+        d = df.dropna(subset=[dc]).sort_values(dc)
+        if len(d) > 2:
+            out.append(f"Zeitraum ({dc}): {_dx_val(d[dc].iloc[0])} bis {_dx_val(d[dc].iloc[-1])}.")
+            t = (d[dc] - d[dc].iloc[0]).dt.total_seconds() / 86400
+            for c in ncols[:4]:
+                m = d[c].notna() & t.notna()
+                if m.sum() > 4 and t[m].nunique() > 2 and d[c][m].std() > 0:
+                    k = np.polyfit(t[m], d[c][m].astype(float), 1)[0]
+                    r = abs(float(np.corrcoef(t[m], d[c][m].astype(float))[0, 1]))
+                    if r >= 0.5:
+                        out.append(f"{c} {'steigt' if k > 0 else 'fällt'} im Schnitt um {abs(k):.3g} pro Tag (Zusammenhang {r:.2f}).")
+    if len(ncols) >= 2:
+        c = df[ncols].corr()
+        pairs = []
+        for i, a in enumerate(c.columns):
+            for b in c.columns[i + 1:]:
+                v = c.loc[a, b]
+                if v == v and abs(v) >= 0.6:
+                    pairs.append((abs(v), a, b, v))
+        for _a, a, b, v in sorted(pairs, reverse=True)[:3]:
+            out.append(f"{a} und {b} hängen {'stark' if abs(v) >= 0.8 else 'deutlich'} zusammen (r = {v:.2f}, {'gleichläufig' if v > 0 else 'gegenläufig'}).")
+    for c in ncols[:6]:
+        s = df[c].dropna()
+        if len(s) > 10:
+            q1, q3 = s.quantile(0.25), s.quantile(0.75)
+            n = int(((s < q1 - 3 * (q3 - q1)) | (s > q3 + 3 * (q3 - q1))).sum()) if q3 > q1 else 0
+            if n:
+                out.append(f"{c}: {n} extreme Ausreißer.")
+    for c in [c for c in df.columns if _dx_kind(df[c]) == "text"][:2]:
+        vc = df[c].value_counts()
+        if 1 < len(vc) <= 50 and vc.iloc[0] / max(1, vc.sum()) > 0.3:
+            out.append(f"Häufigster Wert in {c}: „{str(vc.index[0])[:40]}“ ({round(vc.iloc[0] / vc.sum() * 100)} %).")
+    return out[:10]
+
+
+# --- Netzwerke (wie Gephi) ---
+def _dx_nx():
+    try:
+        import networkx as nx
+        return nx
+    except ImportError:
+        raise RuntimeError("NetworkX fehlt auf dem Server. Bitte die Jarvis-Instanz in AMP aktualisieren.")
+
+
+def dx_graph_build(df, spec: dict):
+    nx = _dx_nx()
+    a = _dx_col(df, spec.get("quelle"), "Quell-Spalte")
+    b = _dx_col(df, spec.get("ziel"), "Ziel-Spalte")
+    w = _dx_col(df, spec.get("gewicht"), "Gewichts-Spalte") if spec.get("gewicht") else None
+    modus = spec.get("modus") or "kanten"
+    G = nx.DiGraph() if spec.get("gerichtet") and modus == "kanten" else nx.Graph()
+    if modus == "gemeinsam":   # A-Werte verbinden, die denselben B-Wert teilen (z. B. Personen im selben Projekt)
+        groups = df.dropna(subset=[a, b]).groupby(b)[a].apply(lambda s: sorted(set(map(str, s)))[:60])
+        for members in groups:
+            for i, x in enumerate(members):
+                G.add_node(x)
+                for y in members[i + 1:]:
+                    G.add_edge(x, y, weight=G.get_edge_data(x, y, {"weight": 0})["weight"] + 1)
+    else:
+        d = df.dropna(subset=[a, b])
+        for s, t, wv in zip(d[a].astype(str), d[b].astype(str), (d[w] if w else [1] * len(d))):
+            try:
+                wv = float(wv)
+            except (TypeError, ValueError):
+                wv = 1.0
+            if G.has_edge(s, t):
+                G[s][t]["weight"] += wv
+            else:
+                G.add_edge(s, t, weight=wv)
+    if G.number_of_nodes() == 0:
+        raise RuntimeError("Aus diesen Spalten entsteht kein Netz (leer).")
+    if G.number_of_nodes() > 50000:
+        raise RuntimeError(f"Das Netz ist mit {G.number_of_nodes()} Knoten zu groß (max. 50.000).")
+    return G
+
+
+def dx_graph_metrics(G) -> dict:
+    nx = _dx_nx()
+    n = G.number_of_nodes()
+    U = G.to_undirected() if G.is_directed() else G
+    grad = dict(G.degree())
+    wgrad = dict(G.degree(weight="weight"))
+    try:
+        pr = nx.pagerank(G, weight="weight", max_iter=200)
+    except Exception:  # noqa: BLE001
+        pr = {k: v / max(1, sum(grad.values())) for k, v in grad.items()}
+    try:
+        bc = nx.betweenness_centrality(U, k=min(n, 300) if n > 600 else None, seed=42, normalized=True)
+    except Exception:  # noqa: BLE001
+        bc = {k: 0.0 for k in G}
+    try:
+        comms = nx.community.louvain_communities(U, weight="weight", seed=42)
+    except Exception:  # noqa: BLE001
+        comms = [set(c) for c in nx.connected_components(U)]
+    comms = sorted(comms, key=len, reverse=True)
+    grp = {v: i for i, c in enumerate(comms) for v in c}
+    try:
+        mod = round(nx.community.modularity(U, comms, weight="weight"), 3)
+    except Exception:  # noqa: BLE001
+        mod = None
+    return {"grad": grad, "wgrad": wgrad, "pagerank": pr, "zwischen": bc, "gruppe": grp,
+            "info": {"knoten": n, "kanten": G.number_of_edges(), "gerichtet": G.is_directed(), "dichte": round(nx.density(G), 5),
+                     "komponenten": nx.number_connected_components(U), "gruppen": len(comms), "modularitaet": mod,
+                     "mittlerer_grad": round(sum(grad.values()) / max(1, n), 2),
+                     "gruppen_groesse": [len(c) for c in comms[:10]]}}
+
+
+def dx_graph(df, spec: dict, layout: bool = True) -> dict:
+    nx = _dx_nx()
+    G = dx_graph_build(df, spec)
+    M = dx_graph_metrics(G)
+    pr = M["pagerank"]
+    top = sorted(G.nodes, key=lambda v: -pr.get(v, 0))
+    show = top[:int(spec.get("max_knoten") or 800)]
+    H = G.subgraph(show)
+    pos = {}
+    if layout and H.number_of_nodes():
+        try:
+            pos = nx.spring_layout(H, seed=42, iterations=60 if H.number_of_nodes() < 400 else 35, weight=None)
+        except Exception:  # noqa: BLE001
+            pos = nx.circular_layout(H)
+    idx = {v: i for i, v in enumerate(show)}
+    edges = sorted(H.edges(data=True), key=lambda e: -e[2].get("weight", 1))[:4000]
+    nodes = [{"id": str(v), "x": round(float(pos[v][0]), 4) if v in pos else 0, "y": round(float(pos[v][1]), 4) if v in pos else 0,
+              "grad": M["grad"][v], "wgrad": _dx_val(M["wgrad"][v]), "pr": round(pr.get(v, 0), 6), "bc": round(M["zwischen"].get(v, 0), 5),
+              "g": M["gruppe"].get(v, 0)} for v in show]
+    return {"info": M["info"], "knoten": nodes, "kanten": [[idx[a], idx[b], _dx_val(d.get("weight", 1))] for a, b, d in edges],
+            "gezeigt": len(show), "spec": spec,
+            "top": [{"id": str(v), "pr": round(pr[v], 5), "grad": M["grad"][v], "bc": round(M["zwischen"].get(v, 0), 4), "g": M["gruppe"].get(v, 0)} for v in top[:15]]}
+
+
+_DX_PAL = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
+
+
+def dx_graph_file(df, spec: dict, fmt: str) -> bytes:
+    nx = _dx_nx()
+    G = dx_graph_build(df, spec)
+    M = dx_graph_metrics(G)
+    pos = nx.spring_layout(G, seed=42, iterations=40, weight=None) if G.number_of_nodes() <= 3000 else {}
+    mx = max(M["pagerank"].values() or [1])
+    for v in G.nodes:
+        a = G.nodes[v]
+        a.update(label=str(v), grad=int(M["grad"][v]), gewichteter_grad=float(M["wgrad"][v]), pagerank=float(M["pagerank"].get(v, 0)),
+                 zwischen=float(M["zwischen"].get(v, 0)), gruppe=int(M["gruppe"].get(v, 0)))
+        if fmt == "gexf":
+            col = _DX_PAL[M["gruppe"].get(v, 0) % 8]
+            a["viz"] = {"size": 4 + 26 * (M["pagerank"].get(v, 0) / mx if mx else 0),
+                        "color": {"r": int(col[1:3], 16), "g": int(col[3:5], 16), "b": int(col[5:7], 16), "a": 1.0},
+                        **({"position": {"x": float(pos[v][0]) * 1000, "y": float(pos[v][1]) * 1000, "z": 0.0}} if v in pos else {})}
+    buf = io.BytesIO()
+    if fmt == "gexf":
+        nx.write_gexf(G, buf, version="1.2draft")
+    elif fmt == "graphml":
+        nx.write_graphml(G, buf)
+    else:
+        import csv as _csv
+        kn, ka = io.StringIO(), io.StringIO()
+        w = _csv.writer(kn)
+        w.writerow(["Id", "Label", "Grad", "Gewichteter Grad", "PageRank", "Zwischen", "Gruppe"])
+        for v, a in G.nodes(data=True):
+            w.writerow([v, a["label"], a["grad"], a["gewichteter_grad"], round(a["pagerank"], 6), round(a["zwischen"], 6), a["gruppe"]])
+        w = _csv.writer(ka)
+        w.writerow(["Source", "Target", "Weight", "Type"])
+        for s, t, d in G.edges(data=True):
+            w.writerow([s, t, d.get("weight", 1), "Directed" if G.is_directed() else "Undirected"])
+        with _zipfile.ZipFile(buf, "w", _zipfile.ZIP_DEFLATED) as z:
+            z.writestr("knoten.csv", kn.getvalue())
+            z.writestr("kanten.csv", ka.getvalue())
+            z.writestr("LIESMICH.txt", "Gephi: Datei > Importieren > Tabelle (CSV): zuerst kanten.csv als Kantentabelle,\n"
+                                       "dann knoten.csv als Knotentabelle ins selbe Projekt (Anhängen).\n")
+    return buf.getvalue()
+
+
+# --- Export ---
+def _dx_hyper(df) -> bytes:
+    try:
+        from tableauhyperapi import (Connection, CreateMode, HyperProcess, Inserter, SqlType, TableDefinition, TableName, Telemetry)
+    except ImportError:
+        raise RuntimeError("Das Tableau-Format (.hyper) braucht das Paket tableauhyperapi auf dem Server (kommt mit dem nächsten AMP-Update, "
+                           "geht nur auf x86-Servern). Tableau öffnet aber auch Excel und CSV direkt.")
+    pd = _dx_pd()
+    cols, conv = [], []
+    for c in df.columns:
+        k, s = _dx_kind(df[c]), df[c]
+        if k == "ja/nein":
+            cols.append(TableDefinition.Column(str(c), SqlType.bool()))
+            conv.append(lambda v: None if v is None or v != v else bool(v))
+        elif k == "zahl" and pd.api.types.is_integer_dtype(s):
+            cols.append(TableDefinition.Column(str(c), SqlType.big_int()))
+            conv.append(lambda v: None if v is None or v != v else int(v))
+        elif k == "zahl":
+            cols.append(TableDefinition.Column(str(c), SqlType.double()))
+            conv.append(lambda v: None if v is None or v != v else float(v))
+        elif k == "datum":
+            cols.append(TableDefinition.Column(str(c), SqlType.timestamp()))
+            conv.append(lambda v: None if v is None or pd.isna(v) else v.to_pydatetime())
+        else:
+            cols.append(TableDefinition.Column(str(c), SqlType.text()))
+            conv.append(lambda v: None if v is None or (isinstance(v, float) and v != v) else str(v))
+    tbl = TableDefinition(TableName("Extract", "Extract"), cols)
+    with _tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "daten.hyper"
+        with HyperProcess(telemetry=Telemetry.DO_NOT_SEND_USAGE_DATA_TO_TABLEAU, parameters={"log_dir": td}) as hp:
+            with Connection(hp.endpoint, str(p), CreateMode.CREATE_AND_REPLACE) as con:
+                con.catalog.create_schema("Extract")
+                con.catalog.create_table(tbl)
+                with Inserter(con, tbl) as ins:
+                    for r in df.itertuples(index=False, name=None):
+                        ins.add_row([f(v) for f, v in zip(conv, r)])
+                    ins.execute()
+        return p.read_bytes()
+
+
+def _dx_xlsx(df, meta: dict, extra: dict | None = None) -> bytes:
+    pd = _dx_pd()
+    if not _dx_has("openpyxl"):
+        raise RuntimeError("Für Excel fehlt openpyxl auf dem Server (kommt mit dem nächsten AMP-Update). CSV geht schon.")
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        df.iloc[:1_048_000].to_excel(xw, sheet_name="Daten", index=False)
+        pd.DataFrame(dx_profile(df)).drop(columns=["top"], errors="ignore").to_excel(xw, sheet_name="Steckbrief", index=False)
+        pd.DataFrame({"Auffälligkeit": dx_insights(df)}).to_excel(xw, sheet_name="Auffälligkeiten", index=False)
+        for k, v in (extra or {}).items():
+            v.to_excel(xw, sheet_name=k[:31], index=False)
+    return buf.getvalue()
+
+
+def _dx_notebook(meta: dict, csvname: str, ops: list | None, netz: dict | None) -> bytes:
+    def md(t):
+        return {"cell_type": "markdown", "metadata": {}, "source": t}
+
+    def code(t):
+        return {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": t}
+    cells = [md(f"# {meta['name']}\nAus dem Jarvis Daten-Labor ({_dt.datetime.now().strftime('%d.%m.%Y %H:%M')}). "
+                f"{meta.get('zeilen', 0)} Zeilen. Quelle: {meta.get('quelle') or '–'}\n\nPyData-Stack: Pandas, NumPy, Matplotlib, NetworkX."),
+             code("import pandas as pd\nimport numpy as np\nimport matplotlib.pyplot as plt\n\n"
+                  f"df = pd.read_csv({csvname!r}, parse_dates={[c for c, k in (meta.get('arten') or {}).items() if k == 'datum']!r})\ndf.head()"),
+             code("df.info()\ndf.describe(include='all').T")]
+    if ops:
+        cells.append(md("## Analyse\n" + "\n".join(f"- {t}" for t in dx_ops_text(ops))))
+        cells.append(code("\n".join(dx_ops_code(ops)) + "\ndf"))
+    for v in (meta.get("ansichten") or [])[:8]:
+        s = v.get("diagramm") or {}
+        if not s.get("x"):
+            continue
+        cells.append(md(f"## Diagramm: {v.get('name') or s.get('typ')}"))
+        pre = ("d = df.copy()\n" + "\n".join(x.replace("df", "d") for x in dx_ops_code(v.get("ops")))) if v.get("ops") else "d = df"
+        y, fn = s.get("y"), DX_FN.get(s.get("fn") or "summe", "sum")
+        if s.get("typ") == "histogramm":
+            body = f"d[{s['x']!r}].plot.hist(bins=30)"
+        elif s.get("typ") == "punkte":
+            body = f"d.plot.scatter(x={s['x']!r}, y={y!r})"
+        else:
+            grp = f"[{s['x']!r}, {s['farbe']!r}]" if s.get("farbe") else f"{s['x']!r}"
+            agg = f"d.groupby({grp})[{y!r}].{fn}()" if y else f"d.groupby({grp}).size()"
+            kind = {"linie": "line", "flaeche": "area"}.get(s.get("typ"), "bar")
+            body = f"g = {agg}\n" + ("g = g.unstack()\n" if s.get("farbe") else "") + f"g.plot(kind={kind!r}, figsize=(10, 4))"
+        cells.append(code(f"{pre}\n{body}\nplt.tight_layout()\nplt.show()"))
+    if netz and netz.get("quelle"):
+        cells.append(md("## Netzwerk (wie in Gephi)"))
+        cells.append(code("import networkx as nx\n"
+                          + (f"G = nx.from_pandas_edgelist(df, {netz['quelle']!r}, {netz['ziel']!r}"
+                             + (f", edge_attr={netz['gewicht']!r}" if netz.get("gewicht") else "") + ")\n")
+                          + "pr = nx.pagerank(G)\ngruppen = nx.community.louvain_communities(G, seed=42)\n"
+                            "print(G, '|', len(gruppen), 'Gruppen')\nsorted(pr.items(), key=lambda kv: -kv[1])[:10]"))
+        cells.append(code("pos = nx.spring_layout(G, seed=42)\nfarbe = {v: i for i, c in enumerate(gruppen) for v in c}\n"
+                          "nx.draw(G, pos, node_size=[3000 * pr[v] for v in G], node_color=[farbe[v] for v in G], cmap='tab10', with_labels=len(G) < 60)\nplt.show()"))
+    nb = {"cells": cells, "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+                                       "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
+    for c in nb["cells"]:
+        c["source"] = c["source"].splitlines(True)
+    return _json.dumps(nb, ensure_ascii=False, indent=1).encode("utf-8")
+
+
+def _dx_netz_guess(df) -> dict | None:
+    """Ohne gewählte Spalten: die ersten zwei Text-Spalten mit wiederkehrenden Werten verbinden, Gewicht = erste Zahl."""
+    n = max(1, len(df))
+    txt = [c for c in df.columns if _dx_kind(df[c]) == "text" and 1 < df[c].nunique() < 0.95 * n + 1]
+    if len(txt) < 2:
+        return None
+    num = [c for c in df.columns if _dx_kind(df[c]) == "zahl"]
+    return {"quelle": txt[0], "ziel": txt[1], "gewicht": num[0] if num else None, "modus": "kanten", "geraten": True}
+
+
+def dx_export(did: str, fmt: str, ops: list | None = None, netz: dict | None = None) -> tuple[bytes, str, str]:
+    """-> (Inhalt, Dateiname, MIME)"""
+    if fmt not in DX_FORMATE:
+        raise RuntimeError(f"Format „{fmt}“ kenne ich nicht. Geht: {', '.join(DX_FORMATE)}.")
+    m = dx_meta(did)
+    df = dx_apply(dx_load(did), ops)
+    netz = netz or m.get("netz") or (_dx_netz_guess(df) if fmt in ("gexf", "graphml", "gephi_csv", "zip") else None)
+    base = _re.sub(r"[^\w\-. äöüÄÖÜß]", "_", m["name"])[:60] or "daten"
+    ext, mime, _n = DX_FORMATE[fmt]
+    if fmt == "csv":
+        data = df.to_csv(index=False, date_format="%Y-%m-%d %H:%M:%S").encode("utf-8")
+    elif fmt == "csv_de":
+        data = df.to_csv(index=False, sep=";", decimal=",", date_format="%d.%m.%Y %H:%M").encode("utf-8-sig")
+    elif fmt == "json":
+        data = df.to_json(orient="records", date_format="iso", force_ascii=False, indent=1).encode("utf-8")
+    elif fmt == "parquet":
+        if not _dx_has("pyarrow"):
+            raise RuntimeError("Für Parquet fehlt pyarrow auf dem Server (kommt mit dem nächsten AMP-Update).")
+        buf = io.BytesIO()
+        df.to_parquet(buf, index=False)
+        data = buf.getvalue()
+    elif fmt == "xlsx":
+        data = _dx_xlsx(df, m)
+    elif fmt == "hyper":
+        data = _dx_hyper(df)
+    elif fmt in ("gexf", "graphml", "gephi_csv"):
+        if not netz or not netz.get("quelle"):
+            raise RuntimeError("Für Gephi erst im Reiter „Netz“ Quelle und Ziel wählen (welche Spalten sind verbunden?).")
+        data = dx_graph_file(df, netz, fmt)
+    elif fmt == "ipynb":
+        data = _dx_notebook(m, f"{base}.csv", ops, netz)
+    else:   # Paket
+        buf = io.BytesIO()
+        with _zipfile.ZipFile(buf, "w", _zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f"{base}.csv", dx_load(did).to_csv(index=False))
+            if ops:
+                z.writestr(f"{base}-analyse.csv", df.to_csv(index=False))
+            try:
+                z.writestr(f"{base}.xlsx", _dx_xlsx(df, m))
+            except RuntimeError:
+                pass
+            z.writestr(f"{base}.ipynb", _dx_notebook(m, f"{base}.csv", ops, netz))
+            if netz and netz.get("quelle"):
+                try:
+                    z.writestr(f"{base}.gexf", dx_graph_file(df, netz, "gexf"))
+                except RuntimeError:
+                    pass
+            z.writestr("LIESMICH.txt", f"{m['name']} aus dem Jarvis Daten-Labor\n\n- {base}.csv: Rohdaten (Tableau: Verbinden > Textdatei)\n"
+                                       f"- {base}.xlsx: Daten, Steckbrief, Auffälligkeiten (Tableau: Verbinden > Microsoft Excel)\n"
+                                       f"- {base}.ipynb: Jupyter-Notebook mit Pandas-Code\n- {base}.gexf: Netzwerk für Gephi (falls gewählt)\n")
+        data = buf.getvalue()
+    return data, f"{base}{'-analyse' if ops and fmt not in ('ipynb', 'zip') else ''}.{ext}", mime
+
+
+def dx_link(did: str, fmt: str, ops=None, netz=None) -> str:
+    """Kurzer Download-Link ohne Anmeldung (15 Minuten), für die Handy-App (öffnet im Browser)."""
+    now = time.time()
+    for t in [t for t, v in _dx_links.items() if now - v["t"] > 900]:
+        _dx_links.pop(t, None)
+        PUBLIC_PATHS.discard(f"/j/daten/dl/{t}")
+    tok = _secrets.token_urlsafe(24)
+    _dx_links[tok] = {"t": now, "id": did, "fmt": fmt, "ops": ops, "netz": netz}
+    PUBLIC_PATHS.add(f"/j/daten/dl/{tok}")
+    return f"/j/daten/dl/{tok}"
+
+
+# --- Sammeln: Quellen + Sammler im Hintergrund ---
+async def _dx_fetch(url: str):
+    if not _re.match(r"^https?://", url or "", _re.I):
+        raise RuntimeError("Bitte eine Adresse mit http:// oder https:// angeben.")
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, headers={"User-Agent": "JarvisHUD/1.0 (Daten-Labor)"}) as c:
+        r = await c.get(url)
+    if r.status_code >= 400:
+        raise RuntimeError(f"Die Adresse antwortet mit Fehler {r.status_code}.")
+    if len(r.content) > DX_MAX_BYTES:
+        raise RuntimeError("Die Daten unter der Adresse sind zu groß.")
+    name = _urlparse(str(r.url)).path.rsplit("/", 1)[-1] or "daten"
+    ct = r.headers.get("content-type", "")
+    if "json" in ct and not name.lower().endswith((".json", ".jsonl")):
+        name += ".json"
+    elif ("excel" in ct or "spreadsheet" in ct) and not name.lower().endswith((".xlsx", ".xls")):
+        name += ".xlsx"
+    return name, r.content
+
+
+async def dx_source(art: str, a: dict):
+    """Datenquelle -> (DataFrame, Name-Vorschlag, Quelle-Text)."""
+    pd = _dx_pd()
+    if art == "url":
+        name, raw = await _dx_fetch(str(a.get("url") or ""))
+        df, _n = await asyncio.to_thread(dx_read, name, raw)
+        return df, Path(name).stem[:60], str(a.get("url"))
+    if art == "text":
+        df, _n = await asyncio.to_thread(dx_read, "eingefuegt.txt", str(a.get("text") or "").encode("utf-8"))
+        return df, "Eingefügte Daten", "eingefügt"
+    if art == "ha":
+        ids = [x.strip() for x in (a.get("entitaeten") if isinstance(a.get("entitaeten"), list) else str(a.get("entitaeten") or "").split(",")) if x.strip()]
+        if not ids:
+            raise RuntimeError("Bitte mindestens eine Home-Assistant-Entität angeben (z. B. sensor.wohnzimmer_temperatur).")
+        rows = []
+        for ser in await ha_history(ids, float(a.get("stunden") or 24 * 7)):
+            for ts, v in ser.get("pts") or ser.get("changes") or []:
+                rows.append({"zeit": pd.Timestamp(ts, unit="ms", tz="UTC").tz_convert(TIMEZONE).tz_localize(None), "sensor": ser.get("name") or ser.get("id"), "wert": v})
+        if not rows:
+            raise RuntimeError("Home Assistant hat für diese Entitäten keinen Verlauf geliefert.")
+        return pd.DataFrame(rows), "Home Assistant " + ", ".join(ids[:2]), "Home Assistant: " + ", ".join(ids)
+    if art == "jarvis":
+        was = str(a.get("was") or "gedaechtnis")
+        if was == "gedaechtnis":
+            rows = _q("SELECT ts, kind AS art, source AS quelle, status, text FROM facts ORDER BY ts DESC LIMIT 200000")
+            nm = "Jarvis-Gedächtnis"
+        elif was == "werkzeuge":
+            rows = _q("SELECT ts, device AS geraet, person, tool AS werkzeug, risk AS risiko, decision AS entscheidung, ms, origin AS herkunft FROM tool_log ORDER BY ts DESC LIMIT 200000")
+            nm = "Jarvis-Werkzeuge"
+        elif was == "raum":
+            rows = [{"ts": m * 60, "anwesend": bool(an), "personen": p} for m, an, p in (_kv_get("ruview_hist", []) or [])]
+            nm = "WLAN-Sensor Anwesenheit"
+        elif was == "datei":
+            f = _q("SELECT name, path FROM files WHERE id=?", (int(a.get("datei") or 0),), one=True)
+            if not f or not Path(f["path"]).is_file():
+                raise RuntimeError("Diese Datei finde ich in Jarvis nicht.")
+            df, _n = await asyncio.to_thread(dx_read, f["name"], Path(f["path"]).read_bytes())
+            return df, Path(f["name"]).stem[:60], f"Jarvis-Datei {f['name']}"
+        else:
+            raise RuntimeError("Unbekannte Jarvis-Quelle.")
+        df = pd.DataFrame(rows)
+        if df.empty:
+            raise RuntimeError("Dazu hat Jarvis noch keine Daten.")
+        df["ts"] = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert(TIMEZONE).dt.tz_localize(None)
+        return df.rename(columns={"ts": "zeit"}), nm, nm
+    raise RuntimeError("Unbekannte Datenquelle.")
+
+
+async def dx_collect(did: str) -> dict:
+    """Einen Sammler einmal ausführen: Zeilen anhängen (oder Datensatz ersetzen)."""
+    pd = _dx_pd()
+    m = dx_meta(did)
+    s = m.get("sammler") or {}
+    now = pd.Timestamp.now(tz=TIMEZONE).tz_localize(None).floor("s")
+    try:
+        if s.get("art") == "ha":
+            ids = [x.strip() for x in str(s.get("quelle") or "").split(",") if x.strip()]
+            states = {st["entity_id"]: st for st in await ha_states(True)}
+            row = {"zeit": now}
+            for e in ids:
+                st = states.get(e)
+                v = st.get("state") if st else None
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    pass
+                row[_ha_name(st) if st else e] = v
+            new = pd.DataFrame([row])
+        else:
+            name, raw = await _dx_fetch(str(s.get("quelle") or ""))
+            new, _n = await asyncio.to_thread(dx_read, name, raw)
+            if s.get("modus") != "ersetzen":
+                new.insert(0, "zeit", now)
+        old = dx_load(did)
+        df = new if s.get("modus") == "ersetzen" else _dx_clean(pd.concat([old, new], ignore_index=True))
+        s.update(last=time.time(), n=int(s.get("n") or 0) + 1, fehler="")
+        m["sammler"] = s
+        m = dx_save(did, df, m)
+        return {"ok": True, "meldung": f"{m['name']}: {len(new)} {'Zeile' if len(new) == 1 else 'Zeilen'} gesammelt, jetzt {m['zeilen']}."}
+    except RuntimeError as exc:
+        s.update(last=time.time(), fehler=str(exc)[:200])
+        m["sammler"] = s
+        _dx_meta_save(m)
+        return {"ok": False, "fehler": str(exc)}
+
+
+def dx_set_collector(did: str, art: str, quelle: str, minuten: float, modus: str = "anhaengen", an: bool = True) -> dict:
+    m = dx_meta(did)
+    if art not in ("url", "ha"):
+        raise RuntimeError("Sammeln geht von einer Adresse (url) oder aus Home Assistant (ha).")
+    minuten = max(1.0, min(float(minuten or 60), 60 * 24 * 7))
+    m["sammler"] = {"art": art, "quelle": quelle.strip()[:500], "minuten": minuten, "modus": modus if modus in ("anhaengen", "ersetzen") else "anhaengen",
+                    "an": bool(an), "last": 0, "n": 0, "fehler": ""}
+    _dx_meta_save(m)
+    return m
+
+
+def _dx_every(minuten: float) -> str:
+    m = float(minuten or 0)
+    return f"alle {int(m)} Minuten" if m < 60 else "jede Stunde" if m == 60 else f"alle {m / 60:g} Stunden" if m < 1440 else "jeden Tag" if m == 1440 else f"alle {m / 1440:g} Tage"
+
+
+def dx_add_row(did: str, werte: dict) -> dict:
+    pd = _dx_pd()
+    m = dx_meta(did)
+    df = dx_load(did)
+    row = {"zeit": pd.Timestamp.now(tz=TIMEZONE).tz_localize(None).floor("s")} if "zeit" in df.columns or df.empty else {}
+    for k, v in (werte or {}).items():
+        c = next((x for x in df.columns if str(x).lower() == str(k).lower()), str(k)[:60])
+        if isinstance(v, str) and _re.fullmatch(r"-?\d+(?:[.,]\d+)?", v.strip()):
+            v = float(v.replace(",", "."))
+        row[c] = v
+    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    return dx_save(did, df, m)
+
+
+# --- KI: Fragen an die Daten (KI wählt nur Bausteine, Pandas rechnet) ---
+_DX_OPS_HELP = ('Bausteine (ops), der Reihe nach: {"op":"filter","spalte":S,"vergleich":"=|!=|>|>=|<|<=|enthaelt|beginnt|leer|nicht_leer|in","wert":W}, '
+                '{"op":"gruppiere","nach":[S],"werte":[{"spalte":S,"fn":"summe|mittel|median|min|max|anzahl|eindeutig|std"}]}, '
+                '{"op":"zeit","spalte":DATUM,"intervall":"stunde|tag|woche|monat|quartal|jahr","werte":[...]}, '
+                '{"op":"pivot","zeilen":S,"spalten":S,"wert":S,"fn":F}, {"op":"sortiere","spalte":S,"absteigend":true}, {"op":"top","n":10}, '
+                '{"op":"datumteil","spalte":DATUM,"teil":"jahr|monat|wochentag|stunde|kw","name":NEU}, '
+                '{"op":"rechnen","name":NEU,"a":S,"b":S_oder_Zahl,"rechnung":"plus|minus|mal|geteilt|prozent"}, {"op":"waehle","spalten":[S]}. '
+                'Diagramm (optional): {"typ":"balken|linie|flaeche|punkte|histogramm|heatmap|kpi","x":S,"y":S,"fn":F,"farbe":S} – bezieht sich auf das Ergebnis der ops.')
+
+
+def _dx_schema_text(df, m: dict) -> str:
+    lines = []
+    for p in dx_profile(df)[:60]:
+        extra = (f"min {p.get('min')}, max {p.get('max')}, Mittel {p.get('mittel')}" if p["art"] == "zahl" else
+                 f"{p.get('min')} bis {p.get('max')}" if p["art"] == "datum" else
+                 "z. B. " + ", ".join(f"„{t[0]}“" for t in (p.get("top") or [])[:4]))
+        lines.append(f"- {p['name']} ({p['art']}; {extra}; {p['leer']} leer)")
+    return f"Datensatz „{m['name']}“, {len(df)} Zeilen. Spalten:\n" + "\n".join(lines)
+
+
+async def dx_ask(did: str, frage: str) -> dict:
+    m = dx_meta(did)
+    df = dx_load(did)
+    frage = (frage or "").strip()[:600]
+    if not frage:
+        return {"antwort": " ".join(dx_insights(df, m["name"])), "ops": [], "auffaelligkeiten": dx_insights(df, m["name"])}
+    sys_p = ("Du bist ein Datenanalyst mit Pandas. Übersetze die Frage in Bausteine. Antworte NUR mit JSON: "
+             '{"ops":[...],"diagramm":{...} oder null,"titel":"kurz"}. Nutze nur vorhandene Spaltennamen, exakt geschrieben. '
+             + _DX_OPS_HELP)
+    msgs = [{"role": "system", "content": sys_p}, {"role": "user", "content": _dx_schema_text(df, m) + f"\n\nFrage: {frage}"}]
+    plan, res, err = None, None, ""
+    for _try in range(2):
+        r = await ai_chat(msgs, max_tokens=700, temperature=0, json_mode=True, timeout=60)
+        mm = _re.search(r"\{[\s\S]*\}", r.get("text") or "")
+        if not mm:
+            break
+        try:
+            plan = _json.loads(mm.group(0))
+            res = dx_apply(df, plan.get("ops") or [])
+            break
+        except (ValueError, RuntimeError) as exc:
+            err = str(exc)
+            msgs += [{"role": "assistant", "content": mm.group(0)}, {"role": "user", "content": f"Fehler: {err}. Bitte korrigieren, nur JSON."}]
+            plan, res = None, None
+    if plan is None or res is None:
+        ins = dx_insights(df, m["name"])
+        return {"antwort": ("Die KI ist gerade nicht erreichbar. " if not err else f"Das konnte ich nicht ausrechnen ({err}). ")
+                + "Das fällt mir ohne KI auf: " + " ".join(ins[:4]), "ops": [], "auffaelligkeiten": ins}
+    chart = None
+    if isinstance(plan.get("diagramm"), dict) and plan["diagramm"].get("typ"):
+        try:
+            chart = dx_chart(res, plan["diagramm"])
+            chart["spec"] = plan["diagramm"]
+        except RuntimeError:
+            chart = None
+    tab = res.head(25).to_string(index=False, max_colwidth=40)[:3500]
+    r2 = await ai_chat([{"role": "system", "content": f"Beantworte die Frage kurz auf Deutsch (2–4 Sätze, zum Vorlesen, Zahlen gerundet, Anrede {USER_TITLE}), "
+                                                      "nur anhand des Ergebnisses. Keine Tabellen, kein Markdown."},
+                        {"role": "user", "content": f"Frage: {frage}\nErgebnis ({len(res)} Zeilen):\n{tab}"}], max_tokens=300, temperature=0.2, timeout=45)
+    antwort = (r2.get("text") or "").strip() or (f"Ergebnis: {len(res)} Zeilen." if len(res) != 1 else
+                                                 "Ergebnis: " + ", ".join(f"{c} {_dx_val(v)}" for c, v in res.iloc[0].items()))
+    if _flag(_secrets_load(), "dx_learn", True) and len(antwort) > 20:
+        try:
+            fact_add(f"Datenanalyse „{m['name']}“: {frage} – {antwort}", "fakt", "Daten-Labor",
+                     f"dx:{did}:q:{_hashlib.sha1(frage.lower().encode()).hexdigest()[:10]}", "ok", unique_ref=True)
+            _graph_cache["t"] = 0.0
+        except Exception:  # noqa: BLE001
+            pass
+    return {"antwort": antwort, "ops": plan.get("ops") or [], "ops_text": dx_ops_text(plan.get("ops")), "titel": str(plan.get("titel") or frage)[:80],
+            "ergebnis": dx_rows(res, 0, 200), "diagramm": chart}
+
+
+def _dx_learn(m: dict, df=None) -> None:
+    """Gelerntes ins Gehirn: welche Datensätze es gibt, woher, welche Spalten, was auffällt."""
+    if not _flag(_secrets_load(), "dx_learn", True):
+        return
+    try:
+        cols = ", ".join(f"{c} ({k})" for c, k in list((m.get("arten") or {}).items())[:12])
+        txt = (f"Im Jarvis Daten-Labor gibt es den Datensatz „{m['name']}“ mit {m.get('zeilen', 0)} Zeilen"
+               + (f" aus {m['quelle']}" if m.get("quelle") else "") + f". Spalten: {cols}.")
+        if df is not None and len(df):
+            txt += " " + " ".join(dx_insights(df, m["name"])[1:4])
+        fact_add(txt, "fakt", "Daten-Labor", f"dx:{m['id']}", "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Daten-Labor] Gehirn: {exc}", flush=True)
+
+
+# --- HUD: Fenster + Kachel ---
+def _dx_card(m: dict) -> dict:
+    s = m.get("sammler") or None
+    return {**{k: m.get(k) for k in ("id", "name", "quelle", "beschreibung", "zeilen", "spalten", "arten", "updated", "created", "netz")},
+            "ansichten": m.get("ansichten") or [],
+            "sammler": ({**s, "text": _dx_every(s.get("minuten"))} if s else None)}
+
+
+@app.get("/j/daten")
+async def daten_list():
+    try:
+        _dx_pd()
+        ok = True
+    except RuntimeError:
+        ok = False
+    return JSONResponse({"pandas": ok, "stack": dx_stack(), "datensaetze": [_dx_card(m) for m in dx_list()],
+                         "formate": {k: v[2] for k, v in DX_FORMATE.items()}}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/daten/upload")
+async def daten_upload(file: UploadFile, name: str = Form("")):
+    try:
+        raw = await file.read()
+        df, note = await asyncio.to_thread(dx_read, file.filename or "daten.csv", raw)
+        m = await asyncio.to_thread(dx_new, name or Path(file.filename or "Daten").stem, df, f"Datei {file.filename}")
+        return JSONResponse({"ok": True, "datensatz": _dx_card(m), "meldung": f"„{m['name']}“ geladen: {m['zeilen']} Zeilen, {len(m['spalten'])} Spalten. {note}".strip()})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+
+
+@app.get("/j/daten/dl/{tok}")
+async def daten_dl(tok: str):
+    L = _dx_links.get(tok)
+    if not L or time.time() - L["t"] > 900:
+        return Response("Der Download-Link ist abgelaufen. Bitte im Daten-Labor neu exportieren.", status_code=410, media_type="text/plain; charset=utf-8")
+    try:
+        data, fn, mime = await asyncio.to_thread(dx_export, L["id"], L["fmt"], L["ops"], L["netz"])
+    except RuntimeError as exc:
+        return Response(str(exc), status_code=400, media_type="text/plain; charset=utf-8")
+    return Response(data, media_type=mime, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_urlquote(fn)}", "Cache-Control": "no-store"})
+
+
+@app.get("/j/daten/{did}/export")
+async def daten_export(did: str, fmt: str = "csv", ops: str = "", netz: str = ""):
+    try:
+        o = _json.loads(ops) if ops else None
+        n = _json.loads(netz) if netz else None
+        data, fn, mime = await asyncio.to_thread(dx_export, did, fmt, o, n)
+    except (RuntimeError, ValueError) as exc:
+        return Response(str(exc), status_code=400, media_type="text/plain; charset=utf-8")
+    return Response(data, media_type=mime, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_urlquote(fn)}", "Cache-Control": "no-store",
+                                                    "X-Dateiname": _urlquote(fn)})
+
+
+@app.post("/j/daten")
+async def daten_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    a = str(d.get("aktion") or "")
+    did = str(d.get("id") or "")
+    try:
+        if a == "quelle":   # neuer Datensatz aus url | text | ha | jarvis
+            df, nm, q = await dx_source(str(d.get("art") or ""), d)
+            if d.get("sammeln") and d.get("art") == "url" and not d.get("ersetzen") and "zeit" not in df.columns:
+                df.insert(0, "zeit", _dx_pd().Timestamp.now(tz=TIMEZONE).tz_localize(None).floor("s"))
+            m = await asyncio.to_thread(dx_new, str(d.get("name") or "") or nm, df, q)
+            if d.get("sammeln") and d.get("art") in ("url", "ha"):
+                q2 = str(d.get("url") or "") if d["art"] == "url" else ",".join(d.get("entitaeten") if isinstance(d.get("entitaeten"), list) else [str(d.get("entitaeten") or "")])
+                m = dx_set_collector(m["id"], d["art"], q2, float(d.get("minuten") or 60), "ersetzen" if d["art"] == "url" and d.get("ersetzen") else "anhaengen")
+            return JSONResponse({"ok": True, "datensatz": _dx_card(m), "meldung": f"„{m['name']}“ angelegt: {m['zeilen']} Zeilen."})
+        if a == "neu_leer":
+            pd = _dx_pd()
+            cols = [c.strip()[:60] for c in str(d.get("spalten") or "wert").split(",") if c.strip()]
+            m = await asyncio.to_thread(dx_new, str(d.get("name") or "Neue Daten"), pd.DataFrame(columns=["zeit", *[c for c in cols if c != "zeit"]]), "von Hand")
+            return JSONResponse({"ok": True, "datensatz": _dx_card(m), "meldung": f"„{m['name']}“ angelegt."})
+        if a == "zeilen":
+            df = dx_apply(dx_load(did), d.get("ops"))
+            return JSONResponse({"ok": True, **dx_rows(df, int(d.get("start") or 0), int(d.get("n") or 200))})
+        if a == "profil":
+            df = dx_load(did)
+            return JSONResponse({"ok": True, "profil": dx_profile(df), "korrelation": dx_corr(df), "auffaelligkeiten": dx_insights(df, dx_meta(did)["name"])})
+        if a == "diagramm":
+            df = dx_apply(dx_load(did), d.get("ops"))
+            return JSONResponse({"ok": True, "diagramm": await asyncio.to_thread(dx_chart, df, d.get("spec") or {})})
+        if a == "netz":
+            df = dx_apply(dx_load(did), d.get("ops"))
+            g = await asyncio.to_thread(dx_graph, df, d.get("spec") or {})
+            m = dx_meta(did)
+            m["netz"] = {k: (d.get("spec") or {}).get(k) for k in ("quelle", "ziel", "gewicht", "gerichtet", "modus")}
+            _dx_meta_save(m)
+            return JSONResponse({"ok": True, "netz": g})
+        if a == "frage":
+            return JSONResponse({"ok": True, **await dx_ask(did, str(d.get("frage") or ""))})
+        if a == "ansicht_speichern":
+            m = dx_meta(did)
+            v = {"name": str(d.get("name") or "Ansicht")[:60], "ops": d.get("ops") or [], "diagramm": d.get("spec") or {}, "t": time.time()}
+            m["ansichten"] = [x for x in (m.get("ansichten") or []) if x.get("name") != v["name"]][-19:] + [v]
+            _dx_meta_save(m)
+            return JSONResponse({"ok": True, "meldung": f"Ansicht „{v['name']}“ gespeichert.", "ansichten": m["ansichten"]})
+        if a == "ansicht_loeschen":
+            m = dx_meta(did)
+            m["ansichten"] = [x for x in (m.get("ansichten") or []) if x.get("name") != d.get("name")]
+            _dx_meta_save(m)
+            return JSONResponse({"ok": True, "ansichten": m["ansichten"]})
+        if a == "als_neu":   # Analyse-Ergebnis als eigenen Datensatz speichern
+            m = dx_meta(did)
+            df = dx_apply(dx_load(did), d.get("ops"))
+            n = await asyncio.to_thread(dx_new, str(d.get("name") or f"{m['name']} (Analyse)"), df, f"Analyse von „{m['name']}“", "; ".join(dx_ops_text(d.get("ops"))))
+            return JSONResponse({"ok": True, "datensatz": _dx_card(n), "meldung": f"„{n['name']}“ gespeichert."})
+        if a == "umbenennen":
+            m = dx_meta(did)
+            m["name"] = str(d.get("name") or m["name"]).strip()[:80]
+            _dx_meta_save(m)
+            return JSONResponse({"ok": True, "meldung": "Umbenannt."})
+        if a == "loeschen":
+            await asyncio.to_thread(dx_delete, did)
+            return JSONResponse({"ok": True, "meldung": "Datensatz gelöscht."})
+        if a == "zeile":
+            m = await asyncio.to_thread(dx_add_row, did, d.get("werte") or {})
+            return JSONResponse({"ok": True, "meldung": f"Eingetragen, jetzt {m['zeilen']} Zeilen."})
+        if a == "sammler":
+            if d.get("aus"):
+                m = dx_meta(did)
+                if m.get("sammler"):
+                    m["sammler"]["an"] = False
+                    _dx_meta_save(m)
+                return JSONResponse({"ok": True, "meldung": "Sammler pausiert."})
+            if d.get("an") and not d.get("quelle"):
+                m = dx_meta(did)
+                if m.get("sammler"):
+                    m["sammler"]["an"] = True
+                    _dx_meta_save(m)
+                return JSONResponse({"ok": True, "meldung": "Sammler läuft wieder."})
+            m = dx_set_collector(did, str(d.get("art") or "url"), str(d.get("quelle") or ""), float(d.get("minuten") or 60), str(d.get("modus") or "anhaengen"))
+            r = await dx_collect(did)
+            return JSONResponse({"ok": True, "meldung": f"Sammler an: {_dx_every(m['sammler']['minuten'])}. " + (r.get("meldung") or r.get("fehler") or "")})
+        if a == "sammeln_jetzt":
+            r = await dx_collect(did)
+            return JSONResponse(r if r.get("ok") else {"fehler": r.get("fehler")})
+        if a == "link":
+            return JSONResponse({"ok": True, "url": dx_link(did, str(d.get("fmt") or "csv"), d.get("ops"), d.get("netz"))})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Daten-Labor] {a}: {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Das ging schief: {str(exc)[:200]}"})
+    return JSONResponse({"fehler": "Unbekannte Aktion"})
+
+
+# --- Werkzeuge für den Agenten ---
+@_tool("daten_liste", "Daten-Labor: alle gesammelten Datensätze (Name, Zeilen, Spalten, Sammler)", {}, "lesen", group=_DXG)
+async def _t_daten_liste(a, ctx):
+    ms = dx_list()
+    return {"datensaetze": [{"name": m["name"], "zeilen": m.get("zeilen"), "spalten": (m.get("spalten") or [])[:20],
+                             "sammler": _dx_every((m.get("sammler") or {}).get("minuten")) if (m.get("sammler") or {}).get("an") else ""} for m in ms[:40]],
+            "meldung": (f"{len(ms)} Datensätze: " + ", ".join(m["name"] for m in ms[:10]) + ".") if ms else "Noch keine Datensätze im Daten-Labor."}
+
+
+@_tool("daten_analysieren", "Daten-Labor: eine Frage an einen Datensatz stellen (Pandas rechnet), z. B. „Durchschnitt pro Monat“, „welche Kategorie "
+       "kostet am meisten?“. Ohne Frage: Auffälligkeiten. Öffnet das Ergebnis im Fenster.",
+       {"datensatz": ("text", False, "Name"), "frage": ("text", False, "")}, "lesen", group=_DXG)
+async def _t_daten_analysieren(a, ctx):
+    try:
+        m = _dx_pick(str(a.get("datensatz") or ""))
+        r = await dx_ask(m["id"], str(a.get("frage") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"antwort": r["antwort"], "meldung": r["antwort"], "datensatz": m["name"],
+            "_client": {"daten": {"id": m["id"], "tab": "analyse", "frage": str(a.get("frage") or ""), "ergebnis": r}}}
+
+
+@_tool("daten_zeigen", "Das Fenster Daten-Labor öffnen (Datensätze, Tabelle, Analyse, Diagramm wie Tableau, Netz wie Gephi, Sammeln, Export). "
+       "tab: daten|tabelle|analyse|diagramm|netz|sammeln|export", {"datensatz": ("text", False, ""), "tab": ("text", False, "")}, "lesen", group=_DXG)
+async def _t_daten_zeigen(a, ctx):
+    did = ""
+    if a.get("datensatz"):
+        try:
+            did = _dx_pick(str(a["datensatz"]))["id"]
+        except RuntimeError as exc:
+            return {"fehler": str(exc)}
+    return {"meldung": "Ich öffne das Daten-Labor.", "_client": {"daten": {"id": did, "tab": a.get("tab") or ""}}}
+
+
+@_tool("daten_eintragen", "Daten-Labor: eine Zeile in einen Datensatz eintragen (Zeit kommt automatisch). Gibt es ihn nicht, wird er angelegt. "
+       "werte z. B. {\"gewicht\": 80.5}", {"datensatz": ("text", True, ""), "werte": ("objekt", True, "")}, "normal", group=_DXG)
+async def _t_daten_eintragen(a, ctx):
+    pd = _dx_pd()
+    werte = a.get("werte") if isinstance(a.get("werte"), dict) else {"wert": a.get("werte")}
+    m = dx_find(str(a.get("datensatz") or ""))
+    if not m:
+        m = dx_new(str(a.get("datensatz")).strip()[:80] or "Notizen", pd.DataFrame(columns=["zeit", *werte.keys()]), "von Hand")
+    m = await asyncio.to_thread(dx_add_row, m["id"], werte)
+    return {"meldung": f"In „{m['name']}“ eingetragen ({m['zeilen']} Zeilen).", "datensatz": m["name"]}
+
+
+@_tool("daten_sammeln", "Daten-Labor: Daten automatisch sammeln. art=url (JSON/CSV-Adresse) oder ha (Home-Assistant-Entitäten, Komma-getrennt). "
+       "Legt den Datensatz an, wenn es ihn nicht gibt. minuten = Abstand.",
+       {"datensatz": ("text", True, ""), "art": ("text", True, "url|ha"), "quelle": ("text", True, ""), "minuten": ("zahl", False, "60")}, "normal", group=_DXG)
+async def _t_daten_sammeln(a, ctx):
+    pd = _dx_pd()
+    try:
+        m = dx_find(str(a.get("datensatz") or "")) or dx_new(str(a.get("datensatz") or "Gesammelt"), pd.DataFrame(columns=["zeit"]), str(a.get("quelle") or ""))
+        m = dx_set_collector(m["id"], str(a.get("art") or "url").lower(), str(a.get("quelle") or ""), float(a.get("minuten") or 60))
+        r = await dx_collect(m["id"])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": f"Ich sammle {_dx_every(m['sammler']['minuten'])} in „{m['name']}“. " + (r.get("meldung") or ("Erster Versuch: " + str(r.get("fehler") or "")))}
+
+
+@_tool("daten_export", "Daten-Labor: Datensatz exportieren. format: csv|csv_de|xlsx|json|parquet|hyper (Tableau)|gexf|graphml|gephi_csv (Gephi)|ipynb (Jupyter)|zip. "
+       "Gibt einen Download-Link (15 Minuten).", {"datensatz": ("text", True, ""), "format": ("text", True, "")}, "lesen", group=_DXG)
+async def _t_daten_export(a, ctx):
+    try:
+        m = _dx_pick(str(a.get("datensatz") or ""))
+        fmt = _dx_fmt(str(a.get("format") or "csv"))
+        await asyncio.to_thread(dx_export, m["id"], fmt)   # vorher prüfen (z. B. Netz für Gephi gewählt?)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    url = dx_link(m["id"], fmt)
+    return {"meldung": f"„{m['name']}“ als {DX_FORMATE[fmt][2]} ist fertig.", "link": url,
+            "_client": {"daten": {"id": m["id"], "tab": "export", "download": {"url": url, "fmt": fmt}}}}
+
+
+def _dx_fmt(t: str) -> str:
+    t = (t or "").lower()
+    for k, ws in (("hyper", ("tableau", "hyper")), ("gexf", ("gephi", "gexf")), ("graphml", ("graphml",)), ("ipynb", ("jupyter", "notebook", "ipynb", "python")),
+                  ("xlsx", ("excel", "xlsx", "tabellenkalkulation")), ("parquet", ("parquet",)), ("json", ("json",)), ("zip", ("paket", "zip", "alles")),
+                  ("csv_de", ("csv_de",)), ("csv", ("csv", "text"))):
+        if any(w in t for w in ws):
+            return k
+    if t in DX_FORMATE:
+        return t
+    raise RuntimeError(f"Format „{t}“ kenne ich nicht. Geht: CSV, Excel, JSON, Parquet, Tableau, Gephi, GraphML, Jupyter, Paket.")
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "daten")
+
+
+# --- Per Sprache ohne Fenster ---
+_DX_WORT = r"(?:daten-?\s*labor|datenlabor|datenanalyse|daten-?analyse|datens[äa]tze?n?|datensammlung)"
+_DX_OPEN = _re.compile(rf"\b(?:öffne|zeig\w*|starte?)\b.*\b{_DX_WORT}\b|^\s*(?:jarvis[\s,]*)?{_DX_WORT}\s*$", _re.I)
+_DX_LIST = _re.compile(r"\bwelche\s+(?:daten(?:sätze)?|tabellen)\s+(?:habe\s+ich|hast\s+du|gibt\s+es|sammelst\s+du)\b", _re.I)
+_DX_ASK = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:analysiere|untersuche|werte?\s+aus|frag\w*)\s+(?:mir\s+)?(?:den\s+datensatz\s+|die\s+daten\s+(?:von|zu|aus)\s+|datensatz\s+|die\s+tabelle\s+)?"
+                      r"[„\"']?(.+?)[“\"']?(?:\s*[:,–-]\s*(.+)|\s+((?:nach|auf|wie|wann|was|welche\w*|ob|pro|je)\s+.+))?\s*[.?!]?\s*$", _re.I)
+_DX_EXPORT = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:exportiere|exportier|speichere|gib\s+mir)\s+(?:den\s+datensatz\s+|die\s+daten\s+(?:von\s+)?|datensatz\s+)?[„\"']?(.+?)[“\"']?\s+"
+                         r"(?:für|als|nach|in|zu)\s+(tableau|gephi|excel|csv|json|parquet|jupyter|notebook|graphml|paket|zip|python)\b", _re.I)
+_DX_ADD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:trag\w*|notier\w*|schreib\w*|erfass\w*)\s+(-?\d+(?:[.,]\d+)?)\s*([a-zA-ZäöüÄÖÜ%€°]{0,8})\s+(?:in|bei|unter|zu)\s+"
+                      r"(?:den\s+datensatz\s+|die\s+liste\s+|datensatz\s+|die\s+tabelle\s+|meine\s+|mein\s+|meinen\s+)?[„\"']?([\wäöüÄÖÜß -]{2,40}?)[“\"']?\s*(?:ein|hinzu|auf)?\s*[.!]?\s*$", _re.I)
+_DX_COLLECT = _re.compile(r"^\s*(?:jarvis[\s,]*)?sammle\s+(?:ab\s+jetzt\s+)?(?:(?:jede|alle)\s+(\d+)?\s*(minute|minuten|stunde|stunden|tag|tage)\s+)?"
+                          r"(?:den\s+wert\s+(?:von\s+)?|die\s+daten\s+(?:von\s+)?)?(\S+)\s+(?:in|im|unter)\s+(?:den\s+datensatz\s+|datensatz\s+)?[„\"']?(.+?)[“\"']?\s*[.!]?\s*$", _re.I)
+
+
+async def dx_nl(text: str, dev: str):
+    t = text.strip()
+    m = _DX_COLLECT.search(t)
+    if m and (m.group(3).startswith(("http://", "https://")) or _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", m.group(3))):
+        n = float(m.group(1) or 1)
+        unit = (m.group(2) or "stunde").lower()
+        mins = n * (1 if unit.startswith("minute") else 60 if unit.startswith("stunde") else 1440)
+        return {"tool": ("daten_sammeln", {"datensatz": m.group(4).strip(), "art": "url" if m.group(3).startswith("http") else "ha",
+                                           "quelle": m.group(3), "minuten": mins if m.group(2) else 60})}
+    m = _DX_EXPORT.search(t)
+    if m:
+        return {"tool": ("daten_export", {"datensatz": m.group(1).strip(), "format": m.group(2)})}
+    m = _DX_ADD.search(t)
+    if m and not _re.search(r"\b(kalender|termin|einkauf|liste\s+einkauf|todo|aufgabe|medikament|home assistant)\b", t, _re.I):
+        ziel = m.group(3).strip()
+        found = dx_find(ziel)
+        if found or _re.search(r"\b(datensatz|tabelle)\b", t, _re.I):
+            spalte = "wert"
+            if found:
+                df = dx_load(found["id"])
+                nums = [c for c in df.columns if _dx_kind(df[c]) == "zahl" or (df[c].isna().all() and c != "zeit")]
+                spalte = nums[0] if len(nums) == 1 else spalte
+            werte = {spalte: float(m.group(1).replace(",", "."))}
+            if m.group(2) and m.group(2).lower() not in ("in",):
+                werte["einheit"] = m.group(2)
+            return {"tool": ("daten_eintragen", {"datensatz": found["name"] if found else ziel, "werte": werte})}
+    if _DX_LIST.search(t):
+        return {"tool": ("daten_liste", {})}
+    if _DX_OPEN.search(t):
+        tab = next((k for k, w in (("diagramm", "diagramm"), ("netz", "netz"), ("export", "export"), ("sammeln", "samm")) if w in t.lower()), "")
+        return {"say": "Ich öffne das Daten-Labor.", "daten": {"tab": tab}}
+    m = _DX_ASK.search(t)
+    if m:
+        name = m.group(1).strip()
+        frage = (m.group(2) or m.group(3) or "").strip()
+        found = dx_find(name)
+        if not found:
+            words = name.split()
+            for k in range(len(words) - 1, 0, -1):   # „analysiere Gewicht pro Monat“ -> Gewicht + Rest als Frage
+                found = dx_find(" ".join(words[:k]))
+                if found:
+                    frage = (" ".join(words[k:]) + " " + frage).strip()
+                    break
+        if found:
+            return {"tool": ("daten_analysieren", {"datensatz": found["name"], "frage": frage})}
+    return None
+
+
+_dx_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Daten-Labor per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _dx_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 240:
+        try:
+            r = await dx_nl(t, dev)
+            if r:
+                if isinstance(r, dict) and r.get("tool"):
+                    name, args = r["tool"]
+                    ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+                    res = await tool_run(name, args, ctx)
+                    if res.get("_needs_ok"):
+                        return _ask_tool(dev, name, args, ctx, "{meldung}")
+                    if res.get("fehler"):
+                        return {"handled": True, "say": str(res["fehler"]), "display": str(res["fehler"])}
+                    say = str(res.get("meldung") or res.get("antwort") or "Erledigt.")
+                    out = {"handled": True, "say": say, "display": say}
+                    cl = res.get("_client") or {}
+                    if cl.get("daten") is not None:
+                        out["daten"] = cl["daten"]
+                    if res.get("link"):
+                        out["display"] = f"{say} Der Download startet im Fenster Daten-Labor."
+                    return out
+                out = {"handled": True, "say": r.get("say", ""), "display": r.get("say", "")}
+                if r.get("daten") is not None:
+                    out["daten"] = r["daten"]
+                return out
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Daten-Labor per Sprache: {exc!r}", flush=True)
+    return await _dx_prev_phase2(text, dev)
+
+
+# --- Sammler im Hintergrund ---
+@app.on_event("startup")
+async def _dx_start() -> None:
+    if IS_PC:
+        return
+
+    async def loop():
+        while True:
+            await asyncio.sleep(30)
+            for m in dx_list():
+                s = m.get("sammler") or {}
+                if not s.get("an") or time.time() - float(s.get("last") or 0) < float(s.get("minuten") or 60) * 60:
+                    continue
+                try:
+                    await dx_collect(m["id"])
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Daten-Labor] Sammler {m.get('name')}: {exc!r}", flush=True)
+
+    asyncio.create_task(loop())
+
+
+# =====================================================================
 # Meeting-Modus: wie der Zuhör-Modus (mitschreiben, am Ende Notizen/Aufgaben), dazu erkennt Jarvis laufend,
 # worüber gerade geredet wird, und zeigt im Meeting-Fenster passende Infos (z. B. „Erster Weltkrieg“ -> Überblick,
 # „Fußball-Weltmeister“ -> Liste). Start: „Meeting-Modus“, „Starte ein Meeting“, Knopf. Ende: „Meeting beenden“.

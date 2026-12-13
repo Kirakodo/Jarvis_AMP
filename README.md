@@ -20,6 +20,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 - **Gedächtnis:** lernt aus Gesprächen, Mails, Kalendern, OneDrive und Home Assistant. Alles landet im Gehirn (Wissens-Netz).
 - **Alltag:** Termine, Timer, Wecker, Aufgaben, Notizen, mehrere Mail-Konten, Wetter (WeatherNow), Nachrichten, Morgen-Briefing.
 - **Zuhause:** Home Assistant schalten, durchsuchen und ändern, Jarvis als Sprachassistent in HA, ESP-Geräte und ThinkKira, WLAN-Sensor (RuView: Anwesenheit und Sturz ohne Kamera).
+- **Daten:** Daten sammeln (Datei, Link, Home Assistant, Sammler im Hintergrund), mit Pandas analysieren, Diagramme wie in Tableau, Netze wie in Gephi, Export für Tableau, Gephi, Excel und Jupyter.
 - **Server:** das ganze AMP-Panel per Sprache, Instanzen ausbalancieren, Root-Server per SSH, Apps und Websites überwachen.
 - **Geräte:** PC-Steuerung, Fernsteuerung (wie TeamViewer), Gerätediagnose bis ins BIOS, simulierte Android-, Windows- und Linux-PCs.
 - **Kamera:** Objekte und Tätigkeiten erkennen, Handgesten, 3D-Scan und 3D-Designer mit vollem Slicer (Vorlagen, KI-Entwurf, Schichtvorschau, Farbwechsel, Druckfehler-Hilfe).
