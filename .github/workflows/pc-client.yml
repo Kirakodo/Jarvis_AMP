@@ -53,6 +53,10 @@ jobs:
         run: python tests/sim_test.py
       - name: Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)
         run: python tests/anpassen_test.py
+      - name: "RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)"
+        run: |
+          python -m pip install --pre "capstone>=6.0.0a5" || python -m pip install capstone
+          python tests/re_test.py
       - name: Starter-Skript ohne Syntaxfehler
         if: runner.os == 'Windows'
         shell: pwsh

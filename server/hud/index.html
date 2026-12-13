@@ -1857,6 +1857,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8.5 8.5a3 3 0 0 1-2 .9L5 20l.6-4.5a3 3 0 0 1 .9-2z"/><path d="m12 6 6 6"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M6.5 17v-5M11 17V7M15.5 17v-7M20 17V4"/></symbol>
+  <symbol id="i-re" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M6 1v2M11 1v2M6 14v2M1 6h2M1 11h2M14 6h2"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m19 19 3 3"/></symbol>
 </svg>
 
 <header>
@@ -2297,6 +2298,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <section class="panel" data-panel="daten">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="dxt-open"><svg class="i"><use href="#i-chart"/></svg>Daten-Labor</span><button class="small-btn" data-act="dxt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
     <div class="panel-body"><div id="dxt-box"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
+<template id="tpl-re">
+  <section class="panel" data-panel="re">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="ret-open"><svg class="i"><use href="#i-re"/></svg>RE-Labor</span><button class="small-btn" data-act="ret-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="ret-box"><span class="hint">Lade…</span></div></div>
   </section>
 </template>
 
@@ -3639,6 +3647,7 @@ const PANELS = {
   esp:     { name: "ESP-Geräte", hide: true },
   ruview:  { name: "WLAN-Sensor (RuView)", hide: true },
   daten:   { name: "Daten-Labor", hide: true },
+  re:      { name: "RE-Labor (Reverse Engineering)", hide: true },
   sim:     { name: "Simulationen", hide: true },
 };
 const DEFAULT_LAYOUT = {
@@ -8954,6 +8963,7 @@ function showAnswer(j) {
   if (j.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(j.espdev);
   if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview);
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
+  if (j.re && typeof REL !== "undefined") REL.voice(j.re);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
@@ -12599,6 +12609,7 @@ const ASSIST = {
     if (c.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(c.espdev);
     if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview);
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
+    if (c.re && typeof REL !== "undefined") REL.voice(c.re);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
@@ -14112,6 +14123,7 @@ const ZOOM = (() => {
     esp: [["Geräte-Fenster", "act:espdev-open-win"]],
     ruview: [["WLAN-Sensor-Fenster", "act:ruview-open-win"], ["RuView-Verbindung", "conn", "RuView"]],
     daten: [["Daten-Labor öffnen", "act:daten-open-win"], ["Einstellungen", "conn", "Daten-Labor"]],
+    re: [["RE-Labor öffnen", "act:re-open-win"]],
     sim: [["Simulationen öffnen", "act:simt-open"]],
     github: [["GitHub-Zugang", "conn", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
@@ -14245,6 +14257,7 @@ const ZOOM = (() => {
     esp: ["esp-geräte", "esp geräte", "esp", "thinkkira", "tasmota", "wled"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"],
     daten: ["daten-labor", "datenlabor", "daten", "datenanalyse", "datensätze"],
+    re: ["re-labor", "relabor", "reverse engineering", "reverse-engineering"],
     sim: ["simulationen", "simulation", "sim-kis"] };
   function find(low) {
     const c = [];
@@ -15816,9 +15829,9 @@ try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= AMP-Steuerung (Fenster) ================= */
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) { width: min(1180px, 97vw); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .dlg-body { overflow-x: hidden; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-sp { margin-left: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) { width: min(1180px, 97vw); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .dlg-body { overflow-x: hidden; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-sp { margin-left: auto; }
   #amp-dlg .am-ibar { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; margin: 0 0 12px; padding: 2px; max-height: 236px; overflow-y: auto; scrollbar-width: thin; }
   #amp-dlg .am-ic { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: left; padding: 8px 11px 8px 13px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--line); background: rgba(var(--acc-rgb), .035); color: var(--text); font: 500 12.5px var(--mono); overflow: hidden; transition: border-color .15s, background .15s; }
@@ -15850,31 +15863,31 @@ try { renderSheet(); } catch {}
     #amp-dlg .am-ibar::-webkit-scrollbar { display: none; }
     #amp-dlg .am-ic { flex: none; width: 164px; scroll-snap-align: start; }
   }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .drawer-head .icon-btn { flex: none; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .mid { color: #e5c07b; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-btns .small-btn { font-size: 12.5px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con .er { color: var(--warn); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-list { max-height: 56vh; overflow: auto; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-it .lnk:hover { color: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .drawer-head .icon-btn { flex: none; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .mid { color: #e5c07b; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-btns .small-btn { font-size: 12.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con .er { color: var(--warn); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-list { max-height: 56vh; overflow: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it .lnk:hover { color: var(--accent); }
   #amp-dlg .am-lvl { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
   #amp-dlg .am-lvl button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
   #amp-dlg .am-lvl button:last-child { border-right: none; }
@@ -15882,17 +15895,17 @@ try { renderSheet(); } catch {}
   #amp-dlg .am-lvl button.on.l-keine { background: rgba(255, 255, 255, .05); box-shadow: 0 0 0 1px var(--line) inset; }
   #amp-dlg .am-lvl button:disabled { opacity: .5; cursor: wait; }
   #amp-dlg details.am-exp > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-set select { width: 170px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .hint { color: var(--muted); font-size: 12px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-set select { width: 170px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .hint { color: var(--muted); font-size: 12px; }
   @media (max-width: 760px) {
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-con { height: 52vh; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg) .am-set select { width: 100%; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con { height: 52vh; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-set select { width: 100%; }
   }
 </style>
 <script>
@@ -18232,6 +18245,352 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "daten", n: "Daten-La
     #dx-dlg .dx-viz { grid-template-columns: 1fr; } #dx-dlg .dx-side { max-height: 180px; order: 2; }
     #dx-dlg .dx-dash { grid-template-columns: 1fr; } #dx-dlg .dx-shelf select { max-width: none; flex: 1 1 100%; margin-left: 0; }
   }`; document.head.append(st); }
+
+/* ================= RE-Labor: Reverse Engineering (Programme/Apps, Firmware, Netzwerk-Protokolle, 3D-Objekte) ================= */
+const REL = (() => {
+  const S = { d: null, id: "", tab: "dateien", b: null, q: "", kat: "", tabelle: "", tf: "", code: null, ziel: "", hex: null, xref: null,
+    nr: 0, richtung: "ab", fk: null, scad: null, ans: null, src: null, busy: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["dateien", "Dateien"], ["ueberblick", "Überblick"], ["strings", "Strings"], ["struktur", "Struktur"], ["code", "Code"],
+    ["protokoll", "Protokoll"], ["3d", "3D"], ["frage", "Fragen"], ["notizen", "Notizen"], ["methode", "Methode"]];
+  const KAT = { url: "URLs", ip: "IP-Adressen", domain: "Domains", email: "E-Mail", pfad: "Pfade", format: "Formatstrings", schluessel: "Schlüssel/Passwörter" };
+  const get = async () => { try { return await (await fetch("/j/re", { cache: "no-store" })).json(); } catch { return { dateien: [], fehler: "Server nicht erreichbar." }; } };
+  const getOne = async (id, p = {}) => { try { return await (await fetch(`/j/re/${encodeURIComponent(id)}?` + new URLSearchParams(p), { cache: "no-store" })).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await (await jpost("/j/re", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const cur = () => ((S.d || {}).dateien || []).find(x => x.id === S.id) || null;
+  const mb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? Math.round(n / 1024) + " KB" : n + " B";
+  const ago = t => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
+  const visible = k => { const b = S.b; if (!b) return k === "dateien" || k === "methode"; if (k === "protokoll") return !!b.netz; if (k === "3d") return !!b.d3; if (k === "code") return !!((b.code || {}).arch || ["apk", "dex", "jar", "class"].includes(b.art)); return true; };
+  function ensure() {
+    if ($("#re-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "re-bg"; bg.hidden = true; bg.dataset.act = "re-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "re-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "RE-Labor");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-re"/></svg>RE-Labor<span class="esp-sub" id="re-sub"></span></h2><span class="am-sp" id="re-head-st"></span>
+        <button class="icon-btn" data-act="re-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="re-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="re-tabs"></div><div id="re-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#re-dlg").hidden = $("#re-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false);
+    $("#re-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get();
+    if (o.id) await pick(o.id); else if (!S.id && (S.d.dateien || []).length) await pick(S.d.dateien[0].id);
+    const t = String(o.tab || "").toLowerCase();
+    if (t && TABS.some(x => x[0] === t)) S.tab = t; else if (!o.tab && !S.id) S.tab = "dateien";
+    if (o.q != null) S.q = o.q; if (o.kat != null) S.kat = o.kat;
+    if (o.antwort) S.ans = { antwort: o.antwort, schritte: o.schritte || [], frage: o.frage || "" };
+    if (o.ziel) { S.ziel = o.ziel; S.code = null; }
+    if (o.nr) { S.nr = o.nr; S.richtung = o.richtung || "ab"; S.fk = null; }
+    if (o.verweise) { S.tab = "strings"; S.xref = null; xref(o.verweise); }
+    show();
+    if (S.tab === "code" && S.ziel && !S.code) disasm(S.ziel);
+    if (S.tab === "protokoll" && S.nr && !S.fk) feldkarte();
+  }
+  async function pick(id) {
+    if (S.id === id && S.b) return;
+    S.id = id; S.b = null; S.code = null; S.hex = null; S.xref = null; S.fk = null; S.scad = null; S.ans = null; S.src = null; S.q = ""; S.kat = ""; S.tabelle = ""; S.ziel = ""; S.nr = 0;
+    if (!id) return;
+    const b = await getOne(id);
+    if (b.fehler) { toast(b.fehler, "err"); S.id = ""; return; }
+    S.b = b; S.tabelle = ((b.tabellen || [])[0] || {}).id || "";
+    if (b.netz && b.netz.length) S.nr = (b.netz.find(f => !f.art && f.n) || b.netz[0]).nr;
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    const c = cur(), b = S.b;
+    if (!visible(S.tab)) S.tab = c ? "ueberblick" : "dateien";
+    $("#re-sub").textContent = c ? ` · ${c.name}` : "";
+    const w = (S.d || {}).werkzeuge || {};
+    $("#re-head-st").innerHTML = c ? `<span class="dv-pill ok">${E(c.art_text)}</span>` : (w.capstone ? "" : '<span class="dv-pill bad">Disassembler fehlt (AMP-Update)</span>');
+    $("#re-tabs").innerHTML = TABS.filter(([k]) => visible(k)).map(([k, n]) => `<button data-act="re-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    const B = $("#re-body");
+    ({ dateien: rDateien, ueberblick: rUeber, strings: rStrings, struktur: rStruktur, code: rCode, protokoll: rProto, "3d": r3d, frage: rFrage, notizen: rNotizen, methode: rMethode }[S.tab] || rDateien)(B, b);
+  }
+
+  /* ---------- Dateien ---------- */
+  function rDateien(B) {
+    const ds = (S.d || {}).dateien || [], w = (S.d || {}).werkzeuge || {}, job = w.job || {};
+    B.innerHTML = `<div class="am-card"><h4>Datei zum Zerlegen</h4>
+        <div class="dx-drop" id="re-drop"><b>Datei hierher ziehen</b><span class="hint">Programm (EXE, DLL, ELF), Android-App (APK, DEX), Firmware (.bin, Flash-Abzug), Netzwerk-Mitschnitt (PCAP, PCAPNG), 3D-Modell (STL, OBJ, 3MF) · bis 300 MB</span>
+        <label class="small-btn go">Datei wählen<input type="file" id="re-file" hidden></label></div>
+        <div class="am-row"><input type="text" id="re-url" placeholder="oder Link: https://… (z. B. Firmware aus einem GitHub-Release)"><button class="small-btn go" data-act="re-url">Laden</button></div>
+        <div class="hint">Jarvis arbeitet nur statisch: Programme werden nie ausgeführt. Nur eigene Dateien/Geräte oder mit Erlaubnis; kein Umgehen von Kopierschutz oder Lizenzen.</div></div>
+      <div class="am-card"><h4>Deine Dateien</h4>${ds.length ? `<div class="dx-list">${ds.map(m => `<div class="dx-ds${m.id === S.id ? " on" : ""}" data-act="re-pick" data-id="${E(m.id)}">
+          <b>${E(m.name)}</b><small>${E(m.art_text)} · ${mb(m.groesse)} · ${ago(m.created)}${m.notizen ? ` · ${m.notizen} Notizen` : ""}</small>
+          <small class="hint">${E((m.befunde || [])[0] || "")}</small>
+          <span class="dx-ds-b"><button class="small-btn" data-act="re-open" data-id="${E(m.id)}" data-tab="ueberblick">Überblick</button><button class="small-btn" data-act="re-open" data-id="${E(m.id)}" data-tab="frage">Fragen</button>
+          <button class="small-btn" data-act="re-ren" data-id="${E(m.id)}" title="Umbenennen">✎</button><button class="small-btn warn" data-act="re-del" data-id="${E(m.id)}" title="Löschen">✕</button></span></div>`).join("")}</div>`
+        : '<div class="hint">Noch leer. Lade oben eine Datei oder gib einen Link.</div>'}</div>
+      <div class="am-card"><h4>Werkzeuge auf dem Server</h4><div class="dx-stack">
+        <span class="dv-pill ${w.capstone ? "ok" : "bad"}">Disassembler Capstone ${E(w.capstone || "fehlt")}</span>
+        <span class="dv-pill ${w.xtensa ? "ok" : "bad"}">Xtensa/ESP32 ${w.xtensa ? "ja" : "fehlt (Capstone 6)"}</span>
+        <span class="dv-pill ${w.jadx ? "ok" : "mid"}">jadx (APK → Java) ${w.jadx ? "da" : "nicht geladen"}</span></div>
+        <div class="am-row">${w.jadx ? "" : `<button class="small-btn" data-act="re-tools"${job.status === "läuft" ? " disabled" : ""}>Werkzeuge laden (jadx + Java, ~60 MB)</button>`}<span class="hint">${E(job.text || "")}</span></div>
+        <div class="hint">Per Sprache: „Zerlege thinkkira.bin: welche Server ruft sie auf?“, „Welche URLs hat lampe.apk?“, „Wie geht Reverse Engineering bei Firmware?“, „Öffne das RE-Labor“.</div></div>`;
+    const dz = $("#re-drop");
+    dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+    dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) upload(f); });
+    $("#re-file").addEventListener("change", e => { const f = e.target.files[0]; if (f) upload(f); });
+    if (job.status === "läuft") setTimeout(async () => { if (S.tab === "dateien" && !$("#re-dlg").hidden) { S.d = await get(); show(); } }, 3000);
+  }
+  async function upload(f) {
+    const fd = new FormData(); fd.append("file", f);
+    $("#re-drop").innerHTML = `<b>Zerlege ${E(f.name)} …</b><span class="hint">Dateiart, Struktur, Strings, Entropie und Verweise werden ermittelt.</span>`;
+    let j; try { j = await (await fetch("/j/re/upload", { method: "POST", body: fd })).json(); } catch (e) { j = { fehler: e.message }; }
+    if (res(j)) { S.d = await get(); S.id = ""; await pick(j.datei.id); return show("ueberblick"); }
+    show();
+  }
+
+  /* ---------- Überblick ---------- */
+  function entStrip(ent) {
+    if (!ent || !ent.length) return "";
+    const col = v => v > 7.2 ? "#e24d8b" : v > 6 ? "#d28e05" : v > 3 ? "#338ced" : "#2a3442";
+    return `<div class="re-ent" title="Entropie je Abschnitt der Datei (links Anfang, rechts Ende)">${ent.map((v, i) => `<i style="background:${col(v)}" title="Block ${i + 1}: ${v} Bit/Byte"></i>`).join("")}</div>
+      <div class="rv-ax"><span>Anfang</span><span><b style="color:#338ced">■</b> Code/Daten · <b style="color:#d28e05">■</b> dicht · <b style="color:#e24d8b">■</b> komprimiert/verschlüsselt · <b style="color:#2a3442">■</b> leer</span><span>Ende</span></div>`;
+  }
+  function rUeber(B, b) {
+    if (!b) return rDateien(B);
+    B.innerHTML = `<div class="am-card"><h4>Steckbrief</h4><div class="am-grid">${(b.fakten || []).map(([k, v]) => `<div>${E(k)}<b>${E(v)}</b></div>`).join("")}</div></div>
+      <div class="am-card"><h4>Befunde</h4>${(b.befunde || []).length ? `<ul class="re-ul">${b.befunde.map(x => `<li>${E(x)}</li>`).join("")}</ul>` : '<div class="hint">Keine besonderen Befunde.</div>'}
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="re-tab" data-tab="frage">Selbst untersuchen lassen</button><button class="small-btn" data-act="re-tab" data-tab="strings">Strings</button>
+        ${(b.code || {}).arch ? '<button class="small-btn" data-act="re-tab" data-tab="code">Code</button>' : ""}${b.netz ? '<button class="small-btn" data-act="re-tab" data-tab="protokoll">Protokoll</button>' : ""}${b.d3 ? '<button class="small-btn" data-act="re-tab" data-tab="3d">3D-Nachbau</button>' : ""}
+        <button class="small-btn" data-act="re-renew">Neu zerlegen</button></div></div>
+      ${b.entropie && b.entropie.length ? `<div class="am-card"><h4>Entropie-Karte</h4>${entStrip(b.entropie)}</div>` : ""}
+      ${Object.keys(b.kategorien || {}).length ? `<div class="am-card"><h4>Wegweiser in den Strings</h4><div class="am-btns">${Object.entries(b.kategorien).map(([k, n]) => `<button class="small-btn" data-act="re-kat" data-k="${E(k)}">${E(KAT[k] || k)} · ${n}</button>`).join("")}</div></div>` : ""}`;
+  }
+
+  /* ---------- Strings + Verweise ---------- */
+  async function loadStrings() {
+    const j = await getOne(S.id, { strings: 1, q: S.q, kat: S.kat });
+    if (!j.fehler) { S.b.strings = j.strings; S.b.strings_treffer = j.strings_treffer; }
+  }
+  async function xref(text) {
+    S.xref = { text, laeuft: true }; if (S.tab === "strings") show();
+    const j = await post({ aktion: "verweise", id: S.id, text });
+    S.xref = j.fehler ? { text, fehler: j.fehler } : { text, treffer: j.treffer };
+    if (S.tab === "strings") show();
+  }
+  function rStrings(B, b) {
+    const ss = b.strings || [];
+    const x = S.xref;
+    B.innerHTML = `<div class="am-row"><input type="search" id="re-q" placeholder="In ${b.strings_anzahl} Strings suchen …" value="${E(S.q)}"><button class="small-btn" data-act="re-qgo">Suchen</button></div>
+      <div class="am-btns" style="margin-bottom:8px"><button class="small-btn${!S.kat ? " on" : ""}" data-act="re-kat" data-k="">Alle</button>${Object.entries(b.kategorien || {}).map(([k, n]) => `<button class="small-btn${S.kat === k ? " on" : ""}" data-act="re-kat" data-k="${E(k)}">${E(KAT[k] || k)} ${n}</button>`).join("")}</div>
+      ${x ? `<div class="am-card"><h4>Verweise auf „${E(x.text)}“</h4>${x.laeuft ? '<span class="hint">Suche Zeiger und Code-Stellen …</span>' : x.fehler ? `<span class="bad">${E(x.fehler)}</span>`
+        : (x.treffer || []).map(e => `<div class="re-x"><b>„${E(e.string)}“</b> <small class="hint">Datei ${E(e.offset)}${e.adresse ? " · Adresse " + E(e.adresse) : ""}</small>
+          ${e.verweise.length ? `<table class="re-tab"><tr><th>Art</th><th>Adresse</th><th>Datei-Offset</th><th></th></tr>${e.verweise.map(v => `<tr><td>${E(v.art)}</td><td class="mono">${E(v.adresse)}</td><td class="mono">${E(v.offset)}</td>
+            <td>${v.adresse ? `<button class="small-btn" data-act="re-goto" data-a="${E(v.adresse)}">Code</button>` : ""}</td></tr>`).join("")}</table>` : '<div class="hint">Keine Verweise gefunden (indirekt adressiert oder nur Daten).</div>'}</div>`).join("")}</div>` : ""}
+      <div class="re-list">${ss.map(s => `<div class="re-s"><span class="mono hint">${s.o >= 0 ? "0x" + s.o.toString(16).toUpperCase().padStart(6, "0") : "dex"}</span><span class="t">${E(s.t)}</span>${s.k ? `<span class="dv-pill">${E(KAT[s.k] || s.k)}</span>` : ""}
+        ${s.o >= 0 ? `<button class="small-btn" data-act="re-xref" data-o="0x${s.o.toString(16)}" data-t="${E(s.t.slice(0, 80))}">Verweise</button>` : ""}</div>`).join("") || '<div class="hint">Keine Treffer.</div>'}
+        ${(b.strings_treffer || 0) > ss.length ? `<div class="hint">Zeige ${ss.length} von ${b.strings_treffer}. Suche eingrenzen.</div>` : ""}</div>`;
+    const qi = $("#re-q"); qi.addEventListener("keydown", e => { if (e.key === "Enter") act("re-qgo", qi); });
+  }
+
+  /* ---------- Struktur (Tabellen) ---------- */
+  function rStruktur(B, b) {
+    const tabs = b.tabellen || [];
+    const t = tabs.find(x => x.id === S.tabelle) || tabs[0];
+    if (!t) { B.innerHTML = '<div class="hint">Keine Strukturdaten.</div>'; return; }
+    const f = S.tf.toLowerCase();
+    const rows = f ? t.zeilen.filter(z => z.some(c => String(c).toLowerCase().includes(f))) : t.zeilen;
+    B.innerHTML = `<div class="am-row"><select id="re-tsel">${tabs.map(x => `<option value="${E(x.id)}"${x.id === t.id ? " selected" : ""}>${E(x.titel)} (${x.zeilen.length + (x.mehr || 0)})</option>`).join("")}</select>
+        <input type="search" id="re-tf" placeholder="Filtern …" value="${E(S.tf)}"></div>
+      <div class="re-tw"><table class="re-tab"><tr>${t.spalten.map(s => `<th>${E(s)}</th>`).join("")}</tr>${rows.slice(0, 800).map(z => `<tr>${z.map((c, i) => {
+        const v = String(c); const isA = /^0x[0-9A-F]{6,}$/.test(v) && /adresse|einstieg|ladeadresse/i.test(t.spalten[i]) && (b.code || {}).arch;
+        return `<td class="${/^0x/.test(v) ? "mono" : ""}">${isA ? `<a href="#" data-act="re-goto" data-a="${E(v)}">${E(v)}</a>` : E(v)}</td>`; }).join("")}</tr>`).join("")}</table></div>
+      <div class="hint">${rows.length > 800 ? `Zeige 800 von ${rows.length}. ` : ""}${t.mehr ? `${t.mehr} weitere nicht gespeichert. ` : ""}${E(t.hinweis || "")}</div>`;
+    $("#re-tsel").addEventListener("change", e => { S.tabelle = e.target.value; S.tf = ""; show(); });
+    const tf = $("#re-tf"); tf.addEventListener("input", () => { clearTimeout(tf._t); tf._t = setTimeout(() => { S.tf = tf.value; show(); const n = $("#re-tf"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); });
+  }
+
+  /* ---------- Code (Disassembler, Hex, Java) ---------- */
+  async function disasm(ziel) {
+    S.ziel = ziel || S.ziel || "einstieg";
+    const j = await post({ aktion: "code", id: S.id, ziel: S.ziel, n: 160 });
+    S.code = j.fehler ? { fehler: j.fehler } : j;
+    if (S.tab === "code") show();
+  }
+  function rCode(B, b) {
+    const c = b.code || {}, java = ["apk", "dex", "jar", "class"].includes(b.art), m = cur() || {};
+    const syms = (c.symbole || []).slice(0, 3000);
+    const lst = S.code;
+    B.innerHTML = `${c.arch ? `<div class="am-card"><h4>Disassembler · ${E(c.arch)}</h4>
+        <div class="am-row"><input type="text" id="re-ziel" list="re-syms" placeholder="einstieg, 0xAdresse, Funktionsname oder datei:0xOffset" value="${E(S.ziel)}"><datalist id="re-syms">${syms.map(s => `<option value="${E(s.name)}">`).join("")}</datalist>
+          <button class="small-btn go" data-act="re-dis">Zeigen</button><button class="small-btn" data-act="re-dis-next" title="Weiter">▸</button></div>
+        ${lst ? lst.fehler ? `<div class="bad">${E(lst.fehler)}</div>` : `<div class="hint">${E(lst.bereich)} · ab ${E(lst.adresse)}</div><pre class="am-out re-asm">${lst.zeilen.map(z => z.label ? `<b class="re-lbl">${E(z.label)}:</b>`
+          : `<span class="hint">${E(z.a)}</span>  <span class="re-by">${E(z.b.padEnd(20))}</span> <b>${E(z.m)}</b> ${E(z.o).replace(/0x[0-9a-fA-F]{5,}/g, h => `<a href="#" data-act="re-goto" data-a="${h}">${h}</a>`)}${z.n ? `   <span class="re-n">; ${E(z.n)}</span>` : ""}`).join("\n")}</pre>` : '<div class="hint">Adresse eingeben oder „Zeigen“ für den Einstiegspunkt.</div>'}</div>` : ""}
+      ${java ? `<div class="am-card"><h4>Java-Quelltext (jadx)</h4>${m.jadx ? `<div class="am-row"><input type="search" id="re-jq" placeholder="Im Quelltext suchen (z. B. @GET, http, password) oder Klasse (de.firma.Api)"><button class="small-btn" data-act="re-jsearch">Suchen</button><button class="small-btn" data-act="re-jclass">Klasse öffnen</button></div>
+          ${S.src ? S.src.quelltext ? `<div class="hint">${E(S.src.klasse)}</div><pre class="am-out re-asm">${E(S.src.quelltext)}</pre>` : `<div class="re-list">${(S.src.treffer || (S.src.kandidaten || []).map(k => ({ klasse: k }))).map(h => `<div class="re-s"><a href="#" data-act="re-jopen" data-k="${E(h.klasse)}">${E(h.klasse)}</a>${h.text ? `<span class="t mono">${E(h.zeile)}: ${E(h.text)}</span>` : ""}</div>`).join("") || '<div class="hint">Nichts gefunden.</div>'}</div>` : ""}`
+        : `<div class="am-row"><button class="small-btn go" data-act="re-jadx"${m.jadx_job === "läuft" ? " disabled" : ""}>${m.jadx_job === "läuft" ? "jadx läuft …" : "Zu Java dekompilieren"}</button><span class="hint">${((S.d || {}).werkzeuge || {}).jadx ? "" : "Dafür einmal unter Dateien „Werkzeuge laden“."}</span></div>`}</div>` : ""}
+      <div class="am-card"><h4>Hex-Ansicht</h4><div class="am-row"><input type="text" id="re-hoff" placeholder="Datei-Offset, z. B. 0x8000" value="${E((S.hex || {}).offset != null ? "0x" + S.hex.offset.toString(16) : "0")}"><button class="small-btn" data-act="re-hex">Zeigen</button></div>
+        ${S.hex ? `<pre class="am-out re-asm">${hexdump(S.hex)}</pre>` : ""}</div>`;
+    const zi = $("#re-ziel"); if (zi) zi.addEventListener("keydown", e => { if (e.key === "Enter") act("re-dis", zi); });
+    if (m.jadx_job === "läuft") setTimeout(async () => { if (S.tab === "code" && !$("#re-dlg").hidden) { S.d = await get(); show(); } }, 4000);
+  }
+  function hexdump(h) {
+    const by = (h.hex.match(/../g) || []).map(x => parseInt(x, 16)); const out = [];
+    for (let i = 0; i < by.length; i += 16) {
+      const row = by.slice(i, i + 16);
+      out.push(`<span class="hint">${(h.offset + i).toString(16).toUpperCase().padStart(8, "0")}</span>  ${row.map(b => b.toString(16).padStart(2, "0")).join(" ").padEnd(47)}  ${E(row.map(b => b >= 32 && b < 127 ? String.fromCharCode(b) : ".").join(""))}`);
+    }
+    return out.join("\n");
+  }
+
+  /* ---------- Protokoll (Netzwerk) ---------- */
+  async function feldkarte() {
+    S.fk = { laeuft: true }; if (S.tab === "protokoll") show();
+    const j = await post({ aktion: "protokoll", id: S.id, nr: S.nr, richtung: S.richtung });
+    S.fk = j.fehler ? { fehler: j.fehler } : j;
+    if (S.tab === "protokoll") show();
+  }
+  function rProto(B, b) {
+    const fl = b.netz || [], fk = S.fk;
+    B.innerHTML = `<div class="am-card"><h4>Verbindung wählen</h4><div class="am-row"><select id="re-nr">${fl.map(f => `<option value="${f.nr}"${f.nr === S.nr ? " selected" : ""}>Nr. ${f.nr} · ${E(f.proto)} ${E(f.a.join(":"))} ↔ ${E(f.b.join(":"))} · ${E(f.art || "unbekannt")} · ${f.n} Nachrichten</option>`).join("")}</select>
+        <select id="re-ri">${[["ab", "A → B"], ["ba", "B → A"], ["beide", "beide Richtungen"]].map(([v, n]) => `<option value="${v}"${v === S.richtung ? " selected" : ""}>${n}</option>`).join("")}</select>
+        <button class="small-btn go" data-act="re-fk">Feldkarte</button></div>
+        <div class="hint">Je Byte-Position: konstant = Kennung, zählt hoch = Sequenz, passt zur Länge = Längenfeld, wenige Werte = Befehl/Typ, zufällig = Prüfsumme/Daten. Dann gezielt am Gerät eine Aktion auslösen und vergleichen.</div></div>
+      ${fk ? fk.laeuft ? '<span class="hint">Vergleiche Nachrichten …</span>' : fk.fehler ? `<div class="bad">${E(fk.fehler)}</div>` : `<div class="am-card"><h4>Ergebnis</h4><div>${E(fk.fazit)}</div>
+        <div class="hint">Längen: ${(fk.laengen || []).map(([l, n]) => `${l} B ×${n}`).join(", ")}</div>
+        ${fk.art === "binaer" ? `<table class="re-tab" style="margin-top:8px"><tr><th>Byte</th><th>Feldart</th><th>Werte</th><th>Häufigste</th><th>Entropie</th></tr>${fk.felder.map(f => `<tr><td class="mono">${f.off}</td><td>${E(f.art)}</td><td>${f.werte}</td><td class="mono">${E(f.beispiele.join(" "))}</td><td>${f.entropie}</td></tr>`).join("")}</table>
+          <h4 style="margin-top:10px">Nachrichten (Hex)</h4><pre class="am-out re-asm">${(fk.hex || []).map(E).join("\n")}</pre>
+          <h4 style="margin-top:10px">Python-Gerüst</h4><pre class="am-out re-asm">${E(fk.python)}</pre><button class="small-btn" data-act="re-copy" data-t="py">Kopieren</button>`
+        : `<h4 style="margin-top:10px">Erste Zeilen</h4><pre class="am-out re-asm">${(fk.erste_zeilen || []).map(([z, n]) => `${n}× ${E(z)}`).join("\n")}</pre><div class="hint">Häufige Wörter: ${(fk.woerter || []).map(([w, n]) => `${E(w)} (${n})`).join(", ")}</div>`}</div>` : ""}`;
+    $("#re-nr").addEventListener("change", e => { S.nr = +e.target.value; S.fk = null; });
+    $("#re-ri").addEventListener("change", e => { S.richtung = e.target.value; S.fk = null; });
+  }
+
+  /* ---------- 3D ---------- */
+  function r3d(B, b) {
+    const d = b.d3 || {}, sc = d.schnitte || [], mx = Math.max(1, ...sc.map(s => Math.abs(s.flaeche)));
+    B.innerHTML = `<div class="am-card"><h4>Querschnitt über die Höhe</h4><div class="re-bars">${sc.map(s => `<div title="z ${s.z} mm: ${s.flaeche} mm², ${s.loecher} Löcher"><i style="width:${(Math.abs(s.flaeche) / mx * 100).toFixed(1)}%"></i><span>${s.z}</span>${s.loecher ? `<small>Loch Ø ${s.loch_d.join(", ")}</small>` : ""}</div>`).join("")}</div>
+        <div class="hint">${E(d.form || "")}${d.prisma ? " · gleichbleibender Querschnitt = Prisma" : ""}</div></div>
+      <div class="am-card"><h4>Parametrischer Nachbau (OpenSCAD)</h4><div class="am-row"><span>Schichten (wenn kein Prisma)</span><input type="text" id="re-sch" value="24" style="flex:0 0 60px">
+        <button class="small-btn go" data-act="re-scad">Nachbau erzeugen</button>${S.scad ? `<a class="small-btn" href="/j/re/${encodeURIComponent(S.id)}/scad" download>.scad herunterladen</a>` : ""}</div>
+        ${S.scad ? S.scad.fehler ? `<div class="bad">${E(S.scad.fehler)}</div>` : `<div>${E(S.scad.art)} · Volumen Original ${S.scad.volumen_original} mm³, Nachbau ${S.scad.volumen_nachbau} mm³ (Abweichung ${S.scad.abweichung_prozent} %)</div><pre class="am-out re-asm">${E(S.scad.scad.slice(0, 20000))}</pre>` : ""}</div>`;
+  }
+
+  /* ---------- Fragen, Untersuchen ---------- */
+  function rFrage(B, b) {
+    const a = S.ans;
+    B.innerHTML = `<div class="am-card"><h4>Frage an Jarvis</h4><textarea id="re-fq" class="am-ed" style="min-height:70px" placeholder="z. B. Welche Server ruft die Firmware auf? Welches Befehlsformat hat das Protokoll? Was macht die Funktion bei 0x400D1234?">${E((a || {}).frage || "")}</textarea>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="re-ask"${S.busy ? " disabled" : ""}>Fragen</button><button class="small-btn" data-act="re-auto"${S.busy ? " disabled" : ""}>Selbst untersuchen (Methode Schritt für Schritt)</button></div>
+        <div class="hint">„Selbst untersuchen“: Triage → Strings → Verweise → Code an den Fundstellen → Auswertung mit Belegen → Notiz. Die Frage oben wird dabei zum Ziel.</div></div>
+      ${S.busy ? '<div class="am-card"><span class="hint">Jarvis arbeitet …</span></div>' : ""}
+      ${a ? `<div class="am-card"><h4>Antwort</h4><div class="re-ans">${E(a.antwort)}</div>${(a.schritte || []).length ? `<h4 style="margin-top:10px">Schritte</h4><ol class="re-ul">${a.schritte.map(s => `<li><b>${E(s.schritt)}:</b> ${E(String(s.ergebnis).slice(0, 600))}</li>`).join("")}</ol>` : ""}</div>` : ""}`;
+  }
+
+  /* ---------- Notizen ---------- */
+  function rNotizen(B) {
+    const ns = (S.b && S.b.meta && S.b.meta.notizen) || [];
+    B.innerHTML = `<div class="am-card"><h4>Neue Erkenntnis</h4><div class="am-row"><input type="text" id="re-nt" placeholder="Erkenntnis, z. B. Byte 3 ist der Befehl (1 = an, 2 = aus)"></div>
+        <div class="am-row"><input type="text" id="re-nb" placeholder="Beleg: Offset, Adresse, String"><label><input type="checkbox" id="re-nv"> nur Vermutung</label><button class="small-btn go" data-act="re-note">Speichern</button></div>
+        <div class="hint">Notizen gehen auch ins Gehirn, damit Jarvis sie später wieder weiß.</div></div>
+      <div class="am-card"><h4>Notizen (${ns.length})</h4>${ns.length ? ns.map((n, i) => `<div class="am-it"><span class="nm">${n.vermutung ? '<span class="mid">Vermutung:</span> ' : ""}${E(n.text)}<small>${E(n.beleg || "")} · ${ago(n.t)}</small></span><button class="small-btn warn" data-act="re-ndel" data-i="${i}">✕</button></div>`).reverse().join("") : '<div class="hint">Noch keine.</div>'}</div>`;
+  }
+
+  /* ---------- Methode ---------- */
+  function rMethode(B, b) {
+    const M = (S.d || {}).methode || {}, ber = (b && b.bereich) || "";
+    const NM = { allgemein: "Grundmethode", programm: "Programme und Apps", firmware: "Firmware (ESP32)", netzwerk: "Netzwerk-Protokolle", "3d": "3D-Objekte" };
+    B.innerHTML = `<div class="am-card"><h4>Regeln</h4><div>${E((S.d || {}).regeln || "")}</div></div>` + Object.entries(M).sort(([a], [c]) => (a === "allgemein" ? -2 : a === ber ? -1 : 0) - (c === "allgemein" ? -2 : c === ber ? -1 : 0))
+      .map(([k, st]) => `<div class="am-card"><h4>${E(NM[k] || k)}${k === ber ? " · passt zu dieser Datei" : ""}</h4><ol class="re-ul">${st.map(s => `<li>${E(s)}</li>`).join("")}</ol></div>`).join("");
+  }
+
+  async function act(a, b) {
+    if (a === "re-close") return open(false);
+    if (a === "re-reload") { S.d = await get(); if (S.id) { const id = S.id; S.id = ""; await pick(id); } return show(); }
+    if (a === "re-tab") { show(b.dataset.tab); if (S.tab === "code" && !S.code && (S.b.code || {}).arch) disasm("einstieg"); return; }
+    if (a === "re-pick" || a === "re-open") { await pick(b.dataset.id); return show(b.dataset.tab || "ueberblick"); }
+    if (a === "re-url") { const u = ($("#re-url").value || "").trim(); if (!u) return; b.disabled = true; b.textContent = "Lade …"; const j = await post({ aktion: "url", url: u }); b.disabled = false; b.textContent = "Laden"; if (res(j)) { S.d = await get(); S.id = ""; await pick(j.datei.id); show("ueberblick"); } return; }
+    if (a === "re-ren") { const m = ((S.d || {}).dateien || []).find(x => x.id === b.dataset.id) || {}; const n = await jPrompt("Neuer Name:", m.name || "", { title: "Umbenennen" }); if (!n) return; res(await post({ aktion: "umbenennen", id: b.dataset.id, name: n })); S.d = await get(); return show(); }
+    if (a === "re-del") { if (!(await jConfirm("Datei aus dem RE-Labor löschen? Gelerntes im Gehirn bleibt.", { title: "RE-Labor", ok: "Löschen" }))) return; res(await post({ aktion: "loeschen", id: b.dataset.id })); if (S.id === b.dataset.id) { S.id = ""; S.b = null; } S.d = await get(); return show("dateien"); }
+    if (a === "re-renew") { b.disabled = true; if (res(await post({ aktion: "neu_analysieren", id: S.id }))) { const id = S.id; S.id = ""; await pick(id); } return show(); }
+    if (a === "re-tools") { b.disabled = true; res(await post({ aktion: "werkzeuge" })); S.d = await get(); return show(); }
+    if (a === "re-kat") { S.kat = b.dataset.k; S.tab = "strings"; await loadStrings(); return show(); }
+    if (a === "re-qgo") { S.q = ($("#re-q").value || "").trim(); await loadStrings(); return show(); }
+    if (a === "re-xref") return xref(b.dataset.o);
+    if (a === "re-goto") { S.tab = "code"; return disasm(b.dataset.a); }
+    if (a === "re-dis") return disasm(($("#re-ziel").value || "").trim() || "einstieg");
+    if (a === "re-dis-next") { const z = ((S.code || {}).zeilen || []).filter(x => x.a).pop(); if (z) disasm(z.a); return; }
+    if (a === "re-hex") { const j = await post({ aktion: "hex", id: S.id, offset: ($("#re-hoff").value || "0").trim(), n: 512 }); if (res(j, " ")) S.hex = j; return show(); }
+    if (a === "re-jadx") { const j = await post({ aktion: "dekompilieren", id: S.id }); res(j); S.d = await get(); return show(); }
+    if (a === "re-jsearch" || a === "re-jclass" || a === "re-jopen") {
+      const v = a === "re-jopen" ? b.dataset.k : ($("#re-jq").value || "").trim(); if (!v) return;
+      const j = await post({ aktion: "quelltext", id: S.id, [a === "re-jsearch" ? "suche" : "klasse"]: v }); if (res(j, " ")) S.src = j; return show();
+    }
+    if (a === "re-fk") return feldkarte();
+    if (a === "re-copy") { try { await navigator.clipboard.writeText((S.fk || {}).python || ""); toast("Kopiert.", "ok"); } catch { toast("Kopieren ging nicht.", "err"); } return; }
+    if (a === "re-scad") { b.disabled = true; b.textContent = "Rechne …"; const j = await post({ aktion: "nachbau", id: S.id, schichten: +($("#re-sch").value || 24) }); S.scad = j.fehler ? { fehler: j.fehler } : j; return show(); }
+    if (a === "re-ask" || a === "re-auto") {
+      const q = ($("#re-fq").value || "").trim(); if (a === "re-ask" && !q) return toast("Bitte eine Frage eingeben.", "err");
+      S.busy = true; show();
+      const j = await post(a === "re-ask" ? { aktion: "frage", id: S.id, frage: q } : { aktion: "auto", id: S.id, ziel: q });
+      S.busy = false; if (res(j, " ")) S.ans = { frage: q, antwort: j.antwort, schritte: j.schritte || [] };
+      if (a === "re-auto") { const id = S.id; S.id = ""; const keep = S.ans; await pick(id); S.ans = keep; S.d = await get(); S.tab = "frage"; }
+      return show();
+    }
+    if (a === "re-note") {
+      const t = ($("#re-nt").value || "").trim(); if (!t) return toast("Bitte eine Erkenntnis eintragen.", "err");
+      const j = await post({ aktion: "notiz", id: S.id, text: t, beleg: ($("#re-nb").value || "").trim(), vermutung: $("#re-nv").checked });
+      if (res(j)) { S.b.meta.notizen = j.notizen; S.d = await get(); } return show();
+    }
+    if (a === "re-ndel") { const j = await post({ aktion: "notiz_loeschen", id: S.id, i: +b.dataset.i }); if (res(j, " ")) S.b.meta.notizen = j.notizen; return show(); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='re-']"); if (b && b.closest("#re-dlg, #re-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    const t = e.target.closest("[data-act^='ret-']"); if (t) { e.preventDefault(); if (t.dataset.act === "ret-open") open(true, { id: t.dataset.id || "", tab: t.dataset.id ? "ueberblick" : "" }); else tile(); return; }
+    if (e.target.closest('[data-act="re-open-win"], [data-mact="re"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#re-dlg") && !$("#re-dlg").hidden && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+
+  /* ---------- Kachel ---------- */
+  async function tile() {
+    const box = $("#ret-box"); if (!box) return;
+    const j = await get(), ds = j.dateien || [];
+    if (!ds.length) { box.innerHTML = '<span class="hint">Noch leer. Antippen und eine Datei zum Zerlegen laden.</span>'; return; }
+    box.innerHTML = ds.slice(0, 4).map(m => `<div class="site-row" data-act="ret-open" data-id="${E(m.id)}"><span class="dot ok"></span><span>${E(m.name)}<small>${E(m.art_text)}${m.notizen ? " · " + m.notizen + " Notizen" : ""}</small></span><small>${E(ago(m.created))}</small></div>`).join("")
+      + (ds.length > 4 ? `<div class="hint" style="font-size:11.5px;margin-top:4px">+ ${ds.length - 4} weitere</div>` : "");
+  }
+  return { open, tile, voice(c) { open(true, c || {}); } };
+})();
+{ const _rePrevRefresh = refreshPanels; refreshPanels = function () { _rePrevRefresh(); if (vis("re")) REL.tile(); }; }
+setTimeout(() => { if (vis("re")) REL.tile(); }, 2300);
+setInterval(() => { if (!document.hidden && vis("re")) REL.tile(); }, 90000);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", i: "i-re", g: "tools", m: "re" });
+{ const st = document.createElement("style"); st.textContent = `
+  #re-dlg { width: min(1240px, 98vw); }
+  #re-dlg .dlg-body { overflow-x: hidden; }
+  #re-dlg .dx-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px; border: 1.5px dashed var(--line); border-radius: 12px; text-align: center; }
+  #re-dlg .dx-drop.over { border-color: var(--accent); background: rgba(var(--acc-rgb), .06); }
+  #re-dlg .dx-list { display: flex; flex-direction: column; gap: 6px; }
+  #re-dlg .dx-ds { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  #re-dlg .dx-ds.on { border-color: var(--accent); background: rgba(var(--acc-rgb), .06); } #re-dlg .dx-ds small { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+  #re-dlg .dx-ds-b { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  #re-dlg .dx-stack { display: flex; gap: 6px; flex-wrap: wrap; }
+  #re-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); }
+  #re-dlg .re-ent { display: flex; height: 26px; border-radius: 6px; overflow: hidden; } #re-dlg .re-ent i { flex: 1; min-width: 1px; }
+  #re-dlg .re-ul { margin: 0; padding-left: 20px; line-height: 1.5; } #re-dlg .re-ul li { margin: 3px 0; overflow-wrap: anywhere; }
+  #re-dlg .re-list { max-height: 58vh; overflow: auto; }
+  #re-dlg .re-s { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  #re-dlg .re-s .t { flex: 1; min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+  #re-dlg .mono { font-family: var(--mono); }
+  #re-dlg .re-tw { max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  #re-dlg .re-tab { border-collapse: collapse; width: 100%; font-size: 12px; }
+  #re-dlg .re-tab th { position: sticky; top: 0; background: var(--panel, #0b121b); text-align: left; padding: 5px 8px; color: var(--accent); font-weight: 600; }
+  #re-dlg .re-tab td { padding: 4px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
+  #re-dlg .re-x { margin-bottom: 8px; }
+  #re-dlg pre.re-asm { white-space: pre; overflow: auto; max-height: 56vh; font-size: 12px; line-height: 1.45; }
+  #re-dlg .re-by { color: var(--muted); opacity: .7; } #re-dlg .re-n { color: #e5c07b; } #re-dlg .re-lbl { color: var(--accent); }
+  #re-dlg pre.re-asm a, #re-dlg .re-tab a { color: var(--accent); text-decoration: none; }
+  #re-dlg .re-bars { display: flex; flex-direction: column-reverse; gap: 2px; }
+  #re-dlg .re-bars > div { display: flex; align-items: center; gap: 8px; font: 11px var(--mono); color: var(--muted); }
+  #re-dlg .re-bars i { display: block; height: 10px; background: var(--accent); border-radius: 2px; min-width: 1px; max-width: 70%; } #re-dlg .re-bars small { color: #e5c07b; }
+  #re-dlg .re-ans { white-space: pre-wrap; line-height: 1.5; }
+  @media (max-width: 720px) { #re-head-st { display: none; } #re-dlg .re-s { flex-wrap: wrap; } #re-dlg pre.re-asm { font-size: 11px; } #re-dlg .re-bars i { max-width: 55%; } }`; document.head.append(st); }
 try { renderSheet(); } catch {}
 
 /* ================= Fernsteuerung (wie TeamViewer): jedes Gerät im Jarvis-Netz steuert jedes andere ================= */
