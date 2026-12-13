@@ -117,6 +117,11 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Scan-Zusatz installieren" "$UV" pip in
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Designer-Zusatz installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade manifold3d fast-simplification mapbox_earcut shapely lxml svg.path \
   || echo "Hinweis: 3D-Designer-Zusatz (manifold3d, fast-simplification) nicht installiert"
 
+# Daten-Labor (PyData-Stack): Pandas, Excel, Parquet. Tableau (.hyper) nur, wo es das Paket gibt (x86). Fehler stoeren nur das Daten-Labor.
+BUSY_WATCH="$UV_CACHE_DIR" retry busy "Daten-Labor (Pandas) installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pandas numpy openpyxl pyarrow networkx scipy \
+  || echo "Hinweis: Daten-Labor-Zusatz (pandas, openpyxl, pyarrow) nicht installiert"
+"$UV" pip install --python openjarvis/.venv/bin/python --upgrade tableauhyperapi >/dev/null 2>&1 || echo "Hinweis: Tableau-Export (.hyper) auf diesem Server nicht moeglich, Excel/CSV gehen"
+
 echo "[3/10] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || "$UV" venv --python 3.12 tts/.venv
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts

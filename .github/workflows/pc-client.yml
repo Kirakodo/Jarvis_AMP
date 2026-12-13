@@ -42,6 +42,11 @@ jobs:
         run: python tests/meeting_test.py
       - name: WLAN-Sensor (RuView)
         run: python tests/ruview_test.py
+      - name: Daten-Labor (Pandas, Tableau, Gephi)
+        run: |
+          python -m pip install pandas networkx openpyxl pyarrow scipy
+          python -m pip install tableauhyperapi || echo "tableauhyperapi nicht verfuegbar"
+          python tests/daten_test.py
       - name: SMS-Anbindung (Satelliten-SMS, Twilio-Attrappe)
         run: python tests/sms_test.py
       - name: Starter-Skript ohne Syntaxfehler
