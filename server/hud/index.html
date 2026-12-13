@@ -21568,6 +21568,26 @@ try { renderSheet(); } catch {}
   body.mobile #sim-dlg .sim-tab { font-size: 12px; }
   .sw-body:has(.smw) { container-type: inline-size; overflow: hidden; }`; document.head.append(st); }
 </script>
+<script>
+/* ================= Widget-Aktionen ohne eigenen Menüpunkt (?run=<id> aus dem Handy-Widget) =================
+   k_<kachel> = Kachel groß öffnen (ZOOM), claude = Claude-Aufträge, sms = SMS-Einstellungen, convs = frühere Unterhaltungen.
+   Alles andere läuft wie bisher über ACTS/runAct. Neue Widget-Aktion: hier eintragen und in Widgets.java (ACTS). */
+(() => {
+  const big = id => () => { if (typeof ZOOM !== "undefined" && ZOOM.open(id)) return; toast("Kachel nicht verfügbar"); };
+  const W = {
+    claude: () => SHOW.open({ type: "web", title: "Claude-Aufträge", url: "/j/claude/fenster" }),
+    sms: () => ZOOM.goSet("conn", "SMS"),
+    convs: () => { setMobileTab("chat"); const b = $('[data-act="convs-open"]'); if (b) b.click(); },
+  };
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "esp", "ruview", "daten", "re", "sim"]) W["k_" + k] = big(k);
+  const _run = runAct;
+  runAct = function (id) {
+    if (!ACT(id) && W[id]) { try { return W[id](); } catch (e) { console.warn("Widget-Aktion", id, e); return; } }
+    return _run(id);
+  };
+  window.WIDGET_ACTS = W;
+})();
+</script>
 </body>
 
 </html>

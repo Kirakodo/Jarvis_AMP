@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ein breiter Knopf (Symbol + Name) im Kurzbefehle-Widget -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_cell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+    android:layout_margin="4dp" android:background="@drawable/w_pill" android:gravity="center_vertical" android:orientation="horizontal"
+    android:paddingStart="12dp" android:paddingEnd="8dp">
+    <ImageView android:id="@+id/w_ci" android:layout_width="24dp" android:layout_height="24dp"
+        android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+    <TextView android:id="@+id/w_ct" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginStart="10dp" android:fontFamily="sans-serif-condensed" android:textSize="15sp" android:textStyle="bold"
+        android:textColor="#E6FDFF" android:text="" android:maxLines="1" android:ellipsize="end" />
+</LinearLayout>

@@ -38,7 +38,7 @@ public class WidgetSetup extends Activity {
     private final List<String> slots = new ArrayList<>();
     private final List<TextView> slotViews = new ArrayList<>();
     private LinearLayout slotGrid;
-    private final EditText[] cmdText = new EditText[3], cmdName = new EditText[3];
+    private final EditText[] cmdText = new EditText[Widgets.CMDS], cmdName = new EditText[Widgets.CMDS];
     private int interval;
 
     private int dp(float v) { return (int) Hud.dp(this, v); }
@@ -102,18 +102,21 @@ public class WidgetSetup extends Activity {
             }
             if (kind.equals(Widgets.KLEIN) || kind.equals(Widgets.BEFEHLE)) {
                 section(kind.equals(Widgets.BEFEHLE) ? "Jarvis-Kern antippen" : "Beim Tippen");
-                String[] ids = {"mic", "chat", "open", "listen", "type", "tiles", "cam", "cmd1", "cmd2", "cmd3"};
+                String[] ids = new String[Widgets.ACTS.length];
+                for (int i = 0; i < ids.length; i++) ids[i] = Widgets.ACTS[i].id;
                 String[] names = new String[ids.length];
                 int sel = 0;
                 for (int i = 0; i < ids.length; i++) { names[i] = Widgets.actName(this, ids[i]); if (ids[i].equals(tap)) sel = i; }
                 chips(names, sel, i -> tap = ids[i]);
             }
             if (kind.equals(Widgets.LEISTE) || kind.equals(Widgets.BEFEHLE)) {
-                int max = kind.equals(Widgets.LEISTE) ? 4 : 5;
+                int max = kind.equals(Widgets.LEISTE) ? 4 : Widgets.MAX_BEFEHLE;
                 while (slots.size() < max) slots.add("none");
                 while (slots.size() > max) slots.remove(slots.size() - 1);
                 section("Knöpfe");
-                col.addView(text("Feld antippen, dann unten die Funktion wählen.", 13, Hud.MUTED));
+                col.addView(text(kind.equals(Widgets.BEFEHLE)
+                        ? "Feld antippen, dann unten die Funktion wählen. Bis zu " + Widgets.MAX_BEFEHLE + " Knöpfe: Es erscheinen so viele, wie ins Widget passen. Widget größer ziehen = mehr Knöpfe."
+                        : "Feld antippen, dann unten die Funktion wählen.", 13, Hud.MUTED));
                 slotRow();
                 slotGrid = new LinearLayout(this);
                 slotGrid.setOrientation(LinearLayout.VERTICAL);
@@ -124,7 +127,7 @@ public class WidgetSetup extends Activity {
         if (!has || kind.equals(Widgets.BEFEHLE) || kind.equals(Widgets.KLEIN) || kind.equals(Widgets.LEISTE)) {
             section("Eigene Befehle");
             col.addView(text("Ein Satz, den Jarvis im Hintergrund ausführt, z. B. „Licht im Wohnzimmer aus“. Die Antwort kommt als Mitteilung.", 13, Hud.MUTED));
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < Widgets.CMDS; i++) {
                 String k = "cmd" + (i + 1);
                 cmdName[i] = field("Name " + (i + 1) + " (kurz, optional)", p.getString(k + "_name", ""), false);
                 cmdText[i] = field("Befehl " + (i + 1), p.getString(k + "_text", ""), true);
@@ -184,7 +187,7 @@ public class WidgetSetup extends Activity {
             if (colorSet) e.putInt(w + "color", color); else e.remove(w + "color");
             if (!slots.isEmpty()) e.putString(w + "buttons", String.join(",", slots));
         }
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < Widgets.CMDS; i++) {
             if (cmdText[i] == null) continue;
             String k = "cmd" + (i + 1);
             e.putString(k + "_text", cmdText[i].getText().toString().trim()).putString(k + "_name", cmdName[i].getText().toString().trim());
@@ -342,7 +345,11 @@ public class WidgetSetup extends Activity {
     }
 
     private void slotRow() {
-        LinearLayout row = new LinearLayout(this);
+        // bis 5 Felder in einer Zeile, mehr (Kurzbefehle) umbrechen in gleich breiten Feldern
+        boolean many = slots.size() > 5;
+        Flow f = many ? new Flow(this, dp(6)) : null;
+        LinearLayout row = many ? null : new LinearLayout(this);
+        int cw = (getResources().getDisplayMetrics().widthPixels - dp(36) - dp(6) * 3) / 4;
         for (int i = 0; i < slots.size(); i++) {
             TextView t = chip("", false);
             t.setTextSize(13);
@@ -350,12 +357,16 @@ public class WidgetSetup extends Activity {
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
             final int n = i;
             t.setOnClickListener(v -> { slot = n; paintSlots(); renderGrid(); });
-            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            l.rightMargin = dp(6);
-            row.addView(t, l);
+            if (many) {
+                f.addView(t, new ViewGroup.LayoutParams(cw, ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else {
+                LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                l.rightMargin = dp(6);
+                row.addView(t, l);
+            }
             slotViews.add(t);
         }
-        col.addView(row);
+        col.addView(many ? f : row);
         paintSlots();
     }
 
@@ -374,22 +385,32 @@ public class WidgetSetup extends Activity {
         TextView t = text("Feld " + (slot + 1) + ":", 13, Hud.MUTED);
         t.setPadding(0, dp(10), 0, dp(4));
         slotGrid.addView(t);
-        Flow f = new Flow(this, dp(8));
-        List<String> ids = new ArrayList<>();
-        for (Widgets.Act a : Widgets.ACTS) ids.add(a.id);
-        ids.add("none");
-        for (String a : ids) {
-            TextView c = chip("none".equals(a) ? "Leer" : Widgets.actName(this, a), a.equals(slots.get(slot)));
-            c.setTextSize(13);
-            c.setOnClickListener(v -> {
-                slots.set(slot, a);
-                if (slot < slots.size() - 1) slot++;
-                paintSlots();
-                renderGrid();
-            });
-            f.addView(c);
+        // nach Gruppen (Jarvis, Fenster, Werkzeuge …), am Ende "Leer"
+        for (String g : Widgets.GROUPS) {
+            TextView gh = text(g.toUpperCase(), 11, Hud.CYAN);
+            gh.setLetterSpacing(0.12f);
+            gh.setPadding(0, dp(10), 0, dp(4));
+            slotGrid.addView(gh);
+            Flow f = new Flow(this, dp(8));
+            for (Widgets.Act a : Widgets.ACTS) if (a.group.equals(g)) f.addView(slotChip(a.id));
+            slotGrid.addView(f);
         }
+        Flow f = new Flow(this, dp(8));
+        f.setPadding(0, dp(10), 0, 0);
+        f.addView(slotChip("none"));
         slotGrid.addView(f);
+    }
+
+    private TextView slotChip(String a) {
+        TextView c = chip("none".equals(a) ? "Leer" : Widgets.actName(this, a), a.equals(slots.get(slot)));
+        c.setTextSize(13);
+        c.setOnClickListener(v -> {
+            slots.set(slot, a);
+            if (slot < slots.size() - 1) slot++;
+            paintSlots();
+            renderGrid();
+        });
+        return c;
     }
 
     private EditText field(String hint, String val, boolean big) {

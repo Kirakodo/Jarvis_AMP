@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vorschau im Widget-Auswahlmenü (fest). Das echte Widget baut sich in Widgets.java aus widget_befehle + _zeile + _knopf auf. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/w_fill" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_fill" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/w_stroke" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/w_stroke" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:padding="10dp">
+        <LinearLayout android:id="@+id/w_core" android:layout_width="wrap_content" android:layout_height="match_parent"
+            android:minWidth="84dp" android:gravity="center" android:orientation="vertical" android:paddingStart="4dp" android:paddingEnd="8dp"
+            android:contentDescription="Mit Jarvis sprechen">
+            <ImageView android:id="@+id/w_ring" android:layout_width="58dp" android:layout_height="58dp"
+                android:importantForAccessibility="no" android:src="@drawable/w_ring" />
+            <TextView android:id="@+id/w_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#E6FDFF"
+                android:text="JARVIS" android:letterSpacing="0.2" android:textStyle="bold" />
+            <TextView android:id="@+id/w_status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-condensed" android:textSize="11sp" android:textColor="#7FA9C0" android:text="● verbunden"
+                android:maxLines="1" android:ellipsize="end" android:maxWidth="96dp" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical">
+        <LinearLayout android:id="@+id/w_r0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:orientation="horizontal">
+            <LinearLayout android:id="@+id/w_c0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:layout_margin="4dp" android:background="@drawable/w_pill" android:gravity="center_vertical" android:orientation="horizontal"
+                android:paddingStart="12dp" android:paddingEnd="8dp">
+                <ImageView android:id="@+id/w_c0i" android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="Knopf" android:src="@drawable/w_chat" />
+                <TextView android:id="@+id/w_c0t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:fontFamily="sans-serif-condensed" android:textSize="15sp" android:textStyle="bold"
+                    android:textColor="#E6FDFF" android:text="Chat" android:maxLines="1" android:ellipsize="end" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/w_c1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:layout_margin="4dp" android:background="@drawable/w_pill" android:gravity="center_vertical" android:orientation="horizontal"
+                android:paddingStart="12dp" android:paddingEnd="8dp">
+                <ImageView android:id="@+id/w_c1i" android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="Knopf" android:src="@drawable/w_ear" />
+                <TextView android:id="@+id/w_c1t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:fontFamily="sans-serif-condensed" android:textSize="15sp" android:textStyle="bold"
+                    android:textColor="#E6FDFF" android:text="Zuhören" android:maxLines="1" android:ellipsize="end" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_r1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:orientation="horizontal">
+            <LinearLayout android:id="@+id/w_c2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:layout_margin="4dp" android:background="@drawable/w_pill" android:gravity="center_vertical" android:orientation="horizontal"
+                android:paddingStart="12dp" android:paddingEnd="8dp">
+                <ImageView android:id="@+id/w_c2i" android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="Knopf" android:src="@drawable/w_cam" />
+                <TextView android:id="@+id/w_c2t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:fontFamily="sans-serif-condensed" android:textSize="15sp" android:textStyle="bold"
+                    android:textColor="#E6FDFF" android:text="Kamera" android:maxLines="1" android:ellipsize="end" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/w_c3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:layout_margin="4dp" android:background="@drawable/w_pill" android:gravity="center_vertical" android:orientation="horizontal"
+                android:paddingStart="12dp" android:paddingEnd="8dp">
+                <ImageView android:id="@+id/w_c3i" android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="Knopf" android:src="@drawable/w_cube" />
+                <TextView android:id="@+id/w_c3t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:fontFamily="sans-serif-condensed" android:textSize="15sp" android:textStyle="bold"
+                    android:textColor="#E6FDFF" android:text="3D-Scan" android:maxLines="1" android:ellipsize="end" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_r2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:orientation="horizontal">
+            <LinearLayout android:id="@+id/w_c4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:layout_margin="4dp" android:background="@drawable/w_pill" android:gravity="center_vertical" android:orientation="horizontal"
+                android:paddingStart="12dp" android:paddingEnd="8dp">
+                <ImageView android:id="@+id/w_c4i" android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="Knopf" android:src="@drawable/w_globe" />
+                <TextView android:id="@+id/w_c4t" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:fontFamily="sans-serif-condensed" android:textSize="15sp" android:textStyle="bold"
+                    android:textColor="#E6FDFF" android:text="Weltblick" android:maxLines="1" android:ellipsize="end" />
+            </LinearLayout>
+            <FrameLayout android:id="@+id/w_c5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" />
+        </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
