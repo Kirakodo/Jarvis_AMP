@@ -49,6 +49,8 @@ jobs:
           python tests/daten_test.py
       - name: SMS-Anbindung (Satelliten-SMS, Twilio-Attrappe)
         run: python tests/sms_test.py
+      - name: Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)
+        run: python tests/anpassen_test.py
       - name: Starter-Skript ohne Syntaxfehler
         if: runner.os == 'Windows'
         shell: pwsh

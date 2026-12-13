@@ -3754,6 +3754,8 @@ function toast(msg, art) {
   const box = $("#toast"); if (!box) return;
   if (!art) art = TOAST_ERR.test(msg) ? "err" : /…$|\.\.\.$/.test(msg) ? "info" : TOAST_OK.test(msg) ? "ok" : "info";
   toast.log.push({ t: Date.now(), art }); if (toast.log.length > 20) toast.log.shift();
+  if (window.ANPASS && ANPASS.blocked(msg)) return;   // vom Nutzer abbestellt („Zeig mir nicht immer …“)
+  if (window.ANPASS) ANPASS.seen(msg, art);
   const same = [...box.children].find(x => x._msg === msg && !x.classList.contains("out"));
   if (same) { clearTimeout(same._t); same._t = setTimeout(() => toast.close(same), same._ms); return; }
   const el = document.createElement("div"); el.className = "tp " + art; el._msg = msg; el.setAttribute("role", art === "err" ? "alert" : "status");
@@ -3770,6 +3772,66 @@ function toast(msg, art) {
 toast.log = [];
 toast.close = el => { clearTimeout(el._t); el.classList.add("out"); setTimeout(() => el.remove(), 220); };
 toast.ok = m => toast(m, "ok"); toast.err = m => toast(m, "err");
+
+/* ================= Selbst-Anpassung (ANPASS) =================
+   Jarvis ändert sich selbst, ohne Update: Popups abbestellen, Elemente ausblenden, eigenes CSS, kleine Skripte.
+   Liegt auf dem Server (/j/anpassungen), gilt auf allen Geräten, wird beim Start und jede Minute geholt.
+   Gezeigte Popups meldet das HUD kurz an den Server, damit Jarvis weiß, was „diese Meldung“ war.
+   Notfall: Adresse mit ?ohne_anpassungen öffnen -> kein CSS/JS aus Anpassungen. */
+window.ANPASS = (() => {
+  let ver = "", pops = [], hide = [], queue = [], qTimer = null;
+  const ran = new Set();
+  const safe = /[?&]ohne_anpassungen\b/.test(location.search);
+  const norm = s => String(s || "").toLowerCase().replace(/[„“"'‚‘.!…]/g, "").replace(/\s+/g, " ").trim();
+  function blocked(msg) {
+    const m = norm(msg); if (!m) return false;
+    return pops.some(p => p && (m === p || m.includes(p)));
+  }
+  function seen(msg, art) {
+    queue.push({ text: String(msg).slice(0, 200), art });
+    clearTimeout(qTimer); qTimer = setTimeout(() => { const items = queue.splice(0); if (items.length) fetch("/j/ui/popups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }) }).catch(() => {}); }, 800);
+  }
+  function hideText() {   // „ausblenden“ mit sichtbarem Text statt Selektor: passende Knöpfe/Elemente verstecken
+    if (!hide.length) return;
+    document.querySelectorAll("button, a, label, .small-btn, .tile h3, .tile-head, [data-act]").forEach(el => {
+      const t = norm(el.textContent || el.title || el.getAttribute("aria-label") || "");
+      if (t && hide.some(h => t === h)) el.style.setProperty("display", "none", "important");
+    });
+  }
+  function apply(items) {
+    pops = items.filter(x => x.art === "popup_aus").map(x => norm(x.wert)).filter(Boolean);
+    hide = [];
+    let css = "";
+    for (const x of items) {
+      if (x.art === "css") css += "\n/* " + (x.beschreibung || x.id).replace(/\*\//g, "") + " */\n" + x.wert;
+      if (x.art === "ausblenden") {
+        const sel = x.wert.trim();
+        let ok = false; try { document.querySelector(sel); ok = /[.#\[\]:>]/.test(sel); } catch {}
+        if (ok) css += `\n${sel} { display: none !important; }`; else hide.push(norm(sel));
+      }
+    }
+    let st = document.getElementById("jv-anpass");
+    if (!st) { st = document.createElement("style"); st.id = "jv-anpass"; document.head.appendChild(st); }
+    st.textContent = safe ? "" : css;
+    hideText();
+    if (!safe) for (const x of items) if (x.art === "js" && !ran.has(x.id)) {
+      ran.add(x.id);
+      try { new Function("toast", "$", x.wert)(toast, $); } catch (e) { console.warn("[anpassung]", x.beschreibung || x.id, e); }
+    }
+  }
+  async function load() {
+    try {
+      const r = await fetch("/j/anpassungen", { cache: "no-store" }); if (!r.ok) return;
+      const j = await r.json(); if (j.v === ver) return; ver = j.v;
+      apply(j.items || []);
+    } catch {}
+  }
+  if (!/\/j\/claude\/fenster/.test(location.pathname)) {
+    setTimeout(load, 300); setInterval(load, 60000);
+    new MutationObserver(() => { if (hide.length) { clearTimeout(hideText._t); hideText._t = setTimeout(hideText, 200); } }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  return { load, blocked, seen, get popups() { return pops.slice(); } };
+})();
 
 /* ================= Eigene Auswahlliste (JSEL) =================
    Jedes einfache <select> (auch später eingefügte) öffnet statt der grauen System-Liste eine Liste im Jarvis-Stil.
@@ -3915,12 +3977,14 @@ window.AUTO_MSG = (() => {
   addEventListener("keydown", e => { if (e.key === "Enter") mark(e); }, true);
   addEventListener("change", mark, true);
   // Anfragen, die nebenbei laufen oder eigene Anzeigen haben (Chat, Sprache, Live-Bilder …), bekommen kein Popup
-  const SKIP = /^\/(api\/|v1\/|prefs\/|local\/(mini|log|pc)|stt|tts|speak|voice\/(say|test)|j\/(chat|stt|tts|log|dlog|hud\/(ping|shared|log)|pc\/(claim|result)|gedanken|thoughts|vision\/(detect|ki)|vact|cam\/frame|android\/(input|frame|screen)|windows\/\d+\/(input|frame|screen)|linux\/\d+\/(input|frame|screen)|listen|zuhoeren|stream|events|ha\/assist|amp\/(console|konsole)|rs\/\w+\/term|beat|heartbeat))/i;
+  const SKIP = /^\/(api\/|v1\/|prefs\/|local\/(mini|log|pc)|stt|tts|speak|voice\/(say|test)|j\/(chat|history|intent|ui\/popups|anpassungen|stt|tts|log|dlog|hud\/(ping|shared|log)|pc\/(claim|result)|gedanken|thoughts|vision\/(detect|ki)|vact|cam\/frame|android\/(input|frame|screen)|windows\/\d+\/(input|frame|screen)|linux\/\d+\/(input|frame|screen)|listen|zuhoeren|stream|events|ha\/assist|amp\/(console|konsole)|rs\/\w+\/term|beat|heartbeat))/i;
   const SAVE_BTN = /speicher|übernehm|sichern|hinzufüg|anleg|eintrag|lösch|entfern|setz|änder|ändern|aktualisier|verbind|trenn|anwend|erstell|hochlad|umbenenn|verschieb|zurücksetz|installier|import|export|merk|lern|aktivier|deaktivier|einricht|senden|bestätig|^ok$|^ja$|^fertig$/i;
   const PAST = [[/speicher/i, "Gespeichert"], [/übernehm|anwend/i, "Übernommen"], [/lösch/i, "Gelöscht"], [/entfern/i, "Entfernt"], [/hinzufüg/i, "Hinzugefügt"],
     [/anleg|erstell/i, "Angelegt"], [/eintrag/i, "Eingetragen"], [/verschieb/i, "Verschoben"], [/umbenenn/i, "Umbenannt"], [/zurücksetz/i, "Zurückgesetzt"],
     [/installier/i, "Installiert"], [/hochlad/i, "Hochgeladen"], [/trenn/i, "Getrennt"], [/verbind/i, "Verbunden"], [/senden/i, "Gesendet"], [/lern/i, "Gelernt"]];
   const label = b => { if (!b) return ""; if (b.tagName === "INPUT" && b.type === "checkbox") return "setz";
+    // Enter in einem Eingabefeld: der getippte Text ist kein Knopf ("Speichere das …" ist eine Nachricht, keine Speichern-Aktion)
+    if (b.tagName === "TEXTAREA" || (b.tagName === "INPUT" && !/^(button|submit)$/i.test(b.type))) return (b.dataset && b.dataset.toast) || "";
     return ((b.dataset && (b.dataset.toast || "")) || b.textContent || b.value || b.title || b.getAttribute("aria-label") || "").trim().slice(0, 60); };
   const detail = j => { if (!j || typeof j !== "object") return "";
     const d = j.fehler || j.error || j.detail || j.message || j.msg; if (typeof d === "string") return d;
@@ -3928,6 +3992,7 @@ window.AUTO_MSG = (() => {
   async function watch(p, u, method) {
     const t0 = Date.now(), btn = lastBtn, lbl = label(btn);
     if (btn && btn.dataset && btn.dataset.toast === "aus") return;
+    if (btn && btn.closest && btn.closest(".composer, #solo-bar, [data-toast=aus]")) return;   // Nachricht an Jarvis: kein „Gesendet“-Popup
     // nur, wenn der Code nicht selbst schon gemeldet hat (Fehler: rote/gelbe Meldung, Erfolg: jede andere seit dem Klick)
     const after = (fn, err) => setTimeout(() => { if (!toast.log.some(x => x.t >= t0 && (err ? x.art === "err" || x.art === "warn" : x.art !== "err"))) fn(); }, 500);
     try {
@@ -14204,6 +14269,8 @@ SHOW.load(CHAT_ONLY_START || SOLO_START);  // Widget-Start: alte Fenster nicht �
 /* Antworten mit "show" öffnen ein Anzeige-Fenster (Sprachbefehl, Gespräch mit Werkzeugen, Routinen) */
 { const _sa = showAnswer; showAnswer = function (j) { if (j && j.show) SHOW.open(j.show); return _sa(j); }; }
 { const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && c.show) SHOW.open(c.show); }; }
+{ const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && c.anpass) ANPASS.load(); }; }
+{ const _sa = showAnswer; showAnswer = function (j) { if (j && j.anpass) ANPASS.load(); return _sa(j); }; }
 /* Fenster per Sprache steuern: „Schließe alle Fenster“, „Fenster durchsichtig“, „Fenster links andocken“ … */
 {
   const W_RE = /\b(fenster|anzeigen?|anzeige-?fenster)\b/i;

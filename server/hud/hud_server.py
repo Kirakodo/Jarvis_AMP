@@ -48914,6 +48914,268 @@ async def _start_meeting() -> None:
     _meet_init()
 
 
+# Selbst-Anpassung (Sven, 13.12.): "Gib mir nicht immer 'Nachricht gesendet', wenn ich was schreibe" -> Jarvis sagte
+# "Verstanden", speicherte eine Regel, das Popup kam trotzdem, und am Ende hieß es "keine Einstellung, ich melde es dem
+# Entwickler". Sven: Jarvis soll solche Änderungen JEGLICHER Art selbst machen können.
+# Jetzt:
+#  1. Live-Anpassungen (kv hud_anpassungen, sofort auf allen Geräten, rückgängig, nichts wird gelöscht):
+#     popup_aus (Popup mit diesem Text nie mehr zeigen), ausblenden (Element per CSS-Selektor oder sichtbarem Text),
+#     css (eigenes Aussehen), js (kleines Skript, das das HUD beim Start ausführt). Das HUD holt sie über /j/anpassungen.
+#  2. Was sich so nicht lösen lässt (echtes Verhalten im Code): Jarvis gibt Claude einen Auftrag am eigenen Repo
+#     (Fehler beheben, Test, PR, Auto-Merge nach grünen Checks). Das Server-Selbst-Update holt es danach ab.
+#  3. Die Geräte melden ihre letzten Popups (/j/ui/popups), damit Jarvis weiß, was "das da" war.
+#  4. "Zeig mir nicht immer die Meldung …" erledigt der Code direkt (ohne KI-Laune), alles andere die KI mit dem
+#     Werkzeug jarvis_anpassen. Nie mehr "geht nicht" oder "ich melde es dem Entwickler".
+ANPASS_KEY = "hud_anpassungen"
+ANPASS_ARTEN = ("popup_aus", "ausblenden", "css", "js")
+_ui_popups: dict[str, list[dict]] = {}   # Gerät -> letzte Popups {text, art, ts}
+
+
+def anpass_all(active_only: bool = True) -> list[dict]:
+    rows = [r for r in (_kv_get(ANPASS_KEY, []) or []) if isinstance(r, dict) and r.get("art") in ANPASS_ARTEN]
+    return [r for r in rows if r.get("active", True)] if active_only else rows
+
+
+def _anpass_save(rows: list[dict]) -> None:
+    _kv_set(ANPASS_KEY, rows[-300:])
+
+
+def anpass_add(art: str, wert: str, beschreibung: str = "", dev: str = "?") -> dict:
+    art = str(art or "").strip().lower().replace("-", "_")
+    art = {"popup": "popup_aus", "meldung_aus": "popup_aus", "verstecken": "ausblenden", "hide": "ausblenden",
+           "javascript": "js", "skript": "js", "script": "js", "stil": "css", "aussehen": "css"}.get(art, art)
+    if art not in ANPASS_ARTEN:
+        raise ValueError(f"Art „{art}“ kenne ich nicht ({', '.join(ANPASS_ARTEN)})")
+    wert = str(wert or "").strip()
+    if not wert:
+        raise ValueError("Wert fehlt")
+    if len(wert) > 20000:
+        raise ValueError("zu lang (höchstens 20 000 Zeichen)")
+    if art == "popup_aus":
+        wert = wert.strip(" „“\"'‚‘.!")[:200]
+    rows = anpass_all(active_only=False)
+    hit = next((r for r in rows if r.get("active", True) and r["art"] == art and r["wert"].lower() == wert.lower()), None)
+    if hit:
+        return hit
+    r = {"id": _secrets.token_hex(4), "art": art, "wert": wert, "beschreibung": str(beschreibung or "")[:300],
+         "ts": time.time(), "dev": dev, "active": True}
+    rows.append(r)
+    _anpass_save(rows)
+    try:  # ins Gehirn: alles, was Jarvis lernt, gehört ins Wissens-Netz
+        fact_add(f"Jarvis hat sich selbst angepasst ({art}): {r['beschreibung'] or wert[:120]}", "vorliebe", "Anpassung",
+                 f"anpass:{r['id']}", "ok", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anpassung ins Gedächtnis: {exc}", flush=True)
+    event(f"Selbst angepasst ({art}): {(r['beschreibung'] or wert)[:80]}")
+    return r
+
+
+def anpass_off(query: str) -> list[dict]:
+    """Passende Anpassung(en) aufheben. Nichts wird gelöscht: active=False bleibt als Verlauf."""
+    rows = anpass_all(active_only=False)
+    act = [r for r in rows if r.get("active", True)]
+    q = str(query or "").strip().lower()
+    hits = [r for r in act if q and (r["id"] == q or q in r["wert"].lower() or q in r.get("beschreibung", "").lower())]
+    if not hits:
+        words = [w for w in _re.findall(r"[a-zäöüß0-9]{4,}", q) if w not in ("anpassung", "anpassungen", "bitte", "wieder", "jarvis")]
+        hits = [r for r in act if any(w in (r["wert"] + " " + r.get("beschreibung", "")).lower() for w in words)]
+    if not hits and _re.search(r"\balle\b", q):
+        hits = act
+    for r in hits:
+        r["active"], r["off_ts"] = False, time.time()
+    if hits:
+        _anpass_save(rows)
+        event("Anpassung aufgehoben: " + "; ".join((r.get("beschreibung") or r["wert"])[:40] for r in hits))
+    return hits
+
+
+def _anpass_version() -> str:
+    rows = anpass_all()
+    return _hashlib.sha1(_json.dumps([[r["id"], r["art"], r["wert"]] for r in rows], ensure_ascii=False).encode()).hexdigest()[:10]
+
+
+def ui_popups_recent(dev: str = "", minutes: float = 15) -> list[dict]:
+    now = time.time()
+    devs = [dev] if dev and dev in _ui_popups else list(_ui_popups)
+    out = [p for d in devs for p in _ui_popups.get(d, []) if now - p["ts"] < minutes * 60]
+    return sorted(out, key=lambda p: p["ts"])[-12:]
+
+
+@app.get("/j/anpassungen")
+async def j_anpassungen(alle: int = 0) -> dict:
+    rows = anpass_all(active_only=not alle)
+    return {"v": _anpass_version(), "items": [{k: r.get(k) for k in ("id", "art", "wert", "beschreibung", "ts", "active")} for r in rows]}
+
+
+@app.post("/j/anpassungen/{rid}/aus")
+async def j_anpassung_aus(rid: str) -> dict:
+    hits = anpass_off(rid)
+    return {"ok": bool(hits), "aufgehoben": len(hits)}
+
+
+@app.post("/j/ui/popups")
+async def j_ui_popups(request: Request) -> dict:
+    """Das HUD meldet, welche Popups es gerade gezeigt hat (nur Text, kurz gemerkt, nicht gespeichert)."""
+    dev = request.headers.get("X-Jarvis-Device", "?")[:64]
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    lst = _ui_popups.setdefault(dev, [])
+    for it in (d.get("items") or [])[:20]:
+        if isinstance(it, dict) and str(it.get("text") or "").strip():
+            lst.append({"text": str(it["text"]).strip()[:200], "art": str(it.get("art") or "")[:8], "ts": time.time(), "dev": dev})
+    del lst[:-30]
+    return {"ok": True}
+
+
+_ANPASS_CODE_HINT = ("Für echte Änderungen am Verhalten (nicht nur Aussehen/Popups): art=code, dann bekommt Claude den Auftrag, den "
+                     "Jarvis-Code zu ändern (Pull Request, Merge nach grünen Tests, danach Server-Selbst-Update).")
+
+
+async def anpass_code(wunsch: str, dev: str = "") -> dict:
+    """Claude-Auftrag am eigenen Repo: Verhalten im Code ändern, testen, PR mit Auto-Merge."""
+    pops = "; ".join(f"„{p['text']}“" for p in ui_popups_recent(dev)[-6:])
+    auftrag = (
+        f"Du arbeitest am Code von Jarvis (Repository {REPO}, Branch {REPO_BRANCH}), dem persönlichen Assistenten von Sven. "
+        f"Sven möchte, dass sich Jarvis so ändert:\n\n{wunsch.strip()}\n\n"
+        + (f"Zuletzt angezeigte Popups auf seinem Gerät: {pops}\n\n" if pops else "")
+        + "Vorgehen: Ursache im Code finden (meist server/hud/hud_server.py oder server/hud/index.html), die kleinste saubere "
+          "Änderung machen, die das dauerhaft auf allen Geräten löst, nichts anderes umbauen. Vorhandene Tests unter tests/ laufen "
+          "lassen, die passen (python tests/<name>.py), und python -c \"import ast,sys; ast.parse(open('server/hud/hud_server.py',"
+          "encoding='utf-8').read())\". Dann neuen Branch jarvis/selbst-<kurzname>, Commit, Pull Request auf "
+          f"{REPO_BRANCH} mit kurzer deutscher Beschreibung (Was war, was ist jetzt). Danach Auto-Merge (squash) einschalten, "
+          "damit er nach grünen Checks gemergt wird; geht das nicht, nach grünen Checks selbst squash-mergen. "
+          "Am Ende in 2-3 einfachen deutschen Sätzen sagen, was geändert wurde, mit Link zum Pull Request."
+    )
+    r = await claude_job_start(auftrag, REPO, titel=("Jarvis ändern: " + wunsch.strip())[:70], dev=dev)
+    return r
+
+
+@_tool("jarvis_anpassen",
+       "Jarvis SELBST ändern: Aussehen, Popups/Meldungen, Knöpfe, Verhalten, egal was. Nutzen, wenn der Nutzer etwas an Jarvis "
+       "selbst anders haben will oder sich beschwert, dass Jarvis etwas tut/anzeigt, was er nicht will. Sag NIE, dass es dafür "
+       "keine Einstellung gibt oder dass du es dem Entwickler meldest: Du änderst es selbst. Gibt es eine passende Einstellung "
+       "(Werkzeug einstellung), nimm die; sonst dieses Werkzeug. "
+       "aktion = neu | liste | aufheben. art (bei neu): popup_aus = Popup/Meldung mit diesem Text nie mehr zeigen (wert = Text, "
+       "z. B. 'Gesendet'); ausblenden = Element verstecken (wert = CSS-Selektor oder sichtbarer Text des Elements); "
+       "css = Aussehen ändern (wert = CSS); js = kleines JavaScript, das das HUD auf jedem Gerät beim Start ausführt "
+       "(wert = Code, Zugriff auf document, toast, $); code = echtes Verhalten im Jarvis-Code ändern lassen "
+       "(wert = genaue Beschreibung, was falsch ist und wie es sein soll; Claude ändert den Code, testet und merged). "
+       "popup_aus/ausblenden/css/js gelten sofort auf allen Geräten und lassen sich aufheben.",
+       {"aktion": ("text", True, "neu, liste oder aufheben"),
+        "art": ("text", False, "popup_aus, ausblenden, css, js oder code"),
+        "wert": ("text", False, "Text, Selektor, CSS, JS oder (bei code) die Beschreibung; bei aufheben: Suchwort oder ID"),
+        "beschreibung": ("text", False, "kurz in Worten, was die Anpassung bewirkt")}, "normal")
+async def _t_jarvis_anpassen(a, ctx):
+    dev = (ctx or {}).get("dev", "?")
+    act = _pc_norm(a.get("aktion") or "neu")
+    if act in ("liste", "zeigen", "anzeigen", "status"):
+        rows = anpass_all()
+        return {"anpassungen": [f"{r['id']}: {r['art']} – {r.get('beschreibung') or r['wert'][:80]}" for r in rows] or "keine",
+                "letzte_popups": [p["text"] for p in ui_popups_recent(dev)]}
+    if act in ("aufheben", "aus", "entfernen", "loeschen", "löschen", "zuruecknehmen", "zurücknehmen", "rueckgaengig", "rückgängig"):
+        hits = anpass_off(str(a.get("wert") or a.get("beschreibung") or ""))
+        if not hits:
+            return {"fehler": "Keine passende Anpassung gefunden.", "anpassungen": [f"{r['id']}: {r.get('beschreibung') or r['wert'][:60]}" for r in anpass_all()]}
+        return {"ok": True, "aufgehoben": [r.get("beschreibung") or r["wert"][:60] for r in hits], "_client": {"anpass": True}}
+    art = _pc_norm(a.get("art") or "")
+    wert = str(a.get("wert") or "").strip()
+    if art in ("code", "verhalten", "programm"):
+        wunsch = wert or str(a.get("beschreibung") or "")
+        if len(wunsch) < 10:
+            return {"fehler": "Beschreib genau, was falsch ist und wie es sein soll."}
+        try:
+            r = await anpass_code(wunsch, dev)
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Code-Änderung konnte nicht starten: {str(exc)[:240]}",
+                    "hinweis": "Für Code-Änderungen braucht Jarvis den Claude-API-Schlüssel und das GitHub-Token (Einstellungen → Verbindungen). "
+                               "Prüfe, ob popup_aus/ausblenden/css/js das Problem schon löst."}
+        rule = str(a.get("beschreibung") or wunsch)[:300]
+        try:
+            rules_add(rule, wunsch, flags=[], dev=dev)
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": True, "ergebnis": f"Claude ändert den Jarvis-Code („{r['titel']}“). Nach grünen Tests wird gemergt, "
+                                        "das Server-Update holt es dann ab. Ich melde mich per Push."}
+    if not art:
+        art = "popup_aus" if not _re.search(r"[{}:;#.\[\]()=]", wert) else "css"
+    try:
+        r = anpass_add(art, wert, str(a.get("beschreibung") or ""), dev)
+    except ValueError as exc:
+        return {"fehler": str(exc)}
+    return {"ok": True, "anpassung": r["id"], "art": r["art"], "gilt": "sofort auf allen Geräten",
+            "hinweis": "Wenn das nicht reicht: " + _ANPASS_CODE_HINT, "_client": {"anpass": True}}
+
+
+# Gespräch: Jarvis weiß, dass er sich selbst ändern kann, und was gerade an Popups kam
+_anpass_prev_chat_system_prompt = chat_system_prompt
+
+
+def chat_system_prompt() -> str:  # noqa: F811
+    base = _anpass_prev_chat_system_prompt()
+    add = ("Du kannst dich selbst ändern: Will der Nutzer, dass du etwas anders anzeigst, eine Meldung/ein Popup nicht mehr "
+           "zeigst, ein Knopf weg ist, oder dass du dich anders verhältst, dann tu es sofort selbst (Werkzeug einstellung, sonst "
+           "jarvis_anpassen; echtes Verhalten im Code mit art=code). Sag nie, dass es dafür keine Einstellung gibt, dass es ein "
+           "fest eingebautes Verhalten ist oder dass du es dem Entwickler meldest. Sag danach in einem Satz, was du geändert hast.")
+    pops = ui_popups_recent()
+    if pops:
+        add += "\nZuletzt angezeigte Popups im HUD: " + "; ".join(f"„{p['text']}“" for p in pops[-8:]) + "."
+    return base + "\n\n" + add
+
+
+# "Zeig mir nicht immer die Meldung 'Gesendet'" / "gib mir nicht immer Nachricht gesendet, wenn ich was schreibe":
+# direkt erledigen, ohne die KI zu fragen
+_AP_POPUP = _re.compile(r"\b(pop-?ups?|meldung\w*|hinweis\w*|bestätigung\w*|bestaetigung\w*|einblendung\w*|toasts?|"
+                        r"nachricht (gesendet|verschickt|übermittelt|uebermittelt))\b", _re.I)
+_AP_OFF = _re.compile(r"\b(nicht|nie\w*|kein\w*|weg|aus(blenden|schalten|machen)?|abschalt\w*|abstell\w*|hör\w* auf|hoer\w* auf|"
+                      r"unterdrück\w*|unterdrueck\w*|verschwind\w*|lass\w* das)\b", _re.I)
+_AP_UI = _re.compile(r"\b(immer|jedes mal|ständig|staendig|dauernd|andauernd|wenn ich|anzeig\w*|zeig\w*|gib|kommt|kommen|"
+                     r"erschein\w*|aufpopp\w*|poppt|nervt)\b", _re.I)
+_AP_NOT = _re.compile(r"\b(push|handy-?benachrichtigung|e-?mail|mail|sms|whatsapp|telegram|wecker|timer|termin|kalender)\b", _re.I)
+_AP_QUOTE = _re.compile(r"[„“\"'‚‘»«]([^„“\"'‚‘»«]{2,60})[“”\"'‘’«»]")
+
+
+def _anpass_popup_text(text: str, dev: str) -> str:
+    m = _AP_QUOTE.search(text)
+    if m:
+        return m.group(1).strip()
+    low = text.lower()
+    pops = ui_popups_recent(dev, 30) or ui_popups_recent("", 30)
+    # Text eines gerade gezeigten Popups, der im Satz vorkommt ("Nachricht gesendet" passt auf "Gesendet")
+    for p in reversed(pops):
+        words = [w for w in _re.findall(r"[a-zäöüß]{4,}", p["text"].lower())]
+        if words and all(w in low for w in words[:3]):
+            return p["text"]
+    for p in reversed(pops):
+        if any(w in low for w in _re.findall(r"[a-zäöüß]{5,}", p["text"].lower())):
+            return p["text"]
+    m = _re.search(r"\b(nachricht (gesendet|verschickt|übermittelt)|gesendet|gespeichert|erledigt)\b", low)
+    if m:
+        return "Gesendet" if "gesendet" in m.group(0) else m.group(0).capitalize()
+    return ""
+
+
+_anpass_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811
+    low = (text or "").lower().strip()
+    if PREFS_UPSTREAM or not low or _listen_active(dev) or low.endswith("?"):
+        return await _anpass_prev_phase2(text, dev)
+    try:
+        if (_AP_POPUP.search(low) or _AP_QUOTE.search(text)) and _AP_OFF.search(low) and _AP_UI.search(low) and not _AP_NOT.search(low) and len(low) < 220:
+            pt = _anpass_popup_text(text, dev)
+            if pt:
+                r = anpass_add("popup_aus", pt, f"Popup „{pt}“ nicht mehr zeigen", dev)
+                rules_add(f"Zeige das Popup „{pt}“ nie mehr an.", text, flags=[], dev=dev)
+                s = f"Erledigt, {USER_TITLE}. Das Popup „{r['wert']}“ erscheint ab sofort auf keinem Gerät mehr."
+                return {"handled": True, "say": s, "display": s, "anpass": True}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Selbst-Anpassung: {exc}", flush=True)
+    return await _anpass_prev_phase2(text, dev)
+
+
 # Neue GET-Seiten vor die Weltblick-Auffangseite einsortieren (sonst 404)
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)

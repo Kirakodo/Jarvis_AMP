@@ -1648,6 +1648,16 @@ Ohne Fenster geht das Einrichten auch: „SMS Twilio AC… Token … +49151…�
 - **Einstellungen** (secrets.json): `sms_use`, `sms_anbieter` (attrappe|twilio), `sms_sid`, `sms_token`, `sms_nummer`, `sms_erlaubt`, `sms_weg` (abholen|webhook), `sms_url`, `sms_laenge`, `sms_limit`, `sms_takt`, `sms_push` (aus|alarme|ohne_app|alle).
 - **Gehirn:** Ob und wie Jarvis per SMS erreichbar ist, steht als Fakt im Gehirn.
 
+## Jarvis ändert sich selbst
+
+Stört dich etwas an Jarvis, sag es einfach. Jarvis ändert es selbst, es gibt kein „dafür gibt es keine Einstellung“.
+
+- „Zeig mir nicht immer die Meldung ‚Gesendet‘“ → dieses Popup kommt auf keinem Gerät mehr.
+- „Blende den Knopf ‚Aufträge öffnen‘ aus“, „Mach den Kreis halb durchsichtig“ → Jarvis versteckt Elemente oder ändert das Aussehen (gilt sofort überall).
+- Geht es um echtes Verhalten im Code, gibt Jarvis Claude den Auftrag: Code ändern, testen, Pull Request, Merge nach grünen Tests. Das Server-Update holt es dann ab. Dafür braucht Jarvis den Claude-API-Schlüssel und das GitHub-Token.
+- „Welche Anpassungen hast du?“ zeigt alle, „Nimm die Anpassung zum Kreis zurück“ hebt eine auf. Nichts wird gelöscht, der Verlauf bleibt.
+- Notfall: Sieht das HUD nach einer Anpassung kaputt aus, öffne die Adresse mit `?ohne_anpassungen` am Ende.
+
 ## Root-Server per SSH
 
 Eigene Server direkt in Jarvis (nicht über AMP): Fenster **Root-Server** (Funktionen → Root-Server).
