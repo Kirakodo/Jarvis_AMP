@@ -1594,6 +1594,60 @@ Jarvis sammelt Daten und analysiert sie mit dem PyData-Stack (Pandas, NumPy, Sci
 - **Ablage:** `data/datenlabor/<id>/` (data.pkl + meta.json). Pakete kommen mit dem AMP-Update (`pandas numpy openpyxl pyarrow networkx scipy`, optional `tableauhyperapi`).
 - **Endpunkte:** `/j/daten` (GET Liste, POST `aktion=quelle|neu_leer|zeilen|profil|diagramm|netz|frage|ansicht_speichern|ansicht_loeschen|als_neu|umbenennen|loeschen|zeile|sammler|sammeln_jetzt|link`), `/j/daten/upload`, `/j/daten/{id}/export?fmt=…`, `/j/daten/dl/{token}`.
 
+## SMS (auch über Satellit)
+
+Jarvis ohne Internet erreichen: Jarvis bekommt eine eigene Handynummer bei einem SMS-Anbieter (Twilio). Du schreibst ihm eine SMS und bekommst die Antwort per SMS zurück. Das geht auch im **Satelliten-Modus** neuerer Handys (z. B. Samsung Galaxy mit Google Messages), wenn kein Mobilfunknetz da ist. Apps wie Jarvis dürfen den Satelliten nicht selbst nutzen, SMS aber schon.
+
+- **Standard: aus.** Ohne Nummer kannst du alles mit dem Anbieter **Attrappe** ausprobieren (nichts geht raus).
+- **Nur deine Nummer** bekommt Antworten. SMS von anderen Nummern ignoriert Jarvis still. Jarvis schickt SMS nur an deine eingetragenen Nummern.
+- **Satellit:** Ob dein Handy SMS über Satellit schicken kann, hängt von Handy-Modell, Land und Mobilfunk-Anbieter ab (Stand Dezember 2026 in Deutschland noch nicht sicher verfügbar). Die SMS-Anbindung funktioniert aber auch ganz normal ohne Satellit, z. B. bei schlechtem Netz ohne Internet.
+
+### Ausprobieren ohne Nummer
+
+1. Einstellungen → Verbindungen → **SMS**.
+2. „Meine Nummer“: deine Handynummer eintragen (z. B. `0170 1234567`, wird zu `+49170…`). Anbieter bleibt „Attrappe“.
+3. „Speichern“.
+4. Unten einen Text eingeben (z. B. „Wie wird das Wetter morgen?“) und „Simulieren“ drücken. Du siehst die Antwort, die Jarvis per SMS schicken würde.
+5. Ohne Fenster: „Meine Nummer für SMS ist 0170 1234567“, dann „Simuliere eine SMS: Wie wird das Wetter morgen?“.
+
+### Echte Nummer einrichten (Twilio)
+
+1. Auf [twilio.com](https://www.twilio.com) ein Konto anlegen.
+2. In der Twilio Console eine Nummer kaufen, die **SMS** kann (Phone Numbers → Buy a number, Haken bei SMS). Für deutsche Nummern verlangt Twilio eine Adresse/Ausweis-Prüfung. Kosten: ein paar Euro im Monat plus pro SMS.
+3. In der Twilio Console oben „Account SID“ (beginnt mit `AC`) und „Auth Token“ kopieren.
+4. In Jarvis: Einstellungen → Verbindungen → SMS:
+   - Anbieter: **Twilio**
+   - Twilio Account SID und Auth Token einfügen
+   - Jarvis-Nummer: die gekaufte Nummer
+   - Meine Nummer: deine Handynummer (mehrere mit Komma)
+5. „Speichern“, dann „Test-SMS senden“. Jarvis prüft Konto und Nummer und schickt dir eine Test-SMS.
+6. Kommt sie an: Schalter **SMS benutzen** an (oder sag „Schalte SMS an“).
+7. Im Handy die Jarvis-Nummer als Kontakt „Jarvis“ speichern. Ohne Netz: Satelliten-Modus starten und an „Jarvis“ schreiben.
+
+Ohne Fenster geht das Einrichten auch: „SMS Twilio AC… Token … +49151…“ in den Chat schreiben.
+
+### So holt Jarvis neue SMS
+
+- **Jarvis fragt selbst nach (Standard, empfohlen):** Jarvis fragt Twilio alle 20 Sekunden nach neuen SMS. Braucht keine öffentliche Adresse und kein echtes Zertifikat. SMS, die schon vor dem Einschalten da waren, beantwortet er nicht.
+- **Webhook:** Twilio meldet jede SMS sofort an Jarvis. Die genaue Adresse zeigt der Knopf „Webhook-Adresse zeigen“ im SMS-Abschnitt (endet auf `/j/sms/eingang`). Sie kommt in der Twilio Console bei der Nummer unter „A message comes in“ (HTTP POST). Diese Adresse braucht kein Jarvis-Passwort, Jarvis prüft aber die Twilio-Signatur. Geht nur mit einem echten Zertifikat (Let's Encrypt, `JARVIS_DOMAIN`), weil Twilio selbstsignierte Zertifikate ablehnt. Liegt Jarvis hinter einem Proxy, die volle Adresse bei `sms_url` (settings.env oder Einstellungen) eintragen.
+
+### Was Jarvis per SMS kann
+
+- Alles, was auch im Chat geht: Fragen, Wetter, Termine, Home Assistant, Erinnerungen … Jarvis antwortet kurz (Standard höchstens 300 Zeichen, Einstellung „Antwort höchstens“). Zu lange Antworten kürzt die KI.
+- Rückfragen (z. B. „Soll ich das Licht ausschalten?“) beantwortest du per SMS mit „Ja“ oder „Nein“. Jarvis merkt sich das Gespräch je Nummer eine Stunde.
+- SMS „Hilfe“ schickt eine kurze Anleitung.
+- **Meldungen zusätzlich per SMS** (Einstellung, Standard „Nein“): „Nur Alarme“ (Sturz, Kamera, Warnungen), „Alle, wenn die Jarvis-App offline ist“ (App länger als 45 Minuten nicht erreichbar) oder „Alle“.
+- **Kosten-Bremse:** höchstens 30 SMS pro Stunde (Einstellung „SMS pro Stunde“).
+
+### Per Sprache
+
+„Ist SMS eingerichtet?“, „Schalte SMS an/aus“, „Schick mir eine Test-SMS“, „Schick mir per SMS: Einkaufsliste Milch, Brot“, „Meine Nummer für SMS ist 0170 …“, „Simuliere eine SMS: Wetter morgen?“, „Wie richte ich SMS ein?“.
+
+- **Werkzeuge:** Gruppe „SMS (Satellit)“ (`sms_status`, `sms_einrichten`, `sms_senden`, `sms_test`, `sms_simulieren`).
+- **Endpunkte:** `/j/sms` (GET Stand + letzte SMS, POST `aktion=test|simulieren|senden|abholen`), `/j/sms/eingang` (Twilio-Webhook, ohne Passwort, mit Signatur).
+- **Einstellungen** (secrets.json): `sms_use`, `sms_anbieter` (attrappe|twilio), `sms_sid`, `sms_token`, `sms_nummer`, `sms_erlaubt`, `sms_weg` (abholen|webhook), `sms_url`, `sms_laenge`, `sms_limit`, `sms_takt`, `sms_push` (aus|alarme|ohne_app|alle).
+- **Gehirn:** Ob und wie Jarvis per SMS erreichbar ist, steht als Fakt im Gehirn.
+
 ## Root-Server per SSH
 
 Eigene Server direkt in Jarvis (nicht über AMP): Fenster **Root-Server** (Funktionen → Root-Server).
