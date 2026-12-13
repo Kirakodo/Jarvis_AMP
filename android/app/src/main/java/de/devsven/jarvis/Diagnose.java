@@ -22,7 +22,9 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -35,6 +37,10 @@ final class Diagnose {
     private Diagnose() {}
 
     private static volatile JSONObject last;
+    /** Letzter Plan ("Sichere Punkte beheben"), bis er geschlossen wird; Android kennt keine Pläne mit Neustart. */
+    private static volatile JSONObject plan;
+    /** Während eines Plans sammelt open() die Einstellungs-Seiten, statt sie sofort zu öffnen (sonst verdeckt eine die andere). */
+    private static List<Intent> collect;
 
     static String handle(Context ctx, String argsJson) {
         try {
@@ -42,19 +48,27 @@ final class Diagnose {
             String akt = a.optString("aktion", "letzte");
             switch (akt) {
                 case "letzte":
-                    return (last != null ? last : scan(ctx)).toString();
+                    return withPlan(last != null ? last : scan(ctx)).toString();
                 case "scan":
-                    return scan(ctx).toString();
+                    return withPlan(scan(ctx)).toString();
                 case "beheben":
                     return fix(ctx, a.optString("punkt"), a.optString("fix"), a.optBoolean("endgueltig")).toString();
                 case "sicherungen":
                     return new JSONObject().put("sicherungen", new JSONArray()).toString();
                 case "admin":
                     return new JSONObject().put("admin", false).put("helfer", false).toString();
+                case "plan":
+                    return runPlan(ctx, a.optJSONArray("schritte")).toString();
+                case "weiter":
+                    return new JSONObject().put("plan", plan == null ? JSONObject.NULL : plan)
+                            .put("meldung", plan == null ? "Kein Reparatur-Plan offen." : "Der Plan ist schon erledigt.").toString();
+                case "job":
+                    return new JSONObject().put("fehler", "Unbekannter Auftrag").toString();
                 case "plan_stop":
-                    return new JSONObject().put("ok", true).toString();
+                    plan = null;
+                    return new JSONObject().put("ok", true).put("plan", JSONObject.NULL).toString();
                 default:
-                    return new JSONObject().put("fehler", "Am Handy gibt es keine Reparatur-Pläne mit Neustart.").toString();
+                    return new JSONObject().put("fehler", "Diese Aktion gibt es am Handy nicht: " + akt).toString();
             }
         } catch (Exception e) {
             return "{\"fehler\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}";
@@ -178,11 +192,75 @@ final class Diagnose {
         return out;
     }
 
+    private static JSONObject withPlan(JSONObject d) throws Exception {
+        return plan == null ? d : new JSONObject(d.toString()).put("plan", plan);
+    }
+
+    private static JSONObject findFix(String punkt, String id) throws Exception {
+        if (last == null) return null;
+        JSONArray p = last.getJSONArray("punkte");
+        for (int i = 0; i < p.length(); i++) {
+            JSONObject x = p.getJSONObject(i);
+            if (!x.optString("id").equals(punkt)) continue;
+            JSONArray f = x.optJSONArray("fixes");
+            for (int k = 0; f != null && k < f.length(); k++) if (f.getJSONObject(k).optString("id").equals(id)) return f.getJSONObject(k);
+        }
+        return null;
+    }
+
+    /**
+     * "Sichere Punkte beheben": alle Schritte nacheinander. Die meisten Handy-Reparaturen öffnen eine Android-Seite; damit keine
+     * die andere verdeckt, werden sie gesammelt und rückwärts gestapelt: Schritt 1 liegt oben, "Zurück" führt zum nächsten Schritt.
+     */
+    static synchronized JSONObject runPlan(Context ctx, JSONArray steps) throws Exception {
+        if (steps == null || steps.length() == 0) return new JSONObject().put("fehler", "Keine Schritte im Plan.");
+        if (last == null) scan(ctx);
+        JSONArray out = new JSONArray();
+        List<Intent> pages = new ArrayList<>();
+        int ok = 0, bad = 0;
+        collect = pages;
+        try {
+            for (int i = 0; i < steps.length(); i++) {
+                JSONObject s = steps.getJSONObject(i);
+                String punkt = s.optString("punkt"), id = s.optString("fix");
+                JSONObject f = findFix(punkt, id);
+                JSONObject st = new JSONObject().put("punkt", punkt).put("fix", id).put("name", f != null ? f.optString("name") : id).put("neustart", false);
+                JSONObject r;
+                try { r = fix(ctx, punkt, id, false); } catch (Exception e) { r = new JSONObject().put("fehler", String.valueOf(e.getMessage())); }
+                if (r.has("fehler")) { st.put("status", "fehler").put("ergebnis", r.optString("fehler")); bad++; }
+                else if (r.optBoolean("frage_endgueltig")) { st.put("status", "uebersprungen").put("ergebnis", "Übersprungen: " + r.optString("grund")); }
+                else { st.put("status", "fertig").put("ergebnis", r.optString("meldung", "Erledigt.")); ok++; }
+                out.put(st);
+            }
+        } finally {
+            collect = null;
+        }
+        // Rückwärts öffnen: die zuletzt geöffnete Seite liegt oben, also kommt Schritt 1 zuerst.
+        Handler h = new Handler(Looper.getMainLooper());
+        for (int k = pages.size() - 1, n = 0; k >= 0; k--, n++) {
+            Intent in = pages.get(k);
+            h.postDelayed(() -> launch(ctx, in), n * 450L);
+        }
+        last = null;  // nach dem Zurückkommen neu prüfen
+        plan = new JSONObject().put("schritte", out).put("fertig", true).put("wartet", "");
+        String m = ok + " von " + out.length() + " Schritten erledigt" + (bad > 0 ? ", " + bad + " ging nicht" : "")
+                + (pages.isEmpty() ? "." : ". Android zeigt jetzt " + (pages.size() == 1 ? "die Einstellung" : pages.size() + " Einstellungen nacheinander")
+                + ": dort bestätigen, mit „Zurück“ kommst du zum nächsten Schritt und zu Jarvis.");
+        return new JSONObject().put("ok", bad == 0).put("meldung", m).put("plan", plan);
+    }
+
+    private static void launch(Context ctx, Intent i) {
+        try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (Exception ignored) { }
+        // Ersatz: direkte Akku-Abfrage fehlt -> Liste "Akku-Optimierung", sonst die allgemeinen Einstellungen
+        if (Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.equals(i.getAction())) {
+            try { ctx.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (Exception ignored) { }
+        }
+        try { ctx.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) { }
+    }
+
     private static void open(Context ctx, Intent i) {
-        new Handler(Looper.getMainLooper()).post(() -> {
-            try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
-            catch (Exception e) { try { ctx.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) { } }
-        });
+        if (collect != null) { collect.add(i); return; }
+        new Handler(Looper.getMainLooper()).post(() -> launch(ctx, i));
     }
 
     static JSONObject fix(Context ctx, String punkt, String id, boolean endgueltig) throws Exception {
@@ -191,7 +269,13 @@ final class Diagnose {
             case "storage": open(ctx, new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)); return ok("Speicher-Einstellungen geöffnet.");
             case "sys": open(ctx, new Intent("android.settings.SYSTEM_UPDATE_SETTINGS")); return ok("System-Updates geöffnet.");
             case "overlay": open(ctx, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)); return ok("Einstellung geöffnet.");
-            case "battery": open(ctx, new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); return ok("Akku-Einstellungen geöffnet: Jarvis auf „Nicht optimieren“ stellen.");
+            case "battery": {
+                PowerManager pm = ctx.getSystemService(PowerManager.class);
+                if (pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName())) return ok("Akku-Optimierung ist für Jarvis schon aus.");
+                // Direkte Android-Abfrage "Jarvis immer im Hintergrund laufen lassen?" (ein Tipp auf „Zulassen“), sonst die Liste.
+                open(ctx, new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg));
+                return ok("Android fragt jetzt: bitte „Zulassen“ tippen, dann ist die Akku-Optimierung für Jarvis aus.");
+            }
             case "app": open(ctx, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)); return ok("App-Einstellungen geöffnet.");
             case "dev": open(ctx, new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); return ok("Entwickler-Optionen geöffnet.");
             case "cache":

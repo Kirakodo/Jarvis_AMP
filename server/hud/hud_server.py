@@ -43732,13 +43732,40 @@ def _diag_target(name: str, dev: str) -> str:
     raise ValueError(f"„{name}“ finde ich nicht. Prüfen kann ich: " + ", ".join(x["name"] for x in lst) + ".")
 
 
+_DIAG_ORD = {"fehler": 0, "warn": 1, "info": 2, "ok": 3}
+
+
+def _diag_ordered(pts: list) -> list:
+    """Punkte in Anzeige-Reihenfolge (Fehler, Achtung, Hinweise, in Ordnung). Die Nummern im Fenster und per Sprache folgen ihr."""
+    return [p for _, p in sorted(enumerate(pts or []), key=lambda x: (_DIAG_ORD.get(x[1].get("status"), 2), x[0]))]
+
+
+def _diag_safe(pts: list) -> list[tuple[dict, dict]]:
+    """Reparaturen für „Sichere Punkte beheben“ (wie im Fenster): geringes Risiko, kein Neustart, nichts Endgültiges, je Reparatur einmal."""
+    out, seen = [], set()
+    for p in _diag_ordered(pts):
+        if p.get("status") == "ok":
+            continue
+        f = next((f for f in p.get("fixes") or [] if f.get("gefahr") == "gering" and not f.get("neustart") and not f.get("endgueltig")
+                  and not f.get("url") and not f.get("suche") and not _re.search(r"zeigen|öffnen", str(f.get("name") or ""), _re.I)), None)
+        if f and (f.get("id"), f.get("name")) not in seen:
+            seen.add((f.get("id"), f.get("name")))
+            out.append((p, f))
+    return out
+
+
+def _diag_is_app(dev: str) -> bool:
+    """Spricht Sven gerade in der Jarvis-App am Handy? Dann prüft/behebt die App selbst (der Server erreicht die Handy-Diagnose nicht)."""
+    return "JarvisApp" in str((_devices.get(dev) or {}).get("ua") or "")
+
+
 def _diag_summary(d: dict, name: str) -> str:
-    pts = d.get("punkte") or []
+    pts = _diag_ordered(d.get("punkte") or [])
     bad = [(i + 1, p) for i, p in enumerate(pts) if p.get("status") in ("fehler", "warn")]
     c = d.get("zaehler") or {}
     s = f"{name}: {d.get('punktzahl', '?')} von 100 Punkten. {c.get('fehler', 0)} Fehler, {c.get('warn', 0)} Warnungen."
     if bad:
-        s += " Wichtig: " + "; ".join(f"Punkt {i}: {p['titel']} – {p.get('wert', '')}" for i, p in sorted(bad, key=lambda x: x[1]["status"] != "fehler")[:4]) + "."
+        s += " Wichtig: " + "; ".join(f"Punkt {i}: {p['titel']} – {p.get('wert', '')}" for i, p in bad[:4]) + "."
         s += " Sag zum Beispiel „Behebe Punkt " + str(bad[0][0]) + "“, dann sage ich dir vorher die Risiken."
     else:
         s += " Alles in Ordnung."
@@ -43765,7 +43792,7 @@ def _diag_pick(g: str, punkt: str, rep: str) -> tuple[dict, dict]:
     d = _diag_cache.get(g)
     if not d:
         raise ValueError("Ich habe dieses Gerät noch nicht geprüft. Sag zuerst „Diagnose“.")
-    pts = d.get("punkte") or []
+    pts = _diag_ordered(d.get("punkte") or [])
     p = None
     n = _pc_norm(str(punkt or ""))
     m = _re.search(r"\d+", n)
@@ -43821,6 +43848,33 @@ async def _t_diagnose_beheben(a, ctx):
     return {"meldung": (r.get("meldung") or "Erledigt.") + (" " + "; ".join(r.get("details") or [])[:400] if r.get("details") else "")}
 
 
+@_tool("diagnose_sicher", "Alle sicheren Punkte der Gerätediagnose nacheinander beheben (nur geringes Risiko, ohne Neustart, nichts endgültig Gelöschtes), "
+                         "wie der Knopf „Sichere Punkte beheben“.", {"geraet": ("text", False, "")}, "kritisch", group=_DIAGG)
+async def _t_diagnose_sicher(a, ctx):
+    g = a.get("_g") or _diag_target(a.get("geraet") or "", ctx.get("dev", "?"))
+    d = _diag_cache.get(g)
+    if not d:
+        raise ValueError("Ich habe dieses Gerät noch nicht geprüft. Sag zuerst „Diagnose“.")
+    l = _diag_safe(d.get("punkte") or [])
+    if not l:
+        return {"meldung": "Es gibt keine sicheren Punkte zum Beheben."}
+    r = await diag_call(g, {"aktion": "plan", "schritte": [{"punkt": p["id"], "fix": f["id"]} for p, f in l], "bestaetigt": True, "lokal_oeffnen": False}, ctx.get("dev", "?"))
+    _diag_log(g, {"aktion": "plan", "punkt": ", ".join(p["id"] for p, _ in l)}, r)
+    if r.get("fehler"):
+        raise ValueError(r["fehler"])
+    if r.get("laeuft"):
+        return {"meldung": f"Ich behebe {len(l)} Punkte im Hintergrund und sage Bescheid, wenn es fertig ist."}
+    return {"meldung": r.get("meldung") or (r.get("plan") or {}).get("wartet") or f"{len(l)} Punkte behoben."}
+
+
+def _diag_safe_ask(a: dict) -> str:
+    d = _diag_cache.get(a.get("_g") or "server") or {}
+    l = _diag_safe(d.get("punkte") or [])
+    order = {id(p): i + 1 for i, p in enumerate(_diag_ordered(d.get("punkte") or []))}
+    return ("diese sicheren Reparaturen nacheinander ausführen: " + "; ".join(f"Punkt {order.get(id(p), '?')} {f['name']} (Risiko: {f.get('risiko')})" for p, f in l)
+            if l else "alle sicheren Punkte der Diagnose beheben")
+
+
 @_tool("diagnose_weiter", "Einen angefangenen Reparatur-Plan der Gerätediagnose fortsetzen (z. B. nach einem Neustart).",
        {"geraet": ("text", False, "")}, "kritisch", group=_DIAGG)
 async def _t_diagnose_weiter(a, ctx):
@@ -43842,6 +43896,7 @@ async def _t_diagnose_admin(a, ctx):
 
 
 TOOLS["diagnose_beheben"]["ask"] = _diag_ask
+TOOLS["diagnose_sicher"]["ask"] = _diag_safe_ask
 TOOLS["diagnose_weiter"]["ask"] = lambda a: "den angefangenen Reparatur-Plan der Gerätediagnose fortsetzen (kann einen Neustart auslösen)"
 TOOLS["diagnose_admin"]["ask"] = lambda a: ("den Admin-Helfer entfernen" if "entfern" in str(a.get("aktion") or "") else
                                             "den Admin-Helfer am PC einrichten (einmal die Windows-Abfrage mit Ja bestätigen). Danach laufen Admin-Reparaturen der "
@@ -43852,6 +43907,8 @@ _R_DIAG = _re.compile(r"\b(?:geräte?diagnose|systemdiagnose|diagnose|systemchec
                       r"|\b(?:prüf|scan|check|untersuch|durchsuch|analysier)\w*\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|pi|raspberry|bios|hardware)\b.*\b(?:fehler|probleme?|tief|gründlich|komplett|durch)\b"
                       r"|\b(?:such|find)\w*\b.*\b(?:fehler|probleme?)\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|bios|hardware)\b", _re.I)
 _R_DIAG_FIX = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:behebe?|reparier\w*|repariere|fix\w*|räum\w*)\s+(?:bitte\s+)?(?:den\s+|die\s+|das\s+)?(?:punkt\s+)?(.+?)(?:\s+(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(pc|server|pi|rechner|laptop))?[\s.!?]*$", _re.I)
+_R_DIAG_SAFE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:behebe?|reparier\w*|fix\w*)\s+(?:bitte\s+)?(?:alle\s+|die\s+)*(?:sicheren?\s+)(?:punkte|probleme|fehler|sachen)?"
+                          r"|\bsichere\s+punkte\s+beheben\b", _re.I)
 _R_DIAG_GO = _re.compile(r"\b(?:mach|setz|führ)\w*\b.*\b(?:diagnose|reparatur\w*|plan)\b.*\b(?:weiter|fort)\w*\b|\bdiagnose\s+(?:weiter|fortsetzen)\b", _re.I)
 _R_DIAG_ADMIN = _re.compile(r"\badmin[- ]?helfer\b", _re.I)
 _R_DIAG_NOWIN = _re.compile(r"\bohne fenster\b|\bnur sagen\b|\bsag (?:mir )?nur\b|\bkurz zusammen\b", _re.I)
@@ -43867,9 +43924,20 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Gerätediagnose pe
     try:
         if len(t) < 200 and _R_DIAG_ADMIN.search(low):
             return await _tool_say(dev, "diagnose_admin", {"aktion": "entfernen" if "entfern" in low else "einrichten"}, "{meldung}")
+        app_here = _diag_is_app(dev) and not _re.search(r"\b(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(?:pc|server|pi|rechner|laptop)\b", low)
+        if len(t) < 160 and _R_DIAG_SAFE.search(t):
+            if app_here:  # Handy: die App behebt selbst (Rückfrage mit Risiken im Fenster)
+                say = "Ich behebe die sicheren Punkte an diesem Handy. Bitte kurz bestätigen."
+                return {"handled": True, "say": say, "display": say, "diag": {"geraet": "app", "sicher": True}}
+            sm = _re.search(r"\b(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(pc|server|pi|rechner|laptop)\b", low)
+            return await _tool_say(dev, "diagnose_sicher", {"_g": _diag_target(sm.group(1) if sm else "", dev)}, "{meldung}")
         if len(t) < 160 and _R_DIAG_GO.search(low):
             return await _tool_say(dev, "diagnose_weiter", {}, "{meldung}")
         m = _R_DIAG_FIX.match(t)
+        if m and len(t) < 160 and app_here and not m.group(2) and _re.search(
+                r"\bpunkt\b|\b\d+\b|akku|berechtigung|datenmüll|cache|zwischenspeicher|speicher|update|firmware|sicherheit|entwickler", low):
+            say = "Hier ist die Reparatur mit ihren Risiken. Tippe auf „Jetzt beheben“, wenn es passt."
+            return {"handled": True, "say": say, "display": say, "diag": {"geraet": "app", "fix": m.group(1)}}
         if m and len(t) < 160 and _diag_cache and (_re.search(r"\bpunkt\b|\b\d+\b", low) or any(
                 _pc_norm(m.group(1)) and _pc_norm(m.group(1)) in _pc_norm(p["titel"]) for d in _diag_cache.values() for p in d.get("punkte") or [])):
             g = _diag_target(m.group(2) or "", dev)
