@@ -21651,6 +21651,18 @@ try { renderSheet(); } catch {}
   window.WIDGET_ACTS = W;
 })();
 </script>
+<style id="tk-head-fit">
+  /* Fensterköpfe aller Fenster: nie breiter als das Fenster. Titel und Status kürzen sich (…), Knöpfe (Schließen usw.) bleiben immer sichtbar.
+     Steht bewusst ganz am Ende, damit es auch die Regeln einzelner Fenster und später eingefügte Styles schlägt. */
+  html body .drawer-head { min-width: 0; max-width: 100%; box-sizing: border-box; gap: 8px; }
+  html body .drawer-head > * { min-width: 0; }
+  html body .drawer-head > h2 { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html body .drawer-head > h2 > :not(svg) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html body .drawer-head > span:not(.drag-handle) { flex: 1 1 0; overflow: hidden; }
+  html body .drawer-head > span:not(.drag-handle) > * { max-width: 100%; min-width: 0; }
+  html body .drawer-head > :is(button, a, .icon-btn, .small-btn) { flex: none; }
+  html body :is(.dlg, .drawer) { max-width: 100vw; box-sizing: border-box; }
+</style>
 </body>
 
 </html>
