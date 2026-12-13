@@ -3231,6 +3231,34 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Per Sprache: „Ist jemand zuhause?“, „Wie viele Leute sind im Raum?“, „Wann war zuletzt jemand da?“, „Puls laut WLAN-Sensor“, „Öffne den WLAN-Sensor“.</li></ol></details>
     </div>
 
+    <h3>SMS (Jarvis ohne Internet erreichen, auch per Satellit)</h3>
+    <div class="conn-sec">
+      <div class="hint" style="margin-bottom:6px">Jarvis bekommt eine eigene Handynummer (z. B. bei Twilio). Ohne Internet schreibst du ihm eine SMS, auch über den Satelliten-Modus des Handys, und bekommst die Antwort per SMS. Nur deine Nummer bekommt Antworten. Ohne Nummer: Anbieter „Attrappe“ zum Ausprobieren.</div>
+      <div class="conn-grid">
+        <div><label>Anbieter</label><select data-f="sms_anbieter"><option value="attrappe">Attrappe (Test, nichts geht raus)</option><option value="twilio">Twilio</option></select></div>
+        <div><label>Meine Nummer (nur diese bekommt Antworten)</label><input type="text" data-f="sms_erlaubt" autocomplete="off" placeholder="+49 170 1234567"></div>
+        <div><label>Jarvis-Nummer (bei Twilio gekauft)</label><input type="text" data-f="sms_nummer" autocomplete="off" placeholder="+49 151 …"></div>
+        <div><label>Twilio Account SID</label><input type="text" data-f="sms_sid" autocomplete="off" placeholder="AC…"></div>
+        <div><label>Twilio Auth Token</label><input type="password" data-f="sms_token" autocomplete="new-password"></div>
+        <div><label>Neue SMS holen</label><select data-f="sms_weg"><option value="abholen">Jarvis fragt selbst nach (empfohlen)</option><option value="webhook">Twilio meldet sie (Webhook, nur mit echtem Zertifikat)</option></select></div>
+        <div><label>Antwort höchstens (Zeichen)</label><input type="text" inputmode="numeric" data-f="sms_laenge" autocomplete="off" placeholder="300 (60 bis 1600)"></div>
+        <div><label>SMS pro Stunde höchstens</label><input type="text" inputmode="numeric" data-f="sms_limit" autocomplete="off" placeholder="30"></div>
+        <div><label>Meldungen zusätzlich per SMS</label><select data-f="sms_push"><option value="aus">Nein</option><option value="alarme">Nur Alarme (Sturz, Kamera, Warnungen)</option><option value="ohne_app">Alle, wenn die Jarvis-App offline ist</option><option value="alle">Alle</option></select></div>
+      </div>
+      <div class="row"><label>SMS benutzen</label><input type="checkbox" class="switch" data-f="sms_use" data-default="0"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="sms">Test-SMS senden</button><button class="small-btn" data-act="c2-clear" data-fields="sms_sid,sms_token,sms_nummer">Twilio-Zugang löschen</button><span class="st"></span></div>
+      <div class="conn-grid"><div><label>SMS ausprobieren (ohne Nummer)</label><input type="text" id="sms-sim-text" autocomplete="off" placeholder="z. B. Wie wird das Wetter morgen?"></div></div>
+      <div class="conn-actions"><button class="small-btn" type="button" data-toast="aus" onclick="smsSim()">Simulieren</button><button class="small-btn" type="button" data-toast="aus" onclick="smsHook()">Webhook-Adresse zeigen</button></div>
+      <div class="hint" id="sms-sim-out"></div>
+      <details><summary>So richtest du SMS ein (später, wenn du eine Nummer willst)</summary><ol>
+        <li>Auf twilio.com ein Konto anlegen und eine Nummer mit SMS kaufen (ein paar Euro im Monat).</li>
+        <li>In der Twilio Console oben „Account SID“ und „Auth Token“ kopieren und hier einfügen.</li>
+        <li>Die gekaufte Nummer bei „Jarvis-Nummer“, deine Handynummer bei „Meine Nummer“ eintragen.</li>
+        <li>Anbieter „Twilio“, „Speichern“, „Test-SMS senden“. Kommt die SMS an: „SMS benutzen“ einschalten.</li>
+        <li>Im Handy die Jarvis-Nummer als Kontakt speichern. Ohne Netz: Satelliten-Modus, dann SMS an Jarvis.</li>
+        <li>Per Sprache: „Ist SMS eingerichtet?“, „Schalte SMS an“, „Schick mir eine Test-SMS“, „Meine Nummer für SMS ist 0170 …“, „Simuliere eine SMS: Wetter morgen?“.</li></ol></details>
+    </div>
+
     <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -9432,7 +9460,7 @@ const CONN2 = {
     document.querySelectorAll("#conn-dlg .conn-sec [data-f]").forEach(i => {
       const f = i.dataset.f;
       if (i.type === "password") { i.value = ""; i.placeholder = d[f] || "noch nicht eingetragen"; }
-      else if (i.type === "checkbox") i.checked = d[f] === undefined || d[f] === "" ? !!i.dataset.default : !!d[f];
+      else if (i.type === "checkbox") i.checked = d[f] === undefined || d[f] === "" ? i.dataset.default === "1" : (d[f] !== "0" && d[f] !== "false" && !!d[f]);
       else if (i.tagName === "SELECT") i.value = d[f] || i.options[0].value;
       else i.value = d[f] || "";
     });
@@ -19890,6 +19918,10 @@ try { renderSheet(); } catch {}
   }
 </style>
 
+<script>
+async function smsHook(){const o=document.getElementById('sms-sim-out');try{const d=await (await fetch('/j/sms')).json();o.textContent='Webhook-Adresse für Twilio (nur Weg „Webhook“): '+(d.webhook_adresse||'?')+(d.fehlt?' · Noch offen: '+d.fehlt:'')}catch(e){o.textContent='Fehler: '+e}}
+async function smsSim(){const i=document.getElementById('sms-sim-text'),o=document.getElementById('sms-sim-out');const t=(i.value||'').trim();if(!t){o.textContent='Bitte zuerst einen SMS-Text eingeben.';return}o.textContent='Jarvis antwortet …';try{const r=await fetch('/j/sms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({aktion:'simulieren',text:t})});const d=await r.json();o.textContent=d.msg||d.detail||'Keine Antwort.'}catch(e){o.textContent='Fehler: '+e}}
+</script>
 </body>
 
 </html>
