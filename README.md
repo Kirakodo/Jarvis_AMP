@@ -16,7 +16,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 
 ## Was Jarvis kann
 
-- **Reden:** per Stimme oder Text, mit Wachwort, Unterbrechen und Zuhör-Modus. Fast alles geht per Sprache, ohne ein Fenster zu öffnen.
+- **Reden:** per Stimme oder Text, mit Wachwort, Unterbrechen, Zuhör-Modus und Meeting-Modus (zeigt Infos zu den Themen, über die gerade geredet wird). Fast alles geht per Sprache, ohne ein Fenster zu öffnen.
 - **Gedächtnis:** lernt aus Gesprächen, Mails, Kalendern, OneDrive und Home Assistant. Alles landet im Gehirn (Wissens-Netz).
 - **Alltag:** Termine, Timer, Wecker, Aufgaben, Notizen, mehrere Mail-Konten, Wetter (WeatherNow), Nachrichten, Morgen-Briefing.
 - **Zuhause:** Home Assistant schalten, durchsuchen und ändern, Jarvis als Sprachassistent in HA, ESP-Geräte und ThinkKira.

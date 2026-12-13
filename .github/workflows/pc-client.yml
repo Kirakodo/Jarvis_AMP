@@ -38,6 +38,8 @@ jobs:
         run: python tests/claude_kosten_test.py
       - name: Claude-Aufträge (nachgebaute Managed-Agents-API)
         run: python tests/claude_auftraege_test.py
+      - name: Meeting-Modus (Themen, Info-Karten)
+        run: python tests/meeting_test.py
       - name: Starter-Skript ohne Syntaxfehler
         if: runner.os == 'Windows'
         shell: pwsh

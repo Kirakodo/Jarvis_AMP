@@ -632,6 +632,23 @@ Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Meh
 
 **Verwerfen** (oder „Zuhören verwerfen“) beendet ohne zu speichern. Ohne erreichbare KI wird die ganze Mitschrift als eine Notiz gespeichert.
 
+## Meeting-Modus (mitschreiben + Infos zu den Themen)
+
+Wie der Zuhör-Modus, aber Jarvis zeigt nebenbei Infos zu dem, worüber gerade geredet wird.
+Wird z. B. über den Ersten Weltkrieg gesprochen, erscheint eine Karte mit dem Wichtigsten dazu. Geht es um
+Fußball-Weltmeister, erscheint eine Liste aller Weltmeister.
+
+1. Sag/tippe „Jarvis, Meeting-Modus“ oder „Starte ein Meeting“. Oder **Mehr → Meeting** (Handy) bzw. **Funktionen → Meeting** (PC).
+2. Das Fenster **Meeting** geht auf. Jarvis schreibt mit und prüft alle paar Sätze, ob ein neues Sachthema dran ist
+   (Geschichte, Personen, Orte, Sport, Technik …). Smalltalk und Organisatorisches ignoriert er.
+3. Neue Infos erscheinen oben im Fenster: kurz zusammengefasst, Fakten, bei Listen eine Tabelle, Bild und Link zu Wikipedia.
+   Bei aktuellen Themen (Ergebnisse, Preise, Neuigkeiten) nutzt Jarvis die Websuche.
+4. Selbst nachschlagen: unten im Fenster ein Thema eintippen, oder sag „Jarvis, wer war Bismarck?“. Die Mitschrift läuft weiter.
+5. Beenden: „Jarvis, Meeting beenden“ oder Knopf **Meeting beenden**. Wie beim Zuhören gibt es Notizen und Aufgaben,
+   dazu die Liste der besprochenen Themen. Die Karten bleiben im Fenster stehen.
+
+„Meeting verwerfen“ beendet ohne zu speichern. Die Infos brauchen eine erreichbare KI (Einstellungen → KI).
+
 ## Jarvis unterbrechen (dazwischenreden)
 
 Jarvis hört weiter zu, während er spricht oder noch nachdenkt. Du kannst ihn also einfach unterbrechen:

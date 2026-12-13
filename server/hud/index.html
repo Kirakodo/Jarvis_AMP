@@ -1893,7 +1893,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 
 <div class="listen-bar" id="listen-bar" hidden role="status" aria-live="polite">
   <span class="lb-dot"></span>
-  <span><span class="lb-title">ZUHÖR-MODUS</span><span class="lb-meta" id="lb-meta">00:00</span></span>
+  <span><span class="lb-title" id="lb-title">ZUHÖR-MODUS</span><span class="lb-meta" id="lb-meta">00:00</span></span>
   <span class="lb-btns"><button class="small-btn go" data-act="listen-stop" title="Beenden und auswerten (oder sagen: „Zuhören beenden“)">Beenden</button><button class="small-btn" data-act="listen-drop" title="Abbrechen, nichts speichern">Verwerfen</button></span>
   <div class="lb-last" id="lb-last"></div>
   <div class="lb-hint" id="lb-hint">Zum Beenden sagen oder tippen: „Zuhören beenden“</div>
@@ -7150,6 +7150,7 @@ document.addEventListener("click", e => {
   else if (act === "co-live") setWake(!wake.on).then(() => $("#co-live")?.classList.toggle("on", !!wake.on));
   else if (act === "wake") setWake(!wake.on);
   else if (act === "listen") LISTEN.toggle();
+  else if (act === "meeting") LISTEN.toggle("meeting");
   else if (act === "listen-stop") LISTEN.stop();
   else if (act === "listen-drop") LISTEN.stop(true);
   else if (act === "voice-lab") openLab(true);
@@ -7473,6 +7474,7 @@ document.addEventListener("click", e => {
   else if (a === "scan3d") S3.open(true);
   else if (a === "think") TASKS.open(true);
   else if (a === "listen") LISTEN.toggle();
+  else if (a === "meeting") LISTEN.toggle("meeting");
   else if (a === "voice") openLab(true);
   else if (a === "settings") openDrawer(true);
   else if (a === "full") (isFull() ? exitFullscreen() : enterFullscreen());
@@ -8829,7 +8831,8 @@ tryIntent = async function (text, full) {
    je nach Gespräch Notizen und/oder Aufgaben (landen in der Kachel Notizen/Aufgaben). „Zuhören verwerfen“ = nichts speichern. */
 function appBgListen() { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 7); } catch { return false; } }
 const LISTEN = (() => {
-  const S = { on: false, id: 0, ts: 0, words: 0, ownMic: false, timer: 0, busy: false, last: [], qa: [], result: null, askUntil: 0 };
+  const S = { on: false, id: 0, ts: 0, words: 0, ownMic: false, timer: 0, busy: false, last: [], qa: [], result: null, askUntil: 0, mode: "listen" };
+  const meet = () => S.mode === "meeting", NAME = () => meet() ? "Meeting" : "Zuhör-Modus";
   const fmt = sec => { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(x).padStart(2, "0"); };
   function render() {
@@ -8837,8 +8840,11 @@ const LISTEN = (() => {
     bar.hidden = !S.on && !S.busy; bar.classList.toggle("busy", S.busy);
     $("#lb-meta").textContent = S.busy ? "wertet aus…" : `${fmt(Date.now() / 1000 - S.ts)} · ${S.words} Wörter`;
     $("#lb-last").textContent = S.last.slice(-3).join(" … ");
-    $("#lb-hint").textContent = S.busy ? "Jarvis macht daraus Notizen oder Aufgaben…" : appBgListen() ? "Display darf aus sein, Jarvis schreibt weiter mit. Beenden: „Zuhören beenden“" : wake.on ? "Zum Beenden sagen oder tippen: „Zuhören beenden“" : "Mikrofon aus: unten tippen. Beenden mit dem Knopf oder „Zuhören beenden“";
-    document.querySelectorAll('[data-act="listen"], [data-mact="listen"]').forEach(b => b.classList.toggle("active", S.on));
+    const lt = $("#lb-title"); if (lt) lt.textContent = meet() ? "MEETING" : "ZUHÖR-MODUS";
+    const endW = meet() ? "„Meeting beenden“" : "„Zuhören beenden“";
+    $("#lb-hint").textContent = S.busy ? "Jarvis macht daraus Notizen oder Aufgaben…" : (meet() ? "Meeting: Infos zu den Themen im Fenster. " : "") + (appBgListen() ? "Display darf aus sein, Jarvis schreibt weiter mit. Beenden: " + endW : wake.on ? "Zum Beenden sagen oder tippen: " + endW : "Mikrofon aus: unten tippen. Beenden mit dem Knopf oder " + endW);
+    document.querySelectorAll('[data-act="listen"], [data-mact="listen"]').forEach(b => b.classList.toggle("active", S.on && !meet()));
+    document.querySelectorAll('[data-act="meeting"], [data-mact="meeting"], [data-aid="meeting"]').forEach(b => b.classList.toggle("active", S.on && meet()));
   }
   async function micOn() {
     if (wake.on) return;
@@ -8848,25 +8854,36 @@ const LISTEN = (() => {
   function micOff() { if (S.ownMic && !settings.wake) wake.stop(); S.ownMic = false; syncWakeUI(); }
   function enter(v) {
     const was = S.on;
-    S.on = true; S.id = v.id || S.id; S.ts = v.ts || S.ts || Date.now() / 1000; S.words = v.words || 0;
+    S.on = true; S.id = v.id || S.id; S.ts = v.ts || S.ts || Date.now() / 1000; S.words = v.words || 0; S.mode = v.mode || "listen";
+    if (meet()) meetWin();
     S.last = (v.parts || []).map(p => p.text).slice(-3);
     stopSpeaking(); wake.paused = false; wake.reset(); wake.awaitUntil = 0;
     clearInterval(S.timer); S.timer = setInterval(render, 1000);
     if (!was) { micOn(); try { AWAKE.listen = true; AWAKE.sync(); } catch {} }
     if (appBgListen()) try { JarvisApp.listenMode(true); } catch {}
-    setCore("listening", "Zuhör-Modus: schreibt mit…"); render();
+    setCore("listening", NAME() + ": schreibt mit…"); render();
   }
   function leave() {
     S.on = false; clearInterval(S.timer); micOff(); render();
     try { AWAKE.listen = false; AWAKE.sync(); } catch {}
     if (appBgListen()) try { JarvisApp.listenMode(false); } catch {}
   }
-  async function start() {
+  async function start(mode) {
+    const m = mode === "meeting";
     try {
-      const r = await jpost("/j/listen/start", {}); const v = await r.json();
+      const r = await jpost(m ? "/j/meeting/start" : "/j/listen/start", {}); const v = await r.json();
       if (!r.ok) throw new Error(v.detail || r.status);
-      S.qa = []; S.result = null; enter(v); sfx("listen"); toast("Zuhör-Modus an: Jarvis schreibt nur mit");
-    } catch (e) { toast("Zuhör-Modus: " + e.message, "err"); }
+      S.qa = []; S.result = null; enter(v); sfx("listen");
+      toast(m ? "Meeting-Modus an: Jarvis schreibt mit und zeigt Infos zu den Themen" : "Zuhör-Modus an: Jarvis schreibt nur mit");
+    } catch (e) { toast((m ? "Meeting-Modus: " : "Zuhör-Modus: ") + e.message, "err"); }
+  }
+  /* Meeting-Fenster (Info-Karten) öffnen bzw. nach vorne holen */
+  function meetWin() {
+    if (typeof SHOW === "undefined") return;
+    const W = SHOW.list().find(w => w.data && w.data.type === "meeting");
+    if (W) { if (W.min) SHOW.restore(W.id); else SHOW.focus(W.id); return; }
+    const { w, h } = SHOW.area(), ww = Math.min(460, w - 20);
+    SHOW.open({ type: "meeting", title: "Meeting" }, SHOW.mob() ? {} : { g: { x: w - ww - 12, y: 12, w: ww, h: Math.min(h - 24, 760) } });
   }
   function finish(j) {
     S.result = j || null;
@@ -8891,8 +8908,9 @@ const LISTEN = (() => {
     q = (q || "").trim(); if (!q) return;
     const it = { q, a: "" }; S.qa.push(it); S.qa = S.qa.slice(-6); S.askUntil = 0;
     try {
-      const r = await jpost("/j/listen/ask", { q, tz: TZ }); const j = await r.json();
+      const r = await jpost(meet() ? "/j/meeting/ask" : "/j/listen/ask", { q, tz: TZ }); const j = await r.json();
       it.a = j.text || j.detail || "Keine Antwort.";
+      if (j.info) { meetWin(); document.dispatchEvent(new CustomEvent("meeting-info")); }
     } catch { it.a = "Server nicht erreichbar."; }
     if (voice && settings.voice) speak(it.a);
   }
@@ -8900,7 +8918,7 @@ const LISTEN = (() => {
   function askLike(text) {
     const m = WAKE_MATCH(text); if (!m || m.index > 6) return "";
     const rest = text.slice(m.index + m.length).replace(/^[\s,.!?:;-]+/, "").trim();
-    if (rest.split(/\s+/).length < 2 || /zuhören|mitschreiben|verwerf/i.test(rest)) return "";
+    if (rest.split(/\s+/).length < 2 || /zuhören|mitschreiben|verwerf|meeting|besprechung/i.test(rest)) return "";
     return rest;
   }
   async function add(text, src) {
@@ -8914,7 +8932,7 @@ const LISTEN = (() => {
     try {
       const r = await jpost("/j/listen/add", { text, src, tz: TZ }); const j = await r.json();
       if (j.listen === "stop") { S.busy = true; render(); finish(j); return; }  // „Zuhören beenden“ erkannt
-      if (r.status === 409) { leave(); toast("Zuhör-Modus wurde beendet"); return; }
+      if (r.status === 409) { leave(); toast(NAME() + " wurde beendet"); return; }
       if (j.words != null) { S.words = j.words; render(); }
     } catch { toast("Mitschrift: Server nicht erreichbar"); }
   }
@@ -8931,7 +8949,8 @@ const LISTEN = (() => {
   }
   setTimeout(sync, 1500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
-  return { get on() { return S.on; }, get state() { return S; }, toggle: () => S.on ? stop() : start(), start, stop, add, ask, noise, fromServer, sync,
+  return { get on() { return S.on; }, get state() { return S; }, get mode() { return S.mode; },
+    toggle: mode => S.on ? (mode === "meeting" && !meet() ? start("meeting") : stop()) : start(mode), start, stop, add, ask, noise, fromServer, sync, meetWin,
     askNext(sec = 20) { S.askUntil = Date.now() + sec * 1000; } };
 })();
 
@@ -11869,6 +11888,7 @@ const D3 = (() => {
 const ACTS = [
   { id: "mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", pc: '[data-act="mem-open"]', m: "mem" },
   { id: "listen", n: "Zuhören", i: "i-note", g: "jarvis", pc: '#btn-listen', m: "listen" },
+  { id: "meeting", n: "Meeting", i: "i-user", g: "jarvis", m: "meeting" },
   { id: "think", n: "Gedanken", i: "i-think", g: "jarvis", pc: '[data-act="th-open"]', m: "think", badge: "th" },
   { id: "hist", n: "Verlauf", i: "i-hist", g: "jarvis", pc: '[data-act="hist-open"]', m: "hist" },
   { id: "kg", n: "Gehirn", i: "i-net", g: "jarvis", pc: '[data-act="kg-open"]', m: "kg" },
@@ -13292,6 +13312,66 @@ const SHOW = (() => {
     dockTop(d) { const W = this.top(); if (W) setDock(W, d); return !!W; },
     palette() { open({ type: "ask", title: "Neue Anzeige" }); },
   };
+})();
+/* ================= Meeting-Fenster: Info-Karten zu den Themen, über die gerade gesprochen wird =================
+   Der Server erkennt laufend die Themen (Meeting-Modus) und legt Karten an: kurz, Fakten, Tabelle (z. B. alle
+   Fußball-Weltmeister), Bild und Link. Das Fenster fragt alle 4 s nach, neueste Karte oben. Unten: Thema nachschlagen. */
+(() => {
+  const esc = s => escapeHtml(String(s ?? ""));
+  const safe = u => /^https?:\/\//i.test(String(u || "")) ? String(u) : "";
+  const fmt = sec => { sec = Math.max(0, Math.floor(sec)); const m = Math.floor(sec / 60), x = sec % 60; return String(m).padStart(2, "0") + ":" + String(x).padStart(2, "0"); };
+  const card = c => {
+    const tab = c.tabelle && (c.tabelle.zeilen || []).length ? `<div class="mt-tab"><table>${(c.tabelle.spalten || []).length ? `<thead><tr>${c.tabelle.spalten.map(x => `<th>${esc(x)}</th>`).join("")}</tr></thead>` : ""}
+      <tbody>${c.tabelle.zeilen.map(r => `<tr>${r.map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : "";
+    const t = new Date((c.t || 0) * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    return `<article class="mt-card" data-id="${esc(c.id)}">${safe(c.bild) ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(c.bild)}" alt="">` : ""}
+      <div class="mt-h"><b>${esc(c.titel)}</b><small>${esc(t)}${c.art === "liste" ? " · Liste" : c.art === "aktuell" ? " · aktuell" : ""}</small></div>
+      ${c.kurz ? `<p>${esc(c.kurz)}</p>` : ""}${(c.punkte || []).length ? `<ul>${c.punkte.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}${tab}
+      ${safe(c.link) || c.quelle ? `<div class="mt-src">${esc(c.quelle || "")}${safe(c.link) ? ` · <a href="${esc(c.link)}" target="_blank" rel="noopener">mehr lesen</a>` : ""}</div>` : ""}</article>`;
+  };
+  SHOW.addType("meeting", (W, body) => {
+    body.innerHTML = `<div class="mt"><div class="mt-top"><span class="mt-dot"></span><span class="mt-st">Lädt …</span><span class="sp"></span>
+        <button data-mt="go" title="Jetzt nach Themen schauen">Themen prüfen</button><button data-mt="end" class="pri">Meeting beenden</button></div>
+      <div class="mt-last"></div><div class="mt-list"></div>
+      <form class="mt-ask"><input type="search" placeholder="Thema nachschlagen, z. B. „Fußball-Weltmeister“" aria-label="Thema nachschlagen"><button>Suchen</button></form></div>`;
+    const $b = q => body.querySelector(q);
+    let last = "", st = {};
+    async function load() {
+      if (W.min || document.hidden) return;
+      try { st = await (await fetch("/j/meeting" + (W.data.mid ? "?id=" + W.data.mid : ""), { cache: "no-store", headers: { "X-Jarvis-Device": DEVICE_ID } })).json(); } catch { $b(".mt-st").textContent = "Server nicht erreichbar"; return; }
+      const on = !!st.active, infos = (st.infos || []).slice().reverse();
+      if (!on && st.id && !W.data.mid) { W.data.mid = st.id; SHOW.save(); }  // fertiges Meeting: Karten bleiben stehen
+      body.querySelector(".mt").classList.toggle("off", !on);
+      $b(".mt-dot").classList.toggle("on", on);
+      const nT = n => n + (n === 1 ? " Thema" : " Themen");
+      $b(".mt-st").textContent = on ? `${fmt(Date.now() / 1000 - (st.ts || 0))} · ${st.words || 0} Wörter · ${nT(infos.length)}${st.busy ? " · sucht Infos …" : ""}`
+        : st.id ? `Meeting beendet · ${nT(infos.length)}` : "Kein Meeting aktiv";
+      $b('[data-mt="end"]').textContent = on ? "Meeting beenden" : "Neues Meeting";
+      $b('[data-mt="go"]').hidden = !on;
+      $b(".mt-last").textContent = on ? (st.parts || []).slice(-2).map(p => p.text).join(" … ") : "";
+      const h = infos.map(c => c.id).join(",");
+      if (h !== last) {
+        last = h;
+        $b(".mt-list").innerHTML = infos.length ? infos.map(card).join("") : `<div class="sw-empty">${on ? "Sobald über ein Sachthema gesprochen wird (z. B. Erster Weltkrieg, Fußball-Weltmeister), erscheinen hier Infos dazu." : "Noch keine Infos."}</div>`;
+        body.querySelectorAll(".mt-card img").forEach(i => i.addEventListener("error", () => i.remove()));
+      }
+    }
+    body.addEventListener("click", async e => {
+      const b = e.target.closest("[data-mt]"); if (!b) return;
+      if (b.dataset.mt === "end") { if (st.active) LISTEN.stop(); else { delete W.data.mid; last = "x"; await LISTEN.start("meeting"); } setTimeout(load, 600); }
+      else if (b.dataset.mt === "go") { b.disabled = true; try { await jpost("/j/meeting/refresh", {}); } catch {} setTimeout(() => { b.disabled = false; load(); }, 1500); }
+    });
+    $b(".mt-ask").addEventListener("submit", async e => {
+      e.preventDefault(); const i = $b(".mt-ask input"), q = i.value.trim(); if (!q) return;
+      i.value = ""; $b(".mt-st").textContent = "Sucht „" + q + "“ …";
+      try { const r = await jpost("/j/meeting/ask", { q, tz: TZ }); const j = await r.json(); if (!j.info) toast(j.text || "Nichts gefunden"); } catch { toast("Server nicht erreichbar", "err"); }
+      last = "x"; load();
+    });
+    const onInfo = () => { last = "x"; load(); };
+    document.addEventListener("meeting-info", onInfo);
+    W.stop = () => document.removeEventListener("meeting-info", onInfo);
+    load(); W.live = setInterval(load, 4000);
+  }, "i-user");
 })();
 /* ================= Kamera-Fenster und Monitorwand =================
    Jede Kamera in einem eigenen Anzeige-Fenster (verschieben, andocken, maximieren wie alle Fenster).
@@ -17817,6 +17897,34 @@ new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mi
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 </script>
 <style>
+  .mt { display: flex; flex-direction: column; height: 100%; min-height: 0; background: rgb(var(--panel-rgb, 13, 24, 38)); }
+  .sw.clear .mt { background: transparent; }
+  .mt-top { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line, rgba(63,212,255,.25)); font: 500 12px var(--mono, monospace); color: var(--muted, #9ab); }
+  .mt-top .sp { flex: 1; }
+  .mt-st { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .mt-top button, .mt-ask button { border: 1px solid var(--line, rgba(63,212,255,.35)); background: rgba(63,212,255,.06); color: var(--text, #e6f6ff); border-radius: 999px; padding: 5px 12px; font: 500 12px var(--font, inherit); cursor: pointer; white-space: nowrap; flex: none; }
+  .mt-top button.pri, .mt-ask button { border-color: var(--accent); color: var(--accent); }
+  .mt-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted, #678); flex: none; }
+  .mt-dot.on { background: var(--warn, #ffb547); box-shadow: 0 0 8px var(--warn, #ffb547); animation: mtp 1.6s infinite; }
+  @keyframes mtp { 50% { opacity: .35; } }
+  .mt-last { padding: 6px 12px; font-size: 12px; color: var(--muted, #9ab); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 0; }
+  .mt-last:empty { display: none; }
+  .mt-list { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .mt-card { border: 1px solid var(--line, rgba(63,212,255,.25)); border-radius: 12px; padding: 10px 12px; background: rgba(63,212,255,.04); overflow: hidden; }
+  .mt-card:first-child { border-color: var(--accent); box-shadow: 0 0 14px rgba(63,212,255,.12); }
+  .mt-card > img { float: right; width: 84px; height: 84px; object-fit: cover; border-radius: 8px; margin: 0 0 6px 10px; }
+  .mt-h { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+  .mt-h b { color: var(--accent); font-size: 15px; } .mt-h small { color: var(--muted, #9ab); font-size: 11px; }
+  .mt-card p { margin: 4px 0; font-size: 13.5px; line-height: 1.45; }
+  .mt-card ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.4; clear: right; }
+  .mt-tab { clear: both; margin-top: 8px; max-height: 320px; overflow: auto; border-radius: 8px; border: 1px solid var(--line, rgba(63,212,255,.2)); }
+  .mt-tab table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .mt-tab th { position: sticky; top: 0; background: var(--panel, #0a1622); color: var(--accent); text-align: left; font-weight: 600; }
+  .mt-tab th, .mt-tab td { padding: 4px 8px; border-bottom: 1px solid rgba(63,212,255,.1); }
+  .mt-src { clear: both; margin-top: 6px; font-size: 11px; color: var(--muted, #9ab); } .mt-src a { color: var(--accent); }
+  .mt-ask { display: flex; gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line, rgba(63,212,255,.25)); }
+  .mt-ask input { flex: 1; min-width: 0; background: rgba(0,0,0,.25); border: 1px solid var(--line, rgba(63,212,255,.3)); border-radius: 999px; color: var(--text, #e6f6ff); padding: 6px 12px; font: 13px var(--font, inherit); }
+  .mt.off .mt-ask { display: none; }
   #app-upd { position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 9000; display: flex; align-items: center; gap: 10px;
     background: rgba(5,11,20,.94); border: 1px solid var(--accent); border-radius: 999px; padding: 6px 8px 6px 14px; font: 500 13px var(--mono, monospace); color: var(--accent);
     box-shadow: 0 0 18px rgba(63,212,255,.25); max-width: calc(100vw - 24px); }
