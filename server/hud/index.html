@@ -17266,7 +17266,7 @@ const RVW = (() => {
     show();
     S.tm = setInterval(async () => {
       if ($("#rv-dlg").hidden || document.hidden || S.busy) return;
-      if (S.tab === "live" || (S.tab === "setup" && S.d && S.d.server && S.d.server.zustand === "working")
+      if (S.tab === "live" || (S.tab === "setup" && S.d && ((S.d.server && S.d.server.zustand === "working") || (S.d.setup && !S.d.setup.fertig)))
         || (S.tab === "knoten" && S.d && S.d.job && !S.d.job.fertig)) { S.d = await get(); show(); }
     }, 2500);
   }
@@ -17360,16 +17360,24 @@ const RVW = (() => {
   function renderSetup(B) {
     const d = S.d || {}, sv = d.server || {}, ok = !!sv.eingerichtet, dg = sv.diag || {};
     const step = (cls, n, body) => `<li class="${cls}"><i>${cls === "done" ? "✓" : cls === "bad" ? "!" : n}</i><div>${body}</div></li>`;
-    const eigen = d.art === "eigen";
+    const eigen = d.art === "eigen", su = d.setup;
     B.innerHTML = `<div class="dv-setup">
       <div class="dv-hero${d.conf && d.ok !== false ? " ok" : ""}"><div class="dv-ring">${d.conf && d.ok !== false ? "✓" : "1×"}</div><div><b>${d.conf ? (eigen ? "Eigener RuView-Server" : "RuView auf dem Jarvis-Server") : "WLAN-Sensor einrichten"}</b>
         <span>${d.conf ? (d.ok === false ? E(d.msg) : (d.raum && d.raum.demo ? "Läuft im Demo-Modus (simulierte Daten)." : "Läuft mit echten Messwerten.")) : "Zwei Wege: RuView als Container auf dem Jarvis-Server (empfohlen) oder ein eigener RuView-Server zu Hause."}</span></div></div>
       <div class="am-card"><h4>Weg 1: Auf dem Jarvis-Server (Docker)</h4>
       <ol class="dv-steps">
         ${step("done", 1, "<b>Jarvis läuft</b><div class='hint'>Die AMP-Instanz muss gestartet sein, während das Skript läuft.</div>")}
-        ${step(ok ? "done" : "now", 2, `<b>Skript einmal als root ausführen</b>${ok ? "<div class='hint'>Erledigt. Nochmal ausführen ist harmlos.</div>" : `
-          <div class="hint">Per SSH als <b>root</b> auf den Server (oder Konsole deines Hosters), diese Zeile einfügen, Enter. Warten bis „Fertig.“ kommt.</div>`}
-          <div class="dv-cmd"><code>${E(cmd(sv))}</code><button class="small-btn${ok ? "" : " go"}" data-act="rv-copy">Kopieren</button></div>
+        ${step(ok ? "done" : "now", 2, `<b>RuView auf dem Server einrichten</b>${ok ? "<div class='hint'>Erledigt.</div>" : `
+          <div class="hint">Jarvis macht das selbst, ohne SSH. Oder sag: „Richte den WLAN-Sensor ein“.</div>
+          ${su && !su.fertig ? `<div class="am-bar" style="margin-top:6px"><i style="width:60%"></i></div><div class="hint">Wird eingerichtet auf ${E(su.server)} …</div>`
+            : `<div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="rv-auto">⚡ Automatisch einrichten</button></div>`}
+          ${su && su.fertig && !su.ok ? `<div class="bad" style="margin-top:6px">${E(su.meldung)}</div>` : ""}
+          ${S.zugang ? `<div class="am-card" style="margin-top:8px"><div class="hint">Einmal Zugang zum Server: Jarvis trägt seinen eigenen Schlüssel ein. Das Passwort wird <b>nicht</b> gespeichert.</div>
+            <div class="am-row"><span>Adresse</span><input type="text" id="rv-za-host" value="${E(S.zugang.host || "")}" placeholder="IP oder Name des Servers"></div>
+            <div class="am-row"><span>Benutzer</span><input type="text" id="rv-za-user" value="root"></div>
+            <div class="am-row"><span>Passwort</span><input type="password" id="rv-za-pw" autocomplete="new-password" placeholder="root-Passwort"></div>
+            <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="rv-auto" data-zugang="1">Zugang geben und einrichten</button></div></div>` : ""}
+          <details style="margin-top:8px"><summary class="hint">Lieber selbst per SSH?</summary><div class="dv-cmd"><code>${E(cmd(sv))}</code><button class="small-btn" data-act="rv-copy">Kopieren</button></div></details>`}
           ${!ok && dg.text ? `<div class="hint" style="font-size:12.5px">Stand: ${E(dg.text)}</div>` : ""}`)}
         ${step(ok && sv.laeuft ? "done" : ok ? "now" : "", 3, `<b>RuView starten</b>${ok ? `<div class="hint">Zustand: <b class="${sv.laeuft ? "ok" : sv.zustand === "error" ? "bad" : ""}">${E(sv.meldung || sv.zustand || "?")}</b>${sv.udp && sv.udp !== "zu" ? ` · ${E(sv.udp.replace("fuer", "für"))}` : ""}</div>
           <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="rv-srv" data-a="start" data-m="demo">▶ Demo-Modus</button>
@@ -17444,6 +17452,15 @@ const RVW = (() => {
       return;
     }
     if (a === "rv-rec") { res(await post({ aktion: b.dataset.a })); return; }
+    if (a === "rv-auto") {
+      const body = { aktion: "auto" };
+      if (b.dataset.zugang) { body.host = ($("#rv-za-host").value || "").trim(); body.benutzer = ($("#rv-za-user").value || "root").trim(); body.passwort = $("#rv-za-pw").value || "";
+        if (!body.host || !body.passwort) { toast("Bitte Adresse und Passwort eintragen.", "err"); return; } }
+      b.disabled = true; S.busy = true; const j = await post(body); S.busy = false; b.disabled = false;
+      if (j.brauche_zugang) { S.zugang = { host: j.host || "" }; toast(j.meldung, "info"); }
+      else if (res(j)) S.zugang = null;
+      S.d = await get(true); return show();
+    }
     if (a === "rv-kcheck" || a === "rv-kpick") {
       S.busy = true; b.disabled = true; const old = b.textContent; b.textContent = "Suche Board …";
       const j = await post({ aktion: "knoten_pruefen", port: b.dataset.port || "" }); S.busy = false; b.disabled = false; b.textContent = old;

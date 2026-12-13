@@ -173,11 +173,54 @@ async def main():
     r = await h.phase2_intent("Stoppe den WLAN-Sensor", dev)
     check("gestoppt" in (r or {}).get("say", ""), f"Stoppen per Sprache -> {(r or {}).get('say')}")
 
+    await auto(dev)
     await boards(dev)
     srv.shutdown()
     print()
     print("FEHLER:" if fehler else "Alles OK", *fehler, sep="\n  ")
     sys.exit(1 if fehler else 0)
+
+
+async def auto(dev):
+    """Ohne SSH: Jarvis richtet RuView über seinen eigenen Server-Zugang ein."""
+    print("-- Einrichten ohne SSH --")
+    host = h.RV_CTL_DIR / "host"
+    host.rename(h.RV_CTL_DIR / "host.weg")
+
+    async def _pub():
+        return "198.51.100.7"
+    h._rv_public_ip = _pub
+    r = await h.rv_auto_einrichten(dev)
+    check(r.get("brauche_zugang") and r.get("host") == "198.51.100.7" and "Passwort" in r["meldung"], f"ohne Zugang: Passwort-Frage {r}")
+    r = await h.phase2_intent("Richte den WLAN-Sensor ein", dev)
+    check("Passwort" in (r or {}).get("say", ""), f"per Sprache -> {(r or {}).get('say')}")
+    gesehen_rs = {}
+
+    async def _inst(rid, pw):
+        gesehen_rs["key"] = (rid, pw)
+        return {"meldung": "ok"}
+
+    async def _script(x, text, titel):
+        gesehen_rs["script"] = (x["host"], text)
+        return {"job": "j1"}
+
+    async def _job(jid):
+        host.parent.joinpath("host.weg").rename(host)  # das Skript hat eingerichtet
+        return {"fertig": True, "code": 0, "log": "Fertig."}
+    h.rs_install_key, h.rs_script, h.rs_job = _inst, _script, _job
+    r = await h.rv_auto_einrichten(dev, passwort="pw123", host="198.51.100.7")
+    check("richte RuView" in r.get("meldung", "") and gesehen_rs.get("key", ("", ""))[1] == "pw123", f"mit Passwort: {r}")
+    check("ruview-setup.sh | bash" in gesehen_rs.get("script", ("", ""))[1] and gesehen_rs["script"][0] == "198.51.100.7", f"Skript: {gesehen_rs.get('script')}")
+    check(not any(x.get("password") for x in h._rs_list()), "Passwort nicht gespeichert")
+    for _ in range(15):
+        await asyncio.sleep(1)
+        if (h._rv_state.get("setup") or {}).get("fertig"):
+            break
+    check((h._rv_state.get("setup") or {}).get("ok") and h.rv_installed(), f"eingerichtet: {h._rv_state.get('setup')}")
+    r = await h.rv_auto_einrichten(dev)
+    check("schon eingerichtet" in r["meldung"], r["meldung"])
+    h._rv_ipv4 = lambda host: "198.51.100.7" if host else ""
+    check((await h._rv_this_rs() or {}).get("host") == "198.51.100.7", "Server-Eintrag wird wiedererkannt")
 
 
 def _parttable(entries):

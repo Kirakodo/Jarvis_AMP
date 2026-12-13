@@ -44974,7 +44974,7 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # RuView prüft den Host-Kopf (nur localhost erlaubt): Jarvis schickt deshalb immer "Host: localhost".
 # =====================================================================
 SECRET_FIELDS |= {"rv_token"}
-PLAIN_FIELDS |= {"rv_url", "rv_use", "rv_learn", "rv_push", "rv_hist"}
+PLAIN_FIELDS |= {"rv_url", "rv_use", "rv_learn", "rv_push", "rv_hist", "rv_auto"}
 PUSH_KINDS.setdefault("raum", "WLAN-Sensor (Sturz, Anwesenheit)")
 RV_CTL_DIR = ctl_pick("JARVIS_RUVIEW_CTL", "/var/lib/jarvis-ruview-ctl", "ruview")
 RV_SETUP_URL = "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/ruview/ruview-setup.sh"
@@ -45306,7 +45306,8 @@ async def ruview_get(request: Request, voll: int = 0):
            "zuletzt": rv_last_seen(), "hist": (_kv_get("ruview_hist", []) or [])[-180:],
            "knoten": [{"mac": k, **{x: v.get(x) for x in ("nr", "name", "chip", "flash", "ziel", "ssid", "fertig", "meldung", "t")}}
                       for k, v in sorted((_kv_get("ruview_knoten", {}) or {}).items(), key=lambda kv: kv[1].get("nr") or 0)],
-           "job": {k: v for k, v in (_rv_state.get("job") or {}).items() if k != "mac"} or None}
+           "job": {k: v for k, v in (_rv_state.get("job") or {}).items() if k != "mac"} or None,
+           "setup": _rv_state.get("setup"), "zugang": bool(_rs_list())}
     if c:
         try:
             out["raum"] = await rv_snapshot(_device_id(request), max_age=1.5, voll=bool(voll))
@@ -45340,6 +45341,8 @@ async def ruview_post(request: Request):
             return JSONResponse({"meldung": f"Aufnahme gespeichert ({j.get('duration_secs', '?')} s).", **j})
         if a == "aufnahmen":
             return JSONResponse(await _rv_http("/api/v1/recording/list", dev=dev))
+        if a == "auto":
+            return JSONResponse(await rv_auto_einrichten(dev, str(d.get("passwort") or ""), str(d.get("host") or ""), str(d.get("benutzer") or "")))
         if a == "knoten_pruefen":
             return JSONResponse(await rv_knoten_pruefen(dev, str(d.get("port") or "")))
         if a == "knoten_einrichten":
@@ -45751,6 +45754,89 @@ async def _rv_public_ip() -> str:
         return ""
 
 
+# --- Ohne SSH: Jarvis richtet RuView selbst auf dem Server ein ---
+# Jarvis kann schon eigene Server per SSH steuern (Root-Server, eigener Schlüssel). Steht dieser Server dort, startet Jarvis
+# das Einrichtungs-Skript selbst als root. Sonst einmal Adresse + root-Passwort im Fenster: Jarvis trägt seinen Schlüssel ein,
+# das Passwort wird nicht gespeichert. Danach geht alles per Knopf/Sprache (auch die Firewall für UDP 5005, falls ufw/firewalld).
+def _rv_my_ips() -> set[str]:
+    out = set()
+    try:
+        for addrs in psutil.net_if_addrs().values():
+            for a in addrs:
+                if a.family == _socket.AF_INET and not a.address.startswith("127."):
+                    out.add(a.address)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+async def _rv_this_rs() -> dict | None:
+    """Root-Server-Eintrag, der auf genau diesen Server zeigt (gleiche IP)."""
+    lst = _rs_list()
+    if not lst:
+        return None
+    mine = _rv_my_ips() | ({ip} if (ip := await _rv_public_ip()) else set())
+    for x in lst:
+        ip = await asyncio.to_thread(_rv_ipv4, x["host"])
+        if ip and ip in mine:
+            return x
+    return None
+
+
+async def rv_auto_einrichten(dev: str = "", passwort: str = "", host: str = "", benutzer: str = "") -> dict:
+    """RuView auf dem Jarvis-Server einrichten, ohne dass Sven selbst per SSH muss."""
+    if IS_PC:
+        raise RuntimeError("Das geht nur auf dem Jarvis-Server.")
+    if rv_installed():
+        si = rv_server_info()
+        if not si.get("laeuft"):
+            rv_ctl("start")
+            return {"meldung": "RuView ist schon eingerichtet, ich starte es."}
+        return {"meldung": "RuView ist schon eingerichtet und läuft."}
+    st = _rv_state.get("setup") or {}
+    if st and not st.get("fertig") and time.time() - st.get("t", 0) < 900:
+        return {"meldung": "Die Einrichtung läuft schon …", "setup": st}
+    try:
+        x = await _rv_this_rs()
+        if not x and passwort:
+            pub = await _rv_public_ip()
+            c = rs_save({"name": "Jarvis-Server", "host": (host or pub).strip(), "user": (benutzer or "root").strip(), "port": 22})
+            await rs_install_key(c["id"], passwort)
+            x = c
+        if not x:
+            return {"brauche_zugang": True, "host": await _rv_public_ip(),
+                    "meldung": "Ich brauche einmal Zugang zu deinem Server: im Fenster WLAN-Sensor → Einrichten das root-Passwort eingeben. "
+                               "Jarvis trägt dann seinen eigenen Schlüssel ein, das Passwort wird nicht gespeichert."}
+        r = await rs_script(x, f"set -e\ncurl -fsSL {RV_SETUP_URL} | bash\n", "WLAN-Sensor einrichten")
+    except AmpError as exc:
+        raise RuntimeError(str(exc)) from None
+    _rv_state["setup"] = {"job": r.get("job"), "server": x["name"], "t": time.time(), "fertig": False, "ok": None, "meldung": "läuft …", "log": ""}
+    asyncio.get_running_loop().create_task(_rv_setup_watch(r.get("job")))
+    return {"meldung": f"Ich richte RuView auf {x['name']} ein (etwa 1–2 Minuten). Ich sage Bescheid.", "setup": _rv_state["setup"]}
+
+
+async def _rv_setup_watch(jid: str) -> None:
+    st = _rv_state.get("setup") or {}
+    for _ in range(120):
+        await asyncio.sleep(5)
+        try:
+            j = await rs_job(jid)
+        except Exception:  # noqa: BLE001
+            continue
+        st["log"] = str(j.get("log") or "")[-3000:]
+        if j.get("fertig") or rv_installed():
+            ok = rv_installed() or j.get("code") == 0
+            st.update(fertig=True, ok=ok, meldung="RuView ist eingerichtet und läuft im Demo-Modus." if ok
+                      else "Einrichtung fehlgeschlagen: " + (st["log"].strip().splitlines() or ["?"])[-1][:200])
+            _kv_set("rv_auto_done", 1 if ok else 0)
+            try:
+                announce("WLAN-Sensor: " + st["meldung"], "info" if ok else "warn", push_too=True, source="WLAN-Sensor")
+            except Exception:  # noqa: BLE001
+                pass
+            return
+    st.update(fertig=True, ok=False, meldung="Die Einrichtung antwortet nicht mehr.")
+
+
 async def rv_knoten_pruefen(dev: str, port: str = "") -> dict:
     """Board am PC finden und erkennen: Anschluss, Chip, Flash, passendes Paket, WLAN des PCs."""
     if not _pc_target(dev):
@@ -45795,7 +45881,10 @@ def _rv_knoten_nr(mac: str) -> int:
 async def rv_knoten_einrichten(dev: str, port: str = "", ssid: str = "", passwort: str = "", ziel: str = "", name: str = "") -> dict:
     """Board per USB zum WLAN-Sensor machen (überschreibt die Firmware des Boards)."""
     if not _rv_conf() and not rv_installed():
-        raise RuntimeError("RuView läuft noch nicht. Erst einrichten: „Öffne den WLAN-Sensor“ → Einrichten.")
+        r = await rv_auto_einrichten(dev)
+        if r.get("brauche_zugang"):
+            raise RuntimeError("RuView ist auf dem Server noch nicht eingerichtet. " + r["meldung"])
+        raise RuntimeError(r["meldung"] + " Danach das Board nochmal einrichten.")
     if _rv_state.get("job") and not _rv_state["job"].get("fertig") and time.time() - _rv_state["job"].get("t", 0) < 900:
         raise RuntimeError("Ich richte gerade schon ein Board ein. Bitte warten, bis es fertig ist.")
     b = await rv_knoten_pruefen(dev, port)
@@ -45942,6 +46031,18 @@ TOOLS["raum_knoten_einrichten"]["ask"] = lambda a: ("das Board am PC" + (f" ({a[
                                                     + " machen (was vorher drauf war, wird überschrieben)")
 
 
+@_tool("raum_sensor_einrichten", "RuView (WLAN-Sensor) auf dem Jarvis-Server selbst einrichten, ohne SSH durch den Nutzer "
+       "(über Jarvis' eigenen Server-Zugang). Danach läuft es im Demo-Modus, bis Boards eingerichtet sind.", {}, "normal", group=_RVG)
+async def _t_raum_einrichten(a, ctx):
+    try:
+        r = await rv_auto_einrichten((ctx or {}).get("dev", ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    if r.get("brauche_zugang"):
+        r["_client"] = {"ruview": {"tab": "einrichten"}}
+    return r
+
+
 @_tool("raum_knoten_liste", "WLAN-Sensor (RuView): eingerichtete Knoten/Boards und ob gerade eines eingerichtet wird", {}, "lesen", group=_RVG)
 async def _t_raum_knoten_liste(a, ctx):
     kn = sorted((_kv_get("ruview_knoten", {}) or {}).values(), key=lambda v: v.get("nr") or 0)
@@ -45965,6 +46066,8 @@ _RV_KNOTEN = _re.compile(r"\b(?:mach\w*|richte?\w*|flash\w*|spiel\w*|verwandl\w*
                          r"\b(?:wlan-?\s*sensor\w*|wifi-?\s*sensor\w*|raum-?\s*sensor\w*|ruview|sensor-?\s*knoten)\b"
                          r"|\b(?:wlan-?\s*sensor|ruview|sensor)-?\s*knoten\b.*\b(?:einricht\w*|anlegen|hinzufüg\w*|aufspiel\w*)\b"
                          r"|\b(?:neue[nrs]?|weitere[nrs]?)\s+(?:wlan-?\s*sensor|ruview-?\s*knoten|sensor-?\s*knoten)\b", _re.I)
+_RV_SETUP = _re.compile(r"\b(?:richte?\w*|installier\w*|setz\w*)\b.*\b(?:wlan-?\s*sensor|ruview|raum-?\s*sensor)\b.*\b(?:ein|auf|installieren)\b"
+                        r"|\b(?:wlan-?\s*sensor|ruview)\s+(?:einrichten|installieren)\b", _re.I)
 _RV_PORT = _re.compile(r"\b(COM\d{1,3}|/dev/tty\w+)\b", _re.I)
 _RV_SRV = _re.compile(r"\b(start\w*|stopp\w*|beend\w*|aktualisier\w*|update)\b.*\b(?:ruview|wlan-?\s*sensor)\b(?:.*\b(demo|esp32|echt\w*))?", _re.I)
 
@@ -45977,6 +46080,8 @@ async def rv_nl(text: str, dev: str):
         nm = _re.search(r"\b(?:im|in der|in dem|für (?:das|die|den))\s+([A-ZÄÖÜa-zäöü][\wäöüß-]{2,30})\s*$", t)
         _rv_state["knoten_frage_t"] = time.time()
         return {"tool": ("raum_knoten_einrichten", {**({"port": pm.group(1)} if pm else {}), **({"name": nm.group(1)} if nm else {})})}
+    if _RV_SETUP.search(t) and not IS_PC:
+        return {"tool": ("raum_sensor_einrichten", {})}
     if _RV_OPEN.search(t):
         tab = "einrichten" if _re.search(r"einricht", t, _re.I) else ""
         return {"say": "Ich öffne den WLAN-Sensor.", "ruview": {"tab": tab}}
@@ -46047,6 +46152,12 @@ async def _rv_start() -> None:
                     os.replace(tmp, RV_CTL_DIR / "alive")
                 except OSError:
                     pass
+            if k == 3 and not rv_installed() and not _kv_get("rv_auto_done", 0) and _flag(_secrets_load(), "rv_auto", True):
+                try:  # einmal von selbst einrichten, wenn Jarvis schon Zugang zu diesem Server hat
+                    if await _rv_this_rs():
+                        await rv_auto_einrichten()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[RuView] Auto-Einrichtung: {exc}", flush=True)
             if not _rv_conf():
                 continue
             try:

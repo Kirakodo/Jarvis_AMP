@@ -104,6 +104,18 @@ host_info() {
   printf 'cpus=%s\nram_gb=%s\nt=%s\n' "$(nproc)" "$(awk '/MemTotal/{printf "%d", $2/1048576}' /proc/meminfo)" "$(date +%s)" | put host 644
   put token 640 "$(stat -c %g "$CTL")" < "$DATA/token"
 }
+# Firewall auf dem Server fuer UDP 5005 oeffnen (nur fuer die erlaubten Adressen), falls ufw oder firewalld aktiv ist.
+# Docker-Ports gehen meist schon an der Firewall vorbei; eine Firewall beim Hoster (Web-Oberflaeche) kann das Skript nicht aendern.
+open_fw() {
+  local ip
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    for ip in ${ERLAUBT//,/ }; do ufw allow proto udp from "$ip" to any port 5005 comment jarvis-ruview >/dev/null 2>&1 || true; done
+  fi
+  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --add-port=5005/udp >/dev/null 2>&1 || true
+    firewall-cmd --permanent --add-port=5005/udp >/dev/null 2>&1 || true
+  fi
+}
 run_rv() {
   local gw src args=()
   load; gw="$(gateway)"
@@ -131,6 +143,7 @@ run_rv() {
       docker network connect --alias "$NAME" "$net" "$NAME" 2>/dev/null || true
     done
   done
+  [[ $MODUS == esp32 ]] && open_fw
   sleep 3
   if running; then status running "Laeuft ($([[ $MODUS == esp32 ]] && echo "echte ESP32-Knoten" || echo "Demo-Modus, simulierte Daten"))"
   else status error "RuView ist gleich wieder ausgegangen (docker logs $NAME)"; return 1; fi
