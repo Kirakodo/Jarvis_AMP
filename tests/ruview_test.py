@@ -173,10 +173,155 @@ async def main():
     r = await h.phase2_intent("Stoppe den WLAN-Sensor", dev)
     check("gestoppt" in (r or {}).get("say", ""), f"Stoppen per Sprache -> {(r or {}).get('say')}")
 
+    await boards(dev)
     srv.shutdown()
     print()
     print("FEHLER:" if fehler else "Alles OK", *fehler, sep="\n  ")
     sys.exit(1 if fehler else 0)
+
+
+def _parttable(entries):
+    import struct
+    b = b""
+    for label, typ, sub, off, size in entries:
+        b += b"\xaa\x50" + bytes([typ, sub]) + struct.pack("<II", off, size) + label.encode().ljust(16, b"\0") + b"\0\0\0\0"
+    return b + b"\xff" * (0xC00 - len(b))
+
+
+def _tar(files: dict, bad: str = "") -> bytes:
+    import io
+    import tarfile
+    bio = io.BytesIO()
+    with tarfile.open(fileobj=bio, mode="w:gz") as tf:
+        for n, data in files.items():
+            ti = tarfile.TarInfo(n)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+        if bad:
+            ti = tarfile.TarInfo(bad)
+            ti.size = 1
+            tf.addfile(ti, io.BytesIO(b"x"))
+    return bio.getvalue()
+
+
+async def boards(dev):
+    """Board per USB zum WLAN-Sensor machen: Erkennen, Paket wählen, Firmware prüfen, NVS bauen, esptool, Server umstellen."""
+    import hashlib
+    print("-- Boards --")
+    check(h.rv_fw_variant("ESP32-S3 (QFN56) (revision v0.2)", "8MB") == ("s3", ""), "S3 mit 8 MB -> 4-MB-Paket")
+    check(h.rv_fw_variant("ESP32-C6 (QFN40) (revision v0.0)", "4MB")[0] == "c6", "C6 -> C6-Paket")
+    check(h.rv_fw_variant("ESP32-C3 (QFN32)", "4MB")[0] == "" and "ESP32-S3" in h.rv_fw_variant("ESP32-C3", "4MB")[1], "C3 wird abgelehnt")
+    check(h.rv_fw_variant("ESP32-S3", "2MB")[0] == "", "2 MB zu klein")
+    check(h.rv_fw_variant("ESP32-D0WD-V3 (revision v3.0)", "4MB")[0] == "", "klassischer ESP32 wird abgelehnt")
+
+    os.environ["HOME"] = os.environ["USERPROFILE"] = str(tmp / "home")
+    pt = _parttable([("nvs", 1, 2, 0x9000, 0x6000), ("otadata", 1, 0, 0xF000, 0x2000), ("phy_init", 1, 1, 0x11000, 0x1000),
+                     ("ota_0", 0, 0x10, 0x20000, 0x1D0000), ("ota_1", 0, 0x11, 0x1F0000, 0x1D0000)])
+    (tmp / "pt.bin").write_bytes(pt)
+    check(h._rv_parts(tmp / "pt.bin")["nvs"] == (0x9000, 0x6000) and h._rv_parts(tmp / "pt.bin")["ota_0"][0] == 0x20000, "Partitionstabelle gelesen")
+    fw = {"bootloader.bin": b"\xe9boot", "partition-table-4mb.bin": pt, "ota_data_initial.bin": b"\xff" * 32, "esp32-csi-node-4mb.bin": b"\xe9app" * 100}
+    sums = "".join(f"{hashlib.sha256(v).hexdigest()}  {k}\n" for k, v in fw.items())
+    good = _tar({f"esp32-csi-node-firmware-4mb/{k}": v for k, v in {**fw, "SHA256SUMS.txt": sums.encode()}.items()})
+    URLS = {
+        h.RV_FW_API: json.dumps([
+            {"tag_name": "v0.9.0-esp32", "prerelease": True, "assets": [{"name": "esp32-csi-node-firmware-4mb.tar.gz", "browser_download_url": "https://x/pre.tgz"}]},
+            {"tag_name": "v0.8.8-esp32", "prerelease": False, "assets": [
+                {"name": "esp32-csi-node-firmware-4mb.tar.gz", "browser_download_url": "https://x/stable.tgz"},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://x/SUMS"}]}]).encode(),
+        "https://x/stable.tgz": good,
+        "https://x/SUMS": f"{hashlib.sha256(good).hexdigest()}  esp32-csi-node-firmware-4mb.tar.gz\n".encode(),
+        "https://api.ipify.org": b"203.0.113.9",
+    }
+    h._rv_get = lambda url, timeout=0: URLS[url]
+    check(h._rv_fw_pick("s3")["tag"] == "v0.8.8-esp32", "stabile Firmware wird bevorzugt")
+    # kaputte Pakete
+    (tmp / "bad.tgz").write_bytes(_tar({"a.bin": b"1"}, bad="../evil.bin"))
+    try:
+        h._rv_safe_extract(tmp / "bad.tgz", tmp / "out")
+        check(False, "Pfad mit .. wird abgelehnt")
+    except RuntimeError:
+        check(not (tmp / "evil.bin").exists(), "Pfad mit .. wird abgelehnt")
+    try:
+        h._rv_sums_check("0" * 64 + "  pt.bin\n", {"pt.bin": tmp / "pt.bin"}, lambda *a: None)
+        check(False, "falsche Prüfsumme fällt auf")
+    except RuntimeError:
+        check(True, "falsche Prüfsumme fällt auf")
+
+    # Nachbauten: NVS-Generator und esptool als Module im Arbeitsordner, USB, WLAN, PC-Verbindung
+    (tmp / "esp_idf_nvs_partition_gen").mkdir(exist_ok=True)
+    (tmp / "esp_idf_nvs_partition_gen" / "__init__.py").write_text("")
+    (tmp / "esp_idf_nvs_partition_gen" / "__main__.py").write_text(
+        "import sys, shutil\nassert sys.argv[1] == 'generate' and sys.argv[4] == '0x6000'\nshutil.copy(sys.argv[2], sys.argv[3])\n")
+    (tmp / "fake_esptool.py").write_text(
+        "import sys, json, shutil\nargs = sys.argv[1:]\njson.dump(args, open('esptool-args.json', 'w'))\n"
+        "i = args.index('0x9000')\nshutil.copy(args[i + 1], 'nvs-geschrieben.csv')\n"
+        "for p in (0, 50, 100):\n    print(f'Writing at 0x00020000... ({p} %)', flush=True)\n")
+    h._esp_esptool_cmd = lambda: [sys.executable, "-m", "fake_esptool"]
+    h._esp_usb_ports = lambda: [{"port": "COM7", "beschreibung": "USB JTAG/serial debug unit", "esp": True}, {"port": "COM3", "esp": False}]
+    CHIP = {"chip": "ESP32-S3 (QFN56) (revision v0.2)", "flash": "8MB", "mac": "aa:bb:cc:00:11:22"}
+    h._esp_usb_info = lambda a: dict(CHIP)
+    h._rv_wlan_pc = lambda: {"ssid": "Heimnetz", "passwort": "geheim123", "kanal": 6}
+    h._rv_watch_serial = lambda port, log, secs=0: "ok:192.168.178.44"
+
+    async def _pub():
+        return "198.51.100.7"
+    h._rv_public_ip = _pub
+    h._pc_target = lambda d: "pc1"
+
+    async def _pc_call(d, action, args, timeout=30):
+        return await asyncio.to_thread(h._pc_do, action, args)
+    h.pc_call = _pc_call
+
+    b = await h.rv_knoten_pruefen(dev)
+    check(b["port"] == "COM7" and b["paket"] == "s3" and b["passt"] and b["nr"] == 1, f"Board erkannt: {b.get('port')} {b.get('paket')} nr={b.get('nr')}")
+    check(b["ssid"] == "Heimnetz" and b["passwort_da"] and "passwort" not in b, "WLAN vom PC, Passwort bleibt am PC")
+
+    r = await h.phase2_intent("Mach das Board zum WLAN-Sensor im Wohnzimmer", dev)
+    check(bool(r and r.get("handled")) and not h._rv_state.get("job"), f"per Sprache: erst Rückfrage (überschreibt das Board) -> {(r or {}).get('say')}")
+    check(h._RV_KNOTEN.search("Richte einen neuen WLAN-Sensor-Knoten ein") and not h._RV_KNOTEN.search("Ist jemand zuhause?"), "Sprachmuster Board")
+
+    for f in h.RV_CTL_DIR.glob("req-*"):
+        f.unlink()
+    r = await h.TOOLS["raum_knoten_einrichten"]["fn"]({"name": "Wohnzimmer"}, {"dev": dev})
+    check("Wohnzimmer" in r.get("meldung", "") and r.get("ziel") == "198.51.100.7", f"Einrichten gestartet: {r}")
+    req = "".join(f.read_text() for f in h.RV_CTL_DIR.glob("req-*"))
+    check("modus=esp32" in req and "erlaubt=203.0.113.9" in req, f"Server auf echte Knoten, Heim-IP frei: {req!r}")
+    for _ in range(40):
+        await asyncio.sleep(1)
+        if (h._rv_state.get("job") or {}).get("fertig"):
+            break
+    j = h._rv_state.get("job") or {}
+    check(j.get("ok") and "im WLAN" in (j.get("meldung") or ""), f"Auftrag fertig: {j.get('meldung')} | {j.get('log', '')[-300:]}")
+    args = json.loads((tmp / "esptool-args.json").read_text()) if (tmp / "esptool-args.json").exists() else []
+    check(args[:2] == ["--chip", "esp32s3"] and "write_flash" in args and all(x in args for x in ("0x0", "0x8000", "0xf000", "0x20000", "0x9000")),
+          f"esptool: {' '.join(a if not a.endswith('.bin') else Path(a).name for a in args)}")
+    app = args[args.index("0x20000") + 1] if "0x20000" in args else ""
+    check(app.endswith("esp32-csi-node-4mb.bin"), "4-MB-App an 0x20000")
+    nvs = (tmp / "nvs-geschrieben.csv").read_text() if (tmp / "nvs-geschrieben.csv").exists() else ""
+    check("csi_cfg,namespace" in nvs and "ssid,data,string,Heimnetz" in nvs and "password,data,string,geheim123" in nvs
+          and "target_ip,data,string,198.51.100.7" in nvs and "target_port,data,u16,5005" in nvs and "node_id,data,u8,1" in nvs, f"NVS: {nvs!r}")
+    check(not list((tmp / "home").rglob("nvs.csv")), "WLAN-Passwort bleibt nicht liegen")
+    kn = h._kv_get("ruview_knoten", {})
+    check(kn.get("aa:bb:cc:00:11:22", {}).get("fertig") and kn["aa:bb:cc:00:11:22"]["name"] == "Wohnzimmer", f"Knoten gemerkt: {kn}")
+    check(h._rv_knoten_nr("aa:bb:cc:00:11:22") == 1 and h._rv_knoten_nr("ff:ff:ff:00:00:01") == 2, "Knoten-Nummern")
+    check((tmp / "home" / ".openjarvis" / "ruview-fw" / "v0.8.8-esp32" / "s3" / ".ok").exists(), "Firmware zwischengespeichert")
+    t = await h.TOOLS["raum_knoten_liste"]["fn"]({}, {"dev": dev})
+    check(t["knoten"] and t["knoten"][0]["name"] == "Wohnzimmer", f"Werkzeug Knotenliste: {t}")
+
+    CHIP.update(chip="ESP32-C3 (QFN32) (revision v0.4)", mac="aa:bb:cc:00:11:33")
+    h._rv_state["job"] = None
+    try:
+        await h.rv_knoten_einrichten(dev)
+        check(False, "C3 wird beim Einrichten abgelehnt")
+    except RuntimeError as exc:
+        check("ESP32-S3" in str(exc), f"C3 abgelehnt: {exc}")
+    h._rv_wlan_pc = lambda: {"ssid": "Heimnetz", "passwort": "", "kanal": 36}
+    CHIP.update(chip="ESP32-S3", mac="aa:bb:cc:00:11:44")
+    try:
+        await h.rv_knoten_einrichten(dev)
+        check(False, "ohne Passwort: Hinweis")
+    except RuntimeError as exc:
+        check("Passwort" in str(exc), f"ohne Passwort: {exc}")
 
 
 asyncio.run(main())

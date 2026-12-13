@@ -17236,13 +17236,13 @@ try { renderSheet(); } catch {}
 
 /* ================= WLAN-Sensor (RuView): Anwesenheit, Personen, Bewegung, Sturz, Atmung/Puls über WLAN-Funkwellen ================= */
 const RVW = (() => {
-  const S = { tab: "live", d: null, tm: 0, busy: false, ip: "" };
+  const S = { tab: "live", d: null, tm: 0, busy: false, ip: "", k: null };
   const E = s => escapeHtml(String(s ?? ""));
   const get = async (voll) => { try { return await (await fetch("/j/ruview" + (voll ? "?voll=1" : ""), { cache: "no-store" })).json(); } catch { return { conf: false, fehler: "Server nicht erreichbar." }; } };
   const post = async b => { try { return await (await jpost("/j/ruview", b)).json(); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung || j.msg; if (m) toast(m, /…$/.test(m) ? "info" : "ok"); return true; };
-  const TABS = [["live", "Live"], ["setup", "Einrichten"], ["hilfe", "Hilfe"]];
-  const ALIAS = { einrichten: "setup", einrichtung: "setup", server: "setup", live: "live", hilfe: "hilfe" };
+  const TABS = [["live", "Live"], ["setup", "Einrichten"], ["knoten", "Boards"], ["hilfe", "Hilfe"]];
+  const ALIAS = { einrichten: "setup", einrichtung: "setup", server: "setup", live: "live", hilfe: "hilfe", knoten: "knoten", boards: "knoten", board: "knoten" };
   const cmd = st => `curl -fsSL ${(st && st.setup_url) || "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/ruview/ruview-setup.sh"} | bash`;
   function ensure() {
     if ($("#rv-dlg")) return;
@@ -17266,7 +17266,8 @@ const RVW = (() => {
     show();
     S.tm = setInterval(async () => {
       if ($("#rv-dlg").hidden || document.hidden || S.busy) return;
-      if (S.tab === "live" || (S.tab === "setup" && S.d && S.d.server && S.d.server.zustand === "working")) { S.d = await get(); show(); }
+      if (S.tab === "live" || (S.tab === "setup" && S.d && S.d.server && S.d.server.zustand === "working")
+        || (S.tab === "knoten" && S.d && S.d.job && !S.d.job.fertig)) { S.d = await get(); show(); }
     }, 2500);
   }
   function head() {
@@ -17282,6 +17283,7 @@ const RVW = (() => {
     const B = $("#rv-body");
     if (S.tab === "setup") return renderSetup(B);
     if (S.tab === "hilfe") return renderHelp(B);
+    if (S.tab === "knoten") return renderBoards(B);
     return renderLive(B);
   }
 
@@ -17382,6 +17384,37 @@ const RVW = (() => {
         ${eigen ? `<div class="hint ok" style="margin-top:6px">Eingetragen: ${E(d.url)}</div>` : ""}</div></div>`;
   }
 
+  /* ---------- Boards: per USB zum WLAN-Sensor machen ---------- */
+  function renderBoards(B) {
+    const d = S.d || {}, k = S.k, j = d.job, kn = d.knoten || [];
+    const keep = id => { const x = $("#" + id); return x ? x.value : null; };
+    const v = { ssid: keep("rv-ssid"), pw: keep("rv-pw"), name: keep("rv-name") };
+    const run = j && !j.fertig;
+    const info = !k ? '<div class="hint">Board per USB (Datenkabel) an den PC stecken, dann „Board erkennen“.</div>'
+      : k.mehrere ? `<div class="hint">Mehrere Boards stecken am PC. Welches?</div><div class="am-btns" style="margin-top:6px">${k.mehrere.map(p => `<button class="small-btn" data-act="rv-kpick" data-port="${E(p.port)}">${E(p.port)}${p.beschreibung ? " · " + E(p.beschreibung) : ""}</button>`).join("")}</div>`
+      : `<div class="am-grid"><div>Anschluss<b>${E(k.port)}</b></div><div>Chip<b style="font-size:12.5px">${E(k.chip || "?")}</b></div><div>Speicher<b>${E(k.flash || "?")}</b></div>
+          <div>Firmware<b class="${k.passt ? "ok" : "bad"}">${k.passt ? "RuView " + E(k.paket_name) : "passt nicht"}</b></div></div>
+        ${k.passt ? "" : `<div class="bad" style="margin-top:6px">${E(k.fehler_board)}</div>`}
+        ${k.kanal > 14 ? '<div class="hint mid" style="margin-top:6px">Dein PC hängt im 5-GHz-WLAN. Das Board kann nur 2,4 GHz: gleicher WLAN-Name auf 2,4 GHz geht, sonst unten ein 2,4-GHz-WLAN eintragen.</div>' : ""}`;
+    const form = k && k.passt ? `<div class="am-row" style="margin-top:8px"><span>WLAN-Name</span><input type="text" id="rv-ssid" value="${E(v.ssid ?? k.ssid ?? "")}" placeholder="WLAN (2,4 GHz)" autocomplete="off"></div>
+        <div class="am-row"><span>Passwort</span><input type="password" id="rv-pw" value="${E(v.pw ?? "")}" placeholder="${k.passwort_da ? "vom PC gelesen, leer lassen" : "WLAN-Passwort"}" autocomplete="new-password"></div>
+        <div class="am-row"><span>Name</span><input type="text" id="rv-name" value="${E(v.name ?? "")}" placeholder="z. B. Wohnzimmer (sonst Knoten ${E(k.nr)})" maxlength="40"></div>
+        <div class="hint">Das Passwort bleibt auf dem PC. Ziel: ${k.art === "eigen" ? "dein RuView-Server" : "der Jarvis-Server"} (UDP 5005)${k.oeffentlich && k.art !== "eigen" ? `, freigegeben für deine Heim-IP ${E(k.oeffentlich)}` : ""}.</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="rv-kgo"${run ? " disabled" : ""}>⚡ Zum WLAN-Sensor machen</button></div>` : "";
+    const prog = j ? `<div class="am-card"><h4>${E(j.name || "Board")}: ${j.fertig ? (j.ok ? "fertig" : "fehlgeschlagen") : "wird eingerichtet …"}</h4>
+        <div class="am-bar"><i style="width:${Math.max(3, +j.prozent || 0)}%"></i></div><div class="${j.fertig ? (j.ok ? "ok" : "bad") : "hint"}" style="margin-top:6px">${E(j.meldung || "")}</div>
+        ${j.log ? `<details style="margin-top:6px"><summary class="hint">Log</summary><pre class="hint" style="white-space:pre-wrap;max-height:180px;overflow:auto;font-size:11.5px">${E(j.log.slice(-2500))}</pre></details>` : ""}</div>` : "";
+    B.innerHTML = `<div class="am-card"><h4>Board zum WLAN-Sensor machen</h4>
+        <ol class="hint" style="line-height:1.6;margin:0 0 8px;padding-left:18px"><li>Board per USB an den PC stecken (Jarvis-HUD am PC offen${d.pc ? ' <b class="ok">✓</b>' : ' <b class="bad">gerade aus</b>'}).</li>
+          <li>„Board erkennen“: Jarvis liest Chip und Speicher und wählt die passende RuView-Firmware.</li><li>„Zum WLAN-Sensor machen“: Firmware, WLAN und Ziel kommen drauf (ca. 2 Minuten).</li></ol>
+        <div class="am-btns"><button class="small-btn${k ? "" : " go"}" data-act="rv-kcheck"${run ? " disabled" : ""}>🔍 Board erkennen</button></div>
+        <div style="margin-top:8px">${info}</div>${form}
+        <div class="hint" style="margin-top:8px">Achtung: Was vorher auf dem Board war, wird überschrieben. ThinkKira-Boards dafür nicht nehmen.<br>Per Sprache: „Mach das Board zum WLAN-Sensor“ (oder „… im Wohnzimmer“).</div></div>
+      ${prog}
+      <div class="am-card"><h4>Eingerichtete Boards</h4>${kn.length ? `<div class="am-grid">${kn.map(x => `<div>${E(x.name || "Knoten " + x.nr)}<b class="${x.fertig ? "ok" : "mid"}" style="font-size:12.5px">${E(x.chip || "ESP32")}</b><small class="hint">Nr. ${E(x.nr)} · ${E(x.ssid || "")}${x.fertig ? "" : " · nicht fertig"}</small>
+        <button class="small-btn" style="margin-top:4px" data-act="rv-kdel" data-mac="${E(x.mac)}">Entfernen</button></div>`).join("")}</div>` : '<div class="hint">Noch keine.</div>'}</div>`;
+  }
+
   /* ---------- Hilfe ---------- */
   function renderHelp(B) {
     B.innerHTML = `<div class="am-card"><h4>So funktioniert es</h4><div class="hint" style="line-height:1.55">
@@ -17389,9 +17422,8 @@ const RVW = (() => {
       Daraus erkennt es Anwesenheit, Personenzahl, Bewegung und Stürze, durch Wände und im Dunkeln, ohne Kamera. Atmung und Puls gehen nach einer Kalibrierung mit genau einer Person im Raum.</div></div>
       <div class="am-card"><h4>Was du für echte Werte brauchst</h4><ol class="hint" style="line-height:1.6;margin:0;padding-left:18px">
         <li>1 bis 3 <b>ESP32-S3</b>-Boards (je ca. 9 €, z. B. ESP32-S3-DevKitC mit 8 MB Flash). Deine ThinkKira-Boards bleiben, wie sie sind.</li>
-        <li>RuView-Firmware aufspielen (am PC per USB): <code>python -m esptool --chip esp32s3 --port COM9 write_flash …</code>, Dateien aus den RuView-Releases.</li>
-        <li>WLAN und Ziel eintragen: <code>python provision.py --port COM9 --ssid "DeinWLAN" --password "…" --target-ip &lt;Ziel&gt;</code>. Ziel = öffentliche Adresse des Jarvis-Servers (Weg 1) oder dein RuView-PC (Weg 2).</li>
-        <li>Hier unter „Einrichten“ auf „Echte Knoten“ umstellen. Nach ca. 30 Sekunden Lernzeit kommen echte Werte.</li></ol></div>
+        <li>Board per USB an den PC, dann im Reiter <a href="#" data-act="rv-tab" data-tab="knoten">Boards</a> „Board erkennen“ und „Zum WLAN-Sensor machen“ (oder sagen: „Mach das Board zum WLAN-Sensor“). Jarvis spielt die passende Firmware auf, trägt dein WLAN ein und stellt den Server auf echte Knoten um.</li>
+        <li>Nach ca. 30 Sekunden Lernzeit kommen echte Werte. Der Router muss 2,4-GHz-WLAN haben.</li></ol></div>
       <div class="am-card"><h4>Ehrlich gesagt</h4><div class="hint">Anwesenheit und Bewegung sind das Zuverlässigste. Personenzahl und Sturz sind gut, aber nicht perfekt. Das Körper-Skelett aus WLAN ist bei RuView noch im Aufbau. Atmung und Puls sind Schätzungen, kein Medizingerät.</div></div>`;
   }
 
@@ -17412,13 +17444,30 @@ const RVW = (() => {
       return;
     }
     if (a === "rv-rec") { res(await post({ aktion: b.dataset.a })); return; }
+    if (a === "rv-kcheck" || a === "rv-kpick") {
+      S.busy = true; b.disabled = true; const old = b.textContent; b.textContent = "Suche Board …";
+      const j = await post({ aktion: "knoten_pruefen", port: b.dataset.port || "" }); S.busy = false; b.disabled = false; b.textContent = old;
+      if (j.fehler) { res(j); S.k = null; } else S.k = j;
+      return show();
+    }
+    if (a === "rv-kgo") {
+      const k = S.k || {}, body = { aktion: "knoten_einrichten", port: k.port, ssid: ($("#rv-ssid").value || "").trim(), passwort: $("#rv-pw").value || "", name: ($("#rv-name").value || "").trim() };
+      if (!body.ssid) { toast("Bitte den WLAN-Namen eintragen.", "err"); return; }
+      if (!body.passwort && !(k.passwort_da && body.ssid === k.ssid)) { toast("Bitte das WLAN-Passwort eintragen.", "err"); return; }
+      if (body.ssid === k.ssid && k.passwort_da && !body.passwort) body.ssid = "";
+      if (!(await jConfirm(`Board an ${k.port} (${k.chip || "ESP32"}) zum WLAN-Sensor machen? Was vorher drauf war, wird überschrieben.`, { title: "WLAN-Sensor", ok: "Aufspielen" }))) return;
+      b.disabled = true; S.busy = true; const j = await post(body); S.busy = false;
+      if (res(j)) { S.k = null; S.d = await get(true); } else b.disabled = false;
+      return show();
+    }
+    if (a === "rv-kdel") { if (!(await jConfirm("Board aus der Liste entfernen? (Auf dem Board selbst ändert sich nichts.)", { title: "WLAN-Sensor", ok: "Entfernen" }))) return; res(await post({ aktion: "knoten_vergessen", mac: b.dataset.mac })); S.d = await get(true); return show(); }
   }
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-act^='rv-']"); if (b && b.closest("#rv-dlg, #rv-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
     const t = e.target.closest("[data-act^='rvt-']"); if (t) { e.preventDefault(); if (t.dataset.act === "rvt-open") open(true, "live"); else tile(); return; }
     if (e.target.closest('[data-act="ruview-open-win"], [data-mact="ruview"]')) { e.preventDefault(); open(true); }
   });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#rv-dlg") && !$("#rv-dlg").hidden && (document.activeElement || {}).id !== "rv-allow") open(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#rv-dlg") && !$("#rv-dlg").hidden && !/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "")) open(false); });
 
   /* ---------- Kachel ---------- */
   async function tile() {
