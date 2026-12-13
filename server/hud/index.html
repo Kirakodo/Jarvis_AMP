@@ -13112,6 +13112,7 @@ const SHOW = (() => {
     min: svg('<path d="M5 18h14"/>'), max: svg('<rect x="5" y="5" width="14" height="14" rx="1.5"/>'),
     restore: svg('<rect x="4" y="8" width="12" height="12" rx="1.5"/><path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3"/>'),
     close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
+    wall: svg('<rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><rect x="13" y="13" width="8" height="7" rx="1"/>'),
   };
   const esc = s => escapeHtml(String(s ?? ""));
   const safeUrl = u => /^(https?:\/\/|\/j\/)/i.test(String(u || "")) ? String(u) : "";
@@ -13144,7 +13145,7 @@ const SHOW = (() => {
     const r = W.dock ? dockRect(W.dock) : null;
     const [x, y, w, h] = r ? r : [W.g.x, W.g.y, W.g.w, W.g.h];
     Object.assign(el.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
-    el.dataset.dock = W.dock || "";
+    el.dataset.dock = W.dock || ""; el.classList.toggle("on-wall", !!W.data.wall);
     const mb = el.querySelector('[data-sw="max"]'); if (mb) { mb.innerHTML = W.dock === "max" ? IC.restore : IC.max; mb.title = W.dock === "max" ? "Wiederherstellen" : "Maximieren"; }
     if (anim) setTimeout(() => el.classList.remove("anim"), 200);
   }
@@ -13188,10 +13189,11 @@ const SHOW = (() => {
     const id = opt.id || ("w" + Date.now().toString(36) + (S.seq++));
     const W = { id, data, t: opt.t || Date.now(), g: opt.g ? clamp({ ...opt.g }) : defaultGeom(data.type), dock: opt.dock ?? (mob() ? "max" : ""),
       min: !!opt.min, clear: !!opt.clear, op: opt.op || 100, idx: opt.idx ?? -1 };
-    const el = document.createElement("div"); el.className = "sw"; el.dataset.id = id; W.el = el;
+    const el = document.createElement("div"); el.className = "sw"; el.dataset.id = id; el.dataset.type = data.type || ""; W.el = el;
     el.innerHTML = `<div class="sw-head"><svg class="i"><use href="#${ICON[data.type] || "i-img"}"/></svg><span class="sw-title"></span>
       <div class="sw-btns"><input type="range" class="sw-op" min="15" max="100" step="5" title="Sichtbarkeit">
       <button data-sw="clear" title="Hintergrund durchsichtig (z. B. PNG über ein anderes Fenster legen)">${IC.clear}</button>
+      <button data-sw="wall" title="An die Monitorwand (viele Fenster nebeneinander, als Ansicht speicherbar)">${IC.wall}</button>
       <button data-sw="dock" title="Andocken">${IC.dock}</button>
       ${!mob() ? `<button data-sw="pop" title="In eigenem Fenster öffnen (frei auf dem Bildschirm)">${IC.pop}</button>` : ""}
       <button data-sw="min" title="Verkleinern">${IC.min}</button><button data-sw="max" title="Maximieren">${IC.max}</button>
@@ -13217,11 +13219,12 @@ const SHOW = (() => {
       else if (a === "clear") setClear(W, !W.clear);
       else if (a === "dock") dockMenu(W);
       else if (a === "pop") popOut(W);
+      else if (a === "wall" && typeof WALL !== "undefined" && WALL.toggleWin) WALL.toggleWin(W.id);
     });
     el.querySelector(".sw-op").addEventListener("input", e => { W.op = +e.target.value; el.style.setProperty("--sw-op", W.op / 100); save(); });
     head.addEventListener("dblclick", e => { if (!e.target.closest(".sw-btns")) setDock(W, W.dock === "max" ? "" : "max"); });
     head.addEventListener("pointerdown", e => {
-      if (e.button !== 0 || e.target.closest(".sw-btns")) return;
+      if (e.button !== 0 || e.target.closest(".sw-btns") || (mob() && !W.data.wall)) return;  // Handy: Fenster ist immer ganz groß, nicht verschieben
       e.preventDefault(); head.setPointerCapture(e.pointerId);
       const r = el.getBoundingClientRect();
       let ox = e.clientX - r.left, oy = e.clientY - r.top;
@@ -20567,9 +20570,10 @@ const FRONT = (() => {
   /* Fenster, die zusammengehören (das zweite öffnet sich aus dem ersten, auch zeitversetzt) */
   const FAMILY = { s3v: ["s3"], s3l: ["s3"] };
   const bgOf = d => document.getElementById(d.id.replace(/-dlg$/, "") + "-bg");
+  const docking = el => !!window.FN_DOCKING && [...window.FN_DOCKING].some(s => { try { return el.matches(s); } catch { return false; } });
   function all() {
-    const list = FIXED.map(o => ({ ...o, el: $q(o.el), bg: o.bg ? $q(o.bg) : null })).filter(o => o.el);
-    document.querySelectorAll("section.dlg[id]").forEach(d => list.push({
+    const list = FIXED.map(o => ({ ...o, el: $q(o.el), bg: o.bg ? $q(o.bg) : null })).filter(o => o.el && !o.el.closest(".sw") && !docking(o.el));  // im Anzeige-Fenster (Monitorwand): eigenständig
+    document.querySelectorAll("section.dlg[id]").forEach(d => !d.closest(".sw") && !docking(d) && list.push({
       k: d.id, el: d, bg: bgOf(d), open: () => !d.hidden,
       close: () => { const b = bgOf(d); if (b && (b.dataset.act || b.onclick)) b.click(); else { const x = d.querySelector('.drawer-head [data-act$="close"]'); if (x) x.click(); } if (!d.hidden) { d.hidden = true; if (b) b.hidden = true; } },
     }));
@@ -22116,6 +22120,643 @@ try { renderSheet(); } catch {}
   html body .drawer-head > :is(button, a, .icon-btn, .small-btn) { flex: none; }
   html body :is(.dlg, .drawer) { max-width: 100vw; box-sizing: border-box; }
 </style>
+<style id="tk-views">
+  /* ================= Ansichten (Handy) und Funktionen im Fenster / an der Monitorwand ================= */
+  /* Handy: jede große Funktion ist eine eigene Ansicht wie der Chat. Untere Leiste bleibt, oben Zurück-Pfeil. */
+  .pg-back { display: none; }
+  body.mobile:not(.solo) .pg:not(.in-sw) { position: fixed !important; left: 0 !important; right: 0 !important; top: 0 !important;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important; width: auto !important; height: auto !important; max-height: none !important; max-width: none !important;
+    transform: none !important; margin: 0 !important; border-radius: 0 !important; border-width: 0 0 1px !important; opacity: 1 !important;
+    padding-top: env(safe-area-inset-top, 0px); box-sizing: border-box; display: flex !important; flex-direction: column; overflow: hidden; }
+  body.mobile:not(.solo) .pg:not(.in-sw) > :is(.dlg-body, .lab-body, .ds-body, .set-body) { flex: 1 1 auto; min-height: 0; overflow-y: auto; max-height: none !important; }
+  body.mobile:not(.solo) .pg:not(.in-sw)[hidden] { display: none !important; }
+  body.mobile.pg-on:not(.solo) .m-nav { z-index: 90; }
+  body.mobile.pg-on:not(.solo) .m-mic { z-index: 91; }
+  body.mobile.pg-on:not(.solo) .m-sheet-bg:not([hidden]) { z-index: 94; }
+  body.mobile.pg-on:not(.solo) .m-sheet:not([hidden]) { z-index: 95; }
+  body.mobile.pg-on:not(.solo) :is(.dlg-bg, .drawer-bg, .lab-bg, .ds-bg) { display: none !important; }
+  body.mobile:not(.solo) .pg:not(.in-sw) .pg-back { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; margin: 0 2px 0 -6px;
+    border: 0; background: none; color: var(--accent); cursor: pointer; border-radius: 50%; }
+  body.mobile:not(.solo) .pg:not(.in-sw) .pg-back svg { width: 24px; height: 24px; }
+  body.mobile:not(.solo) .pg:not(.in-sw) .pg-x { display: none !important; }
+  /* Handy: Anzeige-Fenster ohne PC-Knöpfe (Durchsichtig, Andocken, Maximieren, Ziehen), Knöpfe groß genug zum Tippen */
+  body.mobile .sw .sw-op, body.mobile .sw [data-sw="clear"], body.mobile .sw [data-sw="dock"], body.mobile .sw [data-sw="max"], body.mobile .sw:not(.on-wall) .sw-rz { display: none !important; }
+  body.mobile .sw-head { min-height: 44px; }
+  body.mobile .sw-btns button { min-width: 40px; min-height: 40px; }
+  .sw [data-sw="wall"].on, .sw.on-wall [data-sw="wall"] { color: var(--accent); }
+  /* Funktion in einem Anzeige-Fenster (PC frei, an der Monitorwand) */
+  .fnw { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .fnw > .in-sw { position: relative !important; inset: auto !important; left: auto !important; top: auto !important; right: auto !important; bottom: auto !important;
+    transform: none !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important;
+    border: 0 !important; border-radius: 0 !important; box-shadow: none !important; z-index: auto !important; opacity: 1 !important; pointer-events: auto !important;
+    display: flex !important; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  .fnw > .in-sw[hidden] { display: none !important; }
+  .fnw > .in-sw > :is(.dlg-body, .lab-body, .ds-body) { flex: 1 1 auto; min-height: 0; overflow: auto; max-height: none !important; }
+  .fnw > .in-sw :is([data-act$="close"], #btn-close-settings, #ds-close), .in-sw .fnw-btn { display: none !important; }
+  .dlg-bg.fnd-bg, .fnd-bg { display: none !important; }
+  .rcp { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .rcp .sw-tools select { flex: 1; min-width: 0; }
+  .rcp-body { flex: 1; overflow: auto; padding: 4px 14px 14px; font-size: 13.5px; line-height: 1.5; }
+  .rcp-body h3 { margin: 8px 0 2px; font-size: 15px; } .rcp-body h4 { margin: 12px 0 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .rcp-body ul { margin: 0; padding-left: 18px; } .rcp-body .hint { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+  .fnw .fnw-wait { margin: auto; color: var(--muted); font-size: 13px; }
+  body.fnd-settings .drawer-bg, body.fnd-voice .lab-bg, body.fnd-designer .ds-bg { display: none !important; }
+  .fnw-btn { flex: none; }
+  body.mobile .fnw-btn { display: none !important; }
+  /* Monitorwand-Leiste */
+  .wl-bar { position: fixed; top: 4px; left: 50%; transform: translateX(-50%); z-index: 75; display: flex; align-items: center; gap: 4px; padding: 3px 6px;
+    border: 1px solid var(--line-strong); border-radius: 999px; background: rgba(var(--dk-rgb, 4, 10, 18), .9); backdrop-filter: blur(8px); font-size: 12px; white-space: nowrap; max-width: calc(100vw - 12px); }
+  .wl-bar[hidden] { display: none; }
+  /* Hintergrund hinter der Wand: die Wand ist ein eigener Bildschirm, nichts schaut durch */
+  #wall-bg { position: fixed; inset: 0; z-index: 73; background: radial-gradient(120% 80% at 50% 0%, rgba(var(--acc-rgb), .07), transparent 60%), var(--bg, #02050a); }
+  #wall-bg[hidden] { display: none; }
+  body.mobile #wall-bg { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .wl-bar b { font: 600 11px var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); padding: 0 4px; }
+  .wl-bar .wl-n { color: var(--muted); font-family: var(--mono); padding-right: 4px; }
+  .wl-bar button { border: 1px solid transparent; background: none; color: var(--text); border-radius: 999px; padding: 4px 9px; cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 4px; }
+  .wl-bar button:hover { border-color: var(--line); }
+  .wl-bar button.on { border-color: var(--accent); color: var(--accent); background: rgba(var(--acc-rgb), .12); }
+  .wl-bar .wl-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 1px; }
+  .wl-bar .i { width: 15px; height: 15px; }
+  body.mobile .wl-bar { top: calc(env(safe-area-inset-top, 0px) + 2px); gap: 2px; padding: 2px 4px; }
+  body.mobile .wl-bar b, body.mobile .wl-bar .wl-l { display: none; }
+  body.mobile .wl-bar button { padding: 6px 8px; }
+  .wl-pop { position: fixed; z-index: 96; top: 44px; left: 50%; transform: translateX(-50%); width: min(460px, calc(100vw - 16px)); max-height: min(70vh, 640px); overflow-y: auto;
+    border: 1px solid var(--line-strong); border-radius: 12px; background: rgba(var(--dk-rgb, 4, 10, 18), .97); box-shadow: 0 12px 40px rgba(0,0,0,.6); padding: 10px 12px; font-size: 13px; }
+  .wl-pop[hidden] { display: none; }
+  .wl-pop h4 { margin: 10px 0 6px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .wl-pop h4:first-child { margin-top: 0; }
+  .wl-pop .wl-g { display: flex; flex-wrap: wrap; gap: 6px; }
+  .wl-pop .wl-g button, .wl-pop .wl-row button { border: 1px solid var(--line); background: rgba(var(--acc-rgb), .05); color: var(--text); border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit; }
+  .wl-pop .wl-g button:hover, .wl-pop .wl-row button:hover { border-color: var(--accent); }
+  .wl-pop .wl-g button.on { border-color: var(--accent); color: var(--accent); }
+  .wl-pop .wl-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .wl-pop .wl-row > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .wl-pop .wl-row small { color: var(--muted); display: block; font-size: 11.5px; }
+  .wl-pop .wl-row button.pri { background: var(--accent); color: var(--on-acc, #031014); border-color: var(--accent); }
+  .wl-pop form { display: flex; gap: 6px; margin: 4px 0 2px; }
+  .wl-pop input[type=text] { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: rgba(0,0,0,.3); color: var(--text); font: inherit; }
+  .wl-pop form button { border: 1px solid var(--accent); background: var(--accent); color: var(--on-acc, #031014); border-radius: 8px; padding: 6px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+  .wl-pop p.hint { margin: 4px 0; color: var(--muted); font-size: 12px; }
+  /* Menü "Mehr": zuletzt offene Ansichten */
+  #m-sheet .m-recent button small { display: block; color: var(--muted); font-size: 10.5px; }
+</style>
+<script>
+"use strict";
+/* ================= Ansichten und Monitorwand für alles =================
+   1. Handy: Jede große Funktion (AMP, Simulationen, Gedächtnis, Einstellungen, alle Dialoge …) ist eine eigene Ansicht
+      wie der Chat: die untere Leiste bleibt sichtbar, oben ein Zurück-Pfeil, die Android-Zurück-Taste geht eine Ansicht zurück.
+      Tippen auf Jarvis/Kacheln legt offene Ansichten ab (Menü "Mehr" → "Zuletzt offen" holt sie mit ihrem Stand zurück).
+   2. Jede Funktion merkt sich je Gerät ihren letzten Stand (Reiter, Bildlauf) und öffnet so wieder (localStorage jarvis.fnstate).
+   3. PC: Knopf "Als Fenster" in jeder Funktion: sie zieht in ein Anzeige-Fenster (SHOW-Typ "fn") und bleibt dort lebendig.
+      Mehrere Funktionen gleichzeitig, andocken, an die Monitorwand legen. FRONT lässt Funktionen in Fenstern in Ruhe.
+   4. Monitorwand nimmt jedes Anzeige-Fenster (Knopf in jedem Fensterkopf): Kameras, Simulationen live und als Zeitraffer,
+      Auswertung, Meeting, Kacheln, Anzeigen, Funktionen. Leiste oben: Fokus/Raster/Frei, Hinzufügen, Speichern, Ansichten.
+   5. Wand-Ansichten mit Namen auf dem Server (/j/wall/views, alle Geräte): alle Fenster, Plätze (relativ zur Bildschirmgröße)
+      und Einstellungen. Per Sprache: "Speichere die Wand als Überwachung", "Baue die Wand Überwachung wieder auf",
+      "Leg AMP an die Wand", "Welche Wand-Ansichten gibt es?", "Lösche die Wand-Ansicht Test". */
+const VIEWS = (() => {
+  const body = document.body, cls = c => body.classList.contains(c), mob = () => cls("mobile");
+  const esc = s => escapeHtml(String(s ?? ""));
+  const ico = i => `<svg class="i"><use href="#${i}"/></svg>`;
+  /* ---------- Alle großen Funktionen ---------- */
+  const shown = sel => () => { const e = $(sel); return !!e && !e.hidden; };
+  const F = (id, n, i, sel, o = {}) => ({ id, n, i, sel, isOpen: shown(sel), dock: true, ...o });
+  const FEATS = [
+    F("mem", "Gedächtnis", "i-brain", "#mem-dlg"),
+    F("think", "Gedanken", "i-think", "#th-dlg"),
+    F("hist", "Verlauf", "i-hist", "#hist"),
+    F("kg", "Gehirn", "i-net", "#kg", { isOpen: () => cls("kg-open"), close: () => KG.open(false) }),
+    F("wb", "Weltblick", "i-globe", "#wb", { isOpen: () => cls("wb-open"), close: () => WB.open(false) }),
+    F("scan3d", "3D-Scan", "i-cube", "#s3", { isOpen: () => cls("s3-open"), close: () => S3.open(false) }),
+    F("sim", "Simulationen", "i-think", "#sim-dlg"),
+    F("amp", "AMP", "i-cpu", "#amp-dlg"),
+    F("rootsrv", "Root-Server", "i-net", "#rs-dlg"),
+    F("espdev", "Geräte (ESP)", "i-plug", "#esp-dlg"),
+    F("ruview", "WLAN-Sensor", "i-net", "#rv-dlg"),
+    F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
+    F("re", "RE-Labor", "i-re", "#re-dlg"),
+    F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
+    F("diag", "Diagnose", "i-cpu", "#dg-dlg"),
+    F("android", "Android", "i-phone", "#and-dlg"),
+    F("windows", "Windows", "i-pc", "#win-dlg"),
+    F("linux", "Linux", "i-pc", "#lnx-dlg"),
+    F("assist", "Werkzeuge", "i-bolt", "#as-dlg"),
+    F("voice", "Stimme", "i-wave", "#lab", { isOpen: () => cls("lab-open"), close: () => openLab(false), bodyKey: "voice" }),
+    F("settings", "Einstellungen", "i-gear", ".drawer", { isOpen: () => cls("drawer-open"), close: () => openDrawer(false), bodyKey: "settings" }),
+    F("designer", "Designer", "i-brush", "#ds", { isOpen: () => cls("ds-open"), close: () => DS.open(false), dock: false }),
+  ].filter(f => typeof ACT !== "function" || ACT(f.id) || ["hist"].includes(f.id));
+  const FE = id => FEATS.find(f => f.id === id);
+  const elOf = f => $(f.sel);
+  const featOf = el => FEATS.find(f => elOf(f) === el);
+  const isOpenF = f => { try { return !!f.isOpen(); } catch { return false; } };
+  /* Alles, was am Handy eine eigene Ansicht wird: die Funktionen oben und alle übrigen Dialoge (Verbindungen, Mail, Dokument …) */
+  const PAGE_SEL = "section.dlg[id], .drawer, #lab, #kg, #wb, #s3, #s3v, #s3l, #ds, #doc-dlg";
+  const isShown = el => {
+    if (!el || el.hidden) return false;
+    const f = featOf(el); if (f) return isOpenF(f);
+    if (el.id === "s3v") return cls("s3v-open"); if (el.id === "s3l") return cls("s3l-open");
+    return true;
+  };
+  function closeEl(el) {
+    const f = featOf(el); if (f && f.close) { try { f.close(); } catch {} return; }
+    const bg = document.getElementById(String(el.id || "").replace(/-dlg$/, "") + "-bg");
+    const x = headOf(el)?.querySelector('[data-act$="close"], #btn-close-settings, #ds-close');
+    if (el.id === "s3v" && typeof S3V !== "undefined") { try { S3V.close(); } catch {} return; }
+    if (el.id === "s3l" && typeof S3L !== "undefined") { try { S3L.cancel(); } catch {} return; }
+    if (el.id === "doc-dlg" && typeof DOC !== "undefined") { try { DOC.close(); } catch {} return; }
+    if (bg && (bg.dataset.act || bg.onclick)) bg.click(); else if (x) x.click();
+    if (!el.hidden && el.matches("section.dlg")) { el.hidden = true; if (bg) bg.hidden = true; }
+  }
+  function closeF(f) {
+    const el = elOf(f); if (!el || !isOpenF(f)) return;
+    if (f.close) { try { f.close(); } catch {} } else closeEl(el);
+  }
+  const headOf = el => el && el.querySelector(":scope > .drawer-head, :scope > .kg-head, :scope > .ds-head");
+
+  /* ---------- Stand je Funktion merken (Reiter, Bildlauf) ---------- */
+  const SKEY = "jarvis.fnstate";
+  const stAll = () => { try { return JSON.parse(localStorage.getItem(SKEY) || "{}") || {}; } catch { return {}; } };
+  const TABS = ":is(.tabs, .ds-tabs, nav, [role=tablist], .mem-tabs, .seg)";
+  const isOn = b => b.classList.contains("on") || b.classList.contains("active") || b.getAttribute("aria-selected") === "true";
+  const tabGroups = el => [...el.querySelectorAll(TABS)].filter(g => !g.closest(".sw") || g.closest(".in-sw") === el.closest(".in-sw"));
+  function capture(el) {
+    if (!el) return null;
+    const tabs = tabGroups(el).map(g => [...g.querySelectorAll(":scope > button")].findIndex(isOn));
+    const scroll = [...el.querySelectorAll(":scope > .dlg-body, :scope > .lab-body, :scope > .ds-body, :scope > .set-body")].map(x => x.scrollTop);
+    return { tabs, scroll, t: Date.now() };
+  }
+  function apply(el, st) {
+    if (!el || !st) return;
+    (st.tabs || []).forEach((k, gi) => {
+      const g = tabGroups(el)[gi]; if (!g || k < 0) return;
+      const bs = [...g.querySelectorAll(":scope > button")], b = bs[k];
+      if (b && !isOn(b) && !b.disabled && !b.hidden) b.click();
+    });
+    setTimeout(() => [...el.querySelectorAll(":scope > .dlg-body, :scope > .lab-body, :scope > .ds-body, :scope > .set-body")].forEach((x, i) => { if (st.scroll && st.scroll[i]) x.scrollTop = st.scroll[i]; }), 350);
+  }
+  function remember(f, el) { const st = capture(el); if (!st) return; const a = stAll(); a[f.id] = st; try { localStorage.setItem(SKEY, JSON.stringify(a)); } catch {} }
+  const want = new Map();   // Funktion -> Stand, der beim nächsten Öffnen wieder hergestellt wird
+  function restoreSoon(id, st) { want.set(id, st || stAll()[id] || null); }
+
+  /* ---------- Ansichten am Handy ---------- */
+  const H = { stack: [], recent: (() => { try { return JSON.parse(sessionStorage.getItem("jarvis.views.recent") || "[]"); } catch { return []; } })(), parking: false };
+  const saveRecent = () => { try { sessionStorage.setItem("jarvis.views.recent", JSON.stringify(H.recent.slice(0, 6))); } catch {} };
+  function addRecent(id) { if (!FE(id) && id !== "wall") return; H.recent = [id, ...H.recent.filter(x => x !== id)].slice(0, 6); saveRecent(); renderRecent(); }
+  function decorate(el) {
+    const h = headOf(el); if (!h) return;
+    if (!h.querySelector(":scope > .pg-back")) {
+      const b = document.createElement("button"); b.className = "pg-back"; b.type = "button"; b.title = "Zurück";
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>';
+      b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); back(el); });
+      h.prepend(b);
+    }
+    h.querySelectorAll(':scope > [data-act$="close"], :scope > #btn-close-settings, :scope > #ds-close, :scope > .am-x, :scope > button:last-child:has(use[href="#i-x"])').forEach(x => x.classList.add("pg-x"));
+    const f = featOf(el);
+    if (f && f.dock && !h.querySelector(":scope > .fnw-btn")) {
+      const b = document.createElement("button"); b.className = "icon-btn fnw-btn"; b.type = "button";
+      b.title = "Als Fenster öffnen (frei verschieben, andocken, mehrere gleichzeitig, an die Monitorwand legen)";
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="i"><rect x="3" y="5" width="13" height="11" rx="1.5"/><path d="M8 19h12a1 1 0 0 0 1-1V9"/></svg>';
+      b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); toWindow(f.id); });
+      const x = h.querySelector(".pg-x"); if (x) h.insertBefore(b, x); else h.appendChild(b);
+    }
+  }
+  const pages = () => [...document.querySelectorAll(PAGE_SEL)].filter(el => !el.closest(".sw") && isShown(el));
+  function back(el) {
+    el = el || pages().sort((a, b) => (+getComputedStyle(b).zIndex || 0) - (+getComputedStyle(a).zIndex || 0))[0];
+    if (!el) return false;
+    const f = featOf(el);
+    if (f) H.stack = H.stack.filter(x => x !== f.id);
+    closeEl(el);
+    // vorherige Ansicht (von der aus diese geöffnet wurde) wieder zeigen
+    const prev = H.stack[H.stack.length - 1];
+    if (mob() && prev && !pages().length) { H.stack.pop(); open(prev); }
+    return true;
+  }
+  /** Funktion öffnen und ihren letzten Stand wieder herstellen */
+  function open(id, st) {
+    const f = FE(id); if (!f) return false;
+    const W = winOf(id); if (W) { SHOW.restore(W.id); SHOW.focus(W.id); return true; }
+    restoreSoon(id, st);
+    if (!isOpenF(f)) runAct(id);
+    return true;
+  }
+  /* Untere Leiste am Handy: Jarvis/Kacheln legen offene Ansichten ab (Stand bleibt gemerkt) */
+  document.addEventListener("click", e => {
+    if (!mob()) return;
+    const t = e.target.closest("#m-nav [data-mtab]"); if (!t) return;
+    const open = pages(); if (!open.length) return;
+    H.parking = true; open.forEach(el => { const f = featOf(el); if (f) addRecent(f.id); closeEl(el); }); H.parking = false;
+    H.stack = [];
+  }, true);
+  /* Android-Zurück-Taste: Rückfragen und Menü wie bisher, dann eine Ansicht zurück */
+  { const _b = window.jarvisBack;
+    window.jarvisBack = () => {
+      if (document.querySelector(".jd-bg") || !$("#m-sheet").hidden || (typeof SOLO !== "undefined" && SOLO.id)) return _b();
+      const pop = $("#wl-pop"); if (pop && !pop.hidden) { pop.hidden = true; return true; }
+      if (mob() && pages().length) return back();
+      return _b();
+    }; }
+  /* Menü "Mehr": Zuletzt offene Ansichten */
+  function renderRecent() {
+    const box = $("#m-sheet-groups"); if (!box) return;
+    box.querySelector(".m-recent-wrap")?.remove();
+    const ids = H.recent.filter(id => FE(id) || (id === "wall" && WALL.wins().length)); if (!ids.length) return;
+    const all = stAll();
+    const w = document.createElement("div"); w.className = "m-recent-wrap";
+    w.innerHTML = `<div class="m-sec">Zuletzt offen</div><div class="m-grid m-recent">${ids.slice(0, 6).map(id => { const f = FE(id) || { n: "Monitorwand", i: "i-layout" }; const a = typeof ACT === "function" && ACT(id);
+      const ago = all[id] && all[id].t ? Math.max(1, Math.round((Date.now() - all[id].t) / 60000)) : 0;
+      return `<button data-view="${id}"><svg class="i"><use href="#${(a && a.i) || f.i}"/></svg><span>${esc((a && a.n) || f.n)}${ago ? `<small>vor ${ago < 60 ? ago + " Min." : Math.round(ago / 60) + " Std."}</small>` : ""}</span></button>`; }).join("")}</div>`;
+    box.prepend(w);
+  }
+  { const _rs = renderSheet; renderSheet = function () { _rs.apply(this, arguments); renderRecent(); }; }
+  $("#m-sheet").addEventListener("click", e => { const b = e.target.closest("[data-view]"); if (!b) return; e.stopPropagation(); mSheet(false); if (b.dataset.view === "wall") wallMenu(); else open(b.dataset.view); }, true);
+
+  /* ---------- Beobachten: geöffnet / geschlossen ---------- */
+  const was = new Map();
+  function scan() {
+    let any = false;
+    for (const el of document.querySelectorAll(PAGE_SEL)) {
+      const on = !el.closest(".sw") && isShown(el), f = featOf(el), key = el.id || el.className;
+      if (on) {
+        any = true; el.classList.add("pg"); decorate(el);
+        if (!was.get(key)) {
+          if (f) {
+            if (mob() && !body.dataset.solo) { H.stack = [...H.stack.filter(x => x !== f.id), f.id]; addRecent(f.id); }
+            if (want.has(f.id)) { const st = want.get(f.id); want.delete(f.id); setTimeout(() => apply(el, st), 300); }
+          }
+        }
+      } else if (was.get(key)) {
+        el.classList.remove("pg");
+        if (f && !el.closest(".sw")) remember(f, el);
+      }
+      was.set(key, on);
+    }
+    body.classList.toggle("pg-on", any && mob());
+  }
+  let q = false;
+  new MutationObserver(() => { if (q) return; q = true; requestAnimationFrame(() => { q = false; scan(); }); })
+    .observe(body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"], childList: true });
+  setTimeout(scan, 500);
+  /* Menü/Leiste öffnet eine Funktion: letzten Stand wieder herstellen */
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-mact]"); if (!b || typeof ACTS === "undefined") return;
+    const a = ACTS.find(a => a.m === b.dataset.mact), f = a && FE(a.id); if (f && !isOpenF(f) && !want.has(f.id)) restoreSoon(f.id);
+  }, true);
+  /** Menü "Monitorwand": abgelegte Wand zurückholen, sonst Kameras + laufende Sims, sonst leere Wand mit "Hinzufügen" */
+  async function wallMenu() {
+    const ws = WALL.wins();
+    if (ws.length) { ws.forEach(W => SHOW.restore(W.id)); bar(); return; }
+    try { await EXTCAM.load(); } catch {}
+    const sd = await simList(), run = (sd.sims || []).filter(s => !/fertig|gestoppt|beendet/.test(String(s.status || "")));
+    if ((EXTCAM.list || []).length || run.length) return WALL.open();
+    EMPTY = true; bar(); popEl.dataset.k = "add"; popEl.hidden = false; await popAdd();
+  }
+  if (typeof ACTS !== "undefined" && !ACTS.some(a => a.id === "wall")) { ACTS.splice(ACTS.findIndex(a => a.id === "show") + 1, 0, { id: "wall", n: "Monitorwand", i: "i-layout", g: "tools", m: "wall" }); try { applyBar(); } catch {} }
+  document.addEventListener("click", e => { const b = e.target.closest('[data-mact="wall"]'); if (b) { e.preventDefault(); e.stopPropagation(); wallMenu(); } }, true);
+  document.addEventListener("click", e => {
+    if (!mob() || !e.target.closest("#m-nav [data-mtab], #m-nav [data-mact=mem]")) return;
+    const ws = WALL.wins().filter(W => !W.min); if (!ws.length && !EMPTY) return;
+    EMPTY = false; ws.forEach(W => SHOW.minimize(W.id)); if (popEl) popEl.hidden = true; addRecent("wall"); bar();
+  }, true);
+  { const _ra = runAct; runAct = function (id) { const f = FE(id); if (f && !isOpenF(f) && !want.has(id)) restoreSoon(id); return _ra.apply(this, arguments); }; }
+
+  /* ---------- Funktion als Anzeige-Fenster (PC frei, Monitorwand) ---------- */
+  const winOf = id => SHOW.list().find(W => W.data.type === "fn" && W.data.fn === id);
+  const DOCKING = window.FN_DOCKING = new Set();   // FRONT schließt diese Funktionen nicht, solange sie in ihr Fenster ziehen
+  const bgEl = el => el && el.id && document.getElementById(el.id.replace(/-dlg$/, "") + "-bg");
+  function toWindow(id, extra = {}, opt = {}) {
+    const f = FE(id); if (!f || !f.dock) { toast("Diese Funktion geht nicht als Fenster"); return null; }
+    const W = winOf(id);
+    if (W) { if (extra.wall && !W.data.wall) WALL.toggleWin(W.id); else { SHOW.restore(W.id); SHOW.focus(W.id); } return W.id; }
+    const el = elOf(f), st = el && isOpenF(f) ? capture(el) : stAll()[id];
+    let g = opt.g;
+    if (!g && el && isOpenF(f) && !mob()) { const r = el.getBoundingClientRect(); g = { x: r.left, y: r.top, w: Math.max(420, r.width), h: Math.max(320, r.height) }; }
+    const a = typeof ACT === "function" && ACT(id);
+    return SHOW.open({ type: "fn", fn: id, title: (a && a.n) || f.n, st, ...extra }, { ...(g ? { g } : {}), ...opt });
+  }
+  function renderFn(W, b, d) {
+    const f = FE(d.fn);
+    if (!f || !f.dock) { b.innerHTML = '<div class="sw-empty">Diese Funktion gibt es hier nicht.</div>'; return; }
+    if (W.el.ownerDocument !== document) { b.innerHTML = '<div class="sw-empty">Funktionen gehen nur im Jarvis-Fenster (nicht herausgelöst).</div>'; return; }
+    W.el.querySelector(".sw-head use")?.setAttribute("href", "#" + f.i);
+    // dieselbe Funktion steckt schon in einem anderen Fenster: dieses ersetzt es
+    for (const o of SHOW.list()) if (o !== W && o.data.type === "fn" && o.data.fn === d.fn) SHOW.close(o.id, true);
+    b.innerHTML = `<div class="fnw"><span class="fnw-wait">${esc(f.n)} wird geöffnet …</span></div>`;
+    const host = b.firstChild; let el = null, ph = null, alive = true, mo = null;
+    const dock = () => {
+      el = elOf(f); if (!el) return false;
+      ph = document.createComment("fn:" + f.id); el.before(ph);
+      host.innerHTML = ""; host.appendChild(el); el.classList.add("in-sw"); el.classList.remove("pg"); el.style.zIndex = ""; DOCKING.delete(f.sel);
+      const bg = bgEl(el); if (bg) bg.classList.add("fnd-bg");
+      if (f.bodyKey) body.classList.add("fnd-" + f.bodyKey);
+      decorate(el);
+      if (d.st) setTimeout(() => apply(el, d.st), 250);
+      mo = new MutationObserver(() => { if (alive && !isOpenF(f)) { alive = false; setTimeout(() => SHOW.close(W.id, true), 0); } });
+      mo.observe(body, { attributes: true, attributeFilter: ["class"] }); mo.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+      return true;
+    };
+    W.stop = () => {
+      alive = false; mo?.disconnect(); DOCKING.delete(f.sel);
+      if (!el) return;
+      try { d.st = capture(el); const a = stAll(); a[f.id] = d.st; localStorage.setItem(SKEY, JSON.stringify(a)); } catch {}
+      el.classList.remove("in-sw"); if (f.bodyKey) body.classList.remove("fnd-" + f.bodyKey); bgEl(el)?.classList.remove("fnd-bg");
+      if (ph && ph.parentNode) { ph.replaceWith(el); } else (document.querySelector("#app, main") || body).appendChild(el);
+      if (isOpenF(f)) { try { closeF(f); } catch {} }
+      el = null;
+    };
+    if (isOpenF(f) && elOf(f)) { dock(); return; }
+    restoreSoon(f.id, null); want.delete(f.id);   // Stand stellt das Fenster selbst her (d.st)
+    DOCKING.add(f.sel);
+    try { runAct(f.id); } catch {}
+    let n = 0; const look = () => {
+      if (!alive || !SHOW.get(W.id)) return;
+      if (isOpenF(f) && elOf(f)) return dock();
+      if (n % 12 === 11) { try { runAct(f.id); } catch {} }   // ein anderes Fenster hat sie gleich wieder zugemacht: nochmal
+      if (++n < 60) return setTimeout(look, 50 + Math.min(n, 10) * 10);
+      DOCKING.delete(f.sel);
+      host.innerHTML = `<span class="fnw-wait">${esc(f.n)} ließ sich nicht öffnen.</span>`;
+    };
+    setTimeout(look, 60);
+  }
+  SHOW.addType("fn", renderFn, "i-apps");
+
+  /* ---------- Rückblick: Zusammenfassungen von Zuhören und Meeting (für die Monitorwand) ---------- */
+  SHOW.addType("recap", (W, b, d) => {
+    b.innerHTML = `<div class="rcp"><div class="sw-tools"><select class="rcp-sel" aria-label="Welche Zusammenfassung"><option value="">Immer die neueste</option></select><span class="rcp-n"></span></div><div class="rcp-body"><p class="hint">Lädt …</p></div></div>`;
+    const sel = b.querySelector(".rcp-sel"), box = b.querySelector(".rcp-body");
+    const when = t => new Date((t || 0) * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const show = it => {
+      if (!it) { box.innerHTML = '<div class="sw-empty">Noch keine Zusammenfassung. Sag „Hör zu“ oder starte ein Meeting, beim Beenden entsteht sie.</div>'; return; }
+      const r = it.result || {}, li = a => (a || []).map(x => `<li>${esc(typeof x === "string" ? x : (x.text || x.titel || JSON.stringify(x)))}</li>`).join("");
+      box.innerHTML = `<h3>${esc(r.titel || (it.mode === "meeting" ? "Meeting" : "Zuhören"))}</h3><p class="hint">${when(it.ts)} · ${it.mode === "meeting" ? "Meeting" : "Zuhören"} · ${it.words || 0} Wörter</p>
+        ${r.zusammenfassung ? `<p>${esc(r.zusammenfassung)}</p>` : ""}${(r.notizen || []).length ? `<h4>Notizen</h4><ul>${li(r.notizen)}</ul>` : ""}${(r.aufgaben || []).length ? `<h4>Aufgaben</h4><ul>${li(r.aufgaben)}</ul>` : ""}
+        ${(it.infos || []).length ? `<h4>Themen</h4><ul>${li(it.infos.map(x => x.titel))}</ul>` : ""}`;
+    };
+    let items = [];
+    const load = async () => {
+      if (W.min || document.hidden) return;
+      try { items = (await (await fetch("/j/listen/history?limit=30", { cache: "no-store" })).json()).items || []; } catch { box.innerHTML = '<div class="sw-empty">Server nicht erreichbar.</div>'; return; }
+      const cur = d.lid ? String(d.lid) : "";
+      sel.innerHTML = `<option value="">Immer die neueste</option>` + items.map(it => `<option value="${it.id}">${esc(when(it.ts))} · ${esc((it.result || {}).titel || (it.mode === "meeting" ? "Meeting" : "Zuhören"))}</option>`).join("");
+      sel.value = cur; b.querySelector(".rcp-n").textContent = items.length + " gespeichert";
+      show(cur ? items.find(it => String(it.id) === cur) : items[0]);
+    };
+    sel.addEventListener("change", () => { d.lid = sel.value ? +sel.value : 0; SHOW.save(); load(); });
+    load(); W.live = setInterval(load, 30000);
+  }, "i-note");
+
+  /* ================= Monitorwand für alle Fenster ================= */
+  const barH = () => WALL.wins().length ? (mob() ? 44 : 40) : 0;
+  WALL.wins = function () { return SHOW.list().filter(W => W.data && W.data.wall); };
+  { const _rects = WALL.rects;
+    WALL.rects = function (n, layout) {
+      const { h } = SHOW.area(), top = mob() ? 44 : 40, k = (h - top) / h;
+      return _rects.call(this, n, layout).map(r => ({ x: r.x, w: r.w, y: Math.round(top + r.y * k), h: Math.round(r.h * k) }));
+    }; }
+  const layoutNow = () => localStorage.getItem(WALL.KEY) || "fokus";
+  { const _lay = WALL.layout;
+    WALL.layout = function (l) {
+      if (l === "frei") { localStorage.setItem(this.KEY, "frei"); bar(); return; }
+      const r = _lay.call(this, l); bar(); return r;
+    }; }
+  WALL.arrange = function () { const l = layoutNow(); if (l !== "frei" && this.wins().length) this.layout(l); bar(); };
+  WALL.toggleWin = function (id) {
+    const W = SHOW.get(id); if (!W) return;
+    if (W.data.wall) {
+      delete W.data.wall; delete W.data.main;
+      const { w, h } = SHOW.area(), ww = Math.min(760, w - 40), hh = Math.min(560, h - 60);
+      SHOW.setGeom(id, { x: (w - ww) / 2, y: (h - hh) / 2.4, w: ww, h: hh });
+      W.el.classList.remove("on-wall"); SHOW.save();
+      if (W.data.type === "cam" || W.data.type === "sim") { const d = { ...W.data }, r = W.el.getBoundingClientRect(); SHOW.close(id, true); SHOW.open(d, { g: { x: r.left, y: r.top, w: r.width, h: r.height }, dock: "" }); }   // "Groß"-Knopf weg
+      toast("Von der Monitorwand genommen");
+    } else {
+      W.data.wall = 1; if (!this.wins().some(o => o !== W && o.data.main)) W.data.main = true;
+      W.el.classList.add("on-wall"); SHOW.save();
+      if (W.data.type === "cam" || W.data.type === "sim") { const d = { ...W.data }; SHOW.close(id, true); SHOW.open(d, { quiet: true, dock: "" }); }   // Wand-Knöpfe ("Groß") neu aufbauen
+      toast(`„${W.data.title || "Fenster"}“ hängt jetzt an der Monitorwand`);
+    }
+    this.arrange();
+  };
+  /** Neues Fenster öffnen lassen und an die Wand hängen */
+  function addNew(fn, label) {
+    const before = new Set(SHOW.list().map(W => W.id));
+    try { fn(); } catch (e) { toast("Geht nicht: " + e.message, "err"); return; }
+    let n = 0; const look = () => {
+      const fresh = SHOW.list().filter(W => !before.has(W.id));   // alle neuen (mehrere gleichzeitig hinzugefügt)
+      if (!fresh.length) { if (++n < 30) return setTimeout(look, 120); return toast((label || "Fenster") + " ließ sich nicht öffnen", "err"); }
+      for (const W of fresh) if (!W.data.wall) { W.data.wall = 1; if (!WALL.wins().some(o => o !== W && o.data.main)) W.data.main = true; W.el.classList.add("on-wall"); }
+      SHOW.save(); WALL.arrange();
+    };
+    setTimeout(look, 30);
+  }
+  /* ---------- Leiste ---------- */
+  let barEl, popEl, EMPTY = false;   // EMPTY: leere Wand offen (nur Leiste + Hinzufügen)
+  function ensureBar() {
+    if (barEl) return;
+    const wb = document.createElement("div"); wb.id = "wall-bg"; wb.hidden = true; body.appendChild(wb);
+    barEl = document.createElement("div"); barEl.id = "wall-bar"; barEl.className = "wl-bar"; barEl.hidden = true;
+    barEl.innerHTML = `<b>Monitorwand</b><span class="wl-n"></span><span class="wl-seg"><button data-wl="fokus" title="Eine groß in der Mitte, die anderen drumherum">Fokus</button><button data-wl="raster" title="Alle gleich groß">Raster</button><button data-wl="frei" title="Fenster bleiben, wo du sie hinziehst">Frei</button></span>
+      <button data-wl="add" title="Etwas an die Wand legen">${ico("i-plus")}<span class="wl-l">Hinzufügen</span></button><button data-wl="save" title="Diese Wand mit Namen speichern">${ico("i-star")}<span class="wl-l">Speichern</span></button>
+      <button data-wl="views" title="Gespeicherte Wand-Ansichten">${ico("i-layout")}<span class="wl-l">Ansichten</span></button><button data-wl="close" title="Monitorwand schließen">${ico("i-x")}</button>`;
+    body.appendChild(barEl);
+    popEl = document.createElement("div"); popEl.id = "wl-pop"; popEl.className = "wl-pop"; popEl.hidden = true; body.appendChild(popEl);
+    barEl.addEventListener("click", async e => {
+      const b = e.target.closest("[data-wl]"); if (!b) return; const a = b.dataset.wl;
+      if (["fokus", "raster", "frei"].includes(a)) { popEl.hidden = true; return WALL.layout(a); }
+      if (a === "close") { popEl.hidden = true; EMPTY = false; WALL.close(); bar(); return toast("Monitorwand geschlossen"); }
+      if (!popEl.hidden && popEl.dataset.k === a) { popEl.hidden = true; return; }
+      popEl.dataset.k = a; popEl.hidden = false;
+      if (a === "add") await popAdd(); else if (a === "save") popSave(); else if (a === "views") await popViews();
+    });
+    popEl.addEventListener("click", popClick);
+    popEl.addEventListener("submit", e => { e.preventDefault(); const i = popEl.querySelector("input"); const n = (i && i.value || "").trim(); if (n) save(n).then(ok => { if (ok) popEl.hidden = true; }); });
+    document.addEventListener("pointerdown", e => { if (popEl && !popEl.hidden && !e.target.closest("#wl-pop, #wall-bar")) popEl.hidden = true; }, true);
+  }
+  function bar() {
+    ensureBar();
+    const n = WALL.wins().length;
+    barEl.hidden = !n; if (!n) popEl.hidden = true;
+    if (n) EMPTY = false;
+    const vis = EMPTY || WALL.wins().some(W => !W.min); $("#wall-bg").hidden = !vis; barEl.hidden = !vis;
+    barEl.querySelector(".wl-n").textContent = n ? String(n) : "";
+    const l = layoutNow(); barEl.querySelectorAll(".wl-seg button").forEach(b => b.classList.toggle("on", b.dataset.wl === l));
+  }
+  setInterval(bar, 900); setTimeout(bar, 800);
+  const simList = async () => { try { return await (await fetch("/j/sim", { cache: "no-store" })).json(); } catch { return { sims: [], versuche: [] }; } };
+  async function popAdd() {
+    popEl.innerHTML = '<p class="hint">Lädt …</p>';
+    try { await EXTCAM.load(); } catch {}
+    const sd = await simList(), sims = (sd.sims || []), vs = (sd.versuche || []);
+    const onWall = (t, k, v) => WALL.wins().some(W => W.data.type === t && W.data[k] === v);
+    const cams = [{ id: "", name: "Kamera dieses Geräts" }, ...((typeof EXTCAM !== "undefined" && EXTCAM.list) || [])];
+    const tiles = Object.keys(PANELS || {}).filter(id => id !== "core" && id !== "chat" && PANELS[id]);
+    const tName = id => { try { const t = getPanel(id).querySelector(".panel-head .title"); return (t && t.textContent || "").trim() || PANELS[id].name || id; } catch { return (PANELS[id] && PANELS[id].name) || id; } };
+    const g = (title, items) => items.length ? `<h4>${title}</h4><div class="wl-g">${items.join("")}</div>` : "";
+    popEl.innerHTML = g("Kameras", cams.map(c => `<button data-add="cam" data-v="${esc(c.id)}" class="${onWall("cam", "cam", c.id) ? "on" : ""}">${esc(c.name)}</button>`))
+      + g("Simulationen live", sims.map(s => `<button data-add="sim" data-v="${esc(s.id)}">${esc(s.name || s.id)}</button>`))
+      + g("Rückblick: Zeitraffer", sims.map(s => `<button data-add="simzr" data-v="${esc(s.id)}">${esc(s.name || s.id)}</button>`))
+      + g("Rückblick: Versuche (alle Sims im Zeitraffer)", vs.map(v => `<button data-add="versuch" data-v="${esc(v.id)}">${esc(v.name || v.id)}</button>`))
+      + g("Rückblick und Zusammenfassung", [`<button data-add="ausw">Auswertung der Simulationen</button>`, `<button data-add="recap">Zusammenfassung Zuhören/Meeting</button>`, `<button data-add="meeting">Meeting-Karten</button>`, `<button data-add="hist">Gesprächsverlauf</button>`])
+      + g("Funktionen", FEATS.filter(f => f.dock).map(f => `<button data-add="fn" data-v="${f.id}" class="${winOf(f.id)?.data.wall ? "on" : ""}">${esc(f.n)}</button>`))
+      + g("Kacheln", tiles.map(id => `<button data-add="tile" data-v="${esc(id)}">${esc(tName(id))}</button>`))
+      + g("Anzeige", [`<button data-add="show">Zeig mir … (Bilder, Datei, Webseite)</button>`])
+      + (sims.length ? "" : '<p class="hint">Keine Simulationen vorhanden. Neue unter Mehr → Simulationen.</p>');
+    popEl._vs = vs;
+  }
+  async function popClick(e) {
+    const b = e.target.closest("[data-add], [data-vw]"); if (!b) return;
+    e.stopPropagation();
+    if (b.dataset.vw) {
+      const a = b.dataset.vw, name = b.dataset.n;
+      if (a === "load") { popEl.hidden = true; return restore(name); }
+      if (a === "del") { await del(name); return popViews(); }
+      if (a === "over") { if (await save(name)) popEl.hidden = true; return; }
+      return;
+    }
+    const a = b.dataset.add, v = b.dataset.v;
+    if (a === "cam") { const W = WALL.wins().find(W => W.data.type === "cam" && (W.data.cam ?? "") === v); if (W) return toast("Diese Kamera hängt schon an der Wand"); addNew(() => CAMWIN.open(v, { wall: 1 }, { quiet: true }), "Kamera"); }
+    else if (a === "sim") addNew(() => SIMS.openWin(v, { wall: 1, zr: false }, { quiet: true }), "Simulation");
+    else if (a === "simzr") addNew(() => SIMS.openWin(v, { wall: 1, zr: true }, { quiet: true }), "Zeitraffer");
+    else if (a === "versuch") { const vv = (popEl._vs || []).find(x => x.id === v); for (const sid of (vv && vv.sims) || []) addNew(() => SIMS.openWin(sid, { wall: 1, zr: true }, { quiet: true }), "Zeitraffer"); }
+    else if (a === "ausw") { addNew(() => toWindow("sim", { wall: 1, st: null }), "Auswertung"); setTimeout(() => { const t = [...document.querySelectorAll(".in-sw#sim-dlg #sim-tabs button")].find(x => /auswertung/i.test(x.textContent)); if (t) t.click(); }, 1400); }
+    else if (a === "meeting") addNew(() => SHOW.open({ type: "meeting", title: "Meeting" }, { quiet: true }), "Meeting");
+    else if (a === "recap") addNew(() => SHOW.open({ type: "recap", title: "Zusammenfassung" }, { quiet: true }), "Zusammenfassung");
+    else if (a === "hist" || a === "fn") { const id = a === "hist" ? "hist" : v; const W = winOf(id); if (W) { if (!W.data.wall) WALL.toggleWin(W.id); } else addNew(() => toWindow(id, { wall: 1 }, { quiet: true }), FE(id)?.n); }
+    else if (a === "tile") addNew(() => ZOOM.open(v), "Kachel");
+    else if (a === "show") { popEl.hidden = true; addNew(() => SHOW.palette(), "Anzeige"); return; }
+    b.classList.add("on");
+  }
+  function popSave() {
+    popEl.innerHTML = `<h4>Wand speichern</h4><form><input type="text" maxlength="60" placeholder="Name, z. B. Überwachung" aria-label="Name der Wand-Ansicht"><button>Speichern</button></form>
+      <p class="hint">Gespeichert werden alle ${WALL.wins().length} Fenster, ihre Plätze und Einstellungen. Gilt auf allen Geräten. Per Sprache: „Baue die Wand … wieder auf“.</p><div class="wl-old"></div>`;
+    setTimeout(() => popEl.querySelector("input")?.focus(), 30);
+    list().then(vs => { const o = popEl.querySelector(".wl-old"); if (o && vs.length) o.innerHTML = `<h4>Oder überschreiben</h4>` + vs.map(v => `<div class="wl-row"><span>${esc(v.name)}<small>${v.items.length} Fenster</small></span><button data-vw="over" data-n="${esc(v.name)}">Überschreiben</button></div>`).join(""); });
+  }
+  async function popViews() {
+    popEl.innerHTML = '<p class="hint">Lädt …</p>';
+    const vs = await list();
+    const when = t => new Date(t).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    popEl.innerHTML = `<h4>Gespeicherte Wand-Ansichten</h4>` + (vs.length ? vs.map(v => `<div class="wl-row"><span>${esc(v.name)}<small>${v.items.length} Fenster · ${esc(v.layout || "frei")} · ${when(v.ts)}${v.device ? " · " + esc(v.device) : ""}</small></span>
+      <button class="pri" data-vw="load" data-n="${esc(v.name)}">Aufbauen</button><button data-vw="del" data-n="${esc(v.name)}" title="Kommt ins Archiv, nichts geht verloren">Löschen</button></div>`).join("")
+      : '<p class="hint">Noch keine gespeichert. Erst Fenster an die Wand legen, dann „Speichern“.</p>');
+  }
+  /* ---------- Wand-Ansichten speichern / aufbauen ---------- */
+  const norm = s => String(s || "").toLowerCase().replace(/[„“"'‚‘]/g, "").replace(/\s+/g, " ").trim();
+  async function list() {
+    try { const j = await (await fetch("/j/wall/views", { cache: "no-store" })).json(); return (j.views || []).filter(v => v && v.name && Array.isArray(v.items)); } catch { return []; }
+  }
+  const findView = (vs, name) => { const n = norm(name); return vs.find(v => norm(v.name) === n) || vs.find(v => norm(v.name).includes(n) || n.includes(norm(v.name))); };
+  function snapshot() {
+    const { w, h } = SHOW.area(), r4 = x => Math.round(x * 10000) / 10000;
+    const ws = WALL.wins().sort((a, b) => (b.data.main ? 1 : 0) - (a.data.main ? 1 : 0) || a.t - b.t);
+    const items = [];
+    for (const W of ws) {
+      if (W.data.type === "fn") { const f = FE(W.data.fn), el = f && elOf(f); if (el && el.closest(".sw") === W.el) W.data.st = capture(el); }
+      const data = JSON.parse(JSON.stringify(W.data));
+      if (JSON.stringify(data).length > 80000) { delete data.items; delete data.text; }
+      const r = W.el.getBoundingClientRect();
+      items.push({ data, r: [r4(r.left / w), r4(r.top / h), r4(r.width / w), r4(r.height / h)], op: W.op || 100, clear: !!W.clear, min: !!W.min });
+    }
+    return items;
+  }
+  async function save(name) {
+    name = String(name || "").trim().slice(0, 60);
+    const items = snapshot(); if (!items.length) { toast("Die Monitorwand ist leer. Erst Fenster an die Wand legen."); return false; }
+    try {
+      const r = await fetch("/j/wall/views", { method: "PUT", headers: { "Content-Type": "application/json", "X-Jarvis-Device": DEVICE_ID }, body: JSON.stringify({ name, layout: layoutNow(), items, screen: SHOW.area(), mobile: mob() }) });
+      const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.detail || "HTTP " + r.status);
+      toast(`Wand „${name}“ gespeichert (${items.length} Fenster)`); return true;
+    } catch (e) { toast("Speichern ging nicht: " + e.message, "err"); return false; }
+  }
+  async function del(name) {
+    try { const r = await fetch("/j/wall/views?name=" + encodeURIComponent(name), { method: "DELETE" }); const j = await r.json(); if (!j.ok) throw new Error(j.detail || "nicht gefunden"); toast(`Wand „${name}“ gelöscht (liegt im Archiv)`); return true; }
+    catch (e) { toast("Löschen ging nicht: " + e.message, "err"); return false; }
+  }
+  async function restore(name) {
+    const vs = await list(), v = findView(vs, name);
+    if (!v) return { ok: false, vs };
+    WALL.close();
+    const { w, h } = SHOW.area();
+    localStorage.setItem(WALL.KEY, v.layout || "frei");
+    for (const it of v.items) {
+      const [x, y, ww, hh] = it.r || [0, 0, .5, .5];
+      SHOW.open({ ...it.data, wall: 1 }, { g: { x: x * w, y: y * h, w: ww * w, h: hh * h }, dock: "", quiet: true, op: it.op, clear: it.clear, min: it.min });
+    }
+    sfx("open"); bar();
+    toast(`Wand „${v.name}“ aufgebaut (${v.items.length} Fenster)`);
+    return { ok: true, v };
+  }
+
+  /* ---------- Sprache ---------- */
+  const NAMES = { mem: ["gedächtnis"], think: ["gedanken"], hist: ["verlauf", "gesprächsverlauf"], kg: ["gehirn", "wissensnetz"], wb: ["weltblick"], scan3d: ["3d-scan", "3d scan"],
+    sim: ["simulationen", "simulationsfenster"], amp: ["amp", "amp-steuerung", "amp-fenster"], rootsrv: ["root-server", "root server", "rootserver"], espdev: ["esp-geräte", "esp geräte", "geräte"],
+    ruview: ["wlan-sensor", "wlan sensor", "ruview"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
+    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge"], voice: ["stimme"], settings: ["einstellungen"] };
+  const featByName = t => { t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "").replace(/[-\s]?fenster$/, ""); return FEATS.find(f => f.dock && ((NAMES[f.id] || []).includes(t) || norm(f.n) === t)); };
+  async function addByName(t) {
+    t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "");
+    let m;
+    if ((m = t.match(/^(?:den\s+)?(?:zeitraffer|rückblick|recap)\s+(?:von\s+|der\s+|vom\s+)?(?:simulation\s+|sim\s+)?(.+)$/))) {
+      const sd = await simList(), s = (sd.sims || []).find(s => norm(s.name).includes(norm(m[1])));
+      if (!s) return `Keine Simulation „${m[1]}“ gefunden.`; addNew(() => SIMS.openWin(s.id, { wall: 1, zr: true }, { quiet: true }), "Zeitraffer"); return `Zeitraffer von „${s.name}“ hängt an der Wand.`;
+    }
+    if ((m = t.match(/^(?:die\s+)?(?:simulation|sim)\s+(.+)$/))) {
+      const sd = await simList(), s = (sd.sims || []).find(s => norm(s.name).includes(norm(m[1])));
+      if (!s) return `Keine Simulation „${m[1]}“ gefunden.`; addNew(() => SIMS.openWin(s.id, { wall: 1, zr: false }, { quiet: true }), "Simulation"); return `Simulation „${s.name}“ hängt an der Wand.`;
+    }
+    if (/^(alle\s+)?(laufenden\s+)?simulationen$/.test(t)) { const sd = await simList(); const ss = (sd.sims || []).filter(s => !/fertig|gestoppt/.test(s.status || "")); ss.forEach(s => addNew(() => SIMS.openWin(s.id, { wall: 1 }, { quiet: true }), "Simulation")); return ss.length ? `${ss.length} Simulationen hängen an der Wand.` : "Gerade läuft keine Simulation."; }
+    if (/^(die\s+)?auswertung/.test(t)) { addNew(() => toWindow("sim", { wall: 1, st: null }), "Auswertung"); setTimeout(() => { const b = [...document.querySelectorAll(".in-sw#sim-dlg #sim-tabs button")].find(x => /auswertung/i.test(x.textContent)); if (b) b.click(); }, 1400); return "Die Auswertung hängt an der Wand."; }
+    if (/^(die\s+)?(letzte\s+)?(zusammenfassung|zuhör|mitschrift|recap)/.test(t)) { addNew(() => SHOW.open({ type: "recap", title: "Zusammenfassung" }, { quiet: true }), "Zusammenfassung"); return "Die letzte Zusammenfassung hängt an der Wand."; }
+    if (/^(das\s+)?meeting/.test(t)) { addNew(() => SHOW.open({ type: "meeting", title: "Meeting" }, { quiet: true }), "Meeting"); return "Meeting-Karten hängen an der Wand."; }
+    if ((m = t.match(/^(?:die\s+)?kamera\s+(.+)$/))) {
+      try { await EXTCAM.load(); } catch {}
+      const c = (EXTCAM.list || []).find(c => norm(c.name) === norm(m[1])) || (EXTCAM.list || []).find(c => norm(c.name).includes(norm(m[1])));
+      if (!c) return `Keine Kamera „${m[1]}“ gefunden.`; addNew(() => CAMWIN.open(c.id, { wall: 1 }, { quiet: true }), "Kamera"); return `Kamera „${c.name}“ hängt an der Wand.`;
+    }
+    if ((m = t.match(/^(?:die\s+)?kachel\s+(.+)$/))) {
+      const id = Object.keys(PANELS || {}).find(id => norm((PANELS[id] && PANELS[id].name) || id).includes(norm(m[1])) || id === norm(m[1]));
+      if (!id) return `Keine Kachel „${m[1]}“ gefunden.`; addNew(() => ZOOM.open(id), "Kachel"); return `Kachel hängt an der Wand.`;
+    }
+    const f = featByName(t);
+    if (f) { const W = winOf(f.id); if (W) { if (!W.data.wall) WALL.toggleWin(W.id); } else addNew(() => toWindow(f.id, { wall: 1 }, { quiet: true }), f.n); return `${f.n} hängt an der Wand.`; }
+    addNew(() => SHOW.ask("Zeig mir " + t), "Anzeige"); return `Ich suche „${t}“ und lege es an die Wand.`;
+  }
+  { const _ti = tryIntent;
+    tryIntent = async function (text, full) {
+      const low = norm(String(text || "").replace(/^(hey\s+)?jarvis[,\s]+/i, "")).replace(/[.!?]+$/, ""), done = say => full ? { handled: true, say, display: say } : say;
+      const WD = "(?:monitor\\s?)?wand(?:-?\\s?ansicht)?";
+      let m;
+      if ((m = low.match(new RegExp(`^(?:speicher|sicher|merk)\\w*\\s+(?:dir\\s+)?(?:die\\s+|diese\\s+|meine\\s+)?${WD}\\s+(?:als|unter(?:\\s+dem\\s+namen)?)\\s+(.+)$`)))) {
+        return done(await save(m[1]) ? `Ich habe die Wand als „${m[1]}“ gespeichert.` : "Die Monitorwand ist leer oder der Server ist nicht erreichbar.");
+      }
+      if (new RegExp(`^(?:welche|zeig\\w*(?:\\s+mir)?|liste\\w*)\\s+(?:gespeicherten\\s+|meine\\s+)?(?:${WD}en|wände|wand-?ansichten)`).test(low) || /^welche wand-?ansichten/.test(low)) {
+        const vs = await list(); return done(vs.length ? `Gespeicherte Wand-Ansichten: ${vs.map(v => `${v.name} (${v.items.length} Fenster)`).join(", ")}.` : "Es ist noch keine Wand-Ansicht gespeichert.");
+      }
+      if ((m = low.match(new RegExp(`^(?:lösch|entfern)\\w*\\s+(?:die\\s+)?${WD}\\s+(.+)$`)))) {
+        const vs = await list(), v = findView(vs, m[1]); if (!v) return done(`Keine Wand-Ansicht „${m[1]}“ gefunden.`);
+        return done(await del(v.name) ? `Wand-Ansicht „${v.name}“ gelöscht. Sie liegt im Archiv.` : "Löschen ging nicht.");
+      }
+      if ((m = low.match(new RegExp(`^(?:bau|stell|hol|lad|öffne|zeig)\\w*\\s+(?:mir\\s+)?(?:die\\s+|meine\\s+)?${WD}\\s+(.+?)(?:\\s+wieder)?(?:\\s+(?:auf|her|zurück))?$`)))
+        && !/^(schließen|zu|aus|als raster|raster|fokus|frei)$/.test(m[1])) {
+        const r = await restore(m[1]); if (r.ok) return done(`Die Wand „${r.v.name}“ ist wieder aufgebaut.`);
+        if (/wieder|auf$|her$/.test(low) || r.vs.length) return done(`Keine Wand-Ansicht „${m[1]}“ gefunden.${r.vs.length ? " Gespeichert sind: " + r.vs.map(v => v.name).join(", ") + "." : ""}`);
+      }
+      if (/(monitor ?wand|kamerawand).*\bfrei\b|\bfrei\b.*monitor ?wand/.test(low)) { WALL.layout("frei"); return done("Monitorwand frei: die Fenster bleiben, wo du sie hinziehst."); }
+      if ((m = low.match(/^(?:nimm|entfern\w*|hol)\s+(.+?)\s+(?:von|aus)\s+der\s+(?:monitor\s?)?wand(?:\s+weg|\s+runter)?$/))) {
+        const W = WALL.wins().find(W => norm(W.data.title).includes(norm(m[1]).replace(/^(das|die|den|der)\s+/, "")));
+        if (!W) return done(`„${m[1]}“ hängt nicht an der Wand.`); WALL.toggleWin(W.id); return done(`„${W.data.title}“ ist von der Wand genommen.`);
+      }
+      if ((m = low.match(/^(?:leg|pack|setz|tu|häng|füg|bring)\w*\s+(?:mir\s+)?(.+?)\s+(?:an|auf|in|zu)\s+(?:die|der|den)\s+(?:monitor\s?)?wand(?:\s+(?:hinzu|dazu|an))?$/)))
+        return done(await addByName(m[1]));
+      if ((m = low.match(/^(?:öffne|zeig)\w*\s+(?:mir\s+)?(.+?)\s+als\s+fenster$/))) {
+        const f = featByName(m[1]); if (f) { toWindow(f.id); return done(`${f.n} ist als Fenster offen.`); }
+      }
+      return _ti(text, full);
+    }; }
+  return { FEATS, open, back, toWindow, capture, apply, save, restore, list, del, addByName, bar, get stack() { return H.stack.slice(); }, get recent() { return H.recent.slice(); } };
+})();
+</script>
 </body>
 
 </html>
