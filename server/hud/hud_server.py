@@ -43296,6 +43296,32 @@ def _mdl_main() -> str:
     return LOCAL_MODEL
 
 
+# Weitere Modelle zum Umsteigen (andere Familie, nicht nur Nachfolger). Umstieg immer mit Selbsttest und Rückfall.
+_MDL_STANDARD = "qwen3.5:4b"
+_MDL_ALTERNATIVEN = [
+    {"name": "nemotron-3.5-bolt:e4b", "titel": "NVIDIA Nemotron 3.5 Bolt",
+     "info": "NVIDIA, 8B (4B wirksam), versteht Bilder, Werkzeuge, 128K Kontext, ca. 7,5 GB, braucht Ollama ab 0.40.10"},
+    {"name": "nemotron-3.5-lightning:30b", "titel": "NVIDIA Nemotron 3.5 Lightning",
+     "info": "NVIDIA, 30B (3B aktiv), nur Text, stärker, ca. 20 GB RAM nötig"},
+]
+_MDL_ALIAS = [  # gesprochene Namen -> Ollama-Name (spezifischere zuerst)
+    (r"nemotron.*(lightning|blitz|30)", "nemotron-3.5-lightning:30b"),
+    (r"nemotron", "nemotron-3.5-bolt:e4b"),
+    (r"^qwen$|standard|zur(ü|ue)ck|vorher|bisherig", _MDL_STANDARD),
+]
+
+
+def _mdl_alias(ziel: str) -> str:
+    """„Nemotron“, „Nemotron 3.5“, „Nemotron Lightning“, „zurück zum Standard“ -> echter Modellname. Echte Namen bleiben."""
+    z = (ziel or "").strip()
+    if not z or ":" in z:
+        return z
+    for pat, name in _MDL_ALIAS:
+        if _re.search(pat, z.lower()):
+            return name
+    return z
+
+
 def _mdl_successors(name: str) -> list[str]:
     """Mögliche Nachfolger in derselben Größe: qwen3.5:4b -> qwen3.6:4b, qwen3.7:4b, qwen3.8:4b, qwen4:4b."""
     ns, repo, tag = _mdl_split(name)
@@ -43356,7 +43382,7 @@ def _mdl_fit(size: int) -> tuple[bool, str]:
 
 async def model_check(notify: bool = False) -> dict:
     main, local = _mdl_main(), await _mdl_local()
-    res: dict = {"modell": main, "t": int(time.time()), "update": None, "nachfolger": [], "fehler": ""}
+    res: dict = {"modell": main, "t": int(time.time()), "update": None, "nachfolger": [], "alternativen": [], "fehler": ""}
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
         cur = await _mdl_remote(c, main)
         if cur and cur.get("fehler"):
@@ -43366,11 +43392,20 @@ async def model_check(notify: bool = False) -> dict:
             fit, why = _mdl_fit(cur["size"])
             res["update"] = {"da": bool(ld) and ld != cur["digest"], "groesse": cur["size"], "passt": fit, "info": why}
         cands = _mdl_successors(main)
+        alts = [a for a in _MDL_ALTERNATIVEN if a["name"] != main]
         found = await asyncio.gather(*[_mdl_remote(c, n) for n in cands])
+        found_alt = await asyncio.gather(*[_mdl_remote(c, a["name"]) for a in alts])
     for n, f in zip(cands, found):
         if f and not f.get("fehler"):
             fit, why = _mdl_fit(f["size"])
             res["nachfolger"].append({"name": n, "groesse": f["size"], "passt": fit, "info": why, "installiert": n in local})
+    for a, f in zip(alts, found_alt):
+        if f and not f.get("fehler"):
+            fit, why = _mdl_fit(f["size"])
+            res["alternativen"].append({**a, "groesse": f["size"], "passt": fit, "platz": why, "installiert": a["name"] in local})
+        else:
+            res["alternativen"].append({**a, "groesse": 0, "passt": None, "installiert": a["name"] in local,
+                                        "platz": (f or {}).get("fehler") or "in der Ollama-Bibliothek nicht gefunden"})
     _kv_set("model_check", res)
     if notify:
         seen = set(_kv_get("model_check_seen", []) or [])
@@ -43509,17 +43544,30 @@ def _mdl_set_env(name: str) -> None:
 
 
 def _mdl_is_vision(name: str) -> bool:
-    return bool(_re.match(r"(qwen3\.[5-9]|qwen[4-9]|gemma[3-9]|llava|.*vl)", _mdl_split(name)[1]))
+    return bool(_re.match(r"(qwen3\.[5-9]|qwen[4-9]|gemma[3-9]|llava|nemotron-[\d.]+-bolt|.*vl)", _mdl_split(name)[1]))
 
 
-async def model_update(ziel: str = "") -> dict:
-    """Aktualisieren: ziel leer = gleiches Modell neu laden, sonst auf ziel umsteigen. Mit Selbsttest und Rückfall."""
+_VORNE_TPS = float(os.environ.get("JARVIS_LOKAL_VORNE_TPS", "4") or 4)
+
+
+def _lokal_vorne() -> list[str]:
+    """Lokales Modell in der KI-Reihenfolge ganz nach vorne (vor Claude & Co.). Antwortet es nicht, kommt die nächste KI."""
+    s = _secrets_load()
+    order = ["lokal"] + [p for p in _ai_order_full(s) if p != "lokal"]
+    s["ai_order"] = ",".join(order)
+    _secrets_save(s)
+    return order
+
+
+async def model_update(ziel: str = "", vorne: bool = False) -> dict:
+    """Aktualisieren: ziel leer = gleiches Modell neu laden, sonst auf ziel umsteigen. Mit Selbsttest und Rückfall.
+    vorne = nach bestandenem Test (und genug Tempo) das lokale Modell in der KI-Reihenfolge vor Claude stellen."""
     if IS_PC:
         return {"fehler": "Läuft nur auf dem Server."}
     if _mdl_lock.locked():
         return {"fehler": f"Läuft schon: {_mdl['step']}"}
     main = _mdl_main()
-    ziel = (ziel or main).strip()
+    ziel = _mdl_alias(ziel or main)
     if not _re.fullmatch(r"[\w.\-/]{1,60}(:[\w.\-]{1,40})?", ziel):
         return {"fehler": "Ungültiger Modellname"}
     async with _mdl_lock:
@@ -43541,7 +43589,12 @@ async def model_update(ziel: str = "") -> dict:
                 await _mdl_ollama("copy", {"source": main, "destination": backup})
             _mdl["step"] = f"{ziel} laden"
             event(f"Sprachmodell: {ziel} wird geladen …")
-            await _mdl_pull(ziel)
+            try:
+                await _mdl_pull(ziel)
+            except RuntimeError as e:
+                if _re.search(r"newer version|requires.*ollama|unsupported|unknown model architecture", str(e), _re.I):
+                    raise RuntimeError(f"Ollama ist zu alt für {ziel}. Erst „Aktualisiere den Server“, dann nochmal.") from e
+                raise
             _mdl.update(step=f"{ziel} prüfen (Antwort, Rechnen, Werkzeuge, Bild, Tempo)", pct=None)
             vis = (_VISION_DEFAULT == main) and _mdl_is_vision(ziel)
             test = await model_selftest(ziel, vis)
@@ -43561,6 +43614,18 @@ async def model_update(ziel: str = "") -> dict:
                 await _mdl_ollama("delete", {"model": backup})
                 msg = (f"Sprachmodell {ziel} ist aktuell und geprüft." if same else
                        f"Jarvis nutzt jetzt {ziel} (vorher {main}), alle Tests bestanden. {main} bleibt installiert.")
+                if vorne:
+                    if test["tempo"] >= _VORNE_TPS:
+                        _lokal_vorne()
+                        msg += f" {ziel} antwortet jetzt zuerst, vor Claude ({test['tempo']} Wörter/s). Antwortet es nicht, übernimmt Claude."
+                    else:
+                        msg += (f" Für „vor Claude“ zu langsam ({test['tempo']} Wörter/s, nötig {_VORNE_TPS:g}),"
+                                " darum bleibt Claude zuerst und {ziel} springt ein.").replace("{ziel}", ziel)
+                elif not same and main in {x["name"] for x in _MDL_ALTERNATIVEN} and _ai_order_full(_secrets_load())[0] == "lokal":
+                    s_ = _secrets_load()  # weg von Nemotron: Claude & Co. wieder zuerst, lokal springt nur ein
+                    s_["ai_order"] = ",".join([p for p in _ai_order_full(s_) if p != "lokal"] + ["lokal"])
+                    _secrets_save(s_)
+                    msg += " Externe KI (Claude) antwortet wieder zuerst."
                 event(msg)
                 out = {"ok": True, "modell": ziel, "vorher": main, "test": test, "meldung": msg}
         except Exception as e:  # noqa: BLE001
@@ -43584,7 +43649,8 @@ async def model_update(ziel: str = "") -> dict:
 def _mdl_status() -> dict:
     return {"modell": _mdl_main(), "bild_modell": _VISION_DEFAULT, "laeuft": _mdl_lock.locked(), "schritt": _mdl["step"],
             "prozent": _mdl["pct"], "ziel": _mdl["ziel"], "pruefung": _kv_get("model_check", None),
-            "zuletzt": _kv_get("model_update_last", None)}
+            "zuletzt": _kv_get("model_update_last", None), "standard": _MDL_STANDARD,
+            "alternativen": [a for a in _MDL_ALTERNATIVEN]}
 
 
 @app.get("/j/model/status")
@@ -43609,16 +43675,18 @@ async def j_model_update(request: Request):
     ziel = str((b or {}).get("ziel") or "")
     if _mdl_lock.locked():
         return JSONResponse({"detail": f"Läuft schon: {_mdl['step']}"}, status_code=409)
-    asyncio.create_task(model_update(ziel))
+    asyncio.create_task(model_update(ziel, vorne=bool((b or {}).get("vorne"))))
     await asyncio.sleep(0.2)
     return JSONResponse(_mdl_status())
 
 
 @_tool("modell_update", "Lokales Sprachmodell (Ollama auf dem Server): auf Updates prüfen, aktualisieren oder auf einen Nachfolger "
-       "umsteigen. aktion = status | pruefen | aktualisieren. ziel (optional) = Modellname zum Umsteigen, z. B. qwen3.6:4b; "
-       "leer = aktuelles Modell neu laden. Vor dem Umstellen testet Jarvis das Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo), "
+       "umsteigen. aktion = status | pruefen | aktualisieren. ziel (optional) = Modellname zum Umsteigen, z. B. qwen3.6:4b, "
+       "nemotron-3.5-bolt:e4b (NVIDIA Nemotron 3.5, auch einfach „nemotron“), nemotron-3.5-lightning:30b, oder „standard“ "
+       "für zurück zu qwen3.5:4b; leer = aktuelles Modell neu laden. Vor dem Umstellen testet Jarvis das Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo), "
        "fällt ein Test durch, bleibt das alte. Dauert je nach Größe einige Minuten.",
-       {"aktion": ("text", True, "status, pruefen oder aktualisieren"), "ziel": ("text", False, "Modellname zum Umsteigen")}, "normal")
+       {"aktion": ("text", True, "status, pruefen oder aktualisieren"), "ziel": ("text", False, "Modellname zum Umsteigen"),
+        "vor_claude": ("text", False, "ja = nach bestandenem Test lokal zuerst fragen, vor Claude (z. B. „Richte Nemotron ein“)")}, "normal")
 async def _t_modell_update(a, ctx):
     act = _pc_norm(a.get("aktion") or "status")
     if IS_PC:
@@ -43626,7 +43694,9 @@ async def _t_modell_update(a, ctx):
     if act.startswith("pr") or act in ("check", "suchen"):
         r = await model_check()
         return {"modell": r["modell"], "update_da": bool(r["update"] and r["update"]["da"]),
-                "nachfolger": [f"{x['name']} ({x['info']})" for x in r["nachfolger"]], "fehler": r["fehler"] or None}
+                "nachfolger": [f"{x['name']} ({x['info']})" for x in r["nachfolger"]],
+                "weitere_modelle": [f"{x['titel']} = {x['name']} ({x['info']}; {x['platz']})" for x in r.get("alternativen", [])],
+                "fehler": r["fehler"] or None}
     if act.startswith("akt") or act in ("update", "umsteigen", "installieren", "jetzt"):
         ziel = str(a.get("ziel") or "").strip()
         if not ziel:
@@ -43636,14 +43706,42 @@ async def _t_modell_update(a, ctx):
                 ziel = best[0]["name"]
         if _mdl_lock.locked():
             return {"fehler": f"Läuft schon: {_mdl['step']}"}
-        asyncio.create_task(model_update(ziel))
-        return {"ok": True, "gestartet": ziel or _mdl_main(),
+        vorne = str(a.get("vor_claude") or "").lower() in ("1", "true", "ja", "yes") or "nemotron" in ziel.lower()
+        asyncio.create_task(model_update(ziel, vorne=vorne))
+        return {"ok": True, "gestartet": _mdl_alias(ziel) or _mdl_main(), "vor_claude": vorne,
                 "hinweis": "Läuft im Hintergrund. Jarvis meldet sich, wenn Laden und Prüfung fertig sind."}
     return _mdl_status()
 
 
+async def _nemotron_auto() -> None:
+    """Einmal von selbst: Nemotron 3.5 Bolt laden, testen und vor Claude stellen, wenn es auf den Server passt.
+    Aus: JARVIS_NEMOTRON_AUTO=0. Ergebnis kommt als Push, danach nie wieder automatisch."""
+    if os.environ.get("JARVIS_NEMOTRON_AUTO", "1") == "0" or _kv_get("nemotron_auto", None):
+        return
+    ziel = _MDL_ALTERNATIVEN[0]["name"]
+    if _mdl_main() == ziel:
+        _kv_set("nemotron_auto", {"t": int(time.time()), "ergebnis": "schon aktiv"})
+        return
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+        rem = await _mdl_remote(c, ziel)
+    if not rem or rem.get("fehler"):
+        return  # Bibliothek nicht erreichbar: beim nächsten Start nochmal
+    fit, why = _mdl_fit(rem["size"])
+    if not fit:
+        _kv_set("nemotron_auto", {"t": int(time.time()), "ergebnis": why})
+        event(f"Nemotron 3.5: nicht eingerichtet, {why}. Jarvis bleibt bei {_mdl_main()}.")
+        return
+    _kv_set("nemotron_auto", {"t": int(time.time()), "ergebnis": "gestartet"})
+    out = await model_update(ziel, vorne=True)
+    _kv_set("nemotron_auto", {"t": int(time.time()), "ergebnis": out.get("meldung", "")})
+
+
 async def _mdl_loop() -> None:
     await asyncio.sleep(600)
+    try:
+        await _nemotron_auto()
+    except Exception as e:  # noqa: BLE001
+        print(f"[modell] Nemotron: {e}", flush=True)
     while True:
         try:
             await model_check(notify=True)

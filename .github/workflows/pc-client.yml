@@ -51,6 +51,8 @@ jobs:
         run: python tests/sms_test.py
       - name: Regalblick (Produktsuche, Einkaufsliste, Attrappe)
         run: python tests/regalblick_test.py
+      - name: Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)
+        run: python tests/nemotron_test.py
       - name: Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)
         run: python tests/sim_test.py
       - name: Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)
