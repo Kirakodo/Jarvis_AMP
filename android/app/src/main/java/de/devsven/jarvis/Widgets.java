@@ -89,33 +89,80 @@ public final class Widgets {
 
     // ---------- Knöpfe (Aktionen) ----------
     static final class Act {
-        final String id, name;
+        final String id, name, group, ask;
         final int icon;
-        Act(String id, String name, int icon) { this.id = id; this.name = name; this.icon = icon; }
+        Act(String g, String id, String name, int icon) { this(g, id, name, icon, null); }
+        /** ask = fester Satz: Knopf öffnet den Chat-Startbildschirm und fragt Jarvis. */
+        Act(String g, String id, String name, int icon, String ask) { this.group = g; this.id = id; this.name = name; this.icon = icon; this.ask = ask; }
     }
 
+    /** Gruppen in den Widget-Einstellungen (Reihenfolge wie hier). */
+    static final String[] GROUPS = {"Jarvis", "Fenster", "Werkzeuge", "Kacheln", "Fragen", "Eigene Befehle"};
+
     static final Act[] ACTS = {
-            new Act("mic", "Sprechen", R.drawable.w_mic),
-            new Act("chat", "Chat", R.drawable.w_chat),
-            new Act("type", "Tippen", R.drawable.w_keys),
-            new Act("listen", "Zuhören", R.drawable.w_ear),
-            new Act("tiles", "Kacheln", R.drawable.w_grid),
-            new Act("open", "Öffnen", R.drawable.w_open),
-            new Act("cam", "Kamera", R.drawable.w_cam),
-            new Act("screen", "Bildschirm", R.drawable.w_screen),
-            new Act("doc", "Dokument", R.drawable.w_doc),
-            new Act("mem", "Gedächtnis", R.drawable.w_brain),
-            new Act("think", "Gedanken", R.drawable.w_think),
-            new Act("hist", "Verlauf", R.drawable.w_hist),
-            new Act("kg", "Gehirn", R.drawable.w_brain),
-            new Act("wb", "Weltblick", R.drawable.w_globe),
-            new Act("scan3d", "3D-Scan", R.drawable.w_cube),
-            new Act("voice", "Stimme", R.drawable.w_wave),
-            new Act("settings", "Einstellungen", R.drawable.w_gear),
-            new Act("cmd1", "Befehl 1", R.drawable.w_bolt),
-            new Act("cmd2", "Befehl 2", R.drawable.w_bolt),
-            new Act("cmd3", "Befehl 3", R.drawable.w_bolt),
+            new Act("Jarvis", "mic", "Sprechen", R.drawable.w_mic),
+            new Act("Jarvis", "chat", "Chat", R.drawable.w_chat),
+            new Act("Jarvis", "type", "Tippen", R.drawable.w_keys),
+            new Act("Jarvis", "listen", "Zuhören", R.drawable.w_ear),
+            new Act("Jarvis", "meeting", "Meeting", R.drawable.w_users),
+            new Act("Jarvis", "tiles", "Kacheln", R.drawable.w_grid),
+            new Act("Jarvis", "open", "Öffnen", R.drawable.w_open),
+            new Act("Jarvis", "convs", "Unterhaltungen", R.drawable.w_chat),
+            new Act("Jarvis", "cam", "Kamera", R.drawable.w_cam),
+            new Act("Jarvis", "screen", "Bildschirm", R.drawable.w_screen),
+            new Act("Jarvis", "doc", "Dokument", R.drawable.w_doc),
+            new Act("Fenster", "mem", "Gedächtnis", R.drawable.w_brain),
+            new Act("Fenster", "think", "Gedanken", R.drawable.w_think),
+            new Act("Fenster", "hist", "Verlauf", R.drawable.w_hist),
+            new Act("Fenster", "kg", "Gehirn", R.drawable.w_brain),
+            new Act("Fenster", "wb", "Weltblick", R.drawable.w_globe),
+            new Act("Fenster", "scan3d", "3D-Scan", R.drawable.w_cube),
+            new Act("Fenster", "show", "Anzeige", R.drawable.w_img),
+            new Act("Fenster", "claude", "Claude-Aufträge", R.drawable.w_spark),
+            new Act("Fenster", "voice", "Stimme", R.drawable.w_wave),
+            new Act("Fenster", "designer", "Designer", R.drawable.w_brush),
+            new Act("Fenster", "settings", "Einstellungen", R.drawable.w_gear),
+            new Act("Fenster", "sms", "SMS", R.drawable.w_sms),
+            new Act("Werkzeuge", "amp", "AMP", R.drawable.w_cpu),
+            new Act("Werkzeuge", "rootsrv", "Root-Server", R.drawable.w_server),
+            new Act("Werkzeuge", "espdev", "ESP-Geräte", R.drawable.w_plug),
+            new Act("Werkzeuge", "ruview", "WLAN-Sensor", R.drawable.w_wifi),
+            new Act("Werkzeuge", "daten", "Daten-Labor", R.drawable.w_chart),
+            new Act("Werkzeuge", "sim", "Simulationen", R.drawable.w_flask),
+            new Act("Werkzeuge", "re", "RE-Labor", R.drawable.w_code),
+            new Act("Werkzeuge", "fern", "Fernsteuerung", R.drawable.w_remote),
+            new Act("Werkzeuge", "diag", "Diagnose", R.drawable.w_cpu),
+            new Act("Werkzeuge", "android", "Android", R.drawable.w_phone),
+            new Act("Werkzeuge", "windows", "Windows", R.drawable.w_pc),
+            new Act("Werkzeuge", "linux", "Linux", R.drawable.w_pc),
+            new Act("Werkzeuge", "assist", "Werkzeuge", R.drawable.w_wrench),
+            new Act("Kacheln", "k_mail", "Mails", R.drawable.w_mail),
+            new Act("Kacheln", "k_home", "Home Assistant", R.drawable.w_home),
+            new Act("Kacheln", "k_calendar", "Termine", R.drawable.w_cal),
+            new Act("Kacheln", "k_notes", "Aufgaben", R.drawable.w_check),
+            new Act("Kacheln", "k_weather", "Wetter", R.drawable.w_sun),
+            new Act("Kacheln", "k_timers", "Timer", R.drawable.w_timer),
+            new Act("Kacheln", "k_system", "Systeme", R.drawable.w_server),
+            new Act("Kacheln", "k_news", "Nachrichten", R.drawable.w_news),
+            new Act("Fragen", "q_tag", "Mein Tag", R.drawable.w_cal, "Was steht heute an? Termine, Aufgaben und Wetter kurz zusammengefasst."),
+            new Act("Fragen", "q_mail", "Neue Mails?", R.drawable.w_mail, "Habe ich neue wichtige E-Mails?"),
+            new Act("Fragen", "q_server", "Server-Check", R.drawable.w_server, "Wie geht es dem Server und den AMP-Instanzen?"),
+            new Act("Fragen", "q_claude", "Was macht Claude?", R.drawable.w_spark, "Was macht Claude gerade?"),
+            new Act("Fragen", "q_musik", "Musik", R.drawable.w_music, "Spiel Musik."),
+            new Act("Fragen", "q_film", "Film-Tipp", R.drawable.w_film, "Empfiehl mir einen Film oder eine Serie für heute."),
+            new Act("Fragen", "q_wlan", "Wer ist da?", R.drawable.w_wifi, "Ist gerade jemand im Raum? Frag den WLAN-Sensor."),
+            new Act("Eigene Befehle", "cmd1", "Befehl 1", R.drawable.w_bolt),
+            new Act("Eigene Befehle", "cmd2", "Befehl 2", R.drawable.w_bolt),
+            new Act("Eigene Befehle", "cmd3", "Befehl 3", R.drawable.w_bolt),
+            new Act("Eigene Befehle", "cmd4", "Befehl 4", R.drawable.w_bolt),
+            new Act("Eigene Befehle", "cmd5", "Befehl 5", R.drawable.w_bolt),
+            new Act("Eigene Befehle", "cmd6", "Befehl 6", R.drawable.w_bolt),
     };
+
+    /** Anzahl eigener Befehle (cmd1 … cmdN). */
+    static final int CMDS = 6;
+    /** Höchstzahl Knöpfe im Kurzbefehle-Widget; sichtbar sind so viele, wie in die Größe passen. */
+    static final int MAX_BEFEHLE = 12;
 
     static Act act(String id) {
         for (Act a : ACTS) if (a.id.equals(id)) return a;
@@ -146,7 +193,7 @@ public final class Widgets {
                 Intent i = new Intent(c, ProjectionActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                 return PendingIntent.getActivity(c, 2, i, FLAGS);
             }
-            case "cmd1": case "cmd2": case "cmd3": {
+            case "cmd1": case "cmd2": case "cmd3": case "cmd4": case "cmd5": case "cmd6": {
                 // Eigener Befehl: Chat-Startbildschirm, Jarvis antwortet dort (ohne Satz: wie bisher im Hintergrund)
                 String t = prefs(c).getString(id + "_text", "").trim();
                 if (!t.isEmpty()) return open(c, id, "/?tab=chat&act=chatonly&ask=" + Uri.encode(t));
@@ -158,11 +205,13 @@ public final class Widgets {
             case "type": return open(c, "type", "/?tab=chat&act=type");     // Chat-Startbildschirm mit Tastatur
             case "tiles": return open(c, "tiles", "/?tab=tiles");
             case "open": return open(c, "open", "/");
-            // Alle anderen: eigener Vollbild-Startbildschirm wie der Chat (HUD: SOLO)
-            case "listen": case "cam": case "doc": case "mem": case "think": case "hist": case "kg": case "wb": case "scan3d":
-            case "voice": case "settings":
+            default: {
+                Act a = act(id);
+                // feste Frage: Chat-Startbildschirm, Jarvis antwortet dort
+                if (a.id.equals(id) && a.ask != null) return open(c, id, "/?tab=chat&act=chatonly&ask=" + Uri.encode(a.ask));
+                // Alle anderen (Zuhören, Meeting, Kamera, Fenster, Werkzeuge, Kacheln k_…): eigener Vollbild-Startbildschirm wie der Chat (HUD: SOLO)
                 return open(c, id, "/?solo=" + id);
-            default: return open(c, id, "/?run=" + id);
+            }
         }
     }
 
@@ -416,37 +465,37 @@ public final class Widgets {
                 return v;
             }
             case BEFEHLE: {
-                // Design B "Kern + Befehle"; ist das Widget nur eine Zeile hoch, die flache Leiste
-                int h = AppWidgetManager.getInstance(c).getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0);
+                // Design B "Kern + Befehle"; ist das Widget nur eine Zeile hoch, die flache Leiste.
+                // Knöpfe werden je nach Größe eingesetzt: größer ziehen = mehr Knöpfe (bis MAX_BEFEHLE).
+                android.os.Bundle o = AppWidgetManager.getInstance(c).getAppWidgetOptions(id);
+                int h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0), w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
                 boolean flat = h > 0 && h < 100;
                 v = new RemoteViews(pkg, flat ? R.layout.widget_befehle_flach : R.layout.widget_befehle);
                 frame(v, c, id);
-                String[] b = buttons(c, id, kind);
-                int[][] cells = {{R.id.w_c0, R.id.w_c0i, R.id.w_c0t}, {R.id.w_c1, R.id.w_c1i, R.id.w_c1t}, {R.id.w_c2, R.id.w_c2i, R.id.w_c2t},
-                        {R.id.w_c3, R.id.w_c3i, R.id.w_c3t}, {R.id.w_c4, R.id.w_c4i, R.id.w_c4t}};
+                java.util.List<String> list = new java.util.ArrayList<>();
+                for (String x : buttons(c, id, kind)) { x = x.trim(); if (!x.isEmpty() && !"none".equals(x)) list.add(x); }
+                int[] g = grid(w, h, flat, list.size());
+                int cols = g[0], n = Math.min(list.size(), g[0] * g[1]);
                 boolean labels = showTitle(c, id);
-                int used = 0;
-                for (int i = 0; i < cells.length; i++) {
-                    String a = i < b.length ? b[i].trim() : "";
-                    if (a.isEmpty() || "none".equals(a)) { v.setViewVisibility(cells[i][0], View.GONE); continue; }
-                    used = i + 1;
-                    v.setViewVisibility(cells[i][0], View.VISIBLE);
-                    v.setImageViewResource(cells[i][1], act(a).icon);
-                    v.setInt(cells[i][1], "setColorFilter", acc);
-                    v.setTextViewText(cells[i][2], actName(c, a));
-                    v.setViewVisibility(cells[i][2], labels || !flat ? View.VISIBLE : View.GONE);
-                    v.setContentDescription(cells[i][0], actName(c, a));
-                    v.setOnClickPendingIntent(cells[i][0], intentFor(c, a));
-                }
-                if (!flat) {
+                v.removeAllViews(R.id.w_grid);
+                if (flat) {
+                    for (int i = 0; i < n; i++) v.addView(R.id.w_grid, cell(c, pkg, R.layout.widget_befehle_fknopf, list.get(i), acc, labels));
+                } else {
+                    for (int r = 0; r * cols < n; r++) {
+                        RemoteViews row = new RemoteViews(pkg, R.layout.widget_befehle_zeile);
+                        for (int k = 0; k < cols; k++) {
+                            int i = r * cols + k;
+                            row.addView(R.id.w_row, i < n ? cell(c, pkg, R.layout.widget_befehle_knopf, list.get(i), acc, true)
+                                    : new RemoteViews(pkg, R.layout.widget_befehle_leer));
+                        }
+                        v.addView(R.id.w_grid, row);
+                    }
                     // Kern links: Farbe = Verbindung, Tipp = eingestellte Aktion (Standard: Sprechen)
                     v.setInt(R.id.w_ring, "setColorFilter", stateColor(st, acc));
                     v.setViewVisibility(R.id.w_label, labels ? View.VISIBLE : View.GONE);
                     v.setTextViewText(R.id.w_status, st == 0 ? "● verbunden" : stateText(c, st));
                     v.setTextColor(R.id.w_status, st < 0 ? MUTED : stateColor(st, acc));
                     v.setOnClickPendingIntent(R.id.w_core, intentFor(c, tap(c, id)));
-                    v.setViewVisibility(R.id.w_r1, used > 2 ? View.VISIBLE : View.GONE);
-                    v.setViewVisibility(R.id.w_r2, used > 4 ? View.VISIBLE : View.GONE);
                 }
                 return v;
             }
@@ -570,6 +619,30 @@ public final class Widgets {
             default:
                 return null;
         }
+    }
+
+    /**
+     * Wie viele Knöpfe passen: {Spalten, Zeilen}. Größe in dp aus den Widget-Optionen (0 = unbekannt → wie bisher 2 Spalten, 3 Zeilen).
+     * Breite Knöpfe brauchen ca. 100 dp Breite und 46 dp Höhe, flache ca. 62 dp Breite.
+     */
+    static int[] grid(int w, int h, boolean flat, int want) {
+        if (flat) return new int[]{Math.max(1, Math.min(MAX_BEFEHLE, w > 0 ? (w - 8) / 62 : 5)), 1};
+        int cols = w > 0 ? Math.max(1, Math.min(4, (w - 20 - 96) / 100)) : 2;
+        int rows = h > 0 ? Math.max(1, Math.min(6, (h - 20) / 46)) : 3;
+        // wenige Knöpfe: lieber 2 Spalten als eine lange Zeile
+        if (want > 0 && want <= cols * (rows - 1) && cols > 2) cols = Math.max(2, (int) Math.ceil(want / (double) rows));
+        return new int[]{cols, rows};
+    }
+
+    private static RemoteViews cell(Context c, String pkg, int layout, String a, int acc, boolean label) {
+        RemoteViews b = new RemoteViews(pkg, layout);
+        b.setImageViewResource(R.id.w_ci, act(a).icon);
+        b.setInt(R.id.w_ci, "setColorFilter", acc);
+        b.setTextViewText(R.id.w_ct, actName(c, a));
+        b.setViewVisibility(R.id.w_ct, label ? View.VISIBLE : View.GONE);
+        b.setContentDescription(R.id.w_cell, actName(c, a));
+        b.setOnClickPendingIntent(R.id.w_cell, intentFor(c, a));
+        return b;
     }
 
     private static final int[][] ROWS = {{R.id.w_r0, R.id.w_r0a, R.id.w_r0b}, {R.id.w_r1, R.id.w_r1a, R.id.w_r1b},

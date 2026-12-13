@@ -19124,7 +19124,7 @@ try { renderSheet(); } catch {}
    Oben ✕ = zurück in den normalen Jarvis-Modus, unten immer die Jarvis-Leiste (Tippen, Mikro, Live), damit alles auch per Sprache geht.
    Fenster-Funktionen (Gedächtnis, Gehirn …) öffnen ihr eigenes Fenster maximiert; schließt man es, endet der Startbildschirm. */
 const SOLO = (() => {
-  const S = { id: "", frame: null, frameOpen: null, timer: 0, cam: null, camHome: null };
+  const S = { id: "", frame: null, frameOpen: null, win: "", timer: 0, cam: null, camHome: null };
   const body = document.body, cls = c => body.classList.contains(c);
   const FRAMES = {
     mem: ["#mem-dlg", () => !$("#mem-dlg").hidden],
@@ -19136,13 +19136,26 @@ const SOLO = (() => {
     wb: ["#wb", () => cls("wb-open")],
     scan3d: ["#s3", () => cls("s3-open")],
   };
+  /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
+  const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"],
+    ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
+    ["convs", "#convs"], ["sms", "#conn-dlg"]]) FRAMES[id] = [sel, () => shown(sel)];
+  FRAMES.designer = ["#ds", () => cls("ds-open")];
+  /* Funktionen, die ein Anzeige-Fenster öffnen (Meeting, Claude-Aufträge, Anzeige, Kacheln groß k_…): das neue Fenster wird der Startbildschirm */
+  const WINS = {
+    meeting: () => { if (!(LISTEN.on && LISTEN.state && LISTEN.state.mode === "meeting")) { if (LISTEN.on) LISTEN.stop(); LISTEN.toggle("meeting"); } else if (typeof MEET !== "undefined" && MEET.show) MEET.show(); },
+    claude: () => runAct("claude"), show: () => runAct("show"),
+  };
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "esp", "ruview", "daten", "re", "sim"])
+    WINS["k_" + k] = () => runAct("k_" + k);
   const OWN = {
     listen: { t: "Zuhören", r: listen },
     cam: { t: "Kamera", r: cam },
     doc: { t: "Dokument", r: doc },
     screen: { t: "Bildschirm", r: screen },
   };
-  const IDS = [...Object.keys(FRAMES), ...Object.keys(OWN)];
+  const IDS = [...Object.keys(FRAMES), ...Object.keys(OWN), ...Object.keys(WINS)];
   const ico = id => `<svg class="i"><use href="#${id}"/></svg>`;
   const set = (title, extra, html) => { $("#so-title").textContent = title; $("#so-extra").innerHTML = extra || ""; $("#so-body").innerHTML = html; };
   const live = () => document.querySelectorAll("#solo-bar .so-live").forEach(b => b.classList.toggle("on", !!wake.on));
@@ -19159,11 +19172,26 @@ const SOLO = (() => {
     if (FRAMES[id]) {
       const [sel, isOpen] = FRAMES[id];
       $(".so-head").hidden = true; $("#so-body").innerHTML = "";
-      runAct(id);
-      setTimeout(() => {
-        const el = $(sel); if (!el || !isOpen()) return close();
+      if (id === "sms") ZOOM.goSet("conn", "SMS"); else if (id === "convs") CONV.show(true); else runAct(id);
+      // manche Fenster bauen sich erst beim Öffnen (await) auf: kurz warten
+      let n = 0; const look = () => {
+        if (S.id !== id) return;
+        const el = $(sel); if (!el || !isOpen()) { if (++n < 15) return setTimeout(look, 120); return close(); }
         S.frame = el; S.frameOpen = isOpen; el.classList.add("so-frame");
-      }, 120);
+      };
+      setTimeout(look, 120);
+    } else if (WINS[id]) {
+      $(".so-head").hidden = true; $("#so-body").innerHTML = "";
+      const before = new Set(SHOW.list().map(W => W.id));
+      WINS[id]();
+      let n = 0; const look = () => {
+        if (S.id !== id) return;
+        const W = SHOW.list().filter(W => !before.has(W.id)).pop() || (id === "meeting" ? SHOW.list().find(W => W.data && W.data.type === "meeting") : null);
+        if (!W) { if (++n < 20) return setTimeout(look, 150); return close(); }
+        if (W.min) SHOW.restore(W.id);
+        S.win = W.id; S.frame = W.el; S.frameOpen = () => !!SHOW.get(W.id) && !SHOW.get(W.id).min; W.el.classList.add("so-frame", "so-sw");
+      };
+      setTimeout(look, 150);
     } else {
       $(".so-head").hidden = false;
       OWN[id].r();
@@ -19181,7 +19209,9 @@ const SOLO = (() => {
   function close(home) {
     if (!S.id) return;
     clearInterval(S.timer);
-    if (S.frame) { S.frame.classList.remove("so-frame"); if (S.frameOpen && S.frameOpen()) document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }
+    if (S.frame && S.win) { S.frame.classList.remove("so-frame", "so-sw"); if (SHOW.get(S.win)) SHOW.close(S.win); }
+    else if (S.frame) { S.frame.classList.remove("so-frame"); if (S.frameOpen && S.frameOpen()) document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }
+    S.win = "";
     if (S.cam) { try { stopMedia(); } catch {} if (S.camHome && S.camHome.parent) S.camHome.parent.insertBefore(S.cam, S.camHome.next); S.cam = null; }
     S.frame = S.frameOpen = null; S.id = ""; delete body.dataset.solo;
     body.classList.remove("solo"); $("#so-body").innerHTML = "";
@@ -19281,6 +19311,7 @@ const SOLO = (() => {
 {
   const id = new URLSearchParams(START_QS).get("solo");
   if (id && SOLO.IDS.includes(id)) setTimeout(() => SOLO.open(id), 1300);
+  else if (id && typeof runAct === "function") setTimeout(() => runAct(id), 1300);  // unbekannt (ältere/neuere App): wenigstens die Funktion öffnen
 }
 /* Mikro-Zustand für den Sprechen-Startbildschirm */
 new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mic")?.classList.contains("rec")))
@@ -21567,6 +21598,26 @@ try { renderSheet(); } catch {}
   body.mobile .smw-row { grid-template-columns: 70px 1fr; } body.mobile .smw-row b { display: none; }
   body.mobile #sim-dlg .sim-tab { font-size: 12px; }
   .sw-body:has(.smw) { container-type: inline-size; overflow: hidden; }`; document.head.append(st); }
+</script>
+<script>
+/* ================= Widget-Aktionen ohne eigenen Menüpunkt (?run=<id> aus dem Handy-Widget) =================
+   k_<kachel> = Kachel groß öffnen (ZOOM), claude = Claude-Aufträge, sms = SMS-Einstellungen, convs = frühere Unterhaltungen.
+   Alles andere läuft wie bisher über ACTS/runAct. Neue Widget-Aktion: hier eintragen und in Widgets.java (ACTS). */
+(() => {
+  const big = id => () => { if (typeof ZOOM !== "undefined" && ZOOM.open(id)) return; toast("Kachel nicht verfügbar"); };
+  const W = {
+    claude: () => SHOW.open({ type: "web", title: "Claude-Aufträge", url: "/j/claude/fenster" }),
+    sms: () => ZOOM.goSet("conn", "SMS"),
+    convs: () => { setMobileTab("chat"); const b = $('[data-act="convs-open"]'); if (b) b.click(); },
+  };
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "esp", "ruview", "daten", "re", "sim"]) W["k_" + k] = big(k);
+  const _run = runAct;
+  runAct = function (id) {
+    if (!ACT(id) && W[id]) { try { return W[id](); } catch (e) { console.warn("Widget-Aktion", id, e); return; } }
+    return _run(id);
+  };
+  window.WIDGET_ACTS = W;
+})();
 </script>
 </body>
 

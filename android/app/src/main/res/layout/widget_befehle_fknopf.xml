@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ein Knopf (rundes Symbol, darunter Name) im flachen Kurzbefehle-Widget -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_cell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+    android:gravity="center" android:orientation="vertical">
+    <ImageView android:id="@+id/w_ci" android:layout_width="40dp" android:layout_height="40dp"
+        android:background="@drawable/w_btn" android:padding="9dp" android:contentDescription="Knopf" android:src="@drawable/w_mic" />
+    <TextView android:id="@+id/w_ct" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-condensed" android:textSize="12sp" android:textColor="#E6FDFF" android:text="" android:layout_marginTop="2dp"
+        android:maxLines="1" android:ellipsize="end" />
+</LinearLayout>
