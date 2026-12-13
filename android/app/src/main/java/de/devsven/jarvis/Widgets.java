@@ -205,16 +205,12 @@ public final class Widgets {
             case "type": return open(c, "type", "/?tab=chat&act=type");     // Chat-Startbildschirm mit Tastatur
             case "tiles": return open(c, "tiles", "/?tab=tiles");
             case "open": return open(c, "open", "/");
-            // Alle anderen: eigener Vollbild-Startbildschirm wie der Chat (HUD: SOLO)
-            case "listen": case "cam": case "doc": case "mem": case "think": case "hist": case "kg": case "wb": case "scan3d":
-            case "voice": case "settings":
-                return open(c, id, "/?solo=" + id);
             default: {
                 Act a = act(id);
                 // feste Frage: Chat-Startbildschirm, Jarvis antwortet dort
                 if (a.id.equals(id) && a.ask != null) return open(c, id, "/?tab=chat&act=chatonly&ask=" + Uri.encode(a.ask));
-                // Fenster, Werkzeuge und Kacheln (k_…): HUD öffnet sie über runAct
-                return open(c, id, "/?run=" + id);
+                // Alle anderen (Zuhören, Meeting, Kamera, Fenster, Werkzeuge, Kacheln k_…): eigener Vollbild-Startbildschirm wie der Chat (HUD: SOLO)
+                return open(c, id, "/?solo=" + id);
             }
         }
     }
