@@ -2538,6 +2538,8 @@ async def secrets_test(request: Request):
         return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
     if what == "weathernow":
         return JSONResponse(await wn_test())
+    if what == "regalblick":
+        return JSONResponse(await rb_test())
     if what == "ruview":
         return JSONResponse(await rv_test())
     if what == "sms":
@@ -34261,6 +34263,228 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Wetter vom Weather
         print(f"WeatherNow per Sprache: {exc}", flush=True)
     return await _wn_prev_phase2(text, dev)
 
+
+# =====================================================================
+# Regalblick: lokale Produktsuche (Kirakodo/Regalblick, regalblick.devsven.de).
+# „Wo gibt es Grillkohle?“ → Läden in der Nähe mit Nutzer-Meldungen; die Regalblick-Einkaufsliste
+# (dieselbe wie in der App und auf der Webseite) lesen und ändern; neue Funde in der Nähe.
+# Eingerichtet unter Einstellungen → Verbindungen → Regalblick (API-Token aus regalblick.devsven.de →
+# Mein Konto → API-Tokens), oder per Chat: Token rbk_… einfach schicken.
+# =====================================================================
+SECRET_FIELDS |= {"rb_token"}
+PLAIN_FIELDS |= {"rb_url", "rb_use"}
+RB_DEFAULT_URL = os.environ.get("JARVIS_REGALBLICK_URL", "https://regalblick.devsven.de")
+
+
+def _rb_conf(s: dict | None = None) -> dict | None:
+    s = s if s is not None else _secrets_load()
+    tok = str(s.get("rb_token") or "").strip()
+    if not tok or not _flag(s, "rb_use", True):
+        return None
+    url = str(s.get("rb_url") or "").strip() or RB_DEFAULT_URL
+    if not _re.match(r"^https?://", url, _re.I):
+        url = "https://" + url
+    url = _re.sub(r"/api(?:/v1)?/?.*$", "", url).rstrip("/")
+    return {"url": url, "token": tok}
+
+
+async def rb_call(method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
+    """Anfrage an die Regalblick-API (/api/v1…). Wirft RuntimeError mit verständlichem Text."""
+    c = _rb_conf()
+    if not c:
+        raise RuntimeError("Regalblick ist nicht eingerichtet (Einstellungen → Verbindungen → Regalblick).")
+    try:
+        async with httpx.AsyncClient(timeout=50.0) as cl:
+            r = await cl.request(method, c["url"] + "/api/v1" + path, params=params, json=body,
+                                 headers={"Authorization": f"Bearer {c['token']}", "Accept": "application/json"})
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Regalblick nicht erreichbar ({c['url']}).") from exc
+    try:
+        j = r.json()
+    except Exception:  # noqa: BLE001
+        j = {}
+    if r.status_code != 200:
+        msg = ((j.get("error") or {}).get("message") if isinstance(j, dict) else "") or f"HTTP {r.status_code}"
+        raise RuntimeError(f"Regalblick: {msg}")
+    return j if isinstance(j, dict) else {}
+
+
+def _rb_home() -> dict | None:
+    loc = _kv_get("location") or {}
+    return loc if loc.get("lat") is not None and loc.get("lon") is not None else None
+
+
+def _rb_dist(m) -> str:
+    try:
+        m = int(m)
+    except (TypeError, ValueError):
+        return ""
+    return f"{m} Meter" if m < 1000 else f"{m / 1000:.1f} Kilometer".replace(".", ",")
+
+
+def rb_say_search(j: dict) -> str:
+    """Gesprochene Antwort auf „Wo gibt es …?“."""
+    name, shops = j.get("produkt") or "", j.get("laeden") or []
+    if not shops:
+        arten = ", ".join(j.get("ladenarten") or [])
+        return f"Für {name} habe ich in der Nähe keinen Laden gefunden." + (f" Typisch wären: {arten}." if arten else "")
+    found = [s for s in shops if (s.get("meldungen") or {}).get("yes", 0) > (s.get("meldungen") or {}).get("no", 0)]
+    best = found[0] if found else shops[0]
+    s = f"{name} bekommst du am ehesten bei {best['name']}"
+    if best.get("category") and best["category"] not in best["name"]:
+        s += f" ({best['category']})"
+    s += f", {_rb_dist(best.get('distanceM'))} entfernt."
+    mel = best.get("meldungen") or {}
+    if mel.get("yes"):
+        s += f" {mel['yes']} {'Person hat' if mel['yes'] == 1 else 'Leute haben'} es dort gefunden"
+        s += (f", zuletzt für {mel['price']:.2f} Euro.".replace(".", ",", 1) if mel.get("price") else ".")
+    others = [x["name"] for x in shops if x is not best][:2]
+    if others:
+        s += " Sonst noch: " + " und ".join(others) + "."
+    return s
+
+
+async def rb_search(produkt: str, radius: int = 5) -> dict:
+    loc = _rb_home()
+    params = {"produkt": produkt.strip()[:80], "radius": str(max(1, min(25, int(radius)))), "limit": "8"}
+    if loc:
+        params |= {"lat": f"{float(loc['lat']):.4f}", "lon": f"{float(loc['lon']):.4f}"}
+    return await rb_call("GET", "/suche", params)
+
+
+async def rb_test() -> dict:
+    c = _rb_conf()
+    if not c:
+        s = _secrets_load()
+        return {"ok": False, "msg": "Regalblick ist ausgeschaltet." if not _flag(s, "rb_use", True) else "Bitte das API-Token eintragen."}
+    try:
+        j = await rb_call("GET", "")
+        liste = (await rb_call("GET", "/liste")).get("liste") or []
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "msg": str(exc)[:300]}
+    return {"ok": True, "msg": f"Verbunden als {j.get('user') or '?'}. Einkaufsliste: {len(liste)} {'Produkt' if len(liste) == 1 else 'Produkte'}."}
+
+
+# --- Werkzeuge für den Agenten ---
+@_tool("regalblick_suche", "Wo gibt es ein Produkt in der Nähe zu kaufen? (Regalblick: Läden aus OpenStreetMap plus Nutzer-Meldungen "
+       "„gibt es hier“ mit Preis.) Für Fragen wie „Wo bekomme ich Grillkohle?“.",
+       {"produkt": ("text", True, "z. B. Shishakohle, Batterien"), "radius": ("ganz", False, "Umkreis in km, 1–25, Standard 5")},
+       "lesen", group="Regalblick")
+async def _t_rb_suche(a, ctx):
+    try:
+        j = await rb_search(str(a["produkt"]), int(a.get("radius") or 5))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"antwort": rb_say_search(j), "produkt": j.get("produkt"), "laeden": (j.get("laeden") or [])[:8],
+            "standort_bekannt": bool(_rb_home())}
+
+
+@_tool("regalblick_liste", "Regalblick-Einkaufsliste (gleich in der Regalblick-App und auf der Webseite): zeigen, Produkt hinzufügen "
+       "oder entfernen.", {"aktion": ("text", True, "zeigen | hinzufuegen | entfernen | leeren"),
+                           "produkt": ("text", False, "Produkt bei hinzufuegen/entfernen")}, "normal", group="Regalblick")
+async def _t_rb_liste(a, ctx):
+    akt = str(a.get("aktion") or "zeigen").lower()
+    p = str(a.get("produkt") or "").strip()
+    try:
+        if akt.startswith("hinzu") and p:
+            j = await rb_call("POST", "/liste", body={"produkt": p})
+            return {"ok": True, "produkt": j.get("produkt"), "liste": j.get("liste")}
+        if akt.startswith("entfern") and p:
+            return {"ok": True, "liste": (await rb_call("DELETE", "/liste/" + _quote(p, safe="")))["liste"]}
+        if akt.startswith("leer"):
+            return {"ok": True, "liste": (await rb_call("PUT", "/liste", body={"items": []}))["liste"]}
+        return {"liste": (await rb_call("GET", "/liste")).get("liste") or []}
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("regalblick_funde", "Neue Funde in der Nähe: Wer hat Produkte der Regalblick-Einkaufsliste in den letzten Tagen in einem Laden "
+       "in der Nähe gefunden (mit Preis)?", {"tage": ("ganz", False, "wie viele Tage zurück, Standard 7")}, "lesen", group="Regalblick")
+async def _t_rb_funde(a, ctx):
+    loc = _rb_home()
+    if not loc:
+        return {"fehler": "Ich kenne deinen Standort noch nicht. Öffne einmal das HUD."}
+    since = int(time.time()) - 86400 * max(1, min(28, int(a.get("tage") or 7)))
+    try:
+        j = await rb_call("GET", "/funde", {"lat": f"{float(loc['lat']):.4f}", "lon": f"{float(loc['lon']):.4f}", "radius": "10",
+                                            "since": str(since)})
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"funde": j.get("funde") or []}
+
+
+# --- Sprache und Chat ohne Fenster ---
+_RB_SETUP_TOK = _re.compile(r"\brbk_[0-9a-f]{32,64}\b", _re.I)
+_RB_WO = _re.compile(r"^\W*(?:jarvis\W+)?(?:wo\s+(?:gibt\s+es|bekomme?\s+ich|kriege?\s+ich|kaufe?\s+ich|finde\s+ich)"
+                     r"(?:\s+(?:hier|in\s+der\s+n(?:ä|ae)he|gerade|jetzt|noch|heute))*"
+                     r"\s+(.{2,40}?)(?:\s+(?:hier|in\s+der\s+n(?:ä|ae)he|zu\s+kaufen|her))*"
+                     r"|regalblick\W+(?:such\w*\s+)?(?:nach\s+)?(.{2,40}?))\s*\??\W*$", _re.I)
+_RB_LIST_ADD = _re.compile(r"^\W*(?:jarvis\W+)?(?:setz\w*|schreib\w*|pack\w*|tu\w*)\s+(.{2,40}?)\s+(?:auf|zu)\s+(?:die|meine|der)\s+"
+                           r"(?:regalblick[\s-]*)?(?:einkaufs)?liste(?:\s+(?:in|bei)\s+regalblick)?\W*$", _re.I)
+_RB_LIST_DEL = _re.compile(r"^\W*(?:jarvis\W+)?(?:streich\w*|lösch\w*|loesch\w*|nimm)\s+(.{2,40}?)\s+(?:von|aus)\s+(?:der|meiner)\s+"
+                           r"(?:regalblick[\s-]*)?(?:einkaufs)?liste(?:\s+(?:runter|raus))?\W*$", _re.I)
+_RB_LIST_SHOW = _re.compile(r"^\W*(?:jarvis\W+)?(?:was\s+steht\s+auf\s+(?:meiner|der)\s+(?:regalblick[\s-]*)?(?:einkaufs)?liste|"
+                            r"(?:zeig\w*|lies)\s+(?:mir\s+)?(?:meine|die)\s+(?:regalblick[\s-]*)?(?:einkaufs)?liste(?:\s+vor)?)\s*\??\W*$", _re.I)
+
+
+def _rb_listing(liste: list) -> str:
+    if not liste:
+        return "Deine Regalblick-Einkaufsliste ist leer."
+    return f"Auf deiner Einkaufsliste {'steht' if len(liste) == 1 else 'stehen'}: " + ", ".join(liste) + "."
+
+
+async def rb_answer(text: str) -> str | None:
+    t = (text or "").strip()
+    # Einkaufsliste nur, wenn klar Regalblick gemeint ist oder kein Home-Assistant-Einkaufszettel im Spiel ist
+    is_rb = "regalblick" in t.lower()
+    if _RB_LIST_SHOW.match(t) and (is_rb or "einkaufsliste" in t.lower()):
+        return _rb_listing((await rb_call("GET", "/liste")).get("liste") or [])
+    m = _RB_LIST_ADD.match(t)
+    if m and (is_rb or "einkaufsliste" in t.lower()):
+        j = await rb_call("POST", "/liste", body={"produkt": m.group(1).strip(" .")})
+        return f"{j.get('produkt')} steht jetzt auf deiner Einkaufsliste. " + _rb_listing(j.get("liste") or [])
+    m = _RB_LIST_DEL.match(t)
+    if m and (is_rb or "einkaufsliste" in t.lower()):
+        p = m.group(1).strip(" .")
+        j = await rb_call("DELETE", "/liste/" + _quote(p, safe=""))
+        return f"{p} ist von der Liste. " + _rb_listing(j.get("liste") or [])
+    m = _RB_WO.match(t)
+    if m:
+        produkt = next((g for g in m.groups() if g), "").strip(" .")
+        produkt = _re.sub(r"^(?:eine?n?|die|der|das|ein)\s+", "", produkt, flags=_re.I)
+        if produkt:
+            return rb_say_search(await rb_search(produkt))
+    return None
+
+
+_rb_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Regalblick per Sprache und Chat
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _rb_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        tok = _RB_SETUP_TOK.search(t)
+        if tok and len(t) < 400:  # "Regalblick Token rbk_…" in den Chat
+            s = _secrets_load()
+            s["rb_token"] = tok.group(0)
+            url = next((u.rstrip(".,;)") for u in _WN_SETUP_URL.findall(t)), "")
+            if url:
+                s["rb_url"] = url
+            _secrets_save(s)
+            r = await rb_test()
+            msg = ("Regalblick ist eingerichtet. " + r["msg"]) if r["ok"] else ("Token gespeichert, aber: " + r["msg"])
+            return {"handled": True, "say": msg, "display": msg}
+        if len(t) < 120 and _rb_conf():
+            ans = await rb_answer(t)
+            if ans:
+                return {"handled": True, "say": ans, "display": ans}
+    except RuntimeError as exc:
+        return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Regalblick per Sprache: {exc}", flush=True)
+    return await _rb_prev_phase2(text, dev)
 
 # =====================================================================
 # AMP-Steuerung: Jarvis bedient das ganze AMP-Panel (CubeCoders AMP).
