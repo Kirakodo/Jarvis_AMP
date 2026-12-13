@@ -2538,6 +2538,8 @@ async def secrets_test(request: Request):
         return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
     if what == "weathernow":
         return JSONResponse(await wn_test())
+    if what == "ruview":
+        return JSONResponse(await rv_test())
     if what == "claude":
         return JSONResponse(await claude_test())
     if what == "amp":
@@ -44957,6 +44959,1113 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
 
+
+
+# =====================================================================
+# RuView (github.com/ruvnet/RuView, MIT): WLAN als Raumsensor. ESP32-S3-Knoten messen die Funkwellen (CSI),
+# der RuView-Sensing-Server macht daraus Anwesenheit, Personenzahl, Bewegung, Atmung/Puls und Stürze.
+# Jarvis spricht mit dem Sensing-Server (REST, Bearer-Token) und macht daraus: Kachel + Fenster „WLAN-Sensor“,
+# Sprache ohne Fenster („Ist jemand zuhause?“), Werkzeuge raum_*, Push bei Sturz, Gelerntes ins Gehirn.
+# Zwei Wege, RuView zu betreiben:
+#  1. Auf dem AMP-Server als Docker-Container (server/ruview/ruview-setup.sh einmalig als root, Umschalter
+#     jarvis-ruview-ctl wie bei den Windows-PCs). Ohne Hardware läuft er im Demo-Modus (simulierte Daten).
+#  2. Eigener RuView-Server (PC, Raspberry Pi …): Adresse + Token unter Einstellungen → Verbindungen → RuView.
+#     Steht er im Heimnetz, fragt Jarvis über den PC (offenes Jarvis-HUD) als Brücke.
+# RuView prüft den Host-Kopf (nur localhost erlaubt): Jarvis schickt deshalb immer "Host: localhost".
+# =====================================================================
+SECRET_FIELDS |= {"rv_token"}
+PLAIN_FIELDS |= {"rv_url", "rv_use", "rv_learn", "rv_push", "rv_hist"}
+PUSH_KINDS.setdefault("raum", "WLAN-Sensor (Sturz, Anwesenheit)")
+RV_CTL_DIR = ctl_pick("JARVIS_RUVIEW_CTL", "/var/lib/jarvis-ruview-ctl", "ruview")
+RV_SETUP_URL = "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/ruview/ruview-setup.sh"
+RV_PORT = 47300
+RV_REPO = "https://github.com/ruvnet/RuView"
+_RVG = "WLAN-Sensor (RuView)"
+_rv_state: dict = {"ok": None, "t": 0.0, "msg": "", "url": "", "snap": None, "snap_t": 0.0, "fall_t": 0.0, "learned": ""}
+_RV_MOTION = {"absent": "niemand da", "present_still": "ruhig", "present_moving": "in Bewegung", "active": "viel Bewegung", "low": "wenig Bewegung"}
+
+
+def _rv_ctl_read(name: str) -> dict:
+    out = {}
+    try:
+        for ln in (RV_CTL_DIR / name).read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                out[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return out
+
+
+def rv_installed() -> bool:
+    """Ist das Einrichtungs-Skript auf dem Server gelaufen (Umschalter + Token da)?"""
+    return (RV_CTL_DIR / "host").is_file()
+
+
+def _rv_server_token() -> str:
+    try:
+        return (RV_CTL_DIR / "token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _rv_conf(s: dict | None = None) -> dict | None:
+    """Woher die RuView-Daten kommen: eigene Adresse (Einstellungen) oder der Container auf dem Server."""
+    s = s if s is not None else _secrets_load()
+    if not _flag(s, "rv_use", True):
+        return None
+    url, tok = str(s.get("rv_url") or "").strip(), str(s.get("rv_token") or "").strip()
+    if url:
+        if not _re.match(r"^https?://", url, _re.I):
+            url = "http://" + url
+        url = _re.sub(r"/(?:ui|api)(?:/.*)?$", "", url).rstrip("/")
+        return {"art": "eigen", "urls": [url], "token": tok}
+    if IS_PC:
+        return None
+    tok = _rv_server_token()
+    if not tok:
+        return None
+    st = _rv_ctl_read("status")
+    gw = st.get("gw") or "172.17.0.1"
+    urls = list(dict.fromkeys([f"http://jarvis-ruview:3000", f"http://127.0.0.1:{RV_PORT}", f"http://{gw}:{RV_PORT}"]))
+    if _rv_state.get("url") in urls:  # zuletzt funktionierende Adresse zuerst
+        urls.remove(_rv_state["url"])
+        urls.insert(0, _rv_state["url"])
+    return {"art": "server", "urls": urls, "token": tok}
+
+
+def _rv_is_home(url: str) -> bool:
+    """Private Adresse, die der Server selbst nicht sieht (Heimnetz) -> über den PC fragen."""
+    host = _urlparse(url).hostname or ""
+    try:
+        ip = _ipaddress.ip_address(host)
+    except ValueError:
+        return host.endswith((".local", ".lan", ".fritz.box", ".home")) or "." not in host
+    return (ip.is_private or ip.is_link_local) and not ip.is_loopback
+
+
+async def _rv_http(path: str, method: str = "GET", body: dict | None = None, dev: str = "", timeout: float = 8.0) -> dict:
+    """Ein Aufruf an den RuView-Sensing-Server. Gibt das JSON zurück (wirft RuntimeError mit deutscher Meldung)."""
+    c = _rv_conf()
+    if not c:
+        raise RuntimeError("RuView ist noch nicht eingerichtet. Im Fenster WLAN-Sensor → Einrichten (Server-Skript oder eigene Adresse).")
+    hd = {"Host": "localhost", "Accept": "application/json"}
+    if c["token"]:
+        hd["Authorization"] = f"Bearer {c['token']}"
+    last = ""
+    for url in c["urls"]:
+        if not IS_PC and c["art"] == "eigen" and _rv_is_home(url):  # Heimnetz: PC als Brücke
+            if not _pc_target(dev):
+                last = "RuView steht im Heimnetz. Dafür muss am PC das Jarvis-HUD offen sein (Brücke ins Heimnetz)."
+                continue
+            try:
+                r = await pc_call(dev, "rv_http", {"url": url + path, "methode": method, "body": body, "kopf": hd, "timeout": timeout},
+                                  timeout + 10)
+            except RuntimeError as exc:
+                last = str(exc)
+                continue
+            if r.get("fehler"):
+                last = str(r["fehler"])
+                continue
+            status, j = int(r.get("status") or 0), r.get("json")
+        else:
+            try:
+                async with httpx.AsyncClient(timeout=timeout, verify=False, trust_env=False) as cl:
+                    rr = await cl.request(method, url + path, headers=hd, json=body if method != "GET" else None)
+                status = rr.status_code
+                try:
+                    j = rr.json()
+                except ValueError:
+                    j = None
+            except httpx.HTTPError as exc:
+                last = f"nicht erreichbar ({url}, {type(exc).__name__})"
+                continue
+        if status == 401:
+            raise RuntimeError("RuView: Token falsch oder fehlt (HTTP 401).")
+        if status == 421:
+            raise RuntimeError("RuView lehnt die Adresse ab (HTTP 421, Host-Prüfung).")
+        if status >= 400:
+            msg = (j.get("error") or j.get("message") if isinstance(j, dict) else "") or f"HTTP {status}"
+            raise RuntimeError(f"RuView: {msg}")
+        _rv_state.update(ok=True, t=time.time(), msg="", url=url)
+        return j if isinstance(j, dict) else {"daten": j}
+    _rv_state.update(ok=False, t=time.time(), msg=last or "nicht erreichbar")
+    raise RuntimeError("RuView-Server " + (last or "nicht erreichbar") + ".")
+
+
+def _rv_num(v, nd: int = 0):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return round(f, nd) if nd else int(round(f))
+
+
+def rv_norm(st: dict, lt: dict, vs: dict, ev: dict | None = None, nodes: dict | None = None) -> dict:
+    """Antworten von /status, /sensing/latest, /vital-signs (+ /edge-vitals, /nodes) zu einem einfachen Bild zusammenführen."""
+    quelle = str(lt.get("source") or st.get("source") or vs.get("source") or "")
+    zustand = str(st.get("source_state") or "")
+    demo = quelle.startswith("simul") or zustand == "synthetic"
+    frisch = lt.get("type") == "sensing_update" or "classification" in lt
+    cl = lt.get("classification") or {}
+    personen = lt.get("estimated_persons")
+    if personen is None and isinstance(lt.get("persons"), list):
+        personen = len(lt["persons"])
+    anwesend = bool(cl.get("presence")) if frisch else None
+    if frisch and personen is None:
+        personen = 1 if anwesend else 0
+    v = vs.get("vital_signs") or lt.get("vital_signs") or {}
+    atem = _rv_num(v.get("breathing_rate_bpm", v.get("breathing_bpm")))
+    puls = _rv_num(v.get("heart_rate_bpm", v.get("heart_bpm")))
+    vital_frei = vs.get("authority") != "abstained" and (atem is not None or puls is not None)
+    ev_v = (ev or {}).get("edge_vitals") or {}
+    sturz = bool(ev_v.get("fall_detected")) or "fall" in str(lt.get("posture") or "").lower()
+    knoten = []
+    for n in (nodes or {}).get("nodes") or []:
+        if isinstance(n, dict):
+            knoten.append({"id": n.get("node_id", n.get("id")), "rssi": n.get("rssi_dbm", n.get("rssi")),
+                           "hz": _rv_num(n.get("frame_rate_hz"), 1), "alt": bool(n.get("stale"))})
+    if not knoten:
+        for n in lt.get("nodes") or []:
+            if isinstance(n, dict):
+                knoten.append({"id": n.get("node_id"), "rssi": n.get("rssi_dbm"), "hz": None, "alt": False})
+    kp = []
+    for p in (lt.get("persons") or [])[:1]:
+        for k in p.get("keypoints") or []:
+            kp.append([k.get("x"), k.get("y"), k.get("confidence", 0)])
+    if not kp and isinstance(lt.get("pose_keypoints"), list):
+        kp = [[k[0], k[1], k[3] if len(k) > 3 else 0] for k in lt["pose_keypoints"] if isinstance(k, (list, tuple)) and len(k) >= 2]
+    plaetze = [p.get("position") for p in (lt.get("persons") or []) if isinstance(p, dict) and isinstance(p.get("position"), list)]
+    f = lt.get("features") or {}
+    return {
+        "ok": True, "quelle": quelle, "zustand": zustand, "demo": demo, "frisch": frisch,
+        "status_text": lt.get("status") if not frisch else "",
+        "anwesend": anwesend, "personen": personen if frisch else None,
+        "bewegung": cl.get("motion_level") or "", "bewegung_text": _RV_MOTION.get(str(cl.get("motion_level") or ""), str(cl.get("motion_level") or "")),
+        "sicherheit": _rv_num((cl.get("confidence") or 0) * 100) if frisch else None,
+        "bewegung_kraft": _rv_num(f.get("motion_band_power"), 1), "rssi": _rv_num(f.get("mean_rssi")),
+        "atmung": atem if vital_frei else None, "puls": puls if vital_frei else None,
+        "vital_grund": "" if vital_frei else str(vs.get("abstention_reason") or (vs.get("message") or "")),
+        "sturz": sturz, "haltung": str(lt.get("posture") or ""),
+        "knoten": knoten, "keypoints": kp[:17], "plaetze": plaetze[:8],
+        "alter_ms": _rv_num(lt.get("age_ms", st.get("last_frame_age_ms"))), "t": time.time(),
+    }
+
+
+async def rv_snapshot(dev: str = "", max_age: float = 3.0, voll: bool = False) -> dict:
+    """Aktuelles Raumbild (kurz zwischengespeichert, damit Kachel, Fenster und Wächter den Server nicht fluten)."""
+    if _rv_state.get("snap") and time.time() - _rv_state["snap_t"] < max_age and not voll:
+        return _rv_state["snap"]
+    st = await _rv_http("/api/v1/status", dev=dev)
+    lt = await _rv_http("/api/v1/sensing/latest", dev=dev)
+    try:
+        vs = await _rv_http("/api/v1/vital-signs", dev=dev)
+    except RuntimeError:
+        vs = {}
+    ev = nodes = None
+    if voll or not str(st.get("source", "")).startswith("simul"):
+        try:
+            ev = await _rv_http("/api/v1/edge-vitals", dev=dev)
+        except RuntimeError:
+            ev = None
+        try:
+            nodes = await _rv_http("/api/v1/nodes", dev=dev)
+        except RuntimeError:
+            nodes = None
+    snap = rv_norm(st, lt, vs, ev, nodes)
+    _rv_state.update(snap=snap, snap_t=time.time())
+    return snap
+
+
+def rv_say(s: dict, frage: str = "") -> str:
+    """Gesprochene Antwort aus dem Raumbild."""
+    if not s.get("frisch"):
+        txt = {"stale": "Der WLAN-Sensor bekommt gerade keine Messwerte (Knoten aus oder nicht verbunden).",
+               "no data yet": "Der WLAN-Sensor hat noch keine Messwerte."}.get(str(s.get("status_text")), "Der WLAN-Sensor hat gerade keine frischen Messwerte.")
+        return txt
+    demo = " (Achtung: Demo-Daten, noch keine echten Sensoren)" if s.get("demo") else ""
+    low = frage.lower()
+    if _re.search(r"atm|atem|puls|herz", low):
+        if s.get("atmung") is None and s.get("puls") is None:
+            return ("Atmung und Puls gibt RuView noch nicht frei: Dafür braucht es echte ESP32-Knoten und eine Kalibrierung "
+                    "mit genau einer Person im Raum." + demo)
+        parts = []
+        if s.get("atmung") is not None:
+            parts.append(f"Atmung etwa {s['atmung']} pro Minute")
+        if s.get("puls") is not None:
+            parts.append(f"Puls etwa {s['puls']}")
+        return "Laut WLAN-Sensor: " + ", ".join(parts) + " (Schätzung, kein Medizingerät)." + demo
+    if s.get("sturz"):
+        return "Der WLAN-Sensor meldet einen möglichen Sturz! Bitte nachsehen." + demo
+    if not s.get("anwesend"):
+        return "Laut WLAN-Sensor ist gerade niemand im Raum." + demo
+    n = s.get("personen") or 1
+    wer = "eine Person" if n == 1 else f"etwa {n} Personen"
+    return f"Laut WLAN-Sensor ist {wer} im Raum, {s.get('bewegung_text') or 'Bewegung unbekannt'}." + demo
+
+
+# --- Umschalter auf dem Server (Container starten/stoppen, Modus Demo/ESP32) ---
+def rv_ctl(action: str, **kw) -> dict:
+    if not rv_installed():
+        return {"fehler": "RuView ist auf dem Server noch nicht eingerichtet. Bitte das Einrichtungs-Skript einmal als root ausführen "
+                          "(Fenster WLAN-Sensor → Einrichten)."}
+    if action not in ("start", "stop", "update", "host"):
+        return {"fehler": "Unbekannte Aktion"}
+    modus = str(kw.get("modus") or "")
+    if modus and modus not in ("demo", "esp32"):
+        return {"fehler": "Modus: demo oder esp32"}
+    erlaubt = str(kw.get("erlaubt") or "").strip()
+    if erlaubt and not _re.fullmatch(r"[0-9a-fA-F:.,/ ]{3,200}", erlaubt):
+        return {"fehler": "Erlaubte Adressen: IP oder Netz, z. B. 203.0.113.5 oder 192.168.1.0/24"}
+    lines = [f"action={action}"] + [f"{k}={v}" for k, v in {"modus": modus, "erlaubt": erlaubt.replace(" ", "")}.items() if v]
+    tmp = RV_CTL_DIR / f".tmp-{_secrets.token_hex(4)}"
+    tmp.write_text("\n".join(lines) + f"\nt={int(time.time())}\n", encoding="utf-8")
+    os.replace(tmp, RV_CTL_DIR / f"req-{int(time.time() * 1000)}-{_secrets.token_hex(2)}")
+    _rv_state.update(snap=None, snap_t=0.0)
+    return {"meldung": {"start": "RuView startet auf dem Server …", "stop": "RuView wird gestoppt.", "update": "RuView wird aktualisiert …",
+                        "host": "Prüfe den Server …"}[action]}
+
+
+def rv_server_info() -> dict:
+    st = _rv_ctl_read("status")
+    um = {"Laeuft": "Läuft", "oeffentliche": "öffentliche", "haengen": "hängen", "ausgeschaltet": "ausgeschaltet"}
+    msg = st.get("msg", "")
+    for k, v in um.items():
+        msg = msg.replace(k, v)
+    return {"eingerichtet": rv_installed(), "zustand": st.get("state", ""), "meldung": msg, "laeuft": st.get("laeuft") == "ja",
+            "modus": st.get("modus", ""), "erlaubt": st.get("erlaubt", ""), "udp": st.get("udp", ""), "version": st.get("version", ""),
+            "t": float(st.get("t") or 0), "setup_url": RV_SETUP_URL, "diag": ctl_diag(RV_CTL_DIR) if not rv_installed() else {}}
+
+
+async def rv_test() -> dict:
+    s = _secrets_load()
+    if not _flag(s, "rv_use", True):
+        return {"ok": False, "msg": "RuView ist ausgeschaltet."}
+    if not _rv_conf(s):
+        return {"ok": False, "msg": "Bitte Adresse (und Token) eintragen oder RuView auf dem Server einrichten."}
+    try:
+        info = await _rv_http("/api/v1/info")
+        snap = await rv_snapshot(max_age=0, voll=True)
+    except RuntimeError as exc:
+        return {"ok": False, "msg": str(exc)[:300]}
+    _rv_learn(snap, info)
+    q = "Demo-Daten (simuliert)" if snap["demo"] else f"Quelle {snap['quelle'] or '?'}"
+    return {"ok": True, "msg": f"Verbunden mit RuView {info.get('version', '')} · {q}. " + rv_say(snap)}
+
+
+def _rv_learn(snap: dict, info: dict | None = None) -> None:
+    """Gelerntes ins Gehirn: dass es den WLAN-Sensor gibt, woher er misst, wie viele Knoten."""
+    if not _flag(_secrets_load(), "rv_learn", True):
+        return
+    c = _rv_conf() or {}
+    wo = "auf dem Jarvis-Server (Docker)" if c.get("art") == "server" else "auf einem eigenen Gerät"
+    if snap.get("demo"):
+        txt = f"Jarvis hat einen WLAN-Raumsensor (RuView) {wo}. Er läuft im Demo-Modus mit simulierten Daten, echte ESP32-Knoten fehlen noch."
+    else:
+        n = len(snap.get("knoten") or [])
+        txt = (f"Jarvis hat einen WLAN-Raumsensor (RuView) {wo}: Quelle {snap.get('quelle') or '?'}"
+               + (f", {n} ESP32-Knoten" if n else "") + ". Er erkennt Anwesenheit, Personenzahl, Bewegung und Stürze ohne Kamera.")
+    if info and info.get("version"):
+        txt += f" RuView-Version {info['version']}."
+    if txt == _rv_state.get("learned"):
+        return
+    try:
+        if fact_add(txt, "fakt", "RuView", "rv:sensor", "ok", unique_ref=True):
+            _rv_state["learned"] = txt
+            _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[RuView] Gehirn: {exc}", flush=True)
+
+
+def _rv_hist_add(snap: dict) -> None:
+    """Anwesenheit je Minute merken (24 h), für „Wann war zuletzt jemand da?“."""
+    if not snap.get("frisch") or not _flag(_secrets_load(), "rv_hist", True):
+        return
+    h = _kv_get("ruview_hist", []) or []
+    m = int(time.time() // 60)
+    if h and h[-1][0] == m:
+        return
+    h.append([m, 1 if snap.get("anwesend") else 0, snap.get("personen") or 0])
+    _kv_set("ruview_hist", h[-1440:])
+
+
+def rv_last_seen() -> str:
+    for m, an, _n in reversed(_kv_get("ruview_hist", []) or []):
+        if an:
+            mins = int(time.time() // 60) - int(m)
+            return "gerade eben" if mins <= 1 else f"vor {mins} Minuten" if mins < 120 else f"vor {mins // 60} Stunden"
+    return ""
+
+
+# --- HUD: Kachel, Fenster ---
+@app.get("/j/ruview")
+async def ruview_get(request: Request, voll: int = 0):
+    c = _rv_conf()
+    out = {"conf": bool(c), "art": (c or {}).get("art", ""), "url": ((c or {}).get("urls") or [""])[0] if (c or {}).get("art") == "eigen" else "",
+           "server": rv_server_info() if not IS_PC else {}, "pc": bool(_pc_target(_device_id(request))), "repo": RV_REPO,
+           "zuletzt": rv_last_seen(), "hist": (_kv_get("ruview_hist", []) or [])[-180:],
+           "knoten": [{"mac": k, **{x: v.get(x) for x in ("nr", "name", "chip", "flash", "ziel", "ssid", "fertig", "meldung", "t")}}
+                      for k, v in sorted((_kv_get("ruview_knoten", {}) or {}).items(), key=lambda kv: kv[1].get("nr") or 0)],
+           "job": {k: v for k, v in (_rv_state.get("job") or {}).items() if k != "mac"} or None}
+    if c:
+        try:
+            out["raum"] = await rv_snapshot(_device_id(request), max_age=1.5, voll=bool(voll))
+            out["ok"] = True
+        except RuntimeError as exc:
+            out.update(ok=False, msg=str(exc)[:300])
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/ruview")
+async def ruview_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    a, dev = str(d.get("aktion") or ""), _device_id(request)
+    try:
+        if a in ("start", "stop", "update", "host"):
+            if a == "start" and d.get("modus") == "esp32" and not d.get("erlaubt"):
+                d["erlaubt"] = _rv_client_ip(request)
+            return JSONResponse(rv_ctl(a, modus=d.get("modus"), erlaubt=d.get("erlaubt")))
+        if a == "test":
+            return JSONResponse(await rv_test())
+        if a == "meine_ip":
+            return JSONResponse({"ip": _rv_client_ip(request)})
+        if a == "aufnahme_start":
+            j = await _rv_http("/api/v1/recording/start", "POST", {}, dev)
+            return JSONResponse({"meldung": f"Aufnahme läuft ({j.get('recording_id', '')}).", **j})
+        if a == "aufnahme_stop":
+            j = await _rv_http("/api/v1/recording/stop", "POST", {}, dev)
+            return JSONResponse({"meldung": f"Aufnahme gespeichert ({j.get('duration_secs', '?')} s).", **j})
+        if a == "aufnahmen":
+            return JSONResponse(await _rv_http("/api/v1/recording/list", dev=dev))
+        if a == "knoten_pruefen":
+            return JSONResponse(await rv_knoten_pruefen(dev, str(d.get("port") or "")))
+        if a == "knoten_einrichten":
+            return JSONResponse(await rv_knoten_einrichten(dev, str(d.get("port") or ""), str(d.get("ssid") or ""), str(d.get("passwort") or ""),
+                                                           str(d.get("ziel") or ""), str(d.get("name") or "")[:40]))
+        if a == "knoten_vergessen":
+            kn = _kv_get("ruview_knoten", {}) or {}
+            kn.pop(str(d.get("mac") or ""), None)
+            _kv_set("ruview_knoten", kn)
+            return JSONResponse({"meldung": "Knoten aus der Liste entfernt."})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:300]})
+    return JSONResponse({"fehler": "Unbekannte Aktion"})
+
+
+def _rv_client_ip(request: Request) -> str:
+    """Öffentliche IP des fragenden Geräts (zu Hause = Heimnetz-IP, von der die ESP32-Knoten senden)."""
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    try:
+        return ip if not _ipaddress.ip_address(ip).is_private else ""
+    except ValueError:
+        return ""
+
+
+# --- PC als Brücke ins Heimnetz (RuView auf PC/Pi zu Hause) ---
+_rv_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - RuView-Abfragen ins Heimnetz, Boards einrichten
+    if action in ("rv_wlan", "rv_knoten"):
+        try:
+            return _rv_pc_wlan_info(args) if action == "rv_wlan" else _rv_pc_knoten(args)
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": str(exc)[:300]}
+    if action != "rv_http":
+        return _rv_prev_pc_do(action, args)
+    try:
+        url = str(args.get("url") or "")
+        if not _re.match(r"^https?://", url) or not _esp_is_local(url):
+            return {"fehler": "Nur RuView im Heimnetz oder auf diesem PC"}
+        hd = {k: str(v) for k, v in (args.get("kopf") or {}).items() if k in ("Host", "Authorization", "Accept")}
+        body = args.get("body")
+        data = _json.dumps(body).encode() if body is not None and str(args.get("methode")) == "POST" else None
+        if data is not None:
+            hd["Content-Type"] = "application/json"
+        st, b, _h = _esp_req(url, str(args.get("methode") or "GET"), data, hd, float(args.get("timeout") or 8))
+        out = {"status": st}
+        try:
+            out["json"] = _json.loads(b.decode("utf-8", "replace"))
+        except ValueError:
+            out["text"] = b[:2000].decode("utf-8", "replace")
+        return out
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+
+
+# --- Board zum WLAN-Sensor machen: per USB am PC erkennen, RuView-Firmware aufspielen, WLAN + Ziel eintragen ---
+# Jarvis liest am PC den Chip und die Flash-Größe (esptool), nimmt das passende Firmware-Paket aus den RuView-Releases
+# (ESP32-S3 -> 4-MB-Paket ohne Display, läuft auch auf 8/16 MB; ESP32-C6 -> C6-Paket), prüft die Prüfsummen,
+# baut die Einstellungen (NVS: WLAN, Ziel-IP, Port 5005, Knoten-Nummer) und spielt alles in einem Rutsch auf.
+# Das WLAN-Passwort bleibt auf dem PC (aus Windows gelesen oder im Fenster eingegeben) und geht nie an den Server.
+RV_FW_API = "https://api.github.com/repos/ruvnet/RuView/releases?per_page=40"
+RV_FW_FALLBACK = "v0.8.8-esp32"   # letzte stabile Firmware, falls die GitHub-Liste nicht geht
+RV_UDP_PORT = 5005
+_RV_FW = {
+    "s3": {"asset": "esp32-csi-node-firmware-4mb.tar.gz", "chip": "esp32s3", "name": "ESP32-S3",
+           "app": ["esp32-csi-node-4mb.bin", "esp32-csi-node.bin"], "pt": ["partition-table-4mb.bin", "partition-table.bin"]},
+    "c6": {"asset": "esp32-csi-node-firmware-c6-4mb.tar.gz", "chip": "esp32c6", "name": "ESP32-C6",
+           "app": ["esp32-csi-node-c6.bin", "esp32-csi-node.bin"], "pt": ["partition-table-c6.bin", "partition-table.bin"]},
+}
+
+
+def rv_fw_variant(chip: str, flash: str) -> tuple[str, str]:
+    """(Paket, Fehler) für einen erkannten Chip. S3 mit 4/8/16 MB nimmt das 4-MB-Paket (ohne Display)."""
+    c = str(chip or "").upper().replace(" ", "")
+    m = _re.search(r"(\d+)\s*MB", str(flash or ""), _re.I)
+    mb = int(m.group(1)) if m else 0
+    key = "s3" if "ESP32-S3" in c else "c6" if "ESP32-C6" in c else ""
+    if not key:
+        return "", (f"Dieses Board ({chip or 'unbekannter Chip'}) kann kein WLAN-Sensor werden. RuView braucht einen ESP32-S3 "
+                    "(am besten) oder ESP32-C6. Normale ESP32, ESP32-C3 und ESP8266 gehen nicht.")
+    if mb and mb < 4:
+        return "", f"Das Board hat nur {mb} MB Speicher, RuView braucht mindestens 4 MB."
+    return key, ""
+
+
+def _rv_get(url: str, timeout: float = 90.0) -> bytes:
+    import urllib.request  # noqa: PLC0415
+    req = urllib.request.Request(url, headers={"User-Agent": "Jarvis-RuView", "Accept": "application/vnd.github+json, */*"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - feste https-Adressen
+        return r.read()
+
+
+def _rv_fw_pick(key: str) -> dict:
+    """Neueste stabile Firmware-Version mit passendem Paket (sonst neueste Vorab-Version, sonst die feste stabile)."""
+    asset = _RV_FW[key]["asset"]
+    try:
+        rels = _json.loads(_rv_get(RV_FW_API, 30))
+    except Exception:  # noqa: BLE001
+        rels = []
+    best = None
+    for r in rels if isinstance(rels, list) else []:
+        if r.get("draft") or "esp32" not in str(r.get("tag_name") or ""):
+            continue
+        names = {a.get("name"): a.get("browser_download_url") for a in r.get("assets") or []}
+        if asset not in names:
+            continue
+        cand = {"tag": r["tag_name"], "url": names[asset], "sums": names.get("SHA256SUMS.txt") or "", "vorab": bool(r.get("prerelease"))}
+        if not cand["vorab"]:
+            return cand
+        best = best or cand
+    if best:
+        return best
+    base = f"https://github.com/ruvnet/RuView/releases/download/{RV_FW_FALLBACK}/"
+    return {"tag": RV_FW_FALLBACK, "url": base + asset, "sums": base + "SHA256SUMS.txt", "vorab": False}
+
+
+def _rv_safe_extract(arc: Path, dest: Path) -> None:
+    with _tarfile.open(arc, "r:gz") as tf:
+        for m in tf.getmembers():
+            n = m.name.replace("\\", "/")
+            if n.startswith("/") or ".." in n.split("/") or not (m.isfile() or m.isdir()):
+                raise RuntimeError(f"Ungültiger Eintrag im Firmware-Paket: {m.name}")
+        for m in tf.getmembers():
+            out = dest / m.name
+            if m.isdir():
+                out.mkdir(parents=True, exist_ok=True)
+                continue
+            out.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(m)
+            out.write_bytes(src.read() if src else b"")
+
+
+def _rv_sums_check(sums: str, files: dict[str, Path], log) -> None:
+    n = 0
+    for ln in sums.splitlines():
+        m = _re.match(r"^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$", ln)
+        if not m:
+            continue
+        f = files.get(Path(m.group(2)).name)
+        if f is None:
+            continue
+        if _hashlib.sha256(f.read_bytes()).hexdigest().lower() != m.group(1).lower():
+            raise RuntimeError(f"Prüfsumme von {f.name} stimmt nicht. Download kaputt, bitte nochmal.")
+        n += 1
+    if n:
+        log(f"Prüfsummen stimmen ({n} Datei(en)).")
+
+
+def _rv_fw_bundle(key: str, log) -> tuple[Path, str]:
+    """Firmware-Paket holen, prüfen und entpacken (Zwischenspeicher ~/.openjarvis/ruview-fw/<Version>/<Paket>)."""
+    import tempfile  # noqa: PLC0415
+    pick = _rv_fw_pick(key)
+    d = Path.home() / ".openjarvis" / "ruview-fw" / _re.sub(r"[^\w.-]", "_", pick["tag"]) / key
+    if (d / ".ok").is_file():
+        log(f"RuView-Firmware {pick['tag']} liegt schon bereit.", 15)
+        return d, pick["tag"]
+    log(f"Lade RuView-Firmware {pick['tag']} ({_RV_FW[key]['asset']}) …", 8)
+    data = _rv_get(pick["url"], 180)
+    tmp = Path(tempfile.mkdtemp(prefix="jarvis-rvfw-"))
+    try:
+        arc = tmp / _RV_FW[key]["asset"]
+        arc.write_bytes(data)
+        if pick.get("sums"):
+            try:
+                _rv_sums_check(_rv_get(pick["sums"], 30).decode("utf-8", "replace"), {arc.name: arc}, log)
+            except RuntimeError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log(f"Prüfsummen-Liste nicht ladbar ({exc}), prüfe nur die im Paket.")
+        out = tmp / "x"
+        out.mkdir()
+        _rv_safe_extract(arc, out)
+        files = {p.name: p for p in out.rglob("*") if p.is_file()}
+        if "SHA256SUMS.txt" in files:
+            _rv_sums_check(files["SHA256SUMS.txt"].read_text("utf-8", "replace"), files, log)
+        if not any(n in files for n in _RV_FW[key]["app"]) or "bootloader.bin" not in files:
+            raise RuntimeError("Im Firmware-Paket fehlen Dateien.")
+        if d.exists():
+            _shutil.rmtree(d, ignore_errors=True)
+        d.parent.mkdir(parents=True, exist_ok=True)
+        _shutil.move(str(out), str(d))
+        (d / ".ok").write_text(pick["tag"], encoding="utf-8")
+    finally:
+        _shutil.rmtree(tmp, ignore_errors=True)
+    log("Firmware bereit.", 15)
+    return d, pick["tag"]
+
+
+def _rv_find(d: Path, names: list[str]) -> Path | None:
+    for n in names:
+        for p in d.rglob(n):
+            if p.is_file():
+                return p
+    return None
+
+
+def _rv_parts(pt: Path) -> dict:
+    """ESP-Partitionstabelle lesen: Name -> (Adresse, Größe)."""
+    out, b = {}, pt.read_bytes()
+    for i in range(0, len(b) - 31, 32):
+        e = b[i:i + 32]
+        if e[:2] != b"\xaa\x50":
+            break
+        off, size = int.from_bytes(e[4:8], "little"), int.from_bytes(e[8:12], "little")
+        out[e[12:28].split(b"\0")[0].decode("ascii", "replace")] = (off, size)
+    return out
+
+
+def _rv_run(cmd: list[str], timeout: float = 60) -> str:
+    try:
+        r = _subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0)
+    except (OSError, _subprocess.SubprocessError):
+        return ""
+    for enc in (("oem", "mbcs") if os.name == "nt" else ()) + ("utf-8",):
+        try:
+            return r.stdout.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return r.stdout.decode("utf-8", "replace")
+
+
+def _rv_wlan_pc() -> dict:
+    """Aktuelles WLAN des PCs (Name, Passwort, Kanal). Das Passwort verlässt den PC nicht."""
+    if os.name == "nt":
+        txt = _rv_run(["netsh", "wlan", "show", "interfaces"], 20)
+        ssid = (_re.search(r"^\s*SSID\s*:\s*(.+?)\s*$", txt, _re.M) or [None, ""])[1]
+        kanal = (_re.search(r"^\s*(?:Channel|Kanal)\s*:\s*(\d+)", txt, _re.M) or [None, ""])[1]
+        pw = ""
+        if ssid:
+            prof = (_re.search(r"^\s*(?:Profile|Profil)\s*:\s*(.+?)\s*$", txt, _re.M) or [None, ssid])[1]
+            t2 = _rv_run(["netsh", "wlan", "show", "profile", f"name={prof}", "key=clear"], 20)
+            pw = (_re.search(r"(?:Key Content|Schlüsselinhalt|Schl.sselinhalt|Contenu de la cl.)\s*:\s*(.+?)\s*$", t2, _re.M) or [None, ""])[1]
+        return {"ssid": ssid, "passwort": pw, "kanal": int(kanal) if kanal else 0}
+    txt = _rv_run(["nmcli", "-t", "-f", "active,ssid,chan", "dev", "wifi"], 20)
+    for ln in txt.splitlines():
+        p = ln.split(":")
+        if len(p) >= 3 and p[0] in ("yes", "ja"):
+            pw = _rv_run(["nmcli", "-s", "-g", "802-11-wireless-security.psk", "connection", "show", p[1]], 20).strip()
+            return {"ssid": p[1], "passwort": pw, "kanal": int(p[2]) if p[2].isdigit() else 0}
+    return {"ssid": "", "passwort": "", "kanal": 0}
+
+
+def _rv_ipv4(host: str) -> str:
+    host = _re.sub(r"^https?://", "", str(host or "")).split("/")[0].split(":")[0].strip("[]")
+    if not host:
+        return ""
+    try:
+        return _socket.gethostbyname(host)
+    except OSError:
+        return ""
+
+
+def _rv_pc_wlan_info(args: dict) -> dict:
+    w = _rv_wlan_pc()
+    try:
+        pub = _rv_get("https://api.ipify.org", 10).decode().strip()
+        _ipaddress.IPv4Address(pub)
+    except Exception:  # noqa: BLE001
+        pub = ""
+    return {"ssid": w["ssid"], "passwort_da": bool(w["passwort"]), "kanal": w["kanal"], "oeffentlich": pub,
+            "server_ip": _rv_ipv4(PREFS_UPSTREAM or BACKEND), "ziel_ip": _rv_ipv4(args.get("host") or "")}
+
+
+def _rv_esptool(cmd: list[str], log, p0: float, p1: float) -> None:
+    log("Starte: esptool " + " ".join(x if not x.endswith(".bin") else Path(x).name for x in cmd[3:]), p0)
+    p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, creationflags=0x08000000 if os.name == "nt" else 0)
+    buf, last = b"", -1
+    while True:
+        ch = p.stdout.read(64)
+        if not ch:
+            break
+        buf += ch
+        *lines, buf = _re.split(rb"[\r\n]", buf)
+        for ln in lines:
+            s = ln.decode("utf-8", "replace").strip()
+            if not s:
+                continue
+            m = _re.search(r"\((\d{1,3}) ?%\)", s)
+            if m:
+                pct = int(m.group(1))
+                if pct // 10 != last:
+                    last = pct // 10
+                    log(s, p0 + (p1 - p0) * pct / 100)
+            else:
+                log(s)
+    if p.wait(timeout=30) != 0:
+        raise RuntimeError("esptool meldet einen Fehler (USB-Kabel nur zum Laden? Anschluss belegt? Arduino/Konfigurator schließen. "
+                           "Sonst BOOT-Taste halten, kurz RESET drücken, BOOT loslassen und nochmal). Details im Log.")
+
+
+def _rv_watch_serial(port: str, log, secs: float = 35.0) -> str:
+    """Nach dem Aufspielen kurz mitlesen: kommt das Board ins WLAN?"""
+    try:
+        ser = _esp_pip("serial", "pyserial")
+    except Exception:  # noqa: BLE001
+        return ""
+    end, s, seen = time.time() + secs, None, ""
+    while time.time() < end:
+        try:
+            if s is None:
+                s = ser.Serial(port, 115200, timeout=1)
+            ln = s.readline().decode("utf-8", "replace").strip()
+        except Exception:  # noqa: BLE001 - USB meldet sich nach dem Neustart neu an
+            s = None
+            time.sleep(1)
+            continue
+        if not ln:
+            continue
+        if m := _re.search(r"Got IP:\s*([\d.]+)", ln):
+            seen = "ok:" + m.group(1)
+            break
+        if m := _re.search(r"disconnected, reason=(\d+)", ln):
+            seen = "grund:" + m.group(1)
+    try:
+        s and s.close()
+    except Exception:  # noqa: BLE001
+        pass
+    return seen
+
+
+def _rv_pc_knoten(args: dict) -> dict:
+    port, key = str(args.get("port") or ""), str(args.get("paket") or "")
+    if not port or key not in _RV_FW:
+        raise RuntimeError("USB-Anschluss oder Paket fehlt")
+    nr = int(args.get("nr") or 1)
+    if not 1 <= nr <= 250:
+        raise RuntimeError("Knoten-Nummer 1–250")
+
+    def work(log):
+        import tempfile  # noqa: PLC0415
+        fw = _RV_FW[key]
+        w = {"ssid": str(args.get("ssid") or ""), "passwort": str(args.get("passwort") or "")}
+        if not w["ssid"] or not w["passwort"]:
+            pcw = _rv_wlan_pc()
+            w["ssid"] = w["ssid"] or pcw["ssid"]
+            if not w["passwort"] and w["ssid"] == pcw["ssid"]:
+                w["passwort"] = pcw["passwort"]
+        if not w["ssid"]:
+            raise RuntimeError("Ich finde kein WLAN am PC. Bitte im Fenster WLAN-Name und Passwort eintragen.")
+        if not w["passwort"] and not args.get("offen"):
+            raise RuntimeError(f"Das Passwort für das WLAN „{w['ssid']}“ konnte ich am PC nicht lesen. Bitte im Fenster eintragen.")
+        if len(w["ssid"].encode()) > 32 or len(w["passwort"].encode()) > 64:
+            raise RuntimeError("WLAN-Name (max. 32) oder Passwort (max. 64 Zeichen) zu lang")
+        ziel = str(args.get("ziel") or "")
+        try:
+            _ipaddress.IPv4Address(ziel)
+        except ValueError:
+            ziel = _rv_ipv4(ziel)
+        if not ziel:
+            raise RuntimeError("Ziel-Adresse (RuView-Server) fehlt")
+        d, tag = _rv_fw_bundle(key, log)
+        boot, pt = _rv_find(d, ["bootloader.bin"]), _rv_find(d, fw["pt"])
+        ota, app = _rv_find(d, ["ota_data_initial.bin"]), _rv_find(d, fw["app"])
+        if not (boot and pt and app):
+            raise RuntimeError("Im Firmware-Paket fehlen Dateien.")
+        parts = _rv_parts(pt)
+        nvs_off, nvs_size = parts.get("nvs", (0x9000, 0x6000))
+        app_off = (parts.get("ota_0") or parts.get("factory") or (0x20000, 0))[0]
+        tmp = Path(tempfile.mkdtemp(prefix="jarvis-rvnvs-"))
+        try:
+            import csv  # noqa: PLC0415
+            buf = io.StringIO()
+            wr = csv.writer(buf)
+            wr.writerow(["key", "type", "encoding", "value"])
+            wr.writerow(["csi_cfg", "namespace", "", ""])
+            wr.writerow(["ssid", "data", "string", w["ssid"]])
+            wr.writerow(["password", "data", "string", w["passwort"]])
+            wr.writerow(["target_ip", "data", "string", ziel])
+            wr.writerow(["target_port", "data", "u16", str(int(args.get("ziel_port") or RV_UDP_PORT))])
+            wr.writerow(["node_id", "data", "u8", str(nr)])
+            (tmp / "nvs.csv").write_text(buf.getvalue(), encoding="utf-8")
+            if os.name != "nt":
+                os.chmod(tmp, 0o700)
+            _esp_pip("esp_idf_nvs_partition_gen", "esp-idf-nvs-partition-gen")
+            r = _subprocess.run([_sys.executable, "-m", "esp_idf_nvs_partition_gen", "generate", str(tmp / "nvs.csv"), str(tmp / "nvs.bin"),
+                                 hex(nvs_size)], capture_output=True, timeout=60, creationflags=0x08000000 if os.name == "nt" else 0)
+            if r.returncode != 0 or not (tmp / "nvs.bin").is_file():
+                raise RuntimeError("Einstellungen (NVS) ließen sich nicht bauen: " + r.stderr.decode("utf-8", "replace")[-200:])
+            log(f"Einstellungen: WLAN „{w['ssid']}“, Ziel {ziel}:{int(args.get('ziel_port') or RV_UDP_PORT)}, Knoten {nr}.", 18)
+            cmd = _esp_esptool_cmd() + ["--chip", fw["chip"], "--port", port, "-b", str(int(args.get("baud") or 460800)),
+                                        "write_flash", "--flash_mode", "dio", "--flash_size", "4MB", "0x0", str(boot), "0x8000", str(pt)]
+            if ota and "otadata" in parts:
+                cmd += [hex(parts["otadata"][0]), str(ota)]
+            cmd += [hex(app_off), str(app), hex(nvs_off), str(tmp / "nvs.bin")]
+            _rv_esptool(cmd, log, 20, 92)
+        finally:
+            _shutil.rmtree(tmp, ignore_errors=True)
+        log("Aufgespielt. Ich schaue, ob das Board ins WLAN kommt …", 94)
+        seen = _rv_watch_serial(port, log)
+        if seen.startswith("ok:"):
+            return f"Fertig: Knoten {nr} ({fw['name']}, RuView {tag}) ist im WLAN ({seen[3:]}) und sendet an {ziel}."
+        if seen.startswith("grund:"):
+            g = seen[6:]
+            why = ("WLAN nicht gefunden (nur 2,4 GHz geht)" if g in ("201", "205") else "Passwort falsch?" if g in ("15", "202", "204") else f"Grund {g}")
+            return f"Aufgespielt, aber das Board kommt nicht ins WLAN „{w['ssid']}“: {why}. Im Fenster WLAN prüfen und nochmal einrichten."
+        return f"Aufgespielt: Knoten {nr} ({fw['name']}, RuView {tag}), WLAN „{w['ssid']}“, Ziel {ziel}. Ob er sendet, siehst du gleich im Fenster WLAN-Sensor."
+    return _esp_job(f"WLAN-Sensor {args.get('name') or port}", work)
+
+
+# --- Server: Board aussuchen, Knoten-Nummer vergeben, RuView auf echte Knoten umstellen, Auftrag an den PC ---
+async def _rv_public_ip() -> str:
+    try:
+        async with httpx.AsyncClient(timeout=8) as cl:
+            ip = (await cl.get("https://api.ipify.org")).text.strip()
+        _ipaddress.IPv4Address(ip)
+        return ip
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def rv_knoten_pruefen(dev: str, port: str = "") -> dict:
+    """Board am PC finden und erkennen: Anschluss, Chip, Flash, passendes Paket, WLAN des PCs."""
+    if not _pc_target(dev):
+        raise RuntimeError("Dafür brauche ich den PC: Board per USB an den PC stecken und dort das Jarvis-HUD öffnen.")
+    try:
+        ports = [p for p in (await _esp_pc_only(dev, "esp_usb_list", {}, 40)).get("ports") or [] if p.get("esp")]
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    if port:
+        ports = [p for p in ports if p["port"].lower() == port.lower()] or [{"port": port, "beschreibung": ""}]
+    if not ports:
+        raise RuntimeError("Am PC steckt kein ESP-Board per USB. Bitte mit einem Datenkabel anstecken (manche Kabel laden nur).")
+    if len(ports) > 1:
+        return {"mehrere": [{"port": p["port"], "beschreibung": p.get("beschreibung") or p.get("chip") or ""} for p in ports],
+                "meldung": "Es stecken mehrere Boards am PC: " + ", ".join(p["port"] for p in ports) + ". Welches soll ich nehmen?"}
+    port = ports[0]["port"]
+    try:
+        info = await _esp_pc_only(dev, "esp_usb_info", {"port": port}, 90)
+    except ValueError as exc:
+        raise RuntimeError(f"Ich erreiche das Board an {port} nicht ({exc}). Tipp: BOOT-Taste halten, kurz RESET drücken, BOOT loslassen.") from None
+    key, err = rv_fw_variant(info.get("chip", ""), info.get("flash", ""))
+    c = _rv_conf() or {}
+    host = (c.get("urls") or [""])[0] if c.get("art") == "eigen" else ""
+    try:
+        w = await _esp_pc_only(dev, "rv_wlan", {"host": host}, 40)
+    except ValueError:
+        w = {}
+    nr = _rv_knoten_nr(info.get("mac", ""))
+    return {"port": port, "chip": info.get("chip", ""), "flash": info.get("flash", ""), "mac": info.get("mac", ""), "paket": key,
+            "paket_name": _RV_FW[key]["name"] if key else "", "passt": bool(key), "fehler_board": err, "nr": nr,
+            "ssid": w.get("ssid", ""), "passwort_da": bool(w.get("passwort_da")), "kanal": w.get("kanal") or 0,
+            "oeffentlich": w.get("oeffentlich", ""), "server_ip": w.get("server_ip", ""), "ziel_ip": w.get("ziel_ip", ""), "art": c.get("art", "")}
+
+
+def _rv_knoten_nr(mac: str) -> int:
+    kn = _kv_get("ruview_knoten", {}) or {}
+    if mac and mac in kn:
+        return int(kn[mac]["nr"])
+    return min(250, max([int(v.get("nr") or 0) for v in kn.values()] + [0]) + 1)
+
+
+async def rv_knoten_einrichten(dev: str, port: str = "", ssid: str = "", passwort: str = "", ziel: str = "", name: str = "") -> dict:
+    """Board per USB zum WLAN-Sensor machen (überschreibt die Firmware des Boards)."""
+    if not _rv_conf() and not rv_installed():
+        raise RuntimeError("RuView läuft noch nicht. Erst einrichten: „Öffne den WLAN-Sensor“ → Einrichten.")
+    if _rv_state.get("job") and not _rv_state["job"].get("fertig") and time.time() - _rv_state["job"].get("t", 0) < 900:
+        raise RuntimeError("Ich richte gerade schon ein Board ein. Bitte warten, bis es fertig ist.")
+    b = await rv_knoten_pruefen(dev, port)
+    if b.get("mehrere"):
+        raise RuntimeError(b["meldung"] + " Sag z. B. „Nimm " + b["mehrere"][0]["port"] + "“ oder wähle es im Fenster.")
+    if not b["passt"]:
+        raise RuntimeError(b["fehler_board"])
+    if not (ssid or b["ssid"]):
+        raise RuntimeError("Ich finde kein WLAN am PC. Bitte im Fenster WLAN-Sensor → Boards WLAN-Name und Passwort eintragen.")
+    if not passwort and not b["passwort_da"] and (not ssid or ssid == b["ssid"]):
+        raise RuntimeError(f"Das Passwort für das WLAN „{ssid or b['ssid']}“ kann ich am PC nicht lesen. "
+                           "Bitte im Fenster WLAN-Sensor → Boards eintragen.")
+    art = b["art"] or "server"
+    if not ziel:
+        ziel = b["ziel_ip"] if art == "eigen" else (await _rv_public_ip() or b["server_ip"])
+    if not ziel:
+        raise RuntimeError("Ich weiß nicht, wohin das Board senden soll (Adresse des RuView-Servers). Bitte im Fenster eintragen.")
+    hinweis = ""
+    if art != "eigen":  # RuView auf dem Jarvis-Server: auf echte Knoten umstellen und das Heimnetz freigeben
+        si = rv_server_info()
+        erl = [x for x in (si.get("erlaubt") or "").split(",") if x and x != "0.0.0.0/0"]
+        if b["oeffentlich"] and b["oeffentlich"] not in erl:
+            erl.append(b["oeffentlich"])
+        if erl and (si.get("modus") != "esp32" or not si.get("laeuft") or ",".join(erl) != (si.get("erlaubt") or "")):
+            r = rv_ctl("start", modus="esp32", erlaubt=",".join(erl[-10:]))
+            if r.get("fehler"):
+                raise RuntimeError(r["fehler"])
+            hinweis = " RuView auf dem Server wird auf echte Knoten umgestellt."
+        elif not erl:
+            hinweis = " Achtung: Deine Heim-IP kenne ich nicht, bitte im Fenster unter Einrichten „Echte Knoten“ mit „Meine IP“ starten."
+    if b["kanal"] and b["kanal"] > 14:
+        hinweis += " Hinweis: Dein PC hängt im 5-GHz-WLAN, das Board kann nur 2,4 GHz. Gleicher Name auf 2,4 GHz geht."
+    nr = b["nr"]
+    name = name or f"Knoten {nr}"
+    try:
+        r = await _esp_pc_only(dev, "rv_knoten", {"port": b["port"], "paket": b["paket"], "nr": nr, "ssid": ssid, "passwort": passwort,
+                                                  "ziel": ziel, "ziel_port": RV_UDP_PORT, "name": name}, 60)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    kn = _kv_get("ruview_knoten", {}) or {}
+    kn[b["mac"] or f"port:{b['port']}"] = {"nr": nr, "name": name, "chip": b["chip"], "flash": b["flash"], "ziel": ziel, "t": time.time(),
+                                           "ssid": ssid or b["ssid"], "fertig": False}
+    _kv_set("ruview_knoten", kn)
+    _rv_state["job"] = {"job": r.get("job"), "t": time.time(), "prozent": 0, "fertig": False, "ok": None, "meldung": "läuft …",
+                        "name": name, "mac": b["mac"] or f"port:{b['port']}", "log": ""}
+    if r.get("job"):
+        asyncio.get_running_loop().create_task(_rv_knoten_watch(dev, r["job"]))
+    return {"meldung": f"Ich mache das Board an {b['port']} ({b['chip'] or b['paket_name']}, {b['flash'] or '?'}) zum WLAN-Sensor {name}. "
+                       f"Das dauert etwa 2 Minuten, ich sage Bescheid.{hinweis}", "job": r.get("job"), "nr": nr, "ziel": ziel}
+
+
+async def _rv_knoten_watch(dev: str, jid: str) -> None:
+    j = _rv_state.get("job") or {}
+    for _ in range(200):
+        await asyncio.sleep(4)
+        try:
+            x = await _esp_pc_only(dev, "esp_job", {"job": jid}, 20)
+        except ValueError:
+            continue
+        j.update({k: x.get(k) for k in ("prozent", "fertig", "ok", "meldung")}, log=str(x.get("log") or "")[-3000:])
+        emit("ruview-job", {k: j.get(k) for k in ("job", "prozent", "fertig", "ok", "meldung", "name")})
+        if x.get("fertig"):
+            kn = _kv_get("ruview_knoten", {}) or {}
+            if j.get("mac") in kn:
+                kn[j["mac"]].update(fertig=bool(x.get("ok")), meldung=str(x.get("meldung") or "")[:200])
+                _kv_set("ruview_knoten", kn)
+            if x.get("ok"):
+                try:
+                    fact_add(f"WLAN-Sensor {j.get('name')} ({kn.get(j.get('mac'), {}).get('chip', 'ESP32')}) ist mit RuView eingerichtet "
+                             f"und sendet an {kn.get(j.get('mac'), {}).get('ziel', '?')}.", "fakt", "RuView", f"rv:knoten:{j.get('mac')}", "ok",
+                             unique_ref=True)
+                    _graph_cache["t"] = 0.0
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                announce(f"WLAN-Sensor: {x.get('meldung')}" if x.get("ok") else f"WLAN-Sensor einrichten fehlgeschlagen: {x.get('meldung')}",
+                         "info" if x.get("ok") else "warn", push_too=True, source="WLAN-Sensor")
+            except Exception:  # noqa: BLE001
+                pass
+            return
+    j.update(fertig=True, ok=False, meldung="Keine Antwort mehr vom PC.")
+
+
+# --- Werkzeuge für den Agenten ---
+@_tool("raum_status", "WLAN-Raumsensor (RuView): Ist jemand im Raum/zuhause, wie viele Personen, Bewegung, Sturz. Ohne Kamera, "
+       "über WLAN-Funkwellen. Für Fragen wie „Ist jemand zuhause?“, „Wie viele Leute sind im Wohnzimmer?“.", {}, "lesen", group=_RVG)
+async def _t_raum_status(a, ctx):
+    try:
+        s = await rv_snapshot((ctx or {}).get("dev", ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"antwort": rv_say(s), "anwesend": s["anwesend"], "personen": s["personen"], "bewegung": s["bewegung_text"],
+            "sturz": s["sturz"], "demo_daten": s["demo"], "zuletzt_jemand_da": rv_last_seen(), "quelle": s["quelle"]}
+
+
+@_tool("raum_vitalwerte", "WLAN-Raumsensor (RuView): Atmung und Puls ohne Kontakt (Schätzung, kein Medizingerät). "
+       "Nur wenn der Nutzer ausdrücklich den WLAN-Sensor/RuView meint; sonst Puls aus Home Assistant.", {}, "lesen", group=_RVG)
+async def _t_raum_vital(a, ctx):
+    try:
+        s = await rv_snapshot((ctx or {}).get("dev", ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"antwort": rv_say(s, "atmung puls"), "atmung_pro_min": s["atmung"], "puls": s["puls"], "grund": s["vital_grund"], "demo_daten": s["demo"]}
+
+
+@_tool("raum_sensor_zeigen", "Das Fenster WLAN-Sensor (RuView) öffnen; seite: live|einrichten|hilfe", {"seite": ("text", False, "")}, "lesen", group=_RVG)
+async def _t_raum_zeigen(a, ctx):
+    return {"meldung": "Ich öffne den WLAN-Sensor.", "_client": {"ruview": {"tab": a.get("seite") or ""}}}
+
+
+@_tool("raum_sensor_server", "RuView auf dem Jarvis-Server starten, stoppen oder aktualisieren. modus: demo (simulierte Daten) | esp32 "
+       "(echte Knoten, erlaubt = öffentliche IP des Heimnetzes)", {"aktion": ("text", True, "start|stop|update"), "modus": ("text", False, "demo|esp32"),
+                                                                   "erlaubt": ("text", False, "")}, "normal", group=_RVG)
+async def _t_raum_server(a, ctx):
+    r = rv_ctl(str(a.get("aktion") or ""), modus=a.get("modus"), erlaubt=a.get("erlaubt"))
+    return r
+
+
+@_tool("raum_aufnahme", "RuView: Messwerte aufnehmen (zum späteren Anlernen). aktion: start|stop|liste", {"aktion": ("text", True, "")}, "normal", group=_RVG)
+async def _t_raum_aufnahme(a, ctx):
+    w = str(a.get("aktion") or "").lower()
+    path = {"start": "/api/v1/recording/start", "stop": "/api/v1/recording/stop"}.get(w)
+    try:
+        if path:
+            return await _rv_http(path, "POST", {}, (ctx or {}).get("dev", ""))
+        return await _rv_http("/api/v1/recording/list", dev=(ctx or {}).get("dev", ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("raum_knoten_einrichten", "Ein ESP32-Board, das per USB am PC steckt, zum WLAN-Sensor-Knoten (RuView) machen: Jarvis erkennt Chip und "
+       "Speicher selbst, spielt die passende RuView-Firmware auf (überschreibt das Board!), trägt das WLAN des PCs und die Server-Adresse ein "
+       "und stellt RuView auf echte Knoten um. port nur, wenn mehrere Boards stecken (z. B. COM5).",
+       {"port": ("text", False, ""), "name": ("text", False, "z. B. Wohnzimmer")}, "kritisch", group=_RVG)
+async def _t_raum_knoten(a, ctx):
+    try:
+        return await rv_knoten_einrichten((ctx or {}).get("dev", ""), str(a.get("port") or ""), name=str(a.get("name") or "")[:40])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+
+
+TOOLS["raum_knoten_einrichten"]["ask"] = lambda a: ("das Board am PC" + (f" ({a['port']})" if a.get("port") else "")
+                                                    + " zum WLAN-Sensor" + (f" {a['name']}" if a.get("name") else "")
+                                                    + " machen (was vorher drauf war, wird überschrieben)")
+
+
+@_tool("raum_knoten_liste", "WLAN-Sensor (RuView): eingerichtete Knoten/Boards und ob gerade eines eingerichtet wird", {}, "lesen", group=_RVG)
+async def _t_raum_knoten_liste(a, ctx):
+    kn = sorted((_kv_get("ruview_knoten", {}) or {}).values(), key=lambda v: v.get("nr") or 0)
+    j = _rv_state.get("job") or {}
+    return {"knoten": [{x: v.get(x) for x in ("nr", "name", "chip", "flash", "fertig", "meldung")} for v in kn],
+            "laufend": {x: j.get(x) for x in ("name", "prozent", "meldung")} if j and not j.get("fertig") else None}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "ruview")
+
+
+# --- Per Sprache ohne Fenster ---
+_RV_WER = _re.compile(r"\b(?:ist|sind)\s+(?:gerade\s+|grad\s+|jetzt\s+|noch\s+)*(?:jemand|wer|leute|personen|menschen)\s+"
+                      r"(?:gerade\s+|jetzt\s+|noch\s+)*(?:zu\s*hause|daheim|im\s+(?:raum|zimmer|wohnzimmer|haus)|da|in\s+der\s+wohnung)\b"
+                      r"|\bwie\s*viele\s+(?:leute|personen|menschen)\s+(?:sind\s+)?(?:gerade\s+|jetzt\s+)?(?:im\s+(?:raum|zimmer|wohnzimmer|haus)|zu\s*hause|da|daheim)\b"
+                      r"|\b(?:wlan|wifi)-?\s*sensor\b(?!.*\b(?:öffne|zeig|einricht|start|stopp))|\bruview\b(?!.*\b(?:öffne|zeig|einricht|start|stopp|aufnahme))", _re.I)
+_RV_WANN = _re.compile(r"\bwann\s+war\s+(?:zuletzt\s+)?(?:jemand|wer)\s+(?:zu\s*hause|da|im\s+raum|daheim)\b", _re.I)
+_RV_VITAL = _re.compile(r"\b(?:atmung|atem|puls|herz\w*)\b.*\b(?:wlan|wifi|ruview|raumsensor|sensor)\b|\b(?:wlan|wifi|ruview|raumsensor)\b.*\b(?:atmung|atem|puls|herz\w*)\b", _re.I)
+_RV_OPEN = _re.compile(r"\b(?:öffne|zeig\w*)\b.*\b(?:ruview|wlan-?\s*sensor|raum-?\s*sensor|wifi-?\s*sensor)\b", _re.I)
+_RV_KNOTEN = _re.compile(r"\b(?:mach\w*|richte?\w*|flash\w*|spiel\w*|verwandl\w*|bau\w*)\b.*\b(?:board|esp\w*|platine|knoten|modul|chip)\b.*"
+                         r"\b(?:wlan-?\s*sensor\w*|wifi-?\s*sensor\w*|raum-?\s*sensor\w*|ruview|sensor-?\s*knoten)\b"
+                         r"|\b(?:wlan-?\s*sensor|ruview|sensor)-?\s*knoten\b.*\b(?:einricht\w*|anlegen|hinzufüg\w*|aufspiel\w*)\b"
+                         r"|\b(?:neue[nrs]?|weitere[nrs]?)\s+(?:wlan-?\s*sensor|ruview-?\s*knoten|sensor-?\s*knoten)\b", _re.I)
+_RV_PORT = _re.compile(r"\b(COM\d{1,3}|/dev/tty\w+)\b", _re.I)
+_RV_SRV = _re.compile(r"\b(start\w*|stopp\w*|beend\w*|aktualisier\w*|update)\b.*\b(?:ruview|wlan-?\s*sensor)\b(?:.*\b(demo|esp32|echt\w*))?", _re.I)
+
+
+async def rv_nl(text: str, dev: str):
+    t = text.strip()
+    if _RV_KNOTEN.search(t) or (_RV_PORT.search(t) and _re.match(r"^\s*(?:jarvis[\s,]*)?(?:nimm|nehme|das an)\b", t, _re.I)
+                                and (_rv_state.get("knoten_frage_t") or 0) > time.time() - 300):
+        pm = _RV_PORT.search(t)
+        nm = _re.search(r"\b(?:im|in der|in dem|für (?:das|die|den))\s+([A-ZÄÖÜa-zäöü][\wäöüß-]{2,30})\s*$", t)
+        _rv_state["knoten_frage_t"] = time.time()
+        return {"tool": ("raum_knoten_einrichten", {**({"port": pm.group(1)} if pm else {}), **({"name": nm.group(1)} if nm else {})})}
+    if _RV_OPEN.search(t):
+        tab = "einrichten" if _re.search(r"einricht", t, _re.I) else ""
+        return {"say": "Ich öffne den WLAN-Sensor.", "ruview": {"tab": tab}}
+    m = _RV_SRV.search(t)
+    if m and not IS_PC:
+        w = m.group(1).lower()
+        aktion = "stop" if w.startswith(("stopp", "beend")) else "update" if w.startswith(("aktual", "update")) else "start"
+        modus = "esp32" if (m.group(2) or "").lower().startswith(("esp", "echt")) else "demo" if (m.group(2) or "").lower() == "demo" else ""
+        return {"tool": ("raum_sensor_server", {"aktion": aktion, **({"modus": modus} if modus else {})})}
+    if not _rv_conf():
+        if _RV_WER.search(t) and _re.search(r"ruview|wlan|wifi|raumsensor", t, _re.I):
+            return "RuView ist noch nicht eingerichtet. Sag „Öffne den WLAN-Sensor“, dann zeige ich dir die Einrichtung."
+        return None
+    if _RV_WANN.search(t):
+        z = rv_last_seen()
+        return f"Laut WLAN-Sensor war zuletzt {z} jemand da." if z else "Dazu habe ich noch keine Messungen vom WLAN-Sensor."
+    if _RV_VITAL.search(t):
+        return rv_say(await rv_snapshot(dev), t)
+    if _RV_WER.search(t):
+        return rv_say(await rv_snapshot(dev), t)
+    return None
+
+
+_rv_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - WLAN-Sensor (RuView) per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _rv_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 160:
+        try:
+            r = await rv_nl(t, dev)
+            if r:
+                if isinstance(r, dict) and r.get("tool"):
+                    name, args = r["tool"]
+                    return await _tool_say(dev, name, args, "{meldung}")
+                if isinstance(r, dict):
+                    out = {"handled": True, "say": r.get("say", ""), "display": r.get("display") or r.get("say", "")}
+                    if r.get("ruview") is not None:
+                        out["ruview"] = r["ruview"]
+                    return out
+                return {"handled": True, "say": r, "display": r}
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"RuView per Sprache: {exc}", flush=True)
+    return await _rv_prev_phase2(text, dev)
+
+
+# --- Wächter: Sturz -> Push, Anwesenheit merken, Herzschlag für den Umschalter (Container folgt der AMP-Instanz) ---
+@app.on_event("startup")
+async def _rv_start() -> None:
+    if IS_PC:
+        return
+
+    async def loop():
+        global RV_CTL_DIR
+        k = 0
+        while True:
+            await asyncio.sleep(10)
+            k += 1
+            RV_CTL_DIR = ctl_pick("JARVIS_RUVIEW_CTL", "/var/lib/jarvis-ruview-ctl", "ruview")
+            if rv_installed() and k % 2 == 0:
+                try:
+                    tmp = RV_CTL_DIR / ".alive.tmp"
+                    tmp.write_text(_win_version() + "\n", encoding="utf-8")
+                    os.replace(tmp, RV_CTL_DIR / "alive")
+                except OSError:
+                    pass
+            if not _rv_conf():
+                continue
+            try:
+                snap = await rv_snapshot(max_age=5, voll=k % 6 == 0)
+            except RuntimeError:
+                continue
+            except Exception as exc:  # noqa: BLE001
+                print(f"[RuView] {exc}", flush=True)
+                continue
+            _rv_hist_add(snap)
+            s = _secrets_load()
+            if snap.get("sturz") and not snap.get("demo") and _flag(s, "rv_push", True) and time.time() - _rv_state["fall_t"] > 300:
+                _rv_state["fall_t"] = time.time()
+                push_app("Der WLAN-Sensor meldet einen möglichen Sturz. Bitte nachsehen!", "Jarvis WLAN-Sensor", "warn", kind="raum",
+                         actions=[{"l": "Was ist los?", "ask": "Was meldet der WLAN-Sensor gerade?"}])
+            if k % 360 == 1:  # etwa stündlich
+                _rv_learn(snap)
+
+    asyncio.create_task(loop())
 
 
 # =====================================================================

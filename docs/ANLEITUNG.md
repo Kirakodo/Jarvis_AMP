@@ -1561,6 +1561,21 @@ Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Mesht
 - **Werkzeuge:** Gruppe „ESP & ThinkKira“ (`geraete_*`, `geraet_*`). Update und Entfernen fragen nach.
 - **Endpunkte:** `/j/esp` (GET Liste, POST `aktion=…`), `/j/tk/<m5|sx|gat>/<seite>` und `/j/tk/<modell>/fw`.
 
+## WLAN-Sensor (RuView)
+
+[RuView](https://github.com/ruvnet/RuView) (Open Source, MIT) macht aus WLAN-Funkwellen einen Raumsensor: Anwesenheit, Personenzahl, Bewegung und Sturz, durch Wände und ohne Kamera. Nach einer Kalibrierung mit genau einer Person auch Atmung und Puls (Schätzung, kein Medizingerät).
+
+- **Hardware für echte Werte:** 1 bis 3 ESP32-S3-Boards (je ca. 9 €) mit RuView-Firmware. Ohne Boards läuft RuView im **Demo-Modus** (simulierte Daten, überall als „Demo-Daten“ markiert).
+- **Weg 1, auf dem Jarvis-Server (empfohlen):** einmal als root `curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/ruview/ruview-setup.sh | bash`. Das Skript startet den Container `jarvis-ruview` (Abbild `ruvnet/wifi-densepose`) und den Umschalter `jarvis-ruview-ctl`. RuView startet und stoppt mit der AMP-Instanz. Weboberfläche/API nur intern (Port 47300 auf localhost/Docker-Netz, Token). Im Modus „Echte Knoten“ öffnet der Server UDP 5005 nur für die eingetragene Heim-IP.
+- **Board zum WLAN-Sensor machen (per USB):** Board an den PC stecken (Jarvis-HUD am PC offen), Fenster WLAN-Sensor → Reiter **Boards** → „Board erkennen“ → „Zum WLAN-Sensor machen“, oder sagen: „Mach das Board zum WLAN-Sensor im Wohnzimmer“ (Jarvis fragt vorher, weil das Board überschrieben wird). Jarvis erkennt Chip und Speicher selbst (esptool), nimmt die passende Firmware aus den RuView-Releases (ESP32-S3: 4-MB-Paket ohne Display, auch für 8/16 MB; ESP32-C6: C6-Paket; andere Chips werden abgelehnt), prüft die Prüfsummen, trägt WLAN (vom PC gelesen, Passwort bleibt am PC), Ziel-IP (öffentliche IP des Jarvis-Servers bzw. eigener RuView-Server), UDP 5005 und eine Knoten-Nummer ein und stellt RuView auf dem Server auf „Echte Knoten“ mit deiner Heim-IP um. Danach liest Jarvis kurz mit, ob das Board ins WLAN kommt. Nur 2,4-GHz-WLAN. Am Server muss UDP 5005 in der Firewall offen sein.
+- **Weg 2, eigener RuView-Server** (PC, Raspberry Pi): Einstellungen → Verbindungen → RuView, Adresse + Token. Steht er im Heimnetz, fragt Jarvis über den PC (Jarvis-HUD am PC offen).
+- **Fenster:** Menü → Werkzeuge → „WLAN-Sensor“, oder Kachel „WLAN-Sensor“. Reiter Live (Raum von oben, Messwerte, Anwesenheit der letzten 3 Stunden, Knoten), Einrichten, Boards, Hilfe.
+- **Sprache (ohne Fenster):** „Ist jemand zuhause?“, „Wie viele Leute sind im Raum?“, „Wann war zuletzt jemand da?“, „Puls laut WLAN-Sensor“, „Öffne den WLAN-Sensor“, „Starte den WLAN-Sensor“, „Stoppe den WLAN-Sensor“, „Mach das Board zum WLAN-Sensor“.
+- **Push:** möglicher Sturz (nur echte Messung) → Push an App und Uhr (Art „WLAN-Sensor“).
+- **Gehirn:** Sensor, Quelle und Knoten werden als Fakt gelernt. Anwesenheit je Minute bleibt 24 Stunden.
+- **Werkzeuge:** Gruppe „WLAN-Sensor (RuView)“ (`raum_status`, `raum_vitalwerte`, `raum_sensor_zeigen`, `raum_sensor_server`, `raum_aufnahme`, `raum_knoten_einrichten` (kritisch), `raum_knoten_liste`).
+- **Endpunkte:** `/j/ruview` (GET Raumbild + Server-Stand, POST `aktion=start|stop|update|test|aufnahme_start|aufnahme_stop|knoten_pruefen|knoten_einrichten|knoten_vergessen`).
+
 ## Root-Server per SSH
 
 Eigene Server direkt in Jarvis (nicht über AMP): Fenster **Root-Server** (Funktionen → Root-Server).
