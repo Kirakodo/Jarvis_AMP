@@ -1388,7 +1388,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   wieder Open-Meteo. Die Wetter-Kachel zeigt dann zusätzlich die Regen-Balken für 2 Stunden, Tageswerte, die DWD-Station
   und das Radar vom WeatherNow-Server (DWD, 1 km, mit Vorhersage; braucht WeatherNow-Server ab 1.4.0, sonst RainViewer). Einrichten geht auch ohne Fenster: Adresse und Token in den Chat schreiben
   („WeatherNow https://…:8780 Token wn_…“).
-- **Regalblick (Wo gibt es was in der Nähe?):** API-Token aus regalblick.devsven.de → Mein Konto → „API-Tokens“
+- **Regalblick (Wo gibt es was in der Nähe?):** API-Token aus regalblick.devsven.de → Adminbereich → Reiter „API-Tokens“
   (beginnt mit `rbk_`). Dann: „Wo gibt es Grillkohle?“ (Läden in der Nähe, bestätigte Funde mit Preis zuerst),
   „Setz Batterien auf die Einkaufsliste“, „Was steht auf meiner Einkaufsliste?“, „Streich Batterien von der Einkaufsliste“.
   Die Liste ist dieselbe wie in der Regalblick-App und auf der Webseite. Der Agent kennt dazu die Werkzeuge

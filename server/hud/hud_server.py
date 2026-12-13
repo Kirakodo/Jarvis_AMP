@@ -34269,7 +34269,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Wetter vom Weather
 # „Wo gibt es Grillkohle?“ → Läden in der Nähe mit Nutzer-Meldungen; die Regalblick-Einkaufsliste
 # (dieselbe wie in der App und auf der Webseite) lesen und ändern; neue Funde in der Nähe.
 # Eingerichtet unter Einstellungen → Verbindungen → Regalblick (API-Token aus regalblick.devsven.de →
-# Mein Konto → API-Tokens), oder per Chat: Token rbk_… einfach schicken.
+# Adminbereich → API-Tokens), oder per Chat: Token rbk_… einfach schicken.
 # =====================================================================
 SECRET_FIELDS |= {"rb_token"}
 PLAIN_FIELDS |= {"rb_url", "rb_use"}
