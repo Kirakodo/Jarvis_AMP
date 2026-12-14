@@ -64649,6 +64649,7 @@ _CLIENT_KEYS = (*_CLIENT_KEYS, "cyber")
 TOOL_BEREICHE.append(("cyber", "Cyber-Protokoll", ("cyber_",), ("lockdown", "protokoll", "ghost", "geist", "mithör", "mithoer", "dead", "totmann",
                       "vertrauensperson", "schlüssel", "code", "terminal", "hacker", "tür", "tuer", "fenster offen", "einbruch", "alarm"),
                       "Lockdown, stiller Alarm, Tür-/Fenster-Wache, Ghost-Modus, wer hört mit, Stimm-Schlüssel, Dead-Man-Switch, Hacker-Terminal"))
+_TB_NAME["cyber"] = "Cyber-Protokoll"
 
 
 # ---------------- Per Sprache ohne Fenster ----------------
