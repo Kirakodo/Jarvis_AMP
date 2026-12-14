@@ -63409,6 +63409,325 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.insert(_wk_fallback_index(), _r)
 
 
+# ---------------- Home-Assistant-Wissen (Sven, 14.12.2026): Regeln, Svens System, Vorgehen ----------------
+# Sven hat aus einer Sitzung aufgeschrieben, wie sein HA aufgebaut ist und wie man es pflegt. Das gilt hier fest:
+# - kurz im System-Text des HA-Agenten (Grundregeln + Svens System), Details per Werkzeug "wissen" (spart Tokens)
+# - jede Zeile ins Gehirn (Quelle "HA-Wissen", fest per ref, nie doppelt)
+# - im Code durchgesetzt: Sicherung vor jeder Änderung/Löschung (ha_backup/), Löschen nur mit Sicherung,
+#   neue Automationen mit entity_id statt device_id, Handy-Notify nie fest, Rückfrage bei Notfall und beim
+#   Wieder-Einschalten von Automationen, HA-Neustart fragt weiter.
+HA_WISSEN: dict[str, tuple[str, list[str]]] = {
+    "regeln": ("Grundregeln", [
+        "Deutsch, kurz und klar (Sven nutzt oft das Handy): was getan ist, was fehlt, was riskant ist, in dieser Reihenfolge.",
+        "Erst sichern, dann ändern: vor jeder Änderung an Automationen, Skripten, Szenen, Dashboards, Labels oder Dateien den alten Stand sichern (Jarvis macht das selbst in ha_backup mit Datum im Namen). Nie löschen ohne Sicherung.",
+        "Nur mit Svens OK: HA-Neustart (fast nie nötig, Themes/Templates/Automationen/Dashboards lassen sich neu laden), Geräte nur zum Testen schalten (lieber Helfer umstellen, die nichts schalten), deaktivierte Automationen wieder einschalten (vorher sagen, was das Gerät dann tut), Nachrichten senden, etwas veröffentlichen, Konten anlegen, Bedingungen akzeptieren.",
+        "Nie Passwörter eingeben. Läuft eine Anmeldung ab, Sven bitten, sich selbst anzumelden.",
+        "Diagnose vor Vermutung: erst Logbuch, Zustände, Registries, Logs lesen, dann ändern. Lieber eine Abfrage mehr als eine falsche Änderung.",
+        "Update-sicher bauen: nur offizielle Mittel (Theme-Variablen, Karten-Optionen, Registries, Helfer), keine Eingriffe in HA-Innereien.",
+        "Jedes Dashboard muss am Handy (ca. 375 px breit) und am PC gut aussehen, beide Ansichten prüfen.",
+        "Je Wert eine Quelle: nichts doppelt speichern. Medikamente kommen aus Gesundheit+ (pill_reminder), Gewicht über number.sven_gewicht_eintragen + button.sven_gewicht_speichern; darauf verweisen oder daraus rechnen.",
+        "Gesundheitsdaten sind privat: nie in /config/www (öffentlich erreichbar) ablegen, nie nach außen senden.",
+        "Am Ende prüfen und ehrlich berichten: was getestet ist, was nicht, welche Risiken bleiben. Kein „sollte gehen“ ohne Prüfung.",
+        "HA-Updates ändern Dinge: stimmt etwas hier nicht mehr, nachprüfen statt raten und Sven sagen, was sich geändert hat.",
+    ]),
+    "zugriff": ("Zugriff auf Home Assistant", [
+        "Jarvis spricht mit HA über REST und WebSocket (Werkzeuge ws, call, config_get …), nicht über den Browser.",
+        "Wichtige WebSocket-Befehle: config/entity_registry/list und /update (labels, categories {scope: category_id}, area_id), config/label_registry/list und /create (name, icon), config/category_registry/list und /create mit scope automation, script, scene oder helpers.",
+        "Dashboards: lovelace/dashboards/list, lovelace/dashboards/create (url_path muss einen Bindestrich enthalten), lovelace/config (url_path), lovelace/config/save; Ressourcen: lovelace/resources.",
+        "Themes: frontend/get_themes; Dienste frontend.reload_themes und frontend.set_theme (name, mode light/dark).",
+        "Logbuch: logbook/get_events (start_time). Reparaturen: repairs/list_issues; beheben über REST POST repairs/issues/fix {handler, issue_id}, dann POST repairs/issues/fix/<flow_id>.",
+        "Templates testen: render_template bzw. Werkzeug template. Helfer anlegen: input_select/create, input_boolean/create usw. Benutzer: config/auth/list.",
+        "Automationen: REST GET/POST config/automation/config/<id>. Speichern behält den Ein/Aus-Zustand.",
+        "Dateien in /config (Themes, eigene Karten in /config/www) kann Jarvis nicht direkt schreiben. Das geht über das Add-on Studio Code Server (Panel /a0d7b954_vscode, Restricted Mode bleibt an, Terminal nicht freischalten). Nach dem Speichern immer zurücklesen und vergleichen (LF-Zeilenenden). Eine Kopie jeder eigenen Datei auch lokal ablegen (ha-config/...).",
+    ]),
+    "system": ("Svens System", [
+        "Benutzer: Sven (Admin), Fullpage (Wandtablet), KI-Agent (Browser-Automatisierung).",
+        "Handy Samsung S26 Ultra, Companion-App mit zwei Verbindungen: notify.mobile_app_sm_s948b_fernzugriff oder notify.mobile_app_sm_s948b_kirakodo_s26ultra. Nie einen fest eintragen: beide nehmen oder zur Laufzeit den vorhandenen wählen.",
+        "Anwesenheit über FRITZ-WLAN-Tracker device_tracker.s26_ultra_von_sven, nicht über GPS.",
+        "Lichtgruppen (Hue): light.wohnzimmer, light.lounge, light.schlafzimmer, light.arbeitszimmer, light.kuche, light.bad, light.gaming, light.bar, light.flur, light.sonstiges.",
+        "Rollläden (Shelly Plus 2PM): Wohnzimmer cover.shellyplus2pm_80646fdb7c3c, Schlafzimmer Hof cover.shellyplus2pm_80646fdbc1fc, Schlafzimmer Straße cover.shellyplus2pm_80646fdb7084, Arbeitszimmer cover.shellyplus2pm_fcb467a5ea5c, Bad cover.shellyplus2pm_80646fdbc204.",
+        "Szenen heißen scene.<raum>_<name>, z. B. scene.wohnzimmer_entspannen.",
+        "Modi (input_boolean): chillen, fernsehen, zocken, arbeiten (Homeoffice), duschen, aufwachen, schlafen, zuhause, dazu status_emergency (Notfall). Die Modi lösen Automationen aus, antippen schaltet echte Geräte.",
+        "Häufig genutzt (Logbuch 60 Tage, Stand 14.12.): Arbeitszimmer-Deckenlicht, Küche, Gewicht eintragen, script.handy_daten_holen, vacuum.roborock_s7_pro_ultra, Speedtest button.gonzales_speedtest_starten, Gesundheits-Beschwerden, FR24-Schalter. Bei „häufig genutzt“ das Logbuch neu auswerten (nur Ereignisse mit Svens context_user_id), diese Liste nicht blind übernehmen.",
+    ]),
+    "dashboards": ("Svens Dashboards und Karten", [
+        "Zuhause (/zuhause-neu): Sections-Ansicht, Theme Neon. Reihenfolge (am Handy genau so): Gruß + Wetter, Modi, Neonplan, Häufig genutzt (mit Gesundheit-Fällig-Karte), Raumwahl. input_select.dashboard_raum steuert per Sichtbarkeitsbedingung, welcher Raum (Licht, Rollläden, Szenen) gezeigt wird; er gilt für alle Geräte gleichzeitig.",
+        "Gesundheit+ (/gesundheit-plus, Strategie custom:gesundheit-plus) mit Karten custom:gesundheit-faellig-card, -koerper-card, -statistik-card. Medikamente kommen aus der Integration pill_reminder.",
+        "Weitere: Training (/mein-training), Lichtvorhang, Flüge (FR24), Batterien.",
+        "Neonplan custom:neonplan3d-card: in Sections-Ansichten mit fill: true nur ~240 px hoch, deshalb fill: false, height setzen und grid_options.rows passend (Zeile ≈ 56 px + 8 px Abstand; 300 px = 5 Zeilen, 560 px = 9 Zeilen). Für Handy und PC zwei Karten mit visibility screen ((max-width: 767px) / (min-width: 768px)).",
+        "Eigene JS-Karten liegen in /config/www/. Nach Änderung die Ressource mit ?v=N hochzählen; in der Handy-App danach „Frontend-Cache zurücksetzen“.",
+    ]),
+    "labels": ("Labels und Kategorien", [
+        "Labels (Stand 14.12.): licht, rolladen, modus, personen, whatsapp, alexa, pausieren, pflanzen, notfall, taster, steckdosen, heizung_klima, energie, zeit_jahreszeit, gesundheit, lichtvorhang, flugradar, test, system, alltagslicht, stimmungslicht, training.",
+        "Szenen: je Raum eine Kategorie (Wohnzimmer, Lounge, Bad, Küche, Arbeitszimmer, Flur, Schlafzimmer, Gaming, Bar) plus Label licht und alltagslicht oder stimmungslicht.",
+        "Helfer-Kategorien: Flightradar, Lichtvorhang, Gesundheit, Modus, Rolladen, Automatisierungen, Training, System, Trigger, Alexa, Zeitplan.",
+        "Neue Dinge immer gleich mit passendem Label und Kategorie anlegen. Die Helfer-Seite zeigt auch YAML-Template-Sensoren mit unique_id, die brauchen ebenfalls Label und Kategorie.",
+        "Beim automatischen Zuordnen per Muster das Ergebnis vor dem Speichern prüfen („homeoffice“ trifft auch Rollladen-Modi, „smartplug“ ist kein Licht).",
+    ]),
+    "automationen": ("Automationen: entity_id statt device_id", [
+        "Seit HA 2026.8 können Geräte aufgeteilt werden; Automationen mit device_id brechen dann (Spook-Reparatur). Neue Automationen immer mit entity_id bauen.",
+        "Umbau: target.device_id wird zu den Entitäten dieses Geräts, deren Domain zum Dienst passt. Geräte-Aktion Rollladen set_position wird cover.set_cover_position, remote turn_off wird remote.turn_off, Geräte-Bedingung remote is_on/is_off wird state-Bedingung.",
+        "Trigger „Tür geöffnet“ wird die binary_sensor-Entität mit device_class door (nicht alle Entitäten des Geräts). alias, enabled und continue_on_error der einzelnen Schritte mitnehmen.",
+        "Ausnahmen, die bleiben dürfen: Knopf-Trigger von bthome (keine Entität für das Ereignis) und device_id() in Templates.",
+        "Nach dem Umbau prüfen: Reparaturen-Liste leer, keine Automation unavailable, Ein/Aus-Zustand unverändert.",
+    ]),
+    "theme": ("Theme Neon (Jarvis-Look)", [
+        "Datei /config/themes/neon.yaml, geladen über frontend: themes: !include_dir_merge_named themes. Seit 14.12.2026 Standard-Theme für hell und dunkel. Aufbau: Neon: modes: dark: (nur dunkel, dann schaltet HA überall in den Dunkelmodus).",
+        "Farben aus dem Jarvis-HUD: Hintergrund #050b14 / #08182a, Karten #0b1a2a, Akzent #22d3ee, hell #7df9ff, Schrift #e6fdff, Nebenschrift #a6cbd8, Linien rgba(34, 211, 238, 0.18–0.45), OK #4be39a, Warnung #ffb547, Fehler #ff6b6b.",
+        "Neue Eingabe-/Auswahlfelder (ha-input, ha-picker-field): ha-color-form-background, -hover, -disabled; Linie unten ha-color-border-neutral-loud; Rahmen ha-color-border-neutral-quiet/normal; Hinweistext ha-color-text-secondary.",
+        "Markierte Zeile in Listen/Menüs: ha-color-fill-primary-quiet-resting/hover/active; Hover ha-color-fill-neutral-quiet-*; Fokus ha-color-focus.",
+        "Auswahlknopf im Info-Dialog, Helligkeitsregler, Kachel-Steuerungen: Hintergrund ist disabled-color mit ~20 % Deckkraft, blau tönen (#4a8fae). Ältere Felder: mdc-select-*, mdc-text-field-*, input-*.",
+        "Karten: ha-card-background, card-background-color, ha-card-border-color/-width/-radius, ha-card-box-shadow. Kopf-/Seitenleiste: app-header-*, sidebar-*. Dashboard-Hintergrund: lovelace-background (Verläufe erlaubt). Zustandsfarben: state-<domain>-on-color, state-icon-color, tile-color.",
+        "Vorgehen: unklare Variable im Browser am Element suchen (Shadow-Root, adoptedStyleSheets nach var(--…)), live testen mit document.documentElement.style.setProperty, dann in neon.yaml eintragen, zurücklesen, frontend.reload_themes. Kontrast Text/Hintergrund mindestens 4,5 : 1.",
+        "Grenzen: Feldform (Linie unten statt Rahmen) gibt HA vor. Eigene Schriften (Orbitron, Rajdhani) brauchen eingebundene Schriftdateien. Ein Benutzerprofil mit fest gewähltem Theme hat Vorrang, dann muss der Benutzer selbst „Neon“ oder „Backend-ausgewählt“ wählen.",
+    ]),
+    "dashboard_bauen": ("Dashboards bauen", [
+        "Bei „mach es cool“ erst 3–5 Entwürfe als Bilder zeigen und Sven wählen lassen; echte Räume/Modi/Szenen verwenden, Zahlen als Beispielwerte kennzeichnen.",
+        "Neues Dashboard neben dem alten anlegen, nie das alte überschreiben; alte Konfiguration vorher sichern.",
+        "Sections-Ansicht (type: sections, max_columns: 3), Abschnitte mit column_span. Am Handy kommen die Abschnitte in ihrer Reihenfolge untereinander: Reihenfolge = Handy-Aufbau.",
+        "Standardkarten zuerst: tile (features wie light-brightness, cover-open-close, cover-position, vacuum-commands, numeric-input), heading, markdown (Gruß nach Tageszeit per Template), button. Kacheln statt alter Buttons.",
+        "Raumwahl ohne Zusatzkarten: ein input_select mit den Räumen, Raum-Kacheln setzen ihn per input_select.select_option, Raum-Inhalte haben visibility [{condition: state, entity: input_select.…, state: Raum}]. Für die markierte Kachel zwei Varianten mit state/state_not.",
+        "Gefährliche Knöpfe (Notfall & Co.) mit confirmation im tap_action absichern.",
+        "Prüfen am PC (1280 px) und Handy (375 px): Kartenhöhen, abgeschnittene Namen, leere Flächen beheben. Nur Dinge antippen, die nichts schalten.",
+    ]),
+    "checkliste": ("Checkliste für jede Aufgabe", [
+        "Ziel verstanden? Wenn mehrdeutig: kurz nachfragen oder Varianten zeigen.",
+        "Ist-Zustand gelesen (Registries, Konfiguration, Logbuch)? Sicherung angelegt?",
+        "Kleinste vollständige Änderung umgesetzt (keine Extras, die keiner wollte)? Gespeichert und zurückgelesen/geprüft? Neu geladen statt Neustart?",
+        "Handy und PC angesehen? Bericht an Sven: was erledigt, was nicht geprüft, welche Risiken, was er selbst tun muss.",
+    ]),
+}
+_HA_WISSEN_SYN = {"theme": "theme", "neon": "theme", "farben": "theme", "design": "theme", "dashboard": "dashboard_bauen",
+                  "dashboards": "dashboards", "karten": "dashboards", "label": "labels", "kategorien": "labels", "kategorie": "labels",
+                  "automation": "automationen", "device_id": "automationen", "geräte": "system", "räume": "system", "modi": "system",
+                  "licht": "system", "rollladen": "system", "rolläden": "system", "notify": "system", "zugriff": "zugriff", "api": "zugriff",
+                  "websocket": "zugriff", "dateien": "zugriff", "regel": "regeln", "grundregeln": "regeln", "prüfen": "checkliste"}
+
+
+def ha_wissen_text(thema: str = "") -> str:
+    t = (thema or "").strip().lower()
+    keys = [t] if t in HA_WISSEN else ([_HA_WISSEN_SYN[t]] if t in _HA_WISSEN_SYN else [])
+    if not keys:
+        keys = [k for k, (titel, zeilen) in HA_WISSEN.items() if t and (t in titel.lower() or any(t in z.lower() for z in zeilen))]
+    if not keys:
+        return "Themen: " + ", ".join(f"{k} ({v[0]})" for k, v in HA_WISSEN.items())
+    return "\n\n".join(f"{HA_WISSEN[k][0]}:\n" + "\n".join(f"- {z}" for z in HA_WISSEN[k][1]) for k in keys[:3])
+
+
+def _ha_wissen_prompt() -> str:
+    """Kurzfassung für den System-Text des HA-Agenten (Grundregeln + Svens System + device_id); Rest per Werkzeug wissen."""
+    s = ("Svens Home Assistant (fest gelernt, gilt immer; Details mit Werkzeug wissen):\n"
+         + "\n".join(f"- {z}" for z in HA_WISSEN["regeln"][1][:10])
+         + "\n" + "\n".join(f"- {z}" for z in HA_WISSEN["system"][1])
+         + "\n- " + HA_WISSEN["automationen"][1][0]
+         + "\n- Neue Dinge gleich mit passendem Label und Kategorie anlegen (wissen labels).\n")
+    return s.replace("{", "{{").replace("}", "}}")
+
+
+def _ha_wissen_teach_brain() -> None:
+    """Jede Zeile einmal ins Gehirn (fest per ref, wird bei Änderungen aktualisiert, nie doppelt)."""
+    try:
+        for k, (titel, zeilen) in HA_WISSEN.items():
+            for i, z in enumerate(zeilen, 1):
+                fact_add(f"Home Assistant ({titel}): {z}", "fakt", "HA-Wissen", f"ha:wissen:{k}:{i}", "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[HA-Wissen] Gehirn: {exc}", flush=True)
+
+
+@app.on_event("startup")
+async def _ha_wissen_start() -> None:
+    if IS_PC:
+        return
+    await asyncio.to_thread(_ha_wissen_teach_brain)
+
+
+# System-Text: Kurzfassung vor die Regeln, Werkzeuge wissen/sicherungen/sicherung_lesen dazu
+if "Svens Home Assistant (fest gelernt" not in _AGENT_SYS:
+    _AGENT_SYS = _AGENT_SYS.replace(
+        "- delete {{\"entity_id\":\"automation.…|script.…|scene.…\"}}: Automation, Skript oder Szene löschen",
+        "- delete {{\"entity_id\":\"automation.…|script.…|scene.…\"}}: Automation, Skript oder Szene löschen (Jarvis sichert vorher selbst)\n"
+        "- wissen {{\"thema\":\"regeln|zugriff|system|dashboards|labels|automationen|theme|dashboard_bauen|checkliste\"}}: Svens HA-Wissen nachlesen"
+        " (vor Theme-, Dashboard-, Label- oder Automations-Arbeit)\n"
+        "- sicherungen {{\"q\":\"optional\"}}: Sicherungen auflisten, die Jarvis vor Änderungen angelegt hat\n"
+        "- sicherung_lesen {{\"datei\":\"…\"}}: eine Sicherung lesen (zum Vergleichen oder Wiederherstellen)").replace(
+        "Regeln:\n- Handle selbst", _ha_wissen_prompt() + "Regeln:\n- Handle selbst", 1)
+_AGENT_READ |= {"wissen", "sicherungen", "sicherung_lesen"}
+HA_CHAT_HINT = HA_CHAT_HINT.replace("Automationen, Sensoren, Geräte,", "Automationen, Sensoren, Geräte, Dashboards, Theme, Labels, Kategorien, Helfer, Reparaturen,")
+
+HA_BACKUP_DIR = DATA_DIR / "ha_backup"
+_HA_BK_WS = _re.compile(r"^(lovelace/config/save|lovelace/dashboards/(update|delete)|lovelace/resources/(update|delete)|"
+                        r"config/entity_registry/(update|remove)|config/device_registry/update|config/area_registry/(update|delete)|"
+                        r"config/label_registry/(update|delete)|config/category_registry/(update|delete)|config/floor_registry/(update|delete)|"
+                        r"input_\w+/(update|delete)|counter/(update|delete)|timer/(update|delete))$")
+
+
+def _ha_bk_name(was: str, aenderung: str) -> str:
+    def clean(s: str) -> str:
+        return _re.sub(r"[^a-zA-Z0-9_.-]+", "_", s).strip("_")[:60] or "x"
+    now = _dt.datetime.now(_tz())
+    return f"{now:%Y-%m-%d}_{clean(was)}-vor-{clean(aenderung)}_{now:%H%M%S}.json"
+
+
+def _ha_bk_write(was: str, aenderung: str, daten) -> str:
+    HA_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    f = HA_BACKUP_DIR / _ha_bk_name(was, aenderung)
+    n = 1
+    while f.exists():
+        f = f.with_name(f.stem + f"_{n}.json")
+        n += 1
+    f.write_text(_json.dumps({"was": was, "vor": aenderung, "zeit": time.time(), "daten": daten}, ensure_ascii=False, indent=2,
+                             default=str), encoding="utf-8")
+    return f.name
+
+
+async def _ha_bk_before(tool: str, args: dict) -> tuple[str | None, str]:
+    """(Dateiname der Sicherung | None, Fehler). None + "" = nichts zu sichern (z. B. neu angelegt)."""
+    try:
+        if tool == "delete":
+            dom, cid = await _ha_cfg_id(str(args.get("entity_id") or ""))
+            old = await ha_req("GET", f"config/{dom}/config/{_urlquote(cid, safe='')}")
+            return _ha_bk_write(str(args.get("entity_id")), "loeschen", {"id": cid, "config": old}), ""
+        if tool in ("automation", "script", "scene"):
+            cid = str(args.get("id") or (args.get("config") or {}).get("id") or "")
+            if tool == "script":
+                cid = _re.sub(r"[^a-z0-9_]", "_", cid.lower())[:60]
+            else:
+                cid = _re.sub(r"[^a-zA-Z0-9_]", "_", cid)[:60]
+            if not cid:
+                return None, ""
+            try:
+                old = await ha_req("GET", f"config/{tool}/config/{_urlquote(cid, safe='')}")
+            except Exception:  # noqa: BLE001  (gibt es noch nicht -> neu, nichts zu sichern)
+                return None, ""
+            if not old:
+                return None, ""
+            return _ha_bk_write(f"{tool}_{cid}", "aendern", {"id": cid, "config": old}), ""
+        if tool == "ws":
+            typ = str(args.get("type") or "")
+            if not _HA_BK_WS.match(typ):
+                return None, ""
+            kind = typ.split("/")[0] if not typ.startswith("config/") else typ.split("/")[1]
+            if typ.startswith("lovelace/config/save"):
+                q = {"type": "lovelace/config"}
+                if args.get("url_path"):
+                    q["url_path"] = args["url_path"]
+                try:
+                    old = await ha_ws(q, timeout=30)
+                except Exception as exc:  # noqa: BLE001  (Dashboard noch leer/Strategie -> nichts zu sichern)
+                    if "config_not_found" in str(exc) or "not found" in str(exc).lower():
+                        return None, ""
+                    raise
+                return _ha_bk_write(f"dashboard_{args.get('url_path') or 'standard'}", "speichern", old), ""
+            if typ.startswith("config/entity_registry/"):
+                old = await ha_ws({"type": "config/entity_registry/get", "entity_id": str(args.get("entity_id") or "")}, timeout=30)
+                return _ha_bk_write(f"entitaet_{args.get('entity_id')}", typ.rsplit("/", 1)[1], old), ""
+            # übrige Registries/Helfer: ganze Liste sichern (klein genug, und so sicher vollständig)
+            lst = typ.rsplit("/", 1)[0] + "/list"
+            old = await ha_ws({"type": lst}, timeout=30)
+            return _ha_bk_write(kind, typ.rsplit("/", 1)[1], old), ""
+    except Exception as exc:  # noqa: BLE001
+        return None, str(exc)[:200]
+    return None, ""
+
+
+# Automationen: device_id nur noch für bthome-Knöpfe und in Templates (Sven, 14.12.: Geräte-Aufteilung ab HA 2026.8)
+def _ha_device_ids(node, path: str = "") -> list[str]:
+    out = []
+    if isinstance(node, dict):
+        if node.get("device_id") and not (node.get("domain") == "bthome" and (node.get("trigger") == "device" or node.get("platform") == "device")):
+            out.append(path or "/")
+        for k, v in node.items():
+            if k != "device_id" and not isinstance(v, str):
+                out += _ha_device_ids(v, f"{path}/{k}")
+        tgt = node.get("target")
+        if isinstance(tgt, dict) and tgt.get("device_id") and (path + "/target") not in out:
+            out.append(path + "/target")
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            out += _ha_device_ids(v, f"{path}/{i}")
+    return out
+
+
+_HA_NOTIFY_RX = _re.compile(r"^mobile_app_sm_s948b_(fernzugriff|kirakodo_s26ultra)$")
+_ha_wissen_prev_tool = _agent_tool
+
+
+async def _agent_tool(tool: str, args: dict):  # noqa: F811
+    if tool == "wissen":
+        return {"wissen": ha_wissen_text(str(args.get("thema") or ""))}
+    if tool == "sicherungen":
+        q = str(args.get("q") or "").lower()
+        fs = sorted(HA_BACKUP_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True) if HA_BACKUP_DIR.is_dir() else []
+        return {"sicherungen": [p.name for p in fs if not q or q in p.name.lower()][:40]}
+    if tool == "sicherung_lesen":
+        name = Path(str(args.get("datei") or "")).name
+        f = HA_BACKUP_DIR / name
+        if not name or not f.is_file():
+            return {"fehler": "Sicherung nicht gefunden (Werkzeug sicherungen)"}
+        txt = f.read_text(encoding="utf-8")
+        return {"datei": name, "inhalt": _json.loads(txt) if len(txt) < 12000 else txt[:12000] + " … (gekürzt)"}
+    hinweis = ""
+    if tool == "automation":
+        cfg = args.get("config") or {}
+        stellen = _ha_device_ids({k: cfg.get(k) for k in ("trigger", "triggers", "condition", "conditions", "action", "actions")})
+        if stellen and not (args.get("id") or cfg.get("id")):
+            return {"fehler": "Neue Automationen nur mit entity_id bauen, nicht mit device_id (bricht bei Geräte-Aufteilung). "
+                              "Stellen: " + ", ".join(stellen[:8]) + ". Nimm die passenden Entitäten (wissen automationen).",
+                    "erlaubt": "nur bthome-Knopf-Trigger und device_id() in Templates"}
+        if stellen:
+            hinweis = "Diese Automation nutzt noch device_id (" + ", ".join(stellen[:5]) + "). Bei Gelegenheit auf entity_id umbauen."
+    if tool == "call" and str(args.get("domain")) == "notify" and _HA_NOTIFY_RX.match(str(args.get("service") or "")):
+        # Svens Handy hat zwei Verbindungen, je nachdem gibt es den einen oder anderen Dienst: den vorhandenen nehmen
+        try:
+            have = next((set((d.get("services") or {}).keys()) for d in await ha_req("GET", "services") or [] if d.get("domain") == "notify"), set())
+            if str(args["service"]) not in have:
+                alt = next((s for s in ("mobile_app_sm_s948b_fernzugriff", "mobile_app_sm_s948b_kirakodo_s26ultra") if s in have), "")
+                if alt:
+                    args = {**args, "service": alt}
+        except Exception:  # noqa: BLE001
+            pass
+    bk, bk_err = await _ha_bk_before(tool, args)
+    if bk_err and tool == "delete":
+        return {"fehler": f"Nicht gelöscht: Sicherung ging nicht ({bk_err}). Ohne Sicherung lösche ich nichts."}
+    res = await _ha_wissen_prev_tool(tool, args)
+    if isinstance(res, dict):
+        if bk:
+            res["sicherung"] = bk
+        elif bk_err:
+            res["sicherung_fehler"] = bk_err
+        if hinweis:
+            res["hinweis"] = hinweis
+    return res
+
+
+_ha_wissen_prev_ok = _agent_needs_ok
+
+
+def _agent_needs_ok(tool: str, args: dict) -> bool:  # noqa: F811
+    if tool == "call":
+        dom, svc = str(args.get("domain") or ""), str(args.get("service") or "")
+        d = args.get("data") or {}
+        tgt = d.get("entity_id") or (d.get("target") or {}).get("entity_id") or ""
+        tgts = [tgt] if isinstance(tgt, str) else [str(x) for x in tgt or []]
+        # Sven (14.12.): deaktivierte Automationen nur nach Rückfrage wieder einschalten; Notfall nie ohne OK
+        if dom == "automation" and svc in ("turn_on", "toggle"):
+            return True
+        if any(t == "input_boolean.status_emergency" for t in tgts) and svc in ("turn_on", "toggle"):
+            return True
+    return _ha_wissen_prev_ok(tool, args)
+
+
+_ha_wissen_prev_say = _agent_say
+
+
+def _agent_say(tool: str, args: dict) -> str:  # noqa: F811
+    if tool == "call" and str(args.get("domain")) == "automation" and str(args.get("service")) in ("turn_on", "toggle"):
+        return "die Automation wieder einschalten (dann schaltet sie wieder selbst Geräte)"
+    if tool == "call" and "status_emergency" in _json.dumps(args.get("data") or {}):
+        return "den Notfall-Modus einschalten"
+    return _ha_wissen_prev_say(tool, args)
+
 
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen

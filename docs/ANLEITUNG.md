@@ -815,6 +815,14 @@ Wünsche zu Licht, Heizung, Rollläden, Sensoren, Szenen oder Automationen gehen
 Er kennt alle Geräte mit Raum und Zustand, wählt nach Name **und** Raum, fragt bei mehreren gleich passenden Geräten nach
 und sagt nur „erledigt“, wenn er wirklich geschaltet hat. Feste Befehle schalten nur noch sofort, wenn das Gerät eindeutig ist.
 
+**Svens HA-Wissen** (fest eingebaut, auch im Gehirn unter Quelle „HA-Wissen“): Grundregeln, Räume, Lichter, Rollläden, Modi,
+Dashboards, Labels/Kategorien, Theme Neon und wie man Dashboards baut. Der Helfer liest die Details selbst nach.
+- Vor jeder Änderung an Automationen, Skripten, Szenen, Dashboards, Labels oder Helfern sichert Jarvis den alten Stand
+  (Ordner `ha_backup`, Datum im Namen). Ohne Sicherung löscht er nichts. „Zeig mir die HA-Sicherungen“ listet sie.
+- Neue Automationen nur mit Entitäten, nicht mit Geräte-IDs (Ausnahme: bthome-Knöpfe).
+- Nachricht ans Handy nimmt die gerade vorhandene Verbindung (Fernzugriff oder Heimnetz).
+- Rückfrage bei: Notfall einschalten, Automation wieder einschalten, HA neu starten, Löschen.
+
 ## Jarvis in Home Assistant
 
 Jarvis kann in Home Assistant der Sprachassistent sein (Assist), auf Wunsch auch mit seiner Spracherkennung und Stimme: im Assist-Fenster, in der Companion-App und auf
