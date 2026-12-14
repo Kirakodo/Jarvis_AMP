@@ -9125,6 +9125,7 @@ function showAnswer(j) {
   if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
+  if (j.knoten && typeof KNOT !== "undefined") KNOT.open(true);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
@@ -12772,6 +12773,7 @@ const ASSIST = {
     if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
+    if (c.knoten && typeof KNOT !== "undefined") KNOT.open(true);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
   },
@@ -19469,6 +19471,196 @@ const FERN = (() => {
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "fern", n: "Fernsteuerung", i: "i-screen", g: "tools", m: "fern" });
 try { renderSheet(); } catch {}
 </script>
+<script>
+/* ================= Jarvis-Knoten: Raspberry Pi & Co. ohne Bildschirm verwalten (Zustand, USB, WLAN, Bluetooth, GPIO, Befehl) ================= */
+const KNOT = (() => {
+  const S = { d: null, sel: "", tab: "info", out: {}, busy: false, edit: "", setup: null };
+  const E = s => escapeHtml(String(s ?? ""));
+  const ago = t => { if (!t) return "nie"; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
+  const post = async b => { try { return await (await jpost("/j/knoten", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const TABS = [["info", "Zustand"], ["usb", "USB"], ["wlan", "WLAN"], ["bluetooth", "Bluetooth"], ["gpio", "GPIO"], ["befehl", "Befehl"]];
+
+  function ensure() {
+    if ($("#knot-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "knot-bg"; bg.hidden = true; bg.dataset.act = "knot-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "knot-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Jarvis-Knoten");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-plug"/></svg>Jarvis-Knoten</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="knot-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="knot-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body" id="knot-body"></div>`;
+    document.body.append(bg, d);
+  }
+  async function load() {
+    try { S.d = await (await fetch("/j/knoten", { cache: "no-store" })).json(); } catch { S.d = { knoten: [], fehler: "Server nicht erreichbar." }; }
+    if (!S.sel || !(S.d.knoten || []).some(k => k.id === S.sel)) { const on = (S.d.knoten || []).find(k => k.online); S.sel = on ? on.id : ""; }
+    render();
+    if (S.sel && !S.out[S.sel + ":" + S.tab]) run(S.tab);
+  }
+  const kv = (k, v) => v === undefined || v === null || v === "" ? "" : `<div class="kn-kv"><span>${E(k)}</span><b>${E(v)}</b></div>`;
+  function panel() {
+    const r = S.out[S.sel + ":" + S.tab];
+    if (S.busy) return '<p class="hint">Frage den Knoten…</p>';
+    if (S.tab === "gpio") return `<div class="wn-row"><input type="number" id="kn-pin" min="0" max="27" placeholder="BCM-Pin, z. B. 17" value="${E(S.pin ?? "")}">
+        <button class="small-btn" data-act="knot-gpio" data-w="">Lesen</button><button class="small-btn go" data-act="knot-gpio" data-w="1">An</button><button class="small-btn" data-act="knot-gpio" data-w="0">Aus</button></div>
+        ${r && r.daten ? `<p>GPIO ${E(r.daten.pin)}: <b>${E(r.daten.zustand)}</b></p>` : ""}${r && r.fehler ? `<p class="bad">${E(r.fehler)}</p>` : ""}
+        <p class="hint">Oder per Sprache: „Schalte GPIO 17 am Pi an“.</p>`;
+    if (S.tab === "befehl") return `<div class="wn-row"><input type="text" id="kn-cmd" placeholder="z. B. df -h  ·  ls /media  ·  sudo apt upgrade -y" value="${E(S.cmd || "")}" autocapitalize="off" spellcheck="false">
+        <button class="small-btn go" data-act="knot-cmd">Ausführen</button></div>
+        ${r && r.daten ? `<pre class="kn-pre">${E(`Code ${r.daten.code}\n` + (r.daten.ausgabe || "(keine Ausgabe)"))}</pre>` : ""}${r && r.fehler ? `<p class="bad">${E(r.fehler)}</p>` : ""}`;
+    if (!r) return '<p class="hint">…</p>';
+    if (r.fehler) return `<p class="bad">${E(r.fehler)}</p>`;
+    const x = r.daten || {};
+    if (S.tab === "info") return `<div class="kn-grid">${kv("Modell", x.modell)}${kv("System", x.system)}${kv("Temperatur", x.temperatur_c != null ? x.temperatur_c + " °C" : "")}
+        ${kv("CPU", x.cpu_prozent + " %")}${kv("RAM", x.ram_mb ? `${x.ram_mb[0]} / ${x.ram_mb[1]} MB` : "")}${kv("Speicher", x.speicher_gb ? `${x.speicher_gb[0]} / ${x.speicher_gb[1]} GB` : "")}
+        ${kv("Läuft seit", x.laufzeit_h + " Std.")}${kv("IP", Object.entries(x.ips || {}).map(([n, i]) => `${i} (${n})`).join(", "))}
+        ${kv("WLAN", x.wlan && x.wlan.ssid ? `${x.wlan.ssid} · ${x.wlan.signal} %` : "kein WLAN")}${kv("Strom", x.strom)}${kv("Jarvis-Stand", x.jarvis)}</div>
+        <div class="wn-row kn-pw"><button class="small-btn" data-act="knot-power" data-u="neustart">Neu starten</button><button class="small-btn" data-act="knot-power" data-u="herunterfahren">Herunterfahren</button></div>`;
+    if (S.tab === "usb") {
+      const li = a => a.length ? `<ul class="kn-ul">${a.join("")}</ul>` : '<p class="hint">nichts</p>';
+      return `<h4>USB-Geräte</h4>${li((x.usb || []).map(u => `<li><b>${E([u.hersteller, u.name].filter(Boolean).join(" ") || "Gerät")}</b> <small>${E(u.id)}</small></li>`))}
+        <h4>Serielle Anschlüsse (ESP, Arduino …)</h4>${li((x.seriell || []).map(p => `<li><b>${E(p.port)}</b> <small>${E(p.chip || p.beschreibung || "")}</small></li>`))}
+        <h4>USB-Speicher</h4>${li((x.speicher || []).map(s => `<li><b>${E(s.geraet)}</b> ${E(s.groesse || "")} <small>${E(s.modell || "")}${(s.teile || []).map(t => " · " + (t.label || t.name) + (t.eingehaengt ? " → " + t.eingehaengt : "")).join("")}</small></li>`))}
+        ${(x.audio || []).length ? `<h4>Audio</h4>${li(x.audio.map(a => `<li>${E(a)}</li>`))}` : ""}${(x.kameras || []).length ? `<h4>Kameras</h4>${li(x.kameras.map(a => `<li>${E(a)}</li>`))}` : ""}
+        <p class="hint">ESP/ThinkKira am Knoten erscheinen auch im Fenster Geräte (USB-Anschluss „… (am ${E(nameOf(S.sel))})“).</p>`;
+    }
+    if (S.tab === "wlan") {
+      const cur = x.aktuell || {};
+      return `<p>${cur.ssid ? `Verbunden mit <b>${E(cur.ssid)}</b> (${E(cur.signal)} %)` : "Kein WLAN (LAN-Kabel?)"}</p>
+        ${x.meldung ? `<p class="ok">${E(x.meldung)}</p>` : ""}
+        <div class="wn-row"><button class="small-btn" data-act="knot-wlan" data-u="suchen">Netze suchen</button></div>
+        ${(x.netze || []).length ? `<ul class="kn-ul kn-pick">${x.netze.map(n => `<li><button class="small-btn" data-act="knot-ssid" data-s="${E(n.ssid)}">${E(n.ssid)}</button> <small>${E(n.signal)} % ${E(n.schutz || "offen")}</small></li>`).join("")}</ul>` : ""}
+        <div class="wn-row"><input type="text" id="kn-ssid" placeholder="WLAN-Name" value="${E(S.ssid || "")}"><input type="password" id="kn-wpw" placeholder="Passwort" autocomplete="off">
+          <button class="small-btn go" data-act="knot-wlan" data-u="verbinden">Verbinden</button></div>`;
+    }
+    if (S.tab === "bluetooth") return `${(x.geraete || []).length ? `<ul class="kn-ul">${x.geraete.map(g => `<li><b>${E(g.name)}</b> <small>${E(g.adresse)}${g.gekoppelt ? " · gekoppelt" : ""}</small></li>`).join("")}</ul>` : '<p class="hint">Nichts gefunden.</p>'}
+        <div class="wn-row"><button class="small-btn" data-act="knot-tab" data-t="bluetooth" data-f="1">Nochmal suchen</button></div>`;
+    return "";
+  }
+  const nameOf = id => ((S.d && S.d.knoten) || []).find(k => k.id === id)?.name || id;
+  function card(k) {
+    const sel = k.id === S.sel;
+    return `<div class="fn-card kn-card ${k.online ? "" : "off"} ${sel ? "sel" : ""}"><div class="fn-ic"><svg class="i"><use href="#i-plug"/></svg></div>
+      <div class="fn-tx"><b>${E(k.name)}</b><small>${k.online ? '<span class="ok">online</span>' : "offline · zuletzt " + ago(k.seen)}${k.ip ? " · " + E(k.ip) : ""}</small></div>
+      <div class="fn-btns">${k.online && !sel ? `<button class="small-btn go" data-act="knot-sel" data-id="${E(k.id)}">Öffnen</button>` : ""}
+        <button class="small-btn" data-act="knot-more" data-id="${E(k.id)}" title="Umbenennen, vergessen">⋯</button></div>
+      ${S.edit === k.id ? `<div class="fn-edit wn-row"><input type="text" id="kn-name" value="${E(k.name)}" maxlength="40"><button class="small-btn" data-act="knot-m" data-a="name">Umbenennen</button>
+        <button class="small-btn" data-act="knot-m" data-a="vergessen">Vergessen</button></div>` : ""}
+      ${sel && k.online ? `<div class="kn-tabs">${TABS.map(([t, n]) => `<button class="small-btn ${t === S.tab ? "on" : ""}" data-act="knot-tab" data-t="${t}">${n}</button>`).join("")}</div>
+        <div class="kn-out" id="kn-out">${panel()}</div>` : ""}</div>`;
+  }
+  function render() {
+    const B = $("#knot-body"); if (!B) return;
+    const l = (S.d && S.d.knoten) || [];
+    let h = S.d && S.d.fehler ? `<p class="hint">${E(S.d.fehler)}</p>` : "";
+    h += l.length ? `<div class="fn-list">${l.map(card).join("")}</div>` : `<div class="dv-empty"><b>Noch kein Knoten</b>Ein Raspberry Pi ohne Bildschirm wird zur festen Brücke von Jarvis: USB, WLAN, Bluetooth, GPIO und Heimnetz – immer an.</div>`;
+    const fp = S.setup && S.setup.fingerprint && !(S.setup.echte_namen || []).includes(location.hostname.toLowerCase()) ? S.setup.fingerprint : "";
+    const vals = `JARVIS_ADRESSE=${location.origin}\nJARVIS_PASSWORT=(dein Jarvis-Passwort)${fp ? "\nFINGERABDRUCK=" + fp : ""}`;
+    h += `<details class="fn-add" ${l.length ? "" : "open"}><summary>＋ Knoten hinzufügen</summary>
+      <div class="fn-how"><b>1. Image laden</b><a href="${E((S.d && S.d.image) || "")}" target="_blank" rel="noopener">jarvis-knoten-pi.img.xz herunterladen</a> (Raspberry Pi 3, 4, 5, Zero 2 W)</div>
+      <div class="fn-how"><b>2. Auf die SD-Karte</b>Raspberry Pi Imager → Gerät wählen → Betriebssystem: „Eigenes Image verwenden“ → die Datei → SD-Karte → Schreiben (Einstellungen anpassen: Nein).</div>
+      <div class="fn-how"><b>3. Einrichten</b>SD-Karte am PC öffnen (Laufwerk „bootfs“), <code>jarvis.txt</code> öffnen, WLAN eintragen und diese Werte:
+        <div class="wn-row"><pre class="kn-pre" id="kn-vals">${E(vals)}</pre><button class="small-btn" data-act="knot-copy" data-c="kn-vals">Kopieren</button></div>
+        Speichern, Karte in den Pi, Strom an. Nach 2–3 Minuten erscheint er hier.</div>
+      <div class="fn-how"><b>Ohne PC</b>jarvis.txt leer lassen: Der Pi macht nach ca. 2 Minuten das WLAN <b>Jarvis-Setup</b> auf (Passwort <code>jarvis-setup</code>). Am Handy verbinden und <code>http://10.42.0.1</code> öffnen.</div>
+      <div class="fn-how"><b>Anderes Gerät</b> (Orange Pi, Mini-PC mit Debian/Ubuntu/Armbian): im Terminal
+        <div class="wn-row"><code class="fn-cmd" id="kn-curl">curl -fsSL ${E((S.d && S.d.skript) || "")} | sudo bash</code><button class="small-btn" data-act="knot-copy" data-c="kn-curl">Kopieren</button></div>
+        danach <code>sudo jarvis-knoten-setup</code>.</div></details>`;
+    B.innerHTML = h;
+  }
+  async function run(tab, extra = {}) {
+    if (!S.sel) return;
+    S.tab = tab; S.busy = true; render();
+    const r = await post({ aktion: tab, id: S.sel, ...extra });
+    S.busy = false; S.out[S.sel + ":" + tab] = r; render();
+    return r;
+  }
+  async function act(a, b) {
+    if (a === "knot-close") return open(false);
+    if (a === "knot-reload") { S.out = {}; return load(); }
+    if (a === "knot-sel") { S.sel = b.dataset.id; S.tab = "info"; render(); return run("info"); }
+    if (a === "knot-tab") { const t = b.dataset.t; S.tab = t; if (t === "gpio" || t === "befehl") return render(); if (b.dataset.f || !S.out[S.sel + ":" + t]) return run(t); return render(); }
+    if (a === "knot-more") { S.edit = S.edit === b.dataset.id ? "" : b.dataset.id; return render(); }
+    if (a === "knot-m") {
+      const id = S.edit;
+      if (b.dataset.a === "name") await post({ aktion: "name", id, name: ($("#kn-name").value || "").trim() });
+      if (b.dataset.a === "vergessen") { if (!(await jConfirm(`${nameOf(id)} aus der Liste entfernen? Meldet er sich wieder, erscheint er neu.`))) return; await post({ aktion: "vergessen", id }); }
+      S.edit = ""; toast("Gespeichert", "ok"); return load();
+    }
+    if (a === "knot-gpio") { S.pin = $("#kn-pin").value; if (S.pin === "") return toast("Pin eingeben (BCM-Nummer)", "warn"); return run("gpio", { pin: +S.pin, wert: b.dataset.w }); }
+    if (a === "knot-cmd") { S.cmd = ($("#kn-cmd").value || "").trim(); if (!S.cmd) return; return run("befehl", { befehl: S.cmd }); }
+    if (a === "knot-ssid") { S.ssid = b.dataset.s; render(); const p = $("#kn-wpw"); if (p) p.focus(); return; }
+    if (a === "knot-wlan") {
+      if (b.dataset.u === "verbinden") {
+        S.ssid = ($("#kn-ssid").value || "").trim(); if (!S.ssid) return toast("WLAN-Name fehlt", "warn");
+        if (!(await jConfirm(`${nameOf(S.sel)} mit „${S.ssid}“ verbinden? Klappt es nicht, bleibt er im alten Netz.`, { ok: "Verbinden" }))) return;
+        const r = await run("wlan", { unter: "verbinden", ssid: S.ssid, passwort: $("#kn-wpw")?.value || "" });
+        return toast(r && r.fehler ? r.fehler : "WLAN geändert", r && r.fehler ? "err" : "ok");
+      }
+      return run("wlan", { unter: b.dataset.u });
+    }
+    if (a === "knot-power") {
+      const u = b.dataset.u;
+      if (!(await jConfirm(u === "neustart" ? `${nameOf(S.sel)} neu starten?` : `${nameOf(S.sel)} herunterfahren? Danach nur per Strom aus/an wieder starten.`, { ok: u === "neustart" ? "Neu starten" : "Herunterfahren", danger: u !== "neustart" }))) return;
+      const r = await post({ aktion: "strom", id: S.sel, unter: u });
+      return toast(r.fehler || (r.daten && r.daten.meldung) || "OK", r.fehler ? "err" : "ok");
+    }
+    if (a === "knot-copy") { const el = $("#" + b.dataset.c); try { await navigator.clipboard.writeText(el.textContent); toast("Kopiert", "ok"); } catch { toast("Bitte markieren und kopieren", "warn"); } }
+  }
+  async function open(on) {
+    ensure(); $("#knot-dlg").hidden = $("#knot-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false);
+    $("#knot-body").innerHTML = '<span class="hint">Lade…</span>';
+    if (!S.setup) { try { S.setup = await (await fetch("/j/fern/setup", { cache: "no-store" })).json(); } catch { S.setup = {}; } }
+    await load();
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='knot-']");
+    if (b && b.closest("#knot-dlg, #knot-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-mact="knoten"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && $("#knot-dlg") && !$("#knot-dlg").hidden) open(false);
+    if (e.key === "Enter" && e.target && e.target.id === "kn-cmd") { e.preventDefault(); act("knot-cmd", e.target); }
+  });
+  return { open };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "knoten", n: "Knoten", i: "i-plug", g: "tools", m: "knoten" });
+try { renderSheet(); } catch {}
+</script>
+<style>
+  /* ================= Jarvis-Knoten ================= */
+  #knot-dlg .fn-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
+  #knot-dlg .fn-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); }
+  #knot-dlg .fn-card.off { opacity: .6; }
+  #knot-dlg .fn-card.sel { border-color: var(--accent, #22d3ee); }
+  #knot-dlg .fn-ic svg { width: 26px; height: 26px; }
+  #knot-dlg .fn-tx { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  #knot-dlg .fn-tx b { overflow-wrap: anywhere; }
+  #knot-dlg .fn-btns { display: flex; gap: 6px; }
+  #knot-dlg .fn-edit { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  #knot-dlg .fn-edit input { flex: 1 1 140px; min-width: 0; }
+  #knot-dlg .kn-tabs { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  #knot-dlg .kn-tabs .on { background: var(--accent, #22d3ee); color: #001018; border-color: transparent; }
+  #knot-dlg .kn-out { flex: 1 1 100%; min-width: 0; }
+  #knot-dlg .kn-out h4 { margin: 10px 0 4px; font-size: 13px; opacity: .8; }
+  #knot-dlg .kn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }
+  #knot-dlg .kn-kv { display: flex; flex-direction: column; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,.04); min-width: 0; }
+  #knot-dlg .kn-kv span { font-size: 11.5px; opacity: .7; }
+  #knot-dlg .kn-kv b { overflow-wrap: anywhere; font-weight: 600; }
+  #knot-dlg .kn-ul { margin: 4px 0; padding-left: 18px; }
+  #knot-dlg .kn-ul li { margin: 3px 0; overflow-wrap: anywhere; }
+  #knot-dlg .kn-pick { list-style: none; padding-left: 0; }
+  #knot-dlg .kn-pre { flex: 1 1 200px; min-width: 0; margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; user-select: all; }
+  #knot-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  #knot-dlg .wn-row input { flex: 1 1 140px; min-width: 0; }
+  #knot-dlg .kn-pw { margin-top: 10px; }
+  #knot-dlg details { margin: 8px 0; }
+  #knot-dlg summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  #knot-dlg .fn-how { margin: 10px 0; line-height: 1.45; }
+  #knot-dlg .fn-how > b { display: block; }
+  #knot-dlg .fn-cmd { flex: 1 1 200px; min-width: 0; display: block; padding: 6px 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; overflow-wrap: anywhere; user-select: all; }
+</style>
 <style>
   /* ================= Fernsteuerung ================= */
   #fern-dlg .fn-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }

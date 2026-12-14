@@ -224,7 +224,7 @@ pkill -f "$HUD/hud_server.py" 2>/dev/null; sleep 1
 mkdir -p "$HUD/assets"
 cp "$ROOT/server/hud/hud_server.py" "$ROOT/server/hud/index.html" "$HUD/" || fail 'HUD-Dateien fehlen im Stand.'
 cp -r "$ROOT/server/hud/assets/." "$HUD/assets/"
-for f in install-jarvis.sh start-jarvis.sh jarvis.ico; do [ -f "$ROOT/client/$f" ] && cp "$ROOT/client/$f" "$LAUNCH/"; done
+for f in install-jarvis.sh start-jarvis.sh jarvis.ico knoten.py knoten_setup.py; do [ -f "$ROOT/client/$f" ] && cp "$ROOT/client/$f" "$LAUNCH/"; done
 chmod +x "$LAUNCH"/*.sh
 [ -n "$SHA" ] && printf '%s' "$SHA" > "$HUD/VERSION"
 info "Stand ${SHA:0:7}"

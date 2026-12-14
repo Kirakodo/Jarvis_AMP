@@ -1417,7 +1417,8 @@ _PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": 
              "client/install-jarvis.ps1": "../launcher/install-jarvis.ps1",
              "client/uninstall-jarvis.ps1": "../launcher/uninstall-jarvis.ps1",
              "client/install-jarvis.sh": "../launcher/install-jarvis.sh", "client/start-jarvis.sh": "../launcher/start-jarvis.sh",
-             "server/tts/tts_server.py": "../tts/tts_server.py"}
+             "server/tts/tts_server.py": "../tts/tts_server.py",
+             "client/knoten.py": "../launcher/knoten.py", "client/knoten_setup.py": "../launcher/knoten_setup.py"}
 
 
 def _install_update(sha: str) -> int:
@@ -2783,14 +2784,14 @@ def _known_touch(dev: str, force: bool = False, **extra) -> None:
 
 
 @app.get("/j/poll")
-async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = ""):
+async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = "", art: str = "", ab: int = 0):
     dev = _device_id(request)
     old = _devices.get(dev) or {}
-    _devices[dev] = {**old, "seen": time.time(), "wake": bool(wake), "name": name[:40], "mode": mode[:10],
+    _devices[dev] = {**old, "seen": time.time(), "wake": bool(wake), "name": name[:40], "mode": mode[:10], "art": art[:12],
                      "ip": _client_ip(request), "ua": request.headers.get("user-agent", "")[:200],
                      "since": old.get("since") or time.time()}
     _known_touch(dev)
-    if since <= 0:
+    if since <= 0 and not ab:  # ab=1: "since" gilt auch bei 0 (Knoten an einem Server, der noch kein Ereignis hatte)
         r = _q("SELECT MAX(id) AS m FROM events", one=True)
         last, evs = (r["m"] or 0) if r else 0, []
     else:
@@ -19338,7 +19339,8 @@ def _pc_target(dev: str) -> str:
     for k, _v in pcs:
         if k == last:
             return k
-    return max(pcs, key=lambda kv: kv[1].get("seen", 0))[0]
+    # Ein echter PC mit offenem HUD geht vor einem Jarvis-Knoten (Pi ohne Bildschirm); ist keiner da, macht es der Knoten
+    return max(pcs, key=lambda kv: (kv[1].get("art") != "knoten", kv[1].get("seen", 0)))[0]
 
 
 async def pc_call(dev: str, action: str, args: dict, timeout: float = 25.0, target: str = "") -> dict:
@@ -41534,9 +41536,9 @@ def _esp_merge_scans(rs: list[dict]) -> dict:
     return out
 
 
-async def _esp_pc_only(dev: str, action: str, args: dict, timeout: float) -> dict:
+async def _esp_pc_only(dev: str, action: str, args: dict, timeout: float, target: str = "") -> dict:
     try:
-        r = await pc_call(dev, action, args, timeout)
+        r = await (pc_call(dev, action, args, timeout, target=target) if target else pc_call(dev, action, args, timeout))
     except RuntimeError as exc:
         raise ValueError(str(exc)) from None
     if not isinstance(r, dict):
@@ -41553,6 +41555,14 @@ async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> d
         if not j:
             raise ValueError("Kein solcher Auftrag")
         return dict(j)
+    # USB am Jarvis-Knoten (Pi): Anschluss heißt "knoten-…:/dev/ttyUSB0", der Auftrag geht genau an diesen Knoten
+    km = _re.match(r"^(knoten-[0-9a-f]{6,20}):(/dev/.+)$", str(args.get("port") or ""))
+    if km:
+        if not _knoten_online(km.group(1)):
+            raise ValueError(f"Der Jarvis-Knoten „{_knoten_name(km.group(1))}“, an dem das Gerät hängt, ist gerade offline.")
+        return await _esp_pc_only(dev, action, {**args, "port": km.group(2)}, timeout, target=km.group(1))
+    if action == "esp_usb_list" and _knoten_ids():
+        return await _esp_usb_list_all(dev, timeout)
     pc, phones = bool(_pc_target(dev)), _esp_phone_list()
     if action == "esp_scan":
         jobs = ([_esp_pc_only(dev, action, args, timeout)] if pc else []) + [asyncio.wait_for(_esp_phone_do(p, action, args), 150) for p in phones[:3]]
@@ -56847,6 +56857,475 @@ async def _av_start() -> None:
 
 
 # Neue GET-Seiten vor die Weltblick-Auffangseite einsortieren (sonst 404)
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+# ---------------- Jarvis-Knoten: Raspberry Pi & Co. ohne Bildschirm als feste Brücke ----------------
+# Der Knoten (client/knoten.py, Image aus pi/) hält am Gerät den HUD-Dienst im PC-Betrieb am Laufen und meldet sich
+# wie ein offenes HUD am Server (/j/poll mit mode=pc, art=knoten). Damit gehen über ihn alle PC-Brücken-Aufträge
+# (Heimnetz, ESP/ThinkKira per USB/Bluetooth/WLAN, RuView …) auch ohne offenes HUD am PC, dazu die knoten_*-Aktionen:
+# Systeminfo, USB-Geräte, WLAN, Bluetooth, GPIO, Befehle, Neustart. Ist ein PC mit offenem HUD da, geht er vor
+# (außer bei USB-Anschlüssen am Knoten: "knoten-…:/dev/ttyUSB0" geht immer an genau diesen Knoten).
+_KNOTEN_RE = _re.compile(r"^knoten-[0-9a-f]{6,20}$")
+_KNOTEN_TTL = 20
+_KNG = "Jarvis-Knoten"
+
+
+def _knoten_ids(online: bool = True) -> list[str]:
+    now = time.time()
+    return [k for k, v in _devices.items()
+            if v.get("art") == "knoten" and v.get("mode") == "pc" and (not online or now - v.get("seen", 0) < _KNOTEN_TTL)]
+
+
+def _knoten_online(kid: str) -> bool:
+    return kid in _knoten_ids()
+
+
+def _knoten_name(kid: str) -> str:
+    names = _kv_get("device_names", {}) or {}
+    return names.get(kid) or (_devices.get(kid) or {}).get("name") or ((_kv_get("devices_known", {}) or {}).get(kid) or {}).get("name") or kid
+
+
+def knoten_list() -> list[dict]:
+    """Alle Knoten, die sich je gemeldet haben (online zuerst)."""
+    known = _kv_get("devices_known", {}) or {}
+    now = time.time()
+    ids = {k for k in known if _KNOTEN_RE.match(k)} | set(_knoten_ids(False))
+    out = []
+    for k in ids:
+        live, kn = _devices.get(k) or {}, known.get(k) or {}
+        seen = max(float(live.get("seen") or 0), float(kn.get("seen") or 0))
+        out.append({"id": k, "name": _knoten_name(k), "online": now - float(live.get("seen") or 0) < _KNOTEN_TTL,
+                    "seen": seen, "ip": live.get("ip") or kn.get("ip", "")})
+    return sorted(out, key=lambda x: (not x["online"], -x["seen"]))
+
+
+def knoten_find(name: str = "") -> dict:
+    lst = knoten_list()
+    on = [x for x in lst if x["online"]]
+    if not lst:
+        raise ValueError("Es hat sich noch kein Jarvis-Knoten gemeldet. Raspberry Pi mit dem Jarvis-Image einrichten "
+                         "(Anleitung: Abschnitt „Jarvis-Knoten“).")
+    n = _pc_norm(name)
+    n = _re.sub(r"\b(der|den|dem|die|das|am|vom|auf|knoten|jarvis knoten|raspberry|pi)\b", " ", n).strip() if n else ""
+    pick = None
+    if not n:
+        pick = (on or lst)[0]
+    else:
+        for x in lst:
+            xn = _pc_norm(x["name"])
+            if x["id"] == name or xn == n or n in xn or (xn and xn in n):
+                pick = x
+                break
+        if not pick and len(on) == 1:
+            pick = on[0]
+    if not pick:
+        raise ValueError("Diesen Knoten kenne ich nicht. Es gibt: " + ", ".join(x["name"] for x in lst) + ".")
+    if not pick["online"]:
+        raise ValueError(f"Der Jarvis-Knoten „{pick['name']}“ ist gerade offline (Strom/WLAN prüfen).")
+    return pick
+
+
+async def knoten_call(name: str, action: str, args: dict | None = None, timeout: float = 60.0) -> tuple[dict, dict]:
+    x = knoten_find(name)
+    r = await _esp_pc_only("?", action, args or {}, timeout, target=x["id"])
+    return x, r
+
+
+def _pc_target_real(dev: str) -> str:
+    now = time.time()
+    pcs = [k for k, v in _devices.items() if v.get("mode") == "pc" and v.get("art") != "knoten" and now - v.get("seen", 0) < 20]
+    return dev if dev in pcs else (max(pcs, key=lambda k: _devices[k].get("seen", 0)) if pcs else "")
+
+
+async def _esp_usb_list_all(dev: str, timeout: float) -> dict:
+    """USB-Anschlüsse vom PC (falls HUD offen) und von allen Knoten zusammen. Anschlüsse am Knoten tragen dessen ID."""
+    targets = ([("", _pc_target_real(dev))] if _pc_target_real(dev) else []) + [(k, k) for k in _knoten_ids()]
+    rs = await asyncio.gather(*[_esp_pc_only(dev, "esp_usb_list", {}, timeout, target=t) for _k, t in targets], return_exceptions=True)
+    if not any(isinstance(r, dict) for r in rs):
+        raise ValueError(str(rs[0]) if rs else "Kein PC und kein Knoten erreichbar.")
+    ports = []
+    for (k, _t), r in zip(targets, rs):
+        for p in (r.get("ports") or []) if isinstance(r, dict) else []:
+            if k:
+                p = {**p, "port": f"{k}:{p.get('port', '')}", "beschreibung": f"{p.get('beschreibung') or 'USB'} (am {_knoten_name(k)})",
+                     "knoten": _knoten_name(k)}
+            ports.append(p)
+    return {"ports": ports}
+
+
+# ----- am Knoten selbst (läuft im HUD-Dienst des Geräts, Linux) -----
+def _kn_run(cmd: list[str], timeout: float = 20.0, sudo: bool = False) -> tuple[int, str]:
+    if sudo and os.geteuid() != 0 and _shutil_which("sudo"):
+        cmd = ["sudo", "-n", *cmd]
+    try:
+        r = _subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=_subprocess.DEVNULL)
+    except FileNotFoundError:
+        return 127, f"{cmd[2] if cmd[0] == 'sudo' else cmd[0]} ist nicht installiert"
+    except _subprocess.TimeoutExpired:
+        return 124, "Zeitüberschreitung"
+    return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+
+
+def _shutil_which(name: str) -> str:
+    import shutil as _sh
+    return _sh.which(name) or ""
+
+
+def _kn_read(path: str) -> str:
+    try:
+        return Path(path).read_bytes().replace(b"\0", b"").decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+
+
+def _kn_wlan_status() -> dict:
+    if not _shutil_which("nmcli"):
+        return {}
+    _rc, out = _kn_run(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,FREQ", "dev", "wifi"], 15)
+    for line in out.splitlines():
+        p = _re.split(r"(?<!\\):", line)
+        if len(p) >= 3 and p[0] == "yes":
+            return {"ssid": p[1].replace("\\:", ":"), "signal": int(p[2]) if p[2].isdigit() else None, "frequenz": p[3] if len(p) > 3 else ""}
+    return {"ssid": ""}
+
+
+def _kn_info() -> dict:
+    import shutil as _sh
+    vm, du = psutil.virtual_memory(), _sh.disk_usage("/")
+    t = _kn_read("/sys/class/thermal/thermal_zone0/temp")
+    ips = {}
+    for nic, addrs in psutil.net_if_addrs().items():
+        if nic == "lo":
+            continue
+        v4 = [a.address for a in addrs if a.family == _socket.AF_INET]
+        if v4:
+            ips[nic] = v4[0]
+    thr = ""
+    if _shutil_which("vcgencmd"):
+        _rc, o = _kn_run(["vcgencmd", "get_throttled"], 5)
+        m = _re.search(r"0x([0-9a-fA-F]+)", o)
+        if m:
+            v = int(m.group(1), 16)
+            thr = "ok" if v == 0 else ", ".join(t for b, t in ((0, "Unterspannung jetzt"), (2, "gedrosselt jetzt"), (3, "Temperaturgrenze jetzt"),
+                                                             (16, "Unterspannung seit Start"), (18, "gedrosselt seit Start")) if v & (1 << b)) or hex(v)
+    osr = {k: v.strip('"') for k, _s, v in (ln.partition("=") for ln in _kn_read("/etc/os-release").splitlines())}
+    return {"modell": _kn_read("/proc/device-tree/model") or platform_machine(), "system": osr.get("PRETTY_NAME", ""),
+            "kernel": os.uname().release, "rechnername": os.uname().nodename, "laufzeit_h": round((time.time() - psutil.boot_time()) / 3600, 1),
+            "cpu_prozent": psutil.cpu_percent(interval=0.5), "last": [round(x, 2) for x in os.getloadavg()],
+            "temperatur_c": round(int(t) / 1000, 1) if t.isdigit() else None, "ram_mb": [round(vm.used / 2**20), round(vm.total / 2**20)],
+            "speicher_gb": [round(du.used / 2**30, 1), round(du.total / 2**30, 1)], "ips": ips, "wlan": _kn_wlan_status(), "strom": thr,
+            "jarvis": (HERE / "VERSION").read_text().strip()[:7] if (HERE / "VERSION").exists() else ""}
+
+
+def platform_machine() -> str:
+    return os.uname().machine
+
+
+def _kn_usb() -> dict:
+    devs = []
+    for d in sorted(Path("/sys/bus/usb/devices").glob("*")):
+        if d.name.startswith("usb") or ":" in d.name or not (d / "idVendor").exists():
+            continue
+        g = lambda f: _kn_read(str(d / f))  # noqa: E731
+        cls = g("bDeviceClass")
+        if cls == "09":  # Hub
+            continue
+        devs.append({"bus": d.name, "id": f"{g('idVendor')}:{g('idProduct')}", "hersteller": g("manufacturer"), "name": g("product"),
+                     "seriennr": g("serial"), "speed_mbit": g("speed")})
+    ports = []
+    try:
+        ports = _esp_usb_ports()
+    except Exception:  # noqa: BLE001
+        ports = [{"port": str(p)} for p in sorted(Path("/dev").glob("tty[UA][SC][BM]*"))]
+    speicher = []
+    rc, out = _kn_run(["lsblk", "-J", "-o", "NAME,SIZE,TRAN,MOUNTPOINT,LABEL,MODEL,TYPE"], 10)
+    if rc == 0:
+        try:
+            for b in _json.loads(out).get("blockdevices") or []:
+                if b.get("tran") == "usb":
+                    speicher.append({"geraet": "/dev/" + b["name"], "groesse": b.get("size"), "modell": (b.get("model") or "").strip(),
+                                     "teile": [{"name": c.get("name"), "label": c.get("label"), "eingehaengt": c.get("mountpoint")}
+                                               for c in b.get("children") or []]})
+        except (ValueError, KeyError):
+            pass
+    audio = [ln.strip() for ln in _kn_read("/proc/asound/cards").splitlines() if _re.match(r"^\s*\d+ \[", ln)]
+    kameras = sorted(str(p) for p in Path("/dev").glob("video*"))[:8]
+    return {"usb": devs, "seriell": ports, "speicher": speicher, "audio": audio, "kameras": kameras}
+
+
+def _kn_wlan(a: dict) -> dict:
+    if not _shutil_which("nmcli"):
+        raise RuntimeError("NetworkManager (nmcli) fehlt auf dem Knoten")
+    akt = str(a.get("aktion") or "status").lower()
+    if akt in ("suchen", "scan", "netze"):
+        _rc, out = _kn_run(["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"], 30)
+        nets = {}
+        for line in out.splitlines():
+            p = _re.split(r"(?<!\\):", line)
+            if len(p) >= 2 and p[0] and (p[0] not in nets or int(p[1] or 0) > nets[p[0]]["signal"]):
+                nets[p[0].replace("\\:", ":")] = {"ssid": p[0].replace("\\:", ":"), "signal": int(p[1] or 0), "schutz": p[2] if len(p) > 2 else ""}
+        return {"netze": sorted(nets.values(), key=lambda n: -n["signal"])[:30], "aktuell": _kn_wlan_status()}
+    if akt in ("verbinden", "connect"):
+        ssid = str(a.get("ssid") or "").strip()
+        if not ssid:
+            raise RuntimeError("WLAN-Name fehlt")
+        cmd = ["nmcli", "dev", "wifi", "connect", ssid] + (["password", str(a["passwort"])] if a.get("passwort") else [])
+        rc, out = _kn_run(cmd, 60, sudo=True)
+        if rc != 0:
+            raise RuntimeError(out[-300:] or "Verbinden fehlgeschlagen")
+        return {"meldung": f"Mit {ssid} verbunden.", "aktuell": _kn_wlan_status()}
+    if akt in ("vergessen", "loeschen", "löschen"):
+        ssid = str(a.get("ssid") or "").strip()
+        rc, out = _kn_run(["nmcli", "connection", "delete", "id", ssid], 20, sudo=True)
+        if rc != 0:
+            raise RuntimeError(out[-300:] or "Nicht gefunden")
+        return {"meldung": f"WLAN {ssid} vergessen."}
+    if akt in ("gespeichert", "bekannt"):
+        _rc, out = _kn_run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], 15)
+        return {"gespeichert": [ln.split(":")[0] for ln in out.splitlines() if ":802-11-wireless" in ln]}
+    return {"aktuell": _kn_wlan_status()}
+
+
+def _kn_bt() -> dict:
+    if not _shutil_which("bluetoothctl"):
+        raise RuntimeError("Bluetooth (bluez) fehlt auf dem Knoten")
+    _kn_run(["bluetoothctl", "power", "on"], 10)
+    _kn_run(["bluetoothctl", "--timeout", "10", "scan", "on"], 20)
+    _rc, out = _kn_run(["bluetoothctl", "devices"], 10)
+    _rc2, paired = _kn_run(["bluetoothctl", "devices", "Paired"], 10)
+    pset = set(_re.findall(r"([0-9A-F:]{17})", paired))
+    devs = [{"adresse": m.group(1), "name": m.group(2).strip(), "gekoppelt": m.group(1) in pset}
+            for m in _re.finditer(r"Device ([0-9A-F:]{17}) (.*)", out)]
+    return {"geraete": devs[:60]}
+
+
+def _kn_gpio(a: dict) -> dict:
+    pin = int(a.get("pin"))
+    if not 0 <= pin <= 27:
+        raise RuntimeError("GPIO-Pin 0–27 (BCM-Nummer)")
+    wert = str(a.get("wert") if a.get("wert") is not None else "").strip().lower()
+    if _shutil_which("pinctrl"):
+        if wert in ("1", "an", "ein", "high", "hi", "true"):
+            rc, out = _kn_run(["pinctrl", "set", str(pin), "op", "dh"], 10)
+        elif wert in ("0", "aus", "low", "lo", "false"):
+            rc, out = _kn_run(["pinctrl", "set", str(pin), "op", "dl"], 10)
+        else:
+            rc, out = _kn_run(["pinctrl", "get", str(pin)], 10)
+        if rc != 0:
+            raise RuntimeError(out[-200:] or "pinctrl-Fehler")
+        _rc, now = _kn_run(["pinctrl", "get", str(pin)], 10)
+        return {"pin": pin, "zustand": "an" if "| hi" in now else "aus" if "| lo" in now else now, "roh": now}
+    raise RuntimeError("pinctrl fehlt (Raspberry Pi OS: sudo apt install raspi-utils)")
+
+
+def _kn_befehl(a: dict) -> dict:
+    cmd = str(a.get("befehl") or "").strip()
+    if not cmd:
+        raise RuntimeError("Befehl fehlt")
+    t = max(1.0, min(600.0, float(a.get("timeout") or 60)))
+    rc, out = _kn_run(["bash", "-lc", cmd], t)
+    return {"code": rc, "ausgabe": out[-6000:]}
+
+
+def _kn_power(a: dict) -> dict:
+    akt = str(a.get("aktion") or "neustart").lower()
+    what = "poweroff" if akt.startswith(("herunter", "aus", "stop", "shutdown")) else "reboot"
+    pre = [] if os.geteuid() == 0 else ["sudo", "-n"]
+    _subprocess.Popen(["sh", "-c", f"sleep 3; {' '.join(pre)} systemctl {what}"], start_new_session=True,
+                      stdin=_subprocess.DEVNULL, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
+    return {"meldung": "Knoten fährt herunter." if what == "poweroff" else "Knoten startet neu (ca. 1 Minute)."}
+
+
+_kn_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Jarvis-Knoten: System, USB, WLAN, Bluetooth, GPIO, Befehle
+    if not action.startswith("knoten_"):
+        return _kn_prev_pc_do(action, args)
+    if os.name == "nt":
+        return {"fehler": "Das geht nur an einem Jarvis-Knoten (Linux)."}
+    fn = {"knoten_info": lambda a: _kn_info(), "knoten_usb": lambda a: _kn_usb(), "knoten_wlan": _kn_wlan, "knoten_bluetooth": lambda a: _kn_bt(),
+          "knoten_gpio": _kn_gpio, "knoten_befehl": _kn_befehl, "knoten_strom": _kn_power}.get(action)
+    if not fn:
+        return {"fehler": f"Unbekannte Knoten-Aktion {action}"}
+    try:
+        return fn(args)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+
+
+# ----- Werkzeuge (Server) -----
+_KN_ARG = ("text", False, "Name des Knotens, leer = der einzige/erste")
+
+
+def _kn_learn(x: dict, what: str, text: str) -> None:
+    try:
+        fact_add(f"Jarvis-Knoten „{x['name']}“ (Raspberry Pi/Linux ohne Bildschirm, Brücke ins Heimnetz): {text}", "fakt", "Jarvis-Knoten",
+                 f"knoten:{x['id']}:{what}", "ok", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Knoten lernen: {exc}", flush=True)
+
+
+@_tool("knoten_liste", "Welche Jarvis-Knoten (Raspberry Pi o. ä. ohne Bildschirm, Brücke für USB/WLAN/Bluetooth/GPIO/Heimnetz) gibt es, "
+                       "welche sind online?", {}, "lesen", group=_KNG)
+async def _t_knoten_liste(a, ctx):
+    lst = knoten_list()
+    if not lst:
+        return {"meldung": "Es hat sich noch kein Jarvis-Knoten gemeldet."}
+    return {"meldung": "Jarvis-Knoten: " + "; ".join(f"{x['name']} ({'online' if x['online'] else 'offline'})" for x in lst) + ".", "knoten": lst}
+
+
+@_tool("knoten_info", "Zustand eines Jarvis-Knotens: Modell, Temperatur, CPU, RAM, Speicher, IP-Adressen, WLAN, Stromversorgung",
+       {"knoten": _KN_ARG}, "lesen", group=_KNG)
+async def _t_knoten_info(a, ctx):
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_info", {}, 40)
+    w = r.get("wlan") or {}
+    txt = (f"{x['name']}: {r.get('modell')}, {r.get('system')}, läuft seit {r.get('laufzeit_h')} h, "
+           f"{r.get('temperatur_c')} °C, CPU {r.get('cpu_prozent')} %, RAM {r['ram_mb'][0]}/{r['ram_mb'][1]} MB, "
+           f"Speicher {r['speicher_gb'][0]}/{r['speicher_gb'][1]} GB, IP {', '.join(r.get('ips', {}).values()) or '-'}"
+           + (f", WLAN {w['ssid']} ({w.get('signal')} %)" if w.get("ssid") else "") + (f", Strom: {r['strom']}" if r.get("strom") else "") + ".")
+    _kn_learn(x, "info", f"{r.get('modell')}, {r.get('system')}, IP {', '.join(r.get('ips', {}).values())}")
+    return {"meldung": txt, "daten": r}
+
+
+@_tool("knoten_usb", "Was steckt per USB am Jarvis-Knoten? USB-Geräte, serielle Anschlüsse (ESP, Arduino …), USB-Sticks, Audio, Kameras",
+       {"knoten": _KN_ARG}, "lesen", group=_KNG)
+async def _t_knoten_usb(a, ctx):
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_usb", {}, 60)
+    names = [" ".join(v for v in (d.get("hersteller"), d.get("name")) if v) or d["id"] for d in r.get("usb") or []]
+    ser = [f"{p.get('port')} ({p.get('chip') or p.get('beschreibung') or 'seriell'})" for p in r.get("seriell") or []]
+    st = [f"{s['geraet']} {s.get('groesse')}" for s in r.get("speicher") or []]
+    txt = f"Am {x['name']} per USB: " + (", ".join(names) if names else "nichts") + "."
+    if ser:
+        txt += " Serielle Anschlüsse: " + ", ".join(ser) + "."
+    if st:
+        txt += " USB-Speicher: " + ", ".join(st) + "."
+    _kn_learn(x, "usb", "per USB angeschlossen: " + (", ".join(names) or "nichts"))
+    return {"meldung": txt, "daten": r}
+
+
+@_tool("knoten_wlan", "WLAN am Jarvis-Knoten: aktion 'status', 'suchen' (Netze in der Nähe), 'verbinden' (ssid, passwort), "
+                      "'gespeichert', 'vergessen' (ssid)",
+       {"knoten": _KN_ARG, "aktion": ("text", False, "status|suchen|verbinden|gespeichert|vergessen"),
+        "ssid": ("text", False, ""), "passwort": ("text", False, "")}, "normal", group=_KNG)
+async def _t_knoten_wlan(a, ctx):
+    akt = str(a.get("aktion") or "status")
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_wlan", {k: a.get(k) for k in ("aktion", "ssid", "passwort") if a.get(k)}, 90)
+    if r.get("netze") is not None:
+        return {"meldung": f"WLANs am {x['name']}: " + ", ".join(f"{n['ssid']} ({n['signal']} %)" for n in r["netze"][:12]) + ".", "daten": r}
+    if r.get("gespeichert") is not None:
+        return {"meldung": f"Gespeicherte WLANs am {x['name']}: " + (", ".join(r["gespeichert"]) or "keine") + "."}
+    if r.get("meldung"):
+        return {"meldung": f"{x['name']}: {r['meldung']}"}
+    w = r.get("aktuell") or {}
+    return {"meldung": f"{x['name']} ist mit {w['ssid']} verbunden ({w.get('signal')} %)." if w.get("ssid")
+            else f"{x['name']} hängt gerade an keinem WLAN (vermutlich LAN-Kabel)." if akt == "status" else f"{x['name']}: erledigt."}
+
+
+@_tool("knoten_bluetooth", "Bluetooth-Geräte in der Nähe des Jarvis-Knotens suchen (10 s) und gekoppelte zeigen",
+       {"knoten": _KN_ARG}, "lesen", group=_KNG)
+async def _t_knoten_bluetooth(a, ctx):
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_bluetooth", {}, 60)
+    ds = r.get("geraete") or []
+    return {"meldung": f"Bluetooth am {x['name']}: " + (", ".join(f"{d['name']}{' (gekoppelt)' if d['gekoppelt'] else ''}" for d in ds[:20]) or "nichts gefunden") + ".",
+            "daten": r}
+
+
+@_tool("knoten_gpio", "GPIO-Pin am Raspberry-Pi-Knoten schalten oder lesen (BCM-Nummer). wert: 1/an, 0/aus, leer = lesen",
+       {"knoten": _KN_ARG, "pin": ("ganz", True, "BCM-Nummer 0–27"), "wert": ("text", False, "1, 0 oder leer")}, "normal", group=_KNG)
+async def _t_knoten_gpio(a, ctx):
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_gpio", {"pin": a.get("pin"), "wert": a.get("wert")}, 30)
+    return {"meldung": f"{x['name']}: GPIO {r.get('pin')} ist {r.get('zustand')}."}
+
+
+@_tool("knoten_befehl", "Einen Linux-Befehl (bash) auf dem Jarvis-Knoten ausführen und die Ausgabe zeigen (z. B. 'df -h', 'ls /media', "
+                        "'sudo apt install …'). Für alles, was die anderen Knoten-Werkzeuge nicht können.",
+       {"knoten": _KN_ARG, "befehl": ("text", True, "bash-Befehl"), "timeout": ("zahl", False, "Sekunden, Standard 60")}, "kritisch", group=_KNG)
+async def _t_knoten_befehl(a, ctx):
+    t = max(1.0, min(600.0, float(a.get("timeout") or 60)))
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_befehl", {"befehl": a.get("befehl"), "timeout": t}, t + 30)
+    out = (r.get("ausgabe") or "").strip()
+    return {"meldung": f"{x['name']} (Code {r.get('code')}):\n{out[-3000:] or '(keine Ausgabe)'}"}
+
+
+@_tool("knoten_fenster", "Fenster „Jarvis-Knoten“ öffnen (Verwaltung der Knoten: Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Knoten hinzufügen)",
+       {}, "lesen", group=_KNG)
+async def _t_knoten_fenster(a, ctx):
+    return {"meldung": "Ich öffne die Knoten.", "_client": {"knoten": True}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "knoten")
+
+
+@_tool("knoten_strom", "Jarvis-Knoten neu starten oder herunterfahren. aktion: 'neustart' oder 'herunterfahren'",
+       {"knoten": _KN_ARG, "aktion": ("text", False, "neustart|herunterfahren")}, "normal", group=_KNG)
+async def _t_knoten_strom(a, ctx):
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_strom", {"aktion": a.get("aktion") or "neustart"}, 30)
+    return {"meldung": f"{x['name']}: {r.get('meldung', 'erledigt')}"}
+
+
+
+# ----- Fenster "Knoten" (Verwaltung) -----
+@app.get("/j/knoten")
+async def knoten_status():
+    return JSONResponse({"knoten": knoten_list(), "image": "https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz",
+                         "skript": "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/pi/install-knoten.sh"},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/knoten")
+async def knoten_action(request: Request):
+    """aktion: info | usb | wlan (unter, ssid, passwort) | bluetooth | gpio (pin, wert) | befehl (befehl) | strom (unter) | name (name) | vergessen"""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    a, kid = str(d.get("aktion") or ""), str(d.get("id") or "")
+    if not _KNOTEN_RE.match(kid):
+        return JSONResponse({"fehler": "Knoten fehlt"})
+    try:
+        if a == "name":
+            names = _kv_get("device_names", {}) or {}
+            n = str(d.get("name") or "").strip()[:40]
+            if n:
+                names[kid] = n
+            else:
+                names.pop(kid, None)
+            _kv_set("device_names", names)
+            return JSONResponse({"ok": True})
+        if a == "vergessen":
+            known = _kv_get("devices_known", {}) or {}
+            known.pop(kid, None)
+            _kv_set("devices_known", known)
+            _devices.pop(kid, None)
+            return JSONResponse({"ok": True})
+        acts = {"info": ("knoten_info", {}, 40), "usb": ("knoten_usb", {}, 60),
+                "wlan": ("knoten_wlan", {"aktion": d.get("unter") or "status", "ssid": d.get("ssid") or "", "passwort": d.get("passwort") or ""}, 90),
+                "bluetooth": ("knoten_bluetooth", {}, 60), "gpio": ("knoten_gpio", {"pin": d.get("pin"), "wert": d.get("wert")}, 30),
+                "befehl": ("knoten_befehl", {"befehl": d.get("befehl") or "", "timeout": 120}, 150),
+                "strom": ("knoten_strom", {"aktion": d.get("unter") or "neustart"}, 30)}
+        if a not in acts:
+            return JSONResponse({"fehler": "Unbekannte Aktion"})
+        action, args, t = acts[a]
+        x, r = await knoten_call(kid, action, args, t)
+        if a in ("info", "usb"):
+            await _kn_learn_result(x, a, r)
+        return JSONResponse({"ok": True, "daten": r})
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"fehler": str(exc)})
+
+
+async def _kn_learn_result(x: dict, what: str, r: dict) -> None:
+    if what == "info":
+        _kn_learn(x, "info", f"{r.get('modell')}, {r.get('system')}, IP {', '.join((r.get('ips') or {}).values())}")
+    else:
+        names = [" ".join(v for v in (d.get("hersteller"), d.get("name")) if v) or d.get("id", "") for d in r.get("usb") or []]
+        _kn_learn(x, "usb", "per USB angeschlossen: " + (", ".join(names) or "nichts"))
+
+
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)

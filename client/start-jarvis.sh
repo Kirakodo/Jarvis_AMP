@@ -3,6 +3,7 @@
 # Startet HUD-Dienst (Spracherkennung, Port 8765) und Stimme (Piper, Port 8766), falls sie nicht laufen,
 # und oeffnet das HUD als eigenes App-Fenster (Chromium/Chrome/Edge/Brave, sonst Standardbrowser).
 # Zweiter Aufruf: holt nur das vorhandene Fenster nach vorne bzw. oeffnet es neu.
+# JARVIS_HEADLESS=1 (Jarvis-Knoten ohne Bildschirm, z. B. Raspberry Pi): nur den HUD-Dienst starten, keine Stimme, kein Fenster.
 # Startet das HUD nicht (z. B. kaputtes Update), wird die letzte Sicherung aus hud/.backup zurueckgespielt.
 CFG="$HOME/.openjarvis"
 HUD="$CFG/hud"; TTS="$CFG/tts"; LOG="$CFG/launcher/launcher.log"
@@ -73,6 +74,9 @@ if ! up; then
     fi
   fi
 fi
+
+# Knoten ohne Bildschirm: fertig, sobald der HUD-Dienst laeuft
+if [ "${JARVIS_HEADLESS:-}" = 1 ]; then up; exit $?; fi
 
 # Stimme
 if [ -x "$TTS/.venv/bin/python" ] && ! curl -fs -o /dev/null --max-time 2 --noproxy '*' http://127.0.0.1:8766/health; then

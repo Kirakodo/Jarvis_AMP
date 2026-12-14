@@ -1,0 +1,26 @@
+# ===== Jarvis-Knoten einrichten =====
+# Diese Datei am PC öffnen (SD-Karte, Laufwerk "bootfs"), Werte hinter dem = eintragen, speichern,
+# Karte in den Raspberry Pi stecken, Strom an. Nach 2-3 Minuten meldet sich der Knoten in Jarvis.
+# Die Passwörter werden nach dem Übernehmen aus dieser Datei gelöscht.
+#
+# Lieber am Handy einrichten? Alles leer lassen: Ohne Netz macht der Pi nach etwa 2 Minuten das WLAN
+# "Jarvis-Setup" auf (Passwort: jarvis-setup). Damit verbinden und http://10.42.0.1 öffnen.
+# Mit LAN-Kabel: im Heimnetz http://jarvis-knoten.local öffnen.
+
+# Name, unter dem der Knoten in Jarvis erscheint
+NAME=Jarvis-Knoten
+
+# WLAN (leer lassen bei LAN-Kabel)
+WLAN_NAME=
+WLAN_PASSWORT=
+WLAN_LAND=DE
+
+# Jarvis-Server: Adresse aus der AMP-Konsole (Zeile "Jarvis ist bereit: https://...") und HUD-Passwort
+JARVIS_ADRESSE=
+JARVIS_PASSWORT=
+# Zertifikat-Fingerabdruck SHA-256 aus der AMP-Konsole (empfohlen; leer = beim ersten Mal übernehmen)
+FINGERABDRUCK=
+
+# Optional: Anmeldung per SSH (Benutzer jarvis) mit diesem Passwort
+SSH=nein
+PI_PASSWORT=
