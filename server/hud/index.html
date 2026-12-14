@@ -362,6 +362,16 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .msg .meta button:hover { color: var(--accent); }
   .msg p { margin: 0 0 6px; } .msg p:last-child { margin-bottom: 0; }
   .msg ul, .msg ol { margin: 4px 0 6px; padding-left: 20px; }
+  /* Listen überall gleich (Modul JLIST): je Punkt eigene Zeile, Abstand, Nummer als Marke, Stichwort vor ":" hervorgehoben */
+  .jl, .msg ul, .msg ol, .am-card ul, .am-card ol, .re-ul, .av-ul { margin: 6px 0 8px; padding: 0; list-style: none; line-height: 1.5; }
+  .jl > li, .msg ul > li, .msg ol > li, .am-card ul > li, .am-card ol > li, .re-ul > li, .av-ul > li { position: relative; padding: 0 0 0 26px; margin: 0 0 8px; overflow-wrap: anywhere; }
+  .jl > li:last-child, .msg ul > li:last-child, .msg ol > li:last-child, .am-card ul > li:last-child, .am-card ol > li:last-child, .re-ul > li:last-child, .av-ul > li:last-child { margin-bottom: 0; }
+  ul.jl > li::before, .msg ul > li::before, .am-card ul > li::before, ul.re-ul > li::before, ul.av-ul > li::before { content: ""; position: absolute; left: 8px; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px rgba(var(--acc-rgb), .6); }
+  .jl, .msg ol, .am-card ol, ol.re-ul, ol.av-ul { counter-reset: jl; }
+  ol.jl > li, .msg ol > li, .am-card ol > li, ol.re-ul > li, ol.av-ul > li { counter-increment: jl; }
+  ol.jl > li::before, .msg ol > li::before, .am-card ol > li::before, ol.re-ul > li::before, ol.av-ul > li::before { content: counter(jl); position: absolute; left: 0; top: .12em; min-width: 18px; height: 18px; padding: 0 3px; box-sizing: border-box; border-radius: 9px; border: 1px solid rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .12); color: var(--accent); font: 600 11px/16px var(--mono, monospace); text-align: center; }
+  .jl li > b.jl-k, .msg li > b.jl-k, .am-card li > b.jl-k { color: var(--hi); font-weight: 600; }
+  .jl-lead { margin: 0 0 6px; color: var(--muted); }
   .msg code { font: 12.5px var(--mono); background: rgba(0,0,0,.35); padding: 1px 4px; border-radius: 4px; }
   .msg pre { background: rgba(0,0,0,.4); padding: 8px; border-radius: 8px; overflow-x: auto; }
   .msg pre code { background: none; padding: 0; }
@@ -5938,14 +5948,33 @@ function animateLevel() {
 /* ================= Chat ================= */
 function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function cleanReply(s) { return s.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim(); }
+/* Modul JLIST: Aufzählungen im Fließtext ("… 1) A. 2) B. 3) C.") werden zu echten Listen, je Punkt eine Zeile.
+   Gilt für alles, was renderMarkdown/listHtml anzeigt (Chat, Fenster, Kacheln, Handy + PC). */
+function jlSplit(s) {
+  return s.split("\n").map(line => {
+    if (/^\s*(\d+[.)]|[-*•])\s/.test(line)) return line;
+    const re = /(^|[\s:;.])(\d{1,2})\)\s+/g; const hits = []; let m;
+    while ((m = re.exec(line))) hits.push({ i: m.index + m[1].length, n: +m[2], end: re.lastIndex });
+    let k = hits.findIndex(h => h.n === 1); if (k < 0) return line;
+    const seq = [hits[k]]; for (const h of hits.slice(k + 1)) if (h.n === seq[seq.length - 1].n + 1) seq.push(h);
+    if (seq.length < 2) return line;
+    const lead = line.slice(0, seq[0].i).trim();
+    const items = seq.map((h, j) => h.n + ". " + line.slice(h.end, j + 1 < seq.length ? seq[j + 1].i : line.length).trim());
+    return (lead ? lead + "\n" : "") + items.join("\n");
+  }).join("\n");
+}
+/* Stichwort vor ":" am Punkt-Anfang hervorheben ("Statisch arbeiten: …") */
+function jlKey(t) { const m = t.match(/^([^:<>]{2,40}?):\s+(.+)$/); return m && !/https?$/.test(m[1]) ? `<b class="jl-k">${m[1]}:</b> ${m[2]}` : t; }
+/* Text (auch mit Aufzählung im Fließtext) als schöne Liste: erste Zeile als Einleitung, dann Punkte */
+function listHtml(src) { return renderMarkdown(String(src || "")).replace(/^<p>([^<]*:)<\/p>(?=<[ou]l)/, '<p class="jl-lead">$1</p>'); }
 function renderMarkdown(src) {
   const blocks = []; let s = escapeHtml(src).replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => { blocks.push(c); return `\u0000${blocks.length - 1}\u0000`; });
   s = s.replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)"<]+)\)/g, '<a class="md-link" href="$2" target="_blank" rel="noopener">$1</a>');  // Links (z. B. Amazon-Warenkorb), nur https
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>").replace(/^#{1,6}\s*(.+)$/gm, "<b>$1</b>");
   const out = []; let list = null;
-  for (const line of s.split("\n")) {
+  for (const line of jlSplit(s).split("\n")) {
     const ul = line.match(/^\s*[-*•]\s+(.*)/), ol = line.match(/^\s*\d+[.)]\s+(.*)/);
-    if (ul || ol) { const t = ul ? "ul" : "ol"; if (!list || list.t !== t) { if (list) out.push(`</${list.t}>`); list = { t }; out.push(`<${t}>`); } out.push(`<li>${(ul || ol)[1]}</li>`); continue; }
+    if (ul || ol) { const t = ul ? "ul" : "ol"; if (!list || list.t !== t) { if (list) out.push(`</${list.t}>`); list = { t }; out.push(`<${t} class="jl">`); } out.push(`<li>${jlKey((ul || ol)[1])}</li>`); continue; }
     if (list) { out.push(`</${list.t}>`); list = null; }
     if (line.trim()) out.push(`<p>${line}</p>`);
   }
@@ -17911,7 +17940,7 @@ const RVW = (() => {
     B.innerHTML = `<div class="am-card"><h4>So funktioniert es</h4><div class="hint" style="line-height:1.55">
       RuView (Open Source, MIT, <a href="${E((S.d || {}).repo || "https://github.com/ruvnet/RuView")}" target="_blank" rel="noopener">github.com/ruvnet/RuView</a>) misst, wie Menschen die WLAN-Funkwellen im Raum stören.
       Daraus erkennt es Anwesenheit, Personenzahl, Bewegung und Stürze, durch Wände und im Dunkeln, ohne Kamera. Atmung und Puls gehen nach einer Kalibrierung mit genau einer Person im Raum.</div></div>
-      <div class="am-card"><h4>Was du für echte Werte brauchst</h4><ol class="hint" style="line-height:1.6;margin:0;padding-left:18px">
+      <div class="am-card"><h4>Was du für echte Werte brauchst</h4><ol class="hint jl">
         <li>1 bis 3 <b>ESP32-S3</b>-Boards (je ca. 9 €, z. B. ESP32-S3-DevKitC mit 8 MB Flash). Deine ThinkKira-Boards bleiben, wie sie sind.</li>
         <li>Board per USB an den PC, dann im Reiter <a href="#" data-act="rv-tab" data-tab="knoten">Boards</a> „Board erkennen“ und „Zum WLAN-Sensor machen“ (oder sagen: „Mach das Board zum WLAN-Sensor“). Jarvis spielt die passende Firmware auf, trägt dein WLAN ein und stellt den Server auf echte Knoten um.</li>
         <li>Nach ca. 30 Sekunden Lernzeit kommen echte Werte. Der Router muss 2,4-GHz-WLAN haben.</li></ol></div>
@@ -18567,7 +18596,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "daten", n: "Daten-La
   #dx-dlg .dx-leg i, #dx-dlg .dx-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
   #dx-dlg .dx-dash { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 8px; }
   #dx-dlg .dx-ans { margin: 10px 0 4px; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(var(--acc-rgb), .06); border-radius: 6px; font-size: 14px; line-height: 1.5; }
-  #dx-dlg .dx-ins { margin: 0; padding-left: 18px; line-height: 1.6; font-size: 13px; }
+  #dx-dlg .dx-ins { font-size: 13px; }
   #dx-dlg .dx-prof > div { display: flex; flex-direction: column; gap: 2px; } #dx-dlg .dx-prof .dx-k { align-self: flex-start; }
   #dx-dlg .dx-net-w { position: relative; border: 1px solid var(--line); border-radius: 10px; background: radial-gradient(circle at 50% 50%, rgba(var(--acc-rgb), .05), rgba(0,0,0,.35)); margin-top: 8px; }
   #dx-dlg #dx-net { display: block; width: 100%; touch-action: none; cursor: grab; }
@@ -18837,8 +18866,8 @@ const REL = (() => {
   function rMethode(B, b) {
     const M = (S.d || {}).methode || {}, ber = (b && b.bereich) || "";
     const NM = { allgemein: "Grundmethode", programm: "Programme und Apps", firmware: "Firmware (ESP32)", netzwerk: "Netzwerk-Protokolle", "3d": "3D-Objekte", geraet: "Geräte (Hardware)" };
-    B.innerHTML = `<div class="am-card"><h4>Regeln</h4><div>${E((S.d || {}).regeln || "")}</div></div>` + Object.entries(M).sort(([a], [c]) => (a === "allgemein" ? -2 : a === ber ? -1 : 0) - (c === "allgemein" ? -2 : c === ber ? -1 : 0))
-      .map(([k, st]) => `<div class="am-card"><h4>${E(NM[k] || k)}${k === ber ? " · passt zu dieser Datei" : ""}</h4><ol class="re-ul">${st.map(s => `<li>${E(s)}</li>`).join("")}</ol></div>`).join("");
+    B.innerHTML = `<div class="am-card"><h4>Regeln</h4>${listHtml((S.d || {}).regeln || "")}</div>` + Object.entries(M).sort(([a], [c]) => (a === "allgemein" ? -2 : a === ber ? -1 : 0) - (c === "allgemein" ? -2 : c === ber ? -1 : 0))
+      .map(([k, st]) => `<div class="am-card"><h4>${E(NM[k] || k)}${k === ber ? " · passt zu dieser Datei" : ""}</h4><ol class="jl">${st.map(s => `<li>${jlKey(E(s))}</li>`).join("")}</ol></div>`).join("");
   }
 
 
@@ -19009,7 +19038,6 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", 
   #re-dlg .dx-stack { display: flex; gap: 6px; flex-wrap: wrap; }
   #re-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); }
   #re-dlg .re-ent { display: flex; height: 26px; border-radius: 6px; overflow: hidden; } #re-dlg .re-ent i { flex: 1; min-width: 1px; }
-  #re-dlg .re-ul { margin: 0; padding-left: 20px; line-height: 1.5; } #re-dlg .re-ul li { margin: 3px 0; overflow-wrap: anywhere; }
   #re-dlg .re-list { max-height: 58vh; overflow: auto; }
   #re-dlg .re-s { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
   #re-dlg .re-s .t { flex: 1; min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
@@ -19081,7 +19109,7 @@ const AVA = (() => {
     if (S.tab === "personen") return personen(B, d);
     if (S.tab === "erstellen") return erstellen(B, d);
     if (S.tab === "ergebnisse") return ergebnisse(B, d);
-    B.innerHTML = `<div class="am-card"><h4>Regeln</h4><div>${E(d.regeln || "")}</div></div>
+    B.innerHTML = `<div class="am-card"><h4>Regeln</h4>${listHtml(d.regeln || "")}</div>
       <div class="am-card"><h4>Was nicht geht</h4><ul class="av-ul"><li>Personen ohne eigene Zustimmung, auch nicht aus den Kameras gelernte Gesichter.</li>
         <li>Nackte oder sexuelle Bilder, Gewalt, Straftaten, Ausweise, täuschend echte Nachrichten- oder Politik-Szenen.</li>
         <li>Texte mit Geld-, Konto- oder Passwort-Bitten in einer echten Stimme.</li></ul></div>
@@ -19340,7 +19368,6 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "avatar", n: "Avatar-
   #av-dlg .av-media img, #av-dlg .av-media video { display: block; width: 100%; } #av-dlg .av-media audio { width: 100%; margin-top: 22px; }
   #av-dlg .av-ki { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.72); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
   #av-dlg .av-txt { display: block; color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
-  #av-dlg .av-ul { margin: 0; padding-left: 20px; line-height: 1.5; }
   #av-dlg .av-log { font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--line); } #av-dlg .av-log small { color: var(--muted); }
   #av-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); }
   #av-dlg .small-btn.danger { color: var(--err, #f85149); }
