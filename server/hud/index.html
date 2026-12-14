@@ -2581,6 +2581,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label>Probealarm</label><span><button class="small-btn" data-act="alarm-test" data-level="gelb">Gelb</button> <button class="small-btn" data-act="alarm-test" data-level="orange">Orange</button> <button class="small-btn" data-act="alarm-test" data-level="rot">Rot</button> <button class="small-btn" data-act="alarm-test-clear">Aus</button></span></div>
     </section>
 
+    <section class="set-sec" data-scope="all" data-sec="zugang">
+    <h3>Zugang und HUD-Passwort</h3>
+    <div class="row"><label>HUD-Passwort anzeigen (z. B. um ein weiteres Gerät einzurichten). Vorher Bestätigung per Gerätesperre, Windows Hello oder Freigabe auf einem anderen Gerät. Die anderen Geräte bekommen eine Meldung.</label><button class="small-btn" data-act="hpw-open" data-toast="aus">Anzeigen …</button></div>
+    </section>
+
     <section class="set-sec" data-scope="all" data-sec="server">
     <h3>Server und Updates</h3>
     <div class="upd-box" id="srv-upd-box">Prüfe …</div>
@@ -12769,6 +12774,7 @@ const HUDCMD = {
       else if (a === "neu_laden") setTimeout(() => location.reload(), 2500);
       else if (a === "still") stopSpeaking();
       else if (a === "bg_meldung_aus") { try { JarvisApp.hideBgNote(); } catch {} }
+      else if (a === "passwort_zeigen") { if (typeof HPW !== "undefined") setTimeout(() => HPW.open(), 600); }
     } catch (e) { console.warn("[hud]", a, e); }
   },
 };
@@ -24286,6 +24292,120 @@ const HUB = (() => {
   .hub-pop button:hover { background: var(--accent-dim); color: var(--accent); }
   .hub-pop .i { width: 18px; height: 18px; }
 </style>
+
+<!-- ======= HUD-Passwort sicher anzeigen ======= -->
+<div class="dlg-bg" id="hpw-bg" hidden data-act="hpw-close"></div>
+<section class="dlg" id="hpw" hidden role="dialog" aria-label="HUD-Passwort" data-toast="aus">
+  <div class="drawer-head"><h2>HUD-Passwort</h2><button class="icon-btn" data-act="hpw-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body">
+    <p class="hpw-st" id="hpw-st">Bitte bestätigen …</p>
+    <div class="hpw-box" id="hpw-box" hidden>
+      <input type="password" id="hpw-val" readonly autocomplete="off" spellcheck="false" aria-label="HUD-Passwort">
+      <button class="small-btn" id="hpw-eye" data-toast="aus">Anzeigen</button>
+      <button class="small-btn" id="hpw-copy" data-toast="aus">Kopieren</button>
+    </div>
+    <p class="hint" id="hpw-hint" hidden>Wird nach 60 Sekunden automatisch ausgeblendet. Die anderen Geräte wurden benachrichtigt.</p>
+    <div class="hpw-acts" id="hpw-acts" hidden><button class="small-btn" id="hpw-alt" data-toast="aus">Stattdessen auf anderem Gerät freigeben</button></div>
+  </div>
+</section>
+<style id="tk-hpw">
+  #hpw { width: min(460px, 94vw); }
+  .hpw-st { margin: 10px 0 14px; color: var(--text); }
+  .hpw-box { display: flex; gap: 8px; align-items: center; }
+  .hpw-box input { flex: 1 1 auto; min-width: 0; font: 600 16px/1.3 ui-monospace, Consolas, monospace !important; letter-spacing: .04em; }
+  .hpw-acts { margin-top: 12px; }
+  body.mobile .hpw-box { flex-wrap: wrap; } body.mobile .hpw-box input { flex-basis: 100%; }
+</style>
+<script>
+/* ---- HUD-Passwort sicher anzeigen: erst bestätigen (App: Gerätesperre, PC: Windows Hello, sonst Freigabe auf anderem Gerät),
+   dann verdeckt zeigen, Anzeigen/Kopieren, nach 60 s wieder weg. Das Passwort steht nie im Chat, Log oder Speicher. ---- */
+const HPW = (() => {
+  const $h = id => document.getElementById(id);
+  let pw = "", hideT = 0, pollT = 0, run = 0, devCb = null;
+  const st = (t) => { $h("hpw-st").textContent = t; };
+  const app = () => !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 15 && JarvisApp.confirmDevice);
+  function wipe() {
+    pw = ""; clearTimeout(hideT); clearInterval(pollT); devCb = null;
+    const v = $h("hpw-val"); if (v) { v.value = ""; v.type = "password"; }
+    $h("hpw-box").hidden = true; $h("hpw-hint").hidden = true; $h("hpw-acts").hidden = true; $h("hpw-eye").textContent = "Anzeigen";
+    try { if (window.JarvisApp && JarvisApp.secureScreen) JarvisApp.secureScreen(false); } catch {}
+  }
+  function close() { run++; wipe(); $h("hpw").hidden = true; $h("hpw-bg").hidden = true; }
+  function show(p) {
+    pw = String(p || ""); if (!pw) return st("Kein Passwort erhalten.");
+    try { if (window.JarvisApp && JarvisApp.secureScreen) JarvisApp.secureScreen(true); } catch {}
+    $h("hpw-val").value = pw; $h("hpw-val").type = "password";
+    $h("hpw-box").hidden = false; $h("hpw-hint").hidden = false; $h("hpw-acts").hidden = true;
+    st("Bestätigt. Tippe auf Anzeigen oder Kopieren.");
+    clearTimeout(hideT); hideT = setTimeout(close, 60000);
+  }
+  async function j(u, body) {
+    const r = await fetch(u, { method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+                                body: body === undefined ? undefined : JSON.stringify(body) });
+    let d = {}; try { d = await r.json(); } catch {}
+    return d;
+  }
+  async function viaOther(my) {
+    $h("hpw-acts").hidden = true;
+    st("Sende Freigabe-Anfrage an deine anderen Geräte …");
+    const d = await j("/j/auth/pw/start", { art: "anderes" });
+    if (my !== run) return;
+    if (!d.ok) return st(d.fehler || "Anfrage ging nicht.");
+    st("Tippe auf einem anderen Gerät (Jarvis-App, Meldung „Passwort-Anfrage“) auf „Erlauben“. Wartet 2 Minuten …");
+    const end = Date.now() + (d.gueltig || 120) * 1000;
+    clearInterval(pollT);
+    pollT = setInterval(async () => {
+      if (my !== run) return clearInterval(pollT);
+      const s = await j("/j/auth/pw/state?id=" + encodeURIComponent(d.id));
+      if (my !== run) return;
+      if (s.state === "ok") { clearInterval(pollT); const r = await j("/j/auth/pw/reveal", { id: d.id }); if (my === run) r.ok ? show(r.pw) : st(r.fehler || "Ging nicht."); }
+      else if (s.state === "nein") { clearInterval(pollT); st("Auf dem anderen Gerät abgelehnt."); }
+      else if (s.state !== "wait" || Date.now() > end) { clearInterval(pollT); st("Abgelaufen. Bitte nochmal versuchen."); }
+    }, 2000);
+  }
+  async function open() {
+    const my = ++run; wipe();
+    $h("hpw").hidden = false; $h("hpw-bg").hidden = false;
+    if (app()) {
+      st("Bitte mit PIN, Muster oder Fingerabdruck bestätigen …");
+      const res = await new Promise(res => { devCb = res; try { JarvisApp.confirmDevice("HUD-Passwort anzeigen"); } catch { res("none"); } });
+      if (my !== run) return;
+      if (res === "nein") { st("Abgebrochen."); $h("hpw-acts").hidden = false; return; }
+      if (res === "ok") {
+        const d = await j("/j/auth/pw/start", { art: "geraet" });
+        if (my !== run) return;
+        if (d.ok) { const r = await j("/j/auth/pw/reveal", { id: d.id }); if (my === run) return r.ok ? show(r.pw) : st(r.fehler || "Ging nicht."); return; }
+        if (d.need !== "anderes") return st(d.fehler || "Ging nicht.");
+      }
+      return viaOther(my);   // keine Gerätesperre eingerichtet
+    }
+    st("Bitte mit Windows Hello (PIN, Gesicht oder Fingerabdruck) bestätigen …");
+    const d = await j("/local/hudpw", {});
+    if (my !== run) return;
+    if (d.ok) return show(d.pw);
+    if (d.need === "anderes") return viaOther(my);
+    st(d.fehler || "Ging nicht."); $h("hpw-acts").hidden = false;
+  }
+  document.addEventListener("click", e => {
+    const t = e.target.closest && e.target.closest("[data-act=hpw-open], [data-act=hpw-close]");
+    if (t) { e.preventDefault(); e.stopPropagation(); t.dataset.act === "hpw-open" ? open() : close(); }
+  }, true);
+  $h("hpw-eye").onclick = () => { const v = $h("hpw-val"); const on = v.type === "password"; v.type = on ? "text" : "password"; $h("hpw-eye").textContent = on ? "Verdecken" : "Anzeigen"; };
+  $h("hpw-copy").onclick = async () => {
+    if (!pw) return;
+    let ok = false;
+    try { await navigator.clipboard.writeText(pw); ok = true; } catch {
+      const v = $h("hpw-val"), ty = v.type; v.type = "text"; v.select(); try { ok = document.execCommand("copy"); } catch {} v.type = ty; v.blur();
+    }
+    toast(ok ? "Passwort kopiert" : "Kopieren ging nicht", ok ? "ok" : "err");
+    if (ok) { j("/j/auth/pw/copied", {}); setTimeout(() => { try { navigator.clipboard.writeText(""); } catch {} }, 60000); }
+  };
+  $h("hpw-alt").onclick = () => viaOther(run);
+  document.addEventListener("visibilitychange", () => { if (document.hidden && pw) close(); });
+  return { open, close, devResult: r => { if (devCb) { const f = devCb; devCb = null; f(r); } } };
+})();
+window.HPW = HPW;
+</script>
 </body>
 
 </html>

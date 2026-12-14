@@ -68,7 +68,7 @@ import org.json.JSONObject;
  * Benachrichtigungen und Vibration (über window.JarvisApp).
  */
 public class MainActivity extends Activity {
-    private static final int REQ_PERMS = 1, REQ_FILES = 2, REQ_NOTIFY = 3, REQ_CAM = 4;
+    private static final int REQ_PERMS = 1, REQ_FILES = 2, REQ_NOTIFY = 3, REQ_CAM = 4, REQ_LOCK = 5;
 
     private WebView web;
     private String base = "";
@@ -488,6 +488,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == REQ_LOCK) { lockResult(result == Activity.RESULT_OK ? "ok" : "nein"); return; }
         if (code != REQ_FILES || fileCb == null) return;
         Uri[] out = null;
         if (result == RESULT_OK && data != null) {
@@ -806,8 +807,27 @@ public class MainActivity extends Activity {
      * Das HUD prüft mit `window.JarvisApp`, ob es in der App läuft, und nutzt nur, was da ist.
      * Neue Fähigkeiten hier nur selten nötig, weil die Logik im HUD bleibt.
      */
+    /** Geräte-Sperre (PIN/Muster/Fingerabdruck) abfragen, z. B. bevor das HUD-Passwort gezeigt wird. Ergebnis an HPW.devResult(). */
+    private void confirmDevice(String title) {
+        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km == null || !km.isDeviceSecure()) { lockResult("none"); return; }
+        Intent i = km.createConfirmDeviceCredentialIntent(title, "Zum Fortfahren entsperren");
+        if (i == null) { lockResult("none"); return; }
+        try { startActivityForResult(i, REQ_LOCK); } catch (Exception e) { lockResult("none"); }
+    }
+
+    private void lockResult(String r) {
+        web.evaluateJavascript("window.HPW&&HPW.devResult(" + JSONObject.quote(r) + ")", null);
+    }
+
     final class Bridge {
-        @JavascriptInterface public int api() { return 14; }
+        @JavascriptInterface public int api() { return 15; }
+        /** api 15: Geräte-Sperre abfragen. Antwort kommt als HPW.devResult("ok"|"nein"|"none"). */
+        @JavascriptInterface public void confirmDevice(String title) { ui.post(() -> MainActivity.this.confirmDevice(title)); }
+        /** api 15: keine Bildschirmfotos/Vorschau in "Zuletzt verwendet", solange etwas Geheimes sichtbar ist. */
+        @JavascriptInterface public void secureScreen(boolean on) {
+            ui.post(() -> { if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE); });
+        }
         /** api 14: Text (z. B. Unterhaltung) in Downloads speichern und Teilen-Menü öffnen. Gibt Fehlertext oder "" zurück. */
         @JavascriptInterface public String exportText(String name, String text) { return MainActivity.this.exportText(name, text); }
         /** api 13: Android-Schalter der Dauer-Meldung „Jarvis ist verbunden“ öffnen (zum Ausblenden). */

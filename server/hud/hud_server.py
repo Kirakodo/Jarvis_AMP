@@ -469,6 +469,7 @@ async def require_password(request: Request, call_next):
             return _login_page()  # Browser/Handy: eigene Anmeldeseite statt grauem Passwort-Fenster
         return Response("Login noetig", status_code=401, headers={"WWW-Authenticate": 'Basic realm="Jarvis"'})
     _fails.pop(ip, None)
+    request.state.jauth = "basic" if basic else "cookie"  # fuer /j/auth/pw: Wer per Passwort kam, kennt es schon
     dev = request.headers.get("x-jarvis-device", "")
     m = path.startswith("/prefs/") and path[7:]
     dev = dev or (m if m else "")
@@ -60407,6 +60408,222 @@ for _tn, _tt in TOOLS.items():
         _tt["group"] = _TB_NAME[_tbb]
     elif not _tbb and _tt.get("group") == "Jarvis" and _tn.startswith(("gedaechtnis", "merken", "verlauf_", "dokument", "onedrive")):
         _tt["group"] = "Gedächtnis & Dokumente"
+
+
+
+# =====================================================================
+# HUD-Passwort auf einem angemeldeten Geraet anzeigen (z. B. um ein weiteres Geraet einzurichten).
+# Nur angemeldete, nicht gesperrte Geraete. Vorher Bestaetigung:
+#   art "geraet": Geraete-Sperre in der App (PIN/Fingerabdruck) oder Windows Hello am PC (/local/hudpw).
+#                 Der Server erlaubt das nur fuer die Jarvis-App und fuer Zugaenge per Passwort (PC-Client).
+#   art "anderes": Freigabe-Knopf in einer Push-Meldung auf einem ANDEREN Geraet (fuer normale Browser).
+# Das Passwort steht nie in Logs, Chat, Gedaechtnis oder KI-Anfragen; nur die Antwort von /j/auth/pw/reveal traegt es.
+# Jede Anzeige: Eintrag im Ereignis-Protokoll + Push an die anderen Geraete.
+# =====================================================================
+_HPW: dict[str, dict] = {}
+_HPW_TTL = 120          # Sekunden fuer Bestaetigung + Abholen
+_HPW_MAX_H = 5          # Versuche je Geraet und Stunde
+_hpw_hist: dict[str, list[float]] = {}
+
+
+def _hpw_devname(dev: str) -> str:
+    names = _kv_get("device_names", {}) or {}
+    live = _devices.get(dev) or {}
+    return str(names.get(dev) or live.get("name") or dev)[:60]
+
+
+def _hpw_clean() -> None:
+    now = time.time()
+    for k in [k for k, v in _HPW.items() if now - v["t"] > _HPW_TTL * 3]:
+        _HPW.pop(k, None)
+
+
+def _hpw_log(kind: str, data: dict) -> None:
+    try:
+        emit("hud_passwort", {"art": kind, **data})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[hudpw] Protokoll: {exc}", flush=True)
+
+
+@app.post("/j/auth/pw/start")
+async def hpw_start(request: Request):
+    if not PASSWORD:
+        return JSONResponse({"ok": False, "fehler": "Auf diesem Server ist kein HUD-Passwort gesetzt."})
+    dev = _device_id(request)
+    if dev == "?":
+        return JSONResponse({"ok": False, "fehler": "Unbekanntes Gerät."}, status_code=400)
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = {}
+    art = "anderes" if str(b.get("art") or "") == "anderes" else "geraet"
+    now = time.time()
+    hist = [t for t in _hpw_hist.get(dev, []) if now - t < 3600]
+    if len(hist) >= _HPW_MAX_H:
+        return JSONResponse({"ok": False, "fehler": "Zu viele Versuche. Bitte in einer Stunde nochmal."}, status_code=429)
+    hist.append(now)
+    _hpw_hist[dev] = hist
+    is_app = "JarvisApp/" in request.headers.get("user-agent", "")
+    if art == "geraet" and not (is_app or getattr(request.state, "jauth", "") == "basic"):
+        return JSONResponse({"ok": False, "fehler": "Dieses Gerät kann sich nicht selbst bestätigen. Bitte Freigabe auf einem anderen Gerät.",
+                             "need": "anderes"})
+    _hpw_clean()
+    import secrets as _sec
+    cid = _sec.token_urlsafe(18)
+    name, ip = _hpw_devname(dev), _client_ip(request)
+    c = {"dev": dev, "ip": ip, "t": now, "art": art, "state": "ok" if art == "geraet" else "wait", "push": 0}
+    _HPW[cid] = c
+    event(f"HUD-Passwort angefragt von {name} ({ip}), Bestätigung: {'Gerätesperre' if art == 'geraet' else 'anderes Gerät'}")
+    if art == "anderes":
+        ok, info = await push(f"{name} ({ip}) möchte das HUD-Passwort anzeigen. Nur erlauben, wenn du das selbst bist.",
+                              "Jarvis: Passwort-Anfrage", "orange", force=True, kind="system",
+                              actions=[{"l": "Erlauben", "tool": "hud_passwort_freigabe", "args": {"id": cid, "ok": "ja"}},
+                                       {"l": "Ablehnen", "tool": "hud_passwort_freigabe", "args": {"id": cid, "ok": "nein"}}])
+        it = next((x for x in reversed(_push_state.get("q") or []) if any((y.get("args") or {}).get("id") == cid
+                                                                          for y in x.get("actions") or [])), None)
+        c["push"] = int((it or {}).get("id") or 0)
+        ok = ok and bool(c["push"])
+        if not ok:
+            c["state"] = "nein"
+            return JSONResponse({"ok": False, "fehler": "Kein anderes Gerät für die Freigabe erreichbar (Jarvis-App mit Push nötig). " + info[:200]})
+    return JSONResponse({"ok": True, "id": cid, "art": art, "gueltig": _HPW_TTL}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/auth/pw/state")
+async def hpw_state(request: Request):
+    c = _HPW.get(request.query_params.get("id", ""))
+    if not c or c["dev"] != _device_id(request):
+        return JSONResponse({"state": "weg"})
+    if c["state"] == "wait" and time.time() - c["t"] > _HPW_TTL:
+        c["state"] = "abgelaufen"
+    return JSONResponse({"state": c["state"]}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/auth/pw/reveal")
+async def hpw_reveal(request: Request):
+    try:
+        cid = str((await request.json()).get("id") or "")
+    except Exception:  # noqa: BLE001
+        cid = ""
+    c = _HPW.get(cid)
+    dev = _device_id(request)
+    if not c or c["dev"] != dev or c["state"] != "ok" or time.time() - c["t"] > _HPW_TTL:
+        return JSONResponse({"ok": False, "fehler": "Nicht bestätigt oder abgelaufen. Bitte neu anfragen."}, status_code=403)
+    c["state"] = "benutzt"
+    name, ip = _hpw_devname(dev), _client_ip(request)
+    event(f"HUD-Passwort angezeigt auf {name} ({ip})")
+    _hpw_log("angezeigt", {"geraet": dev, "name": name, "ip": ip, "bestaetigung": c["art"]})
+    asyncio.create_task(push(f"Das HUD-Passwort wurde gerade auf {name} ({ip}) angezeigt. Warst du das nicht? "
+                             "Dann Gerät sperren und Passwort in AMP ändern.", "Jarvis: Passwort angezeigt", "orange",
+                             force=True, kind="system"))
+    return JSONResponse({"ok": True, "pw": PASSWORD}, headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"})
+
+
+@app.post("/j/auth/pw/copied")
+async def hpw_copied(request: Request):
+    dev = _device_id(request)
+    event(f"HUD-Passwort kopiert auf {_hpw_devname(dev)}")
+    _hpw_log("kopiert", {"geraet": dev})
+    return JSONResponse({"ok": True})
+
+
+@_tool("hud_passwort_freigabe", "Nur per Knopf in einer Push-Meldung: Anzeige des HUD-Passworts auf einem anderen Gerät erlauben oder ablehnen.",
+       {"id": ("text", True, "Anfrage"), "ok": ("text", True, "ja oder nein")}, "knopf", group="System")
+async def _t_hpw_freigabe(a, ctx):
+    c = _HPW.get(str(a.get("id") or ""))
+    if not ctx.get("push") or not c or int(ctx.get("push") or 0) != c.get("push"):
+        return {"fehler": "Diese Freigabe geht nur über den Knopf in der Meldung."}
+    if c["state"] != "wait" or time.time() - c["t"] > _HPW_TTL:
+        return {"fehler": "Die Anfrage ist abgelaufen oder schon beantwortet."}
+    if not ctx.get("dev") or ctx.get("dev") == c["dev"] or ctx.get("dev") not in _push_apps(86400):
+        return {"fehler": "Die Freigabe muss in der Jarvis-App auf einem anderen Gerät kommen."}
+    yes = str(a.get("ok") or "").lower() in ("ja", "1", "true", "ok")
+    c["state"] = "ok" if yes else "nein"
+    by = _hpw_devname(ctx.get("dev") or "?")
+    event(f"HUD-Passwort-Anfrage von {_hpw_devname(c['dev'])} {'erlaubt' if yes else 'abgelehnt'} von {by}")
+    _hpw_log("erlaubt" if yes else "abgelehnt", {"geraet": c["dev"], "von": ctx.get("dev") or "?"})
+    return {"ergebnis": "Erlaubt. Das Passwort kann jetzt 2 Minuten lang angezeigt werden." if yes else "Abgelehnt."}
+
+
+RISK_DEFAULT.setdefault("knopf", "aus")  # nie fuer die KI: nur der Knopf in der Meldung ruft es auf
+
+
+# PC: Windows Hello / Windows-PIN abfragen, dann beim Server holen. Laeuft nur im PC-HUD (127.0.0.1).
+_HELLO_PS = r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$m=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]
+function W($op,[Type]$t){$k=$m.MakeGenericMethod($t).Invoke($null,@($op));$k.Wait(-1)|Out-Null;$k.Result}
+$V=[Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]
+$a=W ($V::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])
+if("$a" -ne 'Available'){Write-Output "NA:$a";exit}
+$r=W ($V::RequestVerificationAsync('Jarvis: HUD-Passwort anzeigen')) ([Windows.Security.Credentials.UI.UserConsentVerificationResult])
+Write-Output "R:$r"
+"""
+
+
+def _hello_verify() -> str:
+    """'ok' | 'nein' | 'none' (kein Windows Hello eingerichtet / kein Windows)."""
+    if os.name != "nt":
+        return "none"
+    enc = base64.b64encode(_HELLO_PS.encode("utf-16-le")).decode("ascii")
+    try:
+        r = _subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
+                            capture_output=True, timeout=120, creationflags=0x08000000)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[hudpw] Windows Hello: {exc}", flush=True)
+        return "none"
+    out = r.stdout.decode("utf-8", "replace").strip().splitlines()
+    last = out[-1].strip() if out else ""
+    if last == "R:Verified":
+        return "ok"
+    if last.startswith("R:"):
+        return "nein"
+    return "none"
+
+
+@app.post("/local/hudpw")
+async def local_hudpw(request: Request):
+    if not IS_PC or not request.client or request.client.host != "127.0.0.1":
+        return JSONResponse({"ok": False, "need": "anderes"})
+    res = await asyncio.to_thread(_hello_verify)
+    if res == "none":
+        return JSONResponse({"ok": False, "need": "anderes", "fehler": "Windows Hello ist auf diesem PC nicht eingerichtet."})
+    if res != "ok":
+        return JSONResponse({"ok": False, "fehler": "Bestätigung abgebrochen."})
+    headers = {**_auth_headers(), "Content-Type": "application/json",
+               "X-Jarvis-Device": request.headers.get("x-jarvis-device", ""), "User-Agent": request.headers.get("user-agent", "")}
+    try:
+        async with httpx.AsyncClient(timeout=30.0, verify=_backend_verify()) as cl:
+            r = await cl.post(PREFS_UPSTREAM + "/j/auth/pw/start", json={"art": "geraet"}, headers=headers)
+            j = r.json()
+            if not j.get("ok"):
+                return JSONResponse(j, status_code=r.status_code)
+            r = await cl.post(PREFS_UPSTREAM + "/j/auth/pw/reveal", json={"id": j["id"]}, headers=headers)
+            return JSONResponse(r.json(), status_code=r.status_code, headers={"Cache-Control": "no-store"})
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "fehler": "Server nicht erreichbar."}, status_code=502)
+
+
+# GET-Seiten (state) vor die Weltblick-Auffangseite einsortieren (sonst 404)
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+# Per Sprache: „Zeig mir das HUD-Passwort“ -> das Geraet oeffnet das Fenster (das Passwort geht nie durch Chat oder KI)
+HUD_ACTIONS["passwort_zeigen"] = ("das Fenster zum sicheren Anzeigen des HUD-Passworts öffnen (mit Bestätigung; "
+                                  "nenne das Passwort selbst nie, du kennst es nicht)",
+                                  "Ich öffne das Passwort-Fenster. Bitte bestätige erst.")
+TOOLS["hud_bedienen"]["desc"] = ("Das HUD bzw. die Jarvis-App auf dem Gerät des Nutzers bedienen. aktion: "
+                                + ", ".join(f"{k} ({v[0]})" for k, v in HUD_ACTIONS.items())
+                                + ". Für Einstellungen (Farben, Kacheln, Leiste) das Werkzeug einstellung nehmen.")
+_HUD_RX.insert(0, ("passwort_zeigen", _re.compile(
+    _HUD_PRE + r"(?:(?:zeig\w*|sag\w*|nenn\w*|verrat\w*|gib\w*|lies\w*|les\w*|hol\w*)\s+(?:mir\s+)?(?:bitte\s+|mal\s+)*"
+    r"(?:das\s+|mein\s+|unser\s+|dein\s+)?(?:hud|jarvis|anmelde|login|server)?[-\s]?(?:passwort|kennwort)(?:\s+(?:an|aus|vor))?"
+    r"|(?:wie\s+(?:lautet|ist|war|heißt|heisst)\s+(?:das\s+|mein\s+)?(?:hud|jarvis|anmelde|login|server)?[-\s]?(?:passwort|kennwort))"
+    r"|(?:(?:das\s+|mein\s+)?(?:hud|jarvis|anmelde|login|server)?[-\s]?(?:passwort|kennwort)\s+(?:anzeigen|auslesen|zeigen|sehen|nennen)))"
+    r"(?:\s+bitte)?[\s.!?]*$", _re.I)))
 
 
 if __name__ == "__main__":
