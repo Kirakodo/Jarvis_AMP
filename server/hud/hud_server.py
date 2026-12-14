@@ -1348,6 +1348,30 @@ import sys as _sys
 import tarfile as _tarfile
 import subprocess as _subprocess
 
+# Windows: kein Unterprozess (ffmpeg, powershell, taskkill, Admin-Helfer, auch aus Bibliotheken) darf ein
+# Konsolenfenster aufmachen. Wer keine eigenen creationflags setzt, bekommt CREATE_NO_WINDOW. Programme mit
+# eigenem Fenster (Edge, Explorer) sind davon nicht betroffen, das Flag gilt nur fuer Konsolenprogramme.
+if os.name == "nt" and not getattr(_subprocess.Popen, "_jarvis_no_window", False):
+    _popen_init = _subprocess.Popen.__init__
+
+    def _popen_no_window(self, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+        if len(args) < 14 and not kwargs.get("creationflags"):  # 14. Positionsargument = creationflags
+            kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+        _popen_init(self, *args, **kwargs)
+
+    _subprocess.Popen.__init__ = _popen_no_window
+    _subprocess.Popen._jarvis_no_window = True
+
+    # Windows (Proactor-Loop): bricht ein Client die Verbindung hart ab (WinError 10054), meldet asyncio das als
+    # Traceback "_call_connection_lost", obwohl nichts kaputt ist (CPython-Eigenheit). Nur diesen Fall still schlucken.
+    @app.on_event("startup")
+    async def _win_quiet_resets() -> None:
+        def _handler(loop, context):  # noqa: ANN001
+            if isinstance(context.get("exception"), ConnectionResetError):
+                return
+            loop.default_exception_handler(context)
+        asyncio.get_running_loop().set_exception_handler(_handler)
+
 REPO = os.environ.get("JARVIS_REPO", "Kirakodo/Jarvis_AMP")
 REPO_BRANCH = os.environ.get("JARVIS_REPO_BRANCH", "") or "main"
 VERSION_FILE = Path(os.environ.get("JARVIS_VERSION_FILE", HERE / "VERSION"))
@@ -1419,6 +1443,7 @@ async def update_status(force: int = 0):
 _PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": "hud_server.py",
              "client/start-jarvis-remote.ps1": "../launcher/start-jarvis-remote.ps1", "client/jarvis.ico": "../launcher/jarvis.ico",
              "client/install-shortcuts.ps1": "../launcher/install-shortcuts.ps1",
+             "client/jarvis-launcher.cs": "../launcher/jarvis-launcher.cs",
              "client/install-jarvis.ps1": "../launcher/install-jarvis.ps1",
              "client/uninstall-jarvis.ps1": "../launcher/uninstall-jarvis.ps1",
              "client/install-jarvis.sh": "../launcher/install-jarvis.sh", "client/start-jarvis.sh": "../launcher/start-jarvis.sh",
@@ -1991,17 +2016,22 @@ def _startup_file() -> Path | None:
 
 
 def _make_launcher_shortcut(lnk: Path) -> None:
-    """Verknuepfung ohne sichtbares Fenster: conhost.exe --headless startet PowerShell ohne Konsole.
-    (Windows Terminal als Standardkonsole ignoriert -WindowStyle Hidden und 'minimiert'.)"""
-    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:JLNK_PATH);"
-          "$s.TargetPath=\"$env:SystemRoot\\System32\\conhost.exe\";"
-          "$s.Arguments='--headless \"'+$env:SystemRoot+'\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile "
-          "-WindowStyle Hidden -ExecutionPolicy Bypass -File \"'+$env:JLNK_SCRIPT+'\"';"
-          "$s.WorkingDirectory=$env:JLNK_DIR;$s.IconLocation=$env:JLNK_ICON;$s.WindowStyle=7;$s.Save()")
+    """Verknuepfung ohne sichtbares Fenster: launcher/jarvis.exe (Windows-Programm, startet den Starter mit
+    CREATE_NO_WINDOW), sonst conhost.exe --headless. (Windows Terminal ignoriert -WindowStyle Hidden.)"""
+    exe = (HERE.parent / "launcher" / "jarvis.exe").resolve()
+    if exe.is_file():
+        ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:JLNK_PATH);$s.TargetPath=$env:JLNK_EXE;$s.Arguments='';"
+              "$s.WorkingDirectory=$env:JLNK_DIR;$s.IconLocation=$env:JLNK_ICON;$s.Description='Jarvis HUD starten';$s.WindowStyle=1;$s.Save()")
+    else:
+        ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:JLNK_PATH);"
+              "$s.TargetPath=\"$env:SystemRoot\\System32\\conhost.exe\";"
+              "$s.Arguments='--headless \"'+$env:SystemRoot+'\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile "
+              "-WindowStyle Hidden -ExecutionPolicy Bypass -File \"'+$env:JLNK_SCRIPT+'\"';"
+              "$s.WorkingDirectory=$env:JLNK_DIR;$s.IconLocation=$env:JLNK_ICON;$s.WindowStyle=7;$s.Save()")
     launcher = (HERE.parent / "launcher" / "start-jarvis-remote.ps1").resolve()
     icon = (HERE.parent / "launcher" / "jarvis.ico").resolve()
     lnk.parent.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, JLNK_PATH=str(lnk), JLNK_SCRIPT=str(launcher), JLNK_DIR=str(launcher.parent),
+    env = dict(os.environ, JLNK_PATH=str(lnk), JLNK_SCRIPT=str(launcher), JLNK_EXE=str(exe), JLNK_DIR=str(launcher.parent),
                JLNK_ICON=str(icon) if icon.is_file() else os.path.expandvars(r"%SystemRoot%\System32\shell32.dll") + ",13")
     enc = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")  # keine Anfuehrungszeichen-Probleme auf der Kommandozeile
     r = _subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],

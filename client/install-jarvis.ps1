@@ -50,12 +50,13 @@ $total = 7
 function Write-Log($msg) { "$(Get-Date -Format s)  [install] $msg" | Out-File -FilePath $logFile -Append -Encoding utf8 }
 function Step($msg) { $script:step++; Write-Host ''; Write-Host "[$($script:step)/$total] $msg" -ForegroundColor Cyan; Write-Log $msg }
 function Info($msg) { Write-Host "      $msg" }
-function Fail($msg) {
-    Write-Host ''; Write-Host "FEHLER: $msg" -ForegroundColor Red
+function Fail($msg, [int]$code = 1) {
+    # jarvis-setup.exe liest die Zeile "FEHLER: ..." mit und zeigt sie im Installationsfenster
+    Write-Host ''; Write-Host "FEHLER: $($msg -replace "`n", ' ')" -ForegroundColor Red
     Write-Host "Protokoll: $logFile"
     Write-Log "FEHLER: $msg"
     if (-not $Unattended) { Read-Host 'Enter zum Schliessen' | Out-Null }
-    exit 1
+    exit $code
 }
 function Ask($prompt, $default = '') {
     if ($Unattended) { return $default }
@@ -163,7 +164,8 @@ if (-not $SkipServerCheck) {
         Info 'Der Server hat ein eigenes Zertifikat. Fingerabdruck:'
         Write-Host "      $seen" -ForegroundColor Yellow
         Info 'Vergleiche ihn mit der Zeile "Zertifikat-Fingerabdruck SHA-256" in der AMP-Konsole.'
-        if ($Unattended) { Fail 'Fingerabdruck nicht bestaetigt (-Fingerprint angeben).' }
+        # jarvis-setup.exe zeigt den Fingerabdruck im eigenen Fenster zum Vergleichen und startet dann neu (Exitcode 3)
+        if ($Unattended) { Write-Host "##FINGERPRINT $seen"; Fail 'Fingerabdruck nicht bestaetigt (-Fingerprint angeben).' 3 }
         $ok = Ask 'Stimmt er ueberein? (j/n)' 'n'
         if ($ok -notmatch '^[jJyY]') { Fail 'Abgebrochen: Fingerabdruck nicht bestaetigt.' }
         $Fingerprint = $seen
@@ -259,6 +261,7 @@ $map = [ordered]@{
     'client\install-jarvis.ps1'         = (Join-Path $launchDir 'install-jarvis.ps1')
     'client\uninstall-jarvis.ps1'       = (Join-Path $launchDir 'uninstall-jarvis.ps1')
     'client\jarvis.ico'                 = (Join-Path $launchDir 'jarvis.ico')
+    'client\jarvis-launcher.cs'         = (Join-Path $launchDir 'jarvis-launcher.cs')
 }
 # Laufendes HUD (Reparatur/Update) vorher beenden, sonst sind Dateien gesperrt
 Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
@@ -310,6 +313,7 @@ $sc = Join-Path $launchDir 'install-shortcuts.ps1'
 $scArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sc, '-StartMenu')
 if ($Autostart) { $scArgs += '-Autostart' }
 & powershell.exe @scArgs | ForEach-Object { Info $_ }
+if (-not (Test-Path (Join-Path $launchDir 'jarvis.exe'))) { Write-Log 'jarvis.exe nicht gebaut - Verknuepfung nutzt conhost --headless' }
 
 # ---------------------------------------------------------------- 7) Start
 Step 'Fertig'
@@ -322,9 +326,14 @@ Info 'Beim ersten Start fragt Edge nach dem Mikrofon - erlauben.'
 Info 'Updates kommen danach automatisch vom Server.'
 Info "Entfernen: Einstellungen > Apps > Jarvis, oder $launchDir\uninstall-jarvis.ps1"
 if (-not $NoStart) {
-    $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
-    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    Start-Process $conhost -ArgumentList "--headless `"$psExe`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $launchDir 'start-jarvis-remote.ps1')`""
+    # Ohne Konsolenfenster: jarvis.exe (Windows-Programm), sonst conhost --headless
+    $jexe = Join-Path $launchDir 'jarvis.exe'
+    if (Test-Path $jexe) { Start-Process $jexe -WorkingDirectory $launchDir }
+    else {
+        $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+        $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        Start-Process $conhost -ArgumentList "--headless `"$psExe`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $launchDir 'start-jarvis-remote.ps1')`""
+    }
     Info 'Jarvis startet ...'
 }
 if (-not $Unattended) { Start-Sleep 4 }

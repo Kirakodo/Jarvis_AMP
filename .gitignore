@@ -4,3 +4,4 @@
 remote.json
 .env
 __pycache__/
+client/installer/build/

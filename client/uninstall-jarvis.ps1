@@ -16,7 +16,7 @@ if (-not $Unattended) {
 $hudProfile = Join-Path $cfgDir 'hud\edge-profile'
 Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*$hudProfile*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'python.exe', 'powershell.exe' -and $_.CommandLine -like "*$cfgDir*" -and $_.ProcessId -ne $PID } |
+Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'python.exe', 'pythonw.exe', 'powershell.exe', 'jarvis.exe' -and $_.CommandLine -like "*$cfgDir*" -and $_.ProcessId -ne $PID } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep 2
 
@@ -26,7 +26,11 @@ $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath(
     Where-Object { $_ -and (Test-Path $_) }
 foreach ($d in $dirs) {
     foreach ($f in (Get-ChildItem -Path $d -Filter '*.lnk' -ErrorAction SilentlyContinue)) {
-        if ($sh.CreateShortcut($f.FullName).Arguments -like '*start-jarvis-remote.ps1*') { Remove-Item $f.FullName -Force; Write-Host "Entfernt: $($f.FullName)" }
+        $l = $sh.CreateShortcut($f.FullName)
+        # alt: powershell/conhost mit dem Starter, neu: launcher\jarvis.exe
+        if ($l.Arguments -like '*start-jarvis-remote.ps1*' -or $l.TargetPath -like '*\.openjarvis\launcher\jarvis.exe') {
+            Remove-Item $f.FullName -Force; Write-Host "Entfernt: $($f.FullName)"
+        }
     }
 }
 
