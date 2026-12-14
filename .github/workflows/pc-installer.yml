@@ -110,6 +110,47 @@ jobs:
           if ($r.url -ne 'https://127.0.0.1:9') { Write-Host 'remote.json falsch'; exit 1 }
           Write-Host 'Installation vollstaendig.'
 
+      - name: jarvis.exe (Windows-Programm, devsven.de) und Verknuepfungen darauf
+        shell: powershell
+        run: |
+          $exe = "$env:USERPROFILE\.openjarvis\launcher\jarvis.exe"
+          if (-not (Test-Path $exe)) { Get-Content "$env:USERPROFILE\.openjarvis\launcher\install.log" -Tail 30; Write-Host 'jarvis.exe fehlt'; exit 1 }
+          # PE-Kopf: Subsystem 2 = Windows-GUI (3 waere Konsole -> schwarzes Fenster)
+          $b = [IO.File]::ReadAllBytes($exe); $pe = [BitConverter]::ToInt32($b, 0x3C); $sub = [BitConverter]::ToUInt16($b, $pe + 0x5C)
+          if ($sub -ne 2) { Write-Host "jarvis.exe ist kein Windows-Programm (Subsystem $sub)"; exit 1 }
+          $vi = (Get-Item $exe).VersionInfo
+          if ($vi.CompanyName -ne 'devsven.de' -or $vi.ProductName -ne 'Jarvis') { Write-Host "Herstellerangaben falsch: $($vi.CompanyName) / $($vi.ProductName)"; exit 1 }
+          $sh = New-Object -ComObject WScript.Shell
+          foreach ($l in "$([Environment]::GetFolderPath('Desktop'))\Jarvis HUD.lnk", "$([Environment]::GetFolderPath('Startup'))\Jarvis HUD.lnk") {
+            $t = $sh.CreateShortcut($l).TargetPath
+            if ($t -ne $exe) { Write-Host "Verknuepfung zeigt auf $t statt jarvis.exe"; exit 1 }
+          }
+          Write-Host "jarvis.exe ok: Subsystem GUI, $($vi.CompanyName), $($vi.LegalCopyright)"
+
+      - name: jarvis.exe startet PowerShell ohne sichtbares Konsolenfenster
+        shell: powershell
+        run: |
+          # Probe-Ordner: jarvis.exe + ein Ersatz-Starter, der meldet, ob seine Konsole ein sichtbares Fenster hat
+          $t = Join-Path $env:RUNNER_TEMP 'jexe'; $null = New-Item -ItemType Directory -Force $t
+          Copy-Item "$env:USERPROFILE\.openjarvis\launcher\jarvis.exe" $t
+          $probe = @'
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);'
+          $h = [W.K]::GetConsoleWindow()
+          "$([W.K]::IsWindowVisible($h))" | Set-Content (Join-Path $PSScriptRoot 'sichtbar.txt')
+          '@
+          Set-Content (Join-Path $t 'start-jarvis-remote.ps1') $probe
+          Start-Process (Join-Path $t 'jarvis.exe') -Wait
+          for ($i = 0; $i -lt 30 -and -not (Test-Path "$t\sichtbar.txt"); $i++) { Start-Sleep 1 }
+          $v = (Get-Content "$t\sichtbar.txt" -ErrorAction SilentlyContinue)
+          Write-Host "jarvis.exe -> Konsolenfenster sichtbar: $v"
+          if ($v -ne 'False') { Write-Host 'Es ging ein Konsolenfenster auf (oder der Starter lief nicht).'; exit 1 }
+          # Gegenprobe: derselbe Starter direkt mit powershell.exe in neuer Konsole muss sichtbar sein
+          Remove-Item "$t\sichtbar.txt"
+          Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$t\start-jarvis-remote.ps1`"" -Wait
+          $g = (Get-Content "$t\sichtbar.txt" -ErrorAction SilentlyContinue)
+          Write-Host "Gegenprobe powershell.exe -> Konsolenfenster sichtbar: $g"
+          if ($g -ne 'True') { Write-Host '::warning::Gegenprobe zeigt kein Fenster - der Runner hat evtl. keinen sichtbaren Desktop' }
+
       - name: HUD startet mit dem installierten Python (PC-Betrieb)
         shell: powershell
         run: |
@@ -152,16 +193,80 @@ jobs:
           if (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Jarvis HUD.lnk") { Write-Host 'Verknuepfung nicht entfernt'; exit 1 }
           Write-Host 'Entfernen ok.'
 
-      - name: Installationsdatei bauen (Inno Setup)
+      - name: Installationsdatei bauen (Inno Setup, Jarvis-Look)
         shell: powershell
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
-          if (-not (Test-Path $iscc)) { Write-Host 'Inno Setup fehlt'; exit 1 }
-          $ver = "1.0.$env:GITHUB_RUN_NUMBER"
-          & $iscc "/DAppVersion=$ver" client\installer\jarvis-setup.iss
+          python -m pip install -q pillow
+          python client\installer\make_images.py
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Aktuelles Inno Setup (dunkles Design + eigene Hintergrundfarbe ab 6.7)
+          choco upgrade innosetup --no-progress -y | Out-Null
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue |
+            Sort-Object { $_.VersionInfo.FileVersionRaw } -Descending | Select-Object -First 1
+          if (-not $iscc) { Write-Host 'Inno Setup fehlt'; exit 1 }
+          Write-Host "Inno Setup: $($iscc.FullName) $($iscc.VersionInfo.ProductVersion)"
+          $ver = "1.0.$env:GITHUB_RUN_NUMBER"
+          & $iscc.FullName "/DAppVersion=$ver" client\installer\jarvis-setup.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $vi = (Get-Item dist\jarvis-setup.exe).VersionInfo
           Get-Item dist\jarvis-setup.exe | Format-List Name, Length
+          Write-Host "Hersteller: $($vi.CompanyName) | $($vi.LegalCopyright) | $($vi.FileDescription)"
+          if ($vi.CompanyName -ne 'devsven.de') { Write-Host 'Herstellerangaben fehlen'; exit 1 }
+
+      - name: Vorschau des Installationsfensters (Bildschirmfotos)
+        continue-on-error: true
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $out = Join-Path $env:RUNNER_TEMP 'vorschau'; $null = New-Item -ItemType Directory -Force $out
+          function Shot($name) {
+            $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
+            $bmp.Save((Join-Path $out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()
+          }
+          $p = Start-Process dist\jarvis-setup.exe -PassThru
+          Start-Sleep 8; Shot '1-willkommen'
+          $ws = New-Object -ComObject WScript.Shell
+          foreach ($n in '2-aufgaben', '3-verbindung') {
+            $null = $ws.AppActivate('Jarvis'); Start-Sleep 1
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Shot $n
+          }
+          Get-Process | Where-Object { $_.ProcessName -like 'jarvis-setup*' -or $_.Path -like "$env:TEMP\is-*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-ChildItem $out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-vorschau
+          path: ${{ runner.temp }}/vorschau
+          if-no-files-found: ignore
+
+      - name: Installationsdatei installiert unsichtbar (Fortschritt im Fenster), dann Entfernen
+        shell: powershell
+        run: |
+          $d = "$env:USERPROFILE\.openjarvis"
+          $null = New-Item -ItemType Directory -Force $d
+          [IO.File]::WriteAllText("$d\remote.json", '{"url":"https://127.0.0.1:9","password":"test-passwort-123"}')
+          $log = Join-Path $env:RUNNER_TEMP 'setup.log'
+          $p = Start-Process dist\jarvis-setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=""', `
+            '/SkipServerCheck=1', '/NoStart=1', "/Source=`"$PWD`"", "/LOG=`"$log`"" -Wait -PassThru
+          Write-Host "Setup Exitcode $($p.ExitCode)"
+          Select-String -Path $log -Pattern 'install-jarvis: ' | Select-Object -Last 12 | ForEach-Object { $_.Line }
+          if ($p.ExitCode -ne 0) { exit 1 }
+          if (-not (Select-String -Path $log -Pattern 'install-jarvis: \[7/7\]' -Quiet)) { Write-Host 'Fortschritt kam nicht im Setup an'; Get-Content $log -Tail 40; exit 1 }
+          foreach ($f in 'hud\hud_server.py', 'venv\Scripts\python.exe', 'launcher\jarvis.exe', 'launcher\unins000.exe') {
+            if (-not (Test-Path (Join-Path $d $f))) { Write-Host "fehlt: $f"; Get-Content "$d\launcher\install.log" -Tail 30; exit 1 }
+          }
+          $sh = New-Object -ComObject WScript.Shell
+          if ($sh.CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Jarvis HUD.lnk").TargetPath -ne "$d\launcher\jarvis.exe") { Write-Host 'Verknuepfung nicht auf jarvis.exe'; exit 1 }
+          $u = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -eq 'Jarvis' }
+          Write-Host "Apps & Features: $($u.DisplayName) | $($u.Publisher) | $($u.URLInfoAbout) | $($u.Contact)"
+          if ($u.Publisher -ne 'devsven.de') { Write-Host 'Hersteller fehlt in Apps & Features'; exit 1 }
+          $p = Start-Process "$d\launcher\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          for ($i = 0; $i -lt 30 -and (Test-Path "$d\hud"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$d\hud") { Write-Host 'nicht entfernt'; exit 1 }
+          Write-Host 'Setup unsichtbar installiert und wieder entfernt.'
 
       - uses: actions/upload-artifact@v4
         with:

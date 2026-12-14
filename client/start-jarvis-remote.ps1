@@ -7,11 +7,10 @@
 # Nur bei eigenem Zertifikat (ohne Domain) zusaetzlich "fingerprint": "<Zeile 'Zertifikat-Fingerabdruck'>",
 # dann wird das Server-Zertifikat beim ersten Start geprueft und als jarvis-server.pem festgepinnt.
 #
-# Verknuepfung ohne sichtbares Fenster (auch wenn Windows Terminal die Standardkonsole ist):
-#   Ziel:      %SystemRoot%\System32\conhost.exe
-#   Argumente: --headless "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden
-#              -ExecutionPolicy Bypass -File "%USERPROFILE%\.openjarvis\launcher\start-jarvis-remote.ps1"
-# Alte Verknuepfungen (powershell.exe direkt) stellt der Starter beim Start selbst darauf um.
+# Start ohne sichtbares Fenster: Verknuepfung "Jarvis HUD" -> %USERPROFILE%\.openjarvis\launcher\jarvis.exe
+# (startet dieses Skript mit CREATE_NO_WINDOW, siehe jarvis-launcher.cs). Fallback ohne jarvis.exe:
+#   conhost.exe --headless powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File <dieses Skript>
+# Alte Verknuepfungen stellt der Starter beim Start selbst um (install-shortcuts.ps1 -Migrate).
 #
 # Ausfallsicher: Startet das HUD nicht (z. B. nach einem kaputten Update), spielt der Starter die letzte
 # Sicherung aus hud\.backup zurueck und versucht es einmal neu. Klappt auch das nicht, zeigt das Fenster eine
@@ -62,39 +61,13 @@ function Place-Hud {
     else { Start-Sleep 4 }
 }
 
-# Alte Verknuepfungen (powershell.exe direkt -> sichtbares Terminal-Fenster unter Windows Terminal) auf
-# conhost.exe --headless umstellen. Alter Autostart "Jarvis HUD.cmd" wird zur Verknuepfung.
+# Verknuepfungen auf launcher\jarvis.exe umstellen (Windows-Programm ohne Konsolenfenster; wird bei Bedarf aus
+# jarvis-launcher.cs gebaut, z. B. nach einem Auto-Update). Alte Varianten (powershell.exe direkt, conhost --headless,
+# Autostart "Jarvis HUD.cmd") werden mit umgestellt. Laeuft im selben Prozess, startet kein weiteres Fenster.
 function Update-Shortcuts {
-    try {
-        $sh = New-Object -ComObject WScript.Shell
-        $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
-        $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $self = Join-Path $cfgDir 'launcher\start-jarvis-remote.ps1'
-        $args2 = "--headless `"$psExe`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$self`""
-        $icon = Join-Path $cfgDir 'launcher\jarvis.ico'
-        $startup = [Environment]::GetFolderPath('Startup')
-        $oldCmd = Join-Path $startup 'Jarvis HUD.cmd'
-        if (Test-Path $oldCmd) {
-            Remove-Item $oldCmd -Force
-            $l = $sh.CreateShortcut((Join-Path $startup 'Jarvis HUD.lnk'))
-            $l.TargetPath = $conhost; $l.Arguments = $args2; $l.WorkingDirectory = (Split-Path $self); $l.WindowStyle = 7
-            if (Test-Path $icon) { $l.IconLocation = $icon }
-            $l.Save()
-            Write-Log 'Autostart: Jarvis HUD.cmd durch Verknuepfung ohne Fenster ersetzt'
-        }
-        $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'),
-                  [Environment]::GetFolderPath('Programs'), $startup) | Where-Object { $_ -and (Test-Path $_) }
-        foreach ($d in $dirs) {
-            foreach ($f in (Get-ChildItem -Path $d -Filter '*.lnk' -ErrorAction SilentlyContinue)) {
-                $l = $sh.CreateShortcut($f.FullName)
-                if ($l.Arguments -like '*start-jarvis-remote.ps1*' -and $l.TargetPath -notlike '*conhost.exe') {
-                    $l.TargetPath = $conhost; $l.Arguments = $args2; $l.WindowStyle = 7
-                    $l.Save()
-                    Write-Log "Verknuepfung ohne Fenster umgestellt: $($f.Name)"
-                }
-            }
-        }
-    } catch { Write-Log "Verknuepfungen nicht umgestellt: $($_.Exception.Message)" }
+    $sc = Join-Path $cfgDir 'launcher\install-shortcuts.ps1'
+    if (-not (Test-Path $sc)) { return }
+    try { & $sc -Migrate | ForEach-Object { Write-Log "$_" } } catch { Write-Log "Verknuepfungen nicht umgestellt: $($_.Exception.Message)" }
 }
 
 # ---- HUD-Server starten, pruefen, notfalls Sicherung zurueckspielen ----
