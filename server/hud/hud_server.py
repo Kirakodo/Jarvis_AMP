@@ -1361,6 +1361,16 @@ if os.name == "nt" and not getattr(_subprocess.Popen, "_jarvis_no_window", False
     _subprocess.Popen.__init__ = _popen_no_window
     _subprocess.Popen._jarvis_no_window = True
 
+    # Windows (Proactor-Loop): bricht ein Client die Verbindung hart ab (WinError 10054), meldet asyncio das als
+    # Traceback "_call_connection_lost", obwohl nichts kaputt ist (CPython-Eigenheit). Nur diesen Fall still schlucken.
+    @app.on_event("startup")
+    async def _win_quiet_resets() -> None:
+        def _handler(loop, context):  # noqa: ANN001
+            if isinstance(context.get("exception"), ConnectionResetError):
+                return
+            loop.default_exception_handler(context)
+        asyncio.get_running_loop().set_exception_handler(_handler)
+
 REPO = os.environ.get("JARVIS_REPO", "Kirakodo/Jarvis_AMP")
 REPO_BRANCH = os.environ.get("JARVIS_REPO_BRANCH", "") or "main"
 VERSION_FILE = Path(os.environ.get("JARVIS_VERSION_FILE", HERE / "VERSION"))
