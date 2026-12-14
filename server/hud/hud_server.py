@@ -68092,7 +68092,7 @@ async def cy3_nl(text: str, dev: str):
         return r["urteil"] + (" " + " ".join(r["gruende"][:3]) if r["gruende"] else "")
     if _CY3_RUHE.search(t):
         return {"tool": ("cyber_beruhigen", {})}
-    if _CY3_BIO.search(t):
+    if _CY3_BIO.search(t) and not _re.search(r"wlan|ruview|raum[\s-]*sensor", t, _re.I):
         return cy_bio_say(await cy_bio())
     if _CY3_ZW.search(t):
         if _re.search(r"\b(zeig|öffne)\b", t, _re.I):
