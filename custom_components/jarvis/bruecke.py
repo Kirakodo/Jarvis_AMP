@@ -27,6 +27,8 @@ import aiohttp
 
 from homeassistant.core import HomeAssistant
 
+from . import systemwerte
+
 _LOGGER = logging.getLogger(__name__)
 
 # Meshtastic-Bluetooth (auch ThinkKira M5/SX/GAT)
@@ -267,6 +269,8 @@ class JarvisBridge:
         self._links: dict[str, _Link] = {}
         self._busy = 0.0
         self._last_nets = 0.0
+        self._last_stats = 0.0
+        self._version = ""
         self._lan: aiohttp.ClientSession | None = None
         self.online = False
         self.last_error = ""
@@ -292,6 +296,9 @@ class JarvisBridge:
                 if time.monotonic() - self._last_nets > 30:
                     self._last_nets = time.monotonic()
                     await self.client.post_json("/j/esp", {"aktion": "bruecke", "netze": self._nets(), "art": "ha"}, device=self.id)
+                if time.monotonic() - self._last_stats > 20:  # Werte von HA selbst (HA hat kein HUD, das sie meldet)
+                    self._last_stats = time.monotonic()
+                    await self._send_stats()
                 q = {"since": self._since, "mode": "ha", "art": "ha", "name": "Home Assistant"}
                 if self._started:
                     q["ab"] = 1  # ab dem ersten Abruf auch bei since=0 alle neuen Ereignisse (sonst nur die letzte Nummer)
@@ -315,6 +322,19 @@ class JarvisBridge:
                 continue
             # Während Aufträge laufen schnell nachfragen (Konfigurator im Fenster), sonst ruhiger
             await asyncio.sleep(0.3 if time.monotonic() - self._busy < 60 else 2.0)
+
+    async def _send_stats(self) -> None:
+        try:
+            if not self._version:
+                from homeassistant.loader import async_get_integration  # noqa: PLC0415
+
+                self._version = str((await async_get_integration(self.hass, "jarvis")).version or "")
+            st = await systemwerte.collect(self.hass, self._version)
+            await self.client.post_json("/j/device-stats", st, device=self.id, timeout=15)
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Jarvis-Brücke: Werte nicht gesendet (%s)", err)
 
     async def _handle(self, d: dict) -> None:
         action, args = str(d.get("action") or ""), d.get("args") or {}

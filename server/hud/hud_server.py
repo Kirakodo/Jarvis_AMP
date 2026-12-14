@@ -2830,7 +2830,7 @@ def _device_id(request: Request) -> str:
 def _devices_list() -> list[dict]:
     now = time.time()
     names = _kv_get("device_names", {}) or {}
-    return [{"id": k, "name": names.get(k) or v.get("name") or k, "wake": v.get("wake", False), "mode": v.get("mode", ""),
+    return [{"id": k, "name": _clean_dev_name(names.get(k)) or _clean_dev_name(v.get("name")) or _dev_fallback_name(k), "wake": v.get("wake", False), "mode": v.get("mode", ""),
              "ago": int(now - v["seen"])} for k, v in sorted(_devices.items()) if now - v["seen"] < 30]
 
 
@@ -2844,7 +2844,7 @@ def _known_touch(dev: str, force: bool = False, **extra) -> None:
     if not force and k.get("seen", 0) > time.time() - 60 and k.get("ip") == live.get("ip"):
         return  # hoechstens einmal pro Minute schreiben
     k.update({"seen": time.time(), "ip": live.get("ip", k.get("ip", "")), "ua": live.get("ua", k.get("ua", "")),
-              "name": live.get("name") or k.get("name", ""), "mode": live.get("mode") or k.get("mode", "")}, **extra)
+              "name": _clean_dev_name(live.get("name")) or _clean_dev_name(k.get("name")), "mode": live.get("mode") or k.get("mode", "")}, **extra)
     known[dev] = k
     _kv_set("devices_known", known)
 
@@ -2853,6 +2853,7 @@ def _known_touch(dev: str, force: bool = False, **extra) -> None:
 async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = "", art: str = "", ab: int = 0):
     dev = _device_id(request)
     old = _devices.get(dev) or {}
+    name = _clean_dev_name(name)
     _devices[dev] = {**old, "seen": time.time(), "wake": bool(wake), "name": name[:40], "mode": mode[:10], "art": art[:12],
                      "ip": _client_ip(request), "ua": request.headers.get("user-agent", "")[:200],
                      "since": old.get("since") or time.time()}
@@ -3016,9 +3017,25 @@ async def history_add(request: Request):
     return JSONResponse({"ok": True, "added": n})
 
 
+def _clean_dev_name(name) -> str:
+    """Leere Platzhalter wie "null"/"undefined" (z. B. aus JavaScript) nie als Gerätenamen zeigen."""
+    n = str(name or "").strip()
+    return "" if n.lower() in ("null", "undefined", "none", "nan", "?") else n
+
+
+def _dev_fallback_name(dev: str, mode: str = "", ua: str = "") -> str:
+    """Name für Geräte ohne eigenen Namen: Art statt roher ID."""
+    if dev == HA_ASSIST_DEV or dev.startswith("homeassistant"):
+        return "Home Assistant"
+    if _clean_dev_name(dev) == "":
+        return "Unbekanntes Gerät"
+    return dev
+
+
 def _dev_name(dev: str) -> str:
     names = _kv_get("device_names", {}) or {}
-    return names.get(dev) or (_devices.get(dev) or {}).get("name") or dev
+    return (_clean_dev_name(names.get(dev)) or _clean_dev_name((_devices.get(dev) or {}).get("name"))
+            or _clean_dev_name(((_kv_get("devices_known", {}) or {}).get(dev) or {}).get("name")) or _dev_fallback_name(dev))
 
 
 @app.get("/j/history/search")
@@ -3114,8 +3131,14 @@ async def devices_all():
         seen = max(k.get("seen", 0), live.get("seen", 0))
         online = now - live.get("seen", 0) < 30
         st, st_ts = (live.get("stats"), live.get("stats_ts")) if live.get("stats") else (k.get("stats"), k.get("stats_ts"))
-        out.append({"id": dev, "name": names.get(dev) or live.get("name") or k.get("name") or dev,
-                    "custom_name": names.get(dev, ""), "own_name": live.get("name") or k.get("name", ""),
+        if _is_ha_dev(dev) and (not st_ts or now - st_ts > 90):  # HA hat kein HUD: Werte direkt aus Home Assistant
+            hs = await _ha_sys_stats()
+            if hs:
+                st, st_ts = {**(st or {}), **hs}, _HA_SYS["t"]
+        own = _clean_dev_name(live.get("name")) or _clean_dev_name(k.get("name"))
+        out.append({"id": dev, "name": _clean_dev_name(names.get(dev)) or own or _dev_fallback_name(dev),
+                    "custom_name": _clean_dev_name(names.get(dev)), "own_name": own, "is_ha": _is_ha_dev(dev),
+                    "ha_error": _HA_SYS["error"] if _is_ha_dev(dev) else "",
                     "online": online, "seen": seen, "ago": int(now - seen) if seen else None,
                     "first": k.get("first"), "since": live.get("since") if online else None,
                     "ip": live.get("ip") or k.get("ip", ""), "ua": live.get("ua") or k.get("ua", ""),
@@ -3124,6 +3147,164 @@ async def devices_all():
                     "banned": dev in _mod()["banned"]})
     out.sort(key=lambda d: (not d["online"], -(d["seen"] or 0)))
     return JSONResponse({"devices": out}, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Home Assistant: Werte ohne HUD ----------------
+# HA kann kein HUD öffnen. Die Jarvis-Integration meldet ihre Werte selbst (/j/device-stats, app "ha");
+# fehlen sie (alte Integration), holt der Server sie über die HA-API: Version, Entitäten, Supervisor
+# (Host, CPU/RAM des Kerns, Speicher) und – falls eingerichtet – die Systemmonitor-Sensoren.
+_HA_SYS: dict = {"t": 0.0, "stats": {}, "error": "", "reg_t": 0.0, "sm": {}}
+_HA_SM_KEYS = {"processor_use": "cpu", "memory_use_percent": "ram_percent", "processor_temperature": "cpu_temp_c",
+               "load_15m": "load_15m", "last_boot": "last_boot", "memory_use": "ram_used_mib", "memory_free": "ram_free_mib"}
+
+
+def _is_ha_dev(dev: str) -> bool:
+    return dev == HA_ASSIST_DEV or dev.startswith("homeassistant")
+
+
+def _hsys_num(v):
+    try:
+        f = float(v)
+        return round(f, 1) if f == f else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def _ha_sv(endpoint: str) -> dict:
+    """Supervisor-API über den HA-WebSocket (nur HA OS / Supervised, sonst leer)."""
+    try:
+        r = await ha_ws({"type": "supervisor/api", "endpoint": endpoint, "method": "get"}, timeout=8)
+        return (r.get("data") if isinstance(r, dict) and isinstance(r.get("data"), dict) else r) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _ha_sys_from(cfg: dict, states: list[dict], sm: dict, host: dict, core: dict, osi: dict, info: dict) -> dict:
+    """Rohdaten aus HA in das Werte-Format des Geräte-Fensters bringen (wie PC/Handy)."""
+    st: dict = {"app": "ha", "quelle": "Home-Assistant-API"}
+    if cfg.get("version"):
+        st["app_version"] = st["ha_version"] = cfg["version"]
+    st["ha_name"] = cfg.get("location_name", "")
+    st["ha_zustand"] = {"RUNNING": "läuft", "STARTING": "startet", "STOPPING": "stoppt", "NOT_RUNNING": "gestoppt"}.get(cfg.get("state", ""), cfg.get("state", ""))
+    if cfg.get("components"):
+        st["integrationen"] = len({c.split(".")[0] for c in cfg["components"]})
+    if states:
+        st["entitaeten"] = len(states)
+        st["nicht_verfuegbar"] = sum(1 for x in states if x.get("state") == "unavailable")
+        st["updates"] = sum(1 for x in states if x.get("entity_id", "").startswith("update.") and x.get("state") == "on")
+    by_id = {x.get("entity_id"): x for x in states or []}
+    for eid, key in sm.items():  # Systemmonitor-Sensoren (ganzer Rechner)
+        v = (by_id.get(eid) or {}).get("state")
+        if key == "last_boot":
+            try:
+                st["uptime_s"] = int(time.time() - _dt.datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp())
+            except Exception:  # noqa: BLE001
+                pass
+        elif key.startswith("disk:"):
+            if _hsys_num(v) is not None and "disk_percent" not in st:
+                st["disk_percent"] = _hsys_num(v)
+        elif _hsys_num(v) is not None:
+            st[key] = _hsys_num(v)
+    if "ram_used_mib" in st and "ram_free_mib" in st:
+        tot = st["ram_used_mib"] + st["ram_free_mib"]
+        st["ram_total_gb"], st["ram_used_gb"] = round(tot / 1024, 1), round(st["ram_used_mib"] / 1024, 1)
+    st.pop("ram_used_mib", None); st.pop("ram_free_mib", None)
+    if host:
+        st["host"] = host.get("hostname") or ""
+        st["os"] = host.get("operating_system") or ""
+        if host.get("kernel"):
+            st["kernel"] = host["kernel"]
+        tot, used = _hsys_num(host.get("disk_total")), _hsys_num(host.get("disk_used"))
+        if tot and used is not None:
+            st["disk_total_gb"], st["disk_used_gb"] = tot, used
+            st.setdefault("disk_percent", round(used / tot * 100, 1))
+        bt = host.get("boot_timestamp")
+        if bt and "uptime_s" not in st:
+            st["uptime_s"] = int(time.time() - float(bt) / 1e6)
+    if core:
+        if _hsys_num(core.get("cpu_percent")) is not None:
+            st["ha_cpu"] = _hsys_num(core["cpu_percent"])
+            st.setdefault("cpu", st["ha_cpu"])
+        if _hsys_num(core.get("memory_percent")) is not None:
+            st["ha_ram_percent"] = _hsys_num(core["memory_percent"])
+            if core.get("memory_usage"):
+                st["ha_ram_mb"] = int(core["memory_usage"] / 1048576)
+    if osi.get("version"):
+        st["os_version"] = osi["version"]
+        if osi.get("update_available") and osi.get("version_latest"):
+            st["os_update"] = osi["version_latest"]
+    if osi.get("board"):
+        st["board"] = osi["board"]
+    if info:
+        st["arch"] = info.get("arch") or st.get("arch", "")
+        if info.get("supervisor"):
+            st["supervisor"] = info["supervisor"]
+        st["installation"] = "Home Assistant OS" if info.get("hassos") else "Supervised"
+    elif cfg:
+        st["installation"] = "Container/Core (ohne Supervisor)"
+    return {k: v for k, v in st.items() if v not in ("", None)}
+
+
+async def _ha_sys_stats(force: bool = False) -> dict:
+    """Werte von Home Assistant selbst (für Geräte-Fenster, Sprache). 30 s zwischengespeichert."""
+    if not _ha_ready():
+        _HA_SYS["error"] = "Home Assistant ist in Jarvis nicht eingerichtet"
+        return {}
+    if not force and time.time() - _HA_SYS["t"] < 30:
+        return _HA_SYS["stats"]
+    _HA_SYS["t"] = time.time()
+    try:
+        cfg = await ha_req("GET", "config", timeout=8) or {}
+    except Exception as exc:  # noqa: BLE001
+        _HA_SYS["error"] = f"Home Assistant nicht erreichbar: {exc}"[:200]
+        return _HA_SYS["stats"]
+    states = await ha_states()
+    if time.time() - _HA_SYS["reg_t"] > 600:  # Systemmonitor-Entitäten selten neu suchen
+        _HA_SYS["reg_t"] = time.time()
+        try:
+            reg = await ha_ws({"type": "config/entity_registry/list"}, timeout=10) or []
+            sm = {}
+            for e in reg:
+                if e.get("platform") != "systemmonitor" or e.get("disabled_by"):
+                    continue
+                tk = e.get("translation_key") or ""
+                if tk in _HA_SM_KEYS:
+                    sm[e["entity_id"]] = _HA_SM_KEYS[tk]
+                elif tk == "disk_use_percent":
+                    sm[e["entity_id"]] = "disk:" + e["entity_id"]
+            # Platte "/" hat meist die kürzeste ID -> zuerst (die erste Platte zählt)
+            _HA_SYS["sm"] = dict(sorted(sm.items(), key=lambda kv: (len(kv[0]), kv[0])))
+        except Exception:  # noqa: BLE001
+            pass
+    host, core, osi, info = await asyncio.gather(_ha_sv("/host/info"), _ha_sv("/core/stats"), _ha_sv("/os/info"), _ha_sv("/info"))
+    _HA_SYS["stats"] = _ha_sys_from(cfg, states, _HA_SYS["sm"], host, core, osi, info)
+    _HA_SYS["error"] = ""
+    return _HA_SYS["stats"]
+
+
+def _ha_sys_say(st: dict, name: str = "Home Assistant") -> str:
+    """Kurzer Satz für Sprache/Chat."""
+    if not st:
+        return f"Von {name} habe ich gerade keine Werte."
+    p = [f"{name}" + (f" {st['ha_version']}" if st.get("ha_version") else "") + (f" {st['ha_zustand']}" if st.get("ha_zustand") else "")]
+    if st.get("cpu") is not None:
+        p.append(f"CPU {round(st['cpu'])} %")
+    if st.get("ram_percent") is not None:
+        p.append(f"RAM {round(st['ram_percent'])} %")
+    elif st.get("ha_ram_mb"):
+        p.append(f"HA braucht {st['ha_ram_mb']} MB RAM")
+    if st.get("disk_percent") is not None:
+        p.append(f"Speicher {round(st['disk_percent'])} % belegt")
+    if st.get("cpu_temp_c") is not None:
+        p.append(f"{st['cpu_temp_c']} °C")
+    if st.get("uptime_s"):
+        d, h = divmod(int(st["uptime_s"]) // 3600, 24)
+        p.append(f"läuft seit {d} Tagen {h} Stunden" if d else f"läuft seit {h} Stunden")
+    if st.get("entitaeten"):
+        p.append(f"{st['entitaeten']} Entitäten" + (f", {st['nicht_verfuegbar']} nicht verfügbar" if st.get("nicht_verfuegbar") else ""))
+    if st.get("updates"):
+        p.append(f"{st['updates']} Updates offen")
+    return ", ".join(p) + "."
 
 
 @app.post("/j/devices/{dev}/{action}")
@@ -26774,8 +26955,10 @@ def nf_devices() -> list[dict]:
     for dev in set(known) | set(_devices):
         live, k = _devices.get(dev) or {}, known.get(dev) or {}
         seen = max(k.get("seen", 0), live.get("seen", 0))
-        out.append({"id": dev, "name": names.get(dev) or live.get("name") or k.get("name") or dev, "online": now - live.get("seen", 0) < 30,
-                    "seen": seen, "mode": live.get("mode") or k.get("mode", "")})
+        st, st_ts = (live.get("stats"), live.get("stats_ts")) if live.get("stats") else (k.get("stats"), k.get("stats_ts"))
+        out.append({"id": dev, "name": _clean_dev_name(names.get(dev)) or _clean_dev_name(live.get("name")) or _clean_dev_name(k.get("name")) or _dev_fallback_name(dev),
+                    "online": now - live.get("seen", 0) < 30, "seen": seen, "mode": live.get("mode") or k.get("mode", ""),
+                    "stats": st or {}, "stats_ts": st_ts or 0})
     out.sort(key=lambda d: (not d["online"], -(d["seen"] or 0)))
     return out
 
@@ -26785,6 +26968,60 @@ async def _t_geraete(a, ctx):
     ds = nf_devices()
     return {"online": [d["name"] + (" (PC)" if d["mode"] == "pc" else "") for d in ds if d["online"]],
             "offline": [f"{d['name']} (zuletzt {_nf_ago(d['seen'])})" for d in ds if not d["online"] and d["seen"]][:10]}
+
+
+def _dev_stats_say(d: dict) -> str:
+    s = d.get("stats") or {}
+    if not s:
+        return f"{d['name']} hat noch keine Werte gemeldet."
+    p = []
+    if s.get("cpu") is not None:
+        p.append(f"CPU {round(s['cpu'])} %")
+    if s.get("ram_percent") is not None:
+        p.append(f"RAM {round(s['ram_percent'])} %")
+    if s.get("disk_percent") is not None:
+        p.append(f"Speicher {round(s['disk_percent'])} % belegt")
+    if s.get("battery"):
+        p.append(f"Akku {s['battery'].get('percent')} %")
+    if s.get("uptime_s"):
+        p.append(f"läuft seit {int(s['uptime_s']) // 3600} Stunden")
+    ago = f" (Stand {_nf_ago(d['stats_ts'])})" if d.get("stats_ts") else ""
+    return f"{d['name']}: " + (", ".join(p) or "keine Messwerte") + ago + "."
+
+
+@_tool("geraet_werte", "Werte eines mit Jarvis verbundenen Geräts (CPU, RAM, Speicher, Akku, Version, Laufzeit). "
+       "Für Home Assistant direkt aus HA (auch ohne HUD). Ohne geraet = Home Assistant, wenn danach gefragt, sonst dieses Gerät",
+       {"geraet": ("text", False, "Name, z. B. Home Assistant")}, "lesen")
+async def _t_geraet_werte(a, ctx):
+    q = (a.get("geraet") or "").strip()
+    ds = nf_devices()
+    if not q or _re.search(r"home\s*assistant|\bha\b|hassio", q, _re.I):
+        d = next((x for x in ds if _is_ha_dev(x["id"])), None) if q else next((x for x in ds if x["id"] == ctx.get("dev")), None)
+        if q or not d:
+            st = {**((d or {}).get("stats") or {})}
+            if not st or time.time() - ((d or {}).get("stats_ts") or 0) > 90:
+                st = {**st, **await _ha_sys_stats(force=True)}
+            return _ha_werte_antwort(st, (d or {}).get("name") or "Home Assistant", (d or {}).get("stats_ts") or 0)
+    else:
+        d = _nf_pick(q, ds)
+        if not d:
+            return {"fehler": f"Ein Gerät „{q}“ kenne ich nicht."}
+    if _is_ha_dev(d["id"]):
+        st = {**(d.get("stats") or {})}
+        if not st or time.time() - (d.get("stats_ts") or 0) > 90:
+            st = {**st, **await _ha_sys_stats(force=True)}
+        return _ha_werte_antwort(st, d["name"], d.get("stats_ts") or 0)
+    return {"text": _dev_stats_say(d), "werte": d.get("stats") or {}}
+
+
+def _ha_werte_antwort(st: dict, name: str, ts: float) -> dict:
+    fresh = not _HA_SYS["error"] or time.time() - ts < 90
+    if not st:
+        return {"fehler": _HA_SYS["error"] or "Von Home Assistant kommen keine Werte."}
+    txt = _ha_sys_say(st, name)
+    if not fresh:
+        txt += f" Achtung: {_HA_SYS['error']}, die Werte sind von {_nf_ago(ts) if ts else 'früher'}."
+    return {"text": txt, "werte": st}
 
 
 @_tool("geraet_umbenennen", "Ein Gerät umbenennen; ohne geraet = dieses Gerät", {"name": ("text", True, "neuer Name"), "geraet": ("text", False, "bisheriger Name")}, "normal")
@@ -26894,6 +27131,11 @@ _NF_HIST = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:wann haben wir|wann hab(?:e)? i
 _NF_DOCS = _re.compile(r"\bwelche (dokumente|dateien) (hast du|habe ich|kennst du)\b|\bmeine (neuesten |letzten )?(dokumente|dateien)\b", _re.I)
 _NF_LOG = _re.compile(r"\bwas hast du (heute |zuletzt |eben )?(ausgeführt|gemacht|erledigt)\b|\bwerkzeug-?protokoll\b", _re.I)
 _NF_DEV = _re.compile(r"\bwelche geräte\b|\bgeräte (online|verbunden)\b", _re.I)
+# "Wie ist die Auslastung von Home Assistant?", "Werte von HA", "Welche Version hat Home Assistant?", "HA Systemstatus"
+_NF_HA_SYS = _re.compile(r"\b(auslastung|cpu|prozessor|ram|arbeitsspeicher|speicherplatz|festplatte|systemstatus|system-?werte|"
+                         r"version|laufzeit|uptime)\b[^.?!]{0,25}\b(von|vom|bei|hat|in)\s+(home\s*assistant|ha|hassio)\s*[?.!]*$"
+                         r"|^\W*(werte|status|systemstatus|systemwerte|auslastung|version)\s+(von|vom)\s+(home\s*assistant|ha)\s*[?.!]*$"
+                         r"|\b(wie (geht es|läuft)|was macht)\s+(home\s*assistant|ha)\b", _re.I)
 _NF_DEV_NAME = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:nenne|benenne)\s+(?:dieses|das)\s+gerät\s+(?:in\s+)?[„\"']?(.+?)[“\"']?(?:\s+um)?[\s.!]*$", _re.I)
 _NF_ALARM = _re.compile(r"\b(welche alarme|gibt es (einen )?alarm|alarme? (quittieren|bestätigen|ausschalten|aus)|quittier\w* (den |die |alle )?alarme?|probealarm)\b", _re.I)
 _NF_OD = _re.compile(r"\bonedrive\b.*\b(abgleichen|synchronisieren|abgleich|sync|aktualisieren|verbunden|stand)\b|\b(gleich\w*|synchronisier\w*)\b.*\bonedrive\b", _re.I)
@@ -26987,6 +27229,9 @@ async def _nf_intent(text: str, low: str, dev: str) -> dict | None:
     if _NF_LOG.search(low):
         rows = _q("SELECT ts, tool, decision FROM tool_log ORDER BY id DESC LIMIT 6")
         return say(("Zuletzt: " + "; ".join(f"{_nf_ago(r['ts'])} {r['tool']} ({r['decision']})" for r in rows) + ".") if rows else "Ich habe noch nichts ausgeführt.")
+    if _NF_HA_SYS.search(low):
+        r = await _t_geraet_werte({"geraet": "Home Assistant"}, {"dev": dev})
+        return say(r.get("fehler") or r["text"])
     if _NF_DEV.search(low):
         ds = nf_devices()
         on = [d["name"] for d in ds if d["online"]]
