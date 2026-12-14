@@ -41518,11 +41518,25 @@ async def _ph_scan(phone: str, args: dict) -> dict:
     want = [str(n) for n in (args.get("netze") or [])]
     if want:
         nets = [n for n in want if any(_ipaddress.ip_network(n, strict=False).overlaps(_ipaddress.ip_network(m)) for m in nets)] or nets
-    k = await _ph(phone, "lan_knock", {"netze": nets, "ports": [80, 4403, 6053], "timeout_ms": 350}, 120)
+    # ESPs schlafen im Hotspot oft (Modem-Sleep): längere Wartezeit, zweiter Durchlauf, dazu Nachbarliste + mDNS (neue App)
+    k = await _ph(phone, "lan_knock", {"netze": nets, "ports": [80, 4403, 6053, 443], "timeout_ms": 900, "zweiter_lauf": True, "mdns": True}, 140)
     offen = k.get("offen") or {}
+    if isinstance(k.get("netze"), list) and k["netze"]:  # aktuelle Netze gleich mitgeliefert
+        _esp_phone_set(phone, k["netze"])
     own = {n["ip"] for n in _esp_phones.get(phone, {}).get("netze", [])}
-    ips = sorted((ip for ip in offen if ip not in own), key=lambda s: tuple(int(p) for p in s.split(".")))[:64]
-    found = await _ph_probe_many(phone, ips)
+    md = k.get("mdns") if isinstance(k.get("mdns"), dict) else {}
+    hints: dict[str, dict] = {}
+    for ip, sv in md.items():
+        sv = [str(s) for s in (sv or [])]
+        svc = next((s for s in sv if "meshtastic" in s), None) or next((s for s in sv if "esphome" in s or "wled" in s or "arduino" in s), None)
+        hints[ip] = {"service": svc} if svc else {"esp": True}
+    for ip, ps in offen.items():
+        if 4403 in (ps or []):
+            hints.setdefault(ip, {"service": "_meshtastic._tcp.local."})
+    cand = set(offen) | set(md) | {str(x) for x in (k.get("lebt") or [])} | set((k.get("arp") or {}) if isinstance(k.get("arp"), dict) else [])
+    ips = sorted((ip for ip in cand if ip not in own and _ipaddress.ip_address(ip).is_private),
+                 key=lambda s: tuple(int(p) for p in s.split(".")))[:64]
+    found = await _ph_probe_many(phone, ips, hints)
     for r in found:
         if 4403 in (offen.get(r["adresse"]) or []) and r["typ"] in ("esp", "meshtastic"):
             r["typ"] = "meshtastic"
@@ -41532,7 +41546,10 @@ async def _ph_scan(phone: str, args: dict) -> dict:
             _tk_apply_info(r, await _ph_tk_cmd(phone, r["adresse"], ["info"], 4))
         except Exception:  # noqa: BLE001
             pass
-    return {"geraete": found, "netze": nets, "ms": int((time.time() - t0) * 1000), "geprueft": k.get("geprueft", 0), "ueber": "Handy"}
+    names = {n["netz"]: n.get("name") or "" for n in _esp_phones.get(phone, {}).get("netze", [])}
+    detail = {"netze_info": [f"{names[n]}: {n}" if names.get(n) else n for n in nets], "antworten": len(cand - own),
+              "quellen": k.get("quellen") or {}}
+    return {"geraete": found, "netze": nets, "ms": int((time.time() - t0) * 1000), "geprueft": k.get("geprueft", 0), "ueber": "Handy", **detail}
 
 
 def _ph_job_start(titel: str, coro) -> dict:
@@ -41639,6 +41656,10 @@ def _esp_merge_scans(rs: list[dict]) -> dict:
         out["netze"] += [n for n in r.get("netze") or [] if n not in out["netze"]]
         out["ms"] = max(out["ms"], r.get("ms") or 0)
         out["geprueft"] += r.get("geprueft") or 0
+        out["netze_info"] = out.get("netze_info", []) + [n for n in (r.get("netze_info") or r.get("netze") or []) if n not in out.get("netze_info", [])]
+        if r.get("ueber") == "Handy":
+            out["handy_antworten"] = out.get("handy_antworten", 0) + int(r.get("antworten") or 0)
+            out["handy_neu"] = out.get("handy_neu", True) and bool(r.get("quellen"))
     return out
 
 
@@ -42027,8 +42048,15 @@ async def esp_scan(dev: str, netze: list | None = None) -> dict:
     _esp_learn()
     names = ", ".join(f"{x['name']} ({TK_MODELS[x['modell']]['name'] if x.get('modell') else ESP_TYPES.get(x['typ'], 'ESP')})" for x in found[:15])
     wo = "Im Netz" if r.get("handy") and r.get("pc") else "Im Handy-Netz" if r.get("handy") else "Im Heimnetz"
-    msg = (f"{wo} ({', '.join(r.get('netze') or []) or '?'}) gefunden: {len(found)} Gerät(e)" + (f", davon {len(neu)} neu" if neu else "")
+    msg = (f"{wo} ({', '.join(r.get('netze_info') or r.get('netze') or []) or '?'}) gefunden: {len(found)} Gerät(e)" + (f", davon {len(neu)} neu" if neu else "")
            + (f": {names}." if found else ". Keine ESP-Geräte im WLAN entdeckt."))
+    if r.get("handy") and not found:
+        if not r.get("handy_neu"):
+            msg += " Tipp: Jarvis-App aktualisieren, die neue Version sucht im Hotspot gründlicher."
+        elif r.get("handy_antworten"):
+            msg += f" Im Handy-Netz antworten {r['handy_antworten']} Adresse(n), aber keine davon als bekanntes ESP-Gerät. Mit „Adresse prüfen“ kannst du eine IP gezielt eintragen."
+        else:
+            msg += " Im Handy-Netz hat nichts geantwortet: Sind die Geräte wirklich mit diesem Hotspot verbunden und ist bei ThinkKira WLAN an?"
     return {"meldung": msg, "neu": len(neu), "gefunden": [x["id"] for x in found], "ms": r.get("ms")}
 
 
