@@ -24055,8 +24055,9 @@ const CYB = (() => {
   const noPc = () => S.n.pc ? "" : '<div class="hint bad" style="margin-bottom:8px">Am PC ist Jarvis gerade nicht offen. Suchen geht nur über einen PC oder Jarvis-Knoten im Heimnetz.</div>';
   function radarSvg(lst) {
     const on = lst.filter(g => g.online || g.router);
+    const ring = on.filter(g => !g.router).sort((x, y) => hsh(x.id) - hsh(y.id)), st = 360 / Math.max(1, ring.length);
     const dots = on.map(g => {
-      const a = (hsh(g.id) % 360) * Math.PI / 180, r = g.router ? 0 : g.fremd ? 78 + hsh(g.ip) % 12 : 34 + hsh(g.ip) % 40;
+      const k = ring.indexOf(g), a = ((k * st + 17) % 360) * Math.PI / 180, r = g.router ? 0 : g.fremd ? 84 : 36 + (k % 3) * 18;
       const x = 100 + Math.cos(a) * r, y = 100 + Math.sin(a) * r, c = g.router ? "var(--accent)" : g.fremd ? "var(--warn)" : "var(--ok, #5fd38d)";
       return `<g class="cy-rd${g.fremd ? " fremd" : ""}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${g.router ? 6 : 4.5}" fill="${c}"><title>${E(g.anzeige)} · ${E(g.ip)}</title></circle>
         <text x="${(x + 7).toFixed(1)}" y="${(y + 3).toFixed(1)}">${E(String(g.anzeige).slice(0, 14))}</text></g>`;
@@ -24313,7 +24314,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "cyber", n: "Cyber-Pr
   #cy-dlg .cy-foto { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; text-decoration: none; }
   #cy-dlg .cy-foto img { width: 100%; aspect-ratio: 16/10; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
   #cy-dlg .cy-radar-wrap { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 10px; } #cy-dlg .cy-radar-wrap > .am-card { margin: 0; }
-  @media (max-width: 640px) { #cy-dlg .cy-radar-wrap { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { #cy-dlg .cy-radar-wrap { grid-template-columns: 1fr; } #cy-dlg .cy-radar { max-width: 250px; } }
   #cy-dlg .cy-radar { width: 100%; max-width: 300px; display: block; margin: auto; overflow: visible; }
   #cy-dlg .cy-radar circle:not([fill]), #cy-dlg .cy-radar line { fill: none; stroke: rgba(var(--acc-rgb), .28); stroke-width: .6; }
   #cy-dlg .cy-radar text { font: 6px var(--mono); fill: var(--muted); } #cy-dlg .cy-rd.fremd text { fill: var(--warn); }
