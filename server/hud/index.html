@@ -17315,8 +17315,8 @@ const ESPDEV = (() => {
   }
   async function load() {
     S.d = await get();
-    if (S.id !== "@new" && !cur()) S.id = (list()[0] || {}).id || "@new";
-    $("#esp-list").innerHTML = list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.update ? " · ⬆" : ""}</small></button>`).join("")
+    if (S.id !== "@new" && S.id !== "@all" && !cur()) S.id = list().length ? "@all" : "@new";
+    $("#esp-list").innerHTML = (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.update ? " · ⬆" : ""}</small></button>`).join("")
       + `<button class="${S.id === "@new" ? "on" : ""}" data-act="esp-pick" data-id="@new"><i>＋</i>Gerät hinzufügen</button>`;
     const upd = list().filter(x => x.update).length, n = list().length;
     $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>${(S.d.handy || []).length ? ` <span class="dv-pill ok" title="Die Jarvis-App am Handy sucht und steuert Geräte im Hotspot/WLAN des Handys">${(S.d.handy[0].netze || []).some(n => n.hotspot) ? "Handy-Hotspot" : "Handy"}</span>` : ""}` : "")
@@ -17343,6 +17343,7 @@ const ESPDEV = (() => {
   function show(t) {
     if (t) S.tab = t; tabs();
     const B = $("#esp-body"), x = cur();
+    if (S.id === "@all") return renderAll(B);
     if (!x) return renderNew(B);
     if (S.tab === "info") return renderInfo(B, x);
     if (S.tab === "ctl") return renderCtl(B, x);
@@ -17362,6 +17363,27 @@ const ESPDEV = (() => {
     if (/WLAN-Schnittstelle|nicht erreichbar|antwortet nicht|keine Antwort|Hotspot|timed out|Zeitüberschreitung/i.test(m)) b.push('<button class="small-btn" data-act="esp-scan">⌕ Neu suchen</button>');
     if (/Brücke|Jarvis-App|HUD am PC/i.test(m)) b.push('<span class="hint">Jarvis-App am Handy offen lassen (Hotspot an) oder am PC das Jarvis-HUD öffnen.</span>');
     return `<div class="am-btns" style="margin-top:6px">${b.join("")}<button class="small-btn" data-act="esp-status">⟳ Nochmal</button></div>`;
+  }
+
+  /* ---------- Alle Geräte: Liste mit Status, Öffnen, Entfernen (einzeln oder mehrere) ---------- */
+  function renderAll(B) {
+    const l = list(), sel = S.sel = S.sel || new Set();
+    for (const id of [...sel]) if (!l.some(x => x.id === id)) sel.delete(id);
+    const off = l.filter(x => x.online === false).length;
+    B.innerHTML = `${pcHint()}<div class="am-card"><h4>Alle Geräte (${l.length})</h4>
+      <div class="am-btns"><button class="small-btn go" data-act="esp-scan">⌕ Neu suchen</button><button class="small-btn" data-act="esp-all-status">⟳ Alle prüfen</button>
+        <button class="small-btn" data-act="esp-pick" data-id="@new">＋ Hinzufügen</button>
+        <button class="small-btn warn" data-act="esp-all-del" ${sel.size ? "" : "disabled"}>✕ Ausgewählte entfernen${sel.size ? ` (${sel.size})` : ""}</button>
+        ${off ? `<button class="small-btn warn" data-act="esp-all-deloff">✕ Nicht erreichbare entfernen (${off})</button>` : ""}</div>
+      <input type="search" id="esp-all-q" placeholder="Filtern (Name, Typ, Adresse) …" style="width:100%;margin-top:8px"></div>
+      <div class="am-card"><div class="am-list" id="esp-all-list">${l.map(x => `<div class="am-it" data-q="${E((x.name + " " + x.typ_name + " " + (x.adresse || x.port || "")).toLowerCase())}">
+          <label style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer"><input type="checkbox" data-sel="${E(x.id)}" ${sel.has(x.id) ? "checked" : ""}>
+            <span class="nm" style="min-width:0"><b>${dot(x)} ${E(x.name)}</b><small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")} ${E(x.adresse || x.port || x.ble || "")}${x.version ? " · " + E(x.version) : ""}${x.update ? ` · <b class="mid">Update ${E(x.neueste)}</b>` : ""} · ${x.seen ? "gesehen " + ago(x.seen) : "noch nie gesehen"}</small>
+            ${x.status && x.status.fehler && !x.online ? `<small class="bad">${E(x.status.fehler)}</small>` : ""}</span></label>
+          <span class="am-btns" style="flex:0 0 auto"><button class="small-btn" data-act="esp-pick" data-id="${E(x.id)}">Öffnen</button><button class="small-btn warn" data-act="esp-all-del1" data-id="${E(x.id)}" aria-label="Entfernen">✕</button></span></div>`).join("") || '<span class="hint">Noch keine Geräte. „Neu suchen“ oder „Hinzufügen“.</span>'}</div>
+        <div class="hint" style="margin-top:6px">Entfernen löscht das Gerät nur aus Jarvis, am Gerät selbst ändert sich nichts. Per Sprache: „Zeig meine Geräte“, „Entferne Meshtastic 10.139.141.1“.</div></div>`;
+    B.querySelectorAll("input[data-sel]").forEach(cb => cb.onchange = () => act("esp-all-sel", cb));
+    $("#esp-all-q").oninput = e => { const q = e.target.value.toLowerCase(); B.querySelectorAll("#esp-all-list .am-it").forEach(r => r.hidden = q && !r.dataset.q.includes(q)); };
   }
 
   /* ---------- Übersicht ---------- */
@@ -17558,6 +17580,21 @@ const ESPDEV = (() => {
       if (x) g.id = x.id;
       if (!g.adresse && !g.port && !g.ble) { toast("Adresse, USB-Anschluss oder Bluetooth fehlt"); return; }
       const j = await post({ aktion: "speichern", geraet: g }); if (res(j)) { S.id = j.id; await load(); show("info"); } return;
+    }
+    if (a === "esp-all-sel") { const s2 = S.sel = S.sel || new Set(); if (b.checked) s2.add(b.dataset.sel); else s2.delete(b.dataset.sel); const btn = $("#esp-dlg [data-act='esp-all-del']"); if (btn) { btn.disabled = !s2.size; btn.textContent = `✕ Ausgewählte entfernen${s2.size ? ` (${s2.size})` : ""}`; } return; }
+    if (a === "esp-all-del" || a === "esp-all-deloff" || a === "esp-all-del1") {
+      const ids = a === "esp-all-del1" ? [b.dataset.id] : a === "esp-all-deloff" ? list().filter(y => y.online === false).map(y => y.id) : [...(S.sel || [])];
+      if (!ids.length) return;
+      const names = list().filter(y => ids.includes(y.id)).map(y => y.name);
+      if (!(await jConfirm(`${names.length === 1 ? names[0] : names.length + " Geräte"} aus Jarvis entfernen? Am Gerät selbst ändert sich nichts.`, { title: "Entfernen?", ok: "Entfernen", danger: true }))) return;
+      if (res(await post({ aktion: "loeschen_viele", ids }))) { S.sel = new Set(); S.id = "@all"; await load(); show(); }
+      return;
+    }
+    if (a === "esp-all-status") {
+      toast("Prüfe alle Geräte …", "info");
+      const j = await post({ aktion: "status_alle" }); res(j);
+      for (const [id, st] of Object.entries(j.status || {})) S.st[id] = st;
+      await load(); if (S.id === "@all") show(); return;
     }
     if (a === "esp-fix-pkg") {
       toast("Installiere das Zusatzpaket am Server …", "info");

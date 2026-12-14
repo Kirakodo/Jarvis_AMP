@@ -40676,7 +40676,12 @@ def _esp_port_open(ip: str, port: int, timeout: float = 0.4) -> bool:
         return False
 
 
-_ESP_PROBE_PATHS = ("/cm?cmnd=Status%200", "/json/info", "/json/report", "/json", "/")
+_ESP_PROBE_PATHS = ("/cm?cmnd=Status%200", "/json/info", "/json/report", "/json", "/", "OPTIONS /api/v1/toradio")
+_TK_MARK = "access-control-allow-private-network"  # nur ThinkKira setzt diesen Header an /api/v1/toradio (auch ältere Firmware)
+
+
+def _tk_marked(headers: dict | None) -> bool:
+    return any(str(k).lower() == _TK_MARK for k in (headers or {}))
 
 
 def _esp_probe(ip: str, hint: dict | None = None, get=None) -> dict | None:
@@ -40685,7 +40690,8 @@ def _esp_probe(ip: str, hint: dict | None = None, get=None) -> dict | None:
     hint = hint or {}
     if get is None:
         def get(path):
-            return _esp_req(f"http://{ip}{path}", timeout=3)
+            m, _, p2 = path.partition(" ") if path.startswith("OPTIONS ") else ("GET", "", path)
+            return _esp_req(f"http://{ip}{p2}", m, timeout=3)
 
     def _pj(path):
         try:
@@ -40720,6 +40726,14 @@ def _esp_probe(ip: str, hint: dict | None = None, get=None) -> dict | None:
                 **({"modell": mod} if mod in TK_MODELS else {})}
     if isinstance(j, dict) and isinstance(j.get("data"), dict) and ("airtime" in j["data"] or "radio" in j["data"] or "device" in j["data"]):
         d = j["data"]
+        try:
+            _st, _b, oh = get("OPTIONS /api/v1/toradio")
+        except (OSError, RuntimeError, ValueError):
+            oh = {}
+        if _tk_marked(oh):  # ältere ThinkKira-Firmware ohne Kennung in /json/report
+            return {"typ": "thinkkira", "name": hint.get("name") or f"ThinkKira {ip}", "adresse": ip,
+                    "info": {"akku": (d.get("power") or {}).get("battery_percent"), "rssi": (d.get("wifi") or {}).get("rssi"),
+                             "neustarts": (d.get("device") or {}).get("reboot_counter"), "uptime": (d.get("airtime") or {}).get("seconds_since_boot")}}
         return {"typ": "meshtastic", "name": hint.get("name") or f"Meshtastic {ip}", "adresse": ip,
                 "info": {"akku": (d.get("power") or {}).get("battery_percent"), "rssi": (d.get("wifi") or {}).get("rssi"),
                          "neustarts": (d.get("device") or {}).get("reboot_counter"), "uptime": (d.get("airtime") or {}).get("seconds_since_boot")}}
@@ -41400,7 +41414,7 @@ def _esp_pc_do(action: str, args: dict) -> dict:
             hd["Authorization"] = "Basic " + base64.b64encode(f"{args.get('benutzer') or 'admin'}:{args.get('passwort') or ''}".encode()).decode()
         st, b, _h = _esp_req(url, str(args.get("methode") or ("POST" if data is not None else "GET")), data, hd, float(args.get("timeout") or 6))
         txt = b.decode("utf-8", "replace")
-        out = {"status": st, "text": txt[:20000]}
+        out = {"status": st, "text": txt[:20000], "headers": dict(_h or {})}
         if txt[:1] in "{[":
             try:
                 out["json"] = _json.loads(txt)
@@ -41530,7 +41544,8 @@ async def _ph_probe_many(phone: str, ips: list[str], hints: dict | None = None) 
     """Alle Prüf-Adressen aller Kandidaten in einem Rutsch übers Handy holen, dann wie am PC auswerten."""
     if not ips:
         return []
-    reqs = [{"url": f"http://{ip}{p}", "timeout": 3} for ip in ips for p in _ESP_PROBE_PATHS]
+    reqs = [{"url": f"http://{ip}{p.split(' ', 1)[-1]}", "methode": p.split(" ", 1)[0] if " " in p else "GET", "timeout": 3}
+            for ip in ips for p in _ESP_PROBE_PATHS]
     r = await _ph(phone, "lan_http", {"anfragen": reqs}, 120)
     ans = r.get("antworten") or []
     found = []
@@ -41805,7 +41820,7 @@ async def _esp_phone_do(phone: str, action: str, args: dict) -> dict:
         except OSError as exc:
             raise ValueError(f"Übers Handy nicht erreichbar: {exc}") from None
         txt = b.decode("utf-8", "replace")
-        out = {"status": st, "text": txt[:20000], "ueber": "Handy"}
+        out = {"status": st, "text": txt[:20000], "ueber": "Handy", "headers": dict(_h or {})}
         if txt[:1] in "{[":
             try:
                 out["json"] = _json.loads(txt)
@@ -41963,6 +41978,16 @@ async def esp_status(dev: str, x: dict) -> dict:
             info = {"name": x.get("name")}
             _tk_apply_info(info, r)
             st.update(online=True, antworten=(r.get("antworten") or [])[:10], geraet=r.get("geraet") or {})
+            if info.get("typ") != "thinkkira" and typ == "meshtastic" and x.get("verbindung", "wlan") == "wlan" and x.get("adresse"):
+                try:  # ältere ThinkKira-Firmware: Kennung am Header von /api/v1/toradio
+                    oh = await _esp_pc(dev, "esp_http", {"url": f"http://{x['adresse']}/api/v1/toradio", "methode": "OPTIONS", "timeout": 6}, 30)
+                    if _tk_marked(oh.get("headers")):
+                        info["typ"] = "thinkkira"
+                        if not info.get("modell"):
+                            hw = str((r.get("geraet") or {}).get("hw") or "").upper()
+                            info["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else ""
+                except ValueError:
+                    pass
             upd = {k: info[k] for k in ("version", "hw", "modell") if info.get(k)}
             if _esp_auto_name(x.get("name")) and (r.get("geraet") or {}).get("name"):
                 upd["name"] = r["geraet"]["name"]  # "Meshtastic 10.…" durch den echten Gerätenamen ersetzen
@@ -42283,6 +42308,25 @@ async def esp_post(request: Request):
             return JSONResponse({"ok": True, "id": x["id"], "meldung": f"{x['name']} gespeichert."})
         if a == "loeschen":
             return JSONResponse({"ok": True, "meldung": esp_delete(str(d.get("id") or ""))})
+        if a == "loeschen_viele":  # Übersicht: mehrere Geräte auf einmal entfernen (nur aus Jarvis, am Gerät ändert sich nichts)
+            ids = {str(i) for i in (d.get("ids") or []) if i}
+            lst = _esp_list()
+            weg = [x["name"] for x in lst if x["id"] in ids]
+            if not weg:
+                raise ValueError("Keine Geräte ausgewählt.")
+            _esp_store([x for x in lst if x["id"] not in ids])
+            _esp_learn()
+            return JSONResponse({"ok": True, "meldung": f"{len(weg)} Gerät(e) entfernt: {', '.join(weg[:8])}{' …' if len(weg) > 8 else ''}."})
+        if a == "status_alle":  # Übersicht: alle Geräte nacheinander prüfen
+            out = {}
+            for x in _esp_list()[:40]:
+                try:
+                    st = await asyncio.wait_for(esp_status(dev, x), 60)
+                    out[x["id"]] = {"online": st.get("online"), "fehler": st.get("fehler", "")}
+                except Exception as exc:  # noqa: BLE001
+                    out[x["id"]] = {"online": False, "fehler": str(exc)[:200]}
+            on = sum(1 for v in out.values() if v["online"])
+            return JSONResponse({"ok": True, "status": out, "meldung": f"{on} von {len(out)} Geräten erreichbar."})
         if a == "suchen":
             return JSONResponse(await esp_scan(dev, d.get("netze")))
         if a == "adresse":  # eine Adresse direkt prüfen und eintragen

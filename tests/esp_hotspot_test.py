@@ -158,6 +158,32 @@ c = h.esp_upsert({"id": a["id"], "name": "Mein Kira"})
 d = h.esp_upsert({"typ": "thinkkira", "name": "Kira Rucksack", "adresse": "10.139.141.1", "verbindung": "wlan"}, from_scan=True)
 check(d["name"] == "Mein Kira", "selbst vergebener Name bleibt")
 
+# ---- ältere ThinkKira-Firmware: Kennung am Header von OPTIONS /api/v1/toradio ----
+def g_old(path, mark=True):
+    if path == "/json/report":
+        return 200, rep2, {}
+    if path == "OPTIONS /api/v1/toradio":
+        return 204, b"", ({"Access-Control-Allow-Private-Network": "true"} if mark else {"Access-Control-Allow-Origin": "*"})
+    return 404, b"", {}
+r = h._esp_probe("10.139.141.5", {}, get=g_old)
+check(r and r["typ"] == "thinkkira", f"alte ThinkKira-Firmware am Header erkannt ({r and r['typ']})")
+r = h._esp_probe("10.139.141.6", {}, get=lambda p: g_old(p, False))
+check(r and r["typ"] == "meshtastic", "Original-Meshtastic ohne Header bleibt Meshtastic")
+check("OPTIONS /api/v1/toradio" in h._ESP_PROBE_PATHS, "Handy-Suche fragt den Header mit ab")
+
+# ---- Übersicht: mehrere entfernen ----
+from fastapi.testclient import TestClient  # noqa: E402
+h._esp_store([])
+a1 = h.esp_upsert({"typ": "thinkkira", "name": "A", "adresse": "10.0.0.11", "verbindung": "wlan"})
+a2 = h.esp_upsert({"typ": "thinkkira", "name": "B", "adresse": "10.0.0.12", "verbindung": "wlan"})
+a3 = h.esp_upsert({"typ": "wled", "name": "C", "adresse": "10.0.0.13", "verbindung": "wlan"})
+cl = TestClient(h.app)
+j = cl.post("/j/esp", json={"aktion": "loeschen_viele", "ids": [a1["id"], a3["id"]]}, headers={"x-jarvis-device": "hud"}).json()
+left = [x["name"] for x in h._esp_list()]
+check(j.get("ok") and left == ["B"], f"mehrere entfernen: {j.get('meldung')} -> übrig {left}")
+j = cl.post("/j/esp", json={"aktion": "loeschen_viele", "ids": []}, headers={"x-jarvis-device": "hud"}).json()
+check("Keine Geräte" in (j.get("fehler") or ""), "ohne Auswahl: verständlicher Fehler")
+
 # ---- Paket nachinstallieren: Server-venv ohne pip -> uv ----
 import subprocess as sp  # noqa: E402
 runs = []
