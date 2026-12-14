@@ -7660,6 +7660,79 @@ _HIST_Q = _re.compile(r"\b(worüber|wovon|was)\b.*\b(gesprochen|geredet|unterhal
                       r"gemacht|getan|erledigt|gelernt|notiert|gesucht)\b|\b(tagebuch|rückblick|rueckblick|tagesrückblick)\b", _re.I)
 
 
+_HIST_WORDS = set("""
+gesprochen geredet unterhalten besprochen gefragt gesagt erzählt erzaehlt gemacht getan erledigt gelernt notiert gesucht
+worüber wovon welche welcher welches welchen nochmal nochmals noch mal eigentlich genau dich dir ich du wir zu zum
+vorgestern woche wochen monat monaten tag tagen letzte letzten vergangene vergangenen vorige vorigen diese dieser
+diesen diesem tagebuch rückblick rueckblick tagesrückblick am im vor uhr waren war hatte hatten hast hattest
+""".split())
+
+
+def _hist_terms(question: str) -> list[str]:
+    """Stichwörter der Frage ("… was zu Tabletten gefragt …" -> ["tablett"]), ohne Zeit- und Fragewörter."""
+    out = []
+    for w in _re.findall(r"[a-zäöüß0-9]{3,}", question.lower()):
+        if w in _STOP or w in _HIST_WORDS or w in _MONTHS or w in _WD or w.isdigit():
+            continue
+        stem = w[:max(4, len(w) - 2)] if len(w) > 5 else w   # Tabletten/Tablette -> tablett
+        if stem not in out:
+            out.append(stem)
+    return out[:6]
+
+
+def _hist_ai_local_first() -> bool:
+    """Antwortet zuerst ein Modell auf dem Server (CPU)? Dann kurzer Kontext, sonst dauert es Minuten."""
+    try:
+        s = _secrets_load()
+        off = _ai_off(s)
+        ext = {c["provider"] for c in _ai_confs() if c["model"]}
+        for p in _ai_order_full(s):
+            if p in off:
+                continue
+            if _ai_local_model(p):
+                if _ai_local_ready(p):
+                    return True
+                continue
+            if p in ext:
+                return False
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
+_HIST_BAD = _re.compile(r"^\s*(\d{1,2}\.\d{1,2}\.?\s*\d{0,2}:?\d{0,2}|\[?\d{1,2}:\d{2}\]?)\s*(nutzer|jarvis|sie)?\s*:?\s*$|"
+                        r"^\s*\d{1,2}\.\d{1,2}\.\s*\d{1,2}:\d{0,2}\s+(nutzer|jarvis|sie)\b", _re.I)
+
+
+def _hist_bad(text: str) -> bool:
+    """Unbrauchbare Antwort: leer, abgeschnitten ("13.12. 16:") oder nur eine Verlaufszeile nachgeahmt."""
+    t = (text or "").strip()
+    return len(t) < 12 or bool(_HIST_BAD.search(t)) or t.endswith(":")
+
+
+def _hist_one(t, n: int) -> str:
+    return _re.sub(r"\s+", " ", t or "").strip()[:n]
+
+
+def _hist_fallback(hits: list, label: str) -> str:
+    """Antwort ohne KI direkt aus den gefundenen Nachrichten (immer richtig, nie abgeschnitten)."""
+    lines = []
+    for i, m in enumerate(hits[:6]):
+        if m["role"] != "user":
+            continue
+        t = _dt.datetime.fromtimestamp(m["ts"], _tz()).strftime("%H:%M")
+        nxt = next((x for x in hits[i + 1:i + 3] if x["role"] != "user"), None)
+        q = _hist_one(m["content"], 200)
+        s = f"Um {t} Uhr fragten Sie: „{q}“."
+        if nxt:
+            s += " Meine Antwort war: „" + _hist_one(nxt["content"], 300) + "“"
+        lines.append(s)
+    if not lines:
+        m = hits[0]
+        lines.append(f"Um {_dt.datetime.fromtimestamp(m['ts'], _tz()).strftime('%H:%M')} Uhr: „" + _hist_one(m["content"], 300) + "“")
+    return label[:1].upper() + label[1:] + ": " + " ".join(lines[:3])
+
+
 async def history_answer(question: str, a: _dt.datetime, b: _dt.datetime, label: str) -> str:
     t0, t1 = a.timestamp(), b.timestamp()
     msgs = _q("SELECT ts, role, content FROM messages WHERE ts>=? AND ts<? ORDER BY ts", (t0, t1))
@@ -7667,21 +7740,49 @@ async def history_answer(question: str, a: _dt.datetime, b: _dt.datetime, label:
     notes = _q("SELECT ts, kind, text, done FROM notes WHERE ts>=? AND ts<? ORDER BY ts", (t0, t1))
     if not msgs and not diary and not notes:
         return f"Für {label} finde ich nichts im Verlauf, {USER_TITLE}."
+    local = _hist_ai_local_first()
+    limit = 3500 if local else 14000   # lokales Modell auf der CPU: kurzer Kontext = schnelle Antwort
+    terms = _hist_terms(question)
+    hits: list = []
+    if terms and msgs:
+        idx = set()
+        for i, m in enumerate(msgs):
+            low = (m["content"] or "").lower()
+            if low.strip() == question.lower().strip():   # die Frage selbst (bei „heute“) zählt nicht
+                continue
+            if any(t in low for t in terms):
+                idx.update((i, i + 1) if m["role"] == "user" else (i - 1, i))   # Frage + Antwort dazu
+        hits = [msgs[i] for i in sorted(idx) if 0 <= i < len(msgs)]
+
+    def fmt(ms, n):
+        return "\n".join(f"[{_dt.datetime.fromtimestamp(m['ts'], _tz()).strftime('%H:%M')}] "
+                         f"{'Sie' if m['role'] == 'user' else 'Jarvis'}: " + _hist_one(m["content"], n) for m in ms)
     parts = []
-    if diary:
-        parts.append("Tagebuch:\n" + "\n".join(f"{_dt.datetime.fromtimestamp(d['ts'], _tz()).strftime('%d.%m.')}: {d['text']}" for d in diary))
-    if notes:
-        parts.append("Notizen und Aufgaben:\n" + "\n".join(f"- {n['text']}{' (erledigt)' if n['done'] else ''}" for n in notes[:60]))
-    if msgs:
-        step = max(1, len(msgs) // 160)
-        lines = [f"{_dt.datetime.fromtimestamp(m['ts'], _tz()).strftime('%d.%m. %H:%M')} {'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:300]}"
-                 for m in msgs[::step]]
-        parts.append("Gespräche:\n" + "\n".join(lines))
-    ctx = "\n\n".join(parts)[-14000:]
-    r = await ai_chat([{"role": "system", "content": f"Du bist Jarvis, ein höflicher Butler. Beantworte die Frage zum Zeitraum „{label}“ "
-                                                     f"nur anhand des Verlaufs. Kurz, gesprochenes Deutsch, Anrede „{USER_TITLE}“, keine Listen."},
-                       {"role": "user", "content": f"{ctx}\n\nFrage: {question}"}], max_tokens=350, temperature=0.4)
-    return r.get("text") or f"Für {label} habe ich {len(msgs)} Nachrichten, kann sie aber gerade nicht zusammenfassen."
+    if hits:
+        parts.append("Passende Nachrichten:\n" + fmt(hits[:20], 400))
+    else:
+        if diary:
+            parts.append("Tagebuch:\n" + "\n".join(d["text"] for d in diary))
+        if notes:
+            parts.append("Notizen und Aufgaben:\n" + "\n".join(f"- {n['text']}{' (erledigt)' if n['done'] else ''}" for n in notes[:60]))
+        if msgs:
+            keep = 60 if local else 160
+            step = max(1, len(msgs) // keep)
+            parts.append("Gespräche:\n" + fmt(msgs[::step], 200 if local else 300))
+    ctx = "\n\n".join(parts)[-limit:]
+    sysmsg = (f"Du bist Jarvis, ein höflicher Butler. Der Nutzer fragt nach „{label}“. Unten steht ein Auszug aus eurem Verlauf "
+              f"(„Sie“ = der Nutzer, „Jarvis“ = du). Beantworte die Frage nur anhand dieses Auszugs, in ein bis drei ganzen Sätzen, "
+              f"gesprochenes Deutsch, Anrede „{USER_TITLE}“, keine Listen, keine Zeitstempel-Zeilen nachahmen. "
+              "Was der Nutzer gesagt oder gefragt hat, gibst du als seine Worte wieder („Sie fragten …“).")
+    r = await ai_chat([{"role": "system", "content": sysmsg},
+                       {"role": "user", "content": f"Frage: {question}\n\n--- Verlauf {label} ---\n{ctx}\n--- Ende ---\n\nFrage noch einmal: {question}"}],
+                      max_tokens=250, temperature=0.3, timeout=60)
+    text = (r.get("text") or "").strip()
+    if not _hist_bad(text):
+        return text
+    if hits:
+        return _hist_fallback(hits, label)
+    return f"Für {label} habe ich {len(msgs)} Nachrichten, kann sie aber gerade nicht zusammenfassen, {USER_TITLE}."
 
 
 async def diary_make(day: _dt.date) -> str | None:
