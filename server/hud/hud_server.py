@@ -44207,9 +44207,9 @@ async def model_bench(neue: bool = True) -> dict:
                     _mdl_bench_set(n, {"ok": False, "tempo": 0.0, "tests": [], "fehler": str(e)[:120]})
                 if n != LOCAL_MODEL:
                     await _mdl_ollama("generate", {"model": n, "keep_alive": 0})  # Test-Modell wieder aus dem RAM
+            _ollama_inst["t"] = 0.0
+            await _ollama_installed_refresh()  # noch im Lock: wer auf „fertig“ wartet, sieht schon die neuen Modelle
             _mdl.update(state="", step="", pct=None, art="")
-        _ollama_inst["t"] = 0.0
-        await _ollama_installed_refresh()
         e = _mdl_empfehlung()
         msg = (f"Bestes Modell für deinen Server: {e['titel']} ({e['info']})." + ("" if e.get("schnell") else " " + e["grund"])
                if e else "Kein Modell hat den Test bestanden.")
