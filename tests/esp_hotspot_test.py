@@ -98,5 +98,84 @@ h._esp_learn = lambda: None
 msg = asyncio.run(h.esp_scan("hud"))["meldung"]
 check("wlan2" in msg and "aktualisieren" in msg, f"Meldung nennt Netz + App-Update-Tipp: {msg}")
 
+# ---- Einstellungen übers Handy (HTTP-API), Server baut Protobuf ----
+from meshtastic.protobuf import admin_pb2, mesh_pb2  # noqa: E402
+
+def frames():
+    out = []
+    fr = mesh_pb2.FromRadio(); fr.my_info.my_node_num = 0x1234; out.append(fr)
+    fr = mesh_pb2.FromRadio(); fr.node_info.num = 0x1234; fr.node_info.user.long_name = "Kira"; fr.node_info.user.short_name = "KR"; out.append(fr)
+    fr = mesh_pb2.FromRadio(); fr.metadata.firmware_version = "2.7.1"; out.append(fr)
+    fr = mesh_pb2.FromRadio(); fr.config.lora.region = 3; fr.config.lora.hop_limit = 3; out.append(fr)
+    fr = mesh_pb2.FromRadio(); fr.moduleConfig.telemetry.device_update_interval = 900; out.append(fr)
+    fr = mesh_pb2.FromRadio(); fr.channel.index = 0; fr.channel.role = 1; out.append(fr)
+    return [base64.b64encode(f.SerializeToString()).decode() for f in out]
+
+sent = []
+
+
+async def _ph_cfg(phone, action, args, timeout=40):
+    if action == "lan_radio":
+        if args["put_b64"]:
+            t = mesh_pb2.ToRadio(); t.ParseFromString(base64.b64decode(args["put_b64"][0]))
+            if t.WhichOneof("payload_variant") == "packet":
+                sent.append(t.packet)
+                return {"frames": []}
+        return {"frames": frames()}
+    return {}
+h._ph = _ph_cfg
+r = asyncio.run(h._esp_phone_do(PH, "tk_cfg", {"adresse": "10.139.141.1", "aktion": "lesen"}))
+check(r["geraet"].get("name") == "Kira" and r["localConfig"]["lora"]["hopLimit"] == 3 and r["moduleConfig"]["telemetry"]["deviceUpdateInterval"] == 900,
+      "Einstellungen lesen übers Handy liefert Gerät, Config und Module")
+r = asyncio.run(h._esp_phone_do(PH, "tk_cfg", {"adresse": "10.139.141.1", "aktion": "setzen", "feld": "lora.hop_limit", "wert": "5"}))
+am = admin_pb2.AdminMessage(); am.ParseFromString(sent[-1].decoded.payload)
+check(sent[-1].decoded.portnum == 6 and getattr(sent[-1], "to") == 0x1234 and am.set_config.lora.hop_limit == 5 and am.set_config.lora.region == 3,
+      "Setzen schickt set_config mit ganzem Abschnitt (alte Werte bleiben) an das eigene Gerät")
+asyncio.run(h._esp_phone_do(PH, "tk_cfg", {"adresse": "10.139.141.1", "aktion": "name", "name": "Neu", "kurz": "NE"}))
+am.ParseFromString(sent[-1].decoded.payload)
+check(am.set_owner.long_name == "Neu" and am.set_owner.short_name == "NE", "Name setzen übers Handy")
+asyncio.run(h._esp_phone_do(PH, "tk_cfg", {"adresse": "10.139.141.1", "aktion": "werkseinstellungen"}))
+am.ParseFromString(sent[-1].decoded.payload)
+check(am.factory_reset_config == 1, "Werkseinstellungen übers Handy")
+
+# ---- Paket nachinstallieren: Server-venv ohne pip -> uv ----
+import subprocess as sp  # noqa: E402
+runs = []
+
+
+class R:
+    def __init__(self, rc, err=b""):
+        self.returncode, self.stderr, self.stdout = rc, err, b""
+
+
+def fake_run(cmd, **kw):
+    runs.append(cmd)
+    if cmd[1:3] == ["-m", "pip"]:
+        return R(1, b"/AMP/jarvis/openjarvis/.venv/bin/python: No module named pip")
+    if "pip" in cmd and cmd[0].endswith("uv"):
+        return R(0)
+    return R(0)
+uvdir = tmp / "tools" / "bin"; uvdir.mkdir(parents=True); (uvdir / "uv").write_text("")
+orig_run, orig_uv = h._subprocess.run, h._esp_uv
+h._subprocess.run, h._esp_uv = fake_run, lambda: str(uvdir / "uv")
+try:
+    h._esp_pip("json", "gibtsnicht-xyz")  # Modul vorhanden -> nichts zu tun
+    check(runs == [], "vorhandenes Modul: keine Installation")
+    try:
+        h._esp_pip("gibtsnicht_xyz_mod", "gibtsnicht-xyz")
+    except ImportError:
+        pass
+    check(runs and runs[0][0].endswith("uv") and runs[0][1:3] == ["pip", "install"], "fehlt Modul: Installation zuerst mit uv (Server-venv hat kein pip)")
+    h._esp_uv = lambda: ""
+    runs.clear()
+    try:
+        h._esp_pip("gibtsnicht_xyz_mod", "gibtsnicht-xyz")
+        check(False, "ohne uv und pip muss es einen Fehler geben")
+    except RuntimeError as exc:
+        check("ensurepip" in " ".join(" ".join(c) for c in runs) and "Jarvis-Server" in str(exc) and "nachinstallieren" in str(exc),
+              f"ohne uv: ensurepip versucht, Meldung sagt Server + Abhilfe: {exc}")
+finally:
+    h._subprocess.run, h._esp_uv = orig_run, orig_uv
+
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)

@@ -40763,18 +40763,47 @@ def _esp_arp() -> dict:
     return out
 
 
+def _esp_uv() -> str:
+    """uv des Jarvis-Servers (tools/bin/uv neben openjarvis/.venv) oder aus dem PATH."""
+    exe = Path(_sys.executable)  # nicht auflösen: venv-python zeigt per Link auf den uv-Interpreter
+    for p in [*(par / "tools" / "bin" / ("uv.exe" if os.name == "nt" else "uv") for par in list(exe.parents)[:5]),
+              Path(_shutil.which("uv") or "/nonexistent")]:
+        if p.is_file():
+            return str(p)
+    return ""
+
+
 def _esp_pip(mod: str, pkg: str):
+    """Python-Paket nachladen. Das Server-venv (uv) hat kein pip: dann uv, sonst ensurepip + pip."""
     import importlib  # noqa: PLC0415
     try:
         return importlib.import_module(mod)
     except ImportError:
         pass
-    r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", pkg], capture_output=True, timeout=240,
-                        creationflags=0x08000000 if os.name == "nt" else 0)
-    if r.returncode != 0:
-        raise RuntimeError(f"{pkg} ließ sich am PC nicht installieren: " + r.stderr.decode("utf-8", "replace")[-200:])
-    importlib.invalidate_caches()
-    return importlib.import_module(mod)
+    flags = 0x08000000 if os.name == "nt" else 0
+    tries, errs = [], []
+    uv = _esp_uv()
+    if uv:
+        tries.append([uv, "pip", "install", "--python", _sys.executable, "--quiet", pkg])
+    tries.append([_sys.executable, "-m", "pip", "install", "--quiet", pkg])
+    for cmd in tries:
+        try:
+            r = _subprocess.run(cmd, capture_output=True, timeout=300, creationflags=flags)
+        except (OSError, _subprocess.TimeoutExpired) as exc:
+            errs.append(str(exc)[-160:])
+            continue
+        err = r.stderr.decode("utf-8", "replace")
+        if r.returncode != 0 and "No module named pip" in err:  # venv ohne pip: pip nachrüsten, dann nochmal
+            _subprocess.run([_sys.executable, "-m", "ensurepip", "--upgrade"], capture_output=True, timeout=180, creationflags=flags)
+            r = _subprocess.run(cmd, capture_output=True, timeout=300, creationflags=flags)
+            err = r.stderr.decode("utf-8", "replace")
+        if r.returncode == 0:
+            importlib.invalidate_caches()
+            return importlib.import_module(mod)
+        errs.append(err.strip()[-200:])
+    wo = "am PC" if os.name == "nt" else "am Jarvis-Server"
+    raise RuntimeError(f"Das Zusatzpaket {pkg} ließ sich {wo} nicht installieren ({errs[-1] if errs else 'unbekannt'}). "
+                       "Abhilfe: „Aktualisiere alles“ sagen (installiert es mit) oder im Fenster Geräte „Paket nachinstallieren“ drücken.")
 
 
 def _esp_mdns(seconds: float = 3.0) -> dict:
@@ -41543,6 +41572,116 @@ async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: l
     return {"antworten": answers, "geraet": meta, "verbindung": "wlan", "ueber": "Handy"}
 
 
+async def _ph_tk_read(phone: str, host: str) -> dict:
+    """Komplette Konfiguration eines Meshtastic/ThinkKira-Geräts übers Handy lesen (HTTP-API, Protobuf baut der Server)."""
+    def mods():
+        _esp_pip("meshtastic", "meshtastic")
+        from meshtastic.protobuf import localonly_pb2, mesh_pb2  # noqa: PLC0415
+        return mesh_pb2, localonly_pb2
+    mesh_pb2, localonly_pb2 = await asyncio.to_thread(mods)
+    base = f"http://{host}/api/v1"
+    tr = mesh_pb2.ToRadio()
+    tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
+    r = await _ph(phone, "lan_radio", {"base": base, "put_b64": [base64.b64encode(tr.SerializeToString()).decode()], "drain_s": 15, "stop_leer": True}, 60)
+    my, meta, chans = 0, {}, []
+    lc, lmc = localonly_pb2.LocalConfig(), localonly_pb2.LocalModuleConfig()
+    for f in r.get("frames") or []:
+        fr = mesh_pb2.FromRadio()
+        try:
+            fr.ParseFromString(base64.b64decode(f))
+        except Exception:  # noqa: BLE001
+            continue
+        kind = fr.WhichOneof("payload_variant")
+        if kind == "my_info":
+            my = fr.my_info.my_node_num
+        elif kind == "metadata":
+            meta["firmware"] = fr.metadata.firmware_version
+        elif kind == "node_info" and my and fr.node_info.num == my:
+            u = fr.node_info.user
+            meta.update(name=u.long_name, kurz=u.short_name, hw=_tk_hw_name(mesh_pb2, u.hw_model), id=u.id)
+        elif kind == "config":
+            sec = fr.config.WhichOneof("payload_variant")
+            if sec and sec in lc.DESCRIPTOR.fields_by_name:
+                getattr(lc, sec).CopyFrom(getattr(fr.config, sec))
+        elif kind == "moduleConfig":
+            sec = fr.moduleConfig.WhichOneof("payload_variant")
+            if sec and sec in lmc.DESCRIPTOR.fields_by_name:
+                getattr(lmc, sec).CopyFrom(getattr(fr.moduleConfig, sec))
+        elif kind == "channel" and fr.channel.role:
+            c = fr.channel
+            chans.append({"nr": c.index, "name": c.settings.name or ("Primär" if c.role == 1 else ""), "rolle": int(c.role)})
+    if not my:
+        raise ValueError(f"{host} antwortet nicht über die WLAN-Schnittstelle (übers Handy). Ist WLAN am Gerät an und das Gerät im Hotspot?")
+    return {"my": my, "geraet": meta, "lc": lc, "lmc": lmc, "kanaele": chans}
+
+
+async def _ph_tk_admin(phone: str, host: str, my: int, am) -> None:
+    """AdminMessage an das eigene Gerät (lokaler Client, from = 0: kein Sitzungsschlüssel nötig)."""
+    from meshtastic.protobuf import mesh_pb2  # noqa: PLC0415
+    p = mesh_pb2.MeshPacket()
+    setattr(p, "to", my)
+    p.id = int.from_bytes(os.urandom(4), "little") & 0x7FFFFFFF
+    p.decoded.portnum = 6  # ADMIN_APP
+    p.decoded.payload = am.SerializeToString()
+    p.want_ack = True
+    t2 = mesh_pb2.ToRadio()
+    t2.packet.CopyFrom(p)
+    await _ph(phone, "lan_radio", {"base": f"http://{host}/api/v1", "put_b64": [base64.b64encode(t2.SerializeToString()).decode()],
+                                   "drain_s": 2, "stop_leer": False}, 40)
+
+
+async def _ph_tk_cfg(phone: str, args: dict) -> dict:
+    """Wie _tk_cfg am PC, aber übers Handy: lesen | setzen | name | neustart | aus | werkseinstellungen"""
+    a, host = str(args.get("aktion") or "lesen"), str(args.get("adresse") or "")
+    from google.protobuf.json_format import MessageToDict  # noqa: PLC0415
+    d = await _ph_tk_read(phone, host)
+    from meshtastic.protobuf import admin_pb2  # noqa: PLC0415
+    am = admin_pb2.AdminMessage()
+    if a == "lesen":
+        return {"geraet": d["geraet"], "localConfig": MessageToDict(d["lc"]), "moduleConfig": MessageToDict(d["lmc"]),
+                "kanaele": d["kanaele"], "ueber": "Handy"}
+    if a == "setzen":
+        parts = [p for p in _re.split(r"[./ ]", str(args.get("feld") or "")) if p]
+        if len(parts) < 2:
+            raise ValueError("feld wie lora.region, device.role, network.wifi_ssid, display.screen_on_secs")
+        sec = parts[0]
+        if sec in d["lc"].DESCRIPTOR.fields_by_name and sec != "version":
+            v = _tk_set_field(d["lc"], parts, args.get("wert", ""))
+            getattr(am.set_config, sec).CopyFrom(getattr(d["lc"], sec))
+        elif sec in d["lmc"].DESCRIPTOR.fields_by_name and sec != "version":
+            v = _tk_set_field(d["lmc"], parts, args.get("wert", ""))
+            getattr(am.set_module_config, sec).CopyFrom(getattr(d["lmc"], sec))
+        else:
+            raise ValueError(f"Abschnitt {sec} gibt es nicht. Geräte-Abschnitte: " + ", ".join(d["lc"].DESCRIPTOR.fields_by_name)
+                             + "; Module: " + ", ".join(d["lmc"].DESCRIPTOR.fields_by_name))
+        await _ph_tk_admin(phone, host, d["my"], am)
+        warn = " Achtung: Das Gerät verbindet sich danach neu mit dem WLAN." if sec == "network" else ""
+        return {"meldung": f"{'.'.join(parts)} = {v} gespeichert (übers Handy). Manche Einstellungen gelten erst nach einem Neustart.{warn}"}
+    if a == "name":
+        if args.get("name"):
+            am.set_owner.long_name = str(args["name"])[:39]
+        if args.get("kurz"):
+            am.set_owner.short_name = str(args["kurz"])[:4]
+        await _ph_tk_admin(phone, host, d["my"], am)
+        return {"meldung": "Name gespeichert (übers Handy)."}
+    if a == "neustart":
+        am.reboot_seconds = 3
+        await _ph_tk_admin(phone, host, d["my"], am)
+        return {"meldung": "Gerät startet neu (übers Handy)."}
+    if a == "aus":
+        am.shutdown_seconds = 3
+        await _ph_tk_admin(phone, host, d["my"], am)
+        return {"meldung": "Gerät schaltet sich aus (übers Handy)."}
+    if a == "werkseinstellungen":
+        if args.get("komplett"):
+            am.factory_reset_device = 1
+        else:
+            am.factory_reset_config = 1
+        await _ph_tk_admin(phone, host, d["my"], am)
+        return {"meldung": "Werkseinstellungen werden geladen, das Gerät startet neu (übers Handy)."}
+    raise ValueError("aktion: lesen | setzen | name | neustart | aus | werkseinstellungen")
+
+
 async def _ph_scan(phone: str, args: dict) -> dict:
     t0 = time.time()
     nets = [n["netz"] for n in _esp_phones.get(phone, {}).get("netze", [])]
@@ -41663,14 +41802,9 @@ async def _esp_phone_do(phone: str, action: str, args: dict) -> dict:
         cmds = [str(c)[:200] for c in (args.get("befehle") or ([args["befehl"]] if args.get("befehl") else [])) if str(c).strip()]
         return await _ph_tk_cmd(phone, str(args.get("adresse") or ""), cmds, max(1.0, min(30.0, float(args.get("warten") or 3))))
     if action == "tk_cfg":
-        sub = str(args.get("aktion") or "lesen")
-        if str(args.get("verbindung") or "wlan") == "wlan" and sub == "neustart":
-            admin_pb2 = await asyncio.to_thread(_esp_pip, "meshtastic.protobuf.admin_pb2", "meshtastic")
-            am = admin_pb2.AdminMessage()
-            am.reboot_seconds = 2
-            r = await _ph_tk_cmd(phone, str(args.get("adresse") or ""), [], 2, roh=[(6, am.SerializeToString())])  # 6 = ADMIN_APP
-            return {**r, "meldung": "Neustart geschickt (übers Handy)."}
-        raise ValueError("Diese Einstellung geht übers Handy nicht. Bitte das Jarvis-HUD am PC öffnen (dort geht alles).")
+        if str(args.get("verbindung") or "wlan") != "wlan":
+            raise ValueError("Über das Handy geht nur WLAN/Hotspot. Für USB oder Bluetooth bitte das Jarvis-HUD am PC öffnen.")
+        return await _ph_tk_cfg(phone, args)
     raise ValueError("Das geht nur am PC (USB oder Bluetooth). Bitte das Jarvis-HUD am PC öffnen.")
 
 
@@ -42144,6 +42278,10 @@ async def esp_post(request: Request):
             return JSONResponse(await _esp_pc(dev, "tk_ble_scan", {}, 90))
         if a == "job":
             return JSONResponse(await _esp_pc(dev, "esp_job", {"job": d.get("job") or ""}, 20))
+        if a == "paket":  # Fehler-Aktion: Meshtastic-Zusatz am Server nachinstallieren
+            await asyncio.to_thread(_esp_pip, "meshtastic.protobuf.admin_pb2", "meshtastic")
+            await asyncio.to_thread(_esp_pip, "google.protobuf.json_format", "protobuf")
+            return JSONResponse({"ok": True, "meldung": "Meshtastic-Zusatz am Server installiert."})
         x = _esp_find(str(d.get("id") or d.get("name") or ""))
         if a == "status":
             st = await esp_status(dev, x)
