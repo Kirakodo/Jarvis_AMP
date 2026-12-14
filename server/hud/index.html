@@ -18807,7 +18807,7 @@ const AVA = (() => {
   }
   async function open(on, o = {}) {
     ensure(); $("#av-dlg").hidden = $("#av-bg").hidden = !on;
-    if (!on) { stopRec(true); clearInterval(S.poll); S.poll = 0; return; }
+    if (!on) { stopRec(true); stopPrev(); clearInterval(S.poll); S.poll = 0; return; }
     openDrawer(false);
     $("#av-body").innerHTML = '<span class="hint">Lade…</span>';
     await load();
@@ -18887,23 +18887,46 @@ const AVA = (() => {
   }
   function consentView(B) {
     const n = S.neu, ich = n.rolle === "ich";
-    const satz = `Ich, ${n.name || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. Ich kann das jederzeit widerrufen.`;
+    const satz = `Ich, ${n.name || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme nutzt.`;
     B.innerHTML = `<div class="am-card"><h4>${ich ? "Meinen Avatar einrichten" : "Neue Person: Zustimmung aufnehmen"}</h4>
         ${ich ? "" : '<div class="av-intro">Die Person selbst sitzt vor der Kamera und spricht den Satz. Ohne ihre eigene Aufnahme geht es nicht.</div>'}
         <label class="av-lbl">Name${ich ? " (dein Name)" : " der Person"}</label><input id="av-name" value="${E(n.name)}" placeholder="Vorname Nachname" autocomplete="off">
         <div class="av-satz" id="av-satz">„${E(satz)}“</div>
-        <div class="av-cam"><video id="av-video" playsinline muted></video><div class="av-recdot" id="av-recdot" hidden>● Aufnahme <span id="av-rect">0</span> s</div></div>
-        <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="av-rec">${S.rec ? "Stopp und prüfen" : "Kamera an und Aufnahme starten"}</button>
+        <div class="av-cam"><video id="av-video" playsinline muted autoplay poster="${BLANK}"></video><div class="av-camwait" id="av-camwait">${S.camErr ? E(S.camErr) : "Kamera startet …"}</div><div class="av-recdot" id="av-recdot" hidden>● Aufnahme <span id="av-rect">0</span> s</div></div>
+        <ol class="av-steps"><li>Gesicht mittig ins Bild.</li><li>„Aufnahme starten“ drücken und den Satz oben ruhig vorlesen.</li><li>„Fertig“ drücken. Kleine Versprecher sind kein Problem.</li></ol>
+        <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="av-rec"${S.checking ? " disabled" : ""}>${S.checking ? "Prüfe …" : S.rec ? "Fertig" : "Aufnahme starten"}</button>
           <button class="small-btn" data-act="av-cancel">Abbrechen</button><span class="hint" id="av-recst"></span></div>
-        <small class="hint">Jarvis macht während der Aufnahme 3 Fotos. Gespeichert werden Aufnahme, Fotos und das Erkannte als Nachweis.</small></div>`;
-    $("#av-name").addEventListener("input", e => { S.neu.name = e.target.value; $("#av-satz").textContent = `„Ich, ${e.target.value.trim() || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. Ich kann das jederzeit widerrufen.“`; });
-    if (S.rec && S.rec.stream) { const v = $("#av-video"); v.srcObject = S.rec.stream; v.play().catch(() => {}); $("#av-recdot").hidden = false; }
+        ${S.lastErr ? `<div class="av-err">${E(S.lastErr)}</div>` : ""}
+        <small class="hint">Du kannst das jederzeit widerrufen. Jarvis macht während der Aufnahme 3 Fotos. Gespeichert werden Aufnahme, Fotos und das Erkannte als Nachweis.</small></div>`;
+    $("#av-name").addEventListener("input", e => { S.neu.name = e.target.value; $("#av-satz").textContent = `„Ich, ${e.target.value.trim() || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme nutzt.“`; });
+    if (S.rec && S.rec.stream) { attach(S.rec.stream); $("#av-recdot").hidden = false; }
+    else preview();
   }
+  const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  /* Vorschau: Kamera läuft schon vor der Aufnahme (live statt grauem Play-Symbol), dieselbe Kamera nimmt dann auf */
+  function attach(st) {
+    const v = $("#av-video"); if (!v) return;
+    if (v.srcObject !== st) v.srcObject = st;
+    const w = $("#av-camwait");
+    const ok = () => { if (w) w.hidden = true; };
+    v.onplaying = ok; v.play().then(ok).catch(() => { if (w) { w.hidden = false; w.textContent = "Tippen, um die Kamera zu zeigen"; } v.onclick = () => v.play().then(ok).catch(() => {}); });
+  }
+  async function preview() {
+    if (S.prev && S.prev.active) return attach(S.prev);
+    if (S.prevBusy) return; S.prevBusy = true;
+    try { S.prev = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: "user", width: { ideal: 1280 } } }); S.camErr = ""; }
+    catch (e) { S.prev = null; S.camErr = "Kein Zugriff auf Kamera/Mikrofon: " + e.message; const w = $("#av-camwait"); if (w) w.textContent = S.camErr; }
+    S.prevBusy = false;
+    if (S.prev && S.neu && $("#av-video")) attach(S.prev); else stopPrev();
+  }
+  function stopPrev() { if (S.prev) { S.prev.getTracks().forEach(t => t.stop()); S.prev = null; } }
   const snap = v => new Promise(r => { try { const c = document.createElement("canvas"); c.width = v.videoWidth || 640; c.height = v.videoHeight || 480; c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => r(b), "image/jpeg", .9); } catch { r(null); } });
   async function startRec(kind, pid) {
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia(kind === "probe" ? { audio: true } : { audio: true, video: { facingMode: "user", width: { ideal: 1280 } } }); }
+    if (kind === "consent" && S.prev && S.prev.active) { stream = S.prev; S.prev = null; }
+    else try { stream = await navigator.mediaDevices.getUserMedia(kind === "probe" ? { audio: true } : { audio: true, video: { facingMode: "user", width: { ideal: 1280 } } }); }
     catch (e) { toast("Kein Zugriff auf " + (kind === "probe" ? "das Mikrofon" : "Kamera/Mikrofon") + ": " + e.message, "err"); return; }
+    S.lastErr = "";
     const mime = ["video/webm;codecs=vp8,opus", "video/webm", "audio/webm;codecs=opus", "audio/webm", "video/mp4", "audio/mp4"].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m) && (kind !== "probe" || m.startsWith("audio"))) || "";
     const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
     const R = S.rec = { kind, pid, stream, mr, chunks: [], fotos: [], t0: Date.now(), tick: 0 };
@@ -18926,12 +18949,13 @@ const AVA = (() => {
     const r = await stopRec(false); if (!r) return;
     const blob = new Blob(r.chunks, { type: r.mr.mimeType || "video/webm" });
     if (kind === "consent") {
-      const st = $("#av-recst"); if (st) st.textContent = "Prüfe den Satz …";
+      S.checking = true; show(); const st = $("#av-recst"); if (st) st.textContent = "Prüfe den Satz …";
       const fd = new FormData(); fd.append("name", (S.neu || {}).name || ""); fd.append("rolle", (S.neu || {}).rolle || "person"); fd.append("aufnahme", blob, "zustimmung.webm");
       r.fotos.forEach((f, i) => fd.append("foto", f, `foto-${i + 1}.jpg`));
       const j = await form("/j/avatar/zustimmung", fd);
-      if (res(j)) { S.neu = null; await load(); show("personen"); }
-      else { const s2 = $("#av-recst"); if (s2) s2.textContent = ""; show(); }
+      S.checking = false;
+      if (j && !j.fehler) { res(j); S.neu = null; S.lastErr = ""; stopPrev(); await load(); show("personen"); }
+      else { S.lastErr = (j && j.fehler) || "Fehler"; sfx("error"); show(); }
     } else {
       const fd = new FormData(); fd.append("person", r.pid); fd.append("aufnahme", blob, "probe.webm");
       res(await form("/j/avatar/probe", fd)); S.d = await get(); show();
@@ -18978,7 +19002,7 @@ const AVA = (() => {
   async function act(a, b) {
     if (a === "av-close") return open(false);
     if (a === "av-reload") { await load(); return show(); }
-    if (a === "av-tab") { if (S.rec) await stopRec(true); S.neu = null; S.dlg = null; S.inv = null; return show(b.dataset.tab); }
+    if (a === "av-tab") { if (S.rec) await stopRec(true); stopPrev(); S.lastErr = ""; S.neu = null; S.dlg = null; S.inv = null; return show(b.dataset.tab); }
     if (a === "av-ask") { S.dlg = b.dataset.n; return show("personen"); }
     if (a === "av-askx" || a === "av-invdone") { S.dlg = null; S.inv = null; await load(); return show(); }
     if (a === "av-here") { S.dlg = null; S.neu = { name: b.dataset.n, rolle: "person" }; return show(); }
@@ -18990,7 +19014,7 @@ const AVA = (() => {
     if (a === "av-share") { try { await navigator.share({ title: "Einladung KI-Avatar", text: `Hallo ${S.inv.name}, darf Jarvis dein Gesicht und deine Stimme für KI-Avatare nutzen? Du entscheidest selbst:`, url: S.inv.url }); } catch {} return; }
     if (a === "av-conn") { open(false); return typeof ZOOM !== "undefined" && ZOOM.goSet ? ZOOM.goSet("conn", "Avatar") : openDrawer(true); }
     if (a === "av-new") { S.neu = { name: "", rolle: b.dataset.rolle === "ich" ? "ich" : "person" }; return show("personen"); }
-    if (a === "av-cancel") { await stopRec(true); S.neu = null; return show(); }
+    if (a === "av-cancel") { await stopRec(true); stopPrev(); S.neu = null; S.lastErr = ""; return show(); }
     if (a === "av-rec") {
       if (S.rec) return finishRec();
       if (!((S.neu || {}).name || "").trim()) return toast("Bitte zuerst den Namen eintragen.", "err");
@@ -19055,6 +19079,9 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "avatar", n: "Avatar-
   #av-dlg .av-satz { margin: 10px 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(var(--acc-rgb), .06); border-radius: 6px; font-size: 15px; line-height: 1.5; }
   #av-dlg .av-cam { position: relative; max-width: 480px; aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden; }
   #av-dlg .av-cam video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #av-dlg .av-camwait { position: absolute; inset: 0; display: grid; place-items: center; color: #cfd8e3; font-size: 14px; text-align: center; padding: 12px; pointer-events: none; }
+  #av-dlg .av-steps { margin: 8px 0 0; padding-left: 20px; line-height: 1.5; color: var(--muted); }
+  #av-dlg .av-err { margin-top: 8px; padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--err, #f85149); background: rgba(248,81,73,.08); overflow-wrap: anywhere; }
   #av-dlg .av-recdot { position: absolute; top: 8px; left: 10px; color: #ff5a5a; font-weight: 600; font-size: 13px; text-shadow: 0 1px 2px #000; }
   #av-dlg .av-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
   #av-dlg .av-r { padding: 8px; } #av-dlg .av-r a.small-btn { text-decoration: none; }

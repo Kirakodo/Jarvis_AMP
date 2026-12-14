@@ -55650,8 +55650,8 @@ def av_did_config(mimik: str) -> dict:
 
 
 def _av_satz(name: str) -> str:
-    return (f"Ich, {name}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. "
-            "Ich kann das jederzeit widerrufen.")
+    # Kurz und mit Alltagswörtern, damit die Spracherkennung ihn sicher versteht (Widerruf steht daneben im Fenster)
+    return f"Ich, {name}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme nutzt."
 
 
 def _av_norm(t: str) -> str:
@@ -55659,22 +55659,43 @@ def _av_norm(t: str) -> str:
     return " ".join(_re.sub(r"[^\wäöü ]+", " ", t).split())
 
 
-def _av_word_in(word: str, words: list) -> bool:
-    w = _av_norm(word)
-    return any(_difflib.SequenceMatcher(None, w, x).ratio() >= 0.75 for x in words) if w else False
+def _av_grams(words: list) -> list:
+    """Einzelwörter plus 2-3 zusammengezogene Nachbarwörter („ein verstanden“ -> „einverstanden“)."""
+    out = list(words)
+    for n in (2, 3):
+        out += ["".join(words[i:i + n]) for i in range(len(words) - n + 1)]
+    return out
+
+
+def _av_word_in(word: str, words: list, cut: float = 0.75) -> bool:
+    w = _av_norm(word).replace(" ", "")
+    return any(_difflib.SequenceMatcher(None, w, x).ratio() >= cut for x in _av_grams(words)) if w else False
+
+
+_AV_NEIN = _re.compile(r"\b(?:nicht|kein\w*|nie|niemals)\s+(?:\w+\s+){0,2}ein\s*verstanden|\bnicht\s+einverstanden|\bein\s*verstanden\s+bin\s+ich\s+nicht")
 
 
 def av_check_consent(said: str, name: str) -> dict:
-    """Passt das Gesprochene zum Zustimmungssatz? Name, „einverstanden“ und „widerrufen“ müssen vorkommen."""
-    want, got = _av_norm(_av_satz(name)).split(), _av_norm(said).split()
-    ratio = _difflib.SequenceMatcher(None, want, got).ratio() if got else 0.0
-    first = (_av_norm(name).split() or [""])[0]
-    fehlt = [w for w, ok in (("den Namen", _av_word_in(first, got)), ("„einverstanden“", _av_word_in("einverstanden", got)),
-                             ("„widerrufen“", _av_word_in("widerrufen", got)), ("„Gesicht“", _av_word_in("gesicht", got)),
-                             ("„Stimme“", _av_word_in("stimme", got))) if not ok]
-    ok = ratio >= 0.6 and not fehlt
-    why = "" if ok else ("Ich habe nichts verstanden." if not got else
-                         "Der Satz passt nicht" + (f" (es fehlt {', '.join(fehlt)})" if fehlt else f" (nur {round(ratio * 100)} % gleich)") + ".")
+    """Passt das Gesprochene zum Zustimmungssatz? Tolerant gegen Hörfehler der Spracherkennung („wieder rufen“, „Abertare“):
+    Pflicht sind nur der Name, „einverstanden“ (nicht verneint) und „Gesicht“ oder „Stimme“, dazu grob derselbe Satz."""
+    got = _av_norm(said).split()
+    if not got:
+        return {"ok": False, "aehnlichkeit": 0.0, "grund": "Ich habe nichts verstanden. Bitte näher ans Mikrofon und etwas lauter sprechen."}
+    want_s, got_s = _av_norm(_av_satz(name)).replace(" ", ""), "".join(got)
+    ratio = _difflib.SequenceMatcher(None, want_s, got_s).ratio()
+    names = [x for x in _av_norm(name).split() if len(x) > 1] or [_av_norm(name)]
+    fehlt = []
+    if not any(_av_word_in(x, got, 0.7) for x in names):
+        fehlt.append("den Namen")
+    if not _av_word_in("einverstanden", got):
+        fehlt.append("„einverstanden“")
+    if not (_av_word_in("gesicht", got) or _av_word_in("stimme", got)):
+        fehlt.append("„Gesicht“ und „Stimme“")
+    if _AV_NEIN.search(_av_norm(said)):
+        return {"ok": False, "aehnlichkeit": round(ratio, 2), "grund": "Ich habe „nicht einverstanden“ verstanden. Ohne Zustimmung speichere ich nichts."}
+    ok = not fehlt and ratio >= 0.5
+    why = "" if ok else ("Ich habe " + " und ".join(fehlt) + " nicht gehört." if fehlt else
+                         f"Das klang nach einem anderen Satz (nur {round(ratio * 100)} % gleich).")
     return {"ok": ok, "aehnlichkeit": round(ratio, 2), "grund": why}
 
 
@@ -56821,8 +56842,8 @@ async def av_invite_page(tok: str):
 <li>Für die Stimme kann deine Aufnahme an ElevenLabs gehen, für Videos ein Foto an D-ID, für Bilder Fotos an Google oder OpenAI.</li>
 <li>Du kannst jederzeit widerrufen. Nach dem Zustimmen bekommst du einen eigenen Widerruf-Link. Dann wird alles von dir gelöscht.</li></ul></div>
 <div id="start"><button id="ja">Ich möchte zustimmen</button><button class="no" id="nein">Nein danke</button></div>
-<div id="rec" hidden><p>Sprich diesen Satz laut und deutlich in die Kamera:</p><div class="satz">„{satz}“</div><p></p>
-<video id="v" playsinline muted></video><p><button id="go">Aufnahme starten</button><span class="st" id="st"></span></p></div>
+<div id="rec" hidden><p>Sprich diesen Satz laut und deutlich in die Kamera:</p><div class="satz">„{satz}“</div><p>Du kannst das jederzeit widerrufen. Kleine Versprecher sind kein Problem.</p>
+<video id="v" playsinline muted autoplay poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><p><button id="go">Aufnahme starten</button><span class="st" id="st"></span></p></div>
 <div id="done" hidden></div>"""
     script = f"""<script>
 const T={_json.dumps(tok)},$=s=>document.querySelector(s);let mr,stream,chunks=[],fotos=[],t0=0,timer=0;
