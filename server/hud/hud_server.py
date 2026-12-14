@@ -2126,7 +2126,7 @@ AI_PRESETS = {  # Reihenfolge = Standard-Reihenfolge (Gemini zuerst)
     "custom": {"name": "Eigene Adresse (OpenAI-kompatibel)", "url": "", "model": ""},
 }
 SECRET_FIELDS = {f"ai_{p}_key" for p in AI_PRESETS} | {"whatsapp_key", "ical_urls", "whatsapp_phone"}
-PLAIN_FIELDS = {f"ai_{p}_model" for p in AI_PRESETS} | {"ai_custom_url", "ai_order", "push_timers"}
+PLAIN_FIELDS = {f"ai_{p}_model" for p in AI_PRESETS} | {"ai_custom_url", "ai_order", "ai_off", "push_timers"}
 
 
 def _secrets_load() -> dict:
@@ -2166,7 +2166,9 @@ async def secrets_get():
     out.update({k: _mask(s.get(k, "")) for k in SECRET_FIELDS})
     out["set"] = {k: bool(s.get(k)) for k in SECRET_FIELDS}
     out["presets"] = AI_PRESETS
+    await _ollama_installed_refresh()
     out["ai_order"] = ",".join(_ai_order_full(s))
+    out["ai_list"] = _ai_order_names(s)
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
@@ -2199,19 +2201,70 @@ async def secrets_put(request: Request):
 
 
 # ---------------- Externe KI (OpenAI-kompatibel), lokales Modell als Ersatz ----------------
+def _ai_off(s: dict) -> set[str]:
+    """KIs, die Sven in der KI-Reihenfolge ausgeschaltet hat (werden übersprungen)."""
+    return {p for p in str(s.get("ai_off") or "").split(",") if p}
+
+
 def _ai_order(s: dict) -> list[str]:
-    order = [p for p in str(s.get("ai_order") or "").split(",") if p in AI_PRESETS]
-    return order + [p for p in AI_PRESETS if p not in order]
+    """Nur externe Anbieter, in Svens Reihenfolge, ohne ausgeschaltete."""
+    return [p for p in _ai_order_full(s) if p in AI_PRESETS and p not in _ai_off(s)]
+
+
+# Lokale Modelle auf dem Server (Ollama): "lokal" = aktives Sprachmodell, "ollama:<name>" = jedes weitere Modell
+# (z. B. Nemotron), damit jede KI einzeln in der Reihenfolge steht.
+_ollama_inst: dict = {"names": [], "t": 0.0}
+
+
+async def _ollama_installed_refresh(max_age: float = 60.0) -> list[str]:
+    if IS_PC or time.time() - _ollama_inst["t"] < max_age:
+        return _ollama_inst["names"]
+    _ollama_inst["t"] = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as c:
+            r = await c.get(OLLAMA + "/api/tags")
+        _ollama_inst["names"] = sorted(m["name"] for m in r.json().get("models", []) if m.get("name"))
+    except Exception:  # noqa: BLE001
+        pass
+    return _ollama_inst["names"]
+
+
+def _ai_local_ids() -> list[str]:
+    """Weitere lokale Modelle als eigene Einträge: installierte + die Nemotron-Modelle zum Einrichten."""
+    if IS_PC:
+        return []
+    names = list(_ollama_inst["names"]) + [m["name"] for m in globals().get("_MDL_ALTERNATIVEN", [])]
+    names = [n for n in names if not _re.search(r"embed|-jarvis-backup|:.*backup", n)]
+    out: list[str] = []
+    for n in names:
+        if n != LOCAL_MODEL and f"ollama:{n}" not in out:
+            out.append(f"ollama:{n}")
+    return out
+
+
+def _ai_local_model(p: str) -> str:
+    """Modellname eines lokalen Eintrags ("lokal" -> aktives Modell), sonst ""."""
+    if p == "lokal":
+        return LOCAL_MODEL
+    return p[7:] if p.startswith("ollama:") else ""
+
+
+def _ai_local_ready(p: str) -> bool:
+    m = _ai_local_model(p)
+    return bool(m) and (p == "lokal" or m in _ollama_inst["names"])
 
 
 def _ai_order_full(s: dict) -> list[str]:
-    """Reihenfolge samt lokalem Modell ("lokal", Standard: ganz hinten), so wie Sven sie in den Einstellungen festlegt."""
-    raw = [p for p in str(s.get("ai_order") or "").split(",") if p in AI_PRESETS or p == "lokal"]
+    """Alle KIs in Svens Reihenfolge: externe Anbieter, "lokal" (aktives Modell, Standard ganz hinten) und jedes weitere
+    lokale Modell ("ollama:<name>", z. B. Nemotron). Ausgeschaltete stehen mit drin (siehe _ai_off)."""
+    extra = _ai_local_ids()
     seen: list[str] = []
-    for p in raw:
-        if p not in seen:
+    for p in str(s.get("ai_order") or "").split(","):
+        if p == f"ollama:{LOCAL_MODEL}":  # dieses Modell ist gerade das aktive -> "lokal"
+            p = "lokal"
+        if (p in AI_PRESETS or p == "lokal" or p in extra) and p not in seen:
             seen.append(p)
-    return seen + [p for p in [*AI_PRESETS, "lokal"] if p not in seen]
+    return seen + [p for p in [*AI_PRESETS, "lokal", *extra] if p not in seen]
 
 
 def _ai_one(s: dict, prov: str) -> dict | None:
@@ -2250,15 +2303,22 @@ def _strip_think(t: str) -> str:
 async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.8, external: bool = True,
                   timeout: float = 45.0, json_mode: bool = False) -> dict:
     """Antwort von der externen KI (Anbieter der Reihe nach), sonst vom lokalen Modell. Gibt {"text", "source"} zurueck."""
-    order = _ai_order_full(_secrets_load()) if external else ["lokal"]
+    if external:
+        await _ollama_installed_refresh()
+    s = _secrets_load()
+    off = _ai_off(s)
+    order = [p for p in _ai_order_full(s) if p not in off] if external else ["lokal"]
     ext = {c["provider"]: c for c in (_ai_confs() if external else []) if c["model"]}
-    tried = False
+    tried: set[str] = set()
     for prov in order:
-        if prov == "lokal":
-            if [p for p in order[order.index("lokal") + 1:] if p in ext]:  # lokal steht vor externen: zuerst lokal probieren
-                loc, tried = await _ai_local_once(messages, max_tokens, temperature, json_mode), True
-                if loc.get("text"):
-                    return loc
+        if _ai_local_model(prov):
+            m = _ai_local_model(prov)
+            if not _ai_local_ready(prov) or m in tried:
+                continue
+            loc = await _ai_local_once(messages, max_tokens, temperature, json_mode, m)
+            tried.add(m)
+            if loc.get("text"):
+                return loc
             continue
         conf = ext.get(prov)
         if not conf:
@@ -2266,13 +2326,13 @@ async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.
         r = await _ai_call(conf, messages, max_tokens, temperature, timeout)
         if r is not None:
             return {"text": r, "source": "extern", "provider": conf["provider"], "model": conf["model"]}
-    if tried:
+    if LOCAL_MODEL in tried or (external and "lokal" in off):
         return {"text": "", "source": "", "error": "keine KI erreichbar"}
     return await _ai_local_once(messages, max_tokens, temperature, json_mode)
 
 
-async def _ai_local_once(messages: list, max_tokens: int, temperature: float, json_mode: bool = False) -> dict:
-    body = {"model": LOCAL_MODEL, "messages": messages, "stream": False,
+async def _ai_local_once(messages: list, max_tokens: int, temperature: float, json_mode: bool = False, model: str = "") -> dict:
+    body = {"model": model or LOCAL_MODEL, "messages": messages, "stream": False,
             "options": {"temperature": temperature, "num_predict": max_tokens}, "think": False}
     if json_mode:
         body["format"] = "json"
@@ -2280,7 +2340,7 @@ async def _ai_local_once(messages: list, max_tokens: int, temperature: float, js
         async with httpx.AsyncClient(timeout=120.0) as c:
             r = await c.post(OLLAMA + "/api/chat", json=body)
         r.raise_for_status()
-        return {"text": _strip_think(r.json().get("message", {}).get("content", "")), "source": "lokal"}
+        return {"text": _strip_think(r.json().get("message", {}).get("content", "")), "source": "lokal", "model": model or LOCAL_MODEL}
     except (httpx.HTTPError, ValueError) as exc:
         return {"text": "", "source": "", "error": str(exc)}
 
@@ -22829,7 +22889,11 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
     steps = max(1, min(int(_as_settings()["steps"]), 12))
     ext = {} if ctx.get("no_external") else {c["provider"]: c for c in _ai_confs() if c["model"]}
     lc = _local_agent_conf()
-    confs = [lc if p == "lokal" else ext.get(p) for p in _ai_order_full(_secrets_load())]
+    await _ollama_installed_refresh()
+    s_ = _secrets_load()
+    off = _ai_off(s_)
+    confs = [(dict(lc, model=_ai_local_model(p)) if lc and _ai_local_ready(p) else None) if _ai_local_model(p) else ext.get(p)
+             for p in _ai_order_full(s_) if p not in off]
     confs = [c for c in confs if c]
     if not confs:
         yield {"t": "local"}
@@ -43246,33 +43310,80 @@ _AI_ALIAS = {"claude": "anthropic", "anthropic": "anthropic", "gemini": "gemini"
              "lokale": "lokal", "lokales": "lokal", "qwen": "lokal", "ollama": "lokal", "server": "lokal"}
 
 
+def _ai_local_title(m: str) -> str:
+    for x in globals().get("_MDL_ALTERNATIVEN", []):
+        if x["name"] == m:
+            return x["titel"]
+    return m
+
+
 def _ai_order_names(s: dict) -> list[dict]:
     ext = {c["provider"] for c in _ai_confs() if c["model"]} if s is not None else set()
+    off = _ai_off(s)
     out = []
     for p in _ai_order_full(s):
+        m = _ai_local_model(p)
         if p == "lokal":
-            out.append({"id": p, "name": f"Lokales Modell ({LOCAL_MODEL})", "bereit": bool(_local_agent_conf()) or bool(LOCAL_MODEL)})
+            out.append({"id": p, "name": f"{_ai_local_title(m)} (lokal, aktiv)", "bereit": bool(_local_agent_conf()) or bool(LOCAL_MODEL),
+                        "lokal": True, "info": "Aktives Sprachmodell auf dem Server"})
+        elif m:
+            inst = m in _ollama_inst["names"]
+            out.append({"id": p, "name": f"{_ai_local_title(m)} (lokal)", "bereit": inst, "lokal": True,
+                        "info": m + ("" if inst else " · nicht installiert (Einstellungen → KI-Modell)")})
         else:
-            out.append({"id": p, "name": _PROV_NAMES.get(p, AI_PRESETS[p]["name"]), "bereit": p in ext})
+            out.append({"id": p, "name": _PROV_NAMES.get(p, AI_PRESETS[p]["name"]), "bereit": p in ext, "lokal": False, "info": ""})
+        out[-1]["aus"] = p in off
     return out
 
 
-@_tool("ki_reihenfolge", "Reihenfolge der KIs (Claude, Gemini, ChatGPT, OpenRouter, eigene, lokales Modell) ansehen oder ändern. "
-       "aktion = zeigen | setzen. reihenfolge = Namen mit Komma, z. B. 'claude, lokal, gemini' (fehlende kommen dahinter).",
-       {"aktion": ("text", True, "zeigen oder setzen"), "reihenfolge": ("text", False, "z. B. claude, lokal, gemini")}, "normal")
+def _ai_find(w: str) -> str:
+    """Gesprochener Name -> Eintrag der KI-Reihenfolge ("claude", "nemotron", "lightning", "qwen", "lokal" …)."""
+    w = _norm_de(w or "").lower().strip()
+    if not w:
+        return ""
+    k = _AI_ALIAS.get(w.split(" ")[0])
+    if k and k != "lokal" and not w.startswith("qwen"):
+        return k
+    full = _ai_order_full(_secrets_load())
+    if _re.search(r"nemotron|lightning|blitz|bolt|nvidia", w):
+        m = _mdl_alias("nemotron " + w)
+        return "lokal" if m == LOCAL_MODEL else (f"ollama:{m}" if f"ollama:{m}" in full else "")
+    for p in full:  # Teil des Modellnamens, z. B. "qwen", "gemma", "llama3"
+        m = _ai_local_model(p)
+        if m and p != "lokal" and w.replace(" ", "") in m.replace("-", "").replace(".", "") and not LOCAL_MODEL.startswith(w.split(" ")[0]):
+            return p
+    return "lokal" if k == "lokal" or w.split(" ")[0] in LOCAL_MODEL else ""
+
+
+@_tool("ki_reihenfolge", "Reihenfolge ALLER KIs (Claude, Gemini, ChatGPT, OpenRouter, eigene, aktives lokales Modell und jedes weitere "
+       "lokale Modell wie Nemotron) ansehen, ändern oder einzelne aus-/einschalten. aktion = zeigen | setzen | aus | an. "
+       "reihenfolge = Namen mit Komma, z. B. 'nemotron, claude, lokal, gemini' (fehlende kommen dahinter). ki = Name bei aus/an.",
+       {"aktion": ("text", True, "zeigen, setzen, aus oder an"), "reihenfolge": ("text", False, "z. B. nemotron, claude, lokal"),
+        "ki": ("text", False, "z. B. gemini (für aus/an)")}, "normal")
 async def _t_ki_reihenfolge(a, ctx):
+    await _ollama_installed_refresh()
     s = _secrets_load()
-    if _pc_norm(a.get("aktion") or "zeigen").startswith("setz") or a.get("reihenfolge"):
+    akt = _pc_norm(a.get("aktion") or "zeigen")
+    if akt in ("aus", "an", "ein") or akt.startswith(("ausschalt", "einschalt", "abschalt", "deaktiv", "aktiv")):
+        p = _ai_find(str(a.get("ki") or a.get("reihenfolge") or ""))
+        if not p:
+            return {"fehler": "Diese KI kenne ich nicht. Sag z. B. Claude, Gemini, Nemotron oder lokal."}
+        off = _ai_off(s)
+        (off.add if akt.startswith(("aus", "abschalt", "deaktiv")) else off.discard)(p)
+        s["ai_off"] = ",".join(sorted(off))
+        _secrets_save(s)
+    elif akt.startswith("setz") or a.get("reihenfolge"):
         want = []
         for w in _re.split(r"[,;/]|\bdann\b|\bund\b", _norm_de(str(a.get("reihenfolge") or "")).lower()):
-            k = _AI_ALIAS.get(w.strip().split(" ")[0] if w.strip() else "")
+            k = _ai_find(w)
             if k and k not in want:
                 want.append(k)
         if not want:
-            return {"fehler": "Keine KI erkannt. Möglich: Claude, Gemini, ChatGPT, OpenRouter, eigene, lokal."}
+            return {"fehler": "Keine KI erkannt. Möglich: Claude, Gemini, ChatGPT, OpenRouter, eigene, lokal, Nemotron."}
         s["ai_order"] = ",".join(want + [p for p in _ai_order_full(s) if p not in want])
         _secrets_save(s)
-    return {"reihenfolge": [f"{i + 1}. {x['name']}" + ("" if x["bereit"] else " (nicht eingerichtet)") for i, x in enumerate(_ai_order_names(s))]}
+    return {"reihenfolge": [f"{i + 1}. {x['name']}" + (" (aus)" if x["aus"] else "" if x["bereit"] else " (nicht eingerichtet)")
+                            for i, x in enumerate(_ai_order_names(s))]}
 
 
 # ---------------- Sprachmodell: auf Updates pruefen und aktualisieren ----------------
