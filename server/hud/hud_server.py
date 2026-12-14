@@ -40326,7 +40326,8 @@ def esp_upsert(d: dict, from_scan: bool = False) -> dict:
     if old and from_scan:
         # Suche überschreibt nie selbst vergebene Namen/Notizen, nur Technik
         d = {k: v for k, v in d.items() if k not in ("name", "notiz") or not old.get(k)
-             or (k == "name" and _esp_auto_name(old.get("name")) and not _esp_auto_name(v))}
+             or (k == "name" and _esp_auto_name(old.get("name")) and (not _esp_auto_name(v)
+                 or (str(v).startswith("ThinkKira") and not str(old.get("name")).startswith("ThinkKira"))))}
         if old.get("typ") not in ("esp", "", None) and d.get("typ") == "esp":
             d.pop("typ")
     x = _esp_clean(d, old)
@@ -40684,6 +40685,14 @@ def _tk_marked(headers: dict | None) -> bool:
     return any(str(k).lower() == _TK_MARK for k in (headers or {}))
 
 
+def _tk_hdr(get) -> bool:
+    """ThinkKira-Kennung am Header von OPTIONS /api/v1/toradio (jede ThinkKira-Firmware, auch ohne Kennung im Bericht)."""
+    try:
+        return _tk_marked(get("OPTIONS /api/v1/toradio")[2])
+    except (OSError, RuntimeError, ValueError, IndexError, TypeError):
+        return False
+
+
 def _esp_probe(ip: str, hint: dict | None = None, get=None) -> dict | None:
     """Was für ein ESP ist unter dieser Adresse? Tasmota, WLED, ESPEasy, ESPHome, Meshtastic/ThinkKira, sonstige.
     get(pfad) -> (status, bytes, headers): Abruf über eine andere Brücke (Handy); sonst direkt."""
@@ -40726,11 +40735,7 @@ def _esp_probe(ip: str, hint: dict | None = None, get=None) -> dict | None:
                 **({"modell": mod} if mod in TK_MODELS else {})}
     if isinstance(j, dict) and isinstance(j.get("data"), dict) and ("airtime" in j["data"] or "radio" in j["data"] or "device" in j["data"]):
         d = j["data"]
-        try:
-            _st, _b, oh = get("OPTIONS /api/v1/toradio")
-        except (OSError, RuntimeError, ValueError):
-            oh = {}
-        if _tk_marked(oh):  # ältere ThinkKira-Firmware ohne Kennung in /json/report
+        if _tk_hdr(get):  # ältere ThinkKira-Firmware ohne Kennung in /json/report
             return {"typ": "thinkkira", "name": hint.get("name") or f"ThinkKira {ip}", "adresse": ip,
                     "info": {"akku": (d.get("power") or {}).get("battery_percent"), "rssi": (d.get("wifi") or {}).get("rssi"),
                              "neustarts": (d.get("device") or {}).get("reboot_counter"), "uptime": (d.get("airtime") or {}).get("seconds_since_boot")}}
@@ -40754,6 +40759,8 @@ def _esp_probe(ip: str, hint: dict | None = None, get=None) -> dict | None:
         return {"typ": "esphome", "name": hint.get("name") or title or ip, "adresse": ip, "version": hint.get("version", ""),
                 "mac": hint.get("mac", ""), "info": {"webserver": bool(st)}}
     if "meshtastic" in low or hint.get("service") == "_meshtastic._tcp.local.":
+        if _tk_hdr(get):  # ThinkKira, nur /json/report kam nicht (Gerät schlief/zu langsam)
+            return {"typ": "thinkkira", "name": hint.get("name") or f"ThinkKira {ip}", "adresse": ip}
         return {"typ": "meshtastic", "name": hint.get("name") or title or f"Meshtastic {ip}", "adresse": ip}
     srv = str(h.get("Server") or h.get("server") or "").lower()
     if hint.get("esp") or "esp" in srv or "arduino" in srv or hint.get("service") in ("_arduino._tcp.local.", "_wled._tcp.local."):
@@ -41974,25 +41981,40 @@ async def esp_status(dev: str, x: dict) -> dict:
     typ, st = x.get("typ"), {"online": False, "t": time.time()}
     try:
         if typ in ("thinkkira", "meshtastic"):
-            r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["info", "get"], "warten": 4}, 90)
-            info = {"name": x.get("name")}
-            _tk_apply_info(info, r)
-            st.update(online=True, antworten=(r.get("antworten") or [])[:10], geraet=r.get("geraet") or {})
-            if info.get("typ") != "thinkkira" and typ == "meshtastic" and x.get("verbindung", "wlan") == "wlan" and x.get("adresse"):
-                try:  # ältere ThinkKira-Firmware: Kennung am Header von /api/v1/toradio
-                    oh = await _esp_pc(dev, "esp_http", {"url": f"http://{x['adresse']}/api/v1/toradio", "methode": "OPTIONS", "timeout": 6}, 30)
-                    if _tk_marked(oh.get("headers")):
+            info, r, cmd_err = {"name": x.get("name")}, {}, None
+            try:
+                r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["info", "get"], "warten": 4}, 90)
+                _tk_apply_info(info, r)
+                st.update(online=True, antworten=(r.get("antworten") or [])[:10], geraet=r.get("geraet") or {})
+            except ValueError as exc:
+                cmd_err = exc
+            if info.get("typ") != "thinkkira" and (typ == "meshtastic" or not x.get("modell")) and x.get("verbindung", "wlan") == "wlan" and x.get("adresse"):
+                # Kennung unabhängig vom Befehlsweg: Bericht (neue Firmware) oder Header an /api/v1/toradio (ältere)
+                try:
+                    p = (await _esp_pc(dev, "esp_probe", {"adresse": x["adresse"]}, 40)).get("geraet") or {}
+                    st["online"] = True
+                    if p.get("typ") == "thinkkira":
                         info["typ"] = "thinkkira"
-                        if not info.get("modell"):
-                            hw = str((r.get("geraet") or {}).get("hw") or "").upper()
-                            info["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else ""
+                        for k in ("modell", "version"):
+                            if p.get(k) and not info.get(k):
+                                info[k] = p[k]
+                        if (p.get("info") or {}).get("akku") is not None:
+                            info.setdefault("info", {})["akku"] = p["info"]["akku"]
                 except ValueError:
                     pass
+                if info.get("typ") == "thinkkira" and not info.get("modell"):
+                    hw = str((r.get("geraet") or {}).get("hw") or "").upper()
+                    info["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else ""
+            if cmd_err and not st["online"]:
+                raise cmd_err
             upd = {k: info[k] for k in ("version", "hw", "modell") if info.get(k)}
             if _esp_auto_name(x.get("name")) and (r.get("geraet") or {}).get("name"):
                 upd["name"] = r["geraet"]["name"]  # "Meshtastic 10.…" durch den echten Gerätenamen ersetzen
             if info.get("typ") == "thinkkira":
                 upd["typ"] = "thinkkira"
+                if _esp_auto_name(x.get("name")) and "name" not in upd:
+                    m = TK_MODELS.get(info.get("modell") or x.get("modell") or "")
+                    upd["name"] = f"{m['name'] if m else 'ThinkKira'} {x['adresse'].split('.')[-1]}" if x.get("adresse") else "ThinkKira"
             if (info.get("info") or {}).get("akku") is not None:
                 st["akku"] = info["info"]["akku"]
             if upd:
@@ -42271,8 +42293,35 @@ async def esp_scan(dev: str, netze: list | None = None) -> dict:
 
 
 # ---------------- Endpunkte für Fenster, Kachel, Widget ----------------
+_esp_recheck_t: dict[str, float] = {}
+
+
+def _esp_recheck_auto() -> None:
+    """Als Meshtastic eingetragene WLAN-Geräte im Hintergrund nachprüfen: ThinkKira wird so von selbst umgestellt."""
+    now = time.time()
+    todo = [x for x in _esp_list() if x.get("verbindung", "wlan") == "wlan" and x.get("adresse")
+            and (x.get("typ") == "meshtastic" or (x.get("typ") == "thinkkira" and not x.get("modell")))
+            and now - _esp_recheck_t.get(x["id"], 0) > 600][:12]
+    if not todo or not (_pc_target("") or _esp_phone_list()):
+        return
+    for x in todo:
+        _esp_recheck_t[x["id"]] = now
+
+    async def run():
+        for x in todo:
+            try:
+                await asyncio.wait_for(esp_status("hud", x), 60)
+            except Exception:  # noqa: BLE001
+                pass
+    _bg_spawn("Geräte nachprüfen", run, info="Jarvis prüft, ob als Meshtastic eingetragene Geräte ThinkKira sind.")
+
+
 @app.get("/j/esp")
 async def esp_get():
+    try:
+        _esp_recheck_auto()
+    except Exception:  # noqa: BLE001
+        pass
     lst = _esp_list()
     return JSONResponse({"geraete": [_esp_public(x) for x in lst], "pc": bool(_pc_target("")), "handy": [{"netze": _esp_phones[k]["netze"], "name": (_devices.get(k) or {}).get("name", "")} for k in _esp_phone_list()], "ha": _ha_ready(),
                          "suche": {k: v for k, v in _esp_scan_state.items()},

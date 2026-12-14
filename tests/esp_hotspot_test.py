@@ -223,5 +223,55 @@ try:
 finally:
     h._subprocess.run, h._esp_uv = orig_run, orig_uv
 
+# ---- Bericht kam nicht (Gerät schlief), nur Startseite/4403: Header klärt ThinkKira ----
+def g_slow(path):
+    if path == "/":
+        return 200, b"<html><title>Meshtastic Web</title>meshtastic</html>", {}
+    if path == "OPTIONS /api/v1/toradio":
+        return 204, b"", {"Access-Control-Allow-Private-Network": "true"}
+    raise OSError("timed out")
+r = h._esp_probe("10.139.141.1", {"service": "_meshtastic._tcp.local."}, get=g_slow)
+check(r and r["typ"] == "thinkkira", f"ohne /json/report: Header -> ThinkKira ({r and r['typ']})")
+
+# ---- bestehender Meshtastic-Eintrag wird beim Prüfen umgestellt, auch wenn Port-287-Befehle scheitern ----
+h._esp_store([])
+e = h.esp_upsert({"typ": "meshtastic", "name": "Meshtastic 10.139.141.1", "adresse": "10.139.141.1", "verbindung": "wlan"}, from_scan=True)
+orig_pc = h._esp_pc
+async def pc_fail(dev, action, args, timeout=30.0):
+    if action == "tk_cmd":
+        raise ValueError("Handy: Read timed out")
+    if action == "esp_probe":
+        return {"geraet": {"typ": "thinkkira", "adresse": args["adresse"], "modell": "sx", "name": "ThinkKira 10.139.141.1"}}
+    raise ValueError("nicht erwartet")
+h._esp_pc = pc_fail
+async def no_latest(x):
+    return {}
+orig_lat, h.esp_latest = h.esp_latest, no_latest
+try:
+    st = asyncio.run(h.esp_status("hud", e))
+    y = next(x for x in h._esp_list() if x["id"] == e["id"])
+    check(st["online"] and y["typ"] == "thinkkira" and y.get("modell") == "sx" and y["name"] == "ThinkKira SX 1",
+          f"Prüfen stellt um: {y['typ']} {y.get('modell')} {y['name']} (online {st['online']})")
+    # automatisch beim Öffnen der Liste
+    h._esp_store([])
+    e2 = h.esp_upsert({"typ": "meshtastic", "name": "Meshtastic 10.139.141.7", "adresse": "10.139.141.7", "verbindung": "wlan"}, from_scan=True)
+    async def go():
+        h._esp_recheck_auto()
+        for _ in range(50):
+            await asyncio.sleep(0.05)
+            if next(x for x in h._esp_list() if x["id"] == e2["id"])["typ"] == "thinkkira":
+                break
+        h._esp_recheck_auto()  # zweites Öffnen gleich danach: nicht nochmal
+    asyncio.run(go())
+    y2 = next(x for x in h._esp_list() if x["id"] == e2["id"])
+    check(y2["typ"] == "thinkkira", f"Öffnen der Liste stellt alte Einträge von selbst um ({y2['typ']})")
+finally:
+    h._esp_pc, h.esp_latest = orig_pc, orig_lat
+a = h.esp_upsert({"typ": "thinkkira", "name": "ThinkKira 10.139.141.7", "adresse": "10.139.141.7", "verbindung": "wlan"}, from_scan=True)
+h._esp_store([])
+a = h.esp_upsert({"typ": "meshtastic", "name": "Meshtastic 10.139.141.9", "adresse": "10.139.141.9", "verbindung": "wlan"}, from_scan=True)
+b = h.esp_upsert({"typ": "thinkkira", "name": "ThinkKira 10.139.141.9", "adresse": "10.139.141.9", "verbindung": "wlan"}, from_scan=True)
+check(b["name"] == "ThinkKira 10.139.141.9", "Suche ersetzt Auto-Namen Meshtastic … durch ThinkKira …")
+
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)
