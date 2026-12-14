@@ -8042,6 +8042,14 @@ const MDL = (() => {
     h += `<div class="mdl-emp-btns"><button class="small-btn" data-mdl-bench="" ${dis}>${e.name ? "Neu messen" : "Bestes Modell finden"}</button>` +
       `<button class="small-btn" data-mdl-bench="neue" ${dis} title="Lädt passende neue Modelle (z. B. Gemma 4, Qwen 3.6) und testet sie mit">Auch neue Modelle testen</button></div>` +
       (j.bench_last ? `<small>Zuletzt gemessen: ${zeit(j.bench_last.t)} · ${e.gemessen || 0} Modelle bestanden</small>` : "");
+    const pl = j.bench_plan;  // welche neuen Modelle geladen werden und welche nicht (mit Grund)
+    if (pl && (!j.bench_last || pl.t >= j.bench_last.t - 7200)) {
+      const ld = (pl.laden || []).map(n => esc(nice(n, j))), fe = pl.fehler || {};
+      if (ld.length) h += `<small class="mdl-plan">${j.laeuft ? "Wird neu geladen und getestet" : "Neu geladen"}: ${ld.join(", ")}</small>`;
+      const nicht = (pl.weg || []).map(x => `${esc(x.titel || nice(x.name, j))} – ${esc(x.grund)}`)
+        .concat(Object.keys(fe).map(n => `${esc(nice(n, j))} – ${esc(fe[n])}`));
+      if (nicht.length) h += `<small class="warn mdl-plan">Nicht geladen: ${nicht.join(" · ")}</small>`;
+    }
     box.innerHTML = h;
   }
   function upd(j) {  // Update-Stand JEDES geladenen Modells, einzeln oder alle auf einmal aktualisieren

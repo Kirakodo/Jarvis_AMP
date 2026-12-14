@@ -30,7 +30,8 @@ os.environ["JARVIS_HUD_PASSWORD"] = "geheimes-passwort-123"
 BOLT, LIGHT, STD = "nemotron-3.5-bolt:e4b", "nemotron-3.5-lightning:30b", "qwen3.5:4b"
 GROESSE = {"/v2/library/nemotron-3.5-bolt/manifests/e4b": 7_500_000_000,
            "/v2/library/nemotron-3.5-lightning/manifests/30b": 20_000_000_000,
-           "/v2/library/qwen3.5/manifests/4b": 3_400_000_000}
+           "/v2/library/qwen3.5/manifests/4b": 3_400_000_000,
+           "/v2/library/gemma4/manifests/26b": 9_000_000_000}
 zustand = {"installiert": {STD}, "tps": 12.0, "pull_fehler": "", "chats": []}
 
 
@@ -240,6 +241,21 @@ async def main():
     best = max((n for n in b if b[n]["ok"]), key=lambda n: b[n]["staerke"])
     check(e.get("schnell") and e["name"] == best and b[best]["tempo"] == 12.0, f"Empfehlung = stärkstes schnelles Modell: {e} / {best}")
     check(h._mdl_status()["empfehlung"]["name"] == best, "Status liefert Empfehlung")
+
+    # „Auch neue Modelle testen“: passende neue werden wirklich geladen, die anderen mit Grund angezeigt (nicht still weg)
+    zustand["installiert"].discard("gemma4:26b")
+    out = await h.model_bench(neue=True)
+    weg = {x["name"]: x["grund"] for x in out.get("nicht_geladen", [])}
+    check("gemma4:26b" in out.get("neu_laden", []), f"Gemma 4 wird geladen: {out}")
+    check("gibt es" in weg.get("qwen3.6:35b", ""), f"Qwen 3.6 fehlt in der Bibliothek -> Grund: {weg}")
+    for _ in range(100):
+        await asyncio.sleep(0.1)
+        if not h._mdl_lock.locked() and "Nicht geladen" in (h._kv_get("model_bench_last", {}) or {}).get("meldung", ""):
+            break
+    st = h._mdl_status()
+    check("gemma4:26b" in zustand["installiert"] and "gemma4:26b" in st["bench"], "Gemma 4 geladen und gemessen")
+    check(st["bench_plan"] and "gemma4:26b" in st["bench_plan"]["laden"], f"Status zeigt Plan: {st['bench_plan']}")
+    check("Qwen 3.6" in st["bench_last"]["meldung"], f"Meldung nennt Übersprungene: {st['bench_last']['meldung']}")
 
     # Tempo-Wächter: lokal zuerst, aber zu langsam -> nur Ersatz (Claude ist eingerichtet)
     zustand["tps"] = 0.3

@@ -44160,15 +44160,25 @@ async def model_bench(neue: bool = False) -> dict:
     await _ollama_installed_refresh(0)
     namen = [n for n in [LOCAL_MODEL] + _ollama_inst["names"] if not _NO_CHAT_RE.search(n) and not _re.search(_MDL_KOPIE, n)]
     laden: list[str] = []
+    weg: list[dict] = []  # neue Modelle, die NICHT geladen werden, mit Grund (wird angezeigt statt still übersprungen)
     if neue:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
             for k in [*_MDL_ALTERNATIVEN, *_MDL_KANDIDATEN]:
                 if k["name"] in namen:
                     continue
                 rem = await _mdl_remote(c, k["name"])
-                if rem and not rem.get("fehler") and _mdl_fit(rem["size"])[0]:
-                    laden.append(k["name"])
+                if rem is None:
+                    weg.append({"name": k["name"], "titel": _ai_local_title(k["name"]), "grund": "gibt es in der Ollama-Bibliothek nicht"})
+                elif rem.get("fehler"):
+                    laden.append(k["name"])  # Größe unbekannt: Ollama lädt selbst, scheitert es, steht es im Ergebnis
+                else:
+                    fit, why = _mdl_fit(rem["size"])
+                    if fit:
+                        laden.append(k["name"])
+                    else:
+                        weg.append({"name": k["name"], "titel": _ai_local_title(k["name"]), "grund": why})
     namen = list(dict.fromkeys(namen + laden))
+    _kv_set("model_bench_plan", {"t": int(time.time()), "modelle": namen, "laden": laden, "weg": weg, "fehler": {}})
 
     async def run():
         async with _mdl_lock:
@@ -44181,6 +44191,11 @@ async def model_bench(neue: bool = False) -> dict:
                     test = await model_selftest(n, _mdl_is_vision(n))
                     _mdl_bench_set(n, test)
                 except Exception as e:  # noqa: BLE001
+                    if n in laden:  # Laden gescheitert: kein Testergebnis, aber Grund zeigen
+                        pl = _kv_get("model_bench_plan", {}) or {}
+                        pl.setdefault("fehler", {})[n] = f"Laden ging nicht: {str(e)[:100]}"
+                        _kv_set("model_bench_plan", pl)
+                        continue
                     _mdl_bench_set(n, {"ok": False, "tempo": 0.0, "tests": [], "fehler": str(e)[:120]})
                 if n != LOCAL_MODEL:
                     await _mdl_ollama("generate", {"model": n, "keep_alive": 0})  # Test-Modell wieder aus dem RAM
@@ -44190,6 +44205,11 @@ async def model_bench(neue: bool = False) -> dict:
         e = _mdl_empfehlung()
         msg = (f"Bestes Modell für deinen Server: {e['titel']} ({e['info']})." + ("" if e.get("schnell") else " " + e["grund"])
                if e else "Kein Modell hat den Test bestanden.")
+        pl = _kv_get("model_bench_plan", {}) or {}
+        nicht = [f"{x['titel']} ({x['grund']})" for x in pl.get("weg", [])] + \
+                [f"{_ai_local_title(n)} ({g})" for n, g in (pl.get("fehler") or {}).items()]
+        if nicht:
+            msg += " Nicht geladen: " + "; ".join(nicht) + "."
         w = await _tempo_waechter()
         event(msg)
         _kv_set("model_bench_last", {"t": int(time.time()), "meldung": msg})
@@ -44199,8 +44219,9 @@ async def model_bench(neue: bool = False) -> dict:
             pass
     asyncio.create_task(run())
     await asyncio.sleep(0.1)
-    return {"ok": True, "modelle": namen, "neu_laden": laden,
-            "meldung": f"Teste {len(namen)} Modelle" + (f", {len(laden)} davon werden erst geladen" if laden else "") + ". Dauert einige Minuten."}
+    return {"ok": True, "modelle": namen, "neu_laden": laden, "nicht_geladen": weg,
+            "meldung": f"Teste {len(namen)} Modelle" + (f", {len(laden)} davon werden erst geladen" if laden else "")
+            + (f", {len(weg)} neue passen nicht" if weg else "") + ". Dauert einige Minuten."}
 
 
 async def model_update(ziel: str = "", vorne: bool = False) -> dict:
@@ -44314,7 +44335,7 @@ def _mdl_status() -> dict:
             "zuletzt": _kv_get("model_update_last", None), "standard": _MDL_STANDARD, "ram": ram, "installiert": inst,
             "reihe": _mdl_rang(), "alternativen": [a for a in _MDL_ALTERNATIVEN] + [k for k in _MDL_KANDIDATEN],
             "bench": _kv_get("model_bench", {}) or {}, "empfehlung": _mdl_empfehlung(), "vorne_tps": _VORNE_TPS,
-            "waechter": _kv_get("tempo_waechter_last", None), "bench_last": _kv_get("model_bench_last", None)}
+            "waechter": _kv_get("tempo_waechter_last", None), "bench_last": _kv_get("model_bench_last", None), "bench_plan": _kv_get("model_bench_plan", None)}
 
 
 @app.get("/j/model/status")
