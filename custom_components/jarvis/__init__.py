@@ -1,26 +1,89 @@
-"""Jarvis als Sprachassistent (Assist) in Home Assistant."""
+"""Jarvis in Home Assistant: Sprachassistent (Assist) und Brücke zu ESP- und ThinkKira-Geräten."""
 
 from __future__ import annotations
 
-from homeassistant.config_entries import ConfigEntry
+import logging
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import JarvisClient
-from .const import CONF_FINGERPRINT, CONF_PASSWORD, CONF_URL, CONF_VERIFY_SSL
+from .api import JarvisClient, JarvisError
+from .bruecke import JarvisBridge
+from .const import (
+    ART_GERAET, CONF_ADRESSE, CONF_ART, CONF_BRIDGE, CONF_FINGERPRINT, CONF_JARVIS_ID, CONF_NAME, CONF_PASSWORD,
+    CONF_URL, CONF_VERBINDUNG, CONF_VERIFY_SSL, DOMAIN, bridge_id,
+)
 
-PLATFORMS = [Platform.CONVERSATION, Platform.STT, Platform.TTS]
+_LOGGER = logging.getLogger(__name__)
+
+PLATFORMS = [Platform.CONVERSATION, Platform.STT, Platform.TTS, Platform.BINARY_SENSOR]
+GERAET_PLATFORMS = [Platform.SENSOR]
+
+
+def jarvis_entry(hass: HomeAssistant) -> ConfigEntry | None:
+    """Der (erste geladene) Jarvis-Server-Eintrag."""
+    ents = [e for e in hass.config_entries.async_entries(DOMAIN) if e.data.get(CONF_ART) != ART_GERAET]
+    return next((e for e in ents if e.state is ConfigEntryState.LOADED), None) or (ents[0] if ents else None)
+
+
+def geraet_payload(entry: ConfigEntry, jid: str = "") -> dict:
+    d = entry.data
+    v = d.get(CONF_VERBINDUNG, "wlan")
+    g = {"name": entry.title or d.get(CONF_NAME, ""), "verbindung": v, "bruecke": "ha", "quelle": "Home Assistant",
+         "typ": d.get("typ") or "meshtastic"}
+    if d.get("modell"):
+        g["modell"] = d["modell"]
+    if v == "ble":
+        g["ble"] = d[CONF_ADRESSE]
+        g["mac"] = d[CONF_ADRESSE]
+    elif v == "usb":
+        g["port"] = "ha:" + d[CONF_ADRESSE]
+    else:
+        g["adresse"] = d[CONF_ADRESSE]
+    if jid:
+        g["id"] = jid
+    return g
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.data.get(CONF_ART) == ART_GERAET:
+        return await _setup_geraet(hass, entry)
     d = {**entry.data, **entry.options}
-    entry.runtime_data = JarvisClient(
+    client = JarvisClient(
         async_get_clientsession(hass), d[CONF_URL], d.get(CONF_PASSWORD, ""),
         d.get(CONF_FINGERPRINT, ""), d.get(CONF_VERIFY_SSL, True),
     )
+    entry.runtime_data = client
+    bridge = None
+    if d.get(CONF_BRIDGE, True):
+        bridge = JarvisBridge(hass, client, bridge_id(entry))
+        bridge.start()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = bridge
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
+    # Geräte, die vor dem Server-Eintrag geladen werden sollten, jetzt nachziehen
+    for e in hass.config_entries.async_entries(DOMAIN):
+        if e.data.get(CONF_ART) == ART_GERAET and e.state is ConfigEntryState.SETUP_RETRY:
+            hass.config_entries.async_schedule_reload(e.entry_id)
+    return True
+
+
+async def _setup_geraet(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    main = jarvis_entry(hass)
+    if not main or main.state is not ConfigEntryState.LOADED:
+        raise ConfigEntryNotReady("Jarvis-Server ist in Home Assistant noch nicht eingerichtet")
+    client: JarvisClient = main.runtime_data
+    try:
+        r = await client.post_json("/j/esp", {"aktion": "speichern", "geraet": geraet_payload(entry, entry.data.get(CONF_JARVIS_ID, ""))})
+    except JarvisError as err:
+        raise ConfigEntryNotReady(f"Jarvis nicht erreichbar: {err}") from err
+    if r.get("id") and r["id"] != entry.data.get(CONF_JARVIS_ID):
+        hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_JARVIS_ID: r["id"]})
+    entry.runtime_data = client
+    await hass.config_entries.async_forward_entry_setups(entry, GERAET_PLATFORMS)
     return True
 
 
@@ -29,4 +92,23 @@ async def _reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if entry.data.get(CONF_ART) == ART_GERAET:
+        return await hass.config_entries.async_unload_platforms(entry, GERAET_PLATFORMS)
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    bridge = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    if bridge:
+        await bridge.stop()
+    return ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Gerät in HA entfernt: in Jarvis bleibt es (Jarvis vergisst nichts), nur die Brücke über HA fällt weg."""
+    if entry.data.get(CONF_ART) != ART_GERAET or not entry.data.get(CONF_JARVIS_ID):
+        return
+    main = jarvis_entry(hass)
+    if not main or main.state is not ConfigEntryState.LOADED:
+        return
+    try:
+        await main.runtime_data.post_json("/j/esp", {"aktion": "speichern", "geraet": {"id": entry.data[CONF_JARVIS_ID], "bruecke": ""}})
+    except JarvisError as err:
+        _LOGGER.debug("Jarvis nicht erreichbar beim Entfernen: %s", err)

@@ -40277,7 +40277,7 @@ def _esp_find(name: str, lst: list[dict] | None = None) -> dict:
 
 def _esp_clean(d: dict, old: dict | None = None) -> dict:
     o = dict(old or {})
-    for k in ("name", "adresse", "port", "notiz", "mac", "version", "hw", "ha_device", "quelle", "ble"):
+    for k in ("name", "adresse", "port", "notiz", "mac", "version", "hw", "ha_device", "quelle", "ble", "bruecke"):
         if k in d and d[k] is not None:
             o[k] = str(d[k]).strip()[:200]
     if d.get("typ"):
@@ -40673,9 +40673,14 @@ def _tk_link_weg(x: dict) -> str:
     v = x.get("verbindung", "wlan")
     if v == "usb":
         return "USB am Jarvis-Knoten" if str(x.get("port") or "").startswith("knoten-") else "USB am PC"
+    if v == "usb" and str(x.get("port") or "").startswith("ha:"):
+        return "USB an Home Assistant"
+    ha = bool(_esp_ha_list())
     if v == "ble":
-        return "Bluetooth am PC"
-    return "WLAN über das Handy" if _esp_phone_for(str(x.get("adresse") or "")) else "WLAN über den PC"
+        return "Bluetooth über Home Assistant" if ha and (x.get("bruecke") == "ha" or not _pc_target("")) else "Bluetooth am PC"
+    if _esp_phone_for(str(x.get("adresse") or "")):
+        return "WLAN über das Handy"
+    return "WLAN über Home Assistant" if ha and (x.get("bruecke") == "ha" or not _pc_target("")) else "WLAN über den PC"
 
 
 def _tk_frames(buf: bytearray) -> list[bytes]:
@@ -41866,7 +41871,7 @@ def _esp_phone_list() -> list[str]:
     """Handys mit offener Jarvis-App, die gerade ein lokales Netz haben (Hotspot zuerst)."""
     now = time.time()
     out = [(k, v) for k, v in _esp_phones.items() if now - v["seen"] < 45 and v["netze"]
-           and now - (_devices.get(k) or {}).get("seen", 0) < 20]
+           and now - (_devices.get(k) or {}).get("seen", 0) < 20 and (_devices.get(k) or {}).get("mode") != "ha"]
     out.sort(key=lambda kv: (not any(n["hotspot"] for n in kv[1]["netze"]), -(_devices.get(kv[0]) or {}).get("seen", 0)))
     res, nets = [], set()
     for k, v in out:  # mehrere Handys im selben Netz: nur das zuletzt aktive
@@ -41902,10 +41907,36 @@ async def _ph(phone: str, action: str, args: dict, timeout: float = 40) -> dict:
     except RuntimeError as exc:
         raise ValueError(str(exc)) from None
     if not isinstance(r, dict):
-        raise ValueError("Leere Antwort vom Handy")
+        raise ValueError(f"Leere Antwort vom {_ph_name(phone)}")
     if r.get("fehler"):
         raise ValueError(str(r["fehler"]))
     return r
+
+
+def _esp_is_ha(b: str) -> bool:
+    return (_devices.get(b) or {}).get("mode") == "ha"
+
+
+def _ph_name(b: str) -> str:
+    return "Home Assistant" if _esp_is_ha(b) else "Handy"
+
+
+def _ph_ueber(b: str) -> str:
+    return "über Home Assistant" if _esp_is_ha(b) else "übers Handy"
+
+
+async def _ph_radio(phone: str, host, puts: list, drain_s: float, stop_leer: bool, timeout: float) -> dict:
+    """Meshtastic-Rahmen über eine Brücke: WLAN (host = IP, HTTP-API) oder Bluetooth/USB an Home Assistant (host = dict)."""
+    if isinstance(host, dict):
+        r = await _ph(phone, "tk_raw", {**host, "senden_b64": puts, "drain_s": drain_s, "stop_leer": stop_leer}, timeout)
+        return {"frames": r.get("frames_b64") or []}
+    return await _ph(phone, "lan_radio", {"base": f"http://{host}/api/v1", "put_b64": puts, "drain_s": drain_s, "stop_leer": stop_leer}, timeout)
+
+
+def _ph_host_name(host) -> str:
+    if isinstance(host, dict):
+        return f"Bluetooth {host.get('ble')}" if host.get("verbindung") == "ble" else f"USB {host.get('port')}"
+    return str(host)
 
 
 def _ph_resp(r: dict) -> tuple[int, bytes, dict]:
@@ -41935,10 +41966,9 @@ async def _ph_probe_many(phone: str, ips: list[str], hints: dict | None = None) 
 async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: list | None = None) -> dict:
     """ThinkKira-Befehle (Port 287) übers Handy: Meshtastic-HTTP-API, Pakete baut der Server."""
     mesh_pb2 = (await asyncio.to_thread(_esp_pip, "meshtastic.protobuf.mesh_pb2", "meshtastic"))
-    base = f"http://{host}/api/v1"
     tr = mesh_pb2.ToRadio()
     tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
-    r = await _ph(phone, "lan_radio", {"base": base, "put_b64": [base64.b64encode(tr.SerializeToString()).decode()], "drain_s": 8, "stop_leer": True}, 40)
+    r = await _ph_radio(phone, host, [base64.b64encode(tr.SerializeToString()).decode()], 8, True, 40)
     my, meta, answers = 0, {}, []
 
     def eat(frames):
@@ -41960,7 +41990,7 @@ async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: l
                 answers.append(fr.packet.decoded.payload.decode("utf-8", "replace"))
     eat(r.get("frames"))
     if not my:
-        raise ValueError("Gerät antwortet nicht über die WLAN-Schnittstelle (übers Handy)")
+        raise ValueError(f"Gerät antwortet nicht über {'die WLAN-Schnittstelle' if not isinstance(host, dict) else _ph_host_name(host)} ({_ph_ueber(phone)})")
     puts = []
     for port, c in [(TK_PORT, c.encode()) for c in cmds] + list(roh or []):
         p = mesh_pb2.MeshPacket()
@@ -41972,11 +42002,11 @@ async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: l
         t2.packet.CopyFrom(p)
         puts.append(base64.b64encode(t2.SerializeToString()).decode())
     if puts:
-        r = await _ph(phone, "lan_radio", {"base": base, "put_b64": puts, "drain_s": wait, "stop_leer": False}, wait + 40)
+        r = await _ph_radio(phone, host, puts, wait, False, wait + 40)
         eat(r.get("frames"))
     if any(a.startswith("i|") for a in answers):
         meta["thinkkira"] = True
-    return {"antworten": answers, "geraet": meta, "verbindung": "wlan", "ueber": "Handy"}
+    return {"antworten": answers, "geraet": meta, "verbindung": host.get("verbindung") if isinstance(host, dict) else "wlan", "ueber": _ph_name(phone)}
 
 
 async def _ph_tk_read(phone: str, host: str) -> dict:
@@ -41986,10 +42016,9 @@ async def _ph_tk_read(phone: str, host: str) -> dict:
         from meshtastic.protobuf import localonly_pb2, mesh_pb2  # noqa: PLC0415
         return mesh_pb2, localonly_pb2
     mesh_pb2, localonly_pb2 = await asyncio.to_thread(mods)
-    base = f"http://{host}/api/v1"
     tr = mesh_pb2.ToRadio()
     tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
-    r = await _ph(phone, "lan_radio", {"base": base, "put_b64": [base64.b64encode(tr.SerializeToString()).decode()], "drain_s": 15, "stop_leer": True}, 60)
+    r = await _ph_radio(phone, host, [base64.b64encode(tr.SerializeToString()).decode()], 15, True, 60)
     my, meta, chans = 0, {}, []
     lc, lmc = localonly_pb2.LocalConfig(), localonly_pb2.LocalModuleConfig()
     for f in r.get("frames") or []:
@@ -42018,7 +42047,9 @@ async def _ph_tk_read(phone: str, host: str) -> dict:
             c = fr.channel
             chans.append({"nr": c.index, "name": c.settings.name or ("Primär" if c.role == 1 else ""), "rolle": int(c.role)})
     if not my:
-        raise ValueError(f"{host} antwortet nicht über die WLAN-Schnittstelle (übers Handy). Ist WLAN am Gerät an und das Gerät im Hotspot?")
+        if isinstance(host, dict):
+            raise ValueError(f"Gerät antwortet nicht über {_ph_host_name(host)} ({_ph_ueber(phone)}).")
+        raise ValueError(f"{host} antwortet nicht über die WLAN-Schnittstelle ({_ph_ueber(phone)}). Ist WLAN am Gerät an und das Gerät im Netz?")
     return {"my": my, "geraet": meta, "lc": lc, "lmc": lmc, "kanaele": chans}
 
 
@@ -42033,20 +42064,20 @@ async def _ph_tk_admin(phone: str, host: str, my: int, am) -> None:
     p.want_ack = True
     t2 = mesh_pb2.ToRadio()
     t2.packet.CopyFrom(p)
-    await _ph(phone, "lan_radio", {"base": f"http://{host}/api/v1", "put_b64": [base64.b64encode(t2.SerializeToString()).decode()],
-                                   "drain_s": 2, "stop_leer": False}, 40)
+    await _ph_radio(phone, host, [base64.b64encode(t2.SerializeToString()).decode()], 2, False, 40)
 
 
 async def _ph_tk_cfg(phone: str, args: dict) -> dict:
     """Wie _tk_cfg am PC, aber übers Handy: lesen | setzen | name | neustart | aus | werkseinstellungen"""
-    a, host = str(args.get("aktion") or "lesen"), str(args.get("adresse") or "")
+    a, host = str(args.get("aktion") or "lesen"), args.get("_link") or str(args.get("adresse") or "")
+    ub = _ph_ueber(phone)
     from google.protobuf.json_format import MessageToDict  # noqa: PLC0415
     d = await _ph_tk_read(phone, host)
     from meshtastic.protobuf import admin_pb2  # noqa: PLC0415
     am = admin_pb2.AdminMessage()
     if a == "lesen":
         return {"geraet": d["geraet"], "localConfig": MessageToDict(d["lc"]), "moduleConfig": MessageToDict(d["lmc"]),
-                "kanaele": d["kanaele"], "ueber": "Handy"}
+                "kanaele": d["kanaele"], "ueber": _ph_name(phone)}
     if a == "setzen":
         parts = [p for p in _re.split(r"[./ ]", str(args.get("feld") or "")) if p]
         if len(parts) < 2:
@@ -42063,29 +42094,29 @@ async def _ph_tk_cfg(phone: str, args: dict) -> dict:
                              + "; Module: " + ", ".join(d["lmc"].DESCRIPTOR.fields_by_name))
         await _ph_tk_admin(phone, host, d["my"], am)
         warn = " Achtung: Das Gerät verbindet sich danach neu mit dem WLAN." if sec == "network" else ""
-        return {"meldung": f"{'.'.join(parts)} = {v} gespeichert (übers Handy). Manche Einstellungen gelten erst nach einem Neustart.{warn}"}
+        return {"meldung": f"{'.'.join(parts)} = {v} gespeichert ({ub}). Manche Einstellungen gelten erst nach einem Neustart.{warn}"}
     if a == "name":
         if args.get("name"):
             am.set_owner.long_name = str(args["name"])[:39]
         if args.get("kurz"):
             am.set_owner.short_name = str(args["kurz"])[:4]
         await _ph_tk_admin(phone, host, d["my"], am)
-        return {"meldung": "Name gespeichert (übers Handy)."}
+        return {"meldung": f"Name gespeichert ({ub})."}
     if a == "neustart":
         am.reboot_seconds = 3
         await _ph_tk_admin(phone, host, d["my"], am)
-        return {"meldung": "Gerät startet neu (übers Handy)."}
+        return {"meldung": f"Gerät startet neu ({ub})."}
     if a == "aus":
         am.shutdown_seconds = 3
         await _ph_tk_admin(phone, host, d["my"], am)
-        return {"meldung": "Gerät schaltet sich aus (übers Handy)."}
+        return {"meldung": f"Gerät schaltet sich aus ({ub})."}
     if a == "werkseinstellungen":
         if args.get("komplett"):
             am.factory_reset_device = 1
         else:
             am.factory_reset_config = 1
         await _ph_tk_admin(phone, host, d["my"], am)
-        return {"meldung": "Werkseinstellungen werden geladen, das Gerät startet neu (übers Handy)."}
+        return {"meldung": f"Werkseinstellungen werden geladen, das Gerät startet neu ({ub})."}
     raise ValueError("aktion: lesen | setzen | name | neustart | aus | werkseinstellungen")
 
 
@@ -42117,7 +42148,7 @@ async def _ph_scan(phone: str, args: dict) -> dict:
     for r in found:
         if 4403 in (offen.get(r["adresse"]) or []) and r["typ"] in ("esp", "meshtastic"):
             r["typ"] = "meshtastic"
-        r["ueber"] = "Handy"
+        r["ueber"] = _ph_name(phone)
     for r in [x for x in found if x["typ"] == "meshtastic" or (x["typ"] == "thinkkira" and not x.get("modell"))][:6]:
         try:
             _tk_apply_info(r, await _ph_tk_cmd(phone, r["adresse"], ["info"], 4))
@@ -42126,7 +42157,12 @@ async def _ph_scan(phone: str, args: dict) -> dict:
     names = {n["netz"]: n.get("name") or "" for n in _esp_phones.get(phone, {}).get("netze", [])}
     detail = {"netze_info": [f"{names[n]}: {n}" if names.get(n) else n for n in nets], "antworten": len(cand - own),
               "quellen": k.get("quellen") or {}}
-    return {"geraete": found, "netze": nets, "ms": int((time.time() - t0) * 1000), "geprueft": k.get("geprueft", 0), "ueber": "Handy", **detail}
+    if _esp_is_ha(phone):  # Home Assistant sieht dazu Meshtastic/ThinkKira per Bluetooth (auch über ESPHome-Proxys), z. B. ThinkKira GAT
+        try:
+            found += _esp_ha_ble_found((await _ph(phone, "ble_list", {}, 30)).get("geraete") or [])
+        except ValueError:
+            pass
+    return {"geraete": found, "netze": nets, "ms": int((time.time() - t0) * 1000), "geprueft": k.get("geprueft", 0), "ueber": _ph_name(phone), **detail}
 
 
 def _ph_job_start(titel: str, coro) -> dict:
@@ -42177,7 +42213,7 @@ async def _esp_phone_do(phone: str, action: str, args: dict) -> dict:
                 _tk_apply_info(r, await _ph_tk_cmd(phone, ip, ["info"], 4))
             except Exception:  # noqa: BLE001
                 pass
-        return {"geraet": r} if r else {"fehler": "Unter dieser Adresse antwortet kein bekanntes ESP-Gerät (übers Handy geprüft)."}
+        return {"geraet": r} if r else {"fehler": f"Unter dieser Adresse antwortet kein bekanntes ESP-Gerät ({_ph_ueber(phone)} geprüft)."}
     if action == "esp_http":
         body = args.get("body")
         data = (_json.dumps(body).encode() if isinstance(body, (dict, list)) else str(body).encode()) if body is not None else None
@@ -42192,9 +42228,9 @@ async def _esp_phone_do(phone: str, action: str, args: dict) -> dict:
         try:
             st, b, _h = _ph_resp(a)
         except OSError as exc:
-            raise ValueError(f"Übers Handy nicht erreichbar: {exc}") from None
+            raise ValueError(f"{_ph_ueber(phone).capitalize()} nicht erreichbar: {exc}") from None
         txt = b.decode("utf-8", "replace")
-        out = {"status": st, "text": txt[:20000], "ueber": "Handy", "headers": dict(_h or {})}
+        out = {"status": st, "text": txt[:20000], "ueber": _ph_name(phone), "headers": dict(_h or {})}
         if txt[:1] in "{[":
             try:
                 out["json"] = _json.loads(txt)
@@ -42224,14 +42260,15 @@ async def _esp_phone_do(phone: str, action: str, args: dict) -> dict:
 
 
 def _esp_merge_scans(rs: list[dict]) -> dict:
-    out = {"geraete": [], "netze": [], "ms": 0, "geprueft": 0, "handy": False, "pc": False}
+    out = {"geraete": [], "netze": [], "ms": 0, "geprueft": 0, "handy": False, "pc": False, "ha": False}
     seen = set()
     for r in rs:
-        out["handy" if r.get("ueber") == "Handy" else "pc"] = True
+        out["handy" if r.get("ueber") == "Handy" else "ha" if r.get("ueber") == "Home Assistant" else "pc"] = True
         for g in r.get("geraete") or []:
-            if g.get("adresse") in seen:
+            key = g.get("adresse") or "ble:" + str(g.get("ble") or "").upper()
+            if key in seen:
                 continue
-            seen.add(g.get("adresse"))
+            seen.add(key)
             out["geraete"].append(g)
         out["netze"] += [n for n in r.get("netze") or [] if n not in out["netze"]]
         out["ms"] = max(out["ms"], r.get("ms") or 0)
@@ -42268,35 +42305,126 @@ async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> d
         if not _knoten_online(km.group(1)):
             raise ValueError(f"Der Jarvis-Knoten „{_knoten_name(km.group(1))}“, an dem das Gerät hängt, ist gerade offline.")
         return await _esp_pc_only(dev, action, {**args, "port": km.group(2)}, timeout, target=km.group(1))
+    has = _esp_ha_list()
+    hm = _re.match(r"^ha:(.+)$", str(args.get("port") or ""))
+    if hm:  # USB am Home-Assistant-Rechner
+        if not has:
+            raise ValueError("Home Assistant, an dem das Gerät per USB hängt, holt gerade keine Aufträge ab "
+                             "(Jarvis-Integration in Home Assistant prüfen: Geräte-Brücke an?).")
+        return await _esp_ha_do(has[0], action, {**args, "port": hm.group(1)}, timeout)
+    if action in ("esp_usb_list", "tk_ble_scan") and has:  # PC/Knoten und Home Assistant zusammen
+        return await _esp_with_ha(dev, action, args, timeout, has[0])
     if action == "esp_usb_list" and _knoten_ids():
         return await _esp_usb_list_all(dev, timeout)
     pc, phones = bool(_pc_target(dev)), _esp_phone_list()
     if action == "esp_scan":
-        jobs = ([_esp_pc_only(dev, action, args, timeout)] if pc else []) + [asyncio.wait_for(_esp_phone_do(p, action, args), 150) for p in phones[:3]]
+        jobs = ([_esp_pc_only(dev, action, args, timeout)] if pc else []) + [asyncio.wait_for(_esp_phone_do(p, action, args), 150) for p in phones[:3]] \
+            + [asyncio.wait_for(_esp_phone_do(h, action, args), 150) for h in has[:2]]
         if not jobs:
-            raise ValueError("Für die Suche brauche ich den PC oder das Handy: Bitte am PC das Jarvis-HUD öffnen "
-                             "oder am Handy die Jarvis-App (Hotspot oder WLAN mit den Geräten).")
+            raise ValueError("Für die Suche brauche ich eine Brücke ins Heimnetz: am PC das Jarvis-HUD, am Handy die Jarvis-App "
+                             "(Hotspot oder WLAN mit den Geräten) oder Home Assistant mit der Jarvis-Integration.")
         rs = await asyncio.gather(*jobs, return_exceptions=True)
         ok = [r for r in rs if isinstance(r, dict)]
         if not ok:
             raise ValueError(str(rs[0]))
         return _esp_merge_scans(ok)
     usbbt = action.startswith(("esp_usb", "tk_ble")) or (action in ("tk_cmd", "tk_cfg", "tk_raw") and str(args.get("verbindung") or "wlan") != "wlan")
-    phone = "" if usbbt else _esp_phone_for(_esp_addr_of(args))
-    if not phone and not pc and not usbbt and phones:
-        phone = phones[0]
+    ble = str(args.get("verbindung") or "") == "ble" and action in ("tk_cmd", "tk_cfg", "tk_raw")
+    addr = _esp_addr_of(args)
+    # Über Home Assistant angeschlossen: Home Assistant geht vor (immer an, Bluetooth im ganzen Haus über Proxys)
+    if has and str(args.get("bruecke") or "") == "ha" and (ble or not usbbt):
+        return await _esp_ha_do(_esp_ha_for(addr) or has[0], action, args, timeout)
+    phone = "" if usbbt else _esp_phone_for(addr)
     if phone:
         return await asyncio.wait_for(_esp_phone_do(phone, action, args), timeout + 60)
-    if not pc and usbbt:
-        raise ValueError("USB und Bluetooth gehen nur über den PC: Bitte am PC das Jarvis-HUD öffnen.")
-    if not pc:
-        raise ValueError("Für Geräte im Heimnetz, per USB oder Bluetooth brauche ich den PC: Bitte am PC das Jarvis-HUD öffnen "
-                         "(der PC ist meine Brücke ins Heimnetz). Unterwegs geht es auch übers Handy: Jarvis-App öffnen, Hotspot mit den Geräten an.")
-    return await _esp_pc_only(dev, action, args, timeout)
+    if pc:
+        return await _esp_pc_only(dev, action, args, timeout)
+    if has and (ble or not usbbt):
+        return await _esp_ha_do(_esp_ha_for(addr) or has[0], action, args, timeout)
+    if not usbbt and phones:
+        return await asyncio.wait_for(_esp_phone_do(phones[0], action, args), timeout + 60)
+    if usbbt:
+        raise ValueError("USB und Bluetooth gehen über den PC (Jarvis-HUD öffnen), einen Jarvis-Knoten oder Home Assistant "
+                         "(Bluetooth, und USB am Home-Assistant-Rechner). Gerade ist keine dieser Brücken da.")
+    raise ValueError("Für Geräte im Heimnetz, per USB oder Bluetooth brauche ich eine Brücke: am PC das Jarvis-HUD öffnen, "
+                     "Home Assistant mit der Jarvis-Integration (Geräte-Brücke an) oder unterwegs die Jarvis-App am Handy (Hotspot mit den Geräten an).")
+
+
+# ---------- Home Assistant als Brücke (Jarvis-Integration in HA holt Aufträge ab, immer an, mit Bluetooth und USB) ----------
+def _esp_ha_list() -> list[str]:
+    now = time.time()
+    return sorted((k for k, v in _devices.items() if v.get("mode") == "ha" and now - v.get("seen", 0) < 20),
+                  key=lambda k: -_devices[k].get("seen", 0))
+
+
+def _esp_ha_for(addr: str) -> str:
+    """Home Assistant, in dessen Netz diese Adresse liegt."""
+    try:
+        ip = _ipaddress.ip_address(addr)
+    except ValueError:
+        return ""
+    for k in _esp_ha_list():
+        if any(ip in _ipaddress.ip_network(n["netz"]) for n in (_esp_phones.get(k) or {}).get("netze", [])):
+            return k
+    return ""
+
+
+def _esp_ha_ble_found(lst: list) -> list[dict]:
+    out = []
+    for g in lst[:30]:
+        nm, ad = str(g.get("name") or ""), str(g.get("adresse") or "")
+        if not ad:
+            continue
+        low = nm.lower()
+        mod = next((k for k in ("gat", "sx", "m5") if "thinkkira" in low and k in low.split()), "")
+        out.append({"typ": "thinkkira" if "thinkkira" in low else "meshtastic", "name": nm or f"Meshtastic {ad[-5:]}",
+                    "verbindung": "ble", "ble": ad, "mac": ad, "bruecke": "ha", "ueber": "Home Assistant",
+                    **({"modell": mod} if mod else {}), "info": {"rssi": g.get("rssi")}})
+    return out
+
+
+async def _esp_with_ha(dev: str, action: str, args: dict, timeout: float, ha: str) -> dict:
+    """USB-Anschlüsse oder Bluetooth-Geräte von PC/Knoten und Home Assistant zusammen."""
+    pc = bool(_pc_target(dev)) or (action == "esp_usb_list" and _knoten_ids())
+    other = (_esp_usb_list_all(dev, timeout) if action == "esp_usb_list" and _knoten_ids() else _esp_pc_only(dev, action, args, timeout)) if pc else None
+    jobs = [_esp_ha_do(ha, action, args, timeout)] + ([other] if other else [])
+    rs = await asyncio.gather(*jobs, return_exceptions=True)
+    ok = [r for r in rs if isinstance(r, dict)]
+    if not ok:
+        raise ValueError(str(rs[0]))
+    key = "ports" if action == "esp_usb_list" else "geraete"
+    return {key: [p for r in reversed(ok) for p in r.get(key) or []]}
+
+
+async def _esp_ha_do(ha: str, action: str, args: dict, timeout: float = 30.0) -> dict:
+    """Auftrag an Home Assistant: WLAN wie übers Handy, dazu Bluetooth und USB am Home-Assistant-Rechner."""
+    v = str(args.get("verbindung") or "wlan")
+    if action == "esp_usb_list":
+        r = await _ph(ha, "usb_list", {}, 40)
+        return {"ports": [{**p, "port": "ha:" + str(p.get("port") or ""), "beschreibung": f"{p.get('beschreibung') or 'USB'} (an Home Assistant)",
+                           "ha": True} for p in r.get("ports") or []]}
+    if action == "tk_ble_scan":
+        r = await _ph(ha, "ble_list", {}, 40)
+        return {"geraete": [{**g, "ueber": "Home Assistant"} for g in r.get("geraete") or []]}
+    if v in ("ble", "usb") and action in ("tk_raw", "tk_cmd", "tk_cfg"):
+        link = {"verbindung": v, "ble": str(args.get("ble") or (args.get("adresse") if v == "ble" else "") or ""), "port": str(args.get("port") or "")}
+        if action == "tk_raw":
+            return await _ph(ha, "tk_raw", {**link, "senden_b64": list(args.get("senden_b64") or []), "warten_ms": args.get("warten_ms") or 1000,
+                                            "zu": bool(args.get("zu"))}, 45)
+        if action == "tk_cmd":
+            cmds = [str(c)[:200] for c in (args.get("befehle") or ([args["befehl"]] if args.get("befehl") else [])) if str(c).strip()]
+            return await asyncio.wait_for(_ph_tk_cmd(ha, link, cmds, max(1.0, min(30.0, float(args.get("warten") or 3)))), timeout + 60)
+        return await asyncio.wait_for(_ph_tk_cfg(ha, {**args, "_link": link}), timeout + 90)
+    if action.startswith("esp_usb"):
+        raise ValueError("Firmware per USB aufspielen, sichern oder auslesen geht am Home-Assistant-Rechner nicht. "
+                         "Bitte das Gerät dafür an den PC (Jarvis-HUD offen) oder an einen Jarvis-Knoten stecken.")
+    if v != "wlan":
+        raise ValueError("Das geht über Home Assistant nur per WLAN, Bluetooth oder USB-Befehle.")
+    return await asyncio.wait_for(_esp_phone_do(ha, action, args), timeout + 60)
 
 
 def _esp_pc_online() -> bool:
-    return bool(_pc_target("")) or bool(_esp_phone_list())
+    return bool(_pc_target("")) or bool(_esp_phone_list()) or bool(_esp_ha_list())
 
 
 async def _esp_http(dev: str, x: dict, path: str, body=None, methode: str = "", timeout: float = 6) -> dict:
@@ -42317,7 +42445,8 @@ async def _esp_http(dev: str, x: dict, path: str, body=None, methode: str = "", 
 
 
 def _tk_args(x: dict) -> dict:
-    return {"verbindung": x.get("verbindung", "wlan"), "adresse": x.get("adresse", ""), "port": x.get("port", ""), "ble": x.get("ble", "")}
+    return {"verbindung": x.get("verbindung", "wlan"), "adresse": x.get("adresse", ""), "port": x.get("port", ""), "ble": x.get("ble", ""),
+            "bruecke": x.get("bruecke", "")}
 
 
 async def _ha_esphome(x: dict) -> dict:
@@ -42654,7 +42783,8 @@ async def esp_scan(dev: str, netze: list | None = None) -> dict:
     _esp_scan_state.update(laeuft=False, t=time.time(), neu=len(neu), netze=r.get("netze") or [])
     _esp_learn()
     names = ", ".join(f"{x['name']} ({TK_MODELS[x['modell']]['name'] if x.get('modell') else ESP_TYPES.get(x['typ'], 'ESP')})" for x in found[:15])
-    wo = "Im Netz" if r.get("handy") and r.get("pc") else "Im Handy-Netz" if r.get("handy") else "Im Heimnetz"
+    wo = "Im Netz" if r.get("handy") and (r.get("pc") or r.get("ha")) else "Im Handy-Netz" if r.get("handy") else \
+        "Im Heimnetz und per Bluetooth (über Home Assistant)" if r.get("ha") and not r.get("pc") else "Im Heimnetz"
     msg = (f"{wo} ({', '.join(r.get('netze_info') or r.get('netze') or []) or '?'}) gefunden: {len(found)} Gerät(e)" + (f", davon {len(neu)} neu" if neu else "")
            + (f": {names}." if found else ". Keine ESP-Geräte im WLAN entdeckt."))
     if r.get("handy") and not found:
@@ -42677,7 +42807,7 @@ def _esp_recheck_auto() -> None:
     todo = [x for x in _esp_list() if x.get("verbindung", "wlan") == "wlan" and x.get("adresse")
             and (x.get("typ") == "meshtastic" or (x.get("typ") == "thinkkira" and not x.get("modell")))
             and now - _esp_recheck_t.get(x["id"], 0) > 600][:12]
-    if not todo or not (_pc_target("") or _esp_phone_list()):
+    if not todo or not _esp_pc_online():
         return
     for x in todo:
         _esp_recheck_t[x["id"]] = now
@@ -42699,6 +42829,7 @@ async def esp_get():
         pass
     lst = _esp_list()
     return JSONResponse({"geraete": [_esp_public(x) for x in lst], "pc": bool(_pc_target("")), "handy": [{"netze": _esp_phones[k]["netze"], "name": (_devices.get(k) or {}).get("name", "")} for k in _esp_phone_list()], "ha": _ha_ready(),
+                         "ha_bruecke": [{"netze": (_esp_phones.get(k) or {}).get("netze", [])} for k in _esp_ha_list()],
                          "suche": {k: v for k, v in _esp_scan_state.items()},
                          "modelle": {k: {"name": v["name"], "geraet": v["geraet"], "repo": v["repo"], "seiten": list(v["pages"]),
                                          "neueste": (_tk_latest.get(k) or (0, ""))[1]} for k, v in TK_MODELS.items()},

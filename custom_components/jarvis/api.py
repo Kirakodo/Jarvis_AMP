@@ -54,12 +54,12 @@ class JarvisClient:
             self._ssl = None if verify_ssl else False
 
     async def _req(self, method: str, json: dict | None = None, path: str = "/j/ha/assist", data=None,
-                   raw: bool = False):
+                   raw: bool = False, params: dict | None = None, device: str = "homeassistant", timeout: float = TIMEOUT):
         try:
             async with self._session.request(
-                method, self._url + path, json=json, data=data, auth=self._auth, ssl=self._ssl,
-                headers={"X-Jarvis-Device": "homeassistant"},
-                timeout=aiohttp.ClientTimeout(total=TIMEOUT),
+                method, self._url + path, json=json, data=data, auth=self._auth, ssl=self._ssl, params=params,
+                headers={"X-Jarvis-Device": device},
+                timeout=aiohttp.ClientTimeout(total=timeout),
             ) as r:
                 if r.status in (401, 403):
                     raise JarvisAuthError(await r.text())
@@ -108,3 +108,10 @@ class JarvisClient:
         if speaker:
             body["speaker"] = speaker
         return await self._req("POST", body, path="/tts/synthesize", raw=True)
+
+    async def get_json(self, path: str, params: dict | None = None, device: str = "homeassistant", timeout: float = 25) -> dict:
+        """Beliebige Jarvis-Schnittstelle lesen (z. B. /j/poll für die Geräte-Brücke, /j/esp)."""
+        return await self._req("GET", path=path, params={k: str(v) for k, v in (params or {}).items()}, device=device, timeout=timeout)
+
+    async def post_json(self, path: str, body: dict, device: str = "homeassistant", timeout: float = 60) -> dict:
+        return await self._req("POST", body, path=path, device=device, timeout=timeout)

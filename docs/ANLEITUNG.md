@@ -856,6 +856,24 @@ kopieren (z. B. mit dem Add-on „File editor“ oder „Samba“) und Home Assi
    Home Assistant selbst (schneller), alles andere geht an Jarvis.
 4. **Aktualisieren**. Zum Testen oben rechts im Dashboard auf das Assist-Symbol tippen.
 
+**4. ESP- und ThinkKira-Geräte über Home Assistant (ab Integration 1.2.0)**
+
+Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Geräten: Heimnetz (WLAN), Bluetooth
+(auch über ESPHome-Bluetooth-Proxys) und USB am Home-Assistant-Rechner. Wichtig z. B. für das **ThinkKira GAT**
+(kein WLAN): Jarvis konfiguriert es per Bluetooth über Home Assistant, ohne PC.
+- **Automatisch:** Home Assistant meldet gefundene Meshtastic-/ThinkKira-Geräte (Bluetooth, WLAN) unter
+  Einstellungen → Geräte & Dienste → **Entdeckt**. **Hinzufügen** → Name → fertig.
+- **Von Hand:** Einstellungen → Geräte & Dienste → Integration hinzufügen → **Jarvis** → **ESP-/ThinkKira-Gerät
+  anschließen** → Gerät aus der Liste (Bluetooth, USB) oder WLAN-Adresse eintragen.
+- Das Gerät steht danach in Jarvis im Fenster **Geräte** (mit „(HA)“), in Home Assistant gibt es den Sensor
+  **Status** (online/offline, Firmware). Befehle, Einstellungen, Konfigurator und Suche laufen über Home Assistant.
+- Die Brücke ist Standard an (Jarvis-Eintrag → **Konfigurieren** → „Home Assistant als Brücke zu ESP-Geräten“).
+  Sensor **Geräte-Brücke** zeigt, ob sie mit Jarvis verbunden ist.
+- Bluetooth mit PIN: Home Assistant kann keine PIN eingeben. Am Gerät einmal Bluetooth auf „ohne PIN“ stellen
+  (Fenster Geräte → Einstellungen → `bluetooth.mode` = `NO_PIN`, einmal per USB am PC).
+- Firmware per USB aufspielen geht nur am PC oder Jarvis-Knoten, WLAN-Updates gehen auch über Home Assistant.
+- Gerät in Home Assistant entfernen: Es bleibt in Jarvis, nur die Brücke über Home Assistant fällt weg.
+
 Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
   (Einstellungen → Verbindungen → Home Assistant).

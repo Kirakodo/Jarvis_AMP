@@ -1,7 +1,7 @@
 {
   "config": {
     "step": {
-      "user": {
+      "server": {
         "title": "Connect Jarvis",
         "description": "Find these values in the Jarvis AMP console (\"Jarvis ist bereit\" and \"Fingerabdruck\").",
         "data": {
@@ -15,17 +15,48 @@
           "fingerprint": "For Jarvis' own certificate. Leave empty for a real certificate.",
           "verify_ssl": "Only turn off when no fingerprint is set."
         }
+      },
+      "user": {
+        "title": "Add to Jarvis",
+        "menu_options": {
+          "geraet": "Connect an ESP / ThinkKira device",
+          "server": "Connect another Jarvis server"
+        }
+      },
+      "geraet": {
+        "title": "Connect device to Jarvis",
+        "description": "Home Assistant becomes the bridge: Jarvis can find, control and configure the device (Bluetooth, USB on this Home Assistant computer, or WiFi). It then shows up in Jarvis under Devices.",
+        "data": {
+          "auswahl": "Device",
+          "adresse": "WiFi address (IP)",
+          "name": "Name"
+        },
+        "data_description": {
+          "adresse": "Only for WiFi, e.g. 192.168.1.50",
+          "name": "Optional, e.g. GAT Sven"
+        }
+      },
+      "bestaetigen": {
+        "title": "Connect {name} to Jarvis?",
+        "description": "Home Assistant found {name} ({adresse}). After connecting, the device shows up in Jarvis under Devices and Jarvis can configure it through Home Assistant.",
+        "data": {
+          "name": "Name"
+        }
       }
     },
     "error": {
       "cannot_connect": "Cannot reach Jarvis at this address.",
       "invalid_auth": "Wrong password.",
       "cert": "Certificate does not match the fingerprint.",
-      "bad_fingerprint": "The fingerprint must be 64 hex characters."
+      "bad_fingerprint": "The fingerprint must be 64 hex characters.",
+      "bad_address": "Please enter a local IPv4 address (e.g. 192.168.1.50)."
     },
     "abort": {
-      "already_configured": "This Jarvis address is already set up."
-    }
+      "already_configured": "This Jarvis address is already set up.",
+      "jarvis_fehlt": "Please set up the Jarvis server in Home Assistant first.",
+      "not_supported": "This address is not supported."
+    },
+    "flow_title": "{name}"
   },
   "options": {
     "step": {
@@ -35,7 +66,11 @@
           "url": "Jarvis address",
           "password": "HUD password",
           "fingerprint": "Fingerprint (SHA-256)",
-          "verify_ssl": "Verify certificate"
+          "verify_ssl": "Verify certificate",
+          "bruecke": "Home Assistant as bridge to ESP devices"
+        },
+        "data_description": {
+          "bruecke": "Jarvis reaches ESP / ThinkKira devices at home through Home Assistant (WiFi, Bluetooth, USB)."
         }
       }
     },
@@ -44,6 +79,18 @@
       "invalid_auth": "Wrong password.",
       "cert": "Certificate does not match the fingerprint.",
       "bad_fingerprint": "The fingerprint must be 64 hex characters."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "geraet_status": {
+        "state": {
+          "online": "Online",
+          "offline": "Offline",
+          "unbekannt": "Unknown",
+          "nicht_in_jarvis": "Not in Jarvis"
+        }
+      }
     }
   }
 }

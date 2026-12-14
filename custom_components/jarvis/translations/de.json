@@ -1,7 +1,7 @@
 {
   "config": {
     "step": {
-      "user": {
+      "server": {
         "title": "Jarvis verbinden",
         "description": "Die Angaben stehen in der AMP-Konsole von Jarvis (Zeile \"Jarvis ist bereit\" und \"Fingerabdruck\").",
         "data": {
@@ -15,17 +15,48 @@
           "fingerprint": "Bei eigenem Zertifikat von Jarvis hier einfügen. Leer lassen bei echtem Zertifikat (Let's Encrypt).",
           "verify_ssl": "Nur ausschalten, wenn kein Fingerabdruck eingetragen ist und das Zertifikat nicht geprüft werden kann."
         }
+      },
+      "user": {
+        "title": "Zu Jarvis hinzufügen",
+        "menu_options": {
+          "geraet": "ESP-/ThinkKira-Gerät anschließen",
+          "server": "Weiteren Jarvis-Server verbinden"
+        }
+      },
+      "geraet": {
+        "title": "Gerät an Jarvis anschließen",
+        "description": "Home Assistant wird zur Brücke: Jarvis kann das Gerät finden, steuern und konfigurieren (Bluetooth, USB am Home-Assistant-Rechner oder WLAN). Danach steht es in Jarvis unter Geräte.",
+        "data": {
+          "auswahl": "Gerät",
+          "adresse": "WLAN-Adresse (IP)",
+          "name": "Name"
+        },
+        "data_description": {
+          "adresse": "Nur bei WLAN, z. B. 192.168.1.50",
+          "name": "Optional, z. B. GAT Sven"
+        }
+      },
+      "bestaetigen": {
+        "title": "{name} an Jarvis anschließen?",
+        "description": "Home Assistant hat {name} ({adresse}) gefunden. Nach dem Anschließen steht das Gerät in Jarvis unter Geräte, und Jarvis kann es über Home Assistant konfigurieren.",
+        "data": {
+          "name": "Name"
+        }
       }
     },
     "error": {
       "cannot_connect": "Jarvis ist unter dieser Adresse nicht erreichbar.",
       "invalid_auth": "Passwort falsch (oder Adresse nach zu vielen Fehlversuchen kurz gesperrt).",
       "cert": "Zertifikat passt nicht. Fingerabdruck aus der AMP-Konsole prüfen.",
-      "bad_fingerprint": "Der Fingerabdruck muss 64 Hex-Zeichen haben (Doppelpunkte sind egal)."
+      "bad_fingerprint": "Der Fingerabdruck muss 64 Hex-Zeichen haben (Doppelpunkte sind egal).",
+      "bad_address": "Bitte eine lokale IPv4-Adresse eintragen (z. B. 192.168.1.50)."
     },
     "abort": {
-      "already_configured": "Diese Jarvis-Adresse ist schon eingerichtet."
-    }
+      "already_configured": "Diese Jarvis-Adresse ist schon eingerichtet.",
+      "jarvis_fehlt": "Bitte zuerst den Jarvis-Server in Home Assistant einrichten.",
+      "not_supported": "Diese Adresse wird nicht unterstützt."
+    },
+    "flow_title": "{name}"
   },
   "options": {
     "step": {
@@ -35,7 +66,11 @@
           "url": "Adresse von Jarvis",
           "password": "HUD-Passwort",
           "fingerprint": "Fingerabdruck (SHA-256)",
-          "verify_ssl": "Zertifikat prüfen"
+          "verify_ssl": "Zertifikat prüfen",
+          "bruecke": "Home Assistant als Brücke zu ESP-Geräten"
+        },
+        "data_description": {
+          "bruecke": "Jarvis erreicht ESP-/ThinkKira-Geräte zu Hause über Home Assistant (WLAN, Bluetooth, USB)."
         }
       }
     },
@@ -44,6 +79,18 @@
       "invalid_auth": "Passwort falsch.",
       "cert": "Zertifikat passt nicht. Fingerabdruck aus der AMP-Konsole prüfen.",
       "bad_fingerprint": "Der Fingerabdruck muss 64 Hex-Zeichen haben."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "geraet_status": {
+        "state": {
+          "online": "Online",
+          "offline": "Offline",
+          "unbekannt": "Unbekannt",
+          "nicht_in_jarvis": "Nicht in Jarvis"
+        }
+      }
     }
   }
 }
