@@ -18617,9 +18617,9 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "daten", n: "Daten-La
 /* ================= RE-Labor: Reverse Engineering (Programme/Apps, Firmware, Netzwerk-Protokolle, 3D-Objekte) ================= */
 const REL = (() => {
   const S = { d: null, id: "", tab: "dateien", b: null, q: "", kat: "", tabelle: "", tf: "", code: null, ziel: "", hex: null, xref: null,
-    nr: 0, richtung: "ab", fk: null, scad: null, ans: null, src: null, busy: false };
+    nr: 0, richtung: "ab", fk: null, scad: null, ans: null, src: null, busy: false, g: null, gid: "", warten: 0, bt: null, gt: 0 };
   const E = s => escapeHtml(String(s ?? ""));
-  const TABS = [["dateien", "Dateien"], ["ueberblick", "Überblick"], ["strings", "Strings"], ["struktur", "Struktur"], ["code", "Code"],
+  const TABS = [["dateien", "Dateien"], ["geraete", "Geräte"], ["ueberblick", "Überblick"], ["strings", "Strings"], ["struktur", "Struktur"], ["code", "Code"],
     ["protokoll", "Protokoll"], ["3d", "3D"], ["frage", "Fragen"], ["notizen", "Notizen"], ["methode", "Methode"]];
   const KAT = { url: "URLs", ip: "IP-Adressen", domain: "Domains", email: "E-Mail", pfad: "Pfade", format: "Formatstrings", schluessel: "Schlüssel/Passwörter" };
   const get = async () => { try { return await (await fetch("/j/re", { cache: "no-store" })).json(); } catch { return { dateien: [], fehler: "Server nicht erreichbar." }; } };
@@ -18629,7 +18629,7 @@ const REL = (() => {
   const cur = () => ((S.d || {}).dateien || []).find(x => x.id === S.id) || null;
   const mb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? Math.round(n / 1024) + " KB" : n + " B";
   const ago = t => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
-  const visible = k => { const b = S.b; if (!b) return k === "dateien" || k === "methode"; if (k === "protokoll") return !!b.netz; if (k === "3d") return !!b.d3; if (k === "code") return !!((b.code || {}).arch || ["apk", "dex", "jar", "class"].includes(b.art)); return true; };
+  const visible = k => { const b = S.b; if (k === "geraete") return true; if (!b) return k === "dateien" || k === "methode"; if (k === "protokoll") return !!b.netz; if (k === "3d") return !!b.d3; if (k === "code") return !!((b.code || {}).arch || ["apk", "dex", "jar", "class"].includes(b.art)); return true; };
   function ensure() {
     if ($("#re-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "re-bg"; bg.hidden = true; bg.dataset.act = "re-close";
@@ -18657,6 +18657,7 @@ const REL = (() => {
     show();
     if (S.tab === "code" && S.ziel && !S.code) disasm(S.ziel);
     if (S.tab === "protokoll" && S.nr && !S.fk) feldkarte();
+    if (S.tab === "geraete") gLoad(!S.g);
   }
   async function pick(id) {
     if (S.id === id && S.b) return;
@@ -18676,7 +18677,7 @@ const REL = (() => {
     $("#re-head-st").innerHTML = c ? `<span class="dv-pill ok">${E(c.art_text)}</span>` : (w.capstone ? "" : '<span class="dv-pill bad">Disassembler fehlt (AMP-Update)</span>');
     $("#re-tabs").innerHTML = TABS.filter(([k]) => visible(k)).map(([k, n]) => `<button data-act="re-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
     const B = $("#re-body");
-    ({ dateien: rDateien, ueberblick: rUeber, strings: rStrings, struktur: rStruktur, code: rCode, protokoll: rProto, "3d": r3d, frage: rFrage, notizen: rNotizen, methode: rMethode }[S.tab] || rDateien)(B, b);
+    ({ dateien: rDateien, geraete: rGeraete, ueberblick: rUeber, strings: rStrings, struktur: rStruktur, code: rCode, protokoll: rProto, "3d": r3d, frage: rFrage, notizen: rNotizen, methode: rMethode }[S.tab] || rDateien)(B, b);
   }
 
   /* ---------- Dateien ---------- */
@@ -18686,7 +18687,8 @@ const REL = (() => {
         <div class="dx-drop" id="re-drop"><b>Datei hierher ziehen</b><span class="hint">Programm (EXE, DLL, ELF), Android-App (APK, DEX), Firmware (.bin, Flash-Abzug), Netzwerk-Mitschnitt (PCAP, PCAPNG), 3D-Modell (STL, OBJ, 3MF) · bis 300 MB</span>
         <label class="small-btn go">Datei wählen<input type="file" id="re-file" hidden></label></div>
         <div class="am-row"><input type="text" id="re-url" placeholder="oder Link: https://… (z. B. Firmware aus einem GitHub-Release)"><button class="small-btn go" data-act="re-url">Laden</button></div>
-        <div class="hint">Jarvis arbeitet nur statisch: Programme werden nie ausgeführt. Nur eigene Dateien/Geräte oder mit Erlaubnis; kein Umgehen von Kopierschutz oder Lizenzen.</div></div>
+        <div class="hint">Jarvis arbeitet nur statisch: Programme werden nie ausgeführt. Nur eigene Dateien/Geräte oder mit Erlaubnis; kein Umgehen von Kopierschutz oder Lizenzen.</div>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="re-tab" data-tab="geraete"><svg class="i"><use href="#i-re"/></svg> Gerät anschließen und zerlegen</button></div></div>
       <div class="am-card"><h4>Deine Dateien</h4>${ds.length ? `<div class="dx-list">${ds.map(m => `<div class="dx-ds${m.id === S.id ? " on" : ""}" data-act="re-pick" data-id="${E(m.id)}">
           <b>${E(m.name)}</b><small>${E(m.art_text)} · ${mb(m.groesse)} · ${ago(m.created)}${m.notizen ? ` · ${m.notizen} Notizen` : ""}</small>
           <small class="hint">${E((m.befunde || [])[0] || "")}</small>
@@ -18863,15 +18865,110 @@ const REL = (() => {
   /* ---------- Methode ---------- */
   function rMethode(B, b) {
     const M = (S.d || {}).methode || {}, ber = (b && b.bereich) || "";
-    const NM = { allgemein: "Grundmethode", programm: "Programme und Apps", firmware: "Firmware (ESP32)", netzwerk: "Netzwerk-Protokolle", "3d": "3D-Objekte" };
+    const NM = { allgemein: "Grundmethode", programm: "Programme und Apps", firmware: "Firmware (ESP32)", netzwerk: "Netzwerk-Protokolle", "3d": "3D-Objekte", geraet: "Geräte (Hardware)" };
     B.innerHTML = `<div class="am-card"><h4>Regeln</h4>${listHtml((S.d || {}).regeln || "")}</div>` + Object.entries(M).sort(([a], [c]) => (a === "allgemein" ? -2 : a === ber ? -1 : 0) - (c === "allgemein" ? -2 : c === ber ? -1 : 0))
       .map(([k, st]) => `<div class="am-card"><h4>${E(NM[k] || k)}${k === ber ? " · passt zu dieser Datei" : ""}</h4><ol class="jl">${st.map(s => `<li>${jlKey(E(s))}</li>`).join("")}</ol></div>`).join("");
   }
 
+
+  /* ---------- Geräte: anschließen, erkennen, zerlegen ---------- */
+  const SICH = { sicher: ["ok", "erkannt"], "gewählt": ["ok", "von dir gewählt"], vermutet: ["mid", "vermutet"], unbekannt: ["bad", "unbekannt"] };
+  const WEG = { usb: "USB", seriell: "Seriell", adb: "adb", speicher: "Laufwerk", netz: "WLAN/LAN", bt: "Bluetooth" };
+  async function gLoad(suchen) {
+    let j; try { j = await (await fetch("/j/re-geraete" + (suchen ? "?suchen=1" : ""), { cache: "no-store" })).json(); } catch (e) { j = { fehler: e.message }; }
+    const alt = S.g || {}; S.g = j;
+    if (suchen && j.fehler && !(j.geraete || []).length) toast(j.fehler, "err");
+    if (!S.gid && (j.geraete || []).length === 1) S.gid = j.geraete[0].id;
+    if (S.tab === "geraete" && !$("#re-dlg").hidden) show();
+    clearTimeout(S.gt);
+    if ((j.auftraege || []).some(a => a.status === "läuft")) S.gt = setTimeout(() => { if (S.tab === "geraete" && !$("#re-dlg").hidden) gLoad(false); }, 2000);
+    const fertig = (j.auftraege || []).filter(a => a.status !== "läuft" && ((alt.auftraege || []).find(x => x.id === a.id) || {}).status === "läuft");
+    fertig.forEach(a => { toast(a.meldung || (a.status === "fertig" ? "Fertig." : "Fehler."), a.status === "fertig" ? "ok" : "err"); });
+    if (fertig.length) S.d = await get();
+    return j;
+  }
+  async function gWarten() {
+    S.warten = Date.now() + 90000; show();
+    while (S.warten && Date.now() < S.warten && !$("#re-dlg").hidden) {
+      const j = await gLoad(true);
+      const neu = (j.geraete || []).filter(g => (j.neu || []).includes(g.id));
+      if (neu.length) { S.warten = 0; S.gid = neu[0].id; toast(`Erkannt: ${neu[0].name} – ${neu[0].typ_name}`, "ok"); return show(); }
+      await new Promise(r => setTimeout(r, 3000));
+    }
+    if (S.warten) { S.warten = 0; toast("Kein neues Gerät erkannt. Steckt es richtig, und ist das PC-HUD offen bzw. der Knoten an?", "err"); }
+    show();
+  }
+  const gPost = async b => { try { return await (await jpost("/j/re-geraete", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  function rGeraete(B) {
+    const G = S.g || {}, gs = G.geraete || [], typen = G.typen || {}, g = gs.find(x => x.id === S.gid);
+    const qs = (G.quellen || []).map(q => `<span class="dv-pill ${q.ok ? "ok" : "bad"}" title="${E(q.fehler || q.os || "")}">${E(q.name)}</span>`).join(" ");
+    const wl = S.warten ? Math.max(0, Math.round((S.warten - Date.now()) / 1000)) : 0;
+    const jobs = (G.auftraege || []);
+    B.innerHTML = `<div class="am-card"><h4>Gerät anschließen</h4>
+        <div>Steck das Gerät an den PC (Jarvis-HUD offen) oder an einen Jarvis-Knoten. Jarvis erkennt es selbst; klappt das nicht, wählst du unten aus der Liste, was es ist.</div>
+        <div class="am-btns" style="margin-top:8px">${S.warten ? `<button class="small-btn warn" data-act="re-g-stop">Warten abbrechen (${wl} s)</button>` : `<button class="small-btn go" data-act="re-g-warten">Jetzt einstecken und erkennen</button>`}
+          <button class="small-btn" data-act="re-g-suchen">Neu suchen</button></div>
+        <div class="hint" style="margin-top:6px">${G.t ? `Brücken: ${qs || "keine"}` : (G.brucken || []).length ? "Brücken bereit: " + G.brucken.map(b => E(b.name)).join(", ") : "Keine Brücke erreichbar: am PC das Jarvis-HUD öffnen oder einen Jarvis-Knoten einschalten."}</div>
+        ${(G.fehler || []).length ? `<div class="hint bad">${G.fehler.slice(0, 3).map(E).join("<br>")}</div>` : ""}</div>
+      <div class="am-card"><h4>Per WLAN oder Bluetooth</h4>
+        <div class="am-row"><input type="text" id="re-g-ip" placeholder="IP im Heimnetz, z. B. 192.168.178.40"><input type="text" id="re-g-nm" placeholder="Name (optional)"><button class="small-btn" data-act="re-g-netz">Dazunehmen</button></div>
+        <div class="am-row"><button class="small-btn" data-act="re-g-bt">Bluetooth-Geräte suchen</button><span class="hint">Am besten über einen Knoten oder den PC in der Nähe.</span></div>
+        ${S.bt ? (S.bt.length ? `<div class="am-list">${S.bt.map(d => `<div class="am-it"><span class="nm">${E(d.name || "(ohne Namen)")}<small>${E(d.adresse)} · ${d.rssi} dBm${d.dienste.length ? " · " + d.dienste.length + " Dienste" : ""}</small></span><button class="small-btn" data-act="re-g-btn" data-a="${E(d.adresse)}" data-n="${E(d.name || "")}">Nehmen</button></div>`).join("")}</div>` : '<div class="hint">Nichts gefunden.</div>') : ""}</div>
+      <div class="am-card"><h4>Angeschlossen (${gs.length})</h4>${gs.length ? `<div class="dx-list">${gs.map(x => { const s = SICH[x.sicher] || ["mid", x.sicher];
+          return `<div class="dx-ds${x.id === S.gid ? " on" : ""}" data-act="re-g-pick" data-id="${E(x.id)}"><b>${E(x.name)}${x.neu ? ' <span class="dv-pill ok">neu</span>' : ""}</b>
+          <small>${E(x.typ_name)} <span class="dv-pill ${s[0]}">${s[1]}</span></small>
+          <small class="hint">${E(WEG[x.weg] || x.weg)}${x.vid ? " · " + E(x.vid + ":" + x.pid) : ""}${x.port ? " · " + E(x.port) : ""}${x.laufwerk ? " · " + E(x.laufwerk) : ""}${x.adresse ? " · " + E(x.adresse) : ""} · am ${E(x.quelle_name || "?")}</small></div>`; }).join("")}</div>`
+        : `<div class="hint">${G.t ? "Kein Gerät gefunden." : "Noch nicht gesucht."}</div>`}</div>
+      ${g ? gDetail(g, typen) : ""}
+      ${jobs.length ? `<div class="am-card"><h4>Zerlegungen</h4>${jobs.map(a => `<div class="am-it"><span class="nm"><b>${E(a.geraet)} – ${E(a.aktion_name)}</b>
+          <small class="${a.status === "fehler" ? "bad" : ""}">${a.status === "läuft" ? `${a.prozent} % · ${E(a.schritt || "")}` : E(a.meldung || a.status)}</small>
+          ${a.status === "läuft" ? `<span class="am-bar"><i style="width:${a.prozent}%"></i></span>` : ""}
+          ${a.antwort ? `<small>${E(a.antwort.slice(0, 600))}</small>` : ""}</span>
+          ${a.re_id ? `<button class="small-btn go" data-act="re-open" data-id="${E(a.re_id)}" data-tab="ueberblick">Im RE-Labor öffnen</button>` : ""}</div>`).join("")}</div>` : ""}
+      <div class="hint">Per Sprache: „Welche Geräte sind angeschlossen?“, „Zerlege das angeschlossene Gerät“, „Ja, ist meins“, „Zerlege das Gerät unter 192.168.178.40“.</div>`;
+  }
+  function gDetail(g, typen) {
+    const unsicher = g.sicher === "vermutet" || g.sicher === "unbekannt";
+    const opts = [...(g.vorschlaege || []), ...Object.keys(typen).filter(k => !(g.vorschlaege || []).includes(k))];
+    const PN = { baud: "Baudrate", sekunden: "Sekunden", neustart: "Neustart (ja = Bootmeldungen)", senden: "Text senden", paket: "App-Paket (z. B. de.devsven.jarvis)", pfad: "Datei auf dem Laufwerk" };
+    return `<div class="am-card"><h4>Zerlegen: ${E(g.name)}</h4>
+      <div>${E(g.typ_name)} · <span class="hint">${E(g.grund || "")}</span></div>
+      ${g.hinweis ? `<div class="hint mid" style="margin-top:4px">${E(g.hinweis)}</div>` : ""}
+      <div class="am-row"><span>${unsicher ? "<b>Was ist das?</b>" : "Anderer Typ?"}</span><select id="re-g-typ">${opts.map(k => `<option value="${E(k)}"${k === g.typ ? " selected" : ""}>${E(typen[k] || k)}</option>`).join("")}</select>
+        <button class="small-btn${unsicher ? " go" : ""}" data-act="re-g-typ">Übernehmen</button></div>
+      <div class="am-row"><label><input type="checkbox" id="re-g-ok"${g.erlaubt ? " checked" : ""}> Mein eigenes Gerät (oder ich darf es untersuchen). Jarvis liest nur und umgeht keinen Schutz.</label></div>
+      <div class="am-row"><input type="text" id="re-g-ziel" placeholder="Ziel (optional), z. B. Welches Protokoll spricht die Lampe?"><label><input type="checkbox" id="re-g-aus" checked> danach selbst untersuchen</label></div>
+      ${(g.aktionen || []).map((a, i) => `<div class="am-it"><span class="nm"><b>${E(a.name)}${i === 0 ? ' <span class="dv-pill">Standard</span>' : ""}</b><small>${E(a.info)}</small>
+        ${Object.keys(a.params || {}).length ? `<span class="am-row">${Object.entries(a.params).map(([k, v]) => `<input type="text" data-p="${E(k)}" data-for="${E(a.id)}" placeholder="${E(PN[k] || k)}" value="${E(v)}" title="${E(PN[k] || k)}">`).join("")}</span>` : ""}</span>
+        <button class="small-btn go" data-act="re-g-go" data-a="${E(a.id)}">Starten</button></div>`).join("")}
+      ${g.weg === "netz" || g.weg === "bt" ? `<div class="am-btns" style="margin-top:6px"><button class="small-btn warn" data-act="re-g-weg" data-id="${E(g.id)}">Aus der Liste nehmen</button></div>` : ""}</div>`;
+  }
+  async function gAct(a, b) {
+    if (a === "re-g-suchen") { b.disabled = true; b.textContent = "Suche …"; await gLoad(true); return; }
+    if (a === "re-g-warten") return gWarten();
+    if (a === "re-g-stop") { S.warten = 0; return show(); }
+    if (a === "re-g-pick") { S.gid = b.dataset.id; return show(); }
+    if (a === "re-g-typ") { const j = await gPost({ aktion: "typ", id: S.gid, typ: $("#re-g-typ").value }); if (res(j)) await gLoad(false); return; }
+    if (a === "re-g-netz") { const ip = ($("#re-g-ip").value || "").trim(); if (!ip) return toast("Bitte eine IP eingeben.", "err"); const j = await gPost({ aktion: "netz", adresse: ip, name: ($("#re-g-nm").value || "").trim() }); if (res(j)) { S.gid = j.geraet.id; await gLoad(false); } return; }
+    if (a === "re-g-bt") { b.disabled = true; b.textContent = "Suche (8 s) …"; const j = await gPost({ aktion: "bt_suchen" }); S.bt = res(j, " ") ? (j.geraete || []) : null; return show(); }
+    if (a === "re-g-btn") { const j = await gPost({ aktion: "bt", adresse: b.dataset.a, name: b.dataset.n }); if (res(j)) { S.gid = j.geraet.id; S.bt = null; await gLoad(false); } return; }
+    if (a === "re-g-weg") { await gPost({ aktion: "entfernen", id: b.dataset.id }); S.gid = ""; return gLoad(false); }
+    if (a === "re-g-go") {
+      const ok = $("#re-g-ok").checked;
+      if (!ok && !(await jConfirm("Ist das dein eigenes Gerät (oder darfst du es untersuchen)? Jarvis liest nur und umgeht keinen Schutz.", { title: "RE-Labor", ok: "Ja, ist meins" }))) return;
+      const params = { ziel: ($("#re-g-ziel").value || "").trim() };
+      document.querySelectorAll(`#re-dlg [data-for="${b.dataset.a}"]`).forEach(i => { if (i.value.trim()) params[i.dataset.p] = i.value.trim(); });
+      b.disabled = true;
+      const j = await gPost({ aktion: "zerlegen", id: S.gid, schritt: b.dataset.a, erlaubt: true, params, untersuchen: $("#re-g-aus").checked });
+      if (res(j)) await gLoad(false); else b.disabled = false;
+      return;
+    }
+  }
   async function act(a, b) {
+    if (a.startsWith("re-g-")) return gAct(a, b);
     if (a === "re-close") return open(false);
     if (a === "re-reload") { S.d = await get(); if (S.id) { const id = S.id; S.id = ""; await pick(id); } return show(); }
-    if (a === "re-tab") { show(b.dataset.tab); if (S.tab === "code" && !S.code && (S.b.code || {}).arch) disasm("einstieg"); return; }
+    if (a === "re-tab") { show(b.dataset.tab); if (S.tab === "geraete") return gLoad(!S.g); if (S.tab === "code" && !S.code && (S.b.code || {}).arch) disasm("einstieg"); return; }
     if (a === "re-pick" || a === "re-open") { await pick(b.dataset.id); return show(b.dataset.tab || "ueberblick"); }
     if (a === "re-url") { const u = ($("#re-url").value || "").trim(); if (!u) return; b.disabled = true; b.textContent = "Lade …"; const j = await post({ aktion: "url", url: u }); b.disabled = false; b.textContent = "Laden"; if (res(j)) { S.d = await get(); S.id = ""; await pick(j.datei.id); show("ueberblick"); } return; }
     if (a === "re-ren") { const m = ((S.d || {}).dateien || []).find(x => x.id === b.dataset.id) || {}; const n = await jPrompt("Neuer Name:", m.name || "", { title: "Umbenennen" }); if (!n) return; res(await post({ aktion: "umbenennen", id: b.dataset.id, name: n })); S.d = await get(); return show(); }

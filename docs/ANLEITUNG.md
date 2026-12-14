@@ -1826,6 +1826,32 @@ Jarvis zerlegt Dateien, um zu verstehen, wie sie gebaut sind, und um passende ei
 - **Ablage:** `data/relabor/<id>/` (datei.bin, bericht.json, meta.json; jadx-Ausgabe in `jadx/`). Der Disassembler kommt mit dem AMP-Update (`capstone` 6, sonst 5 ohne Xtensa).
 - **Endpunkte:** `/j/re` (GET Liste, POST `aktion=url|loeschen|umbenennen|neu_analysieren|code|verweise|hex|protokoll|nachbau|frage|auto|notiz|notiz_loeschen|werkzeuge|dekompilieren|quelltext`), `/j/re/{id}` (Bericht, `?q=` / `?kat=` für Strings), `/j/re/upload`, `/j/re/{id}/scad`.
 
+### Gerät anschließen und zerlegen (Reiter „Geräte“)
+
+Ein Gerät per USB an den PC (Jarvis-HUD offen) oder an einen Jarvis-Knoten stecken, per IP (Heimnetz) oder Bluetooth dazunehmen. Jarvis erkennt es selbst; ist er unsicher, wählst du den Typ aus einer Liste (wird je Modell gemerkt). Jedes Ergebnis landet als Datei im RE-Labor und wird danach nach der Methode untersucht.
+
+- **Erkennung:** USB-Kennung (VID:PID), Schnittstellen-Klasse (HID, CDC, Laufwerk, DFU), adb, UF2-Laufwerk (INFO_UF2.TXT). „Jetzt einstecken und erkennen“ wartet 90 s auf ein neues Gerät.
+- **Schritte je Typ:**
+
+| Typ | Schritte |
+| --- | --- |
+| ESP32/ESP8266 | Flash komplett lesen (esptool), serielle Konsole mitschneiden, USB-Beschreibung |
+| nRF52 / RP2040 | Firmware vom UF2-Laufwerk (CURRENT.UF2), Konsole, USB-Beschreibung |
+| Arduino (AVR) | Flash lesen (avrdude), Konsole |
+| STM32 (DFU) | Flash lesen (dfu-util) |
+| Android | Steckbrief (Modell, Android, Sicherheitsstand, Bootloader, Apps), App (APK) holen |
+| Laufwerk | Inhalt auflisten, Datei holen |
+| HID | HID-Report-Beschreibung (am Knoten), USB-Beschreibung |
+| Netzgerät | Ports/Dienste/Web-Oberfläche/Firmware, Netzverkehr mitschneiden (tcpdump am Knoten) |
+| Bluetooth | GATT-Dienste + lesbare Werte, Benachrichtigungen mitschneiden |
+
+- **Neue Dateiarten:** UF2 (wird zu einem Abbild entpackt), ARM-Cortex-M-Firmware (Vektortabelle, Disassembler Thumb), Geräte-Mitschnitt (UART/Bluetooth, Reiter Protokoll; Text und Binärrahmen getrennt), Geräte-Bericht.
+- **Regeln:** nur eigene Geräte (einmal je Gerät bestätigen), nur lesen, kein Umgehen von Schutz (verschlüsselter Flash, Ausleseschutz, gesperrter Bootloader). Netz nur private Adressen. Rabbit R1 (MediaTek) über das Fenster „Rabbit R1“.
+- **Am Knoten nachinstallieren (bei Bedarf):** `sudo apt install avrdude dfu-util tcpdump`.
+- **Sprache:** „Welche Geräte sind angeschlossen?“, „Zerlege das angeschlossene Gerät“, „Ja, ist meins“, „Zerlege das ESP32-S3: welche Firmware läuft da?“, „Zerlege das Gerät unter 192.168.178.40“.
+- **Werkzeuge:** `re_geraete`, `re_geraet_typ`, `re_geraet_zerlegen`, `re_geraet_status`.
+- **Endpunkte:** `/j/re-geraete` (GET, `?suchen=1`), POST `aktion=typ|erlauben|zerlegen|netz|bt|bt_suchen|entfernen`. Am PC/Knoten: `reg_scan`, `reg_lesen`, `reg_datei`, `reg_bt_scan`; Ergebnisse in `data/re-geraete/`.
+
 ## SMS (auch über Satellit)
 
 Jarvis ohne Internet erreichen: Jarvis bekommt eine eigene Handynummer bei einem SMS-Anbieter (Twilio). Du schreibst ihm eine SMS und bekommst die Antwort per SMS zurück. Das geht auch im **Satelliten-Modus** neuerer Handys (z. B. Samsung Galaxy mit Google Messages), wenn kein Mobilfunknetz da ist. Apps wie Jarvis dürfen den Satelliten nicht selbst nutzen, SMS aber schon.

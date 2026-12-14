@@ -61782,6 +61782,1633 @@ _HUD_RX.insert(0, ("passwort_zeigen", _re.compile(
     r"(?:\s+bitte)?[\s.!?]*$", _re.I)))
 
 
+# =====================================================================
+# RE-Labor: Geräte anschließen und zerlegen. Ein beliebiges Gerät hängt per USB, WLAN oder Bluetooth am PC (offenes HUD)
+# oder an einem Jarvis-Knoten. Jarvis sucht auf allen Brücken, erkennt das Gerät an USB-Kennung (VID:PID), Schnittstellen,
+# adb, UF2-Laufwerk bzw. Netz-Antworten und schlägt die passenden Zerlege-Schritte vor. Erkennt er es nicht sicher, wählt
+# man den Typ aus einer Liste (wird pro Modell gemerkt und geht ins Gehirn). Ergebnis jedes Schritts ist eine Datei im
+# RE-Labor (Flash-Abzug, UF2, APK, Mitschnitt, Geräte-Bericht), die danach nach der Methode untersucht wird.
+# Regeln wie im RE-Labor: nur eigene Geräte (einmal pro Gerät bestätigen), Lesen statt Ändern, kein Umgehen von
+# Schutz (verschlüsselter Flash, gesperrter Bootloader, Secure Download bleiben zu), Netz nur im Heimnetz.
+# Am PC/Knoten: _pc_do reg_scan | reg_lesen (Auftrag) | reg_datei (Datei stückweise holen) | reg_bt_scan.
+# =====================================================================
+RE_ARTEN.update({"uf2": "UF2-Firmware (Bootloader-Laufwerk)", "mitschnitt": "Geräte-Mitschnitt (UART/Bluetooth)",
+                 "geraet": "Geräte-Bericht (Hardware)", "cortexm": "ARM-Cortex-M-Firmware"})
+RE_BEREICH.update({"uf2": "firmware", "mitschnitt": "netzwerk", "geraet": "geraet", "cortexm": "firmware"})
+RE_METHODE["geraet"] = [
+    "Gerät identifizieren: USB-Kennung (VID:PID), Hersteller/Produkt-Text, Seriennummer, Schnittstellen-Klassen (CDC = seriell, HID = Eingabe, "
+    "MSC = Laufwerk, DFU = Firmware-Update). Bei Netzgeräten offene Ports und Antworten, bei Bluetooth die GATT-Dienste.",
+    "Zugänge suchen, die das Gerät von selbst anbietet: serielle Konsole (Bootmeldungen, Befehle), Bootloader-Modus (ESP: BOOT-Taste, "
+    "RP2040/nRF52: Doppelklick Reset = UF2-Laufwerk, STM32: DFU), adb bei Android (USB-Debugging), Web-Oberfläche/API im Netz.",
+    "Firmware sichern, bevor etwas geändert wird: kompletten Flash lesen (esptool read_flash, CURRENT.UF2, dfu-util -U, avrdude -U flash:r). "
+    "Nur lesen. Ist der Flash verschlüsselt oder Lesen gesperrt (Secure Boot, Readout-Protection), endet es hier: nicht umgehen.",
+    "Kommunikation mitschneiden: UART (Baudrate raten: 115200, 9600, 74880 bei ESP-Boot), Bluetooth-Benachrichtigungen, Netzverkehr "
+    "zwischen Gerät und Knoten/Hotspot. Eine Aktion am Gerät auslösen und genau diese Nachricht vergleichen.",
+    "Abzüge und Mitschnitte wie Dateien zerlegen: Firmware (Partitionen, App-Beschreibung, Strings, Code), Protokoll (Feldkarte, Prüfsumme).",
+    "Ergebnis mit Beleg notieren (Port, Befehl, Offset, Nachricht) und daraus das eigene Ziel bauen: eigener Client, Integration in Jarvis/HA, "
+    "Ersatz-Firmware für das eigene Gerät.",
+]
+
+_REG_DIR_NAME = "re-geraete"
+_reg_last: dict = {"t": 0.0, "geraete": [], "quellen": [], "fehler": []}
+_reg_jobs: dict = {}
+_REG_CHUNK = 3 * 1024 * 1024
+
+# Typen: was das Gerät ist und welche Zerlege-Schritte passen (erster = Standard)
+REG_TYPEN = {
+    "esp32": {"name": "ESP32 / ESP8266 (Espressif)", "aktionen": ["esp_flash", "seriell_mitschnitt", "usb_deskriptor"]},
+    "nrf52": {"name": "nRF52 mit UF2-Bootloader (z. B. ThinkKira GAT)", "aktionen": ["uf2_lesen", "seriell_mitschnitt", "usb_deskriptor"]},
+    "rp2040": {"name": "Raspberry Pi Pico / RP2040", "aktionen": ["uf2_lesen", "seriell_mitschnitt", "usb_deskriptor"]},
+    "arduino": {"name": "Arduino (AVR)", "aktionen": ["avr_lesen", "seriell_mitschnitt", "usb_deskriptor"]},
+    "stm32": {"name": "STM32 im DFU-Modus", "aktionen": ["dfu_lesen", "usb_deskriptor"]},
+    "mediatek": {"name": "MediaTek-Gerät (z. B. Rabbit R1)", "aktionen": ["usb_deskriptor"]},
+    "android": {"name": "Android-Gerät (adb)", "aktionen": ["adb_info", "adb_apk", "usb_deskriptor"]},
+    "speicher": {"name": "USB-Laufwerk / Speicher", "aktionen": ["speicher_liste", "speicher_datei", "uf2_lesen"]},
+    "hid": {"name": "Eingabegerät (HID: Tastatur, Maus, Controller …)", "aktionen": ["hid_beschreibung", "usb_deskriptor"]},
+    "seriell": {"name": "Serielles Gerät (UART/USB-Seriell)", "aktionen": ["seriell_mitschnitt", "usb_deskriptor"]},
+    "usb": {"name": "Sonstiges USB-Gerät", "aktionen": ["usb_deskriptor"]},
+    "netz": {"name": "Netzwerk-Gerät (WLAN/LAN)", "aktionen": ["netz_scan", "netz_mitschnitt"]},
+    "bt": {"name": "Bluetooth-Gerät (BLE)", "aktionen": ["bt_gatt", "bt_mitschnitt"]},
+}
+# Zerlege-Schritte: Ergebnis "datei" (Abzug/Mitschnitt) oder "bericht" (Geräte-Bericht als JSON-Datei im RE-Labor)
+REG_AKTIONEN = {
+    "esp_flash": {"name": "Flash komplett auslesen (esptool)", "info": "Firmware + Einstellungen als Flash-Abzug. Einige Minuten.", "dauer": 900},
+    "uf2_lesen": {"name": "Firmware vom UF2-Laufwerk lesen", "info": "CURRENT.UF2 vom Bootloader-Laufwerk (Reset doppelt drücken).", "dauer": 300},
+    "avr_lesen": {"name": "Flash auslesen (avrdude)", "info": "Programmspeicher eines Arduino Uno/Nano/Mega.", "dauer": 300},
+    "dfu_lesen": {"name": "Flash auslesen (dfu-util)", "info": "Nur wenn die Ausleseschutz-Stufe es erlaubt.", "dauer": 600},
+    "seriell_mitschnitt": {"name": "Serielle Konsole mitschneiden", "info": "Hört am UART mit (Bootmeldungen, Protokoll). Optional Neustart + Befehl senden.",
+                           "dauer": 400, "params": {"baud": "115200", "sekunden": "20", "neustart": "", "senden": ""}},
+    "usb_deskriptor": {"name": "USB-Beschreibung zerlegen", "info": "Klassen, Schnittstellen, Endpunkte, Treiber.", "dauer": 60},
+    "hid_beschreibung": {"name": "HID-Report-Beschreibung zerlegen", "info": "Welche Tasten/Achsen/Daten das Gerät meldet (Linux/Knoten).", "dauer": 60},
+    "adb_info": {"name": "Android-Steckbrief (adb)", "info": "Modell, Android-Version, Sicherheitsstand, Bootloader, Apps.", "dauer": 90},
+    "adb_apk": {"name": "App (APK) holen", "info": "Eine installierte App vom Handy laden und zerlegen.", "dauer": 300, "params": {"paket": ""}},
+    "speicher_liste": {"name": "Inhalt des Laufwerks auflisten", "info": "Dateien, Größen, Firmware-Dateien.", "dauer": 120},
+    "speicher_datei": {"name": "Datei vom Laufwerk holen", "info": "Eine Datei (z. B. Firmware) ins RE-Labor.", "dauer": 300, "params": {"pfad": ""}},
+    "netz_scan": {"name": "Ports und Dienste prüfen", "info": "Offene Ports, Web-Oberfläche, Banner, Firmware-Erkennung. Nur Heimnetz.", "dauer": 120},
+    "netz_mitschnitt": {"name": "Netzverkehr mitschneiden (PCAP)", "info": "Verkehr des Geräts am Knoten/PC (tcpdump). Am besten Gerät im Knoten-Hotspot.",
+                        "dauer": 400, "params": {"sekunden": "30"}},
+    "bt_gatt": {"name": "Bluetooth-Dienste zerlegen (GATT)", "info": "Dienste, Merkmale, lesbare Werte.", "dauer": 120},
+    "bt_mitschnitt": {"name": "Bluetooth-Meldungen mitschneiden", "info": "Alle Benachrichtigungen (notify) des Geräts aufzeichnen.",
+                      "dauer": 400, "params": {"sekunden": "30"}},
+}
+
+# Bekannte USB-Kennungen: VID -> (typ, sicherheit, text). Eintrag "VID:PID" geht vor "VID".
+_REG_USB = {
+    "303A": ("esp32", "sicher", "Espressif (eingebautes USB)"),
+    "10C4:EA60": ("seriell", "vermutet", "Silicon Labs CP210x (USB-Seriell, oft ESP32-Boards)"),
+    "1A86:7523": ("seriell", "vermutet", "WCH CH340 (USB-Seriell, oft ESP32/Arduino-Nachbauten)"),
+    "1A86:55D4": ("seriell", "vermutet", "WCH CH9102 (USB-Seriell, oft ESP32-Boards)"),
+    "1A86:7522": ("seriell", "vermutet", "WCH CH340 (USB-Seriell)"),
+    "0403": ("seriell", "vermutet", "FTDI (USB-Seriell)"),
+    "067B": ("seriell", "vermutet", "Prolific PL2303 (USB-Seriell)"),
+    "2341": ("arduino", "sicher", "Arduino"), "2A03": ("arduino", "sicher", "Arduino (.org)"), "1B4F": ("arduino", "vermutet", "SparkFun"),
+    "2E8A": ("rp2040", "sicher", "Raspberry Pi RP2040"),
+    "239A": ("nrf52", "vermutet", "Adafruit (UF2-Bootloader, nRF52/SAMD)"), "2886": ("nrf52", "vermutet", "Seeed (nRF52/XIAO)"),
+    "1915": ("nrf52", "vermutet", "Nordic Semiconductor"),
+    "0483:DF11": ("stm32", "sicher", "STM32 im DFU-Bootloader"), "0483:5740": ("seriell", "vermutet", "STM32 virtueller COM-Port"),
+    "0E8D": ("mediatek", "sicher", "MediaTek (Preloader/BROM)"),
+    "18D1": ("android", "vermutet", "Google/Android"), "04E8": ("android", "vermutet", "Samsung"), "2717": ("android", "vermutet", "Xiaomi"),
+    "22B8": ("android", "vermutet", "Motorola"), "12D1": ("android", "vermutet", "Huawei"), "0BB4": ("android", "vermutet", "HTC"),
+    "2A70": ("android", "vermutet", "OnePlus"), "05C6": ("android", "vermutet", "Qualcomm"),
+    "046D": ("hid", "vermutet", "Logitech"), "045E": ("hid", "vermutet", "Microsoft"), "054C": ("hid", "vermutet", "Sony"),
+    "057E": ("hid", "vermutet", "Nintendo"),
+}
+_REG_USB_KLASSE = {"03": "hid", "08": "speicher", "02": "seriell", "0A": "seriell", "FE": "stm32"}
+# Was eine Typ-Vermutung zusätzlich nahelegt (für die Auswahl)
+_REG_VORSCHLAG = {"seriell": ["esp32", "arduino", "seriell"], "android": ["android", "usb"], "nrf52": ["nrf52", "speicher", "seriell"],
+                  "usb": ["seriell", "hid", "speicher", "esp32", "android", "usb"]}
+
+
+def _reg_dir() -> Path:
+    d = DATA_DIR / _REG_DIR_NAME
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _reg_flags() -> int:
+    return 0x08000000 if os.name == "nt" else 0
+
+
+def _reg_run(cmd: list[str], timeout: float = 30) -> tuple[int, str]:
+    try:
+        r = _subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=_subprocess.DEVNULL, creationflags=_reg_flags())
+    except FileNotFoundError:
+        return 127, f"{Path(cmd[0]).name} ist nicht installiert"
+    except _subprocess.TimeoutExpired:
+        return 124, "Zeitüberschreitung"
+    return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+
+
+def _reg_which(name: str) -> str:
+    if name in ("adb", "fastboot"):
+        return _r1_tool(name)
+    return _shutil.which(name) or ""
+
+
+# ---------- am PC/Knoten: was steckt an? ----------
+def _reg_usb_linux() -> list[dict]:
+    out = []
+    for d in sorted(Path("/sys/bus/usb/devices").glob("*")):
+        if d.name.startswith("usb") or ":" in d.name or not (d / "idVendor").exists():
+            continue
+        g = lambda f, d=d: _kn_read(str(d / f))  # noqa: E731
+        if g("bDeviceClass") == "09":  # Hub
+            continue
+        klassen, ports, block = set(), [], []
+        for itf in d.glob(d.name + ":*"):
+            c = _kn_read(str(itf / "bInterfaceClass")).upper()
+            if c:
+                klassen.add(c)
+            ports += ["/dev/" + t.name for t in itf.glob("tty*") if t.name.startswith("tty")]
+            ports += ["/dev/" + t.name for t in itf.glob("tty/tty*")]
+            block += ["/dev/" + b.name for b in itf.glob("host*/target*/*/block/*")]
+        out.append({"bus": d.name, "vid": g("idVendor").upper(), "pid": g("idProduct").upper(), "hersteller": g("manufacturer"), "name": g("product"),
+                    "seriennr": g("serial"), "klassen": sorted(klassen | ({g("bDeviceClass").upper()} - {"00", "EF", ""})),
+                    "ports": sorted(set(ports)), "block": sorted(set(block)), "deskriptor": (d / "descriptors").exists()})
+    return out
+
+
+def _reg_usb_windows() -> list[dict]:
+    ps = ("Get-CimInstance Win32_PnPEntity | Where-Object { $_.DeviceID -like 'USB\\VID_*' } | "
+          "Select-Object Name,DeviceID,Manufacturer,PNPClass,Service,Status | ConvertTo-Json -Compress")
+    rc, txt = _reg_run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], 40)
+    if rc != 0 or not txt.strip():
+        return []
+    try:
+        rows = _json.loads(txt)
+    except ValueError:
+        return []
+    rows = rows if isinstance(rows, list) else [rows]
+    devs: dict = {}
+    klass = {"HIDClass": "03", "Ports": "02", "DiskDrive": "08", "WPD": "06", "Image": "06", "Camera": "0E", "Media": "01",
+             "AndroidUsbDeviceClass": "FF", "Net": "E0", "Bluetooth": "E0", "USBDevice": ""}
+    for r in rows:
+        m = _re.match(r"USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(&MI_\d+)?\\(.+)", str(r.get("DeviceID") or ""), _re.I)
+        if not m:
+            continue
+        vid, pid, mi, inst = m.group(1).upper(), m.group(2).upper(), m.group(3), m.group(4)
+        key = f"{vid}:{pid}"
+        x = devs.setdefault(key, {"vid": vid, "pid": pid, "name": "", "hersteller": "", "seriennr": "", "klassen": [], "ports": [], "block": [],
+                                  "treiber": [], "bus": key, "deskriptor": False})
+        if not mi:
+            x["name"] = x["name"] or str(r.get("Name") or "")
+            x["hersteller"] = str(r.get("Manufacturer") or "")
+            x["seriennr"] = inst if "&" not in inst else x["seriennr"]
+        c = klass.get(str(r.get("PNPClass") or ""), "")
+        if c and c not in x["klassen"]:
+            x["klassen"].append(c)
+        if r.get("Service") and r["Service"] not in x["treiber"]:
+            x["treiber"].append(str(r["Service"]))
+        pm = _re.search(r"\((COM\d+)\)", str(r.get("Name") or ""))
+        if pm:
+            x["ports"].append(pm.group(1))
+        if mi and not x["name"]:
+            x["name"] = str(r.get("Name") or "")
+    return list(devs.values())
+
+
+def _reg_usb_mac() -> list[dict]:
+    rc, txt = _reg_run(["system_profiler", "SPUSBDataType", "-json"], 40)
+    out = []
+
+    def walk(items):
+        for it in items or []:
+            vid = _re.search(r"0x([0-9a-f]{4})", str(it.get("vendor_id") or ""), _re.I)
+            pid = _re.search(r"0x([0-9a-f]{4})", str(it.get("product_id") or ""), _re.I)
+            if vid and pid:
+                out.append({"vid": vid.group(1).upper(), "pid": pid.group(1).upper(), "name": it.get("_name", ""), "hersteller": it.get("manufacturer", ""),
+                            "seriennr": it.get("serial_num", ""), "klassen": [], "ports": [], "block": [], "bus": it.get("location_id", ""), "deskriptor": False})
+            walk(it.get("_items"))
+    if rc == 0:
+        try:
+            for bus in _json.loads(txt).get("SPUSBDataType") or []:
+                walk(bus.get("_items"))
+        except ValueError:
+            pass
+    return out
+
+
+def _reg_laufwerke() -> list[dict]:
+    out = []
+    if os.name == "nt":
+        ps = "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2' | Select-Object DeviceID,VolumeName,Size,FreeSpace | ConvertTo-Json -Compress"
+        rc, txt = _reg_run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], 30)
+        try:
+            rows = _json.loads(txt) if rc == 0 and txt.strip() else []
+        except ValueError:
+            rows = []
+        for r in rows if isinstance(rows, list) else [rows]:
+            p = str(r.get("DeviceID") or "") + "\\"
+            out.append({"pfad": p, "name": str(r.get("VolumeName") or ""), "groesse": int(r.get("Size") or 0)})
+    else:
+        bases = [Path(b) for b in ("/media", "/run/media", "/Volumes", "/mnt")]
+        seen = set()
+        for b in bases:
+            if not b.is_dir():
+                continue
+            for p in list(b.glob("*")) + list(b.glob("*/*")):
+                try:
+                    if p.is_dir() and p.is_mount() and str(p) not in seen and str(p) != "/Volumes/Macintosh HD":
+                        seen.add(str(p))
+                        out.append({"pfad": str(p), "name": p.name, "groesse": _shutil.disk_usage(p).total})
+                except OSError:
+                    continue
+    for x in out:
+        try:
+            info = Path(x["pfad"]) / "INFO_UF2.TXT"
+            x["uf2"] = info.read_text("utf-8", "replace")[:600] if info.is_file() else ""
+        except OSError:
+            x["uf2"] = ""
+    return out
+
+
+def _reg_adb_list() -> list[dict]:
+    adb = _reg_which("adb")
+    if not adb:
+        return []
+    rc, txt = _reg_run([adb, "devices", "-l"], 20)
+    out = []
+    for ln in txt.splitlines()[1:] if rc == 0 else []:
+        p = ln.split()
+        if len(p) >= 2 and p[1] in ("device", "unauthorized", "recovery", "sideload"):
+            kv = dict(x.split(":", 1) for x in p[2:] if ":" in x)
+            out.append({"seriennr": p[0], "zustand": p[1], "modell": kv.get("model", "").replace("_", " "), "produkt": kv.get("product", "")})
+    return out
+
+
+def _reg_scan_local(_a: dict) -> dict:
+    fehler = []
+    usb = []
+    try:
+        usb = _reg_usb_windows() if os.name == "nt" else _reg_usb_mac() if _sys.platform == "darwin" else _reg_usb_linux()
+    except Exception as exc:  # noqa: BLE001
+        fehler.append(f"USB-Liste: {str(exc)[:120]}")
+    ports = []
+    try:
+        ports = _esp_usb_ports()
+    except Exception as exc:  # noqa: BLE001
+        fehler.append(f"Serielle Anschlüsse: {str(exc)[:120]}")
+    for p in ports:  # COM-Ports den USB-Geräten zuordnen (Windows/Mac; Linux weiß es schon aus sysfs)
+        for u in usb:
+            if u["vid"] == p.get("vid") and u["pid"] == p.get("pid") and p["port"] not in u["ports"]:
+                if not u.get("seriennr") or not p.get("seriennr") or u["seriennr"] == p["seriennr"]:
+                    u["ports"].append(p["port"])
+                    break
+    zugeordnet = {pt for u in usb for pt in u["ports"]}
+    fb = _reg_which("fastboot")
+    fbl = []
+    if fb:
+        rc, txt = _reg_run([fb, "devices"], 15)
+        fbl = [ln.split()[0] for ln in txt.splitlines() if rc == 0 and ln.strip().endswith("fastboot")]
+    return {"os": "windows" if os.name == "nt" else _sys.platform, "usb": usb, "seriell": [p for p in ports if p["port"] not in zugeordnet],
+            "laufwerke": _reg_laufwerke(), "adb": _reg_adb_list(), "fastboot": fbl, "fehler": fehler,
+            "werkzeuge": {k: bool(_reg_which(k)) for k in ("adb", "fastboot", "avrdude", "dfu-util", "tcpdump")}}
+
+
+def _reg_bt_scan(a: dict) -> dict:
+    _esp_pip("bleak", "bleak")
+    from bleak import BleakScanner  # noqa: PLC0415
+    t = max(3.0, min(20.0, float(a.get("sekunden") or 8)))
+
+    async def run():
+        found = await BleakScanner.discover(timeout=t, return_adv=True)
+        out = []
+        for addr, (d, adv) in found.items():
+            out.append({"adresse": addr, "name": adv.local_name or d.name or "", "rssi": adv.rssi, "dienste": list(adv.service_uuids or [])[:8],
+                        "hersteller": [f"{k:04X}" for k in (adv.manufacturer_data or {})][:4]})
+        return sorted(out, key=lambda x: -(x["rssi"] or -999))
+    return {"geraete": asyncio.run(run())[:60]}
+
+
+# ---------- am PC/Knoten: Zerlege-Schritte ----------
+def _reg_name(a: dict, endung: str) -> Path:
+    nm = _re.sub(r"[^A-Za-z0-9._-]+", "-", str(a.get("name") or "geraet")).strip("-")[:40] or "geraet"
+    return _reg_dir() / f"{nm}-{time.strftime('%Y%m%d-%H%M%S')}{endung}"
+
+
+def _reg_job(titel: str, f: Path, work) -> dict:
+    r = _esp_job(titel, work)
+    _esp_pc_jobs[r["job"]]["datei"] = f.name
+    return r
+
+
+def _reg_cmd_job(titel: str, f: Path, cmd: list[str], fehler: str, timeout: float = 1800) -> dict:
+    def work(log):
+        log(" ".join(Path(c).name if i == 0 else c for i, c in enumerate(cmd))[:300], 3)
+        p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, creationflags=_reg_flags())
+        buf, t0 = b"", time.time()
+        while True:
+            ch = p.stdout.read(64)
+            if not ch:
+                break
+            buf += ch
+            *lines, buf = _re.split(rb"[\r\n]", buf)
+            for ln in lines:
+                s = ln.decode("utf-8", "replace").strip()
+                mm = _re.search(r"(\d{1,3})(?:\.\d+)? ?%", s)
+                if mm and int(mm.group(1)) <= 100:
+                    log(s, 3 + int(mm.group(1)) * 0.95) if int(mm.group(1)) % 10 == 0 else None
+                elif s:
+                    log(s)
+            if time.time() - t0 > timeout:
+                p.kill()
+                raise RuntimeError("Zeitüberschreitung")
+        rc = p.wait(timeout=60)
+        if rc != 0 or not f.is_file() or not f.stat().st_size:
+            raise RuntimeError(fehler)
+        return f"{f.name} gelesen ({f.stat().st_size // 1024} KB)."
+    return _reg_job(titel, f, work)
+
+
+def _reg_seriell(a: dict) -> dict:
+    port = str(a.get("port") or "")
+    if not port:
+        raise RuntimeError("Das Gerät hat keinen seriellen Anschluss (COM/tty).")
+    _esp_pip("serial", "pyserial")
+    import serial  # noqa: PLC0415
+    baud = int(a.get("baud") or 115200)
+    sek = max(2.0, min(300.0, float(a.get("sekunden") or 20)))
+    senden = str(a.get("senden") or "")
+    f = _reg_name(a, ".jmit")
+    _tk_raw_close(port=port)
+
+    def work(log):
+        msgs, cur, last, t0, tick = [], bytearray(), 0.0, time.time(), 0
+        try:
+            s = serial.Serial(port, baud, timeout=0.02)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"{port} ließ sich nicht öffnen ({str(exc)[:120]}). Belegt von einem anderen Programm?") from None
+        try:
+            if str(a.get("neustart") or "").lower() in ("1", "ja", "true", "an"):
+                s.dtr = False
+                s.rts = True
+                time.sleep(0.12)
+                s.rts = False
+                log("Gerät neu gestartet (RTS/EN), Bootmeldungen werden aufgezeichnet.")
+            if senden:
+                time.sleep(0.3)
+                b = senden.encode("utf-8").decode("unicode_escape").encode("latin-1") if "\\" in senden else (senden + "\r\n").encode()
+                s.write(b)
+                msgs.append(["ab", round(time.time() - t0, 4), base64.b64encode(b).decode()])
+            log(f"Höre {sek:.0f} s auf {port} mit {baud} Baud …", 5)
+            while time.time() - t0 < sek and len(msgs) < 5000:
+                b = s.read(4096)
+                now = time.time()
+                if b:
+                    if cur and now - last > 0.02:
+                        msgs.append(["ba", round(last - t0, 4), base64.b64encode(bytes(cur)).decode()])
+                        cur = bytearray()
+                    cur += b
+                    last = now
+                    while b"\n" in cur and len(cur) < 4096:  # Textzeilen einzeln
+                        i = cur.index(b"\n") + 1
+                        msgs.append(["ba", round(now - t0, 4), base64.b64encode(bytes(cur[:i])).decode()])
+                        del cur[:i]
+                elif cur and now - last > 0.02:
+                    msgs.append(["ba", round(last - t0, 4), base64.b64encode(bytes(cur)).decode()])
+                    cur = bytearray()
+                if int(now - t0) // 5 > tick:
+                    tick = int(now - t0) // 5
+                    log(f"{int(now - t0)} s, {len(msgs)} Nachrichten", 5 + (now - t0) / sek * 90)
+            if cur:
+                msgs.append(["ba", round(last - t0, 4), base64.b64encode(bytes(cur)).decode()])
+        finally:
+            s.close()
+        doc = {"jarvis_mitschnitt": 1, "art": "seriell", "quelle": f"UART {port}, {baud} Baud", "geraet": str(a.get("name") or ""),
+               "kanaele": [{"name": "UART", "a": "PC/Knoten", "b": str(a.get("name") or "Gerät")}],
+               "nachrichten": [[0, d, t, p] for d, t, p in msgs]}
+        f.write_text(_json.dumps(doc, ensure_ascii=False), "utf-8")
+        return f"{len(msgs)} Nachrichten in {sek:.0f} s aufgezeichnet."
+    return _reg_job(f"Mitschnitt {port}", f, work)
+
+
+def _reg_uf2(a: dict) -> dict:
+    lw = str(a.get("laufwerk") or "")
+    d = Path(lw) if lw else _esp_uf2_drive()
+    if not d or not (d / "INFO_UF2.TXT").is_file():
+        raise RuntimeError("Kein UF2-Laufwerk gefunden. Gerät in den Bootloader bringen (Reset zweimal schnell drücken bzw. BOOTSEL gedrückt einstecken).")
+    src = d / "CURRENT.UF2"
+    if not src.is_file():
+        info = (d / "INFO_UF2.TXT").read_text("utf-8", "replace")[:400]
+        raise RuntimeError("Dieser Bootloader bietet kein CURRENT.UF2 zum Auslesen an (z. B. RP2040: Lesen nur per picotool). INFO_UF2: " + info.replace("\n", " | "))
+    f = _reg_name(a, ".uf2")
+
+    def work(log):
+        log(f"Kopiere {src} ({src.stat().st_size // 1024} KB) …", 10)
+        _shutil.copyfile(src, f)
+        return f"CURRENT.UF2 gelesen ({f.stat().st_size // 1024} KB)."
+    return _reg_job("UF2 lesen", f, work)
+
+
+def _reg_avr(a: dict) -> dict:
+    port, pid = str(a.get("port") or ""), str(a.get("pid") or "").upper()
+    avr = _reg_which("avrdude")
+    if not avr:
+        raise RuntimeError("avrdude fehlt. Knoten: sudo apt install avrdude · Windows: Arduino-IDE installieren oder avrdude in den PATH.")
+    if not port:
+        raise RuntimeError("Kein serieller Anschluss am Arduino gefunden.")
+    mega = pid in ("0010", "0042")
+    teil, prog, baud = ("m2560", "wiring", "115200") if mega else ("m328p", "arduino", str(a.get("baud") or "115200"))
+    f = _reg_name(a, ".bin")
+    return _reg_cmd_job("Arduino lesen", f, [avr, "-p", teil, "-c", prog, "-P", port, "-b", baud, "-D", "-U", f"flash:r:{f}:r"],
+                        "avrdude konnte nicht lesen. Ältere Nanos brauchen 57600 Baud (Feld Baud), Lesesperre (Lock-Bits) wird nicht umgangen.")
+
+
+def _reg_dfu(a: dict) -> dict:
+    dfu = _reg_which("dfu-util")
+    if not dfu:
+        raise RuntimeError("dfu-util fehlt. Knoten: sudo apt install dfu-util · Windows: dfu-util herunterladen und in den PATH.")
+    f = _reg_name(a, ".bin")
+    vp = f"{a.get('vid') or '0483'}:{a.get('pid') or 'df11'}".lower()
+    return _reg_cmd_job("DFU lesen", f, [dfu, "-d", vp, "-a", "0", "-s", "0x08000000", "-U", str(f)],
+                        "dfu-util konnte nicht lesen. Ist der Ausleseschutz (RDP) aktiv, bleibt der Flash zu – das wird nicht umgangen.")
+
+
+def _reg_esp(a: dict) -> dict:
+    if not a.get("port"):
+        raise RuntimeError("Kein serieller Anschluss am ESP gefunden.")
+    r = _esp_usb_backup({"port": a["port"], "name": a.get("name") or "esp"})
+    j = _esp_pc_jobs.get(r["job"]) or {}
+    # Der Backup-Auftrag schreibt nach tk-backups: Dateiname erst am Ende bekannt -> neueste Datei danach nehmen
+    j["datei_aus"] = "tk-backups"
+    return r
+
+
+def _reg_adb(a: dict, *args, timeout: float = 30) -> tuple[int, str]:
+    adb = _reg_which("adb")
+    if not adb:
+        raise RuntimeError("adb fehlt. Am Knoten ist es dabei; am PC einmal das Rabbit-R1-Fenster öffnen (lädt die platform-tools) oder Android-SDK installieren.")
+    ser = str(a.get("adb") or a.get("seriennr") or "")
+    return _reg_run([adb, *(["-s", ser] if ser else []), *args], timeout)
+
+
+def _reg_adb_info(a: dict) -> dict:
+    rc, props = _reg_adb(a, "shell", "getprop")
+    if rc != 0:
+        raise RuntimeError("adb antwortet nicht: " + props[-200:] + " (USB-Debugging an und am Handy „Zulassen“ getippt?)")
+    pr = dict(_re.findall(r"^\[([^\]]+)\]: \[([^\]]*)\]", props, _re.M))
+    _rc, pk = _reg_adb(a, "shell", "pm", "list", "packages", "-3", "-f", "--show-versioncode", timeout=60)
+    apps = []
+    for m in _re.finditer(r"^package:(.+)=([\w.]+)(?: versionCode:(\d+))?", pk, _re.M):
+        apps.append({"paket": m.group(2), "pfad": m.group(1), "version": m.group(3) or ""})
+    _rc, sysn = _reg_adb(a, "shell", "pm", "list", "packages", "-s", timeout=60)
+    _rc, df = _reg_adb(a, "shell", "df", "-h", "/data")
+    _rc, akku = _reg_adb(a, "shell", "dumpsys", "battery")
+    keys = ["ro.product.manufacturer", "ro.product.model", "ro.product.device", "ro.build.version.release", "ro.build.version.sdk",
+            "ro.build.version.security_patch", "ro.build.fingerprint", "ro.product.cpu.abi", "ro.hardware", "ro.board.platform",
+            "ro.boot.verifiedbootstate", "ro.boot.flash.locked", "ro.boot.vbmeta.device_state", "ro.debuggable", "ro.secure", "ro.build.type",
+            "ro.crypto.state", "persist.sys.timezone", "ro.serialno"]
+    return {"bericht": {"props": {k: pr.get(k, "") for k in keys}, "props_alle": len(pr), "apps": apps[:600],
+                        "system_apps": len(_re.findall(r"^package:", sysn, _re.M)), "speicher": df[-400:], "akku": akku[-800:]}}
+
+
+def _reg_adb_apk(a: dict) -> dict:
+    paket = str(a.get("paket") or "").strip()
+    if not _re.fullmatch(r"[A-Za-z0-9_.]{3,200}", paket):
+        raise RuntimeError("Welche App? Paketname angeben, z. B. de.devsven.jarvis (Liste steht im Android-Steckbrief).")
+    rc, out = _reg_adb(a, "shell", "pm", "path", paket)
+    pfade = _re.findall(r"^package:(\S+)", out, _re.M)
+    if rc != 0 or not pfade:
+        raise RuntimeError(f"Die App {paket} ist auf dem Gerät nicht installiert.")
+    base = next((p for p in pfade if p.endswith("/base.apk")), pfade[0])
+    f = _reg_name({"name": paket}, ".apk")
+
+    def work(log):
+        log(f"Lade {base} …", 10)
+        rc2, o2 = _reg_adb(a, "pull", base, str(f), timeout=600)
+        if rc2 != 0 or not f.is_file():
+            raise RuntimeError("adb pull ging nicht: " + o2[-200:])
+        if len(pfade) > 1:
+            log(f"Hinweis: Die App ist geteilt ({len(pfade)} Teile, Split-APKs); geholt wurde base.apk.")
+        return f"{paket} geholt ({f.stat().st_size // 1024} KB)."
+    return _reg_job(f"APK {paket}", f, work)
+
+
+def _reg_usb_desc(a: dict) -> dict:
+    bus = str(a.get("bus") or "")
+    out = {"vid": a.get("vid"), "pid": a.get("pid"), "name": a.get("geraetname") or "", "os": os.name}
+    if os.name != "nt" and _sys.platform != "darwin" and _re.fullmatch(r"[0-9.\-]+", bus):
+        d = Path("/sys/bus/usb/devices") / bus
+        try:
+            out["roh"] = (d / "descriptors").read_bytes().hex()
+        except OSError as exc:
+            out["fehler"] = str(exc)[:200]
+        out["sysfs"] = {k: _kn_read(str(d / k)) for k in ("manufacturer", "product", "serial", "version", "speed", "bMaxPower", "bcdDevice", "maxchild",
+                                                          "bNumConfigurations", "removable")}
+        out["treiber"] = sorted({p.resolve().name for p in d.glob(bus + ":*/driver")})
+    elif os.name == "nt":
+        vp = f"VID_{a.get('vid')}&PID_{a.get('pid')}"
+        ps = (f"Get-PnpDevice -PresentOnly | Where-Object {{ $_.InstanceId -like '*{vp}*' }} | ForEach-Object {{ $d=$_; "
+              "[pscustomobject]@{Name=$d.FriendlyName; Klasse=$d.Class; Id=$d.InstanceId; Status=$d.Status; "
+              "Treiber=(Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue).Data; "
+              "Bus=(Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_BusReportedDeviceDesc' -ErrorAction SilentlyContinue).Data} } "
+              "| ConvertTo-Json -Compress")
+        rc, txt = _reg_run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], 40)
+        try:
+            rows = _json.loads(txt) if rc == 0 and txt.strip() else []
+            out["windows"] = rows if isinstance(rows, list) else [rows]
+        except ValueError:
+            out["windows"] = []
+    return {"bericht": out}
+
+
+def _reg_hid(a: dict) -> dict:
+    bus = str(a.get("bus") or "")
+    if os.name == "nt" or not _re.fullmatch(r"[0-9.\-]+", bus):
+        raise RuntimeError("Die HID-Beschreibung lese ich am Jarvis-Knoten (Linux). Gerät dort einstecken.")
+    descs = []
+    for rd in sorted((Path("/sys/bus/usb/devices") / bus).glob(bus + ":*/*/report_descriptor")):
+        try:
+            descs.append({"schnittstelle": rd.parent.parent.name, "roh": rd.read_bytes().hex()})
+        except OSError:
+            continue
+    if not descs:
+        raise RuntimeError("Keine HID-Beschreibung gefunden (ist es ein HID-Gerät?).")
+    return {"bericht": {"hid": descs, "name": a.get("geraetname") or ""}}
+
+
+def _reg_speicher_liste(a: dict) -> dict:
+    p = Path(str(a.get("laufwerk") or ""))
+    if not str(p) or not p.is_dir():
+        raise RuntimeError("Laufwerk nicht gefunden (ist es eingehängt?).")
+    rows, n = [], 0
+    for q in p.rglob("*"):
+        n += 1
+        if n > 5000:
+            break
+        try:
+            if q.is_file():
+                st = q.stat()
+                with open(q, "rb") as fh:
+                    head = fh.read(16)
+                rows.append({"pfad": str(q.relative_to(p)), "groesse": st.st_size, "geaendert": st.st_mtime, "kopf": head.hex()})
+        except OSError:
+            continue
+    return {"bericht": {"laufwerk": str(p), "dateien": rows, "uf2": (p / "INFO_UF2.TXT").read_text("utf-8", "replace")[:600] if (p / "INFO_UF2.TXT").is_file() else ""}}
+
+
+def _reg_speicher_datei(a: dict) -> dict:
+    base = Path(str(a.get("laufwerk") or "")).resolve()
+    rel = str(a.get("pfad") or "").strip().lstrip("/\\")
+    src = (base / rel).resolve()
+    if not rel or base not in src.parents or not src.is_file():
+        raise RuntimeError("Diese Datei gibt es auf dem Laufwerk nicht.")
+    if src.stat().st_size > RE_MAX_BYTES:
+        raise RuntimeError(f"Die Datei ist zu groß (höchstens {RE_MAX_BYTES >> 20} MB).")
+    f = _reg_dir() / (time.strftime("%Y%m%d-%H%M%S-") + _re.sub(r"[^A-Za-z0-9._-]+", "-", src.name)[:60])
+
+    def work(log):
+        _shutil.copyfile(src, f)
+        return f"{src.name} kopiert ({f.stat().st_size // 1024} KB)."
+    return _reg_job(f"Datei {src.name}", f, work)
+
+
+_REG_NETZ_PORTS = [21, 22, 23, 53, 80, 81, 443, 502, 554, 1883, 1900, 4403, 5000, 5353, 5683, 6053, 6668, 8000, 8008, 8080, 8081, 8123, 8443,
+                   8883, 9000, 9999, 10000, 38899, 49152, 55443]
+
+
+def _reg_netz_scan(a: dict) -> dict:
+    ip = str(a.get("adresse") or "").strip()
+    if not _esp_is_local(ip):
+        raise RuntimeError("Nur Geräte im eigenen Heimnetz (private Adresse wie 192.168.x.x).")
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    def probe(port):
+        try:
+            with _socket.create_connection((ip, port), timeout=0.8) as s:
+                s.settimeout(0.8)
+                banner = b""
+                if port not in (80, 81, 443, 8000, 8008, 8080, 8081, 8123, 8443, 5000, 9000, 10000):
+                    try:
+                        banner = s.recv(200)
+                    except OSError:
+                        pass
+                return {"port": port, "offen": True, "banner": banner.decode("latin-1", "replace").strip()[:200]}
+        except OSError:
+            return None
+    with ThreadPoolExecutor(16) as ex:
+        offen = [r for r in ex.map(probe, _REG_NETZ_PORTS) if r]
+    web = []
+    for p in [x["port"] for x in offen if x["port"] in (80, 81, 8000, 8008, 8080, 8081, 8123, 5000, 9000, 10000)][:4]:
+        try:
+            st, b, hd = _esp_req(f"http://{ip}:{p}/", timeout=4)
+            t = b.decode("utf-8", "replace")
+            ti = _re.search(r"<title[^>]*>(.*?)</title>", t, _re.I | _re.S)
+            web.append({"port": p, "status": st, "server": (hd or {}).get("Server") or (hd or {}).get("server", ""),
+                        "titel": _html.unescape(ti.group(1).strip())[:120] if ti else "", "kopf": dict(list((hd or {}).items())[:20])})
+        except Exception:  # noqa: BLE001
+            continue
+    mac = ""
+    rc, txt = _reg_run(["arp", "-a", ip] if os.name == "nt" else ["ip", "neigh", "show", ip], 8)
+    m = _re.search(r"([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}", txt) if rc == 0 else None
+    if m:
+        mac = m.group(0).replace("-", ":").upper()
+    fw = None
+    try:
+        fw = _esp_probe(ip, {"esp": True})
+    except Exception:  # noqa: BLE001
+        fw = None
+    return {"bericht": {"adresse": ip, "mac": mac, "offen": offen, "web": web, "firmware": fw}}
+
+
+def _reg_netz_mitschnitt(a: dict) -> dict:
+    ip = str(a.get("adresse") or "").strip()
+    if not _esp_is_local(ip):
+        raise RuntimeError("Nur Geräte im eigenen Heimnetz.")
+    sek = int(max(5, min(600, float(a.get("sekunden") or 30))))
+    f = _reg_name(a, ".pcap")
+    if os.name == "nt":
+        raise RuntimeError("Mitschneiden geht am Jarvis-Knoten (tcpdump). Am Windows-PC: Wireshark nehmen und die .pcap ins RE-Labor ziehen.")
+    if not _reg_which("tcpdump"):
+        raise RuntimeError("tcpdump fehlt. Knoten: sudo apt install tcpdump")
+    tmp = Path("/tmp") / f.name
+
+    def work(log):
+        log(f"Schneide {sek} s den Verkehr von {ip} mit (am Knoten-Hotspot sieht man alles, im Heimnetz nur den Verkehr zum Knoten) …", 5)
+        rc, out = _kn_run(["timeout", str(sek), "tcpdump", "-i", "any", "-U", "-s", "0", "-w", str(tmp), "host", ip], sek + 30, sudo=True)
+        _kn_run(["chmod", "a+r", str(tmp)], 10, sudo=True)
+        if not tmp.is_file() or tmp.stat().st_size <= 24:
+            raise RuntimeError("Nichts mitgeschnitten (kein Verkehr oder keine Rechte): " + out[-200:])
+        _shutil.copyfile(tmp, f)
+        _kn_run(["rm", "-f", str(tmp)], 10, sudo=True)
+        return f"Mitschnitt fertig ({f.stat().st_size // 1024} KB)."
+    return _reg_job(f"Mitschnitt {ip}", f, work)
+
+
+def _reg_bt(a: dict, mitschnitt: bool) -> dict:
+    addr = str(a.get("ble") or a.get("adresse") or "")
+    if not addr:
+        raise RuntimeError("Bluetooth-Adresse fehlt.")
+    _esp_pip("bleak", "bleak")
+    from bleak import BleakClient  # noqa: PLC0415
+    sek = max(3.0, min(300.0, float(a.get("sekunden") or 30)))
+
+    async def gatt():
+        out = []
+        async with BleakClient(addr, timeout=20) as c:
+            for s in c.services:
+                for ch in s.characteristics:
+                    v = ""
+                    if "read" in ch.properties:
+                        try:
+                            v = (await c.read_gatt_char(ch)).hex()[:512]
+                        except Exception as exc:  # noqa: BLE001
+                            v = f"(nicht lesbar: {str(exc)[:60]})"
+                    out.append({"dienst": s.uuid, "dienst_name": s.description, "merkmal": ch.uuid, "name": ch.description,
+                                "eigenschaften": list(ch.properties), "wert": v, "handle": ch.handle})
+        return out
+
+    if not mitschnitt:
+        return {"bericht": {"adresse": addr, "name": a.get("geraetname") or "", "gatt": asyncio.run(gatt())}}
+    f = _reg_name(a, ".jmit")
+
+    def work(log):
+        msgs, kan = [], []
+
+        async def run():
+            async with BleakClient(addr, timeout=20) as c:
+                for s in c.services:
+                    for ch in s.characteristics:
+                        if {"notify", "indicate"} & set(ch.properties):
+                            k = len(kan)
+                            kan.append({"name": f"{ch.uuid} ({ch.description})", "a": "Knoten/PC", "b": str(a.get("geraetname") or addr)})
+                            t0 = time.time()
+
+                            def cb(_h, data, k=k, t0=t0):
+                                if len(msgs) < 5000:
+                                    msgs.append([k, "ba", round(time.time() - t0, 4), base64.b64encode(bytes(data)).decode()])
+                            try:
+                                await c.start_notify(ch, cb)
+                            except Exception:  # noqa: BLE001
+                                kan.pop()
+                log(f"{len(kan)} Merkmale mit Benachrichtigung, höre {sek:.0f} s mit … (am Gerät etwas auslösen)", 10)
+                await asyncio.sleep(sek)
+        asyncio.run(run())
+        doc = {"jarvis_mitschnitt": 1, "art": "ble", "quelle": f"Bluetooth {addr}", "geraet": str(a.get("geraetname") or ""), "kanaele": kan,
+               "nachrichten": msgs}
+        f.write_text(_json.dumps(doc, ensure_ascii=False), "utf-8")
+        return f"{len(msgs)} Bluetooth-Meldungen auf {len(kan)} Merkmalen aufgezeichnet."
+    return _reg_job(f"Bluetooth {addr}", f, work)
+
+
+def _reg_lesen(a: dict) -> dict:
+    akt = str(a.get("aktion") or "")
+    fn = {"esp_flash": _reg_esp, "uf2_lesen": _reg_uf2, "avr_lesen": _reg_avr, "dfu_lesen": _reg_dfu, "seriell_mitschnitt": _reg_seriell,
+          "usb_deskriptor": _reg_usb_desc, "hid_beschreibung": _reg_hid, "adb_info": _reg_adb_info, "adb_apk": _reg_adb_apk,
+          "speicher_liste": _reg_speicher_liste, "speicher_datei": _reg_speicher_datei, "netz_scan": _reg_netz_scan,
+          "netz_mitschnitt": _reg_netz_mitschnitt, "bt_gatt": lambda x: _reg_bt(x, False), "bt_mitschnitt": lambda x: _reg_bt(x, True)}.get(akt)
+    if not fn:
+        raise RuntimeError(f"Unbekannter Zerlege-Schritt {akt}")
+    return fn(a)
+
+
+def _reg_datei(a: dict) -> dict:
+    """Ergebnisdatei stückweise zum Server: nur aus dem eigenen Ordner (bzw. tk-backups)."""
+    name = Path(str(a.get("datei") or "")).name
+    base = _esp_backup_dir() if a.get("aus") == "tk-backups" else _reg_dir()
+    if not name and a.get("aus") == "tk-backups":
+        fs = sorted(base.glob("*.bin"), key=lambda f: f.stat().st_mtime, reverse=True)
+        name = fs[0].name if fs else ""
+    f = base / name
+    if not name or not f.is_file():
+        raise RuntimeError("Ergebnisdatei nicht gefunden")
+    off, n = max(0, int(a.get("offset") or 0)), max(1, min(_REG_CHUNK, int(a.get("n") or _REG_CHUNK)))
+    with open(f, "rb") as fh:
+        fh.seek(off)
+        b = fh.read(n)
+    return {"name": name, "groesse": f.stat().st_size, "offset": off, "b64": base64.b64encode(b).decode()}
+
+
+_reg_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - RE-Labor: Geräte erkennen und zerlegen (am PC/Knoten)
+    if not action.startswith("reg_"):
+        return _reg_prev_pc_do(action, args)
+    fn = {"reg_scan": _reg_scan_local, "reg_lesen": _reg_lesen, "reg_datei": _reg_datei, "reg_bt_scan": _reg_bt_scan}.get(action)
+    if not fn:
+        return {"fehler": f"Unbekannte Geräte-Aktion {action}"}
+    try:
+        return fn(args)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+# ---------- Server: Erkennen ----------
+def _reg_gid(*teile) -> str:
+    return _hashlib.sha1("|".join(str(t) for t in teile).encode()).hexdigest()[:10]
+
+
+def reg_erkennen(g: dict) -> dict:
+    """Typ eines Geräts bestimmen: gemerkte Wahl > adb/UF2/DFU > VID:PID > Schnittstellen-Klasse > unbekannt."""
+    vid, pid = str(g.get("vid") or "").upper(), str(g.get("pid") or "").upper()
+    gem = (_kv_get("re_geraete_typen", {}) or {})
+    for k in (g.get("id"), f"{vid}:{pid}" if vid else ""):
+        if k and gem.get(k) in REG_TYPEN:
+            return {"typ": gem[k], "sicher": "gewählt", "grund": "von dir so festgelegt"}
+    if g.get("weg") in ("netz", "bt"):
+        return {"typ": g["weg"], "sicher": "sicher", "grund": "über " + ("das Netz" if g["weg"] == "netz" else "Bluetooth") + " gefunden"}
+    if g.get("adb"):
+        return {"typ": "android", "sicher": "sicher", "grund": "meldet sich über adb" + (" (am Handy noch „Zulassen“ tippen)" if g.get("adb_zustand") == "unauthorized" else "")}
+    if g.get("uf2"):
+        txt = str(g["uf2"]).lower()
+        typ = "rp2040" if "rp2" in txt else "nrf52" if "nrf52" in txt or "seeed" in txt or "adafruit" in txt else "speicher"
+        return {"typ": typ, "sicher": "sicher", "grund": "UF2-Bootloader-Laufwerk (INFO_UF2.TXT)"}
+    hit = _REG_USB.get(f"{vid}:{pid}") or _REG_USB.get(vid)
+    if hit:
+        typ, sicher, txt = hit
+        if typ == "seriell" and _re.search(r"esp32|esp8266|nodemcu|wemos|heltec|lilygo|t-?beam", str(g.get("name") or ""), _re.I):
+            typ, sicher = "esp32", "sicher"
+        return {"typ": typ, "sicher": sicher, "grund": f"USB-Kennung {vid}:{pid} = {txt}"}
+    kl = [k.upper() for k in g.get("klassen") or []]
+    for k in ("FE", "08", "03", "02", "0A"):
+        if k in kl:
+            typ = _REG_USB_KLASSE[k]
+            return {"typ": typ, "sicher": "vermutet", "grund": f"Schnittstellen-Klasse {k} ({REG_TYPEN[typ]['name']})"}
+    if g.get("weg") == "speicher":
+        return {"typ": "speicher", "sicher": "sicher", "grund": "Wechsel-Laufwerk"}
+    if g.get("port"):
+        return {"typ": "seriell", "sicher": "vermutet", "grund": "hat einen seriellen Anschluss"}
+    return {"typ": "usb", "sicher": "unbekannt", "grund": f"USB-Kennung {vid}:{pid} kenne ich nicht" if vid else "unbekannt"}
+
+
+def _reg_fertig(g: dict) -> dict:
+    e = reg_erkennen(g)
+    g.update(e)
+    g["typ_name"] = REG_TYPEN[e["typ"]]["name"]
+    g["vorschlaege"] = [t for t in _REG_VORSCHLAG.get(e["typ"], []) if t != e["typ"]] if e["sicher"] in ("vermutet", "unbekannt") else []
+    g["aktionen"] = [{"id": k, **{x: REG_AKTIONEN[k][x] for x in ("name", "info")}, "params": REG_AKTIONEN[k].get("params") or {}}
+                     for k in REG_TYPEN[e["typ"]]["aktionen"]]
+    g["erlaubt"] = bool((_kv_get("re_geraete_erlaubt", {}) or {}).get(g["id"]) or (_kv_get("re_geraete_erlaubt", {}) or {}).get(f"{g.get('vid')}:{g.get('pid')}"))
+    if e["typ"] == "mediatek":
+        g["hinweis"] = "Rabbit R1 & Co.: Sichern und Umflashen über das Fenster „Rabbit R1“ (mtkclient). Hier nur die USB-Beschreibung."
+    if e["typ"] == "esp32" and not g.get("port"):
+        g["hinweis"] = "Kein serieller Anschluss: Treiber (CP210x/CH340) fehlt oder Kabel nur zum Laden."
+    return g
+
+
+def reg_merge(quelle: str, quelle_name: str, r: dict) -> list[dict]:
+    """Rohliste einer Brücke (PC/Knoten) in Geräte-Einträge umbauen."""
+    out, adb = [], list(r.get("adb") or [])
+    pre = quelle if quelle.startswith("knoten-") else ""
+    for u in r.get("usb") or []:
+        g = {"weg": "usb", "quelle": quelle, "quelle_name": quelle_name, "vid": u.get("vid", ""), "pid": u.get("pid", ""),
+             "name": u.get("name") or "", "hersteller": u.get("hersteller") or "", "seriennr": u.get("seriennr") or "", "bus": u.get("bus") or "",
+             "klassen": u.get("klassen") or [], "port": (u.get("ports") or [""])[0], "ports": u.get("ports") or [], "block": u.get("block") or [],
+             "deskriptor": bool(u.get("deskriptor")), "treiber": u.get("treiber") or []}
+        a = next((x for x in adb if g["seriennr"] and x["seriennr"] == g["seriennr"]), None)
+        if a:
+            adb.remove(a)
+            g.update(adb=a["seriennr"], adb_zustand=a["zustand"], name=a.get("modell") or g["name"])
+        g["id"] = _reg_gid(quelle, "usb", g["vid"], g["pid"], g["seriennr"] or g["bus"])
+        out.append(g)
+    for p in r.get("seriell") or []:
+        out.append({"weg": "seriell", "quelle": quelle, "quelle_name": quelle_name, "vid": p.get("vid", ""), "pid": p.get("pid", ""),
+                    "name": p.get("beschreibung") or p.get("port"), "port": p.get("port"), "seriennr": p.get("seriennr", ""),
+                    "id": _reg_gid(quelle, "port", p.get("port"))})
+    for a in adb:
+        out.append({"weg": "adb", "quelle": quelle, "quelle_name": quelle_name, "name": a.get("modell") or "Android-Gerät", "adb": a["seriennr"],
+                    "adb_zustand": a["zustand"], "seriennr": a["seriennr"], "id": _reg_gid(quelle, "adb", a["seriennr"])})
+    for lw in r.get("laufwerke") or []:
+        out.append({"weg": "speicher", "quelle": quelle, "quelle_name": quelle_name, "name": (lw.get("name") or lw["pfad"]) + (" (UF2-Bootloader)" if lw.get("uf2") else ""),
+                    "laufwerk": lw["pfad"], "uf2": lw.get("uf2") or "", "groesse": lw.get("groesse") or 0, "id": _reg_gid(quelle, "lw", lw["pfad"])})
+    for fb in r.get("fastboot") or []:
+        out.append({"weg": "usb", "quelle": quelle, "quelle_name": quelle_name, "name": f"Android im Fastboot-Modus ({fb})", "seriennr": fb,
+                    "fastboot": True, "id": _reg_gid(quelle, "fb", fb), "vid": "18D1", "pid": "D00D"})
+    for g in out:
+        g["anschluss"] = pre
+        _reg_fertig(g)
+    return out
+
+
+def _reg_quellen(dev: str) -> list[tuple[str, str]]:
+    pc = _pc_target_real(dev)
+    out = [(pc, (_kv_get("device_names", {}) or {}).get(pc) or (_devices.get(pc) or {}).get("name") or "PC")] if pc else []
+    return out + [(k, _knoten_name(k)) for k in _knoten_ids()]
+
+
+async def reg_suchen(dev: str = "") -> dict:
+    qs = _reg_quellen(dev)
+    if not qs:
+        raise RuntimeError("Zum Anschließen brauche ich eine Brücke: am PC das Jarvis-HUD öffnen oder einen Jarvis-Knoten einschalten.")
+    rs = await asyncio.gather(*[_esp_pc_only(dev, "reg_scan", {}, 60, target=t) for t, _n in qs], return_exceptions=True)
+    geraete, quellen, fehler = [], [], []
+    for (t, n), r in zip(qs, rs):
+        if isinstance(r, Exception):
+            quellen.append({"id": t, "name": n, "ok": False, "fehler": str(r)[:200]})
+            fehler.append(f"{n}: {str(r)[:160]}")
+            continue
+        quellen.append({"id": t, "name": n, "ok": True, "os": r.get("os"), "werkzeuge": r.get("werkzeuge") or {}})
+        fehler += [f"{n}: {x}" for x in r.get("fehler") or []]
+        geraete += reg_merge(t, n, r)
+    extra = [_reg_fertig(dict(x)) for x in (_kv_get("re_geraete_extra", []) or [])]
+    neu = {g["id"] for g in geraete} - {g["id"] for g in _reg_last.get("geraete") or []} if _reg_last.get("t") else set()
+    for g in geraete:
+        g["neu"] = g["id"] in neu
+    _reg_last.update(t=time.time(), geraete=geraete + extra, quellen=quellen, fehler=fehler)
+    return {"geraete": geraete + extra, "quellen": quellen, "fehler": fehler, "neu": sorted(neu)}
+
+
+def reg_find(name: str) -> dict:
+    gs = _reg_last.get("geraete") or []
+    n = (name or "").strip().strip("„“\"'").lower()
+    n = _re.sub(r"^(das|den|die|dem)\s+", "", n)
+    n = _re.sub(r"\b(angeschlossene|angesteckte|eingesteckte|neue)\w*\s*", "", n).strip()
+    if not gs:
+        raise RuntimeError("Ich habe noch nicht nach Geräten gesucht. Sag „Welche Geräte sind angeschlossen?“ oder tippe im RE-Labor auf „Geräte“.")
+    if not n or n in ("gerät", "geraet", "es", "das", "ding"):
+        neu = [g for g in gs if g.get("neu")]
+        if neu or len(gs) == 1:
+            return (neu or gs)[0]
+        raise RuntimeError("Welches Gerät? Angeschlossen sind: " + ", ".join(g["name"] for g in gs[:8]) + ".")
+    for g in gs:
+        if n in (g["id"], str(g.get("port") or "").lower(), str(g.get("adresse") or "").lower(), str(g.get("laufwerk") or "").lower()):
+            return g
+    for g in gs:
+        hay = " ".join(str(g.get(k) or "") for k in ("name", "hersteller", "typ_name", "typ", "port", "vid", "adresse")).lower()
+        if n in hay or all(w in hay for w in n.split()):
+            return g
+    raise RuntimeError(f"„{name}“ finde ich nicht. Angeschlossen sind: " + ", ".join(g["name"] for g in gs[:8]) + ".")
+
+
+def reg_typ_setzen(gid: str, typ: str) -> dict:
+    if typ not in REG_TYPEN:
+        raise RuntimeError("Typ unbekannt. Möglich: " + ", ".join(f"{k} ({v['name']})" for k, v in REG_TYPEN.items()))
+    g = reg_find(gid)
+    gem = _kv_get("re_geraete_typen", {}) or {}
+    key = f"{g['vid']}:{g['pid']}" if g.get("vid") else g["id"]
+    gem[key] = typ
+    _kv_set("re_geraete_typen", gem)
+    _reg_fertig(g)
+    try:
+        fact_add(f"Gerät „{g['name']}“ ({'USB ' + key if g.get('vid') else g.get('weg')}) ist laut {USER_TITLE} ein {REG_TYPEN[typ]['name']}.",
+                 "fakt", "RE-Labor", f"reg:typ:{key}", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return g
+
+
+def reg_extra(art: str, adresse: str, name: str = "") -> dict:
+    """WLAN-Gerät (IP) oder Bluetooth-Gerät (Adresse) von Hand dazunehmen; bleibt gespeichert."""
+    adresse = adresse.strip()
+    if art == "netz" and not _esp_is_local(adresse):
+        raise RuntimeError("Nur Geräte im Heimnetz (private Adresse, z. B. 192.168.178.40).")
+    if art == "bt" and not _re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f-]{36}", adresse):
+        raise RuntimeError("Bluetooth-Adresse wie AA:BB:CC:DD:EE:FF.")
+    qs = _reg_quellen("")
+    q = next((x for x in qs if x[0].startswith("knoten-")), qs[0] if qs else ("", ""))
+    g = {"weg": art, "quelle": q[0], "quelle_name": q[1], "name": name or adresse, "id": _reg_gid("extra", art, adresse.lower()),
+         ("adresse" if art == "netz" else "ble"): adresse, "adresse": adresse}
+    ex = [x for x in (_kv_get("re_geraete_extra", []) or []) if x["id"] != g["id"]]
+    _kv_set("re_geraete_extra", (ex + [g])[-30:])
+    g = _reg_fertig(dict(g))
+    _reg_last["geraete"] = [x for x in _reg_last.get("geraete") or [] if x["id"] != g["id"]] + [g]
+    _reg_last["t"] = _reg_last.get("t") or time.time()
+    return g
+
+
+# ---------- Server: Bericht bauen + Abzüge parsen ----------
+_USB_KLASSEN = {0x00: "pro Schnittstelle", 0x01: "Audio", 0x02: "CDC (Kommunikation/seriell)", 0x03: "HID (Eingabe)", 0x05: "Physical",
+                0x06: "Bild (PTP/MTP)", 0x07: "Drucker", 0x08: "Massenspeicher", 0x09: "Hub", 0x0A: "CDC-Daten", 0x0B: "Smartcard",
+                0x0E: "Video (UVC)", 0x0F: "Gesundheit", 0x10: "Audio/Video", 0xDC: "Diagnose", 0xE0: "Funk (Bluetooth/RNDIS)",
+                0xEF: "Verschiedenes (IAD)", 0xFE: "Anwendungsspezifisch (DFU/IrDA)", 0xFF: "Herstellereigen"}
+
+
+def re_usb_desc_parse(raw: bytes) -> dict:
+    """Rohe USB-Deskriptoren (Linux sysfs „descriptors“): Gerät, Konfigurationen, Schnittstellen, Endpunkte."""
+    dev, conf, itfs, i = {}, [], [], 0
+    while i + 2 <= len(raw):
+        ln, typ = raw[i], raw[i + 1]
+        if ln < 2 or i + ln > len(raw):
+            break
+        d = raw[i:i + ln]
+        if typ == 1 and ln >= 18:
+            dev = {"usb": f"{d[3]}.{d[2] >> 4}{d[2] & 15}", "klasse": d[4], "unterklasse": d[5], "protokoll": d[6], "ep0": d[7],
+                   "vid": f"{int.from_bytes(d[8:10], 'little'):04X}", "pid": f"{int.from_bytes(d[10:12], 'little'):04X}",
+                   "version": f"{d[13]:x}.{d[12]:02x}", "konfigurationen": d[17]}
+        elif typ == 2 and ln >= 9:
+            conf.append({"nr": d[5], "schnittstellen": d[4], "strom_ma": d[8] * 2, "eigenstrom": bool(d[7] & 0x40), "aufwecken": bool(d[7] & 0x20)})
+        elif typ == 4 and ln >= 9:
+            itfs.append({"nr": d[2], "alt": d[3], "klasse": d[5], "unterklasse": d[6], "protokoll": d[7], "endpunkte": []})
+        elif typ == 5 and ln >= 7 and itfs:
+            art = ("Control", "Isochron", "Bulk", "Interrupt")[d[3] & 3]
+            itfs[-1]["endpunkte"].append({"adresse": f"0x{d[2]:02X}", "richtung": "rein (Gerät→PC)" if d[2] & 0x80 else "raus (PC→Gerät)",
+                                          "art": art, "max": int.from_bytes(d[4:6], "little") & 0x7FF, "intervall": d[6]})
+        elif typ == 0x21 and itfs and itfs[-1]["klasse"] == 0x03 and ln >= 9:
+            itfs[-1]["hid_laenge"] = int.from_bytes(d[7:9], "little")
+        elif typ == 0x21 and itfs and itfs[-1]["klasse"] == 0xFE and ln >= 7:
+            itfs[-1]["dfu"] = {"lesen": bool(d[2] & 2), "schreiben": bool(d[2] & 1), "puffer": int.from_bytes(d[5:7], "little")}
+        i += ln
+    return {"geraet": dev, "konfigurationen": conf, "schnittstellen": itfs}
+
+
+_HID_SEITEN = {0x01: "Generic Desktop", 0x02: "Simulation", 0x05: "Spiel", 0x06: "Allgemeine Geräte", 0x07: "Tastatur", 0x08: "LEDs",
+               0x09: "Tasten", 0x0B: "Telefon", 0x0C: "Consumer (Medientasten)", 0x0D: "Digitizer (Stift/Touch)", 0x0F: "Force Feedback",
+               0x14: "Zeichenanzeige", 0x20: "Sensoren", 0x84: "Stromversorgung", 0x85: "Akku"}
+_HID_DESK = {0x01: "Zeiger", 0x02: "Maus", 0x04: "Joystick", 0x05: "Gamepad", 0x06: "Tastatur", 0x07: "Ziffernblock", 0x08: "Multi-Achsen",
+             0x30: "X", 0x31: "Y", 0x32: "Z", 0x33: "Rx", 0x34: "Ry", 0x35: "Rz", 0x36: "Schieber", 0x37: "Rad", 0x38: "Mausrad", 0x39: "Steuerkreuz (Hat)",
+             0x80: "Systemsteuerung"}
+
+
+def re_hid_parse(raw: bytes) -> dict:
+    """HID-Report-Beschreibung lesbar machen: Zeilen wie im HID-Standard und eine Zusammenfassung je Report."""
+    zeilen, i, tiefe, seite, groesse, anzahl, rid = [], 0, 0, 0, 0, 0, 0
+    reports: dict = {}
+    usages: list = []
+    tags_main = {0x8: "Input", 0x9: "Output", 0xB: "Feature", 0xA: "Collection", 0xC: "End Collection"}
+    tags_glob = {0x0: "Usage Page", 0x1: "Logical Min", 0x2: "Logical Max", 0x3: "Physical Min", 0x4: "Physical Max", 0x5: "Unit Exponent",
+                 0x6: "Unit", 0x7: "Report Size", 0x8: "Report ID", 0x9: "Report Count", 0xA: "Push", 0xB: "Pop"}
+    tags_loc = {0x0: "Usage", 0x1: "Usage Min", 0x2: "Usage Max"}
+    while i < len(raw):
+        pre = raw[i]
+        if pre == 0xFE:  # langes Element
+            n = raw[i + 1] if i + 1 < len(raw) else 0
+            i += 3 + n
+            continue
+        sz = (0, 1, 2, 4)[pre & 3]
+        typ, tag = (pre >> 2) & 3, pre >> 4
+        v = int.from_bytes(raw[i + 1:i + 1 + sz], "little")
+        i += 1 + sz
+        if typ == 0:
+            name = tags_main.get(tag, f"Main {tag}")
+            if tag == 0xC:
+                tiefe = max(0, tiefe - 1)
+            txt = name
+            if tag == 0xA:
+                txt += " (" + {0: "Physical", 1: "Application", 2: "Logical", 3: "Report"}.get(v, str(v)) + ")"
+            if tag in (0x8, 0x9, 0xB):
+                txt += " (" + ("Konstante" if v & 1 else "Daten") + ", " + ("Variable" if v & 2 else "Array") + ", " + ("relativ" if v & 4 else "absolut") + ")"
+                r = reports.setdefault((name, rid), {"art": name, "id": rid, "bits": 0, "felder": []})
+                r["bits"] += groesse * anzahl
+                if not v & 1:
+                    r["felder"].append(f"{anzahl}×{groesse} Bit " + (", ".join(usages[:6]) or _HID_SEITEN.get(seite, f"Seite 0x{seite:02X}")))
+            zeilen.append("  " * tiefe + txt)
+            if tag == 0xA:
+                tiefe += 1
+            usages = []
+        elif typ == 1:
+            if tag == 0x0:
+                seite = v
+            elif tag == 0x7:
+                groesse = v
+            elif tag == 0x8:
+                rid = v
+            elif tag == 0x9:
+                anzahl = v
+            zeilen.append("  " * tiefe + f"{tags_glob.get(tag, f'Global {tag}')} ({_HID_SEITEN.get(v, hex(v)) if tag == 0 else v})")
+        elif typ == 2:
+            nm = _HID_DESK.get(v, f"0x{v:02X}") if seite == 1 else f"Taste {v}" if seite == 9 else f"0x{v:02X}"
+            if tag == 0:
+                usages.append(nm)
+            elif tag == 1:
+                usages.append(f"ab {nm}")
+            elif tag == 2:
+                usages.append(f"bis {nm}")
+            zeilen.append("  " * tiefe + f"{tags_loc.get(tag, f'Local {tag}')} ({nm})")
+    rep = [{"art": r["art"], "id": r["id"], "bytes": (r["bits"] + 7) // 8, "felder": r["felder"]} for r in reports.values()]
+    return {"zeilen": zeilen, "reports": rep}
+
+
+_BLE_NAMEN = {"1800": "Generic Access", "1801": "Generic Attribute", "180a": "Geräteinfo", "180f": "Akku", "180d": "Herzfrequenz", "1810": "Blutdruck",
+              "181a": "Umweltsensor", "1812": "HID über Bluetooth", "fe59": "Nordic DFU (Firmware-Update)",
+              "6e400001-b5a3-f393-e0a9-e50e24dcca9e": "Nordic UART (seriell über BLE)", "6ba1b218-15a8-461f-9fa8-5dcae273eafd": "Meshtastic",
+              "0000fe95-0000-1000-8000-00805f9b34fb": "Xiaomi MiBeacon", "2a19": "Akkustand", "2a29": "Hersteller", "2a24": "Modell",
+              "2a26": "Firmware-Version", "2a27": "Hardware-Version", "2a28": "Software-Version", "2a25": "Seriennummer", "2a00": "Gerätename"}
+
+
+def _ble_name(u: str) -> str:
+    u = (u or "").lower()
+    short = u[4:8] if u.endswith("-0000-1000-8000-00805f9b34fb") else u
+    return _BLE_NAMEN.get(u) or _BLE_NAMEN.get(short) or ""
+
+
+def _hex_text(h: str) -> str:
+    try:
+        b = bytes.fromhex(h)
+    except ValueError:
+        return ""
+    t = b.decode("utf-8", "replace")
+    return t if b and sum(32 <= c < 127 for c in b) >= len(b) * 0.85 else ""
+
+
+def reg_bericht(g: dict, aktion: str, d: dict) -> dict:
+    """Rohdaten eines Bericht-Schritts -> Geräte-Bericht (Datei im RE-Labor, Art 'geraet')."""
+    fakten, befunde, tab = [["Gerät", g.get("name") or ""], ["Typ", g.get("typ_name") or ""], ["Anschluss", f"{g.get('weg')} am {g.get('quelle_name') or '?'}"]], [], []
+    if g.get("vid"):
+        fakten.append(["USB-Kennung", f"{g['vid']}:{g['pid']}"])
+    if aktion == "usb_deskriptor":
+        if d.get("roh"):
+            p = re_usb_desc_parse(bytes.fromhex(d["roh"]))
+            gd = p["geraet"]
+            if gd:
+                fakten += [["USB-Version", gd["usb"]], ["Geräteklasse", _USB_KLASSEN.get(gd["klasse"], hex(gd["klasse"]))], ["Geräteversion", gd["version"]]]
+            for c in p["konfigurationen"]:
+                fakten.append([f"Konfiguration {c['nr']}", f"{c['schnittstellen']} Schnittstellen, max. {c['strom_ma']} mA" + (", eigene Stromversorgung" if c["eigenstrom"] else "")])
+            tab.append(_tab("schnittstellen", "Schnittstellen und Endpunkte", ["Nr", "Alt", "Klasse", "Unterklasse/Protokoll", "Endpunkte"],
+                            [[i["nr"], i["alt"], _USB_KLASSEN.get(i["klasse"], hex(i["klasse"])), f"{i['unterklasse']}/{i['protokoll']}",
+                              "; ".join(f"{e['adresse']} {e['art']} {e['richtung']} {e['max']} B" for e in i["endpunkte"])] for i in p["schnittstellen"]]))
+            kl = {i["klasse"] for i in p["schnittstellen"]}
+            for k in sorted(kl):
+                befunde.append(f"Schnittstelle {_USB_KLASSEN.get(k, hex(k))}" + {0x02: ": serielle Konsole möglich (Mitschnitt).", 0x03: ": HID-Beschreibung zeigt, was es meldet.",
+                                                                                 0x08: ": als Laufwerk lesbar.", 0xFE: ": DFU – Firmware ggf. auslesbar.",
+                                                                                 0xFF: ": herstellereigen – Protokoll nur per Mitschnitt/App-Analyse."}.get(k, "."))
+            for i in p["schnittstellen"]:
+                if i.get("dfu"):
+                    befunde.append("DFU erlaubt Lesen (Upload)." if i["dfu"]["lesen"] else "DFU erlaubt KEIN Auslesen (nur Schreiben) – Firmware so nicht lesbar.")
+        for k, v in (d.get("sysfs") or {}).items():
+            if v:
+                fakten.append([k, v])
+        if d.get("treiber"):
+            fakten.append(["Treiber", ", ".join(d["treiber"])])
+        if d.get("windows"):
+            tab.append(_tab("windows", "Windows-Geräte (PnP)", ["Name", "Klasse", "Status", "Treiber", "Kennung"],
+                            [[x.get("Name"), x.get("Klasse"), x.get("Status"), x.get("Treiber") or "", x.get("Id")] for x in d["windows"]]))
+            befunde.append("Unter Windows gibt es keine rohen USB-Beschreibungen ohne Zusatztreiber: Für Endpunkte das Gerät an den Jarvis-Knoten stecken.")
+    elif aktion == "hid_beschreibung":
+        for x in d.get("hid") or []:
+            p = re_hid_parse(bytes.fromhex(x["roh"]))
+            tab.append(_tab("hid-" + x["schnittstelle"].replace(":", "-").replace(".", "-"), f"HID-Beschreibung {x['schnittstelle']}", ["Zeile"], [[z] for z in p["zeilen"]]))
+            for r in p["reports"]:
+                befunde.append(f"{r['art']}-Report{' ID ' + str(r['id']) if r['id'] else ''}: {r['bytes']} Byte – " + "; ".join(r["felder"][:6]))
+    elif aktion == "adb_info":
+        pr = d.get("props") or {}
+        nm = {"ro.product.manufacturer": "Hersteller", "ro.product.model": "Modell", "ro.build.version.release": "Android", "ro.build.version.sdk": "SDK",
+              "ro.build.version.security_patch": "Sicherheitsstand", "ro.product.cpu.abi": "CPU", "ro.board.platform": "Plattform",
+              "ro.boot.verifiedbootstate": "Verified Boot", "ro.boot.flash.locked": "Bootloader gesperrt", "ro.build.type": "Build-Typ"}
+        fakten += [[nm[k], pr.get(k) or "?"] for k in nm]
+        fakten.append(["Apps (eigene/System)", f"{len(d.get('apps') or [])} / {d.get('system_apps')}"])
+        if pr.get("ro.boot.verifiedbootstate") == "orange" or pr.get("ro.boot.flash.locked") == "0":
+            befunde.append("Bootloader ist entsperrt (Verified Boot orange).")
+        if pr.get("ro.debuggable") == "1":
+            befunde.append("Debug-Build (ro.debuggable=1): adb root möglich.")
+        sp = pr.get("ro.build.version.security_patch") or ""
+        if sp and sp < time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)):
+            befunde.append(f"Sicherheitsstand {sp} ist über ein Jahr alt.")
+        befunde.append("Eine App genauer zerlegen: Schritt „App (APK) holen“ mit dem Paketnamen aus der Tabelle.")
+        tab.append(_tab("apps", "Installierte Apps (vom Nutzer)", ["Paket", "Version", "Pfad"], [[x["paket"], x["version"], x["pfad"]] for x in d.get("apps") or []]))
+        tab.append(_tab("props", "Systemeigenschaften", ["Schlüssel", "Wert"], [[k, v] for k, v in pr.items()]))
+    elif aktion == "speicher_liste":
+        rows = d.get("dateien") or []
+        fakten += [["Laufwerk", d.get("laufwerk")], ["Dateien", str(len(rows))], ["Belegt", f"{sum(x['groesse'] for x in rows) // 1024} KB"]]
+        if d.get("uf2"):
+            befunde.append("UF2-Bootloader: " + d["uf2"].replace("\n", " | ")[:300])
+        fw = [x for x in rows if _re.search(r"\.(bin|uf2|hex|elf|img|fw|dfu)$", x["pfad"], _re.I)]
+        if fw:
+            befunde.append("Firmware-Dateien: " + ", ".join(x["pfad"] for x in fw[:8]) + " – mit „Datei vom Laufwerk holen“ zerlegen.")
+        tab.append(_tab("dateien", "Dateien", ["Pfad", "Größe", "Geändert", "Erste Bytes"],
+                        [[x["pfad"], x["groesse"], time.strftime("%Y-%m-%d %H:%M", time.localtime(x["geaendert"])), x["kopf"]] for x in rows]))
+    elif aktion == "netz_scan":
+        fakten += [["Adresse", d.get("adresse")], ["MAC", d.get("mac") or "?"], ["Offene Ports", ", ".join(str(x["port"]) for x in d.get("offen") or []) or "keine"]]
+        fw = d.get("firmware") or {}
+        if fw:
+            fakten.append(["Firmware erkannt", f"{fw.get('typ')} {fw.get('version') or ''}".strip()])
+            befunde.append(f"Antwortet wie {fw.get('typ')} ({fw.get('name') or ''}).")
+        for x in d.get("offen") or []:
+            befunde.append(f"Port {x['port']} offen ({RE_PORTS.get(x['port'], 'unbekannt')})" + (f": „{x['banner'][:80]}“" if x.get("banner") else "") + ".")
+        if 23 in [x["port"] for x in d.get("offen") or []]:
+            befunde.append("Telnet ist offen: Zugang unverschlüsselt – auf dem eigenen Gerät besser abschalten.")
+        tab.append(_tab("ports", "Offene Ports", ["Port", "Dienst", "Banner"], [[x["port"], RE_PORTS.get(x["port"], ""), x.get("banner", "")] for x in d.get("offen") or []]))
+        if d.get("web"):
+            tab.append(_tab("web", "Web-Oberflächen", ["Port", "Status", "Server", "Titel"], [[w["port"], w["status"], w["server"], w["titel"]] for w in d["web"]]))
+    elif aktion == "bt_gatt":
+        gt = d.get("gatt") or []
+        dienste = sorted({x["dienst"] for x in gt})
+        fakten += [["Adresse", d.get("adresse")], ["Dienste", str(len(dienste))], ["Merkmale", str(len(gt))]]
+        for s in dienste:
+            nm = _ble_name(s) or next((x["dienst_name"] for x in gt if x["dienst"] == s), "")
+            befunde.append(f"Dienst {s[:8]}… {nm}".strip() + ".")
+        for x in gt:
+            t = _hex_text(x.get("wert") or "")
+            if t and _ble_name(x["merkmal"]):
+                fakten.append([_ble_name(x["merkmal"]), t[:60]])
+        if any("write" in "".join(x["eigenschaften"]) for x in gt):
+            befunde.append("Beschreibbare Merkmale vorhanden: dort nimmt das Gerät Befehle an – mit „Bluetooth-Meldungen mitschneiden“ + App-Analyse das Format finden.")
+        tab.append(_tab("gatt", "GATT-Dienste und Merkmale", ["Dienst", "Merkmal", "Name", "Eigenschaften", "Wert (hex)", "Text"],
+                        [[x["dienst"], x["merkmal"], _ble_name(x["merkmal"]) or x.get("name") or "", ", ".join(x["eigenschaften"]), x.get("wert") or "",
+                          _hex_text(x.get("wert") or "")] for x in gt]))
+    return {"jarvis_geraet": 1, "name": g.get("name"), "typ": g.get("typ"), "aktion": aktion, "zeit": time.time(),
+            "fakten": [[str(k), str(v)] for k, v in fakten], "befunde": befunde, "tabellen": tab, "roh": d}
+
+
+# ---------- Neue Dateiarten im RE-Labor: UF2, Geräte-Mitschnitt, Geräte-Bericht, Cortex-M ----------
+_UF2_FAMILIEN = {0x1C5F21B0: "ESP32", 0xBFDD4EEE: "ESP32-S2", 0xC47E5767: "ESP32-S3", 0xD42BA06C: "ESP32-C3", 0x2B88D29C: "ESP32-C2",
+                 0x332726F6: "ESP32-H2", 0x540DDF62: "ESP32-C6", 0xADA52840: "nRF52840", 0x1B57745F: "nRF52", 0xE48BFF56: "RP2040",
+                 0xE48BFF59: "RP2350 (ARM)", 0x57755A57: "STM32F4", 0x5EE21072: "STM32F1", 0x68ED2B88: "SAMD21", 0x55114460: "SAMD51"}
+
+
+def re_uf2(raw: bytes) -> tuple[bytes, dict]:
+    """UF2-Blöcke (512 Byte) in ein flaches Abbild ab der kleinsten Adresse umbauen."""
+    blocks, fam = [], Counter()
+    for o in range(0, len(raw) - 511, 512):
+        b = raw[o:o + 512]
+        m0, m1, flags, addr, n, _bn, _nb, famid = _struct.unpack_from("<8I", b)
+        if m0 != 0x0A324655 or m1 != 0x9E5D5157 or _struct.unpack_from("<I", b, 508)[0] != 0x0AB16F30:
+            continue
+        if flags & 1:  # „nicht für den Flash“
+            continue
+        blocks.append((addr, b[32:32 + min(n, 476)]))
+        if flags & 0x2000:
+            fam[famid] += 1
+    if not blocks:
+        raise RuntimeError("Keine gültigen UF2-Blöcke gefunden.")
+    lo = min(a for a, _ in blocks)
+    hi = max(a + len(d) for a, d in blocks)
+    if hi - lo > RE_MAX_BYTES:
+        raise RuntimeError("UF2 deckt einen zu großen Adressbereich ab.")
+    out = bytearray(b"\xff" * (hi - lo))
+    for a, d in blocks:
+        out[a - lo:a - lo + len(d)] = d
+    fid = fam.most_common(1)[0][0] if fam else 0
+    return bytes(out), {"basis": lo, "ende": hi, "bloecke": len(blocks), "familie": _UF2_FAMILIEN.get(fid, f"0x{fid:08X}" if fid else "unbekannt")}
+
+
+def re_cortexm(raw: bytes) -> dict | None:
+    """ARM-Cortex-M-Vektortabelle erkennen (Stack-Zeiger im RAM, Reset-Vektor ungerade = Thumb)."""
+    for off in (0, 0x100, 0x1000):
+        if off + 8 > len(raw):
+            continue
+        sp, rst = _struct.unpack_from("<II", raw, off)
+        if not (0x20000000 <= sp <= 0x20100000 and sp % 4 == 0 and rst & 1):
+            continue
+        basis = rst & 0xFF000000
+        if basis not in (0x0, 0x08000000, 0x10000000):
+            continue
+        if not basis <= rst - 1 < basis + len(raw):
+            continue
+        cand = {0x0: "nRF52/SAMD (Flash ab 0x0)", 0x08000000: "STM32 (Flash ab 0x08000000)", 0x10000000: "RP2040/RP2350 (XIP-Flash ab 0x10000000)"}[basis]
+        vec = [_struct.unpack_from("<I", raw, off + 4 * i)[0] for i in range(min(48, (len(raw) - off) // 4))]
+        syms = [{"name": "reset", "va": rst & ~1}]
+        for i, nm in ((2, "nmi"), (3, "hardfault"), (11, "svcall"), (14, "pendsv"), (15, "systick")):
+            if i < len(vec) and vec[i] & 1 and basis <= vec[i] < basis + len(raw):
+                syms.append({"name": nm, "va": vec[i] & ~1})
+        return {"basis": basis, "stack": sp, "reset": rst & ~1, "tabelle_bei": off, "chip": cand,
+                "code": {"arch": "thumb", "bereiche": [_re_bereich("Flash", basis, len(raw), 0, True)], "einstieg": rst & ~1, "symbole": syms}}
+    return None
+
+
+def _reg_text_art(msgs: list[bytes]) -> str:
+    alle = b"".join(msgs)
+    if not alle:
+        return ""
+    if b"rst:0x" in alle or b"ets " in alle and b"boot:" in alle:
+        return "ESP32-Bootmeldungen"
+    if b"\x94\xc3" in alle[:4096]:
+        return "Meshtastic-Seriell (0x94 0xC3)"
+    if _re.search(rb"^\$G[PNL][A-Z]{3},", alle, _re.M):
+        return "NMEA (GPS)"
+    if _re.search(rb"^(AT\+?\w*|OK\r?$|\+\w+:)", alle, _re.M):
+        return "AT-Befehle"
+    if sum(32 <= c < 127 or c in (9, 10, 13) for c in alle) >= len(alle) * 0.9:
+        return "Text (Zeilen)"
+    return ""
+
+
+def re_mitschnitt(raw: bytes) -> dict:
+    doc = _json.loads(raw.decode("utf-8"))
+    kan = doc.get("kanaele") or [{"name": "Kanal"}]
+    per: dict = {}
+    for k, d, t, p in doc.get("nachrichten") or []:
+        per.setdefault(int(k), []).append([d, t, p])
+    netz, rows, befunde = [], [], []
+    istext = lambda b: bool(b) and sum(32 <= c < 127 or c in (9, 10, 13) for c in b) >= len(b) * 0.85  # noqa: E731
+    for k, ms in sorted(per.items()):
+        bs = [base64.b64decode(p) for _d, _t, p in ms]
+        art = _reg_text_art([b for (d, _t, _p), b in zip(ms, bs) if d == "ba"])
+        kn = kan[k] if k < len(kan) else {"name": f"Kanal {k}"}
+        proto = "BLE" if doc.get("art") == "ble" else "UART"
+        txt = [m for m, b in zip(ms, bs) if istext(b)]
+        binr = [m for m, b in zip(ms, bs) if not istext(b)]
+        if len(txt) >= 2 and len(binr) >= 2:  # Konsole + Binärprotokoll auf einer Leitung: getrennt auswerten
+            netz.append({"nr": len(netz) + 1, "proto": proto, "a": [kn.get("a") or "Jarvis", 0], "b": [(kn.get("name") or "Gerät") + " (binär)", 0],
+                         "art": "", "msgs": binr[:400]})
+            netz.append({"nr": len(netz) + 1, "proto": proto, "a": [kn.get("a") or "Jarvis", 0], "b": [(kn.get("name") or "Gerät") + " (Text)", 0],
+                         "art": _reg_text_art([base64.b64decode(p) for _d, _t, p in txt]) or "Text (Zeilen)", "msgs": txt[:400]})
+            befunde.append(f"{kn.get('name')}: Text und Binärrahmen gemischt – getrennt als Verbindung {len(netz) - 1} (binär) und {len(netz)} (Text).")
+        else:
+            netz.append({"nr": len(netz) + 1, "proto": proto, "a": [kn.get("a") or "Jarvis", 0], "b": [kn.get("name") or "Gerät", 0],
+                         "art": art, "msgs": ms[:400]})
+        for (d, t, _p), b in list(zip(ms, bs))[:2000]:
+            txt = b.decode("utf-8", "replace") if sum(32 <= c < 127 or c in (9, 10, 13) for c in b) >= len(b) * 0.85 else ""
+            rows.append([len(rows) + 1, f"{t:.3f}", kn.get("name"), "→ Gerät" if d == "ab" else "← Gerät", len(b), b[:48].hex(" "), txt.strip()[:160]])
+        if art:
+            befunde.append(f"{kn.get('name')}: {art} erkannt.")
+        elif ms:
+            befunde.append(f"{kn.get('name')}: Binärprotokoll ({len(ms)} Nachrichten) – im Reiter Protokoll die Feldkarte erstellen.")
+    if not doc.get("nachrichten"):
+        befunde.append("Keine Daten empfangen: andere Baudrate probieren (9600, 74880, 115200, 921600) oder am Gerät etwas auslösen.")
+    alle = b"".join(base64.b64decode(p) for _k, _d, _t, p in (doc.get("nachrichten") or [])[:3000])
+    for m in _re.finditer(rb"(?:Chip is|chip revision|ESP-IDF|Meshtastic|firmware|version)[^\r\n]{0,60}", alle, _re.I):
+        befunde.append("Aus der Konsole: " + m.group(0).decode("utf-8", "replace").strip()[:100])
+        if len(befunde) > 12:
+            break
+    fakten = [["Quelle", doc.get("quelle") or ""], ["Gerät", doc.get("geraet") or ""], ["Kanäle", str(len(kan))],
+              ["Nachrichten", str(len(doc.get("nachrichten") or []))]]
+    return {"fakten": fakten, "befunde": befunde, "code": {}, "netz": netz,
+            "tabellen": [_tab("nachrichten", "Nachrichten", ["Nr", "Zeit (s)", "Kanal", "Richtung", "Bytes", "Hex", "Text"], rows)], "_alle": alle}
+
+
+_reg_prev_detect = re_detect
+
+
+def re_detect(raw: bytes, name: str = "") -> str:  # noqa: F811 - plus UF2, Geräte-Mitschnitt, Geräte-Bericht, Cortex-M
+    h = raw[:32]
+    if h[:4] == b"UF2\n" and len(raw) >= 512:
+        return "uf2"
+    if h.startswith(b'{"jarvis_mitschnitt"'):
+        return "mitschnitt"
+    if h.startswith(b'{"jarvis_geraet"'):
+        return "geraet"
+    art = _reg_prev_detect(raw, name)
+    if art == "bin" and re_cortexm(raw):
+        return "cortexm"
+    return art
+
+
+_reg_prev_analyse = _re_analyse
+
+
+def _re_analyse(raw: bytes, name: str) -> dict:  # noqa: F811
+    art = re_detect(raw, name)
+    if art == "uf2":  # sollte schon in re_new entpackt sein; sonst hier entpacken und das Abbild zerlegen
+        flat, info = re_uf2(raw)
+        out = _reg_prev_analyse(flat, name)
+        out["fakten"] = [["UF2", f"{info['bloecke']} Blöcke, {info['familie']}, ab {_hx(info['basis'])}"]] + out["fakten"]
+        return out
+    if art == "cortexm":
+        out = _reg_prev_analyse(raw, name)
+        cm = re_cortexm(raw)
+        out.update(art="cortexm", bereich="firmware", code=cm["code"])
+        out["fakten"] += [["Architektur", "ARM Cortex-M (Thumb-2)"], ["Vermutlich", cm["chip"]], ["Ladeadresse", _hx(cm["basis"])],
+                          ["Stack-Start", _hx(cm["stack"])], ["Reset-Vektor (Einstieg)", _hx(cm["reset"])]]
+        out["befunde"].insert(0, f"ARM-Cortex-M-Firmware: Vektortabelle bei {_hx(cm['tabelle_bei'], 4)}, Einstieg {_hx(cm['reset'])} ({cm['chip']}).")
+        return out
+    if art in ("mitschnitt", "geraet"):
+        try:
+            if art == "mitschnitt":
+                r = re_mitschnitt(raw)
+                alle = r.pop("_alle")
+                strs = re_strings(alle)
+            else:
+                doc = _json.loads(raw.decode("utf-8"))
+                r = {"fakten": doc.get("fakten") or [], "befunde": doc.get("befunde") or [], "tabellen": doc.get("tabellen") or [], "code": {}}
+                strs = []
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError(f"Die Datei ist beschädigt ({str(exc)[:100]}).") from None
+        kat = Counter(s["k"] for s in strs if s["k"])
+        out = {"art": art, "bereich": RE_BEREICH[art], "fakten": [["Dateiart", RE_ARTEN[art]], ["Größe", f"{len(raw):,} Byte".replace(",", ".")],
+                                                              ["SHA-256", _hashlib.sha256(raw).hexdigest()]] + r["fakten"],
+               "befunde": r["befunde"], "tabellen": r["tabellen"], "strings": strs, "kategorien": dict(kat), "entropie": [], "code": {}}
+        if r.get("netz"):
+            out["netz"] = r["netz"]
+        return out
+    return _reg_prev_analyse(raw, name)
+
+
+_reg_prev_new = re_new
+
+
+def re_new(name: str, raw: bytes, quelle: str = "") -> dict:  # noqa: F811 - UF2 vorher entpacken (Code-Adressen passen zur Datei)
+    if raw[:4] == b"UF2\n" and len(raw) >= 512:
+        flat, info = re_uf2(raw)
+        quelle = (quelle + " · " if quelle else "") + f"aus UF2 ({info['familie']}, ab {_hx(info['basis'])}, {info['bloecke']} Blöcke)"
+        name = Path(name or "firmware").stem + ".bin"
+        return _reg_prev_new(name, flat, quelle)
+    return _reg_prev_new(name, raw, quelle)
+
+
+# ---------- Server: Zerlegen (Auftrag am PC/Knoten -> Datei holen -> RE-Labor -> untersuchen) ----------
+def _reg_args(g: dict) -> dict:
+    a = {k: g[k] for k in ("port", "bus", "vid", "pid", "adb", "seriennr", "laufwerk", "adresse", "ble") if g.get(k)}
+    a["name"] = _re.sub(r"[^A-Za-z0-9._-]+", "-", g.get("name") or g.get("typ") or "geraet")[:40]
+    a["geraetname"] = g.get("name") or ""
+    return a
+
+
+def _reg_job_update(aid: str, **kw) -> None:
+    j = _reg_jobs.get(aid)
+    if j:
+        j.update(kw)
+        j["t"] = time.time()
+
+
+async def _reg_holen(dev: str, target: str, datei: str, aus: str, aid: str) -> tuple[str, bytes]:
+    buf, off, name, size = bytearray(), 0, datei, None
+    while True:
+        r = await _esp_pc_only(dev, "reg_datei", {"datei": name, "aus": aus, "offset": off, "n": _REG_CHUNK}, 120, target=target)
+        b = base64.b64decode(r.get("b64") or "")
+        name, size = r.get("name") or name, int(r.get("groesse") or 0)
+        buf += b
+        off += len(b)
+        if size:
+            _reg_job_update(aid, schritt=f"Übertrage {off // 1024} / {size // 1024} KB", prozent=80 + int(off / size * 12))
+        if not b or off >= size or len(buf) > RE_MAX_BYTES:
+            break
+    if size and len(buf) != size:
+        raise RuntimeError("Übertragung unvollständig, bitte nochmal.")
+    return name, bytes(buf)
+
+
+async def _reg_lauf(dev: str, aid: str, g: dict, aktion: str, params: dict, untersuchen: bool) -> None:
+    target = g.get("quelle") or ""
+    try:
+        if g.get("weg") in ("netz", "bt") and (not target or time.time() - float((_devices.get(target) or {}).get("seen") or 0) > 60):
+            qs = _reg_quellen(dev)  # WLAN/Bluetooth: jede erreichbare Brücke, am liebsten ein Knoten
+            q = next((x for x in qs if x[0].startswith("knoten-")), qs[0] if qs else ("", ""))
+            target, g = q[0], {**g, "quelle": q[0], "quelle_name": q[1]}
+        if not target or time.time() - float((_devices.get(target) or {}).get("seen") or 0) > 120:
+            raise RuntimeError(f"Die Brücke „{g.get('quelle_name') or 'PC'}“ ist nicht erreichbar (PC-HUD offen bzw. Knoten an?).")
+        _reg_job_update(aid, schritt="Starte am " + (g.get("quelle_name") or "PC"), prozent=2)
+        r = await _esp_pc_only(dev, "reg_lesen", {**_reg_args(g), **params, "aktion": aktion}, 180, target=target)
+        raw, fname = b"", ""
+        if r.get("bericht") is not None:
+            _reg_job_update(aid, schritt="Bericht erstellen", prozent=85)
+            doc = reg_bericht(g, aktion, r["bericht"])
+            raw = _json.dumps(doc, ensure_ascii=False).encode()
+            fname = f"{g.get('name') or 'geraet'} – {REG_AKTIONEN[aktion]['name']}.json"
+        elif r.get("job"):
+            jid, t0, dauer = r["job"], time.time(), float(REG_AKTIONEN[aktion].get("dauer") or 600) + float(params.get("sekunden") or 0)
+            while True:
+                await asyncio.sleep(1.5)
+                j = await _esp_pc_only(dev, "esp_job", {"job": jid}, 30, target=target)
+                _reg_job_update(aid, schritt=((j.get("log") or "").strip().splitlines() or [""])[-1][:200], prozent=min(78, int(j.get("prozent") or 0) * 0.78),
+                                log=(j.get("log") or "")[-3000:])
+                if j.get("fertig"):
+                    if not j.get("ok"):
+                        raise RuntimeError(j.get("meldung") or "Fehler am Gerät")
+                    break
+                if time.time() - t0 > dauer + 600:
+                    raise RuntimeError("Das dauert zu lange, abgebrochen.")
+            fname, raw = await _reg_holen(dev, target, j.get("datei") or "", "tk-backups" if j.get("datei_aus") == "tk-backups" or aktion == "esp_flash" else "", aid)
+        else:
+            raise RuntimeError(r.get("fehler") or "Keine Antwort vom Gerät")
+        _reg_job_update(aid, schritt="Zerlege im RE-Labor", prozent=93)
+        quelle = f"Gerät „{g.get('name')}“ ({g.get('typ_name')}) über {g.get('weg')} am {g.get('quelle_name')}: {REG_AKTIONEN[aktion]['name']}"
+        m = await asyncio.to_thread(re_new, fname, raw, quelle)
+        with _re_lock:
+            mm = re_meta(m["id"])
+            mm["geraet"] = {"id": g["id"], "name": g.get("name"), "typ": g.get("typ"), "aktion": aktion}
+            _re_meta_save(mm)
+        _reg_job_update(aid, re_id=m["id"], re_name=m["name"], schritt="Im RE-Labor: " + m["name"], prozent=96)
+        try:
+            fact_add(f"{USER_TITLE}s Gerät „{g.get('name')}“ ({g.get('typ_name')}, {('USB ' + g['vid'] + ':' + g['pid']) if g.get('vid') else g.get('weg')}) "
+                     f"wurde im RE-Labor zerlegt ({REG_AKTIONEN[aktion]['name']}): " + " ".join(m.get("befunde") or [])[:800],
+                     "fakt", "RE-Labor", f"reg:{g['id']}:{aktion}", "ok", unique_ref=True)
+        except Exception:  # noqa: BLE001
+            pass
+        antwort = ""
+        if untersuchen:
+            _reg_job_update(aid, schritt="Untersuche nach der Methode …", prozent=97)
+            try:
+                u = await re_auto(m["id"], str(params.get("ziel") or f"Was ist dieses Gerät ({g.get('typ_name')}) und wie arbeitet es?"))
+                antwort = u.get("antwort") or ""
+            except Exception as exc:  # noqa: BLE001
+                antwort = f"(Untersuchung ging nicht: {str(exc)[:160]})"
+        _reg_job_update(aid, status="fertig", prozent=100, schritt="Fertig", antwort=antwort[:4000],
+                        meldung=f"„{g.get('name')}“ zerlegt: {m['name']} liegt im RE-Labor. " + " ".join((m.get("befunde") or [])[:2]))
+    except Exception as exc:  # noqa: BLE001
+        _reg_job_update(aid, status="fehler", meldung=str(exc)[:400], schritt="Fehler")
+        print(f"[RE-Geräte] {aktion}: {exc!r}", flush=True)
+
+
+async def reg_zerlegen(dev: str, geraet: str, aktion: str = "", params: dict | None = None, erlaubt: bool = False, untersuchen: bool = True) -> dict:
+    g = reg_find(geraet)
+    params = {k: str(v) for k, v in (params or {}).items() if v not in (None, "")}
+    nein = _re_verboten(" ".join(params.values()))
+    if nein:
+        raise RuntimeError(nein)
+    acts = REG_TYPEN[g["typ"]]["aktionen"]
+    aktion = aktion or acts[0]
+    if aktion not in REG_AKTIONEN:
+        raise RuntimeError("Schritt unbekannt. Für dieses Gerät: " + ", ".join(f"{a} ({REG_AKTIONEN[a]['name']})" for a in acts))
+    if aktion not in acts:
+        raise RuntimeError(f"„{REG_AKTIONEN[aktion]['name']}“ passt nicht zu {g['typ_name']}. Möglich: " + ", ".join(REG_AKTIONEN[a]["name"] for a in acts)
+                           + ". Ist der Typ falsch, wähle ihn im RE-Labor unter Geräte.")
+    erl = _kv_get("re_geraete_erlaubt", {}) or {}
+    key = f"{g['vid']}:{g['pid']}:{g.get('seriennr') or ''}" if g.get("vid") else g["id"]
+    if not (erlaubt or erl.get(g["id"]) or erl.get(key)):
+        raise RuntimeError(f"Kurze Rückfrage, {USER_TITLE}: Ist „{g['name']}“ dein eigenes Gerät (oder darfst du es untersuchen)? "
+                           "Ich lese nur und umgehe keinen Schutz. Wenn ja, sag „Ja, ist meins“ bzw. hake es im RE-Labor an.")
+    erl[g["id"]] = time.time()
+    _kv_set("re_geraete_erlaubt", erl)
+    for k, j in list(_reg_jobs.items()):
+        if j["geraet_id"] == g["id"] and j["status"] == "läuft":
+            raise RuntimeError(f"Am Gerät „{g['name']}“ läuft schon: {j['aktion_name']}.")
+    aid = _secrets.token_hex(4)
+    _reg_jobs[aid] = {"id": aid, "geraet_id": g["id"], "geraet": g["name"], "aktion": aktion, "aktion_name": REG_AKTIONEN[aktion]["name"],
+                      "status": "läuft", "prozent": 0, "schritt": "", "t0": time.time(), "t": time.time(), "re_id": "", "meldung": "", "antwort": ""}
+    for k in [k for k, j in _reg_jobs.items() if j["status"] != "läuft" and time.time() - j["t"] > 6 * 3600]:
+        _reg_jobs.pop(k, None)
+    _bg_spawn(f"RE-Labor: {g['name']} – {REG_AKTIONEN[aktion]['name']}", lambda: _reg_lauf(dev, aid, g, aktion, params, untersuchen),
+              info=f"Jarvis liest „{g['name']}“ am {g.get('quelle_name')} aus ({REG_AKTIONEN[aktion]['info']}) und zerlegt das Ergebnis im RE-Labor.")
+    return {"auftrag": aid, "geraet": g, "meldung": f"Ich zerlege „{g['name']}“: {REG_AKTIONEN[aktion]['name']}. Das läuft im Hintergrund weiter, "
+                                                    "das Ergebnis landet im RE-Labor" + (" und ich untersuche es danach." if untersuchen else ".")}
+
+
+def _reg_job_view(j: dict) -> dict:
+    return {k: j.get(k) for k in ("id", "geraet_id", "geraet", "aktion", "aktion_name", "status", "prozent", "schritt", "re_id", "re_name", "meldung", "antwort", "t0", "log")}
+
+
+@app.get("/j/re-geraete")
+async def reg_get(request: Request, suchen: int = 0):
+    dev = _device_id(request)
+    out = {}
+    if suchen:
+        try:
+            out = await reg_suchen(dev)
+        except RuntimeError as exc:
+            out = {"fehler": str(exc), "geraete": _reg_last.get("geraete") or []}
+    else:
+        out = {"geraete": _reg_last.get("geraete") or [], "quellen": _reg_last.get("quellen") or [], "fehler": _reg_last.get("fehler") or []}
+    out["auftraege"] = [_reg_job_view(j) for j in sorted(_reg_jobs.values(), key=lambda j: -j["t0"])[:12]]
+    out["typen"] = {k: v["name"] for k, v in REG_TYPEN.items()}
+    out["brucken"] = [{"id": t, "name": n} for t, n in _reg_quellen(dev)]
+    out["t"] = _reg_last.get("t") or 0
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/re-geraete")
+async def reg_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    a, dev = str(d.get("aktion") or ""), _device_id(request)
+    try:
+        if a == "typ":
+            g = reg_typ_setzen(str(d.get("id") or ""), str(d.get("typ") or ""))
+            return JSONResponse({"ok": True, "geraet": g, "meldung": f"Gemerkt: {g['typ_name']}."})
+        if a == "erlauben":
+            g = reg_find(str(d.get("id") or ""))
+            erl = _kv_get("re_geraete_erlaubt", {}) or {}
+            if d.get("an", True):
+                erl[g["id"]] = time.time()
+            else:
+                erl.pop(g["id"], None)
+            _kv_set("re_geraete_erlaubt", erl)
+            _reg_fertig(g)
+            return JSONResponse({"ok": True})
+        if a == "zerlegen":
+            r = await reg_zerlegen(dev, str(d.get("id") or ""), str(d.get("schritt") or ""), d.get("params") or {}, bool(d.get("erlaubt")),
+                                   bool(d.get("untersuchen", True)))
+            return JSONResponse({"ok": True, **r})
+        if a == "netz":
+            g = reg_extra("netz", str(d.get("adresse") or ""), str(d.get("name") or ""))
+            return JSONResponse({"ok": True, "geraet": g, "meldung": f"{g['name']} dazugenommen."})
+        if a == "bt":
+            g = reg_extra("bt", str(d.get("adresse") or ""), str(d.get("name") or ""))
+            return JSONResponse({"ok": True, "geraet": g, "meldung": f"{g['name']} dazugenommen."})
+        if a == "bt_suchen":
+            qs = _reg_quellen(dev)
+            t = str(d.get("quelle") or "") or next((q[0] for q in qs if q[0].startswith("knoten-")), qs[0][0] if qs else "")
+            if not t:
+                raise RuntimeError("Für Bluetooth brauche ich den PC (HUD offen) oder einen Jarvis-Knoten.")
+            r = await _esp_pc_only(dev, "reg_bt_scan", {"sekunden": 8}, 40, target=t)
+            return JSONResponse({"ok": True, **r})
+        if a == "entfernen":
+            gid = str(d.get("id") or "")
+            _kv_set("re_geraete_extra", [x for x in (_kv_get("re_geraete_extra", []) or []) if x["id"] != gid])
+            _reg_last["geraete"] = [x for x in _reg_last.get("geraete") or [] if x["id"] != gid]
+            return JSONResponse({"ok": True})
+    except (RuntimeError, ValueError) as exc:
+        return JSONResponse({"fehler": str(exc)[:500]})
+    return JSONResponse({"fehler": "Unbekannte Aktion"})
+
+
+# ---------- Werkzeuge + Sprache ----------
+@_tool("re_geraete", "RE-Labor: welche Geräte stecken per USB/hängen am PC oder Jarvis-Knoten, was ist jedes (automatisch erkannt) und welche "
+       "Zerlege-Schritte passen. Erkennt neu eingesteckte Geräte.", {}, "lesen", group=_REG)
+async def _t_re_geraete(a, ctx):
+    try:
+        r = await reg_suchen(ctx.get("dev") or "")
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    gs = r["geraete"]
+    if not gs:
+        return {"meldung": "Ich sehe kein angeschlossenes Gerät. Steck es an den PC (HUD offen) oder an einen Jarvis-Knoten.", "_client": {"re": {"tab": "geraete"}}}
+    teile = [f"{g['name']} am {g['quelle_name']}: {g['typ_name']}" + ("" if g["sicher"] in ("sicher", "gewählt") else " (nicht sicher, bitte Typ wählen)")
+             for g in gs[:8]]
+    return {"geraete": [{k: g.get(k) for k in ("name", "typ", "typ_name", "sicher", "grund", "weg", "quelle_name", "port", "vid", "pid")} | {"schritte": [x["id"] for x in g["aktionen"]]}
+                        for g in gs[:20]], "meldung": "Angeschlossen: " + "; ".join(teile) + ".", "_client": {"re": {"tab": "geraete"}}}
+
+
+@_tool("re_geraet_typ", "RE-Labor: Typ eines angeschlossenen Geräts festlegen, wenn Jarvis es nicht sicher erkennt (wird je Modell gemerkt). typ: "
+       + ", ".join(REG_TYPEN), {"geraet": ("text", True, "Name/Port"), "typ": ("text", True, "|".join(REG_TYPEN))}, "normal", group=_REG)
+async def _t_re_geraet_typ(a, ctx):
+    try:
+        g = reg_typ_setzen(str(a.get("geraet") or ""), str(a.get("typ") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": f"Gemerkt: {g['name']} ist ein {g['typ_name']}. Schritte: " + ", ".join(x["name"] for x in g["aktionen"]) + "."}
+
+
+@_tool("re_geraet_zerlegen", "RE-Labor: ein angeschlossenes Gerät auslesen/mitschneiden und im RE-Labor zerlegen + untersuchen (läuft im Hintergrund). "
+       "Nur eigene Geräte: eigenes_geraet=ja erst, wenn der Nutzer das bestätigt hat. schritt leer = Standard. Schritte: "
+       + ", ".join(f"{k} ({v['name']})" for k, v in REG_AKTIONEN.items()),
+       {"geraet": ("text", False, "Name/Port, leer = das neue"), "schritt": ("text", False, ""), "eigenes_geraet": ("text", False, "ja|nein"),
+        "baud": ("text", False, ""), "sekunden": ("text", False, ""), "paket": ("text", False, "Android-App"), "pfad": ("text", False, "Datei auf Laufwerk"),
+        "senden": ("text", False, "Text an die Konsole"), "neustart": ("text", False, "ja = Gerät neu starten (Bootmeldungen)"), "ziel": ("text", False, "was herausfinden")},
+       "normal", group=_REG)
+async def _t_re_geraet_zerlegen(a, ctx):
+    try:
+        if not _reg_last.get("geraete"):
+            await reg_suchen(ctx.get("dev") or "")
+        p = {k: a.get(k) for k in ("baud", "sekunden", "paket", "pfad", "senden", "neustart", "ziel") if a.get(k)}
+        r = await reg_zerlegen(ctx.get("dev") or "", str(a.get("geraet") or ""), str(a.get("schritt") or ""), p,
+                               str(a.get("eigenes_geraet") or "").lower() in ("ja", "true", "1", "yes"))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": r["meldung"], "auftrag": r["auftrag"], "_client": {"re": {"tab": "geraete"}}}
+
+
+@_tool("re_geraet_status", "RE-Labor: Stand der laufenden/letzten Geräte-Zerlegungen (Prozent, Schritt, Ergebnis).", {}, "lesen", group=_REG)
+async def _t_re_geraet_status(a, ctx):
+    js = sorted(_reg_jobs.values(), key=lambda j: -j["t0"])[:6]
+    if not js:
+        return {"meldung": "Es läuft keine Geräte-Zerlegung."}
+    return {"meldung": " ".join(f"{j['geraet']} – {j['aktion_name']}: " + (f"{j['prozent']} %, {j['schritt']}" if j["status"] == "läuft" else j["meldung"] or j["status"]) + "."
+                                for j in js), "auftraege": [_reg_job_view(j) for j in js]}
+
+
+_REG_NL_LISTE = _re.compile(r"\b(?:welche|was\s+für)\s+geräte?\s+(?:sind|ist|hängen|hängt|stecken|steckt)\s+(?:gerade\s+|jetzt\s+)?(?:an\w*|eingesteckt|dran)"
+                            r"|\b(?:erkenne|was\s+ist)\s+(?:das|dieses)\s+(?:angeschlossene|eingesteckte|neue)\s+gerät"
+                            r"|\bgeräte?\s+(?:im\s+)?re-?\s*labor\s+(?:anschließen|suchen|zeigen)", _re.I)
+_REG_NL_ZERL = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:zerlege|analysiere|untersuche|lies)\s+(?:das|den|die)\s+(angeschlossene\w*|eingesteckte\w*|neue\w*)?\s*"
+                           r"(gerät|handy|board|esp[\w-]*|arduino|stick|laufwerk|controller|[\w./-]+?)(?:\s+(?:am|an|per)\s+[\w ]+?)?(?:\s+aus)?(?:(?:\s*[:,]|\s+[–-])\s*(.+))?\s*[.?!]?\s*$", _re.I)
+_REG_NL_JA = _re.compile(r"^\s*(?:ja[,.!\s]*)?(?:das\s+)?ist\s+(?:meins|mein\s+eigenes|mein\s+gerät)\b", _re.I)
+_REG_NL_NETZ = _re.compile(r"\b(?:zerlege|analysiere|untersuche|scanne)\s+(?:das\s+gerät\s+)?(?:unter\s+)?((?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+(?:\.\d+)?)", _re.I)
+
+
+_reg_prev_nl = re_nl
+
+
+async def re_nl(text: str, dev: str):  # noqa: F811 - plus Geräte anschließen/zerlegen
+    t = text.strip()
+    if _REG_NL_LISTE.search(t):
+        return {"tool": ("re_geraete", {})}
+    m = _REG_NL_NETZ.search(t)
+    if m:
+        reg_extra("netz", m.group(1))
+        return {"tool": ("re_geraet_zerlegen", {"geraet": m.group(1)})}
+    if _REG_NL_JA.search(t) and _reg_last.get("geraete"):
+        neu = [g for g in _reg_last["geraete"] if g.get("neu")] or _reg_last["geraete"][-1:]
+        return {"tool": ("re_geraet_zerlegen", {"geraet": neu[0]["id"], "eigenes_geraet": "ja"})}
+    m = _REG_NL_ZERL.search(t)
+    if m and (m.group(1) or m.group(2).lower() in ("gerät", "handy", "board", "arduino", "stick", "laufwerk", "controller") or m.group(2).lower().startswith("esp")):
+        nm = m.group(2) if m.group(2).lower() not in ("gerät",) else ""
+        if nm and not m.group(1):
+            try:
+                reg_find(nm)
+            except RuntimeError:
+                return await _reg_prev_nl(text, dev)
+        return {"tool": ("re_geraet_zerlegen", {"geraet": nm, "ziel": (m.group(3) or "").strip()})}
+    return await _reg_prev_nl(text, dev)
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 # ---------------- Home-Assistant-Wissen (Sven, 14.12.2026): Regeln, Svens System, Vorgehen ----------------
 # Sven hat aus einer Sitzung aufgeschrieben, wie sein HA aufgebaut ist und wie man es pflegt. Das gilt hier fest:
 # - kurz im System-Text des HA-Agenten (Grundregeln + Svens System), Details per Werkzeug "wissen" (spart Tokens)
