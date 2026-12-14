@@ -1,0 +1,95 @@
+# Jarvis-Knoten: SD-Karten-Image für Raspberry Pi (ohne Bildschirm) testen, bauen und bereitstellen.
+# Ergebnis: https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz
+#
+# Test: Brücke, Routing, Werkzeuge, Einrichtung (tests/knoten_test.py) und ein echter Durchlauf Server <-> Knoten
+# (zwei HUD-Dienste mit eigenem Zertifikat, knoten.py dazwischen). Bau: Raspberry Pi OS Lite 64 Bit + Jarvis-Knoten
+# auf einem ARM64-Runner (chroot, kein Emulator). Veröffentlicht wird nur von main.
+# HUD-Änderungen brauchen kein neues Image: der Knoten holt sie sich selbst (wie der PC).
+name: Pi-Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pi/**"
+      - "client/knoten.py"
+      - "client/knoten_setup.py"
+      - "client/install-jarvis.sh"
+      - "client/start-jarvis.sh"
+      - "tests/knoten_test.py"
+      - ".github/workflows/pi-image.yml"
+  pull_request:
+    paths:
+      - "pi/**"
+      - "client/knoten.py"
+      - "client/knoten_setup.py"
+      - "client/install-jarvis.sh"
+      - "client/start-jarvis.sh"
+      - "server/hud/hud_server.py"
+      - "tests/knoten_test.py"
+      - ".github/workflows/pi-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Knoten-Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Skripte ohne Syntaxfehler
+        run: |
+          bash -n pi/install-knoten.sh && bash -n pi/build-image.sh && bash -n client/start-jarvis.sh
+          python -m py_compile client/knoten.py client/knoten_setup.py
+      - name: Pakete
+        run: pip install fastapi uvicorn httpx psutil numpy python-multipart
+      - name: Brücke, Routing, Werkzeuge, Einrichtung
+        run: python tests/knoten_test.py
+      - name: Durchlauf Server <-> Knoten (echte HUD-Dienste)
+        run: python tests/knoten_e2e_test.py
+
+  image:
+    name: Image bauen (Raspberry Pi OS Lite 64 Bit)
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Werkzeuge
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq parted e2fsprogs xz-utils
+      - name: Image bauen
+        run: sudo -E pi/build-image.sh dist
+      - name: Als Artefakt (Pull Request)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-knoten-pi
+          path: dist/
+          retention-days: 3
+          compression-level: 0
+      - name: Release "raspberry-pi"
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTE="Jarvis-Knoten für Raspberry Pi 3, 4, 5 und Zero 2 W (ohne Bildschirm), Stand ${GITHUB_SHA:0:7}.
+
+          1. jarvis-knoten-pi.img.xz herunterladen.
+          2. Raspberry Pi Imager: Gerät wählen, Betriebssystem \"Eigenes Image verwenden\", diese Datei, SD-Karte, Schreiben (Einstellungen anpassen: Nein).
+          3. SD-Karte am PC öffnen (Laufwerk bootfs), jarvis.txt ausfüllen (WLAN, Jarvis-Adresse, Passwort, Fingerabdruck). Die Werte zeigt Jarvis im Fenster Knoten unter \"Knoten hinzufügen\".
+          4. Karte in den Pi, Strom an. Nach 2-3 Minuten erscheint er in Jarvis.
+          Ohne PC: jarvis.txt leer lassen, mit dem WLAN \"Jarvis-Setup\" (Passwort jarvis-setup) verbinden, http://10.42.0.1 öffnen.
+          Updates kommen danach automatisch (wie am PC)."
+          if gh release view raspberry-pi >/dev/null 2>&1; then
+            gh release upload raspberry-pi dist/jarvis-knoten-pi.img.xz dist/jarvis-knoten-pi.img.xz.sha256 --clobber
+            gh release edit raspberry-pi --notes "$NOTE" --prerelease
+          else
+            gh release create raspberry-pi dist/jarvis-knoten-pi.img.xz dist/jarvis-knoten-pi.img.xz.sha256 \
+              --title "Jarvis-Knoten (Raspberry Pi)" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
+          fi
