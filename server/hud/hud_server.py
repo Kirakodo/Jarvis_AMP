@@ -487,6 +487,10 @@ async def require_password(request: Request, call_next):
 
 @app.get("/login")
 async def login_form(request: Request) -> Response:
+    once = request.query_params.get("einmal", "")
+    if once and PASSWORD and "r1_once_use" in globals() and r1_once_use(once):  # Einmal-Anmeldung beim Einrichten (z. B. Rabbit R1)
+        print(f"[login] Einmal-Anmeldung von {_client_ip(request)}", flush=True)
+        return _set_session(Response(status_code=303, headers={"Location": "/?app=1", "Cache-Control": "no-store"}), request)
     if not PASSWORD or _cookie_ok(request):
         return Response(status_code=303, headers={"Location": "/"})
     return _login_page(status=200)
@@ -55834,6 +55838,957 @@ async def _kn_learn_result(x: dict, what: str, r: dict) -> None:
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+
+# ==================== Rabbit R1 zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ====================
+# Der Rabbit R1 ist innen ein Android-Gerät (MediaTek MT6765, A/B-Slots, dynamisches „super“). Ablauf, wie ihn die
+# Community am echten Gerät erprobt hat (r1_escape, r1-own-os): mit mtkclient über den Preloader optional alles sichern
+# und den Bootloader entsperren (seccfg), per Preloader-Befehl FASTBOOT in den Bootloader, vbmeta ohne Prüfung,
+# in fastbootd das Android-13-Basis-Image (r1_escape 20240605, Prüfsumme fest) aufspielen. Danach macht Jarvis daraus
+# seine eigene Firmware: Jarvis-App als Startbildschirm und Sprachassistent, WLAN, Sprache, Server-Adresse und Anmeldung
+# per adb – ohne dass am R1 etwas eingetippt werden muss. Das Basis-Image wird nicht von uns verteilt, sondern beim
+# Umflashen direkt aus dem r1_escape-Release geladen und geprüft.
+# Läuft am PC (Linux; Windows x64 mit UsbDk) oder am Jarvis-Knoten (Raspberry Pi, empfohlen). Server: nur Steuerung.
+R1_BASE = {
+    "system": {"url": "https://github.com/RabbitHoleEscapeR1/r1_escape/releases/download/20240605/system.img.xz",
+               "sha256": "b2ed9b76b721e6350e36b056c838ee509e27c7a708996bae54566ef989ff95a6", "groesse": 1127581696, "entpackt": 3395158016},
+    "vbmeta": {"url": "https://raw.githubusercontent.com/RabbitHoleEscapeR1/r1_escape/7d5b6c2cb3a507e158b63c3cc18be021d16931eb/vbmeta.img",
+               "sha256": "f6da5489fd877cb69cf61fa721cfd6d77e530084aefe9b96664f818947ff61f6", "groesse": 4096},
+}
+R1_MTK = "https://github.com/bkerler/mtkclient/archive/f591dcffa90684ea6e6973c373dd06a8a0a5c640.zip"
+R1_MTK_DEPS = ["pyusb", "pycryptodome", "pycryptodomex", "colorama", "pyserial"]
+R1_USBDK = "https://github.com/daynix/UsbDk/releases/download/v1.00-22/UsbDk_1.0.22_x64.msi"
+R1_PT = "https://dl.google.com/android/repository/platform-tools-latest-{os}.zip"
+R1_APK = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk"
+R1_PKG = "de.devsven.jarvis"
+# Alle Partitionen außer userdata (~114 GB, wird neu angelegt). super ist mit ~8,8 GB der große Brocken.
+R1_PARTS = ["boot_para", "para", "expdb", "frp", "nvcfg", "nvdata", "md_udc", "metadata", "protect1", "protect2", "seccfg", "sec1",
+            "proinfo", "nvram", "logo", "md1img_a", "spmfw_a", "scp_a", "sspm_a", "gz_a", "lk_a", "boot_a", "vendor_boot_a",
+            "init_boot_a", "dtbo_a", "tee_a", "vbmeta_a", "vbmeta_system_a", "vbmeta_vendor_a", "md1img_b", "spmfw_b", "scp_b",
+            "sspm_b", "gz_b", "lk_b", "boot_b", "vendor_boot_b", "init_boot_b", "dtbo_b", "tee_b", "super", "vbmeta_b",
+            "vbmeta_system_b", "vbmeta_vendor_b", "otp", "flashinfo"]
+# Beim Wiederherstellen zurückgeschrieben: alles, was das Umflashen verändert (Startkette beider Slots, super, Logo).
+# Geräte-eigene Daten (Funk-Kalibrierung nvram/nvdata, proinfo, protect, otp …) fasst das Umflashen nicht an und bleiben.
+R1_RESTORE = ["boot_a", "boot_b", "vendor_boot_a", "vendor_boot_b", "init_boot_a", "init_boot_b", "dtbo_a", "dtbo_b", "lk_a", "lk_b",
+              "tee_a", "tee_b", "gz_a", "gz_b", "scp_a", "scp_b", "sspm_a", "sspm_b", "spmfw_a", "spmfw_b", "md1img_a", "md1img_b",
+              "vbmeta_a", "vbmeta_b", "vbmeta_system_a", "vbmeta_system_b", "vbmeta_vendor_a", "vbmeta_vendor_b", "logo", "super"]
+R1_BACKUP_GB = 11
+R1_RISIKO = ("Umflashen löscht alles auf dem R1 und ersetzt das Rabbit-System (rabbitOS) durch Android mit Jarvis. "
+             "Die Garantie erlischt, der Rabbit-Dienst geht danach nicht mehr. Bricht es mittendrin ab (Kabel, Strom), "
+             "kann der R1 bis zur Reparatur per USB unbrauchbar sein. Ohne Sicherung gibt es kein Zurück zum Original-Stand.")
+_r1_pc: dict = {"job": None}
+
+
+def _r1_dir() -> Path:
+    d = Path(os.environ.get("JARVIS_R1_DIR") or (Path.home() / ".openjarvis" / "r1"))
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _r1_arch() -> str:
+    import platform as _pf  # noqa: PLC0415
+    m = _pf.machine().lower()
+    return "arm64" if m in ("arm64", "aarch64") else "x64" if m in ("amd64", "x86_64") else m
+
+
+def _r1_free_gb(p: Path) -> float:
+    import shutil as _sh  # noqa: PLC0415
+    try:
+        return round(_sh.disk_usage(str(p)).free / 1e9, 1)
+    except OSError:
+        return 0.0
+
+
+def _r1_nw() -> int:
+    return 0x08000000 if os.name == "nt" else 0
+
+
+def _r1_tool(name: str) -> str:
+    """adb/fastboot: vom System (Pi-Image: apt) oder aus Googles platform-tools im Jarvis-Ordner."""
+    import shutil as _sh  # noqa: PLC0415
+    own = _r1_dir() / "platform-tools" / (name + (".exe" if os.name == "nt" else ""))
+    if own.is_file():
+        return str(own)
+    return _sh.which(name) or ""
+
+
+def _r1_usbdk() -> bool:
+    if os.name != "nt":
+        return True
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    return (Path(pf) / "UsbDk Runtime Library" / "UsbDkController.exe").is_file()
+
+
+def _r1_mtk_ok() -> bool:
+    import importlib.util as _iu  # noqa: PLC0415
+    try:
+        return _iu.find_spec("mtkclient") is not None and _iu.find_spec("usb") is not None and _iu.find_spec("serial") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _r1_check() -> dict:
+    """Was dieses Gerät (PC/Knoten) für den R1 kann und ob gerade einer steckt."""
+    d = _r1_dir()
+    arch, nt = _r1_arch(), os.name == "nt"
+    hinderung = ""
+    if nt and arch != "x64":
+        hinderung = ("Dieser Windows-PC hat einen ARM-Prozessor. Den USB-Treiber (UsbDk), den das Entsperren braucht, gibt es dafür nicht. "
+                     "Bitte den R1 an einen Jarvis-Knoten (Raspberry Pi) oder einen normalen x64-PC stecken.")
+    elif _sys.platform == "darwin":
+        hinderung = "Am Mac geht das Umflashen hier noch nicht. Bitte Jarvis-Knoten (Raspberry Pi) oder einen Linux-/Windows-PC nehmen."
+    st = _r1_state(quick=True)
+    return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
+            "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
+            "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
+            "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")}
+            if _r1_pc["job"] else None}
+
+
+def _r1_run(cmd: list[str], timeout: float = 30.0, cwd: str | None = None) -> tuple[int, str]:
+    try:
+        r = _subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=cwd, stdin=_subprocess.DEVNULL, creationflags=_r1_nw())
+    except FileNotFoundError:
+        return 127, f"{Path(cmd[0]).name} fehlt"
+    except _subprocess.TimeoutExpired:
+        return 124, "Zeitüberschreitung"
+    return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+
+
+def _r1_preloader_port() -> str:
+    try:
+        from serial.tools import list_ports  # noqa: PLC0415
+    except ImportError:
+        return ""
+    for p in list_ports.comports():
+        if "0E8D:2000" in (p.hwid or "").upper():
+            return p.device
+    return ""
+
+
+def _r1_state(quick: bool = False) -> dict:
+    """keins | preloader | fastboot | fastbootd | adb | adb_gesperrt (am R1 „Zulassen“ tippen)"""
+    if _r1_preloader_port():
+        return {"zustand": "preloader", "geraet": "R1 im Start-Modus (Preloader)"}
+    fb = _r1_tool("fastboot")
+    if fb:
+        c, out = _r1_run([fb, "devices"], 8)
+        if c == 0 and out.strip():
+            if quick:
+                return {"zustand": "fastboot", "geraet": "Fastboot"}
+            c2, o2 = _r1_run([fb, "getvar", "is-userspace"], 8)
+            return {"zustand": "fastbootd" if "is-userspace: yes" in o2 else "fastboot", "geraet": out.split()[0]}
+    adb = _r1_tool("adb")
+    if adb:
+        c, out = _r1_run([adb, "devices"], 10)
+        devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
+        for serial, mode in devs:
+            if mode == "unauthorized":
+                if len(devs) == 1:
+                    return {"zustand": "adb_gesperrt", "geraet": serial}
+                continue
+            c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.build.fingerprint"], 10)
+            # Mehrere Android-Geräte am Kabel: nur den R1 nehmen. Ist nur eins da, ist es der R1.
+            if quick or len(devs) == 1 or _re.search(r"rabbit|\br1\b|gsi_r1", prod, _re.I):
+                return {"zustand": "adb", "geraet": serial, "info": prod.replace("\n", " · ")[:160]}
+    return {"zustand": "keins"}
+
+
+def _r1_backups() -> list[dict]:
+    out = []
+    root = _r1_dir() / "sicherung"
+    for p in sorted(root.glob("*"), reverse=True) if root.is_dir() else []:
+        info = {}
+        try:
+            info = _json.loads((p / "info.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out.append({"name": p.name, "datum": info.get("datum", ""), "gb": info.get("gb", 0), "ok": bool(info.get("ok")),
+                    "teile": info.get("teile", 0)})
+    return out[:20]
+
+
+# ----- Auftrag (läuft im Hintergrund am PC/Knoten, Fortschritt über r1_job) -----
+class _R1Stop(Exception):
+    pass
+
+
+def _r1_job_start(titel: str, fn) -> dict:
+    j = _r1_pc.get("job")
+    if j and not j.get("fertig"):
+        raise RuntimeError("Am R1 läuft schon ein Auftrag: " + str(j.get("titel")))
+    job = {"id": _secrets.token_hex(5), "titel": titel, "t": time.time(), "fertig": False, "ok": None, "prozent": 0,
+           "schritt": "Vorbereiten", "hinweis": "", "meldung": "", "log": "", "abbrechen": False, "abbrechbar": True}
+    _r1_pc["job"] = job
+
+    def log(s, pct=None):
+        s = str(s).rstrip()
+        if s:
+            job["log"] = (job["log"] + s + "\n")[-16000:]
+        if pct is not None:
+            job["prozent"] = max(job["prozent"], min(100, int(pct)))
+
+    def run():
+        try:
+            job["meldung"] = fn(job, log) or "fertig"
+            job["ok"] = True
+            job["prozent"] = 100
+        except _R1Stop:
+            job["ok"] = False
+            job["meldung"] = "Abgebrochen. Am R1 wurde noch nichts verändert." if job.get("abbrechbar") else "Abgebrochen."
+        except Exception as exc:  # noqa: BLE001
+            job["ok"] = False
+            job["meldung"] = str(exc)[:500]
+            log("Fehler: " + str(exc)[:500])
+        job["hinweis"] = ""
+        job["fertig"] = True
+    threading.Thread(target=run, daemon=True).start()
+    return {"job": job["id"], "meldung": f"{titel} läuft …"}
+
+
+def _r1_step(job: dict, log, name: str, pct: float, hinweis: str = "") -> None:
+    if job.get("abbrechen") and job.get("abbrechbar"):
+        raise _R1Stop()
+    job["schritt"], job["hinweis"] = name, hinweis
+    log(f"== {name}", pct)
+
+
+def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | None = None, timeout: float = 3600,
+               fehler: str = "", env: dict | None = None) -> str:
+    """Programm laufen lassen, Ausgabe ins Protokoll, Prozentangaben (12.3% oder 3/13) als Fortschritt."""
+    log("$ " + " ".join(Path(cmd[0]).name if i == 0 else (Path(x).name if len(x) > 60 and os.sep in x else x) for i, x in enumerate(cmd)))
+    p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, cwd=cwd, stdin=_subprocess.DEVNULL,
+                          creationflags=_r1_nw(), env=env)
+    import queue as _queue  # noqa: PLC0415
+    q: _queue.Queue = _queue.Queue()
+
+    def pump():  # liest in eigenem Faden, damit Abbrechen/Zeitlimit auch greifen, wenn das Programm still wartet
+        buf = b""
+        while ch := (p.stdout.read1(4096) if hasattr(p.stdout, "read1") else p.stdout.read(256)):
+            buf += ch
+            *lines, buf = _re.split(rb"[\r\n]", buf)
+            for ln in lines:
+                q.put(ln)
+        if buf:
+            q.put(buf)
+        q.put(None)
+    threading.Thread(target=pump, daemon=True).start()
+    t0, tail, last = time.time(), [], -1.0
+    while True:
+        if job.get("abbrechen") and job.get("abbrechbar"):
+            p.kill()
+            raise _R1Stop()
+        if time.time() - t0 > timeout:
+            p.kill()
+            raise RuntimeError((fehler or f"{Path(cmd[0]).name} hängt") + " (Zeitüberschreitung).")
+        try:
+            ln = q.get(timeout=1)
+        except _queue.Empty:
+            continue
+        if ln is None:
+            break
+        s = ln.decode("utf-8", "replace").strip()
+        if not s:
+            continue
+        tail = (tail + [s])[-30:]
+        m = _re.search(r"(\d{1,3}(?:\.\d+)?)\s?%", s)
+        m2 = None if m else _re.search(r"\b(\d{1,3})/(\d{1,3})\b", s)
+        frac = float(m.group(1)) / 100 if m else (int(m2.group(1)) / max(1, int(m2.group(2))) if m2 else -1)
+        if 0 <= frac <= 1:
+            if abs(frac - last) >= 0.02 or frac >= 1:
+                last = frac
+                log(s[:200], p0 + (p1 - p0) * frac)
+        else:
+            log(s[:300])
+    code = p.wait(timeout=30)
+    out = "\n".join(tail)
+    if code != 0:
+        raise RuntimeError((fehler or f"{Path(cmd[0]).name} meldet einen Fehler") + ": " + (tail[-1][:200] if tail else f"Code {code}"))
+    return out
+
+
+def _r1_download(job: dict, log, url: str, dest: Path, sha: str, groesse: int, p0: float, p1: float) -> Path:
+    if dest.is_file() and (not sha or _r1_sha(dest) == sha):
+        log(f"{dest.name} ist schon da und geprüft.", p1)
+        return dest
+    tmp = dest.with_suffix(dest.suffix + ".teil")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    log(f"Lade {dest.name} ({round(groesse / 1e9, 2)} GB) …" if groesse > 5e7 else f"Lade {dest.name} …", p0)
+    h = _hashlib.sha256()
+    req = _urlreq.Request(url, headers={"User-Agent": "Jarvis"})
+    with _urlreq.urlopen(req, timeout=60) as r, open(tmp, "wb") as o:  # noqa: S310 - feste https-Adressen
+        total = int(r.headers.get("Content-Length") or groesse or 0)
+        got, last = 0, 0.0
+        while chunk := r.read(1 << 20):
+            if job.get("abbrechen") and job.get("abbrechbar"):
+                raise _R1Stop()
+            o.write(chunk)
+            h.update(chunk)
+            got += len(chunk)
+            if total and got / total - last >= 0.02:
+                last = got / total
+                log("", p0 + (p1 - p0) * last)
+    if sha and h.hexdigest() != sha:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"{dest.name}: Prüfsumme stimmt nicht (Download beschädigt oder Datei geändert). Bitte nochmal versuchen.")
+    tmp.replace(dest)
+    log(f"{dest.name} geladen und geprüft.", p1)
+    return dest
+
+
+def _r1_sha(f: Path) -> str:
+    h = _hashlib.sha256()
+    with open(f, "rb") as fh:
+        while b := fh.read(1 << 20):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _r1_unxz(job: dict, log, src: Path, dest: Path, size: int, p0: float, p1: float) -> Path:
+    if dest.is_file() and dest.stat().st_size == size:
+        return dest
+    import lzma as _lz  # noqa: PLC0415
+    tmp = dest.with_suffix(".teil")
+    log(f"Entpacke {src.name} …", p0)
+    done, last = 0, 0.0
+    with _lz.open(src, "rb") as i, open(tmp, "wb") as o:
+        while b := i.read(4 << 20):
+            if job.get("abbrechen") and job.get("abbrechbar"):
+                raise _R1Stop()
+            o.write(b)
+            done += len(b)
+            if done / size - last >= 0.03:
+                last = done / size
+                log("", p0 + (p1 - p0) * min(1, last))
+    if tmp.stat().st_size != size:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError("Das Basis-Image ließ sich nicht vollständig entpacken (Speicher voll?).")
+    tmp.replace(dest)
+    return dest
+
+
+def _r1_tools(job: dict, log, p0: float, p1: float) -> None:
+    """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten."""
+    c = _r1_check()
+    if c["hinderung"]:
+        raise RuntimeError(c["hinderung"])
+    if not _r1_mtk_ok():
+        log("Installiere mtkclient (MediaTek-Werkzeug) …", p0)
+        for args in (["--quiet", *R1_MTK_DEPS], ["--quiet", "--no-deps", R1_MTK]):
+            code, out = _r1_run([_sys.executable, "-m", "pip", "install", *args], 600)
+            if code != 0:
+                raise RuntimeError("mtkclient ließ sich nicht installieren: " + out[-200:])
+        import importlib as _il  # noqa: PLC0415
+        _il.invalidate_caches()
+    if not (_r1_tool("adb") and _r1_tool("fastboot")):
+        if _sys.platform.startswith("linux") and _r1_arch() != "x64":
+            raise RuntimeError("adb/fastboot fehlen. Am Pi/Knoten einmal ausführen: sudo apt install -y adb fastboot")
+        osn = "windows" if os.name == "nt" else "darwin" if _sys.platform == "darwin" else "linux"
+        log("Lade Android-Werkzeuge (adb, fastboot) von Google …", p0 + (p1 - p0) * 0.4)
+        z = _r1_dir() / "platform-tools.zip"
+        _r1_download(job, log, R1_PT.format(os=osn), z, "", 0, p0 + (p1 - p0) * 0.4, p0 + (p1 - p0) * 0.7)
+        import zipfile as _zf  # noqa: PLC0415
+        with _zf.ZipFile(z) as zf:
+            zf.extractall(_r1_dir())
+        z.unlink(missing_ok=True)
+        for n in ("adb", "fastboot"):
+            f = _r1_dir() / "platform-tools" / n
+            if f.is_file():
+                f.chmod(0o755)
+    if os.name == "nt" and not _r1_usbdk():
+        log("Installiere den USB-Treiber UsbDk (Windows fragt gleich nach Administrator-Rechten) …", p0 + (p1 - p0) * 0.8)
+        job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für den USB-Treiber UsbDk: bitte mit „Ja“ bestätigen."
+        msi = _r1_download(job, log, R1_USBDK, _r1_dir() / "UsbDk_x64.msi", "", 0, p0 + (p1 - p0) * 0.8, p0 + (p1 - p0) * 0.85)
+        _r1_run(["powershell", "-NoProfile", "-Command",
+                 f"Start-Process msiexec -Verb RunAs -Wait -ArgumentList '/i','\"{msi}\"','/qb','/norestart'"], 600)
+        job["hinweis"] = ""
+        if not _r1_usbdk():
+            raise RuntimeError("Der USB-Treiber UsbDk ist nicht installiert (Abfrage abgelehnt?). Bitte nochmal starten und „Ja“ wählen.")
+    log("Werkzeuge bereit.", p1)
+
+
+def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, timeout: float = 5400) -> str:
+    """mtkclient mit mehreren Befehlen in EINER Sitzung (wartet selbst, bis der R1 im Start-Modus ist)."""
+    sc = cwd / "jarvis-r1.mtk"
+    sc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
+                     fehler="mtkclient")
+    sc.unlink(missing_ok=True)
+    low = out.lower()
+    if any(x in low for x in ("access denied", "insufficient permissions", "errno 13", "no backend available")):
+        raise RuntimeError("Kein Zugriff auf den USB-Anschluss. " + (
+            "Linux: einmal ausführen: echo 'SUBSYSTEM==\"usb\", ATTR{idVendor}==\"0e8d\", MODE=\"0666\"' | sudo tee /etc/udev/rules.d/51-r1.rules "
+            "&& sudo udevadm control --reload, dann R1 neu einstecken." if os.name != "nt" else "Windows: UsbDk neu installieren und PC neu starten."))
+    return out
+
+
+def _r1_boot_fastboot(job: dict, log, wait: float = 600) -> None:
+    """Preloader-Befehl FASTBOOT senden (der R1 hat keine Lautstärke-Tasten). Wartet, bis der R1 im Start-Modus auftaucht."""
+    _esp_pip("serial", "pyserial")
+    import serial as _ser  # noqa: PLC0415
+    t0, said = time.time(), False
+    while time.time() - t0 < wait:
+        if job.get("abbrechen") and job.get("abbrechbar"):
+            raise _R1Stop()
+        if _r1_state(quick=True)["zustand"] == "fastboot":
+            return
+        dev = _r1_preloader_port()
+        if dev:
+            try:
+                with _ser.Serial(dev, 115200, timeout=4) as s:
+                    if s.read(5) == b"READY":
+                        s.write(b"FASTBOOT")
+                        log(f"FASTBOOT an {dev} gesendet.")
+                        break
+            except Exception as exc:  # noqa: BLE001
+                log(f"{dev}: {type(exc).__name__}")
+        if not said and time.time() - t0 > 45:
+            said = True
+            job["hinweis"] = "Bitte das USB-Kabel am R1 kurz abziehen und wieder einstecken."
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("Der R1 ist nicht in den Fastboot-Modus gegangen. Kabel abziehen, R1 ausschalten und den Auftrag nochmal starten.")
+    _r1_wait(job, log, "fastboot", 90, "Der R1 meldet sich nicht im Fastboot-Modus (Windows: Fastboot-Treiber im Geräte-Manager prüfen).")
+
+
+def _r1_wait(job: dict, log, want: str, timeout: float, fehler: str) -> dict:
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        st = _r1_state()
+        if st["zustand"] == want or (want == "adb" and st["zustand"] == "adb_gesperrt"):
+            return st
+        time.sleep(2)
+    raise RuntimeError(fehler)
+
+
+def _r1_fb(job: dict, log, *args, ok_fail: bool = False, timeout: float = 120, p0: float = -1, p1: float = -1) -> str:
+    cmd = [_r1_tool("fastboot"), *args]
+    if p0 >= 0:
+        return _r1_stream(job, log, cmd, p0, p1, timeout=timeout, fehler="fastboot " + args[-2] if len(args) > 1 else "fastboot")
+    code, out = _r1_run(cmd, timeout)
+    log("$ fastboot " + " ".join(args) + "\n" + out[-600:])
+    if code != 0 and not ok_fail:
+        raise RuntimeError(f"fastboot {' '.join(args[:2])}: {out.strip().splitlines()[-1][:200] if out.strip() else code}")
+    return out
+
+
+def _r1_adb(*args, timeout: float = 60) -> tuple[int, str]:
+    return _r1_run([_r1_tool("adb"), *args], timeout)
+
+
+def _r1_sh(cmd: str, timeout: float = 60) -> str:
+    return _r1_adb("shell", cmd, timeout=timeout)[1]
+
+
+def _r1_q(s: str) -> str:
+    """Wert sicher in eine Android-Shell-Zeile setzen (einfache Anführungszeichen)."""
+    return "'" + str(s).replace("'", "'\\''") + "'"
+
+
+def _r1_prefs_xml(url: str, pin: str) -> str:
+    from xml.sax.saxutils import escape as _x  # noqa: PLC0415
+    return ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+            f"    <string name=\"url\">{_x(url)}</string>\n    <string name=\"pin\">{_x(pin)}</string>\n</map>\n")
+
+
+def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float) -> str:
+    """Aus dem frischen Android die Jarvis-Firmware machen: App, Start, Assistent, WLAN, Sprache, Server, Anmeldung."""
+    _r1_step(job, log, "Warte auf den ersten Start", p0, "Der R1 startet zum ersten Mal neu (dauert 2–4 Minuten). Kabel stecken lassen.")
+    st = _r1_wait(job, log, "adb", 600, "Der R1 meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? "
+                                        "Sonst: abziehen, 10 s Seitentaste halten, wieder einstecken und „Jarvis einrichten“ wählen.")
+    if st.get("geraet"):
+        os.environ["ANDROID_SERIAL"] = st["geraet"]  # alle weiteren adb-Befehle nur an den R1 (falls noch ein Handy steckt)
+    if st["zustand"] == "adb_gesperrt":
+        job["hinweis"] = "Am R1-Bildschirm „USB-Debugging zulassen“ bestätigen (Haken bei „Immer zulassen“, dann OK)."
+        st = _r1_wait(job, log, "adb", 300, "USB-Debugging wurde am R1 nicht zugelassen.")
+        job["hinweis"] = ""
+    for _ in range(90):
+        if _r1_sh("getprop sys.boot_completed", 15).strip() == "1":
+            break
+        time.sleep(3)
+    _r1_step(job, log, "Jarvis-Firmware einrichten", p0 + (p1 - p0) * 0.2)
+    code, out = _r1_adb("root", timeout=30)
+    log("adb root: " + out[-120:])
+    time.sleep(4)
+    _r1_wait(job, log, "adb", 60, "Der R1 hat sich nach „adb root“ nicht wieder gemeldet.")
+    root = _r1_sh("id -u", 15).strip() == "0"
+    cmds = [
+        "settings put global device_provisioned 1", "settings put secure user_setup_complete 1",
+        "settings put system screen_off_timeout 300000", "settings put global stay_on_while_plugged_in 7",
+        "settings put global power_button_long_press 5", "settings put system system_locales de-DE",
+        "settings put global auto_time_zone 1", "cmd wifi set-wifi-enabled enabled",
+        "pm disable-user --user 0 com.google.android.setupwizard", "pm disable-user --user 0 com.android.provision",
+    ]
+    if root:
+        cmds += ["setprop persist.sys.locale de-DE", "setprop persist.sys.timezone " + _r1_q(a.get("zeitzone") or "Europe/Berlin")]
+    for c in cmds:
+        log(f"· {c.split(' ', 3)[-1][:70]} {_r1_sh(c, 20)[-80:]}")
+    ssid, pw = str(a.get("ssid") or ""), str(a.get("passwort") or "")
+    if not ssid:
+        try:
+            w = _rv_wlan_pc()
+            ssid, pw = w.get("ssid") or "", w.get("passwort") or ""
+        except Exception:  # noqa: BLE001
+            ssid = ""
+    if ssid:
+        r = _r1_sh(f"cmd wifi connect-network {_r1_q(ssid)} {'wpa2 ' + _r1_q(pw) if pw else 'open'}", 40)
+        log(f"WLAN „{ssid}“: {r[-120:] or 'eingetragen'}")
+    _r1_step(job, log, "Jarvis-App aufspielen", p0 + (p1 - p0) * 0.4)
+    (_r1_dir() / "jarvis.apk").unlink(missing_ok=True)  # immer die neueste App
+    apk = _r1_download(job, log, R1_APK, _r1_dir() / "jarvis.apk", "", 0, p0 + (p1 - p0) * 0.4, p0 + (p1 - p0) * 0.55)
+    code, out = _r1_adb("install", "-r", "-g", str(apk), timeout=300)
+    log("adb install: " + out[-200:])
+    if code != 0 or "Success" not in out:
+        raise RuntimeError("Die Jarvis-App ließ sich nicht installieren: " + out[-200:])
+    for c in (f"pm enable {R1_PKG}/.R1Home", f"cmd package set-home-activity {R1_PKG}/.R1Home",
+              f"cmd role add-role-holder android.app.role.HOME {R1_PKG} 0",
+              f"cmd role add-role-holder android.app.role.ASSISTANT {R1_PKG} 0",
+              f"cmd deviceidle whitelist +{R1_PKG}", f"cmd appops set {R1_PKG} SYSTEM_ALERT_WINDOW allow",
+              f"cmd appops set {R1_PKG} REQUEST_INSTALL_PACKAGES allow", f"pm grant {R1_PKG} android.permission.POST_NOTIFICATIONS"):
+        log(f"· {c[:80]} {_r1_sh(c, 20)[-80:]}")
+    _r1_step(job, log, "Mit deinem Jarvis verbinden", p0 + (p1 - p0) * 0.75)
+    url, fp = str(a.get("url") or "").rstrip("/"), str(a.get("fp") or "")
+    verbunden = False
+    if url and root:
+        _r1_sh(f"am force-stop {R1_PKG}", 15)
+        d = f"/data/data/{R1_PKG}"
+        uid = _r1_sh(f"stat -c %u {d}", 10).strip()
+        if uid.isdigit():
+            xml = _r1_prefs_xml(url, fp)
+            enc = base64.b64encode(xml.encode()).decode()
+            r = _r1_sh(f"mkdir -p {d}/shared_prefs && echo {enc} | base64 -d > {d}/shared_prefs/jarvis.xml && "
+                       f"chown -R {uid}:{uid} {d}/shared_prefs && chmod 660 {d}/shared_prefs/jarvis.xml && restorecon -R {d}/shared_prefs && echo OK", 20)
+            verbunden = r.strip().endswith("OK")
+            log("Server-Adresse eingetragen." if verbunden else "Server-Adresse eintragen ging nicht: " + r[-120:])
+    path = f"/login?einmal={a['einmal']}" if a.get("einmal") and verbunden else "/"
+    log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --es path {_r1_q(path)}", 20)[-120:])
+    if not verbunden:
+        job["hinweis"] = f"Am R1 einmal die Jarvis-Adresse eingeben: {url}" + (f" (Fingerabdruck {fp[:16]}…)" if fp else "")
+        time.sleep(3)
+    return "Fertig: Der R1 startet jetzt direkt in Jarvis. Seitentaste lange drücken = mit Jarvis sprechen, Rad = lauter/leiser." + (
+        "" if verbunden else " Die Jarvis-Adresse muss einmal am R1 eingegeben werden.") + ("" if ssid else " WLAN bitte am R1 einrichten (am PC war keins zu finden).")
+
+
+def _r1_flash(job: dict, log, a: dict) -> str:
+    os.environ.pop("ANDROID_SERIAL", None)
+    d = _r1_dir()
+    backup = bool(a.get("sicherung"))
+    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
+    _r1_tools(job, log, 1, 6)
+    need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
+    if _r1_free_gb(d) < need:
+        raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
+                           + (" (davon ~11 GB für die Sicherung)." if backup else "."))
+    _r1_step(job, log, "Basis-Image laden und prüfen", 6)
+    xz = _r1_download(job, log, R1_BASE["system"]["url"], d / "base" / "system.img.xz", R1_BASE["system"]["sha256"],
+                      R1_BASE["system"]["groesse"], 6, 20)
+    img = _r1_unxz(job, log, xz, d / "base" / "system.img", R1_BASE["system"]["entpackt"], 20, 26)
+    vb = _r1_download(job, log, R1_BASE["vbmeta"]["url"], d / "base" / "vbmeta.img", R1_BASE["vbmeta"]["sha256"], 4096, 26, 27)
+    an = "R1 ausschalten (Seitentaste ca. 10 s halten, bis der Bildschirm dunkel ist), dann per USB-Datenkabel anstecken."
+    bdir = None
+    if backup:
+        _r1_step(job, log, "Komplette Sicherung", 28, an)
+        bdir = d / "sicherung" / time.strftime("%Y-%m-%d_%H%M%S")
+        bdir.mkdir(parents=True, exist_ok=True)
+        _r1_mtk(job, log, ["r " + ",".join(R1_PARTS) + " " + ",".join(p + ".img" for p in R1_PARTS), "reset"], bdir, 28, 52)
+        job["hinweis"] = ""
+        missing = [p for p in R1_PARTS if not (bdir / f"{p}.img").is_file() or (bdir / f"{p}.img").stat().st_size == 0]
+        crit = [p for p in missing if p in R1_RESTORE or p == "seccfg"]
+        if crit:
+            raise RuntimeError("Die Sicherung ist unvollständig (" + ", ".join(crit[:6]) + "). Am R1 wurde NICHTS verändert. "
+                               "Bitte Kabel prüfen und nochmal starten.")
+        sums = {p: _r1_sha(bdir / f"{p}.img") for p in R1_PARTS if p not in missing}
+        (bdir / "SHA256SUMS.txt").write_text("".join(f"{h}  {p}.img\n" for p, h in sums.items()), encoding="utf-8")
+        gb = round(sum((bdir / f"{p}.img").stat().st_size for p in sums) / 1e9, 1)
+        (bdir / "info.json").write_text(_json.dumps({"datum": time.strftime("%d.%m.%Y %H:%M"), "gb": gb, "teile": len(sums), "ok": True,
+                                                     "fehlt": missing}), encoding="utf-8")
+        log(f"Sicherung fertig: {len(sums)} Teile, {gb} GB in {bdir}", 53)
+        an = "Falls nichts passiert: USB-Kabel am R1 kurz abziehen und wieder einstecken."
+    _r1_step(job, log, "Bootloader entsperren", 54, an)
+    job["abbrechbar"] = False
+    unlock_dir = d / "work"
+    unlock_dir.mkdir(exist_ok=True)
+    out = _r1_mtk(job, log, ["da seccfg unlock", "reset"], unlock_dir, 54, 58, timeout=1200)
+    if "unlock" not in out.lower() and "seccfg" not in out.lower():
+        log("Hinweis: mtkclient hat das Entsperren nicht ausdrücklich bestätigt, Fastboot prüft es gleich.")
+    _r1_step(job, log, "In den Fastboot-Modus", 59, "Falls nichts passiert: USB-Kabel am R1 kurz abziehen und wieder einstecken.")
+    _r1_boot_fastboot(job, log)
+    job["hinweis"] = ""
+    _r1_step(job, log, "Basis-Android aufspielen", 61)
+    log(_r1_fb(job, log, "getvar", "unlocked", ok_fail=True)[-200:])
+    _r1_fb(job, log, "flashing", "unlock", ok_fail=True)  # „not allowed“ = schon entsperrt
+    _r1_fb(job, log, "-w", ok_fail=True)
+    _r1_fb(job, log, "--disable-verity", "--disable-verification", "flash", "vbmeta", str(vb), timeout=120)
+    _r1_fb(job, log, "reboot-fastboot", ok_fail=True, timeout=60)
+    _r1_wait(job, log, "fastbootd", 180, "Der R1 kommt nicht in den Fastboot-Modus für Systempartitionen (fastbootd).")
+    for part in ("userdata", "metadata"):
+        _r1_fb(job, log, "format:ext4", part, ok_fail=True, timeout=300)
+    _r1_fb(job, log, "flash", "system", str(img), timeout=1800, p0=63, p1=84)
+    _r1_fb(job, log, "reboot", ok_fail=True, timeout=60)
+    msg = _r1_einrichten(job, log, a, 85, 99)
+    if bdir:
+        msg += f" Die Sicherung liegt auf {'diesem Knoten' if _r1_check()['knoten'] else 'diesem PC'} unter {bdir}."
+    return msg
+
+
+def _r1_restore(job: dict, log, a: dict) -> str:
+    name = str(a.get("sicherung") or "")
+    if not _re.match(r"^[0-9A-Za-z_-]{1,40}$", name):
+        raise RuntimeError("Welche Sicherung? Name fehlt.")
+    bdir = _r1_dir() / "sicherung" / name
+    if not (bdir / "SHA256SUMS.txt").is_file():
+        raise RuntimeError("Diese Sicherung gibt es auf diesem Gerät nicht.")
+    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
+    _r1_tools(job, log, 1, 5)
+    _r1_step(job, log, "Sicherung prüfen", 5)
+    want = {ln.split()[1]: ln.split()[0] for ln in (bdir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines() if len(ln.split()) == 2}
+    parts = [p for p in R1_RESTORE if f"{p}.img" in want]
+    if "super.img" not in want or len(parts) < len(R1_RESTORE) - 2:
+        raise RuntimeError("Die Sicherung ist unvollständig, Wiederherstellen wäre unsicher.")
+    for i, p in enumerate([*parts, "seccfg"] if "seccfg.img" in want else parts):
+        if _r1_sha(bdir / f"{p}.img") != want[f"{p}.img"]:
+            raise RuntimeError(f"{p}.img ist beschädigt (Prüfsumme). Wiederherstellen abgebrochen, am R1 wurde nichts verändert.")
+        log("", 5 + 15 * (i + 1) / (len(parts) + 1))
+    _r1_step(job, log, "Original zurückschreiben", 21, "R1 ausschalten (Seitentaste ca. 10 s halten), dann per USB-Datenkabel anstecken. "
+             "Ist er gerade in Jarvis: einfach anstecken, Jarvis schaltet ihn um.")
+    if _r1_state(quick=True)["zustand"] == "adb":
+        _r1_adb("reboot", "-p", timeout=20)
+    job["abbrechbar"] = False
+    lines = ["w " + ",".join(parts) + " " + ",".join(f"{p}.img" for p in parts), "e metadata", "es userdata 8192"]
+    if "seccfg.img" in want and a.get("sperren", True):
+        lines.append("w seccfg seccfg.img")  # zuletzt: Bootloader wieder sperren wie im Original
+    lines.append("reset")
+    _r1_mtk(job, log, lines, bdir, 21, 98, timeout=4 * 3600)
+    return "Das Original-System ist zurück. USB abziehen und den R1 einschalten (der erste Start dauert etwas länger)."
+
+
+def _r1_pc_do(action: str, a: dict) -> dict:
+    if action == "r1_check":
+        return _r1_check()
+    if action == "r1_flash":
+        return _r1_job_start("R1 zum Jarvis-Gerät machen", lambda j, log: _r1_flash(j, log, a))
+    if action == "r1_einrichten":  # nur Jarvis-Schicht (R1 läuft schon mit Android)
+        return _r1_job_start("Jarvis auf dem R1 einrichten", lambda j, log: (_r1_tools(j, log, 1, 10), _r1_einrichten(j, log, a, 10, 99))[1])
+    if action == "r1_restore":
+        return _r1_job_start("R1 auf Original zurücksetzen", lambda j, log: _r1_restore(j, log, a))
+    if action == "r1_job":
+        j = _r1_pc.get("job")
+        return {k: v for k, v in j.items()} if j else {"fehler": "Kein Auftrag"}
+    if action == "r1_cancel":
+        j = _r1_pc.get("job")
+        if not j or j.get("fertig"):
+            return {"meldung": "Es läuft nichts."}
+        if not j.get("abbrechbar"):
+            return {"fehler": "Jetzt nicht mehr abbrechen: Der R1 wird gerade beschrieben. Bitte Kabel stecken lassen, bis es fertig ist."}
+        j["abbrechen"] = True
+        return {"meldung": "Wird abgebrochen …"}
+    return {"fehler": f"Unbekannte R1-Aktion {action}"}
+
+
+_r1_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Rabbit R1 umflashen (am PC/Knoten)
+    if action.startswith("r1_"):
+        try:
+            return _r1_pc_do(action, args or {})
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": str(exc)[:400]}
+    return _r1_prev_pc_do(action, args)
+
+
+# ----- Server: Ziel wählen, Auftrag starten, beobachten, melden -----
+_r1_srv: dict = {"ziel": "", "job": None, "watch": False}
+_r1_once: dict = {}  # Einmal-Anmeldung für die App am R1: token -> Ablaufzeit
+
+
+def r1_once_new() -> str:
+    for k in [k for k, v in _r1_once.items() if v < time.time()]:
+        _r1_once.pop(k, None)
+    t = _secrets.token_urlsafe(24)
+    _r1_once[t] = time.time() + 1800
+    return t
+
+
+def r1_once_use(t: str) -> bool:
+    exp = _r1_once.pop(str(t or ""), 0)
+    return bool(exp and exp > time.time())
+
+
+def _r1_targets(dev: str) -> list[tuple[str, str]]:
+    """(id, Name) aller Geräte, die USB können: echter PC mit offenem HUD und alle Knoten."""
+    out = []
+    pc = _pc_target_real(dev)
+    if pc:
+        out.append((pc, (_devices.get(pc) or {}).get("name") or "PC"))
+    out += [(k, _knoten_name(k)) for k in _knoten_ids()]
+    return out
+
+
+async def r1_suchen(dev: str) -> dict:
+    ts = _r1_targets(dev)
+    if not ts:
+        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Jarvis-Knoten (Raspberry Pi), an dem der R1 per USB steckt.")
+    rs = await asyncio.gather(*[_esp_pc_only(dev, "r1_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
+    out = []
+    for (t, n), r in zip(ts, rs):
+        if isinstance(r, dict):
+            out.append({"id": t, "name": n, **r})
+        else:
+            out.append({"id": t, "name": n, "fehler": str(r)[:200]})
+    return {"ziele": out}
+
+
+def _r1_pick(ziele: list[dict], want: str = "") -> dict:
+    ok = [z for z in ziele if not z.get("fehler")]
+    if want:
+        for z in ok:
+            if z["id"] == want or _pc_norm(z["name"]) == _pc_norm(want):
+                return z
+    steckt = [z for z in ok if z.get("zustand") not in (None, "keins") and not z.get("hinderung")]
+    if steckt:
+        return steckt[0]
+    frei = [z for z in ok if not z.get("hinderung")]
+    frei.sort(key=lambda z: (not z.get("knoten"), z.get("os") == "windows"))  # Knoten (Linux) zuerst, dann Linux-PC, dann Windows
+    if frei:
+        return frei[0]
+    if ok:
+        raise RuntimeError(ok[0]["hinderung"])
+    raise RuntimeError("Kein PC/Knoten antwortet.")
+
+
+def _r1_server_fp(url: str) -> str:
+    import ssl as _ssl  # noqa: PLC0415
+    names = [n.strip().lower() for n in os.environ.get("JARVIS_HUD_CERT_NAMES", "").split(",") if n.strip()]
+    host = (_re.match(r"^https?://\[?([^/\]:]+)", url or "") or [None, ""])[1].lower()
+    if host and host in names:
+        return ""
+    own = os.environ.get("JARVIS_HUD_FALLBACK_CERT") or ("" if names else os.environ.get("JARVIS_HUD_CERT", ""))
+    try:
+        pem = Path(own).read_text(encoding="ascii", errors="ignore") if own else ""
+        m = _re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem, _re.S)
+        return _hashlib.sha256(_ssl.PEM_cert_to_DER_cert(m.group(0))).hexdigest() if m else ""
+    except (OSError, ValueError):
+        return ""
+
+
+async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
+                   url: str = "", name: str = "") -> dict:
+    j = _r1_srv.get("job")
+    if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
+        raise RuntimeError(f"Am R1 läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
+    z = _r1_pick((await r1_suchen(dev))["ziele"], ziel)
+    if z.get("hinderung"):
+        raise RuntimeError(z["hinderung"])
+    if art == "restore":
+        if not name:
+            bs = [b for b in z.get("sicherungen") or [] if b.get("ok")]
+            if not bs:
+                raise RuntimeError(f"Auf {z['name']} liegt keine R1-Sicherung. Wiederherstellen geht nur von dem Gerät, auf dem gesichert wurde.")
+            name = bs[0]["name"]
+        args, action = {"sicherung": name}, "r1_restore"
+    else:
+        up = url or (_kv_get("r1_url", "") or "")
+        if not up:
+            up = PREFS_UPSTREAM or ""
+        args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin"}
+        args["url"] = up
+        args["fp"] = _r1_server_fp(up)
+        action = "r1_flash" if art == "flash" else "r1_einrichten"
+    r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
+    _r1_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": {"r1_flash": "R1 umflashen", "r1_einrichten": "Jarvis auf dem R1 einrichten",
+                                                                      "r1_restore": "R1 auf Original zurücksetzen"}[action],
+                                      "t": time.time(), "seen": time.time(), "prozent": 0, "fertig": False, "ziel_name": z["name"],
+                                      "sicherung": bool(sicherung) if action == "r1_flash" else None, "art": action})
+    asyncio.get_running_loop().create_task(_r1_watch(dev, z["id"]))
+    wo = z["name"] + (" (Jarvis-Knoten)" if z.get("knoten") else "")
+    if action == "r1_restore":
+        return {"meldung": f"Ich setze den R1 über {wo} auf das Original von der Sicherung {name} zurück. Schalte ihn aus und steck ihn an, ich sage dir jeden Schritt.",
+                "job": r.get("job"), "ziel": z["id"]}
+    return {"meldung": f"Ich mache den R1 über {wo} zum Jarvis-Gerät" + (" und sichere vorher alles" if sicherung and action == "r1_flash" else "")
+            + ". Das dauert etwa " + ("40" if sicherung else "20") + " Minuten. Ich sage dir, wann du ihn ausschalten und anstecken sollst.",
+            "job": r.get("job"), "ziel": z["id"]}
+
+
+async def _r1_watch(dev: str, target: str) -> None:
+    if _r1_srv.get("watch"):
+        return
+    _r1_srv["watch"] = True
+    last_hint, last_step, fails, last_snap = "", "", 0, {}
+    try:
+        while True:
+            await asyncio.sleep(3)
+            j = _r1_srv.get("job") or {}
+            try:
+                x = await _esp_pc_only(dev, "r1_job", {}, 20, target=target)
+                fails = 0
+            except ValueError:
+                fails += 1
+                if fails > 100:
+                    j.update(fertig=True, ok=False, meldung="Keine Antwort mehr vom PC/Knoten mit dem R1.")
+                    announce("Rabbit R1: Keine Antwort mehr vom Gerät, an dem der R1 steckt.", "warn", push_too=True, source="Rabbit R1")
+                    return
+                continue
+            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")},
+                     log=str(x.get("log") or "")[-4000:], seen=time.time())
+            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")}
+            if snap != last_snap:  # nur bei Änderung, sonst füllt sich die Ereignis-Tabelle
+                last_snap = snap
+                emit("r1-job", snap)
+            if x.get("hinweis") and x["hinweis"] != last_hint:
+                announce("Rabbit R1: " + x["hinweis"], "warn", push_too=True, source="Rabbit R1")
+            last_hint = x.get("hinweis") or ""
+            if x.get("schritt") != last_step:
+                last_step = x.get("schritt") or ""
+            if x.get("fertig"):
+                ok = bool(x.get("ok"))
+                announce(("Rabbit R1: " if ok else "Rabbit R1 – Fehler: ") + str(x.get("meldung") or ""), "info" if ok else "warn",
+                         push_too=True, source="Rabbit R1")
+                if ok and j.get("art") in ("r1_flash", "r1_einrichten", "r1_restore"):
+                    g = _kv_get("r1_geraete", {}) or {}
+                    jarvis = j["art"] != "r1_restore"
+                    g["r1"] = {"name": "Rabbit R1", "jarvis": jarvis, "t": time.time(), "ueber": j.get("ziel_name"),
+                               "sicherung": j.get("sicherung")}
+                    _kv_set("r1_geraete", g)
+                    try:
+                        fact_add(("Svens Rabbit R1 läuft jetzt mit Android und der Jarvis-App als Startbildschirm und Sprachassistent "
+                                  f"(umgeflasht am {time.strftime('%d.%m.%Y')} über {j.get('ziel_name')}"
+                                  + (", Original-Sicherung liegt dort." if j.get("sicherung") else ", ohne Sicherung).")) if jarvis else
+                                 f"Svens Rabbit R1 wurde am {time.strftime('%d.%m.%Y')} auf das Original-rabbitOS zurückgesetzt.",
+                                 "fakt", "Rabbit R1", "r1:zustand", "ok", unique_ref=True)
+                        _graph_cache["t"] = 0.0
+                    except Exception:  # noqa: BLE001
+                        pass
+                return
+    finally:
+        _r1_srv["watch"] = False
+
+
+def r1_status_text() -> str:
+    j = _r1_srv.get("job")
+    g = (_kv_get("r1_geraete", {}) or {}).get("r1")
+    if j and not j.get("fertig"):
+        return f"{j.get('titel')}: {j.get('prozent', 0)} %, Schritt „{j.get('schritt') or '…'}“." + (f" Bitte: {j['hinweis']}" if j.get("hinweis") else "")
+    if j and j.get("fertig"):
+        return ("Zuletzt: " + str(j.get("meldung") or "")) if j.get("ok") else ("Letzter Versuch fehlgeschlagen: " + str(j.get("meldung") or ""))
+    if g:
+        return ("Dein R1 läuft mit Jarvis" if g.get("jarvis") else "Dein R1 ist auf dem Original") + f" (seit {time.strftime('%d.%m.%Y', time.localtime(g['t']))})."
+    return "Der R1 ist noch nicht umgeflasht."
+
+
+@app.get("/j/r1")
+async def r1_get():
+    j = _r1_srv.get("job")
+    return JSONResponse({"job": {k: v for k, v in j.items()} if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("r1"),
+                         "risiko": R1_RISIKO, "text": r1_status_text()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/r1")
+async def r1_post(request: Request):
+    """aktion: suchen | start (sicherung, ziel, ssid, passwort) | einrichten | wiederherstellen (ziel, sicherung) | abbrechen | job"""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    dev = _device_id(request)
+    a = str(d.get("aktion") or "")
+    try:
+        if a == "suchen":
+            return JSONResponse(await r1_suchen(dev))
+        if a in ("start", "einrichten", "wiederherstellen"):
+            return JSONResponse(await r1_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
+                                               bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
+                                               str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or "")))
+        if a == "abbrechen":
+            if not _r1_srv.get("ziel"):
+                return JSONResponse({"meldung": "Es läuft nichts."})
+            return JSONResponse(await _esp_pc_only(dev, "r1_cancel", {}, 20, target=_r1_srv["ziel"]))
+        if a == "job":
+            j = _r1_srv.get("job")
+            return JSONResponse({"job": j})
+        return JSONResponse({"fehler": "Unbekannte Aktion"})
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"fehler": str(exc)})
+
+
+# ----- Werkzeuge für den Agenten (alles auch per Sprache, ohne Fenster) -----
+_R1G = "Rabbit R1"
+
+
+@_tool("r1_umflashen", "Den Rabbit R1 (per USB am PC oder Jarvis-Knoten) vollautomatisch zum Jarvis-Gerät machen: optional komplette "
+       "Sicherung, Bootloader entsperren, Android-Basis aufspielen, Jarvis-App als Startbildschirm/Sprachassistent, WLAN und Anmeldung "
+       "einrichten. LÖSCHT den R1 und ersetzt rabbitOS. sicherung=true (Standard, empfohlen) sichert vorher alles (~11 GB) für ein Zurück. "
+       "ziel nur, wenn der Nutzer ein bestimmtes Gerät nennt (z. B. Knoten-Name).",
+       {"sicherung": ("text", False, "ja|nein, Standard ja"), "ziel": ("text", False, "")}, "kritisch", group=_R1G)
+async def _t_r1_umflashen(a, ctx):
+    sich = str(a.get("sicherung") or "ja").strip().lower() not in ("nein", "false", "0", "aus", "ohne")
+    try:
+        r = await r1_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"r1": {"open": True}}}
+
+
+TOOLS["r1_umflashen"]["ask"] = lambda a: ("den Rabbit R1 zum Jarvis-Gerät umflashen"
+                                          + (" OHNE Sicherung" if str(a.get("sicherung") or "ja").lower() in ("nein", "false", "0", "aus", "ohne")
+                                             else " (vorher komplette Sicherung)")
+                                          + ". Achtung: Alles auf dem R1 wird gelöscht, rabbitOS und Garantie sind weg, bei Abbruch mittendrin kann er unbrauchbar werden")
+
+
+@_tool("r1_status", "Rabbit R1: Läuft gerade das Umflashen (Fortschritt, was zu tun ist)? Ist der R1 schon ein Jarvis-Gerät? Steckt er am PC/Knoten?",
+       {}, "lesen", group=_R1G)
+async def _t_r1_status(a, ctx):
+    out = {"antwort": r1_status_text()}
+    try:
+        z = (await r1_suchen((ctx or {}).get("dev", "")))["ziele"]
+        out["geraete"] = [{"name": x["name"], "r1": x.get("zustand"), "sicherungen": len(x.get("sicherungen") or []),
+                           "geht_nicht": x.get("hinderung") or x.get("fehler") or ""} for x in z]
+    except RuntimeError as exc:
+        out["hinweis"] = str(exc)
+    return out
+
+
+@_tool("r1_wiederherstellen", "Rabbit R1 aus der Sicherung auf das Original-rabbitOS zurücksetzen (nur möglich, wenn beim Umflashen gesichert wurde, "
+       "vom selben PC/Knoten). sicherung = Name der Sicherung, leer = neueste.", {"sicherung": ("text", False, ""), "ziel": ("text", False, "")},
+       "kritisch", group=_R1G)
+async def _t_r1_restore(a, ctx):
+    try:
+        r = await r1_start((ctx or {}).get("dev", ""), "restore", True, str(a.get("ziel") or ""), name=str(a.get("sicherung") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"r1": {"open": True}}}
+
+
+TOOLS["r1_wiederherstellen"]["ask"] = lambda a: "den Rabbit R1 auf das Original aus der Sicherung zurücksetzen (Jarvis auf dem R1 wird gelöscht)"
+
+
+@_tool("r1_jarvis_einrichten", "Nur die Jarvis-Einrichtung auf einem R1 wiederholen, der schon Android hat (App neu, Startbildschirm, WLAN, Anmeldung). "
+       "Löscht nichts.", {"ziel": ("text", False, "")}, "normal", group=_R1G)
+async def _t_r1_setup(a, ctx):
+    try:
+        return await r1_start((ctx or {}).get("dev", ""), "setup", False, str(a.get("ziel") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("r1_abbrechen", "Laufendes Umflashen des Rabbit R1 abbrechen (geht nur, solange noch nichts am R1 geschrieben wird)", {}, "normal", group=_R1G)
+async def _t_r1_cancel(a, ctx):
+    if not _r1_srv.get("ziel"):
+        return {"meldung": "Es läuft nichts."}
+    try:
+        return await _esp_pc_only((ctx or {}).get("dev", ""), "r1_cancel", {}, 20, target=_r1_srv["ziel"])
+    except ValueError as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("r1_fenster", "Fenster „Rabbit R1“ öffnen (Umflashen, Fortschritt, Sicherungen, Wiederherstellen)", {}, "lesen", group=_R1G)
+async def _t_r1_fenster(a, ctx):
+    return {"meldung": "Ich öffne das Fenster Rabbit R1.", "_client": {"r1": {"open": True}}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "r1")
 
 
 if __name__ == "__main__":

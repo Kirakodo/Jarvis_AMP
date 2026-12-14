@@ -1,0 +1,413 @@
+"""Rabbit R1 zum Jarvis-Gerät machen: kompletter Ablauf am PC/Knoten mit nachgebautem R1, Server-Steuerung, Anmeldung.
+
+1. Am Gerät (r1_flash): Werkzeuge, Basis-Image laden + Prüfsumme + entpacken, komplette Sicherung (mtkclient-Skript),
+   Entsperren, Fastboot, vbmeta/system flashen, erster Start, Jarvis-Schicht per adb (App, Startbildschirm, Assistent,
+   WLAN, Server-Adresse, Einmal-Anmeldung). adb, fastboot und mtkclient sind kleine Nachbauten mit Zustandsdatei.
+2. Sicherheit: unvollständige Sicherung -> Abbruch VOR dem Entsperren; Abbrechen während der Sicherung geht,
+   während des Schreibens nicht; falsche Prüfsumme des Basis-Images -> Abbruch.
+3. Wiederherstellen: prüft Prüfsummen, schreibt Startkette + super zurück, seccfg (wieder sperren) zuletzt.
+4. Server: Ziel-Wahl (R1 steckt am Knoten -> Knoten), ARM-Windows wird abgelehnt, Werkzeuge kritisch mit Warnung,
+   Einmal-Anmeldung /login?einmal=… gilt genau einmal.
+Kein Netz, kein R1 nötig. Aufruf: python tests/r1_test.py
+"""
+import asyncio
+import hashlib
+import json
+import lzma
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+fehler = []
+
+
+def check(ok, msg):
+    print(("OK   " if ok else "FEHL ") + msg)
+    if not ok:
+        fehler.append(msg)
+
+
+tmp = Path(tempfile.mkdtemp(prefix="r1-test-"))
+fake = tmp / "fake"
+(fake / "bin").mkdir(parents=True)
+(fake / "py" / "mtkclient").mkdir(parents=True)
+(fake / "py" / "serial" / "tools").mkdir(parents=True)
+(fake / "py" / "usb").mkdir(parents=True)
+STATE = tmp / "r1-state.json"
+LOG = tmp / "r1-log.txt"
+
+
+def state(**kw):
+    s = json.loads(STATE.read_text()) if STATE.exists() else {}
+    if kw:
+        s.update(kw)
+        STATE.write_text(json.dumps(s))
+    return s
+
+
+# --- nachgebauter R1: adb, fastboot, mtkclient (teilen sich eine Zustandsdatei) ---
+COMMON = f"""import json, sys, time
+from pathlib import Path
+ST = Path({str(STATE)!r}); LOG = Path({str(LOG)!r})
+def st():
+    return json.loads(ST.read_text()) if ST.exists() else {{}}
+def put(**kw):
+    s = st(); s.update(kw); ST.write_text(json.dumps(s))
+def log(x):
+    with open(LOG, "a", encoding="utf-8") as f: f.write(x + "\\n")
+"""
+(fake / "bin" / "adb").write_text("#!" + sys.executable + "\n" + COMMON + """
+a = sys.argv[1:]
+log("adb " + " ".join(a))
+if a[:1] == ["-s"]:
+    a = a[2:]
+s = st()
+if a[:1] == ["devices"]:
+    print("List of devices attached")
+    if s.get("mode") == "adb":
+        print("R1TEST\\t" + ("unauthorized" if s.get("unauth") else "device"))
+    sys.exit(0)
+if s.get("mode") != "adb":
+    print("error: no devices/emulators found"); sys.exit(1)
+if a[:1] == ["root"]:
+    put(root=True); print("restarting adbd as root"); sys.exit(0)
+if a[:1] == ["install"]:
+    print("Performing Streamed Install\\nSuccess"); sys.exit(0)
+if a[:2] == ["reboot", "-p"]:
+    put(mode="aus"); sys.exit(0)
+if a[:1] == ["shell"]:
+    c = a[1]
+    if "sys.boot_completed" in c: print("1")
+    elif c.strip() == "id -u": print("0" if s.get("root") else "2000")
+    elif c.startswith("stat -c %u"): print("10123")
+    elif "shared_prefs" in c: print("OK")
+    elif "ro.product.device" in c: print("gsi_r1\\nrabbit/gsi_r1/r1:13")
+    sys.exit(0)
+""", encoding="utf-8")
+(fake / "bin" / "fastboot").write_text("#!" + sys.executable + "\n" + COMMON + """
+a = sys.argv[1:]
+log("fastboot " + " ".join(a))
+s = st()
+fb = s.get("mode") in ("fastboot", "fastbootd")
+if a[:1] == ["devices"]:
+    if fb: print("R1TEST\\tfastboot")
+    sys.exit(0)
+if not fb:
+    print("< waiting for any device >"); sys.exit(1)
+if a[:2] == ["getvar", "is-userspace"]:
+    print("is-userspace: " + ("yes" if s["mode"] == "fastbootd" else "no"), file=sys.stderr); sys.exit(0)
+if a[:2] == ["getvar", "unlocked"]:
+    print("unlocked: " + ("yes" if s.get("unlocked") else "no"), file=sys.stderr); sys.exit(0)
+if a[:2] == ["flashing", "unlock"]:
+    print("FAILED (remote: 'not allowed')" if s.get("unlocked") else "OKAY", file=sys.stderr); sys.exit(1 if s.get("unlocked") else 0)
+if a[:1] == ["reboot-fastboot"]:
+    put(mode="fastbootd"); print("Rebooting into fastboot OKAY"); sys.exit(0)
+if a[:1] == ["reboot"]:
+    put(mode="adb", root=False); print("Rebooting OKAY"); sys.exit(0)
+if "flash" in a:
+    i = a.index("flash"); part = a[i + 1]
+    if part == "system" and s["mode"] != "fastbootd":
+        print("FAILED (remote: 'partition not found')", file=sys.stderr); sys.exit(1)
+    if part == "vbmeta" and s["mode"] != "fastboot":
+        print("FAILED (remote: 'not allowed in fastbootd')", file=sys.stderr); sys.exit(1)
+    for n in range(1, 4):
+        print(f"Sending sparse '{part}_a' {n}/3 (1000 KB) OKAY", file=sys.stderr); sys.stderr.flush()
+    put(**{"flashed_" + part: True}); sys.exit(0)
+print("OKAY", file=sys.stderr); sys.exit(0)
+""", encoding="utf-8")
+for f in ("adb", "fastboot"):
+    (fake / "bin" / f).chmod(0o755)
+(fake / "py" / "mtkclient" / "__init__.py").write_text("", encoding="utf-8")
+(fake / "py" / "mtkclient" / "mtk.py").write_text(COMMON + """
+import os
+a = sys.argv[1:]
+assert a[0] == "script", a
+lines = Path(a[1]).read_text(encoding="utf-8").splitlines()
+log("mtk " + " | ".join(lines))
+print("Preloader - Status: Waiting for PreLoader VCOM, please connect mobile")
+time.sleep(0.6)
+while st().get("mode") not in ("aus", "preloader"):
+    time.sleep(0.1)
+slow = float(os.environ.get("FAKE_MTK_SLOW") or 0)
+for ln in lines:
+    p = ln.split(" ")
+    if p[0] == "r":
+        parts, files = p[1].split(","), p[2].split(",")
+        skip = os.environ.get("FAKE_MTK_SKIP", "")
+        for i, (pa, fi) in enumerate(zip(parts, files)):
+            if pa == skip:
+                continue
+            Path(fi).write_bytes((pa + "-original").encode() * 4)
+            print(f"Progress: |#####| {100 * (i + 1) / len(parts):.1f}% Read")
+            sys.stdout.flush()
+            time.sleep(slow)
+    elif p[0] == "w":
+        for pa, fi in zip(p[1].split(","), p[2].split(",")):
+            assert Path(fi).read_bytes().startswith(pa.encode()), (pa, fi)
+        put(written=st().get("written", []) + p[1].split(","))
+        print("Wrote " + p[1])
+    elif ln == "da seccfg unlock":
+        put(unlocked=True); print("Successfully wrote seccfg.")
+    elif p[0] == "w" or p[0] in ("e", "es"):
+        put(erased=st().get("erased", []) + [p[1]])
+    elif ln == "reset":
+        put(mode="fastboot" if st().get("unlocked") and not st().get("written") else "aus")
+        print("Reset command was sent. Disconnect usb cable to power off.")
+""", encoding="utf-8")
+(fake / "py" / "serial" / "__init__.py").write_text("class Serial:\n    def __init__(self, *a, **k): raise OSError('kein Gerät')\n", encoding="utf-8")
+(fake / "py" / "serial" / "tools" / "__init__.py").write_text("", encoding="utf-8")
+(fake / "py" / "serial" / "tools" / "list_ports.py").write_text("def comports():\n    return []\n", encoding="utf-8")
+(fake / "py" / "usb" / "__init__.py").write_text("", encoding="utf-8")
+os.environ["PATH"] = str(fake / "bin") + os.pathsep + os.environ.get("PATH", "")
+os.environ["PYTHONPATH"] = str(fake / "py")
+sys.path.insert(0, str(fake / "py"))
+
+# --- Basis-Image, vbmeta und App über einen kleinen Webserver ---
+web = tmp / "web"
+web.mkdir()
+raw = b"\0" * 1024 + b"EXT4-TEST" * 200000
+(web / "system.img.xz").write_bytes(lzma.compress(raw, format=lzma.FORMAT_XZ))
+(web / "vbmeta.img").write_bytes(b"AVB0" + b"\0" * 4092)
+(web / "jarvis.apk").write_bytes(b"PK-apk")
+
+
+class Q(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=str(web), **k)
+
+    def log_message(self, *a):
+        pass
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Q)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+BASE = f"http://127.0.0.1:{srv.server_address[1]}"
+
+# --- HUD-Dienst laden ---
+hud = tmp / "hud"
+hud.mkdir()
+shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", hud / "hud_server.py")
+(hud / "autoupdate.flag").write_text("0", encoding="ascii")
+for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
+    os.environ.pop(k)
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["JARVIS_R1_DIR"] = str(tmp / "r1dir")
+os.chdir(hud)
+sys.path.insert(0, str(hud))
+import hud_server as h  # noqa: E402
+import urllib.request as _ur  # noqa: E402
+
+_real_req = _ur.Request
+h._urlreq.Request = lambda url, *a, **k: _real_req(url.replace("https://", "http://", 1), *a, **k)  # Test: http statt https
+sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+h.R1_BASE = {"system": {"url": BASE + "/system.img.xz", "sha256": sha((web / "system.img.xz").read_bytes()),
+                        "groesse": (web / "system.img.xz").stat().st_size, "entpackt": len(raw)},
+             "vbmeta": {"url": BASE + "/vbmeta.img", "sha256": sha((web / "vbmeta.img").read_bytes()), "groesse": 4096}}
+h.R1_APK = BASE + "/jarvis.apk"
+h._rv_wlan_pc = lambda: {"ssid": "Heimnetz", "passwort": "geheim123", "kanal": 6}
+h._r1_free_gb = lambda p: 50.0
+
+
+def wait_job(timeout=60, on_step=None):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        j = h._pc_do("r1_job", {})
+        if on_step:
+            on_step(j)
+        if j.get("fertig"):
+            return j
+        time.sleep(0.1)
+    return h._pc_do("r1_job", {})
+
+
+def flog():
+    return LOG.read_text(encoding="utf-8") if LOG.exists() else ""
+
+
+# ------------------------------------------------------------------ 1) kompletter Ablauf mit Sicherung
+c = h._pc_do("r1_check", {})
+check(c.get("mtk") and c.get("adb") and c.get("fastboot") and not c.get("hinderung"), f"r1_check: Werkzeuge da, nichts hindert: {c}")
+check(c.get("zustand") == "keins", f"ohne R1: zustand keins ({c.get('zustand')})")
+state(mode="aus")
+seen_hints = set()
+r = h._pc_do("r1_flash", {"sicherung": True, "url": "https://jarvis.example:8765", "fp": "ab" * 32, "einmal": "TOKEN123"})
+check(bool(r.get("job")), f"Auftrag gestartet: {r}")
+j = wait_job(90, lambda x: x.get("hinweis") and seen_hints.add(x["hinweis"]))
+check(j.get("ok") is True, f"Umflashen fertig: {j.get('meldung')}\n{j.get('log', '')[-1500:] if not j.get('ok') else ''}")
+check(any("ausschalten" in x for x in seen_hints), f"Hinweis zum Ausschalten/Anstecken kam: {seen_hints}")
+L = flog()
+bd = sorted((tmp / "r1dir" / "sicherung").glob("*"))
+check(len(bd) == 1 and (bd[0] / "super.img").is_file() and (bd[0] / "seccfg.img").is_file(), "Sicherung mit super + seccfg liegt da")
+info = json.loads((bd[0] / "info.json").read_text()) if bd else {}
+sums = (bd[0] / "SHA256SUMS.txt").read_text() if bd else ""
+check(info.get("ok") and info.get("teile") == len(h.R1_PARTS) and "super.img" in sums, f"info.json + Prüfsummen: {info}")
+i_backup, i_unlock = L.find("mtk r boot_para"), L.find("da seccfg unlock")
+check(0 <= i_backup < i_unlock, "erst sichern, dann entsperren (getrennte Sitzungen)")
+i_vb, i_rf, i_sys = L.find("flash vbmeta"), L.find("fastboot reboot-fastboot"), L.find("flash system")
+check(0 <= i_vb < i_rf < i_sys, "vbmeta im Bootloader, dann fastbootd, dann system")
+check("--disable-verity --disable-verification flash vbmeta" in L, "vbmeta ohne Prüfung")
+check("format:ext4 userdata" in L and "format:ext4 metadata" in L, "userdata + metadata neu angelegt")
+check((tmp / "r1dir" / "base" / "system.img").read_bytes() == raw, "Basis-Image geprüft und richtig entpackt")
+check("adb install -r -g" in L and "jarvis.apk" in L, "Jarvis-App installiert (mit Rechten)")
+check("pm enable de.devsven.jarvis/.R1Home" in L and "set-home-activity de.devsven.jarvis/.R1Home" in L, "Jarvis ist Startbildschirm")
+check("android.app.role.ASSISTANT de.devsven.jarvis" in L and "power_button_long_press 5" in L, "Seitentaste lang = Jarvis (Assistent)")
+check("cmd wifi connect-network 'Heimnetz' wpa2 'geheim123'" in L, "WLAN vom PC eingetragen")
+check("device_provisioned 1" in L and "system_locales de-DE" in L, "Einrichtungs-Assistent übersprungen, Deutsch")
+check("shared_prefs/jarvis.xml" in L and "chown -R 10123:10123" in L, "Server-Adresse in die App geschrieben (richtiger Besitzer)")
+check("--es path '/login?einmal=TOKEN123'" in L, "App startet mit Einmal-Anmeldung")
+xml = h._r1_prefs_xml("https://jarvis.example:8765", "ab" * 32)
+check('<string name="url">https://jarvis.example:8765</string>' in xml and '<string name="pin">' + "ab" * 32 in xml, "Prefs-XML wie Pin.java")
+check("Sicherung liegt" in (j.get("meldung") or ""), f"Meldung nennt den Ort der Sicherung: {j.get('meldung')}")
+check(state().get("unlocked") and state().get("flashed_system"), "R1 entsperrt und system geschrieben")
+
+# ------------------------------------------------------------------ 2) Sicherheit
+LOG.unlink()
+STATE.unlink()
+state(mode="aus")
+os.environ["FAKE_MTK_SKIP"] = "super"
+x = h._pc_do("r1_flash", {"sicherung": True, "url": "https://x"})
+check(bool(x.get("job")), f"zweiter Auftrag startet: {x}")
+j = wait_job(60)
+os.environ.pop("FAKE_MTK_SKIP")
+check(j.get("ok") is False and "unvollständig" in j.get("meldung", "") and "NICHTS" in j.get("meldung", ""), f"unvollständige Sicherung: {j.get('meldung')}")
+check("da seccfg unlock" not in flog() and not state().get("unlocked"), "nach kaputter Sicherung wird NICHT entsperrt")
+
+LOG.unlink()
+STATE.unlink()
+state(mode="aus")
+os.environ["FAKE_MTK_SLOW"] = "0.3"
+h._pc_do("r1_flash", {"sicherung": True, "url": "https://x"})
+t0 = time.time()
+while "Sicherung" not in (h._pc_do("r1_job", {}).get("schritt") or "") and time.time() - t0 < 30:
+    time.sleep(0.1)
+time.sleep(0.5)
+x = h._pc_do("r1_cancel", {})
+j = wait_job(30)
+os.environ.pop("FAKE_MTK_SLOW")
+check("abgebrochen" in (x.get("meldung") or "").lower() or x.get("meldung") == "Wird abgebrochen …", f"Abbrechen angenommen: {x}")
+check(j.get("ok") is False and "Abgebrochen" in j.get("meldung", "") and not state().get("unlocked"), f"Abbruch in der Sicherung: {j.get('meldung')}")
+h._r1_pc["job"] = {"fertig": False, "abbrechbar": False, "titel": "x"}
+check("nicht mehr abbrechen" in (h._pc_do("r1_cancel", {}).get("fehler") or ""), "während des Schreibens kein Abbrechen")
+h._r1_pc["job"] = None
+
+old = dict(h.R1_BASE["system"])
+h.R1_BASE["system"]["sha256"] = "0" * 64
+shutil.rmtree(tmp / "r1dir" / "base")
+LOG.unlink(missing_ok=True)
+h._pc_do("r1_flash", {"sicherung": False})
+j = wait_job(30)
+h.R1_BASE["system"] = old
+check(j.get("ok") is False and "Prüfsumme" in j.get("meldung", "") and "mtk" not in flog(), f"falsches Basis-Image wird nicht benutzt: {j.get('meldung')}")
+
+# ------------------------------------------------------------------ 3) Wiederherstellen
+LOG.unlink(missing_ok=True)
+STATE.unlink()
+state(mode="adb", unlocked=True)
+name = bd[0].name
+h._pc_do("r1_restore", {"sicherung": name})
+j = wait_job(60)
+L = flog()
+check(j.get("ok") is True, f"Wiederherstellen fertig: {j.get('meldung')}")
+check("adb reboot -p" in L, "R1 in Jarvis wird zum Wiederherstellen ausgeschaltet")
+ml = [x for x in L.splitlines() if x.startswith("mtk ")]
+cmds = ml[-1][4:].split(" | ") if ml else []
+check(cmds and cmds[0].startswith("w boot_a,") and "super" in cmds[0] and cmds[-2] == "w seccfg seccfg.img" and cmds[-1] == "reset",
+      f"Startkette + super zurück, seccfg zuletzt: {cmds}")
+check("e metadata" in cmds and "es userdata 8192" in cmds, "Daten von Jarvis werden verworfen (frischer Start)")
+check(set(state().get("written", [])) >= set(h.R1_RESTORE) | {"seccfg"}, "alle Teile geschrieben")
+(bd[0] / "boot_a.img").write_bytes(b"kaputt")
+LOG.unlink()
+h._pc_do("r1_restore", {"sicherung": name})
+j = wait_job(30)
+check(j.get("ok") is False and "beschädigt" in j.get("meldung", "") and "mtk" not in flog(), f"kaputte Sicherung wird nicht geschrieben: {j.get('meldung')}")
+check("Name fehlt" in (wait_job(5) and h._pc_do("r1_restore", {"sicherung": "../x"}) and wait_job(10).get("meldung", "")), "Pfad in Namen abgelehnt")
+
+
+# ------------------------------------------------------------------ 4) Server
+async def server():
+    h._db_init()
+    h._p3_init()
+    now = time.time()
+    h._devices.clear()
+    h._devices.update({"pc-win": {"seen": now, "mode": "pc", "name": "Surface", "art": ""},
+                       "knoten-a1b2c3d4e5f6": {"seen": now, "mode": "pc", "name": "Keller-Pi", "art": "knoten"},
+                       "handy1": {"seen": now, "mode": "app", "name": "Handy"}})
+    calls = []
+
+    async def fake_pc_call(dev, action, args, timeout=25.0, target=""):
+        calls.append((target, action, dict(args)))
+        if action == "r1_check":
+            if target == "pc-win":
+                return {"os": "windows", "arch": "arm64", "hinderung": "ARM-Prozessor", "zustand": "keins", "sicherungen": []}
+            return {"os": "linux", "arch": "arm64", "knoten": True, "zustand": "preloader", "frei_gb": 20, "hinderung": "",
+                    "sicherungen": [{"name": "2026-12-14_1100", "ok": True, "gb": 9.6}]}
+        if action in ("r1_flash", "r1_restore", "r1_einrichten"):
+            return {"job": "j1", "meldung": "läuft"}
+        if action == "r1_job":
+            return {"prozent": 100, "fertig": True, "ok": True, "meldung": "Fertig", "schritt": "Mit deinem Jarvis verbinden"}
+        return {}
+    h.pc_call = fake_pc_call
+    z = await h.r1_suchen("handy1")
+    check(len(z["ziele"]) == 2, f"PC und Knoten gefragt: {[x['name'] for x in z['ziele']]}")
+    check(h._r1_pick(z["ziele"])["id"] == "knoten-a1b2c3d4e5f6", "R1 steckt am Knoten -> Knoten wird genommen")
+    try:
+        h._r1_pick([x for x in z["ziele"] if x["id"] == "pc-win"])
+        check(False, "ARM-Windows abgelehnt")
+    except RuntimeError as exc:
+        check("ARM" in str(exc), f"ARM-Windows abgelehnt: {exc}")
+    h.PREFS_UPSTREAM = ""
+    h._kv_set("r1_url", "https://jarvis.example:8765")
+    r = await h.TOOLS["r1_umflashen"]["fn"]({"sicherung": "ja"}, {"dev": "handy1"})
+    fl = [c for c in calls if c[1] == "r1_flash"]
+    check(fl and fl[0][0] == "knoten-a1b2c3d4e5f6" and fl[0][2]["sicherung"] is True and fl[0][2]["url"] == "https://jarvis.example:8765",
+          f"Umflashen über den Knoten mit Sicherung: {fl}")
+    check("Keller-Pi" in r.get("meldung", "") and r.get("_client", {}).get("r1"), f"Antwort + Fenster: {r.get('meldung')}")
+    tok = fl[0][2]["einmal"]
+    check(h.r1_once_use(tok) and not h.r1_once_use(tok), "Einmal-Anmeldung gilt genau einmal")
+    check(not h.r1_once_use("falsch"), "falsches Einmal-Token gilt nicht")
+    for _ in range(30):
+        await asyncio.sleep(0.2)
+        if (h._r1_srv.get("job") or {}).get("fertig"):
+            break
+    await asyncio.sleep(3.5)
+    g = (h._kv_get("r1_geraete", {}) or {}).get("r1") or {}
+    check(g.get("jarvis") is True and g.get("ueber") == "Keller-Pi", f"R1 als Jarvis-Gerät gemerkt: {g}")
+    facts = h._q("SELECT text FROM facts WHERE ref='r1:zustand'")
+    check(bool(facts) and "Jarvis" in str(facts[0]), f"steht im Gehirn: {facts[:1]}")
+    check(h.TOOLS["r1_umflashen"]["risk"] == "kritisch" and "gelöscht" in h.TOOLS["r1_umflashen"]["ask"]({"sicherung": "nein"})
+          and "OHNE Sicherung" in h.TOOLS["r1_umflashen"]["ask"]({"sicherung": "nein"}), "Umflashen fragt nach, mit Warnung")
+    check(h.TOOLS["r1_wiederherstellen"]["risk"] == "kritisch", "Wiederherstellen fragt nach")
+    calls.clear()
+    h._r1_srv["job"]["fertig"] = True
+    await h.TOOLS["r1_wiederherstellen"]["fn"]({}, {"dev": "handy1"})
+    rs = [c for c in calls if c[1] == "r1_restore"]
+    check(rs and rs[0][2]["sicherung"] == "2026-12-14_1100", f"Wiederherstellen nimmt die neueste Sicherung: {rs}")
+    check("r1" in h._CLIENT_KEYS, "Fenster per Sprache öffnen (_client r1)")
+
+    from fastapi.testclient import TestClient
+    h.PASSWORD = "testpasswort-123"
+    with TestClient(h.app) as cl:
+        t = h.r1_once_new()
+        x = cl.get(f"/login?einmal={t}", follow_redirects=False)
+        check(x.status_code == 303 and "jarvis_session" in x.headers.get("set-cookie", ""), f"/login?einmal=… meldet an: {x.status_code}")
+        cl.cookies.clear()
+        x = cl.get(f"/login?einmal={t}", follow_redirects=False)
+        check(x.status_code == 200 and "jarvis_session" not in x.headers.get("set-cookie", ""), "zweites Mal: nur Anmeldeseite")
+
+
+asyncio.run(server())
+srv.shutdown()
+shutil.rmtree(tmp, ignore_errors=True)
+print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
+sys.exit(1 if fehler else 0)

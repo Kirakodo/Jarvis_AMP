@@ -14,6 +14,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 | PC (Windows/Linux) | HUD mit Spracherkennung, Mikrofon, Lautsprecher, PC-Steuerung |
 | Handy / Uhr | Android-App mit Widgets und schwebendem Kreis, Wear-OS-App |
 | Raspberry Pi (Knoten) | ohne Bildschirm, immer an: Brücke für USB, WLAN, Bluetooth, GPIO und Heimnetz |
+| Rabbit R1 | wird per USB vollautomatisch zum Jarvis-Gerät umgeflasht ([Anleitung](docs/ANLEITUNG.md#rabbit-r1-als-jarvis-gerät)) |
 
 ## Was Jarvis kann
 
