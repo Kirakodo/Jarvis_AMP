@@ -95,13 +95,15 @@ async def main():
     L = {x["id"]: x for x in d["ai_list"]}
     check(L[f"ollama:{BOLT}"]["bereit"] and "Nemotron" in L[f"ollama:{BOLT}"]["name"], f"Bolt bereit mit Namen: {L[f'ollama:{BOLT}']}")
     check(not L[f"ollama:{LIGHT}"]["bereit"] and "nicht installiert" in L[f"ollama:{LIGHT}"]["info"], "Lightning: nicht installiert")
+    check(L["lokal"]["name"].startswith("Lokaler Agent") and STD in L["lokal"]["name"] + L["lokal"]["info"], f"lokaler Agent (qwen) drin: {L['lokal']}")
+    check(h._ai_find("lokaler Agent") == "lokal", "„lokaler Agent“ -> lokal")
     check(d["ai_order"].split(",") == [x["id"] for x in d["ai_list"]], "ai_order und ai_list gleich sortiert")
 
     # Per Sprache: Nemotron ganz nach vorne
     out = await h.TOOLS["ki_reihenfolge"]["fn"]({"aktion": "setzen", "reihenfolge": "Nemotron, Claude, lokal"}, {})
     full = h._ai_order_full(h._secrets_load())
     check(full[:3] == [f"ollama:{BOLT}", "anthropic", "lokal"], f"Sprache setzt Nemotron zuerst: {full[:3]}")
-    check("Nemotron" in out["reihenfolge"][0], f"Antwort nennt Nemotron zuerst: {out['reihenfolge'][:2]}")
+    check("Nemotron" in out["reihenfolge"][0] and "Agent" in out["reihenfolge"][0], f"Antwort nennt Nemotron zuerst: {out['reihenfolge'][:2]}")
 
     # Speichern übers HUD (PUT) wie die Knöpfe
     class Req:

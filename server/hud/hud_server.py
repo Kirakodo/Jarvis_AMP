@@ -43307,7 +43307,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Aktualisiere alle
 # ---------------- KI-Reihenfolge (Einstellungen > Alle Geraete und per Sprache) ----------------
 _AI_ALIAS = {"claude": "anthropic", "anthropic": "anthropic", "gemini": "gemini", "google": "gemini", "chatgpt": "openai", "openai": "openai",
              "gpt": "openai", "openrouter": "openrouter", "eigene": "custom", "eigen": "custom", "custom": "custom", "lokal": "lokal",
-             "lokale": "lokal", "lokales": "lokal", "qwen": "lokal", "ollama": "lokal", "server": "lokal"}
+             "lokale": "lokal", "lokales": "lokal", "lokaler": "lokal", "agent": "lokal", "qwen": "lokal", "ollama": "lokal", "server": "lokal"}
 
 
 def _ai_local_title(m: str) -> str:
@@ -43324,12 +43324,13 @@ def _ai_order_names(s: dict) -> list[dict]:
     for p in _ai_order_full(s):
         m = _ai_local_model(p)
         if p == "lokal":
-            out.append({"id": p, "name": f"{_ai_local_title(m)} (lokal, aktiv)", "bereit": bool(_local_agent_conf()) or bool(LOCAL_MODEL),
-                        "lokal": True, "info": "Aktives Sprachmodell auf dem Server"})
+            out.append({"id": p, "name": f"Lokaler Agent: {_ai_local_title(m)} (aktiv)", "bereit": bool(_local_agent_conf()) or bool(LOCAL_MODEL),
+                        "lokal": True, "info": f"{m} · läuft auf dem Server, mit Werkzeugen"
+                        + ("" if _local_agent_conf() or IS_PC else " (Werkzeuge aus: nur Antworten)")})
         elif m:
             inst = m in _ollama_inst["names"]
-            out.append({"id": p, "name": f"{_ai_local_title(m)} (lokal)", "bereit": inst, "lokal": True,
-                        "info": m + ("" if inst else " · nicht installiert (Einstellungen → KI-Modell)")})
+            out.append({"id": p, "name": f"Lokaler Agent: {_ai_local_title(m)}", "bereit": inst, "lokal": True,
+                        "info": m + (" · läuft auf dem Server, mit Werkzeugen" if inst else " · nicht installiert (Einstellungen → KI-Modell)")})
         else:
             out.append({"id": p, "name": _PROV_NAMES.get(p, AI_PRESETS[p]["name"]), "bereit": p in ext, "lokal": False, "info": ""})
         out[-1]["aus"] = p in off
