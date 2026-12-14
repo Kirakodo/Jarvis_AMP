@@ -57,6 +57,10 @@ jobs:
         run: python tests/cyber_test.py
       - name: Cyber-Protokoll Netz (Radar, Sperren, Decoy, Signale, Bedrohungs-Feed, Datenleck)
         run: python tests/cyber_netz_test.py
+      - name: Cyber-Protokoll Lage (Krypto, Biosignal, Acumen, Zwilling, Tresor, Einsatz-Briefing)
+        run: |
+          python -m pip install cryptography
+          python tests/cyber_lage_test.py
       - name: Meeting-Modus (Themen, Info-Karten)
         run: python tests/meeting_test.py
       - name: WLAN-Sensor (RuView)
