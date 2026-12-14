@@ -17500,16 +17500,44 @@ const ESPDEV = (() => {
   }
 
   /* ---------- ThinkKira-Werkzeuge (Konfigurator, Loader, Designer, Karte) ---------- */
+  const WEG = x => x.verbindung === "usb" ? (String(x.port || "").startsWith("knoten-") ? "USB am Jarvis-Knoten" : "USB am PC") : x.verbindung === "ble" ? "Bluetooth am PC" : "WLAN (über PC oder Handy)";
   function renderTool(B, x, page, model) {
     model = model || (x && x.modell) || S.toolModel || "m5";
-    const url = `/j/tk/${model}/${page}`;
+    if (x && page === "loader") return renderLoader(B, x);
+    const url = `/j/tk/${model}/${page}` + (x ? `?geraet=${encodeURIComponent(x.id)}` : "");
     const app = !!window.JarvisApp;
     B.innerHTML = `<div class="am-row"><span class="hint">${E(((S.d.modelle || {})[model] || {}).name || "ThinkKira")} · ${E(TOOLPAGES[page] || page)} – direkt aus dem neuesten GitHub-Release.
-        ${!canSerial() ? " USB geht hier nicht (Chrome/Edge am PC)." : ""}${!canBle() ? " Bluetooth geht hier nicht." : ""}</span><span class="am-sp"></span>
+        ${x ? ` Verbindet sich von selbst über Jarvis (${E(WEG(x))}), kein eigenes Verbinden nötig.` : `${!canSerial() ? " USB geht hier nicht (Chrome/Edge am PC)." : ""}${!canBle() ? " Bluetooth geht hier nicht." : ""}`}</span><span class="am-sp"></span>
         <button class="small-btn" data-act="esp-tk-ext" data-u="${E(url)}">↗ ${app ? "Im Browser öffnen" : "Eigenes Fenster"}</button></div>
       <iframe class="esp-frame" src="${E(url)}" allow="serial; bluetooth; usb; clipboard-write" title="ThinkKira ${E(page)}"></iframe>`;
   }
 
+  /* ---------- Loader direkt in Jarvis (über die Verbindung, die Jarvis schon hat) ---------- */
+  function renderLoader(B, x) {
+    const usb = x.verbindung === "usb", gat = x.modell === "gat";
+    const how = usb ? (gat ? "Jarvis kopiert die UF2-Datei aufs Update-Laufwerk des GAT (am PC/Knoten)." : "Jarvis spielt die Firmware mit esptool über USB auf (am PC oder Knoten).")
+      : x.verbindung === "ble" ? "Über Bluetooth lässt sich keine Firmware aufspielen. Gerät per USB anstecken (Fenster Geräte → USB-Geräte am PC) oder per WLAN verbinden."
+        : "Das Gerät holt sich die neueste Version selbst über WLAN aus GitHub (Befehl „upd“) und startet neu. Sehr alte Firmware: einmal per USB.";
+    B.innerHTML = `${pcHint()}<div class="am-card"><h4>Loader · Firmware aufspielen</h4>
+      <div class="am-grid"><div>Installiert<b>${E(x.version || "?")}</b></div><div>Neueste<b class="${x.update ? "mid" : ""}">${E(x.neueste || "?")}</b></div><div>Weg<b>${E(WEG(x))}</b><small>${E(x.port || x.adresse || "")}</small></div></div>
+      <div class="hint" style="margin:8px 0">${E(how)} Kein eigenes Verbinden nötig.</div>
+      <div class="am-btns"><button class="small-btn go" data-act="esp-update">⬇ Installieren / Aktualisieren</button>
+        ${usb && !gat ? '<label><input type="checkbox" id="esp-erase"> Gerät vorher komplett löschen (alle Einstellungen weg)</label>' : ""}
+        <button class="small-btn" data-act="esp-ld-read">ⓘ Gerät auslesen</button>
+        ${usb && !gat ? '<button class="small-btn" data-act="esp-ld-backup">💾 Backup erstellen</button>' : ""}</div>
+      ${!usb ? '<div class="hint" style="margin-top:6px">Backup (komplettes Abbild mit allen Einstellungen) geht per USB: Gerät am PC oder Jarvis-Knoten anstecken und als USB-Gerät eintragen.</div>' : ""}
+      <div id="esp-ld-out"></div></div>
+      ${usb && !gat ? '<div class="am-card"><h4>Backups</h4><div id="esp-ld-bk"><span class="hint">Lade…</span></div></div>' : ""}
+      ${jobCard()}`;
+    if (usb && !gat) loadBackups(x);
+  }
+  async function loadBackups(x) {
+    const j = await post({ aktion: "backups", id: x.id }), box = $("#esp-ld-bk"); if (!box) return;
+    if (j.fehler) { box.innerHTML = `<div class="bad">${E(j.fehler)}</div>${fixBtns(j.fehler)}`; return; }
+    const fs = j.dateien || [];
+    box.innerHTML = (fs.length ? fs.map(f => `<div class="am-it"><div class="nm"><b>${E(f.name)}</b><small>${Math.round(f.groesse / 1024)} KB · ${new Date(f.t * 1000).toLocaleString("de-DE")}</small></div><button class="small-btn warn" data-act="esp-ld-restore" data-f="${E(f.name)}">Zurückspielen</button></div>`).join("")
+      : '<span class="hint">Noch kein Backup.</span>') + `<div class="hint" style="margin-top:6px">Gespeichert ${E(j.ordner ? "in " + j.ordner : "am PC")}.</div>`;
+  }
   /* ---------- Gerät hinzufügen ---------- */
   function renderNew(B) {
     const ms = Object.entries((S.d && S.d.modelle) || {});
@@ -17623,6 +17651,27 @@ const ESPDEV = (() => {
       }
       if (!(await jConfirm(`Firmware von ${x.name} jetzt updaten${body.loeschen ? " und vorher ALLES löschen" : ""}? Das Gerät startet dabei neu.`, { title: "Update", ok: "Updaten", danger: body.loeschen }))) return;
       const j = await post(body); if (!res(j)) return;
+      if (j.job) { S.job = { job: j.job, name: x.name, prozent: 0, fertig: false }; show(S.tab); }
+      return;
+    }
+    if (a === "esp-ld-read") {
+      const o = $("#esp-ld-out"); o.innerHTML = '<span class="hint">Lese Gerät …</span>';
+      const j = x.verbindung === "usb" ? await post({ aktion: "usb_info", port: x.port }) : await post({ aktion: "status", id: x.id });
+      if (j.fehler) { o.innerHTML = `<div class="bad">${E(j.fehler)}</div>${fixBtns(j.fehler)}`; return; }
+      if (x.verbindung === "usb") { o.innerHTML = `<div class="am-grid" style="margin-top:8px"><div>Chip<b>${E(j.chip || "?")}</b></div><div>Speicher<b>${E(j.flash || "?")}</b></div><div>MAC<b>${E(j.mac || "?")}</b></div></div>`; return; }
+      const st = j.status || {}; await load(); const y = cur() || x;
+      o.innerHTML = `<div class="am-grid" style="margin-top:8px"><div>Zustand<b class="${st.online ? "ok" : "bad"}">${st.online ? "erreichbar" : "nicht erreichbar"}</b></div><div>Firmware<b>${E(y.version || "?")}</b></div><div>Modell<b>${E(((S.d.modelle || {})[y.modell] || {}).name || y.typ_name || "?")}</b></div>${st.akku != null ? `<div>Akku<b>${E(st.akku)} %</b></div>` : ""}</div>${j.meldung ? `<div class="hint">${E(j.meldung)}</div>` : ""}`;
+      return;
+    }
+    if (a === "esp-ld-backup") {
+      if (!(await jConfirm(`Komplettes Backup von ${x.name} lesen? Das dauert einige Minuten, das Gerät startet danach neu.`, { title: "Backup", ok: "Backup erstellen" }))) return;
+      const j = await post({ aktion: "backup", id: x.id }); if (!res(j)) return;
+      if (j.job) { S.job = { job: j.job, name: x.name, prozent: 0, fertig: false }; show(S.tab); }
+      return;
+    }
+    if (a === "esp-ld-restore") {
+      if (!(await jConfirm(`Backup „${b.dataset.f}“ auf ${x.name} zurückspielen? Der jetzige Stand (Firmware und Einstellungen) wird überschrieben.`, { title: "Backup zurückspielen", ok: "Zurückspielen", danger: true }))) return;
+      const j = await post({ aktion: "zurueckspielen", id: x.id, backup: b.dataset.f }); if (!res(j)) return;
       if (j.job) { S.job = { job: j.job, name: x.name, prozent: 0, fertig: false }; show(S.tab); }
       return;
     }

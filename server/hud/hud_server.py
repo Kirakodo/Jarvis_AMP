@@ -40591,27 +40591,203 @@ _TK_PAGE = """<!doctype html><html lang="de" data-bs-theme="dark"><head><meta ch
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
 {css}<style>body{{background:#0b1220;padding:12px}} .jv-note{{font:13px system-ui;color:#9fb3c8;margin:0 0 10px}}
-.jv-note b{{color:#e6f1ff}} .jv-warn{{color:#ffcf70}}</style></head><body>
+.jv-note b{{color:#e6f1ff}} .jv-warn{{color:#ffcf70}} .jv-ok{{color:#7ee2a8}}</style></head><body>
 <p class="jv-note"><b>{title}</b> · ThinkKira {ver} aus GitHub ({repo}) <span id="jv-env"></span></p>
 <div id="{root}" data-firmware="{fw}"></div>
 <script>window.TK_FIRMWARE_PHP={fw_js};
 (function(){{var n=[];if(!("serial" in navigator))n.push("USB geht hier nicht (Chrome oder Edge am PC nötig)");
 if(!("bluetooth" in navigator))n.push("Bluetooth geht hier nicht (Chrome/Edge, am Handy Chrome)");
 if(n.length)document.getElementById("jv-env").innerHTML='<br><span class="jv-warn">'+n.join(" · ")+'. Per WLAN verbinden geht trotzdem.</span>';}})();</script>
-<script type="module" src="{fw}?asset={js}.js"></script></body></html>"""
+{link}<script type="module" src="{fw}?asset={js}.js"></script></body></html>"""
+
+# Virtueller USB-Anschluss: die Werkzeuge glauben, per USB verbunden zu sein; die Daten laufen über Jarvis
+_TK_LINK_JS = r"""<script>(function(){
+var GID=__GID__, NAME=__NAME__, B="/j/tk/link/"+encodeURIComponent(GID), env=document.getElementById("jv-env");
+var sleep=function(ms){return new Promise(function(r){setTimeout(r,ms)})};
+function note(t,bad){env.innerHTML='<br><span class="'+(bad?"jv-warn":"jv-ok")+'">'+t+'</span>'+(bad?' <button type="button" class="btn btn-sm btn-outline-warning ms-2" id="jv-retry">Nochmal verbinden</button>':"");
+  var b=document.getElementById("jv-retry"); if(b) b.onclick=function(){auto=0;press();};}
+function JPort(){this.readable=null;this.writable=null;this.on=false;}
+JPort.prototype.getInfo=function(){return {usbVendorId:0x303a,usbProductId:0x1001};};
+JPort.prototype.open=async function(){
+  var r=await fetch(B+"/auf",{method:"POST"}), j=await r.json();
+  if(!j.ok){note("Verbindung über Jarvis ging nicht: "+(j.fehler||r.status),1);throw new Error(j.fehler||"Verbindung über Jarvis ging nicht");}
+  note("Verbunden über Jarvis ("+j.weg+")"+(NAME?" · "+NAME:"")+". Kein eigenes Verbinden nötig.");
+  var me=this; me.on=true;
+  this.readable=new ReadableStream({pull:async function(c){
+    while(me.on){var rr;try{rr=await fetch(B+"/lesen",{cache:"no-store"});}catch(e){await sleep(800);continue;}
+      if(rr.status===410){var t=await rr.text();me.on=false;note("Verbindung über Jarvis beendet: "+t,1);try{c.close();}catch(e){}return;}
+      var f=rr.headers.get("X-Jarvis-Fehler"); if(f) note("Gerät antwortet gerade nicht: "+decodeURIComponent(f)+" (Jarvis versucht es weiter)",1);
+      var b=new Uint8Array(await rr.arrayBuffer()); if(b.length){c.enqueue(b);return;}}
+    try{c.close();}catch(e){}},cancel:function(){me.on=false;}});
+  this.writable=new WritableStream({write:async function(ch){await fetch(B+"/senden",{method:"POST",body:ch,headers:{"Content-Type":"application/octet-stream"}});}});
+};
+JPort.prototype.close=async function(){this.on=false;this.readable=null;this.writable=null;fetch(B+"/zu",{method:"POST"}).catch(function(){});};
+JPort.prototype.setSignals=async function(){};JPort.prototype.getSignals=async function(){return {};};
+JPort.prototype.forget=async function(){};JPort.prototype.addEventListener=function(){};JPort.prototype.removeEventListener=function(){};
+var port=new JPort();
+var ser={requestPort:async function(){return port;},getPorts:async function(){return [port];},addEventListener:function(){},removeEventListener:function(){}};
+try{Object.defineProperty(navigator,"serial",{value:ser,configurable:true});}catch(e){navigator.serial=ser;}
+window.addEventListener("pagehide",function(){if(port.on)navigator.sendBeacon(B+"/zu");});
+note("Verbinde über Jarvis …");
+// Geräte-Leiste: USB heißt „Über Jarvis“, Bluetooth/WLAN-Eingabe weg; beim ersten Mal von selbst verbinden
+var auto=0;
+function press(){var bt=[].slice.call(document.querySelectorAll("button")).filter(function(b){return b.dataset.jv==="1";})[0]; if(bt){auto=1;bt.click();}}
+function tidy(){
+  [].slice.call(document.querySelectorAll("button")).forEach(function(b){var t=(b.textContent||"").trim();
+    if(t==="USB"&&b.dataset.jv!=="1"){b.dataset.jv="1";b.innerHTML='<i class="fas fa-link me-1"></i>Über Jarvis verbinden';}
+    else if(t==="Bluetooth"||t==="WLAN") (b.closest(".input-group")||b).style.display="none";});
+  [].slice.call(document.querySelectorAll(".badge")).forEach(function(s){if(/per USB|\(USB\)/.test(s.textContent))s.textContent=s.textContent.replace("per USB","über Jarvis").replace("(USB)","(über Jarvis)");});
+  [].slice.call(document.querySelectorAll(".form-text, .alert")).forEach(function(s){if(/Chrome oder Edge|USB-Kabel, Bluetooth oder WLAN/.test(s.textContent))s.style.display="none";});
+  if(!auto) press();
+}
+new MutationObserver(tidy).observe(document.documentElement,{childList:true,subtree:true});
+})();</script>"""
 
 
 @app.get("/j/tk/{model}/{page}")
-async def tk_page(model: str, page: str):
+async def tk_page(model: str, page: str, geraet: str = ""):
     m = TK_MODELS.get(model)
     if not m or page not in m["pages"]:
         return Response("Diese Seite gibt es für dieses Modell nicht.", status_code=404)
     root, js, css = m["pages"][page]
     fw = f"/j/tk/{model}/fw"
     tag = await tk_latest_tag(model)
+    link = ""
+    if geraet and page != "loader":  # aus dem Fenster Geräte (Loader braucht echtes USB für esptool, macht Jarvis selbst): über die Verbindung, die Jarvis zum Gerät schon hat
+        x = next((y for y in _esp_list() if y["id"] == geraet), None)
+        if x:
+            link = _TK_LINK_JS.replace("__GID__", _json.dumps(x["id"])).replace("__NAME__", _json.dumps(x.get("name", "")).replace("<", "\\u003c"))
     html = _TK_PAGE.format(title=f"{m['name']} · {TK_PAGE_NAMES.get(page, page)}", ver=_html_esc(tag or "(neueste)"), repo=m["repo"], root=root,
-                           fw=fw, fw_js=_json.dumps(fw), js=js, css=f'<link rel="stylesheet" href="{fw}?asset={js}.css">' if css else "")
+                           fw=fw, fw_js=_json.dumps(fw), js=js, css=f'<link rel="stylesheet" href="{fw}?asset={js}.css">' if css else "", link=link)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+# ---------- Jarvis-Verbindung für die ThinkKira-Werkzeuge ----------
+# Konfigurator, Designer und Karte bekommen im Fenster Geräte einen virtuellen USB-Anschluss (navigator.serial).
+# Die Seite schickt Meshtastic-Stream-Rahmen (0x94 0xC3 Länge Daten) an /j/tk/link/<gerät>; der Server reicht sie über
+# die Brücke weiter, die das Gerät schon hat (PC: WLAN/USB/Bluetooth, Knoten: USB, Handy: WLAN/Hotspot). Kein neues Verbinden.
+_tk_links: dict[str, dict] = {}
+
+
+def _tk_link_weg(x: dict) -> str:
+    v = x.get("verbindung", "wlan")
+    if v == "usb":
+        return "USB am Jarvis-Knoten" if str(x.get("port") or "").startswith("knoten-") else "USB am PC"
+    if v == "ble":
+        return "Bluetooth am PC"
+    return "WLAN über das Handy" if _esp_phone_for(str(x.get("adresse") or "")) else "WLAN über den PC"
+
+
+def _tk_frames(buf: bytearray) -> list[bytes]:
+    """Vollständige Rahmen aus dem Datenstrom der Seite schneiden (Rest bleibt im Puffer)."""
+    out = []
+    while buf:
+        i = buf.find(b"\x94\xc3")
+        if i < 0:
+            del buf[:len(buf) - (1 if buf[-1:] == b"\x94" else 0)]
+            break
+        if i:
+            del buf[:i]
+        if len(buf) < 4:
+            break
+        n = (buf[2] << 8) | buf[3]
+        if n > 512:
+            del buf[:2]
+            continue
+        if len(buf) < 4 + n:
+            break
+        out.append(bytes(buf[4:4 + n]))
+        del buf[:4 + n]
+    return out
+
+
+async def _tk_link_pump(sess: dict) -> None:
+    fails = 0
+    try:
+        while not sess["zu"] and time.time() - sess["t"] < 40:
+            pend, sess["pend"] = sess["pend"], []
+            try:
+                r = await _esp_pc("hud", "tk_raw", {**_tk_args(sess["x"]), "senden_b64": [base64.b64encode(b).decode() for b in pend],
+                                                    "warten_ms": 300 if pend else 1200}, 40)
+                fails, sess["fehler"] = 0, ""
+            except Exception as exc:  # noqa: BLE001
+                sess["pend"] = pend + sess["pend"]
+                fails += 1
+                sess["fehler"] = str(exc)[:300]
+                sess["ev"].set()
+                if fails >= 5:
+                    break
+                await asyncio.sleep(2)
+                continue
+            fr = [base64.b64decode(f) for f in r.get("frames_b64") or []]
+            for b in fr:
+                sess["out"] += bytes([0x94, 0xC3, len(b) >> 8, len(b) & 0xFF]) + b
+            if fr:
+                sess["ev"].set()
+            elif not sess["pend"]:
+                try:
+                    await asyncio.wait_for(sess["wake"].wait(), 0.2)
+                except asyncio.TimeoutError:
+                    pass
+            sess["wake"].clear()
+    finally:
+        sess["zu"] = True
+        sess["ev"].set()
+        if sess["x"].get("verbindung") in ("usb", "ble"):
+            try:
+                await _esp_pc("hud", "tk_raw", {**_tk_args(sess["x"]), "zu": True}, 15)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+@app.post("/j/tk/link/{gid}/{op}")
+async def tk_link_post(gid: str, op: str, request: Request):
+    sess = _tk_links.get(gid)
+    if op == "auf":
+        try:
+            x = _esp_find(gid)
+        except ValueError as exc:
+            return JSONResponse({"fehler": str(exc)})
+        if sess:
+            sess["zu"] = True
+            sess["wake"].set()
+        sess = {"x": x, "pend": [], "inbuf": bytearray(), "out": bytearray(), "ev": asyncio.Event(), "wake": asyncio.Event(),
+                "t": time.time(), "zu": False, "fehler": ""}
+        _tk_links[gid] = sess
+        sess["task"] = asyncio.get_running_loop().create_task(_tk_link_pump(sess))
+        return JSONResponse({"ok": True, "weg": _tk_link_weg(x), "name": x.get("name", "")})
+    if not sess or sess["zu"]:
+        return JSONResponse({"fehler": (sess or {}).get("fehler") or "Verbindung ist zu."}, status_code=410)
+    sess["t"] = time.time()
+    if op == "senden":
+        sess["inbuf"] += (await request.body())[:65536]
+        sess["pend"] += _tk_frames(sess["inbuf"])
+        sess["wake"].set()
+        return JSONResponse({"ok": True})
+    if op == "zu":
+        sess["zu"] = True
+        sess["wake"].set()
+        return JSONResponse({"ok": True})
+    return JSONResponse({"fehler": "unbekannt"}, status_code=404)
+
+
+@app.get("/j/tk/link/{gid}/lesen")
+async def tk_link_read(gid: str):
+    sess = _tk_links.get(gid)
+    if not sess or (sess["zu"] and not sess["out"]):
+        return Response((sess or {}).get("fehler") or "Verbindung ist zu.", status_code=410, media_type="text/plain; charset=utf-8")
+    sess["t"] = time.time()
+    if not sess["out"]:
+        try:
+            await asyncio.wait_for(sess["ev"].wait(), 2.5)
+        except asyncio.TimeoutError:
+            pass
+        sess["ev"].clear()
+    data, sess["out"] = bytes(sess["out"]), bytearray()
+    hd = {"Cache-Control": "no-store"}
+    if sess["fehler"] and not data:
+        hd["X-Jarvis-Fehler"] = _urlparse_mod.quote(sess["fehler"])
+    return Response(data, media_type="application/octet-stream", headers=hd)
 
 
 def _html_esc(s: str) -> str:
@@ -40983,6 +41159,11 @@ def _esp_download(url: str) -> Path:
 
 
 def _esp_fw_file(args: dict) -> Path:
+    if args.get("backup"):
+        f = _esp_backup_dir() / _re.sub(r"[^A-Za-z0-9._-]", "_", str(args["backup"]))
+        if not f.is_file():
+            raise RuntimeError("Dieses Backup gibt es am PC nicht mehr.")
+        return f
     if args.get("datei"):
         f = _ESP_UPLOADS / _re.sub(r"[^A-Za-z0-9._-]", "_", str(args["datei"]))
         if not f.is_file():
@@ -41083,6 +41264,7 @@ def _esp_usb_info(args: dict) -> dict:
     port = str(args.get("port") or "")
     if not port:
         raise RuntimeError("USB-Anschluss fehlt")
+    _tk_raw_close(port=port)
     r = _subprocess.run(_esp_esptool_cmd() + ["--port", port, "flash_id"], capture_output=True, timeout=60,
                         creationflags=0x08000000 if os.name == "nt" else 0)
     txt = (r.stdout + r.stderr).decode("utf-8", "replace")
@@ -41173,7 +41355,184 @@ def _esp_usb_flash(args: dict) -> dict:
         return "Firmware aufgespielt, das Gerät startet neu."
     if not uf2 and not port:
         raise RuntimeError("USB-Anschluss fehlt")
+    _tk_raw_close(port=port)
     return _esp_job(f"USB-Update {args.get('name') or port}", work_uf2 if uf2 else work_esp)
+
+
+# ---------- Rohe Verbindung für die ThinkKira-Werkzeuge (Konfigurator, Designer, Karte) ----------
+# Der Server reicht ToRadio/FromRadio-Rahmen durch; am PC hält eine Sitzung USB/Bluetooth offen, WLAN geht ohne Sitzung.
+_tk_raw_s: dict[str, dict] = {}
+_tk_raw_mx = threading.Lock()
+_tk_raw_sweeper = [False]
+
+
+def _tk_raw_key(a: dict) -> str:
+    return f"{a.get('verbindung') or 'wlan'}:{a.get('port') or a.get('ble') or a.get('adresse') or ''}"
+
+
+def _tk_raw_close(port: str = "", key: str = "") -> None:
+    """Offene Werkzeug-Verbindung schließen (z. B. bevor esptool oder ein Befehl denselben Anschluss braucht)."""
+    with _tk_raw_mx:
+        ks = [k for k, v in _tk_raw_s.items() if k == key or (port and v.get("port") == port)]
+        old = [_tk_raw_s.pop(k) for k in ks]
+    for v in old:
+        try:
+            v["iface"].close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _tk_raw_sweep() -> None:
+    while True:
+        time.sleep(10)
+        with _tk_raw_mx:
+            idle = [k for k, v in _tk_raw_s.items() if time.time() - v["t"] > 45]
+        for k in idle:
+            _tk_raw_close(key=k)
+
+
+def _tk_raw_open(a: dict) -> dict:
+    _esp_pip("meshtastic", "meshtastic")
+    q, ev = _collections.deque(), threading.Event()
+    v = str(a.get("verbindung") or "")
+    if v == "usb":
+        from meshtastic.serial_interface import SerialInterface as Base  # noqa: PLC0415
+    else:
+        from meshtastic.ble_interface import BLEInterface as Base  # noqa: PLC0415
+
+    class Raw(Base):  # noProto: die Bibliothek spricht kein eigenes Protokoll, wir reichen nur Rahmen durch
+        def _handleFromRadio(self, b):
+            q.append(bytes(b))
+            ev.set()
+
+        def _disconnected(self):
+            self._jv_dead = True
+            ev.set()
+            try:
+                super()._disconnected()
+            except Exception:  # noqa: BLE001
+                pass
+    try:
+        iface = Raw(devPath=a.get("port") or None, noProto=True, noNodes=True, timeout=40) if v == "usb" else \
+            Raw(address=a.get("ble") or a.get("adresse") or None, noProto=True, noNodes=True, timeout=40)
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(("USB-Anschluss " + str(a.get("port") or "") if v == "usb" else "Bluetooth") +
+                           f" ließ sich nicht öffnen ({str(exc)[:160]}). Ist er von einem anderen Programm belegt?") from None
+    if not _tk_raw_sweeper[0]:
+        _tk_raw_sweeper[0] = True
+        threading.Thread(target=_tk_raw_sweep, daemon=True).start()
+    return {"iface": iface, "q": q, "ev": ev, "t": time.time(), "port": str(a.get("port") or "")}
+
+
+def _tk_raw(a: dict) -> dict:
+    """Rahmen ans Gerät schicken und Antworten abholen: {senden_b64: [ToRadio], warten_ms} -> {frames_b64: [FromRadio]}."""
+    v = str(a.get("verbindung") or "wlan")
+    frames = [base64.b64decode(f) for f in (a.get("senden_b64") or [])[:300]]
+    wait = max(0.0, min(5.0, float(a.get("warten_ms") or 1000) / 1000))
+    out: list[bytes] = []
+    if v == "wlan":
+        host = str(a.get("adresse") or "")
+        base = f"http://{host}/api/v1"
+        for b in frames:
+            st, _b, _h = _esp_req(base + "/toradio", "PUT", b, {"Content-Type": "application/x-protobuf"}, timeout=8)
+            if st >= 400:
+                raise RuntimeError(f"Das Gerät lehnt ab (HTTP {st})")
+        end, empty = time.time() + wait, 0
+        while len(out) < 400:
+            st, b, _h = _esp_req(base + "/fromradio?all=false", headers={"Accept": "application/x-protobuf"}, timeout=8)
+            if st == 200 and b:
+                out.append(b)
+                empty = 0
+                continue
+            empty += 1
+            if (out and empty >= 2) or time.time() >= end:
+                break
+            time.sleep(0.15)
+        return {"frames_b64": [base64.b64encode(b).decode() for b in out]}
+    key = _tk_raw_key(a)
+    if a.get("zu"):
+        _tk_raw_close(key=key)
+        return {"frames_b64": []}
+    with _tk_raw_mx:
+        sess = _tk_raw_s.get(key)
+    if sess and getattr(sess["iface"], "_jv_dead", False):
+        _tk_raw_close(key=key)
+        sess = None
+    if not sess:
+        sess = _tk_raw_open(a)
+        with _tk_raw_mx:
+            _tk_raw_s[key] = sess
+    sess["t"] = time.time()
+    from meshtastic.protobuf import mesh_pb2  # noqa: PLC0415
+    for b in frames:
+        tr = mesh_pb2.ToRadio()
+        tr.ParseFromString(b)
+        sess["iface"]._sendToRadioImpl(tr)
+    end = time.time() + wait
+    while len(out) < 400:
+        while sess["q"]:
+            out.append(sess["q"].popleft())
+        if getattr(sess["iface"], "_jv_dead", False) and not out:
+            _tk_raw_close(key=key)
+            raise RuntimeError("Verbindung zum Gerät verloren (Kabel gezogen oder Neustart?)")
+        if out:
+            if sess["ev"].wait(0.12):
+                sess["ev"].clear()
+                continue
+            break
+        rem = end - time.time()
+        if rem <= 0:
+            break
+        sess["ev"].wait(min(rem, 0.25))
+        sess["ev"].clear()
+    return {"frames_b64": [base64.b64encode(b).decode() for b in out]}
+
+
+def _esp_backup_dir() -> Path:
+    d = DATA_DIR / "tk-backups"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _esp_usb_backups(args: dict) -> dict:
+    fs = sorted(_esp_backup_dir().glob("*.bin"), key=lambda f: f.stat().st_mtime, reverse=True)[:40]
+    return {"dateien": [{"name": f.name, "groesse": f.stat().st_size, "t": f.stat().st_mtime} for f in fs], "ordner": str(_esp_backup_dir())}
+
+
+def _esp_usb_backup(args: dict) -> dict:
+    """Komplettes Abbild des Geräts (Firmware + Einstellungen) per esptool lesen, am PC/Knoten speichern."""
+    port = str(args.get("port") or "")
+    if not port:
+        raise RuntimeError("USB-Anschluss fehlt")
+    _tk_raw_close(port=port)
+    nm = _re.sub(r"[^A-Za-z0-9._-]+", "-", str(args.get("name") or "geraet")).strip("-")[:40] or "geraet"
+    f = _esp_backup_dir() / f"{nm}-{time.strftime('%Y%m%d-%H%M%S')}.bin"
+
+    def work(log):
+        info = _esp_usb_info({"port": port})
+        m = _re.match(r"(\d+)\s*MB", info.get("flash") or "")
+        size = int(m.group(1)) * 1024 * 1024 if m else 8 * 1024 * 1024
+        log(f"Chip {info.get('chip') or '?'}, Speicher {info.get('flash') or '8MB?'} – lese alles (einige Minuten) …", 5)
+        cmd = _esp_esptool_cmd() + ["--port", port, "-b", "921600", "read_flash", "0", hex(size), str(f)]
+        p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, creationflags=0x08000000 if os.name == "nt" else 0)
+        buf = b""
+        while True:
+            ch = p.stdout.read(64)
+            if not ch:
+                break
+            buf += ch
+            *lines, buf = _re.split(rb"[\r\n]", buf)
+            for ln in lines:
+                t = ln.decode("utf-8", "replace").strip()
+                mm = _re.search(r"\((\d{1,3}) ?%\)", t)
+                if mm:
+                    log(t, 5 + int(mm.group(1)) * 0.94) if int(mm.group(1)) % 10 == 0 else None
+                elif t:
+                    log(t)
+        if p.wait(timeout=60) != 0 or not f.is_file():
+            raise RuntimeError("Backup ging nicht (USB-Kabel, Anschluss belegt?). Details im Log.")
+        return f"Backup gespeichert: {f.name} ({f.stat().st_size // 1024} KB) in {f.parent}."
+    return _esp_job(f"Backup {args.get('name') or port}", work)
 
 
 # ---------- ThinkKira/Meshtastic: Befehle (Port 287) und Einstellungen per WLAN, USB oder Bluetooth ----------
@@ -41183,6 +41542,8 @@ TK_PORT = 287
 def _tk_iface(args: dict):
     mt = _esp_pip("meshtastic", "meshtastic")  # noqa: F841 - bringt pyserial/bleak/protobuf mit
     v = str(args.get("verbindung") or "wlan")
+    if v in ("usb", "ble"):
+        _tk_raw_close(port=str(args.get("port") or ""), key=_tk_raw_key(args))  # offenes Werkzeug gibt den Anschluss frei
     if v == "usb":
         from meshtastic.serial_interface import SerialInterface  # noqa: PLC0415
         return SerialInterface(devPath=args.get("port") or None, noNodes=True, timeout=40)
@@ -41441,6 +41802,12 @@ def _esp_pc_do(action: str, args: dict) -> dict:
         return dict(j) if j else {"fehler": "Kein solcher Auftrag am PC"}
     if action == "tk_cmd":
         return _tk_cmd(args)
+    if action == "tk_raw":
+        return _tk_raw(args)
+    if action == "esp_usb_backup":
+        return _esp_usb_backup(args)
+    if action == "esp_usb_backups":
+        return _esp_usb_backups(args)
     if action == "tk_cfg":
         return _tk_cfg(args)
     if action == "tk_ble_scan":
@@ -41836,6 +42203,14 @@ async def _esp_phone_do(phone: str, action: str, args: dict) -> dict:
         return out
     if action == "esp_ota":
         return await _ph_ota(phone, args)
+    if action == "tk_raw":  # Werkzeuge (Konfigurator, Designer, Karte): Rahmen über die Meshtastic-HTTP-API durchreichen
+        if str(args.get("verbindung") or "wlan") != "wlan":
+            raise ValueError("Über das Handy geht nur WLAN/Hotspot. Für USB oder Bluetooth bitte das Jarvis-HUD am PC öffnen.")
+        if args.get("zu"):
+            return {"frames_b64": []}
+        r = await _ph(phone, "lan_radio", {"base": f"http://{args.get('adresse')}/api/v1", "put_b64": list(args.get("senden_b64") or []),
+                                           "drain_s": max(1.0, float(args.get("warten_ms") or 1000) / 1000), "stop_leer": True}, 45)
+        return {"frames_b64": list(r.get("frames") or [])}
     if action == "tk_cmd":
         if str(args.get("verbindung") or "wlan") != "wlan":
             raise ValueError("Über das Handy geht nur WLAN/Hotspot. Für USB oder Bluetooth bitte das Jarvis-HUD am PC öffnen.")
@@ -41906,7 +42281,7 @@ async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> d
         if not ok:
             raise ValueError(str(rs[0]))
         return _esp_merge_scans(ok)
-    usbbt = action.startswith(("esp_usb", "tk_ble")) or (action in ("tk_cmd", "tk_cfg") and str(args.get("verbindung") or "wlan") != "wlan")
+    usbbt = action.startswith(("esp_usb", "tk_ble")) or (action in ("tk_cmd", "tk_cfg", "tk_raw") and str(args.get("verbindung") or "wlan") != "wlan")
     phone = "" if usbbt else _esp_phone_for(_esp_addr_of(args))
     if not phone and not pc and not usbbt and phones:
         phone = phones[0]
@@ -42405,6 +42780,19 @@ async def esp_post(request: Request):
             return JSONResponse({"meldung": await esp_restart(dev, x)})
         if a == "update":
             r = await esp_update(dev, x, str(d.get("url") or ""), str(d.get("datei") or ""), bool(d.get("loeschen")))
+            _esp_start_watch(dev, r, x["name"])
+            return JSONResponse(r)
+        if a in ("backup", "backups", "zurueckspielen"):  # Loader in Jarvis: Abbild per esptool (USB am PC/Knoten)
+            if x.get("verbindung") != "usb" or not x.get("port"):
+                raise ValueError("Backup geht per USB: Gerät am PC oder Jarvis-Knoten anstecken und als USB-Gerät eintragen.")
+            if a == "backups":
+                return JSONResponse(await _esp_pc(dev, "esp_usb_backups", {"port": x["port"]}, 30))
+            if a == "backup":
+                r = await _esp_pc(dev, "esp_usb_backup", {"port": x["port"], "name": x["name"]}, 60)
+            else:
+                m = TK_MODELS.get(x.get("modell") or "") or {}
+                r = await _esp_pc(dev, "esp_usb_flash", {"port": x["port"], "backup": str(d.get("backup") or ""), "adresse_flash": "0x0",
+                                                         "name": x["name"], "chip": m.get("chip", "")}, 60)
             _esp_start_watch(dev, r, x["name"])
             return JSONResponse(r)
         if a == "konfig":
