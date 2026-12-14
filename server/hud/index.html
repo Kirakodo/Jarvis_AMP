@@ -385,6 +385,33 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ai-order .ao.aus { border-style: dashed; } .ai-order .ao.aus b { opacity: .4; text-decoration: line-through; }
   .ai-order .ao .ao-sw { font-size: .75em; min-width: 3.2em; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; cursor: pointer; }
   .ai-order .ao .ao-sw.on { border-color: var(--accent, #4fd1ff); }
+  /* KI-Modell (Einstellungen → Alle Geräte) */
+  .set-sec label small { display: block; font-size: .82em; opacity: .62; margin-top: 2px; line-height: 1.35; }
+  .mdl-hero { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; margin: 8px 0 6px; background: linear-gradient(180deg, rgba(var(--acc-rgb), .07), transparent); }
+  .mdl-hero .mdl-top { display: flex; align-items: center; gap: 8px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .mdl-hero .mdl-top .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok, #34d399); box-shadow: 0 0 8px var(--ok, #34d399); }
+  .mdl-hero .mdl-top .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .mdl-hero .mdl-name { font-size: 19px; font-weight: 600; margin: 4px 0 0; }
+  .mdl-hero .mdl-id { font-family: var(--mono); font-size: 12px; opacity: .6; }
+  .mdl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .mdl-chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .mdl-chip.on { color: var(--text); border-color: var(--line-strong); } .mdl-chip.warn { color: var(--warn); border-color: var(--warn); }
+  .mdl-tests { margin-top: 10px; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .mdl-tests .ok { color: var(--ok, #34d399); } .mdl-tests .bad { color: var(--warn); }
+  .mdl-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 8px; }
+  .mdl-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+  .mdl-bar.busy i { width: 35% !important; animation: mdlBusy 1.4s ease-in-out infinite; }
+  @keyframes mdlBusy { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+  .mdl-list .mdl-it { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; }
+  .mdl-list .mdl-it.akt { border-color: var(--line-strong); background: rgba(var(--acc-rgb), .06); }
+  .mdl-list .mdl-it.nein { opacity: .55; }
+  .mdl-list .mdl-it > div { flex: 1; min-width: 0; }
+  .mdl-list .mdl-it b { font-weight: 500; display: block; }
+  .mdl-list .mdl-it small { display: block; font-size: 12px; opacity: .65; line-height: 1.4; overflow-wrap: anywhere; }
+  .mdl-list .mdl-it .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--accent); white-space: nowrap; }
+  .mdl-list .mdl-it .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .mdl-upd { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .mdl-upd > span { flex: 1; min-width: 12em; } .mdl-upd .warn { color: var(--warn); } .mdl-upd small { display: block; opacity: .6; font-size: 12px; }
   /* ---------- Handy-Modus ---------- */
   .m-mic { display: none; }
   body.mobile header { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 6px; }
@@ -2466,18 +2493,22 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
     <h3>KI-Reihenfolge</h3>
     <div id="ai-order-list" class="ai-order"></div>
-    <p class="hint">Alle KIs, auch jedes lokale Modell auf dem Server (z. B. Nemotron). Jarvis fragt sie in dieser Reihenfolge. Antwortet eine nicht, kommt die nächste. „An/Aus“ schaltet eine KI ganz ab. Grau = noch nicht eingerichtet (Schlüssel unter Verbindungen, lokale Modelle unter KI-Modell). Per Sprache: „Stell die KI-Reihenfolge auf Nemotron, Claude, Gemini“ oder „Schalte Gemini aus“.</p>
+    <p class="hint">Jarvis fragt die KIs von oben nach unten. Antwortet eine nicht, kommt die nächste. „Aus“ = wird übersprungen. Grau = noch nicht eingerichtet (Schlüssel unter Verbindungen, lokale Modelle unter KI-Modell). Per Sprache: „Stell die KI-Reihenfolge auf Nemotron, Claude, Gemini“ oder „Schalte Gemini aus“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="modell">
     <h3>KI-Modell</h3>
-    <div class="row"><label for="opt-model">Lokales Modell (Ersatz, wenn keine externe KI antwortet)</label><select id="opt-model"></select></div>
-    <p class="hint">Läuft auf dem Server, nicht auf deinen Geräten, und gilt für alle Geräte. Normalerweise antwortet die externe KI (z. B. Claude, Reihenfolge unter Verbindungen). „Server-Standard“ folgt dem Modell, mit dem der Server startet.</p>
-    <div class="row"><label for="opt-local-tools">Ohne externe KI arbeitet das lokale Modell mit Werkzeugen weiter (Home Assistant, Gedächtnis, Termine, Suche …)</label><input type="checkbox" class="switch" id="opt-local-tools"></div>
-    <div class="upd-box" id="mdl-box">Prüfe …</div>
-    <div id="mdl-acts"></div>
-    <button class="wide-btn" id="btn-mdl-check">Modell auf Updates prüfen</button>
-    <p class="hint">Vor jedem Umstellen testet Jarvis das neue Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Fällt ein Test durch, bleibt das bisherige. Einmal am Tag prüft der Server selbst und meldet Neues. Per Sprache: „Prüfe das Modell auf Updates“, „Aktualisiere das Modell“. NVIDIA Nemotron 3.5: „Richte Nemotron ein“ (läuft dann vor Claude, wenn es schnell genug ist; antwortet es nicht, übernimmt Claude), „Zurück zum Standard-Modell“.</p>
+    <p class="hint">Die lokale KI läuft auf deinem Server (nicht auf dem Handy oder PC) und gilt für alle Geräte. Sie braucht keinen Schlüssel und kein Internet.</p>
+    <div class="mdl-hero" id="mdl-hero"><div class="mdl-load">Lädt …</div></div>
+    <div class="row"><label for="opt-mdl-zuerst">Zuerst fragen<small>An: die lokale KI antwortet vor Claude &amp; Co. Aus: sie springt nur ein, wenn keine andere antwortet.</small></label><input type="checkbox" class="switch" id="opt-mdl-zuerst"></div>
+    <div class="row"><label for="opt-local-tools">Darf Werkzeuge benutzen<small>Home Assistant, Gedächtnis, Termine, Suche … Aus: sie antwortet nur mit Text.</small></label><input type="checkbox" class="switch" id="opt-local-tools"></div>
+    <h4 class="set-sub">Modell wechseln</h4>
+    <div class="mdl-list" id="mdl-list"></div>
+    <p class="hint">„Verwenden“ lädt das Modell auf den Server und testet es (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Nur wenn alles klappt, stellt Jarvis um, sonst bleibt das bisherige. Das alte Modell bleibt geladen, du kannst jederzeit zurück.</p>
+    <h4 class="set-sub">Updates</h4>
+    <div class="mdl-upd" id="mdl-upd"></div>
+    <button class="wide-btn" id="btn-mdl-check">Nach neuen Modellen suchen</button>
+    <p class="hint">Der Server sucht einmal am Tag selbst und meldet Neues. Per Sprache: „Richte Nemotron ein“, „Zurück zum Standard-Modell“, „Prüfe das Modell auf Updates“, „Frag zuerst die lokale KI“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wachwort">
@@ -4180,7 +4211,6 @@ $("#opt-kiosk").onchange = e => { settings.kiosk = e.target.checked; saveSetting
 $("#opt-geo").onchange = e => { settings.geo = e.target.checked; saveSettings(); loadWeather(); };
 $("#opt-city").onchange = e => { settings.city = e.target.value.trim(); saveSettings(); loadWeather(); };
 $("#opt-voice-name").onchange = e => { settings.voiceName = e.target.value; saveSettings(); speak("So klinge ich jetzt, Sir."); };
-$("#opt-model").onchange = e => { settings.model = e.target.value; settings.modelPicked = !!settings.model; saveSettings(); toast("Modell: " + (settings.model || "Server-Standard")); };
 
 /* ================= Uhr ================= */
 const fmtDur = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + (d ? "" : ":" + String(s % 60 | 0).padStart(2, "0")); };
@@ -4219,18 +4249,13 @@ async function checkHealth() {
 setInterval(checkHealth, 8000);
 
 let serverMain = "";
-async function loadModels() {
-  const sel = $("#opt-model");
+async function loadModels() {  // Ersatz im HUD nimmt immer das aktive Modell des Servers (Einstellungen → KI-Modell)
   try {
     const j = await (await fetch("/models")).json();
-    const list = (j.models || []).filter(m => !/(embed|bge-|minilm|rerank|whisper)/i.test(m)); // Embedding-Modelle koennen nicht chatten
-    if (!list.length) { sel.innerHTML = `<option value="${escapeHtml(settings.model || "")}">${escapeHtml(settings.model || "Server-Standard")}</option>`; return; } // Liste leer: Auswahl nicht loeschen
-    // Nicht selbst gewaehlt (alte Geraete hatten automatisch das erste Modell gespeichert) -> Server-Standard,
-    // damit ein neues Standard-Modell des Servers ueberall von selbst greift.
-    if (settings.model && (!settings.modelPicked || !list.includes(settings.model))) { settings.model = ""; settings.modelPicked = false; saveSettings(); }
-    const main = j.main || list[0]; serverMain = main;
-    sel.innerHTML = `<option value="">Server-Standard (${escapeHtml(main)})</option>` + list.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join(""); sel.value = settings.model || "";
-  } catch { sel.innerHTML = `<option>${settings.model || "–"}</option>`; }
+    const list = (j.models || []).filter(m => !/(embed|bge-|minilm|rerank|whisper)/i.test(m));
+    serverMain = j.main || list[0] || "";
+  } catch {}
+  if (settings.model) { settings.model = ""; settings.modelPicked = false; saveSettings(); }  // alte Geräte-Wahl aufheben
 }
 
 /* ================= Wetter (Open-Meteo, ohne Konto) ================= */
@@ -6011,9 +6036,9 @@ async function send(text, opts = {}) {
     bot.via = "lokal";
     if (!sys && typeof memContext !== "undefined") sys = await memContext(text);
     if (sys) msgs.unshift({ role: "system", content: sys });
-    if (!settings.model && !$("#opt-model").options.length) await loadModels();  // leer = der Jarvis-Server nimmt sein Standard-Modell
+    if (!serverMain) await loadModels();  // leer = der Jarvis-Server nimmt sein aktives Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
-      body: JSON.stringify({ model: (settings.model && !/(embed|bge-|minilm|rerank|whisper)/i.test(settings.model)) ? settings.model : (serverMain || undefined), stream: true, messages: msgs }) });
+      body: JSON.stringify({ model: serverMain || undefined, stream: true, messages: msgs }) });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300) || ("HTTP " + res.status));
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "", raw = "";
     for (;;) {
@@ -7855,7 +7880,7 @@ const AIORD = (() => {
   async function save(body, msg) {
     try { const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0; toast(msg); }
     catch { toast("Konnte nicht speichern"); }
-    load(); if (typeof CONN !== "undefined" && !$("#conn-dlg").hidden) CONN.load();
+    load(); if (typeof MDL !== "undefined") MDL.load(); if (typeof CONN !== "undefined" && !$("#conn-dlg").hidden) CONN.load();
   }
   document.addEventListener("click", async e => {
     const sw = e.target.closest("[data-ao-sw]"), b = e.target.closest("[data-ao-dir]"); if ((!b && !sw) || !d || !e.target.closest("#ai-order-list")) return;
@@ -7872,63 +7897,105 @@ const AIORD = (() => {
   setTimeout(load, 2600);
   return { load };
 })();
-/* Sprachmodell: auf Updates prüfen und aktualisieren (Server testet vor dem Umstellen) */
+/* KI-Modell (Einstellungen → Alle Geräte): aktive lokale KI, zuerst fragen, Werkzeuge, Modell wechseln, Updates.
+   Der Server testet jedes Modell vor dem Umstellen und bleibt sonst beim alten. */
 const MDL = (() => {
-  const gb = b => (b / 1e9).toFixed(1) + " GB";
-  let timer = null;
+  const gb = b => b ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : "";
+  const esc = escapeHtml, NOCHAT = /(embed|bge-|minilm|e5-|gte-|rerank|whisper|backup)/i;
+  let timer = null, last = null;
+  const nice = (n, j) => {  // "qwen3.5:4b" -> "Qwen 3.5 (4B)"
+    const a = ((j && j.alternativen) || []).find(x => x.name === n); if (a) return a.titel;
+    const m = /^(?:.*\/)?([a-z]+)[-_]?([\d.]*)([^:]*)(?::(.+))?$/i.exec(n || ""); if (!m) return n || "?";
+    const fam = m[1].charAt(0).toUpperCase() + m[1].slice(1);
+    return (fam + (m[2] ? " " + m[2] : "") + (m[3] ? " " + m[3].replace(/^[-_]/, "") : "") + (m[4] && m[4] !== "latest" ? ` (${m[4].toUpperCase()})` : "")).trim();
+  };
+  function hero(j) {
+    const r = j.reihe || {}, z = j.zuletzt, t = z && z.ok && z.modell === j.modell && z.test;
+    const chips = [];
+    if (r.aus) chips.push(`<span class="mdl-chip warn">In der KI-Reihenfolge ausgeschaltet</span>`);
+    else if (r.zuerst) chips.push(`<span class="mdl-chip on">Antwortet zuerst</span>`);
+    else if (r.rang) chips.push(`<span class="mdl-chip on">Ersatz – springt ein nach ${esc((r.vor || []).join(", "))}</span>`);
+    chips.push(j.bild_modell === j.modell ? `<span class="mdl-chip on">Versteht Bilder</span>` : `<span class="mdl-chip">Nur Text</span>`);
+    const tl = $("#opt-local-tools"); chips.push(`<span class="mdl-chip ${tl && tl.checked ? "on" : ""}">Werkzeuge ${tl && tl.checked ? "an" : "aus"}</span>`);
+    if (t && t.tempo) chips.push(`<span class="mdl-chip">${String(t.tempo).replace(".", ",")} Wörter/s</span>`);
+    if (j.ram) chips.push(`<span class="mdl-chip">Server-RAM ${gb(j.ram)}</span>`);
+    let body = "";
+    if (j.laeuft) body = `<div class="mdl-tests"><span class="bad">${esc(j.schritt || "läuft")}${j.prozent != null ? " – " + j.prozent + " %" : ""}</span></div>` +
+      `<div class="mdl-bar ${j.prozent == null ? "busy" : ""}"><i style="width:${j.prozent || 0}%"></i></div>`;
+    else if (z) body = `<div class="mdl-tests">${t ? "Letzter Test: " + t.tests.map(x => `<span class="${x.ok ? "ok" : "bad"}">${x.ok ? "✓" : "✗"} ${esc(x.test)}</span>`).join(" · ")
+      : `<span class="${z.ok ? "" : "bad"}">${esc(z.meldung || "")}</span>`}<br><span style="opacity:.7">${new Date(z.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</span></div>`;
+    $("#mdl-hero").innerHTML = `<div class="mdl-top"><span class="dot ${j.laeuft || r.aus ? "warn" : ""}"></span>${j.laeuft ? "Wird umgestellt …" : "Aktiv auf dem Server"}</div>` +
+      `<div class="mdl-name">${esc(j.titel && j.titel !== j.modell ? j.titel : nice(j.modell, j))}</div><div class="mdl-id">${esc(j.modell || "?")}${j.modell === j.standard ? " · Standard" : ""}</div>` +
+      `<div class="mdl-chips">${chips.join("")}</div>${body}`;
+    const zu = $("#opt-mdl-zuerst"); if (zu) zu.checked = !!r.zuerst;
+  }
+  function list(j) {
+    const p = j.pruefung || {}, inst = new Set(j.installiert || []), seen = new Set(), rows = [];
+    const add = (name, info, extra) => {
+      if (!name || seen.has(name) || NOCHAT.test(name)) return; seen.add(name);
+      rows.push({ name, info, ...extra, inst: inst.has(name) || name === j.modell });
+    };
+    const kurz = t => String(t || "").replace(/^NVIDIA,\s*/, "").replace(/,?\s*braucht Ollama[^,]*/i, "").replace(/,?\s*ca\.[^,]*GB[^,]*/i, "");
+    add(j.modell, j.modell === j.standard ? "Standard" : "", { akt: true });
+    add(j.standard, "Standard, klein und schnell, versteht Bilder", {});
+    for (const a of j.alternativen || []) { const c = (p.alternativen || []).find(x => x.name === a.name) || {};
+      add(a.name, kurz(a.info), { titel: a.titel, groesse: c.groesse, passt: c.passt, platz: c.platz, vorne: 1 }); }
+    for (const n of p.nachfolger || []) add(n.name, "Neuere Version in gleicher Größe", { groesse: n.groesse, passt: n.passt, platz: n.info });
+    for (const n of inst) add(n, "", {});
+    $("#mdl-list").innerHTML = rows.map(x => {
+      const nein = x.passt === false, st = x.akt ? `<span class="tag">Aktiv</span>` : nein ? "" :
+        `<button class="small-btn" data-mdl-up="${esc(x.name)}" ${x.vorne ? 'data-mdl-vorne="1"' : ""} ${j.laeuft ? "disabled" : ""}>Verwenden</button>`;
+      const sub = [x.info, x.groesse ? gb(x.groesse) : "", nein ? "passt nicht: " + (x.platz || "zu groß") : (x.inst && !x.akt ? "schon geladen" : (!x.akt && !x.inst ? "wird beim Verwenden geladen" : ""))].filter(Boolean).join(" · ");
+      return `<div class="mdl-it ${x.akt ? "akt" : ""} ${nein ? "nein" : ""}"><div><b>${esc(x.titel || nice(x.name, j))}</b><small>${esc(x.name)}${sub ? " · " + esc(sub) : ""}</small></div>${st}</div>`;
+    }).join("");
+  }
+  function upd(j) {
+    const p = j.pruefung, box = $("#mdl-upd"); let txt, btn = "";
+    if (!p) txt = "Noch nicht gesucht.";
+    else if (p.fehler) txt = `<span class="warn">${esc(p.fehler)}</span>`;
+    else if (p.update && p.update.da && p.modell === j.modell) { txt = `<span class="warn">Neue Version von ${esc(nice(j.modell, j))} (${gb(p.update.groesse)})</span>`;
+      btn = `<button class="small-btn" data-mdl-up="" ${j.laeuft ? "disabled" : ""}>Aktualisieren</button>`; }
+    else { const n = (p.nachfolger || []).filter(x => x.passt).length;
+      txt = `${esc(nice(j.modell, j))} ist aktuell.` + (n ? ` <span class="warn">${n} neueres Modell${n > 1 ? "e" : ""} oben in der Liste.</span>` : ""); }
+    box.innerHTML = `<span>${txt}${p ? `<small>Zuletzt gesucht: ${new Date(p.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</small>` : ""}</span>${btn}`;
+  }
   function show(j) {
-    const box = $("#mdl-box"), acts = $("#mdl-acts"); if (!box || !j) return;
-    const L = [`Aktiv: <b>${escapeHtml(j.modell || "?")}</b>` + (j.bild_modell === j.modell ? " (auch für Bilder)" : "")];
-    const p = j.pruefung, btns = [];
-    if (j.laeuft) L.push(`<span class="warn">${escapeHtml(j.schritt || "läuft")}${j.prozent != null ? " – " + j.prozent + " %" : ""}</span>`);
-    else if (p) {
-      if (p.fehler) L.push(`<span class="warn">${escapeHtml(p.fehler)}</span>`);
-      if (p.update) {
-        L.push(p.update.da ? `<span class="warn">Neue Version von ${escapeHtml(p.modell)} (${gb(p.update.groesse)})</span>` : `${escapeHtml(p.modell)} ist aktuell.`);
-        if (p.update.da) btns.push(`<button class="wide-btn" data-mdl-up="">${escapeHtml(p.modell)} aktualisieren</button>`);
-      }
-      for (const n of p.nachfolger || []) {
-        L.push(`<span class="${n.passt ? "warn" : ""}">Nachfolger <b>${escapeHtml(n.name)}</b>: ${escapeHtml(n.info)}</span>`);
-        if (n.passt) btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(n.name)}">Auf ${escapeHtml(n.name)} umsteigen (mit Test)</button>`);
-      }
-      if (!p.nachfolger?.length && !p.fehler) L.push("Kein neueres Modell in gleicher Größe gefunden.");
-      for (const a of p.alternativen || []) L.push(`<span class="${a.passt ? "warn" : ""}"><b>${escapeHtml(a.titel)}</b> (${escapeHtml(a.name)}): ${escapeHtml(a.platz || "")}${a.installiert ? ", schon geladen" : ""}</span>`);
-      L.push(`<span style="opacity:.7">Geprüft: ${new Date(p.t * 1000).toLocaleString("de-DE")}</span>`);
-    }
-    if (!j.laeuft) {  // Weitere Modelle (z. B. NVIDIA Nemotron 3.5): umsteigen und vor Claude stellen, immer mit Test
-      const fit = Object.fromEntries(((p && p.alternativen) || []).map(a => [a.name, a.passt]));
-      for (const a of j.alternativen || []) if (a.name !== j.modell && fit[a.name] !== false)
-        btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(a.name)}" data-mdl-vorne="1" title="${escapeHtml(a.info)}">${escapeHtml(a.titel)} einrichten (vor Claude, mit Test)</button>`);
-      if (j.standard && j.modell !== j.standard) btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(j.standard)}">Zurück zu ${escapeHtml(j.standard)}</button>`);
-    }
-    const z = j.zuletzt;
-    if (z && !j.laeuft) L.push(`<span style="opacity:.7">Zuletzt: ${escapeHtml(z.meldung || "")}</span>` +
-      (z.test ? "<br>" + z.test.tests.map(t => `${t.ok ? "✓" : "✗"} ${escapeHtml(t.test)} (${escapeHtml(String(t.info || ""))})`).join(" · ") : ""));
-    box.innerHTML = L.join("<br>"); acts.innerHTML = j.laeuft ? "" : btns.join("");
+    if (!j || !$("#mdl-hero")) return; last = j;
+    hero(j); list(j); upd(j);
     clearTimeout(timer); if (j.laeuft) timer = setTimeout(load, 3000);
   }
   async function loadLocal() {
     try { const j = await (await fetch("/j/assist", { cache: "no-store" })).json(); const c = $("#opt-local-tools"); if (c) c.checked = (j.settings || {}).local_tools !== false; } catch {}
   }
   document.addEventListener("change", async e => {
-    if (e.target.id !== "opt-local-tools") return;
-    try { const r = await jpost("/j/assist/settings", { local_tools: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "Lokales Modell nutzt Werkzeuge" : "Lokales Modell nur ohne Werkzeuge"); }
-    catch { toast("Konnte nicht speichern"); }
+    if (e.target.id === "opt-local-tools") {
+      try { const r = await jpost("/j/assist/settings", { local_tools: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "Lokale KI darf Werkzeuge benutzen" : "Lokale KI antwortet nur mit Text"); }
+      catch { toast("Konnte nicht speichern"); }
+      if (last) hero(last);
+    } else if (e.target.id === "opt-mdl-zuerst") {
+      const an = e.target.checked;
+      try { const r = await jpost("/j/model/zuerst", { an }); if (!r.ok) throw 0; show(await r.json()); toast(an ? "Lokale KI antwortet zuerst" : "Lokale KI springt nur ein");
+        if (typeof AIORD !== "undefined") AIORD.load(); }
+      catch { e.target.checked = !an; toast("Konnte nicht speichern"); }
+    }
   });
-  async function load() { loadLocal(); try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-box").textContent = "Nur mit Verbindung zum Server."; } catch {} }
+  async function load() {
+    await loadLocal();
+    try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-hero").innerHTML = `<div class="mdl-load">Nur mit Verbindung zum Server.</div>`; } catch {}
+  }
   async function check() {
-    $("#mdl-box").textContent = "Prüfe die Ollama-Bibliothek …";
+    $("#mdl-upd").innerHTML = "<span>Suche in der Ollama-Bibliothek …</span>";
     try { const r = await fetch("/j/model/check", { method: "POST" }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); show(j); }
-    catch (e) { $("#mdl-box").textContent = "Prüfung ging nicht: " + e.message; }
+    catch (e) { $("#mdl-upd").innerHTML = `<span class="warn">Suche ging nicht: ${esc(e.message)}</span>`; }
   }
   async function up(ziel, vorne) {
     try { const r = await fetch("/j/model/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ziel, vorne: !!vorne }) });
-      const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); toast("Modell: läuft im Hintergrund"); show(j); }
+      const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); toast("Modell wird geladen und getestet …"); show(j); }
     catch (e) { toast("Modell: " + e.message); }
   }
   document.addEventListener("click", e => {
     if (e.target.closest("#btn-mdl-check")) check();
-    const b = e.target.closest("[data-mdl-up]"); if (b) up(b.dataset.mdlUp, b.dataset.mdlVorne);
+    const b = e.target.closest("[data-mdl-up]"); if (b && !b.disabled) up(b.dataset.mdlUp, b.dataset.mdlVorne);
   });
   setTimeout(load, 2500);
   return { load, check };
@@ -19954,7 +20021,6 @@ const SHARED = (() => {
       if (!changed) return;
       saveSettings();
       try { syncP1Settings(); } catch {} const c = $("#opt-city"); if (c) c.value = settings.city || "";
-      const om = $("#opt-model"); if (om && [...om.options].some(o => o.value === (settings.model || ""))) om.value = settings.model || "";
       try { if (wake) buildWakeMatcher(); } catch {}
       try { if (wx) loadWeather(); } catch {}
     } catch {}

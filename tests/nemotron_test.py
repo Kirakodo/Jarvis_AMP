@@ -192,6 +192,24 @@ async def main():
     await h._nemotron_auto()
     check(h.LOCAL_MODEL == STD, "Auto: läuft nur einmal")
 
+    # Einstellungen → KI-Modell: Status für die Ansicht und Schalter „Zuerst fragen“
+    class Req:
+        def __init__(self, d):
+            self.d = d
+
+        async def json(self):
+            return self.d
+    s = h._secrets_load()
+    s["ai_order"], s["ai_anthropic_key"], s["ai_anthropic_model"], s["ai_off"] = "anthropic,lokal", "sk-test", "claude-test", "lokal"
+    h._secrets_save(s)
+    st = json.loads((await h.j_model_zuerst(Req({"an": True}))).body)
+    check(st["reihe"]["zuerst"] and st["reihe"]["rang"] == 1 and not st["reihe"]["aus"], f"Zuerst fragen an: {st['reihe']}")
+    check("lokal" not in h._ai_off(h._secrets_load()), "Zuerst fragen schaltet lokal wieder an")
+    st = json.loads((await h.j_model_zuerst(Req({"an": False}))).body)
+    check(st["reihe"]["rang"] >= 2 and st["reihe"]["vor"][0] == "Claude", f"Zuerst fragen aus: Ersatz nach Claude {st['reihe']}")
+    check(STD in st["installiert"] and st["titel"] and st["ram"] > 0, f"Status: installiert/titel/ram {st['installiert']}")
+    check(not any("backup" in n for n in st["installiert"]), "Status ohne Sicherungs-Kopien")
+
     srv.shutdown()
     print()
     print("FEHLER:" if fehler else "Alles OK", *fehler, sep="\n  ")

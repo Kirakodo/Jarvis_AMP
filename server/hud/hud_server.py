@@ -43758,15 +43758,54 @@ async def model_update(ziel: str = "", vorne: bool = False) -> dict:
         return out
 
 
+def _mdl_rang() -> dict:
+    """Wo steht das aktive lokale Modell in der KI-Reihenfolge? Zählt nur KIs, die an und eingerichtet sind."""
+    s = _secrets_load()
+    off, ext = _ai_off(s), {c["provider"] for c in _ai_confs() if c["model"]}
+    names = {x["id"]: x["name"] for x in _ai_order_names(s)}
+    aktiv = [p for p in _ai_order_full(s) if p not in off and (p == "lokal" or p in ext or _ai_local_ready(p))]
+    if "lokal" not in aktiv:
+        return {"rang": 0, "vor": [], "aus": "lokal" in off, "zuerst": False}
+    i = aktiv.index("lokal")
+    return {"rang": i + 1, "vor": [names.get(p, p) for p in aktiv[:i]], "aus": False, "zuerst": i == 0}
+
+
 def _mdl_status() -> dict:
-    return {"modell": _mdl_main(), "bild_modell": _VISION_DEFAULT, "laeuft": _mdl_lock.locked(), "schritt": _mdl["step"],
-            "prozent": _mdl["pct"], "ziel": _mdl["ziel"], "pruefung": _kv_get("model_check", None),
-            "zuletzt": _kv_get("model_update_last", None), "standard": _MDL_STANDARD,
-            "alternativen": [a for a in _MDL_ALTERNATIVEN]}
+    try:
+        ram = psutil.virtual_memory().total
+    except Exception:  # noqa: BLE001
+        ram = 0
+    inst = [n for n in _ollama_inst["names"] if not _NO_CHAT_RE.search(n) and not _re.search(r"-jarvis-backup|:.*backup", n)]
+    return {"modell": _mdl_main(), "titel": _ai_local_title(_mdl_main()), "bild_modell": _VISION_DEFAULT, "laeuft": _mdl_lock.locked(),
+            "schritt": _mdl["step"], "prozent": _mdl["pct"], "ziel": _mdl["ziel"], "pruefung": _kv_get("model_check", None),
+            "zuletzt": _kv_get("model_update_last", None), "standard": _MDL_STANDARD, "ram": ram, "installiert": inst,
+            "reihe": _mdl_rang(), "alternativen": [a for a in _MDL_ALTERNATIVEN]}
 
 
 @app.get("/j/model/status")
 async def j_model_status():
+    await _ollama_installed_refresh()
+    return JSONResponse(_mdl_status())
+
+
+@app.post("/j/model/zuerst")
+async def j_model_zuerst(request: Request):
+    """Einstellungen → KI-Modell → „Zuerst fragen“: an = lokales Modell ganz nach vorne, aus = ganz nach hinten (nur Ersatz)."""
+    try:
+        an = bool((await request.json() or {}).get("an"))
+    except Exception:  # noqa: BLE001
+        an = False
+    if an:
+        _lokal_vorne()
+    else:
+        s = _secrets_load()
+        s["ai_order"] = ",".join([p for p in _ai_order_full(s) if p != "lokal"] + ["lokal"])
+        _secrets_save(s)
+    s = _secrets_load()
+    if "lokal" in _ai_off(s):  # wer es nach vorne holt oder als Ersatz will, will es auch an
+        s["ai_off"] = ",".join(p for p in _ai_off(s) if p != "lokal")
+        _secrets_save(s)
+    await _ollama_installed_refresh()
     return JSONResponse(_mdl_status())
 
 
