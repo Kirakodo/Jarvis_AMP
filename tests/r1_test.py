@@ -206,10 +206,6 @@ os.environ["JARVIS_R1_DIR"] = str(tmp / "r1dir")
 os.chdir(hud)
 sys.path.insert(0, str(hud))
 import hud_server as h  # noqa: E402
-import urllib.request as _ur  # noqa: E402
-
-_real_req = _ur.Request
-h._urlreq.Request = lambda url, *a, **k: _real_req(url.replace("https://", "http://", 1), *a, **k)  # Test: http statt https
 sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
 h.R1_BASE = {"system": {"url": BASE + "/system.img.xz", "sha256": sha((web / "system.img.xz").read_bytes()),
                         "groesse": (web / "system.img.xz").stat().st_size, "entpackt": len(raw)},
