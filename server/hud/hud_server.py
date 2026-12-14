@@ -50823,9 +50823,17 @@ SIM_AKT = {
     "spielen": ("selbst", -5, -28, ("spiel", "ball", "werf"), "spielt"),
     "computer": ("selbst", -2, -20, ("computer", "pc", "surf", "programm", "recherch"), "sitzt am Computer"),
     "musik": ("selbst", -1, -20, ("musik", "lied", "sing", "radio", "summ"), "hört Musik"),
-    "giessen": ("selbst", -2, -12, ("gieß", "giess", "pflanz", "blume"), "gießt die Pflanze"),
-    "basteln": ("selbst", -5, -26, ("bastel", "bau", "werk", "repar", "schraub"), "bastelt"),
-    "gaertnern": ("selbst", -6, -20, ("garten", "gärtner", "beet", "unkraut", "pflanz", "säen", "ernte"), "gärtnert"),
+    "giessen": ("selbst", -2, -12, ("gieß", "giess", "wässer", "waesser"), "gießt"),
+    "basteln": ("selbst", -5, -26, ("bastel", "werk", "repar", "schraub", "herstell", "töpfer", "näh"), "bastelt"),
+    "gaertnern": ("selbst", -6, -20, ("garten", "gärtner", "unkraut", "jät"), "gärtnert"),
+    # Die Welt verändern (sichtbar in 2D/3D, mit Uhrzeit im Zeitraffer)
+    "bauen": ("selbst", -8, -24, ("bau", "errichte", "zimmer", "konstruier", "grab"), "baut"),
+    "pflanzen": ("selbst", -4, -18, ("pflanz", "säe", "säen", "saeen", "anbau", "setzling", "samen"), "pflanzt"),
+    "ernten": ("selbst", -3, -14, ("ernte", "pflück", "pflueck"), "erntet"),
+    "sammeln": ("selbst", -4, -12, ("sammel", "holz hol", "hol holz", "rohstoff"), "sammelt"),
+    "abbauen": ("selbst", -6, -10, ("abbau", "abreiß", "abreiss", "reiß ab", "entfern", "fäll", "ausreiß"), "baut ab"),
+    "umstellen": ("selbst", -4, -10, ("umstell", "verschieb", "stell", "rück", "trag"), "stellt um"),
+    "anmalen": ("selbst", -3, -20, ("anmal", "streich", "färb", "lackier", "bemal"), "malt an"),
     "sport": ("selbst", -10, -24, ("sport", "trainier", "übung", "lieg­stütz", "turn"), "macht Sport"),
     "arbeiten": ("aufgabe", -5, -10, ("arbeit", "erledig", "mach"), "arbeitet an der Aufgabe"),
     "benutzen": ("selbst", -3, -18, ("benutz", "verwend", "probier"), "benutzt"),
@@ -52172,6 +52180,11 @@ def _sim_spiel_tick(s: dict, dm: float) -> None:
         te = s["t"] + dm
         if hilft and te - max(g["t"], float(f.get("seit") or 0) + float(f.get("geh") or 0)) >= 10 or te >= g["bis"]:
             s["gefahr"] = None
+            if g.get("art") == "feuer" and g.get("ding") and not hilft:
+                th = _sim_thing(s, g["ding"])
+                if th and not th.get("verbrannt") and not any(th.get(k) for k in ("plattform", "treppe", "leiter", "virtuell")):
+                    _sim_patch(s, th["id"], {"farbe": "#4e342e", "verbrannt": True, "n": "Verkohlt: " + th["n"][:20]}, te)
+                    _sim_log(s, {"typ": "ereignis", "art": "verbrannt", "objekt": th["id"], "text": f"{th['n'][10:]} ist verkohlt, weil das Feuer nicht gelöscht wurde."})
             _sim_log(s, {"typ": "ereignis", "art": "gefahr_vorbei", "text": (f"Gefahr überstanden ({SIM_AKT[akt][4]})." if hilft else "Die Gefahr ist vorbei.")
                          + f" Leben {w.get('leben', 0) + le * h:.0f}.", "werte": {k: round(v) for k, v in w.items()}})
     elif s.get("gefahren") and dm > 0:
@@ -52216,7 +52229,10 @@ def _sim_prompt(s: dict) -> list:
     W = _sim_world(s)
     f, w = s["figur"], s["werte"]
     art = W.get("art") or "oben"
-    dinge = "\n".join(f"- {d['id']} ({d['n']}{_sim_where(W, d)}): " + ", ".join(d["akt"]) for d in W["dinge"] if d.get("akt"))
+    dinge = "\n".join(f"- {d['id']} ({d['n']}{_sim_where(W, d)}{_sim_welt_zeile(s, d)}): " + ", ".join(d["akt"]) for d in W["dinge"] if d.get("akt") and not d.get("muell"))
+    muell = [d for d in W["dinge"] if d.get("muell")]
+    if muell:
+        dinge += f"\n- Unordnung an {len(muell)} Stellen (" + ", ".join(sorted({d['n'] for d in muell})[:4]) + f"): aufraeumen (z. B. objekt {muell[0]['id']})"
     offen = _sim_open_tasks(s)
     aufg = "\n".join(f"{i}: {a['text']}" for i, a in offen) if offen else "Du hast gerade keine Aufgabe."
     mem = "\n".join(f"- {sim_clock(m['t'])}: {m['txt']}" for m in (s.get("gedaechtnis") or [])[-12:]) or "- (noch nichts)"
@@ -52257,12 +52273,19 @@ def _sim_prompt(s: dict) -> list:
             f"{SIM_CHARAKTER[s['charakter']][1]} Du entscheidest selbst, was du als Nächstes tust und wie lange. "
             "Du kannst nur Dinge in dieser Welt tun. Mögliche Aktionen je Ding:\n" + dinge +
             "\nOhne Ding: warten, umhergehen, nachdenken." + extra + " Mit aktion \"eigene\" kannst du dir selbst etwas ausdenken (in \"frei\" beschreiben). "
+            "\nDu kannst die Welt wirklich verändern, alles bleibt sichtbar: bauen (Neues: was in \"frei\", z. B. \"Baumhaus\"; Weiterbauen: objekt = Baustelle; "
+            "größere Bauwerke brauchen mehrere Runden), pflanzen (was und wie viele in \"frei\", z. B. \"3 Tomaten\"; objekt = Beet oder leer), giessen (Pflanzen "
+            "wachsen nur mit Wasser und werden sonst welk), ernten (reife Früchte), sammeln (Holz, Steine, Teile: damit baust du schneller), abbauen (objekt), "
+            "umstellen (objekt, wohin in \"frei\", z. B. \"neben fenster\"), anmalen (objekt, Farbe in \"frei\"), aufraeumen. "
+            "Entsteht bei einer Aktion etwas Neues (z. B. ein Bild, ein Gedicht, eine Suppe), nenne es in \"neues_ding\". "
             "Antworte nur mit JSON: {\"aktion\": \"...\", \"objekt\": \"id oder leer\", \"minuten\": 5-180, \"gedanke\": \"was du denkst (1 Satz, ich-Form)\", "
-            "\"frei\": \"nur bei eigene oder reden\", \"fuer_aufgabe\": Nummer oder null, \"aufgabe_erledigt\": Nummer oder null}.")
+            "\"frei\": \"bei eigene, reden, bauen, pflanzen, umstellen, anmalen\", \"neues_ding\": \"Name oder leer\", \"fuer_aufgabe\": Nummer oder null, "
+            "\"aufgabe_erledigt\": Nummer oder null}.")
     pos = f["pos"]
     hoehe = f" auf Höhe {float(pos[2]):.0f}" if len(pos) > 2 and float(pos[2] or 0) > 0 else ""
     user = (f"Es ist {sim_clock(s['t'])}. Du bist gerade bei: {f.get('aktion') or 'nichts'}"
             f"{' (' + (_sim_thing(s, f.get('objekt')) or {}).get('n', '') + ')' if f.get('objekt') and _sim_thing(s, f.get('objekt')) else ''}{hoehe}.{gef}{spiel}\n"
+            f"{'Du trägst bei dir: ' + _sim_inv_txt(s.get('inventar')) + '.' + chr(10) if _sim_inv_txt(s.get('inventar')) else ''}"
             f"Aufgaben:\n{aufg}\nWas du zuletzt getan und erlebt hast:\n{mem}\nWas tust du jetzt?")
     return [{"role": "system", "content": sys_}, {"role": "user", "content": user}]
 
@@ -52271,6 +52294,15 @@ def _sim_match_task(s: dict, text: str) -> tuple[str, str]:
     """Regel-KI: passende Aktion + Ding zu einem Befehlstext."""
     t = (text or "").lower()
     W = _sim_world(s)
+    for name, keys in (("pflanzen", ("pflanz", "säe", "säen", "anbau", " sä ", "setzling", "samen")), ("ernten", ("ernte", "pflück")),
+                       ("giessen", ("gieß", "giess", "wässer")), ("abbauen", ("abbau", "abreiß", "abreiss", "reiß", "entfern", "fäll")),
+                       ("aufraeumen", ("räum", "raeum", "aufräum", "putz", "sauber")),
+                       ("bauen", ("bau", "errichte", "zimmer", "konstruier", "grab ")), ("umstellen", ("umstell", "verschieb", "stell ", "rück")),
+                       ("anmalen", ("anmal", "streich", "färb", "bemal", "lackier")), ("sammeln", ("sammel", "holz hol", "hol holz"))):
+        if name == "bauen" and _re.search(r"\bbau\w*\s.+\san\b", t) and any(w in t for v in SIM_PFLANZ.values() for w in v[0]):
+            return "pflanzen", ""          # „Bau Kartoffeln an“
+        if any(k in " " + t + " " for k in keys):
+            return name, ""
     best = None
     for name, a in SIM_AKT.items():
         if any(k in t for k in a[3]):
@@ -52315,6 +52347,16 @@ def _sim_rules(s: dict) -> dict:
         i, a = offen[0]
         akt, obj = _sim_match_task(s, a["text"])
         done_min = sum(e.get("dauer", 0) for e in (s.get("gedaechtnis") or []) if e.get("aufg") == i)
+        if akt in SIM_WELT_AKT or akt == "giessen":
+            # Welt-Aufgaben sind erst erledigt, wenn man es in der Welt sieht (Bau fertig, Pflanzen stehen, Ernte im Korb …)
+            if a.get("welt_fertig"):
+                return {"aktion": "nachdenken", "objekt": "", "minuten": 5, "gedanke": f"Geschafft: {a['text'][:60]}", "aufgabe_erledigt": i}
+            frei = (_sim_was(a["text"], akt) or a["text"]) if akt in ("bauen", "pflanzen") else a["text"]
+            if akt == "pflanzen" and _sim_anzahl(a["text"]):
+                frei = f"{_sim_anzahl(a['text'])} {frei}"
+            mins = {"bauen": 60, "pflanzen": 20, "ernten": 15, "giessen": 10, "sammeln": 30, "abbauen": 30, "umstellen": 15, "anmalen": 30}.get(akt, 30)
+            return {"aktion": akt, "objekt": obj, "minuten": mins, "frei": frei, "fuer_aufgabe": i,
+                    "gedanke": {"bauen": f"Ich baue weiter: {a['text'][:50]}", "pflanzen": "Ich pflanze das jetzt ein."}.get(akt, f"Ich kümmere mich um: {a['text'][:60]}")}
         return {"aktion": akt, "objekt": obj, "minuten": 30, "gedanke": f"Ich kümmere mich um: {a['text'][:60]}", "fuer_aufgabe": i,
                 "aufgabe_erledigt": i if done_min >= 30 else None}
     schwelle = SIM_CHARAKTER[s["charakter"]][2]
@@ -52326,9 +52368,37 @@ def _sim_rules(s: dict) -> dict:
         return {"aktion": "reden", "objekt": o["name"], "minuten": 15, "frei": _random.choice(["Hallo! Was machst du gerade?", "Mir ist ein bisschen langweilig. Dir auch?",
                                                                                                "Wollen wir zusammen etwas machen?"]),
                 "gedanke": f"Ich rede mal mit {o['name']}."}
+    meine = [d for d in W["dinge"] if d.get("pflanze") and (d.get("durst") or d.get("welk")) and int(d.get("stufe") or 0) >= 0
+             and (d.get("von_sim") == s["id"] or s.get("charakter") in ("ordentlich", "neugierig"))]
+    if meine and _random.random() < .5:
+        return {"aktion": "giessen", "objekt": meine[0]["id"], "minuten": 10, "gedanke": f"Meine {meine[0]['n']} braucht Wasser."}
     if w["langeweile"] < schwelle:
         return {"aktion": "warten", "objekt": "", "minuten": 15, "gedanke": "Ich warte, ob etwas passiert."}
-    opts = [(n, d["id"]) for d in W["dinge"] for n in d["akt"] if SIM_AKT.get(n, ("",))[0] == "selbst" and n != f.get("aktion")]
+    durst = [d for d in W["dinge"] if d.get("pflanze") and d.get("durst") and int(d.get("stufe") or 0) >= 0]
+    reif = [d for d in W["dinge"] if d.get("frucht")]
+    muell = [d for d in W["dinge"] if d.get("muell")]
+    baust = [d for d in W["dinge"] if d.get("bau_offen") and d.get("von_sim") == s["id"]]
+    if durst and _random.random() < .6:
+        return {"aktion": "giessen", "objekt": durst[0]["id"], "minuten": 10, "gedanke": f"{durst[0]['n']} sieht durstig aus, ich gieße sie."}
+    if reif and _random.random() < .5:
+        return {"aktion": "ernten", "objekt": reif[0]["id"], "minuten": 15, "gedanke": f"An {reif[0]['n']} ist etwas reif, ich ernte."}
+    if muell and (s.get("charakter") == "ordentlich" or len(muell) >= 4) and _random.random() < .6:
+        return {"aktion": "aufraeumen", "objekt": muell[0]["id"], "minuten": 20, "gedanke": "Hier liegt Zeug herum, ich räume auf."}
+    if baust and _random.random() < .7:
+        return {"aktion": "bauen", "objekt": baust[0]["id"], "minuten": 60, "gedanke": f"Ich baue an {baust[0]['n']} weiter."}
+    if _random.random() < (.35 if s.get("charakter") in ("neugierig", "verspielt", "ordentlich") else .2) and len(_sim_eigene(W)) < SIM_WELT_MAX - 5:
+        beet = any(d.get("beet") or "beet" in d["n"].lower() for d in W["dinge"])
+        garten = beet or any(_re.search(r"baum|garten|wiese|wald|gras", d["n"].lower()) for d in W["dinge"]) or "garten" in W["name"].lower()
+        if garten and _random.random() < .55:
+            was = _random.choice(["Tomaten", "Sonnenblumen", "Salat", "Erdbeeren", "Kräuter", "Apfelbaum"])
+            return {"aktion": "pflanzen", "objekt": "", "minuten": 20, "frei": f"3 {was}" if was != "Apfelbaum" else was, "gedanke": f"Ich pflanze mal {was}."}
+        da = {d["n"].lower() for d in W["dinge"]}
+        ideen = [x for x in (["Vogelhaus", "Bank", "Hochbeet", "Baumhaus", "Brunnen", "Lagerfeuer", "Statue", "Insektenhotel", "Schaukel"] if garten else
+                             ["Bücherturm", "Kartenhaus", "Statue", "Sitzecke", "Kleiner Roboter", "Raketenmodell", "Burg aus Kissen"]) if x.lower() not in da]
+        was = _random.choice(ideen or ["Statue"])
+        return {"aktion": "bauen", "objekt": "", "minuten": 60, "frei": was, "gedanke": f"Mir ist langweilig. Ich baue mir ein {was}!"}
+    opts = [(n, d["id"]) for d in W["dinge"] for n in d["akt"] if SIM_AKT.get(n, ("",))[0] == "selbst" and n != f.get("aktion")
+            and n not in ("abbauen", "bauen", "umstellen", "anmalen", "ernten", "giessen") and not d.get("muell")]
     if s.get("charakter") == "ordentlich":
         opts = [o for o in opts if o[0] == "aufraeumen"] or opts
     akt, obj = _random.choice(opts) if opts else ("umhergehen", "")
@@ -52417,17 +52487,804 @@ def _sim_begegnung(s: dict, o: dict, akt: str, frei: str, gedanke: str) -> None:
         of["bis"] = o["t"]          # reagiert sofort
 
 
+# ---------- Die Welt verändert sich: Bauen (Baustelle wächst), Pflanzen (wachsen, brauchen Wasser, tragen Früchte),
+# Ernten, Sammeln, Abbauen, Umstellen, Anmalen, Werke (Gebasteltes, Bilder, Texte), Unordnung und Aufräumen.
+# Jede Änderung steht mit Uhrzeit am Ding (neu_t, hist, bau.seg, entfernt/weg_t): so zeigt das HUD live und im Zeitraffer,
+# wie die Welt zu jeder Sim-Minute aussah. In einer gemeinsamen Welt sehen alle KIs dieselben Änderungen.
+SIM_WELT_AKT = {"bauen", "pflanzen", "ernten", "sammeln", "abbauen", "umstellen", "anmalen"}
+SIM_WELT_MAX = 90            # so viele selbst gemachte Dinge höchstens in einer Welt
+SIM_MUELL_MAX = 14
+# Bauwerke: Stichwörter -> (Breite, Tiefe, Höhe, Bauzeit in Sim-Minuten, Aktionen danach, Farbe, Besonderes)
+SIM_BAU = [
+    (("baumhaus",), 3, 3, 2.6, 420, ["klettern", "ausruhen", "hinausschauen", "nachdenken", "schlafen"], "#8d6e63", {"turm": True}),
+    (("gewächshaus", "gewaechshaus"), 4, 3, 2.2, 360, ["pflanzen", "gaertnern", "giessen"], "#a5d6a7", {"beet": True}),
+    (("hochbeet", "gemüsebeet", "gemuesebeet", "kräuterbeet", "beet", "acker", "feld"), 4, 2, .4, 120, ["pflanzen", "gaertnern", "giessen"], "#795548", {"beet": True}),
+    (("leuchtturm", "aussichtsturm", "turm", "burg"), 2, 2, 6.0, 360, ["klettern", "hinausschauen"], "#ffb74d", {"turm": True}),
+    (("haus", "hütte", "huette", "schuppen", "zelt", "iglu", "bude", "unterstand", "höhle", "garage", "scheune"), 4, 4, 2.6, 480,
+     ["schlafen", "ausruhen", "nachdenken", "aufraeumen"], "#a1887f", {}),
+    (("zaun", "mauer", "wand", "hecke", "palisade"), 6, 1, 1.2, 150, ["anschauen", "anmalen"], "#90a4ae", {}),
+    (("brücke", "bruecke", "steg"), 4, 2, .4, 200, ["umhergehen", "hinausschauen"], "#a1887f", {}),
+    (("brunnen", "quelle"), 2, 2, 1.0, 240, ["trinken", "hinausschauen"], "#4fc3f7", {}),
+    (("teich", "pool", "see", "grube", "loch", "tümpel", "biotop"), 4, 3, .1, 240, ["schwimmen", "trinken", "hinausschauen"], "#29b6f6", {"wasser_ding": True}),
+    (("feuerstelle", "lagerfeuer", "grill", "ofen", "kamin"), 2, 2, .5, 90, ["essen", "ausruhen", "musik"], "#ff7043", {}),
+    (("sandburg", "schneemann", "statue", "skulptur", "denkmal", "kunstwerk", "figur"), 2, 2, 1.5, 120, ["anschauen", "anmalen"], "#e0c068", {}),
+    (("weg", "pfad", "straße", "strasse", "gehweg"), 6, 1, .05, 120, ["umhergehen"], "#cfd8dc", {}),
+    (("floß", "floss", "boot", "kanu"), 3, 2, .5, 300, ["schwimmen", "ausruhen"], "#8d6e63", {}),
+    (("roboter", "maschine", "rakete", "auto", "fahrzeug", "fahrrad", "computer"), 2, 2, 1.5, 360, ["benutzen", "basteln", "anschauen"], "#78909c", {}),
+    (("vogelhaus", "nistkasten", "insektenhotel", "hundehütte", "katzenbaum", "futterhaus"), 1, 1, 1.2, 90, ["anschauen", "anmalen"], "#bcaaa4", {}),
+    (("spielplatz", "schaukel", "rutsche", "wippe", "klettergerüst"), 3, 3, 2.0, 240, ["spielen", "klettern", "sport"], "#ffca28", {}),
+]
+# Pflanzen: Art -> (Stichwörter, Zeit bis ausgewachsen in Minuten, Höhe ausgewachsen, Farbe, trägt Früchte)
+SIM_PFLANZ = {
+    "baum": (("baum", "apfel", "kirsch", "birne", "tanne", "fichte", "eiche", "birke", "buche", "linde", "palme", "ahorn"), 2880, 3.2, "#2e7d32", True),
+    "gemuese": (("tomate", "gurke", "salat", "karotte", "möhre", "moehre", "kartoffel", "kürbis", "kuerbis", "bohne", "erbse", "erdbeere", "paprika", "zucchini",
+                 "radieschen", "gemüse", "gemuese", "zwiebel", "mais", "kohl", "spinat", "melone", "beere"), 960, .9, "#66bb6a", True),
+    "kraut": (("kraut", "kräuter", "kraeuter", "basilikum", "petersilie", "minze", "schnittlauch", "thymian", "rosmarin", "salbei"), 480, .45, "#81c784", True),
+    "blume": (("blume", "rose", "tulpe", "sonnenblume", "lavendel", "nelke", "gänseblümchen", "lilie", "orchidee", "narzisse", "mohn", "veilchen", "dahlie"),
+              600, .7, "#f06292", False),
+    "busch": (("busch", "strauch", "hecke", "kaktus", "farn", "bambus", "efeu"), 1440, 1.4, "#43a047", False),
+}
+SIM_FRUCHT_FARBE = {"tomate": "#e53935", "erdbeer": "#e53935", "kirsch": "#c62828", "apfel": "#ef5350", "paprika": "#f44336", "karotte": "#ff9800", "möhre": "#ff9800",
+                    "kürbis": "#fb8c00", "gurke": "#7cb342", "zucchini": "#558b2f", "salat": "#aed581", "kartoffel": "#d7b56d", "bohne": "#8bc34a", "melone": "#43a047",
+                    "birne": "#d4e157", "mais": "#fdd835", "beere": "#7e57c2", "radieschen": "#ec407a"}
+SIM_BLUETE_FARBE = {"sonnenblume": "#fdd835", "lavendel": "#9575cd", "rose": "#e53935", "tulpe": "#ff7043", "veilchen": "#7e57c2", "mohn": "#ef5350", "lilie": "#fff59d"}
+SIM_STUFE = ["Samen", "Keimling", "Jungpflanze", "ausgewachsen", "erntereif"]
+SIM_FARB_WORT = {"rot": "#e53935", "blau": "#1e88e5", "grün": "#43a047", "gruen": "#43a047", "gelb": "#fdd835", "orange": "#fb8c00", "lila": "#8e24aa", "violett": "#8e24aa",
+                 "pink": "#ec407a", "rosa": "#f48fb1", "weiß": "#fafafa", "weiss": "#fafafa", "schwarz": "#424242", "grau": "#9e9e9e", "braun": "#8d6e63",
+                 "türkis": "#26c6da", "tuerkis": "#26c6da", "gold": "#ffca28", "silber": "#cfd8dc", "bunt": "#ab47bc"}
+SIM_MUELL = {"essen": ("Krümel", "#bcaaa4", .3), "trinken": ("Leere Tasse", "#d7ccc8", .2), "basteln": ("Späne", "#d7a86e", .5), "zeichnen": ("Papierschnipsel", "#eeeeee", .3),
+             "spielen": ("Spielzeug", "#ff8a65", .3), "lesen": ("Buch liegt herum", "#9a6b3f", .2), "gaertnern": ("Erde verstreut", "#795548", .3),
+             "bauen": ("Bauschutt", "#9e9e9e", .25), "schreiben": ("Zettel", "#fff59d", .2), "kochen": ("Krümel", "#bcaaa4", .3)}
+SIM_WERK = {"basteln": (("Holzfigur", "Vogelhaus", "Schlüsselbrett", "Kleiner Roboter", "Windspiel", "Bilderrahmen", "Modellboot"), .7, ["anschauen", "benutzen", "anmalen"]),
+            "zeichnen": (("Bild", "Zeichnung", "Skizze", "Gemälde"), .6, ["anschauen"]),
+            "schreiben": (("Notizen", "Geschichte", "Gedicht", "Tagebuch"), .4, ["lesen"])}
+SIM_NICHT_ABBAUEN = ("plattform", "treppe", "leiter", "virtuell", "wasser")
+
+
+def _sim_slug(n: str) -> str:
+    return _re.sub(r"[^a-z0-9]+", "_", str(n or "").lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")).strip("_")[:18] or "ding"
+
+
+def _sim_welten_von(s: dict) -> list:
+    """Alle Kopien der Welt (gemeinsame Welt: jede KI hat nach einem Neustart ihre eigene Kopie, alle bekommen dieselben Änderungen)."""
+    out, seen = [], set()
+    for o in [s] + sim_members(s):
+        W = o.get("welt_def")
+        if W is not None and id(W) not in seen:
+            seen.add(id(W))
+            out.append(W)
+    return out or [_sim_world(s)]
+
+
+def _sim_d(W: dict, did: str) -> dict | None:
+    return next((d for d in W["dinge"] if d.get("id") == did), None)
+
+
+def _sim_patch(s: dict, did: str, patch: dict, t: float | None = None) -> None:
+    """Ding ändern und mit Uhrzeit merken (das HUD zeigt jede Sim-Minute richtig, auch im Zeitraffer)."""
+    t = round(float(s["t"] if t is None else t), 2)
+    for W in _sim_welten_von(s):
+        d = _sim_d(W, did)
+        if not d:
+            continue
+        orig = d.setdefault("orig", {})
+        for k in patch:
+            if k not in orig:
+                orig[k] = d.get(k)
+        d.update(_json.loads(_json.dumps(patch)))
+        h = d.setdefault("hist", [])
+        if h and h[-1][0] == t:
+            h[-1][1].update(_json.loads(_json.dumps(patch)))
+        else:
+            h.append([t, _json.loads(_json.dumps(patch))])
+        while len(h) > 160:          # Älteste Änderung in den Ausgangszustand falten
+            orig.update(h.pop(0)[1])
+
+
+def _sim_add(s: dict, d: dict) -> dict:
+    """Neues Ding in die Welt (alle Kopien), mit Entstehungszeit."""
+    d = dict(d, neu_t=round(float(s["t"]), 2), von_sim=s["id"])
+    for W in _sim_welten_von(s):
+        used = {x["id"] for x in W["dinge"]} | {x["id"] for x in W.get("entfernt") or []}
+        while d["id"] in used:
+            d["id"] = _re.sub(r"_?\d*$", "", d["id"]) + "_" + str(_random.randint(2, 999))
+    for W in _sim_welten_von(s):
+        W["dinge"].append(_json.loads(_json.dumps(d)))
+        W["_v"] = int(W.get("_v") or 0) + 1
+    return d
+
+
+def _sim_remove(s: dict, did: str) -> dict | None:
+    """Ding aus der Welt nehmen (bleibt für den Zeitraffer unter „entfernt“ mit Uhrzeit)."""
+    out = None
+    for W in _sim_welten_von(s):
+        d = _sim_d(W, did)
+        if not d:
+            continue
+        W["dinge"].remove(d)
+        d["weg_t"] = round(float(s["t"]), 2)
+        W.setdefault("entfernt", []).append(d)
+        W["entfernt"] = W["entfernt"][-300:]
+        W["_v"] = int(W.get("_v") or 0) + 1
+        out = out or d
+    return out
+
+
+def _sim_eigene(W: dict) -> list:
+    return [d for d in W["dinge"] if d.get("neu_t") is not None]
+
+
+def _sim_belegt(W: dict, x: float, y: float, b: float, t: float, z: float, ohne=None, nur_pflanzen=False) -> bool:
+    for o in W["dinge"]:
+        if o is ohne or o.get("virtuell") or o.get("muell") or "x" not in o:
+            continue
+        if nur_pflanzen and not o.get("pflanze"):
+            continue
+        if o.get("plattform"):
+            if z > 0 or W.get("art") == "seite":       # Ebenen/Empore: darauf darf etwas stehen
+                continue
+        elif not nur_pflanzen and (o.get("beet_von") or abs(float(o.get("z") or 0) - z) > .01):
+            continue
+        if x + b <= o["x"] or o["x"] + o["b"] <= x or y + t <= o["y"] or o["y"] + o["t"] <= y:
+            continue
+        return True
+    return False
+
+
+def _sim_platz(W: dict, b: int, t: int, pos: list, im: dict | None = None, ohne=None) -> tuple | None:
+    """Freier Platz nahe pos (x, y, z). im = Beet: innerhalb des Beets (zwischen anderen Pflanzen)."""
+    b, t = max(1, int(b)), max(1, int(t))
+    if W.get("art") == "seite":
+        e0 = _sim_level(W, float(pos[2] if len(pos) > 2 else 0), float(pos[0]))
+        if im:
+            xs = [x for x in range(int(im["x"]), int(im["x"] + im["b"] - b + 1))]
+            xs.sort(key=lambda x: abs(x + b / 2 - pos[0]))
+            for x in xs:
+                if not _sim_belegt(W, x, 1, b, 2, 0, ohne, nur_pflanzen=True):
+                    return x, 1, _sim_top(im)
+            return None
+        ebenen = sorted(W.get("ebenen") or [e0], key=lambda e: (e is not e0, abs(e["z"] - e0["z"])))      # erst die eigene Ebene, dann die nächsten
+        for e in ebenen:
+            xs = [x for x in range(int(e["x0"]), int(e["x1"] - b + 1))]
+            xs.sort(key=lambda x: abs(x + b / 2 - pos[0]))
+            for x in xs:
+                if not _sim_belegt(W, x, 1, b, 2, e["z"], ohne) and not any(L["x"] - 1 < x + b and x < L["x"] + 2 and L["z0"] <= e["z"] <= L["z1"] for L in W.get("leitern") or []):
+                    return x, 1, e["z"]
+        return None
+    B = _sim_blocked(W)
+    if im:
+        cells = [(x, y) for x in range(int(im["x"]), int(im["x"] + im["b"] - b + 1)) for y in range(int(im["y"]), int(im["y"] + im["t"] - t + 1))]
+        cells.sort(key=lambda c: (c[0] + b / 2 - pos[0]) ** 2 + (c[1] + t / 2 - pos[1]) ** 2)
+        for x, y in cells:
+            if not _sim_belegt(W, x, y, b, t, 0, ohne, nur_pflanzen=True):
+                return x, y, float(im.get("z") or 0)
+        return None
+    px, py = float(pos[0]), float(pos[1])
+    cells = [(x, y) for x in range(0, W["w"] - b + 1) for y in range(0, W["h"] - t + 1)
+             if (x + b / 2 - px) ** 2 + (y + t / 2 - py) ** 2 < 14 ** 2]
+    cells.sort(key=lambda c: (c[0] + b / 2 - px) ** 2 + (c[1] + t / 2 - py) ** 2 + (3 if abs(c[0] + b / 2 - px) < 1 and abs(c[1] + t / 2 - py) < 1 else 0))
+    for x, y in cells:
+        if any((x + i, y + j) in B for i in range(b) for j in range(t)):
+            continue
+        if not _sim_belegt(W, x - .5, y - .5, b + 1, t + 1, 0, ohne):
+            return x, y, 0.0
+    for x, y in cells:          # eng: ohne Abstand
+        if not any((x + i, y + j) in B for i in range(b) for j in range(t)) and not _sim_belegt(W, x, y, b, t, 0, ohne):
+            return x, y, 0.0
+    return None
+
+
+def _sim_einzahl(n: str) -> str:
+    n = n.strip()
+    if len(n) > 5 and n.endswith("en") and n[:-1].endswith("e"):
+        return n[:-1]
+    if len(n) > 5 and n.endswith(("ln", "rn")):
+        return n[:-1]
+    return n
+
+
+def _sim_was(text: str, akt: str = "") -> str:
+    """Was gebaut/gepflanzt werden soll, aus einem Befehl („Bau ein Baumhaus im Garten“ -> Baumhaus)."""
+    t = str(text or "").strip()
+    verb = {"bauen": r"bau\w*|errichte\w*|zimmer\w*|konstruier\w*|mauer\w*|grab\w*|erschaff\w*|mach\w*",
+            "pflanzen": r"\w*pflanz\w*|sä\w*|sae\w*|setz\w*|bau\w*"}.get(akt, r"\w+")
+    m = _re.search(r"(?i:" + verb + r")\s+(?:(?:dir|dich|mir|uns|bitte|mal|noch|schnell|zusammen)\s+)*(?:(?:ein|eine|einen|einem|einer|den|die|das|der|ein paar|paar|neue|neuen|neues|kleine|kleinen|kleines|große|großen|großes|\d+)\s+)*([A-ZÄÖÜ][\wäöüß-]+(?:\s+[A-ZÄÖÜ][\wäöüß-]+)?)", t)
+    if not m:
+        m = _re.search(r"(?<!^)(?<![.!?]\s)\b([A-ZÄÖÜ][\wäöüß-]{2,})", t[1:]) if t else None
+        nm = m.group(1) if m else ""
+    else:
+        nm = m.group(1)
+    nm = _re.sub(r"\s+(?:im|in|am|an|auf|neben|vor|hinter|für|mit)\b.*$", "", nm, flags=_re.I).strip()
+    if nm.lower() in ("bitte", "danach", "dann", "jetzt", "heute", "garten", "zimmer", "werkstatt", "welt"):
+        nm = ""
+    return nm[:30]
+
+
+def _sim_anzahl(text: str) -> int:
+    m = _re.search(r"\b(\d{1,2})\b", str(text or ""))
+    if m:
+        return max(1, min(8, int(m.group(1))))
+    w = {"zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "ein paar": 3, "einige": 3, "viele": 6, "mehrere": 3}
+    low = str(text or "").lower()
+    return next((v for k, v in w.items() if _re.search(r"\b" + k + r"\b", low)), 0)
+
+
+def _sim_bau_vorlage(name: str, W: dict) -> dict:
+    low = name.lower()
+    v = next((x for x in SIM_BAU if any(k in low for k in x[0])), None)
+    if v:
+        b, t, h, dauer, akt, farbe, extra = v[1:]
+    else:
+        base = _sim_ding(name, len(W["dinge"]), set())
+        b, t, h, akt, farbe, extra = base["b"], base["t"], base["hoehe"], base["akt"], base["farbe"], {}
+        dauer = max(45, min(600, round(b * t * max(.5, h) * 25)))
+    d = {"b": b, "t": t, "hoehe": h, "farbe": farbe, "akt_fertig": [a for a in akt if a in SIM_AKT], "dauer": dauer}
+    if extra.get("turm") and W.get("art") == "raum":
+        d["turm"] = True
+    if extra.get("beet"):
+        d["beet"] = True
+    if extra.get("wasser_ding"):
+        d["teich"] = True
+    if W.get("art") == "seite":
+        d["hoehe"] = max(.1, min(8, round(h * 2, 1)))
+        d["t"] = 2
+    return d
+
+
+def _sim_pflanz_vorlage(name: str) -> dict:
+    low = name.lower()
+    art = next((k for k, v in SIM_PFLANZ.items() if any(w in low for w in v[0])), "blume" if "blüte" in low else "gemuese" if low else "blume")
+    _, reif, H, farbe, frucht = SIM_PFLANZ[art]
+    ff = next((c for k, c in SIM_FRUCHT_FARBE.items() if k in low), "#ef5350") if frucht else next((c for k, c in SIM_BLUETE_FARBE.items() if k in low), "#f48fb1")
+    return {"art": art, "reif": reif, "H": H, "farbe": farbe, "ff": ff, "frucht": frucht}
+
+
+def _sim_ist_pflanze(d: dict) -> bool:
+    if d.get("pflanze"):
+        return True
+    n = (d.get("id", "") + " " + d.get("n", "")).lower()
+    if d.get("virtuell") or d.get("plattform") or d.get("beet") or _re.search(r"beet|haus|schuppen|hütte|samen|topf|gieß|giess", n):
+        return False
+    return bool(_re.search(r"pflanze|blume|baum|kaktus|busch|strauch|rose|tulpe|kraut|kräuter|palme|tanne|farn|bambus|tomate|salat|sonnenblume", n))
+
+
+def _sim_pflanze_init(s: dict, W: dict) -> None:
+    """Pflanzen, die schon in der Welt stehen, leben auch: sie brauchen Wasser und tragen Früchte."""
+    if W.get("_pfl_init"):
+        return
+    W["_pfl_init"] = True
+    for d in W["dinge"]:
+        if d.get("pflanze") or not _sim_ist_pflanze(d):
+            continue
+        v = _sim_pflanz_vorlage(d["n"])
+        d["pflanze"] = {"art": v["art"], "wachs": 100.0, "wasser": 70.0, "trocken": 0.0, "reif": v["reif"], "H": float(d.get("hoehe") or v["H"]), "ff": v["ff"],
+                        "frucht_ja": v["frucht"], "farbe0": d.get("farbe") or v["farbe"]}
+        d["stufe"] = 4 if v["frucht"] else 3
+        d["frucht"] = 4 if v["frucht"] else 0
+        d["durst"] = False
+        for a in ("giessen",) + (("ernten",) if v["frucht"] else ()):
+            if a not in d["akt"]:
+                d["akt"].append(a)
+
+
+def _sim_pflanze_zeigen(d: dict) -> dict:
+    """Aussehen einer Pflanze aus ihrem Zustand: Größe je Stufe, braun wenn welk."""
+    P = d["pflanze"]
+    if P.get("tot"):
+        return {"stufe": -1, "hoehe": round(P["H"] * .35, 2), "farbe": "#6d4c41", "frucht": 0, "durst": False, "welk": True}
+    w = P["wachs"]
+    st = 0 if w < 6 else 1 if w < 30 else 2 if w < 70 else 3 if w < 100 or not P.get("frucht_ja") and w < 100 else 4
+    if not P.get("frucht_ja") and st == 4:
+        st = 4                      # Blume blüht
+    f = [.06, .22, .55, 1.0, 1.0][st]
+    welk = P.get("trocken", 0) > 480
+    return {"stufe": st, "hoehe": round(max(.05, P["H"] * f), 2), "farbe": "#a1887f" if welk else P.get("farbe0") or "#66bb6a",
+            "frucht": int(d.get("frucht") or 0) if st == 4 else 0, "durst": P["wasser"] < 25, "welk": welk}
+
+
+def _sim_stufe_n(d: dict) -> str:
+    st = int(d.get("stufe") or 0)
+    if st < 0:
+        return "vertrocknet"
+    if st == 4:
+        return "erntereif" if (d.get("pflanze") or {}).get("frucht_ja") else "blüht"
+    return SIM_STUFE[max(0, min(3, st))]
+
+
+def _sim_wlog(s: dict, owner: dict, key: str, ev: dict) -> None:
+    """Welt-Ereignis einmal melden (auch wenn mehrere Kopien der Welt rechnen)."""
+    seen = owner.setdefault("_wlog", [])
+    if key in seen:
+        return
+    seen.append(key)
+    owner["_wlog"] = seen[-500:]
+    _sim_log(owner, ev)
+
+
+def _sim_welt_tick(s: dict, t_neu: float) -> None:
+    """Pflanzen wachsen mit der Sim-Zeit (nur mit Wasser), trocknen aus, werden welk oder tragen Früchte."""
+    for W in _sim_welten_von(s):
+        if W.get("_wt") is None:
+            W["_wt"] = float(s["t"])
+        dm = t_neu - float(W["_wt"])
+        if dm <= 0:
+            continue
+        W["_wt"] = t_neu
+        _sim_pflanze_init(s, W)
+        # Draußen regnet es ab und zu (je 6-Std.-Abschnitt fest ausgewürfelt): dann bekommen alle Pflanzen Wasser
+        regen = None
+        if _sim_draussen(W):
+            for k in range(int(float(t_neu - dm) // 360) + 1, int(t_neu // 360) + 1):
+                if _hashlib.md5(f"{W.get('name')}:{k}".encode()).digest()[0] % 4 == 0:
+                    regen = k * 360
+        melde: list = []
+        if regen is not None and any(d.get("pflanze") for d in W["dinge"]):
+            _sim_wlog(s, s, f"regen{int(regen)}", {"typ": "ereignis", "art": "regen", "text": "Es regnet: alle Pflanzen bekommen Wasser."})
+        for d in list(W["dinge"]):
+            P = d.get("pflanze")
+            if not P or P.get("tot"):
+                continue
+            if regen is not None:
+                P["wasser"], P["trocken"] = 100.0, 0.0
+            if P["wasser"] > 0:
+                nass = min(dm, P["wasser"] / (100 / 960 / (4 if P["art"] in ("baum", "busch") else 1)))
+                if not d.get("bau_offen"):
+                    P["wachs"] = min(100.0, P["wachs"] + nass * 100 / max(60, P["reif"]))
+            P["wasser"] = max(0.0, P["wasser"] - dm * 100 / 960 / (4 if P["art"] in ("baum", "busch") else 1))   # ohne Gießen nach ~16 Std. trocken (Bäume tief verwurzelt)
+            P["trocken"] = P["trocken"] + dm if P["wasser"] <= 0 else 0.0
+            if P["trocken"] > 2160:
+                P["tot"] = True
+            if P.get("frucht_ja") and P["wachs"] >= 100 and int(d.get("frucht") or 0) == 0:
+                d["frucht"] = 3 + (_hashlib.md5(d["id"].encode()).digest()[0] % 4)
+            neu = _sim_pflanze_zeigen(d)
+            alt = {k: d.get(k) for k in neu}
+            if neu != alt:
+                aend = {k: v for k, v in neu.items() if alt.get(k) != v}
+                for k, v in aend.items():          # Änderung in genau dieser Kopie (mit Uhrzeit)
+                    d.setdefault("orig", {}).setdefault(k, alt.get(k))
+                d.update(aend)
+                h = d.setdefault("hist", [])
+                h.append([round(t_neu, 2), aend])
+                while len(h) > 160:
+                    d["orig"].update(h.pop(0)[1])
+                owner = _sims.get(d.get("von_sim") or "") or s
+                if "stufe" in aend and neu["stufe"] >= 1:
+                    melde.append((owner, f"{d['id']}:st{neu['stufe']}", "gewachsen", d, f"{d['n']} ist jetzt {_sim_stufe_n(d)}"))
+                if aend.get("durst"):
+                    melde.append((owner, f"{d['id']}:durst{int(t_neu // 600)}", "durst", d, f"{d['n']} braucht Wasser"))
+                if aend.get("welk"):
+                    melde.append((owner, f"{d['id']}:welk{int(t_neu // 600)}", "verwelkt", d, f"{d['n']} lässt die Blätter hängen (zu lange kein Wasser)"))
+                if neu["stufe"] == -1:
+                    if "ernten" in d["akt"]:
+                        d["akt"].remove("ernten")
+                    melde.append((owner, f"{d['id']}:tot", "verwelkt", d, f"{d['n']} ist vertrocknet"))
+        # Gleiches zusammenfassen („3× Tomate ist jetzt Keimling“), jedes nur einmal melden
+        grp: dict = {}
+        for owner, key, art, d, txt in melde:
+            seen = owner.setdefault("_wlog", [])
+            if key in seen:
+                continue
+            seen.append(key)
+            owner["_wlog"] = seen[-500:]
+            g = grp.setdefault((owner["id"], art, txt), {"o": owner, "n": 0, "d": d})
+            g["n"] += 1
+        for (oid, art, txt), g in grp.items():
+            _sim_log(g["o"], {"typ": "ereignis", "art": art, "objekt": g["d"]["id"], "text": (f"{g['n']}× " if g["n"] > 1 else "") + txt + "."})
+
+
+def _sim_draussen(W: dict) -> bool:
+    if W.get("draussen") is not None:
+        return bool(W["draussen"])
+    txt = (str(W.get("name") or "") + " " + str(W.get("beschreibung") or "")).lower()
+    gras = sum(1 for b in W.get("bloecke") or [] if b[2] in ("gras", "erde", "sand"))
+    return bool(_re.search(r"garten|wiese|wald|insel|park|feld|draußen|draussen|strand|dorf|hof|natur|berg|see", txt)) or gras > W["w"] * W["h"] * .2
+
+
+def _sim_welt_zeile(s: dict, d: dict) -> str:
+    """Zustand eines Dings für die KI (Baustelle, Pflanze, Früchte)."""
+    z = []
+    if d.get("bau_offen"):
+        z.append(f"Baustelle {float((d.get('bau') or {}).get('p') or 0):.0f} % fertig")
+    if d.get("pflanze"):
+        z.append(_sim_stufe_n(d))
+        if d.get("frucht"):
+            z.append(f"{d['frucht']} Früchte")
+        if d.get("durst") and int(d.get("stufe") or 0) >= 0:
+            z.append("durstig")
+        if d.get("welk") and int(d.get("stufe") or 0) >= 0:
+            z.append("welk")
+    if d.get("verbrannt"):
+        z.append("verkohlt")
+    if d.get("von_sim") == s["id"] and not d.get("muell"):
+        z.append("von dir")
+    elif d.get("von_sim") and not d.get("muell"):
+        o = _sims.get(d["von_sim"])
+        z.append(f"von {o['name']}" if o else "")
+    return (", " + ", ".join(x for x in z if x)) if any(z) else ""
+
+
+def _sim_inv_txt(inv: dict) -> str:
+    return ", ".join(f"{v} {k}" for k, v in sorted((inv or {}).items(), key=lambda kv: -kv[1]) if v > 0)
+
+
+def _sim_inv_add(s: dict, was: str, n: int) -> None:
+    inv = s.setdefault("inventar", {})
+    inv[was] = max(0, int(inv.get(was) or 0) + int(n))
+    if not inv[was]:
+        inv.pop(was)
+
+
+def _sim_essbar(k: str) -> bool:
+    return bool(_re.search(r"tomate|gurke|salat|karotte|möhre|kartoffel|kürbis|bohne|erbse|erdbeer|paprika|zucchini|radieschen|apfel|äpfel|birne|kirsch|melone|beere|mais|kräuter|kraut|frucht|früchte|obst|gemüse", k.lower()))
+
+
+def _sim_frucht_name(d: dict) -> str:
+    n = d["n"].replace("Verkohlt: ", "")
+    low = n.lower()
+    if "apfel" in low or ("baum" in low and "apfel" in low):
+        return "Äpfel"
+    if "baum" in low:
+        return "Früchte"
+    if low.endswith(("e",)):
+        return n + "n"
+    return n
+
+
+def _sim_welt_ziel(s: dict, akt: str, th, obj: str, frei: str, fa, mins: float, d_in: dict) -> tuple:
+    """Vor dem Start einer Aktion: welches Ding (Baustelle anlegen, Pflanze, Beet, Unordnung …) und wie lange."""
+    W = _sim_world(s)
+    f = s["figur"]
+    pos = f["pos"]
+    near = lambda xs: min(xs, key=lambda d: _sim_dist(pos, [d["x"] + d["b"] / 2, d["y"] + d["t"] / 2, d.get("z") or 0])) if xs else None
+    info: dict = {}
+    if akt == "bauen":
+        was = (frei or str(d_in.get("neues_ding") or "")).strip()
+        was = _sim_was(was, "bauen") or was if len(was.split()) > 3 else was
+        offen = [d for d in W["dinge"] if d.get("bau_offen")]
+        ziel = th if th is not None and th.get("bau_offen") else None
+        if not ziel and was:
+            ziel = next((d for d in offen if was.lower() in d["n"].lower() or d["n"].lower() in was.lower()), None)
+        if not ziel and not was:
+            ziel = next((d for d in offen if d.get("von_sim") == s["id"]), None) or near(offen)
+        if not ziel:
+            if len(_sim_eigene(W)) >= SIM_WELT_MAX:
+                return None, mins, frei, {"voll": True}
+            was = was or _random.choice(["Hütte", "Bank", "Vogelhaus", "Turm", "Hochbeet"])
+            was = was[:1].upper() + was[1:]
+            v = _sim_bau_vorlage(was, W)
+            p = _sim_platz(W, v["b"], v["t"], pos)
+            if not p:
+                p = _sim_platz(W, 1, 1, pos)
+                if not p:
+                    return None, mins, frei, {"voll": True}
+                v["b"] = 1
+                v["t"] = 1 if W.get("art") != "seite" else 2
+            if W.get("art") == "seite":      # von der Seite: nicht durch die Ebene darüber wachsen
+                decke = min([e["z"] for e in W.get("ebenen") or [] if e["z"] > p[2] + .5 and e["x0"] < p[0] + v["b"] and p[0] < e["x1"]] or [W["h"]])
+                v["hoehe"] = max(1.0, min(v["hoehe"], decke - 1 - p[2]))
+            nd = {"id": "bau_" + _sim_slug(was), "n": was[:30], "x": p[0], "y": p[1], "z": p[2], "b": v["b"], "t": v["t"], "hoehe": v["hoehe"],
+                  "farbe": v["farbe"], "akt": ["bauen", "abbauen"], "bau_offen": True,
+                  "bau": {"p": 0.0, "dauer": v["dauer"], "seg": [], "akt": v["akt_fertig"], "aufg": fa}}
+            for k in ("turm", "beet", "teich"):
+                if v.get(k):
+                    nd["bau"][k] = True
+            ziel = _sim_add(s, nd)
+            ziel = _sim_d(W, ziel["id"])
+            s["statistik"]["baustellen"] = int(s["statistik"].get("baustellen") or 0) + 1
+            _sim_log(s, {"typ": "ereignis", "art": "baustelle", "objekt": ziel["id"], "text": f"Beginnt zu bauen: {ziel['n']} (Baustelle, etwa {sim_dauer_txt(v['dauer'])} Arbeit)."})
+        B = ziel["bau"]
+        rest = (100 - float(B.get("p") or 0)) * B["dauer"] / 100
+        tempo = 1.5 if any(k in (s.get("inventar") or {}) for k in ("Holz", "Steine", "Teile")) else 1.0
+        info = {"tempo": tempo}
+        return ziel, max(2.0, min(mins, rest / tempo + .01)), ziel["n"], info
+    if akt == "pflanzen":
+        was = _sim_einzahl(_sim_was(frei, "pflanzen") or frei.split(",")[0].strip()[:30] if frei else "")
+        if not was or len(was.split()) > 3:
+            was = _random.choice(["Tomate", "Sonnenblume", "Salat", "Erdbeere", "Kräuter"]) if not was else _sim_einzahl(was.split()[-1])
+        beet = th if th is not None and (th.get("beet") or _re.search(r"beet|garten|acker|feld|gewächshaus", (th.get("n") or "").lower())) and not th.get("bau_offen") else None
+        if not beet:
+            beete = [d for d in W["dinge"] if (d.get("beet") or _re.search(r"beet|acker|feld|gewächshaus", d["n"].lower())) and not d.get("bau_offen")]
+            beet = near(beete)
+        info = {"was": was[:1].upper() + was[1:], "beet": beet["id"] if beet else "", "n": _sim_anzahl(frei) or (3 if beet else 1)}
+        return beet, mins, frei or was, info
+    if akt in ("giessen", "ernten"):
+        if th is not None and th.get("pflanze") and (akt == "giessen" or th.get("frucht")):
+            return th, mins, frei, info
+        P = [d for d in W["dinge"] if d.get("pflanze") and int(d.get("stufe") or 0) >= 0]
+        want = ([d for d in P if d.get("frucht")] if akt == "ernten" else sorted(P, key=lambda d: d["pflanze"]["wasser"])[:max(1, len([x for x in P if x.get("durst")]))])
+        if th is not None and th.get("beet") and akt == "giessen":
+            return th, mins, frei, info
+        return (near(want) if want else th), mins, frei, info
+    if akt == "aufraeumen":
+        M = [d for d in W["dinge"] if d.get("muell")]
+        if M and (th is None or th.get("muell") is None):
+            return near(M), mins, frei, info
+        return th, mins, frei, info
+    if akt in ("abbauen", "umstellen", "anmalen", "sammeln"):
+        if th is not None and not any(th.get(k) for k in SIM_NICHT_ABBAUEN):
+            return th, mins, frei, info
+        kand = [d for d in W["dinge"] if not any(d.get(k) for k in SIM_NICHT_ABBAUEN) and not d.get("muell")]
+        if akt == "abbauen":
+            kand = [d for d in kand if d.get("neu_t") is not None or (d.get("pflanze") and int(d.get("stufe") or 0) < 0)] or kand
+        if akt == "sammeln":
+            kand = [d for d in kand if _re.search(r"baum|wald|stein|fels|kiste|werkzeug|holz|schuppen|beet|busch", d["n"].lower())] or kand
+        return near(kand), mins, frei, info
+    return th, mins, frei, info
+
+
+def _sim_bau_seg(s: dict, did: str, t0: float, t1: float, p0: float, p1: float) -> None:
+    for W in _sim_welten_von(s):
+        d = _sim_d(W, did)
+        if d and d.get("bau"):
+            d["bau"]["seg"].append([round(t0, 2), round(t1, 2), round(p0, 2), round(p1, 2)])
+            d["bau"]["seg"] = d["bau"]["seg"][-200:]
+
+
+def _sim_welt_ende(s: dict) -> None:
+    """Die vorige Aktion ist vorbei: was sie in der Welt verändert hat, wird jetzt wahr (Bau-Fortschritt, Pflanzen, Ernte …)."""
+    f = s["figur"]
+    wa = f.pop("welt", None)
+    if not wa or not isinstance(wa, dict):
+        return
+    W = _sim_world(s)
+    akt = wa.get("art") or ""
+    t = float(s["t"])
+    start = float(wa["start"]) if wa.get("start") is not None else t
+    plan = float(wa.get("plan") or 0)
+    gearbeitet = max(0.0, min(t, start + plan) - start)
+    th = _sim_d(W, wa.get("obj") or "") if wa.get("obj") else None
+    st = s["statistik"]
+    aufg = wa.get("aufg")
+    gm = []
+
+    def merke(txt: str) -> None:
+        gm.append(txt)
+    if akt == "bauen" and th and th.get("bau_offen"):
+        B = th["bau"]
+        p0 = float(B.get("p") or 0)
+        seg = (B.get("seg") or [None])[-1]
+        p1 = p0
+        if seg and abs(seg[0] - start) < .01:
+            p1 = seg[2] + (seg[3] - seg[2]) * (gearbeitet / max(.01, seg[1] - seg[0]))
+            for W2 in _sim_welten_von(s):
+                d2 = _sim_d(W2, th["id"])
+                if d2 and d2.get("bau") and d2["bau"]["seg"]:
+                    d2["bau"]["seg"][-1] = [seg[0], round(start + gearbeitet, 2), seg[2], round(p1, 2)]
+                    d2["bau"]["p"] = round(min(100.0, p1), 2)
+        if (s.get("inventar") or {}) and wa.get("tempo", 1) > 1:
+            for k in ("Holz", "Steine", "Teile"):
+                if (s["inventar"].get(k) or 0) > 0:
+                    _sim_inv_add(s, k, -1)
+                    break
+        if p1 >= 99.5:
+            for W2 in _sim_welten_von(s):
+                d2 = _sim_d(W2, th["id"])
+                if d2:
+                    d2["bau"]["p"] = 100.0
+                    d2["bau"]["fertig_t"] = round(t, 2)
+                    d2.pop("bau_offen", None)
+                    for k in ("turm", "beet", "teich"):
+                        if d2["bau"].get(k):
+                            d2[k] = True
+            fertig_akt = list(B.get("akt") or ["anschauen"]) + ["abbauen"]
+            _sim_patch(s, th["id"], {"akt": fertig_akt, "fertig": True})
+            st["gebaut"] = int(st.get("gebaut") or 0) + 1
+            st.setdefault("bauwerke", []).append(th["n"])
+            _sim_log(s, {"typ": "ereignis", "art": "gebaut", "objekt": th["id"], "text": f"Fertig gebaut: {th['n']}. Man kann es jetzt nutzen ({', '.join(SIM_AKT[a][4] for a in fertig_akt[:3] if a in SIM_AKT)})."})
+            merke(f"Ich habe {th['n']} fertig gebaut")
+            a_i = th["bau"].get("aufg") if th["bau"].get("aufg") is not None else aufg
+            if a_i is not None:
+                A = (s.get("aufgaben") or [])
+                if 0 <= int(a_i) < len(A) and A[int(a_i)].get("status") == "offen":
+                    A[int(a_i)]["welt_fertig"] = True
+                    if _sim_match_task(s, A[int(a_i)]["text"])[0] == "bauen":
+                        A[int(a_i)]["status"] = "erledigt"
+                        A[int(a_i)]["erledigt_t"] = t
+                        st["erledigt"] = int(st.get("erledigt") or 0) + 1
+                        _sim_log(s, {"typ": "ereignis", "art": "erledigt", "text": f"Aufgabe erledigt: {A[int(a_i)]['text']}", "nach_min": round(t - A[int(a_i)]["t"], 1)})
+                        if not _sim_open_tasks(s):
+                            s["idle_seit"], s["idle_selbst"], s["idle_lw"] = t, False, False
+        elif gearbeitet > 0:
+            merke(f"Ich habe an {th['n']} gebaut ({p1:.0f} %)")
+    elif akt == "pflanzen" and gearbeitet >= min(5.0, plan * .5):
+        was = wa.get("was") or "Blume"
+        beet = _sim_d(W, wa.get("beet") or "") if wa.get("beet") else None
+        v = _sim_pflanz_vorlage(was)
+        n = max(1, min(8, int(wa.get("n") or 1)))
+        neu = []
+        for i in range(n):
+            if len(_sim_eigene(W)) >= SIM_WELT_MAX:
+                break
+            groesse = 2 if v["art"] == "baum" and not beet else 1
+            p = _sim_platz(W, groesse, groesse, f["pos"], beet) or (None if beet else _sim_platz(W, 1, 1, f["pos"]))
+            if not p and beet:
+                p = _sim_platz(W, 1, 1, f["pos"])
+            if not p:
+                break
+            hoehe_max = v["H"] * (2 if W.get("art") == "seite" else 1)
+            d = {"id": "pfl_" + _sim_slug(was), "n": was[:30], "x": p[0], "y": p[1], "z": p[2], "b": groesse, "t": groesse if W.get("art") != "seite" else 2,
+                 "hoehe": round(hoehe_max * .06, 2), "farbe": v["farbe"], "akt": ["giessen", "anschauen", "abbauen"] + (["ernten"] if v["frucht"] else []),
+                 "pflanze": {"art": v["art"], "wachs": 0.0, "wasser": 80.0, "trocken": 0.0, "reif": v["reif"], "H": hoehe_max, "ff": v["ff"], "frucht_ja": v["frucht"],
+                             "farbe0": v["farbe"]}, "stufe": 0, "frucht": 0, "durst": False, "welk": False}
+            if beet:
+                d["beet_von"] = beet["id"]
+            neu.append(_sim_add(s, d))
+        if neu:
+            st["gepflanzt"] = int(st.get("gepflanzt") or 0) + len(neu)
+            _sim_log(s, {"typ": "ereignis", "art": "gepflanzt", "objekt": neu[0]["id"],
+                         "text": f"Hat {len(neu)}× {was} gepflanzt{' im ' + beet['n'] if beet else ''} und angegossen. Wächst mit Wasser in etwa {sim_dauer_txt(v['reif'])}."})
+            merke(f"Ich habe {len(neu)}× {was} gepflanzt")
+            if aufg is not None:
+                A = s.get("aufgaben") or []
+                if 0 <= int(aufg) < len(A):
+                    A[int(aufg)]["welt_fertig"] = True
+        else:
+            merke("Ich wollte etwas pflanzen, aber es war kein Platz mehr")
+    elif akt == "giessen" and gearbeitet >= 2:
+        ziele = [th] if th and th.get("pflanze") else []
+        if th and th.get("beet"):
+            ziele = [d for d in W["dinge"] if d.get("beet_von") == th["id"] and d.get("pflanze")]
+        if not ziele:
+            ziele = sorted([d for d in W["dinge"] if d.get("pflanze") and _sim_dist(f["pos"], [d["x"], d["y"], d.get("z") or 0]) < 5],
+                           key=lambda d: d["pflanze"]["wasser"])[:3]
+        for d in ziele:
+            for W2 in _sim_welten_von(s):
+                d2 = _sim_d(W2, d["id"])
+                if d2 and d2.get("pflanze") and not d2["pflanze"].get("tot"):
+                    d2["pflanze"]["wasser"] = 100.0
+                    d2["pflanze"]["trocken"] = 0.0
+            if not d["pflanze"].get("tot"):
+                _sim_patch(s, d["id"], {"durst": False, "welk": False, "farbe": d["pflanze"].get("farbe0") or d.get("farbe")})
+        if ziele:
+            merke("Ich habe " + ", ".join(sorted({d['n'] for d in ziele})) + " gegossen")
+            st["gegossen"] = int(st.get("gegossen") or 0) + len(ziele)
+            if aufg is not None:
+                A = s.get("aufgaben") or []
+                if 0 <= int(aufg) < len(A):
+                    A[int(aufg)]["welt_fertig"] = True
+    elif akt == "ernten" and th and th.get("frucht") and gearbeitet >= 3:
+        n = int(th["frucht"])
+        name = _sim_frucht_name(th)
+        _sim_inv_add(s, name, n)
+        for W2 in _sim_welten_von(s):
+            d2 = _sim_d(W2, th["id"])
+            if d2 and d2.get("pflanze"):
+                d2["pflanze"]["wachs"] = 80.0 if d2["pflanze"]["art"] != "baum" else 88.0
+        _sim_patch(s, th["id"], {"frucht": 0, "stufe": 3})
+        st["geerntet"] = int(st.get("geerntet") or 0) + n
+        _sim_log(s, {"typ": "ereignis", "art": "geerntet", "objekt": th["id"], "text": f"Hat {n} {name} geerntet (trägt jetzt: {_sim_inv_txt(s.get('inventar'))})."})
+        merke(f"Ich habe {n} {name} geerntet")
+        if aufg is not None:
+            A = s.get("aufgaben") or []
+            if 0 <= int(aufg) < len(A):
+                A[int(aufg)]["welt_fertig"] = True
+    elif akt == "sammeln" and gearbeitet >= 5:
+        low = (th["n"] if th else "").lower()
+        was, n = ("Holz", 2) if _re.search(r"baum|wald|holz|busch|schuppen", low) else ("Steine", 2) if _re.search(r"stein|fels|wand|mauer", low) else \
+            ("Teile", 2) if _re.search(r"kiste|werkzeug|werkbank|drucker", low) else ("Samen", 3) if _re.search(r"beet|blume|garten", low) else ("Kleinkram", 1)
+        n = max(1, round(n * min(2.0, gearbeitet / 30)))
+        _sim_inv_add(s, was, n)
+        merke(f"Ich habe {n} {was} gesammelt")
+        if aufg is not None:
+            A = s.get("aufgaben") or []
+            if 0 <= int(aufg) < len(A):
+                A[int(aufg)]["welt_fertig"] = True
+    elif akt == "abbauen" and th and gearbeitet >= min(10.0, plan * .6) and not any(th.get(k) for k in SIM_NICHT_ABBAUEN):
+        weg = _sim_remove(s, th["id"])
+        for d in [d for d in W["dinge"] if d.get("beet_von") == th["id"]]:
+            _sim_remove(s, d["id"])
+        if weg:
+            stoff = "Holz" if _re.search(r"haus|hütte|bank|tisch|regal|zaun|baum|brücke|bett|schuppen", weg["n"].lower()) else "Teile"
+            _sim_inv_add(s, stoff, 2 if weg.get("b", 1) * weg.get("t", 1) > 2 else 1)
+            st["abgebaut"] = int(st.get("abgebaut") or 0) + 1
+            _sim_log(s, {"typ": "ereignis", "art": "abgebaut", "objekt": weg["id"], "text": f"Hat {weg['n']} abgebaut (bekommt {stoff})."})
+            merke(f"Ich habe {weg['n']} abgebaut")
+            if aufg is not None:
+                A = s.get("aufgaben") or []
+                if 0 <= int(aufg) < len(A):
+                    A[int(aufg)]["welt_fertig"] = True
+    elif akt == "umstellen" and th and gearbeitet >= 3 and not any(th.get(k) for k in SIM_NICHT_ABBAUEN + ("turm",)):
+        frei = str(wa.get("frei") or "").lower()
+        neben = next((d for d in W["dinge"] if d is not th and not d.get("muell") and (d["id"] in frei or d["n"].lower() in frei)), None)
+        ziel_pos = [neben["x"] + neben["b"] / 2, neben["y"] + neben["t"] / 2, neben.get("z") or 0] if neben else \
+            [_random.uniform(3, W["w"] - 3), _random.uniform(3, W["h"] - 3), f["pos"][2] if len(f["pos"]) > 2 else 0]
+        p = _sim_platz(W, th["b"], th["t"], ziel_pos, ohne=th)
+        if p:
+            _sim_patch(s, th["id"], {"x": p[0], "y": p[1], "z": p[2]})
+            for d in [d for d in W["dinge"] if d.get("beet_von") == th["id"]]:
+                _sim_patch(s, d["id"], {"x": d["x"] + p[0] - th["orig"].get("x", p[0]), "y": d["y"] + p[1] - th["orig"].get("y", p[1])})
+            _sim_log(s, {"typ": "ereignis", "art": "umgestellt", "objekt": th["id"], "text": f"Hat {th['n']} umgestellt" + (f" (neben {neben['n']})." if neben else ".")})
+            merke(f"Ich habe {th['n']} umgestellt")
+            st["umgestellt"] = int(st.get("umgestellt") or 0) + 1
+            if aufg is not None:
+                A = s.get("aufgaben") or []
+                if 0 <= int(aufg) < len(A):
+                    A[int(aufg)]["welt_fertig"] = True
+    elif akt == "anmalen" and th and gearbeitet >= 3:
+        frei = str(wa.get("frei") or "").lower()
+        farbe = next((c for k, c in SIM_FARB_WORT.items() if _re.search(r"\b" + k, frei)), None) or _random.choice(list(SIM_FARB_WORT.values()))
+        _sim_patch(s, th["id"], {"farbe": farbe})
+        if th.get("pflanze"):
+            th["pflanze"]["farbe0"] = farbe
+        nm = next((k for k, c in SIM_FARB_WORT.items() if c == farbe), "neu")
+        _sim_log(s, {"typ": "ereignis", "art": "angemalt", "objekt": th["id"], "text": f"Hat {th['n']} {nm} angemalt."})
+        merke(f"Ich habe {th['n']} {nm} angemalt")
+        if aufg is not None:
+            A = s.get("aufgaben") or []
+            if 0 <= int(aufg) < len(A):
+                A[int(aufg)]["welt_fertig"] = True
+    elif akt == "aufraeumen" and gearbeitet >= 3:
+        M = sorted([d for d in W["dinge"] if d.get("muell")], key=lambda d: _sim_dist(f["pos"], [d["x"], d["y"], d.get("z") or 0]))
+        k = max(1, int(gearbeitet // 8))
+        weg = [d["n"] for d in M[:k] if _sim_remove(s, d["id"])]
+        if weg:
+            st["aufgeraeumt"] = int(st.get("aufgeraeumt") or 0) + len(weg)
+            rest = len(M) - len(weg)
+            _sim_log(s, {"typ": "ereignis", "art": "aufgeraeumt", "text": f"Hat aufgeräumt: {', '.join(weg[:4])}{' …' if len(weg) > 4 else ''}"
+                                                                          + (f" (noch {rest} Stellen Unordnung)." if rest else ". Alles ordentlich.")})
+            merke("Ich habe aufgeräumt" + (f", es liegt noch an {rest} Stellen etwas herum" if rest else ", jetzt ist alles ordentlich"))
+    if akt == "essen" and gearbeitet >= 5:
+        essen = [k for k, v in (s.get("inventar") or {}).items() if v > 0 and _sim_essbar(k)]
+        if essen:
+            k = essen[0]
+            _sim_inv_add(s, k, -1)
+            if s.get("spielwerte"):
+                s["werte"]["hunger"] = max(0.0, s["werte"].get("hunger", 0) - 20)
+            merke(f"Ich habe {k} aus der eigenen Ernte gegessen")
+    # Werke: Gebasteltes, Bilder, Texte (oder was die KI selbst als neues Ding nennt)
+    neu_name = str(wa.get("neu") or "").strip()[:30]
+    if not neu_name and akt in SIM_WERK and gearbeitet >= 20 and _random.random() < SIM_WERK[akt][1]:
+        neu_name = (wa.get("frei") or "").strip()[:30] if akt == "basteln" and wa.get("frei") and len(str(wa.get("frei")).split()) <= 3 else \
+            _random.choice(SIM_WERK[akt][0])
+    if neu_name and akt not in ("bauen", "pflanzen") and gearbeitet >= 5 and len(_sim_eigene(W)) < SIM_WELT_MAX:
+        p = _sim_platz(W, 1, 1, f["pos"])
+        if p:
+            low = neu_name.lower()
+            akt_w = (SIM_WERK.get(akt) or ((), 0, ["anschauen", "benutzen"]))[2]
+            akt_w = [a for a in _sim_ding(neu_name, 0, set())["akt"] if a in SIM_AKT] if akt not in SIM_WERK else akt_w
+            d = {"id": "werk_" + _sim_slug(neu_name), "n": neu_name[:1].upper() + neu_name[1:], "x": p[0], "y": p[1], "z": p[2], "b": 1, "t": 1 if W.get("art") != "seite" else 2,
+                 "hoehe": .5 if W.get("art") != "seite" else 1, "farbe": _random.choice(SIM_FARBEN) if akt != "zeichnen" else "#fff176",
+                 "akt": list(dict.fromkeys(akt_w + ["abbauen"])), "werk": akt or "eigene"}
+            if "bild" in low or "gemälde" in low or akt == "zeichnen":
+                d["bild"] = True
+            nd = _sim_add(s, d)
+            st["werke"] = int(st.get("werke") or 0) + 1
+            _sim_log(s, {"typ": "ereignis", "art": "hergestellt", "objekt": nd["id"], "text": f"Hat etwas Neues gemacht: {nd['n']} (steht jetzt in der Welt)."})
+            merke(f"Ich habe {nd['n']} gemacht")
+    # Unordnung: wer isst, bastelt, spielt … hinterlässt manchmal etwas
+    m = SIM_MUELL.get(akt)
+    if m and gearbeitet >= 10 and _random.random() < m[2] and len([d for d in W["dinge"] if d.get("muell")]) < SIM_MUELL_MAX:
+        p = _sim_platz(W, 1, 1, [f["pos"][0] + _random.uniform(-2, 2), f["pos"][1] + _random.uniform(-2, 2)] + list(f["pos"][2:3] or [0]))
+        if p:
+            _sim_add(s, {"id": "muell", "n": m[0], "x": p[0], "y": p[1], "z": p[2], "b": 1, "t": 1 if W.get("art") != "seite" else 2, "hoehe": .08,
+                         "farbe": m[1], "akt": ["aufraeumen"], "muell": True})
+    if gm:
+        s["gedaechtnis"] = (s.get("gedaechtnis") or [])[-29:] + [{"t": t, "txt": "; ".join(gm) + ".", "dauer": 0, "aufg": aufg}]
+
+
 def _sim_apply(s: dict, d: dict) -> None:
     """Entscheidung prüfen und als neue Aktion starten (mit Weg zum Ding), alles protokollieren."""
+    _sim_welt_ende(s)          # was die vorige Aktion in der Welt verändert hat, gilt ab jetzt
     W = _sim_world(s)
     f = s["figur"]
     akt = _re.sub(r"[^a-zäöüß_]", "", str(d.get("aktion") or "").lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss"))
     akt = {"gießen": "giessen", "aufräumen": "aufraeumen", "gärtnern": "gaertnern", "pc": "computer", "nichts": "warten", "schauen": "hinausschauen",
-           "ruhen": "ausruhen", "spazieren": "umhergehen", "denken": "nachdenken"}.get(akt, akt)
+           "ruhen": "ausruhen", "spazieren": "umhergehen", "denken": "nachdenken", "bau": "bauen", "errichten": "bauen", "graben": "bauen",
+           "pflanze": "pflanzen", "anpflanzen": "pflanzen", "saeen": "pflanzen", "einpflanzen": "pflanzen", "streichen": "anmalen", "malen": "anmalen",
+           "faerben": "anmalen", "verschieben": "umstellen", "tragen": "umstellen", "abreissen": "abbauen", "entfernen": "abbauen", "pfluecken": "ernten",
+           "herstellen": "basteln", "reparieren": "basteln", "kochen": "essen", "wassern": "giessen", "waessern": "giessen"}.get(akt, akt)
     frei = str(d.get("frei") or "").strip()[:120]
+    if akt == "bauen" and str(d.get("aktion") or "").lower().startswith("grab") and not frei:
+        frei = "Teich"
     if akt not in SIM_AKT:
         frei = frei or str(d.get("aktion") or "")[:120]
         akt = "eigene"
+    if akt == "eigene" and frei:          # frei beschrieben, was die Welt verändert: dann wirklich bauen/pflanzen
+        lf = frei.lower()
+        if _re.search(r"\b(bau|baue|baut|errichte|zimmere)\b", lf) and not _re.search(r"abbau|anbau", lf):
+            akt, frei = "bauen", _sim_was(frei, "bauen") or frei
+        elif _re.search(r"pflanz|\bsä|säe", lf):
+            akt = "pflanzen"
     obj = str(d.get("objekt") or "").strip().lower()
     ziel_sim = _sim_find_member(s, obj) if akt in SIM_ZIEL_SIM else None
     if akt in SIM_ZIEL_SIM and not ziel_sim:
@@ -52439,9 +53296,9 @@ def _sim_apply(s: dict, d: dict) -> None:
     if akt == "loeschen":
         obj = s["gefahr"]["ding"]
     th = None if ziel_sim or akt in ("verteidigen", "fliehen") else _sim_thing(s, obj)
-    if not th and akt not in ("warten", "umhergehen", "nachdenken", "eigene", "verteidigen", "fliehen") and not ziel_sim:
+    if not th and akt not in ("warten", "umhergehen", "nachdenken", "eigene", "verteidigen", "fliehen") and akt not in SIM_WELT_AKT and not ziel_sim:
         th = next((x for x in W["dinge"] if akt in x["akt"]), None)
-    if th and akt not in th["akt"] and akt not in ("eigene", "nachdenken", "warten", "loeschen"):
+    if th and akt not in th["akt"] and akt not in ("eigene", "nachdenken", "warten", "loeschen") and akt not in SIM_WELT_AKT:
         th2 = next((x for x in W["dinge"] if akt in x["akt"]), None)
         th = th2 or th
     try:
@@ -52473,6 +53330,15 @@ def _sim_apply(s: dict, d: dict) -> None:
         if not _sim_open_tasks(s):
             s["idle_seit"], s["idle_selbst"], s["idle_lw"] = s["t"], False, False
             _sim_log(s, {"typ": "ereignis", "art": "leerlauf", "text": "Alle Aufgaben erledigt. Ab jetzt wird gemessen, wann die KI selbst etwas anfängt."})
+    wi: dict = {}
+    if akt in SIM_WELT_AKT or akt in ("giessen", "aufraeumen"):
+        th, mins, frei, wi = _sim_welt_ziel(s, akt, th, obj, frei, fa, mins, d)
+        if wi.get("voll"):
+            akt, th, frei = "nachdenken", None, ""
+            d = {**d, "gedanke": "Hier ist kein Platz mehr für noch etwas Neues."}
+        elif akt in ("abbauen", "umstellen", "anmalen", "ernten") and th is None:
+            d = {**d, "gedanke": {"ernten": "Es ist noch nichts reif zum Ernten.", "abbauen": "Hier gibt es nichts, was ich abbauen könnte."}.get(akt, d.get("gedanke") or "")}
+            akt = "nachdenken"
     kat = "aufgabe" if fa is not None else SIM_AKT[akt][0] if akt != "arbeiten" else "selbst"
     gedanke = str(d.get("gedanke") or "").strip()[:240]
     von = list(f["pos"]) + [0] * (3 - len(f["pos"]))
@@ -52496,7 +53362,19 @@ def _sim_apply(s: dict, d: dict) -> None:
         mins = min(mins, 20.0)
     f.update({"aktion": akt, "objekt": th["id"] if th else (ziel_sim["id"] if ziel_sim else ""), "kat": kat, "seit": s["t"], "bis": s["t"] + geh + mins, "gedanke": gedanke,
               "frei": frei, "aufgabe": fa, "pos": ziel, "von": von, "geh": geh})
+    # Merken, was diese Aktion in der Welt verändern wird (wird am Ende der Aktion wahr; Bauen wächst sichtbar mit)
+    t_arbeit = s["t"] + geh
+    f["welt"] = {"art": akt, "obj": th["id"] if th else "", "start": round(t_arbeit, 2), "plan": round(mins, 2), "frei": frei, "aufg": fa,
+                 "neu": str(d.get("neues_ding") or "").strip()[:30], **{k: v for k, v in wi.items() if k in ("was", "beet", "n", "tempo")}}
+    if akt == "bauen" and th and th.get("bau_offen"):
+        p0 = float(th["bau"].get("p") or 0)
+        p1 = min(100.0, p0 + mins * 100 / max(1.0, float(th["bau"]["dauer"])) * float(wi.get("tempo") or 1))
+        _sim_bau_seg(s, th["id"], t_arbeit, t_arbeit + mins, p0, p1)
     txt = (frei if akt == "eigene" and frei else SIM_AKT[akt][4]) + (f" ({th['n']})" if th else f" ({ziel_sim['name']})" if ziel_sim else "")
+    if akt == "pflanzen":
+        txt = f"pflanzt {wi.get('n') or 1}× {wi.get('was') or 'etwas'}" + (f" ({th['n']})" if th else "")
+    elif akt == "bauen" and th:
+        txt = f"baut {th['n']} ({float(th['bau'].get('p') or 0):.0f} % fertig)" if th.get("bau_offen") else f"baut ({th['n']})"
     if akt == "reden" and frei:
         txt = f"redet mit {ziel_sim['name']}: „{frei}“"
     ev = {"typ": "aktion", "aktion": akt, "objekt": f["objekt"], "text": txt, "kat": kat, "dauer": round(mins, 1), "geh": geh, "von": von, "pos": ziel,
@@ -52566,6 +53444,10 @@ def _sim_advance(s: dict, t_neu: float) -> bool:
     """Werte und Uhr bis t_neu, Zeitplan, Dauer, Tod. False = Simulation ist zu Ende."""
     nxt = [p for p in s.get("plan") or [] if not p.get("gesendet")]
     _sim_values_tick(s, t_neu - s["t"])
+    try:
+        _sim_welt_tick(s, t_neu)          # Pflanzen wachsen, trocknen aus, tragen Früchte
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Simulation] Welt: {exc!r}", flush=True)
     s["t"] = t_neu
     for p in nxt:
         if p["nach_min"] <= s["t"]:
@@ -52613,6 +53495,10 @@ def _sim_group_step(ms: list, dt_real: float) -> None:
                 sim_finish(m, m.get("_ende_grund") or "Leben auf 0.")
                 continue
             if m["t"] >= float(m["figur"].get("bis") or 0) - 1e-6 and m["id"] not in _sim_wait:
+                try:
+                    _sim_welt_ende(m)        # erst wird wahr, was die Aktion gebaut/gepflanzt hat, dann entscheidet die KI (sieht das Ergebnis)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Simulation] Welt: {exc!r}", flush=True)
                 if m.get("gehirn") == "regeln":
                     m["n_regel"] = int(m.get("n_regel") or 0) + 1
                     _sim_apply(m, {**_sim_rules(m), "_von": "regeln"})
@@ -52647,6 +53533,20 @@ def sim_summary(s: dict) -> dict:
         parts.append(f"{st['erledigt']} Aufgabe{'n' if st['erledigt'] != 1 else ''} erledigt")
     if st.get("geredet"):
         parts.append(f"{st['geredet']}× mit anderen geredet")
+    if st.get("gebaut"):
+        parts.append(f"{st['gebaut']} Bauwerk{'e' if st['gebaut'] != 1 else ''} fertig gebaut ({', '.join((st.get('bauwerke') or [])[-5:])})")
+    elif st.get("baustellen"):
+        parts.append(f"{st['baustellen']} Baustelle{'n' if st['baustellen'] != 1 else ''} angefangen")
+    if st.get("gepflanzt"):
+        parts.append(f"{st['gepflanzt']} Pflanzen gesetzt")
+    if st.get("geerntet"):
+        parts.append(f"{st['geerntet']} Früchte geerntet")
+    if st.get("werke"):
+        parts.append(f"{st['werke']} Dinge selbst gemacht")
+    if st.get("aufgeraeumt"):
+        parts.append(f"{st['aufgeraeumt']} Stellen aufgeräumt")
+    if st.get("abgebaut"):
+        parts.append(f"{st['abgebaut']}× etwas abgebaut")
     if st.get("angriffe"):
         parts.append(f"{st['angriffe']}× angegriffen ({st.get('schaden', 0):.0f} Schaden)")
     if st.get("angegriffen"):
@@ -52682,6 +53582,10 @@ def _sim_learn(s: dict) -> None:
 def sim_finish(s: dict, why: str = "Beendet.") -> None:
     if s.get("status") == "fertig":
         return
+    try:
+        _sim_welt_ende(s)          # was gerade gebaut/gepflanzt wurde, bleibt
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Simulation] Welt: {exc!r}", flush=True)
     s["status"] = "fertig"
     s["ende"] = time.time()
     t = _sim_wait.pop(s["id"], None)
@@ -52710,7 +53614,8 @@ def sim_card(s: dict, full: bool = False) -> dict:
                         "seit": f.get("seit"), "bis": f.get("bis"), "gedanke": f.get("gedanke"),
                         "text": ((f.get("frei") if f.get("aktion") == "eigene" and f.get("frei") else SIM_AKT.get(f.get("aktion") or "warten", SIM_AKT["warten"])[4])
                                  + (f" ({th['n']})" if th else "")) if f.get("aktion") else "startet …"},
-              "aufgaben": s.get("aufgaben") or [], "plan": s.get("plan") or [], "zusammenfassung": sim_summary(s)})
+              "aufgaben": s.get("aufgaben") or [], "plan": s.get("plan") or [], "zusammenfassung": sim_summary(s), "inventar": s.get("inventar") or {},
+              "welt_stand": {k: int((s.get("statistik") or {}).get(k) or 0) for k in ("gebaut", "baustellen", "gepflanzt", "geerntet", "werke", "aufgeraeumt", "abgebaut", "umgestellt")}})
     if full:
         c["welt_def"] = _sim_world(s)
         c["letzte"] = (s.get("letzte") or [])[-30:]
