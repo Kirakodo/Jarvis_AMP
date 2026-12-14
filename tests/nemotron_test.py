@@ -210,6 +210,23 @@ async def main():
     check(STD in st["installiert"] and st["titel"] and st["ram"] > 0, f"Status: installiert/titel/ram {st['installiert']}")
     check(not any("backup" in n for n in st["installiert"]), "Status ohne Sicherungs-Kopien")
 
+    # Updates für ALLE geladenen Modelle (nicht nur das aktive)
+    r = await h.model_check()
+    M = {x["name"]: x for x in r.get("modelle", [])}
+    check(M.get(h.LOCAL_MODEL, {}).get("aktiv") and BOLT in M and not any("vorher" in n for n in M),
+          f"Prüfung zeigt jedes geladene Modell: {list(M)}")
+    check(all(x["da"] for x in M.values()), "neue Version je Modell erkannt (Digest anders)")
+    out = await h.model_update_alle()
+    check(out.get("ok") and set(out["aktualisiert"]) == set(M), f"Alle aktualisieren gestartet: {out}")
+    for _ in range(100):
+        await asyncio.sleep(0.1)
+        last = h._kv_get("model_update_last", None) or {}
+        if "Modelle aktualisiert" in last.get("meldung", "") and not h._mdl_lock.locked():
+            break
+    check("Modelle aktualisiert" in last.get("meldung", "") and h.LOCAL_MODEL == STD, f"Alle aktualisiert, aktives bleibt: {last.get('meldung')}")
+    t = await h.TOOLS["modell_update"]["fn"]({"aktion": "pruefen"}, {})
+    check(len(t.get("geladene_modelle", [])) == len(M), f"Sprache „Prüfe alle Modelle“: {t.get('geladene_modelle')}")
+
     srv.shutdown()
     print()
     print("FEHLER:" if fehler else "Alles OK", *fehler, sep="\n  ")

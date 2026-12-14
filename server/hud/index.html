@@ -420,8 +420,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .mdl-list .mdl-it small { display: block; font-size: 12px; opacity: .65; line-height: 1.4; overflow-wrap: anywhere; }
   .mdl-list .mdl-it .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--accent); white-space: nowrap; }
   .mdl-list .mdl-it .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
-  .mdl-upd { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .mdl-upd > span { flex: 1; min-width: 12em; } .mdl-upd .warn { color: var(--warn); } .mdl-upd small { display: block; opacity: .6; font-size: 12px; }
+  .mdl-upd { border: 1px solid var(--line); border-radius: 10px; font-size: 13.5px; line-height: 1.5; overflow: hidden; }
+  .mdl-upd .mdl-u-head, .mdl-upd .mdl-u-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+  .mdl-upd .mdl-u-head { background: rgba(var(--acc-rgb), .05); } .mdl-upd .mdl-u-row + .mdl-u-row, .mdl-upd .mdl-u-head + .mdl-u-row { border-top: 1px solid var(--line); }
+  .mdl-upd span:first-child { flex: 1; min-width: 0; } .mdl-upd .warn { color: var(--warn); } .mdl-upd small { display: block; opacity: .65; font-size: 12px; overflow-wrap: anywhere; }
+  .mdl-upd b { font-weight: 500; } .mdl-upd .tag { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--accent); }
+  .mdl-upd .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
   /* ---------- Handy-Modus ---------- */
   .m-mic { display: none; }
   body.mobile header { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 6px; }
@@ -2519,8 +2523,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <p class="hint">„Verwenden“ lädt das Modell auf den Server und testet es (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Nur wenn alles klappt, stellt Jarvis um, sonst bleibt das bisherige. Das alte Modell bleibt geladen, du kannst jederzeit zurück.</p>
     <h4 class="set-sub">Updates</h4>
     <div class="mdl-upd" id="mdl-upd"></div>
-    <button class="wide-btn" id="btn-mdl-check">Nach neuen Modellen suchen</button>
-    <p class="hint">Der Server sucht einmal am Tag selbst und meldet Neues. Per Sprache: „Richte Nemotron ein“, „Zurück zum Standard-Modell“, „Prüfe das Modell auf Updates“, „Frag zuerst die lokale KI“.</p>
+    <button class="wide-btn" id="btn-mdl-check">Alle Modelle prüfen</button>
+    <p class="hint">Geprüft werden alle Modelle auf dem Server, nicht nur das aktive. Das aktive wird vor dem Umstellen gesichert und getestet, die anderen werden nur neu geladen. Der Server prüft einmal am Tag selbst und meldet Neues. Per Sprache: „Prüfe alle Modelle auf Updates“, „Aktualisiere alle Modelle“, „Richte Nemotron ein“, „Zurück zum Standard-Modell“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wachwort">
@@ -8001,15 +8005,19 @@ const MDL = (() => {
       return `<div class="mdl-it ${x.akt ? "akt" : ""} ${nein ? "nein" : ""}"><div><b>${esc(x.titel || nice(x.name, j))}</b><small>${esc(x.name)}${sub ? " · " + esc(sub) : ""}</small></div>${st}</div>`;
     }).join("");
   }
-  function upd(j) {
-    const p = j.pruefung, box = $("#mdl-upd"); let txt, btn = "";
-    if (!p) txt = "Noch nicht gesucht.";
-    else if (p.fehler) txt = `<span class="warn">${esc(p.fehler)}</span>`;
-    else if (p.update && p.update.da && p.modell === j.modell) { txt = `<span class="warn">Neue Version von ${esc(nice(j.modell, j))} (${gb(p.update.groesse)})</span>`;
-      btn = `<button class="small-btn" data-mdl-up="" ${j.laeuft ? "disabled" : ""}>Aktualisieren</button>`; }
-    else { const n = (p.nachfolger || []).filter(x => x.passt).length;
-      txt = `${esc(nice(j.modell, j))} ist aktuell.` + (n ? ` <span class="warn">${n} neueres Modell${n > 1 ? "e" : ""} oben in der Liste.</span>` : ""); }
-    box.innerHTML = `<span>${txt}${p ? `<small>Zuletzt gesucht: ${new Date(p.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</small>` : ""}</span>${btn}`;
+  function upd(j) {  // Update-Stand JEDES geladenen Modells, einzeln oder alle auf einmal aktualisieren
+    const p = j.pruefung, box = $("#mdl-upd"), dis = j.laeuft ? "disabled" : "";
+    if (!p) { box.innerHTML = `<div class="mdl-u-row"><span>Noch nicht gesucht. Tippe unten auf „Alle Modelle prüfen“.</span></div>`; return; }
+    const M = p.modelle || [{ name: p.modell, titel: nice(p.modell, j), aktiv: true, da: !!(p.update && p.update.da), groesse: (p.update || {}).groesse, fehler: p.fehler }];
+    const inst = new Set([j.modell, ...(j.installiert || [])]), rows = M.filter(x => inst.has(x.name));
+    const n = rows.filter(x => x.da).length, nf = (p.nachfolger || []).filter(x => x.passt).length;
+    box.innerHTML = `<div class="mdl-u-head"><span>${n ? `<span class="warn">${n} von ${rows.length} Modell${rows.length > 1 ? "en" : ""} mit neuer Version</span>` : `Alle ${rows.length} Modell${rows.length > 1 ? "e sind" : " ist"} aktuell.`}` +
+      `${nf ? ` <span class="warn">${nf} neueres Modell${nf > 1 ? "e" : ""} oben in der Liste.</span>` : ""}<small>Zuletzt geprüft: ${new Date(p.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</small></span>` +
+      `${n > 1 ? `<button class="small-btn" data-mdl-alle ${dis}>Alle aktualisieren</button>` : ""}</div>` +
+      rows.map(x => `<div class="mdl-u-row"><span><b>${esc(x.titel || nice(x.name, j))}</b>${x.aktiv ? ` <span class="tag">Aktiv</span>` : ""}` +
+        `<small>${esc(x.name)} · ${x.da ? `<span class="warn">neue Version${x.groesse ? " (" + gb(x.groesse) + ")" : ""}</span>` : x.fehler ? esc(x.fehler) : "aktuell ✓"}</small></span>` +
+        (x.da ? (x.aktiv ? `<button class="small-btn" data-mdl-up="" ${dis} title="Mit Sicherung und Test">Aktualisieren</button>`
+                         : `<button class="small-btn" data-mdl-pull="${esc(x.name)}" ${dis}>Aktualisieren</button>`) : "") + `</div>`).join("");
   }
   function show(j) {
     if (!j || !$("#mdl-hero")) return; last = j;
@@ -8036,9 +8044,13 @@ const MDL = (() => {
     try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-hero").innerHTML = `<div class="mdl-load">Nur mit Verbindung zum Server.</div>`; } catch {}
   }
   async function check() {
-    $("#mdl-upd").innerHTML = "<span>Suche in der Ollama-Bibliothek …</span>";
+    $("#mdl-upd").innerHTML = `<div class="mdl-u-row"><span>Prüfe alle Modelle in der Ollama-Bibliothek …</span></div>`;
     try { const r = await fetch("/j/model/check", { method: "POST" }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); show(j); }
-    catch (e) { $("#mdl-upd").innerHTML = `<span class="warn">Suche ging nicht: ${esc(e.message)}</span>`; }
+    catch (e) { $("#mdl-upd").innerHTML = `<div class="mdl-u-row"><span class="warn">Prüfung ging nicht: ${esc(e.message)}</span></div>`; }
+  }
+  async function post(url, body, msg) {
+    try { const r = await jpost(url, body); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); toast(j.meldung || msg); load(); }
+    catch (e) { toast("Update: " + e.message); }
   }
   async function up(ziel, vorne) {
     try { const r = await fetch("/j/model/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ziel, vorne: !!vorne }) });
@@ -8047,6 +8059,8 @@ const MDL = (() => {
   }
   document.addEventListener("click", e => {
     if (e.target.closest("#btn-mdl-check")) check();
+    const al = e.target.closest("[data-mdl-alle]"); if (al && !al.disabled) post("/j/model/alle", {}, "Alle Modelle werden aktualisiert …");
+    const pl = e.target.closest("[data-mdl-pull]"); if (pl && !pl.disabled) post("/j/model/laden", { name: pl.dataset.mdlPull }, "Wird aktualisiert …");
     const b = e.target.closest("[data-mdl-up]"); if (b && !b.disabled) up(b.dataset.mdlUp, b.dataset.mdlVorne);
   });
   setTimeout(load, 2500);

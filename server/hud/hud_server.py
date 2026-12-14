@@ -43550,8 +43550,20 @@ async def model_check(notify: bool = False) -> dict:
             res["update"] = {"da": bool(ld) and ld != cur["digest"], "groesse": cur["size"], "passt": fit, "info": why}
         cands = _mdl_successors(main)
         alts = [a for a in _MDL_ALTERNATIVEN if a["name"] != main]
+        weitere = [n for n, m in local.items() if n != main and _is_chat_model(m) and not _re.search(_MDL_KOPIE, n)]
         found = await asyncio.gather(*[_mdl_remote(c, n) for n in cands])
         found_alt = await asyncio.gather(*[_mdl_remote(c, a["name"]) for a in alts])
+        found_w = await asyncio.gather(*[_mdl_remote(c, n) for n in weitere])
+    # Update-Stand JEDES geladenen Modells (aktives zuerst), damit alle aktuell bleiben, nicht nur das aktive
+    u = res["update"] or {}
+    res["modelle"] = [{"name": main, "titel": _ai_local_title(main), "aktiv": True, "da": bool(u.get("da")), "groesse": u.get("groesse") or 0,
+                       "fehler": res["fehler"] or ("" if res["update"] else "in der Ollama-Bibliothek nicht gefunden")}]
+    for n, f in zip(weitere, found_w):
+        ld = str((local.get(n) or {}).get("digest") or "")
+        ok = bool(f) and not f.get("fehler")
+        res["modelle"].append({"name": n, "titel": _ai_local_title(n), "aktiv": False, "da": ok and bool(ld) and ld != f["digest"],
+                               "groesse": f["size"] if ok else 0,
+                               "fehler": "" if ok else ((f or {}).get("fehler") or "in der Ollama-Bibliothek nicht gefunden")})
     for n, f in zip(cands, found):
         if f and not f.get("fehler"):
             fit, why = _mdl_fit(f["size"])
@@ -43567,14 +43579,15 @@ async def model_check(notify: bool = False) -> dict:
     if notify:
         seen = set(_kv_get("model_check_seen", []) or [])
         neu = [x["name"] for x in res["nachfolger"] if x["passt"] and x["name"] not in seen]
-        if res["update"] and res["update"]["da"] and ("upd:" + main) not in seen:
-            neu.append("upd:" + main)
+        for x in res["modelle"]:  # neue Version eines geladenen Modells (aktiv oder weiteres)
+            if x["da"] and ("upd:" + x["name"]) not in seen:
+                neu.append("upd:" + x["name"])
         if neu:
             _kv_set("model_check_seen", sorted(seen | set(neu))[-50:])
             txt = ", ".join(n.replace("upd:", "neue Version von ") for n in neu)
             event(f"Sprachmodell: {txt} verfügbar")
             try:
-                await push(f"Neues Sprachmodell verfügbar: {txt}. Sag „Aktualisiere das Modell“ oder tippe in den Einstellungen unter KI-Modell.",
+                await push(f"Neues Sprachmodell verfügbar: {txt}. Sag „Aktualisiere alle Modelle“ oder tippe in den Einstellungen unter KI-Modell.",
                            "Jarvis Modell", kind="update")
             except Exception:  # noqa: BLE001
                 pass
@@ -43898,7 +43911,7 @@ async def model_laden(name: str) -> dict:
             _mdl.update(state="läuft", ziel=name, step=f"{name} laden (bleibt Zusatz-Modell)", pct=None, t=time.time())
             try:
                 await _mdl_pull(name)
-                msg = f"{_ai_local_title(name)} ist geladen und steht in der KI-Reihenfolge bereit."
+                msg = f"{_ai_local_title(name)} ist geladen und aktuell."
             except Exception as e:  # noqa: BLE001
                 msg = f"{name} laden ging nicht: {str(e)[:200]}"
             _mdl.update(state="", step="", pct=None)
@@ -43906,9 +43919,60 @@ async def model_laden(name: str) -> dict:
             await _ollama_installed_refresh()
             event(msg)
             _kv_set("model_update_last", {"ok": "ging nicht" not in msg, "modell": _mdl_main(), "meldung": msg, "t": int(time.time())})
+        try:
+            await model_check()
+        except Exception:  # noqa: BLE001
+            pass
     asyncio.create_task(run())
     await asyncio.sleep(0.1)
     return {"ok": True, "gestartet": name}
+
+
+async def model_update_alle() -> dict:
+    """Alle geladenen Modelle mit neuer Version aktualisieren: weitere nur neu laden, das aktive mit Sicherung + Selbsttest."""
+    if IS_PC:
+        return {"fehler": "Läuft nur auf dem Server."}
+    if _mdl_lock.locked():
+        return {"fehler": f"Läuft schon: {_mdl['step']}"}
+    chk = await model_check()
+    neu = [x for x in chk.get("modelle", []) if x["da"]]
+    if not neu:
+        return {"ok": True, "aktualisiert": [], "meldung": "Alle Modelle sind aktuell."}
+
+    async def run():
+        fertig, fehler = [], []
+        for x in [x for x in neu if not x["aktiv"]]:
+            async with _mdl_lock:
+                _mdl.update(state="läuft", ziel=x["name"], step=f"{x['titel']} aktualisieren", pct=None, t=time.time())
+                try:
+                    await _mdl_pull(x["name"])
+                    fertig.append(x["titel"])
+                except Exception as e:  # noqa: BLE001
+                    fehler.append(f"{x['titel']}: {str(e)[:120]}")
+                _mdl.update(state="", step="", pct=None)
+        if any(x["aktiv"] for x in neu):
+            out = await model_update("")
+            (fertig if out.get("ok") else fehler).append(_ai_local_title(_mdl_main()) + ("" if out.get("ok") else ": " + out.get("meldung", "")))
+        msg = ("Modelle aktualisiert: " + ", ".join(fertig) + "." if fertig else "") + (" Nicht geklappt: " + "; ".join(fehler) if fehler else "")
+        event(msg.strip())
+        _kv_set("model_update_last", {"ok": not fehler, "modell": _mdl_main(), "meldung": msg.strip(), "t": int(time.time()),
+                                      **({"test": (_kv_get("model_update_last", None) or {}).get("test")} if any(x["aktiv"] for x in neu) else {})})
+        try:
+            await model_check()
+            await push(msg.strip(), "Jarvis Modell", level="warn" if fehler else "info", kind="update")
+        except Exception:  # noqa: BLE001
+            pass
+    asyncio.create_task(run())
+    await asyncio.sleep(0.1)
+    return {"ok": True, "aktualisiert": [x["name"] for x in neu], "meldung": "Läuft im Hintergrund: " + ", ".join(x["titel"] for x in neu)}
+
+
+@app.post("/j/model/alle")
+async def j_model_alle():
+    r = await model_update_alle()
+    if r.get("fehler"):
+        return JSONResponse({"detail": r["fehler"]}, status_code=409)
+    return JSONResponse({**_mdl_status(), "meldung": r.get("meldung")})
 
 
 @app.post("/j/model/laden")
@@ -43924,7 +43988,8 @@ async def j_model_laden(request: Request):
 
 
 @_tool("modell_update", "Lokales Sprachmodell (Ollama auf dem Server): auf Updates prüfen, aktualisieren oder auf einen Nachfolger "
-       "umsteigen. aktion = status | pruefen | aktualisieren. ziel (optional) = Modellname zum Umsteigen, z. B. qwen3.6:4b, "
+       "umsteigen. Prüfen schaut ALLE geladenen Modelle an. aktion = status | pruefen | aktualisieren. ziel = „alle“ aktualisiert jedes "
+       "geladene Modell mit neuer Version (das aktive bleibt aktiv). Sonst ziel = Modellname zum Umsteigen, z. B. qwen3.6:4b, "
        "nemotron-3.5-bolt:e4b (NVIDIA Nemotron 3.5, auch einfach „nemotron“), nemotron-3.5-lightning:30b, oder „standard“ "
        "für zurück zu qwen3.5:4b; leer = aktuelles Modell neu laden. Vor dem Umstellen testet Jarvis das Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo), "
        "fällt ein Test durch, bleibt das alte. Dauert je nach Größe einige Minuten.",
@@ -43939,9 +44004,12 @@ async def _t_modell_update(a, ctx):
         return {"modell": r["modell"], "update_da": bool(r["update"] and r["update"]["da"]),
                 "nachfolger": [f"{x['name']} ({x['info']})" for x in r["nachfolger"]],
                 "weitere_modelle": [f"{x['titel']} = {x['name']} ({x['info']}; {x['platz']})" for x in r.get("alternativen", [])],
+                "geladene_modelle": [f"{x['titel']}: " + ("neue Version da" if x["da"] else x["fehler"] or "aktuell") for x in r.get("modelle", [])],
                 "fehler": r["fehler"] or None}
     if act.startswith("akt") or act in ("update", "umsteigen", "installieren", "jetzt"):
         ziel = str(a.get("ziel") or "").strip()
+        if _pc_norm(ziel) in ("alle", "alles", "alle modelle", "jedes"):
+            return await model_update_alle()
         if not ziel:
             chk = _kv_get("model_check", None) or await model_check()
             best = [x for x in chk.get("nachfolger", []) if x["passt"]]
