@@ -188,6 +188,110 @@ else {
 }
 Remove-Item -LiteralPath $home2 -Recurse -Force -ErrorAction SilentlyContinue
 
+Write-Host '--- Netzwerk: Text immer als [string] (Abbruch Setup 1.1.51)'
+$shaTxt = '0123456789abcdef0123456789abcdef01234567'
+$bytes = [Text.Encoding]::UTF8.GetBytes("$shaTxt`n")
+Check 'Byte[] -> Text (5.1 liefert application/vnd.github.sha als Byte[])' ((ConvertTo-JarvisText $bytes).Trim() -eq $shaTxt)
+Check 'Byte[] mit BOM -> Text ohne BOM' ((ConvertTo-JarvisText ([byte[]](0xEF, 0xBB, 0xBF) + $bytes)).Trim() -eq $shaTxt)
+Check 'String bleibt String' ((ConvertTo-JarvisText 'abc') -eq 'abc')
+Check 'Umlaute UTF-8' ((ConvertTo-JarvisText ([Text.Encoding]::UTF8.GetBytes('Jürgen'))) -eq 'Jürgen')
+$api = '[{"sha":"' + $shaTxt + '","node_id":"x","commit":{"tree":{"sha":"ffffffffffffffffffffffffffffffffffffffff"}}}]'
+Check 'SHA aus API-Liste' ((ConvertFrom-JarvisShaJson $api) -eq $shaTxt)
+Check 'SHA aus unlesbarer Antwort -> leer' ((ConvertFrom-JarvisShaJson '<html>Fehler</html>') -eq '')
+$atom = '<feed><entry><id>tag:github.com,2008:Grit::Commit/' + $shaTxt + '</id></entry><entry><id>tag:github.com,2008:Grit::Commit/ffffffffffffffffffffffffffffffffffffffff</id></entry></feed>'
+Check 'SHA aus Atom-Feed (neuester Eintrag)' ((ConvertFrom-JarvisAtomSha $atom) -eq $shaTxt)
+$net = [pscustomobject]@{ Status = 0; Network = $true; Body = ''; Message = 'Der Remotename konnte nicht aufgeloest werden'; RateLimited = $false }
+$rl = [pscustomobject]@{ Status = 403; Network = $false; Body = '{"message":"API rate limit exceeded"}'; Message = '403'; RateLimited = $true }
+$f = Get-JarvisShaFailure $net $net
+Check 'kein Netz -> "nicht erreichbar"' ($f.Kind -eq 'offline' -and $f.Reason -match 'nicht erreichbar') (Show $f)
+$f = Get-JarvisShaFailure $rl ([pscustomobject]@{ Status = 429; Network = $false; Body = ''; Message = '429'; RateLimited = $true })
+Check 'Rate-Limit + Atom scheitert -> eigene Meldung' ($f.Kind -eq 'ratelimit' -and $f.Reason -notmatch 'nicht erreichbar') (Show $f)
+$f = Get-JarvisShaFailure $null $null '<html>Wartung</html>'
+Check 'unlesbare Antwort -> "nicht lesbar" + Status + Antwort, NICHT "nicht erreichbar"' ($f.Kind -eq 'unreadable' -and $f.Reason -match 'nicht lesbar \(Status 200\): <html>Wartung' -and $f.Reason -notmatch 'nicht erreichbar') (Show $f)
+$f = Get-JarvisShaFailure ([pscustomobject]@{ Status = 502; Network = $false; Body = ('x' * 500); Message = '502'; RateLimited = $false }) $null
+Check 'Antworttext auf 200 Zeichen gekuerzt' ($f.Reason -match 'Status 502' -and $f.Reason.Length -lt 300) $f.Reason.Length
+$d = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-stand-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+$null = New-Item -ItemType Directory -Force (Join-Path $d 'server/hud')
+Set-Content (Join-Path $d 'server/hud/hud_server.py') 'x'
+$m = @(Get-JarvisMissing $d @('server/hud/hud_server.py', 'server/tts/tts_server.py'))
+Check 'fehlende Datei im Stand erkannt' ($m.Count -eq 1 -and $m[0] -eq 'server/tts/tts_server.py') ($m -join ',')
+Check 'ohne Stand -> alles fehlt' (@(Get-JarvisMissing $null @('a', 'b')).Count -eq 2)
+Remove-Item -LiteralPath $d -Recurse -Force
+
+# Echter HTTP-Abruf mit dem GitHub-Content-Type (unter PowerShell 5.1 kommt .Content hier als Byte[])
+$pyHttp = $null
+foreach ($n in 'python3', 'python') {
+    $c = Get-Command $n -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c -and $c.Source -notmatch 'WindowsApps') { $pyHttp = $c.Source; break }
+}
+if ($pyHttp) {
+    $srv = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-http-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.py')
+    $portFile = "$srv.port"
+    [IO.File]::WriteAllText($srv, @'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/rate"):
+            self.send_response(403); self.send_header("X-RateLimit-Remaining", "0"); self.send_header("Content-Type", "application/json")
+            self.end_headers(); self.wfile.write(b'{"message":"API rate limit exceeded"}'); return
+        b = (sys.argv[2] + "\n").encode()
+        self.send_response(200); self.send_header("Content-Type", "application/vnd.github.sha; charset=utf-8")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[1], "w").write(str(s.server_address[1]))
+s.serve_forever()
+'@, (New-Object Text.UTF8Encoding $false))
+    $spArgs = @{ FilePath = $pyHttp; ArgumentList = @("`"$srv`"", "`"$portFile`"", $shaTxt); PassThru = $true }
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) { $spArgs.WindowStyle = 'Hidden' }
+    $proc = Start-Process @spArgs
+    for ($i = 0; $i -lt 50 -and -not (Test-Path $portFile); $i++) { Start-Sleep -Milliseconds 200 }
+    $port = (Get-Content $portFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+    try {
+        $txt = Get-JarvisText "http://127.0.0.1:$port/sha" @{ Accept = 'application/vnd.github.sha' } 10 1
+        Check "Get-JarvisText liefert [string] bei application/vnd.github.sha (PowerShell $($PSVersionTable.PSVersion))" ($txt -is [string] -and $txt.Trim() -eq $shaTxt) "$($txt.GetType().FullName): $txt"
+    } catch { Check 'Get-JarvisText gegen lokalen Server' $false $_.Exception.Message }
+    try { $null = Get-JarvisText "http://127.0.0.1:$port/rate" @{} 10 3; Check 'Rate-Limit wirft' $false } catch {
+        Check 'Rate-Limit erkannt (403 + X-RateLimit-Remaining: 0), ohne Wiederholung' ($script:lastHttpError.RateLimited -and $script:lastHttpError.Status -eq 403) ($script:lastHttpError | Out-String)
+    }
+    $dl = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-dl-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.txt')
+    Save-JarvisFile "http://127.0.0.1:$port/sha" $dl 10 1
+    Check 'Save-JarvisFile: Datei da, keine .part' ((Test-Path $dl) -and -not (Test-Path "$dl.part") -and (Get-Content $dl -Raw).Trim() -eq $shaTxt)
+    try { Save-JarvisFile "http://127.0.0.1:$port/rate" "$dl.2" 10 1 } catch { }
+    Check 'Save-JarvisFile bei Fehler: keine halbe Datei' (-not (Test-Path "$dl.2") -and -not (Test-Path "$dl.2.part"))
+    try { $null = Get-JarvisText 'http://127.0.0.1:9/' @{} 2 1 } catch { }
+    Check 'Netzwerkfehler als Network erkannt' ($script:lastHttpError.Network -and $script:lastHttpError.Status -eq 0) ($script:lastHttpError | Out-String)
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    Remove-Item $srv, $portFile, $dl -Force -ErrorAction SilentlyContinue
+} else { Check 'Python fuer den HTTP-Test vorhanden' $false }
+
+Write-Host '--- Regeln fuer alle Client-Skripte (statische Pruefung)'
+$client = Join-Path $PSScriptRoot '..\client'
+$netAllowed = 'Get-JarvisText', 'Save-JarvisFile'
+$bare = 'tar', 'tar.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'taskkill', 'taskkill.exe', 'git', 'git.exe', 'python', 'python.exe', 'py', 'curl', 'curl.exe', 'wget'
+$blocks = @{}
+foreach ($file in Get-ChildItem $client -Filter *.ps1) {
+    $t = $null; $e = $null
+    $a = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$t, [ref]$e)
+    Check "$($file.Name): ohne Syntaxfehler" (-not $e) ($e -join '; ')
+    $content = $a.FindAll({ param($x) $x -is [System.Management.Automation.Language.MemberExpressionAst] -and "$($x.Member)" -eq 'Content' }, $true)
+    Check "$($file.Name): kein direktes .Content" (@($content).Count -eq 0) (($content | ForEach-Object { "Zeile $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) -join '; ')
+    $bad = @()
+    foreach ($c in $a.FindAll({ param($x) $x -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+        $name = $c.GetCommandName()
+        if (-not $name) { continue }
+        $fn = $c.Parent
+        while ($fn -and -not ($fn -is [System.Management.Automation.Language.FunctionDefinitionAst])) { $fn = $fn.Parent }
+        if ($name -in 'Invoke-WebRequest', 'Invoke-RestMethod', 'iwr', 'irm' -and -not ($fn -and $fn.Name -in $netAllowed)) { $bad += "Zeile $($c.Extent.StartLineNumber): $name ausserhalb von Get-JarvisText/Save-JarvisFile" }
+        if ($name -in $bare) { $bad += "Zeile $($c.Extent.StartLineNumber): '$name' ueber den PATH-Namen" }
+    }
+    if ($a.Extent.Text -match 'Net\.WebClient') { $bad += 'Net.WebClient' }
+    Check "$($file.Name): HTTP nur ueber die Hilfsfunktionen, Programme mit festem Pfad" ($bad.Count -eq 0) ($bad -join '; ')
+    $txt = [IO.File]::ReadAllText($file.FullName)
+    if ($txt -match '(?s)# >>> jarvis-net.*?# <<< jarvis-net') { $blocks[$file.Name] = $Matches[0] }
+}
+Check 'Netzwerk-Block in install-jarvis.ps1 und start-jarvis-remote.ps1 gleich' ($blocks.Count -eq 2 -and $blocks['install-jarvis.ps1'] -eq $blocks['start-jarvis-remote.ps1']) "gefunden: $($blocks.Keys -join ', ')"
+
 Write-Host ''
 Write-Host "Ergebnis: $script:pass bestanden, $script:fail fehlgeschlagen"
 if ($script:fail) { exit 1 }

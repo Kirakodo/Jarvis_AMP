@@ -4,7 +4,8 @@
 # Test: install-jarvis.ps1 laeuft auf einem frischen Windows ganz durch (Python, Pakete, Stimme, Verknuepfungen),
 # danach starten HUD (PC-Betrieb) und Stimme mit dem installierten Python, zum Schluss wird alles wieder entfernt.
 # Linux (install-jarvis.sh) wird genauso auf Ubuntu x64 und ARM64 (wie Raspberry Pi) getestet.
-# Windows 11 ARM64 (x64-Python per Emulation) und die Pruefungen fuer alle Windows-Varianten: tests/installer_checks_test.ps1.
+# E2E-Matrix: Windows x64 + ARM64, PowerShell 5.1 + 7, GitHub-Download + lokale Quelle (+ GNU-tar im PATH).
+# Pruefungen fuer alle Windows-Varianten und Regeln fuer die Skripte: tests/installer_checks_test.ps1.
 # Veroeffentlicht wird nur von main.
 name: PC-Installer
 
@@ -80,41 +81,94 @@ jobs:
           ~/.openjarvis/launcher/install-jarvis.sh --uninstall --unattended
           [ ! -e ~/.openjarvis ] && [ ! -e ~/.local/share/applications/jarvis.desktop ] || { echo 'nicht entfernt'; exit 1; }
 
-  installer-arm:
-    # Windows 11 auf ARM (wie Surface mit Snapdragon X): x64-Python per Emulation, platform.machine() meldet ARM64
-    name: Installer auf Windows 11 ARM64 (x64-Python per Emulation)
-    runs-on: windows-11-arm
+  e2e:
+    # Ganze Installation wie beim Nutzer: x64 und ARM64, PowerShell 5.1 und 7, echter GitHub-Download und lokale Quelle,
+    # dazu ein Lauf mit GNU-tar (Git for Windows) vorne im PATH. Die Installationsdatei entsteht erst, wenn alle gruen sind.
+    name: E2E ${{ matrix.os }} / ${{ matrix.shell }} / ${{ matrix.quelle }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, shell: powershell, quelle: github }
+          - { os: windows-2022, shell: powershell, quelle: lokal }
+          - { os: windows-2022, shell: pwsh, quelle: github }
+          - { os: windows-2022, shell: pwsh, quelle: lokal }
+          - { os: windows-11-arm, shell: powershell, quelle: github }
+          - { os: windows-11-arm, shell: powershell, quelle: lokal }
+          - { os: windows-11-arm, shell: pwsh, quelle: github }
+          - { os: windows-11-arm, shell: pwsh, quelle: lokal }
+          - { os: windows-2022, shell: powershell, quelle: github-gnutar }
+    env:
+      SHELL_ART: ${{ matrix.shell }}
+      QUELLE: ${{ matrix.quelle }}
+      BRANCH: ${{ github.head_ref || github.ref_name }}
+      EXPECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v6
-      - name: Pruefungen des Installers (PowerShell 5.1)
+      - name: Installation (unsichtbar wie aus jarvis-setup.exe)
         shell: powershell
         run: |
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\installer_checks_test.ps1
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Installation (mit Stimme)
-        shell: powershell
-        run: |
-          & .\client\install-jarvis.ps1 -Unattended -SkipServerCheck -NoStart -Url 'https://127.0.0.1:9' -Password 'test-passwort-123' -Source $PWD
+          $sh = if ($env:SHELL_ART -eq 'pwsh') { (Get-Command pwsh.exe -CommandType Application).Source } else { "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
+          & $sh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' | ForEach-Object { Write-Host "Shell: $sh ($_)" }
+          if ($env:QUELLE -eq 'github-gnutar') {
+            $env:PATH = "$env:ProgramFiles\Git\usr\bin;$env:PATH"
+            $t = (Get-Command tar -CommandType Application | Select-Object -First 1).Source
+            Write-Host "tar im PATH: $t"
+            if ($t -notlike '*\Git\*') { Write-Host 'GNU-tar liegt nicht vorne im PATH'; exit 1 }
+          }
+          $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'client\install-jarvis.ps1', '-Unattended', '-SkipServerCheck', '-NoStart',
+                 '-Url', 'https://127.0.0.1:9', '-Password', 'test-passwort-123')
+          if ($env:QUELLE -eq 'lokal') { $a += @('-Source', $PWD.Path, '-NoVoice') } else { $a += @('-Branch', $env:BRANCH) }
+          & $sh @a
           $code = $LASTEXITCODE
-          $log = "$env:USERPROFILE\.openjarvis\launcher\install.log"
-          Get-Content $log -Encoding utf8 | Select-String 'Windows:|OS-Architektur|PowerShell:|Smart App|System-Vorpruefung|Python-Pruefung|Bedingung|FEHLER' | ForEach-Object { $_.Line }
-          if ($code -ne 0) { Get-Content $log -Encoding utf8 -Tail 60; exit 1 }
-          if (-not (Select-String -Path $log -Encoding utf8 -Pattern 'OS-Architektur: arm64' -Quiet)) { Write-Host 'ARM64 nicht erkannt'; exit 1 }
-          if (-not (Select-String -Path $log -Encoding utf8 -Pattern 'machine ARM64 \(nur Info\)' -Quiet)) { Write-Host '::warning::platform.machine() war hier nicht ARM64' }
-      - name: HUD startet mit dem installierten x64-Python
+          Write-Host "Exitcode $code"
+          $d = "$env:USERPROFILE\.openjarvis"
+          Get-Content "$d\launcher\install.log" -Encoding utf8 | Select-String 'Windows:|OS-Architektur|PowerShell:|Python-Pruefung|GitHub|Atom|Entpackt|tar|Installiert|FEHLER' | ForEach-Object { $_.Line }
+          if ($code -ne 0) { exit 1 }
+          $log = Get-Content "$d\launcher\install.log" -Encoding utf8 -Raw
+          if ($log -notmatch 'Installiert \(Stand ([0-9a-f]{40})\)') { Write-Host 'install.log ohne "Installiert (Stand <SHA>)"'; exit 1 }
+          $sha = $Matches[1]
+          foreach ($f in 'hud\hud_server.py', 'hud\index.html', 'hud\assets\update_guard.py', 'hud\VERSION', 'launcher\start-jarvis-remote.ps1',
+                         'launcher\install-shortcuts.ps1', 'launcher\install-jarvis.ps1', 'launcher\uninstall-jarvis.ps1', 'launcher\jarvis.ico',
+                         'launcher\jarvis-launcher.cs', 'launcher\jarvis.exe', 'venv\Scripts\python.exe', 'remote.json') {
+            if (-not (Test-Path (Join-Path $d $f))) { Write-Host "fehlt: $f"; exit 1 }
+          }
+          $ver = (Get-Content "$d\hud\VERSION" -Raw).Trim()
+          if ($ver -ne $sha) { Write-Host "hud\VERSION ($ver) <> Stand im Protokoll ($sha)"; exit 1 }
+          if ($env:QUELLE -ne 'lokal' -and $ver -ne $env:EXPECT_SHA) { Write-Host "GitHub-Stand $ver <> erwartet $env:EXPECT_SHA"; exit 1 }
+          foreach ($m in 'python312 \(Versuch \d\): gueltig', 'HUD-venv \(Versuch \d\): gueltig') {
+            if ($log -notmatch "Python-Pruefung $m") { Write-Host "Python-Pruefung fehlt: $m"; exit 1 }
+          }
+          if ($env:QUELLE -ne 'lokal') {
+            if ($log -notmatch 'Stimmen-venv \(Versuch \d\): gueltig') { Write-Host 'Stimmen-venv nicht gueltig'; exit 1 }
+            if (-not (Test-Path "$d\tts\voices\de_DE-thorsten-high.onnx")) { Write-Host 'Stimme fehlt'; exit 1 }
+            $sys = [regex]::Escape("$env:SystemRoot\System32\tar.exe")
+            if ($log -notmatch "Entpackt mit ($sys|ZipFile)") { Write-Host 'Archiv nicht mit System32\tar.exe/ZipFile entpackt'; exit 1 }
+          }
+          Write-Host "OK: Stand $sha, alle Dateien da, Python gueltig."
+      - name: HUD startet, /stats auf 127.0.0.1:8765 liefert 200
         shell: powershell
+        env:
+          JARVIS_TEST_PORT: "8765"
         run: |
           & "$env:USERPROFILE\.openjarvis\venv\Scripts\python.exe" tests/hud_start_test.py pc "$env:USERPROFILE\.openjarvis\hud\hud_server.py"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Entfernen
+      - name: install.log sichern
+        if: failure()
         shell: powershell
-        run: |
-          & "$env:USERPROFILE\.openjarvis\launcher\uninstall-jarvis.ps1" -Unattended
-          if (Test-Path "$env:USERPROFILE\.openjarvis\venv") { Write-Host 'nicht entfernt'; exit 1 }
+        run: Copy-Item "$env:USERPROFILE\.openjarvis\launcher\install.log" "$env:RUNNER_TEMP\install.log" -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: install-log-${{ matrix.os }}-${{ matrix.shell }}-${{ matrix.quelle }}
+          path: ${{ runner.temp }}/install.log
+          if-no-files-found: ignore
 
   installer:
     name: Installer (Test + Bau)
+    needs: e2e
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -274,7 +328,7 @@ jobs:
             Sort-Object { $_.VersionInfo.FileVersionRaw } -Descending | Select-Object -First 1
           if (-not $iscc) { Write-Host 'Inno Setup fehlt'; exit 1 }
           Write-Host "Inno Setup: $($iscc.FullName) $($iscc.VersionInfo.ProductVersion)"
-          $ver = "1.1.$env:GITHUB_RUN_NUMBER"   # 1.1: Python-Pruefung nach Faehigkeit (vorher 1.0.x, zuletzt 1.0.46)
+          $ver = "1.2.$env:GITHUB_RUN_NUMBER"   # 1.2: Netzwerk/Downloads robust, E2E-Matrix (vorher 1.1.x, zuletzt 1.1.51)
           & $iscc.FullName "/DAppVersion=$ver" client\installer\jarvis-setup.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $vi = (Get-Item dist\jarvis-setup.exe).VersionInfo
@@ -364,7 +418,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NOTE="Jarvis auf einem weiteren Windows-PC installieren: jarvis-setup.exe herunterladen und starten. Stand ${GITHUB_SHA::7}, Bau 1.1.${GITHUB_RUN_NUMBER}."
+          NOTE="Jarvis auf einem weiteren Windows-PC installieren: jarvis-setup.exe herunterladen und starten. Stand ${GITHUB_SHA::7}, Bau 1.2.${GITHUB_RUN_NUMBER}."
           if gh release view pc-client >/dev/null 2>&1; then
             gh release upload pc-client dist/jarvis-setup.exe --clobber
             gh release edit pc-client --notes "$NOTE" --prerelease

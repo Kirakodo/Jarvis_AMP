@@ -30,8 +30,99 @@ $hudProfile = Join-Path $hudDir 'edge-profile'
 
 $null = New-Item -ItemType Directory -Force -Path (Split-Path $logFile)
 # Ins Log kommen nie Passwoerter oder Inhalte aus remote.json (nur die Server-Adresse)
-function Write-Log($msg) { "$(Get-Date -Format s)  [remote] $msg" | Out-File -FilePath $logFile -Append -Encoding utf8 }
-function Test-Url($url) { try { $null = Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 2; return $true } catch { return $false } }
+$Utf8NoBom = New-Object Text.UTF8Encoding $false
+function Write-Log($msg) { [IO.File]::AppendAllText($logFile, "$(Get-Date -Format s)  [remote] $msg`r`n", $Utf8NoBom) }
+# >>> jarvis-net (gleicher Block in install-jarvis.ps1 und start-jarvis-remote.ps1, tests/installer_checks_test.ps1 prueft das)
+# Alle HTTP-Aufrufe gehen NUR ueber Get-JarvisText und Save-JarvisFile. PowerShell-5.1-Fallen, die das vermeidet:
+#  - .Content ist bei unbekannten Content-Types (z. B. application/vnd.github.sha) ein Byte[] statt Text -> wir lesen
+#    immer RawContentStream und dekodieren selbst als UTF-8 (5.1 und 7 gleich).
+#  - TLS 1.2/1.3 und der Windows-Proxy muessen in 5.1 ausdruecklich gesetzt werden.
+#  - Fehler-Objekte unterscheiden sich (WebException in 5.1, HttpResponseException in 7) -> Get-JarvisHttpError.
+function ConvertTo-JarvisText($raw) {
+    if ($null -eq $raw) { return '' }
+    if ($raw -is [string]) { return $raw }
+    $b = [byte[]]@($raw)
+    $start = if ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) { 3 } else { 0 }
+    return [Text.Encoding]::UTF8.GetString($b, $start, $b.Length - $start)
+}
+
+function Initialize-JarvisNet {
+    if ($script:jarvisNetReady) { return }
+    $p = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.ServicePointManager]::SecurityProtocol = $p -bor [Net.SecurityProtocolType]::Tls13 } catch { [Net.ServicePointManager]::SecurityProtocol = $p }
+    try {
+        $wp = [Net.WebRequest]::GetSystemWebProxy()
+        $wp.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials
+        [Net.WebRequest]::DefaultWebProxy = $wp
+    } catch { }
+    $script:jarvisNetReady = $true
+}
+
+# Statuscode, Rate-Limit und Antworttext aus einem Fehler von Invoke-WebRequest (5.1 und 7)
+function Get-JarvisHttpError($err) {
+    $e = $err.Exception
+    $resp = $null
+    try { $resp = $e.Response } catch { }
+    $status = 0; $remaining = ''
+    if ($resp) {
+        try { $status = [int]$resp.StatusCode } catch { }
+        try { $remaining = "$($resp.Headers['X-RateLimit-Remaining'])" } catch { }
+        if (-not $remaining) { try { $vals = $null; if ($resp.Headers.TryGetValues('X-RateLimit-Remaining', [ref]$vals)) { $remaining = "$(@($vals)[0])" } } catch { } }
+    }
+    $body = ''
+    try { $body = "$($err.ErrorDetails.Message)" } catch { }
+    if ($body.Length -gt 200) { $body = $body.Substring(0, 200) }
+    return [pscustomobject]@{
+        Status = $status; Network = ($status -eq 0); Body = $body; Message = $e.Message
+        RateLimited = (($status -eq 403 -or $status -eq 429) -and ("$remaining" -eq '0' -or $status -eq 429))
+    }
+}
+
+# Text holen: immer [string], bis zu $tries Versuche (Netzwerkfehler, 5xx, 429), Zeitlimit. Wirft bei Fehlschlag;
+# Details in $script:lastHttpError.
+function Get-JarvisText([string]$url, [hashtable]$headers = @{}, [int]$timeoutSec = 30, [int]$tries = 3) {
+    Initialize-JarvisNet
+    $h = @{ 'User-Agent' = 'jarvis-setup' }
+    foreach ($k in $headers.Keys) { $h[$k] = $headers[$k] }
+    $script:lastHttpError = $null
+    for ($i = 1; $i -le $tries; $i++) {
+        try {
+            $r = Invoke-WebRequest -Uri $url -Headers $h -UseBasicParsing -TimeoutSec $timeoutSec -ErrorAction Stop
+            return (ConvertTo-JarvisText $r.RawContentStream.ToArray())
+        } catch {
+            $script:lastHttpError = Get-JarvisHttpError $_
+            $s = $script:lastHttpError.Status
+            if ($i -eq $tries -or $script:lastHttpError.RateLimited -or ($s -ge 400 -and $s -lt 500 -and $s -ne 408 -and $s -ne 429)) { throw }
+            Start-Sleep -Seconds (2 * $i)
+        }
+    }
+}
+
+# Datei laden: nach "$path.part", Groesse > 0 pruefen, dann umbenennen. Wirft bei Fehlschlag.
+function Save-JarvisFile([string]$url, [string]$path, [int]$timeoutSec = 1800, [int]$tries = 3) {
+    Initialize-JarvisNet
+    $part = "$path.part"
+    $script:lastHttpError = $null
+    for ($i = 1; $i -le $tries; $i++) {
+        try {
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            Invoke-WebRequest -Uri $url -OutFile $part -Headers @{ 'User-Agent' = 'jarvis-setup' } -UseBasicParsing -TimeoutSec $timeoutSec -ErrorAction Stop
+            if (-not (Test-Path -LiteralPath $part) -or (Get-Item -LiteralPath $part).Length -le 0) { throw "Download leer: $url" }
+            Move-Item -LiteralPath $part $path -Force
+            return
+        } catch {
+            if ($_.Exception.Response) { $script:lastHttpError = Get-JarvisHttpError $_ }
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            $s = if ($script:lastHttpError) { $script:lastHttpError.Status } else { 0 }
+            if ($i -eq $tries -or ($s -ge 400 -and $s -lt 500 -and $s -ne 408 -and $s -ne 429)) { throw }
+            Start-Sleep -Seconds (3 * $i)
+        }
+    }
+}
+# <<< jarvis-net
+$SysPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$SysTaskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+function Test-Url($url) { try { $null = Get-JarvisText $url @{} 2 1; return $true } catch { return $false } }
 
 $remote = Get-Content (Join-Path $cfgDir 'remote.json') -Raw | ConvertFrom-Json
 if (-not $remote.url) { Write-Log 'remote.json fehlt oder ohne url'; exit 1 }
@@ -52,12 +143,12 @@ function Open-Hud($url = $hudUrl) {
 $miniScript = Join-Path $hudDir 'assets\jarvis-mini.ps1'
 function Show-Hud {
     if (-not (Test-Path $miniScript)) { return $false }
-    & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Restore | Out-Null
+    & $SysPowerShell -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Restore | Out-Null
     return ($LASTEXITCODE -gt 0)
 }
 # Neues HUD-Fenster maximiert auf den Hauptbildschirm und nach vorne holen (wartet bis 25 s auf das Fenster)
 function Place-Hud {
-    if (Test-Path $miniScript) { & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Place | Out-Null }
+    if (Test-Path $miniScript) { & $SysPowerShell -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Place | Out-Null }
     else { Start-Sleep 4 }
 }
 
@@ -167,7 +258,7 @@ function Start-HudSafe {
     $p = Start-HudServer
     $script:startedHud = $p
     if (Wait-Hud $p 45) { return $true }
-    if ($p -and -not $p.HasExited) { & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null }
+    if ($p -and -not $p.HasExited) { & $SysTaskkill /PID $p.Id /T /F 2>$null | Out-Null }
     if (-not (Test-StartError)) { Write-Log 'HUD antwortet nicht, aber kein Startfehler im Log'; return $false }
     Write-Log "HUD-Startfehler: $(((Get-HudErrorTail 3) -split "`n") -join ' | ')"
     if (-not (Restore-LastBackup)) { return $false }
@@ -222,9 +313,9 @@ while (Test-HudOpen) {
 Write-Log 'HUD geschlossen - raeume auf'
 if ($startedHud) {
     # Auch einen nach Selbst-Update neu gestarteten HUD-Server beenden
-    & taskkill.exe /PID $startedHud.Id /T /F 2>$null | Out-Null
+    & $SysTaskkill /PID $startedHud.Id /T /F 2>$null | Out-Null
     Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like "*$hudDir*hud_server.py*" } |
-        ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null }
+        ForEach-Object { & $SysTaskkill /PID $_.ProcessId /T /F 2>$null | Out-Null }
 }
-if ($startedTts) { & taskkill.exe /PID $startedTts.Id /T /F | Out-Null }
+if ($startedTts) { & $SysTaskkill /PID $startedTts.Id /T /F | Out-Null }
 $launcherMutex.ReleaseMutex()
