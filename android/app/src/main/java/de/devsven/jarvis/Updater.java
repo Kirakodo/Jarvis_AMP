@@ -102,10 +102,40 @@ final class Updater {
     }
 
     /** Laden + Installieren, blockierend (z. B. im PushJob). Gibt true zurück, wenn die Installation angestoßen wurde. */
+    private static final Object RUN_LOCK = new Object();
+    private static volatile boolean running;
+    private static volatile int sessionRetries;
+
     static boolean run(Context c, String url, String version, boolean background) {
+        // Nur ein Lauf gleichzeitig (Push-Auftrag und Knopf in der App liefen sonst parallel: "Session files in use")
+        synchronized (RUN_LOCK) {
+            if (running) return false;
+            running = true;
+        }
+        try {
+            return runOnce(c, url, version, background);
+        } finally {
+            running = false;
+        }
+    }
+
+    /** Alte, nicht beendete Installations-Sitzungen dieser App abbrechen. */
+    static void abandonOld(Context c) {
+        try {
+            PackageInstaller pi = c.getPackageManager().getPackageInstaller();
+            for (PackageInstaller.SessionInfo si : pi.getMySessions()) {
+                try { pi.abandonSession(si.getSessionId()); } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private static boolean runOnce(Context c, String url, String version, boolean background) {
         ver = version == null ? "" : version;
         String u = url == null || !url.startsWith("https://") ? APK_URL : url;
-        File apk = new File(new File(c.getCacheDir(), "update"), "jarvis.apk");
+        File dir = new File(c.getCacheDir(), "update");
+        File[] old = dir.listFiles();
+        if (old != null) for (File f : old) f.delete();
+        File apk = new File(dir, "jarvis-" + System.currentTimeMillis() + ".apk");
         try {
             set("laden", 0, "Lade App-Update …");
             notifyProgress(c, background);
@@ -195,6 +225,7 @@ final class Updater {
         p.setSize(apk.length());
         if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         if (Build.VERSION.SDK_INT >= 33) p.setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE);
+        abandonOld(c);  // hängende Sitzung vom letzten Versuch blockiert sonst die Dateien
         int id = pi.createSession(p);
         try (PackageInstaller.Session s = pi.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream os = s.openWrite("jarvis.apk", 0, apk.length())) {
@@ -342,6 +373,16 @@ final class Updater {
                         m = "Die neue App passt nicht zur installierten (anderer Schlüssel?). " + (m == null ? "" : m);
                     else if (st == PackageInstaller.STATUS_FAILURE_STORAGE)
                         m = "Zu wenig Speicher.";
+                    if (m != null && m.contains("Session files in use") && sessionRetries < 2) {
+                        // Selbst beheben: alte Sitzungen abbrechen und kurz danach nochmal installieren
+                        sessionRetries++;
+                        abandonOld(c);
+                        set("laden", 0, "Installation hing, versuche es nochmal …");
+                        final Context ac = c.getApplicationContext();
+                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> start(ac, APK_URL, ver, true), 3000);
+                        break;
+                    }
+                    sessionRetries = 0;
                     set("fehler", 0, "Update ging nicht: " + (m == null ? "Fehler " + st : m));
                     notifyFailed(c, m == null ? "Fehler " + st : m);
                 }

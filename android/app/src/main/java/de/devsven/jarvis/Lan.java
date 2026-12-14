@@ -381,9 +381,32 @@ final class Lan {
             while ((n = in.read(buf)) > 0) {
                 all.write(buf, 0, n);
                 if (all.size() > MAX_BODY + 65536) break;
+                // Manche Geräte (Meshtastic/ThinkKira) halten die Verbindung trotz "Connection: close" offen:
+                // fertig, sobald die Antwort vollständig ist, statt bis zur Zeitüberschreitung zu warten.
+                if (complete(all.toByteArray(), method)) break;
             }
             return parse(all.toByteArray());
         }
+    }
+
+    /** Ist die Antwort vollständig (Content-Length erreicht, letzter Chunk da, oder ohne Inhalt)? */
+    static boolean complete(byte[] raw, String method) {
+        int i = indexOf(raw, "\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+        if (i < 0) return false;
+        String head = new String(raw, 0, i, StandardCharsets.ISO_8859_1);
+        String low = head.toLowerCase(Locale.ROOT);
+        int body = raw.length - (i + 4);
+        String[] first = head.split("\r\n", 2)[0].split(" ");
+        int st = 0;
+        try { st = first.length > 1 ? Integer.parseInt(first[1]) : 0; } catch (NumberFormatException ignored) { }
+        if ("HEAD".equals(method) || st == 204 || st == 304 || (st >= 100 && st < 200)) return true;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^content-length:\\s*(\\d+)").matcher(low);
+        if (m.find()) return body >= Long.parseLong(m.group(1));
+        if (low.matches("(?s).*transfer-encoding:[^\\r\\n]*chunked.*")) {
+            return indexOf(raw, "\r\n0\r\n\r\n".getBytes(StandardCharsets.US_ASCII), i + 2) >= 0
+                    || (body >= 5 && new String(raw, i + 4, 5, StandardCharsets.ISO_8859_1).equals("0\r\n\r\n"));
+        }
+        return false;  // ohne Längenangabe: bis das Gerät die Verbindung schließt
     }
 
     private static Resp parse(byte[] raw) throws Exception {
@@ -476,7 +499,13 @@ final class Lan {
         JSONArray put = a.optJSONArray("put_b64");
         if (put != null) {
             for (int i = 0; i < put.length(); i++) {
-                Resp r = request(base + "/toradio", "PUT", ct, Base64.decode(put.getString(i), Base64.DEFAULT), 6000);
+                byte[] pkt = Base64.decode(put.getString(i), Base64.DEFAULT);
+                Resp r = null;
+                Exception last = null;
+                for (int t = 0; t < 3 && r == null; t++) {  // ESP im Stromsparmodus antwortet manchmal zu spät: nochmal
+                    try { r = request(base + "/toradio", "PUT", ct, pkt, 8000 + 4000 * t); } catch (java.io.IOException e) { last = e; Thread.sleep(400); }
+                }
+                if (r == null) throw new IllegalStateException("Gerät antwortet nicht (" + (last == null ? "?" : last.getMessage()) + ")");
                 if (r.status >= 400) throw new IllegalStateException("Gerät lehnt ab (HTTP " + r.status + ")");
                 Thread.sleep(150);
             }
@@ -486,8 +515,17 @@ final class Lan {
         JSONArray frames = new JSONArray();
         int empty = 0;
         JSONObject acc = new JSONObject().put("Accept", "application/x-protobuf");
+        int slow = 0;
         while (System.currentTimeMillis() < until) {
-            Resp r = request(base + "/fromradio?all=false", "GET", acc, null, 6000);
+            Resp r;
+            try {
+                r = request(base + "/fromradio?all=false", "GET", acc, null, 8000);
+            } catch (java.io.IOException e) {  // einzelne Zeitüberschreitung: weiter versuchen statt alles abzubrechen
+                if (++slow >= 4 && frames.length() == 0) throw new IllegalStateException("Gerät antwortet nicht (" + e.getMessage() + ")");
+                if (slow >= 8) break;
+                until = Math.max(until, System.currentTimeMillis() + 2000);
+                continue;
+            }
             if (r.status == 200 && r.body.length > 0) {
                 frames.put(Base64.encodeToString(r.body, Base64.NO_WRAP));
                 empty = 0;

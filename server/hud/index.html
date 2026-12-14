@@ -17351,7 +17351,7 @@ const ESPDEV = (() => {
   function fixBtns(msg) {
     const m = String(msg || ""), b = [];
     if (/Zusatzpaket|pip|nicht installieren/i.test(m)) b.push('<button class="small-btn go" data-act="esp-fix-pkg">📦 Paket nachinstallieren</button>');
-    if (/WLAN-Schnittstelle|nicht erreichbar|antwortet nicht|keine Antwort|Hotspot/i.test(m)) b.push('<button class="small-btn" data-act="esp-scan">⌕ Neu suchen</button>');
+    if (/WLAN-Schnittstelle|nicht erreichbar|antwortet nicht|keine Antwort|Hotspot|timed out|Zeitüberschreitung/i.test(m)) b.push('<button class="small-btn" data-act="esp-scan">⌕ Neu suchen</button>');
     if (/Brücke|Jarvis-App|HUD am PC/i.test(m)) b.push('<span class="hint">Jarvis-App am Handy offen lassen (Hotspot an) oder am PC das Jarvis-HUD öffnen.</span>');
     return `<div class="am-btns" style="margin-top:6px">${b.join("")}<button class="small-btn" data-act="esp-status">⟳ Nochmal</button></div>`;
   }
