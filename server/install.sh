@@ -108,6 +108,8 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "Zusatzpakete installieren" "$UV" pip inst
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade imageio-ffmpeg || echo "Hinweis: ffmpeg fuer RTSP-Kameras nicht installiert"
 # Avatar-Modus: QR-Code für Einladungs-Links (klein, reines Python)
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade segno || echo "Hinweis: QR-Code fuer Avatar-Einladungen nicht installiert"
+# ESP-Geräte/ThinkKira: Meshtastic-Protokoll (Status, Einstellungen, Update übers Handy) und mDNS-Suche
+"$UV" pip install --python openjarvis/.venv/bin/python --upgrade meshtastic zeroconf || echo "Hinweis: Meshtastic/ThinkKira-Zusatz nicht installiert (wird bei Bedarf nachgeladen)"
 # Root-Server per SSH (Fenster Server, server_* Werkzeuge, AMP hart beenden per SSH)
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade asyncssh || echo "Hinweis: SSH fuer Root-Server nicht installiert"
 # 3D-Scan: Modelle druckfertig machen (STL/3MF). trimesh braucht scipy (Glaetten) und networkx (Teile trennen).

@@ -17344,8 +17344,17 @@ const ESPDEV = (() => {
     return renderEdit(B, x);
   }
   const pcHint = () => !S.d || S.d.pc ? "" : (S.d.handy || []).length
-    ? '<div class="am-card"><div class="hint mid">Brücke ist das Handy: Geräte im Hotspot/WLAN des Handys gehen (suchen, steuern, WLAN-Update). Für USB und Bluetooth am PC das Jarvis-HUD öffnen.</div></div>'
+    ? '<div class="am-card"><div class="hint mid">Brücke ist das Handy: Geräte im Hotspot/WLAN des Handys gehen (suchen, Status, steuern, Einstellungen, WLAN-Update). Für USB und Bluetooth am PC das Jarvis-HUD öffnen.</div></div>'
     : '<div class="am-card"><div class="hint mid">Gerade keine Brücke zu den Geräten. Am PC das Jarvis-HUD öffnen (Heimnetz, USB, Bluetooth) oder am Handy die Jarvis-App (Geräte im Hotspot/WLAN des Handys).</div></div>';
+
+  /* Zu jedem Fehler eine Aktion zum Beheben */
+  function fixBtns(msg) {
+    const m = String(msg || ""), b = [];
+    if (/Zusatzpaket|pip|nicht installieren/i.test(m)) b.push('<button class="small-btn go" data-act="esp-fix-pkg">📦 Paket nachinstallieren</button>');
+    if (/WLAN-Schnittstelle|nicht erreichbar|antwortet nicht|keine Antwort|Hotspot/i.test(m)) b.push('<button class="small-btn" data-act="esp-scan">⌕ Neu suchen</button>');
+    if (/Brücke|Jarvis-App|HUD am PC/i.test(m)) b.push('<span class="hint">Jarvis-App am Handy offen lassen (Hotspot an) oder am PC das Jarvis-HUD öffnen.</span>');
+    return `<div class="am-btns" style="margin-top:6px">${b.join("")}<button class="small-btn" data-act="esp-status">⟳ Nochmal</button></div>`;
+  }
 
   /* ---------- Übersicht ---------- */
   function renderInfo(B, x) {
@@ -17362,6 +17371,7 @@ const ESPDEV = (() => {
         ${i.leds ? `<div>LEDs<b>${E(i.leds)}</b></div>` : ""}${i.power ? `<div>Schalter<b>${E(i.power)}</b></div>` : ""}
         <div>Zuletzt gesehen<b>${x.seen ? ago(x.seen) : "–"}</b></div></div>
       ${x.notiz ? `<div class="hint" style="margin-top:6px">${E(x.notiz)}</div>` : ""}
+      ${st && st.fehler && !st.online ? fixBtns(st.fehler) : ""}
       ${st && st.antworten && st.antworten.length ? `<pre class="am-out">${E(st.antworten.join("\n"))}</pre>` : ""}</div>
       <div class="am-card"><h4>Aktionen</h4><div class="am-btns"><button class="small-btn go" data-act="esp-status">⟳ Status prüfen</button>
         <button class="small-btn" data-act="esp-tab" data-tab="upd">⬆ Update</button><button class="small-btn warn" data-act="esp-restart">⏻ Neu starten</button>
@@ -17442,7 +17452,7 @@ const ESPDEV = (() => {
     if (!c || reload) {
       B.innerHTML = `${pcHint()}<span class="hint">Lese Einstellungen über ${E(VIA[x.verbindung])} … (Bluetooth/USB kann 20–40 s dauern)</span>`;
       const j = await post({ aktion: "konfig", id: x.id, aktion2: "lesen" });
-      if (!res(j, " ")) { B.innerHTML = `<div class="am-card"><div class="bad">${E(j.fehler || "Fehler")}</div><button class="small-btn" data-act="esp-cfg-reload">Nochmal</button></div>`; return; }
+      if (!res(j, " ")) { B.innerHTML = `<div class="am-card"><div class="bad">${E(j.fehler || "Fehler")}</div>${fixBtns(j.fehler).replace('data-act="esp-status">⟳ Nochmal', 'data-act="esp-cfg-reload">⟳ Nochmal')}</div>`; return; }
       S.cfg[x.id] = j;
       if (S.tab !== "cfg" || cur() !== x) return;
       return renderCfg(B, x);
@@ -17540,6 +17550,12 @@ const ESPDEV = (() => {
       if (x) g.id = x.id;
       if (!g.adresse && !g.port && !g.ble) { toast("Adresse, USB-Anschluss oder Bluetooth fehlt"); return; }
       const j = await post({ aktion: "speichern", geraet: g }); if (res(j)) { S.id = j.id; await load(); show("info"); } return;
+    }
+    if (a === "esp-fix-pkg") {
+      toast("Installiere das Zusatzpaket am Server …", "info");
+      const j = await post({ aktion: "paket" }); if (!res(j)) return;
+      if (x) { if (S.tab === "cfg") return renderCfg($("#esp-body"), x, true); return act("esp-status"); }
+      return;
     }
     if (!x) return;
     if (a === "esp-e-del") { if (!(await jConfirm(`${x.name} aus Jarvis entfernen? Am Gerät selbst ändert sich nichts.`, { title: "Gerät entfernen?", ok: "Entfernen", danger: true }))) return; if (res(await post({ aktion: "loeschen", id: x.id }))) { S.id = ""; await load(); show("info"); } return; }
