@@ -2608,6 +2608,8 @@ async def secrets_test(request: Request):
         return JSONResponse(await claude_test())
     if what == "amp":
         return JSONResponse(await amp_test())
+    if what == "avatar":
+        return JSONResponse(await av_test())
     if what == "meshy":
         if not s.get("meshy_key"):
             return JSONResponse({"ok": False, "msg": "Kein Schlüssel eingetragen."})
@@ -55349,6 +55351,1384 @@ async def wall_views_delete(name: str = ""):
     _kv_set(_WALL_ARCH_KEY, arch)
     _kv_set(_WALL_KEY, [x for x in vs if x is not hit])
     return JSONResponse({"ok": True, "name": hit["name"]})
+
+
+# =====================================================================
+# Avatar-Modus: KI-Bilder, KI-Stimme und sprechende KI-Videos von Personen, die SELBST zugestimmt haben.
+# Regeln (fest im Code, nicht abschaltbar):
+# - Eine Person kommt nur über eine eigene Zustimmungs-Aufnahme in den Avatar-Modus: Die Person spricht vor Kamera und
+#   Mikrofon den Zustimmungssatz (_av_satz). Jarvis prüft die Aufnahme per Spracherkennung (Name + Satz). Ohne passende
+#   Aufnahme keine Person. Die Fotos stammen aus dieser Aufnahme oder werden danach im Avatar-Fenster ergänzt.
+# - Gesichter, die Jarvis über die Kameras gelernt hat (vision_faces), nutzt dieser Teil NIE.
+# - Jedes Ergebnis ist sichtbar als KI-erzeugt markiert (Bild/Video: Schriftzug im Bild, Ton: gesprochener Hinweis am
+#   Anfang) und in den Metadaten (PNG-Text + XMP DigitalSourceType, ID3-Tags, MP4-Kommentar).
+# - Widerruf: Die Person ist sofort gesperrt, Fotos, Aufnahmen, Stimme (auch bei ElevenLabs) und alle Ergebnisse mit ihr
+#   werden gelöscht. Übrig bleibt nur das Protokoll (wer, wann zugestimmt/widerrufen).
+# - Inhalte, die Personen bloßstellen oder für Betrug taugen (nackt/sexuell, Straftaten, Ausweise, Geld-/PIN-Anfragen …),
+#   werden abgelehnt (_av_verboten).
+# Dienste: Bild per Gemini (Nano Banana) oder OpenAI (gpt-image), Stimme per ElevenLabs (Stimmklon), Video per D-ID.
+# Ablage: data/avatar/personen/<pid>/…, data/avatar/ergebnisse/<rid>.*, kv avatar_personen / avatar_ergebnisse.
+# =====================================================================
+SECRET_FIELDS |= {"elevenlabs_key", "did_key"}
+AV_DIR = DATA_DIR / "avatar"
+AV_PERS_DIR = AV_DIR / "personen"
+AV_RES_DIR = AV_DIR / "ergebnisse"
+_AV_P_KEY, _AV_R_KEY, _AV_LOG_KEY = "avatar_personen", "avatar_ergebnisse", "avatar_protokoll"
+_AV_MAX_REC = 40 * 1024 * 1024
+_AV_MAX_FOTO = 12 * 1024 * 1024
+_AV_MAX_FOTOS = 12
+_AV_LABEL = "KI-erzeugt · Jarvis Avatar"
+_AV_SAY_HINT = "KI-erzeugte Stimme."
+_AV_GEMINI_MODELS = ("gemini-3.1-flash-image", "gemini-2.5-flash-image")
+_AV_DID = "https://api.d-id.com"
+_AV_EL = "https://api.elevenlabs.io"
+_AV_XMP_TYPE = "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"
+_av_lock = threading.Lock()
+_av_tasks: set = set()
+_AV_REG = "Avatar"
+_AV_REGELN = ("Avatar-Modus nur mit Zustimmung: Jarvis macht KI-Bilder, KI-Stimme und KI-Videos nur von Personen, die selbst "
+              "vor Kamera und Mikrofon zugestimmt haben (Sven selbst eingeschlossen). Kamera-gelernte Gesichter werden nie genutzt. "
+              "Alles ist sichtbar und in den Metadaten als KI-erzeugt markiert. Widerruf löscht alles von der Person.")
+
+
+def _av_satz(name: str) -> str:
+    return (f"Ich, {name}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. "
+            "Ich kann das jederzeit widerrufen.")
+
+
+def _av_norm(t: str) -> str:
+    t = str(t or "").lower().replace("ß", "ss")
+    return " ".join(_re.sub(r"[^\wäöü ]+", " ", t).split())
+
+
+def _av_word_in(word: str, words: list) -> bool:
+    w = _av_norm(word)
+    return any(_difflib.SequenceMatcher(None, w, x).ratio() >= 0.75 for x in words) if w else False
+
+
+def av_check_consent(said: str, name: str) -> dict:
+    """Passt das Gesprochene zum Zustimmungssatz? Name, „einverstanden“ und „widerrufen“ müssen vorkommen."""
+    want, got = _av_norm(_av_satz(name)).split(), _av_norm(said).split()
+    ratio = _difflib.SequenceMatcher(None, want, got).ratio() if got else 0.0
+    first = (_av_norm(name).split() or [""])[0]
+    fehlt = [w for w, ok in (("den Namen", _av_word_in(first, got)), ("„einverstanden“", _av_word_in("einverstanden", got)),
+                             ("„widerrufen“", _av_word_in("widerrufen", got)), ("„Gesicht“", _av_word_in("gesicht", got)),
+                             ("„Stimme“", _av_word_in("stimme", got))) if not ok]
+    ok = ratio >= 0.6 and not fehlt
+    why = "" if ok else ("Ich habe nichts verstanden." if not got else
+                         "Der Satz passt nicht" + (f" (es fehlt {', '.join(fehlt)})" if fehlt else f" (nur {round(ratio * 100)} % gleich)") + ".")
+    return {"ok": ok, "aehnlichkeit": round(ratio, 2), "grund": why}
+
+
+_AV_BAD = [
+    (r"\b(nackt\w*|nude|naked|sex\w*|porn\w*|erotisch\w*|erotik|unterwäsche|dessous|oben\s*ohne|intim\w*|lingerie)\b",
+     "Nackte oder sexuelle Darstellungen mache ich nicht, auch nicht mit Zustimmung."),
+    (r"\b(ausweis\w*|reisepass|personalausweis|führerschein|polizeiausweis|dienstausweis|urkunde\w*)\b",
+     "Ausweise oder Urkunden mit echten Gesichtern mache ich nicht."),
+    (r"\b(überweis\w*|iban|kontonummer|bankdaten|kreditkarte\w*|pin|tan|passwort|kennwort|zugangsdaten|"
+     r"geld\s+(?:schicken|senden|überweisen)|schick\w*\s+(?:mir\s+)?geld|bitcoin|gutschein-?codes?)\b",
+     "Texte mit Geld-, Konto- oder Passwort-Bitten spreche ich nicht mit echten Stimmen. So etwas wird für Betrug genutzt."),
+    (r"\b(töte\w*|ermord\w*|erschie\w*|überfall\w*|einbruch|einbrech\w*|stiehlt|klaut|drogen\w*|bombe\w*|terror\w*|"
+     r"verhaftet|festgenommen|im\s+gefängnis|blutig\w*|leiche)\b",
+     "Echte Personen bei Straftaten, Gewalt oder Verhaftungen zeige ich nicht."),
+    (r"\b(nachrichtensprecher\w*|tagesschau|breaking\s+news|pressekonferenz|wahlkampf\w*|wahlaufruf|wählt\b|bundeskanzler\w*|präsident\w*)\b",
+     "Täuschend echte Nachrichten- oder Politik-Szenen mit echten Personen mache ich nicht."),
+]
+
+
+def _av_verboten(text: str) -> str:
+    t = str(text or "")
+    for pat, msg in _AV_BAD:
+        if _re.search(pat, t, _re.I):
+            return msg
+    return ""
+
+
+# --- Ablage ---
+def _av_persons() -> list:
+    v = _kv_get(_AV_P_KEY, []) or []
+    return [p for p in v if isinstance(p, dict) and p.get("id")] if isinstance(v, list) else []
+
+
+def _av_save_persons(ps: list) -> None:
+    _kv_set(_AV_P_KEY, ps)
+
+
+def _av_results() -> list:
+    v = _kv_get(_AV_R_KEY, []) or []
+    return [r for r in v if isinstance(r, dict) and r.get("id")] if isinstance(v, list) else []
+
+
+def _av_log(text: str) -> None:
+    log = _kv_get(_AV_LOG_KEY, []) or []
+    log = (log if isinstance(log, list) else [])[-499:] + [{"ts": time.time(), "text": str(text)[:400]}]
+    _kv_set(_AV_LOG_KEY, log)
+
+
+def _av_res_update(rid: str, **kw) -> dict | None:
+    with _av_lock:
+        rs, hit = _av_results(), None
+        for r in rs:
+            if r["id"] == rid:
+                r.update(kw)
+                hit = r
+        _kv_set(_AV_R_KEY, rs)
+    return hit
+
+
+def _av_res_add(r: dict) -> None:
+    with _av_lock:
+        rs = _av_results()[-499:]
+        rs.append(r)
+        _kv_set(_AV_R_KEY, rs)
+
+
+def _av_pdir(pid: str) -> Path:
+    if not _re.fullmatch(r"[a-z0-9]{6,24}", pid or ""):
+        raise RuntimeError("Unbekannte Person.")
+    return AV_PERS_DIR / pid
+
+
+def _av_fotos(pid: str) -> list[Path]:
+    d = _av_pdir(pid)
+    return sorted(d.glob("foto-*.jpg")) if d.is_dir() else []
+
+
+def av_find(name: str, need_active: bool = True) -> dict | None:
+    """„ich/mir/mich“ = die eigene Person (rolle ich). Sonst nach Name (auch nur Vorname, ungenau)."""
+    n = _av_norm(name)
+    ps = [p for p in _av_persons() if p.get("status") == "aktiv" or not need_active]
+    if n in ("ich", "mir", "mich", "mein", "meinem", "meiner", "meine", "uns", "selbst", "mich selbst"):
+        return next((p for p in ps if p.get("rolle") == "ich"), None)
+    best, score = None, 0.0
+    for p in ps:
+        pn = _av_norm(p.get("name"))
+        for cand in (pn, (pn.split() or [""])[0]):
+            s = _difflib.SequenceMatcher(None, n, cand).ratio()
+            if s > score:
+                best, score = p, s
+    return best if score >= 0.8 else None
+
+
+def _av_card(p: dict) -> dict:
+    z = p.get("zustimmung") or {}
+    out = {k: p.get(k) for k in ("id", "name", "rolle", "status", "erstellt", "widerrufen")}
+    out["zustimmung"] = {k: z.get(k) for k in ("satz", "erkannt", "aehnlichkeit", "ts", "geraet")}
+    try:
+        out["fotos"] = [f.name for f in _av_fotos(p["id"])] if p.get("status") == "aktiv" else []
+    except RuntimeError:
+        out["fotos"] = []
+    out["aufnahme"] = p.get("status") == "aktiv" and (AV_PERS_DIR / p["id"] / "zustimmung.webm").is_file()
+    st = p.get("stimme") or {}
+    out["stimme"] = {"geklont": bool(st.get("voice_id")), "ts": st.get("ts"), "proben": len(list((AV_PERS_DIR / p["id"]).glob("probe-*.webm")))
+                     if p.get("status") == "aktiv" and (AV_PERS_DIR / p["id"]).is_dir() else 0}
+    out["ergebnisse"] = sum(1 for r in _av_results() if r.get("person") == p["id"])
+    return out
+
+
+def _av_rcard(r: dict) -> dict:
+    return {k: r.get(k) for k in ("id", "art", "person", "person_name", "text", "ts", "status", "fehler", "dienst", "markiert", "datei", "stimme")}
+
+
+def av_dienste() -> dict:
+    s = _secrets_load()
+    return {"bild": "gemini" if s.get("ai_gemini_key") else "openai" if s.get("ai_openai_key") else "",
+            "stimme": "elevenlabs" if s.get("elevenlabs_key") else "", "video": "d-id" if s.get("did_key") else ""}
+
+
+# --- Markieren ---
+def _av_font(px: int):
+    from PIL import ImageFont
+    for f in ("DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "arialbd.ttf", "C:/Windows/Fonts/arialbd.ttf"):
+        try:
+            return ImageFont.truetype(f, px)
+        except Exception:  # noqa: BLE001
+            continue
+    try:
+        return ImageFont.load_default(size=px)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _av_draw_label(im, when: str = ""):
+    from PIL import ImageDraw
+    w, h = im.size
+    px = max(14, min(w, h) // 30)
+    font = _av_font(px)
+    label = _AV_LABEL + (f" · {when}" if when else "")
+    d = ImageDraw.Draw(im, "RGBA")
+    tw = d.textlength(label, font=font) if hasattr(d, "textlength") else px * len(label) * 0.6
+    pad = px // 2
+    x0, y1 = pad, h - pad
+    y0 = y1 - px - pad * 2
+    d.rounded_rectangle([x0, y0, x0 + tw + pad * 2, y1], radius=pad, fill=(0, 0, 0, 170))
+    d.text((x0 + pad, y0 + pad - max(1, px // 10)), label, font=font, fill=(255, 255, 255, 240))
+    return im
+
+
+def _av_xmp(desc: str) -> str:
+    return ('<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/">'
+            '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
+            'xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            f'Iptc4xmpExt:DigitalSourceType="{_AV_XMP_TYPE}"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">'
+            f'{_html_escape(desc)}</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>')
+
+
+def _html_escape(s: str) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def av_mark_image(raw: bytes, desc: str) -> bytes:
+    """Schriftzug ins Bild + PNG-Metadaten (AI-Generated, XMP DigitalSourceType trainedAlgorithmicMedia)."""
+    from PIL import Image, PngImagePlugin
+    im = Image.open(io.BytesIO(raw)).convert("RGB")
+    _av_draw_label(im, _dt.datetime.now().strftime("%d.%m.%Y"))
+    info = PngImagePlugin.PngInfo()
+    info.add_text("AI-Generated", "true")
+    info.add_text("Software", "Jarvis Avatar-Modus")
+    info.add_itxt("Description", f"KI-erzeugt (Jarvis Avatar-Modus). {desc}"[:1000])
+    info.add_itxt("XML:com.adobe.xmp", _av_xmp(f"KI-erzeugt (Jarvis Avatar-Modus). {desc}"[:1000]))
+    out = io.BytesIO()
+    im.save(out, "PNG", pnginfo=info)
+    return out.getvalue()
+
+
+def _syncsafe(n: int) -> bytes:
+    return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+
+
+def _id3_frame(fid: str, data: bytes) -> bytes:
+    return fid.encode("ascii") + _syncsafe(len(data)) + b"\x00\x00" + data
+
+
+def av_mark_mp3(raw: bytes, title: str, desc: str) -> bytes:
+    """ID3v2.4-Tags vor die MP3: Titel, AI-Generated=true, Beschreibung, Software."""
+    if raw[:3] == b"ID3" and len(raw) > 10:
+        size = (raw[6] << 21) | (raw[7] << 14) | (raw[8] << 7) | raw[9]
+        raw = raw[10 + size:]
+    u = lambda s: b"\x03" + str(s).encode("utf-8")  # noqa: E731
+    frames = (_id3_frame("TIT2", u(title[:200])) + _id3_frame("TXXX", u("AI-Generated\x00true"))
+              + _id3_frame("TXXX", u(f"DigitalSourceType\x00{_AV_XMP_TYPE}")) + _id3_frame("TSSE", u("Jarvis Avatar-Modus"))
+              + _id3_frame("COMM", b"\x03deu\x00" + f"KI-erzeugt (Jarvis Avatar-Modus). {desc}"[:900].encode("utf-8")))
+    return b"ID3\x04\x00\x00" + _syncsafe(len(frames)) + frames + raw
+
+
+def av_is_marked_mp3(raw: bytes) -> bool:
+    return raw[:3] == b"ID3" and b"AI-Generated\x00true" in raw[:4096]
+
+
+def _av_label_png(w: int, h: int) -> bytes:
+    from PIL import Image
+    im = Image.new("RGBA", (max(16, w), max(16, h)), (0, 0, 0, 0))
+    _av_draw_label(im, _dt.datetime.now().strftime("%d.%m.%Y"))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def av_mark_video(src: Path, dst: Path, desc: str) -> None:
+    """Schriftzug über das ganze Video legen + MP4-Metadaten. Ohne ffmpeg kein Video (sonst wäre es nicht markiert)."""
+    exe = _ffmpeg()
+    if not exe:
+        raise RuntimeError("ffmpeg fehlt auf dem Server. Ohne ffmpeg kann ich das Video nicht als KI markieren.")
+    w, h = 512, 512
+    try:
+        pr = _subprocess.run([exe, "-hide_banner", "-i", str(src)], capture_output=True, text=True, timeout=30)
+        m = _re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", pr.stderr or "")
+        if m:
+            w, h = int(m.group(1)), int(m.group(2))
+    except Exception:  # noqa: BLE001
+        pass
+    lab = dst.with_suffix(".label.png")
+    lab.write_bytes(_av_label_png(w, h))
+    note = f"KI-erzeugt (Jarvis Avatar-Modus). {desc}"[:900]
+    cmd = [exe, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-i", str(lab), "-filter_complex", "[0:v][1:v]overlay=0:0",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+           "-metadata", f"comment={note}", "-metadata", f"description={note}", "-metadata", "title=KI-erzeugt (Jarvis Avatar)",
+           "-metadata", "encoder=Jarvis Avatar-Modus", str(dst)]
+    try:
+        pr = _subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    finally:
+        lab.unlink(missing_ok=True)
+    if pr.returncode != 0 or not dst.is_file():
+        raise RuntimeError(f"Video markieren ging nicht: {(pr.stderr or '')[-200:]}")
+
+
+# --- Zustimmung, Fotos, Stimmproben ---
+def _av_stt(raw: bytes) -> str:
+    return str((_stt_run(raw, "Jarvis") or {}).get("text") or "")
+
+
+def _av_jpeg(raw: bytes) -> bytes:
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+    im.thumbnail((1600, 1600))
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=90)  # ohne EXIF (kein Ort, kein Gerät)
+    return out.getvalue()
+
+
+async def av_consent(name: str, rolle: str, rec: bytes, fotos: list[bytes], dev: str) -> dict:
+    name = " ".join(str(name or "").replace("„", "").replace("“", "").replace('"', "").split())[:60]
+    if not name or not _re.search(r"[A-Za-zÄÖÜäöüß]", name):
+        raise RuntimeError("Bitte den Namen der Person eintragen.")
+    rolle = "ich" if rolle == "ich" else "person"
+    if not rec or len(rec) < 2000:
+        raise RuntimeError("Die Aufnahme fehlt oder ist zu kurz. Die Person muss den Satz selbst sprechen.")
+    if len(rec) > _AV_MAX_REC:
+        raise RuntimeError("Die Aufnahme ist zu groß (höchstens 40 MB).")
+    fotos = [f for f in fotos if f][:4]
+    if not fotos:
+        raise RuntimeError("Während der Aufnahme wurde kein Foto gemacht. Bitte mit eingeschalteter Kamera aufnehmen.")
+    ps = _av_persons()
+    if rolle == "ich" and any(p.get("rolle") == "ich" and p.get("status") == "aktiv" for p in ps):
+        raise RuntimeError("Dein eigener Avatar ist schon eingerichtet.")
+    if any(_av_norm(p.get("name")) == _av_norm(name) and p.get("status") == "aktiv" for p in ps):
+        raise RuntimeError(f"„{name}“ ist schon im Avatar-Modus.")
+    try:
+        said = await asyncio.to_thread(_av_stt, rec)
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"Die Spracherkennung läuft gerade nicht, ohne sie kann ich die Zustimmung nicht prüfen ({str(exc)[:80]}).") from exc
+    chk = av_check_consent(said, name)
+    if not chk["ok"]:
+        _av_log(f"Zustimmung von {name} abgelehnt: {chk['grund']} Erkannt: {said[:200]}")
+        return {"ok": False, "fehler": f"{chk['grund']} Erkannt habe ich: „{said[:240]}“. Bitte den Satz noch einmal deutlich sprechen.",
+                "erkannt": said, "aehnlichkeit": chk["aehnlichkeit"]}
+    jpgs = []
+    for f in fotos:
+        try:
+            jpgs.append(await asyncio.to_thread(_av_jpeg, f))
+        except Exception:  # noqa: BLE001
+            continue
+    if not jpgs:
+        raise RuntimeError("Die Fotos aus der Aufnahme sind beschädigt. Bitte noch einmal aufnehmen.")
+    pid = _secrets.token_hex(6)
+    d = _av_pdir(pid)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "zustimmung.webm").write_bytes(rec)
+    for i, j in enumerate(jpgs, 1):
+        (d / f"foto-{i:02d}.jpg").write_bytes(j)
+    now = time.time()
+    p = {"id": pid, "name": name, "rolle": rolle, "status": "aktiv", "erstellt": now,
+         "zustimmung": {"satz": _av_satz(name), "erkannt": said[:600], "aehnlichkeit": chk["aehnlichkeit"], "ts": now,
+                        "geraet": (_devices.get(dev) or {}).get("name") or dev or "", "sha256": _hashlib.sha256(rec).hexdigest()}}
+    with _av_lock:
+        ps = _av_persons()
+        ps.append(p)
+        _av_save_persons(ps)
+    _av_log(f"Zustimmung von {name} aufgenommen ({round(chk['aehnlichkeit'] * 100)} % gleich).")
+    try:
+        fact_add(f"Avatar-Modus: {name}{' (Sven selbst)' if rolle == 'ich' else ''} hat am {_dt.datetime.fromtimestamp(now).strftime('%d.%m.%Y %H:%M')} "
+                 "selbst zugestimmt, dass Jarvis Gesicht und Stimme für KI-Avatare nutzt.", "fakt", "Avatar-Modus", f"avatar:zustimmung:{pid}", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "person": _av_card(p), "meldung": f"Zustimmung von {name} ist gespeichert. {len(jpgs)} Fotos aus der Aufnahme."}
+
+
+async def av_add_foto(pid: str, raw: bytes) -> dict:
+    p = next((x for x in _av_persons() if x["id"] == pid), None)
+    if not p or p.get("status") != "aktiv":
+        raise RuntimeError("Für diese Person liegt keine gültige Zustimmung vor.")
+    if not raw or len(raw) > _AV_MAX_FOTO:
+        raise RuntimeError("Das Foto fehlt oder ist zu groß (höchstens 12 MB).")
+    have = _av_fotos(pid)
+    if len(have) >= _AV_MAX_FOTOS:
+        raise RuntimeError(f"Höchstens {_AV_MAX_FOTOS} Fotos je Person. Bitte zuerst eins löschen.")
+    try:
+        j = await asyncio.to_thread(_av_jpeg, raw)
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError("Das ist kein lesbares Bild.") from exc
+    n = max([int(f.stem.split("-")[1]) for f in have] + [0]) + 1
+    (_av_pdir(pid) / f"foto-{n:02d}.jpg").write_bytes(j)
+    return {"ok": True, "meldung": f"Foto für {p['name']} gespeichert.", "person": _av_card(p)}
+
+
+def av_del_foto(pid: str, fname: str) -> dict:
+    if not _re.fullmatch(r"foto-\d{2,3}\.jpg", fname or ""):
+        raise RuntimeError("Unbekanntes Foto.")
+    f = _av_pdir(pid) / fname
+    if len(_av_fotos(pid)) <= 1:
+        raise RuntimeError("Mindestens ein Foto muss bleiben.")
+    f.unlink(missing_ok=True)
+    p = next((x for x in _av_persons() if x["id"] == pid), {"id": pid})
+    return {"ok": True, "meldung": "Foto gelöscht.", "person": _av_card(p)}
+
+
+async def av_add_probe(pid: str, raw: bytes) -> dict:
+    p = next((x for x in _av_persons() if x["id"] == pid), None)
+    if not p or p.get("status") != "aktiv":
+        raise RuntimeError("Für diese Person liegt keine gültige Zustimmung vor.")
+    if not raw or len(raw) < 2000 or len(raw) > _AV_MAX_REC:
+        raise RuntimeError("Die Stimmprobe fehlt oder ist zu groß.")
+    d = _av_pdir(pid)
+    n = len(list(d.glob("probe-*.webm"))) + 1
+    if n > 8:
+        raise RuntimeError("Genug Stimmproben (8). „Stimme anlernen“ drücken.")
+    (d / f"probe-{n:02d}.webm").write_bytes(raw)
+    return {"ok": True, "meldung": f"Stimmprobe {n} gespeichert.", "person": _av_card(p)}
+
+
+# --- Dienste ---
+def _av_el_headers() -> dict:
+    k = _secrets_load().get("elevenlabs_key") or ""
+    if not k:
+        raise RuntimeError("Für die Stimme fehlt der ElevenLabs-Schlüssel (Einstellungen → Verbindungen → Avatar-Modus).")
+    return {"xi-api-key": k}
+
+
+def _av_did_headers() -> dict:
+    k = (_secrets_load().get("did_key") or "").strip()
+    if not k:
+        raise RuntimeError("Für Videos fehlt der D-ID-Schlüssel (Einstellungen → Verbindungen → Avatar-Modus).")
+    if "@" in k:  # „mail:passwort“ im Klartext -> Basic kodieren
+        k = base64.b64encode(k.encode()).decode()
+    return {"Authorization": f"Basic {k}", "accept": "application/json"}
+
+
+async def av_voice_clone(pid: str) -> dict:
+    p = next((x for x in _av_persons() if x["id"] == pid), None)
+    if not p or p.get("status") != "aktiv":
+        raise RuntimeError("Für diese Person liegt keine gültige Zustimmung vor.")
+    d = _av_pdir(pid)
+    files = [d / "zustimmung.webm"] + sorted(d.glob("probe-*.webm"))
+    files = [f for f in files if f.is_file()]
+    hd = _av_el_headers()
+    z = p.get("zustimmung") or {}
+    desc = f"Jarvis Avatar-Modus. Zustimmung von {p['name']} aufgenommen am {_dt.datetime.fromtimestamp(z.get('ts') or time.time()).strftime('%d.%m.%Y')}."
+    async with httpx.AsyncClient(timeout=180.0) as c:
+        old = (p.get("stimme") or {}).get("voice_id")
+        if old:
+            try:
+                await c.delete(f"{_AV_EL}/v1/voices/{old}", headers=hd)
+            except Exception:  # noqa: BLE001
+                pass
+        r = await c.post(f"{_AV_EL}/v1/voices/add", headers=hd,
+                         data={"name": f"Jarvis Avatar {p['name']}"[:80], "description": desc, "remove_background_noise": "true"},
+                         files=[("files", (f.name, f.read_bytes(), "audio/webm")) for f in files])
+        if r.status_code >= 400:
+            raise RuntimeError(f"ElevenLabs: {r.text[:200]}")
+        vid = r.json().get("voice_id")
+    if not vid:
+        raise RuntimeError("ElevenLabs hat keine Stimme angelegt.")
+    with _av_lock:
+        ps = _av_persons()
+        for x in ps:
+            if x["id"] == pid:
+                x["stimme"] = {"voice_id": vid, "ts": time.time(), "dateien": len(files)}
+        _av_save_persons(ps)
+    _av_log(f"Stimme von {p['name']} angelernt ({len(files)} Aufnahmen).")
+    return {"ok": True, "meldung": f"Die Stimme von {p['name']} ist angelernt ({len(files)} Aufnahmen). Mehr Proben machen sie natürlicher."}
+
+
+async def _av_tts(p: dict, text: str) -> bytes:
+    vid = (p.get("stimme") or {}).get("voice_id")
+    if not vid:
+        raise RuntimeError(f"Die Stimme von {p['name']} ist noch nicht angelernt. Im Avatar-Fenster „Stimme anlernen“ drücken.")
+    async with httpx.AsyncClient(timeout=120.0) as c:
+        r = await c.post(f"{_AV_EL}/v1/text-to-speech/{vid}?output_format=mp3_44100_128", headers={**_av_el_headers(), "accept": "audio/mpeg"},
+                         json={"text": f"{_AV_SAY_HINT} {text}", "model_id": "eleven_multilingual_v2"})
+        if r.status_code >= 400:
+            raise RuntimeError(f"ElevenLabs: {r.text[:200]}")
+        return r.content
+
+
+async def _av_image_gemini(key: str, prompt: str, refs: list[bytes]) -> bytes:
+    parts = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(b).decode()}} for b in refs]
+    err = ""
+    async with httpx.AsyncClient(timeout=180.0) as c:
+        for model in _AV_GEMINI_MODELS:
+            r = await c.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", headers={"x-goog-api-key": key},
+                             json={"contents": [{"role": "user", "parts": parts}], "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}})
+            if r.status_code == 404:
+                err = f"{model} nicht verfügbar"
+                continue
+            if r.status_code >= 400:
+                raise RuntimeError(f"Gemini: {r.text[:240]}")
+            j = r.json()
+            for cand in j.get("candidates") or []:
+                for pt in (cand.get("content") or {}).get("parts") or []:
+                    d = pt.get("inlineData") or pt.get("inline_data")
+                    if d and d.get("data"):
+                        return base64.b64decode(d["data"])
+            fb = (j.get("promptFeedback") or {}).get("blockReason") or ((j.get("candidates") or [{}])[0].get("finishReason"))
+            raise RuntimeError(f"Gemini hat kein Bild geliefert ({fb or 'ohne Grund'}).")
+    raise RuntimeError(f"Kein Bildmodell erreichbar: {err}")
+
+
+async def _av_image_openai(key: str, prompt: str, refs: list[bytes]) -> bytes:
+    async with httpx.AsyncClient(timeout=240.0) as c:
+        r = await c.post("https://api.openai.com/v1/images/edits", headers={"Authorization": f"Bearer {key}"},
+                         data={"model": "gpt-image-1", "prompt": prompt, "size": "1024x1024"},
+                         files=[("image[]", (f"ref{i}.jpg", b, "image/jpeg")) for i, b in enumerate(refs[:4])])
+        if r.status_code >= 400:
+            raise RuntimeError(f"OpenAI: {r.text[:240]}")
+        d = (r.json().get("data") or [{}])[0]
+        if d.get("b64_json"):
+            return base64.b64decode(d["b64_json"])
+        if d.get("url"):
+            return (await c.get(d["url"])).content
+    raise RuntimeError("OpenAI hat kein Bild geliefert.")
+
+
+def _av_prompt(p: dict, wunsch: str) -> str:
+    return (f"Erzeuge ein neues Bild der Person auf den Referenzfotos ({p['name']}), gut erkennbar mit demselben Gesicht. Szene: {wunsch}. "
+            "Die Person hat selbst zugestimmt. Stil darf fotorealistisch sein, aber: nicht nackt oder sexualisiert, keine Gewalt, keine "
+            "Straftat, keine echten Ausweise, Logos oder Nachrichten-Einblendungen. Keine Schrift im Bild.")
+
+
+def _av_need(pid_or_name: str) -> dict:
+    p = next((x for x in _av_persons() if x["id"] == pid_or_name), None) or av_find(pid_or_name)
+    if not p and _av_norm(pid_or_name) in ("ich", "mir", "mich", "uns", "selbst"):
+        raise RuntimeError("Dein Avatar ist noch nicht eingerichtet. Öffne den Avatar-Modus und sprich einmal den Zustimmungssatz vor der Kamera.")
+    if not p:
+        raise RuntimeError(f"Für „{pid_or_name}“ liegt keine Zustimmung vor. Ohne eigene Zustimmung der Person mache ich keine "
+                           "Bilder, Stimmen oder Videos von ihr. Die Person kann im Avatar-Fenster selbst zustimmen.")
+    if p.get("status") != "aktiv":
+        raise RuntimeError(f"{p['name']} hat die Zustimmung widerrufen.")
+    return p
+
+
+def _av_new_res(art: str, p: dict, text: str, dienst: str) -> dict:
+    return {"id": _secrets.token_hex(6), "art": art, "person": p["id"], "person_name": p["name"], "text": str(text)[:600],
+            "ts": time.time(), "status": "läuft", "dienst": dienst, "markiert": False, "datei": ""}
+
+
+async def av_make_image(who: str, wunsch: str, dev: str = "") -> dict:
+    wunsch = str(wunsch or "").strip()
+    if not wunsch:
+        raise RuntimeError("Was soll auf dem Bild zu sehen sein?")
+    bad = _av_verboten(wunsch)
+    if bad:
+        raise RuntimeError(bad)
+    p = _av_need(who)
+    refs = [f.read_bytes() for f in _av_fotos(p["id"])][-4:]
+    if not refs:
+        raise RuntimeError(f"Von {p['name']} gibt es kein Foto.")
+    s = _secrets_load()
+    if s.get("ai_gemini_key"):
+        dienst, raw = "Gemini", await _av_image_gemini(s["ai_gemini_key"], _av_prompt(p, wunsch), refs)
+    elif s.get("ai_openai_key"):
+        dienst, raw = "OpenAI", await _av_image_openai(s["ai_openai_key"], _av_prompt(p, wunsch), refs)
+    else:
+        raise RuntimeError("Für Bilder brauche ich einen Gemini- oder OpenAI-Schlüssel (Einstellungen → Verbindungen → KI).")
+    r = _av_new_res("bild", p, wunsch, dienst)
+    png = await asyncio.to_thread(av_mark_image, raw, f"Person: {p['name']} (Zustimmung vom "
+                                  f"{_dt.datetime.fromtimestamp((p.get('zustimmung') or {}).get('ts') or 0).strftime('%d.%m.%Y')}). Wunsch: {wunsch[:300]}")
+    AV_RES_DIR.mkdir(parents=True, exist_ok=True)
+    (AV_RES_DIR / f"{r['id']}.png").write_bytes(png)
+    r.update(status="fertig", markiert=True, datei=f"{r['id']}.png")
+    _av_res_add(r)
+    return {"ok": True, "ergebnis": _av_rcard(r), "meldung": f"Fertig: KI-Bild von {p['name']}, als KI-erzeugt markiert."}
+
+
+async def av_make_voice(who: str, text: str) -> dict:
+    text = str(text or "").strip()[:2500]
+    if not text:
+        raise RuntimeError("Was soll gesagt werden?")
+    bad = _av_verboten(text)
+    if bad:
+        raise RuntimeError(bad)
+    p = _av_need(who)
+    if not (p.get("stimme") or {}).get("voice_id"):
+        raise RuntimeError(f"Die Stimme von {p['name']} ist noch nicht angelernt. Im Avatar-Fenster „Stimme anlernen“ drücken.")
+    raw = await _av_tts(p, text)
+    r = _av_new_res("stimme", p, text, "ElevenLabs")
+    mp3 = av_mark_mp3(raw, f"KI-Stimme {p['name']}", f"Person: {p['name']}. Text: {text[:300]}")
+    AV_RES_DIR.mkdir(parents=True, exist_ok=True)
+    (AV_RES_DIR / f"{r['id']}.mp3").write_bytes(mp3)
+    r.update(status="fertig", markiert=True, datei=f"{r['id']}.mp3")
+    _av_res_add(r)
+    return {"ok": True, "ergebnis": _av_rcard(r), "meldung": f"Fertig: Text mit der KI-Stimme von {p['name']}, als KI-erzeugt markiert."}
+
+
+async def _av_did_upload(c, kind: str, name: str, raw: bytes, mime: str) -> str:
+    r = await c.post(f"{_AV_DID}/{kind}s", headers=_av_did_headers(), files={kind: (name, raw, mime)})
+    if r.status_code >= 400:
+        raise RuntimeError(f"D-ID ({kind}): {r.text[:200]}")
+    u = r.json().get("url")
+    if not u:
+        raise RuntimeError(f"D-ID hat keine Adresse für {kind} geliefert.")
+    return u
+
+
+async def _av_video_job(rid: str, p: dict, text: str, bild: str) -> None:
+    tmp = AV_RES_DIR / f"{rid}.roh.mp4"
+    try:
+        if bild:
+            src = AV_RES_DIR / f"{bild}.png"
+            img, mime = src.read_bytes(), "image/png"
+        else:
+            img, mime = _av_fotos(p["id"])[-1].read_bytes(), "image/jpeg"
+        voice = bool((p.get("stimme") or {}).get("voice_id")) and bool(_secrets_load().get("elevenlabs_key"))
+        async with httpx.AsyncClient(timeout=120.0) as c:
+            src_url = await _av_did_upload(c, "image", "avatar.png" if mime == "image/png" else "avatar.jpg", img, mime)
+            if voice:
+                mp3 = await _av_tts(p, text)
+                aud = await _av_did_upload(c, "audio", "stimme.mp3", mp3, "audio/mpeg")
+                script = {"type": "audio", "audio_url": aud}
+            else:
+                script = {"type": "text", "input": f"{_AV_SAY_HINT} {text}", "provider": {"type": "microsoft", "voice_id": "de-DE-ConradNeural"}}
+            r = await c.post(f"{_AV_DID}/talks", headers=_av_did_headers(), json={"source_url": src_url, "script": script, "config": {"stitch": True}})
+            if r.status_code >= 400:
+                raise RuntimeError(f"D-ID: {r.text[:200]}")
+            tid = r.json().get("id")
+            url = ""
+            for _ in range(120):
+                await asyncio.sleep(3)
+                g = (await c.get(f"{_AV_DID}/talks/{tid}", headers=_av_did_headers())).json()
+                if g.get("status") == "done" and g.get("result_url"):
+                    url = g["result_url"]
+                    break
+                if g.get("status") in ("error", "rejected"):
+                    raise RuntimeError(f"D-ID: {str(g.get('error') or g.get('status'))[:200]}")
+            if not url:
+                raise RuntimeError("D-ID wurde nicht fertig (6 Minuten).")
+            tmp.write_bytes((await c.get(url)).content)
+        dst = AV_RES_DIR / f"{rid}.mp4"
+        await asyncio.to_thread(av_mark_video, tmp, dst, f"Person: {p['name']}. Text: {text[:300]}")
+        _av_res_update(rid, status="fertig", markiert=True, datei=f"{rid}.mp4", stimme="eigene" if voice else "Standardstimme")
+        try:
+            await push(f"Dein KI-Video mit {p['name']} ist fertig.", "Jarvis Avatar", kind="sonstiges")
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception as exc:  # noqa: BLE001
+        _av_res_update(rid, status="fehler", fehler=str(exc)[:300])
+        print(f"[Avatar] Video: {exc!r}", flush=True)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+async def av_make_video(who: str, text: str, bild: str = "") -> dict:
+    text = str(text or "").strip()[:1200]
+    if not text:
+        raise RuntimeError("Was soll die Person im Video sagen?")
+    bad = _av_verboten(text)
+    if bad:
+        raise RuntimeError(bad)
+    p = _av_need(who)
+    _av_did_headers()
+    if bild:
+        b = next((r for r in _av_results() if r["id"] == bild and r.get("art") == "bild" and r.get("status") == "fertig"), None)
+        if not b or b.get("person") != p["id"]:
+            raise RuntimeError("Dieses Bild gehört nicht zu der Person.")
+    if not _av_fotos(p["id"]):
+        raise RuntimeError(f"Von {p['name']} gibt es kein Foto.")
+    r = _av_new_res("video", p, text, "D-ID")
+    _av_res_add(r)
+    AV_RES_DIR.mkdir(parents=True, exist_ok=True)
+    task = asyncio.create_task(_av_video_job(r["id"], p, text, bild))
+    _av_tasks.add(task)
+    task.add_done_callback(_av_tasks.discard)
+    return {"ok": True, "ergebnis": _av_rcard(r), "meldung": f"Ich baue das KI-Video mit {p['name']}. Das dauert ein bis drei Minuten, ich sage Bescheid."}
+
+
+async def av_revoke(who: str) -> dict:
+    p = next((x for x in _av_persons() if x["id"] == who), None) or av_find(who)
+    if not p:
+        raise RuntimeError(f"„{who}“ ist nicht im Avatar-Modus.")
+    vid = (p.get("stimme") or {}).get("voice_id")
+    if vid and _secrets_load().get("elevenlabs_key"):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as c:
+                await c.delete(f"{_AV_EL}/v1/voices/{vid}", headers=_av_el_headers())
+        except Exception:  # noqa: BLE001
+            pass
+    d = _av_pdir(p["id"])
+    if d.is_dir():
+        _shutil.rmtree(d, ignore_errors=True)
+    with _av_lock:
+        rs = _av_results()
+        for r in [r for r in rs if r.get("person") == p["id"]]:
+            for f in AV_RES_DIR.glob(f"{r['id']}.*"):
+                f.unlink(missing_ok=True)
+        _kv_set(_AV_R_KEY, [r for r in rs if r.get("person") != p["id"]])
+        ps = _av_persons()
+        for x in ps:
+            if x["id"] == p["id"]:
+                x["status"] = "widerrufen"
+                x["widerrufen"] = time.time()
+                x.pop("stimme", None)
+                (x.get("zustimmung") or {}).pop("erkannt", None)
+        _av_save_persons(ps)
+    _av_log(f"Zustimmung von {p['name']} widerrufen, alles gelöscht.")
+    try:
+        _av_public_paths()
+    except NameError:
+        pass
+    try:
+        fact_add(f"Avatar-Modus: {p['name']} hat die Zustimmung am {_dt.datetime.now().strftime('%d.%m.%Y %H:%M')} widerrufen. "
+                 "Fotos, Stimme und Ergebnisse wurden gelöscht.", "fakt", "Avatar-Modus", f"avatar:widerruf:{p['id']}", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "meldung": f"Zustimmung von {p['name']} widerrufen. Fotos, Aufnahmen, Stimme und alle Ergebnisse sind gelöscht."}
+
+
+def av_del_result(rid: str) -> dict:
+    with _av_lock:
+        rs = _av_results()
+        if not any(r["id"] == rid for r in rs):
+            raise RuntimeError("Ergebnis nicht gefunden.")
+        for f in AV_RES_DIR.glob(f"{rid}.*"):
+            f.unlink(missing_ok=True)
+        _kv_set(_AV_R_KEY, [r for r in rs if r["id"] != rid])
+    return {"ok": True, "meldung": "Ergebnis gelöscht."}
+
+
+async def av_test() -> dict:
+    s, msgs, ok = _secrets_load(), [], True
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        if s.get("elevenlabs_key"):
+            try:
+                r = await c.get(f"{_AV_EL}/v1/user/subscription", headers={"xi-api-key": s["elevenlabs_key"]})
+                r.raise_for_status()
+                j = r.json()
+                msgs.append(f"ElevenLabs verbunden ({j.get('tier', '?')}, {j.get('character_count', '?')}/{j.get('character_limit', '?')} Zeichen)")
+            except Exception as exc:  # noqa: BLE001
+                ok = False
+                msgs.append(f"ElevenLabs: {str(exc)[:120]}")
+        if s.get("did_key"):
+            try:
+                r = await c.get(f"{_AV_DID}/credits", headers=_av_did_headers())
+                r.raise_for_status()
+                msgs.append(f"D-ID verbunden (Guthaben: {r.json().get('remaining', '?')})")
+            except Exception as exc:  # noqa: BLE001
+                ok = False
+                msgs.append(f"D-ID: {str(exc)[:120]}")
+    d = av_dienste()
+    msgs.append("Bilder: " + ({"gemini": "über Gemini", "openai": "über OpenAI"}.get(d["bild"]) or "kein Gemini-/OpenAI-Schlüssel"))
+    if not s.get("elevenlabs_key") and not s.get("did_key"):
+        msgs.insert(0, "Kein ElevenLabs- und kein D-ID-Schlüssel eingetragen")
+    return {"ok": ok and bool(s.get("elevenlabs_key") or s.get("did_key")), "msg": ". ".join(msgs) + "."}
+
+
+# --- HTTP ---
+@app.get("/j/avatar")
+async def av_get():
+    ps = sorted(_av_persons(), key=lambda p: (p.get("status") != "aktiv", p.get("rolle") != "ich", -(p.get("erstellt") or 0)))
+    rs = sorted(_av_results(), key=lambda r: -(r.get("ts") or 0))
+    return JSONResponse({"personen": [_av_card(p) for p in ps], "ergebnisse": [_av_rcard(r) for r in rs[:200]], "dienste": av_dienste(),
+                         "regeln": _AV_REGELN, "protokoll": (_kv_get(_AV_LOG_KEY, []) or [])[-40:][::-1]}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/avatar/satz")
+async def av_get_satz(name: str = ""):
+    return JSONResponse({"satz": _av_satz(" ".join(name.split())[:60] or "…")})
+
+
+@app.post("/j/avatar/zustimmung")
+async def av_post_consent(request: Request):
+    try:
+        f = await request.form()
+        rec = f.get("aufnahme")
+        raw = await rec.read() if rec is not None and hasattr(rec, "read") else b""
+        fotos = [await x.read() for x in f.getlist("foto") if hasattr(x, "read")]
+        dev = request.headers.get("x-jarvis-device", "")[:60]
+        return JSONResponse(await av_consent(str(f.get("name") or ""), str(f.get("rolle") or ""), raw, fotos, dev))
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Avatar] Zustimmung: {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Die Aufnahme konnte ich nicht verarbeiten: {str(exc)[:200]}"})
+
+
+@app.post("/j/avatar/foto")
+async def av_post_foto(request: Request):
+    try:
+        f = await request.form()
+        x = f.get("foto")
+        return JSONResponse(await av_add_foto(str(f.get("person") or ""), await x.read() if x is not None and hasattr(x, "read") else b""))
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+
+
+@app.post("/j/avatar/probe")
+async def av_post_probe(request: Request):
+    try:
+        f = await request.form()
+        x = f.get("aufnahme")
+        return JSONResponse(await av_add_probe(str(f.get("person") or ""), await x.read() if x is not None and hasattr(x, "read") else b""))
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+
+
+@app.get("/j/avatar/person/{pid}/{fname}")
+async def av_person_file(pid: str, fname: str):
+    p = next((x for x in _av_persons() if x["id"] == pid and x.get("status") == "aktiv"), None)
+    if not p or not _re.fullmatch(r"foto-\d{2,3}\.jpg|zustimmung\.webm", fname):
+        return Response("nicht gefunden", status_code=404)
+    f = _av_pdir(pid) / fname
+    if not f.is_file():
+        return Response("nicht gefunden", status_code=404)
+    return FileResponse(f, media_type="image/jpeg" if fname.endswith(".jpg") else "video/webm", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/avatar/datei/{rid}")
+async def av_result_file(rid: str, dl: int = 0):
+    r = next((x for x in _av_results() if x["id"] == rid and x.get("datei")), None)
+    if not r or not r.get("markiert"):
+        return Response("nicht gefunden", status_code=404)
+    f = AV_RES_DIR / r["datei"]
+    if not f.is_file():
+        return Response("nicht gefunden", status_code=404)
+    ext = f.suffix.lower()
+    mt = {".png": "image/png", ".mp3": "audio/mpeg", ".mp4": "video/mp4"}.get(ext, "application/octet-stream")
+    fn = f"ki-avatar-{_re.sub(r'[^A-Za-z0-9]+', '-', r.get('person_name') or 'person').strip('-').lower()}-{rid}{ext}"
+    h = {"Cache-Control": "no-store", "X-AI-Generated": "true"}
+    if dl:
+        h["Content-Disposition"] = f"attachment; filename*=UTF-8''{_urlquote(fn)}"
+    return FileResponse(f, media_type=mt, headers=h)
+
+
+@app.post("/j/avatar")
+async def av_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Ungültige Daten"}, status_code=400)
+    a = str(d.get("aktion") or "")
+    try:
+        if a == "bild":
+            return JSONResponse(await av_make_image(str(d.get("person") or ""), str(d.get("text") or "")))
+        if a == "stimme":
+            return JSONResponse(await av_make_voice(str(d.get("person") or ""), str(d.get("text") or "")))
+        if a == "video":
+            return JSONResponse(await av_make_video(str(d.get("person") or ""), str(d.get("text") or ""), str(d.get("bild") or "")))
+        if a == "anlernen":
+            return JSONResponse(await av_voice_clone(str(d.get("person") or "")))
+        if a == "widerrufen":
+            return JSONResponse(await av_revoke(str(d.get("person") or "")))
+        if a == "foto_loeschen":
+            return JSONResponse(av_del_foto(str(d.get("person") or ""), str(d.get("foto") or "")))
+        if a == "loeschen":
+            return JSONResponse(av_del_result(str(d.get("id") or "")))
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Avatar] {a}: {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Das ging nicht: {str(exc)[:200]}"})
+    return JSONResponse({"fehler": "Unbekannte Aktion"}, status_code=400)
+
+
+# --- Werkzeuge ---
+def _av_tool_err(exc: Exception) -> dict:
+    return {"fehler": str(exc)}
+
+
+@_tool("avatar_personen", "Avatar-Modus: welche Personen zugestimmt haben (nur diese gehen für KI-Bilder/Stimme/Video), Fotos, Stimme, Ergebnisse.",
+       {}, "lesen", group=_AV_REG)
+async def _t_av_personen(a, ctx):
+    ps = [_av_card(p) for p in _av_persons() if p.get("status") == "aktiv"]
+    if not ps:
+        return {"personen": [], "meldung": "Im Avatar-Modus ist noch niemand. Zuerst im Avatar-Fenster die Zustimmung aufnehmen."}
+    t = ", ".join(f"{p['name']}{' (du)' if p['rolle'] == 'ich' else ''}{' mit Stimme' if p['stimme']['geklont'] else ''}" for p in ps)
+    return {"personen": ps, "meldung": f"Im Avatar-Modus mit Zustimmung: {t}."}
+
+
+@_tool("avatar_bild", "Avatar-Modus: KI-Bild einer Person mit Zustimmung erzeugen (person: Name oder „ich“, wunsch: Szene). Sichtbar als KI markiert.",
+       {"person": ("text", True, "Name oder ich"), "wunsch": ("text", True, "Szene, z. B. als Astronaut auf dem Mond")}, "normal", group=_AV_REG)
+async def _t_av_bild(a, ctx):
+    try:
+        r = await av_make_image(a["person"], a["wunsch"], ctx.get("dev", ""))
+    except RuntimeError as exc:
+        return _av_tool_err(exc)
+    return {**r, "_client": {"avatar": {"ergebnis": r["ergebnis"]["id"]}}}
+
+
+@_tool("avatar_stimme", "Avatar-Modus: Text mit der angelernten KI-Stimme einer Person mit Zustimmung sprechen lassen (MP3, markiert).",
+       {"person": ("text", True, "Name oder ich"), "text": ("text", True, "was gesagt werden soll")}, "normal", group=_AV_REG)
+async def _t_av_stimme(a, ctx):
+    try:
+        r = await av_make_voice(a["person"], a["text"])
+    except RuntimeError as exc:
+        return _av_tool_err(exc)
+    return {**r, "_client": {"avatar": {"ergebnis": r["ergebnis"]["id"], "play": True}}}
+
+
+@_tool("avatar_video", "Avatar-Modus: sprechendes KI-Video einer Person mit Zustimmung (D-ID), dauert 1-3 Minuten, markiert.",
+       {"person": ("text", True, "Name oder ich"), "text": ("text", True, "was die Person sagt"), "bild": ("text", False, "Id eines Avatar-Bildes")},
+       "normal", group=_AV_REG)
+async def _t_av_video(a, ctx):
+    try:
+        r = await av_make_video(a["person"], a["text"], a.get("bild") or "")
+    except RuntimeError as exc:
+        return _av_tool_err(exc)
+    return {**r, "_client": {"avatar": {"ergebnis": r["ergebnis"]["id"]}}}
+
+
+@_tool("avatar_widerrufen", "Avatar-Modus: Zustimmung einer Person widerrufen. Löscht Fotos, Aufnahmen, Stimme und alle Ergebnisse der Person.",
+       {"person": ("text", True, "Name oder ich")}, "kritisch", group=_AV_REG)
+async def _t_av_widerrufen(a, ctx):
+    try:
+        return await av_revoke(a["person"])
+    except RuntimeError as exc:
+        return _av_tool_err(exc)
+
+
+@_tool("avatar_zeigen", "Das Avatar-Fenster öffnen (tab: personen|erstellen|ergebnisse|regeln). neu: Name für eine neue Zustimmung, rolle ich|person.",
+       {"tab": ("text", False, ""), "neu": ("text", False, ""), "rolle": ("text", False, "")}, "lesen", group=_AV_REG)
+async def _t_av_zeigen(a, ctx):
+    c = {"tab": a.get("tab") or ""}
+    if a.get("neu") or a.get("rolle"):
+        c.update(neu=a.get("neu") or "", rolle=a.get("rolle") or "person", tab="personen")
+    return {"meldung": "Ich öffne den Avatar-Modus.", "_client": {"avatar": c}}
+
+
+TOOLS["avatar_widerrufen"]["ask"] = lambda a: (f"die Avatar-Zustimmung von {a.get('person')} widerrufen und alle Fotos, "
+                                               "Aufnahmen, die Stimme und Ergebnisse dieser Person löschen")
+_CLIENT_KEYS = (*_CLIENT_KEYS, "avatar")
+
+
+# --- Per Sprache ohne Fenster ---
+_AV_P = r"(mir|mich|uns|[A-ZÄÖÜ][\wäöüß-]+(?:\s+[A-ZÄÖÜ][\wäöüß-]+)?)"
+_AV_OPEN = _re.compile(r"\b(?:öffne|zeig\w*|starte?)\b.*\bavatar(?:-?modus|-?fenster)?\b|^\s*(?:jarvis[\s,]*)?avatar(?:-?modus)?\s*[.!]?\s*$", _re.I)
+_AV_LIST = _re.compile(r"\bwer\s+(?:hat|ist)\s+(?:im\s+)?avatar\w*|\bwelche\s+(?:personen\s+)?(?:gibt\s+es\s+)?im\s+avatar|\bavatar-?personen\b|\bwer\s+hat\s+(?:dem\s+)?avatar\w*\s+zugestimmt", _re.I)
+_AV_DEEP = _re.compile(r"\bdeep\s*-?\s*fakes?\b|\bface\s*-?\s*swap\b|\bgesicht\s+(?:von\s+\w+\s+)?(?:auf|tauschen)", _re.I)
+_AV_SETUP_ME = _re.compile(r"\b(?:richte?|lege?|mach\w*)\s+(?:mir\s+)?(?:meinen?\s+)?(?:eigenen?\s+)?avatar\s+(?:ein|an)\b", _re.I)
+_AV_SETUP = _re.compile(r"\b(?i:richte?|lege?|nimm)\s+(?i:einen?\s+)?(?i:avatar)\w*\s+(?i:für|von)\s+" + _AV_P + r"\s+(?i:ein|an|auf)\b")
+_AV_BILD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?i:mach|erstell|erzeug|generier|mal)\w*\s+(?i:mir\s+)?(?i:ein(?:e|en)?\s+)?(?i:(?:ki-?|avatar-?)?bild|foto|avatar(?:-?bild)?)\s+"
+                     r"(?i:von)\s+" + _AV_P + r"\s*[:,]?\s*(.+?)\s*[.!]?\s*$")
+_AV_STIMME = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:sag|sprich|lies)\w*\s+(?:das\s+)?mit\s+(?:meiner|der)\s+(?:ki-?)?stimme(?:\s+von\s+(\w+))?\s*[:,]?\s*(.+?)\s*$", _re.I)
+_AV_STIMME2 = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?i:lass)\s+" + _AV_P + r"\s+(?i:mit\s+(?:seiner|ihrer|der)\s+(?:ki-?)?stimme\s+)?(?i:sagen)\s*[:,]?\s*(.+?)\s*$")
+_AV_VIDEO = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?i:mach|erstell|erzeug)\w*\s+(?i:ein(?:en)?\s+)?(?i:(?:ki-?|avatar-?)?video)\s+(?i:von)\s+" + _AV_P
+                        + r"\s*,?\s*(?i:wie|in\s+dem|das)?\s*(?i:ich|er|sie|es)?\s*(?i:sag\w*)?\s*[:,]?\s*(.+?)\s*$")
+_AV_WIDER = _re.compile(r"\b(?:widerruf\w*)\s+(?:die\s+)?(?:avatar-?)?zustimmung\s+(?:von|für)\s+(\w+(?:\s+\w+)?)|\bzustimmung\s+(?:von|für)\s+(\w+(?:\s+\w+)?)\s+widerruf", _re.I)
+_AV_ICH = ("mir", "mich", "uns")
+_AV_KEIN = ("Für {n} liegt keine Zustimmung vor. KI-Bilder, Stimmen oder Videos von echten Personen mache ich nur, wenn die Person "
+            "selbst zugestimmt hat. {n} kann im Avatar-Fenster den Zustimmungssatz sprechen.")
+
+
+def _av_rest(t: str) -> str:
+    return t.strip(" ,.:„“\"'")
+
+
+async def av_nl(text: str, dev: str):
+    t = text.strip()
+    m = _AV_WIDER.search(t)
+    if m:
+        return {"tool": ("avatar_widerrufen", {"person": (m.group(1) or m.group(2)).strip()})}
+    if _AV_DEEP.search(t):
+        return {"say": "Deepfakes von Leuten ohne ihre Zustimmung mache ich nicht. Im Avatar-Modus geht das mit deinem eigenen Gesicht "
+                       "oder mit Personen, die selbst zugestimmt haben, und alles wird als KI-erzeugt markiert. Sag zum Beispiel: "
+                       "„Mach ein Avatar-Bild von mir als Astronaut“."}
+    if _AV_SETUP_ME.search(t):
+        return {"say": "Ich öffne den Avatar-Modus. Sprich den Satz vor der Kamera, dann ist dein Avatar eingerichtet.", "avatar": {"tab": "personen", "neu": "", "rolle": "ich"}}
+    m = _AV_SETUP.search(t)
+    if m and m.group(1).lower() not in _AV_ICH:
+        n = m.group(1)
+        return {"say": f"Ich öffne den Avatar-Modus. {n} muss den Zustimmungssatz selbst vor der Kamera sprechen.", "avatar": {"tab": "personen", "neu": n, "rolle": "person"}}
+    if _AV_LIST.search(t):
+        return {"tool": ("avatar_personen", {})}
+    if _AV_OPEN.search(t):
+        return {"say": "Ich öffne den Avatar-Modus.", "avatar": {}}
+    avatar_word = bool(_re.search(r"avatar|ki-?(?:bild|video|stimme)", t, _re.I))
+    m = _AV_BILD.search(t)
+    if m:
+        who, rest = m.group(1), _av_rest(m.group(2))
+        if who.lower() in _AV_ICH:
+            if not av_find("ich"):
+                return {"say": "Dein Avatar ist noch nicht eingerichtet. Ich öffne den Avatar-Modus, dort sprichst du einmal den Zustimmungssatz.",
+                        "avatar": {"tab": "personen", "neu": "", "rolle": "ich"}} if avatar_word else None
+            return {"tool": ("avatar_bild", {"person": "ich", "wunsch": rest})}
+        if av_find(who):
+            return {"tool": ("avatar_bild", {"person": who, "wunsch": rest})}
+        if avatar_word:
+            return {"say": _AV_KEIN.format(n=who)}
+        return None
+    m = _AV_VIDEO.search(t)
+    if m:
+        who, rest = m.group(1), _av_rest(m.group(2))
+        if who.lower() in _AV_ICH or av_find(who):
+            return {"tool": ("avatar_video", {"person": "ich" if who.lower() in _AV_ICH else who, "text": rest})}
+        if avatar_word:
+            return {"say": _AV_KEIN.format(n=who)}
+        return None
+    m = _AV_STIMME.search(t)
+    if m:
+        who = m.group(1) or "ich"
+        if who == "ich" or av_find(who):
+            return {"tool": ("avatar_stimme", {"person": who, "text": _av_rest(m.group(2))})}
+        return {"say": _AV_KEIN.format(n=who)}
+    m = _AV_STIMME2.search(t)
+    if m and m.group(1).lower() not in _AV_ICH:
+        p = av_find(m.group(1))
+        if p and (p.get("stimme") or {}).get("voice_id"):
+            return {"tool": ("avatar_stimme", {"person": m.group(1), "text": _av_rest(m.group(2))})}
+    return None
+
+
+_av_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Avatar-Modus per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _av_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 2600:
+        try:
+            r = await av_nl(t, dev)
+            if r:
+                if r.get("tool"):
+                    name, args = r["tool"]
+                    ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+                    res = await tool_run(name, args, ctx)
+                    if res.get("_needs_ok"):
+                        return _ask_tool(dev, name, args, ctx, "{meldung}")
+                    if res.get("fehler"):
+                        return {"handled": True, "say": str(res["fehler"]), "display": str(res["fehler"])}
+                    say = str(res.get("meldung") or "Erledigt.")
+                    out = {"handled": True, "say": say, "display": say}
+                    cl = res.get("_client") or {}
+                    if cl.get("avatar") is not None:
+                        out["avatar"] = cl["avatar"]
+                    return out
+                out = {"handled": True, "say": r.get("say", ""), "display": r.get("say", "")}
+                if r.get("avatar") is not None:
+                    out["avatar"] = r["avatar"]
+                return out
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Avatar per Sprache: {exc!r}", flush=True)
+    return await _av_prev_phase2(text, dev)
+
+
+# --- Vorschläge + Einladungen: die Person stimmt SELBST zu (Link/QR auf ihrem eigenen Gerät) ---
+# Vorschläge sind nur Namen, die Jarvis schon kennt (Personen/Stimmen, Kamera-Namen, Home Assistant). Daten dieser Quellen
+# (Kamera-Gesichter, Stimmprofile) fließen NICHT in den Avatar: Fotos und Stimme kommen nur aus der eigenen Aufnahme der Person.
+# Sven kann nicht für andere zustimmen. Der Dialog bietet an: Person ist hier (Aufnahme jetzt) oder Link/QR schicken.
+_AV_INV_KEY = "avatar_einladungen"
+_AV_INV_DAYS = 7
+
+
+def _av_invites() -> list:
+    v = _kv_get(_AV_INV_KEY, []) or []
+    return [x for x in v if isinstance(x, dict) and x.get("tok")] if isinstance(v, list) else []
+
+
+def _av_inv_open(x: dict) -> bool:
+    return x.get("status") == "offen" and time.time() - float(x.get("ts") or 0) < _AV_INV_DAYS * 86400
+
+
+def _av_public_paths() -> None:
+    """Öffentliche Pfade (ohne Anmeldung) für offene Einladungen und Widerruf-Links. Alles andere bleibt geschützt."""
+    for p in [p for p in PUBLIC_PATHS if p.startswith(("/avatar/z/", "/avatar/w/"))]:
+        PUBLIC_PATHS.discard(p)
+    for x in _av_invites():  # auch beantwortete (30 Tage): zeigen dann „gilt nicht mehr“ statt Anmeldeseite
+        if time.time() - float(x.get("ts") or 0) < 30 * 86400:
+            PUBLIC_PATHS.add(f"/avatar/z/{x['tok']}")
+    for p in _av_persons():
+        if p.get("status") == "aktiv" and p.get("wtok"):
+            PUBLIC_PATHS.add(f"/avatar/w/{p['wtok']}")
+
+
+def _av_base(request: Request | None) -> str:
+    names = [n.strip() for n in os.environ.get("JARVIS_HUD_CERT_NAMES", "").split(",") if n.strip()]
+    host = ((request.headers.get("x-forwarded-host") or request.headers.get("host")) if request else "") or ""
+    port = host.rsplit(":", 1)[1] if host.count(":") == 1 else ""
+    if names:
+        return f"https://{names[0]}" + (f":{port}" if port and port != "443" else "")
+    if host and not host.startswith(("127.", "localhost")):
+        return f"https://{host}"
+    pub = [x.strip() for x in os.environ.get("JARVIS_PUBLIC_HOST", "").split(",") if x.strip()]
+    return f"https://{pub[0] if pub else 'jarvis'}:{PORT}"
+
+
+def _av_qr(url: str) -> str:
+    try:
+        import segno  # optional (install.sh)
+        return segno.make(url, error="m").svg_data_uri(scale=6, border=2)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def av_suggest() -> list:
+    have = {_av_norm(p["name"]) for p in _av_persons() if p.get("status") == "aktiv"}
+    inv = {_av_norm(x["name"]): x for x in _av_invites() if _av_inv_open(x)}
+    out: dict = {}
+
+    def add(n: str, quelle: str) -> None:
+        n = " ".join(str(n or "").split())[:60]
+        k = _av_norm(n)
+        if not k or k in have or len(k) < 2 or k in ("ich", "unbekannt", "gast", "sir"):
+            return
+        e = out.setdefault(k, {"name": n, "quellen": [], "einladung": (inv.get(k) or {}).get("tok", "")})
+        if quelle not in e["quellen"]:
+            e["quellen"].append(quelle)
+    for n in _people().keys():
+        add(n, "Personen/Stimme")
+    for f in _kv_get("vision_faces", []) or []:
+        if isinstance(f, dict):
+            add(f.get("name"), "Kamera")
+    try:
+        if _secrets_load().get("ha_token"):
+            for st in await asyncio.wait_for(ha_states(), 6):
+                if st["entity_id"].startswith("person."):
+                    add(_ha_name(st), "Home Assistant")
+    except Exception:  # noqa: BLE001
+        pass
+    return sorted(out.values(), key=lambda e: (-len(e["quellen"]), e["name"].lower()))[:40]
+
+
+def av_invite(name: str, request: Request | None = None) -> dict:
+    name = " ".join(str(name or "").replace("„", "").replace("“", "").replace('"', "").split())[:60]
+    if not name or not _re.search(r"[A-Za-zÄÖÜäöüß]", name):
+        raise RuntimeError("Für wen ist die Einladung? Bitte einen Namen angeben.")
+    if av_find(name) and _av_norm(av_find(name)["name"]) == _av_norm(name):
+        raise RuntimeError(f"{name} hat schon zugestimmt.")
+    with _av_lock:
+        invs = [x for x in _av_invites() if not (_av_norm(x["name"]) == _av_norm(name) and _av_inv_open(x))]
+        x = {"tok": _secrets.token_urlsafe(18), "name": name, "ts": time.time(), "status": "offen"}
+        invs = invs[-199:] + [x]
+        _kv_set(_AV_INV_KEY, invs)
+    _av_public_paths()
+    url = f"{_av_base(request)}/avatar/z/{x['tok']}"
+    _av_log(f"Einladung für {name} erstellt.")
+    return {"ok": True, "einladung": {**x, "url": url, "qr": _av_qr(url)},
+            "meldung": f"Einladung für {name} ist fertig. Schick {name} den Link oder lass den QR-Code scannen. {name} stimmt dann selbst zu oder lehnt ab."}
+
+
+def av_invite_cancel(tok: str) -> dict:
+    with _av_lock:
+        invs = _av_invites()
+        for x in invs:
+            if x["tok"] == tok and x.get("status") == "offen":
+                x["status"] = "zurückgezogen"
+        _kv_set(_AV_INV_KEY, invs)
+    _av_public_paths()
+    return {"ok": True, "meldung": "Einladung zurückgezogen."}
+
+
+def _av_inv_cards(request: Request | None) -> list:
+    b = _av_base(request)
+    out = []
+    for x in sorted(_av_invites(), key=lambda x: -float(x.get("ts") or 0))[:30]:
+        st = x.get("status")
+        if st == "offen" and not _av_inv_open(x):
+            st = "abgelaufen"
+        c = {"tok": x["tok"], "name": x["name"], "ts": x["ts"], "status": st, "antwort": x.get("antwort_ts")}
+        if st == "offen":
+            c["url"] = f"{b}/avatar/z/{x['tok']}"
+            c["qr"] = _av_qr(c["url"])
+        out.append(c)
+    return out
+
+
+_AV_PAGE_CSS = """*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b121b;color:#e6edf3}
+main{max-width:560px;margin:0 auto;padding:22px 16px 40px}h1{font-size:22px;margin:0 0 6px;color:#5fd3f3}p{margin:10px 0}
+.box{border:1px solid #1f3346;border-radius:14px;padding:14px;margin:14px 0;background:#0f1a26}.satz{border-left:3px solid #5fd3f3;padding:10px 12px;background:#102536;border-radius:6px;font-size:17px}
+ul{padding-left:20px;margin:6px 0}button{font:inherit;padding:11px 16px;border-radius:10px;border:1px solid #5fd3f3;background:#123047;color:#e6edf3;cursor:pointer;margin:4px 6px 4px 0}
+button.no{border-color:#3a4a5a;background:transparent}button:disabled{opacity:.5}video{width:100%;border-radius:12px;background:#000;transform:scaleX(-1);aspect-ratio:4/3;object-fit:cover}
+.st{color:#9fb3c8;font-size:14px}.ok{color:#3fb950}.err{color:#f85149}small{color:#9fb3c8}a{color:#5fd3f3;overflow-wrap:anywhere}"""
+
+
+def _av_page(title: str, body: str, script: str = "") -> HTMLResponse:
+    return HTMLResponse(f"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>{_html_escape(title)}</title><style>{_AV_PAGE_CSS}</style></head><body><main>{body}</main>{script}</body></html>""",
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"})
+
+
+def _av_owner() -> str:
+    p = next((p for p in _av_persons() if p.get("rolle") == "ich" and p.get("status") == "aktiv"), None)
+    return (p or {}).get("name") or "Der Besitzer dieses Jarvis"
+
+
+@app.get("/avatar/z/{tok}")
+async def av_invite_page(tok: str):
+    x = next((x for x in _av_invites() if x["tok"] == tok), None)
+    if not x or not _av_inv_open(x):
+        return _av_page("Einladung", "<h1>Diese Einladung gilt nicht mehr</h1><p>Sie ist abgelaufen, wurde schon beantwortet oder zurückgezogen.</p>")
+    who, owner, satz = _html_escape(x["name"]), _html_escape(_av_owner()), _html_escape(_av_satz(x["name"]))
+    body = f"""<h1>Hallo {who}</h1>
+<p><b>{owner}</b> fragt, ob der Assistent „Jarvis“ dein Gesicht und deine Stimme für <b>KI-Avatare</b> nutzen darf: KI-Bilder, Sprachaufnahmen in deiner Stimme und kurze sprechende Videos.</p>
+<div class="box"><b>Was das bedeutet</b><ul>
+<li>Nur wenn du jetzt selbst zustimmst. Ohne dich passiert nichts.</li>
+<li>Jarvis nimmt dafür nur die Aufnahme, die du gleich selbst machst (Video mit dem Satz unten, daraus 3 Fotos). Andere Bilder oder Aufnahmen von dir werden nicht genutzt.</li>
+<li>Alles wird sichtbar als „KI-erzeugt“ markiert. Nacktes, Sexuelles, Gewalt, Straftaten, Ausweise, Politik und Geld- oder Passwort-Bitten macht Jarvis nie.</li>
+<li>Für die Stimme kann deine Aufnahme an ElevenLabs gehen, für Videos ein Foto an D-ID, für Bilder Fotos an Google oder OpenAI.</li>
+<li>Du kannst jederzeit widerrufen. Nach dem Zustimmen bekommst du einen eigenen Widerruf-Link. Dann wird alles von dir gelöscht.</li></ul></div>
+<div id="start"><button id="ja">Ich möchte zustimmen</button><button class="no" id="nein">Nein danke</button></div>
+<div id="rec" hidden><p>Sprich diesen Satz laut und deutlich in die Kamera:</p><div class="satz">„{satz}“</div><p></p>
+<video id="v" playsinline muted></video><p><button id="go">Aufnahme starten</button><span class="st" id="st"></span></p></div>
+<div id="done" hidden></div>"""
+    script = f"""<script>
+const T={_json.dumps(tok)},$=s=>document.querySelector(s);let mr,stream,chunks=[],fotos=[],t0=0,timer=0;
+const snap=()=>new Promise(r=>{{try{{const v=$("#v"),c=document.createElement("canvas");c.width=v.videoWidth||640;c.height=v.videoHeight||480;c.getContext("2d").drawImage(v,0,0,c.width,c.height);c.toBlob(b=>r(b),"image/jpeg",.9)}}catch(e){{r(null)}}}});
+const fin=html=>{{if(stream)stream.getTracks().forEach(t=>t.stop());document.querySelector("main").innerHTML=html;window.scrollTo(0,0)}};
+$("#nein").onclick=async()=>{{const f=new FormData();f.append("aktion","ablehnen");await fetch(location.pathname,{{method:"POST",body:f}});fin('<h1>Danke</h1><p>Du hast abgelehnt. Es wird nichts von dir verwendet.</p>')}};
+$("#ja").onclick=async()=>{{try{{stream=await navigator.mediaDevices.getUserMedia({{audio:true,video:{{facingMode:"user"}}}})}}catch(e){{alert("Ohne Kamera und Mikrofon geht es nicht: "+e.message);return}}
+$("#start").hidden=true;$("#rec").hidden=false;const v=$("#v");v.srcObject=stream;v.play()}};
+$("#go").onclick=async()=>{{if(mr&&mr.state==="recording"){{if(fotos.length<3){{const b=await snap();if(b)fotos.push(b)}}clearInterval(timer);mr.stop();return}}
+const mime=["video/webm;codecs=vp8,opus","video/webm","video/mp4"].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||"";
+chunks=[];fotos=[];mr=new MediaRecorder(stream,mime?{{mimeType:mime}}:{{}});mr.ondataavailable=e=>{{if(e.data&&e.data.size)chunks.push(e.data)}};
+mr.onstop=async()=>{{$("#go").disabled=true;$("#st").textContent=" Prüfe …";const f=new FormData();f.append("aktion","zustimmen");f.append("aufnahme",new Blob(chunks,{{type:mr.mimeType||"video/webm"}}),"zustimmung.webm");fotos.forEach((b,i)=>f.append("foto",b,"foto-"+(i+1)+".jpg"));
+let j={{}};try{{j=await(await fetch(location.pathname,{{method:"POST",body:f}})).json()}}catch(e){{j={{fehler:e.message}}}}
+if(j.ok){{fin('<h1 class="ok">Danke, gespeichert</h1><p>Deine Zustimmung ist gespeichert. Hier kannst du sie jederzeit widerrufen. Bitte den Link aufheben:</p><p><a href="'+j.widerruf+'">'+location.origin+j.widerruf+'</a></p>')}}
+else{{$("#go").disabled=false;$("#go").textContent="Noch einmal aufnehmen";$("#st").innerHTML=' <span class="err"></span>';$("#st .err").textContent=j.fehler||"Fehler"}}}};
+mr.start(500);t0=Date.now();$("#go").textContent="Fertig gesprochen";for(const ms of[1500,4500,8000])setTimeout(async()=>{{if(mr.state==="recording"){{const b=await snap();if(b)fotos.push(b)}}}},ms);
+timer=setInterval(()=>{{const s=Math.round((Date.now()-t0)/1000);$("#st").textContent=" Aufnahme "+s+" s";if(s>=40)$("#go").click()}},500)}};
+</script>"""
+    return _av_page("Zustimmung KI-Avatar", body, script)
+
+
+@app.post("/avatar/z/{tok}")
+async def av_invite_answer(tok: str, request: Request):
+    x = next((x for x in _av_invites() if x["tok"] == tok), None)
+    if not x or not _av_inv_open(x):
+        return JSONResponse({"fehler": "Diese Einladung gilt nicht mehr."}, status_code=404)
+    try:
+        f = await request.form()
+        if str(f.get("aktion")) == "ablehnen":
+            with _av_lock:
+                invs = _av_invites()
+                for y in invs:
+                    if y["tok"] == tok:
+                        y.update(status="abgelehnt", antwort_ts=time.time())
+                _kv_set(_AV_INV_KEY, invs)
+            _av_public_paths()
+            _av_log(f"{x['name']} hat die Avatar-Einladung abgelehnt.")
+            try:
+                await push(f"{x['name']} möchte keinen KI-Avatar. Es wird nichts verwendet.", "Jarvis Avatar", kind="sonstiges")
+            except Exception:  # noqa: BLE001
+                pass
+            return JSONResponse({"ok": True})
+        rec = f.get("aufnahme")
+        raw = await rec.read() if rec is not None and hasattr(rec, "read") else b""
+        fotos = [await y.read() for y in f.getlist("foto") if hasattr(y, "read")]
+        r = await av_consent(x["name"], "person", raw, fotos, "einladung")
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:300]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Avatar] Einladung: {exc!r}", flush=True)
+        return JSONResponse({"fehler": "Die Aufnahme konnte nicht verarbeitet werden."})
+    if not r.get("ok"):
+        return JSONResponse({"fehler": r.get("fehler")})
+    wtok = _secrets.token_urlsafe(18)
+    pid = r["person"]["id"]
+    with _av_lock:
+        ps = _av_persons()
+        for p in ps:
+            if p["id"] == pid:
+                p["wtok"] = wtok
+                (p.setdefault("zustimmung", {}))["ueber"] = "eigener Link"
+        _av_save_persons(ps)
+        invs = _av_invites()
+        for y in invs:
+            if y["tok"] == tok:
+                y.update(status="angenommen", antwort_ts=time.time(), person=pid)
+        _kv_set(_AV_INV_KEY, invs)
+    _av_public_paths()
+    try:
+        await push(f"{x['name']} hat selbst zugestimmt. Der Avatar-Modus kann jetzt mit {x['name']} arbeiten.", "Jarvis Avatar", kind="sonstiges")
+    except Exception:  # noqa: BLE001
+        pass
+    return JSONResponse({"ok": True, "widerruf": f"/avatar/w/{wtok}"})
+
+
+@app.get("/avatar/w/{wtok}")
+async def av_revoke_page(wtok: str):
+    p = next((p for p in _av_persons() if p.get("wtok") == wtok and p.get("status") == "aktiv"), None)
+    if not p:
+        return _av_page("Widerruf", "<h1>Nichts mehr gespeichert</h1><p>Zu diesem Link gibt es keine gültige Zustimmung (schon widerrufen).</p>")
+    body = f"""<h1>Zustimmung widerrufen</h1><p>{_html_escape(p['name'])}, du hast am {_dt.datetime.fromtimestamp((p.get('zustimmung') or {}).get('ts') or 0).strftime('%d.%m.%Y')} zugestimmt.
+Mit dem Knopf widerrufst du. Dann werden deine Aufnahme, deine Fotos, deine angelernte Stimme und alle KI-Ergebnisse mit dir gelöscht.</p>
+<button id="w">Jetzt widerrufen</button><p class="st" id="st"></p>"""
+    script = """<script>document.querySelector("#w").onclick=async()=>{const r=await fetch(location.pathname,{method:"POST"});const j=await r.json().catch(()=>({}));
+document.querySelector("main").innerHTML=j.ok?'<h1 class="ok">Widerrufen</h1><p>Alles von dir ist gelöscht.</p>':'<h1 class="err">Das ging nicht</h1><p>Bitte später noch einmal.</p>'}</script>"""
+    return _av_page("Widerruf KI-Avatar", body, script)
+
+
+@app.post("/avatar/w/{wtok}")
+async def av_revoke_post(wtok: str):
+    p = next((p for p in _av_persons() if p.get("wtok") == wtok and p.get("status") == "aktiv"), None)
+    if not p:
+        return JSONResponse({"fehler": "Keine gültige Zustimmung."}, status_code=404)
+    try:
+        await av_revoke(p["id"])
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)})
+    try:
+        await push(f"{p['name']} hat die Avatar-Zustimmung selbst widerrufen. Alles von {p['name']} ist gelöscht.", "Jarvis Avatar", kind="sonstiges")
+    except Exception:  # noqa: BLE001
+        pass
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/avatar/vorschlaege")
+async def av_get_suggest(request: Request):
+    return JSONResponse({"vorschlaege": await av_suggest(), "einladungen": _av_inv_cards(request)}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/avatar/einladen")
+async def av_post_invite(request: Request):
+    try:
+        d = await request.json()
+        if d.get("zurueck"):
+            return JSONResponse(av_invite_cancel(str(d["zurueck"])))
+        return JSONResponse(av_invite(str(d.get("name") or ""), request))
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:300]})
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Ungültige Daten"}, status_code=400)
+
+
+@_tool("avatar_vorschlaege", "Avatar-Modus: Personen vorschlagen, die Jarvis schon kennt (nur Namen). Zustimmen muss jede Person selbst (Link/QR oder Aufnahme vor Ort).",
+       {}, "lesen", group=_AV_REG)
+async def _t_av_vorschlaege(a, ctx):
+    vs = await av_suggest()
+    if not vs:
+        return {"vorschlaege": [], "meldung": "Ich kenne gerade niemanden, der noch nicht im Avatar-Modus ist.", "_client": {"avatar": {"tab": "personen"}}}
+    names = ", ".join(v["name"] for v in vs[:8])
+    return {"vorschlaege": vs, "_client": {"avatar": {"tab": "personen", "vorschlaege": True}},
+            "meldung": f"Vorschläge: {names}. Zustimmen muss jede Person selbst. Ich kann ihr einen Link schicken, oder sie spricht den Satz hier vor der Kamera."}
+
+
+@_tool("avatar_einladen", "Avatar-Modus: Einladungs-Link/QR für eine Person erzeugen, über den sie SELBST zustimmt oder ablehnt (7 Tage gültig).",
+       {"name": ("text", True, "Name der Person")}, "normal", group=_AV_REG)
+async def _t_av_einladen(a, ctx):
+    try:
+        r = av_invite(a["name"])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"avatar": {"tab": "personen", "einladung": r["einladung"]["tok"]}}}
+
+
+_AV_SUGG = _re.compile(r"\b(?:schlag\w*|zeig\w*|welche)\b.*\b(?:personen|leute|menschen)\b.*\bavatar\w*|\bavatar\w*\b.*\bvorschl\w*|\bfür\s+wen\b.*\bavatar", _re.I)
+_AV_INVITE = _re.compile(r"\b(?i:lade|schick\w*|sende)\s+" + _AV_P + r"\s+(?i:(?:einen?\s+)?(?:zum\s+)?avatar\w*[\s-]*(?:link|einladung|modus)?\s*(?:ein)?|eine\s+avatar-?einladung)\b")
+_av_nl_prev = av_nl
+
+
+async def av_nl(text: str, dev: str):  # noqa: F811 - plus Vorschläge/Einladungen
+    t = text.strip()
+    if _AV_SUGG.search(t):
+        return {"tool": ("avatar_vorschlaege", {})}
+    m = _AV_INVITE.search(t)
+    if m and m.group(1).lower() not in _AV_ICH:
+        return {"tool": ("avatar_einladen", {"name": m.group(1)})}
+    return await _av_nl_prev(text, dev)
+
+
+@app.on_event("startup")
+async def _av_inv_start() -> None:
+    if not IS_PC:
+        _av_public_paths()
+
+
+@app.on_event("startup")
+async def _av_start() -> None:
+    if IS_PC:
+        return
+    AV_RES_DIR.mkdir(parents=True, exist_ok=True)
+    with _av_lock:  # Videos, die beim Neustart noch liefen, gelten als abgebrochen
+        rs = _av_results()
+        if any(r.get("status") == "läuft" for r in rs):
+            for r in rs:
+                if r.get("status") == "läuft":
+                    r.update(status="fehler", fehler="Abgebrochen (Server-Neustart).")
+            _kv_set(_AV_R_KEY, rs)
+    try:
+        fact_add(_AV_REGELN, "fakt", "Avatar-Modus", "avatar:regeln", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # Neue GET-Seiten vor die Weltblick-Auffangseite einsortieren (sonst 404)
