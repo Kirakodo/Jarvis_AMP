@@ -85,6 +85,10 @@ jobs:
         run: python tests/maildesign_test.py
       - name: Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)
         run: python tests/anpassen_test.py
+      - name: "Home Assistant als Brücke zu ESP-/ThinkKira-Geräten (Bluetooth, USB, WLAN)"
+        run: |
+          python -m pip install meshtastic
+          python tests/ha_bruecke_test.py
       - name: "RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)"
         run: |
           python -m pip install --pre "capstone>=6.0.0a5" || python -m pip install capstone

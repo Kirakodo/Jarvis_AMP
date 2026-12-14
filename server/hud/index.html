@@ -17345,10 +17345,10 @@ const ESPDEV = (() => {
   async function load() {
     S.d = await get();
     if (S.id !== "@new" && S.id !== "@all" && !cur()) S.id = list().length ? "@all" : "@new";
-    $("#esp-list").innerHTML = (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.update ? " · ⬆" : ""}</small></button>`).join("")
+    $("#esp-list").innerHTML = (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (HA)" : ""}${x.update ? " · ⬆" : ""}</small></button>`).join("")
       + `<button class="${S.id === "@new" ? "on" : ""}" data-act="esp-pick" data-id="@new"><i>＋</i>Gerät hinzufügen</button>`;
     const upd = list().filter(x => x.update).length, n = list().length;
-    $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>${(S.d.handy || []).length ? ` <span class="dv-pill ok" title="Die Jarvis-App am Handy sucht und steuert Geräte im Hotspot/WLAN des Handys">${(S.d.handy[0].netze || []).some(n => n.hotspot) ? "Handy-Hotspot" : "Handy"}</span>` : ""}` : "")
+    $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>${(S.d.ha_bruecke || []).length ? ` <span class="dv-pill ok" title="Home Assistant ist die Brücke ins Heimnetz, zu Bluetooth (auch über ESPHome-Proxys) und zu USB am Home-Assistant-Rechner">Home Assistant</span>` : ""}${(S.d.handy || []).length ? ` <span class="dv-pill ok" title="Die Jarvis-App am Handy sucht und steuert Geräte im Hotspot/WLAN des Handys">${(S.d.handy[0].netze || []).some(n => n.hotspot) ? "Handy-Hotspot" : "Handy"}</span>` : ""}` : "")
       + (upd ? ` <span class="dv-pill mid">${upd} Update${upd > 1 ? "s" : ""}</span>` : "");
   }
   async function open(on, id, tab) {
@@ -17381,16 +17381,19 @@ const ESPDEV = (() => {
     if (S.tab.startsWith("tk:")) return renderTool(B, x, S.tab.slice(3));
     return renderEdit(B, x);
   }
-  const pcHint = () => !S.d || S.d.pc ? "" : (S.d.handy || []).length
+  const pcHint = () => !S.d || S.d.pc ? "" : (S.d.ha_bruecke || []).length
+    ? '<div class="am-card"><div class="hint mid">Brücke ist Home Assistant: Geräte im Heimnetz, per Bluetooth (z. B. ThinkKira GAT) und per USB am Home-Assistant-Rechner gehen (suchen, Status, Befehle, Einstellungen, Konfigurator). Firmware per USB aufspielen geht nur am PC.</div></div>'
+    : (S.d.handy || []).length
     ? '<div class="am-card"><div class="hint mid">Brücke ist das Handy: Geräte im Hotspot/WLAN des Handys gehen (suchen, Status, steuern, Einstellungen, WLAN-Update). Für USB und Bluetooth am PC das Jarvis-HUD öffnen.</div></div>'
-    : '<div class="am-card"><div class="hint mid">Gerade keine Brücke zu den Geräten. Am PC das Jarvis-HUD öffnen (Heimnetz, USB, Bluetooth) oder am Handy die Jarvis-App (Geräte im Hotspot/WLAN des Handys).</div></div>';
+    : '<div class="am-card"><div class="hint mid">Gerade keine Brücke zu den Geräten. Am PC das Jarvis-HUD öffnen (Heimnetz, USB, Bluetooth), in Home Assistant die Jarvis-Integration einrichten (immer an, mit Bluetooth) oder am Handy die Jarvis-App (Geräte im Hotspot/WLAN des Handys).</div></div>';
 
   /* Zu jedem Fehler eine Aktion zum Beheben */
   function fixBtns(msg) {
     const m = String(msg || ""), b = [];
     if (/Zusatzpaket|pip|nicht installieren/i.test(m)) b.push('<button class="small-btn go" data-act="esp-fix-pkg">📦 Paket nachinstallieren</button>');
     if (/WLAN-Schnittstelle|nicht erreichbar|antwortet nicht|keine Antwort|Hotspot|timed out|Zeitüberschreitung/i.test(m)) b.push('<button class="small-btn" data-act="esp-scan">⌕ Neu suchen</button>');
-    if (/Brücke|Jarvis-App|HUD am PC/i.test(m)) b.push('<span class="hint">Jarvis-App am Handy offen lassen (Hotspot an) oder am PC das Jarvis-HUD öffnen.</span>');
+    if (/Brücke|Jarvis-App|HUD am PC/i.test(m)) b.push('<span class="hint">Am PC das Jarvis-HUD öffnen, in Home Assistant die Jarvis-Integration (Geräte-Brücke an) nutzen oder die Jarvis-App am Handy offen lassen (Hotspot an).</span>');
+    if (/PIN/i.test(m)) b.push('<span class="hint">Einmal per USB am PC: im Reiter Einstellungen bluetooth.mode auf NO_PIN setzen.</span>');
     return `<div class="am-btns" style="margin-top:6px">${b.join("")}<button class="small-btn" data-act="esp-status">⟳ Nochmal</button></div>`;
   }
 
@@ -17570,7 +17573,7 @@ const ESPDEV = (() => {
   /* ---------- Gerät hinzufügen ---------- */
   function renderNew(B) {
     const ms = Object.entries((S.d && S.d.modelle) || {});
-    B.innerHTML = `${pcHint()}<div class="am-card"><h4>Automatisch finden</h4><div class="am-btns"><button class="small-btn go" data-act="esp-scan">⌕ Heimnetz durchsuchen</button><button class="small-btn" data-act="esp-usb">USB-Geräte am PC</button><button class="small-btn" data-act="esp-ble">Bluetooth (ThinkKira/Meshtastic)</button></div>
+    B.innerHTML = `${pcHint()}<div class="am-card"><h4>Automatisch finden</h4><div class="am-btns"><button class="small-btn go" data-act="esp-scan">⌕ Heimnetz durchsuchen</button><button class="small-btn" data-act="esp-usb">USB-Geräte (PC, Knoten, Home Assistant)</button><button class="small-btn" data-act="esp-ble">Bluetooth (ThinkKira/Meshtastic)</button></div>
         <div class="hint" style="margin-top:6px">Findet Tasmota, WLED, ESPHome, ESPEasy, Meshtastic/ThinkKira und andere ESPs im WLAN (über den PC) oder im Handy-Hotspot (über die Jarvis-App). Per Sprache: „Suche meine ESP-Geräte“.</div>
         <div id="esp-found"></div></div>
       <div class="am-card"><h4>Adresse prüfen</h4><div class="am-row"><input type="text" id="esp-n-ip" placeholder="IP-Adresse, z. B. 192.168.178.40"><button class="small-btn" data-act="esp-addr">Prüfen und eintragen</button></div></div>
@@ -17581,12 +17584,12 @@ const ESPDEV = (() => {
   function renderFound() {
     const box = $("#esp-found"); if (!box) return;
     let h = "";
-    if (S.ports) h += `<h4 style="margin-top:10px">USB am PC</h4>` + (S.ports.length ? S.ports.map(p => `<div class="am-it"><div class="nm"><b>${E(p.port)}</b><small>${E(p.chip || p.beschreibung)} · ${E(p.vid)}:${E(p.pid)}</small></div>
+    if (S.ports) h += `<h4 style="margin-top:10px">USB</h4>` + (S.ports.length ? S.ports.map(p => `<div class="am-it"><div class="nm"><b>${E(p.port)}</b><small>${E(p.chip || p.beschreibung)} · ${E(p.vid)}:${E(p.pid)}</small></div>
         <select data-port="${E(p.port)}" class="esp-mdl"><option value="">ESP (sonstige)</option><option value="m5">ThinkKira M5</option><option value="sx">ThinkKira SX</option><option value="gat"${p.nrf ? " selected" : ""}>ThinkKira GAT</option></select>
         <button class="small-btn" data-act="esp-usb-add" data-port="${E(p.port)}">Eintragen</button>${p.esp ? `<button class="small-btn" data-act="esp-usb-info" data-port="${E(p.port)}">Chip lesen</button>` : ""}</div>`).join("") : '<span class="hint">Kein USB-Gerät gefunden.</span>');
-    if (S.ble) h += `<h4 style="margin-top:10px">Bluetooth</h4>` + (S.ble.length ? S.ble.map(b => `<div class="am-it"><div class="nm"><b>${E(b.name || "?")}</b><small>${E(b.adresse)}</small></div>
+    if (S.ble) h += `<h4 style="margin-top:10px">Bluetooth</h4>` + (S.ble.length ? S.ble.map(b => `<div class="am-it"><div class="nm"><b>${E(b.name || "?")}</b><small>${E(b.adresse)}${b.ueber ? " · über " + E(b.ueber) : ""}</small></div>
         <select data-ble="${E(b.adresse)}" class="esp-mdl"><option value="m5">ThinkKira M5</option><option value="sx">ThinkKira SX</option><option value="gat">ThinkKira GAT</option><option value="">Meshtastic</option></select>
-        <button class="small-btn" data-act="esp-ble-add" data-ble="${E(b.adresse)}" data-n="${E(b.name)}">Eintragen</button></div>`).join("") : '<span class="hint">Nichts gefunden. Bluetooth am Gerät an? (Bei ThinkKira: WLAN an = Bluetooth aus.)</span>');
+        <button class="small-btn" data-act="esp-ble-add" data-ble="${E(b.adresse)}" data-n="${E(b.name)}" data-ha="${b.ueber === "Home Assistant" ? 1 : ""}">Eintragen</button></div>`).join("") : '<span class="hint">Nichts gefunden. Bluetooth am Gerät an? (Bei ThinkKira: WLAN an = Bluetooth aus.)</span>');
     box.innerHTML = h ? `<div class="am-list">${h}</div>` : "";
   }
 
@@ -17619,13 +17622,14 @@ const ESPDEV = (() => {
       await load(); if (S.id === "@new" && j.gefunden && j.gefunden.length) S.id = j.gefunden[0]; return show("info");
     }
     if (a === "esp-addr") { const ip = $("#esp-n-ip").value.trim(); if (!ip) return; const j = await post({ aktion: "adresse", adresse: ip }); if (res(j)) { S.id = j.id; await load(); show("info"); } return; }
-    if (a === "esp-usb") { toast("Frage den PC nach USB-Geräten …", "info"); const j = await post({ aktion: "usb_liste" }); if (res(j, " ")) { S.ports = j.ports || []; renderFound(); } return; }
-    if (a === "esp-ble") { toast("Bluetooth-Suche am PC (ca. 10 s) …", "info"); const j = await post({ aktion: "ble_suche" }); if (res(j, " ")) { S.ble = j.geraete || []; renderFound(); } return; }
+    if (a === "esp-usb") { toast("Frage nach USB-Geräten …", "info"); const j = await post({ aktion: "usb_liste" }); if (res(j, " ")) { S.ports = j.ports || []; renderFound(); } return; }
+    if (a === "esp-ble") { toast("Bluetooth-Suche (ca. 10 s) …", "info"); const j = await post({ aktion: "ble_suche" }); if (res(j, " ")) { S.ble = j.geraete || []; renderFound(); } return; }
     if (a === "esp-usb-info") { const j = await post({ aktion: "usb_info", port: b.dataset.port }); if (res(j, " ")) jAlert(`${j.chip || "?"}\nMAC ${j.mac || "?"}\nFlash ${j.flash || "?"}\n${j.features || ""}`, { title: b.dataset.port }); return; }
     if (a === "esp-usb-add" || a === "esp-ble-add") {
       const usb = a === "esp-usb-add", sel = b.parentElement.querySelector(".esp-mdl"), m = sel ? sel.value : "";
       const g = usb ? { verbindung: "usb", port: b.dataset.port, modell: m, typ: m ? "thinkkira" : "esp", name: (m ? ({ m5: "ThinkKira M5", sx: "ThinkKira SX", gat: "ThinkKira GAT" })[m] : "ESP") + " USB" }
-        : { verbindung: "ble", ble: b.dataset.ble, modell: m, typ: m ? "thinkkira" : "meshtastic", name: b.dataset.n || "Bluetooth-Gerät" };
+        : { verbindung: "ble", ble: b.dataset.ble, modell: m, typ: m ? "thinkkira" : "meshtastic", name: b.dataset.n || "Bluetooth-Gerät", ...(b.dataset.ha ? { bruecke: "ha" } : {}) };
+      if (usb && String(b.dataset.port).startsWith("ha:")) g.bruecke = "ha";
       const j = await post({ aktion: "speichern", geraet: g }); if (res(j)) { S.id = j.id; await load(); show("info"); } return;
     }
     if (a === "esp-tk-open") { S.toolModel = b.dataset.m; return renderTool($("#esp-body"), null, b.dataset.p, b.dataset.m); }

@@ -1,4 +1,4 @@
-"""Einrichtung: Adresse, Passwort und Fingerabdruck aus der AMP-Konsole."""
+"""Einrichtung: Jarvis-Server (Adresse, Passwort, Fingerabdruck) und ESP-/ThinkKira-Geräte anschließen."""
 
 from __future__ import annotations
 
@@ -9,18 +9,37 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import SelectOptionDict, SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
 from .api import JarvisAuthError, JarvisCertError, JarvisClient, JarvisError, normalize_url, parse_fingerprint
-from .const import CONF_FINGERPRINT, CONF_PASSWORD, CONF_URL, CONF_VERIFY_SSL, DOMAIN
+from .bruecke import host_ok
+from .const import (
+    ART_GERAET, CONF_ADRESSE, CONF_ART, CONF_BRIDGE, CONF_FINGERPRINT, CONF_NAME, CONF_PASSWORD, CONF_URL,
+    CONF_VERBINDUNG, CONF_VERIFY_SSL, DOMAIN, MESH_SERVICE,
+)
+
+_MODELL = (("gat", "GAT"), ("sx", "SX"), ("m5", "M5"))
 
 
-def _schema(d: dict) -> vol.Schema:
-    return vol.Schema({
+def _schema(d: dict, options: bool = False) -> vol.Schema:
+    s = {
         vol.Required(CONF_URL, default=d.get(CONF_URL, "")): str,
         vol.Required(CONF_PASSWORD, default=d.get(CONF_PASSWORD, "")): str,
         vol.Optional(CONF_FINGERPRINT, default=d.get(CONF_FINGERPRINT, "")): str,
         vol.Optional(CONF_VERIFY_SSL, default=d.get(CONF_VERIFY_SSL, True)): bool,
-    })
+    }
+    if options:
+        s[vol.Optional(CONF_BRIDGE, default=d.get(CONF_BRIDGE, True))] = bool
+    return vol.Schema(s)
+
+
+def _guess(name: str) -> dict:
+    """ThinkKira-Modell am Namen erkennen (z. B. "ThinkKira GAT 1a2b")."""
+    n = (name or "").lower()
+    for k, w in _MODELL:
+        if "thinkkira" in n and w.lower() in n.split() + [n[-3:]]:
+            return {"typ": "thinkkira", "modell": k}
+    return {"typ": "thinkkira"} if "thinkkira" in n else {"typ": "meshtastic"}
 
 
 async def _check(hass, data: dict) -> tuple[dict, dict]:
@@ -44,11 +63,22 @@ async def _check(hass, data: dict) -> tuple[dict, dict]:
 
 
 class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Jarvis hinzufuegen."""
+    """Jarvis hinzufuegen, oder ein ESP-/ThinkKira-Geraet ueber Home Assistant an Jarvis anschliessen."""
 
     VERSION = 1
 
+    def __init__(self) -> None:
+        self._found: dict[str, Any] = {}
+
+    def _has_server(self) -> bool:
+        return any(e.data.get(CONF_ART) != ART_GERAET for e in self._async_current_entries(include_ignore=False))
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if self._has_server():
+            return self.async_show_menu(step_id="user", menu_options=["geraet", "server"])
+        return await self.async_step_server(user_input)
+
+    async def async_step_server(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             data, errors = await _check(self.hass, user_input)
@@ -56,12 +86,93 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(data[CONF_URL].lower())
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(title="Jarvis", data=data)
-        return self.async_show_form(step_id="user", data_schema=_schema(user_input or {}), errors=errors)
+        return self.async_show_form(step_id="server", data_schema=_schema(user_input or {}), errors=errors)
+
+    # ---------- ESP-/ThinkKira-Geraet anschliessen (von Hand) ----------
+    async def async_step_geraet(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Auswahl: was Home Assistant per Bluetooth sieht, USB-Anschluesse am HA-Rechner, oder eine WLAN-Adresse."""
+        if not self._has_server():
+            return self.async_abort(reason="jarvis_fehlt")
+        errors: dict[str, str] = {}
+        opts: list[SelectOptionDict] = []
+        try:
+            from homeassistant.components import bluetooth  # noqa: PLC0415
+            for i in bluetooth.async_discovered_service_info(self.hass, connectable=True):
+                if MESH_SERVICE in [u.lower() for u in i.service_uuids or []]:
+                    opts.append(SelectOptionDict(value=f"ble|{i.address}|{i.name or ''}", label=f"Bluetooth: {i.name or i.address} ({i.address})"))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from serial.tools import list_ports  # noqa: PLC0415
+            ports = await self.hass.async_add_executor_job(list_ports.comports)
+            for p in ports:
+                if p.vid:
+                    opts.append(SelectOptionDict(value=f"usb|{p.device}|{p.description or ''}", label=f"USB: {p.description or p.device} ({p.device})"))
+        except Exception:  # noqa: BLE001
+            pass
+        opts.append(SelectOptionDict(value="wlan||", label="WLAN: Adresse unten eintragen"))
+        if user_input is not None:
+            v, adr, nm = (str(user_input.get("auswahl") or "wlan||").split("|", 2) + ["", ""])[:3]
+            if v == "wlan":
+                adr = str(user_input.get(CONF_ADRESSE) or "").strip().removeprefix("http://").rstrip("/")
+                if not host_ok(adr):
+                    errors[CONF_ADRESSE] = "bad_address"
+            name = str(user_input.get(CONF_NAME) or "").strip() or nm or adr
+            if not errors:
+                await self.async_set_unique_id(f"{v}-{adr.lower()}")
+                self._abort_if_unique_id_configured()
+                return self._make(v, adr, name)
+        return self.async_show_form(step_id="geraet", errors=errors, data_schema=vol.Schema({
+            vol.Required("auswahl", default=opts[0]["value"]): SelectSelector(SelectSelectorConfig(options=opts, mode=SelectSelectorMode.LIST)),
+            vol.Optional(CONF_ADRESSE, default=""): str,
+            vol.Optional(CONF_NAME, default=""): str,
+        }))
+
+    def _make(self, v: str, adr: str, name: str) -> ConfigFlowResult:
+        return self.async_create_entry(title=name or adr, data={CONF_ART: ART_GERAET, CONF_VERBINDUNG: v, CONF_ADRESSE: adr,
+                                                                CONF_NAME: name, **_guess(name)})
+
+    # ---------- von Home Assistant selbst gefunden ----------
+    async def async_step_bluetooth(self, discovery_info) -> ConfigFlowResult:
+        """Meshtastic/ThinkKira per Bluetooth (direkt oder ueber ESPHome-Bluetooth-Proxy)."""
+        if not self._has_server():
+            return self.async_abort(reason="jarvis_fehlt")
+        await self.async_set_unique_id(f"ble-{discovery_info.address.lower()}")
+        self._abort_if_unique_id_configured()
+        self._found = {"v": "ble", "adr": discovery_info.address, "name": discovery_info.name or discovery_info.address}
+        self.context["title_placeholders"] = {"name": self._found["name"]}
+        return await self.async_step_bestaetigen()
+
+    async def async_step_zeroconf(self, discovery_info) -> ConfigFlowResult:
+        """Meshtastic/ThinkKira im WLAN (_meshtastic._tcp)."""
+        if not self._has_server():
+            return self.async_abort(reason="jarvis_fehlt")
+        ip = str(getattr(discovery_info, "host", "") or "")
+        if not host_ok(ip):
+            return self.async_abort(reason="not_supported")
+        name = (discovery_info.properties or {}).get("shortname") or discovery_info.hostname.removesuffix(".local.") or ip
+        await self.async_set_unique_id(f"wlan-{discovery_info.hostname.lower()}")
+        self._abort_if_unique_id_configured(updates={CONF_ADRESSE: ip})
+        self._found = {"v": "wlan", "adr": ip, "name": name}
+        self.context["title_placeholders"] = {"name": name}
+        return await self.async_step_bestaetigen()
+
+    async def async_step_bestaetigen(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        f = self._found
+        if user_input is not None:
+            return self._make(f["v"], f["adr"], str(user_input.get(CONF_NAME) or "").strip() or f["name"])
+        return self.async_show_form(step_id="bestaetigen", description_placeholders={"name": f["name"], "adresse": f["adr"]},
+                                    data_schema=vol.Schema({vol.Optional(CONF_NAME, default=f["name"]): str}))
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         return JarvisOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
+        return config_entry.data.get(CONF_ART) != ART_GERAET
 
 
 class JarvisOptionsFlow(OptionsFlow):
@@ -74,4 +185,4 @@ class JarvisOptionsFlow(OptionsFlow):
             if not errors:
                 return self.async_create_entry(title="", data=data)
         current = {**self.config_entry.data, **self.config_entry.options}
-        return self.async_show_form(step_id="init", data_schema=_schema(user_input or current), errors=errors)
+        return self.async_show_form(step_id="init", data_schema=_schema(user_input or current, options=True), errors=errors)

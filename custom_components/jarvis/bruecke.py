@@ -1,0 +1,665 @@
+"""Home Assistant als Brücke von Jarvis zu ESP- und ThinkKira-Geräten.
+
+Der Jarvis-Server steht im Rechenzentrum und sieht das Heimnetz nicht. Home Assistant läuft zu Hause, immer an,
+oft mit Bluetooth (auch über ESPHome-Bluetooth-Proxys) und mit USB-Anschlüssen. Diese Brücke holt sich Aufträge
+vom Server (/j/poll, Ereignis "pc-call" mit target = diese Brücke) und schickt die Ergebnisse zurück (/j/pc/result).
+
+Nur einfache Bausteine, die Logik (Protobuf, Auswertung) bleibt am Server:
+- lan_nets, lan_knock, lan_http, lan_radio, lan_upload: wie die Jarvis-App am Handy (Heimnetz)
+- tk_raw: Meshtastic-Rahmen per Bluetooth oder USB (Konfigurator, Designer, Befehle, Einstellungen)
+- ble_list: Meshtastic/ThinkKira-Geräte, die Home Assistant per Bluetooth sieht (z. B. ThinkKira GAT)
+- usb_list: USB-Anschlüsse am Home-Assistant-Rechner
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import ipaddress
+import logging
+import os
+import re
+import time
+from typing import Any
+
+import aiohttp
+
+from homeassistant.core import HomeAssistant
+
+_LOGGER = logging.getLogger(__name__)
+
+# Meshtastic-Bluetooth (auch ThinkKira M5/SX/GAT)
+MESH_SERVICE = "6ba1b218-15a8-461f-9fa8-5dcae273eafd"
+TORADIO = "f75c76d2-129e-4dad-a1dd-7866124401e7"
+FROMRADIO = "2c55e69e-4993-11ed-b878-0242ac120002"
+FROMNUM = "ed9da18c-a800-4f66-a670-aa7547e34453"
+
+MAX_BODY = 2_000_000
+IDLE_CLOSE = 45  # offene Bluetooth-/USB-Verbindung nach so vielen Sekunden ohne Auftrag schließen
+MDNS_TYPES = ["_meshtastic._tcp.local.", "_http._tcp.local.", "_esphomelib._tcp.local.", "_wled._tcp.local.", "_arduino._tcp.local."]
+
+
+class BridgeError(Exception):
+    """Fehler, der als Meldung an Jarvis zurückgeht."""
+
+
+def host_ok(host: str) -> bool:
+    """Nur private IPv4-Adressen im lokalen Netz, ohne Namensauflösung."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.version == 4 and (ip.is_private or ip.is_link_local) and not ip.is_loopback
+
+
+def check_url(url: str) -> str:
+    m = re.match(r"^http://([0-9.]+)(:\d{1,5})?(/.*)?$", url or "")
+    if not m or not host_ok(m.group(1)):
+        raise BridgeError("Nur http:// an private Adressen im Heimnetz")
+    return m.group(1)
+
+
+def hosts_of(cidr: str) -> list[str]:
+    try:
+        net = ipaddress.ip_network(cidr, strict=False)
+    except ValueError:
+        return []
+    if net.version != 4 or not net.is_private:
+        return []
+    if net.prefixlen < 22:  # größere Netze nicht komplett abklopfen
+        net = ipaddress.ip_network(f"{net.network_address}/22", strict=False)
+    return [str(h) for h in net.hosts()]
+
+
+def frames_from(buf: bytearray) -> list[bytes]:
+    """Meshtastic-Stream-Rahmen (0x94 0xC3 Länge Daten) aus dem USB-Datenstrom schneiden, Rest bleibt im Puffer."""
+    out = []
+    while buf:
+        i = buf.find(b"\x94\xc3")
+        if i < 0:
+            del buf[:len(buf) - (1 if buf[-1:] == b"\x94" else 0)]
+            break
+        if i:
+            del buf[:i]
+        if len(buf) < 4:
+            break
+        n = (buf[2] << 8) | buf[3]
+        if n > 512:
+            del buf[:2]
+            continue
+        if len(buf) < 4 + n:
+            break
+        out.append(bytes(buf[4:4 + n]))
+        del buf[:4 + n]
+    return out
+
+
+def frame(b: bytes) -> bytes:
+    return bytes([0x94, 0xC3, len(b) >> 8, len(b) & 0xFF]) + b
+
+
+# ---------------------------------------------------------------- Bluetooth / USB-Verbindungen
+class _Link:
+    """Eine offene Verbindung zu einem Gerät (Bluetooth oder USB). Empfangene FromRadio-Pakete landen in q."""
+
+    def __init__(self) -> None:
+        self.q: asyncio.Queue[bytes] = asyncio.Queue()
+        self.t = time.monotonic()
+        self.dead = False
+
+    async def send(self, pkt: bytes) -> None:
+        raise NotImplementedError
+
+    async def pull(self) -> None:
+        """Ausstehende Pakete abholen (Bluetooth: FROMRADIO lesen, bis es leer ist)."""
+
+    async def close(self) -> None:
+        self.dead = True
+
+
+class _BleLink(_Link):
+    def __init__(self, hass: HomeAssistant, address: str) -> None:
+        super().__init__()
+        self.hass, self.address, self.client = hass, address, None
+        self._lock = asyncio.Lock()
+        self._note = asyncio.Event()
+
+    async def open(self) -> None:
+        try:
+            from bleak_retry_connector import BleakClientWithServiceCache, establish_connection  # noqa: PLC0415
+            from homeassistant.components import bluetooth  # noqa: PLC0415
+        except ImportError as err:
+            raise BridgeError("Bluetooth ist in Home Assistant nicht eingerichtet.") from err
+        dev = None
+        for addr in (self.address, self.address.upper()):
+            with contextlib.suppress(Exception):
+                dev = bluetooth.async_ble_device_from_address(self.hass, addr, connectable=True)
+            if dev:
+                break
+        if not dev:
+            raise BridgeError(f"Home Assistant sieht das Gerät {self.address} gerade nicht per Bluetooth "
+                              "(zu weit weg, Bluetooth am Gerät aus oder schon mit einem Handy verbunden?).")
+        try:
+            self.client = await establish_connection(BleakClientWithServiceCache, dev, dev.name or self.address,
+                                                     disconnected_callback=lambda _c: self._gone(), max_attempts=3)
+        except Exception as err:  # noqa: BLE001
+            raise BridgeError(f"Bluetooth-Verbindung zu {self.address} klappt nicht ({str(err)[:160]}).") from err
+        try:
+            await self.client.start_notify(FROMNUM, lambda _h, _d: self._note.set())
+        except Exception as err:  # noqa: BLE001
+            if _needs_pin(err):
+                await self._pair_or_fail(err)
+                await self.client.start_notify(FROMNUM, lambda _h, _d: self._note.set())
+            else:
+                _LOGGER.debug("FROMNUM-Benachrichtigung nicht möglich: %s", err)
+
+    def _gone(self) -> None:
+        self.dead = True
+        self._note.set()
+
+    async def _pair_or_fail(self, err: Exception) -> None:
+        with contextlib.suppress(Exception):
+            if await self.client.pair():
+                return
+        raise BridgeError("Das Gerät verlangt eine Bluetooth-PIN. Home Assistant kann keine PIN eingeben: Bitte am Gerät "
+                          "Bluetooth auf „ohne PIN“ stellen (Jarvis: „Stelle bei <Gerät> bluetooth.mode auf NO_PIN“ "
+                          "einmal per USB am PC, oder im Konfigurator).") from err
+
+    async def send(self, pkt: bytes) -> None:
+        self.t = time.monotonic()
+        try:
+            await self.client.write_gatt_char(TORADIO, pkt, response=True)
+        except Exception as err:  # noqa: BLE001
+            if _needs_pin(err):
+                await self._pair_or_fail(err)
+                await self.client.write_gatt_char(TORADIO, pkt, response=True)
+            else:
+                raise
+
+    async def pull(self) -> None:
+        async with self._lock:
+            for _ in range(400):
+                try:
+                    b = await self.client.read_gatt_char(FROMRADIO)
+                except Exception as err:  # noqa: BLE001
+                    if _needs_pin(err):
+                        await self._pair_or_fail(err)
+                        continue
+                    raise
+                if not b:
+                    break
+                await self.q.put(bytes(b))
+
+    async def wait_note(self, sec: float) -> bool:
+        try:
+            await asyncio.wait_for(self._note.wait(), sec)
+        except TimeoutError:
+            return False
+        self._note.clear()
+        return True
+
+    async def close(self) -> None:
+        await super().close()
+        if self.client:
+            with contextlib.suppress(Exception):
+                await self.client.disconnect()
+
+
+def _needs_pin(err: Exception) -> bool:
+    return bool(re.search(r"authenticat|encrypt|insufficient|not permitted|0x05|0x0f", str(err), re.I))
+
+
+class _UsbLink(_Link):
+    def __init__(self, hass: HomeAssistant, port: str) -> None:
+        super().__init__()
+        self.hass, self.port, self.ser, self.buf = hass, port, None, bytearray()
+        self._task: asyncio.Task | None = None
+
+    async def open(self) -> None:
+        try:
+            import serial  # noqa: PLC0415
+        except ImportError as err:
+            raise BridgeError("pyserial fehlt in Home Assistant (USB geht nicht).") from err
+        if not re.match(r"^/dev/(tty[A-Za-z0-9]+|serial/by-id/[A-Za-z0-9._:+-]+)$", self.port):
+            raise BridgeError("Unbekannter USB-Anschluss")
+        try:
+            self.ser = await self.hass.async_add_executor_job(
+                lambda: serial.Serial(self.port, 115200, timeout=0.2, write_timeout=5, exclusive=True))
+        except Exception as err:  # noqa: BLE001
+            raise BridgeError(f"USB-Anschluss {self.port} ließ sich nicht öffnen ({str(err)[:160]}). Ist er belegt?") from err
+        # Gerät wecken wie die Meshtastic-Bibliothek: 32 × START2
+        await self.hass.async_add_executor_job(self.ser.write, b"\xc3" * 32)
+        await asyncio.sleep(0.1)
+        self._task = self.hass.async_create_background_task(self._reader(), "jarvis_usb_reader")
+
+    async def _reader(self) -> None:
+        try:
+            while not self.dead:
+                data = await self.hass.async_add_executor_job(self.ser.read, 4096)
+                if data:
+                    self.buf += data
+                    for f in frames_from(self.buf):
+                        await self.q.put(f)
+        except Exception:  # noqa: BLE001
+            self.dead = True
+
+    async def send(self, pkt: bytes) -> None:
+        self.t = time.monotonic()
+        await self.hass.async_add_executor_job(self.ser.write, frame(pkt))
+
+    async def close(self) -> None:
+        await super().close()
+        if self.ser:
+            with contextlib.suppress(Exception):
+                await self.hass.async_add_executor_job(self.ser.close)
+
+
+# ---------------------------------------------------------------- die Brücke
+class JarvisBridge:
+    """Holt Aufträge von Jarvis ab und führt sie im Heimnetz, per Bluetooth oder USB aus."""
+
+    def __init__(self, hass: HomeAssistant, client, bridge_id: str) -> None:
+        self.hass, self.client, self.id = hass, client, bridge_id
+        self._since = 0
+        self._started = False
+        self._task: asyncio.Task | None = None
+        self._links: dict[str, _Link] = {}
+        self._busy = 0.0
+        self._last_nets = 0.0
+        self._lan: aiohttp.ClientSession | None = None
+        self.online = False
+        self.last_error = ""
+
+    # ----- Lebenszyklus
+    def start(self) -> None:
+        self._task = self.hass.async_create_background_task(self._loop(), "jarvis_bridge")
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._task
+        for k in list(self._links):
+            await self._drop(k)
+        if self._lan:
+            await self._lan.close()
+
+    async def _loop(self) -> None:
+        fails = 0
+        while True:
+            try:
+                if time.monotonic() - self._last_nets > 30:
+                    self._last_nets = time.monotonic()
+                    await self.client.post_json("/j/esp", {"aktion": "bruecke", "netze": self._nets(), "art": "ha"}, device=self.id)
+                q = {"since": self._since, "mode": "ha", "art": "ha", "name": "Home Assistant"}
+                if self._started:
+                    q["ab"] = 1  # ab dem ersten Abruf auch bei since=0 alle neuen Ereignisse (sonst nur die letzte Nummer)
+                d = await self.client.get_json("/j/poll", q, device=self.id)
+                self._since, self._started = int(d.get("last") or self._since), True
+                for e in d.get("events") or []:
+                    data = e.get("data") or {}
+                    if e.get("type") == "pc-call" and data.get("target") == self.id:
+                        self._busy = time.monotonic()
+                        self.hass.async_create_background_task(self._handle(data), "jarvis_bridge_call")
+                self.online, self.last_error, fails = True, "", 0
+                await self._sweep()
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001
+                fails += 1
+                self.online, self.last_error = False, str(err)[:200]
+                if fails in (1, 10):
+                    _LOGGER.warning("Jarvis-Brücke: Server nicht erreichbar (%s)", err)
+                await asyncio.sleep(min(30, 2 * fails))
+                continue
+            # Während Aufträge laufen schnell nachfragen (Konfigurator im Fenster), sonst ruhiger
+            await asyncio.sleep(0.3 if time.monotonic() - self._busy < 60 else 2.0)
+
+    async def _handle(self, d: dict) -> None:
+        action, args = str(d.get("action") or ""), d.get("args") or {}
+        try:
+            fn = getattr(self, "_a_" + action, None) if re.match(r"^(lan|tk|ble|usb)_[a-z_]+$", action) else None
+            result = await fn(args) if fn else {"fehler": f"Home Assistant kennt den Auftrag {action} nicht (Integration aktualisieren?)."}
+        except BridgeError as err:
+            result = {"fehler": str(err)}
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Auftrag %s fehlgeschlagen", action, exc_info=True)
+            result = {"fehler": f"Home Assistant: {str(err)[:300] or type(err).__name__}"}
+        try:
+            await self.client.post_json("/j/pc/result", {"id": d.get("id"), "result": result}, device=self.id)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Ergebnis nicht übermittelt: %s", err)
+
+    # ----- Netze und HTTP ins Heimnetz
+    def _nets(self) -> list[dict]:
+        out = []
+        try:
+            from homeassistant.components import network  # noqa: PLC0415
+            adapters = network.async_get_loaded_adapters(self.hass) if hasattr(network, "async_get_loaded_adapters") else []
+        except Exception:  # noqa: BLE001
+            adapters = []
+        for ad in adapters or []:
+            for ip in ad.get("ipv4") or []:
+                addr, pre = ip.get("address"), int(ip.get("network_prefix") or 24)
+                if addr and host_ok(addr):
+                    net = ipaddress.ip_network(f"{addr}/{max(22, min(30, pre))}", strict=False)
+                    out.append({"name": str(ad.get("name") or "")[:20], "ip": addr, "netz": str(net), "hotspot": False})
+        return out
+
+    def _session(self) -> aiohttp.ClientSession:
+        if not self._lan or self._lan.closed:
+            self._lan = aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True, limit=48), trust_env=False)
+        return self._lan
+
+    async def _http(self, url: str, method: str = "GET", headers: dict | None = None, body: bytes | None = None,
+                    timeout: float = 6) -> dict:
+        check_url(url)
+        hd = {k: str(v).replace("\r", "").replace("\n", "") for k, v in (headers or {}).items() if re.match(r"^[A-Za-z0-9-]{1,40}$", str(k))}
+        try:
+            async with self._session().request(method, url, headers={"User-Agent": "Jarvis", **hd}, data=body,
+                                               timeout=aiohttp.ClientTimeout(total=timeout, connect=min(timeout, 4)),
+                                               allow_redirects=False) as r:
+                raw = await r.content.read(MAX_BODY)
+                return {"status": r.status, "headers": {k: v for k, v in r.headers.items()}, "body_b64": base64.b64encode(raw).decode()}
+        except (aiohttp.ClientError, TimeoutError, OSError) as err:
+            return {"status": 0, "fehler": str(err) or type(err).__name__}
+
+    async def _a_lan_nets(self, _a: dict) -> dict:
+        return {"netze": self._nets()}
+
+    async def _a_lan_http(self, a: dict) -> dict:
+        rq = a.get("anfragen") if isinstance(a.get("anfragen"), list) else [a]
+        sem = asyncio.Semaphore(24)
+
+        async def one(q: dict) -> dict:
+            async with sem:
+                b64 = q.get("body_b64") or ""
+                body = base64.b64decode(b64) if b64 else None
+                m = str(q.get("methode") or ("POST" if body is not None else "GET")).upper()
+                try:
+                    return await self._http(str(q.get("url") or ""), m, q.get("headers"), body, max(0.5, min(240, float(q.get("timeout") or 6))))
+                except BridgeError as err:
+                    return {"status": 0, "fehler": str(err)}
+        return {"antworten": list(await asyncio.gather(*[one(q) for q in rq[:400]]))}
+
+    async def _a_lan_knock(self, a: dict) -> dict:
+        nets = [str(n) for n in a.get("netze") or []] or [n["netz"] for n in self._nets()]
+        hosts: list[str] = [h for h in (a.get("hosts") or []) if host_ok(str(h))]
+        for n in nets:
+            hosts += [h for h in hosts_of(n) if h not in hosts]
+        hosts = hosts[:2048]
+        ports = [int(p) for p in (a.get("ports") or [80])][:8]
+        to = max(0.1, min(3.0, float(a.get("timeout_ms") or 350) / 1000))
+        arp = self._arp(nets)
+        mdns_task = self.hass.async_create_background_task(self._mdns(), "jarvis_mdns") if a.get("mdns") else None
+        sem = asyncio.Semaphore(128)
+        offen: dict[str, list[int]] = {}
+        alive: set[str] = set()
+
+        async def try_port(h: str, p: int, tmo: float) -> int:
+            try:
+                _r, w = await asyncio.wait_for(asyncio.open_connection(h, p), tmo)
+                w.close()
+                with contextlib.suppress(Exception):
+                    await w.wait_closed()
+                return 1
+            except ConnectionRefusedError:
+                return 0
+            except (OSError, TimeoutError):
+                return -1
+
+        async def probe(h: str, tmo: float) -> None:
+            async with sem:
+                op = []
+                for k, p in enumerate(ports):
+                    r = await try_port(h, p, tmo)
+                    if r == 1:
+                        op.append(p)
+                    if r >= 0:
+                        alive.add(h)
+                    if k == 0 and r < 0 and h not in arp:
+                        break
+                if op:
+                    offen[h] = op
+        todo = hosts
+        for rnd in range(2 if a.get("zweiter_lauf") else 1):
+            tmo = to if rnd == 0 else min(3.0, max(to * 2, 1.2))
+            await asyncio.gather(*[probe(h, tmo) for h in todo])
+            todo = [h for h in todo if h not in offen]
+            if not todo:
+                break
+        md: dict = {}
+        if mdns_task:
+            with contextlib.suppress(Exception):
+                md = await asyncio.wait_for(mdns_task, 8)
+        return {"offen": offen, "lebt": [h for h in alive if h not in offen], "arp": arp, "mdns": md,
+                "quellen": {"arp": len(arp), "mdns": len(md)}, "geprueft": len(hosts), "netze": self._nets()}
+
+    @staticmethod
+    def _arp(nets: list[str]) -> dict:
+        out = {}
+        nn = []
+        for n in nets:
+            with contextlib.suppress(ValueError):
+                nn.append(ipaddress.ip_network(n, strict=False))
+        with contextlib.suppress(OSError), open("/proc/net/arp", encoding="ascii", errors="ignore") as f:
+            for line in f.read().splitlines()[1:]:
+                p = line.split()
+                if len(p) >= 4 and host_ok(p[0]) and p[3] != "00:00:00:00:00:00" and (not nn or any(ipaddress.ip_address(p[0]) in n for n in nn)):
+                    out[p[0]] = p[3]
+        return out
+
+    async def _mdns(self) -> dict:
+        """mDNS über das Zeroconf von Home Assistant: {ip: [dienste]}"""
+        out: dict[str, list[str]] = {}
+        try:
+            from homeassistant.components import zeroconf  # noqa: PLC0415
+            from zeroconf import ServiceStateChange  # noqa: PLC0415
+            from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo  # noqa: PLC0415
+            aiozc = await zeroconf.async_get_async_instance(self.hass)
+        except Exception:  # noqa: BLE001
+            return out
+        found: list[tuple[str, str]] = []
+
+        def cb(zeroconf, service_type, name, state_change):  # noqa: ARG001
+            if state_change is not ServiceStateChange.Removed:
+                found.append((service_type, name))
+        br = AsyncServiceBrowser(aiozc.zeroconf, MDNS_TYPES, handlers=[cb])
+        await asyncio.sleep(3)
+        await br.async_cancel()
+        for st, name in found[:100]:
+            info = AsyncServiceInfo(st, name)
+            with contextlib.suppress(Exception):
+                await info.async_request(aiozc.zeroconf, 1500)
+            for ip in info.parsed_addresses() if info else []:
+                if host_ok(ip) and st not in out.setdefault(ip, []):
+                    out[ip].append(st)
+        return out
+
+    async def _a_lan_radio(self, a: dict) -> dict:
+        """Meshtastic-HTTP-API: Pakete schicken, dann fromradio leeren (wie die Jarvis-App am Handy)."""
+        base = str(a.get("base") or "")
+        check_url(base)
+        for b64 in a.get("put_b64") or []:
+            r = None
+            for t in range(3):  # ESP im Stromsparmodus antwortet manchmal zu spät: nochmal
+                r = await self._http(base + "/toradio", "PUT", {"Content-Type": "application/x-protobuf"}, base64.b64decode(b64), 8 + 4 * t)
+                if r.get("status"):
+                    break
+                await asyncio.sleep(0.4)
+            if not r or not r.get("status"):
+                raise BridgeError(f"Gerät antwortet nicht ({(r or {}).get('fehler', '?')})")
+            if r["status"] >= 400:
+                raise BridgeError(f"Gerät lehnt ab (HTTP {r['status']})")
+            await asyncio.sleep(0.15)
+        until = time.monotonic() + max(1.0, min(30.0, float(a.get("drain_s") or 4)))
+        stop = bool(a.get("stop_leer"))
+        frames, empty, slow = [], 0, 0
+        while time.monotonic() < until:
+            r = await self._http(base + "/fromradio?all=false", "GET", {"Accept": "application/x-protobuf"}, None, 8)
+            if not r.get("status"):
+                slow += 1
+                if slow >= 4 and not frames:
+                    raise BridgeError(f"Gerät antwortet nicht ({r.get('fehler')})")
+                if slow >= 8:
+                    break
+                until = max(until, time.monotonic() + 2)
+                continue
+            if r["status"] == 200 and r.get("body_b64"):
+                frames.append(r["body_b64"])
+                empty = 0
+                if len(frames) > 600:
+                    break
+            else:
+                empty += 1
+                if stop and frames and empty >= 3:
+                    break
+                await asyncio.sleep(0.25)
+        return {"frames": frames}
+
+    async def _a_lan_upload(self, a: dict) -> dict:
+        """Firmware von einer https-Adresse holen und ans Gerät hochladen (ESP-OTA)."""
+        src, ziel = str(a.get("quelle") or ""), str(a.get("ziel") or "")
+        if not src.startswith("https://"):
+            raise BridgeError("Firmware nur von https-Adressen")
+        check_url(ziel)
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: PLC0415
+        async with async_get_clientsession(self.hass).get(src, timeout=aiohttp.ClientTimeout(total=120)) as r:
+            if r.status >= 400:
+                raise BridgeError(f"Firmware-Download HTTP {r.status}")
+            fw = await r.content.read(16_000_001)
+        if len(fw) > 16_000_000:
+            raise BridgeError("Firmware zu groß")
+        hd = a.get("headers") or {}
+        for u in a.get("vorher") or []:
+            with contextlib.suppress(BridgeError):
+                await self._http(str(u), "GET", hd, None, 8)
+        form = aiohttp.FormData()
+        form.add_field(str(a.get("feld") or "update"), fw, filename=re.sub(r'["\r\n]', "", str(a.get("dateiname") or "firmware.bin")),
+                       content_type="application/octet-stream")
+        try:
+            async with self._session().post(ziel, data=form, headers=hd, timeout=aiohttp.ClientTimeout(total=240)) as r:
+                txt = (await r.content.read(4000)).decode("utf-8", "replace")
+                return {"status": r.status, "groesse": len(fw), "text": txt}
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise BridgeError(f"Upload ans Gerät fehlgeschlagen ({err})") from err
+
+    # ----- Bluetooth und USB
+    async def _a_ble_list(self, _a: dict) -> dict:
+        try:
+            from homeassistant.components import bluetooth  # noqa: PLC0415
+            infos = bluetooth.async_discovered_service_info(self.hass, connectable=True)
+        except Exception:  # noqa: BLE001
+            return {"geraete": [], "hinweis": "Bluetooth ist in Home Assistant nicht eingerichtet."}
+        out = []
+        for i in infos:
+            if MESH_SERVICE in [u.lower() for u in (i.service_uuids or [])]:
+                out.append({"name": i.name or "", "adresse": i.address, "rssi": i.rssi, "quelle": getattr(i, "source", "")})
+        return {"geraete": sorted(out, key=lambda x: -(x["rssi"] or -999))}
+
+    async def _a_usb_list(self, _a: dict) -> dict:
+        def ports():
+            try:
+                from serial.tools import list_ports  # noqa: PLC0415
+            except ImportError:
+                return []
+            out = []
+            for p in list_ports.comports():
+                if not p.vid:
+                    continue
+                by_id = ""
+                with contextlib.suppress(OSError):
+                    for n in os.listdir("/dev/serial/by-id"):
+                        if os.path.realpath("/dev/serial/by-id/" + n) == p.device:
+                            by_id = "/dev/serial/by-id/" + n
+                out.append({"port": by_id or p.device, "beschreibung": p.description or "", "hersteller": p.manufacturer or "",
+                            "vid": f"{p.vid:04x}", "pid": f"{p.pid or 0:04x}", "seriennr": p.serial_number or ""})
+            return out
+        return {"ports": await self.hass.async_add_executor_job(ports)}
+
+    async def _link(self, a: dict) -> tuple[str, _Link]:
+        v = str(a.get("verbindung") or "")
+        if v == "ble":
+            addr = str(a.get("ble") or a.get("adresse") or "")
+            if not re.match(r"^[0-9A-Fa-f:-]{12,40}$", addr):
+                raise BridgeError("Bluetooth-Adresse fehlt")
+            key = "ble:" + addr.upper()
+        elif v == "usb":
+            addr = str(a.get("port") or "")
+            key = "usb:" + addr
+        else:
+            raise BridgeError("verbindung muss ble oder usb sein")
+        ln = self._links.get(key)
+        if ln and ln.dead:
+            await self._drop(key)
+            ln = None
+        if not ln:
+            ln = _BleLink(self.hass, addr) if v == "ble" else _UsbLink(self.hass, addr)
+            try:
+                await ln.open()
+            except Exception:
+                await ln.close()
+                raise
+            self._links[key] = ln
+        ln.t = time.monotonic()
+        return key, ln
+
+    async def _drop(self, key: str) -> None:
+        ln = self._links.pop(key, None)
+        if ln:
+            await ln.close()
+
+    async def _sweep(self) -> None:
+        for k, ln in list(self._links.items()):
+            if ln.dead or time.monotonic() - ln.t > IDLE_CLOSE:
+                await self._drop(k)
+
+    async def _a_tk_raw(self, a: dict) -> dict:
+        """ToRadio-Pakete per Bluetooth/USB schicken, FromRadio abholen.
+        {verbindung, ble|port, senden_b64, warten_ms} oder mit drain_s/stop_leer wie lan_radio; zu = schließen."""
+        v = str(a.get("verbindung") or "")
+        if v == "wlan":
+            r = await self._a_lan_radio({"base": f"http://{a.get('adresse')}/api/v1", "put_b64": a.get("senden_b64") or [],
+                                         "drain_s": max(1.0, float(a.get("warten_ms") or 1000) / 1000), "stop_leer": True})
+            return {"frames_b64": r["frames"]}
+        if a.get("zu"):
+            key = ("ble:" + str(a.get("ble") or a.get("adresse") or "").upper()) if v == "ble" else "usb:" + str(a.get("port") or "")
+            await self._drop(key)
+            return {"frames_b64": []}
+        key, ln = await self._link(a)
+        try:
+            for b64 in (a.get("senden_b64") or a.get("put_b64") or [])[:300]:
+                await ln.send(base64.b64decode(b64))
+            drain = a.get("drain_s")
+            wait = max(1.0, min(30.0, float(drain))) if drain is not None else max(0.0, min(5.0, float(a.get("warten_ms") or 1000) / 1000))
+            stop = bool(a.get("stop_leer")) if drain is not None else True
+            out: list[bytes] = []
+            end, quiet = time.monotonic() + wait, 0
+            while len(out) < 600:
+                await ln.pull()
+                got = 0
+                while not ln.q.empty():
+                    out.append(ln.q.get_nowait())
+                    got += 1
+                if ln.dead and not out:
+                    raise BridgeError("Verbindung zum Gerät verloren (Kabel gezogen, Neustart oder außer Reichweite?)")
+                quiet = 0 if got else quiet + 1
+                if stop and out and quiet >= (3 if drain is not None else 1):
+                    break
+                rem = end - time.monotonic()
+                if rem <= 0:
+                    break
+                if isinstance(ln, _BleLink):
+                    await ln.wait_note(min(rem, 0.4))
+                else:
+                    await asyncio.sleep(min(rem, 0.15))
+            ln.t = time.monotonic()
+            return {"frames_b64": [base64.b64encode(b).decode() for b in out]}
+        except BridgeError:
+            await self._drop(key)
+            raise
+        except Exception as err:  # noqa: BLE001
+            await self._drop(key)
+            raise BridgeError(f"Gerät: {str(err)[:200] or type(err).__name__}") from err
+
