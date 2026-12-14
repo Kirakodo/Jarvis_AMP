@@ -22332,7 +22332,13 @@ const SIMS = (() => {
     (async () => { await loadCard(); await loadLog(true); if (d.zr) { V.T = 0; V.play = true; } seg(); V.raf = requestAnimationFrame(frame); })();
     W.live = setInterval(tick, 2000);
     /* Kleine Fenster (z. B. 32 in der Monitorwand): nur Bild + Uhr, Doppelklick öffnet die Simulation groß */
-    const box = $b(".smw"), fit = () => { const r = body.getBoundingClientRect(); box.classList.toggle("tiny", r.height < 300 || r.width < 330); };
+    const box = $b(".smw"), cmdIn = $b(".smw-cmd input"), fit = () => { const r = body.getBoundingClientRect();
+      /* Während getippt wird (Handy-Tastatur macht das Fenster flach) nie in den Mini-Modus: sonst verschwindet das Eingabefeld samt Tastatur */
+      if (document.activeElement !== cmdIn) box.classList.toggle("tiny", r.height < 300 || r.width < 330);
+      box.classList.toggle("kurz", r.height < 480);
+      if (document.activeElement === cmdIn) box.scrollTop = box.scrollHeight; };
+    cmdIn.addEventListener("focus", () => setTimeout(() => { box.scrollTop = box.scrollHeight; fit(); }, 250));
+    cmdIn.addEventListener("blur", () => setTimeout(fit, 300));
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null; ro?.observe(body); fit();
     $b(".smw-stage").addEventListener("dblclick", () => { if (box.classList.contains("tiny") && d.ansicht !== "3d") openWin(d.sid, { ansicht: d.ansicht }); });
     W.stop = () => { alive = false; cancelAnimationFrame(V.raf); ro?.disconnect(); };
@@ -22771,7 +22777,15 @@ setInterval(() => { if (!document.hidden && vis("sim")) SIMS.tile(); }, 10000);
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "sim", n: "Simulationen", i: "i-think", g: "tools", m: "sim" });
 try { renderSheet(); } catch {}
 { const st = document.createElement("style"); st.textContent = `
-  .smw { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .smw { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  /* Leisten unten nie zusammendrücken (sonst liegen Befehlsfeld, Werte und Info übereinander); wenn es eng wird, gibt nur das Bild nach */
+  .smw > .smw-bar, .smw > .smw-info, .smw > .smw-zr, .smw > .smw-cmd { flex: none; }
+  .smw > .smw-info, .smw > .smw-zr, .smw > .smw-cmd { background: rgba(var(--dk-rgb, 8,12,18), .94); position: relative; z-index: 1; }
+  .smw.kurz .smw-meta { display: none; }
+  .smw.kurz .smw-bar { padding: 3px 6px; gap: 4px; }
+  .smw.kurz .smw-info { padding: 3px 8px; gap: 3px 8px; min-height: 0; }
+  .smw.kurz .smw-now { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .smw.kurz .smw-cmd { padding: 4px 8px; }
   .smw-bar { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 12px; }
   .smw-bar .sp, .smw-f .sp { flex: 1; }
   .smw-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
@@ -22786,6 +22800,7 @@ try { renderSheet(); } catch {}
   .smw.tiny .smw-seg, .smw.tiny .smw-b, .smw.tiny .smw-info, .smw.tiny .smw-cmd, .smw.tiny .smw-zr { display: none !important; }
   .smw.tiny .smw-bar { padding: 2px 6px; border: none; } .smw.tiny .smw-st { font-size: 11px; } .smw.tiny .smw-stage { min-height: 40px; cursor: zoom-in; }
   .smw-stage { flex: 1 1 auto; min-height: 120px; position: relative; background: radial-gradient(circle at 50% 40%, rgba(var(--acc-rgb), .06), rgba(0,0,0,.3)); }
+  .smw.kurz:not(.tiny) .smw-stage { min-height: 90px; }
   .smw-cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .smw-wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
   .smw-log { position: absolute; inset: 0; overflow-y: auto; padding: 0 8px 8px; font-size: 12.5px; }
@@ -22943,6 +22958,10 @@ try { renderSheet(); } catch {}
     padding-top: env(safe-area-inset-top, 0px); box-sizing: border-box; display: flex !important; flex-direction: column; overflow: hidden; }
   body.mobile:not(.solo) .pg:not(.in-sw) > :is(.dlg-body, .lab-body, .ds-body, .set-body) { flex: 1 1 auto; min-height: 0; overflow-y: auto; max-height: none !important; }
   body.mobile:not(.solo) .pg:not(.in-sw)[hidden] { display: none !important; }
+  /* Reiter-, Such- und Kopfleisten nie zusammendrücken (Reiter waren sonst oben abgeschnitten, z. B. im Designer): nur der Inhalt darunter scrollt */
+  body.mobile:not(.solo) .pg:not(.in-sw) > :is(nav, [class*="tabs"], [role=tablist], [class*="-head"], [class*="-tools"]),
+  .fnw > .in-sw > :is(nav, [class*="tabs"], [role=tablist], [class*="-head"], [class*="-tools"]),
+  #ds > :not(.ds-body) { flex-shrink: 0; }
   body.mobile.pg-on:not(.solo) .m-nav { z-index: 90; }
   body.mobile.pg-on:not(.solo) .m-mic { z-index: 91; }
   body.mobile.pg-on:not(.solo) .m-sheet-bg:not([hidden]) { z-index: 94; }
