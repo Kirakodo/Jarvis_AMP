@@ -21694,7 +21694,7 @@ const FRONT = (() => {
    Reparaturen, die einen Neustart brauchen, laufen nach dem Neustart an derselben Stelle weiter (Plan am Gerät).
    Alles geht auch per Sprache ("Diagnose mein Gerät", "Behebe Punkt 3", "Mach die Diagnose weiter"). */
 const DIAG = (() => {
-  const S = { dev: "", tab: "alle", d: null, open: "", ask: null, busy: "", demo: null, plan: null, devs: null, prog: null, extra: {}, local: null, poll: 0 };
+  const S = { dev: "", tab: "alle", d: null, open: "", ask: null, busy: "", busyDev: "", demo: null, plan: null, devs: null, prog: null, extra: {}, local: null, poll: 0, me: "", folgt: {} };
   const E = s => escapeHtml(String(s ?? ""));
   const BER = [["alle", "Alle"], ["hardware", "Hardware"], ["firmware", "BIOS & Firmware"], ["software", "Software"], ["system", "System"], ["sicherung", "Sicherungen"]];
   const ST = { fehler: ["Fehler", "bad"], warn: ["Achtung", "mid"], info: ["Hinweis", "info"], ok: ["In Ordnung", "ok"] };
@@ -21706,16 +21706,23 @@ const DIAG = (() => {
   async function call(args, dev = S.dev) {
     if (S.demo) return S.demo(args, dev);
     try {
-      if (dev === "lokal") return await (await jpost("/local/diag", args)).json();
+      if (dev === "lokal") { const r = await (await jpost("/local/diag", args)).json(); follow(r); return r; }
       if (dev === "app") return JSON.parse(JarvisApp.diag(JSON.stringify(args)) || "{}");
       return await (await jpost("/j/diag", { geraet: dev, ...args })).json();
     } catch (e) { return { fehler: "Nicht erreichbar: " + e.message }; }
+  }
+  /* Läuft am PC etwas direkt (/local/diag), verfolgt der Server es trotzdem als Gedanke (Fenster zu = läuft weiter). */
+  function follow(r) {
+    if (!r || !r.laeuft || !r.job || !S.me || S.folgt[r.job]) return;
+    S.folgt[r.job] = 1;
+    jpost("/j/diag/folgen", { geraet: S.me, job: r.job, art: r.art || "" }).catch(() => {});
   }
   /* Lange Aufträge (Scan, Updates, SFC …) laufen im Hintergrund weiter: bis zum Ende nachfragen. */
   async function wait(r, dev = S.dev) {
     let n = 0;
     while (r && r.laeuft && r.job && n++ < 2400) {
       if (r.plan !== undefined) { S.plan = r.plan; top(); }
+      if (r.schritt && S.busy === "scan" && dev === S.dev) { S.prog = { schritt: r.schritt, p: Math.max(r.p || 0, (S.prog && S.prog.p) || 0), echt: true }; top(); }
       await sleep(3000);
       const j = await call({ aktion: "job", id: r.job }, dev);
       if (j && j.fehler === "Unbekannter Auftrag") return call({ aktion: "letzte" }, dev);
@@ -21728,7 +21735,7 @@ const DIAG = (() => {
     if (!S.demo) {
       try { l = (await (await fetch("/j/diag/geraete", { cache: "no-store" })).json()).geraete || []; } catch { l = []; }
       if (S.local === null) { try { const r = await jpost("/local/diag", { aktion: "admin" }); S.local = r.ok ? await r.json() : false; } catch { S.local = false; } }
-      if (S.local) { const me = l.find(x => x.hier && x.art === "pc"); l = l.filter(x => x !== me); l.unshift({ id: "lokal", name: (me && me.name) || "Dieser PC", art: "pc", hier: true, online: true }); }
+      if (S.local) { const me = l.find(x => x.hier && x.art === "pc"); S.me = (me && me.id) || ""; l = l.filter(x => x !== me); l.unshift({ id: "lokal", name: (me && me.name) || "Dieser PC", art: "pc", hier: true, online: true }); }
       if (app(12)) l.unshift({ id: "app", name: "Dieses Handy", art: "android", hier: true, online: true });
     } else l = (await S.demo({ aktion: "geraete" })).geraete;
     S.devs = { geraete: l };
@@ -21754,7 +21761,9 @@ const DIAG = (() => {
     if (dev) { const hit = l.find(x => x.id === dev) || (dev.startsWith("pc:") && l.find(x => x.id === "lokal")); if (hit) S.dev = hit.id; }
     if (!S.dev || !l.find(x => x.id === S.dev)) S.dev = ((l.find(x => x.hier) || l[0] || {}).id) || "";
     devs(); render();
+    if (S.busy && S.busyDev === S.dev) return render();  // läuft noch (Fenster war nur zu): weiter anzeigen, nicht neu starten
     if (!S.d || S.d.geraet_id !== S.dev) await load(false);
+    else if (!S.busy) { const j = await call({ aktion: "laufend" }); if (j && (j.auftraege || []).length) await attach(j.auftraege, S.dev); }
     render();
   }
   function devs() {
@@ -21763,17 +21772,37 @@ const DIAG = (() => {
       return `<button class="${x.id === S.dev ? "on" : ""}" data-act="dg-dev" data-id="${E(x.id)}" ${x.online === false ? 'disabled title="Gerade nicht erreichbar"' : ""}><svg class="i"><use href="#${ic}"/></svg>${E(x.name || n)}${x.hier ? " <small>(hier)</small>" : ""}${x.os ? `<small>${E(x.os)}</small>` : ""}</button>`; }).join("")
       || '<span class="hint">Kein Gerät erreichbar.</span>';
   }
-  async function load(scan, tief) {
+  /* Prüfung, Reparatur oder Plan läuft schon (Fenster geschlossen, App neu geladen, per Sprache gestartet):
+     daran anhängen statt neu zu starten. Der Server führt es ohnehin als Gedanke weiter. */
+  async function attach(list, dev) {
+    const sc = list.find(x => x.art === "scan"), other = list.find(x => x.art !== "scan");
+    if (sc) return load(true, !!sc.tief, sc);
+    if (!other) return;
+    if (dev === "lokal") follow({ laeuft: true, ...other });
+    S.busy = other.art === "plan" ? "plan" : "fix"; S.busyDev = dev; render();
+    const j = await wait({ laeuft: true, ...other }, dev);
+    S.busy = ""; S.busyDev = "";
+    if (other.art === "plan") return planDone(j);
+    if (j && j.fehler) toast(j.fehler, "err"); else if (j && j.meldung) toast(j.meldung, "ok");
+    await load(false); render();
+  }
+  async function load(scan, tief, running) {
     const dev = S.dev; if (!dev) return;
-    S.busy = scan ? "scan" : "load"; S.prog = { schritt: scan ? "Starte Prüfung…" : "Lade…", p: 2 }; S.extra = {}; render();
+    S.busy = scan ? "scan" : "load"; S.busyDev = dev; S.extra = {};
+    S.prog = running ? { schritt: running.schritt || "Läuft schon…", p: running.p || 5, echt: !!running.schritt } : { schritt: scan ? "Starte Prüfung…" : "Lade…", p: 2 };
+    render();
     const tick = scan ? setInterval(() => { if (S.busy === "scan" && S.prog && S.prog.p < 92 && !S.prog.echt) { S.prog.p += 2; top(); } }, tief ? 2400 : 1500) : 0;
-    let j = await call({ aktion: scan ? "scan" : "letzte", tief: !!tief, warten: 25 }, dev);
+    let j = running ? { laeuft: true, ...running } : await call({ aktion: scan ? "scan" : "letzte", tief: !!tief, warten: 3 }, dev);
+    if (!scan && j && (j.auftraege || []).some(x => x.art === "scan")) { clearInterval(tick); S.busy = ""; S.busyDev = ""; if (!j.leer) S.d = { ...j, geraet_id: dev }; return attach(j.auftraege, dev); }
     j = await wait(j, dev);
     clearInterval(tick);
-    if (dev !== S.dev) return;
-    S.busy = ""; S.prog = null;
+    const hidden = !$("#dg-dlg") || $("#dg-dlg").hidden;
+    if (scan && hidden && j && !j.fehler && j.punkte) toast(`Gerätediagnose fertig: ${j.punktzahl} von 100 Punkten.`, "ok");
+    if (dev !== S.dev) { S.busy = ""; S.busyDev = ""; return; }
+    S.busy = ""; S.busyDev = ""; S.prog = null;
     if (j && !j.fehler) { S.d = j.leer ? null : { ...j, geraet_id: dev }; S.plan = j.plan || null; if (j.leer && !scan) return load(true); }
     else { toast((j && j.fehler) || "Diagnose fehlgeschlagen", "err"); S.d = { geraet_id: dev, punkte: [], fehler: (j && j.fehler) || "" }; }
+    if (!scan && j && (j.auftraege || []).length) return attach(j.auftraege, dev);
     pollPlan();
   }
   const pts = () => (S.d && S.d.punkte) || [];
@@ -21789,7 +21818,7 @@ const DIAG = (() => {
     if (S.busy === "scan" || S.busy === "load") {
       const p = S.prog ? Math.round(S.prog.p) : 0;
       T.innerHTML = `<div class="dg-hero scan"><div class="dg-ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.9" class="bg"/><circle cx="18" cy="18" r="15.9" class="fg" stroke-dasharray="${p} 100"/></svg><b>${p}%</b></div>
-        <div><b>${S.busy === "scan" ? "Prüfe" : "Lade"} ${E(curName())}…</b><span>${E(S.prog ? S.prog.schritt : "")}</span><div class="dg-bar"><i style="width:${p}%"></i></div></div></div>`;
+        <div><b>${S.busy === "scan" ? "Prüfe" : "Lade"} ${E(curName())}…</b><span>${E(S.prog ? S.prog.schritt : "")}</span><div class="dg-bar"><i style="width:${p}%"></i></div>${S.busy === "scan" ? '<small class="hint">Du kannst das Fenster schließen: die Prüfung läuft als Gedanke weiter.</small>' : ""}</div></div>`;
       return;
     }
     if (!S.d || !pts().length) { T.innerHTML = `<div class="dv-empty"><b>${S.d && S.d.fehler ? "Diagnose ging nicht" : "Noch keine Diagnose"}</b>${S.d && S.d.fehler ? E(S.d.fehler) : "Jarvis prüft Hardware, BIOS/Firmware, Software und System."}<div class="wn-row"><button class="small-btn go" data-act="dg-scan">Diagnose starten</button><button class="small-btn" data-act="dg-scan" data-tief="1">Tiefenscan (dauert länger)</button></div></div>` + planCard(); return; }
@@ -21878,7 +21907,7 @@ const DIAG = (() => {
   const find = id => pts().find(p => p.id === id);
   /* Sichere Reparaturen in Anzeige-Reihenfolge; dieselbe Reparatur (z. B. „Nach System-Updates suchen“ an zwei Punkten) nur einmal. */
   const safeList = () => { const seen = new Set();
-    return ordered().filter(p => p.status !== "ok").map(p => [p, (p.fixes || []).find(f => f.gefahr === "gering" && !f.neustart && !f.endgueltig && !f.url && !f.suche && !/zeigen|öffnen/i.test(f.name))])
+    return ordered().filter(p => p.status !== "ok").map(p => [p, (p.fixes || []).find(f => f.gefahr === "gering" && !f.neustart && !f.endgueltig && !f.manuell && !f.url && !f.suche && !/zeigen|öffnen/i.test(f.name))])
       .filter(([, f]) => f && !seen.has(f.id + "|" + f.name) && seen.add(f.id + "|" + f.name)); };
 
   async function result(pid, j, dev, opts) {
@@ -21905,7 +21934,7 @@ const DIAG = (() => {
   async function doFix(pid, fid, more = {}) {
     const p = find(pid), f = p && (p.fixes || []).find(x => x.id === fid); if (!f) return;
     const dev = S.dev;
-    S.busy = "fix"; S.extra[pid] = { laeuft: true, text: `${f.name} läuft…${f.dauer ? " (" + f.dauer + ")" : ""}` }; render();
+    S.busy = "fix"; S.busyDev = dev; S.extra[pid] = { laeuft: true, text: `${f.name} läuft…${f.dauer ? " (" + f.dauer + ")" : ""}` }; render();
     let j = await call({ aktion: "beheben", punkt: pid, fix: fid, bestaetigt: true, ...more }, dev);
     j = await wait(j, dev);
     S.busy = "";
@@ -21918,7 +21947,7 @@ const DIAG = (() => {
       + (andr ? "\n\nAndroid zeigt dafür die passenden Einstellungen nacheinander: dort bestätigen, mit „Zurück“ geht es zum nächsten Schritt. Danach prüft Jarvis neu. Weiter?"
         : "\n\nGelöschtes landet im Papierkorb, Einstellungen werden vorher gesichert. Weiter?");
     if (!(await jConfirm(txt, { ok: "Alle beheben" }))) return;
-    S.busy = "plan"; render();
+    S.busy = "plan"; S.busyDev = S.dev; render();
     let j = await call({ aktion: "plan", schritte: l.map(([p, f]) => ({ punkt: p.id, fix: f.id })), bestaetigt: true });
     j = await wait(j);
     S.busy = "";
@@ -21933,7 +21962,7 @@ const DIAG = (() => {
     render(); pollPlan();
   }
   async function resume(more = {}) {
-    S.busy = "plan"; render();
+    S.busy = "plan"; S.busyDev = S.dev; render();
     let j = await call({ aktion: "weiter", bestaetigt: true, ...more });
     j = await wait(j);
     S.busy = "";
@@ -21997,7 +22026,8 @@ const DIAG = (() => {
     const c = $(".dg-ask"); if (c) c.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e);
-      if (e.type === "diag-prog" && e.data && S.busy === "scan" && (e.data.geraet === S.dev || (e.data.geraet === "server" && S.dev === "server"))) { S.prog = { ...e.data, echt: true }; top(); }
+      if (e.type === "diag-prog" && e.data && S.busy === "scan" && (e.data.geraet === S.dev || (S.dev === "lokal" && e.data.geraet === S.me))) { S.prog = { ...e.data, p: Math.max(e.data.p || 0, (S.prog && S.prog.p) || 0), echt: true }; top(); }
+      if (e.type === "diag-fertig" && e.data && !S.busy && S.d && (e.data.geraet === S.dev || (S.dev === "lokal" && e.data.geraet === S.me)) && $("#dg-dlg") && !$("#dg-dlg").hidden) load(false).then(render);
       if (e.type === "diag-plan" && e.data) { if (e.data.meldung) toast(e.data.meldung, "info"); if (e.data.geraet === S.dev || (e.data.geraet === "hier" && S.dev === "lokal")) { S.plan = e.data.plan; top(); } }
   }; }
   return { open, render, demo(fn) { S.demo = fn; }, state: S,
