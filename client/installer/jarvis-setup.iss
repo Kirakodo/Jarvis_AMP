@@ -209,7 +209,8 @@ var
   Params, PwFile: String;
   Code: Integer;
 begin
-  Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install-jarvis.ps1') + '" -Unattended';
+  { -ExecutionPolicy Bypass gilt nur fuer diesen einen Prozess }
+  Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install-jarvis.ps1') + '" -Unattended -SetupVersion "{#AppVersion}"';
   if Clean(ServerPage.Values[0]) <> '' then
   begin
     Params := Params + ' -Url "' + Clean(ServerPage.Values[0]) + '"';
