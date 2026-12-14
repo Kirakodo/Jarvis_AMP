@@ -64870,7 +64870,7 @@ async def _t_cy_dms_aus(a, ctx):
     return {"meldung": "Dead-Man-Switch ist aus."}
 
 
-@_tool("cyber_zeigen", "Fenster Cyber-Protokoll öffnen; seite: lage|lockdown|ghost|schluessel|deadman|terminal",
+@_tool("cyber_zeigen", "Fenster Cyber-Protokoll öffnen; seite: lage|lockdown|ghost|schluessel|deadman|netz|decoy|signale|feed|leck|terminal",
        {"seite": ("text", False, "")}, "lesen", group=_CYG)
 async def _t_cy_zeigen(a, ctx):
     s = str(a.get("seite") or "")
@@ -65011,6 +65011,1150 @@ async def _cy_start() -> None:
                     await _cy_dms_tick()
             except Exception as exc:  # noqa: BLE001
                 print(f"[Cyber] {exc}", flush=True)
+    asyncio.create_task(loop())
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+
+
+# =====================================================================
+# Cyber-Protokoll Teil 2 „Netz“: Netz-Radar, Decoy-Netz, Signal-Scanner, Bedrohungs-Feed, Datenleck-Check.
+#  - Netz-Radar: der PC (Brücke ins Heimnetz) sucht alle Geräte (ARP, Ports, mDNS, Namen). Jarvis merkt sich bekannte Geräte,
+#    neue fremde werden rot und gemeldet. Sperren auf Wunsch über die FRITZ!Box (HA-Schalter „Internetzugang“ oder TR-064).
+#  - Decoy-Netz: der PC öffnet Köder-Dienste (Telnet/SSH/Router-Login nachgemacht). Wer sie anfasst, landet in der Liste + Push.
+#  - Signal-Scanner: WLAN-Netze und Bluetooth-Geräte in der Nähe (PC oder Knoten) als Radar, fremde Tracker (AirTag & Co.) markiert.
+#  - Bedrohungs-Feed: täglich HA-Updates, ESP-Firmware, Windows-Updates und neue ausgenutzte Lücken (CISA KEV) zu Svens Geräten,
+#    jeweils mit „Beheben“.
+#  - Datenleck-Check: E-Mail-Adressen (XposedOrNot, mit Schlüssel auch Have I Been Pwned) und Passwörter (HIBP, nur 5 Zeichen
+#    des SHA-1 verlassen den Server). Hilfe beim Passwort-Wechsel als Aufgaben.
+# Nur das eigene Heimnetz, keine Angriffe: Jarvis scannt nur private Netze, Köder antworten nur mit festen Texten.
+# =====================================================================
+SECRET_FIELDS |= {"cy_fritz_pass", "cy_hibp_key"}
+PLAIN_FIELDS |= {"cy_fritz_user", "cy_fritz_host"}
+PUSH_KINDS["cyber"] = "Cyber-Protokoll (Netz-Radar, Köder, Lecks, Lücken)"
+PLAIN_FIELDS |= {"push_k_cyber"}
+_CY_PORTS = (22, 53, 80, 443, 445, 554, 1883, 5000, 8008, 8009, 8080, 8123, 8443, 9100, 62078, 6053, 4403)
+_CY_PORT_NAMEN = {22: "SSH", 53: "DNS", 80: "Web", 443: "Web (https)", 445: "Windows-Freigabe", 554: "Kamera (RTSP)", 1883: "MQTT",
+                  5000: "NAS", 8008: "Chromecast", 8009: "Chromecast", 8080: "Web", 8123: "Home Assistant", 8443: "Web", 9100: "Drucker",
+                  62078: "iPhone/iPad", 6053: "ESPHome", 4403: "Meshtastic/ThinkKira"}
+_CY_OUI = {  # häufige Hersteller (erste 3 Bytes der MAC), sonst „unbekannt“
+    "3C:A6:2F": "AVM (FRITZ!)", "2C:91:AB": "AVM (FRITZ!)", "DC:39:6F": "AVM (FRITZ!)", "E0:28:6D": "AVM (FRITZ!)", "C8:0E:14": "AVM (FRITZ!)",
+    "44:4E:6D": "AVM (FRITZ!)", "98:9B:CB": "AVM (FRITZ!)", "B8:27:EB": "Raspberry Pi", "DC:A6:32": "Raspberry Pi", "E4:5F:01": "Raspberry Pi",
+    "D8:3A:DD": "Raspberry Pi", "28:CD:C1": "Raspberry Pi", "F0:9F:C2": "Ubiquiti", "00:17:88": "Philips Hue", "EC:B5:FA": "Philips Hue",
+    "B0:BE:76": "TP-Link", "50:C7:BF": "TP-Link", "60:A4:B7": "TP-Link", "F4:F5:D8": "Google", "54:60:09": "Google", "1C:F2:9A": "Google",
+    "FC:A1:83": "Amazon", "44:65:0D": "Amazon", "68:54:FD": "Amazon", "00:11:32": "Synology", "90:09:D0": "Synology",
+    "34:94:54": "Shelly", "E8:68:E7": "Shelly", "C4:5B:BE": "Shelly", "48:3F:DA": "Shelly", "A4:CF:12": "Espressif",
+    "00:1A:11": "Google", "3C:22:FB": "Apple", "F0:18:98": "Apple", "A8:5C:2C": "Apple", "BC:D0:74": "Apple", "8C:85:90": "Apple",
+    "00:04:4B": "NVIDIA", "48:B0:2D": "NVIDIA", "00:E0:4C": "Realtek", "70:85:C2": "ASRock", "2C:F0:5D": "Micro-Star (MSI)",
+    "D8:BB:C1": "Micro-Star (MSI)", "04:7C:16": "Micro-Star (MSI)", "F4:6D:04": "ASUS", "04:D9:F5": "ASUS", "AC:22:0B": "ASUS",
+    "B4:2E:99": "Gigabyte", "18:C0:4D": "Gigabyte", "00:1B:21": "Intel", "3C:7C:3F": "ASUS", "84:D8:1B": "TP-Link",
+    "40:4C:CA": "Espressif", "24:0A:C4": "Espressif", "30:AE:A4": "Espressif", "7C:DF:A1": "Espressif", "84:F7:03": "Espressif",
+    "C8:2B:96": "Espressif", "E8:DB:84": "Espressif", "48:E7:29": "Espressif", "34:85:18": "Espressif", "64:E8:33": "Espressif",
+    "8C:F6:81": "Samsung", "BC:14:EF": "Samsung", "A0:CB:FD": "Samsung", "5C:CB:99": "Samsung", "F8:4D:89": "Apple",
+    "18:B4:30": "Nest", "64:16:66": "Nest", "D4:F5:47": "Google", "00:0E:58": "Sonos", "48:A6:B8": "Sonos", "B8:E9:37": "Sonos",
+    "5C:AA:FD": "Sonos", "38:42:0B": "Sonos", "00:1D:C9": "Gainspan", "70:EE:50": "Netatmo", "50:EC:50": "Xiaomi", "64:90:C1": "Xiaomi",
+    "78:11:DC": "Xiaomi", "28:6C:07": "Xiaomi", "04:CF:8C": "Xiaomi", "A4:77:33": "Google", "00:24:E4": "Withings",
+}
+
+
+def _cy_oui(mac: str) -> str:
+    m = str(mac or "").upper().replace("-", ":")
+    if not m:
+        return ""
+    try:
+        if int(m[:2], 16) & 2:
+            return "zufällige Adresse (Handy/Tablet mit Datenschutz-MAC)"
+    except ValueError:
+        return ""
+    if m.replace(":", "").lower()[:6] in _ESP_OUI:
+        return "Espressif (ESP)"
+    return _CY_OUI.get(m[:8], "")
+
+
+def _cy_art(d: dict) -> str:
+    """Grobe Geräte-Art fürs Radar-Symbol."""
+    p, h, n = set(d.get("ports") or []), (d.get("hersteller") or "").lower(), (d.get("name") or "").lower()
+    if d.get("router"):
+        return "router"
+    if 62078 in p or "iphone" in n or "ipad" in n or "android" in n or "galaxy" in n or "zufällige" in h or "handy" in n or "pixel" in n:
+        return "handy"
+    if 8123 in p or "homeassistant" in n:
+        return "server"
+    if 554 in p or "cam" in n or "kamera" in n:
+        return "kamera"
+    if 9100 in p or "drucker" in n or "printer" in n:
+        return "drucker"
+    if 8008 in p or 8009 in p or "sonos" in h or "chromecast" in n or "tv" in n.split("-"):
+        return "medien"
+    if "espressif" in h or "shelly" in h or 6053 in p or 4403 in p or "hue" in h or "tasmota" in n or "wled" in n:
+        return "iot"
+    if 445 in p or "desktop" in n or "laptop" in n or "pc" in n.split("-"):
+        return "pc"
+    if 5000 in p or "synology" in h or "nas" in n:
+        return "server"
+    return "geraet"
+
+
+# ---------- am PC / Knoten ----------
+def _cy_gateway() -> str:
+    try:
+        if os.name == "nt":
+            txt = _subprocess.run(["route", "print", "-4", "0.0.0.0"], capture_output=True, timeout=10, creationflags=0x08000000).stdout.decode("cp850", "replace")
+            m = _re.search(r"0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)", txt)
+            return m.group(1) if m else ""
+        for ln in Path("/proc/net/route").read_text().splitlines()[1:]:
+            f = ln.split()
+            if len(f) > 2 and f[1] == "00000000":
+                return _socket.inet_ntoa(bytes.fromhex(f[2])[::-1])
+    except (OSError, _subprocess.SubprocessError, ValueError):
+        pass
+    return ""
+
+
+def _cy_pc_netscan(a: dict) -> dict:
+    t0 = time.time()
+    nets = [n for n in _esp_local_nets() if n.num_addresses <= 1024]
+    if not nets:
+        return {"fehler": "Kein Heimnetz gefunden (PC nicht im WLAN/LAN?)."}
+    hosts = [str(h) for n in nets for h in n.hosts()]
+    mdns = {}
+    with _cf.ThreadPoolExecutor(1) as ex:
+        fm = ex.submit(_esp_mdns, 3.0)
+
+        def knock(ip):
+            offen = [p for p in _CY_PORTS[:9] if _esp_port_open(ip, p, 0.25)]
+            return ip, offen
+        live: dict[str, list] = {}
+        with _cf.ThreadPoolExecutor(128) as pool:
+            for ip, offen in pool.map(knock, hosts):
+                if offen:
+                    live[ip] = offen
+        mdns = fm.result()
+    arp = _esp_arp()
+    own = {str(a2.address) for addrs in psutil.net_if_addrs().values() for a2 in addrs if a2.family == _socket.AF_INET}
+    ips = (set(live) | set(mdns) | {ip for ip in arp if any(_ipaddress.ip_address(ip) in n for n in nets)}) - {"0.0.0.0"}
+    ips = {ip for ip in ips if not ip.endswith((".255", ".0"))}
+    gw = _cy_gateway()
+
+    def detail(ip):
+        ports = sorted(set(live.get(ip) or []) | {p for p in _CY_PORTS[9:] if _esp_port_open(ip, p, 0.3)})
+        name = (mdns.get(ip) or {}).get("name") or ""
+        if not name:
+            try:
+                _socket.setdefaulttimeout(1.0)
+                name = _socket.gethostbyaddr(ip)[0].split(".")[0]
+            except (OSError, UnicodeError):
+                name = ""
+            finally:
+                _socket.setdefaulttimeout(None)
+        mac = arp.get(ip, "")
+        return {"ip": ip, "mac": mac, "name": name, "hersteller": _cy_oui(mac), "ports": ports, "router": ip == gw, "ich": ip in own}
+    with _cf.ThreadPoolExecutor(32) as pool:
+        geraete = list(pool.map(detail, sorted(ips, key=lambda s: tuple(int(p) for p in s.split(".")))))
+    return {"geraete": geraete, "netze": [str(n) for n in nets], "gateway": gw, "ms": int((time.time() - t0) * 1000), "geprueft": len(hosts)}
+
+
+def _cy_pc_signale(a: dict) -> dict:
+    """WLAN-Netze (netsh/nmcli) und Bluetooth-LE-Geräte (bleak) in der Nähe."""
+    wlan, fehler = [], []
+    try:
+        if os.name == "nt":
+            txt = _subprocess.run(["netsh", "wlan", "show", "networks", "mode=bssid"], capture_output=True, timeout=20,
+                                  creationflags=0x08000000).stdout.decode("cp850", "replace")
+            ssid, auth = "", ""
+            for ln in txt.splitlines():
+                m = _re.match(r"^SSID \d+\s*:\s*(.*)$", ln.strip())
+                if m:
+                    ssid, auth = m.group(1).strip(), ""
+                    continue
+                m = _re.match(r"^(?:Authentifizierung|Authentication)\s*:\s*(.*)$", ln.strip())
+                if m:
+                    auth = m.group(1).strip()
+                m = _re.match(r"^BSSID \d+\s*:\s*([0-9a-fA-F:]{17})", ln.strip())
+                if m:
+                    wlan.append({"ssid": ssid, "bssid": m.group(1).upper(), "auth": auth, "signal": None, "kanal": None})
+                    continue
+                m = _re.match(r"^(?:Signal)\s*:\s*(\d+)%", ln.strip())
+                if m and wlan:
+                    wlan[-1]["signal"] = int(m.group(1))
+                m = _re.match(r"^(?:Kanal|Channel)\s*:\s*(\d+)", ln.strip())
+                if m and wlan:
+                    wlan[-1]["kanal"] = int(m.group(1))
+        elif _shutil.which("nmcli"):
+            txt = _subprocess.run(["nmcli", "-t", "-f", "SSID,BSSID,SIGNAL,CHAN,SECURITY", "dev", "wifi", "list", "--rescan", "yes"],
+                                  capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
+            for ln in txt.splitlines():
+                p = _re.split(r"(?<!\\):", ln)
+                if len(p) >= 5:
+                    wlan.append({"ssid": p[0], "bssid": ":".join(p[1:7]).replace("\\", "").upper(), "signal": int(p[7] or 0) if len(p) > 7 and p[7].isdigit() else None,
+                                 "kanal": int(p[8]) if len(p) > 8 and p[8].isdigit() else None, "auth": p[9] if len(p) > 9 else ""})
+        else:
+            fehler.append("WLAN-Liste geht hier nicht (kein netsh/nmcli)")
+    except (OSError, _subprocess.SubprocessError) as exc:
+        fehler.append(f"WLAN: {exc}")
+    bt = []
+    if a.get("bluetooth", True):
+        try:
+            _esp_pip("bleak", "bleak")
+            from bleak import BleakScanner  # noqa: PLC0415
+
+            async def run():
+                found = await BleakScanner.discover(timeout=float(a.get("sekunden") or 6), return_adv=True)
+                out = []
+                for addr, (d, adv) in found.items():
+                    md = adv.manufacturer_data or {}
+                    tracker = ""
+                    if 0x004C in md and len(md[0x004C]) and md[0x004C][0] == 0x12:
+                        tracker = "Apple „Wo ist?“-Tracker (AirTag o. ä.)"
+                    elif 0x0075 in md and b"\x42\x09" in bytes(md[0x0075])[:4]:
+                        tracker = "Samsung SmartTag"
+                    elif "0000feed-0000-1000-8000-00805f9b34fb" in (adv.service_uuids or []):
+                        tracker = "Tile-Tracker"
+                    out.append({"adresse": addr, "name": adv.local_name or d.name or "", "rssi": adv.rssi, "tracker": tracker,
+                                "hersteller": [f"{k:04X}" for k in md][:3]})
+                return sorted(out, key=lambda x: -(x["rssi"] or -999))
+            bt = asyncio.run(run())[:80]
+        except Exception as exc:  # noqa: BLE001
+            fehler.append(f"Bluetooth: {str(exc)[:160]}")
+    return {"wlan": wlan[:80], "bluetooth": bt, "fehler": fehler}
+
+
+# --- Köder (Decoy) am PC: feste Antworten, nichts wird ausgeführt ---
+_CY_KOEDER_ART = {
+    "telnet": b"\r\nFRITZ!Box 7590 Telnet\r\nlogin: ",
+    "ssh": b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u1\r\n",
+    "web": (b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html><head><title>Router Login</title></head>"
+            b"<body><form><input name=user><input name=pass type=password><button>Login</button></form></body></html>"),
+}
+_cy_koeder: dict = {"server": {}, "treffer": [], "lock": None}
+
+
+def _cy_koeder_art(port: int) -> str:
+    return "ssh" if port in (22, 2222) else "telnet" if port in (23, 2323) else "web"
+
+
+def _cy_koeder_handle(conn, addr, port: int) -> None:
+    daten = b""
+    try:
+        conn.settimeout(3.0)
+        art = _cy_koeder_art(port)
+        if art != "web":
+            conn.sendall(_CY_KOEDER_ART[art])
+        try:
+            daten = conn.recv(400)
+        except OSError:
+            pass
+        if art == "web":
+            conn.sendall(_CY_KOEDER_ART["web"])
+    except OSError:
+        pass
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+    txt = daten.decode("utf-8", "replace")
+    txt = _re.sub(r"(?i)(pass(?:word)?|pwd|kennwort)=([^&\s]+)", r"\1=***", txt)[:300]
+    _cy_koeder["treffer"].append({"t": time.time(), "ip": addr[0], "port": port, "art": _cy_koeder_art(port), "daten": txt})
+
+
+def _cy_koeder_loop(sock, port: int) -> None:
+    while _cy_koeder["server"].get(port) is sock:
+        try:
+            conn, addr = sock.accept()
+        except OSError:
+            break
+        threading.Thread(target=_cy_koeder_handle, args=(conn, addr, port), daemon=True).start()
+
+
+def _cy_pc_koeder(a: dict) -> dict:
+    """Köder starten/stoppen (ports: Liste) und neue Treffer abholen."""
+    want = sorted({int(p) for p in (a.get("ports") or []) if str(p).isdigit() and 1 <= int(p) <= 65535}) if a.get("an") else []
+    fehler = []
+    for p in list(_cy_koeder["server"]):
+        if p not in want:
+            s = _cy_koeder["server"].pop(p)
+            try:
+                s.close()
+            except OSError:
+                pass
+    for p in want:
+        if p in _cy_koeder["server"]:
+            continue
+        try:
+            s = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+            s.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+            s.bind(("0.0.0.0", p))
+            s.listen(8)
+            _cy_koeder["server"][p] = s
+            threading.Thread(target=_cy_koeder_loop, args=(s, p), daemon=True).start()
+        except OSError as exc:
+            fehler.append(f"Port {p}: {exc.strerror or exc}")
+    tr, _cy_koeder["treffer"] = _cy_koeder["treffer"], []
+    return {"laeuft": sorted(_cy_koeder["server"]), "treffer": tr, "fehler": fehler}
+
+
+def _cy_pc_fritz(a: dict) -> dict:
+    """FRITZ!Box (TR-064): Internetzugang eines Geräts sperren/freigeben. Nur die eigene Box, mit Svens Zugang."""
+    import urllib.request as _ur  # noqa: PLC0415
+    host = str(a.get("host") or "fritz.box")
+    if not _re.fullmatch(r"[A-Za-z0-9.-]{3,80}", host):
+        return {"fehler": "Ungültige FRITZ!Box-Adresse"}
+    ip = str(a.get("ip") or "")
+    try:
+        if not _ipaddress.ip_address(ip).is_private:
+            return {"fehler": "Nur Geräte im Heimnetz"}
+    except ValueError:
+        return {"fehler": "Ungültige IP"}
+    sperren = "1" if a.get("sperren") else "0"
+    body = ('<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+            '<s:Body><u:DisallowWANAccessByIP xmlns:u="urn:dslforum-org:service:X_AVM-DE_HostFilter:1">'
+            f'<NewIPv4Address>{ip}</NewIPv4Address><NewDisallow>{sperren}</NewDisallow></u:DisallowWANAccessByIP></s:Body></s:Envelope>').encode()
+    url = f"http://{host}:49000/upnp/control/x_hostfilter"
+    pm = _ur.HTTPPasswordMgrWithDefaultRealm()
+    pm.add_password(None, url, str(a.get("user") or ""), str(a.get("pass") or ""))
+    op = _ur.build_opener(_ur.HTTPDigestAuthHandler(pm))
+    rq = _ur.Request(url, data=body, headers={"Content-Type": 'text/xml; charset="utf-8"',
+                                               "SoapAction": "urn:dslforum-org:service:X_AVM-DE_HostFilter:1#DisallowWANAccessByIP"})
+    try:
+        with op.open(rq, timeout=10) as r:
+            r.read()
+        return {"ok": True}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"FRITZ!Box: {str(exc)[:160]} (Benutzer/Passwort richtig? TR-064 „Zugriff für Anwendungen“ an?)"}
+
+
+def _cy_pc_winupdate(a: dict) -> dict:
+    if os.name != "nt":
+        return {"fehler": "Nur unter Windows"}
+    ps = ("$s=New-Object -ComObject Microsoft.Update.Session;$r=$s.CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0');"
+          "$r.Updates|%{ [pscustomobject]@{t=$_.Title;s=[string]$_.MsrcSeverity;kb=($_.KBArticleIDs -join ',')} }|ConvertTo-Json -Compress")
+    try:
+        r = _subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, timeout=170,
+                            creationflags=0x08000000)
+        txt = r.stdout.decode("utf-8", "replace").strip()
+        lst = _json.loads(txt) if txt else []
+        lst = lst if isinstance(lst, list) else [lst]
+        return {"updates": [{"titel": x.get("t", ""), "schwere": x.get("s", ""), "kb": x.get("kb", "")} for x in lst][:40]}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"Windows Update: {str(exc)[:160]}"}
+
+
+_cy2_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict):  # noqa: F811 - Cyber-Protokoll Netz: Radar, Signale, Köder, FRITZ!Box, Windows Update
+    if action == "cy_netscan":
+        return _cy_pc_netscan(args)
+    if action == "cy_signale":
+        return _cy_pc_signale(args)
+    if action == "cy_koeder":
+        return _cy_pc_koeder(args)
+    if action == "cy_fritz":
+        return _cy_pc_fritz(args)
+    if action == "cy_winupdate":
+        return _cy_pc_winupdate(args)
+    if action == "cy_winupdate_start" and os.name == "nt":
+        _subprocess.Popen(["cmd", "/c", "start", "", "ms-settings:windowsupdate-action"], creationflags=0x08000000)
+        return {"ok": True}
+    return _cy2_prev_pc_do(action, args)
+
+
+# ---------- Server: Netz-Radar ----------
+def cy_netz() -> dict:
+    return _kv_get("cyber_netz", {}) or {}
+
+
+def _cy_netz_key(d: dict) -> str:
+    return (d.get("mac") or "").upper() or "ip:" + d.get("ip", "")
+
+
+async def cy_radar_scan(dev: str = "", melden: bool = True) -> dict:
+    try:
+        r = await _esp_pc_only(dev, "cy_netscan", {}, 160)
+    except ValueError as exc:
+        raise RuntimeError(str(exc) + " Für das Netz-Radar muss am PC das Jarvis-HUD offen sein.") from None
+    n = cy_netz()
+    geraete = n.get("geraete") or {}
+    erstes = not geraete
+    neu = []
+    now = time.time()
+    for g in r.get("geraete") or []:
+        k = _cy_netz_key(g)
+        alt = geraete.get(k) or {"erst": now, "vertraut": erstes or bool(g.get("router") or g.get("ich")), "eigener_name": ""}
+        if k not in geraete and not alt["vertraut"]:
+            neu.append(g)
+        alt.update({kk: g.get(kk) for kk in ("ip", "mac", "name", "hersteller", "ports", "router", "ich")}, zuletzt=now)
+        alt["art"] = _cy_art({**g, "name": alt.get("eigener_name") or g.get("name")})
+        geraete[k] = alt
+    _kv_set("cyber_netz", {"geraete": geraete, "t": now, "netze": r.get("netze"), "gateway": r.get("gateway"), "ms": r.get("ms"),
+                           "online": [_cy_netz_key(g) for g in r.get("geraete") or []]})
+    if neu and melden and not erstes:
+        txt = ", ".join(f"{g.get('name') or g['ip']} ({g.get('hersteller') or 'unbekannt'})" for g in neu[:5])
+        push_app(f"Netz-Radar: {len(neu)} fremde(s) Gerät(e) im Heimnetz: {txt}", "Jarvis Netz-Radar", "warn", kind="cyber",
+                 actions=[{"l": "Ansehen", "ask": "Öffne das Netz-Radar"}, {"l": "Sperren", "ask": f"Sperre das Gerät {neu[0]['ip']}"}])
+    if erstes:
+        _cy_learn(f"Jarvis kennt Svens Heimnetz {', '.join(r.get('netze') or [])} mit {len(r.get('geraete') or [])} Geräten "
+                  f"(Router {r.get('gateway') or '?'}). Alle beim ersten Netz-Radar gefundenen Geräte gelten als vertraut.", "cyber:netz")
+    return {"geraete": len(r.get("geraete") or []), "neu": neu, "ms": r.get("ms"), "erstes": erstes}
+
+
+def cy_radar_liste() -> list[dict]:
+    n = cy_netz()
+    on = set(n.get("online") or [])
+    hits = {x["ip"] for x in cy_koeder_treffer()[-50:]}
+    out = []
+    for k, g in (n.get("geraete") or {}).items():
+        out.append({**g, "id": k, "online": k in on, "fremd": not g.get("vertraut"), "koeder": g.get("ip") in hits,
+                    "anzeige": g.get("eigener_name") or g.get("name") or g.get("hersteller") or g.get("ip"),
+                    "dienste": [_CY_PORT_NAMEN.get(p, str(p)) for p in g.get("ports") or []]})
+    return sorted(out, key=lambda g: (not g.get("router"), not g["fremd"], not g["online"], tuple(int(p) for p in str(g.get("ip") or "0.0.0.0").split(".") if p.isdigit())))
+
+
+def cy_radar_say() -> str:
+    lst = cy_radar_liste()
+    if not lst:
+        return "Das Netz-Radar hat noch nicht gesucht. Sag „Scanne mein Netz“ (am PC muss Jarvis offen sein)."
+    on = [g for g in lst if g["online"]]
+    fremd = [g for g in on if g["fremd"]]
+    t = cy_netz().get("t") or 0
+    txt = f"Im Heimnetz sind {len(on)} Geräte online (Suche {_cy_when(t)})."
+    if fremd:
+        txt += " Fremd: " + ", ".join(f"{g['anzeige']} ({g['ip']})" for g in fremd[:6]) + "."
+    else:
+        txt += " Keine fremden Geräte."
+    return txt
+
+
+def cy_radar_find(q: str) -> dict | None:
+    q = str(q or "").strip().lower()
+    lst = cy_radar_liste()
+    for g in lst:
+        if q in (g["id"].lower(), str(g.get("ip")), str(g.get("mac") or "").lower()):
+            return g
+    for g in lst:
+        if q and q in str(g["anzeige"]).lower():
+            return g
+    return None
+
+
+def cy_radar_set(k: str, **kw) -> dict:
+    n = cy_netz()
+    g = (n.get("geraete") or {}).get(k)
+    if not g:
+        raise ValueError("Gerät unbekannt")
+    if "vertraut" in kw:
+        g["vertraut"] = bool(kw["vertraut"])
+    if "name" in kw:
+        g["eigener_name"] = str(kw["name"] or "")[:40]
+    if kw.get("vergessen"):
+        n["geraete"].pop(k, None)
+    _kv_set("cyber_netz", n)
+    return g
+
+
+async def _cy_ha_internet_switch(g: dict) -> str:
+    """HA-Fritz-Integration: Schalter „… Internet Access“ zum Gerät (über device_tracker mit gleicher MAC/IP)."""
+    if not _ha_ready():
+        return ""
+    sts = await ha_states(force=True)
+    mac, ip = str(g.get("mac") or "").lower(), str(g.get("ip") or "")
+    tr = next((s for s in sts if s["entity_id"].startswith("device_tracker.") and (
+        (mac and str((s.get("attributes") or {}).get("mac") or "").lower() == mac) or (ip and (s.get("attributes") or {}).get("ip") == ip))), None)
+    if not tr:
+        return ""
+    try:
+        reg = await ha_ws({"type": "config/entity_registry/list"})
+    except Exception:  # noqa: BLE001
+        return ""
+    dev = next((e.get("device_id") for e in reg or [] if e.get("entity_id") == tr["entity_id"]), None)
+    if not dev:
+        return ""
+    sw = next((e["entity_id"] for e in reg if e.get("device_id") == dev and e["entity_id"].startswith("switch.")
+               and "internet" in (str(e.get("unique_id") or "") + e["entity_id"]).lower()), "")
+    return sw
+
+
+async def cy_sperren(dev: str, q: str, sperren: bool = True) -> dict:
+    g = cy_radar_find(q)
+    if not g:
+        raise ValueError(f"Gerät „{q}“ kenne ich im Netz-Radar nicht.")
+    if g.get("router") or g.get("ich"):
+        raise ValueError("Den Router und den eigenen PC sperre ich nicht.")
+    sw = await _cy_ha_internet_switch(g)
+    wie = ""
+    if sw:
+        await ha_req("POST", f"services/switch/{'turn_off' if sperren else 'turn_on'}", {"entity_id": sw})
+        wie = f"über Home Assistant ({sw})"
+    else:
+        s = _secrets_load()
+        if not s.get("cy_fritz_pass"):
+            raise ValueError("Zum Sperren brauche ich die FRITZ!Box: in HA die FRITZ!Box-Integration (Schalter „Internetzugang“) "
+                             "oder im Netz-Radar → Einstellungen den FRITZ!Box-Benutzer eintragen.")
+        r = await _esp_pc_only(dev, "cy_fritz", {"host": s.get("cy_fritz_host") or "fritz.box", "user": s.get("cy_fritz_user") or "",
+                                                 "pass": s["cy_fritz_pass"], "ip": g["ip"], "sperren": sperren}, 30)
+        wie = "über die FRITZ!Box"
+        if r.get("fehler"):
+            raise ValueError(r["fehler"])
+    n = cy_netz()
+    if g["id"] in (n.get("geraete") or {}):
+        n["geraete"][g["id"]]["gesperrt"] = sperren
+        _kv_set("cyber_netz", n)
+    event(f"Netz-Radar: {g['anzeige']} ({g['ip']}) {'gesperrt' if sperren else 'freigegeben'} {wie}")
+    wer = g["anzeige"] if g["anzeige"] == g["ip"] else f"{g['anzeige']} ({g['ip']})"
+    return {"meldung": f"{wer} hat {'keinen' if sperren else 'wieder'} Internetzugang ({wie})."}
+
+
+# ---------- Server: Decoy ----------
+CY_KOEDER_PORTS_STD = [2323, 2222, 8081]
+
+
+def cy_koeder_conf() -> dict:
+    c = _kv_get("cyber_koeder_conf", {}) or {}
+    return {"an": bool(c.get("an")), "ports": [int(p) for p in (c.get("ports") or CY_KOEDER_PORTS_STD)][:6]}
+
+
+def cy_koeder_treffer() -> list[dict]:
+    return _kv_get("cyber_koeder", []) or []
+
+
+def cy_koeder_neu(tr: list[dict], von: str) -> int:
+    if not tr:
+        return 0
+    alle = cy_koeder_treffer()
+    n = 0
+    for x in tr:
+        if not isinstance(x, dict):
+            continue
+        x = {"t": float(x.get("t") or time.time()), "ip": str(x.get("ip") or "")[:45], "port": int(x.get("port") or 0),
+             "art": str(x.get("art") or "")[:10], "daten": str(x.get("daten") or "")[:300], "von": von}
+        alle.append(x)
+        n += 1
+        if x["ip"] in ("127.0.0.1", "::1"):
+            continue
+        g = cy_radar_find(x["ip"])
+        wer = f"{g['anzeige']} ({x['ip']})" if g else x["ip"]
+        push_app(f"Köder angefasst: {wer} hat den falschen {x['art']}-Dienst (Port {x['port']}) aufgerufen.", "Jarvis Decoy", "alarm",
+                 kind="cyber", actions=[{"l": "Gerät sperren", "ask": f"Sperre das Gerät {x['ip']}"}, {"l": "Ansehen", "ask": "Öffne das Netz-Radar"}])
+        _cy_ld_log(f"Köder angefasst von {wer}", "warn")
+    _kv_set("cyber_koeder", alle[-300:])
+    return n
+
+
+async def cy_koeder_sync(dev: str = "") -> dict:
+    c = cy_koeder_conf()
+    r = await _esp_pc_only(dev, "cy_koeder", {"an": c["an"], "ports": c["ports"]}, 20)
+    cy_koeder_neu(r.get("treffer") or [], (_devices.get(_pc_target(dev)) or {}).get("name") or "PC")
+    _kv_set("cyber_koeder_lauf", {"t": time.time(), "laeuft": r.get("laeuft") or [], "fehler": r.get("fehler") or []})
+    return r
+
+
+def cy_koeder_say() -> str:
+    c, tr = cy_koeder_conf(), [x for x in cy_koeder_treffer() if x["ip"] not in ("127.0.0.1", "::1")]
+    l = _kv_get("cyber_koeder_lauf", {}) or {}
+    if not c["an"]:
+        txt = "Das Decoy-Netz ist aus."
+    else:
+        txt = f"Das Decoy-Netz läuft am PC auf den Ports {', '.join(map(str, l.get('laeuft') or c['ports']))}."
+    if tr:
+        x = tr[-1]
+        txt += f" {len(tr)} Zugriff(e) bisher, zuletzt {_cy_when(x['t'])} von {x['ip']} (Port {x['port']})."
+    else:
+        txt += " Bisher hat niemand einen Köder angefasst."
+    return txt
+
+
+# ---------- Server: Signal-Scanner ----------
+async def cy_signale(dev: str = "", bluetooth: bool = True) -> dict:
+    try:
+        r = await _esp_pc_only(dev, "cy_signale", {"bluetooth": bluetooth, "sekunden": 6}, 120)
+    except ValueError as exc:
+        raise RuntimeError(str(exc) + " Für den Signal-Scanner muss am PC (oder am Jarvis-Knoten) Jarvis laufen.") from None
+    bek = set((_kv_get("cyber_signale_bekannt", {}) or {}).get("wlan") or [])
+    for w in r.get("wlan") or []:
+        w["bekannt"] = w.get("ssid") in bek
+        w["offen"] = bool(w.get("auth")) and _re.search(r"open|offen|none|keine", str(w["auth"]), _re.I) is not None
+    r["t"] = time.time()
+    _kv_set("cyber_signale", r)
+    tr = [b for b in r.get("bluetooth") or [] if b.get("tracker")]
+    if tr:
+        alt = _kv_get("cyber_tracker", {}) or {}
+        for b in tr:
+            a = alt.setdefault(b["adresse"], {"erst": time.time(), "art": b["tracker"], "mal": 0})
+            a["mal"] += 1
+            a["zuletzt"] = time.time()
+        _kv_set("cyber_tracker", alt)
+    return r
+
+
+def cy_signale_say(r: dict | None = None) -> str:
+    r = r or _kv_get("cyber_signale", {}) or {}
+    if not r:
+        return "Der Signal-Scanner hat noch nicht gesucht. Sag „Scanne die Signale“."
+    w, b = r.get("wlan") or [], r.get("bluetooth") or []
+    ssids = sorted({x["ssid"] or "(versteckt)" for x in w})
+    txt = f"In der Nähe: {len(ssids)} WLAN-Netze" + (f" ({', '.join(ssids[:6])})" if ssids else "") + f" und {len(b)} Bluetooth-Geräte."
+    offen = sorted({x["ssid"] for x in w if x.get("offen") and x.get("ssid")})
+    if offen:
+        txt += f" Offene WLANs ohne Passwort: {', '.join(offen[:4])}."
+    tr = [x for x in b if x.get("tracker")]
+    if tr:
+        txt += f" Achtung: {len(tr)} Tracker in der Nähe ({', '.join(sorted({x['tracker'] for x in tr}))})."
+        lang = [k for k, v in (_kv_get("cyber_tracker", {}) or {}).items() if v.get("mal", 0) >= 3 and time.time() - v.get("erst", 0) > 3600]
+        if lang:
+            txt += " Einer davon ist schon länger in deiner Nähe. Prüfe Taschen, Jacke und Auto."
+    if r.get("fehler"):
+        txt += " (" + "; ".join(r["fehler"])[:160] + ")"
+    return txt
+
+
+# ---------- Server: Bedrohungs-Feed ----------
+CY_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+_CY_KEV_PASST = {"microsoft": ("windows", "edge", "office", "exchange", "defender"), "home assistant": ("",), "espressif": ("",),
+                 "avm": ("",), "google": ("android", "chrome", "chromium"), "apple": ("ios", "ipados", "macos"),
+                 "synology": ("",), "tp-link": ("",), "samsung": ("mobile", "android"), "raspberry": ("",), "ubiquiti": ("",)}
+
+
+async def _cy_kev() -> list[dict]:
+    """CISA-Liste der aktiv ausgenutzten Lücken (einmal am Tag), passend zu Svens Geräten."""
+    c = _kv_get("cyber_kev", {}) or {}
+    if time.time() - c.get("t", 0) > 20 * 3600:
+        try:
+            async with httpx.AsyncClient(timeout=40.0, follow_redirects=True) as cl:
+                r = await cl.get(CY_KEV_URL, headers={"User-Agent": "Jarvis"})
+            r.raise_for_status()
+            vulns = r.json().get("vulnerabilities") or []
+            grenze = (_dt.date.today() - _dt.timedelta(days=45)).isoformat()
+            c = {"t": time.time(), "liste": [{k: v.get(k) for k in ("cveID", "vendorProject", "product", "vulnerabilityName", "dateAdded",
+                                                                     "requiredAction", "shortDescription")} for v in vulns if str(v.get("dateAdded") or "") >= grenze]}
+            _kv_set("cyber_kev", c)
+        except Exception as exc:  # noqa: BLE001
+            c["fehler"] = str(exc)[:200]
+    hersteller = " ".join(str(g.get("hersteller") or "").lower() for g in (cy_netz().get("geraete") or {}).values())
+    out = []
+    for v in c.get("liste") or []:
+        ven, prod = str(v.get("vendorProject") or "").lower(), str(v.get("product") or "").lower()
+        for key, prods in _CY_KEV_PASST.items():
+            if key in ven and any(p in prod for p in prods) and (key in ("microsoft", "home assistant", "google", "avm") or key in hersteller
+                                                                 or (key == "espressif" and "esp" in hersteller)):
+                out.append(v)
+                break
+    return out
+
+
+async def cy_bedrohungen(dev: str = "", windows: bool = True) -> dict:
+    """Alle Funde mit Aktion zum Beheben."""
+    funde, fehler = [], []
+    if _ha_ready():
+        try:
+            for s in await ha_states(force=True):
+                if s["entity_id"].startswith("update.") and s.get("state") == "on":
+                    at = s.get("attributes") or {}
+                    funde.append({"id": s["entity_id"], "quelle": "Home Assistant", "titel": at.get("title") or _ha_name(s),
+                                  "info": f"{at.get('installed_version') or '?'} → {at.get('latest_version') or '?'}",
+                                  "link": at.get("release_url") or "", "schwere": "mittel",
+                                  "aktion": {"l": "Update installieren", "tool": "cyber_beheben", "args": {"id": s["entity_id"]}}})
+        except Exception as exc:  # noqa: BLE001
+            fehler.append(f"Home Assistant: {exc}")
+    try:
+        for x in _esp_list():
+            p = _esp_public(x)
+            if p.get("update"):
+                funde.append({"id": "esp:" + x["id"], "quelle": "ESP-Geräte", "titel": x["name"], "info": f"{x.get('version') or '?'} → {p.get('neueste')}",
+                              "schwere": "mittel", "aktion": {"l": "Firmware updaten", "tool": "cyber_beheben", "args": {"id": "esp:" + x["id"]}}})
+    except Exception as exc:  # noqa: BLE001
+        fehler.append(f"ESP: {exc}")
+    if windows and _pc_target(dev):
+        try:
+            r = await _esp_pc_only(dev, "cy_winupdate", {}, 180)
+            for u in r.get("updates") or []:
+                kritisch = str(u.get("schwere") or "").lower() in ("critical", "important") or "sicherheit" in u["titel"].lower() or "security" in u["titel"].lower()
+                funde.append({"id": "win:" + (u.get("kb") or u["titel"][:30]), "quelle": "Windows", "titel": u["titel"], "info": u.get("schwere") or "",
+                              "schwere": "hoch" if kritisch else "niedrig",
+                              "aktion": {"l": "Windows Update starten", "tool": "cyber_beheben", "args": {"id": "win:start"}}})
+        except ValueError as exc:
+            fehler.append(f"Windows: {exc}")
+    try:
+        for v in await _cy_kev():
+            funde.append({"id": "kev:" + str(v.get("cveID")), "quelle": "Aktiv ausgenutzte Lücke (CISA)", "titel": f"{v.get('vendorProject')} {v.get('product')}: {v.get('vulnerabilityName')}",
+                          "info": f"{v.get('cveID')} · seit {v.get('dateAdded')} · {v.get('requiredAction') or ''}"[:300], "schwere": "hoch",
+                          "link": f"https://nvd.nist.gov/vuln/detail/{v.get('cveID')}",
+                          "aktion": {"l": "Prüfen lassen", "ask": f"Bin ich von {v.get('cveID')} ({v.get('vendorProject')} {v.get('product')}) betroffen und wie behebe ich das?"}})
+    except Exception as exc:  # noqa: BLE001
+        fehler.append(f"Lücken-Liste: {exc}")
+    for g in cy_radar_liste():
+        if g["online"] and 23 in (g.get("ports") or []):
+            funde.append({"id": "telnet:" + g["ip"], "quelle": "Netz-Radar", "titel": f"{g['anzeige']}: Telnet offen", "info": g["ip"], "schwere": "hoch",
+                          "aktion": {"l": "Was tun?", "ask": f"Wie schalte ich Telnet auf {g['anzeige']} ({g['ip']}) ab?"}})
+    rang = {"hoch": 0, "mittel": 1, "niedrig": 2}
+    funde.sort(key=lambda f: rang.get(f["schwere"], 3))
+    alt = {f["id"] for f in (_kv_get("cyber_feed", {}) or {}).get("funde") or []}
+    neu = [f for f in funde if f["id"] not in alt]
+    _kv_set("cyber_feed", {"t": time.time(), "funde": funde, "fehler": fehler})
+    return {"funde": funde, "neu": neu, "fehler": fehler}
+
+
+def cy_feed_say(r: dict | None = None) -> str:
+    r = r or _kv_get("cyber_feed", {}) or {}
+    f = r.get("funde")
+    if f is None:
+        return "Der Bedrohungs-Feed hat noch nicht geprüft. Sag „Prüfe auf Sicherheitslücken“."
+    if not f:
+        return "Keine offenen Sicherheits-Updates oder bekannten Lücken bei deinen Geräten."
+    hoch = [x for x in f if x["schwere"] == "hoch"]
+    txt = f"{len(f)} Punkt(e) im Bedrohungs-Feed" + (f", davon {len(hoch)} wichtig" if hoch else "") + ": "
+    txt += "; ".join(f"{x['quelle']}: {x['titel']}" for x in f[:5]) + "."
+    return txt + " Sag „Behebe alle Updates“ oder öffne den Feed für einzelne Punkte."
+
+
+async def cy_beheben(dev: str, fid: str) -> dict:
+    if fid.startswith("update."):
+        await ha_req("POST", "services/update/install", {"entity_id": fid}, timeout=30)
+        return {"meldung": f"Home Assistant installiert das Update ({fid})."}
+    if fid.startswith("esp:"):
+        x = next((y for y in _esp_list() if y["id"] == fid[4:]), None)
+        if not x:
+            raise ValueError("Gerät nicht mehr da")
+        r = await tool_run("geraet_update", {"name": x["name"]}, {"dev": dev, "person": _person_of(dev), "origin": "cyber", "cy_key": True}, confirmed=True)
+        if r.get("fehler"):
+            raise ValueError(r["fehler"])
+        return {"meldung": str(r.get("meldung") or f"Update für {x['name']} läuft.")}
+    if fid.startswith("win:"):
+        await _esp_pc_only(dev, "cy_winupdate_start", {}, 20)
+        return {"meldung": "Windows Update ist am PC geöffnet und sucht/installiert."}
+    if fid == "alle":
+        f = (_kv_get("cyber_feed", {}) or {}).get("funde") or []
+        msgs = []
+        for x in f:
+            if x["id"].startswith(("update.", "esp:")):
+                try:
+                    msgs.append((await cy_beheben(dev, x["id"]))["meldung"])
+                except Exception as exc:  # noqa: BLE001
+                    msgs.append(f"{x['titel']}: {exc}")
+        if any(x["id"].startswith("win:") for x in f):
+            try:
+                msgs.append((await cy_beheben(dev, "win:start"))["meldung"])
+            except Exception as exc:  # noqa: BLE001
+                msgs.append(f"Windows: {exc}")
+        return {"meldung": " ".join(msgs) or "Nichts automatisch zu beheben."}
+    raise ValueError("Diesen Punkt kann ich nicht automatisch beheben. Frag mich, dann erkläre ich die Schritte.")
+
+
+# ---------- Server: Datenleck-Check ----------
+async def cy_leck_mail(mail: str) -> dict:
+    mail = mail.strip().lower()
+    if not _re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", mail):
+        raise ValueError("Keine gültige E-Mail-Adresse")
+    key = str(_secrets_load().get("cy_hibp_key") or "")
+    async with httpx.AsyncClient(timeout=20.0) as cl:
+        if key:
+            r = await cl.get(f"https://haveibeenpwned.com/api/v3/breachedaccount/{_urlquote(mail)}", params={"truncateResponse": "false"},
+                             headers={"hibp-api-key": key, "User-Agent": "Jarvis"})
+            if r.status_code == 404:
+                return {"mail": mail, "lecks": [], "quelle": "Have I Been Pwned"}
+            r.raise_for_status()
+            return {"mail": mail, "quelle": "Have I Been Pwned",
+                    "lecks": [{"name": b.get("Title") or b.get("Name"), "domain": b.get("Domain"), "datum": b.get("BreachDate"),
+                               "daten": b.get("DataClasses") or []} for b in r.json()]}
+        r = await cl.get(f"https://api.xposedornot.com/v1/check-email/{_urlquote(mail)}", headers={"User-Agent": "Jarvis"})
+        if r.status_code == 404:
+            return {"mail": mail, "lecks": [], "quelle": "XposedOrNot"}
+        r.raise_for_status()
+        j = r.json()
+        names = (j.get("breaches") or [[]])[0] if isinstance(j.get("breaches"), list) else []
+        return {"mail": mail, "quelle": "XposedOrNot", "lecks": [{"name": n, "domain": "", "datum": "", "daten": []} for n in names]}
+
+
+async def cy_leck_passwort(pw: str) -> int:
+    """Have I Been Pwned Passwords (k-Anonymität): nur die ersten 5 Zeichen des SHA-1 gehen raus."""
+    if not pw:
+        raise ValueError("Kein Passwort")
+    h = _hashlib.sha1(pw.encode("utf-8")).hexdigest().upper()  # noqa: S324 - so verlangt es die API
+    async with httpx.AsyncClient(timeout=15.0) as cl:
+        r = await cl.get(f"https://api.pwnedpasswords.com/range/{h[:5]}", headers={"Add-Padding": "true", "User-Agent": "Jarvis"})
+    r.raise_for_status()
+    for ln in r.text.splitlines():
+        if ln.split(":")[0].strip() == h[5:]:
+            return int(ln.split(":")[1].strip() or 0)
+    return 0
+
+
+def _cy_leck_mails() -> list[str]:
+    out = []
+    try:
+        for a in _mail_accounts_all():
+            for m in _mail_addrs(a):
+                if m and m.lower() not in out:
+                    out.append(m.lower())
+    except Exception:  # noqa: BLE001
+        pass
+    for m in (_kv_get("cyber_leck_extra", []) or []):
+        if m not in out:
+            out.append(m)
+    return out[:15]
+
+
+async def cy_leck_alle(melden: bool = True) -> dict:
+    alt = _kv_get("cyber_lecks", {}) or {}
+    erg, neu, fehler = {}, [], []
+    for m in _cy_leck_mails():
+        try:
+            r = await cy_leck_mail(m)
+        except Exception as exc:  # noqa: BLE001
+            fehler.append(f"{m}: {str(exc)[:120]}")
+            continue
+        erg[m] = r
+        vorher = {x["name"] for x in ((alt.get("mails") or {}).get(m) or {}).get("lecks") or []}
+        neu += [(m, x) for x in r["lecks"] if x["name"] not in vorher and alt.get("t")]
+        await asyncio.sleep(1.6)  # Grenze der Dienste
+    _kv_set("cyber_lecks", {"t": time.time(), "mails": erg, "fehler": fehler})
+    if neu and melden:
+        push_app("Datenleck: " + ", ".join(f"{m} in {x['name']}" for m, x in neu[:4]) + ". Ändere dort dein Passwort.", "Jarvis Datenleck",
+                 "warn", kind="cyber", actions=[{"l": "Hilf mir", "ask": "Hilf mir beim Passwort-Wechsel nach dem Datenleck"}])
+    for m, r in erg.items():
+        if r["lecks"]:
+            _cy_learn(f"Die E-Mail-Adresse {m} steht in {len(r['lecks'])} bekannten Datenlecks: {', '.join(x['name'] for x in r['lecks'][:10])}.",
+                      f"cyber:leck:{m}")
+    return {"mails": erg, "neu": neu, "fehler": fehler}
+
+
+def cy_leck_say(r: dict | None = None) -> str:
+    r = r or _kv_get("cyber_lecks", {}) or {}
+    if not r.get("mails") and not r.get("fehler"):
+        return "Der Datenleck-Check lief noch nicht. Sag „Prüfe meine E-Mails auf Datenlecks“." if not _cy_leck_mails() else \
+            "Der Datenleck-Check lief noch nicht. Sag „Prüfe auf Datenlecks“."
+    teile = []
+    for m, x in (r.get("mails") or {}).items():
+        teile.append(f"{m}: " + (f"{len(x['lecks'])} Lecks ({', '.join(y['name'] for y in x['lecks'][:5])})" if x["lecks"] else "sauber"))
+    return "Datenleck-Check: " + "; ".join(teile) + ("." if teile else "") + (" Fehler: " + "; ".join(r["fehler"]) if r.get("fehler") else "")
+
+
+async def cy_leck_hilfe(dev: str) -> dict:
+    """Passwort-Wechsel als Aufgaben anlegen: je Leck eine Aufgabe mit Domain."""
+    r = _kv_get("cyber_lecks", {}) or {}
+    todo = []
+    for m, x in (r.get("mails") or {}).items():
+        for l in x["lecks"][:15]:
+            todo.append(f"Passwort ändern bei {l['name']}" + (f" ({l['domain']})" if l.get("domain") else "") + f" für {m}")
+    if not todo:
+        return {"meldung": "Keine Lecks gefunden, da ist nichts zu ändern."}
+    n = 0
+    for t in todo:
+        try:
+            note_add("task", t)
+            n += 1
+        except Exception:  # noqa: BLE001
+            break
+    tipps = ("Tipps: für jede Seite ein eigenes Passwort (Passwort-Manager), Zwei-Faktor-Anmeldung einschalten, "
+             "zuerst E-Mail-Konto und Bank, dann den Rest.")
+    return {"meldung": (f"Ich habe {n} Aufgaben zum Passwort-Wechsel angelegt. " if n else "Zu ändern: " + "; ".join(todo[:8]) + ". ") + tipps}
+
+
+# ---------- Endpunkte ----------
+@app.get("/j/cyber/netz")
+async def cyber_netz_get():
+    s = _secrets_load()
+    return JSONResponse({"radar": cy_radar_liste(), "netz": {k: cy_netz().get(k) for k in ("t", "netze", "gateway", "ms")},
+                         "koeder": {**cy_koeder_conf(), "lauf": _kv_get("cyber_koeder_lauf", {}) or {}, "treffer": cy_koeder_treffer()[-40:][::-1]},
+                         "signale": _kv_get("cyber_signale", {}) or {}, "feed": _kv_get("cyber_feed", {}) or {},
+                         "lecks": _kv_get("cyber_lecks", {}) or {}, "leck_mails": _cy_leck_mails(), "pc": bool(_pc_target("")),
+                         "fritz": {"host": s.get("cy_fritz_host") or "", "user": s.get("cy_fritz_user") or "", "pass": bool(s.get("cy_fritz_pass"))},
+                         "hibp": bool(s.get("cy_hibp_key")), "auto": _kv_get("cyber_netz_auto", True)},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/cyber/netz")
+async def cyber_netz_post(request: Request):
+    dev = _device_id(request)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    a = str(d.get("aktion") or "")
+    ctx = {"dev": dev, "person": _person_of(dev), "origin": "fenster"}
+    try:
+        if a == "scan":
+            r = await cy_radar_scan(dev)
+            r = {"meldung": f"{r['geraete']} Geräte gefunden" + (f", {len(r['neu'])} fremd" if r["neu"] else "") + "."}
+        elif a == "vertraut":
+            cy_radar_set(str(d.get("id")), vertraut=bool(d.get("an", True)))
+            r = {"meldung": "Gespeichert."}
+        elif a == "name":
+            cy_radar_set(str(d.get("id")), name=str(d.get("name") or ""))
+            r = {"meldung": "Name gespeichert."}
+        elif a == "vergessen":
+            cy_radar_set(str(d.get("id")), vergessen=True)
+            r = {"meldung": "Vergessen."}
+        elif a in ("sperren", "freigeben"):
+            r = await tool_run("cyber_sperren", {"geraet": str(d.get("id")), "sperren": "ja" if a == "sperren" else "nein"}, ctx, confirmed=True)
+        elif a == "koeder":
+            _kv_set("cyber_koeder_conf", {"an": bool(d.get("an")), "ports": [int(p) for p in (d.get("ports") or CY_KOEDER_PORTS_STD) if str(p).isdigit()][:6]})
+            r = await cy_koeder_sync(dev)
+            r = {"meldung": ("Köder laufen auf " + ", ".join(map(str, r.get("laeuft") or [])) if r.get("laeuft") else "Köder aus.")
+                 + (" " + "; ".join(r["fehler"]) if r.get("fehler") else "")}
+        elif a == "signale":
+            r = {"meldung": cy_signale_say(await cy_signale(dev))}
+        elif a == "wlan_bekannt":
+            b = _kv_get("cyber_signale_bekannt", {}) or {}
+            w = set(b.get("wlan") or [])
+            (w.add if d.get("an", True) else w.discard)(str(d.get("ssid") or ""))
+            _kv_set("cyber_signale_bekannt", {"wlan": sorted(x for x in w if x)})
+            r = {"meldung": "Gespeichert."}
+        elif a == "feed":
+            r = await cy_bedrohungen(dev)
+            r = {"meldung": cy_feed_say(r)}
+        elif a == "beheben":
+            r = await tool_run("cyber_beheben", {"id": str(d.get("id"))}, ctx, confirmed=True)
+        elif a == "leck":
+            r = {"meldung": cy_leck_say(await cy_leck_alle(melden=False))}
+        elif a == "leck_mail":
+            m = str(d.get("mail") or "").strip().lower()
+            ex = _kv_get("cyber_leck_extra", []) or []
+            if d.get("weg"):
+                ex = [x for x in ex if x != m]
+            elif m and m not in ex:
+                await cy_leck_mail(m)  # prüft auch das Format
+                ex.append(m)
+            _kv_set("cyber_leck_extra", ex[:10])
+            r = {"meldung": "Gespeichert."}
+        elif a == "leck_pw":
+            n = await cy_leck_passwort(str(d.get("pw") or ""))
+            r = {"meldung": f"Achtung: Dieses Passwort steht {n:,} mal in Datenlecks. Nicht mehr benutzen!".replace(",", ".") if n
+                 else "Dieses Passwort taucht in keinem bekannten Datenleck auf.", "anzahl": n}
+        elif a == "leck_hilfe":
+            r = await cy_leck_hilfe(dev)
+        elif a == "auto":
+            _kv_set("cyber_netz_auto", bool(d.get("an")))
+            r = {"meldung": "Gespeichert."}
+        else:
+            r = {"fehler": "Unbekannte Aktion"}
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        r = {"fehler": str(exc)[:300]}
+    return JSONResponse({k: v for k, v in r.items() if not str(k).startswith("_")})
+
+
+# ---------- Werkzeuge ----------
+@_tool("cyber_radar", "Netz-Radar: alle Geräte im Heimnetz (online, fremd, Dienste). scannen=ja sucht neu (PC nötig)",
+       {"scannen": ("text", False, "ja|nein")}, "lesen", group=_CYG)
+async def _t_cy_radar(a, ctx):
+    if str(a.get("scannen") or "").lower() in ("ja", "true", "1"):
+        await cy_radar_scan((ctx or {}).get("dev", ""))
+    return {"antwort": cy_radar_say(), "geraete": [{k: g.get(k) for k in ("anzeige", "ip", "hersteller", "online", "fremd", "dienste")} for g in cy_radar_liste()[:40]]}
+
+
+@_tool("cyber_sperren", "Gerät im Heimnetz vom Internet sperren oder freigeben (FRITZ!Box über HA oder TR-064). geraet: IP, MAC oder Name",
+       {"geraet": ("text", True, ""), "sperren": ("text", False, "ja|nein")}, "kritisch", group=_CYG)
+async def _t_cy_sperren(a, ctx):
+    return await cy_sperren((ctx or {}).get("dev", ""), str(a["geraet"]), str(a.get("sperren") or "ja").lower() not in ("nein", "false", "0"))
+
+
+TOOLS["cyber_sperren"]["ask"] = lambda a: f"{a.get('geraet')} {'vom Internet sperren' if str(a.get('sperren') or 'ja').lower() != 'nein' else 'wieder freigeben'}"
+
+
+@_tool("cyber_vertrauen", "Netz-Radar: Gerät als vertraut markieren (nicht mehr fremd) oder umbenennen", {"geraet": ("text", True, ""),
+       "name": ("text", False, "")}, "normal", group=_CYG)
+async def _t_cy_vertrauen(a, ctx):
+    g = cy_radar_find(str(a["geraet"]))
+    if not g:
+        return {"fehler": "Gerät unbekannt"}
+    cy_radar_set(g["id"], vertraut=True, **({"name": a["name"]} if a.get("name") else {}))
+    return {"meldung": f"{a.get('name') or g['anzeige']} gilt jetzt als vertraut."}
+
+
+@_tool("cyber_koeder", "Decoy-Netz (Köder-Dienste am PC): aktion an|aus|status", {"aktion": ("text", True, "an|aus|status")}, "normal", group=_CYG)
+async def _t_cy_koeder(a, ctx):
+    w = str(a.get("aktion") or "status").lower()
+    if w in ("an", "aus"):
+        c = cy_koeder_conf()
+        _kv_set("cyber_koeder_conf", {"an": w == "an", "ports": c["ports"]})
+        try:
+            await cy_koeder_sync((ctx or {}).get("dev", ""))
+        except ValueError as exc:
+            return {"meldung": f"Gespeichert. Die Köder starten, sobald am PC Jarvis offen ist ({exc})."}
+    return {"meldung": cy_koeder_say()}
+
+
+@_tool("cyber_signale", "Signal-Scanner: WLAN-Netze und Bluetooth-Geräte in der Nähe, fremde Tracker (AirTag …). scannen=ja sucht neu",
+       {"scannen": ("text", False, "ja|nein")}, "lesen", group=_CYG)
+async def _t_cy_signale(a, ctx):
+    if str(a.get("scannen") or "ja").lower() not in ("nein", "false", "0"):
+        return {"antwort": cy_signale_say(await cy_signale((ctx or {}).get("dev", "")))}
+    return {"antwort": cy_signale_say()}
+
+
+@_tool("cyber_bedrohungen", "Bedrohungs-Feed: Sicherheits-Updates und bekannte Lücken bei HA, ESP, Windows, Router. pruefen=ja prüft neu",
+       {"pruefen": ("text", False, "ja|nein")}, "lesen", group=_CYG)
+async def _t_cy_feed(a, ctx):
+    if str(a.get("pruefen") or "ja").lower() not in ("nein", "false", "0"):
+        r = await cy_bedrohungen((ctx or {}).get("dev", ""))
+    else:
+        r = _kv_get("cyber_feed", {}) or {}
+    return {"antwort": cy_feed_say(r), "punkte": [{k: f.get(k) for k in ("id", "quelle", "titel", "info", "schwere")} for f in (r.get("funde") or [])[:20]]}
+
+
+@_tool("cyber_beheben", "Punkt aus dem Bedrohungs-Feed beheben: id (update.… = HA-Update, esp:… = Firmware, win:start = Windows Update, alle)",
+       {"id": ("text", True, "")}, "normal", group=_CYG)
+async def _t_cy_beheben(a, ctx):
+    return await cy_beheben((ctx or {}).get("dev", ""), str(a["id"]))
+
+
+@_tool("cyber_datenleck", "Datenleck-Check: E-Mail-Adressen in bekannten Lecks? aktion pruefen|status|hilfe (Aufgaben zum Passwort-Wechsel)",
+       {"aktion": ("text", False, "pruefen|status|hilfe")}, "lesen", group=_CYG)
+async def _t_cy_leck(a, ctx):
+    w = str(a.get("aktion") or "pruefen").lower()
+    if w.startswith("hilf"):
+        return await cy_leck_hilfe((ctx or {}).get("dev", ""))
+    if w.startswith("pr"):
+        return {"antwort": cy_leck_say(await cy_leck_alle(melden=False))}
+    return {"antwort": cy_leck_say()}
+
+
+@app.post("/j/cyber/koeder/treffer")
+async def cyber_koeder_treffer_post(request: Request):
+    """Der PC meldet Köder-Treffer auch ohne offenes Fenster (Hintergrund am PC)."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    n = cy_koeder_neu(list(d.get("treffer") or [])[:50], (_devices.get(_device_id(request)) or {}).get("name") or "PC")
+    return JSONResponse({"ok": True, "neu": n, **cy_koeder_conf()})
+
+
+TOOL_BEREICHE.insert(next((i for i, b in enumerate(TOOL_BEREICHE) if b[0] == "cyber"), len(TOOL_BEREICHE)), ("cyber_netz", "Netz & Bedrohungen", ("cyber_radar", "cyber_sperren", "cyber_vertrauen", "cyber_koeder", "cyber_signale",
+                      "cyber_bedrohungen", "cyber_beheben", "cyber_datenleck"),
+                      ("netz", "radar", "fremd", "wlan", "bluetooth", "tracker", "airtag", "köder", "koeder", "decoy", "honeypot", "lücke", "luecke",
+                       "sicherheit", "update", "cve", "leck", "datenleck", "pwned", "passwort", "sperr"),
+                      "Netz-Radar, Gerät sperren, Decoy-Köder, WLAN/Bluetooth-Scanner, Bedrohungs-Feed mit Beheben, Datenleck-Check"))
+_TB_NAME["cyber_netz"] = "Netz & Bedrohungen"
+
+
+# ---------- Sprache ----------
+_CY2_RADAR = _re.compile(r"\b(netz[\s-]*radar|netzwerk[\s-]*radar)\b|\b(scann?\w*|durchsuch\w*|prüf\w*)\b.*\b(mein\w*\s+)?(heim)?netz(werk)?\b|"
+                         r"\b(welche|wie\s*viele)\s+geräte\s+(sind\s+)?(im|in meinem)\s+(heim)?(netz|wlan)\b|\bfremde\s+geräte\b", _re.I)
+_CY2_SPERR = _re.compile(r"\b(sperr\w*|blockier\w*|gib\w*\s+frei|freigeb\w*|entsperr\w*)\b.*\bgerät\w*\s+(.+?)[\s.!]*$|\bsperre?\s+(\d+\.\d+\.\d+\.\d+)", _re.I)
+_CY2_KOEDER = _re.compile(r"\b(decoy|köder|koeder|honeypot|lockgerät)\w*", _re.I)
+_CY2_SIG = _re.compile(r"\b(signal[\s-]*scanner|signale)\b|\b(scann?\w*|such\w*|zeig\w*)\b.*\b(wlans?|bluetooth|funk)\b.*\b(nähe|umgebung)\b|\b(tracker|airtag)\w*\b.*\b(nähe|bei mir|dabei)\b", _re.I)
+_CY2_FEED = _re.compile(r"\bbedrohungs?[\s-]*feed\b|\b(sicherheitslücken?|schwachstellen?|sicherheits[\s-]*updates?)\b", _re.I)
+_CY2_FIX = _re.compile(r"\b(behebe?|installier\w*)\b.*\b(alle\s+)?(updates?|lücken|bedrohungen|punkte)\b", _re.I)
+_CY2_LECK = _re.compile(r"\b(daten[\s-]*leck\w*|datenlecks?|gehackt|gepwnt|pwned|leak\w*)\b", _re.I)
+_CY2_OPEN = _re.compile(r"\b(öffne|zeig\w*)\b.*\b(netz[\s-]*radar|bedrohungs[\s-]*feed|signal[\s-]*scanner|decoy|datenleck[\s-]*check)\b", _re.I)
+
+
+async def cy2_nl(text: str, dev: str):
+    t = text.strip()
+    m = _CY2_OPEN.search(t)
+    if m:
+        w = m.group(2).lower()
+        tab = "netz" if "radar" in w else "feed" if "feed" in w else "signale" if "signal" in w else "decoy" if "decoy" in w else "leck"
+        return {"say": "Ich öffne es.", "cyber": {"tab": tab}}
+    m = _CY2_SPERR.search(t)
+    if m and (cy_radar_liste()):
+        ziel = (m.group(2) or m.group(3) or "").strip(" „“\"")
+        frei = bool(_re.search(r"frei|entsperr", m.group(1) or "", _re.I))
+        return {"tool": ("cyber_sperren", {"geraet": ziel, "sperren": "nein" if frei else "ja"})}
+    if _CY2_FIX.search(t) and (_kv_get("cyber_feed", {}) or {}).get("funde"):
+        return {"tool": ("cyber_beheben", {"id": "alle"})}
+    if _CY2_RADAR.search(t):
+        if _re.search(r"\b(scann?|such|durchsuch|prüf)", t, _re.I) or not cy_radar_liste():
+            await cy_radar_scan(dev)
+        return cy_radar_say()
+    if _CY2_KOEDER.search(t):
+        if _re.search(r"\b(an|ein|start\w*|aktivier\w*|leg\w*\s+aus)\b", t, _re.I) and not _re.search(r"\bwer\b|\bzugriff", t, _re.I):
+            return {"tool": ("cyber_koeder", {"aktion": "an"})}
+        if _re.search(r"\b(aus|stopp\w*|beend\w*|deaktivier\w*)\b", t, _re.I):
+            return {"tool": ("cyber_koeder", {"aktion": "aus"})}
+        return cy_koeder_say()
+    if _CY2_SIG.search(t):
+        return cy_signale_say(await cy_signale(dev))
+    if _CY2_FEED.search(t):
+        if _re.search(r"\b(prüf\w*|such\w*|gibt es|habe ich|hab ich|check)", t, _re.I) or not (_kv_get("cyber_feed", {}) or {}).get("t"):
+            return cy_feed_say(await cy_bedrohungen(dev))
+        return cy_feed_say()
+    if _CY2_LECK.search(t):
+        if _re.search(r"\b(hilf|passwort[\s-]*wechsel|ändern)", t, _re.I):
+            return {"tool": ("cyber_datenleck", {"aktion": "hilfe"})}
+        return cy_leck_say(await cy_leck_alle(melden=False)) if _re.search(r"\b(prüf\w*|check\w*|such\w*|bin ich|ist meine|sind meine)", t, _re.I) else cy_leck_say()
+    return None
+
+
+_cy2_prev_nl = cy_nl
+
+
+async def cy_nl(text: str, dev: str):  # noqa: F811 - Teil 2 hängt sich an die Sprachbefehle von Teil 1
+    r = await _cy2_prev_nl(text, dev)
+    if r:
+        return r
+    try:
+        return await cy2_nl(text, dev)
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        return str(exc)[:300] or "Das ging gerade nicht."
+
+
+_cy2_prev_term = cy_term
+
+
+async def cy_term(cmd: str, dev: str) -> list[str]:  # noqa: F811 - Terminal: Netz-Befehle
+    low = cmd.strip().lower()
+    if low in ("hilfe", "help", "?", "befehle"):
+        return _CY_TERM_HILFE + ["  radar [scan]       Netz-Radar", "  sperren <ip>       Gerät vom Internet sperren",
+                                 "  koeder an|aus      Decoy-Netz", "  signale            WLAN/Bluetooth in der Nähe",
+                                 "  feed               Bedrohungs-Feed", "  leck               Datenleck-Check"]
+    if low.startswith("radar"):
+        if "scan" in low:
+            await cy_radar_scan(dev)
+        return [f"{'[FREMD] ' if g['fremd'] else '        '}{g['ip']:<16}{str(g.get('mac') or ''):<19}{g['anzeige'][:28]:<29}"
+                f"{'online' if g['online'] else 'offline':<8}{', '.join(g['dienste'][:4])}" for g in cy_radar_liste()] or [cy_radar_say()]
+    m = _re.match(r"^sperren\s+(\S+)$", low)
+    if m:
+        r = await tool_run("cyber_sperren", {"geraet": m.group(1)}, _cy_ctx(dev))
+        return [r.get("meldung") or r.get("fehler") or "?"]
+    m = _re.match(r"^koeder\s+(an|aus)$", low)
+    if m:
+        return [(await tool_run("cyber_koeder", {"aktion": m.group(1)}, _cy_ctx(dev))).get("meldung", "")]
+    if low in ("signale", "signal"):
+        return [cy_signale_say(await cy_signale(dev))]
+    if low == "feed":
+        r = await cy_bedrohungen(dev)
+        return [f"[{f['schwere'].upper():<7}] {f['quelle']}: {f['titel']} ({f['info']})" for f in r["funde"]] or ["Keine Bedrohungen gefunden."]
+    if low in ("leck", "datenleck"):
+        return [cy_leck_say(await cy_leck_alle(melden=False))]
+    return await _cy2_prev_term(cmd, dev)
+
+
+# ---------- Hintergrund: Radar (wenn PC da, alle 30 Min), Köder abgleichen, Feed täglich, Lecks wöchentlich ----------
+@app.on_event("startup")
+async def _cy2_start() -> None:
+    if IS_PC:
+        return
+
+    async def loop():
+        await asyncio.sleep(60)
+        k = 0
+        while True:
+            k += 1
+            try:
+                if _pc_target(""):
+                    if cy_koeder_conf()["an"] or (_kv_get("cyber_koeder_lauf", {}) or {}).get("laeuft"):
+                        await cy_koeder_sync("")
+                    if _kv_get("cyber_netz_auto", True) and time.time() - (cy_netz().get("t") or 0) > 1800:
+                        await cy_radar_scan("")
+                f = _kv_get("cyber_feed", {}) or {}
+                if time.time() - (f.get("t") or 0) > 24 * 3600:
+                    r = await cy_bedrohungen("", windows=bool(_pc_target("")))
+                    hoch = [x for x in r["neu"] if x["schwere"] in ("hoch", "mittel")]
+                    if hoch and f.get("t"):
+                        push_app(f"Bedrohungs-Feed: {len(hoch)} neue Punkte, z. B. {hoch[0]['titel']}.", "Jarvis Sicherheit", "warn", kind="cyber",
+                                 actions=[{"l": "Alles beheben", "ask": "Behebe alle Updates"}, {"l": "Zeigen", "ask": "Öffne den Bedrohungs-Feed"}])
+                lk = _kv_get("cyber_lecks", {}) or {}
+                if _cy_leck_mails() and time.time() - (lk.get("t") or 0) > 7 * 24 * 3600:
+                    await cy_leck_alle()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Cyber Netz] {exc}", flush=True)
+            await asyncio.sleep(60)
     asyncio.create_task(loop())
 
 

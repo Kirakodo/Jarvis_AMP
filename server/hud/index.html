@@ -23907,9 +23907,15 @@ const CYB = (() => {
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
   const when = t => t ? new Date(t * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–";
   const hm = t => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  const TABS = [["lage", "Lage"], ["lockdown", "Lockdown"], ["ghost", "Ghost"], ["schluessel", "Schlüssel"], ["deadman", "Dead-Man"]];
+  const TABS = [["lage", "Lage"], ["lockdown", "Lockdown"], ["ghost", "Ghost"], ["schluessel", "Schlüssel"], ["deadman", "Dead-Man"],
+    ["netz", "Netz-Radar"], ["decoy", "Decoy"], ["signale", "Signale"], ["feed", "Feed"], ["leck", "Datenleck"]];
+  const NETZ = ["netz", "decoy", "signale", "feed", "leck"];
+  const getN = async () => { try { return await (await fetch("/j/cyber/netz", { cache: "no-store" })).json(); } catch { return null; } };
+  const postN = async b => { try { return await (await jpost("/j/cyber/netz", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const load = async () => { [S.d, S.n] = await Promise.all([get(), NETZ.includes(S.tab) || !S.n ? getN() : Promise.resolve(S.n)]); };
   const ALIAS = { lage: "lage", status: "lage", lockdown: "lockdown", alarm: "lockdown", wache: "lockdown", ghost: "ghost", geister: "ghost",
-    schluessel: "schluessel", schlüssel: "schluessel", code: "schluessel", deadman: "deadman", "dead-man": "deadman" };
+    schluessel: "schluessel", schlüssel: "schluessel", code: "schluessel", deadman: "deadman", "dead-man": "deadman",
+    netz: "netz", radar: "netz", decoy: "decoy", koeder: "decoy", köder: "decoy", signale: "signale", signal: "signale", feed: "feed", bedrohungen: "feed", leck: "leck", datenleck: "leck" };
   function ensure() {
     if ($("#cy-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "cy-bg"; bg.hidden = true; bg.dataset.act = "cy-close";
@@ -23928,7 +23934,7 @@ const CYB = (() => {
     openDrawer(false);
     if (tab) S.tab = ALIAS[String(tab).toLowerCase()] || S.tab;
     $("#cy-body").innerHTML = '<span class="hint">Lade…</span>';
-    S.d = await get(); show();
+    await load(); show();
     S.tm = setInterval(async () => { if ($("#cy-dlg").hidden || document.hidden || S.busy) return; if (["lage", "lockdown", "deadman"].includes(S.tab) && !document.activeElement?.closest?.("#cy-dlg input, #cy-dlg textarea")) { S.d = await get(); show(); } }, 6000);
   }
   function head() {
@@ -23944,7 +23950,9 @@ const CYB = (() => {
     $("#cy-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="cy-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("")
       + '<button data-act="cy-term" role="tab">Terminal ›</button>';
     const B = $("#cy-body");
-    ({ lage: renderLage, lockdown: renderLockdown, ghost: renderGhost, schluessel: renderKey, deadman: renderDms }[S.tab] || renderLage)(B);
+    if (NETZ.includes(S.tab) && !S.n) { B.innerHTML = '<div class="am-card"><div class="bad">Netz-Daten nicht erreichbar.</div></div>'; return; }
+    ({ lage: renderLage, lockdown: renderLockdown, ghost: renderGhost, schluessel: renderKey, deadman: renderDms,
+       netz: renderNetz, decoy: renderDecoy, signale: renderSig, feed: renderFeed, leck: renderLeck }[S.tab] || renderLage)(B);
   }
   const sw = (k, label, hint) => { const c = (S.d || {}).conf || {}; return `<div class="row cy-row"><label>${E(label)}${hint ? `<small class="hint">${E(hint)}</small>` : ""}</label><input type="checkbox" class="switch" data-cyf="${k}" ${c[k] ? "checked" : ""}></div>`; };
   const tx = (k, label, ph, typ = "text") => { const c = (S.d || {}).conf || {}; const im = { email: "email", tel: "tel" }[typ]; if (im) typ = "text"; return `<div class="am-row"><span style="min-width:150px">${E(label)}</span><input type="${typ}"${im ? ` inputmode="${im}"` : ""} data-cyf="${k}" value="${E(c[k] ?? "")}" placeholder="${E(ph || "")}" autocomplete="off" style="flex:1;min-width:160px"></div>`; };
@@ -24042,6 +24050,121 @@ const CYB = (() => {
         <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-save">Speichern</button><button class="small-btn" data-act="cy-dmstest">Test-Nachricht senden</button></div></div>`;
   }
 
+  /* ---------- Netz-Radar ---------- */
+  const hsh = s => { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x; };
+  const noPc = () => S.n.pc ? "" : '<div class="hint bad" style="margin-bottom:8px">Am PC ist Jarvis gerade nicht offen. Suchen geht nur über einen PC oder Jarvis-Knoten im Heimnetz.</div>';
+  function radarSvg(lst) {
+    const on = lst.filter(g => g.online || g.router);
+    const dots = on.map(g => {
+      const a = (hsh(g.id) % 360) * Math.PI / 180, r = g.router ? 0 : g.fremd ? 78 + hsh(g.ip) % 12 : 34 + hsh(g.ip) % 40;
+      const x = 100 + Math.cos(a) * r, y = 100 + Math.sin(a) * r, c = g.router ? "var(--accent)" : g.fremd ? "var(--warn)" : "var(--ok, #5fd38d)";
+      return `<g class="cy-rd${g.fremd ? " fremd" : ""}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${g.router ? 6 : 4.5}" fill="${c}"><title>${E(g.anzeige)} · ${E(g.ip)}</title></circle>
+        <text x="${(x + 7).toFixed(1)}" y="${(y + 3).toFixed(1)}">${E(String(g.anzeige).slice(0, 14))}</text></g>`;
+    }).join("");
+    return `<svg viewBox="0 0 200 200" class="cy-radar" role="img" aria-label="Netz-Radar">
+      <circle cx="100" cy="100" r="95" /><circle cx="100" cy="100" r="64" /><circle cx="100" cy="100" r="32" />
+      <line x1="5" y1="100" x2="195" y2="100" /><line x1="100" y1="5" x2="100" y2="195" />
+      <path class="cy-sweep" d="M100 100 L100 5 A95 95 0 0 1 182 52 Z" />${dots}</svg>`;
+  }
+  function renderNetz(B) {
+    const n = S.n, lst = n.radar || [], on = lst.filter(g => g.online), fremd = on.filter(g => g.fremd);
+    const row = g => `<div class="cy-dev ${g.fremd ? "fremd" : ""} ${g.online ? "" : "off"}">
+        <span class="cy-dot ${g.fremd ? "bad" : g.online ? "ok" : ""}"></span>
+        <span class="cy-dv-n"><b>${E(g.anzeige)}</b><small class="hint">${E(g.ip || "")}${g.mac ? " · " + E(g.mac) : ""}${g.hersteller ? " · " + E(g.hersteller) : ""}${g.art ? " · " + E(g.art) : ""}${g.dienste.length ? " · " + E(g.dienste.join(", ")) : ""}${g.koeder ? ' · <span class="bad">Köder angefasst</span>' : ""}${g.gesperrt ? ' · <span class="bad">gesperrt</span>' : ""}</small></span>
+        <span class="am-btns">${g.router || g.ich ? "" : g.fremd ? `<button class="small-btn" data-act="cy-nv" data-id="${E(g.id)}">Vertraut</button>` : `<button class="small-btn" data-act="cy-nv" data-id="${E(g.id)}" data-an="0">Fremd</button>`}
+          <button class="small-btn" data-act="cy-nname" data-id="${E(g.id)}">Name</button>
+          ${g.router || g.ich ? "" : `<button class="small-btn ${g.gesperrt ? "go" : "cy-red"}" data-act="cy-nsp" data-id="${E(g.id)}" data-an="${g.gesperrt ? 0 : 1}">${g.gesperrt ? "Freigeben" : "Sperren"}</button>`}
+          ${g.online ? "" : `<button class="small-btn" data-act="cy-nweg" data-id="${E(g.id)}">Vergessen</button>`}</span></div>`;
+    B.innerHTML = `${noPc()}<div class="cy-radar-wrap"><div class="am-card cy-radar-card">${radarSvg(lst)}</div>
+        <div class="am-card"><h4>Heimnetz</h4><div class="am-grid"><div>Online<b>${on.length}</b></div><div>Fremd<b class="${fremd.length ? "bad" : "ok"}">${fremd.length}</b></div>
+          <div>Bekannt<b>${lst.length}</b></div><div>Gesucht<b style="font-size:13px">${when(n.netz.t)}</b></div></div>
+          <div class="hint" style="margin-top:6px">${E((n.netz.netze || []).join(", "))}${n.netz.gateway ? " · Router " + E(n.netz.gateway) : ""}</div>
+          <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-nscan">Jetzt scannen</button></div>
+          <div class="row cy-row"><label>Alle 30 Minuten selbst suchen<small class="hint">Push bei neuen fremden Geräten</small></label><input type="checkbox" class="switch" data-act="cy-nauto" ${n.auto ? "checked" : ""}></div></div></div>
+      <div class="am-card"><h4>Geräte</h4>${lst.length ? `<div class="cy-list">${lst.map(row).join("")}</div>` : '<div class="hint">Noch keine Suche. Beim ersten Scan gelten alle Geräte als vertraut, danach ist jedes neue Gerät erst einmal fremd.</div>'}</div>
+      <div class="am-card"><h4>Sperren über die FRITZ!Box</h4><div class="hint">Am einfachsten: FRITZ!Box-Integration in Home Assistant (Schalter „Internetzugang“). Sonst hier einen FRITZ!Box-Benutzer eintragen.</div>
+        <div class="am-row"><input type="text" id="cy-fh" placeholder="fritz.box" value="${E(n.fritz.host)}" style="width:140px"><input type="text" id="cy-fu" placeholder="Benutzer" value="${E(n.fritz.user)}" autocomplete="off" style="width:140px">
+          <input type="password" id="cy-fp" placeholder="${n.fritz.pass ? "•••••• (gespeichert)" : "Passwort"}" autocomplete="new-password" style="width:160px"><button class="small-btn go" data-act="cy-nfritz">Speichern</button></div></div>
+      <div class="hint">Per Sprache: „Scanne mein Netz“, „Welche Geräte sind im Netz?“, „Sperre das Gerät 192.168.178.40“, „Gib das Gerät Handy frei“.</div>`;
+  }
+  /* ---------- Decoy ---------- */
+  function renderDecoy(B) {
+    const k = S.n.koeder, tr = k.treffer || [];
+    B.innerHTML = `${noPc()}<div class="am-card ${tr.length ? "alarm" : ""}"><h4>Decoy-Netz</h4><div class="hint">Jarvis stellt am PC falsche Dienste auf (Telnet, SSH, Web). Kein echtes Gerät nutzt sie. Fasst jemand sie an, ist das fast immer ein Eindringling oder Schadsoftware: Push sofort, Gerät mit einem Tipp sperren.</div>
+        <div class="row cy-row"><label>Köder aktiv<small class="hint">${k.lauf && (k.lauf.laeuft || []).length ? "läuft auf " + E(k.lauf.laeuft.join(", ")) : "läuft nicht"}</small></label><input type="checkbox" class="switch" id="cy-kan" ${k.an ? "checked" : ""}></div>
+        <div class="am-row"><span style="min-width:150px">Ports</span><input type="text" id="cy-kports" value="${E((k.ports || []).join(", "))}" style="flex:1;min-width:140px"></div>
+        ${(k.lauf && (k.lauf.fehler || []).length) ? `<div class="bad">${E(k.lauf.fehler.join("; "))}</div>` : ""}
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-ksave">Speichern</button></div></div>
+      <div class="am-card"><h4>Zugriffe</h4>${tr.length ? `<div class="cy-tl">${tr.map(x => `<div class="${x.ip === "127.0.0.1" ? "" : "bad"}"><span>${when(x.t)}</span>${E(x.ip)} → ${E(x.art)} :${E(x.port)}${x.daten ? " · " + E(x.daten.slice(0, 80)) : ""}
+        ${x.ip !== "127.0.0.1" ? ` <button class="small-btn cy-red" data-act="cy-nsp" data-id="${E(x.ip)}" data-an="1">Sperren</button>` : ""}</div>`).join("")}</div>` : '<div class="hint">Niemand hat einen Köder angefasst.</div>'}</div>
+      <div class="hint">Per Sprache: „Köder an“, „Köder aus“, „Hat jemand die Köder angefasst?“. Eingetippte Passwörter speichert Jarvis nur gekürzt.</div>`;
+  }
+  /* ---------- Signale ---------- */
+  function renderSig(B) {
+    const s = S.n.signale || {}, w = s.wlan || [], b = s.bluetooth || [];
+    const bar = v => `<span class="cy-bar"><i style="width:${Math.max(4, Math.min(100, v || 0))}%"></i></span>`;
+    const rssi = r => r == null ? 0 : Math.max(0, Math.min(100, (r + 100) * 1.6));
+    B.innerHTML = `${noPc()}<div class="am-card"><h4>Signal-Scanner</h4><div class="hint">WLAN-Netze und Bluetooth-Geräte in der Nähe des PCs bzw. Knotens. Warnt vor offenen WLANs und Trackern (AirTag, SmartTag, Tile), die dir folgen.</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-sscan">Jetzt scannen</button><span class="hint">zuletzt ${when(s.t)}</span></div>
+        ${(s.fehler || []).length ? `<div class="hint bad">${E(s.fehler.join("; "))}</div>` : ""}</div>
+      ${b.some(x => x.tracker) ? `<div class="am-card alarm"><h4>Tracker in der Nähe</h4>${b.filter(x => x.tracker).map(x => `<div>${E(x.tracker)} · ${E(x.adresse)} · ${E(x.rssi)} dBm</div>`).join("")}</div>` : ""}
+      <div class="am-card"><h4>WLAN (${w.length})</h4>${w.length ? `<div class="cy-list">${w.map(x => `<div class="cy-sig"><span><b>${E(x.ssid || "(versteckt)")}</b><small class="hint">${E(x.bssid)}${x.kanal ? " · Kanal " + E(x.kanal) : ""} · ${E(x.auth || "?")}${x.offen ? ' · <span class="bad">offen</span>' : ""}</small></span>${bar(x.signal)}
+          ${x.ssid ? `<button class="small-btn" data-act="cy-wbek" data-ssid="${E(x.ssid)}" data-an="${x.bekannt ? 0 : 1}">${x.bekannt ? "bekannt ✓" : "Bekannt"}</button>` : ""}</div>`).join("")}</div>` : '<div class="hint">Noch nichts gefunden.</div>'}</div>
+      <div class="am-card"><h4>Bluetooth (${b.length})</h4>${b.length ? `<div class="cy-list">${b.map(x => `<div class="cy-sig"><span><b class="${x.tracker ? "bad" : ""}">${E(x.name || x.tracker || "unbenannt")}</b><small class="hint">${E(x.adresse)} · ${E(x.rssi)} dBm</small></span>${bar(rssi(x.rssi))}</div>`).join("")}</div>` : '<div class="hint">Noch nichts gefunden.</div>'}</div>
+      <div class="hint">Per Sprache: „Scanne die Signale“, „Ist ein Tracker in meiner Nähe?“.</div>`;
+  }
+  /* ---------- Bedrohungs-Feed ---------- */
+  function renderFeed(B) {
+    const f = S.n.feed || {}, l = f.funde || [];
+    const cls = { hoch: "bad", mittel: "mid", niedrig: "" };
+    B.innerHTML = `<div class="am-card"><h4>Bedrohungs-Feed</h4><div class="hint">Jeden Tag: offene Updates in Home Assistant, ESP-Firmware, Windows Updates und aktiv ausgenutzte Lücken (CISA-Liste) passend zu deinen Geräten.</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-fcheck">Jetzt prüfen</button>${l.some(x => /^(update\.|esp:|win:)/.test(x.id)) ? '<button class="small-btn" data-act="cy-ffix" data-id="alle">Alles beheben</button>' : ""}<span class="hint">zuletzt ${when(f.t)}</span></div>
+        ${(f.fehler || []).length ? `<div class="hint bad">${E(f.fehler.join("; "))}</div>` : ""}</div>
+      <div class="am-card"><h4>Punkte (${l.length})</h4>${l.length ? `<div class="cy-list">${l.map(x => `<div class="cy-dev"><span class="cy-dot ${cls[x.schwere] || ""}"></span><span class="cy-dv-n"><b>${E(x.titel)}</b><small class="hint">${E(x.quelle)} · ${E(x.info)}${x.link ? ` · <a href="${E(x.link)}" target="_blank" rel="noopener">Details</a>` : ""}</small></span>
+          <span class="am-btns">${x.aktion ? (x.aktion.tool ? `<button class="small-btn go" data-act="cy-ffix" data-id="${E(x.aktion.args.id)}">${E(x.aktion.l)}</button>` : `<button class="small-btn" data-act="cy-fask" data-q="${E(x.aktion.ask)}">${E(x.aktion.l)}</button>`) : ""}</span></div>`).join("")}</div>` : `<div class="${f.t ? "ok" : "hint"}">${f.t ? "Nichts offen. Alles aktuell." : "Noch nicht geprüft."}</div>`}</div>
+      <div class="hint">Per Sprache: „Prüfe auf Sicherheitslücken“, „Behebe alle Updates“.</div>`;
+  }
+  /* ---------- Datenleck ---------- */
+  function renderLeck(B) {
+    const n = S.n, lk = n.lecks || {}, m = lk.mails || {};
+    B.innerHTML = `<div class="am-card"><h4>Datenleck-Check</h4><div class="hint">Prüft deine E-Mail-Adressen (aus den Mail-Konten und eigene) gegen bekannte Datenlecks, einmal pro Woche. ${n.hibp ? "Quelle: Have I Been Pwned (eigener Schlüssel)." : "Quelle: XposedOrNot (kostenlos). Mit Have-I-Been-Pwned-Schlüssel genauer."}</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-lcheck">Jetzt prüfen</button>${Object.values(m).some(x => x.lecks.length) ? '<button class="small-btn" data-act="cy-lhilfe">Aufgaben zum Passwort-Wechsel</button>' : ""}<span class="hint">zuletzt ${when(lk.t)}</span></div>
+        ${(lk.fehler || []).length ? `<div class="hint bad">${E(lk.fehler.join("; "))}</div>` : ""}</div>
+      <div class="am-card"><h4>Adressen</h4>${n.leck_mails.length ? `<div class="cy-list">${n.leck_mails.map(a => { const x = m[a]; return `<div class="cy-dev"><span class="cy-dot ${x ? (x.lecks.length ? "bad" : "ok") : ""}"></span><span class="cy-dv-n"><b>${E(a)}</b><small class="hint">${x ? (x.lecks.length ? E(x.lecks.length + " Lecks: " + x.lecks.slice(0, 8).map(y => y.name + (y.datum ? " (" + y.datum + ")" : "")).join(", ")) : "sauber") : "noch nicht geprüft"}</small></span>
+          <span class="am-btns"><button class="small-btn" data-act="cy-lweg" data-m="${E(a)}">Entfernen</button></span></div>`; }).join("")}</div>` : '<div class="hint">Keine Adressen. Richte ein Mail-Konto ein oder trage unten eine ein.</div>'}
+        <div class="am-row" style="margin-top:8px"><input type="text" inputmode="email" id="cy-lm" placeholder="weitere@adresse.de" autocomplete="off" style="flex:1;min-width:160px"><button class="small-btn go" data-act="cy-ladd">Hinzufügen</button></div></div>
+      <div class="am-card"><h4>Passwort prüfen</h4><div class="hint">Nur die ersten 5 Zeichen eines Fingerabdrucks gehen raus, das Passwort selbst nie.</div>
+        <div class="am-row"><input type="password" id="cy-lpw" placeholder="Passwort" autocomplete="off" style="flex:1;min-width:160px"><button class="small-btn go" data-act="cy-lpw">Prüfen</button></div>
+        <div class="am-row"><span style="min-width:150px">HIBP-Schlüssel</span><input type="password" id="cy-hk" placeholder="${n.hibp ? "•••••• (gespeichert)" : "optional"}" autocomplete="off" style="flex:1;min-width:160px"><button class="small-btn" data-act="cy-hk">Speichern</button></div></div>
+      <div class="hint">Per Sprache: „Prüfe meine E-Mails auf Datenlecks“, „Bin ich gehackt worden?“, „Hilf mir beim Passwort-Wechsel“.</div>`;
+  }
+  const NETA = new Set(["cy-nscan", "cy-nauto", "cy-nv", "cy-nname", "cy-nweg", "cy-nsp", "cy-nfritz", "cy-ksave", "cy-sscan", "cy-wbek",
+    "cy-fcheck", "cy-ffix", "cy-fask", "cy-lcheck", "cy-lhilfe", "cy-ladd", "cy-lweg", "cy-lpw", "cy-hk"]);
+  async function netAct(a, b) {
+    const after = async (j, ok) => { res(j, ok); S.n = await getN(); show(); };
+    const busy = async (txt, p) => { b.disabled = true; const o = b.textContent; b.textContent = txt; S.busy = true; try { return await p; } finally { S.busy = false; b.disabled = false; b.textContent = o; } };
+    if (a === "cy-nscan") return after(await busy("Suche…", postN({ aktion: "scan" })));
+    if (a === "cy-nauto") return after(await postN({ aktion: "auto", an: b.checked }));
+    if (a === "cy-nv") return after(await postN({ aktion: "vertraut", id: b.dataset.id, an: b.dataset.an !== "0" }));
+    if (a === "cy-nname") { const nm = await jPrompt("Name für das Gerät", "", { ok: "Speichern" }); if (nm == null) return; return after(await postN({ aktion: "name", id: b.dataset.id, name: nm })); }
+    if (a === "cy-nweg") return after(await postN({ aktion: "vergessen", id: b.dataset.id }));
+    if (a === "cy-nsp") { const sp = b.dataset.an === "1"; if (sp && !(await jConfirm("Diesem Gerät den Internetzugang sperren?", { title: "Netz-Radar", ok: "Sperren" }))) return; return after(await busy("…", postN({ aktion: sp ? "sperren" : "freigeben", id: b.dataset.id }))); }
+    if (a === "cy-nfritz") { const body = { cy_fritz_host: $("#cy-fh").value, cy_fritz_user: $("#cy-fu").value }; if ($("#cy-fp").value) body.cy_fritz_pass = $("#cy-fp").value;
+      try { const r = await fetch("/j/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); res(r.ok ? { meldung: "Gespeichert." } : { fehler: "Speichern ging nicht" }); } catch (e) { res({ fehler: e.message }); } S.n = await getN(); return show(); }
+    if (a === "cy-ksave") return after(await busy("…", postN({ aktion: "koeder", an: $("#cy-kan").checked, ports: $("#cy-kports").value.split(/[\s,;]+/).filter(Boolean) })));
+    if (a === "cy-sscan") return after(await busy("Suche…", postN({ aktion: "signale" })));
+    if (a === "cy-wbek") return after(await postN({ aktion: "wlan_bekannt", ssid: b.dataset.ssid, an: b.dataset.an === "1" }));
+    if (a === "cy-fcheck") return after(await busy("Prüfe…", postN({ aktion: "feed" })));
+    if (a === "cy-ffix") { if (b.dataset.id === "alle" && !(await jConfirm("Alle Updates jetzt installieren?", { title: "Bedrohungs-Feed", ok: "Beheben" }))) return; return after(await busy("…", postN({ aktion: "beheben", id: b.dataset.id }))); }
+    if (a === "cy-fask") { open(false); send(b.dataset.q); return; }
+    if (a === "cy-lcheck") return after(await busy("Prüfe…", postN({ aktion: "leck" })));
+    if (a === "cy-lhilfe") return after(await postN({ aktion: "leck_hilfe" }));
+    if (a === "cy-ladd") { const v = $("#cy-lm").value.trim(); if (!v) return; return after(await busy("…", postN({ aktion: "leck_mail", mail: v }))); }
+    if (a === "cy-lweg") return after(await postN({ aktion: "leck_mail", mail: b.dataset.m, weg: true }));
+    if (a === "cy-lpw") { const v = $("#cy-lpw").value; if (!v) return; const j = await busy("…", postN({ aktion: "leck_pw", pw: v })); $("#cy-lpw").value = ""; if (j && !j.fehler) { toast(j.meldung, j.anzahl ? "err" : "ok"); if (j.anzahl) sfx("error"); } else res(j); return; }
+    if (a === "cy-hk") { const v = $("#cy-hk").value.trim(); try { const r = await fetch("/j/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cy_hibp_key: v }) }); res(r.ok ? { meldung: "Gespeichert." } : { fehler: "Speichern ging nicht" }); } catch (e) { res({ fehler: e.message }); } S.n = await getN(); return show(); }
+  }
+
   function collect() {
     const c = {};
     document.querySelectorAll("#cy-dlg [data-cyf]").forEach(el => { c[el.dataset.cyf] = el.type === "checkbox" ? el.checked : el.value; });
@@ -24050,8 +24173,9 @@ const CYB = (() => {
   async function act(a, b) {
     if (a === "cy-close") return open(false);
     if (a === "cy-term") { open(false); return CTERM.open(true); }
-    if (a === "cy-tab") { S.tab = b.dataset.tab; S.d = await get(); return show(); }
-    if (a === "cy-reload") { S.d = await get(); return show(); }
+    if (a === "cy-tab") { S.tab = b.dataset.tab; await load(); return show(); }
+    if (a === "cy-reload") { S.n = null; await load(); return show(); }
+    if (NETA.has(a)) return netAct(a, b);
     if (a === "cy-wache") return wache();
     if (a === "cy-ld") { if (!(await jConfirm("Protokoll Lockdown jetzt auslösen? PCs werden gesperrt, Rollläden gehen zu.", { title: "Lockdown", ok: "Auslösen" }))) return; b.disabled = true; S.busy = true; res(await post({ aktion: "lockdown" })); S.busy = false; S.d = await get(); return show("lockdown"); }
     if (a === "cy-aus") { let pin = ($("#cy-pin") || {}).value || ""; if (S.d.schluessel.aktiv && !pin) { pin = await jPrompt("Stimm-Schlüssel: Code eingeben", "", { ok: "Aufheben", tag: "J.A.R.V.I.S · LOCKDOWN" }); if (!pin) return; } res(await post({ aktion: "aufheben", pin, oeffnen: !!b.dataset.oeffnen })); S.d = await get(); return show(); }
@@ -24072,11 +24196,12 @@ const CYB = (() => {
   /* ---------- Kachel ---------- */
   async function tile() {
     const box = $("#cyt-box"); if (!box) return;
-    const d = await get(); if (!d) { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
-    const ld = d.lockdown || {}, dm = d.dms || {};
+    const [d, n] = await Promise.all([get(), getN()]); if (!d) { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    const ld = d.lockdown || {}, dm = d.dms || {}, on = ((n || {}).radar || []).filter(g => g.online), fr = on.filter(g => g.fremd), fd = (((n || {}).feed || {}).funde || []);
     box.innerHTML = `<div class="site-row"><span class="dot ${ld.an ? "bad" : "ok"}"></span><span>${ld.an ? "LOCKDOWN aktiv" : "Kein Lockdown"}<small>${ld.an ? "seit " + when(ld.t) : "bereit"}</small></span></div>
       <div class="site-row"><span class="dot ${d.ghost.an ? "warn" : ""}"></span><span>Ghost-Modus ${d.ghost.an ? "an" : "aus"}<small>${(d.mithoerer || []).length} hört/sieht mit</small></span></div>
-      <div class="site-row"><span class="dot ${dm.an ? (dm.ausgeloest ? "bad" : "ok") : ""}"></span><span>Dead-Man ${dm.an ? (dm.ausgeloest ? "ausgelöst" : dm.rest_h + " h") : "aus"}<small>${dm.an ? E(dm.name || "") : ""}</small></span></div>`;
+      <div class="site-row"><span class="dot ${dm.an ? (dm.ausgeloest ? "bad" : "ok") : ""}"></span><span>Dead-Man ${dm.an ? (dm.ausgeloest ? "ausgelöst" : dm.rest_h + " h") : "aus"}<small>${dm.an ? E(dm.name || "") : ""}</small></span></div>`
+      + (n ? `<div class="site-row"><span class="dot ${fr.length ? "bad" : on.length ? "ok" : ""}"></span><span>Netz: ${on.length} online${fr.length ? ", " + fr.length + " fremd" : ""}<small>${fd.length ? fd.length + " Punkt(e) im Bedrohungs-Feed" : "Feed sauber"}</small></span></div>` : "");
   }
   function flag(j) { const p = $("#cyt-box"); if (p && vis("cyber") && Date.now() - (flag.t || 0) > 20000) { flag.t = Date.now(); tile(); } }
   return { open, tile, flag, refresh() { if ($("#cy-dlg") && !$("#cy-dlg").hidden) get().then(d => { S.d = d; show(); }); if (vis("cyber")) tile(); }, voice(c) { open(true, c && c.tab); } };
@@ -24187,6 +24312,18 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "cyber", n: "Cyber-Pr
   #cy-dlg .cy-fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
   #cy-dlg .cy-foto { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; text-decoration: none; }
   #cy-dlg .cy-foto img { width: 100%; aspect-ratio: 16/10; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  #cy-dlg .cy-radar-wrap { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 10px; } #cy-dlg .cy-radar-wrap > .am-card { margin: 0; }
+  @media (max-width: 640px) { #cy-dlg .cy-radar-wrap { grid-template-columns: 1fr; } }
+  #cy-dlg .cy-radar { width: 100%; max-width: 300px; display: block; margin: auto; overflow: visible; }
+  #cy-dlg .cy-radar circle:not([fill]), #cy-dlg .cy-radar line { fill: none; stroke: rgba(var(--acc-rgb), .28); stroke-width: .6; }
+  #cy-dlg .cy-radar text { font: 6px var(--mono); fill: var(--muted); } #cy-dlg .cy-rd.fremd text { fill: var(--warn); }
+  #cy-dlg .cy-rd.fremd circle { animation: cyPing 1.4s ease-in-out infinite; } @keyframes cyPing { 50% { opacity: .35; } }
+  #cy-dlg .cy-sweep { fill: rgba(var(--acc-rgb), .16); transform-origin: 100px 100px; animation: cySweep 4s linear infinite; } @keyframes cySweep { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #cy-dlg .cy-sweep, #cy-dlg .cy-rd.fremd circle { animation: none; } }
+  #cy-dlg .cy-dev, #cy-dlg .cy-sig { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #cy-dlg .cy-dev:last-child, #cy-dlg .cy-sig:last-child { border-bottom: none; } #cy-dlg .cy-dev.off { opacity: .55; }
+  #cy-dlg .cy-dv-n, #cy-dlg .cy-sig > span:first-child { display: flex; flex-direction: column; flex: 1; min-width: 160px; overflow-wrap: anywhere; }
+  #cy-dlg .cy-bar { width: 70px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; flex: none; } #cy-dlg .cy-bar i { display: block; height: 100%; background: var(--accent); }
   #cy-dlg .cy-ghostcard b { font: 600 30px var(--display); letter-spacing: .2em; display: block; margin: 4px 0 6px; }
   #cy-dlg .cy-ghostcard.on { border-color: rgba(229, 192, 123, .6); background: repeating-linear-gradient(135deg, rgba(229,192,123,.05) 0 8px, transparent 8px 16px); }
   #cy-dlg input[type=text], #cy-dlg input[type=password], #cy-dlg input[type=email], #cy-dlg input[type=tel], #cy-dlg input[type=number], #cy-dlg textarea { box-sizing: border-box; max-width: 100%; }

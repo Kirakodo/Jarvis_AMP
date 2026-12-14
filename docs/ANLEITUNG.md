@@ -2180,6 +2180,23 @@ Fenster **Cyber-Protokoll** (Menü: Gruppe Cyber-Protokoll, Kachel „Cyber-Prot
   „Mir geht es gut“, „Dead-Man-Switch pausieren für 3 Tage“. Braucht ein Mail-Konto und die SMS-Anbindung.
 - **Hacker-Terminal:** Befehle tippen oder sprechen (`hilfe`, `status`, `lockdown`, `ghost an`, `log` …), alles andere geht an Jarvis.
   Darunter läuft live mit, welche Werkzeuge Jarvis gerade auf allen Geräten benutzt.
+  Netz-Befehle: `radar [scan]`, `sperren <ip>`, `koeder an|aus`, `signale`, `feed`, `leck`.
+
+Netz (Reiter Netz-Radar, Decoy, Signale, Feed, Datenleck). Gesucht wird über einen PC oder Jarvis-Knoten im Heimnetz:
+
+- **Netz-Radar:** „Scanne mein Netz“, „Welche Geräte sind im Netz?“. Findet alle Geräte (ARP, offene Ports, Namen, Hersteller).
+  Beim ersten Scan gilt alles als vertraut, danach ist jedes neue Gerät fremd (rot) und Jarvis schickt einen Push. Sucht alle 30 Minuten selbst.
+- **Sperren:** „Sperre das Gerät 192.168.178.40“ (mit Rückfrage). Über die FRITZ!Box-Integration in Home Assistant (Schalter
+  „Internetzugang“) oder einen FRITZ!Box-Benutzer im Reiter Netz-Radar (TR-064). Router und eigener PC werden nie gesperrt.
+- **Decoy-Netz:** „Köder an“. Der PC stellt falsche Dienste auf (Standard Ports 2323 Telnet, 2222 SSH, 8081 Router-Login).
+  Fasst jemand sie an: Alarm-Push mit Knopf „Gerät sperren“. Eingetippte Passwörter werden nur gekürzt gespeichert.
+- **Signal-Scanner:** „Scanne die Signale“. WLAN-Netze und Bluetooth-Geräte in der Nähe, warnt vor offenen WLANs und
+  Trackern (AirTag, SmartTag, Tile), besonders wenn einer länger mitkommt.
+- **Bedrohungs-Feed:** „Prüfe auf Sicherheitslücken“, täglich von selbst. Offene Updates in Home Assistant, ESP-Firmware,
+  Windows Updates und aktiv ausgenutzte Lücken (CISA-Liste) zu deinen Geräten. „Behebe alle Updates“ oder einzeln im Feed.
+- **Datenleck-Check:** „Prüfe meine E-Mails auf Datenlecks“, wöchentlich von selbst. Adressen aus den Mail-Konten plus eigene.
+  Quelle XposedOrNot, mit eigenem Have-I-Been-Pwned-Schlüssel genauer. „Hilf mir beim Passwort-Wechsel“ legt Aufgaben an.
+  Passwort prüfen: nur 5 Zeichen eines Fingerabdrucks gehen raus.
 
 ## Sicherheit
 
