@@ -2198,6 +2198,22 @@ Netz (Reiter Netz-Radar, Decoy, Signale, Feed, Datenleck). Gesucht wird über ei
   Quelle XposedOrNot, mit eigenem Have-I-Been-Pwned-Schlüssel genauer. „Hilf mir beim Passwort-Wechsel“ legt Aufgaben an.
   Passwort prüfen: nur 5 Zeichen eines Fingerabdrucks gehen raus.
 
+Lage (Reiter Briefing, Krypto, Biosignal, Acumen, Zwilling, Tresor):
+
+- **Einsatz-Briefing:** „Einsatz-Briefing“ oder „Wie ist die Lage?“: Lockdown, Türen/Fenster, Netz, Köder, Lücken, Lecks,
+  Dead-Man, Krypto, Biosignal, Wetter und eine Empfehlung. Wichtiges davon steht auch im normalen Morgen-Briefing.
+- **Krypto-Wächter:** „Ich habe 0,05 Bitcoin“, „Wie steht mein Krypto-Portfolio?“, „Wie steht Ethereum?“. Kurse von CoinGecko,
+  Push bei starken Ausschlägen (Standard 8 % in 24 h) und bei Preis-Alarmen. Öffentliche BTC-Adresse eintragen = Bestand wird gelesen.
+  Betrugs-Prüfung: „Ist dieser Link Betrug: …“ (gefälschte Börsen-Seiten, Seed-Phrase-Fragen, Verdoppeln-Maschen, eigene Sperrliste).
+- **Biosignal:** Puls, Stress und HRV von der Uhr über Home Assistant (Sensoren sucht Jarvis selbst), Ruhepuls wird gelernt.
+  „Wie gestresst bin ich?“. Optional: bei Stress Licht warm dimmen + Push. Kein Medizingerät.
+- **Acumen-Modus:** „Acumen-Modus“ öffnet die Kamera. Jarvis rahmt Dinge ein und legt Infos aus Home Assistant (mit Schalter)
+  und Netz-Radar dazu. Personen werden nie erkannt oder benannt. Im Ghost-Modus aus.
+- **Digitaler Zwilling:** Grundriss aus der HA-Integration NeonPlan 3D (Änderungen im Editor kommen von selbst), 3D/2D,
+  Licht, Fenster und Türen live, Punkte antippen schaltet. „Wo brennt noch Licht?“.
+- **Tresor:** Dateien AES-256 verschlüsselt auf dem Server, Schlüssel nur aus dem Tresor-Code (wird nicht gespeichert, Code vergessen
+  = Dateien weg). „Tresor auf“, dann Code sagen, „Tresor zu“. Schließt nach der gewählten Zeit von selbst.
+
 ## Sicherheit
 
 - Nach außen ist nur das HUD erreichbar, immer per HTTPS. Ollama, Piper und OpenJarvis lauschen nur auf `127.0.0.1`.

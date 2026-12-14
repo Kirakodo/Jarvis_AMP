@@ -24010,11 +24010,18 @@ const CYB = (() => {
   const TABS = [["lage", "Lage"], ["lockdown", "Lockdown"], ["ghost", "Ghost"], ["schluessel", "Schlüssel"], ["deadman", "Dead-Man"],
     ["netz", "Netz-Radar"], ["decoy", "Decoy"], ["signale", "Signale"], ["feed", "Feed"], ["leck", "Datenleck"]];
   const NETZ = ["netz", "decoy", "signale", "feed", "leck"];
+  const LAGE = ["briefing", "krypto", "bio", "acumen", "zwilling", "tresor"];
+  TABS.push(["briefing", "Briefing"], ["krypto", "Krypto"], ["bio", "Biosignal"], ["acumen", "Acumen"], ["zwilling", "Zwilling"], ["tresor", "Tresor"]);
+  const GRP = [["schutz", "Schutz", ["lage", "lockdown", "ghost", "schluessel", "deadman"]], ["netz", "Netz", NETZ], ["lage", "Lage", LAGE]];
+  const getL = async t => { try { return await (await fetch("/j/cyber/lage?teil=" + encodeURIComponent(t || ""), { cache: "no-store" })).json(); } catch { return null; } };
+  const postL = async b => { try { return await (await jpost("/j/cyber/lage", b)).json(); } catch (e) { return { fehler: e.message }; } };
   const getN = async () => { try { return await (await fetch("/j/cyber/netz", { cache: "no-store" })).json(); } catch { return null; } };
   const postN = async b => { try { return await (await jpost("/j/cyber/netz", b)).json(); } catch (e) { return { fehler: e.message }; } };
-  const load = async () => { [S.d, S.n] = await Promise.all([get(), NETZ.includes(S.tab) || !S.n ? getN() : Promise.resolve(S.n)]); };
+  const load = async () => { [S.d, S.n, S.l] = await Promise.all([get(), NETZ.includes(S.tab) || !S.n ? getN() : Promise.resolve(S.n),
+    LAGE.includes(S.tab) && S.tab !== "acumen" ? getL(S.tab === "briefing" ? "briefing" : S.tab === "zwilling" ? "zwilling" : S.tab === "tresor" ? "tresor" : S.tab === "krypto" ? "krypto" : "bio") : Promise.resolve(S.l)]); };
   const ALIAS = { lage: "lage", status: "lage", lockdown: "lockdown", alarm: "lockdown", wache: "lockdown", ghost: "ghost", geister: "ghost",
-    schluessel: "schluessel", schlüssel: "schluessel", code: "schluessel", deadman: "deadman", "dead-man": "deadman",
+    schluessel: "schluessel", schlüssel: "schluessel", code: "schluessel", deadman: "deadman", "dead-man": "deadman", briefing: "briefing", einsatz: "briefing", krypto: "krypto", bio: "bio", biosignal: "bio", acumen: "acumen",
+    zwilling: "zwilling", tresor: "tresor",
     netz: "netz", radar: "netz", decoy: "decoy", koeder: "decoy", köder: "decoy", signale: "signale", signal: "signale", feed: "feed", bedrohungen: "feed", leck: "leck", datenleck: "leck" };
   function ensure() {
     if ($("#cy-dlg")) return;
@@ -24047,12 +24054,16 @@ const CYB = (() => {
     if (t) S.tab = t;
     if (!S.d) { $("#cy-body").innerHTML = '<div class="am-card"><div class="bad">Server nicht erreichbar.</div></div>'; return; }
     head();
-    $("#cy-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="cy-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("")
+    if (S.tab !== "acumen") ACU.stop();
+    const g = GRP.find(x => x[2].includes(S.tab)) || GRP[0];
+    $("#cy-tabs").innerHTML = `<span class="cy-grps">${GRP.map(([k, n, l]) => `<button data-act="cy-tab" data-tab="${l[0]}" class="cy-grp ${k === g[0] ? "on" : ""}">${n}</button>`).join("")}</span>`
+      + TABS.filter(([k]) => g[2].includes(k)).map(([k, n]) => `<button data-act="cy-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("")
       + '<button data-act="cy-term" role="tab">Terminal ›</button>';
     const B = $("#cy-body");
     if (NETZ.includes(S.tab) && !S.n) { B.innerHTML = '<div class="am-card"><div class="bad">Netz-Daten nicht erreichbar.</div></div>'; return; }
     ({ lage: renderLage, lockdown: renderLockdown, ghost: renderGhost, schluessel: renderKey, deadman: renderDms,
-       netz: renderNetz, decoy: renderDecoy, signale: renderSig, feed: renderFeed, leck: renderLeck }[S.tab] || renderLage)(B);
+       netz: renderNetz, decoy: renderDecoy, signale: renderSig, feed: renderFeed, leck: renderLeck,
+       briefing: renderBrief, krypto: renderKrypto, bio: renderBio, acumen: renderAcu, zwilling: renderZw, tresor: renderTresor }[S.tab] || renderLage)(B);
   }
   const sw = (k, label, hint) => { const c = (S.d || {}).conf || {}; return `<div class="row cy-row"><label>${E(label)}${hint ? `<small class="hint">${E(hint)}</small>` : ""}</label><input type="checkbox" class="switch" data-cyf="${k}" ${c[k] ? "checked" : ""}></div>`; };
   const tx = (k, label, ph, typ = "text") => { const c = (S.d || {}).conf || {}; const im = { email: "email", tel: "tel" }[typ]; if (im) typ = "text"; return `<div class="am-row"><span style="min-width:150px">${E(label)}</span><input type="${typ}"${im ? ` inputmode="${im}"` : ""} data-cyf="${k}" value="${E(c[k] ?? "")}" placeholder="${E(ph || "")}" autocomplete="off" style="flex:1;min-width:160px"></div>`; };
@@ -24266,13 +24277,190 @@ const CYB = (() => {
     if (a === "cy-hk") { const v = $("#cy-hk").value.trim(); try { const r = await fetch("/j/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cy_hibp_key: v }) }); res(r.ok ? { meldung: "Gespeichert." } : { fehler: "Speichern ging nicht" }); } catch (e) { res({ fehler: e.message }); } S.n = await getN(); return show(); }
   }
 
+  /* ---------- Einsatz-Briefing ---------- */
+  function renderBrief(B) {
+    const txt = (S.l || {}).briefing || "";
+    B.innerHTML = `<div class="am-card cy-brief"><h4>Einsatz-Briefing</h4><div class="cy-brief-t">${txt.split(/(?<=\.)\s+/).map(s => `<p>${E(s)}</p>`).join("") || '<span class="hint">Keine Daten.</span>'}</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-lspeak">Vorlesen</button><button class="small-btn" data-act="cy-lreload">Neu</button></div></div>
+      <div class="hint">Per Sprache: „Einsatz-Briefing“, „Wie ist die Lage?“. Wichtiges davon kommt auch ins normale Morgen-Briefing.</div>`;
+  }
+  /* ---------- Krypto ---------- */
+  const eur = x => x == null ? "–" : Number(x).toLocaleString("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: x < 10 ? 4 : 2 });
+  const pct = x => x == null ? "" : `<span class="${x >= 0 ? "ok" : "bad"}">${x >= 0 ? "+" : ""}${Number(x).toLocaleString("de-DE")} %</span>`;
+  function renderKrypto(B) {
+    const L = S.l || {}, k = L.krypto || { zeilen: [], summe: 0, ch24: 0 }, c = L.krypto_conf || {};
+    const prow = p => `<div class="am-row cy-pf"><input type="text" class="cy-pc" value="${E(p.coin || "")}" placeholder="btc" style="width:90px"><input type="text" inputmode="decimal" class="cy-pm" value="${E(p.menge ?? "")}" placeholder="Menge" style="width:110px">
+        <input type="text" class="cy-pw" value="${E(p.wallet || "")}" placeholder="BTC-Adresse (optional, liest Bestand)" style="flex:1;min-width:160px"><button class="small-btn" data-act="cy-kdel">✕</button></div>`;
+    const grow = g => `<div class="am-row cy-gr"><input type="text" class="cy-gc" value="${E(g.coin || "")}" placeholder="btc" style="width:90px"><select class="cy-gd"><option value="ueber" ${g.richtung === "ueber" ? "selected" : ""}>über</option><option value="unter" ${g.richtung === "unter" ? "selected" : ""}>unter</option></select>
+        <input type="text" inputmode="decimal" class="cy-gp" value="${E(g.preis ?? "")}" placeholder="Preis in €" style="width:120px"><button class="small-btn" data-act="cy-kdel">✕</button></div>`;
+    B.innerHTML = `${L.krypto_fehler ? `<div class="hint bad">${E(L.krypto_fehler)}</div>` : ""}<div class="cy-grid"><div class="am-card cy-big"><h4>Portfolio</h4><b>${eur(k.summe)}</b><small class="hint">${pct(k.ch24)} in 24 h</small></div>
+        ${(k.zeilen || []).map(z => `<div class="am-card cy-big"><h4>${E(z.name)}</h4><b style="font-size:17px">${eur(z.eur)}</b><small class="hint">${pct(z.ch24)} · ${E(String(z.menge).replace(".", ","))} = ${eur(z.wert)}${z.fehler ? " · " + E(z.fehler) : ""}</small></div>`).join("")}</div>
+      <div class="am-card"><h4>Bestand</h4><div id="cy-pfl">${(c.portfolio || []).map(prow).join("")}</div><button class="small-btn" data-act="cy-kadd">+ Münze</button>
+        <h4 style="margin-top:12px">Preis-Alarme</h4><div id="cy-grl">${(c.grenzen || []).map(grow).join("")}</div><button class="small-btn" data-act="cy-gadd">+ Alarm</button>
+        <div class="row cy-row"><label>Wächter an<small class="hint">Push bei starken Ausschlägen (je Münze höchstens alle 6 h)</small></label><input type="checkbox" class="switch" id="cy-kan2" ${c.an ? "checked" : ""}></div>
+        <div class="am-row"><span style="min-width:150px">Ausschlag ab</span><input type="number" id="cy-kpct" value="${E(c.alarm_pct)}" style="width:80px"> % in 24 h</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-ksave2">Speichern</button></div></div>
+      <div class="am-card"><h4>Betrug &amp; Phishing prüfen</h4><div class="hint">Link, Nachricht oder Wallet-Adresse einfügen. Jarvis prüft auf gefälschte Börsen-Seiten, Seed-Phrase-Fragen, „Verdoppeln“-Maschen und deine Sperrliste.</div>
+        <textarea id="cy-kp" rows="3" style="width:100%;margin-top:6px" placeholder="z. B. https://coinbase-verify.support/login"></textarea>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="cy-kcheck">Prüfen</button></div><div id="cy-kres"></div>
+        <div class="am-row"><span style="min-width:150px">Sperrliste (Wallets)</span><textarea id="cy-ksl" rows="2" style="flex:1;min-width:160px" placeholder="eine Adresse je Zeile">${E((c.sperrliste || []).join("\n"))}</textarea></div></div>
+      <div class="hint">Per Sprache: „Wie steht mein Krypto-Portfolio?“, „Wie steht Bitcoin?“, „Ich habe 0,05 Bitcoin“, „Ist dieser Link Betrug: …“. Kurse: CoinGecko.</div>`;
+    B._prow = prow; B._grow = grow;
+  }
+  /* ---------- Biosignal ---------- */
+  function renderBio(B) {
+    const L = S.l || {}, b = L.bio || {}, c = L.bio_conf || {};
+    const st = b.stress ?? 0, col = st < 35 ? "var(--ok, #5fd38d)" : st < 70 ? "#e5c07b" : "var(--warn)";
+    const dur = b.puls ? (60 / b.puls).toFixed(2) : "1.0";
+    const v = (b.verlauf || []).filter(x => x.p), mx = Math.max(120, ...v.map(x => x.p)), mn = Math.min(40, ...v.map(x => x.p));
+    const spark = v.length > 1 ? `<svg viewBox="0 0 300 60" class="cy-spark" preserveAspectRatio="none"><polyline points="${v.map((x, i) => `${(i / (v.length - 1) * 300).toFixed(1)},${(58 - (x.p - mn) / (mx - mn) * 56).toFixed(1)}`).join(" ")}"/></svg>` : '<span class="hint">Verlauf entsteht mit der Zeit.</span>';
+    B.innerHTML = b.fehler ? `<div class="am-card"><div class="bad">${E(b.fehler)}</div></div>` : `<div class="cy-radar-wrap"><div class="am-card cy-neural" style="--cy-c:${col};--cy-d:${dur}s">
+        <svg viewBox="0 0 200 200"><g class="cy-n-ring"><circle cx="100" cy="100" r="80"/><circle cx="100" cy="100" r="60"/></g>
+          ${Array.from({ length: 14 }, (_, i) => { const a = i / 14 * Math.PI * 2, r = 55 + (i % 3) * 14; return `<line x1="100" y1="100" x2="${(100 + Math.cos(a) * r).toFixed(1)}" y2="${(100 + Math.sin(a) * r).toFixed(1)}" style="animation-delay:${(i * 0.07).toFixed(2)}s"/><circle class="cy-n-node" cx="${(100 + Math.cos(a) * r).toFixed(1)}" cy="${(100 + Math.sin(a) * r).toFixed(1)}" r="3" style="animation-delay:${(i * 0.07).toFixed(2)}s"/>`; }).join("")}
+          <circle class="cy-n-core" cx="100" cy="100" r="22"/><text x="100" y="106" text-anchor="middle">${b.puls ? Math.round(b.puls) : "–"}</text></svg></div>
+        <div class="am-card"><h4>Biosignal</h4><div class="am-grid"><div>Puls<b>${b.puls ? Math.round(b.puls) : "–"}</b></div><div>Ruhepuls<b>${E(b.ruhe)}</b></div>
+          <div>Stress<b style="color:${col}">${E(st)}/100</b></div><div>HRV<b>${b.hrv ? Math.round(b.hrv) + " ms" : "–"}</b></div></div>
+          <div class="cy-bar cy-bar-big"><i style="width:${st}%;background:${col}"></i></div><small class="hint">${E(b.zustand || "")} · ${E(b.stress_art || "")}${b.alter_min > 15 ? " · Werte " + E(b.alter_min) + " Min alt" : ""}</small>
+          <div style="margin-top:8px">${spark}</div>
+          <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-bruhe">Licht beruhigen</button><button class="small-btn" data-act="cy-bmusik">Ruhige Musik</button></div></div></div>
+      <div class="am-card"><h4>Sensoren &amp; Reaktion</h4><div class="hint">Leer = Jarvis sucht selbst in Home Assistant (gefunden: ${E(Object.values(b.sensoren || {}).join(", ") || "nichts")}).</div>
+        ${[["puls", "Puls-Sensor", "sensor.uhr_heart_rate"], ["stress", "Stress-Sensor", "optional"], ["hrv", "HRV-Sensor", "optional"], ["licht", "Licht zum Dimmen", "light.wohnzimmer"]].map(([k, l, ph]) => `<div class="am-row"><span style="min-width:150px">${l}</span><input type="text" data-cyb="${k}" value="${E(c[k] || "")}" placeholder="${ph}" style="flex:1;min-width:160px"></div>`).join("")}
+        <div class="row cy-row"><label>Bei Stress selbst dimmen<small class="hint">nach 3 Minuten über der Grenze, höchstens alle 30 Min, mit Push</small></label><input type="checkbox" class="switch" data-cyb="auto" ${c.auto ? "checked" : ""}></div>
+        <div class="am-row"><span style="min-width:150px">Stress-Grenze</span><input type="number" data-cyb="grenze" value="${E(c.grenze)}" style="width:80px"> / 100</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-bsave">Speichern</button></div></div>
+      <div class="hint">Per Sprache: „Wie gestresst bin ich?“, „Mein Puls“, „Ich bin gestresst“. Kein Medizingerät.</div>`;
+  }
+  /* ---------- Acumen ---------- */
+  const ACU = (() => {
+    let st = null, tm = 0, busy = false;
+    function stop() { clearTimeout(tm); tm = 0; if (st) { st.getTracks().forEach(t => t.stop()); st = null; } }
+    async function start() {
+      stop();
+      const v = $("#cy-acu-v"); if (!v) return;
+      try { st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false }); }
+      catch (e) { $("#cy-acu-st").textContent = "Kamera geht nicht: " + e.message; return; }
+      v.srcObject = st; await v.play().catch(() => {}); loop();
+    }
+    async function loop() {
+      const v = $("#cy-acu-v"); if (!v || !st) return stop();
+      if (!busy && v.videoWidth) {
+        busy = true; $("#cy-acu-st").textContent = "Analysiere…";
+        const n = 640, c = document.createElement("canvas"); c.width = c.height = n; const g = c.getContext("2d");
+        const s = Math.max(v.videoWidth, v.videoHeight), w = v.videoWidth / s * n, h = v.videoHeight / s * n; g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
+        g.drawImage(v, (n - w) / 2, (n - h) / 2, w, h);
+        try {
+          const j = await (await jpost("/j/cyber/acumen", { image: c.toDataURL("image/jpeg", 0.8), raum: ($("#cy-acu-r") || {}).value || "" })).json();
+          if (j.fehler) $("#cy-acu-st").textContent = j.fehler; else draw(j, w / n, h / n);
+        } catch (e) { $("#cy-acu-st").textContent = e.message; }
+        busy = false;
+      }
+      tm = setTimeout(loop, 3500);
+    }
+    function draw(j, fw, fh) {
+      const o = $("#cy-acu-o"); if (!o) return;
+      const map = (x, f) => ((x / 1000 - (1 - f) / 2) / f * 100);
+      o.innerHTML = (j.objekte || []).map((x, i) => { const [x1, y1, x2, y2] = x.box; const l = map(x1, fw), t = map(y1, fh), w = map(x2, fw) - l, h = map(y2, fh) - t;
+        return `<div class="cy-acu-b ${x.art}" style="left:${l}%;top:${t}%;width:${w}%;height:${h}%"><span class="cy-acu-l"><b>${E(x.name)}</b>${x.zeilen.map(z => `<small>${E(z)}</small>`).join("")}
+          ${x.aktion ? `<button class="small-btn" data-act="cy-asw" data-e="${E(x.aktion.entity_id)}">${E(x.aktion.l)}</button>` : ""}</span></div>`; }).join("");
+      $("#cy-acu-st").textContent = `${(j.objekte || []).length} erkannt${j.ort ? " · " + j.ort : ""} · ${j.how || ""}`;
+    }
+    return { start, stop };
+  })();
+  function renderAcu(B) {
+    B.innerHTML = `<div class="am-card"><h4>Acumen-Modus</h4><div class="hint">Kamera an, Jarvis legt alle paar Sekunden Infos über erkannte Dinge: Geräte aus Home Assistant (mit Schalter), Netz-Radar, Texte. Personen werden nie erkannt oder benannt.</div>
+        <div class="am-row"><span style="min-width:80px">Raum</span><input type="text" id="cy-acu-r" placeholder="optional, z. B. Wohnzimmer" style="flex:1;min-width:140px"><span class="hint" id="cy-acu-st">Starte Kamera…</span></div>
+        <div class="cy-acu"><video id="cy-acu-v" playsinline muted></video><div id="cy-acu-o"></div></div></div>
+      <div class="hint">Per Sprache: „Acumen-Modus“, „Was sehe ich?“. Im Ghost-Modus bleibt die Kamera aus.</div>`;
+    if (document.body.classList.contains("ghost-on")) { $("#cy-acu-st").textContent = "Ghost-Modus ist an: keine Kamera."; return; }
+    ACU.start();
+  }
+  /* ---------- Digitaler Zwilling ---------- */
+  function renderZw(B) {
+    const z = (S.l || {}).zwilling || {}, lg = ((S.l || {}).zwilling_lage || {}).raeume || [];
+    if (z.fehler) { B.innerHTML = `<div class="am-card"><h4>Digitaler Zwilling</h4><div class="bad">${E(z.fehler)}</div><div class="hint">Jarvis holt den Grundriss aus der Home-Assistant-Integration NeonPlan 3D (dort baust du deine Wohnung).</div></div>`; return; }
+    S.zf = Math.min(S.zf || 0, (z.floors || []).length - 1);
+    const f = (z.floors || [])[S.zf] || { rooms: [], opens: [], walls: [], spots: [] }, zu = z.zustaende || {}, iso = S.ziso !== false;
+    const P = (x, y, h = 0) => iso ? [(x - y) * 0.866, (x + y) * 0.5 - h] : [x, y];
+    const all = f.rooms.flatMap(r => r.pts).concat(f.walls.flatMap(w => [w.a, w.b]));
+    const pr = all.flatMap(p => [P(p[0], p[1]), P(p[0], p[1], 2.4)]);
+    const minx = Math.min(...pr.map(p => p[0]), 0), maxx = Math.max(...pr.map(p => p[0]), 1), miny = Math.min(...pr.map(p => p[1]), 0), maxy = Math.max(...pr.map(p => p[1]), 1);
+    const sc = 940 / Math.max(maxx - minx, (maxy - miny) * 1.6), Q = (x, y, h) => { const p = P(x, y, h); return [((p[0] - minx) * sc + 30).toFixed(1), ((p[1] - miny) * sc + 30).toFixed(1)]; };
+    const H = 2.4, vh = Math.round((maxy - miny) * sc + 60);
+    const inPoly = (x, y, pts) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-9) + xi) c = !c; } return c; };
+    const lit = r => f.spots.some(s => /^(light|switch)\./.test(s.e) && (zu[s.e] || {}).s === "on" && inPoly(s.x, s.z, r.pts));
+    const rooms = f.rooms.map(r => `<polygon class="cy-zr ${lit(r) ? "lit" : ""}" points="${r.pts.map(p => Q(p[0], p[1], 0).join(",")).join(" ")}"/>`).join("");
+    const walls = (f.walls.length ? f.walls : f.rooms.flatMap(r => r.pts.map((p, i) => ({ a: p, b: r.pts[(i + 1) % r.pts.length] })))).map(w => iso
+      ? `<polygon class="cy-zw" points="${[Q(w.a[0], w.a[1], 0), Q(w.b[0], w.b[1], 0), Q(w.b[0], w.b[1], H * 0.45), Q(w.a[0], w.a[1], H * 0.45)].map(p => p.join(",")).join(" ")}"/>`
+      : `<line class="cy-zl" x1="${Q(w.a[0], w.a[1], 0)[0]}" y1="${Q(w.a[0], w.a[1], 0)[1]}" x2="${Q(w.b[0], w.b[1], 0)[0]}" y2="${Q(w.b[0], w.b[1], 0)[1]}"/>`).join("");
+    const opens = f.opens.map(o => { const a = Q(o.a[0], o.a[1], 0), b = Q(o.b[0], o.b[1], 0), open = o.kontakt && ["on", "open"].includes((zu[o.kontakt] || {}).s);
+      return `<line class="cy-zo ${o.typ} ${open ? "open" : ""}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"><title>${o.typ === "window" ? "Fenster" : "Tür"}${open ? " offen" : ""}</title></line>`; }).join("");
+    const labels = f.rooms.map(r => { const c = Q(r.c[0], r.c[1], 0), tp = r.temp && zu[r.temp] ? ` ${zu[r.temp].s}°` : ""; return `<text class="cy-zt" x="${c[0]}" y="${c[1]}" text-anchor="middle">${E(r.name)}${E(tp)}</text>`; }).join("");
+    const spots = f.spots.map(s => { const st = zu[s.e] || {}, on = ["on", "open", "playing", "unlocked", "heat", "home"].includes(st.s), c = Q(s.x, s.z, 0.9);
+      const col = on && st.rgb ? `rgb(${st.rgb.join(",")})` : ""; return `<g class="cy-zs ${on ? "on" : ""}" data-act="cy-zsw" data-e="${E(s.e)}"><circle cx="${c[0]}" cy="${c[1]}" r="11" ${col ? `style="fill:${col}"` : ""}/><title>${E(st.n || s.e)}: ${E(st.s ?? "?")}${st.u ? " " + E(st.u) : ""}</title></g>`; }).join("");
+    B.innerHTML = `<div class="am-card"><h4>Digitaler Zwilling</h4><div class="am-row">${(z.floors || []).length > 1 ? z.floors.map((x, i) => `<button class="small-btn ${i === S.zf ? "go" : ""}" data-act="cy-zfl" data-i="${i}">${E(x.name || "Etage " + (i + 1))}</button>`).join("") : ""}
+          <button class="small-btn" data-act="cy-ziso">${iso ? "2D" : "3D"}</button><button class="small-btn" data-act="cy-zneu">Plan neu laden</button><span class="hint">${z.hinweis ? E(z.hinweis) : "aus NeonPlan 3D, live aus Home Assistant"}</span></div>
+        <svg class="cy-zw-svg" viewBox="0 0 1000 ${vh}">${rooms}${walls}${opens}${labels}${spots}</svg></div>
+      <div class="am-card"><h4>Lage je Raum</h4><div class="cy-list">${lg.filter(r => !f.name || r.etage === f.name).map(r => `<div class="cy-dev"><span class="cy-dot ${r.offen.length ? "bad" : r.licht.length ? "mid" : ""}"></span><span class="cy-dv-n"><b>${E(r.raum)}</b><small class="hint">${r.licht.length ? "Licht: " + E(r.licht.join(", ")) : "Licht aus"}${r.offen.length ? " · offen: " + E(r.offen.map(x => x === "window" ? "Fenster" : "Tür").join(", ")) : ""}${r.temp ? " · " + E(r.temp) + " °C" : ""}</small></span></div>`).join("") || '<span class="hint">Keine Räume.</span>'}</div></div>
+      <div class="hint">Punkte antippen schaltet. Per Sprache: „Wo brennt noch Licht?“, „Zeig den digitalen Zwilling“.</div>`;
+  }
+  /* ---------- Tresor ---------- */
+  function renderTresor(B) {
+    const L = S.l || {}, tr = L.tresor || {}, li = L.tresor_liste || [];
+    const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.ceil(n / 1024) + " KB";
+    B.innerHTML = !tr.eingerichtet ? `<div class="am-card"><h4>Tresor einrichten</h4><div class="hint">Dateien liegen AES-256 verschlüsselt auf deinem Server. Der Schlüssel entsteht nur aus deinem Tresor-Code und wird nirgends gespeichert. Code vergessen = Dateien weg.</div>
+        <div class="am-row"><input type="password" id="cy-tc1" placeholder="Tresor-Code (mind. 4 Zeichen)" autocomplete="new-password" style="width:220px"><input type="password" id="cy-tc2" placeholder="nochmal" autocomplete="new-password" style="width:160px"><button class="small-btn go" data-act="cy-tset">Einrichten</button></div></div>`
+      : !tr.offen ? `<div class="am-card cy-ghostcard"><h4>Tresor</h4><b>ZU</b><div class="hint">${E(tr.anzahl)} Datei(en). Per Sprache: „Tresor auf“, dann den Code sagen.</div>
+        <div class="am-row" style="margin-top:8px"><input type="password" id="cy-tc" placeholder="Tresor-Code" autocomplete="off" style="width:200px"><select id="cy-tmin"><option value="5">5 Min</option><option value="10" selected>10 Min</option><option value="30">30 Min</option><option value="60">60 Min</option></select><button class="small-btn go" data-act="cy-tauf">Öffnen</button></div></div>`
+      : `<div class="am-card cy-ghostcard on"><h4>Tresor</h4><b>OFFEN</b><div class="hint">schließt ${when(tr.bis)} von selbst</div>
+        <div class="am-btns" style="margin-top:8px"><label class="small-btn go" style="cursor:pointer">Datei hineinlegen<input type="file" id="cy-tf" multiple hidden></label><button class="small-btn" data-act="cy-tzu">Jetzt schließen</button></div></div>
+        <div class="am-card"><h4>Inhalt (${li.length})</h4>${li.length ? `<div class="cy-list">${li.map(x => `<div class="cy-dev"><span class="cy-ic">🔒</span><span class="cy-dv-n"><b>${E(x.name)}</b><small class="hint">${kb(x.groesse)} · ${when(x.t)}</small></span>
+          <span class="am-btns"><a class="small-btn" href="/j/cyber/tresor/${E(x.id)}" download="${E(x.name)}">Holen</a><button class="small-btn cy-red" data-act="cy-tdel" data-id="${E(x.id)}">Löschen</button></span></div>`).join("")}</div>` : '<span class="hint">Leer.</span>'}</div>
+        <div class="am-card"><h4>Code ändern</h4><div class="am-row"><input type="password" id="cy-talt" placeholder="alter Code" style="width:150px"><input type="password" id="cy-tneu" placeholder="neuer Code" autocomplete="new-password" style="width:150px"><button class="small-btn" data-act="cy-tchg">Ändern</button></div></div>`;
+    const fi = $("#cy-tf");
+    if (fi) fi.onchange = async () => { for (const f of fi.files) { if (f.size > 50 * 1048576) { toast(f.name + ": höchstens 50 MB", "err"); continue; }
+      const d = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+      res(await postL({ aktion: "tresor_rein", name: f.name, daten: d })); } S.l = await getL("tresor"); show(); };
+  }
+  const LAGEA = new Set(["cy-lspeak", "cy-lreload", "cy-kadd", "cy-gadd", "cy-kdel", "cy-ksave2", "cy-kcheck", "cy-bsave", "cy-bruhe", "cy-bmusik", "cy-asw",
+    "cy-zfl", "cy-ziso", "cy-zneu", "cy-zsw", "cy-tset", "cy-tauf", "cy-tzu", "cy-tdel", "cy-tchg"]);
+  async function lageAct(a, b) {
+    const re = async t => { S.l = await getL(t); show(); };
+    if (a === "cy-lspeak") return speak(((S.l || {}).briefing) || "");
+    if (a === "cy-lreload") return re("briefing");
+    if (a === "cy-kadd") return $("#cy-pfl").insertAdjacentHTML("beforeend", $("#cy-body")._prow({}));
+    if (a === "cy-gadd") return $("#cy-grl").insertAdjacentHTML("beforeend", $("#cy-body")._grow({ richtung: "ueber" }));
+    if (a === "cy-kdel") return b.closest(".am-row").remove();
+    if (a === "cy-ksave2") {
+      const pf = [...document.querySelectorAll("#cy-pfl .cy-pf")].map(r => ({ coin: r.querySelector(".cy-pc").value.trim(), menge: r.querySelector(".cy-pm").value, wallet: r.querySelector(".cy-pw").value.trim() })).filter(x => x.coin);
+      const gr = [...document.querySelectorAll("#cy-grl .cy-gr")].map(r => ({ coin: r.querySelector(".cy-gc").value.trim(), richtung: r.querySelector(".cy-gd").value, preis: r.querySelector(".cy-gp").value })).filter(x => x.coin && x.preis);
+      if (res(await postL({ aktion: "krypto_conf", portfolio: pf, grenzen: gr, an: $("#cy-kan2").checked, alarm_pct: +$("#cy-kpct").value || 8, sperrliste: $("#cy-ksl").value.split(/\s+/).filter(Boolean) }))) return re("krypto");
+      return;
+    }
+    if (a === "cy-kcheck") { const j = await postL({ aktion: "krypto_pruefen", text: $("#cy-kp").value }); if (j.fehler) return res(j);
+      $("#cy-kres").innerHTML = `<div class="am-card ${j.stufe >= 2 ? "alarm" : ""}" style="margin-top:8px"><b class="${["ok", "", "mid", "bad"][j.stufe]}">${E(j.urteil)}</b>${j.gruende.map(g => `<div class="hint">• ${E(g)}</div>`).join("")}</div>`; return; }
+    if (a === "cy-bsave") { const c = {}; document.querySelectorAll("#cy-dlg [data-cyb]").forEach(el => { c[el.dataset.cyb] = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value.trim(); });
+      if (res(await postL({ aktion: "bio_conf", ...c }))) return re("bio"); return; }
+    if (a === "cy-bruhe") return res(await postL({ aktion: "bio_ruhe" }));
+    if (a === "cy-bmusik") { open(false); return send("Spiel ruhige Musik zum Entspannen"); }
+    if (a === "cy-asw" || a === "cy-zsw") { res(await postL({ aktion: "schalten", entity_id: b.dataset.e })); if (a === "cy-zsw") setTimeout(() => re("zwilling"), 900); return; }
+    if (a === "cy-zfl") { S.zf = +b.dataset.i; return show(); }
+    if (a === "cy-ziso") { S.ziso = S.ziso === false; return show(); }
+    if (a === "cy-zneu") { res(await postL({ aktion: "zwilling_neu" })); return re("zwilling"); }
+    if (a === "cy-tset") { if ($("#cy-tc1").value !== $("#cy-tc2").value) return toast("Die Codes sind nicht gleich.", "err"); if (res(await postL({ aktion: "tresor_einrichten", code: $("#cy-tc1").value }))) return re("tresor"); return; }
+    if (a === "cy-tauf") { const j = await postL({ aktion: "tresor_auf", code: $("#cy-tc").value, minuten: +$("#cy-tmin").value }); res(j); if (!j.fehler) return re("tresor"); return; }
+    if (a === "cy-tzu") { res(await postL({ aktion: "tresor_zu" })); return re("tresor"); }
+    if (a === "cy-tdel") { if (!(await jConfirm("Diese Datei endgültig aus dem Tresor löschen?", { title: "Tresor", ok: "Löschen" }))) return; res(await postL({ aktion: "tresor_weg", id: b.dataset.id })); return re("tresor"); }
+    if (a === "cy-tchg") { if (res(await postL({ aktion: "tresor_einrichten", alt: $("#cy-talt").value, code: $("#cy-tneu").value }))) return re("tresor"); return; }
+  }
+
   function collect() {
     const c = {};
     document.querySelectorAll("#cy-dlg [data-cyf]").forEach(el => { c[el.dataset.cyf] = el.type === "checkbox" ? el.checked : el.value; });
     return c;
   }
   async function act(a, b) {
-    if (a === "cy-close") return open(false);
+    if (a === "cy-close") { ACU.stop(); return open(false); }
+    if (LAGEA.has(a)) return lageAct(a, b);
     if (a === "cy-term") { open(false); return CTERM.open(true); }
     if (a === "cy-tab") { S.tab = b.dataset.tab; await load(); return show(); }
     if (a === "cy-reload") { S.n = null; await load(); return show(); }
@@ -24425,6 +24613,34 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "cyber", n: "Cyber-Pr
   #cy-dlg .cy-dev:last-child, #cy-dlg .cy-sig:last-child { border-bottom: none; } #cy-dlg .cy-dev.off { opacity: .55; }
   #cy-dlg .cy-dv-n, #cy-dlg .cy-sig > span:first-child { display: flex; flex-direction: column; flex: 1; min-width: 160px; overflow-wrap: anywhere; }
   #cy-dlg .cy-bar { width: 70px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; flex: none; } #cy-dlg .cy-bar i { display: block; height: 100%; background: var(--accent); }
+  #cy-dlg .cy-grps { display: inline-flex; gap: 4px; margin-right: 10px; padding-right: 10px; border-right: 1px solid var(--line); flex: none; }
+  #cy-dlg .cy-grps .cy-grp { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; } #cy-dlg .cy-grps .cy-grp.on { border-color: var(--accent); color: var(--accent); }
+  #cy-dlg .cy-brief-t p { margin: 0 0 6px; font-size: 14px; line-height: 1.5; }
+  #cy-dlg .cy-pf, #cy-dlg .cy-gr { margin: 4px 0; } #cy-dlg select { max-width: 100%; }
+  #cy-dlg .cy-neural svg { width: 100%; max-width: 280px; display: block; margin: auto; }
+  #cy-dlg .cy-neural .cy-n-ring circle { fill: none; stroke: rgba(var(--acc-rgb), .2); }
+  #cy-dlg .cy-neural line { stroke: var(--cy-c); stroke-width: 1; opacity: .25; animation: cyFire var(--cy-d) ease-in-out infinite; }
+  #cy-dlg .cy-neural .cy-n-node { fill: var(--cy-c); animation: cyFire var(--cy-d) ease-in-out infinite; }
+  #cy-dlg .cy-neural .cy-n-core { fill: rgba(0,0,0,.4); stroke: var(--cy-c); stroke-width: 2; transform-origin: 100px 100px; animation: cyBeat var(--cy-d) ease-in-out infinite; }
+  #cy-dlg .cy-neural text { fill: var(--text); font: 600 16px var(--mono); }
+  @keyframes cyFire { 0%, 100% { opacity: .2; } 30% { opacity: 1; } } @keyframes cyBeat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.12); } }
+  @media (prefers-reduced-motion: reduce) { #cy-dlg .cy-neural * { animation: none !important; } }
+  #cy-dlg .cy-bar-big { width: 100%; height: 8px; margin: 10px 0 4px; } #cy-dlg .cy-spark { width: 100%; height: 60px; } #cy-dlg .cy-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+  #cy-dlg .cy-acu { position: relative; margin-top: 8px; border-radius: 10px; overflow: hidden; background: #000; aspect-ratio: 4/3; max-height: 62vh; }
+  #cy-dlg .cy-acu video { width: 100%; height: 100%; object-fit: contain; display: block; } #cy-dlg #cy-acu-o { position: absolute; inset: 0; pointer-events: none; }
+  #cy-dlg .cy-acu-b { position: absolute; border: 1.5px solid var(--accent); border-radius: 4px; box-shadow: 0 0 10px rgba(var(--acc-rgb), .4); }
+  #cy-dlg .cy-acu-b.person { border-color: rgba(255,255,255,.5); box-shadow: none; } #cy-dlg .cy-acu-b.ha { border-color: #5fd38d; }
+  #cy-dlg .cy-acu-l { position: absolute; left: -1px; top: 100%; margin-top: 3px; background: rgba(2, 10, 16, .82); border: 1px solid rgba(var(--acc-rgb), .4); border-radius: 6px;
+    padding: 4px 7px; font: 11px/1.35 var(--mono); color: var(--text); display: flex; flex-direction: column; gap: 1px; min-width: 110px; max-width: 220px; pointer-events: auto; }
+  #cy-dlg .cy-acu-l b { color: var(--accent); font-size: 12px; } #cy-dlg .cy-acu-l .small-btn { margin-top: 3px; padding: 2px 6px; font-size: 11px; }
+  #cy-dlg .cy-zw-svg { width: 100%; max-height: 64vh; display: block; margin-top: 8px; }
+  #cy-dlg .cy-zr { fill: rgba(var(--acc-rgb), .06); stroke: rgba(var(--acc-rgb), .35); stroke-width: 1; transition: fill .4s; }
+  #cy-dlg .cy-zr.lit { fill: rgba(255, 214, 120, .22); filter: drop-shadow(0 0 10px rgba(255, 214, 120, .35)); }
+  #cy-dlg .cy-zw { fill: rgba(var(--acc-rgb), .08); stroke: rgba(var(--acc-rgb), .7); stroke-width: 1; } #cy-dlg .cy-zl { stroke: var(--accent); stroke-width: 3; }
+  #cy-dlg .cy-zo { stroke-width: 5; stroke: #f59e0b; } #cy-dlg .cy-zo.window { stroke: #7dd3fc; } #cy-dlg .cy-zo.open { stroke: var(--warn); filter: drop-shadow(0 0 6px var(--warn)); }
+  #cy-dlg .cy-zt { fill: var(--muted); font: 22px var(--mono); pointer-events: none; }
+  #cy-dlg .cy-zs { cursor: pointer; } #cy-dlg .cy-zs circle { fill: rgba(255,255,255,.12); stroke: rgba(var(--acc-rgb), .6); stroke-width: 2; }
+  #cy-dlg .cy-zs.on circle { fill: #ffd27a; stroke: #fff; filter: drop-shadow(0 0 8px #ffd27a); }
   #cy-dlg .cy-ghostcard b { font: 600 30px var(--display); letter-spacing: .2em; display: block; margin: 4px 0 6px; }
   #cy-dlg .cy-ghostcard.on { border-color: rgba(229, 192, 123, .6); background: repeating-linear-gradient(135deg, rgba(229,192,123,.05) 0 8px, transparent 8px 16px); }
   #cy-dlg input[type=text], #cy-dlg input[type=password], #cy-dlg input[type=email], #cy-dlg input[type=tel], #cy-dlg input[type=number], #cy-dlg textarea { box-sizing: border-box; max-width: 100%; }

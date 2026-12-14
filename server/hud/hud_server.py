@@ -67068,6 +67068,1104 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.insert(_wk_fallback_index(), _r)
 
 
+
+
+# =====================================================================
+# Cyber-Protokoll Teil 3 „Lage“: Krypto-Wächter, Biosignal, Acumen-Modus, Digitaler Zwilling, Tresor, Einsatz-Briefing.
+#  - Krypto-Wächter: Kurse (CoinGecko), Portfolio, Push bei starken Ausschlägen oder Preisgrenzen, BTC-Wallets lesen
+#    (mempool.space, nur öffentliche Adressen), Betrugs-/Phishing-Prüfung für Links, Nachrichten und Wallet-Adressen.
+#  - Biosignal: Puls/Stress/HRV von der Uhr (Home Assistant), Ruhepuls selbst gelernt, bei Stress auf Wunsch Licht dimmen.
+#  - Acumen-Modus: Kamera-Bild -> Bild-Modell findet Dinge, Jarvis legt Infos aus HA und Netz-Radar dazu.
+#    Personen werden NIE erkannt oder benannt (nur „Person“), siehe Avatar-/Gesichter-Regeln.
+#  - Digitaler Zwilling: Grundriss aus der HA-Integration NeonPlan 3D (neonplan3d/building/get) mit Live-Zuständen.
+#  - Tresor: Dateien AES-256-GCM verschlüsselt auf dem Server, Schlüssel nur aus dem Tresor-Code (PBKDF2), nur im Speicher.
+#  - Einsatz-Briefing: Sicherheitslage in einem Satzblock, auch im normalen Briefing.
+# =====================================================================
+
+# ---------- Krypto-Wächter ----------
+CY_COINS = {"btc": "bitcoin", "bitcoin": "bitcoin", "eth": "ethereum", "ethereum": "ethereum", "ether": "ethereum", "sol": "solana",
+            "solana": "solana", "xrp": "ripple", "ripple": "ripple", "ada": "cardano", "cardano": "cardano", "doge": "dogecoin",
+            "dogecoin": "dogecoin", "ltc": "litecoin", "litecoin": "litecoin", "dot": "polkadot", "polkadot": "polkadot",
+            "bnb": "binancecoin", "usdt": "tether", "tether": "tether", "usdc": "usd-coin", "link": "chainlink", "chainlink": "chainlink",
+            "avax": "avalanche-2", "avalanche": "avalanche-2", "pol": "matic-network", "matic": "matic-network", "polygon": "matic-network",
+            "trx": "tron", "tron": "tron", "shib": "shiba-inu", "shiba": "shiba-inu", "xlm": "stellar", "stellar": "stellar",
+            "atom": "cosmos", "cosmos": "cosmos", "pepe": "pepe", "sui": "sui", "ton": "the-open-network"}
+CY_COIN_NAME = {"bitcoin": "Bitcoin", "ethereum": "Ethereum", "solana": "Solana", "ripple": "XRP", "cardano": "Cardano", "dogecoin": "Dogecoin",
+                "litecoin": "Litecoin", "polkadot": "Polkadot", "binancecoin": "BNB", "tether": "Tether", "usd-coin": "USDC", "chainlink": "Chainlink",
+                "avalanche-2": "Avalanche", "matic-network": "Polygon", "tron": "Tron", "shiba-inu": "Shiba Inu", "stellar": "Stellar",
+                "cosmos": "Cosmos", "pepe": "Pepe", "sui": "Sui", "the-open-network": "Toncoin"}
+CY_KRYPTO_STD = {"an": True, "alarm_pct": 8.0, "portfolio": [], "grenzen": [], "sperrliste": []}
+CY_BOERSEN = ("binance.com", "coinbase.com", "kraken.com", "bitpanda.com", "bitvavo.com", "bisonapp.com", "crypto.com", "kucoin.com",
+              "bybit.com", "okx.com", "metamask.io", "ledger.com", "trezor.io", "blockchain.com", "uniswap.org", "opensea.io",
+              "trustwallet.com", "exodus.com", "phantom.app", "etherscan.io", "bitstamp.net", "gemini.com", "n26.com", "trade-republic.com")
+
+
+def cy_krypto_conf() -> dict:
+    c = {**CY_KRYPTO_STD, **(_kv_get("cyber_krypto", {}) or {})}
+    c["portfolio"] = [p for p in c.get("portfolio") or [] if isinstance(p, dict) and p.get("coin")][:30]
+    c["grenzen"] = [g for g in c.get("grenzen") or [] if isinstance(g, dict) and g.get("coin")][:30]
+    return c
+
+
+def cy_coin_id(q: str) -> str:
+    q = _re.sub(r"[^a-z0-9-]", "", str(q or "").lower())
+    return CY_COINS.get(q, q if q in CY_COIN_NAME else "")
+
+
+async def cy_kurse(ids: list[str]) -> dict:
+    """Kurse in Euro + 24-h-Änderung. Zwischenspeicher 2 Minuten."""
+    ids = sorted({i for i in ids if i})
+    c = _kv_get("cyber_krypto_kurse", {}) or {}
+    alt = c.get("kurse") or {}
+    if ids and (time.time() - c.get("t", 0) > 120 or any(i not in alt for i in ids)):
+        async with httpx.AsyncClient(timeout=20.0) as cl:
+            r = await cl.get("https://api.coingecko.com/api/v3/simple/price", params={"ids": ",".join(ids), "vs_currencies": "eur",
+                             "include_24hr_change": "true"}, headers={"User-Agent": "Jarvis", "Accept": "application/json"})
+        r.raise_for_status()
+        j = r.json()
+        for i in ids:
+            if i in j:
+                alt[i] = {"eur": float(j[i].get("eur") or 0), "ch24": round(float(j[i].get("eur_24h_change") or 0), 2), "t": time.time()}
+        c = {"t": time.time(), "kurse": alt}
+        _kv_set("cyber_krypto_kurse", c)
+    return {i: alt[i] for i in ids if i in alt}
+
+
+async def cy_btc_saldo(addr: str) -> float:
+    """Kontostand einer öffentlichen Bitcoin-Adresse (mempool.space). Keine Schlüssel nötig, nur Lesen."""
+    async with httpx.AsyncClient(timeout=20.0) as cl:
+        r = await cl.get(f"https://mempool.space/api/address/{_urlquote(addr)}", headers={"User-Agent": "Jarvis"})
+    r.raise_for_status()
+    s = r.json().get("chain_stats") or {}
+    return round((int(s.get("funded_txo_sum") or 0) - int(s.get("spent_txo_sum") or 0)) / 1e8, 8)
+
+
+def cy_wallet_art(addr: str) -> str:
+    a = str(addr or "").strip()
+    if _re.fullmatch(r"(bc1[0-9a-z]{25,62}|[13][1-9A-HJ-NP-Za-km-z]{25,34})", a):
+        return "bitcoin"
+    if _re.fullmatch(r"0x[0-9a-fA-F]{40}", a):
+        return "ethereum"
+    if _re.fullmatch(r"T[1-9A-HJ-NP-Za-km-z]{33}", a):
+        return "tron"
+    if _re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", a):
+        return "solana"
+    return ""
+
+
+async def cy_portfolio() -> dict:
+    c = cy_krypto_conf()
+    pf = c["portfolio"]
+    for p in pf:
+        if p.get("wallet") and cy_wallet_art(p["wallet"]) == "bitcoin" and time.time() - float(p.get("wallet_t") or 0) > 1800:
+            try:
+                p["menge"], p["wallet_t"] = await cy_btc_saldo(p["wallet"]), time.time()
+            except Exception as exc:  # noqa: BLE001
+                p["wallet_fehler"] = str(exc)[:120]
+    if pf:
+        _kv_set("cyber_krypto", {**c, "portfolio": pf})
+    ids = [p["coin"] for p in pf] + [g["coin"] for g in c["grenzen"]]
+    kurse = await cy_kurse(ids) if ids else {}
+    zeilen, summe, vorher = [], 0.0, 0.0
+    for p in pf:
+        k = kurse.get(p["coin"]) or {}
+        wert = float(p.get("menge") or 0) * float(k.get("eur") or 0)
+        summe += wert
+        vorher += wert / (1 + float(k.get("ch24") or 0) / 100) if k else 0
+        zeilen.append({"coin": p["coin"], "name": CY_COIN_NAME.get(p["coin"], p["coin"]), "menge": p.get("menge") or 0, "wallet": p.get("wallet") or "",
+                       "eur": k.get("eur"), "ch24": k.get("ch24"), "wert": round(wert, 2), "fehler": p.get("wallet_fehler") or ""})
+    return {"zeilen": zeilen, "summe": round(summe, 2), "ch24": round((summe / vorher - 1) * 100, 2) if vorher else 0.0, "kurse": kurse,
+            "grenzen": c["grenzen"], "alarm_pct": c["alarm_pct"], "an": c["an"], "sperrliste": c["sperrliste"]}
+
+
+def _eur(x: float) -> str:
+    s = f"{x:,.2f}" if x < 1000 else f"{x:,.0f}"
+    return s.replace(",", "X").replace(".", ",").replace("X", ".") + " €"
+
+
+async def cy_krypto_say(coin: str = "") -> str:
+    if coin:
+        cid = cy_coin_id(coin)
+        if not cid:
+            return f"Die Münze „{coin}“ kenne ich nicht."
+        k = (await cy_kurse([cid])).get(cid)
+        if not k:
+            return "Den Kurs bekomme ich gerade nicht."
+        return f"{CY_COIN_NAME.get(cid, cid)} steht bei {_eur(k['eur'])}, {'+' if k['ch24'] >= 0 else ''}{str(k['ch24']).replace('.', ',')} % in 24 Stunden."
+    p = await cy_portfolio()
+    if not p["zeilen"]:
+        return "Im Krypto-Wächter ist noch nichts eingetragen. Sag z. B. „Ich habe 0,05 Bitcoin“."
+    teile = [f"{z['name']} {_eur(z['wert'])} ({'+' if (z['ch24'] or 0) >= 0 else ''}{str(z['ch24'] or 0).replace('.', ',')} %)" for z in p["zeilen"][:6]]
+    return f"Dein Krypto-Portfolio ist {_eur(p['summe'])} wert, {'+' if p['ch24'] >= 0 else ''}{str(p['ch24']).replace('.', ',')} % in 24 Stunden: " + ", ".join(teile) + "."
+
+
+async def cy_krypto_tick() -> list[str]:
+    """Alle 10 Minuten: starke Ausschläge und Preisgrenzen -> Push (je Münze höchstens alle 6 Stunden, je Grenze einmal)."""
+    c = cy_krypto_conf()
+    if not c["an"] or not (c["portfolio"] or c["grenzen"]):
+        return []
+    p = await cy_portfolio()
+    gem = _kv_get("cyber_krypto_gemeldet", {}) or {}
+    msgs = []
+    for cid, k in p["kurse"].items():
+        if abs(k["ch24"]) >= float(c["alarm_pct"]) and time.time() - gem.get("ch:" + cid, 0) > 6 * 3600 and any(z["coin"] == cid for z in p["zeilen"]):
+            gem["ch:" + cid] = time.time()
+            msgs.append(f"{CY_COIN_NAME.get(cid, cid)} {'steigt' if k['ch24'] > 0 else 'fällt'} stark: {'+' if k['ch24'] > 0 else ''}"
+                        f"{str(k['ch24']).replace('.', ',')} % in 24 h, jetzt {_eur(k['eur'])}.")
+    rest = []
+    for g in c["grenzen"]:
+        k = p["kurse"].get(g["coin"])
+        if not k:
+            rest.append(g)
+            continue
+        hit = k["eur"] >= float(g["preis"]) if g.get("richtung") == "ueber" else k["eur"] <= float(g["preis"])
+        if hit:
+            msgs.append(f"{CY_COIN_NAME.get(g['coin'], g['coin'])} ist {'über' if g.get('richtung') == 'ueber' else 'unter'} {_eur(float(g['preis']))}: jetzt {_eur(k['eur'])}.")
+        else:
+            rest.append(g)
+    if len(rest) != len(c["grenzen"]):
+        _kv_set("cyber_krypto", {**cy_krypto_conf(), "grenzen": rest})
+    _kv_set("cyber_krypto_gemeldet", gem)
+    for m in msgs:
+        push_app(m, "Jarvis Krypto-Wächter", "info", kind="cyber", actions=[{"l": "Portfolio", "ask": "Wie steht mein Krypto-Portfolio?"}])
+    return msgs
+
+
+def _cy_domains(text: str) -> list[str]:
+    out = []
+    for m in _re.finditer(r"(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:[/:?#]\S*)?", str(text or "").lower()):
+        d = m.group(1).strip(".")
+        if d.startswith("www."):
+            d = d[4:]
+        if d not in out:
+            out.append(d)
+    return out[:10]
+
+
+def cy_krypto_pruefen(text: str) -> dict:
+    """Betrugs-/Phishing-Prüfung für Links, Nachrichten und Wallet-Adressen (ohne Netz, nur Regeln)."""
+    t = str(text or "")
+    low = t.lower()
+    gruende, stufe = [], 0
+
+    def hit(s: int, g: str):
+        nonlocal stufe
+        stufe = max(stufe, s)
+        gruende.append(g)
+    if _re.search(r"seed[\s-]*phrase|recovery[\s-]*phrase|wiederherstellungs\w*|private[\s-]*key|privater\s+schlüssel|(12|24)\s+wörter|secret\s+phrase", low):
+        hit(3, "Es wird nach Seed-Phrase oder privatem Schlüssel gefragt. Das fragt keine echte Börse und kein echter Support. Niemals eingeben.")
+    if _re.search(r"verdoppel|double\s+your|giveaway|airdrop.*(?:claim|sende|send)|send\s+\d.*get\s+\d|schick\w*\s+\d.*(?:zurück|doppelt)|garantiert\w*\s+(?:gewinn|rendite)|\d+\s*%\s*(?:täglich|pro\s+tag|daily)", low):
+        hit(3, "Typische Betrugsmasche: Verdoppeln, Giveaway oder garantierte Rendite.")
+    if _re.search(r"konto\s+(?:wird\s+)?gesperrt|verifizier\w*\s+(?:sie|dein|ihr)|innerhalb\s+von\s+\d+\s+(?:stunden|minuten)|sofort\s+handeln|letzte\s+warnung|wallet\s+(?:validier|synchronisier)", low):
+        hit(2, "Druck und Zeitnot („Konto gesperrt“, „sofort“) sind ein Warnzeichen.")
+    for d in _cy_domains(t):
+        if d in CY_BOERSEN or any(d.endswith("." + b) for b in CY_BOERSEN):
+            continue
+        for b in CY_BOERSEN:
+            marke = b.split(".")[0]
+            aehn = _difflib.SequenceMatcher(None, d.split(".")[0], marke).ratio()
+            if (marke in d and len(marke) >= 4) or aehn >= 0.8:
+                hit(3, f"Der Link {d} sieht aus wie {b}, ist es aber nicht (gefälschte Seite).")
+                break
+        if _re.search(r"\.(zip|top|xyz|click|link|support|live|cam|rest|icu|cfd|sbs)$", d) and stufe < 2:
+            hit(2, f"Die Adresse {d} hat eine Endung, die oft für Betrug genutzt wird.")
+    gesperrt = {str(x).strip() for x in cy_krypto_conf()["sperrliste"]}
+    for w in _re.findall(r"\b(?:bc1[0-9a-z]{25,62}|[13][1-9A-HJ-NP-Za-km-z]{25,34}|0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\b", t):
+        if w in gesperrt:
+            hit(3, f"Die Wallet {w[:10]}… steht auf deiner Sperrliste.")
+        else:
+            gruende.append(f"Wallet-Adresse ({cy_wallet_art(w) or 'unbekannt'}): {w[:10]}…{w[-4:]}. Vor dem Senden Zeichen für Zeichen vergleichen, "
+                           "Schadsoftware tauscht kopierte Adressen aus.")
+    urteil = ["Nichts Verdächtiges gefunden.", "Etwas ungewöhnlich, aber kein klares Warnzeichen.", "Vorsicht, das wirkt verdächtig.",
+              "Achtung, das ist sehr wahrscheinlich Betrug."][stufe]
+    return {"stufe": stufe, "urteil": urteil, "gruende": gruende[:8]}
+
+
+# ---------- Biosignal ----------
+CY_BIO_STD = {"puls": "", "stress": "", "hrv": "", "licht": "", "auto": False, "grenze": 70}
+
+
+def cy_bio_conf() -> dict:
+    return {**CY_BIO_STD, **(_kv_get("cyber_bio_conf", {}) or {})}
+
+
+def _cy_num(s) -> float | None:
+    try:
+        v = float(str((s or {}).get("state")).replace(",", "."))
+        return v if v == v else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def _cy_bio_sensoren(sts: list | None = None) -> dict:
+    c = cy_bio_conf()
+    sts = sts if sts is not None else await ha_states()
+    by = {s["entity_id"]: s for s in sts}
+    out = {}
+    for k, pat in (("puls", r"heart[_\s-]*rate|herzfrequenz|\bpuls\b|_puls|pulse"), ("stress", r"stress"),
+                   ("hrv", r"hrv|heart[_\s-]*rate[_\s-]*variab|herzratenvariab"), ("ruhe", r"resting[_\s-]*heart|ruhepuls|ruheherz")):
+        if c.get(k) and c[k] in by:
+            out[k] = by[c[k]]
+            continue
+        cand = [s for s in sts if s["entity_id"].startswith("sensor.") and _cy_num(s) is not None
+                and _re.search(pat, s["entity_id"] + " " + str((s.get("attributes") or {}).get("friendly_name") or ""), _re.I)]
+        if k == "puls":
+            cand = [s for s in cand if not _re.search(r"hrv|variab|resting|ruhe|min|max|avg|durchschnitt", s["entity_id"], _re.I)] or cand
+            cand.sort(key=lambda s: (str((s.get("attributes") or {}).get("unit_of_measurement") or "").lower() not in ("bpm", "schläge/min", "1/min"),
+                                     -_ts_of(s)))
+        else:
+            cand.sort(key=lambda s: -_ts_of(s))
+        if cand:
+            out[k] = cand[0]
+    return out
+
+
+def _ts_of(s: dict) -> float:
+    try:
+        return _dt.datetime.fromisoformat(str(s.get("last_updated") or s.get("last_changed") or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+async def cy_bio() -> dict:
+    if not _ha_ready():
+        return {"fehler": "Home Assistant ist nicht verbunden."}
+    sen = await _cy_bio_sensoren()
+    if not sen.get("puls") and not sen.get("stress"):
+        return {"fehler": "Keinen Puls- oder Stress-Sensor in Home Assistant gefunden (Uhr über Companion-App/Health Connect, Garmin, Fitbit …)."}
+    hist = _kv_get("cyber_bio_hist", []) or []
+    puls = _cy_num(sen.get("puls")) if sen.get("puls") else None
+    werte = sorted(h["p"] for h in hist if h.get("p"))
+    ruhe = werte[max(0, int(len(werte) * 0.1) - 1)] if len(werte) >= 12 else 62.0
+    if sen.get("ruhe") and 30 <= (_cy_num(sen["ruhe"]) or 0) <= 120:
+        ruhe = _cy_num(sen["ruhe"])
+    if sen.get("stress"):
+        stress, art = max(0.0, min(100.0, _cy_num(sen["stress"]) or 0)), "Stress-Sensor"
+    elif puls:
+        stress, art = max(0.0, min(100.0, (puls - ruhe) / max(20.0, ruhe * 0.6) * 100)), "aus Puls und Ruhepuls"
+    else:
+        stress, art = 0.0, ""
+    alter = max(time.time() - _ts_of(s) for s in sen.values()) if sen else 0
+    zustand = "ruhig" if stress < 35 else "angespannt" if stress < 70 else "hoch"
+    return {"puls": puls, "ruhe": round(ruhe), "stress": round(stress), "stress_art": art, "zustand": zustand,
+            "hrv": _cy_num(sen.get("hrv")) if sen.get("hrv") else None, "alter_min": round(alter / 60),
+            "sensoren": {k: v["entity_id"] for k, v in sen.items()},
+            "verlauf": [{"t": h["t"], "p": h.get("p"), "s": h.get("s")} for h in hist[-120:]], "conf": cy_bio_conf()}
+
+
+def cy_bio_say(b: dict) -> str:
+    if b.get("fehler"):
+        return b["fehler"]
+    t = []
+    if b.get("puls"):
+        t.append(f"Puls {round(b['puls'])} (Ruhepuls etwa {b['ruhe']})")
+    t.append(f"Stress {b['stress']} von 100, {b['zustand']}")
+    if b.get("hrv"):
+        t.append(f"HRV {round(b['hrv'])} ms")
+    s = "Biosignal: " + ", ".join(t) + "."
+    if b.get("alter_min", 0) > 30:
+        s += f" Die Werte sind {b['alter_min']} Minuten alt."
+    if b["zustand"] == "hoch":
+        s += " Atme ein paar Mal tief durch. Soll ich das Licht dimmen oder ruhige Musik spielen?"
+    return s
+
+
+async def cy_bio_beruhigen(dev: str = "") -> str:
+    c = cy_bio_conf()
+    if not c.get("licht"):
+        return "Dafür trag im Reiter Biosignal ein Licht ein."
+    await ha_req("POST", "services/light/turn_on", {"entity_id": c["licht"], "brightness_pct": 35, "color_temp_kelvin": 2700})
+    return "Ich habe das Licht warm und gedimmt."
+
+
+async def cy_bio_tick() -> None:
+    b = await cy_bio()
+    if b.get("fehler"):
+        return
+    if b.get("alter_min", 99) <= 15:
+        hist = _kv_get("cyber_bio_hist", []) or []
+        hist.append({"t": time.time(), "p": b.get("puls"), "s": b["stress"]})
+        _kv_set("cyber_bio_hist", hist[-2000:])
+    emit("cyber-bio", {k: b.get(k) for k in ("puls", "stress", "zustand")})
+    c = b["conf"]
+    hoch = (_kv_get("cyber_bio_hoch", 0) or 0) + 1 if b["stress"] >= float(c["grenze"]) and b.get("alter_min", 99) <= 15 else 0
+    _kv_set("cyber_bio_hoch", hoch)
+    if hoch == 3 and time.time() - (_kv_get("cyber_bio_gemeldet", 0) or 0) > 1800:
+        _kv_set("cyber_bio_gemeldet", time.time())
+        txt = f"Dein Stress ist seit ein paar Minuten hoch ({b['stress']}/100"
+        txt += f", Puls {round(b['puls'])})." if b.get("puls") else ")."
+        if c.get("auto") and c.get("licht"):
+            try:
+                txt += " " + await cy_bio_beruhigen()
+            except Exception:  # noqa: BLE001
+                pass
+        push_app(txt, "Jarvis Biosignal", "info", kind="cyber",
+                 actions=[{"l": "Ruhige Musik", "ask": "Spiel ruhige Musik zum Entspannen"}, {"l": "Licht dimmen", "ask": "Licht zur Beruhigung dimmen"}])
+
+
+# ---------- Acumen-Modus ----------
+_CY_ACU_PROMPT = (
+    "Du siehst ein Kamerabild (quadratisch, schwarze Ränder sind nur Füllung). Finde die wichtigen Dinge: Geräte (Fernseher, Lampe, Laptop, "
+    "Handy, Router, Kamera, Lautsprecher, Drucker, Heizung, Rollladen, Fenster, Tür, Steckdose, Konsole), Fahrzeuge, Pflanzen, Tiere, Schilder, "
+    "Texte und Personen. Personen NIE beschreiben, benennen oder schätzen (kein Alter, Geschlecht, Name), nur „Person“. Namen auf Deutsch, "
+    "kurz. Lesbare Texte/Marken als „text“. Rahmen in Koordinaten 0 bis 1000: [x1, y1, x2, y2]. Höchstens 25 Einträge. "
+    "Antworte NUR mit JSON: {\"objekte\":[{\"name\":\"Fernseher\",\"box\":[100,200,400,450],\"text\":\"LG\",\"sicher\":0.8}],\"ort\":\"Wohnzimmer\"}")
+_CY_ACU_DOMAIN = [
+    (r"fernseh|tv\b|monitor|bildschirm|beamer", ("media_player",), "fernseh|tv|beamer|monitor"),
+    (r"lampe|leuchte|licht|deckenlicht|stehlampe", ("light",), ""),
+    (r"lautsprecher|speaker|box|echo|sonos|homepod", ("media_player",), "speaker|lautsprecher|echo|sonos|homepod|box"),
+    (r"heizung|heizkörper|thermostat|klima", ("climate",), ""),
+    (r"rollladen|rollo|jalousie|markise", ("cover",), ""),
+    (r"steckdose|stecker", ("switch",), "steckdose|plug|stecker"),
+    (r"fenster", ("binary_sensor",), "fenster|window"),
+    (r"tür", ("binary_sensor", "lock"), "tür|tuer|door"),
+    (r"drucker", ("sensor",), "drucker|printer"),
+    (r"kamera", ("camera",), ""),
+    (r"staubsauger|saugroboter|roboter", ("vacuum",), ""),
+    (r"ventilator", ("fan",), ""),
+]
+_CY_ACU_NETZ = r"laptop|computer|pc\b|rechner|handy|smartphone|tablet|router|fritz|konsole|playstation|xbox|switch|drucker|kamera|nas|raspberry"
+
+
+async def cy_acumen(raw: bytes, mime: str, raum: str = "") -> dict:
+    txt, how = await vision_describe(raw, mime, _CY_ACU_PROMPT, max_tokens=1500, local_only=_vx_local())
+    if not txt:
+        raise RuntimeError("Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI).")
+    objs = _vision_scan_parse(txt)
+    ort = ""
+    j = _re.search(r"\"ort\"\s*:\s*\"([^\"]{1,40})\"", txt)
+    if j:
+        ort = _clean_name(j.group(1), 40)
+    raum = raum or ort
+    texte = {}
+    for m in _re.finditer(r"\{[^{}]*\"name\"\s*:\s*\"([^\"]+)\"[^{}]*\"text\"\s*:\s*\"([^\"]{1,60})\"", txt):
+        texte[_clean_name(m.group(1), 40).lower()] = _clean_name(m.group(2), 60)
+    sts = await ha_states() if _ha_ready() else []
+    radar = cy_radar_liste()
+    rnorm = _norm_de(raum or "").lower()
+    out = []
+    for o in objs[:25]:
+        nl = o["name"].lower()
+        info = {"name": o["name"], "box": o["box"], "score": o["score"], "text": texte.get(nl, ""), "zeilen": [], "aktion": None, "art": "ding"}
+        if _re.search(r"person|mensch|mann|frau|kind", nl):
+            info.update(name="Person", art="person", zeilen=["Personen erkennt Jarvis hier nicht (nur mit Zustimmung im Avatar-Modus)."])
+            out.append(info)
+            continue
+        for pat, doms, namepat in _CY_ACU_DOMAIN:
+            if not _re.search(pat, nl):
+                continue
+            cand = [s for s in sts if s["entity_id"].split(".")[0] in doms
+                    and (not namepat or _re.search(namepat, _norm_de(s["entity_id"] + " " + _ha_name(s)).lower()))]
+            if rnorm:
+                im_raum = [s for s in cand if rnorm in _norm_de(s["entity_id"] + " " + _ha_name(s)).lower()]
+                cand = im_raum or cand
+            if cand:
+                s = cand[0]
+                at = s.get("attributes") or {}
+                info["art"] = "ha"
+                info["zeilen"].append(f"{_ha_name(s)}: {s.get('state')}" + (f" {at.get('unit_of_measurement')}" if at.get("unit_of_measurement") else ""))
+                if at.get("current_temperature") is not None:
+                    info["zeilen"].append(f"Raum {at['current_temperature']} °C, Soll {at.get('temperature')} °C")
+                if at.get("media_title"):
+                    info["zeilen"].append(f"Läuft: {at['media_title']}")
+                if at.get("brightness") is not None:
+                    info["zeilen"].append(f"Helligkeit {round(int(at['brightness']) / 2.55)} %")
+                if s["entity_id"].split(".")[0] in ("light", "switch", "fan", "media_player", "cover"):
+                    info["aktion"] = {"l": "Umschalten", "entity_id": s["entity_id"]}
+                if len(cand) > 1:
+                    info["zeilen"].append(f"(+{len(cand) - 1} ähnliche in HA)")
+            break
+        if _re.search(_CY_ACU_NETZ, nl) and radar:
+            on = [g for g in radar if g["online"]]
+            treffer = [g for g in on if _re.search(_CY_ACU_NETZ, nl) and (
+                ("handy" in nl or "smartphone" in nl) and g.get("art") == "handy" or ("router" in nl or "fritz" in nl) and g.get("router")
+                or ("laptop" in nl or "pc" in nl or "computer" in nl or "rechner" in nl) and g.get("art") in ("pc", "laptop", "desktop")
+                or ("kamera" in nl and g.get("art") == "kamera") or ("drucker" in nl and g.get("art") == "drucker"))]
+            if treffer:
+                g = treffer[0]
+                info["art"] = "netz" if info["art"] == "ding" else info["art"]
+                info["zeilen"].append(f"Im Netz: {g['anzeige']} ({g['ip']})" + (" – FREMD" if g["fremd"] else ""))
+        if info["text"]:
+            info["zeilen"].append(f"Text: {info['text']}")
+        out.append(info)
+    return {"objekte": out, "ort": ort, "raum": raum, "how": how, "t": time.time()}
+
+
+# ---------- Digitaler Zwilling (NeonPlan 3D) ----------
+_cy_zw_cache: dict = {"t": 0, "plan": None, "rev": None, "fehler": ""}
+
+
+def _cy_zw_parse(b: dict) -> dict:
+    floors = []
+    for fl in (b or {}).get("floors") or []:
+        rooms, idx = [], {}
+        for r in fl.get("rooms") or []:
+            pts = [[float(p[0]), float(p[1])] for p in r.get("points") or [] if isinstance(p, (list, tuple)) and len(p) >= 2]
+            if len(pts) < 3:
+                continue
+            cx, cz = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+            lo = r.get("label_offset") or []
+            if len(lo) == 2:
+                cx, cz = cx + float(lo[0]), cz + float(lo[1])
+            idx[r.get("id")] = len(rooms)
+            rooms.append({"id": r.get("id") or "", "name": r.get("name") or "", "pts": pts, "c": [round(cx, 3), round(cz, 3)],
+                          "temp": ((r.get("climate") or {}).get("temperature") or "")})
+        opens = []
+        for o in fl.get("openings") or []:
+            i = idx.get(o.get("room_id"))
+            if i is None:
+                continue
+            pts = rooms[i]["pts"]
+            e = int(o.get("edge") or 0)
+            if not 0 <= e < len(pts):
+                continue
+            p, q = pts[e], pts[(e + 1) % len(pts)]
+            ln = ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2) ** 0.5
+            if ln < 0.01:
+                continue
+            dx, dz = (q[0] - p[0]) / ln, (q[1] - p[1]) / ln
+            off, w = float(o.get("offset") or 0), float(o.get("width") or 0.9)
+            opens.append({"a": [round(p[0] + dx * (off - w / 2), 3), round(p[1] + dz * (off - w / 2), 3)],
+                          "b": [round(p[0] + dx * (off + w / 2), 3), round(p[1] + dz * (off + w / 2), 3)],
+                          "typ": o.get("type") or "door", "kontakt": o.get("contact") or "", "raum": rooms[i]["id"]})
+        walls = [{"a": w["a"][:2], "b": w["b"][:2]} for w in fl.get("walls") or [] if isinstance(w, dict) and w.get("a") and w.get("b")]
+        spots = [{"e": p.get("entity_id") or "", "x": float(p.get("x") or 0), "z": float(p.get("z") or 0)}
+                 for p in fl.get("placements") or [] if p.get("entity_id") and p.get("marker") != "never"]
+        spots += [{"e": m.get("entity") or "", "x": float(m.get("x") or 0), "z": float(m.get("z") or 0)} for m in fl.get("furniture") or [] if m.get("entity")]
+        floors.append({"id": fl.get("id") or "", "name": fl.get("name") or "", "elev": float(fl.get("elevation") or 0), "rooms": rooms,
+                       "opens": opens, "walls": walls, "spots": spots})
+    return {"floors": floors}
+
+
+def _cy_in_poly(x: float, z: float, pts: list) -> bool:
+    inside, j = False, len(pts) - 1
+    for i in range(len(pts)):
+        xi, zi, xj, zj = pts[i][0], pts[i][1], pts[j][0], pts[j][1]
+        if (zi > z) != (zj > z) and x < (xj - xi) * (z - zi) / ((zj - zi) or 1e-9) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+async def cy_zwilling(force: bool = False) -> dict:
+    """Plan aus NeonPlan 3D (10 Minuten Zwischenspeicher, Svens Änderungen im Editor kommen damit von selbst) + Live-Zustände."""
+    if not _ha_ready():
+        return {"fehler": "Home Assistant ist nicht verbunden."}
+    if force or not _cy_zw_cache["plan"] or time.time() - _cy_zw_cache["t"] > 600:
+        try:
+            r = await ha_ws({"type": "neonplan3d/building/get"})
+            r = r or {}
+            plan = _cy_zw_parse(r.get("building") or r)
+            _cy_zw_cache.update(t=time.time(), plan=plan, rev=r.get("revision"), fehler="")
+            n = sum(len(f["rooms"]) for f in plan["floors"])
+            if n:
+                _cy_learn(f"Svens Wohnung (NeonPlan 3D): {len(plan['floors'])} Etage(n), Räume: "
+                          + ", ".join(r2["name"] for f in plan["floors"] for r2 in f["rooms"] if r2["name"])[:600] + ".", "cyber:zwilling")
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc)
+            if "unknown" in msg.lower() or "Unknown command" in msg:
+                msg = "NeonPlan 3D ist in Home Assistant nicht installiert."
+            _cy_zw_cache.update(fehler=msg[:200], t=time.time())
+            if not _cy_zw_cache["plan"]:
+                return {"fehler": msg[:200]}
+    plan = _cy_zw_cache["plan"]
+    ents = {s["e"] for f in plan["floors"] for s in f["spots"]} | {o["kontakt"] for f in plan["floors"] for o in f["opens"] if o["kontakt"]} \
+        | {r["temp"] for f in plan["floors"] for r in f["rooms"] if r["temp"]}
+    zust = {}
+    for s in await ha_states():
+        if s["entity_id"] in ents:
+            at = s.get("attributes") or {}
+            zust[s["entity_id"]] = {"s": s.get("state"), "n": _ha_name(s), "u": at.get("unit_of_measurement") or "",
+                                    "rgb": at.get("rgb_color"), "b": at.get("brightness")}
+    return {**plan, "zustaende": zust, "rev": _cy_zw_cache["rev"], "t": _cy_zw_cache["t"], "hinweis": _cy_zw_cache["fehler"]}
+
+
+def cy_zwilling_lage(z: dict) -> dict:
+    """Je Raum: Lichter an, offene Fenster/Türen, Temperatur."""
+    zu = z.get("zustaende") or {}
+    raeume = []
+    for f in z.get("floors") or []:
+        for r in f["rooms"]:
+            licht = [zu[s["e"]]["n"] for s in f["spots"] if s["e"].startswith(("light.", "switch.")) and (zu.get(s["e"]) or {}).get("s") == "on"
+                     and _cy_in_poly(s["x"], s["z"], r["pts"])]
+            offen = [o["typ"] for o in f["opens"] if o["raum"] == r["id"] and o["kontakt"] and (zu.get(o["kontakt"]) or {}).get("s") in ("on", "open")]
+            temp = (zu.get(r["temp"]) or {}).get("s") if r["temp"] else None
+            raeume.append({"etage": f["name"], "raum": r["name"], "licht": licht, "offen": offen, "temp": temp})
+    return {"raeume": raeume}
+
+
+def cy_zwilling_say(z: dict) -> str:
+    if z.get("fehler"):
+        return z["fehler"]
+    lg = cy_zwilling_lage(z)["raeume"]
+    if not lg:
+        return "Im NeonPlan ist noch kein Raum gezeichnet."
+    licht = [r for r in lg if r["licht"]]
+    offen = [r for r in lg if r["offen"]]
+    t = f"Digitaler Zwilling: {len(lg)} Räume. "
+    t += ("Licht an in " + ", ".join(r["raum"] for r in licht) + ". ") if licht else "Überall ist das Licht aus. "
+    t += ("Offen: " + ", ".join(f"{r['raum']} ({', '.join('Fenster' if x == 'window' else 'Tür' for x in r['offen'])})" for r in offen) + ". ") if offen else ""
+    temps = [f"{r['raum']} {r['temp']} °C" for r in lg if r["temp"] not in (None, "unknown", "unavailable")]
+    if temps:
+        t += "Temperaturen: " + ", ".join(temps[:6]) + "."
+    return t.strip()
+
+
+# ---------- Tresor ----------
+CY_TRESOR_DIR = DATA_DIR / "cyber" / "tresor"
+_cy_tresor: dict = {"key": None, "bis": 0.0}
+CY_TRESOR_MAX = 50 * 1024 * 1024
+
+
+def _cy_aes():
+    _esp_pip("cryptography", "cryptography")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: PLC0415
+    return AESGCM
+
+
+def _cy_tresor_key(code: str, salt: bytes) -> bytes:
+    return _hashlib.pbkdf2_hmac("sha256", cy_code_norm(code).encode("utf-8"), salt, 300_000, 32)
+
+
+def _cy_enc(key: bytes, data: bytes) -> bytes:
+    n = os.urandom(12)
+    return b"JT1" + n + _cy_aes()(key).encrypt(n, data, b"jarvis-tresor")
+
+
+def _cy_dec(key: bytes, blob: bytes) -> bytes:
+    if blob[:3] != b"JT1":
+        raise ValueError("Unbekanntes Format")
+    return _cy_aes()(key).decrypt(blob[3:15], blob[15:], b"jarvis-tresor")
+
+
+def cy_tresor_info() -> dict:
+    m = _kv_get("cyber_tresor", {}) or {}
+    offen = bool(_cy_tresor["key"]) and time.time() < _cy_tresor["bis"]
+    if not offen and _cy_tresor["key"]:
+        _cy_tresor.update(key=None, bis=0)
+    return {"eingerichtet": bool(m.get("salt")), "offen": offen, "bis": _cy_tresor["bis"] if offen else 0, "anzahl": m.get("anzahl", 0)}
+
+
+def cy_tresor_einrichten(code: str, alt: str = "") -> str:
+    code = cy_code_norm(code)
+    if len(code.replace(" ", "")) < 4:
+        raise ValueError("Der Tresor-Code braucht mindestens 4 Zeichen.")
+    m = _kv_get("cyber_tresor", {}) or {}
+    liste = []
+    if m.get("salt"):
+        if not alt:
+            raise ValueError("Zum Ändern brauche ich den alten Code.")
+        cy_tresor_auf(alt, 1)
+        liste = _cy_tresor_index()
+        old = _cy_tresor["key"]
+    salt = os.urandom(16)
+    key = _cy_tresor_key(code, salt)
+    CY_TRESOR_DIR.mkdir(parents=True, exist_ok=True)
+    if m.get("salt"):  # alles mit neuem Schlüssel neu verschlüsseln
+        for x in liste:
+            p = CY_TRESOR_DIR / (x["id"] + ".bin")
+            if p.is_file():
+                p.write_bytes(_cy_enc(key, _cy_dec(old, p.read_bytes())))
+    _kv_set("cyber_tresor", {"salt": base64.b64encode(salt).decode(), "check": base64.b64encode(_cy_enc(key, b"jarvis")).decode(), "anzahl": len(liste)})
+    _cy_tresor.update(key=key, bis=time.time() + 600)
+    _cy_tresor_index_save(liste)
+    return "Tresor ist eingerichtet und 10 Minuten offen." if not m.get("salt") else "Tresor-Code geändert."
+
+
+def cy_tresor_auf(code: str, minuten: int = 10) -> str:
+    m = _kv_get("cyber_tresor", {}) or {}
+    if not m.get("salt"):
+        raise ValueError("Der Tresor ist noch nicht eingerichtet (Fenster Cyber-Protokoll, Reiter Tresor).")
+    key = _cy_tresor_key(code, base64.b64decode(m["salt"]))
+    try:
+        ok = _cy_dec(key, base64.b64decode(m["check"])) == b"jarvis"
+    except Exception:  # noqa: BLE001
+        ok = False
+    if not ok:
+        f = (_kv_get("cyber_tresor_fehl", 0) or 0) + 1
+        _kv_set("cyber_tresor_fehl", f)
+        if f >= 3:
+            push_app(f"Tresor: {f}x falscher Code.", "Jarvis Tresor", "warn", kind="cyber")
+        raise ValueError("Der Tresor-Code stimmt nicht.")
+    _kv_set("cyber_tresor_fehl", 0)
+    _cy_tresor.update(key=key, bis=time.time() + max(1, min(120, int(minuten))) * 60)
+    event("Tresor geöffnet")
+    return f"Tresor ist offen ({max(1, min(120, int(minuten)))} Minuten), dann schließt er von selbst."
+
+
+def cy_tresor_zu() -> str:
+    _cy_tresor.update(key=None, bis=0)
+    return "Tresor ist zu."
+
+
+def _cy_need_open() -> bytes:
+    if not cy_tresor_info()["offen"]:
+        raise ValueError("Der Tresor ist zu. Sag „Tresor auf“ und deinen Code.")
+    return _cy_tresor["key"]
+
+
+def _cy_tresor_index() -> list[dict]:
+    key = _cy_need_open()
+    p = CY_TRESOR_DIR / "index.bin"
+    if not p.is_file():
+        return []
+    return _json.loads(_cy_dec(key, p.read_bytes()).decode("utf-8"))
+
+
+def _cy_tresor_index_save(liste: list[dict]) -> None:
+    key = _cy_need_open()
+    CY_TRESOR_DIR.mkdir(parents=True, exist_ok=True)
+    (CY_TRESOR_DIR / "index.bin").write_bytes(_cy_enc(key, _json.dumps(liste, ensure_ascii=False).encode("utf-8")))
+    m = _kv_get("cyber_tresor", {}) or {}
+    m["anzahl"] = len(liste)
+    _kv_set("cyber_tresor", m)
+
+
+def cy_tresor_rein(name: str, data: bytes, mime: str = "") -> dict:
+    key = _cy_need_open()
+    if len(data) > CY_TRESOR_MAX:
+        raise ValueError("Höchstens 50 MB je Datei.")
+    liste = _cy_tresor_index()
+    fid = _secrets.token_hex(8)
+    (CY_TRESOR_DIR / (fid + ".bin")).write_bytes(_cy_enc(key, data))
+    eintrag = {"id": fid, "name": _re.sub(r"[\\/\x00-\x1f]", "_", str(name or "datei"))[:120], "groesse": len(data), "mime": mime[:80], "t": time.time()}
+    liste.append(eintrag)
+    _cy_tresor_index_save(liste)
+    return eintrag
+
+
+def cy_tresor_raus(fid: str) -> tuple[dict, bytes]:
+    key = _cy_need_open()
+    x = next((e for e in _cy_tresor_index() if e["id"] == fid), None)
+    if not x or not _re.fullmatch(r"[0-9a-f]{16}", fid):
+        raise ValueError("Datei nicht im Tresor")
+    return x, _cy_dec(key, (CY_TRESOR_DIR / (fid + ".bin")).read_bytes())
+
+
+def cy_tresor_weg(fid: str) -> None:
+    liste = _cy_tresor_index()
+    if not any(e["id"] == fid for e in liste) or not _re.fullmatch(r"[0-9a-f]{16}", fid):
+        raise ValueError("Datei nicht im Tresor")
+    (CY_TRESOR_DIR / (fid + ".bin")).unlink(missing_ok=True)
+    _cy_tresor_index_save([e for e in liste if e["id"] != fid])
+
+
+# ---------- Einsatz-Briefing ----------
+async def cy_lage_daten() -> dict:
+    d: dict = {}
+    s = cy_status()
+    d["lockdown"] = "AKTIV seit " + _cy_when(s["lockdown"]["t"]) if s["lockdown"].get("an") else "kein Lockdown"
+    if s["ghost"].get("an"):
+        d["ghost"] = "Ghost-Modus an"
+    if s["dms"].get("an"):
+        d["dead_man"] = cy_dms_say()
+    try:
+        if _ha_ready():
+            w = await cy_wache(False)
+            if w.get("sensoren"):
+                d["tueren_fenster"] = cy_wache_say(w)
+    except Exception:  # noqa: BLE001
+        pass
+    lst = cy_radar_liste()
+    if lst:
+        on = [g for g in lst if g["online"]]
+        fr = [g for g in on if g["fremd"]]
+        d["netz"] = f"{len(on)} Geräte online" + (f", fremd: {', '.join(g['anzeige'] for g in fr[:4])}" if fr else ", keine fremden")
+    tr = [x for x in cy_koeder_treffer() if x["ip"] not in ("127.0.0.1", "::1") and time.time() - x["t"] < 86400]
+    if tr:
+        d["koeder"] = f"{len(tr)} Köder-Zugriffe in 24 h, zuletzt von {tr[-1]['ip']}"
+    f = (_kv_get("cyber_feed", {}) or {}).get("funde")
+    if f:
+        d["bedrohungen"] = f"{len(f)} offene Punkte, {len([x for x in f if x['schwere'] == 'hoch'])} wichtig"
+    lk = (_kv_get("cyber_lecks", {}) or {}).get("mails") or {}
+    if any(x["lecks"] for x in lk.values()):
+        d["datenlecks"] = ", ".join(f"{m}: {len(x['lecks'])}" for m, x in lk.items() if x["lecks"])
+    try:
+        if cy_krypto_conf()["portfolio"]:
+            p = await cy_portfolio()
+            d["krypto"] = f"{_eur(p['summe'])} ({'+' if p['ch24'] >= 0 else ''}{p['ch24']} % in 24 h)"
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if _ha_ready():
+            b = await cy_bio()
+            if not b.get("fehler") and b.get("alter_min", 99) <= 60:
+                d["biosignal"] = f"Stress {b['stress']}/100" + (f", Puls {round(b['puls'])}" if b.get("puls") else "")
+    except Exception:  # noqa: BLE001
+        pass
+    return d
+
+
+async def cy_einsatz() -> str:
+    d = await cy_lage_daten()
+    wx = ""
+    try:
+        wx = await _wx_brief()
+    except Exception:  # noqa: BLE001
+        pass
+    jetzt = _dt.datetime.now(_tz())
+    teile = [f"Einsatz-Briefing, {jetzt.strftime('%H:%M')} Uhr. Lage: {d['lockdown']}."]
+    for k, lbl in (("ghost", ""), ("tueren_fenster", ""), ("netz", "Netz"), ("koeder", "Decoy"), ("bedrohungen", "Bedrohungs-Feed"),
+                   ("datenlecks", "Datenlecks"), ("dead_man", ""), ("krypto", "Krypto"), ("biosignal", "Biosignal")):
+        if d.get(k):
+            teile.append((lbl + ": " if lbl else "") + str(d[k]).rstrip(".") + ".")
+    if wx:
+        teile.append("Wetter: " + wx.rstrip(".") + ".")
+    warn = [k for k in ("koeder", "datenlecks") if d.get(k)] + (["netz"] if "fremd:" in d.get("netz", "") else []) \
+        + (["bedrohungen"] if d.get("bedrohungen") and "0 wichtig" not in d["bedrohungen"] else [])
+    teile.append("Empfehlung: " + ("zuerst " + ", ".join({"koeder": "die Köder-Zugriffe prüfen", "datenlecks": "Passwörter nach den Lecks ändern",
+                                                          "netz": "fremde Geräte prüfen oder sperren", "bedrohungen": "wichtige Updates einspielen"}[w] for w in warn) + "."
+                                   if warn else "nichts Dringendes, alles im grünen Bereich."))
+    return " ".join(teile)
+
+
+_cy3_prev_briefing = briefing_data
+
+
+async def briefing_data(weather: str = "") -> dict:  # noqa: F811 - Sicherheitslage im normalen Briefing
+    out = await _cy3_prev_briefing(weather)
+    try:
+        d = await cy_lage_daten()
+        wichtig = {k: v for k, v in d.items() if k in ("koeder", "datenlecks", "bedrohungen", "biosignal") or (k == "netz" and "fremd:" in v)
+                   or (k == "lockdown" and "AKTIV" in v) or k == "ghost"}
+        if wichtig:
+            out["sicherheit"] = wichtig
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+# ---------- Endpunkte ----------
+@app.get("/j/cyber/lage")
+async def cyber_lage_get(teil: str = ""):
+    out: dict = {"tresor": cy_tresor_info(), "krypto_conf": cy_krypto_conf(), "bio_conf": cy_bio_conf()}
+    try:
+        if teil in ("", "krypto"):
+            out["krypto"] = await cy_portfolio()
+    except Exception as exc:  # noqa: BLE001
+        out["krypto_fehler"] = str(exc)[:200]
+    try:
+        if teil in ("", "bio") and _ha_ready():
+            out["bio"] = await cy_bio()
+    except Exception as exc:  # noqa: BLE001
+        out["bio"] = {"fehler": str(exc)[:200]}
+    if teil == "zwilling":
+        try:
+            out["zwilling"] = await cy_zwilling()
+            if not out["zwilling"].get("fehler"):
+                out["zwilling_lage"] = cy_zwilling_lage(out["zwilling"])
+        except Exception as exc:  # noqa: BLE001
+            out["zwilling"] = {"fehler": str(exc)[:200]}
+    if teil == "tresor" and cy_tresor_info()["offen"]:
+        out["tresor_liste"] = _cy_tresor_index()[::-1]
+    if teil == "briefing":
+        out["briefing"] = await cy_einsatz()
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/cyber/lage")
+async def cyber_lage_post(request: Request):
+    dev = _device_id(request)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    a = str(d.get("aktion") or "")
+    try:
+        if a == "krypto_conf":
+            c = cy_krypto_conf()
+            pf = []
+            for p in (d.get("portfolio") or [])[:30]:
+                cid = cy_coin_id(p.get("coin"))
+                if not cid:
+                    raise ValueError(f"Münze „{p.get('coin')}“ unbekannt (z. B. btc, eth, sol)")
+                w = str(p.get("wallet") or "").strip()
+                pf.append({"coin": cid, "menge": float(str(p.get("menge") or 0).replace(",", ".")), "wallet": w if cy_wallet_art(w) else ""})
+            gr = []
+            for g in (d.get("grenzen") or [])[:30]:
+                cid = cy_coin_id(g.get("coin"))
+                if cid and g.get("preis"):
+                    gr.append({"coin": cid, "richtung": "ueber" if g.get("richtung") == "ueber" else "unter", "preis": float(str(g["preis"]).replace(",", "."))})
+            _kv_set("cyber_krypto", {**c, "portfolio": pf, "grenzen": gr, "an": bool(d.get("an", c["an"])),
+                                     "alarm_pct": max(1.0, min(50.0, float(d.get("alarm_pct") or c["alarm_pct"]))),
+                                     "sperrliste": [str(x).strip() for x in (d.get("sperrliste") or c["sperrliste"]) if str(x).strip()][:100]})
+            r = {"meldung": "Gespeichert."}
+        elif a == "krypto_pruefen":
+            r = cy_krypto_pruefen(str(d.get("text") or "")[:5000])
+        elif a == "bio_conf":
+            _kv_set("cyber_bio_conf", {**cy_bio_conf(), **{k: d[k] for k in ("puls", "stress", "hrv", "licht", "auto", "grenze") if k in d}})
+            r = {"meldung": "Gespeichert."}
+        elif a == "bio_ruhe":
+            r = {"meldung": await cy_bio_beruhigen(dev)}
+        elif a == "zwilling_neu":
+            z = await cy_zwilling(force=True)
+            r = {"meldung": z.get("fehler") or "Plan neu geladen."}
+        elif a == "schalten":
+            eid = str(d.get("entity_id") or "")
+            dom = eid.split(".")[0]
+            if dom not in ("light", "switch", "fan", "cover", "media_player", "input_boolean"):
+                raise ValueError("Das kann ich hier nicht schalten.")
+            await ha_req("POST", f"services/{'cover' if dom == 'cover' else 'homeassistant'}/{'toggle' if dom != 'cover' else 'toggle'}", {"entity_id": eid})
+            r = {"meldung": "Umgeschaltet."}
+        elif a == "tresor_einrichten":
+            r = {"meldung": cy_tresor_einrichten(str(d.get("code") or ""), str(d.get("alt") or ""))}
+        elif a == "tresor_auf":
+            ok_v, why = cy_key_voice_ok(dev) if d.get("gesprochen") else (True, "")
+            if not ok_v:
+                raise ValueError(why)
+            r = {"meldung": cy_tresor_auf(str(d.get("code") or ""), int(d.get("minuten") or 10))}
+        elif a == "tresor_zu":
+            r = {"meldung": cy_tresor_zu()}
+        elif a == "tresor_rein":
+            m = _re.match(r"^data:([\w/+.-]*);base64,(.+)$", str(d.get("daten") or ""), _re.S)
+            if not m:
+                raise ValueError("Datei fehlt")
+            e = cy_tresor_rein(str(d.get("name") or "datei"), base64.b64decode(m.group(2)), m.group(1))
+            r = {"meldung": f"„{e['name']}“ liegt verschlüsselt im Tresor."}
+        elif a == "tresor_weg":
+            cy_tresor_weg(str(d.get("id") or ""))
+            r = {"meldung": "Aus dem Tresor gelöscht."}
+        else:
+            r = {"fehler": "Unbekannte Aktion"}
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        r = {"fehler": str(exc)[:300]}
+    return JSONResponse(r)
+
+
+@app.get("/j/cyber/tresor/{fid}")
+async def cyber_tresor_datei(fid: str):
+    try:
+        x, data = cy_tresor_raus(fid)
+    except ValueError as exc:
+        return JSONResponse({"fehler": str(exc)}, status_code=404 if "nicht" in str(exc) else 423)
+    return Response(data, media_type=x.get("mime") or "application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_urlquote(x['name'])}", "Cache-Control": "no-store"})
+
+
+@app.post("/j/cyber/acumen")
+async def cyber_acumen(request: Request):
+    """{image:'data:image/jpeg;base64,…' (quadratisch), raum?} -> Dinge mit Rahmen + Infos aus HA/Netz-Radar."""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    if cy_ghost().get("an"):
+        return JSONResponse({"fehler": "Ghost-Modus ist an: keine Kamera."}, status_code=423)
+    img = str(b.get("image") or "")
+    m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
+    if not m or len(img) > 6_000_000:
+        return JSONResponse({"fehler": "Bild fehlt"}, status_code=400)
+    try:
+        return JSONResponse(await cy_acumen(base64.b64decode(m.group(2)), m.group(1), str(b.get("raum") or "")[:40]))
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)}, status_code=502)
+
+
+# ---------- Werkzeuge ----------
+@_tool("cyber_krypto", "Krypto-Wächter: Kurs einer Münze (coin, z. B. btc) oder ganzes Portfolio (ohne coin)", {"coin": ("text", False, "")}, "lesen", group=_CYG)
+async def _t_cy_krypto(a, ctx):
+    return {"antwort": await cy_krypto_say(str(a.get("coin") or ""))}
+
+
+@_tool("cyber_krypto_eintragen", "Krypto-Wächter: Bestand setzen (coin, menge; menge 0 = entfernen) oder Preis-Alarm (grenze in Euro, richtung ueber|unter)",
+       {"coin": ("text", True, ""), "menge": ("text", False, ""), "grenze": ("text", False, ""), "richtung": ("text", False, "ueber|unter")}, "normal", group=_CYG)
+async def _t_cy_krypto_set(a, ctx):
+    cid = cy_coin_id(a.get("coin"))
+    if not cid:
+        return {"fehler": f"Münze „{a.get('coin')}“ kenne ich nicht."}
+    c = cy_krypto_conf()
+    if a.get("grenze"):
+        preis = float(str(a["grenze"]).replace(".", "").replace(",", ".") if "," in str(a["grenze"]) else str(a["grenze"]))
+        rich = "ueber" if str(a.get("richtung") or "").startswith(("ü", "u", "ue")) and "unter" not in str(a.get("richtung")) else "unter"
+        c["grenzen"].append({"coin": cid, "richtung": rich, "preis": preis})
+        _kv_set("cyber_krypto", c)
+        return {"meldung": f"Ich melde mich, wenn {CY_COIN_NAME.get(cid, cid)} {'über' if rich == 'ueber' else 'unter'} {_eur(preis)} geht."}
+    menge = float(str(a.get("menge") or 0).replace(",", "."))
+    pf = [p for p in c["portfolio"] if p["coin"] != cid]
+    if menge > 0:
+        pf.append({"coin": cid, "menge": menge, "wallet": ""})
+    _kv_set("cyber_krypto", {**c, "portfolio": pf})
+    return {"meldung": f"{CY_COIN_NAME.get(cid, cid)}: {str(menge).replace('.', ',')} eingetragen." if menge > 0 else f"{CY_COIN_NAME.get(cid, cid)} entfernt."}
+
+
+@_tool("cyber_betrug_pruefen", "Krypto-/Phishing-Prüfung: Link, Nachricht oder Wallet-Adresse auf Betrug prüfen", {"text": ("text", True, "")}, "lesen", group=_CYG)
+async def _t_cy_betrug(a, ctx):
+    r = cy_krypto_pruefen(str(a.get("text") or ""))
+    return {"antwort": r["urteil"] + (" " + " ".join(r["gruende"]) if r["gruende"] else ""), "stufe": r["stufe"]}
+
+
+@_tool("cyber_biosignal", "Biosignal: Puls, Stress und HRV von der Uhr (Home Assistant), Ruhepuls gelernt", {}, "lesen", group=_CYG)
+async def _t_cy_bio(a, ctx):
+    return {"antwort": cy_bio_say(await cy_bio())}
+
+
+@_tool("cyber_beruhigen", "Biosignal: Licht zur Beruhigung dimmen (warm, 35 %)", {}, "normal", group=_CYG)
+async def _t_cy_ruhe(a, ctx):
+    return {"meldung": await cy_bio_beruhigen((ctx or {}).get("dev", ""))}
+
+
+@_tool("cyber_zwilling", "Digitaler Zwilling (NeonPlan 3D): Lage je Raum (Licht an, Fenster/Türen offen, Temperatur)", {}, "lesen", group=_CYG)
+async def _t_cy_zw(a, ctx):
+    return {"antwort": cy_zwilling_say(await cy_zwilling())}
+
+
+@_tool("cyber_tresor", "Tresor (verschlüsselte Dateien): aktion status|zu|liste. Öffnen nur mit Code per Sprache („Tresor auf, Code …“) oder im Fenster",
+       {"aktion": ("text", False, "status|zu|liste")}, "lesen", group=_CYG)
+async def _t_cy_tresor(a, ctx):
+    w = str(a.get("aktion") or "status")
+    if w == "zu":
+        return {"meldung": cy_tresor_zu()}
+    i = cy_tresor_info()
+    if w == "liste" and i["offen"]:
+        return {"antwort": "Im Tresor: " + (", ".join(e["name"] for e in _cy_tresor_index()[-20:]) or "nichts") + "."}
+    return {"antwort": ("Der Tresor ist offen." if i["offen"] else "Der Tresor ist zu.") + f" {i['anzahl']} Datei(en)." if i["eingerichtet"]
+            else "Der Tresor ist noch nicht eingerichtet."}
+
+
+@_tool("cyber_einsatz", "Einsatz-Briefing: Sicherheitslage (Lockdown, Türen/Fenster, Netz, Köder, Lücken, Lecks, Krypto, Biosignal, Wetter)", {}, "lesen", group=_CYG)
+async def _t_cy_einsatz(a, ctx):
+    return {"antwort": await cy_einsatz()}
+
+
+TOOL_BEREICHE.insert(next((i for i, b in enumerate(TOOL_BEREICHE) if b[0] == "cyber"), len(TOOL_BEREICHE)), (
+    "cyber_lage", "Lage, Krypto & Tresor", ("cyber_krypto", "cyber_betrug", "cyber_biosignal", "cyber_beruhigen", "cyber_zwilling", "cyber_tresor", "cyber_einsatz"),
+    ("krypto", "bitcoin", "btc", "ethereum", "coin", "kurs", "portfolio", "wallet", "phishing", "betrug", "puls", "stress", "biosignal", "zwilling",
+     "grundriss", "neonplan", "tresor", "verschlüssel", "briefing", "einsatz", "lage"),
+    "Krypto-Wächter, Betrugs-Prüfung, Biosignal (Puls/Stress), Digitaler Zwilling (NeonPlan 3D), Tresor, Einsatz-Briefing"))
+_TB_NAME["cyber_lage"] = "Lage, Krypto & Tresor"
+
+
+# ---------- Sprache ----------
+_CY3_EINSATZ = _re.compile(r"\b(einsatz|mission)[\s-]*(briefing|lage|bericht)\b|\blage[\s-]*bericht\s+sicherheit\b|\bsicherheits[\s-]*lage\b|\bwie\s+ist\s+die\s+lage\b", _re.I)
+_CY3_KRYPTO = _re.compile(r"\b(krypto\w*|crypto|portfolio|bitcoin|btc|ethereum|eth|solana|dogecoin|xrp|cardano)\b", _re.I)
+_CY3_BESTAND = _re.compile(r"\bich\s+(?:habe|hab|besitze)\s+([\d.,]+)\s+([a-zäöü-]+)\b", _re.I)
+_CY3_BETRUG = _re.compile(r"\b(ist\s+(?:das|der\s+link|diese\s+(?:seite|mail|nachricht|adresse))\s+(?:betrug|echt|sicher|fake|phishing|seriös)|"
+                          r"prüf\w*\s+(?:den\s+link|die\s+(?:seite|wallet|adresse|nachricht)|auf\s+(?:betrug|phishing)))\b", _re.I)
+_CY3_BIO = _re.compile(r"\b(biosignal\w*|stress[\s-]*(?:level|wert)?|mein\w*\s+puls|wie\s+gestresst|herzschlag|neural[\s-]*anzeige)\b", _re.I)
+_CY3_RUHE = _re.compile(r"\b(licht\s+zur\s+beruhigung|beruhig\w*\s+(?:mich|das\s+licht)|ich\s+bin\s+gestresst)\b", _re.I)
+_CY3_ZW = _re.compile(r"\b(digital\w*\s+zwilling|zwilling|neonplan|grundriss)\b|\bwo\s+(?:ist|brennt)\s+(?:noch\s+)?(?:überall\s+)?licht\b", _re.I)
+_CY3_ACU = _re.compile(r"\b(acumen|scan[\s-]*modus|was\s+sehe\s+ich)\b", _re.I)
+_CY3_TRESOR = _re.compile(r"\btresor\b", _re.I)
+_CY3_OPEN = _re.compile(r"\b(öffne|zeig\w*)\b.*\b(krypto[\s-]*wächter|biosignal|acumen|zwilling|tresor[\s-]*fenster|einsatz[\s-]*briefing)\b", _re.I)
+
+
+async def cy3_nl(text: str, dev: str):
+    t = text.strip()
+    w = _cy_state.setdefault("tresor_wait", {}).get(dev)
+    if w and time.time() - w < 120:
+        m = _re.match(r"^\s*(?:der\s+)?(?:code|pin|kennwort)?\s*(?:ist|lautet)?[\s:,]*(.+?)[\s.!]*$", t, _re.I)
+        if m and (cy_code_norm(m.group(1)).replace(" ", "").isalnum() and len(cy_code_norm(m.group(1)).split()) <= 4):
+            _cy_state["tresor_wait"].pop(dev, None)
+            ok_v, why = cy_key_voice_ok(dev)
+            if not ok_v:
+                return why
+            return cy_tresor_auf(m.group(1))
+    m = _CY3_OPEN.search(t)
+    if m:
+        x = m.group(2).lower()
+        tab = "krypto" if "krypto" in x else "bio" if "bio" in x else "acumen" if "acumen" in x else "zwilling" if "zwilling" in x else "tresor" if "tresor" in x else "lage"
+        return {"say": "Ich öffne es.", "cyber": {"tab": tab}}
+    if _CY3_ACU.search(t):
+        return {"say": "Acumen-Modus: Ich öffne die Kamera und lege Infos über alles, was ich erkenne. Personen benenne ich nicht.", "cyber": {"tab": "acumen"}}
+    if _CY3_TRESOR.search(t):
+        if _re.search(r"\b(zu|schließ\w*|sperr\w*|verriegel\w*)\b", t, _re.I):
+            return cy_tresor_zu()
+        if _re.search(r"\b(auf|öffne\w*|entsperr\w*|aufmachen)\b", t, _re.I):
+            m = _re.search(r"\b(?:code|pin)\s*[:,]?\s*(.+?)[\s.!]*$", t, _re.I)
+            if m:
+                ok_v, why = cy_key_voice_ok(dev)
+                return why if not ok_v else cy_tresor_auf(m.group(1))
+            if not cy_tresor_info()["eingerichtet"]:
+                return {"say": "Der Tresor ist noch nicht eingerichtet. Ich öffne das Fenster.", "cyber": {"tab": "tresor"}}
+            _cy_state["tresor_wait"][dev] = time.time()
+            return "Wie lautet der Tresor-Code?"
+        if _re.search(r"\b(was\s+ist|liste|zeig|inhalt)\b", t, _re.I):
+            return (await _t_cy_tresor({"aktion": "liste"}, {})).get("antwort")
+        return (await _t_cy_tresor({"aktion": "status"}, {})).get("antwort")
+    if _CY3_EINSATZ.search(t):
+        return await cy_einsatz()
+    m = _CY3_BESTAND.search(t)
+    if m and cy_coin_id(m.group(2)):
+        return {"tool": ("cyber_krypto_eintragen", {"coin": m.group(2), "menge": m.group(1)})}
+    if _CY3_BETRUG.search(t) or (_re.search(r"\b(betrug|phishing|scam)\b", t, _re.I) and (_cy_domains(t) or cy_wallet_art(t.split()[-1]))):
+        r = cy_krypto_pruefen(t)
+        return r["urteil"] + (" " + " ".join(r["gruende"][:3]) if r["gruende"] else "")
+    if _CY3_RUHE.search(t):
+        return {"tool": ("cyber_beruhigen", {})}
+    if _CY3_BIO.search(t):
+        return cy_bio_say(await cy_bio())
+    if _CY3_ZW.search(t):
+        if _re.search(r"\b(zeig|öffne)\b", t, _re.I):
+            return {"say": "Ich öffne den digitalen Zwilling.", "cyber": {"tab": "zwilling"}}
+        return cy_zwilling_say(await cy_zwilling())
+    if _CY3_KRYPTO.search(t) and _re.search(r"\b(wie\s+steht|kurs|stand|wert|portfolio|preis|was\s+macht)\b", t, _re.I):
+        m = _re.search(r"\b(bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|xrp|cardano|ada|litecoin|ltc)\b", t, _re.I)
+        return await cy_krypto_say("" if _re.search(r"portfolio|krypto", t, _re.I) or not m else m.group(1))
+    return None
+
+
+_cy3_prev_nl = cy_nl
+
+
+async def cy_nl(text: str, dev: str):  # noqa: F811 - Teil 3 hängt sich an die Sprachbefehle von Teil 1 und 2
+    r = await _cy3_prev_nl(text, dev)
+    if r:
+        return r
+    try:
+        return await cy3_nl(text, dev)
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        return str(exc)[:300] or "Das ging gerade nicht."
+
+
+_cy3_prev_term = cy_term
+
+
+async def cy_term(cmd: str, dev: str) -> list[str]:  # noqa: F811 - Terminal: Lage-Befehle
+    low = cmd.strip().lower()
+    if low in ("hilfe", "help", "?", "befehle"):
+        return (await _cy3_prev_term(cmd, dev)) + ["  briefing           Einsatz-Briefing", "  krypto [coin]      Krypto-Wächter",
+                                                    "  bio                Biosignal", "  zwilling           Digitaler Zwilling", "  tresor zu          Tresor schließen"]
+    if low in ("briefing", "einsatz", "lage"):
+        return (await cy_einsatz()).split(". ")
+    if low.startswith("krypto"):
+        return [await cy_krypto_say(low[6:].strip())]
+    if low in ("bio", "biosignal", "puls"):
+        return [cy_bio_say(await cy_bio())]
+    if low in ("zwilling", "plan"):
+        return [cy_zwilling_say(await cy_zwilling())]
+    if low in ("tresor zu", "tresor"):
+        return [cy_tresor_zu() if low == "tresor zu" else (await _t_cy_tresor({}, {})).get("antwort")]
+    return await _cy3_prev_term(cmd, dev)
+
+
+# ---------- Hintergrund: Krypto alle 10 Min, Biosignal jede Minute, Tresor schließt von selbst ----------
+@app.on_event("startup")
+async def _cy3_start() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    async def loop():
+        await asyncio.sleep(40)
+        n = 0
+        while True:
+            try:
+                cy_tresor_info()
+                if n % 10 == 0:
+                    await cy_krypto_tick()
+                if _ha_ready() and (cy_bio_conf().get("puls") or n % 5 == 0):
+                    await cy_bio_tick()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Cyber Lage] {exc}", flush=True)
+            n += 1
+            await asyncio.sleep(60)
+    asyncio.create_task(loop())
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}
