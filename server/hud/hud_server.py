@@ -63961,6 +63961,1064 @@ def _agent_say(tool: str, args: dict) -> str:  # noqa: F811
     return _ha_wissen_prev_say(tool, args)
 
 
+# =====================================================================
+# Cyber-Protokoll (Sven, 14.12., Ideen nach der Serie „RZR: Cyber Protocol“). Teil 1 „Schutz“:
+#  - Lockdown-Protokoll: „Protokoll Lockdown“ sperrt alle PCs, schließt Rollläden (und Schlösser), macht Fotos mit allen
+#    Kameras, schickt Alarm an App + Uhr. Während Lockdown wacht Jarvis über Türen/Fenster/Bewegung (Zeitleiste + Push).
+#  - Stiller Alarm: ein Codewort löst Lockdown unauffällig aus (neutrale Antwort, nichts im HUD, Push + Vertrauensperson).
+#  - Tür-/Fenster-Wache: offene Türen/Fenster aus HA, Zeitleiste, Meldung bei jeder Änderung im Lockdown.
+#  - Ghost-Modus: Mikrofon, Kamera und Standort-Teilen aus (alle HUDs), Server holt keine Kamerabilder; „Wer hört mit?“.
+#  - Stimm-Schlüssel: kritische Befehle nur mit Code (+ passender Stimme, wenn gesprochen und ein Stimmprofil da ist).
+#  - Dead-Man-Switch: meldet sich Sven X Stunden (Standard 48) nicht, gehen Mail + SMS an die Vertrauensperson.
+#  - Hacker-Terminal: Konsole im Filmstil, Befehle tippen/sprechen, live sehen, welche Werkzeuge Jarvis gerade benutzt.
+# Alles per Sprache ohne Fenster (cy_nl), Werkzeuge cyber_*, Fenster „Cyber-Protokoll“ + „Hacker-Terminal“, Kachel.
+# =====================================================================
+PUSH_KINDS.setdefault("cyber", "Cyber-Protokoll (Lockdown, Wache, Dead-Man)")
+PLAIN_FIELDS |= {"push_k_cyber"}
+CY_DIR = DATA_DIR / "cyber"
+_CYG = "Cyber-Protokoll"
+CY_DEFAULT = {
+    "lock_pc": True, "lock_covers": True, "lock_locks": True, "lock_cams": True, "lock_push": True, "lock_kontakt": False,
+    "covers": "", "wache": True, "wache_bewegung": True, "still_wort": "", "still_antwort": "In Ordnung.",
+    "key_an": True, "key_person": "", "key_kritisch": True, "key_loeschen": True, "key_lockdown": False,
+    "dms_an": False, "dms_stunden": 48, "dms_name": "", "dms_mail": "", "dms_sms": "", "dms_text": "",
+}
+_CY_WACHE_KLASSEN = {"door": "Tür", "window": "Fenster", "opening": "Öffnung", "garage_door": "Garagentor"}
+_CY_BEWEGUNG = {"motion": "Bewegung", "occupancy": "Anwesenheit", "presence": "Anwesenheit"}
+_cy_state: dict = {"wache_last": {}, "wache_push": {}, "key_wait": {}, "vp": {}, "medien": {}, "term": {}}
+
+
+def cy_conf() -> dict:
+    c = {**CY_DEFAULT, **{k: v for k, v in (_kv_get("cyber_conf", {}) or {}).items() if k in CY_DEFAULT}}
+    try:
+        c["dms_stunden"] = max(1, min(720, int(float(c.get("dms_stunden") or 48))))
+    except (TypeError, ValueError):
+        c["dms_stunden"] = 48
+    return c
+
+
+def cy_conf_set(d: dict) -> dict:
+    c = cy_conf()
+    for k, v in (d or {}).items():
+        if k not in CY_DEFAULT:
+            continue
+        if isinstance(CY_DEFAULT[k], bool):
+            c[k] = v in (True, 1, "1", "true", "an", "on")
+        elif isinstance(CY_DEFAULT[k], int):
+            try:
+                c[k] = int(float(v))
+            except (TypeError, ValueError):
+                continue
+        else:
+            c[k] = str(v or "").strip()[:300]
+    if c.get("dms_mail") and not _re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", c["dms_mail"]):
+        raise ValueError("Die E-Mail-Adresse der Vertrauensperson sieht nicht richtig aus.")
+    if c.get("dms_sms") and not _sms_norm(c["dms_sms"]):
+        raise ValueError("Die Handynummer der Vertrauensperson sieht nicht richtig aus (z. B. +4917612345678).")
+    _kv_set("cyber_conf", {k: c[k] for k in CY_DEFAULT})
+    return cy_conf()
+
+
+def _cy_learn(text: str, ref: str) -> None:
+    """Alles, was das Cyber-Protokoll tut oder lernt, ins Gehirn (Quelle „Cyber-Protokoll“)."""
+    try:
+        if fact_add(text, "fakt", _CYG, ref, "ok", unique_ref=True):
+            _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Cyber] Gehirn: {exc}", flush=True)
+
+
+def _cy_when(t: float) -> str:
+    return _dt.datetime.fromtimestamp(t, _tz()).strftime("%d.%m. %H:%M")
+
+
+# ---------------- Stimm-Schlüssel ----------------
+_CY_ZAHLWORT = {"null": "0", "eins": "1", "ein": "1", "zwei": "2", "zwo": "2", "drei": "3", "vier": "4", "fünf": "5", "fuenf": "5",
+                "sechs": "6", "sieben": "7", "acht": "8", "neun": "9"}
+
+
+def cy_code_norm(s: str) -> str:
+    """„eins zwei drei Falke“ und „123 falke“ ergeben dasselbe: Zahlwörter zu Ziffern, nur Buchstaben/Ziffern, klein."""
+    ws = _re.findall(r"[0-9a-zäöüß]+", str(s or "").lower())
+    return "".join(_CY_ZAHLWORT.get(w, w) for w in ws)
+
+
+def _cy_code_hash(code: str, salt: str) -> str:
+    return _hashlib.pbkdf2_hmac("sha256", cy_code_norm(code).encode(), salt.encode(), 120_000).hex()
+
+
+def cy_key_set(neu: str, alt: str = "") -> str:
+    k = _kv_get("cyber_key", {}) or {}
+    if k.get("hash") and not cy_key_ok_code(alt):
+        raise ValueError("Der alte Code stimmt nicht.")
+    n = cy_code_norm(neu)
+    if not n:
+        _kv_set("cyber_key", {})
+        return "Stimm-Schlüssel gelöscht. Kritische Befehle brauchen keinen Code mehr."
+    if len(n) < 4:
+        raise ValueError("Der Code braucht mindestens 4 Zeichen (Zahlen oder Wörter).")
+    salt = _secrets.token_hex(8)
+    _kv_set("cyber_key", {"salt": salt, "hash": _cy_code_hash(n, salt), "t": time.time()})
+    _cy_learn("Sven hat einen Stimm-Schlüssel (Code) für kritische Befehle eingerichtet. Den Code selbst kennt Jarvis nicht im Klartext.",
+              "cyber:schluessel")
+    return "Stimm-Schlüssel gespeichert."
+
+
+def cy_key_active() -> bool:
+    return bool(cy_conf()["key_an"] and (_kv_get("cyber_key", {}) or {}).get("hash"))
+
+
+def cy_key_ok_code(code: str) -> bool:
+    k = _kv_get("cyber_key", {}) or {}
+    if not k.get("hash") or not cy_code_norm(code):
+        return False
+    return hmac.compare_digest(k["hash"], _cy_code_hash(code, k.get("salt", "")))
+
+
+def _cy_owner() -> str:
+    c = cy_conf()
+    if c["key_person"]:
+        return c["key_person"]
+    ppl = [n for n, p in _people().items() if (p or {}).get("vps")]
+    return ppl[0] if len(ppl) == 1 else ""
+
+
+def cy_key_voice_ok(dev: str) -> tuple[bool, str]:
+    """Gesprochen (Stimmprofil der letzten 20 s) -> die Stimme muss zum Besitzer passen. Getippt -> nur der Code zählt."""
+    v = _cy_state["vp"].get(dev)
+    if not v or time.time() - v["t"] > 20:
+        return True, ""
+    owner = _cy_owner()
+    if not owner:
+        return True, ""
+    if v["name"] != owner:
+        return False, f"Die Stimme passt nicht zu {owner}. Der Befehl bleibt gesperrt."
+    return True, ""
+
+
+def cy_key_needed(name: str, t: dict | None = None) -> bool:
+    if not cy_key_active():
+        return False
+    c = cy_conf()
+    if name in ("cyber_lockdown_aufheben", "cyber_deadman_aus", "cyber_schluessel_aus"):
+        return True
+    if name == "cyber_lockdown" and c["key_lockdown"]:
+        return True
+    t = t or TOOLS.get(name) or {}
+    if c["key_loeschen"] and _re.search(r"l(?:oe|ö)sch|entfern|delete|papierkorb|vergessen", name):
+        return True
+    return bool(c["key_kritisch"] and t.get("risk") == "kritisch")
+
+
+_cy_prev_tool_run = tool_run
+
+
+async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:  # noqa: F811 - Stimm-Schlüssel vor kritischen Befehlen
+    ctx = ctx or {}
+    if not ctx.get("cy_key") and cy_key_needed(str(name)):
+        dev = ctx.get("dev", "?")
+        _cy_state["key_wait"][dev] = {"tool": str(name), "args": args if isinstance(args, dict) else {}, "ctx": dict(ctx), "t": time.time()}
+        _tool_log(ctx, str(name), args if isinstance(args, dict) else {}, "kritisch", "gefragt", "Stimm-Schlüssel nötig")
+        return {"fehler": "Dafür brauche ich deinen Stimm-Schlüssel. Sag jetzt „Code“ und deinen Code (z. B. „Code 4711 Falke“).",
+                "_key": True}
+    return await _cy_prev_tool_run(name, args, ctx, confirmed=confirmed or bool(ctx.get("cy_key")))
+
+
+async def cy_key_answer(dev: str, text: str) -> dict | None:
+    """„Code 4711“ (oder nur der Code, kurz nachdem Jarvis danach gefragt hat) -> wartenden Befehl ausführen."""
+    w = _cy_state["key_wait"].get(dev)
+    if not w or time.time() - w["t"] > 180:
+        return None
+    if _NO.search(text):
+        _cy_state["key_wait"].pop(dev, None)
+        return {"say": "Verstanden, ich lasse es."}
+    m = _re.match(r"^\s*(?:jarvis[\s,]*)?(?:der\s+)?(?:code|pin|schlüssel|kennwort|passwort)\s*(?:ist|lautet)?[\s:,]*(.+?)[\s.!]*$", text, _re.I)
+    # ohne „Code …“ nur, wenn es wie ein Code aussieht (nur Zahlen oder höchstens zwei Wörter), sonst normal weiter
+    nackt = text.strip(" .!")
+    code = m.group(1) if m else (nackt if cy_code_norm(nackt).isdigit() or len(nackt.split()) <= 2 else "")
+    if not code:
+        return None
+    ok_v, why = cy_key_voice_ok(dev)
+    if not ok_v:
+        _cy_state["key_wait"].pop(dev, None)
+        _cy_key_fail(dev, why)
+        return {"say": why}
+    if not cy_key_ok_code(code):
+        w["fehl"] = w.get("fehl", 0) + 1
+        if w["fehl"] >= 3:
+            _cy_state["key_wait"].pop(dev, None)
+            _cy_key_fail(dev, "Dreimal falscher Code")
+            return {"say": "Dreimal falscher Code. Der Befehl ist abgebrochen, und ich habe dir eine Warnung geschickt."}
+        return {"say": "Der Code stimmt nicht. Nochmal?"}
+    _cy_state["key_wait"].pop(dev, None)
+    res = await tool_run(w["tool"], w["args"], {**w["ctx"], "cy_key": True}, confirmed=True)
+    if res.get("fehler"):
+        return {"say": f"Code stimmt, aber: {res['fehler']}"}
+    client = res.get("_client") or {}
+    return {"say": str(res.get("meldung") or res.get("antwort") or "Code stimmt. Erledigt."), **client}
+
+
+def _cy_key_fail(dev: str, why: str) -> None:
+    dn = (_devices.get(dev) or {}).get("name") or dev
+    push_app(f"Stimm-Schlüssel: {why} (Gerät {dn}).", "Jarvis Cyber", "warn", kind="cyber")
+    event(f"Stimm-Schlüssel abgewiesen: {why} ({dn})")
+
+
+_cy_prev_person_from_request = _person_from_request
+
+
+def _person_from_request(dev: str, vp) -> str:  # noqa: F811 - für den Stimm-Schlüssel merken, ob gerade gesprochen wurde
+    name = _cy_prev_person_from_request(dev, vp)
+    if vp is not None:
+        n = ""
+        try:
+            n = _voice_identify(vp)[0]
+        except Exception:  # noqa: BLE001
+            pass
+        _cy_state["vp"][dev] = {"t": time.time(), "name": n}
+    return name
+
+
+# ---------------- Tür-/Fenster-Wache ----------------
+def _cy_wache_art(st: dict) -> str:
+    if not str(st.get("entity_id", "")).startswith("binary_sensor."):
+        return ""
+    dc = str((st.get("attributes") or {}).get("device_class") or "")
+    if dc in _CY_WACHE_KLASSEN:
+        return _CY_WACHE_KLASSEN[dc]
+    if dc in _CY_BEWEGUNG:
+        return _CY_BEWEGUNG[dc]
+    return ""
+
+
+async def cy_wache(force: bool = True) -> dict:
+    """Türen/Fenster/Bewegung aus Home Assistant: was ist offen, was hat sich bewegt."""
+    if not _ha_ready():
+        return {"fehler": "Home Assistant ist nicht eingerichtet (Einstellungen → Verbindungen → Home Assistant)."}
+    sts = await ha_states(force=force)
+    offen, bewegung, alle = [], [], 0
+    for st in sts:
+        art = _cy_wache_art(st)
+        if not art:
+            continue
+        alle += 1
+        if st.get("state") == "on":
+            item = {"id": st["entity_id"], "name": _ha_name(st), "art": art, "seit": st.get("last_changed", "")}
+            (bewegung if art in _CY_BEWEGUNG.values() else offen).append(item)
+    return {"offen": offen, "bewegung": bewegung, "sensoren": alle}
+
+
+def cy_wache_say(w: dict) -> str:
+    if w.get("fehler"):
+        return w["fehler"]
+    if not w["sensoren"]:
+        return "In Home Assistant habe ich keine Tür- oder Fenstersensoren gefunden."
+    if not w["offen"]:
+        txt = "Alle Türen und Fenster sind zu."
+    else:
+        txt = "Offen: " + ", ".join(f"{x['name']} ({x['art']})" for x in w["offen"][:12]) + "."
+    if w["bewegung"]:
+        txt += f" Bewegung gerade: {', '.join(x['name'] for x in w['bewegung'][:6])}."
+    return txt
+
+
+def _cy_ld() -> dict:
+    return _kv_get("cyber_lockdown", {}) or {}
+
+
+def _cy_ld_save(d: dict) -> None:
+    _kv_set("cyber_lockdown", d)
+
+
+def _cy_ld_log(text: str, art: str = "info") -> None:
+    d = _cy_ld()
+    if not d.get("an"):
+        return
+    d.setdefault("zeitleiste", []).append({"t": time.time(), "text": text[:300], "art": art})
+    d["zeitleiste"] = d["zeitleiste"][-300:]
+    _cy_ld_save(d)
+
+
+async def _cy_wache_tick() -> None:
+    """Im Lockdown: jede Änderung an Tür/Fenster/Bewegung in die Zeitleiste und als Push (je Sensor höchstens 1/Min)."""
+    c = cy_conf()
+    if not c["wache"] or not _ha_ready():
+        return
+    sts = await ha_states(force=True)
+    last = _cy_state["wache_last"]
+    ld = _cy_ld()
+    for st in sts:
+        art = _cy_wache_art(st)
+        if not art or (art in _CY_BEWEGUNG.values() and not c["wache_bewegung"]):
+            continue
+        eid, now_s = st["entity_id"], st.get("state")
+        prev = last.get(eid)
+        last[eid] = now_s
+        if prev is None or prev == now_s or now_s not in ("on", "off") or not ld.get("an"):
+            continue
+        nm = _ha_name(st)
+        if art in _CY_BEWEGUNG.values():
+            if now_s != "on":
+                continue
+            txt = f"{art}: {nm}"
+        else:
+            txt = f"{nm} ({art}) {'geöffnet' if now_s == 'on' else 'geschlossen'}"
+        _cy_ld_log(txt, "warn" if now_s == "on" else "info")
+        if now_s == "on" and time.time() - _cy_state["wache_push"].get(eid, 0) > 60:
+            _cy_state["wache_push"][eid] = time.time()
+            push_app(f"Lockdown: {txt}.", "Jarvis Lockdown", "alarm", kind="alarm",
+                     actions=[{"l": "Was ist los?", "ask": "Zeig mir die Lockdown-Zeitleiste"}, {"l": "Kamerabild", "ask": "Was siehst du auf den Kameras?"}])
+
+
+# ---------------- Lockdown ----------------
+def _cy_pcs() -> list[str]:
+    now = time.time()
+    return [k for k, v in _devices.items() if v.get("mode") == "pc" and v.get("art") != "knoten" and now - v.get("seen", 0) < 20]
+
+
+async def _cy_ha_call(dom: str, svc: str, ids: list[str]) -> str:
+    if not ids:
+        return ""
+    await ha_req("POST", f"services/{dom}/{svc}", {"entity_id": ids})
+    return ""
+
+
+async def _cy_fotos(ordner: Path) -> list[dict]:
+    out = []
+    try:
+        cams = await _cams_all(True)
+    except Exception:  # noqa: BLE001
+        cams = []
+
+    async def one(c):
+        try:
+            r = await asyncio.wait_for(_cy_prev_cam_snap(c["id"]), 20)
+            body = getattr(r, "body", b"") or b""
+            if getattr(r, "status_code", 200) >= 400 or len(body) < 200:
+                return None
+            fn = _re.sub(r"[^A-Za-z0-9_-]", "_", str(c["id"]))[:40] + ".jpg"
+            (ordner / fn).write_bytes(body)
+            return {"kamera": c.get("name") or c["id"], "datei": fn}
+        except Exception:  # noqa: BLE001
+            return None
+    for r in await asyncio.gather(*[one(c) for c in cams[:12]]):
+        if r:
+            out.append(r)
+    return out
+
+
+async def cy_lockdown(dev: str = "", quelle: str = "Befehl", still: bool = False) -> dict:
+    """Protokoll Lockdown. Gibt die Schritte mit Ergebnis zurück."""
+    c = cy_conf()
+    t0 = time.time()
+    lid = _dt.datetime.fromtimestamp(t0, _tz()).strftime("%Y%m%d-%H%M%S")
+    ordner = CY_DIR / "lockdown" / lid
+    ordner.mkdir(parents=True, exist_ok=True)
+    d = {"an": True, "id": lid, "t": t0, "quelle": quelle, "still": still, "schritte": [], "fotos": [], "zeitleiste": []}
+    _cy_ld_save(d)
+    _cy_ld_log(f"Lockdown ausgelöst ({quelle}{', still' if still else ''})", "warn")
+    schritte = []
+
+    async def step(name, coro):
+        try:
+            r = await asyncio.wait_for(coro, 40)
+            schritte.append({"name": name, "ok": True, "info": r or ""})
+        except Exception as exc:  # noqa: BLE001
+            schritte.append({"name": name, "ok": False, "info": str(exc)[:200]})
+    jobs = []
+    if c["lock_pc"]:
+        async def lock_pcs():
+            pcs = _cy_pcs()
+            if not pcs:
+                return "kein PC mit offenem Jarvis"
+            rs = await asyncio.gather(*[pc_call(dev, "lock", {}, 12, target=p) for p in pcs], return_exceptions=True)
+            return f"{sum(1 for r in rs if isinstance(r, dict) and not r.get('fehler'))} von {len(pcs)} PC(s) gesperrt"
+        jobs.append(step("PCs sperren", lock_pcs()))
+    if _ha_ready() and (c["lock_covers"] or c["lock_locks"]):
+        sts = await ha_states(force=True)
+        if c["lock_covers"]:
+            want = [x.strip() for x in str(c["covers"] or "").split(",") if x.strip()]
+            covers = want or [s["entity_id"] for s in sts if s["entity_id"].startswith("cover.")]
+
+            async def cov():
+                await _cy_ha_call("cover", "close_cover", covers)
+                return f"{len(covers)} Rollläden/Abdeckungen schließen" if covers else "keine Rollläden gefunden"
+            jobs.append(step("Rollläden schließen", cov()))
+        if c["lock_locks"]:
+            locks = [s["entity_id"] for s in sts if s["entity_id"].startswith("lock.") and s.get("state") != "locked"]
+
+            async def lck():
+                await _cy_ha_call("lock", "lock", locks)
+                return f"{len(locks)} Schloss/Schlösser abschließen" if locks else "alle Schlösser schon zu"
+            jobs.append(step("Schlösser abschließen", lck()))
+    if c["lock_cams"]:
+        async def fotos():
+            f = await _cy_fotos(ordner)
+            d2 = _cy_ld()
+            d2["fotos"] = f
+            _cy_ld_save(d2)
+            return f"{len(f)} Foto(s)"
+        jobs.append(step("Kamerafotos", fotos()))
+    await asyncio.gather(*jobs)
+    try:
+        w = await cy_wache()
+        if not w.get("fehler"):
+            _cy_state["wache_last"] = {}
+            await _cy_wache_tick()  # Ausgangslage merken
+            if w["offen"]:
+                schritte.append({"name": "Türen/Fenster", "ok": False, "info": "offen: " + ", ".join(x["name"] for x in w["offen"][:8])})
+            else:
+                schritte.append({"name": "Türen/Fenster", "ok": True, "info": "alle zu"})
+    except Exception as exc:  # noqa: BLE001
+        schritte.append({"name": "Türen/Fenster", "ok": False, "info": str(exc)[:200]})
+    d = _cy_ld()
+    d["schritte"] = schritte
+    _cy_ld_save(d)
+    for s in schritte:
+        _cy_ld_log(f"{s['name']}: {s['info'] or ('ok' if s['ok'] else 'Fehler')}", "info" if s["ok"] else "warn")
+    kurz = "; ".join(f"{s['name']}: {s['info'] or ('ok' if s['ok'] else 'Fehler')}" for s in schritte)
+    if c["lock_push"] or still:
+        push_app(("Stiller Alarm" if still else "Protokoll Lockdown") + f" ausgelöst. {kurz}", "Jarvis Lockdown", "alarm", kind="alarm",
+                 actions=[{"l": "Aufheben", "ask": "Lockdown aufheben"}, {"l": "Zeitleiste", "ask": "Zeig mir die Lockdown-Zeitleiste"}])
+    if still or c["lock_kontakt"]:
+        asyncio.get_running_loop().create_task(_cy_kontakt_melden(
+            ("STILLER ALARM" if still else "LOCKDOWN") + f": Bei {_cy_name()} wurde um {_cy_when(t0)} "
+            + ("ein stiller Alarm ausgelöst. Bitte melde dich bei ihm oder sieh nach." if still else "das Sicherheits-Protokoll ausgelöst."),
+            "Jarvis: " + ("stiller Alarm" if still else "Lockdown")))
+    emit("cyber", {"lockdown": True, "still": still})
+    event(f"Cyber-Protokoll: Lockdown ({quelle})")
+    _cy_learn(f"Am {_cy_when(t0)} hat Jarvis das Lockdown-Protokoll ausgeführt ({quelle}). {kurz}", f"cyber:lockdown:{lid}")
+    return {"meldung": ("Protokoll Lockdown aktiv. " + kurz) if not still else (c["still_antwort"] or "In Ordnung."),
+            "schritte": schritte, "id": lid}
+
+
+async def cy_lockdown_aus(oeffnen: bool = False) -> dict:
+    d = _cy_ld()
+    if not d.get("an"):
+        return {"meldung": "Es läuft kein Lockdown."}
+    _cy_ld_log("Lockdown aufgehoben", "info")
+    d = _cy_ld()
+    d.update(an=False, ende=time.time())
+    hist = _kv_get("cyber_lockdowns", []) or []
+    hist.append({k: d.get(k) for k in ("id", "t", "ende", "quelle", "still", "schritte", "fotos", "zeitleiste")})
+    _kv_set("cyber_lockdowns", hist[-30:])
+    _cy_ld_save(d)
+    msg = "Lockdown aufgehoben."
+    if oeffnen and _ha_ready():
+        c = cy_conf()
+        want = [x.strip() for x in str(c["covers"] or "").split(",") if x.strip()]
+        covers = want or [s["entity_id"] for s in await ha_states(force=True) if s["entity_id"].startswith("cover.")]
+        try:
+            await _cy_ha_call("cover", "open_cover", covers)
+            msg += f" {len(covers)} Rollläden gehen wieder auf."
+        except Exception as exc:  # noqa: BLE001
+            msg += f" Rollläden öffnen ging nicht: {exc}"
+    emit("cyber", {"lockdown": False})
+    push_app(msg, "Jarvis Lockdown", "info", kind="cyber")
+    return {"meldung": msg}
+
+
+def cy_zeitleiste_say(n: int = 8) -> str:
+    d = _cy_ld()
+    if not d.get("zeitleiste"):
+        h = (_kv_get("cyber_lockdowns", []) or [])
+        if not h:
+            return "Es gab noch keinen Lockdown."
+        d = h[-1]
+    z = d.get("zeitleiste") or []
+    kopf = "Lockdown läuft seit " + _cy_when(d["t"]) if d.get("an") else f"Letzter Lockdown {_cy_when(d['t'])}"
+    return kopf + ". " + " · ".join(f"{_dt.datetime.fromtimestamp(x['t'], _tz()).strftime('%H:%M')} {x['text']}" for x in z[-n:])
+
+
+# ---------------- Ghost-Modus ----------------
+def cy_ghost() -> dict:
+    return _kv_get("cyber_ghost", {}) or {}
+
+
+def cy_ghost_set(an: bool, dev: str = "") -> dict:
+    g = {"an": bool(an), "t": time.time(), "von": (_devices.get(dev) or {}).get("name") or dev}
+    _kv_set("cyber_ghost", g)
+    emit("cyber", {"ghost": bool(an)})
+    event("Ghost-Modus " + ("an" if an else "aus"))
+    return g
+
+
+_cy_prev_cam_snap = _cam_snap
+
+
+async def _cam_snap(cid: str, fps=None, w=None) -> Response:  # noqa: F811 - Ghost-Modus: keine Kamerabilder (außer im Lockdown)
+    if cy_ghost().get("an") and not _cy_ld().get("an"):
+        return JSONResponse({"detail": "Ghost-Modus: Kameras sind aus. Sag „Ghost-Modus aus“."}, status_code=423)
+    return await _cy_prev_cam_snap(cid, fps, w)
+
+
+@app.middleware("http")
+async def _cy_ghost_location(request: Request, call_next):
+    """Ghost-Modus: Standort wird nicht mehr angenommen (das HUD schickt ihn dann auch nicht)."""
+    if request.url.path == "/j/location" and request.method == "POST" and not PREFS_UPSTREAM and cy_ghost().get("an"):
+        return JSONResponse({"ok": True, "ghost": True})
+    return await call_next(request)
+
+
+def cy_mithoerer() -> list[dict]:
+    """Wer kann gerade mithören/mitsehen: Wachwort an, Mikrofon/Kamera offen (vom HUD gemeldet), Zuhör-Modus, Standort."""
+    now, out = time.time(), []
+    for k, v in _devices.items():
+        if now - v.get("seen", 0) > 40:
+            continue
+        nm = v.get("name") or k
+        m = _cy_state["medien"].get(k) or {}
+        frisch = now - m.get("t", 0) < 40
+        if v.get("wake") or (frisch and m.get("mic")):
+            out.append({"geraet": nm, "was": "Mikrofon" + (" (Wachwort „Jarvis“)" if v.get("wake") else ""), "art": "mic"})
+        if frisch and m.get("cam"):
+            out.append({"geraet": nm, "was": "Kamera", "art": "cam"})
+        if frisch and m.get("geo"):
+            out.append({"geraet": nm, "was": "Standort-Teilen", "art": "geo"})
+        try:
+            if _listen_active(k):
+                out.append({"geraet": nm, "was": "Zuhör-/Meeting-Modus schreibt mit", "art": "mic"})
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def cy_mithoerer_say() -> str:
+    g = cy_ghost().get("an")
+    m = cy_mithoerer()
+    if not m:
+        return ("Ghost-Modus ist an. " if g else "") + "Gerade hört und sieht nichts mit."
+    return ("Ghost-Modus ist an, aber: " if g else "Gerade aktiv: ") + "; ".join(f"{x['geraet']}: {x['was']}" for x in m[:10]) + "."
+
+
+# ---------------- Dead-Man-Switch ----------------
+def _cy_name() -> str:
+    return str(_secrets_load().get("user_name") or "Sven")
+
+
+def _cy_dms() -> dict:
+    return _kv_get("cyber_dms", {}) or {}
+
+
+def cy_alive(wie: str = "") -> None:
+    d = _cy_dms()
+    war = d.get("ausgeloest")
+    d.update(letzte=time.time(), warn=0, wie=wie[:40])
+    if war:
+        d["ausgeloest"] = 0
+        _kv_set("cyber_dms", d)
+        asyncio.get_running_loop().create_task(_cy_kontakt_melden(
+            f"Entwarnung: {_cy_name()} hat sich gerade wieder bei Jarvis gemeldet ({_cy_when(time.time())}).", "Jarvis: Entwarnung"))
+        return
+    _kv_set("cyber_dms", d)
+
+
+def cy_dms_status() -> dict:
+    c, d = cy_conf(), _cy_dms()
+    last = d.get("letzte") or time.time()
+    frist = last + c["dms_stunden"] * 3600
+    pause = d.get("pause_bis", 0) if d.get("pause_bis", 0) > time.time() else 0
+    return {"an": c["dms_an"], "bereit": bool(c["dms_mail"] or c["dms_sms"]), "name": c["dms_name"], "stunden": c["dms_stunden"],
+            "letzte": last, "frist": frist, "rest_h": round(max(0.0, frist - time.time()) / 3600, 1), "pause_bis": pause,
+            "ausgeloest": d.get("ausgeloest", 0)}
+
+
+def cy_dms_say() -> str:
+    s = cy_dms_status()
+    if not s["an"]:
+        return "Der Dead-Man-Switch ist aus."
+    if not s["bereit"]:
+        return "Der Dead-Man-Switch ist an, aber es ist noch keine Vertrauensperson mit Mail oder Handynummer eingetragen."
+    if s["pause_bis"]:
+        return f"Der Dead-Man-Switch ist pausiert bis {_cy_when(s['pause_bis'])}."
+    if s["ausgeloest"]:
+        return f"Der Dead-Man-Switch hat um {_cy_when(s['ausgeloest'])} {s['name'] or 'deine Vertrauensperson'} benachrichtigt."
+    return f"Dead-Man-Switch aktiv: Meldest du dich {s['rest_h']:g} Stunden nicht, benachrichtige ich {s['name'] or 'deine Vertrauensperson'}."
+
+
+async def _cy_sms_to(nummer: str, text: str) -> tuple[bool, str]:
+    """SMS an die Vertrauensperson (Sven hat die Nummer selbst eingetragen, deshalb ohne Liste „erlaubte Nummern“)."""
+    c = _sms_conf()
+    to = _sms_norm(nummer)
+    if not to:
+        return False, "keine gültige Nummer"
+    p = sms_problem(c)
+    if p:
+        return False, p
+    body = _sms_fit(text, c["laenge"])
+    if c["anbieter"] == "attrappe":
+        box = _kv_get("sms_attrappe", []) or []
+        box.append({"t": time.time(), "an": to, "text": body})
+        _kv_set("sms_attrappe", box[-50:])
+        _sms_log("aus", to, body, True, "Attrappe (Cyber)")
+        return True, "Attrappe"
+    try:
+        await _twilio("POST", "/Messages.json", c, data={"From": c["nummer"], "To": to, "Body": body})
+    except RuntimeError as exc:
+        _sms_log("aus", to, body, False, str(exc))
+        return False, str(exc)
+    _sms_log("aus", to, body, True, "Cyber")
+    return True, "gesendet"
+
+
+async def _cy_kontakt_melden(text: str, betreff: str) -> list[str]:
+    c = cy_conf()
+    out = []
+    if c["dms_mail"]:
+        try:
+            await asyncio.to_thread(_mail_send_sync, [c["dms_mail"]], betreff, text + "\n\n(Automatische Nachricht von Jarvis)")
+            out.append("Mail gesendet")
+        except Exception as exc:  # noqa: BLE001
+            out.append(f"Mail ging nicht: {str(exc)[:120]}")
+    if c["dms_sms"]:
+        ok, msg = await _cy_sms_to(c["dms_sms"], text)
+        out.append("SMS " + (msg if ok else f"ging nicht: {msg}"))
+    if out:
+        event("Cyber-Protokoll Vertrauensperson: " + "; ".join(out))
+    return out
+
+
+async def _cy_dms_tick() -> None:
+    s, c, d = cy_dms_status(), cy_conf(), _cy_dms()
+    if not s["an"] or not s["bereit"] or s["pause_bis"] or s["ausgeloest"]:
+        return
+    if not d.get("letzte"):
+        d["letzte"] = time.time()
+        _kv_set("cyber_dms", d)
+        return
+    rest = s["frist"] - time.time()
+    ask = [{"l": "Mir geht's gut", "ask": "Mir geht es gut"}]
+    if rest <= 0:
+        d["ausgeloest"] = time.time()
+        _kv_set("cyber_dms", d)
+        txt = c["dms_text"] or (f"Hallo{' ' + c['dms_name'] if c['dms_name'] else ''}, hier ist Jarvis, der Assistent von {_cy_name()}. "
+                                f"{_cy_name()} hat sich seit {c['dms_stunden']} Stunden nicht gemeldet (zuletzt {_cy_when(s['letzte'])}). "
+                                "Bitte versuche, ihn zu erreichen, oder sieh nach ihm.")
+        r = await _cy_kontakt_melden(txt, f"Jarvis: {_cy_name()} meldet sich nicht")
+        push_app(f"Dead-Man-Switch ausgelöst: {c['dms_name'] or 'Vertrauensperson'} benachrichtigt ({'; '.join(r)}).", "Jarvis Dead-Man",
+                 "alarm", kind="alarm", actions=ask)
+        _cy_learn(f"Am {_cy_when(time.time())} hat der Dead-Man-Switch ausgelöst: {c['dms_name'] or 'Vertrauensperson'} wurde benachrichtigt.",
+                  f"cyber:dms:{int(time.time())}")
+        return
+    for stufe, grenze in ((2, 1800), (1, 7200)):
+        if rest <= grenze and d.get("warn", 0) < stufe:
+            d["warn"] = stufe
+            _kv_set("cyber_dms", d)
+            push_app(f"Dead-Man-Switch: Bitte melde dich. In {max(1, int(rest // 60))} Minuten benachrichtige ich "
+                     f"{c['dms_name'] or 'deine Vertrauensperson'}.", "Jarvis Dead-Man", "warn", kind="alarm", actions=ask)
+            break
+
+
+# ---------------- Stiller Alarm ----------------
+def cy_still_match(text: str) -> bool:
+    w = cy_code_norm(cy_conf()["still_wort"])
+    return bool(w) and len(w) >= 4 and w in cy_code_norm(text)
+
+
+# ---------------- Zustand für Fenster/Kachel/Terminal ----------------
+def cy_status() -> dict:
+    ld = _cy_ld()
+    hist = _kv_get("cyber_lockdowns", []) or []
+    return {
+        "lockdown": {k: ld.get(k) for k in ("an", "id", "t", "quelle", "still", "schritte", "fotos", "zeitleiste")} if ld else {"an": False},
+        "lockdowns": [{k: x.get(k) for k in ("id", "t", "ende", "quelle", "still", "fotos")} for x in hist[-10:]][::-1],
+        "ghost": cy_ghost(), "mithoerer": cy_mithoerer(), "dms": cy_dms_status(),
+        "schluessel": {"gesetzt": bool((_kv_get("cyber_key", {}) or {}).get("hash")), "aktiv": cy_key_active(), "besitzer": _cy_owner(),
+                       "personen": [n for n, p in _people().items() if (p or {}).get("vps")]},
+        "conf": cy_conf(), "ha": _ha_ready(), "pcs": len(_cy_pcs()),
+        "sms": not sms_problem(_sms_conf()), "mail": bool(_gmail_ready()),
+    }
+
+
+def cy_status_say() -> str:
+    s = cy_status()
+    teile = ["Lockdown aktiv seit " + _cy_when(s["lockdown"]["t"]) if s["lockdown"].get("an") else "kein Lockdown",
+             "Ghost-Modus an" if s["ghost"].get("an") else "Ghost-Modus aus",
+             "Stimm-Schlüssel aktiv" if s["schluessel"]["aktiv"] else "kein Stimm-Schlüssel"]
+    return "Cyber-Protokoll: " + ", ".join(teile) + ". " + cy_dms_say() + " " + cy_mithoerer_say()
+
+
+@app.get("/j/cyber")
+async def cyber_get():
+    return JSONResponse(cy_status(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/cyber/foto/{lid}/{fn}")
+async def cyber_foto(lid: str, fn: str):
+    if not _re.fullmatch(r"\d{8}-\d{6}", lid) or not _re.fullmatch(r"[A-Za-z0-9_-]{1,40}\.jpg", fn):
+        return JSONResponse({"detail": "ungültig"}, status_code=400)
+    p = CY_DIR / "lockdown" / lid / fn
+    if not p.is_file():
+        return JSONResponse({"detail": "nicht da"}, status_code=404)
+    return Response(p.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/j/cyber/puls")
+async def cyber_puls(request: Request):
+    """HUD meldet alle paar Sekunden, ob Mikrofon/Kamera/Standort gerade laufen. Antwort: Ghost/Lockdown."""
+    dev = _device_id(request)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    _cy_state["medien"][dev] = {"t": time.time(), "mic": bool(d.get("mic")), "cam": bool(d.get("cam")), "geo": bool(d.get("geo"))}
+    return JSONResponse({"ghost": bool(cy_ghost().get("an")), "lockdown": bool(_cy_ld().get("an"))})
+
+
+@app.post("/j/cyber")
+async def cyber_post(request: Request):
+    dev = _device_id(request)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    a = str(d.get("aktion") or "")
+    ctx = {"dev": dev, "person": _person_of(dev), "origin": "fenster"}
+    try:
+        if a == "lockdown":
+            r = await tool_run("cyber_lockdown", {}, ctx, confirmed=True)
+        elif a == "aufheben":
+            ctx2 = {**ctx, "cy_key": True} if (not cy_key_active() or cy_key_ok_code(str(d.get("pin") or ""))) else ctx
+            if cy_key_active() and not ctx2.get("cy_key"):
+                _cy_key_fail(dev, "Falscher Code im Fenster")
+                return JSONResponse({"fehler": "Der Code stimmt nicht."})
+            r = await tool_run("cyber_lockdown_aufheben", {"rolllaeden_auf": bool(d.get("oeffnen"))}, ctx2, confirmed=True)
+        elif a == "ghost":
+            g = cy_ghost_set(bool(d.get("an")), dev)
+            r = {"meldung": "Ghost-Modus an: Mikrofon, Kamera und Standort sind aus." if g["an"] else "Ghost-Modus aus."}
+        elif a == "conf":
+            cy_conf_set(d.get("conf") or {})
+            r = {"meldung": "Gespeichert."}
+        elif a == "code":
+            r = {"meldung": cy_key_set(str(d.get("neu") or ""), str(d.get("alt") or ""))}
+        elif a == "dms_ok":
+            cy_alive("knopf")
+            r = {"meldung": "Danke, Zeit zurückgesetzt."}
+        elif a == "dms_pause":
+            h = max(0.0, min(24 * 30, float(d.get("stunden") or 0)))
+            dd = _cy_dms()
+            dd["pause_bis"] = time.time() + h * 3600 if h else 0
+            _kv_set("cyber_dms", dd)
+            cy_alive("pause")
+            r = {"meldung": f"Dead-Man-Switch pausiert bis {_cy_when(dd['pause_bis'])}." if h else "Pause beendet."}
+        elif a == "dms_test":
+            rr = await _cy_kontakt_melden(f"Test: So würde Jarvis dich benachrichtigen, wenn {_cy_name()} sich "
+                                          f"{cy_conf()['dms_stunden']} Stunden nicht meldet. Alles in Ordnung.", "Jarvis: Test Dead-Man-Switch")
+            r = {"meldung": "; ".join(rr) or "Keine Mail-Adresse oder Nummer eingetragen."}
+        elif a == "wache":
+            r = await cy_wache()
+            r["meldung"] = cy_wache_say(r)
+        else:
+            r = {"fehler": "Unbekannte Aktion"}
+    except (ValueError, RuntimeError) as exc:
+        r = {"fehler": str(exc)}
+    return JSONResponse({k: v for k, v in r.items() if not str(k).startswith("_")})
+
+
+# ---------------- Hacker-Terminal ----------------
+_CY_TERM_HILFE = ["Befehle (oder einfach normal mit Jarvis reden):",
+                  "  status            Lage: Lockdown, Ghost, Dead-Man, wer hört mit",
+                  "  lockdown          Protokoll Lockdown auslösen",
+                  "  aufheben <code>   Lockdown aufheben",
+                  "  ghost an|aus      Ghost-Modus",
+                  "  mithoerer         wer hört/sieht gerade mit",
+                  "  tueren            Türen und Fenster",
+                  "  zeitleiste        Lockdown-Zeitleiste",
+                  "  deadman           Dead-Man-Switch",
+                  "  log               die letzten Werkzeug-Aufrufe",
+                  "  clear             Bildschirm leeren"]
+
+
+async def cy_term(cmd: str, dev: str) -> list[str]:
+    c = cmd.strip()
+    low = c.lower()
+    if low in ("hilfe", "help", "?", "befehle"):
+        return _CY_TERM_HILFE
+    if low == "status":
+        return [cy_status_say()]
+    if low in ("mithoerer", "mithörer", "wer hoert", "wer hört"):
+        return [cy_mithoerer_say()]
+    if low in ("tueren", "türen", "fenster"):
+        return [cy_wache_say(await cy_wache())]
+    if low == "zeitleiste":
+        return [cy_zeitleiste_say(20)]
+    if low in ("deadman", "dms"):
+        return [cy_dms_say()]
+    if low == "log":
+        rows = _q("SELECT ts, tool, decision, ms FROM tool_log ORDER BY id DESC LIMIT 15") or []
+        return [f"{_dt.datetime.fromtimestamp(r['ts'], _tz()).strftime('%H:%M:%S')}  {r['tool']:<28} {r['decision']:<10} {r['ms'] or 0} ms"
+                for r in reversed(rows)] or ["(noch keine Werkzeug-Aufrufe)"]
+    m = _re.match(r"^ghost\s+(an|aus|on|off)$", low)
+    if m:
+        return [(await tool_run("cyber_ghost", {"an": m.group(1) in ("an", "on")}, _cy_ctx(dev))).get("meldung", "")]
+    m = _re.match(r"^aufheben(?:\s+(.+))?$", c, _re.I)
+    if m:
+        if cy_key_active() and not cy_key_ok_code(m.group(1) or ""):
+            _cy_key_fail(dev, "Falscher Code im Terminal")
+            return ["ZUGRIFF VERWEIGERT: Code fehlt oder falsch. (aufheben <code>)"]
+        r = await tool_run("cyber_lockdown_aufheben", {}, {**_cy_ctx(dev), "cy_key": True}, confirmed=True)
+        return [r.get("meldung") or r.get("fehler") or "?"]
+    if low in ("lockdown", "protokoll lockdown"):
+        r = await tool_run("cyber_lockdown", {}, _cy_ctx(dev), confirmed=True)
+        return [r.get("meldung") or r.get("fehler") or "?"]
+    r = await phase2_intent(c, dev)
+    if r and r.get("handled"):
+        return [str(r.get("display") or r.get("say") or "Erledigt.")]
+    a = await agent_collect([{"role": "user", "content": c}], _cy_ctx(dev))
+    return [a.get("text") or "(keine Antwort)"]
+
+
+def _cy_ctx(dev: str) -> dict:
+    return {"dev": dev, "person": _person_of(dev), "origin": "terminal"}
+
+
+@app.post("/j/cyber/term")
+async def cyber_term(request: Request):
+    dev = _device_id(request)
+    try:
+        cmd = str((await request.json()).get("cmd") or "").strip()[:2000]
+    except Exception:  # noqa: BLE001
+        cmd = ""
+    if not cmd:
+        return JSONResponse({"zeilen": []})
+    try:
+        lines = await cy_term(cmd, dev)
+    except Exception as exc:  # noqa: BLE001
+        lines = [f"FEHLER: {str(exc)[:300]}"]
+    return JSONResponse({"zeilen": [str(x) for x in lines]})
+
+
+@app.get("/j/cyber/term/log")
+async def cyber_term_log(seit: int = 0):
+    """Live-Ansicht: welche Werkzeuge Jarvis gerade benutzt (alle Geräte), seit Zeile `seit`."""
+    if seit <= 0:
+        r = _q("SELECT MAX(id) AS m FROM tool_log", one=True) or {}
+        return JSONResponse({"letzte": r.get("m") or 0, "zeilen": []})
+    rows = _q("SELECT id, ts, device, tool, args, decision, ms, origin FROM tool_log WHERE id>? ORDER BY id LIMIT 60", (seit,)) or []
+    return JSONResponse({"letzte": rows[-1]["id"] if rows else seit,
+                         "zeilen": [{"t": r["ts"], "tool": r["tool"], "ent": r["decision"], "ms": r["ms"] or 0,
+                                     "geraet": (_devices.get(r["device"]) or {}).get("name") or r["device"], "von": r["origin"],
+                                     "args": (r["args"] or "")[:160]} for r in rows]},
+                        headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Werkzeuge ----------------
+@_tool("cyber_lockdown", "Protokoll Lockdown: alle PCs sperren, Rollläden schließen, Schlösser abschließen, Fotos mit allen Kameras, "
+       "Alarm an Handy und Uhr, danach Tür-/Fenster-Wache. Für „Protokoll Lockdown“, „Lockdown“, „Sicherheitsprotokoll“.", {}, "normal", group=_CYG)
+async def _t_cy_lockdown(a, ctx):
+    wie = {"sprachbefehl": "per Sprache", "fenster": "im Fenster", "terminal": "im Terminal", "agent": "per Chat"}
+    return await cy_lockdown((ctx or {}).get("dev", ""), wie.get(str((ctx or {}).get("origin") or ""), "per Befehl"))
+
+
+@_tool("cyber_lockdown_aufheben", "Lockdown beenden (braucht den Stimm-Schlüssel). rolllaeden_auf: Rollläden wieder öffnen",
+       {"rolllaeden_auf": ("text", False, "ja|nein")}, "normal", group=_CYG)
+async def _t_cy_aufheben(a, ctx):
+    return await cy_lockdown_aus(str(a.get("rolllaeden_auf") or "").lower() in ("ja", "true", "1"))
+
+
+@_tool("cyber_status", "Lage des Cyber-Protokolls: Lockdown, Ghost-Modus, Stimm-Schlüssel, Dead-Man-Switch, wer hört mit", {}, "lesen", group=_CYG)
+async def _t_cy_status(a, ctx):
+    return {"antwort": cy_status_say()}
+
+
+@_tool("cyber_ghost", "Ghost-Modus an/aus: Mikrofon, Kamera und Standort-Teilen auf allen Jarvis-Geräten aus", {"an": ("text", True, "an|aus")},
+       "normal", group=_CYG)
+async def _t_cy_ghost(a, ctx):
+    an = str(a.get("an") or "").lower() in ("an", "ja", "true", "1", "ein")
+    cy_ghost_set(an, (ctx or {}).get("dev", ""))
+    return {"meldung": "Ghost-Modus an. Mikrofon, Kamera und Standort sind aus. Zum Beenden „Ghost-Modus aus“ tippen."
+            if an else "Ghost-Modus aus. Mikrofon und Kamera dürfen wieder."}
+
+
+@_tool("cyber_mithoerer", "Was hört/sieht gerade mit: Mikrofone, Kameras, Wachwort, Zuhör-Modus, Standort je Gerät", {}, "lesen", group=_CYG)
+async def _t_cy_mit(a, ctx):
+    return {"antwort": cy_mithoerer_say(), "liste": cy_mithoerer()}
+
+
+@_tool("cyber_tueren_fenster", "Tür-/Fenster-Wache: welche Türen/Fenster offen sind und wo Bewegung ist (Home Assistant); "
+       "zeitleiste=ja für die Lockdown-Zeitleiste", {"zeitleiste": ("text", False, "ja|nein")}, "lesen", group=_CYG)
+async def _t_cy_wache(a, ctx):
+    if str(a.get("zeitleiste") or "").lower() in ("ja", "true", "1"):
+        return {"antwort": cy_zeitleiste_say(20)}
+    w = await cy_wache()
+    return {"antwort": cy_wache_say(w), **({k: w[k] for k in ("offen", "bewegung")} if not w.get("fehler") else {})}
+
+
+@_tool("cyber_deadman", "Dead-Man-Switch: aktion status|ok (ich bin da)|pause (stunden)|an", {"aktion": ("text", True, "status|ok|pause|an"),
+       "stunden": ("zahl", False, "")}, "normal", group=_CYG)
+async def _t_cy_dms(a, ctx):
+    w = str(a.get("aktion") or "status").lower()
+    if w == "ok":
+        cy_alive("sprache")
+        return {"meldung": "Danke, ich habe die Zeit zurückgesetzt. " + cy_dms_say()}
+    if w == "pause":
+        h = max(0.0, min(720.0, float(a.get("stunden") or 24)))
+        d = _cy_dms()
+        d["pause_bis"] = time.time() + h * 3600
+        _kv_set("cyber_dms", d)
+        return {"meldung": f"Dead-Man-Switch pausiert bis {_cy_when(d['pause_bis'])}."}
+    if w == "an":
+        cy_conf_set({"dms_an": True})
+        cy_alive("an")
+        return {"meldung": cy_dms_say()}
+    return {"antwort": cy_dms_say()}
+
+
+@_tool("cyber_deadman_aus", "Dead-Man-Switch ausschalten (braucht den Stimm-Schlüssel)", {}, "normal", group=_CYG)
+async def _t_cy_dms_aus(a, ctx):
+    cy_conf_set({"dms_an": False})
+    return {"meldung": "Dead-Man-Switch ist aus."}
+
+
+@_tool("cyber_zeigen", "Fenster Cyber-Protokoll öffnen; seite: lage|lockdown|ghost|schluessel|deadman|terminal",
+       {"seite": ("text", False, "")}, "lesen", group=_CYG)
+async def _t_cy_zeigen(a, ctx):
+    s = str(a.get("seite") or "")
+    return {"meldung": "Ich öffne das Hacker-Terminal." if s == "terminal" else "Ich öffne das Cyber-Protokoll.", "_client": {"cyber": {"tab": s}}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "cyber")
+TOOL_BEREICHE.append(("cyber", "Cyber-Protokoll", ("cyber_",), ("lockdown", "protokoll", "ghost", "geist", "mithör", "mithoer", "dead", "totmann",
+                      "vertrauensperson", "schlüssel", "code", "terminal", "hacker", "tür", "tuer", "fenster offen", "einbruch", "alarm"),
+                      "Lockdown, stiller Alarm, Tür-/Fenster-Wache, Ghost-Modus, wer hört mit, Stimm-Schlüssel, Dead-Man-Switch, Hacker-Terminal"))
+_TB_NAME["cyber"] = "Cyber-Protokoll"
+
+
+# ---------------- Per Sprache ohne Fenster ----------------
+_CY_LD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:starte?|aktivier\w*|auslös\w*|lös\w*)\s+(?:das\s+)?)?(?:protokoll\s+lockdown|lockdown[\s-]*protokoll|"
+                     r"sicherheits[\s-]*protokoll|lockdown)(?:\s+(?:starten|aktivieren|auslösen|an|jetzt))?[\s.!]*$", _re.I)
+_CY_LD_AUS = _re.compile(r"\blockdown\b.*\b(aufheb\w*|beend\w*|stopp\w*|aus|deaktivier\w*|ende)\b|\bheb\w*\b.*\blockdown\b.*\bauf\b|\bbeend\w*\b.*\blockdown\b", _re.I)
+_CY_ZEIT = _re.compile(r"\b(lockdown|alarm)[\s-]*(zeitleiste|verlauf|protokoll)\b|\bzeitleiste\b.*\blockdown\b|\bwas ist (im|beim) lockdown passiert\b", _re.I)
+_CY_GHOST = _re.compile(r"\b(ghost|geister)[\s-]*modus\b(?:.*\b(an|ein|aus|ab|beend\w*|start\w*|aktivier\w*|deaktivier\w*)\b)?|\bgeh\w*\s+(?:in\s+den\s+)?(?:ghost|geister)", _re.I)
+_CY_MIT = _re.compile(r"\b(wer|was)\s+(hört|hoert|sieht|lauscht)\s+(gerade\s+|grad\s+|jetzt\s+)?(mit|zu)\b|\bwelche\s+(mikrofone|mikros|kameras)\s+(sind\s+)?(an|aktiv|offen)\b", _re.I)
+_CY_WACHE = _re.compile(r"\b(welche|sind|ist)\b.*\b(türen?|tuer\w*|fenster|tore?)\b.*\b(offen|auf|zu|geschlossen)\b|\btür[\s-]*(?:und|/)[\s-]*fenster[\s-]*wache\b", _re.I)
+_CY_DMS = _re.compile(r"\b(dead[\s-]*man[\s-]*switch|totmann\w*|dead[\s-]*man)\b", _re.I)
+_CY_OK = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:mir geht(?:'s| es) gut|ich bin (?:okay|ok|da|wach|in ordnung)|alles (?:ok|okay|gut|in ordnung)(?: bei mir)?|ich lebe noch)[\s.!]*$", _re.I)
+_CY_OPEN = _re.compile(r"\b(öffne|zeig\w*|starte?)\b.*\b(cyber[\s-]*protokoll|cyber[\s-]*zentrale|hacker[\s-]*terminal|cyber[\s-]*terminal|jarvis[\s-]*terminal)\b", _re.I)
+_CY_STATUS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:cyber[\s-]*(?:status|lage)|sicherheits[\s-]*lage|status cyber[\s-]*protokoll|lage(?:bericht)? sicherheit)[\s.!?]*$", _re.I)
+_CY_CODE_SET = _re.compile(r"\b(?:neuer|setze?|ändere?|stelle?)\b.*\b(?:stimm[\s-]*schlüssel|sicherheits[\s-]*code)\b", _re.I)
+
+
+async def cy_nl(text: str, dev: str):
+    t = text.strip()
+    if cy_still_match(t):  # vor allem anderen und ohne Spur im HUD
+        asyncio.get_running_loop().create_task(cy_lockdown(dev, "stiller Alarm", still=True))
+        return {"say": cy_conf()["still_antwort"] or "In Ordnung.", "_still": True}
+    r = await cy_key_answer(dev, t)
+    if r:
+        return r
+    if _CY_OK.search(t) and cy_conf()["dms_an"]:
+        cy_alive("sprache")
+        return "Schön zu hören. " + cy_dms_say()
+    if _CY_OPEN.search(t):
+        tab = "terminal" if _re.search(r"terminal", t, _re.I) else ""
+        return {"say": "Ich öffne das Hacker-Terminal." if tab else "Ich öffne das Cyber-Protokoll.", "cyber": {"tab": tab}}
+    if _CY_CODE_SET.search(t):
+        return {"say": "Den Code stellst du im Fenster Cyber-Protokoll ein, Reiter Schlüssel. Ich öffne es.", "cyber": {"tab": "schluessel"}}
+    if _CY_ZEIT.search(t):
+        return cy_zeitleiste_say()
+    if _CY_LD_AUS.search(t):
+        oeffnen = bool(_re.search(r"roll(?:l|)äden|rollo|öffne", t, _re.I))
+        return {"tool": ("cyber_lockdown_aufheben", {"rolllaeden_auf": "ja" if oeffnen else "nein"})}
+    if _CY_LD.search(t):
+        return {"tool": ("cyber_lockdown", {})}
+    m = _CY_GHOST.search(t)
+    if m:
+        w = (m.group(2) or "").lower()
+        if _re.search(r"\b(ist|status|läuft)\b.*\?|\?$", t) and not w:
+            return "Ghost-Modus ist " + ("an." if cy_ghost().get("an") else "aus.")
+        an = not w.startswith(("aus", "ab", "beend", "deaktiv"))
+        return {"tool": ("cyber_ghost", {"an": "an" if an else "aus"})}
+    if _CY_MIT.search(t):
+        return cy_mithoerer_say()
+    if _CY_WACHE.search(t) and _ha_ready():
+        return cy_wache_say(await cy_wache())
+    if _CY_STATUS.search(t):
+        return cy_status_say()
+    if _CY_DMS.search(t):
+        if _re.search(r"\b(aus|ausschalt\w*|deaktivier\w*)\b", t, _re.I):
+            return {"tool": ("cyber_deadman_aus", {})}
+        m2 = _re.search(r"\bpausier\w*\b.*?(\d+)\s*(stunden?|std|tage?)", t, _re.I)
+        if m2:
+            h = int(m2.group(1)) * (24 if m2.group(2).lower().startswith("tag") else 1)
+            return {"tool": ("cyber_deadman", {"aktion": "pause", "stunden": h})}
+        if _re.search(r"\b(an|einschalt\w*|aktivier\w*)\b", t, _re.I):
+            return {"tool": ("cyber_deadman", {"aktion": "an"})}
+        return cy_dms_say()
+    return None
+
+
+_cy_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Cyber-Protokoll per Sprache ohne Fenster, Lebenszeichen für Dead-Man
+    if PREFS_UPSTREAM:
+        return await _cy_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        if t and dev not in ("?", BG_DEVICE):
+            cy_alive("chat")
+    except Exception:  # noqa: BLE001
+        pass
+    if _listen_active(dev) and not cy_still_match(t):
+        return await _cy_prev_phase2(text, dev)
+    if 0 < len(t) < 200:
+        try:
+            r = await cy_nl(t, dev)
+            if r:
+                if isinstance(r, dict) and r.get("tool"):
+                    name, args = r["tool"]
+                    res = await tool_run(name, args, {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"})
+                    if res.get("_needs_ok"):
+                        return _ask_tool(dev, name, args, {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}, "{meldung}")
+                    say = str(res.get("fehler") or res.get("meldung") or res.get("antwort") or "Erledigt.")
+                    out = {"handled": True, "say": say, "display": say}
+                    if (res.get("_client") or {}).get("cyber") is not None:
+                        out["cyber"] = res["_client"]["cyber"]
+                    return out
+                if isinstance(r, dict):
+                    out = {"handled": True, "say": r.get("say", ""), "display": r.get("display") or r.get("say", "")}
+                    for k in ("cyber", "confirm"):
+                        if r.get(k) is not None:
+                            out[k] = r[k]
+                    if r.get("_still"):
+                        out["still"] = True
+                    return out
+                return {"handled": True, "say": r, "display": r}
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Cyber-Protokoll per Sprache: {exc}", flush=True)
+    return await _cy_prev_phase2(text, dev)
+
+
+# ---------------- Wächter: Tür-/Fenster-Wache im Lockdown, Dead-Man-Switch ----------------
+@app.on_event("startup")
+async def _cy_start() -> None:
+    if IS_PC:
+        return
+    CY_DIR.mkdir(parents=True, exist_ok=True)
+
+    async def loop():
+        k = 0
+        while True:
+            await asyncio.sleep(5)
+            k += 1
+            try:
+                if _cy_ld().get("an"):
+                    await _cy_wache_tick()
+                if k % 12 == 0:
+                    await _cy_dms_tick()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Cyber] {exc}", flush=True)
+    asyncio.create_task(loop())
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}

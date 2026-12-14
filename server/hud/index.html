@@ -1921,6 +1921,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-dfcheck" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><circle cx="11.5" cy="11" r="2.8"/><path d="M13.6 13.1l2.4 2.4"/></symbol>
   <symbol id="i-avatar" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/><path d="M18 3l.8 1.7L20.5 5.5l-1.7.8L18 8l-.8-1.7L15.5 5.5l1.7-.8z"/></symbol>
   <symbol id="i-re" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M6 1v2M11 1v2M6 14v2M1 6h2M1 11h2M14 6h2"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m19 19 3 3"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
 </svg>
 
 <header>
@@ -2378,6 +2379,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   </section>
 </template>
 
+<template id="tpl-cyber">
+  <section class="panel" data-panel="cyber">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-shield"/></svg>Cyber-Protokoll</span><button class="small-btn" data-act="cyt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="cyt-box" style="cursor:pointer" data-act="cyt-open"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
 <template id="tpl-ruview">
   <section class="panel" data-panel="ruview">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-net"/></svg>WLAN-Sensor</span><button class="small-btn" data-act="rvt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -3751,6 +3758,7 @@ const PANELS = {
   rootsrv: { name: "Root-Server", hide: true },
   esp:     { name: "ESP-Geräte", hide: true },
   ruview:  { name: "WLAN-Sensor (RuView)", hide: true },
+  cyber:   { name: "Cyber-Protokoll", hide: true },
   daten:   { name: "Daten-Labor", hide: true },
   re:      { name: "RE-Labor (Reverse Engineering)", hide: true },
   sim:     { name: "Simulationen", hide: true },
@@ -9213,7 +9221,7 @@ function showAnswer(j) {
   if (j.amp && typeof AMPW !== "undefined") AMPW.voice(j.amp);
   if (j.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(j.rootsrv);
   if (j.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(j.espdev);
-  if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview);
+  if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview); if (j.cyber && typeof CYB !== "undefined") CYB.voice(j.cyber);
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
   if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
@@ -12865,7 +12873,7 @@ const ASSIST = {
     if (c.amp && typeof AMPW !== "undefined") AMPW.voice(c.amp);
     if (c.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(c.rootsrv);
     if (c.espdev && typeof ESPDEV !== "undefined") ESPDEV.voice(c.espdev);
-    if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview);
+    if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview); if (c.cyber && typeof CYB !== "undefined") CYB.voice(c.cyber);
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
     if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
@@ -14388,6 +14396,7 @@ const ZOOM = (() => {
     rootsrv: [["Root-Server", "act:rootsrv-open-win"]],
     esp: [["Geräte-Fenster", "act:espdev-open-win"]],
     ruview: [["WLAN-Sensor-Fenster", "act:ruview-open-win"], ["RuView-Verbindung", "conn", "RuView"]],
+    cyber: [["Cyber-Protokoll öffnen", "act:cyber-open-win"], ["Hacker-Terminal", "act:cterm-open-win"]],
     daten: [["Daten-Labor öffnen", "act:daten-open-win"], ["Einstellungen", "conn", "Daten-Labor"]],
     re: [["RE-Labor öffnen", "act:re-open-win"]],
     sim: [["Simulationen öffnen", "act:simt-open"]],
@@ -14521,7 +14530,7 @@ const ZOOM = (() => {
     github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"],
     amp: ["amp", "amp-instanzen", "amp instanzen", "instanzen", "gameserver"], rootsrv: ["root-server", "root server", "rootserver", "meine server"],
     esp: ["esp-geräte", "esp geräte", "esp", "thinkkira", "tasmota", "wled"],
-    ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"],
+    ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"], cyber: ["cyber-protokoll", "cyber protokoll", "lockdown", "sicherheit"],
     daten: ["daten-labor", "datenlabor", "daten", "datenanalyse", "datensätze"],
     re: ["re-labor", "relabor", "reverse engineering", "reverse-engineering"],
     sim: ["simulationen", "simulation", "sim-kis"] };
@@ -23839,6 +23848,373 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "maildesign", n: "Mai
 </script>
 <script>
 "use strict";
+/* ================= Cyber-Protokoll (Sven, 14.12.): Lockdown, Stiller Alarm, Tür-/Fenster-Wache, Ghost-Modus,
+   Stimm-Schlüssel, Dead-Man-Switch + Hacker-Terminal. Server: Abschnitt "Cyber-Protokoll" in hud_server.py (/j/cyber).
+   GHOST: Im Ghost-Modus gibt das HUD kein Mikrofon/keine Kamera mehr frei (getUserMedia gesperrt, laufende Spuren aus,
+   Wachwort aus) und schickt keinen Standort. Jedes HUD meldet alle 8 s an /j/cyber/puls, was gerade läuft ("Wer hört mit?"). */
+const GHOST = (() => {
+  const live = new Set();
+  let on = false, wakeWas = false, geoUsed = 0;
+  const md = navigator.mediaDevices;
+  if (md && md.getUserMedia) {
+    const orig = md.getUserMedia.bind(md);
+    md.getUserMedia = async function (c) {
+      if (on) { try { toast("Ghost-Modus ist an: Mikrofon und Kamera sind aus. Zum Beenden „Ghost-Modus aus“ tippen.", "err"); } catch {} throw new DOMException("Ghost-Modus", "NotAllowedError"); }
+      const s = await orig(c); live.add(s); return s;
+    };
+  }
+  if (navigator.geolocation) {
+    for (const k of ["getCurrentPosition", "watchPosition"]) {
+      const o = navigator.geolocation[k] && navigator.geolocation[k].bind(navigator.geolocation);
+      if (!o) continue;
+      navigator.geolocation[k] = function (ok, err, opt) { if (on) { if (err) try { err({ code: 1, message: "Ghost-Modus" }); } catch {} return 0; } geoUsed = Date.now(); return o(ok, err, opt); };
+    }
+  }
+  const tracks = kind => { let n = 0; for (const s of [...live]) { const t = s.getTracks().filter(x => x.readyState === "live"); if (!t.length) { live.delete(s); continue; } n += t.filter(x => x.kind === kind).length; } return n; };
+  function stopAll() { for (const s of live) s.getTracks().forEach(t => t.stop()); live.clear(); }
+  function apply(g) {
+    if (g === on) return;
+    on = g; document.body.classList.toggle("ghost-on", on);
+    if (on) {
+      wakeWas = typeof wake !== "undefined" && wake.on;
+      try { if (typeof wake !== "undefined" && wake.on) wake.stop(); } catch {}
+      try { if (typeof recorder !== "undefined" && recorder && recorder.state === "recording") recorder.stop(); } catch {}
+      stopAll();
+      toast("Ghost-Modus an: Mikrofon, Kamera und Standort sind aus.");
+    } else {
+      toast("Ghost-Modus aus.");
+      try { if (wakeWas && typeof wake !== "undefined" && typeof settings !== "undefined" && settings.wake) wake.start(); } catch {}
+    }
+  }
+  async function puls() {
+    try {
+      const j = await (await jpost("/j/cyber/puls", { mic: tracks("audio") > 0 || (typeof wake !== "undefined" && wake.on), cam: tracks("video") > 0, geo: Date.now() - geoUsed < 60000 })).json();
+      apply(!!j.ghost); document.body.classList.toggle("lockdown-on", !!j.lockdown);
+      if (typeof CYB !== "undefined") CYB.flag(j);
+    } catch {}
+  }
+  { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "cyber") { if ("ghost" in (e.data || {})) apply(!!e.data.ghost); puls(); if (typeof CYB !== "undefined") CYB.refresh(); } }; }
+  setTimeout(puls, 1500); setInterval(() => { if (!document.hidden) puls(); }, 8000);
+  return { get on() { return on; }, puls };
+})();
+{ const _tm = toggleMic; toggleMic = async function () { if (GHOST.on) { toast("Ghost-Modus ist an: Mikrofon aus. Tippe „Ghost-Modus aus“."); return; } return _tm.apply(this, arguments); }; }
+
+const CYB = (() => {
+  const S = { tab: "lage", d: null, tm: 0, busy: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  const get = async () => { try { return await (await fetch("/j/cyber", { cache: "no-store" })).json(); } catch { return null; } };
+  const post = async b => { try { return await (await jpost("/j/cyber", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const when = t => t ? new Date(t * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–";
+  const hm = t => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const TABS = [["lage", "Lage"], ["lockdown", "Lockdown"], ["ghost", "Ghost"], ["schluessel", "Schlüssel"], ["deadman", "Dead-Man"]];
+  const ALIAS = { lage: "lage", status: "lage", lockdown: "lockdown", alarm: "lockdown", wache: "lockdown", ghost: "ghost", geister: "ghost",
+    schluessel: "schluessel", schlüssel: "schluessel", code: "schluessel", deadman: "deadman", "dead-man": "deadman" };
+  function ensure() {
+    if ($("#cy-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "cy-bg"; bg.hidden = true; bg.dataset.act = "cy-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "cy-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Cyber-Protokoll");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-shield"/></svg>Cyber-Protokoll</h2><span class="am-sp" id="cy-head-st"></span>
+        <button class="icon-btn" data-act="cy-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="cy-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="cy-tabs"></div><div id="cy-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, tab) {
+    if (tab === "terminal") return CTERM.open(true);
+    ensure(); $("#cy-dlg").hidden = $("#cy-bg").hidden = !on;
+    clearInterval(S.tm);
+    if (!on) return;
+    openDrawer(false);
+    if (tab) S.tab = ALIAS[String(tab).toLowerCase()] || S.tab;
+    $("#cy-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get(); show();
+    S.tm = setInterval(async () => { if ($("#cy-dlg").hidden || document.hidden || S.busy) return; if (["lage", "lockdown", "deadman"].includes(S.tab) && !document.activeElement?.closest?.("#cy-dlg input, #cy-dlg textarea")) { S.d = await get(); show(); } }, 6000);
+  }
+  function head() {
+    const d = S.d || {};
+    $("#cy-head-st").innerHTML = (d.lockdown && d.lockdown.an ? '<span class="dv-pill bad">LOCKDOWN</span> ' : "")
+      + (d.ghost && d.ghost.an ? '<span class="dv-pill mid">GHOST</span> ' : "")
+      + (d.schluessel && d.schluessel.aktiv ? '<span class="dv-pill ok">Schlüssel</span>' : "");
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    if (!S.d) { $("#cy-body").innerHTML = '<div class="am-card"><div class="bad">Server nicht erreichbar.</div></div>'; return; }
+    head();
+    $("#cy-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="cy-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("")
+      + '<button data-act="cy-term" role="tab">Terminal ›</button>';
+    const B = $("#cy-body");
+    ({ lage: renderLage, lockdown: renderLockdown, ghost: renderGhost, schluessel: renderKey, deadman: renderDms }[S.tab] || renderLage)(B);
+  }
+  const sw = (k, label, hint) => { const c = (S.d || {}).conf || {}; return `<div class="row cy-row"><label>${E(label)}${hint ? `<small class="hint">${E(hint)}</small>` : ""}</label><input type="checkbox" class="switch" data-cyf="${k}" ${c[k] ? "checked" : ""}></div>`; };
+  const tx = (k, label, ph, typ = "text") => { const c = (S.d || {}).conf || {}; const im = { email: "email", tel: "tel" }[typ]; if (im) typ = "text"; return `<div class="am-row"><span style="min-width:150px">${E(label)}</span><input type="${typ}"${im ? ` inputmode="${im}"` : ""} data-cyf="${k}" value="${E(c[k] ?? "")}" placeholder="${E(ph || "")}" autocomplete="off" style="flex:1;min-width:160px"></div>`; };
+
+  /* ---------- Lage ---------- */
+  function renderLage(B) {
+    const d = S.d, ld = d.lockdown || {}, g = d.ghost || {}, dm = d.dms || {}, mh = d.mithoerer || [];
+    const ico = { mic: "🎙", cam: "📷", geo: "📍" };
+    B.innerHTML = `<div class="cy-grid">
+      <div class="am-card cy-big ${ld.an ? "alarm" : ""}"><h4>Lockdown</h4><b class="${ld.an ? "bad" : "ok"}">${ld.an ? "AKTIV" : "bereit"}</b><small class="hint">${ld.an ? "seit " + when(ld.t) + " · " + E(ld.quelle || "") : "„Protokoll Lockdown“"}</small>
+        <div class="am-btns">${ld.an ? '<button class="small-btn" data-act="cy-tab" data-tab="lockdown">Zeitleiste</button><button class="small-btn go" data-act="cy-aus">Aufheben</button>' : '<button class="small-btn cy-red" data-act="cy-ld">Lockdown auslösen</button>'}</div></div>
+      <div class="am-card cy-big"><h4>Ghost-Modus</h4><b class="${g.an ? "mid" : "ok"}">${g.an ? "AN" : "aus"}</b><small class="hint">${g.an ? "Mikrofon, Kamera, Standort aus" : "alles normal"}</small>
+        <div class="am-btns"><button class="small-btn" data-act="cy-ghost" data-an="${g.an ? 0 : 1}">${g.an ? "Ghost aus" : "Ghost an"}</button></div></div>
+      <div class="am-card cy-big"><h4>Dead-Man-Switch</h4><b class="${dm.an ? (dm.ausgeloest ? "bad" : "ok") : "hint"}">${dm.an ? (dm.ausgeloest ? "AUSGELÖST" : dm.pause_bis ? "Pause" : dm.rest_h + " h") : "aus"}</b><small class="hint">${dm.an ? (dm.bereit ? "Meldung an " + E(dm.name || "Vertrauensperson") : "Vertrauensperson fehlt") : "Reiter Dead-Man"}</small>
+        <div class="am-btns">${dm.an ? '<button class="small-btn" data-act="cy-alive">Ich bin da</button>' : '<button class="small-btn" data-act="cy-tab" data-tab="deadman">Einrichten</button>'}</div></div>
+      <div class="am-card cy-big"><h4>Stimm-Schlüssel</h4><b class="${d.schluessel.aktiv ? "ok" : "hint"}">${d.schluessel.aktiv ? "aktiv" : d.schluessel.gesetzt ? "aus" : "kein Code"}</b><small class="hint">${d.schluessel.besitzer ? "Stimme: " + E(d.schluessel.besitzer) : "nur Code"}</small>
+        <div class="am-btns"><button class="small-btn" data-act="cy-tab" data-tab="schluessel">${d.schluessel.gesetzt ? "Ändern" : "Code festlegen"}</button></div></div></div>
+      <div class="am-card"><h4>Wer hört / sieht gerade mit</h4>${mh.length ? `<div class="cy-list">${mh.map(x => `<div class="cy-it"><span class="cy-ic">${ico[x.art] || "•"}</span><span><b>${E(x.geraet)}</b><small class="hint">${E(x.was)}</small></span></div>`).join("")}</div>` : '<div class="hint">Gerade nichts. Mikrofone, Kameras und Standort sind still.</div>'}
+        ${mh.length && !g.an ? '<div class="am-btns" style="margin-top:8px"><button class="small-btn" data-act="cy-ghost" data-an="1">Alles aus (Ghost-Modus)</button></div>' : ""}</div>
+      <div class="am-card"><h4>Türen &amp; Fenster</h4><div id="cy-wache" class="hint">${d.ha ? '<button class="small-btn" data-act="cy-wache">Jetzt prüfen</button>' : "Home Assistant ist nicht verbunden."}</div></div>
+      <div class="hint">Per Sprache: „Protokoll Lockdown“, „Lockdown aufheben“, „Ghost-Modus an/aus“, „Wer hört gerade mit?“, „Welche Fenster sind offen?“, „Ich bin okay“, „Cyber-Status“, „Öffne das Hacker-Terminal“.</div>`;
+    if (d.ha) wache();
+  }
+  async function wache() {
+    const j = await post({ aktion: "wache" }), box = $("#cy-wache"); if (!box) return;
+    if (j.fehler) { box.innerHTML = `<span class="bad">${E(j.fehler)}</span>`; return; }
+    const it = (x, c) => `<div class="cy-it"><span class="cy-dot ${c}"></span><span><b>${E(x.name)}</b><small class="hint">${E(x.art)}${x.seit ? " · seit " + E(new Date(x.seit).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })) : ""}</small></span></div>`;
+    box.innerHTML = !j.sensoren ? "Keine Tür-/Fenstersensoren in Home Assistant gefunden."
+      : (j.offen.length ? `<div class="cy-list">${j.offen.map(x => it(x, "bad")).join("")}</div>` : '<span class="ok">Alle Türen und Fenster sind zu.</span>')
+        + (j.bewegung.length ? `<div class="cy-list" style="margin-top:6px">${j.bewegung.map(x => it(x, "mid")).join("")}</div>` : "")
+        + `<div class="hint" style="margin-top:6px">${j.sensoren} Sensoren überwacht</div>`;
+  }
+
+  /* ---------- Lockdown ---------- */
+  function renderLockdown(B) {
+    const d = S.d, ld = d.lockdown || {}, z = (ld.zeitleiste || []).slice().reverse();
+    const fotos = (ld.fotos || []).map(f => `<a href="/j/cyber/foto/${E(ld.id)}/${E(f.datei)}" target="_blank" rel="noopener" class="cy-foto"><img src="/j/cyber/foto/${E(ld.id)}/${E(f.datei)}" alt="${E(f.kamera)}" loading="lazy"><small>${E(f.kamera)}</small></a>`).join("");
+    B.innerHTML = `${ld.an ? `<div class="am-card alarm"><h4>Lockdown aktiv seit ${when(ld.t)}</h4>
+        <div class="cy-list">${(ld.schritte || []).map(s => `<div class="cy-it"><span class="cy-dot ${s.ok ? "ok" : "bad"}"></span><span><b>${E(s.name)}</b><small class="hint">${E(s.info)}</small></span></div>`).join("")}</div>
+        ${fotos ? `<div class="cy-fotos">${fotos}</div>` : ""}
+        <div class="am-row" style="margin-top:8px">${d.schluessel.aktiv ? '<input type="password" id="cy-pin" placeholder="Code" autocomplete="off" style="width:140px">' : ""}
+          <button class="small-btn go" data-act="cy-aus">Aufheben</button><button class="small-btn" data-act="cy-aus" data-oeffnen="1">Aufheben + Rollläden öffnen</button></div></div>`
+      : `<div class="am-card"><h4>Protokoll Lockdown</h4><div class="hint">Sperrt alle PCs, schließt Rollläden und Schlösser, macht Fotos mit allen Kameras und schickt Alarm an Handy und Uhr. Danach meldet Jarvis jede Tür, jedes Fenster und jede Bewegung.</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn cy-red" data-act="cy-ld">Lockdown auslösen</button></div></div>`}
+      <div class="am-card"><h4>Zeitleiste</h4>${z.length ? `<div class="cy-tl">${z.map(x => `<div class="${x.art === "warn" ? "bad" : ""}"><span>${hm(x.t)}</span>${E(x.text)}</div>`).join("")}</div>` : '<div class="hint">Noch nichts.</div>'}</div>
+      <div class="am-card"><h4>Was Lockdown tut</h4>
+        ${sw("lock_pc", "Alle PCs sperren", `gerade ${d.pcs} PC(s) mit offenem Jarvis`)}${sw("lock_covers", "Rollläden schließen")}${tx("covers", "Nur diese Rollläden", "leer = alle (cover.wohnzimmer, …)")}
+        ${sw("lock_locks", "Schlösser abschließen")}${sw("lock_cams", "Fotos mit allen Kameras")}${sw("lock_push", "Alarm an Handy und Uhr")}
+        ${sw("lock_kontakt", "Auch Vertrauensperson benachrichtigen", "Mail/SMS wie beim Dead-Man-Switch")}${sw("wache", "Tür-/Fenster-Wache im Lockdown")}${sw("wache_bewegung", "Auch Bewegungsmelder melden")}</div>
+      <div class="am-card"><h4>Stiller Alarm</h4><div class="hint" style="margin-bottom:6px">Sagst oder tippst du dieses Codewort irgendwo im Satz, löst Jarvis den Lockdown unauffällig aus: Er antwortet nur neutral, im HUD ist nichts zu sehen, Alarm geht an Handy, Uhr und Vertrauensperson.</div>
+        ${tx("still_wort", "Codewort", "z. B. Ananas-Torte", "password")}${tx("still_antwort", "Neutrale Antwort", "In Ordnung.")}</div>
+      <div class="am-btns"><button class="small-btn go" data-act="cy-save">Speichern</button></div>
+      ${(d.lockdowns || []).length ? `<div class="am-card"><h4>Frühere</h4>${d.lockdowns.map(x => `<div class="hint">${when(x.t)} · ${E(x.quelle || "")}${x.still ? " · still" : ""} · ${(x.fotos || []).length} Foto(s)</div>`).join("")}</div>` : ""}`;
+  }
+
+  /* ---------- Ghost ---------- */
+  function renderGhost(B) {
+    const g = S.d.ghost || {};
+    B.innerHTML = `<div class="am-card cy-ghostcard ${g.an ? "on" : ""}"><h4>Ghost-Modus</h4><b>${g.an ? "AN" : "AUS"}</b>
+      <div class="hint">${g.an ? `seit ${when(g.t)}${g.von ? " · von " + E(g.von) : ""}` : "Mit einem Satz („Ghost-Modus an“) gehen auf allen Jarvis-Geräten Mikrofon, Kamera und Standort-Teilen aus. Der Server holt dann keine Kamerabilder mehr (außer im Lockdown)."}</div>
+      <div class="am-btns" style="margin-top:10px"><button class="small-btn ${g.an ? "go" : ""}" data-act="cy-ghost" data-an="${g.an ? 0 : 1}">${g.an ? "Ghost-Modus beenden" : "Ghost-Modus an"}</button></div></div>
+      <div class="am-card"><h4>Wer hört / sieht mit</h4>${(S.d.mithoerer || []).map(x => `<div>${E(x.geraet)}: ${E(x.was)}</div>`).join("") || '<span class="hint">Niemand.</span>'}</div>
+      <div class="hint">Im Ghost-Modus ist das Wachwort aus. Beenden per Tippen: „Ghost-Modus aus“, oder hier per Knopf.</div>`;
+  }
+
+  /* ---------- Stimm-Schlüssel ---------- */
+  function renderKey(B) {
+    const k = S.d.schluessel, c = S.d.conf;
+    B.innerHTML = `<div class="am-card"><h4>Stimm-Schlüssel</h4><div class="hint">Kritische Befehle gehen nur mit deinem Code. Sagst du ihn, muss auch die Stimme passen (wenn ein Stimmprofil angelegt ist). Getippt reicht der Code. Dreimal falsch: Abbruch und Warnung aufs Handy.</div>
+        <div class="am-row" style="margin-top:8px">${k.gesetzt ? '<input type="password" id="cy-alt" placeholder="alter Code" autocomplete="off" style="width:150px">' : ""}
+          <input type="password" id="cy-neu" placeholder="${k.gesetzt ? "neuer Code (leer = löschen)" : "Code, z. B. 4711 Falke"}" autocomplete="new-password" style="width:220px">
+          <button class="small-btn go" data-act="cy-code">${k.gesetzt ? "Ändern" : "Festlegen"}</button></div>
+        <div class="hint" style="margin-top:4px">Zahlen und Wörter gehen („vier sieben eins eins Falke“ = „4711 falke“). Jarvis speichert nur einen Fingerabdruck des Codes.</div></div>
+      <div class="am-card"><h4>Wofür</h4>${sw("key_an", "Stimm-Schlüssel benutzen")}
+        <div class="row cy-row"><label>Lockdown aufheben, Dead-Man-Switch ausschalten<small class="hint">immer</small></label><span class="ok">✓</span></div>
+        ${sw("key_kritisch", "Alle kritischen Befehle", "z. B. Server löschen, Firmware aufspielen, Mail senden")}${sw("key_loeschen", "Alles, was löscht oder entfernt")}
+        ${sw("key_lockdown", "Auch Lockdown auslösen", "aus = im Notfall geht Lockdown sofort")}
+        ${tx("key_person", "Stimme von", k.personen.length ? k.personen.join(", ") : "noch kein Stimmprofil")}
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-save">Speichern</button></div></div>`;
+  }
+
+  /* ---------- Dead-Man-Switch ---------- */
+  function renderDms(B) {
+    const dm = S.d.dms;
+    B.innerHTML = `<div class="am-card ${dm.ausgeloest ? "alarm" : ""}"><h4>Dead-Man-Switch</h4>
+        <div class="hint">Meldest du dich ${E(dm.stunden)} Stunden nicht bei Jarvis (Chat, Sprache, Knopf „Ich bin da“), schickt er eine Mail und eine SMS an deine Vertrauensperson. 2 Stunden und 30 Minuten vorher fragt er dich per Push.</div>
+        <div class="am-grid" style="margin-top:8px"><div>Zustand<b class="${dm.an ? "ok" : ""}">${dm.an ? (dm.ausgeloest ? "ausgelöst" : dm.pause_bis ? "Pause" : "aktiv") : "aus"}</b></div>
+          <div>Zuletzt gemeldet<b style="font-size:13px">${when(dm.letzte)}</b></div><div>Frist<b style="font-size:13px">${dm.an ? when(dm.frist) : "–"}</b></div>
+          ${dm.pause_bis ? `<div>Pause bis<b style="font-size:13px">${when(dm.pause_bis)}</b></div>` : ""}</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-alive">Ich bin da</button><button class="small-btn" data-act="cy-pause" data-h="24">1 Tag Pause</button><button class="small-btn" data-act="cy-pause" data-h="168">1 Woche Pause</button>${dm.pause_bis ? '<button class="small-btn" data-act="cy-pause" data-h="0">Pause beenden</button>' : ""}</div></div>
+      <div class="am-card"><h4>Einstellungen</h4>${sw("dms_an", "Dead-Man-Switch an")}${tx("dms_stunden", "Stunden ohne Lebenszeichen", "48", "number")}
+        ${tx("dms_name", "Vertrauensperson", "Name")}${tx("dms_mail", "E-Mail", "name@beispiel.de", "email")}${tx("dms_sms", "Handynummer (SMS)", "+49176…", "tel")}
+        <div class="am-row"><span style="min-width:150px">Eigener Text</span><textarea data-cyf="dms_text" rows="3" style="flex:1;min-width:160px" placeholder="leer = Jarvis schreibt selbst">${E(S.d.conf.dms_text || "")}</textarea></div>
+        <div class="hint">${S.d.mail ? "Mail: über dein Versandkonto." : '<span class="bad">Kein Mail-Konto eingerichtet (Verbindungen → E-Mail).</span>'} ${S.d.sms ? "SMS: über deine SMS-Anbindung." : '<span class="bad">SMS-Anbindung fehlt (Verbindungen → SMS).</span>'}</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-save">Speichern</button><button class="small-btn" data-act="cy-dmstest">Test-Nachricht senden</button></div></div>`;
+  }
+
+  function collect() {
+    const c = {};
+    document.querySelectorAll("#cy-dlg [data-cyf]").forEach(el => { c[el.dataset.cyf] = el.type === "checkbox" ? el.checked : el.value; });
+    return c;
+  }
+  async function act(a, b) {
+    if (a === "cy-close") return open(false);
+    if (a === "cy-term") { open(false); return CTERM.open(true); }
+    if (a === "cy-tab") { S.tab = b.dataset.tab; S.d = await get(); return show(); }
+    if (a === "cy-reload") { S.d = await get(); return show(); }
+    if (a === "cy-wache") return wache();
+    if (a === "cy-ld") { if (!(await jConfirm("Protokoll Lockdown jetzt auslösen? PCs werden gesperrt, Rollläden gehen zu.", { title: "Lockdown", ok: "Auslösen" }))) return; b.disabled = true; S.busy = true; res(await post({ aktion: "lockdown" })); S.busy = false; S.d = await get(); return show("lockdown"); }
+    if (a === "cy-aus") { let pin = ($("#cy-pin") || {}).value || ""; if (S.d.schluessel.aktiv && !pin) { pin = await jPrompt("Stimm-Schlüssel: Code eingeben", "", { ok: "Aufheben", tag: "J.A.R.V.I.S · LOCKDOWN" }); if (!pin) return; } res(await post({ aktion: "aufheben", pin, oeffnen: !!b.dataset.oeffnen })); S.d = await get(); return show(); }
+    if (a === "cy-ghost") { res(await post({ aktion: "ghost", an: b.dataset.an === "1" })); GHOST.puls(); S.d = await get(); return show(); }
+    if (a === "cy-save") { if (res(await post({ aktion: "conf", conf: collect() }))) { S.d = await get(); show(); } return; }
+    if (a === "cy-code") { if (res(await post({ aktion: "code", alt: ($("#cy-alt") || {}).value || "", neu: $("#cy-neu").value || "" }))) { S.d = await get(); show(); } return; }
+    if (a === "cy-alive") { res(await post({ aktion: "dms_ok" })); S.d = await get(); return show(); }
+    if (a === "cy-pause") { res(await post({ aktion: "dms_pause", stunden: +b.dataset.h })); S.d = await get(); return show(); }
+    if (a === "cy-dmstest") { if (!(await jConfirm("Jetzt eine Test-Mail/SMS an die Vertrauensperson schicken?", { title: "Dead-Man-Switch", ok: "Senden" }))) return; res(await post({ aktion: "dms_test" })); return; }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='cy-']"); if (b && b.closest("#cy-dlg, #cy-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    const t = e.target.closest("[data-act^='cyt-']"); if (t) { e.preventDefault(); if (t.dataset.act === "cyt-open") open(true, "lage"); else tile(); return; }
+    if (e.target.closest('[data-act="cyber-open-win"], [data-mact="cyber"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#cy-dlg") && !$("#cy-dlg").hidden && !/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+
+  /* ---------- Kachel ---------- */
+  async function tile() {
+    const box = $("#cyt-box"); if (!box) return;
+    const d = await get(); if (!d) { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    const ld = d.lockdown || {}, dm = d.dms || {};
+    box.innerHTML = `<div class="site-row"><span class="dot ${ld.an ? "bad" : "ok"}"></span><span>${ld.an ? "LOCKDOWN aktiv" : "Kein Lockdown"}<small>${ld.an ? "seit " + when(ld.t) : "bereit"}</small></span></div>
+      <div class="site-row"><span class="dot ${d.ghost.an ? "warn" : ""}"></span><span>Ghost-Modus ${d.ghost.an ? "an" : "aus"}<small>${(d.mithoerer || []).length} hört/sieht mit</small></span></div>
+      <div class="site-row"><span class="dot ${dm.an ? (dm.ausgeloest ? "bad" : "ok") : ""}"></span><span>Dead-Man ${dm.an ? (dm.ausgeloest ? "ausgelöst" : dm.rest_h + " h") : "aus"}<small>${dm.an ? E(dm.name || "") : ""}</small></span></div>`;
+  }
+  function flag(j) { const p = $("#cyt-box"); if (p && vis("cyber") && Date.now() - (flag.t || 0) > 20000) { flag.t = Date.now(); tile(); } }
+  return { open, tile, flag, refresh() { if ($("#cy-dlg") && !$("#cy-dlg").hidden) get().then(d => { S.d = d; show(); }); if (vis("cyber")) tile(); }, voice(c) { open(true, c && c.tab); } };
+})();
+{ const _cyPrevRefresh = refreshPanels; refreshPanels = function () { _cyPrevRefresh(); if (vis("cyber")) CYB.tile(); }; }
+setTimeout(() => { if (vis("cyber")) CYB.tile(); }, 2100);
+
+/* ================= Hacker-Terminal: Konsole im Filmstil. Tippen oder sprechen (Mikro-Knopf), Jarvis antwortet,
+   darunter läuft live mit, welche Werkzeuge er gerade benutzt (/j/cyber/term/log, alle Geräte). ================= */
+const CTERM = (() => {
+  const S = { seit: 0, tm: 0, hist: [], hi: -1, busy: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  function ensure() {
+    if ($("#ct-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "ct-bg"; bg.hidden = true; bg.dataset.act = "ct-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "ct-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Hacker-Terminal");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-kbd"/></svg>Hacker-Terminal<span class="esp-sub"> · Jarvis</span></h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="ct-clear" aria-label="Leeren" title="Leeren"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="ct-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body ct-body"><div class="ct-scr" id="ct-out" aria-live="polite"></div>
+        <div class="ct-in"><span class="ct-ps">jarvis@amp:~$</span><input id="ct-cmd" type="text" autocomplete="off" spellcheck="false" placeholder="hilfe">
+          <button class="icon-btn" data-act="ct-mic" title="Sprechen" aria-label="Sprechen"><svg class="i"><use href="#i-mic"/></svg></button></div></div>`;
+    document.body.append(bg, d);
+    $("#ct-cmd").addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); run($("#ct-cmd").value); }
+      else if (e.key === "ArrowUp" && S.hist.length) { e.preventDefault(); S.hi = Math.max(0, (S.hi < 0 ? S.hist.length : S.hi) - 1); $("#ct-cmd").value = S.hist[S.hi]; }
+      else if (e.key === "ArrowDown" && S.hi >= 0) { e.preventDefault(); S.hi = Math.min(S.hist.length, S.hi + 1); $("#ct-cmd").value = S.hist[S.hi] || ""; }
+    });
+  }
+  const out = (txt, cls = "") => { const o = $("#ct-out"); if (!o) return; const l = document.createElement("div"); l.className = "ct-l " + cls; l.textContent = txt; o.append(l); while (o.children.length > 600) o.firstChild.remove(); o.scrollTop = o.scrollHeight; };
+  async function typeOut(txt, cls) { const o = $("#ct-out"); const l = document.createElement("div"); l.className = "ct-l " + (cls || ""); o.append(l);
+    const step = Math.max(2, Math.ceil(txt.length / 90)); for (let i = 0; i < txt.length; i += step) { l.textContent = txt.slice(0, i + step); o.scrollTop = o.scrollHeight; await new Promise(r => setTimeout(r, 8)); } }
+  async function open(on) {
+    ensure(); $("#ct-dlg").hidden = $("#ct-bg").hidden = !on;
+    clearInterval(S.tm); if (!on) return;
+    openDrawer(false);
+    if (!$("#ct-out").children.length) {
+      ["J.A.R.V.I.S. CYBER PROTOCOL // TERMINAL", "Verbindung gesichert. Tippe „hilfe“ oder sprich mit dem Mikro-Knopf.", ""].forEach((t, i) => out(t, i ? "dim" : "hd"));
+      try { const j = await (await fetch("/j/cyber/term/log?seit=0", { cache: "no-store" })).json(); S.seit = j.letzte || 0; } catch {}
+    }
+    S.tm = setInterval(tail, 1200);
+    setTimeout(() => $("#ct-cmd").focus(), 50);
+  }
+  async function tail() {
+    if ($("#ct-dlg").hidden || document.hidden || !S.seit) return;
+    try {
+      const j = await (await fetch("/j/cyber/term/log?seit=" + S.seit, { cache: "no-store" })).json();
+      S.seit = j.letzte || S.seit;
+      for (const z of j.zeilen || []) out(`[${new Date(z.t * 1000).toLocaleTimeString("de-DE")}] ${z.geraet} › ${z.tool} ${z.args && z.args !== "{}" ? z.args : ""} → ${z.ent}${z.ms ? " " + z.ms + " ms" : ""}`, z.ent === "fehler" || z.ent === "abgewiesen" ? "err" : "sys");
+    } catch {}
+  }
+  async function run(cmd) {
+    cmd = String(cmd || "").trim(); if (!cmd || S.busy) return;
+    $("#ct-cmd").value = ""; S.hist.push(cmd); S.hi = -1;
+    out("jarvis@amp:~$ " + cmd, "me");
+    if (/^(clear|cls|leeren)$/i.test(cmd)) { $("#ct-out").innerHTML = ""; return; }
+    S.busy = true; out("…", "dim wait");
+    try {
+      const j = await (await jpost("/j/cyber/term", { cmd })).json();
+      document.querySelectorAll("#ct-out .wait").forEach(x => x.remove());
+      for (const z of j.zeilen || []) await typeOut(z, /VERWEIGERT|FEHLER/.test(z) ? "err" : "");
+    } catch (e) { document.querySelectorAll("#ct-out .wait").forEach(x => x.remove()); out("FEHLER: " + e.message, "err"); }
+    S.busy = false; tail();
+  }
+  async function mic(b) {
+    if (GHOST.on) return toast("Ghost-Modus ist an: Mikrofon aus.");
+    let st; try { st = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast("Mikrofon nicht erlaubt"); }
+    const ch = [], rec = new MediaRecorder(st); rec.ondataavailable = e => e.data.size && ch.push(e.data);
+    b.classList.add("rec"); out("[mikro] höre zu … (nochmal tippen zum Beenden)", "dim");
+    rec.onstop = async () => { st.getTracks().forEach(t => t.stop()); b.classList.remove("rec");
+      try { const fd = new FormData(); fd.append("file", new Blob(ch, { type: "audio/webm" }), "t.webm"); fd.append("language", "de");
+        const t = ((await (await fetch("/stt", { method: "POST", body: fd })).json()).text || "").trim(); if (t) run(t); else out("[mikro] nichts verstanden", "dim"); } catch { out("[mikro] Spracherkennung fehlgeschlagen", "err"); } };
+    rec.start(); S.rec = rec; setTimeout(() => { if (rec.state === "recording") rec.stop(); }, 12000);
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='ct-']"); if (!b || !b.closest("#ct-dlg, #ct-bg")) { if (e.target.closest('[data-act="cterm-open-win"], [data-mact="cterm"]')) { e.preventDefault(); open(true); } return; }
+    e.preventDefault();
+    if (b.dataset.act === "ct-close") open(false);
+    else if (b.dataset.act === "ct-clear") $("#ct-out").innerHTML = "";
+    else if (b.dataset.act === "ct-mic") { if (S.rec && S.rec.state === "recording") S.rec.stop(); else mic(b); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#ct-dlg") && !$("#ct-dlg").hidden) open(false); });
+  return { open, run };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "cyber", n: "Cyber-Protokoll", i: "i-shield", g: "tools", m: "cyber" }, { id: "cterm", n: "Hacker-Terminal", i: "i-kbd", g: "tools", m: "cterm" });
+{ const st = document.createElement("style"); st.id = "tk-cyber"; st.textContent = `
+  :is(#cy-dlg, #ct-dlg) { width: min(1100px, 97vw); }
+  #cy-dlg .dlg-body { overflow-x: hidden; } #cy-dlg .am-sp { margin-left: auto; min-width: 0; display: flex; gap: 6px; justify-content: flex-end; flex: 1 1 auto; overflow: hidden; }
+  #cy-dlg .ok { color: var(--ok, #5fd38d); } #cy-dlg .bad { color: var(--warn); } #cy-dlg .mid { color: #e5c07b; } #cy-dlg .hint { color: var(--muted); font-size: 12px; }
+  #cy-dlg .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  #cy-dlg .am-card.alarm { border-color: rgba(255, 80, 80, .55); background: rgba(255, 60, 60, .06); box-shadow: 0 0 18px rgba(255, 60, 60, .12) inset; }
+  #cy-dlg .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  #cy-dlg .am-btns { display: flex; gap: 6px; flex-wrap: wrap; } #cy-dlg .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  #cy-dlg .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  #cy-dlg .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  #cy-dlg .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  #cy-dlg .cy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; margin-bottom: 10px; }
+  #cy-dlg .cy-grid .am-card { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+  #cy-dlg .cy-big b { font: 600 22px var(--display); letter-spacing: .08em; } #cy-dlg .cy-big .am-btns { margin-top: auto; padding-top: 6px; }
+  #cy-dlg .cy-red { border-color: rgba(255, 80, 80, .6) !important; color: #ff8a8a !important; }
+  #cy-dlg .cy-list { display: flex; flex-direction: column; gap: 6px; } #cy-dlg .cy-it { display: flex; gap: 8px; align-items: center; }
+  #cy-dlg .cy-it > span:last-child { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; } #cy-dlg .cy-ic { font-size: 16px; }
+  #cy-dlg .cy-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--muted); } #cy-dlg .cy-dot.ok { background: var(--ok, #5fd38d); }
+  #cy-dlg .cy-dot.bad { background: var(--warn); box-shadow: 0 0 8px var(--warn); } #cy-dlg .cy-dot.mid { background: #e5c07b; }
+  #cy-dlg .cy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  #cy-dlg .cy-row label { display: flex; flex-direction: column; min-width: 0; } #cy-dlg .cy-row:last-of-type { border-bottom: none; }
+  #cy-dlg .cy-tl { font: 12px/1.6 var(--mono); max-height: 40vh; overflow: auto; } #cy-dlg .cy-tl span { color: var(--muted); margin-right: 8px; }
+  #cy-dlg .cy-fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
+  #cy-dlg .cy-foto { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; text-decoration: none; }
+  #cy-dlg .cy-foto img { width: 100%; aspect-ratio: 16/10; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  #cy-dlg .cy-ghostcard b { font: 600 30px var(--display); letter-spacing: .2em; display: block; margin: 4px 0 6px; }
+  #cy-dlg .cy-ghostcard.on { border-color: rgba(229, 192, 123, .6); background: repeating-linear-gradient(135deg, rgba(229,192,123,.05) 0 8px, transparent 8px 16px); }
+  #cy-dlg input[type=text], #cy-dlg input[type=password], #cy-dlg input[type=email], #cy-dlg input[type=tel], #cy-dlg input[type=number], #cy-dlg textarea { box-sizing: border-box; max-width: 100%; }
+  #ct-dlg .ct-body { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+  #ct-dlg .ct-scr { height: min(62vh, 620px); overflow: auto; background: #020604; border: 1px solid rgba(80, 255, 160, .25); border-radius: 10px; padding: 10px 12px;
+    font: 13px/1.5 var(--mono); color: #7dffb2; text-shadow: 0 0 6px rgba(80, 255, 160, .35); position: relative;
+    background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.025) 0 1px, transparent 1px 3px); }
+  #ct-dlg .ct-l { white-space: pre-wrap; overflow-wrap: anywhere; } #ct-dlg .ct-l.hd { color: #b9ffd6; font-weight: 600; letter-spacing: .12em; }
+  #ct-dlg .ct-l.dim { color: rgba(125, 255, 178, .55); } #ct-dlg .ct-l.me { color: #e8fff1; } #ct-dlg .ct-l.sys { color: #5fc8ff; font-size: 12px; } #ct-dlg .ct-l.err { color: #ff7a7a; }
+  #ct-dlg .ct-in { display: flex; align-items: center; gap: 8px; background: #020604; border: 1px solid rgba(80, 255, 160, .25); border-radius: 10px; padding: 6px 10px; }
+  #ct-dlg .ct-ps { font: 13px var(--mono); color: #7dffb2; white-space: nowrap; }
+  #ct-dlg .ct-in input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: #e8fff1; font: 13px var(--mono); caret-color: #7dffb2; }
+  #ct-dlg .icon-btn.rec { color: var(--warn); }
+  body.ghost-on #btn-mic { opacity: .35; }
+  body.lockdown-on .core-ring, body.lockdown-on #core { filter: hue-rotate(-140deg) saturate(1.4); }
+  @media (max-width: 760px) {
+    :is(#cy-dlg, #ct-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    :is(#cy-dlg, #ct-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    :is(#cy-dlg, #ct-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    #cy-dlg .cy-grid { grid-template-columns: 1fr 1fr; } #cy-dlg .cy-big b { font-size: 18px; }
+    #cy-dlg .am-row > span { min-width: 0 !important; width: 100%; }
+    #cy-head-st { display: none !important; }
+    #ct-dlg .ct-scr { height: auto; flex: 1; min-height: 50vh; font-size: 12px; } #ct-dlg .ct-ps { display: none; }
+  }`; document.head.append(st); }
+try { renderSheet(); } catch {}
+</script>
+<script>
+"use strict";
 /* ================= Ansichten und Monitorwand für alles =================
    1. Handy: Jede große Funktion (AMP, Simulationen, Gedächtnis, Einstellungen, alle Dialoge …) ist eine eigene Ansicht
       wie der Chat: die untere Leiste bleibt sichtbar, oben ein Zurück-Pfeil, die Android-Zurück-Taste geht eine Ansicht zurück.
@@ -23872,6 +24248,8 @@ const VIEWS = (() => {
     F("ruview", "WLAN-Sensor", "i-net", "#rv-dlg"),
     F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
     F("re", "RE-Labor", "i-re", "#re-dlg"),
+    F("cyber", "Cyber-Protokoll", "i-shield", "#cy-dlg"),
+    F("cterm", "Hacker-Terminal", "i-kbd", "#ct-dlg"),
     F("avatar", "Avatar-Modus", "i-avatar", "#av-dlg"),
     F("deepfake", "Deepfake-Prüfer", "i-dfcheck", "#df-dlg"),
     F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
@@ -24332,7 +24710,7 @@ const VIEWS = (() => {
   /* ---------- Sprache ---------- */
   const NAMES = { mem: ["gedächtnis"], think: ["gedanken"], hist: ["verlauf", "gesprächsverlauf"], kg: ["gehirn", "wissensnetz"], wb: ["weltblick"], scan3d: ["3d-scan", "3d scan"],
     sim: ["simulationen", "simulationsfenster"], amp: ["amp", "amp-steuerung", "amp-fenster"], rootsrv: ["root-server", "root server", "rootserver"], espdev: ["esp-geräte", "esp geräte", "geräte"],
-    ruview: ["wlan-sensor", "wlan sensor", "ruview"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
+    ruview: ["wlan-sensor", "wlan sensor", "ruview"], cyber: ["cyber-protokoll", "cyber protokoll", "cyber"], cterm: ["hacker-terminal", "hacker terminal", "cyber-terminal", "jarvis-terminal"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
     diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["knoten", "jarvis-knoten"], r1: ["rabbit r1", "rabbit", "r1"], voice: ["stimme"], settings: ["einstellungen"] };
   const featByName = t => { t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "").replace(/[-\s]?fenster$/, ""); return FEATS.find(f => f.dock && ((NAMES[f.id] || []).includes(t) || norm(f.n) === t)); };
   async function addByName(t) {
@@ -24414,6 +24792,7 @@ const HUB = (() => {
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv"], say: ["server", "meine server"] },
     { id: "g-vm", n: "Virtuelle Geräte", i: "i-pc", g: "tools", hub: ["android", "windows", "linux"], say: ["virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "ruview"], say: ["geräte", "meine geräte", "gerätegruppe"] },
+    { id: "g-cyber", n: "Cyber-Protokoll", i: "i-shield", g: "tools", hub: ["cyber", "cterm"], say: ["cyber", "cyber-gruppe", "sicherheit"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["daten", "re", "sim", "deepfake"], say: ["labore", "labor", "die labore"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "maildesign"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
@@ -24437,7 +24816,7 @@ const HUB = (() => {
       for (const id of ms) ACT(id).in = d.id;
     }
     // Werkzeuge in fester Reihenfolge: Gruppen wie in DEF, Weltblick vor Anzeige, Unbekanntes (neue Funktionen) dahinter
-    const ORD = ["g-server", "g-vm", "g-geraete", "g-fern", "g-labor", "g-kreativ", "wb", "g-anzeige"];
+    const ORD = ["g-cyber", "g-server", "g-vm", "g-geraete", "g-fern", "g-labor", "g-kreativ", "wb", "g-anzeige"];
     const tools = ACTS.filter(a => a.g === "tools"), rest = ACTS.filter(a => a.g !== "tools");
     const rank = a => { const i = ORD.indexOf(a.id); return i < 0 ? ORD.length : i; };
     const sorted = tools.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);

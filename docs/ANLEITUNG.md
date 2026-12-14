@@ -2160,6 +2160,27 @@ Alles einmal neu laden (z. B. wenn etwas kaputt ist):
 3. **Stop**, **Update**, **Start**.
 4. Danach die Zeile wieder auf `JARVIS_ALLES_NEU=0` setzen.
 
+## Cyber-Protokoll
+
+Fenster **Cyber-Protokoll** (Menü: Gruppe Cyber-Protokoll, Kachel „Cyber-Protokoll“) und **Hacker-Terminal**. Alles geht auch per Sprache.
+
+- **Lockdown:** „Protokoll Lockdown“ sperrt alle PCs mit offenem Jarvis, schließt Rollläden und Schlösser (Home Assistant),
+  macht Fotos mit allen Kameras und schickt Alarm an App und Uhr. Danach meldet Jarvis jede Tür, jedes Fenster und jede Bewegung
+  (Zeitleiste, Push). „Lockdown aufheben“ braucht den Stimm-Schlüssel. Was Lockdown tut, ist im Reiter Lockdown einstellbar.
+- **Stiller Alarm:** Codewort im Reiter Lockdown festlegen. Kommt es in einem Satz vor, löst Jarvis den Lockdown unauffällig aus,
+  antwortet nur neutral und benachrichtigt App, Uhr und Vertrauensperson.
+- **Tür-/Fenster-Wache:** „Welche Fenster sind offen?“ (binary_sensor mit Geräteklasse door, window, opening, garage_door, motion).
+- **Ghost-Modus:** „Ghost-Modus an/aus“. Mikrofon, Kamera und Standort-Teilen gehen auf allen Jarvis-Geräten aus, der Server holt
+  keine Kamerabilder (außer im Lockdown). „Wer hört gerade mit?“ zeigt Mikrofone, Kameras, Wachwort, Zuhör-Modus und Standort je Gerät.
+- **Stimm-Schlüssel:** Code im Reiter Schlüssel (Zahlen und Wörter, z. B. „4711 Falke“). Kritische und löschende Befehle,
+  Lockdown aufheben und Dead-Man-Switch aus gehen nur mit „Code …“. Gesprochen muss zusätzlich die Stimme passen, wenn ein
+  Stimmprofil angelegt ist. Dreimal falsch = Abbruch + Warnung. Gespeichert wird nur ein Fingerabdruck des Codes.
+- **Dead-Man-Switch:** Vertrauensperson mit E-Mail und Handynummer im Reiter Dead-Man. Meldest du dich die eingestellte Zeit
+  (Standard 48 Stunden) nicht (Chat, Sprache, Knopf „Ich bin da“), gehen Mail und SMS an sie. Vorwarnung per Push 2 h und 30 Min vorher.
+  „Mir geht es gut“, „Dead-Man-Switch pausieren für 3 Tage“. Braucht ein Mail-Konto und die SMS-Anbindung.
+- **Hacker-Terminal:** Befehle tippen oder sprechen (`hilfe`, `status`, `lockdown`, `ghost an`, `log` …), alles andere geht an Jarvis.
+  Darunter läuft live mit, welche Werkzeuge Jarvis gerade auf allen Geräten benutzt.
+
 ## Sicherheit
 
 - Nach außen ist nur das HUD erreichbar, immer per HTTPS. Ollama, Piper und OpenJarvis lauschen nur auf `127.0.0.1`.
