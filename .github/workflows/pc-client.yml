@@ -51,6 +51,8 @@ jobs:
         run: python tests/deepfake_test.py
       - name: HUD-Passwort anzeigen (Bestätigung, einmalig, Protokoll, kein Klartext in Logs)
         run: python tests/hud_passwort_test.py
+      - name: HA-Wissen (Sicherung vor Änderung, entity_id, Rückfragen, Gehirn)
+        run: python tests/ha_wissen_test.py
       - name: Meeting-Modus (Themen, Info-Karten)
         run: python tests/meeting_test.py
       - name: WLAN-Sensor (RuView)
