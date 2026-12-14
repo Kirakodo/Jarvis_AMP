@@ -43758,7 +43758,7 @@ async def _t_ki_reihenfolge(a, ctx):
 import hashlib
 OLLAMA_REG = os.environ.get("JARVIS_OLLAMA_REGISTRY", "https://registry.ollama.ai").rstrip("/")
 _MDL_BACKUP = "-jarvis-vorher"
-_mdl = {"state": "", "step": "", "pct": None, "ziel": "", "t": 0.0}
+_mdl = {"state": "", "step": "", "pct": None, "ziel": "", "t": 0.0, "art": ""}
 _mdl_lock = asyncio.Lock()
 
 
@@ -44081,6 +44081,8 @@ def _mdl_bench_set(name: str, test: dict) -> None:
     tt = {t["test"]: t["ok"] for t in test.get("tests", [])}
     b[name] = {"tempo": test.get("tempo", 0.0), "werkzeuge": bool(tt.get("Werkzeuge")), "bild": bool(tt.get("Bild")),
                "ok": bool(test.get("ok")), "staerke": _mdl_staerke(name), "t": int(time.time())}
+    if test.get("fehler"):
+        b[name]["fehler"] = str(test["fehler"])[:160]
     _kv_set("model_bench", b)
 
 
@@ -44150,9 +44152,10 @@ _MDL_KANDIDATEN = [  # gute Modelle für Server ohne Grafikkarte (MoE: wenige ak
 ]
 
 
-async def model_bench(neue: bool = False) -> dict:
-    """„Bestes Modell finden“: jedes geladene Modell (mit neue=True auch passende Kandidaten, die erst geladen werden)
-    ohne Umstellen testen: Antwort, Rechnen, Werkzeuge, Bild, echtes Tempo. Danach Empfehlung + Tempo-Wächter."""
+async def model_bench(neue: bool = True) -> dict:
+    """„Bestes Modell finden“: jedes geladene Modell und (Standard, neue=True) alle passenden Kandidaten, die dafür
+    automatisch mitgeladen werden, ohne Umstellen testen: Antwort, Rechnen, Werkzeuge, Bild, echtes Tempo.
+    neue=False = nur schon geladene. Danach Empfehlung + Tempo-Wächter."""
     if IS_PC:
         return {"fehler": "Läuft nur auf dem Server."}
     if _mdl_lock.locked():
@@ -44166,25 +44169,30 @@ async def model_bench(neue: bool = False) -> dict:
                 if k["name"] in namen:
                     continue
                 rem = await _mdl_remote(c, k["name"])
-                if rem and not rem.get("fehler") and _mdl_fit(rem["size"])[0]:
-                    laden.append(k["name"])
-    namen = list(dict.fromkeys(namen + laden))
+                if rem is None or (rem and not rem.get("fehler") and not _mdl_fit(rem["size"])[0]):
+                    continue  # gibt es nicht / passt nicht in RAM oder Platte
+                laden.append(k["name"])  # Bibliothek nicht erreichbar: trotzdem versuchen, Ollama lädt selbst
+    namen = list(dict.fromkeys(laden + namen))  # neue zuerst laden + testen
 
     async def run():
         async with _mdl_lock:
             for i, n in enumerate(namen):
                 try:
                     if n in laden:
-                        _mdl.update(state="läuft", ziel=n, step=f"{_ai_local_title(n)} laden ({i + 1}/{len(namen)})", pct=None, t=time.time())
-                        await _mdl_pull(n)
-                    _mdl.update(state="läuft", ziel=n, step=f"{_ai_local_title(n)} testen ({i + 1}/{len(namen)})", pct=int(i * 100 / len(namen)))
+                        _mdl.update(state="läuft", art="bench", ziel=n, step=f"{_ai_local_title(n)} herunterladen ({i + 1}/{len(namen)})", pct=0, t=time.time())
+                        try:
+                            await _mdl_pull(n)
+                        except Exception as e:  # noqa: BLE001
+                            alt = _re.search(r"newer version|requires.*ollama|unsupported|unknown model architecture", str(e), _re.I)
+                            raise RuntimeError("Ollama ist zu alt, erst „Aktualisiere den Server“" if alt else f"Laden fehlgeschlagen: {e}") from e
+                    _mdl.update(state="läuft", art="bench", ziel=n, step=f"{_ai_local_title(n)} testen ({i + 1}/{len(namen)})", pct=int(i * 100 / len(namen)))
                     test = await model_selftest(n, _mdl_is_vision(n))
                     _mdl_bench_set(n, test)
                 except Exception as e:  # noqa: BLE001
                     _mdl_bench_set(n, {"ok": False, "tempo": 0.0, "tests": [], "fehler": str(e)[:120]})
                 if n != LOCAL_MODEL:
                     await _mdl_ollama("generate", {"model": n, "keep_alive": 0})  # Test-Modell wieder aus dem RAM
-            _mdl.update(state="", step="", pct=None)
+            _mdl.update(state="", step="", pct=None, art="")
         _ollama_inst["t"] = 0.0
         await _ollama_installed_refresh()
         e = _mdl_empfehlung()
@@ -44215,7 +44223,7 @@ async def model_update(ziel: str = "", vorne: bool = False) -> dict:
     if not _re.fullmatch(r"[\w.\-/]{1,60}(:[\w.\-]{1,40})?", ziel):
         return {"fehler": "Ungültiger Modellname"}
     async with _mdl_lock:
-        _mdl.update(state="läuft", ziel=ziel, pct=None, t=time.time())
+        _mdl.update(state="läuft", art="", ziel=ziel, pct=None, t=time.time())
         same = ziel == main
         backup = f"{_mdl_split(main)[1]}:{_mdl_split(main)[2]}{_MDL_BACKUP}"
         try:
@@ -44310,7 +44318,7 @@ def _mdl_status() -> dict:
         ram = 0
     inst = [n for n in _ollama_inst["names"] if not _NO_CHAT_RE.search(n) and not _re.search(_MDL_KOPIE, n)]
     return {"modell": _mdl_main(), "titel": _ai_local_title(_mdl_main()), "bild_modell": _VISION_DEFAULT, "laeuft": _mdl_lock.locked(),
-            "schritt": _mdl["step"], "prozent": _mdl["pct"], "ziel": _mdl["ziel"], "pruefung": _kv_get("model_check", None),
+            "schritt": _mdl["step"], "prozent": _mdl["pct"], "ziel": _mdl["ziel"], "art": _mdl.get("art", ""), "pruefung": _kv_get("model_check", None),
             "zuletzt": _kv_get("model_update_last", None), "standard": _MDL_STANDARD, "ram": ram, "installiert": inst,
             "reihe": _mdl_rang(), "alternativen": [a for a in _MDL_ALTERNATIVEN] + [k for k in _MDL_KANDIDATEN],
             "bench": _kv_get("model_bench", {}) or {}, "empfehlung": _mdl_empfehlung(), "vorne_tps": _VORNE_TPS,
@@ -44390,7 +44398,7 @@ async def model_laden(name: str) -> dict:
 
     async def run():
         async with _mdl_lock:
-            _mdl.update(state="läuft", ziel=name, step=f"{name} laden (bleibt Zusatz-Modell)", pct=None, t=time.time())
+            _mdl.update(state="läuft", art="", ziel=name, step=f"{name} laden (bleibt Zusatz-Modell)", pct=None, t=time.time())
             try:
                 await _mdl_pull(name)
                 msg = f"{_ai_local_title(name)} ist geladen und aktuell."
@@ -44425,7 +44433,7 @@ async def model_update_alle() -> dict:
         fertig, fehler = [], []
         for x in [x for x in neu if not x["aktiv"]]:
             async with _mdl_lock:
-                _mdl.update(state="läuft", ziel=x["name"], step=f"{x['titel']} aktualisieren", pct=None, t=time.time())
+                _mdl.update(state="läuft", art="", ziel=x["name"], step=f"{x['titel']} aktualisieren", pct=None, t=time.time())
                 try:
                     await _mdl_pull(x["name"])
                     fertig.append(x["titel"])
@@ -44452,9 +44460,9 @@ async def model_update_alle() -> dict:
 @app.post("/j/model/bench")
 async def j_model_bench(request: Request):
     try:
-        neue = bool((await request.json() or {}).get("neue"))
+        neue = bool((await request.json() or {}).get("neue", True))
     except Exception:  # noqa: BLE001
-        neue = False
+        neue = True
     r = await model_bench(neue)
     if r.get("fehler"):
         return JSONResponse({"detail": r["fehler"]}, status_code=409)
@@ -44482,8 +44490,8 @@ async def j_model_laden(request: Request):
 
 
 @_tool("modell_update", "Lokales Sprachmodell (Ollama auf dem Server): auf Updates prüfen, aktualisieren oder auf einen Nachfolger "
-       "umsteigen. aktion bestes = „Welches Modell ist das beste?“: testet alle geladenen Modelle (ziel „neue“: auch passende neue "
-       "wie Gemma 4 26B, Qwen 3.6 35B erst laden) und empfiehlt das beste für diesen Server. Prüfen schaut ALLE geladenen Modelle an. aktion = status | pruefen | aktualisieren. ziel = „alle“ aktualisiert jedes "
+       "umsteigen. aktion bestes = „Welches Modell ist das beste?“: testet alle geladenen Modelle und lädt dafür passende neue "
+       "wie Gemma 4 26B, Qwen 3.6 35B, Nemotron automatisch mit (ziel „nur geladene“: ohne Herunterladen) und empfiehlt das beste für diesen Server. Prüfen schaut ALLE geladenen Modelle an. aktion = status | pruefen | aktualisieren. ziel = „alle“ aktualisiert jedes "
        "geladene Modell mit neuer Version (das aktive bleibt aktiv). Sonst ziel = Modellname zum Umsteigen, z. B. qwen3.6:4b, "
        "nemotron-3.5-bolt:e4b (NVIDIA Nemotron 3.5, auch einfach „nemotron“), nemotron-3.5-lightning:30b, oder „standard“ "
        "für zurück zu qwen3.5:4b; leer = aktuelles Modell neu laden. Vor dem Umstellen testet Jarvis das Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo), "
@@ -44495,7 +44503,7 @@ async def _t_modell_update(a, ctx):
     if IS_PC:
         return {"fehler": "Läuft nur auf dem Server."}
     if act.startswith(("best", "vergleich", "bench", "find")):
-        r = await model_bench(neue=str(a.get("ziel") or "").lower() in ("neue", "alle", "auch neue"))
+        r = await model_bench(neue=not _re.search(r"geladen|nur|vorhanden|installiert", str(a.get("ziel") or "").lower()))
         e = _mdl_empfehlung()
         return {**r, "bisherige_empfehlung": (f"{e['titel']} ({e['info']})" if e else None)}
     if act.startswith("pr") or act in ("check", "suchen"):

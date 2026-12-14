@@ -8003,7 +8003,7 @@ const MDL = (() => {
       `<div class="mdl-bar ${j.prozent == null ? "busy" : ""}"><i style="width:${j.prozent || 0}%"></i></div>`;
     else if (z) body = `<div class="mdl-tests">${t ? "Letzter Test: " + t.tests.map(x => `<span class="${x.ok ? "ok" : "bad"}">${x.ok ? "✓" : "✗"} ${esc(x.test)}</span>`).join(" · ")
       : `<span class="${z.ok ? "" : "bad"}">${esc(z.meldung || "")}</span>`}<br><span style="opacity:.7">${new Date(z.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</span></div>`;
-    $("#mdl-hero").innerHTML = `<div class="mdl-top"><span class="dot ${j.laeuft || r.aus ? "warn" : ""}"></span>${j.laeuft ? "Wird umgestellt …" : "Aktiv auf dem Server"}</div>` +
+    $("#mdl-hero").innerHTML = `<div class="mdl-top"><span class="dot ${j.laeuft || r.aus ? "warn" : ""}"></span>${j.laeuft ? (j.art === "bench" ? "Modelle werden getestet …" : "Wird umgestellt …") : "Aktiv auf dem Server"}</div>` +
       `<div class="mdl-name">${esc(j.titel && j.titel !== j.modell ? j.titel : nice(j.modell, j))}</div><div class="mdl-id">${esc(j.modell || "?")}${j.modell === j.standard ? " · Standard" : ""}</div>` +
       `<div class="mdl-chips">${chips.join("")}</div>${body}`;
     const zu = $("#opt-mdl-zuerst"); if (zu) zu.checked = !!r.zuerst;
@@ -8025,8 +8025,8 @@ const MDL = (() => {
       const nein = x.passt === false, st = x.akt ? `<span class="tag">Aktiv</span>` : nein ? "" :
         `<button class="small-btn" data-mdl-up="${esc(x.name)}" ${x.vorne ? 'data-mdl-vorne="1"' : ""} ${j.laeuft ? "disabled" : ""}>Verwenden</button>`;
       const b = (j.bench || {})[x.name], emp = j.empfehlung && j.empfehlung.name === x.name;
-      const mess = b ? (b.ok ? `gemessen ${String(b.tempo).replace(".", ",")} Wörter/s${b.tempo < (j.vorne_tps || 4) ? " (langsam)" : ""}${b.werkzeuge ? "" : ", ohne Werkzeuge"}` : "Test nicht bestanden") : "";
-      const sub = [mess, x.info, x.groesse ? gb(x.groesse) : "", nein ? "passt nicht: " + (x.platz || "zu groß") : (x.inst && !x.akt ? "schon geladen" : (!x.akt && !x.inst ? "wird beim Verwenden geladen" : ""))].filter(Boolean).join(" · ");
+      const mess = b ? (b.ok ? `gemessen ${String(b.tempo).replace(".", ",")} Wörter/s${b.tempo < (j.vorne_tps || 4) ? " (langsam)" : ""}${b.werkzeuge ? "" : ", ohne Werkzeuge"}` : (b.fehler ? b.fehler : "Test nicht bestanden")) : "";
+      const sub = [mess, x.info, x.groesse ? gb(x.groesse) : "", nein ? "passt nicht: " + (x.platz || "zu groß") : (x.inst && !x.akt ? "schon geladen" : (!x.akt && !x.inst ? "wird beim Messen automatisch geladen" : ""))].filter(Boolean).join(" · ");
       return `<div class="mdl-it ${x.akt ? "akt" : ""} ${nein ? "nein" : ""} ${emp ? "emp" : ""}"><div><b>${esc(x.titel || nice(x.name, j))}${emp ? ` <span class="tag emp">★ Empfohlen</span>` : ""}</b><small>${esc(x.name)}${sub ? " · " + esc(sub) : ""}</small></div>${st}</div>`;
     }).join("");
   }
@@ -8034,13 +8034,13 @@ const MDL = (() => {
     const e = j.empfehlung || {}, box = $("#mdl-emp"), dis = j.laeuft ? "disabled" : "", w = j.waechter;
     const zeit = t => new Date(t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
     let h = "";
-    if (!e.name) h = `<b>Welches Modell ist das beste für deinen Server?</b><small>Jarvis testet jedes geladene Modell auf deinem Server (Tempo, Werkzeuge, Bilder) und zeigt dir dann das beste. Nichts wird umgestellt.</small>`;
+    if (!e.name) h = `<b>Welches Modell ist das beste für deinen Server?</b><small>Jarvis lädt passende neue Modelle (z. B. Gemma 4, Qwen 3.6, Nemotron) automatisch mit, testet jedes auf deinem Server (Tempo, Werkzeuge, Bilder) und zeigt dir dann das beste. Nichts wird umgestellt.</small>`;
     else if (e.aktiv) h = `<b>✓ Das aktive Modell ist die beste Wahl für deinen Server.</b><small>${esc(e.titel)}: ${esc(e.info)}${e.schnell ? "" : " · " + esc(e.grund)}</small>`;
     else h = `<b>★ Empfohlen für deinen Server: ${esc(e.titel)}</b><small>${esc(e.info)} · ${esc(e.grund)}</small>` +
       `<button class="small-btn" data-mdl-up="${esc(e.name)}" data-mdl-vorne="1" ${dis}>Verwenden</button>`;
     if (w && Date.now() / 1000 - w.t < 3 * 86400) h += `<small class="warn">Tempo-Wächter (${zeit(w.t)}): ${esc(w.meldung)}</small>`;
-    h += `<div class="mdl-emp-btns"><button class="small-btn" data-mdl-bench="" ${dis}>${e.name ? "Neu messen" : "Bestes Modell finden"}</button>` +
-      `<button class="small-btn" data-mdl-bench="neue" ${dis} title="Lädt passende neue Modelle (z. B. Gemma 4, Qwen 3.6) und testet sie mit">Auch neue Modelle testen</button></div>` +
+    h += `<div class="mdl-emp-btns"><button class="small-btn" data-mdl-bench="neue" ${dis} title="Lädt passende neue Modelle (z. B. Gemma 4, Qwen 3.6) automatisch mit und testet alle">${e.name ? "Neu messen" : "Bestes Modell finden"}</button>` +
+      `<button class="small-btn" data-mdl-bench="" ${dis} title="Testet nur die schon geladenen Modelle, lädt nichts herunter">Nur geladene messen</button></div>` +
       (j.bench_last ? `<small>Zuletzt gemessen: ${zeit(j.bench_last.t)} · ${e.gemessen || 0} Modelle bestanden</small>` : "");
     box.innerHTML = h;
   }
