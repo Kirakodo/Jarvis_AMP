@@ -2211,6 +2211,7 @@ def _ai_order(s: dict) -> list[str]:
     return [p for p in _ai_order_full(s) if p in AI_PRESETS and p not in _ai_off(s)]
 
 
+_MDL_KOPIE = r"-jarvis-(vorher|backup)|:.*backup"  # Sicherungen beim Modell-Update, keine eigene KI
 # Lokale Modelle auf dem Server (Ollama): "lokal" = aktives Sprachmodell, "ollama:<name>" = jedes weitere Modell
 # (z. B. Nemotron), damit jede KI einzeln in der Reihenfolge steht.
 _ollama_inst: dict = {"names": [], "t": 0.0}
@@ -2234,7 +2235,7 @@ def _ai_local_ids() -> list[str]:
     if IS_PC:
         return []
     names = list(_ollama_inst["names"]) + [m["name"] for m in globals().get("_MDL_ALTERNATIVEN", [])]
-    names = [n for n in names if not _re.search(r"embed|-jarvis-backup|:.*backup", n)]
+    names = [n for n in names if not _NO_CHAT_RE.search(n) and not _re.search(_MDL_KOPIE, n)]
     out: list[str] = []
     for n in names:
         if n != LOCAL_MODEL and f"ollama:{n}" not in out:
@@ -43311,29 +43312,46 @@ _AI_ALIAS = {"claude": "anthropic", "anthropic": "anthropic", "gemini": "gemini"
 
 
 def _ai_local_title(m: str) -> str:
+    """Lesbarer Name: "nemotron-3.5-bolt:e4b" -> "NVIDIA Nemotron 3.5 Bolt", "qwen3.5:4b" -> "Qwen 3.5 (4B)"."""
     for x in globals().get("_MDL_ALTERNATIVEN", []):
         if x["name"] == m:
             return x["titel"]
-    return m
+    g = _re.fullmatch(r"(?:.*/)?([a-zA-Z]+)[-_]?([\d.]*)([^:]*)(?::(.+))?", m or "")
+    if not g:
+        return m
+    t = g.group(1).capitalize() + (" " + g.group(2) if g.group(2) else "") + (" " + g.group(3).lstrip("-_") if g.group(3) else "")
+    return t.strip() + (f" ({g.group(4).upper()})" if g.group(4) and g.group(4) != "latest" else "")
 
 
 def _ai_order_names(s: dict) -> list[dict]:
+    """KI-Reihenfolge für Ansicht und Sprache. zustand: bereit | schluessel (Schlüssel fehlt) | laden (lokal, noch nicht
+    geladen) | passt_nicht (zu groß für den Server). erste = diese KI antwortet gerade zuerst."""
     ext = {c["provider"] for c in _ai_confs() if c["model"]} if s is not None else set()
     off = _ai_off(s)
+    fit = {a["name"]: a for a in ((_kv_get("model_check", None) or {}).get("alternativen") or [])} if "_kv_get" in globals() else {}
     out = []
     for p in _ai_order_full(s):
         m = _ai_local_model(p)
         if p == "lokal":
-            out.append({"id": p, "name": f"Lokaler Agent: {_ai_local_title(m)} (aktiv)", "bereit": bool(_local_agent_conf()) or bool(LOCAL_MODEL),
-                        "lokal": True, "info": f"{m} · läuft auf dem Server, mit Werkzeugen"
-                        + ("" if _local_agent_conf() or IS_PC else " (Werkzeuge aus: nur Antworten)")})
+            werk = bool(_local_agent_conf()) or IS_PC
+            out.append({"id": p, "name": _ai_local_title(m), "art": "lokal", "aktiv": True, "lokal": True, "zustand": "bereit",
+                        "info": f"Aktives Modell auf dem Server · {m}" + ("" if werk else " · nur Antworten, ohne Werkzeuge")})
         elif m:
             inst = m in _ollama_inst["names"]
-            out.append({"id": p, "name": f"Lokaler Agent: {_ai_local_title(m)}", "bereit": inst, "lokal": True,
-                        "info": m + (" · läuft auf dem Server, mit Werkzeugen" if inst else " · nicht installiert (Einstellungen → KI-Modell)")})
+            f = fit.get(m) or {}
+            z = "bereit" if inst else ("passt_nicht" if f.get("passt") is False else "laden")
+            out.append({"id": p, "name": _ai_local_title(m), "art": "lokal", "aktiv": False, "lokal": True, "zustand": z,
+                        "info": f"Weiteres Modell auf dem Server · {m}" + {"laden": " · noch nicht geladen",
+                                                                           "passt_nicht": " · passt nicht: " + str(f.get("platz") or "zu groß")}.get(z, "")})
         else:
-            out.append({"id": p, "name": _PROV_NAMES.get(p, AI_PRESETS[p]["name"]), "bereit": p in ext, "lokal": False, "info": ""})
+            out.append({"id": p, "name": _PROV_NAMES.get(p, AI_PRESETS[p]["name"]), "art": "extern", "aktiv": False, "lokal": False,
+                        "zustand": "bereit" if p in ext else "schluessel",
+                        "info": "Internet-KI" + ("" if p in ext else " · Schlüssel fehlt (Verbindungen)")})
+        out[-1]["bereit"] = out[-1]["zustand"] == "bereit"
         out[-1]["aus"] = p in off
+    nutzbar = [x for x in out if x["bereit"] and not x["aus"]]
+    for x in out:
+        x["erste"] = bool(nutzbar) and x is nutzbar[0]
     return out
 
 
@@ -43357,14 +43375,24 @@ def _ai_find(w: str) -> str:
 
 
 @_tool("ki_reihenfolge", "Reihenfolge ALLER KIs (Claude, Gemini, ChatGPT, OpenRouter, eigene, aktives lokales Modell und jedes weitere "
-       "lokale Modell wie Nemotron) ansehen, ändern oder einzelne aus-/einschalten. aktion = zeigen | setzen | aus | an. "
+       "lokale Modell wie Nemotron) ansehen, ändern oder einzelne aus-/einschalten. aktion = zeigen | setzen | aus | an | laden (weiteres lokales Modell wie Nemotron auf den Server laden, "
+       "ohne das aktive zu wechseln). "
        "reihenfolge = Namen mit Komma, z. B. 'nemotron, claude, lokal, gemini' (fehlende kommen dahinter). ki = Name bei aus/an.",
-       {"aktion": ("text", True, "zeigen, setzen, aus oder an"), "reihenfolge": ("text", False, "z. B. nemotron, claude, lokal"),
+       {"aktion": ("text", True, "zeigen, setzen, aus, an oder laden"), "reihenfolge": ("text", False, "z. B. nemotron, claude, lokal"),
         "ki": ("text", False, "z. B. gemini (für aus/an)")}, "normal")
 async def _t_ki_reihenfolge(a, ctx):
     await _ollama_installed_refresh()
     s = _secrets_load()
     akt = _pc_norm(a.get("aktion") or "zeigen")
+    if akt.startswith(("lad", "einricht", "dazu", "installier")):
+        p = _ai_find(str(a.get("ki") or a.get("reihenfolge") or ""))
+        m = _ai_local_model(p)
+        if not m or p == "lokal":
+            return {"fehler": "Laden geht nur für weitere lokale Modelle, z. B. Nemotron."}
+        r = await model_laden(m)
+        if r.get("fehler"):
+            return r
+        return {"gestartet": m, "hinweis": "Wird im Hintergrund geladen, danach steht es an seinem Platz in der KI-Reihenfolge."}
     if akt in ("aus", "an", "ein") or akt.startswith(("ausschalt", "einschalt", "abschalt", "deaktiv", "aktiv")):
         p = _ai_find(str(a.get("ki") or a.get("reihenfolge") or ""))
         if not p:
@@ -43383,8 +43411,9 @@ async def _t_ki_reihenfolge(a, ctx):
             return {"fehler": "Keine KI erkannt. Möglich: Claude, Gemini, ChatGPT, OpenRouter, eigene, lokal, Nemotron."}
         s["ai_order"] = ",".join(want + [p for p in _ai_order_full(s) if p not in want])
         _secrets_save(s)
-    return {"reihenfolge": [f"{i + 1}. {x['name']}" + (" (aus)" if x["aus"] else "" if x["bereit"] else " (nicht eingerichtet)")
-                            for i, x in enumerate(_ai_order_names(s))]}
+    zt = {"schluessel": " (Schlüssel fehlt)", "laden": " (noch nicht geladen)", "passt_nicht": " (zu groß für den Server)"}
+    return {"reihenfolge": [f"{i + 1}. {x['name']}" + (" [lokal]" if x["lokal"] else "") + (" (aus)" if x["aus"] else zt.get(x["zustand"], ""))
+                            + (" ← antwortet zuerst" if x["erste"] else "") for i, x in enumerate(_ai_order_names(s))]}
 
 
 # ---------------- Sprachmodell: auf Updates pruefen und aktualisieren ----------------
@@ -43775,7 +43804,7 @@ def _mdl_status() -> dict:
         ram = psutil.virtual_memory().total
     except Exception:  # noqa: BLE001
         ram = 0
-    inst = [n for n in _ollama_inst["names"] if not _NO_CHAT_RE.search(n) and not _re.search(r"-jarvis-backup|:.*backup", n)]
+    inst = [n for n in _ollama_inst["names"] if not _NO_CHAT_RE.search(n) and not _re.search(_MDL_KOPIE, n)]
     return {"modell": _mdl_main(), "titel": _ai_local_title(_mdl_main()), "bild_modell": _VISION_DEFAULT, "laeuft": _mdl_lock.locked(),
             "schritt": _mdl["step"], "prozent": _mdl["pct"], "ziel": _mdl["ziel"], "pruefung": _kv_get("model_check", None),
             "zuletzt": _kv_get("model_update_last", None), "standard": _MDL_STANDARD, "ram": ram, "installiert": inst,
@@ -43829,6 +43858,53 @@ async def j_model_update(request: Request):
     asyncio.create_task(model_update(ziel, vorne=bool((b or {}).get("vorne"))))
     await asyncio.sleep(0.2)
     return JSONResponse(_mdl_status())
+
+
+async def model_laden(name: str) -> dict:
+    """Weiteres lokales Modell nur laden (ollama pull), das aktive bleibt. Danach steht es in der KI-Reihenfolge bereit."""
+    if IS_PC:
+        return {"fehler": "Läuft nur auf dem Server."}
+    name = _mdl_alias(name)
+    if not _re.fullmatch(r"[\w.\-/]{1,60}(:[\w.\-]{1,40})?", name):
+        return {"fehler": "Ungültiger Modellname"}
+    if _mdl_lock.locked():
+        return {"fehler": f"Läuft schon: {_mdl['step']}"}
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+        rem = await _mdl_remote(c, name)
+    if rem is None or (rem and rem.get("fehler")):
+        return {"fehler": (rem or {}).get("fehler") or f"{name} gibt es in der Ollama-Bibliothek nicht"}
+    fit, why = _mdl_fit(rem["size"])
+    if not fit:
+        return {"fehler": f"{name} ist {why}"}
+
+    async def run():
+        async with _mdl_lock:
+            _mdl.update(state="läuft", ziel=name, step=f"{name} laden (bleibt Zusatz-Modell)", pct=None, t=time.time())
+            try:
+                await _mdl_pull(name)
+                msg = f"{_ai_local_title(name)} ist geladen und steht in der KI-Reihenfolge bereit."
+            except Exception as e:  # noqa: BLE001
+                msg = f"{name} laden ging nicht: {str(e)[:200]}"
+            _mdl.update(state="", step="", pct=None)
+            _ollama_inst["t"] = 0.0
+            await _ollama_installed_refresh()
+            event(msg)
+            _kv_set("model_update_last", {"ok": "ging nicht" not in msg, "modell": _mdl_main(), "meldung": msg, "t": int(time.time())})
+    asyncio.create_task(run())
+    await asyncio.sleep(0.1)
+    return {"ok": True, "gestartet": name}
+
+
+@app.post("/j/model/laden")
+async def j_model_laden(request: Request):
+    try:
+        name = str((await request.json() or {}).get("name") or "")
+    except Exception:  # noqa: BLE001
+        name = ""
+    r = await model_laden(name)
+    if r.get("fehler"):
+        return JSONResponse({"detail": r["fehler"]}, status_code=400)
+    return JSONResponse({**_mdl_status(), "ai_list": _ai_order_names(_secrets_load())})
 
 
 @_tool("modell_update", "Lokales Sprachmodell (Ollama auf dem Server): auf Updates prüfen, aktualisieren oder auf einen Nachfolger "

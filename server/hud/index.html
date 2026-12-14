@@ -385,6 +385,16 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ai-order .ao.aus { border-style: dashed; } .ai-order .ao.aus b { opacity: .4; text-decoration: line-through; }
   .ai-order .ao .ao-sw { font-size: .75em; min-width: 3.2em; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; cursor: pointer; }
   .ai-order .ao .ao-sw.on { border-color: var(--accent, #4fd1ff); }
+  .ai-order .ao { flex-wrap: wrap; } .ai-order .ao .ao-ctl { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .ai-order .ao.erste { border-color: var(--line-strong); background: rgba(var(--acc-rgb), .07); }
+  .ai-order .ao .ao-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+  .ai-order .ao .ao-tag { font-size: 10.5px; font-weight: 500; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; text-decoration: none; }
+  .ai-order .ao .ao-tag.lok { color: var(--accent); border-color: var(--line-strong); } .ai-order .ao .ao-tag.first { color: var(--ok); border-color: var(--ok); }
+  .ai-order .ao .ao-go { font-size: .75em; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: none; color: var(--text); cursor: pointer; white-space: nowrap; }
+  .ai-order .ao.off .ao-go { opacity: 1; }
+  .ao-sum { font-size: 13px; line-height: 1.5; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); margin: 6px 0 2px; color: var(--muted); }
+  .ao-sum b { color: var(--text); font-weight: 600; } .ao-sum .warn { color: var(--warn); }
+  .ai-order .ao b { flex-basis: calc(100% - 2.4em); } .ai-order .ao .ao-ctl { width: 100%; justify-content: flex-end; margin-top: -2px; }
   /* KI-Modell (Einstellungen → Alle Geräte) */
   .set-sec label small { display: block; font-size: .82em; opacity: .62; margin-top: 2px; line-height: 1.35; }
   .mdl-hero { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; margin: 8px 0 6px; background: linear-gradient(180deg, rgba(var(--acc-rgb), .07), transparent); }
@@ -2492,8 +2502,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 
     <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
     <h3>KI-Reihenfolge</h3>
+    <div class="ao-sum" id="ai-order-sum"></div>
     <div id="ai-order-list" class="ai-order"></div>
-    <p class="hint">Jarvis fragt die KIs von oben nach unten. Antwortet eine nicht, kommt die nächste. „Aus“ = wird übersprungen. Grau = noch nicht eingerichtet (Schlüssel unter Verbindungen, lokale Modelle unter KI-Modell). Per Sprache: „Stell die KI-Reihenfolge auf Nemotron, Claude, Gemini“ oder „Schalte Gemini aus“.</p>
+    <p class="hint">Jarvis fragt von oben nach unten. Antwortet eine KI nicht (kein Internet, Fehler, Limit), kommt die nächste. Graue Einträge werden übersprungen, bis sie eingerichtet sind. <b>Lokaler Agent</b> = läuft auf deinem Server, ohne Schlüssel; welches davon das aktive Modell ist, stellst du unter KI-Modell ein. Per Sprache: „Stell die KI-Reihenfolge auf Nemotron, Claude, Gemini“, „Schalte Gemini aus“, „Lade Nemotron dazu“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="modell">
@@ -7865,17 +7876,34 @@ let updInfo = null;
 /* KI-Reihenfolge (Alle Geräte): alle KIs (Claude, Gemini, …, jedes lokale Modell wie Nemotron) verschieben, an/aus */
 const AIORD = (() => {
   let d = null;
-  const list = () => d.ai_list || String(d.ai_order || "").split(",").filter(Boolean).map(id => ({ id, name: id, bereit: true }));
+  const list = () => d.ai_list || String(d.ai_order || "").split(",").filter(Boolean).map(id => ({ id, name: id, bereit: true, zustand: "bereit" }));
   const off = () => String(d.ai_off || "").split(",").filter(Boolean);
+  const ZU = { schluessel: "Schlüssel fehlt", laden: "noch nicht geladen", passt_nicht: "zu groß für den Server" };
+  function summary(L) {
+    const use = L.filter(x => x.bereit && !x.aus), box = $("#ai-order-sum"); if (!box) return;
+    box.innerHTML = !use.length ? `<span class="warn">Keine KI bereit. Richte unter Verbindungen einen Schlüssel ein oder schalte den lokalen Agenten an.</span>`
+      : `Zuerst antwortet <b>${escapeHtml(use[0].name)}</b>${use[0].lokal ? " (lokal)" : ""}.` + (use.length > 1 ? ` Danach: ${use.slice(1).map(x => escapeHtml(x.name)).join(", ")}.` : " Es gibt keinen Ersatz.");
+  }
   async function load() {
     const box = $("#ai-order-list"); if (!box) return;
     try { d = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { box.textContent = "Nur mit Verbindung zum Server."; return; }
     const L = list(), n = L.length;
-    box.innerHTML = L.map((x, i) => `<div class="ao ${x.bereit ? "" : "off"} ${x.aus ? "aus" : ""}" data-ao="${escapeHtml(x.id)}"><span class="pos">${i + 1}.</span>` +
-      `<b>${escapeHtml(x.name)}${x.info ? `<small>${escapeHtml(x.info)}</small>` : ""}</b>` +
-      `<button class="ao-sw ${x.aus ? "" : "on"}" data-ao-sw title="${x.aus ? "Einschalten" : "Ausschalten (wird übersprungen)"}">${x.aus ? "Aus" : "An"}</button>` +
-      `<button class="x-btn" data-ao-dir="-1" title="Nach oben" ${i ? "" : "disabled"}><svg class="i"><use href="#i-up"/></svg></button>` +
-      `<button class="x-btn" data-ao-dir="1" title="Nach unten" ${i < n - 1 ? "" : "disabled"}><svg class="i"><use href="#i-down"/></svg></button></div>`).join("");
+    summary(L);
+    box.innerHTML = L.map((x, i) => {
+      const z = x.zustand || (x.bereit ? "bereit" : "schluessel");
+      const tags = [x.lokal ? `<span class="ao-tag lok">Lokaler Agent</span>` : `<span class="ao-tag">Internet</span>`];
+      if (x.aktiv) tags.push(`<span class="ao-tag lok">Aktives Modell</span>`);
+      if (x.erste) tags.push(`<span class="ao-tag first">antwortet zuerst</span>`);
+      if (!x.aus && ZU[z]) tags.push(`<span class="ao-tag">${ZU[z]}</span>`);
+      const go = z === "schluessel" ? `<button class="ao-go" data-act="conn-open" title="Schlüssel eintragen">Einrichten</button>`
+        : z === "laden" ? `<button class="ao-go" data-ao-laden="${escapeHtml(x.id.replace(/^ollama:/, ""))}" title="Auf den Server laden, das aktive Modell bleibt">Laden</button>` : "";
+      const parts = String(x.info || "").split(" · "), sub = x.lokal ? [parts[1] || "", z === "passt_nicht" ? parts.slice(2).join(" · ") : ""].filter(Boolean).join(" · ") : "";
+      return `<div class="ao ${x.bereit ? "" : "off"} ${x.aus ? "aus" : ""} ${x.erste ? "erste" : ""}" data-ao="${escapeHtml(x.id)}"><span class="pos">${i + 1}.</span>` +
+        `<b>${escapeHtml(x.name)}<span class="ao-tags">${tags.join("")}</span>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</b><span class="ao-ctl">${go}` +
+        `<button class="ao-sw ${x.aus ? "" : "on"}" data-ao-sw title="${x.aus ? "Einschalten" : "Ausschalten (wird übersprungen)"}">${x.aus ? "Aus" : "An"}</button>` +
+        `<button class="x-btn" data-ao-dir="-1" title="Nach oben" ${i ? "" : "disabled"}><svg class="i"><use href="#i-up"/></svg></button>` +
+        `<button class="x-btn" data-ao-dir="1" title="Nach unten" ${i < n - 1 ? "" : "disabled"}><svg class="i"><use href="#i-down"/></svg></button></span></div>`;
+    }).join("");
   }
   async function save(body, msg) {
     try { const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0; toast(msg); }
@@ -7883,6 +7911,14 @@ const AIORD = (() => {
     load(); if (typeof MDL !== "undefined") MDL.load(); if (typeof CONN !== "undefined" && !$("#conn-dlg").hidden) CONN.load();
   }
   document.addEventListener("click", async e => {
+    const ld = e.target.closest("[data-ao-laden]");
+    if (ld && e.target.closest("#ai-order-list")) {
+      ld.disabled = true; ld.textContent = "Lädt …";
+      try { const r = await jpost("/j/model/laden", { name: ld.dataset.aoLaden }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status);
+        toast("Wird auf den Server geladen, das dauert ein paar Minuten"); if (typeof MDL !== "undefined") MDL.load(); }
+      catch (err) { toast("Laden ging nicht: " + err.message); ld.disabled = false; ld.textContent = "Laden"; }
+      return;
+    }
     const sw = e.target.closest("[data-ao-sw]"), b = e.target.closest("[data-ao-dir]"); if ((!b && !sw) || !d || !e.target.closest("#ai-order-list")) return;
     const p = (b || sw).closest("[data-ao]").dataset.ao, nm = (list().find(x => x.id === p) || {}).name || p;
     if (sw) {
