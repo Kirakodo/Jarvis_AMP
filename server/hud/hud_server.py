@@ -40306,6 +40306,11 @@ def _esp_clean(d: dict, old: dict | None = None) -> dict:
     return o
 
 
+def _esp_auto_name(n) -> bool:
+    """Von der Suche erfundener Name ("Meshtastic 10.0.0.5", "ESP …"), den ein echter Gerätename ersetzen darf."""
+    return bool(_re.match(r"^(Meshtastic|ESP|ThinkKira) \d{1,3}(\.\d{1,3}){3}$", str(n or "").strip()))
+
+
 def esp_upsert(d: dict, from_scan: bool = False) -> dict:
     lst = _esp_list()
     old = None
@@ -40320,7 +40325,8 @@ def esp_upsert(d: dict, from_scan: bool = False) -> dict:
         old = next((x for x in lst if x.get("verbindung") == "usb" and x.get("port") == d["port"]), None)
     if old and from_scan:
         # Suche überschreibt nie selbst vergebene Namen/Notizen, nur Technik
-        d = {k: v for k, v in d.items() if k not in ("name", "notiz") or not old.get(k)}
+        d = {k: v for k, v in d.items() if k not in ("name", "notiz") or not old.get(k)
+             or (k == "name" and _esp_auto_name(old.get("name")) and not _esp_auto_name(v))}
         if old.get("typ") not in ("esp", "", None) and d.get("typ") == "esp":
             d.pop("typ")
     x = _esp_clean(d, old)
@@ -40701,6 +40707,17 @@ def _esp_probe(ip: str, hint: dict | None = None, get=None) -> dict | None:
                 "mac": j.get("mac", ""), "info": {"arch": j.get("arch", ""), "leds": (j.get("leds") or {}).get("count"),
                                                     "rssi": (j.get("wifi") or {}).get("rssi"), "uptime": j.get("uptime")}}
     j = _pj("/json/report")
+    if isinstance(j, dict) and isinstance(j.get("data"), dict) and isinstance(j["data"].get("thinkkira"), dict):
+        d, tk = j["data"], j["data"]["thinkkira"]  # ThinkKira-Firmware meldet sich selbst (ab Kennung in /json/report)
+        mod = str(tk.get("modell") or "")
+        return {"typ": "thinkkira", "name": str(tk.get("name") or "") or hint.get("name") or f"ThinkKira {ip}", "adresse": ip,
+                "version": str(tk.get("version") or ""), **({"modell": mod} if mod in TK_MODELS else {}),
+                "info": {"akku": (d.get("power") or {}).get("battery_percent"), "rssi": (d.get("wifi") or {}).get("rssi"), "kurz": tk.get("kurz") or "",
+                         "neustarts": (d.get("device") or {}).get("reboot_counter"), "uptime": (d.get("airtime") or {}).get("seconds_since_boot")}}
+    if hint.get("thinkkira") and isinstance(j, dict) and isinstance(j.get("data"), dict):
+        mod = str(hint.get("tk_model") or "")
+        return {"typ": "thinkkira", "name": hint.get("name") or f"ThinkKira {ip}", "adresse": ip, "version": str(hint["thinkkira"]),
+                **({"modell": mod} if mod in TK_MODELS else {})}
     if isinstance(j, dict) and isinstance(j.get("data"), dict) and ("airtime" in j["data"] or "radio" in j["data"] or "device" in j["data"]):
         d = j["data"]
         return {"typ": "meshtastic", "name": hint.get("name") or f"Meshtastic {ip}", "adresse": ip,
@@ -40835,7 +40852,8 @@ def _esp_mdns(seconds: float = 3.0) -> dict:
                 continue  # spezieller Dienst schlägt "http"
             found[ip] = {"name": props.get("friendly_name") or name.split(".")[0], "service": service_type,
                          "version": props.get("version") or "", "mac": props.get("mac") or "",
-                         "esp": service_type != "_http._tcp.local." or "esp" in name.lower() or bool(props.get("board"))}
+                         "esp": service_type != "_http._tcp.local." or "esp" in name.lower() or bool(props.get("board")),
+                         **({"thinkkira": str(props["thinkkira"]), "tk_model": str(props.get("tk_model") or "")} if props.get("thinkkira") else {})}
     browsers = [zc.ServiceBrowser(z, t, handlers=[on]) for t in types]
     time.sleep(seconds)
     for b in browsers:
@@ -40899,7 +40917,7 @@ def _esp_scan(args: dict) -> dict:
                 found.append(r)
     # Meshtastic im WLAN: ThinkKira oder Original? (Befehl "info" auf Port 287)
     for r in found:
-        if r["typ"] == "meshtastic":
+        if r["typ"] == "meshtastic" or (r["typ"] == "thinkkira" and not r.get("modell")):
             try:
                 rr = _tk_cmd({"verbindung": "wlan", "adresse": r["adresse"], "befehle": ["info"], "warten": 4})
                 _tk_apply_info(r, rr)
@@ -41711,7 +41729,7 @@ async def _ph_scan(phone: str, args: dict) -> dict:
         if 4403 in (offen.get(r["adresse"]) or []) and r["typ"] in ("esp", "meshtastic"):
             r["typ"] = "meshtastic"
         r["ueber"] = "Handy"
-    for r in [x for x in found if x["typ"] == "meshtastic"][:6]:
+    for r in [x for x in found if x["typ"] == "meshtastic" or (x["typ"] == "thinkkira" and not x.get("modell"))][:6]:
         try:
             _tk_apply_info(r, await _ph_tk_cmd(phone, r["adresse"], ["info"], 4))
         except Exception:  # noqa: BLE001
@@ -41946,6 +41964,8 @@ async def esp_status(dev: str, x: dict) -> dict:
             _tk_apply_info(info, r)
             st.update(online=True, antworten=(r.get("antworten") or [])[:10], geraet=r.get("geraet") or {})
             upd = {k: info[k] for k in ("version", "hw", "modell") if info.get(k)}
+            if _esp_auto_name(x.get("name")) and (r.get("geraet") or {}).get("name"):
+                upd["name"] = r["geraet"]["name"]  # "Meshtastic 10.…" durch den echten Gerätenamen ersetzen
             if info.get("typ") == "thinkkira":
                 upd["typ"] = "thinkkira"
             if (info.get("info") or {}).get("akku") is not None:

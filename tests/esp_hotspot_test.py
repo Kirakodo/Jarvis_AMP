@@ -138,6 +138,26 @@ asyncio.run(h._esp_phone_do(PH, "tk_cfg", {"adresse": "10.139.141.1", "aktion": 
 am.ParseFromString(sent[-1].decoded.payload)
 check(am.factory_reset_config == 1, "Werkseinstellungen übers Handy")
 
+# ---- ThinkKira erkennt sich selbst (/json/report "thinkkira", mDNS-TXT) ----
+rep = b'{"data":{"airtime":{"seconds_since_boot":5},"power":{"battery_percent":80},"thinkkira":{"version":"0.9.3","modell":"m5","name":"Kira Rucksack","kurz":"KR"}},"status":"ok"}'
+def g(path):
+    return (200, rep, {}) if path == "/json/report" else (404, b"", {})
+r = h._esp_probe("10.139.141.1", {}, get=g)
+check(r and r["typ"] == "thinkkira" and r["modell"] == "m5" and r["version"] == "0.9.3" and r["name"] == "Kira Rucksack",
+      f"/json/report mit thinkkira -> ThinkKira M5 mit Name ({r})")
+rep2 = b'{"data":{"airtime":{"seconds_since_boot":5}}}'
+r = h._esp_probe("10.139.141.2", {"thinkkira": "0.9.3", "tk_model": "sx", "name": "Kira2"}, get=lambda p: (200, rep2, {}) if p == "/json/report" else (404, b"", {}))
+check(r and r["typ"] == "thinkkira" and r["modell"] == "sx", "mDNS-TXT thinkkira -> ThinkKira SX")
+r = h._esp_probe("10.139.141.3", {}, get=lambda p: (200, rep2, {}) if p == "/json/report" else (404, b"", {}))
+check(r and r["typ"] == "meshtastic", "ohne Kennung bleibt es Meshtastic (dann klärt der Befehl info)")
+h._esp_store([])
+a = h.esp_upsert({"typ": "meshtastic", "name": "Meshtastic 10.139.141.1", "adresse": "10.139.141.1", "verbindung": "wlan"}, from_scan=True)
+b = h.esp_upsert({"typ": "thinkkira", "modell": "m5", "name": "Kira Rucksack", "adresse": "10.139.141.1", "verbindung": "wlan"}, from_scan=True)
+check(b["id"] == a["id"] and b["typ"] == "thinkkira" and b["name"] == "Kira Rucksack", "erneute Suche macht aus Meshtastic-Eintrag ThinkKira mit echtem Namen")
+c = h.esp_upsert({"id": a["id"], "name": "Mein Kira"})
+d = h.esp_upsert({"typ": "thinkkira", "name": "Kira Rucksack", "adresse": "10.139.141.1", "verbindung": "wlan"}, from_scan=True)
+check(d["name"] == "Mein Kira", "selbst vergebener Name bleibt")
+
 # ---- Paket nachinstallieren: Server-venv ohne pip -> uv ----
 import subprocess as sp  # noqa: E402
 runs = []
