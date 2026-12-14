@@ -43431,7 +43431,7 @@ _AI_ALIAS = {"claude": "anthropic", "anthropic": "anthropic", "gemini": "gemini"
 
 def _ai_local_title(m: str) -> str:
     """Lesbarer Name: "nemotron-3.5-bolt:e4b" -> "NVIDIA Nemotron 3.5 Bolt", "qwen3.5:4b" -> "Qwen 3.5 (4B)"."""
-    for x in globals().get("_MDL_ALTERNATIVEN", []):
+    for x in globals().get("_MDL_ALTERNATIVEN", []) + globals().get("_MDL_KANDIDATEN", []):
         if x["name"] == m:
             return x["titel"]
     g = _re.fullmatch(r"(?:.*/)?([a-zA-Z]+)[-_]?([\d.]*)([^:]*)(?::(.+))?", m or "")
@@ -43651,7 +43651,7 @@ async def model_check(notify: bool = False) -> dict:
             fit, why = _mdl_fit(cur["size"])
             res["update"] = {"da": bool(ld) and ld != cur["digest"], "groesse": cur["size"], "passt": fit, "info": why}
         cands = _mdl_successors(main)
-        alts = [a for a in _MDL_ALTERNATIVEN if a["name"] != main]
+        alts = [a for a in _MDL_ALTERNATIVEN + _MDL_KANDIDATEN if a["name"] != main]
         weitere = [n for n, m in local.items() if n != main and _is_chat_model(m) and not _re.search(_MDL_KOPIE, n)]
         found = await asyncio.gather(*[_mdl_remote(c, n) for n in cands])
         found_alt = await asyncio.gather(*[_mdl_remote(c, a["name"]) for a in alts])
@@ -43730,8 +43730,6 @@ async def model_selftest(model: str, vision: bool) -> dict:
 
     async def t_answer():
         j = await chat([{"role": "user", "content": "Antworte nur mit dem Wort OK."}])
-        n, d = j.get("eval_count") or 0, j.get("eval_duration") or 0
-        speed["tps"] = round(n / (d / 1e9), 1) if d else 0.0
         t = _strip_think(j.get("message", {}).get("content", ""))
         return "ok" in t.lower(), t[:60]
 
@@ -43759,8 +43757,9 @@ async def model_selftest(model: str, vision: bool) -> dict:
     if vision:
         await run("Bild", True, t_vision)
 
-    async def t_speed():
-        return speed["tps"] >= 2.0 or speed["tps"] == 0.0, f"{speed['tps']} Wörter/s"
+    async def t_speed():  # eigene, längere Antwort: ein Ein-Wort-„OK“ misst fast nur den Anlauf, nicht das Tempo
+        speed["tps"] = (await _mdl_tempo(model))["tps"]
+        return speed["tps"] >= 2.0, f"{speed['tps']} Wörter/s"
     await run("Tempo", False, t_speed)
     ok = all(t["ok"] for t in tests if t["pflicht"])
     return {"ok": ok, "tests": tests, "tempo": speed["tps"]}
@@ -43831,6 +43830,162 @@ def _lokal_vorne() -> list[str]:
     return order
 
 
+# Wie gut passt ein Modell zum Server? Stärke 1-5 (grob: Größe/Generation), gemessenes Tempo, Werkzeuge, Bilder.
+_MDL_STAERKE = {"qwen3.5:2b": 1, "qwen3.5:4b": 2, "gemma4:e4b": 2, "qwen3.5:9b": 3, "nemotron-3.5-bolt:e4b": 3,
+                "gemma4:26b": 4, "nemotron-3.5-lightning:30b": 4, "qwen3.6:35b": 5}
+
+
+def _mdl_staerke(name: str, size: int = 0) -> int:
+    if name in _MDL_STAERKE:
+        return _MDL_STAERKE[name]
+    gb = size / 1e9 if size else 0
+    if not gb:
+        m = _re.search(r":(?:e)?(\d+(?:\.\d+)?)b", name)
+        gb = float(m.group(1)) * 0.6 if m else 3
+    return 1 if gb < 2.5 else 2 if gb < 5 else 3 if gb < 10 else 4 if gb < 20 else 5
+
+
+async def _mdl_tempo(model: str) -> dict:
+    """Echtes Tempo: erst laden (zählt nicht), dann eine Antwort mit ~80 Wörtern. Wörter/s = Token pro Sekunde beim Schreiben."""
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=600.0)) as c:
+        t0 = time.time()
+        await c.post(OLLAMA + "/api/generate", json={"model": model, "prompt": "Hallo", "stream": False, "think": False,
+                                                     "options": {"num_predict": 1}, "keep_alive": "10m"})
+        laden = round(time.time() - t0, 1)
+        r = await c.post(OLLAMA + "/api/chat", json={"model": model, "stream": False, "think": False, "options": {"temperature": 0, "num_predict": 80},
+                                                     "messages": [{"role": "user", "content": "Beschreibe in fünf Sätzen einen Herbsttag."}]})
+    j = r.json() if r.status_code == 200 else {}
+    n, d = j.get("eval_count") or 0, j.get("eval_duration") or 0
+    return {"tps": round(n / (d / 1e9), 1) if d and n >= 8 else 0.0, "laden_s": laden, "erste_s": round((j.get("total_duration") or 0) / 1e9, 1)}
+
+
+def _mdl_bench_set(name: str, test: dict) -> None:
+    b = _kv_get("model_bench", {}) or {}
+    tt = {t["test"]: t["ok"] for t in test.get("tests", [])}
+    b[name] = {"tempo": test.get("tempo", 0.0), "werkzeuge": bool(tt.get("Werkzeuge")), "bild": bool(tt.get("Bild")),
+               "ok": bool(test.get("ok")), "staerke": _mdl_staerke(name), "t": int(time.time())}
+    _kv_set("model_bench", b)
+
+
+def _mdl_empfehlung() -> dict:
+    """Bestes Modell für DIESEN Server aus den Messungen: muss Werkzeuge können und schnell genug sein (sonst nur Ersatz),
+    dann zählt Stärke, Bilder, Tempo. Ohne Messung: leer."""
+    b = _kv_get("model_bench", {}) or {}
+    inst = set(_ollama_inst["names"]) | {LOCAL_MODEL}
+    c = [(n, x) for n, x in b.items() if n in inst and x.get("ok") and x.get("werkzeuge")]
+    if not c:
+        return {}
+    schnell = [(n, x) for n, x in c if x["tempo"] >= _VORNE_TPS]
+    n, x = max(schnell or c, key=lambda nx: ((nx[1]["staerke"], nx[1]["bild"], nx[1]["tempo"]) if schnell else (nx[1]["tempo"], nx[1]["staerke"])))
+    teile = [f"{x['tempo']:g} Wörter/s".replace(".", ","), "Werkzeuge"] + (["Bilder"] if x["bild"] else []) + [f"Stärke {x['staerke']}/5"]
+    grund = ("am stärksten von allen, die schnell genug sind" if schnell else
+             f"kein Modell schafft {_VORNE_TPS:g} Wörter/s, darum nur als Ersatz hinter Claude & Co.")
+    return {"name": n, "titel": _ai_local_title(n), "schnell": bool(schnell), "aktiv": n == LOCAL_MODEL,
+            "info": " · ".join(teile), "grund": grund, "gemessen": len(c)}
+
+
+def _mdl_tempo_bekannt(name: str) -> float | None:
+    x = (_kv_get("model_bench", {}) or {}).get(name)
+    return x["tempo"] if x and x.get("tempo") else None
+
+
+async def _tempo_waechter(messen: bool = False) -> str:
+    """Antwortet ein lokales Modell zuerst, ist aber zu langsam: nach hinten (nur Ersatz) + Push. Nur wenn eine
+    Internet-KI bereit ist, sonst gibt es keinen besseren Ersten."""
+    s = _secrets_load()
+    off, ext = _ai_off(s), {c["provider"] for c in _ai_confs() if c["model"]}
+    if not ext:
+        return ""
+    nutzbar = [p for p in _ai_order_full(s) if p not in off and (p == "lokal" or p in ext or _ai_local_ready(p))]
+    if not nutzbar or not _ai_local_model(nutzbar[0]):
+        return ""
+    p, m = nutzbar[0], _ai_local_model(nutzbar[0])
+    tps = _mdl_tempo_bekannt(m)
+    if messen or tps is None:
+        try:
+            tps = (await _mdl_tempo(m))["tps"]
+        except Exception:  # noqa: BLE001
+            return ""
+        b = _kv_get("model_bench", {}) or {}
+        if m in b:
+            b[m]["tempo"], b[m]["t"] = tps, int(time.time())
+            _kv_set("model_bench", b)
+    if not tps or tps >= _VORNE_TPS:
+        return ""
+    s["ai_order"] = ",".join([x for x in _ai_order_full(s) if x != p] + [p])
+    _secrets_save(s)
+    erste = next((_PROV_NAMES.get(x, x) for x in _ai_order_full(s) if x in ext and x not in off), "die nächste KI")
+    zahl = f"{tps:g}".replace(".", ",")
+    msg = (f"{_ai_local_title(m)} ist zu langsam für „zuerst“ ({zahl} Wörter/s, nötig {_VORNE_TPS:g}). "
+           f"Jetzt antwortet {erste} zuerst, {_ai_local_title(m)} springt nur noch ein.")
+    event(msg)
+    _kv_set("tempo_waechter_last", {"t": int(time.time()), "modell": m, "tempo": tps, "meldung": msg})
+    try:
+        await push(msg, "Jarvis Modell", level="warn", kind="update")
+    except Exception:  # noqa: BLE001
+        pass
+    return msg
+
+
+_MDL_KANDIDATEN = [  # gute Modelle für Server ohne Grafikkarte (MoE: wenige aktive Parameter = schnell auf der CPU)
+    {"name": "gemma4:26b", "titel": "Google Gemma 4 (26B)", "info": "Google, MoE mit 4B aktiv, versteht Bilder, Werkzeuge, ca. 18 GB"},
+    {"name": "qwen3.6:35b", "titel": "Qwen 3.6 (35B)", "info": "Alibaba, MoE mit 3B aktiv, Werkzeuge, stark im Denken, ca. 24 GB"},
+]
+
+
+async def model_bench(neue: bool = False) -> dict:
+    """„Bestes Modell finden“: jedes geladene Modell (mit neue=True auch passende Kandidaten, die erst geladen werden)
+    ohne Umstellen testen: Antwort, Rechnen, Werkzeuge, Bild, echtes Tempo. Danach Empfehlung + Tempo-Wächter."""
+    if IS_PC:
+        return {"fehler": "Läuft nur auf dem Server."}
+    if _mdl_lock.locked():
+        return {"fehler": f"Läuft schon: {_mdl['step']}"}
+    await _ollama_installed_refresh(0)
+    namen = [n for n in [LOCAL_MODEL] + _ollama_inst["names"] if not _NO_CHAT_RE.search(n) and not _re.search(_MDL_KOPIE, n)]
+    laden: list[str] = []
+    if neue:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+            for k in [*_MDL_ALTERNATIVEN, *_MDL_KANDIDATEN]:
+                if k["name"] in namen:
+                    continue
+                rem = await _mdl_remote(c, k["name"])
+                if rem and not rem.get("fehler") and _mdl_fit(rem["size"])[0]:
+                    laden.append(k["name"])
+    namen = list(dict.fromkeys(namen + laden))
+
+    async def run():
+        async with _mdl_lock:
+            for i, n in enumerate(namen):
+                try:
+                    if n in laden:
+                        _mdl.update(state="läuft", ziel=n, step=f"{_ai_local_title(n)} laden ({i + 1}/{len(namen)})", pct=None, t=time.time())
+                        await _mdl_pull(n)
+                    _mdl.update(state="läuft", ziel=n, step=f"{_ai_local_title(n)} testen ({i + 1}/{len(namen)})", pct=int(i * 100 / len(namen)))
+                    test = await model_selftest(n, _mdl_is_vision(n))
+                    _mdl_bench_set(n, test)
+                except Exception as e:  # noqa: BLE001
+                    _mdl_bench_set(n, {"ok": False, "tempo": 0.0, "tests": [], "fehler": str(e)[:120]})
+                if n != LOCAL_MODEL:
+                    await _mdl_ollama("generate", {"model": n, "keep_alive": 0})  # Test-Modell wieder aus dem RAM
+            _mdl.update(state="", step="", pct=None)
+        _ollama_inst["t"] = 0.0
+        await _ollama_installed_refresh()
+        e = _mdl_empfehlung()
+        msg = (f"Bestes Modell für deinen Server: {e['titel']} ({e['info']})." + ("" if e.get("schnell") else " " + e["grund"])
+               if e else "Kein Modell hat den Test bestanden.")
+        w = await _tempo_waechter()
+        event(msg)
+        _kv_set("model_bench_last", {"t": int(time.time()), "meldung": msg})
+        try:
+            await push(msg + (" " + w if w else ""), "Jarvis Modell", kind="update")
+        except Exception:  # noqa: BLE001
+            pass
+    asyncio.create_task(run())
+    await asyncio.sleep(0.1)
+    return {"ok": True, "modelle": namen, "neu_laden": laden,
+            "meldung": f"Teste {len(namen)} Modelle" + (f", {len(laden)} davon werden erst geladen" if laden else "") + ". Dauert einige Minuten."}
+
+
 async def model_update(ziel: str = "", vorne: bool = False) -> dict:
     """Aktualisieren: ziel leer = gleiches Modell neu laden, sonst auf ziel umsteigen. Mit Selbsttest und Rückfall.
     vorne = nach bestandenem Test (und genug Tempo) das lokale Modell in der KI-Reihenfolge vor Claude stellen."""
@@ -43870,6 +44025,7 @@ async def model_update(ziel: str = "", vorne: bool = False) -> dict:
             _mdl.update(step=f"{ziel} prüfen (Antwort, Rechnen, Werkzeuge, Bild, Tempo)", pct=None)
             vis = (_VISION_DEFAULT == main) and _mdl_is_vision(ziel)
             test = await model_selftest(ziel, vis)
+            _mdl_bench_set(ziel, test)
             if not test["ok"]:
                 bad = ", ".join(t["test"] for t in test["tests"] if t["pflicht"] and not t["ok"])
                 if same:
@@ -43939,7 +44095,9 @@ def _mdl_status() -> dict:
     return {"modell": _mdl_main(), "titel": _ai_local_title(_mdl_main()), "bild_modell": _VISION_DEFAULT, "laeuft": _mdl_lock.locked(),
             "schritt": _mdl["step"], "prozent": _mdl["pct"], "ziel": _mdl["ziel"], "pruefung": _kv_get("model_check", None),
             "zuletzt": _kv_get("model_update_last", None), "standard": _MDL_STANDARD, "ram": ram, "installiert": inst,
-            "reihe": _mdl_rang(), "alternativen": [a for a in _MDL_ALTERNATIVEN]}
+            "reihe": _mdl_rang(), "alternativen": [a for a in _MDL_ALTERNATIVEN] + [k for k in _MDL_KANDIDATEN],
+            "bench": _kv_get("model_bench", {}) or {}, "empfehlung": _mdl_empfehlung(), "vorne_tps": _VORNE_TPS,
+            "waechter": _kv_get("tempo_waechter_last", None), "bench_last": _kv_get("model_bench_last", None)}
 
 
 @app.get("/j/model/status")
@@ -43956,6 +44114,10 @@ async def j_model_zuerst(request: Request):
     except Exception:  # noqa: BLE001
         an = False
     if an:
+        tps = _mdl_tempo_bekannt(LOCAL_MODEL)
+        if tps is not None and tps < _VORNE_TPS and {c["provider"] for c in _ai_confs() if c["model"]}:
+            return JSONResponse({"detail": f"{_ai_local_title(LOCAL_MODEL)} ist dafür zu langsam ({tps:g} Wörter/s, nötig {_VORNE_TPS:g}). "
+                                           "Nimm ein schnelleres Modell oder lass es als Ersatz."}, status_code=409)
         _lokal_vorne()
     else:
         s = _secrets_load()
@@ -44070,6 +44232,18 @@ async def model_update_alle() -> dict:
     return {"ok": True, "aktualisiert": [x["name"] for x in neu], "meldung": "Läuft im Hintergrund: " + ", ".join(x["titel"] for x in neu)}
 
 
+@app.post("/j/model/bench")
+async def j_model_bench(request: Request):
+    try:
+        neue = bool((await request.json() or {}).get("neue"))
+    except Exception:  # noqa: BLE001
+        neue = False
+    r = await model_bench(neue)
+    if r.get("fehler"):
+        return JSONResponse({"detail": r["fehler"]}, status_code=409)
+    return JSONResponse({**_mdl_status(), "meldung": r["meldung"]})
+
+
 @app.post("/j/model/alle")
 async def j_model_alle():
     r = await model_update_alle()
@@ -44091,17 +44265,22 @@ async def j_model_laden(request: Request):
 
 
 @_tool("modell_update", "Lokales Sprachmodell (Ollama auf dem Server): auf Updates prüfen, aktualisieren oder auf einen Nachfolger "
-       "umsteigen. Prüfen schaut ALLE geladenen Modelle an. aktion = status | pruefen | aktualisieren. ziel = „alle“ aktualisiert jedes "
+       "umsteigen. aktion bestes = „Welches Modell ist das beste?“: testet alle geladenen Modelle (ziel „neue“: auch passende neue "
+       "wie Gemma 4 26B, Qwen 3.6 35B erst laden) und empfiehlt das beste für diesen Server. Prüfen schaut ALLE geladenen Modelle an. aktion = status | pruefen | aktualisieren. ziel = „alle“ aktualisiert jedes "
        "geladene Modell mit neuer Version (das aktive bleibt aktiv). Sonst ziel = Modellname zum Umsteigen, z. B. qwen3.6:4b, "
        "nemotron-3.5-bolt:e4b (NVIDIA Nemotron 3.5, auch einfach „nemotron“), nemotron-3.5-lightning:30b, oder „standard“ "
        "für zurück zu qwen3.5:4b; leer = aktuelles Modell neu laden. Vor dem Umstellen testet Jarvis das Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo), "
        "fällt ein Test durch, bleibt das alte. Dauert je nach Größe einige Minuten.",
-       {"aktion": ("text", True, "status, pruefen oder aktualisieren"), "ziel": ("text", False, "Modellname zum Umsteigen"),
+       {"aktion": ("text", True, "status, pruefen, aktualisieren oder bestes (alle Modelle testen, Empfehlung für den Server)"), "ziel": ("text", False, "Modellname zum Umsteigen"),
         "vor_claude": ("text", False, "ja = nach bestandenem Test lokal zuerst fragen, vor Claude (z. B. „Richte Nemotron ein“)")}, "normal")
 async def _t_modell_update(a, ctx):
     act = _pc_norm(a.get("aktion") or "status")
     if IS_PC:
         return {"fehler": "Läuft nur auf dem Server."}
+    if act.startswith(("best", "vergleich", "bench", "find")):
+        r = await model_bench(neue=str(a.get("ziel") or "").lower() in ("neue", "alle", "auch neue"))
+        e = _mdl_empfehlung()
+        return {**r, "bisherige_empfehlung": (f"{e['titel']} ({e['info']})" if e else None)}
     if act.startswith("pr") or act in ("check", "suchen"):
         r = await model_check()
         return {"modell": r["modell"], "update_da": bool(r["update"] and r["update"]["da"]),
@@ -44162,6 +44341,10 @@ async def _mdl_loop() -> None:
             await model_check(notify=True)
         except Exception as e:  # noqa: BLE001
             print(f"[modell] Prüfung: {e}", flush=True)
+        try:
+            await _tempo_waechter(messen=True)  # lokales Modell zuerst, aber zu langsam -> nur Ersatz + Push
+        except Exception as e:  # noqa: BLE001
+            print(f"[modell] Tempo-Wächter: {e}", flush=True)
         await asyncio.sleep(24 * 3600)
 
 
