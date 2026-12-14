@@ -67,6 +67,19 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <!-- Startbildschirm für eigene Jarvis-Geräte (Rabbit R1): ab Werk aus, Jarvis schaltet es beim Umflashen per adb ein
+             (pm enable …/.R1Home + set-home-activity). Auf normalen Handys bleibt es aus und ändert nichts. -->
+        <activity-alias
+            android:name=".R1Home"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name=".SetupActivity"

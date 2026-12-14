@@ -1619,6 +1619,48 @@ Was der Knoten kann:
   `PI_PASSWORT=…` in `jarvis.txt` (Benutzer `jarvis`).
 - Fehlersuche: Protokolle auf dem Pi unter `/home/jarvis/.openjarvis/launcher/knoten.log` und `/var/lib/jarvis-knoten/setup.log`.
 
+## Rabbit R1 als Jarvis-Gerät
+
+Jarvis macht aus einem Rabbit R1 ein eigenes Jarvis-Gerät: Android mit der Jarvis-App als Startbildschirm und Sprachassistent.
+Seitentaste lange drücken = mit Jarvis sprechen, Rad = lauter/leiser. Alles läuft vollautomatisch über USB an einem
+Jarvis-Knoten (Raspberry Pi, empfohlen) oder an einem PC mit offenem Jarvis (Linux, Windows mit x64-Prozessor).
+
+> **Achtung:** Umflashen löscht alles auf dem R1 und ersetzt rabbitOS. Die Garantie erlischt, der Rabbit-Dienst geht danach
+> nicht mehr. Bricht es mittendrin ab (Kabel, Strom), kann der R1 unbrauchbar sein. Ohne Sicherung kein Zurück zum Original.
+
+So geht es:
+
+1. R1 auf mindestens 80 % laden. Ein USB-C-**Daten**kabel bereitlegen (manche Kabel laden nur).
+2. Im HUD **Werkzeuge → Rabbit R1** öffnen oder sagen: „Mach meinen Rabbit R1 zum Jarvis-Gerät“.
+3. Gerät wählen (Knoten oder PC). **„Vorher komplett sichern“** anlassen (ca. 11 GB, nur damit geht es zurück).
+4. **„R1 zum Jarvis-Gerät machen“** drücken und bestätigen.
+5. Jarvis sagt (auch als Push), wann du den R1 **ausschalten** (Seitentaste ca. 10 s halten) und **anstecken** sollst.
+   Kabel dann stecken lassen, bis Jarvis „Fertig“ meldet (20–40 Minuten).
+
+Was Jarvis dabei macht: Werkzeuge einrichten (mtkclient, adb/fastboot, unter Windows den USB-Treiber UsbDk mit
+Administrator-Abfrage), Android-13-Basis-Image aus dem [r1_escape](https://github.com/RabbitHoleEscapeR1/r1_escape)-Release
+laden und per Prüfsumme prüfen, optional alles sichern, Bootloader entsperren, Basis aufspielen, danach Jarvis-App,
+Startbildschirm, Sprachassistent, WLAN (vom PC/Knoten), Deutsch, Server-Adresse und Anmeldung einrichten. Am R1 muss nichts
+eingetippt werden.
+
+| Sprache | Was passiert |
+|---|---|
+| „Mach meinen Rabbit R1 zum Jarvis-Gerät“ | Umflashen mit Sicherung (Jarvis fragt vorher nach) |
+| „… ohne Sicherung“ | Umflashen ohne Sicherung |
+| „Wie weit ist der R1?“ | Fortschritt und was du gerade tun sollst |
+| „Setz den R1 aufs Original zurück“ | Original aus der Sicherung zurückschreiben |
+| „Richte Jarvis auf dem R1 neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
+| „Brich das Umflashen ab“ | geht nur, solange noch nichts geschrieben wird |
+
+**Sicherung:** liegt auf dem Gerät, an dem der R1 beim Umflashen steckte, im Ordner `~/.openjarvis/r1/sicherung/`.
+Wiederherstellen geht nur von dort (Fenster Rabbit R1 → Sicherungen → „Original wiederherstellen“).
+
+**Probleme:**
+- Linux-PC meldet „Kein Zugriff auf den USB-Anschluss“: die im Fehler angezeigte udev-Regel einmal ausführen, R1 neu einstecken.
+  Der Jarvis-Knoten hat sie schon.
+- Windows mit ARM-Prozessor (z. B. Surface Pro X): geht nicht (kein UsbDk-Treiber), Knoten oder x64-PC nehmen.
+- Windows findet den R1 im Fastboot-Modus nicht: im Geräte-Manager den Fastboot-Treiber zuweisen oder den Knoten nehmen.
+
 ## ESP-Geräte und ThinkKira
 
 Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und die eigene Firmware ThinkKira (M5, SX, GAT).
