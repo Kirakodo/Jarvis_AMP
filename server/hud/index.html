@@ -2518,6 +2518,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="mdl-hero" id="mdl-hero"><div class="mdl-load">Lädt …</div></div>
     <div class="row"><label for="opt-mdl-zuerst">Zuerst fragen<small>An: die lokale KI antwortet vor Claude &amp; Co. Aus: sie springt nur ein, wenn keine andere antwortet.</small></label><input type="checkbox" class="switch" id="opt-mdl-zuerst"></div>
     <div class="row"><label for="opt-local-tools">Darf Werkzeuge benutzen<small>Home Assistant, Gedächtnis, Termine, Suche … Aus: sie antwortet nur mit Text.</small></label><input type="checkbox" class="switch" id="opt-local-tools"></div>
+    <div class="row"><label for="opt-tool-bereiche">Werkzeuge in Bereichen<small>Spart Zeit und Kosten: die KI bekommt nur die Werkzeuge, die zur Frage passen (AMP, Mail, Kameras …), den Rest holt sie bei Bedarf. Aus: bei jeder Frage alle.</small></label><input type="checkbox" class="switch" id="opt-tool-bereiche"></div>
     <h4 class="set-sub">Modell wechseln</h4>
     <div class="mdl-list" id="mdl-list"></div>
     <p class="hint">„Verwenden“ lädt das Modell auf den Server und testet es (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Nur wenn alles klappt, stellt Jarvis um, sonst bleibt das bisherige. Das alte Modell bleibt geladen, du kannst jederzeit zurück.</p>
@@ -8025,10 +8026,13 @@ const MDL = (() => {
     clearTimeout(timer); if (j.laeuft) timer = setTimeout(load, 3000);
   }
   async function loadLocal() {
-    try { const j = await (await fetch("/j/assist", { cache: "no-store" })).json(); const c = $("#opt-local-tools"); if (c) c.checked = (j.settings || {}).local_tools !== false; } catch {}
+    try { const j = await (await fetch("/j/assist", { cache: "no-store" })).json(); const c = $("#opt-local-tools"); if (c) c.checked = (j.settings || {}).local_tools !== false; const tb = $("#opt-tool-bereiche"); if (tb) tb.checked = (j.settings || {}).bereiche !== false; } catch {}
   }
   document.addEventListener("change", async e => {
-    if (e.target.id === "opt-local-tools") {
+    if (e.target.id === "opt-tool-bereiche") {
+      try { const r = await jpost("/j/assist/settings", { bereiche: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "KI bekommt nur passende Werkzeug-Bereiche" : "KI bekommt wieder alle Werkzeuge bei jeder Frage"); }
+      catch { toast("Konnte nicht speichern"); }
+    } else if (e.target.id === "opt-local-tools") {
       try { const r = await jpost("/j/assist/settings", { local_tools: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "Lokale KI darf Werkzeuge benutzen" : "Lokale KI antwortet nur mit Text"); }
       catch { toast("Konnte nicht speichern"); }
       if (last) hero(last);
