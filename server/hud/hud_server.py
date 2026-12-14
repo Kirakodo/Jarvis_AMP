@@ -44200,7 +44200,7 @@ async def model_bench(neue: bool = True) -> dict:
                 except Exception as e:  # noqa: BLE001
                     if n in laden:  # Laden gescheitert: kein Testergebnis, aber Grund zeigen
                         pl = _kv_get("model_bench_plan", {}) or {}
-                        pl.setdefault("fehler", {})[n] = str(e)[:120]
+                        pl.setdefault("fehler", {})[n] = f"Laden ging nicht: {str(e)[:100]}"
                         _kv_set("model_bench_plan", pl)
                         _mdl_bench_set(n, {"ok": False, "tempo": 0.0, "tests": [], "fehler": str(e)[:120]})  # Grund auch in der Liste
                         continue
