@@ -59,6 +59,8 @@ jobs:
         run: python tests/sim_test.py
       - name: Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)
         run: python tests/wall_test.py
+      - name: Versandkonto + Mail-Designer
+        run: python tests/maildesign_test.py
       - name: Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)
         run: python tests/anpassen_test.py
       - name: "RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)"

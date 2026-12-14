@@ -55351,6 +55351,812 @@ async def wall_views_delete(name: str = ""):
     return JSONResponse({"ok": True, "name": hit["name"]})
 
 
+# =====================================================================
+# Versandkonto (z. B. STRATO): alle Mails gehen darüber raus + Mail-Designer
+# (HTML-Designs für jede gesendete Mail, 5 Vorlagen, eigene Designs, Sprache)
+# =====================================================================
+from html import escape as _hesc
+
+_MV_KEY = "mail_versand"          # in secrets.json (Passwort bleibt auf dem Server)
+_MD_KEY = "mail_designs"          # kv: {id: design} eigene + geänderte Vorlagen
+_MD_STD_KEY = "mail_design_std"   # kv: id des Standard-Designs ("" = keins, nur Text)
+_MD_KONTO_KEY = "mail_design_konto"  # kv: {konto_id: design_id}
+_MV_LOG_KEY = "mail_versand_log"  # kv: letzte Sendungen (ohne Inhalt)
+_MV_SEC = ("ssl", "starttls", "keine")
+_MV_VON = ("auto", "versand", "original")
+
+MD_FONTS = {
+    "sans": "-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+    "serif": "Georgia, 'Times New Roman', Times, serif",
+    "mono": "'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace",
+    "rund": "'Trebuchet MS', 'Segoe UI', Verdana, sans-serif",
+}
+MD_LAYOUTS = {"karte": "Karte mit Kopf", "banner": "Breiter Farbkopf", "minimal": "Schlicht (nur Text)", "brief": "Briefpapier",
+              "leiste": "Farbleiste links"}
+
+# Die 5 Vorschläge (feste Vorlagen; Änderungen werden als eigene Fassung gespeichert)
+MD_PRESETS = {
+    "jarvis-nacht": {"name": "Jarvis Nacht", "layout": "karte", "schrift": "sans", "radius": 14, "breite": 620,
+                     "farben": {"hinter": "#060b14", "karte": "#0d1726", "text": "#d7e3f4", "akzent": "#4fc3f7", "kopf": "#0a1220",
+                                "kopftext": "#4fc3f7", "leise": "#7f93ad", "linie": "#1d3350"},
+                     "titel": "{absender}", "untertitel": "{datum}", "fuss": "Gesendet mit Jarvis", "logo": "", "knopf_text": "", "knopf_link": "",
+                     "beschreibung": "Dunkel wie das HUD: Nachtblau, Cyan-Akzent, Karte mit leuchtendem Kopf."},
+    "klar-hell": {"name": "Klar & Hell", "layout": "minimal", "schrift": "sans", "radius": 0, "breite": 600,
+                  "farben": {"hinter": "#ffffff", "karte": "#ffffff", "text": "#1f2933", "akzent": "#1a73e8", "kopf": "#ffffff",
+                             "kopftext": "#1f2933", "leise": "#6b7785", "linie": "#e3e8ee"},
+                  "titel": "", "untertitel": "", "fuss": "", "logo": "", "knopf_text": "", "knopf_link": "",
+                  "beschreibung": "Weiß und schlicht wie eine normale Mail, nur sauberer gesetzt. Blauer Akzent, dünne Linie."},
+    "devsven-banner": {"name": "DevSven Banner", "layout": "banner", "schrift": "sans", "radius": 10, "breite": 620,
+                       "farben": {"hinter": "#eef1f6", "karte": "#ffffff", "text": "#1c2430", "akzent": "#ff7a1a", "kopf": "#14213d",
+                                  "kopftext": "#ffffff", "leise": "#6a7383", "linie": "#e2e6ee"},
+                       "titel": "{absender}", "untertitel": "{betreff}", "fuss": "devsven.de", "logo": "", "knopf_text": "", "knopf_link": "",
+                       "beschreibung": "Breiter dunkelblauer Kopf mit Name und Betreff, orange Akzente, weiße Karte. Gut für Kunden."},
+    "briefpapier": {"name": "Briefpapier", "layout": "brief", "schrift": "serif", "radius": 4, "breite": 600,
+                    "farben": {"hinter": "#f4efe6", "karte": "#fffdf8", "text": "#2b2620", "akzent": "#8a5a2b", "kopf": "#fffdf8",
+                               "kopftext": "#2b2620", "leise": "#8b8172", "linie": "#d9cfbf"},
+                    "titel": "{absender}", "untertitel": "{datum}", "fuss": "", "logo": "", "knopf_text": "", "knopf_link": "",
+                    "beschreibung": "Klassischer Brief: Serifenschrift, cremefarbenes Papier, Briefkopf mit Linie. Persönlich und ruhig."},
+    "modern-akzent": {"name": "Modern Akzent", "layout": "leiste", "schrift": "rund", "radius": 12, "breite": 620,
+                      "farben": {"hinter": "#f3f1fb", "karte": "#ffffff", "text": "#262335", "akzent": "#7c4dff", "kopf": "#ffffff",
+                                 "kopftext": "#7c4dff", "leise": "#77738a", "linie": "#e7e3f5"},
+                      "titel": "{betreff}", "untertitel": "{absender} · {datum}", "fuss": "", "logo": "", "knopf_text": "", "knopf_link": "",
+                      "beschreibung": "Helle Karte mit violetter Farbleiste links, runde Schrift, Betreff als Überschrift. Frisch und modern."},
+}
+_MD_COLOR_KEYS = ("hinter", "karte", "text", "akzent", "kopf", "kopftext", "leise", "linie")
+
+
+def _md_color(v, d: str) -> str:
+    v = str(v or "").strip()
+    if _re.fullmatch(r"#[0-9a-fA-F]{3}", v):
+        v = "#" + "".join(c * 2 for c in v[1:])
+    return v.lower() if _re.fullmatch(r"#[0-9a-fA-F]{6}", v) else d
+
+
+def _md_norm(d: dict, base: dict | None = None) -> dict:
+    """Ein Design in feste Form bringen (fehlende Werte aus base bzw. Jarvis Nacht)."""
+    base = base or MD_PRESETS["jarvis-nacht"]
+    d = d if isinstance(d, dict) else {}
+    f_in, f_b = d.get("farben") if isinstance(d.get("farben"), dict) else {}, base["farben"]
+
+    def num(v, dflt, lo, hi):
+        try:
+            return max(lo, min(hi, int(float(v))))
+        except (TypeError, ValueError):
+            return dflt
+
+    def txt(k, n):
+        v = d.get(k, base.get(k, ""))
+        return str(v if v is not None else "").strip()[:n]
+    logo = txt("logo", 500)
+    if logo and not _re.match(r"^https://", logo, _re.I):
+        logo = ""
+    link = txt("knopf_link", 500)
+    if link and not _re.match(r"^(https?://|mailto:)", link, _re.I):
+        link = ""
+    return {
+        "name": (str(d.get("name") or base.get("name") or "Design").strip())[:40],
+        "layout": d.get("layout") if d.get("layout") in MD_LAYOUTS else base.get("layout", "karte"),
+        "schrift": d.get("schrift") if d.get("schrift") in MD_FONTS else base.get("schrift", "sans"),
+        "radius": num(d.get("radius"), base.get("radius", 12), 0, 28), "breite": num(d.get("breite"), base.get("breite", 620), 420, 760),
+        "farben": {k: _md_color(f_in.get(k), f_b[k]) for k in _MD_COLOR_KEYS},
+        "titel": txt("titel", 120), "untertitel": txt("untertitel", 160), "fuss": txt("fuss", 300), "logo": logo,
+        "knopf_text": txt("knopf_text", 40), "knopf_link": link, "beschreibung": txt("beschreibung", 200),
+    }
+
+
+def _md_store() -> dict:
+    v = _kv_get(_MD_KEY, {}) or {}
+    return v if isinstance(v, dict) else {}
+
+
+def _md_all() -> dict:
+    """Alle Designs: Vorlagen (ggf. geändert) + eigene. {id: design + vorlage/geaendert}"""
+    st, out = _md_store(), {}
+    for i, p in MD_PRESETS.items():
+        out[i] = {**(_md_norm(st[i], p) if isinstance(st.get(i), dict) else _md_norm(p, p)), "id": i, "vorlage": True, "geaendert": i in st}
+    for i, d in st.items():
+        if i not in MD_PRESETS and isinstance(d, dict):
+            out[i] = {**_md_norm(d), "id": i, "vorlage": False, "geaendert": False}
+    return out
+
+
+def _md_find(sel) -> dict | None:
+    q = _norm_de(str(sel or "")).lower().strip()
+    q = _re.sub(r"^(das |dem |design |vorlage |maildesign |mail-design )+", "", q).strip(" .,!\"'„“")
+    if not q:
+        return None
+    ds = _md_all()
+    if q in ds:
+        return ds[q]
+    nums = {"1": 0, "eins": 0, "erste": 0, "2": 1, "zwei": 1, "zweite": 1, "3": 2, "drei": 2, "dritte": 2, "4": 3, "vier": 3, "vierte": 3,
+            "5": 4, "fuenf": 4, "funf": 4, "fünf": 4, "fuenfte": 4, "fünfte": 4}
+    m = _re.fullmatch(r"(?:nummer |nr\.? )?(\w+)", q)
+    if m and m.group(1) in nums:
+        return list(ds.values())[nums[m.group(1)]]
+    for d in ds.values():
+        if q == _norm_de(d["name"]).lower():
+            return d
+    hits = [d for d in ds.values() if q in _norm_de(d["name"]).lower() or q in d["id"]]
+    if len(hits) == 1:
+        return hits[0]
+    toks = [t for t in _re.split(r"[\s&,-]+", q) if len(t) > 2]
+    hits = [d for d in ds.values() if toks and all(t in _norm_de(d["name"]).lower() for t in toks)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _md_std_id() -> str:
+    v = _kv_get(_MD_STD_KEY, None)
+    if v is None:
+        return ""  # bis Sven eins wählt: Mails bleiben reiner Text
+    return v if v in _md_all() else ""
+
+
+def _md_for_konto(konto_id: str) -> dict | None:
+    m = _kv_get(_MD_KONTO_KEY, {}) or {}
+    i = m.get(konto_id) if isinstance(m, dict) else None
+    if i == "":
+        return None  # dieses Konto: nur Text
+    ds = _md_all()
+    if i and i in ds:
+        return ds[i]
+    s = _md_std_id()
+    return ds.get(s) if s else None
+
+
+# ---------- Text -> HTML ----------
+_MD_URL = _re.compile(r"(https?://[^\s<>\"']+[^\s<>\"'.,;:!?)\]])")
+_MD_MAIL = _re.compile(r"(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)+)")
+
+
+def _md_inline(s: str, acc: str) -> str:
+    out, last = [], 0
+    for m in _MD_URL.finditer(s):
+        out.append(_md_fmt(s[last:m.start()], acc))
+        u = m.group(1)
+        out.append(f'<a href="{_hesc(u)}" style="color:{acc};text-decoration:underline;word-break:break-all">{_hesc(u)}</a>')
+        last = m.end()
+    out.append(_md_fmt(s[last:], acc))
+    return "".join(out)
+
+
+def _md_fmt(s: str, acc: str) -> str:
+    s = _hesc(s)
+    s = _re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    s = _re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<em>\1</em>", s)
+    s = _MD_MAIL.sub(lambda m: f'<a href="mailto:{m.group(1)}" style="color:{acc};text-decoration:underline">{m.group(1)}</a>', s)
+    return s
+
+
+def _md_body_html(text: str, d: dict) -> tuple[str, str]:
+    """Mailtext -> (Inhalt-HTML, Signatur-HTML). Absätze, Listen, Zitate (> …), **fett**, Links."""
+    f = d["farben"]
+    text = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    sig = ""
+    parts = _re.split(r"\n-- ?\n", text, maxsplit=1)
+    if len(parts) == 2:
+        text, sig = parts
+    blocks = _re.split(r"\n\s*\n", text.strip())
+    out = []
+    p_st = f"margin:0 0 14px;line-height:1.6;color:{f['text']}"
+    for b in blocks:
+        lines = [x.rstrip() for x in b.split("\n")]
+        if not any(x.strip() for x in lines):
+            continue
+        if all(x.lstrip().startswith(">") for x in lines if x.strip()):
+            inner = "<br>".join(_md_inline(_re.sub(r"^\s*>\s?", "", x), f["akzent"]) for x in lines)
+            out.append(f'<blockquote style="margin:0 0 14px;padding:6px 0 6px 12px;border-left:3px solid {f["linie"]};color:{f["leise"]};'
+                       f'line-height:1.5">{inner}</blockquote>')
+            continue
+        if all(_re.match(r"^\s*[-•*]\s+", x) for x in lines if x.strip()):
+            li = "".join(f'<li style="margin:0 0 6px">{_md_inline(_re.sub(r"^\s*[-•*]\s+", "", x), f["akzent"])}</li>' for x in lines if x.strip())
+            out.append(f'<ul style="margin:0 0 14px;padding-left:22px;line-height:1.55;color:{f["text"]}">{li}</ul>')
+            continue
+        if all(_re.match(r"^\s*\d+[.)]\s+", x) for x in lines if x.strip()):
+            li = "".join(f'<li style="margin:0 0 6px">{_md_inline(_re.sub(r"^\s*\d+[.)]\s+", "", x), f["akzent"])}</li>' for x in lines if x.strip())
+            out.append(f'<ol style="margin:0 0 14px;padding-left:22px;line-height:1.55;color:{f["text"]}">{li}</ol>')
+            continue
+        out.append(f'<p style="{p_st}">' + "<br>".join(_md_inline(x, f["akzent"]) for x in lines) + "</p>")
+    sig_html = ""
+    if sig.strip():
+        st = "font-style:italic;" if d["layout"] == "brief" else ""
+        sig_html = (f'<div style="margin-top:18px;padding-top:12px;border-top:1px solid {f["linie"]};color:{f["leise"]};font-size:13px;'
+                    f'line-height:1.5;{st}">' + "<br>".join(_md_inline(x, f["akzent"]) for x in sig.strip().split("\n")) + "</div>")
+    return "".join(out), sig_html
+
+
+def _md_fill(t: str, ctx: dict) -> str:
+    return _re.sub(r"\{(absender|betreff|datum|adresse)\}", lambda m: str(ctx.get(m.group(1), "")), t or "").strip(" ·|-")
+
+
+def md_render(d: dict, text: str, ctx: dict | None = None) -> str:
+    """Komplette HTML-Mail (Tabellen + Inline-Stile, geht in Outlook, Gmail, Apple Mail, Handy)."""
+    ctx = {"absender": "", "betreff": "", "datum": "", "adresse": "", **(ctx or {})}
+    if not ctx["datum"]:
+        ctx["datum"] = _dt.datetime.now(_tz()).strftime("%d.%m.%Y")
+    f, lay, r, w = d["farben"], d["layout"], d["radius"], d["breite"]
+    font = MD_FONTS[d["schrift"]]
+    body, sig = _md_body_html(text, d)
+    title, sub = _hesc(_md_fill(d["titel"], ctx)), _hesc(_md_fill(d["untertitel"], ctx))
+    fuss = _hesc(_md_fill(d["fuss"], ctx))
+    logo = f'<img src="{_hesc(d["logo"])}" alt="" height="36" style="display:block;height:36px;max-width:180px;border:0;margin:0 0 10px">' if d["logo"] else ""
+    knopf = ""
+    if d["knopf_text"] and d["knopf_link"]:
+        knopf = (f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 16px"><tr><td style="border-radius:{max(4, r // 2)}px;'
+                 f'background:{f["akzent"]}"><a href="{_hesc(d["knopf_link"])}" style="display:inline-block;padding:11px 22px;font-weight:600;'
+                 f'color:{_md_contrast(f["akzent"])};text-decoration:none;font-family:{font}">{_hesc(d["knopf_text"])}</a></td></tr></table>')
+    pre = _hesc(_re.sub(r"\s+", " ", str(text or ""))[:110])
+    head_html, card_extra, inner_pad = "", "", "28px 32px"
+    if lay == "karte":
+        if title or sub or logo:
+            head_html = (f'<tr><td style="background:{f["kopf"]};padding:20px 32px;border-bottom:2px solid {f["akzent"]};border-radius:{r}px {r}px 0 0">'
+                         f'{logo}<div style="font-size:18px;font-weight:700;letter-spacing:.04em;color:{f["kopftext"]}">{title}</div>'
+                         + (f'<div style="font-size:12px;color:{f["leise"]};margin-top:3px">{sub}</div>' if sub else "") + "</td></tr>")
+        card_extra = f"border:1px solid {f['linie']};"
+    elif lay == "banner":
+        head_html = (f'<tr><td style="background:{f["kopf"]};padding:30px 32px 26px;border-radius:{r}px {r}px 0 0">{logo}'
+                     f'<div style="font-size:22px;font-weight:700;color:{f["kopftext"]}">{title}</div>'
+                     + (f'<div style="font-size:14px;color:{f["kopftext"]};opacity:.78;margin-top:6px">{sub}</div>' if sub else "")
+                     + f'<div style="width:56px;height:4px;background:{f["akzent"]};border-radius:2px;margin-top:14px"></div></td></tr>')
+    elif lay == "brief":
+        head_html = (f'<tr><td style="padding:30px 40px 0">{logo}<div style="font-size:21px;color:{f["kopftext"]};letter-spacing:.02em">{title}</div>'
+                     + (f'<div style="font-size:13px;color:{f["leise"]};margin-top:4px">{sub}</div>' if sub else "")
+                     + f'<div style="height:1px;background:{f["linie"]};margin-top:16px"></div>'
+                     + f'<div style="height:1px;background:{f["akzent"]};opacity:.5;margin-top:3px"></div></td></tr>')
+        inner_pad = "24px 40px 30px"
+        card_extra = f"border:1px solid {f['linie']};box-shadow:0 1px 3px rgba(0,0,0,.06);"
+    elif lay == "leiste":
+        card_extra = f"border-left:6px solid {f['akzent']};"
+        if title or sub or logo:
+            head_html = (f'<tr><td style="padding:26px 32px 0">{logo}<div style="font-size:20px;font-weight:700;color:{f["kopftext"]}">{title}</div>'
+                         + (f'<div style="font-size:12.5px;color:{f["leise"]};margin-top:4px">{sub}</div>' if sub else "") + "</td></tr>")
+        inner_pad = "18px 32px 28px"
+    else:  # minimal
+        head_html = (f'<tr><td style="padding:0 0 4px"><div style="height:3px;width:44px;background:{f["akzent"]};border-radius:2px"></div></td></tr>'
+                     + (f'<tr><td style="padding:14px 0 0">{logo}<div style="font-size:17px;font-weight:600;color:{f["kopftext"]}">{title}</div>'
+                        + (f'<div style="font-size:12px;color:{f["leise"]};margin-top:2px">{sub}</div>' if sub else "") + "</td></tr>" if (title or sub or logo) else ""))
+        inner_pad = "18px 0 8px"
+    outer_pad = "12px 16px" if lay == "minimal" else "28px 14px"
+    card_bg = "transparent" if lay == "minimal" else f["karte"]
+    radius_css = "" if lay == "minimal" else f"border-radius:{r}px;"
+    fuss_html = (f'<tr><td style="padding:14px 32px 0;text-align:center;font-size:11.5px;color:{f["leise"]};font-family:{font}">{fuss}</td></tr>'
+                 if fuss else "")
+    return (
+        '<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">'
+        f'<title>{_hesc(ctx["betreff"])}</title></head>'
+        f'<body style="margin:0;padding:0;background:{f["hinter"]};-webkit-text-size-adjust:100%">'
+        f'<div style="display:none;max-height:0;overflow:hidden;opacity:0">{pre}</div>'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{f["hinter"]}"><tr><td align="center" style="padding:{outer_pad}">'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:{w}px;width:100%">'
+        f'<tr><td style="background:{card_bg};{radius_css}{card_extra}font-family:{font};font-size:15px;color:{f["text"]}">'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{head_html}'
+        f'<tr><td style="padding:{inner_pad};font-family:{font};font-size:15px;color:{f["text"]}">{body}{knopf}{sig}</td></tr></table>'
+        f'</td></tr>{fuss_html}</table></td></tr></table></body></html>'
+    )
+
+
+def _md_contrast(hexc: str) -> str:
+    try:
+        r, g, b = (int(hexc[i:i + 2], 16) for i in (1, 3, 5))
+        return "#111111" if (0.299 * r + 0.587 * g + 0.114 * b) > 160 else "#ffffff"
+    except Exception:  # noqa: BLE001
+        return "#ffffff"
+
+
+MD_SAMPLE = ("Hallo Anna,\n\nvielen Dank für deine Nachricht. Hier die wichtigsten Punkte:\n\n- Der Fehler im Login ist behoben\n"
+             "- Die neue Version ist **ab heute** online\n- Details unter https://devsven.de\n\nMeld dich gern, wenn noch etwas offen ist.\n\n"
+             "Viele Grüße\nSven\n-- \nSven | DevSven\nsupport@devsven.de")
+
+
+# ---------- Versandkonto ----------
+def _mv_get(s: dict | None = None) -> dict:
+    s = s if s is not None else _secrets_load()
+    v = s.get(_MV_KEY) if isinstance(s.get(_MV_KEY), dict) else {}
+    addr = str(v.get("address") or "").strip().lower()
+    sec = v.get("sec") if v.get("sec") in _MV_SEC else "ssl"
+    try:
+        port = int(v.get("port") or 0)
+    except (TypeError, ValueError):
+        port = 0
+    if not 0 < port < 65536:
+        port = 587 if sec == "starttls" else 465 if sec == "ssl" else 25
+    return {"on": _mail_bool(v.get("on"), True), "address": addr, "user": (str(v.get("user") or "").strip() or addr),
+            "password": str(v.get("password") or ""), "host": str(v.get("host") or "").strip() or "smtp.strato.de", "port": port, "sec": sec,
+            "sender_name": str(v.get("sender_name") or "").strip()[:80], "von": v.get("von") if v.get("von") in _MV_VON else "auto",
+            "nur_text": _mail_bool(v.get("nur_text"), False)}
+
+
+def _mv_ready(v: dict | None = None) -> bool:
+    v = v or _mv_get()
+    return bool(v["on"] and v["address"] and v["password"] and v["host"])
+
+
+def _mv_public(v: dict | None = None) -> dict:
+    v = v or _mv_get()
+    out = {k: x for k, x in v.items() if k != "password"}
+    out["password_set"] = bool(v["password"])
+    out["bereit"] = _mv_ready(v)
+    return out
+
+
+@_contextmanager
+def _mv_conn(v: dict):
+    ctx = _ssl.create_default_context()
+    if v["sec"] == "keine" and v["host"] not in ("127.0.0.1", "localhost", "::1"):
+        raise RuntimeError("Ohne Verschlüsselung nur zu einem Server auf diesem Rechner (localhost).")
+    if v["sec"] == "ssl":
+        smtp = _smtplib.SMTP_SSL(v["host"], v["port"], timeout=30, context=ctx)
+    else:
+        smtp = _smtplib.SMTP(v["host"], v["port"], timeout=30)
+        smtp.ehlo()
+        if v["sec"] == "starttls":
+            smtp.starttls(context=ctx)
+            smtp.ehlo()
+    try:
+        _smtp_login(smtp, v["user"], v["password"])
+        yield smtp
+    finally:
+        try:
+            smtp.quit()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _mv_log(entry: dict) -> None:
+    try:
+        lg = _kv_get(_MV_LOG_KEY, []) or []
+        lg = (lg if isinstance(lg, list) else [])[-79:] + [{"t": time.time(), **entry}]
+        _kv_set(_MV_LOG_KEY, lg)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _md_apply(msg, konto_id: str, design: dict | None = None) -> str:
+    """Reine Text-Mail um eine HTML-Fassung im Design ergänzen. Gibt die Design-id zurück ("" = keins)."""
+    if msg.get("X-Jarvis-Design") or msg.is_multipart() or msg.get_content_type() != "text/plain":
+        return ""
+    if _mv_get()["nur_text"]:
+        return ""
+    d = design or _md_for_konto(konto_id)
+    if not d:
+        return ""
+    text = msg.get_content()
+    name, addr = _parseaddr(str(msg.get("From") or ""))
+    html = md_render(d, text, {"absender": name or addr, "betreff": _hdr(msg.get("Subject")), "adresse": addr})
+    msg.add_alternative(html, subtype="html")
+    msg["X-Jarvis-Design"] = d.get("id", "eigen")
+    return d.get("id", "eigen")
+
+
+_MD_NEXT = _contextvars.ContextVar("md_next", default=None)
+
+
+class _MailSender:
+    """Statt des SMTP-Objekts: setzt Design ein und schickt bei Bedarf über das Versandkonto."""
+
+    def __init__(self, smtp, a: dict, v: dict | None):
+        self._s, self._a, self._v = smtp, a, v
+
+    def __getattr__(self, k):
+        return getattr(self._s, k)
+
+    def send_message(self, msg, from_addr=None, to_addrs=None, **kw):
+        a, v = self._a, self._v
+        override = _MD_NEXT.get() if _MD_NEXT is not None else None
+        did = _md_apply(msg, a.get("id", ""), override)
+        env_from = from_addr or _parseaddr(str(msg.get("From") or ""))[1]
+        weg = "direkt"
+        if v:
+            weg = "versand"
+            vdom = v["address"].split("@")[-1]
+            fdom = str(env_from or "").split("@")[-1].lower()
+            if v["von"] == "versand" or (v["von"] == "auto" and fdom != vdom):
+                orig = str(msg.get("From") or "")
+                oname, oaddr = _parseaddr(orig)
+                del msg["From"]
+                msg["From"] = _formataddr((v["sender_name"] or oname or a.get("sender_name", ""), v["address"]))
+                if oaddr and oaddr.lower() != v["address"] and not msg.get("Reply-To"):
+                    msg["Reply-To"] = orig
+                env_from = v["address"]
+        r = self._s.send_message(msg, from_addr=env_from, to_addrs=to_addrs, **kw)
+        _mv_log({"weg": weg, "von": _parseaddr(str(msg.get("From") or ""))[1], "an": len(to_addrs or []), "design": did,
+                 "betreff": _hdr(msg.get("Subject"))[:80]})
+        return r
+
+
+_smtp_s_direkt = _smtp_s
+
+
+@_contextmanager
+def _smtp_s(a: dict):  # noqa: F811 - jede gesendete Mail läuft hier durch (Versandkonto + Design)
+    v = _mv_get()
+    if _mv_ready(v):
+        with _mv_conn(v) as smtp:
+            yield _MailSender(smtp, a, v)
+    else:
+        with _smtp_s_direkt(a) as smtp:
+            yield _MailSender(smtp, a, None)
+
+
+def _mv_pseudo_acc(v: dict) -> dict:
+    """Ohne eigenes Postfach: das Versandkonto selbst ist Absender (Gesendet-Ablage dann aus)."""
+    acc = _mail_norm({"id": "versand", "name": "Versandkonto", "address": v["address"], "password": v["password"], "user": v["user"],
+                      "provider": "strato" if "strato" in v["host"] else "custom", "smtp_host": v["host"], "smtp_port": v["port"],
+                      "sender_name": v["sender_name"], "save_sent": False, "watch": False, "default": True})
+    acc["smtp_sec"] = v["sec"] if v["sec"] != "keine" else "starttls"
+    return acc
+
+
+_mail_acc_org_mv = _mail_acc
+
+
+def _mail_acc(sel: str | dict | None = None) -> dict:  # noqa: F811 - Senden geht auch nur mit Versandkonto
+    try:
+        return _mail_acc_org_mv(sel)
+    except RuntimeError:
+        v = _mv_get()
+        if not _mail_accounts() and _mv_ready(v) and (not str(sel or "").strip() or str(sel).strip().lower() in ("versand", v["address"])):
+            return _mv_pseudo_acc(v)
+        raise
+
+
+_mail_acc_for_sender_org_mv = _mail_acc_for_sender
+
+
+def _mail_acc_for_sender(von: str) -> dict:  # noqa: F811
+    try:
+        return _mail_acc_for_sender_org_mv(von)
+    except RuntimeError:
+        v = _mv_get()
+        if not _mail_accounts() and _mv_ready(v):
+            return _mv_pseudo_acc(v)
+        raise
+
+
+_gmail_ready_org_mv = _gmail_ready
+
+
+def _gmail_ready() -> bool:  # noqa: F811 - "kann Jarvis Mails senden?" auch nur mit Versandkonto
+    return _gmail_ready_org_mv() or _mv_ready()
+
+
+def mv_save(d: dict) -> dict:
+    s = _secrets_load()
+    old = s.get(_MV_KEY) if isinstance(s.get(_MV_KEY), dict) else {}
+    new = dict(old)
+    for k in ("address", "user", "host", "sender_name"):
+        if k in d:
+            new[k] = str(d.get(k) or "").strip()[:200]
+    if "address" in d:
+        a = new["address"].lower()
+        if a and not _MAIL_EMAIL.match(a):
+            raise RuntimeError("Das ist keine gültige E-Mail-Adresse.")
+        new["address"] = a
+    if str(d.get("password") or ""):
+        new["password"] = str(d["password"])
+    for k, allowed in (("sec", _MV_SEC), ("von", _MV_VON)):
+        if k in d and d[k] in allowed:
+            new[k] = d[k]
+    if "port" in d:
+        try:
+            new["port"] = int(d["port"]) if str(d["port"]).strip() else 0
+        except (TypeError, ValueError):
+            raise RuntimeError("Der Port muss eine Zahl sein.") from None
+    for k in ("on", "nur_text"):
+        if k in d:
+            new[k] = _mail_bool(d[k], k == "on")
+    if not new.get("host") and new.get("address"):
+        new["host"] = "smtp.strato.de"
+    s[_MV_KEY] = new
+    _secrets_save(s)
+    return _mv_public()
+
+
+def mv_test_sync(send_to: str = "") -> dict:
+    v = _mv_get()
+    if not (v["address"] and v["password"]):
+        raise RuntimeError("Bitte zuerst Adresse und Passwort des Versandkontos eintragen.")
+    try:
+        with _mv_conn(v) as smtp:
+            if send_to:
+                msg = _EmailMessage()
+                msg["From"] = _formataddr((v["sender_name"], v["address"])) if v["sender_name"] else v["address"]
+                msg["To"] = send_to
+                msg["Subject"] = "Jarvis: Test vom Versandkonto"
+                msg["Date"] = _formatdate(localtime=True)
+                msg["Message-ID"] = _make_msgid(domain=v["address"].split("@")[-1])
+                msg.set_content(f"Hallo,\n\ndiese Test-Mail kommt über {v['host']} ({v['address']}).\nAlle Mails von Jarvis gehen jetzt diesen Weg."
+                                "\n\nViele Grüße\nJarvis")
+                _MailSender(smtp, {"id": "versand"}, None).send_message(msg, from_addr=v["address"], to_addrs=[_parseaddr(send_to)[1]])
+    except _smtplib.SMTPAuthenticationError:
+        raise RuntimeError(f"Anmeldung bei {v['host']} abgelehnt: Adresse oder Passwort stimmt nicht"
+                           + (" (STRATO: Passwort des Postfachs, nicht das Kunden-Login)." if "strato" in v["host"] else ".")) from None
+    except (OSError, _smtplib.SMTPException) as exc:
+        raise RuntimeError(f"{v['host']}:{v['port']} nicht erreichbar oder abgelehnt: {str(exc)[:160]}") from None
+    return {"ok": True, "meldung": f"Versandkonto {v['address']} verbunden" + (f", Test-Mail an {send_to} gesendet." if send_to else ".")}
+
+
+def md_save(d: dict) -> dict:
+    i = str(d.get("id") or "").strip().lower()
+    st = _md_store()
+    if not i or i == "neu":
+        base = _md_all().get(str(d.get("von") or "")) or MD_PRESETS["jarvis-nacht"]
+        i = _mail_slug(d.get("name") or "eigenes-design")
+        n, k = i, 2
+        while n in MD_PRESETS or n in st:
+            n, k = f"{i}-{k}", k + 1
+        i = n
+        d = {**base, **{k: v for k, v in d.items() if k not in ("id", "von")}, "farben": {**base["farben"], **(d.get("farben") or {})}}
+    elif i not in MD_PRESETS and i not in st:
+        raise RuntimeError("Design nicht gefunden.")
+    if len(st) >= 60 and i not in st:
+        raise RuntimeError("Höchstens 60 eigene Designs.")
+    base = MD_PRESETS.get(i) or st.get(i) or MD_PRESETS["jarvis-nacht"]
+    cur = _md_all().get(i) or _md_norm(base, base)
+    merged = {**cur, **{k: v for k, v in d.items() if k != "farben"}, "farben": {**cur["farben"], **(d.get("farben") or {})}}
+    st[i] = {k: v for k, v in _md_norm(merged, base).items()}
+    _kv_set(_MD_KEY, st)
+    return {"ok": True, "id": i, "design": _md_all()[i]}
+
+
+def md_delete(i: str) -> dict:
+    st = _md_store()
+    if i in MD_PRESETS:
+        if i in st:
+            st.pop(i)
+            _kv_set(_MD_KEY, st)
+            return {"ok": True, "meldung": f"„{MD_PRESETS[i]['name']}“ ist wieder wie am Anfang."}
+        raise RuntimeError("Vorlagen kann man nicht löschen, nur zurücksetzen.")
+    if i not in st:
+        raise RuntimeError("Design nicht gefunden.")
+    name = st.pop(i).get("name", i)
+    _kv_set(_MD_KEY, st)
+    if _kv_get(_MD_STD_KEY, None) == i:
+        _kv_set(_MD_STD_KEY, "")
+    km = _kv_get(_MD_KONTO_KEY, {}) or {}
+    if isinstance(km, dict) and i in km.values():
+        _kv_set(_MD_KONTO_KEY, {k: v for k, v in km.items() if v != i})
+    return {"ok": True, "meldung": f"Design „{name}“ gelöscht."}
+
+
+def md_choose(design_sel, konto_sel: str = "") -> dict:
+    """Standard-Design (oder für ein Konto) setzen. design_sel "" / "keins" = nur Text."""
+    q = _norm_de(str(design_sel or "")).lower().strip()
+    none = q in ("", "keins", "keines", "kein", "aus", "text", "nur text", "ohne", "ohne design", "kein design")
+    d = None if none else _md_find(design_sel)
+    if not none and not d:
+        raise RuntimeError(f"Kein Design heißt „{design_sel}“. Es gibt: " + ", ".join(x["name"] for x in _md_all().values()))
+    did = d["id"] if d else ""
+    name = d["name"] if d else "nur Text"
+    if str(konto_sel or "").strip():
+        accs = _mail_match(konto_sel)
+        if not accs:
+            raise RuntimeError(f"Kein Mail-Konto passt zu „{konto_sel}“.")
+        km = _kv_get(_MD_KONTO_KEY, {}) or {}
+        km = km if isinstance(km, dict) else {}
+        for a in accs:
+            km[a["id"]] = did
+        _kv_set(_MD_KONTO_KEY, km)
+        return {"ok": True, "id": did, "meldung": f"Mails von {', '.join(a['address'] for a in accs)} gehen jetzt im Design „{name}“ raus."}
+    _kv_set(_MD_STD_KEY, did)
+    return {"ok": True, "id": did, "meldung": f"Alle Mails gehen jetzt im Design „{name}“ raus." if d else "Mails gehen wieder als reiner Text raus."}
+
+
+def md_konto_reset(konto_sel: str) -> dict:
+    accs = _mail_match(konto_sel)
+    km = _kv_get(_MD_KONTO_KEY, {}) or {}
+    km = {k: v for k, v in (km if isinstance(km, dict) else {}).items() if k not in {a["id"] for a in accs}}
+    _kv_set(_MD_KONTO_KEY, km)
+    return {"ok": True, "meldung": "Diese Konten nehmen wieder das Standard-Design."}
+
+
+def md_state() -> dict:
+    accs = _mail_accounts_all()
+    km = _kv_get(_MD_KONTO_KEY, {}) or {}
+    return {"designs": list(_md_all().values()), "standard": _md_std_id(), "standard_gewaehlt": _kv_get(_MD_STD_KEY, None) is not None,
+            "konten": [{"id": a["id"], "address": a["address"], "name": a["name"], "design": km.get(a["id"]) if isinstance(km, dict) else None}
+                       for a in accs],
+            "layouts": MD_LAYOUTS, "schriften": list(MD_FONTS), "versand": _mv_public(),
+            "log": list(reversed((_kv_get(_MV_LOG_KEY, []) or [])[-15:]))}
+
+
+@app.get("/j/maildesign")
+async def maildesign_get():
+    return JSONResponse(md_state())
+
+
+@app.post("/j/maildesign")
+async def maildesign_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    a = str(d.get("aktion") or "")
+    try:
+        if a == "vorschau":
+            base = _md_all().get(str(d.get("id") or "")) or _md_norm(MD_PRESETS["jarvis-nacht"])
+            des = _md_norm({**base, **(d.get("design") or {}), "farben": {**base["farben"], **((d.get("design") or {}).get("farben") or {})}}, base)
+            return JSONResponse({"html": md_render(des, str(d.get("text") or MD_SAMPLE)[:20000],
+                                                   {"absender": str(d.get("absender") or "Sven | DevSven"), "betreff": str(d.get("betreff") or "Dein Login-Problem ist gelöst")})})
+        if a == "speichern":
+            r = md_save({**(d.get("design") or {}), "id": d.get("id"), "von": d.get("von")})
+            return JSONResponse({**r, "meldung": f"Design „{r['design']['name']}“ gespeichert."})
+        if a == "loeschen":
+            return JSONResponse(md_delete(str(d.get("id") or "")))
+        if a == "waehlen":
+            return JSONResponse(md_choose(d.get("id") or "", str(d.get("konto") or "")))
+        if a == "konto_standard":
+            return JSONResponse(md_konto_reset(str(d.get("konto") or "")))
+        if a == "versand_speichern":
+            r = mv_save(d.get("versand") or {})
+            return JSONResponse({"ok": True, "versand": r, "meldung": "Versandkonto gespeichert." + ("" if r["bereit"] else " Noch nicht aktiv: Adresse, Passwort und Schalter prüfen.")})
+        if a == "versand_testen":
+            return JSONResponse(await asyncio.to_thread(mv_test_sync, str(d.get("an") or "").strip()))
+        if a == "versand_loeschen":
+            s = _secrets_load()
+            s.pop(_MV_KEY, None)
+            _secrets_save(s)
+            return JSONResponse({"ok": True, "meldung": "Versandkonto entfernt. Mails gehen wieder direkt über die Postfächer."})
+        if a == "test_senden":
+            an = str(d.get("an") or "").strip()
+            if not _MAIL_EMAIL.match(_parseaddr(an)[1] or ""):
+                raise RuntimeError("Bitte eine Empfänger-Adresse angeben.")
+            des = _md_find(d.get("id") or "") or None
+            r = await md_send_test(an, des)
+            return JSONResponse(r)
+        return JSONResponse({"detail": "Unbekannte Aktion"}, status_code=400)
+    except RuntimeError as exc:
+        return JSONResponse({"detail": str(exc), "fehler": str(exc)}, status_code=400)
+
+
+async def md_send_test(an: str, des: dict | None) -> dict:
+    tok = _MD_NEXT.set(des) if _MD_NEXT is not None and des else None
+    try:
+        r = await asyncio.to_thread(_mail_send_sync, an, "Jarvis: Test des Mail-Designs" + (f" „{des['name']}“" if des else ""), MD_SAMPLE)
+    finally:
+        if tok is not None:
+            _MD_NEXT.reset(tok)
+    return {"ok": True, "meldung": f"Test-Mail an {an} gesendet (von {r['von']})."}
+
+
+# ---------- Werkzeuge (Sprache, ohne Fenster) ----------
+_MDG = "E-Mail"
+
+
+@_tool("mail_designs", "Mail-Designs auflisten (Name, Art, welches Standard ist, welches Konto welches nutzt) und Versandkonto-Status", {}, "lesen", group=_MDG)
+async def _t_mail_designs(a, ctx):
+    s = md_state()
+    std = next((d["name"] for d in s["designs"] if d["id"] == s["standard"]), "keins (reiner Text)")
+    return {"designs": [{"nr": i + 1, "name": d["name"], "art": MD_LAYOUTS[d["layout"]], "beschreibung": d["beschreibung"]} for i, d in enumerate(s["designs"])],
+            "standard": std, "versandkonto": s["versand"]["address"] if s["versand"]["bereit"] else "keins",
+            "meldung": f"Standard: {std}. Designs: " + ", ".join(d["name"] for d in s["designs"]) + "."}
+
+
+@_tool("mail_design_waehlen", "Mail-Design für alle Mails (oder nur ein Konto) wählen. design = Name oder Nummer, 'keins' = nur Text",
+       {"design": ("text", True, "Name/Nummer des Designs oder 'keins'"), "konto": ("text", False, "nur für dieses Konto (Adresse/Name)")}, "normal", group=_MDG)
+async def _t_mail_design_waehlen(a, ctx):
+    r = md_choose(a["design"], a.get("konto", ""))
+    return {**r, "_client": {"maildesign": {"tab": "designs"}}}
+
+
+@_tool("mail_design_aendern", "Mail-Design ändern: farbe (Akzent, Name wie 'grün' oder #hex), hintergrund, kopf (Kopffarbe), titel, untertitel, "
+       "fusszeile, logo (https-Link), schrift (sans|serif|mono|rund), art (karte|banner|minimal|brief|leiste), knopf_text + knopf_link, name. "
+       "Platzhalter in Titel/Fuß: {absender} {betreff} {datum}. Ohne design = Standard-Design",
+       {"design": ("text", False, "welches Design"), "farbe": ("text", False, "Akzentfarbe"), "hintergrund": ("text", False, "Hintergrundfarbe"),
+        "kopf": ("text", False, "Farbe des Kopfs"), "titel": ("text", False, "Titel im Kopf"), "untertitel": ("text", False, "Zeile unter dem Titel"),
+        "fusszeile": ("text", False, "Text ganz unten"), "logo": ("text", False, "Logo-Link (https)"), "schrift": ("text", False, "sans|serif|mono|rund"),
+        "art": ("text", False, "Aufbau"), "knopf_text": ("text", False, "Knopf-Beschriftung"), "knopf_link": ("text", False, "Knopf-Link"),
+        "name": ("text", False, "neuer Name"), "als_neu": ("text", False, "ja = als neues Design speichern")}, "normal", group=_MDG)
+async def _t_mail_design_aendern(a, ctx):
+    d = _md_find(a["design"]) if a.get("design") else _md_all().get(_md_std_id() or "jarvis-nacht")
+    if not d:
+        return {"fehler": f"Kein Design heißt „{a.get('design')}“."}
+    ch, far = {}, {}
+    for k, fk in (("farbe", "akzent"), ("hintergrund", "hinter"), ("kopf", "kopf")):
+        if a.get(k):
+            c = _md_color_name(a[k])
+            if not c:
+                return {"fehler": f"Die Farbe „{a[k]}“ kenne ich nicht. Nimm z. B. grün, rot, petrol oder #2e7d32."}
+            far[fk] = c
+    for k, dk in (("titel", "titel"), ("untertitel", "untertitel"), ("fusszeile", "fuss"), ("logo", "logo"), ("knopf_text", "knopf_text"),
+                  ("knopf_link", "knopf_link"), ("name", "name")):
+        if a.get(k) is not None and k in a:
+            ch[dk] = a[k]
+    if a.get("schrift"):
+        ch["schrift"] = {"serifen": "serif", "normal": "sans", "rund": "rund", "schreibmaschine": "mono"}.get(a["schrift"].lower(), a["schrift"].lower())
+    if a.get("art"):
+        ch["art"] = a["art"]
+        ch["layout"] = {"kopf": "karte", "breit": "banner", "schlicht": "minimal", "brief": "brief", "briefpapier": "brief", "leiste": "leiste"}.get(a["art"].lower(), a["art"].lower())
+    neu = str(a.get("als_neu") or "").lower() in ("ja", "1", "true")
+    r = md_save({**ch, "farben": far, "id": "neu" if neu else d["id"], "von": d["id"]})
+    return {"ok": True, "meldung": f"Design „{r['design']['name']}“ angepasst.", "_client": {"maildesign": {"tab": "bearbeiten", "id": r["id"]}}}
+
+
+_MD_COLOR_NAMES = {"blau": "#1a73e8", "hellblau": "#4fc3f7", "cyan": "#00bcd4", "türkis": "#1abc9c", "tuerkis": "#1abc9c", "petrol": "#00796b",
+                   "grün": "#2e7d32", "gruen": "#2e7d32", "hellgrün": "#43a047", "rot": "#d32f2f", "weinrot": "#8e2430", "bordeaux": "#7b1f2b",
+                   "orange": "#ff7a1a", "gelb": "#f9a825", "gold": "#c9a227", "lila": "#7c4dff", "violett": "#7c4dff", "pink": "#e91e63",
+                   "rosa": "#f06292", "braun": "#8a5a2b", "grau": "#607d8b", "schwarz": "#111111", "weiß": "#ffffff", "weiss": "#ffffff",
+                   "dunkelblau": "#14213d", "nachtblau": "#0d1726", "navy": "#14213d", "creme": "#fffdf8", "beige": "#f4efe6"}
+
+
+def _md_color_name(v: str) -> str:
+    v = str(v or "").strip().lower()
+    return _MD_COLOR_NAMES.get(v) or (_md_color(v, "") if v.startswith("#") else "")
+
+
+@_tool("mail_design_zeigen", "Mail-Designer-Fenster öffnen (tab: designs|bearbeiten|versand), z. B. um ein Design anzusehen",
+       {"tab": ("text", False, "designs|bearbeiten|versand"), "design": ("text", False, "Design")}, "lesen", group=_MDG)
+async def _t_mail_design_zeigen(a, ctx):
+    d = _md_find(a["design"]) if a.get("design") else None
+    return {"ok": True, "meldung": "Mail-Designer ist offen.", "_client": {"maildesign": {"tab": a.get("tab") or ("bearbeiten" if d else "designs"),
+                                                                                          "id": d["id"] if d else ""}}}
+
+
+@_tool("mail_design_test", "Test-Mail im Design an eine Adresse senden (fragt vorher nach)",
+       {"an": ("text", True, "Empfänger"), "design": ("text", False, "Design, leer = Standard")}, "kritisch", group=_MDG)
+async def _t_mail_design_test(a, ctx):
+    des = _md_find(a["design"]) if a.get("design") else None
+    return await md_send_test(a["an"], des)
+
+
+@_tool("mail_versandkonto", "Versandkonto (z. B. STRATO), über das ALLE Mails rausgehen: aktion status|an|aus|testen. "
+       "Einrichten (Adresse + Passwort) nur im Fenster, Passwörter nie per Sprache",
+       {"aktion": ("text", True, "status|an|aus|testen"), "an": ("text", False, "bei testen: Test-Mail an diese Adresse")}, "normal", group=_MDG)
+async def _t_mail_versandkonto(a, ctx):
+    act = str(a.get("aktion") or "status").lower()
+    v = _mv_get()
+    if act in ("an", "ein", "einschalten"):
+        if not (v["address"] and v["password"]):
+            return {"fehler": "Es ist noch kein Versandkonto eingetragen. Öffne den Mail-Designer, Reiter Versand.", "_client": {"maildesign": {"tab": "versand"}}}
+        mv_save({"on": True})
+        return {"ok": True, "meldung": f"Alle Mails gehen jetzt über {v['address']} raus."}
+    if act in ("aus", "ausschalten"):
+        mv_save({"on": False})
+        return {"ok": True, "meldung": "Versandkonto aus. Mails gehen wieder direkt über die Postfächer."}
+    if act in ("testen", "test", "pruefen", "prüfen"):
+        try:
+            return await asyncio.to_thread(mv_test_sync, str(a.get("an") or "").strip())
+        except RuntimeError as exc:
+            return {"fehler": str(exc)}
+    if not v["address"]:
+        return {"ok": True, "meldung": "Kein Versandkonto eingerichtet. Mails gehen direkt über die Postfächer."}
+    return {"ok": True, "meldung": f"Versandkonto {v['address']} über {v['host']} ist " + ("aktiv: alle Mails gehen darüber." if _mv_ready(v) else "eingetragen, aber aus.")}
+
+
+# ---------- Sprache (schnell, ohne KI) ----------
+async def _md_intent(text: str, low: str, dev: str) -> dict | None:
+    if _re.search(r"\b(mail-?designer|maildesigner|mail-?designs?|maildesigns?|e-?mail-?designs?)\b", low):
+        if _re.search(r"\b(öffne|oeffne|zeig|zeige|auf)\b", low) and not _re.search(r"\b(nimm|nehme|verwende|stell|setz|wechsel|wähl|waehl)\w*", low):
+            return {"handled": True, "say": f"Der Mail-Designer, {USER_TITLE}.", "maildesign": {"tab": "designs"}}
+        if _re.search(r"\b(welche|liste|zeig mir alle|was für)\b", low):
+            return await _tool_say(dev, "mail_designs", {}, "{meldung}")
+        m = _re.search(r"(?:design|vorlage)\s+(?:auf\s+|zu\s+)?[„\"]?([^\"“”]+?)[“\"]?(?:\s+(?:für|fuer|bei)\s+(.+?))?\s*[.!]?$", text or "", _re.I)
+        if m and _re.search(r"\b(nimm|nehme|verwende|benutze|nutze|stell|setz|wechsel|wähl|waehl)\w*", low):
+            return await _tool_say(dev, "mail_design_waehlen", {"design": m.group(1).strip(), "konto": (m.group(2) or "").strip()}, "{meldung}")
+    if _re.search(r"\b(versandkonto|versand-?konto|strato-?versand|über strato senden|ueber strato senden)\b", low):
+        act = "aus" if _re.search(r"\b(aus|ausschalten|abschalten|deaktivier\w*)\b", low) else "an" if _re.search(r"\b(an|ein|einschalten|aktivier\w*)\b", low) \
+            else "testen" if _re.search(r"\b(test\w*|prüf\w*|pruef\w*)\b", low) else "status"
+        return await _tool_say(dev, "mail_versandkonto", {"aktion": act}, "{meldung}")
+    return None
+
+
+_md_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Mail-Designer + Versandkonto per Sprache (vor dem 3D-Designer prüfen)
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _md_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 200:
+        try:
+            r = await _md_intent(t, t.lower(), dev)
+            if r:
+                return r
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300]}
+    return await _md_prev_phase2(text, dev)
+
 # Neue GET-Seiten vor die Weltblick-Auffangseite einsortieren (sonst 404)
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)

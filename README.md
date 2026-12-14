@@ -18,7 +18,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 
 - **Reden:** per Stimme oder Text, mit Wachwort, Unterbrechen, Zuhör-Modus und Meeting-Modus (zeigt Infos zu den Themen, über die gerade geredet wird). Fast alles geht per Sprache, ohne ein Fenster zu öffnen.
 - **Gedächtnis:** lernt aus Gesprächen, Mails, Kalendern, OneDrive und Home Assistant. Alles landet im Gehirn (Wissens-Netz).
-- **Alltag:** Termine, Timer, Wecker, Aufgaben, Notizen, mehrere Mail-Konten, Wetter (WeatherNow), Nachrichten, Morgen-Briefing, „Wo gibt es …?“ und Einkaufsliste (Regalblick).
+- **Alltag:** Termine, Timer, Wecker, Aufgaben, Notizen, mehrere Mail-Konten, Versand über STRATO mit Mail-Designs, Wetter (WeatherNow), Nachrichten, Morgen-Briefing, „Wo gibt es …?“ und Einkaufsliste (Regalblick).
 - **Zuhause:** Home Assistant schalten, durchsuchen und ändern, Jarvis als Sprachassistent in HA, ESP-Geräte und ThinkKira, WLAN-Sensor (RuView: Anwesenheit und Sturz ohne Kamera).
 - **Daten:** Daten sammeln (Datei, Link, Home Assistant, Sammler im Hintergrund), mit Pandas analysieren, Diagramme wie in Tableau, Netze wie in Gephi, Export für Tableau, Gephi, Excel und Jupyter.
 - **Simulationen:** bis zu 32 kleine, abgeschlossene KIs in eigenen Welten, jede mit eigenem Modell und eigenen Einstellungen beobachten (2D von oben/von der Seite oder 3D, Text, live oder im Zeitraffer in der Monitorwand), auf Wunsch mit Spielwerten (Hunger, Leben, Verteidigung) und gemeinsamer Welt, eigene Welten im Welt-Designer (selbst bauen oder von Jarvis bauen lassen), Befehle geben und messen, wann einer KI ohne Aufgabe langweilig wird.

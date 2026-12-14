@@ -3007,7 +3007,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>E-Mail-Konten (mehrere Postfächer lesen, ordnen und beantworten)</h3>
     <div class="conn-sec" id="mk-sec">
       <div id="mk-list"><span class="hint">Lade…</span></div>
-      <div class="conn-actions"><button class="small-btn go" data-act="mk-new">+ Konto hinzufügen</button><button class="small-btn" data-act="mk-testall">Alle testen</button><span class="st" id="mk-st"></span></div>
+      <div class="conn-actions"><button class="small-btn go" data-act="mk-new">+ Konto hinzufügen</button><button class="small-btn" data-act="mk-testall">Alle testen</button><button class="small-btn" data-act="mdes-open-win" data-tab="versand" data-toast="aus">Versandkonto (STRATO) &amp; Mail-Designs…</button><span class="st" id="mk-st"></span></div>
       <div class="mk-form" id="mk-form" hidden>
         <div class="conn-grid">
           <div><label for="mk-address">E-Mail-Adresse</label><input type="email" id="mk-address" placeholder="info@devsven.de" autocomplete="off"></div>
@@ -9003,6 +9003,7 @@ function showAnswer(j) {
   if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview);
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
+  if (j.maildesign && typeof MDES !== "undefined") MDES.voice(j.maildesign);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
@@ -12649,6 +12650,7 @@ const ASSIST = {
     if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview);
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
+    if (c.maildesign && typeof MDES !== "undefined") MDES.voice(c.maildesign);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
@@ -19180,7 +19182,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"],
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"], ["sms", "#conn-dlg"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.designer = ["#ds", () => cls("ds-open")];
@@ -22226,6 +22228,273 @@ try { renderSheet(); } catch {}
   #m-sheet .m-recent button small { display: block; color: var(--muted); font-size: 10.5px; }
 </style>
 <script>
+/* ================= Mail-Designer + Versandkonto (MDES) =================
+   Fenster mit 3 Reitern: Designs (5 Vorschläge + eigene, Standard wählen, je Konto), Bearbeiten (live Vorschau), Versand (STRATO-Konto,
+   über das alle Mails rausgehen). Per Sprache: "Nimm das Maildesign Briefpapier", "Öffne den Mail-Designer", "Versandkonto testen". */
+const MDES = (() => {
+  const S = { d: null, tab: "designs", id: "", ed: null, dirty: false, prevT: 0, pv: "", mobPv: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["designs", "Designs"], ["bearbeiten", "Bearbeiten"], ["versand", "Versand"]];
+  const COLS = [["akzent", "Akzent"], ["hinter", "Hintergrund"], ["karte", "Karte"], ["text", "Text"], ["kopf", "Kopf"], ["kopftext", "Kopf-Text"], ["leise", "Leiser Text"], ["linie", "Linien"]];
+  const FONTN = { sans: "Klar (ohne Serifen)", serif: "Serifen (Brief)", mono: "Schreibmaschine", rund: "Rund" };
+  const get = async () => { try { return await (await fetch("/j/maildesign", { cache: "no-store" })).json(); } catch { return null; } };
+  const post = async b => { try { const r = await jpost("/j/maildesign", b); const j = await r.json(); if (!r.ok && !j.fehler) j.fehler = j.detail || "Fehler"; return j; } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); return false; } const m = ok || j.meldung; if (m && m !== " ") toast(m, "ok"); return true; };
+  const des = id => ((S.d || {}).designs || []).find(x => x.id === id);
+  const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
+  function ensure() {
+    if ($("#mdes-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "mdes-bg"; bg.hidden = true; bg.dataset.act = "mdes-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "mdes-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Mail-Designer");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-mail"/></svg>Mail-Designer<span class="esp-sub" id="mdes-sub"></span></h2><span class="am-sp" id="mdes-head-st"></span>
+        <button class="icon-btn" data-act="mdes-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="mdes-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="mdes-tabs"></div><div id="mdes-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function load() { S.d = await get() || { designs: [], konten: [], versand: {}, log: [] }; }
+  async function open(on, o = {}) {
+    ensure(); $("#mdes-dlg").hidden = $("#mdes-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false);
+    $("#mdes-body").innerHTML = '<span class="hint">Lade…</span>';
+    await load();
+    if (o.id && des(o.id)) { S.id = o.id; S.ed = null; }
+    if (o.tab && TABS.some(t => t[0] === o.tab)) S.tab = o.tab;
+    show();
+  }
+  function head() {
+    const v = (S.d || {}).versand || {}, std = des((S.d || {}).standard);
+    $("#mdes-head-st").innerHTML = `<span class="dv-pill ${v.bereit ? "ok" : "hint"}">${v.bereit ? "Versand: " + E(v.address) : "Versand direkt"}</span>`;
+    $("#mdes-sub").textContent = " · Standard: " + (std ? std.name : "nur Text");
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    head();
+    $("#mdes-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="mdes-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    ({ designs: rDesigns, bearbeiten: rEdit, versand: rVersand }[S.tab] || rDesigns)($("#mdes-body"));
+  }
+  /* Vorschau als verkleinertes iframe (sandbox: keine Skripte, Links neu) */
+  async function preview(frame, id, design) {
+    const j = await post({ aktion: "vorschau", id, design: design || undefined });
+    if (j && j.html && frame && frame.isConnected) frame.srcdoc = j.html.replace("<head>", '<head><base target="_blank">');
+  }
+
+  /* ---------- Designs ---------- */
+  function rDesigns(B) {
+    const d = S.d || {}, std = d.standard || "", ds = d.designs || [];
+    const opts = sel => `<option value="">Standard-Design</option><option value="-"${sel === "" ? " selected" : ""}>Nur Text</option>` + ds.map(x => `<option value="${E(x.id)}"${sel === x.id ? " selected" : ""}>${E(x.name)}</option>`).join("");
+    B.innerHTML = `<div class="am-card"><h4>So sehen deine Mails aus</h4>
+        <p class="hint" style="margin:0 0 10px">Jede Mail, die Jarvis sendet (Antworten, „Schreib an …“, Weiterleitungen ohne Anhang), bekommt das Standard-Design. Der Text bleibt zusätzlich als reiner Text drin, damit jedes Mailprogramm sie lesen kann.${d.standard_gewaehlt ? "" : " <b>Noch kein Design gewählt: Mails gehen als reiner Text raus.</b>"}</p>
+        <div class="mdes-grid">${ds.map((x, i) => `<div class="mdes-card${x.id === std ? " on" : ""}" data-id="${E(x.id)}">
+            <div class="mdes-thumb"><iframe sandbox="allow-popups" loading="lazy" tabindex="-1" title="Vorschau ${E(x.name)}" data-pv="${E(x.id)}"></iframe><button class="mdes-thumb-hit" data-act="mdes-edit" data-id="${E(x.id)}" aria-label="${E(x.name)} bearbeiten"></button></div>
+            <div class="mdes-meta"><b>${i < 5 && x.vorlage ? `<span class="mdes-nr">${i + 1}</span>` : ""}${E(x.name)}${x.id === std ? ' <span class="dv-pill ok">Standard</span>' : ""}${x.geaendert ? ' <span class="dv-pill hint">angepasst</span>' : ""}</b>
+            <small>${E(x.beschreibung || (x.vorlage ? "" : "Eigenes Design"))}</small></div>
+            <div class="am-btns">${x.id === std ? "" : `<button class="small-btn go" data-act="mdes-std" data-id="${E(x.id)}" data-toast="aus">Als Standard</button>`}<button class="small-btn" data-act="mdes-edit" data-id="${E(x.id)}">Bearbeiten</button><button class="small-btn" data-act="mdes-test" data-id="${E(x.id)}" data-toast="aus">Test-Mail</button></div>
+          </div>`).join("")}</div>
+        <div class="am-btns" style="margin-top:10px"><button class="small-btn" data-act="mdes-new">+ Eigenes Design</button>${std ? '<button class="small-btn" data-act="mdes-std" data-id="-" data-toast="aus">Ohne Design senden (nur Text)</button>' : ""}</div></div>
+      ${(d.konten || []).length ? `<div class="am-card"><h4>Design je Konto</h4><p class="hint" style="margin:0 0 8px">Zum Beispiel devsven-Adressen im Banner-Design, Gmail schlicht.</p>
+        ${(d.konten || []).map(k => `<div class="am-row"><span class="mdes-kn"><b>${E(k.name)}</b><small>${E(k.address)}</small></span><select data-act="mdes-konto" data-konto="${E(k.id)}">${opts(k.design == null ? null : k.design)}</select></div>`).join("")}</div>` : ""}
+      <p class="hint">Per Sprache: „Nimm das Maildesign Briefpapier“, „Maildesign 3 für devsven“, „Mach das Maildesign grün“, „Schick mir eine Test-Mail im Design Modern Akzent“.</p>`;
+    B.querySelectorAll("iframe[data-pv]").forEach((f, i) => setTimeout(() => preview(f, f.dataset.pv), i * 60));
+  }
+
+  /* ---------- Bearbeiten ---------- */
+  function edCur() {
+    const ds = (S.d || {}).designs || [];
+    if (!S.id || !des(S.id)) S.id = (S.d || {}).standard || (ds[0] || {}).id || "";
+    if (!S.ed || S.ed.id !== S.id) { const x = des(S.id); S.ed = x ? JSON.parse(JSON.stringify(x)) : null; S.dirty = false; }
+    return S.ed;
+  }
+  function rEdit(B) {
+    const x = edCur(), d = S.d || {};
+    if (!x) { B.innerHTML = '<span class="hint">Kein Design vorhanden.</span>'; return; }
+    const inp = (k, lab, ph = "", typ = "text") => `<div><label for="mdes-f-${k}">${lab}</label><input type="text" inputmode="${typ === "url" ? "url" : "text"}" id="mdes-f-${k}" data-k="${k}" value="${E(x[k] ?? "")}" placeholder="${E(ph)}" autocomplete="off"></div>`;
+    B.innerHTML = `<div class="mdes-ed${S.mobPv ? " pv" : ""}"><div class="mdes-form">
+        <div class="am-row"><select id="mdes-pick" data-act="mdes-pick">${(d.designs || []).map(y => `<option value="${E(y.id)}"${y.id === x.id ? " selected" : ""}>${E(y.name)}${y.id === d.standard ? " (Standard)" : ""}</option>`).join("")}</select></div>
+        <div class="am-card"><h4>Aufbau</h4><div class="conn-grid">
+          ${inp("name", "Name")}
+          <div><label for="mdes-f-layout">Art</label><select id="mdes-f-layout" data-k="layout">${Object.entries(d.layouts || {}).map(([k, n]) => `<option value="${k}"${k === x.layout ? " selected" : ""}>${E(n)}</option>`).join("")}</select></div>
+          <div><label for="mdes-f-schrift">Schrift</label><select id="mdes-f-schrift" data-k="schrift">${(d.schriften || []).map(k => `<option value="${k}"${k === x.schrift ? " selected" : ""}>${E(FONTN[k] || k)}</option>`).join("")}</select></div>
+          <div><label for="mdes-f-radius">Ecken rund (0 bis 28)</label><input type="range" id="mdes-f-radius" data-k="radius" min="0" max="28" value="${x.radius}"></div>
+          <div><label for="mdes-f-breite">Breite (420 bis 760 px)</label><input type="range" id="mdes-f-breite" data-k="breite" min="420" max="760" step="10" value="${x.breite}"></div>
+        </div></div>
+        <div class="am-card"><h4>Farben</h4><div class="mdes-cols">${COLS.map(([k, n]) => `<label class="mdes-col"><input type="color" data-c="${k}" value="${E(x.farben[k])}"><span>${n}</span></label>`).join("")}</div></div>
+        <div class="am-card"><h4>Texte</h4><div class="conn-grid">
+          ${inp("titel", "Titel im Kopf", "{absender}")}${inp("untertitel", "Zeile darunter", "{datum}")}
+          ${inp("fuss", "Fußzeile (ganz unten)", "devsven.de · Impressum")}${inp("logo", "Logo (https-Link zu einem Bild)", "https://devsven.de/logo.png", "url")}
+          ${inp("knopf_text", "Knopf (optional): Text", "Zur Webseite")}${inp("knopf_link", "Knopf: Link", "https://devsven.de", "url")}
+        </div><p class="hint" style="margin:6px 0 0">Platzhalter: <code>{absender}</code> <code>{betreff}</code> <code>{datum}</code>. Im Mailtext gehen <code>**fett**</code>, Listen mit „- “, Links und Zitate mit „&gt; “.</p></div>
+        <div class="am-btns mdes-act"><button class="small-btn go" data-act="mdes-save">Speichern</button><button class="small-btn" data-act="mdes-saveas">Als neues Design</button>
+          ${x.id === d.standard ? "" : '<button class="small-btn" data-act="mdes-std" data-id="' + E(x.id) + '" data-toast="aus">Als Standard</button>'}
+          ${x.vorlage ? (x.geaendert ? '<button class="small-btn" data-act="mdes-del">Zurücksetzen</button>' : "") : '<button class="small-btn" data-act="mdes-del">Löschen…</button>'}
+          <button class="small-btn" data-act="mdes-test" data-id="${E(x.id)}" data-toast="aus">Test-Mail</button>
+          <button class="small-btn mdes-pvbtn" data-act="mdes-pvtoggle">${S.mobPv ? "Formular" : "Vorschau"}</button></div>
+      </div>
+      <div class="mdes-pv"><div class="mdes-pv-head"><span>Vorschau</span><select id="mdes-pvw" data-act="mdes-pvw"><option value="pc">PC</option><option value="handy">Handy</option></select></div>
+        <div class="mdes-pv-box"><iframe id="mdes-pvf" sandbox="allow-popups" title="Vorschau"></iframe></div>
+        <details class="mdes-pvtext"><summary>Eigener Beispieltext</summary><textarea id="mdes-pvt" rows="6" placeholder="Leer = Beispiel-Mail an Anna">${E(S.pv)}</textarea></details></div></div>`;
+    live(true);
+  }
+  function readForm() {
+    const x = S.ed; if (!x) return;
+    document.querySelectorAll("#mdes-body [data-k]").forEach(el => { x[el.dataset.k] = el.type === "range" ? +el.value : el.value; });
+    document.querySelectorAll("#mdes-body [data-c]").forEach(el => { x.farben[el.dataset.c] = el.value; });
+  }
+  function live(now) {
+    clearTimeout(S.prevT);
+    S.prevT = setTimeout(async () => {
+      const f = $("#mdes-pvf"); if (!f || !S.ed) return;
+      const { id, vorlage, geaendert, ...design } = S.ed;
+      const j = await post({ aktion: "vorschau", id, design, text: S.pv || undefined });
+      if (j && j.html && f.isConnected) f.srcdoc = j.html.replace("<head>", '<head><base target="_blank">');
+    }, now ? 0 : 260);
+  }
+  async function saveEd(asNew) {
+    readForm(); const x = S.ed; if (!x) return;
+    const { id, vorlage, geaendert, ...design } = x;
+    if (asNew) { const n = await jPrompt("Name für das neue Design:", x.name + " (eigen)", { ok: "Anlegen" }); if (!n) return; design.name = n; }
+    const j = await post({ aktion: "speichern", id: asNew ? "neu" : id, von: id, design });
+    if (!res(j)) return;
+    await load(); S.id = j.id; S.ed = null; show("bearbeiten");
+  }
+
+  /* ---------- Versand ---------- */
+  function rVersand(B) {
+    const v = (S.d || {}).versand || {}, log = (S.d || {}).log || [];
+    const sel = (k, opts) => `<select id="mdes-v-${k}" data-v="${k}">${opts.map(([val, n]) => `<option value="${val}"${String(v[k]) === val ? " selected" : ""}>${n}</option>`).join("")}</select>`;
+    B.innerHTML = `<div class="am-card"><h4>Versandkonto: alle Mails gehen hierüber raus</h4>
+        <p class="hint" style="margin:0 0 10px">Trag ein STRATO-Postfach ein (z. B. noreply@devsven.de). Ist es aktiv, schickt Jarvis <b>jede</b> Mail über diesen Server, egal aus welchem Konto. ${v.bereit ? '<span class="ok">Aktiv.</span>' : v.address ? '<span class="bad">Eingetragen, aber nicht aktiv.</span>' : ""}</p>
+        <div class="conn-grid">
+          <div><label for="mdes-v-address">E-Mail-Adresse</label><input type="text" inputmode="email" id="mdes-v-address" data-v="address" value="${E(v.address || "")}" placeholder="noreply@devsven.de" autocomplete="off"></div>
+          <div><label for="mdes-v-password">Passwort des Postfachs ${v.password_set ? "(gespeichert, leer lassen = bleibt)" : ""}</label><input type="password" id="mdes-v-password" data-v="password" autocomplete="new-password" placeholder="${v.password_set ? "••••••••" : ""}"></div>
+          <div><label for="mdes-v-sender_name">Name im Absender</label><input type="text" id="mdes-v-sender_name" data-v="sender_name" value="${E(v.sender_name || "")}" placeholder="Sven | DevSven" autocomplete="off"></div>
+          <div><label for="mdes-v-von">Absender-Adresse</label>${sel("von", [["auto", "Automatisch: eigene Domain bleibt, sonst Versandadresse"], ["versand", "Immer die Versandadresse"], ["original", "Immer die Adresse des Kontos"]])}</div>
+        </div>
+        <div class="mk-switches">
+          <div class="row"><label for="mdes-v-on">Alle Mails über dieses Konto senden</label><input type="checkbox" class="switch" id="mdes-v-on" data-v="on"${v.on !== false ? " checked" : ""}></div>
+          <div class="row"><label for="mdes-v-nur_text">Nur reiner Text (Designs aus)</label><input type="checkbox" class="switch" id="mdes-v-nur_text" data-v="nur_text"${v.nur_text ? " checked" : ""}></div>
+        </div>
+        <details><summary>Server (STRATO ist eingetragen)</summary><div class="conn-grid">
+          <div><label for="mdes-v-host">SMTP-Server</label><input type="text" id="mdes-v-host" data-v="host" value="${E(v.host || "smtp.strato.de")}" autocomplete="off"></div>
+          <div class="mk-port"><div><label for="mdes-v-port">Port</label><input type="number" id="mdes-v-port" data-v="port" min="1" max="65535" value="${E(v.port || 465)}"></div>
+            <div><label for="mdes-v-sec">Sicherheit</label>${sel("sec", [["ssl", "SSL/TLS"], ["starttls", "STARTTLS"]])}</div></div>
+          <div><label for="mdes-v-user">Benutzername (leer = Adresse)</label><input type="text" id="mdes-v-user" data-v="user" value="${E(v.user && v.user !== v.address ? v.user : "")}" autocomplete="off"></div>
+        </div></details>
+        <div class="conn-actions"><button class="small-btn go" data-act="mdes-vsave">Speichern</button><button class="small-btn" data-act="mdes-vtest" data-toast="aus">Verbindung testen</button><button class="small-btn" data-act="mdes-vmail" data-toast="aus">Test-Mail an…</button>${v.address ? '<button class="small-btn" data-act="mdes-vdel">Entfernen…</button>' : ""}</div>
+        <details><summary>So richtest du es bei STRATO ein</summary><ol>
+          <li>Bei STRATO anmelden → E-Mail → Verwalten. Ein Postfach wählen oder neu anlegen (z. B. noreply@devsven.de).</li>
+          <li>Beim Postfach „Passwort ändern“ und ein Passwort setzen. Das ist das Passwort hier, nicht dein STRATO-Kunden-Login.</li>
+          <li>Adresse und Passwort hier eintragen, „Speichern“, dann „Verbindung testen“.</li>
+          <li>„Absender-Adresse: Automatisch“ heißt: Mails von Adressen deiner Domain (info@, contact@ …) behalten ihren Absender. Mails aus anderen Konten (z. B. Gmail) gehen mit der Versandadresse raus, Antworten landen trotzdem beim ursprünglichen Konto.</li>
+          <li>Per Sprache: „Versandkonto testen“, „Versandkonto aus“, „Versandkonto an“. Passwörter nie per Sprache, nur hier.</li></ol></details></div>
+      <div class="am-card"><h4>Zuletzt gesendet</h4>${log.length ? log.map(l => `<div class="am-it"><span class="nm"><b>${E(l.betreff || "(ohne Betreff)")}</b><small>${E(l.von)} · an ${l.an} · ${l.weg === "versand" ? "über Versandkonto" : "direkt"}${l.design ? " · Design " + E((des(l.design) || {}).name || l.design) : ""}</small></span><small>${E(ago(l.t))}</small></div>`).join("") : '<span class="hint">Noch nichts gesendet.</span>'}</div>`;
+  }
+  const vForm = () => { const o = {}; document.querySelectorAll("#mdes-body [data-v]").forEach(el => { o[el.dataset.v] = el.type === "checkbox" ? el.checked : el.value.trim(); }); if (!o.password) delete o.password; return o; };
+
+  async function act(a, b) {
+    if (a === "mdes-close") return open(false);
+    if (a === "mdes-reload") { await load(); return show(); }
+    if (a === "mdes-tab") { if (S.tab === "bearbeiten") readForm(); return show(b.dataset.tab); }
+    if (a === "mdes-edit") { S.id = b.dataset.id; S.ed = null; return show("bearbeiten"); }
+    if (a === "mdes-new") { const n = await jPrompt("Name für das neue Design:", "Mein Design", { ok: "Anlegen" }); if (!n) return; const j = await post({ aktion: "speichern", id: "neu", von: S.d.standard || "jarvis-nacht", design: { name: n } }); if (!res(j)) return; await load(); S.id = j.id; S.ed = null; return show("bearbeiten"); }
+    if (a === "mdes-std") { const j = await post({ aktion: "waehlen", id: b.dataset.id === "-" ? "keins" : b.dataset.id }); if (!res(j)) return; await load(); return show(); }
+    if (a === "mdes-test") {
+      const an = await jPrompt("Test-Mail an welche Adresse?", localStorage.getItem("jarvis.mdes.test") || "", { ok: "Senden" }); if (!an) return;
+      localStorage.setItem("jarvis.mdes.test", an); toast("Sende Test-Mail …", "info");
+      const j = await post({ aktion: "test_senden", id: b.dataset.id, an }); res(j); await load(); if (S.tab === "versand") show(); return;
+    }
+    if (a === "mdes-save") return saveEd(false);
+    if (a === "mdes-saveas") return saveEd(true);
+    if (a === "mdes-del") {
+      const x = S.ed; if (!x) return;
+      if (!await jConfirm(x.vorlage ? `„${x.name}“ auf den Anfang zurücksetzen?` : `Design „${x.name}“ löschen?`, { danger: !x.vorlage })) return;
+      const j = await post({ aktion: "loeschen", id: x.id }); if (!res(j)) return; await load(); S.ed = null; if (!x.vorlage) S.id = ""; return show("bearbeiten");
+    }
+    if (a === "mdes-pvtoggle") { readForm(); S.mobPv = !S.mobPv; return show("bearbeiten"); }
+    if (a === "mdes-vsave") { const j = await post({ aktion: "versand_speichern", versand: vForm() }); if (!res(j)) return; await load(); return show(); }
+    if (a === "mdes-vtest" || a === "mdes-vmail") {
+      let an = "";
+      if (a === "mdes-vmail") { an = await jPrompt("Test-Mail an welche Adresse?", localStorage.getItem("jarvis.mdes.test") || "", { ok: "Senden" }); if (!an) return; localStorage.setItem("jarvis.mdes.test", an); }
+      const sv = await post({ aktion: "versand_speichern", versand: vForm() }); if (!res(sv, " ")) return;
+      toast(an ? "Sende Test-Mail …" : "Prüfe Verbindung …", "info");
+      const j = await post({ aktion: "versand_testen", an }); res(j); await load(); return show();
+    }
+    if (a === "mdes-vdel") { if (!await jConfirm("Versandkonto entfernen? Mails gehen dann wieder direkt über die Postfächer.", { danger: true })) return; const j = await post({ aktion: "versand_loeschen" }); if (!res(j)) return; await load(); return show(); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='mdes-']");
+    if (b && b.tagName !== "SELECT" && b.closest("#mdes-dlg, #mdes-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-act="mdes-open-win"], [data-mact="maildesign"]')) { e.preventDefault(); open(true, { tab: e.target.closest("[data-tab]") ? e.target.closest("[data-tab]").dataset.tab : "" }); }
+  });
+  document.addEventListener("input", e => {
+    if (!e.target.closest("#mdes-dlg")) return;
+    if (e.target.id === "mdes-pvt") { S.pv = e.target.value; return live(); }
+    if (e.target.matches("[data-k], [data-c]")) { readForm(); S.dirty = true; live(); }
+  });
+  document.addEventListener("change", async e => {
+    const t = e.target; if (!t.closest("#mdes-dlg")) return;
+    if (t.id === "mdes-pick") { if (S.dirty && !await jConfirm("Änderungen am Design verwerfen?")) { t.value = S.id; return; } S.id = t.value; S.ed = null; return show("bearbeiten"); }
+    if (t.id === "mdes-pvw") { $("#mdes-dlg .mdes-pv-box").classList.toggle("handy", t.value === "handy"); return; }
+    if (t.dataset.act === "mdes-konto") {
+      const v = t.value, k = t.dataset.konto;
+      const j = v === "" ? await post({ aktion: "konto_standard", konto: k }) : await post({ aktion: "waehlen", id: v === "-" ? "keins" : v, konto: k });
+      if (res(j)) await load();
+    }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#mdes-dlg") && !$("#mdes-dlg").hidden && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  return { open, voice(c) { open(true, c || {}); } };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "maildesign", n: "Mail-Designer", i: "i-mail", g: "tools", m: "maildesign" });
+{ const st = document.createElement("style"); st.textContent = `
+  #mdes-dlg { width: min(1240px, 98vw); }
+  #mdes-dlg .dlg-body { overflow-x: hidden; }
+  #mdes-dlg .am-sp { margin-left: auto; min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
+  #mdes-dlg .ok { color: var(--ok, #5fd38d); } #mdes-dlg .bad { color: var(--warn); }
+  #mdes-dlg .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  #mdes-dlg .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  #mdes-dlg .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  #mdes-dlg .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  #mdes-dlg .am-row select { flex: 1 1 200px; min-width: 0; }
+  #mdes-dlg .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  #mdes-dlg .am-it .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; } #mdes-dlg .am-it small { color: var(--muted); font-size: 11.5px; }
+  #mdes-dlg .mdes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  #mdes-dlg .mdes-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: rgba(0,0,0,.14); min-width: 0; }
+  #mdes-dlg .mdes-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  #mdes-dlg .mdes-thumb { position: relative; height: 250px; overflow: hidden; border-radius: 8px; background: #fff; }
+  #mdes-dlg .mdes-thumb iframe { position: absolute; left: 0; top: 0; width: 680px; height: 760px; border: 0; transform: scale(.34); transform-origin: 0 0; pointer-events: none; }
+  #mdes-dlg .mdes-thumb-hit { position: absolute; inset: 0; background: none; border: 0; cursor: pointer; }
+  #mdes-dlg .mdes-meta b { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13.5px; } #mdes-dlg .mdes-meta small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; margin-top: 3px; }
+  #mdes-dlg .mdes-nr { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: var(--accent-dim); color: var(--accent); font: 600 11px var(--mono); }
+  #mdes-dlg .mdes-kn { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; } #mdes-dlg .mdes-kn small { color: var(--muted); font: 500 11px var(--mono); overflow-wrap: anywhere; }
+  #mdes-dlg .mdes-ed { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 14px; align-items: start; }
+  #mdes-dlg .mdes-pv { position: sticky; top: 0; display: flex; flex-direction: column; gap: 6px; }
+  #mdes-dlg .mdes-pv-head { display: flex; justify-content: space-between; align-items: center; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
+  #mdes-dlg .mdes-pv-head select { width: auto; }
+  #mdes-dlg .mdes-pv-box { height: min(70vh, 720px); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; display: flex; justify-content: center; }
+  #mdes-dlg .mdes-pv-box iframe { width: 100%; height: 100%; border: 0; transition: width .2s; }
+  #mdes-dlg .mdes-pv-box.handy iframe { width: 390px; max-width: 100%; border-left: 1px solid #ccc; border-right: 1px solid #ccc; }
+  #mdes-dlg .mdes-pvtext textarea { width: 100%; font: 13px var(--mono); }
+  #mdes-dlg .mdes-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+  #mdes-dlg .mdes-col { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+  #mdes-dlg .mdes-col input { width: 34px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: none; flex: none; }
+  #mdes-dlg input[type=range] { width: 100%; }
+  #mdes-dlg .mdes-pvbtn { display: none; }
+  @media (max-width: 760px) {
+    #mdes-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #mdes-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    #mdes-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    #mdes-dlg .mdes-grid { grid-template-columns: 1fr; }
+    #mdes-dlg .mdes-thumb { height: 230px; } #mdes-dlg .mdes-thumb iframe { transform: scale(.5); width: 700px; height: 460px; }
+    #mdes-dlg .mdes-ed { grid-template-columns: 1fr; }
+    #mdes-dlg .mdes-ed .mdes-pv { display: none; } #mdes-dlg .mdes-ed.pv .mdes-pv { display: flex; } #mdes-dlg .mdes-ed.pv .mdes-form > :not(.mdes-act) { display: none; }
+    #mdes-dlg .mdes-pvbtn { display: inline-flex; }
+    #mdes-dlg .mdes-act { position: sticky; bottom: 0; background: var(--surf); padding: 8px 0; z-index: 2; }
+    #mdes-dlg .mdes-pv-box { height: 62vh; }
+    #mdes-dlg .mk-port { grid-template-columns: 1fr 1fr; }
+  }`; document.head.appendChild(st); }
+</script>
+<script>
 "use strict";
 /* ================= Ansichten und Monitorwand für alles =================
    1. Handy: Jede große Funktion (AMP, Simulationen, Gedächtnis, Einstellungen, alle Dialoge …) ist eine eigene Ansicht
@@ -22260,6 +22529,7 @@ const VIEWS = (() => {
     F("ruview", "WLAN-Sensor", "i-net", "#rv-dlg"),
     F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
     F("re", "RE-Labor", "i-re", "#re-dlg"),
+    F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
     F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
     F("diag", "Diagnose", "i-cpu", "#dg-dlg"),
     F("android", "Android", "i-phone", "#and-dlg"),
