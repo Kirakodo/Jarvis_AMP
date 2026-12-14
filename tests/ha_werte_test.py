@@ -164,6 +164,6 @@ check(sw.cpu_percent((100, 1000), (150, 1100)) == 50.0, "CPU-Auslastung aus zwei
 mi = sw.parse_meminfo("MemTotal:       8000000 kB\nMemFree:  100 kB\nMemAvailable:   2000000 kB\n")
 check(mi == {"ram_percent": 75.0, "ram_total_gb": 7.6, "ram_used_gb": 5.7}, f"RAM aus /proc/meminfo ({mi})")
 rs = sw.read_system(str(tmp))
-check("disk_percent" in rs and "uptime_s" in rs, f"read_system liefert Speicher + Laufzeit ({sorted(rs)})")
+check("disk_percent" in rs and ("uptime_s" in rs or not Path("/proc/uptime").exists()), f"read_system liefert Speicher + Laufzeit ({sorted(rs)})")
 print("FERTIG" if not fehler else f"{len(fehler)} FEHLER")
 sys.exit(1 if fehler else 0)

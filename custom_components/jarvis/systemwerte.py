@@ -8,6 +8,7 @@ Integration sie selbst an /j/device-stats: CPU, RAM, Speicher, Laufzeit, Tempera
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import time
 from typing import Any
@@ -82,11 +83,7 @@ def read_system(config_dir: str) -> dict[str, Any]:
                 st["cpu_temp_c"] = round(t, 1)
     except (OSError, ValueError):
         pass
-    try:
-        u = os.uname()
-        st["kernel"], st["arch"] = u.release, u.machine
-    except OSError:
-        pass
+    st["kernel"], st["arch"] = platform.release(), platform.machine()
     return {k: v for k, v in st.items() if v is not None}
 
 
