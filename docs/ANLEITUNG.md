@@ -852,6 +852,7 @@ Hinweise:
 - `android/`: eigene Android-App (WebView mit Zertifikat-Fingerabdruck), gebaut von `.github/workflows/android-app.yml`
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
 - `client/jarvis.ico`: Icon für die Desktop-Verknüpfung
+- `pi/`: Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Image-Bau, Installation, `jarvis.txt`; `client/knoten.py`, `client/knoten_setup.py` laufen am Knoten
 - `extras/jarvis-status.php`: Prüfseite für eine eigene PHP-App (Datenbank, HiDrive, AMP, Speicher), siehe „Apps und Systeme überwachen“
 - `docs/PHASENPLAN.md`: HUD-Funktionen in drei Phasen (Phase 1 umgesetzt)
 
@@ -1586,6 +1587,49 @@ Instanzen und Adressen landen im Gehirn (abschaltbar).
   Konsole: `amp ram`, `amp ram Minecraft 8gb`, `amp cpu Minecraft 2`, `amp verteilen [gleich]`, `amp verteilen anwenden [neu]`, `amp speicher`,
   `amp verschiebe Minecraft Platte2`, `amp setze Minecraft autostart=ja`.
 
+## Jarvis-Knoten (Raspberry Pi ohne Bildschirm)
+
+Ein Raspberry Pi (oder ein anderer kleiner Linux-Rechner) ohne Bildschirm wird zur festen Brücke von Jarvis zu Hause: immer an,
+verbunden mit dem AMP-Server. Jarvis nutzt darüber USB, WLAN, Bluetooth, GPIO und das Heimnetz, auch wenn am PC kein HUD offen ist.
+Steuern geht per Sprache/Chat an jedem Jarvis-Gerät (PC, Handy, Uhr) oder im Fenster **Knoten** (Funktionen → Werkzeuge → Knoten).
+
+**Image** (Raspberry Pi 3, 4, 5, Zero 2 W, 64 Bit, Grundlage Raspberry Pi OS Lite):
+[jarvis-knoten-pi.img.xz herunterladen](https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz)
+
+Einrichten:
+1. Image mit dem **Raspberry Pi Imager** auf die SD-Karte schreiben: Gerät wählen → Betriebssystem „Eigenes Image verwenden“ → Datei →
+   SD-Karte → Schreiben. Bei „Einstellungen anpassen?“ **Nein**.
+2. SD-Karte am PC öffnen (Laufwerk **bootfs**), `jarvis.txt` mit dem Editor öffnen und ausfüllen: `WLAN_NAME`, `WLAN_PASSWORT`,
+   `JARVIS_ADRESSE`, `JARVIS_PASSWORT`, `FINGERABDRUCK`. Die passenden Werte für Adresse und Fingerabdruck zeigt Jarvis im Fenster
+   **Knoten → Knoten hinzufügen** (Knopf „Kopieren“). Speichern.
+3. Karte in den Pi, Strom an. Nach 2–3 Minuten steht er im Fenster Knoten. Die Passwörter löscht der Pi danach aus `jarvis.txt`.
+
+Ohne PC: `jarvis.txt` leer lassen. Findet der Pi kein Netz, öffnet er nach etwa 2 Minuten das WLAN **Jarvis-Setup**
+(Passwort `jarvis-setup`). Am Handy damit verbinden, `http://10.42.0.1` öffnen und alles eintragen. Mit LAN-Kabel geht die
+Einrichtungsseite im Heimnetz unter `http://jarvis-knoten.local`.
+
+Anderes Gerät (Orange Pi, Mini-PC, Debian/Ubuntu/Armbian): im Terminal
+`curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/pi/install-knoten.sh | sudo bash`, danach `sudo jarvis-knoten-setup`.
+
+Was der Knoten kann:
+| Bereich | Per Sprache (Beispiele) |
+| --- | --- |
+| Zustand: Modell, Temperatur, CPU, RAM, Speicher, IP, WLAN, Stromversorgung | „Wie geht es dem Pi?“ |
+| USB: Geräte, serielle Anschlüsse (ESP, Arduino), USB-Sticks, Audio, Kameras | „Was steckt am Pi per USB?“ |
+| WLAN: Status, Netze suchen, verbinden, vergessen | „Verbinde den Pi mit dem Gäste-WLAN“ |
+| Bluetooth: Geräte in der Nähe | „Welche Bluetooth-Geräte sieht der Pi?“ |
+| GPIO (BCM-Nummer): schalten und lesen | „Schalte GPIO 17 am Pi an“ |
+| Befehl (bash, fragt vorher nach) | „Führe df -h auf dem Pi aus“ |
+| Neu starten, herunterfahren | „Starte den Pi neu“ |
+
+- **ESP/ThinkKira per USB am Knoten:** erscheinen im Fenster Geräte mit dem Anschluss „… (am <Knoten>)“. Update, Befehle und
+  Einstellungen gehen dann immer über genau diesen Knoten.
+- **Heimnetz, Bluetooth, RuView:** ist am PC kein HUD offen, übernimmt der Knoten die Aufträge, die sonst der PC macht. Ein PC mit offenem HUD geht vor.
+- **Updates** holt sich der Knoten selbst, kurz nach dem Server (wie der PC, mit Rollback). Neues Image nur für eine neue Grundlage nötig.
+- **Neu einrichten** (andere Adresse/Passwort): per SSH `sudo jarvis-knoten-setup --neu`. SSH ist aus; einschalten mit `SSH=ja` und
+  `PI_PASSWORT=…` in `jarvis.txt` (Benutzer `jarvis`).
+- Fehlersuche: Protokolle auf dem Pi unter `/home/jarvis/.openjarvis/launcher/knoten.log` und `/var/lib/jarvis-knoten/setup.log`.
+
 ## ESP-Geräte und ThinkKira
 
 Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und die eigene Firmware ThinkKira (M5, SX, GAT).
@@ -1759,6 +1803,25 @@ Ohne Fenster geht das Einrichten auch: „SMS Twilio AC… Token … +49151…�
 - **Endpunkte:** `/j/sms` (GET Stand + letzte SMS, POST `aktion=test|simulieren|senden|abholen`), `/j/sms/eingang` (Twilio-Webhook, ohne Passwort, mit Signatur).
 - **Einstellungen** (secrets.json): `sms_use`, `sms_anbieter` (attrappe|twilio), `sms_sid`, `sms_token`, `sms_nummer`, `sms_erlaubt`, `sms_weg` (abholen|webhook), `sms_url`, `sms_laenge`, `sms_limit`, `sms_takt`, `sms_push` (aus|alarme|ohne_app|alle).
 - **Gehirn:** Ob und wie Jarvis per SMS erreichbar ist, steht als Fakt im Gehirn.
+
+## Avatar-Modus (nur mit Zustimmung)
+
+Jarvis macht KI-Bilder, KI-Stimme und sprechende KI-Videos von dir selbst oder von Personen, die **selbst** zugestimmt haben. Gesichter, die Jarvis über die Kameras gelernt hat, nutzt der Avatar-Modus nie.
+
+1. Schlüssel eintragen: Einstellungen → Verbindungen → **Avatar-Modus**. ElevenLabs (Stimme) und D-ID (Video) sind freiwillig. Bilder laufen über deinen Gemini- oder OpenAI-Schlüssel.
+2. Menü → **Avatar-Modus** → „Meinen Avatar einrichten“. Name eintragen, „Kamera an und Aufnahme starten“, den angezeigten Satz sprechen, „Stopp und prüfen“. Jarvis prüft den Satz und macht dabei 3 Fotos.
+3. Andere Personen: Unter **Vorschläge** stehen Namen, die Jarvis schon kennt (Personen/Stimmen, Kamera, Home Assistant). Antippen, dann fragt Jarvis, wie die Person **selbst** zustimmt:
+   - **Link oder QR-Code schicken:** Die Person öffnet den Link am eigenen Handy, liest, was passiert, und stimmt mit dem gesprochenen Satz zu oder lehnt ab. Du bekommst eine Meldung. Der Link gilt 7 Tage. Die Person bekommt einen eigenen Widerruf-Link.
+   - **Person ist hier:** Sie spricht den Satz jetzt selbst vor deiner Kamera.
+   Dein Klick allein reicht nie. Kamera-Bilder oder Stimmprofile, die Jarvis schon hat, nutzt der Avatar nicht, nur die eigene Aufnahme der Person.
+4. Für die eigene Stimme: „Stimmprobe aufnehmen“ (Text vorlesen, 30 bis 90 s), dann „Stimme anlernen“.
+5. Erstellen im Fenster oder per Sprache:
+   - „Mach ein Avatar-Bild von mir als Astronaut auf dem Mond“
+   - „Sag mit meiner Stimme: Schöne Grüße an alle“
+   - „Mach ein Video von mir, wie ich sage: Hallo zusammen“
+   - „Wer ist im Avatar-Modus?“, „Schlag mir Personen für Avatare vor“, „Lade Anna zum Avatar-Modus ein“, „Widerrufe die Zustimmung von Anna“
+
+Jedes Ergebnis ist als KI-erzeugt markiert: Schriftzug im Bild und Video, gesprochener Hinweis am Anfang jeder Tonaufnahme, dazu Metadaten (PNG/XMP, ID3, MP4-Kommentar). Nackte oder sexuelle Bilder, Gewalt, Straftaten, Ausweise, Nachrichten-/Politik-Szenen und Texte mit Geld- oder Passwort-Bitten lehnt Jarvis ab. Ein Widerruf löscht Fotos, Aufnahmen, die angelernte Stimme (auch bei ElevenLabs) und alle Ergebnisse der Person.
 
 ## Jarvis ändert sich selbst
 

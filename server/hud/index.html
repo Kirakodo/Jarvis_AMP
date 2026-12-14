@@ -385,6 +385,43 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ai-order .ao.aus { border-style: dashed; } .ai-order .ao.aus b { opacity: .4; text-decoration: line-through; }
   .ai-order .ao .ao-sw { font-size: .75em; min-width: 3.2em; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; cursor: pointer; }
   .ai-order .ao .ao-sw.on { border-color: var(--accent, #4fd1ff); }
+  .ai-order .ao { flex-wrap: wrap; } .ai-order .ao .ao-ctl { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .ai-order .ao.erste { border-color: var(--line-strong); background: rgba(var(--acc-rgb), .07); }
+  .ai-order .ao .ao-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+  .ai-order .ao .ao-tag { font-size: 10.5px; font-weight: 500; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; text-decoration: none; }
+  .ai-order .ao .ao-tag.lok { color: var(--accent); border-color: var(--line-strong); } .ai-order .ao .ao-tag.first { color: var(--ok); border-color: var(--ok); }
+  .ai-order .ao .ao-go { font-size: .75em; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: none; color: var(--text); cursor: pointer; white-space: nowrap; }
+  .ai-order .ao.off .ao-go { opacity: 1; }
+  .ao-sum { font-size: 13px; line-height: 1.5; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); margin: 6px 0 2px; color: var(--muted); }
+  .ao-sum b { color: var(--text); font-weight: 600; } .ao-sum .warn { color: var(--warn); }
+  .ai-order .ao b { flex-basis: calc(100% - 2.4em); } .ai-order .ao .ao-ctl { width: 100%; justify-content: flex-end; margin-top: -2px; }
+  /* KI-Modell (Einstellungen → Alle Geräte) */
+  .set-sec label small { display: block; font-size: .82em; opacity: .62; margin-top: 2px; line-height: 1.35; }
+  .mdl-hero { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; margin: 8px 0 6px; background: linear-gradient(180deg, rgba(var(--acc-rgb), .07), transparent); }
+  .mdl-hero .mdl-top { display: flex; align-items: center; gap: 8px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .mdl-hero .mdl-top .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok, #34d399); box-shadow: 0 0 8px var(--ok, #34d399); }
+  .mdl-hero .mdl-top .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .mdl-hero .mdl-name { font-size: 19px; font-weight: 600; margin: 4px 0 0; }
+  .mdl-hero .mdl-id { font-family: var(--mono); font-size: 12px; opacity: .6; }
+  .mdl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .mdl-chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .mdl-chip.on { color: var(--text); border-color: var(--line-strong); } .mdl-chip.warn { color: var(--warn); border-color: var(--warn); }
+  .mdl-tests { margin-top: 10px; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .mdl-tests .ok { color: var(--ok, #34d399); } .mdl-tests .bad { color: var(--warn); }
+  .mdl-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 8px; }
+  .mdl-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+  .mdl-bar.busy i { width: 35% !important; animation: mdlBusy 1.4s ease-in-out infinite; }
+  @keyframes mdlBusy { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+  .mdl-list .mdl-it { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; }
+  .mdl-list .mdl-it.akt { border-color: var(--line-strong); background: rgba(var(--acc-rgb), .06); }
+  .mdl-list .mdl-it.nein { opacity: .55; }
+  .mdl-list .mdl-it > div { flex: 1; min-width: 0; }
+  .mdl-list .mdl-it b { font-weight: 500; display: block; }
+  .mdl-list .mdl-it small { display: block; font-size: 12px; opacity: .65; line-height: 1.4; overflow-wrap: anywhere; }
+  .mdl-list .mdl-it .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--accent); white-space: nowrap; }
+  .mdl-list .mdl-it .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .mdl-upd { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .mdl-upd > span { flex: 1; min-width: 12em; } .mdl-upd .warn { color: var(--warn); } .mdl-upd small { display: block; opacity: .6; font-size: 12px; }
   /* ---------- Handy-Modus ---------- */
   .m-mic { display: none; }
   body.mobile header { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 6px; }
@@ -1861,6 +1898,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8.5 8.5a3 3 0 0 1-2 .9L5 20l.6-4.5a3 3 0 0 1 .9-2z"/><path d="m12 6 6 6"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M6.5 17v-5M11 17V7M15.5 17v-7M20 17V4"/></symbol>
+  <symbol id="i-avatar" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/><path d="M18 3l.8 1.7L20.5 5.5l-1.7.8L18 8l-.8-1.7L15.5 5.5l1.7-.8z"/></symbol>
   <symbol id="i-re" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M6 1v2M11 1v2M6 14v2M1 6h2M1 11h2M14 6h2"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m19 19 3 3"/></symbol>
 </svg>
 
@@ -2465,19 +2503,24 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 
     <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
     <h3>KI-Reihenfolge</h3>
+    <div class="ao-sum" id="ai-order-sum"></div>
     <div id="ai-order-list" class="ai-order"></div>
-    <p class="hint">Alle KIs, auch jedes lokale Modell auf dem Server (z. B. Nemotron). Jarvis fragt sie in dieser Reihenfolge. Antwortet eine nicht, kommt die nächste. „An/Aus“ schaltet eine KI ganz ab. Grau = noch nicht eingerichtet (Schlüssel unter Verbindungen, lokale Modelle unter KI-Modell). Per Sprache: „Stell die KI-Reihenfolge auf Nemotron, Claude, Gemini“ oder „Schalte Gemini aus“.</p>
+    <p class="hint">Jarvis fragt von oben nach unten. Antwortet eine KI nicht (kein Internet, Fehler, Limit), kommt die nächste. Graue Einträge werden übersprungen, bis sie eingerichtet sind. <b>Lokaler Agent</b> = läuft auf deinem Server, ohne Schlüssel; welches davon das aktive Modell ist, stellst du unter KI-Modell ein. Per Sprache: „Stell die KI-Reihenfolge auf Nemotron, Claude, Gemini“, „Schalte Gemini aus“, „Lade Nemotron dazu“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="modell">
     <h3>KI-Modell</h3>
-    <div class="row"><label for="opt-model">Lokales Modell (Ersatz, wenn keine externe KI antwortet)</label><select id="opt-model"></select></div>
-    <p class="hint">Läuft auf dem Server, nicht auf deinen Geräten, und gilt für alle Geräte. Normalerweise antwortet die externe KI (z. B. Claude, Reihenfolge unter Verbindungen). „Server-Standard“ folgt dem Modell, mit dem der Server startet.</p>
-    <div class="row"><label for="opt-local-tools">Ohne externe KI arbeitet das lokale Modell mit Werkzeugen weiter (Home Assistant, Gedächtnis, Termine, Suche …)</label><input type="checkbox" class="switch" id="opt-local-tools"></div>
-    <div class="upd-box" id="mdl-box">Prüfe …</div>
-    <div id="mdl-acts"></div>
-    <button class="wide-btn" id="btn-mdl-check">Modell auf Updates prüfen</button>
-    <p class="hint">Vor jedem Umstellen testet Jarvis das neue Modell (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Fällt ein Test durch, bleibt das bisherige. Einmal am Tag prüft der Server selbst und meldet Neues. Per Sprache: „Prüfe das Modell auf Updates“, „Aktualisiere das Modell“. NVIDIA Nemotron 3.5: „Richte Nemotron ein“ (läuft dann vor Claude, wenn es schnell genug ist; antwortet es nicht, übernimmt Claude), „Zurück zum Standard-Modell“.</p>
+    <p class="hint">Die lokale KI läuft auf deinem Server (nicht auf dem Handy oder PC) und gilt für alle Geräte. Sie braucht keinen Schlüssel und kein Internet.</p>
+    <div class="mdl-hero" id="mdl-hero"><div class="mdl-load">Lädt …</div></div>
+    <div class="row"><label for="opt-mdl-zuerst">Zuerst fragen<small>An: die lokale KI antwortet vor Claude &amp; Co. Aus: sie springt nur ein, wenn keine andere antwortet.</small></label><input type="checkbox" class="switch" id="opt-mdl-zuerst"></div>
+    <div class="row"><label for="opt-local-tools">Darf Werkzeuge benutzen<small>Home Assistant, Gedächtnis, Termine, Suche … Aus: sie antwortet nur mit Text.</small></label><input type="checkbox" class="switch" id="opt-local-tools"></div>
+    <h4 class="set-sub">Modell wechseln</h4>
+    <div class="mdl-list" id="mdl-list"></div>
+    <p class="hint">„Verwenden“ lädt das Modell auf den Server und testet es (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Nur wenn alles klappt, stellt Jarvis um, sonst bleibt das bisherige. Das alte Modell bleibt geladen, du kannst jederzeit zurück.</p>
+    <h4 class="set-sub">Updates</h4>
+    <div class="mdl-upd" id="mdl-upd"></div>
+    <button class="wide-btn" id="btn-mdl-check">Nach neuen Modellen suchen</button>
+    <p class="hint">Der Server sucht einmal am Tag selbst und meldet Neues. Per Sprache: „Richte Nemotron ein“, „Zurück zum Standard-Modell“, „Prüfe das Modell auf Updates“, „Frag zuerst die lokale KI“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wachwort">
@@ -3350,6 +3393,21 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Für die Startseite: Kachel „Root-Server“ im Menü Kacheln einschalten. Am Handy: Widget „Server“ auf den Startbildschirm ziehen.</li></ol></details>
     </div>
 
+    <h3>Avatar-Modus (ElevenLabs, D-ID)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>ElevenLabs API-Schlüssel (Stimme)</label><input type="password" data-f="elevenlabs_key" autocomplete="new-password" placeholder="sk_…"></div>
+        <div><label>D-ID API-Schlüssel (Video)</label><input type="password" data-f="did_key" autocomplete="new-password" placeholder="Schlüssel aus D-ID Studio"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="avatar">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="elevenlabs_key,did_key">löschen</button><span class="st"></span></div>
+      <details><summary>So bekommst du die Schlüssel</summary><ol>
+        <li>Bilder brauchen keinen eigenen Schlüssel: Jarvis nimmt deinen Gemini- oder OpenAI-Schlüssel (oben bei KI).</li>
+        <li>Stimme: <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io → Einstellungen → API Keys</a>, „Create API Key“ (Rechte: Text to Speech und Voices schreiben). Stimmklonen braucht dort mindestens den Starter-Tarif.</li>
+        <li>Video: <a href="https://studio.d-id.com/account-settings" target="_blank" rel="noopener">studio.d-id.com → Account Settings → API</a>, „Generate API Key“ und den Schlüssel so kopieren, wie er angezeigt wird.</li>
+        <li>Hier eintragen, „Speichern“, dann „Testen“. Danach Menü → Avatar-Modus → „Meinen Avatar einrichten“.</li>
+        <li>Es gehen nur Personen, die selbst vor der Kamera zugestimmt haben. Alles wird sichtbar und in den Metadaten als KI-erzeugt markiert.</li></ol></details>
+    </div>
+
     <h3>3D-Scan (Meshy)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -4180,7 +4238,6 @@ $("#opt-kiosk").onchange = e => { settings.kiosk = e.target.checked; saveSetting
 $("#opt-geo").onchange = e => { settings.geo = e.target.checked; saveSettings(); loadWeather(); };
 $("#opt-city").onchange = e => { settings.city = e.target.value.trim(); saveSettings(); loadWeather(); };
 $("#opt-voice-name").onchange = e => { settings.voiceName = e.target.value; saveSettings(); speak("So klinge ich jetzt, Sir."); };
-$("#opt-model").onchange = e => { settings.model = e.target.value; settings.modelPicked = !!settings.model; saveSettings(); toast("Modell: " + (settings.model || "Server-Standard")); };
 
 /* ================= Uhr ================= */
 const fmtDur = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + (d ? "" : ":" + String(s % 60 | 0).padStart(2, "0")); };
@@ -4219,18 +4276,13 @@ async function checkHealth() {
 setInterval(checkHealth, 8000);
 
 let serverMain = "";
-async function loadModels() {
-  const sel = $("#opt-model");
+async function loadModels() {  // Ersatz im HUD nimmt immer das aktive Modell des Servers (Einstellungen → KI-Modell)
   try {
     const j = await (await fetch("/models")).json();
-    const list = (j.models || []).filter(m => !/(embed|bge-|minilm|rerank|whisper)/i.test(m)); // Embedding-Modelle koennen nicht chatten
-    if (!list.length) { sel.innerHTML = `<option value="${escapeHtml(settings.model || "")}">${escapeHtml(settings.model || "Server-Standard")}</option>`; return; } // Liste leer: Auswahl nicht loeschen
-    // Nicht selbst gewaehlt (alte Geraete hatten automatisch das erste Modell gespeichert) -> Server-Standard,
-    // damit ein neues Standard-Modell des Servers ueberall von selbst greift.
-    if (settings.model && (!settings.modelPicked || !list.includes(settings.model))) { settings.model = ""; settings.modelPicked = false; saveSettings(); }
-    const main = j.main || list[0]; serverMain = main;
-    sel.innerHTML = `<option value="">Server-Standard (${escapeHtml(main)})</option>` + list.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join(""); sel.value = settings.model || "";
-  } catch { sel.innerHTML = `<option>${settings.model || "–"}</option>`; }
+    const list = (j.models || []).filter(m => !/(embed|bge-|minilm|rerank|whisper)/i.test(m));
+    serverMain = j.main || list[0] || "";
+  } catch {}
+  if (settings.model) { settings.model = ""; settings.modelPicked = false; saveSettings(); }  // alte Geräte-Wahl aufheben
 }
 
 /* ================= Wetter (Open-Meteo, ohne Konto) ================= */
@@ -6011,9 +6063,9 @@ async function send(text, opts = {}) {
     bot.via = "lokal";
     if (!sys && typeof memContext !== "undefined") sys = await memContext(text);
     if (sys) msgs.unshift({ role: "system", content: sys });
-    if (!settings.model && !$("#opt-model").options.length) await loadModels();  // leer = der Jarvis-Server nimmt sein Standard-Modell
+    if (!serverMain) await loadModels();  // leer = der Jarvis-Server nimmt sein aktives Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
-      body: JSON.stringify({ model: (settings.model && !/(embed|bge-|minilm|rerank|whisper)/i.test(settings.model)) ? settings.model : (serverMain || undefined), stream: true, messages: msgs }) });
+      body: JSON.stringify({ model: serverMain || undefined, stream: true, messages: msgs }) });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300) || ("HTTP " + res.status));
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "", raw = "";
     for (;;) {
@@ -7840,24 +7892,49 @@ let updInfo = null;
 /* KI-Reihenfolge (Alle Geräte): alle KIs (Claude, Gemini, …, jedes lokale Modell wie Nemotron) verschieben, an/aus */
 const AIORD = (() => {
   let d = null;
-  const list = () => d.ai_list || String(d.ai_order || "").split(",").filter(Boolean).map(id => ({ id, name: id, bereit: true }));
+  const list = () => d.ai_list || String(d.ai_order || "").split(",").filter(Boolean).map(id => ({ id, name: id, bereit: true, zustand: "bereit" }));
   const off = () => String(d.ai_off || "").split(",").filter(Boolean);
+  const ZU = { schluessel: "Schlüssel fehlt", laden: "noch nicht geladen", passt_nicht: "zu groß für den Server" };
+  function summary(L) {
+    const use = L.filter(x => x.bereit && !x.aus), box = $("#ai-order-sum"); if (!box) return;
+    box.innerHTML = !use.length ? `<span class="warn">Keine KI bereit. Richte unter Verbindungen einen Schlüssel ein oder schalte den lokalen Agenten an.</span>`
+      : `Zuerst antwortet <b>${escapeHtml(use[0].name)}</b>${use[0].lokal ? " (lokal)" : ""}.` + (use.length > 1 ? ` Danach: ${use.slice(1).map(x => escapeHtml(x.name)).join(", ")}.` : " Es gibt keinen Ersatz.");
+  }
   async function load() {
     const box = $("#ai-order-list"); if (!box) return;
     try { d = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { box.textContent = "Nur mit Verbindung zum Server."; return; }
     const L = list(), n = L.length;
-    box.innerHTML = L.map((x, i) => `<div class="ao ${x.bereit ? "" : "off"} ${x.aus ? "aus" : ""}" data-ao="${escapeHtml(x.id)}"><span class="pos">${i + 1}.</span>` +
-      `<b>${escapeHtml(x.name)}${x.info ? `<small>${escapeHtml(x.info)}</small>` : ""}</b>` +
-      `<button class="ao-sw ${x.aus ? "" : "on"}" data-ao-sw title="${x.aus ? "Einschalten" : "Ausschalten (wird übersprungen)"}">${x.aus ? "Aus" : "An"}</button>` +
-      `<button class="x-btn" data-ao-dir="-1" title="Nach oben" ${i ? "" : "disabled"}><svg class="i"><use href="#i-up"/></svg></button>` +
-      `<button class="x-btn" data-ao-dir="1" title="Nach unten" ${i < n - 1 ? "" : "disabled"}><svg class="i"><use href="#i-down"/></svg></button></div>`).join("");
+    summary(L);
+    box.innerHTML = L.map((x, i) => {
+      const z = x.zustand || (x.bereit ? "bereit" : "schluessel");
+      const tags = [x.lokal ? `<span class="ao-tag lok">Lokaler Agent</span>` : `<span class="ao-tag">Internet</span>`];
+      if (x.aktiv) tags.push(`<span class="ao-tag lok">Aktives Modell</span>`);
+      if (x.erste) tags.push(`<span class="ao-tag first">antwortet zuerst</span>`);
+      if (!x.aus && ZU[z]) tags.push(`<span class="ao-tag">${ZU[z]}</span>`);
+      const go = z === "schluessel" ? `<button class="ao-go" data-act="conn-open" title="Schlüssel eintragen">Einrichten</button>`
+        : z === "laden" ? `<button class="ao-go" data-ao-laden="${escapeHtml(x.id.replace(/^ollama:/, ""))}" title="Auf den Server laden, das aktive Modell bleibt">Laden</button>` : "";
+      const parts = String(x.info || "").split(" · "), sub = x.lokal ? [parts[1] || "", z === "passt_nicht" ? parts.slice(2).join(" · ") : ""].filter(Boolean).join(" · ") : "";
+      return `<div class="ao ${x.bereit ? "" : "off"} ${x.aus ? "aus" : ""} ${x.erste ? "erste" : ""}" data-ao="${escapeHtml(x.id)}"><span class="pos">${i + 1}.</span>` +
+        `<b>${escapeHtml(x.name)}<span class="ao-tags">${tags.join("")}</span>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</b><span class="ao-ctl">${go}` +
+        `<button class="ao-sw ${x.aus ? "" : "on"}" data-ao-sw title="${x.aus ? "Einschalten" : "Ausschalten (wird übersprungen)"}">${x.aus ? "Aus" : "An"}</button>` +
+        `<button class="x-btn" data-ao-dir="-1" title="Nach oben" ${i ? "" : "disabled"}><svg class="i"><use href="#i-up"/></svg></button>` +
+        `<button class="x-btn" data-ao-dir="1" title="Nach unten" ${i < n - 1 ? "" : "disabled"}><svg class="i"><use href="#i-down"/></svg></button></span></div>`;
+    }).join("");
   }
   async function save(body, msg) {
     try { const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0; toast(msg); }
     catch { toast("Konnte nicht speichern"); }
-    load(); if (typeof CONN !== "undefined" && !$("#conn-dlg").hidden) CONN.load();
+    load(); if (typeof MDL !== "undefined") MDL.load(); if (typeof CONN !== "undefined" && !$("#conn-dlg").hidden) CONN.load();
   }
   document.addEventListener("click", async e => {
+    const ld = e.target.closest("[data-ao-laden]");
+    if (ld && e.target.closest("#ai-order-list")) {
+      ld.disabled = true; ld.textContent = "Lädt …";
+      try { const r = await jpost("/j/model/laden", { name: ld.dataset.aoLaden }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status);
+        toast("Wird auf den Server geladen, das dauert ein paar Minuten"); if (typeof MDL !== "undefined") MDL.load(); }
+      catch (err) { toast("Laden ging nicht: " + err.message); ld.disabled = false; ld.textContent = "Laden"; }
+      return;
+    }
     const sw = e.target.closest("[data-ao-sw]"), b = e.target.closest("[data-ao-dir]"); if ((!b && !sw) || !d || !e.target.closest("#ai-order-list")) return;
     const p = (b || sw).closest("[data-ao]").dataset.ao, nm = (list().find(x => x.id === p) || {}).name || p;
     if (sw) {
@@ -7872,63 +7949,105 @@ const AIORD = (() => {
   setTimeout(load, 2600);
   return { load };
 })();
-/* Sprachmodell: auf Updates prüfen und aktualisieren (Server testet vor dem Umstellen) */
+/* KI-Modell (Einstellungen → Alle Geräte): aktive lokale KI, zuerst fragen, Werkzeuge, Modell wechseln, Updates.
+   Der Server testet jedes Modell vor dem Umstellen und bleibt sonst beim alten. */
 const MDL = (() => {
-  const gb = b => (b / 1e9).toFixed(1) + " GB";
-  let timer = null;
+  const gb = b => b ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : "";
+  const esc = escapeHtml, NOCHAT = /(embed|bge-|minilm|e5-|gte-|rerank|whisper|backup)/i;
+  let timer = null, last = null;
+  const nice = (n, j) => {  // "qwen3.5:4b" -> "Qwen 3.5 (4B)"
+    const a = ((j && j.alternativen) || []).find(x => x.name === n); if (a) return a.titel;
+    const m = /^(?:.*\/)?([a-z]+)[-_]?([\d.]*)([^:]*)(?::(.+))?$/i.exec(n || ""); if (!m) return n || "?";
+    const fam = m[1].charAt(0).toUpperCase() + m[1].slice(1);
+    return (fam + (m[2] ? " " + m[2] : "") + (m[3] ? " " + m[3].replace(/^[-_]/, "") : "") + (m[4] && m[4] !== "latest" ? ` (${m[4].toUpperCase()})` : "")).trim();
+  };
+  function hero(j) {
+    const r = j.reihe || {}, z = j.zuletzt, t = z && z.ok && z.modell === j.modell && z.test;
+    const chips = [];
+    if (r.aus) chips.push(`<span class="mdl-chip warn">In der KI-Reihenfolge ausgeschaltet</span>`);
+    else if (r.zuerst) chips.push(`<span class="mdl-chip on">Antwortet zuerst</span>`);
+    else if (r.rang) chips.push(`<span class="mdl-chip on">Ersatz – springt ein nach ${esc((r.vor || []).join(", "))}</span>`);
+    chips.push(j.bild_modell === j.modell ? `<span class="mdl-chip on">Versteht Bilder</span>` : `<span class="mdl-chip">Nur Text</span>`);
+    const tl = $("#opt-local-tools"); chips.push(`<span class="mdl-chip ${tl && tl.checked ? "on" : ""}">Werkzeuge ${tl && tl.checked ? "an" : "aus"}</span>`);
+    if (t && t.tempo) chips.push(`<span class="mdl-chip">${String(t.tempo).replace(".", ",")} Wörter/s</span>`);
+    if (j.ram) chips.push(`<span class="mdl-chip">Server-RAM ${gb(j.ram)}</span>`);
+    let body = "";
+    if (j.laeuft) body = `<div class="mdl-tests"><span class="bad">${esc(j.schritt || "läuft")}${j.prozent != null ? " – " + j.prozent + " %" : ""}</span></div>` +
+      `<div class="mdl-bar ${j.prozent == null ? "busy" : ""}"><i style="width:${j.prozent || 0}%"></i></div>`;
+    else if (z) body = `<div class="mdl-tests">${t ? "Letzter Test: " + t.tests.map(x => `<span class="${x.ok ? "ok" : "bad"}">${x.ok ? "✓" : "✗"} ${esc(x.test)}</span>`).join(" · ")
+      : `<span class="${z.ok ? "" : "bad"}">${esc(z.meldung || "")}</span>`}<br><span style="opacity:.7">${new Date(z.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</span></div>`;
+    $("#mdl-hero").innerHTML = `<div class="mdl-top"><span class="dot ${j.laeuft || r.aus ? "warn" : ""}"></span>${j.laeuft ? "Wird umgestellt …" : "Aktiv auf dem Server"}</div>` +
+      `<div class="mdl-name">${esc(j.titel && j.titel !== j.modell ? j.titel : nice(j.modell, j))}</div><div class="mdl-id">${esc(j.modell || "?")}${j.modell === j.standard ? " · Standard" : ""}</div>` +
+      `<div class="mdl-chips">${chips.join("")}</div>${body}`;
+    const zu = $("#opt-mdl-zuerst"); if (zu) zu.checked = !!r.zuerst;
+  }
+  function list(j) {
+    const p = j.pruefung || {}, inst = new Set(j.installiert || []), seen = new Set(), rows = [];
+    const add = (name, info, extra) => {
+      if (!name || seen.has(name) || NOCHAT.test(name)) return; seen.add(name);
+      rows.push({ name, info, ...extra, inst: inst.has(name) || name === j.modell });
+    };
+    const kurz = t => String(t || "").replace(/^NVIDIA,\s*/, "").replace(/,?\s*braucht Ollama[^,]*/i, "").replace(/,?\s*ca\.[^,]*GB[^,]*/i, "");
+    add(j.modell, j.modell === j.standard ? "Standard" : "", { akt: true });
+    add(j.standard, "Standard, klein und schnell, versteht Bilder", {});
+    for (const a of j.alternativen || []) { const c = (p.alternativen || []).find(x => x.name === a.name) || {};
+      add(a.name, kurz(a.info), { titel: a.titel, groesse: c.groesse, passt: c.passt, platz: c.platz, vorne: 1 }); }
+    for (const n of p.nachfolger || []) add(n.name, "Neuere Version in gleicher Größe", { groesse: n.groesse, passt: n.passt, platz: n.info });
+    for (const n of inst) add(n, "", {});
+    $("#mdl-list").innerHTML = rows.map(x => {
+      const nein = x.passt === false, st = x.akt ? `<span class="tag">Aktiv</span>` : nein ? "" :
+        `<button class="small-btn" data-mdl-up="${esc(x.name)}" ${x.vorne ? 'data-mdl-vorne="1"' : ""} ${j.laeuft ? "disabled" : ""}>Verwenden</button>`;
+      const sub = [x.info, x.groesse ? gb(x.groesse) : "", nein ? "passt nicht: " + (x.platz || "zu groß") : (x.inst && !x.akt ? "schon geladen" : (!x.akt && !x.inst ? "wird beim Verwenden geladen" : ""))].filter(Boolean).join(" · ");
+      return `<div class="mdl-it ${x.akt ? "akt" : ""} ${nein ? "nein" : ""}"><div><b>${esc(x.titel || nice(x.name, j))}</b><small>${esc(x.name)}${sub ? " · " + esc(sub) : ""}</small></div>${st}</div>`;
+    }).join("");
+  }
+  function upd(j) {
+    const p = j.pruefung, box = $("#mdl-upd"); let txt, btn = "";
+    if (!p) txt = "Noch nicht gesucht.";
+    else if (p.fehler) txt = `<span class="warn">${esc(p.fehler)}</span>`;
+    else if (p.update && p.update.da && p.modell === j.modell) { txt = `<span class="warn">Neue Version von ${esc(nice(j.modell, j))} (${gb(p.update.groesse)})</span>`;
+      btn = `<button class="small-btn" data-mdl-up="" ${j.laeuft ? "disabled" : ""}>Aktualisieren</button>`; }
+    else { const n = (p.nachfolger || []).filter(x => x.passt).length;
+      txt = `${esc(nice(j.modell, j))} ist aktuell.` + (n ? ` <span class="warn">${n} neueres Modell${n > 1 ? "e" : ""} oben in der Liste.</span>` : ""); }
+    box.innerHTML = `<span>${txt}${p ? `<small>Zuletzt gesucht: ${new Date(p.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</small>` : ""}</span>${btn}`;
+  }
   function show(j) {
-    const box = $("#mdl-box"), acts = $("#mdl-acts"); if (!box || !j) return;
-    const L = [`Aktiv: <b>${escapeHtml(j.modell || "?")}</b>` + (j.bild_modell === j.modell ? " (auch für Bilder)" : "")];
-    const p = j.pruefung, btns = [];
-    if (j.laeuft) L.push(`<span class="warn">${escapeHtml(j.schritt || "läuft")}${j.prozent != null ? " – " + j.prozent + " %" : ""}</span>`);
-    else if (p) {
-      if (p.fehler) L.push(`<span class="warn">${escapeHtml(p.fehler)}</span>`);
-      if (p.update) {
-        L.push(p.update.da ? `<span class="warn">Neue Version von ${escapeHtml(p.modell)} (${gb(p.update.groesse)})</span>` : `${escapeHtml(p.modell)} ist aktuell.`);
-        if (p.update.da) btns.push(`<button class="wide-btn" data-mdl-up="">${escapeHtml(p.modell)} aktualisieren</button>`);
-      }
-      for (const n of p.nachfolger || []) {
-        L.push(`<span class="${n.passt ? "warn" : ""}">Nachfolger <b>${escapeHtml(n.name)}</b>: ${escapeHtml(n.info)}</span>`);
-        if (n.passt) btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(n.name)}">Auf ${escapeHtml(n.name)} umsteigen (mit Test)</button>`);
-      }
-      if (!p.nachfolger?.length && !p.fehler) L.push("Kein neueres Modell in gleicher Größe gefunden.");
-      for (const a of p.alternativen || []) L.push(`<span class="${a.passt ? "warn" : ""}"><b>${escapeHtml(a.titel)}</b> (${escapeHtml(a.name)}): ${escapeHtml(a.platz || "")}${a.installiert ? ", schon geladen" : ""}</span>`);
-      L.push(`<span style="opacity:.7">Geprüft: ${new Date(p.t * 1000).toLocaleString("de-DE")}</span>`);
-    }
-    if (!j.laeuft) {  // Weitere Modelle (z. B. NVIDIA Nemotron 3.5): umsteigen und vor Claude stellen, immer mit Test
-      const fit = Object.fromEntries(((p && p.alternativen) || []).map(a => [a.name, a.passt]));
-      for (const a of j.alternativen || []) if (a.name !== j.modell && fit[a.name] !== false)
-        btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(a.name)}" data-mdl-vorne="1" title="${escapeHtml(a.info)}">${escapeHtml(a.titel)} einrichten (vor Claude, mit Test)</button>`);
-      if (j.standard && j.modell !== j.standard) btns.push(`<button class="wide-btn" data-mdl-up="${escapeHtml(j.standard)}">Zurück zu ${escapeHtml(j.standard)}</button>`);
-    }
-    const z = j.zuletzt;
-    if (z && !j.laeuft) L.push(`<span style="opacity:.7">Zuletzt: ${escapeHtml(z.meldung || "")}</span>` +
-      (z.test ? "<br>" + z.test.tests.map(t => `${t.ok ? "✓" : "✗"} ${escapeHtml(t.test)} (${escapeHtml(String(t.info || ""))})`).join(" · ") : ""));
-    box.innerHTML = L.join("<br>"); acts.innerHTML = j.laeuft ? "" : btns.join("");
+    if (!j || !$("#mdl-hero")) return; last = j;
+    hero(j); list(j); upd(j);
     clearTimeout(timer); if (j.laeuft) timer = setTimeout(load, 3000);
   }
   async function loadLocal() {
     try { const j = await (await fetch("/j/assist", { cache: "no-store" })).json(); const c = $("#opt-local-tools"); if (c) c.checked = (j.settings || {}).local_tools !== false; } catch {}
   }
   document.addEventListener("change", async e => {
-    if (e.target.id !== "opt-local-tools") return;
-    try { const r = await jpost("/j/assist/settings", { local_tools: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "Lokales Modell nutzt Werkzeuge" : "Lokales Modell nur ohne Werkzeuge"); }
-    catch { toast("Konnte nicht speichern"); }
+    if (e.target.id === "opt-local-tools") {
+      try { const r = await jpost("/j/assist/settings", { local_tools: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "Lokale KI darf Werkzeuge benutzen" : "Lokale KI antwortet nur mit Text"); }
+      catch { toast("Konnte nicht speichern"); }
+      if (last) hero(last);
+    } else if (e.target.id === "opt-mdl-zuerst") {
+      const an = e.target.checked;
+      try { const r = await jpost("/j/model/zuerst", { an }); if (!r.ok) throw 0; show(await r.json()); toast(an ? "Lokale KI antwortet zuerst" : "Lokale KI springt nur ein");
+        if (typeof AIORD !== "undefined") AIORD.load(); }
+      catch { e.target.checked = !an; toast("Konnte nicht speichern"); }
+    }
   });
-  async function load() { loadLocal(); try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-box").textContent = "Nur mit Verbindung zum Server."; } catch {} }
+  async function load() {
+    await loadLocal();
+    try { const r = await fetch("/j/model/status", { cache: "no-store" }); if (r.ok) show(await r.json()); else $("#mdl-hero").innerHTML = `<div class="mdl-load">Nur mit Verbindung zum Server.</div>`; } catch {}
+  }
   async function check() {
-    $("#mdl-box").textContent = "Prüfe die Ollama-Bibliothek …";
+    $("#mdl-upd").innerHTML = "<span>Suche in der Ollama-Bibliothek …</span>";
     try { const r = await fetch("/j/model/check", { method: "POST" }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); show(j); }
-    catch (e) { $("#mdl-box").textContent = "Prüfung ging nicht: " + e.message; }
+    catch (e) { $("#mdl-upd").innerHTML = `<span class="warn">Suche ging nicht: ${esc(e.message)}</span>`; }
   }
   async function up(ziel, vorne) {
     try { const r = await fetch("/j/model/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ziel, vorne: !!vorne }) });
-      const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); toast("Modell: läuft im Hintergrund"); show(j); }
+      const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); toast("Modell wird geladen und getestet …"); show(j); }
     catch (e) { toast("Modell: " + e.message); }
   }
   document.addEventListener("click", e => {
     if (e.target.closest("#btn-mdl-check")) check();
-    const b = e.target.closest("[data-mdl-up]"); if (b) up(b.dataset.mdlUp, b.dataset.mdlVorne);
+    const b = e.target.closest("[data-mdl-up]"); if (b && !b.disabled) up(b.dataset.mdlUp, b.dataset.mdlVorne);
   });
   setTimeout(load, 2500);
   return { load, check };
@@ -9003,9 +9122,11 @@ function showAnswer(j) {
   if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview);
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
+  if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
   if (j.maildesign && typeof MDES !== "undefined") MDES.voice(j.maildesign);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
+  if (j.knoten && typeof KNOT !== "undefined") KNOT.open(true);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
@@ -12650,9 +12771,11 @@ const ASSIST = {
     if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview);
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
+    if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
     if (c.maildesign && typeof MDES !== "undefined") MDES.voice(c.maildesign);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
+    if (c.knoten && typeof KNOT !== "undefined") KNOT.open(true);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
   },
@@ -18637,6 +18760,298 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", 
   @media (max-width: 720px) { #re-head-st { display: none; } #re-dlg .re-s { flex-wrap: wrap; } #re-dlg pre.re-asm { font-size: 11px; } #re-dlg .re-bars i { max-width: 55%; } }`; document.head.append(st); }
 try { renderSheet(); } catch {}
 
+/* ================= Avatar-Modus: KI-Bilder, KI-Stimme, KI-Videos nur von Personen mit eigener Zustimmung ================= */
+const AVA = (() => {
+  const S = { d: null, v: null, tab: "personen", neu: null, dlg: null, inv: null, rec: null, sel: "", art: "bild", hl: "", play: false, busy: false, poll: 0 };
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["personen", "Personen"], ["erstellen", "Erstellen"], ["ergebnisse", "Ergebnisse"], ["regeln", "Regeln"]];
+  const ART = { bild: "Bild", stimme: "Stimme", video: "Video" };
+  const get = async () => { try { return await (await fetch("/j/avatar", { cache: "no-store" })).json(); } catch { return { personen: [], ergebnisse: [], fehler: "Server nicht erreichbar." }; } };
+  const post = async b => { try { return await (await jpost("/j/avatar", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const getV = async () => { try { return await (await fetch("/j/avatar/vorschlaege", { cache: "no-store" })).json(); } catch { return { vorschlaege: [], einladungen: [] }; } };
+  const load = async () => { [S.d, S.v] = await Promise.all([get(), getV()]); };
+  const form = async (u, fd) => { try { return await (await fetch(u, { method: "POST", body: fd })).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const day = t => t ? new Date(t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+  const active = () => ((S.d || {}).personen || []).filter(p => p.status === "aktiv");
+  const pOf = id => ((S.d || {}).personen || []).find(p => p.id === id);
+  const file = (r, dl) => `/j/avatar/datei/${encodeURIComponent(r.id)}${dl ? "?dl=1" : ""}`;
+  function ensure() {
+    if ($("#av-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "av-bg"; bg.hidden = true; bg.dataset.act = "av-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "av-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Avatar-Modus");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-avatar"/></svg>Avatar-Modus<span class="esp-sub">nur mit Zustimmung · alles als KI markiert</span></h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="av-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="av-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="av-tabs"></div><div id="av-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#av-dlg").hidden = $("#av-bg").hidden = !on;
+    if (!on) { stopRec(true); clearInterval(S.poll); S.poll = 0; return; }
+    openDrawer(false);
+    $("#av-body").innerHTML = '<span class="hint">Lade…</span>';
+    await load();
+    if (o.tab && TABS.some(t => t[0] === o.tab)) S.tab = o.tab;
+    if (o.rolle === "ich") { S.tab = "personen"; S.neu = { name: "", rolle: "ich" }; }
+    else if (o.neu) { S.tab = "personen"; S.dlg = o.neu; }
+    if (o.einladung) { S.tab = "personen"; S.inv = ((S.v || {}).einladungen || []).find(x => x.tok === o.einladung) || null; }
+    if (o.ergebnis) { S.tab = "ergebnisse"; S.hl = o.ergebnis; S.play = !!o.play; }
+    show(); watch();
+  }
+  function watch() {
+    clearInterval(S.poll); S.poll = 0;
+    if (((S.d || {}).ergebnisse || []).some(r => r.status === "läuft"))
+      S.poll = setInterval(async () => { if ($("#av-dlg").hidden) return; S.d = await get(); if (!S.rec) show(); if (!S.d.ergebnisse.some(r => r.status === "läuft")) { clearInterval(S.poll); S.poll = 0; } }, 5000);
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    $("#av-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="av-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    const B = $("#av-body"), d = S.d || {};
+    if (d.fehler) { B.innerHTML = `<div class="hint">${E(d.fehler)}</div>`; return; }
+    if (S.tab === "personen") return personen(B, d);
+    if (S.tab === "erstellen") return erstellen(B, d);
+    if (S.tab === "ergebnisse") return ergebnisse(B, d);
+    B.innerHTML = `<div class="am-card"><h4>Regeln</h4><div>${E(d.regeln || "")}</div></div>
+      <div class="am-card"><h4>Was nicht geht</h4><ul class="av-ul"><li>Personen ohne eigene Zustimmung, auch nicht aus den Kameras gelernte Gesichter.</li>
+        <li>Nackte oder sexuelle Bilder, Gewalt, Straftaten, Ausweise, täuschend echte Nachrichten- oder Politik-Szenen.</li>
+        <li>Texte mit Geld-, Konto- oder Passwort-Bitten in einer echten Stimme.</li></ul></div>
+      <div class="am-card"><h4>Dienste</h4><div>Bild: ${E({ gemini: "Gemini", openai: "OpenAI" }[(d.dienste || {}).bild] || "fehlt (Gemini- oder OpenAI-Schlüssel)")} · Stimme: ${(d.dienste || {}).stimme ? "ElevenLabs" : "fehlt (ElevenLabs-Schlüssel)"} · Video: ${(d.dienste || {}).video ? "D-ID" : "fehlt (D-ID-Schlüssel)"}</div>
+        <button class="small-btn" data-act="av-conn" style="margin-top:6px">Schlüssel eintragen</button></div>
+      <div class="am-card"><h4>Protokoll</h4>${(d.protokoll || []).map(l => `<div class="av-log"><small>${E(day(l.ts))}</small> ${E(l.text)}</div>`).join("") || '<span class="hint">Noch leer.</span>'}</div>`;
+  }
+
+  /* ---------- Personen + Zustimmung ---------- */
+  function personen(B, d) {
+    const ps = d.personen || [], ich = ps.some(p => p.rolle === "ich" && p.status === "aktiv");
+    if (S.neu) return consentView(B);
+    if (S.dlg) return askView(B, S.dlg);
+    if (S.inv) return invView(B, S.inv);
+    const V = S.v || {}, vs = V.vorschlaege || [], inv = (V.einladungen || []).filter(x => x.status === "offen" || Date.now() / 1000 - x.ts < 7 * 86400);
+    const STI = { offen: "wartet auf Antwort", angenommen: "hat zugestimmt", abgelehnt: "hat abgelehnt", abgelaufen: "abgelaufen", "zurückgezogen": "zurückgezogen" };
+    B.innerHTML = `<div class="av-intro">Hier kommen nur Personen hinein, die <b>selbst</b> vor Kamera und Mikrofon zustimmen. Jarvis prüft den gesprochenen Satz.</div>
+      <div class="dx-stack" style="margin:8px 0 12px">${ich ? "" : '<button class="small-btn on" data-act="av-new" data-rolle="ich">Meinen Avatar einrichten</button>'}
+        <button class="small-btn" data-act="av-new" data-rolle="person">Andere Person (stimmt selbst zu)</button></div>
+      <div class="av-ps">${ps.map(p => {
+        const ok = p.status === "aktiv", z = p.zustimmung || {};
+        return `<div class="am-card av-p${ok ? "" : " off"}"><div class="av-ph"><b>${E(p.name)}</b>${p.rolle === "ich" ? ' <span class="av-tag">du</span>' : ""}
+            <span class="av-tag ${ok ? "ok" : "bad"}">${ok ? "Zustimmung " + E(day(z.ts)) : "widerrufen " + E(day(p.widerrufen))}</span></div>
+          ${ok ? `<div class="av-fotos">${(p.fotos || []).map(f => `<span class="av-f"><img loading="lazy" src="/j/avatar/person/${E(p.id)}/${E(f)}" alt="Foto"><button class="av-fx" data-act="av-fdel" data-id="${E(p.id)}" data-f="${E(f)}" title="Foto löschen">×</button></span>`).join("")}
+              <label class="av-f av-add" title="Foto hinzufügen">+<input type="file" accept="image/*" capture="user" data-avfoto="${E(p.id)}" hidden></label></div>
+            <small>Gesagt: „${E(z.erkannt || "")}“ (${Math.round((z.aehnlichkeit || 0) * 100)} % gleich${z.geraet ? ", " + E(z.geraet) : ""})</small>
+            <div class="dx-stack" style="margin-top:6px">${p.aufnahme ? `<button class="small-btn" data-act="av-proof" data-id="${E(p.id)}">Zustimmung ansehen</button>` : ""}
+              <button class="small-btn" data-act="av-probe" data-id="${E(p.id)}">Stimmprobe aufnehmen (${p.stimme.proben || 0})</button>
+              <button class="small-btn${p.stimme.geklont ? "" : " on"}" data-act="av-clone" data-id="${E(p.id)}">${p.stimme.geklont ? "Stimme neu anlernen" : "Stimme anlernen"}</button>
+              <button class="small-btn" data-act="av-make" data-id="${E(p.id)}">Erstellen</button>
+              <button class="small-btn danger" data-act="av-revoke" data-id="${E(p.id)}">Zustimmung widerrufen</button></div>
+            <div id="av-proof-${E(p.id)}"></div>` : "<small>Fotos, Aufnahmen, Stimme und Ergebnisse sind gelöscht.</small>"}</div>`;
+      }).join("") || '<span class="hint">Noch niemand. Richte zuerst deinen eigenen Avatar ein.</span>'}</div>
+      ${vs.length ? `<div class="am-card" style="margin-top:12px"><h4>Vorschläge</h4><div class="av-intro">Diese Namen kennt Jarvis schon. Antippen, dann fragt Jarvis, wie die Person selbst zustimmt.</div>
+        <div class="av-chips">${vs.map(v => `<button class="av-chip" data-act="av-ask" data-n="${E(v.name)}">${E(v.name)}<small>${E(v.quellen.join(", "))}${v.einladung ? " · eingeladen" : ""}</small></button>`).join("")}</div></div>` : ""}
+      ${inv.length ? `<div class="am-card"><h4>Einladungen</h4>${inv.map(x => `<div class="av-inv"><b>${E(x.name)}</b> <span class="av-tag${x.status === "angenommen" ? " ok" : x.status === "abgelehnt" ? " bad" : ""}">${E(STI[x.status] || x.status)}</span> <small>${E(day(x.ts))}</small>
+          ${x.status === "offen" ? `<span class="dx-stack"><button class="small-btn" data-act="av-invshow" data-t="${E(x.tok)}">Link/QR zeigen</button><button class="small-btn" data-act="av-invx" data-t="${E(x.tok)}">Zurückziehen</button></span>` : ""}</div>`).join("")}</div>` : ""}`;
+  }
+  function askView(B, name) {
+    B.innerHTML = `<div class="am-card av-ask"><h4>Ist ${E(name)} einverstanden?</h4>
+      <p>Einverstanden sein muss <b>${E(name)}</b> selbst. Dein Klick allein reicht dafür nicht. ${E(name)} sieht vorher, was passiert, und kann jederzeit widerrufen.</p>
+      <p class="av-intro">Jarvis nutzt dafür nur die eigene Aufnahme von ${E(name)} (Video mit dem Satz, daraus Fotos und Stimme), keine Kamera-Bilder oder Stimmprofile, die Jarvis schon hat.</p>
+      <div class="av-opts"><button class="small-btn on" data-act="av-inv" data-n="${E(name)}">Link oder QR-Code an ${E(name)} schicken<small>${E(name)} stimmt am eigenen Handy zu oder lehnt ab</small></button>
+        <button class="small-btn" data-act="av-here" data-n="${E(name)}">${E(name)} ist hier<small>${E(name)} spricht den Satz jetzt selbst vor dieser Kamera</small></button>
+        <button class="small-btn" data-act="av-askx">Abbrechen</button></div></div>`;
+  }
+  function invView(B, x) {
+    B.innerHTML = `<div class="am-card av-ask"><h4>Einladung für ${E(x.name)}</h4>
+      <p>Schick ${E(x.name)} diesen Link oder lass den QR-Code scannen. ${E(x.name)} stimmt dort selbst zu oder lehnt ab. Du bekommst eine Meldung. Gilt 7 Tage.</p>
+      ${x.qr ? `<img class="av-qr" src="${E(x.qr)}" alt="QR-Code">` : ""}
+      <input id="av-link" readonly value="${E(x.url || "")}">
+      <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="av-copy">Kopieren</button>${navigator.share ? '<button class="small-btn" data-act="av-share">Teilen</button>' : ""}<button class="small-btn" data-act="av-invdone">Fertig</button></div></div>`;
+  }
+  function consentView(B) {
+    const n = S.neu, ich = n.rolle === "ich";
+    const satz = `Ich, ${n.name || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. Ich kann das jederzeit widerrufen.`;
+    B.innerHTML = `<div class="am-card"><h4>${ich ? "Meinen Avatar einrichten" : "Neue Person: Zustimmung aufnehmen"}</h4>
+        ${ich ? "" : '<div class="av-intro">Die Person selbst sitzt vor der Kamera und spricht den Satz. Ohne ihre eigene Aufnahme geht es nicht.</div>'}
+        <label class="av-lbl">Name${ich ? " (dein Name)" : " der Person"}</label><input id="av-name" value="${E(n.name)}" placeholder="Vorname Nachname" autocomplete="off">
+        <div class="av-satz" id="av-satz">„${E(satz)}“</div>
+        <div class="av-cam"><video id="av-video" playsinline muted></video><div class="av-recdot" id="av-recdot" hidden>● Aufnahme <span id="av-rect">0</span> s</div></div>
+        <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="av-rec">${S.rec ? "Stopp und prüfen" : "Kamera an und Aufnahme starten"}</button>
+          <button class="small-btn" data-act="av-cancel">Abbrechen</button><span class="hint" id="av-recst"></span></div>
+        <small class="hint">Jarvis macht während der Aufnahme 3 Fotos. Gespeichert werden Aufnahme, Fotos und das Erkannte als Nachweis.</small></div>`;
+    $("#av-name").addEventListener("input", e => { S.neu.name = e.target.value; $("#av-satz").textContent = `„Ich, ${e.target.value.trim() || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. Ich kann das jederzeit widerrufen.“`; });
+    if (S.rec && S.rec.stream) { const v = $("#av-video"); v.srcObject = S.rec.stream; v.play().catch(() => {}); $("#av-recdot").hidden = false; }
+  }
+  const snap = v => new Promise(r => { try { const c = document.createElement("canvas"); c.width = v.videoWidth || 640; c.height = v.videoHeight || 480; c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => r(b), "image/jpeg", .9); } catch { r(null); } });
+  async function startRec(kind, pid) {
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia(kind === "probe" ? { audio: true } : { audio: true, video: { facingMode: "user", width: { ideal: 1280 } } }); }
+    catch (e) { toast("Kein Zugriff auf " + (kind === "probe" ? "das Mikrofon" : "Kamera/Mikrofon") + ": " + e.message, "err"); return; }
+    const mime = ["video/webm;codecs=vp8,opus", "video/webm", "audio/webm;codecs=opus", "audio/webm", "video/mp4", "audio/mp4"].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m) && (kind !== "probe" || m.startsWith("audio"))) || "";
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+    const R = S.rec = { kind, pid, stream, mr, chunks: [], fotos: [], t0: Date.now(), tick: 0 };
+    mr.ondataavailable = e => { if (e.data && e.data.size) R.chunks.push(e.data); };
+    mr.start(500);
+    if (kind === "consent") {
+      show(); const v = $("#av-video");
+      for (const ms of [1500, 4500, 8000]) setTimeout(async () => { if (S.rec === R) { const b = await snap(v); if (b) R.fotos.push(b); } }, ms);
+    }
+    S.rec.tick = setInterval(() => { if (!S.rec) return; const s = Math.round((Date.now() - S.rec.t0) / 1000); const el = $("#av-rect") || $("#av-probe-t"); if (el) el.textContent = s; if (s >= (kind === "probe" ? 90 : 40)) finishRec(); }, 500);
+  }
+  function stopRec(drop) {
+    const r = S.rec; if (!r) return null;
+    clearInterval(r.tick); S.rec = null;
+    return new Promise(res => { r.mr.onstop = () => { r.stream.getTracks().forEach(t => t.stop()); res(drop ? null : r); }; try { r.mr.stop(); } catch { r.stream.getTracks().forEach(t => t.stop()); res(drop ? null : r); } });
+  }
+  async function finishRec() {
+    const kind = (S.rec || {}).kind, v = $("#av-video");
+    if (kind === "consent" && v && S.rec.fotos.length < 3) { const b = await snap(v); if (b && S.rec) S.rec.fotos.push(b); }
+    const r = await stopRec(false); if (!r) return;
+    const blob = new Blob(r.chunks, { type: r.mr.mimeType || "video/webm" });
+    if (kind === "consent") {
+      const st = $("#av-recst"); if (st) st.textContent = "Prüfe den Satz …";
+      const fd = new FormData(); fd.append("name", (S.neu || {}).name || ""); fd.append("rolle", (S.neu || {}).rolle || "person"); fd.append("aufnahme", blob, "zustimmung.webm");
+      r.fotos.forEach((f, i) => fd.append("foto", f, `foto-${i + 1}.jpg`));
+      const j = await form("/j/avatar/zustimmung", fd);
+      if (res(j)) { S.neu = null; await load(); show("personen"); }
+      else { const s2 = $("#av-recst"); if (s2) s2.textContent = ""; show(); }
+    } else {
+      const fd = new FormData(); fd.append("person", r.pid); fd.append("aufnahme", blob, "probe.webm");
+      res(await form("/j/avatar/probe", fd)); S.d = await get(); show();
+    }
+  }
+  const PROBE = "Es war einmal ein kleiner Leuchtturm an einer stürmischen Küste. Jeden Abend schaltete der Wärter das Licht ein, und die Schiffe fanden sicher in den Hafen. "
+    + "Heute ist das Wetter freundlich, die Sonne scheint, und ich erzähle in Ruhe, was ich am Wochenende vorhabe: Zuerst gehe ich spazieren, dann koche ich etwas Leckeres, und am Abend lese ich ein gutes Buch.";
+
+  /* ---------- Erstellen ---------- */
+  function erstellen(B, d) {
+    const ps = active(), dn = d.dienste || {};
+    if (!ps.length) { B.innerHTML = '<div class="hint">Noch niemand mit Zustimmung. Zuerst unter „Personen“ deinen Avatar einrichten.</div>'; return; }
+    if (!ps.some(p => p.id === S.sel)) S.sel = (ps.find(p => p.rolle === "ich") || ps[0]).id;
+    const p = pOf(S.sel), bilder = (d.ergebnisse || []).filter(r => r.art === "bild" && r.status === "fertig" && r.person === S.sel);
+    const need = { bild: dn.bild ? "" : "Für Bilder fehlt ein Gemini- oder OpenAI-Schlüssel.", stimme: !dn.stimme ? "Für die Stimme fehlt der ElevenLabs-Schlüssel." : !p.stimme.geklont ? "Die Stimme ist noch nicht angelernt (unter „Personen“)." : "", video: dn.video ? "" : "Für Videos fehlt der D-ID-Schlüssel." }[S.art];
+    B.innerHTML = `<div class="am-card"><label class="av-lbl">Person</label><select id="av-sel">${ps.map(x => `<option value="${E(x.id)}"${x.id === S.sel ? " selected" : ""}>${E(x.name)}${x.rolle === "ich" ? " (du)" : ""}</option>`).join("")}</select>
+        <div class="dx-stack" style="margin:10px 0">${Object.entries(ART).map(([k, n]) => `<button class="small-btn${k === S.art ? " on" : ""}" data-act="av-art" data-a="${k}">${n}</button>`).join("")}</div>
+        <label class="av-lbl">${S.art === "bild" ? "Was soll auf dem Bild zu sehen sein?" : "Was soll gesagt werden?"}</label>
+        <textarea id="av-text" rows="3" placeholder="${S.art === "bild" ? "als Astronaut auf dem Mond, Comic-Stil" : "Hallo zusammen, schöne Grüße von Jarvis!"}"></textarea>
+        ${S.art === "video" ? `<label class="av-lbl">Bild für das Video</label><select id="av-vbild"><option value="">Foto aus der Zustimmung</option>${bilder.map(b => `<option value="${E(b.id)}">Avatar-Bild: ${E(b.text.slice(0, 50))}</option>`).join("")}</select>` : ""}
+        ${need ? `<div class="hint" style="margin-top:6px">${E(need)}</div>` : ""}
+        <div class="dx-stack" style="margin-top:10px"><button class="small-btn on" data-act="av-go"${S.busy || need ? " disabled" : ""}>${S.busy ? "Erstelle …" : "Erstellen"}</button></div>
+        <small class="hint">Ergebnisse tragen sichtbar „KI-erzeugt“ (Ton: Hinweis am Anfang) und den Vermerk in den Metadaten. Per Sprache: „Mach ein Avatar-Bild von mir als …“, „Sag mit meiner Stimme: …“, „Mach ein Video von mir, wie ich sage: …“.</small></div>`;
+  }
+
+  /* ---------- Ergebnisse ---------- */
+  function ergebnisse(B, d) {
+    const rs = d.ergebnisse || [];
+    B.innerHTML = rs.length ? `<div class="av-grid">${rs.map(r => `<div class="am-card av-r${r.id === S.hl ? " hl" : ""}" id="av-r-${E(r.id)}">
+        <div class="av-media">${r.status === "läuft" ? '<div class="hint">Wird erstellt …</div>' : r.status === "fehler" ? `<div class="hint">Fehler: ${E(r.fehler || "")}</div>`
+          : r.art === "bild" ? `<img loading="lazy" src="${file(r)}" alt="KI-Bild">` : r.art === "stimme" ? `<audio controls preload="none" src="${file(r)}"></audio>` : `<video controls playsinline preload="metadata" src="${file(r)}"></video>`}
+          ${r.markiert ? '<span class="av-ki">KI-erzeugt</span>' : ""}</div>
+        <div><b>${E(ART[r.art] || r.art)}</b> · ${E(r.person_name)} <small>${E(day(r.ts))}${r.dienst ? " · " + E(r.dienst) : ""}${r.stimme ? " · " + E(r.stimme) : ""}</small></div>
+        <small class="av-txt">${E(r.text)}</small>
+        <div class="dx-stack" style="margin-top:6px">${r.status === "fertig" ? `<a class="small-btn" href="${file(r, 1)}" download>Herunterladen</a>` : ""}<button class="small-btn" data-act="av-del" data-id="${E(r.id)}">Löschen</button></div></div>`).join("")}</div>`
+      : '<div class="hint">Noch keine Ergebnisse.</div>';
+    if (S.hl) { const el = $("#av-r-" + CSS.escape(S.hl)); if (el) { el.scrollIntoView({ block: "center" }); const a = el.querySelector("audio"); if (a && S.play) a.play().catch(() => {}); } S.play = false; }
+  }
+
+  async function act(a, b) {
+    if (a === "av-close") return open(false);
+    if (a === "av-reload") { await load(); return show(); }
+    if (a === "av-tab") { if (S.rec) await stopRec(true); S.neu = null; S.dlg = null; S.inv = null; return show(b.dataset.tab); }
+    if (a === "av-ask") { S.dlg = b.dataset.n; return show("personen"); }
+    if (a === "av-askx" || a === "av-invdone") { S.dlg = null; S.inv = null; await load(); return show(); }
+    if (a === "av-here") { S.dlg = null; S.neu = { name: b.dataset.n, rolle: "person" }; return show(); }
+    if (a === "av-inv") { b.disabled = true; const j = await (await jpost("/j/avatar/einladen", { name: b.dataset.n })).json().catch(e => ({ fehler: e.message })); b.disabled = false;
+      if (res(j, " ")) { S.dlg = null; S.inv = j.einladung; await load(); } return show(); }
+    if (a === "av-invshow") { S.inv = ((S.v || {}).einladungen || []).find(x => x.tok === b.dataset.t) || null; return show(); }
+    if (a === "av-invx") { res(await (await jpost("/j/avatar/einladen", { zurueck: b.dataset.t })).json()); await load(); return show(); }
+    if (a === "av-copy") { try { await navigator.clipboard.writeText($("#av-link").value); toast("Link kopiert.", "ok"); } catch { $("#av-link").select(); toast("Bitte den Link markieren und kopieren.", "err"); } return; }
+    if (a === "av-share") { try { await navigator.share({ title: "Einladung KI-Avatar", text: `Hallo ${S.inv.name}, darf Jarvis dein Gesicht und deine Stimme für KI-Avatare nutzen? Du entscheidest selbst:`, url: S.inv.url }); } catch {} return; }
+    if (a === "av-conn") { open(false); return typeof ZOOM !== "undefined" && ZOOM.goSet ? ZOOM.goSet("conn", "Avatar") : openDrawer(true); }
+    if (a === "av-new") { S.neu = { name: "", rolle: b.dataset.rolle === "ich" ? "ich" : "person" }; return show("personen"); }
+    if (a === "av-cancel") { await stopRec(true); S.neu = null; return show(); }
+    if (a === "av-rec") {
+      if (S.rec) return finishRec();
+      if (!((S.neu || {}).name || "").trim()) return toast("Bitte zuerst den Namen eintragen.", "err");
+      return startRec("consent");
+    }
+    if (a === "av-probe") {
+      if (S.rec && S.rec.kind === "probe") return finishRec();
+      const box = $("#av-proof-" + CSS.escape(b.dataset.id));
+      box.innerHTML = `<div class="av-satz">Bitte ruhig und natürlich vorlesen (Aufnahme läuft <span id="av-probe-t">0</span> s, 30 bis 90 s sind ideal):<br>„${E(PROBE)}“</div><button class="small-btn on" data-act="av-probe" data-id="${E(b.dataset.id)}">Stopp und speichern</button>`;
+      return startRec("probe", b.dataset.id);
+    }
+    if (a === "av-proof") { const box = $("#av-proof-" + CSS.escape(b.dataset.id)); box.innerHTML = box.innerHTML ? "" : `<video controls playsinline src="/j/avatar/person/${E(b.dataset.id)}/zustimmung.webm" style="max-width:100%;margin-top:8px;border-radius:10px"></video>`; return; }
+    if (a === "av-clone") { b.disabled = true; b.textContent = "Lerne an …"; res(await post({ aktion: "anlernen", person: b.dataset.id })); S.d = await get(); return show(); }
+    if (a === "av-revoke") {
+      const p = pOf(b.dataset.id) || {};
+      if (!(await jConfirm(`Zustimmung von ${p.name} widerrufen? Fotos, Aufnahmen, die angelernte Stimme und alle Ergebnisse mit ${p.name} werden gelöscht.`, { title: "Avatar-Modus", ok: "Widerrufen" }))) return;
+      res(await post({ aktion: "widerrufen", person: b.dataset.id })); await load(); return show();
+    }
+    if (a === "av-fdel") { res(await post({ aktion: "foto_loeschen", person: b.dataset.id, foto: b.dataset.f })); S.d = await get(); return show(); }
+    if (a === "av-make") { S.sel = b.dataset.id; return show("erstellen"); }
+    if (a === "av-art") { S.art = b.dataset.a; return show(); }
+    if (a === "av-go") {
+      const text = ($("#av-text").value || "").trim(); if (!text) return toast("Bitte etwas eintragen.", "err");
+      S.busy = true; show(); $("#av-text") && ($("#av-text").value = text);
+      const j = await post({ aktion: S.art, person: S.sel, text, bild: S.art === "video" ? (($("#av-vbild") || {}).value || "") : "" });
+      S.busy = false;
+      if (res(j)) { S.d = await get(); S.hl = (j.ergebnis || {}).id || ""; S.play = S.art === "stimme"; show("ergebnisse"); watch(); } else show();
+      return;
+    }
+    if (a === "av-del") { if (!(await jConfirm("Ergebnis löschen?", { title: "Avatar-Modus", ok: "Löschen" }))) return; res(await post({ aktion: "loeschen", id: b.dataset.id })); S.d = await get(); return show(); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='av-']"); if (b && b.closest("#av-dlg, #av-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-act="av-open-win"], [data-mact="avatar"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", async e => {
+    const i = e.target.closest("[data-avfoto]"); if (i && i.files && i.files[0]) { const fd = new FormData(); fd.append("person", i.dataset.avfoto); fd.append("foto", i.files[0]); res(await form("/j/avatar/foto", fd)); S.d = await get(); return show(); }
+    if (e.target.id === "av-sel") { S.sel = e.target.value; show(); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#av-dlg") && !$("#av-dlg").hidden && !S.rec && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  return { open, voice(c) { open(true, c || {}); } };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "avatar", n: "Avatar-Modus", i: "i-avatar", g: "tools", m: "avatar" });
+{ const st = document.createElement("style"); st.textContent = `
+  #av-dlg { width: min(1100px, 98vw); }
+  #av-dlg .dlg-body { overflow-x: hidden; }
+  #av-dlg .av-intro { color: var(--muted); font-size: 13px; line-height: 1.5; }
+  #av-dlg .av-ps { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+  #av-dlg .av-p.off { opacity: .6; }
+  #av-dlg .av-ph { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+  #av-dlg .av-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  #av-dlg .av-tag.ok { color: var(--ok, #3fb950); border-color: currentColor; } #av-dlg .av-tag.bad { color: var(--err, #f85149); border-color: currentColor; }
+  #av-dlg .av-fotos { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 6px; }
+  #av-dlg .av-f { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); display: grid; place-items: center; }
+  #av-dlg .av-f img { width: 100%; height: 100%; object-fit: cover; }
+  #av-dlg .av-add { cursor: pointer; font-size: 26px; color: var(--accent); }
+  #av-dlg .av-fx { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; cursor: pointer; line-height: 18px; padding: 0; }
+  #av-dlg .av-lbl { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+  #av-dlg input, #av-dlg textarea, #av-dlg select { width: 100%; box-sizing: border-box; }
+  #av-dlg .av-satz { margin: 10px 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(var(--acc-rgb), .06); border-radius: 6px; font-size: 15px; line-height: 1.5; }
+  #av-dlg .av-cam { position: relative; max-width: 480px; aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden; }
+  #av-dlg .av-cam video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #av-dlg .av-recdot { position: absolute; top: 8px; left: 10px; color: #ff5a5a; font-weight: 600; font-size: 13px; text-shadow: 0 1px 2px #000; }
+  #av-dlg .av-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  #av-dlg .av-r { padding: 8px; } #av-dlg .av-r a.small-btn { text-decoration: none; }
+  #av-dlg .av-r.hl { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #av-dlg .av-media { position: relative; margin-bottom: 6px; border-radius: 10px; overflow: hidden; }
+  #av-dlg .av-media img, #av-dlg .av-media video { display: block; width: 100%; } #av-dlg .av-media audio { width: 100%; margin-top: 22px; }
+  #av-dlg .av-ki { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.72); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+  #av-dlg .av-txt { display: block; color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
+  #av-dlg .av-ul { margin: 0; padding-left: 20px; line-height: 1.5; }
+  #av-dlg .av-log { font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--line); } #av-dlg .av-log small { color: var(--muted); }
+  #av-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); }
+  #av-dlg .small-btn.danger { color: var(--err, #f85149); }
+  #av-dlg .av-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  #av-dlg .av-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  #av-dlg .av-chip:hover { border-color: var(--accent); } #av-dlg .av-chip small { color: var(--muted); font-size: 11px; }
+  #av-dlg .av-inv { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  #av-dlg .av-ask { max-width: 620px; } #av-dlg .av-ask p { line-height: 1.5; }
+  #av-dlg .av-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  #av-dlg .av-opts .small-btn { display: flex; flex-direction: column; align-items: flex-start; padding: 10px 14px; text-align: left; } #av-dlg .av-opts small { color: var(--muted); font-size: 11.5px; }
+  #av-dlg .av-qr { display: block; width: 220px; max-width: 70vw; background: #fff; border-radius: 10px; margin: 8px 0; }
+  @media (max-width: 720px) { #av-dlg .av-ps, #av-dlg .av-grid { grid-template-columns: 1fr; } }`; document.head.append(st); }
+
 /* ================= Fernsteuerung (wie TeamViewer): jedes Gerät im Jarvis-Netz steuert jedes andere ================= */
 const FERN = (() => {
   const S = { d: null, cur: null, sid: "", src: null, seq: 0, live: false, ac: null, url: "", fw: 0, fh: 0, mons: [], mon: 0, q: "normal",
@@ -19058,6 +19473,196 @@ const FERN = (() => {
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "fern", n: "Fernsteuerung", i: "i-screen", g: "tools", m: "fern" });
 try { renderSheet(); } catch {}
 </script>
+<script>
+/* ================= Jarvis-Knoten: Raspberry Pi & Co. ohne Bildschirm verwalten (Zustand, USB, WLAN, Bluetooth, GPIO, Befehl) ================= */
+const KNOT = (() => {
+  const S = { d: null, sel: "", tab: "info", out: {}, busy: false, edit: "", setup: null };
+  const E = s => escapeHtml(String(s ?? ""));
+  const ago = t => { if (!t) return "nie"; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
+  const post = async b => { try { return await (await jpost("/j/knoten", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const TABS = [["info", "Zustand"], ["usb", "USB"], ["wlan", "WLAN"], ["bluetooth", "Bluetooth"], ["gpio", "GPIO"], ["befehl", "Befehl"]];
+
+  function ensure() {
+    if ($("#knot-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "knot-bg"; bg.hidden = true; bg.dataset.act = "knot-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "knot-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Jarvis-Knoten");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-plug"/></svg>Jarvis-Knoten</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="knot-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="knot-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body" id="knot-body"></div>`;
+    document.body.append(bg, d);
+  }
+  async function load() {
+    try { S.d = await (await fetch("/j/knoten", { cache: "no-store" })).json(); } catch { S.d = { knoten: [], fehler: "Server nicht erreichbar." }; }
+    if (!S.sel || !(S.d.knoten || []).some(k => k.id === S.sel)) { const on = (S.d.knoten || []).find(k => k.online); S.sel = on ? on.id : ""; }
+    render();
+    if (S.sel && !S.out[S.sel + ":" + S.tab]) run(S.tab);
+  }
+  const kv = (k, v) => v === undefined || v === null || v === "" ? "" : `<div class="kn-kv"><span>${E(k)}</span><b>${E(v)}</b></div>`;
+  function panel() {
+    const r = S.out[S.sel + ":" + S.tab];
+    if (S.busy) return '<p class="hint">Frage den Knoten…</p>';
+    if (S.tab === "gpio") return `<div class="wn-row"><input type="number" id="kn-pin" min="0" max="27" placeholder="BCM-Pin, z. B. 17" value="${E(S.pin ?? "")}">
+        <button class="small-btn" data-act="knot-gpio" data-w="">Lesen</button><button class="small-btn go" data-act="knot-gpio" data-w="1">An</button><button class="small-btn" data-act="knot-gpio" data-w="0">Aus</button></div>
+        ${r && r.daten ? `<p>GPIO ${E(r.daten.pin)}: <b>${E(r.daten.zustand)}</b></p>` : ""}${r && r.fehler ? `<p class="bad">${E(r.fehler)}</p>` : ""}
+        <p class="hint">Oder per Sprache: „Schalte GPIO 17 am Pi an“.</p>`;
+    if (S.tab === "befehl") return `<div class="wn-row"><input type="text" id="kn-cmd" placeholder="z. B. df -h  ·  ls /media  ·  sudo apt upgrade -y" value="${E(S.cmd || "")}" autocapitalize="off" spellcheck="false">
+        <button class="small-btn go" data-act="knot-cmd">Ausführen</button></div>
+        ${r && r.daten ? `<pre class="kn-pre">${E(`Code ${r.daten.code}\n` + (r.daten.ausgabe || "(keine Ausgabe)"))}</pre>` : ""}${r && r.fehler ? `<p class="bad">${E(r.fehler)}</p>` : ""}`;
+    if (!r) return '<p class="hint">…</p>';
+    if (r.fehler) return `<p class="bad">${E(r.fehler)}</p>`;
+    const x = r.daten || {};
+    if (S.tab === "info") return `<div class="kn-grid">${kv("Modell", x.modell)}${kv("System", x.system)}${kv("Temperatur", x.temperatur_c != null ? x.temperatur_c + " °C" : "")}
+        ${kv("CPU", x.cpu_prozent + " %")}${kv("RAM", x.ram_mb ? `${x.ram_mb[0]} / ${x.ram_mb[1]} MB` : "")}${kv("Speicher", x.speicher_gb ? `${x.speicher_gb[0]} / ${x.speicher_gb[1]} GB` : "")}
+        ${kv("Läuft seit", x.laufzeit_h + " Std.")}${kv("IP", Object.entries(x.ips || {}).map(([n, i]) => `${i} (${n})`).join(", "))}
+        ${kv("WLAN", x.wlan && x.wlan.ssid ? `${x.wlan.ssid} · ${x.wlan.signal} %` : "kein WLAN")}${kv("Strom", x.strom)}${kv("Jarvis-Stand", x.jarvis)}</div>
+        <div class="wn-row kn-pw"><button class="small-btn" data-act="knot-power" data-u="neustart">Neu starten</button><button class="small-btn" data-act="knot-power" data-u="herunterfahren">Herunterfahren</button></div>`;
+    if (S.tab === "usb") {
+      const li = a => a.length ? `<ul class="kn-ul">${a.join("")}</ul>` : '<p class="hint">nichts</p>';
+      return `<h4>USB-Geräte</h4>${li((x.usb || []).map(u => `<li><b>${E([u.hersteller, u.name].filter(Boolean).join(" ") || "Gerät")}</b> <small>${E(u.id)}</small></li>`))}
+        <h4>Serielle Anschlüsse (ESP, Arduino …)</h4>${li((x.seriell || []).map(p => `<li><b>${E(p.port)}</b> <small>${E(p.chip || p.beschreibung || "")}</small></li>`))}
+        <h4>USB-Speicher</h4>${li((x.speicher || []).map(s => `<li><b>${E(s.geraet)}</b> ${E(s.groesse || "")} <small>${E(s.modell || "")}${(s.teile || []).map(t => " · " + (t.label || t.name) + (t.eingehaengt ? " → " + t.eingehaengt : "")).join("")}</small></li>`))}
+        ${(x.audio || []).length ? `<h4>Audio</h4>${li(x.audio.map(a => `<li>${E(a)}</li>`))}` : ""}${(x.kameras || []).length ? `<h4>Kameras</h4>${li(x.kameras.map(a => `<li>${E(a)}</li>`))}` : ""}
+        <p class="hint">ESP/ThinkKira am Knoten erscheinen auch im Fenster Geräte (USB-Anschluss „… (am ${E(nameOf(S.sel))})“).</p>`;
+    }
+    if (S.tab === "wlan") {
+      const cur = x.aktuell || {};
+      return `<p>${cur.ssid ? `Verbunden mit <b>${E(cur.ssid)}</b> (${E(cur.signal)} %)` : "Kein WLAN (LAN-Kabel?)"}</p>
+        ${x.meldung ? `<p class="ok">${E(x.meldung)}</p>` : ""}
+        <div class="wn-row"><button class="small-btn" data-act="knot-wlan" data-u="suchen">Netze suchen</button></div>
+        ${(x.netze || []).length ? `<ul class="kn-ul kn-pick">${x.netze.map(n => `<li><button class="small-btn" data-act="knot-ssid" data-s="${E(n.ssid)}">${E(n.ssid)}</button> <small>${E(n.signal)} % ${E(n.schutz || "offen")}</small></li>`).join("")}</ul>` : ""}
+        <div class="wn-row"><input type="text" id="kn-ssid" placeholder="WLAN-Name" value="${E(S.ssid || "")}"><input type="password" id="kn-wpw" placeholder="Passwort" autocomplete="off">
+          <button class="small-btn go" data-act="knot-wlan" data-u="verbinden">Verbinden</button></div>`;
+    }
+    if (S.tab === "bluetooth") return `${(x.geraete || []).length ? `<ul class="kn-ul">${x.geraete.map(g => `<li><b>${E(g.name)}</b> <small>${E(g.adresse)}${g.gekoppelt ? " · gekoppelt" : ""}</small></li>`).join("")}</ul>` : '<p class="hint">Nichts gefunden.</p>'}
+        <div class="wn-row"><button class="small-btn" data-act="knot-tab" data-t="bluetooth" data-f="1">Nochmal suchen</button></div>`;
+    return "";
+  }
+  const nameOf = id => ((S.d && S.d.knoten) || []).find(k => k.id === id)?.name || id;
+  function card(k) {
+    const sel = k.id === S.sel;
+    return `<div class="fn-card kn-card ${k.online ? "" : "off"} ${sel ? "sel" : ""}"><div class="fn-ic"><svg class="i"><use href="#i-plug"/></svg></div>
+      <div class="fn-tx"><b>${E(k.name)}</b><small>${k.online ? '<span class="ok">online</span>' : "offline · zuletzt " + ago(k.seen)}${k.ip ? " · " + E(k.ip) : ""}</small></div>
+      <div class="fn-btns">${k.online && !sel ? `<button class="small-btn go" data-act="knot-sel" data-id="${E(k.id)}">Öffnen</button>` : ""}
+        <button class="small-btn" data-act="knot-more" data-id="${E(k.id)}" title="Umbenennen, vergessen">⋯</button></div>
+      ${S.edit === k.id ? `<div class="fn-edit wn-row"><input type="text" id="kn-name" value="${E(k.name)}" maxlength="40"><button class="small-btn" data-act="knot-m" data-a="name">Umbenennen</button>
+        <button class="small-btn" data-act="knot-m" data-a="vergessen">Vergessen</button></div>` : ""}
+      ${sel && k.online ? `<div class="kn-tabs">${TABS.map(([t, n]) => `<button class="small-btn ${t === S.tab ? "on" : ""}" data-act="knot-tab" data-t="${t}">${n}</button>`).join("")}</div>
+        <div class="kn-out" id="kn-out">${panel()}</div>` : ""}</div>`;
+  }
+  function render() {
+    const B = $("#knot-body"); if (!B) return;
+    const l = (S.d && S.d.knoten) || [];
+    let h = S.d && S.d.fehler ? `<p class="hint">${E(S.d.fehler)}</p>` : "";
+    h += l.length ? `<div class="fn-list">${l.map(card).join("")}</div>` : `<div class="dv-empty"><b>Noch kein Knoten</b>Ein Raspberry Pi ohne Bildschirm wird zur festen Brücke von Jarvis: USB, WLAN, Bluetooth, GPIO und Heimnetz – immer an.</div>`;
+    const fp = S.setup && S.setup.fingerprint && !(S.setup.echte_namen || []).includes(location.hostname.toLowerCase()) ? S.setup.fingerprint : "";
+    const vals = `JARVIS_ADRESSE=${location.origin}\nJARVIS_PASSWORT=(dein Jarvis-Passwort)${fp ? "\nFINGERABDRUCK=" + fp : ""}`;
+    h += `<details class="fn-add" ${l.length ? "" : "open"}><summary>＋ Knoten hinzufügen</summary>
+      <div class="fn-how"><b>1. Image laden</b><a href="${E((S.d && S.d.image) || "")}" target="_blank" rel="noopener">jarvis-knoten-pi.img.xz herunterladen</a> (Raspberry Pi 3, 4, 5, Zero 2 W)</div>
+      <div class="fn-how"><b>2. Auf die SD-Karte</b>Raspberry Pi Imager → Gerät wählen → Betriebssystem: „Eigenes Image verwenden“ → die Datei → SD-Karte → Schreiben (Einstellungen anpassen: Nein).</div>
+      <div class="fn-how"><b>3. Einrichten</b>SD-Karte am PC öffnen (Laufwerk „bootfs“), <code>jarvis.txt</code> öffnen, WLAN eintragen und diese Werte:
+        <div class="wn-row"><pre class="kn-pre" id="kn-vals">${E(vals)}</pre><button class="small-btn" data-act="knot-copy" data-c="kn-vals">Kopieren</button></div>
+        Speichern, Karte in den Pi, Strom an. Nach 2–3 Minuten erscheint er hier.</div>
+      <div class="fn-how"><b>Ohne PC</b>jarvis.txt leer lassen: Der Pi macht nach ca. 2 Minuten das WLAN <b>Jarvis-Setup</b> auf (Passwort <code>jarvis-setup</code>). Am Handy verbinden und <code>http://10.42.0.1</code> öffnen.</div>
+      <div class="fn-how"><b>Anderes Gerät</b> (Orange Pi, Mini-PC mit Debian/Ubuntu/Armbian): im Terminal
+        <div class="wn-row"><code class="fn-cmd" id="kn-curl">curl -fsSL ${E((S.d && S.d.skript) || "")} | sudo bash</code><button class="small-btn" data-act="knot-copy" data-c="kn-curl">Kopieren</button></div>
+        danach <code>sudo jarvis-knoten-setup</code>.</div></details>`;
+    B.innerHTML = h;
+  }
+  async function run(tab, extra = {}) {
+    if (!S.sel) return;
+    S.tab = tab; S.busy = true; render();
+    const r = await post({ aktion: tab, id: S.sel, ...extra });
+    S.busy = false; S.out[S.sel + ":" + tab] = r; render();
+    return r;
+  }
+  async function act(a, b) {
+    if (a === "knot-close") return open(false);
+    if (a === "knot-reload") { S.out = {}; return load(); }
+    if (a === "knot-sel") { S.sel = b.dataset.id; S.tab = "info"; render(); return run("info"); }
+    if (a === "knot-tab") { const t = b.dataset.t; S.tab = t; if (t === "gpio" || t === "befehl") return render(); if (b.dataset.f || !S.out[S.sel + ":" + t]) return run(t); return render(); }
+    if (a === "knot-more") { S.edit = S.edit === b.dataset.id ? "" : b.dataset.id; return render(); }
+    if (a === "knot-m") {
+      const id = S.edit;
+      if (b.dataset.a === "name") await post({ aktion: "name", id, name: ($("#kn-name").value || "").trim() });
+      if (b.dataset.a === "vergessen") { if (!(await jConfirm(`${nameOf(id)} aus der Liste entfernen? Meldet er sich wieder, erscheint er neu.`))) return; await post({ aktion: "vergessen", id }); }
+      S.edit = ""; toast("Gespeichert", "ok"); return load();
+    }
+    if (a === "knot-gpio") { S.pin = $("#kn-pin").value; if (S.pin === "") return toast("Pin eingeben (BCM-Nummer)", "warn"); return run("gpio", { pin: +S.pin, wert: b.dataset.w }); }
+    if (a === "knot-cmd") { S.cmd = ($("#kn-cmd").value || "").trim(); if (!S.cmd) return; return run("befehl", { befehl: S.cmd }); }
+    if (a === "knot-ssid") { S.ssid = b.dataset.s; render(); const p = $("#kn-wpw"); if (p) p.focus(); return; }
+    if (a === "knot-wlan") {
+      if (b.dataset.u === "verbinden") {
+        S.ssid = ($("#kn-ssid").value || "").trim(); if (!S.ssid) return toast("WLAN-Name fehlt", "warn");
+        if (!(await jConfirm(`${nameOf(S.sel)} mit „${S.ssid}“ verbinden? Klappt es nicht, bleibt er im alten Netz.`, { ok: "Verbinden" }))) return;
+        const r = await run("wlan", { unter: "verbinden", ssid: S.ssid, passwort: $("#kn-wpw")?.value || "" });
+        return toast(r && r.fehler ? r.fehler : "WLAN geändert", r && r.fehler ? "err" : "ok");
+      }
+      return run("wlan", { unter: b.dataset.u });
+    }
+    if (a === "knot-power") {
+      const u = b.dataset.u;
+      if (!(await jConfirm(u === "neustart" ? `${nameOf(S.sel)} neu starten?` : `${nameOf(S.sel)} herunterfahren? Danach nur per Strom aus/an wieder starten.`, { ok: u === "neustart" ? "Neu starten" : "Herunterfahren", danger: u !== "neustart" }))) return;
+      const r = await post({ aktion: "strom", id: S.sel, unter: u });
+      return toast(r.fehler || (r.daten && r.daten.meldung) || "OK", r.fehler ? "err" : "ok");
+    }
+    if (a === "knot-copy") { const el = $("#" + b.dataset.c); try { await navigator.clipboard.writeText(el.textContent); toast("Kopiert", "ok"); } catch { toast("Bitte markieren und kopieren", "warn"); } }
+  }
+  async function open(on) {
+    ensure(); $("#knot-dlg").hidden = $("#knot-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false);
+    $("#knot-body").innerHTML = '<span class="hint">Lade…</span>';
+    if (!S.setup) { try { S.setup = await (await fetch("/j/fern/setup", { cache: "no-store" })).json(); } catch { S.setup = {}; } }
+    await load();
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='knot-']");
+    if (b && b.closest("#knot-dlg, #knot-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-mact="knoten"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && $("#knot-dlg") && !$("#knot-dlg").hidden) open(false);
+    if (e.key === "Enter" && e.target && e.target.id === "kn-cmd") { e.preventDefault(); act("knot-cmd", e.target); }
+  });
+  return { open };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "knoten", n: "Knoten", i: "i-plug", g: "tools", m: "knoten" });
+try { renderSheet(); } catch {}
+</script>
+<style>
+  /* ================= Jarvis-Knoten ================= */
+  #knot-dlg .fn-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
+  #knot-dlg .fn-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); }
+  #knot-dlg .fn-card.off { opacity: .6; }
+  #knot-dlg .fn-card.sel { border-color: var(--accent, #22d3ee); }
+  #knot-dlg .fn-ic svg { width: 26px; height: 26px; }
+  #knot-dlg .fn-tx { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  #knot-dlg .fn-tx b { overflow-wrap: anywhere; }
+  #knot-dlg .fn-btns { display: flex; gap: 6px; }
+  #knot-dlg .fn-edit { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  #knot-dlg .fn-edit input { flex: 1 1 140px; min-width: 0; }
+  #knot-dlg .kn-tabs { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  #knot-dlg .kn-tabs .on { background: var(--accent, #22d3ee); color: #001018; border-color: transparent; }
+  #knot-dlg .kn-out { flex: 1 1 100%; min-width: 0; }
+  #knot-dlg .kn-out h4 { margin: 10px 0 4px; font-size: 13px; opacity: .8; }
+  #knot-dlg .kn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }
+  #knot-dlg .kn-kv { display: flex; flex-direction: column; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,.04); min-width: 0; }
+  #knot-dlg .kn-kv span { font-size: 11.5px; opacity: .7; }
+  #knot-dlg .kn-kv b { overflow-wrap: anywhere; font-weight: 600; }
+  #knot-dlg .kn-ul { margin: 4px 0; padding-left: 18px; }
+  #knot-dlg .kn-ul li { margin: 3px 0; overflow-wrap: anywhere; }
+  #knot-dlg .kn-pick { list-style: none; padding-left: 0; }
+  #knot-dlg .kn-pre { flex: 1 1 200px; min-width: 0; margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; user-select: all; }
+  #knot-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  #knot-dlg .wn-row input { flex: 1 1 140px; min-width: 0; }
+  #knot-dlg .kn-pw { margin-top: 10px; }
+  #knot-dlg details { margin: 8px 0; }
+  #knot-dlg summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  #knot-dlg .fn-how { margin: 10px 0; line-height: 1.45; }
+  #knot-dlg .fn-how > b { display: block; }
+  #knot-dlg .fn-cmd { flex: 1 1 200px; min-width: 0; display: block; padding: 6px 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; overflow-wrap: anywhere; user-select: all; }
+</style>
 <style>
   /* ================= Fernsteuerung ================= */
   #fern-dlg .fn-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
@@ -19182,7 +19787,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"], ["sms", "#conn-dlg"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.designer = ["#ds", () => cls("ds-open")];
@@ -19956,7 +20561,6 @@ const SHARED = (() => {
       if (!changed) return;
       saveSettings();
       try { syncP1Settings(); } catch {} const c = $("#opt-city"); if (c) c.value = settings.city || "";
-      const om = $("#opt-model"); if (om && [...om.options].some(o => o.value === (settings.model || ""))) om.value = settings.model || "";
       try { if (wake) buildWakeMatcher(); } catch {}
       try { if (wx) loadWeather(); } catch {}
     } catch {}
@@ -22529,6 +23133,7 @@ const VIEWS = (() => {
     F("ruview", "WLAN-Sensor", "i-net", "#rv-dlg"),
     F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
     F("re", "RE-Labor", "i-re", "#re-dlg"),
+    F("avatar", "Avatar-Modus", "i-avatar", "#av-dlg"),
     F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
     F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
     F("diag", "Diagnose", "i-cpu", "#dg-dlg"),

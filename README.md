@@ -13,6 +13,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 | Server (AMP-Instanz) | Gehirn: OpenJarvis, lokales Sprachmodell (Ollama `qwen3.5:4b`), Gedächtnis, Stimme, HUD |
 | PC (Windows/Linux) | HUD mit Spracherkennung, Mikrofon, Lautsprecher, PC-Steuerung |
 | Handy / Uhr | Android-App mit Widgets und schwebendem Kreis, Wear-OS-App |
+| Raspberry Pi (Knoten) | ohne Bildschirm, immer an: Brücke für USB, WLAN, Bluetooth, GPIO und Heimnetz |
 
 ## Was Jarvis kann
 
@@ -24,7 +25,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 - **Simulationen:** bis zu 32 kleine, abgeschlossene KIs in eigenen Welten, jede mit eigenem Modell und eigenen Einstellungen beobachten (2D von oben/von der Seite oder 3D, Text, live oder im Zeitraffer in der Monitorwand), auf Wunsch mit Spielwerten (Hunger, Leben, Verteidigung) und gemeinsamer Welt, eigene Welten im Welt-Designer (selbst bauen oder von Jarvis bauen lassen), Befehle geben und messen, wann einer KI ohne Aufgabe langweilig wird.
 - **Reverse Engineering:** Programme und Apps (EXE, ELF, APK), ESP32-Firmware (Partitionen, NVS), Netzwerk-Mitschnitte (Feldkarte unbekannter Protokolle) und 3D-Modelle (Maße, Löcher, OpenSCAD-Nachbau) zerlegen, Disassembler und Verweise, Untersuchung nach fester Methode mit Belegen.
 - **Server:** das ganze AMP-Panel per Sprache, Instanzen ausbalancieren, Root-Server per SSH, Apps und Websites überwachen.
-- **Geräte:** PC-Steuerung, Fernsteuerung (wie TeamViewer), Gerätediagnose bis ins BIOS, simulierte Android-, Windows- und Linux-PCs.
+- **Geräte:** PC-Steuerung, Fernsteuerung (wie TeamViewer), Gerätediagnose bis ins BIOS, simulierte Android-, Windows- und Linux-PCs, [Jarvis-Knoten](docs/ANLEITUNG.md#jarvis-knoten-raspberry-pi-ohne-bildschirm) (Raspberry Pi ohne Bildschirm als Brücke für USB, WLAN, Bluetooth, GPIO).
 - **Kamera:** Objekte und Tätigkeiten erkennen, Handgesten, 3D-Scan und 3D-Designer mit vollem Slicer (Vorlagen, KI-Entwurf, Schichtvorschau, Farbwechsel, Druckfehler-Hilfe).
 - **Selbst bauen:** Jarvis baut sich neue Funktionen in der Werkstatt, teilt große Aufgaben in parallele Gedanken auf.
 - **Aussehen:** HUD-Designer mit eigenen Kacheln, Vorlagen und Farbthemen, auf allen Geräten gleich.
@@ -60,6 +61,7 @@ Alle Funktionen im Detail: [Funktionen im HUD](docs/ANLEITUNG.md#funktionen-im-h
    - **Handy:** [jarvis.apk herunterladen](https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk) und installieren.
    - **Windows-PC:** [jarvis-setup.exe herunterladen](https://github.com/Kirakodo/Jarvis_AMP/releases/download/pc-client/jarvis-setup.exe) und starten.
    - **Linux-PC:** `curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/client/install-jarvis.sh | bash`
+   - **Raspberry Pi (Knoten):** [jarvis-knoten-pi.img.xz herunterladen](https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz), mit dem Raspberry Pi Imager auf die SD-Karte, `jarvis.txt` ausfüllen ([Anleitung](docs/ANLEITUNG.md#jarvis-knoten-raspberry-pi-ohne-bildschirm)).
    - **Browser:** eine Adresse aus der Konsole öffnen, Zertifikat-Warnung einmal bestätigen, mit dem HUD-Passwort anmelden.
 
 Details: [Einrichtung](docs/ANLEITUNG.md#einrichtung), [echtes Zertifikat (optional)](docs/ANLEITUNG.md#optional-echtes-zertifikat),
