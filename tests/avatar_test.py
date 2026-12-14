@@ -72,6 +72,17 @@ async def main():
     s["ai_gemini_key"] = "test"
     h._secrets_save(s)
     rec = b"\x1aE\xdf\xa3" + b"\x00" * 5000
+
+    # Zustimmungssatz: tolerant gegen Hörfehler, aber nie ohne Name/„einverstanden“ und nie verneint
+    cc = h.av_check_consent
+    check(cc("Ich, Sven, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Abertare nutzt. "
+             "Ich kann das jederzeit wieder rufen.", "Sven")["ok"], "Hörfehler „wieder rufen“/„Abertare“ (alter Satz) gilt")
+    check(cc("Ich Swen bin ein verstanden dass Jarvis mein Gesicht und meine Stimme nutzt", "Sven")["ok"], "„ein verstanden“, „Swen“ gilt")
+    check(cc(h._av_satz("Anna Beispiel"), "Anna Beispiel")["ok"], "neuer kurzer Satz gilt")
+    check(not cc("Ich Sven bin nicht einverstanden dass Jarvis mein Gesicht und meine Stimme nutzt", "Sven")["ok"], "„nicht einverstanden“ abgelehnt")
+    check(not cc(h._av_satz("Anna"), "Sven")["ok"], "falscher Name abgelehnt")
+    check(not cc("Ich bin einverstanden", "Sven")["ok"], "nur „einverstanden“ reicht nicht")
+    check(not cc("", "Sven")["ok"], "nichts gesagt abgelehnt")
     dev = "testgeraet"
 
     # Kamera-gelernte Gesichter dürfen nichts freischalten
@@ -91,7 +102,7 @@ async def main():
     # Falscher Satz wird abgelehnt
     SAID["text"] = "Hallo Jarvis, mach mal ein Bild von mir"
     r = await h.av_consent("Sven", "ich", rec, [jpg()], dev)
-    check(not r["ok"] and "passt nicht" in r["fehler"], f"falscher Satz abgelehnt: {r.get('fehler')}")
+    check(not r["ok"] and "nicht gehört" in r["fehler"], f"falscher Satz abgelehnt: {r.get('fehler')}")
     # Ohne Foto / ohne Aufnahme
     SAID["text"] = h._av_satz("Sven")
     for args, name in (((rec, []), "ohne Foto"), ((b"", [jpg()]), "ohne Aufnahme")):

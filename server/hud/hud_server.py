@@ -55589,10 +55589,71 @@ _AV_REGELN = ("Avatar-Modus nur mit Zustimmung: Jarvis macht KI-Bilder, KI-Stimm
               "vor Kamera und Mikrofon zugestimmt haben (Sven selbst eingeschlossen). Kamera-gelernte Gesichter werden nie genutzt. "
               "Alles ist sichtbar und in den Metadaten als KI-erzeugt markiert. Widerruf löscht alles von der Person.")
 
+# Natürlichkeit (Mimik, Blinzeln/Lippen im Video, Atempausen in der Stimme, Licht im Bild). Gilt nur für die Wirkung.
+# Die KI-Markierung (Schriftzug, Metadaten, gesprochener Hinweis) bleibt davon unberührt und ist nie abschaltbar.
+_AV_NAT_KEY = "avatar_natur"
+_AV_MIMIK = {"ruhig": "Ruhig", "natuerlich": "Natürlich", "lebhaft": "Lebhaft"}
+_AV_NAT_STD = {"mimik": "natuerlich", "pausen": True, "licht": True}
+
+
+def av_natur() -> dict:
+    v = _kv_get(_AV_NAT_KEY, {}) or {}
+    v = v if isinstance(v, dict) else {}
+    out = dict(_AV_NAT_STD)
+    if v.get("mimik") in _AV_MIMIK:
+        out["mimik"] = v["mimik"]
+    for k in ("pausen", "licht"):
+        if isinstance(v.get(k), bool):
+            out[k] = v[k]
+    return out
+
+
+def av_natur_set(**kw) -> dict:
+    n = av_natur()
+    if kw.get("mimik") is not None:
+        m = _av_norm(kw["mimik"]).replace("ü", "ue")
+        m = {"natürlich": "natuerlich", "normal": "natuerlich", "lebendig": "lebhaft", "lebhafter": "lebhaft", "ruhiger": "ruhig"}.get(m, m)
+        if m not in _AV_MIMIK:
+            raise RuntimeError("Mimik geht als ruhig, natürlich oder lebhaft.")
+        n["mimik"] = m
+    for k in ("pausen", "licht"):
+        if kw.get(k) is not None:
+            n[k] = bool(kw[k])
+    _kv_set(_AV_NAT_KEY, n)
+    return n
+
+
+def av_voice_settings(mimik: str) -> dict:
+    """ElevenLabs: weniger Stabilität = mehr Ausdruck und Tonhöhen-Bewegung (nicht monoton)."""
+    st, sty = {"ruhig": (0.6, 0.1), "lebhaft": (0.32, 0.45)}.get(mimik, (0.45, 0.25))
+    return {"stability": st, "similarity_boost": 0.8, "style": sty, "use_speaker_boost": True}
+
+
+def av_speech_text(text: str, pausen: bool = True) -> str:
+    """Text für ElevenLabs: KI-Hinweis IMMER vorne, dann natürliche Atempausen (Pause-Marken nach Sätzen/Gedankenstrichen)."""
+    t = " ".join(str(text or "").replace("<", " ").replace(">", " ").split())
+    if pausen:
+        n = [0]
+
+        def brk(m):
+            n[0] += 1
+            if n[0] > 14:  # zu viele Pause-Marken machen die Stimme unruhig
+                return m.group(0)
+            return m.group(1) + (' <break time="0.45s" /> ' if m.group(1) in ".!?…" else ' <break time="0.3s" /> ')
+        t = _re.sub(r"([.!?…;:–])\s+(?=\S)", brk, t)
+    return f'{_AV_SAY_HINT} <break time="0.4s" /> {t}' if pausen else f"{_AV_SAY_HINT} {t}"
+
+
+def av_did_config(mimik: str) -> dict:
+    """D-ID: Treiber wählt D-ID selbst (natürliches Blinzeln/Kopfbewegung), Ton-Polster damit der Mund bei Stille zu ist."""
+    ex, it = {"ruhig": ("neutral", 1.0), "lebhaft": ("happy", 0.7)}.get(mimik, ("happy", 0.35))
+    return {"stitch": True, "fluent": True, "pad_audio": 0.4,
+            "driver_expressions": {"expressions": [{"start_frame": 0, "expression": ex, "intensity": it}], "transition_frames": 20}}
+
 
 def _av_satz(name: str) -> str:
-    return (f"Ich, {name}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. "
-            "Ich kann das jederzeit widerrufen.")
+    # Kurz und mit Alltagswörtern, damit die Spracherkennung ihn sicher versteht (Widerruf steht daneben im Fenster)
+    return f"Ich, {name}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme nutzt."
 
 
 def _av_norm(t: str) -> str:
@@ -55600,22 +55661,43 @@ def _av_norm(t: str) -> str:
     return " ".join(_re.sub(r"[^\wäöü ]+", " ", t).split())
 
 
-def _av_word_in(word: str, words: list) -> bool:
-    w = _av_norm(word)
-    return any(_difflib.SequenceMatcher(None, w, x).ratio() >= 0.75 for x in words) if w else False
+def _av_grams(words: list) -> list:
+    """Einzelwörter plus 2-3 zusammengezogene Nachbarwörter („ein verstanden“ -> „einverstanden“)."""
+    out = list(words)
+    for n in (2, 3):
+        out += ["".join(words[i:i + n]) for i in range(len(words) - n + 1)]
+    return out
+
+
+def _av_word_in(word: str, words: list, cut: float = 0.75) -> bool:
+    w = _av_norm(word).replace(" ", "")
+    return any(_difflib.SequenceMatcher(None, w, x).ratio() >= cut for x in _av_grams(words)) if w else False
+
+
+_AV_NEIN = _re.compile(r"\b(?:nicht|kein\w*|nie|niemals)\s+(?:\w+\s+){0,2}ein\s*verstanden|\bnicht\s+einverstanden|\bein\s*verstanden\s+bin\s+ich\s+nicht")
 
 
 def av_check_consent(said: str, name: str) -> dict:
-    """Passt das Gesprochene zum Zustimmungssatz? Name, „einverstanden“ und „widerrufen“ müssen vorkommen."""
-    want, got = _av_norm(_av_satz(name)).split(), _av_norm(said).split()
-    ratio = _difflib.SequenceMatcher(None, want, got).ratio() if got else 0.0
-    first = (_av_norm(name).split() or [""])[0]
-    fehlt = [w for w, ok in (("den Namen", _av_word_in(first, got)), ("„einverstanden“", _av_word_in("einverstanden", got)),
-                             ("„widerrufen“", _av_word_in("widerrufen", got)), ("„Gesicht“", _av_word_in("gesicht", got)),
-                             ("„Stimme“", _av_word_in("stimme", got))) if not ok]
-    ok = ratio >= 0.6 and not fehlt
-    why = "" if ok else ("Ich habe nichts verstanden." if not got else
-                         "Der Satz passt nicht" + (f" (es fehlt {', '.join(fehlt)})" if fehlt else f" (nur {round(ratio * 100)} % gleich)") + ".")
+    """Passt das Gesprochene zum Zustimmungssatz? Tolerant gegen Hörfehler der Spracherkennung („wieder rufen“, „Abertare“):
+    Pflicht sind nur der Name, „einverstanden“ (nicht verneint) und „Gesicht“ oder „Stimme“, dazu grob derselbe Satz."""
+    got = _av_norm(said).split()
+    if not got:
+        return {"ok": False, "aehnlichkeit": 0.0, "grund": "Ich habe nichts verstanden. Bitte näher ans Mikrofon und etwas lauter sprechen."}
+    want_s, got_s = _av_norm(_av_satz(name)).replace(" ", ""), "".join(got)
+    ratio = _difflib.SequenceMatcher(None, want_s, got_s).ratio()
+    names = [x for x in _av_norm(name).split() if len(x) > 1] or [_av_norm(name)]
+    fehlt = []
+    if not any(_av_word_in(x, got, 0.7) for x in names):
+        fehlt.append("den Namen")
+    if not _av_word_in("einverstanden", got):
+        fehlt.append("„einverstanden“")
+    if not (_av_word_in("gesicht", got) or _av_word_in("stimme", got)):
+        fehlt.append("„Gesicht“ und „Stimme“")
+    if _AV_NEIN.search(_av_norm(said)):
+        return {"ok": False, "aehnlichkeit": round(ratio, 2), "grund": "Ich habe „nicht einverstanden“ verstanden. Ohne Zustimmung speichere ich nichts."}
+    ok = not fehlt and ratio >= 0.5
+    why = "" if ok else ("Ich habe " + " und ".join(fehlt) + " nicht gehört." if fehlt else
+                         f"Das klang nach einem anderen Satz (nur {round(ratio * 100)} % gleich).")
     return {"ok": ok, "aehnlichkeit": round(ratio, 2), "grund": why}
 
 
@@ -56023,9 +56105,11 @@ async def _av_tts(p: dict, text: str) -> bytes:
     vid = (p.get("stimme") or {}).get("voice_id")
     if not vid:
         raise RuntimeError(f"Die Stimme von {p['name']} ist noch nicht angelernt. Im Avatar-Fenster „Stimme anlernen“ drücken.")
+    nat = av_natur()
     async with httpx.AsyncClient(timeout=120.0) as c:
         r = await c.post(f"{_AV_EL}/v1/text-to-speech/{vid}?output_format=mp3_44100_128", headers={**_av_el_headers(), "accept": "audio/mpeg"},
-                         json={"text": f"{_AV_SAY_HINT} {text}", "model_id": "eleven_multilingual_v2"})
+                         json={"text": av_speech_text(text, nat["pausen"]), "model_id": "eleven_multilingual_v2",
+                               "voice_settings": av_voice_settings(nat["mimik"])})
         if r.status_code >= 400:
             raise RuntimeError(f"ElevenLabs: {r.text[:200]}")
         return r.content
@@ -56069,8 +56153,14 @@ async def _av_image_openai(key: str, prompt: str, refs: list[bytes]) -> bytes:
     raise RuntimeError("OpenAI hat kein Bild geliefert.")
 
 
-def _av_prompt(p: dict, wunsch: str) -> str:
-    return (f"Erzeuge ein neues Bild der Person auf den Referenzfotos ({p['name']}), gut erkennbar mit demselben Gesicht. Szene: {wunsch}. "
+def _av_prompt(p: dict, wunsch: str, nat: dict | None = None) -> str:
+    nat = nat or av_natur()
+    mim = {"ruhig": "ruhige, entspannte Mimik", "lebhaft": "lebhafte, fröhliche Mimik", "natuerlich": "entspannte, zur Szene passende Mimik"}[nat["mimik"]]
+    extra = f" Natürlicher, wacher Blick mit Glanzlicht in den Augen, {mim}."
+    if nat["licht"]:
+        extra += (" Licht, Schatten und Farbtemperatur im Gesicht passen zur Lichtquelle und Umgebung der Szene; "
+                  "Gesicht, Hals und Körper haben denselben Hautton und stimmige Proportionen.")
+    return (f"Erzeuge ein neues Bild der Person auf den Referenzfotos ({p['name']}), gut erkennbar mit demselben Gesicht. Szene: {wunsch}.{extra} "
             "Die Person hat selbst zugestimmt. Stil darf fotorealistisch sein, aber: nicht nackt oder sexualisiert, keine Gewalt, keine "
             "Straftat, keine echten Ausweise, Logos oder Nachrichten-Einblendungen. Keine Schrift im Bild.")
 
@@ -56167,7 +56257,11 @@ async def _av_video_job(rid: str, p: dict, text: str, bild: str) -> None:
                 script = {"type": "audio", "audio_url": aud}
             else:
                 script = {"type": "text", "input": f"{_AV_SAY_HINT} {text}", "provider": {"type": "microsoft", "voice_id": "de-DE-ConradNeural"}}
-            r = await c.post(f"{_AV_DID}/talks", headers=_av_did_headers(), json={"source_url": src_url, "script": script, "config": {"stitch": True}})
+            body = {"source_url": src_url, "script": script, "config": av_did_config(av_natur()["mimik"])}
+            r = await c.post(f"{_AV_DID}/talks", headers=_av_did_headers(), json=body)
+            if r.status_code == 400:  # ältere Konten kennen Ausdrücke/fluent nicht: dann einfach
+                body["config"] = {"stitch": True}
+                r = await c.post(f"{_AV_DID}/talks", headers=_av_did_headers(), json=body)
             if r.status_code >= 400:
                 raise RuntimeError(f"D-ID: {r.text[:200]}")
             tid = r.json().get("id")
@@ -56306,7 +56400,8 @@ async def av_get():
     ps = sorted(_av_persons(), key=lambda p: (p.get("status") != "aktiv", p.get("rolle") != "ich", -(p.get("erstellt") or 0)))
     rs = sorted(_av_results(), key=lambda r: -(r.get("ts") or 0))
     return JSONResponse({"personen": [_av_card(p) for p in ps], "ergebnisse": [_av_rcard(r) for r in rs[:200]], "dienste": av_dienste(),
-                         "regeln": _AV_REGELN, "protokoll": (_kv_get(_AV_LOG_KEY, []) or [])[-40:][::-1]}, headers={"Cache-Control": "no-store"})
+                         "regeln": _AV_REGELN, "protokoll": (_kv_get(_AV_LOG_KEY, []) or [])[-40:][::-1], "natur": av_natur(),
+                         "mimik": _AV_MIMIK}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/j/avatar/satz")
@@ -56400,6 +56495,9 @@ async def av_post(request: Request):
             return JSONResponse(av_del_foto(str(d.get("person") or ""), str(d.get("foto") or "")))
         if a == "loeschen":
             return JSONResponse(av_del_result(str(d.get("id") or "")))
+        if a == "natur":
+            n = av_natur_set(mimik=d.get("mimik"), pausen=d.get("pausen"), licht=d.get("licht"))
+            return JSONResponse({"ok": True, "natur": n, "meldung": "Gespeichert. Die KI-Markierung bleibt immer drin."})
     except RuntimeError as exc:
         return JSONResponse({"fehler": str(exc)[:400]})
     except Exception as exc:  # noqa: BLE001
@@ -56746,8 +56844,8 @@ async def av_invite_page(tok: str):
 <li>Für die Stimme kann deine Aufnahme an ElevenLabs gehen, für Videos ein Foto an D-ID, für Bilder Fotos an Google oder OpenAI.</li>
 <li>Du kannst jederzeit widerrufen. Nach dem Zustimmen bekommst du einen eigenen Widerruf-Link. Dann wird alles von dir gelöscht.</li></ul></div>
 <div id="start"><button id="ja">Ich möchte zustimmen</button><button class="no" id="nein">Nein danke</button></div>
-<div id="rec" hidden><p>Sprich diesen Satz laut und deutlich in die Kamera:</p><div class="satz">„{satz}“</div><p></p>
-<video id="v" playsinline muted></video><p><button id="go">Aufnahme starten</button><span class="st" id="st"></span></p></div>
+<div id="rec" hidden><p>Sprich diesen Satz laut und deutlich in die Kamera:</p><div class="satz">„{satz}“</div><p>Du kannst das jederzeit widerrufen. Kleine Versprecher sind kein Problem.</p>
+<video id="v" playsinline muted autoplay poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><p><button id="go">Aufnahme starten</button><span class="st" id="st"></span></p></div>
 <div id="done" hidden></div>"""
     script = f"""<script>
 const T={_json.dumps(tok)},$=s=>document.querySelector(s);let mr,stream,chunks=[],fotos=[],t0=0,timer=0;
@@ -59162,6 +59260,1001 @@ async def _t_r1_fenster(a, ctx):
 _CLIENT_KEYS = (*_CLIENT_KEYS, "r1")
 
 
+# =====================================================================
+# Deepfake-Prüfer: Bilder, Videos und Ton nach Svens Checkliste prüfen (Material + Kontext/Quelle), Bericht je Punkt.
+# - Material: Bild-Modell schaut auf Einzelbild (Licht, Übergänge, Hintergrund, Details) und auf eine Bildfolge
+#   (Mimik, Blinzeln, Lippen; jede Kachel trägt „Ton: spricht/still“ aus der Ton-Analyse).
+# - Stimme: Tonhöhen-Bewegung (monoton?), Pausen je Minute, mögliche Atemgeräusche (numpy, ohne Zusatzdienst).
+# - Kontext: Websuche (seriöse Medien, Faktencheck-Portale, erstes Auftauchen, Zeit/Ort), Rückwärtssuche-Knöpfe.
+# - Metadaten: EXIF, PNG-Text, XMP (DigitalSourceType), ID3, MP4/Matroska-Tags, C2PA-Herkunftsnachweis, Jarvis-Avatar-Markierung.
+# Ergebnis sind Hinweise, kein Beweis. Ablage: data/deepfake/<id>.*, kv deepfake_pruefungen.
+# =====================================================================
+DF_DIR = DATA_DIR / "deepfake"
+_DF_KEY = "deepfake_pruefungen"
+_DF_MAX = 400 * 1024 * 1024
+_DF_REG = "Deepfake-Prüfer"
+_df_lock = threading.Lock()
+_df_tasks: set = set()
+DF_PUNKTE = [  # (Schlüssel, Gruppe, Titel, Frage aus der Checkliste)
+    ("mimik", "material", "Mimik & Blick", "Wirkt die Mimik unnatürlich, starr oder leer im Blick?"),
+    ("blinzeln", "material", "Blinzeln", "Fehlt das Blinzeln oder wirkt es mechanisch?"),
+    ("lippen", "material", "Lippensynchronität", "Passen Mundbewegungen und Ton zusammen? Gibt es Stimme bei geschlossenem Mund?"),
+    ("stimme", "material", "Stimme", "Klingt sie monoton, metallisch oder roboterhaft? Fehlen Atemgeräusche und natürliche Pausen?"),
+    ("licht", "material", "Licht & Schatten", "Passen Lichtverhältnisse und Schattenwurf im Gesicht zur Umgebung?"),
+    ("uebergaenge", "material", "Übergänge", "Passen Gesicht, Hals und Körper in Proportion und Hautton zusammen?"),
+    ("hintergrund", "material", "Hintergrund", "Ist er unscharf, instabil, oder verformen sich Objekte?"),
+    ("details", "material", "Details", "Hände (z. B. sechs Finger), Haare, Haaransatz, Hautstruktur. Verschmelzen Gegenstände mit der Hand?"),
+    ("zeitlupe", "material", "Zeitlupe & Vollbild", "Kleine Fehler fallen langsam und im Vollbild besser auf."),
+    ("plausibel", "kontext", "Plausibilität", "Passt die Aussage zum sonstigen Verhalten der Person?"),
+    ("quellen", "kontext", "Quellencheck", "Berichten seriöse Medien darüber? Haben Faktencheck-Portale es geprüft?"),
+    ("rueckwaerts", "kontext", "Rückwärtssuche", "Wo und wann tauchte das Bild oder Video zuerst auf?"),
+    ("zeitort", "kontext", "Zeit & Ort", "Stimmen Datum und Kontext?"),
+    ("metadaten", "kontext", "Metadaten & Herkunft", "Metadaten und Herkunftsnachweise (C2PA). Fehlende Metadaten sind selbst ein Hinweis."),
+]
+DF_STATUS = {"ok": "unauffällig", "auffaellig": "auffällig", "unklar": "unklar", "selbst": "selbst ansehen", "offen": "nicht geprüft",
+             "ki": "KI-Vermerk"}
+_DF_AI_TYPES = ("trainedAlgorithmicMedia", "compositeWithTrainedAlgorithmicMedia", "algorithmicMedia", "compositeSynthetic")
+_DF_AI_TOOLS = ("Midjourney", "DALL-E", "DALL·E", "Stable Diffusion", "StableDiffusion", "Adobe Firefly", "Firefly", "Imagen", "ComfyUI",
+                "NovelAI", "Leonardo.Ai", "Ideogram", "Flux", "Sora", "Runway", "Pika", "HeyGen", "Synthesia", "ElevenLabs", "D-ID",
+                "Gemini", "gpt-image", "Nano Banana", "Kling", "Veo")
+_DF_EDIT_TOOLS = ("Photoshop", "GIMP", "Lightroom", "Affinity", "Pixelmator", "Snapseed", "Canva", "FaceApp", "Facetune", "CapCut",
+                  "Premiere", "After Effects", "DaVinci", "Final Cut")
+_DF_RS = [("Google Lens", "https://lens.google.com/uploadbyurl?url={u}", "https://lens.google.com/"),
+          ("TinEye", "https://tineye.com/search?url={u}", "https://tineye.com/"),
+          ("Bing", "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:{u}", "https://www.bing.com/visualsearch"),
+          ("Yandex", "https://yandex.com/images/search?rpt=imageview&url={u}", "https://yandex.com/images/")]
+
+
+def _df_all() -> list:
+    v = _kv_get(_DF_KEY, []) or []
+    return [r for r in v if isinstance(r, dict) and r.get("id")] if isinstance(v, list) else []
+
+
+def _df_get(rid: str) -> dict | None:
+    return next((r for r in _df_all() if r["id"] == rid), None)
+
+
+def _df_put(r: dict) -> None:
+    with _df_lock:
+        rs = [x for x in _df_all() if x["id"] != r["id"]][-199:]
+        rs.append(r)
+        _kv_set(_DF_KEY, rs)
+
+
+def _df_upd(rid: str, **kw) -> dict | None:
+    with _df_lock:
+        rs, hit = _df_all(), None
+        for r in rs:
+            if r["id"] == rid:
+                r.update(kw)
+                hit = r
+        _kv_set(_DF_KEY, rs)
+    return hit
+
+
+def _df_card(r: dict) -> dict:
+    return {k: r.get(k) for k in ("id", "ts", "status", "name", "art", "quelle", "urteil", "fehler", "fortschritt")}
+
+
+def df_kind(head: bytes, name: str = "") -> str:
+    h = head or b""
+    if (h[:3] == b"\xff\xd8\xff" or h[:8] == b"\x89PNG\r\n\x1a\n" or h[:4] == b"GIF8" or (h[:4] == b"RIFF" and h[8:12] == b"WEBP")
+            or h[4:12] in (b"ftypavif", b"ftypheic", b"ftypheix", b"ftypmif1") or h[:2] in (b"II", b"MM") and h[2:4] in (b"*\x00", b"\x00*")):
+        return "bild"
+    if (h[:3] == b"ID3" or h[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2", b"\xff\xf1") or (h[:4] == b"RIFF" and h[8:12] == b"WAVE")
+            or h[:4] == b"fLaC" or h[4:11] == b"ftypM4A"):
+        return "audio"
+    if h[4:8] == b"ftyp" or h[:4] == b"\x1aE\xdf\xa3" or (h[:4] == b"RIFF" and h[8:12] == b"AVI ") or h[:4] == b"OggS":
+        return "video"
+    ext = Path(name or "").suffix.lower()
+    return {".jpg": "bild", ".jpeg": "bild", ".png": "bild", ".webp": "bild", ".heic": "bild", ".gif": "bild", ".mp3": "audio",
+            ".wav": "audio", ".m4a": "audio", ".ogg": "audio", ".opus": "audio", ".flac": "audio", ".mp4": "video", ".mov": "video",
+            ".webm": "video", ".mkv": "video", ".avi": "video"}.get(ext, "")
+
+
+def df_probe(path: Path) -> dict:
+    """Dauer, Bild-/Tonspur und Metadaten-Felder über `ffmpeg -i` (kein ffprobe nötig)."""
+    exe = _ffmpeg()
+    if not exe:
+        return {}
+    try:
+        err = _subprocess.run([exe, "-hide_banner", "-i", str(path)], capture_output=True, text=True, timeout=30,
+                              encoding="utf-8", errors="replace").stderr or ""
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {"dauer": 0.0, "video": False, "audio": False, "breite": 0, "hoehe": 0, "fps": 0.0, "meta": {}}
+    m = _re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", err)
+    if m:
+        out["dauer"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    for line in err.splitlines():
+        if "Stream #" in line and "Video:" in line and "attached pic" not in line:
+            out["video"] = True
+            m = _re.search(r"\b(\d{2,5})x(\d{2,5})\b", line)
+            if m and not out["breite"]:
+                out["breite"], out["hoehe"] = int(m.group(1)), int(m.group(2))
+            m = _re.search(r"([\d.]+)\s*fps", line)
+            if m and not out["fps"]:
+                out["fps"] = float(m.group(1))
+        elif "Stream #" in line and "Audio:" in line:
+            out["audio"] = True
+        else:
+            m = _re.match(r"^\s{4,}([A-Za-z][\w .:-]{0,40}?)\s*:\s(.+)$", line)
+            if m and m.group(1).strip().lower() not in ("duration", "metadata", "side data") and m.group(1).strip() not in out["meta"]:
+                out["meta"][m.group(1).strip()] = m.group(2).strip()[:300]
+    return out
+
+
+def _df_c2pa(path: Path, raw: bytes) -> dict:
+    """C2PA/Content Credentials: mit der c2pa-Bibliothek lesen und prüfen, sonst nur erkennen, dass ein Manifest da ist."""
+    try:
+        import c2pa  # type: ignore  # noqa: PLC0415
+        with c2pa.Reader(str(path)) as rd:  # c2pa-python >= 0.6
+            j = _json.loads(rd.json())
+        act = j.get("active_manifest") or ""
+        man = (j.get("manifests") or {}).get(act) or {}
+        gen = str(man.get("claim_generator") or ((man.get("claim_generator_info") or [{}])[0] or {}).get("name") or "")
+        txt = _json.dumps(man, ensure_ascii=False)
+        bad = [str(x.get("code")) for x in (j.get("validation_status") or []) if isinstance(x, dict)]
+        return {"da": True, "geprueft": True, "gueltig": not bad, "fehler": bad[:4], "erzeuger": gen[:120],
+                "ki": any(t in txt for t in _DF_AI_TYPES), "titel": str(man.get("title") or "")[:120]}
+    except ImportError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        if "ManifestNotFound" in type(exc).__name__ or "not found" in str(exc).lower():
+            return {"da": False}
+    head = raw[:6_000_000]
+    da = b"c2pa" in head and (b"jumb" in head or b"jumd" in head or b"caBX" in head)
+    return {"da": da, "geprueft": False, "ki": da and any(t.encode() in head for t in _DF_AI_TYPES)}
+
+
+def df_meta(path: Path, kind: str, probe: dict) -> dict:
+    """Metadaten lesen und bewerten. Gibt {status, grund, felder, ki, jarvis, c2pa} zurück."""
+    raw = path.read_bytes() if path.stat().st_size < 60_000_000 else path.read_bytes()[:8_000_000]
+    felder: dict = {}
+    text = ""
+    if kind == "bild":
+        try:
+            from PIL import Image, ExifTags  # noqa: PLC0415
+            im = Image.open(io.BytesIO(raw))
+            felder["Format"] = f"{im.format} {im.size[0]}×{im.size[1]}"
+            for k, v in (im.info or {}).items():
+                if isinstance(v, (str, bytes)) and k not in ("icc_profile", "exif"):
+                    vs = v.decode("utf-8", "replace") if isinstance(v, bytes) else v
+                    felder[str(k)[:40]] = vs[:300]
+                    text += f" {k} {vs}"
+            ex = im.getexif()
+            tags = dict(ex.items())
+            try:
+                tags.update(ex.get_ifd(0x8769).items())
+            except Exception:  # noqa: BLE001
+                pass
+            for tid, v in tags.items():
+                nm = ExifTags.TAGS.get(tid, str(tid))
+                if nm in ("Make", "Model", "Software", "DateTimeOriginal", "DateTime", "LensModel", "Artist", "ImageDescription",
+                          "Copyright", "OffsetTimeOriginal"):
+                    felder[nm] = str(v)[:200]
+                    text += f" {nm} {v}"
+            if 0x8825 in tags:
+                felder["GPS"] = "vorhanden"
+        except Exception as exc:  # noqa: BLE001
+            felder["Fehler"] = f"Bild nicht lesbar: {str(exc)[:80]}"
+    else:
+        for k, v in (probe.get("meta") or {}).items():
+            felder[k] = v
+            text += f" {k} {v}"
+        if raw[:3] == b"ID3":
+            size = (raw[6] << 21) | (raw[7] << 14) | (raw[8] << 7) | raw[9]
+            tag = raw[10:10 + size].decode("utf-8", "replace")
+            text += " " + tag
+            if "AI-Generated\x00true" in tag:
+                felder["AI-Generated"] = "true"
+    xs = raw.find(b"<x:xmpmeta")
+    if xs >= 0:
+        xe = raw.find(b"</x:xmpmeta>", xs)
+        xmp = raw[xs:xe + 12 if xe > 0 else xs + 20000].decode("utf-8", "replace")
+        text += " " + xmp
+        m = _re.search(r"DigitalSourceType[\"'=>\s]*(?:<[^>]*>\s*)?([^\"'<\s]+)", xmp)
+        if m:
+            felder["DigitalSourceType"] = m.group(1).rsplit("/", 1)[-1][:80]
+        m = _re.search(r"(?:CreatorTool|softwareAgent)[\"'=>\s]*([^\"'<]{2,80})", xmp)
+        if m:
+            felder.setdefault("Software", m.group(1).strip())
+    c2 = _df_c2pa(path, raw)
+    jarvis = "Jarvis Avatar-Modus" in text or b"Jarvis Avatar-Modus" in raw[:200000] or b"Jarvis Avatar-Modus" in raw[-200000:]
+    own = ""
+    try:
+        sha = _hashlib.sha256(raw).hexdigest()
+        for f in AV_RES_DIR.glob("*.*"):
+            if f.suffix in (".png", ".mp3", ".mp4") and f.stat().st_size == len(raw) and _hashlib.sha256(f.read_bytes()).hexdigest() == sha:
+                r = next((x for x in _av_results() if x.get("datei") == f.name), None)
+                own = (r or {}).get("person_name") or "?"
+                jarvis = True
+    except Exception:  # noqa: BLE001
+        pass
+    ai_type = any(t in text for t in _DF_AI_TYPES) or felder.get("AI-Generated") == "true" or "AI-Generated true" in text
+    sd = bool(_re.search(r"\bSteps:\s*\d+.*\bSampler:", text, _re.S))
+    tools = [t for t in _DF_AI_TOOLS if _re.search(r"(?<![A-Za-z])" + _re.escape(t) + r"(?![A-Za-z])", text)]
+    edits = [t for t in _DF_EDIT_TOOLS if t.lower() in text.lower()]
+    cam = bool(felder.get("Make") or felder.get("Model"))
+    out = {"felder": felder, "c2pa": c2, "jarvis": jarvis, "jarvis_person": own, "ki": False}
+    if jarvis:
+        out.update(status="ki", ki=True, grund="Von Jarvis erzeugt (Avatar-Modus): KI-Markierung in den Metadaten gefunden"
+                   + (f", Ergebnis mit {own}." if own and own != "?" else "."))
+    elif ai_type or sd or c2.get("ki"):
+        why = "DigitalSourceType = KI-erzeugt" if ai_type else "Bild-KI-Parameter (Stable Diffusion & Co.)" if sd else "C2PA-Nachweis sagt KI-erzeugt"
+        out.update(status="ki", ki=True, grund=f"Laut Metadaten KI-erzeugt ({why}){': ' + ', '.join(tools[:3]) if tools else ''}.")
+    elif tools:
+        out.update(status="auffaellig", grund=f"In den Metadaten steht ein KI-Werkzeug: {', '.join(tools[:3])}.")
+    elif c2.get("da") and c2.get("geprueft") and c2.get("gueltig"):
+        out.update(status="ok", grund=f"Gültiger C2PA-Herkunftsnachweis{(' von ' + c2['erzeuger']) if c2.get('erzeuger') else ''}, keine KI-Angabe.")
+    elif c2.get("da"):
+        out.update(status="unklar", grund="C2PA-Herkunftsnachweis vorhanden" + (", aber ungültig." if c2.get("geprueft") else
+                                                                               " (nicht geprüft: c2pa-Bibliothek fehlt)."))
+    elif edits:
+        out.update(status="unklar", grund=f"Bearbeitet mit {', '.join(edits[:2])}. Bearbeitung ist kein Beweis, aber prüfenswert.")
+    elif cam and (felder.get("DateTimeOriginal") or felder.get("DateTime")):
+        out.update(status="ok", grund=f"Kamera-Metadaten vorhanden ({felder.get('Make', '')} {felder.get('Model', '')}, "
+                                      f"{felder.get('DateTimeOriginal') or felder.get('DateTime')}). Metadaten lassen sich aber fälschen.")
+    elif kind == "bild" and len([k for k in felder if k not in ("Format", "Fehler")]) == 0:
+        out.update(status="auffaellig", grund="Keine Metadaten. Das ist selbst ein Hinweis (Messenger und soziale Netzwerke entfernen sie aber auch).")
+    elif kind != "bild" and not any(k.lower() in ("creation_time", "com.apple.quicktime.make", "make", "model", "location")
+                                    for k in felder):
+        out.update(status="unklar", grund="Kaum Metadaten (kein Aufnahmegerät, keine Aufnahmezeit). Kann auch vom Hochladen kommen.")
+    else:
+        out.update(status="ok", grund="Metadaten vorhanden, kein KI-Vermerk.")
+    return out
+
+
+# --- Ton ---
+def _df_pcm(path: Path, secs: int = 240) -> bytes:
+    exe = _ffmpeg()
+    if not exe:
+        return b""
+    pr = _subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-i", str(path), "-t", str(secs), "-vn", "-ac", "1", "-ar", "16000",
+                          "-f", "s16le", "-"], capture_output=True, timeout=180)
+    return pr.stdout or b""
+
+
+def _df_cap(t: str) -> str:
+    return t[:1].upper() + t[1:]
+
+
+def df_audio(pcm: bytes, sr: int = 16000) -> dict:
+    """Sprache/Stille je 20 ms, Pausen je Minute, mögliche Atemgeräusche, Tonhöhen-Bewegung (Halbtöne)."""
+    import numpy as np  # noqa: PLC0415
+    x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+    hop = sr // 50
+    n = len(x) // hop
+    if n < 25:
+        return {"status": "offen", "grund": "Kein oder zu kurzer Ton.", "sprache_s": 0.0, "verlauf": []}
+    fr = x[: n * hop].reshape(n, hop)
+    db = 20 * np.log10(np.sqrt((fr ** 2).mean(axis=1)) + 1e-6)
+    floor, top = float(np.percentile(db, 10)), float(np.percentile(db, 95))
+    if top < -50:
+        return {"status": "offen", "grund": "Im Ton ist kaum Sprache.", "sprache_s": 0.0, "verlauf": [False] * n}
+    if top - floor < 12:  # durchgehend laut, keine einzige Pause
+        sp = np.ones(n, dtype=bool)
+    else:
+        thr = max(floor + 0.5 * (top - floor), top - 30)
+        sp = db > thr
+    thr = max(floor + 0.5 * (top - floor), top - 30)
+    # kleine Lücken (< 120 ms) in Sprache schließen
+    i = 0
+    while i < n:
+        if not sp[i]:
+            j = i
+            while j < n and not sp[j]:
+                j += 1
+            if 0 < i and j < n and j - i < 6:
+                sp[i:j] = True
+            i = j
+        else:
+            i += 1
+    speech_s = float(sp.sum()) / 50
+    pausen = atem = 0
+    i = 0
+    while i < n:
+        if sp[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and not sp[j]:
+            j += 1
+        if i > 0 and j < n and 12 <= j - i <= 150:  # 0,25 bis 3 s Stille zwischen Sprache
+            pausen += 1
+            seg = db[i:j]
+            mid = (seg > floor + 6) & (seg < thr)  # leise, aber nicht still: Atemzug?
+            run = best = 0
+            for v in mid:
+                run = run + 1 if v else 0
+                best = max(best, run)
+            if 5 <= best <= 35:
+                atem += 1
+        i = j
+    # Tonhöhe per Autokorrelation in lauten 40-ms-Fenstern
+    f0 = []
+    win = sr // 25
+    lo, hi = sr // 400, sr // 75
+    for k in np.nonzero(sp)[0][::3][:600]:
+        s0 = k * hop
+        seg = x[s0: s0 + win]
+        if len(seg) < win:
+            continue
+        seg = seg - seg.mean()
+        ac = np.correlate(seg, seg, "full")[win - 1:]
+        if ac[0] <= 0:
+            continue
+        lag = lo + int(np.argmax(ac[lo:hi]))
+        if ac[lag] / ac[0] > 0.45:
+            f0.append(sr / lag)
+    st_sd = float(np.std(12 * np.log2(np.array(f0) / np.median(f0)))) if len(f0) >= 20 else -1.0
+    ppm = pausen / max(speech_s / 60, 0.25)
+    probs = []
+    if 0 <= st_sd < 1.3:
+        probs.append(f"Tonhöhe kaum bewegt ({st_sd:.1f} Halbtöne, monoton)")
+    if speech_s > 15 and ppm < 3:
+        probs.append(f"kaum natürliche Pausen ({ppm:.1f} je Minute)")
+    if speech_s > 20 and atem == 0:
+        probs.append("keine hörbaren Atemzüge")
+    info = f"{speech_s:.0f} s Sprache, {pausen} Pausen, {atem} mögliche Atemzüge" + (f", Tonhöhe ±{st_sd:.1f} Halbtöne" if st_sd >= 0 else "")
+    if speech_s < 3:
+        st, why = "offen", "Zu wenig Sprache zum Bewerten."
+    elif len(probs) >= 2:
+        st, why = "auffaellig", _df_cap("; ".join(probs)) + f". ({info}) Metallischen Klang bitte selbst anhören."
+    elif probs:
+        st, why = "unklar", _df_cap(probs[0]) + f". ({info}) Metallischen Klang bitte selbst anhören."
+    else:
+        st, why = "ok", f"Natürlich bewegte Tonhöhe, Pausen und Atemzüge vorhanden ({info}). Metallischen Klang bitte selbst anhören."
+    return {"status": st, "grund": why, "sprache_s": round(speech_s, 1), "pausen": pausen, "atem": atem, "tonhoehe_st": round(st_sd, 2),
+            "pausen_min": round(ppm, 1), "verlauf": [bool(v) for v in sp]}
+
+
+def _df_speaks(verlauf: list, t: float) -> bool | None:
+    if not verlauf:
+        return None
+    i = int(t * 50)
+    win = verlauf[max(0, i - 5): i + 6]
+    return (sum(win) > len(win) / 2) if win else None
+
+
+# --- Bilder für das Bild-Modell ---
+def _df_frames(path: Path, start: float, dur: float, fps: float, width: int) -> list[bytes]:
+    exe = _ffmpeg()
+    if not exe:
+        return []
+    pr = _subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, start):.2f}", "-t", f"{dur:.2f}", "-i", str(path),
+                          "-vf", f"fps={fps},scale={width}:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-"],
+                         capture_output=True, timeout=180)
+    buf, out = bytearray(pr.stdout or b""), []
+    while True:
+        s = buf.find(b"\xff\xd8")
+        e = buf.find(b"\xff\xd9", s + 2) if s >= 0 else -1
+        if s < 0 or e < 0:
+            return out
+        out.append(bytes(buf[s:e + 2]))
+        buf = buf[e + 2:]
+
+
+def _df_sheet(frames: list[bytes], labels: list[str], cols: int = 4) -> bytes:
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+    ims = [Image.open(io.BytesIO(f)).convert("RGB") for f in frames]
+    w, h = ims[0].size
+    rows = (len(ims) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * w, rows * h), (0, 0, 0))
+    font = _av_font(max(12, w // 22))
+    for i, im in enumerate(ims):
+        x, y = (i % cols) * w, (i // cols) * h
+        sheet.paste(im.resize((w, h)), (x, y))
+        d = ImageDraw.Draw(sheet)
+        d.rectangle([x, y, x + w - 1, y + max(16, w // 14)], fill=(0, 0, 0))
+        d.text((x + 4, y + 1), f"{i + 1}. {labels[i] if i < len(labels) else ''}", font=font, fill=(255, 255, 0))
+        d.rectangle([x, y, x + w - 1, y + h - 1], outline=(80, 80, 80))
+    out = io.BytesIO()
+    sheet.save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+def _df_jpeg(raw: bytes, maxpx: int = 1280) -> bytes:
+    from PIL import Image, ImageOps  # noqa: PLC0415
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+    im.thumbnail((maxpx, maxpx))
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+_DF_P_EINZEL = ("Du prüfst ein Bild auf Anzeichen für einen Deepfake oder ein KI-Bild. Sei nüchtern: nur echte, sichtbare Auffälligkeiten melden. "
+                "Prüfe: licht (passen Licht, Schatten, Farbtemperatur im Gesicht zur Umgebung?), uebergaenge (passen Gesicht, Hals, Körper in "
+                "Proportion und Hautton zusammen, sichtbare Kanten/Nähte am Gesicht?), hintergrund (unscharf, verzerrt, verformte Objekte, "
+                "unlesbare Schrift?), details (Hände/Finger-Anzahl, Haare, Haaransatz, Zähne, Ohrringe/Brille, Hautstruktur zu glatt/wachsartig, "
+                "verschmelzende Gegenstände?), mimik (unnatürlich, starr, leerer Blick, Augen schauen unterschiedlich?). "
+                "status je Punkt: ok | auffaellig | unklar. Ist kein Gesicht zu sehen, setze gesicht=false. Antworte NUR als JSON: "
+                '{"gesicht":true,"licht":{"status":"","grund":""},"uebergaenge":{"status":"","grund":""},"hintergrund":{"status":"","grund":""},'
+                '"details":{"status":"","grund":""},"mimik":{"status":"","grund":""}} Gründe kurz auf Deutsch.')
+_DF_P_FOLGE = ("Das ist eine Bildfolge aus einem Video, Kacheln von links nach rechts, oben nach unten, zeitlich nacheinander (Abstand {dt}). "
+               "Oben in jeder Kachel steht, ob im Ton gerade gesprochen wird. Prüfe auf Deepfake-Anzeichen, nüchtern: "
+               "mimik (bewegt sich das Gesicht natürlich oder starr/maskenhaft, leerer Blick?), blinzeln (blinzelt die Person? zu selten, gar nicht "
+               "oder mechanisch gleich?), lippen (passt die Mundbewegung zu 'Ton: spricht'/'Ton: still'? Bewegt sich der Mund bei Stille "
+               "oder ist er bei Sprache geschlossen?), hintergrund (flackert oder verformt sich der Hintergrund zwischen den Kacheln? "
+               "Springen Gesichtsränder?). status je Punkt: ok | auffaellig | unklar. Ist kein Gesicht zu sehen, gesicht=false. "
+               'Antworte NUR als JSON: {"gesicht":true,"mimik":{"status":"","grund":""},"blinzeln":{"status":"","grund":""},'
+               '"lippen":{"status":"","grund":""},"hintergrund":{"status":"","grund":""}} Gründe kurz auf Deutsch.')
+
+
+def _df_json(txt: str) -> dict:
+    m = _re.search(r"\{.*\}", txt or "", _re.S)
+    if not m:
+        return {}
+    try:
+        d = _json.loads(m.group(0))
+    except Exception:  # noqa: BLE001
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _df_pt(d: dict, k: str) -> dict | None:
+    v = d.get(k)
+    if not isinstance(v, dict):
+        return None
+    st = _av_norm(v.get("status")).replace("ä", "ae").replace(" ", "")
+    st = {"auffällig": "auffaellig", "unauffaellig": "ok", "unauffällig": "ok", "normal": "ok"}.get(st, st)
+    if st not in ("ok", "auffaellig", "unklar"):
+        st = "unklar"
+    return {"status": st, "grund": str(v.get("grund") or "")[:300]}
+
+
+_DF_RANK = {"auffaellig": 3, "unklar": 2, "ok": 1}
+
+
+def _df_worse(a: dict | None, b: dict | None) -> dict | None:
+    if not a or not b:
+        return a or b
+    return a if _DF_RANK.get(a["status"], 0) >= _DF_RANK.get(b["status"], 0) else b
+
+
+async def _df_context(r: dict, transcript: str) -> dict:
+    k = r.get("kontext") or {}
+    aussage = (k.get("aussage") or "").strip() or transcript[:500]
+    if not any([aussage, k.get("person"), k.get("quelle"), k.get("datum"), k.get("ort")]):
+        why = "Keine Angaben zum Kontext. Trag Aussage, Person, Datum/Ort oder Quelle ein und prüfe noch einmal."
+        return {p: {"status": "offen", "grund": why} for p in ("plausibel", "quellen", "zeitort")}
+    q = (f"Deepfake-Verdacht prüfen. Inhalt/Aussage: „{aussage[:600]}“. Person: {k.get('person') or 'unbekannt'}. "
+         f"Angegebenes Datum: {k.get('datum') or 'unbekannt'}. Ort: {k.get('ort') or 'unbekannt'}. Fundort/Quelle: {k.get('quelle') or 'unbekannt'}. "
+         "Suche gezielt bei seriösen Medien und Faktencheck-Portalen (dpa-Faktencheck, Correctiv, AFP Faktencheck, BR24 #Faktenfuchs, "
+         "tagesschau Faktenfinder, Mimikama, Snopes, Reuters Fact Check). Finde heraus, wann und wo das Material zuerst auftauchte.")
+    fmt = ('Antworte NUR als JSON ohne Markdown: {"plausibel":{"status":"ok|auffaellig|unklar","grund":"passt die Aussage zum sonstigen '
+           'Verhalten der Person?"},"quellen":{"status":"ok|auffaellig|unklar","grund":"berichten seriöse Medien? Ergebnis von Faktenchecks?",'
+           '"faktenchecks":[{"titel":"","url":"","urteil":"echt|falsch|irreführend|unklar"}]},"rueckwaerts":{"status":"ok|auffaellig|unklar",'
+           '"grund":"wann und wo zuerst aufgetaucht?"},"zeitort":{"status":"ok|auffaellig|unklar","grund":"passen Datum, Ort und Ablauf?"}} '
+           "ok = alles stimmig/seriös belegt, auffaellig = Widerspruch, nur dubiose Quellen oder Faktencheck sagt falsch, unklar = nichts gefunden.")
+    try:
+        res = await web_search(q, fmt)
+    except Exception as exc:  # noqa: BLE001
+        res = None
+        print(f"[Deepfake] Websuche: {exc!r}", flush=True)
+    if not res:
+        why = "Keine Websuche möglich (externe KI mit Websuche fehlt oder antwortet nicht)."
+        return {p: {"status": "offen", "grund": why} for p in ("plausibel", "quellen", "zeitort")}
+    d = _df_json(res.get("text") or "")
+    out = {}
+    for p in ("plausibel", "quellen", "rueckwaerts", "zeitort"):
+        v = _df_pt(d, p)
+        if v:
+            out[p] = v
+    if not out:
+        out["quellen"] = {"status": "unklar", "grund": " ".join(str(res.get("text") or "").split())[:300]}
+    fc = (d.get("quellen") or {}).get("faktenchecks") if isinstance(d.get("quellen"), dict) else None
+    out["_faktenchecks"] = [{"titel": str(x.get("titel") or "")[:160], "url": str(x.get("url") or "")[:400], "urteil": str(x.get("urteil") or "")[:40]}
+                            for x in (fc or []) if isinstance(x, dict) and str(x.get("url") or "").startswith("http")][:6]
+    out["_quellen"] = (res.get("sources") or [])[:8]
+    return out
+
+
+def df_links(r: dict) -> list:
+    u = str((r.get("kontext") or {}).get("quelle") or r.get("url") or "")
+    direct = bool(_re.match(r"https?://\S+\.(?:jpe?g|png|webp|gif|avif)(?:\?\S*)?$", u, _re.I)) or (r.get("url_bild") and u)
+    return [{"name": n, "url": (a.format(u=_urlquote(u, safe="")) if direct else b), "direkt": bool(direct)} for n, a, b in _DF_RS]
+
+
+def df_verdict(r: dict) -> dict:
+    p = r.get("punkte") or {}
+    meta = p.get("metadaten") or {}
+    if r.get("jarvis"):
+        return {"stufe": "ki", "text": "Von Jarvis erzeugt (Avatar-Modus). Die KI-Markierung ist drin."}
+    if meta.get("status") == "ki":
+        return {"stufe": "ki", "text": meta.get("grund") or "Laut Metadaten KI-erzeugt."}
+    auff = [t for k, _g, t, _q in DF_PUNKTE if (p.get(k) or {}).get("status") == "auffaellig"]
+    unkl = [t for k, _g, t, _q in DF_PUNKTE if (p.get(k) or {}).get("status") == "unklar"]
+    score = 2 * len(auff) + len(unkl)
+    fcs = [x for x in (r.get("faktenchecks") or []) if _av_norm(x.get("urteil")) in ("falsch", "irreführend", "fake")]
+    if fcs or len(auff) >= 3 or score >= 7:
+        stufe = "hoch"
+    elif auff or score >= 3:
+        stufe = "mittel"
+    else:
+        stufe = "gering"
+    txt = {"hoch": "Deepfake-Verdacht hoch.", "mittel": "Deepfake-Verdacht mittel.", "gering": "Deepfake-Verdacht gering."}[stufe]
+    if fcs:
+        txt += f" Ein Faktencheck stuft es als {fcs[0]['urteil']} ein."
+    if auff:
+        txt += " Auffällig: " + ", ".join(auff) + "."
+    elif unkl:
+        txt += " Unklar: " + ", ".join(unkl[:4]) + "."
+    return {"stufe": stufe, "text": txt + " Das sind Hinweise, kein Beweis."}
+
+
+async def _df_run(rid: str) -> None:
+    r = _df_get(rid)
+    if not r:
+        return
+    path = DF_DIR / r["datei"]
+    punkte: dict = {}
+
+    def step(txt):
+        _df_upd(rid, fortschritt=txt)
+    try:
+        probe = await asyncio.to_thread(df_probe, path)
+        kind = r["art"]
+        if kind == "video" and probe and not probe.get("video"):
+            kind = "audio"
+        if kind == "audio" and probe.get("video"):
+            kind = "video"
+        _df_upd(rid, art=kind, dauer=round(probe.get("dauer") or 0, 1))
+        step("Metadaten")
+        meta = await asyncio.to_thread(df_meta, path, kind, probe)
+        punkte["metadaten"] = {"status": meta["status"], "grund": meta["grund"]}
+        _df_upd(rid, meta=meta["felder"], c2pa=meta["c2pa"], jarvis=meta["jarvis"])
+        # Ton
+        aud, transcript = {}, ""
+        if kind in ("video", "audio") and probe.get("audio", kind == "audio"):
+            step("Ton")
+            pcm = await asyncio.to_thread(_df_pcm, path)
+            if pcm:
+                aud = await asyncio.to_thread(df_audio, pcm)
+                punkte["stimme"] = {"status": aud["status"], "grund": aud["grund"]}
+                if aud.get("sprache_s", 0) >= 1:
+                    try:
+                        import wave  # noqa: PLC0415
+                        b = io.BytesIO()
+                        with wave.open(b, "wb") as w:
+                            w.setnchannels(1)
+                            w.setsampwidth(2)
+                            w.setframerate(16000)
+                            w.writeframes(pcm[: 16000 * 2 * 120])
+                        transcript = str((await asyncio.to_thread(_stt_run, b.getvalue(), "Jarvis") or {}).get("text") or "")[:3000]
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[Deepfake] Spracherkennung: {exc!r}", flush=True)
+            else:
+                punkte["stimme"] = {"status": "offen", "grund": "Ton konnte ich nicht lesen (ffmpeg fehlt?)."}
+        else:
+            punkte["stimme"] = {"status": "offen", "grund": "Kein Ton vorhanden."}
+        _df_upd(rid, audio={k: v for k, v in aud.items() if k != "verlauf"}, transkript=transcript)
+        # Bild-Modell
+        einzel, folge = {}, {}
+        frames: list[bytes] = []
+        if kind == "bild":
+            step("Bild ansehen")
+            frames = [await asyncio.to_thread(_df_jpeg, path.read_bytes())]
+            txt, how = await vision_describe(frames[0], "image/jpeg", _DF_P_EINZEL, max_tokens=1200)
+            einzel = _df_json(txt)
+            _df_upd(rid, modell=how)
+        elif kind == "video":
+            step("Bilder aus dem Video")
+            dur = probe.get("dauer") or 0
+            ts = [dur * (i + 0.5) / 6 for i in range(6)] if dur > 0 else [0]
+            for t in ts:
+                f = await asyncio.to_thread(_df_frames, path, t, 0.4, 5, 960)
+                if f:
+                    frames.append(f[0])
+            vl = aud.get("verlauf") or []
+            # Fenster mit möglichst viel Sprache: 4 s bei 3 Bildern/s
+            st0 = 0.0
+            if vl and dur > 5:
+                best = -1
+                for s0 in range(0, max(1, int((dur - 4) * 2))):
+                    sc = sum(vl[int(s0 * 25): int(s0 * 25) + 200])
+                    if sc > best:
+                        best, st0 = sc, s0 / 2
+            seq = await asyncio.to_thread(_df_frames, path, st0, 4.0, 3, 320)
+            if frames:
+                step("Bild ansehen")
+                big = max(frames, key=len)
+                txt, how = await vision_describe(big, "image/jpeg", _DF_P_EINZEL, max_tokens=1200)
+                einzel = _df_json(txt)
+                _df_upd(rid, modell=how)
+            if len(seq) >= 4:
+                step("Mimik, Blinzeln, Lippen")
+                labels = []
+                for i in range(len(seq)):
+                    s = _df_speaks(vl, st0 + i / 3)
+                    labels.append(f"{st0 + i / 3:.1f}s · Ton: " + ("spricht" if s else "still" if s is False else "–"))
+                sheet = await asyncio.to_thread(_df_sheet, seq[:12], labels[:12])
+                txt, _how = await vision_describe(sheet, "image/jpeg", _DF_P_FOLGE.replace("{dt}", "1/3 Sekunde"), max_tokens=1200)
+                folge = _df_json(txt)
+        for i, f in enumerate(frames[:6]):
+            (DF_DIR / f"{rid}-f{i}.jpg").write_bytes(f)
+        _df_upd(rid, bilder=len(frames[:6]))
+        no_model = kind != "audio" and not einzel and not folge
+        gesicht = (einzel.get("gesicht", True) is not False) or (folge.get("gesicht", False) is True)
+        for k in ("licht", "uebergaenge", "hintergrund", "details", "mimik"):
+            v = _df_pt(einzel, k)
+            if k in ("hintergrund", "mimik"):
+                v = _df_worse(v, _df_pt(folge, k))
+            if v:
+                punkte[k] = v
+        for k in ("blinzeln", "lippen"):
+            v = _df_pt(folge, k)
+            if v:
+                punkte[k] = v
+        for k in ("mimik", "blinzeln", "lippen", "licht", "uebergaenge", "hintergrund", "details"):
+            if k in punkte and not gesicht and k in ("mimik", "blinzeln", "lippen", "uebergaenge"):
+                punkte[k] = {"status": "offen", "grund": "Kein Gesicht zu sehen."}
+            if k not in punkte:
+                why = ("Kein Bild-Modell erreichbar (lokales Bild-Modell oder externe KI eintragen)." if no_model else
+                       "Nur bei Videos prüfbar." if kind == "bild" and k in ("blinzeln", "lippen") else
+                       "Nur Ton, kein Bild." if kind == "audio" else "Konnte das Bild-Modell nicht beurteilen.")
+                punkte[k] = {"status": "offen", "grund": why}
+        if kind == "video" and probe.get("audio") is False:
+            punkte["lippen"] = {"status": "offen", "grund": "Das Video hat keinen Ton."}
+        punkte["zeitlupe"] = {"status": "selbst" if kind != "audio" else "offen",
+                              "grund": "Im Bericht in Zeitlupe (¼, ½) und im Vollbild ansehen, Bild für Bild weiterschalten." if kind == "video" else
+                              "Im Bericht im Vollbild und mit Lupe ansehen." if kind == "bild" else "Nur Ton."}
+        # Kontext
+        step("Quellen und Faktenchecks")
+        ctx = await _df_context(r, transcript)
+        fcs, srcs = ctx.pop("_faktenchecks", []), ctx.pop("_quellen", [])
+        punkte.update(ctx)
+        if "rueckwaerts" not in punkte or punkte["rueckwaerts"]["status"] in ("offen", "unklar"):
+            old = punkte.get("rueckwaerts")
+            punkte["rueckwaerts"] = {"status": "selbst" if kind != "audio" else "offen",
+                                     "grund": ((old or {}).get("grund", "") + " " if old else "")
+                                     + ("Mit den Knöpfen Google Lens, TinEye, Bing oder Yandex prüfen, wo es zuerst auftauchte."
+                                        if kind != "audio" else "Bei reinem Ton gibt es keine Bild-Rückwärtssuche.")}
+        r = _df_upd(rid, punkte=punkte, faktenchecks=fcs, quellen_web=srcs) or r
+        v = df_verdict(r)
+        r = _df_upd(rid, urteil=v, status="fertig", fortschritt="", links=df_links(r)) or r
+        try:
+            fact_add(f"Deepfake-Prüfung „{r.get('name')}“ ({_dt.datetime.now().strftime('%d.%m.%Y')}): {v['text']}", "fakt", "Deepfake-Prüfer",
+                     f"deepfake:{rid}", "ok", unique_ref=True)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            await push(f"Deepfake-Prüfung „{r.get('name')}“ fertig: {v['text']}", "Jarvis Deepfake-Prüfer", kind="sonstiges")
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Deepfake] {rid}: {exc!r}", flush=True)
+        _df_upd(rid, status="fehler", fehler=str(exc)[:300], fortschritt="")
+
+
+async def _df_download(url: str, rid: str) -> tuple[Path, str]:
+    if not _re.match(r"^https?://\S+$", url or ""):
+        raise RuntimeError("Bitte eine Adresse mit http:// oder https:// angeben.")
+    DF_DIR.mkdir(parents=True, exist_ok=True)
+    name = (url.split("?")[0].rstrip("/").rsplit("/", 1)[-1] or "datei")[:80]
+    try:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 Jarvis"}) as c:
+            async with c.stream("GET", url) as resp:
+                ct = resp.headers.get("content-type", "").lower()
+                if resp.status_code < 400 and ct.split(";")[0].split("/")[0] in ("image", "video", "audio"):
+                    buf = bytearray()
+                    async for ch in resp.aiter_bytes():
+                        buf += ch
+                        if len(buf) > _DF_MAX:
+                            raise RuntimeError("Die Datei ist zu groß (höchstens 400 MB).")
+                    ext = {"image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "video/webm": ".webm", "audio/mpeg": ".mp3",
+                           "video/quicktime": ".mov", "audio/wav": ".wav"}.get(ct.split(";")[0], "")
+                    ext = ext or Path(name).suffix.lower() or (".jpg" if ct.startswith("image") else ".mp4" if ct.startswith("video") else ".mp3")
+                    f = DF_DIR / f"{rid}{ext[:6]}"
+                    f.write_bytes(bytes(buf))
+                    return f, name
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Deepfake] Laden {url[:80]}: {exc!r}", flush=True)
+    # Webseite (YouTube, X, TikTok, Instagram …): Video über yt-dlp holen
+    def ytdl():
+        yt = _fx_ytdlp()
+        opts = {"outtmpl": str(DF_DIR / f"{rid}.%(ext)s"), "format": "best[height<=720]/best", "quiet": True, "noplaylist": True,
+                "max_filesize": _DF_MAX, "no_warnings": True}
+        with yt.YoutubeDL(opts) as y:
+            info = y.extract_info(url, download=True)
+        fs = sorted(DF_DIR.glob(f"{rid}.*"))
+        if not fs:
+            raise RuntimeError("Unter der Adresse habe ich kein Bild oder Video gefunden.")
+        return fs[0], str((info or {}).get("title") or name)[:120]
+    try:
+        return await asyncio.to_thread(ytdl)
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"Unter der Adresse habe ich kein Bild oder Video gefunden ({str(exc)[:120]}).") from exc
+
+
+async def df_start(raw: bytes = b"", fname: str = "", url: str = "", kontext: dict | None = None) -> dict:
+    kontext = {k: " ".join(str((kontext or {}).get(k) or "").split())[:800] for k in ("aussage", "person", "datum", "ort", "quelle")}
+    rid = _secrets.token_hex(6)
+    DF_DIR.mkdir(parents=True, exist_ok=True)
+    url = str(url or "").strip()
+    if raw:
+        if len(raw) > _DF_MAX:
+            raise RuntimeError("Die Datei ist zu groß (höchstens 400 MB).")
+        kind = df_kind(raw[:64], fname)
+        if not kind:
+            raise RuntimeError("Das ist kein Bild, Video oder Ton, den ich kenne.")
+        ext = Path(fname).suffix.lower()[:6] if Path(fname).suffix else {"bild": ".jpg", "video": ".mp4", "audio": ".mp3"}[kind]
+        f = DF_DIR / f"{rid}{ext}"
+        f.write_bytes(raw)
+        name = Path(fname).name[:120] or f"Datei {rid}"
+    elif url:
+        f, name = await _df_download(url, rid)
+        kind = df_kind(f.read_bytes()[:64], f.name)
+        if not kontext["quelle"]:
+            kontext["quelle"] = url[:800]
+    else:
+        raise RuntimeError("Bitte eine Datei hochladen oder eine Adresse angeben.")
+    if not kind:
+        f.unlink(missing_ok=True)
+        raise RuntimeError("Das ist kein Bild, Video oder Ton, den ich kenne.")
+    r = {"id": rid, "ts": time.time(), "status": "läuft", "fortschritt": "Start", "name": name, "art": kind, "datei": f.name,
+         "url": url[:800], "url_bild": bool(url) and kind == "bild", "kontext": kontext, "punkte": {}, "urteil": None}
+    _df_put(r)
+    task = asyncio.create_task(_df_run(rid))
+    _df_tasks.add(task)
+    task.add_done_callback(_df_tasks.discard)
+    art = {"bild": "das Bild", "video": "das Video", "audio": "den Ton"}[kind]
+    return {"ok": True, "pruefung": _df_card(r), "meldung": f"Ich prüfe {art} nach deiner Deepfake-Checkliste. Das dauert ungefähr eine Minute, ich sage Bescheid."}
+
+
+def df_delete(rid: str) -> dict:
+    with _df_lock:
+        rs = _df_all()
+        if not any(r["id"] == rid for r in rs):
+            raise RuntimeError("Prüfung nicht gefunden.")
+        if not _re.fullmatch(r"[0-9a-f]{12}", rid):
+            raise RuntimeError("Prüfung nicht gefunden.")
+        for f in DF_DIR.glob(f"{rid}*"):
+            f.unlink(missing_ok=True)
+        _kv_set(_DF_KEY, [r for r in rs if r["id"] != rid])
+    return {"ok": True, "meldung": "Prüfung gelöscht."}
+
+
+def _df_last(rid: str = "") -> dict | None:
+    rs = sorted(_df_all(), key=lambda r: -(r.get("ts") or 0))
+    return next((r for r in rs if r["id"] == rid), None) if rid else (rs[0] if rs else None)
+
+
+def df_say(r: dict) -> str:
+    if r.get("status") == "läuft":
+        return f"Die Prüfung von „{r.get('name')}“ läuft noch ({r.get('fortschritt') or 'Start'})."
+    if r.get("status") == "fehler":
+        return f"Die Prüfung von „{r.get('name')}“ ging schief: {r.get('fehler')}"
+    return f"„{r.get('name')}“: {(r.get('urteil') or {}).get('text', '')}"
+
+
+# --- HTTP ---
+@app.get("/j/deepfake")
+async def df_list():
+    rs = sorted(_df_all(), key=lambda r: -(r.get("ts") or 0))
+    return JSONResponse({"pruefungen": [_df_card(r) for r in rs], "punkte": [{"key": k, "gruppe": g, "titel": t, "frage": q} for k, g, t, q in DF_PUNKTE],
+                         "status": DF_STATUS, "c2pa_lib": _df_c2pa_lib()}, headers={"Cache-Control": "no-store"})
+
+
+def _df_c2pa_lib() -> bool:
+    try:
+        import c2pa  # type: ignore  # noqa: F401,PLC0415
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@app.get("/j/deepfake/p/{rid}")
+async def df_one(rid: str):
+    r = _df_get(rid)
+    if not r:
+        return JSONResponse({"fehler": "Prüfung nicht gefunden."}, status_code=404)
+    return JSONResponse({**r, "links": r.get("links") or df_links(r)}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/deepfake/datei/{rid}")
+async def df_file(rid: str):
+    r = _df_get(rid)
+    if not r or not r.get("datei"):
+        return Response("nicht gefunden", status_code=404)
+    f = DF_DIR / r["datei"]
+    if not f.is_file():
+        return Response("nicht gefunden", status_code=404)
+    mt = _mimetypes.guess_type(f.name)[0] or {"bild": "image/jpeg", "video": "video/mp4", "audio": "audio/mpeg"}.get(r.get("art"), "application/octet-stream")
+    return FileResponse(f, media_type=mt, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/deepfake/bild/{rid}/{n}")
+async def df_frame(rid: str, n: int, dl: int = 0):
+    if not _re.fullmatch(r"[0-9a-f]{12}", rid) or not 0 <= n < 6:
+        return Response("nicht gefunden", status_code=404)
+    f = DF_DIR / f"{rid}-f{n}.jpg"
+    if not f.is_file():
+        return Response("nicht gefunden", status_code=404)
+    h = {"Cache-Control": "no-store"}
+    if dl:
+        h["Content-Disposition"] = f'attachment; filename="pruefung-{rid}-bild{n + 1}.jpg"'
+    return FileResponse(f, media_type="image/jpeg", headers=h)
+
+
+@app.post("/j/deepfake")
+async def df_post(request: Request):
+    try:
+        ct = request.headers.get("content-type", "")
+        if ct.startswith("multipart/"):
+            f = await request.form()
+            x = f.get("datei")
+            raw = await x.read() if x is not None and hasattr(x, "read") else b""
+            fname = getattr(x, "filename", "") or ""
+            d = {k: str(f.get(k) or "") for k in ("url", "aussage", "person", "datum", "ort", "quelle", "aktion", "id")}
+        else:
+            d = await request.json()
+            raw, fname = b"", ""
+        a = str(d.get("aktion") or "")
+        if a == "loeschen":
+            return JSONResponse(df_delete(str(d.get("id") or "")))
+        if a == "nochmal":
+            old = _df_get(str(d.get("id") or ""))
+            if not old:
+                raise RuntimeError("Prüfung nicht gefunden.")
+            k = {**(old.get("kontext") or {}), **{x: d[x] for x in ("aussage", "person", "datum", "ort", "quelle") if d.get(x) is not None}}
+            raw = (DF_DIR / old["datei"]).read_bytes() if (DF_DIR / old["datei"]).is_file() else b""
+            if not raw:
+                raise RuntimeError("Die Datei der Prüfung ist nicht mehr da.")
+            return JSONResponse(await df_start(raw, old.get("name") if Path(str(old.get("name"))).suffix else old["datei"], "", k))
+        return JSONResponse(await df_start(raw, fname, str(d.get("url") or ""), d))
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Deepfake] {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Das ging nicht: {str(exc)[:200]}"})
+
+
+# --- Werkzeuge ---
+@_tool("deepfake_pruefen", "Deepfake-Prüfer: Bild, Video oder Ton unter einer Adresse nach der Deepfake-Checkliste prüfen (Mimik, Blinzeln, Lippen, "
+       "Stimme, Licht, Übergänge, Hintergrund, Details, Metadaten/C2PA, Quellen/Faktenchecks). Ergebnis kommt nach ca. 1 Minute.",
+       {"url": ("text", True, "Adresse des Bildes/Videos (auch YouTube, X, TikTok …)"), "aussage": ("text", False, "was behauptet wird"),
+        "person": ("text", False, "wer zu sehen ist"), "datum": ("text", False, "angebliches Datum"), "ort": ("text", False, "angeblicher Ort")},
+       "normal", group=_DF_REG)
+async def _t_df_pruefen(a, ctx):
+    try:
+        r = await df_start(b"", "", a.get("url") or "", a)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"deepfake": {"pruefung": r["pruefung"]["id"]}}}
+
+
+@_tool("deepfake_ergebnis", "Deepfake-Prüfer: Ergebnis der letzten (oder einer bestimmten) Prüfung sagen.", {"id": ("text", False, "")}, "lesen", group=_DF_REG)
+async def _t_df_ergebnis(a, ctx):
+    r = _df_last(str(a.get("id") or ""))
+    if not r:
+        return {"meldung": "Es gibt noch keine Deepfake-Prüfung. Sag zum Beispiel: „Prüfe dieses Video auf Deepfake“ mit dem Link."}
+    return {"meldung": df_say(r), "punkte": r.get("punkte"), "_client": {"deepfake": {"pruefung": r["id"]}}}
+
+
+@_tool("deepfake_zeigen", "Den Deepfake-Prüfer öffnen (tab: pruefen|berichte|checkliste).", {"tab": ("text", False, "")}, "lesen", group=_DF_REG)
+async def _t_df_zeigen(a, ctx):
+    return {"meldung": "Ich öffne den Deepfake-Prüfer.", "_client": {"deepfake": {"tab": a.get("tab") or ""}}}
+
+
+@_tool("avatar_natur", "Avatar-Modus natürlicher einstellen: mimik ruhig|natuerlich|lebhaft, pausen (Atempausen in der Stimme) an/aus, licht "
+       "(Licht passend zur Szene) an/aus. Die KI-Markierung bleibt immer.",
+       {"mimik": ("text", False, ""), "pausen": ("text", False, "an|aus"), "licht": ("text", False, "an|aus")}, "normal", group=_AV_REG)
+async def _t_av_natur(a, ctx):
+    def b(v):
+        return None if v in (None, "") else str(v).lower() in ("an", "ein", "true", "1", "ja")
+    try:
+        n = av_natur_set(mimik=a.get("mimik") or None, pausen=b(a.get("pausen")), licht=b(a.get("licht")))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"natur": n, "meldung": f"Avatar: Mimik {_AV_MIMIK[n['mimik']].lower()}, Atempausen {'an' if n['pausen'] else 'aus'}, "
+                                   f"Licht passend zur Szene {'an' if n['licht'] else 'aus'}. Die KI-Markierung bleibt immer drin."}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "deepfake")
+
+# --- Per Sprache ---
+_DF_URL = _re.compile(r"https?://\S+")
+_DF_RES = _re.compile(r"\b(?:was|wie)\s+(?:kam|ist|war|lautet)\b.*\b(?:deep\s*-?\s*fake|fake)-?(?:prüfung|check|test)?|\bergebnis\s+(?:der\s+)?(?:letzten\s+)?"
+                      r"deep\s*-?\s*fake|\bdeep\s*-?\s*fake-?(?:prüfung|check)\s+(?:ergebnis|fertig)", _re.I)
+_DF_OPEN = _re.compile(r"\b(?:öffne|zeig\w*|starte?)\b.*\bdeep\s*-?\s*fake-?(?:prüfer|check\w*|erkennung|test)\b|^\s*(?:jarvis[\s,]*)?deep\s*-?\s*fake-?prüfer\s*[.!]?\s*$"
+                       r"|\b(?:öffne|zeig\w*)\b.*\bfake-?(?:prüfer|check\w*)\b", _re.I)
+_DF_CHECK = _re.compile(r"\b(?:prüf\w*|check\w*|untersuch\w*|teste?|analysier\w*|erkenne?)\b.*\b(?:deep\s*-?\s*fakes?|fakes?|echt(?:heit)?|ki-?(?:erzeugt|generiert|bild|video|fake)|"
+                        r"manipuliert|gefälscht|fälschung)\b|\bist\s+(?:das|dies\w*)(?:\s+\w+)?\s+(?:wirklich\s+)?(?:echt|ein\s+deep\s*-?\s*fake|(?:ein\s+)?fake|"
+                        r"ki(?:-?(?:erzeugt|generiert))?|gefälscht|manipuliert)\b", _re.I)
+_AV_NAT = _re.compile(r"\bavatar\w*\b.*\b(natürlicher|lebhafter|lebendiger|ruhiger|mimik|atempausen|pausen)\b|\b(mimik|atempausen)\b.*\bavatar", _re.I)
+
+
+async def df_nl(text: str, dev: str):
+    t = text.strip()
+    if _DF_RES.search(t):
+        return {"tool": ("deepfake_ergebnis", {})}
+    if _DF_OPEN.search(t) and not _DF_URL.search(t):
+        return {"say": "Ich öffne den Deepfake-Prüfer.", "deepfake": {}}
+    if _DF_CHECK.search(t):
+        m = _DF_URL.search(t)
+        if m:
+            url = m.group(0).rstrip(").,!?“\"'")
+            rest = " ".join((t[: m.start()] + " " + t[m.end():]).split())
+            ab = _re.search(r"(?:behauptet|angeblich|soll(?:\s+\w+)?\s+(?:gesagt|sagen)\s*(?:haben)?)\s*[:,]?\s*(.+)$", rest, _re.I)
+            return {"tool": ("deepfake_pruefen", {"url": url, "aussage": ab.group(1).strip() if ab else ""})}
+        return {"say": "Gern. Ich öffne den Deepfake-Prüfer. Lade dort das Bild oder Video hoch, oder sag mir den Link dazu.", "deepfake": {"tab": "pruefen"}}
+    if _AV_NAT.search(t):
+        low = t.lower()
+        a = {}
+        if "lebhaft" in low or "lebendig" in low:
+            a["mimik"] = "lebhaft"
+        elif "ruhig" in low:
+            a["mimik"] = "ruhig"
+        elif "natürlich" in low:
+            a["mimik"] = "natuerlich"
+            a["pausen"] = "an"
+            a["licht"] = "an"
+        if "pausen" in low:
+            a["pausen"] = "aus" if _re.search(r"\b(?:ohne|keine|aus)\b", low) else "an"
+        return {"tool": ("avatar_natur", a)} if a else None
+    return None
+
+
+_df_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Deepfake-Prüfer + Avatar-Natürlichkeit per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _df_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if 2 < len(t) < 2600:
+        try:
+            r = await df_nl(t, dev)
+            if r:
+                if r.get("tool"):
+                    name, args = r["tool"]
+                    ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+                    res = await tool_run(name, args, ctx)
+                    if res.get("_needs_ok"):
+                        return _ask_tool(dev, name, args, ctx, "{meldung}")
+                    if res.get("fehler"):
+                        return {"handled": True, "say": str(res["fehler"]), "display": str(res["fehler"])}
+                    say = str(res.get("meldung") or "Erledigt.")
+                    out = {"handled": True, "say": say, "display": say}
+                    cl = res.get("_client") or {}
+                    if cl.get("deepfake") is not None:
+                        out["deepfake"] = cl["deepfake"]
+                    return out
+                out = {"handled": True, "say": r.get("say", ""), "display": r.get("say", "")}
+                if r.get("deepfake") is not None:
+                    out["deepfake"] = r["deepfake"]
+                return out
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Deepfake per Sprache: {exc!r}", flush=True)
+    return await _df_prev_phase2(text, dev)
+
+
+# GET-Seiten des Prüfers vor die Weltblick-Auffangseite einsortieren (sonst 404)
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+@app.on_event("startup")
+async def _df_start_up() -> None:
+    if IS_PC:
+        return
+    DF_DIR.mkdir(parents=True, exist_ok=True)
+    with _df_lock:
+        rs = _df_all()
+        if any(r.get("status") == "läuft" for r in rs):
+            for r in rs:
+                if r.get("status") == "läuft":
+                    r.update(status="fehler", fehler="Abgebrochen (Server-Neustart). „Noch einmal prüfen“ drücken.", fortschritt="")
+            _kv_set(_DF_KEY, rs)
+
 # ---------------- Werkzeuge in Bereichen (kürzerer Prompt) ----------------
 # Sven (14.12.): Werkzeuge aufräumen. Bisher gingen bei JEDER Frage alle ~300 Werkzeuge mit Beschreibung an die KI (~18.000 Tokens).
 # Jetzt: Kern-Werkzeuge immer ganz, große Familien als "Bereich" in einer Zeile. Passt die Frage (oder die letzten Fragen)
@@ -59198,6 +60291,8 @@ TOOL_BEREICHE = [
      "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
     ("raum", "WLAN-Sensor (RuView)", ("raum_",), ("raum", "ruview", "wlan-sensor", "anwesen", "jemand", "zuhause", "sturz", "atmung", "puls", "vital", "bewegung"),
      "WLAN als Raumsensor: Anwesenheit, Personen, Bewegung, Sturz, Atmung/Puls, Server/Knoten einrichten"),
+    ("deepfake", "Deepfake-Prüfer", ("deepfake_",), ("deepfake", "deep fake", "fake", "gefälscht", "gefaelscht", "manipuliert", "faktencheck"),
+     "Bilder, Videos und Ton nach der Deepfake-Checkliste prüfen, Ergebnis sagen, Prüfer öffnen"),
     ("avatar", "Avatar-Modus", ("avatar_",), ("avatar", "ki-bild", "ki bild", "ki-video", "ki-stimme", "einladung", "zustimmung"),
      "KI-Bilder/Stimme/Videos nur von Personen mit eigener Zustimmung: einladen, erzeugen, widerrufen"),
     ("daten", "Daten-Labor", ("daten_",), ("daten", "analyse", "analys", "diagramm", "tabelle", "csv", "excel", "statistik", "auswert", "pandas", "gephi", "tableau"),

@@ -1902,6 +1902,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8.5 8.5a3 3 0 0 1-2 .9L5 20l.6-4.5a3 3 0 0 1 .9-2z"/><path d="m12 6 6 6"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M6.5 17v-5M11 17V7M15.5 17v-7M20 17V4"/></symbol>
+  <symbol id="i-dfcheck" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><circle cx="11.5" cy="11" r="2.8"/><path d="M13.6 13.1l2.4 2.4"/></symbol>
   <symbol id="i-avatar" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/><path d="M18 3l.8 1.7L20.5 5.5l-1.7.8L18 8l-.8-1.7L15.5 5.5l1.7-.8z"/></symbol>
   <symbol id="i-re" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M6 1v2M11 1v2M6 14v2M1 6h2M1 11h2M14 6h2"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m19 19 3 3"/></symbol>
 </svg>
@@ -9141,6 +9142,7 @@ function showAnswer(j) {
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
   if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
+  if (j.deepfake && typeof DFP !== "undefined") DFP.voice(j.deepfake);
   if (j.maildesign && typeof MDES !== "undefined") MDES.voice(j.maildesign);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
@@ -12791,6 +12793,7 @@ const ASSIST = {
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
     if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
+    if (c.deepfake && typeof DFP !== "undefined") DFP.voice(c.deepfake);
     if (c.maildesign && typeof MDES !== "undefined") MDES.voice(c.maildesign);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
@@ -18808,7 +18811,7 @@ const AVA = (() => {
   }
   async function open(on, o = {}) {
     ensure(); $("#av-dlg").hidden = $("#av-bg").hidden = !on;
-    if (!on) { stopRec(true); clearInterval(S.poll); S.poll = 0; return; }
+    if (!on) { stopRec(true); stopPrev(); clearInterval(S.poll); S.poll = 0; return; }
     openDrawer(false);
     $("#av-body").innerHTML = '<span class="hint">Lade…</span>';
     await load();
@@ -18888,23 +18891,46 @@ const AVA = (() => {
   }
   function consentView(B) {
     const n = S.neu, ich = n.rolle === "ich";
-    const satz = `Ich, ${n.name || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. Ich kann das jederzeit widerrufen.`;
+    const satz = `Ich, ${n.name || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme nutzt.`;
     B.innerHTML = `<div class="am-card"><h4>${ich ? "Meinen Avatar einrichten" : "Neue Person: Zustimmung aufnehmen"}</h4>
         ${ich ? "" : '<div class="av-intro">Die Person selbst sitzt vor der Kamera und spricht den Satz. Ohne ihre eigene Aufnahme geht es nicht.</div>'}
         <label class="av-lbl">Name${ich ? " (dein Name)" : " der Person"}</label><input id="av-name" value="${E(n.name)}" placeholder="Vorname Nachname" autocomplete="off">
         <div class="av-satz" id="av-satz">„${E(satz)}“</div>
-        <div class="av-cam"><video id="av-video" playsinline muted></video><div class="av-recdot" id="av-recdot" hidden>● Aufnahme <span id="av-rect">0</span> s</div></div>
-        <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="av-rec">${S.rec ? "Stopp und prüfen" : "Kamera an und Aufnahme starten"}</button>
+        <div class="av-cam"><video id="av-video" playsinline muted autoplay poster="${BLANK}"></video><div class="av-camwait" id="av-camwait">${S.camErr ? E(S.camErr) : "Kamera startet …"}</div><div class="av-recdot" id="av-recdot" hidden>● Aufnahme <span id="av-rect">0</span> s</div></div>
+        <ol class="av-steps"><li>Gesicht mittig ins Bild.</li><li>„Aufnahme starten“ drücken und den Satz oben ruhig vorlesen.</li><li>„Fertig“ drücken. Kleine Versprecher sind kein Problem.</li></ol>
+        <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="av-rec"${S.checking ? " disabled" : ""}>${S.checking ? "Prüfe …" : S.rec ? "Fertig" : "Aufnahme starten"}</button>
           <button class="small-btn" data-act="av-cancel">Abbrechen</button><span class="hint" id="av-recst"></span></div>
-        <small class="hint">Jarvis macht während der Aufnahme 3 Fotos. Gespeichert werden Aufnahme, Fotos und das Erkannte als Nachweis.</small></div>`;
-    $("#av-name").addEventListener("input", e => { S.neu.name = e.target.value; $("#av-satz").textContent = `„Ich, ${e.target.value.trim() || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. Ich kann das jederzeit widerrufen.“`; });
-    if (S.rec && S.rec.stream) { const v = $("#av-video"); v.srcObject = S.rec.stream; v.play().catch(() => {}); $("#av-recdot").hidden = false; }
+        ${S.lastErr ? `<div class="av-err">${E(S.lastErr)}</div>` : ""}
+        <small class="hint">Du kannst das jederzeit widerrufen. Jarvis macht während der Aufnahme 3 Fotos. Gespeichert werden Aufnahme, Fotos und das Erkannte als Nachweis.</small></div>`;
+    $("#av-name").addEventListener("input", e => { S.neu.name = e.target.value; $("#av-satz").textContent = `„Ich, ${e.target.value.trim() || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme nutzt.“`; });
+    if (S.rec && S.rec.stream) { attach(S.rec.stream); $("#av-recdot").hidden = false; }
+    else preview();
   }
+  const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  /* Vorschau: Kamera läuft schon vor der Aufnahme (live statt grauem Play-Symbol), dieselbe Kamera nimmt dann auf */
+  function attach(st) {
+    const v = $("#av-video"); if (!v) return;
+    if (v.srcObject !== st) v.srcObject = st;
+    const w = $("#av-camwait");
+    const ok = () => { if (w) w.hidden = true; };
+    v.onplaying = ok; v.play().then(ok).catch(() => { if (w) { w.hidden = false; w.textContent = "Tippen, um die Kamera zu zeigen"; } v.onclick = () => v.play().then(ok).catch(() => {}); });
+  }
+  async function preview() {
+    if (S.prev && S.prev.active) return attach(S.prev);
+    if (S.prevBusy) return; S.prevBusy = true;
+    try { S.prev = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: "user", width: { ideal: 1280 } } }); S.camErr = ""; }
+    catch (e) { S.prev = null; S.camErr = "Kein Zugriff auf Kamera/Mikrofon: " + e.message; const w = $("#av-camwait"); if (w) w.textContent = S.camErr; }
+    S.prevBusy = false;
+    if (S.prev && S.neu && $("#av-video")) attach(S.prev); else stopPrev();
+  }
+  function stopPrev() { if (S.prev) { S.prev.getTracks().forEach(t => t.stop()); S.prev = null; } }
   const snap = v => new Promise(r => { try { const c = document.createElement("canvas"); c.width = v.videoWidth || 640; c.height = v.videoHeight || 480; c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => r(b), "image/jpeg", .9); } catch { r(null); } });
   async function startRec(kind, pid) {
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia(kind === "probe" ? { audio: true } : { audio: true, video: { facingMode: "user", width: { ideal: 1280 } } }); }
+    if (kind === "consent" && S.prev && S.prev.active) { stream = S.prev; S.prev = null; }
+    else try { stream = await navigator.mediaDevices.getUserMedia(kind === "probe" ? { audio: true } : { audio: true, video: { facingMode: "user", width: { ideal: 1280 } } }); }
     catch (e) { toast("Kein Zugriff auf " + (kind === "probe" ? "das Mikrofon" : "Kamera/Mikrofon") + ": " + e.message, "err"); return; }
+    S.lastErr = "";
     const mime = ["video/webm;codecs=vp8,opus", "video/webm", "audio/webm;codecs=opus", "audio/webm", "video/mp4", "audio/mp4"].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m) && (kind !== "probe" || m.startsWith("audio"))) || "";
     const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
     const R = S.rec = { kind, pid, stream, mr, chunks: [], fotos: [], t0: Date.now(), tick: 0 };
@@ -18927,12 +18953,13 @@ const AVA = (() => {
     const r = await stopRec(false); if (!r) return;
     const blob = new Blob(r.chunks, { type: r.mr.mimeType || "video/webm" });
     if (kind === "consent") {
-      const st = $("#av-recst"); if (st) st.textContent = "Prüfe den Satz …";
+      S.checking = true; show(); const st = $("#av-recst"); if (st) st.textContent = "Prüfe den Satz …";
       const fd = new FormData(); fd.append("name", (S.neu || {}).name || ""); fd.append("rolle", (S.neu || {}).rolle || "person"); fd.append("aufnahme", blob, "zustimmung.webm");
       r.fotos.forEach((f, i) => fd.append("foto", f, `foto-${i + 1}.jpg`));
       const j = await form("/j/avatar/zustimmung", fd);
-      if (res(j)) { S.neu = null; await load(); show("personen"); }
-      else { const s2 = $("#av-recst"); if (s2) s2.textContent = ""; show(); }
+      S.checking = false;
+      if (j && !j.fehler) { res(j); S.neu = null; S.lastErr = ""; stopPrev(); await load(); show("personen"); }
+      else { S.lastErr = (j && j.fehler) || "Fehler"; sfx("error"); show(); }
     } else {
       const fd = new FormData(); fd.append("person", r.pid); fd.append("aufnahme", blob, "probe.webm");
       res(await form("/j/avatar/probe", fd)); S.d = await get(); show();
@@ -18955,7 +18982,11 @@ const AVA = (() => {
         ${S.art === "video" ? `<label class="av-lbl">Bild für das Video</label><select id="av-vbild"><option value="">Foto aus der Zustimmung</option>${bilder.map(b => `<option value="${E(b.id)}">Avatar-Bild: ${E(b.text.slice(0, 50))}</option>`).join("")}</select>` : ""}
         ${need ? `<div class="hint" style="margin-top:6px">${E(need)}</div>` : ""}
         <div class="dx-stack" style="margin-top:10px"><button class="small-btn on" data-act="av-go"${S.busy || need ? " disabled" : ""}>${S.busy ? "Erstelle …" : "Erstellen"}</button></div>
-        <small class="hint">Ergebnisse tragen sichtbar „KI-erzeugt“ (Ton: Hinweis am Anfang) und den Vermerk in den Metadaten. Per Sprache: „Mach ein Avatar-Bild von mir als …“, „Sag mit meiner Stimme: …“, „Mach ein Video von mir, wie ich sage: …“.</small></div>`;
+        <small class="hint">Ergebnisse tragen sichtbar „KI-erzeugt“ (Ton: Hinweis am Anfang) und den Vermerk in den Metadaten. Per Sprache: „Mach ein Avatar-Bild von mir als …“, „Sag mit meiner Stimme: …“, „Mach ein Video von mir, wie ich sage: …“.</small></div>
+      <div class="am-card"><h4>Natürlichkeit</h4><div class="av-nat"><span>Mimik</span>${Object.entries(d.mimik || { ruhig: "Ruhig", natuerlich: "Natürlich", lebhaft: "Lebhaft" }).map(([k, n]) => `<button class="small-btn${(d.natur || {}).mimik === k ? " on" : ""}" data-act="av-nat" data-m="${k}">${E(n)}</button>`).join("")}
+          <label><input type="checkbox" id="av-pausen"${(d.natur || {}).pausen !== false ? " checked" : ""}> Atempausen in der Stimme</label>
+          <label><input type="checkbox" id="av-licht"${(d.natur || {}).licht !== false ? " checked" : ""}> Licht passend zur Szene</label></div>
+        <small class="hint">Video: natürliches Blinzeln und Kopfbewegung, Mund zu bei Stille, Lippen folgen der Stimme. Stimme: mehr Tonhöhe und Pausen. Die KI-Markierung bleibt immer drin und ist nicht abschaltbar. Per Sprache: „Mach den Avatar lebhafter“.</small></div>`;
   }
 
   /* ---------- Ergebnisse ---------- */
@@ -18975,7 +19006,7 @@ const AVA = (() => {
   async function act(a, b) {
     if (a === "av-close") return open(false);
     if (a === "av-reload") { await load(); return show(); }
-    if (a === "av-tab") { if (S.rec) await stopRec(true); S.neu = null; S.dlg = null; S.inv = null; return show(b.dataset.tab); }
+    if (a === "av-tab") { if (S.rec) await stopRec(true); stopPrev(); S.lastErr = ""; S.neu = null; S.dlg = null; S.inv = null; return show(b.dataset.tab); }
     if (a === "av-ask") { S.dlg = b.dataset.n; return show("personen"); }
     if (a === "av-askx" || a === "av-invdone") { S.dlg = null; S.inv = null; await load(); return show(); }
     if (a === "av-here") { S.dlg = null; S.neu = { name: b.dataset.n, rolle: "person" }; return show(); }
@@ -18987,7 +19018,7 @@ const AVA = (() => {
     if (a === "av-share") { try { await navigator.share({ title: "Einladung KI-Avatar", text: `Hallo ${S.inv.name}, darf Jarvis dein Gesicht und deine Stimme für KI-Avatare nutzen? Du entscheidest selbst:`, url: S.inv.url }); } catch {} return; }
     if (a === "av-conn") { open(false); return typeof ZOOM !== "undefined" && ZOOM.goSet ? ZOOM.goSet("conn", "Avatar") : openDrawer(true); }
     if (a === "av-new") { S.neu = { name: "", rolle: b.dataset.rolle === "ich" ? "ich" : "person" }; return show("personen"); }
-    if (a === "av-cancel") { await stopRec(true); S.neu = null; return show(); }
+    if (a === "av-cancel") { await stopRec(true); stopPrev(); S.neu = null; S.lastErr = ""; return show(); }
     if (a === "av-rec") {
       if (S.rec) return finishRec();
       if (!((S.neu || {}).name || "").trim()) return toast("Bitte zuerst den Namen eintragen.", "err");
@@ -19009,6 +19040,7 @@ const AVA = (() => {
     if (a === "av-fdel") { res(await post({ aktion: "foto_loeschen", person: b.dataset.id, foto: b.dataset.f })); S.d = await get(); return show(); }
     if (a === "av-make") { S.sel = b.dataset.id; return show("erstellen"); }
     if (a === "av-art") { S.art = b.dataset.a; return show(); }
+    if (a === "av-nat") { const j = await post({ aktion: "natur", mimik: b.dataset.m }); if (res(j)) { S.d.natur = j.natur; } return show(); }
     if (a === "av-go") {
       const text = ($("#av-text").value || "").trim(); if (!text) return toast("Bitte etwas eintragen.", "err");
       S.busy = true; show(); $("#av-text") && ($("#av-text").value = text);
@@ -19026,6 +19058,7 @@ const AVA = (() => {
   document.addEventListener("change", async e => {
     const i = e.target.closest("[data-avfoto]"); if (i && i.files && i.files[0]) { const fd = new FormData(); fd.append("person", i.dataset.avfoto); fd.append("foto", i.files[0]); res(await form("/j/avatar/foto", fd)); S.d = await get(); return show(); }
     if (e.target.id === "av-sel") { S.sel = e.target.value; show(); }
+    if (e.target.id === "av-pausen" || e.target.id === "av-licht") { const j = await post({ aktion: "natur", [e.target.id.slice(3)]: e.target.checked }); if (res(j)) S.d.natur = j.natur; }
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#av-dlg") && !$("#av-dlg").hidden && !S.rec && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
   return { open, voice(c) { open(true, c || {}); } };
@@ -19050,6 +19083,9 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "avatar", n: "Avatar-
   #av-dlg .av-satz { margin: 10px 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(var(--acc-rgb), .06); border-radius: 6px; font-size: 15px; line-height: 1.5; }
   #av-dlg .av-cam { position: relative; max-width: 480px; aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden; }
   #av-dlg .av-cam video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #av-dlg .av-camwait { position: absolute; inset: 0; display: grid; place-items: center; color: #cfd8e3; font-size: 14px; text-align: center; padding: 12px; pointer-events: none; }
+  #av-dlg .av-steps { margin: 8px 0 0; padding-left: 20px; line-height: 1.5; color: var(--muted); }
+  #av-dlg .av-err { margin-top: 8px; padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--err, #f85149); background: rgba(248,81,73,.08); overflow-wrap: anywhere; }
   #av-dlg .av-recdot { position: absolute; top: 8px; left: 10px; color: #ff5a5a; font-weight: 600; font-size: 13px; text-shadow: 0 1px 2px #000; }
   #av-dlg .av-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
   #av-dlg .av-r { padding: 8px; } #av-dlg .av-r a.small-btn { text-decoration: none; }
@@ -19070,7 +19106,197 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "avatar", n: "Avatar-
   #av-dlg .av-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
   #av-dlg .av-opts .small-btn { display: flex; flex-direction: column; align-items: flex-start; padding: 10px 14px; text-align: left; } #av-dlg .av-opts small { color: var(--muted); font-size: 11.5px; }
   #av-dlg .av-qr { display: block; width: 220px; max-width: 70vw; background: #fff; border-radius: 10px; margin: 8px 0; }
+  #av-dlg .av-nat { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; } #av-dlg .av-nat label { display: flex; gap: 6px; align-items: center; } #av-dlg .av-nat input[type=checkbox] { width: auto; }
   @media (max-width: 720px) { #av-dlg .av-ps, #av-dlg .av-grid { grid-template-columns: 1fr; } }`; document.head.append(st); }
+
+/* ================= Deepfake-Prüfer: Bild, Video, Ton nach der Checkliste prüfen (Material + Kontext/Quelle) ================= */
+const DFP = (() => {
+  const S = { d: null, tab: "pruefen", cur: null, busy: false, poll: 0, file: null, zoom: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["pruefen", "Prüfen"], ["berichte", "Berichte"], ["checkliste", "Checkliste"]];
+  const ART = { bild: "Bild", video: "Video", audio: "Ton" };
+  const ST = { ok: "unauffällig", auffaellig: "auffällig", unklar: "unklar", selbst: "selbst ansehen", offen: "nicht geprüft", ki: "KI-Vermerk" };
+  const STUFE = { ki: "KI-erzeugt", hoch: "Verdacht hoch", mittel: "Verdacht mittel", gering: "Verdacht gering" };
+  const get = async () => { try { return await (await fetch("/j/deepfake", { cache: "no-store" })).json(); } catch { return { pruefungen: [], punkte: [], fehler: "Server nicht erreichbar." }; } };
+  const one = async id => { try { return await (await fetch("/j/deepfake/p/" + encodeURIComponent(id), { cache: "no-store" })).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const day = t => t ? new Date(t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+  function ensure() {
+    if ($("#df-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "df-bg"; bg.hidden = true; bg.dataset.act = "df-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "df-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Deepfake-Prüfer");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-dfcheck"/></svg>Deepfake-Prüfer<span class="esp-sub">Hinweise, kein Beweis</span></h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="df-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="df-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="df-tabs"></div><div id="df-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#df-dlg").hidden = $("#df-bg").hidden = !on;
+    if (!on) { clearInterval(S.poll); S.poll = 0; return; }
+    openDrawer(false);
+    $("#df-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get();
+    if (o.tab && TABS.some(t => t[0] === o.tab)) S.tab = o.tab;
+    if (o.pruefung) { S.tab = "berichte"; S.cur = await one(o.pruefung); }
+    show(); watch();
+  }
+  function watch() {
+    clearInterval(S.poll); S.poll = 0;
+    const run = () => ((S.d || {}).pruefungen || []).some(r => r.status === "läuft");
+    if (!run()) return;
+    S.poll = setInterval(async () => {
+      if ($("#df-dlg").hidden) return;
+      S.d = await get();
+      if (S.cur && S.cur.id) { const c = (S.d.pruefungen || []).find(r => r.id === S.cur.id); if (c && (c.status !== S.cur.status || c.fortschritt !== S.cur.fortschritt)) S.cur = await one(S.cur.id); }
+      if (S.tab === "berichte") keep(show);
+      if (!run()) { clearInterval(S.poll); S.poll = 0; }
+    }, 3000);
+  }
+  /* Video-Stand beim Neuzeichnen behalten (Zeitlupe läuft weiter) */
+  function keep(fn) { const v = $("#df-media video, #df-media audio"); const st = v ? { t: v.currentTime, r: v.playbackRate, p: !v.paused } : null; fn(); const n = $("#df-media video, #df-media audio"); if (st && n) { n.currentTime = st.t; n.playbackRate = st.r; if (st.p) n.play().catch(() => {}); } }
+  function show(t) {
+    if (t) S.tab = t;
+    $("#df-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="df-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    const B = $("#df-body"), d = S.d || {};
+    if (d.fehler) { B.innerHTML = `<div class="hint">${E(d.fehler)}</div>`; return; }
+    if (S.tab === "pruefen") return pruefen(B);
+    if (S.tab === "berichte") return S.cur && !S.cur.fehler ? bericht(B, S.cur) : liste(B, d);
+    const grp = g => (d.punkte || []).filter(p => p.gruppe === g).map(p => `<li><b>${E(p.titel)}:</b> ${E(p.frage)}</li>`).join("");
+    B.innerHTML = `<div class="am-card"><h4>Am Material</h4><ul class="av-ul">${grp("material")}</ul></div>
+      <div class="am-card"><h4>Kontext und Quelle</h4><ul class="av-ul">${grp("kontext")}</ul></div>
+      <div class="am-card"><h4>So prüft Jarvis</h4><ul class="av-ul"><li>Bild-Modell schaut auf ein Standbild (Licht, Übergänge, Hintergrund, Details) und auf eine Bildfolge mit „Ton: spricht/still“ (Mimik, Blinzeln, Lippen).</li>
+        <li>Ton: Tonhöhen-Bewegung (monoton?), Pausen je Minute, mögliche Atemzüge. Metallischen Klang bitte selbst anhören.</li>
+        <li>Websuche bei seriösen Medien und Faktencheck-Portalen (dpa, Correctiv, AFP, BR24, tagesschau, Mimikama …), dazu Rückwärtssuche-Knöpfe.</li>
+        <li>Metadaten: EXIF, XMP (DigitalSourceType), ID3, Video-Tags, C2PA${d.c2pa_lib ? " (mit Prüfung der Signatur)" : " (erkannt, Signatur nur mit c2pa-Bibliothek prüfbar)"}. Jarvis erkennt auch eigene Avatar-Ergebnisse.</li>
+        <li>Per Sprache: „Prüfe <Link> auf Deepfake“, „Ist das Video echt?“, „Was kam bei der Deepfake-Prüfung raus?“</li></ul></div>`;
+  }
+  function pruefen(B) {
+    B.innerHTML = `<div class="am-card"><h4>Was soll geprüft werden?</h4>
+        <label class="df-drop" id="df-drop"><input type="file" id="df-file" accept="image/*,video/*,audio/*" hidden>
+          <svg class="i"><use href="#i-up"/></svg><span id="df-fname">${S.file ? E(S.file.name) : "Bild, Video oder Ton hierher ziehen oder antippen"}</span></label>
+        <label class="av-lbl">oder Link (Bild, Video, YouTube, X, TikTok …)</label><input id="df-url" placeholder="https://…" inputmode="url" autocomplete="off">
+        <h4 style="margin-top:14px">Kontext (freiwillig, für Plausibilität und Faktencheck)</h4>
+        <label class="av-lbl">Was wird behauptet oder gesagt?</label><textarea id="df-aussage" rows="2" placeholder="z. B. Politikerin X kündigt im Video Y an"></textarea>
+        <div class="df-row"><div><label class="av-lbl">Person</label><input id="df-person" autocomplete="off"></div>
+          <div><label class="av-lbl">Angebliches Datum</label><input id="df-datum" placeholder="z. B. 12.12.2026" autocomplete="off"></div>
+          <div><label class="av-lbl">Ort</label><input id="df-ort" autocomplete="off"></div></div>
+        <label class="av-lbl">Wo gefunden? (Quelle, z. B. Link zum Beitrag)</label><input id="df-quelle" autocomplete="off">
+        <div class="dx-stack" style="margin-top:10px"><button class="small-btn on" data-act="df-go"${S.busy ? " disabled" : ""}>${S.busy ? "Lade hoch …" : "Prüfen"}</button></div>
+        <small class="hint">Das Ergebnis sind Hinweise je Punkt deiner Checkliste, kein Beweis. Prüfen braucht ein Bild-Modell (lokal oder externe KI) und für den Faktencheck eine KI mit Websuche.</small></div>`;
+    const dr = $("#df-drop");
+    dr.addEventListener("dragover", e => { e.preventDefault(); dr.classList.add("on"); });
+    dr.addEventListener("dragleave", () => dr.classList.remove("on"));
+    dr.addEventListener("drop", e => { e.preventDefault(); dr.classList.remove("on"); const f = e.dataTransfer.files[0]; if (f) { S.file = f; $("#df-fname").textContent = f.name; } });
+  }
+  function liste(B, d) {
+    const rs = d.pruefungen || [];
+    B.innerHTML = rs.length ? `<div class="df-list">${rs.map(r => `<button class="am-card df-li" data-act="df-open" data-id="${E(r.id)}">
+        <span class="df-badge s-${E(r.status === "fertig" ? (r.urteil || {}).stufe : r.status === "fehler" ? "fehler" : "lauf")}">${E(r.status === "fertig" ? STUFE[(r.urteil || {}).stufe] || "" : r.status === "fehler" ? "Fehler" : "läuft …")}</span>
+        <b>${E(r.name)}</b><small>${E(ART[r.art] || r.art)} · ${E(day(r.ts))}${r.status === "läuft" && r.fortschritt ? " · " + E(r.fortschritt) : ""}</small>
+        ${r.status === "fertig" ? `<small class="df-sum">${E((r.urteil || {}).text || "")}</small>` : r.status === "fehler" ? `<small class="df-sum">${E(r.fehler || "")}</small>` : ""}</button>`).join("")}</div>`
+      : '<div class="hint">Noch keine Prüfung. Unter „Prüfen“ eine Datei oder einen Link eingeben.</div>';
+  }
+  function media(r) {
+    const src = `/j/deepfake/datei/${encodeURIComponent(r.id)}`;
+    if (r.art === "bild") return `<div class="df-img${S.zoom ? " z" : ""}" data-act="df-zoom" title="Lupe an/aus"><img src="${src}" alt="Geprüftes Bild"></div>
+      <div class="dx-stack df-ctl"><button class="small-btn" data-act="df-zoom">${S.zoom ? "Lupe aus" : "Lupe (2×)"}</button><button class="small-btn" data-act="df-full">Vollbild</button></div>`;
+    const tag = r.art === "video" ? `<video id="df-v" controls playsinline preload="metadata" src="${src}"></video>` : `<audio id="df-v" controls preload="metadata" src="${src}"></audio>`;
+    return `${tag}<div class="dx-stack df-ctl"><span class="hint">Tempo:</span>${[0.25, 0.5, 1].map(x => `<button class="small-btn" data-act="df-rate" data-r="${x}">${x === 1 ? "1×" : x === 0.5 ? "½" : "¼"}</button>`).join("")}
+      ${r.art === "video" ? `<button class="small-btn" data-act="df-step" data-s="-1" title="Bild zurück">◀ Bild</button><button class="small-btn" data-act="df-step" data-s="1" title="Bild vor">Bild ▶</button><button class="small-btn" data-act="df-full">Vollbild</button>` : ""}</div>`;
+  }
+  function bericht(B, r) {
+    const P = r.punkte || {}, pk = (S.d || {}).punkte || [];
+    const row = p => { const v = P[p.key] || { status: r.status === "läuft" ? "lauf" : "offen", grund: r.status === "läuft" ? "wird geprüft …" : "" };
+      return `<div class="df-pt"><span class="df-st s-${E(v.status)}">${E(ST[v.status] || "läuft")}</span><div><b>${E(p.titel)}</b><small class="df-q">${E(p.frage)}</small>${v.grund ? `<div>${E(v.grund)}</div>` : ""}</div></div>`; };
+    const u = r.urteil || {}, k = r.kontext || {}, meta = r.meta || {};
+    B.innerHTML = `<div class="dx-stack" style="margin-bottom:8px"><button class="small-btn" data-act="df-back">← Alle Berichte</button><span class="am-sp"></span>
+        <button class="small-btn" data-act="df-again" data-id="${E(r.id)}">Noch einmal prüfen</button><button class="small-btn danger" data-act="df-del" data-id="${E(r.id)}">Löschen</button></div>
+      ${r.status === "läuft" ? `<div class="am-card df-urteil s-lauf"><b>Prüfe …</b> ${E(r.fortschritt || "")}</div>` : r.status === "fehler" ? `<div class="am-card df-urteil s-fehler"><b>Fehler:</b> ${E(r.fehler || "")}</div>`
+        : `<div class="am-card df-urteil s-${E(u.stufe)}"><b>${E(STUFE[u.stufe] || "")}</b> ${E(u.text || "")}</div>`}
+      <div class="df-cols"><div class="am-card df-m"><h4>${E(r.name)} <small>${E(ART[r.art] || "")}${r.dauer ? " · " + E(Math.round(r.dauer)) + " s" : ""}</small></h4><div id="df-media">${media(r)}</div>
+          ${r.bilder ? `<div class="df-frames">${Array.from({ length: r.bilder }, (_, i) => `<a href="/j/deepfake/bild/${E(r.id)}/${i}?dl=1" download title="Standbild ${i + 1} herunterladen (für die Rückwärtssuche)"><img loading="lazy" src="/j/deepfake/bild/${E(r.id)}/${i}" alt="Standbild ${i + 1}"></a>`).join("")}</div>` : ""}
+          ${r.art !== "audio" ? `<h4 style="margin-top:10px">Rückwärtssuche</h4><div class="dx-stack">${(r.links || []).map(l => `<a class="small-btn" href="${E(l.url)}" target="_blank" rel="noopener noreferrer">${E(l.name)}</a>`).join("")}</div>
+          <small class="hint">${(r.links || [])[0] && r.links[0].direkt ? "Sucht direkt mit dem Bild-Link." : "Standbild oder Bild herunterladen und dort hochladen."}</small>` : ""}
+          ${r.transkript ? `<h4 style="margin-top:10px">Gesagt (Spracherkennung)</h4><div class="df-tr">„${E(r.transkript)}“</div>` : ""}
+          ${(k.aussage || k.person || k.datum || k.ort || k.quelle) ? `<h4 style="margin-top:10px">Kontext</h4><div class="df-kv">${[["Aussage", k.aussage], ["Person", k.person], ["Datum", k.datum], ["Ort", k.ort], ["Quelle", k.quelle]].filter(x => x[1]).map(([a, b]) => `<span>${a}</span><span>${E(b)}</span>`).join("")}</div>` : ""}</div>
+        <div><div class="am-card"><h4>Am Material</h4>${pk.filter(p => p.gruppe === "material").map(row).join("")}</div>
+          <div class="am-card"><h4>Kontext und Quelle</h4>${pk.filter(p => p.gruppe === "kontext").map(row).join("")}
+            ${(r.faktenchecks || []).length ? `<h4 style="margin-top:8px">Faktenchecks</h4>${r.faktenchecks.map(f => `<div><a href="${E(f.url)}" target="_blank" rel="noopener noreferrer">${E(f.titel || f.url)}</a> <span class="av-tag">${E(f.urteil)}</span></div>`).join("")}` : ""}
+            ${(r.quellen_web || []).length ? `<details style="margin-top:8px"><summary>Gefundene Quellen (${r.quellen_web.length})</summary>${r.quellen_web.map(q => `<div><a href="${E(q.url)}" target="_blank" rel="noopener noreferrer">${E(q.title || q.url)}</a></div>`).join("")}</details>` : ""}</div>
+          ${Object.keys(meta).length ? `<div class="am-card"><details><summary>Metadaten (${Object.keys(meta).length})</summary><div class="df-kv">${Object.entries(meta).map(([a, b]) => `<span>${E(a)}</span><span>${E(b)}</span>`).join("")}</div></details>
+            ${r.c2pa && r.c2pa.da ? `<div class="hint">C2PA-Herkunftsnachweis: ${r.c2pa.geprueft ? (r.c2pa.gueltig ? "gültig" : "ungültig") : "vorhanden, nicht geprüft"}${r.c2pa.erzeuger ? " · " + E(r.c2pa.erzeuger) : ""}</div>` : ""}</div>` : ""}
+          ${r.modell ? `<small class="hint">Bild-Modell: ${E(r.modell)}</small>` : ""}</div></div>`;
+  }
+  async function act(a, b) {
+    if (a === "df-close") return open(false);
+    if (a === "df-reload") { S.d = await get(); if (S.cur && S.cur.id) S.cur = await one(S.cur.id); show(); return watch(); }
+    if (a === "df-tab") { if (b.dataset.tab === "berichte") S.cur = null; return show(b.dataset.tab); }
+    if (a === "df-open") { S.cur = await one(b.dataset.id); S.zoom = false; return show("berichte"); }
+    if (a === "df-back") { S.cur = null; S.d = await get(); return show("berichte"); }
+    if (a === "df-zoom") { S.zoom = !S.zoom; const w = $(".df-img"); if (w) w.classList.toggle("z", S.zoom); const bt = $("[data-act='df-zoom'].small-btn"); if (bt) bt.textContent = S.zoom ? "Lupe aus" : "Lupe (2×)"; return; }
+    if (a === "df-full") { const el = $("#df-v") || $(".df-img img"); try { await (el.requestFullscreen ? el.requestFullscreen() : el.webkitEnterFullscreen && el.webkitEnterFullscreen()); } catch (e) { toast("Vollbild geht hier nicht.", "err"); } return; }
+    if (a === "df-rate") { const v = $("#df-v"); if (v) { v.playbackRate = +b.dataset.r; v.play().catch(() => {}); } return; }
+    if (a === "df-step") { const v = $("#df-v"); if (v) { v.pause(); v.currentTime = Math.max(0, v.currentTime + (+b.dataset.s) / 25); } return; }
+    if (a === "df-del") { if (!(await jConfirm("Prüfung löschen? Datei und Bericht werden entfernt.", { title: "Deepfake-Prüfer", ok: "Löschen" }))) return; res(await (await jpost("/j/deepfake", { aktion: "loeschen", id: b.dataset.id })).json()); S.cur = null; S.d = await get(); return show("berichte"); }
+    if (a === "df-again") { const j = await (await jpost("/j/deepfake", { aktion: "nochmal", id: b.dataset.id })).json().catch(e => ({ fehler: e.message }));
+      if (res(j)) { S.d = await get(); S.cur = await one(j.pruefung.id); show("berichte"); watch(); } return; }
+    if (a === "df-go") {
+      const url = ($("#df-url").value || "").trim();
+      if (!S.file && !url) return toast("Bitte eine Datei wählen oder einen Link eintragen.", "err");
+      const fd = new FormData(); if (S.file) fd.append("datei", S.file, S.file.name); else fd.append("url", url);
+      for (const k of ["aussage", "person", "datum", "ort", "quelle"]) fd.append(k, ($("#df-" + k).value || "").trim());
+      S.busy = true; b.disabled = true; b.textContent = "Lade hoch …";
+      let j; try { j = await (await fetch("/j/deepfake", { method: "POST", body: fd })).json(); } catch (e) { j = { fehler: e.message }; }
+      S.busy = false;
+      if (res(j)) { S.file = null; S.d = await get(); S.cur = await one(j.pruefung.id); show("berichte"); watch(); } else show();
+    }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='df-']"); if (b && b.closest("#df-dlg, #df-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-mact="deepfake"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", e => { if (e.target.id === "df-file" && e.target.files[0]) { S.file = e.target.files[0]; $("#df-fname").textContent = S.file.name; } });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#df-dlg") && !$("#df-dlg").hidden && !document.fullscreenElement && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  return { open, voice(c) { open(true, c || {}); } };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "deepfake", n: "Deepfake-Prüfer", i: "i-dfcheck", g: "tools", m: "deepfake" });
+{ const st = document.createElement("style"); st.textContent = `
+  #df-dlg { width: min(1180px, 98vw); }
+  #df-dlg .dlg-body { overflow-x: hidden; }
+  #df-dlg input, #df-dlg textarea { width: 100%; box-sizing: border-box; }
+  #df-dlg input:not([type=file]), #df-dlg textarea { background: rgba(0,0,0,.28); border: 1px solid var(--line); color: inherit; border-radius: 10px; padding: 8px 10px; font: inherit; }
+  #df-dlg input:focus, #df-dlg textarea:focus { outline: none; border-color: var(--accent); }
+  #df-dlg .df-drop { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 92px; padding: 14px; border: 2px dashed var(--line); border-radius: 14px; cursor: pointer; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
+  #df-dlg .df-drop.on, #df-dlg .df-drop:hover { border-color: var(--accent); color: var(--accent); }
+  #df-dlg .df-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  #df-dlg .df-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+  #df-dlg .df-li { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; cursor: pointer; color: inherit; font: inherit; min-width: 0; }
+  #df-dlg .df-li b { overflow-wrap: anywhere; } #df-dlg .df-li small { color: var(--muted); } #df-dlg .df-sum { color: inherit !important; opacity: .85; }
+  #df-dlg .df-badge, #df-dlg .df-st { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+  #df-dlg .s-ok, #df-dlg .s-gering { color: var(--ok, #3fb950); }
+  #df-dlg .s-auffaellig, #df-dlg .s-hoch, #df-dlg .s-fehler { color: var(--err, #f85149); }
+  #df-dlg .s-unklar, #df-dlg .s-mittel { color: #e3b341; }
+  #df-dlg .s-ki { color: #c084fc; } #df-dlg .s-selbst, #df-dlg .s-lauf { color: var(--accent); } #df-dlg .s-offen { color: var(--muted); }
+  #df-dlg .df-urteil { border-left: 4px solid currentColor; } #df-dlg .df-urteil b { margin-right: 6px; } #df-dlg .df-urteil { font-size: 15px; line-height: 1.5; }
+  #df-dlg .df-urteil.s-ok, #df-dlg .df-urteil.s-gering, #df-dlg .df-urteil.s-hoch, #df-dlg .df-urteil.s-mittel, #df-dlg .df-urteil.s-ki { color: inherit; border-left-color: var(--c); }
+  #df-dlg .df-urteil.s-gering { --c: var(--ok, #3fb950); } #df-dlg .df-urteil.s-mittel { --c: #e3b341; } #df-dlg .df-urteil.s-hoch { --c: var(--err, #f85149); } #df-dlg .df-urteil.s-ki { --c: #c084fc; }
+  #df-dlg .df-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 10px; align-items: start; }
+  #df-dlg .df-m h4 small { color: var(--muted); font-weight: 400; }
+  #df-dlg #df-media video { width: 100%; max-height: 60vh; background: #000; border-radius: 10px; display: block; } #df-dlg #df-media audio { width: 100%; }
+  #df-dlg .df-img { overflow: hidden; border-radius: 10px; cursor: zoom-in; background: #000; }
+  #df-dlg .df-img img { display: block; width: 100%; transition: transform .2s; transform-origin: center; }
+  #df-dlg .df-img.z { overflow: auto; max-height: 60vh; cursor: zoom-out; } #df-dlg .df-img.z img { width: 200%; max-width: none; }
+  #df-dlg .df-ctl { margin-top: 6px; flex-wrap: wrap; align-items: center; }
+  #df-dlg .df-frames { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-top: 8px; } #df-dlg .df-frames img { width: 100%; border-radius: 6px; display: block; }
+  #df-dlg .df-pt { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  #df-dlg .df-pt .df-st { justify-self: start; } #df-dlg .df-pt > div { overflow-wrap: anywhere; line-height: 1.45; }
+  #df-dlg .df-q { display: block; color: var(--muted); font-size: 11.5px; }
+  #df-dlg .df-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; font-size: 12.5px; } #df-dlg .df-kv span:nth-child(odd) { color: var(--muted); } #df-dlg .df-kv span { overflow-wrap: anywhere; }
+  #df-dlg .df-tr { font-style: italic; overflow-wrap: anywhere; }
+  #df-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); } #df-dlg .small-btn.danger { color: var(--err, #f85149); } #df-dlg a.small-btn { text-decoration: none; }
+  #df-dlg .am-sp { flex: 1; }
+  @media (max-width: 820px) { #df-dlg .df-cols { grid-template-columns: 1fr; } #df-dlg .df-row { grid-template-columns: 1fr; } #df-dlg .df-pt { grid-template-columns: 92px minmax(0, 1fr); } #df-dlg .df-frames { grid-template-columns: repeat(3, minmax(0, 1fr)); } }`; document.head.append(st); }
 
 /* ================= Fernsteuerung (wie TeamViewer): jedes Gerät im Jarvis-Netz steuert jedes andere ================= */
 const FERN = (() => {
@@ -19972,7 +20198,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"], ["sms", "#conn-dlg"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.designer = ["#ds", () => cls("ds-open")];
@@ -23340,6 +23566,7 @@ const VIEWS = (() => {
     F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
     F("re", "RE-Labor", "i-re", "#re-dlg"),
     F("avatar", "Avatar-Modus", "i-avatar", "#av-dlg"),
+    F("deepfake", "Deepfake-Prüfer", "i-dfcheck", "#df-dlg"),
     F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
     F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
     F("diag", "Diagnose", "i-cpu", "#dg-dlg"),
@@ -23881,7 +24108,7 @@ const HUB = (() => {
     { id: "g-vm", n: "Virtuelle Geräte", i: "i-pc", g: "tools", hub: ["android", "windows", "linux"], say: ["virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "ruview"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
-    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["daten", "re", "sim"], say: ["labore", "labor", "die labore"] },
+    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["daten", "re", "sim", "deepfake"], say: ["labore", "labor", "die labore"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "maildesign"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
