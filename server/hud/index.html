@@ -12262,7 +12262,7 @@ function renderSheet() {
   let h = "";
   if (fav.length) h += `<div class="m-sec">Favoriten</div><div class="m-grid">${fav.map(id => actBtn(ACT(id))).join("")}</div>`;
   for (const [g, gn] of ACT_GROUPS) {
-    const list = ACTS.filter(a => a.g === g && a.id !== "mem" && !fav.includes(a.id));
+    const list = ACTS.filter(a => a.g === g && a.id !== "mem" && a.id !== "g-mem" && !a.in && !fav.includes(a.id));
     if (list.length) h += `<div class="m-sec">${gn}</div><div class="m-grid">${list.map(a => actBtn(a)).join("")}</div>`;
   }
   box.innerHTML = h;
@@ -12293,7 +12293,7 @@ function appsPop(on) {
     p.addEventListener("click", e => { const b = e.target.closest("[data-aid]"); if (b) { appsPop(false); runAct(b.dataset.aid); } else if (e.target.id === "ap-edit") { appsPop(false); DS.open(true, "bar"); } }); }
   if (on) {
     const bar = barList("bar");
-    p.innerHTML = ACT_GROUPS.map(([g, gn]) => `<h4>${gn}</h4><div class="ap-grid">${ACTS.filter(a => a.g === g).map(a => `<button data-aid="${a.id}" title="${escapeHtml(a.n)}"><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}${bar.includes(a.id) ? '<svg class="i pin"><use href="#i-star"/></svg>' : ""}</button>`).join("")}</div>`).join("")
+    p.innerHTML = ACT_GROUPS.map(([g, gn]) => `<h4>${gn}</h4><div class="ap-grid">${ACTS.filter(a => a.g === g && !a.in).map(a => `<button data-aid="${a.id}" title="${escapeHtml(a.n)}"><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}${bar.includes(a.id) ? '<svg class="i pin"><use href="#i-star"/></svg>' : ""}</button>`).join("")}</div>`).join("")
       + `<div class="ap-foot"><button class="small-btn" id="ap-edit">Leiste anpassen…</button></div>`;
     const r = $("#btn-apps").getBoundingClientRect(); p.style.top = (r.bottom + 8) + "px"; p.style.right = Math.max(10, innerWidth - r.right) + "px";
   }
@@ -12545,7 +12545,7 @@ const DS = (() => {
     const bar = barList(), list = [...bar.map(ACT), ...ACTS.filter(a => !bar.includes(a.id))];
     $("#ds-bar").innerHTML = list.map(a => { const on = bar.includes(a.id), fixed = !isMob() && (a.id === "designer" || a.id === "settings");
       return `<div class="ds-tile ${on || fixed ? "" : "off"}" data-id="${a.id}"><button class="mv" data-b="pin" title="${on ? "Lösen" : "Anheften"}" ${fixed ? "disabled" : ""}>${on || fixed ? "★" : "☆"}</button>
-        <span class="nm"><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}${fixed ? ' <small class="hint">(immer oben)</small>' : ""}</span>
+        <span class="nm"><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}${fixed ? ' <small class="hint">(immer oben)</small>' : ""}${a.in && ACT(a.in) ? ` <small class="hint">(in ${escapeHtml(ACT(a.in).n)})</small>` : ""}${a.hub ? ` <small class="hint">(${a.hub.map(ACT).filter(Boolean).map(x => escapeHtml(x.n)).join(" · ")})</small>` : ""}</span>
         ${on ? '<button class="mv" data-b="up">▲</button><button class="mv" data-b="down">▼</button>' : ""}</div>`; }).join("");
   }
   $("#ds-bar").addEventListener("click", e => {
@@ -12990,7 +12990,7 @@ const AS = (() => {
     if ($("#as-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "as-bg"; bg.hidden = true; bg.dataset.act = "as-close";
     const d = document.createElement("section"); d.className = "dlg"; d.id = "as-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Werkzeuge");
-    d.innerHTML = `<div class="drawer-head"><h2>Werkzeuge und Routinen</h2><button class="icon-btn" data-act="as-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+    d.innerHTML = `<div class="drawer-head"><h2>KI-Werkzeuge und Routinen</h2><button class="icon-btn" data-act="as-close"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="dlg-body"><div class="tabs">${[["set", "Allgemein"], ["tools", "Freigaben"], ["log", "Protokoll"], ["rt", "Routinen"], ["mcp", "MCP"], ["people", "Personen"]]
         .map(([k, n]) => `<button data-act="as-tab" data-tab="${k}">${n}</button>`).join("")}</div><div id="as-body"><span class="hint">Lade…</span></div></div>`;
     document.body.append(bg, d);
@@ -13094,7 +13094,7 @@ const AS = (() => {
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#as-dlg") && !$("#as-dlg").hidden) open(false); });
   return { open };
 })();
-ACTS.splice(ACTS.findIndex(a => a.id === "voice"), 0, { id: "assist", n: "Werkzeuge", i: "i-bolt", g: "setup", m: "assist" });
+ACTS.splice(ACTS.findIndex(a => a.id === "voice"), 0, { id: "assist", n: "KI-Werkzeuge", i: "i-bolt", g: "setup", m: "assist" });
 try { renderSheet(); } catch {}
 
 /* ================= Status-Farben des Jarvis-Kreises =================
@@ -23342,7 +23342,9 @@ const VIEWS = (() => {
     F("android", "Android", "i-phone", "#and-dlg"),
     F("windows", "Windows", "i-pc", "#win-dlg"),
     F("linux", "Linux", "i-pc", "#lnx-dlg"),
-    F("assist", "Werkzeuge", "i-bolt", "#as-dlg"),
+    F("assist", "KI-Werkzeuge", "i-bolt", "#as-dlg"),
+    F("knoten", "Knoten", "i-plug", "#knot-dlg"),
+    F("r1", "Rabbit R1", "i-phone", "#r1-dlg"),
     F("voice", "Stimme", "i-wave", "#lab", { isOpen: () => cls("lab-open"), close: () => openLab(false), bodyKey: "voice" }),
     F("settings", "Einstellungen", "i-gear", ".drawer", { isOpen: () => cls("drawer-open"), close: () => openDrawer(false), bodyKey: "settings" }),
     F("designer", "Designer", "i-brush", "#ds", { isOpen: () => cls("ds-open"), close: () => DS.open(false), dock: false }),
@@ -23793,7 +23795,7 @@ const VIEWS = (() => {
   const NAMES = { mem: ["gedächtnis"], think: ["gedanken"], hist: ["verlauf", "gesprächsverlauf"], kg: ["gehirn", "wissensnetz"], wb: ["weltblick"], scan3d: ["3d-scan", "3d scan"],
     sim: ["simulationen", "simulationsfenster"], amp: ["amp", "amp-steuerung", "amp-fenster"], rootsrv: ["root-server", "root server", "rootserver"], espdev: ["esp-geräte", "esp geräte", "geräte"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
-    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge"], voice: ["stimme"], settings: ["einstellungen"] };
+    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["knoten", "jarvis-knoten"], r1: ["rabbit r1", "rabbit", "r1"], voice: ["stimme"], settings: ["einstellungen"] };
   const featByName = t => { t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "").replace(/[-\s]?fenster$/, ""); return FEATS.find(f => f.dock && ((NAMES[f.id] || []).includes(t) || norm(f.n) === t)); };
   async function addByName(t) {
     t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "");
@@ -23855,9 +23857,184 @@ const VIEWS = (() => {
       }
       return _ti(text, full);
     }; }
-  return { FEATS, open, back, toWindow, capture, apply, save, restore, list, del, addByName, bar, get stack() { return H.stack.slice(); }, get recent() { return H.recent.slice(); } };
+  return { FEATS, FE, open, back, toWindow, winOf, isOpen: id => { const f = FE(id); return !!f && isOpenF(f); }, el: id => { const f = FE(id); return f ? elOf(f) : null; },
+    close: id => { const f = FE(id); if (!f) return; H.stack = H.stack.filter(x => x !== id); const W = winOf(id); if (W) SHOW.close(W.id); else closeF(f); }, capture, apply, save, restore, list, del, addByName, bar, get stack() { return H.stack.slice(); }, get recent() { return H.recent.slice(); } };
 })();
 </script>
+<script>
+"use strict";
+/* ================= Funktionen in Gruppen (aufgeräumtes Menü) =================
+   Sven (14.12.): weniger einzelne Menüpunkte. Ähnliche Funktionen sind eine Gruppe: ein Eintrag im Menü (PC "Funktionen",
+   Handy "Mehr") öffnet die zuletzt benutzte Funktion der Gruppe, oben im Fenster wechseln Reiter (.hub-tabs) zwischen ihnen.
+   Gruppe ohne eigene Fenster (Anzeige) zeigt ein kleines Auswahlmenü.
+   Die Funktionen behalten ihre ids (ACTS): Sprachbefehle, Widgets (?run=), Favoriten/Leiste, Kacheln "Schnellstart",
+   Wand-Ansichten, "Zuletzt offen" und "Als Fenster" laufen unverändert. Mitglieder tragen a.in = Gruppen-id, Gruppen a.hub.
+   Sprache: "Öffne Labore", "Öffne die Server", "Öffne virtuelle Geräte" … (Gruppenname). Letzte Funktion je Gruppe: localStorage jarvis.hub.last. */
+const HUB = (() => {
+  const DEF = [
+    { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
+    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv"], say: ["server", "meine server"] },
+    { id: "g-vm", n: "Virtuelle Geräte", i: "i-pc", g: "tools", hub: ["android", "windows", "linux"], say: ["virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
+    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "ruview"], say: ["geräte", "meine geräte", "gerätegruppe"] },
+    { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
+    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["daten", "re", "sim"], say: ["labore", "labor", "die labore"] },
+    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "maildesign"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
+    { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen"], menu: true, say: ["anzeige-gruppe"] },
+    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
+  ];
+  const LKEY = "jarvis.hub.last";
+  const lastAll = () => { try { return JSON.parse(localStorage.getItem(LKEY) || "{}") || {}; } catch { return {}; } };
+  const setLast = (hid, id) => { const a = lastAll(); if (a[hid] === id) return; a[hid] = id; try { localStorage.setItem(LKEY, JSON.stringify(a)); } catch {} };
+  const esc = s => escapeHtml(String(s ?? ""));
+  const members = h => (h.hub || []).filter(id => ACT(id));
+  const hubOf = id => { const a = ACT(id); return a && a.in ? ACT(a.in) : null; };
+  const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
+
+  /* ---- In ACTS eintragen: Gruppe an die Stelle ihres ersten Mitglieds, Mitglieder bekommen a.in ---- */
+  function install() {
+    for (const d of DEF) {
+      const ms = d.hub.filter(id => ACT(id)); if (ms.length < 2 || ACT(d.id)) continue;
+      const at = Math.min(...ms.map(id => ACTS.findIndex(a => a.id === id)));
+      ACTS.splice(at, 0, { id: d.id, n: d.n, i: d.i, g: d.g, m: d.id, hub: d.hub, menu: !!d.menu });
+      for (const id of ms) ACT(id).in = d.id;
+    }
+    // Werkzeuge in fester Reihenfolge: Gruppen wie in DEF, Weltblick vor Anzeige, Unbekanntes (neue Funktionen) dahinter
+    const ORD = ["g-server", "g-vm", "g-geraete", "g-fern", "g-labor", "g-kreativ", "wb", "g-anzeige"];
+    const tools = ACTS.filter(a => a.g === "tools"), rest = ACTS.filter(a => a.g !== "tools");
+    const rank = a => { const i = ORD.indexOf(a.id); return i < 0 ? ORD.length : i; };
+    const sorted = tools.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
+    const firstTool = ACTS.findIndex(a => a.g === "tools");
+    if (firstTool >= 0) { ACTS.length = 0; ACTS.push(...rest.slice(0, firstTool), ...sorted, ...rest.slice(firstTool)); }
+    try { applyBar(); } catch {} try { renderSheet(); } catch {}
+  }
+
+  /* ---- Gruppe öffnen ---- */
+  function openHub(h, opt = {}) {
+    if (typeof h === "string") h = ACT(h); if (!h || !h.hub) return false;
+    const ms = members(h); if (!ms.length) return false;
+    if (h.menu) return menu(h, opt.anchor);
+    const v = V(), last = lastAll()[h.id];
+    // schon offen: nach vorne holen
+    const openNow = v && ms.find(id => v.isOpen(id));
+    if (openNow) { const W = v.winOf(openNow); if (W) { SHOW.restore(W.id); SHOW.focus(W.id); } return true; }
+    const id = ms.includes(last) ? last : ms[0];
+    if (v && v.FE(id)) v.open(id); else runAct(id);
+    return true;
+  }
+  /** Reiter: von einer Funktion der Gruppe zur anderen wechseln (dieselbe Stelle, als Fenster bleibt Fenster) */
+  function swap(from, to) {
+    if (from === to) return;
+    const v = V(); if (!v) return runAct(to);
+    const W = v.winOf(from);
+    if (W) {
+      const r = W.el.getBoundingClientRect(), wall = !!W.data.wall;
+      SHOW.close(W.id);
+      setTimeout(() => v.toWindow(to, wall ? { wall: 1 } : {}, { g: { x: r.left, y: r.top, w: r.width, h: r.height } }), 30);
+      return;
+    }
+    v.close(from);
+    setTimeout(() => v.open(to), 30);
+  }
+
+  /* ---- Auswahlmenü für Gruppen ohne eigene Fenster (Anzeige) ---- */
+  let pop = null;
+  function menu(h, anchor) {
+    if (!pop) {
+      pop = document.createElement("div"); pop.id = "hub-pop"; pop.className = "hub-pop"; pop.hidden = true; document.body.appendChild(pop);
+      pop.addEventListener("click", e => { const b = e.target.closest("[data-hid]"); if (!b) return; e.stopPropagation(); pop.hidden = true; setLast(pop.dataset.h, b.dataset.hid); runAct(b.dataset.hid); });
+      document.addEventListener("click", e => { if (pop && !pop.hidden && !e.target.closest("#hub-pop") && Date.now() - (+pop.dataset.t || 0) > 250) pop.hidden = true; });
+    }
+    pop.dataset.h = h.id; pop.dataset.t = Date.now();
+    pop.innerHTML = `<div class="hub-pop-t"><svg class="i"><use href="#${h.i}"/></svg>${esc(h.n)}</div>` + members(h).map(id => { const a = ACT(id);
+      return `<button data-hid="${id}"><svg class="i"><use href="#${a.i}"/></svg>${esc(a.n)}</button>`; }).join("");
+    pop.style.left = pop.style.top = pop.style.right = pop.style.bottom = "";
+    const r = anchor && anchor.getBoundingClientRect && anchor.getBoundingClientRect();
+    if (r && r.width && !document.body.classList.contains("mobile")) { pop.style.top = Math.min(innerHeight - 220, r.bottom + 6) + "px"; pop.style.left = Math.max(10, Math.min(innerWidth - 240, r.left)) + "px"; }
+    pop.classList.toggle("hub-pop-c", !(r && r.width) || document.body.classList.contains("mobile"));
+    pop.hidden = false;
+    return true;
+  }
+
+  /* ---- Reiter in jedem offenen Mitglied ---- */
+  const headOf = el => el && el.querySelector(":scope > .drawer-head, :scope > .kg-head, :scope > .ds-head");
+  function strip(el, id, h) {
+    let s = el.querySelector(":scope > .hub-tabs");
+    const ms = members(h);
+    const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === id ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
+    if (s && s.dataset.k === id + "|" + ms.join(",")) return;
+    if (!s) {
+      const head = headOf(el); if (!head) return;
+      s = document.createElement("div"); s.className = "hub-tabs"; s.setAttribute("aria-label", h.n);
+      head.after(s);
+    }
+    s.dataset.k = id + "|" + ms.join(","); s.dataset.from = id; s.innerHTML = html;
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest(".hub-tabs [data-hubtab]"); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const s = b.closest(".hub-tabs"), to = b.dataset.hubtab, from = s.dataset.from, h = hubOf(to);
+    if (h) setLast(h.id, to);
+    swap(from, to);
+  }, true);
+  function scan() {
+    const v = V(); if (!v) return;
+    for (const h of ACTS.filter(a => a.hub && !a.menu)) for (const id of members(h)) {
+      if (!v.FE(id)) continue;
+      const el = v.el(id); if (!el) continue;
+      if (v.isOpen(id)) { strip(el, id, h); setLast(h.id, id); }
+    }
+  }
+  let q = false;
+  new MutationObserver(() => { if (q) return; q = true; requestAnimationFrame(() => { q = false; scan(); }); })
+    .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"], childList: true });
+
+  /* ---- Menü/Leiste/Widget: Gruppen-id öffnet die Gruppe ---- */
+  { const _ra = runAct; runAct = function (id) { const a = ACT(id); if (a && a.hub) return openHub(a, { anchor: document.activeElement }); return _ra.apply(this, arguments); }; }
+  /* Menü/Widget mit Funktion aus dem Menü: als zuletzt benutzt merken */
+  { const _ra = runAct; runAct = function (id) { const h = hubOf(id); if (h) setLast(h.id, id); return _ra.apply(this, arguments); }; }
+
+  /* ---- Sprache: "Öffne Labore" … (nur Gruppennamen, Funktionsnamen laufen wie bisher) ---- */
+  const nrm = s => String(s || "").toLowerCase().replace(/[„“"'‚‘.!?…]/g, "").replace(/\s+/g, " ").trim();
+  function byName(t) {
+    t = nrm(t).replace(/^(?:mir\s+)?(?:bitte\s+)?(?:das|die|den|der|meine|meinen)\s+/, "").replace(/[-\s]?(?:fenster|gruppe|bereich)$/, "").trim();
+    return ACTS.find(a => a.hub && members(a).length && (nrm(a.n) === t || (DEF.find(d => d.id === a.id)?.say || []).includes(t)));
+  }
+  { const _ti = tryIntent;
+    tryIntent = async function (text, full) {
+      const low = nrm(String(text || "").replace(/^(hey\s+)?jarvis[,\s]+/i, ""));
+      const m = low.match(/^(?:öffne|öffnen|mach)\w*\s+(?:mir\s+)?(?:bitte\s+)?(.+?)(?:\s+auf)?(?:\s+bitte)?$/);
+      const h = m && byName(m[1]);
+      if (h && !(h.id === "g-mem")) {
+        openHub(h);
+        const say = h.menu ? `${h.n}: such dir aus, was ich öffnen soll.` : `${h.n} ist offen. Oben wechselst du zwischen ${members(h).map(id => ACT(id).n).join(", ")}.`;
+        return full ? { handled: true, say, display: say } : say;
+      }
+      return _ti(text, full);
+    }; }
+
+  install();
+  setTimeout(scan, 600);
+  return { DEF, open: openHub, swap, last: lastAll, hubOf, members };
+})();
+</script>
+<style id="tk-hub">
+  /* Gruppen-Reiter oben im Fenster */
+  .hub-tabs { display: flex; gap: 6px; padding: 8px 14px; overflow-x: auto; scrollbar-width: none; flex: none; border-bottom: 1px solid var(--line); background: rgba(var(--dk-rgb, 5, 11, 20), .35); }
+  .hub-tabs::-webkit-scrollbar { display: none; }
+  .hub-tabs > button { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted, #9fb3c8); font: 600 12.5px/1.1 var(--body, inherit); cursor: pointer; white-space: nowrap; }
+  .hub-tabs > button .i { width: 15px; height: 15px; }
+  .hub-tabs > button:hover { border-color: var(--line-strong); color: var(--hi, #e6f6ff); }
+  .hub-tabs > button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+  body.mobile .hub-tabs { padding: 6px 10px; gap: 6px; }
+  body.mobile .hub-tabs > button { padding: 7px 11px; font-size: 13px; }
+  /* Auswahlmenü (Gruppe Anzeige) */
+  .hub-pop { position: fixed; z-index: 90; min-width: 220px; padding: 8px; border-radius: 14px; border: 1px solid var(--line-strong); background: rgba(var(--panel-rgb, 8, 20, 34), .97); box-shadow: 0 18px 50px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 4px; }
+  .hub-pop.hub-pop-c { left: 50% !important; top: auto !important; bottom: calc(90px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(320px, 92vw); }
+  .hub-pop-t { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; font: 700 12px/1 var(--display, inherit); letter-spacing: .2em; text-transform: uppercase; color: var(--hi, #e6f6ff); border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .hub-pop button { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 0; background: transparent; color: var(--fg, #dbe7f3); font: 600 14px/1.2 var(--body, inherit); cursor: pointer; text-align: left; }
+  .hub-pop button:hover { background: var(--accent-dim); color: var(--accent); }
+  .hub-pop .i { width: 18px; height: 18px; }
+</style>
 </body>
 
 </html>
