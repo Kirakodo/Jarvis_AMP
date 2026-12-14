@@ -1865,6 +1865,23 @@ Jarvis macht KI-Bilder, KI-Stimme und sprechende KI-Videos von dir selbst oder v
 
 Jedes Ergebnis ist als KI-erzeugt markiert: Schriftzug im Bild und Video, gesprochener Hinweis am Anfang jeder Tonaufnahme, dazu Metadaten (PNG/XMP, ID3, MP4-Kommentar). Nackte oder sexuelle Bilder, Gewalt, Straftaten, Ausweise, Nachrichten-/Politik-Szenen und Texte mit Geld- oder Passwort-Bitten lehnt Jarvis ab. Ein Widerruf löscht Fotos, Aufnahmen, die angelernte Stimme (auch bei ElevenLabs) und alle Ergebnisse der Person.
 
+**Natürlicher wirken:** Avatar-Modus → Erstellen → „Natürlichkeit“. Mimik ruhig, natürlich oder lebhaft, Atempausen in der Stimme, Licht passend zur Szene. Videos blinzeln und bewegen den Kopf natürlich, der Mund bleibt bei Stille zu. Per Sprache: „Mach den Avatar lebhafter“. Die KI-Markierung (Schriftzug, Metadaten, gesprochener Hinweis) bleibt immer drin.
+
+## Deepfake-Prüfer
+
+Prüft Bilder, Videos und Ton nach der Deepfake-Checkliste und zeigt je Punkt: unauffällig, auffällig, unklar oder selbst ansehen. Das sind Hinweise, kein Beweis.
+
+1. Menü → **Deepfake-Prüfer** → „Prüfen“. Datei hineinziehen oder einen Link eintragen (auch YouTube, X, TikTok).
+2. Freiwillig Kontext eintragen: was behauptet wird, Person, Datum, Ort, wo gefunden. Damit sucht Jarvis bei seriösen Medien und Faktencheck-Portalen.
+3. „Prüfen“. Nach etwa einer Minute steht der Bericht unter „Berichte“ (mit Push).
+4. Im Bericht: Video in ¼ oder ½ Tempo, Bild für Bild, Vollbild, Lupe für Bilder. Knöpfe für die Rückwärtssuche (Google Lens, TinEye, Bing, Yandex), Standbilder zum Herunterladen.
+
+Geprüft werden: Mimik, Blinzeln, Lippensynchronität, Stimme (Tonhöhe, Pausen, Atemzüge), Licht und Schatten, Übergänge, Hintergrund, Details (Hände, Haare), Plausibilität, Quellen und Faktenchecks, erstes Auftauchen, Zeit und Ort, Metadaten mit C2PA-Herkunftsnachweis. Eigene Avatar-Ergebnisse erkennt Jarvis an der Markierung.
+
+Braucht ein Bild-Modell (lokal oder externe KI) und für den Faktencheck eine KI mit Websuche. Die Signatur von C2PA prüft Jarvis nur, wenn das Paket `c2pa-python` installiert ist, sonst erkennt es nur, dass ein Nachweis da ist.
+
+Per Sprache: „Prüfe https://… auf Deepfake“, „Ist das Video echt?“, „Was kam bei der Deepfake-Prüfung raus?“
+
 ## Jarvis ändert sich selbst
 
 Stört dich etwas an Jarvis, sag es einfach. Jarvis ändert es selbst, es gibt kein „dafür gibt es keine Einstellung“.
