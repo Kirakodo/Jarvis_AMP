@@ -25097,7 +25097,10 @@ def _show_say(show: dict) -> str:
         return f"Ich habe {n} {'Eintrag' if n == 1 else 'Einträge'} gefunden, {USER_TITLE}." if n else f"Ich habe nichts gefunden, {USER_TITLE}."
     if t == "web":
         return f"Ich öffne {title}, {USER_TITLE}."
-    return f"Hier ist es, {USER_TITLE}."
+    # Im Chat immer sagen, WAS geöffnet wurde (Sven, 14.12.: sonst sieht man nicht, was Jarvis macht)
+    where = show.get("where") or ""
+    return (f"Ich habe das Fenster „{title}“ geöffnet" + (f" ({where})" if where else "") + f", {USER_TITLE}.") if title \
+        else f"Hier ist es im Fenster, {USER_TITLE}."
 
 
 _show_prev_phase2 = phase2_intent
@@ -60603,6 +60606,17 @@ async def local_hudpw(request: Request):
             return JSONResponse(r.json(), status_code=r.status_code, headers={"Cache-Control": "no-store"})
     except Exception:  # noqa: BLE001
         return JSONResponse({"ok": False, "fehler": "Server nicht erreichbar."}, status_code=502)
+
+
+# Passwort-Befehl immer zuerst: sonst kann „Zeig mir das HUD-Passwort“ im Anzeige-Fenster als Websuche landen
+_hpw_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811
+    if not PREFS_UPSTREAM and not _listen_active(dev) and _hud_match(text) == "passwort_zeigen":
+        msg = HUD_ACTIONS["passwort_zeigen"][1]
+        return {"handled": True, "say": msg, "display": msg, "hud": "passwort_zeigen"}
+    return await _hpw_prev_phase2(text, dev)
 
 
 # GET-Seiten (state) vor die Weltblick-Auffangseite einsortieren (sonst 404)

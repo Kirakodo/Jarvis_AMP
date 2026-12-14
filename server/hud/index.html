@@ -6035,7 +6035,15 @@ async function send(text, opts = {}) {
   setCore("thinking", "Prüft…");
   const seen = typeof VISION !== "undefined" ? await VISION.voice(text) : null;
   if (seen) { sfx("confirm"); showAnswer({ say: seen }); return; }
-  const said = typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null;
+  // Sven (14.12.): im Chat immer sehen, dass Jarvis arbeitet (feste Befehle wie „Zeig mir …“ können dauern)
+  let pendEl = null; const pendT = setTimeout(() => {
+    const bx = $("#messages"); if (!bx) return;
+    pendEl = msgEl({ role: "assistant", content: "", time: nowTime() }); bx.appendChild(pendEl); bx.scrollTop = bx.scrollHeight;
+    pendEl.querySelector(".content").innerHTML = '<span class="hint">Jarvis prüft und sucht …</span>';
+  }, 400);
+  let said = null;
+  try { said = typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null; }
+  finally { clearTimeout(pendT); if (pendEl) pendEl.remove(); }
   if (said && said.listen === "add") { setCore(""); return; }
   if (said) { sfx("confirm"); if (said.listen && typeof LISTEN !== "undefined") LISTEN.fromServer(said); showAnswer(typeof said === "string" ? { say: said } : said); return; }
   const bot = { role: "assistant", content: "", time: nowTime() };

@@ -126,6 +126,11 @@ with TestClient(h.app) as c:
         check(h._hud_match(t) == "passwort_zeigen", f"Sprache erkannt: {t}")
     for t in ("Zeig mir das WLAN-Passwort", "Ändere das Passwort von Gmail"):
         check(h._hud_match(t) != "passwort_zeigen", f"nicht verwechselt: {t}")
+    import asyncio as _aio
+    for t in ("Zeig mir das HUD-Passwort", "zeig mir mein Jarvis Passwort", "Zeig mir das HUD Passwort bitte"):
+        r = _aio.run(h.phase2_intent(t, "handy1"))
+        check(bool(r) and r.get("hud") == "passwort_zeigen" and "show" not in r, f"geht vor das Anzeige-Fenster: {t}")
+    check("geöffnet" in h._show_say({"type": "text", "title": "Wetter", "text": "x"}), "Anzeige sagt im Chat, welches Fenster offen ist")
     check("passwort_zeigen" in h.TOOLS["hud_bedienen"]["desc"], "KI kennt die Aktion passwort_zeigen")
     check(PW not in str(h.HUD_ACTIONS["passwort_zeigen"]), "Sprach-Antwort ohne Passwort")
 
