@@ -82,7 +82,8 @@ class FakeOllama(BaseHTTPRequestHandler):
                 msg = {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "uhrzeit", "arguments": {}}}]}
             elif "Hallo" in txt:
                 msg["content"] = "Hallo, hier ist " + body["model"]
-            return self._send(200, {"message": msg, "eval_count": int(zustand["tps"] * 2), "eval_duration": 2_000_000_000})
+            cnt = int((body.get("options") or {}).get("num_predict") or 20)  # so viele Wörter, Dauer nach Tempo
+            return self._send(200, {"message": msg, "eval_count": cnt, "eval_duration": int(cnt / zustand["tps"] * 1e9)})
         if p in ("/api/copy", "/api/generate"):
             return self._send(200, {})
         self._send(404, {})
@@ -226,6 +227,31 @@ async def main():
     check("Modelle aktualisiert" in last.get("meldung", "") and h.LOCAL_MODEL == STD, f"Alle aktualisiert, aktives bleibt: {last.get('meldung')}")
     t = await h.TOOLS["modell_update"]["fn"]({"aktion": "pruefen"}, {})
     check(len(t.get("geladene_modelle", [])) == len(M), f"Sprache „Prüfe alle Modelle“: {t.get('geladene_modelle')}")
+
+    # „Bestes Modell finden“: alle geladenen Modelle testen, Empfehlung nach Tempo/Stärke/Werkzeugen
+    zustand["tps"] = 12.0
+    out = await h.model_bench()
+    check(out.get("ok") and h.LOCAL_MODEL in out["modelle"], f"Bench gestartet: {out}")
+    for _ in range(100):
+        await asyncio.sleep(0.1)
+        if not h._mdl_lock.locked() and h._kv_get("model_bench_last", None):
+            break
+    b, e = h._kv_get("model_bench", {}), h._mdl_empfehlung()
+    best = max((n for n in b if b[n]["ok"]), key=lambda n: b[n]["staerke"])
+    check(e.get("schnell") and e["name"] == best and b[best]["tempo"] == 12.0, f"Empfehlung = stärkstes schnelles Modell: {e} / {best}")
+    check(h._mdl_status()["empfehlung"]["name"] == best, "Status liefert Empfehlung")
+
+    # Tempo-Wächter: lokal zuerst, aber zu langsam -> nur Ersatz (Claude ist eingerichtet)
+    zustand["tps"] = 0.3
+    s = h._secrets_load()
+    s["ai_order"], s["ai_off"] = "lokal,anthropic", ""
+    h._secrets_save(s)
+    msg = await h._tempo_waechter(messen=True)
+    check("zu langsam" in msg and h._ai_order_full(h._secrets_load())[0] == "anthropic", f"Wächter stellt nach hinten: {msg}")
+    r = await h.j_model_zuerst(Req({"an": True}))
+    check(r.status_code == 409 and h._ai_order_full(h._secrets_load())[0] == "anthropic", "Zuerst fragen bei zu langsam abgelehnt")
+    zustand["tps"] = 12.0
+    check(await h._tempo_waechter(messen=True) == "", "Wächter tut nichts, wenn lokal nicht zuerst")
 
     srv.shutdown()
     print()

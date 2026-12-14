@@ -418,6 +418,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .mdl-list .mdl-it > div { flex: 1; min-width: 0; }
   .mdl-list .mdl-it b { font-weight: 500; display: block; }
   .mdl-list .mdl-it small { display: block; font-size: 12px; opacity: .65; line-height: 1.4; overflow-wrap: anywhere; }
+  .mdl-emp { border: 1px solid var(--line-strong); border-radius: 12px; padding: 11px 13px; margin: 0 0 8px; font-size: 13.5px; line-height: 1.45;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; background: rgba(75,227,154,.05); }
+  .mdl-emp > b { flex: 1 1 60%; font-weight: 600; } .mdl-emp > small { flex-basis: 100%; display: block; opacity: .72; font-size: 12.5px; }
+  .mdl-emp > small.warn { color: var(--warn); opacity: 1; } .mdl-emp .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .mdl-emp .mdl-emp-btns { flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  .mdl-list .mdl-it.emp { border-color: var(--ok); } .mdl-list .mdl-it .tag.emp { color: var(--ok); border-color: var(--ok); }
   .mdl-list .mdl-it .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--accent); white-space: nowrap; }
   .mdl-list .mdl-it .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
   .mdl-upd { border: 1px solid var(--line); border-radius: 10px; font-size: 13.5px; line-height: 1.5; overflow: hidden; }
@@ -2517,6 +2523,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>KI-Modell</h3>
     <p class="hint">Die lokale KI läuft auf deinem Server (nicht auf dem Handy oder PC) und gilt für alle Geräte. Sie braucht keinen Schlüssel und kein Internet.</p>
     <div class="mdl-hero" id="mdl-hero"><div class="mdl-load">Lädt …</div></div>
+    <div class="mdl-emp" id="mdl-emp"></div>
     <div class="row"><label for="opt-mdl-zuerst">Zuerst fragen<small>An: die lokale KI antwortet vor Claude &amp; Co. Aus: sie springt nur ein, wenn keine andere antwortet.</small></label><input type="checkbox" class="switch" id="opt-mdl-zuerst"></div>
     <div class="row"><label for="opt-local-tools">Darf Werkzeuge benutzen<small>Home Assistant, Gedächtnis, Termine, Suche … Aus: sie antwortet nur mit Text.</small></label><input type="checkbox" class="switch" id="opt-local-tools"></div>
     <div class="row"><label for="opt-tool-bereiche">Werkzeuge in Bereichen<small>Spart Zeit und Kosten: die KI bekommt nur die Werkzeuge, die zur Frage passen (AMP, Mail, Kameras …), den Rest holt sie bei Bedarf. Aus: bei jeder Frage alle.</small></label><input type="checkbox" class="switch" id="opt-tool-bereiche"></div>
@@ -2526,7 +2533,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h4 class="set-sub">Updates</h4>
     <div class="mdl-upd" id="mdl-upd"></div>
     <button class="wide-btn" id="btn-mdl-check">Alle Modelle prüfen</button>
-    <p class="hint">Geprüft werden alle Modelle auf dem Server, nicht nur das aktive. Das aktive wird vor dem Umstellen gesichert und getestet, die anderen werden nur neu geladen. Der Server prüft einmal am Tag selbst und meldet Neues. Per Sprache: „Prüfe alle Modelle auf Updates“, „Aktualisiere alle Modelle“, „Richte Nemotron ein“, „Zurück zum Standard-Modell“.</p>
+    <p class="hint">Geprüft werden alle Modelle auf dem Server, nicht nur das aktive. Das aktive wird vor dem Umstellen gesichert und getestet, die anderen werden nur neu geladen. Der Server prüft einmal am Tag selbst und meldet Neues. Per Sprache: „Prüfe alle Modelle auf Updates“, „Aktualisiere alle Modelle“, „Richte Nemotron ein“, „Zurück zum Standard-Modell“, „Welches Modell ist das beste?“. Antwortet ein lokales Modell zuerst und ist zu langsam, stellt Jarvis es von selbst nach hinten und schickt dir eine Nachricht.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="wachwort">
@@ -7988,7 +7995,8 @@ const MDL = (() => {
     else if (r.rang) chips.push(`<span class="mdl-chip on">Ersatz – springt ein nach ${esc((r.vor || []).join(", "))}</span>`);
     chips.push(j.bild_modell === j.modell ? `<span class="mdl-chip on">Versteht Bilder</span>` : `<span class="mdl-chip">Nur Text</span>`);
     const tl = $("#opt-local-tools"); chips.push(`<span class="mdl-chip ${tl && tl.checked ? "on" : ""}">Werkzeuge ${tl && tl.checked ? "an" : "aus"}</span>`);
-    if (t && t.tempo) chips.push(`<span class="mdl-chip">${String(t.tempo).replace(".", ",")} Wörter/s</span>`);
+    const bt = (j.bench || {})[j.modell], tp = bt && bt.tempo ? bt.tempo : t && t.tempo;
+    if (tp) chips.push(`<span class="mdl-chip ${tp < (j.vorne_tps || 4) ? "warn" : ""}" title="Für „Zuerst fragen“ nötig: ${j.vorne_tps || 4} Wörter/s">${String(tp).replace(".", ",")} Wörter/s${tp < (j.vorne_tps || 4) ? " – langsam" : ""}</span>`);
     if (j.ram) chips.push(`<span class="mdl-chip">Server-RAM ${gb(j.ram)}</span>`);
     let body = "";
     if (j.laeuft) body = `<div class="mdl-tests"><span class="bad">${esc(j.schritt || "läuft")}${j.prozent != null ? " – " + j.prozent + " %" : ""}</span></div>` +
@@ -8016,14 +8024,30 @@ const MDL = (() => {
     $("#mdl-list").innerHTML = rows.map(x => {
       const nein = x.passt === false, st = x.akt ? `<span class="tag">Aktiv</span>` : nein ? "" :
         `<button class="small-btn" data-mdl-up="${esc(x.name)}" ${x.vorne ? 'data-mdl-vorne="1"' : ""} ${j.laeuft ? "disabled" : ""}>Verwenden</button>`;
-      const sub = [x.info, x.groesse ? gb(x.groesse) : "", nein ? "passt nicht: " + (x.platz || "zu groß") : (x.inst && !x.akt ? "schon geladen" : (!x.akt && !x.inst ? "wird beim Verwenden geladen" : ""))].filter(Boolean).join(" · ");
-      return `<div class="mdl-it ${x.akt ? "akt" : ""} ${nein ? "nein" : ""}"><div><b>${esc(x.titel || nice(x.name, j))}</b><small>${esc(x.name)}${sub ? " · " + esc(sub) : ""}</small></div>${st}</div>`;
+      const b = (j.bench || {})[x.name], emp = j.empfehlung && j.empfehlung.name === x.name;
+      const mess = b ? (b.ok ? `gemessen ${String(b.tempo).replace(".", ",")} Wörter/s${b.tempo < (j.vorne_tps || 4) ? " (langsam)" : ""}${b.werkzeuge ? "" : ", ohne Werkzeuge"}` : "Test nicht bestanden") : "";
+      const sub = [mess, x.info, x.groesse ? gb(x.groesse) : "", nein ? "passt nicht: " + (x.platz || "zu groß") : (x.inst && !x.akt ? "schon geladen" : (!x.akt && !x.inst ? "wird beim Verwenden geladen" : ""))].filter(Boolean).join(" · ");
+      return `<div class="mdl-it ${x.akt ? "akt" : ""} ${nein ? "nein" : ""} ${emp ? "emp" : ""}"><div><b>${esc(x.titel || nice(x.name, j))}${emp ? ` <span class="tag emp">★ Empfohlen</span>` : ""}</b><small>${esc(x.name)}${sub ? " · " + esc(sub) : ""}</small></div>${st}</div>`;
     }).join("");
+  }
+  function empf(j) {  // Welches Modell passt am besten zu DIESEM Server? Aus echten Messungen (Tempo, Werkzeuge, Bilder, Stärke)
+    const e = j.empfehlung || {}, box = $("#mdl-emp"), dis = j.laeuft ? "disabled" : "", w = j.waechter;
+    const zeit = t => new Date(t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+    let h = "";
+    if (!e.name) h = `<b>Welches Modell ist das beste für deinen Server?</b><small>Jarvis testet jedes geladene Modell auf deinem Server (Tempo, Werkzeuge, Bilder) und zeigt dir dann das beste. Nichts wird umgestellt.</small>`;
+    else if (e.aktiv) h = `<b>✓ Das aktive Modell ist die beste Wahl für deinen Server.</b><small>${esc(e.titel)}: ${esc(e.info)}${e.schnell ? "" : " · " + esc(e.grund)}</small>`;
+    else h = `<b>★ Empfohlen für deinen Server: ${esc(e.titel)}</b><small>${esc(e.info)} · ${esc(e.grund)}</small>` +
+      `<button class="small-btn" data-mdl-up="${esc(e.name)}" data-mdl-vorne="1" ${dis}>Verwenden</button>`;
+    if (w && Date.now() / 1000 - w.t < 3 * 86400) h += `<small class="warn">Tempo-Wächter (${zeit(w.t)}): ${esc(w.meldung)}</small>`;
+    h += `<div class="mdl-emp-btns"><button class="small-btn" data-mdl-bench="" ${dis}>${e.name ? "Neu messen" : "Bestes Modell finden"}</button>` +
+      `<button class="small-btn" data-mdl-bench="neue" ${dis} title="Lädt passende neue Modelle (z. B. Gemma 4, Qwen 3.6) und testet sie mit">Auch neue Modelle testen</button></div>` +
+      (j.bench_last ? `<small>Zuletzt gemessen: ${zeit(j.bench_last.t)} · ${e.gemessen || 0} Modelle bestanden</small>` : "");
+    box.innerHTML = h;
   }
   function upd(j) {  // Update-Stand JEDES geladenen Modells, einzeln oder alle auf einmal aktualisieren
     const p = j.pruefung, box = $("#mdl-upd"), dis = j.laeuft ? "disabled" : "";
     if (!p) { box.innerHTML = `<div class="mdl-u-row"><span>Noch nicht gesucht. Tippe unten auf „Alle Modelle prüfen“.</span></div>`; return; }
-    const M = p.modelle || [{ name: p.modell, titel: nice(p.modell, j), aktiv: true, da: !!(p.update && p.update.da), groesse: (p.update || {}).groesse, fehler: p.fehler }];
+    const M = (p.modelle && p.modelle.length) ? p.modelle : [{ name: p.modell, titel: nice(p.modell, j), aktiv: true, da: !!(p.update && p.update.da), groesse: (p.update || {}).groesse, fehler: p.fehler }];
     const inst = new Set([j.modell, ...(j.installiert || [])]), rows = M.filter(x => inst.has(x.name));
     const n = rows.filter(x => x.da).length, nf = (p.nachfolger || []).filter(x => x.passt).length;
     box.innerHTML = `<div class="mdl-u-head"><span>${n ? `<span class="warn">${n} von ${rows.length} Modell${rows.length > 1 ? "en" : ""} mit neuer Version</span>` : `Alle ${rows.length} Modell${rows.length > 1 ? "e sind" : " ist"} aktuell.`}` +
@@ -8036,7 +8060,7 @@ const MDL = (() => {
   }
   function show(j) {
     if (!j || !$("#mdl-hero")) return; last = j;
-    hero(j); list(j); upd(j);
+    hero(j); empf(j); list(j); upd(j);
     clearTimeout(timer); if (j.laeuft) timer = setTimeout(load, 3000);
   }
   async function loadLocal() {
@@ -8052,9 +8076,9 @@ const MDL = (() => {
       if (last) hero(last);
     } else if (e.target.id === "opt-mdl-zuerst") {
       const an = e.target.checked;
-      try { const r = await jpost("/j/model/zuerst", { an }); if (!r.ok) throw 0; show(await r.json()); toast(an ? "Lokale KI antwortet zuerst" : "Lokale KI springt nur ein");
-        if (typeof AIORD !== "undefined") AIORD.load(); }
-      catch { e.target.checked = !an; toast("Konnte nicht speichern"); }
+      try { const r = await jpost("/j/model/zuerst", { an }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Konnte nicht speichern");
+        show(j); toast(an ? "Lokale KI antwortet zuerst" : "Lokale KI springt nur ein"); if (typeof AIORD !== "undefined") AIORD.load(); }
+      catch (err) { e.target.checked = !an; toast(err.message || "Konnte nicht speichern"); }
     }
   });
   async function load() {
@@ -8077,6 +8101,7 @@ const MDL = (() => {
   }
   document.addEventListener("click", e => {
     if (e.target.closest("#btn-mdl-check")) check();
+    const bn = e.target.closest("[data-mdl-bench]"); if (bn && !bn.disabled) post("/j/model/bench", { neue: bn.dataset.mdlBench === "neue" }, "Teste die Modelle …");
     const al = e.target.closest("[data-mdl-alle]"); if (al && !al.disabled) post("/j/model/alle", {}, "Alle Modelle werden aktualisiert …");
     const pl = e.target.closest("[data-mdl-pull]"); if (pl && !pl.disabled) post("/j/model/laden", { name: pl.dataset.mdlPull }, "Wird aktualisiert …");
     const b = e.target.closest("[data-mdl-up]"); if (b && !b.disabled) up(b.dataset.mdlUp, b.dataset.mdlVorne);
