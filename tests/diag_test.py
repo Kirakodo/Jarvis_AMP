@@ -66,6 +66,88 @@ if res.get("frage_endgueltig"):
 elif not res.get("ok") or tmp.exists():
     fehler.append(f"Papierkorb: {res}")
 
+# Lange Aufträge: zweiter Start hängt sich an den laufenden an, "letzte" zeigt ihn, Fertiges bleibt abrufbar, Abbrechen greift
+import threading  # noqa: E402
+import time  # noqa: E402
+
+gate = threading.Event()
+
+
+def _lang():
+    d._prog("Schritt A", 10)
+    gate.wait(10)
+    d._prog("Schritt B", 60)
+    return {"ok": True, "meldung": "fertig"}
+
+
+a1 = d._bg(_lang, 0.2, "scan", "Prüfung")
+a2 = d.handle({"aktion": "scan", "warten": 0.2})
+lauf = d.handle({"aktion": "letzte"}).get("auftraege") or []
+print("Auftrag:", a1, "| zweiter Start:", a2, "| laufend:", lauf)
+if not a1.get("laeuft") or a2.get("job") != a1.get("job") or not a2.get("schon"):
+    fehler.append(f"zweite Prüfung startete neu statt anzuhängen: {a1} / {a2}")
+if not any(x["job"] == a1.get("job") and x["schritt"] == "Schritt A" for x in lauf):
+    fehler.append(f"letzte zeigt laufende Prüfung nicht: {lauf}")
+gate.set()
+time.sleep(0.3)
+e1, e2 = d.job(a1["job"]), d.job(a1["job"])
+if e1.get("meldung") != "fertig" or e2.get("meldung") != "fertig":
+    fehler.append(f"fertiger Auftrag nicht zweimal abrufbar: {e1} / {e2}")
+gate.clear()
+b = d._bg(_lang, 0.2, "beheben", "x")
+d.handle({"aktion": "abbrechen", "id": b["job"]})
+gate.set()
+time.sleep(0.3)
+eb = d.job(b["job"])
+print("Abgebrochen:", eb)
+if not eb.get("abgebrochen"):
+    fehler.append(f"Abbrechen griff nicht: {eb}")
+
+# Jeder Problem-Punkt mit Aktionen: Speicherplatz bietet Aufräumen an, „Größte Ordner“ liefert Aktionen je Ordner
+sp = next((p for p in punkte if p["id"] == "space"), None)
+if not sp or not any(f["id"] == "temp" for f in sp.get("fixes") or []):
+    fehler.append(f"Speicherplatz ohne Aufräum-Aktion: {sp and [f['id'] for f in sp['fixes']]}")
+ram = next((p for p in punkte if p["id"] == "ram"), None)
+if not ram or not any(f["id"] == "top" for f in ram.get("fixes") or []):
+    fehler.append("Arbeitsspeicher ohne „Programme zeigen“")
+fake = Path(tempfile.mkdtemp(prefix="diag-home-"))
+(fake / ".cache" / "x").mkdir(parents=True)
+(fake / ".cache" / "x" / "gross.bin").write_bytes(b"0" * (60 * 1024 * 1024))
+(fake / "Downloads").mkdir()
+alt = fake / "Downloads" / "alt.bin"
+alt.write_bytes(b"0" * (60 * 1024 * 1024))
+os.utime(alt, (time.time() - 40 * 86400, time.time() - 40 * 86400))
+(fake / "Downloads" / "neu.txt").write_text("neu", encoding="utf-8")
+d.HOME = fake
+rb = d.fix("space", "big", {"bestaetigt": True})
+ids = [f["id"] for f in (rb.get("punkt") or {}).get("fixes") or []]
+print("Größte Ordner:", rb.get("meldung"), ids)
+if "clean:.cache" not in ids or "old:Downloads" not in ids:
+    fehler.append(f"Größte Ordner ohne Aktionen je Ordner: {ids}")
+rc = d.fix("space", "clean:.cache", {"bestaetigt": True})
+print("Cache leeren:", rc.get("meldung"))
+if (fake / ".cache" / "x").exists() and not rc.get("frage_endgueltig"):
+    fehler.append(f"Cache nicht geleert: {rc}")
+ro = d.fix("space", "old:Downloads", {"bestaetigt": True})
+print("Downloads alt:", ro.get("meldung"))
+if not ro.get("frage_endgueltig") and (alt.exists() or not (fake / "Downloads" / "neu.txt").exists()):
+    fehler.append(f"Downloads-Aufräumen falsch: {ro}")
+rt = d.fix("ram", "top", {"bestaetigt": True})
+print("Programme:", rt.get("details"))
+if not any(f["id"].startswith("kill:") for f in (rt.get("punkt") or {}).get("fixes") or []):
+    fehler.append(f"Programme ohne Beenden-Aktion: {rt}")
+import subprocess as _sp  # noqa: E402
+schlaf = _sp.Popen(["sleep", "300"]) if os.name != "nt" else _sp.Popen(["ping", "-n", "300", "127.0.0.1"], stdout=_sp.DEVNULL)
+time.sleep(0.5)
+name = "sleep" if os.name != "nt" else "PING.EXE"
+d._set_dyn("ram", [d.F(f"kill:{schlaf.pid}", "test", "mittel", "x", "x", "", pid=schlaf.pid, prog=name)])
+rk = d.fix("ram", f"kill:{schlaf.pid}", {"bestaetigt": True})
+time.sleep(0.5)
+print("Beenden:", rk)
+if schlaf.poll() is None:
+    schlaf.kill()
+    fehler.append(f"Programm wurde nicht beendet: {rk}")
+
 if fehler:
     print("FEHLER:\n  " + "\n  ".join(fehler))
     sys.exit(1)

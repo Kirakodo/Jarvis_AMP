@@ -7852,7 +7852,8 @@ async def _vision_model() -> str:
             names = {m.get("name", "") for m in r.json().get("models", [])}
             _vision_default["ok"] = dm in names or dm + ":latest" in names
             if not _vision_default["ok"] and _vision_default["pull"] is None and not _vision_default["err"]:
-                asyncio.create_task(_vision_pull(dm))
+                _bg_spawn(f"Bild-Modell laden: {dm}", lambda: _vision_pull(dm), keep="auto",
+                          info="Jarvis lädt das lokale Bild-Modell, damit er Bilder und Kamerabilder selbst ansehen kann.")
         except Exception:  # noqa: BLE001
             _vision_default["ok"] = False
     return dm if _vision_default["ok"] else ""
@@ -24224,6 +24225,51 @@ def _bg_wrap(name: str, title, **opts):
     globals()[name] = wrapper
 
 
+def _bg_text(res) -> str | tuple:
+    """Ergebnistext für Gedanken aus üblichen Rückgaben ({meldung}, {fehler}, Text)."""
+    if isinstance(res, dict):
+        if res.get("fehler"):
+            return ("Fehler", str(res["fehler"])[:500])
+        return str(res.get("meldung") or res.get("text") or "Erledigt.")[:500]
+    return str(res or "Erledigt.")[:500]
+
+
+def _bg_spawn(title: str, factory, *, stop=None, **opts) -> asyncio.Task:
+    """Lange Arbeit im Hintergrund starten und als Gedanke zeigen (läuft weiter, auch wenn das Fenster zu ist).
+    stop(): sanft beenden (z. B. Stopp-Ereignis setzen). Dann läuft die Arbeit nach „Beenden“ geordnet zu Ende,
+    die Rückgabe ist die innere Arbeit (wie bisher asyncio.create_task)."""
+    opts.setdefault("summary", _bg_text)
+    if stop is not None:
+        inner = asyncio.create_task(factory())
+
+        def _cancel():
+            try:
+                stop()
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+        opts.setdefault("on_cancel", _cancel)
+
+        async def shielded():
+            return await asyncio.shield(inner)
+        outer = asyncio.create_task(_bg_spawn_run(title, shielded, opts))
+        inner._jarvis_bg = outer  # type: ignore[attr-defined]  # festhalten
+        return inner
+    return asyncio.create_task(_bg_spawn_run(title, factory, opts, reraise=True))
+
+
+async def _bg_spawn_run(title: str, factory, opts: dict, reraise: bool = False):
+    try:
+        return await bg_run(title, factory, **opts)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - steht schon als Fehler im Gedanken
+        if reraise:
+            raise
+        print(f"[Gedanke] {title}: {exc}", flush=True)
+        return None
+
+
 # Pausieren greift vor jedem KI-Aufruf, jeder Websuche und jeder Bildbeschreibung
 def _bg_what(name: str, a, kw) -> str:
     """Kurz sagen, was ein KI-Aufruf, eine Websuche oder ein Bild gerade tut."""
@@ -28811,7 +28857,8 @@ def and_test_start(name: str, handy: int = 0) -> dict:
     _and_runs[rid] = run
     _and_log(run, f"Start auf Handy {handy}: " + (f"{plan['wiederholungen']} Runden" if plan["wiederholungen"] else "ohne Rundenzahl")
              + (f", höchstens {plan['dauer_min']} Minuten" if plan["dauer_min"] else ""))
-    run["_task"] = asyncio.create_task(_and_test_loop(run, plan))
+    run["_task"] = _bg_spawn(f"Handy-Test „{plan['name']}“ (Handy {handy})", lambda: _and_test_loop(run, plan), stop=run["_stop"].set,
+                             info="Der Test läuft auf dem simulierten Handy weiter, auch wenn das Fenster zu ist. „Beenden“ stoppt ihn nach dem laufenden Schritt.")
     _and_run_save(run)
     return {"ok": True, "id": rid, "name": plan["name"], "handy": handy}
 
@@ -30509,7 +30556,8 @@ def win_test_start(name: str, pc=None) -> dict:
     _win_runs[rid] = run
     _win_log(run, f"Start auf PC {plan['pc']}: " + (f"{plan['wiederholungen']} Runden" if plan["wiederholungen"] else "ohne Rundenzahl")
              + (f", höchstens {plan['dauer_min']} Minuten" if plan["dauer_min"] else ""))
-    run["_task"] = asyncio.create_task(_win_test_loop(run, plan))
+    run["_task"] = _bg_spawn(f"Windows-Test „{plan['name']}“ (PC {plan['pc']})", lambda: _win_test_loop(run, plan), stop=run["_stop"].set,
+                             info="Der Test läuft auf dem simulierten Windows-PC weiter, auch wenn das Fenster zu ist. „Beenden“ stoppt ihn nach dem laufenden Schritt.")
     _win_run_save(run)
     return {"ok": True, "id": rid, "name": plan["name"], "pc": plan["pc"]}
 
@@ -32000,7 +32048,8 @@ def lx_test_start(name: str, pc=None) -> dict:
     _lx_runs[rid] = run
     _lx_log(run, f"Start auf PC {plan['pc']}: " + (f"{plan['wiederholungen']} Runden" if plan["wiederholungen"] else "ohne Rundenzahl")
              + (f", höchstens {plan['dauer_min']} Minuten" if plan["dauer_min"] else ""))
-    run["_task"] = asyncio.create_task(_lx_test_loop(run, plan))
+    run["_task"] = _bg_spawn(f"Linux-Test „{plan['name']}“", lambda: _lx_test_loop(run, plan), stop=run["_stop"].set,
+                             info="Der Test läuft auf dem simulierten Linux-PC weiter, auch wenn das Fenster zu ist. „Beenden“ stoppt ihn nach dem laufenden Schritt.")
     _lx_run_save(run)
     return {"ok": True, "id": rid, "name": plan["name"], "pc": plan["pc"]}
 
@@ -36218,6 +36267,23 @@ async def rs_script(name: str, text: str, titel: str = "Skript") -> dict:
         conn.close()
     _rs_jobs[jid] = {"id": jid, "server": x["id"], "name": x["name"], "titel": titel[:80], "t": time.time(), "base": base, "fertig": False}
     event(f"Root-Server {x['name']}: {titel} gestartet ({jid})")
+
+    async def follow():  # als Gedanke verfolgen, bis das Skript fertig ist
+        last = ""
+        while True:
+            await asyncio.sleep(10)
+            await bg_gate()
+            try:
+                st = await rs_job(jid)
+            except Exception:  # noqa: BLE001 - Server kurz weg: weiter warten
+                continue
+            ln = (st.get("log") or "").strip().splitlines()[-1:] or [""]
+            if ln[0] and ln[0] != last:
+                last = ln[0]
+                bg_note(last[:300])
+            if st.get("fertig"):
+                return ({"meldung": "Fertig (Code 0)."} if st.get("code") == 0 else {"fehler": f"Beendet mit Code {st.get('code')}: {last[:200]}"})
+    _bg_spawn(f"Root-Server {x['name']}: {titel[:80]}", follow, info="Das Skript läuft auf dem Root-Server im Hintergrund. Der Gedanke zeigt die letzte Ausgabezeile und meldet das Ende.")
     return {"ok": "started" in str(r.stdout), "job": jid, "server": x["name"], "meldung": f"„{titel}“ läuft auf {x['name']} im Hintergrund. Frag „Wie weit ist das Skript?“."}
 
 
@@ -41447,7 +41513,7 @@ def _ph_job_start(titel: str, coro) -> dict:
         except Exception as exc:  # noqa: BLE001
             job["ok"], job["meldung"] = False, str(exc)[:400]
         job["fertig"] = True
-    asyncio.get_running_loop().create_task(run())
+    _bg_spawn(titel, run, info="Der Auftrag für das ESP-Gerät läuft am Server weiter, auch wenn das Fenster zu ist.")
     return {"job": jid, "meldung": f"{titel} läuft (übers Handy) …"}
 
 
@@ -43886,7 +43952,8 @@ async def j_model_update(request: Request):
     ziel = str((b or {}).get("ziel") or "")
     if _mdl_lock.locked():
         return JSONResponse({"detail": f"Läuft schon: {_mdl['step']}"}, status_code=409)
-    asyncio.create_task(model_update(ziel, vorne=bool((b or {}).get("vorne"))))
+    _bg_spawn(f"KI-Modell aktualisieren{': ' + ziel if ziel else ''}", lambda: model_update(ziel, vorne=bool((b or {}).get("vorne"))),
+              info="Jarvis lädt das lokale KI-Modell neu bzw. wechselt es und prüft es danach. Das Fenster kann zu sein.")
     await asyncio.sleep(0.2)
     return JSONResponse(_mdl_status())
 
@@ -43925,7 +43992,7 @@ async def model_laden(name: str) -> dict:
             await model_check()
         except Exception:  # noqa: BLE001
             pass
-    asyncio.create_task(run())
+    _bg_spawn(f"KI-Modell laden: {name}", run, info="Jarvis lädt ein weiteres lokales KI-Modell (ollama pull). Danach steht es in der KI-Reihenfolge bereit.")
     await asyncio.sleep(0.1)
     return {"ok": True, "gestartet": name}
 
@@ -43964,7 +44031,7 @@ async def model_update_alle() -> dict:
             await push(msg.strip(), "Jarvis Modell", level="warn" if fehler else "info", kind="update")
         except Exception:  # noqa: BLE001
             pass
-    asyncio.create_task(run())
+    _bg_spawn("KI-Modelle aktualisieren: " + ", ".join(x["titel"] for x in neu)[:120], run, info="Jarvis lädt neuere Versionen der lokalen KI-Modelle und prüft sie danach.")
     await asyncio.sleep(0.1)
     return {"ok": True, "aktualisiert": [x["name"] for x in neu], "meldung": "Läuft im Hintergrund: " + ", ".join(x["titel"] for x in neu)}
 
@@ -44020,7 +44087,8 @@ async def _t_modell_update(a, ctx):
         if _mdl_lock.locked():
             return {"fehler": f"Läuft schon: {_mdl['step']}"}
         vorne = str(a.get("vor_claude") or "").lower() in ("1", "true", "ja", "yes") or "nemotron" in ziel.lower()
-        asyncio.create_task(model_update(ziel, vorne=vorne))
+        _bg_spawn(f"KI-Modell aktualisieren{': ' + ziel if ziel else ''}", lambda: model_update(ziel, vorne=vorne),
+              info="Jarvis lädt das lokale KI-Modell neu bzw. wechselt es und prüft es danach. Das Fenster kann zu sein.")
         return {"ok": True, "gestartet": _mdl_alias(ziel) or _mdl_main(), "vor_claude": vorne,
                 "hinweis": "Läuft im Hintergrund. Jarvis meldet sich, wenn Laden und Prüfung fertig sind."}
     return _mdl_status()
@@ -44178,6 +44246,140 @@ async def diag_call(geraet: str, args: dict, dev: str = "?", timeout: float = 24
     else:
         raise ValueError("Unbekanntes Gerät")
     return _diag_remember(geraet, r if isinstance(r, dict) else {"fehler": "leere Antwort"})
+
+
+# ---- Lange Diagnose-Aufträge (Prüfung, Reparatur, Plan) laufen als Gedanke weiter, auch wenn das Fenster zu ist
+_diag_follows: dict[str, asyncio.Task] = {}
+_DIAG_ART = {"scan": "Prüfung", "beheben": "Reparatur", "plan": "Reparatur-Plan"}
+
+
+def _diag_name(geraet: str, dev: str = "") -> str:
+    try:
+        return next((x["name"] for x in diag_geraete(dev) if x["id"] == geraet), "") or {"server": "Server", "hier": "diesem PC"}.get(geraet, geraet)
+    except Exception:  # noqa: BLE001
+        return geraet
+
+
+def _diag_short(r: dict) -> tuple[str, str]:
+    """(Status, Text) für das Ende des Gedankens."""
+    if not isinstance(r, dict):
+        return "fertig", "Erledigt."
+    if r.get("fehler"):
+        return ("abgebrochen" if r.get("abgebrochen") else "Fehler"), str(r["fehler"])[:300]
+    if r.get("punkte"):
+        c = r.get("zaehler") or {}
+        prob = int(c.get("fehler", 0)) + int(c.get("warn", 0))
+        return "fertig", f"{r.get('punktzahl', '?')} von 100 Punkten" + (f", {prob} Punkt{'e' if prob != 1 else ''} zum Beheben." if prob else ", keine Probleme.")
+    return "fertig", str(r.get("meldung") or (r.get("plan") or {}).get("wartet") or "Erledigt.")[:300]
+
+
+def _diag_follow(geraet: str, r: dict, dev: str = "?", art: str = "") -> None:
+    """Läuft ein Auftrag noch ({laeuft, job}), verfolgt der Server ihn als Gedanke bis zum Ende (nur einmal je Auftrag)."""
+    if IS_PC or not isinstance(r, dict) or not r.get("laeuft") or not r.get("job"):
+        return
+    key = f"{geraet}|{r['job']}"
+    t = _diag_follows.get(key)
+    if t is not None and not t.done():
+        return
+    _diag_follows[key] = asyncio.create_task(_diag_follow_run(geraet, str(r["job"]), r.get("art") or art or "scan", dev, key))
+
+
+async def _diag_follow_run(geraet: str, jid: str, art: str, dev: str, key: str) -> None:
+    name = _diag_name(geraet, dev)
+    was = _DIAG_ART.get(art, "Auftrag")
+    t0 = time.time()
+
+    async def work():
+        last, fails = "", 0
+        while True:
+            await asyncio.sleep(3)
+            await bg_gate()
+            try:
+                j = await _diag_call_raw(geraet, {"aktion": "job", "id": jid}, dev, timeout=60)
+                fails = 0
+            except (ValueError, RuntimeError) as exc:
+                fails += 1
+                if fails >= 200:  # ~10 Minuten nicht erreichbar
+                    return {"fehler": f"Gerät nicht mehr erreichbar: {exc}"[:300]}
+                continue
+            if j.get("fehler") == "Unbekannter Auftrag":
+                return await _diag_call_raw(geraet, {"aktion": "letzte"}, dev)
+            if not j.get("laeuft"):
+                return j
+            sch = str(j.get("schritt") or "")
+            if sch and sch != last:
+                last = sch
+                bg_note(f"{sch} ({j.get('p', 0)} %)")
+                emit("diag-prog", {"geraet": geraet, "schritt": sch, "p": j.get("p", 0)})
+
+    def cancel():
+        asyncio.create_task(_diag_call_raw(geraet, {"aktion": "abbrechen", "id": jid}, dev))
+        return {"fehler": "Abgebrochen.", "abgebrochen": True}
+
+    try:
+        res = await bg_run(f"Gerätediagnose: {was} auf {name}", work, steps=[f"{was} läuft"], on_cancel=cancel,
+                           summary=_diag_short,
+                           info=f"Die {was} der Gerätediagnose läuft auf {name} weiter, auch wenn das Fenster geschlossen ist. "
+                                "Das Ergebnis steht danach im Fenster Gerätediagnose; „Beenden“ bricht beim nächsten Schritt ab.")
+    except Exception as exc:  # noqa: BLE001
+        res = {"fehler": str(exc)[:300]}
+    finally:
+        _diag_follows.pop(key, None)
+    res = res if isinstance(res, dict) else {}
+    _diag_remember(geraet, res)
+    if art in ("beheben", "plan"):
+        _diag_log(geraet, {"aktion": art}, res)
+    st, txt = _diag_short(res)
+    emit("diag-fertig", {"geraet": geraet, "art": art, "job": jid, "status": st, "text": f"Gerätediagnose ({name}): {txt}"[:300]})
+    if time.time() - t0 > 30 and time.time() - (_devices.get(dev) or {}).get("seen", 0) > 30:
+        try:
+            await push(f"{was} auf {name}: {txt}"[:300], "Gerätediagnose", "warn" if st == "Fehler" else "info")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+_diag_call_raw = diag_call
+
+
+async def diag_call(geraet: str, args: dict, dev: str = "?", timeout: float = 240) -> dict:  # noqa: F811 - laufende Aufträge als Gedanke verfolgen
+    akt = str(args.get("aktion") or "")
+    if akt in ("scan", "beheben", "plan", "weiter") and not IS_PC:
+        # Nur kurz warten: läuft es länger, wird sofort ein Gedanke daraus (Fenster zu = läuft weiter).
+        # Wer länger auf das Ergebnis warten wollte (z. B. per Sprache), wartet hier weiter.
+        want = float(args.get("warten") or (170 if akt == "scan" else 20))
+        r = await _diag_call_raw(geraet, {**args, "warten": min(want, 3.0)}, dev, timeout)
+        _diag_follow(geraet or "server", r, dev, {"scan": "scan", "beheben": "beheben", "plan": "plan", "weiter": "plan"}[akt])
+        end = time.time() + max(0.0, want - 3.0)
+        while isinstance(r, dict) and r.get("laeuft") and r.get("job") and time.time() < end:
+            await asyncio.sleep(min(3.0, max(0.2, end - time.time())))
+            try:
+                j = await _diag_call_raw(geraet, {"aktion": "job", "id": r["job"]}, dev, 60)
+            except (ValueError, RuntimeError):
+                break
+            if j.get("fehler") == "Unbekannter Auftrag":
+                break
+            r = j if not j.get("laeuft") else {**r, **j}
+        return r
+    r = await _diag_call_raw(geraet, args, dev, timeout)
+    _diag_follow(geraet or "server", r, dev, {"scan": "scan", "beheben": "beheben", "plan": "plan", "weiter": "plan"}.get(str(args.get("aktion")), ""))
+    for x in (r.get("auftraege") or []) if isinstance(r, dict) else []:  # Fenster neu geöffnet: Laufendes ebenfalls verfolgen
+        if isinstance(x, dict):
+            _diag_follow(geraet or "server", {"laeuft": True, **x}, dev)
+    return r
+
+
+@app.post("/j/diag/folgen")
+async def diag_folgen(request: Request):
+    """Am PC läuft die Prüfung dieses PCs direkt (/local/diag): der Server verfolgt sie trotzdem als Gedanke."""
+    try:
+        a = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    g, jid = str(a.get("geraet") or ""), str(a.get("job") or "")
+    if not _re.fullmatch(r"(pc|pi):[\w.:-]{1,80}|server", g) or not _re.fullmatch(r"[0-9a-f]{6,32}", jid):
+        return JSONResponse({"fehler": "Gerät oder Auftrag fehlt"}, status_code=400)
+    _diag_follow(g, {"laeuft": True, "job": jid, "art": str(a.get("art") or "scan")[:10]}, _device_id(request))
+    return JSONResponse({"ok": True})
 
 
 @app.get("/j/diag/geraete")
@@ -44381,7 +44583,7 @@ def _diag_safe(pts: list) -> list[tuple[dict, dict]]:
     for p in _diag_ordered(pts):
         if p.get("status") == "ok":
             continue
-        f = next((f for f in p.get("fixes") or [] if f.get("gefahr") == "gering" and not f.get("neustart") and not f.get("endgueltig")
+        f = next((f for f in p.get("fixes") or [] if f.get("gefahr") == "gering" and not f.get("neustart") and not f.get("endgueltig") and not f.get("manuell")
                   and not f.get("url") and not f.get("suche") and not _re.search(r"zeigen|öffnen", str(f.get("name") or ""), _re.I)), None)
         if f and (f.get("id"), f.get("name")) not in seen:
             seen.add((f.get("id"), f.get("name")))
@@ -49952,7 +50154,7 @@ async def _sim_ai(s: dict, msgs: list) -> dict:
             r = await c.post(OLLAMA + "/api/chat", json=body)
         if r.status_code == 404 and model not in _sim_pull:
             _sim_log(s, {"typ": "system", "text": f"Modell {model} ist nicht da, Jarvis lädt es (das kann dauern)."})
-            _sim_pull[model] = asyncio.create_task(_sim_pull_model(model))
+            _sim_pull[model] = _bg_spawn(f"Modell laden: {model}", lambda: _sim_pull_model(model), info="Jarvis lädt das lokale Modell für die Simulation.")
             await asyncio.shield(_sim_pull[model])
             async with httpx.AsyncClient(timeout=180.0) as c:
                 r = await c.post(OLLAMA + "/api/chat", json=body)
@@ -54848,7 +55050,7 @@ async def re_tools_install() -> dict:
             _re_jobs["install"] = {"status": "fertig", "text": "jadx und Java sind installiert."}
         except Exception as exc:  # noqa: BLE001
             _re_jobs["install"] = {"status": "fehler", "text": f"Installation fehlgeschlagen: {(str(exc) or repr(exc))[:200]}"}
-    asyncio.create_task(run())
+    _bg_spawn("RE-Labor: Werkzeuge laden (jadx, Java)", run, info="Jarvis lädt jadx und eine Java-Laufzeit für das Reverse-Engineering-Labor (einmalig, etwa 60 MB).")
     return {"meldung": "Ich lade jadx und eine Java-Laufzeit aus den GitHub-Releases (etwa 60 MB). Das dauert ein bis zwei Minuten."}
 
 
@@ -54894,7 +55096,7 @@ async def re_decompile(rid: str) -> dict:
             re_note(rid, f"Mit jadx zu Java dekompiliert: {n} Quelldateien.", "jadx")
         else:
             _re_jobs[f"jadx:{rid}"] = {"status": "fehler", "text": txt.decode("utf-8", "replace")[-600:]}
-    asyncio.create_task(run())
+    _bg_spawn("RE-Labor: App zu Java dekompilieren", run, info="jadx wandelt die App in lesbaren Java-Quelltext um. Bei großen Apps dauert das ein paar Minuten.")
     return {"status": "läuft", "meldung": "jadx dekompiliert die App zu Java. Bei großen Apps dauert das ein paar Minuten."}
 
 
@@ -56215,7 +56417,8 @@ async def av_make_video(who: str, text: str, bild: str = "") -> dict:
     r = _av_new_res("video", p, text, "D-ID")
     _av_res_add(r)
     AV_RES_DIR.mkdir(parents=True, exist_ok=True)
-    task = asyncio.create_task(_av_video_job(r["id"], p, text, bild))
+    task = _bg_spawn(f"KI-Video mit {p['name']}", lambda: _av_video_job(r["id"], p, text, bild),
+                     info="Das KI-Video wird gebaut (D-ID). Es erscheint danach im Avatar-Modus unter Ergebnisse.")
     _av_tasks.add(task)
     task.add_done_callback(_av_tasks.discard)
     return {"ok": True, "ergebnis": _av_rcard(r), "meldung": f"Ich baue das KI-Video mit {p['name']}. Das dauert ein bis drei Minuten, ich sage Bescheid."}

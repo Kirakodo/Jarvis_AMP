@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 1
+VERSION = 2
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -54,10 +54,20 @@ except Exception:  # noqa: BLE001
 _lock = threading.RLock()
 _jobs: dict[str, dict] = {}
 PROGRESS = None  # optional: Funktion(schritt: str, prozent: int)
+_tl = threading.local()  # Auftrag des laufenden Threads (Fortschritt, Abbrechen)
+
+
+class Abgebrochen(Exception):
+    pass
 
 
 # ====================================================================== Hilfen
 def _prog(text: str, p: int) -> None:
+    j = getattr(_tl, "job", None)
+    if j is not None:
+        j["schritt"], j["p"] = text, p
+        if j.get("stopp"):
+            raise Abgebrochen("Abgebrochen.")
     if PROGRESS:
         try:
             PROGRESS(text, p)
@@ -1333,7 +1343,10 @@ def _win_scan(tief: bool) -> dict:
     return {"titel": socket.gethostname(), "os": f"{os_.get('cap', 'Windows')} · {cpu.get('name', '')} · {ram_gb} GB".replace("Microsoft ", ""),
             "admin": admin, "punkte": pts, "laptop": is_lap, "_raw": {"pnp": pnp, "orph": orph, "startup": sts, "fixed": [v["lw"] for v in fixed], "svc": [s["name"] for s in svc[:10]],
                                                                          "url": url, "fw_upd": bool(fw_upd), "vend": vend, "bios": f"{herst} {board.get('prod') or cs.get('modell')} {bios.get('ver')}",
-                                                                         "ac": _lst(d.get("ac")), "bat": [b.get("proz") for b in _lst(d.get("bat"))]}}
+                                                                         "ac": _lst(d.get("ac")), "bat": [b.get("proz") for b in _lst(d.get("bat"))],
+                                                                         "fw_off": fw_off, "def": bool(df), "def_an": bool(df.get("an")), "def_rt": bool(df.get("rt")), "av_other": others,
+                                                                         "act": 1 in act if act else None, "sr": len(sr), "tpm_off": bool(tpm) and not tpm.get("an"),
+                                                                         "upd_fehlt": bool(wu.get("fehlt")), "vols": [{"lw": v["lw"], "frei": float(v.get("frei") or 0), "size": float(v["size"])} for v in vols]}}
 
 
 # ====================================================================== Linux (Server, Linux-PC, Raspberry Pi): Prüfpunkte
@@ -1856,7 +1869,10 @@ def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
     if key == "bios.inoffiziell":
         return {"ok": True, "suche": fx.get("suche") or raw.get("bios", ""), "meldung": "Suche inoffizielle BIOS-Versionen…"}
     if key == "space.big":
-        return {"ok": True, "meldung": "Die größten Ordner:", "details": _largest(HOME)}
+        return _space_big(pt, raw)
+    more = _do_more(key, pt, fx, opts, raw, end)
+    if more is not None:
+        return more
     if key == "bin.empty":
         if not end:
             raise Frage("Papierkorb leeren löscht endgültig.")
@@ -2083,12 +2099,419 @@ def _do_fix_lx(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -
     raise RuntimeError(f"Für „{fx.get('name')}“ gibt es auf diesem Gerät keine Reparatur.")
 
 
+# ====================================================================== Mehr Aktionen: zu jedem Problem etwas, das Jarvis selbst tun kann
+_MULTI = ("space", "ev", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb")
+_CACHE_DIRS = {".cache", ".npm", ".nuget", ".gradle", ".m2", ".yarn", ".pnpm-store", ".cargo", ".rustup", ".conda", ".p2", ".vscode-server",
+               "npm-cache", "pip", "cache", "caches", "temp", "tmp", "crashdumps", "code cache", "gpucache"}
+# Bekannte Windows-Ordner, die sich sauber auf ein anderes Laufwerk umziehen lassen (Wert in „User Shell Folders“)
+_KNOWN = {"downloads": "{374DE290-123F-4565-9164-39C4925E467B}", "documents": "Personal", "dokumente": "Personal", "pictures": "My Pictures",
+          "bilder": "My Pictures", "videos": "My Video", "music": "My Music", "musik": "My Music", "desktop": "Desktop"}
+_USF = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+_SSENSE = r"HKCU\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy"
+
+
+def _fx_add(pt: dict, *fixes) -> None:
+    have = {f["id"] for f in pt.get("fixes") or []}
+    pt.setdefault("fixes", [])
+    pt["fixes"] += [f for f in fixes if f and f["id"] not in have]
+
+
+def _more_fixes(pts: list[dict], raw: dict) -> None:
+    """Ergänzt die Prüfpunkte um Aktionen zum Beheben (jeweils mit Risiko-Hinweis)."""
+    by = {}
+    for p in pts:
+        by.setdefault(p["id"].split(":", 1)[0], []).append(p)
+    junk_user = next((f for p in by.get("junk", []) for f in p.get("fixes") or [] if f["id"] == "user"), None)
+    for p in by.get("space", []):
+        if junk_user:
+            _fx_add(p, {**junk_user, "id": "temp", "name": junk_user["name"].replace("aufräumen", "in den Papierkorb")})
+        else:
+            _fx_add(p, F("temp", "Temp und Caches aufräumen", "gering",
+                         "Verschiebt alte temporäre Dateien und Caches in den Papierkorb (Dateien in Benutzung bleiben liegen).",
+                         "Programme legen Caches bei Bedarf neu an (erster Start etwas langsamer). Platz wird erst frei, wenn der Papierkorb geleert wird.",
+                         "Alles landet im Papierkorb. Passt es nicht hinein, fragt Jarvis vorher, ob endgültig gelöscht werden soll."))
+        if IS_WIN:
+            _fx_add(p, F("cleanmgr", "Windows-Datenträgerbereinigung öffnen", "gering",
+                         "Öffnet die Datenträgerbereinigung von Windows am PC: dort wählst du selbst, was weg soll.",
+                         "Was du dort ankreuzt, löscht Windows endgültig (nicht über den Papierkorb).", ""),
+                    F("storagesense", "Speicheroptimierung einschalten", "gering",
+                      "Schaltet die Windows-Speicheroptimierung ein: Windows räumt Temp-Dateien und alte Papierkorb-Inhalte künftig selbst auf.",
+                      "Windows leert dann Dateien, die länger als 30 Tage im Papierkorb liegen.", "Die Einstellung wird vorher gesichert (Reiter Sicherungen, rückgängig).", manuell=True))
+            hib = 0
+            try:
+                hib = os.stat(os.path.join(os.environ.get("SystemDrive", "C:") + os.sep, "hiberfil.sys")).st_size
+            except OSError:
+                pass
+            if hib > 1024 ** 3:
+                _fx_add(p, F("hiber", f"Ruhezustand abschalten ({_gb(hib)} frei)", "mittel",
+                             "Schaltet den Ruhezustand aus (powercfg /h off). Die Datei hiberfil.sys verschwindet und der Platz wird frei.",
+                             "Kein Ruhezustand mehr (Energiesparen geht weiter). Windows-Schnellstart ist dann ebenfalls aus, der PC startet etwas langsamer.",
+                             "Rückgängig jederzeit mit „powercfg /h on“ (als Administrator).", admin=True))
+        if not any(f["id"] == "big" for f in p["fixes"]):
+            _fx_add(p, F("big", "Größte Ordner zeigen", "gering", "Listet die größten Ordner (nur lesen).", "Keins.", ""))
+        for f in p["fixes"]:
+            if f["id"] == "big":
+                f["name"], f["was"] = "Größte Ordner zeigen und aufräumen", f["was"].rstrip(".") + ". Danach bietet Jarvis zu jedem großen Ordner passende Aktionen an (leeren, aufräumen, verschieben, öffnen)."
+    for key, what in (("ram", "Arbeitsspeicher"), ("temp", "Prozessor-Last")):
+        for p in by.get(key, []):
+            if p["status"] in ("warn", "fehler") or key == "ram":
+                _fx_add(p, F("top", f"Programme mit viel {what} zeigen", "gering",
+                             f"Listet die Programme, die gerade am meisten {what} brauchen. Danach lässt sich jedes einzeln beenden.", "Keins (nur lesen).", ""))
+    for p in by.get("bat", []):
+        if IS_WIN and "Kein Akku" not in str(p.get("wert")):
+            _fx_add(p, F("report", "Akku-Bericht erstellen", "gering", "Erstellt den Windows-Akkubericht (powercfg /batteryreport) mit Kapazitätsverlauf und öffnet ihn am PC.",
+                         "Keins.", "", manuell=True))
+    for p in by.get("av", []):
+        if IS_WIN and raw.get("fw_off"):
+            _fx_add(p, F("fw", "Firewall einschalten", "gering", "Schaltet die Windows-Firewall für alle Netzwerkprofile ein: " + ", ".join(raw["fw_off"]) + ".",
+                         "Selten blockiert die Firewall dann Programme, die eingehende Verbindungen brauchen (z. B. Spieleserver). Windows fragt dann nach.", "", admin=True))
+        if IS_WIN and raw.get("def") and not raw.get("av_other") and (not raw.get("def_an") or not raw.get("def_rt")):
+            _fx_add(p, F("rt", "Echtzeitschutz einschalten", "gering", "Schaltet den Echtzeitschutz von Microsoft Defender ein.",
+                         "Keins. Ist der Manipulationsschutz an oder regelt eine Firma das Gerät, kann Windows das ablehnen.", "", admin=True))
+        if IS_WIN and raw.get("def_an"):
+            _fx_add(p, F("quick", "Schnellscan starten", "gering", "Startet einen Schnellscan mit Microsoft Defender und meldet Funde.",
+                         "Keins. Der PC ist einige Minuten etwas langsamer.", "", admin=True, dauer="5–15 Minuten", manuell=True))
+    for p in by.get("os", []):
+        if IS_WIN and raw.get("act") is False:
+            _fx_add(p, F("act", "Aktivierung öffnen", "gering", "Öffnet am PC Einstellungen > Aktivierung, dort Produktschlüssel eingeben oder Problembehandlung starten.", "Keins.", ""))
+        if IS_WIN:
+            _fx_add(p, F("rp", "Wiederherstellungspunkt anlegen", "gering", "Legt jetzt einen Windows-Wiederherstellungspunkt an (Systemschutz für C: wird dafür eingeschaltet).",
+                         "Belegt etwas Platz auf C:. Windows erlaubt nur einen Punkt pro Tag.", "", admin=True))
+    for p in by.get("upd", []):
+        if raw.get("upd_fehlt") and not p.get("fixes"):
+            _fx_add(p, F("install", "Updates suchen und installieren", "mittel", "Sucht jetzt in Ruhe nach Windows-Updates und installiert sie. Braucht ein Update einen Neustart, macht Jarvis danach weiter.",
+                         "Ein Update kann selten Probleme machen (Treiber, Programme). Während der Installation den PC nicht ausschalten.",
+                         "Jarvis legt vorher einen Wiederherstellungspunkt an.", admin=True, neustart=True, dauer="10–40 Minuten"))
+    for p in by.get("sb", []):
+        if IS_WIN and raw.get("tpm_off"):
+            _fx_add(p, F("uefi", "Neustart ins BIOS-Setup", "mittel", "Startet den PC ins UEFI-Setup, dort lässt sich das TPM (fTPM/PTT) einschalten.",
+                         "Offene Programme werden geschlossen. Falsch gesetzte BIOS-Werte können den Start verhindern.", "", admin=True, neustart=True))
+
+
+def _set_dyn(punkt: str, fixes: list[dict], details=None) -> dict | None:
+    """Neue Aktionen aus einem Ergebnis (z. B. größte Ordner) dauerhaft an den Punkt hängen, alte ersetzen."""
+    with _lock:
+        d = _load(LAST_FILE) or {}
+        for p in d.get("punkte", []):
+            if p["id"] == punkt:
+                p["fixes"] = [f for f in p.get("fixes") or [] if not f.get("dyn")] + [{**f, "dyn": True} for f in fixes]
+                if details is not None:
+                    p["details"] = [str(x) for x in details][:40]
+                _save(LAST_FILE, d)
+                return p
+    return None
+
+
+def _drop_dyn(punkt: str, fid: str) -> dict | None:
+    with _lock:
+        d = _load(LAST_FILE) or {}
+        for p in d.get("punkte", []):
+            if p["id"] == punkt:
+                p["fixes"] = [f for f in p.get("fixes") or [] if f["id"] != fid]
+                _save(LAST_FILE, d)
+                return p
+    return None
+
+
+def _sizes(base: Path, limit: float = 40) -> list[tuple[Path, int]]:
+    out = []
+    t0 = time.time()
+    try:
+        for d1 in base.iterdir():
+            if time.time() - t0 > limit:
+                break
+            if d1.is_symlink():
+                continue
+            try:
+                out.append((d1, _dir_size([d1], 6)[0] if d1.is_dir() else d1.stat().st_size))
+            except OSError:
+                pass
+    except OSError:
+        pass
+    out.sort(key=lambda x: -x[1])
+    return out
+
+
+def _other_drive(need: int, raw: dict) -> str:
+    """Laufwerk (nicht das System-Laufwerk) mit genug Platz zum Auslagern, sonst ''."""
+    sysd = (os.environ.get("SystemDrive") or "C:")[0].upper()
+    best, free = "", 0
+    for v in raw.get("vols") or [{"lw": x} for x in raw.get("fixed") or []]:
+        lw = str(v.get("lw") or "")[:1].upper()
+        if not lw or lw == sysd:
+            continue
+        try:
+            f = shutil.disk_usage(f"{lw}:\\").free
+        except OSError:
+            continue
+        if f > need * 1.2 + 2 * 1024 ** 3 and f > free:
+            best, free = lw, f
+    return best
+
+
+def _space_big(pt: dict, raw: dict) -> dict:
+    """Größte Ordner zeigen und zu jedem passende Aktionen anbieten."""
+    found = _sizes(HOME)
+    det = [f"{_gb(s)}  {p}" for p, s in found[:20]]
+    fx: list[dict] = []
+    la = HOME / "AppData" / "Local"
+    extra = []
+    if IS_WIN and la.is_dir():  # AppData ist groß, aber nur bestimmte Caches darin sind sicher
+        for sub in ("Temp", "npm-cache", "pip/Cache", "CrashDumps", "D3DSCache", "NVIDIA/DXCache", "Microsoft/Windows/INetCache", "Package Cache", "Yarn/Cache", "electron/Cache", "ms-playwright"):
+            q = la / sub
+            if q.is_dir():
+                extra.append((q, _dir_size([q], 4)[0]))
+    for p, s in found[:12] + extra:
+        if s < 50 * 1024 ** 2:
+            continue
+        nm = p.name
+        low = nm.lower().lstrip(".")
+        rel = str(p.relative_to(HOME)) if HOME in p.parents else str(p)
+        if p.is_dir() and (nm.lower() in _CACHE_DIRS or low in _CACHE_DIRS or p in [q for q, _ in extra]):
+            fx.append(F(f"clean:{rel}", f"„{rel}“ leeren ({_gb(s)})", "mittel" if nm.lower() in (".nuget", ".gradle", ".m2", ".cargo", ".rustup", ".conda", ".p2", "ms-playwright") else "gering",
+                        f"Verschiebt den Inhalt von {p} in den Papierkorb. Der Ordner selbst bleibt.",
+                        "Das ist ein Zwischenspeicher: Programme laden die Dateien bei Bedarf neu (dauert beim nächsten Mal länger, kostet Datenvolumen)."
+                        + (" Bei Paket-Ordnern (z. B. .nuget, .gradle, .m2, .p2, Playwright) müssen Entwicklungsprojekte ihre Pakete neu laden." if nm.lower() not in ("temp", ".cache", "cache") else ""),
+                        "Alles landet im Papierkorb. Passt es nicht hinein, fragt Jarvis vorher.", pfad=str(p)))
+            continue
+        if p.is_dir() and low in ("downloads",):
+            old = _dir_size([p], 6, 30)[0]
+            if old > 20 * 1024 ** 2:
+                fx.append(F(f"old:{rel}", f"„{rel}“: Dateien älter als 30 Tage in den Papierkorb ({_gb(old)})", "mittel",
+                            f"Verschiebt alles in {p}, das seit über 30 Tagen nicht geändert wurde, in den Papierkorb.",
+                            "Darunter können Installationsdateien oder Dokumente sein, die du noch brauchst. Vorher kurz hineinschauen.",
+                            "Alles landet im Papierkorb und lässt sich zurückholen.", pfad=str(p)))
+        if IS_WIN and p.is_dir() and low in _KNOWN:
+            lw = _other_drive(s, raw)
+            if lw:
+                ziel = f"{lw}:\\Ausgelagert\\{nm}"
+                fx.append(F(f"move:{rel}", f"„{nm}“ nach {lw}: verschieben ({_gb(s)})", "mittel",
+                            f"Verschiebt den Ordner nach {ziel} und stellt Windows so um, dass „{nm}“ künftig dort liegt (wie Eigenschaften > Pfad > Verschieben).",
+                            "Programme, die den alten Pfad fest gespeichert haben, finden Dateien evtl. nicht mehr. Dateien in Benutzung bleiben am alten Ort. "
+                            "Bis zum nächsten Abmelden zeigt der Explorer evtl. noch den alten Ort.",
+                            "Die alte Ort-Einstellung wird gesichert (Reiter Sicherungen). Rückgängig stellt den Ort zurück, die Dateien verschiebst du dann mit derselben Aktion zurück.",
+                            pfad=str(p), ziel=ziel, wert=_KNOWN[low]))
+        if p.is_dir() and IS_WIN:
+            fx.append(F(f"open:{rel}", f"„{rel}“ im Explorer öffnen", "gering", f"Öffnet {p} am PC, damit du selbst schauen kannst, was weg kann.", "Keins.", "", pfad=str(p)))
+    fx = fx[:24]
+    np = _set_dyn(pt["id"], fx)
+    return {"ok": True, "meldung": "Die größten Ordner" + (f": {len(fx)} Aktionen zum Aufräumen stehen jetzt beim Punkt." if fx else " (nichts, das Jarvis gefahrlos aufräumen kann):"),
+            "details": det, **({"punkt": np} if np else {})}
+
+
+def _top_procs(by: str) -> list[dict]:
+    me = os.getpid()
+    out = []
+    if psutil:
+        procs = list(psutil.process_iter(["pid", "name", "memory_info", "username"]))
+        if by == "cpu":
+            for pr in procs:
+                try:
+                    pr.cpu_percent(None)
+                except psutil.Error:
+                    pass
+            time.sleep(1.0)
+        for pr in procs:
+            try:
+                v = pr.cpu_percent(None) if by == "cpu" else (pr.info.get("memory_info").rss if pr.info.get("memory_info") else 0)
+                out.append({"pid": pr.pid, "name": pr.info.get("name") or "?", "v": v})
+            except psutil.Error:
+                pass
+    elif IS_WIN:
+        code, o = _run(["tasklist", "/fo", "csv", "/nh"], 30)
+        for ln in o.splitlines():
+            c = [x.strip('"') for x in ln.split('","')]
+            if len(c) >= 5:
+                try:
+                    out.append({"pid": int(c[1]), "name": c[0], "v": int(re.sub(r"\D", "", c[4]) or 0) * 1024})
+                except ValueError:
+                    pass
+    else:
+        code, o = _run(["ps", "-eo", "pid,comm,rss,pcpu", "--no-headers"], 20)
+        for ln in o.splitlines():
+            c = ln.split()
+            if len(c) >= 4:
+                try:
+                    out.append({"pid": int(c[0]), "name": c[1], "v": float(c[3]) if by == "cpu" else int(c[2]) * 1024})
+                except ValueError:
+                    pass
+    skip = {"system", "idle", "system idle process", "registry", "memory compression", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
+            "lsass.exe", "smss.exe", "svchost.exe", "dwm.exe", "explorer.exe", "systemd", "init", "kthreadd", "sshd", "dockerd", "containerd"}
+    out = [x for x in out if x["pid"] not in (0, 1, 4, me, os.getppid()) and x["name"].lower() not in skip and "jarvis" not in x["name"].lower()
+           and "python" not in x["name"].lower()]
+    out.sort(key=lambda x: -x["v"])
+    return out[:8]
+
+
+def _do_more(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -> dict | None:
+    """Die zusätzlichen Aktionen. None = nicht zuständig."""
+    fid = fx["id"]
+
+    def under_home(p: str) -> Path:
+        q = Path(p).resolve()
+        if HOME.resolve() not in q.parents:
+            raise RuntimeError("Nur Ordner im Benutzerordner.")
+        return q
+    if key == "space.temp":
+        if IS_WIN:
+            sets = _win_junk_sets()
+            paths = []
+            for k in fx.get("keys") or ["temp", "browser", "crash", "thumbs", "shader"]:
+                if k in sets and not sets[k][2]:
+                    paths += _junk_entries(sets[k][1], sets[k][3])
+        else:
+            paths = _junk_entries([HOME / ".cache"], 14) + [p for p in _junk_entries([Path(tempfile.gettempdir())], 7)
+                                                           if os.path.exists(p) and os.lstat(p).st_uid == os.getuid() and "jarvis" not in p.lower()]
+        return {"ok": True, "meldung": _recycled_msg(_need(recycle(paths, end)))}
+    if key == "space.clean":
+        q = under_home(fx.get("pfad") or "")
+        r = _need(recycle([str(x) for x in q.iterdir()] if q.is_dir() else [], end))
+        return {"ok": True, "meldung": f"{q.name}: " + _recycled_msg(r), "punkt": _drop_dyn(pt["id"], fid)}
+    if key == "space.old":
+        q = under_home(fx.get("pfad") or "")
+        lim = time.time() - 30 * 86400
+        paths = []
+        for x in q.iterdir():
+            try:
+                if x.lstat().st_mtime < lim:
+                    paths.append(str(x))
+            except OSError:
+                pass
+        r = _need(recycle(paths, end))
+        return {"ok": True, "meldung": f"{q.name}: " + _recycled_msg(r), "punkt": _drop_dyn(pt["id"], fid)}
+    if key == "space.open":
+        _open_local(str(under_home(fx.get("pfad") or "")))
+        return {"ok": True, "meldung": "Ordner am PC geöffnet."}
+    if key == "space.move" and IS_WIN:
+        q, ziel, wert = under_home(fx.get("pfad") or ""), Path(fx.get("ziel") or ""), str(fx.get("wert") or "")
+        if wert not in _KNOWN.values() or not re.fullmatch(r"[D-Zd-z]:\\Ausgelagert\\[^\\/:*?\"<>|]{1,80}", str(ziel)):
+            raise RuntimeError("Ungültiges Ziel. Bitte neu prüfen.")
+        bid = _backup_new(f"Ordner „{q.name}“ nach {ziel} verlegt (Ort-Einstellung)", "registry", {"key": _USF, "value": wert, "alt": str(q), "neu": str(ziel)})
+        _reg_export(_USF, BACKUP_DIR / bid, 1)
+        ziel.mkdir(parents=True, exist_ok=True)
+        moved, errs = 0, []
+        for x in list(q.iterdir()):
+            try:
+                if x.name.lower() == "desktop.ini":
+                    continue
+                shutil.move(str(x), str(ziel / x.name))
+                moved += 1
+            except (OSError, shutil.Error):
+                errs.append(x.name)
+        code, out = _run(["reg", "add", _USF, "/v", wert, "/t", "REG_EXPAND_SZ", "/d", str(ziel), "/f"], 20)
+        if code:
+            raise RuntimeError(f"{moved} Einträge verschoben, aber Windows-Ort ließ sich nicht umstellen: {out[-200:]}")
+        return {"ok": True, "punkt": _drop_dyn(pt["id"], fid),
+                "meldung": f"„{q.name}“ liegt jetzt unter {ziel} ({moved} Einträge verschoben)."
+                           + (f" {len(errs)} waren in Benutzung und blieben am alten Ort." if errs else "") + " Einmal ab- und wieder anmelden, dann nutzt Windows überall den neuen Ort."}
+    if key == "space.cleanmgr" and IS_WIN:
+        try:
+            subprocess.Popen(["cleanmgr.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603,S607
+        except OSError as exc:
+            raise RuntimeError(f"Datenträgerbereinigung ließ sich nicht öffnen: {exc}") from None
+        return {"ok": True, "meldung": "Datenträgerbereinigung am PC geöffnet."}
+    if key == "space.storagesense" and IS_WIN:
+        bid = _backup_new("Speicheroptimierung eingeschaltet", "registry", {"key": _SSENSE, "value": "01"})
+        if not _reg_export(_SSENSE, BACKUP_DIR / bid, 1):
+            (BACKUP_DIR / bid / "reg1.reg").write_text(
+                "Windows Registry Editor Version 5.00\r\n\r\n[" + _SSENSE.replace("HKCU", "HKEY_CURRENT_USER") + "]\r\n\"01\"=dword:00000000\r\n", encoding="utf-16")
+        code, out = _run(["reg", "add", _SSENSE, "/v", "01", "/t", "REG_DWORD", "/d", "1", "/f"], 20)
+        if code:
+            raise RuntimeError(out[-200:])
+        return {"ok": True, "meldung": "Speicheroptimierung ist an. Rückgängig unter „Sicherungen“."}
+    if key == "space.hiber" and IS_WIN:
+        return _need(admin_call("hiber_off", {}))
+    if key in ("ram.top", "temp.top"):
+        by = "cpu" if key == "temp.top" else "mem"
+        procs = _top_procs(by)
+        fixes = [F(f"kill:{x['pid']}", f"„{x['name'][:40]}“ beenden", "mittel",
+                   f"Beendet das Programm {x['name']} (PID {x['pid']}).",
+                   "Ungespeicherte Arbeit in diesem Programm geht verloren. Gehört es zu Windows oder einem Dienst, startet es evtl. von selbst neu.", "",
+                   pid=x["pid"], prog=x["name"]) for x in procs]
+        det = [f"{x['name']} (PID {x['pid']}): " + (f"{x['v']:.0f} % CPU" if by == "cpu" else _gb(x["v"])) for x in procs]
+        return {"ok": True, "meldung": "Diese Programme brauchen gerade am meisten:", "details": det, "punkt": _set_dyn(pt["id"], fixes)}
+    if key in ("ram.kill", "temp.kill"):
+        pid, name = int(fx.get("pid") or 0), str(fx.get("prog") or "")
+        cur = ""
+        if psutil:
+            try:
+                cur = psutil.Process(pid).name()
+            except psutil.Error:
+                cur = ""
+        elif IS_WIN:
+            cur = _run(["tasklist", "/fi", f"PID eq {pid}", "/fo", "csv", "/nh"], 15)[1].split(",")[0].strip('"')
+        else:
+            cur = _rd(f"/proc/{pid}/comm")
+        if not pid or cur.lower() != name.lower():
+            return {"ok": True, "meldung": f"„{name}“ läuft nicht mehr.", "punkt": _drop_dyn(pt["id"], fid)}
+        if IS_WIN:
+            code, out = _run(["taskkill", "/pid", str(pid), "/t", "/f"], 20)
+        else:
+            code, out = _run(["kill", str(pid)], 10)
+            if code and (_is_admin() or _which("sudo")):
+                code, out = _sudo(["kill", str(pid)], 20)
+        if code:
+            raise RuntimeError(f"„{name}“ ließ sich nicht beenden: {out[-200:]}")
+        return {"ok": True, "meldung": f"„{name}“ beendet.", "punkt": _drop_dyn(pt["id"], fid)}
+    if key == "bat.report" and IS_WIN:
+        f = Path(tempfile.gettempdir()) / "jarvis-akkubericht.html"
+        code, out = _run(["powercfg", "/batteryreport", "/output", str(f)], 60)
+        if code or not f.exists():
+            raise RuntimeError(out[-200:] or "Akku-Bericht ging nicht.")
+        _open_local(str(f))
+        return {"ok": True, "meldung": f"Akku-Bericht erstellt und am PC geöffnet ({f})."}
+    if key == "av.fw":
+        return _need(admin_call("fw_on", {}))
+    if key == "av.rt":
+        return _need(admin_call("defender_rt", {}))
+    if key == "av.quick":
+        return _need(admin_call("defender_scan", {}))
+    if key == "os.act":
+        _open_local("ms-settings:activation")
+        return {"ok": True, "meldung": "Aktivierung am PC geöffnet."}
+    if key == "os.rp":
+        r = admin_call("restore_point", {"name": "Jarvis: von Hand"}, 600)
+        if not r.get("ok"):
+            raise RuntimeError(r.get("meldung") or r.get("fehler") or "Ging nicht.")
+        return r
+    return None
+
+
+def _adm_hiber_off(a):
+    code, out = _run(["powercfg", "/h", "off"], 60)
+    return {"ok": code == 0, "meldung": "Ruhezustand ist aus, hiberfil.sys wurde entfernt." if code == 0 else out[-200:]}
+
+
+def _adm_fw_on(a):
+    code, out = _ps("Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled True", 60)
+    return {"ok": code == 0, "meldung": "Firewall ist für alle Profile an." if code == 0 else out[-200:]}
+
+
+def _adm_defender_rt(a):
+    code, out = _ps("Set-MpPreference -DisableRealtimeMonitoring $false; (Get-MpComputerStatus).RealTimeProtectionEnabled", 120)
+    ok = code == 0 and "True" in out
+    return {"ok": ok, "meldung": "Echtzeitschutz ist an." if ok else "Windows hat abgelehnt (Manipulationsschutz oder Firmen-Richtlinie?): " + out[-160:]}
+
+
+def _adm_defender_scan(a):
+    code, out = _ps("Start-MpScan -ScanType QuickScan; $t=Get-MpThreatDetection | Where-Object { $_.InitialDetectionTime -gt (Get-Date).AddHours(-1) }; @($t).Count", 3600)
+    n = re.findall(r"\d+", out)
+    return {"ok": code == 0, "meldung": (f"Schnellscan fertig: {n[-1]} Fund(e)." if n and n[-1] != "0" else "Schnellscan fertig: nichts gefunden.") if code == 0 else out[-200:]}
+
+
+ADMIN_OK.update({"hiber_off": _adm_hiber_off, "fw_on": _adm_fw_on, "defender_rt": _adm_defender_rt, "defender_scan": _adm_defender_scan})
+
+
 # ====================================================================== Diagnose, Plan, Aufträge
 def scan(tief: bool = False) -> dict:
     t0 = time.time()
     _prog("Starte Prüfung…", 3)
     d = _win_scan(tief) if IS_WIN else _lx_scan(tief)
     pts = d["punkte"]
+    try:
+        _more_fixes(pts, d.get("_raw") or {})
+    except Exception as exc:  # noqa: BLE001 - Zusatz-Aktionen dürfen die Prüfung nie kaputt machen
+        print(f"[diag] Zusatz-Aktionen: {exc}", flush=True)
     c = {k: sum(1 for p in pts if p["status"] == k) for k in ("fehler", "warn", "info", "ok")}
     d.update(zeit=time.time(), dauer=round(time.time() - t0), tief=tief, version=VERSION, plattform="windows" if IS_WIN else "linux",
              punktzahl=max(5, 100 - c["fehler"] * 8 - c["warn"] * 3 - c["info"]), zaehler=c, adminhelfer=admin_status())
@@ -2152,42 +2575,51 @@ def fix(punkt: str, fid: str, opts: dict | None = None) -> dict:
                 "meldung": q.grund.rstrip(".") + ". Endgültig löschen?"}
     except Exception as exc:  # noqa: BLE001
         return {"fehler": str(exc)[:400]}
-    if r.get("ok") and not r.get("neustart") and not r.get("suche") and not r.get("url") and punkt.split(":")[0] not in ("space", "ev", "sfc"):
+    if r.get("ok") and not r.get("neustart") and not r.get("suche") and not r.get("url") and punkt.split(":")[0] not in _MULTI and not fx.get("dyn") and not r.get("punkt"):
         r["punkt"] = _mark_done(punkt, r.get("meldung") or "erledigt", r.get("details"))
-    elif r.get("ok") and punkt.split(":")[0] == "sfc":
+    elif r.get("ok") and punkt.split(":")[0] == "sfc" and not r.get("punkt"):
         r["punkt"] = _mark_done(punkt, r.get("meldung") or "geprüft")
     return r
 
 
 def fix_async(punkt: str, fid: str, opts: dict | None = None, wait: float = 20) -> dict:
     """Wie fix(), aber lange Reparaturen laufen im Hintergrund weiter (Rückgabe {laeuft, job})."""
-    jid = uuid.uuid4().hex[:12]
-    job = {"id": jid, "punkt": punkt, "fix": fid, "start": time.time(), "fertig": False, "ergebnis": None}
-    _jobs[jid] = job
-
-    def run():
-        try:
-            job["ergebnis"] = fix(punkt, fid, opts)
-        except Exception as exc:  # noqa: BLE001
-            job["ergebnis"] = {"fehler": str(exc)[:300]}
-        job["fertig"] = True
-    th = threading.Thread(target=run, daemon=True)
-    th.start()
-    th.join(wait)
-    if job["fertig"]:
-        _jobs.pop(jid, None)
-        return job["ergebnis"]
-    return {"laeuft": True, "job": jid, "meldung": "Läuft noch im Hintergrund…"}
+    return _bg(lambda: fix(punkt, fid, opts), wait, "beheben", f"{punkt}/{fid}")
 
 
 def job(jid: str) -> dict:
+    """Stand eines Auftrags. Fertige bleiben 15 Minuten abrufbar (Fenster und Gedanke fragen beide nach)."""
+    _jobs_prune()
     j = _jobs.get(jid)
     if not j:
         return {"fehler": "Unbekannter Auftrag"}
     if j["fertig"]:
-        _jobs.pop(jid, None)
         return j["ergebnis"] or {"ok": True}
-    return {"laeuft": True, "job": jid, "sekunden": round(time.time() - j["start"])}
+    return {"laeuft": True, "job": jid, "art": j.get("art", ""), "sekunden": round(time.time() - j["start"]),
+            "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
+
+
+def _jobs_prune() -> None:
+    now = time.time()
+    for k, j in list(_jobs.items()):
+        if j["fertig"] and now - j.get("ende", now) > 900:
+            _jobs.pop(k, None)
+
+
+def running() -> list[dict]:
+    """Laufende Aufträge (Prüfung, Reparatur, Plan): ein neu geöffnetes Fenster hängt sich daran, statt neu zu starten."""
+    now = time.time()
+    return [{"job": j["id"], "art": j.get("art", ""), "was": j.get("was", ""), "tief": j.get("tief", False),
+             "sekunden": round(now - j["start"]), "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
+            for j in list(_jobs.values()) if not j["fertig"]]
+
+
+def stop_job(jid: str) -> dict:
+    j = _jobs.get(jid)
+    if not j or j["fertig"]:
+        return {"ok": True}
+    j["stopp"] = True
+    return {"ok": True, "meldung": "Wird beim nächsten Schritt abgebrochen."}
 
 
 # ---- Plan: mehrere Reparaturen nacheinander, übersteht Neustarts
@@ -2328,25 +2760,36 @@ def resume_after_boot() -> dict | None:
 
 
 # ====================================================================== Eine Schnittstelle für Server, PC-Client, Pi und Kommandozeile
-def _bg(fn, wait: float = 20.0) -> dict:
-    """Funktion im Hintergrund starten, bis zu wait Sekunden auf das Ergebnis warten, sonst {laeuft, job}."""
+def _bg(fn, wait: float = 20.0, art: str = "", was: str = "", **extra) -> dict:
+    """Funktion im Hintergrund starten, bis zu wait Sekunden auf das Ergebnis warten, sonst {laeuft, job}.
+    Läuft schon eine Prüfung bzw. ein Plan, wird kein zweiter gestartet: die Antwort zeigt auf den laufenden."""
+    _jobs_prune()
+    if art in ("scan", "plan"):
+        cur = next((j for j in list(_jobs.values()) if not j["fertig"] and j.get("art") == art), None)
+        if cur is not None:
+            return {"laeuft": True, "job": cur["id"], "art": art, "schon": True, "plan": plan_get(),
+                    "schritt": cur.get("schritt", ""), "p": cur.get("p", 0)}
     jid = uuid.uuid4().hex[:12]
-    j = {"id": jid, "start": time.time(), "fertig": False, "ergebnis": None}
+    j = {"id": jid, "start": time.time(), "fertig": False, "ergebnis": None, "art": art, "was": was, **extra}
     _jobs[jid] = j
 
     def run():
+        _tl.job = j
         try:
             j["ergebnis"] = fn()
+        except Abgebrochen:
+            j["ergebnis"] = {"fehler": "Abgebrochen.", "abgebrochen": True}
         except Exception as exc:  # noqa: BLE001
             j["ergebnis"] = {"fehler": str(exc)[:300]}
-        j["fertig"] = True
+        j["fertig"], j["ende"] = True, time.time()
+        _tl.job = None
     th = threading.Thread(target=run, daemon=True)
     th.start()
     th.join(wait)
     if j["fertig"]:
         _jobs.pop(jid, None)
         return j["ergebnis"]
-    return {"laeuft": True, "job": jid, "plan": plan_get()}
+    return {"laeuft": True, "job": jid, "art": art, "plan": plan_get(), "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
 
 
 def handle(a: dict) -> dict:
@@ -2355,18 +2798,28 @@ def handle(a: dict) -> dict:
     opts = {"bestaetigt": bool(a.get("bestaetigt")), "endgueltig": bool(a.get("endgueltig")), "ueberspringen": bool(a.get("ueberspringen")),
             "lokal_oeffnen": a.get("lokal_oeffnen", True)}
     if akt == "letzte":
-        return last() or {"leer": True, "plan": plan_get(), "plattform": "windows" if IS_WIN else "linux"}
+        r = last() or {"leer": True, "plan": plan_get(), "plattform": "windows" if IS_WIN else "linux"}
+        r["auftraege"] = running()
+        return r
+    if akt == "laufend":
+        return {"auftraege": running()}
     if akt == "scan":
-        return _bg(lambda: scan(bool(a.get("tief"))), float(a.get("warten") or 170))
+        tief = bool(a.get("tief"))
+        return _bg(lambda: scan(tief), float(a.get("warten") or 170), "scan", "Tiefenscan" if tief else "Prüfung", tief=tief)
     if akt == "beheben":
-        return _bg(lambda: fix(str(a.get("punkt", "")), str(a.get("fix", "")), opts), float(a.get("warten") or 20))
+        return _bg(lambda: fix(str(a.get("punkt", "")), str(a.get("fix", "")), opts), float(a.get("warten") or 20),
+                   "beheben", f"{a.get('punkt', '')}/{a.get('fix', '')}")
     if akt == "job":
         return job(str(a.get("id", "")))
+    if akt == "abbrechen":
+        return stop_job(str(a.get("id", "")))
     if akt == "plan":
-        plan_set([s for s in a.get("schritte") or [] if isinstance(s, dict)])
-        return _bg(lambda: plan_run(opts), float(a.get("warten") or 20))
+        cur = next((j for j in list(_jobs.values()) if not j["fertig"] and j.get("art") == "plan"), None)
+        if cur is None:
+            plan_set([s for s in a.get("schritte") or [] if isinstance(s, dict)])
+        return _bg(lambda: plan_run(opts), float(a.get("warten") or 20), "plan", "Reparatur-Plan")
     if akt == "weiter":
-        return _bg(lambda: plan_run(opts), float(a.get("warten") or 20))
+        return _bg(lambda: plan_run(opts), float(a.get("warten") or 20), "plan", "Reparatur-Plan")
     if akt == "plan_stop":
         plan_stop()
         return {"ok": True, "plan": None}
