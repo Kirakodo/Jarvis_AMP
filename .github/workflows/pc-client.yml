@@ -49,6 +49,8 @@ jobs:
         run: sudo apt-get install -y ffmpeg >/dev/null || echo "ffmpeg nicht installiert, Video-Teil wird übersprungen"
       - name: Deepfake-Prüfer + natürlicher Avatar (Metadaten, Ton, Bericht, Sprache)
         run: python tests/deepfake_test.py
+      - name: HUD-Passwort anzeigen (Bestätigung, einmalig, Protokoll, kein Klartext in Logs)
+        run: python tests/hud_passwort_test.py
       - name: Meeting-Modus (Themen, Info-Karten)
         run: python tests/meeting_test.py
       - name: WLAN-Sensor (RuView)

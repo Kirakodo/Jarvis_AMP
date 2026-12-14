@@ -833,7 +833,7 @@ kopieren (z. B. mit dem Add-on „File editor“ oder „Samba“) und Home Assi
 **2. Jarvis verbinden**
 1. Einstellungen → **Geräte & Dienste** → **Integration hinzufügen** → **Jarvis**.
 2. **Adresse von Jarvis**: genau wie in der AMP-Konsole hinter „Jarvis ist bereit:“ (mit `https://` und Port).
-3. **HUD-Passwort**: das Passwort aus den AMP-Einstellungen.
+3. **HUD-Passwort**: das Passwort aus den AMP-Einstellungen (vergessen? siehe „HUD-Passwort anzeigen“).
 4. **Fingerabdruck**: die SHA-256-Zeile aus der AMP-Konsole (bei eigenem Zertifikat, Standard). Bei echtem
    Zertifikat (Let's Encrypt) leer lassen.
 5. **Absenden**. Falsche Angaben meldet das Fenster sofort (Adresse, Passwort oder Fingerabdruck).
@@ -2124,3 +2124,19 @@ Logs liegen in der Instanz unter `jarvis/data/logs/`.
 
 **Stoppen dauert lange:** Seit dem Update vom 07.12. wartet Jarvis beim Stoppen höchstens 8 Sekunden auf Dienste und
 offene Verbindungen (z. B. Handy-App) und beendet den Rest dann hart. In der Konsole steht am Ende „Jarvis ist beendet.“
+
+## HUD-Passwort anzeigen
+
+Auf einem Gerät, auf dem du schon angemeldet bist, z. B. um ein weiteres Gerät einzurichten.
+
+1. Einstellungen → Reiter **Alle Geräte** → **Zugang und HUD-Passwort** → **Anzeigen …**
+   (oder sagen: „Zeig mir das HUD-Passwort“).
+2. Bestätigen:
+   - **Jarvis-App**: PIN, Muster oder Fingerabdruck des Handys.
+   - **PC**: Windows Hello (PIN, Gesicht oder Fingerabdruck).
+   - **Browser** oder Gerät ohne Sperre: in der Jarvis-App auf einem anderen Gerät in der Meldung
+     „Passwort-Anfrage“ auf **Erlauben** tippen (2 Minuten Zeit).
+3. Das Passwort erscheint verdeckt: **Anzeigen** oder **Kopieren**. Nach 60 Sekunden ist es wieder weg.
+
+Jede Anzeige steht im Ereignis-Protokoll (AMP-Konsole), die anderen Geräte bekommen eine Meldung. Das Passwort selbst
+steht nie im Chat, in Logs oder im Gedächtnis. Höchstens 5 Anfragen je Gerät und Stunde.
