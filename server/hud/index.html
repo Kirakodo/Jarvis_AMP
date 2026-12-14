@@ -23925,19 +23925,31 @@ const HUB = (() => {
     if (v && v.FE(id)) v.open(id); else runAct(id);
     return true;
   }
-  /** Reiter: von einer Funktion der Gruppe zur anderen wechseln (dieselbe Stelle, als Fenster bleibt Fenster) */
+  /** Reiter: von einer Funktion der Gruppe zur anderen wechseln (dieselbe Stelle, als Fenster bleibt Fenster).
+      Ohne Lücke: erst die neue Funktion öffnen, die alte erst schließen, wenn die neue sichtbar ist (sonst blitzt
+      kurz das HUD durch und der Hintergrund springt). */
+  let swapping = 0;
   function swap(from, to) {
     if (from === to) return;
     const v = V(); if (!v) return runAct(to);
+    const my = ++swapping;
     const W = v.winOf(from);
     if (W) {
       const r = W.el.getBoundingClientRect(), wall = !!W.data.wall;
-      SHOW.close(W.id);
-      setTimeout(() => v.toWindow(to, wall ? { wall: 1 } : {}, { g: { x: r.left, y: r.top, w: r.width, h: r.height } }), 30);
+      v.toWindow(to, wall ? { wall: 1 } : {}, { g: { x: r.left, y: r.top, w: r.width, h: r.height }, quiet: true });
+      setTimeout(() => { const o = SHOW.get(W.id); if (o) SHOW.close(W.id, true); }, 0);
       return;
     }
-    v.close(from);
-    setTimeout(() => v.open(to), 30);
+    document.body.classList.add("hub-swap");
+    v.open(to);
+    let n = 0;
+    const done = () => { document.body.classList.remove("hub-swap"); };
+    const look = () => {
+      if (my !== swapping) return done();
+      if (v.isOpen(to) || ++n > 90) { v.close(from); requestAnimationFrame(() => requestAnimationFrame(done)); return; }
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
   }
 
   /* ---- Auswahlmenü für Gruppen ohne eigene Fenster (Anzeige) ---- */
@@ -23965,6 +23977,7 @@ const HUB = (() => {
     let s = el.querySelector(":scope > .hub-tabs");
     const ms = members(h);
     const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === id ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
+    if (el.matches("section.dlg")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
     if (s && s.dataset.k === id + "|" + ms.join(",")) return;
     if (!s) {
       const head = headOf(el); if (!head) return;
@@ -24030,6 +24043,13 @@ const HUB = (() => {
   .hub-tabs > button:hover { border-color: var(--line-strong); color: var(--hi, #e6f6ff); }
   .hub-tabs > button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
   body.mobile .hub-tabs { padding: 6px 10px; gap: 6px; }
+  /* PC: Fenster einer Gruppe haben feste, gleiche Größe. Vorher wuchs das (mittig gesetzte) Fenster, während der Inhalt nachlud,
+     und sprang beim Reiterwechsel auf eine andere Breite/Höhe: das wirkte ruckelig. */
+  body:not(.mobile) section.dlg.hub-win:not(.in-sw) { width: min(1180px, 94vw) !important; height: min(880px, 90vh) !important; max-height: 90vh !important; }
+  body:not(.mobile) section.dlg.hub-win:not(.in-sw) > .dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+  /* Während des Wechsels: kein Überblenden/Verschieben, damit nichts durchblitzt */
+  body.hub-swap .dlg-bg { transition: none !important; }
+  body.hub-swap section.dlg.hub-win { transition: none !important; animation: none !important; }
   body.mobile .hub-tabs > button { padding: 7px 11px; font-size: 13px; }
   /* Auswahlmenü (Gruppe Anzeige) */
   .hub-pop { position: fixed; z-index: 90; min-width: 220px; padding: 8px; border-radius: 14px; border: 1px solid var(--line-strong); background: rgba(var(--panel-rgb, 8, 20, 34), .97); box-shadow: 0 18px 50px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 4px; }
