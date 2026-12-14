@@ -17474,7 +17474,7 @@ const ESPDEV = (() => {
   function renderNew(B) {
     const ms = Object.entries((S.d && S.d.modelle) || {});
     B.innerHTML = `${pcHint()}<div class="am-card"><h4>Automatisch finden</h4><div class="am-btns"><button class="small-btn go" data-act="esp-scan">⌕ Heimnetz durchsuchen</button><button class="small-btn" data-act="esp-usb">USB-Geräte am PC</button><button class="small-btn" data-act="esp-ble">Bluetooth (ThinkKira/Meshtastic)</button></div>
-        <div class="hint" style="margin-top:6px">Findet Tasmota, WLED, ESPHome, ESPEasy, Meshtastic/ThinkKira und andere ESPs im WLAN (über den PC). Per Sprache: „Suche meine ESP-Geräte“.</div>
+        <div class="hint" style="margin-top:6px">Findet Tasmota, WLED, ESPHome, ESPEasy, Meshtastic/ThinkKira und andere ESPs im WLAN (über den PC) oder im Handy-Hotspot (über die Jarvis-App). Per Sprache: „Suche meine ESP-Geräte“.</div>
         <div id="esp-found"></div></div>
       <div class="am-card"><h4>Adresse prüfen</h4><div class="am-row"><input type="text" id="esp-n-ip" placeholder="IP-Adresse, z. B. 192.168.178.40"><button class="small-btn" data-act="esp-addr">Prüfen und eintragen</button></div></div>
       ${renderEditForm(null)}
