@@ -1861,6 +1861,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8.5 8.5a3 3 0 0 1-2 .9L5 20l.6-4.5a3 3 0 0 1 .9-2z"/><path d="m12 6 6 6"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M6.5 17v-5M11 17V7M15.5 17v-7M20 17V4"/></symbol>
+  <symbol id="i-avatar" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/><path d="M18 3l.8 1.7L20.5 5.5l-1.7.8L18 8l-.8-1.7L15.5 5.5l1.7-.8z"/></symbol>
   <symbol id="i-re" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M6 1v2M11 1v2M6 14v2M1 6h2M1 11h2M14 6h2"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m19 19 3 3"/></symbol>
 </svg>
 
@@ -3348,6 +3349,21 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>„Eintragen und verbinden“. Danach zeigt das Fenster CPU, RAM, Platte und Updates.</li>
         <li>Per Sprache: „Wie geht es meinen Servern?“, „Status von Webserver“, „Installiere htop auf Webserver“, „Öffne die Root-Server“. In der AMP-Konsole: <b style="user-select:all">server liste</b>.</li>
         <li>Für die Startseite: Kachel „Root-Server“ im Menü Kacheln einschalten. Am Handy: Widget „Server“ auf den Startbildschirm ziehen.</li></ol></details>
+    </div>
+
+    <h3>Avatar-Modus (ElevenLabs, D-ID)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>ElevenLabs API-Schlüssel (Stimme)</label><input type="password" data-f="elevenlabs_key" autocomplete="new-password" placeholder="sk_…"></div>
+        <div><label>D-ID API-Schlüssel (Video)</label><input type="password" data-f="did_key" autocomplete="new-password" placeholder="Schlüssel aus D-ID Studio"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="avatar">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="elevenlabs_key,did_key">löschen</button><span class="st"></span></div>
+      <details><summary>So bekommst du die Schlüssel</summary><ol>
+        <li>Bilder brauchen keinen eigenen Schlüssel: Jarvis nimmt deinen Gemini- oder OpenAI-Schlüssel (oben bei KI).</li>
+        <li>Stimme: <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io → Einstellungen → API Keys</a>, „Create API Key“ (Rechte: Text to Speech und Voices schreiben). Stimmklonen braucht dort mindestens den Starter-Tarif.</li>
+        <li>Video: <a href="https://studio.d-id.com/account-settings" target="_blank" rel="noopener">studio.d-id.com → Account Settings → API</a>, „Generate API Key“ und den Schlüssel so kopieren, wie er angezeigt wird.</li>
+        <li>Hier eintragen, „Speichern“, dann „Testen“. Danach Menü → Avatar-Modus → „Meinen Avatar einrichten“.</li>
+        <li>Es gehen nur Personen, die selbst vor der Kamera zugestimmt haben. Alles wird sichtbar und in den Metadaten als KI-erzeugt markiert.</li></ol></details>
     </div>
 
     <h3>3D-Scan (Meshy)</h3>
@@ -9003,6 +9019,7 @@ function showAnswer(j) {
   if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview);
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
+  if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
@@ -12649,6 +12666,7 @@ const ASSIST = {
     if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview);
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
+    if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
@@ -18635,6 +18653,298 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", 
   @media (max-width: 720px) { #re-head-st { display: none; } #re-dlg .re-s { flex-wrap: wrap; } #re-dlg pre.re-asm { font-size: 11px; } #re-dlg .re-bars i { max-width: 55%; } }`; document.head.append(st); }
 try { renderSheet(); } catch {}
 
+/* ================= Avatar-Modus: KI-Bilder, KI-Stimme, KI-Videos nur von Personen mit eigener Zustimmung ================= */
+const AVA = (() => {
+  const S = { d: null, v: null, tab: "personen", neu: null, dlg: null, inv: null, rec: null, sel: "", art: "bild", hl: "", play: false, busy: false, poll: 0 };
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["personen", "Personen"], ["erstellen", "Erstellen"], ["ergebnisse", "Ergebnisse"], ["regeln", "Regeln"]];
+  const ART = { bild: "Bild", stimme: "Stimme", video: "Video" };
+  const get = async () => { try { return await (await fetch("/j/avatar", { cache: "no-store" })).json(); } catch { return { personen: [], ergebnisse: [], fehler: "Server nicht erreichbar." }; } };
+  const post = async b => { try { return await (await jpost("/j/avatar", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const getV = async () => { try { return await (await fetch("/j/avatar/vorschlaege", { cache: "no-store" })).json(); } catch { return { vorschlaege: [], einladungen: [] }; } };
+  const load = async () => { [S.d, S.v] = await Promise.all([get(), getV()]); };
+  const form = async (u, fd) => { try { return await (await fetch(u, { method: "POST", body: fd })).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const day = t => t ? new Date(t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+  const active = () => ((S.d || {}).personen || []).filter(p => p.status === "aktiv");
+  const pOf = id => ((S.d || {}).personen || []).find(p => p.id === id);
+  const file = (r, dl) => `/j/avatar/datei/${encodeURIComponent(r.id)}${dl ? "?dl=1" : ""}`;
+  function ensure() {
+    if ($("#av-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "av-bg"; bg.hidden = true; bg.dataset.act = "av-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "av-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Avatar-Modus");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-avatar"/></svg>Avatar-Modus<span class="esp-sub">nur mit Zustimmung · alles als KI markiert</span></h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="av-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="av-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="av-tabs"></div><div id="av-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#av-dlg").hidden = $("#av-bg").hidden = !on;
+    if (!on) { stopRec(true); clearInterval(S.poll); S.poll = 0; return; }
+    openDrawer(false);
+    $("#av-body").innerHTML = '<span class="hint">Lade…</span>';
+    await load();
+    if (o.tab && TABS.some(t => t[0] === o.tab)) S.tab = o.tab;
+    if (o.rolle === "ich") { S.tab = "personen"; S.neu = { name: "", rolle: "ich" }; }
+    else if (o.neu) { S.tab = "personen"; S.dlg = o.neu; }
+    if (o.einladung) { S.tab = "personen"; S.inv = ((S.v || {}).einladungen || []).find(x => x.tok === o.einladung) || null; }
+    if (o.ergebnis) { S.tab = "ergebnisse"; S.hl = o.ergebnis; S.play = !!o.play; }
+    show(); watch();
+  }
+  function watch() {
+    clearInterval(S.poll); S.poll = 0;
+    if (((S.d || {}).ergebnisse || []).some(r => r.status === "läuft"))
+      S.poll = setInterval(async () => { if ($("#av-dlg").hidden) return; S.d = await get(); if (!S.rec) show(); if (!S.d.ergebnisse.some(r => r.status === "läuft")) { clearInterval(S.poll); S.poll = 0; } }, 5000);
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    $("#av-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="av-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    const B = $("#av-body"), d = S.d || {};
+    if (d.fehler) { B.innerHTML = `<div class="hint">${E(d.fehler)}</div>`; return; }
+    if (S.tab === "personen") return personen(B, d);
+    if (S.tab === "erstellen") return erstellen(B, d);
+    if (S.tab === "ergebnisse") return ergebnisse(B, d);
+    B.innerHTML = `<div class="am-card"><h4>Regeln</h4><div>${E(d.regeln || "")}</div></div>
+      <div class="am-card"><h4>Was nicht geht</h4><ul class="av-ul"><li>Personen ohne eigene Zustimmung, auch nicht aus den Kameras gelernte Gesichter.</li>
+        <li>Nackte oder sexuelle Bilder, Gewalt, Straftaten, Ausweise, täuschend echte Nachrichten- oder Politik-Szenen.</li>
+        <li>Texte mit Geld-, Konto- oder Passwort-Bitten in einer echten Stimme.</li></ul></div>
+      <div class="am-card"><h4>Dienste</h4><div>Bild: ${E({ gemini: "Gemini", openai: "OpenAI" }[(d.dienste || {}).bild] || "fehlt (Gemini- oder OpenAI-Schlüssel)")} · Stimme: ${(d.dienste || {}).stimme ? "ElevenLabs" : "fehlt (ElevenLabs-Schlüssel)"} · Video: ${(d.dienste || {}).video ? "D-ID" : "fehlt (D-ID-Schlüssel)"}</div>
+        <button class="small-btn" data-act="av-conn" style="margin-top:6px">Schlüssel eintragen</button></div>
+      <div class="am-card"><h4>Protokoll</h4>${(d.protokoll || []).map(l => `<div class="av-log"><small>${E(day(l.ts))}</small> ${E(l.text)}</div>`).join("") || '<span class="hint">Noch leer.</span>'}</div>`;
+  }
+
+  /* ---------- Personen + Zustimmung ---------- */
+  function personen(B, d) {
+    const ps = d.personen || [], ich = ps.some(p => p.rolle === "ich" && p.status === "aktiv");
+    if (S.neu) return consentView(B);
+    if (S.dlg) return askView(B, S.dlg);
+    if (S.inv) return invView(B, S.inv);
+    const V = S.v || {}, vs = V.vorschlaege || [], inv = (V.einladungen || []).filter(x => x.status === "offen" || Date.now() / 1000 - x.ts < 7 * 86400);
+    const STI = { offen: "wartet auf Antwort", angenommen: "hat zugestimmt", abgelehnt: "hat abgelehnt", abgelaufen: "abgelaufen", "zurückgezogen": "zurückgezogen" };
+    B.innerHTML = `<div class="av-intro">Hier kommen nur Personen hinein, die <b>selbst</b> vor Kamera und Mikrofon zustimmen. Jarvis prüft den gesprochenen Satz.</div>
+      <div class="dx-stack" style="margin:8px 0 12px">${ich ? "" : '<button class="small-btn on" data-act="av-new" data-rolle="ich">Meinen Avatar einrichten</button>'}
+        <button class="small-btn" data-act="av-new" data-rolle="person">Andere Person (stimmt selbst zu)</button></div>
+      <div class="av-ps">${ps.map(p => {
+        const ok = p.status === "aktiv", z = p.zustimmung || {};
+        return `<div class="am-card av-p${ok ? "" : " off"}"><div class="av-ph"><b>${E(p.name)}</b>${p.rolle === "ich" ? ' <span class="av-tag">du</span>' : ""}
+            <span class="av-tag ${ok ? "ok" : "bad"}">${ok ? "Zustimmung " + E(day(z.ts)) : "widerrufen " + E(day(p.widerrufen))}</span></div>
+          ${ok ? `<div class="av-fotos">${(p.fotos || []).map(f => `<span class="av-f"><img loading="lazy" src="/j/avatar/person/${E(p.id)}/${E(f)}" alt="Foto"><button class="av-fx" data-act="av-fdel" data-id="${E(p.id)}" data-f="${E(f)}" title="Foto löschen">×</button></span>`).join("")}
+              <label class="av-f av-add" title="Foto hinzufügen">+<input type="file" accept="image/*" capture="user" data-avfoto="${E(p.id)}" hidden></label></div>
+            <small>Gesagt: „${E(z.erkannt || "")}“ (${Math.round((z.aehnlichkeit || 0) * 100)} % gleich${z.geraet ? ", " + E(z.geraet) : ""})</small>
+            <div class="dx-stack" style="margin-top:6px">${p.aufnahme ? `<button class="small-btn" data-act="av-proof" data-id="${E(p.id)}">Zustimmung ansehen</button>` : ""}
+              <button class="small-btn" data-act="av-probe" data-id="${E(p.id)}">Stimmprobe aufnehmen (${p.stimme.proben || 0})</button>
+              <button class="small-btn${p.stimme.geklont ? "" : " on"}" data-act="av-clone" data-id="${E(p.id)}">${p.stimme.geklont ? "Stimme neu anlernen" : "Stimme anlernen"}</button>
+              <button class="small-btn" data-act="av-make" data-id="${E(p.id)}">Erstellen</button>
+              <button class="small-btn danger" data-act="av-revoke" data-id="${E(p.id)}">Zustimmung widerrufen</button></div>
+            <div id="av-proof-${E(p.id)}"></div>` : "<small>Fotos, Aufnahmen, Stimme und Ergebnisse sind gelöscht.</small>"}</div>`;
+      }).join("") || '<span class="hint">Noch niemand. Richte zuerst deinen eigenen Avatar ein.</span>'}</div>
+      ${vs.length ? `<div class="am-card" style="margin-top:12px"><h4>Vorschläge</h4><div class="av-intro">Diese Namen kennt Jarvis schon. Antippen, dann fragt Jarvis, wie die Person selbst zustimmt.</div>
+        <div class="av-chips">${vs.map(v => `<button class="av-chip" data-act="av-ask" data-n="${E(v.name)}">${E(v.name)}<small>${E(v.quellen.join(", "))}${v.einladung ? " · eingeladen" : ""}</small></button>`).join("")}</div></div>` : ""}
+      ${inv.length ? `<div class="am-card"><h4>Einladungen</h4>${inv.map(x => `<div class="av-inv"><b>${E(x.name)}</b> <span class="av-tag${x.status === "angenommen" ? " ok" : x.status === "abgelehnt" ? " bad" : ""}">${E(STI[x.status] || x.status)}</span> <small>${E(day(x.ts))}</small>
+          ${x.status === "offen" ? `<span class="dx-stack"><button class="small-btn" data-act="av-invshow" data-t="${E(x.tok)}">Link/QR zeigen</button><button class="small-btn" data-act="av-invx" data-t="${E(x.tok)}">Zurückziehen</button></span>` : ""}</div>`).join("")}</div>` : ""}`;
+  }
+  function askView(B, name) {
+    B.innerHTML = `<div class="am-card av-ask"><h4>Ist ${E(name)} einverstanden?</h4>
+      <p>Einverstanden sein muss <b>${E(name)}</b> selbst. Dein Klick allein reicht dafür nicht. ${E(name)} sieht vorher, was passiert, und kann jederzeit widerrufen.</p>
+      <p class="av-intro">Jarvis nutzt dafür nur die eigene Aufnahme von ${E(name)} (Video mit dem Satz, daraus Fotos und Stimme), keine Kamera-Bilder oder Stimmprofile, die Jarvis schon hat.</p>
+      <div class="av-opts"><button class="small-btn on" data-act="av-inv" data-n="${E(name)}">Link oder QR-Code an ${E(name)} schicken<small>${E(name)} stimmt am eigenen Handy zu oder lehnt ab</small></button>
+        <button class="small-btn" data-act="av-here" data-n="${E(name)}">${E(name)} ist hier<small>${E(name)} spricht den Satz jetzt selbst vor dieser Kamera</small></button>
+        <button class="small-btn" data-act="av-askx">Abbrechen</button></div></div>`;
+  }
+  function invView(B, x) {
+    B.innerHTML = `<div class="am-card av-ask"><h4>Einladung für ${E(x.name)}</h4>
+      <p>Schick ${E(x.name)} diesen Link oder lass den QR-Code scannen. ${E(x.name)} stimmt dort selbst zu oder lehnt ab. Du bekommst eine Meldung. Gilt 7 Tage.</p>
+      ${x.qr ? `<img class="av-qr" src="${E(x.qr)}" alt="QR-Code">` : ""}
+      <input id="av-link" readonly value="${E(x.url || "")}">
+      <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="av-copy">Kopieren</button>${navigator.share ? '<button class="small-btn" data-act="av-share">Teilen</button>' : ""}<button class="small-btn" data-act="av-invdone">Fertig</button></div></div>`;
+  }
+  function consentView(B) {
+    const n = S.neu, ich = n.rolle === "ich";
+    const satz = `Ich, ${n.name || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. Ich kann das jederzeit widerrufen.`;
+    B.innerHTML = `<div class="am-card"><h4>${ich ? "Meinen Avatar einrichten" : "Neue Person: Zustimmung aufnehmen"}</h4>
+        ${ich ? "" : '<div class="av-intro">Die Person selbst sitzt vor der Kamera und spricht den Satz. Ohne ihre eigene Aufnahme geht es nicht.</div>'}
+        <label class="av-lbl">Name${ich ? " (dein Name)" : " der Person"}</label><input id="av-name" value="${E(n.name)}" placeholder="Vorname Nachname" autocomplete="off">
+        <div class="av-satz" id="av-satz">„${E(satz)}“</div>
+        <div class="av-cam"><video id="av-video" playsinline muted></video><div class="av-recdot" id="av-recdot" hidden>● Aufnahme <span id="av-rect">0</span> s</div></div>
+        <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="av-rec">${S.rec ? "Stopp und prüfen" : "Kamera an und Aufnahme starten"}</button>
+          <button class="small-btn" data-act="av-cancel">Abbrechen</button><span class="hint" id="av-recst"></span></div>
+        <small class="hint">Jarvis macht während der Aufnahme 3 Fotos. Gespeichert werden Aufnahme, Fotos und das Erkannte als Nachweis.</small></div>`;
+    $("#av-name").addEventListener("input", e => { S.neu.name = e.target.value; $("#av-satz").textContent = `„Ich, ${e.target.value.trim() || "…"}, bin einverstanden, dass Jarvis mein Gesicht und meine Stimme für KI-Avatare nutzt. Ich kann das jederzeit widerrufen.“`; });
+    if (S.rec && S.rec.stream) { const v = $("#av-video"); v.srcObject = S.rec.stream; v.play().catch(() => {}); $("#av-recdot").hidden = false; }
+  }
+  const snap = v => new Promise(r => { try { const c = document.createElement("canvas"); c.width = v.videoWidth || 640; c.height = v.videoHeight || 480; c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => r(b), "image/jpeg", .9); } catch { r(null); } });
+  async function startRec(kind, pid) {
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia(kind === "probe" ? { audio: true } : { audio: true, video: { facingMode: "user", width: { ideal: 1280 } } }); }
+    catch (e) { toast("Kein Zugriff auf " + (kind === "probe" ? "das Mikrofon" : "Kamera/Mikrofon") + ": " + e.message, "err"); return; }
+    const mime = ["video/webm;codecs=vp8,opus", "video/webm", "audio/webm;codecs=opus", "audio/webm", "video/mp4", "audio/mp4"].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m) && (kind !== "probe" || m.startsWith("audio"))) || "";
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+    const R = S.rec = { kind, pid, stream, mr, chunks: [], fotos: [], t0: Date.now(), tick: 0 };
+    mr.ondataavailable = e => { if (e.data && e.data.size) R.chunks.push(e.data); };
+    mr.start(500);
+    if (kind === "consent") {
+      show(); const v = $("#av-video");
+      for (const ms of [1500, 4500, 8000]) setTimeout(async () => { if (S.rec === R) { const b = await snap(v); if (b) R.fotos.push(b); } }, ms);
+    }
+    S.rec.tick = setInterval(() => { if (!S.rec) return; const s = Math.round((Date.now() - S.rec.t0) / 1000); const el = $("#av-rect") || $("#av-probe-t"); if (el) el.textContent = s; if (s >= (kind === "probe" ? 90 : 40)) finishRec(); }, 500);
+  }
+  function stopRec(drop) {
+    const r = S.rec; if (!r) return null;
+    clearInterval(r.tick); S.rec = null;
+    return new Promise(res => { r.mr.onstop = () => { r.stream.getTracks().forEach(t => t.stop()); res(drop ? null : r); }; try { r.mr.stop(); } catch { r.stream.getTracks().forEach(t => t.stop()); res(drop ? null : r); } });
+  }
+  async function finishRec() {
+    const kind = (S.rec || {}).kind, v = $("#av-video");
+    if (kind === "consent" && v && S.rec.fotos.length < 3) { const b = await snap(v); if (b && S.rec) S.rec.fotos.push(b); }
+    const r = await stopRec(false); if (!r) return;
+    const blob = new Blob(r.chunks, { type: r.mr.mimeType || "video/webm" });
+    if (kind === "consent") {
+      const st = $("#av-recst"); if (st) st.textContent = "Prüfe den Satz …";
+      const fd = new FormData(); fd.append("name", (S.neu || {}).name || ""); fd.append("rolle", (S.neu || {}).rolle || "person"); fd.append("aufnahme", blob, "zustimmung.webm");
+      r.fotos.forEach((f, i) => fd.append("foto", f, `foto-${i + 1}.jpg`));
+      const j = await form("/j/avatar/zustimmung", fd);
+      if (res(j)) { S.neu = null; await load(); show("personen"); }
+      else { const s2 = $("#av-recst"); if (s2) s2.textContent = ""; show(); }
+    } else {
+      const fd = new FormData(); fd.append("person", r.pid); fd.append("aufnahme", blob, "probe.webm");
+      res(await form("/j/avatar/probe", fd)); S.d = await get(); show();
+    }
+  }
+  const PROBE = "Es war einmal ein kleiner Leuchtturm an einer stürmischen Küste. Jeden Abend schaltete der Wärter das Licht ein, und die Schiffe fanden sicher in den Hafen. "
+    + "Heute ist das Wetter freundlich, die Sonne scheint, und ich erzähle in Ruhe, was ich am Wochenende vorhabe: Zuerst gehe ich spazieren, dann koche ich etwas Leckeres, und am Abend lese ich ein gutes Buch.";
+
+  /* ---------- Erstellen ---------- */
+  function erstellen(B, d) {
+    const ps = active(), dn = d.dienste || {};
+    if (!ps.length) { B.innerHTML = '<div class="hint">Noch niemand mit Zustimmung. Zuerst unter „Personen“ deinen Avatar einrichten.</div>'; return; }
+    if (!ps.some(p => p.id === S.sel)) S.sel = (ps.find(p => p.rolle === "ich") || ps[0]).id;
+    const p = pOf(S.sel), bilder = (d.ergebnisse || []).filter(r => r.art === "bild" && r.status === "fertig" && r.person === S.sel);
+    const need = { bild: dn.bild ? "" : "Für Bilder fehlt ein Gemini- oder OpenAI-Schlüssel.", stimme: !dn.stimme ? "Für die Stimme fehlt der ElevenLabs-Schlüssel." : !p.stimme.geklont ? "Die Stimme ist noch nicht angelernt (unter „Personen“)." : "", video: dn.video ? "" : "Für Videos fehlt der D-ID-Schlüssel." }[S.art];
+    B.innerHTML = `<div class="am-card"><label class="av-lbl">Person</label><select id="av-sel">${ps.map(x => `<option value="${E(x.id)}"${x.id === S.sel ? " selected" : ""}>${E(x.name)}${x.rolle === "ich" ? " (du)" : ""}</option>`).join("")}</select>
+        <div class="dx-stack" style="margin:10px 0">${Object.entries(ART).map(([k, n]) => `<button class="small-btn${k === S.art ? " on" : ""}" data-act="av-art" data-a="${k}">${n}</button>`).join("")}</div>
+        <label class="av-lbl">${S.art === "bild" ? "Was soll auf dem Bild zu sehen sein?" : "Was soll gesagt werden?"}</label>
+        <textarea id="av-text" rows="3" placeholder="${S.art === "bild" ? "als Astronaut auf dem Mond, Comic-Stil" : "Hallo zusammen, schöne Grüße von Jarvis!"}"></textarea>
+        ${S.art === "video" ? `<label class="av-lbl">Bild für das Video</label><select id="av-vbild"><option value="">Foto aus der Zustimmung</option>${bilder.map(b => `<option value="${E(b.id)}">Avatar-Bild: ${E(b.text.slice(0, 50))}</option>`).join("")}</select>` : ""}
+        ${need ? `<div class="hint" style="margin-top:6px">${E(need)}</div>` : ""}
+        <div class="dx-stack" style="margin-top:10px"><button class="small-btn on" data-act="av-go"${S.busy || need ? " disabled" : ""}>${S.busy ? "Erstelle …" : "Erstellen"}</button></div>
+        <small class="hint">Ergebnisse tragen sichtbar „KI-erzeugt“ (Ton: Hinweis am Anfang) und den Vermerk in den Metadaten. Per Sprache: „Mach ein Avatar-Bild von mir als …“, „Sag mit meiner Stimme: …“, „Mach ein Video von mir, wie ich sage: …“.</small></div>`;
+  }
+
+  /* ---------- Ergebnisse ---------- */
+  function ergebnisse(B, d) {
+    const rs = d.ergebnisse || [];
+    B.innerHTML = rs.length ? `<div class="av-grid">${rs.map(r => `<div class="am-card av-r${r.id === S.hl ? " hl" : ""}" id="av-r-${E(r.id)}">
+        <div class="av-media">${r.status === "läuft" ? '<div class="hint">Wird erstellt …</div>' : r.status === "fehler" ? `<div class="hint">Fehler: ${E(r.fehler || "")}</div>`
+          : r.art === "bild" ? `<img loading="lazy" src="${file(r)}" alt="KI-Bild">` : r.art === "stimme" ? `<audio controls preload="none" src="${file(r)}"></audio>` : `<video controls playsinline preload="metadata" src="${file(r)}"></video>`}
+          ${r.markiert ? '<span class="av-ki">KI-erzeugt</span>' : ""}</div>
+        <div><b>${E(ART[r.art] || r.art)}</b> · ${E(r.person_name)} <small>${E(day(r.ts))}${r.dienst ? " · " + E(r.dienst) : ""}${r.stimme ? " · " + E(r.stimme) : ""}</small></div>
+        <small class="av-txt">${E(r.text)}</small>
+        <div class="dx-stack" style="margin-top:6px">${r.status === "fertig" ? `<a class="small-btn" href="${file(r, 1)}" download>Herunterladen</a>` : ""}<button class="small-btn" data-act="av-del" data-id="${E(r.id)}">Löschen</button></div></div>`).join("")}</div>`
+      : '<div class="hint">Noch keine Ergebnisse.</div>';
+    if (S.hl) { const el = $("#av-r-" + CSS.escape(S.hl)); if (el) { el.scrollIntoView({ block: "center" }); const a = el.querySelector("audio"); if (a && S.play) a.play().catch(() => {}); } S.play = false; }
+  }
+
+  async function act(a, b) {
+    if (a === "av-close") return open(false);
+    if (a === "av-reload") { await load(); return show(); }
+    if (a === "av-tab") { if (S.rec) await stopRec(true); S.neu = null; S.dlg = null; S.inv = null; return show(b.dataset.tab); }
+    if (a === "av-ask") { S.dlg = b.dataset.n; return show("personen"); }
+    if (a === "av-askx" || a === "av-invdone") { S.dlg = null; S.inv = null; await load(); return show(); }
+    if (a === "av-here") { S.dlg = null; S.neu = { name: b.dataset.n, rolle: "person" }; return show(); }
+    if (a === "av-inv") { b.disabled = true; const j = await (await jpost("/j/avatar/einladen", { name: b.dataset.n })).json().catch(e => ({ fehler: e.message })); b.disabled = false;
+      if (res(j, " ")) { S.dlg = null; S.inv = j.einladung; await load(); } return show(); }
+    if (a === "av-invshow") { S.inv = ((S.v || {}).einladungen || []).find(x => x.tok === b.dataset.t) || null; return show(); }
+    if (a === "av-invx") { res(await (await jpost("/j/avatar/einladen", { zurueck: b.dataset.t })).json()); await load(); return show(); }
+    if (a === "av-copy") { try { await navigator.clipboard.writeText($("#av-link").value); toast("Link kopiert.", "ok"); } catch { $("#av-link").select(); toast("Bitte den Link markieren und kopieren.", "err"); } return; }
+    if (a === "av-share") { try { await navigator.share({ title: "Einladung KI-Avatar", text: `Hallo ${S.inv.name}, darf Jarvis dein Gesicht und deine Stimme für KI-Avatare nutzen? Du entscheidest selbst:`, url: S.inv.url }); } catch {} return; }
+    if (a === "av-conn") { open(false); return typeof ZOOM !== "undefined" && ZOOM.goSet ? ZOOM.goSet("conn", "Avatar") : openDrawer(true); }
+    if (a === "av-new") { S.neu = { name: "", rolle: b.dataset.rolle === "ich" ? "ich" : "person" }; return show("personen"); }
+    if (a === "av-cancel") { await stopRec(true); S.neu = null; return show(); }
+    if (a === "av-rec") {
+      if (S.rec) return finishRec();
+      if (!((S.neu || {}).name || "").trim()) return toast("Bitte zuerst den Namen eintragen.", "err");
+      return startRec("consent");
+    }
+    if (a === "av-probe") {
+      if (S.rec && S.rec.kind === "probe") return finishRec();
+      const box = $("#av-proof-" + CSS.escape(b.dataset.id));
+      box.innerHTML = `<div class="av-satz">Bitte ruhig und natürlich vorlesen (Aufnahme läuft <span id="av-probe-t">0</span> s, 30 bis 90 s sind ideal):<br>„${E(PROBE)}“</div><button class="small-btn on" data-act="av-probe" data-id="${E(b.dataset.id)}">Stopp und speichern</button>`;
+      return startRec("probe", b.dataset.id);
+    }
+    if (a === "av-proof") { const box = $("#av-proof-" + CSS.escape(b.dataset.id)); box.innerHTML = box.innerHTML ? "" : `<video controls playsinline src="/j/avatar/person/${E(b.dataset.id)}/zustimmung.webm" style="max-width:100%;margin-top:8px;border-radius:10px"></video>`; return; }
+    if (a === "av-clone") { b.disabled = true; b.textContent = "Lerne an …"; res(await post({ aktion: "anlernen", person: b.dataset.id })); S.d = await get(); return show(); }
+    if (a === "av-revoke") {
+      const p = pOf(b.dataset.id) || {};
+      if (!(await jConfirm(`Zustimmung von ${p.name} widerrufen? Fotos, Aufnahmen, die angelernte Stimme und alle Ergebnisse mit ${p.name} werden gelöscht.`, { title: "Avatar-Modus", ok: "Widerrufen" }))) return;
+      res(await post({ aktion: "widerrufen", person: b.dataset.id })); await load(); return show();
+    }
+    if (a === "av-fdel") { res(await post({ aktion: "foto_loeschen", person: b.dataset.id, foto: b.dataset.f })); S.d = await get(); return show(); }
+    if (a === "av-make") { S.sel = b.dataset.id; return show("erstellen"); }
+    if (a === "av-art") { S.art = b.dataset.a; return show(); }
+    if (a === "av-go") {
+      const text = ($("#av-text").value || "").trim(); if (!text) return toast("Bitte etwas eintragen.", "err");
+      S.busy = true; show(); $("#av-text") && ($("#av-text").value = text);
+      const j = await post({ aktion: S.art, person: S.sel, text, bild: S.art === "video" ? (($("#av-vbild") || {}).value || "") : "" });
+      S.busy = false;
+      if (res(j)) { S.d = await get(); S.hl = (j.ergebnis || {}).id || ""; S.play = S.art === "stimme"; show("ergebnisse"); watch(); } else show();
+      return;
+    }
+    if (a === "av-del") { if (!(await jConfirm("Ergebnis löschen?", { title: "Avatar-Modus", ok: "Löschen" }))) return; res(await post({ aktion: "loeschen", id: b.dataset.id })); S.d = await get(); return show(); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='av-']"); if (b && b.closest("#av-dlg, #av-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-act="av-open-win"], [data-mact="avatar"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", async e => {
+    const i = e.target.closest("[data-avfoto]"); if (i && i.files && i.files[0]) { const fd = new FormData(); fd.append("person", i.dataset.avfoto); fd.append("foto", i.files[0]); res(await form("/j/avatar/foto", fd)); S.d = await get(); return show(); }
+    if (e.target.id === "av-sel") { S.sel = e.target.value; show(); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#av-dlg") && !$("#av-dlg").hidden && !S.rec && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  return { open, voice(c) { open(true, c || {}); } };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "avatar", n: "Avatar-Modus", i: "i-avatar", g: "tools", m: "avatar" });
+{ const st = document.createElement("style"); st.textContent = `
+  #av-dlg { width: min(1100px, 98vw); }
+  #av-dlg .dlg-body { overflow-x: hidden; }
+  #av-dlg .av-intro { color: var(--muted); font-size: 13px; line-height: 1.5; }
+  #av-dlg .av-ps { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+  #av-dlg .av-p.off { opacity: .6; }
+  #av-dlg .av-ph { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+  #av-dlg .av-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  #av-dlg .av-tag.ok { color: var(--ok, #3fb950); border-color: currentColor; } #av-dlg .av-tag.bad { color: var(--err, #f85149); border-color: currentColor; }
+  #av-dlg .av-fotos { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 6px; }
+  #av-dlg .av-f { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); display: grid; place-items: center; }
+  #av-dlg .av-f img { width: 100%; height: 100%; object-fit: cover; }
+  #av-dlg .av-add { cursor: pointer; font-size: 26px; color: var(--accent); }
+  #av-dlg .av-fx { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; cursor: pointer; line-height: 18px; padding: 0; }
+  #av-dlg .av-lbl { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+  #av-dlg input, #av-dlg textarea, #av-dlg select { width: 100%; box-sizing: border-box; }
+  #av-dlg .av-satz { margin: 10px 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(var(--acc-rgb), .06); border-radius: 6px; font-size: 15px; line-height: 1.5; }
+  #av-dlg .av-cam { position: relative; max-width: 480px; aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden; }
+  #av-dlg .av-cam video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #av-dlg .av-recdot { position: absolute; top: 8px; left: 10px; color: #ff5a5a; font-weight: 600; font-size: 13px; text-shadow: 0 1px 2px #000; }
+  #av-dlg .av-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  #av-dlg .av-r { padding: 8px; } #av-dlg .av-r a.small-btn { text-decoration: none; }
+  #av-dlg .av-r.hl { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #av-dlg .av-media { position: relative; margin-bottom: 6px; border-radius: 10px; overflow: hidden; }
+  #av-dlg .av-media img, #av-dlg .av-media video { display: block; width: 100%; } #av-dlg .av-media audio { width: 100%; margin-top: 22px; }
+  #av-dlg .av-ki { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.72); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+  #av-dlg .av-txt { display: block; color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
+  #av-dlg .av-ul { margin: 0; padding-left: 20px; line-height: 1.5; }
+  #av-dlg .av-log { font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--line); } #av-dlg .av-log small { color: var(--muted); }
+  #av-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); }
+  #av-dlg .small-btn.danger { color: var(--err, #f85149); }
+  #av-dlg .av-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  #av-dlg .av-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  #av-dlg .av-chip:hover { border-color: var(--accent); } #av-dlg .av-chip small { color: var(--muted); font-size: 11px; }
+  #av-dlg .av-inv { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  #av-dlg .av-ask { max-width: 620px; } #av-dlg .av-ask p { line-height: 1.5; }
+  #av-dlg .av-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  #av-dlg .av-opts .small-btn { display: flex; flex-direction: column; align-items: flex-start; padding: 10px 14px; text-align: left; } #av-dlg .av-opts small { color: var(--muted); font-size: 11.5px; }
+  #av-dlg .av-qr { display: block; width: 220px; max-width: 70vw; background: #fff; border-radius: 10px; margin: 8px 0; }
+  @media (max-width: 720px) { #av-dlg .av-ps, #av-dlg .av-grid { grid-template-columns: 1fr; } }`; document.head.append(st); }
+
 /* ================= Fernsteuerung (wie TeamViewer): jedes Gerät im Jarvis-Netz steuert jedes andere ================= */
 const FERN = (() => {
   const S = { d: null, cur: null, sid: "", src: null, seq: 0, live: false, ac: null, url: "", fw: 0, fh: 0, mons: [], mon: 0, q: "normal",
@@ -19180,7 +19490,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"],
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"], ["sms", "#conn-dlg"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.designer = ["#ds", () => cls("ds-open")];
@@ -22260,6 +22570,7 @@ const VIEWS = (() => {
     F("ruview", "WLAN-Sensor", "i-net", "#rv-dlg"),
     F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
     F("re", "RE-Labor", "i-re", "#re-dlg"),
+    F("avatar", "Avatar-Modus", "i-avatar", "#av-dlg"),
     F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
     F("diag", "Diagnose", "i-cpu", "#dg-dlg"),
     F("android", "Android", "i-phone", "#and-dlg"),

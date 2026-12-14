@@ -1749,6 +1749,25 @@ Ohne Fenster geht das Einrichten auch: „SMS Twilio AC… Token … +49151…�
 - **Einstellungen** (secrets.json): `sms_use`, `sms_anbieter` (attrappe|twilio), `sms_sid`, `sms_token`, `sms_nummer`, `sms_erlaubt`, `sms_weg` (abholen|webhook), `sms_url`, `sms_laenge`, `sms_limit`, `sms_takt`, `sms_push` (aus|alarme|ohne_app|alle).
 - **Gehirn:** Ob und wie Jarvis per SMS erreichbar ist, steht als Fakt im Gehirn.
 
+## Avatar-Modus (nur mit Zustimmung)
+
+Jarvis macht KI-Bilder, KI-Stimme und sprechende KI-Videos von dir selbst oder von Personen, die **selbst** zugestimmt haben. Gesichter, die Jarvis über die Kameras gelernt hat, nutzt der Avatar-Modus nie.
+
+1. Schlüssel eintragen: Einstellungen → Verbindungen → **Avatar-Modus**. ElevenLabs (Stimme) und D-ID (Video) sind freiwillig. Bilder laufen über deinen Gemini- oder OpenAI-Schlüssel.
+2. Menü → **Avatar-Modus** → „Meinen Avatar einrichten“. Name eintragen, „Kamera an und Aufnahme starten“, den angezeigten Satz sprechen, „Stopp und prüfen“. Jarvis prüft den Satz und macht dabei 3 Fotos.
+3. Andere Personen: Unter **Vorschläge** stehen Namen, die Jarvis schon kennt (Personen/Stimmen, Kamera, Home Assistant). Antippen, dann fragt Jarvis, wie die Person **selbst** zustimmt:
+   - **Link oder QR-Code schicken:** Die Person öffnet den Link am eigenen Handy, liest, was passiert, und stimmt mit dem gesprochenen Satz zu oder lehnt ab. Du bekommst eine Meldung. Der Link gilt 7 Tage. Die Person bekommt einen eigenen Widerruf-Link.
+   - **Person ist hier:** Sie spricht den Satz jetzt selbst vor deiner Kamera.
+   Dein Klick allein reicht nie. Kamera-Bilder oder Stimmprofile, die Jarvis schon hat, nutzt der Avatar nicht, nur die eigene Aufnahme der Person.
+4. Für die eigene Stimme: „Stimmprobe aufnehmen“ (Text vorlesen, 30 bis 90 s), dann „Stimme anlernen“.
+5. Erstellen im Fenster oder per Sprache:
+   - „Mach ein Avatar-Bild von mir als Astronaut auf dem Mond“
+   - „Sag mit meiner Stimme: Schöne Grüße an alle“
+   - „Mach ein Video von mir, wie ich sage: Hallo zusammen“
+   - „Wer ist im Avatar-Modus?“, „Schlag mir Personen für Avatare vor“, „Lade Anna zum Avatar-Modus ein“, „Widerrufe die Zustimmung von Anna“
+
+Jedes Ergebnis ist als KI-erzeugt markiert: Schriftzug im Bild und Video, gesprochener Hinweis am Anfang jeder Tonaufnahme, dazu Metadaten (PNG/XMP, ID3, MP4-Kommentar). Nackte oder sexuelle Bilder, Gewalt, Straftaten, Ausweise, Nachrichten-/Politik-Szenen und Texte mit Geld- oder Passwort-Bitten lehnt Jarvis ab. Ein Widerruf löscht Fotos, Aufnahmen, die angelernte Stimme (auch bei ElevenLabs) und alle Ergebnisse der Person.
+
 ## Jarvis ändert sich selbst
 
 Stört dich etwas an Jarvis, sag es einfach. Jarvis ändert es selbst, es gibt kein „dafür gibt es keine Einstellung“.
