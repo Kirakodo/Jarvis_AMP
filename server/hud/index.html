@@ -22285,7 +22285,7 @@ const MDES = (() => {
     const d = S.d || {}, std = d.standard || "", ds = d.designs || [];
     const opts = sel => `<option value="">Standard-Design</option><option value="-"${sel === "" ? " selected" : ""}>Nur Text</option>` + ds.map(x => `<option value="${E(x.id)}"${sel === x.id ? " selected" : ""}>${E(x.name)}</option>`).join("");
     B.innerHTML = `<div class="am-card"><h4>So sehen deine Mails aus</h4>
-        <p class="hint" style="margin:0 0 10px">Jede Mail, die Jarvis sendet (Antworten, „Schreib an …“, Weiterleitungen ohne Anhang), bekommt das Standard-Design. Der Text bleibt zusätzlich als reiner Text drin, damit jedes Mailprogramm sie lesen kann.${d.standard_gewaehlt ? "" : " <b>Noch kein Design gewählt: Mails gehen als reiner Text raus.</b>"}</p>
+        <p class="hint" style="margin:0 0 10px">Jede Mail, die Jarvis sendet (Antworten, „Schreib an …“, Weiterleitungen ohne Anhang), bekommt das Standard-Design. Der Text bleibt zusätzlich als reiner Text drin, damit jedes Mailprogramm sie lesen kann.</p>
         <div class="mdes-grid">${ds.map((x, i) => `<div class="mdes-card${x.id === std ? " on" : ""}" data-id="${E(x.id)}">
             <div class="mdes-thumb"><iframe sandbox="allow-popups" loading="lazy" tabindex="-1" title="Vorschau ${E(x.name)}" data-pv="${E(x.id)}"></iframe><button class="mdes-thumb-hit" data-act="mdes-edit" data-id="${E(x.id)}" aria-label="${E(x.name)} bearbeiten"></button></div>
             <div class="mdes-meta"><b>${i < 5 && x.vorlage ? `<span class="mdes-nr">${i + 1}</span>` : ""}${E(x.name)}${x.id === std ? ' <span class="dv-pill ok">Standard</span>' : ""}${x.geaendert ? ' <span class="dv-pill hint">angepasst</span>' : ""}</b>

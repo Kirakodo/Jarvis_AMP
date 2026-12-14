@@ -1379,7 +1379,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
     Absender „Automatisch“: Adressen derselben Domain bleiben Absender, andere (z. B. Gmail) gehen mit der Versandadresse raus,
     „Antwort an“ zeigt auf das ursprüngliche Konto. „Verbindung testen“, „Test-Mail an…“, Liste der zuletzt gesendeten Mails (ohne Inhalt).
   - Reiter *Designs*: 5 Vorlagen (Jarvis Nacht, Klar & Hell, DevSven Banner, Briefpapier, Modern Akzent) und eigene Designs. Eins als Standard
-    wählen, je Konto ein anderes oder „Nur Text“. Ohne gewähltes Design bleiben Mails reiner Text. Mails mit Design enthalten immer auch die Text-Fassung.
+    wählen, je Konto ein anderes oder „Nur Text“. Standard ist „Jarvis Nacht“; „Nur Text“ schaltet Designs ab. Mails mit Design enthalten immer auch die Text-Fassung.
   - Reiter *Bearbeiten*: Art, Schrift, Ecken, Breite, 8 Farben, Titel/Zeile/Fußzeile (Platzhalter `{absender}` `{betreff}` `{datum}`),
     Logo (https-Link), Knopf mit Link, live Vorschau (PC/Handy). Im Mailtext: `**fett**`, Listen mit „- “, Links, Zitate mit „> “.
   - Per Sprache: „Nimm das Maildesign Briefpapier“, „Maildesign 3 für devsven“, „Mach das Maildesign grün“, „Welche Maildesigns gibt es?“,

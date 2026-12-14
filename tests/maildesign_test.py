@@ -169,10 +169,13 @@ async def main():
     h._secrets_save(s)
 
     # --- 1. Ohne Versandkonto, ohne Design: wie bisher direkt, reiner Text
+    check(not h.md_state()["standard_gewaehlt"] and h._md_std_id() == "jarvis-nacht", "Standard ohne Wahl: Jarvis Nacht")
     h._mail_send_sync("anna@example.org", "Hallo", "Text eins", konto="gmail")
     m = last(direkt.box)
-    check(m["user"] == "sven@gmail.com" and m["msg"].get_content_type() == "text/plain", f"ohne Versandkonto direkt + nur Text: {m['user']}, {m['msg'].get_content_type()}")
-    check(not h.md_state()["standard_gewaehlt"] and h._md_std_id() == "", "Standard: noch kein Design gewählt")
+    check(m["user"] == "sven@gmail.com" and "#4fc3f7" in html_of(m["msg"]), f"ohne Versandkonto direkt, im Standard-Design: {m['user']}")
+    h.md_choose("keins")
+    h._mail_send_sync("anna@example.org", "Hallo", "Text eins", konto="gmail")
+    check(last(direkt.box)["msg"].get_content_type() == "text/plain", "„keins“ -> reiner Text")
 
     # --- 2. Die 5 Vorschläge
     st = h.md_state()

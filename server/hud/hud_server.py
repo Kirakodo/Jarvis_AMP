@@ -55487,7 +55487,7 @@ def _md_find(sel) -> dict | None:
 def _md_std_id() -> str:
     v = _kv_get(_MD_STD_KEY, None)
     if v is None:
-        return ""  # bis Sven eins wählt: Mails bleiben reiner Text
+        return "jarvis-nacht"  # Sven (14.12.) hat Jarvis Nacht als Standard gewählt
     return v if v in _md_all() else ""
 
 
