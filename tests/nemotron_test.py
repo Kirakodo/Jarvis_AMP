@@ -32,6 +32,7 @@ GROESSE = {"/v2/library/nemotron-3.5-bolt/manifests/e4b": 7_500_000_000,
            "/v2/library/nemotron-3.5-lightning/manifests/30b": 20_000_000_000,
            "/v2/library/qwen3.5/manifests/4b": 3_400_000_000,
            "/v2/library/gemma4/manifests/26b": 9_000_000_000}
+GEMMA = "gemma4:26b"
 zustand = {"installiert": {STD}, "tps": 12.0, "pull_fehler": "", "chats": []}
 
 
@@ -231,12 +232,33 @@ async def main():
 
     # „Bestes Modell finden“: alle geladenen Modelle testen, Empfehlung nach Tempo/Stärke/Werkzeugen
     zustand["tps"] = 12.0
+
+    async def bench_warten():
+        for _ in range(100):
+            await asyncio.sleep(0.1)
+            if not h._mdl_lock.locked():
+                return
+
+    # „Nur geladene messen“: nichts wird heruntergeladen
+    out = await h.TOOLS["modell_update"]["fn"]({"aktion": "bestes", "ziel": "nur geladene"}, {})
+    check(out.get("ok") and not out["neu_laden"] and GEMMA not in zustand["installiert"], f"Nur geladene: lädt nichts {out}")
+    await bench_warten()
+    # Gemma 4 lädt nicht (Ollama zu alt): Grund steht beim Modell, Rest wird trotzdem getestet
+    zustand["pull_fehler"] = "pull model manifest: this model requires a newer version of Ollama"
+    out = await h.model_bench()
+    await bench_warten()
+    g = h._kv_get("model_bench", {}).get(GEMMA, {})
+    check(not g.get("ok") and "zu alt" in g.get("fehler", ""), f"Ladefehler je Modell gemerkt: {g}")
+    zustand["pull_fehler"] = ""
+    # Standard: passende neue Modelle werden automatisch mitgeladen und mitgetestet
     out = await h.model_bench()
     check(out.get("ok") and h.LOCAL_MODEL in out["modelle"], f"Bench gestartet: {out}")
-    for _ in range(100):
-        await asyncio.sleep(0.1)
-        if not h._mdl_lock.locked() and h._kv_get("model_bench_last", None):
-            break
+    check(out["neu_laden"] == [GEMMA] and out["modelle"][0] == GEMMA, f"Gemma 4 wird automatisch mitgeladen (zuerst): {out}")
+    check(LIGHT not in out["neu_laden"] and "qwen3.6:35b" not in out["modelle"], "zu groß / nicht in der Bibliothek: nicht laden")
+    check(h._mdl_status()["art"] == "bench", "Status sagt: Modelle werden getestet (nicht „umgestellt“)")
+    await bench_warten()
+    check(GEMMA in zustand["installiert"] and h._kv_get("model_bench", {}).get(GEMMA, {}).get("ok"), "Gemma 4 geladen + Test bestanden")
+    check(h._mdl_status()["art"] == "", "nach dem Test: art leer")
     b, e = h._kv_get("model_bench", {}), h._mdl_empfehlung()
     best = max((n for n in b if b[n]["ok"]), key=lambda n: b[n]["staerke"])
     check(e.get("schnell") and e["name"] == best and b[best]["tempo"] == 12.0, f"Empfehlung = stärkstes schnelles Modell: {e} / {best}")
