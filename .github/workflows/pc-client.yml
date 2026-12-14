@@ -73,6 +73,8 @@ jobs:
         run: python tests/r1_test.py
       - name: Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)
         run: python tests/sim_test.py
+      - name: Listen schön (Aufzählungen im Fließtext werden echte Listen)
+        run: node tests/jlist_test.js
       - name: Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)
         run: python tests/wall_test.py
       - name: Werkzeuge in Bereichen (kürzerer KI-Prompt, Nachladen, Namen bleiben)
