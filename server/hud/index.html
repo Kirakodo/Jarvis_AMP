@@ -362,6 +362,17 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .msg .meta button:hover { color: var(--accent); }
   .msg p { margin: 0 0 6px; } .msg p:last-child { margin-bottom: 0; }
   .msg ul, .msg ol { margin: 4px 0 6px; padding-left: 20px; }
+  /* JL: eine Regel für alle Punktlisten (Handy + PC): jeder Punkt eigene Zeile, Abstand, Nummer/Punkt in Akzentfarbe */
+  :is(ol.jl, ul.jl, .msg .content ol, .msg .content ul, .dlg details ol, .am-card ol:not([class]), .am-card ul:not([class]), .re-ul, .av-ul, .kn-ul, .r1-ul, .dx-ins) { list-style: none; margin: 6px 0 4px; padding: 0; counter-reset: jl; line-height: 1.5; }
+  :is(ol.jl, ul.jl, .msg .content ol, .msg .content ul, .dlg details ol, .am-card ol:not([class]), .am-card ul:not([class]), .re-ul, .av-ul, .kn-ul, .r1-ul, .dx-ins) > li { position: relative; margin: 0; padding: 7px 0 7px 30px; counter-increment: jl; overflow-wrap: anywhere; }
+  :is(ol.jl, ul.jl, .msg .content ol, .msg .content ul, .dlg details ol, .am-card ol:not([class]), .am-card ul:not([class]), .re-ul, .av-ul, .kn-ul, .r1-ul, .dx-ins) > li + li { border-top: 1px solid rgba(var(--acc-rgb), .12); }
+  ol:is(ol.jl, ul.jl, .msg .content ol, .msg .content ul, .dlg details ol, .am-card ol:not([class]), .am-card ul:not([class]), .re-ul, .av-ul, .kn-ul, .r1-ul, .dx-ins) > li::before { content: counter(jl); position: absolute; left: 0; top: 7px; width: 20px; height: 20px; box-sizing: border-box; border-radius: 50%; display: grid; place-items: center; font: 700 10.5px/1 var(--display); color: var(--accent); border: 1px solid rgba(var(--acc-rgb), .45); background: rgba(var(--acc-rgb), .08); }
+  ul:is(ol.jl, ul.jl, .msg .content ol, .msg .content ul, .dlg details ol, .am-card ol:not([class]), .am-card ul:not([class]), .re-ul, .av-ul, .kn-ul, .r1-ul, .dx-ins) > li { padding-left: 20px; }
+  ul:is(ol.jl, ul.jl, .msg .content ol, .msg .content ul, .dlg details ol, .am-card ol:not([class]), .am-card ul:not([class]), .re-ul, .av-ul, .kn-ul, .r1-ul, .dx-ins) > li::before { content: ""; position: absolute; left: 5px; top: calc(7px + .75em - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px rgba(var(--acc-rgb), .55); }
+  :is(ol.jl, ul.jl, .msg .content ol, .msg .content ul, .dlg details ol, .am-card ol:not([class]), .am-card ul:not([class]), .re-ul, .av-ul, .kn-ul, .r1-ul, .dx-ins) > li > ul, :is(ol.jl, ul.jl, .msg .content ol, .msg .content ul, .dlg details ol, .am-card ol:not([class]), .am-card ul:not([class]), .re-ul, .av-ul, .kn-ul, .r1-ul, .dx-ins) > li > ol { margin-top: 4px; }
+  .jl-k { color: var(--text); font-weight: 600; }
+  .jl-intro { margin: 0 0 2px; color: var(--muted); }
+  .jl-txt p { margin: 0 0 6px; } .jl-txt p:last-child { margin-bottom: 0; }
   .msg code { font: 12.5px var(--mono); background: rgba(0,0,0,.35); padding: 1px 4px; border-radius: 4px; }
   .msg pre { background: rgba(0,0,0,.4); padding: 8px; border-radius: 8px; overflow-x: auto; }
   .msg pre code { background: none; padding: 0; }
@@ -1078,7 +1089,6 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .conn-actions .st.ok { color: var(--ok); } .conn-actions .st.bad { color: var(--bad); }
   .dlg details { font-size: 13px; color: var(--muted); margin-top: 6px; }
   .dlg details summary { cursor: pointer; color: var(--accent); }
-  .dlg details ol { padding-left: 20px; margin: 6px 0; line-height: 1.55; }
   .dlg details a { color: var(--accent); }
   .set-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); margin-right: 4px; }
   .set-dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
@@ -5938,19 +5948,33 @@ function animateLevel() {
 /* ================= Chat ================= */
 function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function cleanReply(s) { return s.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim(); }
+/* JL – Punktlisten, eine Regel für alles: "Einleitung: 1) … 2) …" wird Einleitung + echte Liste,
+   Zeilen mit "-", "•", "1." oder "1)" werden Listen, ein kurzer Anfang "Stichwort: …" wird hervorgehoben. */
+function jlLead(h) { const m = h.match(/^([^:<>()]{2,40}[^:<>\s]):\s+([\s\S]+)$/); return m && !/https?$/i.test(m[1]) ? `<b class="jl-k">${m[1]}:</b> ${m[2]}` : h; }
+function jlSplit(h) {  // h ist schon escaped; findet 1) 2) 3) … der Reihe nach im Fließtext
+  const re = /(^|\s)(\d{1,2})\)\s+/g, hits = []; let m, want = 1;
+  while ((m = re.exec(h))) if (+m[2] === want) { hits.push({ at: m.index + m[1].length, body: m.index + m[0].length }); want++; }
+  if (hits.length < 2) return null;
+  return { intro: h.slice(0, hits[0].at).trim(), items: hits.map((x, i) => h.slice(x.body, i + 1 < hits.length ? hits[i + 1].at : h.length).trim()) };
+}
+function jlItems(items, t) { return `<${t} class="jl">${items.map(x => `<li>${jlLead(x)}</li>`).join("")}</${t}>`; }
+function jlPara(h) { const sp = jlSplit(h); return sp ? (sp.intro ? `<p class="jl-intro">${sp.intro}</p>` : "") + jlItems(sp.items, "ol") : `<p>${h}</p>`; }
+function jlLines(h, para = jlPara) {  // h ist escaped; Zeilen -> Absätze/Listen
+  const out = []; let list = null;
+  const flush = () => { if (list) out.push(jlItems(list.items, list.t)); list = null; };
+  for (const line of h.split("\n")) {
+    const ul = line.match(/^\s*[-*•]\s+(.*)/), ol = line.match(/^\s*\d+[.)]\s+(.*)/);
+    if (ul || ol) { const t = ul ? "ul" : "ol"; if (list && list.t !== t) flush(); list = list || { t, items: [] }; list.items.push((ul || ol)[1]); continue; }
+    flush(); if (line.trim()) out.push(para(line));
+  }
+  flush(); return out.join("");
+}
+function richText(src) { return `<div class="jl-txt">${jlLines(escapeHtml(String(src ?? "")))}</div>`; }
 function renderMarkdown(src) {
   const blocks = []; let s = escapeHtml(src).replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => { blocks.push(c); return `\u0000${blocks.length - 1}\u0000`; });
   s = s.replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)"<]+)\)/g, '<a class="md-link" href="$2" target="_blank" rel="noopener">$1</a>');  // Links (z. B. Amazon-Warenkorb), nur https
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>").replace(/^#{1,6}\s*(.+)$/gm, "<b>$1</b>");
-  const out = []; let list = null;
-  for (const line of s.split("\n")) {
-    const ul = line.match(/^\s*[-*•]\s+(.*)/), ol = line.match(/^\s*\d+[.)]\s+(.*)/);
-    if (ul || ol) { const t = ul ? "ul" : "ol"; if (!list || list.t !== t) { if (list) out.push(`</${list.t}>`); list = { t }; out.push(`<${t}>`); } out.push(`<li>${(ul || ol)[1]}</li>`); continue; }
-    if (list) { out.push(`</${list.t}>`); list = null; }
-    if (line.trim()) out.push(`<p>${line}</p>`);
-  }
-  if (list) out.push(`</${list.t}>`);
-  return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${blocks[i]}</code></pre>`);
+  return jlLines(s).replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${blocks[i]}</code></pre>`);
 }
 function msgEl(m) {
   const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "") + (m.greet ? " greet" : "");
@@ -18567,7 +18591,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "daten", n: "Daten-La
   #dx-dlg .dx-leg i, #dx-dlg .dx-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
   #dx-dlg .dx-dash { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 8px; }
   #dx-dlg .dx-ans { margin: 10px 0 4px; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(var(--acc-rgb), .06); border-radius: 6px; font-size: 14px; line-height: 1.5; }
-  #dx-dlg .dx-ins { margin: 0; padding-left: 18px; line-height: 1.6; font-size: 13px; }
+  #dx-dlg .dx-ins { font-size: 13px; }
   #dx-dlg .dx-prof > div { display: flex; flex-direction: column; gap: 2px; } #dx-dlg .dx-prof .dx-k { align-self: flex-start; }
   #dx-dlg .dx-net-w { position: relative; border: 1px solid var(--line); border-radius: 10px; background: radial-gradient(circle at 50% 50%, rgba(var(--acc-rgb), .05), rgba(0,0,0,.35)); margin-top: 8px; }
   #dx-dlg #dx-net { display: block; width: 100%; touch-action: none; cursor: grab; }
@@ -18835,8 +18859,8 @@ const REL = (() => {
   function rMethode(B, b) {
     const M = (S.d || {}).methode || {}, ber = (b && b.bereich) || "";
     const NM = { allgemein: "Grundmethode", programm: "Programme und Apps", firmware: "Firmware (ESP32)", netzwerk: "Netzwerk-Protokolle", "3d": "3D-Objekte" };
-    B.innerHTML = `<div class="am-card"><h4>Regeln</h4><div>${E((S.d || {}).regeln || "")}</div></div>` + Object.entries(M).sort(([a], [c]) => (a === "allgemein" ? -2 : a === ber ? -1 : 0) - (c === "allgemein" ? -2 : c === ber ? -1 : 0))
-      .map(([k, st]) => `<div class="am-card"><h4>${E(NM[k] || k)}${k === ber ? " · passt zu dieser Datei" : ""}</h4><ol class="re-ul">${st.map(s => `<li>${E(s)}</li>`).join("")}</ol></div>`).join("");
+    B.innerHTML = `<div class="am-card"><h4>Regeln</h4>${richText((S.d || {}).regeln)}</div>` + Object.entries(M).sort(([a], [c]) => (a === "allgemein" ? -2 : a === ber ? -1 : 0) - (c === "allgemein" ? -2 : c === ber ? -1 : 0))
+      .map(([k, st]) => `<div class="am-card"><h4>${E(NM[k] || k)}${k === ber ? " · passt zu dieser Datei" : ""}</h4><ol class="re-ul">${st.map(s => `<li>${jlLead(E(s))}</li>`).join("")}</ol></div>`).join("");
   }
 
   async function act(a, b) {
@@ -18912,7 +18936,6 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", 
   #re-dlg .dx-stack { display: flex; gap: 6px; flex-wrap: wrap; }
   #re-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); }
   #re-dlg .re-ent { display: flex; height: 26px; border-radius: 6px; overflow: hidden; } #re-dlg .re-ent i { flex: 1; min-width: 1px; }
-  #re-dlg .re-ul { margin: 0; padding-left: 20px; line-height: 1.5; } #re-dlg .re-ul li { margin: 3px 0; overflow-wrap: anywhere; }
   #re-dlg .re-list { max-height: 58vh; overflow: auto; }
   #re-dlg .re-s { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
   #re-dlg .re-s .t { flex: 1; min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
@@ -18984,7 +19007,7 @@ const AVA = (() => {
     if (S.tab === "personen") return personen(B, d);
     if (S.tab === "erstellen") return erstellen(B, d);
     if (S.tab === "ergebnisse") return ergebnisse(B, d);
-    B.innerHTML = `<div class="am-card"><h4>Regeln</h4><div>${E(d.regeln || "")}</div></div>
+    B.innerHTML = `<div class="am-card"><h4>Regeln</h4>${richText(d.regeln)}</div>
       <div class="am-card"><h4>Was nicht geht</h4><ul class="av-ul"><li>Personen ohne eigene Zustimmung, auch nicht aus den Kameras gelernte Gesichter.</li>
         <li>Nackte oder sexuelle Bilder, Gewalt, Straftaten, Ausweise, täuschend echte Nachrichten- oder Politik-Szenen.</li>
         <li>Texte mit Geld-, Konto- oder Passwort-Bitten in einer echten Stimme.</li></ul></div>
@@ -19243,7 +19266,6 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "avatar", n: "Avatar-
   #av-dlg .av-media img, #av-dlg .av-media video { display: block; width: 100%; } #av-dlg .av-media audio { width: 100%; margin-top: 22px; }
   #av-dlg .av-ki { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.72); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
   #av-dlg .av-txt { display: block; color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
-  #av-dlg .av-ul { margin: 0; padding-left: 20px; line-height: 1.5; }
   #av-dlg .av-log { font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--line); } #av-dlg .av-log small { color: var(--muted); }
   #av-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); }
   #av-dlg .small-btn.danger { color: var(--err, #f85149); }
@@ -20045,8 +20067,6 @@ try { renderSheet(); } catch {}
   #knot-dlg .kn-kv { display: flex; flex-direction: column; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,.04); min-width: 0; }
   #knot-dlg .kn-kv span { font-size: 11.5px; opacity: .7; }
   #knot-dlg .kn-kv b { overflow-wrap: anywhere; font-weight: 600; }
-  #knot-dlg .kn-ul { margin: 4px 0; padding-left: 18px; }
-  #knot-dlg .kn-ul li { margin: 3px 0; overflow-wrap: anywhere; }
   #knot-dlg .kn-pick { list-style: none; padding-left: 0; }
   #knot-dlg .kn-pre { flex: 1 1 200px; min-width: 0; margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; user-select: all; }
   #knot-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
@@ -20220,8 +20240,6 @@ try { renderSheet(); } catch {}
   #r1-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
   #r1-dlg .wn-row input { flex: 1 1 140px; min-width: 0; }
   #r1-dlg .r1-go { margin-top: 12px; }
-  #r1-dlg .r1-ul { margin: 4px 0; padding-left: 18px; }
-  #r1-dlg .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
 </style>
 <style>
   /* ================= Fernsteuerung ================= */
