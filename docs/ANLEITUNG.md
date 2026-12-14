@@ -1374,6 +1374,17 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Schalter für Mail-Wächter, Melden, Lernen und Ablage im Ordner „Gesendet“. „Testen“ prüft Empfangen und Senden und findet die Sonderordner.
   Gmail braucht ein App-Passwort (Bestätigung in zwei Schritten). Eine frühere Gmail-Verbindung übernimmt Jarvis beim Start als Konto „Gmail“.
   Passwörter liegen nur auf dem Server (`jarvis/data/secrets.json`), das HUD zeigt sie nie an.
+- **Versandkonto und Mail-Designer** (Funktionen → Mail-Designer, oder in den E-Mail-Konten „Versandkonto (STRATO) & Mail-Designs…“):
+  - Reiter *Versand*: ein STRATO-Postfach (z. B. noreply@devsven.de) mit dem Passwort des Postfachs eintragen. Ist es aktiv, gehen **alle**
+    Mails von Jarvis über `smtp.strato.de` (465, SSL) raus, aus jedem Konto, auch ganz ohne eigenes Postfach.
+    Absender „Automatisch“: Adressen derselben Domain bleiben Absender, andere (z. B. Gmail) gehen mit der Versandadresse raus,
+    „Antwort an“ zeigt auf das ursprüngliche Konto. „Verbindung testen“, „Test-Mail an…“, Liste der zuletzt gesendeten Mails (ohne Inhalt).
+  - Reiter *Designs*: 5 Vorlagen (Jarvis Nacht, Klar & Hell, DevSven Banner, Briefpapier, Modern Akzent) und eigene Designs. Eins als Standard
+    wählen, je Konto ein anderes oder „Nur Text“. Standard ist „Jarvis Nacht“; „Nur Text“ schaltet Designs ab. Mails mit Design enthalten immer auch die Text-Fassung.
+  - Reiter *Bearbeiten*: Art, Schrift, Ecken, Breite, 8 Farben, Titel/Zeile/Fußzeile (Platzhalter `{absender}` `{betreff}` `{datum}`),
+    Logo (https-Link), Knopf mit Link, live Vorschau (PC/Handy). Im Mailtext: `**fett**`, Listen mit „- “, Links, Zitate mit „> “.
+  - Per Sprache: „Nimm das Maildesign Briefpapier“, „Maildesign 3 für devsven“, „Mach das Maildesign grün“, „Welche Maildesigns gibt es?“,
+    „Versandkonto testen / an / aus“, „Öffne den Mail-Designer“. Passwörter nur im Fenster.
 - **Google Kalender:** eigener Zugang über die Google Cloud Console (Client-ID und Clientschlüssel, Typ „Desktop-App“), dann
   „Mit Google verbinden…“. Die App in der Console auf „In Produktion“ stellen, sonst endet die Anmeldung nach 7 Tagen.
 - **GitHub:** Zugriffstoken und die Repositories. Für Merge und Aktualisieren per Sprache braucht das Token Schreibrechte
