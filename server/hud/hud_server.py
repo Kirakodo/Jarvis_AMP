@@ -665,6 +665,37 @@ async def assets(name: str) -> Response:
 
 
 _HOST_INFO: dict = {}
+_PE_ARCH = {0x8664: "x64", 0xAA64: "arm64", 0x14C: "x86", 0x1C4: "arm"}
+_ELF_ARCH = {62: "x64", 183: "arm64", 3: "x86", 40: "arm", 243: "riscv"}
+
+
+def _os_arch() -> str:
+    """Echte Prozessor-Architektur des Systems aus der Windows-API (IsWow64Process2) bzw. dem ELF-Kopf.
+    Nie aus Namen wie platform.machine()/PROCESSOR_ARCHITECTURE: die sind unter Emulation (x64-Python auf
+    Windows 11 ARM) widerspruechlich."""
+    if os.name == "nt":
+        try:
+            import ctypes  # noqa: PLC0415
+            from ctypes import wintypes  # noqa: PLC0415
+            k = ctypes.WinDLL("kernel32")
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            fn = k.IsWow64Process2
+            fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT), ctypes.POINTER(wintypes.USHORT)]
+            fn.restype = wintypes.BOOL
+            pm, nm = wintypes.USHORT(), wintypes.USHORT()
+            if fn(k.GetCurrentProcess(), ctypes.byref(pm), ctypes.byref(nm)):
+                return _PE_ARCH.get(nm.value, hex(nm.value))
+        except Exception:  # noqa: BLE001 - aelteres Windows ohne IsWow64Process2
+            pass
+        return ""
+    try:
+        with open("/proc/self/exe", "rb") as f:
+            h = f.read(20)
+        if h[:4] == b"\x7fELF":
+            return _ELF_ARCH.get(int.from_bytes(h[18:20], "little" if h[5] == 1 else "big"), "")
+    except OSError:
+        pass
+    return ""
 
 
 def _host_info() -> dict:
@@ -685,7 +716,7 @@ def _host_info() -> dict:
         except Exception:
             pass
         _HOST_INFO.update(host=socket.gethostname(), os=f"{platform.system()} {platform.release()}",
-                          arch=platform.machine(), cpu_name=cpu[:100])
+                          arch=_os_arch(), cpu_name=cpu[:100])
     ips = []
     try:
         for nic, addrs in psutil.net_if_addrs().items():
@@ -58593,9 +58624,8 @@ def _r1_dir() -> Path:
 
 
 def _r1_arch() -> str:
-    import platform as _pf  # noqa: PLC0415
-    m = _pf.machine().lower()
-    return "arm64" if m in ("arm64", "aarch64") else "x64" if m in ("amd64", "x86_64") else m
+    # Architektur des Systems (UsbDk/adb gibt es je System), nicht aus platform.machine()
+    return _os_arch()
 
 
 def _r1_free_gb(p: Path) -> float:

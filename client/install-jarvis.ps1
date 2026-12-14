@@ -23,7 +23,8 @@ param(
     [switch]$Unattended,      # keine Rueckfragen (Werte nur aus Parametern bzw. vorhandener remote.json)
     [switch]$SkipServerCheck, # nur fuer Tests: Server nicht anfragen
     [string]$Source = '',     # nur fuer Tests: Dateien aus diesem Repo-Ordner statt von GitHub
-    [string]$Branch = 'main'
+    [string]$Branch = 'main',
+    [string]$SetupVersion = ''   # von jarvis-setup.exe (nur fuers Protokoll)
 )
 $ErrorActionPreference = 'Stop'
 if ($PasswordFile -and (Test-Path $PasswordFile)) {
@@ -31,7 +32,6 @@ if ($PasswordFile -and (Test-Path $PasswordFile)) {
     Remove-Item $PasswordFile -Force -ErrorAction SilentlyContinue
 }
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest ist mit Fortschrittsbalken sehr langsam
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo      = 'Kirakodo/Jarvis_AMP'
 $cfgDir    = Join-Path $env:USERPROFILE '.openjarvis'
@@ -50,9 +50,11 @@ $total = 7
 function Write-Log($msg) { "$(Get-Date -Format s)  [install] $msg" | Out-File -FilePath $logFile -Append -Encoding utf8 }
 function Step($msg) { $script:step++; Write-Host ''; Write-Host "[$($script:step)/$total] $msg" -ForegroundColor Cyan; Write-Log $msg }
 function Info($msg) { Write-Host "      $msg" }
-function Fail($msg, [int]$code = 1) {
-    # jarvis-setup.exe liest die Zeile "FEHLER: ..." mit und zeigt sie im Installationsfenster
-    Write-Host ''; Write-Host "FEHLER: $($msg -replace "`n", ' ')" -ForegroundColor Red
+function Fail($msg, [int]$code = 1, [string]$fix = '') {
+    # jarvis-setup.exe liest die Zeile "FEHLER: ..." mit und zeigt sie im Installationsfenster.
+    # Eine Zeile: Ursache und, wenn bekannt, was der Nutzer jetzt tun soll.
+    if ($fix) { $msg = "$msg Was tun: $fix" }
+    Write-Host ''; Write-Host "FEHLER: $($msg -replace "`r?`n", ' ')" -ForegroundColor Red
     Write-Host "Protokoll: $logFile"
     Write-Log "FEHLER: $msg"
     if (-not $Unattended) { Read-Host 'Enter zum Schliessen' | Out-Null }
@@ -66,23 +68,373 @@ function Ask($prompt, $default = '') {
 }
 
 # Externe Programme: Ausgabe ins Protokoll. In PowerShell 5.1 wuerde 2>&1 bei 'Stop' schon an der ersten Warnung abbrechen.
+# Die Ausgabe des letzten Aufrufs steht danach in $script:lastOut (fuer verstaendliche Fehlermeldungen).
 function Run-Logged($exe, [string[]]$argv) {
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { & $exe @argv 2>&1 | ForEach-Object { "$_" } | Out-File $logFile -Append -Encoding utf8 } catch { Write-Log "${exe}: $($_.Exception.Message)" }
+    $script:lastOut = ''
+    $global:LASTEXITCODE = 0
+    try {
+        $lines = @(& $exe @argv 2>&1 | ForEach-Object { "$_" })
+        $script:lastOut = $lines -join "`n"
+        $lines | Out-File $logFile -Append -Encoding utf8
+    } catch { $script:lastOut = $_.Exception.Message; Write-Log "${exe}: $($_.Exception.Message)" }
     $code = $LASTEXITCODE
     $ErrorActionPreference = $eap
     return $code
 }
+# Python nur isoliert (-I: kein anderes Python, keine PYTHON*-Variablen, kein Benutzer-site) und mit UTF-8 starten
+$PyFlags = @('-I', '-X', 'utf8')
 function Pip($exe, [string[]]$pkgs) {
-    $base = @('-m', 'pip', 'install', '--disable-pip-version-check', '--no-warn-script-location', '-q', '--upgrade')
+    $base = $PyFlags + @('-m', 'pip', 'install', '--disable-pip-version-check', '--no-warn-script-location', '-q', '--upgrade') + (Get-JarvisProxyArgs $script:proxy)
     $null = Run-Logged $exe ($base + @('pip'))
     return ((Run-Logged $exe ($base + $pkgs)) -eq 0)
+}
+function Fail-Pip($what) {
+    $h = Get-JarvisPipHint $script:lastOut $script:sys.LongPaths $script:sys
+    Write-Log "pip ($what): $($h.Kind) | $($h.Reason)"
+    Fail "$what - $($h.Reason)" 1 $h.Fix
+}
+
+# ---------------------------------------------------------------- Pruefungen (ohne Windows testbar)
+# Grundsatz: Architektur und Windows-Version nie an Namen festmachen (platform.machine(), PROCESSOR_ARCHITECTURE,
+# Produktnamen). Entscheidend ist, was das konkrete Python kann. Die Funktionen mit "Jarvis" im Namen laedt
+# tests/installer_checks_test.ps1 direkt aus dieser Datei und prueft sie mit simulierten Werten.
+
+# Prueft im Python selbst, was Jarvis braucht. Eine Zeile "JARVIS-PROBE {json}" auf stdout.
+function Get-JarvisProbeScript {
+    return @'
+import json, sys
+r = {"version": list(sys.version_info[:3]), "executable": sys.executable, "platform": "", "bits": 0, "machine": ""}
+try:
+    import sysconfig
+    r["platform"] = sysconfig.get_platform()
+except Exception as e:
+    r["platform_error"] = repr(e)
+try:
+    import struct
+    r["bits"] = struct.calcsize("P") * 8
+except Exception:
+    pass
+try:
+    import platform
+    r["machine"] = platform.machine()  # nur fuers Protokoll, nie als Kriterium
+except Exception:
+    pass
+miss = {}
+for m in ("ssl", "sqlite3", "ctypes", "venv", "ensurepip", "zlib", "lzma", "_decimal"):
+    try:
+        __import__(m)
+    except BaseException as e:
+        miss[m] = "%s: %s" % (type(e).__name__, e)
+r["missing"] = miss
+print("JARVIS-PROBE " + json.dumps(r, ensure_ascii=True))
+'@
+}
+
+function ConvertFrom-JarvisProbe([string]$stdout) {
+    foreach ($line in ("$stdout" -split "`r?`n")) {
+        if ($line.StartsWith('JARVIS-PROBE ')) {
+            try { return ($line.Substring(13) | ConvertFrom-Json) } catch { return $null }
+        }
+    }
+    return $null
+}
+
+# Sperre durch Smart App Control / App Control (WDAC): Fehler 4551, Status 0xC0E90002 (= 3236495362) oder der Fehlertext.
+# Zahlen dezimal: Hex-Literale wie 0xFFFFFFFF sind in PowerShell vorzeichenbehaftet (-1).
+function Test-JarvisBlocked([string]$text, $startError, $exitCode) {
+    if ($startError -eq 4551) { return $true }
+    if ($null -ne $exitCode -and (([int64]$exitCode -band [int64]4294967295) -eq [int64]3236495362)) { return $true }
+    return ("$text" -match '4551|0xC0E90002|Anwendungssteuerungsrichtlinie|Application Control policy|Smart App Control')
+}
+
+function Get-JarvisSacName($state) {
+    switch ("$state") { '0' { 'aus' } '1' { 'an' } '2' { 'Testmodus (Evaluation)' } default { 'nicht vorhanden' } }
+}
+
+function New-JarvisVerdict([bool]$ok, [string]$kind, [string]$reason = '', [string]$fix = '', [bool]$retry = $false, $probe = $null) {
+    return [pscustomobject]@{ Ok = $ok; Kind = $kind; Reason = $reason; Fix = $fix; Retry = $retry; Probe = $probe }
+}
+
+function Get-JarvisBlockedVerdict($sys, [string]$what = 'Python') {
+    if ($sys -and ("$($sys.SacState)" -eq '1' -or "$($sys.SacState)" -eq '2')) {
+        return New-JarvisVerdict $false 'blocked' "Smart App Control hat $what blockiert." `
+            'Windows-Sicherheit > App- und Browsersteuerung > Smart App Control auf "Aus" stellen und Setup neu starten. Achtung: Abschalten laesst sich nicht rueckgaengig machen (nur mit Windows-Neuinstallation).'
+    }
+    return New-JarvisVerdict $false 'blocked' "Eine App-Control-Richtlinie (WDAC) hat $what blockiert." `
+        'Die IT/den Administrator bitten, den Ordner %USERPROFILE%\.openjarvis zuzulassen, dann Setup neu starten.'
+}
+
+# Ist das gepruefte Python fuer Jarvis brauchbar? $p = JSON der Pruefung (ConvertFrom-JarvisProbe)
+function Get-JarvisPyVerdict($p, $sys = $null) {
+    $v = @($p.version)
+    $ver = ($v | Select-Object -First 3) -join '.'
+    $why = @()
+    if ($v.Count -lt 2 -or [int]$v[0] -ne 3 -or [int]$v[1] -lt 10 -or [int]$v[1] -gt 12) {
+        $why += "Python $ver passt nicht (Jarvis braucht 3.10 bis 3.12)"
+    }
+    if ("$($p.platform)" -ne 'win-amd64' -or [int]$p.bits -ne 64) {
+        $why += "Python ist fuer $($p.platform) mit $($p.bits) Bit gebaut, noetig ist win-amd64 mit 64 Bit (faster-whisper und piper-tts gibt es nur als win_amd64)"
+    }
+    $miss = @()
+    $missText = ''
+    if ($p.missing) {
+        foreach ($m in $p.missing.PSObject.Properties) { $miss += $m.Name; $missText += " $($m.Value)" }
+    }
+    if ($miss.Count) {
+        if (Test-JarvisBlocked $missText $null $null) {
+            $b = Get-JarvisBlockedVerdict $sys "Teile von Python ($($miss -join ', '))"
+            $b.Probe = $p
+            return $b
+        }
+        $why += "Python-Module fehlen: $($miss -join ', ')"
+    }
+    if ($why.Count) {
+        return New-JarvisVerdict $false 'invalid' ($why -join '; ') 'Setup erneut starten, es richtet sein eigenes Python neu ein.' $false $p
+    }
+    return New-JarvisVerdict $true 'ok' "Python $ver, $($p.platform), $($p.bits) Bit" '' $false $p
+}
+
+# Ergebnis eines Python-Starts bewerten. $run: StartError, StartMessage, ExitCode, StdOut, StdErr, TimedOut
+function Get-JarvisRunVerdict($run, $sys = $null) {
+    $probe = ConvertFrom-JarvisProbe $run.StdOut
+    if ($probe) { return Get-JarvisPyVerdict $probe $sys }
+    $text = "$($run.StartMessage) $($run.StdErr) $($run.StdOut)"
+    $code = $run.ExitCode
+    $se = $run.StartError
+    if (Test-JarvisBlocked $text $se $code) { return Get-JarvisBlockedVerdict $sys }
+    $badImage = ($null -ne $code -and (([int64]$code -band [int64]4294967295) -eq [int64]3221225595))
+    if ($se -eq 216 -or $se -eq 193 -or $badImage -or $text -match 'nicht kompatibel|not compatible with the version of Windows|not a valid Win32 application|keine zulaessige Win32-Anwendung') {
+        if ($sys -and $sys.OsArch -eq 'arm64') {
+            return New-JarvisVerdict $false 'incompatible' 'Dieses Windows 10 auf ARM kann keine x64-Programme ausfuehren.' 'Bitte auf Windows 11 aktualisieren und Setup erneut starten.'
+        }
+        return New-JarvisVerdict $false 'incompatible' 'Python laesst sich auf diesem Windows nicht starten (Programm passt nicht zum System).' 'Windows Update ausfuehren und Setup erneut starten.'
+    }
+    if ($se -eq 2 -or $se -eq 3) { return New-JarvisVerdict $false 'missing' 'python.exe fehlt.' 'Setup erneut starten.' }
+    $why = "Python-Pruefung ohne Ergebnis (Exitcode $code)."
+    if ($run.TimedOut) { $why = 'Python antwortet nicht (Zeitueberschreitung).' }
+    if ($null -ne $se) { $why = "Python startet nicht (Fehler $se): $($run.StartMessage)" }
+    # Virenscanner sperrt frisch entpackte Dateien oft kurz: wiederholen
+    return New-JarvisVerdict $false 'error' $why 'Virenscanner kurz pausieren oder den Ordner %USERPROFILE%\.openjarvis erlauben, dann Setup erneut starten.' $true
+}
+
+# Windows-Prozessorkennung (IMAGE_FILE_MACHINE_*) -> Architektur
+function ConvertFrom-JarvisMachine([int]$m) {
+    switch ($m) { 0x8664 { 'x64' } 0xAA64 { 'arm64' } 0x14C { 'x86' } 0x1C4 { 'arm' } default { '' } }
+}
+
+# Machine-Feld aus dem PE-Kopf einer .exe (0x8664 = x64), $null wenn kein PE
+function Get-JarvisPeMachine([byte[]]$b) {
+    if (-not $b -or $b.Length -lt 0x40 -or $b[0] -ne 0x4D -or $b[1] -ne 0x5A) { return $null }
+    $pe = [BitConverter]::ToInt32($b, 0x3C)
+    if ($pe -lt 0 -or $pe + 6 -gt $b.Length) { return $null }
+    if ($b[$pe] -ne 0x50 -or $b[$pe + 1] -ne 0x45 -or $b[$pe + 2] -ne 0 -or $b[$pe + 3] -ne 0) { return $null }
+    return [int][BitConverter]::ToUInt16($b, $pe + 4)
+}
+
+# RuntimeInformation.OSArchitecture (Zahl) -> Architektur (Ersatz, falls IsWow64Process2 fehlt)
+function ConvertFrom-JarvisOsArchitecture([int]$a) {
+    switch ($a) { 0 { 'x86' } 1 { 'x64' } 2 { 'arm' } 3 { 'arm64' } default { '' } }
+}
+
+function Get-JarvisWindowsName([int]$build) { if ($build -ge 22000) { 'Windows 11' } else { 'Windows 10' } }
+
+# Kann Jarvis auf diesem Windows laufen? $s: OsArch (aus der Windows-API), Build
+function Get-JarvisSystemVerdict($s) {
+    $b = [int]$s.Build
+    if ($b -gt 0 -and $b -lt 17763) {
+        return New-JarvisVerdict $false 'too-old' "Windows-Build $b ist zu alt (noetig: Windows 10 Version 1809, Build 17763, oder neuer)." 'Windows Update ausfuehren und Setup erneut starten.'
+    }
+    $name = Get-JarvisWindowsName $b
+    switch ("$($s.OsArch)") {
+        'x64' { return New-JarvisVerdict $true 'ok' "$name x64" }
+        'arm64' {
+            if ($b -ge 22000) { return New-JarvisVerdict $true 'ok' 'Windows 11 auf ARM: x64-Python laeuft per Emulation' }
+            return New-JarvisVerdict $true 'ok' 'Windows 10 auf ARM: ob x64-Programme laufen, zeigt die Python-Pruefung'
+        }
+        'x86' { return New-JarvisVerdict $false 'x86' '32-Bit-Windows wird nicht unterstuetzt.' 'Jarvis braucht ein 64-Bit-Windows (x64 oder Windows 11 auf ARM).' }
+        'arm' { return New-JarvisVerdict $false 'x86' '32-Bit-Windows (ARM) wird nicht unterstuetzt.' 'Jarvis braucht ein 64-Bit-Windows (x64 oder Windows 11 auf ARM).' }
+        default { return New-JarvisVerdict $true 'ok' 'Architektur unbekannt, die Python-Pruefung entscheidet' }
+    }
+}
+
+# Kommandozeile fuer ein natives Programm (Windows-Regeln fuer Anfuehrungszeichen und Backslashes)
+function ConvertTo-JarvisArgLine([string[]]$argv) {
+    $parts = @()
+    foreach ($a in $argv) {
+        if ($a -ne '' -and $a -notmatch '[\s"]') { $parts += $a; continue }
+        $s = $a -replace '(\\*)"', '$1$1\"'
+        $s = $s -replace '(\\+)$', '$1$1'
+        $parts += '"' + $s + '"'
+    }
+    return ($parts -join ' ')
+}
+
+function Test-JarvisNonAscii([string]$s) { return ($s -match '[^\x00-\x7F]') }
+
+function Get-JarvisProxyArgs([string]$proxy) { if ($proxy) { return @('--proxy', $proxy) } else { return @() } }
+
+# Verstaendliche Ursache, wenn pip scheitert (eine Zeile + was tun)
+function Get-JarvisPipHint([string]$text, $longPaths = $null, $sys = $null) {
+    if (Test-JarvisBlocked $text $null $null) { return Get-JarvisBlockedVerdict $sys 'eine Jarvis-Bibliothek' }
+    if ($text -match 'WinError 206|filename or extension is too long|Dateiname oder die Erweiterung ist zu lang|MAX_PATH|path too long' -or
+        ($text -match 'No such file or directory' -and $text -match '[A-Za-z]:\\[^\r\n]{240,}')) {
+        $fix = 'Lange Pfade erlauben ("LongPathsEnabled" = 1 unter HKLM\SYSTEM\CurrentControlSet\Control\FileSystem, als Administrator), dann Setup erneut starten.'
+        if ("$longPaths" -eq '1') { $fix = 'Lange Pfade sind schon erlaubt: Setup erneut starten, sonst Protokoll pruefen.' }
+        return New-JarvisVerdict $false 'longpath' 'Ein Dateipfad ist fuer Windows zu lang (ueber 260 Zeichen).' $fix
+    }
+    if ($text -match 'ProxyError|Cannot connect to proxy|407 Proxy') {
+        return New-JarvisVerdict $false 'proxy' 'Der Proxy laesst pip nicht durch.' 'Proxy-Einstellungen in Windows pruefen (Einstellungen > Netzwerk > Proxy), dann Setup erneut starten.'
+    }
+    if ($text -match 'CERTIFICATE_VERIFY_FAILED|SSLError|SSL: ') {
+        return New-JarvisVerdict $false 'tls' 'Die sichere Verbindung zu pypi.org scheitert (Zertifikat).' 'HTTPS-Pruefung im Virenscanner/Firmen-Proxy fuer pypi.org erlauben oder anderes Netz nutzen, dann Setup erneut starten.'
+    }
+    if ($text -match 'No matching distribution|from versions: none') {
+        return New-JarvisVerdict $false 'nowheel' 'Ein Paket gibt es fuer dieses Python nicht.' 'Setup erneut starten (richtet das passende Python neu ein).'
+    }
+    if ($text -match 'getaddrinfo failed|Failed to establish a new connection|Read timed out|ConnectTimeout|NewConnectionError') {
+        return New-JarvisVerdict $false 'offline' 'Keine Verbindung zu pypi.org.' 'Internetverbindung pruefen und Setup erneut starten.'
+    }
+    return New-JarvisVerdict $false 'pip' 'Pakete liessen sich nicht installieren.' 'Internetverbindung pruefen und Setup erneut starten (Details im Protokoll).'
+}
+
+# Natives Programm starten, Exitcode/stdout/stderr getrennt; Startfehler (z. B. 4551 = App Control) als Zahl
+function Invoke-JarvisNative([string]$exe, [string[]]$argv, [int]$timeoutSec = 120) {
+    $r = [ordered]@{ ExitCode = $null; StdOut = ''; StdErr = ''; StartError = $null; StartMessage = ''; TimedOut = $false }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = ConvertTo-JarvisArgLine $argv
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $psi.EnvironmentVariables['PYTHONUTF8'] = '1'
+    $psi.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
+    try { $p = [Diagnostics.Process]::Start($psi) } catch {
+        $e = $_.Exception
+        while ($e.InnerException) { $e = $e.InnerException }
+        if ($e -is [ComponentModel.Win32Exception]) { $r.StartError = $e.NativeErrorCode }
+        $r.StartMessage = $e.Message
+        return [pscustomobject]$r
+    }
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    if (-not $p.WaitForExit($timeoutSec * 1000)) { try { $p.Kill() } catch { }; $r.TimedOut = $true }
+    $p.WaitForExit(5000) | Out-Null
+    if ($outTask.Wait(5000)) { $r.StdOut = $outTask.Result }
+    if ($errTask.Wait(5000)) { $r.StdErr = $errTask.Result }
+    if (-not $r.TimedOut) { $r.ExitCode = $p.ExitCode }
+    return [pscustomobject]$r
+}
+
+# Echte Systemwerte (Windows-API und Registry, keine Umgebungsvariablen)
+function Get-SystemInfo {
+    $s = [ordered]@{ OsArch = ''; ArchSource = ''; Build = 0; Version = ''; DisplayVersion = ''; ProductName = ''; SacState = $null; LongPaths = $null }
+    $cv = $null
+    try { $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop } catch { }
+    $v = [Environment]::OSVersion.Version
+    $s.Build = $v.Build
+    if ($cv -and "$($cv.CurrentBuildNumber)" -match '^\d+$') { $s.Build = [int]$cv.CurrentBuildNumber }
+    $s.Version = "$($v.Major).$($v.Minor).$($s.Build)" + $(if ($cv -and $null -ne $cv.UBR) { ".$($cv.UBR)" } else { '' })
+    if ($cv) { $s.DisplayVersion = "$($cv.DisplayVersion)"; $s.ProductName = "$($cv.ProductName)" }
+    try {
+        if (-not ('JarvisSys.K32' -as [type])) {
+            Add-Type -Namespace JarvisSys -Name K32 -ErrorAction Stop -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+[DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+'@
+        }
+        $pm = [uint16]0; $nm = [uint16]0
+        if ([JarvisSys.K32]::IsWow64Process2([JarvisSys.K32]::GetCurrentProcess(), [ref]$pm, [ref]$nm)) {
+            $s.OsArch = ConvertFrom-JarvisMachine $nm; $s.ArchSource = ('IsWow64Process2 0x{0:X4}' -f [int]$nm)
+        }
+    } catch { }
+    if (-not $s.OsArch) {
+        try {
+            $s.OsArch = ConvertFrom-JarvisOsArchitecture ([int][Runtime.InteropServices.RuntimeInformation]::OSArchitecture)
+            $s.ArchSource = 'RuntimeInformation.OSArchitecture'
+        } catch { }
+    }
+    if (-not $s.OsArch -and -not [Environment]::Is64BitOperatingSystem) { $s.OsArch = 'x86'; $s.ArchSource = 'Is64BitOperatingSystem' }
+    try { $s.SacState = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction Stop).VerifiedAndReputablePolicyState } catch { }
+    try { $s.LongPaths = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -ErrorAction Stop).LongPathsEnabled } catch { }
+    return [pscustomobject]$s
+}
+
+# TLS 1.2 (und 1.3, falls vorhanden) fuer nuget.org, github.com, huggingface.co - alte Windows-10-Staende koennen es sonst nicht
+function Enable-Tls {
+    $p = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.ServicePointManager]::SecurityProtocol = $p -bor [Net.SecurityProtocolType]::Tls13 }
+    catch { [Net.ServicePointManager]::SecurityProtocol = $p }
+    return "$([Net.ServicePointManager]::SecurityProtocol)"
+}
+
+# Systemproxy (Windows-Einstellungen) fuer Downloads und pip uebernehmen
+function Get-SystemProxy {
+    try {
+        $wp = [Net.WebRequest]::GetSystemWebProxy()
+        $wp.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials
+        [Net.WebRequest]::DefaultWebProxy = $wp
+        $u = [Uri]'https://pypi.org/'
+        $pu = $wp.GetProxy($u)
+        if ($pu -and $pu.AbsoluteUri -ne $u.AbsoluteUri) { return $pu.AbsoluteUri.TrimEnd('/') }
+    } catch { }
+    return ''
+}
+
+# Ein konkretes Python pruefen (bis zu 3 Versuche, Virenscanner sperrt frisch entpackte Dateien manchmal kurz)
+function Test-Py($exe, $label) {
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { Write-Log "Python-Pruefung ${label}: fehlt ($exe)"; return (New-JarvisVerdict $false 'missing' 'python.exe fehlt.') }
+    $pe = $null
+    try {
+        $fs = [IO.File]::OpenRead($exe); $buf = New-Object byte[] 4096; $n = $fs.Read($buf, 0, $buf.Length); $fs.Close()
+        $pe = Get-JarvisPeMachine $buf[0..($n - 1)]
+    } catch { }
+    $peText = if ($null -ne $pe) { '0x{0:X4} ({1})' -f $pe, (ConvertFrom-JarvisMachine $pe) } else { '?' }
+    for ($i = 1; $i -le 3; $i++) {
+        $run = Invoke-JarvisNative $exe ($PyFlags + @($probeFile)) 90
+        $v = Get-JarvisRunVerdict $run $script:sys
+        $p = $v.Probe
+        if ($p) {
+            Write-Log ("Python-Pruefung {0} (Versuch {1}): {2} | Version {3} | {4} | {5} Bit | machine {6} (nur Info) | PE {7} | {8}" -f
+                $label, $i, $(if ($v.Ok) { 'gueltig' } else { 'UNGUELTIG' }), ((@($p.version)) -join '.'), $p.platform, $p.bits, $p.machine, $peText, $p.executable)
+        } else {
+            Write-Log "Python-Pruefung $label (Versuch $i): $($v.Kind) | PE $peText"
+        }
+        if (-not $v.Ok) {
+            Write-Log "  Bedingung verletzt: $($v.Reason)"
+            Write-Log "  Exitcode: $($run.ExitCode) | Startfehler: $($run.StartError) $($run.StartMessage)"
+            if ($run.StdOut) { Write-Log "  stdout: $(($run.StdOut.Trim() -replace "`r?`n", ' | '))" }
+            if ($run.StdErr) { Write-Log "  stderr: $(($run.StdErr.Trim() -replace "`r?`n", ' | '))" }
+        }
+        if ($v.Ok -or -not $v.Retry -or $i -eq 3) { return $v }
+        Start-Sleep -Seconds (2 * $i)
+    }
 }
 
 Write-Host '=============================================' -ForegroundColor Cyan
 Write-Host '   J.A.R.V.I.S.  -  Installation am PC' -ForegroundColor Cyan
 Write-Host '=============================================' -ForegroundColor Cyan
 Write-Log "Start (Branch $Branch, Quelle $(if ($Source) { $Source } else { 'GitHub' }))"
+
+# ---------------------------------------------------------------- 0) System-Vorpruefung (vor jedem Download)
+$script:sys = Get-SystemInfo
+$tls = Enable-Tls
+$script:proxy = Get-SystemProxy
+# pip und alles, was es startet: UTF-8 (Benutzerpfade mit Umlauten)
+$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
+Write-Log "Setup-Version: $(if ($SetupVersion) { $SetupVersion } else { '(ohne Setup)' })"
+Write-Log ("Windows: {0} {1} | Build {2} | Version {3} | Produktname laut Registry: {4} (nur Info)" -f (Get-JarvisWindowsName $script:sys.Build), $script:sys.DisplayVersion, $script:sys.Build, $script:sys.Version, $script:sys.ProductName)
+Write-Log "OS-Architektur: $(if ($script:sys.OsArch) { $script:sys.OsArch } else { 'unbekannt' }) (Quelle: $($script:sys.ArchSource))"
+Write-Log "PowerShell: $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition) | Prozess 64 Bit: $([Environment]::Is64BitProcess)"
+Write-Log "Smart App Control: $(Get-JarvisSacName $script:sys.SacState) (VerifiedAndReputablePolicyState=$($script:sys.SacState))"
+Write-Log "Benutzerpfad: $env:USERPROFILE | Nicht-ASCII: $(if (Test-JarvisNonAscii $env:USERPROFILE) { 'ja' } else { 'nein' }) | Leerzeichen: $(if ($env:USERPROFILE -match ' ') { 'ja' } else { 'nein' })"
+Write-Log "Lange Pfade (LongPathsEnabled): $(if ($null -ne $script:sys.LongPaths) { $script:sys.LongPaths } else { 'nicht gesetzt' }) | TLS: $tls | Proxy: $(if ($script:proxy) { $script:proxy } else { 'keiner' })"
+$sv = Get-JarvisSystemVerdict $script:sys
+Write-Log "System-Vorpruefung: $(if ($sv.Ok) { 'ok' } else { 'ABBRUCH' }) - $($sv.Reason)"
+if (-not $sv.Ok) { Fail $sv.Reason 1 $sv.Fix }
 
 # ---------------------------------------------------------------- 1) Server
 Add-Type -IgnoreWarnings -TypeDefinition @'
@@ -191,44 +543,60 @@ if (-not $Password -and -not $SkipServerCheck) { Fail 'Kein Passwort.' }
 
 # ---------------------------------------------------------------- 2) Python
 Step 'Python 3.12'
-function Test-Py($exe) {
-    if (-not $exe -or -not (Test-Path $exe)) { return $false }
-    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $v = "$(& $exe -c "import sys,platform; print('%d.%d' % sys.version_info[:2], platform.machine())" 2>$null)" } catch { $v = '' }
-    $ErrorActionPreference = $eap
-    # faster-whisper/piper gibt es fuer Windows nur als x64 (laeuft auf ARM-PCs per Emulation)
-    return ($v -match '^3\.(10|11|12) (AMD64|x86_64)')
-}
+# Pruefskript als Datei (keine verschachtelten Anfuehrungszeichen ueber die Kommandozeile, PS 5.1 verstuemmelt sie)
+$probeFile = Join-Path $cfgDir 'pycheck.py'
+[IO.File]::WriteAllText($probeFile, (Get-JarvisProbeScript), (New-Object Text.UTF8Encoding $false))
 $pyExe = Join-Path $pyHome 'python.exe'
-if (-not (Test-Py $pyExe)) {
-    # Python aus dem offiziellen NuGet-Paket (python.org): reines Entpacken, kein Installer, keine Registry,
-    # stoert kein anderes Python auf dem PC. Immer x64 (laeuft auf ARM-PCs per Emulation).
-    $zip = Join-Path $env:TEMP "python-$PyVersion.zip"
+# Vorhandenes Python (z. B. von einem abgebrochenen Lauf) erst pruefen, nur wenn ungueltig neu entpacken
+$pv = if (Test-Path -LiteralPath $pyExe) { Test-Py $pyExe 'python312 (vorhanden)' } else { $null }
+if ($pv -and -not $pv.Ok -and $pv.Kind -eq 'blocked') { Fail $pv.Reason 1 $pv.Fix }
+if (-not $pv -or -not $pv.Ok) {
+    if ($pv) { Info "Vorhandenes Python unbrauchbar ($($pv.Reason)) - wird neu eingerichtet." }
+    # Python aus dem offiziellen NuGet-Paket (python.org): reines Entpacken, kein Installer, keine Registry, kein PATH,
+    # stoert kein anderes Python auf dem PC. Immer x64 (laeuft auf Windows 11 ARM per Emulation).
+    $zip = Join-Path $env:TEMP "python-$PyVersion.zip"   # PS 5.1: Expand-Archive braucht die Endung .zip
     Info "Lade Python $PyVersion (ca. 15 MB) ..."
     try { Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/python/$PyVersion/python.$PyVersion.nupkg" -OutFile $zip -UseBasicParsing }
-    catch { Fail "Python-Download fehlgeschlagen: $($_.Exception.Message)" }
+    catch { Fail "Python-Download fehlgeschlagen: $($_.Exception.Message)" 1 'Internetverbindung (und Proxy) pruefen, dann Setup erneut starten.' }
     $unz = Join-Path $env:TEMP ("python-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    try { Expand-Archive $zip -DestinationPath $unz -Force } catch { Fail "Python-Archiv kaputt: $($_.Exception.Message)" }
-    Remove-Item $pyHome -Recurse -Force -ErrorAction SilentlyContinue
-    Move-Item (Join-Path $unz 'tools') $pyHome
-    Remove-Item $zip, $unz -Recurse -Force -ErrorAction SilentlyContinue
-    if (-not (Test-Py $pyExe)) { Fail 'Python liess sich nicht einrichten.' }
+    try { Expand-Archive -LiteralPath $zip -DestinationPath $unz -Force } catch { Fail "Python-Archiv kaputt: $($_.Exception.Message)" 1 'Setup erneut starten.' }
+    Remove-Item -LiteralPath $pyHome -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $pyHome) { Fail "Alter Python-Ordner ist gesperrt: $pyHome" 1 'Jarvis beenden (oder PC neu starten), dann Setup erneut starten.' }
+    Move-Item -LiteralPath (Join-Path $unz 'tools') $pyHome
+    Remove-Item -LiteralPath $zip, $unz -Recurse -Force -ErrorAction SilentlyContinue
+    $pv = Test-Py $pyExe 'python312'
+    if (-not $pv.Ok) { Fail "Python liess sich nicht einrichten: $($pv.Reason)" 1 $pv.Fix }
 }
 $py = $pyExe
-Info "Python: $py"
+Info "Python: $($pv.Reason)"
+
+# venv anlegen bzw. vorhandenes pruefen; unbrauchbar -> neu
+function Ensure-Venv($dir, $label) {
+    $vpy = Join-Path $dir 'Scripts\python.exe'
+    $vv = if (Test-Path -LiteralPath $vpy) { Test-Py $vpy "$label (vorhanden)" } else { $null }
+    if ($vv -and $vv.Ok) { return $vpy }
+    if ($vv -and $vv.Kind -eq 'blocked') { Fail $vv.Reason 1 $vv.Fix }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    if ((Run-Logged $py ($PyFlags + @('-m', 'venv', $dir))) -ne 0 -or -not (Test-Path -LiteralPath $vpy)) {
+        $h = Get-JarvisPipHint $script:lastOut $script:sys.LongPaths $script:sys
+        if ($h.Kind -eq 'pip') { Fail "$label konnte nicht angelegt werden." 1 'Setup erneut starten (Details im Protokoll).' }
+        Fail "$label konnte nicht angelegt werden: $($h.Reason)" 1 $h.Fix
+    }
+    $vv = Test-Py $vpy $label
+    if (-not $vv.Ok) { Fail "${label}: $($vv.Reason)" 1 $vv.Fix }
+    return $vpy
+}
 
 # ---------------------------------------------------------------- 3) Pakete
 Step 'Pakete fuer das HUD (Spracherkennung, Webserver) - dauert ein paar Minuten'
-$venvPy = Join-Path $venvDir 'Scripts\python.exe'
-if (-not (Test-Py $venvPy)) {
-    Remove-Item $venvDir -Recurse -Force -ErrorAction SilentlyContinue
-    $null = Run-Logged $py @('-m', 'venv', $venvDir)
-    if (-not (Test-Path $venvPy)) { Fail 'venv konnte nicht angelegt werden.' }
-}
+$venvPy = Ensure-Venv $venvDir 'HUD-venv'
 if (-not (Pip $venvPy @('fastapi', 'uvicorn', 'httpx', 'psutil', 'numpy', 'faster-whisper', 'python-multipart'))) {
-    Fail 'Pakete liessen sich nicht installieren (Internet?).'
+    Fail-Pip 'Pakete fuer das HUD'
 }
-if ((Run-Logged $venvPy @('-c', 'import fastapi, uvicorn, httpx, psutil, numpy, faster_whisper, multipart')) -ne 0) { Fail 'Pakete unvollstaendig (siehe Protokoll).' }
+if ((Run-Logged $venvPy ($PyFlags + @('-c', 'import fastapi, uvicorn, httpx, psutil, numpy, faster_whisper, multipart'))) -ne 0) {
+    if (Test-JarvisBlocked $script:lastOut $null $null) { $b = Get-JarvisBlockedVerdict $script:sys 'eine Jarvis-Bibliothek'; Fail $b.Reason 1 $b.Fix }
+    Fail 'Pakete unvollstaendig.' 1 'Setup erneut starten (Details im Protokoll).'
+}
 Info 'Pakete ok.'
 
 # ---------------------------------------------------------------- 4) Jarvis-Dateien
@@ -284,9 +652,9 @@ if ($NoVoice) { Info 'uebersprungen (Jarvis spricht dann mit der Windows-Stimme)
 else {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $ttsDir 'voices')
     Copy-Item (Join-Path $root 'server\tts\tts_server.py') (Join-Path $ttsDir 'tts_server.py') -Force
-    $ttsPy = Join-Path $ttsDir '.venv\Scripts\python.exe'
-    if (-not (Test-Py $ttsPy)) { Remove-Item (Join-Path $ttsDir '.venv') -Recurse -Force -ErrorAction SilentlyContinue; $null = Run-Logged $py @('-m', 'venv', (Join-Path $ttsDir '.venv')) }
+    $ttsPy = Ensure-Venv (Join-Path $ttsDir '.venv') 'Stimmen-venv'
     $voiceOk = Pip $ttsPy @('piper-tts')
+    if (-not $voiceOk) { $h = Get-JarvisPipHint $script:lastOut $script:sys.LongPaths $script:sys; Write-Log "Stimme (pip): $($h.Reason) $($h.Fix)"; Info $h.Reason }
     $v = 'de_DE-thorsten-high'
     $base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/$v"
     foreach ($ext in '.onnx.json', '.onnx') {
