@@ -211,7 +211,8 @@ jobs:
           $vi = (Get-Item dist\jarvis-setup.exe).VersionInfo
           Get-Item dist\jarvis-setup.exe | Format-List Name, Length
           Write-Host "Hersteller: $($vi.CompanyName) | $($vi.LegalCopyright) | $($vi.FileDescription)"
-          if ($vi.CompanyName -ne 'devsven.de') { Write-Host 'Herstellerangaben fehlen'; exit 1 }
+          # Inno fuellt die Versionsfelder mit Leerzeichen/Nullzeichen auf
+          if ("$($vi.CompanyName)".Trim([char[]]@([char]0, ' ')) -ne 'devsven.de') { Write-Host 'Herstellerangaben fehlen'; exit 1 }
 
       - name: Vorschau des Installationsfensters (Bildschirmfotos)
         continue-on-error: true
