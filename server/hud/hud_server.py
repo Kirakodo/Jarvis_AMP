@@ -19048,7 +19048,7 @@ async def hud_presets_del(name: str):
 import collections as _collections
 
 AS_DEFAULTS = {"agent": True, "tone": "auto", "steps": 6, "music": "spotify", "fx_quality": "beste", "voice_id": True, "summary": True,
-               "server_autoupdate": True, "local_tools": True}
+               "server_autoupdate": True, "local_tools": True, "bereiche": True}
 MUSIC_SERVICES = [["spotify", "Spotify"], ["youtube", "YouTube (Browser)"], ["fxchain", "YouTube im FXChainPlayer"]]
 FX_QUALITIES = [["beste", "Beste"], ["gut", "Gut (bis 160 kbit/s)"], ["spar", "Sparsam (kleinste Datei)"]]
 _FX_WORDS = ("fxchain", "fx chain", "fxchainplayer", "fxchain player", "fx chain player", "dem player", "den player", "player")
@@ -22768,13 +22768,14 @@ def _local_convo(convo: list, ctx: dict) -> list:
     return [{"role": "system", "content": ctx["_local_sys"]}] + rest
 
 
-def _agent2_system(base: str, dev: str) -> str:
+def _agent2_system(base: str, dev: str, text: str | None = None) -> str:
+    """text: die letzten Nutzer-Fragen; damit kommen nur passende Werkzeug-Bereiche ganz mit (siehe TOOL_BEREICHE)."""
     pc = _pc_target(dev)
     pc_txt = ("PC-Sachen (Programme, Dateien, Musik, Lautstärke, Bildschirm, Skripte): pc_… Werkzeuge, der PC ist online."
               if pc else "Kein PC online: PC-Werkzeuge gibt es gerade nicht.")
     mcp = _mcp_lines()
     now = _dt.datetime.now(_tz())
-    return base + "\n\n" + _AGENT2_SYS.format(tools=_tool_lines(bool(pc)), mcp=("Weitere Werkzeuge (MCP):\n" + mcp) if mcp else "",
+    return base + "\n\n" + _AGENT2_SYS.format(tools=_tool_lines(bool(pc), text), mcp=("Weitere Werkzeuge (MCP):\n" + mcp) if mcp else "",
                                               steps=int(_as_settings()["steps"]), pc=pc_txt, now=now.strftime("%A, %Y-%m-%d %H:%M"),
                                               tz=TIMEZONE)
 
@@ -23021,7 +23022,8 @@ def _tool_status(tool: str, args: dict) -> str:
 async def agent_collect(convo_tail: list, ctx: dict, system: str = "") -> dict:
     """Agent ohne Streaming (Routinen, nach einem "Ja")."""
     convo = convo_tail if convo_tail and convo_tail[0].get("role") == "system" else \
-        [{"role": "system", "content": _agent2_system(system or chat_system_prompt(), ctx.get("dev", "?"))}] + convo_tail
+        [{"role": "system", "content": _agent2_system(system or chat_system_prompt(), ctx.get("dev", "?"),
+                                                  " ".join(str(m.get("content") or "")[:400] for m in convo_tail if m.get("role") == "user")[-1500:])}] + convo_tail
     text, out = "", {}
     async for ev in agent_events(convo, ctx, stream=False):
         if ev["t"] == "delta":
@@ -23377,7 +23379,7 @@ async def j_chat_stream(request: Request):
         except Exception:  # noqa: BLE001
             pass
     agent_on = st["agent"]
-    convo = [{"role": "system", "content": _agent2_system(system, dev) if agent_on else system + (HA_CHAT_HINT if _ha_ready() else "")}] + msgs
+    convo = [{"role": "system", "content": _agent2_system(system, dev, " ".join(str(m["content"])[:400] for m in msgs[-6:] if m["role"] == "user")) if agent_on else system + (HA_CHAT_HINT if _ha_ready() else "")}] + msgs
 
     wants_code = bool(_R_WANTS_CODE.search(text))
 
@@ -23623,7 +23625,7 @@ async def assist_settings_put(request: Request):
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
     s = _as_settings()
     for k, v in (d or {}).items():
-        if k in ("agent", "voice_id", "summary", "local_tools"):
+        if k in ("agent", "voice_id", "summary", "local_tools", "bereiche"):
             s[k] = bool(v)
         elif k == "tone" and v in ("auto", *TONES):
             s[k] = v
@@ -60253,6 +60255,158 @@ async def _df_start_up() -> None:
                     r.update(status="fehler", fehler="Abgebrochen (Server-Neustart). „Noch einmal prüfen“ drücken.", fortschritt="")
             _kv_set(_DF_KEY, rs)
 
+# ---------------- Werkzeuge in Bereichen (kürzerer Prompt) ----------------
+# Sven (14.12.): Werkzeuge aufräumen. Bisher gingen bei JEDER Frage alle ~300 Werkzeuge mit Beschreibung an die KI (~18.000 Tokens).
+# Jetzt: Kern-Werkzeuge immer ganz, große Familien als "Bereich" in einer Zeile. Passt die Frage (oder die letzten Fragen)
+# zu einem Bereich, kommt er ganz mit; sonst lädt die KI ihn mit werkzeuge_bereich nach. Kein Werkzeug wird umbenannt:
+# Freigaben (tool_policy), Routinen, Protokoll und Sprachbefehle bleiben gleich; ein Aufruf geht auch ohne ausgeklappten Bereich.
+# Einstellung kv assist_settings.bereiche (Standard an); aus = wie früher alle Werkzeuge ganz.
+# (id, Name, Präfixe/Namen, Stichwörter (Wortanfang, ae/oe/ue/ss), Kurzbeschreibung)
+TOOL_BEREICHE = [
+    ("amp", "AMP-Panel", ("amp_",), ("amp", "instanz", "panel", "datenspeicher", "backup", "minecraft", "gameserver", "spielserver"),
+     "AMP-Panel steuern: Instanzen starten/stoppen/updaten, Konsole, Dateien, Backups, Benutzer, Rollen, RAM/CPU, Zeitpläne"),
+    ("server", "Root-Server", ("server_",), ("server", "root", "ssh", "vps"),
+     "Eigene Root-Server per SSH: anlegen, Status, Befehl, Skript, Datei, Update, Neustart, Programme installieren"),
+    ("android", "Android-Handys (simuliert)", ("android_",), ("android", "redroid", "apk", "app install", "handy 2", "handy 3"),
+     "Simulierte Android-Handys: Apps installieren/öffnen/bedienen, Bildschirm, Tests, Handys anlegen/zurücksetzen"),
+    ("windows", "Windows-PCs (simuliert)", ("windows_",), ("windows",),
+     "Simulierte Windows-PCs: anlegen, starten, Programme installieren/öffnen/bedienen, Befehl, Bildschirm, Tests"),
+    ("linux", "Linux-PCs (simuliert)", ("linux_",), ("linux", "ubuntu", "debian"),
+     "Simulierte Linux-PCs: anlegen, starten, Programme installieren/öffnen/bedienen, Befehl, Bildschirm, Tests"),
+    ("sim", "Simulationen", ("sim_",), ("sim", "simulation", "langeweile", "welt", "zeitraffer"),
+     "Simulationen kleiner KIs: starten, steuern, Tempo, Welten bauen, auswerten, Daten"),
+    ("re", "RE-Labor", ("re_",), ("reverse", "re-labor", "relabor", "dekompil", "disassem", "firmware", "pcap", "protokoll", "binaer", "binär", "nachbau", "ghidra"),
+     "Reverse Engineering: Programme/Apps/Firmware/Netzwerk-Mitschnitte laden, untersuchen, dekompilieren, Strings, 3D-Nachbau"),
+    ("mail", "E-Mail", ("mail_",), ("mail", "e-mail", "email", "postfach", "posteingang", "newsletter", "werbung", "spam", "absender", "antwort an", "schreib"),
+     "E-Mail-Konten: lesen, suchen, schreiben, senden, weiterleiten, ordnen, Papierkorb, Regeln, Wächter, Designs"),
+    ("kamera", "Kameras", ("kamera_", "kennzeichen", "taetigkeit_regel", "taetigkeiten_leeren"), ("kamera", "kennzeichen", "zaehl", "zähl", "aufnahme", "gesicht", "schwenk", "ueberwach", "überwach", "taetigkeit", "tätigkeit"),
+     "Kameras: Regeln, Objekte, Zählen, Aufnahmen suchen, Kennzeichen, Text lesen, schwenken, neue Kamera aus Link"),
+    ("esp", "ESP-Geräte & ThinkKira", ("geraet_status", "geraet_steuern", "geraet_update", "geraet_neustart", "geraet_einstellung", "geraet_anlegen",
+                                      "geraet_entfernen", "geraete_liste", "geraete_suchen", "geraete_zeigen"),
+     ("esp", "tasmota", "wled", "esphome", "espeasy", "meshtastic", "thinkkira", "lora", "firmware", "led", "steckdose", "geraet", "gerät"),
+     "ESP-Geräte (Tasmota, WLED, ESPHome …) und ThinkKira: suchen, steuern, Status, Firmware-Update, Einstellungen"),
+    ("knoten", "Jarvis-Knoten (Pi)", ("knoten_",), ("knoten", "raspberry", "pi ", "gpio", "bluetooth", "usb"),
+     "Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Strom"),
+    ("r1", "Rabbit R1", ("r1_", "adb", "fastboot"), ("rabbit", "r1", "adb", "fastboot", "flash"),
+     "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
+    ("raum", "WLAN-Sensor (RuView)", ("raum_",), ("raum", "ruview", "wlan-sensor", "anwesen", "jemand", "zuhause", "sturz", "atmung", "puls", "vital", "bewegung"),
+     "WLAN als Raumsensor: Anwesenheit, Personen, Bewegung, Sturz, Atmung/Puls, Server/Knoten einrichten"),
+    ("deepfake", "Deepfake-Prüfer", ("deepfake_",), ("deepfake", "deep fake", "fake", "gefälscht", "gefaelscht", "manipuliert", "faktencheck"),
+     "Bilder, Videos und Ton nach der Deepfake-Checkliste prüfen, Ergebnis sagen, Prüfer öffnen"),
+    ("avatar", "Avatar-Modus", ("avatar_",), ("avatar", "ki-bild", "ki bild", "ki-video", "ki-stimme", "einladung", "zustimmung"),
+     "KI-Bilder/Stimme/Videos nur von Personen mit eigener Zustimmung: einladen, erzeugen, widerrufen"),
+    ("daten", "Daten-Labor", ("daten_",), ("daten", "analyse", "analys", "diagramm", "tabelle", "csv", "excel", "statistik", "auswert", "pandas", "gephi", "tableau"),
+     "Daten sammeln, eintragen, analysieren (Pandas), Diagramme, Netze, Export"),
+    ("diagnose", "Gerätediagnose", ("diagnose",), ("diagnose", "reparier", "repar", "bios", "treiber", "langsam", "absturz", "fehler am pc", "aufraeum", "aufräum"),
+     "Tiefe Gerätediagnose bis BIOS, Beheben je Punkt, Reparatur fortsetzen, Admin-Helfer"),
+    ("fern", "Fernsteuerung", ("fern_",), ("fernsteuer", "fernzugriff", "teamviewer", "steuer den", "bildschirm von", "fernwartung"),
+     "Andere Jarvis-Geräte fernsteuern wie TeamViewer: Geräte, öffnen, Bildschirm wechseln, beenden"),
+    ("film", "Filme & Serien", ("film_",), ("film", "serie", "netflix", "disney", "prime", "crunchyroll", "anime", "schauen", "gucken", "folge", "staffel"),
+     "Filme und Serien (Netflix, Disney+, Prime, Crunchyroll): empfehlen, starten, wo läuft es, gesehen, Verlauf"),
+    ("amazon", "Amazon", ("amazon_",), ("amazon", "bestell", "batterie", "kauf", "warenkorb", "nachbestell"),
+     "Amazon: passende Artikel/Batterien bestellen (Warenkorb-Link), Bestellungen, Artikel merken"),
+    ("spotify", "Spotify", ("spotify_",), ("spotify", "playlist", "song", "lied", "musik", "abspiel"),
+     "Spotify steuern: abspielen, Geräte, was läuft, Pause/Weiter/Lautstärke"),
+    ("sms", "SMS", ("sms_",), ("sms", "satellit", "twilio"),
+     "Jarvis per (Satelliten-)SMS: senden, einrichten, Status, Test"),
+    ("claude", "Claude (Aufträge & Kosten)", ("claude_",), ("claude", "kosten", "auftrag", "auftraege", "aufträge", "api-kosten"),
+     "Claude-API-Kosten, Claude-Aufträge starten/beantworten/stoppen/freigeben"),
+    ("regalblick", "Regalblick", ("regalblick_",), ("regal", "regalblick", "wo liegt", "wo ist mein", "wo sind meine", "gefunden"),
+     "Regalblick: Dinge in Regalen suchen, Funde, Liste"),
+]
+_TB_OFF = {"gedaechtnis", "merken", "termine", "websuche", "home_assistant", "befehl", "anzeigen", "einstellung", "kamera_ansehen"}  # bleiben immer Kern
+
+
+def _tb_of(name: str) -> str:
+    """Bereich eines Werkzeugs ('' = Kern)."""
+    if name in _TB_OFF or name.startswith("mcp__"):
+        return ""
+    for bid, _n, pre, _kw, _d in TOOL_BEREICHE:
+        if any(name.startswith(p) for p in pre):
+            return bid
+    return ""
+
+
+_TB_NAME = {b[0]: b[1] for b in TOOL_BEREICHE}
+
+
+def _tb_match(text: str) -> set[str]:
+    """Bereiche, die zur Frage passen (Stichwort am Wortanfang oder Werkzeugname)."""
+    low = " " + _norm_de(text or "").lower() + " "
+    low2 = " " + (text or "").lower() + " "
+    out = set()
+    for bid, _n, pre, kws, _d in TOOL_BEREICHE:
+        for kw in kws:
+            k = kw.lower()
+            if _re.search(r"(?<![a-z0-9äöüß])" + _re.escape(k), low2) or _re.search(r"(?<![a-z0-9])" + _re.escape(_norm_de(k)), low):
+                out.add(bid)
+                break
+        else:
+            if any(p.rstrip("_") + "_" in low for p in pre if p.endswith("_")):
+                out.add(bid)
+    return out
+
+
+def _tb_line(t: dict) -> str:
+    ps = ", ".join(f"{k}{'' if req else '?'}: {typ}" for k, (typ, req, _d) in t["params"].items())
+    return f"- {t['name']}({ps}): {t['desc']}"
+
+
+def _tb_visible(t: dict, pc_on: bool) -> bool:
+    return not (t["where"] == "pc" and not pc_on) and _tool_policy(t["name"], t["risk"]) != "aus"
+
+
+def _tb_on() -> bool:
+    try:
+        return bool(_as_settings().get("bereiche", True))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+_tb_prev_lines = _tool_lines
+
+
+def _tool_lines(pc_on: bool, text: str | None = None) -> str:  # noqa: F811 - Bereiche statt alles
+    if text is None or not _tb_on():
+        return _tb_prev_lines(pc_on)
+    want = _tb_match(text)
+    core, fam = [], {}
+    for t in TOOLS.values():
+        if not _tb_visible(t, pc_on):
+            continue
+        b = _tb_of(t["name"])
+        if not b or b in want:
+            core.append(_tb_line(t))
+        else:
+            fam.setdefault(b, []).append(t["name"])
+    rows = core
+    if fam:
+        rows.append("Weitere Bereiche (Werkzeuge gehen direkt mit Namen; Argumente und Beschreibung holt werkzeuge_bereich(bereich)):")
+        for bid, n, _p, _k, d in TOOL_BEREICHE:
+            if bid in fam:
+                rows.append(f"- Bereich {bid} – {n}: {d}. Werkzeuge: {', '.join(fam[bid])}")
+    return "\n".join(rows)
+
+
+@_tool("werkzeuge_bereich", "Alle Werkzeuge eines Bereichs mit Argumenten und Beschreibung holen (wenn ein Bereich nur als Zeile "
+                            "dasteht). bereich: " + ", ".join(b[0] for b in TOOL_BEREICHE), {"bereich": ("text", True, "id des Bereichs, z. B. amp")}, "lesen")
+async def _t_werkzeuge_bereich(a, ctx):
+    q = _norm_de(str(a.get("bereich") or "")).strip().lower()
+    bid = next((b[0] for b in TOOL_BEREICHE if q in (b[0], _norm_de(b[1]).lower())), "") or next(iter(_tb_match(q)), "")
+    if not bid:
+        return {"fehler": "Unbekannter Bereich. Möglich: " + ", ".join(b[0] for b in TOOL_BEREICHE), "_intern": True}
+    pc_on = bool(_pc_target(ctx.get("dev", "")))
+    rows = [_tb_line(t) for t in TOOLS.values() if _tb_of(t["name"]) == bid and _tb_visible(t, pc_on)]
+    return {"bereich": _TB_NAME[bid], "werkzeuge": "\n".join(rows) or "(gerade keine Werkzeuge frei)", "_intern": True}
+
+
+# Fenster KI-Werkzeuge: nach Bereich sortieren statt 170 unter "Jarvis"
+for _tn, _tt in TOOLS.items():
+    _tbb = _tb_of(_tn)
+    if _tbb and _tt.get("group") in ("Jarvis", "", None):
+        _tt["group"] = _TB_NAME[_tbb]
+    elif not _tbb and _tt.get("group") == "Jarvis" and _tn.startswith(("gedaechtnis", "merken", "verlauf_", "dokument", "onedrive")):
+        _tt["group"] = "Gedächtnis & Dokumente"
 
 
 if __name__ == "__main__":

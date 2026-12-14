@@ -263,6 +263,27 @@ Per Sprache: „Speichere die Wand als Überwachung“, „Baue die Wand Überwa
   **Zuletzt offen** holt sie mit ihrem Stand zurück (auch die Monitorwand).
 - Jede Funktion merkt sich auf jedem Gerät ihren letzten Stand (Reiter, Bildlauf) und öffnet beim nächsten Mal so wieder.
 
+### Funktionen in Gruppen
+
+Das Menü (PC: **Funktionen**, Handy: **Mehr**) fasst ähnliche Funktionen zusammen. Ein Gruppen-Eintrag öffnet die zuletzt
+benutzte Funktion der Gruppe, oben im Fenster wechselst du mit Reitern:
+
+| Gruppe | Reiter |
+| --- | --- |
+| Gedächtnis | Gedächtnis · Verlauf · Gehirn |
+| Server | AMP · Root-Server |
+| Virtuelle Geräte | Android · Windows · Linux |
+| Geräte | Geräte (ESP) · Knoten · Rabbit R1 · WLAN-Sensor |
+| Fernwartung | Fernsteuerung · Diagnose |
+| Labore | Daten-Labor · RE-Labor · Simulationen |
+| Kreativ | 3D-Scan · Avatar-Modus · Mail-Designer |
+| Anzeige | Anzeige · Monitorwand · Bildschirm (Auswahlmenü) |
+| KI & Stimme | KI-Werkzeuge · Stimme |
+
+Alles Bisherige geht weiter: „Öffne AMP“, Widgets, Favoriten/Leiste, Kacheln „Schnellstart“, Wand-Ansichten, „Zuletzt offen“.
+Neu per Sprache: „Öffne Labore“, „Öffne Server“, „Öffne virtuelle Geräte“ … Einzelne Funktionen lassen sich im Designer
+(Reiter **Leiste**) weiter anheften.
+
 ## Handgesten vor der Kamera
 
 Jarvis erkennt Handgesten, wenn die Kamera des Geräts läuft (Google MediaPipe, Apache 2.0, läuft nur im Browser, es
@@ -581,8 +602,13 @@ Bildschirm (VNC), Agent und SSH sind nur intern erreichbar. Geteilter Ordner: im
 
 Jarvis erkennt im Gespräch, was du willst (Frage, Befehl, Recherche, Planung, Gerät), und benutzt dafür selbst seine
 **Werkzeuge**: Kalender, Gedächtnis, Websuche, Home Assistant, Timer, Notizen, Routinen, PC und eigene MCP-Server.
-Auch mehrere nacheinander, er prüft jedes Ergebnis und merkt sich Wichtiges. Einstellungen: **Funktionen → Werkzeuge**
+Auch mehrere nacheinander, er prüft jedes Ergebnis und merkt sich Wichtiges. Einstellungen: **Funktionen → KI & Stimme → KI-Werkzeuge**
 (am Handy unter **Mehr → Anpassen**).
+
+- **Werkzeuge in Bereichen:** Die KI bekommt bei jeder Frage die Kern-Werkzeuge ganz und die großen Familien (AMP, Mail,
+  Android, Kameras, Sims …) nur als eine Zeile. Passt die Frage zu einem Bereich, kommt er ganz mit, sonst lädt die KI ihn
+  bei Bedarf nach (`werkzeuge_bereich`). Spart rund zwei Drittel des Prompts: schneller und günstiger. Abschalten:
+  Einstellungen → KI-Modell → **Werkzeuge in Bereichen**.
 
 - **Antwort kommt sofort:** Die externe KI wird gestreamt. Der Text erscheint Wort für Wort, und Jarvis spricht schon ab dem ersten Satz.
 - **Tonfall:** passt sich an (Technik sachlich, Smalltalk locker, Sorgen ruhig, spät abends leise). Fest einstellbar unter Werkzeuge → Allgemein.
