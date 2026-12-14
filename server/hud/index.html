@@ -20708,8 +20708,10 @@ const SETUI = (() => {
     const sec = h3 && h3.closest(".set-sec"); if (!sec) return;
     q.value = ""; tab = sec.dataset.scope; setOpen(sec, true); render();
   }
-  /* Bei jedem Öffnen: Suche leeren, Gerätename aktuell */
-  new MutationObserver(() => { if (document.body.classList.contains("drawer-open")) { q.value = ""; render(); } }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  /* Nur beim Öffnen (zu -> auf) Suche leeren, Gerätename aktuell. Andere Body-Klassen (z. B. hide-cursor) ändern sich
+     ständig, während man tippt; früher wurde die Suche dabei jedes Mal geleert. */
+  let wasOpen = document.body.classList.contains("drawer-open");
+  new MutationObserver(() => { const on = document.body.classList.contains("drawer-open"); if (on && !wasOpen) { q.value = ""; render(); } wasOpen = on; }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   render();
   return { render, reveal };
 })();
