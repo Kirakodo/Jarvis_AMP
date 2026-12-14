@@ -47,7 +47,9 @@ $null = New-Item -ItemType Directory -Force -Path $cfgDir, $hudDir, $launchDir
 
 $script:step = 0
 $total = 7
-function Write-Log($msg) { "$(Get-Date -Format s)  [install] $msg" | Out-File -FilePath $logFile -Append -Encoding utf8 }
+# Protokoll immer UTF-8 ohne BOM (Out-File -Encoding utf8 schreibt in 5.1 ein BOM, in 7 nicht)
+$Utf8NoBom = New-Object Text.UTF8Encoding $false
+function Write-Log($msg) { [IO.File]::AppendAllText($logFile, "$(Get-Date -Format s)  [install] $msg`r`n", $Utf8NoBom) }
 function Step($msg) { $script:step++; Write-Host ''; Write-Host "[$($script:step)/$total] $msg" -ForegroundColor Cyan; Write-Log $msg }
 function Info($msg) { Write-Host "      $msg" }
 function Fail($msg, [int]$code = 1, [string]$fix = '') {
@@ -74,14 +76,25 @@ function Run-Logged($exe, [string[]]$argv) {
     $script:lastOut = ''
     $global:LASTEXITCODE = 0
     try {
+        # 2>&1 macht in 5.1 aus jeder stderr-Zeile einen ErrorRecord: deshalb EAP Continue und "$_" (nur der Text)
         $lines = @(& $exe @argv 2>&1 | ForEach-Object { "$_" })
         $script:lastOut = $lines -join "`n"
-        $lines | Out-File $logFile -Append -Encoding utf8
+        if ($lines.Count) { [IO.File]::AppendAllText($logFile, (($lines -join "`r`n") + "`r`n"), $Utf8NoBom) }
     } catch { $script:lastOut = $_.Exception.Message; Write-Log "${exe}: $($_.Exception.Message)" }
     $code = $LASTEXITCODE
     $ErrorActionPreference = $eap
     return $code
 }
+# Externe Programme nur mit festem Pfad, nie ueber den PATH-Namen (Git for Windows bringt z. B. ein GNU-tar mit,
+# das "C:\..." als Netzwerkadresse deutet)
+$SysTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+$SysPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+function Expand-JarvisZip([string]$zip, [string]$dest) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $null = New-Item -ItemType Directory -Force -Path $dest
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dest)
+}
+
 # Python nur isoliert (-I: kein anderes Python, keine PYTHON*-Variablen, kein Benutzer-site) und mit UTF-8 starten
 $PyFlags = @('-I', '-X', 'utf8')
 function Pip($exe, [string[]]$pkgs) {
@@ -93,6 +106,126 @@ function Fail-Pip($what) {
     $h = Get-JarvisPipHint $script:lastOut $script:sys.LongPaths $script:sys
     Write-Log "pip ($what): $($h.Kind) | $($h.Reason)"
     Fail "$what - $($h.Reason)" 1 $h.Fix
+}
+
+# >>> jarvis-net (gleicher Block in install-jarvis.ps1 und start-jarvis-remote.ps1, tests/installer_checks_test.ps1 prueft das)
+# Alle HTTP-Aufrufe gehen NUR ueber Get-JarvisText und Save-JarvisFile. PowerShell-5.1-Fallen, die das vermeidet:
+#  - .Content ist bei unbekannten Content-Types (z. B. application/vnd.github.sha) ein Byte[] statt Text -> wir lesen
+#    immer RawContentStream und dekodieren selbst als UTF-8 (5.1 und 7 gleich).
+#  - TLS 1.2/1.3 und der Windows-Proxy muessen in 5.1 ausdruecklich gesetzt werden.
+#  - Fehler-Objekte unterscheiden sich (WebException in 5.1, HttpResponseException in 7) -> Get-JarvisHttpError.
+function ConvertTo-JarvisText($raw) {
+    if ($null -eq $raw) { return '' }
+    if ($raw -is [string]) { return $raw }
+    $b = [byte[]]@($raw)
+    $start = if ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) { 3 } else { 0 }
+    return [Text.Encoding]::UTF8.GetString($b, $start, $b.Length - $start)
+}
+
+function Initialize-JarvisNet {
+    if ($script:jarvisNetReady) { return }
+    $p = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.ServicePointManager]::SecurityProtocol = $p -bor [Net.SecurityProtocolType]::Tls13 } catch { [Net.ServicePointManager]::SecurityProtocol = $p }
+    try {
+        $wp = [Net.WebRequest]::GetSystemWebProxy()
+        $wp.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials
+        [Net.WebRequest]::DefaultWebProxy = $wp
+    } catch { }
+    $script:jarvisNetReady = $true
+}
+
+# Statuscode, Rate-Limit und Antworttext aus einem Fehler von Invoke-WebRequest (5.1 und 7)
+function Get-JarvisHttpError($err) {
+    $e = $err.Exception
+    $resp = $null
+    try { $resp = $e.Response } catch { }
+    $status = 0; $remaining = ''
+    if ($resp) {
+        try { $status = [int]$resp.StatusCode } catch { }
+        try { $remaining = "$($resp.Headers['X-RateLimit-Remaining'])" } catch { }
+        if (-not $remaining) { try { $vals = $null; if ($resp.Headers.TryGetValues('X-RateLimit-Remaining', [ref]$vals)) { $remaining = "$(@($vals)[0])" } } catch { } }
+    }
+    $body = ''
+    try { $body = "$($err.ErrorDetails.Message)" } catch { }
+    if ($body.Length -gt 200) { $body = $body.Substring(0, 200) }
+    return [pscustomobject]@{
+        Status = $status; Network = ($status -eq 0); Body = $body; Message = $e.Message
+        RateLimited = (($status -eq 403 -or $status -eq 429) -and ("$remaining" -eq '0' -or $status -eq 429))
+    }
+}
+
+# Text holen: immer [string], bis zu $tries Versuche (Netzwerkfehler, 5xx, 429), Zeitlimit. Wirft bei Fehlschlag;
+# Details in $script:lastHttpError.
+function Get-JarvisText([string]$url, [hashtable]$headers = @{}, [int]$timeoutSec = 30, [int]$tries = 3) {
+    Initialize-JarvisNet
+    $h = @{ 'User-Agent' = 'jarvis-setup' }
+    foreach ($k in $headers.Keys) { $h[$k] = $headers[$k] }
+    $script:lastHttpError = $null
+    for ($i = 1; $i -le $tries; $i++) {
+        try {
+            $r = Invoke-WebRequest -Uri $url -Headers $h -UseBasicParsing -TimeoutSec $timeoutSec -ErrorAction Stop
+            return (ConvertTo-JarvisText $r.RawContentStream.ToArray())
+        } catch {
+            $script:lastHttpError = Get-JarvisHttpError $_
+            $s = $script:lastHttpError.Status
+            if ($i -eq $tries -or $script:lastHttpError.RateLimited -or ($s -ge 400 -and $s -lt 500 -and $s -ne 408 -and $s -ne 429)) { throw }
+            Start-Sleep -Seconds (2 * $i)
+        }
+    }
+}
+
+# Datei laden: nach "$path.part", Groesse > 0 pruefen, dann umbenennen. Wirft bei Fehlschlag.
+function Save-JarvisFile([string]$url, [string]$path, [int]$timeoutSec = 1800, [int]$tries = 3) {
+    Initialize-JarvisNet
+    $part = "$path.part"
+    $script:lastHttpError = $null
+    for ($i = 1; $i -le $tries; $i++) {
+        try {
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            Invoke-WebRequest -Uri $url -OutFile $part -Headers @{ 'User-Agent' = 'jarvis-setup' } -UseBasicParsing -TimeoutSec $timeoutSec -ErrorAction Stop
+            if (-not (Test-Path -LiteralPath $part) -or (Get-Item -LiteralPath $part).Length -le 0) { throw "Download leer: $url" }
+            Move-Item -LiteralPath $part $path -Force
+            return
+        } catch {
+            if ($_.Exception.Response) { $script:lastHttpError = Get-JarvisHttpError $_ }
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            $s = if ($script:lastHttpError) { $script:lastHttpError.Status } else { 0 }
+            if ($i -eq $tries -or ($s -ge 400 -and $s -lt 500 -and $s -ne 408 -and $s -ne 429)) { throw }
+            Start-Sleep -Seconds (3 * $i)
+        }
+    }
+}
+# <<< jarvis-net
+
+# Commit-SHA aus der GitHub-API-Antwort (Liste der Commits, per_page=1). Bewusst ohne ConvertFrom-Json:
+# 5.1 begrenzt ConvertFrom-Json auf 2 MB, und der erste "sha" ist immer der des Commits.
+function ConvertFrom-JarvisShaJson([string]$t) {
+    if ("$t" -match '"sha"\s*:\s*"([0-9a-f]{40})"') { return $Matches[1] }
+    return ''
+}
+# Ersatz bei Rate-Limit: https://github.com/<Repo>/commits/<Branch>.atom (erster Eintrag = neuester Commit)
+function ConvertFrom-JarvisAtomSha([string]$t) {
+    if ("$t" -match 'Commit/([0-9a-f]{40})') { return $Matches[1] }
+    return ''
+}
+# Verstaendliche Meldung, wenn der aktuelle Stand nicht ermittelt werden kann ($api/$atom: Get-JarvisHttpError oder $null)
+function Get-JarvisShaFailure($api, $atom, [string]$apiText = '') {
+    if ($api -and $api.Network -and (-not $atom -or $atom.Network)) {
+        return New-JarvisVerdict $false 'offline' "GitHub nicht erreichbar ($($api.Message))." 'Internetverbindung (und Proxy) pruefen, dann Setup erneut starten.'
+    }
+    if ($api -and $api.RateLimited) {
+        return New-JarvisVerdict $false 'ratelimit' 'GitHub-Abfragelimit fuer diese Internetadresse erreicht.' 'In etwa einer Stunde Setup erneut starten.'
+    }
+    $st = 200; $body = "$apiText"
+    if ($api) { $st = $api.Status; $body = "$($api.Body)" }
+    if ($body.Length -gt 200) { $body = $body.Substring(0, 200) }
+    return New-JarvisVerdict $false 'unreadable' "Antwort von GitHub nicht lesbar (Status $st): $body" 'Setup spaeter erneut starten (Details im Protokoll).'
+}
+# Welche benoetigten Dateien fehlen im entpackten Stand?
+function Get-JarvisMissing([string]$root, [string[]]$required) {
+    $miss = @()
+    foreach ($r in $required) { if (-not $root -or -not (Test-Path -LiteralPath (Join-Path $root $r))) { $miss += $r } }
+    return $miss
 }
 
 # ---------------------------------------------------------------- Pruefungen (ohne Windows testbar)
@@ -363,20 +496,10 @@ function Get-SystemInfo {
     return [pscustomobject]$s
 }
 
-# TLS 1.2 (und 1.3, falls vorhanden) fuer nuget.org, github.com, huggingface.co - alte Windows-10-Staende koennen es sonst nicht
-function Enable-Tls {
-    $p = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    try { [Net.ServicePointManager]::SecurityProtocol = $p -bor [Net.SecurityProtocolType]::Tls13 }
-    catch { [Net.ServicePointManager]::SecurityProtocol = $p }
-    return "$([Net.ServicePointManager]::SecurityProtocol)"
-}
-
-# Systemproxy (Windows-Einstellungen) fuer Downloads und pip uebernehmen
+# Systemproxy (Windows-Einstellungen) fuer pip (--proxy); Downloads nutzen ihn ueber Initialize-JarvisNet
 function Get-SystemProxy {
     try {
         $wp = [Net.WebRequest]::GetSystemWebProxy()
-        $wp.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials
-        [Net.WebRequest]::DefaultWebProxy = $wp
         $u = [Uri]'https://pypi.org/'
         $pu = $wp.GetProxy($u)
         if ($pu -and $pu.AbsoluteUri -ne $u.AbsoluteUri) { return $pu.AbsoluteUri.TrimEnd('/') }
@@ -421,7 +544,8 @@ Write-Log "Start (Branch $Branch, Quelle $(if ($Source) { $Source } else { 'GitH
 
 # ---------------------------------------------------------------- 0) System-Vorpruefung (vor jedem Download)
 $script:sys = Get-SystemInfo
-$tls = Enable-Tls
+Initialize-JarvisNet
+$tls = "$([Net.ServicePointManager]::SecurityProtocol)"
 $script:proxy = Get-SystemProxy
 # pip und alles, was es startet: UTF-8 (Benutzerpfade mit Umlauten)
 $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
@@ -556,10 +680,12 @@ if (-not $pv -or -not $pv.Ok) {
     # stoert kein anderes Python auf dem PC. Immer x64 (laeuft auf Windows 11 ARM per Emulation).
     $zip = Join-Path $env:TEMP "python-$PyVersion.zip"   # PS 5.1: Expand-Archive braucht die Endung .zip
     Info "Lade Python $PyVersion (ca. 15 MB) ..."
-    try { Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/python/$PyVersion/python.$PyVersion.nupkg" -OutFile $zip -UseBasicParsing }
+    try { Save-JarvisFile "https://api.nuget.org/v3-flatcontainer/python/$PyVersion/python.$PyVersion.nupkg" $zip }
     catch { Fail "Python-Download fehlgeschlagen: $($_.Exception.Message)" 1 'Internetverbindung (und Proxy) pruefen, dann Setup erneut starten.' }
     $unz = Join-Path $env:TEMP ("python-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    try { Expand-Archive -LiteralPath $zip -DestinationPath $unz -Force } catch { Fail "Python-Archiv kaputt: $($_.Exception.Message)" 1 'Setup erneut starten.' }
+    # ZipFile statt Expand-Archive (das will in 5.1 die Endung .zip und ist langsam)
+    try { Expand-JarvisZip $zip $unz } catch { Fail "Python-Archiv kaputt: $($_.Exception.Message)" 1 'Setup erneut starten.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $unz 'tools\python.exe'))) { Fail 'Python-Archiv unvollstaendig (tools\python.exe fehlt).' 1 'Setup erneut starten.' }
     Remove-Item -LiteralPath $pyHome -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $pyHome) { Fail "Alter Python-Ordner ist gesperrt: $pyHome" 1 'Jarvis beenden (oder PC neu starten), dann Setup erneut starten.' }
     Move-Item -LiteralPath (Join-Path $unz 'tools') $pyHome
@@ -604,23 +730,67 @@ Step 'Jarvis-Dateien (HUD, Starter)'
 $tmp = Join-Path $env:TEMP ("jarvis-setup-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $null = New-Item -ItemType Directory -Force -Path $tmp
 $sha = ''
+# Diese Dateien muessen im Stand sein (sonst Abbruch statt halber Installation)
+$required = @('server\hud\hud_server.py', 'server\hud\index.html', 'server\hud\assets\update_guard.py', 'server\tts\tts_server.py',
+    'client\start-jarvis-remote.ps1', 'client\install-shortcuts.ps1', 'client\install-jarvis.ps1', 'client\uninstall-jarvis.ps1',
+    'client\jarvis.ico', 'client\jarvis-launcher.cs')
 if ($Source) {
     $root = (Resolve-Path $Source).Path
-    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $sha = "$(& git -C $root rev-parse HEAD 2>$null)".Trim() } catch { $sha = '' }
-    $ErrorActionPreference = $eap
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git) {
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $sha = "$(& $git.Source -C $root rev-parse HEAD 2>$null)".Trim() } catch { $sha = '' }
+        $ErrorActionPreference = $eap
+    }
     if ($sha -notmatch '^[0-9a-f]{40}$') { $sha = '' }
 } else {
+    # 1) API: kleine Liste statt /commits/<Branch> (die enthaelt alle Diffs, mehrere MB). Kein Sonder-Content-Type
+    #    wie application/vnd.github.sha: den liefert PowerShell 5.1 als Byte[] (der Abbruch in Setup 1.1.51).
+    $apiErr = $null; $atomErr = $null; $apiText = ''
     try {
-        $sha = (Invoke-WebRequest "https://api.github.com/repos/$Repo/commits/$Branch" -UseBasicParsing `
-            -Headers @{ Accept = 'application/vnd.github.sha'; 'User-Agent' = 'jarvis-setup' }).Content.Trim()
-    } catch { Fail "GitHub nicht erreichbar: $($_.Exception.Message)" }
-    if ($sha -notmatch '^[0-9a-f]{40}$') { Fail 'Aktueller Stand auf GitHub nicht lesbar.' }
-    $tgz = Join-Path $tmp 'jarvis.tgz'
-    try { Invoke-WebRequest "https://codeload.github.com/$Repo/tar.gz/$sha" -OutFile $tgz -UseBasicParsing } catch { Fail "Download fehlgeschlagen: $($_.Exception.Message)" }
-    if ((Run-Logged 'tar.exe' @('-xzf', $tgz, '-C', $tmp)) -ne 0) { Fail 'Archiv liess sich nicht entpacken.' }
-    $root = (Get-ChildItem $tmp -Directory | Select-Object -First 1).FullName
+        $apiText = Get-JarvisText "https://api.github.com/repos/$Repo/commits?sha=$Branch&per_page=1" @{ Accept = 'application/vnd.github+json' }
+        $sha = ConvertFrom-JarvisShaJson $apiText
+        if (-not $sha) { Write-Log "Antwort von GitHub nicht lesbar (200): $($apiText.Substring(0, [Math]::Min(200, $apiText.Length)))" }
+    } catch {
+        $apiErr = $script:lastHttpError
+        if (-not $apiErr) { $apiErr = [pscustomobject]@{ Status = 0; Network = $true; Body = ''; Message = $_.Exception.Message; RateLimited = $false } }
+        Write-Log "GitHub-API: Status $($apiErr.Status) | Rate-Limit: $($apiErr.RateLimited) | $($apiErr.Message) | $($apiErr.Body)"
+    }
+    # 2) Ersatz (z. B. bei Rate-Limit): Atom-Feed der Commits
+    if (-not $sha) {
+        try {
+            $sha = ConvertFrom-JarvisAtomSha (Get-JarvisText "https://github.com/$Repo/commits/$Branch.atom")
+            if ($sha) { Write-Log "Stand aus dem Atom-Feed: $sha" } else { Write-Log 'Atom-Feed ohne Commit' }
+        } catch {
+            $atomErr = $script:lastHttpError
+            if (-not $atomErr) { $atomErr = [pscustomobject]@{ Status = 0; Network = $true; Body = ''; Message = $_.Exception.Message; RateLimited = $false } }
+            Write-Log "Atom-Feed: Status $($atomErr.Status) | $($atomErr.Message)"
+        }
+    }
+    if ($sha -notmatch '^[0-9a-f]{40}$') { $f = Get-JarvisShaFailure $apiErr $atomErr $apiText; Fail $f.Reason 1 $f.Fix }
+    # Archiv: Windows-eigenes tar.exe mit festem Pfad; fehlt es oder ist das Ergebnis unvollstaendig: .zip mit ZipFile
+    $root = $null
+    if (Test-Path -LiteralPath $SysTar) {
+        $tgz = Join-Path $tmp 'jarvis.tgz'
+        try { Save-JarvisFile "https://codeload.github.com/$Repo/tar.gz/$sha" $tgz } catch { Fail "Download von GitHub fehlgeschlagen: $($_.Exception.Message)" 1 'Internetverbindung pruefen, dann Setup erneut starten.' }
+        $x = Join-Path $tmp 'tar'
+        $null = New-Item -ItemType Directory -Force -Path $x
+        $code = Run-Logged $SysTar @('-xzf', $tgz, '-C', $x)
+        $root = (Get-ChildItem -LiteralPath $x -Directory -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+        if ($code -ne 0 -or @(Get-JarvisMissing $root $required).Count) { Write-Log "tar.exe: Exitcode $code oder Dateien fehlen - nehme .zip"; $root = $null }
+        else { Write-Log "Entpackt mit $SysTar" }
+    } else { Write-Log "$SysTar fehlt - nehme .zip" }
+    if (-not $root) {
+        $zipA = Join-Path $tmp 'jarvis.zip'
+        try { Save-JarvisFile "https://codeload.github.com/$Repo/zip/$sha" $zipA } catch { Fail "Download von GitHub fehlgeschlagen: $($_.Exception.Message)" 1 'Internetverbindung pruefen, dann Setup erneut starten.' }
+        $x = Join-Path $tmp 'zip'
+        try { Expand-JarvisZip $zipA $x } catch { Fail "Archiv liess sich nicht entpacken: $($_.Exception.Message)" 1 'Setup erneut starten.' }
+        $root = (Get-ChildItem -LiteralPath $x -Directory -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+        Write-Log 'Entpackt mit ZipFile'
+    }
 }
+$missing = @(Get-JarvisMissing $root $required)
+if ($missing.Count) { Fail "Jarvis-Stand unvollstaendig, es fehlt: $($missing -join ', ')" 1 'Setup erneut starten.' }
 $map = [ordered]@{
     'server\hud\hud_server.py'          = (Join-Path $hudDir 'hud_server.py')
     'server\hud\index.html'             = (Join-Path $hudDir 'index.html')
@@ -661,7 +831,7 @@ else {
         $dest = Join-Path $ttsDir "voices\$v$ext"
         if (-not (Test-Path $dest) -or (Get-Item $dest).Length -lt 1000) {
             if ($ext -eq '.onnx') { Info 'Lade Stimme Thorsten (ca. 110 MB) ...' }
-            try { Invoke-WebRequest "$base$ext`?download=true" -OutFile "$dest.part" -UseBasicParsing; Move-Item "$dest.part" $dest -Force }
+            try { Save-JarvisFile "$base$ext`?download=true" $dest }
             catch { $voiceOk = $false; Write-Log "Stimme nicht geladen: $($_.Exception.Message)" }
         }
     }
@@ -675,12 +845,12 @@ if ($Url) {
     if ($Fingerprint) { $cfg.fingerprint = $Fingerprint }
     # Neuer Server/Fingerabdruck: altes gepinntes Zertifikat weg (holt der Starter neu)
     if (-not $old -or $old.url -ne $Url -or $old.fingerprint -ne $Fingerprint) { Remove-Item (Join-Path $cfgDir 'jarvis-server.pem') -ErrorAction SilentlyContinue }
-    [IO.File]::WriteAllText($remoteFile, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($remoteFile, ($cfg | ConvertTo-Json -Depth 5), $Utf8NoBom)
 }
 $sc = Join-Path $launchDir 'install-shortcuts.ps1'
 $scArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sc, '-StartMenu')
 if ($Autostart) { $scArgs += '-Autostart' }
-& powershell.exe @scArgs | ForEach-Object { Info $_ }
+& $SysPowerShell @scArgs | ForEach-Object { Info $_ }
 if (-not (Test-Path (Join-Path $launchDir 'jarvis.exe'))) { Write-Log 'jarvis.exe nicht gebaut - Verknuepfung nutzt conhost --headless' }
 
 # ---------------------------------------------------------------- 7) Start
@@ -699,8 +869,7 @@ if (-not $NoStart) {
     if (Test-Path $jexe) { Start-Process $jexe -WorkingDirectory $launchDir }
     else {
         $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
-        $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        Start-Process $conhost -ArgumentList "--headless `"$psExe`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $launchDir 'start-jarvis-remote.ps1')`""
+        Start-Process $conhost -ArgumentList "--headless `"$SysPowerShell`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $launchDir 'start-jarvis-remote.ps1')`""
     }
     Info 'Jarvis startet ...'
 }
