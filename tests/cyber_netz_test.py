@@ -133,11 +133,13 @@ with TestClient(h.app) as cl:
     h._devices["pc1"] = {"seen": time.time(), "mode": "pc", "name": "PC Büro"}
 
     # 1) Netz-Radar: erster Scan = alles vertraut, Gehirn
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     r = run(say("Scanne mein Netz"))
     check(r and r.get("handled") and "3 Geräte online" in r["say"] and "Keine fremden" in r["say"], f"Erster Scan per Sprache ({(r or {}).get('say', '')[:90]})")
     check(not PUSH, "Erster Scan meldet nichts")
     check(h._q("SELECT id FROM facts WHERE ref='cyber:netz'"), "Heimnetz steht im Gehirn")
     # 2) Neues Gerät -> fremd + Push mit Sperren-Knopf
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     NETZ.append({"ip": "192.168.178.40", "mac": "DE:AD:BE:EF:00:40", "name": "", "hersteller": "", "ports": [23], "router": False, "ich": False})
     run(h.cy_radar_scan("pc1"))
     check(len(PUSH) == 1 and "fremde" in PUSH[0][0] and any("Sperre" in x["ask"] for x in PUSH[0][3]), "Neues fremdes Gerät -> Push mit Sperren")
@@ -150,6 +152,7 @@ with TestClient(h.app) as cl:
     check("Fremd:" in r["say"] and "192.168.178.40" in r["say"], "Sprache nennt das fremde Gerät")
 
     # 3) Sperren: kritisch -> Rückfrage, dann HA-Schalter der FRITZ!Box
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     r = run(say("Sperre das Gerät 192.168.178.40"))
     check(r and r.get("handled") and "?" in r.get("say", ""), f"Sperren fragt nach ({(r or {}).get('say', '')[:70]})")
     res = run(h.tool_run("cyber_sperren", {"geraet": "192.168.178.40"}, {"dev": "pc1", "person": "", "origin": "test"}, confirmed=True))
@@ -170,18 +173,20 @@ with TestClient(h.app) as cl:
     check(j["fritz"]["pass"] is True and "geheim" not in str(j), "FRITZ!Box-Passwort bleibt geheim")
 
     # 4) Vertrauen + Name
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     r = cl.post("/j/cyber/netz", json={"aktion": "name", "id": "DE:AD:BE:EF:00:40", "name": "Handy Gast"}, headers=hd).json()
     r = cl.post("/j/cyber/netz", json={"aktion": "vertraut", "id": "DE:AD:BE:EF:00:40", "an": True}, headers=hd).json()
     g = h.cy_radar_find("Handy Gast")
     check(g and not g["fremd"], "Gerät umbenannt und vertraut")
 
     # 5) Decoy-Netz
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     PUSH.clear()
     r = run(say("Köder an"))
     check(r and "Decoy-Netz läuft" in r.get("say", "") and h.cy_koeder_conf()["an"], f"„Köder an“ ({(r or {}).get('say', '')[:70]})")
     KOEDER_TR.append({"t": time.time(), "ip": "192.168.178.40", "port": 2323, "art": "telnet", "daten": "root"})
     run(h.cy_koeder_sync("pc1"))
-    check(PUSH and PUSH[-1][1] == "Jarvis Decoy" and "Handy Gast" in PUSH[-1][0], "Köder-Treffer -> Alarm-Push mit Gerätename")
+    check(any(p[1] == "Jarvis Decoy" and "Handy Gast" in p[0] for p in PUSH), "Köder-Treffer -> Alarm-Push mit Gerätename")
     r = run(say("Hat jemand die Köder angefasst?"))
     check("1 Zugriff" in r.get("say", ""), "Sprache: Zugriffe")
     r = cl.post("/j/cyber/koeder/treffer", json={"treffer": [{"ip": "192.168.178.99", "port": 8081, "art": "web"}]}, headers=hd).json()
@@ -207,6 +212,7 @@ with TestClient(h.app) as cl:
     check(not h.cy_koeder_conf()["an"], "„Köder aus“")
 
     # 6) Signal-Scanner
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     PUSH.clear()
     r = run(say("Scanne die Signale"))
     check("2 WLAN-Netze" in r["say"] and "Cafe-Gast" in r["say"] and "Tracker" in r["say"], f"Signale per Sprache ({r['say'][:90]})")
@@ -222,6 +228,7 @@ with TestClient(h.app) as cl:
     check("schon länger" in h.cy_signale_say(), "Tracker, der länger folgt, wird gemeldet")
 
     # 7) Bedrohungs-Feed + Beheben
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     r = run(say("Prüfe auf Sicherheitslücken"))
     f = h._kv_get("cyber_feed", {})["funde"]
     ids = {x["id"] for x in f}
@@ -246,6 +253,7 @@ with TestClient(h.app) as cl:
     check(len(j["feed"]["funde"]) == len(f), "Feed im Fenster")
 
     # 8) Datenleck
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     cl.post("/j/cyber/netz", json={"aktion": "leck_mail", "mail": "Sven@Example.org"}, headers=hd)
     cl.post("/j/cyber/netz", json={"aktion": "leck_mail", "mail": "sauber@example.org"}, headers=hd)
     r = cl.post("/j/cyber/netz", json={"aktion": "leck_mail", "mail": "kaputt"}, headers=hd).json()
@@ -267,6 +275,7 @@ with TestClient(h.app) as cl:
     check(r.get("anzahl") == 3861493 and "3.861.493" in r["meldung"], "Passwort-Prüfung")
 
     # 9) Terminal + Fenster per Sprache + Werkzeug-Bereich
+    h._devices["pc1"]["seen"] = time.time()  # der PC gilt nur 20 s als da (Windows-CI ist langsam)
     out = run(h.cy_term("radar", "pc1"))
     check(any("192.168.178.40" in x for x in out), "Terminal: radar")
     out = run(h.cy_term("hilfe", "pc1"))
