@@ -380,7 +380,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .upd-box b { color: var(--accent); font-family: var(--mono); font-weight: 500; }
   .upd-box .warn { color: var(--warn); }
   .ai-order .ao { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; }
-  .ai-order .ao b { flex: 1; font-weight: 500; } .ai-order .ao.off b { opacity: .5; } .ai-order .ao .pos { font-family: var(--mono); opacity: .7; width: 1.6em; }
+  .ai-order .ao b { flex: 1; font-weight: 500; min-width: 0; } .ai-order .ao.off b { opacity: .5; } .ai-order .ao .pos { font-family: var(--mono); opacity: .7; width: 1.6em; }
+  .ai-order .ao b small { display: block; font-weight: 400; opacity: .6; font-size: .8em; overflow-wrap: anywhere; }
+  .ai-order .ao.aus { border-style: dashed; } .ai-order .ao.aus b { opacity: .4; text-decoration: line-through; }
+  .ai-order .ao .ao-sw { font-size: .75em; min-width: 3.2em; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; cursor: pointer; }
+  .ai-order .ao .ao-sw.on { border-color: var(--accent, #4fd1ff); }
   /* ---------- Handy-Modus ---------- */
   .m-mic { display: none; }
   body.mobile header { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 6px; }
@@ -2462,7 +2466,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
     <h3>KI-Reihenfolge</h3>
     <div id="ai-order-list" class="ai-order"></div>
-    <p class="hint">Jarvis fragt die KIs in dieser Reihenfolge. Antwortet eine nicht, kommt die nächste. Grau = noch nicht eingerichtet (Schlüssel unter Verbindungen). Per Sprache: „Stell die KI-Reihenfolge auf Claude, lokal, Gemini“.</p>
+    <p class="hint">Alle KIs, auch jedes lokale Modell auf dem Server (z. B. Nemotron). Jarvis fragt sie in dieser Reihenfolge. Antwortet eine nicht, kommt die nächste. „An/Aus“ schaltet eine KI ganz ab. Grau = noch nicht eingerichtet (Schlüssel unter Verbindungen, lokale Modelle unter KI-Modell). Per Sprache: „Stell die KI-Reihenfolge auf Nemotron, Claude, Gemini“ oder „Schalte Gemini aus“.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="modell">
@@ -7833,25 +7837,37 @@ new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"
 
 /* ================= Updates ================= */
 let updInfo = null;
-/* KI-Reihenfolge (Alle Geräte): Claude, Gemini, …, lokales Modell nach oben/unten schieben */
+/* KI-Reihenfolge (Alle Geräte): alle KIs (Claude, Gemini, …, jedes lokale Modell wie Nemotron) verschieben, an/aus */
 const AIORD = (() => {
   let d = null;
-  const NAMES = { anthropic: "Claude", gemini: "Gemini", openai: "ChatGPT", openrouter: "OpenRouter", custom: "Eigene KI", lokal: "Lokales Modell (Server)" };
+  const list = () => d.ai_list || String(d.ai_order || "").split(",").filter(Boolean).map(id => ({ id, name: id, bereit: true }));
+  const off = () => String(d.ai_off || "").split(",").filter(Boolean);
   async function load() {
     const box = $("#ai-order-list"); if (!box) return;
     try { d = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { box.textContent = "Nur mit Verbindung zum Server."; return; }
-    const order = String(d.ai_order || "").split(",").filter(Boolean);
-    box.innerHTML = order.map((p, i) => { const on = p === "lokal" || !!(d.set || {})["ai_" + p + "_key"];
-      return `<div class="ao ${on ? "" : "off"}" data-ao="${p}"><span class="pos">${i + 1}.</span><b>${escapeHtml(NAMES[p] || p)}</b>` +
-        `<button class="x-btn" data-ao-dir="-1" title="Nach oben"><svg class="i"><use href="#i-up"/></svg></button><button class="x-btn" data-ao-dir="1" title="Nach unten"><svg class="i"><use href="#i-down"/></svg></button></div>`; }).join("");
+    const L = list(), n = L.length;
+    box.innerHTML = L.map((x, i) => `<div class="ao ${x.bereit ? "" : "off"} ${x.aus ? "aus" : ""}" data-ao="${escapeHtml(x.id)}"><span class="pos">${i + 1}.</span>` +
+      `<b>${escapeHtml(x.name)}${x.info ? `<small>${escapeHtml(x.info)}</small>` : ""}</b>` +
+      `<button class="ao-sw ${x.aus ? "" : "on"}" data-ao-sw title="${x.aus ? "Einschalten" : "Ausschalten (wird übersprungen)"}">${x.aus ? "Aus" : "An"}</button>` +
+      `<button class="x-btn" data-ao-dir="-1" title="Nach oben" ${i ? "" : "disabled"}><svg class="i"><use href="#i-up"/></svg></button>` +
+      `<button class="x-btn" data-ao-dir="1" title="Nach unten" ${i < n - 1 ? "" : "disabled"}><svg class="i"><use href="#i-down"/></svg></button></div>`).join("");
+  }
+  async function save(body, msg) {
+    try { const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0; toast(msg); }
+    catch { toast("Konnte nicht speichern"); }
+    load(); if (typeof CONN !== "undefined" && !$("#conn-dlg").hidden) CONN.load();
   }
   document.addEventListener("click", async e => {
-    const b = e.target.closest("[data-ao-dir]"); if (!b || !d) return;
-    const order = String(d.ai_order).split(","), p = b.closest("[data-ao]").dataset.ao, i = order.indexOf(p), j = i + +b.dataset.aoDir;
+    const sw = e.target.closest("[data-ao-sw]"), b = e.target.closest("[data-ao-dir]"); if ((!b && !sw) || !d || !e.target.closest("#ai-order-list")) return;
+    const p = (b || sw).closest("[data-ao]").dataset.ao, nm = (list().find(x => x.id === p) || {}).name || p;
+    if (sw) {
+      const o = off(), was = o.includes(p);
+      return save({ ai_off: (was ? o.filter(x => x !== p) : [...o, p]).join(",") }, nm + (was ? " ist wieder an" : " ist aus"));
+    }
+    const order = list().map(x => x.id), i = order.indexOf(p), j = i + +b.dataset.aoDir;
     if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]];
-    try { const r = await jpost("/j/secrets", { ai_order: order.join(",") }, "PUT"); if (!r.ok) throw 0; toast("KI-Reihenfolge: " + order.map(x => NAMES[x] || x).slice(0, 3).join(", ") + " …"); }
-    catch { toast("Konnte nicht speichern"); }
-    load();
+    const names = Object.fromEntries(list().map(x => [x.id, x.name]));
+    save({ ai_order: order.join(",") }, "KI-Reihenfolge: " + order.slice(0, 3).map(x => names[x] || x).join(", ") + " …");
   });
   setTimeout(load, 2600);
   return { load };
@@ -8720,9 +8736,10 @@ const CONN = {
     try { this.data = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { toast("Server nicht erreichbar"); return; }
     const d = this.data, order = d.ai_order.split(",");
     $("#prov-list").innerHTML = order.map((p, i) => {
-      if (p === "lokal") return `<div class="prov" data-prov="lokal"><div class="prov-head"><span class="pos">${i + 1}.</span><b><span class="set-dot on"></span>Lokales Modell (Server)</b>
+      if (p === "lokal" || p.startsWith("ollama:")) { const x = (d.ai_list || []).find(y => y.id === p) || { name: "Lokales Modell (Server)", bereit: true };
+        return `<div class="prov" data-prov="${escapeHtml(p)}"><div class="prov-head"><span class="pos">${i + 1}.</span><b><span class="set-dot ${x.bereit && !x.aus ? "on" : ""}"></span>${escapeHtml(x.name)}${x.aus ? " (aus)" : ""}</b>
         <button class="x-btn" data-act="prov-move" data-dir="-1" title="Nach oben"><svg class="i"><use href="#i-up"/></svg></button><button class="x-btn" data-act="prov-move" data-dir="1" title="Nach unten"><svg class="i"><use href="#i-down"/></svg></button></div>
-        <p class="hint">Läuft auf dem Server, kein Schlüssel nötig. Einstellungen → Alle Geräte → KI-Modell.</p></div>`;
+        <p class="hint">${escapeHtml(x.info || "")} Läuft auf dem Server, kein Schlüssel nötig. Einstellungen → Alle Geräte → KI-Modell / KI-Reihenfolge.</p></div>`; }
       const pr = d.presets[p]; if (!pr) return "";
       return `<div class="prov" data-prov="${p}"><div class="prov-head"><span class="pos">${i + 1}.</span><b><span class="set-dot ${d.set["ai_" + p + "_key"] ? "on" : ""}"></span>${pr.name}</b>
         <button class="x-btn" data-act="prov-move" data-dir="-1" title="Nach oben"><svg class="i"><use href="#i-up"/></svg></button><button class="x-btn" data-act="prov-move" data-dir="1" title="Nach unten"><svg class="i"><use href="#i-down"/></svg></button></div>
