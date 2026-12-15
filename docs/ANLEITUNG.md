@@ -493,6 +493,14 @@ bis du es wieder einschaltest. Eingerichtet vom Einrichtungs-Skript (systemd-Tim
   (aus dem Android-Absturzprotokoll) und legt einen Bericht mit Fotos an. Bei jeder App gibt es unter *Apps* einen Knopf „Test“.
 - *Geräte*: bis zu 5 Handys anlegen, ein-/ausschalten, umbenennen, zurücksetzen. **Android-Version** (8.1, 9, 10 bis 16; ab 12 auch „nur 64-Bit“, schlanker) und **Bildschirm** (Handy, Handy HD, Handy lang, Tablet, Tablet quer oder eigene Größe)
   umstellen. Jede Version hat eigene Apps und Daten, beim Zurückwechseln ist alles wieder da. Umstellen dauert 1 bis 5 Minuten.
+  **Google Play Store** je Handy als Option (Standard aus, Android 12 bis 15): Haken „Google Play Store“ und *Umstellen*, oder beim Anlegen „mit Google Play“.
+  Jarvis baut dafür einmal je Version ein Abbild mit [MindTheGapps](https://github.com/s1204IT/MindTheGappsBuilder) (ca. 200 MB, erster Start 3 bis 8 Minuten).
+  Daten mit und ohne Google Play sind getrennt. Danach einmal einrichten:
+  1. Android-ID kopieren (steht im Fenster unter *Geräte*, oder „Welche Android-ID hat das Android-Handy?“).
+  2. [google.com/android/uncertified](https://www.google.com/android/uncertified/) öffnen, mit dem Google-Konto anmelden, ID einfügen, *Registrieren*.
+  3. 5 bis 10 Minuten warten, dann im Handy den Play Store öffnen und anmelden.
+  Das Handy ist nicht von Google zertifiziert: Manche Apps (Banking, Netflix, Spiele mit Schutz) starten trotzdem nicht.
+  Braucht das Einrichtungs-Skript ab dieser Version (Reiter *Server*, einmal neu als root ausführen).
 - *Apps*: aus F-Droid installieren (Name oder Paket), **Aurora Store** (Play-Store-Apps ohne Google-Konto), eigene APK hochladen. Öffnen, fragen, umbenennen, entfernen.
 - *Mitteilungen*: Benachrichtigungen aller Apps.
 - *Server*: Einrichtungs-Assistent mit Schritten (prüft selbst nach), Verbindung, ADB-Adressen (Standard `jarvis-android:5555, 127.0.0.1:5555, 172.17.0.1:5555`).
@@ -509,11 +517,13 @@ bis du es wieder einschaltest. Eingerichtet vom Einrichtungs-Skript (systemd-Tim
 - „Erstelle ein neues Android-Handy mit Android 14“, „Welche Android-Handys gibt es?“, „Wechsle zu Handy 2“
 - „Öffne DHL auf Handy 2“, „Starte einen Zufallstest mit DHL auf Handy 3“, „Schalte Handy 3 aus“
 - „Setze Handy 2 endgültig zurück“, „Lösche Android-Handy 3 endgültig“
+- „Schalte Google Play auf Handy 2 ein“, „Mach den Play Store auf dem Android-Handy aus“, „Welche Android-ID hat Handy 2?“,
+  „Erstelle ein neues Android-Handy mit Google Play“
 
 Jarvis öffnet die App, liest den Text der Oberfläche und macht ein Bildschirmfoto, die KI (Bild-Modell oder externe KI) beantwortet die Frage.
 Im Gespräch kann Jarvis das Handy auch selbst bedienen (Werkzeuge „android_…“, Gruppe Android-Handy unter Werkzeuge → Freigaben).
 
-**Grenzen:** Kein Google Play (dafür Aurora Store). Auf einem x86-Server laufen Apps nicht, die nur für ARM-Handys gebaut sind.
+**Grenzen:** Google Play nur als Option ab Android 12 und nur mit Registrierung (sonst Aurora Store). Auf einem x86-Server laufen Apps nicht, die nur für ARM-Handys gebaut sind.
 Apps mit strenger Sicherheitsprüfung (manche Banking-Apps) verweigern evtl. den Start in einer Simulation. Text-Eingabe kennt keine Umlaute (ä → ae).
 
 ## Windows-PCs (Simulation auf dem Server)

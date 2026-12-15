@@ -78,6 +78,11 @@ jobs:
         run: python tests/nemotron_test.py
       - name: KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)
         run: python tests/ki_reihenfolge_test.py
+      - name: "Android-Handys: Google Play als Option (HUD, Sprache, Umschalter)"
+        if: runner.os == 'Linux'
+        run: |
+          python tests/android_gplay_test.py
+          bash tests/android_gplay_ctl_test.sh
       - name: Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)
         run: python tests/verlauf_test.py
       - name: Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)

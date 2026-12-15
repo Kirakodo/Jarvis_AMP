@@ -14636,6 +14636,13 @@ SHOW.load(CHAT_ONLY_START || SOLO_START);  // Widget-Start: alte Fenster nicht �
   #and-dlg .an-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   #and-dlg .an-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: rgba(34,211,238,.035); font-size: 13px; margin-bottom: 8px; }
   #and-dlg .an-card h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  #and-dlg .an-gp { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  #and-dlg .an-gpbox { margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 8px; }
+  #and-dlg .an-gpbox ol { margin: 6px 0; padding-left: 18px; }
+  #and-dlg .an-gpbox li { margin: 4px 0; }
+  #and-dlg .an-gpbox .dv-cmd { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; max-width: 100%; }
+  #and-dlg .an-gpbox code { word-break: break-all; }
+  #and-dlg .an-gpbox a { color: var(--accent); }
   #and-dlg .an-card textarea { width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 12.5px; }
   #and-dlg .an-app { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
   #and-dlg .an-app b { font-weight: 500; } #and-dlg .an-app small { color: var(--muted); font-family: var(--mono); font-size: 11px; word-break: break-all; }
@@ -14910,12 +14917,25 @@ const AND = (() => {
       + (!(st.handys || []).length ? "" : `<div class="an-card"><h4>Version und Bildschirm${nm ? " · " + E(nm) : ""}</h4>${sy.installiert ? `
           <div class="an-row"><label>Version <select id="an-ver">${(sy.versionen || []).map(v => `<option value="${v}"${v === curV ? " selected" : ""}>${"Android " + String(v).replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")}</option>`).join("")}</select></label>
             <label>Bildschirm <select id="an-scrsel">${(sy.bildschirme || []).map(x => `<option value="${x.id}"${curS && curS.id === x.id ? " selected" : ""}>${E(x.n)}</option>`).join("")}<option value="eigen"${curS ? "" : " selected"}>Eigene Größe…</option></select></label></div>
+          <div class="an-row"><label class="an-gp"><input type="checkbox" id="an-gp"${sy.gplay === "1" ? " checked" : ""}${sy.gplay_geht ? "" : " disabled"}> Google Play Store</label>
+            <span class="hint">${sy.gplay_geht ? "Nur Android 12 bis 15. Standard aus." : "Dafür das Einrichtungs-Skript (Reiter „Server“) einmal neu als root ausführen."}</span></div>
+          ${sy.gplay === "1" ? gpBox(sy) : ""}
           <div class="an-row" id="an-own"${curS ? " hidden" : ""}><label>Breite <input type="number" id="an-w" value="${E(sy.width || 720)}"></label><label>Höhe <input type="number" id="an-h" value="${E(sy.height || 1280)}"></label><label>dpi <input type="number" id="an-dpi" value="${E(sy.dpi || 320)}"></label></div>
           <div class="an-row"><button class="small-btn go" data-act="an-sys">Umstellen</button><span id="an-sys-st" class="${sy.state === "error" ? "bad" : sy.state === "running" ? "ok" : "hint"}">${E(sy.msg || "")}</span></div>
-          <div class="hint">Umstellen startet Android neu (1–3 Minuten, beim ersten Mal einer Version länger, ca. 1 GB Download). Jede Version hat eigene Apps und Daten, beim Zurückwechseln ist alles wieder da.</div>`
+          <div class="hint">Umstellen startet Android neu (1–3 Minuten, beim ersten Mal einer Version länger, ca. 1 GB Download). Jede Version hat eigene Apps und Daten, beim Zurückwechseln ist alles wieder da. Mit und ohne Google Play sind die Daten ebenfalls getrennt.</div>`
           : `<span class="hint">Geht nach der Einrichtung, dann auch per Sprache („Stell das Android-Handy auf Android 14 um“).</span>`}</div>`);
     const sel = $("#an-scrsel"); if (sel) sel.onchange = () => { $("#an-own").hidden = sel.value !== "eigen"; };
     if (sy.state === "working" || (st.handys || []).some(x => x.zustand === "working")) S.sysTimer = setTimeout(async () => { if (S.tab === "handys" && !$("#and-dlg").hidden) { await status(); renderHandys(); } }, 5000);
+  }
+  /* Google Play: Android-ID zum Registrieren bei Google (Gerät ist nicht zertifiziert) */
+  function gpBox(sy) {
+    const id = sy.gsf || "", url = sy.gplay_url || "https://www.google.com/android/uncertified/";
+    return `<div class="an-gpbox"><b>Google Play einrichten (einmalig)</b>
+      <ol class="hint"><li>Android-ID kopieren${id ? "" : " (entsteht 1–3 Minuten nach dem Start)"}:
+        <span class="dv-cmd"><code id="an-gsf">${E(id || "noch nicht da")}</code>${id ? '<button class="small-btn go" data-act="an-copy">Kopieren</button>' : '<button class="small-btn" data-act="an-gsf">Jetzt auslesen</button>'}</span></li>
+        <li><a href="${E(url)}" target="_blank" rel="noopener">Google-Seite „Nicht zertifizierte Geräte“</a> öffnen, mit deinem Google-Konto anmelden, ID einfügen, „Registrieren“.</li>
+        <li>5–10 Minuten warten, dann im Handy den Play Store öffnen und anmelden. Klappt es nicht: Handy einmal neu starten.</li></ol>
+      <div class="hint">Manche Apps (Banking, Netflix, Spiele mit Schutz) starten auf nicht zertifizierten Geräten trotzdem nicht.</div></div>`;
   }
   /* ---------- Server: Einrichtungs-Assistent, Verbindung, Adressen ---------- */
   async function renderSetup() {
@@ -14956,7 +14976,7 @@ const AND = (() => {
       if (x.n === S.h && !st.verbunden && (x.zustand === "running" || !x.zustand)) z = ["bad", "nicht erreichbar"];   // Umschalter meint „läuft“, ADB erreicht es aber nicht
       else if (!x.zustand) z = st.verbunden && x.n === S.h ? ["ok", "läuft"] : ["hint", "unbekannt"];   // ohne Statusdatei (Skript alt)
       return `<div class="an-row an-hrow" data-h="${x.n}"><b>${E(x.name)}</b>
-        <span class="${z[0]}">● ${z[1]}</span><span class="hint">${x.version ? "Android " + E(x.version) : ""} ${E(x.groesse || "")} · Port ${5554 + x.n}</span><span class="an-sp"></span>
+        <span class="${z[0]}">● ${z[1]}</span><span class="hint">${x.version ? "Android " + E(x.version) : ""}${x.google_play ? " · Google Play" : ""} ${E(x.groesse || "")} · Port ${5554 + x.n}</span><span class="an-sp"></span>
         ${x.n === S.h ? '<span class="hint">im Fenster</span>' : '<button class="small-btn" data-act="an-hpick">Anzeigen</button>'}
         ${x.zustand === "stopped" || x.zustand === "error" ? '<button class="small-btn" data-act="an-hstart">Einschalten</button>' : x.zustand === "working" ? "" : '<button class="small-btn" data-act="an-hstop">Ausschalten</button>'}
         <button class="small-btn" data-act="an-hname">Umbenennen</button><button class="small-btn warn" data-act="an-hreset">Zurücksetzen</button><button class="small-btn warn" data-act="an-hdel">Löschen</button></div>
@@ -14965,10 +14985,10 @@ const AND = (() => {
     return `<div class="an-card" id="an-new"><h4>Handys (${hs.length} von ${max})</h4>${rows || '<div class="hint" style="margin:4px 0 8px">Noch kein Handy. Lege hier das erste an (oder sag „Lege ein Android-Handy an“).</div>'}
       ${!st.multi && sy.installiert ? '<div class="hint">Für weitere Handys das Einrichtungs-Skript (Reiter „Server“) einmal neu als root ausführen.</div>' : ""}
       ${can ? `<div class="an-row"><label>Neues Handy mit <select id="an-hver">${(sy.versionen || ["13.0.0"]).map(v => `<option value="${v}"${v === "13.0.0" ? " selected" : ""}>${"Android " + String(v).replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")}</option>`).join("")}</select></label>
-        <input type="text" id="an-hnm" placeholder="Name (optional), z. B. Testhandy"><button class="small-btn go" data-act="an-hnew">＋ Anlegen</button></div>` : ""}
+        <input type="text" id="an-hnm" placeholder="Name (optional), z. B. Testhandy">${sy.gplay_geht || (!hs.length && sy.installiert) ? '<label class="an-gp"><input type="checkbox" id="an-hgp"> mit Google Play</label>' : ""}<button class="small-btn go" data-act="an-hnew">＋ Anlegen</button></div>` : ""}
       <div class="hint">Jedes Handy hat eigene Apps, Daten, Version und Bildschirm. Jedes braucht etwa 1,5–2 GB Arbeitsspeicher auf dem Server.
         ${hs.some(x => x.mit_amp) || (!hs.length && st.multi) ? "Die Handys starten und stoppen mit AMP (auch nach einem Absturz) und werden beim AMP-Update aktualisiert. Von Hand ausgeschaltete bleiben aus." : "Damit die Handys mit AMP starten, stoppen und sich aktualisieren: das Einrichtungs-Skript einmal neu ausführen."}
-        Per Sprache: „Erstelle ein neues Android-Handy mit Android 14“, „Öffne DHL auf Handy 2“, „Wechsle zu Handy 2“, „Schalte Handy 3 aus“, „Setze Handy 2 endgültig zurück“.</div></div>`;
+        Per Sprache: „Erstelle ein neues Android-Handy mit Android 14“, „Öffne DHL auf Handy 2“, „Wechsle zu Handy 2“, „Schalte Handy 3 aus“, „Setze Handy 2 endgültig zurück“, „Schalte Google Play auf Handy 2 ein“, „Welche Android-ID hat Handy 2?“.</div></div>`;
   }
   async function loadApps() {
     const box = $("#an-apps"); if (!box) return;
@@ -15046,7 +15066,9 @@ const AND = (() => {
       toast("Lade und installiere…"); const j = await post("/j/android/fdroid", { app: q }); if (res(j, `${j.app || q} installiert`)) loadApps(); return;
     }
     if (a === "an-hnew") {
-      const j = await post("/j/android/handys", { aktion: "neu", version: $("#an-hver").value, name: $("#an-hnm").value.trim() });
+      const gp = !!($("#an-hgp") || {}).checked, hv = $("#an-hver").value;
+      if (gp && !(((S.sys || {}).gplay_versionen) || ["12.0.0", "13.0.0", "14.0.0", "15.0.0"]).includes(hv)) { toast("Google Play geht nur mit Android 12 bis 15"); return; }
+      const j = await post("/j/android/handys", { aktion: "neu", version: hv, name: $("#an-hnm").value.trim(), gplay: gp });
       if (res(j, j.info)) { S.h = j.handy; await jpost("/j/android/handys", { aktion: "waehlen", handy: j.handy }); await status(); show("handys"); } return;
     }
     const hrow = b.closest(".an-hrow");
@@ -15063,13 +15085,16 @@ const AND = (() => {
         if (n === S.h) { stopLive(); S.h = 1; } res(await post("/j/android/handys", { aktion: "loeschen", handy: n }), nm + " wird gelöscht"); setTimeout(async () => { await status(); show("handys"); }, 1500); return; }
     }
     if (a === "an-chip") return pickHandy(b.dataset.h);
+    if (a === "an-gsf") { const j = await post("/j/android/gplay", { id: true, handy: S.h }); if (j.android_id) { toast("Android-ID ausgelesen"); return renderHandys(); } toast(j.fehler || j.info || "Noch nicht da"); setTimeout(() => { if (S.tab === "handys") renderHandys(); }, 8000); return; }
     if (a === "an-copy") { const t = (b.parentElement.querySelector("code") || $("#and-dlg .dv-cmd code")).textContent; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
     if (a === "an-reboot") { if (!(await jConfirm("Android startet neu (ca. 1 Minute).", { title: "Neu starten?", ok: "Neu starten" }))) return; res(await post("/j/android/reboot", {}), "Android startet neu"); return; }
     if (a === "an-addr-save") { await jpost("/j/android/settings", { adressen: $("#an-addr").value }, "PUT"); await status(); return show(S.st.verbunden ? "live" : "setup"); }
     if (a === "an-sys") {
-      const scr = $("#an-scrsel").value, body = { version: $("#an-ver").value, screen: scr === "eigen" ? "" : scr };
+      const scr = $("#an-scrsel").value, body = { version: $("#an-ver").value, screen: scr === "eigen" ? "" : scr, gplay: !!($("#an-gp") || {}).checked };
+      if (body.gplay && !((S.sys || {}).gplay_versionen || []).includes(body.version)) { toast("Google Play geht nur mit Android 12 bis 15"); return; }
       if (scr === "eigen") Object.assign(body, { w: +$("#an-w").value, h: +$("#an-h").value, dpi: +$("#an-dpi").value });
-      if (!(await jConfirm(`Android startet mit Android ${body.version.replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")} neu. Das dauert 1–3 Minuten.`, { title: "Umstellen?", ok: "Umstellen" }))) return;
+      const gpNeu = body.gplay !== ((S.sys || {}).gplay === "1");
+      if (!(await jConfirm(`Android startet mit Android ${body.version.replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")}${body.gplay ? " mit Google Play" : ""} neu. Das dauert 1–3 Minuten${gpNeu && body.gplay ? ", beim ersten Mal mit Google Play 3–8 Minuten (ca. 200 MB). Danach die Android-ID einmal bei Google registrieren" : ""}.${gpNeu ? " Apps und Daten mit und ohne Google Play sind getrennt und bleiben beide erhalten." : ""}`, { title: "Umstellen?", ok: "Umstellen" }))) return;
       const j = await post("/j/android/system", body); if (res(j, "Wird umgestellt…")) { stopLive(); setTimeout(renderHandys, 1500); } return;
     }
     /* Tests */

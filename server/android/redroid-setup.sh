@@ -8,6 +8,7 @@
 # Jarvis muss dabei laufen (AMP-Instanz gestartet): Das Skript sucht den Jarvis-Prozess und findet so den Auftragsordner,
 # auch wenn AMP Jarvis in einem Container laufen laesst.
 # Standard: kein Handy. Handys (bis 5) legt Jarvis an (HUD: Android > Geraete); jedes laesst sich ganz loeschen.
+# Google Play je Handy als Option (Standard aus): der Umschalter baut dafuer ein Abbild mit MindTheGapps (Android 12-15).
 set -euo pipefail
 NAME=jarvis-android
 LEGACY=/var/lib/jarvis-android-ctl
@@ -117,20 +118,90 @@ inst() {  # inst <N>: Name, Dateien und gespeicherte Einstellung von Handy N
   N="$1"
   if (( N == 1 )); then NAME=jarvis-android; ENVF=/etc/jarvis-android.env; STF="$CTL/status"; BASE=/var/lib/jarvis-android
   else NAME="jarvis-android-$N"; ENVF="/etc/jarvis-android-$N.env"; STF="$CTL/status-$N"; BASE="/var/lib/jarvis-android-h$N"; fi
-  PORT=$((5554 + N)); VER=13.0.0; W=720; H=1280; DPI=320
+  PORT=$((5554 + N)); VER=13.0.0; W=720; H=1280; DPI=320; GP=0
   [[ -f $ENVF ]] && source "$ENVF"
+  [[ "$GP" == 1 ]] || GP=0
   return 0
 }
+# ---- Google Play (Option je Handy, Standard aus) ----
+# Redroid hat keine Google-Dienste. Mit GP=1 baut der Umschalter einmal je Version ein eigenes Abbild
+# jarvis-redroid:<VERSION>-gplay = Redroid + MindTheGapps (Play Store, Play-Dienste), wie ayasa520/redroid-script.
+# Das Handy ist danach nicht "Play Protect zertifiziert": Die Android-ID (GSF-ID) muss einmal bei Google
+# registriert werden (https://www.google.com/android/uncertified/). Der Umschalter liest sie aus und legt sie in den Status.
+GP_DIR=/var/lib/jarvis-android-gplay
+gp_arch() { case "$(uname -m)" in x86_64|amd64) echo x86_64 ;; aarch64|arm64) echo arm64 ;; *) echo "" ;; esac; }
+gp_zip() {  # gp_zip <VERSION> -> "URL MD5" (leer = diese Version hat kein Google Play)
+  local a; a="$(gp_arch)"; local R=https://github.com/s1204IT/MindTheGappsBuilder/releases/download
+  case "${1%_64only}-$a" in
+    12.0.0-x86_64) echo "$R/20240619/MindTheGapps-12.1.0-x86_64-20240619.zip 05d6e99b6e6567e66d43774559b15fbd" ;;
+    12.0.0-arm64)  echo "$R/20240619/MindTheGapps-12.1.0-arm64-20240619.zip 94dd174ff16c2f0006b66b25025efd04" ;;
+    13.0.0-x86_64) echo "$R/20240226/MindTheGapps-13.0.0-x86_64-20240226.zip eee87a540b6e778f3a114fff29e133aa" ;;
+    13.0.0-arm64)  echo "$R/20240226/MindTheGapps-13.0.0-arm64-20240226.zip ebdf35e17bc1c22337762fcf15cd6e97" ;;
+    14.0.0-x86_64) echo "$R/20240226/MindTheGapps-14.0.0-x86_64-20240226.zip a827a84ccb0cf5914756e8561257ed13" ;;
+    14.0.0-arm64)  echo "$R/20240226/MindTheGapps-14.0.0-arm64-20240226.zip a0905cc7bf3f4f4f2e3f59a4e1fc789b" ;;
+    15.0.0-x86_64) echo "$R/20250330/MindTheGapps-15.0.0-x86_64-20250330.zip e54694828bd74e9066b2534a9675c31e" ;;
+    15.0.0-arm64)  echo "$R/20250330/MindTheGapps-15.0.0-arm64-20250330.zip 79acb62f0f7c66b0f0bcadae5624f3d1" ;;
+    *) echo "" ;;
+  esac
+}
+img_of() { if (( GP )); then echo "jarvis-redroid:${VER}-gplay"; else echo "redroid/redroid:${VER}-latest"; fi; }
+gp_unzip() {  # gp_unzip <zip> <ziel>
+  if command -v python3 >/dev/null; then python3 -m zipfile -e "$1" "$2"
+  elif command -v unzip >/dev/null; then unzip -q -o "$1" -d "$2"
+  else apt-get install -y -qq unzip >/dev/null 2>&1 && unzip -q -o "$1" -d "$2"; fi
+}
+gp_build() {  # Abbild mit Google Play bauen (nur wenn es fehlt oder das Redroid-Abbild neuer ist). Vorher: docker pull der Basis.
+  local base="redroid/redroid:${VER}-latest" img; img="$(img_of)"
+  local bid; bid="$(docker image inspect -f '{{.Id}}' "$base" 2>/dev/null)" || return 1
+  [[ "$(docker image inspect -f '{{index .Config.Labels "jarvis.base"}}' "$img" 2>/dev/null)" == "$bid" ]] && return 0
+  local z url md5; z="$(gp_zip "$VER")"; [[ -n $z ]] || { status error "Google Play gibt es fuer Android $VER nicht (moeglich: 12 bis 15)"; return 1; }
+  read -r url md5 <<<"$z"
+  mkdir -p "$GP_DIR"; chmod 700 "$GP_DIR"
+  local f="$GP_DIR/${url##*/}"
+  if [[ ! -f $f || "$(md5sum "$f" | cut -d' ' -f1)" != "$md5" ]]; then
+    status working "Lade Google Play fuer Android $VER (ca. 200 MB) ..."
+    curl -fsSL --retry 3 -o "$f.part" "$url" || { rm -f "$f.part"; status error "Google Play konnte nicht geladen werden"; return 1; }
+    [[ "$(md5sum "$f.part" | cut -d' ' -f1)" == "$md5" ]] || { rm -f "$f.part"; status error "Google-Play-Download ist beschaedigt (Pruefsumme)"; return 1; }
+    mv -f "$f.part" "$f"
+  fi
+  status working "Baue Android $VER mit Google Play ..."
+  local b="$GP_DIR/build-$VER"; rm -rf "$b"; mkdir -p "$b/x"
+  gp_unzip "$f" "$b/x" >/dev/null || { status error "Google Play laesst sich nicht entpacken"; return 1; }
+  [[ -d $b/x/system ]] || { status error "Google-Play-Paket ohne system-Ordner"; return 1; }
+  mv "$b/x/system" "$b/system"; rm -rf "$b/x"
+  chmod -R u=rwX,go=rX "$b/system"
+  printf 'FROM %s\nCOPY system /system\nLABEL jarvis.base="%s"\n' "$base" "$bid" > "$b/Dockerfile"
+  docker build -q -t "$img" "$b" >/dev/null || { status error "Abbild mit Google Play laesst sich nicht bauen"; return 1; }
+  rm -rf "$b"
+  return 0
+}
+gp_id() {  # Android-ID (GSF-ID) zum Registrieren bei Google, leer wenn (noch) keine. $1 = Datenordner
+  local db="$1/data/com.google.android.gsf/databases/gservices.db" id=""
+  if [[ -f $db ]] && command -v python3 >/dev/null; then
+    id="$(python3 - "$db" <<'PYGSF' 2>/dev/null
+import sqlite3, sys
+c = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+r = c.execute("select value from main where name='android_id'").fetchone()
+print(r[0] if r else "")
+PYGSF
+)"
+  fi
+  [[ -z $id ]] && id="$(docker exec "$NAME" sh -c "sqlite3 /data/data/com.google.android.gsf/databases/gservices.db \"select value from main where name='android_id';\"" 2>/dev/null)"
+  tr -cd '0-9' <<<"$id"
+}
+datadir() { local d="$BASE"; [[ "$VER" != 13.0.0 ]] && d="$BASE-$VER"; (( GP )) && d="$d-gp"; echo "$d"; }
 MANUAL=0   # 1 = im HUD von Hand ausgeschaltet (bleibt aus, auch wenn AMP startet)
 status() {  # status <state> <meldung>
-  printf 'state=%s\nmsg=%s\nhandy=%s\nmulti=1\nfollow=1\nmanual=%s\nversion=%s\nwidth=%s\nheight=%s\ndpi=%s\nt=%s\n' "$1" "$2" "$N" "$MANUAL" "$VER" "$W" "$H" "$DPI" "$(date +%s)" | put "${STF##*/}"; echo "  Handy $N: $2"
+  printf 'state=%s\nmsg=%s\nhandy=%s\nmulti=1\nfollow=1\nmanual=%s\nversion=%s\nwidth=%s\nheight=%s\ndpi=%s\ngp_ok=1\ngplay=%s\ngsf=%s\nt=%s\n' "$1" "$2" "$N" "$MANUAL" "$VER" "$W" "$H" "$DPI" "$GP" "${GSF:-}" "$(date +%s)" | put "${STF##*/}"; echo "  Handy $N: $2"
 }
 ok_num() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= $2 && $1 <= $3 )); }
 start() {
-  local data="$BASE"
-  [[ "$VER" != 13.0.0 ]] && data="$BASE-$VER"   # jede Version hat eigene Apps und Daten
+  local data; data="$(datadir)"   # jede Version hat eigene Apps und Daten, mit Google Play ebenfalls getrennt
+  GSF=""
   status working "Lade Android $VER (beim ersten Mal ca. 1 GB) ..."
   docker pull -q "redroid/redroid:${VER}-latest" >/dev/null || { status error "Android $VER konnte nicht geladen werden"; return 1; }
+  if (( GP )); then gp_build || return 1; fi
+  local gpargs=(); (( GP )) && gpargs=(ro.setupwizard.mode=DISABLED)
   chmod 666 /dev/binder* /dev/hwbinder* /dev/vndbinder* 2>/dev/null || true
   # Jedes Handy braucht eigene binder-Geraete (zwei Androids auf einem Geraet stoeren sich). Handy N bekommt binderN usw.
   local devs=()
@@ -141,7 +212,7 @@ start() {
       devs+=(-v "/dev/$d$N:/dev/$d")
     done
   fi
-  status working "Starte Android $VER (${W}x${H}, ${DPI} dpi) ..."
+  status working "Starte Android $VER$( (( GP )) && echo ' mit Google Play') (${W}x${H}, ${DPI} dpi) ..."
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   mkdir -p "$data"
   # ADB nur intern erreichbar (localhost + Docker-Netz), NICHT aus dem Internet.
@@ -149,9 +220,9 @@ start() {
   # use_memfd: neue Kernel (ab 5.18, z. B. Debian 12 mit 6.1) haben kein ashmem mehr. Ohne diese Angabe bootet Android nicht.
   docker run -d --name "$NAME" --restart no --privileged \
     -v "$data:/data" ${devs[@]+"${devs[@]}"} -p "127.0.0.1:$PORT:5555" -p "${gw:-172.17.0.1}:$PORT:5555" \
-    "redroid/redroid:${VER}-latest" \
+    "$(img_of)" \
     androidboot.redroid_width="$W" androidboot.redroid_height="$H" androidboot.redroid_dpi="$DPI" \
-    androidboot.redroid_gpu_mode=guest androidboot.redroid_fps=30 androidboot.use_memfd=true >/dev/null \
+    androidboot.redroid_gpu_mode=guest androidboot.redroid_fps=30 androidboot.use_memfd=true ${gpargs[@]+"${gpargs[@]}"} >/dev/null \
     || { status error "Container startet nicht"; return 1; }
   # AMP-Instanzen in eigenen Docker-Netzen: Container dazuhaengen (Adresse jarvis-android[-N]:5555)
   for c in $(docker ps --format '{{.Names}}' | grep -iE '^AMP' || true); do
@@ -172,21 +243,22 @@ start() {
     docker exec "$NAME" logcat -d -b all 2>/dev/null | grep -iE " (E|F) " | tail -20 || true
     return 1
   fi
-  printf 'VER=%s\nW=%s\nH=%s\nDPI=%s\n' "$VER" "$W" "$H" "$DPI" > "$ENVF"
-  status running "Android $VER laeuft (${W}x${H}, ${DPI} dpi)"
+  printf 'VER=%s\nW=%s\nH=%s\nDPI=%s\nGP=%s\n' "$VER" "$W" "$H" "$DPI" "$GP" > "$ENVF"
+  (( GP )) && GSF="$(gp_id "$data")"
+  status running "Android $VER laeuft$( (( GP )) && echo ' mit Google Play') (${W}x${H}, ${DPI} dpi)"
 }
 start_or_back() {  # start_or_back <alte Einstellung>
   local old="$1"
   start && return 0
-  if [[ -n "$old" && "$old" != "$VER $W $H $DPI" ]]; then
-    read -r VER W H DPI <<<"$old"
+  if [[ -n "$old" && "$old" != "$VER $W $H $DPI $GP" ]]; then
+    read -r VER W H DPI GP <<<"$old"
     echo "  Zurueck auf die vorherige Einstellung ..."
     start && status error "Umstellen ging nicht, Android $VER laeuft wieder"
   fi
   return 1
 }
 handle() {  # handle <auftragsdatei> <N>
-  local f="$1" REQ act NV NW NH ND old
+  local f="$1" REQ act NV NW NH ND NG old
   REQ="$(head -c 2000 "$f")"; rm -f "$f"
   inst "$2"
   get() { grep -E "^$1=" <<<"$REQ" | tail -1 | cut -d= -f2- | tr -cd "$2"; }
@@ -197,22 +269,30 @@ handle() {  # handle <auftragsdatei> <N>
       MANUAL=1; status stopped "Handy $N ist ausgeschaltet (Apps und Daten bleiben)"; return 0 ;;
     delete)
       docker rm -f "$NAME" >/dev/null 2>&1 || true
-      rm -rf "$BASE" "$BASE"-1[1-5].0.0
+      rm -rf "$BASE" "$BASE"-gp "$BASE"-[0-9]*
       rm -f "$ENVF" "$STF"; echo "  Handy $N geloescht"; return 0 ;;
     reset)   # Zuruecksetzen: alle Apps, Daten und Einstellungen DIESES Handys (alle Versionen) loeschen, frisch starten
       docker rm -f "$NAME" >/dev/null 2>&1 || true
-      rm -rf "$BASE" "$BASE"-1[1-5].0.0
+      rm -rf "$BASE" "$BASE"-gp "$BASE"-[0-9]*
       echo "  Handy $N: alle Daten geloescht"
       start; return $? ;;
+    gsf)     # Android-ID fuer die Google-Registrierung jetzt auslesen
+      [[ -f "$STF" ]] || return 0
+      MANUAL="$(grep -E '^manual=' "$STF" | cut -d= -f2)"; MANUAL="${MANUAL:-0}"
+      local st0 msg0; st0="$(grep -E '^state=' "$STF" | cut -d= -f2)"; msg0="$(grep -E '^msg=' "$STF" | cut -d= -f2-)"
+      GSF=""; (( GP )) && GSF="$(gp_id "$(datadir)")"
+      status "${st0:-running}" "${msg0:-Android $VER}"; return 0 ;;
     start) ;;
     *) status error "Unbekannter Auftrag: $act"; return 1 ;;
   esac
   NV="$(get version '0-9._a-z')"; NW="$(get width '0-9')"; NH="$(get height '0-9')"; ND="$(get dpi '0-9')"
-  NV="${NV:-$VER}"; NW="${NW:-$W}"; NH="${NH:-$H}"; ND="${ND:-$DPI}"
+  NG="$(get gplay '01')"
+  NV="${NV:-$VER}"; NW="${NW:-$W}"; NH="${NH:-$H}"; ND="${ND:-$DPI}"; NG="${NG:0:1}"; NG="${NG:-$GP}"
   case "$NV" in 8.1.0|9.0.0|10.0.0|11.0.0|1[2-6].0.0|1[2-6].0.0_64only) ;; *) status error "Ungueltige Android-Version: $NV"; return 1 ;; esac
   if ! ok_num "$NW" 320 2560 || ! ok_num "$NH" 320 2560 || ! ok_num "$ND" 120 640; then status error "Ungueltige Bildschirmgroesse"; return 1; fi
-  old=""; [[ -f $ENVF ]] && old="$VER $W $H $DPI"
-  VER="$NV"; W="$NW"; H="$NH"; DPI="$ND"
+  if [[ "$NG" == 1 && -z "$(gp_zip "$NV")" ]]; then status error "Google Play gibt es fuer Android $NV nicht (moeglich: 12 bis 15, x86_64/arm64)"; return 1; fi
+  old=""; [[ -f $ENVF ]] && old="$VER $W $H $DPI $GP"
+  VER="$NV"; W="$NW"; H="$NH"; DPI="$ND"; GP="$NG"
   start_or_back "$old"
 }
 if [[ "${1:-}" == follow ]]; then
@@ -246,12 +326,17 @@ if [[ "${1:-}" == follow ]]; then
     if [[ -n "$ver" && "$ver" != "$(cat "$CTL/.amp-version" 2>/dev/null)" ]]; then
       echo "  Handy $N: AMP-Update ($ver), lade Android $VER neu ..."
       docker pull -q "redroid/redroid:${VER}-latest" >/dev/null 2>&1 || true
-      img="$(docker image inspect -f '{{.Id}}' "redroid/redroid:${VER}-latest" 2>/dev/null)"
+      (( GP )) && { gp_build || true; }
+      img="$(docker image inspect -f '{{.Id}}' "$(img_of)" 2>/dev/null)"
       [[ -n "$img" && "$img" != "$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null)" ]] && renew=1
     fi
     [[ "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$NAME" 2>/dev/null)" == unless-stopped ]] && renew=1   # alte Einrichtung
     if [[ "$running" != true || $renew == 1 ]]; then
       MANUAL=0; start || true
+    elif (( GP )) && [[ "$st" == running ]] && ! grep -qE '^gsf=[0-9]+' "$STF" 2>/dev/null; then
+      # Google Play: Android-ID entsteht erst nach der ersten Anmeldung der Play-Dienste -> nachtragen, sobald da
+      GSF="$(gp_id "$(datadir)")"
+      if [[ -n $GSF ]]; then MANUAL="${man:-0}"; status running "$(grep -E '^msg=' "$STF" | cut -d= -f2-)"; fi
     fi
   done
   (( age <= 90 )) && [[ -n "$ver" ]] && echo "$ver" | put .amp-version

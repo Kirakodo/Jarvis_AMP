@@ -28752,6 +28752,14 @@ def and_ver(v: str) -> str:
     return out
 
 
+# Google Play (Option je Handy, Standard aus): Redroid + MindTheGapps, nur diese Versionen (x86_64/arm64)
+ANDROID_GPLAY_VERSIONS = ["12.0.0", "12.0.0_64only", "13.0.0", "13.0.0_64only", "14.0.0", "14.0.0_64only", "15.0.0", "15.0.0_64only"]
+ANDROID_GPLAY_REG_URL = "https://www.google.com/android/uncertified/"
+ANDROID_GPLAY_HINWEIS = ("Das Handy ist nicht von Google zertifiziert. Einmal die Android-ID unter " + ANDROID_GPLAY_REG_URL
+                         + " registrieren (mit deinem Google-Konto), 5–10 Minuten warten, dann im Play Store anmelden. "
+                           "Manche Apps (Banking, Netflix, Spiele mit Schutz) starten trotzdem nicht.")
+
+
 def and_ver_name(v: str) -> str:
     return "Android " + str(v).replace("8.1.0", "8.1").replace(".0.0", "").replace("_64only", " (nur 64-Bit)")
 
@@ -28779,7 +28787,7 @@ def _and_ctl_status(n: int = 0) -> dict:
     return out
 
 
-def and_ctl_apply(version: str = "", screen: str = "", w: int = 0, h: int = 0, dpi: int = 0) -> dict:
+def and_ctl_apply(version: str = "", screen: str = "", w: int = 0, h: int = 0, dpi: int = 0, gplay: bool | None = None) -> dict:
     st = _and_ctl_status()
     if not st["installiert"]:
         return {"fehler": "Der Umschalter ist auf dem Server noch nicht eingerichtet. Bitte das Einrichtungs-Skript einmal neu ausführen "
@@ -28797,11 +28805,67 @@ def and_ctl_apply(version: str = "", screen: str = "", w: int = 0, h: int = 0, d
     dpi = dpi or int(st.get("dpi") or 320)
     if not (320 <= w <= 2560 and 320 <= h <= 2560 and 120 <= dpi <= 640):
         return {"fehler": "Bildschirmgröße außerhalb des Bereichs (320–2560 Pixel, 120–640 dpi)."}
-    err = _and_ctl_write(_and_n(), f"action=start\nversion={ver}\nwidth={w}\nheight={h}\ndpi={dpi}\n")
+    gp = (st.get("gplay") == "1") if gplay is None else bool(gplay)
+    if gp and st.get("gp_ok") != "1" and _and_ctl_status(1).get("gp_ok") != "1" and not any(
+            _and_ctl_status(i).get("gp_ok") == "1" for i in range(2, ANDROID_MAX + 1)):
+        return {"fehler": "Für Google Play muss das Einrichtungs-Skript auf dem Server einmal neu ausgeführt werden (als root, Fenster Android → Server)."}
+    if gp and ver not in ANDROID_GPLAY_VERSIONS:
+        return {"fehler": f"Google Play gibt es nur für Android 12 bis 15, nicht für {and_ver_name(ver)}."}
+    err = _and_ctl_write(_and_n(), f"action=start\nversion={ver}\nwidth={w}\nheight={h}\ndpi={dpi}\ngplay={int(gp)}\n")
     if err:
         return {"fehler": err}
     _and_st().update(serial="", t=0, size=None)
-    return {"ok": True, "handy": _and_n(), "version": ver, "groesse": f"{w}×{h}", "dpi": dpi}
+    return {"ok": True, "handy": _and_n(), "version": ver, "groesse": f"{w}×{h}", "dpi": dpi, "google_play": gp}
+
+
+def _and_gp_supported() -> bool:
+    """Kann der Umschalter auf dem Server Google Play? (Skript ab dieser Version schreibt gp_ok=1)"""
+    return any(_and_ctl_status(i).get("gp_ok") == "1" for i in range(1, ANDROID_MAX + 1))
+
+
+def and_gplay(an: bool | None, n: int = 0) -> dict:
+    """Google Play für Handy n ein-/ausschalten (an=None: nur Stand). Startet Android neu, Daten mit/ohne Play bleiben getrennt."""
+    n = n or _and_n()
+    hs = {h["n"]: h for h in and_handys()}
+    if n not in hs:
+        return {"fehler": f"Handy {n} gibt es nicht." + (" Vorhanden: " + ", ".join(h["name"] for h in hs.values()) if hs else " Lege zuerst eins an.")}
+    h = hs[n]
+    if an is None or bool(an) == h["google_play"]:
+        out = {"ok": True, "handy": n, "name": h["name"], "google_play": h["google_play"]}
+        if h["google_play"]:
+            out.update(android_id=h["android_id"], registrieren=ANDROID_GPLAY_REG_URL, hinweis=ANDROID_GPLAY_HINWEIS)
+        if an is not None:
+            out["info"] = f"Google Play ist auf {h['name']} schon {'an' if an else 'aus'}."
+        return out
+    tok = _and_hv.set(n)
+    try:
+        r = and_ctl_apply(gplay=bool(an))
+    finally:
+        _and_hv.reset(tok)
+    if r.get("fehler"):
+        return r
+    _and_states.pop(n, None)
+    r.update(name=h["name"], info=(f"{h['name']} startet mit Google Play neu. Beim ersten Mal 3–8 Minuten (Download ca. 200 MB). "
+                                   "Apps und Daten ohne Google Play bleiben erhalten (beim Ausschalten wieder da).") if an else
+             f"{h['name']} startet ohne Google Play neu (die Daten mit Google Play bleiben für später erhalten).")
+    if an:
+        r["hinweis"] = ANDROID_GPLAY_HINWEIS
+    return r
+
+
+def and_gplay_id(n: int = 0) -> dict:
+    """Android-ID (GSF-ID) zum Registrieren bei Google: beim Umschalter frisch auslesen lassen."""
+    n = n or _and_n()
+    st = _and_ctl_status(n)
+    if st.get("gplay") != "1":
+        return {"fehler": "Auf diesem Handy ist Google Play aus. Erst einschalten („Schalte Google Play auf dem Handy ein“)."}
+    if st.get("gsf"):
+        return {"ok": True, "handy": n, "android_id": st["gsf"], "registrieren": ANDROID_GPLAY_REG_URL, "hinweis": ANDROID_GPLAY_HINWEIS}
+    if st.get("state") == "running":
+        _and_ctl_write(n, "action=gsf\n")
+    return {"ok": True, "handy": n, "android_id": "", "registrieren": ANDROID_GPLAY_REG_URL,
+            "info": "Die Android-ID ist noch nicht da. Sie entsteht, sobald die Play-Dienste das erste Mal online waren "
+                    "(1–3 Minuten nach dem Start). Ich lese sie gleich noch mal aus, frag einfach in einer Minute wieder."}
 
 
 def _and_multi() -> bool:
@@ -28839,18 +28903,20 @@ def and_handys() -> list[dict]:
         out.append({"n": i, "name": str(names.get(str(i)) or f"Handy {i}"), "zustand": st.get("state") or "", "meldung": st.get("msg", ""),
                     "von_hand": st.get("manual") == "1", "mit_amp": st.get("follow") == "1",
                     "version": (st.get("version") or "").split(".")[0], "groesse": f"{st.get('width', '')}×{st.get('height', '')}" if st.get("width") else "",
-                    "aktiv": i == aktiv, "laeuft": st.get("state") == "running" or (i == 1 and not st.get("state"))})
+                    "aktiv": i == aktiv, "laeuft": st.get("state") == "running" or (i == 1 and not st.get("state")),
+                    "google_play": st.get("gplay") == "1", "android_id": st.get("gsf", "")})
     return out
 
 
 def and_handy_say() -> str:
     hs = and_handys()
     zu = {"running": "läuft", "working": "startet gerade", "stopped": "ist aus", "error": "hat einen Fehler", "": "läuft"}
-    return "; ".join(f"{h['name']}" + (f" (Android {h['version']})" if h["version"] else "") + f" {zu.get(h['zustand'], h['zustand'])}"
+    return "; ".join(f"{h['name']}" + (f" (Android {h['version']}" + (", mit Google Play" if h.get("google_play") else "") + ")" if h["version"] else "")
+                     + f" {zu.get(h['zustand'], h['zustand'])}"
                      + (", ausgewählt" if h["aktiv"] else "") for h in hs) + "."
 
 
-def and_handy_action(aktion: str, n: int = 0, version: str = "", name: str = "") -> dict:
+def and_handy_action(aktion: str, n: int = 0, version: str = "", name: str = "", gplay: bool = False) -> dict:
     """aktion: neu, start, stop, loeschen, waehlen, name"""
     aktion = _pc_norm(aktion).replace(" ", "")
     hs = {h["n"]: h for h in and_handys()}
@@ -28862,14 +28928,22 @@ def and_handy_action(aktion: str, n: int = 0, version: str = "", name: str = "")
         ver = and_ver(version) or "13.0.0"
         if ver not in ANDROID_VERSIONS:
             return {"fehler": f"Android {ver} gibt es hier nicht. Möglich: " + ", ".join(and_ver_name(v)[8:] for v in ANDROID_VERSIONS)}
-        err = _and_ctl_write(n, f"action=start\nversion={ver}\nwidth=720\nheight=1280\ndpi=320\n")
+        if gplay and not _and_gp_supported() and hs:
+            return {"fehler": "Für Google Play muss das Einrichtungs-Skript auf dem Server einmal neu ausgeführt werden (als root, Fenster Android → Server)."}
+        if gplay and ver not in ANDROID_GPLAY_VERSIONS:
+            return {"fehler": f"Google Play gibt es nur für Android 12 bis 15, nicht für {and_ver_name(ver)}."}
+        err = _and_ctl_write(n, f"action=start\nversion={ver}\nwidth=720\nheight=1280\ndpi=320\ngplay={int(bool(gplay))}\n")
         if err:
             return {"fehler": err}
         _and_handy_name(n, name)   # leer = alten Namen einer früher gelöschten Nummer nicht übernehmen
         if int((_kv_get("android", {}) or {}).get("aktiv") or 0) not in hs:
             _and_save(aktiv=n)   # erstes Handy (oder das gewählte gibt es nicht mehr): gleich auswählen
-        return {"ok": True, "handy": n, "name": name or f"Handy {n}", "version": ver.split(".")[0],
-                "info": f"Handy {n} wird angelegt (Android {ver.split('.')[0]}). Das dauert 1 bis 5 Minuten."}
+        out = {"ok": True, "handy": n, "name": name or f"Handy {n}", "version": ver.split(".")[0], "google_play": bool(gplay),
+               "info": f"Handy {n} wird angelegt (Android {ver.split('.')[0]}{', mit Google Play' if gplay else ''}). "
+                       + ("Das dauert 3 bis 8 Minuten." if gplay else "Das dauert 1 bis 5 Minuten.")}
+        if gplay:
+            out["hinweis"] = ANDROID_GPLAY_HINWEIS
+        return out
     if not n:
         n = _and_n()
     if n not in hs:
@@ -28948,7 +29022,8 @@ def _and_handy_find(word: str) -> int:
 
 @app.get("/j/android/system")
 async def android_system():
-    return JSONResponse({**_and_ctl_status(), "diagnose": ctl_diag(ANDROID_CTL_DIR), "versionen": ANDROID_VERSIONS, "bildschirme": ANDROID_SCREENS},
+    return JSONResponse({**_and_ctl_status(), "diagnose": ctl_diag(ANDROID_CTL_DIR), "versionen": ANDROID_VERSIONS, "bildschirme": ANDROID_SCREENS,
+                         "gplay_versionen": ANDROID_GPLAY_VERSIONS, "gplay_geht": _and_gp_supported(), "gplay_url": ANDROID_GPLAY_REG_URL},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -28956,8 +29031,27 @@ async def android_system():
 async def android_system_set(request: Request):
     d = await request.json()
     await _sc_stop()
-    r = and_ctl_apply(str(d.get("version") or ""), str(d.get("screen") or ""), int(d.get("w") or 0), int(d.get("h") or 0), int(d.get("dpi") or 0))
+    gp = d.get("gplay")
+    r = and_ctl_apply(str(d.get("version") or ""), str(d.get("screen") or ""), int(d.get("w") or 0), int(d.get("h") or 0), int(d.get("dpi") or 0),
+                      None if gp is None else bool(gp))
     return JSONResponse(r)
+
+
+@app.post("/j/android/gplay")
+async def android_gplay_set(request: Request):
+    """{"an": true|false|null, "handy": N} -> Google Play ein/aus (null = Stand); {"id": true} -> Android-ID auslesen"""
+    d = await request.json()
+    n = int(d.get("handy") or 0) or _and_n()
+    if d.get("id"):
+        return JSONResponse(and_gplay_id(n))
+    an = d.get("an")
+    if an is not None:
+        tok = _and_hv.set(n)
+        try:
+            await _sc_stop()
+        finally:
+            _and_hv.reset(tok)
+    return JSONResponse(and_gplay(None if an is None else bool(an), n))
 
 
 async def _and_heartbeat_loop() -> None:
@@ -28998,7 +29092,7 @@ async def android_handys_set(request: Request):
             await _sc_stop()
         finally:
             _and_hv.reset(tok)
-    return JSONResponse(and_handy_action(str(d.get("aktion", "")), n, str(d.get("version") or ""), str(d.get("name") or "")))
+    return JSONResponse(and_handy_action(str(d.get("aktion", "")), n, str(d.get("version") or ""), str(d.get("name") or ""), bool(d.get("gplay"))))
 
 
 @_tool("android_system", "Android-Version oder Bildschirmgröße des Android-Handys umstellen (Neustart, ca. 1–3 Minuten). "
@@ -29395,9 +29489,10 @@ async def _t_and_test_status(a, ctx):
 
 
 # ---------------- Android: mehrere Handys (bis 5) ----------------
-@_tool("android_handys", "Jarvis' Android-Handys (bis 5) verwalten. aktion: liste, neu (version 8.1, 9 bis 16, name), start, stop, waehlen "
-       "(Handy für folgende Befehle), name (umbenennen). handy: Nummer 1–5", {"aktion": ("text", True, ""), "handy": ("ganz", False, ""),
-       "version": ("text", False, ""), "name": ("text", False, "")}, "normal", group="Android-Handy")
+@_tool("android_handys", "Jarvis' Android-Handys (bis 5) verwalten. aktion: liste, neu (version 8.1, 9 bis 16, name, google_play ja/nein; "
+       "Google Play nur Android 12–15), start, stop, waehlen (Handy für folgende Befehle), name (umbenennen). handy: Nummer 1–5",
+       {"aktion": ("text", True, ""), "handy": ("ganz", False, ""), "version": ("text", False, ""), "name": ("text", False, ""),
+        "google_play": ("text", False, "ja oder nein")}, "normal", group="Android-Handy")
 async def _t_and_handys(a, ctx):
     act = _pc_norm(str(a.get("aktion") or "liste"))
     if act in ("liste", "status", "zeigen", ""):
@@ -29411,7 +29506,35 @@ async def _t_and_handys(a, ctx):
             await _sc_stop()
         finally:
             _and_hv.reset(tok)
-    return and_handy_action(act, n, str(a.get("version") or ""), str(a.get("name") or ""))
+    return and_handy_action(act, n, str(a.get("version") or ""), str(a.get("name") or ""), _and_truthy(a.get("google_play")))
+
+
+def _and_truthy(v) -> bool:
+    return v is True or _pc_norm(str(v or "")) in ("1", "true", "ja", "an", "ein", "yes")
+
+
+@_tool("android_google_play", "Google Play Store auf einem Android-Handy (Simulation) ein- oder ausschalten oder Stand/Android-ID abfragen. "
+       "aktion: an, aus, status, id (Android-ID zum Registrieren bei Google). Ein/Aus startet Android neu; nur Android 12–15. "
+       "Danach muss Sven die Android-ID einmal unter google.com/android/uncertified registrieren.",
+       {"aktion": ("text", True, ""), "handy": ("ganz", False, "Nummer 1–5 (leer = das gewählte)")}, "normal", group="Android-Handy")
+async def _t_and_gplay(a, ctx):
+    act = _pc_norm(str(a.get("aktion") or "status")).replace(" ", "")
+    n = int(a.get("handy") or 0) or _and_n()
+    if act in ("id", "androidid", "gsf", "registrieren"):
+        return and_gplay_id(n)
+    an = True if act in ("an", "ein", "einschalten", "aktivieren", "installieren") else False if act in ("aus", "ausschalten", "deaktivieren", "entfernen") else None
+    if an is not None:
+        tok = _and_hv.set(n)
+        try:
+            await _sc_stop()
+        finally:
+            _and_hv.reset(tok)
+    return and_gplay(an, n)
+
+
+TOOLS["android_google_play"]["ask"] = lambda a: (f"Google Play auf Android-Handy {a.get('handy') or ''} "
+                                                 f"{'einschalten' if _pc_norm(str(a.get('aktion'))) in ('an', 'ein', 'einschalten', 'aktivieren', 'installieren') else 'ausschalten'}"
+                                                 " (Android startet neu)").replace("  ", " ")
 
 
 @_tool("android_handy_loeschen", "Ein Android-Handy (2–5) mit allen Apps und Daten endgültig löschen", {"handy": ("ganz", True, "")}, "kritisch",
@@ -29456,7 +29579,7 @@ def _and_tool_handy(fn):
 
 
 for _tn, _t in list(TOOLS.items()):   # alle Android-Werkzeuge: optional handy=N
-    if _t.get("group") == "Android-Handy" and _tn not in ("android_handys", "android_handy_loeschen", "android_handy_zuruecksetzen"):
+    if _t.get("group") == "Android-Handy" and _tn not in ("android_handys", "android_handy_loeschen", "android_handy_zuruecksetzen", "android_google_play"):
         _t["params"] = {**_t["params"], "handy": ("ganz", False, "Nummer des Android-Handys 1–5 (leer = das gewählte)")}
         _t["fn"] = _and_tool_handy(_t["fn"])
 
@@ -29467,7 +29590,60 @@ _AND_T_STOP = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:stopp?e?|beende|halte)\s+(?:
 _AND_T_STAT = _re.compile(r"\b(wie läuft|wie laeuft|stand)\b.*\b(langzeit-?)?test|\bwelche tests\b|\btests? (läuft|laeuft|laufen)\b", _re.I)
 _AND_T_RAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?starte?\s+(?:einen\s+)?zufallstest\s+(?:mit|für|fuer|in)\s+(?:der\s+app\s+)?[„\"']?(.+?)[“\"']?(?:\s+(\d+))?(?:\s+(?:für|fuer)\s+(\d+|eine[n]?)\s+(stunden?|minuten?))?[\s.!]*$", _re.I)
 _AND_VER = _re.compile(r"\b(?:stell\w*|wechsl\w*|änder\w*|aender\w*|mach\w*)\b.*\b" + _AND_W + r"\b.*\bandroid\s*(\d{1,2}(?:\.1)?)\b|\bandroid\s*(\d{1,2}(?:\.1)?)\b.*\b(umstellen|wechseln|nehmen|installieren)\b", _re.I)
+_AND_GP = r"(?:google[\s-]*play(?:[\s-]*store)?|play[\s-]*store|google[\s-]*dienste)"
+_AND_GP_ON = _re.compile(r"\b(?:schalt\w*|mach\w*|bau\w*|install\w*|aktivier\w*|rüst\w*|ruest\w*|richte?\w*|gib\w*)\b.*\b" + _AND_GP
+                         + r"\b.*\b(?:ein|an|einbauen|installieren|aktivieren|nachrüsten|nachruesten|einrichten|drauf|rauf)\b"
+                         + r"|\b" + _AND_GP + r"\b.*\b(?:einschalten|aktivieren|einbauen|installieren|nachrüsten|nachruesten|einrichten|anschalten)\b", _re.I)
+_AND_GP_OFF = _re.compile(r"\b(?:schalt\w*|mach\w*|deaktivier\w*|entfern\w*|nimm\w*)\b.*\b" + _AND_GP + r"\b.*\b(?:aus|ab|weg|runter|deaktivieren|entfernen)\b"
+                          + r"|\b" + _AND_GP + r"\b.*\b(?:ausschalten|deaktivieren|entfernen|abschalten)\b", _re.I)
+_AND_GP_ID = _re.compile(r"\b(?:android|gsf|geräte|geraete)[\s-]*id\b|\b(?:registrier\w*)\b.*\b" + _AND_GP + r"|\b" + _AND_GP + r"\b.*\bregistrier\w*", _re.I)
+_AND_GP_STAT = _re.compile(r"\b(?:hat|haben|ist|gibt)\b.*\b" + _AND_GP + r"\b.*\?|\b" + _AND_GP + r"\b.*\b(?:stand|status)\b", _re.I)
 _and_prev_phase2b = phase2_intent
+
+
+def _and_gp_say(r: dict) -> str:
+    if r.get("fehler"):
+        return r["fehler"]
+    if "google_play" not in r and "info" not in r:   # nur Android-ID
+        out = []
+    else:
+        out = [r.get("info") or (f"{r.get('name', 'Das Handy')}: Google Play ist {'an' if r.get('google_play') else 'aus'}.")]
+    if r.get("android_id"):
+        out.append(f"Android-ID zum Registrieren: {r['android_id']}. Eintragen unter {r.get('registrieren') or ANDROID_GPLAY_REG_URL}.")
+    elif r.get("hinweis"):
+        out.append(r["hinweis"])
+    return " ".join(out)
+
+
+async def _and_gp_voice(t: str) -> dict | None:
+    """Google Play per Sprache: „Schalte Google Play auf Handy 2 ein“, „Mach den Play Store aus“, „Welche Android-ID hat Handy 2?“"""
+    if not _re.search(_AND_GP, t, _re.I) and not _AND_GP_ID.search(t):
+        return None
+    if _re.search(r"\b(?:öffne|oeffne|starte?)\b", t, _re.I) and not _AND_GP_ON.search(t):
+        return None   # „Öffne Google Play auf dem Handy“ = App öffnen
+    if _AND_GP_ID.search(t) and not _re.search(_AND_GP, t, _re.I) and not _re.search(r"\b" + _AND_W + r"\b|\bhandy\b", t, _re.I):
+        return None
+    n = 0
+    m = _re.search(r"\bhandy\s*([1-5]|eins|zwei|drei|vier|fünf|fuenf)\b", t, _re.I)
+    if m:
+        n = _and_handy_find(m.group(1))
+    if _AND_GP_OFF.search(t):
+        an = False
+    elif _AND_GP_ON.search(t):
+        an = True
+    elif _AND_GP_ID.search(t):
+        return {"id": and_gplay_id(n)}
+    elif _AND_GP_STAT.search(t):
+        an = None
+    else:
+        return None
+    if an is not None:
+        tok = _and_hv.set(n or _and_n())
+        try:
+            await _sc_stop()
+        finally:
+            _and_hv.reset(tok)
+    return {"r": and_gplay(an, n)}
 
 
 async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy: Version und Langzeittests per Sprache
@@ -29500,6 +29676,9 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy: Ver
         if _re.search(r"\bwelche tests\b", t, _re.I):
             return say("Tests: " + ", ".join(x.get("name", "") for x in _and_tests()) + ". " + and_test_say())
         return say(and_test_say())
+    g = await _and_gp_voice(t)
+    if g is not None:
+        return say(_and_gp_say(g.get("r") or g.get("id") or {}))
     m = _AND_VER.search(t)
     if m:
         v = and_ver((m.group(1) or m.group(2)) + (" 64only" if _re.search(r"64\s*-?\s*bit|nur\s*64", t, _re.I) else ""))
@@ -32949,16 +33128,26 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android: mehrere H
     say = lambda s, **kw: {"handled": True, "say": s, "display": s, **kw}  # noqa: E731
     m = _AND_HNEW.search(t)
     if m and _re.search(r"\b(erstell\w*|anleg\w*|leg\w*|mach\w*|bau\w*|einricht\w*|richt\w*|starte?|ich (?:will|möchte|brauche)|gib mir)\b", t, _re.I):
-        r = and_handy_action("neu", 0, m.group(2) or "", (m.group(3) or "").strip())
+        gp = bool(_re.search(_AND_GP, t, _re.I)) and not _re.search(r"\b(?:ohne|kein\w*)\s+" + _AND_GP, t, _re.I)
+        nm = _re.sub(r"\s*(?:und\s+)?mit\s+" + _AND_GP + r".*$", "", (m.group(3) or ""), flags=_re.I).strip()
+        r = and_handy_action("neu", 0, m.group(2) or ("13" if gp else ""), nm, gp)
         if r.get("ok"):
             _and_save(aktiv=r["handy"])
-            return say(r["info"] + " Ich nehme es ab jetzt für Android-Befehle. Frag „Welche Android-Handys gibt es?“.")
+            return say(r["info"] + " Ich nehme es ab jetzt für Android-Befehle." + (" " + r["hinweis"] if r.get("hinweis") else " Frag „Welche Android-Handys gibt es?“."))
         return say(r["fehler"])
     if _AND_HLIST.search(t):
         return say(and_handy_say())
     n, rest = _and_handy_ref(t)
     if not n:
         return await _and_prev_phase2c(text, dev)
+    if _re.search(_AND_GP, t, _re.I) or _AND_GP_ID.search(t):   # „Schalte Google Play auf Handy 2 ein“ ist kein Ein-/Ausschalten des Handys
+        tok = _and_hv.set(n)
+        try:
+            g = await _and_gp_voice(rest)
+        finally:
+            _and_hv.reset(tok)
+        if g is not None:
+            return say(_and_gp_say(g.get("r") or g.get("id") or {}))
     if _re.search(r"\b(setz\w*\b.*\bzurück|setz\w*\b.*\bzurueck|zurücksetzen|zuruecksetzen|werkszustand)", t, _re.I):
         if not _re.search(r"\bendgültig|endgueltig\b", t, _re.I):
             return say(f"Das löscht auf Handy {n} alle Apps, Daten und Einstellungen. Sag dazu „Setze Android-Handy {n} endgültig zurück“.")
