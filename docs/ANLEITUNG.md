@@ -1954,6 +1954,33 @@ Ohne Fenster geht das Einrichten auch: „SMS Twilio AC… Token … +49151…�
 - **Einstellungen** (secrets.json): `sms_use`, `sms_anbieter` (attrappe|twilio), `sms_sid`, `sms_token`, `sms_nummer`, `sms_erlaubt`, `sms_weg` (abholen|webhook), `sms_url`, `sms_laenge`, `sms_limit`, `sms_takt`, `sms_push` (aus|alarme|ohne_app|alle).
 - **Gehirn:** Ob und wie Jarvis per SMS erreichbar ist, steht als Fakt im Gehirn.
 
+## Telefon (mit Jarvis telefonieren, Jarvis ruft an)
+
+Du rufst die Jarvis-Nummer an und sprichst mit Jarvis wie mit einem Menschen. Und Jarvis ruft dich an, wenn etwas Wichtiges ist, auf Zuruf oder zu einer Uhrzeit. Nutzt denselben Twilio-Zugang und dieselbe „Meine Nummer“ wie SMS. Standardmäßig aus.
+
+- **Nur deine Nummer** kommt durch. Andere Anrufer weist Jarvis ab.
+- **Jarvis ruft an bei** (einstellbar je Art): Alarme und Sturz sind an, alles andere (Kamera, Erinnerungen, Mails, Systeme, Cyber, Claude, GitHub …) schaltest du dazu.
+- **Ruhezeit:** wie Server-Ruhezeit, eigene Zeit oder keine. Alarme, Sturz und Cyber dürfen auch in der Ruhezeit anrufen (abschaltbar).
+- **Nimmst du nicht ab:** Jarvis versucht es nochmal (Standard 2-mal), danach kommt die Meldung per SMS und Push. Geht die Mailbox ran, hinterlässt Jarvis eine kurze Nachricht.
+- **Im Anruf:** nachfragen geht, Jarvis kennt den Grund des Anrufs. Taste 1 oder „Wie bitte?“ wiederholt, „Tschüss“ legt auf. Lange Antworten sagt Jarvis kurz und schickt die ganze Antwort in die App.
+- **Stimme:** Daniel, Vicki, Hans, Marlene (Amazon Polly über Twilio) oder Jarvis' eigene Piper-Stimme.
+
+### Ohne Nummer ausprobieren
+1. Einstellungen → Verbindungen → **Telefon**, Anbieter „Attrappe“, „Telefon benutzen“ an.
+2. Unten einen Satz eingeben und „Simulieren“: du siehst, was Jarvis am Telefon sagen würde.
+3. Ohne Fenster: „Simuliere einen Anruf: Wie wird das Wetter morgen?“
+
+### Mit echter Nummer
+1. Bei Twilio eine Nummer kaufen, die **Voice** kann (für deutsche Nummern verlangt Twilio einen Adressnachweis). Kosten: ca. 1 € im Monat plus Minutenpreis.
+2. Bei **SMS** Account SID, Auth Token, Jarvis-Nummer und „Meine Nummer“ eintragen (falls noch nicht).
+3. Bei **Telefon** Anbieter „Twilio“, „Speichern“, „Testen“. Jarvis richtet die Brücke bei Twilio selbst ein (ca. 1 Minute) und ruft dich zum Test an.
+4. Klingelt es: „Telefon benutzen“ einschalten. Fertig.
+
+**Warum eine Brücke?** Twilio muss Jarvis während des Gesprächs erreichen und nimmt kein selbstsigniertes Zertifikat. Jarvis legt deshalb in deinem Twilio-Konto eine kleine Function an („jarvis-telefon“). Twilio prüft die Signatur, die Function reicht jeden Gesprächsschritt mit geheimem Schlüssel an Jarvis weiter und prüft dabei den Fingerabdruck von Jarvis' Zertifikat. Ändert sich Adresse oder Zertifikat, erneuert Jarvis die Brücke selbst. Mit echtem Zertifikat geht auch „Direkt“, ohne Webhook „Nur Ansage“ (dann kann Jarvis nur anrufen).
+
+### Per Sprache
+„Ruf mich an“, „Ruf mich um 7 an und sag mir, dass ich zum Arzt muss“, „Ruf mich in 20 Minuten an“, „Weck mich morgen um 6 per Anruf“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ist das Telefon eingerichtet?“, „Teste das Telefon“, „Schalte das Telefon aus“.
+
 ## Avatar-Modus (nur mit Zustimmung)
 
 Jarvis macht KI-Bilder, KI-Stimme und sprechende KI-Videos von dir selbst oder von Personen, die **selbst** zugestimmt haben. Gesichter, die Jarvis über die Kameras gelernt hat, nutzt der Avatar-Modus nie.
