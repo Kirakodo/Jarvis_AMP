@@ -49817,7 +49817,7 @@ async def _tel_start(jid: str, watch: bool = True) -> tuple[bool, str]:
         _tel_job_set(jid, status=f"Fehler: {exc}"[:200])
         _tel_log("aus", job["to"], job["text"], False, str(exc))
         return False, str(exc)
-    _tel_job_set(jid, status="klingelt", call_sid=d.get("sid") or "")
+    _tel_job_set(jid, status="klingelt", call_sid=d.get("sid") or "", hook=bool(hook))
     _tel_log("aus", job["to"], job["text"], True, f"Anruf {job['versuch']}/{job['max']}")
     event(f"Jarvis ruft {_sms_mask(job['to'])} an ({job['kind']})")
     if watch and jid not in _tel_state["watch"]:
@@ -49848,7 +49848,7 @@ async def _tel_watch(jid: str) -> None:
             maschine = wer.startswith("machine") or wer == "fax" or bool(job.get("mailbox"))
             dauer = int(d.get("duration") or 0)
             erreicht = status == "completed" and not maschine and bool(job.get("abgenommen") or job.get("quittiert")
-                                                                         or (not _tel_hook(c) and dauer >= 5))
+                                                                         or (not job.get("hook") and dauer >= 5))
             if erreicht:
                 _tel_job_set(jid, status="erreicht", dauer=dauer)
                 _tel_log("aus", job["to"], f"(Gespräch beendet, {dauer} s)", True, "erreicht")

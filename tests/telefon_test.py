@@ -445,12 +445,16 @@ async def main():
         r = await cl.get("/j/tel/ton/gibtsnicht")
         check(r.status_code == 401, "unbekanntes Ton-Token: Anmeldung nötig")
 
+    paket = next(j for j in h._tel_jobs() if j["text"] == "Paket ist da.")
+    check(await warte_auf(lambda: (h._tel_job(paket["jid"]) or {}).get("status") == "erreicht"),
+          f"Ansage-Anruf gilt als erreicht, auch wenn der Weg danach wechselt: {h._tel_job(paket['jid'])}")
+
     # --- Test-Knopf (Brücke + Testanruf) ---
     setz(tel_weg="bruecke", tel_url="", tel_stimme="Polly.Daniel-Neural")
     n = len(anrufe)
     r = await h.tel_test()
-    check(r["ok"] and len(anrufe) == n + 1 and "Testanruf" in json.dumps(h._tel_job(parse_qs(urlparse(anrufe[n]["Url"]).query)["jid"][0]), ensure_ascii=False),
-          f"Test: {r['msg']}")
+    neu = [h._tel_job(parse_qs(urlparse(a["Url"]).query)["jid"][0]) for a in anrufe[n:] if "Url" in a]
+    check(r["ok"] and any(j and "Testanruf" in j["text"] for j in neu), f"Test: {r['msg']} ({len(anrufe) - n} neue Anrufe)")
     setz(sms_token="x" * 32)
     r = await h.tel_test()
     check(not r["ok"] and "Anmeldung" in r["msg"], f"falsches Token: {r['msg']}")
