@@ -699,6 +699,26 @@ Fußball-Weltmeister, erscheint eine Liste aller Weltmeister.
 
 „Meeting verwerfen“ beendet ohne zu speichern. Die Infos brauchen eine erreichbare KI (Einstellungen → KI).
 
+## Live-Übersetzer (jede Quelle rein, jede raus, alle Sprachen)
+
+Öffnen: **Mehr → Mitschreiben & Übersetzen → Live-Übersetzer** (Handy) bzw. **Funktionen → Mitschreiben & Übersetzen** (PC), oder „Öffne den Übersetzer“.
+
+1. Wähle **Übersetzen** (eine Richtung, z. B. Automatisch → Deutsch) oder **Dolmetscher** (zwei Sprachen, Jarvis erkennt, wer welche spricht, und übersetzt jeweils in die andere).
+2. **Eingänge:** Mikrofon eines beliebigen Jarvis-Geräts, PC-/Tab-Ton (was am Gerät läuft, z. B. Video oder Anruf; beim Teilen „Ton teilen“ anhaken),
+   Link/Stream (YouTube, Twitch, Radio, m3u8, rtsp …, der Server holt den Ton), Kamera mit Ton. Tippen und Dateien (Ton, Video, Bild mit Text, Text) gehen immer.
+3. **Ausgänge:** jedes Jarvis-Gerät (sprechen und/oder Untertitel-Fenster), Home-Assistant-Lautsprecher (über den HA-Sprachdienst `tts.…`), Push an App + Uhr.
+   Jeder Ausgang kann eine eigene Sprache haben.
+4. **Übersetzung starten.** Das Fenster zeigt Original und Übersetzung live, die Mitschrift gibt es als Text oder SRT.
+
+Per Sprache, ohne Fenster: „Übersetze live aus dem Englischen“, „Dolmetsche zwischen Deutsch und Türkisch“,
+„Übersetze das Video <Link> auf Deutsch über den Lautsprecher im Wohnzimmer“, „Übersetze den Ton vom PC als Untertitel“,
+„Übersetze Guten Morgen ins Spanische“ (einmalig, Jarvis spricht es in der Zielsprache), „Übersetzung beenden“.
+
+- Spracherkennung: alle Whisper-Sprachen (~100), Sprache wird automatisch erkannt. Übersetzen: KI-Reihenfolge, wahlweise **nur lokale KI**.
+- Stimmen: Piper-Stimme je Sprache (37 Sprachen, wird beim ersten Mal geladen), sonst die Stimme des Geräts.
+- Spricht ein Gerät die Übersetzung und hört gleichzeitig zu, ignoriert es den eigenen Ton (kein Echo).
+- Link- und Kamera-Übersetzungen laufen am Server weiter, auch nach einem Neustart.
+
 ## Jarvis unterbrechen (dazwischenreden)
 
 Jarvis hört weiter zu, während er spricht oder noch nachdenkt. Du kannst ihn also einfach unterbrechen:

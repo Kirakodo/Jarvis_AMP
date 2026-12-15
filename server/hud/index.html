@@ -1899,6 +1899,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10M10 20v-6h4v6"/></symbol>
   <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h10M8 3v2M5.5 5c.7 3 2.7 5.6 5.5 7M10.5 5c-.9 3.6-3.4 6.6-7 8"/><path d="M13 21l4-10 4 10M14.6 17.5h4.8"/></symbol>
   <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-10.5 6.5"/></symbol>
   <symbol id="i-news" viewBox="0 0 24 24"><rect x="3" y="5" width="15" height="14" rx="2"/><path d="M18 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></symbol>
   <symbol id="i-think" viewBox="0 0 24 24"><path d="M7 15.5A5 5 0 0 1 8 6a5.5 5.5 0 0 1 9.5 1.2A4.2 4.2 0 0 1 17 15.5z"/><circle cx="7" cy="19" r="1.4"/><circle cx="4" cy="21.5" r=".9"/><path d="M10 11h.01M13 11h.01M16 11h.01"/></symbol>
@@ -9243,6 +9244,8 @@ function showAnswer(j) {
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
   if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
   if (j.deepfake && typeof DFP !== "undefined") DFP.voice(j.deepfake);
+  if (j.uebersetzer && typeof UE !== "undefined") UE.voice(j.uebersetzer);
+  if (j.ue_say && typeof UE !== "undefined") UE.say(j.ue_say.text, j.ue_say.lang);
   if (j.maildesign && typeof MDES !== "undefined") MDES.voice(j.maildesign);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
@@ -12895,6 +12898,8 @@ const ASSIST = {
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
     if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
     if (c.deepfake && typeof DFP !== "undefined") DFP.voice(c.deepfake);
+    if (c.uebersetzer && typeof UE !== "undefined") UE.voice(c.uebersetzer);
+    if (c.ue_say && typeof UE !== "undefined") UE.say(c.ue_say.text, c.ue_say.lang);
     if (c.maildesign && typeof MDES !== "undefined") MDES.voice(c.maildesign);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
@@ -20501,7 +20506,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"], ["sms", "#conn-dlg"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.designer = ["#ds", () => cls("ds-open")];
@@ -23580,6 +23585,441 @@ try { renderSheet(); } catch {}
   .sw-body:has(.smw) { container-type: inline-size; overflow: hidden; }`; document.head.append(st); }
 </script>
 <script>
+/* ================= Live-Übersetzer: jede Quelle rein, jede Quelle raus, alle Sprachen =================
+   Fenster #ue-dlg: neue Übersetzung (Einweg oder Dolmetscher), Eingänge (Mikrofon/PC-Ton je Gerät, Link/Stream, Kamera, Text, Datei),
+   Ausgänge (Gerät: sprechen und/oder Untertitel, Home-Assistant-Lautsprecher, Push an App + Uhr), laufende Übersetzungen live, Mitschrift (TXT/SRT).
+   Läuft auf JEDEM Gerät im Hintergrund mit (UE.tick): hat dieses Gerät eine Rolle (Mikro, PC-Ton, Ausgabe), nimmt es selbst auf bzw. spricht/zeigt
+   die Übersetzung. Erkennen passiert am Gerät (/ue/stt, am PC lokal), Übersetzen am Server, Sprechen mit der Piper-Stimme der Zielsprache (/ue/tts),
+   sonst mit der Stimme des Geräts. Untertitel: Anzeige-Fenster "ue-sub" (verschiebbar, durchsichtig, an die Monitorwand). */
+const UE = (() => {
+  const S = { d: null, z: null, open: false, cur: "", seen: {}, lines: {}, sess: [], cap: {}, q: [], speaking: false, quietUntil: 0, timer: 0, busy: false,
+    form: null, showNew: false, subClosed: new Set(), tonAsk: new Set(), tonOk: new Set(), loading: new Set(), failed: {} };
+  const esc = s => escapeHtml(String(s ?? ""));
+  const ico = i => `<svg class="i"><use href="#${i}"/></svg>`;
+  const LN = c => ((S.d && S.d.sprachen) || []).find(l => l.code === c)?.name || c || "?";
+  const BCP = { en: "en-US", pt: "pt-BR", zh: "zh-CN", es: "es-ES", fr: "fr-FR", de: "de-DE", ar: "ar-SA", no: "nb-NO", nn: "nn-NO", jw: "jv-ID", yue: "zh-HK", he: "he-IL", fa: "fa-IR" };
+  const t2 = t => new Date((t || 0) * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const day = t => t ? new Date(t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+  const getj = async u => { try { const r = await fetch(u, { cache: "no-store" }); return await r.json(); } catch { return null; } };
+  const res = j => { if (!j || j.fehler) { toast((j && j.fehler) || "Server nicht erreichbar", "err"); try { sfx("error"); } catch {} return false; } return true; };
+  const defForm = () => ({ modus: "einweg", von: "auto", nach: "de", a: "de", b: "en", lokal: false,
+    ein: [{ art: "mikro", geraet: DEVICE_ID }], aus: [{ art: "geraet", geraet: DEVICE_ID, sprechen: true, text: true }] });
+
+  /* ---------------- Hintergrund: Rolle dieses Geräts ---------------- */
+  async function tick() {
+    clearTimeout(S.timer);
+    const since = S.sess.map(s => s.id + ":" + (S.seen[s.id] ?? s.letzte ?? 0)).join(",");
+    const j = await getj("/j/ue/feed?since=" + encodeURIComponent(since));
+    if (j && Array.isArray(j.sitzungen)) apply(j.sitzungen);
+    const fast = S.sess.length > 0;
+    S.timer = setTimeout(tick, fast ? (document.hidden ? 2500 : 1200) : 20000);
+  }
+  function apply(list) {
+    const ids = new Set(list.map(s => s.id));
+    for (const k of Object.keys(S.cap)) if (!ids.has(S.cap[k].sid)) capStop(k);   // Übersetzung beendet: Aufnahme aus
+    for (const v of list) {
+      if (!(v.id in S.seen)) S.seen[v.id] = v.letzte || 0;           // neu: alte Zeilen nicht nachsprechen
+      const fresh = (v.zeilen || []).filter(z => z.n > (S.seen[v.id] || 0));
+      if (v.zeilen && v.zeilen.length) {
+        S.lines[v.id] = [...(S.lines[v.id] || []), ...v.zeilen.filter(z => !(S.lines[v.id] || []).some(o => o.n === z.n))].slice(-120);
+        S.seen[v.id] = Math.max(S.seen[v.id] || 0, ...v.zeilen.map(z => z.n));
+      }
+      const r = v.rolle || {};
+      for (const art of ["mikro", "ton"]) {
+        const key = v.id + ":" + art;
+        if ((r.ein || []).includes(art)) { if (!S.cap[key]) capStart(v, art); }
+        else if (S.cap[key]) capStop(key);
+      }
+      if (r.aus) {
+        if (r.aus.text && !S.subClosed.has(v.id)) subWin(v);
+        if (r.aus.sprechen) for (const z of fresh) { const L = outLang(v, r.aus, z); const tx = (z.ue || {})[L] || Object.values(z.ue || {})[0]; if (tx && tx !== z.text || (tx && L !== z.von)) say(tx, L); }
+      }
+    }
+    const tb = $("#ue-tonbar"); if (tb && !list.some(v => ((v.rolle || {}).ein || []).includes("ton") && !S.cap[v.id + ":ton"])) tb.hidden = true;
+    const was = S.sess.length; S.sess = list;
+    if (list.length !== was) document.querySelectorAll('[data-aid="uebersetzer"], [data-mact="uebersetzer"]').forEach(b => b.classList.toggle("active", list.length > 0));
+    document.dispatchEvent(new CustomEvent("ue-lines"));
+    if (S.open) render(true);
+  }
+  const outLang = (v, aus, z) => v.modus === "gespraech" ? Object.keys(z.ue || {})[0] : (aus.sprache || v.nach);
+
+  /* ---------------- Aufnahme: Mikrofon oder PC-/Tab-Ton ---------------- */
+  async function capStart(v, art) {
+    const key = v.id + ":" + art; if (S.cap[key] || S.loading.has(key) || Date.now() - (S.failed[key] || 0) < 60000) return;
+    if (art === "ton" && !S.tonOk.has(key)) { if (!S.tonAsk.has(key)) { S.tonAsk.add(key); tonBar(v); } return; }   // Bildschirm-Ton braucht einen Klick
+    S.loading.add(key);
+    let stream;
+    try {
+      if (art === "ton") {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: "include", selfBrowserSurface: "exclude" });
+        if (!stream.getAudioTracks().length) { stream.getTracks().forEach(t => t.stop()); throw new Error("Kein Ton geteilt. Beim Teilen unten „Ton teilen“ / „Systemaudio teilen“ anhaken."); }
+        stream.getVideoTracks().forEach(t => { t.enabled = false; });
+      } else stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) { S.loading.delete(key); S.failed[key] = Date.now(); toast("Übersetzer: " + (art === "ton" ? "PC-Ton" : "Mikrofon") + " nicht verfügbar – " + (e.message || e.name), "err"); return; }
+    S.loading.delete(key);
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(), src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1);
+    const st = S.cap[key] = { sid: v.id, art, stream, ctx, src, proc, buf: [], len: 0, voiced: 0, silence: 0, noise: 0.008, chain: Promise.resolve(), v };
+    proc.onaudioprocess = e => onAudio(st, e.inputBuffer.getChannelData(0), ctx.sampleRate);
+    src.connect(proc); proc.connect(ctx.destination);
+    stream.getTracks().forEach(t => t.addEventListener("ended", () => { if (S.cap[key] === st) { capStop(key); if (art === "ton") toast("PC-Ton wird nicht mehr geteilt"); } }));
+    toast(art === "ton" ? "Übersetzer hört den PC-Ton" : "Übersetzer hört über das Mikrofon zu");
+    if (S.open) render(true);
+  }
+  function capStop(key) {
+    const st = S.cap[key]; if (!st) return; delete S.cap[key];
+    try { st.proc.disconnect(); st.src.disconnect(); } catch {} try { st.stream.getTracks().forEach(t => t.stop()); } catch {} try { st.ctx.close(); } catch {}
+    if (st.buf.length && st.voiced > 0.4) flush(st);
+  }
+  function onAudio(st, data, rate) {
+    const dur = data.length / rate;
+    // Eigene Ausgabe nicht wieder aufnehmen (Echo): während Jarvis die Übersetzung spricht, Mikrofon ignorieren
+    if (st.art === "mikro" && (S.speaking || Date.now() < S.quietUntil)) { st.buf = []; st.len = 0; st.voiced = 0; st.silence = 0; return; }
+    let sum = 0; for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+    const rms = Math.sqrt(sum / data.length);
+    if (rms < st.noise * 2) st.noise = st.noise * 0.95 + rms * 0.05;
+    const speech = rms > Math.max(0.01, st.noise * 3);
+    st.buf.push(new Float32Array(data)); st.len += dur;
+    if (speech) { st.voiced += dur; st.silence = 0; } else if (st.voiced > 0) st.silence += dur;
+    if (!st.voiced && st.len > 0.6) { while (st.len > 0.3 && st.buf.length > 1) { st.len -= st.buf[0].length / rate; st.buf.shift(); } }  // Vorlauf kurz halten
+    if ((st.voiced > 0.4 && st.silence >= 0.55) || st.len >= 9) flush(st, rate);
+    else if (st.voiced && st.voiced <= 0.4 && st.silence > 0.8) { st.buf = []; st.len = 0; st.voiced = 0; st.silence = 0; }   // nur ein Knacken
+  }
+  function flush(st, rate) {
+    const wav = encodeWav(st.buf, rate || st.ctx.sampleRate); st.buf = []; st.len = 0; st.voiced = 0; st.silence = 0;
+    const v = st.v, fd = new FormData();
+    fd.append("file", wav, "ton.wav"); fd.append("sprache", v.modus === "gespraech" ? "" : (v.von && v.von !== "auto" ? v.von : ""));
+    fd.append("paar", v.modus === "gespraech" ? (v.sprachen || []).join(",") : "");
+    const p = fetch("/ue/stt", { method: "POST", body: fd }).then(r => r.json()).catch(() => null);
+    st.chain = st.chain.then(async () => {
+      const j = await p; const text = ((j && j.text) || "").trim();
+      if (!text || (typeof LISTEN !== "undefined" && LISTEN.noise(text))) return;
+      try { const r = await jpost(`/j/ue/${v.id}/ein`, { text, lang: j.lang || "", art: st.art }); const k = await r.json(); if (k.gestoppt) toast("Übersetzung beendet"); }
+      catch { toast("Übersetzer: Server nicht erreichbar", "err"); }
+      setTimeout(tick, 250);
+    });
+  }
+  function tonBar(v) {
+    let bar = $("#ue-tonbar");
+    if (!bar) { bar = document.createElement("div"); bar.id = "ue-tonbar"; document.body.append(bar); }
+    bar.innerHTML = `${ico("i-lang")}<span><b>Live-Übersetzer</b> möchte den Ton dieses Geräts hören (${esc(v.name)}).</span>
+      <button class="small-btn pri" data-act="ue-ton-go" data-id="${esc(v.id)}">Ton teilen</button><button class="icon-btn" data-act="ue-ton-x" aria-label="Später">${ico("i-x")}</button>`;
+    bar.hidden = false;
+  }
+
+  /* ---------------- Ausgabe: sprechen in der Zielsprache ---------------- */
+  function say(text, lang) { if (!text) return; S.q.push({ text, lang }); if (!S.speaking) runQ(); }
+  async function runQ() {
+    S.speaking = true;
+    while (S.q.length) { const it = S.q.shift(); try { await speakOne(it.text, it.lang); } catch (e) { console.warn("[ue] sprechen", e); } }
+    S.speaking = false; S.quietUntil = Date.now() + 700;
+  }
+  const voiceWarned = new Set();
+  async function speakOne(text, lang) {
+    let r = null;
+    try { r = await fetch("/ue/tts", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, lang, voice: lang === "de" && settings.engine === "piper" ? (settings.piperVoice || "") : "", tempo: (settings.fx || {}).tempo || 1 }) }); } catch {}
+    if (r && r.ok && r.status === 200) {
+      const url = URL.createObjectURL(await r.blob());
+      try { await new Promise(res => { const a = new Audio(url); a.onended = a.onerror = res; a.play().catch(res); }); } finally { URL.revokeObjectURL(url); }
+      return;
+    }
+    if (r && r.status === 202 && !voiceWarned.has(lang)) { voiceWarned.add(lang); toast(`Stimme für ${LN(lang)} wird geladen, bis dahin spricht die Geräte-Stimme`); }
+    await speakBrowserLang(text, lang);
+  }
+  function speakBrowserLang(text, lang) {
+    return new Promise(res => {
+      if (!("speechSynthesis" in window)) return res();
+      const u = new SpeechSynthesisUtterance(text), want = BCP[lang] || lang;
+      u.lang = want;
+      const vs = speechSynthesis.getVoices(), v = vs.find(x => x.lang === want) || vs.find(x => (x.lang || "").toLowerCase().startsWith(lang + "-")) || vs.find(x => (x.lang || "").toLowerCase().startsWith(lang));
+      if (v) u.voice = v; else if (!voiceWarned.has("b" + lang)) { voiceWarned.add("b" + lang); toast(`Für ${LN(lang)} hat dieses Gerät keine Stimme: nur Untertitel`); }
+      u.onend = u.onerror = res; setTimeout(res, 2000 + text.length * 120);
+      speechSynthesis.speak(u);
+    });
+  }
+
+  /* ---------------- Untertitel-Fenster ---------------- */
+  function subWin(v) {
+    if (typeof SHOW === "undefined") return;
+    const W = SHOW.list().find(w => w.data && w.data.type === "ue-sub" && w.data.sid === v.id);
+    if (W) return;
+    const { w, h } = SHOW.area(), ww = Math.min(720, w - 20);
+    SHOW.open({ type: "ue-sub", sid: v.id, title: "Untertitel · " + v.name }, SHOW.mob() ? { quiet: true } : { quiet: true, g: { x: Math.max(10, (w - ww) / 2), y: Math.max(10, h - 250), w: ww, h: 230 } });
+  }
+
+  /* ---------------- Fenster ---------------- */
+  function ensure() {
+    if ($("#ue-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "ue-bg"; bg.hidden = true; bg.dataset.act = "ue-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "ue-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Live-Übersetzer");
+    d.innerHTML = `<div class="drawer-head"><h2>${ico("i-lang")}Live-Übersetzer<span class="esp-sub">jede Quelle, jede Sprache</span></h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="ue-reload" aria-label="Neu laden" title="Neu laden">${ico("i-refresh")}</button>
+        <button class="icon-btn" data-act="ue-close" aria-label="Schließen">${ico("i-x")}</button></div>
+      <div class="dlg-body" id="ue-body"></div>`;
+    document.body.append(bg, d);
+  }
+  async function load() {
+    const [d, z] = await Promise.all([getj("/j/ue"), getj("/j/ue/ziele")]);
+    S.d = d || { sitzungen: [], sprachen: [] }; S.z = z || { geraete: [], lautsprecher: [], kameras: [] };
+    const act = S.d.sitzungen.filter(s => s.aktiv);
+    if (!S.cur || !S.d.sitzungen.some(s => s.id === S.cur)) S.cur = act[0]?.id || "";
+    if (!S.form) S.form = defForm();
+    for (const s of S.d.sitzungen.filter(s => s.id === S.cur && !s.aktiv)) { const j = await getj(`/j/ue/${s.id}/zeilen`); if (j && j.zeilen) S.lines[s.id] = j.zeilen; }
+    if (S.cur && !S.lines[S.cur]) { const j = await getj(`/j/ue/${S.cur}/zeilen`); if (j && j.zeilen) { S.lines[S.cur] = j.zeilen.slice(-120); } }
+  }
+  async function open(on, o = {}) {
+    ensure(); S.open = !!on; $("#ue-dlg").hidden = $("#ue-bg").hidden = !on;
+    if (!on) return;
+    try { openDrawer(false); } catch {}
+    $("#ue-body").innerHTML = '<span class="hint">Lade…</span>';
+    if (o.id) S.cur = o.id;
+    await load();
+    if (o.neu || !S.d.sitzungen.some(s => s.aktiv)) S.showNew = true;
+    render();
+    tick();
+  }
+  const sel = (id, list, val, extra = "") => `<select id="${id}" ${extra}>${list.map(([v, n]) => `<option value="${esc(v)}" ${v === val ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+  const langs = (hoeren, auto) => [...(auto ? [["auto", "Automatisch erkennen"]] : []), ...((S.d && S.d.sprachen) || []).filter(l => !hoeren || l.hoeren).map(l => [l.code, l.name + (l.stimme ? "" : " ·")])];
+  const devName = id => (S.z.geraete.find(g => g.id === id) || {}).name || (id === DEVICE_ID ? "Dieses Gerät" : id);
+  const devOpts = (val, onlineFirst = true) => S.z.geraete.map(g => [g.id, (g.ich ? "Dieses Gerät · " : "") + g.name + (g.online ? "" : " (offline)")]);
+  function einLabel(e) {
+    if (e.label) return e.label;
+    if (e.art === "mikro") return "Mikrofon · " + devName(e.geraet);
+    if (e.art === "ton") return "PC-/Tab-Ton · " + devName(e.geraet);
+    if (e.art === "link") return "Link · " + e.url.replace(/^\w+:\/\/(www\.)?/, "").slice(0, 50);
+    if (e.art === "kamera") return "Kamera · " + ((S.z.kameras.find(c => c.id === e.id) || {}).name || "?");
+    return e.art;
+  }
+  function ausLabel(a) {
+    if (a.label) return a.label;
+    const sp = a.sprache ? ` (${LN(a.sprache)})` : "";
+    if (a.art === "geraet") return devName(a.geraet) + " · " + ([a.sprechen && "Sprechen", a.text && "Untertitel"].filter(Boolean).join(" + ") || "stumm") + sp;
+    if (a.art === "ha") return "HA · " + ((S.z.lautsprecher.find(l => l.id === a.entity) || {}).name || a.entity) + sp;
+    return "Push an App + Uhr" + sp;
+  }
+  const EIN_ICO = { mikro: "i-mic", ton: "i-screen", link: "i-link", kamera: "i-cam", text: "i-kbd", datei: "i-clip" };
+  const AUS_ICO = { geraet: "i-speaker", ha: "i-home", push: "i-bell" };
+  function lineHtml(z, v) {
+    const tr = Object.entries(z.ue || {}).filter(([k, t]) => t && (t !== z.text || k !== z.von));
+    return `<div class="ue-ln"><small>${esc(t2(z.t))} · ${esc(z.quelle || "")} · ${esc(z.von ? LN(z.von) : "?")}${z.fehler ? ` · <span class="ue-warn">${esc(z.fehler)}</span>` : ""}</small>
+      <div class="ue-orig">${esc(z.text)}</div>${tr.map(([k, t]) => `<div class="ue-tr"><b>${esc(k.toUpperCase())}</b>${esc(t)}</div>`).join("")}</div>`;
+  }
+  function render(soft) {
+    if (!S.d) return;
+    const body = $("#ue-body"); if (!body) return;
+    if (soft && body.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { renderLines(); return; }
+    const live = S.sess.length ? S.sess : S.d.sitzungen.filter(s => s.aktiv);
+    const old = S.d.sitzungen.filter(s => !s.aktiv && !live.some(l => l.id === s.id));
+    const cur = live.find(s => s.id === S.cur) || S.d.sitzungen.find(s => s.id === S.cur);
+    let h = "";
+    if (live.length) {
+      h += `<div class="ue-sec"><h3>Läuft gerade</h3><div class="ue-runs">${live.map(s => {
+        const st = (S.d.fehler_aus || {})[s.id];
+        return `<div class="ue-run ${s.id === S.cur ? "on" : ""}" data-act="ue-pick" data-id="${esc(s.id)}"><div class="ue-rh"><span class="ue-dot"></span><b>${esc(s.name)}</b>${s.lokal ? `<span class="ue-tag">nur lokal</span>` : ""}</div>
+          <div class="ue-chips">${(s.ein || []).map(e => `<span class="ue-chip in">${ico(EIN_ICO[e.art] || "i-mic")}${esc(einLabel(e))}${e.status ? ` · <i>${esc(e.status)}</i>` : ""}${S.cap[s.id + ":" + e.art] && e.geraet === DEVICE_ID ? " · hört" : ""}</span>`).join("")}</div>
+          <div class="ue-chips">${(s.aus || []).map(a => `<span class="ue-chip out">${ico(AUS_ICO[a.art] || "i-speaker")}${esc(ausLabel(a))}</span>`).join("")}</div>
+          ${st ? `<div class="ue-warn">${esc(st)}</div>` : ""}
+          <div class="ue-btns"><button class="small-btn" data-act="ue-sub" data-id="${esc(s.id)}">${ico("i-layout")}Untertitel hier</button>
+            <a class="small-btn" href="/j/ue/${esc(s.id)}/export?fmt=txt" download>${ico("i-note")}Text</a><a class="small-btn" href="/j/ue/${esc(s.id)}/export?fmt=srt" download>SRT</a>
+            <button class="small-btn danger" data-act="ue-stop" data-id="${esc(s.id)}">${ico("i-stop")}Beenden</button></div></div>`; }).join("")}</div></div>`;
+    }
+    if (cur) {
+      h += `<div class="ue-sec"><h3>${esc(cur.name)}${cur.aktiv ? "" : ` <small>· ${esc(day(cur.start))}</small>`}</h3><div class="ue-lines" id="ue-lines"></div>
+        ${cur.aktiv ? `<form class="ue-type" data-id="${esc(cur.id)}"><input id="ue-type" placeholder="Text eintippen, Jarvis übersetzt ihn …" autocomplete="off" enterkeyhint="send">
+          <button class="small-btn pri">${ico("i-send")}Übersetzen</button><label class="small-btn" title="Ton, Video, Bild mit Text oder Textdatei">${ico("i-clip")}Datei<input type="file" id="ue-file" hidden accept="audio/*,video/*,image/*,.txt,.srt,.vtt,.md"></label></form>` : ""}</div>`;
+    }
+    h += `<div class="ue-sec"><h3>Neue Übersetzung ${S.showNew ? "" : `<button class="small-btn pri" data-act="ue-new">${ico("i-plus")}Neu</button>`}</h3>${S.showNew ? formHtml() : ""}</div>`;
+    if (old.length) h += `<div class="ue-sec"><h3>Frühere Übersetzungen</h3><div class="ue-old">${old.slice(0, 12).map(s => `<div class="ue-oldi ${s.id === S.cur ? "on" : ""}">
+        <button class="ue-li" data-act="ue-pick" data-id="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc(day(s.start))} · ${s.seq || 0} Sätze</small></button>
+        <a class="icon-btn" title="Als Text herunterladen" href="/j/ue/${esc(s.id)}/export?fmt=txt" download>${ico("i-down")}</a>
+        <button class="icon-btn" data-act="ue-del" data-id="${esc(s.id)}" title="Löschen">${ico("i-x")}</button></div>`).join("")}</div></div>`;
+    body.innerHTML = h;
+    renderLines();
+  }
+  function renderLines() {
+    const box = $("#ue-lines"); if (!box) return;
+    const ls = (S.lines[S.cur] || []).slice(-60), v = S.sess.find(s => s.id === S.cur);
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.innerHTML = ls.length ? ls.map(z => lineHtml(z, v)).join("") : `<div class="hint">${v ? "Sobald jemand spricht (oder du etwas eintippst), erscheint hier das Original und darunter die Übersetzung." : "Keine Sätze."}</div>`;
+    if (atEnd || !box.dataset.done) { box.scrollTop = box.scrollHeight; box.dataset.done = 1; }
+  }
+  function formHtml() {
+    const f = S.form, gs = f.modus === "gespraech";
+    const einAdd = `<div class="ue-add">${sel("ue-ein-art", [["mikro", "Mikrofon"], ["ton", "PC-/Tab-Ton (was am Gerät läuft)"], ["link", "Link / Stream (YouTube, Twitch, Radio …)"], ["kamera", "Kamera mit Ton"]], "mikro")}
+      <span id="ue-ein-x">${sel("ue-ein-dev", devOpts(), DEVICE_ID)}</span><button class="small-btn" data-act="ue-ein-add">${ico("i-plus")}Eingang</button></div>`;
+    const ausAdd = `<div class="ue-add">${sel("ue-aus-art", [["geraet", "Gerät: sprechen + Untertitel"], ["geraet-s", "Gerät: nur sprechen"], ["geraet-t", "Gerät: nur Untertitel"], ["ha", "Home-Assistant-Lautsprecher"], ["push", "Push an App + Uhr"]], "geraet")}
+      <span id="ue-aus-x">${sel("ue-aus-dev", devOpts(), DEVICE_ID)}</span>${gs ? "" : sel("ue-aus-sp", [["", "Sprache wie oben"], ...langs(false, false)], "")}<button class="small-btn" data-act="ue-aus-add">${ico("i-plus")}Ausgang</button></div>`;
+    return `<div class="ue-form">
+      <div class="ue-seg" role="tablist"><button data-act="ue-modus" data-v="einweg" class="${gs ? "" : "on"}">${ico("i-wave")}Übersetzen<small>eine Richtung</small></button>
+        <button data-act="ue-modus" data-v="gespraech" class="${gs ? "on" : ""}">${ico("i-chat")}Dolmetscher<small>Gespräch, beide Richtungen</small></button></div>
+      ${gs ? `<div class="ue-row"><label>Sprache 1${sel("ue-a", langs(true, false), f.a)}</label><span class="ue-arrow">⇄</span><label>Sprache 2${sel("ue-b", langs(true, false), f.b)}</label></div>
+              <p class="hint">Jarvis erkennt, welche der zwei Sprachen gesprochen wird, und übersetzt jeweils in die andere.</p>`
+           : `<div class="ue-row"><label>Von${sel("ue-von", langs(true, true), f.von)}</label><span class="ue-arrow">→</span><label>Nach${sel("ue-nach", langs(false, false), f.nach)}</label></div>`}
+      <h4>Eingänge <small>woher der Ton kommt</small></h4>
+      <div class="ue-chips">${f.ein.map((e, i) => `<span class="ue-chip in">${ico(EIN_ICO[e.art])}${esc(einLabel(e))}<button data-act="ue-ein-del" data-i="${i}" aria-label="Entfernen">×</button></span>`).join("") || '<span class="hint">Kein Eingang: tippen geht immer.</span>'}</div>${einAdd}
+      <h4>Ausgänge <small>wo die Übersetzung rauskommt</small></h4>
+      <div class="ue-chips">${f.aus.map((a, i) => `<span class="ue-chip out">${ico(AUS_ICO[a.art])}${esc(ausLabel(a))}<button data-act="ue-aus-del" data-i="${i}" aria-label="Entfernen">×</button></span>`).join("") || '<span class="hint">Kein Ausgang: Untertitel hier.</span>'}</div>${ausAdd}
+      <label class="ue-check"><input type="checkbox" id="ue-lokal" ${f.lokal ? "checked" : ""}> Nur lokale KI (kostet nichts, langsamer)</label>
+      <div class="ue-btns"><button class="small-btn pri ue-go" data-act="ue-start">${ico("i-play")}Übersetzung starten</button>${S.d.sitzungen.some(s => s.aktiv) ? `<button class="small-btn" data-act="ue-new-x">Abbrechen</button>` : ""}</div>
+      <p class="hint">Per Sprache geht alles auch ohne Fenster: „Übersetze live aus dem Englischen“, „Dolmetsche zwischen Deutsch und Türkisch“, „Übersetze das Video &lt;Link&gt; auf Deutsch über den Lautsprecher im Wohnzimmer“, „Übersetzung beenden“.</p></div>`;
+  }
+  function readLangs() {
+    const f = S.form, g = id => $("#" + id) && $("#" + id).value;
+    if (g("ue-von")) f.von = g("ue-von"); if (g("ue-nach")) f.nach = g("ue-nach"); if (g("ue-a")) f.a = g("ue-a"); if (g("ue-b")) f.b = g("ue-b");
+    if ($("#ue-lokal")) f.lokal = $("#ue-lokal").checked;
+  }
+  function addX(kind) {
+    const art = $(`#ue-${kind}-art`).value, box = $(`#ue-${kind}-x`); if (!box) return;
+    if (kind === "ein") box.innerHTML = art === "link" ? `<input id="ue-ein-url" placeholder="https://… (YouTube, Stream, Radio, rtsp://…)" inputmode="url">`
+      : art === "kamera" ? (S.z.kameras.length ? sel("ue-ein-cam", S.z.kameras.map(c => [c.id, c.name]), S.z.kameras[0].id) : `<span class="hint">Keine Kamera mit Stream eingerichtet</span>`)
+      : sel("ue-ein-dev", devOpts(), DEVICE_ID);
+    else box.innerHTML = art === "ha" ? (S.z.lautsprecher.length ? sel("ue-aus-ha", S.z.lautsprecher.map(l => [l.id, l.name]), S.z.lautsprecher[0].id) : `<span class="hint">${S.z.ha ? "Keine Lautsprecher in Home Assistant" : "Home Assistant ist nicht verbunden"}</span>`)
+      : art === "push" ? "" : sel("ue-aus-dev", devOpts(), DEVICE_ID);
+  }
+  async function act(a, b) {
+    const f = S.form;
+    if (a === "ue-close") return open(false);
+    if (a === "ue-reload") { await load(); return render(); }
+    if (a === "ue-new") { S.showNew = true; return render(); }
+    if (a === "ue-new-x") { S.showNew = false; return render(); }
+    if (a === "ue-pick") { S.cur = b.dataset.id; if (!S.lines[S.cur] || !S.sess.some(s => s.id === S.cur)) { const j = await getj(`/j/ue/${S.cur}/zeilen`); S.lines[S.cur] = (j && j.zeilen) || []; } return render(); }
+    if (a === "ue-modus") { readLangs(); f.modus = b.dataset.v; return render(); }
+    if (a === "ue-ein-del") { readLangs(); f.ein.splice(+b.dataset.i, 1); return render(); }
+    if (a === "ue-aus-del") { readLangs(); f.aus.splice(+b.dataset.i, 1); return render(); }
+    if (a === "ue-ein-add") {
+      readLangs(); const art = $("#ue-ein-art").value;
+      if (art === "link") { const u = ($("#ue-ein-url") || {}).value?.trim(); if (!/^(https?|rtsps?|rtmps?|srt):\/\//i.test(u || "")) return toast("Bitte einen Link mit http(s)://, rtsp://, rtmp:// oder srt:// eingeben", "err"); f.ein.push({ art, url: u }); }
+      else if (art === "kamera") { const c = $("#ue-ein-cam"); if (!c) return; f.ein.push({ art, id: c.value }); }
+      else { const g = $("#ue-ein-dev").value; if (f.ein.some(e => e.art === art && e.geraet === g)) return toast("Diesen Eingang gibt es schon"); f.ein.push({ art, geraet: g }); }
+      return render();
+    }
+    if (a === "ue-aus-add") {
+      readLangs(); const art = $("#ue-aus-art").value, sp = ($("#ue-aus-sp") || {}).value || "", o = sp ? { sprache: sp } : {};
+      if (art.startsWith("geraet")) f.aus.push({ art: "geraet", geraet: $("#ue-aus-dev").value, sprechen: art !== "geraet-t", text: art !== "geraet-s", ...o });
+      else if (art === "ha") { const x = $("#ue-aus-ha"); if (!x) return toast("Kein Home-Assistant-Lautsprecher verfügbar", "err"); f.aus.push({ art, entity: x.value, ...o }); }
+      else { if (f.aus.some(x => x.art === "push" && (x.sprache || "") === sp)) return; f.aus.push({ art: "push", ...o }); }
+      return render();
+    }
+    if (a === "ue-start") {
+      readLangs(); b.disabled = true;
+      const body = { modus: f.modus, von: f.von, nach: f.nach, sprachen: [f.a, f.b], lokal: f.lokal, ein: f.ein, aus: f.aus };
+      let j; try { j = await (await jpost("/j/ue/start", body)).json(); } catch (e) { j = { fehler: e.message }; }
+      b.disabled = false; if (!res(j)) return;
+      try { sfx("confirm"); } catch {}
+      S.cur = j.sitzung.id; S.showNew = false; S.lines[S.cur] = [];
+      // PC-Ton auf diesem Gerät: der Klick hier zählt als Freigabe, sofort teilen
+      if (j.sitzung.ein.some(e => e.art === "ton" && e.geraet === DEVICE_ID)) { S.tonOk.add(S.cur + ":ton"); capStart(j.sitzung, "ton"); }
+      toast("Übersetzung läuft: " + j.sitzung.name, "ok");
+      await load(); render(); return tick();
+    }
+    if (a === "ue-stop") { await jpost(`/j/ue/${b.dataset.id}/stop`, {}); for (const k of Object.keys(S.cap)) if (S.cap[k].sid === b.dataset.id) capStop(k); toast("Übersetzung beendet"); await load(); await tick(); return render(); }
+    if (a === "ue-del") { if (!(await jConfirm("Mitschrift dieser Übersetzung löschen?", { title: "Live-Übersetzer", ok: "Löschen", danger: true }))) return; await jpost(`/j/ue/${b.dataset.id}/loeschen`, {}); delete S.lines[b.dataset.id]; if (S.cur === b.dataset.id) S.cur = ""; await load(); return render(); }
+    if (a === "ue-sub") { S.subClosed.delete(b.dataset.id); const v = S.sess.find(s => s.id === b.dataset.id); if (v) subWin(v); return; }
+    if (a === "ue-ton-go") { $("#ue-tonbar").hidden = true; const v = S.sess.find(s => s.id === b.dataset.id); if (v) { S.tonOk.add(v.id + ":ton"); delete S.failed[v.id + ":ton"]; capStart(v, "ton"); } return; }
+    if (a === "ue-ton-x") { $("#ue-tonbar").hidden = true; return; }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='ue-']");
+    if (b && b.closest("#ue-dlg, #ue-bg, #ue-tonbar")) { if (b.tagName !== "A") e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-mact="uebersetzer"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", e => {
+    if (e.target.id === "ue-ein-art") addX("ein");
+    else if (e.target.id === "ue-aus-art") addX("aus");
+    else if (e.target.id === "ue-file" && e.target.files[0]) {
+      const fd = new FormData(); fd.append("datei", e.target.files[0]); const id = S.cur; toast("Datei wird übersetzt …");
+      fetch(`/j/ue/${id}/datei`, { method: "POST", body: fd }).then(r => r.json()).then(j => { if (res(j)) toast(`${j.teile} Abschnitt(e) übersetzt`, "ok"); tick(); }).catch(() => toast("Server nicht erreichbar", "err"));
+      e.target.value = "";
+    }
+  });
+  document.addEventListener("submit", async e => {
+    const f = e.target.closest(".ue-type"); if (!f) return; e.preventDefault();
+    const i = $("#ue-type"), text = i.value.trim(); if (!text) return; i.value = "";
+    let j; try { j = await (await jpost(`/j/ue/${f.dataset.id}/ein`, { text, art: "text" })).json(); } catch (x) { j = { fehler: x.message }; }
+    if (res(j)) tick();
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && S.open && !document.fullscreenElement && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  document.addEventListener("ue-lines", () => { if (S.open) renderLines(); });
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "ue") setTimeout(tick, 150); }; }
+
+  /* Untertitel als Anzeige-Fenster (auch an der Monitorwand, durchsichtig über einem Video) */
+  if (typeof SHOW !== "undefined") SHOW.addType("ue-sub", (W, body) => {
+    body.innerHTML = `<div class="ue-subw"><div class="ue-subl"></div></div>`;
+    const box = body.querySelector(".ue-subl");
+    const draw = () => {
+      const v = S.sess.find(s => s.id === W.data.sid), aus = v && v.rolle && v.rolle.aus;
+      const ls = (S.lines[W.data.sid] || []).slice(-5);
+      if (!ls.length) { box.innerHTML = `<div class="ue-subh">${v ? "Wartet auf Sprache …" : "Übersetzung beendet."}</div>`; return; }
+      box.innerHTML = ls.map((z, i) => { const L = v ? outLang(v, aus || {}, z) : Object.keys(z.ue || {})[0]; const tx = (z.ue || {})[L] || Object.values(z.ue || {})[0] || z.text;
+        return `<div class="ue-subx ${i === ls.length - 1 ? "neu" : ""}">${aus && aus.original || !v ? `<small>${esc(z.text)}</small>` : ""}<span>${esc(tx)}</span></div>`; }).join("");
+      box.scrollTop = box.scrollHeight;
+    };
+    const on = () => draw(); document.addEventListener("ue-lines", on);
+    W.stop = () => { document.removeEventListener("ue-lines", on); if (S.sess.some(s => s.id === W.data.sid)) S.subClosed.add(W.data.sid); };
+    draw(); if (!S.sess.length) tick();
+  }, "i-lang");
+
+  setTimeout(tick, 2500);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  return { open, tick, say, get sessions() { return S.sess; },
+    voice(c) { c = c || {}; if (c.stop) { for (const k of Object.keys(S.cap)) capStop(k); tick(); return; } if (c.id) { S.cur = c.id; setTimeout(tick, 200); if (!S.open) open(true, { id: c.id }); return; } open(true, c); } };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "uebersetzer", n: "Live-Übersetzer", i: "i-lang", g: "tools", m: "uebersetzer" });
+{ const st = document.createElement("style"); st.id = "tk-ue"; st.textContent = `
+  #ue-dlg { width: min(1060px, 98vw); }
+  #ue-dlg .dlg-body { overflow-x: hidden; display: flex; flex-direction: column; gap: 14px; }
+  #ue-dlg h3 { margin: 0 0 8px; font: 600 14px var(--display, inherit); letter-spacing: .04em; text-transform: uppercase; color: var(--accent); display: flex; align-items: center; gap: 10px; }
+  #ue-dlg h3 small { text-transform: none; color: var(--muted); font-weight: 400; letter-spacing: 0; }
+  #ue-dlg h4 { margin: 12px 0 6px; font-size: 13px; } #ue-dlg h4 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  #ue-dlg input:not([type=checkbox]):not([type=file]), #ue-dlg select { background: rgba(0,0,0,.28); border: 1px solid var(--line); color: inherit; border-radius: 10px; padding: 8px 10px; font: inherit; min-width: 0; box-sizing: border-box; max-width: 100%; }
+  #ue-dlg input:focus, #ue-dlg select:focus { outline: none; border-color: var(--accent); }
+  #ue-dlg .ue-runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+  #ue-dlg .ue-run { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; background: rgba(0,0,0,.18); min-width: 0; }
+  #ue-dlg .ue-run.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  #ue-dlg .ue-rh { display: flex; align-items: center; gap: 8px; min-width: 0; } #ue-dlg .ue-rh b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ue-dlg .ue-dot { width: 9px; height: 9px; border-radius: 50%; background: #3fb950; box-shadow: 0 0 8px #3fb950; flex: none; animation: mpulse2 1.6s infinite; }
+  #ue-dlg .ue-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; }
+  #ue-dlg .ue-chips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+  #ue-dlg .ue-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; border-radius: 999px; padding: 3px 9px; border: 1px solid var(--line); max-width: 100%; overflow-wrap: anywhere; }
+  #ue-dlg .ue-chip .i { width: 14px; height: 14px; flex: none; } #ue-dlg .ue-chip i { color: var(--muted); font-style: normal; }
+  #ue-dlg .ue-chip.in { border-color: rgba(var(--acc-rgb, 34, 211, 238), .45); } #ue-dlg .ue-chip.out { border-color: rgba(63,185,80,.5); }
+  #ue-dlg .ue-chip button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0 0 0 2px; line-height: 1; }
+  #ue-dlg .ue-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } #ue-dlg a.small-btn { text-decoration: none; }
+  #ue-dlg .small-btn .i { width: 15px; height: 15px; margin-right: 4px; vertical-align: -3px; }
+  #ue-dlg .small-btn.danger { color: var(--err, #f85149); }
+  #ue-dlg .ue-warn { color: #e3b341; font-size: 12px; }
+  #ue-dlg .ue-lines { max-height: 46vh; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  #ue-dlg .ue-ln { display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.05); }
+  #ue-dlg .ue-ln small { color: var(--muted); font-size: 11.5px; } #ue-dlg .ue-orig { color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+  #ue-dlg .ue-tr { font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; } #ue-dlg .ue-tr b { font: 600 10.5px var(--mono, monospace); color: var(--accent); border: 1px solid var(--accent); border-radius: 5px; padding: 0 4px; margin-right: 7px; vertical-align: 2px; }
+  #ue-dlg .ue-type { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; } #ue-dlg .ue-type input { flex: 1 1 220px; }
+  #ue-dlg .ue-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  #ue-dlg .ue-seg button { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0,0,0,.2); color: inherit; cursor: pointer; font: 600 14px inherit; align-items: center; }
+  #ue-dlg .ue-seg button .i { grid-row: span 2; width: 22px; height: 22px; } #ue-dlg .ue-seg button small { color: var(--muted); font-weight: 400; font-size: 12px; }
+  #ue-dlg .ue-seg button.on { border-color: var(--accent); background: var(--accent-dim, rgba(34,211,238,.12)); color: var(--accent); }
+  #ue-dlg .ue-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: end; }
+  #ue-dlg .ue-row label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; } #ue-dlg .ue-row select { width: 100%; }
+  #ue-dlg .ue-arrow { font-size: 20px; color: var(--accent); padding-bottom: 7px; }
+  #ue-dlg .ue-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; align-items: center; } #ue-dlg .ue-add > span { display: contents; }
+  #ue-dlg .ue-add select, #ue-dlg .ue-add input { flex: 1 1 180px; }
+  #ue-dlg .ue-check { display: flex; gap: 8px; align-items: center; margin: 12px 0 10px; font-size: 13px; }
+  #ue-dlg .ue-go { padding: 9px 16px; font-size: 14px; }
+  #ue-dlg .ue-old { display: flex; flex-direction: column; gap: 4px; } #ue-dlg .ue-oldi { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); }
+  #ue-dlg .ue-oldi.on .ue-li b { color: var(--accent); }
+  #ue-dlg .ue-li { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; text-align: left; background: none; border: none; color: inherit; cursor: pointer; padding: 7px 2px; font: inherit; }
+  #ue-dlg .ue-li small { color: var(--muted); } #ue-dlg .ue-li b { overflow-wrap: anywhere; }
+  body.mobile #ue-dlg .ue-runs { grid-template-columns: minmax(0, 1fr); } body.mobile #ue-dlg .ue-lines { max-height: 40vh; }
+  body.mobile #ue-dlg .ue-row { grid-template-columns: minmax(0, 1fr); } body.mobile #ue-dlg .ue-arrow { display: none; }
+  #ue-tonbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 9000; display: flex; gap: 10px; align-items: center;
+    background: rgba(var(--dk-rgb, 4, 10, 18), .95); border: 1px solid var(--accent); border-radius: 14px; padding: 10px 12px; max-width: calc(100vw - 24px); box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: 13.5px; }
+  #ue-tonbar > .i { width: 22px; height: 22px; color: var(--accent); flex: none; }
+  .ue-subw { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; padding: 8px 14px; box-sizing: border-box; }
+  .ue-subl { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .ue-subx { display: flex; flex-direction: column; gap: 2px; opacity: .55; transition: opacity .3s; } .ue-subx.neu { opacity: 1; }
+  .ue-subx span { font: 600 clamp(17px, 2.3vw, 26px)/1.3 var(--sans, inherit); text-shadow: 0 2px 6px rgba(0,0,0,.85); overflow-wrap: anywhere; }
+  .ue-subx small { color: var(--muted); font-size: 13px; } .ue-subh { color: var(--muted); font-size: 14px; }`; document.head.append(st); }
+</script>
+<script>
 /* ================= Widget-Aktionen ohne eigenen Menüpunkt (?run=<id> aus dem Handy-Widget) =================
    k_<kachel> = Kachel groß öffnen (ZOOM), claude = Claude-Aufträge, sms = SMS-Einstellungen, convs = frühere Unterhaltungen.
    Alles andere läuft wie bisher über ACTS/runAct. Neue Widget-Aktion: hier eintragen und in Widgets.java (ACTS). */
@@ -24723,6 +25163,7 @@ const VIEWS = (() => {
     F("cterm", "Hacker-Terminal", "i-kbd", "#ct-dlg"),
     F("avatar", "Avatar-Modus", "i-avatar", "#av-dlg"),
     F("deepfake", "Deepfake-Prüfer", "i-dfcheck", "#df-dlg"),
+    F("uebersetzer", "Live-Übersetzer", "i-lang", "#ue-dlg"),
     F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
     F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
     F("diag", "Diagnose", "i-cpu", "#dg-dlg"),
@@ -25260,7 +25701,7 @@ const VIEWS = (() => {
 const HUB = (() => {
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
-    { id: "g-mit", n: "Mitschreiben", i: "i-note", g: "jarvis", hub: ["listen", "meeting"], menu: true, say: ["mitschreiben", "mitschreib-gruppe"] },
+    { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv"], say: ["server", "meine server"] },
     { id: "g-vm", n: "Virtuelle Geräte", i: "i-pc", g: "tools", hub: ["android", "windows", "linux"], say: ["virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "ruview"], say: ["geräte", "meine geräte", "gerätegruppe"] },
