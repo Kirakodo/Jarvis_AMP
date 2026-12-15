@@ -59,7 +59,7 @@ Die Anpassungen liegen in `server/weltblick/` (`jarvis.css`, `jarvis.js`, `de-ex
 „Welche Schiffe sind vor Hamburg?“. Jarvis holt die Daten über die Werkzeuge des Weltblicks (`/mcp`), antwortet kurz und
 öffnet den Globus an der passenden Stelle mit den passenden Ebenen. Im Weltblick-Fenster gibt es oben ein eigenes Fragefeld
 und den Reiter **Übersicht** mit allem, was abrufbar ist (ein Tipp auf eine Beispielfrage fragt Jarvis).
-Am besten klappt das mit einer externen KI (Einstellungen > Verbindungen); das lokale Modell öffnet den Globus nur mit den passenden Ebenen.
+Am besten klappt das mit einer externen KI (Einstellungen > Alle Geräte); das lokale Modell öffnet den Globus nur mit den passenden Ebenen.
 „Über mir“ nutzt den Standort, den das HUD für das Wetter kennt.
 
 **Einrichten (einmalig):**
@@ -327,7 +327,7 @@ benutzte, ändern mit **Größe** am fertigen Modell). Unter „Selbst einstelle
   sehr dünne Teile. Das Objekt steht still und du gehst herum (nicht in der Hand drehen). Jarvis schneidet Boden und
   Umgebung selbst weg. Grundlage: COLMAP (BSD) und OpenMVS (AGPL), als eigene Programme aus conda-forge.
 - **Meshy**: Cloud-KI, bis 4 Fotos rundum, schneller und genauer, kostet Guthaben. Braucht einen API-Schlüssel
-  (Einstellungen → Verbindungen → 3D-Scan).
+  (Einstellungen → Alle Geräte → 3D-Scan).
 
 So geht's:
 1. Einmalig: in AMP **Stop**, **Update**, **Start**. Das erste Update lädt den lokalen 3D-Scan (ca. 3 GB) und die
@@ -648,13 +648,13 @@ Eigene Skripte (.ps1, .bat, .cmd, .py) kommen am PC in den Ordner `.openjarvis\s
 nicht findet, trägst du in `.openjarvis\pc-apps.json` ein, z. B. `{"Mein Spiel": "D:\\Spiele\\spiel.exe"}`.
 Spotify öffnet die Suche (ein Tipp spielt ab), YouTube spielt den ersten Treffer direkt.
 
-**Spotify verbinden:** Unter **Einstellungen → Verbindungen → Spotify** trägst du die Client-ID deiner eigenen Spotify-App ein
+**Spotify verbinden:** Unter **Einstellungen → Alle Geräte → Spotify** trägst du die Client-ID deiner eigenen Spotify-App ein
 (Anleitung steht dort, Redirect-URI `http://127.0.0.1:53682/callback`) und klickst „Mit Spotify verbinden…“. Danach spielt Jarvis
 direkt ab: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf
 dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Das geht auch ohne PC (auf jedem Spotify-Gerät). Ist keins an, öffnet Jarvis
 Spotify am PC. Spotify verlangt dafür ein **Premium-Konto**.
 
-**Filme & Serien (Netflix, Disney+, Prime Video, Crunchyroll):** Unter **Einstellungen → Verbindungen → Filme & Serien**
+**Filme & Serien (Netflix, Disney+, Prime Video, Crunchyroll):** Unter **Einstellungen → Alle Geräte → Filme & Serien**
 trägst du einen kostenlosen TMDB-Schlüssel ein (sagt Jarvis, wo ein Titel in Deutschland im Abo oder gratis läuft) und deine Abos.
 Optional verbindest du Trakt (Geräte-Code wie bei OneDrive) für Verlauf, Merkliste, Bewertungen und Empfehlungen, oder liest den
 Netflix-Verlauf als CSV ein. Sagen: „Was soll ich heute schauen?“, „Starte den Film Dune“, „Starte One Piece auf Crunchyroll“,
@@ -769,7 +769,7 @@ Würfel, so dass …“. Jarvis' eigenen Kern-Code ändert er nicht, nur seine E
 1. GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token.
 2. Repository access: **Only select repositories** → dieses Repo.
 3. Permissions: **Contents** = Read and write, **Pull requests** = Read and write.
-4. Im HUD: Einstellungen → Verbindungen → **GitHub** → Token eintragen → Speichern.
+4. Im HUD: Einstellungen → Alle Geräte → **GitHub** → Token eintragen → Speichern.
 
 Ohne Token läuft die Funktion trotzdem, sie liegt dann nur auf dem Server (`data/plugins`, bleibt bei Updates).
 Im Repo liegen Erweiterungen unter `server/hud/plugins/`.
@@ -906,7 +906,7 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
 
 Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
-  (Einstellungen → Verbindungen → Home Assistant).
+  (Einstellungen → Alle Geräte → Home Assistant).
 - Im HUD erscheint Home Assistant als Gerät `homeassistant` (Geräteliste, Konsole).
 - HACS meldet nur ein Update, wenn sich die Integration selbst ändert: Jede neue Version
   (`custom_components/jarvis/manifest.json`) bekommt automatisch ein eigenes Release `ha-v…`.
@@ -1159,7 +1159,7 @@ Seiten, die eine Anmeldung brauchen, und Adressen im Heimnetz kann Jarvis nicht 
 ### OneDrive
 
 Jarvis kann dein ganzes OneDrive (oder nur bestimmte Ordner) direkt lesen und daraus lernen, auch wenn der PC aus ist.
-Er liest nur, ändert nichts. Einrichtung unter **Einstellungen → Verbindungen → OneDrive** (einmalig, etwa 10 Minuten):
+Er liest nur, ändert nichts. Einrichtung unter **Einstellungen → Alle Geräte → OneDrive** (einmalig, etwa 10 Minuten):
 
 1. Microsoft verlangt für eigene Apps ein kostenloses Azure-Konto. Falls nötig auf azure.microsoft.com/free mit deinem
    Microsoft-Konto anlegen (App-Registrierungen kosten nichts).
@@ -1432,8 +1432,9 @@ Haken raus entfernt die Verknüpfung wieder. Nur am PC sichtbar.
 Schlüssel und Zugänge für alle Dienste gibst du **im HUD** ein, nicht in AMP und nicht in Dateien:
 
 1. HUD öffnen, oben rechts auf das Zahnrad klicken.
-2. Ganz oben auf **Verbindungen und Zugangsdaten…** klicken.
-3. Beim gewünschten Dienst auf **So bekommst du …** klicken und den Schritten folgen.
+2. Reiter **Alle Geräte** wählen. Die Dienste stehen dort in ihren Bereichen (KI und Gedächtnis, Benachrichtigungen,
+   Mail und Kalender, Smart Home, Wetter und Internet, Medien, Server). Oder oben in der Suche den Namen eintippen.
+3. Den Dienst aufklappen, auf **So bekommst du …** klicken und den Schritten folgen.
 4. Werte einfügen, **Speichern**, dann **Testen**. Das KI-Modell wählt Jarvis beim Test selbst.
 5. Sobald ein Dienst verbunden ist, erscheint seine Kachel im HUD von selbst (ein- und ausblenden unter Einstellungen → Kacheln).
 
@@ -1638,7 +1639,7 @@ und jede andere AMP-API-Methode (die Liste kommt live aus dem Panel). Drei Wege,
 
 **Einrichten (einmal):**
 1. In AMP: **Configuration → User Management → Create User**, Name `jarvis`, langes Passwort, Rolle **Super Admins**.
-2. In Jarvis: **Einstellungen → Verbindungen → AMP-Steuerung**: Panel-Adresse (wie im Browser), Benutzer, Passwort.
+2. In Jarvis: **Einstellungen → Alle Geräte → AMP-Steuerung**: Panel-Adresse (wie im Browser), Benutzer, Passwort.
    Panel ohne echtes Zertifikat: Schalter „Selbst-signiertes Zertifikat erlauben“. Hat der Benutzer 2FA: den 2FA-Schlüssel eintragen.
 3. „Speichern“, „Testen“. Ohne eigene Angaben nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.
 
@@ -1778,7 +1779,7 @@ Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Mesht
 - **Ohne SSH einrichten:** Fenster WLAN-Sensor → Einrichten → „Automatisch einrichten“, oder sagen: „Richte den WLAN-Sensor ein“. Jarvis nutzt seinen eigenen Server-Zugang (Root-Server) und startet das Skript selbst als root. Steht der Server dort noch nicht, einmal Adresse + root-Passwort eingeben: Jarvis trägt seinen Schlüssel ein, das Passwort wird nicht gespeichert. Hat Jarvis schon Zugang zu diesem Server, richtet er RuView nach dem Start einmal von selbst ein (Einstellung `rv_auto`). Auch „Mach das Board zum WLAN-Sensor“ startet die Einrichtung, falls nötig. Im Modus „Echte Knoten“ öffnet das Skript UDP 5005 in ufw/firewalld selbst (nur für die Heim-IP). Eine Firewall beim Hoster (Web-Oberfläche) muss man dort freigeben.
 - **Weg 1, auf dem Jarvis-Server (empfohlen):** einmal als root `curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/ruview/ruview-setup.sh | bash`. Das Skript startet den Container `jarvis-ruview` (Abbild `ruvnet/wifi-densepose`) und den Umschalter `jarvis-ruview-ctl`. RuView startet und stoppt mit der AMP-Instanz. Weboberfläche/API nur intern (Port 47300 auf localhost/Docker-Netz, Token). Im Modus „Echte Knoten“ öffnet der Server UDP 5005 nur für die eingetragene Heim-IP.
 - **Board zum WLAN-Sensor machen (per USB):** Board an den PC stecken (Jarvis-HUD am PC offen), Fenster WLAN-Sensor → Reiter **Boards** → „Board erkennen“ → „Zum WLAN-Sensor machen“, oder sagen: „Mach das Board zum WLAN-Sensor im Wohnzimmer“ (Jarvis fragt vorher, weil das Board überschrieben wird). Jarvis erkennt Chip und Speicher selbst (esptool), nimmt die passende Firmware aus den RuView-Releases (ESP32-S3: 4-MB-Paket ohne Display, auch für 8/16 MB; ESP32-C6: C6-Paket; andere Chips werden abgelehnt), prüft die Prüfsummen, trägt WLAN (vom PC gelesen, Passwort bleibt am PC), Ziel-IP (öffentliche IP des Jarvis-Servers bzw. eigener RuView-Server), UDP 5005 und eine Knoten-Nummer ein und stellt RuView auf dem Server auf „Echte Knoten“ mit deiner Heim-IP um. Danach liest Jarvis kurz mit, ob das Board ins WLAN kommt. Nur 2,4-GHz-WLAN. UDP 5005 öffnet Jarvis auf dem Server selbst (ufw/firewalld).
-- **Weg 2, eigener RuView-Server** (PC, Raspberry Pi): Einstellungen → Verbindungen → RuView, Adresse + Token. Steht er im Heimnetz, fragt Jarvis über den PC (Jarvis-HUD am PC offen).
+- **Weg 2, eigener RuView-Server** (PC, Raspberry Pi): Einstellungen → Alle Geräte → RuView, Adresse + Token. Steht er im Heimnetz, fragt Jarvis über den PC (Jarvis-HUD am PC offen).
 - **Fenster:** Menü → Werkzeuge → „WLAN-Sensor“, oder Kachel „WLAN-Sensor“. Reiter Live (Raum von oben, Messwerte, Anwesenheit der letzten 3 Stunden, Knoten), Einrichten, Boards, Hilfe.
 - **Sprache (ohne Fenster):** „Ist jemand zuhause?“, „Wie viele Leute sind im Raum?“, „Wann war zuletzt jemand da?“, „Puls laut WLAN-Sensor“, „Öffne den WLAN-Sensor“, „Starte den WLAN-Sensor“, „Stoppe den WLAN-Sensor“, „Mach das Board zum WLAN-Sensor“, „Richte den WLAN-Sensor ein“.
 - **Push:** möglicher Sturz (nur echte Messung) → Push an App und Uhr (Art „WLAN-Sensor“).
@@ -1798,7 +1799,7 @@ Jarvis sammelt Daten und analysiert sie mit dem PyData-Stack (Pandas, NumPy, Sci
 - **Netz (wie Gephi):** Von/Nach-Spalte (jede Zeile eine Verbindung) oder „verbinden, wenn sie dasselbe teilen“. Knoten, Kanten, Dichte, Gruppen (Louvain, Modularität), PageRank, Grad, Betweenness, Kräfte-Layout zum Zoomen und Antippen.
 - **Export:** Tableau `.hyper` (braucht `tableauhyperapi`, nur x86-Server), Excel (Daten, Steckbrief, Auffälligkeiten), CSV, CSV für deutsches Excel, JSON, Parquet, Gephi `.gexf` (mit Layout, Farben je Gruppe, Größe nach PageRank), GraphML, Gephi-Tabellen (knoten.csv/kanten.csv), Jupyter-Notebook mit Pandas-Code, ZIP-Paket. Optional nur das Analyse-Ergebnis. In der Handy-App öffnet der Download im Browser über einen Link, der 15 Minuten gilt.
 - **Sprache (ohne Fenster):** „Analysiere Ausgaben: wofür gebe ich am meisten aus?“, „Analysiere Gewicht pro Monat“, „Exportiere Ausgaben für Tableau / für Gephi / als Notebook“, „Trag 80,5 in den Datensatz Gewicht ein“, „Sammle jede Stunde sensor.strom_verbrauch in Strom“, „Welche Datensätze habe ich?“, „Öffne das Daten-Labor“.
-- **Gehirn:** jeder Datensatz (Spalten, Quelle, Auffälligkeiten) und jede beantwortete Frage wird als Fakt gelernt (abschaltbar: Einstellungen → Verbindungen → Daten-Labor).
+- **Gehirn:** jeder Datensatz (Spalten, Quelle, Auffälligkeiten) und jede beantwortete Frage wird als Fakt gelernt (abschaltbar: Einstellungen → Alle Geräte → Daten-Labor).
 - **Werkzeuge:** Gruppe „Daten-Labor“ (`daten_liste`, `daten_analysieren`, `daten_zeigen`, `daten_eintragen`, `daten_sammeln`, `daten_export`).
 - **Ablage:** `data/datenlabor/<id>/` (data.pkl + meta.json). Pakete kommen mit dem AMP-Update (`pandas numpy openpyxl pyarrow networkx scipy`, optional `tableauhyperapi`).
 - **Endpunkte:** `/j/daten` (GET Liste, POST `aktion=quelle|neu_leer|zeilen|profil|diagramm|netz|frage|ansicht_speichern|ansicht_loeschen|als_neu|umbenennen|loeschen|zeile|sammler|sammeln_jetzt|link`), `/j/daten/upload`, `/j/daten/{id}/export?fmt=…`, `/j/daten/dl/{token}`.
@@ -1910,7 +1911,7 @@ Jarvis ohne Internet erreichen: Jarvis bekommt eine eigene Handynummer bei einem
 
 ### Ausprobieren ohne Nummer
 
-1. Einstellungen → Verbindungen → **SMS**.
+1. Einstellungen → Alle Geräte → **SMS**.
 2. „Meine Nummer“: deine Handynummer eintragen (z. B. `0170 1234567`, wird zu `+49170…`). Anbieter bleibt „Attrappe“.
 3. „Speichern“.
 4. Unten einen Text eingeben (z. B. „Wie wird das Wetter morgen?“) und „Simulieren“ drücken. Du siehst die Antwort, die Jarvis per SMS schicken würde.
@@ -1921,7 +1922,7 @@ Jarvis ohne Internet erreichen: Jarvis bekommt eine eigene Handynummer bei einem
 1. Auf [twilio.com](https://www.twilio.com) ein Konto anlegen.
 2. In der Twilio Console eine Nummer kaufen, die **SMS** kann (Phone Numbers → Buy a number, Haken bei SMS). Für deutsche Nummern verlangt Twilio eine Adresse/Ausweis-Prüfung. Kosten: ein paar Euro im Monat plus pro SMS.
 3. In der Twilio Console oben „Account SID“ (beginnt mit `AC`) und „Auth Token“ kopieren.
-4. In Jarvis: Einstellungen → Verbindungen → SMS:
+4. In Jarvis: Einstellungen → Alle Geräte → SMS:
    - Anbieter: **Twilio**
    - Twilio Account SID und Auth Token einfügen
    - Jarvis-Nummer: die gekaufte Nummer
@@ -1966,7 +1967,7 @@ Du rufst die Jarvis-Nummer an und sprichst mit Jarvis wie mit einem Menschen. Un
 - **Stimme:** Daniel, Vicki, Hans, Marlene (Amazon Polly über Twilio) oder Jarvis' eigene Piper-Stimme.
 
 ### Ohne Nummer ausprobieren
-1. Einstellungen → Verbindungen → **Telefon**, Anbieter „Attrappe“, „Telefon benutzen“ an.
+1. Einstellungen → Alle Geräte → **Telefon**, Anbieter „Attrappe“, „Telefon benutzen“ an.
 2. Unten einen Satz eingeben und „Simulieren“: du siehst, was Jarvis am Telefon sagen würde.
 3. Ohne Fenster: „Simuliere einen Anruf: Wie wird das Wetter morgen?“
 
@@ -1985,7 +1986,7 @@ Du rufst die Jarvis-Nummer an und sprichst mit Jarvis wie mit einem Menschen. Un
 
 Jarvis macht KI-Bilder, KI-Stimme und sprechende KI-Videos von dir selbst oder von Personen, die **selbst** zugestimmt haben. Gesichter, die Jarvis über die Kameras gelernt hat, nutzt der Avatar-Modus nie.
 
-1. Schlüssel eintragen: Einstellungen → Verbindungen → **Avatar-Modus**. ElevenLabs (Stimme) und D-ID (Video) sind freiwillig. Bilder laufen über deinen Gemini- oder OpenAI-Schlüssel.
+1. Schlüssel eintragen: Einstellungen → Alle Geräte → **Avatar-Modus**. ElevenLabs (Stimme) und D-ID (Video) sind freiwillig. Bilder laufen über deinen Gemini- oder OpenAI-Schlüssel.
 2. Menü → **Avatar-Modus** → „Meinen Avatar einrichten“. Name eintragen, „Kamera an und Aufnahme starten“, den angezeigten Satz sprechen, „Stopp und prüfen“. Jarvis prüft den Satz und macht dabei 3 Fotos.
 3. Andere Personen: Unter **Vorschläge** stehen Namen, die Jarvis schon kennt (Personen/Stimmen, Kamera, Home Assistant). Antippen, dann fragt Jarvis, wie die Person **selbst** zustimmt:
    - **Link oder QR-Code schicken:** Die Person öffnet den Link am eigenen Handy, liest, was passiert, und stimmt mit dem gesprochenen Satz zu oder lehnt ab. Du bekommst eine Meldung. Der Link gilt 7 Tage. Die Person bekommt einen eigenen Widerruf-Link.
@@ -2044,7 +2045,7 @@ Eigene Server direkt in Jarvis (nicht über AMP): Fenster **Root-Server** (Funkt
 
 Prüft alle 5 Minuten, ob eine eigene App mit allem, was sie braucht, läuft.
 
-1. HUD öffnen, Zahnrad → **Verbindungen und Zugangsdaten…** → **Apps und Systeme überwachen**.
+1. HUD öffnen, Zahnrad → **Alle Geräte** → **Apps und Systeme überwachen**.
 2. **ChallengeMe-Vorlage** klicken (oder **+ System**). Es entstehen vier Einträge in der Gruppe „ChallengeMe“.
 3. Bei jedem Eintrag Adresse und Zugangsdaten eintragen, **Testen** klicken, zum Schluss **Speichern**.
 4. Die Kachel **App-Systeme** erscheint von selbst.

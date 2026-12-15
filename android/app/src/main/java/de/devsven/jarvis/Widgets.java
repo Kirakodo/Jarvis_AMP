@@ -587,7 +587,7 @@ public final class Widgets {
                 String empty = "";
                 if (shown == 0) {
                     if (d.length() == 0) empty = stateText(c, st);
-                    else if (l == null) empty = amp ? "AMP-Steuerung nicht eingerichtet (Einstellungen → Verbindungen)" : "Noch kein Root-Server eingetragen";
+                    else if (l == null) empty = amp ? "AMP-Steuerung nicht eingerichtet (Einstellungen → Alle Geräte)" : "Noch kein Root-Server eingetragen";
                     else empty = amp ? "Keine Instanzen" : "Noch kein Root-Server eingetragen";
                 }
                 v.setViewVisibility(R.id.w_empty, empty.isEmpty() ? View.GONE : View.VISIBLE);
