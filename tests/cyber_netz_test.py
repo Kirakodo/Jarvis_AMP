@@ -185,6 +185,7 @@ with TestClient(h.app) as cl:
     r = run(say("Köder an"))
     check(r and "Decoy-Netz läuft" in r.get("say", "") and h.cy_koeder_conf()["an"], f"„Köder an“ ({(r or {}).get('say', '')[:70]})")
     KOEDER_TR.append({"t": time.time(), "ip": "192.168.178.40", "port": 2323, "art": "telnet", "daten": "root"})
+    h._devices["pc1"]["seen"] = time.time()  # „Köder an“ kann am Windows-CI über 20 s dauern
     run(h.cy_koeder_sync("pc1"))
     check(any(p[1] == "Jarvis Decoy" and "Handy Gast" in p[0] for p in PUSH), "Köder-Treffer -> Alarm-Push mit Gerätename")
     r = run(say("Hat jemand die Köder angefasst?"))
