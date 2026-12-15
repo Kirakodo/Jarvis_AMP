@@ -559,7 +559,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   :is(.drawer,.dlg,.lab,.ds) .set-sec.open { border-color: var(--line-strong); padding-bottom: 10px; }
   :is(.drawer,.dlg,.lab,.ds) .set-sec[hidden], .set-scope-hint[hidden] { display: none !important; }
   .drawer .set-grp { font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin: 20px 2px 4px; opacity: .85; }
-  .drawer .set-grp[hidden] { display: none; }
+  .drawer .set-grp[hidden], .drawer .set-zd-btn[hidden] { display: none; }
+  .drawer .set-zd-btn { margin: 10px 0 4px; }
+  /* E-Mail-Konten: im Fenster Zugangsdaten nur Anmeldung, in den Einstellungen nur Verhalten */
+  #conn-dlg #mk-sec :is(.mk-set, .mk-switches, #mk-wd, label[for=mk-signature], #mk-signature, [data-act=mdes-open-win], .mk-zd-hint) { display: none !important; }
+  .drawer #mk-sec :is(.mk-zd, #mk-adv, [data-act=mk-new], [data-act=mk-test], [data-act=mk-testall]) { display: none !important; }
   .drawer .conn-in input[type=text], .drawer .conn-in input[type=password], .drawer .conn-in input[type=search], .drawer .conn-in input[type=number], .drawer .conn-in textarea, .drawer .conn-in select {
     background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; color: var(--text); font: inherit; width: 100%; max-width: none; }
   .drawer .conn-in .row select[style*="width:auto"] { width: auto; max-width: 60%; }
@@ -597,10 +601,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .lab .lab-col > .set-sec > h3, .ds .set-sec > h3 { font-size: 12px; }
   .ds.set-searching [data-dspane] { display: block !important; }
   .ds.set-searching .ds-tabs { opacity: .45; }
-  body.mobile #as-dlg { left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; }
-  body.mobile #as-dlg .drawer-head, body.mobile #lab .drawer-head { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
-  body.mobile #as-dlg .drawer-head h2, body.mobile #lab .drawer-head h2 { font-size: 18px; }
-  body.mobile #as-dlg .dlg-body { padding: 4px 14px calc(24px + env(safe-area-inset-bottom, 0px)); }
+  body.mobile #conn-dlg, body.mobile #as-dlg { left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; }
+  body.mobile #conn-dlg .drawer-head, body.mobile #as-dlg .drawer-head, body.mobile #lab .drawer-head { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+  body.mobile #conn-dlg .drawer-head h2, body.mobile #as-dlg .drawer-head h2, body.mobile #lab .drawer-head h2 { font-size: 18px; }
+  body.mobile #conn-dlg .dlg-body, body.mobile #as-dlg .dlg-body { padding: 4px 14px calc(24px + env(safe-area-inset-bottom, 0px)); }
   body.mobile .lab { left: 0; top: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; transform: none !important; }
   body.mobile .lab .lab-body { padding: 4px 14px calc(24px + env(safe-area-inset-bottom, 0px)); gap: 0; }
   body.mobile .set-x input[type=text], body.mobile .set-x input[type=password], body.mobile .set-x textarea, body.mobile .set-x select { font-size: 15px; padding: 9px 10px; }
@@ -2450,7 +2454,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <div class="drawer-body">
     <p class="set-empty hint" hidden>Nichts gefunden. Du kannst Jarvis auch fragen, z. B. „Stell die Lautstärke auf 50 Prozent“.</p>
     <p class="hint set-scope-hint" data-scope="dev">Gilt nur auf diesem Gerät. Jedes Handy, Tablet und jeder PC hat hier eigene Werte.</p>
-    <p class="hint set-scope-hint" data-scope="all">Gilt für alle Geräte gleich und liegt auf dem Server. Änderst du hier etwas, übernehmen es alle anderen Geräte von selbst. Schlüssel und Passwörter liegen nur auf dem Server (<code>jarvis/data/secrets.json</code>) und werden hier nur gekürzt gezeigt. Ein leeres Feld lässt den gespeicherten Wert unverändert, „löschen“ entfernt ihn.</p>
+    <p class="hint set-scope-hint" data-scope="all">Gilt für alle Geräte gleich und liegt auf dem Server. Änderst du hier etwas, übernehmen es alle anderen Geräte von selbst.</p>
+    <button class="wide-btn set-zd-btn" data-scope="all" data-act="conn-open"><svg class="i"><use href="#i-plug"/></svg> Zugangsdaten (Adressen, Schlüssel, Passwörter)…</button>
 
     <!-- ======== Dieses Gerät ======== -->
     <section class="set-sec" data-scope="dev" data-sec="geraet">
@@ -2558,28 +2563,15 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <p class="hint">Geprüft werden alle Modelle auf dem Server, nicht nur das aktive. Das aktive wird vor dem Umstellen gesichert und getestet, die anderen werden nur neu geladen. Der Server prüft einmal am Tag selbst und meldet Neues. Per Sprache: „Prüfe alle Modelle auf Updates“, „Aktualisiere alle Modelle“, „Richte Nemotron ein“, „Zurück zum Standard-Modell“, „Welches Modell ist das beste?“. Antwortet ein lokales Modell zuerst und ist zu langsam, stellt Jarvis es von selbst nach hinten und schickt dir eine Nachricht.</p>
     </section>
 
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-externe-ki">
-    <h3>Externe KI: Schlüssel und Reihenfolge</h3>
-    <p class="hint">Jarvis fragt die Anbieter in dieser Reihenfolge. Antwortet einer nicht, nimmt er den nächsten, zuletzt das lokale Modell.</p>
-    <div id="prov-list"></div>
-    </section>
-
     <section class="set-sec conn-in" data-scope="all" data-sec="c-claude">
     <h3>Claude (Admin-Key)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
-        <div><label>Admin-Key der Claude Console</label><input type="password" data-f="claude_admin_key" autocomplete="new-password" placeholder="sk-ant-admin…"></div>
         <div><label>Kosten: Monatsgrenze in US-Dollar (leer = keine)</label><input type="text" inputmode="decimal" data-f="claude_limit_month" autocomplete="off" placeholder="z. B. 50"></div>
         <div><label>Kosten: Tagesgrenze in US-Dollar (leer = keine)</label><input type="text" inputmode="decimal" data-f="claude_limit_day" autocomplete="off" placeholder="z. B. 5"></div>
       </div>
       <div class="row"><label>Kosten-Warnung per Push (bei 80 % und 100 % der Grenze)</label><input type="checkbox" class="switch" data-f="claude_watch" data-default="1"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="claude">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="claude_admin_key,claude_limit_month,claude_limit_day">löschen</button><span class="st"></span></div>
-      <details><summary>So bekommst du den Admin-Key (einmalig)</summary><ol>
-        <li>Öffne <a href="https://platform.claude.com/settings/admin-keys" target="_blank" rel="noopener">platform.claude.com → Settings → Admin keys</a> (nur als Admin der Organisation).</li>
-        <li>„Create admin key“, Name „Jarvis“, Key kopieren (beginnt mit sk-ant-admin).</li>
-        <li>Hier einfügen, Grenzen eintragen, „Speichern“, dann „Testen“. Oder den Key einfach in den Chat schicken.</li>
-        <li>Fragen per Sprache: „Was hat Claude diesen Monat gekostet?“ oder „Setze die Claude-Grenze auf 50 Dollar“.</li>
-        <li>Hinweis: Nur API-Kosten der Claude Console. Ein claude.ai-Abo zeigt Anthropic darüber nicht an. Die Zahlen kommen mit 4 bis 24 Stunden Verzögerung.</li></ol></details>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="Claude">Zugangsdaten…</button><span class="st"></span></div>
     </div>
     </section>
 
@@ -2707,18 +2699,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-whatsapp-benachrichtigungen">
     <h3>WhatsApp-Benachrichtigungen (CallMeBot, nur an deine eigene Nummer)</h3>
-    <div class="conn-grid">
-      <div><label>Deine Handynummer mit Ländervorwahl</label><input type="text" id="c-wa-phone" placeholder="+491701234567" autocomplete="off"></div>
-      <div><label>API-Schlüssel von CallMeBot</label><input type="password" id="c-wa-key" autocomplete="new-password"></div>
-    </div>
     <div class="row"><label for="c-push-timers">Auch Timer und Wecker aufs Handy schicken (sonst nur Erinnerungen, rote Alarme und wenn kein HUD offen ist)</label><input type="checkbox" class="switch" id="c-push-timers"></div>
-    <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="wa">Speichern</button><button class="small-btn" data-act="conn-test" data-what="whatsapp">Testnachricht senden</button><button class="small-btn" data-act="conn-clear" data-fields="whatsapp_phone,whatsapp_key">löschen</button><span class="st" id="st-wa"></span></div>
-    <details><summary>So bekommst du den Schlüssel</summary><ol>
-      <li>Öffne <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">callmebot.com → Free API WhatsApp</a>.</li>
-      <li>Speichere die dort angegebene Telefonnummer in deinem Handy als Kontakt (z. B. „CallMeBot“).</li>
-      <li>Schicke diesem Kontakt per WhatsApp genau die Nachricht, die auf der Seite steht.</li>
-      <li>Du bekommst eine Antwort mit deinem API-Schlüssel. Trage ihn hier ein, dazu deine Nummer mit +49.</li>
-      <li>Auf „Speichern“, dann „Testnachricht senden“ klicken.</li></ol></details>
+    <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="wa">Speichern</button><button class="small-btn" data-act="conn-open" data-head="WhatsApp-Benachrichtigungen">Zugangsdaten…</button><span class="st"></span></div>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-sms">
@@ -2726,28 +2708,17 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="conn-sec">
       <div class="hint" style="margin-bottom:6px">Jarvis bekommt eine eigene Handynummer (z. B. bei Twilio). Ohne Internet schreibst du ihm eine SMS, auch über den Satelliten-Modus des Handys, und bekommst die Antwort per SMS. Nur deine Nummer bekommt Antworten. Ohne Nummer: Anbieter „Attrappe“ zum Ausprobieren.</div>
       <div class="conn-grid">
-        <div><label>Anbieter</label><select data-f="sms_anbieter"><option value="attrappe">Attrappe (Test, nichts geht raus)</option><option value="twilio">Twilio</option></select></div>
         <div><label>Meine Nummer (nur diese bekommt Antworten)</label><input type="text" data-f="sms_erlaubt" autocomplete="off" placeholder="+49 170 1234567"></div>
-        <div><label>Jarvis-Nummer (bei Twilio gekauft)</label><input type="text" data-f="sms_nummer" autocomplete="off" placeholder="+49 151 …"></div>
-        <div><label>Twilio Account SID</label><input type="text" data-f="sms_sid" autocomplete="off" placeholder="AC…"></div>
-        <div><label>Twilio Auth Token</label><input type="password" data-f="sms_token" autocomplete="new-password"></div>
         <div><label>Neue SMS holen</label><select data-f="sms_weg"><option value="abholen">Jarvis fragt selbst nach (empfohlen)</option><option value="webhook">Twilio meldet sie (Webhook, nur mit echtem Zertifikat)</option></select></div>
         <div><label>Antwort höchstens (Zeichen)</label><input type="text" inputmode="numeric" data-f="sms_laenge" autocomplete="off" placeholder="300 (60 bis 1600)"></div>
         <div><label>SMS pro Stunde höchstens</label><input type="text" inputmode="numeric" data-f="sms_limit" autocomplete="off" placeholder="30"></div>
         <div><label>Meldungen zusätzlich per SMS</label><select data-f="sms_push"><option value="aus">Nein</option><option value="alarme">Nur Alarme (Sturz, Kamera, Warnungen)</option><option value="ohne_app">Alle, wenn die Jarvis-App offline ist</option><option value="alle">Alle</option></select></div>
       </div>
       <div class="row"><label>SMS benutzen</label><input type="checkbox" class="switch" data-f="sms_use" data-default="0"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="sms">Test-SMS senden</button><button class="small-btn" data-act="c2-clear" data-fields="sms_sid,sms_token,sms_nummer">Twilio-Zugang löschen</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="SMS">Zugangsdaten…</button><span class="st"></span></div>
       <div class="conn-grid"><div><label>SMS ausprobieren (ohne Nummer)</label><input type="text" id="sms-sim-text" autocomplete="off" placeholder="z. B. Wie wird das Wetter morgen?"></div></div>
       <div class="conn-actions"><button class="small-btn" type="button" data-toast="aus" onclick="smsSim()">Simulieren</button><button class="small-btn" type="button" data-toast="aus" onclick="smsHook()">Webhook-Adresse zeigen</button></div>
       <div class="hint" id="sms-sim-out"></div>
-      <details><summary>So richtest du SMS ein (später, wenn du eine Nummer willst)</summary><ol>
-        <li>Auf twilio.com ein Konto anlegen und eine Nummer mit SMS kaufen (ein paar Euro im Monat).</li>
-        <li>In der Twilio Console oben „Account SID“ und „Auth Token“ kopieren und hier einfügen.</li>
-        <li>Die gekaufte Nummer bei „Jarvis-Nummer“, deine Handynummer bei „Meine Nummer“ eintragen.</li>
-        <li>Anbieter „Twilio“, „Speichern“, „Test-SMS senden“. Kommt die SMS an: „SMS benutzen“ einschalten.</li>
-        <li>Im Handy die Jarvis-Nummer als Kontakt speichern. Ohne Netz: Satelliten-Modus, dann SMS an Jarvis.</li>
-        <li>Per Sprache: „Ist SMS eingerichtet?“, „Schalte SMS an“, „Schick mir eine Test-SMS“, „Meine Nummer für SMS ist 0170 …“, „Simuliere eine SMS: Wetter morgen?“.</li></ol></details>
     </div>
     </section>
 
@@ -2756,10 +2727,6 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="conn-sec">
       <div class="hint" style="margin-bottom:6px">Du rufst die Jarvis-Nummer an und sprichst mit Jarvis. Und Jarvis ruft dich an, wenn etwas Wichtiges ist (unten einstellbar), auf Zuruf („Ruf mich an“) oder zu einer Uhrzeit („Ruf mich um 7 an“). Nutzt denselben Twilio-Zugang und „Meine Nummer“ wie SMS. Nur deine Nummer kommt durch. Ohne Nummer: Anbieter „Attrappe“ zum Ausprobieren.</div>
       <div class="conn-grid">
-        <div><label>Anbieter</label><select data-f="tel_anbieter"><option value="attrappe">Attrappe (Test, es klingelt nicht)</option><option value="twilio">Twilio (Zugang wie bei SMS)</option></select></div>
-        <div><label>Jarvis-Nummer fürs Telefon (leer = SMS-Nummer)</label><input type="text" data-f="tel_nummer" autocomplete="off" placeholder="leer lassen oder +49 30 …"></div>
-        <div><label>Verbindung zu Jarvis</label><select data-f="tel_weg"><option value="bruecke">Brücke über Twilio (empfohlen, Jarvis richtet sie selbst ein)</option><option value="direkt">Direkt (nur mit echtem Zertifikat)</option><option value="nur_ansage">Nur Ansage (Jarvis ruft an, Anrufe bei Jarvis gehen nicht)</option></select></div>
-        <div><label>Jarvis-Adresse von außen (leer = automatisch)</label><input type="text" data-f="tel_url" autocomplete="off" placeholder="https://… :Port"></div>
         <div><label>Stimme am Telefon</label><select data-f="tel_stimme"><option value="Polly.Daniel-Neural">Daniel (Mann, natürlich)</option><option value="Polly.Vicki-Neural">Vicki (Frau, natürlich)</option><option value="Polly.Hans">Hans (Mann)</option><option value="Polly.Marlene">Marlene (Frau)</option><option value="jarvis">Jarvis' eigene Stimme (Piper)</option></select></div>
         <div><label>Wann anrufen</label><select data-f="tel_wann"><option value="sofort">Sofort bei jeder gewählten Meldung</option><option value="ohne_app">Nur wenn die Jarvis-App offline ist (Alarme immer)</option></select></div>
         <div><label>Ruhezeit (nicht anrufen)</label><select data-f="tel_ruhe"><option value="server">Wie Server-Ruhezeit</option><option value="eigene">Eigene Zeit (unten)</option><option value="aus">Keine Ruhezeit</option></select></div>
@@ -2786,17 +2753,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <div class="row"><label>Anrufen bei: Einkauf</label><input type="checkbox" class="switch" data-f="tel_k_einkauf" data-default="0"></div>
       <div class="row"><label>Anrufen bei: Fertige Antworten</label><input type="checkbox" class="switch" data-f="tel_k_antwort" data-default="0"></div>
       <div class="row"><label>Anrufen bei: Sonstiges</label><input type="checkbox" class="switch" data-f="tel_k_sonstiges" data-default="0"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="telefon">Testen (Jarvis ruft an)</button><button class="small-btn" type="button" data-toast="aus" onclick="telAct('bruecke')">Brücke neu einrichten</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" type="button" data-toast="aus" onclick="telAct('bruecke')">Brücke neu einrichten</button><button class="small-btn" data-act="conn-open" data-head="Telefon">Zugangsdaten…</button><span class="st"></span></div>
       <div class="conn-grid"><div><label>Anruf ausprobieren (ohne Nummer): was du sagen würdest</label><input type="text" id="tel-sim-text" autocomplete="off" placeholder="z. B. Wie wird das Wetter morgen?"></div></div>
       <div class="conn-actions"><button class="small-btn" type="button" data-toast="aus" onclick="telAct('simulieren')">Simulieren</button><button class="small-btn" type="button" data-toast="aus" onclick="telAct('anrufen')">Ruf mich jetzt an</button><button class="small-btn" type="button" data-toast="aus" onclick="telAct('status')">Stand und letzte Anrufe</button></div>
       <div class="hint" id="tel-out"></div>
-      <details><summary>So richtest du das Telefon ein</summary><ol>
-        <li>Bei Twilio (wie bei SMS) eine Nummer mit „Voice“ kaufen. Für deutsche Nummern verlangt Twilio einen Adressnachweis. Kosten: Nummer ca. 1 € im Monat plus Minutenpreis.</li>
-        <li>Bei SMS „Account SID“, „Auth Token“, „Jarvis-Nummer“ und „Meine Nummer“ eintragen (falls noch nicht).</li>
-        <li>Hier Anbieter „Twilio“, „Speichern“, dann „Testen“. Jarvis richtet die Brücke bei Twilio selbst ein (ca. 1 Minute) und ruft dich an.</li>
-        <li>Klingelt es: „Telefon benutzen“ einschalten. Dann die Jarvis-Nummer anrufen und einfach sprechen. „Tschüss“ oder Auflegen beendet. Taste 1 wiederholt.</li>
-        <li>Wofür Jarvis anruft, stellst du oben ein (Standard: Alarme und Sturz). In der Ruhezeit ruft er nur bei Alarmen an.</li>
-        <li>Per Sprache: „Ruf mich an“, „Ruf mich um 7 an und sag mir …“, „Ruf mich in 20 Minuten an“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ist das Telefon eingerichtet?“, „Simuliere einen Anruf: Wetter morgen?“.</li></ol></details>
     </div>
     </section>
 
@@ -2808,19 +2768,21 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h4 class="set-grp" data-scope="all">Mail und Kalender</h4>
     <section class="set-sec conn-in" data-scope="all" data-sec="c-e-mail-konten">
     <h3>E-Mail-Konten (mehrere Postfächer lesen, ordnen und beantworten)</h3>
+    <div id="mk-set-slot">
     <div class="conn-sec" id="mk-sec">
       <div id="mk-list"><span class="hint">Lade…</span></div>
+      <p class="hint mk-zd-hint">Neues Konto, Passwort und Server: <button class="small-btn" data-act="conn-open" data-head="E-Mail-Konten">Zugangsdaten…</button></p>
       <div class="conn-actions"><button class="small-btn go" data-act="mk-new">+ Konto hinzufügen</button><button class="small-btn" data-act="mk-testall">Alle testen</button><button class="small-btn" data-act="mdes-open-win" data-tab="versand" data-toast="aus">Versandkonto (STRATO) &amp; Mail-Designs…</button><span class="st" id="mk-st"></span></div>
       <div class="mk-form" id="mk-form" hidden>
         <div class="conn-grid">
           <div><label for="mk-address">E-Mail-Adresse</label><input type="email" id="mk-address" placeholder="info@devsven.de" autocomplete="off"></div>
-          <div><label for="mk-provider">Anbieter (wird erkannt)</label><select id="mk-provider"></select></div>
-          <div><label for="mk-password">Passwort</label><input type="password" id="mk-password" autocomplete="new-password"></div>
-          <div><label for="mk-name">Anzeigename (z. B. DevSven Info)</label><input type="text" id="mk-name" autocomplete="off"></div>
-          <div><label for="mk-group">Gruppe (z. B. devsven)</label><input type="text" id="mk-group" list="mk-groups" autocomplete="off"><datalist id="mk-groups"></datalist></div>
-          <div><label for="mk-aliases">Weitere Absender-Adressen (Aliase, mit Komma)</label><input type="text" id="mk-aliases" placeholder="contact@devsven.de, noreply@devsven.de" autocomplete="off"></div>
-          <div><label for="mk-sender_name">Name im Absender</label><input type="text" id="mk-sender_name" placeholder="Sven | DevSven" autocomplete="off"></div>
-          <div><label for="mk-color">Farbe in der Mail-Kachel</label><input type="color" id="mk-color" value="#4fc3f7"></div>
+          <div class="mk-zd"><label for="mk-provider">Anbieter (wird erkannt)</label><select id="mk-provider"></select></div>
+          <div class="mk-zd"><label for="mk-password">Passwort</label><input type="password" id="mk-password" autocomplete="new-password"></div>
+          <div class="mk-set"><label for="mk-name">Anzeigename (z. B. DevSven Info)</label><input type="text" id="mk-name" autocomplete="off"></div>
+          <div class="mk-set"><label for="mk-group">Gruppe (z. B. devsven)</label><input type="text" id="mk-group" list="mk-groups" autocomplete="off"><datalist id="mk-groups"></datalist></div>
+          <div class="mk-set"><label for="mk-aliases">Weitere Absender-Adressen (Aliase, mit Komma)</label><input type="text" id="mk-aliases" placeholder="contact@devsven.de, noreply@devsven.de" autocomplete="off"></div>
+          <div class="mk-set"><label for="mk-sender_name">Name im Absender</label><input type="text" id="mk-sender_name" placeholder="Sven | DevSven" autocomplete="off"></div>
+          <div class="mk-set"><label for="mk-color">Farbe in der Mail-Kachel</label><input type="color" id="mk-color" value="#4fc3f7"></div>
         </div>
         <label class="hint" for="mk-signature">Signatur (kommt unter jede Mail aus diesem Konto)</label>
         <textarea id="mk-signature" rows="3" class="mk-ta"></textarea>
@@ -2873,6 +2835,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Per Sprache, ohne Fenster: „Lies meine Mails“, „Was ist neu bei support@devsven.de?“, „Antworte Anna: der Fehler ist behoben“, „Schreib von info@devsven.de an …“, „Verschieb die Mail von Amazon nach Rechnungen“, „Schalte den Mail-Wächter für support aus“. Gesendet, weitergeleitet oder in den Papierkorb gelegt wird nur nach deinem „Ja“.</li>
         <li>Passwörter liegen nur auf dem Jarvis-Server. Das HUD zeigt sie nie an.</li></ol></details>
     </div>
+    </div>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-mail-waechter">
@@ -2888,40 +2851,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Google Kalender (lesen und Termine eintragen)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
-        <div><label>Client-ID</label><input type="text" data-f="gcal_client_id" placeholder="….apps.googleusercontent.com" autocomplete="off"></div>
-        <div><label>Clientschlüssel</label><input type="password" data-f="gcal_client_secret" autocomplete="new-password"></div>
         <div><label>Termine eintragen in (Kalender-ID, leer = Hauptkalender)</label><input type="text" data-f="gcal_target" placeholder="primary"></div>
         <div><label>Nur diese Kalender anzeigen (Namen, mit Komma; leer = alle sichtbaren)</label><input type="text" data-f="gcal_calendars"></div>
       </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
-      <div id="g-code-box" hidden style="margin-top:8px">
-        <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
-        <input type="text" id="g-code" placeholder="http://127.0.0.1:53682/?state=…&amp;code=…">
-        <div class="conn-actions"><button class="small-btn" data-act="g-code">Übernehmen</button></div>
-      </div>
-      <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
-        <li>Öffne <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com → Neues Projekt</a>, Name „Jarvis“, „Erstellen“.</li>
-        <li>Öffne <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> und klicke „Aktivieren“.</li>
-        <li>Öffne <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Google Auth Platform</a> → „Jetzt starten“. App-Name „Jarvis“, deine E-Mail, Zielgruppe „Extern“, speichern.</li>
-        <li>Unter „Zielgruppe“ auf „App veröffentlichen“ klicken (Status „In Produktion“). Sonst meldet Google dich nach 7 Tagen ab.</li>
-        <li>Unter „Clients“ → „Client erstellen“, Anwendungstyp „Desktop-App“, Name „Jarvis“. Client-ID und Clientschlüssel hier eintragen, „Speichern“.</li>
-        <li>„Mit Google verbinden…“ klicken. Google warnt „App nicht überprüft“: auf „Erweitert“ → „Zu Jarvis wechseln“ klicken (es ist deine eigene App) und den Kalender-Zugriff erlauben.</li>
-        <li>Die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“.</li>
-        <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li></ol></details>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="Google Kalender">Zugangsdaten…</button><span class="st"></span></div>
     </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-kalender">
-    <h3>Kalender (private iCal-Links, nur lesen)</h3>
-    <label class="hint">Ein Link pro Zeile</label>
-    <textarea id="c-ical" rows="3" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea>
-    <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="ical">Speichern</button><button class="small-btn" data-act="conn-test" data-what="ical">Testen</button><button class="small-btn" data-act="conn-clear" data-fields="ical_urls">löschen</button><span class="st" id="st-ical"></span></div>
-    <details><summary>So findest du den Link (Google Kalender)</summary><ol>
-      <li>Am PC <a href="https://calendar.google.com" target="_blank" rel="noopener">calendar.google.com</a> öffnen.</li>
-      <li>Links bei „Meine Kalender“ auf die drei Punkte neben dem Kalender → „Einstellungen und Freigabe“.</li>
-      <li>Ganz nach unten zu „Kalender integrieren“ scrollen.</li>
-      <li>„Privatadresse im iCal-Format“ kopieren und hier einfügen. Für mehrere Kalender je eine Zeile.</li>
-      <li>Der Link ist geheim: Wer ihn kennt, kann deine Termine lesen. Hier liegt er nur auf dem Server.</li></ol></details>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-kalender-aus-home-assistant">
@@ -2947,22 +2881,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Home Assistant</h3>
     <div class="conn-sec">
       <div class="conn-grid">
-        <div><label>Adresse von außen (z. B. https://….ui.nabu.casa)</label><input type="text" data-f="ha_url" placeholder="https://homeassistant.example.org"></div>
-        <div><label>Langlebiges Zugriffstoken</label><input type="password" data-f="ha_token" autocomplete="new-password"></div>
         <div><label>Push an Handy (notify-Dienst, z. B. mobile_app_pixel_7)</label><input type="text" data-f="ha_notify" placeholder="mobile_app_mein_handy"></div>
         <div><label>Licht, das bei Alarm blinkt (light.…, mehrere mit Komma)</label><input type="text" data-f="ha_alarm_light" placeholder="light.wohnzimmer"></div>
       </div>
       <label>Geräte in der Kachel (eine Entität pro Zeile)</label>
       <textarea data-f="ha_entities" rows="3" placeholder="light.wohnzimmer&#10;switch.kaffeemaschine&#10;sensor.temperatur_buero"></textarea>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ha">Testen</button><button class="small-btn" data-act="ha-pick">Geräte auswählen…</button><button class="small-btn" data-act="c2-clear" data-fields="ha_url,ha_token">löschen</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="ha-pick">Geräte auswählen…</button><button class="small-btn" data-act="conn-open" data-head="Home Assistant">Zugangsdaten…</button><span class="st"></span></div>
       <div class="pick-list" id="ha-pick" hidden></div>
-      <details><summary>So bekommst du Adresse und Token</summary><ol>
-        <li>Jarvis läuft im Internet, Home Assistant meist zu Hause. Jarvis braucht deshalb die Adresse, unter der dein Home Assistant von außen erreichbar ist: mit Home Assistant Cloud unter Einstellungen → Home Assistant Cloud → „Fernsteuerung“ (Adresse endet auf <code>ui.nabu.casa</code>), sonst deine eigene Adresse.</li>
-        <li>In Home Assistant unten links auf deinen Namen (Profil) klicken, oben den Reiter „Sicherheit“ wählen.</li>
-        <li>Ganz unten bei „Langlebige Zugriffstoken“ auf „Token erstellen“, Namen „Jarvis“ eingeben, Token kopieren. Er wird nur einmal angezeigt.</li>
-        <li>Adresse und Token hier eintragen, „Speichern“, dann „Testen“.</li>
-        <li>Push aufs Handy: Home-Assistant-App auf dem Handy installieren und anmelden. In Home Assistant unter Entwicklerwerkzeuge → Aktionen nach „notify.mobile_app“ suchen. Den Teil hinter „notify.“ hier eintragen.</li>
-        <li>„Geräte auswählen…“ zeigt alle Geräte. Haken setzen, dann „Speichern“.</li></ol></details>
     </div>
     </section>
 
@@ -2986,15 +2911,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>RuView (WLAN-Sensor: Anwesenheit, Bewegung, Sturz)</h3>
     <div class="conn-sec">
       <div class="hint" style="margin-bottom:6px">Leer lassen, wenn RuView auf dem Jarvis-Server läuft (Fenster WLAN-Sensor → Einrichten). Nur für einen eigenen RuView-Server (PC, Raspberry Pi) ausfüllen.</div>
-      <div class="conn-grid">
-        <div><label>Adresse des RuView-Servers</label><input type="text" data-f="rv_url" autocomplete="off" placeholder="http://192.168.1.20:3000"></div>
-        <div><label>API-Token (RUVIEW_API_TOKEN)</label><input type="password" data-f="rv_token" autocomplete="new-password"></div>
-      </div>
       <div class="row"><label>WLAN-Sensor benutzen</label><input type="checkbox" class="switch" data-f="rv_use" data-default="1"></div>
       <div class="row"><label>Push bei möglichem Sturz</label><input type="checkbox" class="switch" data-f="rv_push" data-default="1"></div>
       <div class="row"><label>Anwesenheit merken (24 Stunden, für „Wann war zuletzt jemand da?“)</label><input type="checkbox" class="switch" data-f="rv_hist" data-default="1"></div>
       <div class="row"><label>Sensor und Knoten ins Gehirn</label><input type="checkbox" class="switch" data-f="rv_learn" data-default="1"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ruview">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rv_url,rv_token">löschen</button><button class="small-btn" type="button" data-toast="aus" onclick="RVW.open(true)">Fenster WLAN-Sensor</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" type="button" data-toast="aus" onclick="RVW.open(true)">Fenster WLAN-Sensor</button><button class="small-btn" data-act="conn-open" data-head="RuView">Zugangsdaten…</button><span class="st"></span></div>
       <details><summary>Was ist RuView?</summary><ol>
         <li>RuView (github.com/ruvnet/RuView) macht aus WLAN-Funkwellen einen Raumsensor: Anwesenheit, Personenzahl, Bewegung, Sturz, mit Kalibrierung auch Atmung und Puls. Ohne Kamera.</li>
         <li>Echte Werte brauchen kleine ESP32-S3-Boards (ca. 9 €) mit RuView-Firmware im Raum. Ohne sie läuft RuView im Demo-Modus mit simulierten Daten.</li>
@@ -3015,22 +2936,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section class="set-sec conn-in" data-scope="all" data-sec="c-weathernow">
     <h3>WeatherNow (Wetter vom eigenen Server)</h3>
     <div class="conn-sec">
-      <div class="conn-grid">
-        <div><label>Adresse des WeatherNow-Servers</label><input type="text" data-f="wn_url" autocomplete="off" placeholder="https://…:8780 (steht in der WeatherNow-Konsole)"></div>
-        <div><label>API-Token</label><input type="password" data-f="wn_token" autocomplete="new-password" placeholder="wn_…"></div>
-        <div><label>Fingerabdruck (SHA-256, empfohlen)</label><input type="text" data-f="wn_fp" autocomplete="off" placeholder="AB:CD:… aus der WeatherNow-Konsole"></div>
-      </div>
       <div class="row"><label>Wetter von WeatherNow nehmen (sonst Open-Meteo)</label><input type="checkbox" class="switch" data-f="wn_use" data-default="1"></div>
       <div class="row"><label>Wetter-Quelle und Heimat-Station ins Gehirn</label><input type="checkbox" class="switch" data-f="wn_learn" data-default="1"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="weathernow">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="wn_url,wn_token,wn_fp">löschen</button><span class="st"></span></div>
-      <details><summary>So verbindest du WeatherNow (einmalig, 2 Minuten)</summary><ol>
-        <li>In AMP die Instanz <b>WeatherNow</b> öffnen → <b>Console</b>.</li>
-        <li>Eingeben: <b style="user-select:all">apitoken neu jarvis</b> und Enter. Die Konsole zeigt das Token (beginnt mit wn_). Kopieren, oben bei „API-Token“ einfügen.</li>
-        <li>Oben in der Konsole steht „WeatherNow-Server bereit: https://…:8780“. Diese Adresse bei „Adresse“ einfügen.</li>
-        <li>In der Konsole <b style="user-select:all">status</b> eingeben. Den Fingerabdruck (AB:CD:…) kopieren und einfügen.</li>
-        <li>„Speichern“, dann „Testen“.</li>
-        <li>Ohne Fenster geht es auch: Adresse und Token einfach in den Jarvis-Chat schreiben, z. B. „WeatherNow https://…:8780 Token wn_…“.</li>
-        <li>Danach: „Wie ist das Wetter?“, „Regnet es bald?“, „Brauche ich einen Schirm?“, „Wetter in Hamburg“. Die Wetter-Kachel, die Handy-Widgets, die Uhr und das Morgen-Briefing nehmen dann auch WeatherNow.</li></ol></details>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="WeatherNow">Zugangsdaten…</button><span class="st"></span></div>
     </div>
     </section>
 
@@ -3051,17 +2959,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section class="set-sec conn-in" data-scope="all" data-sec="c-regalblick">
     <h3>Regalblick (Wo gibt es was in der Nähe?)</h3>
     <div class="conn-sec">
-      <div class="conn-grid">
-        <div><label>API-Token</label><input type="password" data-f="rb_token" autocomplete="new-password" placeholder="rbk_…"></div>
-        <div><label>Adresse (leer = regalblick.devsven.de)</label><input type="text" data-f="rb_url" autocomplete="off" placeholder="https://regalblick.devsven.de"></div>
-      </div>
       <div class="row"><label>Regalblick benutzen</label><input type="checkbox" class="switch" data-f="rb_use" data-default="1"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="regalblick">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rb_token,rb_url">löschen</button><span class="st"></span></div>
-      <details><summary>So verbindest du Regalblick (einmalig, 1 Minute)</summary><ol>
-        <li>regalblick.devsven.de öffnen → Menü → <b>Mein Konto</b> (anmelden).</li>
-        <li>Bei „API-Tokens“ als Name <b>Jarvis</b> eingeben → „Token erstellen“. Das Token (beginnt mit rbk_) kopieren.</li>
-        <li>Oben bei „API-Token“ einfügen, „Speichern“, dann „Testen“. Oder das Token einfach in den Jarvis-Chat schicken.</li>
-        <li>Danach: „Wo gibt es Grillkohle?“, „Setz Batterien auf die Einkaufsliste“, „Was steht auf meiner Einkaufsliste?“, „Streich Batterien von der Einkaufsliste“. Die Liste ist dieselbe wie in der Regalblick-App.</li></ol></details>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="Regalblick">Zugangsdaten…</button><span class="st"></span></div>
     </div>
     </section>
 
@@ -3069,16 +2968,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>GitHub</h3>
     <div class="conn-sec">
       <div class="conn-grid">
-        <div><label>Zugriffstoken</label><input type="password" data-f="github_token" autocomplete="new-password"></div>
         <div><label>Repositories (besitzer/name, mit Komma; leer = 5 zuletzt geänderte)</label><input type="text" data-f="github_repos" placeholder="besitzer/projekt"></div>
       </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="github">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="github_token">löschen</button><span class="st"></span></div>
-      <details><summary>So bekommst du das Token</summary><ol>
-        <li>Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Fine-grained token erstellen</a>.</li>
-        <li>Name „Jarvis“, Ablaufdatum nach Wunsch, bei „Repository access“ die gewünschten Repositories wählen.</li>
-        <li>Unter „Permissions“: Contents und Pull requests auf „Read and write“ (nötig für Merge und Aktualisieren per Sprache, Jarvis fragt immer vorher), Checks und Commit statuses auf „Read-only“. Metadata ist automatisch dabei.</li>
-        <li>Nur lesen reicht auch: Dann gehen Kachel und Ansagen, aber kein Merge.</li>
-        <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="GitHub">Zugangsdaten…</button><span class="st"></span></div>
     </div>
     </section>
 
@@ -3091,45 +2983,15 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     </div>
     </section>
 
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-apps-und-systeme-ueberwachen">
-    <h3>Apps und Systeme überwachen</h3>
-    <div class="conn-sec" id="sys-sec">
-      <label>Prüft alle 5 Minuten, ob deine App und alles, was sie braucht, läuft (Website, Prüfseite der App, AMP-Server, HiDrive, Ports). Alarm nach zwei Fehlschlägen hintereinander, Ansage wenn es wieder geht. Gruppe = Name der App, z. B. „ChallengeMe“.</label>
-      <div class="sys-ed" id="sys-ed"><span class="hint">Lade…</span></div>
-      <div class="conn-actions"><button class="small-btn" data-act="sy-add">+ System</button><button class="small-btn" data-act="sy-preset">ChallengeMe-Vorlage</button><button class="small-btn" data-act="sy-save">Speichern</button><span class="st"></span></div>
-      <details><summary>Was bedeuten die Arten?</summary><ol>
-        <li><b>Website</b>: Adresse wird aufgerufen. „Erwartet“ = Text, der auf der Seite stehen muss (optional).</li>
-        <li><b>Prüfseite (JSON)</b>: Die App prüft sich selbst (Datenbank, HiDrive, AMP …) und meldet jedes Teil einzeln. Vorlage: <code>extras/jarvis-status.php</code> im Repository. „Passwort“ = Prüfschlüssel aus der PHP-Datei.</li>
-        <li><b>AMP-Panel</b>: Adresse des AMP-Panels mit Port. Mit Benutzer und Passwort meldet Jarvis CPU, RAM und welche Instanzen laufen. „Erwartet“ = Instanzen, die laufen müssen (mit Komma). Tipp: In AMP einen eigenen Benutzer nur mit Leserechten anlegen.</li>
-        <li><b>WebDAV / HiDrive</b>: Adresse <code>https://webdav.hidrive.strato.com/</code>, Benutzer und Passwort von HiDrive. WebDAV muss in HiDrive unter Einstellungen → Zugriffsrechte freigeschaltet sein. „Erwartet“ = Mindest-Speicher in GB (optional).</li>
-        <li><b>Port</b>: <code>host:port</code>, z. B. für eine Datenbank oder einen Spieleserver.</li>
-        <li>„Zertifikat nicht prüfen“ nur bei selbstsignierten Zertifikaten (z. B. AMP ohne eigene Domain) anhaken.</li></ol></details>
-    </div>
-    </section>
-
     <h4 class="set-grp" data-scope="all">Medien und Kreatives</h4>
     <section class="set-sec conn-in" data-scope="all" data-sec="c-spotify">
     <h3>Spotify (Jarvis spielt ab)</h3>
     <div class="conn-sec" id="sp-sec">
       <div class="conn-grid">
-        <div><label>Client-ID deiner Spotify-App</label><input type="text" data-f="spotify_client_id" placeholder="32 Zeichen aus dem Spotify-Dashboard" autocomplete="off"></div>
         <div><label>Standard-Gerät (Name, leer = das Gerät, mit dem du gerade sprichst)</label><input type="text" data-f="spotify_device" placeholder="z. B. Kirakodo_SurPro"></div>
       </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="sp-load">Geräte prüfen</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
-      <div id="sp-code-box" hidden style="margin-top:8px">
-        <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/callback?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
-        <input type="text" id="sp-code" placeholder="http://127.0.0.1:53682/callback?code=…&amp;state=…">
-        <div class="conn-actions"><button class="small-btn" data-act="sp-code">Übernehmen</button></div>
-      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-load">Geräte prüfen</button><button class="small-btn" data-act="conn-open" data-head="Spotify">Zugangsdaten…</button><span class="st"></span></div>
       <div id="sp-info" class="hint"></div>
-      <details><summary>So richtest du den Zugang ein (einmalig, etwa 5 Minuten)</summary><ol>
-        <li>Abspielen über Jarvis verlangt bei Spotify ein <b>Premium-Konto</b> (gilt auch für die eigene App).</li>
-        <li>Öffne <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, mit deinem Spotify-Konto anmelden, Nutzungsbedingungen bestätigen.</li>
-        <li>„Create app“: Name „Jarvis“, Beschreibung „Jarvis“, bei „Redirect URIs“ genau <b style="user-select:all">http://127.0.0.1:53682/callback</b> eintragen und „Add“ klicken. Bei „Which API/SDKs“ „Web API“ ankreuzen. Speichern.</li>
-        <li>In der App auf „Settings“: die „Client ID“ kopieren, oben einfügen, „Speichern“. Den Client Secret brauchst du nicht.</li>
-        <li>„Mit Spotify verbinden…“ klicken (oder zu Jarvis sagen „Verbinde Spotify“), anmelden, „Zustimmen“. Der Browser zeigt danach „Seite nicht erreichbar“: die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“. Am Handy: in Chrome ⋮ → Teilen → Jarvis, oder die Adresse in den Jarvis-Chat einfügen.</li>
-        <li>Sagen: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Stellst du unter Werkzeuge → Einstellungen „Musik am PC über“ auf Spotify, reicht „Spiel …“.</li>
-        <li>Ist kein Spotify-Gerät an, öffnet Jarvis Spotify am PC. Handy und Lautsprecher gehen, wenn dort Spotify offen ist.</li></ol></details>
     </div>
     </section>
 
@@ -3137,25 +2999,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Filme &amp; Serien (Netflix, Disney+, Prime Video, Crunchyroll)</h3>
     <div class="conn-sec" id="st-sec">
       <div class="conn-grid">
-        <div><label>TMDB API-Schlüssel (oder Lesezugriffstoken)</label><input type="password" data-f="tmdb_key" autocomplete="new-password" placeholder="von themoviedb.org"></div>
         <div><label>Deine Abos (mit Komma; leer = alle vier)</label><input type="text" data-f="st_abos" placeholder="Netflix, Disney+, Prime Video, Crunchyroll"></div>
-        <div><label>Trakt Client ID</label><input type="text" data-f="trakt_client_id" autocomplete="off" placeholder="aus trakt.tv/oauth/applications"></div>
-        <div><label>Trakt Client Secret</label><input type="password" data-f="trakt_client_secret" autocomplete="new-password"></div>
         <div><label>„Starte …“ öffnet</label><select data-f="st_ziel"><option value="auto">Am PC im Browser, wenn ich am PC frage, sonst Link</option><option value="pc">Immer am PC (wenn der PC an ist)</option><option value="link">Immer als Link im Chat</option></select></div>
       </div>
       <div class="row"><label>Jarvis lernt aus Gesehenem, Merkliste und Bewertungen (ins Gehirn)</label><input type="checkbox" class="switch" data-f="st_learn" data-default="1"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="st-test">TMDB testen</button><button class="small-btn" data-act="st-trakt">Mit Trakt verbinden…</button><button class="small-btn" data-act="st-sync">Jetzt abgleichen</button><button class="small-btn" data-act="st-csv">Netflix-Verlauf (CSV) einlesen…</button><button class="small-btn" data-act="st-disconnect">Trakt trennen</button><span class="st" id="st-st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="st-sync">Jetzt abgleichen</button><button class="small-btn" data-act="st-csv">Netflix-Verlauf (CSV) einlesen…</button><button class="small-btn" data-act="conn-open" data-head="Filme & Serien">Zugangsdaten…</button><span class="st"></span></div>
       <input type="file" id="st-file" accept=".csv,text/csv" hidden>
-      <div id="st-code" class="hint" hidden></div>
       <div id="st-info" class="hint"></div>
-      <details><summary>So richtest du es ein (einmalig, etwa 10 Minuten)</summary><ol>
-        <li><b>TMDB</b> (sagt Jarvis, wo ein Titel in Deutschland läuft): Konto auf <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> anlegen, dann <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Einstellungen → API</a> → „API-Schlüssel anfordern“ → „Developer“, Nutzung „Persönlich“, Formular ausfüllen. Den „API-Schlüssel“ kopieren, oben einfügen, „Speichern“, „TMDB testen“.</li>
-        <li><b>Abos</b>: Trag ein, welche Dienste du hast. Jarvis startet Titel nur dort oder bei Gratis-Diensten (z. B. ARD, ZDF, Joyn).</li>
-        <li><b>Trakt</b> (dein Verlauf und deine Merkliste): Konto auf <a href="https://trakt.tv/auth/join" target="_blank" rel="noopener">trakt.tv</a> anlegen. Dann <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">trakt.tv/oauth/applications/new</a>: Name „Jarvis“, bei „Redirect uri“ genau <b style="user-select:all">urn:ietf:wg:oauth:2.0:oob</b> eintragen, „Save App“. Client ID und Client Secret kopieren, oben einfügen, „Speichern“.</li>
-        <li>„Mit Trakt verbinden…“ klicken. Jarvis zeigt einen Code. Auf <a href="https://trakt.tv/activate" target="_blank" rel="noopener">trakt.tv/activate</a> eingeben und „Yes“. Geht auch am Handy.</li>
-        <li>Damit Trakt weiß, was du schaust: auf trakt.tv → Einstellungen → „Streaming Scrobbler“ Netflix und Prime Video verbinden (Trakt VIP nötig). Ohne VIP: Netflix-Verlauf als CSV einlesen (netflix.com → Konto → Profil → „Wiedergabeaktivität“ → ganz unten „Alle herunterladen“), oder Jarvis einfach sagen, was du gesehen hast. Disney+ und Crunchyroll geben keinen Verlauf heraus.</li>
-        <li>Sagen: „Was soll ich heute schauen?“, „Ich will was Lustiges schauen, was soll ich gucken?“, „Starte den Film Dune“, „Starte One Piece auf Crunchyroll“, „Wo läuft Arcane?“, „Merk dir die Serie Shogun“, „Ich habe den Film Oppenheimer gesehen, war super“.</li>
-        <li>Die Dienste erlauben keinen Start von außen. Jarvis öffnet den Titel in der Suche des Dienstes, ein Tipp auf den Treffer startet ihn. Am Handy öffnet der Link die App.</li></ol></details>
     </div>
     </section>
 
@@ -3163,61 +3013,16 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>OneDrive (Jarvis lernt aus deinen Dateien)</h3>
     <div class="conn-sec" id="od-sec">
       <div class="conn-grid">
-        <div><label>Anwendungs-ID (Client-ID) deiner Microsoft-App</label><input type="text" data-f="od_client_id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off"></div>
         <div><label>Nur diese Ordner (mit Komma; leer = ganzes OneDrive)</label><input type="text" data-f="od_folders" placeholder="Dokumente, Projekte"></div>
         <div><label>Diese Ordner auslassen (mit Komma)</label><input type="text" data-f="od_skip" placeholder="Eigene Aufnahmen, Privat"></div>
         <div><label>Dateien je Durchgang (Standard 20)</label><input type="text" data-f="od_per_run" placeholder="20" inputmode="numeric"></div>
         <div><label>Alle wie viele Minuten nachsehen (Standard 60)</label><input type="text" data-f="od_interval" placeholder="60" inputmode="numeric"></div>
-        <div><label>Kontoart</label><select data-f="od_tenant"><option value="consumers">Privates Microsoft-Konto</option><option value="common">Privat oder Arbeit/Schule</option><option value="organizations">Nur Arbeit/Schule</option></select></div>
       </div>
       <div class="row"><label>Jarvis liest OneDrive regelmäßig und lernt neue und geänderte Dateien</label><input type="checkbox" class="switch" data-f="od_learn" data-default="1"></div>
       <div class="row"><label>Auch Dateien, die schon in OneDrive liegen (sonst nur neue ab jetzt)</label><input type="checkbox" class="switch" data-f="od_existing" data-default="1"></div>
       <div class="row"><label>Auch Fotos (kostet mehr KI-Anfragen)</label><input type="checkbox" class="switch" data-f="od_photos"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-connect">Mit Microsoft verbinden…</button><button class="small-btn" data-act="od-sync">Jetzt abgleichen</button><button class="small-btn" data-act="od-disconnect">Verbindung trennen</button><span class="st" id="od-st"></span></div>
-      <div id="od-code" class="hint" hidden></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-sync">Jetzt abgleichen</button><button class="small-btn" data-act="conn-open" data-head="OneDrive">Zugangsdaten…</button><span class="st"></span></div>
       <div id="od-info" class="hint"></div>
-      <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
-        <li>Microsoft verlangt für eigene Apps ein kostenloses Azure-Konto. Hast du keins: <a href="https://azure.microsoft.com/free" target="_blank" rel="noopener">azure.microsoft.com/free</a> mit deinem Microsoft-Konto anlegen. Die Karte dient nur zur Prüfung, App-Registrierungen kosten nichts.</li>
-        <li>Öffne <a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener">entra.microsoft.com → App-Registrierungen</a> und klicke „Neue Registrierung“.</li>
-        <li>Name „Jarvis“. Bei „Unterstützte Kontotypen“ die Option mit „persönliche Microsoft-Konten“ wählen. Umleitungs-URI leer lassen. „Registrieren“.</li>
-        <li>Links „Authentifizierung“ → ganz unten „Öffentliche Clientflows zulassen“ auf „Ja“ stellen → „Speichern“.</li>
-        <li>Links „API-Berechtigungen“: „User.Read“ ist schon da. „Berechtigung hinzufügen“ → „Microsoft Graph“ → „Delegierte Berechtigungen“ → „Files.Read“ ankreuzen → hinzufügen.</li>
-        <li>Unter „Übersicht“ die „Anwendungs-ID (Client)“ kopieren, oben einfügen, „Speichern“.</li>
-        <li>„Mit Microsoft verbinden…“ klicken. Jarvis zeigt einen Code. Auf <a href="https://microsoft.com/devicelogin" target="_blank" rel="noopener">microsoft.com/devicelogin</a> den Code eingeben, mit deinem OneDrive-Konto anmelden und zustimmen. Das geht auch am Handy.</li>
-        <li>Fertig. Jarvis liest nur (keine Änderungen an deinen Dateien). Er holt je Durchgang bis zu 20 Dateien, die neuesten zuerst. Alles steht danach unter „Dateien“ mit „OneDrive“ und im Gedächtnis. Gelöschte Dateien vergisst er wieder.</li>
-        <li>Fragen: „Jarvis, such in meinem OneDrive nach Steuer“ oder „Was steht in meinem Mietvertrag?“.</li></ol></details>
-    </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-3d-scan">
-    <h3>3D-Scan (Meshy)</h3>
-    <div class="conn-sec">
-      <div class="conn-grid">
-        <div><label>API-Schlüssel</label><input type="password" data-f="meshy_key" autocomplete="new-password" placeholder="msy_…"></div>
-      </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="meshy">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="meshy_key">löschen</button><span class="st"></span></div>
-      <details><summary>So bekommst du den Schlüssel</summary><ol>
-        <li>Öffne <a href="https://www.meshy.ai/settings/api" target="_blank" rel="noopener">meshy.ai → Einstellungen → API</a> und melde dich an.</li>
-        <li>Die API braucht einen Meshy-Tarif mit Guthaben (Credits). Ein Scan kostet einige Credits, Meshy zeigt den Preis.</li>
-        <li>„Create API Key“ klicken, Schlüssel (beginnt mit msy_) kopieren, hier eintragen, „Speichern“, dann „Testen“.</li>
-        <li>Deine Fotos gehen zum Bauen des Modells an Meshy. Die fertigen Dateien liegen auf deinem Server.</li></ol></details>
-    </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-avatar-modus">
-    <h3>Avatar-Modus (ElevenLabs, D-ID)</h3>
-    <div class="conn-sec">
-      <div class="conn-grid">
-        <div><label>ElevenLabs API-Schlüssel (Stimme)</label><input type="password" data-f="elevenlabs_key" autocomplete="new-password" placeholder="sk_…"></div>
-        <div><label>D-ID API-Schlüssel (Video)</label><input type="password" data-f="did_key" autocomplete="new-password" placeholder="Schlüssel aus D-ID Studio"></div>
-      </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="avatar">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="elevenlabs_key,did_key">löschen</button><span class="st"></span></div>
-      <details><summary>So bekommst du die Schlüssel</summary><ol>
-        <li>Bilder brauchen keinen eigenen Schlüssel: Jarvis nimmt deinen Gemini- oder OpenAI-Schlüssel (oben bei KI).</li>
-        <li>Stimme: <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io → Einstellungen → API Keys</a>, „Create API Key“ (Rechte: Text to Speech und Voices schreiben). Stimmklonen braucht dort mindestens den Starter-Tarif.</li>
-        <li>Video: <a href="https://studio.d-id.com/account-settings" target="_blank" rel="noopener">studio.d-id.com → Account Settings → API</a>, „Generate API Key“ und den Schlüssel so kopieren, wie er angezeigt wird.</li>
-        <li>Hier eintragen, „Speichern“, dann „Testen“. Danach Menü → Avatar-Modus → „Meinen Avatar einrichten“.</li>
-        <li>Es gehen nur Personen, die selbst vor der Kamera zugestimmt haben. Alles wird sichtbar und in den Metadaten als KI-erzeugt markiert.</li></ol></details>
     </div>
     </section>
 
@@ -3266,41 +3071,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
-        <div><label>Adresse des AMP-Panels</label><input type="text" data-f="amp_url" autocomplete="off" placeholder="https://panel.example.de:8080 (wie im Browser)"></div>
-        <div><label>AMP-Benutzer</label><input type="text" data-f="amp_user" autocomplete="off" placeholder="jarvis"></div>
-        <div><label>Passwort</label><input type="password" data-f="amp_pass" autocomplete="new-password"></div>
-        <div><label>2FA-Schlüssel (nur wenn der Benutzer Zwei-Faktor hat)</label><input type="password" data-f="amp_totp" autocomplete="new-password" placeholder="Base32, z. B. JBSW Y3DP …"></div>
         <div><label>Name der Jarvis-Instanz (leer = automatisch)</label><input type="text" data-f="amp_self" autocomplete="off" placeholder="z. B. Jarvis01"></div>
       </div>
-      <div class="row"><label>Selbst-signiertes Zertifikat des Panels erlauben</label><input type="checkbox" class="switch" data-f="amp_insecure"></div>
       <div class="row"><label>AMP-Instanzen und Adressen ins Gehirn</label><input type="checkbox" class="switch" data-f="amp_learn" data-default="1"></div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="amp">Testen</button><button class="small-btn" data-act="amp-open-win">AMP-Fenster öffnen</button><button class="small-btn" data-act="c2-clear" data-fields="amp_url,amp_user,amp_pass,amp_totp,amp_self">löschen</button><span class="st"></span></div>
-      <details><summary>So richtest du die AMP-Steuerung ein (einmalig, 3 Minuten)</summary><ol>
-        <li>AMP im Browser öffnen → oben rechts <b>Configuration</b> → <b>User Management</b>.</li>
-        <li><b>Create User</b>: Name <b style="user-select:all">jarvis</b>, ein langes Passwort. Rolle: <b>Super Admins</b> (für volle Kontrolle). Speichern.</li>
-        <li>Hier oben eintragen: die Adresse, mit der du AMP im Browser öffnest (ohne /#/…), Benutzer und Passwort.</li>
-        <li>Hat das Panel kein echtes Zertifikat (Browser warnt), den Schalter „Selbst-signiertes Zertifikat erlauben“ einschalten.</li>
-        <li>„Speichern“, dann „Testen“. Der Test zeigt alle Instanzen.</li>
-        <li>Danach geht alles per Sprache, z. B. „Welche Instanzen laufen?“, „Starte Minecraft“, „Starte Valheim neu“, „Mach ein Backup von Minecraft“, „Sende an die Konsole von Minecraft: say Hallo“, „Stelle bei Minecraft die maximalen Spieler auf 20“.</li>
-        <li>In der AMP-Konsole der Jarvis-Instanz: <b style="user-select:all">amp hilfe</b> zeigt alle Befehle (z. B. <b>amp liste</b>, <b>amp start Minecraft</b>, <b>amp konsole Minecraft say hi</b>).</li>
-        <li>Steht hier nichts, nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.</li>
-        <li>Mehr per Sprache: „Sichere alle Instanzen“, „Beende Minecraft hart“ (wenn sie komplett hängt, per SSH), „Das Panel hängt“, „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“, „Lege die AMP-Rolle Moderatoren mit der Vorlage Bediener für Minecraft an“. Benutzer, Rollen und Rechte gehen auch im AMP-Fenster unter Panel.</li></ol></details>
-    </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-root-server">
-    <h3>Root-Server (eigene Server per SSH)</h3>
-    <div class="conn-sec">
-      <div class="hint" id="rs-conn-sum" style="font-size:12.5px">Deine Server trägst du im Fenster Root-Server ein (Name, Adresse, Benutzer). Jarvis verbindet sich per SSH mit einem eigenen Schlüssel.</div>
-      <div class="conn-actions"><button class="small-btn go" data-act="rootsrv-open-win">Root-Server-Fenster öffnen</button><span class="st"></span></div>
-      <details><summary>So trägst du einen Server ein (einmalig, 2 Minuten)</summary><ol>
-        <li>Auf „Root-Server-Fenster öffnen“ tippen → <b>＋ Server hinzufügen</b>.</li>
-        <li>Name (z. B. <b>Webserver</b>), Adresse (IP oder Name des Servers), SSH-Benutzer (meist <b style="user-select:all">root</b>), Port (meist 22).</li>
-        <li>Einmal das SSH-Passwort eingeben. Jarvis trägt damit seinen eigenen Schlüssel auf dem Server ein. Das Passwort wird nicht gespeichert.</li>
-        <li>Läuft AMP auf dem Server, „AMP läuft auf diesem Server“ anhaken. Dann kann Jarvis hängende Instanzen per SSH hart beenden.</li>
-        <li>„Eintragen und verbinden“. Danach zeigt das Fenster CPU, RAM, Platte und Updates.</li>
-        <li>Per Sprache: „Wie geht es meinen Servern?“, „Status von Webserver“, „Installiere htop auf Webserver“, „Öffne die Root-Server“. In der AMP-Konsole: <b style="user-select:all">server liste</b>.</li>
-        <li>Für die Startseite: Kachel „Root-Server“ im Menü Kacheln einschalten. Am Handy: Widget „Server“ auf den Startbildschirm ziehen.</li></ol></details>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="amp-open-win">AMP-Fenster öffnen</button><button class="small-btn" data-act="conn-open" data-head="AMP-Steuerung">Zugangsdaten…</button><span class="st"></span></div>
     </div>
     </section>
 
@@ -3704,6 +3478,306 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <div class="boot-log" id="boot-log"></div>
   <div class="boot-hint">Antippen zum Überspringen</div>
 </div></div>
+
+<div class="dlg-bg" id="conn-bg" hidden data-act="conn-close"></div>
+<section class="dlg" id="conn-dlg" hidden role="dialog" aria-label="Zugangsdaten">
+  <div class="drawer-head"><h2>Zugangsdaten</h2><button class="icon-btn" data-act="conn-close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body">
+    <p class="hint">Nur Adressen, Schlüssel, Tokens und Passwörter. Was ein Dienst tun soll, stellst du unter Einstellungen → Alle Geräte ein. Alles wird nur auf dem Jarvis-Server gespeichert (<code>jarvis/data/secrets.json</code>) und hier nur gekürzt gezeigt. Ein leeres Feld lässt den gespeicherten Wert unverändert, „löschen“ entfernt ihn.</p>
+    <h3>Externe KI</h3>
+    <p class="hint">Jarvis fragt die Anbieter in dieser Reihenfolge. Antwortet einer nicht, nimmt er den nächsten, zuletzt das lokale Modell.</p>
+    <div id="prov-list"></div>
+    <h3>Claude (Admin-Key)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Admin-Key der Claude Console</label><input type="password" data-f="claude_admin_key" autocomplete="new-password" placeholder="sk-ant-admin…"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="claude">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="claude_admin_key,claude_limit_month,claude_limit_day">löschen</button><span class="st"></span></div>
+    <details><summary>So bekommst du den Admin-Key (einmalig)</summary><ol>
+      <li>Öffne <a href="https://platform.claude.com/settings/admin-keys" target="_blank" rel="noopener">platform.claude.com → Settings → Admin keys</a> (nur als Admin der Organisation).</li>
+      <li>„Create admin key“, Name „Jarvis“, Key kopieren (beginnt mit sk-ant-admin).</li>
+      <li>Hier einfügen, Grenzen eintragen, „Speichern“, dann „Testen“. Oder den Key einfach in den Chat schicken.</li>
+      <li>Fragen per Sprache: „Was hat Claude diesen Monat gekostet?“ oder „Setze die Claude-Grenze auf 50 Dollar“.</li>
+      <li>Hinweis: Nur API-Kosten der Claude Console. Ein claude.ai-Abo zeigt Anthropic darüber nicht an. Die Zahlen kommen mit 4 bis 24 Stunden Verzögerung.</li></ol></details>
+    </div>
+    <h3>WhatsApp-Benachrichtigungen (CallMeBot, nur an deine eigene Nummer)</h3>
+    <div class="conn-grid">
+      <div><label>Deine Handynummer mit Ländervorwahl</label><input type="text" id="c-wa-phone" placeholder="+491701234567" autocomplete="off"></div>
+      <div><label>API-Schlüssel von CallMeBot</label><input type="password" id="c-wa-key" autocomplete="new-password"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="wa">Speichern</button><button class="small-btn" data-act="conn-test" data-what="whatsapp">Testnachricht senden</button><button class="small-btn" data-act="conn-clear" data-fields="whatsapp_phone,whatsapp_key">löschen</button><span class="st" id="st-wa"></span></div>
+    <details><summary>So bekommst du den Schlüssel</summary><ol>
+      <li>Öffne <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">callmebot.com → Free API WhatsApp</a>.</li>
+      <li>Speichere die dort angegebene Telefonnummer in deinem Handy als Kontakt (z. B. „CallMeBot“).</li>
+      <li>Schicke diesem Kontakt per WhatsApp genau die Nachricht, die auf der Seite steht.</li>
+      <li>Du bekommst eine Antwort mit deinem API-Schlüssel. Trage ihn hier ein, dazu deine Nummer mit +49.</li>
+      <li>Auf „Speichern“, dann „Testnachricht senden“ klicken.</li></ol></details>
+    <h3>SMS (Jarvis ohne Internet erreichen, auch per Satellit)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Anbieter</label><select data-f="sms_anbieter"><option value="attrappe">Attrappe (Test, nichts geht raus)</option><option value="twilio">Twilio</option></select></div>
+      <div><label>Jarvis-Nummer (bei Twilio gekauft)</label><input type="text" data-f="sms_nummer" autocomplete="off" placeholder="+49 151 …"></div>
+      <div><label>Twilio Account SID</label><input type="text" data-f="sms_sid" autocomplete="off" placeholder="AC…"></div>
+      <div><label>Twilio Auth Token</label><input type="password" data-f="sms_token" autocomplete="new-password"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="sms">Test-SMS senden</button><button class="small-btn" data-act="c2-clear" data-fields="sms_sid,sms_token,sms_nummer">Twilio-Zugang löschen</button><span class="st"></span></div>
+    <details><summary>So richtest du SMS ein (später, wenn du eine Nummer willst)</summary><ol>
+      <li>Auf twilio.com ein Konto anlegen und eine Nummer mit SMS kaufen (ein paar Euro im Monat).</li>
+      <li>In der Twilio Console oben „Account SID“ und „Auth Token“ kopieren und hier einfügen.</li>
+      <li>Die gekaufte Nummer bei „Jarvis-Nummer“, deine Handynummer bei „Meine Nummer“ eintragen.</li>
+      <li>Anbieter „Twilio“, „Speichern“, „Test-SMS senden“. Kommt die SMS an: „SMS benutzen“ einschalten.</li>
+      <li>Im Handy die Jarvis-Nummer als Kontakt speichern. Ohne Netz: Satelliten-Modus, dann SMS an Jarvis.</li>
+      <li>Per Sprache: „Ist SMS eingerichtet?“, „Schalte SMS an“, „Schick mir eine Test-SMS“, „Meine Nummer für SMS ist 0170 …“, „Simuliere eine SMS: Wetter morgen?“.</li></ol></details>
+    </div>
+    <h3>Telefon (mit Jarvis telefonieren, Jarvis ruft an)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Anbieter</label><select data-f="tel_anbieter"><option value="attrappe">Attrappe (Test, es klingelt nicht)</option><option value="twilio">Twilio (Zugang wie bei SMS)</option></select></div>
+      <div><label>Jarvis-Nummer fürs Telefon (leer = SMS-Nummer)</label><input type="text" data-f="tel_nummer" autocomplete="off" placeholder="leer lassen oder +49 30 …"></div>
+      <div><label>Verbindung zu Jarvis</label><select data-f="tel_weg"><option value="bruecke">Brücke über Twilio (empfohlen, Jarvis richtet sie selbst ein)</option><option value="direkt">Direkt (nur mit echtem Zertifikat)</option><option value="nur_ansage">Nur Ansage (Jarvis ruft an, Anrufe bei Jarvis gehen nicht)</option></select></div>
+      <div><label>Jarvis-Adresse von außen (leer = automatisch)</label><input type="text" data-f="tel_url" autocomplete="off" placeholder="https://… :Port"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="telefon">Testen (Jarvis ruft an)</button><span class="st"></span></div>
+    <details><summary>So richtest du das Telefon ein</summary><ol>
+      <li>Bei Twilio (wie bei SMS) eine Nummer mit „Voice“ kaufen. Für deutsche Nummern verlangt Twilio einen Adressnachweis. Kosten: Nummer ca. 1 € im Monat plus Minutenpreis.</li>
+      <li>Bei SMS „Account SID“, „Auth Token“, „Jarvis-Nummer“ und „Meine Nummer“ eintragen (falls noch nicht).</li>
+      <li>Hier Anbieter „Twilio“, „Speichern“, dann „Testen“. Jarvis richtet die Brücke bei Twilio selbst ein (ca. 1 Minute) und ruft dich an.</li>
+      <li>Klingelt es: „Telefon benutzen“ einschalten. Dann die Jarvis-Nummer anrufen und einfach sprechen. „Tschüss“ oder Auflegen beendet. Taste 1 wiederholt.</li>
+      <li>Wofür Jarvis anruft, stellst du oben ein (Standard: Alarme und Sturz). In der Ruhezeit ruft er nur bei Alarmen an.</li>
+      <li>Per Sprache: „Ruf mich an“, „Ruf mich um 7 an und sag mir …“, „Ruf mich in 20 Minuten an“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ist das Telefon eingerichtet?“, „Simuliere einen Anruf: Wetter morgen?“.</li></ol></details>
+    </div>
+    <h3>E-Mail-Konten (Adresse, Passwort, Server)</h3>
+    <div id="mk-zd-slot"></div>
+    <h3>Google Kalender (lesen und Termine eintragen)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Client-ID</label><input type="text" data-f="gcal_client_id" placeholder="….apps.googleusercontent.com" autocomplete="off"></div>
+      <div><label>Clientschlüssel</label><input type="password" data-f="gcal_client_secret" autocomplete="new-password"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
+    <div id="g-code-box" hidden style="margin-top:8px">
+      <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
+      <input type="text" id="g-code" placeholder="http://127.0.0.1:53682/?state=…&amp;code=…">
+      <div class="conn-actions"><button class="small-btn" data-act="g-code">Übernehmen</button></div>
+    </div>
+    <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
+      <li>Öffne <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com → Neues Projekt</a>, Name „Jarvis“, „Erstellen“.</li>
+      <li>Öffne <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> und klicke „Aktivieren“.</li>
+      <li>Öffne <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Google Auth Platform</a> → „Jetzt starten“. App-Name „Jarvis“, deine E-Mail, Zielgruppe „Extern“, speichern.</li>
+      <li>Unter „Zielgruppe“ auf „App veröffentlichen“ klicken (Status „In Produktion“). Sonst meldet Google dich nach 7 Tagen ab.</li>
+      <li>Unter „Clients“ → „Client erstellen“, Anwendungstyp „Desktop-App“, Name „Jarvis“. Client-ID und Clientschlüssel hier eintragen, „Speichern“.</li>
+      <li>„Mit Google verbinden…“ klicken. Google warnt „App nicht überprüft“: auf „Erweitert“ → „Zu Jarvis wechseln“ klicken (es ist deine eigene App) und den Kalender-Zugriff erlauben.</li>
+      <li>Die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“.</li>
+      <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li></ol></details>
+    </div>
+    <h3>Kalender (private iCal-Links, nur lesen)</h3>
+    <label class="hint">Ein Link pro Zeile</label>
+    <textarea id="c-ical" rows="3" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea>
+    <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="ical">Speichern</button><button class="small-btn" data-act="conn-test" data-what="ical">Testen</button><button class="small-btn" data-act="conn-clear" data-fields="ical_urls">löschen</button><span class="st" id="st-ical"></span></div>
+    <details><summary>So findest du den Link (Google Kalender)</summary><ol>
+      <li>Am PC <a href="https://calendar.google.com" target="_blank" rel="noopener">calendar.google.com</a> öffnen.</li>
+      <li>Links bei „Meine Kalender“ auf die drei Punkte neben dem Kalender → „Einstellungen und Freigabe“.</li>
+      <li>Ganz nach unten zu „Kalender integrieren“ scrollen.</li>
+      <li>„Privatadresse im iCal-Format“ kopieren und hier einfügen. Für mehrere Kalender je eine Zeile.</li>
+      <li>Der Link ist geheim: Wer ihn kennt, kann deine Termine lesen. Hier liegt er nur auf dem Server.</li></ol></details>
+    <h3>Home Assistant</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Adresse von außen (z. B. https://….ui.nabu.casa)</label><input type="text" data-f="ha_url" placeholder="https://homeassistant.example.org"></div>
+      <div><label>Langlebiges Zugriffstoken</label><input type="password" data-f="ha_token" autocomplete="new-password"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ha">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="ha_url,ha_token">löschen</button><span class="st"></span></div>
+    <details><summary>So bekommst du Adresse und Token</summary><ol>
+      <li>Jarvis läuft im Internet, Home Assistant meist zu Hause. Jarvis braucht deshalb die Adresse, unter der dein Home Assistant von außen erreichbar ist: mit Home Assistant Cloud unter Einstellungen → Home Assistant Cloud → „Fernsteuerung“ (Adresse endet auf <code>ui.nabu.casa</code>), sonst deine eigene Adresse.</li>
+      <li>In Home Assistant unten links auf deinen Namen (Profil) klicken, oben den Reiter „Sicherheit“ wählen.</li>
+      <li>Ganz unten bei „Langlebige Zugriffstoken“ auf „Token erstellen“, Namen „Jarvis“ eingeben, Token kopieren. Er wird nur einmal angezeigt.</li>
+      <li>Adresse und Token hier eintragen, „Speichern“, dann „Testen“.</li>
+      <li>Push aufs Handy: Home-Assistant-App auf dem Handy installieren und anmelden. In Home Assistant unter Entwicklerwerkzeuge → Aktionen nach „notify.mobile_app“ suchen. Den Teil hinter „notify.“ hier eintragen.</li>
+      <li>„Geräte auswählen…“ zeigt alle Geräte. Haken setzen, dann „Speichern“.</li></ol></details>
+    </div>
+    <h3>RuView (WLAN-Sensor: Anwesenheit, Bewegung, Sturz)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Adresse des RuView-Servers</label><input type="text" data-f="rv_url" autocomplete="off" placeholder="http://192.168.1.20:3000"></div>
+      <div><label>API-Token (RUVIEW_API_TOKEN)</label><input type="password" data-f="rv_token" autocomplete="new-password"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ruview">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rv_url,rv_token">löschen</button><span class="st"></span></div>
+    </div>
+    <h3>WeatherNow (Wetter vom eigenen Server)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Adresse des WeatherNow-Servers</label><input type="text" data-f="wn_url" autocomplete="off" placeholder="https://…:8780 (steht in der WeatherNow-Konsole)"></div>
+      <div><label>API-Token</label><input type="password" data-f="wn_token" autocomplete="new-password" placeholder="wn_…"></div>
+      <div><label>Fingerabdruck (SHA-256, empfohlen)</label><input type="text" data-f="wn_fp" autocomplete="off" placeholder="AB:CD:… aus der WeatherNow-Konsole"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="weathernow">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="wn_url,wn_token,wn_fp">löschen</button><span class="st"></span></div>
+    <details><summary>So verbindest du WeatherNow (einmalig, 2 Minuten)</summary><ol>
+      <li>In AMP die Instanz <b>WeatherNow</b> öffnen → <b>Console</b>.</li>
+      <li>Eingeben: <b style="user-select:all">apitoken neu jarvis</b> und Enter. Die Konsole zeigt das Token (beginnt mit wn_). Kopieren, oben bei „API-Token“ einfügen.</li>
+      <li>Oben in der Konsole steht „WeatherNow-Server bereit: https://…:8780“. Diese Adresse bei „Adresse“ einfügen.</li>
+      <li>In der Konsole <b style="user-select:all">status</b> eingeben. Den Fingerabdruck (AB:CD:…) kopieren und einfügen.</li>
+      <li>„Speichern“, dann „Testen“.</li>
+      <li>Ohne Fenster geht es auch: Adresse und Token einfach in den Jarvis-Chat schreiben, z. B. „WeatherNow https://…:8780 Token wn_…“.</li>
+      <li>Danach: „Wie ist das Wetter?“, „Regnet es bald?“, „Brauche ich einen Schirm?“, „Wetter in Hamburg“. Die Wetter-Kachel, die Handy-Widgets, die Uhr und das Morgen-Briefing nehmen dann auch WeatherNow.</li></ol></details>
+    </div>
+    <h3>Regalblick (Wo gibt es was in der Nähe?)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>API-Token</label><input type="password" data-f="rb_token" autocomplete="new-password" placeholder="rbk_…"></div>
+      <div><label>Adresse (leer = regalblick.devsven.de)</label><input type="text" data-f="rb_url" autocomplete="off" placeholder="https://regalblick.devsven.de"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="regalblick">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rb_token,rb_url">löschen</button><span class="st"></span></div>
+    <details><summary>So verbindest du Regalblick (einmalig, 1 Minute)</summary><ol>
+      <li>regalblick.devsven.de öffnen → Menü → <b>Mein Konto</b> (anmelden).</li>
+      <li>Bei „API-Tokens“ als Name <b>Jarvis</b> eingeben → „Token erstellen“. Das Token (beginnt mit rbk_) kopieren.</li>
+      <li>Oben bei „API-Token“ einfügen, „Speichern“, dann „Testen“. Oder das Token einfach in den Jarvis-Chat schicken.</li>
+      <li>Danach: „Wo gibt es Grillkohle?“, „Setz Batterien auf die Einkaufsliste“, „Was steht auf meiner Einkaufsliste?“, „Streich Batterien von der Einkaufsliste“. Die Liste ist dieselbe wie in der Regalblick-App.</li></ol></details>
+    </div>
+    <h3>GitHub</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Zugriffstoken</label><input type="password" data-f="github_token" autocomplete="new-password"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="github">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="github_token">löschen</button><span class="st"></span></div>
+    <details><summary>So bekommst du das Token</summary><ol>
+      <li>Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Fine-grained token erstellen</a>.</li>
+      <li>Name „Jarvis“, Ablaufdatum nach Wunsch, bei „Repository access“ die gewünschten Repositories wählen.</li>
+      <li>Unter „Permissions“: Contents und Pull requests auf „Read and write“ (nötig für Merge und Aktualisieren per Sprache, Jarvis fragt immer vorher), Checks und Commit statuses auf „Read-only“. Metadata ist automatisch dabei.</li>
+      <li>Nur lesen reicht auch: Dann gehen Kachel und Ansagen, aber kein Merge.</li>
+      <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
+    </div>
+    <h3>Apps und Systeme überwachen</h3>
+    <div class="conn-sec" id="sys-sec">
+      <label>Prüft alle 5 Minuten, ob deine App und alles, was sie braucht, läuft (Website, Prüfseite der App, AMP-Server, HiDrive, Ports). Alarm nach zwei Fehlschlägen hintereinander, Ansage wenn es wieder geht. Gruppe = Name der App, z. B. „ChallengeMe“.</label>
+      <div class="sys-ed" id="sys-ed"><span class="hint">Lade…</span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="sy-add">+ System</button><button class="small-btn" data-act="sy-preset">ChallengeMe-Vorlage</button><button class="small-btn" data-act="sy-save">Speichern</button><span class="st"></span></div>
+      <details><summary>Was bedeuten die Arten?</summary><ol>
+        <li><b>Website</b>: Adresse wird aufgerufen. „Erwartet“ = Text, der auf der Seite stehen muss (optional).</li>
+        <li><b>Prüfseite (JSON)</b>: Die App prüft sich selbst (Datenbank, HiDrive, AMP …) und meldet jedes Teil einzeln. Vorlage: <code>extras/jarvis-status.php</code> im Repository. „Passwort“ = Prüfschlüssel aus der PHP-Datei.</li>
+        <li><b>AMP-Panel</b>: Adresse des AMP-Panels mit Port. Mit Benutzer und Passwort meldet Jarvis CPU, RAM und welche Instanzen laufen. „Erwartet“ = Instanzen, die laufen müssen (mit Komma). Tipp: In AMP einen eigenen Benutzer nur mit Leserechten anlegen.</li>
+        <li><b>WebDAV / HiDrive</b>: Adresse <code>https://webdav.hidrive.strato.com/</code>, Benutzer und Passwort von HiDrive. WebDAV muss in HiDrive unter Einstellungen → Zugriffsrechte freigeschaltet sein. „Erwartet“ = Mindest-Speicher in GB (optional).</li>
+        <li><b>Port</b>: <code>host:port</code>, z. B. für eine Datenbank oder einen Spieleserver.</li>
+        <li>„Zertifikat nicht prüfen“ nur bei selbstsignierten Zertifikaten (z. B. AMP ohne eigene Domain) anhaken.</li></ol></details>
+    </div>
+    <h3>Spotify (Jarvis spielt ab)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Client-ID deiner Spotify-App</label><input type="text" data-f="spotify_client_id" placeholder="32 Zeichen aus dem Spotify-Dashboard" autocomplete="off"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
+    <div id="sp-code-box" hidden style="margin-top:8px">
+      <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/callback?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
+      <input type="text" id="sp-code" placeholder="http://127.0.0.1:53682/callback?code=…&amp;state=…">
+      <div class="conn-actions"><button class="small-btn" data-act="sp-code">Übernehmen</button></div>
+    </div>
+    <details><summary>So richtest du den Zugang ein (einmalig, etwa 5 Minuten)</summary><ol>
+      <li>Abspielen über Jarvis verlangt bei Spotify ein <b>Premium-Konto</b> (gilt auch für die eigene App).</li>
+      <li>Öffne <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, mit deinem Spotify-Konto anmelden, Nutzungsbedingungen bestätigen.</li>
+      <li>„Create app“: Name „Jarvis“, Beschreibung „Jarvis“, bei „Redirect URIs“ genau <b style="user-select:all">http://127.0.0.1:53682/callback</b> eintragen und „Add“ klicken. Bei „Which API/SDKs“ „Web API“ ankreuzen. Speichern.</li>
+      <li>In der App auf „Settings“: die „Client ID“ kopieren, oben einfügen, „Speichern“. Den Client Secret brauchst du nicht.</li>
+      <li>„Mit Spotify verbinden…“ klicken (oder zu Jarvis sagen „Verbinde Spotify“), anmelden, „Zustimmen“. Der Browser zeigt danach „Seite nicht erreichbar“: die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“. Am Handy: in Chrome ⋮ → Teilen → Jarvis, oder die Adresse in den Jarvis-Chat einfügen.</li>
+      <li>Sagen: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Stellst du unter Werkzeuge → Einstellungen „Musik am PC über“ auf Spotify, reicht „Spiel …“.</li>
+      <li>Ist kein Spotify-Gerät an, öffnet Jarvis Spotify am PC. Handy und Lautsprecher gehen, wenn dort Spotify offen ist.</li></ol></details>
+    </div>
+    <h3>Filme &amp; Serien (Netflix, Disney+, Prime Video, Crunchyroll)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>TMDB API-Schlüssel (oder Lesezugriffstoken)</label><input type="password" data-f="tmdb_key" autocomplete="new-password" placeholder="von themoviedb.org"></div>
+      <div><label>Trakt Client ID</label><input type="text" data-f="trakt_client_id" autocomplete="off" placeholder="aus trakt.tv/oauth/applications"></div>
+      <div><label>Trakt Client Secret</label><input type="password" data-f="trakt_client_secret" autocomplete="new-password"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="st-test">TMDB testen</button><button class="small-btn" data-act="st-trakt">Mit Trakt verbinden…</button><button class="small-btn" data-act="st-disconnect">Trakt trennen</button><span class="st" id="st-st"></span></div>
+    <div id="st-code" class="hint" hidden></div>
+    <details><summary>So richtest du es ein (einmalig, etwa 10 Minuten)</summary><ol>
+      <li><b>TMDB</b> (sagt Jarvis, wo ein Titel in Deutschland läuft): Konto auf <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> anlegen, dann <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Einstellungen → API</a> → „API-Schlüssel anfordern“ → „Developer“, Nutzung „Persönlich“, Formular ausfüllen. Den „API-Schlüssel“ kopieren, oben einfügen, „Speichern“, „TMDB testen“.</li>
+      <li><b>Abos</b>: Trag ein, welche Dienste du hast. Jarvis startet Titel nur dort oder bei Gratis-Diensten (z. B. ARD, ZDF, Joyn).</li>
+      <li><b>Trakt</b> (dein Verlauf und deine Merkliste): Konto auf <a href="https://trakt.tv/auth/join" target="_blank" rel="noopener">trakt.tv</a> anlegen. Dann <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">trakt.tv/oauth/applications/new</a>: Name „Jarvis“, bei „Redirect uri“ genau <b style="user-select:all">urn:ietf:wg:oauth:2.0:oob</b> eintragen, „Save App“. Client ID und Client Secret kopieren, oben einfügen, „Speichern“.</li>
+      <li>„Mit Trakt verbinden…“ klicken. Jarvis zeigt einen Code. Auf <a href="https://trakt.tv/activate" target="_blank" rel="noopener">trakt.tv/activate</a> eingeben und „Yes“. Geht auch am Handy.</li>
+      <li>Damit Trakt weiß, was du schaust: auf trakt.tv → Einstellungen → „Streaming Scrobbler“ Netflix und Prime Video verbinden (Trakt VIP nötig). Ohne VIP: Netflix-Verlauf als CSV einlesen (netflix.com → Konto → Profil → „Wiedergabeaktivität“ → ganz unten „Alle herunterladen“), oder Jarvis einfach sagen, was du gesehen hast. Disney+ und Crunchyroll geben keinen Verlauf heraus.</li>
+      <li>Sagen: „Was soll ich heute schauen?“, „Ich will was Lustiges schauen, was soll ich gucken?“, „Starte den Film Dune“, „Starte One Piece auf Crunchyroll“, „Wo läuft Arcane?“, „Merk dir die Serie Shogun“, „Ich habe den Film Oppenheimer gesehen, war super“.</li>
+      <li>Die Dienste erlauben keinen Start von außen. Jarvis öffnet den Titel in der Suche des Dienstes, ein Tipp auf den Treffer startet ihn. Am Handy öffnet der Link die App.</li></ol></details>
+    </div>
+    <h3>OneDrive (Jarvis lernt aus deinen Dateien)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Anwendungs-ID (Client-ID) deiner Microsoft-App</label><input type="text" data-f="od_client_id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off"></div>
+      <div><label>Kontoart</label><select data-f="od_tenant"><option value="consumers">Privates Microsoft-Konto</option><option value="common">Privat oder Arbeit/Schule</option><option value="organizations">Nur Arbeit/Schule</option></select></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-connect">Mit Microsoft verbinden…</button><button class="small-btn" data-act="od-disconnect">Verbindung trennen</button><span class="st" id="od-st"></span></div>
+    <div id="od-code" class="hint" hidden></div>
+    <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
+      <li>Microsoft verlangt für eigene Apps ein kostenloses Azure-Konto. Hast du keins: <a href="https://azure.microsoft.com/free" target="_blank" rel="noopener">azure.microsoft.com/free</a> mit deinem Microsoft-Konto anlegen. Die Karte dient nur zur Prüfung, App-Registrierungen kosten nichts.</li>
+      <li>Öffne <a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener">entra.microsoft.com → App-Registrierungen</a> und klicke „Neue Registrierung“.</li>
+      <li>Name „Jarvis“. Bei „Unterstützte Kontotypen“ die Option mit „persönliche Microsoft-Konten“ wählen. Umleitungs-URI leer lassen. „Registrieren“.</li>
+      <li>Links „Authentifizierung“ → ganz unten „Öffentliche Clientflows zulassen“ auf „Ja“ stellen → „Speichern“.</li>
+      <li>Links „API-Berechtigungen“: „User.Read“ ist schon da. „Berechtigung hinzufügen“ → „Microsoft Graph“ → „Delegierte Berechtigungen“ → „Files.Read“ ankreuzen → hinzufügen.</li>
+      <li>Unter „Übersicht“ die „Anwendungs-ID (Client)“ kopieren, oben einfügen, „Speichern“.</li>
+      <li>„Mit Microsoft verbinden…“ klicken. Jarvis zeigt einen Code. Auf <a href="https://microsoft.com/devicelogin" target="_blank" rel="noopener">microsoft.com/devicelogin</a> den Code eingeben, mit deinem OneDrive-Konto anmelden und zustimmen. Das geht auch am Handy.</li>
+      <li>Fertig. Jarvis liest nur (keine Änderungen an deinen Dateien). Er holt je Durchgang bis zu 20 Dateien, die neuesten zuerst. Alles steht danach unter „Dateien“ mit „OneDrive“ und im Gedächtnis. Gelöschte Dateien vergisst er wieder.</li>
+      <li>Fragen: „Jarvis, such in meinem OneDrive nach Steuer“ oder „Was steht in meinem Mietvertrag?“.</li></ol></details>
+    </div>
+    <h3>3D-Scan (Meshy)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>API-Schlüssel</label><input type="password" data-f="meshy_key" autocomplete="new-password" placeholder="msy_…"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="meshy">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="meshy_key">löschen</button><span class="st"></span></div>
+      <details><summary>So bekommst du den Schlüssel</summary><ol>
+        <li>Öffne <a href="https://www.meshy.ai/settings/api" target="_blank" rel="noopener">meshy.ai → Einstellungen → API</a> und melde dich an.</li>
+        <li>Die API braucht einen Meshy-Tarif mit Guthaben (Credits). Ein Scan kostet einige Credits, Meshy zeigt den Preis.</li>
+        <li>„Create API Key“ klicken, Schlüssel (beginnt mit msy_) kopieren, hier eintragen, „Speichern“, dann „Testen“.</li>
+        <li>Deine Fotos gehen zum Bauen des Modells an Meshy. Die fertigen Dateien liegen auf deinem Server.</li></ol></details>
+    </div>
+    <h3>Avatar-Modus (ElevenLabs, D-ID)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>ElevenLabs API-Schlüssel (Stimme)</label><input type="password" data-f="elevenlabs_key" autocomplete="new-password" placeholder="sk_…"></div>
+        <div><label>D-ID API-Schlüssel (Video)</label><input type="password" data-f="did_key" autocomplete="new-password" placeholder="Schlüssel aus D-ID Studio"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="avatar">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="elevenlabs_key,did_key">löschen</button><span class="st"></span></div>
+      <details><summary>So bekommst du die Schlüssel</summary><ol>
+        <li>Bilder brauchen keinen eigenen Schlüssel: Jarvis nimmt deinen Gemini- oder OpenAI-Schlüssel (oben bei KI).</li>
+        <li>Stimme: <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io → Einstellungen → API Keys</a>, „Create API Key“ (Rechte: Text to Speech und Voices schreiben). Stimmklonen braucht dort mindestens den Starter-Tarif.</li>
+        <li>Video: <a href="https://studio.d-id.com/account-settings" target="_blank" rel="noopener">studio.d-id.com → Account Settings → API</a>, „Generate API Key“ und den Schlüssel so kopieren, wie er angezeigt wird.</li>
+        <li>Hier eintragen, „Speichern“, dann „Testen“. Danach Menü → Avatar-Modus → „Meinen Avatar einrichten“.</li>
+        <li>Es gehen nur Personen, die selbst vor der Kamera zugestimmt haben. Alles wird sichtbar und in den Metadaten als KI-erzeugt markiert.</li></ol></details>
+    </div>
+    <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Adresse des AMP-Panels</label><input type="text" data-f="amp_url" autocomplete="off" placeholder="https://panel.example.de:8080 (wie im Browser)"></div>
+      <div><label>AMP-Benutzer</label><input type="text" data-f="amp_user" autocomplete="off" placeholder="jarvis"></div>
+      <div><label>Passwort</label><input type="password" data-f="amp_pass" autocomplete="new-password"></div>
+      <div><label>2FA-Schlüssel (nur wenn der Benutzer Zwei-Faktor hat)</label><input type="password" data-f="amp_totp" autocomplete="new-password" placeholder="Base32, z. B. JBSW Y3DP …"></div>
+    </div>
+    <div class="row"><label>Selbst-signiertes Zertifikat des Panels erlauben</label><input type="checkbox" class="switch" data-f="amp_insecure"></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="amp">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="amp_url,amp_user,amp_pass,amp_totp,amp_self">löschen</button><span class="st"></span></div>
+    <details><summary>So richtest du die AMP-Steuerung ein (einmalig, 3 Minuten)</summary><ol>
+      <li>AMP im Browser öffnen → oben rechts <b>Configuration</b> → <b>User Management</b>.</li>
+      <li><b>Create User</b>: Name <b style="user-select:all">jarvis</b>, ein langes Passwort. Rolle: <b>Super Admins</b> (für volle Kontrolle). Speichern.</li>
+      <li>Hier oben eintragen: die Adresse, mit der du AMP im Browser öffnest (ohne /#/…), Benutzer und Passwort.</li>
+      <li>Hat das Panel kein echtes Zertifikat (Browser warnt), den Schalter „Selbst-signiertes Zertifikat erlauben“ einschalten.</li>
+      <li>„Speichern“, dann „Testen“. Der Test zeigt alle Instanzen.</li>
+      <li>Danach geht alles per Sprache, z. B. „Welche Instanzen laufen?“, „Starte Minecraft“, „Starte Valheim neu“, „Mach ein Backup von Minecraft“, „Sende an die Konsole von Minecraft: say Hallo“, „Stelle bei Minecraft die maximalen Spieler auf 20“.</li>
+      <li>In der AMP-Konsole der Jarvis-Instanz: <b style="user-select:all">amp hilfe</b> zeigt alle Befehle (z. B. <b>amp liste</b>, <b>amp start Minecraft</b>, <b>amp konsole Minecraft say hi</b>).</li>
+      <li>Steht hier nichts, nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.</li>
+      <li>Mehr per Sprache: „Sichere alle Instanzen“, „Beende Minecraft hart“ (wenn sie komplett hängt, per SSH), „Das Panel hängt“, „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“, „Lege die AMP-Rolle Moderatoren mit der Vorlage Bediener für Minecraft an“. Benutzer, Rollen und Rechte gehen auch im AMP-Fenster unter Panel.</li></ol></details>
+    </div>
+    <h3>Root-Server (eigene Server per SSH)</h3>
+    <div class="conn-sec">
+      <div class="hint" id="rs-conn-sum" style="font-size:12.5px">Deine Server trägst du im Fenster Root-Server ein (Name, Adresse, Benutzer). Jarvis verbindet sich per SSH mit einem eigenen Schlüssel.</div>
+      <div class="conn-actions"><button class="small-btn go" data-act="rootsrv-open-win">Root-Server-Fenster öffnen</button><span class="st"></span></div>
+      <details><summary>So trägst du einen Server ein (einmalig, 2 Minuten)</summary><ol>
+        <li>Auf „Root-Server-Fenster öffnen“ tippen → <b>＋ Server hinzufügen</b>.</li>
+        <li>Name (z. B. <b>Webserver</b>), Adresse (IP oder Name des Servers), SSH-Benutzer (meist <b style="user-select:all">root</b>), Port (meist 22).</li>
+        <li>Einmal das SSH-Passwort eingeben. Jarvis trägt damit seinen eigenen Schlüssel auf dem Server ein. Das Passwort wird nicht gespeichert.</li>
+        <li>Läuft AMP auf dem Server, „AMP läuft auf diesem Server“ anhaken. Dann kann Jarvis hängende Instanzen per SSH hart beenden.</li>
+        <li>„Eintragen und verbinden“. Danach zeigt das Fenster CPU, RAM, Platte und Updates.</li>
+        <li>Per Sprache: „Wie geht es meinen Servern?“, „Status von Webserver“, „Installiere htop auf Webserver“, „Öffne die Root-Server“. In der AMP-Konsole: <b style="user-select:all">server liste</b>.</li>
+        <li>Für die Startseite: Kachel „Root-Server“ im Menü Kacheln einschalten. Am Handy: Widget „Server“ auf den Startbildschirm ziehen.</li></ol></details>
+    </div>
+  </div>
+</section>
 
 <div class="dlg-bg" id="devd-bg" hidden data-act="devd-close"></div>
 <section class="dlg" id="devd" hidden role="dialog" aria-label="Geräte">
@@ -8084,7 +8158,7 @@ const AIORD = (() => {
   const ZU = { schluessel: "Schlüssel fehlt", laden: "noch nicht geladen", passt_nicht: "zu groß für den Server" };
   function summary(L) {
     const use = L.filter(x => x.bereit && !x.aus), box = $("#ai-order-sum"); if (!box) return;
-    box.innerHTML = !use.length ? `<span class="warn">Keine KI bereit. Richte unter Einstellungen → Alle Geräte → Externe KI einen Schlüssel ein oder schalte den lokalen Agenten an.</span>`
+    box.innerHTML = !use.length ? `<span class="warn">Keine KI bereit. Richte unter Einstellungen → Zugangsdaten → Externe KI einen Schlüssel ein oder schalte den lokalen Agenten an.</span>`
       : `Zuerst antwortet <b>${escapeHtml(use[0].name)}</b>${use[0].lokal ? " (lokal)" : ""}.` + (use.length > 1 ? ` Danach: ${use.slice(1).map(x => escapeHtml(x.name)).join(", ")}.` : " Es gibt keinen Ersatz.");
   }
   async function load() {
@@ -8111,7 +8185,7 @@ const AIORD = (() => {
   async function save(body, msg) {
     try { const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0; toast(msg); }
     catch { toast("Konnte nicht speichern"); }
-    load(); if (typeof MDL !== "undefined") MDL.load(); if (typeof CONN !== "undefined" && document.body.classList.contains("drawer-open")) CONN.load(true);
+    load(); if (typeof MDL !== "undefined") MDL.load(); if (typeof CONN !== "undefined" && (document.body.classList.contains("drawer-open") || !$("#conn-dlg").hidden)) CONN.load(true);
   }
   document.addEventListener("click", async e => {
     const ld = e.target.closest("[data-ao-laden]");
@@ -8861,7 +8935,7 @@ const DEVD = {
     add("Erstmals gesehen", d.first ? new Date(d.first * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "");
     const src = isHA && s.quelle ? ` <small class="hint">(${E(s.quelle)})</small>` : "";
     add("Werte von", d.stats_ago !== null && d.stats_ago !== undefined ? this.when(Date.now() / 1000 - d.stats_ago) + src
-      : isHA ? `<span class="hint">${E(d.ha_error || "noch keine")} – in Einstellungen → Alle Geräte → Home Assistant eintragen oder Jarvis-Integration aktualisieren</span>`
+      : isHA ? `<span class="hint">${E(d.ha_error || "noch keine")} – in Einstellungen → Zugangsdaten → Home Assistant eintragen oder Jarvis-Integration aktualisieren</span>`
       : "<span class=\"hint\">noch keine (HUD auf dem Gerät öffnen)</span>");
     add("Geräte-ID", `<code>${E(d.id)}</code>`); add("Browser", `<small>${E(d.ua)}</small>`);
     const rings = ["cpu", "ram_percent", "disk_percent"].some(k => s[k] !== undefined || (k === "cpu" && s.cpu_freq_percent !== undefined))
@@ -8921,7 +8995,7 @@ async function loadCalendar() {
     const j = await (await fetch("/j/calendar?days=" + days, { cache: "no-store" })).json();
     calEvents = j.events || [];
     if (!box) return;
-    if (!j.configured) { box.innerHTML = '<span class="hint">Noch kein Kalender. Einstellungen → Alle Geräte → Kalender-Link eintragen.</span>'; return; }
+    if (!j.configured) { box.innerHTML = '<span class="hint">Noch kein Kalender. Einstellungen → Zugangsdaten → Kalender-Link eintragen.</span>'; return; }
     if (!calEvents.length) { box.innerHTML = `<span class="hint">${days === 1 ? "Heute keine Termine." : `Keine Termine in den nächsten ${days} Tagen.`}${j.errors.length ? " Fehler: " + escapeHtml(j.errors.join("; ")) : ""}</span>`; return; }
     const today = new Date().toDateString(), tomorrow = new Date(Date.now() + 864e5).toDateString();
     let html = "", last = "";
@@ -9090,16 +9164,22 @@ const CONN = {
     openai: `<li>Öffne <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> und melde dich an.</li><li>„Create new secret key“ klicken, Schlüssel kopieren.</li><li>Unter „Billing“ Guthaben aufladen.</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li>`,
     custom: `<li>Für einen eigenen Dienst mit OpenAI-kompatibler Schnittstelle: Adresse bis einschließlich <code>/v1</code> eintragen, dazu Schlüssel und Modellname.</li>`,
   },
-  /* Zugangsdaten stehen direkt in den Einstellungen (Reiter „Alle Geräte“, je Bereich), kein eigenes Fenster mehr.
-     open(true, "Überschrift") öffnet die Einstellungen dort und klappt den Abschnitt auf. */
+  /* Fenster „Zugangsdaten“: nur Adressen, Schlüssel, Tokens, Passwörter. Alle anderen Einstellungen der Dienste stehen unter
+     Einstellungen → Alle Geräte. open(true, "Überschrift") klappt den Dienst auf. Die Mail-Konten-Verwaltung (#mk-sec) wandert
+     beim Öffnen ins Fenster (nur Anmeldung sichtbar) und beim Schließen zurück in die Einstellungen (nur Verhalten sichtbar). */
   async open(on, head) {
-    if (!on) return;
-    openDrawer(true);
-    const secs = [...document.querySelectorAll(".drawer .set-sec.conn-in")];
-    const h = head ? secs.map(s => s.querySelector("h3")).find(x => x && x.textContent.trim().toLowerCase().startsWith(String(head).toLowerCase())) : null;
-    if (typeof SETUI !== "undefined" && SETUI) SETUI.reveal(h || (secs[0] && secs[0].querySelector("h3")), !h);
-    if (h) setTimeout(() => { h.scrollIntoView({ block: "start", behavior: "smooth" }); h.classList.add("zt-flash"); setTimeout(() => h.classList.remove("zt-flash"), 2200); }, 260);
+    const dlg = $("#conn-dlg"), mk = $("#mk-sec");
+    dlg.hidden = $("#conn-bg").hidden = !on;
+    if (!on) { if (mk && $("#mk-set-slot") && mk.parentElement !== $("#mk-set-slot")) $("#mk-set-slot").append(mk); return; }
+    if (mk) $("#mk-zd-slot").append(mk);
+    await this.load();
+    if (!head) return;
+    const h = [...dlg.querySelectorAll(".dlg-body h3")].find(x => x.textContent.trim().toLowerCase().startsWith(String(head).toLowerCase()));
+    if (!h) return;
+    if (typeof SETX !== "undefined") SETX.reveal(h);
+    setTimeout(() => { h.scrollIntoView({ block: "start", behavior: "smooth" }); h.classList.add("zt-flash"); setTimeout(() => h.classList.remove("zt-flash"), 2200); }, 200);
   },
+  has(head) { return [...document.querySelectorAll("#conn-dlg .dlg-body h3")].some(x => x.textContent.trim().toLowerCase().startsWith(String(head).toLowerCase())); },
   async load(quiet) {
     try { this.data = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { if (!quiet) toast("Server nicht erreichbar"); return; }
     const d = this.data, order = d.ai_order.split(",");
@@ -9306,7 +9386,8 @@ document.addEventListener("click", e => {
   else if (act === "alarm-test") jpost("/j/alarms/test", { level: b.dataset.level }).then(poll);
   else if (act === "alarm-test-clear") jpost("/j/alarms/test/clear").then(poll);
   else if (act === "cal-refresh") loadCalendar();
-  else if (act === "conn-open") CONN.open(true);
+  else if (act === "conn-open") CONN.open(true, b.dataset.head);
+  else if (act === "conn-close") CONN.open(false);
   else if (["prov-move", "conn-save", "conn-test", "conn-clear"].includes(act)) CONN.click(b);
   else if (act === "hist-open") HIST.open(true);
   else if (act === "hist-close") HIST.open(false);
@@ -9322,7 +9403,7 @@ document.addEventListener("click", e => {
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
   else if (act === "boot-test") { openDrawer(false); runBoot(true); }
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape") { HIST.open(false); CONV.show(false); if (typeof ATTSHEET !== "undefined") ATTSHEET.open(false); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("#conn-dlg").hidden) CONN.open(false); HIST.open(false); CONV.show(false); if (typeof ATTSHEET !== "undefined") ATTSHEET.open(false); } });
 document.addEventListener("submit", async e => {
   if (e.target.id !== "tm-add") return; e.preventDefault();
   const t = $("#tm-input").value.trim(); if (!t) return;
@@ -9667,7 +9748,7 @@ async function loadHA(refresh) {
   const box = $("#ha-grid"); if (!box) return;
   let j; try { j = await (await fetch("/j/ha" + (refresh ? "?refresh=1" : ""), { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; if (refresh) toast("Home Assistant: Server nicht erreichbar"); return; }
   if (refresh) toast(!j.configured ? "Home Assistant ist nicht verbunden" : j.error ? "Home Assistant: " + j.error : `Home Assistant aktualisiert (${j.entities.length} Geräte)`);
-  if (!j.configured) { box.innerHTML = '<span class="hint">Nicht verbunden. Einstellungen → Alle Geräte → Home Assistant.</span>'; return; }
+  if (!j.configured) { box.innerHTML = '<span class="hint">Nicht verbunden. Einstellungen → Zugangsdaten → Home Assistant.</span>'; return; }
   if (j.error && !j.entities.length) { box.innerHTML = `<span class="hint">Home Assistant: ${escapeHtml(j.error)}</span>`; return; }
   if (!j.entities.length) { box.innerHTML = '<span class="hint">Noch keine Geräte gewählt. Einstellungen → Alle Geräte → Home Assistant → „Geräte auswählen…“.</span>'; return; }
   box.innerHTML = j.entities.map(e => {
@@ -9688,7 +9769,7 @@ const ML = { cur: null, draft: null, konto: localStorage.getItem("ml-konto") || 
 async function loadMail(refresh) {
   const box = $("#ml-list"); if (!box) return;
   let j; try { j = await (await fetch("/j/mail" + (refresh ? "?refresh=1" : ""), { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
-  if (!j.configured) { box.innerHTML = '<span class="hint">Kein Postfach verbunden. Einstellungen → Alle Geräte → E-Mail-Konten.</span>'; return; }
+  if (!j.configured) { box.innerHTML = '<span class="hint">Kein Postfach verbunden. Einstellungen → Zugangsdaten → E-Mail-Konten.</span>'; return; }
   if (j.error) { box.innerHTML = `<span class="hint">Postfach: ${escapeHtml(j.error)}</span>`; return; }
   ML.accounts = j.accounts || [];
   const multi = ML.accounts.length > 1;
@@ -9818,7 +9899,7 @@ async function loadSites() {
 async function loadApps() {
   const box = $("#sy-list"); if (!box) return;
   let j; try { j = await (await fetch("/j/systems", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
-  if (!j.groups.length) { box.innerHTML = '<span class="hint">Nichts eingetragen. Einstellungen → Alle Geräte → Apps und Systeme.</span>'; return; }
+  if (!j.groups.length) { box.innerHTML = '<span class="hint">Nichts eingetragen. Einstellungen → Zugangsdaten → Apps und Systeme.</span>'; return; }
   box.innerHTML = j.groups.map(g => `<div class="sys-group ${g.bad.length ? "bad" : ""}"><header><span class="dot ${!g.total ? "" : g.bad.length ? "bad" : g.ok === g.total ? "ok" : ""}"></span>${escapeHtml(g.name)}<small>${g.ok}/${g.total} OK</small></header>` +
     g.items.map(s => `<div class="site-row"><span class="dot ${s.off || s.ok == null ? "" : s.ok ? "ok" : "bad"}"></span>
     <span>${s.url && s.type !== "tcp" ? `<a href="${escapeHtml(/^https?:/i.test(s.url) ? s.url : "https://" + s.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${escapeHtml(s.name)}</a>` : escapeHtml(s.name)}
@@ -9905,7 +9986,7 @@ const REV = { APPROVED: "✓ freigegeben", CHANGES_REQUESTED: "± Änderungen", 
 async function loadGithub(refresh) {
   const box = $("#gh-list"); if (!box) return;
   let j; try { j = await (await fetch("/j/github" + (refresh ? "?refresh=1" : ""), { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
-  if (!j.configured) { box.innerHTML = '<span class="hint">Nicht verbunden. Einstellungen → Alle Geräte → GitHub.</span>'; return; }
+  if (!j.configured) { box.innerHTML = '<span class="hint">Nicht verbunden. Einstellungen → Zugangsdaten → GitHub.</span>'; return; }
   if (!j.repos.length) { box.innerHTML = `<span class="hint">${j.error ? escapeHtml(j.error) : "Lade…"}</span>`; return; }
   box.innerHTML = j.repos.map(r => r.error ? `<div class="gh-repo"><b>${escapeHtml(r.name)}</b><div class="hint">${escapeHtml(r.error)}</div></div>` : `<div class="gh-repo">
     <a href="${escapeHtml(r.url)}" target="_blank" rel="noopener"><span class="dot ${r.checks}" title="Prüfungen auf ${escapeHtml(r.branch)}"></span>${escapeHtml(r.name)}</a>
@@ -9975,7 +10056,7 @@ renderLayout = function () { _p1RenderLayout(); clearTimeout(renderLayout._t); r
 const CONN2 = {
   async load() {
     const d = CONN.data || {};
-    document.querySelectorAll(".drawer .conn-in .conn-sec [data-f]").forEach(i => {
+    document.querySelectorAll(".drawer .conn-in .conn-sec [data-f], #conn-dlg .conn-sec [data-f]").forEach(i => {
       const f = i.dataset.f;
       if (i.type === "password") { i.value = ""; i.placeholder = d[f] || "noch nicht eingetragen"; }
       else if (i.type === "checkbox") i.checked = d[f] === undefined || d[f] === "" ? i.dataset.default === "1" : (d[f] !== "0" && d[f] !== "false" && !!d[f]);
@@ -11373,7 +11454,7 @@ const S3 = (() => {
     delShot(i) { const sh = S.shots.splice(i, 1)[0]; if (sh) URL.revokeObjectURL(sh.url); renderShots(); },
     async go() {
       if (!S.shots.length || S.busy) return;
-      if (S.engine === "meshy" && !S.configured) { toast("Erst den Meshy-Schlüssel eintragen: Einstellungen → Alle Geräte → 3D-Scan"); openDrawer(true); return; }
+      if (S.engine === "meshy" && !S.configured) { toast("Erst den Meshy-Schlüssel eintragen: Einstellungen → Zugangsdaten → 3D-Scan"); openDrawer(true); return; }
       if (S.engine === "lokal" && !S.local) { toast("Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start"); return; }
       if (S.engine === "auto" && !S.photo && !S.local && !S.configured) { toast("3D-Scan noch nicht installiert: in AMP Stop, Update, Start"); return; }
       if (S.engine === "foto" && !S.photo) { toast("Photogrammetrie noch nicht installiert: in AMP Stop, Update, Start"); return; }
@@ -14518,7 +14599,12 @@ const ZOOM = (() => {
   const ok = id => !!PANELS[id] && id !== "core";
   /* Einstellungen öffnen und zur passenden Überschrift springen */
   function goSet(where, head) {
-    if (where === "conn") return CONN.open(true, head);   // Zugangsdaten liegen in den Einstellungen (Alle Geräte)
+    if (where === "zd") return CONN.open(true, head);
+    if (where === "conn") {   // Einstellungen des Dienstes (Alle Geräte); gibt es dort keinen Abschnitt, das Fenster Zugangsdaten
+      const inSet = head && [...document.querySelectorAll(".drawer .set-sec > h3")].some(x => x.textContent.trim().toLowerCase().startsWith(head.toLowerCase()));
+      if (!inSet) return CONN.open(true, head);
+      where = "drawer";
+    }
     if (where === "ds") DS.open(true, head || "tiles"); else openDrawer(true);
     if (!head || where === "ds") return;
     setTimeout(() => {
@@ -14532,25 +14618,25 @@ const ZOOM = (() => {
   const SET = {
     system: [["Server-Grenzwerte", "conn", "Server-Grenzwerte"], ["Geräte verwalten", "devd"]],
     weather: [["Wetter-Anzeige und Stadt", "drawer", "Wetter"], ["Standort", "drawer", "Standort"]],
-    calendar: [["Kalender aus Home Assistant", "conn", "Kalender aus Home Assistant"], ["Google Kalender", "conn", "Google Kalender"], ["iCal-Links", "conn", "Kalender (private"]],
+    calendar: [["Kalender aus Home Assistant", "conn", "Kalender aus Home Assistant"], ["Google Kalender", "conn", "Google Kalender"], ["iCal-Links", "zd", "Kalender (private"]],
     timers: [["Töne", "drawer", "Töne"]],
     notes: [["Aufgabenliste (Home Assistant)", "conn", "Home Assistant: Aufgabenliste"]],
     clock: [["Anzeige", "drawer", "Anzeige"]],
     camera: [["Tätigkeiten und Regeln", "rules"]],
-    chat: [["Stimme", "drawer", "Stimme"], ["Externe KI", "conn", "Externe KI"], ["Gesprächsverlauf", "act:hist-open"]],
+    chat: [["Stimme", "drawer", "Stimme"], ["Externe KI", "zd", "Externe KI"], ["Gesprächsverlauf", "act:hist-open"]],
     home: [["Home Assistant", "conn", "Home Assistant"]],
     mail: [["E-Mail-Konten", "conn", "E-Mail-Konten"], ["Mail-Wächter", "conn", "Mail-Wächter"]],
     sites: [["Websites überwachen", "conn", "Eigene Websites"]],
     apps: [["Apps und Systeme", "conn", "Apps und Systeme"]],
-    amp: [["AMP-Zugang", "conn", "AMP-Steuerung"], ["AMP-Fenster", "act:amp-open-win"]],
+    amp: [["AMP-Zugang", "zd", "AMP-Steuerung"], ["AMP-Fenster", "act:amp-open-win"]],
     rootsrv: [["Root-Server", "act:rootsrv-open-win"]],
     esp: [["Geräte-Fenster", "act:espdev-open-win"]],
-    ruview: [["WLAN-Sensor-Fenster", "act:ruview-open-win"], ["RuView-Verbindung", "conn", "RuView"]],
+    ruview: [["WLAN-Sensor-Fenster", "act:ruview-open-win"], ["RuView-Verbindung", "zd", "RuView"]],
     cyber: [["Sicherheit öffnen", "act:cyber-open-win"], ["Hacker-Terminal", "act:cterm-open-win"]],
     daten: [["Daten-Labor öffnen", "act:daten-open-win"], ["Einstellungen", "conn", "Daten-Labor"]],
     re: [["RE-Labor öffnen", "act:re-open-win"]],
     sim: [["Simulationen öffnen", "act:simt-open"]],
-    github: [["GitHub-Zugang", "conn", "GitHub"]],
+    github: [["GitHub-Zugang", "zd", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
     suggest: [["Gedächtnis und Lernen", "conn", "Gedächtnis und Lernen"]],
   };
@@ -17453,7 +17539,7 @@ const SRVT = (() => {
   async function amp() {
     const box = $("#ampt-list"); if (!box) return;
     let j; try { j = await (await fetch("/j/amp", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
-    if (!j.conf) { box.innerHTML = '<span class="hint">AMP-Steuerung noch nicht eingerichtet. Einstellungen → Alle Geräte → AMP-Steuerung.</span>'; return; }
+    if (!j.conf) { box.innerHTML = '<span class="hint">AMP-Steuerung noch nicht eingerichtet. Einstellungen → Zugangsdaten → AMP-Steuerung.</span>'; return; }
     if (j.fehler) { box.innerHTML = `<span class="hint bad">${E(j.fehler)}</span>`; return; }
     const ins = j.instanzen || [];
     const sh = tcOpt("amp", "selbst", true) ? ins : ins.filter(i => !i.selbst);
@@ -21370,7 +21456,7 @@ const SETUI = (() => {
     tools.classList.toggle("searching", !!words.length); qx.hidden = !words.length;
     dw.querySelectorAll("[data-settab]").forEach(b => { b.classList.toggle("on", b.dataset.settab === tab); b.setAttribute("aria-selected", b.dataset.settab === tab); });
     dw.querySelectorAll(".set-scope-hint").forEach(p => p.hidden = !!words.length || p.dataset.scope !== tab);
-    dw.querySelectorAll(".set-grp").forEach(g => g.hidden = !!words.length || g.dataset.scope !== tab);
+    dw.querySelectorAll(".set-grp, .set-zd-btn").forEach(g => g.hidden = !!words.length || g.dataset.scope !== tab);
     let hits = 0;
     for (const sec of secs) {
       const kids = [...sec.children].filter(c => c.tagName !== "H3");
@@ -21464,13 +21550,13 @@ const SETX = (() => {
   const slug = t => norm(t).replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   /* Verbindungen: Abschnitte nach Themen sortieren */
   const CONN_GROUPS = [
-    ["KI und Gedächtnis", ["externe ki", "claude (admin-key)", "claude-auftraege", "gedaechtnis und lernen", "gedanken", "gedaechtnis aufraeumen", "aus verbundenen diensten"]],
-    ["Benachrichtigungen", ["benachrichtigungen aufs handy", "whatsapp"]],
-    ["Kalender und Mail", ["google kalender", "kalender (private", "kalender aus home assistant", "e-mail-konten", "mail-waechter"]],
-    ["Smart Home", ["home assistant"]],
-    ["Dateien und Medien", ["onedrive", "spotify", "filme", "3d-scan"]],
-    ["Internet und Überwachung", ["nachrichten", "weathernow", "github", "eigene websites", "apps und systeme"]],
-    ["Server", ["server-grenzwerte", "amp-steuerung", "root-server"]],
+    ["KI", ["externe ki", "claude"]],
+    ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon"]],
+    ["Mail und Kalender", ["e-mail-konten", "google kalender", "kalender (private"]],
+    ["Smart Home", ["home assistant", "ruview"]],
+    ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme"]],
+    ["Medien und Kreatives", ["spotify", "filme", "onedrive", "3d-scan", "avatar"]],
+    ["Server", ["amp-steuerung", "root-server"]],
   ];
   const groupOf = h => { const t = norm(h); for (let i = 0; i < CONN_GROUPS.length; i++) if (CONN_GROUPS[i][1].some(k => t.startsWith(k))) return i; return CONN_GROUPS.length - 1; };
 
@@ -21555,6 +21641,7 @@ const SETX = (() => {
     root._setx = { render, clear() { if (q.value) { q.value = ""; render(); } }, reveal(h) { const sec = h.closest(".set-sec"); if (!sec) return; q.value = ""; if (!open.includes(sec.dataset.sec)) { open.push(sec.dataset.sec); save(); } render(); } };
   }
   function setupAll() {
+    enhance(document.getElementById("conn-dlg"), { key: "zd", head: ".drawer-head", boxes: [".dlg-body"], groups: true, ph: "Dienst suchen …" });
     enhance(document.getElementById("lab"), { key: "lab", head: ".drawer-head", boxes: [".lab-col"], openAll: true, ph: "Stimme, Regler oder Klang suchen …" });
     enhance(document.getElementById("ds"), { key: "ds", head: ".ds-head", boxes: ["[data-dspane='look']", "[data-dspane='presets']", "#ds-add-main"], openAll: true, flat: "#ds-tiles", ph: "Im Designer suchen …" });
     enhance(document.getElementById("as-dlg"), { key: "as", head: ".drawer-head", flat: "#as-body", ph: "Werkzeug oder Einstellung suchen …" });
@@ -21884,7 +21971,7 @@ const TC = (() => {
 </script>
 <script>
 "use strict";
-/* ================= E-Mail-Konten verwalten (Einstellungen → Alle Geräte → E-Mail-Konten) =================
+/* ================= E-Mail-Konten verwalten (Einstellungen → Zugangsdaten → E-Mail-Konten) =================
    Mehrere Postfächer (z. B. alle Adressen von devsven.de). Server und Anbieter erkennt Jarvis an der Adresse.
    Passwörter gehen nur zum Server und kommen nie zurück (nur „gesetzt“). Alles geht auch per Sprache (mail_*-Werkzeuge). */
 const MK = (() => {
@@ -24797,7 +24884,7 @@ const CYB = (() => {
       <div class="am-card"><h4>Einstellungen</h4>${sw("dms_an", "Dead-Man-Switch an")}${tx("dms_stunden", "Stunden ohne Lebenszeichen", "48", "number")}
         ${tx("dms_name", "Vertrauensperson", "Name")}${tx("dms_mail", "E-Mail", "name@beispiel.de", "email")}${tx("dms_sms", "Handynummer (SMS)", "+49176…", "tel")}
         <div class="am-row"><span style="min-width:150px">Eigener Text</span><textarea data-cyf="dms_text" rows="3" style="flex:1;min-width:160px" placeholder="leer = Jarvis schreibt selbst">${E(S.d.conf.dms_text || "")}</textarea></div>
-        <div class="hint">${S.d.mail ? "Mail: über dein Versandkonto." : '<span class="bad">Kein Mail-Konto eingerichtet (Einstellungen → Alle Geräte → E-Mail-Konten).</span>'} ${S.d.sms ? "SMS: über deine SMS-Anbindung." : '<span class="bad">SMS-Anbindung fehlt (Einstellungen → Alle Geräte → SMS).</span>'}</div>
+        <div class="hint">${S.d.mail ? "Mail: über dein Versandkonto." : '<span class="bad">Kein Mail-Konto eingerichtet (Einstellungen → Zugangsdaten → E-Mail-Konten).</span>'} ${S.d.sms ? "SMS: über deine SMS-Anbindung." : '<span class="bad">SMS-Anbindung fehlt (Einstellungen → Zugangsdaten → SMS).</span>'}</div>
         <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-save">Speichern</button><button class="small-btn" data-act="cy-dmstest">Test-Nachricht senden</button></div></div>`;
   }
 

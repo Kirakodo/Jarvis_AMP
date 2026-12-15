@@ -5,7 +5,7 @@
  * So geht's:
  *  1. Diese Datei in den Web-Ordner der App hochladen (z. B. per FTP oder Datei-Manager des Hosters).
  *  2. Unten bei $CONFIG die Werte eintragen. Nicht genutzte Teile leer lassen (''), dann werden sie übersprungen.
- *  3. In Jarvis: Einstellungen → Alle Geräte → Apps und Systeme → Art „Prüfseite (JSON)“,
+ *  3. In Jarvis: Einstellungen → Zugangsdaten → Apps und Systeme → Art „Prüfseite (JSON)“,
  *     Adresse dieser Datei und als Prüfschlüssel den Wert von 'token' eintragen.
  *
  * Antwort: {"ok": true, "checks": {"php": {"ok": true, "msg": "…"}, "datenbank": {…}, …}}

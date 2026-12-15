@@ -5567,7 +5567,7 @@ def _mail_acc(sel: str | dict | None = None) -> dict:
         return sel
     accs = _mail_accounts()
     if not accs:
-        raise RuntimeError("Es ist noch kein E-Mail-Konto eingerichtet (Einstellungen → Alle Geräte → E-Mail-Konten).")
+        raise RuntimeError("Es ist noch kein E-Mail-Konto eingerichtet (Einstellungen → Zugangsdaten → E-Mail-Konten).")
     if not str(sel or "").strip():
         return next((a for a in accs if a["default"]), accs[0])
     hits = _mail_match(str(sel), accs)
@@ -6189,7 +6189,7 @@ async def mail(refresh: int = 0, konto: str = ""):
                         headers={"Cache-Control": "no-store"})
 
 
-# --- Konten verwalten (HUD: Einstellungen → Alle Geräte → E-Mail-Konten) ---
+# --- Konten verwalten (HUD: Einstellungen → Zugangsdaten → E-Mail-Konten) ---
 _DOH = ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query")
 
 
@@ -6613,7 +6613,7 @@ async def _mail_intent(text: str, low: str, dev: str) -> dict | None:
     if not _re.search(r"\b(e-?mails?|mails?|posteingang|nachrichten im postfach|postf(?:a|ä)ch(?:er|ern|s)?)\b", low):
         return None
     if not _gmail_ready():
-        return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Alle Geräte, E-Mail-Konten."}
+        return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Zugangsdaten, E-Mail-Konten."}
     m = _re.search(r"\bantworte\w*\s+(?:auf\s+)?(?:die\s+)?(?:e-?mail|mail|nachricht)?\s*(?:von\s+)?(.+?)\s*[:,]\s*(.+)$", text, _re.I) or \
         _re.search(r"\bantworte\w*\s+(.+?)\s*[:,]\s*(.+)$", text, _re.I)
     if m:
@@ -16137,7 +16137,7 @@ async def _scan_run(sid: str) -> None:
             return
         key = _secrets_load().get("meshy_key", "")
         if not key:
-            raise RuntimeError("Kein Meshy-Schlüssel. Einstellungen → Alle Geräte → 3D-Scan.")
+            raise RuntimeError("Kein Meshy-Schlüssel. Einstellungen → Zugangsdaten → 3D-Scan.")
         if not job.get("task"):
             imgs = sorted(p.glob("foto-*"), key=lambda x: int(_re.sub(r"\D", "", x.stem) or 0))
             if len(imgs) > SCAN_MAX_IMAGES:  # Meshy nimmt höchstens 4: gleichmäßig rundum verteilt
@@ -18573,7 +18573,7 @@ async def _wk_ai(messages: list) -> tuple[str, str]:
             return r, _PROV_NAMES.get(conf["provider"], conf["provider"])
         errs.append(f"{conf['provider']}: {_ai_last_error.get(conf['provider'], '')}")
     raise RuntimeError("Keine externe KI erreichbar. " + "; ".join(errs) if errs else
-                       "Für die Werkstatt brauche ich eine externe KI (Einstellungen → Alle Geräte → KI).")
+                       "Für die Werkstatt brauche ich eine externe KI (Einstellungen → Zugangsdaten → KI).")
 
 
 # ---------------- GitHub: Branch, PR, direkt mergen ----------------
@@ -18581,7 +18581,7 @@ async def _wk_github(slug: str, content: str | None, title: str, body: str) -> s
     """content=None loescht die Datei. Gibt die PR-Adresse zurueck."""
     tok = _secrets_load().get("github_token")
     if not tok:
-        raise RuntimeError("kein GitHub-Token eingetragen (Einstellungen → Alle Geräte → GitHub)")
+        raise RuntimeError("kein GitHub-Token eingetragen (Einstellungen → Zugangsdaten → GitHub)")
     path = f"{PLUGIN_REPO_PATH}/{slug}.py"
     branch = f"jarvis/{slug}-{int(time.time())}"
     h = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
@@ -22181,7 +22181,7 @@ async def _t_github_pr(a, ctx):
     s = _secrets_load()
     tok = s.get("github_token")
     if not tok:
-        return {"fehler": "GitHub ist nicht verbunden (Einstellungen → Alle Geräte → GitHub)."}
+        return {"fehler": "GitHub ist nicht verbunden (Einstellungen → Zugangsdaten → GitHub)."}
     repo = a["repo"].strip().strip("/")
     if "/" not in repo:
         full = next((r for r in _lines(s.get("github_repos")) if r.split("/")[-1].lower() == repo.lower()), "")
@@ -26134,7 +26134,7 @@ async def onedrive_disconnect():
        {"suche": ("text", True, "Suchbegriff")}, "lesen")
 async def _t_onedrive_suchen(a, ctx):
     if not _od_ready():
-        return {"fehler": "OneDrive ist nicht verbunden (Einstellungen > Alle Geräte > OneDrive)."}
+        return {"fehler": "OneDrive ist nicht verbunden (Einstellungen > Zugangsdaten > OneDrive)."}
     q = a["suche"].replace("'", "''")
     j = await _od_get(f"/me/drive/root/search(q='{_quote(q, safe='')}')", {"$top": "25"})
     out = []
@@ -27379,7 +27379,7 @@ async def _sp_token() -> str:
         return _sptok["token"]
     s = _secrets_load()
     if not s.get("spotify_refresh_token"):
-        raise RuntimeError("Spotify ist nicht verbunden. Einstellungen → Alle Geräte → Spotify")
+        raise RuntimeError("Spotify ist nicht verbunden. Einstellungen → Zugangsdaten → Spotify")
     async with httpx.AsyncClient(timeout=20.0) as c:
         r = await c.post(SPOTIFY_TOKEN, data={"grant_type": "refresh_token", "refresh_token": s["spotify_refresh_token"],
                                               "client_id": s.get("spotify_client_id", "").strip()})
@@ -33809,7 +33809,7 @@ def _st_log(titel: str, status: str, quelle: str = "jarvis", typ: str = "", tmdb
 async def _tmdb(path: str, params: dict | None = None) -> dict:
     key = str(_secrets_load().get("tmdb_key") or "").strip()
     if not key:
-        raise RuntimeError("TMDB ist noch nicht eingerichtet: Einstellungen → Alle Geräte → Filme & Serien")
+        raise RuntimeError("TMDB ist noch nicht eingerichtet: Einstellungen → Zugangsdaten → Filme & Serien")
     ck = path + "?" + _json.dumps(params or {}, sort_keys=True)
     hit = _st_cache.get(ck)
     if hit and hit[0] > time.time():
@@ -33933,7 +33933,7 @@ async def st_start(titel: str, dienst: str = "", dev: str = "?", typ: str = "") 
     if not it and not want:
         if not str(_secrets_load().get("tmdb_key") or "").strip():
             return {"ok": False, "fehler": "Sag dazu, auf welchem Dienst (z. B. „Starte Arcane auf Netflix“), oder richte TMDB ein, "
-                                           "dann finde ich den Dienst selbst: Einstellungen → Alle Geräte → Filme & Serien."}
+                                           "dann finde ich den Dienst selbst: Einstellungen → Zugangsdaten → Filme & Serien."}
         return {"ok": False, "fehler": f"Zu „{titel}“ finde ich keinen Film und keine Serie."}
     name = it["titel"] if it else str(titel).strip()
     svc, note = want, ""
@@ -34040,7 +34040,7 @@ async def _tr_token() -> str:
         return _trtok["token"]
     s = _secrets_load()
     if not _tr_ready(s):
-        raise RuntimeError("Trakt ist nicht verbunden: Einstellungen → Alle Geräte → Filme & Serien")
+        raise RuntimeError("Trakt ist nicht verbunden: Einstellungen → Zugangsdaten → Filme & Serien")
     async with httpx.AsyncClient(timeout=20.0) as c:
         r = await c.post(TRAKT_API + "/oauth/token", headers=_tr_head(s), json={
             "refresh_token": s["trakt_refresh_token"], "client_id": s["trakt_client_id"].strip(),
@@ -34539,7 +34539,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Filme & Serien per
     try:
         if _ST_R_REC.search(t) and not _re.search(r"\b(musik|lied|song|podcast|youtube|spotify)\b", t, _re.I):
             if not has_tmdb:
-                return say("Dafür richte bitte einmal TMDB ein: Einstellungen → Alle Geräte → Filme & Serien.")
+                return say("Dafür richte bitte einmal TMDB ein: Einstellungen → Zugangsdaten → Filme & Serien.")
             low = t.lower()
             typ = "serie" if _re.search(r"\bserie|anime\b", low) else ("film" if _re.search(r"\bfilm", low) else "")
             r = await st_recommend(low, typ, 5)
@@ -34623,7 +34623,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Anmelde-Adresse im
             s = _secrets_load()
             if not str(s.get("spotify_client_id") or "").strip():
                 msg = ("Dafür brauche ich einmal die Client-ID deiner Spotify-App: "
-                       "Einstellungen → Alle Geräte → Spotify, dort steht die Anleitung.")
+                       "Einstellungen → Zugangsdaten → Spotify, dort steht die Anleitung.")
                 return {"handled": True, "say": msg, "display": msg}
             j = _json.loads((await spotify_auth_url()).body)
             if not j.get("ok"):
@@ -34639,7 +34639,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Anmelde-Adresse im
 # =====================================================================
 # WeatherNow: eigener Wetter-Server (Kirakodo/WeatherNow, AMP) als Wetterquelle.
 # Echte Messwerte der nächsten DWD-Station, Tageswerte und minutengenaue Regen-Vorhersage.
-# Eingerichtet unter Einstellungen → Alle Geräte → WeatherNow (Adresse + API-Token aus der
+# Eingerichtet unter Einstellungen → Zugangsdaten → WeatherNow (Adresse + API-Token aus der
 # WeatherNow-Konsole "apitoken neu jarvis"), oder per Chat. Ohne Einrichtung bleibt alles wie
 # bisher (Open-Meteo). Fällt der Server aus, nimmt Jarvis automatisch wieder Open-Meteo.
 # =====================================================================
@@ -34678,7 +34678,7 @@ async def wn_weather(lat: float | None = None, lon: float | None = None, ort: st
     """Wetter vom eigenen WeatherNow-Server (ganze Antwort: ort, aktuell, heute, regen, jarvis)."""
     c = _wn_conf()
     if not c:
-        raise RuntimeError("WeatherNow ist nicht eingerichtet (Einstellungen → Alle Geräte → WeatherNow).")
+        raise RuntimeError("WeatherNow ist nicht eingerichtet (Einstellungen → Zugangsdaten → WeatherNow).")
     params: dict = {}
     if lat is not None and lon is not None:
         params = {"lat": f"{float(lat):.3f}", "lon": f"{float(lon):.3f}"}
@@ -34994,7 +34994,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Wetter vom Weather
 # Regalblick: lokale Produktsuche (Kirakodo/Regalblick, regalblick.devsven.de).
 # „Wo gibt es Grillkohle?“ → Läden in der Nähe mit Nutzer-Meldungen; die Regalblick-Einkaufsliste
 # (dieselbe wie in der App und auf der Webseite) lesen und ändern; neue Funde in der Nähe.
-# Eingerichtet unter Einstellungen → Alle Geräte → Regalblick (API-Token aus regalblick.devsven.de →
+# Eingerichtet unter Einstellungen → Zugangsdaten → Regalblick (API-Token aus regalblick.devsven.de →
 # Mein Konto → API-Tokens), oder per Chat: Token rbk_… einfach schicken.
 # =====================================================================
 SECRET_FIELDS |= {"rb_token"}
@@ -35018,7 +35018,7 @@ async def rb_call(method: str, path: str, params: dict | None = None, body: dict
     """Anfrage an die Regalblick-API (/api/v1…). Wirft RuntimeError mit verständlichem Text."""
     c = _rb_conf()
     if not c:
-        raise RuntimeError("Regalblick ist nicht eingerichtet (Einstellungen → Alle Geräte → Regalblick).")
+        raise RuntimeError("Regalblick ist nicht eingerichtet (Einstellungen → Zugangsdaten → Regalblick).")
     try:
         async with httpx.AsyncClient(timeout=50.0) as cl:
             r = await cl.request(method, c["url"] + "/api/v1" + path, params=params, json=body,
@@ -35219,7 +35219,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Regalblick per Spr
 # (die Liste kommt live aus Core/GetAPISpec, passt also immer zur installierten AMP-Version).
 # Drei Wege, alles gleichwertig: Sprache/Chat ohne Fenster, die AMP-Konsole der Jarvis-Instanz
 # ("amp hilfe") und das Fenster "AMP" im HUD/in der App.
-# Zugang: Einstellungen → Alle Geräte → AMP-Steuerung (Panel-Adresse, Benutzer, Passwort, optional
+# Zugang: Einstellungen → Zugangsdaten → AMP-Steuerung (Panel-Adresse, Benutzer, Passwort, optional
 # 2FA-Schlüssel). Ohne eigene Angaben nimmt Jarvis den AMP-Eintrag aus "Apps und Systeme überwachen".
 # API: POST <panel>/API/<Modul>/<Methode> mit SESSIONID. Instanzen über den ADS-Proxy
 # <panel>/API/ADSModule/Servers/<InstanceID>/API/<Modul>/<Methode> mit eigener Anmeldung (gleiche Daten).
@@ -35312,7 +35312,7 @@ async def amp_call(method: str, args: dict | None = None, iid: str = "", timeout
     """Eine AMP-API-Methode aufrufen ("Modul/Methode"). iid = InstanceID (leer = Panel selbst)."""
     c = _amp_conf()
     if not c:
-        raise AmpError("Die AMP-Steuerung ist noch nicht eingerichtet: Einstellungen → Alle Geräte → AMP-Steuerung "
+        raise AmpError("Die AMP-Steuerung ist noch nicht eingerichtet: Einstellungen → Zugangsdaten → AMP-Steuerung "
                        "(Panel-Adresse, Benutzer, Passwort).")
     method = _re.sub(r"^/?(?:API/)?", "", str(method or "").strip()).strip("/")
     if not _re.fullmatch(r"[A-Za-z0-9_]+/[A-Za-z0-9_]+", method):
@@ -36593,7 +36593,7 @@ async def _amp_con_gc() -> None:
 # =====================================================================
 # Root-Server in Jarvis (per SSH bespielen) + AMP-Erweiterungen:
 # alle Instanzen sichern, hängende Instanz/Panel per SSH hart beenden, Benutzer/Rollen/Rechte.
-# Root-Server: Einstellungen → Alle Geräte → Root-Server, Fenster "Server", Kachel "Root-Server",
+# Root-Server: Einstellungen → Zugangsdaten → Root-Server, Fenster "Server", Kachel "Root-Server",
 # Handy-Widget, Sprache ("Wie geht es meinen Servern?"), AMP-Konsole ("server …").
 # SSH über asyncssh. Jarvis erzeugt einen eigenen Schlüssel (data/ssh/jarvis_ed25519); der öffentliche Teil
 # kommt einmal in ~/.ssh/authorized_keys (von Hand oder mit Passwort per Knopf). Host-Schlüssel: beim ersten
@@ -36666,7 +36666,7 @@ def rs_pubkey() -> str:
 def _rs_find(name: str, lst: list[dict] | None = None) -> dict:
     lst = lst if lst is not None else _rs_list()
     if not lst:
-        raise AmpError("Noch kein Root-Server eingetragen (Einstellungen → Alle Geräte → Root-Server oder „Füge Server … hinzu“).")
+        raise AmpError("Noch kein Root-Server eingetragen (Einstellungen → Zugangsdaten → Root-Server oder „Füge Server … hinzu“).")
     w = str(name or "").strip()
     if not w and len(lst) == 1:
         return lst[0]
@@ -39312,7 +39312,7 @@ def _mail_folder_arg(v) -> str:
 def _mail_accs_arg(konto) -> list[dict]:
     accs = _mail_match(konto) if str(konto or "").strip() else _mail_accounts()
     if not _mail_accounts():
-        raise RuntimeError("Es ist noch kein E-Mail-Konto eingerichtet (Einstellungen → Alle Geräte → E-Mail-Konten).")
+        raise RuntimeError("Es ist noch kein E-Mail-Konto eingerichtet (Einstellungen → Zugangsdaten → E-Mail-Konten).")
     if not accs:
         raise RuntimeError(f"Kein Konto passt zu „{konto}“. Eingerichtet: " + ", ".join(f"{a['name']} ({a['address']})" for a in _mail_accounts()))
     return accs
@@ -39323,7 +39323,7 @@ def _mail_accs_arg(konto) -> list[dict]:
 async def _t_mail_konten(a, ctx):
     accs = _mail_accounts_all()
     if not accs:
-        return {"konten": [], "hinweis": "Noch kein Konto. Einrichten unter Einstellungen → Alle Geräte → E-Mail-Konten (Passwort nötig)."}
+        return {"konten": [], "hinweis": "Noch kein Konto. Einrichten unter Einstellungen → Zugangsdaten → E-Mail-Konten (Passwort nötig)."}
     c = await mail_list() if _mail_accounts() else {"accounts": []}
     by = {i["id"]: i for i in c["accounts"]}
     return {"konten": [{"konto": x["id"], "name": x["name"], "adresse": x["address"], "weitere_adressen": x["aliases"], "gruppe": x["group"],
@@ -40043,7 +40043,7 @@ async def _mail_intent(text: str, low: str, dev: str) -> dict | None:  # noqa: F
     if _re.search(r"\b(e-?mails?|mails?|posteingang|postf(?:a|ä)ch(?:er|ern|s)?|mailbox\w*)\b", low) and _MAIL_CLEAN_RX.search(low) \
             and not _re.search(r"\b(regel\w*|wie|was heißt|was heisst|erklär\w*|soll ich)\b", low):
         if not _gmail_ready():
-            return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Alle Geräte, E-Mail-Konten."}
+            return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Zugangsdaten, E-Mail-Konten."}
         accs = _mail_accs_in_text(low)
         mode = None
         if _re.search(r"\b(lösch\w*|loesch\w*|papierkorb|wegwerf\w*|weg)\b", low) and _re.search(r"\b(werbung|newsletter|spam)\b", low):
@@ -46422,7 +46422,7 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # Claude-Kosten: Jarvis liest die API-Kosten der Claude Console (Anthropic Admin API, Usage and Cost Analytics)
 # und warnt per Push, wenn eine Tages- oder Monatsgrenze erreicht ist. Braucht einen Admin-Key (sk-ant-admin…),
 # den nur Konten der Claude Console (platform.claude.com) haben. Ein claude.ai-Abo (Pro/Max) ist darüber
-# nicht abrufbar. Eingerichtet unter Einstellungen → Alle Geräte → Claude (Admin-Key) oder per Chat (Key schicken).
+# nicht abrufbar. Eingerichtet unter Einstellungen → Zugangsdaten → Claude (Admin-Key) oder per Chat (Key schicken).
 # Daten kommen bei Anthropic mit 4 bis 24 Stunden Verzögerung an.
 # =====================================================================
 import calendar
@@ -46500,7 +46500,7 @@ async def claude_costs(force: bool = False) -> dict:
     key = _cl_key()
     if not key:
         raise ClaudeCostError("Der Claude-Admin-Key ist nicht eingerichtet. Trag den Admin-Key unter Einstellungen → "
-                              "Alle Geräte → Claude (Admin-Key) ein oder schick ihn mir in den Chat.")
+                              "Zugangsdaten → Claude (Admin-Key) ein oder schick ihn mir in den Chat.")
     if not force and _cl_cache["data"] and time.time() - _cl_cache["t"] < 600:
         return _cl_cache["data"]
     now = time.time()
@@ -46733,7 +46733,7 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # =====================================================================
 # Claude-Aufträge: Jarvis gibt Claude (Anthropic Managed Agents) Aufträge, zeigt Fortschritt, Rückfragen und
 # Ergebnisse im Jarvis-Fenster und meldet per Push, wenn Claude dich braucht (Freigabe, Rückfrage, fertig).
-# Nutzt den Anthropic-API-Schlüssel aus Einstellungen → Alle Geräte → Externe KI (Claude). Claude arbeitet in einem
+# Nutzt den Anthropic-API-Schlüssel aus Einstellungen → Zugangsdaten → Externe KI (Claude). Claude arbeitet in einem
 # eigenen Container bei Anthropic (Befehle, Dateien, Code), auf Wunsch mit einem GitHub-Repository.
 # Jeder Auftrag hat eine feste Kostengrenze (Standard 5 $). Kosten laufen über die API-Abrechnung.
 # Das Agent-Objekt und die Umgebung legt Jarvis einmal an und merkt sich die IDs (kv claude_ma).
@@ -46768,7 +46768,7 @@ async def _ma(method: str, path: str, body: dict | None = None, params: list | d
               raw: bool = False):
     key = key or _cj_key()
     if not key:
-        raise ClaudeJobError("Für Claude-Aufträge brauche ich den Anthropic-API-Schlüssel (Einstellungen → Alle Geräte → "
+        raise ClaudeJobError("Für Claude-Aufträge brauche ich den Anthropic-API-Schlüssel (Einstellungen → Zugangsdaten → "
                              "Externe KI → Claude). Den Schlüssel gibt es auf platform.claude.com unter API keys.")
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as c:
         r = await asyncio.wait_for(c.request(method, f"{_MA_API}/{path}", json=body, params=params,
@@ -46874,7 +46874,7 @@ async def claude_job_start(auftrag: str, repo: str = "", titel: str = "", dev: s
             raise ClaudeJobError("Repository bitte als besitzer/name angeben, z. B. Kirakodo/Jarvis_AMP.")
         tok = s.get("github_token")
         if not tok:
-            raise ClaudeJobError("Für ein Repository brauche ich das GitHub-Token (Einstellungen → Alle Geräte → GitHub).")
+            raise ClaudeJobError("Für ein Repository brauche ich das GitHub-Token (Einstellungen → Zugangsdaten → GitHub).")
         body["resources"] = [{"type": "github_repository", "url": f"https://github.com/{repo}", "mount_path": "/workspace/repo",
                               "authorization_token": tok}]
     try:
@@ -47252,7 +47252,7 @@ function alertBox(t) { const m = $("#main"); const d = document.createElement("d
 async function loadList() {
   const j = await api("/j/claude/auftraege");
   $("#nkey").textContent = j.key ? "Jeder Auftrag hat eine feste Kostengrenze (Einstellungen → Alle Geräte → Claude-Aufträge)." :
-    "Erst den Anthropic-API-Schlüssel eintragen: Einstellungen → Alle Geräte → Externe KI → Claude.";
+    "Erst den Anthropic-API-Schlüssel eintragen: Einstellungen → Zugangsdaten → Externe KI → Claude.";
   const L = $("#list");
   if (!j.items || !j.items.length) { L.innerHTML = '<div class="empty">Noch keine Aufträge.</div>'; return; }
   L.innerHTML = j.items.map(x => `<div class="job${x.id === cur ? " sel" : ""}" data-id="${esc(x.id)}"><b>${esc(x.titel)}</b>
@@ -47489,7 +47489,7 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # Zwei Wege, RuView zu betreiben:
 #  1. Auf dem AMP-Server als Docker-Container (server/ruview/ruview-setup.sh einmalig als root, Umschalter
 #     jarvis-ruview-ctl wie bei den Windows-PCs). Ohne Hardware läuft er im Demo-Modus (simulierte Daten).
-#  2. Eigener RuView-Server (PC, Raspberry Pi …): Adresse + Token unter Einstellungen → Alle Geräte → RuView.
+#  2. Eigener RuView-Server (PC, Raspberry Pi …): Adresse + Token unter Einstellungen → Zugangsdaten → RuView.
 #     Steht er im Heimnetz, fragt Jarvis über den PC (offenes Jarvis-HUD) als Brücke.
 # RuView prüft den Host-Kopf (nur localhost erlaubt): Jarvis schickt deshalb immer "Host: localhost".
 # =====================================================================
@@ -49270,8 +49270,8 @@ async def sms_nl(text: str, dev: str):
         w = (m.group(1) or m.group(2) or "").lower()
         return {"tool": ("sms_einrichten", {"an": "aus" if w in ("aus", "ab") else "an"})}
     if _SMS_HOW.search(t):
-        return ("So geht es: 1. Bei Twilio ein Konto anlegen und eine Nummer mit SMS kaufen. 2. Einstellungen → Alle Geräte → SMS: "
-                "Account SID, Auth Token, Jarvis-Nummer und deine Handynummer eintragen. 3. „Testen“, dann „SMS benutzen“ an. "
+        return ("So geht es: 1. Bei Twilio ein Konto anlegen und eine Nummer mit SMS kaufen. 2. Einstellungen → Zugangsdaten → SMS: "
+                "Account SID, Auth Token und Jarvis-Nummer eintragen, deine Handynummer unter Einstellungen → Alle Geräte → SMS. 3. „Testen“, dann „SMS benutzen“ an. "
                 "Ohne Nummer kannst du es mit „Simuliere eine SMS: …“ ausprobieren. Details stehen in der Anleitung.")
     if _SMS_STATUS.search(t):
         return sms_status()["antwort"]
@@ -50589,7 +50589,7 @@ async def tel_nl(text: str, dev: str):
         if c["an"] and not tel_problem(c) and c["anbieter"] == "twilio" and c["weg"] != "nur_ansage":
             return f"Rufen Sie einfach {c['nummer']} an, {USER_TITLE}. Ich gehe nur bei Ihrer Nummer ran."
         return ("So geht es: 1. Bei Twilio eine Nummer mit Sprache (Voice) kaufen, Account SID und Auth Token wie bei SMS eintragen. "
-                "2. Einstellungen → Alle Geräte → Telefon: Anbieter Twilio, „Testen“ (Jarvis richtet die Brücke selbst ein und ruft Sie an). "
+                "2. Einstellungen → Zugangsdaten → Telefon: Anbieter Twilio, „Testen“ (Jarvis richtet die Brücke selbst ein und ruft Sie an). "
                 "3. „Telefon benutzen“ an. Ohne Nummer: „Simuliere einen Anruf: …“.")
     if _TEL_STATUS.search(t):
         return tel_status()["antwort"]
@@ -60090,14 +60090,14 @@ async def av_add_probe(pid: str, raw: bytes) -> dict:
 def _av_el_headers() -> dict:
     k = _secrets_load().get("elevenlabs_key") or ""
     if not k:
-        raise RuntimeError("Für die Stimme fehlt der ElevenLabs-Schlüssel (Einstellungen → Alle Geräte → Avatar-Modus).")
+        raise RuntimeError("Für die Stimme fehlt der ElevenLabs-Schlüssel (Einstellungen → Zugangsdaten → Avatar-Modus).")
     return {"xi-api-key": k}
 
 
 def _av_did_headers() -> dict:
     k = (_secrets_load().get("did_key") or "").strip()
     if not k:
-        raise RuntimeError("Für Videos fehlt der D-ID-Schlüssel (Einstellungen → Alle Geräte → Avatar-Modus).")
+        raise RuntimeError("Für Videos fehlt der D-ID-Schlüssel (Einstellungen → Zugangsdaten → Avatar-Modus).")
     if "@" in k:  # „mail:passwort“ im Klartext -> Basic kodieren
         k = base64.b64encode(k.encode()).decode()
     return {"Authorization": f"Basic {k}", "accept": "application/json"}
@@ -60236,7 +60236,7 @@ async def av_make_image(who: str, wunsch: str, dev: str = "") -> dict:
     elif s.get("ai_openai_key"):
         dienst, raw = "OpenAI", await _av_image_openai(s["ai_openai_key"], _av_prompt(p, wunsch), refs)
     else:
-        raise RuntimeError("Für Bilder brauche ich einen Gemini- oder OpenAI-Schlüssel (Einstellungen → Alle Geräte → KI).")
+        raise RuntimeError("Für Bilder brauche ich einen Gemini- oder OpenAI-Schlüssel (Einstellungen → Zugangsdaten → KI).")
     r = _av_new_res("bild", p, wunsch, dienst)
     png = await asyncio.to_thread(av_mark_image, raw, f"Person: {p['name']} (Zustimmung vom "
                                   f"{_dt.datetime.fromtimestamp((p.get('zustimmung') or {}).get('ts') or 0).strftime('%d.%m.%Y')}). Wunsch: {wunsch[:300]}")
@@ -66879,7 +66879,7 @@ def _cy_wache_art(st: dict) -> str:
 async def cy_wache(force: bool = True) -> dict:
     """Türen/Fenster/Bewegung aus Home Assistant: was ist offen, was hat sich bewegt."""
     if not _ha_ready():
-        return {"fehler": "Home Assistant ist nicht eingerichtet (Einstellungen → Alle Geräte → Home Assistant)."}
+        return {"fehler": "Home Assistant ist nicht eingerichtet (Einstellungen → Zugangsdaten → Home Assistant)."}
     sts = await ha_states(force=force)
     offen, bewegung, alle = [], [], 0
     for st in sts:
