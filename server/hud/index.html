@@ -3391,6 +3391,53 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Per Sprache: „Ist SMS eingerichtet?“, „Schalte SMS an“, „Schick mir eine Test-SMS“, „Meine Nummer für SMS ist 0170 …“, „Simuliere eine SMS: Wetter morgen?“.</li></ol></details>
     </div>
 
+    <h3>Telefon (mit Jarvis telefonieren, Jarvis ruft an)</h3>
+    <div class="conn-sec">
+      <div class="hint" style="margin-bottom:6px">Du rufst die Jarvis-Nummer an und sprichst mit Jarvis. Und Jarvis ruft dich an, wenn etwas Wichtiges ist (unten einstellbar), auf Zuruf („Ruf mich an“) oder zu einer Uhrzeit („Ruf mich um 7 an“). Nutzt denselben Twilio-Zugang und „Meine Nummer“ wie SMS. Nur deine Nummer kommt durch. Ohne Nummer: Anbieter „Attrappe“ zum Ausprobieren.</div>
+      <div class="conn-grid">
+        <div><label>Anbieter</label><select data-f="tel_anbieter"><option value="attrappe">Attrappe (Test, es klingelt nicht)</option><option value="twilio">Twilio (Zugang wie bei SMS)</option></select></div>
+        <div><label>Jarvis-Nummer fürs Telefon (leer = SMS-Nummer)</label><input type="text" data-f="tel_nummer" autocomplete="off" placeholder="leer lassen oder +49 30 …"></div>
+        <div><label>Verbindung zu Jarvis</label><select data-f="tel_weg"><option value="bruecke">Brücke über Twilio (empfohlen, Jarvis richtet sie selbst ein)</option><option value="direkt">Direkt (nur mit echtem Zertifikat)</option><option value="nur_ansage">Nur Ansage (Jarvis ruft an, Anrufe bei Jarvis gehen nicht)</option></select></div>
+        <div><label>Jarvis-Adresse von außen (leer = automatisch)</label><input type="text" data-f="tel_url" autocomplete="off" placeholder="https://… :Port"></div>
+        <div><label>Stimme am Telefon</label><select data-f="tel_stimme"><option value="Polly.Daniel-Neural">Daniel (Mann, natürlich)</option><option value="Polly.Vicki-Neural">Vicki (Frau, natürlich)</option><option value="Polly.Hans">Hans (Mann)</option><option value="Polly.Marlene">Marlene (Frau)</option><option value="jarvis">Jarvis' eigene Stimme (Piper)</option></select></div>
+        <div><label>Wann anrufen</label><select data-f="tel_wann"><option value="sofort">Sofort bei jeder gewählten Meldung</option><option value="ohne_app">Nur wenn die Jarvis-App offline ist (Alarme immer)</option></select></div>
+        <div><label>Ruhezeit (nicht anrufen)</label><select data-f="tel_ruhe"><option value="server">Wie Server-Ruhezeit</option><option value="eigene">Eigene Zeit (unten)</option><option value="aus">Keine Ruhezeit</option></select></div>
+        <div><label>Eigene Ruhezeit von</label><input type="text" data-f="tel_ruhe_von" autocomplete="off" placeholder="22:00"></div>
+        <div><label>Eigene Ruhezeit bis</label><input type="text" data-f="tel_ruhe_bis" autocomplete="off" placeholder="07:00"></div>
+        <div><label>Nochmal anrufen, wenn nicht abgenommen</label><select data-f="tel_wiederholen"><option value="2">2-mal (Standard)</option><option value="0">Nein</option><option value="1">1-mal</option><option value="3">3-mal</option><option value="5">5-mal</option></select></div>
+        <div><label>Anrufe pro Tag höchstens</label><input type="text" inputmode="numeric" data-f="tel_limit" autocomplete="off" placeholder="10"></div>
+        <div><label>Abstand zwischen Anrufen (Minuten, Alarme ausgenommen)</label><input type="text" inputmode="numeric" data-f="tel_abstand" autocomplete="off" placeholder="10"></div>
+        <div><label>Wenn die Mailbox rangeht</label><select data-f="tel_mailbox"><option value="nachricht">Kurze Nachricht hinterlassen</option><option value="auflegen">Auflegen</option></select></div>
+        <div><label>Gespräch höchstens (Minuten)</label><input type="text" inputmode="numeric" data-f="tel_max_min" autocomplete="off" placeholder="15"></div>
+      </div>
+      <div class="row"><label>Telefon benutzen</label><input type="checkbox" class="switch" data-f="tel_use" data-default="0"></div>
+      <div class="row"><label>Alarme auch in der Ruhezeit (Alarm, Sturz, Cyber)</label><input type="checkbox" class="switch" data-f="tel_ruhe_alarm" data-default="1"></div>
+      <div class="row"><label>Nicht erreicht: per SMS schicken (wenn SMS eingerichtet)</label><input type="checkbox" class="switch" data-f="tel_sms_ersatz" data-default="1"></div>
+      <div class="row"><label>Anrufen bei: Alarme und Warnungen</label><input type="checkbox" class="switch" data-f="tel_k_alarm" data-default="1"></div>
+      <div class="row"><label>Anrufen bei: Sturz und Anwesenheit (WLAN-Sensor)</label><input type="checkbox" class="switch" data-f="tel_k_raum" data-default="1"></div>
+      <div class="row"><label>Anrufen bei: Cyber-Protokoll</label><input type="checkbox" class="switch" data-f="tel_k_cyber" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: Kamera-Meldungen</label><input type="checkbox" class="switch" data-f="tel_k_kamera" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: Erinnerungen, Timer und Wecker</label><input type="checkbox" class="switch" data-f="tel_k_erinnerung" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: Wichtige Mails</label><input type="checkbox" class="switch" data-f="tel_k_mail" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: Websites und Systeme (Ausfall)</label><input type="checkbox" class="switch" data-f="tel_k_system" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: Claude (Kosten, Rückfragen)</label><input type="checkbox" class="switch" data-f="tel_k_claude" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: GitHub</label><input type="checkbox" class="switch" data-f="tel_k_github" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: Einkauf</label><input type="checkbox" class="switch" data-f="tel_k_einkauf" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: Fertige Antworten</label><input type="checkbox" class="switch" data-f="tel_k_antwort" data-default="0"></div>
+      <div class="row"><label>Anrufen bei: Sonstiges</label><input type="checkbox" class="switch" data-f="tel_k_sonstiges" data-default="0"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="telefon">Testen (Jarvis ruft an)</button><button class="small-btn" type="button" data-toast="aus" onclick="telAct('bruecke')">Brücke neu einrichten</button><span class="st"></span></div>
+      <div class="conn-grid"><div><label>Anruf ausprobieren (ohne Nummer): was du sagen würdest</label><input type="text" id="tel-sim-text" autocomplete="off" placeholder="z. B. Wie wird das Wetter morgen?"></div></div>
+      <div class="conn-actions"><button class="small-btn" type="button" data-toast="aus" onclick="telAct('simulieren')">Simulieren</button><button class="small-btn" type="button" data-toast="aus" onclick="telAct('anrufen')">Ruf mich jetzt an</button><button class="small-btn" type="button" data-toast="aus" onclick="telAct('status')">Stand und letzte Anrufe</button></div>
+      <div class="hint" id="tel-out"></div>
+      <details><summary>So richtest du das Telefon ein</summary><ol>
+        <li>Bei Twilio (wie bei SMS) eine Nummer mit „Voice“ kaufen. Für deutsche Nummern verlangt Twilio einen Adressnachweis. Kosten: Nummer ca. 1 € im Monat plus Minutenpreis.</li>
+        <li>Bei SMS „Account SID“, „Auth Token“, „Jarvis-Nummer“ und „Meine Nummer“ eintragen (falls noch nicht).</li>
+        <li>Hier Anbieter „Twilio“, „Speichern“, dann „Testen“. Jarvis richtet die Brücke bei Twilio selbst ein (ca. 1 Minute) und ruft dich an.</li>
+        <li>Klingelt es: „Telefon benutzen“ einschalten. Dann die Jarvis-Nummer anrufen und einfach sprechen. „Tschüss“ oder Auflegen beendet. Taste 1 wiederholt.</li>
+        <li>Wofür Jarvis anruft, stellst du oben ein (Standard: Alarme und Sturz). In der Ruhezeit ruft er nur bei Alarmen an.</li>
+        <li>Per Sprache: „Ruf mich an“, „Ruf mich um 7 an und sag mir …“, „Ruf mich in 20 Minuten an“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ist das Telefon eingerichtet?“, „Simuliere einen Anruf: Wetter morgen?“.</li></ol></details>
+    </div>
+
     <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -20533,7 +20580,7 @@ const SOLO = (() => {
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
   for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
-    ["convs", "#convs"], ["sms", "#conn-dlg"]]) FRAMES[id] = [sel, () => shown(sel)];
+    ["convs", "#convs"], ["sms", "#conn-dlg"], ["telefon", "#conn-dlg"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.designer = ["#ds", () => cls("ds-open")];
   /* Funktionen, die ein Anzeige-Fenster öffnen (Meeting, Claude-Aufträge, Anzeige, Kacheln groß k_…): das neue Fenster wird der Startbildschirm */
   const WINS = {
@@ -20565,7 +20612,7 @@ const SOLO = (() => {
     if (FRAMES[id]) {
       const [sel, isOpen] = FRAMES[id];
       $(".so-head").hidden = true; $("#so-body").innerHTML = "";
-      if (id === "sms") ZOOM.goSet("conn", "SMS"); else if (id === "convs") CONV.show(true); else runAct(id);
+      if (id === "sms") ZOOM.goSet("conn", "SMS"); else if (id === "telefon") ZOOM.goSet("conn", "Telefon"); else if (id === "convs") CONV.show(true); else runAct(id);
       // manche Fenster bauen sich erst beim Öffnen (await) auf: kurz warten
       let n = 0; const look = () => {
         if (S.id !== id) return;
@@ -22459,6 +22506,7 @@ try { renderSheet(); } catch {}
 
 <script>
 async function smsHook(){const o=document.getElementById('sms-sim-out');try{const d=await (await fetch('/j/sms')).json();o.textContent='Webhook-Adresse für Twilio (nur Weg „Webhook“): '+(d.webhook_adresse||'?')+(d.fehlt?' · Noch offen: '+d.fehlt:'')}catch(e){o.textContent='Fehler: '+e}}
+async function telAct(a){const o=document.getElementById('tel-out');const say=t=>{o.textContent=t};try{if(a==='status'){const d=await (await fetch('/j/tel')).json();const l=(d.log||[]).slice(-8).reverse().map(x=>new Date(x.t*1000).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' '+(x.r==='ein'?'⟵':'⟶')+' '+x.text+(x.info?' ('+x.info+')':'')).join(' · ');say((d.antwort||'')+(d.bruecke?' Brücke: '+d.bruecke+'.':'')+(d.bruecke_fehler?' Brücken-Fehler: '+d.bruecke_fehler+'.':'')+((d.geplant||[]).length?' Geplant: '+d.geplant.map(x=>x.um).join(', ')+'.':'')+(l?' Zuletzt: '+l:''));return}const body={aktion:a};if(a==='simulieren'){const t=(document.getElementById('tel-sim-text').value||'').trim();if(!t){say('Bitte zuerst eingeben, was du am Telefon sagen würdest.');return}body.text=t;say('Jarvis hört zu und antwortet …')}else if(a==='bruecke')say('Jarvis richtet die Brücke bei Twilio ein (ca. 1 Minute) …');else say('Moment …');const r=await fetch('/j/tel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();say(d.msg||d.detail||'Keine Antwort.')}catch(e){say('Fehler: '+e)}}
 async function smsSim(){const i=document.getElementById('sms-sim-text'),o=document.getElementById('sms-sim-out');const t=(i.value||'').trim();if(!t){o.textContent='Bitte zuerst einen SMS-Text eingeben.';return}o.textContent='Jarvis antwortet …';try{const r=await fetch('/j/sms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({aktion:'simulieren',text:t})});const d=await r.json();o.textContent=d.msg||d.detail||'Keine Antwort.'}catch(e){o.textContent='Fehler: '+e}}
 </script>
 <script>
@@ -24053,6 +24101,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "uebersetzer", n: "Li
   const W = {
     claude: () => SHOW.open({ type: "web", title: "Claude-Aufträge", url: "/j/claude/fenster" }),
     sms: () => ZOOM.goSet("conn", "SMS"),
+    telefon: () => ZOOM.goSet("conn", "Telefon"),
     convs: () => { setMobileTab("chat"); const b = $('[data-act="convs-open"]'); if (b) b.click(); },
   };
   for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "esp", "ruview", "daten", "re", "sim"]) W["k_" + k] = big(k);

@@ -2672,6 +2672,8 @@ async def secrets_test(request: Request):
         return JSONResponse(await rv_test())
     if what == "sms":
         return JSONResponse(await sms_test())
+    if what == "telefon":
+        return JSONResponse(await tel_test())
     if what == "claude":
         return JSONResponse(await claude_test())
     if what == "amp":
@@ -49297,6 +49299,1324 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - SMS-Anbindung per 
 
 
 # =====================================================================
+# Telefon: mit Jarvis telefonieren, und Jarvis ruft an (Twilio Voice, gleicher Twilio-Zugang wie die SMS-Anbindung).
+# - Du rufst die Jarvis-Nummer an: Jarvis begrüßt dich, versteht dich (Twilio-Spracherkennung de-DE) und antwortet mit
+#   Stimme (Amazon Polly über Twilio oder Jarvis' eigene Piper-Stimme). Nur deine Nummer(n) (sms_erlaubt), alle anderen
+#   werden abgewiesen. Antworten laufen wie bei SMS/Home Assistant über _ha_assist_run (Gerät "telefon").
+# - Jarvis ruft dich an: bei Meldungen der eingestellten Arten (Standard: Alarm und Sturz), auf Zuruf („Ruf mich an“)
+#   oder zu einer Uhrzeit („Ruf mich um 7 an“). Ruhezeit, Abstand, Grenze pro Tag, Wiederholen wenn du nicht abnimmst,
+#   Mailbox-Erkennung, danach SMS als Ersatz. Im Anruf kannst du nachfragen (Gespräch geht weiter).
+# - Während des Gesprächs muss Twilio Jarvis erreichen (Webhook). Twilio nimmt kein selbstsigniertes Zertifikat. Darum:
+#   "bruecke" (Standard): Jarvis legt per Serverless-API selbst eine kleine Twilio Function an. Sie ist "protected"
+#   (Twilio prüft die Signatur), reicht jeden Schritt an /j/tel/bruecke weiter (geheimer Schlüssel) und pinnt dabei den
+#   Fingerabdruck von Jarvis' eigenem Zertifikat. Die Function /ton liefert Jarvis' Stimme als Audio (Token-Link).
+#   "direkt": Twilio ruft /j/tel/eingang direkt auf (nur mit echtem Zertifikat), Signatur X-Twilio-Signature.
+#   "nur_ansage": kein Webhook. Jarvis kann nur anrufen und ansagen, Anrufe bei Jarvis gehen dann nicht.
+# - Anbieter "attrappe": nichts geht raus, Anrufe landen in kv tel_attrappe. „Simuliere einen Anruf: …“ führt das ganze
+#   Gespräch als Text (gleicher Weg wie ein echter Anruf), zum Ausprobieren ohne Nummer.
+# =====================================================================
+TEL_ARTEN = {"alarm": "Alarme und Warnungen", "raum": "Sturz und Anwesenheit (WLAN-Sensor)", "cyber": "Cyber-Protokoll",
+             "kamera": "Kamera-Meldungen", "erinnerung": "Erinnerungen, Timer und Wecker", "mail": "Wichtige Mails",
+             "system": "Websites und Systeme (Ausfall)", "claude": "Claude (Kosten, Rückfragen)", "github": "GitHub",
+             "einkauf": "Einkauf", "antwort": "Fertige Antworten", "sonstiges": "Sonstiges"}
+TEL_K_DEFAULT = {"alarm", "raum"}
+TEL_DRINGEND = {"alarm", "raum", "cyber"}
+TEL_STIMMEN = {"Polly.Daniel-Neural": "Daniel (Mann, natürlich)", "Polly.Vicki-Neural": "Vicki (Frau, natürlich)",
+               "Polly.Hans": "Hans (Mann)", "Polly.Marlene": "Marlene (Frau)", "jarvis": "Jarvis' eigene Stimme (Piper)"}
+TEL_PIPER = os.environ.get("JARVIS_TEL_PIPER", "de_DE-thorsten-high")
+SECRET_FIELDS |= {"tel_key"}
+PLAIN_FIELDS |= {"tel_use", "tel_anbieter", "tel_nummer", "tel_weg", "tel_url", "tel_stimme", "tel_wann", "tel_ruhe", "tel_ruhe_von",
+                 "tel_ruhe_bis", "tel_ruhe_alarm", "tel_wiederholen", "tel_limit", "tel_abstand", "tel_mailbox", "tel_sms_ersatz",
+                 "tel_max_min"} | {f"tel_k_{k}" for k in TEL_ARTEN}
+PUBLIC_PATHS |= {"/j/tel/eingang", "/j/tel/bruecke"}
+TEL_DEV = "telefon"
+TEL_SERVERLESS = os.environ.get("JARVIS_TWILIO_SERVERLESS", "https://serverless.twilio.com").rstrip("/")
+TEL_UPLOAD = os.environ.get("JARVIS_TWILIO_UPLOAD", "https://serverless-upload.twilio.com").rstrip("/")
+TEL_INLINE_WAIT = float(os.environ.get("JARVIS_TEL_INLINE_WAIT", "5"))   # Twilio wartet 15 s, die Function 10 s: darunter bleiben
+TEL_MAX_WAIT = 150                    # länger: Antwort kommt in die App, das Gespräch geht weiter
+TEL_POLL_S = float(os.environ.get("JARVIS_TEL_POLL", "8"))
+TEL_RETRY_S = float(os.environ.get("JARVIS_TEL_RETRY", "120"))
+TEL_SPRECH_MAX = 600                  # Zeichen pro Antwort am Telefon, Längeres: gekürzt + ganze Antwort in die App
+_TELG = "Telefon"
+_tel_calls: dict[str, dict] = {}      # CallSid -> Gespräch
+_tel_audio: dict[str, tuple[float, bytes]] = {}
+_tel_state: dict = {"learned": "", "deploy": "", "deploy_busy": False, "last_auto": 0.0, "watch": set()}
+_TEL_RT = '<?xml version="1.0" encoding="UTF-8"?><Response>{}</Response>'
+_TEL_ENDE = _re.compile(r"^\s*(?:(?:ok(?:ay)?|gut|danke(?:\s+schön)?|alles\s+klar)[\s,.!]*)?(?:tschüss|tschüs|ciao|auf\s+wieder(?:hören|sehen)|"
+                        r"bye|leg\s+(?:jetzt\s+)?auf|auflegen|ende|beenden|das\s+war'?s|das\s+wars|das\s+ist\s+alles|nichts\s+mehr|"
+                        r"nein\s+danke|danke\s+das\s+war'?s)\b.*$", _re.I)
+_TEL_WIEDER = _re.compile(r"^\s*(?:wie\s+bitte|bitte\s+wiederholen|wiederhol\w*|nochmal|noch\s+einmal|was\s+hast\s+du\s+gesagt)\b", _re.I)
+
+
+def _tel_x(t: str) -> str:
+    return str(t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _tel_conf(s: dict | None = None) -> dict:
+    s = s if s is not None else _secrets_load()
+    sc = _sms_conf(s)
+
+    def num(k, d, lo, hi):
+        try:
+            return max(lo, min(hi, int(str(s.get(k) if s.get(k) not in (None, "") else d))))
+        except ValueError:
+            return d
+    anb = str(s.get("tel_anbieter") or "attrappe").strip().lower()
+    weg = str(s.get("tel_weg") or "bruecke").strip().lower()
+    st = str(s.get("tel_stimme") or "Polly.Daniel-Neural").strip()
+    ruhe = str(s.get("tel_ruhe") or "server").strip().lower()
+    return {"an": _flag(s, "tel_use", False), "anbieter": anb if anb in ("twilio", "attrappe") else "attrappe",
+            "sid": sc["sid"], "token": sc["token"], "nummer": _sms_norm(s.get("tel_nummer") or "") or sc["nummer"],
+            "erlaubt": sc["erlaubt"], "weg": weg if weg in ("bruecke", "direkt", "nur_ansage") else "bruecke",
+            "url": str(s.get("tel_url") or "").strip().rstrip("/"), "stimme": st if st in TEL_STIMMEN else "Polly.Daniel-Neural",
+            "wann": "ohne_app" if str(s.get("tel_wann") or "").strip().lower() == "ohne_app" else "sofort",
+            "ruhe": ruhe if ruhe in ("aus", "server", "eigene") else "server", "ruhe_von": str(s.get("tel_ruhe_von") or "22:00"),
+            "ruhe_bis": str(s.get("tel_ruhe_bis") or "07:00"), "ruhe_alarm": _flag(s, "tel_ruhe_alarm", True),
+            "wiederholen": num("tel_wiederholen", 2, 0, 5), "limit": num("tel_limit", 10, 1, 100), "abstand": num("tel_abstand", 10, 0, 240),
+            "mailbox": "auflegen" if str(s.get("tel_mailbox") or "").strip().lower() == "auflegen" else "nachricht",
+            "sms_ersatz": _flag(s, "tel_sms_ersatz", True), "max_min": num("tel_max_min", 15, 2, 60),
+            "arten": {k for k in TEL_ARTEN if _flag(s, f"tel_k_{k}", k in TEL_K_DEFAULT)}}
+
+
+def tel_problem(c: dict | None = None) -> str:
+    """Was fürs Telefon noch fehlt ('' = alles da)."""
+    c = c or _tel_conf()
+    if not c["erlaubt"]:
+        return "Deine eigene Handynummer fehlt (Feld „Meine Nummer“ bei SMS/Telefon)."
+    if c["anbieter"] == "twilio":
+        if not _re.fullmatch(r"AC[0-9a-fA-F]{32}", c["sid"]):
+            return "Die Twilio Account SID fehlt oder stimmt nicht (beginnt mit AC, 34 Zeichen)."
+        if len(c["token"]) < 16:
+            return "Das Twilio Auth Token fehlt."
+        if not c["nummer"]:
+            return "Die Jarvis-Nummer (bei Twilio gekauft, mit Sprache/Voice) fehlt."
+    return ""
+
+
+def _tel_log(richtung: str, nummer: str, text: str, ok: bool = True, info: str = "") -> None:
+    log = _kv_get("tel_log", []) or []
+    log.append({"t": time.time(), "r": richtung, "n": _sms_mask(nummer), "text": str(text)[:400], "ok": ok, "info": str(info)[:200]})
+    _kv_set("tel_log", log[-150:])
+
+
+def _tel_hm(v: str):
+    return _hm(str(v or "").replace(".", ":"))
+
+
+def _tel_ruhe_jetzt(c: dict, now: _dt.datetime | None = None) -> bool:
+    if c["ruhe"] == "aus":
+        return False
+    if c["ruhe"] == "server":
+        return _in_quiet(now)
+    a, b = _tel_hm(c["ruhe_von"]), _tel_hm(c["ruhe_bis"])
+    if a is None or b is None or a == b:
+        return False
+    now = now or _dt.datetime.now(_tz())
+    m = now.hour * 60 + now.minute
+    return a <= m < b if a < b else (m >= a or m < b)
+
+
+def _tel_base(c: dict | None = None) -> str:
+    """Adresse, unter der Jarvis von außen erreichbar ist (für die Brücke bzw. direkt)."""
+    c = c or _tel_conf()
+    return c["url"] or str(_kv_get("tel_base_seen", "") or "") or _av_base(None)
+
+
+def _tel_hook(c: dict) -> str:
+    """Wohin Twilio die Gesprächsschritte schickt ('' = kein Webhook, nur Ansage)."""
+    if c["weg"] == "bruecke":
+        d = (_kv_get("tel_bruecke", {}) or {}).get("domain")
+        return f"https://{d}/tel" if d else ""
+    if c["weg"] == "direkt":
+        return _tel_base(c) + "/j/tel/eingang"
+    return ""
+
+
+def _tel_ton_url(c: dict, tok: str) -> str:
+    if c["weg"] == "bruecke":
+        d = (_kv_get("tel_bruecke", {}) or {}).get("domain")
+        return f"https://{d}/ton?t={tok}" if d else ""
+    if c["weg"] == "direkt":
+        return f"{_tel_base(c)}/j/tel/ton/{tok}"
+    return ""
+
+
+def _tel_u(base: str, **q) -> str:
+    q = {k: v for k, v in q.items() if v not in (None, "")}
+    return base + (("&" if "?" in base else "?") + _urlencode(q) if q else "")
+
+
+def _tel_cert_fp() -> str:
+    """SHA-256 von Jarvis' eigenem Zertifikat (die Brücke pinnt es). Leer, wenn die Adresse ein echtes Zertifikat hat."""
+    host = (_urlparse(_tel_base()).hostname or "").lower()
+    names = [n.strip().lower() for n in os.environ.get("JARVIS_HUD_CERT_NAMES", "").split(",") if n.strip()]
+    if host and host in names:
+        return ""
+    own = os.environ.get("JARVIS_HUD_FALLBACK_CERT") or os.environ.get("JARVIS_HUD_CERT", "")
+    try:
+        if own and Path(own).is_file():
+            pem = Path(own).read_text(encoding="ascii", errors="ignore")
+            m = _re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem, _re.S)
+            if m:
+                return _hashlib.sha256(_ssl.PEM_cert_to_DER_cert(m.group(0))).hexdigest()
+    except (OSError, ValueError):
+        pass
+    return str(os.environ.get("JARVIS_TEL_FP", ""))
+
+
+# ---------- Sprache: Text -> sprechbar ----------
+def _tel_fit(text: str, n: int = 100000) -> str:
+    t = _sms_fit(text, 100000)
+    t = _re.sub(r"https?://\S+", "(Link in der App)", t)
+    t = _re.sub(r"\s*\n\s*-\s*", ". ", t)
+    t = _re.sub(r"\s*\n\s*", " ", t)
+    t = _re.sub(r"\.\s*\.", ".", t).strip()
+    return _sms_fit(t, n) if len(t) > n else t
+
+
+async def _tel_sprechbar(text: str) -> tuple[str, bool]:
+    """(Satz fürs Telefon, gekürzt?). Lange Antworten kürzt die KI aufs Wichtigste."""
+    t = _tel_fit(text)
+    if len(t) <= TEL_SPRECH_MAX:
+        return t, False
+    try:
+        a = await ai_chat([{"role": "system", "content": f"Fasse die Antwort fürs Telefon zusammen, gesprochen, höchstens {TEL_SPRECH_MAX - 100} "
+                                                         "Zeichen. Deutsch, siezen, das Wichtigste zuerst, keine Listen, keine Links."},
+                           {"role": "user", "content": t[:6000]}], max_tokens=300, temperature=0.2, timeout=25.0)
+        k = _tel_fit(a.get("text") or "", TEL_SPRECH_MAX)
+        if k:
+            return k, True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Telefon] Kürzen: {exc}", flush=True)
+    return _tel_fit(t, TEL_SPRECH_MAX), True
+
+
+async def _tel_piper(text: str) -> bytes:
+    async with httpx.AsyncClient(base_url=TTS, timeout=30.0) as cl:
+        r = await cl.post("/synthesize", json={"text": text, "voice": TEL_PIPER, "sentence_silence": 0.15})
+    if r.status_code != 200 or not r.content:
+        raise RuntimeError(f"Sprachdienst {r.status_code}")
+    return r.content
+
+
+async def _tel_say(c: dict, text: str, sim: bool = False) -> str:
+    """<Say> mit Polly oder <Play> mit Jarvis' eigener Stimme (fällt bei Problemen auf Polly zurück)."""
+    text = str(text or "").strip()
+    if not text:
+        return ""
+    if c["stimme"] == "jarvis" and not sim:
+        now = time.time()
+        for k in [k for k, (t, _b) in _tel_audio.items() if now - t > 900]:
+            _tel_audio.pop(k, None)
+            PUBLIC_PATHS.discard(f"/j/tel/ton/{k}")
+        tok = _secrets.token_urlsafe(18)
+        url = _tel_ton_url(c, tok)
+        if url:
+            try:
+                _tel_audio[tok] = (now, await _tel_piper(text))
+                PUBLIC_PATHS.add(f"/j/tel/ton/{tok}")
+                return f"<Play>{_tel_x(url)}</Play>"
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Telefon] Piper: {exc}, nehme Polly", flush=True)
+    voice = c["stimme"] if c["stimme"] != "jarvis" else "Polly.Daniel-Neural"
+    return f'<Say language="de-DE" voice="{voice}">{_tel_x(text)}</Say>'
+
+
+def _tel_gather(url: str, inner: str) -> str:
+    return (f'<Gather input="speech dtmf" language="de-DE" speechTimeout="auto" timeout="7" numDigits="1" '
+            f'actionOnEmptyResult="true" action="{_tel_x(url)}" method="POST">{inner}</Gather>')
+
+
+# ---------- Gespräch (ein Webhook-Schritt) ----------
+async def _tel_frage(st: dict, text: str) -> str:
+    """Frage im Gespräch -> gesprochene Antwort (läuft als Aufgabe, damit Twilio nicht warten muss)."""
+    st["hist"].append({"role": "user", "content": text})
+    del st["hist"][:-20]
+    try:
+        res = await _ha_assist_run(text, [dict(m) for m in st["hist"]], dev=TEL_DEV, ua="Telefon (Jarvis-Telefon)")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Telefon] Antwort: {exc}", flush=True)
+        res = {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}.", "error": True}
+    voll = res.get("text") or "Erledigt."
+    if not res.get("error"):
+        st["hist"].append({"role": "assistant", "content": voll})
+    gesagt, gekuerzt = await _tel_sprechbar(res.get("say") or voll)
+    if gekuerzt or "(Link in der App)" in gesagt:
+        try:
+            _tel_prev_push_app(voll, "Jarvis Telefon", "info", kind="antwort")
+            gesagt += " Die ganze Antwort habe ich Ihnen in die Jarvis-App geschickt."
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Telefon] Push: {exc}", flush=True)
+    if res.get("confirm"):
+        gesagt = gesagt.rstrip() + " Bitte sagen Sie Ja oder Nein."
+    _tel_log("aus", st["nummer"], gesagt, True, "Antwort im Gespräch")
+    if st.get("nachreichen"):
+        try:
+            _tel_prev_push_app(voll, "Jarvis Telefon", "info", kind="antwort")
+        except Exception:  # noqa: BLE001
+            pass
+    return gesagt
+
+
+async def _tel_warten(st: dict, c: dict, base: str, erst: bool = False) -> str:
+    task = st.get("task")
+    if task is None:
+        return _TEL_RT.format(_tel_gather(base, await _tel_say(c, "Was kann ich noch für Sie tun?", st["sim"])))
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout=TEL_INLINE_WAIT)
+    except asyncio.TimeoutError:
+        gewartet = time.time() - st["warte_t"]
+        if gewartet > TEL_MAX_WAIT:
+            st["task"], st["nachreichen"] = None, True
+            return _TEL_RT.format(_tel_gather(base, await _tel_say(c, "Das dauert länger. Ich schicke Ihnen die Antwort in die "
+                                                                     "Jarvis-App. Kann ich sonst noch etwas tun?", st["sim"])))
+        st["warten_n"] = st.get("warten_n", 0) + 1
+        inner = ""
+        if erst:
+            inner = await _tel_say(c, "Einen Moment, bitte.", st["sim"])
+        elif st["warten_n"] % 4 == 0:
+            inner = await _tel_say(c, "Ich bin noch dabei.", st["sim"])
+        return _TEL_RT.format(inner + '<Pause length="1"/>' + f'<Redirect method="POST">{_tel_x(_tel_u(base, s="warte"))}</Redirect>')
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Telefon] Warten: {exc}", flush=True)
+    st["task"], st["warten_n"] = None, 0
+    try:
+        gesagt = task.result()
+    except Exception:  # noqa: BLE001
+        gesagt = f"Da ist etwas schiefgegangen, {USER_TITLE}."
+    st["letzte"] = gesagt
+    return _TEL_RT.format(_tel_gather(base, await _tel_say(c, gesagt, st["sim"])))
+
+
+async def tel_schritt(p: dict, base: str, sim: bool = False) -> str:
+    """Ein Gesprächsschritt (Twilio-Webhook direkt, über die Brücke oder simuliert). p = Twilio-Parameter + s/jid.
+    Gibt TwiML zurück. Zustand je CallSid in _tel_calls."""
+    c = _tel_conf()
+    sid = str(p.get("CallSid") or "")
+    s = str(p.get("s") or "")
+    now = time.time()
+    for k in [k for k, v in _tel_calls.items() if now - v["seen"] > 3600]:
+        _tel_calls.pop(k, None)
+    st = _tel_calls.get(sid)
+    if st is None:
+        jid = str(p.get("jid") or "")
+        if jid:  # Jarvis ruft an
+            job = _tel_job(jid)
+            if not job:
+                return _TEL_RT.format("<Hangup/>")
+            wer = str(p.get("AnsweredBy") or "")
+            if wer.startswith("machine") or wer == "fax":
+                _tel_job_set(jid, mailbox=True)
+                _tel_log("aus", job["to"], "(Mailbox)", False, "Mailbox hat abgenommen")
+                if c["mailbox"] == "nachricht" and wer != "fax":
+                    kurz, _g = await _tel_sprechbar(job["text"])
+                    return _TEL_RT.format(await _tel_say(c, f"Hier ist Jarvis, {USER_TITLE}. {kurz} Mehr in der Jarvis-App.") + "<Hangup/>")
+                return _TEL_RT.format("<Hangup/>")
+            _tel_job_set(jid, abgenommen=True)
+            st = _tel_calls[sid] = {"nummer": job["to"], "richtung": "aus", "t0": now, "seen": now, "hist": [], "task": None,
+                                    "still": 0, "letzte": "", "sim": sim, "jid": jid}
+            kurz, _g = await _tel_sprechbar(job["text"])
+            st["hist"].append({"role": "assistant", "content": job["text"]})
+            st["letzte"] = kurz
+            _tel_log("aus", job["to"], kurz, True, "abgenommen")
+            if job.get("kind") == "test":
+                intro = f"Hier ist Jarvis, {USER_TITLE}. {kurz} Sagen Sie etwas, um das Gespräch auszuprobieren, oder legen Sie auf."
+            else:
+                intro = f"Hier ist Jarvis, {USER_TITLE}. {kurz} Möchten Sie etwas dazu wissen? Sonst einfach auflegen."
+            return _TEL_RT.format(_tel_gather(base, await _tel_say(c, intro, sim)))
+        von = _sms_norm(str(p.get("From") or ""))
+        if (not sim and (not c["an"] or c["weg"] == "nur_ansage")) or not von or von not in c["erlaubt"]:
+            _tel_log("ein", von or "?", "(abgewiesen)", False, "Nummer nicht erlaubt" if c["an"] else "Telefon ist aus")
+            event(f"Anruf von {_sms_mask(von) or 'unbekannt'} abgewiesen")
+            return _TEL_RT.format('<Reject reason="rejected"/>')
+        st = _tel_calls[sid] = {"nummer": von, "richtung": "ein", "t0": now, "seen": now, "hist": [], "task": None, "still": 0,
+                                "letzte": "", "sim": sim, "jid": ""}
+        _tel_log("ein", von, "(Anruf angenommen)")
+        event(f"Anruf von {_sms_mask(von)} angenommen")
+        gruss = f"Jarvis hier. Was kann ich für Sie tun, {USER_TITLE}?"
+        st["letzte"] = gruss
+        return _TEL_RT.format(_tel_gather(base, await _tel_say(c, gruss, sim)))
+    st["seen"] = now
+    if now - st["t0"] > c["max_min"] * 60:
+        _tel_log("aus", st["nummer"], "(Höchstdauer erreicht)", True, "aufgelegt")
+        return _TEL_RT.format(await _tel_say(c, f"Wir telefonieren schon {c['max_min']} Minuten. Ich lege jetzt auf. "
+                                                f"Auf Wiederhören, {USER_TITLE}.", sim) + "<Hangup/>")
+    if s == "warte":
+        return await _tel_warten(st, c, base)
+    text = str(p.get("SpeechResult") or "").strip()[:1000]
+    ziffer = str(p.get("Digits") or "").strip()
+    if ziffer == "1" or (text and _TEL_WIEDER.match(text) and st["letzte"]):
+        return _TEL_RT.format(_tel_gather(base, await _tel_say(c, st["letzte"] or "Was kann ich für Sie tun?", sim)))
+    if not text:
+        st["still"] += 1
+        if st["still"] >= 2 or ziffer in ("0", "#", "*"):
+            _tel_calls.pop(sid, None)
+            return _TEL_RT.format(await _tel_say(c, f"Auf Wiederhören, {USER_TITLE}.", sim) + "<Hangup/>")
+        return _TEL_RT.format(_tel_gather(base, await _tel_say(c, "Sind Sie noch da? Was kann ich für Sie tun?", sim)))
+    st["still"] = 0
+    _tel_log("ein", st["nummer"], text)
+    if st.get("jid"):
+        _tel_job_set(st["jid"], quittiert=True)
+    if _TEL_ENDE.match(text) and len(text) < 60:
+        _tel_calls.pop(sid, None)
+        return _TEL_RT.format(await _tel_say(c, f"Sehr gern. Auf Wiederhören, {USER_TITLE}.", sim) + "<Hangup/>")
+    st["task"] = asyncio.get_running_loop().create_task(_tel_frage(st, text))
+    st["warte_t"], st["warten_n"] = time.time(), 0
+    return await _tel_warten(st, c, base, erst=True)
+
+
+@app.post("/j/tel/eingang")
+async def tel_eingang(request: Request):
+    """Weg "direkt": Twilio ruft Jarvis selbst auf (ohne Passwort, mit Twilio-Signatur)."""
+    c = _tel_conf()
+    if c["anbieter"] != "twilio" or c["weg"] != "direkt" or tel_problem(c):
+        return Response("Not Found", status_code=404)
+    raw = (await request.body()).decode("utf-8", "replace")
+    params = {k: v[0] for k, v in _parse_qs(raw, keep_blank_values=True).items()}
+    q = request.url.query
+    eigene = f"{_tel_base(c)}/j/tel/eingang" + (f"?{q}" if q else "")
+    if not _sms_sig_ok(request, params, c["token"], eigene):
+        event(f"Telefon-Webhook mit falscher Signatur von {_client_ip(request)} abgelehnt")
+        return Response("Forbidden", status_code=403)
+    if params.get("AccountSid") != c["sid"]:
+        return Response(_TEL_RT.format("<Hangup/>"), media_type="text/xml")
+    p = {**params, **{k: v for k, v in request.query_params.items() if k in ("s", "jid")}}
+    return Response(await tel_schritt(p, _tel_hook(c)), media_type="text/xml")
+
+
+@app.post("/j/tel/bruecke")
+async def tel_bruecke_in(request: Request):
+    """Weg "bruecke": die Twilio Function (prüft die Twilio-Signatur) reicht jeden Schritt hierher weiter."""
+    c = _tel_conf()
+    key = str(_secrets_load().get("tel_key") or "")
+    if c["anbieter"] != "twilio" or c["weg"] != "bruecke" or not key:
+        return Response("Not Found", status_code=404)
+    if not hmac.compare_digest(request.headers.get("x-jarvis-bruecke", ""), key):
+        event(f"Telefon-Brücke mit falschem Schlüssel von {_client_ip(request)} abgelehnt")
+        return Response("Forbidden", status_code=403)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return Response("Bad Request", status_code=400)
+    p = {str(k): str(v) for k, v in (d.get("params") or {}).items() if isinstance(v, (str, int, float))}
+    if p.get("AccountSid") != c["sid"]:
+        return Response(_TEL_RT.format("<Hangup/>"), media_type="text/xml")
+    return Response(await tel_schritt(p, _tel_hook(c)), media_type="text/xml")
+
+
+@app.get("/j/tel/ton/{tok}")
+async def tel_ton(tok: str):
+    """Jarvis' eigene Stimme für Twilio <Play> (Einmal-Token, 15 Minuten)."""
+    x = _tel_audio.get(tok)
+    if not x or time.time() - x[0] > 900:
+        return Response("Not Found", status_code=404)
+    return Response(x[1], media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# ---------- Jarvis ruft an ----------
+def _tel_jobs() -> list[dict]:
+    return _kv_get("tel_jobs", []) or []
+
+
+def _tel_job(jid: str) -> dict | None:
+    return next((j for j in _tel_jobs() if j.get("jid") == jid), None)
+
+
+def _tel_job_set(jid: str, **kw) -> dict | None:
+    jobs = _tel_jobs()
+    for j in jobs:
+        if j.get("jid") == jid:
+            j.update(kw)
+            _kv_set("tel_jobs", jobs[-50:])
+            return j
+    return None
+
+
+def _tel_heute() -> str:
+    return _dt.datetime.now(_tz()).strftime("%Y-%m-%d")
+
+
+def _tel_zaehlen() -> int:
+    z = _kv_get("tel_tag", {}) or {}
+    return int(z.get(_tel_heute()) or 0)
+
+
+async def tel_anrufen(text: str, kind: str = "sonstiges", grund: str = "manuell", force: bool = False, to: str = "") -> tuple[bool, str]:
+    """Jarvis ruft dich an. grund: manuell | geplant | meldung | test. Meldungen beachten Ruhezeit und Abstand."""
+    c = _tel_conf()
+    to = _sms_norm(to) or (c["erlaubt"][0] if c["erlaubt"] else "")
+    text = str(text or "").strip()[:1500] or "Sie wollten, dass ich Sie anrufe."
+    if not c["an"] and not force:
+        return False, "Das Telefon ist aus. Einschalten: Einstellungen → Verbindungen → Telefon, oder sag „Schalte das Telefon an“."
+    p = tel_problem(c)
+    if p:
+        return False, p
+    if to not in c["erlaubt"]:
+        return False, "Anrufen darf ich nur deine eingetragenen Nummern."
+    dringend = kind in TEL_DRINGEND
+    if grund == "meldung":
+        if _tel_ruhe_jetzt(c) and not (dringend and c["ruhe_alarm"]):
+            _tel_log("aus", to, text, False, "Ruhezeit: nicht angerufen")
+            return False, "Ruhezeit: kein Anruf."
+        if not dringend and time.time() - _tel_state["last_auto"] < c["abstand"] * 60:
+            _tel_log("aus", to, text, False, "Abstand: nicht angerufen")
+            return False, f"Ich habe vor weniger als {c['abstand']} Minuten schon angerufen."
+        laeuft = [j for j in _tel_jobs() if j.get("status") in ("klingelt", "neuer Versuch") and time.time() - j.get("t", 0) < 900]
+        if laeuft:
+            _tel_log("aus", to, text, False, "läuft schon ein Anruf")
+            return False, "Es läuft schon ein Anruf."
+    if not force and _tel_zaehlen() >= c["limit"]:
+        _tel_log("aus", to, text, False, "Tagesgrenze erreicht")
+        return False, f"Grenze erreicht: höchstens {c['limit']} Anrufe pro Tag (Einstellung „Anrufe pro Tag“)."
+    if grund == "meldung":
+        _tel_state["last_auto"] = time.time()
+    z = _kv_get("tel_tag", {}) or {}
+    z = {k: v for k, v in z.items() if k >= (_dt.date.today() - _dt.timedelta(days=7)).isoformat()}
+    z[_tel_heute()] = int(z.get(_tel_heute()) or 0) + 1
+    _kv_set("tel_tag", z)
+    job = {"jid": _secrets.token_hex(6), "t": time.time(), "text": text, "kind": kind, "grund": grund, "to": to, "versuch": 0,
+           "max": 1 + (c["wiederholen"] if grund != "test" else 0), "status": "neu", "call_sid": "", "abgenommen": False,
+           "quittiert": False, "mailbox": False}
+    jobs = _tel_jobs()
+    jobs.append(job)
+    _kv_set("tel_jobs", jobs[-50:])
+    return await _tel_start(job["jid"])
+
+
+async def _tel_ansage(c: dict, text: str) -> str:
+    """TwiML ohne Webhook (Weg „nur Ansage“): Meldung zweimal ansagen."""
+    kurz, _g = await _tel_sprechbar(text)
+    v = c["stimme"] if c["stimme"] != "jarvis" else "Polly.Daniel-Neural"
+    say = lambda t: f'<Say language="de-DE" voice="{v}">{_tel_x(t)}</Say>'  # noqa: E731
+    return _TEL_RT.format('<Pause length="1"/>' + say(f"Hier ist Jarvis, {USER_TITLE}. {kurz}") + '<Pause length="1"/>'
+                          + say(f"Ich wiederhole: {kurz}") + say("Mehr dazu in der Jarvis-App. Auf Wiederhören."))
+
+
+async def _tel_start(jid: str, watch: bool = True) -> tuple[bool, str]:
+    c = _tel_conf()
+    job = _tel_job(jid)
+    if not job:
+        return False, "Anruf nicht gefunden."
+    job = _tel_job_set(jid, versuch=job["versuch"] + 1, abgenommen=False, mailbox=False, t=time.time())
+    if c["anbieter"] == "attrappe":
+        box = _kv_get("tel_attrappe", []) or []
+        box.append({"t": time.time(), "an": job["to"], "text": job["text"], "kind": job["kind"], "versuch": job["versuch"]})
+        _kv_set("tel_attrappe", box[-50:])
+        _tel_job_set(jid, status="Attrappe")
+        _tel_log("aus", job["to"], job["text"], True, "Attrappe: nicht wirklich angerufen")
+        return True, f"Attrappe: Anruf an {_sms_mask(job['to'])} „gestartet“ (es klingelt nicht wirklich)."
+    hook = _tel_hook(c)
+    data = {"To": job["to"], "From": c["nummer"], "Timeout": "25", "MachineDetection": "Enable"}
+    if hook:
+        data.update(Url=_tel_u(hook, jid=jid), Method="POST")
+    else:
+        data["Twiml"] = await _tel_ansage(c, job["text"])
+    try:
+        d = await _twilio("POST", "/Calls.json", c, data=data)
+    except RuntimeError as exc:
+        _tel_job_set(jid, status=f"Fehler: {exc}"[:200])
+        _tel_log("aus", job["to"], job["text"], False, str(exc))
+        return False, str(exc)
+    _tel_job_set(jid, status="klingelt", call_sid=d.get("sid") or "", hook=bool(hook))
+    _tel_log("aus", job["to"], job["text"], True, f"Anruf {job['versuch']}/{job['max']}")
+    event(f"Jarvis ruft {_sms_mask(job['to'])} an ({job['kind']})")
+    if watch and jid not in _tel_state["watch"]:
+        _tel_state["watch"].add(jid)
+        asyncio.get_running_loop().create_task(_tel_watch(jid))
+    return True, f"Ich rufe Sie jetzt an ({_sms_mask(job['to'])})."
+
+
+async def _tel_watch(jid: str) -> None:
+    """Fragt Twilio nach dem Stand des Anrufs (geht ohne Webhook). Nicht erreicht: neuer Versuch, zuletzt SMS + Push."""
+    try:
+        n = 0
+        while n < int(900 / max(TEL_POLL_S, 0.05)):
+            n += 1
+            await asyncio.sleep(TEL_POLL_S)
+            c, job = _tel_conf(), _tel_job(jid)
+            if not job or not job.get("call_sid") or c["anbieter"] != "twilio":
+                return
+            try:
+                d = await _twilio("GET", f"/Calls/{job['call_sid']}.json", c)
+            except RuntimeError as exc:
+                print(f"[Telefon] Stand: {exc}", flush=True)
+                continue
+            status = str(d.get("status") or "")
+            if status in ("queued", "initiated", "ringing", "in-progress", ""):
+                continue
+            wer = str(d.get("answered_by") or "")
+            maschine = wer.startswith("machine") or wer == "fax" or bool(job.get("mailbox"))
+            dauer = int(d.get("duration") or 0)
+            erreicht = status == "completed" and not maschine and bool(job.get("abgenommen") or job.get("quittiert")
+                                                                         or (not job.get("hook") and dauer >= 5))
+            if erreicht:
+                _tel_job_set(jid, status="erreicht", dauer=dauer)
+                _tel_log("aus", job["to"], f"(Gespräch beendet, {dauer} s)", True, "erreicht")
+                return
+            grund = {"busy": "besetzt", "no-answer": "nicht abgenommen", "failed": "fehlgeschlagen", "canceled": "abgebrochen"}.get(
+                status, "Mailbox" if maschine else "nicht erreicht")
+            if job["versuch"] < job["max"] and status != "canceled":
+                _tel_job_set(jid, status="neuer Versuch", call_sid="", letzter=grund)
+                _tel_log("aus", job["to"], f"({grund})", False, f"neuer Versuch in {int(TEL_RETRY_S)} s")
+                await asyncio.sleep(TEL_RETRY_S)
+                if not _tel_conf()["an"] and job.get("grund") != "test":
+                    _tel_job_set(jid, status="abgebrochen (Telefon aus)")
+                    return
+                ok, _m = await _tel_start(jid, watch=False)
+                if not ok:
+                    return
+                n = 0
+                continue
+            _tel_job_set(jid, status=f"nicht erreicht ({grund})")
+            _tel_log("aus", job["to"], f"({grund})", False, "aufgegeben")
+            await _tel_ersatz(job, grund)
+            return
+    finally:
+        _tel_state["watch"].discard(jid)
+
+
+async def _tel_ersatz(job: dict, grund: str) -> None:
+    """Anruf ging nicht durch: SMS (falls eingerichtet) und Push, damit nichts verloren geht."""
+    c = _tel_conf()
+    if job.get("grund") == "test":
+        return
+    msg = f"Jarvis hat versucht, Sie anzurufen ({grund}): {job['text']}"
+    if c["sms_ersatz"]:
+        try:
+            ok, info = await sms_send(job["to"], msg)
+            _tel_log("aus", job["to"], "SMS statt Anruf", ok, info)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Telefon] SMS-Ersatz: {exc}", flush=True)
+    if job.get("grund") != "meldung":  # Meldungen hatten ihren Push schon
+        try:
+            _tel_prev_push_app(msg, "Jarvis Telefon", "warn" if job.get("kind") in TEL_DRINGEND else "info", kind=job.get("kind") or "sonstiges")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ---------- Anruf zu einer Uhrzeit ----------
+def _tel_zeit(um: str = "", in_min: float | None = None, now: _dt.datetime | None = None) -> _dt.datetime | None:
+    now = now or _dt.datetime.now(_tz())
+    if in_min:
+        return now + _dt.timedelta(minutes=float(in_min))
+    t = str(um or "").strip().lower()
+    m = _re.search(r"(\d{1,2})(?:[:.](\d{2}))?", t)
+    if not m or int(m.group(1)) > 23:
+        return None
+    ziel = now.replace(hour=int(m.group(1)), minute=int(m.group(2) or 0), second=0, microsecond=0)
+    if "morgen" in t or ziel <= now:
+        ziel += _dt.timedelta(days=1)
+    return ziel
+
+
+def tel_planen(text: str, um: str = "", in_min: float | None = None) -> dict:
+    ziel = _tel_zeit(um, in_min)
+    if not ziel:
+        return {"fehler": "Wann soll ich anrufen? Zum Beispiel „um 7:30“ oder „in 20 Minuten“."}
+    g = _kv_get("tel_geplant", []) or []
+    e = {"id": _secrets.token_hex(4), "t": ziel.timestamp(), "text": str(text or "").strip()[:500]}
+    g.append(e)
+    _kv_set("tel_geplant", sorted(g, key=lambda x: x["t"])[-30:])
+    c = _tel_conf()
+    hinweis = "" if c["an"] else " Achtung: Das Telefon ist noch aus, sag „Schalte das Telefon an“."
+    tag = "morgen " if ziel.date() > _dt.datetime.now(_tz()).date() else ""
+    return {"ok": True, "meldung": f"In Ordnung, ich rufe Sie {tag}um {ziel.strftime('%H:%M')} Uhr an.{hinweis}", "id": e["id"]}
+
+
+def tel_geplant_liste() -> list[dict]:
+    return [{**x, "um": _dt.datetime.fromtimestamp(x["t"], _tz()).strftime("%d.%m. %H:%M")} for x in (_kv_get("tel_geplant", []) or [])]
+
+
+def tel_geplant_loeschen(gid: str = "") -> dict:
+    g = _kv_get("tel_geplant", []) or []
+    rest = [x for x in g if gid and x["id"] != gid]
+    _kv_set("tel_geplant", rest)
+    n = len(g) - len(rest)
+    return {"ok": True, "meldung": f"{n} geplante{'r' if n == 1 else ''} Anruf{'e' if n != 1 else ''} gelöscht." if n else "Kein geplanter Anruf."}
+
+
+async def _tel_tick() -> None:
+    g = _kv_get("tel_geplant", []) or []
+    faellig = [x for x in g if x["t"] <= time.time()]
+    if not faellig:
+        return
+    _kv_set("tel_geplant", [x for x in g if x["t"] > time.time()])
+    for x in faellig:
+        if time.time() - x["t"] > 3600:
+            continue  # Server war lange aus: nicht Stunden später anrufen
+        await tel_anrufen(x.get("text") or "Sie wollten, dass ich Sie jetzt anrufe.", "erinnerung", "geplant")
+
+
+@app.on_event("startup")
+async def _tel_start_loop() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    async def loop():
+        n = 0
+        while True:
+            await asyncio.sleep(15)
+            n += 1
+            try:
+                await _tel_tick()
+                c = _tel_conf()
+                if n % 240 == 1 and c["an"] and c["anbieter"] == "twilio" and c["weg"] == "bruecke" and not tel_problem(c) \
+                        and _tel_bruecke_veraltet(c):
+                    await tel_bruecke_einrichten()  # Selbstheilung: Adresse/Zertifikat/Stimme geändert -> Brücke neu
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Telefon] {exc}", flush=True)
+
+    asyncio.create_task(loop())
+
+
+# ---------- Meldungen -> Anruf (Arten einstellbar) ----------
+_tel_prev_push_app = push_app
+
+
+def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "", kind: str = "sonstiges", quiet: bool = False,  # noqa: F811
+             actions: list | None = None) -> tuple[bool, str]:
+    r = _tel_prev_push_app(text, title, level, url, kind, quiet, actions)
+    try:
+        c = _tel_conf()
+        if c["an"] and not quiet and kind in c["arten"] and kind not in ("test", "update") and not tel_problem(c):
+            if not (c["wann"] == "ohne_app" and _push_apps() and kind not in TEL_DRINGEND):
+                t = (title or "Jarvis").strip()
+                t = t[6:].lstrip(" :-–") if t.startswith("Jarvis") else t
+                asyncio.get_running_loop().create_task(tel_anrufen(f"{t}: {text}" if t else str(text), kind, "meldung"))
+    except RuntimeError:
+        pass  # kein laufender Event-Loop
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Telefon] Meldung -> Anruf: {exc}", flush=True)
+    return r
+
+
+# ---------- Brücke: Twilio Function (Serverless-API), legt Jarvis selbst an ----------
+TEL_FN_TEL = r"""// Jarvis-Telefon-Bruecke (angelegt von Jarvis). Twilio prueft die Signatur (protected),
+// diese Function reicht jeden Gespraechsschritt an Jarvis weiter und pinnt dessen Zertifikat.
+const https = require('https');
+exports.handler = function (context, event, callback) {
+  let done = false;
+  const fin = (r) => { if (!done) { done = true; callback(null, r); } };
+  const fail = (why) => {
+    console.error('Jarvis nicht erreichbar: ' + why);
+    const tw = new Twilio.twiml.VoiceResponse();
+    tw.say({ language: 'de-DE', voice: context.VOICE || 'Polly.Daniel-Neural' }, 'Jarvis ist gerade nicht erreichbar. Bitte versuchen Sie es später noch einmal.');
+    fin(tw);
+  };
+  const params = {};
+  for (const k of Object.keys(event)) if (k !== 'request' && typeof event[k] !== 'object') params[k] = String(event[k]);
+  const body = JSON.stringify({ params });
+  const fp = String(context.JARVIS_FP || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+  let u;
+  try { u = new URL('/j/tel/bruecke', context.JARVIS_URL); } catch (e) { return fail('JARVIS_URL fehlt'); }
+  const req = https.request(u, {
+    method: 'POST', rejectUnauthorized: !fp, timeout: 9000, agent: false,
+    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'X-Jarvis-Bruecke': context.JARVIS_KEY || '' },
+  }, (res) => {
+    const chunks = [];
+    res.on('data', (d) => chunks.push(d));
+    res.on('end', () => {
+      if (res.statusCode !== 200) return fail('HTTP ' + res.statusCode);
+      const r = new Twilio.Response();
+      r.appendHeader('Content-Type', 'text/xml');
+      r.setBody(Buffer.concat(chunks).toString('utf8'));
+      fin(r);
+    });
+  });
+  req.on('timeout', () => req.destroy(new Error('Zeitueberschreitung')));
+  req.on('error', (e) => fail(String((e && e.message) || e)));
+  // Erst den Fingerabdruck pruefen, dann senden: Schluessel und Gespraech gehen nie an einen falschen Server.
+  req.on('socket', (s) => s.once('secureConnect', () => {
+    if (fp) {
+      const got = String((s.getPeerCertificate() || {}).fingerprint256 || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+      if (got !== fp) { req.destroy(new Error('Zertifikat passt nicht')); return; }
+    }
+    req.end(body);
+  }));
+};
+"""
+TEL_FN_TON = r"""// Jarvis-Telefon: Jarvis' eigene Stimme als Audio (Einmal-Token, angelegt von Jarvis).
+const https = require('https');
+exports.handler = function (context, event, callback) {
+  let done = false;
+  const fin = (e, r) => { if (!done) { done = true; callback(e, r); } };
+  const tok = String(event.t || '').replace(/[^A-Za-z0-9_-]/g, '');
+  const fp = String(context.JARVIS_FP || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+  const nf = () => { const r = new Twilio.Response(); r.setStatusCode(404); r.setBody('not found'); fin(null, r); };
+  if (!tok) return nf();
+  let u;
+  try { u = new URL('/j/tel/ton/' + tok, context.JARVIS_URL); } catch (e) { return nf(); }
+  const req = https.request(u, { method: 'GET', rejectUnauthorized: !fp, timeout: 9000, agent: false }, (res) => {
+    const chunks = [];
+    res.on('data', (d) => chunks.push(d));
+    res.on('end', () => {
+      if (res.statusCode !== 200) return nf();
+      const r = new Twilio.Response();
+      r.appendHeader('Content-Type', res.headers['content-type'] || 'audio/wav');
+      r.setBody(Buffer.concat(chunks));
+      fin(null, r);
+    });
+  });
+  req.on('timeout', () => req.destroy(new Error('timeout')));
+  req.on('error', () => nf());
+  req.on('socket', (s) => s.once('secureConnect', () => {
+    if (fp && String((s.getPeerCertificate() || {}).fingerprint256 || '').toLowerCase().replace(/[^0-9a-f]/g, '') !== fp) {
+      req.destroy(new Error('Zertifikat passt nicht'));
+      return;
+    }
+    req.end();
+  }));
+};
+"""
+TEL_FN_RUNTIME = "node22"
+TEL_FN_DEPS = '[{"name":"@twilio/runtime-handler","version":"2.1.2"}]'
+
+
+async def _tel_sl(method: str, path: str, c: dict, data=None, params: dict | None = None, files=None, upload: bool = False) -> dict:
+    url = f"{TEL_UPLOAD if upload else TEL_SERVERLESS}/v1{path}"
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as cl:
+            r = await cl.request(method, url, auth=(c["sid"], c["token"]), data=data, params=params, files=files)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Twilio Serverless nicht erreichbar: {exc}") from exc
+    try:
+        d = r.json()
+    except ValueError:
+        d = {}
+    if r.status_code >= 400:
+        msg = d.get("message") or r.text[:200]
+        if r.status_code == 401:
+            msg = "Twilio lehnt die Anmeldung ab (Account SID oder Auth Token falsch)."
+        raise RuntimeError(f"Twilio Serverless: {msg} (HTTP {r.status_code})")
+    return d
+
+
+def _tel_bruecke_soll(c: dict) -> dict:
+    return {"JARVIS_URL": _tel_base(c), "JARVIS_FP": _tel_cert_fp(), "VOICE": c["stimme"] if c["stimme"] != "jarvis" else "Polly.Daniel-Neural"}
+
+
+def _tel_bruecke_hash(c: dict) -> str:
+    soll = _tel_bruecke_soll(c)
+    return _hashlib.sha256((TEL_FN_TEL + TEL_FN_TON + _json.dumps(soll, sort_keys=True) + c["nummer"]).encode()).hexdigest()[:16]
+
+
+def _tel_bruecke_veraltet(c: dict) -> bool:
+    b = _kv_get("tel_bruecke", {}) or {}
+    return not b.get("domain") or b.get("hash") != _tel_bruecke_hash(c)
+
+
+async def tel_bruecke_einrichten() -> dict:
+    """Twilio Function anlegen/aktualisieren und die Jarvis-Nummer darauf zeigen lassen. Dauert ca. 1 Minute."""
+    c = _tel_conf()
+    if c["anbieter"] != "twilio":
+        return {"ok": False, "msg": "Die Brücke braucht den Anbieter Twilio (bei der Attrappe ist nichts zu tun)."}
+    p = tel_problem(c)
+    if p:
+        return {"ok": False, "msg": p}
+    if _tel_state["deploy_busy"]:
+        return {"ok": False, "msg": "Die Brücke wird gerade schon eingerichtet."}
+    _tel_state["deploy_busy"] = True
+    schritt = "Start"
+    try:
+        s = _secrets_load()
+        if not s.get("tel_key"):
+            s["tel_key"] = _secrets.token_urlsafe(32)
+            _secrets_save(s)
+        key = s["tel_key"]
+        schritt = "Dienst"
+        svc = next((x for x in (await _tel_sl("GET", "/Services", c, params={"PageSize": 100})).get("services", [])
+                    if x.get("unique_name") == "jarvis-telefon"), None)
+        if not svc:
+            svc = await _tel_sl("POST", "/Services", c, data={"UniqueName": "jarvis-telefon", "FriendlyName": "Jarvis Telefon",
+                                                               "IncludeCredentials": "false", "UiEditable": "false"})
+        S = svc["sid"]
+        schritt = "Umgebung"
+        env = next(iter((await _tel_sl("GET", f"/Services/{S}/Environments", c)).get("environments", [])), None)
+        if not env:
+            env = await _tel_sl("POST", f"/Services/{S}/Environments", c, data={"UniqueName": "jarvis", "DomainSuffix": "jarvis"})
+        E = env["sid"]
+        schritt = "Funktionen"
+        fns = {x.get("friendly_name"): x["sid"] for x in (await _tel_sl("GET", f"/Services/{S}/Functions", c)).get("functions", [])}
+        vers = []
+        for name, code, vis in (("tel", TEL_FN_TEL, "protected"), ("ton", TEL_FN_TON, "public")):
+            fid = fns.get(name) or (await _tel_sl("POST", f"/Services/{S}/Functions", c, data={"FriendlyName": name}))["sid"]
+            v = await _tel_sl("POST", f"/Services/{S}/Functions/{fid}/Versions", c, upload=True,
+                              data={"Path": f"/{name}", "Visibility": vis},
+                              files={"Content": (f"{name}.js", code.encode("utf-8"), "application/javascript")})
+            vers.append(v["sid"])
+        schritt = "Variablen"
+        soll = {**_tel_bruecke_soll(c), "JARVIS_KEY": key}
+        have = {x.get("key"): x["sid"] for x in (await _tel_sl("GET", f"/Services/{S}/Environments/{E}/Variables", c)).get("variables", [])}
+        for k, v in soll.items():
+            if k in have:
+                await _tel_sl("POST", f"/Services/{S}/Environments/{E}/Variables/{have[k]}", c, data={"Value": v or "-"})
+            else:
+                await _tel_sl("POST", f"/Services/{S}/Environments/{E}/Variables", c, data={"Key": k, "Value": v or "-"})
+        schritt = "Bauen"
+        b = await _tel_sl("POST", f"/Services/{S}/Builds", c, data={"FunctionVersions": vers, "Dependencies": TEL_FN_DEPS,
+                                                                    "Runtime": TEL_FN_RUNTIME})
+        B = b["sid"]
+        status = b.get("status") or "building"
+        for _ in range(90):
+            if status in ("completed", "failed"):
+                break
+            await asyncio.sleep(float(os.environ.get("JARVIS_TEL_BUILD_POLL", "2")))
+            status = (await _tel_sl("GET", f"/Services/{S}/Builds/{B}/Status", c)).get("status") or status
+        if status != "completed":
+            raise RuntimeError(f"Bauen der Function: {status}")
+        schritt = "Veröffentlichen"
+        await _tel_sl("POST", f"/Services/{S}/Environments/{E}/Deployments", c, data={"BuildSid": B})
+        domain = env.get("domain_name") or (await _tel_sl("GET", f"/Services/{S}/Environments/{E}", c)).get("domain_name")
+        if not domain:
+            raise RuntimeError("Twilio hat keine Adresse für die Function geliefert.")
+        schritt = "Nummer"
+        await _tel_nummer_verbinden(c, f"https://{domain}/tel")
+        _kv_set("tel_bruecke", {"service": S, "env": E, "domain": domain, "build": B, "t": time.time(), "hash": _tel_bruecke_hash(c)})
+        _tel_state["deploy"] = ""
+        _tel_learn()
+        event(f"Telefon-Brücke eingerichtet: {domain}")
+        return {"ok": True, "msg": f"Brücke steht ({domain}). Anrufe an {c['nummer']} landen jetzt bei Jarvis."}
+    except (RuntimeError, KeyError, TypeError) as exc:
+        _tel_state["deploy"] = f"{schritt}: {exc}"[:300]
+        print(f"[Telefon] Brücke ({schritt}): {exc}", flush=True)
+        return {"ok": False, "msg": f"Brücke einrichten ging nicht (Schritt {schritt}): {exc}"}
+    finally:
+        _tel_state["deploy_busy"] = False
+
+
+async def _tel_nummer_verbinden(c: dict, voice_url: str) -> None:
+    """Die Jarvis-Nummer bei Twilio auf die Brücke bzw. Jarvis zeigen lassen (eingehende Anrufe)."""
+    hits = (await _twilio("GET", "/IncomingPhoneNumbers.json", c, params={"PhoneNumber": c["nummer"]})).get("incoming_phone_numbers") or []
+    if not hits:
+        raise RuntimeError(f"Die Nummer {c['nummer']} gehört nicht zu diesem Twilio-Konto.")
+    if (hits[0].get("capabilities") or {}).get("voice") is False:
+        raise RuntimeError(f"Die Nummer {c['nummer']} kann nicht telefonieren (nur SMS). Bei Twilio eine Nummer mit „Voice“ nehmen.")
+    await _twilio("POST", f"/IncomingPhoneNumbers/{hits[0]['sid']}.json", c, data={"VoiceUrl": voice_url, "VoiceMethod": "POST"})
+
+
+# ---------- Status, Test, Einrichten ----------
+def _tel_learn() -> None:
+    c = _tel_conf()
+    if c["an"] and not tel_problem(c):
+        arten = ", ".join(TEL_ARTEN[k] for k in TEL_ARTEN if k in c["arten"]) or "nur auf Zuruf"
+        txt = (f"Jarvis ist per Telefon erreichbar (Anbieter {c['anbieter']}, Jarvis-Nummer {c['nummer'] or 'Attrappe'}). "
+               f"Sven kann ihn anrufen und mit ihm sprechen. Jarvis ruft Sven an bei: {arten}; außerdem auf Zuruf („Ruf mich an“) "
+               "und zu einer Uhrzeit („Ruf mich um 7 an“). Ruhezeit und Wiederholen sind in den Einstellungen.")
+    else:
+        txt = "Jarvis hat eine Telefon-Anbindung (anrufen und angerufen werden), sie ist aber aus oder nicht fertig eingerichtet."
+    if txt == _tel_state.get("learned"):
+        return
+    try:
+        if fact_add(txt, "fakt", "Telefon", "tel:anbindung", "ok", unique_ref=True):
+            _tel_state["learned"] = txt
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Telefon] Gehirn: {exc}", flush=True)
+
+
+def tel_status() -> dict:
+    c = _tel_conf()
+    p = tel_problem(c)
+    b = _kv_get("tel_bruecke", {}) or {}
+    arten = [TEL_ARTEN[k] for k in TEL_ARTEN if k in c["arten"]]
+    ruhe = {"aus": "keine", "server": "wie Server-Ruhezeit", "eigene": f"{c['ruhe_von']} bis {c['ruhe_bis']}"}[c["ruhe"]]
+    st = {"an": c["an"], "anbieter": c["anbieter"], "jarvis_nummer": c["nummer"], "meine_nummern": [_sms_mask(x) for x in c["erlaubt"]],
+          "weg": c["weg"], "stimme": TEL_STIMMEN.get(c["stimme"]), "ruft_an_bei": arten, "wann": c["wann"], "ruhezeit": ruhe,
+          "alarme_in_ruhezeit": c["ruhe_alarm"], "wiederholen": c["wiederholen"], "anrufe_pro_tag": c["limit"],
+          "heute": _tel_zaehlen(), "fehlt": p, "bruecke": b.get("domain") or "", "bruecke_fehler": _tel_state.get("deploy") or "",
+          "geplant": tel_geplant_liste(), "letzte_anrufe": [{k: j.get(k) for k in ("text", "kind", "status", "versuch")} for j in _tel_jobs()[-5:]]}
+    if not c["an"]:
+        st["antwort"] = "Das Telefon ist aus." + (f" Noch offen: {p}" if p else " Eingerichtet, sag „Schalte das Telefon an“.")
+    elif p:
+        st["antwort"] = f"Das Telefon ist an, aber es fehlt noch etwas: {p}"
+    elif c["anbieter"] == "attrappe":
+        st["antwort"] = "Das Telefon läuft als Attrappe (Test ohne echte Nummer). Es klingelt nicht wirklich."
+    else:
+        bei = ", ".join(arten) or "nur auf Zuruf"
+        ein = f"Rufen Sie {c['nummer']} an, um mit mir zu sprechen. " if c["weg"] != "nur_ansage" else "Anrufe bei mir gehen im Modus „nur Ansage“ nicht. "
+        st["antwort"] = f"Das Telefon ist an. {ein}Ich rufe Sie an bei: {bei}. Ruhezeit: {ruhe}."
+        if c["weg"] == "bruecke" and not b.get("domain"):
+            st["antwort"] += " Die Brücke fehlt noch: sag „Richte die Telefon-Brücke ein“."
+    return st
+
+
+async def tel_test() -> dict:
+    c = _tel_conf()
+    p = tel_problem(c)
+    if p:
+        return {"ok": False, "msg": p}
+    teile = []
+    if c["anbieter"] == "twilio":
+        try:
+            await _twilio("GET", ".json", c)
+        except RuntimeError as exc:
+            return {"ok": False, "msg": str(exc)}
+        if c["weg"] == "bruecke":
+            if _tel_bruecke_veraltet(c):
+                r = await tel_bruecke_einrichten()
+                if not r["ok"]:
+                    return r
+                teile.append(r["msg"])
+            else:
+                try:
+                    await _tel_nummer_verbinden(c, _tel_hook(c))
+                except RuntimeError as exc:
+                    return {"ok": False, "msg": str(exc)}
+                teile.append("Brücke steht.")
+        elif c["weg"] == "direkt":
+            try:
+                await _tel_nummer_verbinden(c, _tel_hook(c))
+            except RuntimeError as exc:
+                return {"ok": False, "msg": str(exc)}
+            teile.append(f"Nummer zeigt direkt auf {_tel_hook(c)} (braucht ein echtes Zertifikat).")
+    ok, msg = await tel_anrufen("Dies ist ein Testanruf. Wenn Sie mich hören, funktioniert das Telefon.", "test", "test", force=True)
+    teile.append(msg)
+    _tel_learn()
+    if ok and not c["an"]:
+        teile.append("Das Telefon ist noch aus: „Telefon benutzen“ einschalten oder sag „Schalte das Telefon an“.")
+    return {"ok": ok, "msg": " ".join(teile)}
+
+
+async def tel_simulieren(text: str) -> dict:
+    """Test ohne Nummer: führt einen Anruf von deiner Nummer als Text durch (gleicher Weg wie ein echter Anruf)."""
+    c = _tel_conf()
+    if not c["erlaubt"]:
+        return {"ok": False, "msg": "Trag zuerst deine eigene Nummer ein (Feld „Meine Nummer“)."}
+    if not text.strip():
+        return {"ok": False, "msg": "Was soll ich im simulierten Anruf fragen?"}
+    sid = "CASIM" + _secrets.token_hex(14)
+    base = "https://simulation/tel"
+    rt = lambda x: " ".join(_re.sub(r"<[^>]+>", " ", m) for m in _re.findall(r"<Say[^>]*>(.*?)</Say>", x, _re.S))  # noqa: E731
+    p = {"CallSid": sid, "From": c["erlaubt"][0], "To": c["nummer"] or "+0", "AccountSid": c["sid"], "Direction": "inbound"}
+    gruss = rt(await tel_schritt(dict(p), base, sim=True))
+    x = await tel_schritt({**p, "SpeechResult": text}, base, sim=True)
+    for _ in range(int(TEL_MAX_WAIT / max(TEL_INLINE_WAIT, 0.1)) + 5):
+        if "<Redirect" not in x:
+            break
+        x = await tel_schritt({**p, "s": "warte"}, base, sim=True)
+    antwort = _re.sub(r"\s+", " ", _html_unescape(rt(x))).strip()
+    _tel_calls.pop(sid, None)
+    return {"ok": bool(antwort), "begruessung": _html_unescape(gruss).strip(), "antwort": antwort,
+            "msg": f"Am Telefon würde ich sagen: {antwort}" if antwort else "Keine Antwort."}
+
+
+def _html_unescape(t: str) -> str:
+    return str(t or "").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&amp;", "&")
+
+
+_TEL_KIND_W = [("raum", r"sturz|stürz|fall|hingefallen|wlan-?sensor|anwesenheit"), ("alarm", r"alarm\w*|warnung\w*|notfall"),
+               ("cyber", r"cyber|einbruch|lockdown|hack\w*"), ("kamera", r"kamera\w*|bewegung"),
+               ("erinnerung", r"erinnerung\w*|timer|wecker|termin\w*"), ("mail", r"mails?|e-?mails?"),
+               ("system", r"system\w*|website\w*|server|ausfall|ausfällen"), ("claude", r"claude|kosten"), ("github", r"github|pull"),
+               ("einkauf", r"einkauf\w*|amazon"), ("antwort", r"antworten?"), ("sonstiges", r"sonstig\w*|allem|alles")]
+
+
+def _tel_kinds_aus(text: str) -> list[str]:
+    t = text.lower()
+    return [k for k, rx in _TEL_KIND_W if _re.search(rf"\b(?:{rx})\b", t)]
+
+
+def tel_setup(a: dict) -> dict:
+    """Einstellungen setzen (per Sprache/Werkzeug). Nur, was angegeben ist."""
+    s = _secrets_load()
+    g = []
+    if a.get("anbieter"):
+        v = "twilio" if "twilio" in str(a["anbieter"]).lower() else "attrappe"
+        s["tel_anbieter"] = v
+        g.append(f"Anbieter {v}")
+    if a.get("jarvis_nummer"):
+        n = _sms_norm(a["jarvis_nummer"])
+        if not n:
+            return {"fehler": "Die Jarvis-Nummer verstehe ich nicht (Beispiel +4930123456)."}
+        s["tel_nummer"] = n
+        g.append(f"Jarvis-Nummer {n}")
+    if a.get("meine_nummer"):
+        nums = [x for x in (_sms_norm(p) for p in _re.split(r"[,;]+", str(a["meine_nummer"]))) if x]
+        if not nums:
+            return {"fehler": "Deine Nummer verstehe ich nicht (Beispiel 0170 1234567)."}
+        s["sms_erlaubt"] = ", ".join(nums)
+        g.append("deine Nummer " + ", ".join(nums))
+    if a.get("weg"):
+        w = str(a["weg"]).lower()
+        s["tel_weg"] = "direkt" if "direkt" in w else "nur_ansage" if "ansage" in w else "bruecke"
+        g.append(f"Weg {s['tel_weg']}")
+    if a.get("url"):
+        u = str(a["url"]).strip().rstrip("/")
+        if not _re.match(r"https://[^\s/]+", u):
+            return {"fehler": "Die Adresse muss mit https:// beginnen."}
+        s["tel_url"] = u
+        g.append(f"Adresse {u}")
+    if a.get("stimme"):
+        w = str(a["stimme"]).lower()
+        v = next((k for k, n in TEL_STIMMEN.items() if w in k.lower() or w in n.lower()), "jarvis" if "eigen" in w or "piper" in w else "")
+        if not v:
+            return {"fehler": "Stimmen: " + ", ".join(TEL_STIMMEN.values())}
+        s["tel_stimme"] = v
+        g.append(f"Stimme {TEL_STIMMEN[v]}")
+    for k in [x for x in _re.split(r"[,;\s]+", str(a.get("arten_an") or "")) if x]:
+        for kk in ([k] if k in TEL_ARTEN else _tel_kinds_aus(k)):
+            s[f"tel_k_{kk}"] = True
+            g.append(f"Anruf bei {TEL_ARTEN[kk]}")
+    for k in [x for x in _re.split(r"[,;\s]+", str(a.get("arten_aus") or "")) if x]:
+        for kk in ([k] if k in TEL_ARTEN else _tel_kinds_aus(k)):
+            s[f"tel_k_{kk}"] = False
+            g.append(f"kein Anruf bei {TEL_ARTEN[kk]}")
+    if a.get("ruhezeit"):
+        r = str(a["ruhezeit"]).strip().lower()
+        m = _re.search(r"(\d{1,2}(?:[:.]\d{2})?)\s*(?:uhr)?\s*(?:-|bis)\s*(\d{1,2}(?:[:.]\d{2})?)", r)
+        if m:
+            fmt = lambda x: f"{int(x.replace('.', ':').split(':')[0]):02d}:{(x.replace('.', ':').split(':') + ['00'])[1]}"  # noqa: E731
+            s.update(tel_ruhe="eigene", tel_ruhe_von=fmt(m.group(1)), tel_ruhe_bis=fmt(m.group(2)))
+            g.append(f"Ruhezeit {s['tel_ruhe_von']} bis {s['tel_ruhe_bis']}")
+        elif r in ("aus", "keine", "nein", "0"):
+            s["tel_ruhe"] = "aus"
+            g.append("keine Ruhezeit")
+        else:
+            s["tel_ruhe"] = "server"
+            g.append("Ruhezeit wie Server")
+    if a.get("alarme_in_ruhezeit") not in (None, ""):
+        on = str(a["alarme_in_ruhezeit"]).strip().lower() not in ("0", "aus", "nein", "false", "off")
+        s["tel_ruhe_alarm"] = on
+        g.append("Alarme auch in der Ruhezeit" if on else "in der Ruhezeit gar nicht anrufen")
+    if a.get("wann"):
+        s["tel_wann"] = "ohne_app" if "app" in str(a["wann"]).lower() else "sofort"
+        g.append("nur anrufen, wenn die App offline ist" if s["tel_wann"] == "ohne_app" else "sofort anrufen")
+    for k, f, lo, hi in (("wiederholen", "tel_wiederholen", 0, 5), ("limit", "tel_limit", 1, 100), ("abstand", "tel_abstand", 0, 240)):
+        if a.get(k) not in (None, ""):
+            try:
+                s[f] = max(lo, min(hi, int(float(a[k]))))
+            except (TypeError, ValueError):
+                return {"fehler": f"{k}: bitte eine Zahl."}
+            g.append(f"{k} {s[f]}")
+    if a.get("an") not in (None, ""):
+        on = str(a["an"]).strip().lower() not in ("0", "aus", "nein", "false", "off")
+        s["tel_use"] = on
+        g.append("eingeschaltet" if on else "ausgeschaltet")
+    if not g:
+        return {"fehler": "Nichts angegeben. Möglich: anbieter, jarvis_nummer, meine_nummer, weg, url, stimme, arten_an, arten_aus, "
+                          "ruhezeit, alarme_in_ruhezeit, wann, wiederholen, limit, abstand, an."}
+    _secrets_save(s)
+    _tel_learn()
+    p = tel_problem()
+    return {"ok": True, "meldung": "Gespeichert: " + ", ".join(g) + "." + (f" Noch offen: {p}" if p else ""), "status": tel_status()["antwort"]}
+
+
+@app.get("/j/tel")
+async def tel_get(request: Request):
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    if host and not host.startswith(("127.", "localhost", "jarvis.intern")):
+        _kv_set("tel_base_seen", _av_base(request))
+    c = _tel_conf()
+    return JSONResponse({**tel_status(), "adresse": _tel_base(c), "hook": _tel_hook(c), "fp": _tel_cert_fp()[:16],
+                         "log": (_kv_get("tel_log", []) or [])[-40:], "stimmen": TEL_STIMMEN, "arten": TEL_ARTEN})
+
+
+@app.post("/j/tel")
+async def tel_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    w = str(d.get("aktion") or "")
+    if w == "test":
+        return JSONResponse(await tel_test())
+    if w == "simulieren":
+        return JSONResponse(await tel_simulieren(str(d.get("text") or "")))
+    if w == "anrufen":
+        ok, msg = await tel_anrufen(str(d.get("text") or ""), "sonstiges", "manuell")
+        return JSONResponse({"ok": ok, "msg": msg})
+    if w == "planen":
+        r = tel_planen(str(d.get("text") or ""), str(d.get("um") or ""), d.get("in_min") or None)
+        return JSONResponse({"ok": bool(r.get("ok")), "msg": r.get("meldung") or r.get("fehler")})
+    if w == "geplant_loeschen":
+        return JSONResponse({"ok": True, "msg": tel_geplant_loeschen(str(d.get("id") or ""))["meldung"]})
+    if w == "bruecke":
+        return JSONResponse(await tel_bruecke_einrichten())
+    return JSONResponse({"detail": "aktion: test|simulieren|anrufen|planen|geplant_loeschen|bruecke"}, status_code=400)
+
+
+# --- Werkzeuge ---
+@_tool("tel_status", "Telefon (mit Jarvis telefonieren, Jarvis ruft an): an/aus, Nummern, wofür Jarvis anruft, Ruhezeit, geplante "
+       "und letzte Anrufe, was noch fehlt", {}, "lesen", group=_TELG)
+async def _t_tel_status(a, ctx):
+    return tel_status()
+
+
+@_tool("tel_einrichten", "Telefon einrichten oder an-/ausschalten. Nur angeben, was sich ändert. anbieter: twilio|attrappe (gleicher Twilio-"
+       "Zugang wie SMS). jarvis_nummer: nur wenn anders als die SMS-Nummer. meine_nummer: eigene Handynummer(n). weg: bruecke (Standard)|"
+       "direkt|nur_ansage. url: Jarvis-Adresse von außen. stimme: daniel|vicki|hans|marlene|jarvis. an: an|aus.",
+       {"anbieter": ("text", False, ""), "jarvis_nummer": ("text", False, ""), "meine_nummer": ("text", False, ""), "weg": ("text", False, ""),
+        "url": ("text", False, ""), "stimme": ("text", False, ""), "an": ("text", False, "an|aus")}, "normal", group=_TELG)
+async def _t_tel_einrichten(a, ctx):
+    return tel_setup(a)
+
+
+@_tool("tel_regeln", "Wann Jarvis anruft: arten_an/arten_aus (alarm, raum=Sturz, cyber, kamera, erinnerung, mail, system, claude, github, "
+       "einkauf, antwort, sonstiges), ruhezeit (aus | server | z. B. 22:00-07:00), alarme_in_ruhezeit (an|aus), wann (sofort|ohne_app), "
+       "wiederholen (0-5 Versuche, wenn nicht abgenommen), limit (Anrufe pro Tag), abstand (Minuten zwischen Anrufen).",
+       {"arten_an": ("text", False, ""), "arten_aus": ("text", False, ""), "ruhezeit": ("text", False, ""),
+        "alarme_in_ruhezeit": ("text", False, ""), "wann": ("text", False, ""), "wiederholen": ("ganz", False, ""),
+        "limit": ("ganz", False, ""), "abstand": ("ganz", False, "")}, "normal", group=_TELG)
+async def _t_tel_regeln(a, ctx):
+    return tel_setup(a)
+
+
+@_tool("tel_anrufen", "Jarvis ruft die eigene Handynummer an, sofort oder geplant (um: Uhrzeit wie 7:30 oder „morgen 7“, in_min: in "
+       "Minuten). text: was Jarvis sagen soll. Für „Ruf mich an“, „Weck mich um 7 per Anruf“, „Ruf mich in 20 Minuten an und erinnere "
+       "mich an …“.", {"text": ("text", False, ""), "um": ("text", False, ""), "in_min": ("zahl", False, "")}, "normal", group=_TELG)
+async def _t_tel_anrufen(a, ctx):
+    if a.get("um") or a.get("in_min"):
+        return tel_planen(str(a.get("text") or ""), str(a.get("um") or ""), a.get("in_min"))
+    ok, msg = await tel_anrufen(str(a.get("text") or ""), "sonstiges", "manuell")
+    return {"ok": True, "meldung": msg} if ok else {"fehler": msg}
+
+
+@_tool("tel_geplant", "Geplante Anrufe anzeigen oder löschen (aktion: liste|loeschen, id leer = alle löschen)",
+       {"aktion": ("text", False, "liste|loeschen"), "id": ("text", False, "")}, "normal", group=_TELG)
+async def _t_tel_geplant(a, ctx):
+    if "lösch" in str(a.get("aktion") or "").lower() or "loesch" in str(a.get("aktion") or "").lower():
+        g = _kv_get("tel_geplant", []) or []
+        if not a.get("id"):
+            _kv_set("tel_geplant", [])
+            return {"ok": True, "meldung": f"{len(g)} geplante Anrufe gelöscht." if g else "Kein geplanter Anruf."}
+        return tel_geplant_loeschen(str(a["id"]))
+    lst = tel_geplant_liste()
+    return {"ok": True, "geplant": lst, "meldung": ("Geplant: " + "; ".join(f"{x['um']} {x['text'] or ''}".strip() for x in lst))
+            if lst else "Kein geplanter Anruf."}
+
+
+@_tool("tel_test", "Telefon testen: Twilio-Zugang prüfen, Brücke einrichten und einen Testanruf an die eigene Nummer machen", {},
+       "normal", group=_TELG)
+async def _t_tel_test(a, ctx):
+    r = await tel_test()
+    return {"ok": True, "meldung": r["msg"]} if r["ok"] else {"fehler": r["msg"]}
+
+
+@_tool("tel_simulieren", "So tun, als riefe man Jarvis an und sagte den Text (Test ohne Nummer). Zeigt, was Jarvis am Telefon sagen würde.",
+       {"text": ("text", True, "was man am Telefon sagt")}, "lesen", group=_TELG)
+async def _t_tel_sim(a, ctx):
+    r = await tel_simulieren(str(a.get("text") or ""))
+    return {"ok": True, "meldung": r["msg"]} if r["ok"] else {"fehler": r["msg"]}
+
+
+@_tool("tel_bruecke", "Telefon-Brücke (Twilio Function) einrichten oder erneuern, damit Anrufe bei Jarvis ankommen. Macht Jarvis selbst.",
+       {}, "normal", group=_TELG)
+async def _t_tel_bruecke(a, ctx):
+    r = await tel_bruecke_einrichten()
+    return {"ok": True, "meldung": r["msg"]} if r["ok"] else {"fehler": r["msg"]}
+
+
+# --- Per Sprache ohne Fenster ---
+_TEL_W = r"(?:telefon\w*|anruf\w*|telefonier\w*)"
+_TEL_SIM = _re.compile(r"\bsimulier\w*\s+(?:einen\s+)?anruf\b[\s:,]*(.+)$", _re.I)
+_TEL_REGEL = _re.compile(r"\bruf\w*\s+mich\s+(nicht\s+mehr\s+|nie\s+|nicht\s+|auch\s+)?(?:bei|wenn|für)\s+(.+?)\s+an\b", _re.I)
+_TEL_CALL = _re.compile(r"\bruf\w*\s+mich\b(?P<mitte>.*?)\ban\b(?P<rest>.*)$|\bweck\w*\s+mich\b(?P<mitte2>.*?)\b(?:per|mit)\s+(?:einem\s+)?anruf\b(?P<rest2>.*)$"
+                        r"|\b(?:kannst|könntest|würdest)\s+du\s+mich\s+(?P<mitte3>.*?)\banrufen\b(?P<rest3>.*)$", _re.I)
+_TEL_FUELL = {"", "bitte", "mal", "jetzt", "sofort", "gleich", "kurz", "einmal", "doch", "nochmal", "direkt", "jarvis"}
+_TEL_ONOFF = _re.compile(rf"\b(?:schalte?|mach\w*|stell\w*)\b.*\b(?:das\s+)?telefon(?:-?anbindung)?\b.*\b(an|ein|aus|ab)\b"
+                         rf"|\btelefon(?:-?anbindung)?\s+(an|ein|aus)(?:schalten)?\b", _re.I)
+_TEL_TEST = _re.compile(r"\btest-?\s*anruf\b|\bteste\w*\b.*\b(?:telefon|anruf)\w*\b", _re.I)
+_TEL_BR = _re.compile(r"\b(?:richte|einricht\w*|erneuer\w*|aktualisier\w*)\b.*\btelefon-?\s*brücke\b|\btelefon-?\s*brücke\b.*\b(?:ein|neu)\b", _re.I)
+_TEL_STATUS = _re.compile(rf"\b(?:ist|sind)\b.*\btelefon\w*\b.*\b(?:eingerichtet|an|aktiv|bereit)\b|\btelefon-?\s*status\b"
+                          rf"|\bwann\s+(?:rufst|würdest)\s+du\s+mich\s+an\b|\bwofür\s+rufst\s+du\s+mich\s+an\b|\bgeplant\w*\s+anrufe?\b", _re.I)
+_TEL_HOW = _re.compile(r"\bwie\b.*\b(?:kann|könnte)\s+ich\b.*\b(?:dich|jarvis)\b.*\b(?:anrufen|telefonieren)\b|\bmit\s+(?:dir|jarvis)\s+telefonieren\b"
+                       r"|\bwie\b.*\btelefon\b.*\beinricht\w*\b|\btelefon\b.*\beinrichten\b|\bwelche\s+nummer\b.*\b(?:dich|jarvis)\b", _re.I)
+_TEL_RUHE = _re.compile(r"\b(?:nachts|in\s+der\s+ruhezeit)\s+(nicht|auch|nie)\b.*\banruf\w*|\b(?:nicht|auch)\s+nachts\s+anruf\w*|"
+                        r"\bruf\w*\s+mich\s+(nachts|in\s+der\s+ruhezeit)\s+(nicht|auch|nie)\b", _re.I)
+
+
+_TEL_DU = {"ich": "Sie", "mich": "Sie", "mir": "Ihnen", "mein": "Ihr", "meine": "Ihre", "meinen": "Ihren", "meinem": "Ihrem",
+           "meiner": "Ihrer", "muss": "müssen", "soll": "sollen", "habe": "haben", "bin": "sind", "kann": "können", "will": "wollen",
+           "darf": "dürfen", "möchte": "möchten", "brauche": "brauchen"}
+
+
+def _tel_auftrag(rest: str) -> str:
+    """„… und sag mir, dass ich zum Arzt muss“ -> „Denken Sie daran, dass Sie zum Arzt müssen.“ (was Jarvis im Anruf sagt)."""
+    v = _re.search(r"\b(sag\w*|erinner\w*)\s+(?:mir|mich)?[\s,]*(.+)$", rest or "", _re.I)
+    if not v:
+        return ""
+    t = v.group(2).strip().rstrip(".!?")
+    t = " ".join(_TEL_DU.get(w.lower(), w) for w in t.split())
+    m = _re.match(r"(?:daran,?\s+)?dass\s+(.+)$", t, _re.I)
+    if m:
+        return f"Denken Sie daran, dass {m.group(1)}."
+    m = _re.match(r"an\s+(.+)$", t, _re.I)
+    if v.group(1).lower().startswith("erinner") and m:
+        return f"Ich soll Sie erinnern an {m.group(1)}."
+    return (t[:1].upper() + t[1:] + ".") if t else ""
+
+
+async def tel_nl(text: str, dev: str):
+    t = text.strip()
+    m = _TEL_SIM.search(t)
+    if m:
+        return {"tool": ("tel_simulieren", {"text": m.group(1).strip()})}
+    if _TEL_BR.search(t):
+        return {"tool": ("tel_bruecke", {})}
+    m = _TEL_RUHE.search(t)
+    if m:
+        neg = any(w and w.lower() in ("nicht", "nie") for w in m.groups())
+        return {"tool": ("tel_regeln", {"alarme_in_ruhezeit": "an", "ruhezeit": "server"} if neg else {"ruhezeit": "aus"})}
+    m = _TEL_REGEL.search(t)
+    if m and _tel_kinds_aus(m.group(2)):
+        arten = ",".join(_tel_kinds_aus(m.group(2)))
+        aus = bool(m.group(1)) and m.group(1).strip().lower().startswith(("nicht", "nie"))
+        return {"tool": ("tel_regeln", {"arten_aus" if aus else "arten_an": arten})}
+    if _TEL_TEST.search(t):
+        return {"tool": ("tel_test", {})}
+    m = _TEL_CALL.search(t)
+    if m:
+        mitte = (m.group("mitte") or m.group("mitte2") or m.group("mitte3") or "").strip().lower()
+        rest = (m.group("rest") or m.group("rest2") or m.group("rest3") or "").strip()
+        if _re.search(r"\b(?:wenn|falls|sobald)\b", rest, _re.I) and _tel_kinds_aus(rest):
+            return {"tool": ("tel_regeln", {"arten_an": ",".join(_tel_kinds_aus(rest))})}
+        txt = _tel_auftrag(rest)
+        um = _re.search(r"\b(?:um|ab)\s+(\d{1,2}(?:[:.]\d{2})?)\s*(?:uhr)?", mitte)
+        inm = _re.search(r"\bin\s+(\d+|einer|einem|zwei|drei|fünf|zehn|zwanzig|dreißig)\s+(minute|minuten|stunde|stunden)\b", mitte)
+        if inm:
+            zahl = {"einer": 1, "einem": 1, "zwei": 2, "drei": 3, "fünf": 5, "zehn": 10, "zwanzig": 20, "dreißig": 30}.get(inm.group(1))
+            n = zahl if zahl is not None else int(inm.group(1))
+            return {"tool": ("tel_anrufen", {"text": txt, "in_min": n * (60 if inm.group(2).startswith("stunde") else 1)})}
+        if um:
+            return {"tool": ("tel_anrufen", {"text": txt, "um": ("morgen " if "morgen" in mitte else "") + um.group(1)})}
+        if set(_re.findall(r"[\wäöüß]+", mitte)) <= _TEL_FUELL:
+            return {"tool": ("tel_anrufen", {"text": txt})}
+    m = _TEL_ONOFF.search(t)
+    if m:
+        w = (m.group(1) or m.group(2) or "").lower()
+        return {"tool": ("tel_einrichten", {"an": "aus" if w in ("aus", "ab") else "an"})}
+    if _TEL_HOW.search(t):
+        c = _tel_conf()
+        if c["an"] and not tel_problem(c) and c["anbieter"] == "twilio" and c["weg"] != "nur_ansage":
+            return f"Rufen Sie einfach {c['nummer']} an, {USER_TITLE}. Ich gehe nur bei Ihrer Nummer ran."
+        return ("So geht es: 1. Bei Twilio eine Nummer mit Sprache (Voice) kaufen, Account SID und Auth Token wie bei SMS eintragen. "
+                "2. Einstellungen → Verbindungen → Telefon: Anbieter Twilio, „Testen“ (Jarvis richtet die Brücke selbst ein und ruft Sie an). "
+                "3. „Telefon benutzen“ an. Ohne Nummer: „Simuliere einen Anruf: …“.")
+    if _TEL_STATUS.search(t):
+        return tel_status()["antwort"]
+    return None
+
+
+_tel_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Telefon per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _tel_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 400 and _re.search(r"telefon|anruf|ruf\w*\s+mich|mich\s+\w*\s*anrufen", t, _re.I):
+        try:
+            r = await tel_nl(t, dev)
+            if r:
+                if isinstance(r, dict) and r.get("tool"):
+                    name, args = r["tool"]
+                    return await _tool_say(dev, name, args, "{meldung}")
+                return {"handled": True, "say": r, "display": r}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Telefon] Sprache: {exc}", flush=True)
+    return await _tel_prev_phase2(text, dev)
+
+
+# =====================================================================
 # Daten-Labor: Jarvis sammelt Daten (Datei, Link, Text, Home Assistant, Jarvis selbst, Sammler im Hintergrund),
 # analysiert sie mit dem PyData-Stack (Pandas, NumPy, SciPy, NetworkX), zeigt Diagramme wie in Tableau
 # (Spalten auf X/Y/Farbe ziehen) und Netzwerke wie in Gephi (Grad, PageRank, Gruppen, Kräfte-Layout).
@@ -63026,6 +64346,8 @@ TOOL_BEREICHE = [
      "Spotify steuern: abspielen, Geräte, was läuft, Pause/Weiter/Lautstärke"),
     ("sms", "SMS", ("sms_",), ("sms", "satellit", "twilio"),
      "Jarvis per (Satelliten-)SMS: senden, einrichten, Status, Test"),
+    ("telefon", "Telefon", ("tel_",), ("telefon", "anruf", "anrufen", "ruf mich", "rufe mich", "telefonier", "weck mich", "klingel"),
+     "Mit Jarvis telefonieren, Jarvis ruft an (sofort, zu einer Uhrzeit, bei Meldungen), Regeln, Ruhezeit, Test, Brücke"),
     ("claude", "Claude (Aufträge & Kosten)", ("claude_",), ("claude", "kosten", "auftrag", "auftraege", "aufträge", "api-kosten"),
      "Claude-API-Kosten, Claude-Aufträge starten/beantworten/stoppen/freigeben"),
     ("regalblick", "Regalblick", ("regalblick_",), ("regal", "regalblick", "wo liegt", "wo ist mein", "wo sind meine", "gefunden"),

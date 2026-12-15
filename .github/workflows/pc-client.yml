@@ -74,6 +74,8 @@ jobs:
           python tests/daten_test.py
       - name: SMS-Anbindung (Satelliten-SMS, Twilio-Attrappe)
         run: python tests/sms_test.py
+      - name: Telefon (mit Jarvis telefonieren, Jarvis ruft an, Twilio-Brücke)
+        run: python tests/telefon_test.py
       - name: Regalblick (Produktsuche, Einkaufsliste, Attrappe)
         run: python tests/regalblick_test.py
       - name: Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)
