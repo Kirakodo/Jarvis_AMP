@@ -68430,6 +68430,1165 @@ async def _cy3_start() -> None:
     asyncio.create_task(loop())
 
 
+
+# =====================================================================
+# Live-Übersetzer: jede Quelle rein, jede Quelle raus, alle Sprachen (Sven, 15.12.).
+# Eingänge: Mikrofon eines Jarvis-Geräts (PC, Handy, Tablet …), PC-/Tab-Ton (was am PC läuft: Video, Anruf, Spiel),
+#           Link/Stream (YouTube, Twitch, Radio, m3u8, rtsp …, der Server holt den Ton), Kamera mit Ton, Datei (Ton, Video,
+#           Bild mit Text), getippter Text.
+# Ausgänge: Lautsprecher und/oder Untertitel auf jedem Jarvis-Gerät, Home-Assistant-Lautsprecher (tts.speak), Push an App + Uhr,
+#           Mitschrift als Text/SRT.
+# Modus „einweg“ (von X oder automatisch -> nach Y) oder „gespraech“ (Dolmetscher zwischen zwei Sprachen, Jarvis erkennt, wer
+# welche Sprache spricht, und übersetzt jeweils in die andere).
+# Technik: Erkennen passiert dort, wo der Ton ist (Gerät: /ue/stt am eigenen HUD, am PC also lokal; Link/Kamera: am Server).
+# Nur der Text geht an /j/ue/<id>/ein. Der Server übersetzt (KI-Reihenfolge, optional nur lokal), legt die Zeile ab und
+# verteilt sie: Geräte holen ihre Zeilen über /j/ue/feed (sprechen in der Zielsprache: Piper-Stimme je Sprache, sonst
+# Browser-Stimme), HA und Push schickt der Server selbst. Sitzungen überstehen Neustarts (Link/Kamera laufen weiter).
+# =====================================================================
+UE_DIR = DATA_DIR / "uebersetzer"
+UE_KEY = "ue_sitzungen"
+UE_MAX_SESS = 40           # so viele Sitzungen bleiben in der Liste (ältere: Mitschrift bleibt als Datei)
+UE_MAX_LINES = 300         # so viele Zeilen je Sitzung im Speicher
+# Whisper erkennt diese Sprachen (Code -> deutscher Name). Übersetzen kann die KI in alle, auch in die Zusatz-Sprachen unten.
+UE_LANGS = {
+    "de": "Deutsch", "en": "Englisch", "es": "Spanisch", "fr": "Französisch", "it": "Italienisch", "pt": "Portugiesisch",
+    "nl": "Niederländisch", "pl": "Polnisch", "tr": "Türkisch", "ru": "Russisch", "uk": "Ukrainisch", "ar": "Arabisch",
+    "zh": "Chinesisch", "ja": "Japanisch", "ko": "Koreanisch", "hi": "Hindi", "el": "Griechisch", "cs": "Tschechisch",
+    "sk": "Slowakisch", "hu": "Ungarisch", "ro": "Rumänisch", "bg": "Bulgarisch", "hr": "Kroatisch", "sr": "Serbisch",
+    "bs": "Bosnisch", "sl": "Slowenisch", "mk": "Mazedonisch", "sq": "Albanisch", "da": "Dänisch", "sv": "Schwedisch",
+    "no": "Norwegisch", "nn": "Nynorsk", "fi": "Finnisch", "is": "Isländisch", "et": "Estnisch", "lv": "Lettisch",
+    "lt": "Litauisch", "fa": "Persisch", "he": "Hebräisch", "ur": "Urdu", "bn": "Bengalisch", "pa": "Panjabi",
+    "gu": "Gujarati", "mr": "Marathi", "ta": "Tamil", "te": "Telugu", "kn": "Kannada", "ml": "Malayalam", "si": "Singhalesisch",
+    "ne": "Nepalesisch", "th": "Thailändisch", "vi": "Vietnamesisch", "id": "Indonesisch", "ms": "Malaiisch", "tl": "Tagalog",
+    "jw": "Javanisch", "su": "Sundanesisch", "km": "Khmer", "lo": "Laotisch", "my": "Birmanisch", "mn": "Mongolisch",
+    "ka": "Georgisch", "hy": "Armenisch", "az": "Aserbaidschanisch", "kk": "Kasachisch", "uz": "Usbekisch", "tk": "Turkmenisch",
+    "tg": "Tadschikisch", "tt": "Tatarisch", "ba": "Baschkirisch", "be": "Belarussisch", "ps": "Paschtu", "sd": "Sindhi",
+    "as": "Assamesisch", "bo": "Tibetisch", "sw": "Swahili", "am": "Amharisch", "so": "Somali", "ha": "Hausa", "yo": "Yoruba",
+    "sn": "Shona", "ln": "Lingala", "mg": "Malagasy", "af": "Afrikaans", "cy": "Walisisch", "br": "Bretonisch", "eu": "Baskisch",
+    "ca": "Katalanisch", "gl": "Galicisch", "oc": "Okzitanisch", "lb": "Luxemburgisch", "fo": "Färöisch", "mt": "Maltesisch",
+    "la": "Latein", "sa": "Sanskrit", "yi": "Jiddisch", "ht": "Haitianisch", "haw": "Hawaiisch", "mi": "Maori", "yue": "Kantonesisch",
+}
+UE_LANGS_ZIEL = {  # nur als Ziel (Whisper erkennt sie nicht, die KI übersetzt trotzdem)
+    "eo": "Esperanto", "ga": "Irisch", "gd": "Schottisch-Gälisch", "ku": "Kurdisch", "ky": "Kirgisisch", "zu": "Zulu",
+    "xh": "Xhosa", "ig": "Igbo", "rw": "Kinyarwanda", "ti": "Tigrinya", "om": "Oromo", "fy": "Friesisch", "co": "Korsisch",
+    "sm": "Samoanisch", "to": "Tongaisch", "ceb": "Cebuano", "hmn": "Hmong", "ny": "Chichewa", "st": "Sesotho", "ug": "Uigurisch",
+}
+UE_ALL = {**UE_LANGS, **UE_LANGS_ZIEL}
+# Eine Piper-Stimme je Sprache (rhasspy/piper-voices). Fehlt eine, lädt Jarvis sie beim ersten Gebrauch; bis dahin spricht
+# die Stimme des Geräts (Browser/Android), die es für fast jede Sprache gibt.
+UE_PIPER = {
+    "ar": "ar_JO-kareem-medium", "ca": "ca_ES-upc_ona-medium", "cs": "cs_CZ-jirka-medium", "cy": "cy_GB-gwryw_gogleddol-medium",
+    "da": "da_DK-talesyntese-medium", "de": "de_DE-thorsten-high", "el": "el_GR-rapunzelina-low", "en": "en_US-lessac-medium",
+    "es": "es_ES-davefx-medium", "fa": "fa_IR-amir-medium", "fi": "fi_FI-harri-medium", "fr": "fr_FR-siwis-medium",
+    "hi": "hi_IN-pratham-medium", "hu": "hu_HU-anna-medium", "is": "is_IS-bui-medium", "it": "it_IT-paola-medium",
+    "ka": "ka_GE-natia-medium", "kk": "kk_KZ-issai-high", "lb": "lb_LU-marylux-medium", "lv": "lv_LV-aivars-medium",
+    "ml": "ml_IN-meera-medium", "ne": "ne_NP-google-medium", "nl": "nl_NL-mls-medium", "no": "no_NO-talesyntese-medium",
+    "pl": "pl_PL-gosia-medium", "pt": "pt_BR-faber-medium", "ro": "ro_RO-mihai-medium", "ru": "ru_RU-irina-medium",
+    "sk": "sk_SK-lili-medium", "sl": "sl_SI-artur-medium", "sr": "sr_RS-serbski_institut-medium", "sv": "sv_SE-nst-medium",
+    "sw": "sw_CD-lanfrica-medium", "tr": "tr_TR-dfki-medium", "uk": "uk_UA-ukrainian_tts-medium", "vi": "vi_VN-vais1000-medium",
+    "zh": "zh_CN-huayan-medium",
+}
+UE_EIN_ARTEN = {"mikro": "Mikrofon", "ton": "PC-/Tab-Ton", "link": "Link/Stream", "kamera": "Kamera", "text": "Text", "datei": "Datei"}
+UE_AUS_ARTEN = {"geraet": "Gerät", "ha": "HA-Lautsprecher", "push": "Push (App + Uhr)"}
+_ue_lock = threading.RLock()
+_ue_lines: dict[str, list[dict]] = {}     # Sitzung -> letzte Zeilen
+_ue_tasks: dict[str, list] = {}           # Sitzung -> laufende Server-Eingänge (Link/Kamera)
+_ue_alocks: dict[str, asyncio.Lock] = {}  # Sitzung -> Reihenfolge der Übersetzungen
+_ue_state: dict[str, dict] = {}           # Sitzung -> {"ein": {idx: "läuft"|"Fehler: …"}}
+
+
+def ue_lang_name(code: str) -> str:
+    return UE_ALL.get(code or "", code or "?")
+
+
+def ue_code(v) -> str:
+    """„Englisch“, „englische“, „en“, „en-US“ -> en. Unbekannt -> ''."""
+    s = _norm_de(str(v or "")).strip()
+    if not s:
+        return ""
+    if s in ("auto", "automatisch", "egal", "erkennen"):
+        return "auto"
+    c = s.replace("_", "-").split("-")[0]
+    if c in UE_ALL:
+        return c
+    for code, name in UE_ALL.items():
+        n = _norm_de(name)
+        if s == n or (len(s) >= 4 and (s.rstrip("enrs") == n.rstrip("enrs") or s.startswith(n))):
+            return code
+    for code, name in _UE_EXTRA_NAMES.items():
+        if s.startswith(_norm_de(name)):
+            return code
+    return ""
+
+
+_UE_EXTRA_NAMES = {"en": "amerikanisch", "pt": "brasilianisch", "zh": "mandarin", "fa": "farsi", "nl": "holländisch", "he": "ivrit",
+                   "ar": "arabisch"}
+
+
+def _ue_sessions() -> list[dict]:
+    v = _kv_get(UE_KEY, [])
+    return v if isinstance(v, list) else []
+
+
+def _ue_save(sessions: list[dict]) -> None:
+    _kv_set(UE_KEY, sessions[-UE_MAX_SESS:])
+
+
+def _ue_get(sid: str) -> dict | None:
+    return next((s for s in _ue_sessions() if s.get("id") == sid), None)
+
+
+def _ue_put(sess: dict) -> None:
+    with _ue_lock:
+        all_ = _ue_sessions()
+        all_ = [sess if s.get("id") == sess["id"] else s for s in all_] if any(s.get("id") == sess["id"] for s in all_) else [*all_, sess]
+        _ue_save(all_)
+
+
+def _ue_dev_name(dev: str) -> str:
+    names = _kv_get("device_names", {}) or {}
+    live, known = _devices.get(dev) or {}, (_kv_get("devices_known", {}) or {}).get(dev) or {}
+    return (_clean_dev_name(names.get(dev)) or _clean_dev_name(live.get("name")) or _clean_dev_name(known.get("name"))
+            or _dev_fallback_name(dev))
+
+
+def _ue_clean_ein(e: dict, dev: str) -> dict | None:
+    art = str(e.get("art") or "")
+    if art not in UE_EIN_ARTEN:
+        return None
+    out = {"art": art}
+    if art in ("mikro", "ton"):
+        out["geraet"] = str(e.get("geraet") or dev)[:64]
+    elif art == "link":
+        url = str(e.get("url") or "").strip()[:800]
+        if not _re.match(r"^(https?|rtsps?|rtmps?|srt)://", url, _re.I):
+            raise RuntimeError("Der Link muss mit http(s)://, rtsp://, rtmp:// oder srt:// beginnen.")
+        out["url"] = url
+        out["echtzeit"] = e.get("echtzeit") is not False
+    elif art == "kamera":
+        out["id"] = str(e.get("id") or "")[:40]
+    return out
+
+
+def _ue_clean_aus(a: dict, dev: str) -> dict | None:
+    art = str(a.get("art") or "")
+    if art not in UE_AUS_ARTEN:
+        return None
+    out = {"art": art}
+    sp = ue_code(a.get("sprache"))
+    if sp and sp != "auto":
+        out["sprache"] = sp
+    if art == "geraet":
+        out["geraet"] = str(a.get("geraet") or dev)[:64]
+        out["sprechen"] = a.get("sprechen") is not False
+        out["text"] = a.get("text") is not False
+        out["original"] = bool(a.get("original"))   # zusätzlich den Originalton-Text zeigen
+    elif art == "ha":
+        eid = str(a.get("entity") or "").strip()
+        if not eid.startswith("media_player."):
+            raise RuntimeError("Für Home Assistant bitte einen Lautsprecher (media_player) wählen.")
+        out["entity"] = eid[:120]
+    return out
+
+
+def _ue_view(s: dict, dev: str = "") -> dict:
+    v = {k: s.get(k) for k in ("id", "name", "aktiv", "start", "ende", "modus", "von", "nach", "sprachen", "lokal", "ein", "aus", "seq")}
+    v["von_name"] = "automatisch" if s.get("von") in ("", "auto", None) else ue_lang_name(s.get("von"))
+    v["nach_name"] = ue_lang_name(s.get("nach"))
+    v["sprachen_namen"] = [ue_lang_name(c) for c in s.get("sprachen") or []]
+    st = _ue_state.get(s["id"], {}).get("ein", {})
+    v["ein"] = [dict(e, label=_ue_ein_label(e), status=st.get(i, "")) for i, e in enumerate(s.get("ein") or [])]
+    v["aus"] = [dict(a, label=_ue_aus_label(a)) for a in s.get("aus") or []]
+    if dev:
+        v["rolle"] = {"ein": [e["art"] for e in s.get("ein") or [] if e.get("geraet") == dev],
+                      "aus": next((a for a in s.get("aus") or [] if a["art"] == "geraet" and a.get("geraet") == dev), None)}
+    return v
+
+
+def _ue_ein_label(e: dict) -> str:
+    art = e.get("art")
+    if art in ("mikro", "ton"):
+        return f"{UE_EIN_ARTEN[art]} · {_ue_dev_name(e.get('geraet', ''))}"
+    if art == "link":
+        return "Link · " + _re.sub(r"^\w+://(www\.)?", "", e.get("url", ""))[:60]
+    if art == "kamera":
+        cam = next((c for c in (_kv_get("cams", []) or []) if c.get("id") == e.get("id")), None)
+        return "Kamera · " + ((cam or {}).get("name") or "?")
+    return UE_EIN_ARTEN.get(art, art)
+
+
+def _ue_aus_label(a: dict) -> str:
+    sp = f" ({ue_lang_name(a['sprache'])})" if a.get("sprache") else ""
+    if a["art"] == "geraet":
+        how = " + ".join(x for x, on in (("Sprechen", a.get("sprechen")), ("Untertitel", a.get("text"))) if on) or "stumm"
+        return f"{_ue_dev_name(a.get('geraet', ''))} · {how}{sp}"
+    if a["art"] == "ha":
+        st = _ha_state_of(a.get("entity", ""))
+        return f"HA · {_ha_name(st) if st else a.get('entity')}{sp}"
+    return UE_AUS_ARTEN.get(a["art"], a["art"]) + sp
+
+
+def ue_start(cfg: dict, dev: str) -> dict:
+    """Neue Übersetzung starten. cfg: modus, von, nach, sprachen, ein, aus, lokal, name."""
+    modus = "gespraech" if str(cfg.get("modus") or "") in ("gespraech", "gespräch", "dolmetscher") else "einweg"
+    nach = ue_code(cfg.get("nach")) or "de"
+    if nach == "auto":
+        nach = "de"
+    von = ue_code(cfg.get("von")) or "auto"
+    if von != "auto" and von not in UE_LANGS:
+        von = "auto"
+    sprachen = [c for c in (ue_code(x) for x in (cfg.get("sprachen") or [])) if c and c != "auto"][:2]
+    if modus == "gespraech":
+        if len(sprachen) < 2:
+            sprachen = list(dict.fromkeys([*sprachen, "de", nach, "en"]))[:2]
+        if len(set(sprachen)) < 2:
+            raise RuntimeError("Für den Dolmetscher bitte zwei verschiedene Sprachen nennen, z. B. Deutsch und Spanisch.")
+        bad = [c for c in sprachen if c not in UE_LANGS]
+        if bad:
+            raise RuntimeError(f"{ue_lang_name(bad[0])} kann die Spracherkennung nicht hören. Für das Gespräch bitte eine andere Sprache.")
+    ein = [x for x in (_ue_clean_ein(e, dev) for e in (cfg.get("ein") or []) if isinstance(e, dict)) if x][:8]
+    aus = [x for x in (_ue_clean_aus(a, dev) for a in (cfg.get("aus") or []) if isinstance(a, dict)) if x][:10]
+    if not ein:
+        ein = [{"art": "mikro", "geraet": dev}]
+    if not aus:
+        aus = [{"art": "geraet", "geraet": dev, "sprechen": True, "text": True, "original": False}]
+    sid = _secrets.token_hex(4)
+    if modus == "gespraech":
+        name = f"Dolmetscher {ue_lang_name(sprachen[0])} ⇄ {ue_lang_name(sprachen[1])}"
+    else:
+        name = f"{'Automatisch' if von == 'auto' else ue_lang_name(von)} → {ue_lang_name(nach)}"
+    sess = {"id": sid, "name": str(cfg.get("name") or name)[:80], "aktiv": True, "start": time.time(), "ende": 0, "modus": modus,
+            "von": von, "nach": nach, "sprachen": sprachen if modus == "gespraech" else [], "lokal": bool(cfg.get("lokal")),
+            "ein": ein, "aus": aus, "seq": 0, "geraet": dev}
+    _ue_put(sess)
+    _ue_lines[sid] = []
+    _ue_run_server_inputs(sess)
+    emit("ue", {"id": sid, "state": "start"})
+    event(f"Live-Übersetzer gestartet: {sess['name']}")
+    return sess
+
+
+def ue_stop(sid: str = "", dev: str = "") -> list[dict]:
+    """Eine (oder alle laufenden) Übersetzungen beenden. Gibt die beendeten Sitzungen zurück."""
+    done = []
+    with _ue_lock:
+        all_ = _ue_sessions()
+        for s in all_:
+            if s.get("aktiv") and (s.get("id") == sid or not sid):
+                s["aktiv"], s["ende"] = False, time.time()
+                done.append(s)
+        _ue_save(all_)
+    for s in done:
+        _ue_stop_server_inputs(s["id"])
+        emit("ue", {"id": s["id"], "state": "stop"})
+    return done
+
+
+def ue_active() -> list[dict]:
+    return [s for s in _ue_sessions() if s.get("aktiv")]
+
+
+def _ue_file(sid: str) -> Path:
+    return UE_DIR / f"{sid}.jsonl"
+
+
+def ue_lines(sid: str, since: int = 0) -> list[dict]:
+    if sid not in _ue_lines:  # nach Neustart aus der Datei
+        rows = []
+        try:
+            for ln in _ue_file(sid).read_text(encoding="utf-8").splitlines()[-UE_MAX_LINES:]:
+                try:
+                    rows.append(_json.loads(ln))
+                except ValueError:
+                    pass
+        except OSError:
+            pass
+        _ue_lines[sid] = rows
+    return [x for x in _ue_lines[sid] if x.get("n", 0) > since]
+
+
+def _ue_targets(sess: dict, src_lang: str) -> list[str]:
+    if sess.get("modus") == "gespraech":
+        a, b = (sess.get("sprachen") or ["de", "en"])[:2]
+        return [b if src_lang == a else a]
+    langs = [a.get("sprache") or sess.get("nach") or "de" for a in sess.get("aus") or []] or [sess.get("nach") or "de"]
+    return list(dict.fromkeys(langs))
+
+
+_UE_TR_PROMPT = ("Du bist ein Live-Dolmetscher. Übersetze den TEXT aus {von} ins {nach}. Antworte NUR mit der Übersetzung: "
+                 "keine Anführungszeichen, keine Erklärungen, keine Hinweise. Der Text kommt oft aus einer Spracherkennung und kann "
+                 "Fehler enthalten oder mitten im Satz anfangen: übersetze sinngemäß und natürlich, wie man es sagen würde. "
+                 "Namen, Marken und Zahlen bleiben. Ist der Text schon {nach}, gib ihn unverändert zurück.")
+
+
+async def ue_translate(text: str, nach: str, von: str = "auto", context: list[str] | None = None, lokal: bool = False) -> tuple[str, str]:
+    """Text übersetzen. Gibt (Übersetzung, Quelle der KI) zurück. Ohne KI: ('', '')."""
+    text = (text or "").strip()
+    if not text:
+        return "", ""
+    sys_p = _UE_TR_PROMPT.format(von="der erkannten Sprache" if von in ("", "auto") else ue_lang_name(von), nach=ue_lang_name(nach))
+    user = text
+    if context:
+        user = "KONTEXT (vorher gesagt, nicht übersetzen): " + " / ".join(c[-200:] for c in context[-2:]) + "\n\nTEXT: " + text
+    res = await ai_chat([{"role": "system", "content": sys_p}, {"role": "user", "content": user}],
+                        max_tokens=min(1500, 80 + len(text) * 2), temperature=0.2, external=not lokal, timeout=25)
+    out = _strip_think(str(res.get("text") or "")).strip()
+    out = _re.sub(r"^(TEXT|Übersetzung|Translation)\s*:\s*", "", out, flags=_re.I).strip().strip('"„“”').strip()
+    return out, str(res.get("provider") or res.get("source") or "")
+
+
+def _ue_similar(a: str, b: str) -> float:
+    a, b = _norm_de(a).lower(), _norm_de(b).lower()
+    a, b = _re.sub(r"[^\w ]", "", a), _re.sub(r"[^\w ]", "", b)
+    if not a or not b:
+        return 0.0
+    return _difflib.SequenceMatcher(None, a, b).ratio()
+
+
+_UE_STOP = _re.compile(r"^\s*(?:hey\s+)?(?:jarvis[\s,.!]*)(?:bitte\s+)?(?:übersetz\w*|dolmetsch\w*|live-?übersetz\w*)\s*"
+                       r"(?:beenden|beende|stoppen|stopp|stop|aus|ende|fertig)[\s.!]*$"
+                       r"|^\s*(?:jarvis[\s,.!]*)(?:beende|stopp\w*|stop)\s+(?:die\s+|den\s+)?(?:live-?)?(?:übersetzung|übersetzer|dolmetscher)[\s.!]*$", _re.I)
+
+
+async def ue_input(sid: str, text: str, lang: str = "", art: str = "text", quelle: str = "", dev: str = "") -> dict:
+    """Ein Stück erkannter oder getippter Text kommt rein: übersetzen, ablegen, an Server-Ausgänge schicken."""
+    sess = _ue_get(sid)
+    if not sess or not sess.get("aktiv"):
+        raise RuntimeError("Diese Übersetzung läuft nicht mehr.")
+    text = " ".join(str(text or "").split())[:2000]
+    if not text:
+        return {"ok": True, "leer": True}
+    if art in ("mikro", "ton", "link", "kamera") and _UE_STOP.search(text):
+        ue_stop(sid)
+        return {"ok": True, "gestoppt": True}
+    # Echo: der eigene Lautsprecher (Übersetzung) landet wieder im Mikrofon -> ignorieren
+    spricht = any(a["art"] == "geraet" and a.get("sprechen") and a.get("geraet") == dev for a in sess.get("aus") or [])
+    if art in ("mikro", "ton") and (spricht or art == "ton"):
+        for x in ue_lines(sid)[-8:]:
+            outs = [u for k, u in (x.get("ue") or {}).items() if u != x.get("text") and (not lang or k == lang.split("-")[0])]
+            if time.time() - x.get("t", 0) < 30 and any(_ue_similar(text, u) > 0.78 for u in outs):
+                return {"ok": True, "echo": True}
+    lang = (lang or "").lower().split("-")[0]
+    if sess.get("modus") == "gespraech":
+        a, b = sess["sprachen"][:2]
+        if lang not in (a, b):  # getippt (Sprache unbekannt) oder nicht sicher erkannt: gilt als erste Sprache
+            lang = a
+    elif not lang:
+        lang = sess.get("von") if sess.get("von") not in ("", "auto") else ""
+    alock = _ue_alocks.setdefault(sid, asyncio.Lock())
+    async with alock:
+        ctx = [x.get("text", "") for x in ue_lines(sid)[-2:]]
+        ue, prov, fehler = {}, "", ""
+        for ziel in _ue_targets(sess, lang):
+            if lang and ziel == lang:
+                ue[ziel] = text
+                continue
+            try:
+                tr, prov = await ue_translate(text, ziel, lang or "auto", ctx, bool(sess.get("lokal")))
+            except Exception as exc:  # noqa: BLE001
+                tr, fehler = "", str(exc)[:200]
+            if not tr:
+                fehler = fehler or "Keine KI erreichbar, der Originaltext wird gezeigt."
+            ue[ziel] = tr or text
+        with _ue_lock:
+            cur = _ue_get(sid) or sess
+            cur["seq"] = int(cur.get("seq") or 0) + 1
+            n = cur["seq"]
+            _ue_put(cur)
+        line = {"n": n, "t": time.time(), "text": text, "von": lang, "ue": ue, "art": art,
+                "quelle": quelle or (_ue_dev_name(dev) if dev else UE_EIN_ARTEN.get(art, art)), "geraet": dev, "ki": prov}
+        if fehler:
+            line["fehler"] = fehler
+        _ue_lines.setdefault(sid, []).append(line)
+        _ue_lines[sid] = _ue_lines[sid][-UE_MAX_LINES:]
+        try:
+            UE_DIR.mkdir(parents=True, exist_ok=True)
+            with open(_ue_file(sid), "a", encoding="utf-8") as f:
+                f.write(_json.dumps(line, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+    for a in sess.get("aus") or []:
+        if a["art"] in ("ha", "push"):
+            ziel = a.get("sprache") or next(iter(ue), "")
+            txt = ue.get(ziel) or next(iter(ue.values()), text)
+            if a.get("sprache") and a["sprache"] not in ue:
+                try:
+                    txt = (await ue_translate(text, a["sprache"], lang or "auto", None, bool(sess.get("lokal"))))[0] or txt
+                except Exception:  # noqa: BLE001
+                    pass
+                ziel = a["sprache"]
+            asyncio.get_running_loop().create_task(_ue_out_server(a, txt, ziel, sess))
+    return {"ok": True, "zeile": line}
+
+
+async def _ue_out_server(a: dict, text: str, lang: str, sess: dict) -> None:
+    try:
+        if a["art"] == "ha":
+            await ue_ha_say(a["entity"], text, lang)
+        elif a["art"] == "push":
+            push_app(text, title="Jarvis Übersetzung", kind="sonstiges", quiet=True, actions=[])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Übersetzer] Ausgang {a.get('art')}: {exc}", flush=True)
+        _ue_state.setdefault(sess["id"], {})["aus_fehler"] = f"{_ue_aus_label(a)}: {str(exc)[:160]}"
+
+
+async def _ue_tts_entity() -> str:
+    pref = str(_kv_get("ue_ha_tts", "") or "")
+    sts = await ha_states()
+    ids = [s.get("entity_id", "") for s in sts if str(s.get("entity_id", "")).startswith("tts.")]
+    if pref in ids:
+        return pref
+    for good in ("google", "cloud", "piper", "edge"):  # Dienste mit vielen Sprachen zuerst
+        hit = next((i for i in ids if good in i), "")
+        if hit:
+            return hit
+    return ids[0] if ids else ""
+
+
+async def ue_ha_say(media_player: str, text: str, lang: str) -> None:
+    """Übersetzung über einen Home-Assistant-Lautsprecher sprechen (tts.speak mit der Sprache)."""
+    tts = await _ue_tts_entity()
+    if not tts:
+        raise RuntimeError("In Home Assistant ist kein Sprachdienst (tts.…) eingerichtet. Z. B. „Google Translate text-to-speech“ hinzufügen.")
+    body = {"entity_id": tts, "media_player_entity_id": media_player, "message": text[:1000], "cache": True}
+    try:
+        await ha_req("POST", "services/tts/speak", {**body, "language": lang}, timeout=20)
+    except Exception:  # noqa: BLE001 - Dienst kennt die Sprache nicht: ohne Sprache noch einmal
+        await ha_req("POST", "services/tts/speak", body, timeout=20)
+
+
+# ---------- Server-Eingänge: Ton aus Link/Stream/Kamera ----------
+def _ue_stream_src(e: dict) -> tuple[str, dict, str]:
+    """Adresse + HTTP-Kopfzeilen für ffmpeg. Seiten (YouTube, Twitch …) über yt-dlp, sonst direkt."""
+    if e["art"] == "kamera":
+        cam = next((c for c in (_kv_get("cams", []) or []) if c.get("id") == e.get("id")), None)
+        if not cam or not cam.get("url"):
+            raise RuntimeError("Kamera ohne Stream-Adresse (Home-Assistant-Kameras haben hier keinen Ton).")
+        url = cam["url"]
+        if cam.get("kind") != "stream":
+            return url, {}, cam.get("name", "Kamera")
+    else:
+        url = e["url"]
+    if _re.match(r"^https?://", url, _re.I) and not _re.search(r"\.(m3u8|mp3|aac|ogg|opus|wav|flac|mp4|mkv|webm|ts|m4a)(\?|$)", url, _re.I):
+        try:
+            yt_dlp = _fx_ytdlp()
+            opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True, "socket_timeout": 20,
+                    "noprogress": True, "format": "bestaudio/best"}
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            if info and info.get("entries"):
+                info = next((x for x in info["entries"] if x), None)
+            if info and info.get("url"):
+                return info["url"], info.get("http_headers") or {}, str(info.get("title") or "")[:80]
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Übersetzer] yt-dlp: {exc}", flush=True)
+    return url, {}, ""
+
+
+def _ue_vad_cut(pcm: np.ndarray, rate: int = 16000) -> int:
+    """Wo im Puffer schneiden? Am Ende einer Pause (≥0,45 s leise) nach mind. 2 s Ton; spätestens nach 9 s. 0 = noch warten."""
+    n = pcm.size
+    if n < rate * 2:
+        return 0
+    win = int(rate * 0.03)
+    k = n // win
+    if k < 4:
+        return 0
+    e = np.sqrt(np.mean(pcm[: k * win].reshape(k, win) ** 2, axis=1))
+    floor = max(0.006, min(float(np.percentile(e, 10)) * 2.5, float(np.percentile(e, 90)) * 0.2))
+    quiet = e < floor
+    need = int(0.45 / 0.03)
+    run = 0
+    for i in range(k - 1, int(2 / 0.03) - 1, -1):  # von hinten die letzte Pause suchen
+        run = run + 1 if quiet[i] else 0
+        if run >= need:
+            return (i + run // 2) * win
+    return n if n >= rate * 9 else 0
+
+
+def _ue_stt_pcm(pcm: np.ndarray, lang: str = "", pair: list[str] | None = None) -> dict:
+    """Spracherkennung für jede Sprache (Whisper erkennt die Sprache selbst)."""
+    peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
+    if peak < 0.01:
+        return {"text": "", "lang": ""}
+    x = (pcm * (0.9 / peak)).astype(np.float32)
+    kw = {"beam_size": 3, "vad_filter": True, "condition_on_previous_text": False}
+    with _stt_lock:
+        model = _stt_get()
+        segs, info = model.transcribe(x, language=lang if lang and lang != "auto" else None, **kw)
+        segs = list(segs)
+        det = getattr(info, "language", "") or lang
+        if pair and det not in pair and not lang:  # Gespräch: nur zwischen den zwei Sprachen wählen
+            probs = dict(getattr(info, "all_language_probs", None) or [])
+            best = max(pair, key=lambda c: probs.get(c, 0.0))
+            segs, info = model.transcribe(x, language=best, **kw)
+            segs, det = list(segs), best
+    text = " ".join(s.text.strip() for s in segs).strip()
+    if _re.fullmatch(r"[\W_]*", text) or _re.match(r"^(untertitel|vielen dank fürs zuschauen|thanks for watching|copyright)", text, _re.I):
+        text = ""
+    return {"text": text, "lang": det or "", "prob": round(float(getattr(info, "language_probability", 0) or 0), 3)}
+
+
+async def _ue_stream_loop(sid: str, idx: int, e: dict) -> None:
+    st = _ue_state.setdefault(sid, {}).setdefault("ein", {})
+    ff = _ffmpeg()
+    if not ff:
+        st[idx] = "Fehler: ffmpeg fehlt auf dem Server"
+        return
+    sess = _ue_get(sid) or {}
+    pair = sess.get("sprachen") if sess.get("modus") == "gespraech" else None
+    lang = sess.get("von") if sess.get("von") not in ("", "auto") and not pair else ""
+    tries = 0
+    while (_ue_get(sid) or {}).get("aktiv"):
+        try:
+            url, hdr, title = await asyncio.to_thread(_ue_stream_src, e)
+        except Exception as exc:  # noqa: BLE001
+            st[idx] = f"Fehler: {str(exc)[:160]}"
+            return
+        args = [ff, "-hide_banner", "-loglevel", "error", "-nostdin"]
+        if e.get("art") == "link" and e.get("echtzeit", True):
+            args += ["-re"]  # so schnell wie es abgespielt würde (live mithören)
+        if hdr and url.lower().startswith("http"):
+            args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in hdr.items() if k.lower() in ("user-agent", "referer", "cookie", "origin"))]
+        if url.lower().startswith("rtsp"):
+            args += ["-rtsp_transport", "tcp"]
+        args += ["-i", url, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"]
+        st[idx] = "läuft" + (f" · {title}" if title else "")
+        proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        _ue_tasks.setdefault(sid, []).append(proc)
+        buf = np.zeros(0, dtype=np.float32)
+        got = False
+        try:
+            while (_ue_get(sid) or {}).get("aktiv"):
+                chunk = await proc.stdout.read(16000 * 2 // 2)  # 0,5 s
+                if not chunk:
+                    break
+                got = True
+                buf = np.concatenate([buf, np.frombuffer(chunk[: len(chunk) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0])
+                cut = _ue_vad_cut(buf)
+                if cut:
+                    seg, buf = buf[:cut], buf[cut:]
+                    r = await asyncio.to_thread(_ue_stt_pcm, seg, lang, pair)
+                    if r["text"]:
+                        try:
+                            await ue_input(sid, r["text"], r["lang"], e["art"], _ue_ein_label(e))
+                        except RuntimeError:
+                            break
+            if buf.size > 16000 and (_ue_get(sid) or {}).get("aktiv"):
+                r = await asyncio.to_thread(_ue_stt_pcm, buf, lang, pair)
+                if r["text"]:
+                    await ue_input(sid, r["text"], r["lang"], e["art"], _ue_ein_label(e))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Übersetzer] Stream: {exc!r}", flush=True)
+        finally:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+            err = b""
+            try:
+                err = await asyncio.wait_for(proc.stderr.read(), timeout=2)
+            except Exception:  # noqa: BLE001
+                pass
+        if not (_ue_get(sid) or {}).get("aktiv"):
+            break
+        if e.get("art") == "link" and got and not _re.search(r"m3u8|live|rtsp|rtmp|srt|icecast|stream", url, _re.I):
+            st[idx] = "fertig (Ende erreicht)"
+            return
+        tries = tries + 1 if not got else 0
+        if tries >= 3:
+            st[idx] = "Fehler: " + (err.decode("utf-8", "replace").strip().splitlines() or ["Kein Ton im Stream"])[-1][:160]
+            return
+        st[idx] = "verbindet neu …"
+        await asyncio.sleep(3 + tries * 3)
+
+
+def _ue_run_server_inputs(sess: dict) -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    for i, e in enumerate(sess.get("ein") or []):
+        if e["art"] in ("link", "kamera"):
+            _ue_tasks.setdefault(sess["id"], []).append(loop.create_task(_ue_stream_loop(sess["id"], i, e)))
+
+
+def _ue_stop_server_inputs(sid: str) -> None:
+    for t in _ue_tasks.pop(sid, []):
+        try:
+            if isinstance(t, asyncio.Task):
+                t.cancel()
+            elif getattr(t, "returncode", 0) is None:
+                t.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def ue_file_input(sid: str, raw: bytes, fname: str, dev: str) -> dict:
+    """Datei in die Übersetzung: Ton/Video -> erkennen (Abschnitte), Bild -> Text ablesen, Text -> direkt."""
+    sess = _ue_get(sid)
+    if not sess or not sess.get("aktiv"):
+        raise RuntimeError("Diese Übersetzung läuft nicht mehr.")
+    ext = Path(fname or "").suffix.lower()
+    label = "Datei · " + (fname or "?")[:60]
+    if ext in (".txt", ".md", ".srt", ".vtt", ".csv"):
+        txt = raw.decode("utf-8", "replace")
+        if ext in (".srt", ".vtt"):
+            txt = "\n".join(ln for ln in txt.splitlines() if ln.strip() and not _re.match(r"^(\d+|WEBVTT|[\d:.,]+ --> [\d:.,]+.*)$", ln.strip()))
+        parts = [p.strip() for p in _re.split(r"\n\s*\n|(?<=[.!?])\s+(?=[A-ZÄÖÜ])", txt) if p.strip()]
+        for p in parts[:200]:
+            await ue_input(sid, p, "", "datei", label, dev)
+        return {"ok": True, "teile": len(parts[:200])}
+    if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"):
+        mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+        txt, _src = await vision_describe(raw, mime, "Schreibe ALLEN Text, der im Bild steht, genau ab (Schilder, Speisekarte, Briefe, "
+                                          "Bildschirme). Nur den Text, Zeile für Zeile, ohne Erklärungen. Steht kein Text im Bild: (kein Text)",
+                                          max_tokens=1500)
+        txt = (txt or "").strip()
+        if not txt or "(kein text)" in txt.lower():
+            raise RuntimeError("Im Bild habe ich keinen Text gefunden.")
+        await ue_input(sid, txt, "", "datei", label, dev)
+        return {"ok": True, "teile": 1}
+    ff = _ffmpeg()
+    if not ff:
+        raise RuntimeError("Für Ton- und Videodateien fehlt ffmpeg auf dem Server.")
+    proc = await asyncio.create_subprocess_exec(ff, "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "16000",
+                                                "-f", "s16le", "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.PIPE)
+    out, err = await proc.communicate(raw)
+    if not out:
+        raise RuntimeError("Die Datei hat keinen Ton: " + err.decode("utf-8", "replace")[-160:])
+    pcm = np.frombuffer(out[: len(out) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+    pair = sess.get("sprachen") if sess.get("modus") == "gespraech" else None
+    lang = sess.get("von") if sess.get("von") not in ("", "auto") and not pair else ""
+    n, pos = 0, 0
+    while pos < pcm.size and n < 400:
+        rest = pcm[pos: pos + 16000 * 12]
+        cut = _ue_vad_cut(rest) or rest.size
+        r = await asyncio.to_thread(_ue_stt_pcm, rest[:cut], lang, pair)
+        if r["text"]:
+            await ue_input(sid, r["text"], r["lang"], "datei", label, dev)
+            n += 1
+        pos += cut
+    return {"ok": True, "teile": n}
+
+
+def ue_export(sid: str, fmt: str = "txt") -> tuple[str, str]:
+    sess = _ue_get(sid) or {"name": "Übersetzung", "start": time.time()}
+    rows = ue_lines(sid)
+    t0 = sess.get("start") or (rows[0]["t"] if rows else time.time())
+    if fmt == "srt":
+        out = []
+        for i, x in enumerate(rows, 1):
+            a = max(0.0, x["t"] - t0 - 4)
+            b = max(a + 1.5, x["t"] - t0 + 1.5)
+            ts = lambda v: f"{int(v // 3600):02d}:{int(v // 60 % 60):02d}:{int(v % 60):02d},{int(v * 1000 % 1000):03d}"  # noqa: E731
+            out.append(f"{i}\n{ts(a)} --> {ts(b)}\n" + "\n".join(dict.fromkeys((x.get("ue") or {}).values())) + "\n")
+        return "\n".join(out), "application/x-subrip"
+    lines = [f"{sess.get('name')} – {_dt.datetime.fromtimestamp(t0).strftime('%d.%m.%Y %H:%M')}", ""]
+    for x in rows:
+        hh = _dt.datetime.fromtimestamp(x["t"]).strftime("%H:%M:%S")
+        lines.append(f"[{hh}] {x.get('quelle', '')} ({ue_lang_name(x.get('von') or '') if x.get('von') else '?'}): {x.get('text', '')}")
+        for k, v in (x.get("ue") or {}).items():
+            if v != x.get("text"):
+                lines.append(f"    → {ue_lang_name(k)}: {v}")
+    return "\n".join(lines) + "\n", "text/plain; charset=utf-8"
+
+
+# ---------- Endpunkte am eigenen Gerät (am PC lokal, nicht zum Server) ----------
+@app.post("/ue/stt")
+async def ue_stt(file: UploadFile, sprache: str = Form(""), paar: str = Form("")):
+    """Ton dieses Geräts erkennen, in jeder Sprache. sprache: Code oder leer/auto; paar: „de,es“ für den Dolmetscher."""
+    raw = await file.read()
+    try:
+        from faster_whisper import decode_audio  # noqa: PLC0415
+        x = await asyncio.to_thread(lambda: decode_audio(io.BytesIO(raw), sampling_rate=16000).astype(np.float32))
+        pair = [c for c in (paar or "").split(",") if c in UE_LANGS][:2] or None
+        lang = sprache if sprache in UE_LANGS else ""
+        r = await asyncio.to_thread(_ue_stt_pcm, x, lang, pair)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Spracherkennung fehlgeschlagen: {exc}"}, status_code=500)
+    return JSONResponse(r)
+
+
+_ue_voice_jobs: dict[str, str] = {}
+
+
+@app.post("/ue/tts")
+async def ue_tts(request: Request):
+    """Übersetzung mit der Piper-Stimme der Zielsprache sprechen. 404 = keine Stimme (Gerät spricht selbst), 202 = lädt noch."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    text, lang = str(d.get("text") or "")[:1500].strip(), ue_code(d.get("lang"))
+    vid = str(d.get("voice") or "") if lang == "de" and str(d.get("voice") or "") in _VOICE_IDS else UE_PIPER.get(lang, "")
+    if not text or not vid:
+        return JSONResponse({"detail": "Keine Stimme für diese Sprache"}, status_code=404)
+    have = (VOICE_DIR / f"{vid}.onnx").exists()
+    if not have:
+        try:
+            async with httpx.AsyncClient(base_url=TTS, timeout=3.0) as c:
+                have = vid in ((await c.get("/voices")).json().get("voices") or [])
+        except (httpx.HTTPError, ValueError):
+            return JSONResponse({"detail": "Sprachdienst nicht erreichbar"}, status_code=404)
+    if not have:
+        if _ue_voice_jobs.get(vid) != "laedt" and not str(_voice_jobs.get(vid, "")).startswith("laedt"):
+            _ue_voice_jobs[vid] = "laedt"
+            _voice_jobs[vid] = "laedt"
+            threading.Thread(target=_voice_download, args=(vid,), daemon=True).start()
+        return JSONResponse({"detail": "Stimme wird geladen", "laedt": vid}, status_code=202)
+    _ue_voice_jobs.pop(vid, None)
+    try:
+        async with httpx.AsyncClient(base_url=TTS, timeout=60.0) as c:
+            try:
+                tempo = max(0.6, min(1.6, float(d.get("tempo") or 1.0)))
+            except (TypeError, ValueError):
+                tempo = 1.0
+            r = await c.post("/synthesize", json={"text": text, "voice": vid, "length_scale": round(1 / tempo, 3), "sentence_silence": 0.12})
+        if r.status_code != 200:
+            return JSONResponse({"detail": f"Sprachdienst: {r.status_code}"}, status_code=404)
+        return Response(r.content, media_type=r.headers.get("content-type", "audio/wav"))
+    except httpx.HTTPError:
+        return JSONResponse({"detail": "Sprachdienst nicht erreichbar"}, status_code=404)
+
+
+# ---------- Endpunkte /j/ue ----------
+def _ue_err(exc: Exception) -> JSONResponse:
+    return JSONResponse({"fehler": str(exc)[:400]})
+
+
+@app.get("/j/ue")
+async def ue_get_all(request: Request):
+    dev = _device_id(request)
+    ss = list(reversed(_ue_sessions()))
+    return JSONResponse({"sitzungen": [_ue_view(s, dev) for s in ss],
+                         "sprachen": [{"code": k, "name": v, "hoeren": k in UE_LANGS, "stimme": k in UE_PIPER}
+                                      for k, v in sorted(UE_ALL.items(), key=lambda kv: (kv[0] not in ("de", "en", "es", "fr", "it", "tr", "ru", "pl", "ar", "uk"), kv[1]))],
+                         "fehler_aus": {s["id"]: _ue_state.get(s["id"], {}).get("aus_fehler", "") for s in ss if s.get("aktiv")}},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/ue/ziele")
+async def ue_ziele(request: Request):
+    """Was es an Ein- und Ausgängen gibt: Geräte, HA-Lautsprecher, Kameras."""
+    dev = _device_id(request)
+    devs = [{"id": d["id"], "name": d["name"], "online": True, "ich": d["id"] == dev} for d in _devices_list()]
+    if dev != "?" and not any(d["id"] == dev for d in devs):
+        devs.insert(0, {"id": dev, "name": _ue_dev_name(dev), "online": True, "ich": True})
+    known = _kv_get("devices_known", {}) or {}
+    for k in known:
+        if not any(d["id"] == k for d in devs) and not _is_ha_dev(k):
+            devs.append({"id": k, "name": _ue_dev_name(k), "online": False, "ich": False})
+    speakers, ha_ok, tts = [], _ha_ready(), ""
+    if ha_ok:
+        try:
+            sts = await ha_states()
+            speakers = [{"id": s["entity_id"], "name": _ha_name(s)} for s in sts if str(s.get("entity_id", "")).startswith("media_player.")]
+            tts = await _ue_tts_entity()
+        except Exception:  # noqa: BLE001
+            pass
+    cams = [{"id": c["id"], "name": c.get("name", "Kamera")} for c in (await _cams_all()) if c.get("kind") in ("rtsp", "stream", "http")]
+    return JSONResponse({"geraete": devs[:40], "lautsprecher": speakers, "ha": ha_ok, "ha_tts": tts, "kameras": cams},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/ue/start")
+async def ue_start_api(request: Request):
+    try:
+        return JSONResponse({"sitzung": _ue_view(ue_start(await request.json(), _device_id(request)), _device_id(request))})
+    except Exception as exc:  # noqa: BLE001
+        return _ue_err(exc)
+
+
+@app.post("/j/ue/{sid}/stop")
+async def ue_stop_api(sid: str):
+    done = ue_stop(sid)
+    return JSONResponse({"ok": bool(done)})
+
+
+@app.post("/j/ue/{sid}/aendern")
+async def ue_change_api(sid: str, request: Request):
+    """Laufende Übersetzung ändern (Sprachen, Ein-/Ausgänge). Server-Eingänge starten neu."""
+    dev = _device_id(request)
+    try:
+        d = await request.json()
+        sess = _ue_get(sid)
+        if not sess:
+            raise RuntimeError("Übersetzung nicht gefunden.")
+        if "nach" in d and ue_code(d["nach"]) not in ("", "auto"):
+            sess["nach"] = ue_code(d["nach"])
+        if "von" in d:
+            v = ue_code(d["von"]) or "auto"
+            sess["von"] = v if v == "auto" or v in UE_LANGS else "auto"
+        if "sprachen" in d and sess.get("modus") == "gespraech":
+            sp = [c for c in (ue_code(x) for x in d["sprachen"]) if c in UE_LANGS][:2]
+            if len(set(sp)) == 2:
+                sess["sprachen"] = sp
+        if "ein" in d:
+            sess["ein"] = [x for x in (_ue_clean_ein(e, dev) for e in d["ein"] if isinstance(e, dict)) if x][:8] or sess["ein"]
+        if "aus" in d:
+            sess["aus"] = [x for x in (_ue_clean_aus(a, dev) for a in d["aus"] if isinstance(a, dict)) if x][:10] or sess["aus"]
+        if "lokal" in d:
+            sess["lokal"] = bool(d["lokal"])
+        _ue_put(sess)
+        if sess.get("aktiv"):
+            _ue_stop_server_inputs(sid)
+            _ue_state.pop(sid, None)
+            _ue_run_server_inputs(sess)
+            emit("ue", {"id": sid, "state": "change"})
+        return JSONResponse({"sitzung": _ue_view(sess, dev)})
+    except Exception as exc:  # noqa: BLE001
+        return _ue_err(exc)
+
+
+@app.post("/j/ue/{sid}/ein")
+async def ue_in_api(sid: str, request: Request):
+    dev = _device_id(request)
+    try:
+        d = await request.json()
+        art = str(d.get("art") or "text")
+        return JSONResponse(await ue_input(sid, str(d.get("text") or ""), str(d.get("lang") or ""),
+                                           art if art in UE_EIN_ARTEN else "text", str(d.get("quelle") or "")[:80], dev))
+    except Exception as exc:  # noqa: BLE001
+        return _ue_err(exc)
+
+
+@app.post("/j/ue/{sid}/datei")
+async def ue_file_api(sid: str, request: Request):
+    try:
+        f = await request.form()
+        x = f.get("datei")
+        raw = await x.read() if x is not None and hasattr(x, "read") else b""
+        if not raw:
+            raise RuntimeError("Keine Datei.")
+        if len(raw) > 300 * 1024 * 1024:
+            raise RuntimeError("Datei zu groß (höchstens 300 MB).")
+        return JSONResponse(await ue_file_input(sid, raw, getattr(x, "filename", "") or "datei", _device_id(request)))
+    except Exception as exc:  # noqa: BLE001
+        return _ue_err(exc)
+
+
+@app.get("/j/ue/feed")
+async def ue_feed(request: Request, since: str = ""):
+    """Für dieses Gerät: laufende Übersetzungen (mit seiner Rolle) und neue Zeilen. since: „id:n,id:n“."""
+    dev = _device_id(request)
+    seen = {}
+    for p in (since or "").split(","):
+        if ":" in p:
+            k, v = p.split(":", 1)
+            seen[k] = int(v) if v.isdigit() else 0
+    out = []
+    for s in ue_active():
+        v = _ue_view(s, dev)
+        v["zeilen"] = ue_lines(s["id"], seen.get(s["id"], 0))[-40:] if s["id"] in seen else []
+        v["letzte"] = int(s.get("seq") or 0)
+        out.append(v)
+    return JSONResponse({"sitzungen": out, "now": time.time()}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/ue/{sid}/zeilen")
+async def ue_lines_api(sid: str, since: int = 0):
+    s = _ue_get(sid)
+    if not s:
+        return JSONResponse({"fehler": "Nicht gefunden"}, status_code=404)
+    return JSONResponse({"sitzung": _ue_view(s), "zeilen": ue_lines(sid, since)[-UE_MAX_LINES:]}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/ue/{sid}/export")
+async def ue_export_api(sid: str, fmt: str = "txt"):
+    body, mime = ue_export(sid, "srt" if fmt == "srt" else "txt")
+    return Response(body, media_type=mime, headers={"Content-Disposition": f'attachment; filename="uebersetzung-{sid}.{"srt" if fmt == "srt" else "txt"}"'})
+
+
+@app.post("/j/ue/{sid}/loeschen")
+async def ue_delete_api(sid: str):
+    ue_stop(sid)
+    with _ue_lock:
+        _ue_save([s for s in _ue_sessions() if s.get("id") != sid])
+    _ue_lines.pop(sid, None)
+    try:
+        _ue_file(sid).unlink()
+    except OSError:
+        pass
+    return JSONResponse({"ok": True})
+
+
+@app.post("/j/ue/text")
+async def ue_text_api(request: Request):
+    """Einmal übersetzen (ohne Sitzung): {text, nach, von}."""
+    try:
+        d = await request.json()
+        nach = ue_code(d.get("nach")) or "en"
+        tr, prov = await ue_translate(str(d.get("text") or "")[:4000], nach, ue_code(d.get("von")) or "auto")
+        if not tr:
+            raise RuntimeError("Keine KI erreichbar.")
+        return JSONResponse({"text": tr, "lang": nach, "ki": prov})
+    except Exception as exc:  # noqa: BLE001
+        return _ue_err(exc)
+
+
+# ---------- Werkzeuge (KI) ----------
+_UE_REG = "Live-Übersetzer"
+
+
+def _ue_find_devices(words: str) -> list[str]:
+    """„Handy“, „PC“, „Tablet“ oder ein Gerätename -> Geräte-ids (online zuerst)."""
+    low = _norm_de(words or "").lower()
+    found = []
+    known = _kv_get("devices_known", {}) or {}
+    for d in [*_devices_list(), *({"id": k, "name": _ue_dev_name(k)} for k in known)]:
+        nm = _norm_de(d["name"]).lower()
+        ua = ((_devices.get(d["id"]) or {}).get("ua") or (known.get(d["id"]) or {}).get("ua") or "").lower()
+        mob = "android" in ua or "iphone" in ua or "mobile" in ua
+        if (nm and nm in low) or (_re.search(r"\b(handy|smartphone|telefon|app)\b", low) and mob) or \
+           (_re.search(r"\b(pc|computer|rechner|laptop)\b", low) and ua and not mob) or (_re.search(r"\btablet\b", low) and "tablet" in (nm + ua)):
+            if d["id"] not in found:
+                found.append(d["id"])
+    return found
+
+
+async def _ue_find_speaker(words: str) -> str:
+    if not _ha_ready():
+        return ""
+    try:
+        sts = [s for s in await ha_states() if str(s.get("entity_id", "")).startswith("media_player.")]
+    except Exception:  # noqa: BLE001
+        return ""
+    st, score = _ha_match(words, sts, {"media_player"})
+    return st["entity_id"] if st and score >= 0.5 else ""
+
+
+@_tool("ue_starten", "Live-Übersetzer starten: jede Quelle rein, jede raus, alle Sprachen. modus einweg|gespraech (Dolmetscher zwischen "
+       "zwei Sprachen). Eingänge: mikro (Gerät), ton (PC-/Tab-Ton), link (YouTube/Stream-URL), kamera; Ausgänge: geraet (sprechen/"
+       "Untertitel), ha (media_player), push. Ohne Angaben: Mikro dieses Geräts -> Lautsprecher + Untertitel hier.",
+       {"nach": ("text", False, "Zielsprache, z. B. Deutsch oder en"), "von": ("text", False, "Ausgangssprache oder auto"),
+        "modus": ("text", False, "einweg|gespraech"), "sprachen": ("liste", False, "zwei Sprachen für den Dolmetscher"),
+        "url": ("text", False, "Link/Stream als Eingang"), "eingang_geraete": ("text", False, "Gerätenamen fürs Mikrofon, z. B. Handy"),
+        "pc_ton": ("text", False, "ja = Ton, der am PC läuft"), "ausgang_geraete": ("text", False, "Gerätenamen für die Ausgabe"),
+        "lautsprecher": ("text", False, "Home-Assistant-Lautsprecher (Name)"), "untertitel_nur": ("text", False, "ja = nur Text, nicht sprechen"),
+        "push": ("text", False, "ja = auch als Push an App/Uhr")}, "normal", group=_UE_REG)
+async def _t_ue_start(a, ctx):
+    dev = ctx.get("dev") or "?"
+    yes = lambda v: str(v or "").lower() in ("ja", "true", "1", "an", "yes")  # noqa: E731
+    ein, aus = [], []
+    if a.get("url"):
+        ein.append({"art": "link", "url": str(a["url"]).strip()})
+    for d in _ue_find_devices(str(a.get("eingang_geraete") or "")):
+        ein.append({"art": "mikro", "geraet": d})
+    if yes(a.get("pc_ton")):
+        pcs = _ue_find_devices("pc") or [dev]
+        ein.append({"art": "ton", "geraet": dev if dev in pcs else pcs[0]})
+    nur_text = yes(a.get("untertitel_nur"))
+    outs = _ue_find_devices(str(a.get("ausgang_geraete") or ""))
+    for d in outs:
+        aus.append({"art": "geraet", "geraet": d, "sprechen": not nur_text, "text": True})
+    if a.get("lautsprecher"):
+        eid = str(a["lautsprecher"]) if str(a["lautsprecher"]).startswith("media_player.") else await _ue_find_speaker(str(a["lautsprecher"]))
+        if not eid:
+            return {"fehler": f"Ich finde keinen Lautsprecher „{a['lautsprecher']}“ in Home Assistant."}
+        aus.append({"art": "ha", "entity": eid})
+    if yes(a.get("push")):
+        aus.append({"art": "push"})
+    if not any(x["art"] == "geraet" and x["geraet"] == dev for x in aus) and not outs:
+        aus.append({"art": "geraet", "geraet": dev, "sprechen": not nur_text and not any(x["art"] == "ha" for x in aus), "text": True})
+    if not ein:
+        ein.append({"art": "mikro", "geraet": dev})
+    cfg = {"modus": a.get("modus") or ("gespraech" if a.get("sprachen") else "einweg"), "nach": a.get("nach") or "de",
+           "von": a.get("von") or "auto", "sprachen": a.get("sprachen") or [], "ein": ein, "aus": aus}
+    if isinstance(cfg["sprachen"], str):
+        cfg["sprachen"] = [x for x in _re.split(r"[,/ ]+|\bund\b", cfg["sprachen"]) if x.strip()]
+    try:
+        s = ue_start(cfg, dev)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": ue_say_started(s), "_client": {"uebersetzer": {"id": s["id"]}}}
+
+
+def ue_say_started(s: dict) -> str:
+    v = _ue_view(s)
+    if s["modus"] == "gespraech":
+        a, b = v["sprachen_namen"]
+        head = f"Dolmetscher läuft: {a} und {b}. Sprechen Sie einfach, ich übersetze jeweils in die andere Sprache."
+    else:
+        head = f"Live-Übersetzung läuft: {v['von_name']} nach {v['nach_name']}."
+    ein = ", ".join(e["label"] for e in v["ein"])
+    aus = ", ".join(x["label"] for x in v["aus"])
+    return f"{head} Eingang: {ein}. Ausgang: {aus}. Beenden mit „Jarvis, Übersetzung beenden“."
+
+
+@_tool("ue_beenden", "Live-Übersetzer/Dolmetscher beenden (alle laufenden).", {}, "lesen", group=_UE_REG)
+async def _t_ue_stop(a, ctx):
+    done = ue_stop()
+    if not done:
+        return {"meldung": "Es läuft keine Übersetzung."}
+    return {"meldung": "Übersetzung beendet. Die Mitschrift finden Sie im Übersetzer-Fenster.", "_client": {"uebersetzer": {"stop": True}}}
+
+
+@_tool("ue_text", "Einen Text in eine Sprache übersetzen (einmalig, ohne Live-Modus). Jarvis spricht das Ergebnis in der Zielsprache.",
+       {"text": ("text", True, ""), "nach": ("text", True, "Zielsprache"), "von": ("text", False, "")}, "lesen", group=_UE_REG)
+async def _t_ue_text(a, ctx):
+    nach = ue_code(a.get("nach")) or "en"
+    if nach == "auto":
+        nach = "en"
+    tr, _p = await ue_translate(str(a.get("text") or ""), nach, ue_code(a.get("von")) or "auto")
+    if not tr:
+        return {"fehler": "Gerade ist keine KI erreichbar."}
+    return {"meldung": tr, "sprache": nach, "_client": {"ue_say": {"text": tr, "lang": nach}}}
+
+
+@_tool("ue_zeigen", "Das Übersetzer-Fenster öffnen.", {}, "lesen", group=_UE_REG)
+async def _t_ue_show(a, ctx):
+    return {"meldung": "Ich öffne den Live-Übersetzer.", "_client": {"uebersetzer": {}}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "uebersetzer", "ue_say")
+TOOL_BEREICHE.append(("uebersetzer", "Live-Übersetzer", ("ue_",), ("übersetz", "uebersetz", "dolmetsch", "englisch", "spanisch",
+                                                                   "französisch", "translate", "untertitel", "auf deutsch", "ins deutsche"),
+                      "Live übersetzen: jede Quelle (Mikro, PC-Ton, Link, Kamera, Datei) in jede Sprache, auf jedes Gerät/HA-Lautsprecher, Dolmetscher"))
+
+
+# ---------- Per Sprache ----------
+def _ue_lang_rx() -> str:
+    raw = [*UE_ALL.values(), *_UE_EXTRA_NAMES.values()]
+    names = sorted({n.lower() for n in raw} | {_norm_de(n) for n in raw}, key=len, reverse=True)
+    return r"(" + "|".join(_re.escape(n) for n in names) + r")\w*"
+
+
+_UE_L = _ue_lang_rx()
+_UE_STOP_ANY = _re.compile(r"\b(übersetz\w*|dolmetsch\w*|live-?übersetz\w*)\s+(beenden|beende|stoppen|stopp|stop|aus|ende|abschalten|ausschalten)\b"
+                           r"|\b(beende|stopp\w*|stop|schalte?)\s+(die\s+|den\s+)?(live-?)?(übersetzung|übersetzer|dolmetscher)(\s+aus)?\b"
+                           r"|\b(hör|höre)\s+auf\s+zu\s+übersetzen\b", _re.I)
+_UE_OPEN = _re.compile(r"^\s*(jarvis[\s,]*)?(öffne|zeig\w*)\s+(mir\s+)?(den\s+|die\s+|das\s+)?(live-?)?(übersetzer|übersetzung|dolmetscher)(-?fenster)?\s*[.!]?\s*$", _re.I)
+_UE_LIVE = _re.compile(r"\b(live-?übersetz\w*|übersetzungs-?modus|dolmetsch\w*|simultan\w*)\b"
+                       r"|\b(übersetz\w*)\b.*\b(live|laufend|alles|was\s+(ich|er|sie|man|wir)\s+(sag|sprech|red)\w*|ab\s+jetzt|gespräch|video|stream|"
+                       r"link|film|ton|kamera|https?://)"
+                       r"|\b(starte?|mach)\b.*\b(übersetzung|übersetzer)\b", _re.I)
+_UE_ONCE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:übersetz\w*|wie\s+sagt\s+man|was\s+heißt|was\s+heisst)\s+(?:mir\s+)?(?:bitte\s+)?[„\"']?(.+?)[“\"']?\s+"
+                       r"(?:ins|auf|in|nach)\s+" + _UE_L + r"[\s?.!]*$", _re.I)
+_UE_ONCE2 = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:übersetz\w*)\s+(?:mir\s+)?(?:bitte\s+)?(?:ins|auf|in|nach)\s+" + _UE_L + r"\s*[:,]?\s+(.+)$", _re.I)
+
+
+def _ue_langs_in(t: str) -> list[str]:
+    out = []
+    for m in _re.finditer(_UE_L, _norm_de(t)):
+        c = ue_code(m.group(1))
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
+async def ue_nl(text: str, dev: str) -> dict | None:
+    t = (text or "").strip()
+    low, nl = t.lower(), _norm_de(t)
+    if _UE_STOP_ANY.search(t):
+        return {"tool": ("ue_beenden", {})}
+    if _UE_OPEN.search(t):
+        return {"say": "Ich öffne den Live-Übersetzer.", "uebersetzer": {}}
+    m = _UE_ONCE.search(t)
+    if m and not _UE_LIVE.search(t):
+        return {"tool": ("ue_text", {"text": m.group(1), "nach": m.group(2)})}
+    m = _UE_ONCE2.search(t)
+    if m and not _UE_LIVE.search(t):
+        return {"tool": ("ue_text", {"text": m.group(2), "nach": m.group(1)})}
+    if not _UE_LIVE.search(t):
+        return None
+    a: dict = {}
+    url = _re.search(r"(https?|rtsps?|rtmps?|srt)://\S+", t)
+    if url:
+        a["url"] = url.group(0).rstrip(").,!?“\"'")
+    plain = _norm_de(_re.sub(r"(https?|rtsps?|rtmps?|srt)://\S+", " ", t))
+    langs = _ue_langs_in(plain)
+    m_von = _re.search(r"\b(?:von|aus)\s+(?:dem\s+)?" + _UE_L, plain)
+    m_nach = _re.search(r"\b(?:nach|ins|auf|in)\s+(?:das\s+)?" + _UE_L, plain)
+    gespr = _re.search(r"\b(dolmetsch\w*|gespräch|unterhaltung|zwischen)\b", low) and not url
+    if gespr and len(langs) >= 2:
+        a["modus"], a["sprachen"] = "gespraech", langs[:2]
+    elif gespr and len(langs) == 1:
+        a["modus"], a["sprachen"] = "gespraech", (["de", langs[0]] if langs[0] != "de" else ["de", "en"])
+    else:
+        von = ue_code(m_von.group(1)) if m_von else ""
+        nach = ue_code(m_nach.group(1)) if m_nach else ""
+        rest = [c for c in langs if c not in (von, nach)]
+        if not nach:
+            nach = rest[0] if von and rest else "de" if von != "de" else "en"
+            if not von and rest and rest[0] != "de":  # „Übersetze live Englisch“ = aus dem Englischen ins Deutsche
+                von, nach = rest[0], "de"
+        a["nach"] = nach
+        if von:
+            a["von"] = von
+    if _re.search(r"\b(pc-?ton|ton\s+(vom|am|des)\s+(pc|computer|rechner)|was\s+am\s+(pc|computer|rechner)\s+läuft|systemton|vom\s+bildschirm)", low):
+        a["pc_ton"] = "ja"
+    if _re.search(r"\b(untertitel|nur\s+(als\s+)?text|lautlos|stumm|nicht\s+(vor)?sprechen)", low):
+        a["untertitel_nur"] = "ja"
+    if _re.search(r"\b(push|uhr)\b", low):
+        a["push"] = "ja"
+    for m_out in _re.finditer(r"\b(?:über|auf|aus)\s+(?:den|dem|die|der|das|meinem|meinen|meiner|meine)\s+(.{2,60}?)\s*(?:\baus\b|ausgeben|ausgabe|abspielen|"
+                              r"wiedergeben|sprechen|vorlesen|\bund\b|$|[.!,])", low):
+        what = m_out.group(1)
+        if _re.match(_UE_L, _norm_de(what)):
+            continue
+        if _re.search(r"(lautsprecher|box|speaker|echo|sonos|nest|homepod|fernseher|\btv\b)", what) and _ha_ready():
+            a["lautsprecher"] = what
+            break
+        if _ue_find_devices(what):
+            a["ausgang_geraete"] = what
+            break
+    m_in = _re.search(r"\b(?:vom|von\s+meinem|mikro(?:fon)?\s+(?:vom|des|am))\s+(handy|pc|tablet|laptop|computer|[\wäöü-]{3,30})\b", low)
+    if m_in and not a.get("pc_ton") and not ue_code(m_in.group(1)) and _ue_find_devices(m_in.group(1)):
+        a["eingang_geraete"] = m_in.group(1)
+    return {"tool": ("ue_starten", a)}
+
+
+_ue_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Live-Übersetzer per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _ue_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if 2 < len(t) < 2000 and _re.search(r"übersetz|dolmetsch|simultan|wie\s+sagt\s+man|was\s+hei(ß|ss)t", t, _re.I):
+        try:
+            r = await ue_nl(t, dev)
+            if r:
+                if r.get("tool"):
+                    name, args = r["tool"]
+                    ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+                    res = await tool_run(name, args, ctx)
+                    if res.get("_needs_ok"):
+                        return _ask_tool(dev, name, args, ctx, "{meldung}")
+                    if res.get("fehler"):
+                        return {"handled": True, "say": str(res["fehler"]), "display": str(res["fehler"])}
+                    say = str(res.get("meldung") or "Erledigt.")
+                    out = {"handled": True, "say": say, "display": say}
+                    cl = res.get("_client") or {}
+                    for k in ("uebersetzer", "ue_say"):
+                        if cl.get(k) is not None:
+                            out[k] = cl[k]
+                    if cl.get("ue_say"):
+                        out["say"] = ""  # spricht der Client in der Zielsprache
+                    return out
+                out = {"handled": True, "say": r.get("say", ""), "display": r.get("say", "")}
+                if r.get("uebersetzer") is not None:
+                    out["uebersetzer"] = r["uebersetzer"]
+                return out
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Übersetzer per Sprache: {exc!r}", flush=True)
+    return await _ue_prev_phase2(text, dev)
+
+
+@app.on_event("startup")
+async def _ue_startup() -> None:
+    if IS_PC:
+        return
+    UE_DIR.mkdir(parents=True, exist_ok=True)
+    for s in ue_active():  # nach Neustart: Link/Kamera laufen weiter
+        _ue_run_server_inputs(s)
+
+
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
