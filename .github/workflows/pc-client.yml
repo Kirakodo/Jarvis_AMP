@@ -63,6 +63,8 @@ jobs:
           python tests/cyber_lage_test.py
       - name: Meeting-Modus (Themen, Info-Karten)
         run: python tests/meeting_test.py
+      - name: Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)
+        run: python tests/mikrofon_test.py
       - name: Live-Übersetzer (Sprache, Dolmetscher, Echo, Link-Stream, Datei, Export)
         run: python tests/uebersetzer_test.py
       - name: WLAN-Sensor (RuView)

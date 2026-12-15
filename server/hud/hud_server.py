@@ -24,6 +24,7 @@ PC-Betrieb (Sprache wird am PC erkannt, nur Text geht zum Server):
 
 from __future__ import annotations
 
+import contextvars
 import base64
 import hmac
 import io
@@ -1140,6 +1141,43 @@ async def stt_model_set(request: Request):
     return JSONResponse(_stt_info())
 
 
+# Mikrofon-Profil der Anfrage (Empfindlichkeit, Verstärkung), gesetzt von /stt und /ue/stt; asyncio.to_thread nimmt es mit
+_stt_opts: contextvars.ContextVar[tuple[float, float]] = contextvars.ContextVar("stt_opts", default=(1.0, 1.0))
+
+
+def _stt_opts_set(sens, gain) -> None:
+    def num(v, lo, hi):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return 1.0
+        return min(hi, max(lo, f)) if f == f else 1.0
+    _stt_opts.set((num(sens, 0.5, 4.0), num(gain, 1.0, 8.0)))
+
+
+def _stt_level(x: np.ndarray, gain: float = 1.0) -> np.ndarray:
+    """Lautstärke angleichen. gain > 1: leise Sprache (Vortrag, Flüstern) bis zu gain-fach über die Spitzen-Angleichung
+    hinaus anheben; einzelne laute Spitzen (Husten, Klopfen) werden dabei weich begrenzt statt alles leise zu lassen."""
+    peak = float(np.max(np.abs(x))) if x.size else 0.0
+    if peak <= 0:
+        return x.astype(np.float32)
+    g = 0.9 / peak
+    if gain > 1.0 and x.size >= 480:
+        k = x.size // 480
+        e = np.sqrt(np.mean(x[: k * 480].reshape(k, 480) ** 2, axis=1))
+        lvl = float(np.percentile(e, 90))
+        if lvl > 1e-5:
+            g2 = max(g, min(0.12 / lvl, g * gain))
+            if g2 > g:
+                return (0.95 * np.tanh(x * g2 / 0.95)).astype(np.float32)
+    return (x * g).astype(np.float32)
+
+
+def _stt_vad(sens: float) -> dict:
+    """Stimmenerkennung (Silero) bei hoher Empfindlichkeit nachsichtiger, sonst Standard."""
+    return {"threshold": round(max(0.2, 0.5 - 0.1 * (sens - 1)), 2)} if sens > 1 else {}
+
+
 def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
     from faster_whisper import decode_audio
     x = decode_audio(io.BytesIO(raw), sampling_rate=16000).astype(np.float32)
@@ -1150,12 +1188,13 @@ def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
     freqs = np.fft.rfftfreq(x.size, 1 / 16000)
     spec[freqs < 100] = 0
     x = np.fft.irfft(spec, n=x.size).astype(np.float32)
-    # Lautstaerke angleichen
+    # Lautstaerke angleichen (mit Mikrofon-Profil auch leise Sprache anheben)
+    sens, gain = _stt_opts.get()
     peak = float(np.max(np.abs(x))) or 1.0
-    x = x * (0.9 / peak)
+    x = _stt_level(x, gain)
     with _stt_lock:
         segs, _ = _stt_get().transcribe(
-            x, language="de", beam_size=5, vad_filter=True,
+            x, language="de", beam_size=5, vad_filter=True, vad_parameters=_stt_vad(sens) or None,
             initial_prompt=STT_PROMPT.replace("Jarvis", hotword), hotwords=hotword, condition_on_previous_text=False,
         )
         segs = list(segs)
@@ -1165,8 +1204,10 @@ def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
 
 
 @app.post("/stt")
-async def stt(file: UploadFile, language: str = Form("de"), hotword: str = Form("Jarvis")):
+async def stt(file: UploadFile, language: str = Form("de"), hotword: str = Form("Jarvis"),
+              sens: str = Form("1"), gain: str = Form("1")):
     raw = await file.read()
+    _stt_opts_set(sens, gain)
     hotword = "".join(c for c in hotword if c.isalnum() or c in " -.")[:30].strip() or "Jarvis"
     try:
         result = await asyncio.to_thread(_stt_run, raw, hotword)
@@ -70419,11 +70460,14 @@ def _ue_vad_cut(pcm: np.ndarray, rate: int = 16000) -> int:
 
 def _ue_stt_pcm(pcm: np.ndarray, lang: str = "", pair: list[str] | None = None) -> dict:
     """Spracherkennung für jede Sprache (Whisper erkennt die Sprache selbst)."""
+    sens, gain = _stt_opts.get()
     peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
-    if peak < 0.01:
+    if peak < 0.01 / sens:
         return {"text": "", "lang": ""}
-    x = (pcm * (0.9 / peak)).astype(np.float32)
+    x = _stt_level(pcm, gain)
     kw = {"beam_size": 3, "vad_filter": True, "condition_on_previous_text": False}
+    if _stt_vad(sens):
+        kw["vad_parameters"] = _stt_vad(sens)
     with _stt_lock:
         model = _stt_get()
         segs, info = model.transcribe(x, language=lang if lang and lang != "auto" else None, **kw)
@@ -70609,9 +70653,11 @@ def ue_export(sid: str, fmt: str = "txt") -> tuple[str, str]:
 
 # ---------- Endpunkte am eigenen Gerät (am PC lokal, nicht zum Server) ----------
 @app.post("/ue/stt")
-async def ue_stt(file: UploadFile, sprache: str = Form(""), paar: str = Form("")):
-    """Ton dieses Geräts erkennen, in jeder Sprache. sprache: Code oder leer/auto; paar: „de,es“ für den Dolmetscher."""
+async def ue_stt(file: UploadFile, sprache: str = Form(""), paar: str = Form(""), sens: str = Form("1"), gain: str = Form("1")):
+    """Ton dieses Geräts erkennen, in jeder Sprache. sprache: Code oder leer/auto; paar: „de,es“ für den Dolmetscher.
+    sens/gain: Mikrofon-Profil (leise Sprache, Vortrag)."""
     raw = await file.read()
+    _stt_opts_set(sens, gain)
     try:
         from faster_whisper import decode_audio  # noqa: PLC0415
         x = await asyncio.to_thread(lambda: decode_audio(io.BytesIO(raw), sampling_rate=16000).astype(np.float32))
