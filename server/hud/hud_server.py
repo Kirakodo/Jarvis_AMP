@@ -62807,7 +62807,7 @@ TOOL_BEREICHE = [
      "Reverse Engineering: Programme/Apps/Firmware/Netzwerk-Mitschnitte laden, untersuchen, dekompilieren, Strings, 3D-Nachbau"),
     ("mail", "E-Mail", ("mail_",), ("mail", "e-mail", "email", "postfach", "posteingang", "newsletter", "werbung", "spam", "absender", "antwort an", "schreib"),
      "E-Mail-Konten: lesen, suchen, schreiben, senden, weiterleiten, ordnen, Papierkorb, Regeln, Wächter, Designs"),
-    ("kamera", "Kameras", ("kamera_", "kennzeichen", "taetigkeit_regel", "taetigkeiten_leeren"), ("kamera", "kennzeichen", "zaehl", "zähl", "aufnahme", "gesicht", "schwenk", "ueberwach", "überwach", "taetigkeit", "tätigkeit"),
+    ("kamera", "Kameras", ("kamera_", "kameras", "kennzeichen", "taetigkeit"), ("kamera", "kennzeichen", "zaehl", "zähl", "aufnahme", "gesicht", "schwenk", "ueberwach", "überwach", "taetigkeit", "tätigkeit"),
      "Kameras: Regeln, Objekte, Zählen, Aufnahmen suchen, Kennzeichen, Text lesen, schwenken, neue Kamera aus Link"),
     ("esp", "ESP-Geräte & ThinkKira", ("geraet_status", "geraet_steuern", "geraet_update", "geraet_neustart", "geraet_einstellung", "geraet_anlegen",
                                       "geraet_entfernen", "geraete_liste", "geraete_suchen", "geraete_zeigen"),
@@ -62841,6 +62841,18 @@ TOOL_BEREICHE = [
      "Claude-API-Kosten, Claude-Aufträge starten/beantworten/stoppen/freigeben"),
     ("regalblick", "Regalblick", ("regalblick_",), ("regal", "regalblick", "wo liegt", "wo ist mein", "wo sind meine", "gefunden"),
      "Regalblick: Dinge in Regalen suchen, Funde, Liste"),
+    # Sven (15.12.): neue Funktionen einsortieren. Bisher Kern (immer ganz im Prompt), jetzt eigene Bereiche:
+    ("pc", "PC-Steuerung", ("pc_",), ("pc", "computer", "rechner", "laptop", "browser", "programm", "lautstärke", "lauter", "leiser",
+                                    "medien", "skript", "sperr", "bildschirm", "öffne", "starte", "schließ", "beende"),
+     "Den PC steuern: Programme öffnen/schließen, Links, Medien, Lautstärke, Musik, Skripte, Status, sperren, Bildschirm, Browserverlauf"),
+    ("onedrive", "OneDrive", ("onedrive",), ("onedrive", "one drive", "cloud", "datei", "ordner"),
+     "OneDrive: Stand, abgleichen, Dateien suchen, Datei einlesen und lernen"),
+    ("jgeraete", "Jarvis-Geräte", ("geraete", "geraet_werte", "geraet_umbenennen"), ("gerät", "geraet", "handy", "akku", "online", "verbunden",
+                                                                                 "umbenenn", "home assistant", "ha "),
+     "Mit Jarvis verbundene Geräte (PC, Handy, Uhr, HA): wer ist online, Werte (CPU, RAM, Akku …), umbenennen"),
+    ("gpflege", "Gedächtnis pflegen", ("gedaechtnis_",), ("gedächtnis", "gedaechtnis", "erinnerung", "vergiss", "lösch", "loesch", "übernehm",
+                                                         "uebernehm", "bestätig", "aufräum", "aufraeum", "filter"),
+     "Gedächtnis aufräumen: prüfen, Einträge auswählen, nach Filter sammeln löschen/übernehmen/ablehnen"),
 ]
 _TB_OFF = {"gedaechtnis", "merken", "termine", "websuche", "home_assistant", "befehl", "anzeigen", "einstellung", "kamera_ansehen"}  # bleiben immer Kern
 
@@ -62929,12 +62941,24 @@ async def _t_werkzeuge_bereich(a, ctx):
 
 
 # Fenster KI-Werkzeuge: nach Bereich sortieren statt 170 unter "Jarvis"
+# Sven (15.12.): auch die restlichen Kern-Werkzeuge in Gruppen statt einzeln unter "Jarvis" (nur Fenster, Prompt bleibt gleich).
+_TB_FENSTER = {
+    "Zeit & Erinnerungen": ("timer", "wecker", "erinnerung", "termine", "benachrichtigung", "benachrichtigungen", "alarme"),
+    "Jarvis selbst": ("einstellungen", "einstellung", "app_update", "alles_aktualisieren", "modell_update", "ki_reihenfolge",
+                      "dienst_neustarten", "systemstatus", "jarvis_anpassen", "hud_vorlage", "hud_bedienen", "handgesten",
+                      "werkzeug_freigabe", "werkzeug_protokoll", "werkzeuge_bereich", "hud_passwort_freigabe", "github_pr"),
+    "3D-Designer": ("designer3d",),
+}
 for _tn, _tt in TOOLS.items():
     _tbb = _tb_of(_tn)
-    if _tbb and _tt.get("group") in ("Jarvis", "", None):
+    if _tbb in ("onedrive", "gpflege") and _tt.get("group") in ("Jarvis", "", None):
+        _tt["group"] = "Gedächtnis & Dokumente"
+    elif _tbb and _tt.get("group") in ("Jarvis", "", None):
         _tt["group"] = _TB_NAME[_tbb]
     elif not _tbb and _tt.get("group") == "Jarvis" and _tn.startswith(("gedaechtnis", "merken", "verlauf_", "dokument", "onedrive")):
         _tt["group"] = "Gedächtnis & Dokumente"
+    elif not _tbb and _tt.get("group") in ("Jarvis", "System", "GitHub", "", None):
+        _tt["group"] = next((g for g, ns in _TB_FENSTER.items() if _tn in ns), _tt.get("group"))
 
 
 
@@ -63055,7 +63079,7 @@ async def hpw_copied(request: Request):
 
 
 @_tool("hud_passwort_freigabe", "Nur per Knopf in einer Push-Meldung: Anzeige des HUD-Passworts auf einem anderen Gerät erlauben oder ablehnen.",
-       {"id": ("text", True, "Anfrage"), "ok": ("text", True, "ja oder nein")}, "knopf", group="System")
+       {"id": ("text", True, "Anfrage"), "ok": ("text", True, "ja oder nein")}, "knopf", group="Jarvis selbst")
 async def _t_hpw_freigabe(a, ctx):
     c = _HPW.get(str(a.get("id") or ""))
     if not ctx.get("push") or not c or int(ctx.get("push") or 0) != c.get("push"):

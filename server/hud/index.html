@@ -25260,6 +25260,7 @@ const VIEWS = (() => {
 const HUB = (() => {
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
+    { id: "g-mit", n: "Mitschreiben", i: "i-note", g: "jarvis", hub: ["listen", "meeting"], menu: true, say: ["mitschreiben", "mitschreib-gruppe"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv"], say: ["server", "meine server"] },
     { id: "g-vm", n: "Virtuelle Geräte", i: "i-pc", g: "tools", hub: ["android", "windows", "linux"], say: ["virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "ruview"], say: ["geräte", "meine geräte", "gerätegruppe"] },
@@ -25267,7 +25268,7 @@ const HUB = (() => {
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["daten", "re", "sim", "deepfake"], say: ["labore", "labor", "die labore"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "maildesign"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
-    { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen"], menu: true, say: ["anzeige-gruppe"] },
+    { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
   const LKEY = "jarvis.hub.last";
@@ -25286,8 +25287,8 @@ const HUB = (() => {
       ACTS.splice(at, 0, { id: d.id, n: d.n, i: d.i, g: d.g, m: d.id, hub: d.hub, menu: !!d.menu });
       for (const id of ms) ACT(id).in = d.id;
     }
-    // Werkzeuge in fester Reihenfolge: Gruppen wie in DEF, Weltblick vor Anzeige, Unbekanntes (neue Funktionen) dahinter
-    const ORD = ["g-cyber", "g-server", "g-vm", "g-geraete", "g-fern", "g-labor", "g-kreativ", "wb", "g-anzeige"];
+    // Werkzeuge in fester Reihenfolge: Gruppen wie in DEF (Weltblick steckt in Anzeige), Unbekanntes (neue Funktionen) dahinter
+    const ORD = ["g-cyber", "g-server", "g-vm", "g-geraete", "g-fern", "g-labor", "g-kreativ", "g-anzeige"];
     const tools = ACTS.filter(a => a.g === "tools"), rest = ACTS.filter(a => a.g !== "tools");
     const rank = a => { const i = ORD.indexOf(a.id); return i < 0 ? ORD.length : i; };
     const sorted = tools.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
