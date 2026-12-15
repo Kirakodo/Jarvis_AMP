@@ -66237,14 +66237,14 @@ async def _t_cy_dms_aus(a, ctx):
        {"seite": ("text", False, "")}, "lesen", group=_CYG)
 async def _t_cy_zeigen(a, ctx):
     s = str(a.get("seite") or "")
-    return {"meldung": "Ich öffne das Hacker-Terminal." if s == "terminal" else "Ich öffne das Cyber-Protokoll.", "_client": {"cyber": {"tab": s}}}
+    return {"meldung": "Ich öffne das Hacker-Terminal." if s == "terminal" else "Ich öffne Sicherheit.", "_client": {"cyber": {"tab": s}}}
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "cyber")
-TOOL_BEREICHE.append(("cyber", "Cyber-Protokoll", ("cyber_",), ("lockdown", "protokoll", "ghost", "geist", "mithör", "mithoer", "dead", "totmann",
+TOOL_BEREICHE.append(("cyber", "Sicherheit", ("cyber_",), ("lockdown", "protokoll", "ghost", "geist", "mithör", "mithoer", "dead", "totmann",
                       "vertrauensperson", "schlüssel", "code", "terminal", "hacker", "tür", "tuer", "fenster offen", "einbruch", "alarm"),
                       "Lockdown, stiller Alarm, Tür-/Fenster-Wache, Ghost-Modus, wer hört mit, Stimm-Schlüssel, Dead-Man-Switch, Hacker-Terminal"))
-_TB_NAME["cyber"] = "Cyber-Protokoll"
+_TB_NAME["cyber"] = "Sicherheit"
 
 
 # ---------------- Per Sprache ohne Fenster ----------------
@@ -66257,7 +66257,7 @@ _CY_MIT = _re.compile(r"\b(wer|was)\s+(hört|hoert|sieht|lauscht)\s+(gerade\s+|g
 _CY_WACHE = _re.compile(r"\b(welche|sind|ist)\b.*\b(türen?|tuer\w*|fenster|tore?)\b.*\b(offen|auf|zu|geschlossen)\b|\btür[\s-]*(?:und|/)[\s-]*fenster[\s-]*wache\b", _re.I)
 _CY_DMS = _re.compile(r"\b(dead[\s-]*man[\s-]*switch|totmann\w*|dead[\s-]*man)\b", _re.I)
 _CY_OK = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:mir geht(?:'s| es) gut|ich bin (?:okay|ok|da|wach|in ordnung)|alles (?:ok|okay|gut|in ordnung)(?: bei mir)?|ich lebe noch)[\s.!]*$", _re.I)
-_CY_OPEN = _re.compile(r"\b(öffne|zeig\w*|starte?)\b.*\b(cyber[\s-]*protokoll|cyber[\s-]*zentrale|hacker[\s-]*terminal|cyber[\s-]*terminal|jarvis[\s-]*terminal)\b", _re.I)
+_CY_OPEN = _re.compile(r"\b(öffne|zeig\w*|starte?)\b.*\b(sicherheit|cyber[\s-]*protokoll|cyber[\s-]*zentrale|hacker[\s-]*terminal|cyber[\s-]*terminal|jarvis[\s-]*terminal)\b", _re.I)
 _CY_STATUS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:cyber[\s-]*(?:status|lage)|sicherheits[\s-]*lage|status cyber[\s-]*protokoll|lage(?:bericht)? sicherheit)[\s.!?]*$", _re.I)
 _CY_CODE_SET = _re.compile(r"\b(?:neuer|setze?|ändere?|stelle?)\b.*\b(?:stimm[\s-]*schlüssel|sicherheits[\s-]*code)\b", _re.I)
 
@@ -66275,9 +66275,9 @@ async def cy_nl(text: str, dev: str):
         return "Schön zu hören. " + cy_dms_say()
     if _CY_OPEN.search(t):
         tab = "terminal" if _re.search(r"terminal", t, _re.I) else ""
-        return {"say": "Ich öffne das Hacker-Terminal." if tab else "Ich öffne das Cyber-Protokoll.", "cyber": {"tab": tab}}
+        return {"say": "Ich öffne das Hacker-Terminal." if tab else "Ich öffne Sicherheit.", "cyber": {"tab": tab}}
     if _CY_CODE_SET.search(t):
-        return {"say": "Den Code stellst du im Fenster Cyber-Protokoll ein, Reiter Schlüssel. Ich öffne es.", "cyber": {"tab": "schluessel"}}
+        return {"say": "Den Code stellst du im Fenster Sicherheit ein, Reiter Schlüssel. Ich öffne es.", "cyber": {"tab": "schluessel"}}
     if _CY_ZEIT.search(t):
         return cy_zeitleiste_say()
     if _CY_LD_AUS.search(t):

@@ -127,6 +127,8 @@ with TestClient(h.app) as cl:
     check(cl.get(f"/j/cyber/foto/{ld['id']}/..%2Fsecrets.json", headers=hd).status_code in (400, 404), "Foto-Pfad bleibt im Ordner")
     check(h._q("SELECT id FROM facts WHERE source='Cyber-Protokoll' AND ref LIKE 'cyber:lockdown:%'"), "Lockdown steht im Gehirn")
 
+    for _d in ("pc1", "pc2", "kn"):  # Geräte gelten nur 20 s als da (Windows-CI ist langsam)
+        h._devices[_d]["seen"] = time.time()
     # 2) Tür-/Fenster-Wache im Lockdown: Änderungen -> Zeitleiste + Push
     PUSH.clear()
     STATES[4]["state"] = "on"
@@ -143,6 +145,8 @@ with TestClient(h.app) as cl:
     r = run(say("Zeig mir die Lockdown-Zeitleiste"))
     check("Lockdown läuft seit" in r["say"], "Zeitleiste per Sprache")
 
+    for _d in ("pc1", "pc2", "kn"):  # Geräte gelten nur 20 s als da (Windows-CI ist langsam)
+        h._devices[_d]["seen"] = time.time()
     # 3) Stimm-Schlüssel: Code festlegen, Aufheben nur mit Code
     j = cl.post("/j/cyber", json={"aktion": "code", "neu": "vier sieben eins eins Falke"}, headers=hd).json()
     check("gespeichert" in j.get("meldung", ""), "Code gespeichert")
@@ -185,6 +189,8 @@ with TestClient(h.app) as cl:
     r = run(h.tool_run("cyber_status", {}, {"dev": "pc1"}))
     check("antwort" in r, "Nur-Lesen-Werkzeug ohne Schlüssel")
 
+    for _d in ("pc1", "pc2", "kn"):  # Geräte gelten nur 20 s als da (Windows-CI ist langsam)
+        h._devices[_d]["seen"] = time.time()
     # 4) Stiller Alarm: neutrale Antwort, Lockdown + Vertrauensperson
     cl.post("/j/cyber", json={"aktion": "conf", "conf": {"still_wort": "Ananas-Torte", "dms_name": "Mia", "dms_mail": "mia@example.org",
                                                           "dms_sms": "+49 176 1234567"}}, headers=hd)
@@ -200,6 +206,8 @@ with TestClient(h.app) as cl:
     check(any("Stiller Alarm" in p[0] for p in PUSH), "Push an App + Uhr")
     j = cl.post("/j/cyber", json={"aktion": "aufheben", "pin": "4711 Falke"}, headers=hd).json()
 
+    for _d in ("pc1", "pc2", "kn"):  # Geräte gelten nur 20 s als da (Windows-CI ist langsam)
+        h._devices[_d]["seen"] = time.time()
     # 5) Ghost-Modus: Kamera am Server aus, Standort wird nicht angenommen, „Wer hört mit?“
     cl.post("/j/cyber/puls", json={"mic": True, "cam": True, "geo": False}, headers=hd)
     r = run(say("Wer hört gerade mit?"))
@@ -215,6 +223,8 @@ with TestClient(h.app) as cl:
     r = run(say("Ghost-Modus aus"))
     check(not h.cy_ghost().get("an"), "Ghost-Modus aus")
 
+    for _d in ("pc1", "pc2", "kn"):  # Geräte gelten nur 20 s als da (Windows-CI ist langsam)
+        h._devices[_d]["seen"] = time.time()
     # 6) Dead-Man-Switch: Vorwarnung, Auslösen, Entwarnung
     cl.post("/j/cyber", json={"aktion": "conf", "conf": {"dms_an": True, "dms_stunden": 48}}, headers=hd)
     check(h.cy_conf()["dms_stunden"] == 48, "Standard 48 Stunden")
@@ -245,6 +255,8 @@ with TestClient(h.app) as cl:
     j = cl.post("/j/cyber", json={"aktion": "conf", "conf": {"dms_mail": "kaputt"}}, headers=hd).json()
     check("E-Mail" in j.get("fehler", ""), "Falsche Mail-Adresse wird abgewiesen")
 
+    for _d in ("pc1", "pc2", "kn"):  # Geräte gelten nur 20 s als da (Windows-CI ist langsam)
+        h._devices[_d]["seen"] = time.time()
     # 7) Hacker-Terminal + Live-Protokoll
     j = cl.post("/j/cyber/term", json={"cmd": "hilfe"}, headers=hd).json()
     check(any("lockdown" in z for z in j["zeilen"]), "Terminal: hilfe")
@@ -259,6 +271,8 @@ with TestClient(h.app) as cl:
     j = cl.post("/j/cyber/term", json={"cmd": "status"}, headers=hd).json()
     check(j["zeilen"][0].startswith("Cyber-Protokoll:"), "Terminal: status")
 
+    for _d in ("pc1", "pc2", "kn"):  # Geräte gelten nur 20 s als da (Windows-CI ist langsam)
+        h._devices[_d]["seen"] = time.time()
     # 8) Fenster-Daten, Öffnen per Sprache, Werkzeug-Bereich
     j = cl.get("/j/cyber", headers=hd).json()
     check(all(k in j for k in ("lockdown", "ghost", "dms", "schluessel", "mithoerer", "conf")), "/j/cyber liefert alles fürs Fenster")
@@ -267,6 +281,8 @@ with TestClient(h.app) as cl:
     check(r.get("cyber", {}).get("tab") == "terminal", "„Öffne das Hacker-Terminal“")
     r = run(say("Öffne das Cyber-Protokoll"))
     check(r.get("cyber") == {"tab": ""}, "„Öffne das Cyber-Protokoll“")
+    r = run(say("Öffne Sicherheit"))
+    check(r.get("cyber") == {"tab": ""}, "„Öffne Sicherheit“ (Ordner Cyber aufgelöst, 15.12.)")
     check(h._tb_of("cyber_lockdown") == "cyber", "Werkzeuge im Bereich cyber")
     r = run(say("Starte das Programm Editor"))
     check(not (r or {}).get("cyber"), "Andere Befehle bleiben unberührt")
