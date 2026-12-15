@@ -267,6 +267,8 @@ with TestClient(h.app) as cl:
     check(r.get("cyber", {}).get("tab") == "terminal", "„Öffne das Hacker-Terminal“")
     r = run(say("Öffne das Cyber-Protokoll"))
     check(r.get("cyber") == {"tab": ""}, "„Öffne das Cyber-Protokoll“")
+    r = run(say("Öffne Sicherheit"))
+    check(r.get("cyber") == {"tab": ""}, "„Öffne Sicherheit“ (Ordner Cyber aufgelöst, 15.12.)")
     check(h._tb_of("cyber_lockdown") == "cyber", "Werkzeuge im Bereich cyber")
     r = run(say("Starte das Programm Editor"))
     check(not (r or {}).get("cyber"), "Andere Befehle bleiben unberührt")
