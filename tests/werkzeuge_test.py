@@ -51,7 +51,11 @@ async def main():
                               ("Was läuft heute auf Netflix?", "film", "- film_empfehlen("),
                               ("Ist jemand zuhause?", "raum", "- raum_status("),
                               ("Installiere Firefox auf dem Linux-PC", "linux", "- linux_installieren("),
-                              ("Flashe meinen Rabbit R1", "r1", "- r1_umflashen(")]:
+                              ("Flashe meinen Rabbit R1", "r1", "- r1_umflashen("),
+                              ("Öffne Notepad am PC", "pc", "- pc_oeffnen("),
+                              ("Such in OneDrive nach der Rechnung", "onedrive", "- onedrive_suchen("),
+                              ("Wie voll ist der Akku vom Handy?", "jgeraete", "- geraet_werte("),
+                              ("Lösch alle Gedächtnis-Einträge aus OneDrive", "gpflege", "- gedaechtnis_sammel(")]:
         txt = h._tool_lines(True, frage)
         check(bid in h._tb_match(frage) and probe in txt, f"„{frage}“ klappt Bereich {bid} aus")
     check(not h._tb_match("Hallo, wie geht's?"), "Smalltalk klappt nichts aus")
