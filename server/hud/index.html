@@ -1524,6 +1524,23 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .listen-bar .small-btn.go { border-color: var(--warn); color: var(--warn); }
   #btn-listen.active, [data-act="listen"].active, [data-mact="listen"].active { border-color: var(--warn); color: var(--warn); background: rgba(255,181,71,.14); }
   body.mobile .listen-bar { top: 54px; }
+  .listen-bar .lb-mic { grid-column: 1 / -1; }
+  .mic-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--muted); }
+  .mic-ctl .mc-l { display: inline-flex; align-items: center; gap: 4px; }
+  .mic-ctl .mc-l .i { width: 14px; height: 14px; }
+  .mic-ctl .mc-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .mic-ctl .mc-seg button { background: none; border: 0; color: var(--muted); padding: 4px 9px; font: inherit; cursor: pointer; }
+  .mic-ctl .mc-seg button + button { border-left: 1px solid var(--line); }
+  .mic-ctl .mc-seg button.on { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+  .mic-ctl .mc-s { display: inline-flex; align-items: center; gap: 5px; }
+  .mic-ctl .mc-s input { width: 84px; }
+  .mic-ctl .mc-meter { position: relative; flex: 1 1 70px; min-width: 70px; max-width: 160px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .mic-ctl .mc-meter i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--muted); transition: width .12s; }
+  .mic-ctl .mc-meter.hot i { background: var(--ok, #3ddc84); }
+  .mic-ctl .mc-meter b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--warn); }
+  body.mobile .mic-ctl .mc-s input { width: 64px; }
+  .set-sec h4.mic-h { margin: 12px 0 2px; font-size: 11.5px; letter-spacing: .06em; color: var(--accent); }
+
   @keyframes lbPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
 
 
@@ -1962,6 +1979,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <span class="lb-dot"></span>
   <span><span class="lb-title" id="lb-title">ZUHÖR-MODUS</span><span class="lb-meta" id="lb-meta">00:00</span></span>
   <span class="lb-btns"><button class="small-btn go" data-act="listen-stop" title="Beenden und auswerten (oder sagen: „Zuhören beenden“)">Beenden</button><button class="small-btn" data-act="listen-drop" title="Abbrechen, nichts speichern">Verwerfen</button></span>
+  <div class="lb-mic" id="lb-mic"></div>
   <div class="lb-last" id="lb-last"></div>
   <div class="lb-hint" id="lb-hint">Zum Beenden sagen oder tippen: „Zuhören beenden“</div>
 </div>
@@ -2456,10 +2474,39 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 
     <section class="set-sec" data-scope="dev" data-sec="erkennung">
     <h3>Wachwort-Erkennung</h3>
-    <div class="row"><label for="opt-wakesens">Empfindlichkeit</label><input type="range" id="opt-wakesens" min="0.5" max="2" step="0.1"></div>
+    <div class="row"><label for="opt-wakesens">Empfindlichkeit</label><input type="range" id="opt-wakesens" min="0.5" max="4" step="0.1"></div>
     <div class="row"><label>Wachwort-Training</label><span><button class="small-btn" id="wt-start" data-act="wt-start">Training starten</button> <button class="small-btn" data-act="wt-reset">Zurücksetzen</button></span></div>
     <p class="hint" id="wt-state"></p>
     <p class="hint">Training: Jarvis hört, wie er auf diesem Gerät dein „Jarvis“ versteht, und lernt die Varianten. Reagiert er fälschlich, sag „Fehlalarm“ oder tippe auf „Das war kein Jarvis“ unter dem Kern. Hören mehrere Geräte das Wachwort, antwortet nur das, das dich am lautesten und deutlichsten hört.</p>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="mikrofon">
+    <h3>Mikrofon-Empfindlichkeit</h3>
+    <p class="hint">Für jede Nutzung einzeln. „Leise sprechen“ und „Vortrag“ lassen Jarvis auch leise oder entfernte Sprache verstehen. Geht auch per Sprache: „Mikrofon empfindlicher“, „Vortragsmodus“, „Mikrofon für Meeting auf leise“, „Empfindlichkeit für Zuhören auf 3“. Beim Zuhören und im Meeting auch direkt in der Leiste oben. Die Empfindlichkeit fürs Wachwort steht unter Wachwort-Erkennung.</p>
+    <h4 class="mic-h">Wachwort und Sprachbefehle</h4>
+    <div class="row"><label for="opt-mic-wake-p">Wachwort und Sprachbefehle: Profil</label><select id="opt-mic-wake-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row"><label for="opt-mic-wake-g">Wachwort und Sprachbefehle: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-wake-g" min="1" max="8" step="1"></div>
+    <div class="row"><label for="opt-mic-wake-f">Wachwort und Sprachbefehle: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-wake-f"></div>
+    <h4 class="mic-h">Mikrofon-Knopf</h4>
+    <div class="row"><label for="opt-mic-button-p">Mikrofon-Knopf: Profil</label><select id="opt-mic-button-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row"><label for="opt-mic-button-s">Mikrofon-Knopf: Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-button-s" min="0.5" max="4" step="0.1"></div>
+    <div class="row"><label for="opt-mic-button-g">Mikrofon-Knopf: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-button-g" min="1" max="8" step="1"></div>
+    <div class="row"><label for="opt-mic-button-f">Mikrofon-Knopf: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-button-f"></div>
+    <h4 class="mic-h">Zuhören</h4>
+    <div class="row"><label for="opt-mic-listen-p">Zuhören: Profil</label><select id="opt-mic-listen-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row"><label for="opt-mic-listen-s">Zuhören: Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-listen-s" min="0.5" max="4" step="0.1"></div>
+    <div class="row"><label for="opt-mic-listen-g">Zuhören: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-listen-g" min="1" max="8" step="1"></div>
+    <div class="row"><label for="opt-mic-listen-f">Zuhören: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-listen-f"></div>
+    <h4 class="mic-h">Meeting</h4>
+    <div class="row"><label for="opt-mic-meeting-p">Meeting: Profil</label><select id="opt-mic-meeting-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row"><label for="opt-mic-meeting-s">Meeting: Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-meeting-s" min="0.5" max="4" step="0.1"></div>
+    <div class="row"><label for="opt-mic-meeting-g">Meeting: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-meeting-g" min="1" max="8" step="1"></div>
+    <div class="row"><label for="opt-mic-meeting-f">Meeting: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-meeting-f"></div>
+    <h4 class="mic-h">Übersetzer</h4>
+    <div class="row"><label for="opt-mic-translate-p">Übersetzer: Profil</label><select id="opt-mic-translate-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row"><label for="opt-mic-translate-s">Übersetzer: Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-translate-s" min="0.5" max="4" step="0.1"></div>
+    <div class="row"><label for="opt-mic-translate-g">Übersetzer: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-translate-g" min="1" max="8" step="1"></div>
+    <div class="row"><label for="opt-mic-translate-f">Übersetzer: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-translate-f"></div>
     </section>
 
     <section class="set-sec" data-scope="dev" data-sec="toene">
@@ -6535,6 +6582,131 @@ $("#opt-piper-voice").onchange = async e => {
 };
 $("#opt-piper-speaker").onchange = e => { settings.piperSpeaker = e.target.value; saveSettings(); speak($("#lab-text").value); };
 
+/* ================= Mikrofon-Empfindlichkeit je Nutzung =================
+   Wachwort/Sprachbefehle, Mikrofon-Knopf, Zuhören, Meeting und Übersetzer haben je ein eigenes Profil:
+   - Empfindlichkeit: ab welcher Lautstärke Jarvis Sprache erkennt (0,5 bis 4)
+   - Verstärkung: der Server hebt leise Sprache bis zu so viel an (1 bis 8), die Spracherkennung wird nachsichtiger
+   - Weit weg: Rauschfilter/Echo-Unterdrückung des Browsers aus (die halten entfernte Sprecher sonst für Rauschen)
+   Profile: Normal, Leise sprechen, Vortrag (weit weg). Einstellbar in Einstellungen, in der Zuhör-/Meeting-Leiste,
+   im Übersetzer und per Sprache („Mikrofon empfindlicher“, „Vortragsmodus“, „Mikrofon für Meeting auf leise“). */
+const MIC = (() => {
+  const USES = { wake: "Wachwort und Sprachbefehle", button: "Mikrofon-Knopf", listen: "Zuhören", meeting: "Meeting", translate: "Übersetzer" };
+  const PRE = { normal: { sens: 1, gain: 1, far: false, n: "Normal" }, leise: { sens: 2, gain: 3, far: false, n: "Leise sprechen" },
+    vortrag: { sens: 3, gain: 6, far: true, n: "Vortrag / weit weg" } };
+  const lvl = {}, thr = {};
+  const clamp = (v, a, b, d) => { v = +v; return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d; };
+  function get(use) {
+    use = USES[use] ? use : "wake";
+    const m = (settings.mic || {})[use] || {};
+    const sens = use === "wake" ? clamp(settings.wakeSens, 0.5, 4, 1) : clamp(m.sens, 0.5, 4, 1);
+    return { use, p: PRE[m.p] || m.p === "eigen" ? m.p : "normal", sens, gain: clamp(m.gain, 1, 8, 1), far: !!m.far };
+  }
+  function put(use, patch, quiet) {
+    const was = get(use), m = { ...((settings.mic || {})[use] || {}), ...patch };
+    if (use === "wake" && patch.sens != null) { settings.wakeSens = clamp(patch.sens, 0.5, 4, 1); delete m.sens; }
+    settings.mic = { ...(settings.mic || {}), [use]: m }; saveSettings();
+    const now = get(use);
+    if (now.far !== was.far && typeof wake !== "undefined" && wake.on && cur() === use) wake.restart();   // Browser-Filter neu anwenden
+    if (typeof TR_MIC !== "undefined" && use === "translate" && now.far !== was.far) TR_MIC.restart();
+    sync(); try { APPF.push(); } catch {}
+    if (!quiet) toast(`Mikrofon ${USES[use]}: ${PRE[now.p] ? PRE[now.p].n : "eigene Einstellung"} (Empfindlichkeit ${now.sens.toLocaleString("de-DE")}, Verstärkung ${now.gain}×${now.far ? ", weit weg" : ""})`, "ok");
+    return now;
+  }
+  function preset(use, p) { const x = PRE[p]; if (!x) return get(use); return put(use, { p, sens: x.sens, gain: x.gain, far: x.far }); }
+  function nudge(use, dir) {
+    const c = get(use);
+    return put(use, { p: "eigen", sens: Math.round(clamp(c.sens + dir * 0.5, 0.5, 4, 1) * 10) / 10, gain: clamp(c.gain + dir, 1, 8, 1) });
+  }
+  /* Wofür das Mikrofon gerade läuft (das gemeinsame Mikrofon von Wachwort/Zuhören/Meeting) */
+  function cur() { return typeof LISTEN !== "undefined" && LISTEN.on ? (LISTEN.mode === "meeting" ? "meeting" : "listen") : "wake"; }
+  function constraints(use) {
+    const far = get(use).far;
+    return { audio: { echoCancellation: !far, noiseSuppression: !far, autoGainControl: true, channelCount: 1 } };
+  }
+  /* Schwelle für die Spracherkennung im Gerät: höhere Empfindlichkeit = leiser reicht, aber nie unter dem Grundrauschen */
+  const threshold = (use, noise, base = 0.012, mul = 3.2) => { const s = get(use).sens; return Math.max(base / s, noise * Math.max(1.4, mul / s)); };
+  function fd(form, use) { const c = get(use); form.append("sens", String(c.sens)); form.append("gain", String(c.gain)); return form; }
+  function level(use, rms, t) { lvl[use] = rms; thr[use] = t; }
+  /* Kleines Bedienfeld: Profil-Knöpfe, Empfindlichkeit, Pegel (grün = wird gehört) */
+  function ctl(use) {
+    const c = get(use);
+    return `<div class="mic-ctl" data-use="${use}"><span class="mc-l"><svg class="i"><use href="#i-mic"/></svg>Mikrofon</span>
+      <span class="mc-seg">${Object.entries(PRE).map(([k, x]) => `<button type="button" data-mic-p="${k}" class="${c.p === k ? "on" : ""}" title="${x.n}">${k === "vortrag" ? "Vortrag" : k === "leise" ? "Leise" : "Normal"}</button>`).join("")}</span>
+      <label class="mc-s" title="Empfindlichkeit: weiter rechts = auch leise Sprache">Empfindl.<input type="range" min="0.5" max="4" step="0.1" value="${c.sens}" data-mic-s></label>
+      <label class="mc-s" title="Verstärkung: hebt leise Sprache für die Erkennung an">Verst.<input type="range" min="1" max="8" step="1" value="${c.gain}" data-mic-g></label>
+      <span class="mc-meter" title="Pegel: der Strich ist die Schwelle, grün = wird als Sprache gehört"><i></i><b></b></span></div>`;
+  }
+  const pos = x => Math.max(0, Math.min(100, (Math.log10(Math.max(1e-4, x)) + 3.3) / 2.8 * 100));
+  function sync() {
+    document.querySelectorAll(".mic-ctl[data-use]").forEach(el => {
+      const c = get(el.dataset.use);
+      el.querySelectorAll("[data-mic-p]").forEach(b => b.classList.toggle("on", b.dataset.micP === c.p));
+      const s = el.querySelector("[data-mic-s]"), g = el.querySelector("[data-mic-g]");
+      if (s && document.activeElement !== s) s.value = c.sens; if (g && document.activeElement !== g) g.value = c.gain;
+    });
+    for (const use of Object.keys(USES)) {
+      const c = get(use), $p = document.getElementById(`opt-mic-${use}-p`), $s = document.getElementById(`opt-mic-${use}-s`), $g = document.getElementById(`opt-mic-${use}-g`), $f = document.getElementById(`opt-mic-${use}-f`);
+      if ($p) $p.value = c.p; if ($s) $s.value = c.sens; if ($g) $g.value = c.gain; if ($f) $f.checked = c.far;
+    }
+    const ws = document.getElementById("opt-wakesens"); if (ws) ws.value = get("wake").sens;
+  }
+  setInterval(() => {
+    document.querySelectorAll(".mic-ctl[data-use]").forEach(el => {
+      if (!el.offsetParent) return;
+      const u = el.dataset.use, m = el.querySelector(".mc-meter"); if (!m) return;
+      const l = lvl[u] || 0, t = thr[u] || 0;
+      m.querySelector("i").style.width = pos(l) + "%"; m.querySelector("b").style.left = pos(t) + "%"; m.classList.toggle("hot", t > 0 && l > t);
+    });
+  }, 150);
+  document.addEventListener("click", e => {   // Fangphase: Klicks im Feld lösen nichts Umliegendes aus (z. B. Karte im Übersetzer)
+    if (!e.target.closest || !e.target.closest(".mic-ctl")) return;
+    e.stopPropagation();
+    const b = e.target.closest("[data-mic-p]"); if (!b) return;
+    e.preventDefault(); preset(b.closest(".mic-ctl").dataset.use, b.dataset.micP);
+  }, true);
+  document.addEventListener("change", e => {
+    const t = e.target, box = t.closest && t.closest(".mic-ctl"); if (box && (t.matches("[data-mic-s]") || t.matches("[data-mic-g]"))) {
+      put(box.dataset.use, t.matches("[data-mic-s]") ? { p: "eigen", sens: +t.value } : { p: "eigen", gain: +t.value }, true); return; }
+    const m = /^opt-mic-(\w+)-([psgf])$/.exec(t.id || ""); if (!m || !USES[m[1]]) return;
+    const [, use, k] = m;
+    if (k === "p") { if (t.value !== "eigen") preset(use, t.value); else put(use, { p: "eigen" }, true); }
+    else if (k === "s") put(use, { p: "eigen", sens: +t.value }, true);
+    else if (k === "g") put(use, { p: "eigen", gain: +t.value }, true);
+    else put(use, { p: "eigen", far: t.checked }, true);
+  });
+  /* Sprache: „Mikrofon empfindlicher“, „Vortragsmodus“, „Mikrofon für Meeting auf leise“, „Empfindlichkeit auf 3“ */
+  function voice(text) {
+    const t = String(text || "").toLowerCase().replace(/[„“"!?.]/g, " ").replace(/\s+/g, " ").trim();
+    if (!t || t.length > 120) return "";
+    const isMic = /\b(mikro(fon|phon)?s?|mic|empfindlich\w*|verstärkung|vortrags?(modus|profil)|leise[- ]?(modus|profil))\b/.test(t);
+    if (!isMic) return "";
+    const target = /zuhör|mitschreib/.test(t) ? "listen" : /meeting|besprechung/.test(t) ? "meeting" : /übersetz|dolmetsch/.test(t) ? "translate"
+      : /wachwort|sprachbefehl/.test(t) ? "wake" : /knopf|taste/.test(t) ? "button" : (typeof TR_MIC !== "undefined" && TR_MIC.active() && cur() === "wake" ? "translate" : cur());
+    const say = c => `Mikrofon für ${USES[target]}: ${PRE[c.p] ? PRE[c.p].n : "eigene Einstellung"}, Empfindlichkeit ${c.sens.toLocaleString("de-DE")}, Verstärkung ${c.gain}-fach.`;
+    let m;
+    if (/\b(wie|welche|was)\b.*\b(empfindlich|eingestellt|profil|steht)/.test(t)) return say(get(target));
+    if (/vortrag|weit weg|entfernt|hörsaal|saal/.test(t)) return say(preset(target, "vortrag"));
+    if (/\b(auf|profil|modus)\b.*\bleise\b|\bleise[- ]?(modus|profil)\b|\bleise sprechen\b|\bflüster/.test(t)) return say(preset(target, "leise"));
+    if (/\b(normal|standard|zurücksetzen|zurück)\b/.test(t)) return say(preset(target, "normal"));
+    if ((m = /(?:empfindlichkeit|empfindlich)\D{0,30}(\d(?:[.,]\d)?)/.exec(t))) return say(put(target, { p: "eigen", sens: clamp(+m[1].replace(",", "."), 0.5, 4, 1) }, true));
+    if ((m = /verstärkung\D{0,30}(\d)/.exec(t))) return say(put(target, { p: "eigen", gain: clamp(+m[1], 1, 8, 1) }, true));
+    if (/(unempfindlich|weniger empfindlich|nicht so empfindlich|leiser stellen|zu empfindlich|reagiert zu oft|weniger verstärk)/.test(t)) return say(nudge(target, -1));
+    if (/(empfindlicher|mehr empfindlich|lauter|verstärk|hört (mich )?(nicht|schlecht)|versteht (mich )?(nicht|schlecht)|zu leise)/.test(t)) return say(nudge(target, 1));
+    return "";
+  }
+  return { USES, PRE, get, put, preset, nudge, cur, constraints, threshold, fd, level, ctl, sync, voice };
+})();
+/* Sprachbefehl fürs Mikrofon sofort im Gerät umsetzen (auch ohne Server) */
+{ const _micSend = send;
+  send = async function (text, opts = {}) {
+    const a = !(typeof LISTEN !== "undefined" && LISTEN.on) && typeof text === "string" && text.length < 120 ? MIC.voice(text.replace(/^\s*(hey |ok |okay )?jarvis[\s,]*/i, "")) : "";
+    if (!a) return _micSend(text, opts);
+    const i = $("#input"); if (i) { i.value = ""; autoGrow(); }
+    sfx("confirm"); toast(a, "ok"); setCore("", a); setTimeout(() => setCore(""), 4000);
+    if (opts.voice && settings.voice) speak(a); else wake.resumeAfterSpeech();
+  };
+}
+
 /* ================= Spracheingabe (lokal über OpenJarvis) ================= */
 let recorder = null, recChunks = [];
 async function toggleMic() {
@@ -6543,7 +6715,7 @@ async function toggleMic() {
   dlog("mic-knopf start");
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    stream = await navigator.mediaDevices.getUserMedia(MIC.constraints("button"));
     recChunks = []; recorder = new MediaRecorder(stream, MediaRecorder.isTypeSupported("audio/webm") ? { mimeType: "audio/webm" } : {});
   } catch (e) {
     dlog("mic-knopf fehler", String(e)); wake.resumeAfterSpeech();
@@ -6558,7 +6730,7 @@ async function toggleMic() {
     if (actx) { actx.close().catch(() => {}); if (typeof CORE_FX !== "undefined") CORE_FX.setMicAnalyser(wake.an || null); }
     setCore("thinking", "Verstehe…");
     try {
-      const fd = new FormData(); fd.append("file", new Blob(recChunks, { type: "audio/webm" }), "aufnahme.webm"); fd.append("language", "de");
+      const fd = new FormData(); fd.append("file", new Blob(recChunks, { type: "audio/webm" }), "aufnahme.webm"); fd.append("language", "de"); MIC.fd(fd, "button");
       const r = await fetch("/stt", { method: "POST", body: fd });
       if (!r.ok) throw new Error(await r.text());
       const text = ((await r.json()).text || "").trim();
@@ -6621,7 +6793,8 @@ const wake = {
   async start() {
     if (this.on) return;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      this.use = MIC.cur(); this.far = MIC.get(this.use).far;
+      this.stream = await navigator.mediaDevices.getUserMedia(MIC.constraints(this.use));
     } catch (e) { dlog("mikrofon-fehler", String(e)); if (typeof BARGE !== "undefined" && BARGE.temp) return; toast("Mikrofon nicht erlaubt – Wachwort-Modus aus"); settings.wake = false; saveSettings(); syncWakeUI(); return; }
     this.ctx = new AudioContext();
     const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "text/javascript" }));
@@ -6651,6 +6824,13 @@ const wake = {
     if (typeof CORE_FX !== "undefined") CORE_FX.setMicAnalyser(null);
   },
   reset() { this.pre = []; this.seg = null; this.voicedMs = 0; this.silenceMs = 0; this.segBarge = false; },
+  /* Mikrofon mit anderen Browser-Filtern neu öffnen (Profil „weit weg“ an/aus), Zustand bleibt */
+  async restart() {
+    if (!this.on || this._rs) return;
+    if (MIC.get(MIC.cur()).far === this.far) return;
+    this._rs = true; const paused = this.paused;
+    try { clearInterval(this._stat); this.stop(); await this.start(); this.paused = paused; } finally { this._rs = false; }
+  },
   pause() { this.paused = true; this.reset(); },
   resumeAfterSpeech() { if (this.on) setTimeout(() => { if (!abortCtl && !isSpeaking()) { this.paused = false; this.reset(); } }, 500); },
 
@@ -6664,9 +6844,10 @@ const wake = {
     if (this.quiet && !lst && !barge && Date.now() >= this.awaitUntil) return;      // Ruhezeit
     if (lst && isSpeaking()) return;                               // eigene Stimme nicht mitschreiben
     if (this.seg && this.segBarge && !barge) { this.reset(); BARGE.duck(false); return; }   // Jarvis ist inzwischen fertig
-    const sens = Math.min(2, Math.max(0.5, +settings.wakeSens || 1));
+    const use = MIC.cur(), sens = MIC.get(use).sens;
     const talking = barge && isSpeaking();
-    let thr = Math.max(0.012 / sens, this.noise * 3.2 / sens);
+    let thr = MIC.threshold(use, this.noise);
+    MIC.level(use, rms, thr);
     if (talking) thr = Math.max(thr * 2.2, 0.03 / sens);           // eigene Stimme (Echo) soll nicht auslösen
     if (!this.seg) {
       if (rms < thr && !talking) this.noise = this.noise * 0.97 + rms * 0.03;
@@ -6682,7 +6863,7 @@ const wake = {
       const seg = this.seg, voiced = this.voicedMs, sb = this.segBarge; this.reset();
       dlog("segment", { voicedMs: Math.round(voiced), segMs: Math.round(segMs), thr: +thr.toFixed(4), noise: +this.noise.toFixed(4), send: voiced >= 350, barge: !!sb });
       if (sb) { if (voiced >= 400 / sens) BARGE.check(seg); else BARGE.duck(false); return; }
-      if (voiced >= 350 / Math.min(2, Math.max(0.5, +settings.wakeSens || 1))) {
+      if (voiced >= 350 / sens) {
         if (lst) this.chain = (this.chain || Promise.resolve()).then(() => this.transcribe(seg));  // nichts verlieren
         else this.transcribe(seg);
       }
@@ -6695,7 +6876,7 @@ const wake = {
     if (waiting) setCore("thinking", "Verstehe…");
     try {
       const fd = new FormData(); fd.append("file", encodeWav(chunks, this.ctx.sampleRate), "wake.wav"); fd.append("language", "de");
-      fd.append("hotword", settings.wakeWord || "Jarvis");
+      fd.append("hotword", settings.wakeWord || "Jarvis"); MIC.fd(fd, MIC.cur());
       const r = await fetch("/stt", { method: "POST", body: fd });
       if (!r.ok) throw new Error(await r.text());
       const j = await r.json();
@@ -7919,7 +8100,8 @@ const APPF = {
   },
   push() {
     if (!(window.JarvisApp && JarvisApp.setPref)) return;
-    try { JarvisApp.setPref("wake", JSON.stringify({ word: settings.wakeWord || "Jarvis", variants: settings.wakeVariants || [], sens: +settings.wakeSens || 1, quietFrom: settings.quietFrom || "", quietTo: settings.quietTo || "" })); } catch {}
+    try { JarvisApp.setPref("wake", JSON.stringify({ word: settings.wakeWord || "Jarvis", variants: settings.wakeVariants || [], sens: +settings.wakeSens || 1, gain: MIC.get("wake").gain,
+      ls: MIC.get(typeof LISTEN !== "undefined" && LISTEN.mode === "meeting" ? "meeting" : "listen").sens, lg: MIC.get(typeof LISTEN !== "undefined" && LISTEN.mode === "meeting" ? "meeting" : "listen").gain, quietFrom: settings.quietFrom || "", quietTo: settings.quietTo || "" })); } catch {}
   },
 };
 APPF.push(); setInterval(() => APPF.push(), 60000);
@@ -9203,11 +9385,12 @@ function syncP1Settings() {
   $("#opt-followup").value = settings.followup ?? 8; $("#opt-barge").checked = settings.barge !== false; $("#opt-barge-wake").checked = !!settings.bargeWake; $("#opt-quietfrom").value = settings.quietFrom || ""; $("#opt-quietto").value = settings.quietTo || "";
   const wx = settings.wx || {}; $("#opt-wx-forecast").checked = wx.forecast !== false; $("#opt-wx-radar").checked = wx.radar !== false; $("#opt-wx-warn").checked = wx.warn !== false;
   $("#opt-devname").value = settings.deviceName || "";
+  MIC.sync();
 }
 const bindSet = (id, key, conv = v => v, after) => { $(id).onchange = e => { settings[key] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); saveSettings(); after && after(); }; };
 bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-sfx", "sfx"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
 bindSet("#opt-wakeword", "wakeWord", v => v.trim().slice(0, 30), () => { buildWakeMatcher(); toast("Wachwort: „" + (settings.wakeWord || "Jarvis") + "“"); });
-bindSet("#opt-wakesens", "wakeSens", Number); bindSet("#opt-followup", "followup", Number);
+bindSet("#opt-wakesens", "wakeSens", Number, () => { MIC.sync(); try { APPF.push(); } catch {} }); bindSet("#opt-followup", "followup", Number);
 bindSet("#opt-barge", "barge"); bindSet("#opt-barge-wake", "bargeWake");
 bindSet("#opt-quietfrom", "quietFrom", v => v.trim()); bindSet("#opt-quietto", "quietTo", v => v.trim());
 bindSet("#opt-devname", "deviceName", v => v.trim().slice(0, 40), () => { jpost("/j/device-name", { name: settings.deviceName }, "PUT").catch(() => {}); poll(); });
@@ -9334,17 +9517,19 @@ const LISTEN = (() => {
     $("#lb-meta").textContent = S.busy ? "wertet aus…" : `${fmt(Date.now() / 1000 - S.ts)} · ${S.words} Wörter`;
     $("#lb-last").textContent = S.last.slice(-3).join(" … ");
     const lt = $("#lb-title"); if (lt) lt.textContent = meet() ? "MEETING" : "ZUHÖR-MODUS";
+    const lm = $("#lb-mic"), mu = meet() ? "meeting" : "listen";
+    if (lm && lm.dataset.use !== mu) { lm.dataset.use = mu; lm.innerHTML = MIC.ctl(mu); }
     const endW = meet() ? "„Meeting beenden“" : "„Zuhören beenden“";
     $("#lb-hint").textContent = S.busy ? "Jarvis macht daraus Notizen oder Aufgaben…" : (meet() ? "Meeting: Infos zu den Themen im Fenster. " : "") + (appBgListen() ? "Display darf aus sein, Jarvis schreibt weiter mit. Beenden: " + endW : wake.on ? "Zum Beenden sagen oder tippen: " + endW : "Mikrofon aus: unten tippen. Beenden mit dem Knopf oder " + endW);
     document.querySelectorAll('[data-act="listen"], [data-mact="listen"]').forEach(b => b.classList.toggle("active", S.on && !meet()));
     document.querySelectorAll('[data-act="meeting"], [data-mact="meeting"], [data-aid="meeting"]').forEach(b => b.classList.toggle("active", S.on && meet()));
   }
   async function micOn() {
-    if (wake.on) return;
+    if (wake.on) { wake.restart(); return; }
     try { await wake.start(); S.ownMic = wake.on; } catch { S.ownMic = false; }
     if (!wake.on) toast("Mikrofon nicht verfügbar: Sie können trotzdem tippen");
   }
-  function micOff() { if (S.ownMic && !settings.wake) wake.stop(); S.ownMic = false; syncWakeUI(); }
+  function micOff() { if (S.ownMic && !settings.wake) wake.stop(); else wake.restart(); S.ownMic = false; syncWakeUI(); }
   function enter(v) {
     const was = S.on;
     S.on = true; S.id = v.id || S.id; S.ts = v.ts || S.ts || Date.now() / 1000; S.words = v.words || 0; S.mode = v.mode || "listen";
@@ -9352,7 +9537,8 @@ const LISTEN = (() => {
     S.last = (v.parts || []).map(p => p.text).slice(-3);
     stopSpeaking(); wake.paused = false; wake.reset(); wake.awaitUntil = 0;
     clearInterval(S.timer); S.timer = setInterval(render, 1000);
-    if (!was) { micOn(); try { AWAKE.listen = true; AWAKE.sync(); } catch {} }
+    if (!was) { micOn(); try { AWAKE.listen = true; AWAKE.sync(); } catch {} } else wake.restart();
+    try { APPF.push(); } catch {}
     if (appBgListen()) try { JarvisApp.listenMode(true); } catch {}
     setCore("listening", NAME() + ": schreibt mit…"); render();
   }
@@ -9417,6 +9603,9 @@ const LISTEN = (() => {
   async function add(text, src) {
     text = (text || "").trim(); if (!text) return;
     if (src === "voice" || src === "typed") {
+      const wm = src === "voice" ? WAKE_MATCH(text) : null;   // „Jarvis, Mikrofon empfindlicher“ / „Jarvis, Vortragsmodus“ (nicht laut antworten)
+      const mq = src === "voice" ? (wm && wm.index <= 6 ? text.slice(wm.index + wm.length) : "") : text, ma = mq ? MIC.voice(mq) : "";
+      if (ma) { sfx("confirm"); toast(ma, "ok"); return; }
       const q = S.askUntil > Date.now() ? text : src === "voice" ? askLike(text) : "";
       if (q) return ask(q, src === "voice");
     }
@@ -23727,7 +23916,7 @@ const UE = (() => {
         stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: "include", selfBrowserSurface: "exclude" });
         if (!stream.getAudioTracks().length) { stream.getTracks().forEach(t => t.stop()); throw new Error("Kein Ton geteilt. Beim Teilen unten „Ton teilen“ / „Systemaudio teilen“ anhaken."); }
         stream.getVideoTracks().forEach(t => { t.enabled = false; });
-      } else stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      } else stream = await navigator.mediaDevices.getUserMedia(MIC.constraints("translate"));
     } catch (e) { S.loading.delete(key); S.failed[key] = Date.now(); toast("Übersetzer: " + (art === "ton" ? "PC-Ton" : "Mikrofon") + " nicht verfügbar – " + (e.message || e.name), "err"); return; }
     S.loading.delete(key);
     const ctx = new (window.AudioContext || window.webkitAudioContext)(), src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -23743,6 +23932,11 @@ const UE = (() => {
     try { st.proc.disconnect(); st.src.disconnect(); } catch {} try { st.stream.getTracks().forEach(t => t.stop()); } catch {} try { st.ctx.close(); } catch {}
     if (st.buf.length && st.voiced > 0.4) flush(st);
   }
+  /* Mikrofon-Profil geändert („weit weg“ an/aus): Mikrofon-Aufnahmen mit neuen Browser-Filtern neu öffnen */
+  window.TR_MIC = {
+    active: () => Object.values(S.cap).some(c => c.art === "mikro"),
+    restart() { for (const [k, c] of Object.entries(S.cap)) if (c.art === "mikro") { const v = c.v; capStop(k); setTimeout(() => capStart(v, "mikro"), 300); } },
+  };
   function onAudio(st, data, rate) {
     const dur = data.length / rate;
     // Eigene Ausgabe nicht wieder aufnehmen (Echo): während Jarvis die Übersetzung spricht, Mikrofon ignorieren
@@ -23750,7 +23944,9 @@ const UE = (() => {
     let sum = 0; for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
     const rms = Math.sqrt(sum / data.length);
     if (rms < st.noise * 2) st.noise = st.noise * 0.95 + rms * 0.05;
-    const speech = rms > Math.max(0.01, st.noise * 3);
+    const thr = st.art === "mikro" ? MIC.threshold("translate", st.noise, 0.01, 3) : Math.max(0.01, st.noise * 3);
+    if (st.art === "mikro") MIC.level("translate", rms, thr);
+    const speech = rms > thr;
     st.buf.push(new Float32Array(data)); st.len += dur;
     if (speech) { st.voiced += dur; st.silence = 0; } else if (st.voiced > 0) st.silence += dur;
     if (!st.voiced && st.len > 0.6) { while (st.len > 0.3 && st.buf.length > 1) { st.len -= st.buf[0].length / rate; st.buf.shift(); } }  // Vorlauf kurz halten
@@ -23760,7 +23956,7 @@ const UE = (() => {
   function flush(st, rate) {
     const wav = encodeWav(st.buf, rate || st.ctx.sampleRate); st.buf = []; st.len = 0; st.voiced = 0; st.silence = 0;
     const v = st.v, fd = new FormData();
-    fd.append("file", wav, "ton.wav"); fd.append("sprache", v.modus === "gespraech" ? "" : (v.von && v.von !== "auto" ? v.von : ""));
+    fd.append("file", wav, "ton.wav"); if (st.art === "mikro") MIC.fd(fd, "translate"); fd.append("sprache", v.modus === "gespraech" ? "" : (v.von && v.von !== "auto" ? v.von : ""));
     fd.append("paar", v.modus === "gespraech" ? (v.sprachen || []).join(",") : "");
     const p = fetch("/ue/stt", { method: "POST", body: fd }).then(r => r.json()).catch(() => null);
     st.chain = st.chain.then(async () => {
@@ -23892,6 +24088,7 @@ const UE = (() => {
           <div class="ue-chips">${(s.ein || []).map(e => `<span class="ue-chip in">${ico(EIN_ICO[e.art] || "i-mic")}${esc(einLabel(e))}${e.status ? ` · <i>${esc(e.status)}</i>` : ""}${S.cap[s.id + ":" + e.art] && e.geraet === DEVICE_ID ? " · hört" : ""}</span>`).join("")}</div>
           <div class="ue-chips">${(s.aus || []).map(a => `<span class="ue-chip out">${ico(AUS_ICO[a.art] || "i-speaker")}${esc(ausLabel(a))}</span>`).join("")}</div>
           ${st ? `<div class="ue-warn">${esc(st)}</div>` : ""}
+          ${S.cap[s.id + ":mikro"] ? MIC.ctl("translate") : ""}
           <div class="ue-btns"><button class="small-btn" data-act="ue-sub" data-id="${esc(s.id)}">${ico("i-layout")}Untertitel hier</button>
             <a class="small-btn" href="/j/ue/${esc(s.id)}/export?fmt=txt" download>${ico("i-note")}Text</a><a class="small-btn" href="/j/ue/${esc(s.id)}/export?fmt=srt" download>SRT</a>
             <button class="small-btn danger" data-act="ue-stop" data-id="${esc(s.id)}">${ico("i-stop")}Beenden</button></div></div>`; }).join("")}</div></div>`;
@@ -25120,11 +25317,11 @@ const CTERM = (() => {
   }
   async function mic(b) {
     if (GHOST.on) return toast("Ghost-Modus ist an: Mikrofon aus.");
-    let st; try { st = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast("Mikrofon nicht erlaubt"); }
+    let st; try { st = await navigator.mediaDevices.getUserMedia(MIC.constraints("button")); } catch { return toast("Mikrofon nicht erlaubt"); }
     const ch = [], rec = new MediaRecorder(st); rec.ondataavailable = e => e.data.size && ch.push(e.data);
     b.classList.add("rec"); out("[mikro] höre zu … (nochmal tippen zum Beenden)", "dim");
     rec.onstop = async () => { st.getTracks().forEach(t => t.stop()); b.classList.remove("rec");
-      try { const fd = new FormData(); fd.append("file", new Blob(ch, { type: "audio/webm" }), "t.webm"); fd.append("language", "de");
+      try { const fd = new FormData(); fd.append("file", new Blob(ch, { type: "audio/webm" }), "t.webm"); fd.append("language", "de"); MIC.fd(fd, "button");
         const t = ((await (await fetch("/stt", { method: "POST", body: fd })).json()).text || "").trim(); if (t) run(t); else out("[mikro] nichts verstanden", "dim"); } catch { out("[mikro] Spracherkennung fehlgeschlagen", "err"); } };
     rec.start(); S.rec = rec; setTimeout(() => { if (rec.state === "recording") rec.stop(); }, 12000);
   }

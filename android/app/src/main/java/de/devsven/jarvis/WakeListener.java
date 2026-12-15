@@ -110,8 +110,9 @@ final class WakeListener {
                 double sum = 0;
                 for (short s : c) { double v = s / 32768.0; sum += v * v; }
                 float rms = (float) Math.sqrt(sum / c.length);
-                float sens = sens();
-                float thr = Math.max(0.012f / sens, noise * 3.2f / sens);
+                float sens = listen ? listenSens() : sens();
+                // Höhere Empfindlichkeit = leiser reicht (Vortrag, leise Sprache), aber nie unter dem Grundrauschen
+                float thr = Math.max(0.012f / sens, noise * Math.max(1.4f, 3.2f / sens));
                 if (seg == null) {
                     if (rms < thr) noise = noise * 0.97f + rms * 0.03f;
                     pre.add(c);
@@ -129,7 +130,7 @@ final class WakeListener {
                     List<short[]> s = seg;
                     float v = voiced;
                     seg = null; voiced = 0; silence = 0;
-                    if (v >= 350 / Math.min(2f, Math.max(0.5f, sens))) {
+                    if (v >= 350 / sens) {
                         // Zuhören: in Reihenfolge im Hintergrund erkennen, damit beim Warten auf den Server nichts verloren geht
                         if (listen) { byte[] w = wav(s); sttQ.execute(() -> note(w)); }
                         else check(s);
@@ -152,7 +153,19 @@ final class WakeListener {
 
     private float sens() {
         float s = (float) cfg().optDouble("sens", 1);
-        return Math.min(2f, Math.max(0.5f, s));
+        return Math.min(4f, Math.max(0.5f, s));
+    }
+
+    /** Mikrofon-Profil fürs Zuhören/Meeting aus dem HUD (Empfindlichkeit 0,5 bis 4). */
+    private float listenSens() {
+        float s = (float) cfg().optDouble("ls", 1);
+        return Math.min(4f, Math.max(0.5f, s));
+    }
+
+    /** Verstärkung, die der Server auf leise Sprache anwendet (1 bis 8). */
+    private String gain(boolean forListen) {
+        double g = cfg().optDouble(forListen ? "lg" : "gain", 1);
+        return String.valueOf(Math.min(8, Math.max(1, Math.round(g))));
     }
 
     /** Ruhezeit aus dem HUD (z. B. 22:00 bis 07:00). */
@@ -175,7 +188,8 @@ final class WakeListener {
         try {
             JSONObject c = cfg();
             String word = c.optString("word", "Jarvis");
-            Net.Result r = Net.multipart(ctx, "/stt", new String[]{"language", "de", "hotword", word},
+            Net.Result r = Net.multipart(ctx, "/stt", new String[]{"language", "de", "hotword", word,
+                            "sens", String.valueOf(sens()), "gain", gain(false)},
                     "file", "wake.wav", "audio/wav", wav(seg));
             if (r.code != 200) return;
             JSONObject j = new JSONObject(r.body);
@@ -198,7 +212,8 @@ final class WakeListener {
     private void note(byte[] wav) {
         if (!listen) return;
         try {
-            Net.Result r = Net.multipart(ctx, "/stt", new String[]{"language", "de"}, "file", "zuhoeren.wav", "audio/wav", wav);
+            Net.Result r = Net.multipart(ctx, "/stt", new String[]{"language", "de", "sens", String.valueOf(listenSens()), "gain", gain(true)},
+                    "file", "zuhoeren.wav", "audio/wav", wav);
             if (r.code != 200) return;
             String text = new JSONObject(r.body).optString("text", "").trim();
             if (noise(text) || !listen) return;
