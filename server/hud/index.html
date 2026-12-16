@@ -19644,7 +19644,11 @@ const SX = (() => {
     B.innerHTML = `<div class="am-card"><h4>Standard-Testart</h4>
         <div class="am-row"><select id="sx-defmodus"><option value=""${!g ? " selected" : ""}>Automatisch (echt wenn möglich, sonst Demo)</option><option value="echt"${g === "echt" ? " selected" : ""}>Immer echt (Docker)</option><option value="demo"${g === "demo" ? " selected" : ""}>Immer Demo</option></select>
           <button class="small-btn go" data-act="sx-defmodus">Speichern</button></div>
-        <div class="hint">KI für Strix: ${w.key ? E(w.provider) + " · " + E(w.modell) : "kein Schlüssel – unter Einstellungen → Verbindungen hinterlegen"}. ${w.strix ? "Strix geladen." : "Strix noch nicht geladen."} Docker ${w.docker ? "läuft." : "aus."}</div></div>
+        <div class="hint">${w.echt_moeglich ? "Echte Tests sind startklar." : "Solange nicht alles bereit ist, läuft ein Demo-Test."}</div></div>
+      <div class="am-card"><h4>Echt-Modus einrichten</h4>
+        <div class="dx-list">${((w.check) || []).map(ch => `<div class="am-it"><span class="nm"><b>${ch.ok ? "✓" : "•"} ${E(ch.name)}</b>${ch.wert ? ` <small class="hint">${E(ch.wert)}</small>` : ""}${ch.hinweis ? `<small class="${ch.ok ? "hint" : "mid"}">${E(ch.hinweis)}</small>` : ""}</span>
+          <span>${ch.ok ? '<span class="dv-pill ok">ok</span>' : ch.aktion === "werkzeug" ? `<button class="small-btn go" data-act="sx-tools"${(w.install || {}).status === "läuft" ? " disabled" : ""}>Strix laden</button>` : '<span class="dv-pill bad">offen</span>'}</span></div>`).join("")}</div>
+        <div class="am-row"><button class="small-btn" data-act="sx-reload">Erneut prüfen</button><span class="hint">${E((w.install || {}).text || "")}</span></div></div>
       <div class="am-card"><h4>Gemerkte Ziele (${zl.length})</h4>${zl.length ? `<div class="dx-list">${zl.map(z => `<div class="dx-ds"><b>${E(z.name)}</b><small>${E(arten[z.art] || z.art)} · ${E(z.ziel)}</small>
           <span class="dx-ds-b"><label><input type="checkbox" data-act="sx-erl-z" data-id="${E(z.id)}"${z.erlaubt ? " checked" : ""}> meins</label><button class="small-btn warn" data-act="sx-ziel-del" data-id="${E(z.id)}">✕</button></span></div>`).join("")}</div>` : '<div class="hint">Noch keine.</div>'}</div>`;
   }

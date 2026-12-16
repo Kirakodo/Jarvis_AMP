@@ -71338,8 +71338,22 @@ async def _sx_werkzeug() -> dict:
     strix = SX_BIN.is_file()
     job = _sx_install.get("job") or {}
     modus = _kv_get("strix_modus", "")  # "", "echt", "demo"
+    pv = _sys.version_info
+    python_ok = (pv.major, pv.minor) >= (3, 12)
     echt_moeglich = strix and docker and llm["ok"]
+    check = [
+        {"id": "python", "name": "Python 3.12+ auf dem Server", "ok": python_ok, "wert": f"{pv.major}.{pv.minor}.{pv.micro}",
+         "hinweis": "" if python_ok else "Strix braucht Python 3.12 oder neuer. Aktualisiere den Server bzw. die Jarvis-Bausteine (Einstellungen → Bausteine)."},
+        {"id": "docker", "name": "Docker läuft und ist erreichbar", "ok": docker, "aktion": "",
+         "hinweis": "" if docker else "Strix startet die Tests in einem Docker-Abbild. Docker muss auf dem Server laufen und für die Jarvis-Instanz erreichbar sein "
+                    "(bei AMP: dem Container den Docker-Socket /var/run/docker.sock geben bzw. privilegiert starten). Ist Docker da, aber nicht erreichbar, läuft Jarvis ohne root – dann den Socket freigeben."},
+        {"id": "strix", "name": "Strix geladen", "ok": strix, "aktion": "" if strix else "werkzeug",
+         "hinweis": "" if strix else "Einmal laden (pip install strix-agent in eine eigene Umgebung)."},
+        {"id": "key", "name": "KI-Schlüssel für Strix", "ok": llm["ok"], "wert": (llm["provider"] + " · " + llm["model"]) if llm["ok"] else "",
+         "hinweis": "" if llm["ok"] else "Hinterlege einen KI-Schlüssel (Einstellungen → Verbindungen). Claude wird zuerst genommen."},
+    ]
     return {"strix": strix, "docker": docker, "key": llm["ok"], "provider": llm["provider"], "modell": llm["model"],
+            "python_ok": python_ok, "python_ver": f"{pv.major}.{pv.minor}.{pv.micro}", "check": check,
             "modus": modus or ("echt" if echt_moeglich else "demo"), "modus_gesetzt": modus, "echt_moeglich": echt_moeglich,
             "install": {"status": job.get("status", ""), "text": job.get("text", "")}}
 
