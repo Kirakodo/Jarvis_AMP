@@ -2284,6 +2284,17 @@ Lage (Reiter Briefing, Krypto, Biosignal, Acumen, Zwilling, Tresor):
 - Ein optionaler `DUCKDNS_TOKEN` steht nur in `jarvis/data/settings.env` auf dem Server, nie im Repo.
 - Dieses Repo ist öffentlich: keine Schlüssel, Passwörter oder Datenbanken einchecken.
 
+## Sicherheitstests (Strix)
+
+Jarvis prüft **eigene** Apps und Repos auf Sicherheitslücken mit dem offenen KI-Pentest-Agenten [Strix](https://github.com/usestrix/strix) (Apache-2.0). Fenster „Sicherheitstests“ (Kachel `sx`, Symbol Schild) oder per Sprache.
+
+- **Ziel:** ein GitHub-Link/Ordner (Code) oder eine `https`-Adresse (Web/API). Nur eigene Ziele – vor dem Start bestätigst du „Das gehört mir“ (Strix greift das Ziel aktiv an). Ziele lassen sich merken.
+- **Ablauf:** Der Test läuft im Hintergrund als Gedanke weiter, auch wenn du das Fenster schließt. Am Ende stehen die Funde mit **Schwere** (Kritisch … Hinweis), **Ort**, **Proof-of-Concept** und Empfehlung; eine Zusammenfassung geht ins Gehirn.
+- **Behebungs-Prompt:** Aus den Funden erzeugt Jarvis auf Knopfdruck (oder „Mach mir einen Behebungs-Prompt“) einen fertigen Prompt, den du an Claude oder die Jarvis-Werkstatt gibst, um die Lücken zu schließen (Download als `.md`).
+- **Echt vs. Demo:** Echte Tests brauchen **Docker** auf dem Server, den geladenen Strix (`pip install strix-agent`, Knopf im Fenster) und einen **KI-Schlüssel** (Einstellungen → Verbindungen; Claude zuerst). Fehlt etwas, läuft ein **Demo-Test** mit Beispiel-Funden, damit Ablauf und Behebungs-Prompt sichtbar sind. Standard: automatisch (echt wenn möglich, sonst Demo); umstellbar in den Einstellungen des Fensters.
+- **Ablage:** `jarvis/data/strix/<id>/` (Lauf, Ausgabe, Ergebnisse). Werkzeuge: Gruppe „Sicherheitstests“ (`sicherheitstest`, `sicherheitsfunde`, `sicherheit_beheben`, `sicherheitstests_zeigen`).
+- **Per Sprache:** „Teste github.com/mein/projekt auf Sicherheitslücken, ist meins“, „Welche Funde hatte der letzte Test?“, „Mach mir einen Behebungs-Prompt daraus“, „Öffne die Sicherheitstests“.
+
 ## Fehlersuche
 
 Logs liegen in der Instanz unter `jarvis/data/logs/`.
