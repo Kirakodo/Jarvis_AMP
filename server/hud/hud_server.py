@@ -71151,6 +71151,762 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.insert(_wk_fallback_index(), _r)
 
 
+# ============================================================================
+# Sicherheitstests (Strix) - Labor: Jarvis prüft eigene Apps/Repos mit dem
+# offenen KI-Pentest-Agenten Strix (usestrix/strix, Apache-2.0). Jarvis startet
+# den Test, zeigt die Funde (Schwere, Ort, Proof-of-Concept) und baut daraus
+# auf Wunsch einen fertigen Behebungs-Prompt. Nur eigene Ziele oder mit Erlaubnis.
+# Läuft echt über die strix-CLI (braucht Docker + KI-Schlüssel) oder als Attrappe
+# (Demo mit Beispiel-Funden), damit der ganze Ablauf auch ohne Docker sichtbar ist.
+# ============================================================================
+SX_DIR = DATA_DIR / "strix"
+SX_VENV = DATA_DIR / "strix_tool"
+SX_BIN = SX_VENV / ("Scripts" if os.name == "nt" else "bin") / ("strix.exe" if os.name == "nt" else "strix")
+_SXG = "Sicherheitstests"
+_sx_jobs: dict[str, dict] = {}
+_sx_install: dict[str, dict] = {}
+_sx_lock = asyncio.Lock()
+
+# Schwere: id -> (Name, Farbe, Reihenfolge). CVSS/OWASP kommen, wenn Strix sie liefert.
+SX_SCHWERE = {
+    "kritisch": ("Kritisch", "#ff4d6d", 0), "hoch": ("Hoch", "#ff7a45", 1), "mittel": ("Mittel", "#e5c07b", 2),
+    "niedrig": ("Niedrig", "#5fa8ff", 3), "info": ("Hinweis", "#8a94a6", 4),
+}
+_SX_SCHWERE_ALIAS = {
+    "critical": "kritisch", "crit": "kritisch", "kritisch": "kritisch",
+    "high": "hoch", "hoch": "hoch", "severe": "hoch",
+    "medium": "mittel", "moderate": "mittel", "mittel": "mittel", "med": "mittel",
+    "low": "niedrig", "niedrig": "niedrig", "minor": "niedrig",
+    "info": "info", "informational": "info", "information": "info", "none": "info", "note": "info", "hinweis": "info",
+}
+SX_ARTEN = {"repo": "Code-Projekt (Git/Ordner)", "web": "Web-App (Adresse)", "api": "API/OpenAPI"}
+
+
+def _sx_schwere(v) -> str:
+    """Schwere vereinheitlichen: Text (critical…) oder CVSS-Zahl -> interne id."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return "kritisch" if v >= 9 else "hoch" if v >= 7 else "mittel" if v >= 4 else "niedrig" if v > 0 else "info"
+    s = str(v or "").strip().lower()
+    if s in _SX_SCHWERE_ALIAS:
+        return _SX_SCHWERE_ALIAS[s]
+    try:
+        return _sx_schwere(float(s.split("/")[0]))
+    except (ValueError, TypeError):
+        return "info"
+
+
+def _sx_rank(f: dict) -> int:
+    return SX_SCHWERE.get(f.get("schwere"), SX_SCHWERE["info"])[2]
+
+
+def _sx_run_dir(rid: str) -> Path:
+    p = SX_DIR / rid
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _sx_meta_path(rid: str) -> Path:
+    return _sx_run_dir(rid) / "lauf.json"
+
+
+def _sx_load(rid: str) -> dict:
+    try:
+        return _json.loads(_sx_meta_path(rid).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _sx_save(m: dict) -> None:
+    p = _sx_meta_path(m["id"])
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(_json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p)
+
+
+def _sx_list() -> list[dict]:
+    out = []
+    for d in sorted(SX_DIR.glob("*/lauf.json"), key=lambda p: -p.stat().st_mtime) if SX_DIR.exists() else []:
+        try:
+            out.append(_json.loads(d.read_text(encoding="utf-8")))
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def _sx_zusammenfassung(funde: list[dict]) -> dict:
+    z = {k: 0 for k in SX_SCHWERE}
+    for f in funde:
+        z[f.get("schwere") or "info"] = z.get(f.get("schwere") or "info", 0) + 1
+    return z
+
+
+def _sx_summen_text(funde: list[dict]) -> str:
+    z = _sx_zusammenfassung(funde)
+    teile = [f"{z[k]} {SX_SCHWERE[k][0].lower()}" for k in SX_SCHWERE if z.get(k)]
+    return (f"{len(funde)} Funde (" + ", ".join(teile) + ")") if funde else "keine Funde"
+
+
+# ---------------- Ziele (nur eigene) ----------------
+def _sx_ziele() -> list[dict]:
+    return [z for z in (_kv_get("strix_ziele", []) or []) if isinstance(z, dict) and z.get("ziel")]
+
+
+def _sx_ziel_art(ziel: str) -> str:
+    z = ziel.strip()
+    if _re.search(r"github\.com/[^/]+/[^/]+|gitlab\.com/|bitbucket\.org/|\.git$", z, _re.I):
+        return "repo"
+    if _re.match(r"https?://", z, _re.I):
+        return "api" if _re.search(r"/(openapi|swagger)\b|\.(ya?ml|json)$", z, _re.I) else "web"
+    return "repo"
+
+
+def _sx_ziel_find(key: str) -> dict | None:
+    key = (key or "").strip()
+    zl = _sx_ziele()
+    return next((z for z in zl if z["id"] == key or z["ziel"] == key or (z.get("name") or "").lower() == key.lower()), None)
+
+
+def _sx_ziel_add(ziel: str, name: str = "", art: str = "", erlaubt: bool = False) -> dict:
+    ziel = (ziel or "").strip()
+    if not ziel:
+        raise RuntimeError("Kein Ziel angegeben.")
+    zl = _sx_ziele()
+    z = next((x for x in zl if x["ziel"] == ziel), None)
+    if z is None:
+        z = {"id": _secrets.token_hex(4), "ziel": ziel, "name": name or _sx_ziel_name(ziel), "art": art or _sx_ziel_art(ziel), "erlaubt": False, "t": time.time()}
+        zl.append(z)
+    else:
+        if name:
+            z["name"] = name
+        if art:
+            z["art"] = art
+    if erlaubt:
+        z["erlaubt"] = True
+    _kv_set("strix_ziele", zl)
+    return z
+
+
+def _sx_ziel_name(ziel: str) -> str:
+    z = ziel.strip().rstrip("/")
+    m = _re.search(r"github\.com/([^/]+/[^/]+?)(?:\.git)?$", z, _re.I)
+    if m:
+        return m.group(1)
+    m = _re.match(r"https?://([^/]+)", z, _re.I)
+    if m:
+        return m.group(1)
+    return Path(z).name or z
+
+
+# ---------------- Werkzeug/Umgebung ----------------
+_sx_docker_cache = {"t": 0.0, "ok": False}
+
+
+async def _sx_docker_ok() -> bool:
+    if time.time() - _sx_docker_cache["t"] < 30:
+        return _sx_docker_cache["ok"]
+    ok = False
+    try:
+        p = await asyncio.create_subprocess_exec("docker", "info", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        ok = await asyncio.wait_for(p.wait(), 12) == 0
+    except Exception:  # noqa: BLE001
+        ok = False
+    _sx_docker_cache.update(t=time.time(), ok=ok)
+    return ok
+
+
+def _sx_llm(s: dict | None = None) -> dict:
+    """Welcher KI-Anbieter für Strix (STRIX_LLM / LLM_API_KEY), aus Svens KI-Zugängen. Claude zuerst."""
+    s = s if s is not None else _secrets_load()
+    lit = {"anthropic": "anthropic", "openai": "openai", "gemini": "gemini", "openrouter": "openrouter", "custom": "openai"}
+    reihe = [p for p in ["anthropic", *_ai_order(s)] if p in lit]
+    for prov in dict.fromkeys(reihe):
+        key = str(s.get(f"ai_{prov}_key") or "").strip()
+        if not key:
+            continue
+        model = str(s.get(f"ai_{prov}_model") or "").strip() or ({"anthropic": "claude-sonnet-4-5", "openai": "gpt-4.1", "gemini": "gemini-2.5-pro", "openrouter": "openrouter/auto"}.get(prov, ""))
+        env = {"STRIX_LLM": f"{lit[prov]}/{model}" if "/" not in model else model, "LLM_API_KEY": key}
+        if prov == "custom" and str(s.get("ai_custom_url") or "").strip():
+            env["LLM_API_BASE"] = str(s.get("ai_custom_url")).strip()
+        return {"provider": prov, "model": model, "env": env, "ok": True}
+    return {"provider": "", "model": "", "env": {}, "ok": False}
+
+
+async def _sx_werkzeug() -> dict:
+    s = _secrets_load()
+    llm = _sx_llm(s)
+    docker = await _sx_docker_ok()
+    strix = SX_BIN.is_file()
+    job = _sx_install.get("job") or {}
+    modus = _kv_get("strix_modus", "")  # "", "echt", "demo"
+    echt_moeglich = strix and docker and llm["ok"]
+    return {"strix": strix, "docker": docker, "key": llm["ok"], "provider": llm["provider"], "modell": llm["model"],
+            "modus": modus or ("echt" if echt_moeglich else "demo"), "modus_gesetzt": modus, "echt_moeglich": echt_moeglich,
+            "install": {"status": job.get("status", ""), "text": job.get("text", "")}}
+
+
+async def _sx_tools_install() -> dict:
+    if _sx_install.get("job", {}).get("status") == "läuft":
+        return {"meldung": "Strix wird schon geladen."}
+    _sx_install["job"] = {"status": "läuft", "text": "Lade Strix (pip install strix-agent) …"}
+
+    async def run():
+        try:
+            SX_VENV.mkdir(parents=True, exist_ok=True)
+            if not (SX_VENV / ("Scripts" if os.name == "nt" else "bin")).is_dir():
+                p = await asyncio.create_subprocess_exec(_sys.executable, "-m", "venv", str(SX_VENV), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                out = (await p.communicate())[0]
+                if p.returncode != 0:
+                    raise RuntimeError("venv: " + out.decode("utf-8", "replace")[-300:])
+            py = SX_VENV / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
+            p = await asyncio.create_subprocess_exec(str(py), "-m", "pip", "install", "--upgrade", "strix-agent",
+                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            out = (await p.communicate())[0]
+            if p.returncode != 0 or not SX_BIN.is_file():
+                raise RuntimeError("pip: " + out.decode("utf-8", "replace")[-400:])
+            _sx_install["job"] = {"status": "fertig", "text": "Strix ist geladen."}
+        except Exception as exc:  # noqa: BLE001
+            _sx_install["job"] = {"status": "fehler", "text": str(exc)[:400]}
+            print(f"[Strix] install: {exc!r}", flush=True)
+
+    _bg_spawn("Sicherheitstests: Strix laden", run, info="Jarvis lädt den KI-Pentest-Agenten Strix in eine eigene Umgebung (pip install strix-agent). Docker muss auf dem Server laufen.")
+    return {"meldung": "Ich lade Strix im Hintergrund. Das dauert ein, zwei Minuten."}
+
+
+# ---------------- Funde aus den Strix-Ergebnissen lesen ----------------
+_SX_TITEL_K = ("title", "name", "titel", "vulnerability", "vuln_type", "type", "summary", "finding")
+_SX_SCHWERE_K = ("severity", "schwere", "cvss", "cvss_score", "risk", "level", "priority")
+_SX_BESCHR_K = ("description", "details", "detail", "beschreibung", "explanation", "impact", "summary", "body")
+_SX_POC_K = ("poc", "proof_of_concept", "proof", "reproduction", "reproduction_steps", "steps", "exploit", "payload", "request", "evidence")
+_SX_ORT_K = ("location", "url", "endpoint", "file", "path", "target", "affected", "component", "where", "ort")
+_SX_FIX_K = ("recommendation", "remediation", "fix", "mitigation", "solution", "empfehlung", "how_to_fix", "advice")
+_SX_CVSS_K = ("cvss", "cvss_score", "cvss_vector", "score")
+_SX_OWASP_K = ("owasp", "owasp_category", "category", "cwe")
+
+
+def _sx_pick(d: dict, keys) -> str:
+    for k in keys:
+        for kk in (k, k.upper(), k.capitalize()):
+            if kk in d and d[kk] not in (None, "", [], {}):
+                v = d[kk]
+                if isinstance(v, (list, tuple)):
+                    v = "\n".join(str(x) if not isinstance(x, dict) else _json.dumps(x, ensure_ascii=False) for x in v)
+                elif isinstance(v, dict):
+                    v = _json.dumps(v, ensure_ascii=False)
+                return str(v).strip()
+    return ""
+
+
+def _sx_finding(d: dict) -> dict:
+    return {
+        "titel": _sx_pick(d, _SX_TITEL_K) or "Fund ohne Titel",
+        "schwere": _sx_schwere(_sx_pick(d, _SX_SCHWERE_K) or "info"),
+        "ort": _sx_pick(d, _SX_ORT_K),
+        "beschreibung": _sx_pick(d, _SX_BESCHR_K),
+        "poc": _sx_pick(d, _SX_POC_K),
+        "empfehlung": _sx_pick(d, _SX_FIX_K),
+        "cvss": _sx_pick(d, _SX_CVSS_K),
+        "owasp": _sx_pick(d, _SX_OWASP_K),
+    }
+
+
+def _sx_dig_findings(obj, acc: list) -> None:
+    """Rekursiv nach Listen von Fund-Objekten suchen (Schema ist bei Strix nicht fest dokumentiert)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k.lower() in ("vulnerabilities", "findings", "results", "issues", "vulns", "funde") and isinstance(v, list):
+                for it in v:
+                    if isinstance(it, dict) and (_sx_pick(it, _SX_TITEL_K) or _sx_pick(it, _SX_SCHWERE_K) or _sx_pick(it, _SX_POC_K)):
+                        acc.append(_sx_finding(it))
+            else:
+                _sx_dig_findings(v, acc)
+    elif isinstance(obj, list):
+        for it in obj:
+            _sx_dig_findings(it, acc)
+
+
+def _sx_parse_results(run_dir: Path, stdout: str = "") -> dict:
+    """Aus strix_runs/<lauf>/ alle JSON lesen und Funde normalisieren; sonst den Bericht-Text zeigen."""
+    funde: list[dict] = []
+    bericht = ""
+    roots = [run_dir]
+    for base in ("strix_runs", "runs", "output", "report"):
+        if (run_dir / base).is_dir():
+            roots.append(run_dir / base)
+    seen: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for jf in sorted(root.rglob("*.json")):
+            try:
+                data = _json.loads(jf.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
+            before = len(funde)
+            _sx_dig_findings(data, funde)
+            if len(funde) == before and isinstance(data, dict) and (_sx_pick(data, _SX_TITEL_K) and _sx_pick(data, _SX_SCHWERE_K)):
+                funde.append(_sx_finding(data))
+        for mf in sorted(root.rglob("*.md")):
+            try:
+                t = mf.read_text(encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                continue
+            if len(t) > 40 and t not in bericht:
+                bericht += (("\n\n" if bericht else "") + t)[:60000]
+    # Doppelte zusammenfassen
+    uniq = []
+    for f in funde:
+        key = (f["titel"].lower(), f["ort"].lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(f)
+    uniq.sort(key=_sx_rank)
+    if not uniq and not bericht and stdout:
+        bericht = stdout[-20000:]
+    return {"funde": uniq, "bericht": bericht[:60000]}
+
+
+# ---------------- Behebungs-Prompt ----------------
+def _sx_fix_prompt(m: dict) -> str:
+    funde = m.get("funde") or []
+    if not funde:
+        return ("Der Sicherheitstest von „%s“ hat keine Funde ergeben. Es ist kein Behebungs-Prompt nötig." % m.get("name", m.get("ziel", "")))
+    kopf = [
+        f"Behebe die folgenden Sicherheitslücken im Projekt „{m.get('name') or m.get('ziel')}“ ({SX_ARTEN.get(m.get('art'), m.get('art'))}: {m.get('ziel')}).",
+        "Ein KI-Sicherheitstest (Strix) hat sie gefunden und je Fund einen Proof-of-Concept belegt.",
+        "",
+        "Regeln für die Behebung:",
+        "- Arbeite die Funde nach Schwere ab (Kritisch zuerst).",
+        "- Behebe jede Lücke an der Wurzel, keine reinen Symptom-Workarounds; keine Prüfungen abschalten.",
+        "- Ändere nur, was nötig ist; erkläre je Fund kurz Ursache und Fix und füge, wo sinnvoll, einen Test hinzu, der die Lücke nachstellt.",
+        "- Prüfe am Ende, dass der Proof-of-Concept nicht mehr funktioniert.",
+        "",
+        f"Die {len(funde)} Funde ({_sx_summen_text(funde)}):",
+    ]
+    teile = []
+    for i, f in enumerate(funde, 1):
+        teile.append(f"\n{i}. [{SX_SCHWERE.get(f['schwere'], SX_SCHWERE['info'])[0]}] {f['titel']}"
+                     + (f" (CVSS {f['cvss']})" if f.get("cvss") else "")
+                     + (f"\n   Ort: {f['ort']}" if f.get("ort") else "")
+                     + (f"\n   Problem: {f['beschreibung']}" if f.get("beschreibung") else "")
+                     + (f"\n   Proof-of-Concept: {f['poc']}" if f.get("poc") else "")
+                     + (f"\n   Empfehlung aus dem Test: {f['empfehlung']}" if f.get("empfehlung") else ""))
+    return "\n".join(kopf) + "\n" + "".join(teile) + "\n"
+
+
+# ---------------- Lauf starten ----------------
+def _sx_job_update(rid: str, **kw) -> None:
+    j = _sx_jobs.get(rid)
+    if j:
+        j.update(kw)
+        j["t"] = time.time()
+
+
+def _sx_job_view(j: dict) -> dict:
+    return {k: j.get(k) for k in ("id", "name", "ziel", "art", "status", "prozent", "schritt", "meldung", "modus", "t0", "funde_n")}
+
+
+def _sx_card(m: dict) -> dict:
+    return {k: m.get(k) for k in ("id", "name", "ziel", "art", "status", "modus", "created", "dauer", "instruktion")} | \
+        {"summen": _sx_zusammenfassung(m.get("funde") or []), "funde_n": len(m.get("funde") or []),
+         "hat_prompt": bool(m.get("prompt"))}
+
+
+async def _sx_demo(rid: str, m: dict) -> None:
+    """Attrappe: ein vollständiger Beispiel-Lauf, damit man Ergebnisse und Behebungs-Prompt ohne Docker sieht."""
+    art = m.get("art")
+    web = [
+        {"titel": "SQL-Injection im Login", "schwere": "kritisch", "ort": f"{m['ziel']}/api/login (Feld „benutzer“)", "cvss": "9.8", "owasp": "A03:2021 Injection",
+         "beschreibung": "Die Eingabe wird ungefiltert in eine SQL-Abfrage eingesetzt. Ein Angreifer kann die Anmeldung umgehen und die Datenbank auslesen.",
+         "poc": "POST /api/login  benutzer=' OR '1'='1' --  -> angemeldet als erster Nutzer.",
+         "empfehlung": "Vorbereitete Anweisungen (Prepared Statements / Parameter-Bindung) statt Zeichenketten-Verkettung verwenden."},
+        {"titel": "Gespiegeltes XSS in der Suche", "schwere": "hoch", "ort": f"{m['ziel']}/suche?q=", "cvss": "7.4", "owasp": "A03:2021 Injection",
+         "beschreibung": "Der Suchbegriff wird unmaskiert in die Seite geschrieben; eingeschleustes JavaScript läuft im Browser des Opfers.",
+         "poc": "/suche?q=<script>alert(document.cookie)</script> -> Skript wird ausgeführt.",
+         "empfehlung": "Ausgabe HTML-maskieren und eine Content-Security-Policy setzen."},
+        {"titel": "Fehlende Rechteprüfung (IDOR)", "schwere": "hoch", "ort": f"{m['ziel']}/api/bestellung/{{id}}", "cvss": "7.1", "owasp": "A01:2021 Broken Access Control",
+         "beschreibung": "Fremde Bestellungen sind durch Hochzählen der id abrufbar, ohne dass die Besitzer-Prüfung greift.",
+         "poc": "GET /api/bestellung/1002 mit dem Konto von Nutzer A zeigt die Bestellung von Nutzer B.",
+         "empfehlung": "Serverseitig prüfen, dass das Objekt dem angemeldeten Nutzer gehört."},
+        {"titel": "Session-Cookie ohne HttpOnly/Secure", "schwere": "mittel", "ort": f"{m['ziel']} (Set-Cookie)", "cvss": "5.3", "owasp": "A05:2021 Security Misconfiguration",
+         "beschreibung": "Das Sitzungs-Cookie ist per JavaScript lesbar und wird auch über HTTP gesendet.",
+         "poc": "Antwort-Header: Set-Cookie: sid=…; (ohne HttpOnly, ohne Secure)",
+         "empfehlung": "Cookie mit HttpOnly, Secure und SameSite=Lax setzen."},
+        {"titel": "Server nennt Version im Header", "schwere": "info", "ort": f"{m['ziel']} (Server-Header)", "cvss": "",
+         "beschreibung": "Der Server verrät Produkt und Version, das erleichtert gezielte Angriffe.",
+         "poc": "Server: nginx/1.18.0", "empfehlung": "server_tokens off; bzw. Version-Header entfernen."},
+    ]
+    repo = [
+        {"titel": "Fest einprogrammiertes Geheimnis im Code", "schwere": "kritisch", "ort": "config/settings.py:12", "cvss": "9.1", "owasp": "A07:2021",
+         "beschreibung": "Ein API-Schlüssel steht im Klartext im Quelltext und liegt in der Git-Historie.",
+         "poc": "API_KEY = \"sk-live-ab12…\" in config/settings.py", "empfehlung": "Aus dem Code entfernen, über Umgebungsvariable laden, Schlüssel neu ausstellen, Historie bereinigen."},
+        {"titel": "Befehls-Einschleusung über os.system", "schwere": "kritisch", "ort": "jobs/export.py:44", "cvss": "9.6", "owasp": "A03:2021",
+         "beschreibung": "Ein vom Nutzer gelieferter Dateiname fließt ungefiltert in os.system(); beliebige Befehle sind ausführbar.",
+         "poc": "name = \"x; rm -rf /\"  ->  os.system(f\"zip out.zip {name}\")", "empfehlung": "subprocess mit Argumentliste (ohne shell=True) und Eingaben prüfen."},
+        {"titel": "Veraltete Abhängigkeit mit bekannter Lücke", "schwere": "hoch", "ort": "requirements.txt (jinja2==2.10)", "cvss": "7.5",
+         "beschreibung": "Die eingesetzte Version hat eine öffentlich bekannte Schwachstelle.", "poc": "pip-audit meldet die Lücke für jinja2 2.10.",
+         "empfehlung": "Auf eine gepatchte Version aktualisieren und regelmäßig prüfen."},
+        {"titel": "Pfad-Durchlauf beim Datei-Download", "schwere": "hoch", "ort": "web/download.py:21", "cvss": "7.2", "owasp": "A01:2021",
+         "beschreibung": "Der Pfad wird nicht geprüft; mit ../ sind Dateien außerhalb des Ordners lesbar.", "poc": "GET /download?f=../../etc/passwd",
+         "empfehlung": "Pfad auf einen festen Ordner begrenzen (realpath prüfen), keine Benutzerpfade durchreichen."},
+        {"titel": "Debug-Modus in der Auslieferung an", "schwere": "mittel", "ort": "app.py:8", "cvss": "5.0", "owasp": "A05:2021",
+         "beschreibung": "Bei einem Fehler zeigt die App Stacktraces und erlaubt ggf. Code-Ausführung über die Debug-Konsole.", "poc": "DEBUG = True",
+         "empfehlung": "In der Produktion DEBUG=False setzen."},
+    ]
+    funde = repo if art == "repo" else web
+    schritte = ["Umgebung vorbereiten", "Ziel erkunden", "Angriffsflächen prüfen", "Funde mit Proof-of-Concept belegen", "Bericht schreiben"]
+    for i, s in enumerate(schritte):
+        if _sx_jobs.get(rid, {}).get("_stop"):
+            break
+        _sx_job_update(rid, prozent=int((i + 1) / len(schritte) * 90), schritt=s, funde_n=min(len(funde), int((i + 1) / len(schritte) * len(funde))))
+        await asyncio.sleep(0.6)
+    m["funde"] = sorted(funde, key=_sx_rank)
+    m["bericht"] = "Demo-Lauf (Attrappe): Beispiel-Funde, damit der Ablauf sichtbar ist. Für echte Tests Docker + Strix + einen KI-Schlüssel einrichten."
+    m["demo"] = True
+
+
+async def _sx_lauf_echt(rid: str, m: dict) -> None:
+    s = _secrets_load()
+    llm = _sx_llm(s)
+    rundir = _sx_run_dir(rid)
+    env = {**os.environ, **llm["env"], "STRIX_NON_INTERACTIVE": "1", "NO_COLOR": "1"}
+    args = [str(SX_BIN), "-n", "--target", m["ziel"]]
+    if m.get("scan_mode") == "schnell":
+        args += ["--scan-mode", "quick"]
+    if m.get("instruktion"):
+        args += ["--instruction", m["instruktion"]]
+    _sx_job_update(rid, schritt="Strix startet (erster Lauf lädt ein Docker-Abbild) …", prozent=4)
+    (rundir / "ausgabe.log").write_text("", encoding="utf-8")
+    proc = await asyncio.create_subprocess_exec(*args, cwd=str(rundir), env=env,
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+    tail: list[str] = []
+    pr = 5
+    try:
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").rstrip()
+            if not line:
+                continue
+            tail = (tail + [line])[-400:]
+            with (rundir / "ausgabe.log").open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+            pr = min(90, pr + 1)
+            _sx_job_update(rid, prozent=pr, schritt=line[-160:])
+        rc = await asyncio.wait_for(proc.wait(), 120)
+    except asyncio.CancelledError:
+        try:
+            os.killpg(os.getpgid(proc.pid), 9)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+        raise
+    stdout = "\n".join(tail)
+    _sx_job_update(rid, prozent=93, schritt="Ergebnisse auswerten …")
+    res = await asyncio.to_thread(_sx_parse_results, rundir, stdout)
+    m["funde"] = res["funde"]
+    m["bericht"] = res["bericht"]
+    m["exit"] = rc
+    if rc not in (0, 1) and not res["funde"] and not res["bericht"].strip():
+        raise RuntimeError("Strix hat nichts geliefert (Rückgabe %s). Letzte Ausgabe: %s" % (rc, stdout[-300:]))
+
+
+async def _sx_lauf(rid: str) -> None:
+    m = _sx_load(rid)
+    try:
+        if m.get("modus") == "echt":
+            await _sx_lauf_echt(rid, m)
+        else:
+            await _sx_demo(rid, m)
+        m["funde"] = sorted(m.get("funde") or [], key=_sx_rank)
+        m["prompt"] = _sx_fix_prompt(m)
+        m["status"] = "fertig"
+        m["dauer"] = round(time.time() - m.get("t0_e", m.get("created", time.time())))
+        _sx_save(m)
+        try:
+            top = ", ".join(f"[{SX_SCHWERE[f['schwere']][0]}] {f['titel']}" for f in (m["funde"][:3]))
+            fact_add(f"Sicherheitstest (Strix{' Demo' if m.get('demo') else ''}) von „{m.get('name')}“ ({m.get('ziel')}): {_sx_summen_text(m['funde'])}."
+                     + (f" Wichtigste: {top}." if top else ""), "fakt", _SXG, f"strix:{rid}", "ok", unique_ref=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Strix] Gehirn: {exc}", flush=True)
+        _sx_job_update(rid, status="fertig", prozent=100, schritt="Fertig", funde_n=len(m["funde"]),
+                       meldung=f"Sicherheitstest „{m.get('name')}“ fertig: {_sx_summen_text(m['funde'])}.")
+    except asyncio.CancelledError:
+        m["status"] = "abgebrochen"
+        m["dauer"] = round(time.time() - m.get("t0_e", m.get("created", time.time())))
+        _sx_save(m)
+        _sx_job_update(rid, status="abgebrochen", schritt="Abgebrochen", meldung="Sicherheitstest abgebrochen.")
+        raise
+    except Exception as exc:  # noqa: BLE001
+        m["status"] = "fehler"
+        m["fehler"] = str(exc)[:500]
+        _sx_save(m)
+        _sx_job_update(rid, status="fehler", schritt="Fehler", meldung=str(exc)[:400])
+        print(f"[Strix] Lauf {rid}: {exc!r}", flush=True)
+
+
+async def sx_start(ziel: str, art: str = "", instruktion: str = "", scan_mode: str = "schnell", erlaubt: bool = False, modus: str = "") -> dict:
+    ziel = (ziel or "").strip()
+    z = _sx_ziel_find(ziel) or (_sx_ziel_add(ziel, art=art) if ziel else None)
+    if not z:
+        raise RuntimeError("Kein Ziel angegeben. Gib ein Code-Projekt (GitHub-Link oder Ordner) oder eine Web-Adresse an.")
+    if erlaubt and not z.get("erlaubt"):
+        _sx_ziel_add(z["ziel"], erlaubt=True)
+        z["erlaubt"] = True
+    if not z.get("erlaubt"):
+        raise RuntimeError(f"Kurze Rückfrage, {USER_TITLE}: Gehört „{z['name']}“ dir (oder darfst du es testen)? "
+                           "Strix greift das Ziel aktiv an – nur bei eigenen Zielen. Wenn ja, sag „Ja, ist meins“ bzw. hake es im Fenster an.")
+    for j in _sx_jobs.values():
+        if j["status"] == "läuft" and j.get("ziel") == z["ziel"]:
+            raise RuntimeError(f"Für „{z['name']}“ läuft schon ein Test.")
+    w = await _sx_werkzeug()
+    modus = modus if modus in ("echt", "demo") else w["modus"]
+    if modus == "echt" and not w["echt_moeglich"]:
+        fehlt = [t for t, ok in (("Strix", w["strix"]), ("Docker", w["docker"]), ("KI-Schlüssel", w["key"])) if not ok]
+        raise RuntimeError("Für einen echten Test fehlt noch: " + ", ".join(fehlt) + ". Du kannst Strix im Fenster laden; ohne das läuft ein Demo-Test.")
+    rid = _secrets.token_hex(5)
+    m = {"id": rid, "ziel": z["ziel"], "name": z.get("name"), "art": z.get("art") or art or _sx_ziel_art(z["ziel"]),
+         "instruktion": (instruktion or "").strip()[:2000], "scan_mode": "schnell" if scan_mode != "voll" else "voll",
+         "modus": modus, "status": "läuft", "created": time.time(), "t0_e": time.time(), "funde": [], "bericht": "", "prompt": ""}
+    _sx_save(m)
+    _sx_jobs[rid] = {"id": rid, "name": m["name"], "ziel": m["ziel"], "art": m["art"], "status": "läuft", "prozent": 0,
+                     "schritt": "", "meldung": "", "modus": modus, "t0": time.time(), "t": time.time(), "funde_n": 0, "_stop": False}
+    for k in [k for k, j in _sx_jobs.items() if j["status"] != "läuft" and time.time() - j["t"] > 6 * 3600]:
+        _sx_jobs.pop(k, None)
+
+    def _stop():
+        if _sx_jobs.get(rid):
+            _sx_jobs[rid]["_stop"] = True
+
+    _bg_spawn(f"Sicherheitstest: {m['name']}", lambda: _sx_lauf(rid), stop=_stop,
+              info=f"Jarvis testet „{m['name']}“ mit Strix auf Sicherheitslücken ({'Demo' if modus == 'demo' else 'echt über Docker'}). "
+                   "Das läuft im Hintergrund weiter; am Ende stehen die Funde und ein Behebungs-Prompt bereit.")
+    return {"lauf": rid, "modus": modus, "meldung": f"Ich teste „{m['name']}“ auf Sicherheitslücken ({'Demo' if modus == 'demo' else 'echt'}). "
+            "Das läuft im Hintergrund; danach zeige ich dir die Funde."}
+
+
+# ---------------- HTTP ----------------
+@app.get("/j/strix")
+async def sx_get():
+    jobs = [_sx_job_view(j) for j in sorted(_sx_jobs.values(), key=lambda j: -j["t0"])[:12]]
+    return JSONResponse({"laeufe": [_sx_card(m) for m in _sx_list()], "jobs": jobs, "werkzeug": await _sx_werkzeug(),
+                         "ziele": _sx_ziele(), "schwere": {k: {"name": v[0], "farbe": v[1]} for k, v in SX_SCHWERE.items()},
+                         "arten": SX_ARTEN}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/strix/{rid}")
+async def sx_get_one(rid: str):
+    m = _sx_load(rid)
+    if not m:
+        return JSONResponse({"fehler": "Diesen Sicherheitstest gibt es nicht (mehr)."})
+    j = _sx_jobs.get(rid) or {}
+    return JSONResponse({**{k: m.get(k) for k in ("id", "name", "ziel", "art", "status", "modus", "created", "dauer", "instruktion", "bericht", "prompt", "demo", "fehler")},
+                         "funde": m.get("funde") or [], "summen": _sx_zusammenfassung(m.get("funde") or []),
+                         "job": _sx_job_view(j) if j else None}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/strix/{rid}/prompt")
+async def sx_prompt_dl(rid: str):
+    m = _sx_load(rid)
+    if not m:
+        return Response("nicht gefunden", status_code=404)
+    txt = m.get("prompt") or _sx_fix_prompt(m)
+    fn = f"behebungs-prompt-{(m.get('name') or 'ziel').replace('/', '-')}.md"
+    return Response(txt, media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_urlquote(fn)}"})
+
+
+@app.post("/j/strix")
+async def sx_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    a = str(d.get("aktion") or "")
+    rid = str(d.get("id") or "")
+    try:
+        if a == "start":
+            r = await sx_start(str(d.get("ziel") or ""), str(d.get("art") or ""), str(d.get("instruktion") or ""),
+                               str(d.get("scan_mode") or "schnell"), bool(d.get("erlaubt")), str(d.get("modus") or ""))
+            return JSONResponse({"ok": True, **r})
+        if a == "ziel_add":
+            z = _sx_ziel_add(str(d.get("ziel") or ""), str(d.get("name") or ""), str(d.get("art") or ""), bool(d.get("erlaubt")))
+            return JSONResponse({"ok": True, "ziel": z, "meldung": f"„{z['name']}“ als Ziel gemerkt."})
+        if a == "ziel_erlauben":
+            z = _sx_ziel_find(rid or str(d.get("ziel") or ""))
+            if not z:
+                return JSONResponse({"fehler": "Ziel nicht gefunden."})
+            zl = _sx_ziele()
+            for x in zl:
+                if x["id"] == z["id"]:
+                    x["erlaubt"] = bool(d.get("an", True))
+            _kv_set("strix_ziele", zl)
+            return JSONResponse({"ok": True})
+        if a == "ziel_del":
+            _kv_set("strix_ziele", [x for x in _sx_ziele() if x["id"] != (rid or str(d.get("ziel") or ""))])
+            return JSONResponse({"ok": True})
+        if a == "modus":
+            mv = str(d.get("modus") or "")
+            _kv_set("strix_modus", mv if mv in ("echt", "demo") else "")
+            return JSONResponse({"ok": True})
+        if a == "werkzeug":
+            return JSONResponse({"ok": True, **(await _sx_tools_install())})
+        if a == "prompt":
+            m = _sx_load(rid)
+            if not m:
+                return JSONResponse({"fehler": "Lauf nicht gefunden."})
+            m["prompt"] = _sx_fix_prompt(m)
+            _sx_save(m)
+            return JSONResponse({"ok": True, "prompt": m["prompt"], "meldung": "Behebungs-Prompt erstellt."})
+        if a == "loeschen":
+            import shutil as _sh
+            _sh.rmtree(SX_DIR / rid, ignore_errors=True)
+            _sx_jobs.pop(rid, None)
+            return JSONResponse({"ok": True, "meldung": "Gelöscht (Gelerntes im Gehirn bleibt)."})
+        if a == "umbenennen":
+            m = _sx_load(rid)
+            if m:
+                m["name"] = str(d.get("name") or m.get("name"))[:120]
+                _sx_save(m)
+            return JSONResponse({"ok": True})
+        if a == "abbrechen":
+            j = _sx_jobs.get(rid)
+            if j and j["status"] == "läuft":
+                j["_stop"] = True
+            return JSONResponse({"ok": True, "meldung": "Ich beende den Test."})
+        return JSONResponse({"fehler": "Unbekannte Aktion."})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Strix] POST {a}: {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Hat nicht geklappt: {str(exc)[:200]}"})
+
+
+# ---------------- Werkzeuge ----------------
+@_tool("sicherheitstest", "Sicherheitstests-Labor: ein eigenes Projekt oder eine eigene Web-App mit dem KI-Pentest-Agenten Strix auf Lücken testen. "
+       "ziel = GitHub-Link/Ordner oder https-Adresse; auftrag = optionaler Hinweis (z. B. „mit Login user:pass testen“). Nur eigene Ziele.",
+       {"ziel": ("text", True, "GitHub-Link, Ordner oder https-Adresse"), "auftrag": ("text", False, ""), "erlaubt": ("text", False, "ja, wenn es ein eigenes Ziel ist")},
+       "normal", group=_SXG)
+async def _t_sx_test(a, ctx):
+    try:
+        r = await sx_start(str(a.get("ziel") or ""), "", str(a.get("auftrag") or ""), "schnell", str(a.get("erlaubt") or "").lower() in ("ja", "true", "1"))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": r["meldung"], "_client": {"strix": {"id": r["lauf"], "tab": "lauf"}}}
+
+
+@_tool("sicherheitsfunde", "Sicherheitstests-Labor: die Funde eines Tests zeigen (Schwere, Ort, Proof-of-Concept). ziel/name = welcher Test (leer = der letzte).",
+       {"ziel": ("text", False, "")}, "lesen", group=_SXG)
+async def _t_sx_funde(a, ctx):
+    zl = _sx_list()
+    key = str(a.get("ziel") or "").strip().lower()
+    m = next((x for x in zl if key and key in (str(x.get("name")).lower() + " " + str(x.get("ziel")).lower())), None) or (zl[0] if zl else None)
+    if not m:
+        return {"meldung": "Es gibt noch keinen Sicherheitstest. Starte einen mit „teste <Ziel> auf Sicherheitslücken“."}
+    funde = m.get("funde") or []
+    txt = f"„{m.get('name')}“: {_sx_summen_text(funde)}.\n" + "\n".join(
+        f"- [{SX_SCHWERE.get(f['schwere'], SX_SCHWERE['info'])[0]}] {f['titel']}" + (f" ({f['ort']})" if f.get("ort") else "") for f in funde[:12])
+    return {"meldung": txt, "funde": len(funde), "_client": {"strix": {"id": m["id"], "tab": "funde"}}}
+
+
+@_tool("sicherheit_beheben", "Sicherheitstests-Labor: aus den Funden eines Tests einen fertigen Behebungs-Prompt erstellen (zum Weitergeben an Claude/die Werkstatt). "
+       "ziel/name = welcher Test (leer = der letzte).", {"ziel": ("text", False, "")}, "lesen", group=_SXG)
+async def _t_sx_beheben(a, ctx):
+    zl = _sx_list()
+    key = str(a.get("ziel") or "").strip().lower()
+    m = next((x for x in zl if key and key in (str(x.get("name")).lower() + " " + str(x.get("ziel")).lower())), None) or (zl[0] if zl else None)
+    if not m:
+        return {"fehler": "Es gibt noch keinen Sicherheitstest."}
+    if not (m.get("funde") or []):
+        return {"meldung": f"„{m.get('name')}“ hatte keine Funde – kein Behebungs-Prompt nötig."}
+    p = _sx_fix_prompt(m)
+    m["prompt"] = p
+    _sx_save(m)
+    return {"meldung": f"Behebungs-Prompt für „{m.get('name')}“ erstellt ({len(m['funde'])} Funde).", "prompt": p, "_client": {"strix": {"id": m["id"], "tab": "beheben"}}}
+
+
+@_tool("sicherheitstests_zeigen", "Das Fenster Sicherheitstests (Strix) öffnen. tab: neu|laeufe|lauf|funde|beheben|einstellungen",
+       {"tab": ("text", False, "")}, "lesen", group=_SXG)
+async def _t_sx_zeigen(a, ctx):
+    return {"meldung": "Ich öffne die Sicherheitstests.", "_client": {"strix": {"tab": str(a.get("tab") or "")}}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "strix")
+TOOL_BEREICHE.append(("sicherheitstests", "Sicherheitstests (Strix)", ("sicherheit",),
+                      ("sicherheitstest", "sicherheitslück", "pentest", "penetrationstest", "schwachstell", "strix", "verwundbar", "angriffsfläche", "behebungs", "lücken"),
+                      "Eigene Apps/Repos mit dem KI-Pentest-Agenten Strix auf Sicherheitslücken testen, Funde zeigen, Behebungs-Prompt erzeugen."))
+_TB_NAME["sicherheitstests"] = "Sicherheitstests (Strix)"
+
+
+# ---------------- Per Sprache ohne Fenster ----------------
+_SX_WORT = r"(?:sicherheits?(?:test|check|prüfung|pruefung)|pentest|penetrations?test|auf\s+(?:sicherheits?)?lücken|strix|schwachstell\w*)"
+_SX_OPEN = _re.compile(rf"\b(?:öffne|zeig\w*|starte?)\b.*\bsicherheitstests?\b|^\s*(?:jarvis[\s,]*)?sicherheitstests?\s*$", _re.I)
+_SX_TEST = _re.compile(rf"\b(?:teste?|prüfe?|pruefe?|scanne?|check\w*|untersuche?)\b.*?\b(?:auf\s+)?(?:sicherheits?lücken|sicherheit|schwachstell\w*|{_SX_WORT})\b", _re.I)
+_SX_URL = _re.compile(r"(https?://\S+|github\.com/\S+|[\w.-]+/[\w.-]+)", _re.I)
+_SX_FUNDE = _re.compile(r"\b(?:welche|zeig\w*|was für)\s+(?:sicherheits?)?(?:funde|lücken|schwachstell\w*)\b", _re.I)
+_SX_FIX = _re.compile(r"\b(?:behebungs?[-\s]?prompt|prompt\s+zum\s+beheben|beheb\w*\s+prompt|mach\w*\s+(?:einen\s+)?prompt\s+(?:zum|zur)\s+beheb\w*)\b", _re.I)
+_SX_JA = _re.compile(r"\b(?:ja[,.! ]*(?:ist\s+)?mein(?:e|s|er)?|gehört\s+mir|ist\s+mein(?:e|s)?|darf\s+ich)\b", _re.I)
+
+
+async def sx_nl(text: str, dev: str = "") -> dict | None:
+    t = (text or "").strip()
+    if not t:
+        return None
+    if _SX_FIX.search(t):
+        return {"tool": ("sicherheit_beheben", {})}
+    if _SX_FUNDE.search(t) and _SX_WORT and _re.search(r"sicherheit|lücken|schwachstell|fund", t, _re.I):
+        return {"tool": ("sicherheitsfunde", {})}
+    if _SX_TEST.search(t):
+        mu = _SX_URL.search(t)
+        if mu:
+            ziel = mu.group(1).strip().strip(".,")
+            erl = bool(_SX_JA.search(t))
+            return {"tool": ("sicherheitstest", {"ziel": ziel, **({"erlaubt": "ja"} if erl else {})})}
+        return {"strix": {"tab": "neu"}, "say": "Welches Ziel soll ich testen – ein GitHub-Projekt oder eine Web-Adresse? Und gehört es dir?"}
+    if _SX_OPEN.search(t):
+        return {"strix": {"tab": ""}}
+    return None
+
+
+_sx_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Sicherheitstests per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _sx_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 300:
+        try:
+            r = await sx_nl(t, dev)
+            if r:
+                if r.get("tool"):
+                    name, args = r["tool"]
+                    ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+                    res = await tool_run(name, args, ctx)
+                    if res.get("_needs_ok"):
+                        return _ask_tool(dev, name, args, ctx, "{meldung}")
+                    if res.get("fehler"):
+                        return {"handled": True, "say": str(res["fehler"]), "display": str(res["fehler"])}
+                    say = str(res.get("meldung") or res.get("antwort") or "Erledigt.")
+                    out = {"handled": True, "say": say, "display": say}
+                    cl = res.get("_client") or {}
+                    if cl.get("strix") is not None:
+                        out["strix"] = cl["strix"]
+                    return out
+                out = {"handled": True, "say": r.get("say", ""), "display": r.get("say", "")}
+                if r.get("strix") is not None:
+                    out["strix"] = r["strix"]
+                return out
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Sicherheitstests per Sprache: {exc!r}", flush=True)
+    return await _sx_prev_phase2(text, dev)
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}

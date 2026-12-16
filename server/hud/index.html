@@ -1957,6 +1957,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-dfcheck" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><circle cx="11.5" cy="11" r="2.8"/><path d="M13.6 13.1l2.4 2.4"/></symbol>
   <symbol id="i-avatar" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/><path d="M18 3l.8 1.7L20.5 5.5l-1.7.8L18 8l-.8-1.7L15.5 5.5l1.7-.8z"/></symbol>
   <symbol id="i-re" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M6 1v2M11 1v2M6 14v2M1 6h2M1 11h2M14 6h2"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m19 19 3 3"/></symbol>
+  <symbol id="i-sx" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 8.3 8 10 4.6-1.7 8-5 8-10V5z"/><path d="m9 11.5 2 2 4-4.5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
 </svg>
 
@@ -2420,6 +2421,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <section class="panel" data-panel="cyber">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-shield"/></svg>Sicherheit</span><button class="small-btn" data-act="cyt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
     <div class="panel-body"><div id="cyt-box" style="cursor:pointer" data-act="cyt-open"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+<template id="tpl-sx">
+  <section class="panel" data-panel="sx">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="sxt-open"><svg class="i"><use href="#i-sx"/></svg>Sicherheitstests</span><button class="small-btn" data-act="sxt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="sxt-box" style="cursor:pointer" data-act="sxt-open"><span class="hint">Lade…</span></div></div>
   </section>
 </template>
 <template id="tpl-ruview">
@@ -4006,6 +4013,7 @@ const PANELS = {
   cyber:   { name: "Sicherheit", hide: true },
   daten:   { name: "Daten-Labor", hide: true },
   re:      { name: "RE-Labor (Reverse Engineering)", hide: true },
+  sx:      { name: "Sicherheitstests (Strix)", hide: true },
   sim:     { name: "Simulationen", hide: true },
 };
 const DEFAULT_LAYOUT = {
@@ -9634,6 +9642,7 @@ function showAnswer(j) {
   if (j.ruview && typeof RVW !== "undefined") RVW.voice(j.ruview); if (j.cyber && typeof CYB !== "undefined") CYB.voice(j.cyber);
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
+  if (j.strix && typeof SX !== "undefined") SX.voice(j.strix);
   if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
   if (j.deepfake && typeof DFP !== "undefined") DFP.voice(j.deepfake);
   if (j.uebersetzer && typeof UE !== "undefined") UE.voice(j.uebersetzer);
@@ -13294,6 +13303,7 @@ const ASSIST = {
     if (c.ruview && typeof RVW !== "undefined") RVW.voice(c.ruview); if (c.cyber && typeof CYB !== "undefined") CYB.voice(c.cyber);
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
+    if (c.strix && typeof SX !== "undefined") SX.voice(c.strix);
     if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
     if (c.deepfake && typeof DFP !== "undefined") DFP.voice(c.deepfake);
     if (c.uebersetzer && typeof UE !== "undefined") UE.voice(c.uebersetzer);
@@ -14824,6 +14834,7 @@ const ZOOM = (() => {
     cyber: [["Sicherheit öffnen", "act:cyber-open-win"], ["Hacker-Terminal", "act:cterm-open-win"]],
     daten: [["Daten-Labor öffnen", "act:daten-open-win"], ["Einstellungen", "conn", "Daten-Labor"]],
     re: [["RE-Labor öffnen", "act:re-open-win"]],
+    sx: [["Sicherheitstests öffnen", "act:sx-open-win"]],
     sim: [["Simulationen öffnen", "act:simt-open"]],
     github: [["GitHub-Zugang", "zd", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
@@ -14958,6 +14969,7 @@ const ZOOM = (() => {
     ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"], cyber: ["cyber-protokoll", "cyber protokoll", "lockdown", "sicherheit"],
     daten: ["daten-labor", "datenlabor", "daten", "datenanalyse", "datensätze"],
     re: ["re-labor", "relabor", "reverse engineering", "reverse-engineering"],
+    sx: ["sicherheitstest", "sicherheitstests", "pentest", "penetrationstest", "schwachstellen", "sicherheitslücken", "strix"],
     sim: ["simulationen", "simulation", "sim-kis"] };
   function find(low) {
     const c = [];
@@ -19488,6 +19500,222 @@ const REL = (() => {
 { const _rePrevRefresh = refreshPanels; refreshPanels = function () { _rePrevRefresh(); if (vis("re")) REL.tile(); }; }
 setTimeout(() => { if (vis("re")) REL.tile(); }, 2300);
 setInterval(() => { if (!document.hidden && vis("re")) REL.tile(); }, 90000);
+
+/* ---------- Sicherheitstests (Strix) ---------- */
+const SX = (() => {
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["neu", "Neuer Test"], ["laeufe", "Tests"], ["lauf", "Ergebnis"], ["beheben", "Behebungs-Prompt"], ["einstellungen", "Einstellungen"]];
+  const ORD = ["kritisch", "hoch", "mittel", "niedrig", "info"];
+  const FALL = { kritisch: ["Kritisch", "#ff4d6d"], hoch: ["Hoch", "#ff7a45"], mittel: ["Mittel", "#e5c07b"], niedrig: ["Niedrig", "#5fa8ff"], info: ["Hinweis", "#8a94a6"] };
+  const S = { d: null, id: "", tab: "neu", m: null, busy: false, neuErl: false, modus: "", tiefe: "schnell" };
+  const get = async () => { try { return await (await fetch("/j/strix", { cache: "no-store" })).json(); } catch { return { laeufe: [], jobs: [], fehler: "Server nicht erreichbar." }; } };
+  const getOne = async id => { try { return await (await fetch(`/j/strix/${encodeURIComponent(id)}`, { cache: "no-store" })).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await (await jpost("/j/strix", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const ago = t => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
+  const sch = k => { const v = ((S.d || {}).schwere || {})[k]; return v ? [v.name, v.farbe] : (FALL[k] || ["Hinweis", "#8a94a6"]); };
+  const pill = k => { const [n, c] = sch(k); return `<span class="dv-pill" style="background:${c}22;color:${c};border-color:${c}55">${E(n)}</span>`; };
+  const sumLine = su => ORD.filter(k => (su || {})[k]).map(k => `${pill(k)} ${su[k]}`).join(" ") || '<span class="hint">keine Funde</span>';
+  const jobs = () => ((S.d || {}).jobs || []);
+  const aktiv = () => jobs().some(j => j.status === "läuft");
+
+  function ensure() {
+    if ($("#sx-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "sx-bg"; bg.hidden = true; bg.dataset.act = "sx-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "sx-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Sicherheitstests");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-sx"/></svg>Sicherheitstests<span class="esp-sub" id="sx-sub"></span></h2><span class="am-sp" id="sx-head"></span>
+        <button class="icon-btn" data-act="sx-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="sx-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="sx-tabs"></div><div id="sx-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#sx-dlg").hidden = $("#sx-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false);
+    $("#sx-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get();
+    if (o.id) { S.id = o.id; S.m = await getOne(o.id); }
+    const t = String(o.tab || "").toLowerCase();
+    if (t && TABS.some(x => x[0] === t)) S.tab = t;
+    else if (!o.tab) S.tab = o.id ? "lauf" : (S.d.laeufe || []).length ? "laeufe" : "neu";
+    show(); tick(true);
+  }
+  async function pick(id, tab) {
+    S.id = id; S.m = id ? await getOne(id) : null;
+    return show(tab || "lauf");
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    $("#sx-sub").textContent = S.m && S.m.name ? ` · ${S.m.name}` : "";
+    const w = (S.d || {}).werkzeug || {};
+    $("#sx-head").innerHTML = w.modus === "demo" ? '<span class="dv-pill mid">Demo-Modus</span>' : w.echt_moeglich ? '<span class="dv-pill ok">echt bereit</span>' : "";
+    $("#sx-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="sx-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    const B = $("#sx-body");
+    ({ neu: rNeu, laeufe: rLaeufe, lauf: rLauf, beheben: rBeheben, einstellungen: rEinst }[S.tab] || rNeu)(B);
+  }
+
+  /* ---------- Neuer Test ---------- */
+  function wkBanner(w) {
+    const p = (ok, t) => `<span class="dv-pill ${ok ? "ok" : "bad"}">${t}</span>`;
+    const inst = w.install || {};
+    return `<div class="am-card"><h4>Umgebung</h4><div class="dx-stack">
+        ${p(w.strix, "Strix " + (w.strix ? "da" : "nicht geladen"))} ${p(w.docker, "Docker " + (w.docker ? "läuft" : "aus"))} ${p(w.key, w.key ? "KI: " + E(w.provider) : "kein KI-Schlüssel")}
+        <span class="dv-pill ${w.modus === "demo" ? "mid" : "ok"}">${w.modus === "demo" ? "Demo (Attrappe)" : "Echter Test"}</span></div>
+      ${w.echt_moeglich ? "" : `<div class="am-row" style="margin-top:6px">${w.strix ? "" : `<button class="small-btn go" data-act="sx-tools"${inst.status === "läuft" ? " disabled" : ""}>Strix laden (~ein paar MB)</button>`}<span class="hint">${E(inst.text || (w.docker ? "" : "Für echte Tests muss Docker auf dem Server laufen."))}${w.key ? "" : " KI-Schlüssel unter Einstellungen → Verbindungen hinterlegen."}</span></div>`}
+      ${w.echt_moeglich ? "" : '<div class="hint" style="margin-top:4px">Ohne echte Umgebung läuft ein Demo-Test mit Beispiel-Funden, damit du den Ablauf und den Behebungs-Prompt siehst.</div>'}</div>`;
+  }
+  function rNeu(B) {
+    const w = (S.d || {}).werkzeug || {}, zl = (S.d || {}).ziele || [], arten = (S.d || {}).arten || {};
+    B.innerHTML = wkBanner(w) +
+      `<div class="am-card"><h4>Ziel testen</h4>
+        <div class="am-row"><input type="text" id="sx-ziel" placeholder="GitHub-Link, Ordner auf dem Server oder https-Adresse (deine App)"><button class="small-btn go" data-act="sx-start">Test starten</button></div>
+        <div class="am-row"><label><input type="checkbox" id="sx-erl"> Das gehört mir (oder ich darf es testen)</label>
+          <select id="sx-tiefe"><option value="schnell"${S.tiefe !== "voll" ? " selected" : ""}>Schnell</option><option value="voll"${S.tiefe === "voll" ? " selected" : ""}>Gründlich</option></select>
+          <select id="sx-modus"><option value=""${!S.modus ? " selected" : ""}>Automatisch</option><option value="echt"${S.modus === "echt" ? " selected" : ""}>Echt (Docker)</option><option value="demo"${S.modus === "demo" ? " selected" : ""}>Demo</option></select></div>
+        <div class="am-row"><input type="text" id="sx-inst" placeholder="Hinweis an Strix (optional), z. B. „mit Login test@x:pw testen“"></div>
+        <div class="hint">Strix greift das Ziel aktiv an. Teste nur, was dir gehört. Der Test läuft im Hintergrund weiter, auch wenn du das Fenster schließt.</div></div>
+      <div class="am-card"><h4>Gemerkte Ziele</h4>${zl.length ? `<div class="dx-list">${zl.map(z => `<div class="dx-ds"><b>${E(z.name)}</b><small>${E(arten[z.art] || z.art)} · ${E(z.ziel)}</small>
+          <span class="dx-ds-b"><label title="Darf getestet werden"><input type="checkbox" data-act="sx-erl-z" data-id="${E(z.id)}"${z.erlaubt ? " checked" : ""}> meins</label>
+          <button class="small-btn go" data-act="sx-start-z" data-id="${E(z.id)}"${z.erlaubt ? "" : " disabled"}>Testen</button>
+          <button class="small-btn warn" data-act="sx-ziel-del" data-id="${E(z.id)}" title="Entfernen">✕</button></span></div>`).join("")}</div>`
+        : '<div class="hint">Noch keine. Trag oben ein Ziel ein; mit „meins“ merke ich es mir.</div>'}</div>
+      <div class="hint">Per Sprache: „Teste github.com/Kirakodo/WeatherNow auf Sicherheitslücken, ist meins“, „Welche Funde hatte der letzte Test?“, „Mach mir einen Behebungs-Prompt daraus“.</div>`;
+    const zi = $("#sx-ziel"); if (zi) zi.addEventListener("keydown", e => { if (e.key === "Enter") act("sx-start", $("#sx-start") || zi); });
+  }
+
+  /* ---------- Tests-Liste ---------- */
+  function rLaeufe(B) {
+    const ls = (S.d || {}).laeufe || [], js = jobs();
+    B.innerHTML = (js.length ? `<div class="am-card"><h4>Läuft gerade</h4>${js.filter(j => j.status === "läuft").map(j => `<div class="am-it"><span class="nm"><b>${E(j.name)}</b>
+          <small>${j.prozent || 0} % · ${E(j.schritt || "")}</small><span class="am-bar"><i style="width:${j.prozent || 0}%"></i></span></span>
+          <span><button class="small-btn" data-act="sx-open" data-id="${E(j.id)}">Ansehen</button><button class="small-btn warn" data-act="sx-abbr" data-id="${E(j.id)}">Stopp</button></span></div>`).join("") || '<span class="hint">—</span>'}</div>` : "") +
+      `<div class="am-card"><h4>Tests (${ls.length})</h4>${ls.length ? `<div class="dx-list">${ls.map(m => `<div class="dx-ds${m.id === S.id ? " on" : ""}" data-act="sx-open" data-id="${E(m.id)}">
+          <b>${E(m.name)}${m.demo ? ' <span class="dv-pill mid">Demo</span>' : ""}${m.status === "läuft" ? ' <span class="dv-pill">läuft …</span>' : m.status === "fehler" ? ' <span class="dv-pill bad">Fehler</span>' : ""}</b>
+          <small>${ago(m.created)} · ${E(m.ziel)}</small><small>${sumLine(m.summen)}</small>
+          <span class="dx-ds-b"><button class="small-btn" data-act="sx-open" data-id="${E(m.id)}">Ergebnis</button><button class="small-btn warn" data-act="sx-del" data-id="${E(m.id)}" title="Löschen">✕</button></span></div>`).join("")}</div>`
+        : '<div class="hint">Noch kein Test. Starte einen unter „Neuer Test“.</div>'}</div>`;
+  }
+
+  /* ---------- Ergebnis eines Laufs ---------- */
+  function fundCard(f) {
+    return `<div class="am-card sx-fund"><h4>${pill(f.schwere)} ${E(f.titel)}${f.cvss ? ` <small class="hint">CVSS ${E(f.cvss)}</small>` : ""}${f.owasp ? ` <small class="hint">${E(f.owasp)}</small>` : ""}</h4>
+      ${f.ort ? `<div><b>Ort:</b> <span class="mono">${E(f.ort)}</span></div>` : ""}
+      ${f.beschreibung ? `<div style="margin-top:4px">${E(f.beschreibung)}</div>` : ""}
+      ${f.poc ? `<div style="margin-top:6px"><b>Proof-of-Concept</b><pre class="am-out">${E(f.poc)}</pre></div>` : ""}
+      ${f.empfehlung ? `<div style="margin-top:4px"><b>Empfehlung:</b> ${E(f.empfehlung)}</div>` : ""}</div>`;
+  }
+  function rLauf(B) {
+    const m = S.m;
+    if (!m || m.fehler) { B.innerHTML = `<div class="am-card"><div class="hint">${E((m && m.fehler) || "Wähle links einen Test.")}</div><button class="small-btn" data-act="sx-tab" data-tab="laeufe">Zu den Tests</button></div>`; return; }
+    const j = m.job, funde = m.funde || [];
+    if (m.status === "läuft") {
+      B.innerHTML = `<div class="am-card"><h4>${E(m.name)} – Test läuft</h4>
+        <div class="hint">${E((j && j.schritt) || "Startet …")}</div><span class="am-bar"><i style="width:${(j && j.prozent) || 2}%"></i></span>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn warn" data-act="sx-abbr" data-id="${E(m.id)}">Stopp</button></div>
+        <div class="hint" style="margin-top:6px">Läuft im Hintergrund weiter. Du kannst das Fenster schließen.</div></div>`;
+      return;
+    }
+    B.innerHTML = `<div class="am-card"><h4>${E(m.name)}${m.demo ? ' <span class="dv-pill mid">Demo</span>' : ""}</h4>
+        <div><b>Ziel:</b> <span class="mono">${E(m.ziel)}</span> · ${ago(m.created)}${m.dauer ? ` · ${m.dauer}s` : ""}${m.status === "fehler" ? ` · <span class="bad">Fehler: ${E(m.fehler || "")}</span>` : ""}</div>
+        <div style="margin-top:6px">${sumLine(m.summen)}</div>
+        <div class="am-btns" style="margin-top:8px">${funde.length ? `<button class="small-btn go" data-act="sx-mkprompt" data-id="${E(m.id)}">Behebungs-Prompt erstellen</button>` : ""}
+          <button class="small-btn" data-act="sx-renew" data-id="${E(m.id)}">Neu testen</button>
+          <button class="small-btn warn" data-act="sx-del" data-id="${E(m.id)}">Löschen</button></div></div>
+      ${funde.length ? funde.map(fundCard).join("") : `<div class="am-card"><div class="hint">Keine Funde – das Ziel wirkt in diesem Test sauber.</div></div>`}
+      ${m.bericht ? `<div class="am-card"><h4>Bericht</h4><pre class="am-out" style="max-height:320px;overflow:auto">${E(m.bericht)}</pre></div>` : ""}`;
+  }
+
+  /* ---------- Behebungs-Prompt ---------- */
+  function rBeheben(B) {
+    const m = S.m;
+    if (!m || !(m.funde || []).length) { B.innerHTML = `<div class="am-card"><div class="hint">Erst einen Test mit Funden auswählen.</div><button class="small-btn" data-act="sx-tab" data-tab="laeufe">Zu den Tests</button></div>`; return; }
+    if (!m.prompt) { B.innerHTML = `<div class="am-card"><div class="hint">Noch kein Behebungs-Prompt.</div><button class="small-btn go" data-act="sx-mkprompt" data-id="${E(m.id)}">Jetzt erstellen</button></div>`; return; }
+    B.innerHTML = `<div class="am-card"><h4>Behebungs-Prompt für „${E(m.name)}“</h4>
+        <div class="hint">Gib diesen Prompt an Claude oder die Jarvis-Werkstatt, damit die ${(m.funde || []).length} Funde behoben werden.</div>
+        <div class="am-btns" style="margin:8px 0"><button class="small-btn go" data-act="sx-copy">Kopieren</button><a class="small-btn" href="/j/strix/${encodeURIComponent(m.id)}/prompt" download>Als .md</a><button class="small-btn" data-act="sx-mkprompt" data-id="${E(m.id)}">Neu erstellen</button></div>
+        <pre class="am-out" id="sx-prompt" style="max-height:440px;overflow:auto">${E(m.prompt)}</pre></div>`;
+  }
+
+  /* ---------- Einstellungen ---------- */
+  function rEinst(B) {
+    const w = (S.d || {}).werkzeug || {}, zl = (S.d || {}).ziele || [], arten = (S.d || {}).arten || {};
+    const g = w.modus_gesetzt || "";
+    B.innerHTML = `<div class="am-card"><h4>Standard-Testart</h4>
+        <div class="am-row"><select id="sx-defmodus"><option value=""${!g ? " selected" : ""}>Automatisch (echt wenn möglich, sonst Demo)</option><option value="echt"${g === "echt" ? " selected" : ""}>Immer echt (Docker)</option><option value="demo"${g === "demo" ? " selected" : ""}>Immer Demo</option></select>
+          <button class="small-btn go" data-act="sx-defmodus">Speichern</button></div>
+        <div class="hint">KI für Strix: ${w.key ? E(w.provider) + " · " + E(w.modell) : "kein Schlüssel – unter Einstellungen → Verbindungen hinterlegen"}. ${w.strix ? "Strix geladen." : "Strix noch nicht geladen."} Docker ${w.docker ? "läuft." : "aus."}</div></div>
+      <div class="am-card"><h4>Gemerkte Ziele (${zl.length})</h4>${zl.length ? `<div class="dx-list">${zl.map(z => `<div class="dx-ds"><b>${E(z.name)}</b><small>${E(arten[z.art] || z.art)} · ${E(z.ziel)}</small>
+          <span class="dx-ds-b"><label><input type="checkbox" data-act="sx-erl-z" data-id="${E(z.id)}"${z.erlaubt ? " checked" : ""}> meins</label><button class="small-btn warn" data-act="sx-ziel-del" data-id="${E(z.id)}">✕</button></span></div>`).join("")}</div>` : '<div class="hint">Noch keine.</div>'}</div>`;
+  }
+
+  /* ---------- Aktualisieren während ein Test läuft ---------- */
+  let timer = 0;
+  async function tick(first) {
+    clearTimeout(timer);
+    if (!first) {
+      if ($("#sx-dlg").hidden) return;
+      S.d = await get();
+      if (S.id && (S.tab === "lauf" || S.tab === "beheben")) { const j = jobs().find(x => x.id === S.id); if (j || (S.m && S.m.status === "läuft")) S.m = await getOne(S.id); }
+      if (!$("#sx-dlg").hidden) show();
+    }
+    if (!$("#sx-dlg").hidden && (aktiv() || (S.m && S.m.status === "läuft"))) timer = setTimeout(() => tick(false), 2000);
+  }
+
+  async function act(a, b) {
+    const d = () => b && b.dataset.id;
+    if (a === "sx-close") return open(false);
+    if (a === "sx-reload") { S.d = await get(); if (S.id) S.m = await getOne(S.id); return show(); }
+    if (a === "sx-tab") return show(b.dataset.tab);
+    if (a === "sx-open") return pick(d(), "lauf");
+    if (a === "sx-tools") { b.disabled = true; res(await post({ aktion: "werkzeug" })); S.d = await get(); return show(); }
+    if (a === "sx-erl-z") { await post({ aktion: "ziel_erlauben", id: b.dataset.id, an: b.checked }); S.d = await get(); return show(); }
+    if (a === "sx-ziel-del") { if (!(await jConfirm("Ziel aus der Liste nehmen?", { title: "Sicherheitstests", ok: "Entfernen" }))) return; res(await post({ aktion: "ziel_del", id: b.dataset.id }), " "); S.d = await get(); return show(); }
+    if (a === "sx-del") { if (!(await jConfirm("Diesen Test löschen? Gelerntes im Gehirn bleibt.", { title: "Sicherheitstests", ok: "Löschen" }))) return; res(await post({ aktion: "loeschen", id: b.dataset.id })); if (S.id === b.dataset.id) { S.id = ""; S.m = null; } S.d = await get(); return show("laeufe"); }
+    if (a === "sx-abbr") { res(await post({ aktion: "abbrechen", id: b.dataset.id }), " "); return tick(false); }
+    if (a === "sx-defmodus") { res(await post({ aktion: "modus", modus: $("#sx-defmodus").value })); S.d = await get(); return show(); }
+    if (a === "sx-copy") { try { await navigator.clipboard.writeText((S.m || {}).prompt || ""); toast("Kopiert.", "ok"); } catch { toast("Kopieren ging nicht – markiere den Text.", "err"); } return; }
+    if (a === "sx-mkprompt") { b.disabled = true; const j = await post({ aktion: "prompt", id: b.dataset.id }); if (res(j)) { S.id = b.dataset.id; S.m = await getOne(S.id); return show("beheben"); } b.disabled = false; return; }
+    if (a === "sx-renew") { const m = S.m || {}; return doStart(m.ziel, true, S.modus, S.tiefe, m.instruktion || ""); }
+    if (a === "sx-start" || a === "sx-start-z") {
+      let ziel, erl, inst = "", tiefe = S.tiefe, modus = S.modus;
+      if (a === "sx-start-z") { const z = ((S.d || {}).ziele || []).find(x => x.id === b.dataset.id) || {}; ziel = z.ziel; erl = true; }
+      else { ziel = ($("#sx-ziel").value || "").trim(); erl = $("#sx-erl").checked; inst = ($("#sx-inst").value || "").trim(); tiefe = $("#sx-tiefe").value; modus = $("#sx-modus").value; S.tiefe = tiefe; S.modus = modus; }
+      if (!ziel) return toast("Bitte ein Ziel eingeben.", "err");
+      if (!erl && !(await jConfirm("Strix greift das Ziel aktiv an. Gehört „" + ziel + "“ dir (oder darfst du es testen)?", { title: "Sicherheitstests", ok: "Ja, ist meins" }))) return;
+      return doStart(ziel, true, modus, tiefe, inst);
+    }
+  }
+  async function doStart(ziel, erlaubt, modus, tiefe, inst) {
+    S.busy = true;
+    const j = await post({ aktion: "start", ziel, erlaubt, modus: modus || "", scan_mode: tiefe || "schnell", instruktion: inst || "" });
+    S.busy = false;
+    if (!res(j)) return;
+    S.d = await get(); S.id = j.lauf; S.m = await getOne(j.lauf); show("lauf"); tick(false);
+  }
+
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='sx-']"); if (b && b.closest("#sx-dlg, #sx-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    const t = e.target.closest("[data-act^='sxt-']"); if (t) { e.preventDefault(); open(true); return; }
+    if (e.target.closest('[data-act="sx-open-win"], [data-mact="sx"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#sx-dlg") && !$("#sx-dlg").hidden && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+
+  async function tile() {
+    const box = $("#sxt-box"); if (!box) return;
+    const j = await get(), ls = j.laeufe || [], run = (j.jobs || []).find(x => x.status === "läuft");
+    if (run) { box.innerHTML = `<div class="site-row"><span class="dot"></span><span>${E(run.name)}<small>läuft · ${run.prozent || 0} %</small></span></div>`; return; }
+    if (!ls.length) { box.innerHTML = '<span class="hint">Antippen und eine eigene App/ein Repo auf Lücken testen.</span>'; return; }
+    box.innerHTML = ls.slice(0, 4).map(m => `<div class="site-row" data-act="sx-open" data-id="${E(m.id)}"><span class="dot ${m.summen && (m.summen.kritisch || m.summen.hoch) ? "bad" : "ok"}"></span><span>${E(m.name)}<small>${sumLineTxt(m.summen)}</small></span><small>${E(ago(m.created))}</small></div>`).join("");
+  }
+  const sumLineTxt = su => { const t = ORD.filter(k => (su || {})[k]).map(k => `${su[k]} ${sch(k)[0].toLowerCase()}`).join(", "); return t || "keine Funde"; };
+
+  return { open, tile, voice(c) { open(true, c || {}); } };
+})();
+{ const _sxPrev = refreshPanels; refreshPanels = function () { _sxPrev(); if (vis("sx")) SX.tile(); }; }
+setTimeout(() => { if (vis("sx")) SX.tile(); }, 2400);
+setInterval(() => { if (!document.hidden && vis("sx")) SX.tile(); }, 90000);
+
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", i: "i-re", g: "tools", m: "re" });
 { const st = document.createElement("style"); st.textContent = `
   #re-dlg { width: min(1240px, 98vw); }
