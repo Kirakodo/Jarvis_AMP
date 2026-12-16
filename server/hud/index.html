@@ -19719,6 +19719,7 @@ const SX = (() => {
 { const _sxPrev = refreshPanels; refreshPanels = function () { _sxPrev(); if (vis("sx")) SX.tile(); }; }
 setTimeout(() => { if (vis("sx")) SX.tile(); }, 2400);
 setInterval(() => { if (!document.hidden && vis("sx")) SX.tile(); }, 90000);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "sx", n: "Sicherheitstests", i: "i-sx", g: "tools", m: "sx" });
 
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", i: "i-re", g: "tools", m: "re" });
 { const st = document.createElement("style"); st.textContent = `
