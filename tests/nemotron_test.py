@@ -34,6 +34,10 @@ GROESSE = {"/v2/library/nemotron-3.5-bolt/manifests/e4b": 7_500_000_000,
            "/v2/library/gemma4/manifests/26b": 9_000_000_000}
 GEMMA = "gemma4:26b"
 zustand = {"installiert": {STD}, "tps": 12.0, "pull_fehler": "", "chats": []}
+# Tor für /api/pull: offen (gesetzt) = normal. Kurz schließen, um den Bench deterministisch
+# in der „läuft/bench“-Phase festzuhalten, statt auf das Timing des Testrechners zu hoffen.
+pull_gate = threading.Event()
+pull_gate.set()
 
 
 class FakeOllama(BaseHTTPRequestHandler):
@@ -66,6 +70,7 @@ class FakeOllama(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}") if n else {}
         if p == "/api/pull":
+            pull_gate.wait()
             if zustand["pull_fehler"]:
                 return self._send(200, (json.dumps({"error": zustand["pull_fehler"]}) + "\n").encode())
             zustand["installiert"].add(body["model"])
@@ -250,12 +255,22 @@ async def main():
     g = h._kv_get("model_bench", {}).get(GEMMA, {})
     check(not g.get("ok") and "zu alt" in g.get("fehler", ""), f"Ladefehler je Modell gemerkt: {g}")
     zustand["pull_fehler"] = ""
-    # Standard: passende neue Modelle werden automatisch mitgeladen und mitgetestet
-    out = await h.model_bench()
-    check(out.get("ok") and h.LOCAL_MODEL in out["modelle"], f"Bench gestartet: {out}")
-    check(out["neu_laden"] == [GEMMA] and out["modelle"][0] == GEMMA, f"Gemma 4 wird automatisch mitgeladen (zuerst): {out}")
-    check(LIGHT not in out["neu_laden"] and "qwen3.6:35b" not in out["modelle"], "zu groß / nicht in der Bibliothek: nicht laden")
-    check(h._mdl_status()["art"] == "bench", "Status sagt: Modelle werden getestet (nicht „umgestellt“)")
+    # Standard: passende neue Modelle werden automatisch mitgeladen und mitgetestet.
+    # Tor zu: der Bench hängt beim Laden von Gemma, bis wir den Status geprüft haben
+    # (sonst liefe er auf schnellen Rechnern schon durch -> „art“ wäre leer).
+    pull_gate.clear()
+    try:
+        out = await h.model_bench()
+        check(out.get("ok") and h.LOCAL_MODEL in out["modelle"], f"Bench gestartet: {out}")
+        check(out["neu_laden"] == [GEMMA] and out["modelle"][0] == GEMMA, f"Gemma 4 wird automatisch mitgeladen (zuerst): {out}")
+        check(LIGHT not in out["neu_laden"] and "qwen3.6:35b" not in out["modelle"], "zu groß / nicht in der Bibliothek: nicht laden")
+        for _ in range(100):  # warten, bis der Bench das Tor erreicht (läuft, lädt Gemma)
+            if h._mdl_status()["art"] == "bench":
+                break
+            await asyncio.sleep(0.02)
+        check(h._mdl_status()["art"] == "bench", "Status sagt: Modelle werden getestet (nicht „umgestellt“)")
+    finally:
+        pull_gate.set()
     await bench_warten()
     check(GEMMA in zustand["installiert"] and h._kv_get("model_bench", {}).get(GEMMA, {}).get("ok"), "Gemma 4 geladen + Test bestanden")
     check(h._mdl_status()["art"] == "", "nach dem Test: art leer")
