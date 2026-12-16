@@ -54128,12 +54128,20 @@ def sim_command(s: dict, text: str, quelle: str = "live") -> None:
     text = str(text or "").strip()[:300]
     if not text:
         raise RuntimeError("Welcher Befehl?")
+    # Ein neuer Befehl von Hand ersetzt die noch offenen (außer „… danach/auch/und …“: dann kommt er hinten dran)
+    ersetzt = []
+    if quelle == "live" and not _re.match(r"(?i)\s*(und|auch|danach|dann|zusätzlich|zusaetzlich|außerdem|ausserdem|anschließend|anschliessend|als nächstes|nebenbei)\b", text):
+        for _i, a in _sim_open_tasks(s):
+            a["status"], a["ersetzt_t"] = "ersetzt", s["t"]
+            ersetzt.append(a["text"])
     s["aufgaben"].append({"text": text, "t": s["t"], "status": "offen", "quelle": quelle})
     s["idle_seit"], s["idle_selbst"], s["idle_lw"] = None, False, False
-    _sim_log(s, {"typ": "befehl", "text": text, "quelle": quelle})
+    _sim_log(s, {"typ": "befehl", "text": text, "quelle": quelle, **({"ersetzt": ersetzt} if ersetzt else {})})
+    if ersetzt:
+        _sim_log(s, {"typ": "system", "text": "Neuer Befehl ersetzt: " + ", ".join(f"„{x[:60]}“" for x in ersetzt) + "."})
     f = s["figur"]
-    if f.get("kat") in ("warten", "selbst", "") and s.get("status") == "laeuft":
-        f["bis"] = s["t"]          # merkt den neuen Befehl sofort
+    if (f.get("kat") in ("warten", "selbst", "") or ersetzt) and s.get("status") == "laeuft":
+        f["bis"] = s["t"]          # merkt den neuen Befehl sofort (eine Arbeit am alten Befehl hört hier auf)
     _sim_save(s)
 
 
