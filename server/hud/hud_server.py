@@ -71858,6 +71858,8 @@ _SX_URL = _re.compile(r"(https?://\S+|github\.com/\S+|[\w.-]+/[\w.-]+)", _re.I)
 _SX_FUNDE = _re.compile(r"\b(?:welche|zeig\w*|was für)\s+(?:sicherheits?)?(?:funde|lücken|schwachstell\w*)\b", _re.I)
 _SX_FIX = _re.compile(r"\b(?:behebungs?[-\s]?prompt|prompt\s+zum\s+beheben|beheb\w*\s+prompt|mach\w*\s+(?:einen\s+)?prompt\s+(?:zum|zur)\s+beheb\w*)\b", _re.I)
 _SX_JA = _re.compile(r"\b(?:ja[,.! ]*(?:ist\s+)?mein(?:e|s|er)?|gehört\s+mir|ist\s+mein(?:e|s)?|darf\s+ich)\b", _re.I)
+# Ein Strix-Test braucht ein Ziel. Ohne Ziel-Signal gehört „Prüfe auf Sicherheitslücken“ dem eigenen Bedrohungs-Feed (Cyber).
+_SX_ZIEL = _re.compile(r"\b(?:strix|repos?|repository|projekt\w*|github|gitlab|bitbucket|apps?|anwendung\w*|web[-\s]?seite|webseite\w*|website\w*|homepage|domain\w*|url)\b|\.git\b", _re.I)
 
 
 async def sx_nl(text: str, dev: str = "") -> dict | None:
@@ -71874,7 +71876,9 @@ async def sx_nl(text: str, dev: str = "") -> dict | None:
             ziel = mu.group(1).strip().strip(".,")
             erl = bool(_SX_JA.search(t))
             return {"tool": ("sicherheitstest", {"ziel": ziel, **({"erlaubt": "ja"} if erl else {})})}
-        return {"strix": {"tab": "neu"}, "say": "Welches Ziel soll ich testen – ein GitHub-Projekt oder eine Web-Adresse? Und gehört es dir?"}
+        if _SX_ZIEL.search(t):
+            return {"strix": {"tab": "neu"}, "say": "Welches Ziel soll ich testen – ein GitHub-Projekt oder eine Web-Adresse? Und gehört es dir?"}
+        return None  # ohne Ziel kein Strix-Scan: „Prüfe auf Sicherheitslücken“ o. Ä. baut den eigenen Bedrohungs-Feed
     if _SX_OPEN.search(t):
         return {"strix": {"tab": ""}}
     return None
