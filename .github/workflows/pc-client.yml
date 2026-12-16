@@ -100,6 +100,7 @@ jobs:
         run: |
           python tests/sim_welt_test.py
           node tests/simwelt_test.js
+          node tests/simform_test.js
       - name: Listen schön (Aufzählungen im Fließtext werden echte Listen)
         run: node tests/jlist_test.js
       - name: Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)
