@@ -1225,8 +1225,12 @@ def _stt_preload() -> None:
         print(f"[stt] Spracherkennung noch nicht geladen: {type(exc).__name__}: {str(exc)[:200]}", flush=True)
 
 
-# Modell beim Start im Hintergrund laden
-threading.Thread(target=_stt_preload, daemon=True).start()
+# Modell beim Start im Hintergrund laden.
+# Nicht unter automatisierten Tests/CI: dort kann die native faster-whisper-Lib (ctranslate2) beim Prozess-Ende
+# „terminate called“ (SIGABRT) auslösen, weil ihr Thread-Pool noch läuft, während der Prozess schon beendet.
+# Im Test wird Spracherkennung ohnehin nicht geübt; in Produktion (CI nicht gesetzt) lädt es wie bisher vor.
+if not (os.environ.get("CI") or os.environ.get("JARVIS_NO_STT_PRELOAD")):
+    threading.Thread(target=_stt_preload, daemon=True).start()
 
 
 
