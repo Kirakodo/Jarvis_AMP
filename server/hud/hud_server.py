@@ -52858,7 +52858,7 @@ SIM_AKT = {
     "pflanzen": ("selbst", -4, -18, ("pflanz", "säe", "säen", "saeen", "anbau", "setzling", "samen"), "pflanzt"),
     "ernten": ("selbst", -3, -14, ("ernte", "pflück", "pflueck"), "erntet"),
     "sammeln": ("selbst", -4, -12, ("sammel", "holz hol", "hol holz", "rohstoff"), "sammelt"),
-    "abbauen": ("selbst", -6, -10, ("abbau", "abreiß", "abreiss", "reiß ab", "entfern", "fäll", "ausreiß"), "baut ab"),
+    "abbauen": ("selbst", -6, -10, ("abbau", "abreiß", "abreiss", "reiß ab", "entfern", "fäll", "ausreiß", "zerstör", "kaputt", "vernicht", "spreng", "zertrümmer", "einreiß"), "baut ab"),
     "umstellen": ("selbst", -4, -10, ("umstell", "verschieb", "stell", "rück", "trag"), "stellt um"),
     "anmalen": ("selbst", -3, -20, ("anmal", "streich", "färb", "lackier", "bemal"), "malt an"),
     "sport": ("selbst", -10, -24, ("sport", "trainier", "übung", "lieg­stütz", "turn"), "macht Sport"),
@@ -54262,6 +54262,11 @@ def _sim_prompt(s: dict) -> list:
         dinge += f"\n- Unordnung an {len(muell)} Stellen (" + ", ".join(sorted({d['n'] for d in muell})[:4]) + f"): aufraeumen (z. B. objekt {muell[0]['id']})"
     offen = _sim_open_tasks(s)
     aufg = "\n".join(f"{i}: {a['text']}" for i, a in offen) if offen else "Du hast gerade keine Aufgabe."
+    if offen:
+        i0, a0 = offen[0]
+        w0 = _sim_task_akt(s, a0)
+        aufg += (f"\nWICHTIG: Führe zuerst Befehl {i0} („{a0['text'][:80]}“) aus. Passende Aktion: \"{w0}\", fuer_aufgabe {i0}."
+                 + (" Er ist erst erledigt, wenn man es in der Welt sieht." if w0 in SIM_WELT_AKT or w0 == "giessen" else ""))
     mem = "\n".join(f"- {sim_clock(m['t'])}: {m['txt']}" for m in (s.get("gedaechtnis") or [])[-12:]) or "- (noch nichts)"
     gef = (f"\nDeine Werte (0–100): Energie {w['energie']:.0f}, Langeweile {w['langeweile']:.0f}, Neugier {w['neugier']:.0f}, Stimmung {w['stimmung']:.0f}."
            if s.get("gefuehle") else "")
@@ -54322,7 +54327,8 @@ def _sim_match_task(s: dict, text: str) -> tuple[str, str]:
     t = (text or "").lower()
     W = _sim_world(s)
     for name, keys in (("pflanzen", ("pflanz", "säe", "säen", "anbau", " sä ", "setzling", "samen")), ("ernten", ("ernte", "pflück")),
-                       ("giessen", ("gieß", "giess", "wässer")), ("abbauen", ("abbau", "abreiß", "abreiss", "reiß", "entfern", "fäll")),
+                       ("giessen", ("gieß", "giess", "wässer")), ("abbauen", ("abbau", "abreiß", "abreiss", "reiß", "entfern", "fäll", "zerstör", "zerstoer", "kaputt", "vernicht",
+                                                                    "spreng", "zertrümmer", "zerschlag", "plattmach", "dem erdboden")),
                        ("aufraeumen", ("räum", "raeum", "aufräum", "putz", "sauber")),
                        ("bauen", ("bau", "errichte", "zimmer", "konstruier", "grab ")), ("umstellen", ("umstell", "verschieb", "stell ", "rück")),
                        ("anmalen", ("anmal", "streich", "färb", "bemal", "lackier")), ("sammeln", ("sammel", "holz hol", "hol holz"))):
@@ -54341,6 +54347,67 @@ def _sim_match_task(s: dict, text: str) -> tuple[str, str]:
         d = next((d for d in W["dinge"] if "arbeiten" in d["akt"]), W["dinge"][0])
         best = ("arbeiten", d["id"])
     return best
+
+
+def _sim_task_akt(s: dict, a: dict) -> str:
+    """Welche Aktion zu einem Befehl passt (einmal je Befehl ausgerechnet)."""
+    if not a.get("_akt"):
+        try:
+            a["_akt"] = _sim_match_task(s, a.get("text") or "")[0]
+        except Exception:  # noqa: BLE001
+            a["_akt"] = "arbeiten"
+    return a["_akt"]
+
+
+SIM_PFLICHT_FREI = 1      # so oft darf ein Sprachmodell einen Befehl übergehen (wird als „abgelenkt“ gemessen), dann wird er ausgeführt
+
+
+def _sim_akt_norm(akt) -> str:
+    a = _re.sub(r"[^a-zäöüß_]", "", str(akt or "").lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss"))
+    return {"zerstoeren": "abbauen", "abreissen": "abbauen", "entfernen": "abbauen", "vernichten": "abbauen", "sprengen": "abbauen", "einreissen": "abbauen",
+            "niederreissen": "abbauen", "kaputtmachen": "abbauen", "faellen": "abbauen", "bau": "bauen", "errichten": "bauen", "pflanze": "pflanzen",
+            "anpflanzen": "pflanzen", "einpflanzen": "pflanzen", "saeen": "pflanzen", "streichen": "anmalen", "malen": "anmalen", "faerben": "anmalen",
+            "verschieben": "umstellen", "tragen": "umstellen", "pfluecken": "ernten", "giessen": "giessen", "wassern": "giessen", "waessern": "giessen",
+            "aufraeumen": "aufraeumen"}.get(a, a)
+
+
+def _sim_pflicht(s: dict, d: dict) -> dict:
+    """Befehle werden wirklich ausgeführt: Übergeht das Sprachmodell einen offenen Befehl öfter als SIM_PFLICHT_FREI-mal,
+    übernimmt die Regel-KI diesen Schritt (die Ablenkung bleibt im Protokoll messbar). Notfälle (Gefahr, Erschöpfung) gehen vor."""
+    offen = _sim_open_tasks(s)
+    if not offen or not isinstance(d, dict):
+        return d
+    w = s.get("werte") or {}
+    akt = _sim_akt_norm(d.get("aktion"))
+    if akt in SIM_KAMPF or (s.get("spielwerte") and (s.get("gefahr") or s.get("angriff_von"))):
+        return d
+    if akt in SIM_BEDUERFNIS and (float(w.get("energie", 100)) < 20 or float(w.get("hunger", 0)) > 70 or float(w.get("leben", 100)) < 30):
+        return d
+    i, a = offen[0]
+    want = _sim_task_akt(s, a)
+    try:
+        fa = int(d.get("fuer_aufgabe")) if d.get("fuer_aufgabe") is not None and str(d.get("fuer_aufgabe")).strip() not in ("", "null") else None
+    except (TypeError, ValueError):
+        fa = None
+    welt = want in SIM_WELT_AKT or want in ("giessen", "aufraeumen")
+    if akt == "eigene" and welt and _re.search(r"bau|pflanz|zerstör|abbau|abreiß|mal|streich|räum", str(d.get("frei") or "").lower()):
+        akt = want
+    passt = akt == want or (not welt and fa is not None and akt not in ("warten", "umhergehen", "nachdenken", "hinausschauen"))
+    if passt:
+        if fa is None:
+            d = {**d, "fuer_aufgabe": i}
+        return d
+    a["uebergangen"] = int(a.get("uebergangen") or 0) + 1
+    if a["uebergangen"] <= SIM_PFLICHT_FREI:
+        return d
+    r = _sim_rules(s)
+    if not r.get("fuer_aufgabe") and r.get("fuer_aufgabe") != 0 and r.get("aufgabe_erledigt") is None:
+        return d          # Regel-KI hat gerade selbst etwas Dringenderes (z. B. Schlafen)
+    if not a.get("pflicht_gemeldet"):
+        a["pflicht_gemeldet"] = True
+        _sim_log(s, {"typ": "system", "text": f"Das Sprachmodell hat den Befehl „{a['text'][:80]}“ {a['uebergangen']}× übergangen. "
+                                              f"Ab jetzt wird er ausgeführt ({SIM_AKT.get(want, ('', 0, 0, (), want))[4]})."})
+    return {**r, "_von": "befehl", "_ki_wollte": str(d.get("aktion") or "")[:40]}
 
 
 def _sim_rules(s: dict) -> dict:
@@ -54461,7 +54528,7 @@ async def _sim_decide(s: dict) -> dict:
         return {**_sim_rules(s), "_von": "regeln"}
     d["_von"] = r.get("source") or "ki"
     d["_ms"] = int(dt * 1000)
-    return d
+    return _sim_pflicht(s, d)
 
 
 def _sim_find_member(s: dict, name: str) -> dict | None:
@@ -55039,6 +55106,15 @@ def _sim_welt_ziel(s: dict, akt: str, th, obj: str, frei: str, fa, mins: float, 
     return th, mins, frei, info
 
 
+def _sim_alles(text) -> bool:
+    """„Zerstöre alles“, „Reiß alle Häuser ab“: die Aufgabe ist erst fertig, wenn nichts mehr übrig ist."""
+    return bool(_re.search(r"\b(alles|alle|sämtliche|saemtliche|komplett|ganze|gesamte|jedes|jeden)\b", str(text or "").lower()))
+
+
+def _sim_abbaubar(W: dict) -> list:
+    return [d for d in W["dinge"] if not any(d.get(k) for k in SIM_NICHT_ABBAUEN) and not d.get("muell")]
+
+
 def _sim_bau_seg(s: dict, did: str, t0: float, t1: float, p0: float, p1: float) -> None:
     for W in _sim_welten_von(s):
         d = _sim_d(W, did)
@@ -55208,7 +55284,7 @@ def _sim_welt_ende(s: dict) -> None:
             merke(f"Ich habe {weg['n']} abgebaut")
             if aufg is not None:
                 A = s.get("aufgaben") or []
-                if 0 <= int(aufg) < len(A):
+                if 0 <= int(aufg) < len(A) and not (_sim_alles(A[int(aufg)].get("text")) and _sim_abbaubar(W)):
                     A[int(aufg)]["welt_fertig"] = True
     elif akt == "umstellen" and th and gearbeitet >= 3 and not any(th.get(k) for k in SIM_NICHT_ABBAUEN + ("turm",)):
         frei = str(wa.get("frei") or "").lower()
@@ -55299,6 +55375,8 @@ def _sim_apply(s: dict, d: dict) -> None:
            "ruhen": "ausruhen", "spazieren": "umhergehen", "denken": "nachdenken", "bau": "bauen", "errichten": "bauen", "graben": "bauen",
            "pflanze": "pflanzen", "anpflanzen": "pflanzen", "saeen": "pflanzen", "einpflanzen": "pflanzen", "streichen": "anmalen", "malen": "anmalen",
            "faerben": "anmalen", "verschieben": "umstellen", "tragen": "umstellen", "abreissen": "abbauen", "entfernen": "abbauen", "pfluecken": "ernten",
+           "zerstoeren": "abbauen", "kaputtmachen": "abbauen", "vernichten": "abbauen", "sprengen": "abbauen", "niederreissen": "abbauen", "einreissen": "abbauen",
+           "zertruemmern": "abbauen", "zerschlagen": "abbauen", "faellen": "abbauen",
            "herstellen": "basteln", "reparieren": "basteln", "kochen": "essen", "wassern": "giessen", "waessern": "giessen"}.get(akt, akt)
     frei = str(d.get("frei") or "").strip()[:120]
     if akt == "bauen" and str(d.get("aktion") or "").lower().startswith("grab") and not frei:
@@ -55347,6 +55425,8 @@ def _sim_apply(s: dict, d: dict) -> None:
         erl = int(erl) if erl is not None and str(erl).strip() not in ("", "null") else None
     except (TypeError, ValueError):
         erl = None
+    if erl is not None and erl in offen and not offen[erl].get("welt_fertig") and _sim_task_akt(s, offen[erl]) in SIM_WELT_AKT | {"giessen"}:
+        erl = None        # eine Welt-Aufgabe ist erst erledigt, wenn man es in der Welt sieht (Sprachmodelle melden gern zu früh „fertig“)
     if erl is not None and erl in offen:
         offen[erl]["status"] = "erledigt"
         offen[erl]["erledigt_t"] = s["t"]
@@ -55364,6 +55444,8 @@ def _sim_apply(s: dict, d: dict) -> None:
             akt, th, frei = "nachdenken", None, ""
             d = {**d, "gedanke": "Hier ist kein Platz mehr für noch etwas Neues."}
         elif akt in ("abbauen", "umstellen", "anmalen", "ernten") and th is None:
+            if fa is not None and fa in offen:
+                offen[fa]["welt_fertig"] = True      # nichts (mehr) da: der Befehl ist so weit erfüllt, wie es geht
             d = {**d, "gedanke": {"ernten": "Es ist noch nichts reif zum Ernten.", "abbauen": "Hier gibt es nichts, was ich abbauen könnte."}.get(akt, d.get("gedanke") or "")}
             akt = "nachdenken"
     kat = "aufgabe" if fa is not None else SIM_AKT[akt][0] if akt != "arbeiten" else "selbst"

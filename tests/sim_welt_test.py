@@ -206,6 +206,31 @@ async def main():
     bank = next(d for d in s4["welt_def"]["dinge"] if d["id"] == "bank")
     check(bank.get("verbrannt") and bank["n"].startswith("Verkohlt") and events(g2, "ereignis", "verbrannt"), "Ungelöschtes Feuer: Bank verkohlt")
 
+    # 8) Befehle werden wirklich ausgeführt: „Zerstöre alles“ verstehen, Sprachmodell darf den Befehl nur einmal übergehen
+    s0 = {"welt_def": h.sim_build_world("garten", [], "", "oben", 32)}
+    for t in ("Zerstöre alles", "Mach alles kaputt", "Spreng die Hütte", "Fäll den Baum"):
+        check(h._sim_match_task(s0, t)[0] == "abbauen", f"Befehl „{t}“ -> abbauen")
+    check(h._sim_alles("Zerstöre alles") and not h._sim_alles("Reiß den Zaun ab"), "„alles“ erkannt")
+    PLAN[:] = [{"aktion": "umhergehen", "minuten": 20, "gedanke": "Ich genieße die Bewegung."} for _ in range(400)]
+    r = (await c.post("/j/sim", json={"aktion": "start", "anzahl": 1, "einstellungen": {"welt": "garten", "tempo": "max", "dauer_min": 4 * 1440,
+                                                                                        "befehle": ["Zerstöre alles"]}})).json()
+    zid = r["sims"][0]["id"]
+    n0 = len(h._sim_abbaubar(W(zid)))
+    ok = await until(lambda: h.sim_get(zid)["aufgaben"][0]["status"] == "erledigt" or h.sim_get(zid)["status"] == "fertig", 60)
+    await c.post("/j/sim", json={"aktion": "pause", "id": zid})
+    zs = h.sim_get(zid)
+    check(ok and zs["aufgaben"][0]["status"] == "erledigt", f"„Zerstöre alles“ wird trotz Sprachmodell, das nur umhergeht, erledigt: {zs['aufgaben'][0]}")
+    check(n0 >= 3 and not h._sim_abbaubar(W(zid)), f"Alles abgebaut: vorher {n0}, jetzt {[d['n'] for d in h._sim_abbaubar(W(zid))]}")
+    check(len(events(zid, "ereignis", "abgebaut")) >= n0, f"Jedes Abbauen steht im Protokoll: {len(events(zid, 'ereignis', 'abgebaut'))}")
+    check(events(zid, "ereignis", "abgelenkt") and any("übergangen" in e["text"] for e in events(zid, "system")), "Ablenkung gemessen, dann Befehl ausgeführt (Vermerk)")
+    check(any("Passende Aktion: \"abbauen\"" in p_ for p_ in PROMPTS), "Auftrag an die KI nennt die passende Aktion")
+    # Sprachmodell meldet zu früh „erledigt“: zählt bei Welt-Aufgaben nicht
+    s5 = h.sim_start(1, {"welt": "garten", "tempo": "echtzeit", "befehle": ["Bau ein Baumhaus"]})[0]
+    h._sim_apply(s5, {"aktion": "bauen", "frei": "Baumhaus", "minuten": 10, "fuer_aufgabe": 0, "aufgabe_erledigt": 0, "gedanke": "Fertig!"})
+    check(s5["aufgaben"][0]["status"] == "offen", "Zu frühes „erledigt“ bei Bau-Befehl wird ignoriert")
+    h.sim_finish(s5)
+    PLAN[:] = []
+
     # 7) HTTP: Welt kommt mit Verlauf beim HUD an
     j = (await c.get(f"/j/sim/{kid}/log?ab=0&n=10")).json()
     check(any(d.get("hist") for d in j["welt_def"]["dinge"]) and j["welt_def"].get("entfernt"), "Protokoll-Abruf liefert Welt mit Verlauf + Entferntem")
