@@ -229,6 +229,15 @@ async def main():
     h._sim_apply(s5, {"aktion": "bauen", "frei": "Baumhaus", "minuten": 10, "fuer_aufgabe": 0, "aufgabe_erledigt": 0, "gedanke": "Fertig!"})
     check(s5["aufgaben"][0]["status"] == "offen", "Zu frühes „erledigt“ bei Bau-Befehl wird ignoriert")
     h.sim_finish(s5)
+    # Neuer Befehl ersetzt den alten (live), „danach …“ kommt hinten dran
+    s6 = h.sim_start(1, {"welt": "garten", "tempo": "echtzeit", "gehirn": "regeln", "befehle": ["Zerstöre alles"]})[0]
+    h.sim_command(s6, "Bau ein Baumhaus")
+    A6 = s6["aufgaben"]
+    check(A6[0]["status"] == "ersetzt" and A6[1]["status"] == "offen" and h._sim_rules(s6)["aktion"] == "bauen", f"Neuer Befehl ersetzt den alten: {[a['status'] for a in A6]}")
+    h.sim_command(s6, "Danach pflanz 3 Tomaten")
+    check([a["status"] for a in A6] == ["ersetzt", "offen", "offen"] and h._sim_rules(s6)["aktion"] == "bauen", "„Danach …“ kommt hinten dran")
+    check(any("ersetzt" in e["text"] for e in events(s6["id"], "system")), "Ersetzen steht im Protokoll")
+    h.sim_finish(s6)
     PLAN[:] = []
 
     # 7) HTTP: Welt kommt mit Verlauf beim HUD an
