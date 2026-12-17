@@ -2317,6 +2317,19 @@ Mehrere eigene Discord-Bots, die in Jarvis laufen (discord.py, Sprach-Verschlüs
 - **devsven.de:** Seite Inhalte → Discord-Bots (`discord_jarvis.php`, gleicher Schlüssel wie die App-Überwachung). Bots anlegen/einstellen/löschen, Abspielen, Nachrichten; Jarvis gleicht alle 10 s ab. Token gehen nie an devsven zurück.
 - **Installation:** `discord.py[voice]`, `davey`, `PyNaCl` (install.sh, sonst lädt Jarvis sie beim ersten Start nach). Nur auf dem Server, nicht auf PCs.
 
+## Standort simulieren (Orte und Routen)
+
+Jedes Gerät mit Jarvis (PC, Handy-App) kann einen vorgegebenen Standort haben. Jarvis nimmt ihn dann als GPS: Wetter, Radar, Warnungen, Weltblick, „Wo bin ich?“ usw. Fenster „Standort simulieren“ (Werkzeuge) oder per Sprache.
+
+- **Ort:** Adresse/Stadt suchen, auf die Karte tippen, gespeicherten Ort wählen oder „52.52, 13.40“. „Hierhin setzen“.
+- **Route ablaufen:** Route wählen, Tempo (Spazieren 4, Gehen 5, Joggen 10, Rad 18, Auto 50 km/h oder eigenes), einmal / im Kreis / hin und zurück. Pause, Weiter, Tempo ändern, Aus. Die Route läuft weiter, auch wenn das Fenster zu ist.
+- **Routen anlegen:** Punkte auf der Karte antippen oder suchen und anhängen, „Weg berechnen“ folgt echten Fuß-, Rad- oder Autowegen (OpenStreetMap). GPX einlesen und herunterladen.
+- **Aufzeichnen:** Unter „Aufzeichnen“ eine Strecke selbst laufen (echtes GPS, Jarvis offen lassen) und als Route speichern.
+- **Anderes Gerät:** Oben im Fenster das Gerät wählen, z. B. vom PC aus das Handy setzen.
+- **Auch für andere Apps (Android):** Einmal Entwickleroptionen an (7× auf Buildnummer), dort „App für simulierte Standorte“ → Jarvis, dann im Fenster den Haken setzen. Ohne Haken gilt der Standort nur in Jarvis.
+- **Sprache:** „Setz mich nach Paris“, „Simuliere meinen Standort in Hamburg auf dem Handy“, „Starte die Route Hunderunde mit 6 km/h im Kreis“, „Pausiere die Route“, „Tempo auf joggen“, „Merk dir den Ort Oma: Hauptstraße 5, Kiel“, „Leg eine Route Bäcker an von Zuhause über Park nach Bäckerei“, „Wo bin ich?“, „Standort-Simulation aus“.
+- Gespeicherte Orte und Routen kommen ins Gedächtnis. Im Ghost-Modus gibt Jarvis auch den simulierten Standort nicht weiter.
+
 ## Fehlersuche
 
 Logs liegen in der Instanz unter `jarvis/data/logs/`.

@@ -821,7 +821,9 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 15; }
+        @JavascriptInterface public int api() { return 16; }
+        /** api 16: Standort simulieren systemweit (Entwickleroptionen: App für simulierte Standorte). json leer = aus. */
+        @JavascriptInterface public String mockGps(String json) { return MockGps.set(MainActivity.this, json); }
         /** api 15: Geräte-Sperre abfragen. Antwort kommt als HPW.devResult("ok"|"nein"|"none"). */
         @JavascriptInterface public void confirmDevice(String title) { ui.post(() -> MainActivity.this.confirmDevice(title)); }
         /** api 15: keine Bildschirmfotos/Vorschau in "Zuletzt verwendet", solange etwas Geheimes sichtbar ist. */
