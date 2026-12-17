@@ -74231,10 +74231,22 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 DC_DIR = DATA_DIR / "discord"
 _DCG = "Discord"
 DC_API = "https://discord.com/api/v10"
-DC_ROLLEN = {"beides": "Musik + Fragen", "musik": "Musik", "fragen": "Fragen"}
+DC_ROLLEN = {"beides": "Alles", "musik": "Musik", "fragen": "Text", "system": "System"}  # Bot-Typ (fragen = Text: KI-Fragen)
+
+
+def _dc_kann_musik(b: dict) -> bool:
+    return (b.get("rolle") or "beides") in ("beides", "musik")
+
+
+def _dc_kann_fragen(b: dict) -> bool:
+    return (b.get("rolle") or "beides") in ("beides", "fragen")
+
+
+def _dc_typ_text(b: dict) -> str:
+    return {"musik": "nur für Musik", "fragen": "nur für Text und Fragen", "system": "der System-Bot (Rollen, Automatik, Verwaltung)"}.get(b.get("rolle") or "", "für alles")
 # Rechte für den Einladungs-Link: Kanäle sehen, schreiben, Links/Dateien, Verlauf, Reaktionen, Threads,
 # Slash-Befehle, Sprachkanal verbinden + sprechen + Sprachaktivität.
-DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
+DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 22, 23, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
 # Automatik (17.12.): + Kicken (1), Bannen (2), Kanäle verwalten (4), Server verwalten für AutoMod (5), Audit-Log (7),
 # Events verwalten (33), Threads verwalten (34), Timeout (40), Events erstellen (44), Umfragen (49)
 DC_PERMS |= sum(1 << b for b in (1, 2, 4, 5, 7, 33, 34, 40, 44, 49))
@@ -74984,6 +74996,11 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
         p["cur"] = None
         return
     prev = p.get("cur")
+    if p.pop("_zurueck", False):  # „Zurück“: aktueller Titel steht schon wieder vorne in der Warteschlange
+        prev = None
+    elif prev:
+        p.setdefault("verlauf", []).append(prev)
+        del p["verlauf"][:-20]
     if prev and p.get("loop") == "titel" and not p.get("_skip"):
         p["queue"].insert(0, prev)
     elif prev and p.get("loop") == "liste":
@@ -75176,8 +75193,8 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     b = _dc_bot(bot)
     if not b:
         return {"fehler": "Es gibt noch keinen Discord-Bot. Leg einen an: „Öffne Discord-Bots“."}
-    if b.get("rolle") == "fragen":
-        return {"fehler": f"„{b.get('name')}“ ist nur für Fragen eingestellt. Stell die Aufgabe auf Musik um (Discord-Bots → Einstellungen)."}
+    if not _dc_kann_musik(b):
+        return {"fehler": f"„{b.get('name')}“ ist ein {DC_ROLLEN.get(b.get('rolle') or '', 'Text')}-Bot und spielt keine Musik. Nimm einen Musik-Bot oder stell den Typ um (Discord-Bots → Einstellungen)."}
     r = _dc_run.get(b["id"]) or {}
     cl = r.get("client")
     if r.get("status") != "online" or not cl:
@@ -75310,13 +75327,47 @@ async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int 
         else:
             p["loop"] = order[(order.index(p.get("loop") or "aus") + 1) % 3]
         return {"ok": True, "meldung": {"aus": "Wiederholen aus.", "titel": "Wiederhole diesen Titel.", "liste": "Wiederhole die Warteschlange."}[p["loop"]]}
+    if a in ("zurueck", "zuruck", "vorher", "previous", "prev"):
+        if not p.get("verlauf"):
+            return {"fehler": "Es gibt keinen vorherigen Titel."}
+        last = p["verlauf"].pop()
+        if p.get("cur"):
+            p["queue"].insert(0, p["cur"])
+        p["queue"].insert(0, last)
+        p["_zurueck"] = True
+        p["_skip"] = True
+        await _dc_play_next(p)
+        return {"ok": True, "meldung": f"Zurück: {(p.get('cur') or {}).get('titel') or 'nichts'}"}
+    if a in ("vorziehen", "nachoben", "alsnaechstes"):
+        i = int(wert or 0) - 1
+        if 0 <= i < len(p["queue"]):
+            t = p["queue"].pop(i)
+            p["queue"].insert(0, t)
+            return {"ok": True, "meldung": f"„{t.get('titel') or t.get('suche')}“ kommt als Nächstes."}
+        return {"fehler": "Diese Nummer gibt es in der Warteschlange nicht."}
+    if a in ("listeleeren", "warteschlangeleeren"):
+        n = len(p["queue"])
+        p["queue"].clear()
+        return {"ok": True, "meldung": f"Warteschlange geleert ({n} Titel), der aktuelle Titel läuft weiter."}
+    if a in ("spulen", "seek"):
+        cur = p.get("cur") or {}
+        info = cur.get("_info") or {}
+        if not cur or info.get("live"):
+            return {"fehler": "Bei diesem Titel kann ich nicht spulen."}
+        pos = (p.get("pause_t") or time.time()) - p["t0"]
+        neu = max(0.0, pos + float(wert or 0))
+        if cur.get("dauer"):
+            neu = min(neu, max(0.0, float(cur["dauer"]) - 2))
+        p["t0"], p["pause_t"] = time.time() - neu, 0.0
+        await _dc_start_source(p, vc, info, neu)
+        return {"ok": True, "meldung": f"Gespult auf {_dc_fmt_t(neu) or '0:00'}."}
     if a in ("entfernen", "remove"):
         i = int(wert or 0) - 1
         if 0 <= i < len(p["queue"]):
             t = p["queue"].pop(i)
             return {"ok": True, "meldung": f"„{t.get('titel') or t.get('suche')}“ entfernt."}
         return {"fehler": "Diese Nummer gibt es in der Warteschlange nicht."}
-    return {"fehler": f"Unbekannte Aktion „{aktion}“ (pause, weiter, skip, stop, lauter, leiser, lautstaerke, zufall, wiederholen, entfernen, verlassen)."}
+    return {"fehler": f"Unbekannte Aktion „{aktion}“ (pause, weiter, skip, zurueck, stop, lauter, leiser, lautstaerke, zufall, wiederholen, entfernen, vorziehen, liste_leeren, spulen, verlassen)."}
 
 
 def dc_now(bot: str = "") -> dict:
@@ -75393,7 +75444,7 @@ async def _dc_message_cmd(b: dict, msg, text: str) -> str | None:
         rest = rest.strip()
     else:
         m = _DC_PLAY_NL.match(t)
-        if m and b.get("rolle") != "fragen":
+        if m and _dc_kann_musik(b):
             cmd, rest = "play", m.group(1)
         else:
             low = _pc_norm(t).strip(" !.")
@@ -75401,8 +75452,8 @@ async def _dc_message_cmd(b: dict, msg, text: str) -> str | None:
                 cmd, rest = low, ""
             else:
                 return None
-    if b.get("rolle") == "fragen" and cmd in ("play", "p", "spotify", "skip", "pause", "stop", "queue"):
-        return "Ich bin nur für Fragen da. 🙂"
+    if not _dc_kann_musik(b) and cmd in ("play", "p", "spotify", "skip", "pause", "stop", "queue"):
+        return f"Ich bin {_dc_typ_text(b)} da. 🙂"
     mus = _dc_stufe(b, msg.author, "musik")
     if cmd in ("play", "p", "spiel", "spiele", "spotify", "sp", "queue", "q", "np", "jetzt") and mus < 1:
         return "Musik darf deine Gruppe hier nicht."
@@ -75456,8 +75507,8 @@ def _dc_queue_text(b: dict, gid: int) -> str:
 
 def _dc_help(b: dict) -> str:
     pre = b.get("prefix") or "!"
-    mus = b.get("rolle") != "fragen"
-    fr = b.get("rolle") != "musik" and b.get("jarvis", True)
+    mus = _dc_kann_musik(b)
+    fr = _dc_kann_fragen(b) and b.get("jarvis", True)
     out = [f"**{b.get('name')}** – gebaut von Jarvis"]
     if mus:
         out += ["🎵 `/play <Lied | Link>` – Links von YouTube, Spotify, SoundCloud, Deezer, Apple Music, Tidal, Bandcamp, Mixcloud, Twitch, Webradio",
@@ -75618,9 +75669,9 @@ def _dc_make_client(b: dict, discord, intents_msg: bool, intents_mem: bool = Fal
                     return await msg.reply(ans[:1990], mention_author=False)
                 if (msg.content or "").startswith(pre):
                     return
-            if bb.get("rolle") == "musik":
+            if not _dc_kann_fragen(bb):
                 if dm or mention:
-                    await msg.reply("Ich bin für Musik da: `/play <Lied>` oder `/hilfe`.", mention_author=False)
+                    await msg.reply("Ich bin für Musik da: `/play <Lied>` oder `/hilfe`." if _dc_kann_musik(bb) else f"Ich bin {_dc_typ_text(bb)} da: `/hilfe`.", mention_author=False)
                 return
             async with msg.channel.typing():
                 ans = await dc_frage(bb, text, msg.author.id, msg.author.display_name, f"{bid}:{msg.channel.id}", msg.guild.name if msg.guild else "Direktnachricht", msg.author)
@@ -75643,8 +75694,8 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
 
     async def _musik_ok(inter, stufe: int = 1) -> bool:
         b = bot_()
-        if b.get("rolle") == "fragen":
-            await inter.response.send_message("Ich bin nur für Fragen da. 🙂", ephemeral=True)
+        if not _dc_kann_musik(b):
+            await inter.response.send_message(f"Ich bin {_dc_typ_text(b)} da. 🙂", ephemeral=True)
             return False
         if _dc_stufe(b, inter.user, "musik") < stufe:
             await inter.response.send_message("Musik steuern darf deine Gruppe nicht." if stufe > 1 else "Musik darf deine Gruppe hier nicht.", ephemeral=True)
@@ -75725,8 +75776,8 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
     @tree.command(name="frage", description="Frag Jarvis etwas")
     async def frage(inter, text: str):
         b = bot_()
-        if b.get("rolle") == "musik":
-            return await inter.response.send_message("Ich bin nur für Musik da. 🙂", ephemeral=True)
+        if not _dc_kann_fragen(b):
+            return await inter.response.send_message(f"Ich bin {_dc_typ_text(b)} da. 🙂", ephemeral=True)
         await inter.response.defer(thinking=True)
         ans = await dc_frage(b, text, inter.user.id, inter.user.display_name, f"{bid}:{inter.channel_id}", inter.guild.name if inter.guild else "Direktnachricht", inter.user)
         parts = _dc_split(f"> {text[:300]}\n{ans}")
@@ -76015,6 +76066,121 @@ async def dc_spitzname(bot: str, name: str, server: str = "") -> dict:
     return {"ok": True, "meldung": (f"Spitzname „{name}“" if name else "Spitzname entfernt") + f" auf {', '.join(fertig) or 'keinem Server'}."}
 
 
+def _dc_bild(b64: str) -> bytes | None:
+    """Bild von devsven.de (Base64, auch data:-URL) → Bytes; nur PNG/JPG/GIF/WEBP bis 8 MB."""
+    x = str(b64 or "").strip()
+    if "," in x[:80] and x.startswith("data:"):
+        x = x.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(x, validate=False)
+    except Exception:  # noqa: BLE001
+        return None
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        return None
+    if raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:3] == b"\xff\xd8\xff" or raw[:6] in (b"GIF87a", b"GIF89a") or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
+        return raw
+    return None
+
+
+async def dc_profil(bot: str, name: str = "", avatar: str = "", banner: str = "", info: str | None = None,
+                    avatar_weg: bool = False, banner_weg: bool = False) -> dict:
+    """Profil des Bots bei Discord ändern: Name, Profilbild, Banner, Info-Text („Über mich“ = App-Beschreibung)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    kw, teile = {}, []
+    name = (name or "").strip()[:32]
+    if name and name != cl.user.name:
+        if len(name) < 2:
+            return {"fehler": "Name: mindestens 2 Zeichen."}
+        kw["username"] = name
+        teile.append(f"Name „{name}“")
+    for feld, wert, weg, txt in (("avatar", avatar, avatar_weg, "Profilbild"), ("banner", banner, banner_weg, "Banner")):
+        if weg:
+            kw[feld] = None
+            teile.append(f"{txt} entfernt")
+        elif wert:
+            raw = _dc_bild(wert)
+            if raw is None:
+                return {"fehler": f"{txt}: nur PNG, JPG, GIF oder WEBP bis 8 MB."}
+            kw[feld] = raw
+            teile.append(txt)
+    if kw:
+        try:
+            await cl.user.edit(**kw)
+        except Exception as exc:  # noqa: BLE001
+            t = str(exc)
+            if "429" in t or "rate" in t.lower() or "too fast" in t.lower():
+                return {"fehler": "Discord bremst: Name/Bild nur etwa 2-mal pro Stunde änderbar. Bitte später nochmal."}
+            return {"fehler": f"Profil ging nicht ({t[:150]})."}
+    if info is not None:
+        try:
+            from discord.http import Route
+            await cl.http.request(Route("PATCH", "/applications/@me"), json={"description": str(info)[:400]})
+            teile.append("Info-Text")
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Info-Text ging nicht ({str(exc)[:150]})."}
+    if not teile:
+        return {"ok": True, "meldung": "Nichts geändert."}
+    if kw.get("username"):
+        b["name"] = name
+        b["geaendert"] = time.time()
+        _dc_save_bots([b if x["id"] == b["id"] else x for x in _dc_bots()])
+    if "avatar" in kw:
+        b["avatar"] = str(cl.user.display_avatar.url) if cl.user.avatar else ""
+        _dc_save_bots([b if x["id"] == b["id"] else x for x in _dc_bots()])
+    return {"ok": True, "meldung": "Profil geändert: " + ", ".join(teile) + "."}
+
+
+DC_ROLLEN_DATEN = [  # Verknüpfte Rollen (Linked Roles): Bedingungen, die Server-Rollen verlangen können
+    {"type": 7, "key": "verifiziert", "name": "Verifiziert", "description": "Mit devsven.de verifiziert",
+     "name_localizations": {"de": "Verifiziert"}, "description_localizations": {"de": "Mit devsven.de verifiziert"}},
+    {"type": 3, "key": "gruppe", "name": "devsven group", "description": "devsven.de group ID equals",
+     "name_localizations": {"de": "devsven-Gruppe"}, "description_localizations": {"de": "devsven.de-Gruppe (ID) ist gleich"}},
+    {"type": 6, "key": "konto_seit", "name": "Account age (days)", "description": "devsven.de account for at least … days",
+     "name_localizations": {"de": "Konto seit (Tage)"}, "description_localizations": {"de": "devsven.de-Konto seit mindestens … Tagen"}},
+]
+
+
+async def dc_rollen_daten(bot: str) -> dict:
+    """Bedingungen für Verknüpfte Rollen bei Discord anmelden (einmalig je Bot, mit Bot-Token)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    try:
+        from discord.http import Route
+        app = cl.application_id or b.get("app_id")
+        await cl.http.request(Route("PUT", "/applications/{a}/role-connections/metadata", a=app), json=DC_ROLLEN_DATEN)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"Verknüpfte Rollen ging nicht ({str(exc)[:150]})."}
+    return {"ok": True, "meldung": "Verknüpfte Rollen angemeldet: Verifiziert, devsven-Gruppe, Konto seit. Jetzt in Discord unter Servereinstellungen › Rollen › Links eintragen."}
+
+
+async def dc_sprache(bot: str, nutzer: str, was: str, von: str = "devsven.de") -> dict:
+    """Moderation im Sprachkanal: stumm/laut (Mikro), taub/hoeren (Ton), trennen (aus dem Sprachkanal werfen)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    was = _pc_norm(was).replace(" ", "")
+    kw = {"stumm": {"mute": True}, "laut": {"mute": False}, "taub": {"deafen": True}, "hoeren": {"deafen": False}, "trennen": {"voice_channel": None}}.get(was)
+    if kw is None:
+        return {"fehler": "Aktion: stumm, laut, taub, hoeren oder trennen."}
+    for g in cl.guilds:
+        mem = await _dc_member(g, nutzer)
+        if not mem:
+            continue
+        if not getattr(mem, "voice", None) or not mem.voice.channel:
+            return {"fehler": f"{mem.display_name} ist in keinem Sprachkanal."}
+        try:
+            await mem.edit(reason=f"devsven.de ({von})", **kw)
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Ging nicht ({str(exc)[:120]}). Der Bot braucht „Mitglieder stummschalten/taub schalten/verschieben“ – einmal neu einladen."}
+        return {"ok": True, "meldung": {"stumm": f"{mem.display_name} ist stumm.", "laut": f"{mem.display_name} darf wieder sprechen.",
+                                        "taub": f"{mem.display_name} hört nichts mehr.", "hoeren": f"{mem.display_name} hört wieder.",
+                                        "trennen": f"{mem.display_name} aus dem Sprachkanal genommen."}[was]}
+    return {"fehler": "Person nicht gefunden."}
+
+
 async def dc_aufraeumen(bot: str, kanal: str, anzahl: int, von: str = "devsven.de") -> dict:
     b, cl = _dc_client(bot)
     if not cl:
@@ -76197,6 +76363,13 @@ async def _dc_befehl(c: dict) -> dict:
             r = await dc_aufraeumen(bid, str(c.get("kanal") or ""), int(c.get("anzahl") or 0), str(c.get("von") or "devsven.de"))
         elif a == "verifizieren_nachricht":
             r = await dc_verify_post(bid, str(c.get("kanal") or ""), str(c.get("text") or ""))
+        elif a == "profil":
+            r = await dc_profil(bid, str(c.get("name") or ""), str(c.get("avatar") or ""), str(c.get("banner") or ""),
+                                c.get("info") if isinstance(c.get("info"), str) else None, bool(c.get("avatar_weg")), bool(c.get("banner_weg")))
+        elif a == "rollen_daten":
+            r = await dc_rollen_daten(bid)
+        elif a == "sprache":
+            r = await dc_sprache(bid, str(c.get("nutzer") or ""), str(c.get("was") or ""), str(c.get("von") or "devsven.de"))
         elif a == "rollen_sync":
             r = await dc_rollen_sync(bid, von=str(c.get("von") or "devsven.de"))
         elif a == "verschieben":
@@ -76336,6 +76509,8 @@ async def _dc_rollen_abgleich(b: dict, cl, anlegen: bool = True) -> dict:
             hat = {r.id for r in mem.roles}
             dazu = [gu.get_role(i) for i in soll - hat]
             weg = [gu.get_role(i) for i in (sync_ids & hat) - soll]
+            if any(str(w.get("discord_id")) == uid for w in (_kv_get("dca_gruppen_wunsch", []) or [])):
+                weg = []  # Discord → devsven läuft gerade (Rolle in Discord bekommen): erst die neue Gruppe abwarten
             try:
                 if dazu:
                     await mem.add_roles(*[r for r in dazu if r], reason=f"devsven-Gruppe {ln.get('gruppe') if ln else '–'}")
