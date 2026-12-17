@@ -6,6 +6,8 @@ devsven.de (neuer Bot mit Token, Änderungen, Befehle, Verknüpfungen) und die S
 Kein Netz, kein echtes Discord nötig. Aufruf: python tests/discord_test.py
 """
 import asyncio
+import re as _re
+import base64
 import os
 import shutil
 import sys
@@ -268,6 +270,7 @@ async def main():
 
     async def nothing(*a, **k):
         return None
+    stream_echt = h._dc_stream_sync
     h._dc_stream_sync, h._dc_start_source, h._dc_say, h._dc_np_msg = fake_stream, fake_src, nothing, nothing
     h._kv_set("discord_besitzer", [{"id": "555", "name": "Sven"}])  # Besitzer sitzt im Kanal „Musik“
     r = await h.dc_play("Get Lucky", bid)
@@ -296,6 +299,21 @@ async def main():
     check(p["vol"] == 75 and len(played) == n_before + 1 and played[-1][1] >= 0, "Lauter ohne libopus: startet an gleicher Stelle neu")
     r = await h.dc_control(bid, "lautstaerke", 300)
     check(p["vol"] == 150, "Lautstärke begrenzt auf 150")
+    alt_q = list(p["queue"])
+    p["queue"][:] = [{"titel": "Q1", "suche": "Q1"}, {"titel": "Q2", "suche": "Q2"}, {"titel": "Q3", "suche": "Q3"}]
+    r = await h.dc_control(bid, "vorziehen", 3)
+    check(r.get("ok") and [t["titel"] for t in p["queue"]] == ["Q3", "Q1", "Q2"], f"Vorziehen: {r}")
+    r = await h.dc_control(bid, "liste_leeren")
+    check(r.get("ok") and not p["queue"] and p.get("cur"), f"Warteschlange leeren, aktueller Titel bleibt: {r}")
+    p["queue"][:] = alt_q
+    if p.get("verlauf"):
+        vor = p["verlauf"][-1].get("titel")
+        cur_alt = (p.get("cur") or {}).get("titel")
+        r = await h.dc_control(bid, "zurueck")
+        check(r.get("ok") and p["cur"].get("titel") == vor and p["queue"] and p["queue"][0].get("titel") == cur_alt, f"Zurück: {r}")
+        await h.dc_control(bid, "skip")
+    r = await h.dc_control(bid, "spulen", 30)
+    check(r.get("ok") or "spulen" in r.get("fehler", ""), f"Spulen: {r}")
     r = await h.tool_run("discord_laeuft", {}, ctx)
     check("Daft Punk - B" in r.get("meldung", "") or "B –" in r.get("meldung", ""), f"Werkzeug discord_laeuft: {r.get('meldung')}")
     r = await h.tool_run("discord_spotify_uebernehmen", {}, ctx)
@@ -338,6 +356,109 @@ async def main():
     h._dc_start_source, h._dc_say = fake_src, nothing
     await h.dc_control(bid, "verlassen")
 
+    # ---------- weitere Musikquellen (Deezer, Apple Music, Tidal, Webradio, SoundCloud) ohne Netz ----------
+    qa = h._dc_quelle_aus_text
+    check(qa("lofi auf soundcloud") == ("soundcloud", "lofi"), f"„… auf soundcloud“: {qa('lofi auf soundcloud')}")
+    check(qa("Bayern 3 im Radio") == ("radio", "Bayern 3"), "„… im Radio“ -> Webradio")
+    check(qa("radio 1live") == ("radio?", "1live"), "„radio X“ -> erst Sender, sonst Lied")
+    check(qa("Radio Ga Ga") == ("", "Radio Ga Ga"), "„Radio Ga Ga“ bleibt ein Lied")
+    check(qa("youtube Daft Punk") == ("youtube", "Daft Punk") and qa("x", "deezer") == ("deezer", "x"), "Quelle vorn / als Angabe")
+    web = {}
+
+    class Resp:
+        def __init__(self, url, text=""):
+            self.url, self.text = url, text
+
+    async def fake_get(url, params=None, json_=True):
+        web.setdefault("urls", []).append(url)
+        if "radio-browser" in url:
+            n = (params or {}).get("name", "")
+            return [{"name": "BAYERN 3", "url_resolved": "https://dispatcher.rndfnk.com/br/br3/live/mp3/mid", "clickcount": 900, "favicon": "f.png"},
+                    {"name": "Bayern 3 Xmas", "url": "https://x/xmas.mp3", "clickcount": 5}] if "bayern" in n.lower() else []
+        if url == "https://api.deezer.com/playlist/908622995":
+            return {"title": "Chillmix", "cover_medium": "c.jpg"}
+        if url == "https://api.deezer.com/playlist/908622995/tracks":
+            return {"data": [{"title": "Sunset", "duration": 200, "artist": {"name": "Kygo"}, "album": {"cover_medium": "a.jpg"}},
+                             {"title": "Ocean", "duration": 180, "artist": {"name": "Lane"}, "album": {}}]}
+        if url == "https://api.deezer.com/track/3135556":
+            return {"title": "Harder Better Faster Stronger", "duration": 224, "artist": {"name": "Daft Punk"}, "album": {"cover_medium": "d.jpg"}}
+        if url == "https://api.deezer.com/search":
+            return {"data": [{"id": 3135556, "link": "https://www.deezer.com/track/3135556"}]}
+        if url == "https://itunes.apple.com/lookup":
+            if (params or {}).get("entity") == "song":
+                return {"results": [{"wrapperType": "collection", "collectionName": "Discovery"},
+                                    {"wrapperType": "track", "trackName": "One More Time", "artistName": "Daft Punk", "trackTimeMillis": 320000},
+                                    {"wrapperType": "track", "trackName": "Aerodynamic", "artistName": "Daft Punk", "trackTimeMillis": 212000}]}
+            return {"results": [{"wrapperType": "track", "trackName": "Song " + i, "artistName": "X", "trackTimeMillis": 1000} for i in params["id"].split(",")]}
+        if "music.apple.com" in url:
+            return Resp(url, '<meta property="og:title" content="Chill &amp; Co"><a href="https://music.apple.com/de/song/a/1111111">'
+                             '<a href="https://music.apple.com/de/song/b/2222222">')
+        if "tidal.com" in url:
+            return Resp(url, '<meta property="og:title" content="Blinding Lights by The Weeknd | TIDAL">')
+        raise AssertionError(url)
+    h._dc_get = fake_get
+    tr, was = await h._dc_resolve("https://www.deezer.com/de/playlist/908622995", "Sven")
+    check(len(tr) == 2 and tr[0]["suche"] == "Kygo - Sunset" and tr[0]["meta"] == "deezer" and "Chillmix" in was, f"Deezer-Playlist: {was} {len(tr)}")
+    tr, was = await h._dc_resolve("https://www.deezer.com/track/3135556")
+    check(tr[0]["suche"] == "Daft Punk - Harder Better Faster Stronger", f"Deezer-Titel: {tr[0]['suche']}")
+    tr, was = await h._dc_resolve("Harder Better auf Deezer")
+    check(tr and tr[0]["meta"] == "deezer", "Deezer-Suche per Text")
+    tr, was = await h._dc_resolve("https://music.apple.com/de/album/discovery/697194953")
+    check(len(tr) == 2 and tr[0]["suche"] == "Daft Punk - One More Time" and "Discovery" in was, f"Apple-Music-Album: {was}")
+    tr, was = await h._dc_resolve("https://music.apple.com/de/album/discovery/697194953?i=697195462")
+    check(len(tr) == 1 and tr[0]["titel"].startswith("Song 697195462"), "Apple-Music-Einzeltitel (?i=)")
+    tr, was = await h._dc_resolve("https://music.apple.com/de/playlist/chill/pl.u-abc123")
+    check(len(tr) == 2 and "Chill & Co" in was, f"Apple-Music-Playlist über Song-Links: {was}")
+    tr, was = await h._dc_resolve("https://tidal.com/browse/track/123")
+    check(tr[0]["suche"] == "Blinding Lights by The Weeknd", f"Tidal-Link über Seitentitel: {tr[0]['suche']}")
+    tr, was = await h._dc_resolve("radio Bayern 3")
+    check(tr[0].get("direkt") and "BAYERN 3" in was and tr[0]["url"].startswith("https://dispatcher"), f"Webradio per Name: {was}")
+    info = stream_echt(tr[0])
+    check(info["stream"] == tr[0]["url"] and info["live"], "Webradio ohne yt-dlp direkt abgespielt")
+    tr, was = await h._dc_resolve("radio unbekannt xyz")
+    check(tr[0].get("suche") == "radio unbekannt xyz", "Kein Sender gefunden -> als Lied suchen")
+    try:
+        await h._dc_resolve("xyz", quelle="radio")
+        check(False, "Unbekannter Sender mit quelle=radio meldet Fehler")
+    except RuntimeError as exc:
+        check("Radiosender" in str(exc), f"Unbekannter Sender: {exc}")
+    tr, was = await h._dc_resolve("lofi beats auf soundcloud")
+    check(tr[0].get("nur") == "soundcloud" and tr[0]["suche"] == "lofi beats", "SoundCloud-Suche gewählt")
+    gesucht = []
+    alt_info = h._dc_ytdlp_info
+    h._dc_ytdlp_info = lambda src, flat=False: gesucht.append(src) or {"url": "http://sc/1", "title": "lofi"}
+    h._dc_stream_sync = stream_echt
+    h._dc_stream_sync(tr[0])
+    check(gesucht == ["scsearch1:lofi beats"], f"Nur auf SoundCloud gesucht: {gesucht}")
+    h._dc_ytdlp_info, h._dc_stream_sync = alt_info, fake_stream
+    r = await h.tool_run("discord_abspielen", {"suche": "Bayern 3", "quelle": "radio"}, ctx)
+    check(r.get("meldung") and "BAYERN 3" in r["meldung"], f"Werkzeug mit quelle=radio: {r.get('meldung') or r.get('fehler')}")
+    await h.dc_control(bid, "verlassen")
+    check("radio" in h._dc_help(h._dc_bot(bid)).lower() and "Deezer" in h._dc_help(h._dc_bot(bid)), "Hilfe nennt die Quellen")
+
+    # ---------- Pakete im Server-venv ohne pip (uv) ----------
+    aufrufe = []
+
+    class R:
+        def __init__(self, code, err=b""):
+            self.returncode, self.stderr = code, err
+
+    def fake_run(cmd, **k):
+        aufrufe.append(cmd)
+        if cmd[1:3] == ["-m", "ensurepip"]:
+            aufrufe.append("ensurepip")
+            return R(0)
+        if cmd[1:3] == ["-m", "pip"] and "ensurepip" not in aufrufe:
+            return R(1, b"/AMP/jarvis/openjarvis/.venv/bin/python: No module named pip")
+        return R(0)
+    alt_run, alt_uv = h._subprocess.run, h._esp_uv
+    h._subprocess.run, h._esp_uv = fake_run, lambda: ""
+    check(h._pip_install("yt-dlp", upgrade=True) == "" and "ensurepip" in aufrufe, "venv ohne pip: ensurepip, dann klappt die Installation")
+    aufrufe.clear()
+    h._esp_uv = lambda: "/AMP/tools/bin/uv"
+    check(h._pip_install("yt-dlp") == "" and aufrufe[0][:3] == ["/AMP/tools/bin/uv", "pip", "install"], "uv wird zuerst genommen")
+    h._subprocess.run, h._esp_uv = alt_run, alt_uv
+
     # ---------- 24/7-Kanal + Steuern von devsven.de ----------
     h._dc_update(bid, {"bleiben_kanal": "71", "status_text": "Lofi rund um die Uhr"})
     v = h._dc_view(h._dc_bot(bid))
@@ -366,7 +487,13 @@ async def main():
     check(g7.voice_client is None and h._dc_bot(bid)["bleiben_kanal"] == "", "24/7 aus: Bot bleibt draußen")
     h._dc_update(bid, {"rolle": "fragen"})
     r = await h.dc_play("x", bid)
-    check("nur für Fragen" in r.get("fehler", ""), "Fragen-Bot spielt keine Musik")
+    check("spielt keine Musik" in r.get("fehler", ""), "Text-Bot spielt keine Musik")
+    h._dc_update(bid, {"rolle": "system"})
+    r = await h.dc_play("x", bid)
+    check("spielt keine Musik" in r.get("fehler", "") and "System" in h._dc_view(h._dc_bot(bid))["rolle_text"], f"System-Bot spielt keine Musik: {r.get('fehler')}")
+    check(not h._dc_kann_fragen(h._dc_bot(bid)) and "/frage" not in h._dc_help(h._dc_bot(bid)), "System-Bot beantwortet keine KI-Fragen")
+    h._dc_update(bid, {"rolle": "musik"})
+    check(h._dc_kann_musik(h._dc_bot(bid)) and not h._dc_kann_fragen(h._dc_bot(bid)), "Musik-Bot: nur Musik")
     h._dc_update(bid, {"rolle": "beides"})
 
     # ---------- Gruppen/Rollen-Sync devsven.de → Discord ----------
@@ -528,6 +655,15 @@ async def main():
             await cl.close()
         except Exception as e:  # noqa: BLE001
             check(False, f"Bot-Start: {type(e).__name__}: {e}")
+
+    # Bot-Profil + Verknüpfte Rollen (von devsven.de)
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 20).decode()
+    check(h._dc_bild("data:image/png;base64," + png) is not None, "Profilbild: PNG als data:-URL erkannt")
+    check(h._dc_bild(base64.b64encode(b"<html>").decode()) is None, "Profilbild: Nicht-Bild abgelehnt")
+    check(all(_re.fullmatch(r"[a-z0-9_]{1,50}", x["key"]) and 1 <= x["type"] <= 8 for x in h.DC_ROLLEN_DATEN) and len(h.DC_ROLLEN_DATEN) <= 5,
+          "Verknüpfte Rollen: Schlüssel/Typen gültig")
+    r = await h._dc_befehl({"aktion": "profil", "bot": "gibtsnicht", "name": "X"})
+    check(not r["ok"] and "online" in r["meldung"], f"Profil: Bot offline sauber gemeldet {r}")
 
     await c.aclose()
     print("\nFEHLER:" if fehler else "\nAlles OK")

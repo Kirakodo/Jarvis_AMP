@@ -63,8 +63,14 @@ jobs:
           python tests/cyber_lage_test.py
       - name: Meeting-Modus (Themen, Info-Karten)
         run: python tests/meeting_test.py
+      - name: Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)
+        run: |
+          python -m pip install pillow
+          python tests/bild_tempo_test.py
       - name: Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)
         run: python tests/mikrofon_test.py
+      - name: Gesicht & Mimik (Lippenlesen, Puls, Stress-Hinweis, versteckte Dinge, Stift-Spur)
+        run: python tests/mimik_test.py
       - name: Live-Übersetzer (Sprache, Dolmetscher, Echo, Link-Stream, Datei, Export)
         run: python tests/uebersetzer_test.py
       - name: "Sicherheitstests (Strix: Funde parsen, Behebungs-Prompt, Demo, Erlaubnis, Sprache)"
