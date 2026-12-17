@@ -2340,6 +2340,19 @@ Fenster „Discord-Bots“ → Reiter **Automatik** und **Protokoll**, auf devsv
 - **Voraussetzungen:** im Developer Portal **Server Members Intent** einschalten (Willkommen, Auto-Rolle, Protokoll, Rollen-Sync) und den Bot mit dem neuen Einladungs-Link neu einladen (Rechte für Timeout, Kick, Bann, Events, AutoMod). Fehlt etwas, zeigt die Automatik einen Hinweis mit Knopf zum Beheben.
 - **Test:** `python tests/discord_auto_test.py`.
 
+### Eigene Discord-Automatisierungen (wie Alexa)
+
+Reiter **Automatik** → Karte **Eigene Automatisierungen** (auch auf devsven.de): **Wenn** (Auslöser) … **und** (Bedingungen, optional) … **dann** (Aktionen nacheinander).
+
+- **Auslöser:** jemand schreibt (enthält/beginnt/genau/Regex/jede), Befehl `!wort`, Beitritt, Austritt, Reaktion (auch „wieder weg“), Rolle bekommen/verlieren, Sprachkanal rein/raus, Uhrzeit (mit Tagen), Boost, Ticket auf/zu, Knopf, **ein eigener Satz zu Jarvis** („Discord Feierabend“ → läuft ohne Rückfrage).
+- **Bedingungen:** Kanal / nicht Kanal, Rolle / nicht Rolle, Uhrzeit von–bis, Tage, mit devsven.de verknüpft, Konto jünger als, Zufall %.
+- **Aktionen:** antworten, Nachricht in Kanal, DM, KI antwortet, Emoji, Rolle geben (auch befristet) / nehmen, Thread, löschen, Timeout, Ticket öffnen, Team rufen, Musik, Spitzname, Push an mich, Protokoll, warten. Platzhalter `{name}`, `{erwaehnung}`, `{server}`, `{kanal}`, `{text}` …
+- **Vorlagen** im Fenster, **Testen** (▶), Zähler je Regel, Abklingzeit je Person. Sprache: „Wenn jemand im Discord ‚Preis‘ schreibt, antworte ‚Siehe devsven.de‘“, „Zeig meine Discord-Automatisierungen“, „Führe die Discord-Automatisierung Abend aus“.
+- **Support (Text):** FAQ-Auto-Antworten, Support-Kanäle (eigener Thread je Frage, KI mit eurem Wissen, Knöpfe „Gelöst“/„Mensch bitte“, Bewertung, Dringend-Wörter, Team-Erinnerung bei unbeantworteten Fragen), Öffnungszeiten, Sticky-Nachrichten. „Offene Support-Fragen“ per Sprache.
+- **Allgemein:** Regeln akzeptieren (Knopf → Rolle), Willkommens-DM, Geburtstage (`/geburtstag TT.MM`), Boost-Danke, Auto-Reaktion, Nur-Medien-Kanäle, Auto-Löschen nach X Std., Inaktiv-Rolle.
+- Text-Automatik braucht den **Message Content Intent**. Neue Rechte (Threads, Nachrichten verwalten, Reaktionen): Bot mit dem Einladungs-Link neu einladen.
+- **Test:** `python tests/discord_regeln_test.py`.
+
 ## Fehlersuche
 
 Logs liegen in der Instanz unter `jarvis/data/logs/`.

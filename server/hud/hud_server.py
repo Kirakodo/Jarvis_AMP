@@ -75808,6 +75808,9 @@ def _dc_make_client(b: dict, discord, intents_msg: bool, intents_mem: bool = Fal
         async def on_raw_reaction_add(self, payload):
             await _dca_ev(bid, "reaction", self, payload)
 
+        async def on_raw_reaction_remove(self, payload):
+            await _dca_ev(bid, "reaction_weg", self, payload)
+
         async def on_automod_action(self, execution):
             await _dca_ev(bid, "automod", self, execution)
 
@@ -75891,7 +75894,8 @@ def _dc_make_client(b: dict, discord, intents_msg: bool, intents_mem: bool = Fal
                     await g.voice_client.disconnect(force=True)
 
         async def on_message(self, msg):
-            await _dca_ev(bid, "message", self, msg)
+            if await _dca_ev(bid, "message", self, msg) is True:
+                return   # eine Automatik (FAQ, Support, eigene Regel …) hat schon geantwortet
             if msg.author.bot:
                 return
             bb = _dc_bot(bid) or b
@@ -81130,12 +81134,14 @@ async def dca_get(bot: str = "", stunden: float = 72):
     xs = sorted([{"gid": k.split(":")[1], "name": v.get("name"), "xp": v.get("xp", 0), "level": _dca_lvl(v.get("xp", 0))}
                  for k, v in (_kv_get("dca_xp", {}) or {}).items() if k.startswith(b["id"] + ":")], key=lambda x: -x["xp"])[:25]
     allw = _kv_get("dca_warn", {}) or {}
-    return JSONResponse({"auto": _dca_cfg(b), "form": DCA_FORM, "aktionen": DCA_AKTIONEN, "log_arten": DCA_LOG_ARTEN, "hinweise": _dca_hinweise(b),
+    d = {"auto": _dca_cfg(b), "form": DCA_FORM, "aktionen": DCA_AKTIONEN, "log_arten": DCA_LOG_ARTEN, "hinweise": _dca_hinweise(b),
                          "protokoll": dca_protokoll(b["id"], stunden=stunden, limit=300)[::-1], "automod": am, "events": events,
                          "tickets": [t for t in _dca_tickets() if t.get("bid") == b["id"]][-40:][::-1],
                          "umfragen": [u for u in (_kv_get("dca_umfragen", []) or []) if u.get("bid") == b["id"]][-15:][::-1],
-                         "wuensche": (_kv_get("discord_wuensche", []) or [])[::-1], "rangliste": xs, "verwarnungen": [{"key": k, "anzahl": len(w), "name": w[-1].get("name"), "letzte": w[-1].get("grund"), "t": w[-1].get("t")} for k, w in allw.items() if w][-50:]},
-                        headers={"Cache-Control": "no-store"})
+                         "wuensche": (_kv_get("discord_wuensche", []) or [])[::-1], "rangliste": xs, "verwarnungen": [{"key": k, "anzahl": len(w), "name": w[-1].get("name"), "letzte": w[-1].get("grund"), "t": w[-1].get("t")} for k, w in allw.items() if w][-50:]}
+    if "_dca_get_extra" in globals():
+        _dca_get_extra(b, d)   # eigene Automatisierungen + Support (weiter unten)
+    return JSONResponse(d, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/discord/auto")
@@ -81497,6 +81503,1496 @@ async def _dca_startup() -> None:
     if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
         return
     asyncio.create_task(_dca_loop())
+
+# ============================================================================
+# Discord: eigene Automatisierungen („Wenn … und … dann …“ wie Alexa-Routinen) + mehr Automatik (17.12.2026, Sven)
+# Support (Text): FAQ-Auto-Antworten, KI-Support mit Threads und Knöpfen (Gelöst / Mensch bitte / Bewertung),
+# Erinnerung + Eskalation bei offenen Fragen, Öffnungszeiten, Sticky-Nachrichten.
+# Allgemein: Regeln akzeptieren (Verifizierung), Willkommens-DM, Geburtstage, Boost-Danke, Auto-Reaktion,
+# Nur-Medien-Kanäle, Auto-Löschen, Inaktiv-Rolle.
+# Eigene Regeln liegen je Bot in b["auto"]["regeln"]["liste"] (gleicht mit devsven.de ab wie alles in b["auto"]).
+# Zähler/Zustände in kv dcx_*.
+# ============================================================================
+_DCX_TAGE = {"mo": 0, "di": 1, "mi": 2, "do": 3, "fr": 4, "sa": 5, "so": 6}
+
+DCA_FORM.extend([
+    {"id": "regeln", "name": "Eigene Automatisierungen", "icon": "🧩", "paket": "Eigene", "braucht": [], "rechte": ["send_messages"],
+     "text": "Wie Alexa-Routinen: Wenn (Auslöser) … und (Bedingungen) … dann (Aktionen). Unten „Neue Automatisierung“.",
+     "felder": [{"k": "an", "typ": "an", "name": "Eigene Automatisierungen an", "std": True}]},
+    {"id": "faq", "name": "FAQ-Auto-Antworten", "icon": "❔", "paket": "Support", "braucht": ["nachrichten"], "rechte": ["send_messages"],
+     "text": "Erkennt Stichwörter und antwortet sofort mit der passenden Antwort.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanaele", "typ": "kanaele", "name": "Nur in diesen Kanälen (leer = überall)"},
+                {"k": "eintraege", "typ": "liste", "name": "Einträge", "std": ["passwort, login = Passwort vergessen? Auf devsven.de → Anmelden → „Passwort vergessen“."],
+                 "hilfe": "Je Zeile: Stichwort, Stichwort = Antwort"},
+                {"k": "abklingzeit_min", "typ": "zahl", "name": "Gleiche Antwort je Person höchstens alle (Min.)", "std": 10, "min": 0, "max": 1440}]},
+    {"id": "support", "name": "Support-Kanäle", "icon": "🛟", "paket": "Support", "braucht": ["nachrichten"], "rechte": ["send_messages", "create_public_threads", "manage_threads"],
+     "text": "Jede Frage im Support-Kanal bekommt einen eigenen Thread. Die KI antwortet mit eurem Wissen; Knöpfe „Gelöst“ und „Mensch bitte“. "
+             "Dringendes und unbeantwortete Fragen rufen das Team.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanaele", "typ": "kanaele", "name": "Support-Kanäle"},
+                {"k": "team", "typ": "rolle", "name": "Team-Rolle"},
+                {"k": "thread", "typ": "an", "name": "Jede Frage bekommt einen Thread", "std": True},
+                {"k": "thread_name", "typ": "text", "name": "Thread-Name", "std": "❓ {name}: {titel}"},
+                {"k": "ki", "typ": "an", "name": "KI beantwortet die Frage zuerst", "std": True},
+                {"k": "wissen", "typ": "textarea", "name": "Wissen für die KI (Produkte, Preise, Links, Regeln)", "std": ""},
+                {"k": "knoepfe", "typ": "an", "name": "Knöpfe „Gelöst“ / „Mensch bitte“", "std": True},
+                {"k": "bewertung", "typ": "an", "name": "Nach „Gelöst“ um Bewertung bitten (1–5 ⭐)", "std": True},
+                {"k": "erinnern_min", "typ": "zahl", "name": "Team erinnern, wenn nach X Min. kein Mensch geantwortet hat (0 = aus)", "std": 30, "min": 0, "max": 10080},
+                {"k": "dringend", "typ": "liste", "name": "Dringend-Wörter (rufen sofort das Team)", "std": ["dringend", "notfall", "geht gar nicht", "alles kaputt"]},
+                {"k": "meldekanal", "typ": "kanal", "name": "Erinnerungen/Eskalationen zusätzlich in Kanal"}]},
+    {"id": "oeffnungszeiten", "name": "Öffnungszeiten", "icon": "🕘", "paket": "Support", "braucht": ["nachrichten"], "rechte": ["send_messages"],
+     "text": "Außerhalb der Zeiten bekommt jede Person (1× je 12 Std.) einen Hinweis.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanaele", "typ": "kanaele", "name": "Kanäle (leer = Support-Kanäle)"},
+                {"k": "zeiten", "typ": "text", "name": "Zeiten", "std": "Mo-Fr 09:00-18:00", "hilfe": "z. B. Mo-Fr 09:00-18:00; Sa 10:00-14:00"},
+                {"k": "text", "typ": "textarea", "name": "Hinweis", "std": "Danke {erwaehnung}! Wir sind gerade nicht da ({zeiten}). Wir melden uns so bald wie möglich. 🕘"}]},
+    {"id": "sticky", "name": "Sticky-Nachrichten", "icon": "📌", "paket": "Support/Allgemein", "braucht": [], "rechte": ["send_messages", "manage_messages"],
+     "text": "Eine Nachricht bleibt immer ganz unten im Kanal (wird nach neuen Nachrichten neu gepostet).",
+     "felder": [{"k": "an", "typ": "an", "name": "An"},
+                {"k": "liste", "typ": "liste", "name": "Kanal = Text", "std": [], "hilfe": "Je Zeile: #kanal = Text, z. B. #support = Bitte Version und Gerät angeben 🙏"}]},
+    {"id": "verifizierung", "name": "Regeln akzeptieren", "icon": "✅", "paket": "Allgemein", "braucht": [], "rechte": ["manage_roles", "send_messages"],
+     "text": "Knopf „Regeln akzeptieren“ gibt eine Rolle (z. B. Zugang zum Server). Posten über die Einmal-Aktion „Regeln-Knopf posten“.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "rolle", "typ": "rolle", "name": "Rolle nach dem Akzeptieren"},
+                {"k": "rolle_weg", "typ": "rolle", "name": "Rolle dabei wegnehmen (optional, z. B. „Neu“)"},
+                {"k": "antwort", "typ": "text", "name": "Antwort an die Person", "std": "Danke! Du hast jetzt Zugang. 🎉"}]},
+    {"id": "willkommen_dm", "name": "Willkommens-DM", "icon": "✉️", "paket": "Allgemein", "braucht": ["mitglieder"], "rechte": [],
+     "text": "Neue Mitglieder bekommen eine persönliche Nachricht.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"},
+                {"k": "text", "typ": "textarea", "name": "Text", "std": "Hi {name}, willkommen auf **{server}**! Schau zuerst in die Regeln. Bei Fragen hilft dir der Support. 🙂"}]},
+    {"id": "geburtstage", "name": "Geburtstage", "icon": "🎂", "paket": "Allgemein", "braucht": [], "rechte": ["send_messages", "manage_roles"],
+     "text": "/geburtstag TT.MM speichert den Geburtstag. Am Tag gratuliert der Bot und gibt (optional) eine Rolle für den Tag.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "kanal", "name": "Kanal"},
+                {"k": "text", "typ": "textarea", "name": "Text", "std": "🎂 Alles Gute zum Geburtstag, {erwaehnung}! 🎉"},
+                {"k": "rolle", "typ": "rolle", "name": "Geburtstags-Rolle (für den Tag)"}, {"k": "uhrzeit", "typ": "zeit", "name": "Uhrzeit", "std": "09:00"}]},
+    {"id": "boost", "name": "Boost-Danke", "icon": "💎", "paket": "Allgemein", "braucht": ["mitglieder"], "rechte": ["send_messages"],
+     "text": "Bedankt sich, wenn jemand den Server boostet.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "kanal", "name": "Kanal"},
+                {"k": "text", "typ": "textarea", "name": "Text", "std": "💎 Danke fürs Boosten, {erwaehnung}! Ihr seid super."}]},
+    {"id": "auto_reaktion", "name": "Auto-Reaktion", "icon": "👍", "paket": "Allgemein", "braucht": [], "rechte": ["add_reactions"],
+     "text": "Reagiert automatisch auf jede Nachricht in bestimmten Kanälen (z. B. Vorschläge 👍 👎).",
+     "felder": [{"k": "an", "typ": "an", "name": "An"},
+                {"k": "liste", "typ": "liste", "name": "Kanal = Emojis", "std": [], "hilfe": "Je Zeile: #vorschlaege = 👍 👎"}]},
+    {"id": "nur_medien", "name": "Nur-Medien-Kanäle", "icon": "🖼️", "paket": "Allgemein", "braucht": ["nachrichten"], "rechte": ["manage_messages"],
+     "text": "In diesen Kanälen bleiben nur Bilder/Videos (und optional Links). Reiner Text wird gelöscht, die Person bekommt einen Hinweis.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanaele", "typ": "kanaele", "name": "Kanäle"},
+                {"k": "links", "typ": "an", "name": "Links sind auch ok", "std": True},
+                {"k": "hinweis", "typ": "text", "name": "Hinweis (DM)", "std": "In #{kanal} bitte nur Bilder oder Videos posten. 🙂"}]},
+    {"id": "auto_loeschen", "name": "Auto-Löschen", "icon": "🧹", "paket": "Allgemein", "braucht": [], "rechte": ["manage_messages", "read_message_history"],
+     "text": "Löscht Nachrichten in Kanälen nach X Stunden (angepinnte bleiben).",
+     "felder": [{"k": "an", "typ": "an", "name": "An"},
+                {"k": "liste", "typ": "liste", "name": "Kanal = Stunden", "std": [], "hilfe": "Je Zeile: #bot-befehle = 24"}]},
+    {"id": "inaktiv", "name": "Inaktiv-Rolle", "icon": "💤", "paket": "Allgemein", "braucht": ["mitglieder"], "rechte": ["manage_roles"],
+     "text": "Wer X Tage nichts geschrieben hat und in keinem Sprachkanal war, bekommt eine Rolle. Wieder aktiv = Rolle weg.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "rolle", "typ": "rolle", "name": "Rolle"},
+                {"k": "tage", "typ": "zahl", "name": "Tage", "std": 30, "min": 1, "max": 365}]},
+])
+DCA_BEREICHE.update({f["id"]: f for f in DCA_FORM})
+DCA_AKTIONEN.extend([
+    {"id": "verifizierung_knopf", "name": "Regeln-Knopf posten", "icon": "✅", "paket": "Allgemein", "rechte": ["send_messages"],
+     "felder": [{"k": "kanal", "typ": "kanal", "name": "Kanal (z. B. #regeln)", "pflicht": True},
+                {"k": "text", "typ": "textarea", "name": "Regeln / Text", "std": "📜 **Regeln**\n1. Seid nett zueinander.\n2. Kein Spam.\n\nTippe auf den Knopf, wenn du einverstanden bist."}]},
+    {"id": "regel_knopf", "name": "Knopf für eigene Automatisierung", "icon": "🧩", "paket": "Eigene", "rechte": ["send_messages"],
+     "felder": [{"k": "kanal", "typ": "kanal", "name": "Kanal", "pflicht": True}, {"k": "regel", "typ": "text", "name": "Automatisierung (Name)", "pflicht": True},
+                {"k": "text", "typ": "textarea", "name": "Text über dem Knopf", "std": "Tippe auf den Knopf:"},
+                {"k": "knopf", "typ": "text", "name": "Knopf-Beschriftung", "std": "Los"}]},
+])
+DCA_AKT.update({a["id"]: a for a in DCA_AKTIONEN})
+DCA_RECHT_NAMEN.update({"create_public_threads": "Öffentliche Threads erstellen", "manage_threads": "Threads verwalten", "manage_messages": "Nachrichten verwalten",
+                        "add_reactions": "Reaktionen hinzufügen", "read_message_history": "Nachrichtenverlauf lesen"})
+DC_PERMS |= sum(1 << x for x in (6, 13, 16, 34, 35))  # Reaktionen, Nachrichten verwalten, Verlauf, Threads verwalten/erstellen
+
+# ---------------- Baukasten: Auslöser (wenn), Bedingungen (und), Aktionen (dann) ----------------
+DCR_WENN = [
+    {"id": "nachricht", "name": "Jemand schreibt …", "icon": "💬", "braucht": ["nachrichten"],
+     "felder": [{"k": "modus", "typ": "auswahl", "name": "Wie", "std": "enthaelt",
+                 "optionen": {"enthaelt": "enthält eines der Wörter", "beginnt": "beginnt mit", "genau": "ist genau", "regex": "Muster (Regex)", "immer": "jede Nachricht"}},
+                {"k": "muster", "typ": "text", "name": "Wörter / Text (mit Komma trennen)"},
+                {"k": "kanaele", "typ": "kanaele", "name": "Nur in Kanälen (leer = überall)"}]},
+    {"id": "befehl", "name": "Befehl !…", "icon": "❗", "braucht": [],
+     "felder": [{"k": "wort", "typ": "text", "name": "Befehl ohne Zeichen (z. B. regeln → !regeln)", "pflicht": True}]},
+    {"id": "beitritt", "name": "Jemand tritt dem Server bei", "icon": "👋", "braucht": ["mitglieder"], "felder": []},
+    {"id": "austritt", "name": "Jemand verlässt den Server", "icon": "🚪", "braucht": ["mitglieder"], "felder": []},
+    {"id": "reaktion", "name": "Jemand reagiert mit …", "icon": "😀", "braucht": [],
+     "felder": [{"k": "emoji", "typ": "text", "name": "Emoji", "std": "✅"}, {"k": "nachricht", "typ": "text", "name": "Nur auf diese Nachricht (Link/ID, optional)"},
+                {"k": "kanal", "typ": "kanal", "name": "Nur in Kanal (optional)"}, {"k": "weg", "typ": "an", "name": "Reaktion wieder weg = Rückgängig (Rollen)"}]},
+    {"id": "rolle", "name": "Jemand bekommt/verliert eine Rolle", "icon": "🏷️", "braucht": ["mitglieder"],
+     "felder": [{"k": "rolle", "typ": "rolle", "name": "Rolle", "pflicht": True},
+                {"k": "richtung", "typ": "auswahl", "name": "Wann", "std": "bekommt", "optionen": {"bekommt": "bekommt sie", "verliert": "verliert sie"}}]},
+    {"id": "sprache", "name": "Sprachkanal betreten/verlassen", "icon": "🔊", "braucht": [],
+     "felder": [{"k": "richtung", "typ": "auswahl", "name": "Wann", "std": "rein", "optionen": {"rein": "betritt", "raus": "verlässt"}},
+                {"k": "kanal", "typ": "sprachkanal", "name": "Sprachkanal (leer = jeder)"}]},
+    {"id": "zeit", "name": "Zu einer Uhrzeit", "icon": "⏰", "braucht": [],
+     "felder": [{"k": "uhrzeit", "typ": "zeit", "name": "Uhrzeit", "std": "20:00"}, {"k": "tage", "typ": "text", "name": "Tage (leer = täglich)", "hilfe": "z. B. Mo-Fr oder Sa,So"}]},
+    {"id": "boost", "name": "Jemand boostet den Server", "icon": "💎", "braucht": ["mitglieder"], "felder": []},
+    {"id": "ticket", "name": "Ticket geöffnet/geschlossen", "icon": "🎫", "braucht": [],
+     "felder": [{"k": "richtung", "typ": "auswahl", "name": "Wann", "std": "auf", "optionen": {"auf": "geöffnet", "zu": "geschlossen"}}]},
+    {"id": "knopf", "name": "Jemand drückt den Knopf", "icon": "🔘", "braucht": [], "felder": [],
+     "hilfe": "Den Knopf postest du mit der Einmal-Aktion „Knopf für eigene Automatisierung“."},
+    {"id": "jarvis", "name": "Ich sage zu Jarvis …", "icon": "🗣️", "braucht": [],
+     "felder": [{"k": "satz", "typ": "text", "name": "Satz (z. B. „Discord Feierabend“)", "pflicht": True}]},
+]
+DCR_UND = [
+    {"id": "kanal", "name": "Im Kanal", "felder": [{"k": "kanaele", "typ": "kanaele", "name": "Kanäle"}]},
+    {"id": "nicht_kanal", "name": "Nicht im Kanal", "felder": [{"k": "kanaele", "typ": "kanaele", "name": "Kanäle"}]},
+    {"id": "hat_rolle", "name": "Person hat Rolle", "felder": [{"k": "rolle", "typ": "rolle", "name": "Rolle"}]},
+    {"id": "nicht_rolle", "name": "Person hat Rolle nicht", "felder": [{"k": "rolle", "typ": "rolle", "name": "Rolle"}]},
+    {"id": "zeit", "name": "Uhrzeit zwischen", "felder": [{"k": "von", "typ": "zeit", "name": "von", "std": "09:00"}, {"k": "bis", "typ": "zeit", "name": "bis", "std": "18:00"}]},
+    {"id": "tage", "name": "An Tagen", "felder": [{"k": "tage", "typ": "text", "name": "Tage", "std": "Mo-Fr"}]},
+    {"id": "verknuepft", "name": "Mit devsven.de verknüpft", "felder": [{"k": "ja", "typ": "auswahl", "name": "", "std": "ja", "optionen": {"ja": "ja", "nein": "nein"}}]},
+    {"id": "neues_konto", "name": "Discord-Konto jünger als", "felder": [{"k": "tage", "typ": "zahl", "name": "Tage", "std": 7, "min": 1, "max": 3650}]},
+    {"id": "zufall", "name": "Mit Wahrscheinlichkeit", "felder": [{"k": "prozent", "typ": "zahl", "name": "%", "std": 50, "min": 1, "max": 100}]},
+]
+DCR_DANN = [
+    {"id": "antworten", "name": "Antworten", "icon": "↩️", "felder": [{"k": "text", "typ": "textarea", "name": "Text", "pflicht": True}]},
+    {"id": "nachricht", "name": "Nachricht in Kanal", "icon": "💬",
+     "felder": [{"k": "kanal", "typ": "kanal", "name": "Kanal", "pflicht": True}, {"k": "text", "typ": "textarea", "name": "Text", "pflicht": True},
+                {"k": "titel", "typ": "text", "name": "Titel (macht eine Karte)"}]},
+    {"id": "dm", "name": "Private Nachricht an die Person", "icon": "✉️", "felder": [{"k": "text", "typ": "textarea", "name": "Text", "pflicht": True}]},
+    {"id": "ki", "name": "KI antwortet", "icon": "🤖", "felder": [{"k": "anweisung", "typ": "textarea", "name": "Anweisung/Wissen für die KI", "std": "Antworte kurz und freundlich."}]},
+    {"id": "reagieren", "name": "Mit Emoji reagieren", "icon": "😀", "felder": [{"k": "emoji", "typ": "text", "name": "Emoji(s)", "std": "👍"}]},
+    {"id": "rolle_geben", "name": "Rolle geben", "icon": "➕", "felder": [{"k": "rolle", "typ": "rolle", "name": "Rolle", "pflicht": True},
+                                                                       {"k": "dauer", "typ": "text", "name": "Für (optional, z. B. 1h, 7d)"}]},
+    {"id": "rolle_nehmen", "name": "Rolle nehmen", "icon": "➖", "felder": [{"k": "rolle", "typ": "rolle", "name": "Rolle", "pflicht": True}]},
+    {"id": "thread", "name": "Thread erstellen", "icon": "🧵", "felder": [{"k": "name", "typ": "text", "name": "Name", "std": "{name}: {titel}"}]},
+    {"id": "loeschen", "name": "Nachricht löschen", "icon": "🗑️", "felder": []},
+    {"id": "timeout", "name": "Timeout", "icon": "⏳", "felder": [{"k": "dauer", "typ": "text", "name": "Dauer", "std": "10m"}, {"k": "grund", "typ": "text", "name": "Grund", "std": "Automatisierung"}]},
+    {"id": "ticket", "name": "Ticket öffnen", "icon": "🎫", "felder": [{"k": "art", "typ": "text", "name": "Ticket-Art", "std": "Frage"}]},
+    {"id": "team", "name": "Team rufen", "icon": "🙋", "felder": [{"k": "rolle", "typ": "rolle", "name": "Team-Rolle"}, {"k": "text", "typ": "text", "name": "Text", "std": "Hier braucht jemand Hilfe."}]},
+    {"id": "musik", "name": "Musik spielen", "icon": "🎶", "felder": [{"k": "suche", "typ": "text", "name": "Lied/Playlist", "pflicht": True},
+                                                                   {"k": "kanal", "typ": "sprachkanal", "name": "Sprachkanal (leer = wo die Person ist)"}]},
+    {"id": "spitzname", "name": "Spitzname setzen", "icon": "🪪", "felder": [{"k": "name", "typ": "text", "name": "Name", "std": "{name}"}]},
+    {"id": "push", "name": "Push an mich (Jarvis-App)", "icon": "📲", "felder": [{"k": "text", "typ": "text", "name": "Text", "std": "{name} auf {server}: {text}"}]},
+    {"id": "protokoll", "name": "Ins Protokoll schreiben", "icon": "📜", "felder": [{"k": "text", "typ": "text", "name": "Text", "std": "{name}: {text}"}]},
+    {"id": "warten", "name": "Warten", "icon": "⏱️", "felder": [{"k": "sekunden", "typ": "zahl", "name": "Sekunden", "std": 5, "min": 1, "max": 3600}]},
+]
+DCR_W = {x["id"]: x for x in DCR_WENN}
+DCR_U = {x["id"]: x for x in DCR_UND}
+DCR_D = {x["id"]: x for x in DCR_DANN}
+DCR_PLATZHALTER = "{name}, {erwaehnung}, {server}, {kanal}, {text}, {titel}, {rolle}, {emoji}, {datum}, {uhrzeit}"
+
+
+def _dcr_teil(x: dict, katalog: dict) -> dict | None:
+    if not isinstance(x, dict):
+        return None
+    art = str(x.get("art") or "")
+    if art not in katalog:
+        return None
+    out = {"art": art}
+    for f in katalog[art]["felder"]:
+        if f["k"] in x:
+            out[f["k"]] = _dca_wert(f, x[f["k"]])
+        else:
+            out[f["k"]] = _dca_wert(f, f.get("std", False if f["typ"] == "an" else ([] if f["typ"] in ("liste", "rollen", "kanaele") else "")))
+    return out
+
+
+def _dcr_clean(r: dict) -> dict | None:
+    if not isinstance(r, dict):
+        return None
+    wenn = _dcr_teil(r.get("wenn") or {}, DCR_W)
+    dann = [d for d in (_dcr_teil(x, DCR_D) for x in (r.get("dann") or [])) if d][:12]
+    if not wenn or not dann:
+        return None
+    rid = str(r.get("id") or "") or "r" + _secrets_hex(4)
+    return {"id": _re.sub(r"[^\w-]", "", rid)[:20] or "r" + _secrets_hex(4), "name": str(r.get("name") or DCR_W[wenn["art"]]["name"]).strip()[:80],
+            "an": r.get("an", True) not in (False, 0, "0", "aus", "false"), "wenn": wenn,
+            "und": [u for u in (_dcr_teil(x, DCR_U) for x in (r.get("und") or [])) if u][:8], "dann": dann,
+            "abklingzeit": max(0, min(86400, int(float(r.get("abklingzeit") or 0)))), "von": str(r.get("von") or "")[:64],
+            "geaendert": float(r.get("geaendert") or time.time())}
+
+
+def _secrets_hex(n: int) -> str:
+    import secrets  # noqa: PLC0415
+    return secrets.token_hex(n)
+
+
+_dcx_prev_cfg = _dca_cfg
+
+
+def _dca_cfg(b: dict) -> dict:  # noqa: F811 - + Liste der eigenen Automatisierungen
+    out = _dcx_prev_cfg(b)
+    raw = b.get("auto") if isinstance(b.get("auto"), dict) else {}
+    rl = ((raw.get("regeln") or {}).get("liste") if isinstance(raw.get("regeln"), dict) else None) or []
+    out["regeln"]["liste"] = [x for x in (_dcr_clean(r) for r in rl) if x][:60]
+    return out
+
+
+def _dcr_liste(b: dict) -> list[dict]:
+    c = _dca_cfg(b)["regeln"]
+    return c["liste"] if c["an"] else []
+
+
+def _dcr_speichern(b: dict, liste: list[dict], quelle: str = "jarvis") -> None:
+    bl = _dc_bots()
+    x = next((y for y in bl if y["id"] == b["id"]), None)
+    if not x:
+        raise RuntimeError("Bot nicht gefunden.")
+    cfg = _dca_cfg(x)
+    cfg["regeln"]["liste"] = liste[:60]
+    x["auto"] = cfg
+    x["geaendert"] = time.time()
+    x["quelle"] = quelle
+    _dc_save_bots(bl)
+
+
+def _dcr_name(b: dict | None, v) -> str:
+    """ID von Rolle/Kanal → Name (wenn der Bot online ist), sonst wie eingegeben."""
+    v = str(v or "")
+    if not b or not _re.fullmatch(r"\d{15,22}", v):
+        return v
+    cl = (_dc_run.get(b["id"]) or {}).get("client")
+    for g in (cl.guilds if cl and _dc_status(b["id"]) == "online" else []):
+        try:
+            r = g.get_role(int(v))
+            if r:
+                return "@" + r.name
+            c = g.get_channel(int(v))
+            if c:
+                return ("🔊 " if hasattr(c, "voice_states") and not hasattr(c, "topic") else "#") + c.name
+        except Exception:  # noqa: BLE001
+            pass
+    return v
+
+
+def dcr_text(r: dict, b: dict | None = None) -> str:
+    """Eine Regel als lesbarer Satz (Fenster, devsven.de, Sprache)."""
+    w = r["wenn"]
+    n = lambda v: _dcr_name(b, v)  # noqa: E731
+    wt = {"nachricht": lambda: ("jemand schreibt" if w.get("modus") == "immer" else f"jemand schreibt „{w.get('muster')}“")
+                               + (f" in {', '.join(n(k) for k in w.get('kanaele') or [])}" if w.get("kanaele") else ""),
+          "befehl": lambda: f"jemand !{w.get('wort')} schreibt", "reaktion": lambda: f"jemand mit {w.get('emoji')} reagiert",
+          "rolle": lambda: f"jemand die Rolle {n(w.get('rolle'))} {'bekommt' if w.get('richtung') != 'verliert' else 'verliert'}",
+          "sprache": lambda: f"jemand {n(w.get('kanal')) or 'einen Sprachkanal'} {'betritt' if w.get('richtung') != 'raus' else 'verlässt'}",
+          "zeit": lambda: f"es {w.get('uhrzeit')} Uhr ist" + (f" ({w.get('tage')})" if w.get("tage") else ""),
+          "ticket": lambda: "ein Ticket " + ("geöffnet" if w.get("richtung") != "zu" else "geschlossen") + " wird",
+          "jarvis": lambda: f"ich zu Jarvis „{w.get('satz')}“ sage"}.get(w["art"], lambda: DCR_W[w["art"]]["name"][0].lower() + DCR_W[w["art"]]["name"][1:])()
+
+    def ut(u: dict) -> str:
+        a = u["art"]
+        return {"kanal": lambda: "in " + ", ".join(n(k) for k in u.get("kanaele") or []), "nicht_kanal": lambda: "nicht in " + ", ".join(n(k) for k in u.get("kanaele") or []),
+                "hat_rolle": lambda: f"die Person {n(u.get('rolle'))} hat", "nicht_rolle": lambda: f"die Person {n(u.get('rolle'))} nicht hat",
+                "zeit": lambda: f"zwischen {u.get('von')} und {u.get('bis')} Uhr", "tage": lambda: f"an {u.get('tage')}",
+                "verknuepft": lambda: "mit devsven.de verknüpft" if u.get("ja") != "nein" else "nicht mit devsven.de verknüpft",
+                "neues_konto": lambda: f"Konto jünger als {u.get('tage')} Tage", "zufall": lambda: f"mit {u.get('prozent')} % Chance"}.get(a, lambda: DCR_U[a]["name"].lower())()
+
+    def dt_(d: dict) -> str:
+        wert = d.get("text") or d.get("emoji") or d.get("suche") or d.get("anweisung") or ""
+        ziel = n(d.get("rolle") or d.get("kanal") or "")
+        return DCR_D[d["art"]]["name"].lower() + (f" {ziel}" if ziel else "") + (f" „{str(wert)[:40]}“" if wert else "")
+    und = " und ".join(ut(u) for u in r.get("und") or [])
+    return f"Wenn {wt}{' und ' + und if und else ''}, dann {', '.join(dt_(d) for d in r['dann'])}."
+
+
+def _dcr_zeit_in(s: str, now: _dt.datetime) -> bool:
+    m = _re.match(r"^\s*(\d{1,2})[:.](\d{2})\s*$", str(s or ""))
+    return bool(m) and (now.hour, now.minute) >= (int(m.group(1)), int(m.group(2)))
+
+
+def _dcx_tage_ok(spec: str, wd: int) -> bool:
+    """„Mo-Fr“, „Sa,So“, „Di“ → Wochentag drin? Leer = jeder Tag."""
+    s = _re.sub(r"[^a-z,\-]", "", _norm_de(str(spec or "")).lower().replace(";", ",").replace(" bis ", "-"))
+    if not s:
+        return True
+    for teil in s.replace(";", ",").split(","):
+        if "-" in teil:
+            a, z = teil.split("-", 1)
+            a, z = _DCX_TAGE.get(a[:2]), _DCX_TAGE.get(z[:2])
+            if a is not None and z is not None and (a <= wd <= z if a <= z else (wd >= a or wd <= z)):
+                return True
+        elif _DCX_TAGE.get(teil[:2]) == wd:
+            return True
+    return False
+
+
+def _dcx_offen_jetzt(zeiten: str, now: _dt.datetime) -> bool:
+    """„Mo-Fr 09:00-18:00; Sa 10:00-14:00“ → gerade geöffnet?"""
+    for teil in _re.split(r"[;\n]", str(zeiten or "")):
+        m = _re.match(r"^\s*([A-Za-zäÄ ,\-]*?)\s*(\d{1,2})[:.](\d{2})\s*-\s*(\d{1,2})[:.](\d{2})\s*$", teil)
+        if not m:
+            continue
+        if not _dcx_tage_ok(m.group(1), now.weekday()):
+            continue
+        a, z = (int(m.group(2)), int(m.group(3))), (int(m.group(4)), int(m.group(5)))
+        if a <= (now.hour, now.minute) < z:
+            return True
+    return False
+
+
+def _dcr_und_ok(b: dict, und: list, ctx: dict) -> bool:
+    now = _dca_now()
+    mem, ch = ctx.get("member"), ctx.get("ch")
+    rids = {str(r.id) for r in (getattr(mem, "roles", None) or [])}
+    rnames = {_pc_norm(r.name) for r in (getattr(mem, "roles", None) or [])}
+
+    def hat(ref: str) -> bool:
+        return bool(ref) and (str(ref) in rids or _pc_norm(str(ref).lstrip("@")) in rnames)
+    for u in und or []:
+        a = u["art"]
+        if a == "kanal" and u["kanaele"] and not _dcr_ch_ok(u["kanaele"], ch):
+            return False
+        if a == "nicht_kanal" and u["kanaele"] and _dcr_ch_ok(u["kanaele"], ch):
+            return False
+        if a == "hat_rolle" and not hat(u["rolle"]):
+            return False
+        if a == "nicht_rolle" and hat(u["rolle"]):
+            return False
+        if a == "zeit":
+            v, z = u["von"], u["bis"]
+            ok = _dcr_zeit_in(v, now) and not _dcr_zeit_in(z, now) if v <= z else _dcr_zeit_in(v, now) or not _dcr_zeit_in(z, now)
+            if not ok:
+                return False
+        if a == "tage" and not _dcx_tage_ok(u["tage"], now.weekday()):
+            return False
+        if a == "verknuepft" and (str(getattr(mem, "id", "")) in _dc_links()) != (u.get("ja", "ja") != "nein"):
+            return False
+        if a == "neues_konto":
+            ca = getattr(mem, "created_at", None)
+            if not ca or (_dt.datetime.now(_dt.timezone.utc) - ca).days >= int(u["tage"]):
+                return False
+        if a == "zufall" and _dca_rnd.randint(1, 100) > int(u["prozent"]):
+            return False
+    return True
+
+
+def _dcr_fmt(text: str, ctx: dict) -> str:
+    mem, g, ch, msg = ctx.get("member"), ctx.get("g"), ctx.get("ch"), ctx.get("msg")
+    inhalt = ctx.get("text") if ctx.get("text") is not None else (getattr(msg, "content", "") or "")
+    now = _dca_now()
+    werte = {"name": getattr(mem, "display_name", "") or getattr(mem, "name", "") or "", "erwaehnung": getattr(mem, "mention", "") or "",
+             "server": getattr(g, "name", "") or "", "kanal": getattr(ch, "name", "") or "", "text": inhalt[:500], "titel": " ".join(inhalt.split()[:8])[:80],
+             "rolle": ctx.get("rolle") or "", "emoji": ctx.get("emoji") or "", "datum": now.strftime("%d.%m.%Y"), "uhrzeit": now.strftime("%H:%M"),
+             "zeiten": ctx.get("zeiten") or ""}
+    out = str(text or "")
+    for k, v in werte.items():
+        out = out.replace("{" + k + "}", str(v))
+    return out[:1990]
+
+
+_dcr_cd: dict = {}   # (rid, uid) -> letzte Ausführung (Abklingzeit)
+
+
+def _dcr_stat(rid: str, fehler: str = "") -> None:
+    st = _kv_get("dcx_regel_stats", {}) or {}
+    s = st.setdefault(rid, {"n": 0})
+    s["n"] = int(s.get("n", 0)) + 1
+    s["t"] = time.time()
+    s["fehler"] = fehler[:200]
+    _kv_set("dcx_regel_stats", st)
+
+
+async def dcr_ausfuehren(b: dict, r: dict, ctx: dict, test: bool = False) -> dict:
+    """Aktionen einer Regel nacheinander. Jede Aktion für sich: ein Fehler stoppt nicht die nächste."""
+    discord = _dc_lib()
+    mem, g, ch, msg = ctx.get("member"), ctx.get("g"), ctx.get("ch"), ctx.get("msg")
+    uid = str(getattr(mem, "id", "") or "")
+    if r.get("abklingzeit") and uid and not test:
+        k = (r["id"], uid)
+        if time.time() - _dcr_cd.get(k, 0) < r["abklingzeit"]:
+            return {"ok": False, "meldung": "Abklingzeit läuft."}
+        _dcr_cd[k] = time.time()
+    if not test and not _dcr_und_ok(b, r.get("und") or [], ctx):
+        return {"ok": False, "meldung": "Bedingungen passen nicht."}
+    fehler, gemacht = [], []
+    am = discord.AllowedMentions(everyone=False, roles=True, users=True)
+    for d in r["dann"]:
+        a = d["art"]
+        try:
+            if a == "warten":
+                await asyncio.sleep(min(int(d["sekunden"]), 3600))
+            elif a == "antworten":
+                if msg is not None:
+                    await msg.reply(_dcr_fmt(d["text"], ctx), mention_author=False, allowed_mentions=am)
+                elif ctx.get("inter") is not None:
+                    i = ctx["inter"]
+                    if i.response.is_done():
+                        await i.followup.send(_dcr_fmt(d["text"], ctx), ephemeral=True)
+                    else:
+                        await i.response.send_message(_dcr_fmt(d["text"], ctx), ephemeral=True)
+                elif ch is not None and hasattr(ch, "send"):
+                    await ch.send(_dcr_fmt(d["text"], ctx), allowed_mentions=am)
+            elif a == "nachricht":
+                zch = _dca_ch(g, d["kanal"]) if g is not None else None
+                if zch is None and ctx.get("cl") is not None:
+                    zch = next((x for x in (_dca_ch(gg, d["kanal"]) for gg in ctx["cl"].guilds) if x), None)
+                if not zch:
+                    raise RuntimeError(f"Kanal {d['kanal']} fehlt")
+                await _dca_post(zch, _dcr_fmt(d["text"], ctx), _dcr_fmt(d.get("titel") or "", ctx))
+            elif a == "dm":
+                ziel = mem
+                if ziel is None and _dc_owners() and ctx.get("cl") is not None:
+                    ziel = await ctx["cl"].fetch_user(int(_dc_owners()[0]["id"]))
+                if ziel is None:
+                    raise RuntimeError("keine Person")
+                await ziel.send(_dcr_fmt(d["text"], ctx))
+            elif a == "ki":
+                frage = ctx.get("text") if ctx.get("text") is not None else (getattr(msg, "content", "") or "")
+                ans = await _dcx_ki(b, g, frage or "Hallo", _dcr_fmt(d["anweisung"], ctx))
+                if msg is not None:
+                    for i, part in enumerate(_dc_split(ans)):
+                        await (msg.reply(part, mention_author=False) if i == 0 else msg.channel.send(part))
+                elif ch is not None:
+                    await ch.send(ans[:1990])
+            elif a == "reagieren":
+                if msg is None:
+                    raise RuntimeError("keine Nachricht zum Reagieren")
+                for e in str(d["emoji"]).split()[:10]:
+                    await msg.add_reaction(e)
+            elif a in ("rolle_geben", "rolle_nehmen"):
+                rr = _dca_rolle(g, d["rolle"])
+                if not rr or mem is None or not hasattr(mem, "add_roles"):
+                    raise RuntimeError(f"Rolle {d['rolle']} oder Person fehlt")
+                if a == "rolle_geben":
+                    if (d.get("dauer") or "").strip():
+                        await dca_rolle_temp(b, str(g.id), str(mem.id), str(rr.id), d["dauer"], "Automatisierung " + r["name"])
+                    else:
+                        await mem.add_roles(rr, reason="Automatisierung " + r["name"])
+                else:
+                    await mem.remove_roles(rr, reason="Automatisierung " + r["name"])
+            elif a == "thread":
+                if msg is None or not hasattr(msg, "create_thread"):
+                    raise RuntimeError("Thread geht nur bei einer Nachricht")
+                await msg.create_thread(name=_dcr_fmt(d["name"], ctx)[:95] or "Thread", auto_archive_duration=1440)
+            elif a == "loeschen":
+                if msg is not None:
+                    await msg.delete()
+            elif a == "timeout":
+                if mem is None:
+                    raise RuntimeError("keine Person")
+                await dca_mod(b, g, "timeout", str(mem.id), d["dauer"], _dcr_fmt(d["grund"], ctx), "Automatisierung " + r["name"])
+            elif a == "ticket":
+                if mem is None or g is None:
+                    raise RuntimeError("keine Person")
+                await _dcx_ticket_fuer(b, g, mem, d["art"] or "Frage")
+            elif a == "team":
+                rr = _dca_rolle(g, d["rolle"]) or _dca_rolle(g, _dca_cfg(b)["support"]["team"])
+                ziel = ch if ch is not None and hasattr(ch, "send") else None
+                if ziel is None:
+                    raise RuntimeError("kein Kanal")
+                await ziel.send(f"🙋 {rr.mention + ' ' if rr else ''}{_dcr_fmt(d['text'], ctx)}", allowed_mentions=am)
+            elif a == "musik":
+                vk = d.get("kanal") or (str(mem.voice.channel.id) if getattr(getattr(mem, "voice", None), "channel", None) else "")
+                if not vk:
+                    raise RuntimeError("kein Sprachkanal")
+                await dc_play(_dcr_fmt(d["suche"], ctx), b["id"], str(getattr(g, "id", "") or ""), vk, "Automatisierung")
+            elif a == "spitzname":
+                if mem is None or not hasattr(mem, "edit"):
+                    raise RuntimeError("keine Person")
+                await mem.edit(nick=_dcr_fmt(d["name"], ctx)[:32], reason="Automatisierung " + r["name"])
+            elif a == "push":
+                push_app(_dcr_fmt(d["text"], ctx)[:300], f"Discord · {r['name']}", kind="discord")
+            elif a == "protokoll":
+                _dca_log(b, g, "moderation", f"🧩 {r['name']}: {_dcr_fmt(d['text'], ctx)}", getattr(mem, "display_name", ""), getattr(mem, "id", ""))
+            gemacht.append(DCR_D[a]["name"])
+        except Exception as exc:  # noqa: BLE001
+            fehler.append(f"{DCR_D[a]['name']}: {str(exc)[:120]}")
+    _dcr_stat(r["id"], "; ".join(fehler))
+    if fehler:
+        print(f"[Discord] Automatisierung {r['name']}: {fehler}", flush=True)
+    return {"ok": not fehler, "meldung": f"„{r['name']}“ ausgeführt" + (f": {', '.join(gemacht)}" if gemacht else "") + (f". Fehler: {'; '.join(fehler)}" if fehler else ".")}
+
+
+def _dcr_passend(b: dict, art: str):
+    return [r for r in _dcr_liste(b) if r["an"] and r["wenn"]["art"] == art]
+
+
+def _dcr_nachricht_passt(w: dict, text: str) -> bool:
+    t = text or ""
+    m = w.get("modus") or "enthaelt"
+    mu = str(w.get("muster") or "")
+    if m == "immer":
+        return True
+    if not mu.strip():
+        return False
+    if m == "regex":
+        try:
+            return bool(_re.search(mu[:200], t[:2000], _re.I))
+        except _re.error:
+            return False
+    nt = _pc_norm(t)
+    if m == "genau":
+        return nt == _pc_norm(mu)
+    if m == "beginnt":
+        return nt.startswith(_pc_norm(mu))
+    return any(w_ and _re.search(r"(?<!\w)" + _re.escape(w_) + r"(?!\w)", nt) for w_ in (_pc_norm(x) for x in mu.split(",")))
+
+
+def _dcr_ch_ok(kanaele, ch) -> bool:
+    if not kanaele:
+        return True
+    ids = {str(getattr(ch, "id", ""))}
+    if getattr(ch, "parent", None) is not None:
+        ids.add(str(ch.parent.id))
+    return bool(ids & set(map(str, kanaele))) or any(_pc_norm(str(k).lstrip("#")) == _pc_norm(getattr(ch, "name", "")) for k in kanaele)
+
+
+async def _dcr_feuern(b, regeln, ctx) -> bool:
+    los = False
+    for r in regeln:
+        if not _dcr_und_ok(b, r.get("und") or [], ctx):
+            continue
+        los = True
+        _dca_task(dcr_ausfuehren(b, r, ctx))
+    return los
+
+
+# ---------------- KI für Support ----------------
+async def _dcx_ki(b: dict, g, frage: str, wissen: str, unsicher_zeichen: bool = False) -> str:
+    if not b.get("jarvis", True):
+        return "Die KI ist bei diesem Bot ausgeschaltet. Das Team meldet sich."
+    faq = "\n".join(_dca_cfg(b)["faq"]["eintraege"])
+    sys_ = (f"Du bist der Support-Assistent auf dem Discord-Server „{getattr(g, 'name', '')}“. Antworte kurz, freundlich und in der Sprache der Frage. "
+            "Nutze nur das folgende Wissen und allgemeines Wissen. Erfinde keine Preise, Termine oder Zusagen. Keine privaten Daten.\n"
+            f"WISSEN:\n{(wissen or '')[:6000]}\nFAQ:\n{faq[:3000]}")
+    if unsicher_zeichen:
+        sys_ += "\nWenn du die Antwort nicht sicher weißt oder ein Mensch nötig ist, beginne deine Antwort genau mit [TEAM] und sag, dass sich das Team meldet."
+    try:
+        a = await ai_chat([{"role": "system", "content": sys_}, {"role": "user", "content": str(frage)[:3000]}], 600, 0.3)
+        return ((a or {}).get("text") or "").strip() or "[TEAM] Das Team meldet sich gleich."
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Support-KI: {exc!r}", flush=True)
+        return "[TEAM] Das Team meldet sich gleich."
+
+
+# ---------------- Support-Kanäle: Thread, KI, Knöpfe, Erinnerung ----------------
+def _dcx_offen() -> dict:
+    o = _kv_get("dcx_offen", {}) or {}
+    return o if isinstance(o, dict) else {}
+
+
+def _dcx_offen_set(o: dict) -> None:
+    if len(o) > 400:
+        for k in sorted(o, key=lambda k: o[k].get("t", 0))[:len(o) - 400]:
+            o.pop(k, None)
+    _kv_set("dcx_offen", o)
+
+
+def _dcx_knoepfe(tid: str):
+    discord = _dc_lib()
+    v = discord.ui.View(timeout=None)
+    v.add_item(discord.ui.Button(custom_id=f"dca:sp:ok:{tid}", label="Gelöst", emoji="✅", style=discord.ButtonStyle.success))
+    v.add_item(discord.ui.Button(custom_id=f"dca:sp:mensch:{tid}", label="Mensch bitte", emoji="🙋", style=discord.ButtonStyle.secondary))
+    return v
+
+
+async def _dcx_team_rufen(b, g, ziel, wer: str, grund: str) -> None:
+    c = _dca_cfg(b)["support"]
+    team = _dca_rolle(g, c["team"])
+    discord = _dc_lib()
+    try:
+        await ziel.send(f"🙋 {team.mention + ' ' if team else ''}{grund}", allowed_mentions=discord.AllowedMentions(roles=True))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Team rufen: {exc!r}", flush=True)
+    mk = _dca_ch(g, c["meldekanal"])
+    if mk and mk != ziel:
+        try:
+            await mk.send(f"🙋 {grund} → {getattr(ziel, 'mention', '')}")
+        except Exception:  # noqa: BLE001
+            pass
+    _dca_log(b, g, "tickets", f"Support: {grund} ({getattr(ziel, 'mention', '')})", wer, posten=False)
+
+
+async def _dcx_support(b, cl, msg) -> bool:
+    c = _dca_cfg(b)["support"]
+    ch = msg.channel
+    o = _dcx_offen()
+    # Antwort in einem offenen Support-Thread: Mensch (nicht die fragende Person) hat geantwortet → nicht mehr offen
+    k = str(ch.id)
+    if k in o:
+        if str(msg.author.id) != o[k].get("uid"):
+            o[k]["beantwortet"] = time.time()
+            _dcx_offen_set(o)
+        return False
+    if not c["an"] or not c["kanaele"] or not _dcr_ch_ok(c["kanaele"], ch) or getattr(ch, "parent", None) is not None:
+        return False
+    text = (msg.content or "").strip()
+    if not text and not msg.attachments:
+        return False
+    g = msg.guild
+    ziel = ch
+    if c["thread"] and hasattr(msg, "create_thread"):
+        try:
+            ziel = await msg.create_thread(name=_dcr_fmt(c["thread_name"], {"member": msg.author, "g": g, "ch": ch, "msg": msg})[:95] or "Frage", auto_archive_duration=1440)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Support-Thread: {exc!r}", flush=True)
+    key = str(ziel.id) if ziel is not ch else f"m{msg.id}"
+    o[key] = {"t": time.time(), "bid": b["id"], "gid": str(g.id), "ch": str(ziel.id), "uid": str(msg.author.id), "name": msg.author.display_name,
+              "text": text[:300], "erinnert": 0}
+    _dcx_offen_set(o)
+    _dca_log(b, g, "tickets", f"Support-Frage von {msg.author.mention} in {getattr(ziel, 'mention', '')}: {text[:200]}", msg.author.display_name, msg.author.id, posten=False)
+    dringend = [w for w in c["dringend"] if w and _pc_norm(w) in _pc_norm(text)]
+    if dringend:
+        await _dcx_team_rufen(b, g, ziel, msg.author.display_name, f"Dringend ({dringend[0]}): {msg.author.display_name} braucht Hilfe.")
+    v = _dcx_knoepfe(key) if c["knoepfe"] else None
+    if not _dcx_offen_jetzt_cfg(b):
+        oz = _dca_cfg(b)["oeffnungszeiten"]
+        await ziel.send(_dcr_fmt(oz["text"], {"member": msg.author, "g": g, "ch": ch, "zeiten": oz["zeiten"]}))
+    if c["ki"] and text:
+        async with ziel.typing():
+            ans = await _dcx_ki(b, g, text, c["wissen"], unsicher_zeichen=True)
+        team = ans.startswith("[TEAM]")
+        ans = ans.removeprefix("[TEAM]").strip()
+        parts = _dc_split(ans or "Das Team meldet sich gleich.")
+        for i, p in enumerate(parts):
+            await ziel.send(p, view=v if (i == len(parts) - 1 and v is not None) else None)
+        if team and not dringend:
+            await _dcx_team_rufen(b, g, ziel, msg.author.display_name, f"Die KI ist unsicher: {msg.author.display_name} braucht einen Menschen.")
+    elif v is not None:
+        await ziel.send("Danke! Das Team schaut es sich an. Wenn es sich erledigt hat, tippe auf „Gelöst“.", view=v)
+    return True
+
+
+def _dcx_offen_jetzt_cfg(b: dict) -> bool:
+    oz = _dca_cfg(b)["oeffnungszeiten"]
+    return not oz["an"] or _dcx_offen_jetzt(oz["zeiten"], _dca_now())
+
+
+async def _dcx_sp_klick(b, inter, was: str, key: str, n: int = 0) -> None:
+    o = _dcx_offen()
+    e = o.get(key) or {}
+    g = inter.guild
+    if was == "ok":
+        if e and str(inter.user.id) != e.get("uid") and _dc_stufe(b, inter.user, "verwalten") < 1:
+            return await inter.response.send_message("Nur wer gefragt hat (oder das Team) kann das als gelöst markieren.", ephemeral=True)
+        o.pop(key, None)
+        _dcx_offen_set(o)
+        c = _dca_cfg(b)["support"]
+        discord = _dc_lib()
+        v = None
+        if c["bewertung"]:
+            v = discord.ui.View(timeout=None)
+            for s in range(1, 6):
+                v.add_item(discord.ui.Button(custom_id=f"dca:sp:st:{key}:{s}", label="⭐" * s, style=discord.ButtonStyle.secondary))
+        await inter.response.send_message("✅ Als gelöst markiert. Danke!" + (" Wie zufrieden warst du?" if v else ""), view=v)
+        _dca_log(b, g, "tickets", f"Support gelöst: {e.get('name') or inter.user.display_name} – {str(e.get('text') or '')[:80]}", inter.user.display_name, inter.user.id, posten=False)
+        ch = inter.channel
+        if getattr(ch, "parent", None) is not None:
+            try:
+                await ch.edit(name=("✅ " + ch.name.lstrip("❓ "))[:95], archived=not c["bewertung"])
+            except Exception:  # noqa: BLE001
+                pass
+        _dcx_trigger_ticket(b, g, inter.user, "zu", inter.channel)
+    elif was == "mensch":
+        await inter.response.send_message("🙋 Ich hole das Team dazu.", ephemeral=False)
+        await _dcx_team_rufen(b, g, inter.channel, inter.user.display_name, f"{inter.user.display_name} möchte mit einem Menschen sprechen.")
+        if e:
+            e["mensch"] = time.time()
+            _dcx_offen_set(o)
+    elif was == "st":
+        st = _kv_get("dcx_bewertungen", []) or []
+        if any(x.get("key") == key for x in st):
+            return await inter.response.send_message("Danke, du hast schon bewertet. 🙂", ephemeral=True)
+        st.append({"key": key, "bid": b["id"], "gid": str(getattr(g, "id", "")), "sterne": n, "uid": str(inter.user.id), "name": inter.user.display_name, "t": time.time()})
+        _kv_set("dcx_bewertungen", st[-500:])
+        await inter.response.send_message(f"Danke für {'⭐' * n}!", ephemeral=True)
+        _dca_log(b, g, "tickets", f"Support-Bewertung {'⭐' * n} von {inter.user.display_name}", inter.user.display_name, inter.user.id, posten=False)
+        ch = inter.channel
+        if getattr(ch, "parent", None) is not None:
+            try:
+                await ch.edit(archived=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def _dcx_erinnern(b, cl) -> None:
+    c = _dca_cfg(b)["support"]
+    if not c["an"] or not c["erinnern_min"]:
+        return
+    o = _dcx_offen()
+    geaendert = False
+    for key, e in list(o.items()):
+        if e.get("bid") != b["id"]:
+            continue
+        if time.time() - e.get("t", 0) > 7 * 86400:
+            o.pop(key, None)
+            geaendert = True
+            continue
+        if e.get("beantwortet") or e.get("erinnert") or time.time() - e.get("t", 0) < c["erinnern_min"] * 60:
+            continue
+        g = cl.get_guild(int(e["gid"]))
+        ziel = g.get_channel_or_thread(int(e["ch"])) if g and hasattr(g, "get_channel_or_thread") else (g.get_channel(int(e["ch"])) if g else None)
+        e["erinnert"] = time.time()
+        geaendert = True
+        if ziel:
+            await _dcx_team_rufen(b, g, ziel, e.get("name", ""), f"Seit {c['erinnern_min']} Min. unbeantwortet: Frage von {e.get('name')} – „{str(e.get('text') or '')[:120]}“")
+    if geaendert:
+        _dcx_offen_set(o)
+
+
+# ---------------- Ticket für eine Person (Aktion „Ticket öffnen“) ----------------
+async def _dcx_ticket_fuer(b, g, m, kat: str) -> None:
+    discord = _dc_lib()
+    offen = next((t for t in _dca_tickets() if t.get("gid") == str(g.id) and t.get("uid") == str(m.id) and t.get("offen")), None)
+    if offen and g.get_channel(int(offen["ch"])):
+        return
+    nr = max([t.get("nr", 0) for t in _dca_tickets()] + [0]) + 1
+    ch, team = await _dca_ticket_kanal(b, g, f"ticket-{nr:04d}-{m.name}", m, kat)
+    _dca_ticket_save({"nr": nr, "bid": b["id"], "gid": str(g.id), "server": g.name, "ch": str(ch.id), "uid": str(m.id), "name": m.display_name, "kat": kat,
+                      "offen": True, "t": time.time(), "quelle": "discord"})
+    v = discord.ui.View(timeout=None)
+    v.add_item(discord.ui.Button(custom_id=f"dca:tk:zu:{nr}", label="Ticket schließen", emoji="🔒", style=discord.ButtonStyle.danger))
+    await ch.send(f"{m.mention}{(' ' + team.mention) if team else ''}\n🎫 **Ticket #{nr} · {kat}**\nBeschreib bitte kurz dein Anliegen.", view=v,
+                  allowed_mentions=discord.AllowedMentions(users=True, roles=True))
+    _dca_log(b, g, "tickets", f"Ticket #{nr} ({kat}) für {m.mention} geöffnet (Automatisierung).", m.display_name, m.id)
+    _dcx_trigger_ticket(b, g, m, "auf", ch)
+
+
+def _dcx_trigger_ticket(b, g, m, richtung: str, ch) -> None:
+    rl = [r for r in _dcr_passend(b, "ticket") if (r["wenn"].get("richtung") or "auf") == richtung]
+    if rl:
+        _dca_task(_dcr_feuern(b, rl, {"g": g, "member": m, "ch": ch}))
+
+
+_dcx_prev_tk_open = _dca_ticket_open
+
+
+async def _dca_ticket_open(b, inter, kat: str) -> None:  # noqa: F811 - + Auslöser „Ticket geöffnet“
+    await _dcx_prev_tk_open(b, inter, kat)
+    t = next((x for x in reversed(_dca_tickets()) if x.get("uid") == str(inter.user.id) and x.get("offen")), None)
+    if t and inter.guild:
+        _dcx_trigger_ticket(b, inter.guild, inter.user, "auf", inter.guild.get_channel(int(t["ch"])))
+        if not _dcx_offen_jetzt_cfg(b):
+            oz = _dca_cfg(b)["oeffnungszeiten"]
+            ch = inter.guild.get_channel(int(t["ch"]))
+            if ch:
+                await ch.send(_dcr_fmt(oz["text"], {"member": inter.user, "g": inter.guild, "ch": ch, "zeiten": oz["zeiten"]}))
+
+
+_dcx_prev_tk_close = dca_ticket_close
+
+
+async def dca_ticket_close(b, nr: int, wer=None, grund: str = "") -> dict:  # noqa: F811 - + Auslöser „Ticket geschlossen“
+    t = next((x for x in _dca_tickets() if x.get("nr") == int(nr)), None)
+    r = await _dcx_prev_tk_close(b, nr, wer, grund)
+    if r.get("ok") and t:
+        try:
+            cl = _dca_client(b)
+            g = cl.get_guild(int(t["gid"]))
+            m = g.get_member(int(t["uid"])) if g and t.get("uid") else None
+            _dcx_trigger_ticket(b, g, m or wer, "zu", None)
+        except Exception:  # noqa: BLE001
+            pass
+    return r
+
+
+# ---------------- Text-Automatik bei jeder Nachricht ----------------
+_dcx_sticky_t: dict = {}
+_dcx_oz_hinweis: dict = {}
+
+
+def _dcx_kanal_liste(zeilen: list, g) -> dict:
+    """„#kanal = Wert“-Zeilen → {kanal-id: Wert}"""
+    out = {}
+    for z in zeilen or []:
+        if "=" not in z:
+            continue
+        k, v = (x.strip() for x in z.split("=", 1))
+        ch = _dca_ch(g, k)
+        if ch:
+            out[str(ch.id)] = v
+    return out
+
+
+async def _dcx_message(b, cl, msg) -> bool:
+    """Gibt True zurück, wenn eine Automatik die Nachricht beantwortet hat (dann keine normale KI-Antwort)."""
+    if not msg.guild:
+        return False
+    g, ch = msg.guild, msg.channel
+    c = _dca_cfg(b)
+    _dcx_aktiv_merken(b, g.id, msg.author.id)
+    # Sticky: nach jeder fremden Nachricht unten neu posten (höchstens alle 15 Sek.)
+    if c["sticky"]["an"] and not (msg.author.id == getattr(cl.user, "id", 0) and (msg.content or "").startswith("📌")):
+        st = _dcx_kanal_liste(c["sticky"]["liste"], g)
+        if str(ch.id) in st:
+            _dca_task(_dcx_sticky(b, ch, st[str(ch.id)]))
+    if msg.author.bot:
+        return False
+    text = msg.content or ""
+    # Auto-Reaktion
+    if c["auto_reaktion"]["an"]:
+        em = _dcx_kanal_liste(c["auto_reaktion"]["liste"], g).get(str(ch.id))
+        for e in (em or "").split()[:10]:
+            try:
+                await msg.add_reaction(e)
+            except Exception:  # noqa: BLE001
+                pass
+    # Nur-Medien-Kanal
+    nm = c["nur_medien"]
+    if nm["an"] and _dcr_ch_ok(nm["kanaele"], ch) and nm["kanaele"]:
+        medien = any((a.content_type or "").startswith(("image", "video")) for a in msg.attachments) or bool(msg.stickers)
+        link = bool(_re.search(r"https?://", text)) and nm["links"]
+        if not medien and not link and _dc_stufe(b, msg.author, "verwalten") < 1:
+            try:
+                await msg.delete()
+                await msg.author.send(_dcr_fmt(nm["hinweis"], {"member": msg.author, "g": g, "ch": ch, "msg": msg}))
+            except Exception:  # noqa: BLE001
+                pass
+            return True
+    beantwortet = False
+    # Befehle !wort aus eigenen Automatisierungen
+    pre = b.get("prefix") or "!"
+    if text.startswith(pre):
+        wort = _pc_norm(text[len(pre):].split(" ", 1)[0])
+        rl = [r for r in _dcr_passend(b, "befehl") if _pc_norm(r["wenn"].get("wort") or "").lstrip("!") == wort]
+        if rl and await _dcr_feuern(b, rl, {"g": g, "ch": ch, "member": msg.author, "msg": msg, "cl": cl, "text": text[len(pre) + len(wort):].strip()}):
+            return True
+    # Eigene Automatisierungen „Jemand schreibt …“
+    rl = [r for r in _dcr_passend(b, "nachricht") if _dcr_ch_ok(r["wenn"].get("kanaele"), ch) and _dcr_nachricht_passt(r["wenn"], text)]
+    if rl and await _dcr_feuern(b, rl, {"g": g, "ch": ch, "member": msg.author, "msg": msg, "cl": cl}):
+        beantwortet = any(d["art"] in ("antworten", "ki", "loeschen") for r in rl for d in r["dann"])
+    # Support-Kanäle
+    if not beantwortet and await _dcx_support(b, cl, msg):
+        return True
+    # FAQ
+    f = c["faq"]
+    if not beantwortet and f["an"] and _dcr_ch_ok(f["kanaele"], ch) and text:
+        nt = _pc_norm(text)
+        for i, z in enumerate(f["eintraege"]):
+            if "=" not in z:
+                continue
+            woerter, antwort = z.split("=", 1)
+            if any(w and _re.search(r"(?<!\w)" + _re.escape(w) + r"(?!\w)", nt) for w in (_pc_norm(x) for x in woerter.split(","))):
+                k = (b["id"], msg.author.id, i)
+                if time.time() - _dcr_cd.get(("faq",) + k, 0) < f["abklingzeit_min"] * 60:
+                    return True
+                _dcr_cd[("faq",) + k] = time.time()
+                await msg.reply(_dcr_fmt(antwort.strip(), {"member": msg.author, "g": g, "ch": ch, "msg": msg}), mention_author=False)
+                return True
+    # Öffnungszeiten (Kanäle oder Support-Kanäle)
+    oz = c["oeffnungszeiten"]
+    if oz["an"] and _dcr_ch_ok(oz["kanaele"] or c["support"]["kanaele"], ch) and (oz["kanaele"] or c["support"]["kanaele"]) \
+            and not _dcx_offen_jetzt(oz["zeiten"], _dca_now()):
+        k = (b["id"], msg.author.id)
+        if time.time() - _dcx_oz_hinweis.get(k, 0) > 12 * 3600:
+            _dcx_oz_hinweis[k] = time.time()
+            await msg.reply(_dcr_fmt(oz["text"], {"member": msg.author, "g": g, "ch": ch, "zeiten": oz["zeiten"]}), mention_author=False)
+    return beantwortet
+
+
+async def _dcx_sticky(b, ch, text: str) -> None:
+    k = str(ch.id)
+    _dcx_sticky_t[k] = t0 = time.time()
+    await asyncio.sleep(15)
+    if _dcx_sticky_t.get(k) != t0:
+        return
+    st = _kv_get("dcx_sticky", {}) or {}
+    alt = st.get(k)
+    try:
+        if alt:
+            try:
+                old = await ch.fetch_message(int(alt))
+                if old and ch.last_message_id == old.id:
+                    return   # liegt schon ganz unten
+                await old.delete()
+            except Exception:  # noqa: BLE001
+                pass
+        neu = await ch.send("📌 " + text[:1900])
+        st[k] = str(neu.id)
+        _kv_set("dcx_sticky", st)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Sticky: {exc!r}", flush=True)
+
+
+# ---------------- Aktivität (Inaktiv-Rolle) ----------------
+_dcx_akt_cache: dict = {}
+
+
+def _dcx_aktiv_merken(b, gid, uid) -> None:
+    k = f"{b['id']}:{gid}:{uid}"
+    if time.time() - _dcx_akt_cache.get(k, 0) < 3600:
+        return
+    _dcx_akt_cache[k] = time.time()
+    a = _kv_get("dcx_zuletzt", {}) or {}
+    a[k] = time.time()
+    _kv_set("dcx_zuletzt", a)
+
+
+async def _dcx_inaktiv(b, cl) -> None:
+    c = _dca_cfg(b)["inaktiv"]
+    if not c["an"] or not c["rolle"]:
+        return
+    a = _kv_get("dcx_zuletzt", {}) or {}
+    grenze = time.time() - c["tage"] * 86400
+    for g in cl.guilds:
+        r = _dca_rolle(g, c["rolle"])
+        if not r:
+            continue
+        n = 0
+        for m in g.members:
+            if m.bot or n >= 20:
+                continue
+            zl = a.get(f"{b['id']}:{g.id}:{m.id}") or (m.joined_at.timestamp() if m.joined_at else time.time())
+            inaktiv = zl < grenze
+            try:
+                if inaktiv and r not in m.roles:
+                    await m.add_roles(r, reason=f"Seit {c['tage']} Tagen inaktiv")
+                    n += 1
+                elif not inaktiv and r in m.roles:
+                    await m.remove_roles(r, reason="Wieder aktiv")
+                    n += 1
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Discord] Inaktiv-Rolle: {exc!r}", flush=True)
+                return
+
+
+# ---------------- Auto-Löschen ----------------
+async def _dcx_auto_loeschen(b, cl) -> None:
+    c = _dca_cfg(b)["auto_loeschen"]
+    if not c["an"]:
+        return
+    for g in cl.guilds:
+        for chid, std in _dcx_kanal_liste(c["liste"], g).items():
+            try:
+                h = max(0.1, float(_re.sub(r"[^\d.]", "", std) or 24))
+            except ValueError:
+                continue
+            ch = g.get_channel(int(chid))
+            if not ch:
+                continue
+            vor = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=h)
+            try:
+                weg = await ch.purge(limit=100, before=vor, check=lambda m: not m.pinned, reason=f"Auto-Löschen nach {h:g} Std.")
+                if weg:
+                    _dca_log(b, g, "geloescht", f"Auto-Löschen: {len(weg)} Nachrichten in #{ch.name} (älter als {h:g} Std.)", posten=False)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Discord] Auto-Löschen: {exc!r}", flush=True)
+
+
+# ---------------- Geburtstage ----------------
+def dcx_geburtstag_setzen(bid: str, gid, uid, name: str, datum: str) -> str:
+    m = _re.match(r"^\s*(\d{1,2})[.\-/](\d{1,2})", str(datum or ""))
+    if not m or not (1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12):
+        raise RuntimeError("Bitte so: TT.MM, z. B. 24.12")
+    gb = _kv_get("dcx_geburtstage", {}) or {}
+    gb[f"{bid}:{gid}:{uid}"] = {"tag": int(m.group(1)), "monat": int(m.group(2)), "name": name[:80]}
+    _kv_set("dcx_geburtstage", gb)
+    return f"{int(m.group(1)):02d}.{int(m.group(2)):02d}."
+
+
+async def _dcx_geburtstage(b, cl) -> None:
+    c = _dca_cfg(b)["geburtstage"]
+    if not c["an"]:
+        return
+    now = _dca_now()
+    if not _dcr_zeit_in(c["uhrzeit"], now):
+        return
+    heute = now.strftime("%Y-%m-%d")
+    st = _dca_state()
+    erledigt = st.get("geburtstage") or {}
+    gb = _kv_get("dcx_geburtstage", {}) or {}
+    for k, v in gb.items():
+        bid, gid, uid = k.split(":")
+        if bid != b["id"]:
+            continue
+        g = cl.get_guild(int(gid))
+        if not g:
+            continue
+        m = g.get_member(int(uid))
+        r = _dca_rolle(g, c["rolle"])
+        ist = v["tag"] == now.day and v["monat"] == now.month
+        if m and r and not ist and r in m.roles:
+            try:
+                await m.remove_roles(r, reason="Geburtstag vorbei")
+            except Exception:  # noqa: BLE001
+                pass
+        if not ist or erledigt.get(k) == heute or not m:
+            continue
+        erledigt[k] = heute
+        _dca_state_set(geburtstage=erledigt)
+        ch = _dca_ch(g, c["kanal"]) or g.system_channel
+        try:
+            if ch:
+                await ch.send(_dcr_fmt(c["text"], {"member": m, "g": g, "ch": ch}))
+            if r:
+                await m.add_roles(r, reason="Geburtstag")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Geburtstag: {exc!r}", flush=True)
+
+
+# ---------------- Zeit-Auslöser ----------------
+async def _dcx_zeit_regeln(b, cl) -> None:
+    now = _dca_now()
+    st = _dca_state()
+    zl = st.get("regel_zeit") or {}
+    for r in _dcr_passend(b, "zeit"):
+        w = r["wenn"]
+        m = _re.match(r"^(\d{1,2}):(\d{2})$", w.get("uhrzeit") or "")
+        if not m or not _dcx_tage_ok(w.get("tage") or "", now.weekday()):
+            continue
+        slot = now.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+        if now < slot or (now - slot).total_seconds() > 3600 or float(zl.get(r["id"]) or 0) >= slot.timestamp():
+            continue
+        zl[r["id"]] = now.timestamp()
+        _dca_state_set(regel_zeit=zl)
+        g = cl.guilds[0] if cl.guilds else None
+        await _dcr_feuern(b, [r], {"g": g, "cl": cl, "ch": None, "member": None})
+
+
+# ---------------- Ereignisse: bestehende Automatik + Auslöser der eigenen Regeln ----------------
+_dcx_prev_ev = dict(_DCA_EV)
+
+
+async def _dcx_ev_join(b, cl, m) -> None:
+    await _dcx_prev_ev["member_join"](b, cl, m)
+    _dcx_aktiv_merken(b, m.guild.id, m.id)
+    c = _dca_cfg(b)["willkommen_dm"]
+    if c["an"] and not m.bot:
+        try:
+            await m.send(_dcr_fmt(c["text"], {"member": m, "g": m.guild}))
+        except Exception:  # noqa: BLE001
+            pass
+    await _dcr_feuern(b, _dcr_passend(b, "beitritt"), {"g": m.guild, "member": m, "ch": m.guild.system_channel, "cl": cl})
+
+
+async def _dcx_ev_remove(b, cl, m) -> None:
+    await _dcx_prev_ev["member_remove"](b, cl, m)
+    await _dcr_feuern(b, _dcr_passend(b, "austritt"), {"g": m.guild, "member": m, "ch": m.guild.system_channel, "cl": cl})
+
+
+async def _dcx_ev_update(b, cl, before, after) -> None:
+    await _dcx_prev_ev["member_update"](b, cl, before, after)
+    g = after.guild
+    if not getattr(before, "premium_since", None) and getattr(after, "premium_since", None):
+        c = _dca_cfg(b)["boost"]
+        if c["an"]:
+            ch = _dca_ch(g, c["kanal"]) or g.system_channel
+            if ch:
+                await ch.send(_dcr_fmt(c["text"], {"member": after, "g": g, "ch": ch}))
+        await _dcr_feuern(b, _dcr_passend(b, "boost"), {"g": g, "member": after, "ch": g.system_channel, "cl": cl})
+    alt, neu = {r.id for r in before.roles}, {r.id for r in after.roles}
+    if alt == neu:
+        return
+    for r in _dcr_passend(b, "rolle"):
+        rr = _dca_rolle(g, r["wenn"].get("rolle"))
+        if not rr:
+            continue
+        hit = (rr.id in neu - alt) if r["wenn"].get("richtung") != "verliert" else (rr.id in alt - neu)
+        if hit:
+            await _dcr_feuern(b, [r], {"g": g, "member": after, "ch": g.system_channel, "cl": cl, "rolle": rr.name})
+
+
+async def _dcx_ev_voice(b, cl, member, before, after) -> None:
+    await _dcx_prev_ev["voice"](b, cl, member, before, after)
+    if member.bot or before.channel == after.channel:
+        return
+    _dcx_aktiv_merken(b, member.guild.id, member.id)
+    for r in _dcr_passend(b, "sprache"):
+        w = r["wenn"]
+        ch = after.channel if w.get("richtung") != "raus" else before.channel
+        if ch is None or (w.get("kanal") and str(ch.id) != str(w["kanal"]) and _pc_norm(ch.name) != _pc_norm(str(w["kanal"]))):
+            continue
+        await _dcr_feuern(b, [r], {"g": member.guild, "member": member, "ch": ch, "cl": cl})
+
+
+async def _dcx_ev_message(b, cl, msg):
+    await _dcx_prev_ev["message"](b, cl, msg)
+    return await _dcx_message(b, cl, msg)
+
+
+async def _dcx_ev_reaction(b, cl, p) -> None:
+    await _dcx_prev_ev["reaction"](b, cl, p)
+    await _dcx_reaktion(b, cl, p, False)
+
+
+async def _dcx_ev_reaction_weg(b, cl, p) -> None:
+    await _dcx_reaktion(b, cl, p, True)
+
+
+async def _dcx_reaktion(b, cl, p, weg: bool) -> None:
+    if not p.guild_id or p.user_id == getattr(cl.user, "id", 0):
+        return
+    rl = [r for r in _dcr_passend(b, "reaktion") if str(p.emoji) == (r["wenn"].get("emoji") or "").strip()
+          and (not r["wenn"].get("nachricht") or str(p.message_id) in str(r["wenn"]["nachricht"]))
+          and (not r["wenn"].get("kanal") or str(p.channel_id) == str(r["wenn"]["kanal"]))]
+    if weg:
+        rl = [r for r in rl if r["wenn"].get("weg")]
+    if not rl:
+        return
+    g = cl.get_guild(p.guild_id)
+    m = p.member or (g.get_member(p.user_id) if g else None) or (await g.fetch_member(p.user_id) if g else None)
+    if m is None or m.bot:
+        return
+    ch = g.get_channel(p.channel_id)
+    for r in rl:
+        if weg:   # Rückgängig: gegebene Rollen wieder nehmen, genommene wieder geben
+            r = dict(r, dann=[dict(d, art={"rolle_geben": "rolle_nehmen", "rolle_nehmen": "rolle_geben"}[d["art"]]) for d in r["dann"] if d["art"] in ("rolle_geben", "rolle_nehmen")])
+            if not r["dann"]:
+                continue
+        await _dcr_feuern(b, [r], {"g": g, "member": m, "ch": ch, "cl": cl, "emoji": str(p.emoji)})
+
+
+async def _dcx_ev_interaction(b, cl, inter) -> None:
+    discord = _dc_lib()
+    cid = str((inter.data or {}).get("custom_id") or "") if inter.type == discord.InteractionType.component else ""
+    teil = cid.split(":")
+    if cid.startswith("dca:sp:") or cid.startswith("dca:vf") or cid.startswith("dca:rk:"):
+        try:
+            if teil[1] == "sp":
+                await _dcx_sp_klick(b, inter, teil[2], teil[3], int(teil[4]) if len(teil) > 4 else 0)
+            elif teil[1] == "vf":
+                await _dcx_verifizieren(b, inter)
+            elif teil[1] == "rk":
+                r = next((x for x in _dcr_liste(b) if x["id"] == teil[2] and x["an"]), None)
+                if not r:
+                    return await inter.response.send_message("Diese Automatisierung gibt es nicht mehr.", ephemeral=True)
+                await inter.response.defer(ephemeral=True)
+                res = await dcr_ausfuehren(b, r, {"g": inter.guild, "member": inter.user, "ch": inter.channel, "cl": cl, "inter": inter})
+                if not res.get("ok") and res.get("meldung"):
+                    await inter.followup.send("Geht gerade nicht: " + res["meldung"], ephemeral=True)
+                elif not any(d["art"] == "antworten" for d in r["dann"]):
+                    await inter.followup.send("✅", ephemeral=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Knopf {cid}: {exc!r}", flush=True)
+            try:
+                if not inter.response.is_done():
+                    await inter.response.send_message(f"Ging nicht: {str(exc)[:150]}", ephemeral=True)
+            except Exception:  # noqa: BLE001
+                pass
+        return
+    await _dcx_prev_ev["interaction"](b, cl, inter)
+
+
+async def _dcx_verifizieren(b, inter) -> None:
+    c = _dca_cfg(b)["verifizierung"]
+    g, m = inter.guild, inter.user
+    r = _dca_rolle(g, c["rolle"])
+    if not c["an"] or not r:
+        return await inter.response.send_message("Die Verifizierung ist gerade nicht eingerichtet. Bitte melde dich beim Team.", ephemeral=True)
+    if r in getattr(m, "roles", []):
+        return await inter.response.send_message("Du hast schon Zugang. 🙂", ephemeral=True)
+    await m.add_roles(r, reason="Regeln akzeptiert")
+    weg = _dca_rolle(g, c["rolle_weg"])
+    if weg and weg in m.roles:
+        await m.remove_roles(weg, reason="Regeln akzeptiert")
+    await inter.response.send_message(c["antwort"] or "✅", ephemeral=True)
+    _dca_log(b, g, "rollen", f"{m.mention} hat die Regeln akzeptiert (+ {r.name}).", m.display_name, m.id)
+
+
+_DCA_EV.update({"member_join": _dcx_ev_join, "member_remove": _dcx_ev_remove, "member_update": _dcx_ev_update, "voice": _dcx_ev_voice,
+                "message": _dcx_ev_message, "reaction": _dcx_ev_reaction, "reaction_weg": _dcx_ev_reaction_weg, "interaction": _dcx_ev_interaction})
+
+
+async def _dca_ev(bid: str, art: str, cl, *args):  # noqa: F811 - gibt das Ergebnis zurück (True = Nachricht ist beantwortet)
+    b = _dc_bot(bid)
+    if not b or IS_PC:
+        return None
+    try:
+        fn = _DCA_EV.get(art)
+        if fn:
+            return await fn(b, cl, *args)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Automatik {art}: {exc!r}", flush=True)
+    return None
+
+
+# ---------------- Slash-Befehle: /geburtstag ----------------
+_dcx_prev_cmds = _dca_commands
+
+
+def _dca_commands(cl, bid: str, discord, app_commands) -> None:  # noqa: F811
+    _dcx_prev_cmds(cl, bid, discord, app_commands)
+    tree = cl.tree
+
+    @tree.command(name="geburtstag", description="Deinen Geburtstag speichern (TT.MM), der Bot gratuliert dir")
+    @app_commands.describe(datum="z. B. 24.12")
+    async def geburtstag(inter, datum: str):
+        b = _dc_bot(bid) or {}
+        if not _dca_cfg(b)["geburtstage"]["an"]:
+            return await inter.response.send_message("Geburtstage sind bei diesem Bot aus.", ephemeral=True)
+        try:
+            d = dcx_geburtstag_setzen(bid, inter.guild_id or 0, inter.user.id, inter.user.display_name, datum)
+            await inter.response.send_message(f"🎂 Gespeichert: {d}", ephemeral=True)
+        except RuntimeError as exc:
+            await inter.response.send_message(str(exc), ephemeral=True)
+
+
+# ---------------- Planer: neue Aufgaben ----------------
+async def _dcx_loop() -> None:
+    n = 0
+    while True:
+        await asyncio.sleep(30)
+        n += 1
+        for b in _dc_bots():
+            cl = (_dc_run.get(b["id"]) or {}).get("client")
+            if not cl or _dc_status(b["id"]) != "online":
+                continue
+            for name, fn, every in (("regeln-zeit", lambda: _dcx_zeit_regeln(b, cl), 1), ("support-erinnern", lambda: _dcx_erinnern(b, cl), 2),
+                                    ("geburtstage", lambda: _dcx_geburtstage(b, cl), 4), ("auto-loeschen", lambda: _dcx_auto_loeschen(b, cl), 20),
+                                    ("inaktiv", lambda: _dcx_inaktiv(b, cl), 120)):
+                if n % every:
+                    continue
+                try:
+                    await fn()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Discord] Planer {name}: {exc!r}", flush=True)
+
+
+@app.on_event("startup")
+async def _dcx_startup() -> None:
+    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
+        return
+    asyncio.create_task(_dcx_loop())
+
+
+# ---------------- Regeln anlegen/ändern (Fenster, devsven.de, Sprache) ----------------
+def dcr_finden(b: dict, ref: str) -> dict | None:
+    rl = _dca_cfg(b)["regeln"]["liste"]
+    ref = str(ref or "").strip()
+    return next((r for r in rl if r["id"] == ref), None) or _pc_best(ref, [(r["name"], r) for r in rl]) if ref else None
+
+
+def dcr_speichern(b: dict, r: dict, von: str = "Jarvis") -> dict:
+    neu = _dcr_clean(dict(r, von=r.get("von") or von, geaendert=time.time()))
+    if not neu:
+        raise RuntimeError("Die Automatisierung braucht einen Auslöser (wenn) und mindestens eine Aktion (dann).")
+    for d in neu["dann"]:
+        miss = [f["name"] for f in DCR_D[d["art"]]["felder"] if f.get("pflicht") and not d.get(f["k"])]
+        if miss:
+            raise RuntimeError(f"Bei „{DCR_D[d['art']]['name']}“ fehlt: {', '.join(miss)}.")
+    miss = [f["name"] for f in DCR_W[neu["wenn"]["art"]]["felder"] if f.get("pflicht") and not neu["wenn"].get(f["k"])]
+    if miss:
+        raise RuntimeError(f"Beim Auslöser fehlt: {', '.join(miss)}.")
+    rl = [x for x in _dca_cfg(b)["regeln"]["liste"] if x["id"] != neu["id"]]
+    if len(rl) >= 60:
+        raise RuntimeError("Höchstens 60 Automatisierungen je Bot.")
+    rl.append(neu)
+    _dcr_speichern(b, rl, "devsven" if von.startswith("devsven") else "jarvis")
+    hint = ""
+    v = _dc_view(b)
+    braucht = DCR_W[neu["wenn"]["art"]].get("braucht") or []
+    if "nachrichten" in braucht and not v.get("nachrichten_intent"):
+        hint = " Achtung: Dafür muss im Developer Portal der „Message Content Intent“ an sein (Automatik → Hinweise → Beheben)."
+    if "mitglieder" in braucht and not v.get("mitglieder_intent"):
+        hint = " Achtung: Dafür muss im Developer Portal der „Server Members Intent“ an sein (Automatik → Hinweise → Beheben)."
+    return {"ok": True, "regel": neu, "meldung": f"Automatisierung „{neu['name']}“ gespeichert: {dcr_text(neu, b)}{hint}"}
+
+
+def dcr_loeschen(b: dict, ref: str) -> dict:
+    r = dcr_finden(b, ref)
+    if not r:
+        return {"fehler": f"Die Automatisierung „{ref}“ finde ich nicht."}
+    _dcr_speichern(b, [x for x in _dca_cfg(b)["regeln"]["liste"] if x["id"] != r["id"]])
+    return {"ok": True, "meldung": f"Automatisierung „{r['name']}“ gelöscht."}
+
+
+def dcr_schalten(b: dict, ref: str, an: bool) -> dict:
+    r = dcr_finden(b, ref)
+    if not r:
+        return {"fehler": f"Die Automatisierung „{ref}“ finde ich nicht."}
+    _dcr_speichern(b, [dict(x, an=an) if x["id"] == r["id"] else x for x in _dca_cfg(b)["regeln"]["liste"]])
+    return {"ok": True, "meldung": f"Automatisierung „{r['name']}“ {'an' if an else 'aus'}."}
+
+
+async def dcr_jetzt(b: dict, ref: str, von: str = "Jarvis") -> dict:
+    r = dcr_finden(b, ref)
+    if not r:
+        return {"fehler": f"Die Automatisierung „{ref}“ finde ich nicht."}
+    cl = _dca_client(b)
+    g = cl.guilds[0] if cl.guilds else None
+    owner = None
+    if g is not None and _dc_owners():
+        owner = g.get_member(int(_dc_owners()[0]["id"]))
+    ch = None
+    for d in r["dann"]:
+        if d.get("kanal") and g is not None:
+            ch = _dca_ch(g, d["kanal"]) or ch
+    return await dcr_ausfuehren(b, r, {"g": g, "cl": cl, "member": owner, "ch": ch, "text": ""}, test=True)
+
+
+def dcr_liste_text(b: dict) -> str:
+    rl = _dca_cfg(b)["regeln"]["liste"]
+    if not rl:
+        return f"{b.get('name')}: noch keine eigenen Automatisierungen."
+    st = _kv_get("dcx_regel_stats", {}) or {}
+    return f"{b.get('name')}: " + "\n".join(f"{'🟢' if r['an'] else '⏸'} {r['name']} ({st.get(r['id'], {}).get('n', 0)}×): {dcr_text(r, b)}" for r in rl)
+
+
+async def dcx_knopf_posten(b, g, w: dict, art: str) -> dict:
+    discord = _dc_lib()
+    ch = _dca_ch(g, w.get("kanal"))
+    if not ch:
+        return {"fehler": f"Kanal „{w.get('kanal')}“ gibt es auf {g.name} nicht."}
+    v = discord.ui.View(timeout=None)
+    if art == "verifizierung":
+        if not _dca_cfg(b)["verifizierung"]["rolle"]:
+            return {"fehler": "Erst bei „Regeln akzeptieren“ die Rolle einstellen."}
+        v.add_item(discord.ui.Button(custom_id="dca:vf", label="Regeln akzeptieren", emoji="✅", style=discord.ButtonStyle.success))
+        txt = str(w.get("text") or DCA_AKT["verifizierung_knopf"]["felder"][1]["std"])
+    else:
+        r = dcr_finden(b, str(w.get("regel") or ""))
+        if not r:
+            return {"fehler": f"Die Automatisierung „{w.get('regel')}“ finde ich nicht."}
+        v.add_item(discord.ui.Button(custom_id=f"dca:rk:{r['id']}", label=str(w.get("knopf") or "Los")[:80], style=discord.ButtonStyle.primary))
+        txt = str(w.get("text") or "Tippe auf den Knopf:")
+    await ch.send(txt[:1990], view=v)
+    return {"ok": True, "meldung": f"Knopf in #{ch.name} gepostet."}
+
+
+_dcx_prev_aktion = _dca_aktion
+
+
+async def _dca_aktion(bot: str, was: str, w: dict, von: str = "Jarvis") -> dict:  # noqa: F811 - + eigene Automatisierungen, neue Knöpfe
+    if was not in ("regel_speichern", "regel_loeschen", "regel_schalten", "regel_jetzt", "verifizierung_knopf", "regel_knopf"):
+        return await _dcx_prev_aktion(bot, was, w, von)
+    b = _dca_bot_by_any(bot)
+    w = dict(w or {})
+    try:
+        if was == "regel_speichern":
+            return dcr_speichern(b, w.get("regel") if isinstance(w.get("regel"), dict) else w, von)
+        if was == "regel_loeschen":
+            return dcr_loeschen(b, str(w.get("id") or w.get("name") or ""))
+        if was == "regel_schalten":
+            return dcr_schalten(b, str(w.get("id") or w.get("name") or ""), _dca_wert({"typ": "an"}, w.get("an", True)))
+        if was == "regel_jetzt":
+            return await dcr_jetzt(b, str(w.get("id") or w.get("name") or ""), von)
+        cl = _dca_client(b)
+        g = _dca_g_for(cl, w)
+        return await dcx_knopf_posten(b, g, w, "verifizierung" if was == "verifizierung_knopf" else "regel")
+    except RuntimeError as exc:
+        return {"fehler": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Aktion {was}: {exc!r}", flush=True)
+        return {"fehler": f"Ging nicht: {str(exc)[:200]}"}
+
+
+_dcx_prev_sync_raus = _dca_sync_raus
+
+
+def _dca_sync_raus() -> dict:  # noqa: F811 - + Baukasten, Regeln als Sätze, Support-Zahlen für devsven.de
+    out = _dcx_prev_sync_raus()
+    if "auto_form" in out:
+        out["auto_baukasten"] = dcx_schema()
+    if "tickets" in out:
+        st = _kv_get("dcx_regel_stats", {}) or {}
+        out["regel_saetze"] = {b["id"]: {r["id"]: {"satz": dcr_text(r, b), "n": st.get(r["id"], {}).get("n", 0), "fehler": st.get(r["id"], {}).get("fehler", "")}
+                                         for r in _dca_cfg(b)["regeln"]["liste"]} for b in _dc_bots()}
+        out["support"] = [dict({k: v.get(k) for k in ("bid", "name", "text", "t", "beantwortet", "erinnert")}) for v in _dcx_offen().values()][-60:]
+    return out
+
+
+def dcx_schema() -> dict:
+    return {"wenn": DCR_WENN, "und": DCR_UND, "dann": DCR_DANN, "platzhalter": DCR_PLATZHALTER}
+
+
+# GET /j/discord/auto liefert zusätzlich den Baukasten, die Regeln als Sätze und die Support-Zahlen
+def _dca_get_extra(b: dict, d: dict) -> None:
+    try:
+        st = _kv_get("dcx_regel_stats", {}) or {}
+        d["baukasten"] = dcx_schema()
+        d["regeln"] = [dict(r, satz=dcr_text(r, b), n=st.get(r["id"], {}).get("n", 0), zuletzt=st.get(r["id"], {}).get("t", 0),
+                            fehler=st.get(r["id"], {}).get("fehler", "")) for r in d["auto"]["regeln"]["liste"]]
+        offen = [dict(v, key=k) for k, v in _dcx_offen().items() if v.get("bid") == b["id"]]
+        bw = [x for x in (_kv_get("dcx_bewertungen", []) or []) if x.get("bid") == b["id"]]
+        d["support"] = {"offen": sorted(offen, key=lambda x: -x.get("t", 0))[:40], "bewertungen": len(bw),
+                        "schnitt": round(sum(x["sterne"] for x in bw) / len(bw), 1) if bw else 0}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Automatik GET+: {exc!r}", flush=True)
+
+
+
+# ---------------- Werkzeuge (Sprache/Chat ohne Fenster) ----------------
+@_tool("discord_regel", "Eigene Discord-Automatisierung (wie Alexa-Routine: wenn … und … dann …). was = neu|liste|zeigen|loeschen|an|aus|ausfuehren. "
+       "Bei neu: name, wenn = {art, …}, und = [{art, …}], dann = [{art, …}], abklingzeit (Sek. je Person). "
+       "wenn.art: nachricht (modus enthaelt|beginnt|genau|regex|immer, muster, kanaele) · befehl (wort → !wort) · beitritt · austritt · reaktion (emoji, nachricht, kanal, weg) · "
+       "rolle (rolle, richtung bekommt|verliert) · sprache (richtung rein|raus, kanal) · zeit (uhrzeit HH:MM, tage z. B. Mo-Fr) · boost · ticket (richtung auf|zu) · knopf · jarvis (satz). "
+       "und.art: kanal/nicht_kanal (kanaele) · hat_rolle/nicht_rolle (rolle) · zeit (von, bis) · tage (tage) · verknuepft (ja|nein) · neues_konto (tage) · zufall (prozent). "
+       "dann.art: antworten (text) · nachricht (kanal, text, titel) · dm (text) · ki (anweisung) · reagieren (emoji) · rolle_geben (rolle, dauer) · rolle_nehmen (rolle) · "
+       "thread (name) · loeschen · timeout (dauer, grund) · ticket (art) · team (rolle, text) · musik (suche, kanal) · spitzname (name) · push (text) · protokoll (text) · warten (sekunden). "
+       "Platzhalter in Texten: " + DCR_PLATZHALTER,
+       {"was": ("text", True, ""), "name": ("text", False, ""), "wenn": ("objekt", False, ""), "und": ("liste", False, ""), "dann": ("liste", False, ""),
+        "abklingzeit": ("ganz", False, ""), "bot": ("text", False, ""), "_satz": ("text", False, "intern")}, "kritisch", group=_DCG)
+async def _t_dcr(a, ctx):
+    was = _pc_norm(a.get("was") or "")
+    b = _dca_bot_by_any(str(a.get("bot") or ""))
+    if was.startswith(("list", "zeig", "welche")) and not a.get("name"):
+        return {"meldung": dcr_liste_text(b)}
+    if was.startswith("zeig"):
+        r = dcr_finden(b, str(a.get("name") or ""))
+        return {"meldung": f"„{r['name']}“ ({'an' if r['an'] else 'aus'}): {dcr_text(r, b)}" if r else f"„{a.get('name')}“ finde ich nicht."}
+    if was.startswith(("loesch", "weg", "entfern")):
+        return dcr_loeschen(b, str(a.get("name") or ""))
+    if was in ("an", "aus", "ein", "ab"):
+        return dcr_schalten(b, str(a.get("name") or ""), was in ("an", "ein"))
+    if was.startswith(("ausfuehr", "start", "los", "jetzt")):
+        return await dcr_jetzt(b, str(a.get("name") or ""))
+    und = a.get("und") or []
+    dann = a.get("dann") or []
+    return dcr_speichern(b, {"name": a.get("name"), "wenn": a.get("wenn") or {}, "und": und if isinstance(und, list) else [und],
+                             "dann": dann if isinstance(dann, list) else [dann], "abklingzeit": a.get("abklingzeit") or 0}, "Jarvis")
+
+
+TOOLS["discord_regel"]["ask"] = _dca_ask("eine eigene Automatisierung ändern/ausführen")
+# Lesen ohne Rückfrage; eigene „Ich sage zu Jarvis …“-Sätze laufen wie bei Alexa ohne Rückfrage (Sven hat sie selbst angelegt)
+TOOLS["discord_regel"]["lesen_wenn"] = lambda a: _pc_norm(a.get("was") or "").startswith(("list", "zeig", "welche")) or bool(a.get("_satz"))
+
+
+@_tool("discord_support", "Discord-Support: offene Fragen in den Support-Kanälen und Bewertungen zeigen", {"bot": ("text", False, "")}, "lesen", group=_DCG)
+async def _t_dcx_support(a, ctx):
+    b = _dca_bot_by_any(str(a.get("bot") or ""))
+    offen = [v for v in _dcx_offen().values() if v.get("bid") == b["id"] and not v.get("beantwortet")]
+    bw = [x for x in (_kv_get("dcx_bewertungen", []) or []) if x.get("bid") == b["id"]]
+    zeilen = [f"- {v.get('name')}: {str(v.get('text') or '')[:80]} (seit {_dca_dauer_text(max(60, time.time() - v.get('t', 0)))})" for v in offen[:15]]
+    return {"meldung": (f"{len(offen)} offene Support-Fragen bei {b.get('name')}" + (":\n" + "\n".join(zeilen) if zeilen else ".")
+                        + (f"\nBewertungen: {len(bw)}, Schnitt {sum(x['sterne'] for x in bw) / len(bw):.1f} ⭐" if bw else ""))}
+
+
+TOOL_BEREICHE[:] = [x if x[0] != "discord" else (x[0], x[1], x[2], (*x[3], "automatisierung", "routine", "wenn", "faq", "support", "sticky", "geburtstag", "verifizierung"),
+                                                  x[4] + " Eigene Automatisierungen (wenn … dann …): discord_regel. Support: FAQ, Support-Kanäle mit KI/Threads, Öffnungszeiten, "
+                                                  "Sticky; Allgemein: Regeln akzeptieren, Willkommens-DM, Geburtstage, Boost, Auto-Reaktion, Nur-Medien, Auto-Löschen, Inaktiv-Rolle "
+                                                  "(alle über discord_automatik).") for x in TOOL_BEREICHE]
+TOOLS["discord_automatik"]["desc"] += (
+    " · faq: an,kanaele,eintraege (Liste „Stichwort, Stichwort = Antwort“),abklingzeit_min · support: an,kanaele,team,thread,ki,wissen,knoepfe,bewertung,erinnern_min,dringend,meldekanal · "
+    "oeffnungszeiten: an,kanaele,zeiten („Mo-Fr 09:00-18:00“),text · sticky: an,liste („#kanal = Text“) · verifizierung: an,rolle,rolle_weg · willkommen_dm: an,text · "
+    "geburtstage: an,kanal,text,rolle,uhrzeit · boost: an,kanal,text · auto_reaktion: an,liste („#kanal = 👍 👎“) · nur_medien: an,kanaele,links · "
+    "auto_loeschen: an,liste („#kanal = Stunden“) · inaktiv: an,rolle,tage")
+
+# ---------------- Per Sprache ----------------
+_DCA_NL_SW.extend((k, _re.compile(rf"\b(?:{pat})\b.*?\b{_DCA_AN}\s*[.!]?\s*$", _re.I)) for k, pat in (
+    ("faq", r"faq(?:[-\s]?antworten)?"), ("support", r"support(?:[-\s]?kan(?:ä|ae)le?)?|ki[-\s]?support"), ("oeffnungszeiten", r"(?:ö|oe)ffnungszeiten"),
+    ("sticky", r"sticky(?:[-\s]?nachrichten?)?"), ("verifizierung", r"verifizierung|regeln[-\s]?akzeptieren"), ("willkommen_dm", r"willkommens?[-\s]?dm"),
+    ("geburtstage", r"geburtstage?"), ("boost", r"boost[-\s]?danke|boosts?"), ("auto_reaktion", r"auto[-\s]?reaktion\w*"), ("nur_medien", r"nur[-\s]?medien(?:[-\s]?kan(?:ä|ae)le?)?"),
+    ("auto_loeschen", r"auto[-\s]?l(?:ö|oe)schen"), ("inaktiv", r"inaktiv[-\s]?rolle"), ("regeln", r"eigene\s+automatisierungen")))
+# willkommen_dm vor willkommen prüfen (sonst schaltet „Willkommens-DM an“ die Willkommens-Nachricht)
+_DCA_NL_SW.sort(key=lambda kv: 0 if kv[0] == "willkommen_dm" else 1)
+_DCR_NL_NEU = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:discord[:\s,]*)?wenn\s+(?:jemand|einer|wer)\s+(?:im\s+discord\s+|auf\s+dem\s+server\s+)?[„\"']?(?P<x>.+?)[“\"']?\s+"
+                          r"schreibt\s*,?\s*(?:dann\s+)?(?:soll\s+der\s+bot\s+)?antworte\w*\s+(?:mit\s+)?[„\"']?(?P<y>.+?)[“\"']?\s*[.!]?\s*$", _re.I)
+_DCR_NL_LISTE = _re.compile(r"\b(?:zeig\w*|welche|liste)\b.*\b(?:discord[-\s]?)?automatisierungen\b|\b(?:meine|eigene)\s+discord[-\s]?automatisierungen\b", _re.I)
+_DCR_NL_RUN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:f(?:ü|ue)hr\w*|starte?)\s+(?:die\s+)?(?:discord[-\s]?)?automatisierung\s+[„\"']?(?P<n>.+?)[“\"']?\s+(?:aus|jetzt\s+aus|jetzt)?\s*[.!]?\s*$", _re.I)
+_DCR_NL_SW = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:discord[-\s]?)?automatisierung\s+[„\"']?(?P<n>.+?)[“\"']?\s+(?P<an>an|ein|aus|ab)(?:schalten|stellen)?\s*[.!]?\s*$", _re.I)
+_DCR_NL_SUPPORT = _re.compile(r"\b(?:offene|unbeantwortete)\s+support[-\s]?fragen\b|\bwas\s+ist\s+im\s+support\s+offen\b", _re.I)
+
+
+def _dcr_nl(text: str) -> dict | None:
+    t = (text or "").strip()
+    if not t:
+        return None
+    nt = _pc_norm(_re.sub(r"^\s*jarvis[\s,]*", "", t, flags=_re.I)).strip(" .!?")
+    for b in _dc_bots():   # eigene Sätze („Ich sage zu Jarvis …“)
+        for r in _dcr_liste(b):
+            if r["an"] and r["wenn"]["art"] == "jarvis" and nt and nt == _pc_norm(r["wenn"].get("satz") or "").strip(" .!?"):
+                return {"tool": ("discord_regel", {"was": "ausfuehren", "name": r["id"], "bot": b["id"], "_satz": "1"})}
+    m = _DCR_NL_NEU.search(t)
+    if m and _re.search(r"\b(?:discord|bot|server)\b", t, _re.I):
+        x = m.group("x").strip()
+        return {"tool": ("discord_regel", {"was": "neu", "name": f"Antwort auf „{x[:40]}“",
+                                           "wenn": {"art": "nachricht", "modus": "enthaelt", "muster": x}, "dann": [{"art": "antworten", "text": m.group("y").strip()}],
+                                           "abklingzeit": 60})}
+    if _DCR_NL_LISTE.search(t):
+        return {"tool": ("discord_regel", {"was": "liste"})}
+    if _DCR_NL_SUPPORT.search(t):
+        return {"tool": ("discord_support", {})}
+    m = _DCR_NL_RUN.search(t)
+    if m:
+        return {"tool": ("discord_regel", {"was": "ausfuehren", "name": m.group("n").strip()})}
+    m = _DCR_NL_SW.search(t)
+    if m:
+        return {"tool": ("discord_regel", {"was": "an" if m.group("an").lower() in ("an", "ein") else "aus", "name": m.group("n").strip()})}
+    return None
+
+
+_dcr_prev_nl = dc_nl
+
+
+def dc_nl(text: str) -> dict | None:  # noqa: F811 - eigene Automatisierungen zuerst
+    return _dcr_nl(text) or _dcr_prev_nl(text)
+
 
 # ==============================================================
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
