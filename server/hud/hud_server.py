@@ -75284,6 +75284,9 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
 
 
 def _dc_commands(cl, bid: str, discord, app_commands) -> None:
+    # discord.py liest die Befehls-Annotationen (wegen "from __future__ import annotations" nur Text) aus den
+    # Modul-Globals – ohne das: "name 'app_commands' is not defined" beim Bot-Start.
+    globals().update(discord=discord, app_commands=app_commands)
     tree = cl.tree
 
     def bot_():

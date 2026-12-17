@@ -477,6 +477,23 @@ async def main():
     check(any(x[0] == "discord" for x in h.TOOL_BEREICHE) and "discord" in h._CLIENT_KEYS, "Werkzeug-Bereich + Fenster-Schlüssel")
     check(all(n in h.TOOLS for n in ("discord_abspielen", "discord_steuern", "discord_rolle", "discord_einstellen", "discord_nachricht", "discord_zeigen")), "Werkzeuge registriert")
 
+    # ---------- Bot-Start mit echtem discord.py: Slash-Befehle registrieren ----------
+    # 17.12.: Start brach mit "name 'app_commands' is not defined" ab (Annotationen als Text, discord.py liest Modul-Globals).
+    try:
+        import discord  # noqa: PLC0415
+    except ImportError:
+        discord = None
+        check(not os.environ.get("CI"), "discord.py fehlt (in CI nötig)")
+    if discord is not None:
+        try:
+            cl = h._dc_make_client({"id": "start", "name": "Start-Test"}, discord, False)
+            await cl.setup_hook()
+            namen = {x.name for x in cl.tree.get_commands()}
+            check({"play", "wiederholen", "lautstaerke", "rolle", "aufraeumen", "frage"} <= namen, f"Bot-Start: Slash-Befehle registriert {sorted(namen)}")
+            await cl.close()
+        except Exception as e:  # noqa: BLE001
+            check(False, f"Bot-Start: {type(e).__name__}: {e}")
+
     await c.aclose()
     print("\nFEHLER:" if fehler else "\nAlles OK")
     for x in fehler:
