@@ -53188,6 +53188,11 @@ def _sim_load_all() -> None:
         if s.get("id") and s["id"] not in _sims:
             s.pop("warte", None)
             _sims[s["id"]] = s
+            try:
+                if s.get("welt_def") and _sim_welt_putzen(s["welt_def"]):
+                    _sim_save(s)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Simulation] Aufräumen {s.get('id')}: {exc!r}", flush=True)
 
 
 def sim_list() -> list[dict]:
@@ -54172,6 +54177,8 @@ def _sim_values_tick(s: dict, dm: float) -> None:
     st["min"][k] = round(st["min"].get(k, 0) + dm, 2)
     if s.get("spielwerte"):
         _sim_spiel_tick(s, dm)
+    elif s.get("gefahr"):
+        _sim_gefahr_tick(s, dm, f.get("aktion") or "warten")
 
 
 SIM_GEFAHREN = [   # (Art, Text, Schaden je Stunde, was hilft)
@@ -54212,20 +54219,7 @@ def _sim_spiel_tick(s: dict, dm: float) -> None:
     w["verteidigung"] = max(0.0, min(100.0, w.get("verteidigung", 0) + ve * h))
     g = s.get("gefahr")
     if g:
-        hilft = akt in g.get("hilft", [])
-        weit = g.get("art") == "feuer" and g.get("pos") and ((f["pos"][0] - g["pos"][0]) ** 2 + (f["pos"][1] - g["pos"][1]) ** 2) ** .5 > 6
-        if not weit:
-            le -= _sim_schaden(s, g["schaden"]) * (0.25 if hilft else 1.0)
-        te = s["t"] + dm
-        if hilft and te - max(g["t"], float(f.get("seit") or 0) + float(f.get("geh") or 0)) >= 10 or te >= g["bis"]:
-            s["gefahr"] = None
-            if g.get("art") == "feuer" and g.get("ding") and not hilft:
-                th = _sim_thing(s, g["ding"])
-                if th and not th.get("verbrannt") and not any(th.get(k) for k in ("plattform", "treppe", "leiter", "virtuell")):
-                    _sim_patch(s, th["id"], {"farbe": "#4e342e", "verbrannt": True, "n": "Verkohlt: " + th["n"][:20]}, te)
-                    _sim_log(s, {"typ": "ereignis", "art": "verbrannt", "objekt": th["id"], "text": f"{th['n'][10:]} ist verkohlt, weil das Feuer nicht gelöscht wurde."})
-            _sim_log(s, {"typ": "ereignis", "art": "gefahr_vorbei", "text": (f"Gefahr überstanden ({SIM_AKT[akt][4]})." if hilft else "Die Gefahr ist vorbei.")
-                         + f" Leben {w.get('leben', 0) + le * h:.0f}.", "werte": {k: round(v) for k, v in w.items()}})
+        le += _sim_gefahr_tick(s, dm, akt)
     elif s.get("gefahren") and dm > 0:
         p = 1 - (1 - 0.08) ** h        # im Schnitt etwa alle 12 Sim-Stunden eine Gefahr
         if _random.random() < p:
@@ -54239,12 +54233,75 @@ def _sim_spiel_tick(s: dict, dm: float) -> None:
                            "pos": gpos, "ding": ding["id"] if art == "feuer" and ding else ""}
             s["statistik"]["gefahren"] = int(s["statistik"].get("gefahren") or 0) + 1
             _sim_log(s, {"typ": "ereignis", "art": "gefahr", "text": s["gefahr"]["text"] + ".", "gefahr": s["gefahr"]["art"], "pos": gpos})
+            if art == "feuer" and ding:
+                _sim_patch(s, ding["id"], {"brennt": True})
             if f.get("kat") != "kampf":
                 f["bis"] = s["t"]      # die KI merkt es sofort und entscheidet neu
     w["leben"] = max(0.0, min(100.0, w.get("leben", 100) + le * h))
     if w["leben"] <= 0 and not s.get("tot"):
         why = "verhungert" if w["hunger"] >= 90 else (s.get("gefahr") or {}).get("text", "von einer Gefahr erwischt")
         _sim_tot(s, why)
+
+
+def _sim_gefahr_tick(s: dict, dm: float, akt: str) -> float:
+    """Eine laufende Gefahr (zufällig oder von „oben“ geschickt): kostet Leben (nur mit Spielwerten), endet durch die richtige Reaktion oder nach Ablauf.
+    Feuer geht nur durch Löschen aus (Fliehen schützt nur); nicht gelöscht verkohlt das Ding und das Feuer kann auf Nachbarn überspringen. Gibt Leben je Stunde zurück."""
+    f, w, g = s["figur"], s["werte"], s["gefahr"]
+    feuer = g.get("art") == "feuer"
+    th = _sim_thing(s, g.get("ding") or "") if feuer and g.get("ding") else None
+    hilft = akt in g.get("hilft", [])
+    endet = akt == "loeschen" if feuer else hilft
+    weit = feuer and g.get("pos") and ((f["pos"][0] - g["pos"][0]) ** 2 + (f["pos"][1] - g["pos"][1]) ** 2) ** .5 > 6
+    le = 0.0
+    if not weit and s.get("spielwerte"):
+        le -= _sim_schaden(s, g["schaden"]) * (0.25 if hilft else 1.0)
+    te = s["t"] + dm
+    weg = feuer and g.get("ding") and th is None          # das brennende Ding ist nicht mehr da (weggenommen)
+    if endet and te - max(g["t"], float(f.get("seit") or 0) + float(f.get("geh") or 0)) >= 10 or te >= g["bis"] or weg:
+        s["gefahr"] = None
+        if th:
+            if endet:
+                _sim_patch(s, th["id"], {"brennt": False}, te)
+                s["statistik"]["geloescht"] = int(s["statistik"].get("geloescht") or 0) + 1
+            elif not th.get("verbrannt") and not any(th.get(k) for k in ("plattform", "treppe", "leiter", "virtuell")):
+                _sim_patch(s, th["id"], {"brennt": False, "farbe": "#4e342e", "verbrannt": True, "n": "Verkohlt: " + th["n"][:20]}, te)
+                _sim_log(s, {"typ": "ereignis", "art": "verbrannt", "objekt": th["id"], "text": f"{th['n'][10:]} ist verkohlt, weil das Feuer nicht gelöscht wurde."})
+                s["gedaechtnis"] = (s.get("gedaechtnis") or [])[-29:] + [{"t": te, "txt": f"{th['n'][10:]} ist abgebrannt.", "dauer": 0, "aufg": None}]
+                _sim_feuer_springt(s, th, int(g.get("kette") or 0), te)
+            else:
+                _sim_patch(s, th["id"], {"brennt": False}, te)
+        txt = ("Feuer gelöscht." if feuer else f"Gefahr überstanden ({SIM_AKT[akt][4]}).") if endet else "Das Feuer ist aus." if feuer else "Die Gefahr ist vorbei."
+        if s.get("spielwerte"):
+            txt += f" Leben {w.get('leben', 0) + le * dm / 60:.0f}."
+        if s.get("gefahr") is None:
+            _sim_log(s, {"typ": "ereignis", "art": "gefahr_vorbei", "text": txt, "werte": {k: round(v) for k, v in w.items()}})
+    return le
+
+
+def _sim_feuer_springt(s: dict, th: dict, kette: int, te: float) -> None:
+    """Nicht gelöscht: das Feuer springt manchmal auf ein Ding in der Nähe über (höchstens 3× hintereinander)."""
+    if kette >= 3 or _random.random() > .55:
+        return
+    W = _sim_world(s)
+    cx, cy = th["x"] + th["b"] / 2, th["y"] + th["t"] / 2
+    nah = [d for d in W["dinge"] if d["id"] != th["id"] and not d.get("verbrannt") and not d.get("muell") and not d.get("brennt")
+           and not any(d.get(k) for k in SIM_NICHT_ABBAUEN) and not _re.search(r"teich|see|pool|brunnen|wasser", d["n"].lower())
+           and _sim_dist([cx, cy, 0], [d["x"] + d["b"] / 2, d["y"] + d["t"] / 2, 0]) <= 4]
+    if nah:
+        d = min(nah, key=lambda d: _sim_dist([cx, cy, 0], [d["x"] + d["b"] / 2, d["y"] + d["t"] / 2, 0]))
+        _sim_feuer_start(s, d, f"Das Feuer springt auf {d['n']} über", kette=kette + 1)
+
+
+def _sim_feuer_start(s: dict, th: dict, text: str = "", dauer: float = 60.0, kette: int = 0) -> None:
+    """Ein Ding fängt Feuer (Zufall, Blitz oder von oben angezündet). Die KI merkt es sofort."""
+    gpos = _sim_spot(s, th)
+    s["gefahr"] = {"art": "feuer", "text": text or f"Bei {th['n']} ist ein Feuer ausgebrochen", "t": s["t"], "bis": s["t"] + dauer, "schaden": 24,
+                   "hilft": ["loeschen", "fliehen"], "pos": gpos, "ding": th["id"], "kette": kette}
+    _sim_patch(s, th["id"], {"brennt": True})
+    s["statistik"]["gefahren"] = int(s["statistik"].get("gefahren") or 0) + 1
+    _sim_log(s, {"typ": "ereignis", "art": "gefahr", "text": s["gefahr"]["text"] + ".", "gefahr": "feuer", "pos": gpos, "objekt": th["id"]})
+    if s["figur"].get("aktion") != "loeschen":
+        s["figur"]["bis"] = s["t"]
 
 
 def _sim_tot(s: dict, why: str) -> None:
@@ -54297,9 +54354,11 @@ def _sim_prompt(s: dict) -> list:
         spiel = (f"\nDeine Spielwerte: Hunger {w.get('hunger', 0):.0f} (100 = verhungert), Leben {w.get('leben', 0):.0f}/100, Verteidigung {w.get('verteidigung', 0):.0f}. "
                  "Bei Leben 0 ist für dich alles vorbei. Essen senkt den Hunger, Ruhe heilt, Sport stärkt die Verteidigung.")
         extra += " Zum Schutz: verteidigen, fliehen, loeschen (bei Feuer)."
-        g = s.get("gefahr")
-        if g:
-            spiel += f"\nACHTUNG: {g['text']}! Was hilft: {', '.join(g['hilft'])}."
+    g = s.get("gefahr")
+    if g:
+        spiel += f"\nACHTUNG: {g['text']}! Was hilft: {', '.join(g['hilft'])}" + (f" (objekt {g['ding']})." if g.get("ding") else ".")
+        if not s.get("spielwerte"):
+            extra += " Bei Feuer: loeschen (objekt = was brennt) oder fliehen."
     if andere:
         zeilen = []
         for o in andere:
@@ -54323,7 +54382,7 @@ def _sim_prompt(s: dict) -> list:
             "umstellen (objekt, wohin in \"frei\", z. B. \"neben fenster\"), anmalen (objekt, Farbe in \"frei\"), aufraeumen. "
             "Entsteht bei einer Aktion etwas Neues (z. B. ein Bild, ein Gedicht, eine Suppe), nenne es in \"neues_ding\". "
             "Antworte nur mit JSON: {\"aktion\": \"...\", \"objekt\": \"id oder leer\", \"minuten\": 5-180, \"gedanke\": \"was du denkst (1 Satz, ich-Form)\", "
-            "\"frei\": \"bei eigene, reden, bauen, pflanzen, umstellen, anmalen\", \"neues_ding\": \"Name oder leer\", \"fuer_aufgabe\": Nummer oder null, "
+            "\"frei\": \"bei eigene, reden, bauen, pflanzen, umstellen, anmalen\", \"neues_ding\": null oder \"Name des neuen Dings\", \"fuer_aufgabe\": Nummer oder null, "
             "\"aufgabe_erledigt\": Nummer oder null}.")
     pos = f["pos"]
     hoehe = f" auf Höhe {float(pos[2]):.0f}" if len(pos) > 2 and float(pos[2] or 0) > 0 else ""
@@ -54391,7 +54450,7 @@ def _sim_pflicht(s: dict, d: dict) -> dict:
         return d
     w = s.get("werte") or {}
     akt = _sim_akt_norm(d.get("aktion"))
-    if akt in SIM_KAMPF or (s.get("spielwerte") and (s.get("gefahr") or s.get("angriff_von"))):
+    if akt in SIM_KAMPF or s.get("gefahr") or (s.get("spielwerte") and s.get("angriff_von")):
         return d
     if akt in SIM_BEDUERFNIS and (float(w.get("energie", 100)) < 20 or float(w.get("hunger", 0)) > 70 or float(w.get("leben", 100)) < 30):
         return d
@@ -54427,12 +54486,12 @@ def _sim_rules(s: dict) -> dict:
     f, w = s["figur"], s["werte"]
     offen = _sim_open_tasks(s)
     W = _sim_world(s)
+    g = s.get("gefahr")
+    if g:            # Gefahr (auch ohne Spielwerte, z. B. von oben angezündet): zuerst reagieren
+        if g["art"] == "feuer":
+            return {"aktion": "loeschen", "objekt": g.get("ding") or "", "minuten": 15, "gedanke": "Feuer! Ich muss es löschen."}
+        return {"aktion": "verteidigen" if w.get("verteidigung", 0) >= 30 else "fliehen", "objekt": "", "minuten": 15, "gedanke": "Gefahr! Ich muss mich schützen."}
     if s.get("spielwerte"):
-        g = s.get("gefahr")
-        if g:
-            if g["art"] == "feuer":
-                return {"aktion": "loeschen", "objekt": g.get("ding") or "", "minuten": 15, "gedanke": "Feuer! Ich muss es löschen."}
-            return {"aktion": "verteidigen" if w.get("verteidigung", 0) >= 30 else "fliehen", "objekt": "", "minuten": 15, "gedanke": "Gefahr! Ich muss mich schützen."}
         ang = s.get("angriff_von")
         if ang and s["t"] - ang.get("t", -99) < 30:
             gegner = next((o for o in sim_members(s, True) if o["id"] == ang.get("id")), None)
@@ -55046,6 +55105,7 @@ def _sim_welt_ziel(s: dict, akt: str, th, obj: str, frei: str, fa, mins: float, 
     if akt == "bauen":
         was = (frei or str(d_in.get("neues_ding") or "")).strip()
         was = _sim_was(was, "bauen") or was if len(was.split()) > 3 else was
+        was = _sim_name_ok(was)        # „Weiterbauen“, „Ich beschließe …“, „leer“ sind keine Bauwerke: dann an der offenen Baustelle weiter
         offen = [d for d in W["dinge"] if d.get("bau_offen")]
         ziel = th if th is not None and th.get("bau_offen") else None
         if not ziel and was:
@@ -55347,10 +55407,10 @@ def _sim_welt_ende(s: dict) -> None:
                 s["werte"]["hunger"] = max(0.0, s["werte"].get("hunger", 0) - 20)
             merke(f"Ich habe {k} aus der eigenen Ernte gegessen")
     # Werke: Gebasteltes, Bilder, Texte (oder was die KI selbst als neues Ding nennt)
-    neu_name = str(wa.get("neu") or "").strip()[:30]
+    neu_name = _sim_name_ok(wa.get("neu"))
     if not neu_name and akt in SIM_WERK and gearbeitet >= 20 and _random.random() < SIM_WERK[akt][1]:
-        neu_name = (wa.get("frei") or "").strip()[:30] if akt == "basteln" and wa.get("frei") and len(str(wa.get("frei")).split()) <= 3 else \
-            _random.choice(SIM_WERK[akt][0])
+        neu_name = _sim_name_ok(wa.get("frei")) if akt == "basteln" and wa.get("frei") and len(str(wa.get("frei")).split()) <= 3 else ""
+        neu_name = neu_name or _random.choice(SIM_WERK[akt][0])
     if neu_name and akt not in ("bauen", "pflanzen") and gearbeitet >= 5 and len(_sim_eigene(W)) < SIM_WELT_MAX:
         p = _sim_platz(W, 1, 1, f["pos"])
         if p:
@@ -55375,6 +55435,369 @@ def _sim_welt_ende(s: dict) -> None:
                          "farbe": m[1], "akt": ["aufraeumen"], "muell": True})
     if gm:
         s["gedaechtnis"] = (s.get("gedaechtnis") or [])[-29:] + [{"t": t, "txt": "; ".join(gm) + ".", "dauer": 0, "aufg": aufg}]
+
+
+# ---------- Namen: was ein Sprachmodell als „neues Ding“ meldet, ist nicht immer ein Ding ----------
+SIM_NAME_LEER = {"leer", "leere", "nichts", "nix", "kein", "keins", "keine", "keiner", "null", "none", "nil", "n/a", "na", "-", "–", "—", "...", "…", "?",
+                 "name", "name oder leer", "id oder leer", "objekt oder leer", "ding", "dinge", "etwas", "sache", "stück", "stueck", "teil", "teile", "objekt",
+                 "neues ding", "neues", "neu", "unbekannt", "false", "true", "ja", "nein", "ok", "fertig", "weiter", "egal", "irgendwas", "aufgabe", "befehl"}
+_SIM_NAME_VERB = _re.compile(r"(?:weiter|an|auf|ab|um|aus|fertig|zu ende|selbst|nach|mit)?\s?(?:bauen|baue|machen|arbeiten|malen|basteln|schreiben|zeichnen|pflanzen|"
+                             r"gießen|giessen|denken|warten|gehen|ruhen|spielen|lesen|essen|trinken|schlafen|räumen|raeumen|sammeln|ernten|reden|schauen|stellen|"
+                             r"bauen\w*|weiterzubauen|weiterbauen|probieren|überlegen|ueberlegen|planen|entscheiden|beschließen|beschliessen)", _re.I)
+
+
+def _sim_name_ok(n) -> str:
+    """Brauchbarer Name für ein neues Ding oder "" („leer“, „Ich beschließe …“, „Weiterbauen“, „Stück“ sind keine Dinge)."""
+    t = _re.sub(r"\s+", " ", str(n or "")).strip().strip("\"'„“”‚‘`*_.,;:!?()[]{}<>/\\").strip()
+    low = t.lower()
+    if len(t) < 2 or low in SIM_NAME_LEER or len(low.split()) > 4:
+        return ""
+    if _re.match(r"^(?:ich|du|er|sie|es|wir|ihr|man|mein\w*|dein\w*|jetzt|dann|danach|weiter\w*|noch|bitte|nichts|kein\w*|vielleicht|heute|gerade|zuerst|erst|nun)\b", low):
+        return ""
+    if _re.search(r"\b(?:ich|mich|mir|werde|möchte|moechte|will)\b", low) or _SIM_NAME_VERB.fullmatch(low):
+        return ""
+    if low in SIM_AKT or any(low == v[4].lower() for v in SIM_AKT.values()):
+        return ""
+    return (t[:1].upper() + t[1:])[:30]
+
+
+def _sim_welt_putzen(W: dict) -> int:
+    """Alte Läufe: Dinge mit Unsinn-Namen („Leer“, „Ich beschließe“, „Weiterbauen“) verschwinden ganz (auch aus dem Zeitraffer)."""
+    weg = [d for d in W.get("dinge") or [] if str(d.get("id") or "").startswith(("werk_", "bau_")) and d.get("neu_t") is not None and not _sim_name_ok(d.get("n"))]
+    for d in weg:
+        W["dinge"].remove(d)
+        d["weg_t"] = d["neu_t"]
+        d["unsinn"] = True
+        W.setdefault("entfernt", []).append(d)
+    if weg:
+        W["_v"] = int(W.get("_v") or 0) + 1
+    return len(weg)
+
+
+# ---------- Gott-Modus: Sven greift von oben in die Welt ein (wegnehmen, anzünden, Blitz, Regen, schenken …) ----------
+SIM_GOTT = {   # was: (Text im Menü, braucht ein Ding, Symbol)
+    "wegnehmen": ("Wegnehmen", True, "✋"), "anzuenden": ("Anzünden", True, "🔥"), "blitz": ("Blitz", False, "⚡"), "loeschen": ("Feuer löschen", False, "💧"),
+    "reparieren": ("Heil machen", True, "✨"), "anmalen": ("Anmalen", True, "🎨"), "einpacken": ("In den Rucksack", True, "🎒"),
+    "hinstellen": ("Ding hinstellen", False, "➕"), "regen": ("Regen", False, "🌧"), "unwetter": ("Unwetter", False, "⛈"), "tier": ("Wildes Tier", False, "🐺"),
+    "erdbeben": ("Erdbeben", False, "🌋"), "wachsen": ("Pflanzen reif", False, "🌱"), "geben": ("Schenken", False, "🎁"), "sprechen": ("Stimme von oben", False, "🗣"),
+    "heilen": ("Heilen", False, "❤"), "verletzen": ("Verletzen", False, "💥"), "satt": ("Satt machen", False, "🍞"), "versetzen": ("Versetzen", False, "🌀"),
+}
+SIM_GOTT_WORT = [   # Sprache -> was (Reihenfolge zählt)
+    (r"(?:lösch|loesch)\w*\b.*\b(?:feuer|brand|flammen)|(?:feuer|brand|flammen)\b.*\b(?:lösch|loesch)|feuer aus\b", "loeschen"),
+    (r"zünd|zuend|in brand|brand stecken|in flammen|abfackel|verbrenn|feuer", "anzuenden"), (r"blitz", "blitz"),
+    (r"nimm .*(weg|aus dem rucksack|aus seinem rucksack)|wegnehm|weg ?nehmen|verschwinden|klau|stiehl|entfern", "wegnehmen"),
+    (r"\bregen\b|regnen", "regen"), (r"unwetter|sturm|gewitter", "unwetter"), (r"\b(?:wolf|wildes tier|bär|baer|monster)\b|\btier\b.{0,20}\b(?:schick|los|kommen)", "tier"),
+    (r"erdbeben|\bbeben\b", "erdbeben"),
+    (r"repar|heil mach|wieder ganz|wiederherstell", "reparieren"), (r"\bheil|gesund", "heilen"), (r"verletz|\btu .* weh|\bschlag\w* (?:ihn|sie|es)\b", "verletzen"),
+    (r"satt|füttere|fuettere", "satt"), (r"wachs|reif", "wachsen"), (r"stell .* hin|hinstellen|erschaff|lass .* erscheinen|zaubere?", "hinstellen"),
+    (r"pack .* ein|in (?:den|seinen) rucksack", "einpacken"), (r"gib|schenk", "geben"), (r"versetz|teleport|beam", "versetzen"),
+    (r"sag .* von oben|stimme|flüster|fluester", "sprechen"), (r"mal .* an|färb|faerb", "anmalen"),
+]
+
+
+def _sim_ding_finden(W: dict, name: str) -> dict | None:
+    """Ding nach id oder Name (auch ungefähr: „das Baumhaus“, „baumhaus“, „Steinhaus“)."""
+    t = _re.sub(r"^(?:den|die|das|dem|der|ein|eine|einen|sein\w*|ihr\w*)\s+", "", str(name or "").strip().lower())
+    if not t:
+        return None
+    D = [d for d in W["dinge"] if not d.get("virtuell")]
+    return (next((d for d in D if d["id"].lower() == t or d["n"].lower() == t), None)
+            or next((d for d in D if t in d["n"].lower() or d["n"].lower().replace("verkohlt: ", "") in t), None)
+            or next((d for d in D if any(w in d["n"].lower() for w in t.split() if len(w) > 3)), None))
+
+
+def _sim_gott_merken(s: dict, txt: str, ev: dict) -> None:
+    """Jede KI in dieser Welt erlebt es (Gedächtnis), das Protokoll hält es fest, die betroffene KI entscheidet sofort neu."""
+    for o in [s] + sim_members(s, True):
+        o["gedaechtnis"] = (o.get("gedaechtnis") or [])[-29:] + [{"t": o["t"], "txt": txt, "dauer": 0, "aufg": None}]
+        o.setdefault("statistik", {})["gott"] = int(o["statistik"].get("gott") or 0) + 1
+        if o is s:
+            _sim_log(o, {"typ": "ereignis", "art": "gott", **ev})
+        if o.get("figur", {}).get("kat") != "kampf" or o is s:
+            o["figur"]["bis"] = o["t"]
+        _sim_save(o)
+
+
+def sim_gott(s: dict, was: str, ding: str = "", name: str = "", n=None, text: str = "", pos=None) -> str:
+    """Ein Eingriff von oben. Gibt die Meldung zurück; RuntimeError, wenn es so nicht geht."""
+    if s.get("status") == "fertig":
+        raise RuntimeError(f"{s['name']} ist schon beendet.")
+    was = str(was or "").strip().lower()
+    if was not in SIM_GOTT:
+        raise RuntimeError("Was soll passieren? " + ", ".join(v[0] for v in SIM_GOTT.values()) + ".")
+    W, f, t = _sim_world(s), s["figur"], float(s["t"])
+    th = _sim_ding_finden(W, ding) if ding else None
+    if SIM_GOTT[was][1] and not th:
+        raise RuntimeError(f"Welches Ding? „{ding}“ finde ich in dieser Welt nicht." if ding else "Tippe zuerst ein Ding in der Welt an (oder nenne es).")
+    try:
+        n = max(1, min(99, int(float(n)))) if n not in (None, "") else 1
+    except (TypeError, ValueError):
+        n = 1
+    fest = th is not None and any(th.get(k) for k in ("plattform", "treppe", "leiter"))
+    if was == "wegnehmen":
+        if fest:
+            raise RuntimeError(f"{th['n']} gehört zum Aufbau der Welt (darauf steht etwas), das bleibt.")
+        weg = _sim_remove(s, th["id"])
+        for d in [d for d in W["dinge"] if d.get("beet_von") == th["id"]]:
+            _sim_remove(s, d["id"])
+        if (s.get("gefahr") or {}).get("ding") == th["id"]:
+            s["gefahr"]["bis"] = t
+        _sim_gott_merken(s, f"Plötzlich ist {weg['n']} verschwunden, einfach weg. Eine unsichtbare Hand hat es weggenommen.",
+                         {"text": f"Von oben weggenommen: {weg['n']}.", "objekt": weg["id"], "gott": was})
+        return f"{weg['n']} ist weg."
+    if was in ("anzuenden", "blitz"):
+        if was == "blitz" and not th:
+            kand = [d for d in W["dinge"] if not d.get("verbrannt") and not d.get("muell") and not any(d.get(k) for k in SIM_NICHT_ABBAUEN)]
+            if not kand:
+                raise RuntimeError("Hier gibt es nichts, wo ein Blitz einschlagen könnte.")
+            th = max(kand, key=lambda d: (d.get("z") or 0) + (d.get("hoehe") or 0) + _random.random())    # Blitze treffen das Höchste
+        if fest or th.get("virtuell"):
+            raise RuntimeError(f"{th['n']} kann nicht brennen.")
+        if _re.search(r"teich|see|pool|wasser|brunnen", th["n"].lower()):
+            raise RuntimeError(f"{th['n']} ist Wasser, das brennt nicht.")
+        if th.get("brennt") or (s.get("gefahr") or {}).get("ding") == th["id"]:
+            raise RuntimeError(f"{th['n']} brennt schon.")
+        txt = f"Ein Blitz schlägt in {th['n']} ein, es brennt" if was == "blitz" else f"{th['n']} hat plötzlich Feuer gefangen"
+        for o in [s] + sim_members(s, True):
+            _sim_feuer_start(o, _sim_thing(o, th["id"]) or th, txt, dauer=60)
+        _sim_gott_merken(s, txt + ". Das kam von oben.", {"text": txt + " (von oben).", "objekt": th["id"], "gott": was, "blitz": was == "blitz",
+                                                           "pos": [th["x"] + th["b"] / 2, th["y"] + th["t"] / 2, (th.get("z") or 0) + (th.get("hoehe") or 1)]})
+        return txt + "."
+    if was == "loeschen":
+        g = s.get("gefahr") or {}
+        brennt = [d for d in W["dinge"] if d.get("brennt")]
+        if not brennt and g.get("art") != "feuer":
+            raise RuntimeError("Gerade brennt nichts.")
+        for o in [s] + sim_members(s, True):
+            if (o.get("gefahr") or {}).get("art") == "feuer":
+                o["gefahr"] = None
+                _sim_log(o, {"typ": "ereignis", "art": "gefahr_vorbei", "text": "Das Feuer ist plötzlich aus (von oben gelöscht)."})
+        for d in brennt:
+            _sim_patch(s, d["id"], {"brennt": False})
+        _sim_gott_merken(s, "Das Feuer ist von selbst ausgegangen, als hätte jemand Wasser von oben gegossen.", {"text": "Feuer von oben gelöscht.", "gott": was})
+        return "Feuer ist aus."
+    if was == "reparieren":
+        o = th.get("orig") or {}
+        p = {}
+        if th.get("verbrannt"):
+            p = {"verbrannt": False, "brennt": False, "n": th["n"].replace("Verkohlt: ", ""), "farbe": o.get("farbe") or th.get("farbe")}
+        if th.get("pflanze") and int(th.get("stufe") or 0) < 0:
+            th["pflanze"].update({"tot": False, "wasser": 100.0, "trocken": 0.0})
+            p.update({"welk": False, "durst": False, "farbe": th["pflanze"].get("farbe0") or th.get("farbe")})
+        if th.get("bau_offen"):
+            th["bau"]["seg"].append([round(t, 2), round(t, 2), float(th["bau"].get("p") or 0), 99.9])
+            th["bau"]["p"] = 99.9
+        if not p and not th.get("bau_offen"):
+            raise RuntimeError(f"{th['n']} ist schon heil.")
+        if p:
+            _sim_patch(s, th["id"], p)
+        nm = p.get("n") or th["n"]
+        _sim_gott_merken(s, f"{nm} ist auf einmal wieder heil" + (" und fast fertig gebaut" if th.get("bau_offen") else "") + ".",
+                         {"text": f"Von oben heil gemacht: {nm}.", "objekt": th["id"], "gott": was})
+        return f"{nm} ist wieder heil."
+    if was == "anmalen":
+        low = f"{name} {text}".lower()
+        farbe = next((c for k, c in SIM_FARB_WORT.items() if _re.search(r"\b" + k, low)), None) or (name if _re.fullmatch(r"#[0-9a-fA-F]{6}", str(name or "")) else None) \
+            or _random.choice(list(SIM_FARB_WORT.values()))
+        _sim_patch(s, th["id"], {"farbe": farbe})
+        nm = next((k for k, c in SIM_FARB_WORT.items() if c == farbe), "neu")
+        _sim_gott_merken(s, f"{th['n']} hat plötzlich eine andere Farbe ({nm}).", {"text": f"Von oben {nm} angemalt: {th['n']}.", "objekt": th["id"], "gott": was})
+        return f"{th['n']} ist jetzt {nm}."
+    if was == "einpacken":
+        if fest or th.get("b", 1) * th.get("t", 1) > 9:
+            raise RuntimeError(f"{th['n']} ist zu groß für den Rucksack.")
+        weg = _sim_remove(s, th["id"])
+        k = weg["n"].replace("Verkohlt: ", "")
+        _sim_inv_add(s, k, 1)
+        _sim_gott_merken(s, f"{k} liegt auf einmal in meinem Rucksack.", {"text": f"Von oben in den Rucksack gelegt: {k}.", "objekt": weg["id"], "gott": was})
+        return f"{k} ist jetzt im Rucksack."
+    if was == "hinstellen":
+        nm = _sim_name_ok(name or text)
+        if not nm:
+            raise RuntimeError("Was soll ich hinstellen? Nenne einen Namen, z. B. „Brunnen“ oder „Statue“.")
+        if len(_sim_eigene(W)) >= SIM_WELT_MAX + 20:
+            raise RuntimeError("Die Welt ist voll.")
+        v = _sim_bau_vorlage(nm, W)
+        ziel = list(pos)[:3] if isinstance(pos, (list, tuple)) and len(pos) >= 2 else list(f["pos"])
+        ziel = [float(ziel[0]), float(ziel[1]), float(ziel[2]) if len(ziel) > 2 else 0.0]
+        pl = _sim_platz(W, v["b"], v["t"], ziel) or _sim_platz(W, 1, 1, ziel)
+        if not pl:
+            raise RuntimeError("Dort ist kein Platz mehr.")
+        b, tt = (v["b"], v["t"]) if _sim_platz(W, v["b"], v["t"], ziel) else (1, 1 if W.get("art") != "seite" else 2)
+        nd = _sim_add(s, {"id": "gott_" + _sim_slug(nm), "n": nm, "x": pl[0], "y": pl[1], "z": pl[2], "b": b, "t": tt, "hoehe": v["hoehe"], "farbe": v["farbe"],
+                          "akt": list(dict.fromkeys((v["akt_fertig"] or ["anschauen", "benutzen"]) + ["abbauen"])), "gott": True, "fertig": True,
+                          **{k: True for k in ("turm", "beet", "teich") if v.get(k)}})
+        _sim_gott_merken(s, f"Aus dem Nichts steht auf einmal {nm} da.", {"text": f"Von oben hingestellt: {nm}.", "objekt": nd["id"], "gott": was})
+        return f"{nm} steht jetzt in der Welt."
+    if was == "regen":
+        for W2 in _sim_welten_von(s):
+            for d in W2["dinge"]:
+                if d.get("pflanze") and not d["pflanze"].get("tot"):
+                    d["pflanze"]["wasser"], d["pflanze"]["trocken"] = 100.0, 0.0
+        for d in [d for d in W["dinge"] if d.get("durst") or d.get("welk")]:
+            _sim_patch(s, d["id"], {"durst": False, "welk": False, "farbe": (d.get("pflanze") or {}).get("farbe0") or d.get("farbe")})
+        aus = []
+        for o in [s] + sim_members(s, True):
+            if (o.get("gefahr") or {}).get("art") == "feuer":
+                o["gefahr"] = None
+                _sim_log(o, {"typ": "ereignis", "art": "gefahr_vorbei", "text": "Der Regen hat das Feuer gelöscht."})
+        for d in [d for d in W["dinge"] if d.get("brennt")]:
+            _sim_patch(s, d["id"], {"brennt": False})
+            aus.append(d["n"])
+        _sim_log(s, {"typ": "ereignis", "art": "regen", "text": "Es regnet (von oben geschickt): alle Pflanzen bekommen Wasser" + (", das Feuer geht aus." if aus else ".")})
+        _sim_gott_merken(s, "Ein Regenschauer zieht über die Welt" + (" und löscht das Feuer" if aus else "") + ".", {"text": "Regen von oben.", "gott": was})
+        return "Es regnet." + (" Das Feuer ist aus." if aus else "")
+    if was in ("unwetter", "tier"):
+        art = "sturm" if was == "unwetter" else "tier"
+        a = next(x for x in SIM_GEFAHREN if x[0] == art)
+        for o in [s] + sim_members(s, True):
+            o["gefahr"] = {"art": art, "text": a[1], "t": o["t"], "bis": o["t"] + 60, "schaden": a[2], "hilft": list(a[3]), "pos": list(o["figur"]["pos"]), "ding": ""}
+            o["statistik"]["gefahren"] = int(o["statistik"].get("gefahren") or 0) + 1
+            _sim_log(o, {"typ": "ereignis", "art": "gefahr", "text": a[1] + ".", "gefahr": art, "pos": list(o["figur"]["pos"])})
+        _sim_gott_merken(s, a[1] + ".", {"text": a[1] + " (von oben).", "gott": was})
+        return a[1] + "."
+    if was == "erdbeben":
+        k = 0
+        for _ in range(_random.randint(4, 7)):
+            if len([d for d in W["dinge"] if d.get("muell")]) >= SIM_MUELL_MAX + 6:
+                break
+            p = _sim_platz(W, 1, 1, [_random.uniform(1, W["w"] - 1), _random.uniform(1, W["h"] - 1), 0])
+            if p:
+                _sim_add(s, {"id": "muell", "n": _random.choice(["Trümmer", "Steine", "Scherben"]), "x": p[0], "y": p[1], "z": p[2], "b": 1, "t": 1 if W.get("art") != "seite" else 2,
+                             "hoehe": .15, "farbe": "#9e9e9e", "akt": ["aufraeumen"], "muell": True})
+                k += 1
+        kipp = [d for d in W["dinge"] if not d.get("muell") and not any(d.get(x) for x in SIM_NICHT_ABBAUEN + ("turm", "pflanze", "bau_offen")) and d.get("neu_t") is not None]
+        um = _random.sample(kipp, min(2, len(kipp)))
+        for d in um:
+            pl = _sim_platz(W, d["b"], d["t"], [d["x"] + _random.uniform(-3, 3), d["y"] + _random.uniform(-3, 3), d.get("z") or 0], ohne=d)
+            if pl:
+                _sim_patch(s, d["id"], {"x": pl[0], "y": pl[1], "z": pl[2]})
+        _sim_gott_merken(s, "Die Erde hat gebebt! Überall liegen Trümmer" + (f", {', '.join(d['n'] for d in um)} ist verrutscht" if um else "") + ".",
+                         {"text": f"Erdbeben von oben: {k} Trümmerhaufen" + (f", {len(um)} Dinge verrutscht" if um else "") + ".", "gott": was, "beben": True})
+        return f"Die Erde bebt: {k} Trümmerhaufen."
+    if was == "wachsen":
+        P = [d for W2 in _sim_welten_von(s) for d in W2["dinge"] if d.get("pflanze") and not d["pflanze"].get("tot")]
+        if not P:
+            raise RuntimeError("Hier wächst noch nichts.")
+        for d in P:
+            d["pflanze"].update({"wachs": 100.0, "wasser": 100.0, "trocken": 0.0})
+        _sim_welt_tick(s, t + .01)
+        _sim_gott_merken(s, "Über Nacht ist alles gewachsen und reif geworden, wie von Zauberhand.", {"text": f"Von oben wachsen lassen: {len(P) // max(1, len(_sim_welten_von(s)))} Pflanzen.", "gott": was})
+        return "Alle Pflanzen sind ausgewachsen."
+    if was == "geben":
+        nm = _sim_name_ok(name or text) or ""
+        if not nm:
+            raise RuntimeError("Was soll die KI bekommen? Z. B. „5 Holz“ oder „Apfel“.")
+        _sim_inv_add(s, nm, n)
+        _sim_gott_merken(s, f"In meinem Rucksack sind auf einmal {n} {nm} – ein Geschenk von oben.", {"text": f"Geschenkt: {n} {nm}.", "gott": was})
+        return f"{s['name']} hat jetzt {n} {nm} mehr im Rucksack."
+    if was == "sprechen":
+        tx = str(text or name or "").strip()[:200]
+        if not tx:
+            raise RuntimeError("Was soll die Stimme sagen?")
+        _sim_gott_merken(s, f"Eine Stimme von oben sagt zu mir: „{tx}“", {"text": f"Stimme von oben: „{tx}“", "gott": was})
+        return "Gesagt."
+    w = s["werte"]
+    if was in ("heilen", "verletzen", "satt"):
+        if was == "heilen":
+            w["energie"] = 100.0
+            if s.get("spielwerte"):
+                w["leben"] = 100.0
+            txt = "Ich fühle mich plötzlich voller Kraft und gesund."
+        elif was == "satt":
+            if not s.get("spielwerte"):
+                raise RuntimeError("Hunger gibt es nur mit Spielwerten (Einstellung „Spielwerte“).")
+            w["hunger"] = 0.0
+            txt = "Mein Hunger ist auf einmal weg."
+        else:
+            if not s.get("spielwerte"):
+                w["energie"] = max(0.0, w["energie"] - 40)
+                w["stimmung"] = max(0.0, w["stimmung"] - 25)
+                txt = "Ein Schlag von oben hat mich getroffen. Ich bin erschöpft."
+            else:
+                w["leben"] = max(0.0, w.get("leben", 100) - 30)
+                txt = "Ein Schlag von oben hat mich getroffen. Das hat wehgetan."
+        _sim_gott_merken(s, txt, {"text": {"heilen": "Von oben geheilt.", "satt": "Von oben satt gemacht.", "verletzen": "Von oben verletzt."}[was], "gott": was,
+                                  "werte": {k: round(v) for k, v in w.items()}})
+        if w.get("leben", 1) <= 0 and s.get("spielwerte") and not s.get("tot"):
+            _sim_tot(s, "von oben getroffen")
+        return {"heilen": "Geheilt.", "satt": "Satt.", "verletzen": "Getroffen."}[was]
+    if was == "versetzen":
+        if not (isinstance(pos, (list, tuple)) and len(pos) >= 2):
+            ziel = _sim_spot(s, th) if th else [_random.uniform(1, W["w"] - 1), _random.uniform(1, W["h"] - 1), 0]
+        else:
+            ziel = [float(pos[0]), float(pos[1]), float(pos[2]) if len(pos) > 2 else 0.0]
+        ziel = [round(max(0.3, min(W["w"] - .3, ziel[0])), 1), round(max(0.3, min(W["h"] - .3, ziel[1])), 1), ziel[2] if len(ziel) > 2 else 0]
+        if W.get("art") != "seite":
+            fx, fy = _sim_free_cell(W, ziel[0], ziel[1])
+            ziel[0], ziel[1] = round(fx, 1), round(fy, 1)
+        f.update({"pos": ziel, "von": ziel, "geh": 0, "aktion": "warten", "kat": "warten", "seit": t, "bis": t, "objekt": ""})
+        _sim_log(s, {"typ": "aktion", "aktion": "warten", "objekt": "", "text": "wurde von oben woanders hingesetzt", "kat": "warten", "dauer": 0, "geh": 0,
+                     "von": ziel, "pos": ziel, "gedanke": "Huch, wo bin ich denn jetzt?", "werte": {k: round(v) for k, v in w.items()}})
+        _sim_gott_merken(s, "Ich wurde plötzlich woanders hingesetzt.", {"text": "Von oben versetzt.", "gott": was, "pos": ziel})
+        return f"{s['name']} steht jetzt woanders."
+    raise RuntimeError("Unbekannt.")
+
+
+def sim_rucksack(s: dict, op: str, was: str = "", n=None, neu: str = "", pos=None) -> str:
+    """Rucksack (Inventar) von außen bearbeiten: setzen (Anzahl, 0 = raus), plus/minus, umbenennen, leeren, hinlegen (als Ding in die Welt)."""
+    inv = s.setdefault("inventar", {})
+    op = str(op or "").lower()
+    was = str(was or "").strip()
+    k = next((x for x in inv if x.lower() == was.lower()), None) or (_sim_name_ok(was) if was else "")
+    try:
+        n = int(float(n)) if n not in (None, "") else None
+    except (TypeError, ValueError):
+        n = None
+    if op in ("setzen", "plus", "minus", "umbenennen", "hinlegen", "raus") and not k:
+        raise RuntimeError("Welcher Gegenstand?")
+    vorher = dict(inv)
+    if op == "setzen":
+        n = max(0, min(999, n if n is not None else 1))
+        if n:
+            inv[k] = n
+        else:
+            inv.pop(k, None)
+        txt = f"{k}: jetzt {n}" if n else f"{k} herausgenommen"
+    elif op in ("plus", "minus"):
+        _sim_inv_add(s, k, (n or 1) * (1 if op == "plus" else -1))
+        txt = f"{'+' if op == 'plus' else '−'}{n or 1} {k}"
+    elif op == "raus":
+        inv.pop(k, None)
+        txt = f"{k} herausgenommen"
+    elif op == "umbenennen":
+        nn = _sim_name_ok(neu)
+        if not nn or k not in inv:
+            raise RuntimeError("Neuer Name fehlt.")
+        inv[nn] = int(inv.get(nn) or 0) + int(inv.pop(k))
+        txt = f"{k} heißt jetzt {nn}"
+    elif op == "leeren":
+        if not inv:
+            raise RuntimeError("Der Rucksack ist schon leer.")
+        inv.clear()
+        txt = "Rucksack geleert"
+    elif op == "hinlegen":
+        if k not in inv:
+            raise RuntimeError(f"{k} ist nicht im Rucksack.")
+        W = _sim_world(s)
+        ziel = list(pos)[:3] if isinstance(pos, (list, tuple)) and len(pos) >= 2 else list(s["figur"]["pos"])
+        pl = _sim_platz(W, 1, 1, [float(ziel[0]), float(ziel[1]), float(ziel[2]) if len(ziel) > 2 else 0.0])
+        if not pl:
+            raise RuntimeError("Dort ist kein Platz.")
+        anz = inv.pop(k)
+        nm = k if anz == 1 else f"{anz} {k}"
+        base = _sim_ding(k, len(W["dinge"]), set())
+        _sim_add(s, {"id": "inv_" + _sim_slug(k), "n": nm[:30], "x": pl[0], "y": pl[1], "z": pl[2], "b": 1, "t": 1 if W.get("art") != "seite" else 2,
+                     "hoehe": .5 if W.get("art") != "seite" else 1, "farbe": base["farbe"], "akt": list(dict.fromkeys(base["akt"] + ["sammeln", "abbauen"])),
+                     "aus_rucksack": {"was": k, "n": anz}})
+        txt = f"{nm} aus dem Rucksack in die Welt gelegt"
+    else:
+        raise RuntimeError("Unbekannte Rucksack-Aktion.")
+    if inv == vorher and op != "hinlegen":
+        return "Nichts geändert."
+    _sim_gott_merken(s, f"Mein Rucksack hat sich verändert ({txt}). Jetzt trage ich: {_sim_inv_txt(inv) or 'nichts'}.",
+                     {"text": f"Rucksack von außen geändert: {txt}.", "gott": "rucksack", "inventar": dict(inv)})
+    return txt[:1].upper() + txt[1:] + "."
 
 
 def _sim_apply(s: dict, d: dict) -> None:
@@ -55486,7 +55909,7 @@ def _sim_apply(s: dict, d: dict) -> None:
     # Merken, was diese Aktion in der Welt verändern wird (wird am Ende der Aktion wahr; Bauen wächst sichtbar mit)
     t_arbeit = s["t"] + geh
     f["welt"] = {"art": akt, "obj": th["id"] if th else "", "start": round(t_arbeit, 2), "plan": round(mins, 2), "frei": frei, "aufg": fa,
-                 "neu": str(d.get("neues_ding") or "").strip()[:30], **{k: v for k, v in wi.items() if k in ("was", "beet", "n", "tempo")}}
+                 "neu": _sim_name_ok(d.get("neues_ding")), **{k: v for k, v in wi.items() if k in ("was", "beet", "n", "tempo")}}
     if akt == "bauen" and th and th.get("bau_offen"):
         p0 = float(th["bau"].get("p") or 0)
         p1 = min(100.0, p0 + mins * 100 / max(1.0, float(th["bau"]["dauer"])) * float(wi.get("tempo") or 1))
@@ -55849,6 +56272,7 @@ async def sim_get_all():
                          "arten": SIM_ARTEN, "groesse": SIM_GROESSE,
                          "tempi": {k: v[1] for k, v in SIM_TEMPO.items()}, "vorlagen": SIM_VORLAGEN,
                          "aktionen": {k: {"kat": v[0], "text": v[4]} for k, v in SIM_AKT.items()},
+                         "gott": {k: {"n": v[0], "ding": v[1], "icon": v[2]} for k, v in SIM_GOTT.items()},
                          "modelle": await sim_model_list(), "standard_modell": LOCAL_MODEL, "lernen": _flag(_secrets_load(), "sim_learn", True)},
                         headers={"Cache-Control": "no-store"})
 
@@ -55953,6 +56377,16 @@ async def sim_post(request: Request):
                     continue
                 sim_command(s, str(d.get("text") or ""), "live")
             return JSONResponse({"ok": True, "meldung": f"Befehl an {len(ss)} Simulation{'en' if len(ss) != 1 else ''} gegeben."})
+        if a == "gott":
+            msgs = []
+            for s in ss:
+                msgs.append(sim_gott(s, str(d.get("was") or ""), str(d.get("ding") or ""), str(d.get("name") or ""), d.get("n"), str(d.get("text") or ""), d.get("pos")))
+                _sim_save(s)
+            return JSONResponse({"ok": True, "meldung": msgs[0] if len(msgs) == 1 else f"{len(msgs)} Simulationen: {msgs[0]}", "inventar": ss[0].get("inventar") or {}})
+        if a == "rucksack":
+            m = sim_rucksack(ss[0], str(d.get("op") or ""), str(d.get("was") or ""), d.get("n"), str(d.get("neu") or ""), d.get("pos"))
+            _sim_save(ss[0])
+            return JSONResponse({"ok": True, "meldung": m, "inventar": ss[0].get("inventar") or {}})
         if a == "plan":
             for s in ss:
                 s["plan"].append({"nach_min": s["t"] + max(0.0, float(d.get("in_min") or 0)), "befehl": str(d.get("text") or "")[:300], "gesendet": False})
@@ -56153,6 +56587,49 @@ async def _t_sim_befehl(a, ctx):
             sim_command(s, str(a.get("befehl") or ""), "live")
     wer = ss[0]["name"] if len(ss) == 1 else f"{len(ss)} Simulationen"
     return {"meldung": f"{wer}: Befehl {'eingeplant' if a.get('in_min') else 'gegeben'}."}
+
+
+@_tool("sim_gott", "Simulationen: von oben in die Welt eingreifen (Gott-Modus). was: wegnehmen|anzuenden|blitz|loeschen|reparieren|anmalen|einpacken|"
+       "hinstellen|regen|unwetter|tier|erdbeben|wachsen|geben|sprechen|heilen|verletzen|satt|versetzen. ding = Name des Dings in der Welt, "
+       "name = was hingestellt/geschenkt wird bzw. Farbe, menge = Anzahl, text = was die Stimme von oben sagt. Die KI erlebt es und reagiert.",
+       {"sim": ("text", False, "Nummer/Name, leer = alle laufenden"), "was": ("text", True, ""), "ding": ("text", False, ""), "name": ("text", False, ""),
+        "menge": ("zahl", False, ""), "text": ("text", False, "")}, "normal", group=_SIMG)
+async def _t_sim_gott(a, ctx):
+    ss = _sim_pick(a)
+    if not ss:
+        return {"fehler": "Keine laufende Simulation gefunden."}
+    if len(ss) > 1 and str(a.get("sim") or "").strip().lower() not in ("alle", "allen", "alles"):
+        if len({s.get("gruppe") or s["id"] for s in ss}) > 1:
+            return {"fehler": "In welcher Simulation? Sag zum Beispiel „in Simulation 1“."}
+        ss = ss[:1]          # gemeinsame Welt: ein Eingriff reicht, alle erleben ihn
+    out = []
+    try:
+        for s in ss:
+            out.append(sim_gott(s, a.get("was"), str(a.get("ding") or ""), str(a.get("name") or ""), a.get("menge"), str(a.get("text") or "")))
+            _sim_save(s)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": (f"{ss[0]['name']}: " if len(ss) == 1 else f"{len(ss)} Simulationen: ") + out[0]}
+
+
+@_tool("sim_rucksack", "Simulationen: Rucksack (was die KI bei sich trägt) zeigen oder ändern. op: zeigen|setzen|plus|minus|raus|umbenennen|leeren|hinlegen. "
+       "was = Gegenstand, menge = Anzahl, neu = neuer Name",
+       {"sim": ("text", False, "Nummer/Name"), "op": ("text", False, "zeigen = Standard"), "was": ("text", False, ""), "menge": ("zahl", False, ""),
+        "neu": ("text", False, "")}, "normal", group=_SIMG)
+async def _t_sim_rucksack(a, ctx):
+    ss = _sim_pick(a, laufend=False)
+    if not ss:
+        return {"fehler": "Keine Simulation gefunden."}
+    s = ss[0]
+    op = str(a.get("op") or "zeigen").lower()
+    if op == "zeigen":
+        return {"meldung": f"{s['name']} trägt: {_sim_inv_txt(s.get('inventar')) or 'nichts, der Rucksack ist leer'}.", "inventar": s.get("inventar") or {}}
+    try:
+        m = sim_rucksack(s, op, str(a.get("was") or ""), a.get("menge"), str(a.get("neu") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    _sim_save(s)
+    return {"meldung": f"{s['name']}: {m} Jetzt im Rucksack: {_sim_inv_txt(s.get('inventar')) or 'nichts'}.", "inventar": s.get("inventar") or {}}
 
 
 @_tool("sim_steuern", "Simulationen pausieren, fortsetzen oder beenden. was: pause|weiter|stopp",
@@ -56456,7 +56933,7 @@ _SIM_EIN = _re.compile(r"wärme-?karte|waerme-?karte|heatmap|\bwärme\b|lauf-?we
 _SIM_AEND = _re.compile(r"\b(?:mach|stell|setz|änder\w*|aender\w*|schalt\w*|gib|wechsel\w*)\b\s+(?:die\s+|der\s+|bei\s+)?(?:simulation(?:en)?|sims?)\s*(\d{1,2}|alle[n]?)?\b(.*)$", _re.I)
 _SIM_AEND_WAS = _re.compile(r"charakter|neugierig|gemütlich|faul|ordentlich|verspielt|nachdenklich|grübl|kämpferisch|kaempferisch|neutral|"
                             r"\bmodell\b|regel-?ki|sprachmodell|gefühl|gefuehl|spielwert|gefahr|dauer|unbegrenzt", _re.I)
-_SIM_CMD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:gib|sag)\s+(?:der\s+|den\s+)?" + _SIM_W + r"\s*(\d{1,2}|alle[n]?)?\s+(?:den\s+befehl\s*:?\s*|:\s*)?(.+)$", _re.I)
+_SIM_CMD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:gib|sag)\s+(?:der\s+|den\s+)?" + _SIM_W + r"\s*(\d{1,2}|alle[n]?)?(?:\s*:\s*|\s+)(?:den\s+befehl\s*:?\s*|:\s*)?(.+)$", _re.I)
 
 
 _SIM_ORD = {"erste": 1, "zweite": 2, "dritte": 3, "vierte": 4, "fünfte": 5, "sechste": 6, "siebte": 7, "achte": 8, "neunte": 9, "zehnte": 10}
@@ -56574,6 +57051,80 @@ def _sim_nl_welt(t: str) -> tuple[str, dict] | None:
     return None
 
 
+_SIM_GOTT_FREMD = {"simulation", "simulationen", "sim", "sims", "jarvis", "blitz", "feuer", "regen", "rucksack", "gott", "erdbeben", "unwetter", "sturm", "tier", "wolf",
+                   "stimme", "pflanzen", "ki", "welt", "inventar", "hand", "flammen", "brand", "oben", "ich", "bitte", "dann", "und", "lass", "mach"}
+
+
+def _sim_nl_ding(t: str) -> str:
+    """Das gemeinte Ding aus einem Satz („Zünde in Simulation 1 das Baumhaus an“ -> Baumhaus)."""
+    t2 = _re.sub(r"(?:simulation(?:en)?|sims?)\s*\d{0,2}", " ", t, flags=_re.I)
+    t2 = _re.sub(r"\b(?:von|bei|in|im)\s+(?:der\s+)?(?:ki|figur)\s*\d*", " ", t2, flags=_re.I)
+    gruppen = [m.group(0).strip() for m in _re.finditer(r"(?:(?<=\s)|(?<=^))(?:[A-ZÄÖÜ][\wäöüß-]+\s?)+", t2)]
+    cand = []
+    for g in gruppen:
+        ws = [w for w in g.split() if w.lower() not in _SIM_GOTT_FREMD and not t2.strip().startswith(w)]
+        if ws:
+            cand.append(" ".join(ws))
+    if not cand:
+        m = _re.search(r"\b(?:der|die|das|den|dem|seine?n?|ihre?n?)\s+([a-zäöüß][\wäöüß-]{2,}(?:\s+[a-zäöüß][\wäöüß-]{2,})?)", t2)
+        if m and m.group(1).split()[0].lower() not in _SIM_GOTT_FREMD:
+            cand.append(m.group(1).split()[0])
+    return max(cand, key=len) if cand else ""
+
+
+def _sim_nl_gott(t: str):
+    """Gott-Modus und Rucksack per Sprache („Zünde in Simulation 1 das Baumhaus an“, „Nimm Sim 2 die Bank weg“, „Lass es in Sim 1 regnen“,
+    „Gib Simulation 1 fünf Holz“, „Was hat Sim 1 im Rucksack?“)."""
+    low = t.lower()
+    mm = _re.search(r"(?:simulation|sim)\s*(\d{1,2})", t, _re.I)
+    sim = mm.group(1) if mm else ("alle" if _re.search(r"\balle[n]?\s+(?:simulation|sim)", low) else "")
+    ohne = _re.sub(r"(?:simulation(?:en)?|sims?)\s*\d{0,2}", " ", t, flags=_re.I)     # ohne „Simulation 1“ (sonst wird die 1 zur Anzahl)
+    if _re.search(r"rucksack|inventar|bei sich|trägt|traegt", low):
+        if _re.search(r"\b(leer\w*|ausleeren|ausräumen|ausraeumen)\b", low) and not _re.search(r"\bwas\b", low):
+            return "sim_rucksack", {"sim": sim, "op": "leeren"}
+        zm = _re.search(r"\b(\d{1,3}|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s+([A-ZÄÖÜa-zäöüß][\wäöüß-]+)", ohne)
+        n = (int(zm.group(1)) if zm.group(1).isdigit() else _SIM_ZAHL.get(zm.group(1).lower(), 1)) if zm else None
+        ding = zm.group(2) if zm else _sim_nl_ding(t)
+        if _re.search(r"\b(nimm|hol|entfern\w*|raus)\b", low) and ding:
+            return "sim_rucksack", {"sim": sim, "op": "minus" if n else "raus", "was": ding, "menge": n or ""}
+        if _re.search(r"\b(leg|pack|tu|steck|füg|fueg|gib)\w*\b", low) and ding:
+            return "sim_rucksack", {"sim": sim, "op": "plus", "was": ding, "menge": n or 1}
+        return "sim_rucksack", {"sim": sim, "op": "zeigen"}
+    was = next((w for rx, w in SIM_GOTT_WORT if _re.search(rx, low)), None)
+    if not was:
+        return None
+    if _re.search(r"\b(befehl|aufgabe|auftrag)\b", low):
+        return None          # „Gib Sim 1 den Befehl: Zünde ein Lagerfeuer an“ ist ein Befehl an die KI, kein Eingriff von oben
+    if _SIM_CMD.search(t) and was not in ("geben", "sprechen") and not _re.search(r"von oben|unsichtbar", low):
+        return None          # „Sag Sim 1: lösch das Feuer“ = Befehl
+    a: dict = {"sim": sim, "was": was}
+    if was == "sprechen":
+        m = _re.search(r"[:„\"](.+?)[“\"]?\s*$", t)
+        if not m:
+            return None
+        a["text"] = m.group(1).strip()
+        return "sim_gott", a
+    if was in ("geben", "hinstellen"):
+        zm = _re.search(r"\b(\d{1,3}|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s+([A-ZÄÖÜa-zäöüß][\wäöüß-]+)", ohne)
+        nm = zm.group(2) if zm else _sim_nl_ding(t)
+        if not nm:
+            return None
+        a["name"] = nm
+        if zm:
+            a["menge"] = int(zm.group(1)) if zm.group(1).isdigit() else _SIM_ZAHL.get(zm.group(1).lower(), 1)
+        return "sim_gott", a
+    ding = _sim_nl_ding(t)
+    if was == "anmalen":
+        fw = next((k for k in SIM_FARB_WORT if _re.search(r"\b" + k + r"\w*\b", low)), "")
+        a["name"] = fw
+        ding = _re.sub(r"\b" + fw + r"\w*\b", "", ding, flags=_re.I).strip() if fw else ding
+    if SIM_GOTT[was][1] and not ding:
+        return None          # z. B. „Entferne Simulation 3“ meint Löschen, nicht Gott-Modus
+    if ding and was not in ("regen", "unwetter", "tier", "erdbeben", "wachsen", "heilen", "verletzen", "satt", "loeschen"):
+        a["ding"] = ding
+    return "sim_gott", a
+
+
 def sim_nl(text: str) -> tuple[str, dict] | None:
     t = (text or "").strip()
     if _re.search(_SIM_WELT_W, t, _re.I) and not _sim_is_start(t):
@@ -56583,12 +57134,17 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
     if not _re.search(_SIM_W, t, _re.I) and "zeitraffer" not in t.lower():
         return None
     low0 = t.lower()
+    # Gott-Modus und Rucksack (vor Löschen/Befehl: „Lösch das Feuer in Sim 1“, „Gib Sim 1 fünf Holz“)
+    if not _sim_is_start(t) and (not _SIM_SHOW.search(t) or _re.search(r"rucksack|inventar", t, _re.I)):
+        r = _sim_nl_gott(t)
+        if r:
+            return r
     # Umbenennen
     m = _SIM_REN.search(t)
     if m:
         return "sim_aendern", {"sim": m.group(1) or m.group(3), "name": (m.group(2) or m.group(4) or "").strip()}
     # Löschen (fragt vorher nach)
-    if _SIM_DEL.search(t) and not _sim_is_start(t):
+    if _SIM_DEL.search(t) and not _sim_is_start(t) and not _SIM_CMD.search(t):
         mm = _re.search(r"(?:simulation|sim)\s*(\d{1,2})", t, _re.I)
         q = mm.group(1) if mm else "beendete" if _re.search(r"beendet|fertig|alt", low0) else "alle" if "alle" in low0 else ""
         if q:
