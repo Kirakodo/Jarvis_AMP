@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
         }
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#050B14"));
+        web.setSoundEffectsEnabled(false);  // kein Android-Klickton beim Tippen (Sven 17.12.: nervt)
         setContentView(web);
         setup();
         if (state != null) web.restoreState(state);
