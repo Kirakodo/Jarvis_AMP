@@ -96,7 +96,10 @@ class FakeClient:
         return next((g for g in self.guilds if g.id == gid), None)
 
     def get_channel(self, cid):
-        return None
+        return next((c for g in self.guilds for c in g.voice_channels if c.id == cid), None)
+
+    async def change_presence(self, activity=None):
+        self.presence = getattr(activity, "name", activity)
 
 
 async def main():
@@ -299,6 +302,24 @@ async def main():
     check(not p["queue"] and not p["cur"], "Stopp leert alles")
     r = await h.dc_control(bid, "verlassen")
     check(g7.voice_client is None, "Verlassen")
+
+    # ---------- 24/7-Kanal + Steuern von devsven.de ----------
+    h._dc_update(bid, {"bleiben_kanal": "71", "status_text": "Lofi rund um die Uhr"})
+    v = h._dc_view(h._dc_bot(bid))
+    check(v["bleiben_kanal"] == "71" and v["status_text"] == "Lofi rund um die Uhr", "Bleiben-Kanal + Status-Text gespeichert und in der Ansicht")
+    await h._dc_bleiben(bid)
+    check(g7.voice_client and g7.voice_client.channel.name == "Lobby" and getattr(cl, "presence", "") == "Lofi rund um die Uhr", "24/7: geht in den Bleiben-Kanal, Status gesetzt")
+    r = await h._dc_befehl({"aktion": "beitreten", "bot": bid, "kanal": "72"})
+    check(r["ok"] and g7.voice_client.channel.name == "Musik", f"Beitreten von devsven.de: {r['meldung']}")
+    await h._dc_bleiben(bid)
+    check(g7.voice_client.channel.name == "Lobby", "24/7: ohne Musik zurück in den Bleiben-Kanal")
+    r = await h._dc_befehl({"aktion": "verlassen", "bot": bid})
+    check(r["ok"] and g7.voice_client is None, f"Verlassen von devsven.de: {r['meldung']}")
+    r = await h._dc_befehl({"aktion": "beitreten", "bot": bid, "kanal": "999"})
+    check(not r["ok"] and "nicht gefunden" in r["meldung"], "Unbekannter Kanal wird gemeldet")
+    h._dc_update(bid, {"bleiben_kanal": "", "status_text": ""})
+    await h._dc_bleiben(bid)
+    check(g7.voice_client is None and h._dc_bot(bid)["bleiben_kanal"] == "", "24/7 aus: Bot bleibt draußen")
     h._dc_update(bid, {"rolle": "fragen"})
     r = await h.dc_play("x", bid)
     check("nur für Fragen" in r.get("fehler", ""), "Fragen-Bot spielt keine Musik")

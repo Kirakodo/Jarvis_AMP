@@ -74207,7 +74207,7 @@ DC_API = "https://discord.com/api/v10"
 DC_ROLLEN = {"beides": "Musik + Fragen", "musik": "Musik", "fragen": "Fragen"}
 # Rechte für den Einladungs-Link: Kanäle sehen, schreiben, Links/Dateien, Verlauf, Reaktionen, Threads,
 # Slash-Befehle, Sprachkanal verbinden + sprechen + Sprachaktivität.
-DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 25, 28, 31, 38))  # + Nachrichten verwalten, Rollen verwalten
+DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
 DC_PORTAL = "https://discord.com/developers/applications"
 _DC_FLAG_MSG = (1 << 18) | (1 << 19)  # Application-Flags: Message Content Intent (eingeschränkt/an)
 _dc_run: dict[str, dict] = {}       # bot-id -> {"client", "task", "status", "fehler", "start"}
@@ -74336,7 +74336,8 @@ def _dc_view(b: dict) -> dict:
         for g in (cl.guilds if cl and r.get("status") == "online" else []):
             p = _dc_player.get((b["id"], g.id)) or {}
             guilds.append({"id": str(g.id), "name": g.name, "icon": str(g.icon.url) if g.icon else "",
-                           "sprach": [{"id": str(c.id), "name": c.name, "leute": len(getattr(c, "voice_states", {}) or {})} for c in g.voice_channels],
+                           "sprach": [{"id": str(c.id), "name": c.name, "leute": len(getattr(c, "voice_states", {}) or {}),
+                                       "mitglieder": [{"id": str(m.id), "name": m.display_name} for m in c.members if not m.bot][:25]} for c in g.voice_channels],
                            "text": [{"id": str(c.id), "name": c.name} for c in g.text_channels],
                            "rollen": [{"id": str(r.id), "name": r.name} for r in reversed(g.roles) if not r.is_default() and not r.managed],
                            "verbunden": str(g.voice_client.channel.name) if g.voice_client and g.voice_client.channel else "",
@@ -74348,6 +74349,7 @@ def _dc_view(b: dict) -> dict:
             "jarvis": b.get("jarvis", True), "gruppen": _dc_gruppen(b), "standard_gruppe": b.get("standard_gruppe") or "mitglied",
             "geaendert": b.get("geaendert") or b.get("created") or 0, "quelle": b.get("quelle") or "jarvis",
             "frage_kanaele": b.get("frage_kanaele") or [], "standard_kanal": b.get("standard_kanal") or "",
+            "bleiben_kanal": b.get("bleiben_kanal") or "", "status_text": b.get("status_text") or "",
             "lautstaerke": int(b.get("lautstaerke") or 60), "app_id": b.get("app_id") or "", "avatar": b.get("avatar") or "",
             "nachrichten_intent": bool(b.get("nachrichten_intent")), "token_ende": "…" + str(b.get("token", ""))[-4:],
             "einladen": _dc_invite(b["app_id"]) if b.get("app_id") else "", "status": _dc_status(b["id"]), "fehler": r.get("fehler") or "",
@@ -75171,7 +75173,7 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
 
     class JarvisBot(discord.Client):
         def __init__(self):
-            super().__init__(intents=intents, activity=discord.Activity(type=discord.ActivityType.listening, name="/hilfe · Jarvis"))
+            super().__init__(intents=intents, activity=discord.Activity(type=discord.ActivityType.listening, name=(b.get("status_text") or "/hilfe · Jarvis")[:120]))
             self.tree = app_commands.CommandTree(self)
 
         async def setup_hook(self):
@@ -75183,6 +75185,7 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
             print(f"[Discord] {self.user} online auf {len(self.guilds)} Server(n)", flush=True)
             for g in self.guilds:
                 await self._sync(g)
+            asyncio.create_task(_dc_bleiben(bid))
             bb = _dc_bot(bid) or {}
             want = (bb.get("name") or "").strip()
             if self.user and bid not in _dc_named:
@@ -75221,6 +75224,8 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
 
         async def on_voice_state_update(self, member, before, after):
             g = member.guild
+            if member.id == self.user.id and after.channel is None and (_dc_bot(bid) or {}).get("bleiben_kanal"):
+                asyncio.create_task(_dc_bleiben(bid, warten=5.0))  # 24/7: nach Rauswurf/Verbindungsabbruch zurück
             vc = g.voice_client
             if not vc or not vc.channel:
                 return
@@ -75231,11 +75236,14 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
                     p["cur"] = None
                     p["gen"] += 1
                 return
+            if str(vc.channel.id) == str((_dc_bot(bid) or {}).get("bleiben_kanal") or ""):
+                return  # 24/7-Kanal: auch allein bleiben
             humans = [m for m in vc.channel.members if not m.bot]
             if not humans and len(getattr(vc.channel, "voice_states", {}) or {}) <= 1:
                 await asyncio.sleep(120)  # 2 Min. allein -> gehen
                 if g.voice_client and g.voice_client.channel and not [m for m in g.voice_client.channel.members if not m.bot] \
-                        and len(getattr(g.voice_client.channel, "voice_states", {}) or {}) <= 1:
+                        and len(getattr(g.voice_client.channel, "voice_states", {}) or {}) <= 1 \
+                        and str(g.voice_client.channel.id) != str((_dc_bot(bid) or {}).get("bleiben_kanal") or ""):
                     p = _dc_player.get((bid, g.id))
                     if p:
                         p["queue"].clear()
@@ -75484,6 +75492,154 @@ async def dc_rolle(bot: str, nutzer: str, rolle: str, aktion: str = "geben", ser
     return {"fehler": f"Die Rolle „{rolle}“ gibt es auf {', '.join(g.name for g in guilds) or 'keinem Server'} nicht."}
 
 
+# ---------------- Steuern von devsven.de: Kanal, 24/7, Status, Spitzname, Aufräumen, Verschieben (17.12.2026) ----------------
+def _dc_client(bid: str):
+    b = _dc_bot(bid)
+    cl = (_dc_run.get(b["id"]) or {}).get("client") if b else None
+    return (b, cl) if b and cl and _dc_status(b["id"]) == "online" else (b, None)
+
+
+def _dc_voice_by_id(cl, kanal: str):
+    k = _re.sub(r"\D", "", str(kanal or ""))
+    c = cl.get_channel(int(k)) if k else None
+    return c if c is not None and hasattr(c, "connect") else None
+
+
+_dc_bleiben_lock: dict = {}
+
+
+async def _dc_bleiben(bid: str, warten: float = 0.0) -> None:
+    """24/7: Bot in seinen Bleiben-Kanal bringen, falls er woanders oder gar nicht ist (nicht mitten in der Musik woanders)."""
+    if warten:
+        await asyncio.sleep(warten)
+    b, cl = _dc_client(bid)
+    if not cl:
+        return
+    st = (b.get("status_text") or "/hilfe · Jarvis")[:120]
+    if _dc_run[b["id"]].get("status_gesetzt") != st:
+        try:
+            discord = _dc_lib()
+            await cl.change_presence(activity=discord.Activity(type=discord.ActivityType.listening, name=st))
+            _dc_run[b["id"]]["status_gesetzt"] = st
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Status: {exc!r}", flush=True)
+    ch = _dc_voice_by_id(cl, b.get("bleiben_kanal") or "")
+    if not ch:
+        return
+    lock = _dc_bleiben_lock.setdefault(b["id"], asyncio.Lock())
+    if lock.locked():
+        return
+    async with lock:
+        vc = ch.guild.voice_client
+        try:
+            if vc and vc.channel and vc.channel.id == ch.id and vc.is_connected():
+                return
+            if vc and vc.channel:
+                p = _dc_player.get((b["id"], ch.guild.id)) or {}
+                if p.get("cur") and (vc.is_playing() or vc.is_paused()):
+                    return  # spielt gerade woanders: nach der Musik zurück
+                await vc.move_to(ch)
+            else:
+                await ch.connect(self_deaf=True, timeout=20.0)
+            event(f"Discord: {b.get('name')} ist im 24/7-Kanal {ch.name}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] 24/7-Kanal: {exc!r}", flush=True)
+
+
+async def dc_beitreten(bot: str, kanal: str) -> dict:
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    ch = _dc_voice_by_id(cl, kanal)
+    if not ch:
+        return {"fehler": "Sprachkanal nicht gefunden."}
+    vc = ch.guild.voice_client
+    try:
+        if vc and vc.channel:
+            if vc.channel.id != ch.id:
+                await vc.move_to(ch)
+        else:
+            await ch.connect(self_deaf=True, timeout=20.0)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"Ich komme nicht in „{ch.name}“: {str(exc)[:160]}"}
+    p = _dc_player.get((b["id"], ch.guild.id))
+    if p:
+        p["kanal_name"] = ch.name
+    return {"ok": True, "meldung": f"„{b.get('name')}“ ist jetzt in {ch.guild.name} › {ch.name}."}
+
+
+async def dc_verlassen(bot: str, server: str = "") -> dict:
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    n = 0
+    for g in cl.guilds:
+        if server and str(g.id) != server:
+            continue
+        if g.voice_client:
+            p = _dc_player.get((b["id"], g.id))
+            if p:
+                p["queue"].clear()
+                p["cur"] = None
+                p["gen"] += 1
+            await g.voice_client.disconnect(force=True)
+            n += 1
+    return {"ok": True, "meldung": "Sprachkanal verlassen." if n else "War in keinem Sprachkanal."}
+
+
+async def dc_spitzname(bot: str, name: str, server: str = "") -> dict:
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    name = (name or "").strip()[:32] or None
+    fertig = []
+    for g in cl.guilds:
+        if server and str(g.id) != server:
+            continue
+        try:
+            await g.me.edit(nick=name)
+            fertig.append(g.name)
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Spitzname auf {g.name} ging nicht ({str(exc)[:120]}). Der Bot braucht „Spitznamen ändern“."}
+    return {"ok": True, "meldung": (f"Spitzname „{name}“" if name else "Spitzname entfernt") + f" auf {', '.join(fertig) or 'keinem Server'}."}
+
+
+async def dc_aufraeumen(bot: str, kanal: str, anzahl: int, von: str = "devsven.de") -> dict:
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    k = _re.sub(r"\D", "", str(kanal or ""))
+    ch = cl.get_channel(int(k)) if k else None
+    if ch is None or not hasattr(ch, "purge"):
+        return {"fehler": "Textkanal nicht gefunden."}
+    anzahl = max(1, min(100, int(anzahl or 10)))
+    try:
+        weg = await ch.purge(limit=anzahl, reason=f"{von} über devsven.de")
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"Aufräumen ging nicht ({str(exc)[:120]}). Der Bot braucht „Nachrichten verwalten“."}
+    event(f"Discord: {len(weg)} Nachrichten in #{ch.name} gelöscht ({von})")
+    return {"ok": True, "meldung": f"{len(weg)} Nachrichten in #{ch.name} gelöscht."}
+
+
+async def dc_verschieben(bot: str, nutzer: str, kanal: str, von: str = "devsven.de") -> dict:
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    ch = _dc_voice_by_id(cl, kanal)
+    if not ch:
+        return {"fehler": "Ziel-Sprachkanal nicht gefunden."}
+    mem = await _dc_member(ch.guild, nutzer)
+    if not mem:
+        return {"fehler": f"„{nutzer}“ finde ich auf {ch.guild.name} nicht."}
+    if not mem.voice or not mem.voice.channel:
+        return {"fehler": f"{mem.display_name} ist in keinem Sprachkanal."}
+    try:
+        await mem.move_to(ch, reason=f"{von} über devsven.de")
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"Verschieben ging nicht ({str(exc)[:120]}). Der Bot braucht „Mitglieder verschieben“."}
+    return {"ok": True, "meldung": f"{mem.display_name} ist jetzt in {ch.name}."}
+
+
 # ---------------- devsven.de: Seite Inhalte → Discord-Bots (Abgleich, Befehle, Konten verknüpfen) ----------------
 # Schnittstelle auf devsven: /_scripts/php/interface/discord_jarvis.php, gleicher Schlüssel wie die App-Überwachung.
 # Jarvis gleicht alle 10 s ab: schickt Bots (ohne Token) + Status, holt Änderungen/neue Bots (Token nur einmal, danach
@@ -75589,6 +75745,9 @@ async def dc_dsv_sync() -> dict:
         await _dc_auto_rollen()
     except Exception as exc:  # noqa: BLE001
         print(f"[Discord] Rollen: {exc!r}", flush=True)
+    for b in _dc_bots():
+        if _dc_status(b["id"]) == "online":
+            await _dc_bleiben(b["id"])
     return {"ok": True, "bots": len(_dc_bots()), "befehle": len(j.get("befehle") or [])}
 
 
@@ -75611,7 +75770,18 @@ async def _dc_befehl(c: dict) -> dict:
         elif a == "nachricht":
             r = await dc_send(str(c.get("text") or ""), bid, str(c.get("server") or ""), str(c.get("kanal") or ""))
         elif a == "rolle":
-            r = await dc_rolle(bid, str(c.get("nutzer") or ""), str(c.get("rolle") or ""), str(c.get("was") or "geben"), str(c.get("server") or ""), "devsven.de")
+            r = await dc_rolle(bid, str(c.get("nutzer") or ""), str(c.get("rolle") or ""), str(c.get("was") or "geben"), str(c.get("server") or ""),
+                               f"devsven.de ({c.get('von') or 'Website'})")
+        elif a == "beitreten":
+            r = await dc_beitreten(bid, str(c.get("kanal") or ""))
+        elif a == "verlassen":
+            r = await dc_verlassen(bid, str(c.get("server") or ""))
+        elif a == "spitzname":
+            r = await dc_spitzname(bid, str(c.get("name") or ""), str(c.get("server") or ""))
+        elif a == "aufraeumen":
+            r = await dc_aufraeumen(bid, str(c.get("kanal") or ""), int(c.get("anzahl") or 0), str(c.get("von") or "devsven.de"))
+        elif a == "verschieben":
+            r = await dc_verschieben(bid, str(c.get("nutzer") or ""), str(c.get("kanal") or ""), str(c.get("von") or "devsven.de"))
         elif a == "loeschen":
             await dc_stop(bid)
             _dc_save_bots([x for x in _dc_bots() if x["id"] != bid])
@@ -75781,7 +75951,7 @@ async def dc_add(token: str, name: str = "", rolle: str = "beides", persoenlichk
 
 
 DC_FELDER = ("name", "persoenlichkeit", "prefix", "standard_kanal", "rolle", "autostart", "jarvis", "lautstaerke", "frage_kanaele",
-             "gruppen", "standard_gruppe")
+             "gruppen", "standard_gruppe", "bleiben_kanal", "status_text")
 
 
 def _dc_apply(b: dict, d: dict) -> None:
@@ -75806,6 +75976,10 @@ def _dc_apply(b: dict, d: dict) -> None:
             pass
     if "frage_kanaele" in d:
         b["frage_kanaele"] = [str(x) for x in (d["frage_kanaele"] or []) if str(x).isdigit()][:20]
+    if "bleiben_kanal" in d:  # 24/7: Bot bleibt immer in diesem Sprachkanal ("" = aus)
+        b["bleiben_kanal"] = _re.sub(r"\D", "", str(d["bleiben_kanal"] or ""))[:22]
+    if "status_text" in d:  # Text unter dem Bot-Namen ("hört …")
+        b["status_text"] = str(d["status_text"] or "").strip()[:120]
     if "gruppen" in d and isinstance(d["gruppen"], list):
         b["gruppen"] = _dc_gruppen({"gruppen": d["gruppen"]}) or _dc_gruppen({})
     if b.get("standard_gruppe") and b["standard_gruppe"] not in {g["id"] for g in _dc_gruppen(b)}:
